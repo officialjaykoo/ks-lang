@@ -127,6 +127,7 @@ pub enum Wrong {
     UnknownArgs,
     UnknownArg, // type parameter `number` of the row `other`; `name` is the variant or `NO_NAME`
     UnknownStruct,
+    HidesType, // the type parameter `name`
     CannotMake, // `name` is private
     FieldCount, // `number` are expected, and there are `other`
     ValueCount, // the same
@@ -149,6 +150,8 @@ pub enum Wrong {
     UnsafeC,
     CTypeArgs,
     NoTypeArgs,
+    FnTypeArgs, // as `FieldCount`
+    UnknownFnArg, // parameter `number` of the function `other`
     PtrOf,
     UselessForCall,
     // Methods. `name` is the method, and `ty` the type of the value.
@@ -168,6 +171,7 @@ pub enum Wrong {
     UnsafeMethod,
     MethodCount, // as `FieldCount`
     MethodTypeArgs, // the same
+    UnknownMethodArg, // as `UnknownFnArg`; `node` is the type in front of the `.`, or `NONE` for a value
     WholeReceiver,
     ImmutableReceiver, // `name` is the variable, `other` the method, and `number` 1 for a `SliceMut`
     CopyArgs,

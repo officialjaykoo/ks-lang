@@ -119,7 +119,7 @@ impl Checker {
     pub fn expr(inout self, inout h: Heads, s: Sources, f: File, id: u32, want: u32) -> Result[u32, Fail] {
         if want != NONE {
             let kind = h.pool.item(want).kind
-            if (kind == Kind.LetPlace || kind == Kind.InoutPlace) && !is_control_flow(self.node(f, id).kind) {
+            if types.is_place(kind) && !is_control_flow(self.node(f, id).kind) {
                 // An element that an iterator lends is the other one.
                 return if want == self.body.result { self.returned_place(&h, s, f, id, want) } else { Err(Fail.Open) }
             }
@@ -130,7 +130,7 @@ impl Checker {
         if node.op != Op.Call && node.op != Op.Try { return Ok(made) }
         // A function that returns a place.
         let item = h.pool.item(node.ty)
-        if item.kind != Kind.LetPlace && item.kind != Kind.InoutPlace { return Ok(made) }
+        if !types.is_place(item.kind) { return Ok(made) }
         Ok(self.add(Op.Deref, made, 0, item.a, tree.Node(kind: NodeKind.Call, first: node.first, last: node.last, a: 0, b: 0)))
     }
 
@@ -298,7 +298,7 @@ impl Checker {
         let made = self.add(Op.Local, id, 0, ty, node)
         // A name for an element that an iterator lends is the element.
         let item = h.pool.item(ty)
-        if item.kind == Kind.LetPlace || item.kind == Kind.InoutPlace { return Ok(self.add(Op.Deref, made, 0, item.a, node)) }
+        if types.is_place(item.kind) { return Ok(self.add(Op.Deref, made, 0, item.a, node)) }
         Ok(made)
     }
 
@@ -478,7 +478,7 @@ fn is_control_flow(kind: NodeKind) -> bool {
 }
 
 fn has_operator_traits(kind: Kind, ty: u32) -> bool {
-    ty == types.STR || kind == Kind.Declared || kind == Kind.Tuple || kind == Kind.Array || kind == Kind.Slice || kind == Kind.SliceMut
+    ty == types.STR || types.is_param(kind) || kind == Kind.Declared || kind == Kind.Tuple || kind == Kind.Array || kind == Kind.Slice || kind == Kind.SliceMut
 }
 
 // The name of the first `enum` in a file with this variant. Only for names that mean nothing else.

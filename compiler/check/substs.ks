@@ -24,6 +24,8 @@ pub type Subst {
     // The parameters of `method` are those of `other`.
     pub method: u32,
     pub other: u32,
+    // Or they are in this tuple, if it is not `NONE`.
+    pub own: u32,
 }
 
 impl Heads {
@@ -53,12 +55,12 @@ impl Heads {
         }
     }
 
-    // The type with the arguments of `of`, a `Declared`, for the parameters of its row. `None` if that is not known yet.
+    // The type with the arguments of `of`, a `Declared` or `FnItem`, for the parameters of its row. `None` if that is not known yet.
     pub fn replaced(inout self, s: Sources, ty: u32, of: u32) -> Option[u32] {
         if !self.has_param(ty) { return Some(ty) }
         let row = self.pool.item(of).a
         let module = self.decls.module(self.decls.rows[checked row.to_usize()])
-        self.put(s, ty, Subst(module: module, row: row, of: of, of_trait: NONE, this: NONE, imp: NONE, method: NONE, other: NONE)).ok()
+        self.put(s, ty, Subst(module: module, row: row, of: of, of_trait: NONE, this: NONE, imp: NONE, method: NONE, other: NONE, own: NONE)).ok()
     }
 
     // The type with something else for its parameters. An associated type of one is then looked up.
@@ -67,6 +69,10 @@ impl Heads {
         let item = self.pool.item(ty)
         match item.kind {
             Kind.Param => {
+                if by.own != NONE && item.a == by.method {
+                    let args = self.pool.list(self.pool.item(by.own))
+                    return if item.b.to_usize() < args.len() { Ok(args[checked item.b.to_usize()]) } else { Err(Fail.Open) }
+                }
                 if item.a == by.method { return Ok(self.pool.pair(Kind.Param, by.other, item.b)) }
                 if item.a == by.of_trait && item.b == types.SELF { return Ok(by.this) }
                 if item.a != by.row { return Ok(ty) }
@@ -75,6 +81,7 @@ impl Heads {
                 match of.kind {
                     Kind.Declared => {}
                     Kind.Tuple => {}
+                    Kind.FnItem => {}
                     _ => return if number == 0 { Ok(of.a) } else if number == 1 && of.kind == Kind.Array { Ok(of.b) } else { Err(Fail.Open) },
                 }
                 let args = self.pool.list(of)
@@ -92,7 +99,7 @@ impl Heads {
                     let fixed = if by.imp == NONE { self.fixed_member(s, self.pool.item(of), item.b)? } else { NONE }
                     return Ok(if fixed != NONE { fixed } else { self.pool.pair(Kind.Member, of, item.b) })
                 }
-                let row = if by.row == NONE { by.imp } else { by.row }
+                let row = if by.row != NONE { by.row } else if by.imp != NONE { by.imp } else { by.method }
                 let place = Place(row: row, module: by.module, part: self.spot(s, row).part, is_shown: false, is_form: by.imp != NONE)
                 let found = self.assoc_type_of(s, place, NONE, of, item.b)?
                 if found == NONE { Err(Fail.Open) } else { Ok(found) }

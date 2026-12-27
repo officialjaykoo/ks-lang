@@ -53,7 +53,7 @@ fn check(mut mono: MonoContext<'static>, module: &'static Module, text: &str) ->
     let _ = comptime_eval::drain_worklist(&mut mono);
     let stubs = Box::leak(Box::new(OnceCell::new()));
     let mut errors = std::mem::take(&mut mono.errors);
-    errors.extend(check_generic_bodies(&mut mono, &[(PRELUDE_MOD, module)], stubs, true));
+    errors.extend(check_generic_bodies(&mut mono, &[(PRELUDE_MOD, module)], stubs, true, false));
     errors.iter().map(|e| (function_at(text, e.span.start - STD_START), format!("{} {}", e.code, e.message))).collect()
 }
 

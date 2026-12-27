@@ -40,7 +40,9 @@ impl Heads {
     }
 
     pub fn field(inout self, s: Sources, ty: u32, number: usize) -> Result[u32, Fail] {
-        let field = self.of(self.pool.item(ty).a)[checked number]
+        let row = self.pool.item(ty).a
+        if number >= self.of(row).len() && number >= self.fields_of(s, ty)? { return Err(Fail.Open) }
+        let field = self.of(row)[checked number]
         match self.replaced(s, field, ty) {
             Some(made) => Ok(made),
             None => Err(Fail.Open),

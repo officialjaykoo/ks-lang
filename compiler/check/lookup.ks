@@ -30,6 +30,8 @@ pub type Method {
     pub of: u32,
     // The impl, the type if it derives the trait, or `NONE` for tuples and type parameters.
     pub imp: u32,
+    // The arguments for its own type parameters, as a tuple, or `NONE`.
+    pub own: u32,
 }
 
 @derive(Copy)
@@ -49,7 +51,7 @@ pub fn find(h: Heads, s: Sources, module: u32, ty: u32, name: u32) -> Result[Fou
     if id != NONE {
         let row = h.decls.rows[checked id.to_usize()]
         gives_way = module != STD && (h.decls.module(row) == STD || (h.decls.module(row) != module && row.flags & decls.PUB == 0))
-        if !gives_way { return Ok(Found.One(Method(row: id, of: NONE, imp: row.owner))) }
+        if !gives_way { return Ok(Found.One(Method(row: id, of: NONE, imp: row.owner, own: NONE))) }
     }
     let is_param = item.kind == Kind.Param || item.kind == Kind.Member
     if head == NONE && !is_param { return Ok(Found.Nothing) }
@@ -76,8 +78,8 @@ pub fn find(h: Heads, s: Sources, module: u32, ty: u32, name: u32) -> Result[Fou
         // The first one, whatever the order in the list is.
         if count == 1 || row.owner < found { found = row.owner }
     }
-    if count == 0 { return Ok(if gives_way { Found.One(Method(row: id, of: NONE, imp: h.decls.rows[checked id.to_usize()].owner)) } else { Found.Nothing }) }
-    let method = if is_param { Some(Method(row: h.method_of(found, name), of: found, imp: NONE)) } else { of_trait(h, s, found, ty, name) }
+    if count == 0 { return Ok(if gives_way { Found.One(Method(row: id, of: NONE, imp: h.decls.rows[checked id.to_usize()].owner, own: NONE)) } else { Found.Nothing }) }
+    let method = if is_param { Some(Method(row: h.method_of(found, name), of: found, imp: NONE, own: NONE)) } else { of_trait(h, s, found, ty, name) }
     match method {
         Some(one) => Ok(if count == 1 { Found.One(one) } else { Found.Several(one) }),
         // It is missing in the impl, which is an error there.
@@ -114,27 +116,32 @@ pub fn of_trait(h: Heads, s: Sources, of: u32, ty: u32, name: u32) -> Option[Met
     let imp = h.impls.of_trait(of, head)
     if imp == NONE {
         let is_there = item.kind == Kind.Tuple && impls.is_of_tuples(h.std_trait(of), head)
-        return if is_there { Some(Method(row: wanted, of: of, imp: NONE)) } else { None }
+        return if is_there { Some(Method(row: wanted, of: of, imp: NONE, own: NONE)) } else { None }
     }
-    if heads.is_type(h.decls.rows[checked imp.to_usize()].kind) { return Some(Method(row: wanted, of: of, imp: imp)) }
+    if heads.is_type(h.decls.rows[checked imp.to_usize()].kind) { return Some(Method(row: wanted, of: of, imp: imp, own: NONE)) }
     let own = h.method_of(imp, name)
-    if own != NONE { return Some(Method(row: own, of: of, imp: imp)) }
+    if own != NONE { return Some(Method(row: own, of: of, imp: imp, own: NONE)) }
     let at = h.spot(s, wanted)
-    if s.file(at.which).tree.number(at.part, at.decl.b + 3) == NONE { None } else { Some(Method(row: wanted, of: of, imp: imp)) }
+    if s.file(at.which).tree.number(at.part, at.decl.b + 3) == NONE { None } else { Some(Method(row: wanted, of: of, imp: imp, own: NONE)) }
 }
 
-// The types of a method for a `Self`: the result, then the parameters. Its own type parameters stay.
+// The types of a method for a `Self`: the result, then the parameters. Without `own` its own type parameters stay.
 pub fn push_types(inout h: Heads, s: Sources, method: Method, ty: u32, inout all: List[u32]) -> Result[(), Fail] {
     let state = h.ask(s, method.row)
     if state == State.Wrong { return Err(Fail.Reported) }
     if state != State.Right && state != State.NoViews && state != State.Needs { return Err(Fail.Open) }
-    let by = Subst(
-        module: h.decls.module(h.decls.rows[checked method.row.to_usize()]), row: method.imp, of: ty, of_trait: method.of, this: ty,
-        imp: NONE, method: NONE, other: NONE,
-    )
+    let by = subst(h, method, ty)
     for i in 0..h.of(method.row).len() {
         let made = h.put(s, h.of(method.row)[checked i], by)?
         all.push(made)
     }
     Ok(())
+}
+
+// What stands for the parameters in the types of a method for a `Self`.
+pub fn subst(h: Heads, method: Method, ty: u32) -> Subst {
+    Subst(
+        module: h.decls.module(h.decls.rows[checked method.row.to_usize()]), row: method.imp, of: ty, of_trait: method.of, this: ty,
+        imp: NONE, method: if method.own == NONE { NONE } else { method.row }, other: NONE, own: method.own,
+    )
 }

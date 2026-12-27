@@ -127,9 +127,9 @@ impl Checker {
         let node = self.body.node(made)
         let at = tree.Node(kind: NodeKind.Call, first: node.first, last: node.last, a: 0, b: 0)
         match h.needs_drop(s, node.ty) {
-            Answer.Yes => return Err(self.wrong_type(Wrong.PartOfTemporary, at, node.ty)),
             Answer.No => {}
-            _ => return Err(Fail.Open),
+            Answer.Unknown => return Err(Fail.Open),
+            _ => return Err(self.wrong_type(Wrong.PartOfTemporary, at, node.ty)),
         }
         Ok(self.add(Op.CallPlace, made, 0, node.ty, at))
     }
@@ -182,8 +182,8 @@ impl Checker {
         if is_list || self.is_deque(h, ty) {
             let is_copy = match h.is_copy(s, h.pool.list(item)[checked 0]) {
                 Answer.Yes => true,
-                Answer.No => false,
-                _ => return Err(Fail.Open),
+                Answer.Unknown => return Err(Fail.Open),
+                _ => false,
             }
             if !is_copy {
                 if is_list { return self.take_element(&h, s, f, node, made) }
@@ -191,7 +191,7 @@ impl Checker {
                 if self.is_storage(made) { return self.deque_element(&h, s, f, node, made) }
             }
         }
-        let called = if item.kind == Kind.Declared { self.index_call(&h, s, f, id, node, made)? } else { NONE }
+        let called = if item.kind == Kind.Declared || types.is_param(item.kind) { self.index_call(&h, s, f, id, node, made)? } else { NONE }
         if called == NONE { Err(self.no_index(node, ty, 1)) } else { Ok(called) }
     }
 
@@ -253,6 +253,7 @@ impl Checker {
     fn field(inout self, inout h: Heads, s: Sources, base: u32, node: tree.Node) -> Result[u32, Fail] {
         let ty = self.ty(base)
         let item = h.pool.item(ty)
+        if types.is_param(item.kind) { return Err(self.no_member(Wrong.NoField, node, ty)) }
         if item.kind != Kind.Declared || h.decls.rows[checked item.a.to_usize()].kind != NodeKind.Type { return Err(self.no_member(Wrong.NoStruct, node, ty)) }
         let owner = h.decls.module(h.decls.rows[checked item.a.to_usize()])
         if owner == 0 && self.module != 0 && h.lang(s, item.a).0 == names.UNSAFE_CELL { return Err(self.wrong_name(Wrong.CellField, node, node.b)) }
@@ -314,6 +315,7 @@ impl Checker {
         match self.named_type(h, f, base) {
             Some(named) => {
                 let row = h.find_type_or_none(s, at, node.a, named.name, named.qualifier)?
+                self.check_hides(h, f, base, named, row)?
                 if row != NONE && h.decls.rows[checked row.to_usize()].kind == NodeKind.Enum {
                     let variant = match h.member_of(s, row, node.b) {
                         Some(variant) => variant,

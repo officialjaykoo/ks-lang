@@ -11,6 +11,7 @@ use check.abilities.Answer
 use check.calls
 use check.calls.MarkedArg
 use check.casts
+use check.decls
 use check.decls.STD
 use check.exprs
 use check.heads.Fail
@@ -123,6 +124,8 @@ pub type Bodies {
     pub about: Set[u64],
     // Values that a `match` leaves out, for its error: see `matches`.
     pub missing: List[u32],
+    // The rows of functions whose head may still have an error, by what the body calls.
+    pub ask_std: Set[u32],
 }
 
 pub type Checker {
@@ -158,6 +161,8 @@ pub type Checker {
     // A branch was left out, because its condition is known.
     pub skips_branch: bool,
     pub is_open: bool,
+    // The body calls a function of std with a type parameter. That can need more than the bounds say, which is an error of the head.
+    pub asks_std: bool,
     // The error of what just failed, if nobody recorded it.
     pub pending: Option[BodyError],
     pub errors: List[BodyError],
@@ -169,16 +174,16 @@ pub type Checker {
     pub std: StdRows,
 }
 
-// Checks each function of the program that Rust checks without a use, and that has no parameters for types or values.
+// Checks each function of the program that Rust checks without a use, and once each one with type parameters: see `by_bounds.ks`.
 pub fn check(inout h: Heads, s: Sources, all: Names) -> Bodies {
     let count = h.decls.rows.len()
-    var found = Bodies(errors: List.new(), states: List[BodyState].filled(count, BodyState.Unchecked), numbers: List[u32].filled(count, NONE), bodies: List.new(), about: Set.new(), missing: List.new())
+    var found = Bodies(errors: List.new(), states: List[BodyState].filled(count, BodyState.Unchecked), numbers: List[u32].filled(count, NONE), bodies: List.new(), about: Set.new(), missing: List.new(), ask_std: Set.new())
     if s.program.modules.is_empty() { return found }
     var c = Checker.new(h, all)
     for id in h.decls.files[checked s.std.len()].first..count.wrapping_to_u32() {
-        if h.decls.rows[checked id.to_usize()].kind != NodeKind.Fn || !h.is_alone(s, id) || h.state(id) != State.Right { continue }
+        if h.decls.rows[checked id.to_usize()].kind != NodeKind.Fn || !is_checked(&h, s, id) { continue }
         // A test with parameters or a result is wrong as a whole.
-        if (h.of(id).len() != 1 || h.of(id)[checked 0] != types.UNIT) && h.has_attribute(s, id, names.TEST) { continue }
+        if (!h.is_alone(s, id) || h.of(id).len() != 1 || h.of(id)[checked 0] != types.UNIT) && h.has_attribute(s, id, names.TEST) { continue }
         let at = h.spot(s, id)
         if s.file(at.which).tree.number(at.part, at.decl.b + 3) == NONE { continue }
         c.start(h, id, at.which, at.part)
@@ -190,6 +195,7 @@ pub fn check(inout h: Heads, s: Sources, all: Names) -> Bodies {
         }
         let state = if c.is_open { BodyState.Open } else if is_right { BodyState.Right } else { BodyState.Wrong }
         found.states[checked id.to_usize()] = state
+        if c.asks_std { let _ = found.ask_std.insert(id) }
         if state == BodyState.Right {
             found.numbers[checked id.to_usize()] = found.bodies.len().wrapping_to_u32()
             var body = Body.new(id)
@@ -201,6 +207,18 @@ pub fn check(inout h: Heads, s: Sources, all: Names) -> Bodies {
     swap(&found.missing, &c.missing)
     requires.check_marked(c.marked, h, s, &found)
     found
+}
+
+// Whether the head of a function is right, as far as its body needs it.
+fn is_checked(inout h: Heads, s: Sources, id: u32) -> bool {
+    if h.is_alone(s, id) { return h.state(id) == State.Right }
+    if !h.all_declared || !h.is_by_bounds(s, id) { return false }
+    let row = h.decls.rows[checked id.to_usize()]
+    if row.flags & (decls.WRONG | decls.OPEN) != 0 { return false }
+    let is_of_trait = row.owner != NONE && h.decls.rows[checked row.owner.to_usize()].kind == NodeKind.Trait
+    // The head of a method of a trait is checked without the types that it has here.
+    let state = if is_of_trait { h.ask(s, id) } else { h.state(id) }
+    state == State.Right || state == State.NoViews
 }
 
 impl Checker {
@@ -234,6 +252,7 @@ impl Checker {
             uses_broken: false,
             skips_branch: false,
             is_open: false,
+            asks_std: false,
             pending: None,
             errors: List.new(),
             marked: List.new(),
@@ -258,6 +277,7 @@ impl Checker {
         self.uses_broken = false
         self.skips_branch = false
         self.is_open = false
+        self.asks_std = false
         self.pending = None
     }
 
@@ -272,7 +292,7 @@ impl Checker {
             let is_inout = param.kind == NodeKind.InoutParam || param.kind == NodeKind.InoutSelfParam
             let is_move = param.kind == NodeKind.MoveParam || param.kind == NodeKind.MoveSelfParam
             let copy = h.is_copy(s, ty)
-            if copy == Answer.Unknown || copy == Answer.Args { self.is_open = true }
+            if copy == Answer.Unknown { self.is_open = true }
             let name = if param.kind == NodeKind.SelfParam || param.kind == NodeKind.InoutSelfParam || param.kind == NodeKind.MoveSelfParam { names.SELF } else { param.a }
             let id = self.add_local(name, ty, if is_inout { hir.IS_INOUT | hir.IS_VAR } else if is_move { hir.IS_MOVE | hir.IS_VAR } else { 0 })
             if !is_move && copy != Answer.Yes { self.states[checked id.to_usize()] |= BORROWED }
@@ -644,8 +664,9 @@ impl Checker {
         let ty = self.ty(id)
         match h.is_copy(s, ty) {
             Answer.Yes => return Ok(id),
-            Answer.No => {}
-            _ => return Err(Fail.Open),
+            Answer.Unknown => return Err(Fail.Open),
+            // For a type parameter without the bound `Copy` it is a move, whatever its type is later.
+            _ => {}
         }
         var at = id
         while self.op(at) == Op.Field {

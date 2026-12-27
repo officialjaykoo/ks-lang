@@ -48,6 +48,7 @@ pub enum ErrorKind {
     Private, // `other` is the row
     NoMember, // `ty` has no associated type `name`
     NoTrait, // `ty` lacks the trait `other`, which type parameter `name` asks for
+    NoIo, // the same for parameter `name: Io`
     NoMarker, // the same for `Sendable` and `Sync`
     NotSendable, // `name` is `Mutex` or `RwLock`
     NoValue, // `ty` for `comptime` parameter `name`
@@ -210,14 +211,19 @@ impl Heads {
     pub fn reports(self, s: Sources, all: Names, move of_impls: List[(usize, Report)], move of_bodies: List[(usize, Report)]) -> List[(usize, Report)] {
         var reports = self.decls.reports(s.program, all)
         for r in of_impls.into_iter() { reports.push(move r) }
-        for e in self.errors {
-            if e.from == HIDDEN { continue }
+        // Those of generic heads come first, so that an error is about `T` and not about one of its types.
+        let count = self.errors.len()
+        for i in 0..count {
+            let e = self.errors[checked (i + self.first_by_bounds) % count]
+            if e.from == HIDDEN || (!self.all_declared && self.is_of_generic(s, e)) { continue }
             if e.from != NONE && !self.decls.broken.is_empty() {
                 let at = self.spot(s, e.row)
                 if self.says_broken(all, s.file(at.which).text(at.part, e.from, e.to, all)) { continue }
             }
             let row = self.decls.rows[checked e.row.to_usize()]
-            reports.push(((self.decls.module(row) - 1).to_usize(), self.report(e, s, all)))
+            let made = self.report(e, s, all)
+            if (i + self.first_by_bounds) % count >= self.first_by_bounds && !self.decls.broken.is_empty() && self.says_broken(all, made.message.as_str()) { continue }
+            reports.push(((self.decls.module(row) - 1).to_usize(), self.with_bounds_of(move made, e, s, all)))
         }
         for r in of_bodies.into_iter() { reports.push(move r) }
         // Sorting is stable, so the first one that was found stays in front.
@@ -238,6 +244,14 @@ impl Heads {
         // Such a type cannot be inferred where it is used.
         if has_unknown { kept.retain(fn(r) => r.1.code != Code.E0014) }
         kept
+    }
+
+    // Whether it is in a generic head or body: these are only checked if no declaration has an error.
+    fn is_of_generic(self, s: Sources, e: HeadError) -> bool {
+        let row = self.decls.rows[checked e.row.to_usize()]
+        if row.kind == NodeKind.Impl { return false }
+        let is_of_trait = row.owner != NONE && self.decls.rows[checked row.owner.to_usize()].kind == NodeKind.Trait
+        (!is_of_trait || e.from != NONE) && !is_size(e.kind) && self.is_by_bounds(s, e.row)
     }
 
     // Where a node is, or all of a row. An impl or trait goes on to its `}`, behind the members.
@@ -377,6 +391,10 @@ impl Heads {
                     hint = self.derive_label(e.fix, all)
                     if !own.is_empty() { hint.write_format(f"; or: {own}") }
                 }
+            }
+            ErrorKind.NoIo => {
+                code = Code.E0015
+                text.write_format(f"type `{ty}` does not implement trait `Io` (required by bound on `Io({name})`)")
             }
             ErrorKind.NotCopy => {
                 code = Code.E0063

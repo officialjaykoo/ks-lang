@@ -135,7 +135,8 @@ fn push_hint(name: Str, on: Str, inout known: List[String], inout hint: String) 
 }
 
 // The names of what `module` can call on a value whose type has this head, or, without `on_value`, on the type.
-fn push_names(h: Heads, s: Sources, module: u32, head: u32, on_value: bool, all: Names, inout known: List[String]) {
+// A type parameter `ty` has no head, but bounds.
+fn push_names(h: Heads, s: Sources, module: u32, head: u32, ty: u32, on_value: bool, all: Names, inout known: List[String]) {
     for id in 0..h.decls.rows.len().wrapping_to_u32() {
         let row = h.decls.rows[checked id.to_usize()]
         if row.kind != NodeKind.Fn || row.owner == NONE { continue }
@@ -143,10 +144,14 @@ fn push_names(h: Heads, s: Sources, module: u32, head: u32, on_value: bool, all:
         if name.starts_with("__") { continue }
         let owner = h.decls.rows[checked row.owner.to_usize()]
         if owner.kind == NodeKind.Trait {
-            if h.impls.of_trait(row.owner, head) == NONE && !impls.is_of_tuples(h.std_trait(row.owner), head) { continue }
+            if head == NONE {
+                if !h.any_bound(s, ty, fn(bound: u32) -> bool => bound == row.owner) { continue }
+            } else if h.impls.of_trait(row.owner, head) == NONE && !impls.is_of_tuples(h.std_trait(row.owner), head) {
+                continue
+            }
             if h.std_trait(row.owner) == names.DROP || (h.decls.module(owner) == STD && module != STD && owner.flags & decls.PUB == 0) { continue }
         } else {
-            if h.decls.module(row) != module && row.flags & decls.PUB == 0 { continue }
+            if head == NONE || (h.decls.module(row) != module && row.flags & decls.PUB == 0) { continue }
             var link = h.impls.first(head, row.name)
             while link != NONE && h.impls.row(link) != id { link = h.impls.next(link) }
             if link == NONE { continue }
@@ -190,7 +195,7 @@ pub fn push_method_hint(h: Heads, s: Sources, module: u32, ty: u32, on: Str, nam
         hint.push_str("only a task with a result has a `Task`: let the closure that `g.start` gets return a value")
         return
     }
-    if head == NONE {
+    if head == NONE && !types.is_param(h.pool.item(ty).kind) {
         hint.push_str("check the name, receiver type, or `use` imports")
         return
     }
@@ -202,19 +207,19 @@ pub fn push_method_hint(h: Heads, s: Sources, module: u32, ty: u32, on: Str, nam
     }
     var known = List[String].new()
     if head == impls.ARRAY {
-        push_names(h, s, module, impls.SLICE, true, all, &known)
+        push_names(h, s, module, impls.SLICE, ty, true, all, &known)
         if is_known(known[..], name) { hint.write_format(f"`[..]` makes a view, which has it: `xs[..].{name}(..)`") } else { push_hint(name, on, &known, &hint) }
         return
     }
-    push_names(h, s, module, head, false, all, &known)
+    push_names(h, s, module, head, ty, false, all, &known)
     if is_known(known[..], name) {
         hint.write_format(f"`{name}` belongs to the type, not to a value: `")
-        push_head(h, head, all, &hint)
+        if head == NONE { hint.push_str(on) } else { push_head(h, head, all, &hint) }
         hint.write_format(f".{name}(..)`")
         return
     }
     known.clear()
-    push_names(h, s, module, head, true, all, &known)
+    push_names(h, s, module, head, ty, true, all, &known)
     if is_iter { for id in names.FIRST_OF_ITER..names.LAST_OF_ITER + 1 { known.push(all.name(id).to_string()) } }
     push_hint(name, on, &known, &hint)
 }
@@ -222,13 +227,13 @@ pub fn push_method_hint(h: Heads, s: Sources, module: u32, ty: u32, on: Str, nam
 // For `Type.name()`.
 pub fn push_function_hint(h: Heads, s: Sources, module: u32, head: u32, name: Str, all: Names, inout hint: String) {
     var known = List[String].new()
-    push_names(h, s, module, head, true, all, &known)
+    push_names(h, s, module, head, NONE, true, all, &known)
     if is_known(known[..], name) {
         hint.write_format(f"`{name}` is called on a value, not on the type: `x.{name}(..)`")
         return
     }
     known.clear()
-    push_names(h, s, module, head, false, all, &known)
+    push_names(h, s, module, head, NONE, false, all, &known)
     if impls.is_row(head) && h.decls.rows[checked head.to_usize()].kind == NodeKind.Enum {
         let at = h.spot(s, head)
         let (from, count) = s.file(at.which).tree.inside(at.part, at.decl)

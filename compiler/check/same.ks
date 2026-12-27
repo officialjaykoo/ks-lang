@@ -80,15 +80,15 @@ impl Checker {
             if state & check.READ != 0 || (!d.hides && state & check.ASSIGNED == 0) { continue }
             let local = self.body.locals[checked d.local.to_usize()]
             match h.needs_drop(s, local.ty) {
-                Answer.Yes => continue,
                 Answer.No => {}
-                _ => return Err(Fail.Open),
+                Answer.Unknown => return Err(Fail.Open),
+                _ => continue,
             }
             let at = self.node(f, d.node)
             var e = BodyError.new(if d.hides { Wrong.Hides } else { Wrong.NeverRead }, at.first, at.last)
             e.name = local.name
             let item = h.pool.item(local.ty)
-            if item.kind == Kind.Declared && h.decls.rows[checked item.a.to_usize()].kind == NodeKind.Type { e.number = 1 }
+            if types.is_param(item.kind) || (item.kind == Kind.Declared && h.decls.rows[checked item.a.to_usize()].kind == NodeKind.Type) { e.number = 1 }
             return Err(self.fail(e))
         }
         Ok(())
@@ -98,9 +98,9 @@ impl Checker {
     // only be to end the access that it stands for.
     pub fn holds_guard(self, inout h: Heads, s: Sources, ty: u32) -> Result[bool, Fail] {
         match h.needs_drop(s, ty) {
-            Answer.Yes => {}
             Answer.No => return Ok(false),
-            _ => return Err(Fail.Open),
+            Answer.Unknown => return Err(Fail.Open),
+            _ => {}
         }
         if !h.is_second_class(s, ty)? { return Ok(false) }
         var seen = List[u32].new()

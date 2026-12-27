@@ -8,6 +8,7 @@ use check.head_errors.AssocError
 use check.head_errors.ErrorKind
 use check.heads.Fail
 use check.heads.Heads
+use check.heads.is_type
 use check.heads.Place
 use check.heads.Sources
 use check.heads.Spot
@@ -15,6 +16,7 @@ use check.heads.State
 use check.substs.Subst
 use check.types
 use check.types.Kind
+use parse.files.File
 use parse.tree.Node
 use parse.tree.NodeKind
 use parse.tree.NONE
@@ -58,6 +60,12 @@ impl Heads {
 
     // Whether the arguments of a type fulfil the bounds of its declaration, or of an impl for it.
     pub fn check_args(inout self, s: Sources, at: Place, id: u32, row: u32, ty: u32) -> Result[(), Fail] {
+        let module = self.decls.module(self.decls.rows[checked row.to_usize()])
+        self.check_args_of(s, at, id, row, ty, Subst(module: module, row: row, of: ty, of_trait: NONE, this: NONE, imp: NONE, method: NONE, other: NONE, own: NONE))
+    }
+
+    // The same for a method, where `by` also says what stands for the parameters around it.
+    pub fn check_args_of(inout self, s: Sources, at: Place, id: u32, row: u32, ty: u32, by: Subst) -> Result[(), Fail] {
         let of = self.spot(s, row)
         let module = self.decls.module(self.decls.rows[checked row.to_usize()])
         let (from, generics) = s.file(of.which).tree.generics(of.part, of.decl)
@@ -81,9 +89,17 @@ impl Heads {
                 self.lacks(s, at, if lang == names.SENDABLE || lang == names.SYNC { ErrorKind.NoMarker } else { ErrorKind.NoTrait }, id, generic.a, bound, arg)?
             }
         }
+        // Those behind `io: Io`.
+        if self.decls.rows[checked row.to_usize()].kind == NodeKind.Fn {
+            let io = self.decls.std_item(names.IO)
+            for i in number..self.pool.list(self.pool.item(ty)).len() {
+                let arg = bounds.arg_of(self, ty, i)
+                if !bounds.implements(&self, s, io, arg)? { self.lacks(s, at, ErrorKind.NoIo, id, self.hidden_param(s.file(of.which), of, row, i - number), io, arg)? }
+            }
+        }
         for g in 0..generics {
             let bound = s.file(of.which).tree.node(of.part, s.file(of.which).tree.number(of.part, from + g))
-            if bound.kind == NodeKind.AssocBound { self.check_assoc_arg(s, at, id, row, ty, of, module, bound)? }
+            if bound.kind == NodeKind.AssocBound { self.check_assoc_arg(s, at, id, row, ty, of, module, bound, by)? }
         }
         Ok(())
     }
@@ -108,7 +124,7 @@ impl Heads {
     }
 
     // The same for one bound of an associated type, like `I.Item: Show` or `I.Item = i64`.
-    fn check_assoc_arg(inout self, s: Sources, at: Place, id: u32, row: u32, ty: u32, of: Spot, module: u32, bound: Node) -> Result[(), Fail] {
+    fn check_assoc_arg(inout self, s: Sources, at: Place, id: u32, row: u32, ty: u32, of: Spot, module: u32, bound: Node, by: Subst) -> Result[(), Fail] {
         let owner_name = s.file(of.which).tree.number(of.part, bound.b)
         let owner = self.param_of(s.file(of.which), row, owner_name).1
         let arg = bounds.arg_of(self, ty, owner.to_usize())
@@ -126,7 +142,7 @@ impl Heads {
                 Ok(wanted) => wanted,
                 Err(_) => return Err(Fail.Open),
             }
-            let made = self.put(s, wanted, Subst(module: module, row: row, of: ty, of_trait: NONE, this: NONE, imp: NONE, method: NONE, other: NONE))?
+            let made = self.put(s, wanted, by)?
             if made != found { self.lacks_assoc(s, at, ErrorKind.AssocOther, id, owner_name, AssocError(name: bound.a, wanted: made, of: arg), found)? }
         }
         for b in 0..s.file(of.which).tree.number(of.part, bound.b + 2) {
@@ -141,9 +157,11 @@ impl Heads {
     // An argument does not fulfil a bound. One with a type parameter may do so where the head is used, if that is not the only
     // time it is checked.
     pub fn lacks(inout self, s: Sources, at: Place, kind: ErrorKind, id: u32, name: u32, other: u32, ty: u32) -> Result[(), Fail] {
-        if !at.is_shown && self.has_param(ty) {
+        // In a type with parameters, whether something is `Sendable` is only asked for each use.
+        let is_for_uses = (kind == ErrorKind.NoMarker || kind == ErrorKind.NotSendable) && is_type(self.decls.rows[checked at.row.to_usize()].kind)
+        if (!at.is_shown && self.has_param(ty)) || (is_for_uses && (self.has_param(ty) || !self.is_alone(s, at.row))) {
             self.needs = State.Needs
-            return Ok(())
+            return if self.has_param(ty) { Ok(()) } else { Err(Fail.Reported) }
         }
         let _ = self.fail(s, at, kind, id, name, other, ty)?
         Ok(())
@@ -164,6 +182,32 @@ impl Heads {
         let at = self.spot(s, item.a)
         let id = self.generic(s.file(at.which), at, item.b)
         id == NONE || s.file(at.which).tree.node(at.part, id).kind != NodeKind.ComptimeGeneric
+    }
+
+    // The name of parameter `number` of those that are written as `io: Io`.
+    fn hidden_param(self, file: File, at: Spot, row: u32, number: usize) -> u32 {
+        let (from, count) = file.tree.inside(at.part, at.decl)
+        var next = 0usize
+        for p in 0..count {
+            let param = file.tree.node(at.part, file.tree.number(at.part, from + p))
+            if !self.is_io(file, at.part, param, row) { continue }
+            if next == number { return param.a }
+            next += 1
+        }
+        names.NO_NAME
+    }
+
+    // How many type parameters a function has: those that are written, and behind them one for each `io: Io`.
+    pub fn own_params(self, s: Sources, row: u32) -> (u32, u32) {
+        let at = self.spot(s, row)
+        self.count_params(s.file(at.which), at, row)
+    }
+
+    fn count_params(self, file: File, at: Spot, row: u32) -> (u32, u32) {
+        let (from, count) = file.tree.inside(at.part, at.decl)
+        var hidden = 0u32
+        for p in 0..count { if self.is_io(file, at.part, file.tree.node(at.part, file.tree.number(at.part, from + p)), row) { hidden += 1 } }
+        (self.param_count(file, at.part, at.decl), hidden)
     }
 
     pub fn no_views(inout self) {

@@ -48,7 +48,7 @@ pub fn push_reports(inout of_bodies: Bodies, of_impls: Coherence, h: Heads, s: S
         while end < errors.len() && errors[end].row == row {
             let e = errors[end]
             end += 1
-            let made = report(e, of_bodies.missing[..], h, s, all)
+            let made = h.with_bounds(report(e, of_bodies.missing[..], h, s, all), row, s, all)
             if of_impls.may_hide(all, made.message.as_str()) {
                 of_bodies.states[checked row.to_usize()] = BodyState.Open
                 continue
@@ -681,6 +681,11 @@ fn report(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Names) -
             text.write_format(f"unknown struct `{name}`")
             hint.push_str("import the type/trait with `use` or check its spelling")
         }
+        Wrong.HidesType => {
+            code = Code.E0005
+            text.write_format(f"`{name}` is a type parameter here, not the type `{name}`")
+            hint.push_str("rename the type parameter")
+        }
         Wrong.CannotMake => {
             code = Code.E0021
             let row = h.decls.rows[checked e.number.to_usize()]
@@ -756,6 +761,21 @@ fn report(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Names) -
             hint.push_str("use C-ABI-compatible types (`*T`, primitives, `@c` structs by `*S`, `extern \"C\" fn(...)`), and pass `Str`/`Bytes`/`Slice` via `.as_ptr()` and `.len()`")
         }
         Wrong.NoTypeArgs => text.write_format(f"`{name}` does not take type arguments"),
+        Wrong.FnTypeArgs => {
+            code = Code.E0014
+            text.write_format(f"function `{name}` expects {e.number} type argument(s), got {e.other}")
+            hint.push_str(TYPE_ARGS)
+        }
+        Wrong.UnknownFnArg => {
+            code = Code.E0014
+            push_unknown(h, s, e, all, "", &text)
+            hint.push_str(TYPE_ARGS)
+        }
+        Wrong.UnknownMethodArg => {
+            code = Code.E0014
+            push_unknown(h, s, e, all, if e.node == NONE { "x" } else { all.name(h.decls.rows[checked e.node.to_usize()].name) }, &text)
+            hint.push_str(TYPE_ARGS)
+        }
         Wrong.PtrOf => text.push_str("`ptr_of` expects a single `&place` argument (e.g. `ptr_of(&x)`)"),
         Wrong.UselessForCall => {
             code = Code.E0047
@@ -989,4 +1009,15 @@ fn literal(file: File, part: tree.Part, token: u32) -> u128 {
         return file.inner.ints[checked t.value.to_usize()].value
     }
     file.tokens.ints[checked file.tokens.list[checked (part.token + token).to_usize()].value.to_usize()].value
+}
+
+// A type parameter of a function that nothing says. `on` is what stands in front of the `.`.
+fn push_unknown(h: Heads, s: Sources, e: BodyError, all: Names, on: Str, inout text: String) {
+    let of = h.spot(s, e.other)
+    let id = h.generic(s.file(of.which), of, e.number)
+    let param = if id == NONE { "Io" } else { all.name(s.file(of.which).tree.node(of.part, id).a) }
+    let name = all.name(e.name)
+    text.write_format(f"cannot infer type parameter `{param}` for `{name}`; specify it explicitly (e.g. `{on}")
+    if on != "" { text.push_str(".") }
+    text.write_format(f"{name}[T](...)`)")
 }

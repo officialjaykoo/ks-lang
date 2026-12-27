@@ -140,7 +140,11 @@ def difference(ks, rust):
     has_unknown = any('code: "E0005"' in e for e in later)
     # Of a body that is open KS may not know the first place where a variable that cannot change is changed.
     unknown = [(name, area, e[1]) for e in missing if is_open[e] for name in immutable(e) for area in area_of(e[0], e[1]) if area[0] == 'open']
+    # Rust checks what has type parameters only if all constants are right, and those wait for job 15.
+    has_wrong_constant = any(x[:2] == ('open', 'comptime') for e in rust.errors for x in area_of(e[0], e[1]))
     for e in ks.errors:
+        if e not in is_open and has_wrong_constant and any(x[1] in ('type', 'function', 'body') for x in area_of(e[0], e[1])):
+            continue
         if e not in is_open and any(name in immutable(e) and area in area_of(e[0], e[1]) and at < e[1] for name, area, at in unknown):
             continue
         if e not in is_open and has_unknown and 'code: "E0014"' in e[2]:
@@ -1701,6 +1705,197 @@ def method_programs():
     return {f'bench/sema/modules/method{i:05}.ks': t for i, t in enumerate(texts)}
 
 
+GENERIC_FIXTURE = """trait Shape {
+    fn area(self) -> i64
+    fn twice(self) -> i64 { self.area() + self.area() }
+    fn grow(inout self, by: i64)
+    fn eat(move self) -> i64
+    fn make(x: i64) -> Self
+    fn with[U: Show](self, u: U) -> i64
+}
+trait Holds {
+    type Item
+    fn first(self) -> Self.Item
+}
+@derive(Copy, Eq, Ord)
+type Small { a: i64 }
+type Owner { name: String }
+impl Shape for Small {
+    fn area(self) -> i64 { self.a }
+    fn grow(inout self, by: i64) { self.a += by }
+    fn eat(move self) -> i64 { 1 }
+    fn make(x: i64) -> Small { Small(a: x) }
+    fn with[U: Show](self, u: U) -> i64 { 2 }
+}
+impl Holds for Small {
+    type Item = i64
+    fn first(self) -> i64 { self.a }
+}
+type P[T] { v: T, n: i64 }
+type Q[T: Shape] { v: T }
+enum E[T] { One(T), Two(T, i64), Non }
+impl[T] P[T] {
+    fn new(move v: T) -> P[T] { P(v: move v, n: 1) }
+    fn num(self) -> i64 { self.n }
+    fn set(inout self, n: i64) { self.n = n }
+    fn pair[U: Copy](self, u: U) -> (U, i64) { (u, self.n) }
+}
+impl[T: Copy] P[T] { fn val(self) -> T { self.v } }
+impl[T: Shape] Shape for P[T] {
+    fn area(self) -> i64 { self.v.area() }
+    fn grow(inout self, by: i64) { self.v.grow(by) }
+    fn eat(move self) -> i64 { 3 }
+    fn make(x: i64) -> P[T] { loop {} }
+    fn with[U: Show](self, u: U) -> i64 { self.v.with(u) }
+}
+fn same[T: Copy](x: T) -> T { x }
+fn area_of[T: Shape](x: T) -> i64 { x.area() }
+fn less[T: Ord](x: T, y: T) -> bool { x < y }
+fn first_of[T: Copy](x: T, y: i64) -> T { x }
+fn count[I: Iter](move it: I) -> i64 {
+    var n = 0
+    for _ in it { n += 1 }
+    n
+}
+fn say(io: Io, n: i64) { io.println(f"{n}") }
+fn say_all[T: Show](io: Io, x: T) { io.println(f"{x}") }
+"""
+
+
+class Generics:
+    """Functions with type parameters. Each type of `types` can be a local; `ty` and `value` go by the text of a type."""
+
+    def __init__(self, r, wrong):
+        self.r, self.wrong = r, wrong
+
+    def function(self, number):
+        r = self.r
+        bounds = ['', '', ': Copy', ': Shape', ': Ord', ': Eq', ': Copy + Shape', ': Copyable', ': Show', ': Copy + Ord', ': Holds', ': Hash + Eq', ': Add', ': Iter']
+        self.params = {'T': r.choice(bounds)}
+        if r.random() < 0.35:
+            self.params['U'] = r.choice(bounds)
+        self.base = list(self.params) + ['i64', 'Str', 'bool', 'Small']
+        generics = [k + b for k, b in self.params.items()]
+        for k, b in self.params.items():
+            if b in (': Holds', ': Iter'):
+                extra = r.random()
+                self.base.append(k + '.Item')
+                if extra < 0.3:
+                    generics.append(f'{k}.Item = i64')
+                elif extra < 0.6:
+                    generics.append(f'{k}.Item: {r.choice(["Copy", "Show", "Shape"])}')
+        self.io = r.random() < 0.2
+        self.locals = []
+        args = ['io: Io'] if self.io else []
+        for i in range(r.randint(1, 4)):
+            ty = self.ty(2) if i else r.choice(list(self.params))
+            mark = r.choice(['', '', '', 'inout ', 'move '])
+            self.locals.append((f'a{i}', ty, mark == 'inout '))
+            args.append(f'{mark}a{i}: {ty}')
+        result = self.ty(1)
+        body = [self.stmt() for _ in range(r.randint(0, 3))]
+        return f'fn f{number}[{", ".join(generics)}]({", ".join(args)}) -> {result} {{\n' + ''.join(f'    {line}\n' for line in [*body, self.value(result, 2)]) + '}'
+
+    def ty(self, depth):
+        r = self.r
+        if depth == 0 or r.random() < 0.6:
+            return r.choice(self.base)
+        inner = self.ty(depth - 1)
+        return r.choice([f'P[{inner}]', f'P[{inner}]', f'E[{inner}]', f'Option[{inner}]', f'List[{inner}]', f'({inner}, i64)', f'Slice[{inner}]', f'Q[{inner}]', f'Array[{inner}, 2]'])
+
+    def value(self, ty, depth):
+        r = self.r
+        if r.random() < self.wrong:
+            ty = self.ty(1)
+        known = [n for n, t, _ in self.locals if t == ty]
+        choices = [f'{n}' for n in known] * 2 + [f'{n}.copy()' for n in known] + [f'move {n}' for n in known[:1] if depth < 2]
+        for n, t, _ in self.locals:
+            if t in (f'P[{ty}]', f'Q[{ty}]'):
+                choices += [f'{n}.v', f'{n}.val()']
+            if t in (f'List[{ty}]', f'Slice[{ty}]', f'Array[{ty}, 2]'):
+                choices += [f'{n}[0]']
+            if t == f'({ty}, i64)':
+                choices += [f'{n}.0']
+            if t == f'Option[{ty}]':
+                choices += [f'{n}.unwrap()', f'{n}.unwrap_or({self.simple(ty)})', f'match {n} {{ Some(x) => x, None => {self.simple(ty)} }}']
+            if t == f'E[{ty}]':
+                choices += [f'match {n} {{ E.One(x) => x, E.Two(x, _) => x, E.Non => {self.simple(ty)} }}']
+            if ty == 'i64':
+                choices += [f'{n}.area()', f'{n}.twice()', f'area_of({n})', f'{n}.with({self.simple("i64")})'] if self.has(t, 'Shape') or r.random() < 0.1 else []
+                choices += [f'{n}.num()'] if t.startswith('P[') else []
+                choices += [f'{n}.eat()'] if r.random() < 0.1 else []
+                choices += [f'count({n})', f'count(move {n})'] if self.has(t, 'Iter') else []
+            if ty == 'bool' and (self.has(t, 'Ord') or self.has(t, 'Eq') or r.random() < 0.1):
+                other = r.choice([x for x, y, _ in self.locals if y == t])
+                choices += [f'{n} < {other}', f'{n} == {other}', f'less({n}, {other})', f'!({n} != {other})']
+            if ty == t + '.Item':
+                choices += [f'{n}.first()']
+        if depth > 0:
+            v = lambda t: self.value(t, depth - 1)
+            choices += [f'if {v("bool")} {{ {v(ty)} }} else {{ {v(ty)} }}', f'same({v(ty)})', f'first_of({v(ty)}, {v("i64")})', f'P(v: {v(ty)}, n: 1).v', f'P.new({v(ty)}).val()', f'same[{ty}]({v(ty)})']
+            inner = ty[ty.index('[') + 1:-1] if '[' in ty else None
+            if ty.startswith('P['):
+                choices += [f'P(v: {v(inner)}, n: {v("i64")})', f'P.new({v(inner)})', f'P[{inner}].new({v(inner)})', f'P[{inner}](v: {v(inner)}, n: 2)'] * 2
+            if ty.startswith('Q['):
+                choices += [f'Q(v: {v(inner)})'] * 3
+            if ty.startswith('E['):
+                choices += [f'E.One({v(inner)})', f'E.Two({v(inner)}, 1)', 'E.Non', f'E[{inner}].Non'] * 2
+            if ty.startswith('Option['):
+                choices += [f'Some({v(inner)})', 'None'] * 2
+            if ty.startswith('List['):
+                choices += ['List.new()', f'List[{inner}].new()'] * 2
+            if ty.startswith('('):
+                choices += [f'({v(ty[1:-6])}, {v("i64")})'] * 3
+            if ty.startswith('Array['):
+                choices += [f'[{v(inner[:-3])}, {v(inner[:-3])}]'] * 3
+            if ty in self.params:
+                choices += [f'{ty}.make({v("i64")})'] if r.random() < 0.3 else []
+                choices += [f'{v(ty)} + {v(ty)}'] if self.params[ty] == ': Add' else []
+        return r.choice(choices) if choices and (depth > 0 or r.random() < 0.7) else self.simple(ty)
+
+    def has(self, ty, bound):
+        return bound in self.params.get(ty, '') or (ty == 'Small' and bound in ('Shape', 'Ord', 'Eq')) or (ty == 'i64' and bound in ('Ord', 'Eq'))
+
+    def simple(self, ty):
+        fixed = {'i64': '7', 'Str': '"s"', 'bool': 'true', 'Small': 'Small(a: 1)'}
+        return fixed.get(ty) or next((n for n, t, _ in self.locals if t == ty), 'loop {}')
+
+    def stmt(self):
+        r = self.r
+        kind, name = r.random(), f'l{len(self.locals)}'
+        if kind < 0.4:
+            ty, is_var = self.ty(1), r.random() < 0.4
+            made = f'{"var" if is_var else "let"} {name}{f": {ty}" if r.random() < 0.5 else ""} = {self.value(ty, 2)}'
+            self.locals.append((name, ty, is_var))
+            return made
+        n, ty, _ = r.choice(self.locals)
+        if kind < 0.5:
+            return f'{n} = {self.value(ty, 1)}'
+        if kind < 0.6:
+            return r.choice([f'{n}.grow({self.value("i64", 1)})', f'{n}.set(3)', f'{n}.push({self.value("T", 1)})', f'{n}.n = 4', f'let _ = {n}.pair({self.value("i64", 1)})', f'let _ = {n}.pair[bool](true)', f'let _ = {n}.foo()'])
+        if kind < 0.7:
+            return f'for x in {n}{r.choice(["", "", ".iter()", "[..]"])} {{ let _ = x{r.choice(["", ".area()", ".v", " + 1", ".copy()"])} }}'
+        if kind < 0.8:
+            return f'let _ = f{r.randint(0, 3)}({", ".join(self.value(self.ty(1), 1) for _ in range(r.randint(1, 3)))})'
+        if kind < 0.9:
+            io = 'io, ' if self.io or r.random() < 0.1 else ''
+            return r.choice([f'say({io}{self.value("i64", 1)})', f'say_all({io}{n})', f'io.println(f"{{{n}}}")'])
+        return f'if {self.value("bool", 1)} {{ return {self.value("i64", 1)} }}'
+
+
+def generic_programs():
+    """Functions with type parameters, and calls of them. In every third program there are few mistakes."""
+    r = random.Random(12)
+    texts = {}
+    for i in range(1500):
+        g = Generics(r, 0.01 if i % 3 == 0 else 0.08)
+        parts = [g.function(n) for n in range(r.randint(1, 4))]
+        calls = [f'    let _ = f{n}({", ".join(r.choice(["1", "Small(a: 2)", "true", chr(34) + "t" + chr(34), "P(v: 1, n: 2)", "Some(3)", "[1, 2][..]", "(1, 2)", "E.One(4)"]) for _ in range(r.randint(1, 3)))})'
+                 for n in range(len(parts)) if r.random() < 0.6]
+        texts[f'bench/sema/modules/generic{i:05}.ks'] = GENERIC_FIXTURE + '\n'.join(parts) + '\nfn main() {\n' + '\n'.join(calls) + '\n}\n'
+    return texts
+
+
 def heads(mutants):
     build()
     os.chdir(parser.ROOT)
@@ -1774,6 +1969,7 @@ def inputs_of(mutants):
     inputs['loops'] = loop_programs()
     inputs['matches'] = match_programs()
     inputs['methods'] = method_programs()
+    inputs['generics'] = generic_programs()
     return inputs
 
 

@@ -10,8 +10,8 @@
 //     heads.ask(sources, row)           // `State`; the ids are in `heads.of(row)`
 //
 // A head ends at its first error, as in Rust, so what fails must be known exactly. Where a check is not there yet, the
-// result is `Open`: maybe wrong, and nothing behind it is looked at. Errors in a head with type parameters are not
-// recorded: whether and how Rust shows them depends on the uses in bodies.
+// result is `Open`: maybe wrong, and nothing behind it is looked at. A head with type parameters is checked once, for all types that
+// its bounds allow: see `is_by_bounds`.
 
 use base.names
 use check.abilities
@@ -30,6 +30,7 @@ use check.impls
 use check.impls.Impls
 use check.scopes
 use check.shown_types
+use check.by_bounds
 use check.sizes
 use check.sizes.MOST_OPEN
 use check.sizes.Size
@@ -137,6 +138,10 @@ pub type Heads {
     pub results: List[HeadResult],
     pub lists: List[u32],
     pub errors: List[HeadError],
+    // The errors from here on are those of heads with type parameters. They are not shown if a declaration has an error.
+    pub first_by_bounds: usize,
+    // Whether all names were right before the heads of functions and types were checked. Only then are those with type parameters.
+    pub all_declared: bool,
     // By row, where each of them is in `members`, which has them in the order of the declaration.
     member_lists: Map[u32, Members],
     members: List[Member],
@@ -197,6 +202,8 @@ impl Heads {
             results: List[HeadResult].filled(count, HeadResult(state: State.New, start: 0, count: 0)),
             lists: List.new(),
             errors: List.new(),
+            first_by_bounds: 0,
+            all_declared: false,
             member_lists: Map.new(),
             members: List.new(),
             member_names: Map.new(),
@@ -242,6 +249,9 @@ impl Heads {
             let row = self.decls.rows[checked id.to_usize()]
             if row.kind == NodeKind.ComptimeLet && self.is_whole(s, id) && self.ask(s, id) == State.Wrong { self.decls.break_name(id) }
         }
+        // Whether an attribute is right is not known yet.
+        self.all_declared = self.decls.broken.is_empty()
+        for id in first..self.count() { if self.decls.rows[checked id.to_usize()].owner == NONE && !self.is_whole(s, id) { self.all_declared = false } }
         for id in first..self.count() {
             let row = self.decls.rows[checked id.to_usize()]
             let is_checked = row.owner == NONE && (is_type(row.kind) || row.kind == NodeKind.Fn || row.kind == NodeKind.ExternFn)
@@ -261,6 +271,8 @@ impl Heads {
                 if !self.is_whole(s, id) || !self.check_in_trait(s, member) { self.decls.mark(member, decls.OPEN) }
             }
         }
+        self.first_by_bounds = self.errors.len()
+        if self.all_declared { for id in first..self.count() { self.check_by_bounds(s, id) } }
     }
 
     // The derived impls of a type that is wrong are wrong too, and hide the names in them.
@@ -349,12 +361,7 @@ impl Heads {
             if self.has_param(ty) { return Err(Fail.Open) }
         }
         if !has_values { return Ok(0) }
-        for g in 0..generics {
-            let generic = file.tree.node(at.part, file.tree.number(at.part, from + g))
-            if generic.kind != NodeKind.AssocBound { continue }
-            let ty = file.tree.number(at.part, generic.b + 1)
-            if ty != NONE { let _ = self.resolve(s, file, at, ty)? }
-        }
+        self.check_equals(s, file, at, spot.decl)?
         let (params, count) = file.tree.inside(at.part, spot.decl)
         for p in 0..count {
             let param = file.tree.node(at.part, file.tree.number(at.part, params + p))
@@ -381,7 +388,7 @@ impl Heads {
     }
 
     // The bounds of a type parameter, and those of its associated types.
-    fn check_bounds(inout self, s: Sources, file: File, at: Place, spot: Spot, id: u32) -> Result[u32, Fail] {
+    pub fn check_bounds(inout self, s: Sources, file: File, at: Place, spot: Spot, id: u32) -> Result[u32, Fail] {
         let generic = file.tree.node(at.part, id)
         let (from, generics) = file.tree.generics(at.part, spot.decl)
         let count = file.tree.number(at.part, generic.b)
@@ -436,7 +443,7 @@ impl Heads {
     }
 
     // Whether the associated types of an impl are right: Rust asks for them before each method.
-    fn are_right(inout self, s: Sources, id: u32, end: u32) -> bool {
+    pub fn are_right(inout self, s: Sources, id: u32, end: u32) -> bool {
         if !self.is_of_trait(s, id + 1) { return true }
         for member in id + 1..end {
             if self.decls.rows[checked member.to_usize()].kind != NodeKind.AssocType { continue }
@@ -591,21 +598,26 @@ impl Heads {
         let part = s.file(which).tree.parts[checked self.decls.part(id)]
         let decl = s.file(which).tree.declaration(part)
         let module = self.decls.module(row)
-        let is_shown = module != STD && (row.kind == NodeKind.Impl || row.kind == NodeKind.ComptimeLet || self.is_alone(s, id))
+        let is_by_bounds = self.is_by_bounds(s, id) && self.decls.rows[checked (if row.owner == NONE { id } else { row.owner }).to_usize()].kind != NodeKind.Trait
+        let is_shown = module != STD && (row.kind == NodeKind.Impl || row.kind == NodeKind.ComptimeLet || is_by_bounds || self.is_alone(s, id))
         let at = Place(row: id, module: module, part: part, is_shown: is_shown, is_form: false)
         self.results[checked id.to_usize()].state = State.Running
         let (base, needs, is_loose) = (self.parts.len(), self.needs, self.is_loose)
         self.needs = State.Right
         if row.kind != NodeKind.Impl && !self.is_alone(s, id) { self.is_loose = true }
-        let made = match row.kind {
-            NodeKind.Fn => self.signature(s, s.file(which), at, decl),
-            NodeKind.ExternFn => self.c_signature(s, s.file(which), at, decl),
-            NodeKind.Type => self.fields(s, s.file(which), at, decl),
-            NodeKind.Enum => self.variants(s, s.file(which), at, decl),
-            NodeKind.Impl => self.target(s, s.file(which), at, decl),
-            NodeKind.ComptimeLet => self.constant(s, s.file(which), at, decl),
-            NodeKind.AssocType => self.assoc_type(s, s.file(which), at, decl),
-            _ => Err(Fail.Open),
+        let of_bounds = if is_by_bounds { self.check_generics(s, s.file(which), at, Spot(which: which, part: part, decl: decl)) } else { Ok(()) }
+        let made = match of_bounds {
+            Err(fail) => Result[u32, Fail].Err(fail),
+            Ok(_) => match row.kind {
+                NodeKind.Fn => self.signature(s, s.file(which), at, decl),
+                NodeKind.ExternFn => self.c_signature(s, s.file(which), at, decl),
+                NodeKind.Type => self.fields(s, s.file(which), at, decl),
+                NodeKind.Enum => self.variants(s, s.file(which), at, decl),
+                NodeKind.Impl => self.target(s, s.file(which), at, decl),
+                NodeKind.ComptimeLet => self.constant(s, s.file(which), at, decl),
+                NodeKind.AssocType => self.assoc_type(s, s.file(which), at, decl),
+                _ => Err(Fail.Open),
+            },
         }
         self.is_loose = is_loose
         var state = state_of(made)

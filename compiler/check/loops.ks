@@ -201,7 +201,10 @@ impl Checker {
         let item = h.pool.item(ty)
         let of = if self.is_list(h, ty) { h.pool.list(item)[checked 0] } else if item.kind == Kind.Slice || item.kind == Kind.SliceMut { item.a } else { NONE }
         if of == NONE || !self.is_place(made) || self.is_from_call(made) || !self.is_std_method(h, s, ty, names.ITER)? { return Ok(None) }
-        if !self.has_columns(h, s, ty) && h.is_copy(s, of) != Answer.No { return Ok(None) }
+        if !self.has_columns(h, s, ty) {
+            let copy = h.is_copy(s, of)
+            if copy == Answer.Yes || copy == Answer.Unknown { return Ok(None) }
+        }
         Ok(Some(self.for_place(&h, s, f, node, at, names_of, made, false)?))
     }
 
@@ -280,7 +283,7 @@ impl Checker {
         let row = std_method(h, self.std.list, names.ITER)
         if row == NONE { return Err(Fail.Open) }
         var all = List[u32].new()
-        lookup.push_types(&h, s, lookup.Method(row: row, of: NONE, imp: h.decls.rows[checked row.to_usize()].owner), ty, &all)?
+        lookup.push_types(&h, s, lookup.Method(row: row, of: NONE, imp: h.decls.rows[checked row.to_usize()].owner, own: NONE), ty, &all)?
         self.std_call(&h, self.std.list, names.ITER, h.pool.list(h.pool.item(ty))[checked 0], list, all[checked 0], at)
     }
 
@@ -336,8 +339,8 @@ impl Checker {
     fn lend(inout self, inout h: Heads, s: Sources, local: u32) -> Result[(), Fail] {
         match h.is_copy(s, self.body.locals[checked local.to_usize()].ty) {
             Answer.Yes => {}
-            Answer.No => { self.states[checked local.to_usize()] |= check.BORROWED }
-            _ => return Err(Fail.Open),
+            Answer.Unknown => return Err(Fail.Open),
+            _ => { self.states[checked local.to_usize()] |= check.BORROWED }
         }
         Ok(())
     }
@@ -386,7 +389,7 @@ impl Checker {
         let of = h.decls.std_item(names.ITER_TRAIT)
         if !bounds.implements(&h, s, of, ty)? { return Err(self.not_a_loop(&h, s, at, ty)) }
         var all = List[u32].new()
-        match lookup.of_trait(h, s, of, ty, names.NEXT) {
+        match self.of_trait(h, s, of, ty, names.NEXT)? {
             Some(method) => lookup.push_types(&h, s, method, ty, &all)?,
             None => return Err(Fail.Open),
         }
@@ -535,6 +538,9 @@ fn holds_io(inout h: Heads, s: Sources, ty: u32, inout seen: List[u32]) -> Resul
         Kind.Array => return holds_io(&h, s, item.a, &seen),
         Kind.LetPlace => return holds_io(&h, s, item.a, &seen),
         Kind.InoutPlace => return holds_io(&h, s, item.a, &seen),
+        Kind.Lent => return holds_io(&h, s, item.a, &seen),
+        Kind.Param => return bounds.implements(&h, s, h.decls.std_item(names.IO), ty),
+        Kind.Member => return bounds.implements(&h, s, h.decls.std_item(names.IO), ty),
         Kind.Declared => { if bounds.implements(&h, s, h.decls.std_item(names.IO), ty)? { return Ok(true) } }
         Kind.Tuple => {}
         _ => return Ok(false),

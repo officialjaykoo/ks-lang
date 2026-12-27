@@ -21,6 +21,7 @@ use check.hir.Op
 use check.mistakes
 use check.mistakes.BodyError
 use check.mistakes.Wrong
+use check.substs.Subst
 use check.types
 use check.types.Kind
 use parse.files.File
@@ -71,6 +72,28 @@ pub type Callee {
     pub skip: u32,
 }
 
+// Whose type arguments are looked for. `skip` is 1 for a method with a `self`, and the errors are those for a wrong number and for one
+// that is not known.
+@derive(Copy)
+pub type TypeArgs {
+    pub row: u32,
+    pub skip: u32,
+    pub name: u32,
+    pub wrong: Wrong,
+    pub unknown: Wrong,
+    // The type in front of the `.`, or `NONE`.
+    pub owner: u32,
+}
+
+// What a call gives: where the nodes of its `types` and of its `count` arguments are.
+@derive(Copy)
+pub type Written {
+    pub types_from: u32,
+    pub types: u32,
+    pub from: u32,
+    pub count: u32,
+}
+
 // `checked` in front of an argument, for parameter `number` of `callee`. The function has to require something of it.
 @derive(Copy)
 pub type MarkedArg {
@@ -85,14 +108,15 @@ pub type MarkedArg {
 comptime let PEEKED: usize = 4
 
 fn is_plain_copy(kind: Kind, ty: u32) -> bool {
-    ty == types.UNIT || (ty >= types.BOOL && ty <= types.F64) || kind == Kind.Ptr || kind == Kind.CFnType || kind == Kind.LetPlace || kind == Kind.InoutPlace || kind == Kind.Simd || kind == Kind.Mask
+    ty == types.UNIT || (ty >= types.BOOL && ty <= types.F64) || kind == Kind.Ptr || kind == Kind.CFnType || types.is_place(kind) || kind == Kind.Simd || kind == Kind.Mask
 }
 
 pub fn is_callable(kind: Kind) -> bool {
-    kind == Kind.Closure || kind == Kind.FnItem || kind == Kind.BoxedFn || kind == Kind.CFnType || kind == Kind.FnType || kind == Kind.LetPlace || kind == Kind.InoutPlace
+    kind == Kind.Closure || kind == Kind.FnItem || kind == Kind.BoxedFn || kind == Kind.CFnType || kind == Kind.FnType || types.is_place(kind)
 }
 
-// Finds what stands for the parameters of `row` in `pattern`, so that it is `ty`. The first type for each one counts.
+// Finds what stands for the parameters of `row` in `pattern`, so that it is `ty`. The first type for each one counts. As in Rust, a
+// pointer or a function says nothing.
 pub fn unify(h: Heads, row: u32, pattern: u32, ty: u32, inout found: List[u32]) {
     let (p, t) = (h.pool.item(pattern), h.pool.item(ty))
     if p.kind == Kind.Param {
@@ -103,7 +127,6 @@ pub fn unify(h: Heads, row: u32, pattern: u32, ty: u32, inout found: List[u32]) 
     match p.kind {
         Kind.Slice => unify(h, row, p.a, t.a, &found),
         Kind.SliceMut => unify(h, row, p.a, t.a, &found),
-        Kind.Ptr => unify(h, row, p.a, t.a, &found),
         Kind.Array => {
             unify(h, row, p.a, t.a, &found)
             unify(h, row, p.b, t.b, &found)
@@ -118,9 +141,6 @@ pub fn unify(h: Heads, row: u32, pattern: u32, ty: u32, inout found: List[u32]) 
         }
         Kind.Declared => { if p.a == t.a { unify_lists(h, row, p, t, &found) } }
         Kind.Tuple => unify_lists(h, row, p, t, &found),
-        Kind.FnType => unify_lists(h, row, p, t, &found),
-        Kind.CFnType => unify_lists(h, row, p, t, &found),
-        Kind.BoxedFn => unify_lists(h, row, p, t, &found),
         _ => {}
     }
 }
@@ -259,10 +279,25 @@ impl Checker {
         Ok(self.add(Op.Variant, start, variant.number, ty, node))
     }
 
+    // A type parameter with the name of the type `row` hides it.
+    pub fn check_hides(inout self, h: Heads, f: File, at: tree.Node, named: Named, row: u32) -> Result[(), Fail] {
+        if row == NONE || named.qualifier != names.NO_NAME { return Ok(()) }
+        let (of, number) = h.param_of(f, self.body.row, named.name)
+        if of == NONE { return Ok(()) }
+        let part = f.tree.parts[checked h.decls.part(of)]
+        let (from, count) = f.tree.generics(part, f.tree.declaration(part))
+        for g in 0..count {
+            let generic = f.tree.node(part, f.tree.number(part, from + g))
+            if generic.kind == NodeKind.Generic && generic.a == named.name { return Err(self.wrong_name(Wrong.HidesType, at, named.name)) }
+        }
+        Ok(())
+    }
+
     // `P(x: 1)`, `mod.P(x: 1)`. For a name that is no type, what else was meant.
     pub fn struct_lit(inout self, inout h: Heads, s: Sources, f: File, id: u32, named: Named, from: u32, count: u32, want: u32) -> Result[u32, Fail] {
         let node = self.node(f, id)
         let row = h.find_type_or_none(s, self.place(), id, named.name, named.qualifier)?
+        self.check_hides(h, f, node, named, row)?
         if row != NONE && h.decls.rows[checked row.to_usize()].kind == NodeKind.Type {
             return self.made(&h, s, f, id, Made(row: row, variant: None), named, from, count, want)
         }
@@ -542,7 +577,7 @@ impl Checker {
             if self.private[checked name.to_usize()] { return Err(Fail.Open) }
             return Err(self.wrong_name(Wrong.UndefinedFn, node, name))
         }
-        self.call_fn(&h, s, f, id, row, named, from, count)
+        self.call_fn(&h, s, f, id, row, named, from, count, want)
     }
 
     // A function that the compiler knows.
@@ -574,7 +609,7 @@ impl Checker {
     }
 
     // A function with a row.
-    pub fn call_fn(inout self, inout h: Heads, s: Sources, f: File, id: u32, row: u32, named: Named, from: u32, count: u32) -> Result[u32, Fail] {
+    pub fn call_fn(inout self, inout h: Heads, s: Sources, f: File, id: u32, row: u32, named: Named, from: u32, count: u32, want: u32) -> Result[u32, Fail] {
         let node = self.node(f, id)
         let at = h.spot(s, row)
         let name = h.decls.rows[checked row.to_usize()].name
@@ -587,7 +622,13 @@ impl Checker {
         } else {
             if (name == names.MAIN && module == 1) || h.has_attribute(s, row, names.TEST) { return Err(self.wrong_name(Wrong.ProgramStart, node, name)) }
             if s.file(at.which).tree.number(at.part, at.decl.b) & tree.UNSAFE != 0 && !is_unsafe { return Err(self.wrong_name(Wrong.UnsafeCall, node, name)) }
-            if named.count > 0 || !h.is_alone(s, row) { return Err(Fail.Open) }
+            let (written, hidden) = h.own_params(s, row)
+            if written + hidden > 0 { return self.call_generic(&h, s, f, id, row, named, from, count, want) }
+            if !h.is_alone(s, row) { return Err(Fail.Open) }
+            if named.count > 0 {
+                for i in 0..named.count { let _ = h.argument(s, f, self.place(), f.tree.number(self.part, named.from + i))? }
+                return Err(self.wrong_count(Wrong.FnTypeArgs, node, name, 0, named.count))
+            }
         }
         let state = h.ask(s, row)
         if state == State.Wrong { return Err(Fail.Reported) }
@@ -599,6 +640,100 @@ impl Checker {
         let callee = h.pool.end(Kind.FnItem, row)
         let start = self.end_list(base)
         Ok(self.add(Op.Call, callee, start, h.of(row)[checked 0], node))
+    }
+
+    // The same with type parameters: their arguments are written, or follow from the type that is needed and from the arguments.
+    fn call_generic(inout self, inout h: Heads, s: Sources, f: File, id: u32, row: u32, named: Named, from: u32, count: u32, want: u32) -> Result[u32, Fail] {
+        if has_later_params(h, s, row) { return Err(Fail.Open) }
+        let node = self.node(f, id)
+        let name = h.decls.rows[checked row.to_usize()].name
+        let at = h.spot(s, row)
+        let params = s.file(at.which).tree.inside(at.part, at.decl).1
+        if named.count == 0 && count != params { return Err(self.wrong_count(Wrong.ArgCount, node, name, params, count)) }
+        let state = h.ask(s, row)
+        if state != State.Right && state != State.NoViews { return Err(Fail.Open) }
+        let base = self.waiting.len()
+        let of = TypeArgs(row: row, skip: 0, name: name, wrong: Wrong.FnTypeArgs, unknown: Wrong.UnknownFnArg, owner: NONE)
+        let by = Subst(module: h.decls.module(h.decls.rows[checked row.to_usize()]), row: NONE, of: NONE, of_trait: NONE, this: NONE, imp: NONE, method: row, other: NONE, own: NONE)
+        let own = self.type_args(&h, s, f, node, of, by, Written(types_from: named.from, types: named.count, from: from, count: count), want)?
+        h.pool.start()
+        for i in 0..h.pool.list(h.pool.item(own.0)).len() { h.pool.push(h.pool.list(h.pool.item(own.0))[checked i]) }
+        let callee = h.pool.end(Kind.FnItem, row)
+        h.check_args(s, self.place(), id, row, callee)?
+        self.note_std(h, row, own.0)
+        // With a view the types of the function can be wrong.
+        let has_view = self.lends(&h, s, own.0)?
+        if has_view && state == State.NoViews { return Err(Fail.Open) }
+        let types = self.waiting.len()
+        for i in 0..h.of(row).len() {
+            let made = h.put(s, h.of(row)[checked i], Subst(module: by.module, row: NONE, of: NONE, of_trait: NONE, this: NONE, imp: NONE, method: row, other: NONE, own: own.0))?
+            self.waiting.push(made)
+        }
+        if has_view && !h.is_returnable(s, self.waiting[checked types])? { return Err(Fail.Open) }
+        let args = self.waiting.len()
+        self.args(&h, s, f, node, Callee(name: named.name, row: row, at: Some(at), count: params, only: NONE, types: types.wrapping_to_u32(), skip: 0), from, count, own.1)?
+        let result = self.waiting[checked types]
+        let start = self.end_list(args)
+        self.waiting.truncate(base)
+        Ok(self.add(Op.Call, callee, start, result, node))
+    }
+
+    // Whether one of the types in a tuple only lends something.
+    pub fn lends(self, inout h: Heads, s: Sources, list: u32) -> Result[bool, Fail] {
+        for i in 0..h.pool.list(h.pool.item(list)).len() { if h.is_second_class(s, h.pool.list(h.pool.item(list))[checked i])? { return Ok(true) } }
+        Ok(false)
+    }
+
+    // Keeps in mind that std gets one of the type parameters around.
+    pub fn note_std(inout self, h: Heads, row: u32, ty: u32) {
+        if h.decls.module(h.decls.rows[checked row.to_usize()]) == STD && h.has_param(ty) { self.asks_std = true }
+    }
+
+    // The arguments for the type parameters of a function, as a tuple, and where what `PEEKED` says waits, or `NONE`. `by` is what stands
+    // for the parameters around it.
+    pub fn type_args(inout self, inout h: Heads, s: Sources, f: File, node: tree.Node, of: TypeArgs, by: Subst, c: Written, want: u32) -> Result[(u32, u32), Fail] {
+        let (written, hidden) = h.own_params(s, of.row)
+        let all = written + hidden
+        var found = List[u32].with_capacity(all.to_usize())
+        for i in 0..c.types {
+            let ty = h.argument(s, f, self.place(), f.tree.number(self.part, c.types_from + i))?
+            found.push(ty)
+        }
+        if c.types > 0 && (c.types < written || c.types > all || (c.types < all && hidden == 0)) { return Err(self.wrong_count(of.wrong, node, of.name, all, c.types)) }
+        var peeked = NONE
+        if c.types < all {
+            let params = h.of(of.row).len().wrapping_to_u32() - 1 - of.skip
+            if c.types == 0 && c.count != params { return Err(self.wrong_count(Wrong.ArgCount, node, of.name, params, c.count)) }
+            while found.len() < all.to_usize() { found.push(NONE) }
+            if c.types == 0 && want != NONE { unify(h, of.row, h.of(of.row)[checked 0], want, &found) }
+            let start = self.waiting.len()
+            for i in 0..c.count {
+                let g = self.given(f, f.tree.number(self.part, c.from + i))
+                let before = self.counts()
+                var made = NONE
+                if i < params {
+                    let pattern = h.of(of.row)[checked (of.skip + i).to_usize() + 1]
+                    let hint = with_found(&h, s, of.row, pattern, found, by)
+                    let value = self.node(f, g.value)
+                    made = self.first_check(&h, s, f, if value.kind == NodeKind.Checked { value.a } else { g.value }, hint)?
+                    unify(h, of.row, pattern, self.ty(made), &found)
+                }
+                self.push_peeked(made, before)
+            }
+            peeked = start.wrapping_to_u32()
+        }
+        for i in 0..found.len() {
+            if found[i] != NONE { continue }
+            var e = BodyError.new(of.unknown, node.first, node.last)
+            e.number = i.wrapping_to_u32()
+            e.other = of.row
+            e.name = of.name
+            e.node = of.owner
+            return Err(self.fail(e))
+        }
+        h.pool.start()
+        for ty in found { h.pool.push(ty) }
+        Ok((h.pool.end(Kind.Tuple, 0), peeked))
     }
 
     // Checks the arguments of a call. Their nodes wait then. If they were checked once already, `peeked` is where that waits.
@@ -710,6 +845,40 @@ impl Checker {
         }
         Ok(made)
     }
+}
+
+// The type with what is found for the type parameters of a function, or `NONE` if one of them is not known yet.
+fn with_found(inout h: Heads, s: Sources, row: u32, pattern: u32, found: List[u32], by: Subst) -> u32 {
+    if !h.has_param(pattern) { return pattern }
+    if lacks_own(h, row, pattern, found) { return NONE }
+    h.pool.start()
+    for ty in found { h.pool.push(if ty == NONE { types.ERROR } else { ty }) }
+    var with_own = by
+    with_own.own = h.pool.end(Kind.Tuple, 0)
+    h.put(s, pattern, with_own).unwrap_or(NONE)
+}
+
+// Whether a type has a parameter of `row` in it that is not found.
+fn lacks_own(h: Heads, row: u32, pattern: u32, found: List[u32]) -> bool {
+    if !h.has_param(pattern) { return false }
+    let item = h.pool.item(pattern)
+    if item.kind == Kind.Param { return item.a == row && found[checked item.b.to_usize()] == NONE }
+    if item.kind == Kind.Array || item.kind == Kind.Simd || item.kind == Kind.Mask { return lacks_own(h, row, item.a, found) || lacks_own(h, row, item.b, found) }
+    if types.has_list(item.kind) { h.pool.list(item).iter().any(fn(part) => lacks_own(h, row, part, found)) } else { lacks_own(h, row, item.a, found) }
+}
+
+// Whether a function has parameters for functions or values, which wait for later jobs.
+pub fn has_later_params(h: Heads, s: Sources, row: u32) -> bool {
+    let at = h.spot(s, row)
+    let (from, count) = s.file(at.which).tree.generics(at.part, at.decl)
+    for g in 0..count { if s.file(at.which).tree.node(at.part, s.file(at.which).tree.number(at.part, from + g)).kind == NodeKind.ComptimeGeneric { return true } }
+    let (first, params) = s.file(at.which).tree.inside(at.part, at.decl)
+    for p in 0..params {
+        let param = s.file(at.which).tree.node(at.part, s.file(at.which).tree.number(at.part, first + p))
+        if param.kind == NodeKind.ComptimeParam || param.kind == NodeKind.ComptimeSelfParam { return true }
+        if !decls.is_self(param.kind) && s.file(at.which).tree.node(at.part, param.b).kind == NodeKind.FnType { return true }
+    }
+    false
 }
 
 // How many arguments a type needs.

@@ -49,6 +49,14 @@ pub type Written {
     pub count: u32,
 }
 
+// What stands in front of the `.`, which was made after `before`. If it is not ready, `receiver` makes it so.
+@derive(Copy)
+pub type On {
+    made: u32,
+    before: Counts,
+    is_ready: bool,
+}
+
 // The numbers of nodes, numbers and locals at some time, for `undo`.
 @derive(Copy)
 pub type Counts {
@@ -137,6 +145,7 @@ impl Checker {
             Some(n) => { row = h.find_type_or_none(s, self.place(), node.a, n.name, n.qualifier)? }
             None => {}
         }
+        match named { Some(n) => self.check_hides(h, f, base, n, row)?, None => {} }
         let variant = if row != NONE && h.decls.rows[checked row.to_usize()].kind == NodeKind.Enum { h.member_of(s, row, c.name) } else { None }
         if first != NONE && variant.is_none() {
             let callee = if row != NONE { lookup.own(h, self.module, row, c.name) } else { self.named_method(&h, s, f, c)? }
@@ -171,10 +180,10 @@ impl Checker {
             return Err(self.wrong(Wrong.CallsDrop, node))
         }
         if c.name == names.COPY_METHOD { return self.copy_call(&h, s, f, c, want) }
-        if c.name >= names.FIRST_CAST && c.name <= names.LAST_CAST { return self.cast(&h, s, f, c, node) }
+        if c.name >= names.FIRST_CAST && c.name <= names.LAST_CAST { return self.cast(&h, s, f, c, node, want) }
         let before = self.counts()
         let made = self.first_check(&h, s, f, node.a, NONE)?
-        self.on_value(&h, s, f, c, made, before)
+        self.on_value(&h, s, f, c, made, before, want)
     }
 
     // `module.f(..)`, or `module.P(x: 1)`.
@@ -194,7 +203,7 @@ impl Checker {
         }
         let row = h.find_fn(s, self.place(), c.id, c.name, module)?
         if row == NONE { return Err(Fail.Open) }
-        self.call_fn(&h, s, f, c.id, row, named, c.from, c.count)
+        self.call_fn(&h, s, f, c.id, row, named, c.from, c.count, want)
     }
 
     // What a method with this name on a value is, for the hint of an error, or `NONE`.
@@ -235,9 +244,10 @@ impl Checker {
         let head = impls.head_of_fixed(ty)
         let row = lookup.own(h, self.module, head, c.name)
         if row == NONE { return Err(self.no_function(node, c.name, head, ty)) }
-        let method = Method(row: row, of: NONE, imp: h.decls.rows[checked row.to_usize()].owner)
+        let method = Method(row: row, of: NONE, imp: h.decls.rows[checked row.to_usize()].owner, own: NONE)
         self.check_method(&h, s, f, c, method, ty)?
         if has_self(h, s, row) { return Err(self.no_function(node, c.name, head, ty)) }
+        if calls.has_later_params(h, s, row) || has_own_params(h, s, row) { return Err(Fail.Open) }
         let types = self.waiting.len()
         lookup.push_types(&h, s, method, ty, &self.waiting)?
         let made = self.finish_call(&h, s, f, c, method, ty, types, None, NONE)?
@@ -270,9 +280,9 @@ impl Checker {
         let id = lookup.own(h, self.module, row, c.name)
         if id == NONE || has_self(h, s, id) { return Ok(None) }
         if h.decls.module(h.decls.rows[checked row.to_usize()]) == STD && c.name == names.NEW { self.check_makes_io(h, s, f, c, row)? }
-        let method = Method(row: id, of: NONE, imp: h.decls.rows[checked id.to_usize()].owner)
-        if has_open_params(h, s, id) { return Err(Fail.Open) }
-        let peeked = self.waiting.len()
+        var method = Method(row: id, of: NONE, imp: h.decls.rows[checked id.to_usize()].owner, own: NONE)
+        if calls.has_later_params(h, s, id) { return Err(Fail.Open) }
+        let (before, base) = (self.counts(), self.waiting.len())
         let count = calls.type_params(h, s, row)
         let is_inferred = n.count == 0 && count > 0
         let ty = if is_inferred {
@@ -280,12 +290,20 @@ impl Checker {
         } else {
             h.with_nodes(s, f, self.place(), c.base, row, n.from, n.count)?
         }
+        var peeked = if is_inferred { base.wrapping_to_u32() } else { NONE }
+        if has_own_params(h, s, id) {
+            if is_inferred {
+                self.waiting.truncate(base)
+                self.back_to(before)
+            }
+            peeked = self.find_own(&h, s, f, c, &method, ty, row, want)?
+        }
         self.check_method(&h, s, f, c, method, ty)?
         let types = self.waiting.len()
         lookup.push_types(&h, s, method, ty, &self.waiting)?
-        let made = self.finish_call(&h, s, f, c, method, ty, types, None, if is_inferred { peeked.wrapping_to_u32() } else { NONE })?
-        if c.types > 0 { return Err(self.wrong_name(Wrong.NoTypeArgs, self.node(f, c.id), c.name)) }
-        self.waiting.truncate(peeked)
+        let made = self.finish_call(&h, s, f, c, method, ty, types, None, peeked)?
+        if c.types > 0 && method.own == NONE { return Err(self.wrong_name(Wrong.NoTypeArgs, self.node(f, c.id), c.name)) }
+        self.waiting.truncate(base)
         Ok(Some(made))
     }
 
@@ -296,6 +314,28 @@ impl Checker {
         let row = h.decls.rows[checked self.body.row.to_usize()]
         if row.owner == NONE && ((row.name == names.MAIN && self.module == 1) || h.has_attribute(s, self.body.row, names.TEST)) { return Ok(()) }
         Err(self.wrong_name(Wrong.MakesIo, self.node(f, c.id), name))
+    }
+
+    pub fn push_peeked(inout self, made: u32, before: Counts) {
+        self.waiting.push(made)
+        self.waiting.push(before.nodes)
+        self.waiting.push(before.extra)
+        self.waiting.push(before.locals)
+    }
+
+    // Finds the arguments for the type parameters of a method itself. Gives where what `PEEKED` says waits, or `NONE`. `owner` is the
+    // type in front of the `.`, or `NONE` for a value.
+    fn find_own(inout self, inout h: Heads, s: Sources, f: File, c: Written, inout method: Method, ty: u32, owner: u32, want: u32) -> Result[u32, Fail] {
+        let state = h.ask(s, method.row)
+        if state == heads.State.Wrong { return Err(Fail.Reported) }
+        if state != heads.State.Right && state != heads.State.NoViews && state != heads.State.Needs { return Err(Fail.Open) }
+        let of = calls.TypeArgs(row: method.row, skip: if owner == NONE { 1 } else { 0 }, name: c.name, wrong: Wrong.MethodTypeArgs, unknown: Wrong.UnknownMethodArg, owner: owner)
+        let by = lookup.subst(h, method, ty)
+        let (own, peeked) = self.type_args(&h, s, f, self.node(f, c.id), of, by, calls.Written(types_from: c.types_from, types: c.types, from: c.from, count: c.count), want)?
+        // What the result is then is not known here.
+        if self.lends(&h, s, own)? { return Err(Fail.Open) }
+        method.own = own
+        Ok(peeked)
     }
 
     // The type whose arguments follow from the type that is needed and from the arguments of the call. What `PEEKED` says waits then.
@@ -328,10 +368,7 @@ impl Checker {
                 made = self.first_check(&h, s, f, if written.kind == NodeKind.Checked { written.a } else { g.value }, hint)?
                 if !is_known { calls.unify(h, method.imp, pattern, self.ty(made), &found) }
             }
-            self.waiting.push(made)
-            self.waiting.push(before.nodes)
-            self.waiting.push(before.extra)
-            self.waiting.push(before.locals)
+            self.push_peeked(made, before)
         }
         for i in 0..found.len() {
             if found[i] != NONE { continue }
@@ -348,6 +385,15 @@ impl Checker {
 
     // What is wrong with a method before its arguments are looked at: it is private, or the type does not fulfil what the impl asks.
     fn check_method(inout self, inout h: Heads, s: Sources, f: File, c: Written, method: Method, ty: u32) -> Result[(), Fail] {
+        self.check_private(h, c, f, method, ty)?
+        self.note_std(h, method.row, ty)
+        self.check_bounds(&h, s, c.id, method, ty)?
+        if method.own == NONE { return Ok(()) }
+        self.note_std(h, method.row, method.own)
+        h.check_args_of(s, self.place(), c.id, method.row, method.own, lookup.subst(h, method, ty))
+    }
+
+    fn check_private(inout self, h: Heads, c: Written, f: File, method: Method, ty: u32) -> Result[(), Fail] {
         let row = h.decls.rows[checked method.row.to_usize()]
         let owner = h.decls.module(row)
         // Only the compiler calls a method by another name: see `by_text`.
@@ -359,7 +405,7 @@ impl Checker {
             e.number = method.row
             return Err(self.fail(e))
         }
-        self.check_bounds(&h, s, c.id, method, ty)
+        Ok(())
     }
 
     pub fn check_bounds(inout self, inout h: Heads, s: Sources, id: u32, method: Method, ty: u32) -> Result[(), Fail] {
@@ -376,7 +422,7 @@ impl Checker {
     }
 
     // A call of a method on the value `made`, which was made after `before`.
-    pub fn on_value(inout self, inout h: Heads, s: Sources, f: File, c: Written, made: u32, before: Counts) -> Result[u32, Fail] {
+    pub fn on_value(inout self, inout h: Heads, s: Sources, f: File, c: Written, made: u32, before: Counts, want: u32) -> Result[u32, Fail] {
         let ty = self.ty(made)
         let item = h.pool.item(ty)
         let node = self.node(f, c.id)
@@ -384,8 +430,6 @@ impl Checker {
             Kind.Simd => return Err(Fail.Open),
             Kind.Mask => return Err(Fail.Open),
             Kind.Ptr => return Err(Fail.Open),
-            Kind.Param => return Err(Fail.Open),
-            Kind.Member => return Err(Fail.Open),
             Kind.Closure => return Err(Fail.Open),
             Kind.FnItem => return Err(Fail.Open),
             Kind.BoxedFn => return Err(Fail.Open),
@@ -406,13 +450,13 @@ impl Checker {
         var method = match found {
             Found.One(method) => method,
             Found.Several(method) => method,
-            Found.Nothing => Method(row: NONE, of: NONE, imp: NONE),
+            Found.Nothing => Method(row: NONE, of: NONE, imp: NONE, own: NONE),
         }
         let is_own = method.row != NONE && self.module != STD && h.decls.module(h.decls.rows[checked (if method.of == NONE { method.row } else { method.of }).to_usize()]) != STD
         if !is_own {
             if self.is_special(&h, s, f, c, ty)? { return Err(Fail.Open) }
             let by_text = self.by_text(&h, s, f, c, item)?
-            if by_text != NONE { method = Method(row: by_text, of: NONE, imp: h.decls.rows[checked by_text.to_usize()].owner) }
+            if by_text != NONE { method = Method(row: by_text, of: NONE, imp: h.decls.rows[checked by_text.to_usize()].owner, own: NONE) }
         }
         for i in 0..c.types { let _ = h.argument(s, f, self.place(), f.tree.number(self.part, c.types_from + i))? }
         if (!is_own && method.of != NONE) || method.row == NONE {
@@ -429,9 +473,9 @@ impl Checker {
             _ => {}
         }
         if method.row != NONE {
-            if has_open_params(h, s, method.row) { return Err(Fail.Open) }
+            if calls.has_later_params(h, s, method.row) { return Err(Fail.Open) }
             if self.has_columns(h, s, ty) && !is_own && !(c.name == names.LEN || (c.name >= names.IS_EMPTY && c.name <= names.WITH_CAPACITY)) { return Err(Fail.Open) }
-            if has_self(h, s, method.row) { return self.call_on(&h, s, f, c, method, ty, made, before) }
+            if has_self(h, s, method.row) { return self.call_on(&h, s, f, c, method, ty, made, before, want) }
             // It belongs to the type.
             self.check_method(&h, s, f, c, method, ty)?
             if method.of == NONE && h.impls.first_of_traits(c.name) != NONE { return Err(Fail.Open) }
@@ -452,7 +496,7 @@ impl Checker {
             let head = head_of(h, ty)
             if head != NONE && (h.impls.of_trait(iter, head) != NONE || h.impls.is_open(iter, head)) { return Err(Fail.Open) }
             if self.has_iter(h, item) { e.kind = Wrong.NotIterator }
-        } else if head_of(h, ty) != NONE && bounds.implements(&h, s, iter, ty)? {
+        } else if (head_of(h, ty) != NONE || types.is_param(item.kind)) && bounds.implements(&h, s, iter, ty)? {
             e.number = 1
         }
         Err(self.fail(e))
@@ -470,8 +514,8 @@ impl Checker {
     fn is_special(self, inout h: Heads, s: Sources, f: File, c: Written, ty: u32) -> Result[bool, Fail] {
         let item = h.pool.item(ty)
         if item.kind == Kind.Tuple { return Ok((c.name == names.SHOW_METHOD || c.name == names.DEBUG_METHOD) && (h.pool.list(item).len() > 12 || h.is_second_class(s, ty)?)) }
-        if item.kind != Kind.Declared { return Ok(false) }
-        if h.decls.module(h.decls.rows[checked item.a.to_usize()]) == STD {
+        if item.kind != Kind.Declared && !types.is_param(item.kind) { return Ok(false) }
+        if item.kind == Kind.Declared && h.decls.module(h.decls.rows[checked item.a.to_usize()]) == STD {
             if c.name >= names.WITH_REF && c.name <= names.ALLOC_SLICE { return Ok(true) }
             if (c.name == names.GET || c.name == names.SET_METHOD) && h.decls.rows[checked item.a.to_usize()].name == names.REGION { return Ok(true) }
             if c.name == names.WRITE_FORMAT && item.a == self.std.string { return Ok(true) }
@@ -496,17 +540,46 @@ impl Checker {
     }
 
     // The call of a method that has a `self`.
-    fn call_on(inout self, inout h: Heads, s: Sources, f: File, c: Written, method: Method, ty: u32, made: u32, before: Counts) -> Result[u32, Fail] {
+    fn call_on(inout self, inout h: Heads, s: Sources, f: File, c: Written, called: Method, ty: u32, made: u32, before: Counts, want: u32) -> Result[u32, Fail] {
         let node = self.node(f, c.id)
+        if has_own_params(h, s, called.row) { return self.call_with_own(&h, s, f, c, called, ty, made, before, want) }
+        let method = called
+        // Rust looks at the bounds of an impl without a trait last.
+        self.check_private(h, c, f, method, ty)?
+        if method.of == NONE && c.types > 0 { return Err(self.wrong_count(Wrong.MethodTypeArgs, node, c.name, 0, c.types)) }
         self.check_method(&h, s, f, c, method, ty)?
         if c.types > 0 { return Err(self.wrong_count(Wrong.MethodTypeArgs, node, c.name, 0, c.types)) }
         let types = self.waiting.len()
         lookup.push_types(&h, s, method, ty, &self.waiting)?
-        self.finish_call(&h, s, f, c, method, ty, types, Some((made, before)), NONE)
+        self.finish_call(&h, s, f, c, method, ty, types, Some(On(made: made, before: before, is_ready: false)), NONE)
+    }
+
+    // The same for a method that has type parameters of its own. What is in front of the `.` has to be there before the arguments.
+    fn call_with_own(inout self, inout h: Heads, s: Sources, f: File, c: Written, called: Method, ty: u32, made: u32, before: Counts, want: u32) -> Result[u32, Fail] {
+        var method = called
+        let base = self.waiting.len()
+        let receiver = self.receiver(&h, s, f, c, self.kind_of_self(h, s, method.row), made, before)
+        // An error in it comes after those in the type arguments.
+        let pending = self.pending
+        let peeked = self.find_own(&h, s, f, c, &method, ty, NONE, want)?
+        self.check_method(&h, s, f, c, method, ty)?
+        let types = self.waiting.len()
+        lookup.push_types(&h, s, method, ty, &self.waiting)?
+        let params = (self.waiting.len() - types).wrapping_to_u32() - 2
+        if c.count != params { return Err(self.wrong_count(Wrong.MethodCount, self.node(f, c.id), c.name, params, c.count)) }
+        if receiver.is_err() { self.pending = pending }
+        let call = self.finish_call(&h, s, f, c, method, ty, types, Some(On(made: receiver?, before: before, is_ready: true)), peeked)?
+        self.waiting.truncate(base)
+        Ok(call)
+    }
+
+    fn kind_of_self(self, h: Heads, s: Sources, row: u32) -> NodeKind {
+        let at = h.spot(s, row)
+        s.file(at.which).tree.node(at.part, s.file(at.which).tree.number(at.part, s.file(at.which).tree.inside(at.part, at.decl).0)).kind
     }
 
     // The call itself. The types of the method wait from `types` on. `on` is the value in front of the `.`.
-    fn finish_call(inout self, inout h: Heads, s: Sources, f: File, c: Written, method: Method, ty: u32, types: usize, on: Option[(u32, Counts)], peeked: u32) -> Result[u32, Fail] {
+    fn finish_call(inout self, inout h: Heads, s: Sources, f: File, c: Written, method: Method, ty: u32, types: usize, on: Option[On], peeked: u32) -> Result[u32, Fail] {
         let node = self.node(f, c.id)
         if h.has_view_arg(s, ty)? { for i in types..self.waiting.len() { h.check_made(s, self.place(), c.id, self.waiting[checked i])? } }
         let at = h.spot(s, method.row)
@@ -518,10 +591,8 @@ impl Checker {
         if on.is_some() && c.count != params { return Err(self.wrong_count(Wrong.MethodCount, node, c.name, params, c.count)) }
         let base = self.waiting.len()
         match on {
-            Some((made, before)) => {
-                let (list, _) = s.file(at.which).tree.inside(at.part, at.decl)
-                let kind = s.file(at.which).tree.node(at.part, s.file(at.which).tree.number(at.part, list)).kind
-                let receiver = self.receiver(&h, s, f, c, kind, made, before)?
+            Some(it) => {
+                let receiver = if it.is_ready { it.made } else { self.receiver(&h, s, f, c, self.kind_of_self(h, s, method.row), it.made, it.before)? }
                 self.waiting.push(receiver)
             }
             None => {}
@@ -577,17 +648,17 @@ impl Checker {
         let item = h.pool.item(ty)
         let is_copy = match h.is_copy(s, ty) {
             Answer.Yes => true,
-            Answer.No => false,
-            _ => return Err(Fail.Open),
+            Answer.Unknown => return Err(Fail.Open),
+            _ => false,
         }
-        let is_plain = item.kind == Kind.Tuple || item.kind == Kind.Array || (item.kind == Kind.Declared && h.decls.module(h.decls.rows[checked item.a.to_usize()]) != STD)
+        let is_plain = types.is_param(item.kind) || item.kind == Kind.Tuple || item.kind == Kind.Array || (item.kind == Kind.Declared && h.decls.module(h.decls.rows[checked item.a.to_usize()]) != STD)
         if !is_plain || !is_copy {
             let copyable = h.decls.std_item(names.COPYABLE)
             if self.has_columns(h, s, ty) { return Err(Fail.Open) }
             match self.of_trait(h, s, copyable, ty, c.name)? {
                 Some(method) => {
                     // What it is given is known, so a type argument is one too many.
-                    let called = self.call_on(&h, s, f, Written(id: c.id, base: c.base, name: c.name, types_from: 0, types: 0, from: 0, count: 0), method, ty, made, before)?
+                    let called = self.call_on(&h, s, f, Written(id: c.id, base: c.base, name: c.name, types_from: 0, types: 0, from: 0, count: 0), method, ty, made, before, NONE)?
                     return if c.types > 0 { Err(self.wrong_name(Wrong.NoTypeArgs, node, c.name)) } else { Ok(called) }
                 }
                 None => {}
@@ -609,6 +680,10 @@ impl Checker {
 
     // The method of a trait for a type, or `None` if the type does not have the trait.
     pub fn of_trait(self, h: Heads, s: Sources, of: u32, ty: u32, name: u32) -> Result[Option[Method], Fail] {
+        if types.is_param(h.pool.item(ty).kind) {
+            let has = h.any_bound(s, ty, fn(bound: u32) -> bool => bound == of)
+            return Ok(if has { Some(Method(row: h.method_of(of, name), of: of, imp: NONE, own: NONE)) } else { None })
+        }
         let head = head_of(h, ty)
         if head == NONE { return Ok(None) }
         if h.impls.is_open(of, head) { return Err(Fail.Open) }
@@ -650,13 +725,20 @@ pub fn method_item(inout h: Heads, method: Method, ty: u32, name: u32) -> u32 {
     if method.of != NONE {
         h.pool.start()
         h.pool.push(ty)
+        push_own(&h, method)
         return h.pool.end(Kind.FnItem, h.method_of(method.of, name))
     }
     let item = h.pool.item(ty)
     let count = if item.kind == Kind.Declared || item.kind == Kind.Tuple { h.pool.list(item).len() } else if item.kind == Kind.Slice || item.kind == Kind.SliceMut { 1 } else if item.kind == Kind.Array { 2 } else { 0 }
     h.pool.start()
     for i in 0..count { h.pool.push(bounds.arg_of(h, ty, i)) }
+    push_own(&h, method)
     h.pool.end(Kind.FnItem, method.row)
+}
+
+fn push_own(inout h: Heads, method: Method) {
+    if method.own == NONE { return }
+    for i in 0..h.pool.list(h.pool.item(method.own)).len() { h.pool.push(h.pool.list(h.pool.item(method.own))[checked i]) }
 }
 
 fn has_self(h: Heads, s: Sources, row: u32) -> bool {
@@ -665,18 +747,10 @@ fn has_self(h: Heads, s: Sources, row: u32) -> bool {
     count > 0 && decls.is_self(s.file(at.which).tree.node(at.part, s.file(at.which).tree.number(at.part, from)).kind)
 }
 
-// Whether a method has parameters of its own for types, values or functions, or for an `Io`.
-fn has_open_params(h: Heads, s: Sources, row: u32) -> bool {
-    let at = h.spot(s, row)
-    if s.file(at.which).tree.generics(at.part, at.decl).1 > 0 { return true }
-    let (from, count) = s.file(at.which).tree.inside(at.part, at.decl)
-    for p in 0..count {
-        let param = s.file(at.which).tree.node(at.part, s.file(at.which).tree.number(at.part, from + p))
-        if param.kind == NodeKind.ComptimeParam || param.kind == NodeKind.ComptimeSelfParam { return true }
-        if decls.is_self(param.kind) { continue }
-        if s.file(at.which).tree.node(at.part, param.b).kind == NodeKind.FnType || h.is_io(s.file(at.which), at.part, param, row) { return true }
-    }
-    false
+// Whether a method has type parameters of its own, also as `io: Io`.
+fn has_own_params(h: Heads, s: Sources, row: u32) -> bool {
+    let (written, hidden) = h.own_params(s, row)
+    written + hidden > 0
 }
 
 // Whether the type of an impl has the parameters of the impl as its arguments, in their order.

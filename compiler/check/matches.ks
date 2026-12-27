@@ -49,8 +49,8 @@ impl Checker {
         let ty = self.ty(value)
         let is_copy = match h.is_copy(s, ty) {
             Answer.Yes => true,
-            Answer.No => false,
-            _ => return Err(Fail.Open),
+            Answer.Unknown => return Err(Fail.Open),
+            _ => false,
         }
         let is_place = self.is_place(value)
         var binds = false
@@ -197,9 +197,9 @@ impl Checker {
             NodeKind.AnyPattern => Ok(self.add(Op.AnyPattern, 0, 0, ty, node)),
             NodeKind.NamePattern => {
                 let copy = h.is_copy(s, ty)
-                if copy != Answer.Yes && copy != Answer.No { return Err(Fail.Open) }
+                if copy == Answer.Unknown { return Err(Fail.Open) }
                 let local = self.add_local(node.a, ty, 0)
-                if copy == Answer.No { self.states[checked local.to_usize()] |= state }
+                if copy != Answer.Yes { self.states[checked local.to_usize()] |= state }
                 Ok(self.add(Op.Bind, local, 0, ty, node))
             }
             NodeKind.BoolPattern => if ty == types.BOOL { Ok(self.add(Op.BoolPattern, node.a, 0, ty, node)) } else { Err(self.wrong(Wrong.NoBoolValue, node)) },
@@ -251,9 +251,18 @@ impl Checker {
         }
     }
 
+    // A pattern with a name for a value of a type parameter.
+    fn no_pattern_of(inout self, h: Heads, s: Sources, node: tree.Node, ty: u32) -> Fail {
+        let item = h.pool.item(ty)
+        if item.kind == Kind.Member { return Fail.Open }
+        self.wrong_names(Wrong.OtherType, node, node.a, h.param_name(s, item))
+    }
+
     // `Some(x)`, `Shape.Circle(r)`, `P(x: 1, ..)`
     fn named_pattern(inout self, inout h: Heads, s: Sources, f: File, id: u32, node: tree.Node, ty: u32, state: u32) -> Result[u32, Fail] {
         let item = h.pool.item(ty)
+        // `T` is like a `type` without fields that has no name.
+        if types.is_param(item.kind) { return Err(self.no_pattern_of(h, s, node, ty)) }
         let kind = if item.kind == Kind.Declared { h.decls.rows[checked item.a.to_usize()].kind } else { NodeKind.Unit }
         if kind == NodeKind.Type { return self.struct_pattern(&h, s, f, id, node, ty, state) }
         if kind != NodeKind.Enum {

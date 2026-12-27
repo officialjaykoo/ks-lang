@@ -27,6 +27,8 @@ pub comptime let PUB: u32 = 1
 pub comptime let WRONG: u32 = 2
 // Of an impl: it is in no table, as another check of it failed.
 pub comptime let LEFT_OUT: u32 = 4
+// An impl whose bounds are not enough for its type, so nobody looks at its methods.
+pub comptime let UNFIT: u32 = 16
 // Of an impl: something that a check of it needs is not checked yet, so it may be wrong.
 pub comptime let OPEN: u32 = 8
 

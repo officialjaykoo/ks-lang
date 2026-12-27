@@ -28,11 +28,15 @@ impl Heads {
                 buf.push('*')
                 self.push_type(item.a, from, s, all, &buf)
             }
+            // Without the bound `Copy` it stays in its container.
+            Kind.Lent => {
+                buf.push_str("let ")
+                self.push_type(item.a, from, s, all, &buf)
+            }
             Kind.LetPlace => {
                 buf.push_str("let ")
                 self.push_type(item.a, from, s, all, &buf)
             }
-            Kind.Lent => self.push_type(item.a, from, s, all, &buf),
             Kind.InoutPlace => {
                 buf.push_str("inout ")
                 self.push_type(item.a, from, s, all, &buf)
@@ -51,7 +55,7 @@ impl Heads {
                 self.push_function("fn(", item, from, s, all, &buf)
                 push_marks(item.a, " + ", &buf)
             }
-            Kind.Param => self.push_param(s, item, all, &buf),
+            Kind.Param => buf.push_str(all.name(self.param_name(s, item))),
             Kind.Member => {
                 self.push_type(item.a, from, s, all, &buf)
                 buf.write_format(f".{all.name(item.b)}")
@@ -80,14 +84,11 @@ impl Heads {
     }
 
     // The name of a type parameter: `Io` for that behind `io: Io`.
-    fn push_param(self, s: Sources, item: types.Item, all: Names, inout buf: String) {
-        if item.b == types.SELF {
-            buf.push_str("Self")
-            return
-        }
+    pub fn param_name(self, s: Sources, item: types.Item) -> u32 {
+        if item.b == types.SELF { return names.SELF_TYPE }
         let at = self.spot(s, item.a)
         let id = self.generic(s.file(at.which), at, item.b)
-        buf.push_str(all.name(if id == NONE { names.IO } else { s.file(at.which).tree.node(at.part, id).a }))
+        if id == NONE { names.IO } else { s.file(at.which).tree.node(at.part, id).a }
     }
 
     // Whether the name of a type alone means it in the module of the method `from`.

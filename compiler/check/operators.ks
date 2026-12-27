@@ -216,7 +216,7 @@ impl Checker {
     fn std_call_with(inout self, inout h: Heads, s: Sources, f: File, name: u32, receiver: u32, ty: u32, arg: u32, node: tree.Node) -> Result[u32, Fail] {
         let row = lookup.own(h, STD, h.pool.item(ty).a, name)
         if row == NONE { return Err(Fail.Open) }
-        let method = Method(row: row, of: NONE, imp: h.decls.rows[checked row.to_usize()].owner)
+        let method = Method(row: row, of: NONE, imp: h.decls.rows[checked row.to_usize()].owner, own: NONE)
         let types = self.waiting.len()
         lookup.push_types(&h, s, method, ty, &self.waiting)?
         let (result, of) = (self.waiting[checked types], self.waiting[checked types + 2])

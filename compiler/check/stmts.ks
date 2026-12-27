@@ -140,7 +140,7 @@ impl Checker {
         let ty = self.body.locals[checked local.to_usize()].ty
         if exprs.is_number(ty) || ty == types.BOOL { return Ok(local) }
         let item = h.pool.item(ty)
-        if item.kind != Kind.Tuple && (item.kind != Kind.Declared || h.decls.rows[checked item.a.to_usize()].kind != NodeKind.Type) { return Ok(NONE) }
+        if item.kind != Kind.Tuple && !types.is_param(item.kind) && (item.kind != Kind.Declared || h.decls.rows[checked item.a.to_usize()].kind != NodeKind.Type) { return Ok(NONE) }
         Ok(if self.needs_drop(&h, s, ty)? { NONE } else { local })
     }
 
@@ -167,7 +167,7 @@ impl Checker {
         if written.kind == NodeKind.Checked && (at == 4 || at == 5) && !exprs.is_int(ty) { return Err(self.wrong(Wrong.UselessChecked, written)) }
         let other = self.ty(value)
         let kind = h.pool.item(ty).kind
-        let has_trait = at > 0 && (kind == Kind.Declared || ty == types.STR)
+        let has_trait = at > 0 && (kind == Kind.Declared || types.is_param(kind) || ty == types.STR)
         if at > 0 && !has_trait {
             let fits = if at < 6 { exprs.is_number(ty) } else { exprs.is_int(ty) || (at < 9 && ty == types.BOOL) }
             if !fits { return Err(self.wrong(if at < 6 { Wrong.CompoundNumber } else if at < 9 { Wrong.CompoundBits } else { Wrong.CompoundShift }, node)) }
@@ -219,9 +219,10 @@ impl Checker {
 
     pub fn needs_drop(self, inout h: Heads, s: Sources, ty: u32) -> Result[bool, Fail] {
         match h.needs_drop(s, ty) {
-            Answer.Yes => Ok(true),
             Answer.No => Ok(false),
-            _ => Err(Fail.Open),
+            Answer.Unknown => Err(Fail.Open),
+            // A type parameter without the bound `Copy` may own something.
+            _ => Ok(true),
         }
     }
 

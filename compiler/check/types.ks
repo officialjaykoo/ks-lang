@@ -83,6 +83,21 @@ pub enum Kind {
     EnumValue, // type, [number of the variant, values of the fields]
 }
 
+// Whether an item of the kind has a list.
+pub fn has_list(kind: Kind) -> bool {
+    number(kind) >= FIRST_WITH_LIST
+}
+
+// Whether it stands for a type: `T`, or `T.Item`.
+pub fn is_param(kind: Kind) -> bool {
+    kind == Kind.Param || kind == Kind.Member
+}
+
+// Whether it is a place, of what a function returns or an iterator lends.
+pub fn is_place(kind: Kind) -> bool {
+    kind == Kind.LetPlace || kind == Kind.InoutPlace || kind == Kind.Lent
+}
+
 // For the hash. Those from `Declared` on have a list.
 fn number(kind: Kind) -> u32 {
     match kind {

@@ -42,7 +42,7 @@ fn needed(from: u32, to: u32) -> u32 {
 
 impl Checker {
     // `x.name()` with one of these names.
-    pub fn cast(inout self, inout h: Heads, s: Sources, f: File, c: Written, node: tree.Node) -> Result[u32, Fail] {
+    pub fn cast(inout self, inout h: Heads, s: Sources, f: File, c: Written, node: tree.Node, want: u32) -> Result[u32, Fail] {
         let (name, count) = (c.name, c.count)
         let number = name - names.FIRST_CAST
         let (mode, to) = (number / names.CAST_TYPES, types.CHAR + number % names.CAST_TYPES)
@@ -62,7 +62,7 @@ impl Checker {
             Found.One(method) => h.decls.module(h.decls.rows[checked method.row.to_usize()]) != STD || from == types.BOOL,
             Found.Several(_) => true,
         }
-        if is_method { return self.on_value(&h, s, f, c, made, before) }
+        if is_method { return self.on_value(&h, s, f, c, made, before, want) }
         var e = BodyError.new(Wrong.CastArgs, node.first, node.last)
         e.name = name
         e.ty = from

@@ -171,12 +171,12 @@ impl Signatures {
 
         let this = h.of(id)[checked 0]
         let (module, of_module) = (h.decls.module(h.decls.rows[checked member.to_usize()]), h.decls.module(h.decls.rows[checked wanted.to_usize()]))
-        let none = Subst(module: module, row: NONE, of: NONE, of_trait: NONE, this: NONE, imp: NONE, method: NONE, other: NONE)
+        let none = Subst(module: module, row: NONE, of: NONE, of_trait: NONE, this: NONE, imp: NONE, method: NONE, other: NONE, own: NONE)
         let ours = Side(at: here, place: Place(row: member, module: module, part: here.part, is_shown: false, is_form: true), by: none)
         let theirs = Side(
             at: there,
             place: Place(row: wanted, module: of_module, part: there.part, is_shown: false, is_form: true),
-            by: Subst(module: of_module, row: NONE, of: NONE, of_trait: of, this: this, imp: id, method: wanted, other: member),
+            by: Subst(module: of_module, row: NONE, of: NONE, of_trait: of, this: this, imp: id, method: wanted, other: member, own: NONE),
         )
         let both = if written < their_written { written } else { their_written }
         for i in 0..both {

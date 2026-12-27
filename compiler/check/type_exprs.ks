@@ -242,7 +242,7 @@ impl Heads {
         self.needs = needs
         let ty = value?
         if of_value == State.Needs || (of_value == State.NoViews && !is_form && self.is_second_class(s, of)?) { return Err(Fail.Open) }
-        self.put(s, ty, Subst(module: self.decls.module(self.decls.rows[checked found.to_usize()]), row: found, of: of, of_trait: NONE, this: NONE, imp: NONE, method: NONE, other: NONE))
+        self.put(s, ty, Subst(module: self.decls.module(self.decls.rows[checked found.to_usize()]), row: found, of: of, of_trait: NONE, this: NONE, imp: NONE, method: NONE, other: NONE, own: NONE))
     }
 
     // The type with the parts from `base` on, which go away.
@@ -405,7 +405,11 @@ impl Heads {
                 has_params = true
                 if !is_param { grows = true }
                 if at.is_shown && self.is_second_class(s, arg)? {
-                    if module != STD { return Err(Fail.Open) }
+                    if module != STD {
+                        // Whoever looks for its uses finds it.
+                        let _ = self.ended(Kind.Declared, row, base)
+                        return Err(Fail.Open)
+                    }
                     has_second = true
                 }
             } else if !is_value(self.pool.item(arg).kind) && self.is_second_class(s, arg)? {
@@ -428,21 +432,26 @@ impl Heads {
         if module != STD && (has_params || self.is_loose) {
             if grows { self.no_views() }
             let state = self.ask_row(s, row)
-            if state == State.Wrong { return Err(Fail.Reported) }
+            if state == State.Wrong {
+                let _ = self.ended(Kind.Declared, row, base)
+                return Err(Fail.Reported)
+            }
             if state == State.Open { return Err(Fail.Open) }
             if count > 0 && (state == State.Needs || has_second) {
-                if !has_params { return Err(Fail.Open) }
+                if !has_params {
+                    let _ = self.ended(Kind.Declared, row, base)
+                    return Err(Fail.Open)
+                }
                 self.needs = State.Needs
             } else if count > 0 && (state == State.NoViews || state == State.Running) {
                 // What a running one needs is found out for each type that is made.
                 self.no_views()
             }
-        } else if module != STD && has_second {
-            return Err(Fail.Open)
         }
         self.pool.start()
         for i in base..self.parts.len() { self.pool.push(self.parts[checked i]) }
         let ty = self.pool.end(Kind.Declared, row)
+        if !has_params && !self.is_loose && module != STD && has_second { return Err(Fail.Open) }
         if has_params {
             if module == STD { self.no_views() }
         } else if self.size_of(ty) == Size.Broken {

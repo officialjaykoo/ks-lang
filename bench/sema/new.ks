@@ -78,23 +78,87 @@ fn is_done(h: Heads, s: Sources, of_bodies: Bodies, m: loader.Module, part: tree
     let root = m.file.tree.node(part, part.node_count - 1)
     if root.kind == NodeKind.Item && m.file.tree.number(part, root.b + 1) > 0 { return false }
     if row.kind == NodeKind.Use { return true }
+    if row.kind == NodeKind.Impl && m.file.tree.generics(part, m.file.tree.declaration(part)).1 > 0 {
+        if row.flags & decls.WRONG != 0 { return true }
+        // Only the bodies in it show what is wrong with its bounds.
+        return row.flags & decls.OPEN == 0 && h.has_plain_params(s, id) && (h.all_declared || !has_bounds(m.file.tree, part)) && (row.flags & decls.UNFIT != 0 || h.first_generic(s, id) != tree.NONE || (!has_bounds(m.file.tree, part) && !is_bound(h, s, id)))
+    }
     if row.kind == NodeKind.Impl { return row.flags & decls.OPEN == 0 && !has_bounds(m.file.tree, part) && !is_bound(h, s, id) }
     if row.owner != tree.NONE {
         let of = h.decls.rows[checked row.owner.to_usize()]
         if of.kind == NodeKind.Trait { return of.flags & decls.WRONG != 0 || (h.is_whole(s, row.owner) && (row.kind != NodeKind.Fn || (row.flags & decls.OPEN == 0 && !has_requires(m.file.tree, part)))) }
         if (of.flags | row.flags) & decls.OPEN != 0 { return false }
+        if h.is_by_bounds(s, id) { return of.flags & decls.UNFIT != 0 || is_done_by_bounds(h, s, of_bodies, m, part, id) }
         // Bodies with type parameters are checked in wrong impls too.
         let above = h.spot(s, row.owner)
         if s.file(above.which).tree.generics(above.part, above.decl).1 > 0 || (row.kind == NodeKind.Fn && is_generic(m.file.tree, part)) { return false }
         if of.flags & decls.LEFT_OUT != 0 { return true }
+        if row.kind == NodeKind.AssocType && h.state(id) == State.Wrong && !has_checked_method(h, s, row.owner) { return false }
     }
     if row.kind == NodeKind.Trait { return true }
     if row.kind != NodeKind.AssocType && row.kind != NodeKind.Type && row.kind != NodeKind.Enum && row.kind != NodeKind.Fn { return false }
     if row.flags & decls.WRONG != 0 { return true }
+    if h.is_by_bounds(s, id) { return is_done_by_bounds(h, s, of_bodies, m, part, id) }
     // The condition is checked with the body.
     if row.kind == NodeKind.Fn && has_requires(m.file.tree, part) && body_state(h, s, of_bodies, id) == "open" { return false }
     let state = h.state(id)
     h.is_alone(s, id) && (state == State.Right || state == State.Wrong)
+}
+
+// The same for a part with type parameters.
+fn is_done_by_bounds(h: Heads, s: Sources, of_bodies: Bodies, m: loader.Module, part: tree.Part, id: u32) -> bool {
+    let state = h.state(id)
+    if !h.all_declared || (state != State.Right && state != State.NoViews && state != State.Wrong) { return false }
+    if h.decls.rows[checked id.to_usize()].flags & decls.OPEN != 0 { return false }
+    if h.decls.rows[checked id.to_usize()].kind != NodeKind.Fn { return !has_view_use(h, s, id) && (state != State.Wrong || !has_whole_use(h, id)) }
+    // What std needs beyond the bounds is said at the whole function.
+    if of_bodies.ask_std.contains(id) || has_view_use(h, s, id) { return false }
+    !has_requires(m.file.tree, part) || body_state(h, s, of_bodies, id) != "open"
+}
+
+// Whether something is used with an argument that only lends. Rust says what is wrong with that at the declaration.
+fn has_view_use(h: Heads, s: Sources, id: u32) -> bool {
+    let is_fn = h.decls.rows[checked id.to_usize()].kind == NodeKind.Fn
+    for i in 0..h.pool.len() {
+        let item = h.pool.item(i.wrapping_to_u32())
+        if item.kind != Kind.Declared && item.kind != Kind.FnItem { continue }
+        // A function that is used so may use any type so.
+        if item.a != id && (item.kind != Kind.FnItem || is_fn || h.decls.module(h.decls.rows[checked item.a.to_usize()]) == decls.STD) { continue }
+        for arg in h.pool.list(item) { if is_lent(h, s, arg) { return true } }
+    }
+    false
+}
+
+// Whether a type is used with arguments that have no type parameter in them. Rust says what is wrong with each of these too.
+fn has_whole_use(h: Heads, id: u32) -> bool {
+    for i in 0..h.pool.len() {
+        let item = h.pool.item(i.wrapping_to_u32())
+        if item.kind == Kind.Declared && item.a == id && !h.has_param(i.wrapping_to_u32()) { return true }
+    }
+    false
+}
+
+// Rust asks for the associated types of an impl when it checks a method, but not for one whose signature is not that of the
+// trait. This is not known here, as the types of the trait depend on them.
+fn has_checked_method(h: Heads, s: Sources, id: u32) -> bool {
+    for member in id + 1..id + 1 + h.spot(s, id).part.members {
+        let row = h.decls.rows[checked member.to_usize()]
+        if row.kind == NodeKind.Fn && row.flags & (decls.WRONG | decls.OPEN) == 0 && h.is_alone(s, member) { return true }
+    }
+    false
+}
+
+fn is_lent(h: Heads, s: Sources, ty: u32) -> bool {
+    let item = h.pool.item(ty)
+    if item.kind == Kind.Slice || item.kind == Kind.SliceMut || item.kind == Kind.LetPlace || item.kind == Kind.InoutPlace || item.kind == Kind.FnType || ty == types.STR { return true }
+    if item.kind == Kind.Array { return is_lent(h, s, item.a) }
+    if item.kind != Kind.Declared && item.kind != Kind.Tuple { return false }
+    if item.kind == Kind.Declared {
+        // One that is not known yet may lend too.
+        if h.lang(s, item.a).1 || h.state(item.a) == State.Open { return true }
+        if ty.to_usize() < h.second_class.len() && h.second_class[checked ty.to_usize()] == Answer.Yes { return true }
+    }
+    h.pool.list(item).iter().any(fn(part) => is_lent(h, s, part))
 }
 
 fn is_generic(t: tree.Tree, part: tree.Part) -> bool {
@@ -135,9 +199,12 @@ fn is_bound(h: Heads, s: Sources, id: u32) -> bool {
 // Whether all errors that Rust has in the body of a function are checked, but for those of later jobs: loans and the like.
 fn body_state(h: Heads, s: Sources, of_bodies: Bodies, id: u32) -> Str {
     let state = of_bodies.states[checked id.to_usize()]
+    let row = h.decls.rows[checked id.to_usize()]
+    let is_by_bounds = h.is_by_bounds(s, id)
+    if is_by_bounds && has_view_use(h, s, id) { return "open" }
     if state == BodyState.Right || state == BodyState.Wrong { return "typed" }
     // Rust does not check it either.
-    let row = h.decls.rows[checked id.to_usize()]
+    if is_by_bounds && h.all_declared && (h.state(id) == State.Wrong || (row.owner != tree.NONE && h.decls.rows[checked row.owner.to_usize()].flags & decls.UNFIT != 0)) { return "done" }
     if row.owner == tree.NONE && h.is_alone(s, id) && h.state(id) == State.Wrong { "done" } else { "open" }
 }
 
