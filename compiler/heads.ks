@@ -22,6 +22,7 @@ use errors.Code
 use errors.Report
 use files
 use files.File
+use impls.Impls
 use lexer.Span
 use loader
 use loader.Program
@@ -72,7 +73,7 @@ type HeadResult {
 
 // Why there is no type.
 @derive(Copy, Eq)
-enum Fail {
+pub enum Fail {
     // An error that is recorded, or follows from one.
     Reported,
     Open,
@@ -81,6 +82,8 @@ enum Fail {
 @derive(Copy, Eq, Show)
 enum ErrorKind {
     UnknownType, // `other` is the qualifier
+    UnknownTrait,
+    UnknownModule,
     ParamArgs,
     MemberArgs,
     BuiltInArgs,
@@ -100,6 +103,7 @@ enum ErrorKind {
     ArgCount, // `other` is the row
     NoStdItem, // `other` is the module of std
     NoTypeIn, // `other` is the module
+    NoTraitIn, // the same
     Private, // `other` is the row
     MissingUse, // `other` is the row
     // `other` is the row, and `name` its field or variant.
@@ -125,12 +129,20 @@ type HeadError {
 
 // Where a type is written.
 @derive(Copy)
-type Place {
-    row: u32,
-    module: u32,
-    part: Part,
+pub type Place {
+    pub row: u32,
+    pub module: u32,
+    pub part: Part,
     // Whether errors are recorded.
-    is_shown: bool,
+    pub is_shown: bool,
+}
+
+// A row with its part. `which` is its file, for `Sources.file`.
+@derive(Copy)
+pub type Spot {
+    pub which: usize,
+    pub part: Part,
+    pub decl: Node,
 }
 
 // What is known about a type: one entry for each id.
@@ -159,6 +171,7 @@ enum Size {
 pub type Heads {
     pub decls: Decls,
     pub pool: Pool,
+    pub impls: Impls,
     results: List[HeadResult],
     lists: List[u32],
     errors: List[HeadError],
@@ -206,7 +219,7 @@ fn both(a: Answer, b: Answer) -> Answer {
     if a == Answer.Yes { b } else { a }
 }
 
-fn is_type(kind: NodeKind) -> bool {
+pub fn is_type(kind: NodeKind) -> bool {
     kind == NodeKind.Type || kind == NodeKind.Enum
 }
 
@@ -216,6 +229,7 @@ impl Heads {
         Heads(
             decls: decls,
             pool: Pool.new(),
+            impls: Impls.new(),
             results: List[HeadResult].filled(count, HeadResult(state: State.New, start: 0, count: 0)),
             lists: List.new(),
             errors: List.new(),
@@ -234,6 +248,12 @@ impl Heads {
 
     pub fn state(self, row: u32) -> State {
         self.results[checked row.to_usize()].state
+    }
+
+    pub fn spot(self, s: Sources, id: u32) -> Spot {
+        let which = self.decls.rows[checked id.to_usize()].file.to_usize()
+        let part = s.file(which).tree.parts[checked self.decls.part(id)]
+        Spot(which: which, part: part, decl: s.file(which).tree.declaration(part))
     }
 
     // The ids of a result.
@@ -269,7 +289,7 @@ impl Heads {
         let which = row.file.to_usize()
         let part = s.file(which).tree.parts[checked self.decls.part(id)]
         let decl = s.file(which).tree.declaration(part)
-        if row.flags & decls.WRONG != 0 || s.file(which).tree.generics(part, decl).1 > 0 || s.file(which).tree.number(part, decl.b + 1) != names.NO_NAME { return }
+        if row.flags & (decls.WRONG | decls.LEFT_OUT) != 0 || s.file(which).tree.generics(part, decl).1 > 0 || s.file(which).tree.number(part, decl.b + 1) != names.NO_NAME { return }
         let target = self.ask(s, id)
         if target != State.Right || !self.is_alone(s, id) { return }
         for member in id + 1..id + 1 + part.members {
@@ -278,9 +298,12 @@ impl Heads {
     }
 
     // Whether a row was not wrong before its types, and has only attributes whose checks could not fail before them.
-    fn is_whole(self, s: Sources, id: u32) -> bool {
+    pub fn is_whole(self, s: Sources, id: u32) -> bool {
+        self.decls.rows[checked id.to_usize()].flags & decls.WRONG == 0 && self.has_known_attributes(s, id)
+    }
+
+    pub fn has_known_attributes(self, s: Sources, id: u32) -> bool {
         let row = self.decls.rows[checked id.to_usize()]
-        if row.flags & decls.WRONG != 0 { return false }
         if self.decls.module(row) == STD { return true }
         let which = row.file.to_usize()
         let part = s.file(which).tree.parts[checked self.decls.part(id)]
@@ -340,7 +363,7 @@ impl Heads {
     }
 
     // `io: Io`, which stands for a type parameter with the bound `Io`, unless the name is something else there.
-    fn is_io(self, file: File, part: Part, param: Node, id: u32) -> bool {
+    pub fn is_io(self, file: File, part: Part, param: Node, id: u32) -> bool {
         if param.kind == NodeKind.ComptimeParam || decls.is_self(param.kind) { return false }
         let ty = file.tree.node(part, param.b)
         if ty.kind != NodeKind.NameType || ty.a != names.IO || ty.b != names.NO_NAME { return false }
@@ -408,7 +431,10 @@ impl Heads {
 
     fn fail(inout self, at: Place, kind: ErrorKind, node: u32, name: u32, other: u32, ty: u32) -> Result[u32, Fail] {
         if at.is_shown {
-            let is_hidden = self.decls.is_broken(name) || (ty != types.ERROR && kind != ErrorKind.Lanes && self.names_broken(ty))
+            // The message has the name of the type too.
+            let is_inside = kind == ErrorKind.InField || kind == ErrorKind.InVariant
+            let is_hidden = self.decls.is_broken(name) || (is_inside && self.decls.is_broken(self.decls.rows[checked other.to_usize()].name)) ||
+                (ty != types.ERROR && kind != ErrorKind.Lanes && self.names_broken(ty))
             if !is_hidden { self.errors.push(HeadError(kind: kind, row: at.row, node: node, name: name, other: other, ty: ty)) }
         }
         Err(Fail.Reported)
@@ -549,7 +575,7 @@ impl Heads {
     }
 
     // The type arguments of a type parameter's owner: how many it has, without the bounds of associated types.
-    fn param_count(self, file: File, part: Part, decl: Node) -> u32 {
+    pub fn param_count(self, file: File, part: Part, decl: Node) -> u32 {
         let (at, count) = file.tree.generics(part, decl)
         var found = 0u32
         for g in 0..count {
@@ -743,7 +769,7 @@ impl Heads {
         if found != NONE && self.decls.rows[checked found.to_usize()].kind == NodeKind.ComptimeLet { Err(Fail.Open) } else { Ok(0) }
     }
 
-    fn is_visible(self, at: Place, row: u32) -> bool {
+    pub fn is_visible(self, at: Place, row: u32) -> bool {
         let r = self.decls.rows[checked row.to_usize()]
         r.flags & decls.PUB != 0 || self.decls.module(r) == at.module
     }
@@ -816,7 +842,7 @@ impl Heads {
     }
 
     // The row of a type, as Rust looks for it: here, brought in, in std.
-    fn find_type(inout self, at: Place, id: u32, name: u32, qualifier: u32) -> Result[u32, Fail] {
+    pub fn find_type(inout self, at: Place, id: u32, name: u32, qualifier: u32) -> Result[u32, Fail] {
         if qualifier != names.NO_NAME {
             let module = self.module_of(at, id, name, qualifier)?
             if module == NONE {
@@ -845,8 +871,44 @@ impl Heads {
         self.fail(at, ErrorKind.UnknownType, id, name, names.NO_NAME, types.ERROR)
     }
 
+    // The row of the type that an impl names. Its message has no module.
+    pub fn find_target(inout self, at: Place, name: u32, qualifier: u32) -> Result[u32, Fail] {
+        if qualifier != names.NO_NAME && self.module_of(at, NONE, name, qualifier)? == NONE {
+            return self.fail(at, ErrorKind.UnknownType, NONE, name, names.NO_NAME, types.ERROR)
+        }
+        self.find_type(at, NONE, name, qualifier)
+    }
+
+    // The row of a trait, in the same way.
+    pub fn find_trait(inout self, at: Place, id: u32, name: u32, qualifier: u32) -> Result[u32, Fail] {
+        if qualifier != names.NO_NAME {
+            let module = self.module_of(at, id, name, qualifier)?
+            if module == NONE { return self.fail(at, ErrorKind.UnknownModule, id, qualifier, NONE, types.ERROR) }
+            let found = self.decls.item(module, name)
+            if found == NONE || !self.is_trait(found) { return self.fail(at, ErrorKind.NoTraitIn, id, name, module, types.ERROR) }
+            return if self.is_visible(at, found) { Ok(found) } else { self.fail(at, ErrorKind.Private, id, name, found, types.ERROR) }
+        }
+        let own = self.decls.item(at.module, name)
+        if own != NONE && self.is_trait(own) { return Ok(own) }
+        match self.decls.used(at.module, name) {
+            Target.Row(row) => { if self.is_trait(row) { return Ok(row) } }
+            _ => {}
+        }
+        let found = if at.module == STD { NONE } else { self.decls.std_item(name) }
+        if found != NONE && self.is_trait(found) {
+            if self.decls.std_name(found) == names.CORE { return Ok(found) }
+            let is_c = own != NONE && self.decls.rows[checked own.to_usize()].kind == NodeKind.ExternFn
+            if !is_c { return self.fail(at, ErrorKind.MissingUse, id, name, found, types.ERROR) }
+        }
+        self.fail(at, ErrorKind.UnknownTrait, id, name, names.NO_NAME, types.ERROR)
+    }
+
+    fn is_trait(self, row: u32) -> bool {
+        self.decls.rows[checked row.to_usize()].kind == NodeKind.Trait
+    }
+
     // What `@lang` says of a type of std: its name for the compiler, and whether it is second-class.
-    fn lang(self, s: Sources, row: u32) -> (u32, bool) {
+    pub fn lang(self, s: Sources, row: u32) -> (u32, bool) {
         let r = self.decls.rows[checked row.to_usize()]
         if self.decls.module(r) != STD { return (names.NO_NAME, false) }
         let which = r.file.to_usize()
@@ -1416,7 +1478,7 @@ impl Heads {
         }
         if item.kind == Kind.Array { found = both(found, self.is_copy(s, item.a)) }
         let is_own = item.kind == Kind.Declared && !self.is_std(ty)
-        if is_own && !self.derives_copy(s, item.a) { found = Answer.No }
+        if is_own && !self.derives(s, item.a, names.COPY) { found = Answer.No }
         // Those of a type of the program have to be `Copy` too, whether there is a value of them or not.
         if item.kind == Kind.Tuple || is_own {
             for i in 0..self.pool.list(item).len() {
@@ -1438,14 +1500,15 @@ impl Heads {
         found
     }
 
-    fn derives_copy(self, s: Sources, id: u32) -> bool {
+    // Whether a type has a trait in its `@derive`.
+    pub fn derives(self, s: Sources, id: u32, name: u32) -> bool {
         let which = self.decls.rows[checked id.to_usize()].file.to_usize()
         let part = s.file(which).tree.parts[checked self.decls.part(id)]
         let root = s.file(which).tree.node(part, part.node_count - 1)
         for a in 0..s.file(which).tree.number(part, root.b + 1) {
             let attr = s.file(which).tree.node(part, s.file(which).tree.number(part, root.b + 2 + a))
             if attr.a != names.DERIVE { continue }
-            for k in 0..s.file(which).tree.number(part, attr.b) { if argument(s.file(which), part, attr, k) == names.COPY { return true } }
+            for k in 0..s.file(which).tree.number(part, attr.b) { if argument(s.file(which), part, attr, k) == name { return true } }
         }
         false
     }
@@ -1536,8 +1599,10 @@ impl Heads {
 
     // All errors of the program as Rust shows them: in the order of the files, the first one of each place, and an unknown
     // type once in each file.
-    pub fn reports(self, s: Sources, all: Names) -> List[(usize, Report)] {
+    // `of_impls` are those of `coherence.ks`.
+    pub fn reports(self, s: Sources, all: Names, move of_impls: List[(usize, Report)]) -> List[(usize, Report)] {
         var reports = self.decls.reports(s.program, all)
+        for r in of_impls.into_iter() { reports.push(move r) }
         for e in self.errors {
             let row = self.decls.rows[checked e.row.to_usize()]
             reports.push(((self.decls.module(row) - 1).to_usize(), self.report(e, s, all)))
@@ -1559,12 +1624,17 @@ impl Heads {
         kept
     }
 
+    // Where a node is, or all of a row. An impl or trait goes on to its `}`, behind the members.
+    pub fn span(self, s: Sources, row: u32, id: u32, all: Names) -> Span {
+        let at = self.spot(s, row)
+        let node = if id == NONE { at.decl } else { s.file(at.which).tree.node(at.part, id) }
+        let is_open = id == NONE && (at.decl.kind == NodeKind.Impl || at.decl.kind == NodeKind.Trait)
+        s.file(at.which).span(at.part, node.first, if is_open { at.part.close } else { node.last }, all)
+    }
+
     fn report(self, e: HeadError, s: Sources, all: Names) -> Report {
         let row = self.decls.rows[checked e.row.to_usize()]
-        let which = row.file.to_usize()
-        let part = s.file(which).tree.parts[checked self.decls.part(e.row)]
-        let node = if e.node == NONE { s.file(which).tree.declaration(part) } else { s.file(which).tree.node(part, e.node) }
-        let span = s.file(which).span(part, node.first, node.last, all)
+        let span = self.span(s, e.row, e.node, all)
         let name = all.name(e.name)
         var (text, hint, ty) = (String.new(), String.new(), String.new())
         if e.ty != types.ERROR { self.push_type(e.ty, s, all, &ty) }
@@ -1576,6 +1646,16 @@ impl Heads {
                 if e.other != names.NO_NAME { text.write_format(f"{all.name(e.other)}.") }
                 text.write_format(f"{name}`")
                 hint.push_str("import the type/trait with `use` or check its spelling")
+            }
+            ErrorKind.UnknownTrait => {
+                code = Code.E0005
+                text.write_format(f"unknown trait `{name}`")
+                hint.push_str("import the type/trait with `use` or check its spelling")
+            }
+            ErrorKind.UnknownModule => {
+                code = Code.E0020
+                text.write_format(f"unknown module `{name}`")
+                hint.push_str("verify the `.ks` file path and exported item name")
             }
             ErrorKind.ParamArgs => text.write_format(f"type parameter `{name}` does not take type arguments"),
             ErrorKind.MemberArgs => text.write_format(f"associated type `{name}` does not take type arguments"),
@@ -1636,6 +1716,12 @@ impl Heads {
                 } else {
                     hint.write_format(f"it is `std.{all.name(self.decls.std_name(found))}.{name}`")
                 }
+            }
+            ErrorKind.NoTraitIn => {
+                code = Code.E0020
+                let module = if e.other == STD { "prelude" } else { s.program.modules[checked e.other.to_usize() - 1].name.as_str() }
+                text.write_format(f"no trait `{name}` in module `{module}`")
+                hint.push_str("verify the `.ks` file path and exported item name")
             }
             ErrorKind.NoTypeIn => {
                 code = Code.E0020
@@ -1752,7 +1838,7 @@ fn is_type_node(kind: NodeKind) -> bool {
 }
 
 // The name that is argument `k` of an attribute, or no name.
-fn argument(file: File, part: Part, attr: Node, k: u32) -> u32 {
+pub fn argument(file: File, part: Part, attr: Node, k: u32) -> u32 {
     if k >= file.tree.number(part, attr.b) { return names.NO_NAME }
     let token = part.token + file.tree.number(part, attr.b + 2 + k)
     file.tokens.list[checked token.to_usize()].value
@@ -1807,7 +1893,7 @@ fn results_when_asked() {
     let _ = heads.ask(sources, 4)
     let _ = heads.ask(sources, 5)
     assert(heads.state(4) == State.Wrong && heads.state(5) != State.Right && heads.state(1) == State.New)
-    let reports = heads.reports(sources, all)
+    let reports = heads.reports(sources, all, List.new())
     assert(reports.len() == 1 && reports[checked 0].1.message.as_str() == "unknown type `Gone`")
 }
 

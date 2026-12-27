@@ -11,6 +11,7 @@
 // A program without errors of the loader also has a line `area` for each part of its files, with `done` or `open`, the
 // kind, the file, and where it starts and ends. A function has two, for its head and its body. Std is one more.
 
+use coherence
 use decls
 use errors.Report
 use heads.Answer
@@ -68,11 +69,22 @@ fn is_done(h: Heads, s: Sources, m: loader.Module, part: tree.Part, id: u32) -> 
     let root = m.file.tree.node(part, part.node_count - 1)
     if m.file.tree.number(part, root.b + 1) > 0 { return false }
     if row.kind == NodeKind.Use { return true }
+    if row.kind == NodeKind.Impl { return row.flags & decls.OPEN == 0 && !has_bounds(m.file.tree, part) }
     if row.kind != NodeKind.Type && row.kind != NodeKind.Enum && row.kind != NodeKind.Fn { return false }
     if row.flags & decls.WRONG != 0 { return true }
     if row.kind == NodeKind.Fn && m.file.tree.number(part, m.file.tree.declaration(part).b + 2) != tree.NONE { return false }
     let state = h.state(id)
     h.is_alone(s, id) && (state == State.Right || state == State.Wrong)
+}
+
+// Whether a type parameter has a bound, or may only be a value.
+fn has_bounds(t: tree.Tree, part: tree.Part) -> bool {
+    let (from, count) = t.generics(part, t.declaration(part))
+    for g in 0..count {
+        let generic = t.node(part, t.number(part, from + g))
+        if generic.kind != NodeKind.Generic || t.number(part, generic.b) > 0 { return true }
+    }
+    false
 }
 
 fn push_areas(h: Heads, s: Sources, m: loader.Module, first: u32, all: Names, inout buf: String) {
@@ -291,8 +303,9 @@ fn main() {
         if sources.program.errors.is_empty() {
             for m in sources.program.modules { buf.write_format(f"module\t{m.path}\n") }
             var found = Heads.new(decls.enter(sources.std, sources.program))
+            let of_impls = coherence.check(&found, sources)
             found.check(sources)
-            for (module, report) in found.reports(sources, all).into_iter() {
+            for (module, report) in found.reports(sources, all, of_impls.reports(found, sources, all)).into_iter() {
                 push_error(sources.program.modules[checked module].path.as_str(), report, &buf)
             }
             for (i, m) in sources.program.modules.iter().enumerate() {

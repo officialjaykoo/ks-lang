@@ -268,6 +268,78 @@ def size_programs():
     return texts
 
 
+TRAITS = 'Own|Two|Give|Half|Hidden|Nope|shapes.Area|shapes.HiddenArea|shapes.Nope|nope.Area|Area|HiddenArea|Eq|Show|Copyable|Copy|Drop|Index|Sendable|Sync|SimdElem|Add|Iter|sync.Arc|Hash'.split('|')
+TARGETS = """Local|One[T]|Pair[T, U]|Sized[N]|Choice|i64|Str|Slice[T]|SliceMut[T]|List[T]|Option[T]|Map[K, V]|Nope|shapes.Point|shapes.Hidden|shapes.Nope|nope.Point|Point|Array[T, N]
+One[i64]|One|Pair[U, T]|Pair[T, T]|Slice[i64]|Slice|List|i64[T]|Local[T]|Arc[T]|sync.Arc[T]|bool|Never|Self|Simd[T, N]|Other|Fns""".replace('\n', '|').split('|')
+GENERICS = ['', '', '[T]', '[T]', '[T, U]', '[U, T]', '[K, V]', '[comptime N: usize]', '[T: Eq]', '[T: Nope]', '[T, T.Item: Eq]', '[T, comptime N: usize]']
+METHODS = """fn own(self) -> i64 { 1 }|fn own(inout self) -> i64 { 1 }|fn own(move self) -> i64 { 1 }|fn own() -> i64 { 1 }|fn own(self, a: i64) -> i64 { 1 }|pub fn own(self) -> i64 { 1 }|unsafe fn own(self) -> i64 { 1 }
+fn first(self, a: i64) {}|fn first(self, inout a: i64) {}|fn first(self, move a: i64) {}|fn first(self, comptime a: i64) {}|fn first(inout self, b: i64) {}|fn twice(self) {}|fn third(self) {}|type Item = i64|type Item = Nope|type Other = i64
+fn give(self) -> Item { 1 }|fn give(self) -> i64 { 1 }|fn give(self) -> let i64 { self.a }|fn eq(self, rhs: Self) -> bool { true }|fn eq(self, rhs: Self) -> bool requires true { true }|fn show(self, inout buf: String) {}|fn copy(self) -> Self { self }
+fn drop(inout self) {}|fn drop(inout self, io: Io) {}|fn drop[I: Io](inout self, io: I) {}|fn drop(self) {}|fn area(self) -> i64 { 1 }|pub fn area(self) -> i64 { 1 }|fn hash(self) -> u64 { 1u64 }|fn add(self, rhs: Self) -> Self { self }
+type Idx = i64|type Output = i64|fn index(self, idx: Idx) -> Output { 1 }|fn index(self, idx: Idx) -> Output requires idx > 0 { 1 }|fn A(b: Local) {}|fn A(self) {}|fn run(self) {}|fn run() {}|fn boxed(self) {}|fn number(self) {}|fn next(inout self) -> Option[Item] { None }""".replace('\n', '|').split('|')
+IMPL_FIXTURE = """use shapes
+use shapes.Point
+use std.sync
+
+trait Own {
+    fn own(self) -> i64
+}
+trait Two {
+    fn first(self, a: i64)
+    fn twice(self) {}
+}
+trait Give {
+    type Item
+    fn give(self) -> Item
+}
+trait Half {
+    fn half(self) {}
+}
+type Local { a: i64 }
+type One[T] { a: T }
+type Pair[A, B] { a: A, b: B }
+type Sized[comptime N: usize] { a: Array[i64, N] }
+enum Choice { A(Local), B }
+type Fns { boxed: Box[fn(i64) -> i64], number: i64 }
+"""
+
+
+def impl_programs():
+    """Impls of each trait for each type, right and wrong ones, with methods of the right and of other traits."""
+    r = random.Random(4)
+    fits = {'Own': ['own'], 'Two': ['first', 'twice'], 'Give': ['Item', 'give'], 'Eq': ['eq'], 'Show': ['show'], 'Copyable': ['copy'], 'Drop': ['drop'], 'Index': ['Idx', 'Output', 'index'],
+            'shapes.Area': ['area'], 'Hash': ['hash'], 'Add': ['add'], 'Iter': ['Item', 'next']}
+    name = lambda m: re.search(r'(?:fn|type) (\w+)', m)[1]
+    right = {'Local': '', 'Choice': '', 'Fns': '', 'One[T]': '[T]', 'Pair[T, U]': '[T, U]', 'Sized[N]': '[comptime N: usize]', 'Slice[T]': '[T]', 'List[T]': '[T]', 'i64': ''}
+
+    def block(of, target):
+        members = [r.choice([m for m in METHODS if name(m) == n]) for n in fits.get(of, []) if r.random() < 0.93]
+        if of is None or r.random() < 0.15:
+            members += r.choices(METHODS, k=r.randint(1, 2))
+        generics = right[target] if target in right and r.random() < 0.8 else r.choice(GENERICS)
+        unsafe = 'unsafe ' if r.random() < (0.7 if of in ('Sendable', 'Sync') else 0.04) else ''
+        head = f'{"pub " if r.random() < 0.02 else ""}{unsafe}impl{generics} {f"{of} for " if of else ""}{target} {{'
+        return '\n    '.join([head, *members]) + '\n}'
+
+    def type_of(i):
+        derives = r.sample(['Eq', 'Ord', 'Hash', 'Show', 'Debug', 'Copyable', 'Copy', 'Eq'], k=r.randint(1, 3))
+        return f'@derive({", ".join(derives)})\n' + r.choice([f'type Own{i} {{ a: i64 }}', f'type Own{i}[T] {{ a: T }}', f'enum Own{i} {{ A, B }}'])
+
+    texts = [[block(of, t)] for of in [None, *TRAITS] for t in TARGETS]
+    for _ in range(3000):
+        few = r.sample(list(right), k=2) + r.choices(TARGETS, k=1)
+        traits = r.sample(list(fits), k=2) + [None, None] + r.choices(TRAITS, k=1)
+        items = [block(r.choice(traits), r.choice(few)) for _ in range(r.randint(2, 6))]
+        if r.random() < 0.4:
+            items += [type_of(0), block(r.choice(['Eq', 'Hash', 'Show', 'Copyable', None]), 'Own0')]
+        if r.random() < 0.1:
+            items.append(r.choice(['type Local { b: i64 }', 'trait Own {}', 'type Sendable {}', 'type Eq { a: i64 }', 'trait Drop {}', 'fn own() {}', 'type drop { a: Nope }',
+                                   'type Odd { run: fn(i64) -> i64 }\nimpl Odd {\n    fn run(self) {}\n}']))
+        r.shuffle(items)
+        texts.append(items)
+    return {f'bench/sema/modules/impl{i:05}.ks': IMPL_FIXTURE + '\n'.join(p) + '\nfn main() {}\n' for i, p in enumerate(texts)}
+
+
 def heads(mutants):
     build()
     os.chdir(parser.ROOT)
@@ -303,6 +375,7 @@ def inputs_of(mutants):
     inputs['use'] = use_programs()
     inputs['heads'] = type_programs()
     inputs['sizes'] = size_programs()
+    inputs['impls'] = impl_programs()
     return inputs
 
 

@@ -32,7 +32,7 @@ pub comptime let CONST: u32 = 42
 pub comptime let LAST_RESERVED: u32 = 49
 
 // And names that the parser looks for, and from `std` on the type checker.
-comptime let KNOWN: Array[Str, 85] = [
+comptime let KNOWN: Array[Str, 89] = [
     "_", "str", "mut", "Sendable", "Sync",
     "bool", "char", "i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize", "f32", "f64",
     "checked", "requires", "width", "grain", "reduce", "min", "max", "fast_math", "relaxed",
@@ -43,6 +43,7 @@ comptime let KNOWN: Array[Str, 85] = [
     "Some", "None", "Ok", "Err",
     "Io", "Box", "Mutex", "RwLock", "MutexGuard", "RwLockReadGuard", "RwLockWriteGuard", "second_class",
     "Eq", "Ord", "Hash", "Show", "Debug", "Copyable", "Copy", "Drop",
+    "copy", "drop", "Index", "SimdElem",
 ]
 pub comptime let UNDERSCORE: u32 = 50
 pub comptime let STR: u32 = 51
@@ -102,8 +103,13 @@ pub comptime let WRITE_GUARD: u32 = 125
 pub comptime let SECOND_CLASS: u32 = 126
 // From `Eq` to `Copy` are the traits of `@derive`.
 pub comptime let EQ: u32 = 127
+pub comptime let COPYABLE: u32 = 132
 pub comptime let COPY: u32 = 133
 pub comptime let DROP: u32 = 134
+pub comptime let COPY_METHOD: u32 = 135
+pub comptime let DROP_METHOD: u32 = 136
+pub comptime let INDEX: u32 = 137
+pub comptime let SIMD_ELEM: u32 = 138
 
 // Whether a name can only be used and not declared.
 pub fn is_reserved(id: u32) -> bool {
@@ -339,6 +345,7 @@ fn test_names() {
     assert(names.name(NONE_VARIANT) == "None" && names.name(OK) == "Ok" && names.name(ERR) == "Err")
     assert(names.name(IO) == "Io" && names.name(RW_LOCK) == "RwLock" && names.name(WRITE_GUARD) == "RwLockWriteGuard")
     assert(names.name(SECOND_CLASS) == "second_class" && names.name(EQ) == "Eq" && names.name(COPY) == "Copy" && names.name(DROP) == "Drop")
+    assert(names.name(COPYABLE) == "Copyable" && names.name(COPY_METHOD) == "copy" && names.name(SIMD_ELEM) == "SimdElem")
     let text = "a abcdefghijklmnop abcdefghijklmnopq abcdefghijklmnopr abcdefghijklmnopqrstuvwxyz0123456789_ABCDEFG a"
     var at = 0usize
     var ids = List[u32].new()

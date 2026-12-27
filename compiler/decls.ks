@@ -27,6 +27,10 @@ use tree.Tree
 pub comptime let PUB: u32 = 1
 // It has an error, so nothing finds it.
 pub comptime let WRONG: u32 = 2
+// Of an impl: it is in no table, as another check of it failed.
+pub comptime let LEFT_OUT: u32 = 4
+// Of an impl: something that a check of it needs is not checked yet, so it may be wrong.
+pub comptime let OPEN: u32 = 8
 
 @derive(Copy)
 pub type Row {
@@ -332,7 +336,7 @@ impl Decls {
             }
             let is_wrong_impl = decl.kind == NodeKind.Impl && self.rows[checked id.to_usize()].flags & WRONG != 0
             if is_wrong_impl {
-                if !names.is_primitive(row.name) { let _ = self.broken.insert(row.name) }
+                if !names.is_primitive(row.name) && row.name != names.STR_TYPE { let _ = self.broken.insert(row.name) }
                 let trait_name = file.tree.number(part, decl.b + 1)
                 if trait_name != names.NO_NAME { let _ = self.broken.insert(trait_name) }
             }
@@ -507,6 +511,15 @@ impl Decls {
     pub fn break_name(inout self, id: u32) {
         let row = self.rows[checked id.to_usize()]
         if is_named(row.kind) { let _ = self.broken.insert(row.name) }
+    }
+
+    // The same for a name alone.
+    pub fn hide(inout self, name: u32) {
+        let _ = self.broken.insert(name)
+    }
+
+    pub fn mark(inout self, id: u32, flags: u32) {
+        self.rows[checked id.to_usize()].flags |= flags
     }
 
     pub fn is_broken(self, name: u32) -> bool {
