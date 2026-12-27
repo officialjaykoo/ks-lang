@@ -59,6 +59,8 @@ String
     is Copyable
 built in: format strings  // `f"..."`
     to_string(self) -> String  // [A] `f"{a} {b:.2}".to_string()`
+built in: Str
+    copy(self) -> Str  // the same view; `to_string()` copies the text
 built in: String
     write_format(inout self, f: Format)  // [G] adds text: `buf.write_format(f"{a}")`
 Bytes  // a growable list of bytes
@@ -108,8 +110,8 @@ fn test_parts() {
     let (key, value) = line.split_once("=").unwrap()
     assert(key == "path" && value == "a=b.ks")
     assert(line.rsplit_once("=").unwrap().1 == "b.ks")
-    assert(value.strip_suffix(".ks").unwrap() == "a=b")
-    assert(value.strip_prefix("b").is_none())
+    assert(line.strip_suffix(".ks").unwrap() == "path=a=b")
+    assert(line.strip_prefix("b").is_none() && key.copy() == "path")
 }
 
 // The byte after the name that `text` starts with.

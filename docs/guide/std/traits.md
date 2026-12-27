@@ -41,6 +41,7 @@ built in: *T  // a raw pointer
     read(self) -> T  // `unsafe`
     write(self, move val: T)  // `unsafe`
     offset(self, count: isize) -> *T  // `unsafe`; in elements
+    copy(self) -> *T  // the same address
 built in: pointer functions
     ptr_of(inout x: T) -> *T  // the address of a variable
 built in: env  // the arguments of the program

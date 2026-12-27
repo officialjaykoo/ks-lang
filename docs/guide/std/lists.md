@@ -65,6 +65,8 @@ SliceMut[T]
     sort_by(inout self, cmp: fn(T, T) -> bool)  // [A] as for `List`
     sort_unstable_by(inout self, cmp: fn(T, T) -> bool)  // as for `List`
     sort_by_key[K: Ord](inout self, key: fn(T) -> K)  // [A] as for `List`
+built in: Slice[T], SliceMut[T]
+    copy(self) -> Self  // one more view of the same elements; `extend_from_slice` copies elements
 MutElem[T]  // an element from `iter_mut()`
     get(self) -> lent T  // the element
     set(self, move val: T)  // replaces it

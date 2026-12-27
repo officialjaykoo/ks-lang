@@ -87,6 +87,24 @@ fn main() {
 }
 
 #[test]
+fn a_class_of_characters_is_one_of_ascii() {
+    let src = r#"fn f(b: u8, c: char) {
+    let d = b.is_digit()
+    let e = c.is_alphabetic()
+    let f = c.is_alphanumeric()
+    let g = c.is_uppercase()
+    let h = b.is_lowercase()
+    let i = c.is_hexdigit()
+}
+fn main() { }
+"#;
+    let names = ["digit", "alphabetic", "alphanumeric", "uppercase", "lowercase", "hexdigit"];
+    let hints = names.map(|n| format!("in KS-Lang this is `is_ascii_{n}`, which is false for all that is not ASCII"));
+    let want: Vec<(&str, &str)> = hints.iter().map(|h| ("E0004", h.as_str())).collect();
+    assert_hints("ascii", src, &want);
+}
+
+#[test]
 fn an_unknown_simd_name_suggests_what_is_there() {
     let src = r#"fn main() {
     let v = Simd[f32, 8].splat(1.0f32)

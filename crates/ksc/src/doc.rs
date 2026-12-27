@@ -38,6 +38,9 @@ struct Docs {
     examples: Vec<Vec<String>>,
 }
 
+const NUMBERS: [&str; 14] =
+    ["i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize", "f32", "f64"];
+
 fn is_word(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
@@ -58,8 +61,7 @@ fn types_in(head: &str) -> Vec<String> {
         return Vec::new();
     }
     if head == "built in: numbers" {
-        let all = ["i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize", "f32", "f64"];
-        return all.map(String::from).to_vec();
+        return NUMBERS.map(String::from).to_vec();
     }
     if head == "built in: *T" {
         return vec!["*T".into(), "Ptr".into()];
@@ -248,15 +250,15 @@ impl Docs {
                     } else {
                         let Some(receiver) = before.strip_suffix('.').map(receiver) else { continue };
                         let base = receiver.split('[').next().unwrap();
-                        if base != ty {
+                        if base != ty && literal_type(receiver) != Some(ty) {
                             if receiver.is_empty() || !receiver.chars().all(is_word) {
                                 continue;
                             }
                             // The last line above that makes `receiver` or takes it as a parameter.
-                            let made = (start..=i).rev().find(|k| declares(&lines[*k], receiver).is_some());
-                            let Some(made) = made.filter(|k| declares(&lines[*k], receiver).unwrap().starts_with(ty)) else { continue };
-                            let rest = &declares(&lines[made], receiver).unwrap()[ty.len()..];
-                            if rest.starts_with(is_word) {
+                            let made = (start..=i).rev().find_map(|k| Some((k, declares(&lines[k], receiver)?)));
+                            let Some((made, value)) = made else { continue };
+                            let is_named = value.strip_prefix(ty).is_some_and(|rest| !rest.starts_with(is_word));
+                            if !is_named && literal_type(value) != Some(ty) {
                                 continue;
                             }
                             decl = Some(made).filter(|k| *k != i);
@@ -278,17 +280,23 @@ impl Docs {
 
     /// The line for a conversion that the reference does not list itself.
     fn conversion_line(&self, name: &str) -> Option<String> {
-        let char_line = match name {
-            "to_char" => Some(("to_char(self) -> char", "from a `u8`")),
-            "try_to_char" => Some(("try_to_char(self) -> Option[char]", "from a `u32`; `None` if there is no such character")),
-            _ => None,
-        };
-        if let Some((sig, note)) = char_line {
-            return Some(with_note(&format!("numbers: {sig}"), note) + "See `ksc doc numbers`.\n");
-        }
         let (listed, from, to) = conversion(name).filter(|(listed, ..)| *listed != name)?;
         let (sig, note) = self.of_type("i64").flat_map(|e| &e.lines).find(|(sig, _)| name_of(sig) == listed)?;
         Some(with_note(&format!("numbers: {}", sig.replace(from, to)), note) + "See `ksc doc numbers`.\n")
+    }
+
+    /// The same for a `char`. It is a number of 21 bits, so some types have no `to_T` for it.
+    fn char_conversion(&self, ty: &str, name: &str) -> Option<String> {
+        let (_, _, to) = conversion(name).filter(|_| ty == "char")?;
+        let listed = match name.strip_suffix(to)? {
+            "to_" if !matches!(to, "i8" | "u8" | "i16" | "u16") => "to_u32",
+            "wrapping_to_" => "wrapping_to_u8",
+            "try_to_" => "try_to_u8",
+            _ => return None,
+        };
+        let (_, _, from) = conversion(listed)?;
+        let (_, sig, note) = self.method(ty, listed).into_iter().next()?;
+        Some(with_note(&format!("char: {}", sig.replace(from, to)), &note.replace(from, to)))
     }
 
     /// Every name that `ksc doc` knows.
@@ -300,8 +308,37 @@ impl Docs {
     }
 }
 
-/// `xs`, `List[i64]` or `Simd[f64, 4]` at the end of `before`.
+/// The type of a literal, with or without `.to_string()`: a value that does not name its type.
+fn literal_type(value: &str) -> Option<&'static str> {
+    let value = value.split(" //").next().unwrap().trim();
+    let (text, to_string) = value.strip_suffix(".to_string()").map_or((value, false), |v| (v, true));
+    let is_quoted = |s: &str, quote: char| {
+        s.strip_prefix(quote).and_then(|s| s.strip_suffix(quote)).is_some_and(|s| !s.contains(quote))
+    };
+    if to_string {
+        return is_quoted(text.strip_prefix('f').unwrap_or(text), '"').then_some("String");
+    }
+    if is_quoted(text, '"') {
+        return Some("Str");
+    }
+    if is_quoted(text, '\'') {
+        return Some("char");
+    }
+    if !text.starts_with(|c: char| c.is_ascii_digit()) || !text.chars().all(|c| is_word(c) || c == '.') {
+        return None;
+    }
+    let digits = text.trim_start_matches(|c: char| c.is_ascii_digit() || c == '.' || c == '_');
+    match digits {
+        "" => Some(if text.contains('.') { "f64" } else { "i64" }),
+        suffix => NUMBERS.into_iter().find(|t| *t == suffix),
+    }
+}
+
+/// `xs`, `List[i64]`, `Simd[f64, 4]` or a literal in quotes at the end of `before`.
 fn receiver(before: &str) -> &str {
+    if let Some(quote) = before.chars().last().filter(|c| matches!(c, '"' | '\'')) {
+        return before[..before.len() - 1].rfind(quote).map_or("", |start| &before[start..]);
+    }
     let mut depth = 0;
     for (i, c) in before.char_indices().rev() {
         match c {
@@ -386,6 +423,9 @@ fn look_up(docs: &Docs, arg: &str, printed: &mut Printed) -> Result<String, Stri
         {
             return Ok(line);
         }
+        if found.is_empty() && let Some(line) = docs.char_conversion(ty, method) {
+            return Ok(line);
+        }
         if found.is_empty() {
             let lines = docs.of_type(ty).flat_map(|e| &e.lines).filter(|(sig, _)| !sig.starts_with("is "));
             let known: Vec<&str> = lines.map(|(sig, _)| name_of(sig)).collect();
@@ -407,7 +447,10 @@ fn look_up(docs: &Docs, arg: &str, printed: &mut Printed) -> Result<String, Stri
             let shown = if owner == ty { format!("{ty}: {sig}") } else { format!("{ty} is {owner}: {sig}") };
             out += &with_note(&shown, note);
             printed.marks |= note.contains("[A]") || note.contains("[G]");
-            out += &docs.example(ty, sig).unwrap_or_default();
+            // Types that are listed together have the same method, so an example of one serves for all.
+            let together = docs.of_type(owner).filter(|e| e.lines.iter().any(|(s, _)| s == sig)).flat_map(|e| &e.types);
+            let example = docs.example(ty, sig).or_else(|| together.filter(|t| *t != ty).find_map(|t| docs.example(t, sig)));
+            out += &example.unwrap_or_default();
         }
         return Ok(out);
     }

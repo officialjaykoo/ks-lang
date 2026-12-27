@@ -26,6 +26,10 @@ u64, u8
 u64, u8, bool
     bit_and(self, rhs: Self) -> Self  // `&`
     bit_or(self, rhs: Self) -> Self  // `|`
+i8, i16, i32, i64, isize, u8, u16, u32, u64, usize, bool, char
+    is Hash, Show, Debug
+i128, u128, f32, f64
+    is Show, Debug
 u8, char
     is_ascii_digit(self) -> bool  // `0` to `9`
     is_ascii_hexdigit(self) -> bool  // `0` to `9`, `a` to `f`, `A` to `F`
@@ -35,11 +39,21 @@ u8, char
     is_ascii_lowercase(self) -> bool  // `a` to `z`
 bool  // true or false
     to_u8(self) -> u8  // 0 or 1
+built in: bool
+    copy(self) -> bool  // the same value; `let b = a` copies too
+built in: char  // one Unicode character
+    to_u32(self) -> u32  // its number; also to the other types with room for 21 bits, such as `to_i64` and `to_usize`
+    wrapping_to_u8(self) -> u8  // keeps the low bits of its number, which is all of it for an ASCII character
+    try_to_u8(self) -> Option[u8]  // write `c.to_u32().try_to_u8()`: on a `char` itself it does not check the range yet and is never `None`
+    copy(self) -> char  // the same value; `let b = a` copies too
 built in: numbers  // the number types
     to_i64(self) -> i64  // to a type that has every value of this one, or from integer to float; also for the other types
     try_to_u8(self) -> Option[u8]  // `None` if it does not fit
     wrapping_to_u32(self) -> u32  // keeps the low bits; between integers
     truncated_to_i32(self) -> i32  // from a float: toward zero, stops at the limits
+    to_char(self) -> char  // from a `u8`
+    try_to_char(self) -> Option[char]  // from any integer; `None` if there is no such character
+    copy(self) -> Self  // the same value; `let b = a` copies too
 built in: functions
     sqrt(x: f64) -> f64  // the square root
     assert(ok: bool)  // stops the program if false; it is a proof for what follows
@@ -68,6 +82,14 @@ fn test_numbers() {
     if alloc_count() == 0 {
         cold_path()
     }
+}
+
+@test
+fn test_char() {
+    let c = 'é'
+    assert(c.to_u32() == 233u32 && c.to_u32().try_to_char().unwrap() == c.copy())
+    assert('a'.wrapping_to_u8() == 97u8 && 97u8.to_char() == 'a')
+    assert('A'.try_to_u8().unwrap() == 65u8 && '€'.to_u32().try_to_u8().is_none())
 }
 
 @test

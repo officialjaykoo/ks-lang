@@ -121,7 +121,7 @@ fn from_std() -> Entries {
                     let target = rest.trim().trim_end_matches('}').trim_end_matches(['{', ' ']);
                     match target.split_once(" for ") {
                         Some((of, ty)) if !ty.starts_with("__") && !of.starts_with("__") && !of.starts_with("Channel") && of != "Drop" => {
-                            if !is_primitive(ty) && ty != "BlockingIo" {
+                            if ty != "BlockingIo" {
                                 out.insert((ty.into(), format!("is {of}")));
                             }
                         }
@@ -423,6 +423,9 @@ fn doc_looks_up_types_methods_and_topics() {
 fn doc_suggests_names() {
     assert_eq!(stderr(&["Lst"]).trim(), "error: nothing about `Lst`: did you mean `List`?");
     assert_eq!(stderr(&["List.append"]).trim(), "error: `List` has no `append`: in KS-Lang this is `push`");
+    let digit = "in KS-Lang this is `is_ascii_digit`, which is false for all that is not ASCII";
+    assert_eq!(stderr(&["u8.is_digit"]).trim(), format!("error: `u8` has no `is_digit`: {digit}"));
+    assert!(stderr(&["is_alphabetic"]).contains("this is `is_ascii_alphabetic`"));
     assert!(stderr(&["List.lock"]).contains("these have it: Mutex"));
     assert!(stderr(&["E0046"]).contains("`ksc explain E0046`"));
     // The names that are found are shown all the same.
@@ -529,4 +532,19 @@ fn doc_keeps_code_and_finds_other_names() {
     assert!(stdout(&["i64.wrapping_to_u8"]).starts_with("numbers: wrapping_to_u8(self) -> u8  // "));
     assert!(stdout(&["u8.to_char"]).contains("-> char"));
     assert!(stdout(&["overflow"]).starts_with("# Numbers"));
+    // Those of a `char`, which has fewer.
+    assert!(stdout(&["char.to_u32"]).starts_with("char: to_u32(self) -> u32  // "));
+    assert!(stdout(&["char.to_i64"]).starts_with("char: to_i64(self) -> i64  // "));
+    assert!(stderr(&["char.to_u8"]).contains("`char` has no `to_u8`"));
+    assert!(stdout(&["char.hash"]).starts_with("char is Hash: hash(self) -> u64"));
+}
+
+#[test]
+fn doc_shows_examples_of_values_without_a_type() {
+    // `let line = "..".to_string()`, a literal, and an example of the type that is listed with it.
+    let split = stdout(&["String.split_once"]);
+    assert!(split.contains(".to_string()\n") && split.contains("line.split_once("), "{split}");
+    assert!(stdout(&["Str.split"]).contains(".split("));
+    assert!(stdout(&["char.is_ascii_hexdigit"]).contains("let c = 'F'"));
+    assert!(stdout(&["String.char_indices"]).contains("text.char_indices()"));
 }

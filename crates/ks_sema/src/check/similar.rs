@@ -64,6 +64,12 @@ const OTHER_NAMES: &[(&[&str], &[&str])] = &[
     (&["shrink_to_fit"], &["shrink"]),
     (&["expect"], &["unwrap"]),
     (&["get_or", "value_or"], &["unwrap_or"]),
+    (&["is_digit", "isdigit", "is_numeric"], &["is_ascii_digit"]),
+    (&["is_hexdigit", "is_hex_digit", "isxdigit"], &["is_ascii_hexdigit"]),
+    (&["is_alphabetic", "is_alpha", "isalpha"], &["is_ascii_alphabetic"]),
+    (&["is_alphanumeric", "is_alnum", "isalnum"], &["is_ascii_alphanumeric"]),
+    (&["is_uppercase", "is_upper", "isupper"], &["is_ascii_uppercase"]),
+    (&["is_lowercase", "is_lower", "islower"], &["is_ascii_lowercase"]),
 ];
 
 /// The methods that the compiler itself gives these types.
@@ -104,6 +110,9 @@ pub fn name_suggestion(name: &str, on: &str, known: &[&str]) -> Option<String> {
     if let Some(ours) = other {
         return Some(if is_operator(ours) {
             format!("compare with the operator `{ours}`, which gives a `Mask`")
+        } else if ours.starts_with("is_ascii_") {
+            // Those of Rust without `ascii` also take the letters and digits of Unicode.
+            format!("in KS-Lang this is `{ours}`, which is false for all that is not ASCII")
         } else {
             format!("in KS-Lang this is `{ours}`")
         });
