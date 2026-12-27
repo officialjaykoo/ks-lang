@@ -26,7 +26,7 @@ impl Parser {
             if !self.at(TokenKind.IntLit) {
                 return Err(self.error_here(ErrorKind.WidthValue))
             }
-            width = self.pos.wrapping_to_u32() - self.part.token
+            width = self.token_place(self.pos)
             self.bump()
             let _ = self.expect(TokenKind.RParen)?
         }

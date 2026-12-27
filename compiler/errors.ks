@@ -1,6 +1,8 @@
 // Errors of the parser. While it runs, an error is only its kind and its tokens: many are thrown away again. The text
 // and the fixes are made by `report`, for those that are left.
 
+use lexer
+use lexer.LexError
 use lexer.Span
 use lexer.TokenKind
 use lexer.Tokens
@@ -31,9 +33,16 @@ pub enum ErrorKind {
     IntTooLarge,
     NegativeTooLarge,
     Expr,
+    // The report with number `last` in `Parser.ready`, for the f-string at `first`.
+    Ready,
     // Something behind a statement or an arm on its line.
     LineEndOfStmt,
     LineEndOfArm,
+    LineEndOfField,
+    LineEndOfVariant,
+    LineEndOfAssocType,
+    LineEndOfMethod,
+    LineEndOfItem,
     // An item in a block.
     BlockEnd,
     // A `{` on a line of its own.
@@ -48,8 +57,31 @@ pub enum ErrorKind {
     ParOption,
     RelaxedName,
     BlockAttribute,
+    Item,
+    Abi,
+    SelfOutside,
+    // `Trait[T] for`, with the brackets.
+    TraitArgs,
+    // `I.Item` without `:` or `=` behind it at `last`, and one whose `I` is not before it.
+    AssocColon,
+    AssocOwner,
+    // Attributes: `@` and the name.
+    UnknownAttribute,
+    UnknownMethodAttribute,
+    RepeatedAttribute,
+    RelaxedAttribute,
+    ColdArgs,
+    // The condition of a `requires` that some caller could not know about.
+    ExportRequires,
+    TestRequires,
+    ReferenceRequires,
+    MainRequires,
+    TraitRequires,
     // What is written in another way in Rust: these and `Reference`, `DoubleColon` and `AngleGenerics`.
     ConstStmt,
+    ConstItem,
+    ConstFn,
+    StructItem,
     LetMut,
     IfLet,
     WhileLet,
@@ -130,6 +162,10 @@ pub type Report {
 }
 
 impl Report {
+    pub fn new(code: Code, message: Str, move hint: Option[String], span: Span) -> Report {
+        Report(code: code, message: message.to_string(), hint: hint, span: span, fixes: List.new())
+    }
+
     fn plain(move message: String, span: Span) -> Report {
         Report(code: Code.E0002, message: message, hint: None, span: span, fixes: List.new())
     }
@@ -183,18 +219,11 @@ fn symbol(kind: TokenKind) -> Str {
 }
 
 // The word of a token that cannot be used as a name.
-fn reserved_word(tokens: Tokens, i: usize, src: Str, all: Names) -> Option[Str] {
+fn reserved_word(tokens: Tokens, i: usize, all: Names) -> Option[Str] {
     let t = tokens.list[checked i]
-    let is_word = match t.kind {
-        TokenKind.Ident => names.is_reserved(t.value),
-        TokenKind.FStrLit => false,
-        // Only keywords start with a letter.
-        _ => t.start.to_usize() < src.byte_len() && is_letter(src.as_bytes()[checked t.start.to_usize()]),
-    }
-    if is_word { Some(src[checked t.start.to_usize()..tokens.end(i, src, all).to_usize()]) } else { None }
+    let id = if t.kind == TokenKind.Ident { t.value } else { lexer.keyword(t.kind) }
+    if names.is_reserved(id) || (id != names.NO_NAME && t.kind != TokenKind.Ident) { Some(all.name(id)) } else { None }
 }
-
-fn is_letter(b: u8) -> bool { b >= 97u8 && b <= 122u8 }
 
 fn push_suffix(suffix: u32, all: Names, inout buf: String) {
     if suffix == names.NO_NAME { buf.push_str(", None)") } else { buf.write_format(f", Some(\"{all.name(suffix)}\"))") }
@@ -243,7 +272,7 @@ pub fn report(e: ParseError, tokens: Tokens, src: Str, all: Names) -> Report {
         ErrorKind.Token => Report.plain(f"expected {symbol(e.want)}, found `{found}`".to_string(), span),
         ErrorKind.Type => Report.plain(f"expected type, found `{found}`".to_string(), span),
         ErrorKind.Pattern => Report.plain(f"expected pattern, found `{found}`".to_string(), span),
-        ErrorKind.Name => match reserved_word(tokens, first, src, all) {
+        ErrorKind.Name => match reserved_word(tokens, first, all) {
             Some(word) => Report.hinted(
                 Code.E0002,
                 f"expected identifier, found `{word}`".to_string().as_str(),
@@ -290,6 +319,73 @@ pub fn report(e: ParseError, tokens: Tokens, src: Str, all: Names) -> Report {
         }
         ErrorKind.LineEndOfStmt => line_end("", "a statement", found.as_str(), span),
         ErrorKind.LineEndOfArm => line_end(" or a `,`", "a match arm", found.as_str(), span),
+        ErrorKind.LineEndOfField => line_end(" or a `,`", "a field", found.as_str(), span),
+        ErrorKind.LineEndOfVariant => line_end(" or a `,`", "a variant", found.as_str(), span),
+        ErrorKind.LineEndOfAssocType => line_end("", "an associated type", found.as_str(), span),
+        ErrorKind.LineEndOfMethod => line_end("", "a method", found.as_str(), span),
+        ErrorKind.LineEndOfItem => line_end("", "a declaration", found.as_str(), span),
+        // The parser has it, so it never comes here.
+        ErrorKind.Ready => Report.plain(String.new(), span),
+        ErrorKind.Item => Report.plain(f"expected item (`fn`, `type`, `enum`, `impl`, `use`), found `{found}`".to_string(), span),
+        ErrorKind.Abi => Report.hinted(
+            Code.E0002, f"expected ABI string literal (e.g. `\"C\"`), found `{found}`".to_string().as_str(),
+            "write `extern \"C\" fn name(...)`", span,
+        ),
+        ErrorKind.SelfOutside => Report.hinted(
+            Code.E0002, "`self` parameter is only valid inside an `impl` or `trait` block",
+            "move this function into an `impl Type { ... }` block or give the parameter an explicit type", span,
+        ),
+        ErrorKind.TraitArgs => Report.hinted(
+            Code.E0002, "a trait takes no type arguments",
+            "give the types with `type Name = ...` in the `impl`, for each `type Name` of the trait", span,
+        ),
+        ErrorKind.AssocColon => {
+            var next = String.new()
+            push_token(tokens, last, src, all, &next)
+            let (owner, name) = (all.name(tokens.list[checked first].value), all.name(tokens.list[checked first + 2].value))
+            Report.plain(f"expected `:` or `=` after `{owner}.{name}`, found `{next}`".to_string(), tokens.span(last, last, src, all))
+        }
+        ErrorKind.AssocOwner => {
+            let (owner, name) = (all.name(tokens.list[checked first].value), all.name(tokens.list[checked first + 2].value))
+            Report.hinted(
+                Code.E0002, f"`{owner}.{name}` needs a type parameter `{owner}` before it in the same list".to_string().as_str(),
+                f"write `[{owner}: Trait, {owner}.{name}: Bound]`".to_string().as_str(), span,
+            )
+        }
+        ErrorKind.UnknownAttribute => unknown_attribute("attribute", all.name(tokens.list[checked last].value), ITEM_ATTRIBUTES[..], span),
+        ErrorKind.UnknownMethodAttribute =>
+            unknown_attribute("method attribute", all.name(tokens.list[checked last].value), METHOD_ATTRIBUTES[..], span),
+        ErrorKind.RepeatedAttribute => Report.hinted(
+            Code.E0002, f"duplicate attribute `@{all.name(tokens.list[checked last].value)}`".to_string().as_str(), "remove one of them", span,
+        ),
+        ErrorKind.RelaxedAttribute => {
+            let label = "replace `@relaxed` with `@fast_math`"
+            Report.hinted(Code.E0002, "`@relaxed` was renamed to `@fast_math`", label, span).replacing(label, "@fast_math")
+        }
+        ErrorKind.ColdArgs => Report.plain("`@cold` takes no arguments".to_string(), span),
+        ErrorKind.ExportRequires => no_caller("`@export` function", span),
+        ErrorKind.TestRequires => no_caller("`@test` function", span),
+        ErrorKind.ReferenceRequires => no_caller("`@reference` function", span),
+        ErrorKind.MainRequires => no_caller("`main`", span),
+        ErrorKind.TraitRequires => Report.hinted(Code.E0047, "a trait method cannot have `requires`", CHECK_IN_BODY, span),
+        ErrorKind.ConstItem => {
+            let r = Report.hinted(
+                Code.E0039, "Rust `const` is written `comptime let` in KS-Lang",
+                "replace `const` with `comptime let`, as in `comptime let MAX: i64 = 10`", span,
+            )
+            r.replacing("replace `const` with `comptime let`", "comptime let")
+        }
+        ErrorKind.ConstFn => {
+            let r = Report.hinted(
+                Code.E0039, "KS-Lang has no `const fn`",
+                "write a plain `fn`: any function without effects also runs at compile time", span,
+            )
+            r.replacing_at(Span(start: span.start, end: tokens.list[checked last + 1].start), "remove `const`", "")
+        }
+        ErrorKind.StructItem => {
+            let label = "replace `struct` with `type`"
+            Report.hinted(Code.E0039, "Rust `struct` is written `type` in KS-Lang", label, span).replacing(label, "type")
+        }
         ErrorKind.BlockEnd => Report.hinted(
             Code.E0002,
             f"expected `}}`, found `{found}`".to_string().as_str(),
@@ -381,6 +477,83 @@ pub fn report(e: ParseError, tokens: Tokens, src: Str, all: Names) -> Report {
         }
         ErrorKind.BracedStructStart => braced_struct(all.name(tokens.list[checked first].value), span),
     }
+}
+
+comptime let CHECK_IN_BODY: Str = "check the condition in the body with `if` or `assert`"
+
+fn no_caller(what: Str, span: Span) -> Report {
+    let message = f"{what} cannot have `requires`: it is called from outside the program".to_string()
+    Report.hinted(Code.E0047, message.as_str(), CHECK_IN_BODY, span)
+}
+
+// The error of the lexer as one of the parser.
+pub fn lex_report(src: Str, e: LexError) -> Report {
+    if e.span.end != e.span.start + 1 || src.as_bytes()[checked e.span.start.to_usize()] != 59u8 {
+        return Report.new(Code.E0001, e.message.as_str(), None, e.span)
+    }
+    let r = Report.hinted(
+        Code.E0039, "semicolons `;` are not used in KS-Lang", "KS-Lang terminates statements with newlines; remove `;`", e.span,
+    )
+    r.replacing("remove `;`", "")
+}
+
+// Those of items without the ones that only std may use, and those of methods.
+comptime let ITEM_ATTRIBUTES: Array[Str, 12] = [
+    "align", "c", "cold", "derive", "export", "fast_math", "link", "multiversion", "reference", "reference_case", "soa", "test",
+]
+comptime let METHOD_ATTRIBUTES: Array[Str, 2] = ["cold", "fast_math"]
+
+fn unknown_attribute(what: Str, name: Str, known: Slice[Str], span: Span) -> Report {
+    var list = String.new()
+    var close: Option[(usize, Str)] = None
+    for (i, k) in known.iter().enumerate() {
+        if i > 0 { list.push_str(", ") }
+        list.write_format(f"`@{k}`")
+        let d = edit_distance(name, k)
+        if d > (larger(k.byte_len(), name.byte_len()) + 2) / 3 { continue }
+        let is_closer = match close {
+            Some((best, best_k)) => (d, k) < (best, best_k),
+            None => true,
+        }
+        if is_closer { close = Some((d, k)) }
+    }
+    let message = f"unknown {what} `@{name}`".to_string()
+    match close {
+        Some((_, k)) => {
+            let hint = f"did you mean `@{k}`? The known attributes here are {list}".to_string()
+            var r = Report.new(Code.E0002, message.as_str(), Some(hint), span)
+            r = r.replacing(f"replace `@{name}` with `@{k}`".to_string().as_str(), f"@{k}".to_string().as_str())
+            r.fixes[checked 0].applicability = Applicability.MaybeIncorrect
+            r
+        }
+        None => Report.new(Code.E0002, message.as_str(), Some(f"the known attributes here are {list}".to_string()), span),
+    }
+}
+
+fn larger(a: usize, b: usize) -> usize { if a > b { a } else { b } }
+fn smaller(a: usize, b: usize) -> usize { if a < b { a } else { b } }
+
+// Edits that turn `a` into `b`; swapping two neighbours is one edit.
+fn edit_distance(a_text: Str, b_text: Str) -> usize {
+    let (a, b) = (a_text.as_bytes(), b_text.as_bytes())
+    let width = b.len() + 1
+    var d = List[usize].filled((a.len() + 1) * width, 0)
+    for i in 0..a.len() + 1 {
+        for j in 0..b.len() + 1 {
+            let at = i * width + j
+            if i == 0 || j == 0 {
+                d[checked at] = i + j
+                continue
+            }
+            let replace = d[checked at - width - 1] + (if a[checked i - 1] != b[checked j - 1] { 1 } else { 0 })
+            var best = smaller(smaller(replace, d[checked at - width] + 1), d[checked at - 1] + 1)
+            if i > 1 && j > 1 && a[checked i - 1] == b[checked j - 2] && a[checked i - 2] == b[checked j - 1] {
+                best = smaller(best, d[checked at - 2 * width - 2] + 1)
+            }
+            d[checked at] = best
+        }
+    }
+    d[checked a.len() * width + b.len()]
 }
 
 // Whether an expression that starts with this may go on with that of the line before.

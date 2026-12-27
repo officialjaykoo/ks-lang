@@ -1,13 +1,11 @@
 //! The Rust side of the parser race: the unchanged sources of `crates/ks_syntax`.
 //!
 //!     parser-rust dump LIST          tokens, tree and errors of each file that LIST names, one path on a line
+//!                                    or a `.pack` with a path and a text for each, and a 0 byte behind both
 //!     parser-rust bench LIST ROUNDS  the time of each phase, over all files, ROUNDS times
 //!     parser-rust dump-lex LIST, parser-rust bench-lex LIST ROUNDS  the same for the lexer alone
 //!     parser-rust cut LIST               parts of the files: each is a letter, its text and a 0 byte. `t` is a type, `p` a pattern,
-//!                                        `s` a statement, `S` one that is in no other, `e` an expression, `E` one that
-//!                                        is in a statement and in no other expression, `r` the `requires` of a function
-//!     parser-rust dump-parts FILE        parses each of them alone
-//!     parser-rust bench-parts LIST ROUNDS  the time of files of types, patterns, expressions and statements, one below the other
+//!                                        `s` a statement, `e` an expression, `r` the `requires` of a function
 //!
 //! The sources are modules here and not a dependency, to stop between the lexer and the parser, which
 //! the crate does not offer: `lexer::lex_all` gives the parser the tokens that are already there.
@@ -202,9 +200,9 @@ fn cut(debug: &str, src: &str, out: &mut impl Write) -> std::io::Result<()> {
                 } else if debug[i..].starts_with("{ kind: Requires(") {
                     b'r'
                 } else if before.ends_with("Stmt ") {
-                    b'S'
+                    b's'
                 } else if before.ends_with("Expr ") {
-                    b'E'
+                    b'e'
                 } else {
                     b'-'
                 };
@@ -221,14 +219,8 @@ fn cut(debug: &str, src: &str, out: &mut impl Write) -> std::io::Result<()> {
             }
             b'}' => {
                 let (kind, start, end) = open.pop().unwrap();
-                let is_in = |k: u8| open.iter().any(|o| o.0.eq_ignore_ascii_case(&k));
-                let shown = match kind {
-                    b'S' if is_in(b'S') || is_in(b'E') => b's',
-                    b'E' if is_in(b'E') || !is_in(b'S') => b'e',
-                    kind => kind,
-                };
                 if !matches!(kind, b'-' | b'=') && let Some(text) = src.get(start..end) {
-                    out.write_all(&[shown])?;
+                    out.write_all(&[kind])?;
                     if kind == b'r' {
                         out.write_all(b"requires ")?;
                     }
@@ -243,78 +235,16 @@ fn cut(debug: &str, src: &str, out: &mut impl Write) -> std::io::Result<()> {
     Ok(())
 }
 
-fn dump_parts(all: &str, out: &mut impl Write) -> std::io::Result<()> {
-    for part in all.split_terminator('\0') {
-        let mut p = parser::Parser::for_expr(lexer::lex_all(&part[1..]).0);
-        p.src = &part[1..];
-        p.recovers = true;
-        let said = match part.as_bytes()[0] {
-            b't' => p.parse_type_expr().map(|t| format!("{t:?}")),
-            b'p' => p.parse_pattern().map(|t| format!("{t:?}")),
-            b'e' | b'E' => p.parse_expr().map(|t| format!("{t:?}")),
-            b's' | b'S' => p.parse_stmt().map(|t| format!("{t:?}")),
-            _ => p.parse_requires().map(|t| format!("{t:?}")),
-        };
-        write!(out, "{} at {}", said.unwrap_or_else(|e| format!("{e:?}")), p.pos)?;
-        for e in &p.errors {
-            write!(out, " and {e:?}")?;
-        }
-        writeln!(out)?;
-    }
-    Ok(())
-}
-
-fn bench_parts(files: &[(String, String)], rounds: usize) {
-    let (mut count, mut bad, mut allocs) = (0, 0, 0);
-    for (name, (_, src)) in ["types", "patterns", "exprs", "stmts"].iter().zip(files) {
-        let (mut parse, mut free) = (Duration::ZERO, Duration::ZERO);
-        for _ in 0..rounds {
-            let tokens = lexer::lex_all(src).0;
-            let mut p = parser::Parser::for_expr(tokens);
-            p.src = src;
-            p.recovers = true;
-            let (mut types, mut patterns, mut exprs, mut stmts) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-            let a0 = alloc_count();
-            let t0 = Instant::now();
-            while p.peek().kind != lexer::TokenKind::Eof {
-                match *name {
-                    "types" => types.push(p.parse_type_expr()),
-                    "patterns" => patterns.push(p.parse_pattern()),
-                    "exprs" => exprs.push(p.parse_expr()),
-                    _ => stmts.push(p.parse_stmt()),
-                }
-                p.bump();
-            }
-            let t1 = Instant::now();
-            allocs += alloc_count() - a0;
-            count += types.len() + patterns.len() + exprs.len() + stmts.len();
-            bad += types.iter().filter(|t| t.is_err()).count() + patterns.iter().filter(|t| t.is_err()).count();
-            bad += exprs.iter().filter(|t| t.is_err()).count() + stmts.iter().filter(|t| t.is_err()).count();
-            let parsed = black_box((types, patterns, exprs, stmts));
-            let t2 = Instant::now();
-            drop(parsed);
-            drop(p);
-            let t3 = Instant::now();
-            parse += t1 - t0;
-            free += t3 - t2;
-        }
-        println!("{name}_ns={} {name}_free_ns={}", parse.as_nanos(), free.as_nanos());
-    }
-    println!("count={count} bad={bad} allocs={allocs}");
-}
-
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    if args[1] == "dump-parts" {
-        let all = std::fs::read_to_string(&args[2]).expect("cannot read the parts");
-        dump_parts(&all, &mut std::io::BufWriter::new(std::io::stdout().lock())).unwrap();
-        return;
-    }
     let list = std::fs::read_to_string(&args[2]).expect("cannot read the list");
-    let files: Vec<(String, String)> = list
-        .lines()
-        .map(|p| (p.to_string(), std::fs::read_to_string(p).unwrap_or_else(|e| panic!("{p}: {e}"))))
-        .collect();
+    let files: Vec<(String, String)> = if args[2].ends_with(".pack") {
+        let pieces: Vec<&str> = list.split_terminator('\0').collect();
+        pieces.chunks(2).map(|p| (p[0].to_string(), p[1].to_string())).collect()
+    } else {
+        let read = |p: &str| (p.to_string(), std::fs::read_to_string(p).unwrap_or_else(|e| panic!("{p}: {e}")));
+        list.lines().map(read).collect()
+    };
     match args[1].as_str() {
         "dump" | "dump-lex" => {
             let write = if args[1] == "dump" { dump } else { dump_lex };
@@ -331,7 +261,6 @@ fn main() {
                 }
             }
         }
-        "bench-parts" => bench_parts(&files, args[3].parse().unwrap()),
         "bench" => bench(&files, args[3].parse().unwrap()),
         "bench-lex" => bench_lex(&files, args[3].parse().unwrap()),
         "sizes" => {

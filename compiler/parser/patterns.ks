@@ -96,7 +96,7 @@ impl Parser {
         if self.eat(TokenKind.LParen) {
             while !self.at_end(TokenKind.RParen) {
                 if self.at(TokenKind.DotDot) {
-                    rest = self.pos.wrapping_to_u32() - self.part.token
+                    rest = self.token_place(self.pos)
                     self.bump()
                     break
                 }

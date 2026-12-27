@@ -81,10 +81,10 @@ fn lex_error(src: &str, e: &LexError) -> ParseError {
 pub(super) struct Parser<'a> {
     pub(super) tokens: Vec<Token>,
     pub(super) pos: usize,
-    pub(crate) src: &'a str,
+    src: &'a str,
     /// Goes on after an error, which is then in `errors`.
-    pub(crate) recovers: bool,
-    pub(crate) errors: Vec<ParseError>,
+    recovers: bool,
+    errors: Vec<ParseError>,
     /// The length of `errors` at the start of the item.
     item_errors: usize,
     /// An item starts inside of a block: all blocks up to the item around them end here.
@@ -112,10 +112,10 @@ impl Parser<'_> {
 
     fn record(&mut self, e: ParseError) {
         // After another error, brackets that do not match say nothing new.
-        let rest = &self.src[e.span.start..];
+        // Places in an f-string in an f-string do not count the escapes around it, so one may be inside of a character.
+        let rest = self.src.get(e.span.start..);
         let is_bracket = self.unwinding
-            || rest.is_empty()
-            || [")", "]", "}", "=>", "else"].iter().any(|t| rest.starts_with(t))
+            || rest.is_some_and(|rest| rest.is_empty() || [")", "]", "}", "=>", "else"].iter().any(|t| rest.starts_with(t)))
             || [")", "]", "}", "{", "("].iter().any(|t| e.message.starts_with(&format!("expected `{t}`")))
             || e.message.starts_with("expected pattern");
         if !is_bracket || self.errors.len() == self.item_errors {

@@ -89,10 +89,6 @@ fn is_callable(kind: NodeKind) -> bool {
 
 fn is_small_letter(b: u8) -> bool { b >= 97u8 && b <= 122u8 }
 
-fn is_name_byte(b: u8) -> bool {
-    is_small_letter(b) || (b >= 65u8 && b <= 90u8) || (b >= 48u8 && b <= 57u8) || b == 95u8
-}
-
 impl Parser {
     pub fn parse_expr(inout self) -> Result[u32, ParseError] {
         let start = self.pos
@@ -355,17 +351,11 @@ impl Parser {
         Ok(self.finish(kind, start, at, count))
     }
 
-    // What is in it is not parsed yet: the node is only its place.
-    fn parse_fstr(inout self) -> Result[u32, ParseError] {
-        self.has_fstr = true
-        Ok(self.leaf(NodeKind.FStr, 0))
-    }
-
     @cold
     fn lone_else(self) -> ParseError {
         var before = self.pos
         while before > 0 && (before == self.pos || self.kind_at(before) == TokenKind.Nl) { before -= 1 }
-        self.error_here(if before == self.if_end { ErrorKind.ElseBehindIf } else { ErrorKind.LoneElse })
+        self.error_here(if before == self.if_end && !self.is_inner { ErrorKind.ElseBehindIf } else { ErrorKind.LoneElse })
     }
 
     // `@fast_math { .. }`
@@ -466,7 +456,6 @@ impl Parser {
     fn is_table_index(self, name: usize, from: usize) -> bool {
         if self.waiting.len() != from + 1 { return false }
         let arg = self.waiting[checked from]
-        let bytes = self.src.as_bytes()
         let first = self.first_of(arg)
         // The token of the name of a type.
         let at = match self.kind_of(arg) {
@@ -480,16 +469,11 @@ impl Parser {
             _ => {
                 // A number or another value: the name of a constant has no small letters.
                 if !self.at(TokenKind.Dot) { return true }
-                let start = self.tokens.list[checked name].start.to_usize()
-                var i = start
-                while i < bytes.len() && is_name_byte(bytes[i]) {
-                    if is_small_letter(bytes[i]) { return false }
-                    i += 1
-                }
-                return i > start + 1
+                let bytes = self.names.name(self.value_at(name)).as_bytes()
+                return bytes.len() > 1 && !bytes.iter().any(fn(b) => is_small_letter(b))
             }
         }
-        let b = bytes[checked self.tokens.list[checked at].start.to_usize()]
+        let b = self.names.name(self.value_at(at)).as_bytes()[checked 0]
         (is_small_letter(b) || b == 95u8) && !names.is_primitive(self.value_at(at))
     }
 

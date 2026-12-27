@@ -32,11 +32,13 @@ pub comptime let CONST: u32 = 42
 pub comptime let LAST_RESERVED: u32 = 49
 
 // And names that the parser looks for.
-comptime let KNOWN: Array[Str, 35] = [
+comptime let KNOWN: Array[Str, 50] = [
     "_", "str", "mut", "Sendable", "Sync",
     "bool", "char", "i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize", "f32", "f64",
     "checked", "requires", "width", "grain", "reduce", "min", "max", "fast_math", "relaxed",
     "println", "print", "format", "vec", "assert",
+    "align", "c", "cold", "derive", "export", "link", "multiversion", "reference", "reference_case", "soa", "test", "lang",
+    "noinline", "main", "struct",
 ]
 pub comptime let UNDERSCORE: u32 = 50
 pub comptime let STR: u32 = 51
@@ -59,6 +61,18 @@ pub comptime let PRINT: u32 = 81
 pub comptime let FORMAT: u32 = 82
 pub comptime let VEC: u32 = 83
 pub comptime let ASSERT: u32 = 84
+// From `align` to `noinline`, and `fast_math`, are the attributes of items.
+pub comptime let ALIGN: u32 = 85
+pub comptime let COLD: u32 = 87
+pub comptime let DERIVE: u32 = 88
+pub comptime let EXPORT: u32 = 89
+pub comptime let LINK: u32 = 90
+pub comptime let REFERENCE: u32 = 92
+pub comptime let REFERENCE_CASE: u32 = 93
+pub comptime let TEST: u32 = 95
+pub comptime let NOINLINE: u32 = 97
+pub comptime let MAIN: u32 = 98
+pub comptime let STRUCT: u32 = 99
 
 // Whether a name can only be used and not declared.
 pub fn is_reserved(id: u32) -> bool {
@@ -157,6 +171,11 @@ impl Names {
         for word in RESERVED[..] { let _ = names.intern(word.as_bytes(), 0) }
         for word in KNOWN[..] { let _ = names.intern(word.as_bytes(), 0) }
         names
+    }
+
+    // Without the names that every table has, to put there while the real one is somewhere else.
+    pub fn empty() -> Names {
+        Names(slots: List.new(), places: List.new(), text: String.new())
     }
 
     // The number of ids, with that of no name.
@@ -270,6 +289,9 @@ fn test_names() {
     assert(names.name(MUT) == "mut" && names.name(SENDABLE) == "Sendable" && names.name(SYNC) == "Sync")
     assert(names.name(CONST) == "const" && names.name(BOOL) == "bool" && names.name(F64) == "f64")
     assert(names.name(CHECKED) == "checked" && names.name(MAX) == "max" && names.name(ASSERT) == "assert")
+    assert(names.name(ALIGN) == "align" && names.name(COLD) == "cold" && names.name(DERIVE) == "derive" && names.name(EXPORT) == "export")
+    assert(names.name(LINK) == "link" && names.name(REFERENCE) == "reference" && names.name(REFERENCE_CASE) == "reference_case")
+    assert(names.name(TEST) == "test" && names.name(NOINLINE) == "noinline" && names.name(MAIN) == "main" && names.name(STRUCT) == "struct")
     let text = "a abcdefghijklmnop abcdefghijklmnopq abcdefghijklmnopr abcdefghijklmnopqrstuvwxyz0123456789_ABCDEFG a"
     var at = 0usize
     var ids = List[u32].new()

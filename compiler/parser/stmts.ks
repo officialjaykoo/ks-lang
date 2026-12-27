@@ -42,7 +42,7 @@ impl Parser {
         var kind = NodeKind.Block
         self.skip_newlines()
         while !self.at_end(TokenKind.RBrace) {
-            if self.declares(self.pos) {
+            if !self.is_inner && self.declares(self.pos) {
                 self.unwinding = true
                 return Err(self.error_here(ErrorKind.BlockEnd))
             }
@@ -267,17 +267,26 @@ impl Parser {
     @cold
     pub fn record(inout self, e: ParseError) {
         // After another error, brackets that do not match say nothing new.
-        let rest = self.src.as_str()[checked self.tokens.list[checked e.first.to_usize()].start.to_usize()..]
+        let start = if e.kind == ErrorKind.Ready {
+            self.ready[checked e.last.to_usize()].span.start
+        } else {
+            self.tokens.list[checked e.first.to_usize()].start
+        }
+        // Places in an f-string in an f-string do not count the escapes around it, so one may be inside of a character.
+        let bytes = self.src.as_bytes()
+        let at = start.to_usize()
+        let is_place = at == bytes.len() || (at < bytes.len() && bytes[at] & 0xC0 != 0x80)
+        let rest = if is_place { self.src.as_str()[checked at..] } else { "?" }
         let is_bracket = self.unwinding || rest.is_empty() || rest.starts_with(")") || rest.starts_with("]") ||
             rest.starts_with("}") || rest.starts_with("=>") || rest.starts_with("else") || e.is_bracket()
-        if !is_bracket || self.errors.len() == self.part_errors { self.errors.push(move e) }
+        if !is_bracket || self.errors.len() == self.item_errors { self.errors.push(move e) }
         self.unwinding = false
     }
 
     // After the error `e` in the statement at token `at`, goes to the end of its line, or of the block.
     @cold
     fn recover_stmt(inout self, at: usize, e: ParseError) -> Result[(), ParseError] {
-        if self.unwinding { return Err(e) }
+        if self.unwinding || self.is_inner { return Err(e) }
         self.record(e)
         let error = self.pos
         self.pos = at

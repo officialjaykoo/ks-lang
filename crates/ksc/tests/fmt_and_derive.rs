@@ -407,6 +407,18 @@ fn fstring_errors_point_into_the_placeholder() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The place of an error in the third f-string was inside of the `é`, and the compiler crashed.
+#[test]
+fn an_error_in_a_deep_fstring_is_reported() {
+    let file = std::env::temp_dir().join(format!("ks_fstr_deep_{}.ks", std::process::id()));
+    let literal = r##"f"a {f\"a {f\\\"é\\\\n{&x} {x:>3}\\\":?} b {y + 1}\":?} b {y + 1}""##;
+    std::fs::write(&file, format!("fn f() {{\nlet _ = {literal}\n}}\n")).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_ksc")).arg("check").arg(&file).output().expect("run ksc check");
+    let text = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.code() == Some(1) && text.contains("E0027") && !text.contains("panicked"), "{text}");
+    let _ = std::fs::remove_file(&file);
+}
+
 /// Tuples and arrays have the traits that all their parts have, and use them without an allocation.
 #[test]
 fn ksc_test_tuples_and_arrays_as_keys() {

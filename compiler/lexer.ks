@@ -22,7 +22,7 @@ pub enum TokenKind {
     Arrow, FatArrow, DotDot, PlusEq, MinusEq, StarEq, SlashEq, PercentEq, AmpEq, PipeEq, CaretEq, ShlEq, ShrEq, Shl, Shr, EqEq,
     BangEq, LtEq, GtEq, AndAnd, OrOr, Plus, Minus, Star, Slash, Percent, Eq, Lt, Gt, Bang, Amp, Pipe, Caret, Dot, Comma, Colon,
     Question, At, LParen, RParen, LBracket, RBracket, LBrace, RBrace,
-    // `//`, which is no token.
+    // `//`, which is no token. In `File.inner`, what stands in front of the tokens of an f-string.
     Comment,
 }
 
@@ -87,6 +87,19 @@ pub type Tokens {
 }
 
 impl Tokens {
+    // With room for what `n` bytes of source usually give.
+    pub fn new(n: usize) -> Tokens {
+        Tokens(
+            list: List[Token].with_capacity(n / 3 + 16),
+            ints: List[IntLit].with_capacity(n / 128 + 4),
+            floats: List[FloatLit].new(),
+            chars: List[CharLit].new(),
+            strs: List[StrLit].with_capacity(n / 256 + 4),
+            text: String.new(),
+            errors: List[LexError].new(),
+        )
+    }
+
     // The end of token `i` in `src`, the text that was lexed.
     pub fn end(self, i: usize, src: Str, names: Names) -> u32 {
         let t = self.list[checked i]
@@ -121,6 +134,14 @@ comptime let KEYWORD_KINDS: Array[TokenKind, 34] = [
     TokenKind.Unsafe, TokenKind.Extern, TokenKind.Par, TokenKind.TaskGroup, TokenKind.Region, TokenKind.CancelShield,
     TokenKind.Break, TokenKind.Continue, TokenKind.Return, TokenKind.True, TokenKind.False, TokenKind.Ident,
 ]
+
+// The id of the name that a kind stands for, or `NO_NAME`.
+pub fn keyword(kind: TokenKind) -> u32 {
+    for id in 1..33usize {
+        if KEYWORD_KINDS[id] == kind { return id.wrapping_to_u32() }
+    }
+    NO_NAME
+}
 
 // What starts with a byte.
 @derive(Copy, Eq)
@@ -307,7 +328,7 @@ fn scan_number(bytes: Slice[u8], start: usize) -> (usize, bool) {
 }
 
 // What `\c` stands for, in every kind of literal.
-fn escape(c: char) -> Option[char] {
+pub fn escape(c: char) -> Option[char] {
     match c {
         'n' => Some('\n'),
         't' => Some('\t'),
@@ -320,7 +341,7 @@ fn escape(c: char) -> Option[char] {
     }
 }
 
-fn char_len(c: char) -> usize {
+pub fn char_len(c: char) -> usize {
     let n = c.to_u32()
     if n < 0x80u32 { 1 } else if n < 0x800u32 { 2 } else if n < 0x10000u32 { 3 } else { 4 }
 }
@@ -329,7 +350,7 @@ fn span(start: usize, end: usize) -> Span {
     Span(start: start.wrapping_to_u32(), end: end.wrapping_to_u32())
 }
 
-fn unknown_escape(c: char, span: Span) -> LexError {
+pub fn unknown_escape(c: char, span: Span) -> LexError {
     let message = f"unknown escape `\\{text.escape_debug(c)}`: there are `\\n`, `\\t`, `\\r`, `\\0`, `\\\\`, `\\'` and `\\\"`".to_string()
     LexError(message: message, span: span)
 }
@@ -499,21 +520,20 @@ impl Tokens {
 // Lexes a file, with the newline rule of SPEC §2, and goes on after an error: a wrong literal has some other
 // value in the tokens, a `;` ends the statement, and anything else is left out.
 pub fn lex(src: Str, inout names: Names) -> Tokens {
+    var out = Tokens.new(src.byte_len())
+    lex_into(src, &out, &names)
+    out
+}
+
+// Puts the tokens of `src`, with an `Eof`, behind those in `out`. Their places count from the start of `src`.
+pub fn lex_into(src: Str, inout out: Tokens, inout names: Names) {
     let bytes = src.as_bytes()
     let n = bytes.len()
-    assert(n < 0xFFFF_FFFF)
-    var out = Tokens(
-        list: List[Token].with_capacity(n / 3 + 16),
-        ints: List[IntLit].with_capacity(n / 128 + 4),
-        floats: List[FloatLit].new(),
-        chars: List[CharLit].new(),
-        strs: List[StrLit].with_capacity(n / 256 + 4),
-        text: String.new(),
-        errors: List[LexError].new(),
-    )
+    // The highest bit of a number of a token has a meaning in the tree.
+    assert(n < 0x8000_0000)
     var depth = 0usize // of `()` and `[]`
     // The depth at each open `{`. A missing `)` ends with the block it is in.
-    var blocks = List[usize].with_capacity(16)
+    var blocks = List[usize].new()
     var can_end = false // the last token can end a statement
     var at = 0usize
 
@@ -653,5 +673,4 @@ pub fn lex(src: Str, inout names: Names) -> Tokens {
         }
     }
     out.add(TokenKind.Eof, n, 0)
-    out
 }

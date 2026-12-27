@@ -1,13 +1,16 @@
 // Nodes and errors of `compiler/` as `{:?}` of Rust writes those of `crates/ks_syntax`.
 
+use errors
 use errors.Report
 use expr_text
+use files
+use files.File
 use lexer.Span
 use names
 use names.Names
-use parser.Parser
 use text
 use tree
+use tree.Part
 use tree.NodeKind
 
 pub fn push_span(s: Span, inout buf: String) {
@@ -22,24 +25,48 @@ pub fn push_opt_name(id: u32, all: Names, inout buf: String) {
     if id == names.NO_NAME { buf.push_str("None") } else { buf.write_format(f"Some(\"{all.name(id)}\")") }
 }
 
-// Token `i` of the part.
-pub fn span_of(p: Parser, all: Names, first: u32, last: u32) -> Span {
-    p.tokens.span((p.part.token + first).to_usize(), (p.part.token + last).to_usize(), p.src.as_str(), all)
+// A file and the part whose nodes are shown now.
+pub type Shown {
+    pub file: File,
+    pub part: Part,
+}
+
+pub fn span_of(p: Shown, all: Names, first: u32, last: u32) -> Span {
+    p.file.span(p.part, first, last, all)
+}
+
+// Token `i` of the part, as errors show it.
+pub fn push_literal(p: Shown, all: Names, i: u32, inout buf: String) {
+    if i & tree.INNER != 0 {
+        errors.push_token(p.file.inner, files.inner_index(p.part, i), "", all, &buf)
+    } else {
+        errors.push_token(p.file.tokens, (p.part.token + i).to_usize(), p.file.src.as_str(), all, &buf)
+    }
+}
+
+// The value of token `i`, which is an integer.
+pub fn int_of(p: Shown, i: u32) -> u128 {
+    if i & tree.INNER != 0 {
+        let at = p.file.inner.list[checked files.inner_index(p.part, i)].value
+        return p.file.inner.ints[checked at.to_usize()].value
+    }
+    let at = p.file.tokens.list[checked (p.part.token + i).to_usize()].value
+    p.file.tokens.ints[checked at.to_usize()].value
 }
 
 // The nodes at `count` places of `extra` from `at` on, as a list.
-pub fn push_list(p: Parser, all: Names, at: u32, count: u32, are_args: bool, inout buf: String) {
+pub fn push_list(p: Shown, all: Names, at: u32, count: u32, are_args: bool, inout buf: String) {
     buf.push('[')
     for i in 0..count {
         if i > 0 { buf.push_str(", ") }
-        let id = p.tree.number(p.part, at + i)
+        let id = p.file.tree.number(p.part, at + i)
         if are_args { push_type_arg(p, all, id, &buf) } else { push_node(p, all, id, &buf) }
     }
     buf.push(']')
 }
 
-pub fn push_type_arg(p: Parser, all: Names, id: u32, inout buf: String) {
-    let n = p.tree.node(p.part, id)
+pub fn push_type_arg(p: Shown, all: Names, id: u32, inout buf: String) {
+    let n = p.file.tree.node(p.part, id)
     if n.kind == NodeKind.ConstInt {
         buf.write_format(f"ConstInt({tree.join_u64(n.a, n.b)}, ")
         push_span(span_of(p, all, n.first, n.last), &buf)
@@ -66,7 +93,7 @@ pub fn is_type(kind: NodeKind) -> bool {
     }
 }
 
-fn push_named(p: Parser, all: Names, name: u32, qualifier: u32, inout buf: String) {
+fn push_named(p: Shown, all: Names, name: u32, qualifier: u32, inout buf: String) {
     buf.push_str("Named { qualifier: ")
     push_opt_name(qualifier, all, &buf)
     buf.push_str(", name: ")
@@ -75,8 +102,8 @@ fn push_named(p: Parser, all: Names, name: u32, qualifier: u32, inout buf: Strin
 }
 
 // A type or pattern.
-pub fn push_node(p: Parser, all: Names, id: u32, inout buf: String) {
-    let n = p.tree.node(p.part, id)
+pub fn push_node(p: Shown, all: Names, id: u32, inout buf: String) {
+    let n = p.file.tree.node(p.part, id)
     let (a, b) = (n.a, n.b)
     buf.push_str(if is_type(n.kind) { "TypeExpr { kind: " } else { "Pattern { kind: " })
     match n.kind {
@@ -86,8 +113,8 @@ pub fn push_node(p: Parser, all: Names, id: u32, inout buf: String) {
             buf.push_str("[] }")
         }
         NodeKind.AppType => {
-            push_named(p, all, a, p.tree.number(p.part, b), &buf)
-            push_list(p, all, b + 2, p.tree.number(p.part, b + 1), true, &buf)
+            push_named(p, all, a, p.file.tree.number(p.part, b), &buf)
+            push_list(p, all, b + 2, p.file.tree.number(p.part, b + 1), true, &buf)
             buf.push_str(" }")
         }
         NodeKind.TupleType => push_tuple(p, all, a, b, &buf),
@@ -98,7 +125,7 @@ pub fn push_node(p: Parser, all: Names, id: u32, inout buf: String) {
         }
         NodeKind.FnType => {
             push_fn(p, all, "Fn", a, b, &buf)
-            let marks = p.tree.number(p.part, a)
+            let marks = p.file.tree.number(p.part, a)
             let (sendable, sync) = (marks & tree.SENDABLE_MARK != 0, marks & tree.SYNC_MARK != 0)
             buf.write_format(f", marks: FnMarks {{ sendable: {sendable}, sync: {sync} }} }}")
         }
@@ -124,38 +151,38 @@ pub fn push_node(p: Parser, all: Names, id: u32, inout buf: String) {
     buf.push_str(" }")
 }
 
-fn push_tuple(p: Parser, all: Names, at: u32, count: u32, inout buf: String) {
+fn push_tuple(p: Shown, all: Names, at: u32, count: u32, inout buf: String) {
     buf.push_str("Tuple(")
     push_list(p, all, at, count, false, &buf)
     buf.push(')')
 }
 
-fn push_fn(p: Parser, all: Names, kind: Str, at: u32, count: u32, inout buf: String) {
+fn push_fn(p: Shown, all: Names, kind: Str, at: u32, count: u32, inout buf: String) {
     buf.push_str(kind)
     buf.push_str(" { params: ")
     push_list(p, all, at + 2, count, false, &buf)
     buf.push_str(", ret: ")
-    push_node(p, all, p.tree.number(p.part, at + 1), &buf)
+    push_node(p, all, p.file.tree.number(p.part, at + 1), &buf)
 }
 
-fn push_variant(p: Parser, all: Names, name: u32, at: u32, inout buf: String) {
+fn push_variant(p: Shown, all: Names, name: u32, at: u32, inout buf: String) {
     buf.push_str("Variant { mod_name: ")
-    push_opt_name(p.tree.number(p.part, at), all, &buf)
+    push_opt_name(p.file.tree.number(p.part, at), all, &buf)
     buf.push_str(", enum_name: ")
-    push_opt_name(p.tree.number(p.part, at + 1), all, &buf)
+    push_opt_name(p.file.tree.number(p.part, at + 1), all, &buf)
     buf.push_str(", variant: ")
     push_name(name, all, &buf)
     buf.push_str(", fields: [")
-    for i in 0..p.tree.number(p.part, at + 3) {
+    for i in 0..p.file.tree.number(p.part, at + 3) {
         if i > 0 { buf.push_str(", ") }
         buf.push_str("FieldPattern { field: ")
-        push_opt_name(p.tree.number(p.part, at + 4 + 2 * i), all, &buf)
+        push_opt_name(p.file.tree.number(p.part, at + 4 + 2 * i), all, &buf)
         buf.push_str(", pattern: ")
-        push_node(p, all, p.tree.number(p.part, at + 5 + 2 * i), &buf)
+        push_node(p, all, p.file.tree.number(p.part, at + 5 + 2 * i), &buf)
         buf.push_str(" }")
     }
     buf.push_str("], rest: ")
-    let rest = p.tree.number(p.part, at + 2)
+    let rest = p.file.tree.number(p.part, at + 2)
     if rest == tree.NONE {
         buf.push_str("None")
     } else {

@@ -4,7 +4,11 @@
 // each of their members. All numbers in the nodes of a part count from its start: node ids, places in `extra`, tokens.
 // So the nodes of a part that did not change are the same bytes wherever it is, and a part that is parsed again
 // goes to the end of the lists, with a new `Part`. A pass that has a value for each node keeps it at
-// `part.nodes + id`. After an error, a part can have nodes that no other one has.
+// `part.nodes + id`.
+//
+// The tokens of the expressions in f-strings are not among those of the file but in a list of their own, `File.inner`.
+// A node there has token numbers with the bit `INNER`, and the rest counts from `part.inner`. `File.span` knows both.
+// After an error, a part can have nodes that no other one has.
 //
 // Children come before their parent, and the last node of a part is its root. A name is an id of `Names`. The value
 // of a literal is found through its token.
@@ -40,9 +44,11 @@ pub enum NodeKind {
     Bool, // 0 or 1
     Unit,
     Name, // name
-    FStr, // list of `FStrText` and `FStrValue`
-    FStrText, // from and to, bytes behind the start of the token
-    FStrValue, // expression, [flags, fill, width, precision]
+    // The place of these is that of the whole f-string, and `from` and `to` count from the start of its text.
+    FStr, // list of `FStrText`, `FStrValue` and `FStrFormat`
+    FStrText, // from, to. `fstr.unescaped` gives what it stands for
+    FStrValue, // expression, [from, to], with the `{` and `}`
+    FStrFormat, // the same, and [flags, fill, low and high half of width, of precision]
     TypeName, // name, [qualifier, n, arguments]: `List[i64]` in front of a `.`
     Array, Tuple, // list
     StructLit, // name, [n, m, type arguments, `FieldInit`s]
@@ -88,18 +94,22 @@ pub enum NodeKind {
 
     // Roots of parts, and what is in them.
     Item, // declaration, [1 for `pub`, n, `Attr`s]
-    Attr, // name, [n, m, tokens, expressions]
-    Fn, // name, [flags, result or NONE, condition of `requires` or NONE, body or NONE, n, m, `Generic`s, parameters]
+    Attr, // name, [n, m, first token of each argument, expressions]. Only `@reference_case` has expressions
+    Fn, // name, [flags, result or NONE, condition of `requires` or NONE, body or NONE, n, m, generics, parameters]
     ExternFn, // name, [token of the ABI, result or NONE, n, parameters]
-    Param, SelfParam, // name, [0 let, 1 inout, 2 move, 3 comptime; type]
-    Generic, // name, [type of a comptime one or NONE, n, m, names of traits, `AssocBound`s]
-    AssocBound, // name, [type or NONE, n, names of traits]
-    Type, // name, [n, m, `Generic`s, fields]
-    FieldDef, PubFieldDef, // name, type
-    Enum, // name, [n, m, `Generic`s, variants]
+    Param, InoutParam, MoveParam, ComptimeParam, // name, type
+    SelfParam, InoutSelfParam, MoveSelfParam, ComptimeSelfParam,
+    // The generics of a declaration are these three, as they are written: an `AssocBound` can be anywhere behind its owner.
+    Generic, // name, [n, names of traits]
+    ComptimeGeneric, // name, type or NONE
+    AssocBound, // name, [owner, type or NONE, n, names of traits]
+    Type, // name, [n, m, generics, fields]
+    FieldDef, PubFieldDef, // name, or NO_NAME in a variant without names, type
+    Enum, // name, [n, m, generics, variants]
     Variant, // name, [n, fields]
-    Trait, // name, [n, `Generic`s]
-    Impl, // name, [module of the trait, trait, module, 1 for `unsafe`, n, m, `Generic`s, type arguments]
+    // These two end in front of their `{`: the members are the next parts, each a `Fn` or an `AssocType`.
+    Trait, // name, [n, generics]
+    Impl, // name, [module of the trait, trait, module, 1 for `unsafe`, n, m, generics, type arguments]
     AssocType, // name, type or NONE
     Use, // place in `extra` of the names, their number
     ComptimeLet, // name, [type or NONE, value]
@@ -156,6 +166,8 @@ pub type Part {
     pub node_count: u32,
     pub extra: u32,
     pub extra_count: u32,
+    // In the tokens of f-strings.
+    pub inner: u32,
     // Of an impl or trait: its members are this many parts behind it, and its `}` is this many tokens behind
     // `token`. Both are here because they change with the members and not with the head.
     pub members: u32,
@@ -178,6 +190,16 @@ impl Tree {
         )
     }
 
+    pub fn empty() -> Tree {
+        Tree(nodes: List.new(), extra: List.new(), parts: List.new())
+    }
+
+    // What a part is: a `Fn` or `AssocType`, or of an item the kind of its declaration.
+    pub fn root_kind(self, part: Part) -> NodeKind {
+        let root = self.node(part, part.node_count - 1)
+        if root.kind == NodeKind.Item { self.node(part, root.a).kind } else { root.kind }
+    }
+
     pub fn node(self, part: Part, id: u32) -> Node {
         self.nodes[checked (part.nodes + id).to_usize()]
     }
@@ -190,6 +212,27 @@ impl Tree {
 // The marks of a `FnType`: what a `Box[fn() + Sendable + Sync]` promises for the closure in it.
 pub comptime let SENDABLE_MARK: u32 = 1
 pub comptime let SYNC_MARK: u32 = 2
+
+// The bit of token numbers in f-strings.
+pub comptime let INNER: u32 = 0x8000_0000
+
+// The flags of a `Fn`. That of `pub` is only for members: another function has it in its `Item`.
+pub comptime let PUB: u32 = 1
+pub comptime let UNSAFE: u32 = 2
+pub comptime let FAST_MATH: u32 = 4
+pub comptime let COLD: u32 = 8
+// `-> let T` and `-> inout T`.
+pub comptime let LET_PLACE: u32 = 16
+pub comptime let INOUT_PLACE: u32 = 32
+
+// The flags of a `FStrFormat`; the lowest two bits are 0, or 1 for `<`, 2 for `>` and 3 for `^`.
+pub comptime let ALIGN: u32 = 3
+pub comptime let DEBUG: u32 = 4
+pub comptime let LOWER_HEX: u32 = 8
+pub comptime let UPPER_HEX: u32 = 16
+pub comptime let BINARY: u32 = 32
+pub comptime let HAS_WIDTH: u32 = 64
+pub comptime let HAS_PRECISION: u32 = 128
 
 pub fn join_u64(low: u32, high: u32) -> u64 {
     low.to_u64() | high.to_u64() << 32u64

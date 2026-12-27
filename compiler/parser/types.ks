@@ -208,7 +208,7 @@ impl Parser {
                 return Err(self.error(ErrorKind.Marker, self.pos - 1, self.pos - 1))
             }
             self.tree.extra[checked marks] = self.tree.extra[checked marks] | mark
-            self.tree.nodes[checked id].last = (self.pos - 1).wrapping_to_u32() - self.part.token
+            self.tree.nodes[checked id].last = self.token_place(self.pos - 1)
         }
         Ok(())
     }

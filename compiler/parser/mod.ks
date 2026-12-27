@@ -5,11 +5,15 @@
 
 use errors.ErrorKind
 use errors.ParseError
+use errors.Report
 use lexer.Token
 use lexer.TokenKind
 use lexer.Tokens
 use names
+use names.Names
 use parser.exprs
+use parser.fstr
+use parser.items
 use parser.loops
 use parser.patterns
 use parser.stmts
@@ -23,6 +27,14 @@ use tree.Tree
 pub type Parser {
     pub src: String,
     pub tokens: Tokens,
+    // Those of the expressions in f-strings. While one is parsed, `tokens` and `inner` have changed places, and
+    // `is_inner` is set. An expression there is parsed without its source and without going on after an error.
+    pub inner: Tokens,
+    pub is_inner: bool,
+    // Where the f-string starts that is parsed now, one of the file. The places of inner tokens count from there.
+    pub origin: u32,
+    // The table of the caller, for as long as the parser works.
+    pub names: Names,
     pub tree: Tree,
     pub pos: usize,
     // Where the part that is parsed now starts.
@@ -31,14 +43,14 @@ pub type Parser {
     pub waiting: List[u32],
     // Those after which the parser went on.
     pub errors: List[ParseError],
-    // The length of `errors` at the start of the part.
-    pub part_errors: usize,
+    // Those of f-strings: a `ParseError` cannot say all of them.
+    pub ready: List[Report],
+    // The length of `errors` at the start of the item.
+    pub item_errors: usize,
     // An item starts inside of a block: all blocks up to the item around them end here.
     pub unwinding: bool,
     // The `}` of the last `if` without `else`.
     pub if_end: usize,
-    // There was an f-string, whose inside is not parsed yet.
-    pub has_fstr: bool,
 }
 
 // A state for `go_back`.
@@ -55,20 +67,30 @@ fn index(i: usize) -> u32 { i.wrapping_to_u32() }
 
 impl Parser {
     pub fn new(move src: String, move tokens: Tokens) -> Parser {
+        let tree = Tree.new(tokens.list.len())
+        Parser.over(move src, move tokens, move tree)
+    }
+
+    // One that puts its nodes behind those of `tree`.
+    pub fn over(move src: String, move tokens: Tokens, move tree: Tree) -> Parser {
         let count = tokens.list.len()
         assert(count > 0)
         Parser(
             src: src,
             tokens: tokens,
-            tree: Tree.new(count),
+            inner: Tokens.new(0),
+            is_inner: false,
+            origin: 0,
+            names: Names.empty(),
+            tree: tree,
             pos: 0,
-            part: Part(token: 0, nodes: 0, node_count: 0, extra: 0, extra_count: 0, members: 0, close: 0),
+            part: Part(token: 0, nodes: 0, node_count: 0, extra: 0, extra_count: 0, inner: 0, members: 0, close: 0),
             waiting: List[u32].with_capacity(64),
             errors: List.new(),
-            part_errors: 0,
+            ready: List.new(),
+            item_errors: 0,
             unwinding: false,
             if_end: count,
-            has_fstr: false,
         )
     }
 
@@ -76,9 +98,9 @@ impl Parser {
     pub fn start_part(inout self) {
         self.part = Part(
             token: index(self.pos), nodes: index(self.tree.nodes.len()), node_count: 0,
-            extra: index(self.tree.extra.len()), extra_count: 0, members: 0, close: 0,
+            extra: index(self.tree.extra.len()), extra_count: 0,
+            inner: index(self.inner.list.len()), members: 0, close: 0,
         )
-        self.part_errors = self.errors.len()
     }
 
     pub fn end_part(inout self) {
@@ -132,7 +154,7 @@ impl Parser {
 
     // Whether the name at token `i` starts with a capital letter.
     pub fn is_upper(self, i: usize) -> bool {
-        let b = self.src.as_bytes()[checked self.tokens.list[checked i].start.to_usize()]
+        let b = self.names.name(self.value_at(i)).as_bytes()[checked 0]
         b >= 65u8 && b <= 90u8
     }
 
@@ -194,8 +216,13 @@ impl Parser {
     pub fn add(inout self, kind: NodeKind, first: usize, last: usize, a: u32, b: u32) -> u32 {
         let id = index(self.tree.nodes.len()) - self.part.nodes
         let base = self.part.token
-        self.tree.nodes.push(Node(kind: kind, first: index(first) - base, last: index(last) - base, a: a, b: b))
+        self.tree.nodes.push(Node(kind: kind, first: index(first).wrapping_sub(base), last: index(last).wrapping_sub(base), a: a, b: b))
         id
+    }
+
+    // Token `i` as nodes have it.
+    pub fn token_place(self, i: usize) -> u32 {
+        index(i).wrapping_sub(self.part.token)
     }
 
     // A node for all from `first` to the token before the next one.
@@ -224,11 +251,11 @@ impl Parser {
 
     // The first and the last token of node `id`, as indexes of all tokens.
     pub fn first_of(self, id: u32) -> usize {
-        (self.part.token + self.tree.nodes[checked (self.part.nodes + id).to_usize()].first).to_usize()
+        self.part.token.wrapping_add(self.tree.nodes[checked (self.part.nodes + id).to_usize()].first).to_usize()
     }
 
     pub fn last_of(self, id: u32) -> usize {
-        (self.part.token + self.tree.nodes[checked (self.part.nodes + id).to_usize()].last).to_usize()
+        self.part.token.wrapping_add(self.tree.nodes[checked (self.part.nodes + id).to_usize()].last).to_usize()
     }
 
     // The error for the path separator `::` of Rust.
@@ -293,6 +320,7 @@ impl Parser {
 
     // Whether there is a new line between tokens `i` and `next`, or only in a comment between them.
     pub fn has_line_between(self, i: usize, next: usize) -> bool {
+        if self.is_inner { return false }
         let t = self.tokens.list[checked i]
         // A name has no new line in it, so its end is not needed.
         let from = match t.kind {
@@ -309,6 +337,13 @@ impl Parser {
             if bytes[checked at] == 10u8 { return true }
         }
         false
+    }
+
+    // If a `{` comes next, on this line or another one.
+    pub fn at_brace(self) -> bool {
+        var next = self.pos
+        while self.kind_at(next) == TokenKind.Nl { next += 1 }
+        self.kind_at(next) == TokenKind.LBrace
     }
 
     // The `{` of a construct, which is on the line of the token before it (SPEC §2). On another line it is an error, but

@@ -50,7 +50,7 @@ impl Parser<'_> {
         })
     }
 
-    pub(crate) fn parse_stmt(&mut self) -> Result<Stmt, ParseError> {
+    pub(super) fn parse_stmt(&mut self) -> Result<Stmt, ParseError> {
         let start = self.peek().span;
         if matches!(&self.peek().kind, TokenKind::Ident(s) if s == "const")
             && matches!(self.peek_at(1).kind, TokenKind::Ident(_))
@@ -265,7 +265,7 @@ impl Parser<'_> {
         }
     }
 
-    pub(crate) fn parse_expr(&mut self) -> Result<Expr, ParseError> {
+    pub(super) fn parse_expr(&mut self) -> Result<Expr, ParseError> {
         let start = self.peek().span;
         match self.peek().kind {
             TokenKind::If => self.parse_if(),
