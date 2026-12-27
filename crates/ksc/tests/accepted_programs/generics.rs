@@ -30,6 +30,18 @@ fn main() { let r = f(BlockingIo.new(), "ks_probe_tmp.bin")
 === g_unused | E0004
 fn f[T](x: T) -> i64 { x.foo() }
 fn main() { }
+=== g_assoc_hint | E0005 & unknown type `Nope` & import the type
+trait A { type Item
+ fn pick[T](self, x: T) }
+type L { a: i64 }
+impl A for L { type Item = Nope
+ fn pick[T](self, x: T) {} }
+fn main() { }
+=== g_two_methods | E0005 & unknown trait `Nope` & unknown type `Gone`
+type L { a: i64 }
+impl L { fn a[T: Nope](self, x: T) {}
+ fn b[T](self, x: Gone) {} }
+fn main() { }
 === g_op | E0022
 fn add[T](a: T, b: T) -> T { a + b }
 fn main() { let n = add(1, 2) }

@@ -100,6 +100,8 @@ struct GenericBody {
     span: Span,
     /// The type parameters and their bounds, for the hint.
     bounds: Vec<String>,
+    /// The associated types of an impl without type parameters. What is wrong there is not about the bounds.
+    apart: Vec<Span>,
 }
 
 enum BodyKind {
@@ -205,7 +207,7 @@ impl Builder<'_, '_> {
             }
             let collected = match &it.kind {
                 ItemKind::Fn(f) => self.collect_fn(mod_id, f),
-                ItemKind::Impl(imp) => self.collect_impl(mod_id, item, imp),
+                ItemKind::Impl(imp) => self.collect_impl(mod_id, item, imp, errors),
                 ItemKind::Trait(t) if t.generics.is_empty() => self.collect_trait(mod_id, t),
                 ItemKind::Type(t) => self.collect_type(mod_id, &t.name, &t.generics, t.span),
                 ItemKind::Enum(e) => self.collect_type(mod_id, &e.name, &e.generics, e.span),
@@ -268,60 +270,84 @@ impl Builder<'_, '_> {
         Ok(())
     }
 
-    fn collect_impl(&mut self, mod_id: usize, item: usize, imp: &ImplDef) -> Result<(), SemaError> {
+    fn collect_impl(&mut self, mod_id: usize, item: usize, imp: &ImplDef, errors: &mut Vec<ModuleError>) -> Result<(), SemaError> {
         let target = self.mono.resolve_target_key(mod_id, imp.target_mod.as_deref(), &imp.target, imp.span)?;
         let used = match &target {
             TargetKey::Named(m, n) => self.used_type_args(*m, n),
             _ => None,
         };
-        for (method, m) in imp.methods.iter().enumerate() {
-            let def = &m.def;
-            if fn_has_comptime_param(def) && fn_has_fn_param(def) {
-                return Err(comptime_and_fn_params(def));
+        let mut found = None;
+        for method in 0..imp.methods.len() {
+            // One wrong method does not hide what is wrong in the others.
+            let Err(e) = self.collect_method(mod_id, item, imp, method, &target, used.as_deref()) else { continue };
+            if !e.is_reported() && found.as_ref().is_none_or(|(span, message)| *span != e.span || *message != e.message) {
+                found = Some((e.span, e.message.clone()));
+                errors.push(in_module(mod_id, e));
             }
-            // A trait method with an `fn` parameter cannot be called at all.
-            if imp.trait_name.is_some() && fn_has_fn_param(def) {
-                continue;
-            }
-            let base = self.mono.mod_prefixed_name(mod_id, target.display_name());
-            let used_method = self.used_args(mod_id, &format!("{base}__{}", def.name));
-            let is_comptime = fn_has_comptime_param(def)
-                || imp.generics.iter().chain(&def.generics).any(|g| g.is_comptime);
-            let generic = has_type_param(&imp.generics) || has_type_param(&def.generics);
-            let depends = is_comptime || fn_has_fn_param(def);
-            if !generic && (!depends || used_method.is_some()) {
-                continue;
-            }
-            let Some(mut choices) = self.choices(mod_id, &imp.generics, used.as_deref())? else {
-                continue;
-            };
-            let used_method = used_method.as_ref().and_then(|u| u.get(imp.generics.len()..));
-            let Some(own) = self.choices(mod_id, &def.generics, used_method)? else {
-                continue;
-            };
-            choices.extend(own);
-            let params: Vec<(usize, &Param)> =
-                def.params.iter().enumerate().filter(|(_, p)| p.conv == ParamConv::Comptime).collect();
-            let values = params.iter().enumerate().map(|(i, (_, p))| {
-                let known = used_method.and_then(|u| u.get(def.generics.len() + i));
-                self.values(mod_id, known, Some(&p.ty))
-            });
-            let Some(values) = values.collect::<Option<Vec<_>>>() else {
-                continue;
-            };
-            choices.extend(values);
-            for group in combine(&choices) {
-                let kind = |mut outer: Vec<Arg>| {
-                    let mut args = outer.split_off(imp.generics.len());
-                    let values = args.split_off(def.generics.len());
-                    let known = |((i, _), v): (&(usize, &Param), Arg)| match v {
-                        Arg::Known(v) => Some((*i, v)),
-                        Arg::StandIn(..) => None,
-                    };
-                    let comptime = params.iter().zip(values).filter_map(known).collect();
-                    BodyKind::Method { item, method, outer, args, comptime }
+        }
+        Ok(())
+    }
+
+    fn collect_method(
+        &mut self,
+        mod_id: usize,
+        item: usize,
+        imp: &ImplDef,
+        method: usize,
+        target: &TargetKey,
+        used: Option<&[Ty]>,
+    ) -> Result<(), SemaError> {
+        let def = &imp.methods[method].def;
+        if fn_has_comptime_param(def) && fn_has_fn_param(def) {
+            return Err(comptime_and_fn_params(def));
+        }
+        // A trait method with an `fn` parameter cannot be called at all.
+        if imp.trait_name.is_some() && fn_has_fn_param(def) {
+            return Ok(());
+        }
+        let base = self.mono.mod_prefixed_name(mod_id, target.display_name());
+        let used_method = self.used_args(mod_id, &format!("{base}__{}", def.name));
+        let is_comptime = fn_has_comptime_param(def)
+            || imp.generics.iter().chain(&def.generics).any(|g| g.is_comptime);
+        let generic = has_type_param(&imp.generics) || has_type_param(&def.generics);
+        let depends = is_comptime || fn_has_fn_param(def);
+        if !generic && (!depends || used_method.is_some()) {
+            return Ok(());
+        }
+        let Some(mut choices) = self.choices(mod_id, &imp.generics, used)? else {
+            return Ok(());
+        };
+        let used_method = used_method.as_ref().and_then(|u| u.get(imp.generics.len()..));
+        let Some(own) = self.choices(mod_id, &def.generics, used_method)? else {
+            return Ok(());
+        };
+        choices.extend(own);
+        let params: Vec<(usize, &Param)> =
+            def.params.iter().enumerate().filter(|(_, p)| p.conv == ParamConv::Comptime).collect();
+        let values = params.iter().enumerate().map(|(i, (_, p))| {
+            let known = used_method.and_then(|u| u.get(def.generics.len() + i));
+            self.values(mod_id, known, Some(&p.ty))
+        });
+        let Some(values) = values.collect::<Option<Vec<_>>>() else {
+            return Ok(());
+        };
+        choices.extend(values);
+        for group in combine(&choices) {
+            let kind = |mut outer: Vec<Arg>| {
+                let mut args = outer.split_off(imp.generics.len());
+                let values = args.split_off(def.generics.len());
+                let known = |((i, _), v): (&(usize, &Param), Arg)| match v {
+                    Arg::Known(v) => Some((*i, v)),
+                    Arg::StandIn(..) => None,
                 };
-                self.add_body(mod_id, group.into_iter().map(kind).collect(), def.span, &[&imp.generics, &def.generics]);
+                let comptime = params.iter().zip(values).filter_map(known).collect();
+                BodyKind::Method { item, method, outer, args, comptime }
+            };
+            self.add_body(mod_id, group.into_iter().map(kind).collect(), def.span, &[&imp.generics, &def.generics]);
+            if imp.generics.is_empty()
+                && let Some(body) = self.stubs.bodies.last_mut()
+            {
+                body.apart = imp.assoc_types.iter().map(|(_, ty, _)| ty.span).collect();
             }
         }
         Ok(())
@@ -397,7 +423,7 @@ impl Builder<'_, '_> {
             std::iter::once(own).chain(g.assoc.iter().map(of_assoc)).collect::<Vec<_>>()
         };
         let bounds = generics.iter().copied().flatten().filter(|g| !g.is_comptime).flat_map(shown).collect();
-        self.stubs.bodies.push(GenericBody { mod_id, tries, span, bounds });
+        self.stubs.bodies.push(GenericBody { mod_id, tries, span, bounds, apart: Vec::new() });
     }
 
     /// What to check a body with for each of `generics`, or `None` if a comptime parameter has a type
@@ -699,7 +725,8 @@ fn for_any_type(mut e: ModuleError, body: &GenericBody) -> ModuleError {
     // `io: Io` makes a function generic too, but few errors in one are about that.
     let is_generic = body.bounds.iter().any(|b| !b.trim_end_matches('`').ends_with(": Io"));
     let is_ambiguous = e.message.starts_with("ambiguous ");
-    if is_generic && !is_silent && !is_ambiguous {
+    let is_apart = e.mod_idx == body.mod_id.checked_sub(1) && body.apart.iter().any(|s| s.start <= e.span.start && e.span.end <= s.end);
+    if is_generic && !is_silent && !is_ambiguous && !is_apart {
         let bounds = body.bounds.join(", ");
         let advice = match (e.code, e.hint) {
             ("E0011", _) => "; write `T: Copy` if only values that own nothing are meant, or take a `move` parameter".to_string(),
@@ -722,7 +749,7 @@ fn try_body<'a>(mono: &mut MonoContext<'a>, modules: &[(usize, &'a Module)], bod
     }
     if matches!(kind, BodyKind::Type { .. }) {
         // `Mutex[T]` in a field needs a `T` that is `Sendable`, which each use of the type is checked for.
-        mono.errors.retain(|e| e.code != "E0033");
+        mono.errors.retain(|e| e.code != "E0033" || e.message.contains("can promise"));
     }
     let Some(span) = mono.worklist.back().map(|t| t.body.block().span) else {
         mono.errors.retain(|e| !depends_on_values(e));
