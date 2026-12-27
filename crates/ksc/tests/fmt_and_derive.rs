@@ -392,6 +392,14 @@ fn fstring_errors_point_into_the_placeholder() {
         (r#"f"é {n:.2} { n:Q}""#, "{ n:Q}"),
         (r#"f"é } é""#, "} é"),
         (r#"f"é {n""#, "{n"),
+        // In an f-string in an f-string, and in one more.
+        (r#"f"é\t{f\"é\\t{n + ü} {n + }\"} é""#, "ü} {n"),
+        (r#"f"é\t{f\"é\\t{n} {n + }\"} é""#, " }\\\"} é"),
+        (r#"f"é\t{f\"é\\t{n:Q}\"} é""#, "{n:Q}"),
+        (r#"f"é\t{f\"é\\q{n}\"} é""#, "\\\\q"),
+        (r#"f"é\t{f\"é\\t{f\\\"é\\\\t{n + } é\\\"} é\"} é""#, " } é\\\\\\\"}"),
+        (r#"f"é\t{f\"é\\t{f\\\"é\\\\t{\\\\\\\"é\\\\\\\" nope} é\\\"} é\"} é""#, "nope"),
+        (r#"f"é\t{f\"é\\t{f\\\"é } é\\\"} é\"} é""#, "} é\\\\\\\"}"),
     ] {
         let src = format!("fn main() {{\n    let n = 1.5\n    let s = {literal}.to_string()\n}}\n");
         std::fs::write(&file, &src).unwrap();
@@ -407,12 +415,13 @@ fn fstring_errors_point_into_the_placeholder() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The place of an error in the third f-string was inside of the `é`, and the compiler crashed.
+/// The place of an error in the third f-string was inside of the `é`, and the compiler crashed, also if there was an
+/// error of the lexer too.
 #[test]
 fn an_error_in_a_deep_fstring_is_reported() {
     let file = std::env::temp_dir().join(format!("ks_fstr_deep_{}.ks", std::process::id()));
     let literal = r##"f"a {f\"a {f\\\"é\\\\n{&x} {x:>3}\\\":?} b {y + 1}\":?} b {y + 1}""##;
-    std::fs::write(&file, format!("fn f() {{\nlet _ = {literal}\n}}\n")).unwrap();
+    std::fs::write(&file, format!("fn f() {{\nlet _ = {literal}\n}}\nfn g() {{\nlet _ = $\n}}\n")).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_ksc")).arg("check").arg(&file).output().expect("run ksc check");
     let text = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.code() == Some(1) && text.contains("E0027") && !text.contains("panicked"), "{text}");

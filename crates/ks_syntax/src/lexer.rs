@@ -382,9 +382,9 @@ fn unknown_escape(c: char, span: Span) -> LexError {
     LexError { message, span }
 }
 
-/// The text `inner` stands for, and for each byte of it (and its end) the offset in `inner`, which
-/// starts at `start` in the source. A `\'` stays as it is with `keep_quotes`.
-pub(crate) fn unescape_mapped(inner: &str, start: usize, keep_quotes: bool) -> Result<(String, Vec<usize>), LexError> {
+/// The text `inner` stands for, and for each byte of it (and its end) the offset in `inner`. `place`
+/// gives the place of such an offset in the source. A `\'` stays as it is with `keep_quotes`.
+pub(crate) fn unescape_mapped(inner: &str, place: impl Fn(usize) -> usize, keep_quotes: bool) -> Result<(String, Vec<usize>), LexError> {
     let mut out = String::with_capacity(inner.len());
     let mut at = Vec::with_capacity(inner.len() + 1);
     let mut chars = inner.char_indices();
@@ -392,7 +392,7 @@ pub(crate) fn unescape_mapped(inner: &str, start: usize, keep_quotes: bool) -> R
         let c = match (c, chars.as_str().chars().next()) {
             ('\\', Some(next)) if !(keep_quotes && next == '\'') => {
                 chars.next();
-                let span = Span::new(start + i, start + i + 1 + next.len_utf8());
+                let span = Span::new(place(i), place(i + 1 + next.len_utf8()));
                 escape(next).ok_or_else(|| unknown_escape(next, span))?
             }
             _ => c,
@@ -546,7 +546,7 @@ pub(crate) fn lex_all(src: &str) -> (Vec<Token>, Vec<LexError>) {
             }
             RawToken::IntLit(s) => or(parse_int_lit(&s, span), TokenKind::IntLit(0, None)),
             RawToken::StrLit(s) => {
-                let text = unescape_mapped(&s[1..s.len() - 1], range.start + 1, false);
+                let text = unescape_mapped(&s[1..s.len() - 1], |i| range.start + 1 + i, false);
                 or(text.map(|(text, _)| TokenKind::StrLit(text)), TokenKind::StrLit(String::new()))
             },
             RawToken::FStrLit(s) => TokenKind::FStrLit(s[2..s.len() - 1].to_string()),

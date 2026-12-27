@@ -272,11 +272,7 @@ impl Parser {
         } else {
             self.tokens.list[checked e.first.to_usize()].start
         }
-        // Places in an f-string in an f-string do not count the escapes around it, so one may be inside of a character.
-        let bytes = self.src.as_bytes()
-        let at = start.to_usize()
-        let is_place = at == bytes.len() || (at < bytes.len() && bytes[at] & 0xC0 != 0x80)
-        let rest = if is_place { self.src.as_str()[checked at..] } else { "?" }
+        let rest = self.src.as_str()[checked start.to_usize()..]
         let is_bracket = self.unwinding || rest.is_empty() || rest.starts_with(")") || rest.starts_with("]") ||
             rest.starts_with("}") || rest.starts_with("=>") || rest.starts_with("else") || e.is_bracket()
         if !is_bracket || self.errors.len() == self.item_errors { self.errors.push(move e) }

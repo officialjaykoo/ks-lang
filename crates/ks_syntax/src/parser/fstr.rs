@@ -3,20 +3,44 @@ use crate::lexer::{lex, unescape_mapped, Span, TokenKind};
 
 use super::{ParseError, Parser};
 
+/// Where the text of an f-string, without its escapes, is in the source: byte `i` is at `start + at[i]`.
+/// `at` also has the end. It is empty for the text of the file itself.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Places<'a> {
+    start: usize,
+    at: &'a [usize],
+}
+
+impl Places<'_> {
+    fn of(self, i: usize) -> usize {
+        self.start + self.at[i]
+    }
+
+    /// The byte at `place`, which is the start of a token.
+    fn find(self, place: usize) -> usize {
+        self.at.partition_point(|&at| self.start + at < place)
+    }
+}
+
 /// The expression of `text`, if all of it is one placeholder of an f-string: `{expr}` or
 /// `{expr:spec}`.
 pub fn placeholder_expr(text: &str) -> Option<Expr> {
-    let parts = parse_fstr_parts(text, Span::new(0, text.len() + 3)).ok()?;
+    let parts = parse_fstr_parts(text, Span::new(0, text.len() + 3), Places::default()).ok()?;
     match <[FStrPart; 1]>::try_from(parts) {
         Ok([FStrPart::Placeholder { expr, .. }]) => Some(expr),
         _ => None,
     }
 }
 
-/// `inner` is the text between the quotes, as written in the source; `span` is the whole literal.
-pub(super) fn parse_fstr_parts(inner: &str, span: Span) -> Result<Vec<FStrPart>, ParseError> {
+/// `inner` is the text between the quotes; `span` is the whole literal. In an f-string, `inner` has lost
+/// the escapes of the one around it, whose text is at the places `outer`.
+pub(super) fn parse_fstr_parts(inner: &str, span: Span, outer: Places) -> Result<Vec<FStrPart>, ParseError> {
+    let is_nested = !outer.at.is_empty();
+    // The text starts behind `f"`.
+    let first = if is_nested { outer.find(span.start) + 2 } else { span.start + 2 };
+    let place = |i: usize| if is_nested { outer.of(first + i) } else { first + i };
     // A placeholder may have the char `'\''`.
-    let (raw, at) = unescape_mapped(inner, span.start + 2, true).map_err(|e| ParseError {
+    let (raw, at) = unescape_mapped(inner, place, true).map_err(|e| ParseError {
         code: "E0001",
         message: e.message,
         hint: None,
@@ -24,9 +48,10 @@ pub(super) fn parse_fstr_parts(inner: &str, span: Span) -> Result<Vec<FStrPart>,
         fixes: Vec::new(),
     })?;
     let raw = raw.as_str();
-    // Source position of the bytes `from..to` of `raw`; the literal starts with `f"`.
-    let src_span =
-        |from: usize, to: usize| Span::new(span.start + 2 + at[from], span.start + 2 + at[to]);
+    let nested_at: Vec<usize> = if is_nested { at.iter().map(|&i| place(i)).collect() } else { Vec::new() };
+    let places = if is_nested { Places { start: 0, at: &nested_at } } else { Places { start: first, at: &at } };
+    // Source position of the bytes `from..to` of `raw`.
+    let src_span = |from: usize, to: usize| Span::new(places.of(from), places.of(to));
     let mut parts = Vec::new();
     let mut lit = String::new();
     let bytes = raw.as_bytes();
@@ -120,7 +145,7 @@ pub(super) fn parse_fstr_parts(inner: &str, span: Span) -> Result<Vec<FStrPart>,
                 }
                 let expr = {
                     let from = expr_end - raw[expr_start..expr_end].trim_start().len();
-                    parse_embedded_expr(expr_src, |s| src_span(from + s.start, from + s.end))?
+                    parse_embedded_expr(expr_src, from, places)?
                 };
                 let spec = if let Some(cp) = colon_pos {
                     parse_fmt_spec(&raw[(cp + 1)..i], span)?
@@ -160,8 +185,9 @@ pub(super) fn parse_fstr_parts(inner: &str, span: Span) -> Result<Vec<FStrPart>,
     Ok(parts)
 }
 
-/// `at` gives the source position of a part of `src`.
-fn parse_embedded_expr(src: &str, at: impl Fn(Span) -> Span) -> Result<Expr, ParseError> {
+/// `src` starts at byte `from` of the text at `places`.
+fn parse_embedded_expr(src: &str, from: usize, places: Places) -> Result<Expr, ParseError> {
+    let at = |s: Span| Span::new(places.of(from + s.start), places.of(from + s.end));
     let mut tokens = lex(src).map_err(|e| ParseError {
         code: "E0027",
         message: format!("invalid expression in f-string placeholder: {}", e.message),
@@ -172,7 +198,7 @@ fn parse_embedded_expr(src: &str, at: impl Fn(Span) -> Span) -> Result<Expr, Par
     for t in &mut tokens {
         t.span = at(t.span);
     }
-    let mut parser = Parser::for_expr(tokens);
+    let mut parser = Parser::for_expr(tokens, places);
     let expr = parser.parse_expr().map_err(|e| ParseError {
         code: "E0027",
         message: format!("invalid expression in f-string placeholder: {}", e.message),

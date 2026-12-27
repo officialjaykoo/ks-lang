@@ -5,6 +5,7 @@ mod patterns;
 mod types;
 
 pub use fstr::placeholder_expr;
+use fstr::Places;
 
 use crate::ast::Module;
 use crate::diag::{Applicability, Fix, TextEdit};
@@ -35,7 +36,7 @@ pub fn parse_part(src: &str, start: usize, end: usize) -> Result<Module, ParseEr
         let span = Span::new(start + e.span.start, start + e.span.end);
         return Err(lex_error(src, &LexError { message: e.message.clone(), span }));
     }
-    let mut parser = Parser { tokens, pos: 0, src, recovers: true, errors: Vec::new(), item_errors: 0, unwinding: false, if_end: usize::MAX };
+    let mut parser = Parser { tokens, pos: 0, src, places: Places::default(), recovers: true, errors: Vec::new(), item_errors: 0, unwinding: false, if_end: usize::MAX };
     let module = parser.parse_module();
     parser.errors.into_iter().next().map_or(Ok(module), Err)
 }
@@ -48,7 +49,7 @@ pub fn parse_all(src: &str) -> (Module, Vec<ParseError>) {
         // Without its other quote, all text after some place is read the wrong way around.
         return (Module { items: Vec::new() }, vec![lex_error(src, quote)]);
     }
-    let mut parser = Parser { tokens, pos: 0, src, recovers: true, errors: Vec::new(), item_errors: 0, unwinding: false, if_end: usize::MAX };
+    let mut parser = Parser { tokens, pos: 0, src, places: Places::default(), recovers: true, errors: Vec::new(), item_errors: 0, unwinding: false, if_end: usize::MAX };
     let module = parser.parse_module();
     let mut errors = parser.errors;
     if !lex_errors.is_empty() {
@@ -82,6 +83,8 @@ pub(super) struct Parser<'a> {
     pub(super) tokens: Vec<Token>,
     pub(super) pos: usize,
     src: &'a str,
+    /// Where the text of the tokens is in the source, if they are of an f-string.
+    places: Places<'a>,
     /// Goes on after an error, which is then in `errors`.
     recovers: bool,
     errors: Vec<ParseError>,
@@ -93,10 +96,10 @@ pub(super) struct Parser<'a> {
     if_end: usize,
 }
 
-impl Parser<'_> {
-    /// A parser for one expression, which stops at the first error.
-    pub(super) fn for_expr(tokens: Vec<Token>) -> Self {
-        Parser { tokens, pos: 0, src: "", recovers: false, errors: Vec::new(), item_errors: 0, unwinding: false, if_end: usize::MAX }
+impl<'a> Parser<'a> {
+    /// A parser for one expression of an f-string, which stops at the first error.
+    pub(super) fn for_expr(tokens: Vec<Token>, places: Places<'a>) -> Self {
+        Parser { tokens, pos: 0, src: "", places, recovers: false, errors: Vec::new(), item_errors: 0, unwinding: false, if_end: usize::MAX }
     }
 
     /// A state for [`Parser::go_back`].
@@ -112,10 +115,10 @@ impl Parser<'_> {
 
     fn record(&mut self, e: ParseError) {
         // After another error, brackets that do not match say nothing new.
-        // Places in an f-string in an f-string do not count the escapes around it, so one may be inside of a character.
-        let rest = self.src.get(e.span.start..);
+        let rest = &self.src[e.span.start..];
         let is_bracket = self.unwinding
-            || rest.is_some_and(|rest| rest.is_empty() || [")", "]", "}", "=>", "else"].iter().any(|t| rest.starts_with(t)))
+            || rest.is_empty()
+            || [")", "]", "}", "=>", "else"].iter().any(|t| rest.starts_with(t))
             || [")", "]", "}", "{", "("].iter().any(|t| e.message.starts_with(&format!("expected `{t}`")))
             || e.message.starts_with("expected pattern");
         if !is_bracket || self.errors.len() == self.item_errors {

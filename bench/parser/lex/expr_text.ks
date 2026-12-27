@@ -385,7 +385,7 @@ fn push_piece(p: Shown, all: Names, id: u32, inout buf: String) {
     push_opt_u64(flags & tree.HAS_WIDTH != 0, tree.join_u64(numbers[2], numbers[3]), &buf)
     buf.push_str(", precision: ")
     push_opt_u64(flags & tree.HAS_PRECISION != 0, tree.join_u64(numbers[4], numbers[5]), &buf)
-    let start = start_of(p, all, n.first) + 2
+    let start = start_of(p, all, n.first)
     buf.push_str(" }, span: ")
     push_span(Span(start: start + p.file.tree.number(p.part, n.b), end: start + p.file.tree.number(p.part, n.b + 1)), &buf)
     buf.push_str(" }")

@@ -969,7 +969,7 @@ impl Parser<'_> {
             }
             TokenKind::FStrLit(raw) => {
                 self.bump();
-                let parts = super::fstr::parse_fstr_parts(&raw, tok.span)?;
+                let parts = super::fstr::parse_fstr_parts(&raw, tok.span, self.places)?;
                 Ok(Expr {
                     kind: ExprKind::FStr(parts),
                     span: tok.span,

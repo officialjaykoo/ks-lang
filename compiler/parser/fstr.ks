@@ -35,9 +35,16 @@ pub fn unescaped(raw: Str, inout buf: String) {
     }
 }
 
+// A `\c` that there is not, and where in the text.
+type WrongEscape {
+    c: char,
+    from: usize,
+    to: usize,
+}
+
 // The text of an f-string without its escapes, but `\'` as it is: a placeholder may have the char `'\''`. The numbers are
 // where each byte comes from, and the end.
-fn unescape(text: Str, start: u32) -> Result[(String, List[u32]), Report] {
+fn unescape(text: Str) -> Result[(String, List[u32]), WrongEscape] {
     var out = String.with_capacity(text.byte_len())
     var at = List[u32].with_capacity(text.byte_len() + 1)
     var chars = text.chars()
@@ -54,10 +61,7 @@ fn unescape(text: Str, start: u32) -> Result[(String, List[u32]), Report] {
             i += lexer.char_len(next)
             match lexer.escape(next) {
                 Some(e) => { c = e }
-                None => {
-                    let e = lexer.unknown_escape(next, Span(start: start + from.wrapping_to_u32(), end: start + i.wrapping_to_u32()))
-                    return Err(Report.new(Code.E0001, e.message.as_str(), None, e.span))
-                }
+                None => return Err(WrongEscape(c: next, from: from, to: i))
             }
         }
         out.push(c)
@@ -188,19 +192,44 @@ fn parse_format(raw: Str, place: Span) -> Result[Array[u32, 6], Report] {
     ])
 }
 
-// Where the bytes of a text are in the source: `start` is that of its first, and `at` where each comes from, or empty if
-// there is no escape in it.
-type Places {
+// Where the bytes of the text of an f-string, without its escapes, are in the source, counted from `Parser.origin`.
+pub type Places {
+    // The place of the first byte.
     start: u32,
+    // Where each byte and the end come from in the text with its escapes, or empty if it has none.
     at: List[u32],
+    // Their places, if that text is itself in one that had escapes. Empty if they are `start` and what `at` says.
+    nested: List[u32],
 }
 
 impl Places {
+    // Those of a text that starts at `Parser.origin` and is as it is in the source.
+    pub fn of_file() -> Places { Places(start: 0, at: List.new(), nested: List.new()) }
+
     fn offset(self, i: usize) -> u32 {
         if self.at.is_empty() { i.wrapping_to_u32() } else { self.at[checked i] }
     }
 
-    fn of(self, i: usize) -> u32 { self.start + self.offset(i) }
+    fn of(self, i: usize) -> u32 {
+        if self.nested.is_empty() { self.start + self.offset(i) } else { self.nested[checked i] }
+    }
+
+    // The byte at `place`, which is the start of a token.
+    fn find(self, place: u32) -> usize {
+        // The places go up, and a token is never nearer to the start in the source than in the text.
+        var (low, high) = (0usize, (place - self.start).to_usize())
+        while low < high {
+            let mid = low + (high - low) / 2
+            if self.of_or_end(mid) < place { low = mid + 1 } else { high = mid }
+        }
+        low
+    }
+
+    // Like `of`, and behind the end the highest number.
+    fn of_or_end(self, i: usize) -> u32 {
+        let count = if self.nested.is_empty() { self.at.len() } else { self.nested.len() }
+        if count > 0 && i >= count { !0u32 } else { self.of(i) }
+    }
 }
 
 // Moves the tokens from `first` on, of the text from `from` on, to their places.
@@ -250,7 +279,8 @@ impl Parser {
         let parsed = if self.is_inner {
             // Its text is among what is written to now.
             let text = self.tokens.str_text(lit, "").to_string()
-            self.parse_fstr_text(text.as_str(), place, start + 2)
+            let first = self.places.find(start) + 2
+            self.parse_fstr_text(text.as_str(), place, start, first)
         } else {
             var src = String.new()
             swap(&src, &self.src)
@@ -260,7 +290,7 @@ impl Parser {
             self.is_inner = true
             self.origin = start
             self.tokens.list.push(Token(kind: TokenKind.Comment, start: 0, value: place))
-            let parsed = self.parse_fstr_text(src.as_str()[checked lit.from.to_usize()..lit.to.to_usize()], place, 2)
+            let parsed = self.parse_fstr_text(src.as_str()[checked lit.from.to_usize()..lit.to.to_usize()], place, 0, 2)
             self.is_inner = false
             self.part.token = base
             swap(&self.tokens, &self.inner)
@@ -289,21 +319,42 @@ impl Parser {
         self.add(kind, token, token, a, b)
     }
 
-    // Puts the nodes of what is between the quotes in `waiting`. `place` is the token of the f-string, `start` where the
-    // text starts, counted from `origin`.
-    fn parse_fstr_text(inout self, text: Str, place: u32, start: u32) -> Result[(), Report] {
-        if !text.contains("\\") {
-            return self.parse_pieces(text, place, Places(start: start, at: List.new()))
+    // Puts the nodes of what is between the quotes in `waiting`. `place` is the token of the f-string, which starts at
+    // `start`, and `first` the byte of the text at `places` that its own one starts with.
+    fn parse_fstr_text(inout self, text: Str, place: u32, start: u32, first: usize) -> Result[(), Report] {
+        var raw = String.new()
+        var places = Places(start: self.places.of(first), at: List.new(), nested: List.new())
+        let has_escape = text.contains("\\")
+        if has_escape {
+            match unescape(text) {
+                Ok(found) => {
+                    raw = found.0
+                    places.at = found.1
+                }
+                Err(e) => {
+                    let wrong = lexer.unknown_escape(e.c, self.span_of(first + e.from, first + e.to))
+                    return Err(Report.new(Code.E0001, wrong.message.as_str(), None, wrong.span))
+                }
+            }
         }
-        let (raw, at) = unescape(text, self.origin + start)?
-        self.parse_pieces(raw.as_str(), place, Places(start: start, at: at))
+        let text = if has_escape { raw.as_str() } else { text }
+        if !self.places.at.is_empty() || !self.places.nested.is_empty() {
+            for i in 0..text.byte_len() + 1 { places.nested.push(self.places.of(first + places.offset(i).to_usize())) }
+        }
+        swap(&self.places, &places)
+        let parsed = self.parse_pieces(text, place, start)
+        swap(&self.places, &places)
+        parsed
     }
 
-    fn parse_pieces(inout self, raw: Str, place: u32, places: Places) -> Result[(), Report] {
+    // Where the bytes `from..to` of the text at `places` are in the file.
+    fn span_of(self, from: usize, to: usize) -> Span {
+        Span(start: self.origin + self.places.of(from), end: self.origin + self.places.of(to))
+    }
+
+    fn parse_pieces(inout self, raw: Str, place: u32, start: u32) -> Result[(), Report] {
         let bytes = raw.as_bytes()
         var (i, text_from) = (0usize, 0usize)
-        let origin = self.origin
-        let span = fn(from: usize, to: usize) => Span(start: origin + places.of(from), end: origin + places.of(to))
         loop {
             while i < bytes.len() && bytes[i] != 123u8 && bytes[i] != 125u8 { i += 1 }
             let is_twice = i + 1 < bytes.len() && bytes[i + 1] == bytes[i]
@@ -314,11 +365,11 @@ impl Parser {
             let is_end = i >= bytes.len()
             if !is_end && bytes[checked i] == 125u8 {
                 return Err(Report.new(
-                    Code.E0027, "unmatched `}` in f-string", Some("escape a literal closing brace as `}}`".to_string()), span(i, i + 1),
+                    Code.E0027, "unmatched `}` in f-string", Some("escape a literal closing brace as `}}`".to_string()), self.span_of(i, i + 1),
                 ))
             }
             if i > text_from {
-                let id = self.add_placed(NodeKind.FStrText, place, places.offset(text_from), places.offset(i))
+                let id = self.add_placed(NodeKind.FStrText, place, self.places.offset(text_from), self.places.offset(i))
                 self.waiting.push(id)
             }
             if is_end { return Ok(()) }
@@ -327,7 +378,7 @@ impl Parser {
             if close >= bytes.len() {
                 return Err(Report.new(
                     Code.E0027, "unclosed `{` in f-string",
-                    Some("close the placeholder with `}` or escape a literal brace as `{{`".to_string()), span(open, open + 1),
+                    Some("close the placeholder with `}` or escape a literal brace as `{{`".to_string()), self.span_of(open, open + 1),
                 ))
             }
             let untrimmed = raw[checked open + 1..colon]
@@ -335,14 +386,14 @@ impl Parser {
             if code.is_empty() {
                 return Err(Report.new(
                     Code.E0027, "empty placeholder `{}` in f-string",
-                    Some("put an expression inside `{...}`, e.g. `f\"{x}\"`".to_string()), span(open, close + 1),
+                    Some("put an expression inside `{...}`, e.g. `f\"{x}\"`".to_string()), self.span_of(open, close + 1),
                 ))
             }
-            let value = self.parse_placeholder(code, colon - untrimmed.trim_start().byte_len(), places)?
-            let format = if colon < close { Some(parse_format(raw[checked colon + 1..close], span(open, close + 1))?) } else { None }
+            let value = self.parse_placeholder(code, colon - untrimmed.trim_start().byte_len())?
+            let format = if colon < close { Some(parse_format(raw[checked colon + 1..close], self.span_of(open, close + 1))?) } else { None }
             let at = self.extra_place()
-            self.tree.extra.push(places.offset(open))
-            self.tree.extra.push(places.offset(close + 1))
+            self.tree.extra.push(self.places.of(open) - start)
+            self.tree.extra.push(self.places.of(close + 1) - start)
             var kind = NodeKind.FStrValue
             match format {
                 Some(numbers) => {
@@ -359,19 +410,18 @@ impl Parser {
     }
 
     // The expression `code`, which starts at byte `from` of the text.
-    fn parse_placeholder(inout self, code: Str, from: usize, places: Places) -> Result[u32, Report] {
+    fn parse_placeholder(inout self, code: Str, from: usize) -> Result[u32, Report] {
         let first = self.tokens.list.len()
         lexer.lex_into(code, &self.tokens, &self.names)
         if !self.tokens.errors.is_empty() {
             let e = self.tokens.errors[checked 0].span
             let message = f"{PREFIX}{self.tokens.errors[checked 0].message}".to_string()
             self.tokens.errors.clear()
-            let span = Span(
-                start: self.origin + places.of(from + e.start.to_usize()), end: self.origin + places.of(from + e.end.to_usize()),
-            )
-            return Err(Report.new(Code.E0027, message.as_str(), None, span))
+            return Err(Report.new(
+                Code.E0027, message.as_str(), None, self.span_of(from + e.start.to_usize(), from + e.end.to_usize()),
+            ))
         }
-        place_tokens(&self.tokens, first, from, code, places)
+        place_tokens(&self.tokens, first, from, code, self.places)
         self.pos = first
         match self.parse_expr() {
             Ok(value) => {

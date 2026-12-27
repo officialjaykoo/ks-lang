@@ -46,8 +46,8 @@ pub enum NodeKind {
     Name, // name
     // The place of these is that of the whole f-string, and `from` and `to` count from the start of its text.
     FStr, // list of `FStrText`, `FStrValue` and `FStrFormat`
-    FStrText, // from, to. `fstr.unescaped` gives what it stands for
-    FStrValue, // expression, [from, to], with the `{` and `}`
+    FStrText, // from, to in the text of the token. `fstr.unescaped` gives what it stands for
+    FStrValue, // expression, [from, to], with the `{` and `}`: places in the source, counted from the start of the token
     FStrFormat, // the same, and [flags, fill, low and high half of width, of precision]
     TypeName, // name, [qualifier, n, arguments]: `List[i64]` in front of a `.`
     Array, Tuple, // list

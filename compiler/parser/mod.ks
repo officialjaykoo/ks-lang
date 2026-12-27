@@ -13,6 +13,7 @@ use names
 use names.Names
 use parser.exprs
 use parser.fstr
+use parser.fstr.Places
 use parser.items
 use parser.loops
 use parser.patterns
@@ -33,6 +34,8 @@ pub type Parser {
     pub is_inner: bool,
     // Where the f-string starts that is parsed now, one of the file. The places of inner tokens count from there.
     pub origin: u32,
+    // Where the text of that f-string is, or of the one in it whose placeholder is parsed now.
+    pub places: Places,
     // The table of the caller, for as long as the parser works.
     pub names: Names,
     pub tree: Tree,
@@ -81,6 +84,7 @@ impl Parser {
             inner: Tokens.new(0),
             is_inner: false,
             origin: 0,
+            places: Places.of_file(),
             names: Names.empty(),
             tree: tree,
             pos: 0,
