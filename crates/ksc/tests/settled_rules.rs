@@ -1705,6 +1705,34 @@ fn main() {
     );
 }
 
+#[test]
+fn a_type_fixes_an_associated_type() {
+    check_cases(
+        r##"=== types | 4
+type F[I: Iter, I.Item = i64] { i: Option[I.Item] }
+enum E[I: Iter, I.Item = i64] { One(I)
+    Two }
+type C { n: i64 }
+impl Iter for C { type Item = i64
+    fn next(inout self) -> Option[i64] { None } }
+impl[I: Iter, I.Item = i64] F[I] { fn get(self) -> i64 { self.i.unwrap_or(0) } }
+fn main() {
+    let io = BlockingIo.new()
+    let f: F[C] = F(i: Some(4))
+    let _e: E[C] = E.Two
+    io.println(f"{f.get()}")
+}
+=== other | E0015 & `I.Item` is `i64` for `C`, but the bound `I.Item = u8` asks for `u8`
+type F[I: Iter, I.Item = u8] { i: I }
+type C { n: i64 }
+impl Iter for C { type Item = i64
+    fn next(inout self) -> Option[i64] { None } }
+type G { f: F[C] }
+fn main() {}
+"##,
+    );
+}
+
 /// The head is the only error: neither the body nor a call says something about it.
 #[test]
 fn a_wrong_signature_is_one_error() {

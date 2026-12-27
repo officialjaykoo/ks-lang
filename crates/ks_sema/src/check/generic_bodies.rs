@@ -778,9 +778,12 @@ impl<'a> MonoContext<'a> {
         match kind {
             BodyKind::Type { name, args } => {
                 let args = self.stub_tys(args, span)?;
-                if self.type_defs.contains_key(&(mod_id, name.clone())) {
+                if let Some(&(_, def)) = self.type_defs.get(&(mod_id, name.clone())) {
+                    self.fix_assoc(mod_id, &def.generics, &names_to_types(&def.generics, &args))?;
                     self.instantiate_struct(mod_id, name, args, span)?;
                 } else {
+                    let (_, def) = self.enum_defs[&(mod_id, name.clone())];
+                    self.fix_assoc(mod_id, &def.generics, &names_to_types(&def.generics, &args))?;
                     self.instantiate_enum(mod_id, name, args, span)?;
                 }
             }
