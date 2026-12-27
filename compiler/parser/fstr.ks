@@ -429,7 +429,7 @@ impl Parser {
                 if self.at(TokenKind.Eof) { return Ok(value) }
                 var found = String.new()
                 errors.push_token(self.tokens, self.pos, "", self.names, &found)
-                let span = self.tokens.span(self.pos, self.pos, "", self.names)
+                let span = self.tokens.span(self.pos, self.pos, self.names)
                 Err(Report.new(
                     Code.E0027, f"unexpected trailing token `{found}` in f-string placeholder".to_string().as_str(), None,
                     Span(start: self.origin + span.start, end: self.origin + span.end),

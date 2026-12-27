@@ -44,7 +44,7 @@ pub enum NodeKind {
     Bool, // 0 or 1
     Unit,
     Name, // name
-    // The place of these is that of the whole f-string, and `from` and `to` count from the start of its text.
+    // The place of these is that of the whole f-string. What `from` and `to` count from is different for each.
     FStr, // list of `FStrText`, `FStrValue` and `FStrFormat`
     FStrText, // from, to in the text of the token. `fstr.unescaped` gives what it stands for
     FStrValue, // expression, [from, to], with the `{` and `}`: places in the source, counted from the start of the token

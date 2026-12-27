@@ -265,7 +265,7 @@ pub fn push_token(tokens: Tokens, i: usize, src: Str, all: Names, inout buf: Str
 
 pub fn report(e: ParseError, tokens: Tokens, src: Str, all: Names) -> Report {
     let (first, last) = (e.first.to_usize(), e.last.to_usize())
-    let span = tokens.span(first, last, src, all)
+    let span = tokens.span(first, last, all)
     var found = String.new()
     push_token(tokens, first, src, all, &found)
     match e.kind {
@@ -343,7 +343,7 @@ pub fn report(e: ParseError, tokens: Tokens, src: Str, all: Names) -> Report {
             var next = String.new()
             push_token(tokens, last, src, all, &next)
             let (owner, name) = (all.name(tokens.list[checked first].value), all.name(tokens.list[checked first + 2].value))
-            Report.plain(f"expected `:` or `=` after `{owner}.{name}`, found `{next}`".to_string(), tokens.span(last, last, src, all))
+            Report.plain(f"expected `:` or `=` after `{owner}.{name}`, found `{next}`".to_string(), tokens.span(last, last, all))
         }
         ErrorKind.AssocOwner => {
             let (owner, name) = (all.name(tokens.list[checked first].value), all.name(tokens.list[checked first + 2].value))
@@ -395,7 +395,7 @@ pub fn report(e: ParseError, tokens: Tokens, src: Str, all: Names) -> Report {
         ErrorKind.BraceLine => brace_line(tokens, first, src, all, span),
         ErrorKind.LoneElse => lone_else(None, span),
         ErrorKind.ElseBehindIf => {
-            let gap = gap_before(tokens, first, src, all)
+            let gap = gap_before(tokens, first, all)
             lone_else(if src[checked gap.start.to_usize()..gap.end.to_usize()].trim().is_empty() { Some(gap) } else { None }, span)
         }
         ErrorKind.Capture => Report.plain("closure capture must start with `&` or `move`".to_string(), span),
@@ -578,14 +578,14 @@ fn line_end(or: Str, what: Str, found: Str, span: Span) -> Report {
 }
 
 // From the end of the last token before token `i` that is no new line, to its start.
-fn gap_before(tokens: Tokens, i: usize, src: Str, all: Names) -> Span {
+fn gap_before(tokens: Tokens, i: usize, all: Names) -> Span {
     var before = i
     while before > 0 && (before == i || tokens.list[checked before].kind == TokenKind.Nl) { before -= 1 }
-    Span(start: tokens.end(before, src, all), end: tokens.list[checked i].start)
+    Span(start: tokens.end(before, all), end: tokens.list[checked i].start)
 }
 
 fn brace_line(tokens: Tokens, brace: usize, src: Str, all: Names, span: Span) -> Report {
-    let gap = gap_before(tokens, brace, src, all)
+    let gap = gap_before(tokens, brace, all)
     let has_comment = !src[checked gap.start.to_usize()..gap.end.to_usize()].trim().is_empty()
     var edits = if has_comment {
         one_edit(Span(start: gap.start, end: gap.start), "move the `{`", " {")

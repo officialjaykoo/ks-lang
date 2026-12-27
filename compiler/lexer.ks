@@ -100,8 +100,8 @@ impl Tokens {
         )
     }
 
-    // The end of token `i` in `src`, the text that was lexed.
-    pub fn end(self, i: usize, src: Str, names: Names) -> u32 {
+    // The end of token `i`.
+    pub fn end(self, i: usize, names: Names) -> u32 {
         let t = self.list[checked i]
         let at = t.value.to_usize()
         match t.kind {
@@ -116,8 +116,8 @@ impl Tokens {
     }
 
     // Where tokens `first..=last` are.
-    pub fn span(self, first: usize, last: usize, src: Str, names: Names) -> Span {
-        Span(start: self.list[checked first].start, end: self.end(last, src, names))
+    pub fn span(self, first: usize, last: usize, names: Names) -> Span {
+        Span(start: self.list[checked first].start, end: self.end(last, names))
     }
 
     pub fn str_text(self, lit: StrLit, src: Str) -> Str {

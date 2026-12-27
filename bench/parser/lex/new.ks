@@ -38,7 +38,7 @@ fn read_files(io: Io, list: Str) -> Result[List[(String, String)], IoError] {
 fn write_token(tokens: lexer.Tokens, i: usize, src: Str, all: names.Names, inout buf: String) {
     buf.push_str("Token { kind: ")
     errors.push_token(tokens, i, src, all, &buf)
-    buf.write_format(f", span: Span {{ start: {tokens.list[checked i].start}, end: {tokens.end(i, src, all)} }} }}\n")
+    buf.write_format(f", span: Span {{ start: {tokens.list[checked i].start}, end: {tokens.end(i, all)} }} }}\n")
 }
 
 fn dump_tokens(path: Str, tokens: lexer.Tokens, src: Str, all: names.Names, inout buf: String) {
@@ -77,9 +77,9 @@ fn dump(io: Io, inputs: List[(String, String)], has_tree: bool) {
 }
 
 // The end of each token, which the lexer leaves for later.
-fn sum_ends(tokens: lexer.Tokens, src: Str, all: names.Names) -> usize {
+fn sum_ends(tokens: lexer.Tokens, all: names.Names) -> usize {
     var sum = 0usize
-    for i in 0..tokens.list.len() { sum += tokens.end(i, src, all).to_usize() }
+    for i in 0..tokens.list.len() { sum += tokens.end(i, all).to_usize() }
     sum
 }
 
@@ -105,7 +105,7 @@ fn bench_lex(io: Io, files: List[(String, String)], rounds: usize) {
             tokens_count += tokens.list.len()
             error_count += tokens.errors.len()
             let t3 = io.now()
-            ends += sum_ends(tokens, src, all)
+            ends += sum_ends(tokens, all)
             let t4 = io.now()
             free(move tokens)
             let t5 = io.now()

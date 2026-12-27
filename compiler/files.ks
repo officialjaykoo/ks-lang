@@ -92,14 +92,14 @@ impl File {
     // Where tokens `first..=last` of a part are, as a node has them.
     pub fn span(self, part: Part, first: u32, last: u32, names: Names) -> Span {
         if first & INNER == 0 {
-            return self.tokens.span((part.token + first).to_usize(), (part.token + last).to_usize(), self.src.as_str(), names)
+            return self.tokens.span((part.token + first).to_usize(), (part.token + last).to_usize(), names)
         }
         let (i, k) = (inner_index(part, first), inner_index(part, last))
         // The one of the f-string is in front of them.
         var head = i
         while self.inner.list[checked head].kind != TokenKind.Comment { head -= 1 }
         let origin = self.tokens.list[checked (part.token + self.inner.list[checked head].value).to_usize()].start
-        let span = self.inner.span(i, k, "", names)
+        let span = self.inner.span(i, k, names)
         Span(start: origin + span.start, end: origin + span.end)
     }
 
@@ -158,7 +158,7 @@ impl File {
         let shift = more.wrapping_to_u32()
         var new = self.tree.parts.pop().unwrap()
         new.members = old.members
-        // That of a part without members is not used.
+        // 0 is that of a part without a `}` around members. An empty impl or trait has one, for `end_of`.
         new.close = if old.close == 0 { 0 } else { old.close.wrapping_add(shift) }
         self.tree.parts[checked which] = new
         for i in which + 1..parts { self.tree.parts[checked i].token = self.tree.parts[checked i].token.wrapping_add(shift) }
