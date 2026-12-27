@@ -1,6 +1,8 @@
 """The type checker of `compiler/` (KS) against `crates/ks_sema` (Rust).
 
     python bench/sema/run.py compare [MUTANTS]   the errors of both must be the same, but for what KS says is open
+    python bench/sema/run.py types [MUTANTS]     all types and values in the HIR of Rust, put into `compiler/types.ks` and
+                                                 written back: the same text, and one id for each text
 
 Inputs and helpers are those of `bench/parser/run.py`: each .ks file as the root of a program, with the modules it
 uses, and programs of one file. All output goes to `bench/parser/build`. What the two sides write is in
@@ -25,7 +27,7 @@ import run as parser  # noqa: E402
 def build():
     os.makedirs(parser.OUT, exist_ok=True)
     texts = [os.path.join(parser.HERE, 'lex', p) for p in ['inputs.ks', *parser.TEXTS]]
-    folder = parser.gather('sema-new', os.path.join(parser.ROOT, 'compiler'), [os.path.join(HERE, 'new.ks'), *texts])
+    folder = parser.gather('sema-new', os.path.join(parser.ROOT, 'compiler'), [os.path.join(HERE, 'new.ks'), os.path.join(HERE, 'type_text.ks'), *texts])
     bench = os.path.join(parser.ROOT, 'bench')
     with ThreadPoolExecutor() as pool:
         ks = pool.submit(parser.build_ks, 'sema-ks', os.path.join(folder, 'new.ks'), False)
@@ -91,6 +93,68 @@ def difference(ks, rust):
     return None, len(missing)
 
 
+def read_types(path):
+    """For each program its lines, in order."""
+    programs = {}
+    with open(path, encoding='utf-8', newline='\n') as f:
+        for line in f:
+            if line.startswith('== '):
+                lines = programs[line[3:-1]] = []
+            else:
+                lines.append(line[:-1])
+    return programs
+
+
+FIXED = {'()', 'Never', 'Str', 'unit', 'true', 'false', 'bool', 'char', 'f32', 'f64', 'isize', 'usize',
+         *(f'{sign}{bits}' for sign in 'iu' for bits in (8, 16, 32, 64, 128))}
+FIXED_COUNT = 23
+
+
+def types(mutants):
+    build()
+    os.chdir(parser.ROOT)
+    failed = False
+    for name, texts in inputs_of(mutants).items():
+        listed = parser.dump('sema-rust', parser.pack_file('sema', texts), 'types')
+        rust = read_types(listed)
+        if not rust:
+            print(f'{name}: no program without errors')
+            continue
+        ks = read_types(parser.dump('sema-ks', listed, 'types'))
+        different = []
+        if not ks or list(ks) != list(rust):
+            different.append('KS stopped, or has other programs')
+        else:
+            size = int(ks[list(ks)[-1]].pop())
+            ids, texts_of = {}, {}
+            for at, lines in rust.items():
+                back = [line.split('\t', 1) for line in ks[at]]
+                if [text for _, text in back] != lines:
+                    different.append(f'{at}: {next(((a, b) for a, (_, b) in zip(lines, back) if a != b), "a line is missing")}')
+                    continue
+                for number, text in back:
+                    if ids.setdefault(text, number) != number or texts_of.setdefault(number, text) != text:
+                        different.append(f'{at}: id {number} for {text}, but {ids[text]}, and {texts_of[number]} has it')
+            # What is inside of a type is a line too, so the pool has nothing else.
+            if not different and size != FIXED_COUNT + len(set(ids) - FIXED):
+                different.append(f'{size} ids for {len(set(ids) - FIXED)} texts besides the fixed ones')
+        lines = [t for ts in rust.values() for t in ts]
+        values = sum(bool(re.match(r'unit$|true$|false$|-?\d|char:|f32:|f64:|"|values?\[|array\[|variant ', t)) for t in set(lines))
+        print(f'{name}: {len(rust):,} of {len(texts):,} programs have no error; {len(lines):,} lines, {len(set(lines)) - values:,} types and '
+              f'{values:,} values, {len(different):,} different', flush=True)
+        for d in different[:5]:
+            print(f'  {d[:600]}')
+        failed |= bool(different)
+    sys.exit(1 if failed else 0)
+
+
+def inputs_of(mutants):
+    inputs = parser.compare_inputs(mutants)
+    # The generated program is one file there, whose `use` lines find nothing.
+    inputs['generated modules'] = parser.read_all([os.path.join(parser.OUT, 'generated', '50000', 'ks', 'main.ks')])
+    return inputs
+
+
 def compare(mutants):
     build()
     os.chdir(parser.ROOT)
@@ -98,10 +162,7 @@ def compare(mutants):
     shutil.rmtree(folder, ignore_errors=True)
     os.makedirs(folder)
     total, areas, done = Counter(), Counter(), Counter()
-    inputs = parser.compare_inputs(mutants)
-    # The generated program is one file there, whose `use` lines find nothing.
-    inputs['generated modules'] = parser.read_all([os.path.join(parser.OUT, 'generated', '50000', 'ks', 'main.ks')])
-    for name, texts in inputs.items():
+    for name, texts in inputs_of(mutants).items():
         pack = parser.pack_file('sema', texts)
         with ThreadPoolExecutor() as pool:
             ks, rust = (read_dump(p) for p in pool.map(lambda n: parser.dump(n, pack, 'dump'), ('sema-ks', 'sema-rust')))
@@ -137,6 +198,7 @@ def show(c):
 
 
 if __name__ == '__main__':
-    if sys.argv[1:2] != ['compare']:
+    commands = {'compare': compare, 'types': types}
+    if len(sys.argv) < 2 or sys.argv[1] not in commands:
         sys.exit(__doc__)
-    compare(int(sys.argv[2]) if len(sys.argv) > 2 else 4000)
+    commands[sys.argv[1]](int(sys.argv[2]) if len(sys.argv) > 2 else 4000)

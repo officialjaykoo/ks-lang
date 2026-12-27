@@ -286,6 +286,17 @@ impl Ty {
     }
 }
 
+/// What the numbers of types and functions stand for: module (0 is std), name and arguments. For
+/// tools that compare; the compiler does not read it.
+#[derive(Debug, Clone, Default)]
+pub struct Origins {
+    pub structs: Vec<(usize, String, Vec<Ty>)>,
+    pub enums: Vec<(usize, String, Vec<Ty>)>,
+    pub functions: HashMap<(usize, String, Vec<Ty>), usize>,
+    /// Each `comptime let` of a module, with whether it is `pub`.
+    pub constants: HashMap<(usize, String), (bool, Ty, crate::comptime::ComptimeVal)>,
+}
+
 #[derive(Debug, Clone)]
 pub struct HirClosure {
     pub env_struct_id: usize,
@@ -401,6 +412,7 @@ pub struct HirModule {
     pub checked: HashSet<(Option<usize>, Span)>,
     /// What each function asks of its callers.
     pub requires: HashMap<usize, Vec<HirRequires>>,
+    pub origins: Origins,
 }
 
 /// The number that a `len` method returns: a `usize` in its receiver, or the length of a list there.

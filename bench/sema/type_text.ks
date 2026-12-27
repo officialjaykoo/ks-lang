@@ -1,0 +1,273 @@
+// Types and values of the pool as the text of `rust/src/types.rs`, and back. A text that is none stops the program.
+
+use tree
+use types
+use types.Kind
+use types.Pool
+
+// The text of the ids that are fixed.
+comptime let FIXED: Array[Str, 23] = [
+    "ERROR", "()", "Never", "bool", "char", "i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize", "f32", "f64",
+    "Str", "unit", "false", "true",
+]
+
+// What stands in front of the `[`. A `box` can have marks behind it, and `variant` its number.
+comptime let WORDS: Array[Str, 19] = [
+    "Slice", "SliceMut", "Ptr", "let", "inout", "Array", "Simd", "Mask", "type", "item", "closure", "tuple", "fn", "cfn", "box", "values", "array",
+    "value", "variant",
+]
+comptime let KINDS: Array[Kind, 19] = [
+    Kind.Slice, Kind.SliceMut, Kind.Ptr, Kind.LetPlace, Kind.InoutPlace, Kind.Array, Kind.Simd, Kind.Mask, Kind.Declared, Kind.FnItem, Kind.Closure,
+    Kind.Tuple, Kind.FnType, Kind.CFnType, Kind.BoxedFn, Kind.TupleValue, Kind.ArrayValue, Kind.TypeValue, Kind.EnumValue,
+]
+
+// The numbers of words behind which there is one type, or a type and a length, or a name.
+comptime let OF_TYPE: usize = 5
+comptime let SIZED: usize = 8
+comptime let NAMED: usize = 11
+
+comptime let QUOTE: u8 = 34
+comptime let OPEN: u8 = 91
+comptime let CLOSE: u8 = 93
+comptime let COMMA: u8 = 44
+
+// Stands for the declarations: a number for each `module::name`, and for the names of closures and functions.
+pub type Declarations {
+    ids: Map[String, u32],
+    names: List[String],
+}
+
+impl Declarations {
+    pub fn new() -> Declarations {
+        Declarations(ids: Map.new(), names: List.new())
+    }
+
+    fn id(inout self, name: Str) -> u32 {
+        match self.ids.get(name) {
+            Some(id) => return id,
+            None => {}
+        }
+        let id = self.names.len().wrapping_to_u32()
+        let _ = self.ids.insert(name.to_string(), id)
+        self.names.push(name.to_string())
+        id
+    }
+}
+
+pub type Reader {
+    pub pool: Pool,
+    pub declarations: Declarations,
+    // The parts of the types that are not whole yet.
+    parts: List[u32],
+}
+
+impl Reader {
+    pub fn new() -> Reader {
+        Reader(pool: Pool.new(), declarations: Declarations.new(), parts: List.new())
+    }
+
+    pub fn read(inout self, text: Str) -> u32 {
+        let (id, end) = self.read_at(text, 0)
+        assert(end == text.byte_len())
+        id
+    }
+
+    fn read_at(inout self, text: Str, start: usize) -> (u32, usize) {
+        let bytes = text.as_bytes()
+        if bytes[checked start] == QUOTE { return self.read_str(text, start) }
+        var at = start
+        while at < bytes.len() && bytes[at] != OPEN && bytes[at] != COMMA && bytes[at] != CLOSE { at += 1 }
+        let head = text[checked start..at]
+        if at == bytes.len() || bytes[at] != OPEN { return (self.read_single(head), at) }
+        let base = self.parts.len()
+        at += 1
+        while bytes[checked at] != CLOSE {
+            let (part, end) = self.read_at(text, at)
+            self.parts.push(part)
+            at = if bytes[checked end] == COMMA { end + 2 } else { end }
+        }
+        let id = self.listed(head, base)
+        self.parts.truncate(base)
+        (id, at + 1)
+    }
+
+    fn read_str(inout self, text: Str, start: usize) -> (u32, usize) {
+        var value = String.new()
+        var end = start
+        var is_escape = false
+        for (at, c) in text[checked start + 1..].char_indices() {
+            if is_escape {
+                value.push(match c {
+                    'n' => '\n',
+                    'r' => '\r',
+                    '0' => '\0',
+                    _ => c,
+                })
+                is_escape = false
+            } else if c == '\\' {
+                is_escape = true
+            } else if c == '"' {
+                end = start + at + 2
+                break
+            } else {
+                value.push(c)
+            }
+        }
+        (self.pool.str_value(value.as_str()), end)
+    }
+
+    fn fixed(name: Str) -> u32 {
+        var id = types.UNIT
+        while FIXED[checked id.to_usize()] != name { id += 1 }
+        id
+    }
+
+    // What has no `[`.
+    fn read_single(inout self, text: Str) -> u32 {
+        match text.find(":") {
+            Some(at) => return self.read_bits(text[checked ..at], text[checked at + 1..]),
+            None => {}
+        }
+        let is_negative = text.starts_with("-")
+        let digits = if is_negative { text[checked 1..] } else { text }
+        var bits = 0u128
+        var end = 0usize
+        for b in digits.bytes() {
+            if b < 48u8 || b > 57u8 { break }
+            bits = bits * 10 + (b - 48u8).to_u128()
+            end += 1
+        }
+        let of = Reader.fixed(digits[checked end..])
+        if end == 0 { return of }
+        self.pool.int(of, if is_negative { !bits + 1 } else { bits })
+    }
+
+    // `char:97`, and an `f32` or `f64` with its bits in hex.
+    fn read_bits(inout self, name: Str, digits: Str) -> u32 {
+        let of = Reader.fixed(name)
+        let base = if of == types.CHAR { 10u64 } else { 16u64 }
+        var n = 0u64
+        for b in digits.bytes() { n = n * base + (if b >= 97u8 { b - 87u8 } else { b - 48u8 }).to_u64() }
+        if of == types.CHAR { self.pool.char_value(n.wrapping_to_u32().try_to_char().unwrap()) } else { self.pool.float(of, n) }
+    }
+
+    // The type with the parts from `base` on.
+    fn listed(inout self, head: Str, base: usize) -> u32 {
+        let (word, rest) = match head.find(" ") {
+            Some(at) => (head[checked ..at], head[checked at + 1..]),
+            None => (head, ""),
+        }
+        if word.starts_with("box") {
+            let marks = (if word.contains("+Sendable") { tree.SENDABLE_MARK } else { 0 }) | (if word.contains("+Sync") { tree.SYNC_MARK } else { 0 })
+            return self.ended(Kind.BoxedFn, marks, base)
+        }
+        var at = 0usize
+        while WORDS[checked at] != word { at += 1 }
+        let kind = KINDS[checked at]
+        if at < OF_TYPE { return self.pool.of_type(kind, self.parts[checked base]) }
+        if at < SIZED { return self.pool.sized(kind, self.parts[checked base], self.parts[checked base + 1]) }
+        if at < NAMED { return self.ended(kind, self.declarations.id(rest), base) }
+        if kind == Kind.TypeValue { return self.ended(kind, self.parts[checked base], base + 1) }
+        if kind == Kind.EnumValue {
+            // The number of the variant goes where the type was.
+            let of = self.parts[checked base]
+            self.parts[checked base] = rest.try_parse_i64().unwrap().wrapping_to_u32()
+            return self.ended(kind, of, base)
+        }
+        self.ended(kind, 0, base)
+    }
+
+    fn ended(inout self, kind: Kind, a: u32, from: usize) -> u32 {
+        self.pool.start()
+        for part in self.parts[checked from..] { self.pool.push(part) }
+        self.pool.end(kind, a)
+    }
+
+    pub fn push_text(self, id: u32, inout buf: String) {
+        let item = self.pool.item(id)
+        match item.kind {
+            Kind.Fixed => buf.push_str(FIXED[checked id.to_usize()]),
+            Kind.CharValue => buf.write_format(f"char:{item.a}"),
+            Kind.SmallInt => self.push_int(item, &buf),
+            Kind.BigInt => self.push_int(item, &buf),
+            Kind.StrValue => {
+                buf.push('"')
+                for c in self.pool.str_text(item).chars() {
+                    match c {
+                        '\\' => buf.push_str("\\\\"),
+                        '"' => buf.push_str("\\\""),
+                        '\n' => buf.push_str("\\n"),
+                        '\r' => buf.push_str("\\r"),
+                        '\0' => buf.push_str("\\0"),
+                        _ => buf.push(c),
+                    }
+                }
+                buf.push('"')
+            }
+            Kind.Float => {
+                self.push_text(item.a, &buf)
+                buf.write_format(f":{self.pool.float_bits(item):016x}")
+            }
+            Kind.BoxedFn => {
+                buf.push_str("box")
+                if item.a & tree.SENDABLE_MARK != 0 { buf.push_str("+Sendable") }
+                if item.a & tree.SYNC_MARK != 0 { buf.push_str("+Sync") }
+                self.push_list("", self.pool.list(item), &buf)
+            }
+            Kind.TypeValue => self.push_value(item.a, self.pool.list(item), "value", &buf),
+            Kind.EnumValue => {
+                let parts = self.pool.list(item)
+                buf.write_format(f"variant {parts[checked 0]}")
+                self.push_value(item.a, parts[checked 1..], "", &buf)
+            }
+            _ => {
+                let at = word_of(item.kind)
+                buf.push_str(WORDS[checked at])
+                if at < OF_TYPE { return self.push_list("", [item.a][..], &buf) }
+                if at < SIZED { return self.push_list("", [item.a, item.b][..], &buf) }
+                if at < NAMED {
+                    buf.push(' ')
+                    buf.push_str(self.declarations.names[checked item.a.to_usize()].as_str())
+                }
+                self.push_list("", self.pool.list(item), &buf)
+        }
+        }
+    }
+
+    fn push_int(self, item: types.Item, inout buf: String) {
+        let bits = self.pool.int_bits(item)
+        if item.a >= types.I8 && item.a <= types.ISIZE {
+            buf.write_format(f"{bits.wrapping_to_i128()}")
+        } else {
+            buf.write_format(f"{bits}")
+        }
+        self.push_text(item.a, &buf)
+    }
+
+    fn push_list(self, head: Str, parts: Slice[u32], inout buf: String) {
+        buf.push_str(head)
+        buf.push('[')
+        for (i, part) in parts.iter().enumerate() {
+            if i > 0 { buf.push_str(", ") }
+            self.push_text(part, &buf)
+        }
+        buf.push(']')
+    }
+
+    fn push_value(self, of: u32, fields: Slice[u32], head: Str, inout buf: String) {
+        buf.push_str(head)
+        buf.push('[')
+        self.push_text(of, &buf)
+        for field in fields {
+            buf.push_str(", ")
+            self.push_text(field, &buf)
+        }
+        buf.push(']')
+    }
+}
+
+fn word_of(kind: Kind) -> usize {
+    var at = 0usize
+    while KINDS[checked at] != kind { at += 1 }
+    at
+}

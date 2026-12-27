@@ -541,6 +541,12 @@ fn check_program(
         requires: mono.requires,
         len_effects: mono.len_effects,
         bit_ops: mono.bit_ops,
+        origins: Origins {
+            structs: mono.struct_origin,
+            enums: mono.enum_origin,
+            functions: mono.fn_insts,
+            constants: mono.comptime_consts,
+        },
     };
     if errors.is_empty() {
         return Checked::Done(Box::new(Ok(hir)));

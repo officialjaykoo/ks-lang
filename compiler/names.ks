@@ -134,7 +134,8 @@ fn load_end(bytes: Slice[u8], at: usize) -> Simd[u8, WIDTH] {
     Simd[u8, WIDTH].load(part, 0)
 }
 
-fn word(bytes: Slice[u8], at: usize) -> u64 {
+// 8 bytes from `at` on, with zeros behind the end.
+pub fn word(bytes: Slice[u8], at: usize) -> u64 {
     if bytes.len() >= 8 && at <= bytes.len() - 8 { u64.from_le_bytes(bytes, at) } else { word_end(bytes, at) }
 }
 
@@ -161,7 +162,7 @@ fn mix(low: u64, high: u64) -> u64 {
 }
 
 // The same with good bits everywhere, for a hash of more than two words.
-fn mix_all(low: u64, high: u64) -> u64 {
+pub fn mix_all(low: u64, high: u64) -> u64 {
     let h = mix(low, high)
     h ^ h >> 32u64
 }

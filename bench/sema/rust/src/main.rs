@@ -1,6 +1,7 @@
 //! The Rust side of `bench/sema/run.py compare`: all errors of each program, as text.
 //!
 //!     sema-rust dump PACK   a `.pack` has a path and a text for each program, and a 0 byte behind both
+//!     sema-rust types PACK  all types of the programs without errors, a line for each: see `types.rs`
 //!
 //! The text is the root file; what it uses is read from the disk. For each program there is a line `== path`, then
 //! `module` and the path for each file if all of them load, then for each error `error`, its file, where it starts,
@@ -10,6 +11,8 @@
 use std::collections::HashMap;
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
+
+mod types;
 
 use ks_syntax::{Fix, ParseError, Span};
 
@@ -54,13 +57,28 @@ fn errors_of(path: &str, src: &str) -> String {
     out
 }
 
+fn types_of(path: &str, src: &str) -> String {
+    let texts = HashMap::from([(PathBuf::from(path), src.to_string())]);
+    let Ok(loaded) = ks_sema::load_program_with_overrides(Path::new(path), &texts) else { return String::new() };
+    let (modules, _) = ks_sema::into_source_modules(loaded);
+    let Ok(hir) = ks_sema::check_modules(&modules) else { return String::new() };
+    let names: Vec<&str> = modules.iter().map(|m| m.name.as_str()).collect();
+    let types = types::Types::of(&hir, &names);
+    types.check();
+    format!("== {path}\n{}", types.texts.iter().map(|t| format!("{t}\n")).collect::<String>())
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    assert!(args.len() == 3 && args[1] == "dump", "sema-rust dump PACK");
+    let command = match args.get(1).map(String::as_str) {
+        Some("dump") if args.len() == 3 => errors_of,
+        Some("types") if args.len() == 3 => types_of,
+        _ => panic!("sema-rust dump|types PACK"),
+    };
     let pack = std::fs::read_to_string(&args[2]).expect("a pack");
     let fields: Vec<&str> = pack.split('\0').collect();
     let programs: Vec<(&str, &str)> = fields.chunks_exact(2).map(|p| (p[0], p[1])).collect();
-    for text in ks_sema::parallel::map(programs.len(), 1, |i| errors_of(programs[i].0, programs[i].1)) {
+    for text in ks_sema::parallel::map(programs.len(), 1, |i| command(programs[i].0, programs[i].1)) {
         print!("{text}");
     }
 }

@@ -1,0 +1,292 @@
+//! Every type in the HIR of a program, with those inside of it, and every value that is an argument of one or a
+//! constant, each once. The text says all that makes two of them different: kinds in front, then the parts in `[]`.
+//!
+//!     type main::P[i64, Array[Str, 4usize]]     a `type` or `enum`, with its module; one in std is in `std`
+//!     fn[i64, Str]  cfn[..]  box+Sync[..]       the result first, then the parameters
+//!     closure NAME  item NAME                   numbers in Rust. The name is that of the function in the program
+//!     -1i64  f64:3ff8000000000000  char:97  "a\n"
+//!     values[1i64, "a"]  array[..]  value[type main::P, ..]  variant 2[type main::E, ..]
+
+use std::collections::{HashMap, HashSet};
+
+use ks_sema::comptime::ComptimeVal;
+use ks_sema::*;
+
+pub struct Types<'a> {
+    hir: &'a HirModule,
+    modules: Vec<&'a str>,
+    seen: HashSet<Ty>,
+    /// In the order of `seen`, what is inside first.
+    pub texts: Vec<String>,
+}
+
+fn listed(head: &str, parts: Vec<String>) -> String {
+    format!("{head}[{}]", parts.join(", "))
+}
+
+impl<'a> Types<'a> {
+    /// `modules` are the names of the modules of the program.
+    pub fn of(hir: &'a HirModule, modules: &[&'a str]) -> Self {
+        let modules = ["std"].iter().chain(modules).copied().collect();
+        let mut types = Types { hir, modules, seen: HashSet::new(), texts: Vec::new() };
+        for f in &hir.functions {
+            f.params.iter().for_each(|p| types.add(&p.ty));
+            f.locals.iter().for_each(|l| types.add(&l.ty));
+            types.add(&f.ret_ty);
+            types.block(&f.body);
+        }
+        for f in &hir.extern_fns {
+            f.params.iter().chain([&f.ret_ty]).for_each(|t| types.add(t));
+        }
+        for c in &hir.closures {
+            c.params.iter().chain([&c.ret_ty]).for_each(|t| types.add(t));
+        }
+        // All of them, also what only another type has.
+        (0..hir.structs.len()).for_each(|id| types.add(&Ty::Struct(id)));
+        (0..hir.enums.len()).for_each(|id| types.add(&Ty::Enum(id)));
+        hir.structs.iter().flat_map(|s| &s.fields).for_each(|(_, t)| types.add(t));
+        hir.enums.iter().flat_map(|e| &e.variants).flat_map(|v| &v.fields).for_each(|(_, t)| types.add(t));
+        let mut functions: Vec<_> = hir.origins.functions.iter().filter(|(_, id)| **id < hir.functions.len()).collect();
+        functions.sort_by_key(|(_, id)| **id);
+        functions.iter().flat_map(|((_, _, args), _)| args).for_each(|t| types.add(t));
+        let mut constants: Vec<_> = hir.origins.constants.iter().collect();
+        constants.sort_by_key(|(name, _)| *name);
+        for (_, (_, ty, value)) in constants {
+            types.add(ty);
+            types.add(&Ty::Comptime(Box::new(value.clone())));
+        }
+        types
+    }
+
+    /// Checks that the text says as much as the type does.
+    pub fn check(&self) {
+        let texts: HashMap<&String, ()> = self.texts.iter().map(|t| (t, ())).collect();
+        assert_eq!(texts.len(), self.seen.len(), "different types with the same text");
+    }
+
+    fn value(&mut self, v: ComptimeVal) {
+        self.add(&Ty::Comptime(Box::new(v)));
+    }
+
+    fn add(&mut self, ty: &Ty) {
+        if self.seen.contains(ty) {
+            return;
+        }
+        let hir = self.hir;
+        let len = |n: usize| ComptimeVal::UInt { val: n as u128, ty: Ty::Usize };
+        match ty {
+            Ty::Slice(t) | Ty::SliceMut(t) | Ty::Ptr(t) | Ty::CapturePtr { ty: t, .. } => self.add(t),
+            Ty::CFn { params, ret } | Ty::FnSig { params, ret } | Ty::BoxedFn { params, ret, .. } => {
+                params.iter().chain([&**ret]).for_each(|t| self.add(t));
+            }
+            Ty::Struct(id) => hir.origins.structs[*id].2.iter().for_each(|t| self.add(t)),
+            Ty::Enum(id) => hir.origins.enums[*id].2.iter().for_each(|t| self.add(t)),
+            Ty::Tuple(parts) => parts.iter().for_each(|t| self.add(t)),
+            Ty::Array { elem, len: n } | Ty::Simd { elem, len: n } | Ty::Mask { elem, len: n } => {
+                self.add(elem);
+                self.value(len(*n));
+            }
+            Ty::Comptime(v) => match &**v {
+                ComptimeVal::Int { ty, .. } | ComptimeVal::UInt { ty, .. } | ComptimeVal::Float { ty, .. } => self.add(ty),
+                ComptimeVal::Tuple(parts) | ComptimeVal::Array(parts) => parts.iter().for_each(|v| self.value(v.clone())),
+                ComptimeVal::Struct { struct_id, fields } => {
+                    self.add(&Ty::Struct(*struct_id));
+                    fields.iter().for_each(|v| self.value(v.clone()));
+                }
+                ComptimeVal::Enum { enum_id, fields, .. } => {
+                    self.add(&Ty::Enum(*enum_id));
+                    fields.iter().for_each(|v| self.value(v.clone()));
+                }
+                ComptimeVal::Unit | ComptimeVal::Bool(_) | ComptimeVal::Char(_) | ComptimeVal::Str(_) => {}
+            },
+            _ => {}
+        }
+        self.seen.insert(ty.clone());
+        self.texts.push(self.text(ty));
+    }
+
+    fn declared(&self, (module, name, args): &(usize, String, Vec<Ty>)) -> String {
+        listed(&format!("type {}::{name}", self.modules[*module]), self.all(args))
+    }
+
+    fn all(&self, types: &[Ty]) -> Vec<String> {
+        types.iter().map(|t| self.text(t)).collect()
+    }
+
+    fn text(&self, ty: &Ty) -> String {
+        let one = |head: &str, t: &Ty| listed(head, vec![self.text(t)]);
+        let sized = |head: &str, t: &Ty, n: usize| listed(head, vec![self.text(t), format!("{n}usize")]);
+        let call = |head: &str, params: &[Ty], ret: &Ty| listed(head, [vec![self.text(ret)], self.all(params)].concat());
+        if let Some(name) = ty.primitive_name() {
+            return name.into();
+        }
+        match ty {
+            Ty::Unit => "()".into(),
+            Ty::Never => "Never".into(),
+            Ty::Slice(t) => one("Slice", t),
+            Ty::SliceMut(t) => one("SliceMut", t),
+            Ty::Ptr(t) => one("Ptr", t),
+            Ty::CapturePtr { ty, mutable } => one(if *mutable { "inout" } else { "let" }, ty),
+            Ty::CFn { params, ret } => call("cfn", params, ret),
+            Ty::FnSig { params, ret } => call("fn", params, ret),
+            Ty::BoxedFn { params, ret, marks } => call(&format!("box{}", marks.text().replace(' ', "")), params, ret),
+            Ty::Closure(id) => listed(&format!("closure {}", self.hir.functions[self.hir.closures[*id].call_fn_id].name), Vec::new()),
+            Ty::FnItem(id) => listed(&format!("item {}", self.hir.functions[*id].name), Vec::new()),
+            Ty::Struct(id) => self.declared(&self.hir.origins.structs[*id]),
+            Ty::Enum(id) => self.declared(&self.hir.origins.enums[*id]),
+            Ty::Tuple(parts) => listed("tuple", self.all(parts)),
+            Ty::Array { elem, len } => sized("Array", elem, *len),
+            Ty::Simd { elem, len } => sized("Simd", elem, *len),
+            Ty::Mask { elem, len } => sized("Mask", elem, *len),
+            Ty::Comptime(v) => self.value_text(v),
+            _ => unreachable!("a primitive"),
+        }
+    }
+
+    fn value_text(&self, v: &ComptimeVal) -> String {
+        let all = |values: &[ComptimeVal]| values.iter().map(|v| self.value_text(v)).collect::<Vec<_>>();
+        match v {
+            ComptimeVal::Unit => "unit".into(),
+            ComptimeVal::Bool(b) => b.to_string(),
+            ComptimeVal::Char(c) => format!("char:{c}"),
+            ComptimeVal::Int { val, ty } => format!("{val}{}", self.text(ty)),
+            ComptimeVal::UInt { val, ty } => format!("{val}{}", self.text(ty)),
+            ComptimeVal::Float { bits, ty } => format!("{}:{bits:016x}", self.text(ty)),
+            ComptimeVal::Str(s) => {
+                let escapes = [('\\', "\\\\"), ('"', "\\\""), ('\n', "\\n"), ('\r', "\\r"), ('\0', "\\0")];
+                format!("\"{}\"", escapes.iter().fold(s.clone(), |s, (c, e)| s.replace(*c, e)))
+            }
+            ComptimeVal::Tuple(values) => listed("values", all(values)),
+            ComptimeVal::Array(values) => listed("array", all(values)),
+            ComptimeVal::Struct { struct_id, fields } => listed("value", [vec![self.text(&Ty::Struct(*struct_id))], all(fields)].concat()),
+            ComptimeVal::Enum { enum_id, variant_idx, fields } => {
+                listed(&format!("variant {variant_idx}"), [vec![self.text(&Ty::Enum(*enum_id))], all(fields)].concat())
+            }
+        }
+    }
+
+    fn block(&mut self, b: &HirBlock) {
+        self.add(&b.ty);
+        b.stmts.iter().for_each(|s| self.stmt(s));
+        b.tail.iter().for_each(|e| self.expr(e));
+    }
+
+    fn stmt(&mut self, s: &HirStmt) {
+        match s {
+            HirStmt::Let { value, .. } => self.expr(value),
+            HirStmt::BindBorrow { place, .. } | HirStmt::Hold { place, .. } => self.place(place),
+            HirStmt::Assign { target, value, .. } => {
+                self.place(target);
+                self.expr(value);
+            }
+            HirStmt::For { start, end, body, .. } => {
+                self.expr(start);
+                self.expr(end);
+                self.block(body);
+            }
+            HirStmt::While { cond, body } => {
+                self.expr(cond);
+                self.block(body);
+            }
+            HirStmt::Loop { body, .. } | HirStmt::Defer(body) | HirStmt::ErrDefer(body) => self.block(body),
+            HirStmt::Expr(e) => self.expr(e),
+        }
+    }
+
+    fn place(&mut self, p: &HirPlace) {
+        self.add(&p.ty);
+        match &p.kind {
+            HirPlaceKind::Local(_) => {}
+            HirPlaceKind::Field { base, .. } | HirPlaceKind::TupleIndex { base, .. } | HirPlaceKind::DerefCapture(base) => self.place(base),
+            HirPlaceKind::Index { base, index } => {
+                self.place(base);
+                self.expr(index);
+            }
+            HirPlaceKind::Call { call, .. } => self.expr(call),
+        }
+    }
+
+    fn exprs<'e>(&mut self, all: impl IntoIterator<Item = &'e HirExpr>) {
+        all.into_iter().for_each(|e| self.expr(e));
+    }
+
+    // Without `_`, so that a new kind of node cannot be forgotten here.
+    fn expr(&mut self, e: &HirExpr) {
+        use HirExprKind as K;
+        self.add(&e.ty);
+        match &e.kind {
+            K::IntLit(_) | K::U8Lit(_) | K::UsizeLit(_) | K::IntVal(_) | K::FloatLit(_) | K::BoolLit(_) | K::CharLit(_) | K::StrLit(_)
+            | K::UnitLit | K::MoveLocal(_) | K::AddrOfLocal(_) | K::FnItemLit(_) | K::CFnPtr(_) | K::Break { .. } | K::Continue { .. } => {}
+            K::Place(p) | K::MoveField(p) | K::AddrOf(p) => self.place(p),
+            K::ClosureLit { fields, .. } | K::StructLit { fields, .. } | K::EnumLit { fields, .. } => self.exprs(fields),
+            K::ArrayLit(parts) | K::TupleLit(parts) | K::SimdOp { args: parts, .. } => self.exprs(parts),
+            K::BoxClosure { closure_expr: e, .. } | K::TupleIndex { base: e, .. } | K::Try { expr: e, .. } | K::ArrayFilled { value: e, .. }
+            | K::Unary { expr: e, .. } => self.expr(e),
+            K::CallBoxedFn { callee, args } => {
+                self.expr(callee);
+                self.exprs(args);
+            }
+            K::ThreadSpawn { closure_expr, ret_ty, .. } => {
+                self.expr(closure_expr);
+                self.add(ret_ty);
+            }
+            K::ScopeSpawn { scope_expr: a, closure_expr: b, .. }
+            | K::TaskGroupSpawn { group_expr: a, closure_expr: b, .. }
+            | K::MutElemAccess { elem_expr: a, closure_expr: b, .. }
+            | K::Binary { lhs: a, rhs: b, .. } => self.exprs([&**a, &**b]),
+            K::RcAccess { rc_expr: a, closure_expr: b, inner_ty, .. } | K::AddrAccess { addr_expr: a, closure_expr: b, inner_ty, .. } => {
+                self.exprs([&**a, &**b]);
+                self.add(inner_ty);
+            }
+            K::ParFor { start, end, grain, env_fields, reduce_init, acc_ty, .. } => {
+                self.exprs([&**start, &**end]);
+                self.exprs(grain.iter().chain(reduce_init).map(|e| &**e));
+                self.exprs(env_fields);
+                acc_ty.iter().for_each(|t| self.add(t));
+            }
+            K::VectorFor { start, end, body, .. } => {
+                self.exprs([&**start, &**end]);
+                self.block(body);
+            }
+            K::Slice { base, start, end } => {
+                self.expr(base);
+                self.exprs(start.iter().chain(end).map(|e| &**e));
+            }
+            K::Cast { expr, to, .. } | K::TryCast { expr, to, .. } => {
+                self.expr(expr);
+                self.add(to);
+            }
+            K::Call { callee, args } => {
+                if let HirCallee::Builtin(b) = callee {
+                    b.tys().into_iter().for_each(|t| self.add(t));
+                }
+                for arg in args {
+                    match arg {
+                        HirArg::Value(e) => self.expr(e),
+                        HirArg::Inout(p) => self.place(p),
+                    }
+                }
+            }
+            K::If { cond, then_block, else_branch } => {
+                self.expr(cond);
+                self.block(then_block);
+                self.exprs(else_branch.iter().map(|e| &**e));
+            }
+            K::Match { scrutinee, arms } => {
+                self.expr(scrutinee);
+                self.exprs(arms.iter().map(|a| &a.body));
+            }
+            K::Block(b) | K::Relaxed(b) => self.block(b),
+            K::Return { value, .. } => self.exprs(value.iter().map(|e| &**e)),
+            K::SimdLoad { src, idx, elem, .. } => {
+                self.exprs([&**src, &**idx]);
+                self.add(elem);
+            }
+            K::SimdStore { vec, dst_place, idx, elem, .. } => {
+                self.exprs([&**vec, &**idx]);
+                self.place(dst_place);
+                self.add(elem);
+            }
+        }
+    }
+}

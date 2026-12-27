@@ -1,11 +1,12 @@
 # Design of the type checker in `compiler/`
 
-A new design, not a port of `crates/ks_sema` (37,000 lines). What must be the same as in Rust: which programs are right, the errors, and what the typed code means. Nothing of it is built. `docs/design/ks-compiler.md` has the form and the rules of the tree it reads.
+A new design, not a port of `crates/ks_sema` (37,000 lines). What must be the same as in Rust: which programs are right, the errors, and what the typed code means. Built so far: `loader.ks` (job 1) and `types.ks` (job 2). `docs/design/ks-compiler.md` has the form and the rules of the tree it reads.
 
 ## Tables
 
-- **Types and values** (`types.ks`): one pool, each type or compile-time value once, as a `u32` id with a kind, two numbers and a list `extra`. Equal types have equal ids, so comparing and hashing cost nothing. Fixed ids for the primitives, `()`, `Never` and `ERROR`. Values are in the same pool because they are arguments of types (`Array[T, 4]`).
+- **Types and values** (`types.ks`): one pool, each type or compile-time value once, as a `u32` id with a kind, two numbers and a list `extra`. Equal types have equal ids, so comparing and hashing cost nothing. Fixed ids for the primitives, `()`, `Never` and `ERROR`. Values are in the same pool because they are arguments of types (`Array[T, 4]`). The comments of `types.ks` have the layout.
 - A `type` or `enum` with arguments is (declaration, arguments), not a number of a copy as `Ty::Struct(usize)` is now. Type parameters (owner, number) and `T.Item` are types too, so a generic body has real types.
+- **What is known about a type** (`Copy`, does it hold a view, and the other answers for the loan check) will be lists beside the pool with one entry for each id, filled when the shape is done (job 4). The pool itself never needs a declaration.
 - **Declarations** (`decls.ks`): one row for each part of the tree: file, part, kind, owner, name, flags. After a full parse, rows are matched again by owner, kind, name and head, so that ids stay. A row has up to three results, each with a state *new*, *running* or *done*: **signature**, **shape** (fields, variants, `Copy`, drop) and **body**. To ask for one that is *running* is the error for a cycle.
 - **Lookup:** one map each for (module, name), (type, member) and (trait, head of the type) to its impls; blanket impls are in a list for each trait. Coherence is checked where an impl goes in. All of std is entered like a program, its bodies are checked only when something reaches them. If reading std (557 KB) costs too much, it gets an index at build time as in Rust.
 
@@ -81,7 +82,8 @@ For the codegen stage: `LLVMInitializeNative...` are only in C headers, so call 
 `python bench/sema/run.py compare`, with the inputs of the parser: all .ks files with their modules, the 2,400 programs in tests and docs, and damaged ones. Errors of the prover (E0046 and others from MIR) are left out. A small Rust program writes errors and HIR as text, one in KS the same:
 - **Errors:** code, text, hint, place, fixes, order.
 - **HIR:** by instance, named by module, path and arguments; KS puts the arguments into its generic body to write it. Locals are numbered by first use. The Rust side writes its special nodes as the calls they stand for.
-- **Not built yet:** each part of a file is one area, a function two: its head and its body; std is one more. The KS side says for each area if it is *done* or *open*. An error of Rust that KS lacks must be in an open area; one that KS has must be in Rust, or be hidden there by an earlier one with the same text in an open area. A program is *same* without open areas, else *open*. *Different* must be 0. So jobs 3 to 5 show in the numbers of heads and `use` lines that are done and of errors that are found, while all bodies are open.
+- **Types:** `python bench/sema/run.py types`. The Rust side lists each type in the HIR of a program without errors, what is inside of it, its values and the constants of modules. All go into one pool and come back as text. Closures and functions that are values are named by the function in Rust's program. Not in the list: values that exist only while compile-time code runs, and `ERROR`.
+- **Errors by area:** each part of a file is one area, a function two: its head and its body; std is one more. The KS side says for each area if it is *done* or *open*. An error of Rust that KS lacks must be in an open area; one that KS has must be in Rust, or be hidden there by an earlier one with the same text in an open area. A program is *same* without open areas, else *open*. *Different* must be 0. So jobs 3 to 5 show in the numbers of heads and `use` lines that are done and of errors that are found, while all bodies are open.
 - Without Rust: a check after an edit gives the same bytes as a new one, and so do 1 and 6 threads.
 
 ## Jobs, about 30 minutes each
@@ -89,7 +91,7 @@ For the codegen stage: `LLVMInitializeNative...` are only in C headers, so call 
 Each ends with `compare`; behind the colon is what is new in it.
 
 1. `bench/sema`: Rust side writes the errors; KS side loads all modules of a program and says *open* for what it has not checked. Done.
-2. Pool of types and values, with its text: every type in Rust's HIR, written and read back, is the same. The Rust side writes only a list of types for this.
+2. Pool of types and values, with its text: every type in Rust's HIR, written and read back, is the same. The Rust side writes only a list of types for this. Done.
 3. Declarations, modules, `use`, visibility: errors of names and imports.
 4. Signatures, shapes, type expressions: the signature of each function, the fields of each type.
 5. Traits, impls, coherence, lookup of members: their errors, the impl for each (trait, type) in Rust.

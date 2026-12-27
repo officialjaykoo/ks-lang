@@ -2,6 +2,8 @@
 // what is not checked yet, in the form of `rust/src/main.rs`.
 //
 //     new dump PACK
+//     new types LIST    LIST is the output of `sema-rust types`. All go into one pool, and each line comes back with the
+//                       id in front. The last line is the number of ids
 //
 // A program without errors of the loader also has a line `area` for each part of its files, with `done` or `open`, the
 // kind, the file, and where it starts and ends. A function has two, for its head and its body. Std is one more.
@@ -12,6 +14,7 @@ use names.Names
 use tree
 use tree.NodeKind
 use tree_text
+use type_text.Reader
 
 fn push_error(path: Str, e: loader.LoadError, inout buf: String) {
     buf.write_format(f"error\t{path}\t{e.report.span.start}\t")
@@ -66,10 +69,40 @@ fn push_areas(m: loader.Module, all: Names, inout buf: String) {
     }
 }
 
+fn types_back(io: Io, list: Str) {
+    let text = io.read_file(list).unwrap()
+    var reader = Reader.new()
+    var ids = List[u32].new()
+    var buf = String.new()
+    for line in text.split("\n") {
+        if line.starts_with("== ") {
+            buf.write_format(f"{line}\n")
+        } else if !line.is_empty() {
+            let id = reader.read(line)
+            ids.push(id)
+            buf.write_format(f"{id}\t")
+            reader.push_text(id, &buf)
+            buf.push('\n')
+        }
+    }
+    buf.write_format(f"{reader.pool.len()}\n")
+    // Again: nothing new.
+    let count = reader.pool.len()
+    var i = 0usize
+    for line in text.split("\n") {
+        if line.starts_with("== ") || line.is_empty() { continue }
+        assert(reader.read(line) == ids[checked i])
+        i += 1
+    }
+    assert(reader.pool.len() == count)
+    io.print(buf.as_str())
+}
+
 fn main() {
     let io = BlockingIo.new()
     let args = io.args()
     assert(args.len() == 3)
+    if args[1].as_str() == "types" { return types_back(io, args[2].as_str()) }
     let inputs = match read_files(io, args[2].as_str()) {
         Ok(inputs) => inputs,
         Err(_) => {
