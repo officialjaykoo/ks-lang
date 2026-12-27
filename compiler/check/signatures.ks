@@ -20,7 +20,7 @@ use check.heads.Heads
 use check.heads.Place
 use check.heads.Sources
 use check.heads.Spot
-use check.heads.Subst
+use check.substs.Subst
 use check.types
 use parse.tree.Node
 use parse.tree.NodeKind

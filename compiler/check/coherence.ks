@@ -14,8 +14,10 @@ use base.errors.Report
 use base.errors.Span
 use base.names
 use base.names.Names
+use check.attributes
 use check.decls
 use check.decls.STD
+use check.head_errors
 use check.heads
 use check.heads.Fail
 use check.heads.Heads
@@ -206,8 +208,8 @@ impl Coherence {
     // Whether the name is in an impl that may be wrong: an error with it may be hidden.
     // Whether the text names something of an impl that may be wrong.
     pub fn may_hide(self, all: Names, text: Str) -> bool {
-        for name in self.doubtful.iter() { if heads.has_word(text, all.name(name)) { return true } }
-        for name in self.targets.iter() { if heads.has_word(text, all.name(name)) { return true } }
+        for name in self.doubtful.iter() { if head_errors.has_word(text, all.name(name)) { return true } }
+        for name in self.targets.iter() { if head_errors.has_word(text, all.name(name)) { return true } }
         false
     }
 
@@ -227,7 +229,7 @@ impl Coherence {
             let attr = s.file(at.which).tree.node(at.part, node)
             if attr.a != names.DERIVE { continue }
             for k in 0..s.file(at.which).tree.number(at.part, attr.b) {
-                var name = heads.argument(s.file(at.which), at.part, attr, k)
+                var name = attributes.argument(s.file(at.which), at.part, attr, k)
                 if name == names.COPY {
                     if h.derives(s, id, names.COPYABLE) { continue }
                     name = names.COPYABLE

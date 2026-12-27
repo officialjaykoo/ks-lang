@@ -6,9 +6,9 @@
 // The answers for a pair of a trait and a type are kept in `heads.traits`: both are numbers, and equal types are one.
 
 use base.names
+use check.abilities.Answer
 use check.decls.STD
 use check.heads
-use check.heads.Answer
 use check.heads.Fail
 use check.heads.Heads
 use check.heads.Sources

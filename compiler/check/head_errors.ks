@@ -1,0 +1,574 @@
+// Errors in the heads of declarations: a kind with a place, names and types while they are checked, and the text at the end.
+
+use base.errors.Code
+use base.errors.Report
+use base.errors.Span
+use base.errors.TextEdit
+use base.names
+use base.names.Names
+use check.copies
+use check.decls
+use check.decls.STD
+use check.decls.Target
+use check.heads.Fail
+use check.heads.Heads
+use check.heads.Place
+use check.heads.Sources
+use check.shown_types.push_marks
+use check.types
+use check.types.Kind
+use parse.tree.NodeKind
+use parse.tree.NONE
+
+@derive(Copy, Eq, Show)
+pub enum ErrorKind {
+    UnknownType, // `other` is the qualifier
+    UnknownTrait,
+    UnknownModule,
+    ParamArgs,
+    MemberArgs,
+    BuiltInArgs,
+    Never,
+    // `Slice` and `SliceMut` without one argument, and `Array`, `Simd` and `Mask` without two.
+    OneArg,
+    TwoArgs,
+    // The first argument of one of these is a value.
+    NoType,
+    // A view in `Slice` or `Array`.
+    ViewInView,
+    ViewInArray,
+    Length,
+    Element,
+    Lanes, // `ty` is the number
+    Marks, // `other` are the marks
+    ArgCount, // `other` is the row
+    NoStdItem, // `other` is the module of std
+    NoTypeIn, // `other` is the module
+    NoTraitIn, // the same
+    Private, // `other` is the row
+    NoMember, // `ty` has no associated type `name`
+    NoTrait, // `ty` lacks the trait `other`, which type parameter `name` asks for
+    NoMarker, // the same for `Sendable` and `Sync`
+    NotSendable, // `name` is `Mutex` or `RwLock`
+    NoValue, // `ty` for `comptime` parameter `name`
+    // About `T.Item` of `name`, with `other` for the rest in `assocs`.
+    AssocNoTrait,
+    AssocOther,
+    // `@derive(Copy)`: part `name` has the type `ty`, or one that is called `other`, or the type has a `Drop`.
+    NotCopy,
+    PartNotCopy,
+    CopyDrops,
+    MemberCycle, // `name` of `ty` stands for itself
+    NoBound, // `other` is the type parameter
+    MissingUse, // `other` is the row
+    NoFnIn, // `other` is the module
+    // `other` is the row, and `name` its field or variant.
+    InField,
+    InVariant,
+    InResult,
+    // A type that contains itself: `ty` through `other`. With an `enum` in between, which can end it, or without.
+    NoSize,
+    NoEnd,
+    Endless,
+}
+
+@derive(Copy)
+pub type HeadError {
+    // In a body, the first and last token of the statement that ends with it, or `NONE`; `HIDDEN` for one that is not shown.
+    pub from: u32,
+    pub to: u32,
+    pub kind: ErrorKind,
+    // Its part has the node, or it is about all of the row if that is `NONE`.
+    pub row: u32,
+    pub node: u32,
+    pub name: u32,
+    pub other: u32,
+    pub ty: u32,
+    // Where in `fixes` the types are that need `@derive(Copy)`, or `NONE`.
+    pub fix: u32,
+}
+
+// The rest of an error about a bound of `T.Item`.
+@derive(Copy)
+pub type AssocError {
+    // `Item`.
+    pub name: u32,
+    // The trait, or the type that the bound asks for and the one that has the associated type.
+    pub wanted: u32,
+    pub of: u32,
+}
+
+comptime let HIDDEN: u32 = 0xFFFF_FFFE
+
+comptime let RACE_HINT: Str = "use `move` captures of `Sendable` values for `thread_spawn`, or share via `Mutex[T]`, `RwLock[T]`, or `Atomic*` inside `thread_scope`/`task_group`"
+
+impl Heads {
+    // How many errors there are, for `end_errors`.
+    pub fn error_count(self) -> usize {
+        self.errors.len()
+    }
+
+    // The errors of a statement of `row` from `count` on: they end with it, from token `from` to `to`. They go away if it uses
+    // something that failed before.
+    pub fn end_errors(inout self, count: usize, row: u32, from: u32, to: u32, is_shown: bool) {
+        for i in count..self.errors.len() {
+            if self.errors[i].row != row || self.errors[i].from != NONE { continue }
+            self.errors[i].from = if is_shown { from } else { HIDDEN }
+            self.errors[i].to = to
+        }
+    }
+
+    // Hides the errors at the node since there were `count`: one that the check of the body found there comes first.
+    pub fn hide_errors(inout self, count: usize, row: u32, node: u32) {
+        for i in count..self.errors.len() { if self.errors[i].row == row && self.errors[i].node == node { self.errors[i].from = HIDDEN } }
+    }
+
+    pub fn fail(inout self, s: Sources, at: Place, kind: ErrorKind, node: u32, name: u32, other: u32, ty: u32) -> Result[u32, Fail] {
+        if at.is_shown {
+            let e = HeadError(from: NONE, to: NONE, kind: kind, row: at.row, node: node, name: name, other: other, ty: ty, fix: NONE)
+            if !self.unsure.is_empty() && self.mentions(e, fn(n: u32) -> bool => self.unsure.contains(n)) { return Err(Fail.Open) }
+            if self.mentions(e, fn(n: u32) -> bool => self.decls.is_broken(n)) { return Err(Fail.Reported) }
+            let bound = if kind == ErrorKind.NoTrait { self.decls.rows[checked other.to_usize()].name } else { NONE }
+            var fix = NONE
+            if kind == ErrorKind.NotCopy || ((bound == names.COPY || bound == names.COPYABLE) && self.lang(s, other).0 == bound) {
+                fix = self.copy_fix(s, at.module, ty)?
+            }
+            self.errors.push(HeadError(from: NONE, to: NONE, kind: kind, row: at.row, node: node, name: name, other: other, ty: ty, fix: fix))
+        }
+        Err(Fail.Reported)
+    }
+
+    // Which types of the program need `@derive(Copy)` so that `ty` is `Copy`, for `with_copy_fix`. `NONE` if that is not enough.
+    pub fn copy_fix(inout self, s: Sources, module: u32, ty: u32) -> Result[u32, Fail] {
+        let rows = copies.lacking(&self, s, module, ty)?
+        if rows.is_empty() { return Ok(NONE) }
+        let fix = self.fixes.len().wrapping_to_u32()
+        self.fixes.push(rows.len().wrapping_to_u32())
+        for row in rows { self.fixes.push(row) }
+        Ok(fix)
+    }
+
+    // Whether the text of a type has the name of a declaration that is wrong.
+    // Whether one of the names in the message is such a name.
+    fn mentions(self, e: HeadError, is_one: fn(u32) -> bool) -> bool {
+        if is_one(e.name) || (e.ty != types.ERROR && e.kind != ErrorKind.Lanes && self.has_name(e.ty, is_one)) { return true }
+        match e.kind {
+            ErrorKind.InField => is_one(self.decls.rows[checked e.other.to_usize()].name),
+            ErrorKind.InVariant => is_one(self.decls.rows[checked e.other.to_usize()].name),
+            ErrorKind.NoTrait => is_one(self.decls.rows[checked e.other.to_usize()].name),
+            ErrorKind.NoMarker => is_one(self.decls.rows[checked e.other.to_usize()].name),
+            ErrorKind.NotCopy => is_one(self.decls.rows[checked e.row.to_usize()].name),
+            ErrorKind.PartNotCopy => is_one(e.other) || is_one(self.decls.rows[checked e.row.to_usize()].name),
+            _ => false,
+        }
+    }
+
+    pub fn names_broken(self, ty: u32) -> bool {
+        self.has_name(ty, fn(name: u32) -> bool => self.decls.is_broken(name))
+    }
+
+    // Whether one of the names in the text of the type is such a name.
+    fn has_name(self, ty: u32, is_one: fn(u32) -> bool) -> bool {
+        let item = self.pool.item(ty)
+        match item.kind {
+            Kind.Fixed => {
+                if ty == types.STR { return is_one(names.STR_TYPE) }
+                ty >= types.BOOL && ty <= types.F64 && is_one(ty - types.BOOL + names.BOOL)
+            }
+            Kind.Slice => is_one(names.SLICE) || self.has_name(item.a, is_one),
+            Kind.SliceMut => is_one(names.SLICE + 1) || self.has_name(item.a, is_one),
+            Kind.Array => is_one(names.SLICE + 2) || self.has_name(item.a, is_one),
+            Kind.Simd => is_one(names.SLICE + 3) || self.has_name(item.a, is_one),
+            Kind.Mask => is_one(names.SLICE + 4) || self.has_name(item.a, is_one),
+            Kind.Ptr => self.has_name(item.a, is_one),
+            Kind.LetPlace => self.has_name(item.a, is_one),
+            Kind.InoutPlace => self.has_name(item.a, is_one),
+            Kind.Lent => self.has_name(item.a, is_one),
+            Kind.Param => false,
+            Kind.Member => self.has_name(item.a, is_one),
+            Kind.CharValue => false,
+            Kind.SmallInt => false,
+            Kind.StrValue => false,
+            _ => {
+                if item.kind == Kind.Declared && is_one(self.decls.rows[checked item.a.to_usize()].name) { return true }
+                if item.kind == Kind.BoxedFn && is_one(names.BOX) { return true }
+                for part in self.pool.list(item) { if self.has_name(part, is_one) { return true } }
+                false
+            }
+        }
+    }
+
+    // Whether one of the names of declarations that are wrong is a word of the text.
+    pub fn says_broken(self, all: Names, text: Str) -> bool {
+        for name in self.decls.broken.iter() { if has_word(text, all.name(name)) { return true } }
+        false
+    }
+
+    // All errors of the program as Rust shows them: in the order of the files, the first one of each place, and what is
+    // missing once in each file.
+    // `of_impls` are those of `coherence.ks`, and `of_bodies` those of `check`.
+    pub fn reports(self, s: Sources, all: Names, move of_impls: List[(usize, Report)], move of_bodies: List[(usize, Report)]) -> List[(usize, Report)] {
+        var reports = self.decls.reports(s.program, all)
+        for r in of_impls.into_iter() { reports.push(move r) }
+        for e in self.errors {
+            if e.from == HIDDEN { continue }
+            if e.from != NONE && !self.decls.broken.is_empty() {
+                let at = self.spot(s, e.row)
+                if self.says_broken(all, s.file(at.which).text(at.part, e.from, e.to, all)) { continue }
+            }
+            let row = self.decls.rows[checked e.row.to_usize()]
+            reports.push(((self.decls.module(row) - 1).to_usize(), self.report(e, s, all)))
+        }
+        for r in of_bodies.into_iter() { reports.push(move r) }
+        // Sorting is stable, so the first one that was found stays in front.
+        reports.sort_by_key(fn(r) => (r.0, r.1.span.start, r.1.span.end))
+        var kept = List[(usize, Report)].with_capacity(reports.len())
+        var seen = Set[String].new()
+        var has_unknown = false
+        var last = (!0usize, 0u32, 0u32)
+        for (module, report) in reports.into_iter() {
+            let key = (module, report.span.start, report.span.end)
+            if key == last { continue }
+            last = key
+            let is_missing = report.code == Code.E0004 || report.code == Code.E0005 || report.message.starts_with("no field") || report.message.starts_with("no variant")
+            if is_missing && !seen.insert(f"{module} {report.message}".to_string()) { continue }
+            if report.code == Code.E0005 { has_unknown = true }
+            kept.push((module, report))
+        }
+        // Such a type cannot be inferred where it is used.
+        if has_unknown { kept.retain(fn(r) => r.1.code != Code.E0014) }
+        kept
+    }
+
+    // Where a node is, or all of a row. An impl or trait goes on to its `}`, behind the members.
+    pub fn span(self, s: Sources, row: u32, id: u32, all: Names) -> Span {
+        let at = self.spot(s, row)
+        let node = if id == NONE { at.decl } else { s.file(at.which).tree.node(at.part, id) }
+        let is_open = id == NONE && (at.decl.kind == NodeKind.Impl || at.decl.kind == NodeKind.Trait)
+        s.file(at.which).span(at.part, node.first, if is_open { at.part.close } else { node.last }, all)
+    }
+
+    fn report(self, e: HeadError, s: Sources, all: Names) -> Report {
+        let row = self.decls.rows[checked e.row.to_usize()]
+        let span = self.span(s, e.row, e.node, all)
+        let name = all.name(e.name)
+        let part = if row.kind == NodeKind.Enum { "variant" } else { "field" }
+        var (text, hint, ty) = (String.new(), String.new(), String.new())
+        if e.ty != types.ERROR { self.push_type(e.ty, NONE, s, all, &ty) }
+        var code = Code.E0006
+        match e.kind {
+            ErrorKind.UnknownType => {
+                code = Code.E0005
+                text.push_str("unknown type `")
+                if e.other != names.NO_NAME { text.write_format(f"{all.name(e.other)}.") }
+                text.write_format(f"{name}`")
+                hint.push_str("import the type/trait with `use` or check its spelling")
+            }
+            ErrorKind.UnknownTrait => {
+                code = Code.E0005
+                text.write_format(f"unknown trait `{name}`")
+                hint.push_str("import the type/trait with `use` or check its spelling")
+            }
+            ErrorKind.UnknownModule => {
+                code = Code.E0020
+                text.write_format(f"unknown module `{name}`")
+                hint.push_str("verify the `.ks` file path and exported item name")
+            }
+            ErrorKind.ParamArgs => text.write_format(f"type parameter `{name}` does not take type arguments"),
+            ErrorKind.MemberArgs => text.write_format(f"associated type `{name}` does not take type arguments"),
+            ErrorKind.BuiltInArgs => text.write_format(f"built-in type `{name}` does not take type arguments"),
+            ErrorKind.Never => {
+                text.push_str("`Never` is not the type of a value")
+                hint.push_str("only a KS function that never returns can have it, as its return type")
+            }
+            ErrorKind.OneArg => text.write_format(f"`{name}` expects 1 type argument: `{name}[T]`"),
+            ErrorKind.TwoArgs => text.write_format(f"`{name}` expects 2 arguments: `{name}[T, N]`"),
+            ErrorKind.NoType => {
+                text.push_str(if e.name <= names.SLICE + 1 { "argument to `" } else { "first argument to `" })
+                text.write_format(f"{name}` must be a type")
+            }
+            ErrorKind.ViewInView => {
+                code = Code.E0024
+                text.write_format(f"`{ty}` is second-class and cannot be nested inside `{name}`")
+            }
+            ErrorKind.ViewInArray => {
+                code = Code.E0024
+                text.write_format(f"`{ty}` is second-class and cannot be stored in an `Array`")
+            }
+            ErrorKind.Length => text.push_str("second argument to `Array` must be a constant integer or comptime value"),
+            ErrorKind.Element => {
+                if self.pool.item(e.ty).kind == Kind.Param || self.pool.item(e.ty).kind == Kind.Member {
+                    hint.push_str("only types with the bound `SimdElem` can be in a `Simd`: write `[T: SimdElem]`")
+                }
+                // Rust finds the code by the text, and this one is in it.
+                if ty.contains("Box[fn") {
+                    code = Code.E0026
+                    hint.push_str("capture outer variables with `move` for escaping `Box[fn(..)]` closures, or add parameter type annotations")
+                }
+                text.write_format(f"`{name}` element type `{ty}` is not supported; use `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `f32`, or `f64`")
+            }
+            ErrorKind.Lanes => text.write_format(f"`{name}` lane count must be a compile-time power of two in 2..=64, got {ty}"),
+            ErrorKind.Marks => {
+                code = Code.E0033
+                text.push_str("data-race error: only a `Box[fn(..)]` can promise `")
+                push_marks(e.other, "", &text)
+                text.push('`')
+                hint.push_str(RACE_HINT)
+            }
+            ErrorKind.ArgCount => {
+                code = Code.E0014
+                let of = self.decls.rows[checked e.other.to_usize()]
+                let there_file = of.file.to_usize()
+                let there = s.file(there_file).tree.parts[checked self.decls.part(e.other)]
+                text.write_format(f"`{name}` expects {self.param_count(s.file(there_file), there, s.file(there_file).tree.declaration(there))} type argument(s), got {ty}")
+                hint.push_str("specify explicit type arguments in brackets, e.g. `f[i64](...)`")
+            }
+            ErrorKind.NoStdItem => {
+                code = Code.E0020
+                let module = all.name(e.other)
+                text.write_format(f"no item `{name}` in module `std.{module}`")
+                let found = self.decls.std_item(e.name)
+                if found == NONE {
+                    self.decls.push_std_names(e.other, all, &hint)
+                } else if self.decls.std_name(found) == names.CORE {
+                    // The alias of a module of std is its name.
+                    hint.write_format(f"`{name}` is always there: write it without `{module}.`")
+                } else {
+                    hint.write_format(f"it is `std.{all.name(self.decls.std_name(found))}.{name}`")
+                }
+            }
+            ErrorKind.NoTraitIn => {
+                code = Code.E0020
+                let module = if e.other == STD { "prelude" } else { s.program.modules[checked e.other.to_usize() - 1].name.as_str() }
+                text.write_format(f"no trait `{name}` in module `{module}`")
+                hint.push_str("verify the `.ks` file path and exported item name")
+            }
+            ErrorKind.NoTypeIn => {
+                code = Code.E0020
+                let module = if e.other == STD { "prelude" } else { s.program.modules[checked e.other.to_usize() - 1].name.as_str() }
+                text.write_format(f"no type `{name}` in module `{module}`")
+                hint.push_str("verify the `.ks` file path and exported item name")
+            }
+            ErrorKind.NoFnIn => {
+                code = Code.E0020
+                let module = if e.other == STD { "prelude" } else { s.program.modules[checked e.other.to_usize() - 1].name.as_str() }
+                text.write_format(f"no function `{name}` in module `{module}`")
+                hint.push_str("verify the `.ks` file path and exported item name")
+            }
+            ErrorKind.Private => {
+                code = Code.E0021
+                let item = self.decls.rows[checked e.other.to_usize()]
+                let module = s.program.modules[checked self.decls.module(item).to_usize() - 1].name.as_str()
+                text.write_format(f"{decls.kind_text(item.kind)} `{name}` in module `{module}` is private")
+                hint.push_str("mark the item or method with `pub` in its defining module")
+            }
+            ErrorKind.NoMember => {
+                code = Code.E0016
+                text.write_format(f"type `{ty}` has no associated type `{name}`")
+                hint.push_str("check the trait definition and implement all required methods and associated types")
+            }
+            ErrorKind.NoTrait => {
+                code = Code.E0015
+                let bound = self.decls.rows[checked e.other.to_usize()].name
+                text.write_format(f"type `{ty}` does not implement trait `{all.name(bound)}` (required by bound on `{name}`)")
+                push_trait_hint(self.lang(s, e.other).0, &hint)
+                if e.fix != NONE {
+                    let own = hint
+                    hint = self.derive_label(e.fix, all)
+                    if !own.is_empty() { hint.write_format(f"; or: {own}") }
+                }
+            }
+            ErrorKind.NotCopy => {
+                code = Code.E0063
+                text.write_format(f"`{all.name(row.name)}` cannot be `Copy`: the {part} `{name}` has the type `{ty}`, which is not")
+                if e.fix != NONE {
+                    hint = self.derive_label(e.fix, all)
+                    hint.push_str(", or remove `Copy` from the `@derive`")
+                } else {
+                    hint.push_str("remove `Copy` from the `@derive`; `@derive(Copyable)` gives the type a `.copy()`")
+                }
+            }
+            ErrorKind.PartNotCopy => {
+                code = Code.E0063
+                let of = all.name(e.other)
+                text.write_format(f"`{all.name(row.name)}` cannot be `Copy`: the {part} `{name}` has the type `{of}`, which is not")
+                hint.write_format(f"add `@derive(Copy)` to `{of}`, or remove `Copy` from the `@derive`")
+            }
+            ErrorKind.CopyDrops => {
+                code = Code.E0063
+                text.write_format(f"`{name}` cannot be `Copy`: it implements `Drop`")
+                hint.push_str("each copy would be dropped; remove `Copy` from the `@derive`")
+            }
+            ErrorKind.AssocNoTrait => {
+                code = Code.E0015
+                let rest = self.assocs[checked e.other.to_usize()]
+                text.write_format(f"type `{ty}` does not implement trait `{all.name(self.decls.rows[checked rest.wanted.to_usize()].name)}` (required by bound on `{name}.{all.name(rest.name)}`)")
+                push_trait_hint(self.lang(s, rest.wanted).0, &hint)
+            }
+            ErrorKind.AssocOther => {
+                code = Code.E0015
+                let rest = self.assocs[checked e.other.to_usize()]
+                let item = all.name(rest.name)
+                var (of, wanted) = (String.new(), String.new())
+                self.push_type(rest.of, NONE, s, all, &of)
+                self.push_type(rest.wanted, NONE, s, all, &wanted)
+                text.write_format(f"`{name}.{item}` is `{ty}` for `{of}`, but the bound `{name}.{item} = {wanted}` asks for `{wanted}`")
+            }
+            ErrorKind.NoMarker => {
+                code = Code.E0033
+                let marker = all.name(self.decls.rows[checked e.other.to_usize()].name)
+                text.write_format(f"data-race error: `{ty}` is not `{marker}` and cannot be used for `{name}: {marker}`")
+                hint.push_str(RACE_HINT)
+            }
+            ErrorKind.NotSendable => {
+                code = Code.E0033
+                text.write_format(f"data-race error: `{ty}` is not `Sendable` and cannot be wrapped in `{name}[T]`")
+                hint.push_str(RACE_HINT)
+            }
+            ErrorKind.NoValue => {
+                code = Code.E0029
+                hint.push_str("ensure all values used at comptime are compile-time constants and do not perform I/O or heap allocation")
+                text.write_format(f"comptime generic parameter `{name}` requires a compile-time value, found type `{ty}`")
+            }
+            ErrorKind.MemberCycle => {
+                code = Code.E0016
+                text.write_format(f"associated type `{name}` of `{ty}` stands for itself")
+                hint.push_str("write the type that it stands for")
+            }
+            ErrorKind.NoBound => {
+                code = Code.E0015
+                text.write_format(f"no bound of `{all.name(e.other)}` has an associated type `{name}`")
+            }
+            ErrorKind.MissingUse => return self.missing_use(e, s, all, span),
+            ErrorKind.InField => {
+                code = Code.E0024
+                let item = self.pool.item(e.ty)
+                let lang = if item.kind == Kind.Declared { self.lang(s, item.a).0 } else { names.NO_NAME }
+                text.write_format(f"`{ty}` is second-class and cannot be stored in struct `{all.name(self.decls.rows[checked e.other.to_usize()].name)}` field `{name}`")
+                if lang >= names.MUTEX_GUARD && lang <= names.WRITE_GUARD {
+                    hint.push_str("a guard borrows its lock, and a struct could outlive that lock; store the lock itself (or an `Arc` of it), and call `.lock()`, `.read()` or `.write()` where you need the value")
+                }
+            }
+            ErrorKind.InVariant => {
+                code = Code.E0024
+                text.write_format(f"`{ty}` is second-class and cannot be stored in enum `{all.name(self.decls.rows[checked e.other.to_usize()].name)}` variant `{name}`")
+            }
+            ErrorKind.InResult => {
+                code = Code.E0024
+                let what = if row.owner == NONE { "function" } else { "method" }
+                text.write_format(f"`{ty}` is second-class and cannot be returned from {what} `{name}`")
+            }
+            ErrorKind.Endless => {
+                text.write_format(f"`{name}` contains itself with larger type arguments each time, without an end")
+                hint.write_format(f"use `{name}` with the same type arguments inside of itself")
+            }
+            _ => {
+                var other = String.new()
+                self.push_type(e.other, NONE, s, all, &other)
+                text.write_format(f"`{ty}` contains itself")
+                if e.other != e.ty { text.write_format(f" (through `{other}`)") }
+                text.push_str(", so it has no size")
+                hint.push_str("write `")
+                if e.kind == ErrorKind.NoEnd { hint.write_format(f"Option[Box[{other}]]") } else { hint.write_format(f"Box[{other}]") }
+                hint.write_format(f"` in place of `{other}`: a `Box` holds a pointer, so its size is known")
+            }
+        }
+        if is_size(e.kind) { code = Code.E0061 }
+        if code == Code.E0024 && hint.is_empty() { hint.push_str("use an owned type such as `List[T]` or `String` when storing in fields or returning") }
+        if hint.is_empty() { return Report.new(code, text.as_str(), None, span) }
+        let made = Report.hinted(code, text.as_str(), hint.as_str(), span)
+        self.with_copy_fix(move made, e.fix, s, all)
+    }
+
+    pub fn with_copy_fix(self, move made: Report, fix: u32, s: Sources, all: Names) -> Report {
+        if fix == NONE { made } else { made.fixed(self.derive_label(fix, all).as_str(), self.derive_edits(fix, s, all)) }
+    }
+
+    pub fn derive_label(self, fix: u32, all: Names) -> String {
+        var label = "add `@derive(Copy)` to `".to_string()
+        for i in 0..self.fixes[checked fix.to_usize()] {
+            if i > 0 { label.push_str("` and `") }
+            label.push_str(all.name(self.decls.rows[checked self.fixes[checked (fix + 1 + i).to_usize()].to_usize()].name))
+        }
+        label.push('`')
+        label
+    }
+
+    // In front of the `)` of the last `@derive`, or a new one.
+    fn derive_edits(self, fix: u32, s: Sources, all: Names) -> List[TextEdit] {
+        var edits = List[TextEdit].new()
+        for i in 0..self.fixes[checked fix.to_usize()] {
+            let id = self.fixes[checked (fix + 1 + i).to_usize()]
+            let at = self.spot(s, id)
+            let root = s.file(at.which).tree.node(at.part, at.part.node_count - 1)
+            var (place, text) = (self.span(s, id, NONE, all).start, "@derive(Copy)\n")
+            if root.kind == NodeKind.Item {
+                place = s.file(at.which).span(at.part, root.first, root.last, all).start
+                for a in 0..s.file(at.which).tree.number(at.part, root.b + 1) {
+                    let attr = s.file(at.which).tree.node(at.part, s.file(at.which).tree.number(at.part, root.b + 2 + a))
+                    if attr.a != names.DERIVE { continue }
+                    place = s.file(at.which).span(at.part, attr.first, attr.last, all).end - 1
+                    text = ", Copy"
+                }
+            }
+            edits.push(TextEdit(span: Span(start: place, end: place), replacement: text.to_string(), label: f"make `{all.name(self.decls.rows[checked id.to_usize()].name)}` `Copy`".to_string()))
+        }
+        edits
+    }
+
+    fn missing_use(self, e: HeadError, s: Sources, all: Names, span: Span) -> Report {
+        let row = self.decls.rows[checked e.row.to_usize()]
+        let (name, module) = (all.name(e.name), self.decls.std_name(e.other))
+        let line = f"use std.{all.name(module)}.{name}".to_string()
+        var hint = f"add the line `{line}` at the top of the file".to_string()
+        match self.decls.used(self.decls.module(row), module) {
+            Target.StdModule(_) => hint.write_format(f", or write `{all.name(module)}.{name}`"),
+            _ => {}
+        }
+        // In front of the first `use` line, or of all.
+        let which = row.file.to_usize()
+        var at = 0u32
+        for part in s.file(which).tree.parts {
+            if s.file(which).tree.root_kind(part) != NodeKind.Use { continue }
+            let root = s.file(which).tree.node(part, part.node_count - 1)
+            at = s.file(which).span(part, root.first, root.last, all).start
+            break
+        }
+        let text = f"`{name}` is in the module `std.{all.name(module)}`, and no `use` line of this file names it".to_string()
+        let label = f"add `{line}`".to_string()
+        Report.hinted(Code.E0020, text.as_str(), hint.as_str(), span).replacing_at(Span(start: at, end: at), label.as_str(), f"{line}\n".to_string().as_str())
+    }
+}
+
+// Only for the traits that no `impl` can give.
+fn push_trait_hint(lang: u32, inout hint: String) {
+    if lang == names.COPY {
+        hint.push_str("a `type` or `enum` is `Copy` with `@derive(Copy)`, if all its parts are; pass a `Copy` value, or let the function take it by `move`")
+    } else if lang == names.SIMD_ELEM {
+        hint.push_str("only `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `f32` and `f64` are `SimdElem`")
+    }
+}
+
+pub fn is_size(kind: ErrorKind) -> bool {
+    kind == ErrorKind.NoSize || kind == ErrorKind.NoEnd || kind == ErrorKind.Endless
+}
+
+fn is_word_byte(b: u8) -> bool {
+    b >= 128 || (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || b == 95 || (b >= 97 && b <= 122)
+}
+
+pub fn has_word(text: Str, word: Str) -> bool {
+    // An impl can be for a type without a name.
+    if word.is_empty() { return false }
+    let bytes = text.as_bytes()
+    var from = 0usize
+    loop {
+        let at = match text[checked from..].find(word) {
+            Some(at) => from + at,
+            None => return false,
+        }
+        let end = at + word.byte_len()
+        if (at == 0 || !is_word_byte(bytes[checked at - 1])) && (end == bytes.len() || !is_word_byte(bytes[checked end])) { return true }
+        from = end
+    }
+}

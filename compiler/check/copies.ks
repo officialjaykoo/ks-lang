@@ -4,12 +4,13 @@
 //     copies.lacking(&heads, sources, module, ty) // for the fix of an error about a type that is not `Copy`
 
 use base.names
+use check.abilities
+use check.abilities.Answer
 use check.bounds
 use check.decls
 use check.decls.STD
+use check.head_errors.ErrorKind
 use check.heads
-use check.heads.Answer
-use check.heads.ErrorKind
 use check.heads.Fail
 use check.heads.Heads
 use check.heads.Place
@@ -124,7 +125,7 @@ pub fn lacking(inout h: Heads, s: Sources, module: u32, ty: u32) -> Result[List[
         // The type arguments have to be `Copy` too, whether there is a value of them or not.
         for i in 0..h.pool.list(part).len() {
             let arg = h.pool.list(part)[checked i]
-            if heads.is_value(h.pool.item(arg).kind) { continue }
+            if abilities.is_value(h.pool.item(arg).kind) { continue }
             if !owns_nothing(&h, s, arg)? { return Ok(List.new()) }
             push_parts(&h, s, arg, &all)?
         }

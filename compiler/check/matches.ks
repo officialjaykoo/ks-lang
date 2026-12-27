@@ -5,11 +5,11 @@
 
 use base.names
 use check
+use check.abilities.Answer
 use check.Checker
 use check.decls
 use check.decls.STD
 use check.exprs
-use check.heads.Answer
 use check.heads.Fail
 use check.heads.Heads
 use check.heads.Sources

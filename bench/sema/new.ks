@@ -21,7 +21,7 @@ use check.copies
 use check.decls
 use base.errors.Report
 use hir_text
-use check.heads.Answer
+use check.abilities.Answer
 use check.heads.Heads
 use check.heads.Sources
 use check.heads.State

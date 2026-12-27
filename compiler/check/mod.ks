@@ -7,12 +7,12 @@
 
 use base.names
 use base.names.Names
+use check.abilities.Answer
 use check.calls
 use check.calls.MarkedArg
 use check.casts
 use check.decls.STD
 use check.exprs
-use check.heads.Answer
 use check.heads.Fail
 use check.heads.Heads
 use check.heads.Sources

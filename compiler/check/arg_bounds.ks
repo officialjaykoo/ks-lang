@@ -1,0 +1,227 @@
+// Whether the arguments of a type fulfil what its declaration asks of them, and which bounds a type parameter has.
+
+use base.names
+use check.abilities.is_value
+use check.abilities.is_view
+use check.bounds
+use check.head_errors.AssocError
+use check.head_errors.ErrorKind
+use check.heads.Fail
+use check.heads.Heads
+use check.heads.Place
+use check.heads.Sources
+use check.heads.Spot
+use check.heads.State
+use check.substs.Subst
+use check.types
+use check.types.Kind
+use parse.tree.Node
+use parse.tree.NodeKind
+use parse.tree.NONE
+
+impl Heads {
+    // Whether one of the bounds of a type parameter, or of `T.Item`, is such a trait. `Self` has that of the trait.
+    pub fn any_bound(self, s: Sources, ty: u32, is_one: fn(u32) -> bool) -> bool {
+        let item = self.pool.item(ty)
+        let param = if item.kind == Kind.Member { self.pool.item(item.a) } else { item }
+        if param.kind != Kind.Param { return false }
+        if param.b == types.SELF { return item.kind == Kind.Param && is_one(param.a) }
+        let at = self.spot(s, param.a)
+        let module = self.decls.module(self.decls.rows[checked param.a.to_usize()])
+        let id = self.generic(s.file(at.which), at, param.b)
+        if id == NONE { return item.kind == Kind.Param && is_one(self.decls.std_item(names.IO)) }
+        let generic = s.file(at.which).tree.node(at.part, id)
+        if generic.kind != NodeKind.Generic { return false }
+        if item.kind == Kind.Param { return self.any_of(s, at, module, generic.b, is_one) }
+        let (from, count) = s.file(at.which).tree.generics(at.part, at.decl)
+        for g in 0..count {
+            let bound = s.file(at.which).tree.node(at.part, s.file(at.which).tree.number(at.part, from + g))
+            if bound.kind != NodeKind.AssocBound || bound.a != item.b || s.file(at.which).tree.number(at.part, bound.b) != generic.a { continue }
+            if self.any_of(s, at, module, bound.b + 2, is_one) { return true }
+        }
+        false
+    }
+
+    // The same for a list of names in `extra`, behind their number.
+    fn any_of(self, s: Sources, at: Spot, module: u32, from: u32, is_one: fn(u32) -> bool) -> bool {
+        for b in 0..s.file(at.which).tree.number(at.part, from) {
+            let row = self.look_up(module, s.file(at.which).tree.number(at.part, from + 1 + b), true).0
+            if row != NONE && is_one(row) { return true }
+        }
+        false
+    }
+
+    // Whether a type is a parameter with a bound for this trait of std.
+    pub fn has_bound(self, s: Sources, ty: u32, lang: u32) -> bool {
+        self.any_bound(s, ty, fn(row: u32) -> bool => self.lang(s, row).0 == lang)
+    }
+
+    // Whether the arguments of a type fulfil the bounds of its declaration, or of an impl for it.
+    pub fn check_args(inout self, s: Sources, at: Place, id: u32, row: u32, ty: u32) -> Result[(), Fail] {
+        let of = self.spot(s, row)
+        let module = self.decls.module(self.decls.rows[checked row.to_usize()])
+        let (from, generics) = s.file(of.which).tree.generics(of.part, of.decl)
+        var number = 0usize
+        for g in 0..generics {
+            let generic = s.file(of.which).tree.node(of.part, s.file(of.which).tree.number(of.part, from + g))
+            if generic.kind == NodeKind.AssocBound { continue }
+            let arg = bounds.arg_of(self, ty, number)
+            number += 1
+            if arg == NONE { return Err(Fail.Open) }
+            if generic.kind == NodeKind.ComptimeGeneric {
+                if self.is_type_arg(s, arg) { self.lacks(s, at, ErrorKind.NoValue, id, generic.a, NONE, arg)? }
+                continue
+            }
+            for b in 0..s.file(of.which).tree.number(of.part, generic.b) {
+                let (bound, is_there) = self.look_up(module, s.file(of.which).tree.number(of.part, generic.b + 1 + b), true)
+                // Its error is at the declaration, wherever the type is used first.
+                if bound == NONE || !is_there { return Err(Fail.Open) }
+                if bounds.implements(&self, s, bound, arg)? { continue }
+                let lang = self.lang(s, bound).0
+                self.lacks(s, at, if lang == names.SENDABLE || lang == names.SYNC { ErrorKind.NoMarker } else { ErrorKind.NoTrait }, id, generic.a, bound, arg)?
+            }
+        }
+        for g in 0..generics {
+            let bound = s.file(of.which).tree.node(of.part, s.file(of.which).tree.number(of.part, from + g))
+            if bound.kind == NodeKind.AssocBound { self.check_assoc_arg(s, at, id, row, ty, of, module, bound)? }
+        }
+        Ok(())
+    }
+
+    // The same where the type derives the trait: each parameter has to have it too.
+    pub fn check_derive_args(inout self, s: Sources, at: Place, id: u32, of_trait: u32, ty: u32) -> Result[(), Fail] {
+        let row = self.pool.item(ty).a
+        let of = self.spot(s, row)
+        let (from, generics) = s.file(of.which).tree.generics(of.part, of.decl)
+        let eq = self.decls.std_item(names.EQ)
+        var number = 0usize
+        for g in 0..generics {
+            let generic = s.file(of.which).tree.node(of.part, s.file(of.which).tree.number(of.part, from + g))
+            if generic.kind == NodeKind.AssocBound { continue }
+            let arg = self.pool.list(self.pool.item(ty))[checked number]
+            number += 1
+            if generic.kind == NodeKind.ComptimeGeneric { continue }
+            if self.lang(s, of_trait).0 == names.ORD && !bounds.implements(&self, s, eq, arg)? { self.lacks(s, at, ErrorKind.NoTrait, id, generic.a, eq, arg)? }
+            if !bounds.implements(&self, s, of_trait, arg)? { self.lacks(s, at, ErrorKind.NoTrait, id, generic.a, of_trait, arg)? }
+        }
+        Ok(())
+    }
+
+    // The same for one bound of an associated type, like `I.Item: Show` or `I.Item = i64`.
+    fn check_assoc_arg(inout self, s: Sources, at: Place, id: u32, row: u32, ty: u32, of: Spot, module: u32, bound: Node) -> Result[(), Fail] {
+        let owner_name = s.file(of.which).tree.number(of.part, bound.b)
+        let owner = self.param_of(s.file(of.which), row, owner_name).1
+        let arg = bounds.arg_of(self, ty, owner.to_usize())
+        if arg == NONE { return Err(Fail.Open) }
+        let there = Place(row: at.row, module: module, part: at.part, is_shown: at.is_shown, is_form: false)
+        let found = self.member(s, s.file(of.which), there, id, arg, bound.a)?
+        let equals = s.file(of.which).tree.number(of.part, bound.b + 1)
+        if equals != NONE {
+            let quiet = Place(row: row, module: module, part: of.part, is_shown: false, is_form: false)
+            let needs = self.needs
+            let written = self.resolve(s, s.file(of.which), quiet, equals)
+            self.needs = needs
+            // An error in it is at the declaration.
+            let wanted = match written {
+                Ok(wanted) => wanted,
+                Err(_) => return Err(Fail.Open),
+            }
+            let made = self.put(s, wanted, Subst(module: module, row: row, of: ty, of_trait: NONE, this: NONE, imp: NONE, method: NONE, other: NONE))?
+            if made != found { self.lacks_assoc(s, at, ErrorKind.AssocOther, id, owner_name, AssocError(name: bound.a, wanted: made, of: arg), found)? }
+        }
+        for b in 0..s.file(of.which).tree.number(of.part, bound.b + 2) {
+            let (wanted, is_there) = self.look_up(module, s.file(of.which).tree.number(of.part, bound.b + 3 + b), true)
+            if wanted == NONE || !is_there { return Err(Fail.Open) }
+            if bounds.implements(&self, s, wanted, found)? { continue }
+            self.lacks_assoc(s, at, ErrorKind.AssocNoTrait, id, owner_name, AssocError(name: bound.a, wanted: wanted, of: arg), found)?
+        }
+        Ok(())
+    }
+
+    // An argument does not fulfil a bound. One with a type parameter may do so where the head is used, if that is not the only
+    // time it is checked.
+    pub fn lacks(inout self, s: Sources, at: Place, kind: ErrorKind, id: u32, name: u32, other: u32, ty: u32) -> Result[(), Fail] {
+        if !at.is_shown && self.has_param(ty) {
+            self.needs = State.Needs
+            return Ok(())
+        }
+        let _ = self.fail(s, at, kind, id, name, other, ty)?
+        Ok(())
+    }
+
+    fn lacks_assoc(inout self, s: Sources, at: Place, kind: ErrorKind, id: u32, name: u32, rest: AssocError, ty: u32) -> Result[(), Fail] {
+        let names_wrong = if kind == ErrorKind.AssocOther { self.names_broken(rest.wanted) || self.names_broken(rest.of) } else { self.decls.is_broken(self.decls.rows[checked rest.wanted.to_usize()].name) }
+        if names_wrong { return Err(Fail.Reported) }
+        self.assocs.push(rest.copy())
+        self.lacks(s, at, kind, id, name, (self.assocs.len() - 1).wrapping_to_u32(), ty)
+    }
+
+    // Whether an argument is no value: also a type parameter that is none.
+    fn is_type_arg(self, s: Sources, ty: u32) -> bool {
+        let item = self.pool.item(ty)
+        if item.kind != Kind.Param { return !is_value(item.kind) }
+        if item.b == types.SELF { return true }
+        let at = self.spot(s, item.a)
+        let id = self.generic(s.file(at.which), at, item.b)
+        id == NONE || s.file(at.which).tree.node(at.part, id).kind != NodeKind.ComptimeGeneric
+    }
+
+    pub fn no_views(inout self) {
+        if self.needs == State.Right { self.needs = State.NoViews }
+    }
+
+    // With a view as argument: a field of std that is only a parameter then holds it.
+    pub fn check_std_fields(inout self, s: Sources, at: Place, id: u32, row: u32, base: usize) -> Result[(), Fail] {
+        let _ = self.ask(s, row)
+        let r = self.decls.rows[checked row.to_usize()]
+        let which = r.file.to_usize()
+        let part = s.file(which).tree.parts[checked self.decls.part(row)]
+        let decl = s.file(which).tree.declaration(part)
+        let (from, count) = s.file(which).tree.inside(part, decl)
+        var next = 0usize
+        for v in 0..count {
+            let member = s.file(which).tree.node(part, s.file(which).tree.number(part, from + v))
+            let fields = if decl.kind == NodeKind.Enum { s.file(which).tree.inside(part, member).1 } else { 1 }
+            for _ in 0..fields {
+                if next >= self.of(row).len() { return Err(Fail.Open) }
+                let item = self.pool.item(self.of(row)[checked next])
+                next += 1
+                if item.kind == Kind.Param {
+                    let arg = self.parts[checked base + item.b.to_usize()]
+                    if is_view(self.pool.item(arg).kind) {
+                        // Rust says it once for each type, and then takes the type for one without variants or fields.
+                        if at.is_shown && !self.with_view.insert(row.to_u64() << 32u64 | arg.to_u64()) { return Err(Fail.Open) }
+                        let _ = self.fail(s, at, if decl.kind == NodeKind.Enum { ErrorKind.InVariant } else { ErrorKind.InField }, id, member.a, row, arg)?
+                    }
+                } else if item.kind != Kind.Ptr && item.kind != Kind.Fixed {
+                    return Err(Fail.Open)
+                }
+            }
+        }
+        Ok(())
+    }
+
+    // Whether one of the arguments of the type only lends something.
+    pub fn has_view_arg(inout self, s: Sources, ty: u32) -> Result[bool, Fail] {
+        let item = self.pool.item(ty)
+        if item.kind != Kind.Declared { return Ok(false) }
+        for i in 0..self.pool.list(item).len() {
+            if self.is_second_class(s, self.pool.list(item)[checked i])? { return Ok(true) }
+        }
+        Ok(false)
+    }
+
+    // The same checks as for a type that is written, for one that came from a signature with such an argument put in.
+    pub fn check_made(inout self, s: Sources, at: Place, id: u32, ty: u32) -> Result[(), Fail] {
+        let item = self.pool.item(ty)
+        if item.kind != Kind.Declared && item.kind != Kind.Tuple { return Ok(()) }
+        for i in 0..self.pool.list(item).len() { self.check_made(s, at, id, self.pool.list(item)[checked i])? }
+        if !self.has_view_arg(s, ty)? { return Ok(()) }
+        let base = self.parts.len()
+        for i in 0..self.pool.list(item).len() { self.parts.push(self.pool.list(item)[checked i]) }
+        let made = self.declared(s, at, id, item.a, base)
+        self.parts.truncate(base)
+        let _ = made?
+        Ok(())
+    }
+}
