@@ -1384,6 +1384,61 @@ fn main() { 1.m() }
 "##);
 }
 
+/// What the compiler knows itself, and what declares no type parameters.
+#[test]
+fn arguments_for_a_call_without_type_parameters() {
+    check_cases(r##"
+=== cast | E0006 & `to_f64` does not take type arguments
+fn main() { let _ = 1.to_f64[Nope]() }
+=== copy | E0006 & `copy` does not take type arguments
+@derive(Copyable)
+type P { x: i64 }
+fn main() { let _ = P(x: 1).copy[Nope]() }
+=== copy_of_a_number | E0006 & `copy` does not take type arguments
+fn main() {
+    let x = 1
+    let _ = x.copy[Nope]()
+}
+=== assert | E0006 & `assert` does not take type arguments
+fn main() { assert[Nope](true) }
+=== sqrt | E0006 & `sqrt` does not take type arguments
+fn main() { let _ = sqrt[f64](2.0) }
+=== null | E0006 & `null` does not take type arguments
+fn main() { let _ = Ptr[i64].null[Nope]() }
+=== simd | E0006 & `splat` does not take type arguments
+fn main() { let _ = Simd[f32, 8].splat[Nope](1.0) }
+=== simd_method | E0006 & `sum` does not take type arguments
+fn main() { let _ = Simd[f32, 8].splat(1.0).sum[Nope]() }
+=== primitive | E0006 & `try_parse` does not take type arguments
+fn main() { let _ = i64.try_parse[Nope]("1".as_bytes()) }
+=== array | E0004 & unknown method `.len()`
+fn main() {
+    let a = [1, 2]
+    let _ = a.len[i64]()
+}
+=== variant | E0006 & `Some` does not take type arguments
+fn main() { let _ = Option[i64].Some[Nope](1) }
+=== new | E0006 & `new` does not take type arguments
+fn main() { let _ = List[i64].new[Nope]() }
+=== inside_an_argument | E0006 & `to_f64` does not take type arguments
+fn id[T](move x: T) -> T { x }
+fn main() { let _ = id[f64](1.to_f64[Nope]()) }
+=== associated | E0014 & expects 1 type argument(s), got 2
+type P { x: i64 }
+impl P { fn f[T: Show](a: T) {} }
+fn main() { P.f[i64, i64](1) }
+=== read | 7
+type P { x: i64 }
+impl P { fn empty[T]() -> List[T] { List[T].new() } }
+fn main() {
+    var a = P.empty[i64]()
+    a.push(7)
+    let fs = [fn(x: i64) -> i64 => x]
+    BlockingIo.new().println(f"{fs[0](a[0])}")
+}
+"##);
+}
+
 #[test]
 fn types_in_a_trait_are_checked_without_a_use() {
     check_cases(r##"

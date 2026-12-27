@@ -237,6 +237,14 @@ pub enum TypeArg {
 }
 
 impl TypeArg {
+    pub fn span(&self) -> Span {
+        match self {
+            TypeArg::Type(t) => t.span,
+            TypeArg::ConstInt(_, span) => *span,
+            TypeArg::ConstExpr(e) => e.span,
+        }
+    }
+
     /// The same source text read as an index: `fs[i](x)` calls an element if `fs` is a variable.
     pub fn as_index(&self) -> Option<Expr> {
         match self {

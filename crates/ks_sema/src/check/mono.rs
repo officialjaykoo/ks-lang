@@ -233,6 +233,8 @@ pub(super) struct MonoContext<'a> {
     /// The type and the place of the last error about a type that is not `Copy` or `Copyable`. Only `record`
     /// knows the module of the place.
     pub(super) lacks_copy: std::cell::RefCell<Option<(Span, Ty)>>,
+    /// Where the type arguments of the innermost open call that has some start, until something reads them.
+    pub(super) unread_type_args: Option<Span>,
 }
 
 /// `i64[Str]`, as a type or in front of a `.`.
@@ -403,6 +405,7 @@ impl<'a> MonoContext<'a> {
             bound_calls: Default::default(),
             declared_copies: HashMap::new(),
             lacks_copy: Default::default(),
+            unread_type_args: None,
         }
     }
 
@@ -879,12 +882,20 @@ impl<'a> MonoContext<'a> {
         }
     }
 
+    /// Notes that these type arguments mean something for their call: see `FnChecker::with_type_args`.
+    pub(super) fn read_type_args(&mut self, args: &[TypeArg]) {
+        if self.unread_type_args.is_some() && args.first().map(TypeArg::span) == self.unread_type_args {
+            self.unread_type_args = None;
+        }
+    }
+
     pub(super) fn resolve_type_args(
         &mut self,
         from_mod: usize,
         args: &[TypeArg],
         subst: &HashMap<String, Ty>,
     ) -> Result<Vec<Ty>, SemaError> {
+        self.read_type_args(args);
         let mut out = Vec::with_capacity(args.len());
         for a in args {
             match a {

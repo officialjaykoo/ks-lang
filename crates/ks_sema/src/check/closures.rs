@@ -722,6 +722,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let ty = self.peek_expr_type(&place)?;
         let has_elements = matches!(ty, Ty::Array { .. } | Ty::Slice(_) | Ty::SliceMut(_)) || self.mono.list_elem_ty(&ty).is_some();
         let index = arg.as_index().filter(|_| has_elements);
+        if index.is_some() {
+            self.mono.read_type_args(type_args);
+        }
         let span = place.span;
         Ok(index.map(|i| Expr { kind: ExprKind::Index { base: Box::new(place), index: Box::new(i) }, span }))
     }

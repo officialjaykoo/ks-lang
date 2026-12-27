@@ -196,6 +196,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         }
         let val_arg_idx = if method == "alloc_slice" { 1 } else { 0 };
         let elem_ty = if !type_args.is_empty() {
+            self.mono.read_type_args(type_args);
             if type_args.len() != 1 {
                 return Err(err(
                     format!(
@@ -267,6 +268,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             ));
         }
         let elem_ty = if !type_args.is_empty() {
+            self.mono.read_type_args(type_args);
             if type_args.len() != 1 {
                 return Err(err(
                     format!(

@@ -90,7 +90,43 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         }
     }
 
+    /// Checks a call of `name`. It is an error if nothing reads its type arguments: all the functions and methods
+    /// that the compiler knows itself, and that take none, end here.
+    fn with_type_args(
+        &mut self,
+        name: &str,
+        type_args: &[TypeArg],
+        span: Span,
+        check: impl FnOnce(&mut Self) -> Result<HirExpr, SemaError>,
+    ) -> Result<HirExpr, SemaError> {
+        let Some(first) = type_args.first().map(TypeArg::span) else {
+            return check(self);
+        };
+        let outer = self.mono.unread_type_args.replace(first);
+        let called = check(self);
+        let is_unread = self.mono.unread_type_args.is_some();
+        // `module.f[T]()` is a method call and then a call, with the same ones.
+        self.mono.unread_type_args = outer.filter(|at| is_unread || *at != first);
+        let called = called?;
+        if is_unread {
+            return Err(err(format!("`{name}` does not take type arguments"), span));
+        }
+        Ok(called)
+    }
+
     pub(super) fn check_call(
+        &mut self,
+        qualifier: Option<&str>,
+        callee: &str,
+        type_args: &[TypeArg],
+        args: &[CallArg],
+        expected: Option<&Ty>,
+        span: Span,
+    ) -> Result<HirExpr, SemaError> {
+        self.with_type_args(callee, type_args, span, |c| c.check_call_inner(qualifier, callee, type_args, args, expected, span))
+    }
+
+    fn check_call_inner(
         &mut self,
         qualifier: Option<&str>,
         callee: &str,
@@ -849,7 +885,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         self.check_names_of_args(base, method, args)?;
         let of_bound = self.call_of_bound(base, method, span);
         let outer = self.mono.bound_calls.enter(of_bound);
-        let called = self.check_method_call_inner(base, method, type_args, args, expected, span);
+        let called = self.with_type_args(method, type_args, span, |c| c.check_method_call_inner(base, method, type_args, args, expected, span));
         self.mono.bound_calls.enter(outer);
         called
     }
@@ -1026,14 +1062,14 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         }
 
         // 3. Qualified enum variant constructor: `Shape.Circle(...)`, `Option[i64].Some(5)`, `math.Shape.Circle(...)`
-        if let Some((qmod, tname, type_args)) = self.named_type(base)
+        if let Some((qmod, tname, target_args)) = self.named_type(base)
             && let Some(resolved) = self.type_in_expr(qmod, tname, base.span)?
         {
             if let ResolvedTypeTarget::Enum(em, ref en) = resolved {
                 let (_, edef) = self.mono.enum_defs[&(em, en.clone())];
                 if let Some(vidx) = edef.variants.iter().position(|v| v.name == method) {
                     return self.check_enum_variant_ctor(
-                        em, en, type_args, vidx, args, expected, span,
+                        em, en, target_args, vidx, args, expected, span,
                     );
                 }
             }
@@ -1041,7 +1077,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 ResolvedTypeTarget::Struct(m, n) | ResolvedTypeTarget::Enum(m, n) => (m, n),
             };
             if let Some(res) =
-                self.try_check_assoc_fn(tmod, &tname_owned, type_args, method, args, expected, span)?
+                self.try_check_assoc_fn(tmod, &tname_owned, target_args, method, type_args, args, expected, span)?
             {
                 return Ok(res);
             }

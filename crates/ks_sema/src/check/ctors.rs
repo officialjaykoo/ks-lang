@@ -459,6 +459,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         tname: &str,
         type_args: &[TypeArg],
         method: &str,
+        given_args: &[TypeArg],
         args: &[CallArg],
         expected: Option<&Ty>,
         span: Span,
@@ -506,8 +507,17 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         } else {
             let mut known = HashMap::from([("Self".to_string(), target_ty.clone())]);
             known.extend(imp.generics.iter().map(|g| g.name.clone()).zip(target_args.iter().cloned()));
-            let inferred =
-                self.infer_type_args(impl_mod, &m.def.generics, known, &m.def.params, &m.def.ret_ty, args, expected)?;
+            let inferred = if given_args.is_empty() {
+                self.infer_type_args(impl_mod, &m.def.generics, known, &m.def.params, &m.def.ret_ty, args, expected)?
+            } else {
+                let given = self.mono.resolve_type_args(self.mod_id, given_args, self.subst)?;
+                let given = self.add_io_type_args(impl_mod, &m.def.generics, known, &m.def.params, args, given)?;
+                if given.len() != m.def.generics.len() {
+                    let (want, got) = (m.def.generics.len(), given.len());
+                    return Err(err(format!("method `{method}` expects {want} type argument(s), got {got}"), span));
+                }
+                m.def.generics.iter().map(|g| g.name.clone()).zip(given).collect()
+            };
             type_args_in_order(&m.def.generics, &inferred, method, &format!("{tname}.{method}"), span)?
         };
         let mut runtime_args = args.to_vec();
