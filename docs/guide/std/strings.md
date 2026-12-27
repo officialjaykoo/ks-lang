@@ -20,8 +20,13 @@ Str, String  // text: a view, an owner
     ends_with(self, suffix: Str) -> bool  // compares the end
     find(self, needle: Str) -> Option[usize]  // the byte where it first starts
     contains(self, needle: Str) -> bool  // it is somewhere
+    strip_prefix(self, prefix: Str) -> Option[Str]  // a view of the text after `prefix`; `None` if it does not start with it. `prefix` has to live as long as the result
+    strip_suffix(self, suffix: Str) -> Option[Str]  // a view of the text before `suffix`; `None` if it does not end with it. `suffix` has to live as long as the result
+    split_once(self, sep: Str) -> Option[(Str, Str)]  // views of the text before and after the first `sep`; `None` without one. An empty `sep` is found at the start. `sep` has to live as long as the result
+    rsplit_once(self, sep: Str) -> Option[(Str, Str)]  // the same for the last `sep`; an empty one is found at the end
     replaced(self, from: Str, to: Str) -> String  // [A] a copy with `to` in place of each `from`; the same text if `from` is empty
     chars(self) -> Chars  // gives `char`
+    char_indices(self) -> CharIndices  // gives `(usize, char)`: the byte where each character starts, and the character; no `rev()`
     bytes(self) -> SliceIter[u8]  // gives `u8`
     lines(self) -> Lines  // gives `Str`, without line ends
     split(self, sep: Str) -> Split  // gives `Str`; two separators in a row give an empty one
@@ -95,5 +100,30 @@ fn test_text() {
     var buf = String.new()
     buf.write_format(f"{1}-{2}")
     assert(buf == f"{1}-2".to_string())
+}
+
+@test
+fn test_parts() {
+    let line = "path=a=b.ks".to_string()
+    let (key, value) = line.split_once("=").unwrap()
+    assert(key == "path" && value == "a=b.ks")
+    assert(line.rsplit_once("=").unwrap().1 == "b.ks")
+    assert(value.strip_suffix(".ks").unwrap() == "a=b")
+    assert(value.strip_prefix("b").is_none())
+}
+
+// The byte after the name that `text` starts with.
+fn name_end(text: Str) -> usize {
+    for (i, c) in text.char_indices() {
+        if !(c.is_ascii_alphanumeric() || c == '_') {
+            return i
+        }
+    }
+    text.byte_len()
+}
+
+@test
+fn test_name_end() {
+    assert(name_end("max_2(a)") == 5 && name_end("é") == 0 && name_end("x") == 1)
 }
 ```

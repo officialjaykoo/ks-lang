@@ -26,6 +26,13 @@ u64, u8
 u64, u8, bool
     bit_and(self, rhs: Self) -> Self  // `&`
     bit_or(self, rhs: Self) -> Self  // `|`
+u8, char
+    is_ascii_digit(self) -> bool  // `0` to `9`
+    is_ascii_hexdigit(self) -> bool  // `0` to `9`, `a` to `f`, `A` to `F`
+    is_ascii_alphabetic(self) -> bool  // `a` to `z`, `A` to `Z`; false for all that is not ASCII, such as `é`
+    is_ascii_alphanumeric(self) -> bool  // a letter or a digit of ASCII, so not `_`
+    is_ascii_uppercase(self) -> bool  // `A` to `Z`
+    is_ascii_lowercase(self) -> bool  // `a` to `z`
 bool  // true or false
     to_u8(self) -> u8  // 0 or 1
 built in: numbers  // the number types
@@ -61,6 +68,14 @@ fn test_numbers() {
     if alloc_count() == 0 {
         cold_path()
     }
+}
+
+@test
+fn test_ascii() {
+    let c = 'F'
+    assert(c.is_ascii_hexdigit() && c.is_ascii_uppercase() && !c.is_ascii_lowercase() && !c.is_ascii_digit())
+    let b: u8 = "é7".as_bytes()[checked 0]
+    assert(!b.is_ascii_alphabetic() && !b.is_ascii_alphanumeric())
 }
 
 @test
