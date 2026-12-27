@@ -1,28 +1,28 @@
 // Errors in bodies: a kind with places, names and types while a body is checked, and the text at the end.
 
-use check.Bodies
-use check.BodyState
-use check.casts
-use check.matches
-use check.similar
-use check.coherence.Coherence
-use check.decls
 use base.errors
 use base.errors.Code
 use base.errors.Report
+use base.errors.Span
 use base.errors.TextEdit
-use parse.files
-use parse.files.File
-use check.heads.Heads
-use check.heads.Sources
-use parse.lexer.Span
 use base.names
 use base.names.Names
+use check.Bodies
+use check.BodyState
+use check.casts
+use check.coherence.Coherence
+use check.decls
+use check.heads.Heads
+use check.heads.Sources
+use check.matches
+use check.similar
+use check.types
+use check.types.Kind
+use parse.files
+use parse.files.File
 use parse.tree
 use parse.tree.NodeKind
 use parse.tree.NONE
-use check.types
-use check.types.Kind
 
 @derive(Copy, Eq, Show)
 pub enum Wrong {

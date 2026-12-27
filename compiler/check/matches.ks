@@ -3,27 +3,27 @@
 // A `match` on a variable leaves the value there if no arm moves a part of it away. Rust checks the arms with lent parts first, and
 // once more if one moves. Here the arms are checked once: the first move of a part says that the `match` takes the value.
 
+use base.names
 use check
 use check.Checker
-use check.exprs
-use check.reports
-use check.reports.BodyError
-use check.reports.Wrong
 use check.decls
 use check.decls.STD
-use parse.files.File
+use check.exprs
 use check.heads.Answer
 use check.heads.Fail
 use check.heads.Heads
 use check.heads.Sources
 use check.hir
 use check.hir.Op
-use base.names
+use check.reports
+use check.reports.BodyError
+use check.reports.Wrong
+use check.types
+use check.types.Kind
+use parse.files.File
 use parse.tree
 use parse.tree.NodeKind
 use parse.tree.NONE
-use check.types
-use check.types.Kind
 
 // A `match` on `local` whose arms are being checked, and whether one of them moves a part away.
 @derive(Copy)

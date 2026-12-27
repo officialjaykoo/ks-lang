@@ -13,34 +13,34 @@
 // result is `Open`: maybe wrong, and nothing behind it is looked at. Errors in a head with type parameters are not
 // recorded: whether and how Rust shows them depends on the uses in bodies.
 
+use base.errors.Applicability
+use base.errors.Code
+use base.errors.Report
+use base.errors.Span
+use base.errors.TextEdit
+use base.names
+use base.names.Names
 use check.bounds
 use check.copies
 use check.decls
 use check.decls.Decls
 use check.decls.STD
 use check.decls.Target
-use base.errors.Applicability
-use base.errors.Code
-use base.errors.Report
-use base.errors.TextEdit
-use parse.files
-use parse.files.File
 use check.impls
 use check.impls.Impls
-use parse.lexer.Span
+use check.types
+use check.types.Kind
+use check.types.Pool
+use parse.files
+use parse.files.File
 use parse.loader
 use parse.loader.Program
-use base.names
-use base.names.Names
 use parse.std_files.StdFile
 use parse.tree
 use parse.tree.Node
 use parse.tree.NodeKind
 use parse.tree.NONE
 use parse.tree.Part
-use check.types
-use check.types.Kind
-use check.types.Pool
 
 // All files, in the order of `Decls.files`.
 pub type Sources {

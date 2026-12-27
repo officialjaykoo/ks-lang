@@ -1,8 +1,8 @@
 // The files of the standard library, each read and parsed once. A program enters all of them: see `decls.ks`.
 
+use base.names.Names
 use parse.files
 use parse.files.File
-use base.names.Names
 
 // Without `.ks`, in the order of Rust's `build.rs`. The first name is the module, as `use std.sync` has it. `Io` cannot
 // list a folder, so a new file has to be put here too; `bench/sema/run.py` checks that.

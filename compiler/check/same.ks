@@ -2,27 +2,27 @@
 // false already, a value compared with itself, a shift by the whole width. And what is known about a value before the program
 // runs.
 
+use base.names
 use check
 use check.Checker
 use check.exprs
-use check.reports
-use check.reports.BodyError
-use check.reports.Wrong
-use parse.files
-use parse.files.File
 use check.heads.Answer
 use check.heads.Fail
 use check.heads.Heads
 use check.heads.Sources
 use check.hir
 use check.hir.Op
+use check.reports
+use check.reports.BodyError
+use check.reports.Wrong
+use check.types
+use check.types.Kind
+use parse.files
+use parse.files.File
 use parse.lexer.StrLit
-use base.names
 use parse.tree
 use parse.tree.NodeKind
 use parse.tree.NONE
-use check.types
-use check.types.Kind
 
 // The bits of an integer of this type, cut off as the type does, with the sign in all upper ones.
 fn wrapped(bits: u128, ty: u32) -> u128 {

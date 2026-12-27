@@ -9,13 +9,13 @@
 
 use base.errors.Code
 use base.errors.Report
-use parse.files
-use parse.files.File
-use parse.lexer.Span
-use parse.loader
-use parse.loader.Program
+use base.errors.Span
 use base.names
 use base.names.Names
+use parse.files
+use parse.files.File
+use parse.loader
+use parse.loader.Program
 use parse.std_files
 use parse.std_files.StdFile
 use parse.tree

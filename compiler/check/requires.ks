@@ -2,15 +2,11 @@
 //
 // The condition is read as sums over the parameters: `hir.Fact`. The body starts with them, and they are proven at each call.
 
+use base.names
 use check
-use check.Checker
 use check.calls.MarkedArg
+use check.Checker
 use check.exprs
-use check.loops
-use check.reports
-use check.reports.BodyError
-use check.reports.Wrong
-use parse.files.File
 use check.heads.Fail
 use check.heads.Heads
 use check.heads.Sources
@@ -19,12 +15,16 @@ use check.hir.Fact
 use check.hir.Op
 use check.hir.Term
 use check.impls
-use base.names
+use check.loops
+use check.reports
+use check.reports.BodyError
+use check.reports.Wrong
+use check.types
+use check.types.Kind
+use parse.files.File
 use parse.tree
 use parse.tree.NodeKind
 use parse.tree.NONE
-use check.types
-use check.types.Kind
 
 // Larger factors and numbers are not worth it, and with these no sum can overflow.
 // What `len_field` returns if it is no number of a field.

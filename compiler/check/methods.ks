@@ -6,21 +6,17 @@
 //
 // The types of the called method, for the type that it is called on, stay in `waiting` until the call is made.
 
-use check.bounds
+use base.names
 use check
-use check.Checker
+use check.bounds
 use check.calls
 use check.calls.Callee
-use check.calls.MarkedArg
 use check.calls.Mark
-use check.exprs
-use check.places
-use check.reports
-use check.reports.BodyError
-use check.reports.Wrong
+use check.calls.MarkedArg
+use check.Checker
 use check.decls
 use check.decls.STD
-use parse.files.File
+use check.exprs
 use check.heads
 use check.heads.Answer
 use check.heads.Fail
@@ -29,16 +25,20 @@ use check.heads.Sources
 use check.hir
 use check.hir.Op
 use check.impls
-use parse.lexer.TokenKind
 use check.lookup
 use check.lookup.Found
 use check.lookup.Method
-use base.names
+use check.places
+use check.reports
+use check.reports.BodyError
+use check.reports.Wrong
+use check.types
+use check.types.Kind
+use parse.files.File
+use parse.lexer.TokenKind
 use parse.tree
 use parse.tree.NodeKind
 use parse.tree.NONE
-use check.types
-use check.types.Kind
 
 // A call `x.name[types](args)` as it is written: the node of all of it, and where the nodes of the types and arguments are.
 @derive(Copy)

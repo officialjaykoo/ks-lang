@@ -5,24 +5,13 @@
 // too, without an error of its own. A block with such a statement fails, so that nothing around it is checked against a
 // type that nobody knows. What waits for a later job fails with `Fail.Open` and makes the body open, and all else goes on.
 
+use base.names
+use base.names.Names
 use check.calls
 use check.calls.MarkedArg
-use check.exprs
-use check.reports
-use check.reports.BodyError
-use check.reports.Wrong
-use check.requires
-use check.same
-use check.places
-use check.stmts
 use check.casts
-use check.loops
-use check.loops.Virtual
-use check.matches
-use check.methods
-use check.matches.OpenMatch
 use check.decls.STD
-use parse.files.File
+use check.exprs
 use check.heads.Answer
 use check.heads.Fail
 use check.heads.Heads
@@ -32,14 +21,25 @@ use check.hir
 use check.hir.Body
 use check.hir.Local
 use check.hir.Op
-use base.names
-use base.names.Names
+use check.loops
+use check.loops.Virtual
+use check.matches
+use check.matches.OpenMatch
+use check.methods
+use check.places
+use check.reports
+use check.reports.BodyError
+use check.reports.Wrong
+use check.requires
+use check.same
+use check.stmts
+use check.types
+use check.types.Kind
+use parse.files.File
 use parse.tree
 use parse.tree.NodeKind
 use parse.tree.NONE
 use parse.tree.Part
-use check.types
-use check.types.Kind
 
 // What is known about a local.
 pub comptime let READ: u32 = 1

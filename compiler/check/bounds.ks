@@ -5,6 +5,7 @@
 // A type parameter has the traits of its own bounds and no others, whatever types it is used with, and so has `T.Item`.
 // The answers for a pair of a trait and a type are kept in `heads.traits`: both are numbers, and equal types are one.
 
+use base.names
 use check.decls.STD
 use check.heads
 use check.heads.Answer
@@ -12,13 +13,12 @@ use check.heads.Fail
 use check.heads.Heads
 use check.heads.Sources
 use check.impls
-use base.names
+use check.types
+use check.types.Kind
 use parse.tree.NodeKind
 use parse.tree.NONE
 use parse.tree.SENDABLE_MARK
 use parse.tree.SYNC_MARK
-use check.types
-use check.types.Kind
 
 pub fn implements(inout h: Heads, s: Sources, of: u32, ty: u32) -> Result[bool, Fail] {
     let key = of.to_u64() << 32u64 | ty.to_u64()

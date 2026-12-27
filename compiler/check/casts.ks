@@ -1,24 +1,24 @@
 // Conversions of numbers: `.to_i32()`, `.wrapping_to_u8()`, `.truncated_to_i64()`, `.try_to_u16()`.
 
+use base.names
 use check.Checker
-use check.exprs
-use check.reports
-use check.reports.BodyError
-use check.reports.Wrong
-use check.methods.Written
 use check.decls.STD
-use parse.files.File
+use check.exprs
 use check.heads.Fail
 use check.heads.Heads
 use check.heads.Sources
 use check.hir.Op
 use check.lookup
 use check.lookup.Found
-use base.names
+use check.methods.Written
+use check.reports
+use check.reports.BodyError
+use check.reports.Wrong
+use check.types
+use parse.files.File
 use parse.tree
 use parse.tree.NodeKind
 use parse.tree.NONE
-use check.types
 
 // The prefixes in the order of their names.
 comptime let NORMAL: u32 = 0

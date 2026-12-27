@@ -5,11 +5,12 @@
 // `Names`, that of a literal the index in the list of its kind, and that of all others their length. So the end
 // is not stored: `Tokens.end` finds it from the kind and the value.
 
+use base.errors.Span
 use base.names
 use base.names.FIRST_ENDING
 use base.names.KEYWORD_COUNT
-use base.names.NO_NAME
 use base.names.Names
+use base.names.NO_NAME
 use base.names.WIDTH
 use base.text
 
@@ -32,12 +33,6 @@ pub type Token {
     pub kind: TokenKind,
     pub start: u32,
     pub value: u32,
-}
-
-@derive(Copy, Eq, Debug)
-pub type Span {
-    pub start: u32,
-    pub end: u32,
 }
 
 @derive(Copy)

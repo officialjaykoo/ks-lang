@@ -6,7 +6,7 @@
 //     new bench LIST ROUNDS      the time over all files, ROUNDS times
 //     new bench-lex LIST ROUNDS  that of the lexer alone
 
-use base.errors
+use parse.syntax_errors
 use parse.files
 use inputs.read_files
 use item_text
@@ -19,7 +19,7 @@ use tree_text.Shown
 
 fn write_token(tokens: lexer.Tokens, i: usize, src: Str, all: names.Names, inout buf: String) {
     buf.push_str("Token { kind: ")
-    errors.push_token(tokens, i, src, all, &buf)
+    syntax_errors.push_token(tokens, i, src, all, &buf)
     buf.write_format(f", span: Span {{ start: {tokens.list[checked i].start}, end: {tokens.end(i, all)} }} }}\n")
 }
 

@@ -7,7 +7,7 @@ use expr_text.push_expr
 use expr_text.push_names
 use expr_text.push_opt_type
 use expr_text.push_type_args
-use parse.lexer.Span
+use base.errors.Span
 use parse.lexer.TokenKind
 use parse.lexer.Tokens
 use base.names

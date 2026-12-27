@@ -1,14 +1,14 @@
 // Expressions and closures: `crates/ks_syntax/src/parser/exprs.rs`. The loops among them are in `loops.ks`, blocks in
 // `stmts.ks`.
 
-use base.errors
-use base.errors.ErrorKind
-use base.errors.ParseError
-use parse.lexer.TokenKind
 use base.names
+use parse.lexer.TokenKind
 use parse.parser.Parser
-use parse.tree.NONE
+use parse.syntax_errors
+use parse.syntax_errors.ErrorKind
+use parse.syntax_errors.ParseError
 use parse.tree.NodeKind
+use parse.tree.NONE
 
 // How strong a binary operator binds, and 0 for another token.
 fn precedence(kind: TokenKind) -> u8 {
@@ -415,7 +415,7 @@ impl Parser {
                     if !self.at(TokenKind.LParen) && (!is_upper || self.is_table_index(start, from)) { self.go_back(saved) }
                 }
                 Err(e) => {
-                    if is_upper && errors.is_rust(e.kind) { return Err(e) }
+                    if is_upper && syntax_errors.is_rust(e.kind) { return Err(e) }
                     self.go_back(saved)
                 }
             }

@@ -3,6 +3,7 @@
 //     copies.check(&heads, sources)               // after the signatures, before `heads.check`
 //     copies.lacking(&heads, sources, module, ty) // for the fix of an error about a type that is not `Copy`
 
+use base.names
 use check.bounds
 use check.decls
 use check.decls.STD
@@ -14,12 +15,11 @@ use check.heads.Heads
 use check.heads.Place
 use check.heads.Sources
 use check.heads.State
-use base.names
+use check.types
+use check.types.Kind
 use parse.tree
 use parse.tree.NodeKind
 use parse.tree.NONE
-use check.types
-use check.types.Kind
 
 pub fn check(inout h: Heads, s: Sources) {
     let first = if s.std.len() < h.decls.files.len() { h.decls.files[checked s.std.len()].first } else { h.decls.rows.len().wrapping_to_u32() }

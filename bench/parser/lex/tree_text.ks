@@ -1,11 +1,11 @@
 // Nodes and errors of `compiler/` as `{:?}` of Rust writes those of `crates/ks_syntax`.
 
-use base.errors
+use parse.syntax_errors
 use base.errors.Report
 use expr_text
 use parse.files
 use parse.files.File
-use parse.lexer.Span
+use base.errors.Span
 use base.names
 use base.names.Names
 use base.text
@@ -38,9 +38,9 @@ pub fn span_of(p: Shown, all: Names, first: u32, last: u32) -> Span {
 // Token `i` of the part, as errors show it.
 pub fn push_literal(p: Shown, all: Names, i: u32, inout buf: String) {
     if i & tree.INNER != 0 {
-        errors.push_token(p.file.inner, files.inner_index(p.part, i), "", all, &buf)
+        syntax_errors.push_token(p.file.inner, files.inner_index(p.part, i), "", all, &buf)
     } else {
-        errors.push_token(p.file.tokens, (p.part.token + i).to_usize(), p.file.src.as_str(), all, &buf)
+        syntax_errors.push_token(p.file.tokens, (p.part.token + i).to_usize(), p.file.src.as_str(), all, &buf)
     }
 }
 

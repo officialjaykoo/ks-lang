@@ -1,13 +1,10 @@
 // Statements.
 
+use base.names
 use check
 use check.Checker
 use check.Declared
 use check.exprs
-use check.reports
-use check.reports.BodyError
-use check.reports.Wrong
-use parse.files.File
 use check.heads.Answer
 use check.heads.Fail
 use check.heads.Heads
@@ -15,12 +12,15 @@ use check.heads.Sources
 use check.hir
 use check.hir.Op
 use check.impls
-use base.names
+use check.reports
+use check.reports.BodyError
+use check.reports.Wrong
+use check.types
+use check.types.Kind
+use parse.files.File
 use parse.tree
 use parse.tree.NodeKind
 use parse.tree.NONE
-use check.types
-use check.types.Kind
 
 comptime let ASSIGNS: Array[Op, 11] = [
     Op.Assign, Op.AddAssign, Op.SubAssign, Op.MulAssign, Op.DivAssign, Op.RemAssign, Op.BitAndAssign, Op.BitOrAssign, Op.BitXorAssign,

@@ -9,14 +9,13 @@
 use base.errors
 use base.errors.Code
 use base.errors.Report
-use parse.files
-use parse.files.File
-use parse.lexer
 use base.names.Names
 use base.names.STD
-use std.collections.Deque
+use parse.files
+use parse.files.File
 use parse.tree
 use parse.tree.NodeKind
+use std.collections.Deque
 
 // What the names of a `use` line found: a module by its number in `Program.modules`, or `tree.NONE` for a line that
 // names std, or nothing.
@@ -87,7 +86,7 @@ fn joined(file: File, part: tree.Part, use_line: tree.Node, count: u32, between:
     out
 }
 
-fn not_found(module: Str, path: Str, span: lexer.Span) -> Report {
+fn not_found(module: Str, path: Str, span: errors.Span) -> Report {
     Report.hinted(
         Code.E0020, f"cannot find module `{module}`".to_string().as_str(),
         f"create `{path}.ks` relative to the root module".to_string().as_str(), span,

@@ -3,15 +3,12 @@
 // Rust checks a value twice where its type gives a type argument: first to find that out, and then with the type that the field has.
 // Here the first check counts too, if it gave the right type. If not, its nodes and all behind them are made again.
 
+use base.names
 use check
 use check.Checker
-use check.exprs
-use check.reports
-use check.reports.BodyError
-use check.reports.Wrong
 use check.decls
 use check.decls.STD
-use parse.files.File
+use check.exprs
 use check.heads
 use check.heads.Fail
 use check.heads.Heads
@@ -21,12 +18,15 @@ use check.heads.Spot
 use check.heads.State
 use check.hir
 use check.hir.Op
-use base.names
+use check.reports
+use check.reports.BodyError
+use check.reports.Wrong
+use check.types
+use check.types.Kind
+use parse.files.File
 use parse.tree
 use parse.tree.NodeKind
 use parse.tree.NONE
-use check.types
-use check.types.Kind
 
 // A type that is written in front of a `.`, with `count` arguments, whose nodes are at `from`.
 @derive(Copy)

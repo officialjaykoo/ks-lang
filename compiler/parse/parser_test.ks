@@ -1,10 +1,10 @@
 // What the comparison with the Rust parser (`bench/parser/run.py file-compare`) does not see.
 
+use base.names.Names
 use parse.files
 use parse.files.File
 use parse.lexer
 use parse.lexer.TokenKind
-use base.names.Names
 use parse.parser.Parser
 use parse.tree.Part
 

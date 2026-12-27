@@ -2,17 +2,17 @@
 // of those of each f-string of the file stands a token `Comment` whose value is the token of the f-string in its part,
 // so that `File.span` finds it.
 
-use base.errors
 use base.errors.Code
-use base.errors.ErrorKind
-use base.errors.ParseError
 use base.errors.Report
+use base.errors.Span
 use parse.lexer
-use parse.lexer.Span
 use parse.lexer.Token
 use parse.lexer.TokenKind
 use parse.lexer.Tokens
 use parse.parser.Parser
+use parse.syntax_errors
+use parse.syntax_errors.ErrorKind
+use parse.syntax_errors.ParseError
 use parse.tree
 use parse.tree.INNER
 use parse.tree.NodeKind
@@ -428,7 +428,7 @@ impl Parser {
                 self.skip_newlines()
                 if self.at(TokenKind.Eof) { return Ok(value) }
                 var found = String.new()
-                errors.push_token(self.tokens, self.pos, "", self.names, &found)
+                syntax_errors.push_token(self.tokens, self.pos, "", self.names, &found)
                 let span = self.tokens.span(self.pos, self.pos, self.names)
                 Err(Report.new(
                     Code.E0027, f"unexpected trailing token `{found}` in f-string placeholder".to_string().as_str(), None,
@@ -449,7 +449,7 @@ impl Parser {
     // The error `e` as it is shown, of one that is not looked at again.
     pub fn take_report(inout self, e: ParseError) -> Report {
         if e.kind != ErrorKind.Ready {
-            return errors.report(e, self.tokens, self.src.as_str(), self.names)
+            return syntax_errors.report(e, self.tokens, self.src.as_str(), self.names)
         }
         var report = Report.new(Code.E0027, "", None, Span(start: 0, end: 0))
         swap(&report, &self.ready[checked e.last.to_usize()])

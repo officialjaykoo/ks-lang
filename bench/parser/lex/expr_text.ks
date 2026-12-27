@@ -1,7 +1,7 @@
 // Expressions and statements of `compiler/` as `{:?}` of Rust writes those of `crates/ks_syntax`.
 
 use parse.files
-use parse.lexer.Span
+use base.errors.Span
 use base.names
 use base.names.Names
 use parse.fstr

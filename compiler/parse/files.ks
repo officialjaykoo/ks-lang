@@ -4,15 +4,15 @@
 //     var file = files.parse_file(io.read_file("a.ks")?, &names)
 //     for part in file.tree.parts { .. }
 
-use base.errors
 use base.errors.Report
+use base.errors.Span
+use base.names.Names
 use parse.lexer
 use parse.lexer.LexError
-use parse.lexer.Span
 use parse.lexer.TokenKind
 use parse.lexer.Tokens
-use base.names.Names
 use parse.parser.Parser
+use parse.syntax_errors
 use parse.tree
 use parse.tree.INNER
 use parse.tree.NONE
@@ -42,7 +42,7 @@ pub fn parse_tokens(move src: String, move tokens: Tokens, inout names: Names) -
     var found = List[Report].new()
     for e in p.tokens.errors {
         if p.src.as_bytes()[checked e.span.start.to_usize()] == 34u8 {
-            found.push(errors.lex_report(p.src.as_str(), e))
+            found.push(syntax_errors.lex_report(p.src.as_str(), e))
             break
         }
     }
@@ -75,7 +75,7 @@ fn reports(inout p: Parser) -> List[Report] {
         let report = p.take_report(e)
         if !is_known(p.src.as_str(), report.span.start, p.tokens.errors) { all.push(move report) }
     }
-    for e in p.tokens.errors { all.push(errors.lex_report(p.src.as_str(), e)) }
+    for e in p.tokens.errors { all.push(syntax_errors.lex_report(p.src.as_str(), e)) }
     all.sort_by_key(fn(e) => (e.span.start, e.span.end))
     var kept = 0usize
     for i in 0..all.len() {

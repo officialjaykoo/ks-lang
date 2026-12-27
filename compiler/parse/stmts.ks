@@ -1,14 +1,14 @@
 // Blocks and statements, and how the parser goes on after an error in one: `crates/ks_syntax/src/parser/exprs.rs` and
 // `mod.rs`.
 
-use base.errors.ErrorKind
-use base.errors.ParseError
-use parse.lexer.TokenKind
 use base.names
+use parse.lexer.TokenKind
 use parse.parser.Parser
+use parse.syntax_errors.ErrorKind
+use parse.syntax_errors.ParseError
 use parse.tree
-use parse.tree.NONE
 use parse.tree.NodeKind
+use parse.tree.NONE
 
 // The statement that a token between two expressions makes of them.
 fn assign_kind(kind: TokenKind) -> Option[NodeKind] {

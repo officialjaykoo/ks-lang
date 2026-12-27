@@ -1,27 +1,27 @@
 // Expressions: literals, names, operators, `if` and `return`.
 
+use base.names
 use check
-use check.Checker
 use check.calls
-use check.reports
-use check.reports.BodyError
-use check.reports.Wrong
+use check.Checker
 use check.decls
-use parse.files
-use parse.files.File
 use check.heads.Fail
 use check.heads.Heads
 use check.heads.Place
 use check.heads.Sources
 use check.hir.Op
+use check.reports
+use check.reports.BodyError
+use check.reports.Wrong
+use check.types
+use check.types.Kind
+use parse.files
+use parse.files.File
 use parse.lexer.FloatLit
 use parse.lexer.IntLit
-use base.names
 use parse.tree
 use parse.tree.NodeKind
 use parse.tree.NONE
-use check.types
-use check.types.Kind
 
 // The kinds of binary operators, in the order of the `OPERATORS` in `reports.ks`.
 comptime let BINARY: Array[Op, 18] = [

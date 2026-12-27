@@ -8,23 +8,23 @@
 // method are those of the method in the impl. So two types are the same if they have the same id, also in generic
 // methods. What cannot be read has an error elsewhere. A method that differs is `WRONG`, and nothing else is said about it.
 
+use base.errors.Code
+use base.errors.Report
+use base.names
+use base.names.Names
 use check.coherence.Coherence
 use check.decls
 use check.decls.STD
-use base.errors.Code
-use base.errors.Report
 use check.heads.Fail
 use check.heads.Heads
 use check.heads.Place
 use check.heads.Sources
 use check.heads.Spot
 use check.heads.Subst
-use base.names
-use base.names.Names
+use check.types
 use parse.tree.Node
 use parse.tree.NodeKind
 use parse.tree.NONE
-use check.types
 
 @derive(Copy, Eq, Show)
 enum ErrorKind {

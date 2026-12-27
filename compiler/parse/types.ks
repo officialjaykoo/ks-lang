@@ -1,10 +1,10 @@
 // Types and their arguments: `crates/ks_syntax/src/parser/types.rs`.
 
-use base.errors.ErrorKind
-use base.errors.ParseError
-use parse.lexer.TokenKind
 use base.names
+use parse.lexer.TokenKind
 use parse.parser.Parser
+use parse.syntax_errors.ErrorKind
+use parse.syntax_errors.ParseError
 use parse.tree
 use parse.tree.NodeKind
 

@@ -9,11 +9,13 @@
 // trait or its methods are hidden. So the order counts: that of the modules, and in a module first the impls as they are
 // written and then those of `@derive`.
 
-use check.decls
-use check.decls.STD
 use base.errors.Code
 use base.errors.Report
-use parse.files.File
+use base.errors.Span
+use base.names
+use base.names.Names
+use check.decls
+use check.decls.STD
 use check.heads
 use check.heads.Fail
 use check.heads.Heads
@@ -21,14 +23,12 @@ use check.heads.Place
 use check.heads.Sources
 use check.heads.Spot
 use check.impls
-use parse.lexer.Span
-use base.names
-use base.names.Names
+use check.types
+use parse.files.File
 use parse.tree
 use parse.tree.Node
 use parse.tree.NodeKind
 use parse.tree.NONE
-use check.types
 
 @derive(Copy, Eq, Show)
 enum ErrorKind {

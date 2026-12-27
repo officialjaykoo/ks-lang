@@ -1,23 +1,23 @@
 // Places: a variable, or a part of another place. And the parts of values that are in no place.
 
+use base.names
 use check
 use check.Checker
-use check.reports
-use check.reports.BodyError
-use check.reports.Wrong
-use parse.files.File
 use check.heads.Answer
 use check.heads.Fail
 use check.heads.Heads
 use check.heads.Sources
 use check.hir
 use check.hir.Op
-use base.names
+use check.reports
+use check.reports.BodyError
+use check.reports.Wrong
+use check.types
+use check.types.Kind
+use parse.files.File
 use parse.tree
 use parse.tree.NodeKind
 use parse.tree.NONE
-use check.types
-use check.types.Kind
 
 pub fn is_call(kind: NodeKind) -> bool {
     kind == NodeKind.Call || kind == NodeKind.MethodCall || kind == NodeKind.Try
