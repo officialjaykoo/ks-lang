@@ -4,20 +4,20 @@
 //     var file = files.parse_file(io.read_file("a.ks")?, &names)
 //     for part in file.tree.parts { .. }
 
-use errors
-use errors.Report
-use lexer
-use lexer.LexError
-use lexer.Span
-use lexer.TokenKind
-use lexer.Tokens
-use names.Names
-use parser.Parser
-use tree
-use tree.INNER
-use tree.NONE
-use tree.Part
-use tree.Tree
+use base.errors
+use base.errors.Report
+use parse.lexer
+use parse.lexer.LexError
+use parse.lexer.Span
+use parse.lexer.TokenKind
+use parse.lexer.Tokens
+use base.names.Names
+use parse.parser.Parser
+use parse.tree
+use parse.tree.INNER
+use parse.tree.NONE
+use parse.tree.Part
+use parse.tree.Tree
 
 pub type File {
     pub src: String,

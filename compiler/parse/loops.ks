@@ -1,12 +1,12 @@
 // The loops that are expressions, `par for` and `vector for`: `crates/ks_syntax/src/parser/exprs.rs`.
 
-use errors.ErrorKind
-use errors.ParseError
-use lexer.TokenKind
-use names
-use parser.Parser
-use tree.NONE
-use tree.NodeKind
+use base.errors.ErrorKind
+use base.errors.ParseError
+use parse.lexer.TokenKind
+use base.names
+use parse.parser.Parser
+use parse.tree.NONE
+use parse.tree.NodeKind
 
 impl Parser {
     // `vector for(width: 4) i in a..b { .. }`

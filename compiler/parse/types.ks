@@ -1,12 +1,12 @@
 // Types and their arguments: `crates/ks_syntax/src/parser/types.rs`.
 
-use errors.ErrorKind
-use errors.ParseError
-use lexer.TokenKind
-use names
-use parser.Parser
-use tree
-use tree.NodeKind
+use base.errors.ErrorKind
+use base.errors.ParseError
+use parse.lexer.TokenKind
+use base.names
+use parse.parser.Parser
+use parse.tree
+use parse.tree.NodeKind
 
 // Whether an argument in `[...]` whose second token this is goes on as an expression.
 fn is_expr_op(kind: TokenKind) -> bool {

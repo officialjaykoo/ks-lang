@@ -5,19 +5,19 @@ use check.Checker
 use check.reports
 use check.reports.BodyError
 use check.reports.Wrong
-use files.File
-use heads.Answer
-use heads.Fail
-use heads.Heads
-use heads.Sources
-use hir
-use hir.Op
-use names
-use tree
-use tree.NodeKind
-use tree.NONE
-use types
-use types.Kind
+use parse.files.File
+use check.heads.Answer
+use check.heads.Fail
+use check.heads.Heads
+use check.heads.Sources
+use check.hir
+use check.hir.Op
+use base.names
+use parse.tree
+use parse.tree.NodeKind
+use parse.tree.NONE
+use check.types
+use check.types.Kind
 
 pub fn is_call(kind: NodeKind) -> bool {
     kind == NodeKind.Call || kind == NodeKind.MethodCall || kind == NodeKind.Try

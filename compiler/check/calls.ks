@@ -9,24 +9,24 @@ use check.exprs
 use check.reports
 use check.reports.BodyError
 use check.reports.Wrong
-use decls
-use decls.STD
-use files.File
-use heads
-use heads.Fail
-use heads.Heads
-use heads.Member
-use heads.Sources
-use heads.Spot
-use heads.State
-use hir
-use hir.Op
-use names
-use tree
-use tree.NodeKind
-use tree.NONE
-use types
-use types.Kind
+use check.decls
+use check.decls.STD
+use parse.files.File
+use check.heads
+use check.heads.Fail
+use check.heads.Heads
+use check.heads.Member
+use check.heads.Sources
+use check.heads.Spot
+use check.heads.State
+use check.hir
+use check.hir.Op
+use base.names
+use parse.tree
+use parse.tree.NodeKind
+use parse.tree.NONE
+use check.types
+use check.types.Kind
 
 // A type that is written in front of a `.`, with `count` arguments, whose nodes are at `from`.
 @derive(Copy)

@@ -9,21 +9,21 @@ use check.exprs
 use check.reports
 use check.reports.BodyError
 use check.reports.Wrong
-use decls
-use decls.STD
-use files.File
-use heads.Answer
-use heads.Fail
-use heads.Heads
-use heads.Sources
-use hir
-use hir.Op
-use names
-use tree
-use tree.NodeKind
-use tree.NONE
-use types
-use types.Kind
+use check.decls
+use check.decls.STD
+use parse.files.File
+use check.heads.Answer
+use check.heads.Fail
+use check.heads.Heads
+use check.heads.Sources
+use check.hir
+use check.hir.Op
+use base.names
+use parse.tree
+use parse.tree.NodeKind
+use parse.tree.NONE
+use check.types
+use check.types.Kind
 
 // A `match` on `local` whose arms are being checked, and whether one of them moves a part away.
 @derive(Copy)

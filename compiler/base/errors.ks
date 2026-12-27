@@ -1,14 +1,14 @@
 // Errors of the parser. While it runs, an error is only its kind and its tokens: many are thrown away again. The text
 // and the fixes are made by `report`, for those that are left.
 
-use lexer
-use lexer.LexError
-use lexer.Span
-use lexer.TokenKind
-use lexer.Tokens
-use names
-use names.Names
-use text
+use parse.lexer
+use parse.lexer.LexError
+use parse.lexer.Span
+use parse.lexer.TokenKind
+use parse.lexer.Tokens
+use base.names
+use base.names.Names
+use base.text
 
 @derive(Copy, Eq, Show)
 pub enum Code { E0001, E0002, E0003, E0004, E0005, E0006, E0007, E0008, E0009, E0011, E0012, E0013, E0014, E0015, E0016, E0017, E0018, E0019, E0020, E0021, E0022, E0023, E0024, E0025, E0026, E0027, E0029, E0031, E0032, E0033, E0037, E0039, E0042, E0044, E0047, E0049, E0050, E0051, E0052, E0053, E0054, E0055, E0056, E0061, E0062, E0063 }

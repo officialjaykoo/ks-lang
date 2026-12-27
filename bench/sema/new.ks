@@ -4,7 +4,7 @@
 //     new dump PACK
 //     new types LIST    LIST is the output of `sema-rust types`. All go into one pool, and each line comes back with the
 //                       id in front. The last line is the number of ids
-//     new heads PACK LIST   LIST is the output of `sema-rust heads`. The same lines, with the types of `compiler/heads.ks`, or
+//     new heads PACK LIST   LIST is the output of `sema-rust heads`. The same lines, with the types of `compiler/check/heads.ks`, or
 //                       `open` behind the tab for what waits for a later job
 //     new hir PACK LIST   LIST is the output of `sema-rust hir`. The same lines, with the bodies that KS has checked
 //     new std PACK      the time to read and to enter std
@@ -16,29 +16,29 @@ use check
 use check.Bodies
 use check.BodyState
 use check.reports
-use coherence
-use copies
-use decls
-use errors.Report
+use check.coherence
+use check.copies
+use check.decls
+use base.errors.Report
 use hir_text
-use heads.Answer
-use heads.Heads
-use heads.Sources
-use heads.State
+use check.heads.Answer
+use check.heads.Heads
+use check.heads.Sources
+use check.heads.State
 use inputs.read_files
-use loader
-use lookup
-use names
-use names.Names
-use signatures
-use std_files
-use std_files.StdFile
-use tree
-use tree.NodeKind
+use parse.loader
+use check.lookup
+use base.names
+use base.names.Names
+use check.signatures
+use parse.std_files
+use parse.std_files.StdFile
+use parse.tree
+use parse.tree.NodeKind
 use tree_text
 use type_text.Reader
-use types
-use types.Kind
+use check.types
+use check.types.Kind
 
 // From the folder in which `run.py` starts this.
 comptime let STD: Str = "crates/ks_sema/src/std"

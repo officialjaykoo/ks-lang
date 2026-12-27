@@ -1,14 +1,14 @@
 // Items and members, and how the parser goes on after an error in one: `crates/ks_syntax/src/parser/items.rs` and
 // `mod.rs`.
 
-use errors.ErrorKind
-use errors.ParseError
-use lexer.TokenKind
-use names
-use parser.Parser
-use tree
-use tree.NONE
-use tree.NodeKind
+use base.errors.ErrorKind
+use base.errors.ParseError
+use parse.lexer.TokenKind
+use base.names
+use parse.parser.Parser
+use parse.tree
+use parse.tree.NONE
+use parse.tree.NodeKind
 
 // Where a function is.
 @derive(Copy, Eq)

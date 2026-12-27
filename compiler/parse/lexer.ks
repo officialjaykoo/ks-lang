@@ -5,13 +5,13 @@
 // `Names`, that of a literal the index in the list of its kind, and that of all others their length. So the end
 // is not stored: `Tokens.end` finds it from the kind and the value.
 
-use names
-use names.FIRST_ENDING
-use names.KEYWORD_COUNT
-use names.NO_NAME
-use names.Names
-use names.WIDTH
-use text
+use base.names
+use base.names.FIRST_ENDING
+use base.names.KEYWORD_COUNT
+use base.names.NO_NAME
+use base.names.Names
+use base.names.WIDTH
+use base.text
 
 @derive(Copy, Eq, Show)
 pub enum TokenKind {

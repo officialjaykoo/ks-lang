@@ -9,24 +9,24 @@
 // no program. Then come the traits that the type has, with those of the program first again, and even before the methods of the type
 // that are of std. Std knows only its own. A type parameter has the methods of its bounds.
 
-use coherence
-use decls
-use decls.STD
-use files
-use heads
-use heads.Fail
-use heads.Heads
-use heads.Sources
-use heads.State
-use heads.Subst
-use impls
-use loader
-use names
-use names.Names
-use std_files.StdFile
-use tree.NodeKind
-use tree.NONE
-use types.Kind
+use check.coherence
+use check.decls
+use check.decls.STD
+use parse.files
+use check.heads
+use check.heads.Fail
+use check.heads.Heads
+use check.heads.Sources
+use check.heads.State
+use check.heads.Subst
+use check.impls
+use parse.loader
+use base.names
+use base.names.Names
+use parse.std_files.StdFile
+use parse.tree.NodeKind
+use parse.tree.NONE
+use check.types.Kind
 
 @derive(Copy)
 pub type Method {

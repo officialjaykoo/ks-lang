@@ -6,17 +6,17 @@
 // `use a.b.c` names the file `a/b/c.ks` or `a/b/c/mod.ks` next to the root file, or else the item `c` of `a/b.ks` or
 // `a/b/mod.ks`. Modules of std have no file.
 
-use errors
-use errors.Code
-use errors.Report
-use files
-use files.File
-use lexer
-use names.Names
-use names.STD
+use base.errors
+use base.errors.Code
+use base.errors.Report
+use parse.files
+use parse.files.File
+use parse.lexer
+use base.names.Names
+use base.names.STD
 use std.collections.Deque
-use tree
-use tree.NodeKind
+use parse.tree
+use parse.tree.NodeKind
 
 // What the names of a `use` line found: a module by its number in `Program.modules`, or `tree.NONE` for a line that
 // names std, or nothing.

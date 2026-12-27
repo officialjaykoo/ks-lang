@@ -10,21 +10,21 @@ use check.loops
 use check.reports
 use check.reports.BodyError
 use check.reports.Wrong
-use files.File
-use heads.Fail
-use heads.Heads
-use heads.Sources
-use hir
-use hir.Fact
-use hir.Op
-use hir.Term
-use impls
-use names
-use tree
-use tree.NodeKind
-use tree.NONE
-use types
-use types.Kind
+use parse.files.File
+use check.heads.Fail
+use check.heads.Heads
+use check.heads.Sources
+use check.hir
+use check.hir.Fact
+use check.hir.Op
+use check.hir.Term
+use check.impls
+use base.names
+use parse.tree
+use parse.tree.NodeKind
+use parse.tree.NONE
+use check.types
+use check.types.Kind
 
 // Larger factors and numbers are not worth it, and with these no sum can overflow.
 // What `len_field` returns if it is no number of a field.

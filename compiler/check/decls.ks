@@ -7,21 +7,21 @@
 // The checks run in the order of Rust, because a name with an error hides the later errors that name it: first each
 // declaration alone, in all modules; then for each module the names that come in twice, and what its `use` lines find.
 
-use errors.Code
-use errors.Report
-use files
-use files.File
-use lexer.Span
-use loader
-use loader.Program
-use names
-use names.Names
-use std_files
-use std_files.StdFile
-use tree
-use tree.NodeKind
-use tree.NONE
-use tree.Tree
+use base.errors.Code
+use base.errors.Report
+use parse.files
+use parse.files.File
+use parse.lexer.Span
+use parse.loader
+use parse.loader.Program
+use base.names
+use base.names.Names
+use parse.std_files
+use parse.std_files.StdFile
+use parse.tree
+use parse.tree.NodeKind
+use parse.tree.NONE
+use parse.tree.Tree
 
 // Bits of `Row.flags`.
 pub comptime let PUB: u32 = 1

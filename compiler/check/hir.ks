@@ -8,7 +8,7 @@
 // A place (`Local`, `Field`, `Index`, `Deref`, `CallPlace`) and a value are the same nodes. A place where a value is needed is read:
 // copied, or only looked at. `Move` takes the value out of it.
 
-use tree
+use parse.tree
 
 // Behind each kind is what `a` and `b` are. `[x, n, ys]` is the place in `extra` of `x`, the number of `ys`, and the `ys`.
 @derive(Copy, Eq, Show)

@@ -6,22 +6,22 @@ use check.calls
 use check.reports
 use check.reports.BodyError
 use check.reports.Wrong
-use decls
-use files
-use files.File
-use heads.Fail
-use heads.Heads
-use heads.Place
-use heads.Sources
-use hir.Op
-use lexer.FloatLit
-use lexer.IntLit
-use names
-use tree
-use tree.NodeKind
-use tree.NONE
-use types
-use types.Kind
+use check.decls
+use parse.files
+use parse.files.File
+use check.heads.Fail
+use check.heads.Heads
+use check.heads.Place
+use check.heads.Sources
+use check.hir.Op
+use parse.lexer.FloatLit
+use parse.lexer.IntLit
+use base.names
+use parse.tree
+use parse.tree.NodeKind
+use parse.tree.NONE
+use check.types
+use check.types.Kind
 
 // The kinds of binary operators, in the order of the `OPERATORS` in `reports.ks`.
 comptime let BINARY: Array[Op, 18] = [

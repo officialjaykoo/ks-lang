@@ -6,19 +6,19 @@ use check.reports
 use check.reports.BodyError
 use check.reports.Wrong
 use check.methods.Written
-use decls.STD
-use files.File
-use heads.Fail
-use heads.Heads
-use heads.Sources
-use hir.Op
-use lookup
-use lookup.Found
-use names
-use tree
-use tree.NodeKind
-use tree.NONE
-use types
+use check.decls.STD
+use parse.files.File
+use check.heads.Fail
+use check.heads.Heads
+use check.heads.Sources
+use check.hir.Op
+use check.lookup
+use check.lookup.Found
+use base.names
+use parse.tree
+use parse.tree.NodeKind
+use parse.tree.NONE
+use check.types
 
 // The prefixes in the order of their names.
 comptime let NORMAL: u32 = 0

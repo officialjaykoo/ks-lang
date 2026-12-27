@@ -1,29 +1,29 @@
 // Loops, what leaves them, `defer`, and `?`.
 
-use bounds
+use check.bounds
 use check
 use check.Checker
 use check.exprs
 use check.reports.BodyError
 use check.reports.Wrong
-use decls.STD
-use files.File
-use heads
-use heads.Answer
-use heads.Fail
-use heads.Heads
-use heads.Sources
-use hir
-use hir.Op
-use impls
-use lookup
-use lookup.Found
-use names
-use tree
-use tree.NodeKind
-use tree.NONE
-use types
-use types.Kind
+use check.decls.STD
+use parse.files.File
+use check.heads
+use check.heads.Answer
+use check.heads.Fail
+use check.heads.Heads
+use check.heads.Sources
+use check.hir
+use check.hir.Op
+use check.impls
+use check.lookup
+use check.lookup.Found
+use base.names
+use parse.tree
+use parse.tree.NodeKind
+use parse.tree.NONE
+use check.types
+use check.types.Kind
 
 // The variables of a `for`.
 @derive(Copy)

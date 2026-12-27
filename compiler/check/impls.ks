@@ -6,11 +6,11 @@
 //
 // `coherence.ks` fills the tables in the order of Rust, and only with impls that are right.
 
-use names
-use tree.NONE
-use types
-use types.Item
-use types.Kind
+use base.names
+use parse.tree.NONE
+use check.types
+use check.types.Item
+use check.types.Kind
 
 // The bit of heads that are no row. Behind it is the id of a type of `Pool` with a fixed one, or one of these.
 comptime let BUILT_IN: u32 = 0x8000_0000

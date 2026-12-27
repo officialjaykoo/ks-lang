@@ -1,12 +1,12 @@
 // Patterns: `crates/ks_syntax/src/parser/patterns.rs`.
 
-use errors.ErrorKind
-use errors.ParseError
-use lexer.TokenKind
-use names
-use parser.Parser
-use tree.NONE
-use tree.NodeKind
+use base.errors.ErrorKind
+use base.errors.ParseError
+use parse.lexer.TokenKind
+use base.names
+use parse.parser.Parser
+use parse.tree.NONE
+use parse.tree.NodeKind
 
 comptime let MAX_I64: u128 = 9223372036854775807u128
 

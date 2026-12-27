@@ -16,7 +16,7 @@
 // the loan check, goes into lists beside `kinds`, one entry for each id, by whoever finds it out. The answers need the
 // fields, which are part of the shape of a declaration.
 
-use names
+use base.names
 
 // The bit of ids that are not in the shared pool.
 pub comptime let LOCAL: u32 = 0x8000_0000

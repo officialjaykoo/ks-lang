@@ -1,22 +1,22 @@
 // The body of a function as the text of `rust/src/hir_text.rs`, which says what it looks like.
 
-use files
-use files.File
-use hir
-use hir.Body
-use hir.Node
-use hir.Op
-use lexer.TokenKind
-use names
-use text
-use tree
-use tree.NodeKind
-use tree.NONE
-use tree.Part
+use parse.files
+use parse.files.File
+use check.hir
+use check.hir.Body
+use check.hir.Node
+use check.hir.Op
+use parse.lexer.TokenKind
+use base.names
+use base.text
+use parse.tree
+use parse.tree.NodeKind
+use parse.tree.NONE
+use parse.tree.Part
 use type_text
 use type_text.Reader
-use types
-use types.Kind
+use check.types
+use check.types.Kind
 
 // The names of the kinds from `Neg` to `Or`, and from `Assign` to `ShrAssign`.
 comptime let OPERATORS: Array[Str, 20] = [

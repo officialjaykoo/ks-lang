@@ -21,25 +21,25 @@ use check.loops.Virtual
 use check.matches
 use check.methods
 use check.matches.OpenMatch
-use decls.STD
-use files.File
-use heads.Answer
-use heads.Fail
-use heads.Heads
-use heads.Sources
-use heads.State
-use hir
-use hir.Body
-use hir.Local
-use hir.Op
-use names
-use names.Names
-use tree
-use tree.NodeKind
-use tree.NONE
-use tree.Part
-use types
-use types.Kind
+use check.decls.STD
+use parse.files.File
+use check.heads.Answer
+use check.heads.Fail
+use check.heads.Heads
+use check.heads.Sources
+use check.heads.State
+use check.hir
+use check.hir.Body
+use check.hir.Local
+use check.hir.Op
+use base.names
+use base.names.Names
+use parse.tree
+use parse.tree.NodeKind
+use parse.tree.NONE
+use parse.tree.Part
+use check.types
+use check.types.Kind
 
 // What is known about a local.
 pub comptime let READ: u32 = 1

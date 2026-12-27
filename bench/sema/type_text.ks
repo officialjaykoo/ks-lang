@@ -1,16 +1,16 @@
 // Types and values of the pool as the text of `rust/src/types.rs`, and back. A text that is none stops the program.
 
-use decls
-use names
-use heads
-use heads.Heads
-use names.Names
-use tree
-use tree.NodeKind
-use tree.NONE
-use types
-use types.Kind
-use types.Pool
+use check.decls
+use base.names
+use check.heads
+use check.heads.Heads
+use base.names.Names
+use parse.tree
+use parse.tree.NodeKind
+use parse.tree.NONE
+use check.types
+use check.types.Kind
+use check.types.Pool
 
 // The text of the ids that are fixed.
 comptime let FIXED: Array[Str, 23] = [

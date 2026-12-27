@@ -6,14 +6,14 @@
 //     new bench LIST ROUNDS      the time over all files, ROUNDS times
 //     new bench-lex LIST ROUNDS  that of the lexer alone
 
-use errors
-use files
+use base.errors
+use parse.files
 use inputs.read_files
 use item_text
-use lexer
-use names
-use text
-use tree
+use parse.lexer
+use base.names
+use base.text
+use parse.tree
 use tree_text
 use tree_text.Shown
 

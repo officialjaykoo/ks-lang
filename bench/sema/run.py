@@ -1,13 +1,13 @@
 """The type checker of `compiler/` (KS) against `crates/ks_sema` (Rust).
 
     python bench/sema/run.py compare [MUTANTS]   the errors of both must be the same, but for what KS says is open
-    python bench/sema/run.py types [MUTANTS]     all types and values in the HIR of Rust, put into `compiler/types.ks` and
+    python bench/sema/run.py types [MUTANTS]     all types and values in the HIR of Rust, put into `compiler/check/types.ks` and
                                                  written back: the same text, and one id for each text
     python bench/sema/run.py heads [MUTANTS]     the signature of each function without type arguments and the fields of
                                                  each type in the HIR of Rust, and whether it needs a drop:
-                                                 `compiler/heads.ks` has the same
+                                                 `compiler/check/heads.ks` has the same
     python bench/sema/run.py hir [MUTANTS]       the body of each function without type arguments in the HIR of Rust:
-                                                 `compiler/hir.ks` has the same, or says that it is open
+                                                 `compiler/check/hir.ks` has the same, or says that it is open
 
 Inputs and helpers are those of `bench/parser/run.py`: each .ks file as the root of a program, with the modules it
 uses, and programs of one file. All output goes to `bench/parser/build`. What the two sides write is in
@@ -32,12 +32,12 @@ import run as parser  # noqa: E402
 
 
 def check_std_list():
-    """`compiler/std_files.ks` has the files of std, which a KS program cannot list, in the order of Rust."""
+    """`compiler/parse/std_files.ks` has the files of std, which a KS program cannot list, in the order of Rust."""
     folder = os.path.join(parser.ROOT, 'crates', 'ks_sema', 'src', 'std')
     found = sorted(os.path.relpath(p, folder)[:-3].replace(os.sep, '/') for p in glob.glob(os.path.join(folder, '**', '*.ks'), recursive=True))
-    listed = re.findall(r'"([\w/]+)"', parser.read(os.path.join(parser.ROOT, 'compiler', 'std_files.ks')).split('= [')[1].split(']')[0])
+    listed = re.findall(r'"([\w/]+)"', parser.read(os.path.join(parser.ROOT, 'compiler', 'parse', 'std_files.ks')).split('= [')[1].split(']')[0])
     if sorted(listed) != found:
-        sys.exit(f'compiler/std_files.ks is not the list of std: {sorted(set(listed) ^ set(found))}')
+        sys.exit(f'compiler/parse/std_files.ks is not the list of std: {sorted(set(listed) ^ set(found))}')
 
 
 def build():

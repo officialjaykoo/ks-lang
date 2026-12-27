@@ -2,7 +2,7 @@
 
 For sessions that build the next stages on it. It has the lexer and the parser so far. The Rust one in `crates/ks_syntax` is the reference: a change of the language goes into both.
 
-The format of the tree is in the comments of `compiler/tree.ks`: what `a`, `b` and `extra` are for each node. Read them first; this page does not repeat them.
+The format of the tree is in the comments of `compiler/parse/tree.ks`: what `a`, `b` and `extra` are for each node. Read them first; this page does not repeat them.
 
 ## What is the same as in Rust
 
@@ -14,7 +14,7 @@ Tokens, tree, errors (code, text, hint, fixes, order) and all places. The tree h
 | `lex-compare` | only tokens and the errors of the lexer |
 
 `compare` is about the older port in `bench/parser/ks`, not about `compiler/`. What these commands do not see:
-- `File.parse_part`. Its test is in `compiler/parser_test.ks`.
+- `File.parse_part`. Its test is in `compiler/parse/parser_test.ks`.
 - A mistake that both parsers make.
 - What Rust's tree does not have: the order of methods among associated types, the order of bounds like `T.Item: A` among the generics, the ids of names, and unused nodes.
 - All damaged pieces with an open `"`: only the first 800 of them are used.
@@ -22,10 +22,10 @@ Tokens, tree, errors (code, text, hint, fixes, order) and all places. The tree h
 ## What is different, and why
 
 - **Tokens** (`lexer.ks`, `Token`): kind, start and a value of 4 bytes, each in its own list. The value is the id of a name, an index into `ints`, `floats`, `chars` or `strs`, or the length. So the end is not stored: `Tokens.end` finds it. A token owns no text.
-- **Names** (`names.ks`): each text is there once, and names are compared as numbers. The ids 1 to 99 are the same in every table: keywords, reserved words, then names that the parser looks for. Some checks are ranges of ids (`is_reserved`, `is_primitive`, `is_item_attribute` in `parser/items.ks`), so the order of these lists matters. A new fixed name also needs its constant and `test_names`, and a keyword its place in `KEYWORD_KINDS`.
+- **Names** (`names.ks`): each text is there once, and names are compared as numbers. The ids 1 to 99 are the same in every table: keywords, reserved words, then names that the parser looks for. Some checks are ranges of ids (`is_reserved`, `is_primitive`, `is_item_attribute` in `parse/items.ks`), so the order of these lists matters. A new fixed name also needs its constant and `test_names`, and a keyword its place in `KEYWORD_KINDS`.
 - **Nodes** (`tree.ks`, `Node`): flat lists without boxes. Children come before their parent, so a loop over the ids sees them first. That is not the order of scopes: a pass over names has to walk from the root.
 - **Parts** (`tree.ks`, `Part`): each item is one, and each member of an impl or trait, whose own part is only its head. All numbers in a part count from its start, so other parts keep their nodes when one changes.
-- **f-strings** (`parser/fstr.ks`): the tokens in placeholders are in a second list, `File.inner`. Their token numbers have the bit `INNER`. In front of those of each f-string of the file stands a token `Comment`, whose value is the token number of that f-string in its part. The starts count from there, and `File.span` goes back to it. The way through the escapes, also of f-strings in f-strings, is already in the starts (`Places`).
+- **f-strings** (`parse/fstr.ks`): the tokens in placeholders are in a second list, `File.inner`. Their token numbers have the bit `INNER`. In front of those of each f-string of the file stands a token `Comment`, whose value is the token number of that f-string in its part. The starts count from there, and `File.span` goes back to it. The way through the escapes, also of f-strings in f-strings, is already in the starts (`Places`).
 - **Errors** (`errors.ks`): while the parser runs, an error is a kind and its tokens (`ParseError`), because many are thrown away. `errors.report` makes text and fixes for those that are left. Those of f-strings are made at once and wait in `Parser.ready`.
 
 ## Rules for the next stages

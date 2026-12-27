@@ -2,20 +2,20 @@
 // of those of each f-string of the file stands a token `Comment` whose value is the token of the f-string in its part,
 // so that `File.span` finds it.
 
-use errors
-use errors.Code
-use errors.ErrorKind
-use errors.ParseError
-use errors.Report
-use lexer
-use lexer.Span
-use lexer.Token
-use lexer.TokenKind
-use lexer.Tokens
-use parser.Parser
-use tree
-use tree.INNER
-use tree.NodeKind
+use base.errors
+use base.errors.Code
+use base.errors.ErrorKind
+use base.errors.ParseError
+use base.errors.Report
+use parse.lexer
+use parse.lexer.Span
+use parse.lexer.Token
+use parse.lexer.TokenKind
+use parse.lexer.Tokens
+use parse.parser.Parser
+use parse.tree
+use parse.tree.INNER
+use parse.tree.NodeKind
 
 comptime let PREFIX: Str = "invalid expression in f-string placeholder: "
 

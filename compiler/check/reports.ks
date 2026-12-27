@@ -5,24 +5,24 @@ use check.BodyState
 use check.casts
 use check.matches
 use check.similar
-use coherence.Coherence
-use decls
-use errors
-use errors.Code
-use errors.Report
-use errors.TextEdit
-use files
-use files.File
-use heads.Heads
-use heads.Sources
-use lexer.Span
-use names
-use names.Names
-use tree
-use tree.NodeKind
-use tree.NONE
-use types
-use types.Kind
+use check.coherence.Coherence
+use check.decls
+use base.errors
+use base.errors.Code
+use base.errors.Report
+use base.errors.TextEdit
+use parse.files
+use parse.files.File
+use check.heads.Heads
+use check.heads.Sources
+use parse.lexer.Span
+use base.names
+use base.names.Names
+use parse.tree
+use parse.tree.NodeKind
+use parse.tree.NONE
+use check.types
+use check.types.Kind
 
 @derive(Copy, Eq, Show)
 pub enum Wrong {

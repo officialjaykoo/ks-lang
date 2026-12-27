@@ -1,17 +1,17 @@
 // Nodes and errors of `compiler/` as `{:?}` of Rust writes those of `crates/ks_syntax`.
 
-use errors
-use errors.Report
+use base.errors
+use base.errors.Report
 use expr_text
-use files
-use files.File
-use lexer.Span
-use names
-use names.Names
-use text
-use tree
-use tree.Part
-use tree.NodeKind
+use parse.files
+use parse.files.File
+use parse.lexer.Span
+use base.names
+use base.names.Names
+use base.text
+use parse.tree
+use parse.tree.Part
+use parse.tree.NodeKind
 
 pub fn push_span(s: Span, inout buf: String) {
     buf.write_format(f"Span {{ start: {s.start}, end: {s.end} }}")

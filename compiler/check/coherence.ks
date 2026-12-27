@@ -9,26 +9,26 @@
 // trait or its methods are hidden. So the order counts: that of the modules, and in a module first the impls as they are
 // written and then those of `@derive`.
 
-use decls
-use decls.STD
-use errors.Code
-use errors.Report
-use files.File
-use heads
-use heads.Fail
-use heads.Heads
-use heads.Place
-use heads.Sources
-use heads.Spot
-use impls
-use lexer.Span
-use names
-use names.Names
-use tree
-use tree.Node
-use tree.NodeKind
-use tree.NONE
-use types
+use check.decls
+use check.decls.STD
+use base.errors.Code
+use base.errors.Report
+use parse.files.File
+use check.heads
+use check.heads.Fail
+use check.heads.Heads
+use check.heads.Place
+use check.heads.Sources
+use check.heads.Spot
+use check.impls
+use parse.lexer.Span
+use base.names
+use base.names.Names
+use parse.tree
+use parse.tree.Node
+use parse.tree.NodeKind
+use parse.tree.NONE
+use check.types
 
 @derive(Copy, Eq, Show)
 enum ErrorKind {

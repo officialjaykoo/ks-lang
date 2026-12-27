@@ -3,27 +3,27 @@
 //
 // A method that parses something gives the id of its node, or an error that it does not record.
 
-use errors.ErrorKind
-use errors.ParseError
-use errors.Report
-use lexer.Token
-use lexer.TokenKind
-use lexer.Tokens
-use names
-use names.Names
-use parser.exprs
-use parser.fstr
-use parser.fstr.Places
-use parser.items
-use parser.loops
-use parser.patterns
-use parser.stmts
-use parser.types
-use tree.NONE
-use tree.Node
-use tree.NodeKind
-use tree.Part
-use tree.Tree
+use base.errors.ErrorKind
+use base.errors.ParseError
+use base.errors.Report
+use parse.lexer.Token
+use parse.lexer.TokenKind
+use parse.lexer.Tokens
+use base.names
+use base.names.Names
+use parse.exprs
+use parse.fstr
+use parse.fstr.Places
+use parse.items
+use parse.loops
+use parse.patterns
+use parse.stmts
+use parse.types
+use parse.tree.NONE
+use parse.tree.Node
+use parse.tree.NodeKind
+use parse.tree.Part
+use parse.tree.Tree
 
 pub type Parser {
     pub src: String,

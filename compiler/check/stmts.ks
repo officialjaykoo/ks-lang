@@ -7,20 +7,20 @@ use check.exprs
 use check.reports
 use check.reports.BodyError
 use check.reports.Wrong
-use files.File
-use heads.Answer
-use heads.Fail
-use heads.Heads
-use heads.Sources
-use hir
-use hir.Op
-use impls
-use names
-use tree
-use tree.NodeKind
-use tree.NONE
-use types
-use types.Kind
+use parse.files.File
+use check.heads.Answer
+use check.heads.Fail
+use check.heads.Heads
+use check.heads.Sources
+use check.hir
+use check.hir.Op
+use check.impls
+use base.names
+use parse.tree
+use parse.tree.NodeKind
+use parse.tree.NONE
+use check.types
+use check.types.Kind
 
 comptime let ASSIGNS: Array[Op, 11] = [
     Op.Assign, Op.AddAssign, Op.SubAssign, Op.MulAssign, Op.DivAssign, Op.RemAssign, Op.BitAndAssign, Op.BitOrAssign, Op.BitXorAssign,

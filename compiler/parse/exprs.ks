@@ -1,14 +1,14 @@
 // Expressions and closures: `crates/ks_syntax/src/parser/exprs.rs`. The loops among them are in `loops.ks`, blocks in
 // `stmts.ks`.
 
-use errors
-use errors.ErrorKind
-use errors.ParseError
-use lexer.TokenKind
-use names
-use parser.Parser
-use tree.NONE
-use tree.NodeKind
+use base.errors
+use base.errors.ErrorKind
+use base.errors.ParseError
+use parse.lexer.TokenKind
+use base.names
+use parse.parser.Parser
+use parse.tree.NONE
+use parse.tree.NodeKind
 
 // How strong a binary operator binds, and 0 for another token.
 fn precedence(kind: TokenKind) -> u8 {

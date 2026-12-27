@@ -8,21 +8,21 @@ use check.exprs
 use check.reports
 use check.reports.BodyError
 use check.reports.Wrong
-use files
-use files.File
-use heads.Answer
-use heads.Fail
-use heads.Heads
-use heads.Sources
-use hir
-use hir.Op
-use lexer.StrLit
-use names
-use tree
-use tree.NodeKind
-use tree.NONE
-use types
-use types.Kind
+use parse.files
+use parse.files.File
+use check.heads.Answer
+use check.heads.Fail
+use check.heads.Heads
+use check.heads.Sources
+use check.hir
+use check.hir.Op
+use parse.lexer.StrLit
+use base.names
+use parse.tree
+use parse.tree.NodeKind
+use parse.tree.NONE
+use check.types
+use check.types.Kind
 
 // The bits of an integer of this type, cut off as the type does, with the sign in all upper ones.
 fn wrapped(bits: u128, ty: u32) -> u128 {

@@ -1,15 +1,15 @@
 // Expressions and statements of `compiler/` as `{:?}` of Rust writes those of `crates/ks_syntax`.
 
-use files
-use lexer.Span
-use names
-use names.Names
-use parser.fstr
-use text
+use parse.files
+use parse.lexer.Span
+use base.names
+use base.names.Names
+use parse.fstr
+use base.text
 use tree_text.Shown
-use tree
-use tree.Node
-use tree.NodeKind
+use parse.tree
+use parse.tree.Node
+use parse.tree.NodeKind
 use tree_text.int_of
 use tree_text.push_literal
 use tree_text.push_name

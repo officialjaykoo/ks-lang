@@ -1,12 +1,12 @@
 // What the comparison with the Rust parser (`bench/parser/run.py file-compare`) does not see.
 
-use files
-use files.File
-use lexer
-use lexer.TokenKind
-use names.Names
-use parser.Parser
-use tree.Part
+use parse.files
+use parse.files.File
+use parse.lexer
+use parse.lexer.TokenKind
+use base.names.Names
+use parse.parser.Parser
+use parse.tree.Part
 
 fn parse_types(src: Str, inout names: Names) -> Parser {
     let tokens = lexer.lex(src, &names)

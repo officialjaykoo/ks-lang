@@ -1,18 +1,18 @@
 // What the program may have meant by the name of a method that a type does not have.
 
 use check.reports.BodyError
-use decls
-use decls.STD
-use errors
-use heads.Heads
-use heads.Sources
-use impls
-use names
-use names.Names
-use tree.NodeKind
-use tree.NONE
-use types
-use types.Kind
+use check.decls
+use check.decls.STD
+use base.errors
+use check.heads.Heads
+use check.heads.Sources
+use check.impls
+use base.names
+use base.names.Names
+use parse.tree.NodeKind
+use parse.tree.NONE
+use check.types
+use check.types.Kind
 
 // Names from other languages, and behind the `=` what they may be called here. The first one that the type has is meant. An operator
 // is always one that it has.
