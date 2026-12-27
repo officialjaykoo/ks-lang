@@ -662,6 +662,7 @@ fn check_body<'a>(mono: &mut MonoContext<'a>, modules: &[(usize, &'a Module)], b
 
 fn for_any_type(mut e: ModuleError, body: &GenericBody) -> ModuleError {
     e.message = without_numbers(&e.message);
+    e.hint = e.hint.map(|hint| without_numbers(&hint));
     if e.mod_idx.is_none() {
         // The place in std says nothing to a user.
         e.mod_idx = body.mod_id.checked_sub(1);
@@ -729,11 +730,14 @@ fn try_body<'a>(mono: &mut MonoContext<'a>, modules: &[(usize, &'a Module)], bod
     errors
 }
 
-/// `T` for each `T#12` in `message`.
+/// `T` for each `T#12` in `message`. Any other `#` stays, as in `{x:#x}`.
 fn without_numbers(message: &str) -> String {
     let mut parts = message.split(NUMBER);
     let first = parts.next().unwrap_or_default().to_string();
-    parts.fold(first, |text, part| text + part.trim_start_matches(|c: char| c.is_ascii_digit()))
+    parts.fold(first, |text, part| match part.trim_start_matches(|c: char| c.is_ascii_digit()) {
+        rest if rest.len() == part.len() => text + &NUMBER.to_string() + part,
+        rest => text + rest,
+    })
 }
 
 /// True for errors while running comptime code: a stand-in has no values to run it with. A type in place of
@@ -912,4 +916,13 @@ impl<'a> MonoContext<'a> {
 
 fn names_to_types(generics: &[GenericParam], args: &[Ty]) -> HashMap<String, Ty> {
     generics.iter().map(|g| g.name.clone()).zip(args.iter().cloned()).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn stand_ins_lose_their_numbers_and_nothing_else_does() {
+        assert_eq!(super::without_numbers("`T#0` has no methods, nor `Map[K#1, V#12]`"), "`T` has no methods, nor `Map[K, V]`");
+        assert_eq!(super::without_numbers("write `{x:#x}`"), "write `{x:#x}`");
+    }
 }
