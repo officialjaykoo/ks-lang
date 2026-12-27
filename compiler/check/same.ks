@@ -12,9 +12,9 @@ use check.heads.Heads
 use check.heads.Sources
 use check.hir
 use check.hir.Op
-use check.reports
-use check.reports.BodyError
-use check.reports.Wrong
+use check.mistakes
+use check.mistakes.BodyError
+use check.mistakes.Wrong
 use check.types
 use check.types.Kind
 use parse.files
@@ -51,12 +51,12 @@ impl Checker {
         if item.kind == Kind.FnItem || item.kind == Kind.Closure { return Err(self.wrong(Wrong.UnusedFn, at)) }
         var e = BodyError.new(Wrong.Unused, at.first, at.last)
         e.ty = ty
-        if at.kind == NodeKind.EqualTo { e.number = reports.EQUAL }
+        if at.kind == NodeKind.EqualTo { e.number = mistakes.EQUAL }
         // Without its value, arithmetic does nothing at all, and `x.wrapping_add(4)` neither: to ignore it cannot be what is meant.
         let node = self.body.node(made)
-        if at.kind == NodeKind.Call && (node.op == Op.Call || node.op == Op.CallBuiltin) { e.number = reports.IGNORED }
+        if at.kind == NodeKind.Call && (node.op == Op.Call || node.op == Op.CallBuiltin) { e.number = mistakes.IGNORED }
         if at.kind == NodeKind.MethodCall && node.op == Op.Call {
-            for arg in self.body.list(node.b) { if self.op(arg) == Op.Inout || !exprs.is_number(self.ty(arg)) { e.number = reports.IGNORED } }
+            for arg in self.body.list(node.b) { if self.op(arg) == Op.Inout || !exprs.is_number(self.ty(arg)) { e.number = mistakes.IGNORED } }
         }
         Err(self.fail(e))
     }

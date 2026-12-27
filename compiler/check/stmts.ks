@@ -12,9 +12,9 @@ use check.heads.Sources
 use check.hir
 use check.hir.Op
 use check.impls
-use check.reports
-use check.reports.BodyError
-use check.reports.Wrong
+use check.mistakes
+use check.mistakes.BodyError
+use check.mistakes.Wrong
 use check.types
 use check.types.Kind
 use parse.files.File
@@ -212,8 +212,8 @@ impl Checker {
     // The value of a variable, with the type that is written there or `NONE`.
     fn bound(inout self, inout h: Heads, s: Sources, f: File, written: u32, value: u32) -> Result[u32, Fail] {
         let want = if written == NONE { NONE } else { h.resolve(s, f, self.place(), written)? }
-        let made = self.owned(&h, s, f, value, want, reports.TYPE)?
-        if want != NONE && self.ty(made) != want { return Err(self.mismatch(h, f, value, want, made, reports.TYPE)) }
+        let made = self.owned(&h, s, f, value, want, mistakes.TYPE)?
+        if want != NONE && self.ty(made) != want { return Err(self.mismatch(h, f, value, want, made, mistakes.TYPE)) }
         Ok(made)
     }
 

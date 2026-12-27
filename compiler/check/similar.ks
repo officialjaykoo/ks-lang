@@ -8,7 +8,7 @@ use check.decls.STD
 use check.heads.Heads
 use check.heads.Sources
 use check.impls
-use check.reports.BodyError
+use check.mistakes.BodyError
 use check.types
 use check.types.Kind
 use parse.tree.NodeKind

@@ -9,9 +9,8 @@ use check.heads.Heads
 use check.heads.Sources
 use check.hir
 use check.hir.Op
-use check.reports
-use check.reports.BodyError
-use check.reports.Wrong
+use check.mistakes.BodyError
+use check.mistakes.Wrong
 use check.types
 use check.types.Kind
 use parse.files.File

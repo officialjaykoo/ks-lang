@@ -18,9 +18,9 @@ use check.heads.Spot
 use check.heads.State
 use check.hir
 use check.hir.Op
-use check.reports
-use check.reports.BodyError
-use check.reports.Wrong
+use check.mistakes
+use check.mistakes.BodyError
+use check.mistakes.Wrong
 use check.types
 use check.types.Kind
 use parse.files.File
@@ -669,7 +669,7 @@ impl Checker {
                 var e = BodyError.new(Wrong.Mismatch, at.first, at.last)
                 e.ty = ty
                 e.ty2 = self.ty(place)
-                e.number = reports.ARGUMENT
+                e.number = mistakes.ARGUMENT
                 return Err(self.fail(e))
             }
             return Ok(self.add(Op.Inout, place, 0, ty, at))
@@ -681,7 +681,7 @@ impl Checker {
         if is_local && !is_plain && g.mark != Mark.Move { return Err(self.wrong_arg(Wrong.NeedsMove, f, g)) }
         let made = if known != NONE { known } else { self.expr(&h, s, f, g.value, ty)? }
         if self.ty(made) != ty {
-            let r = self.mismatch(h, f, g.value, ty, made, reports.ARGUMENT)
+            let r = self.mismatch(h, f, g.value, ty, made, mistakes.ARGUMENT)
             match self.pending {
                 Some(e) => {
                     var with_mark = e

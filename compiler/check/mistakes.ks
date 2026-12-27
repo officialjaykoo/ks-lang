@@ -1,0 +1,330 @@
+// What is wrong in a body: a kind with places, names and types. `reports.ks` makes the text at the end.
+
+use base.names
+use check.types
+use parse.tree.NONE
+
+@derive(Copy, Eq, Show)
+pub enum Wrong {
+    // Literals. `name` is the suffix.
+    IntSuffix,
+    FloatSuffix,
+    TooLarge, // for `ty`; `number` is 1 with a `-` in front
+    FStr,
+    // Names.
+    Undefined,
+    Unqualified, // `other` is the enum
+    StdVariant,
+    Twice,
+    // Operators. `number` is that of the operator in `OPERATORS`.
+    OpTypes, // `ty` and `ty2`
+    Arithmetic,
+    Bitwise,
+    ShiftLeft,
+    ShiftAmount, // `ty`
+    Logical,
+    // What `if` and `while` test.
+    NoBool, // `number`: 0 for `if`, 1 for `while`
+    Branches, // `ty` and `ty2`
+    // A `ty` is needed, and there is a `ty2`. `number` says where.
+    Mismatch,
+    ReturnInDefer,
+    ReturnNever,
+    NoReturnValue,
+    FnReturns, // `name` returns `ty2` and not `ty`
+    FnEnds,
+    NoTuple, // `ty`
+    TupleCount, // `number` names for `other` parts
+    // What would quietly do something else.
+    Unused, // `ty`; `number` is `IGNORED`, `EQUAL` or 0
+    UnusedResult, // the same
+    UnusedFn,
+    GuardDropped, // `ty`
+    NeverRuns,
+    SameCondition,
+    ComparedWithItself, // `number` is 1 if that is always true
+    TooFar, // a shift of `ty` by the value `ty2`
+    UselessChecked,
+    Hides,
+    NeverRead, // `number` is 1 for a `type`
+    // Places. `number` of an error with a private field, or with values of a variant, is the row.
+    NoPlace,
+    NoStruct, // `name` of `ty`
+    NoField, // the same
+    PrivateField,
+    CellField,
+    PartOfTemporary, // `ty`
+    NoTupleIndex, // `number` of `ty`
+    TupleEnds, // `number`, and `other` is the length
+    Immutable, // `number` is 1 for a `SliceMut`
+    ReadOnlyPlace, // `name` returns `ty`
+    ChangesTemporary,
+    ReadOnlySlice,
+    WholeElement, // of a `@soa` list
+    ImmutableTarget,
+    NoIndex, // `ty`; `number` is 1 for a value
+    BuiltInArgs,
+    IndexType, // `ty`
+    NoSlice, // `ty`
+    BoundType, // `ty`; `number` is 0 for the start and 1 for the end
+    // Assignments.
+    AssignsItself,
+    AssignType, // as `Mismatch`
+    CompoundNumber,
+    CompoundBits,
+    CompoundShift,
+    NoCompound, // `ty` lacks the trait `name`
+    // Conversions of `ty` to `ty2` with the method `name`.
+    CastArgs,
+    NoCast,
+    CastToChar,
+    LossyCast, // `number` is the prefix that is needed
+    // Loops, and what leaves something.
+    RangeType, // `ty`
+    EmptyRange, // from the value `ty` to `ty2`
+    NoIter, // `ty`; `number` says what would be an iterator: see `ITERATORS`
+    NoTupleItem, // `ty`
+    ItemCount, // `number` names for `other` parts
+    NoLoopToBreak,
+    NoLoopToContinue,
+    BreakInDefer,
+    ContinueInDefer,
+    ErrDeferResult,
+    ReadOnlyBinding,
+    NoColumnView, // `ty` of an `@soa` list has no `name`
+    TryInDefer,
+    NoTry, // `ty`, or the enum `name`
+    TryOption,
+    TryResult,
+    TryFailure, // `ty` and not `ty2`
+    // `match`. `name` is that in the pattern, and `other` that of the type.
+    NoArms,
+    Arms, // `ty` and `ty2`
+    TwiceInPattern,
+    NoBoolValue,
+    NoIntValue,
+    PatternSuffix, // `ty`, and `name` is the suffix
+    NoCharValue,
+    PatternRange, // `ty`; `number` and `node` are the halves of the value
+    NoTupleValue, // `ty`
+    PatternParts, // `number` for `other` parts
+    NoEnumValue, // `ty`
+    NoModule,
+    OtherModule,
+    OtherEnum,
+    OtherType,
+    RestOfVariant,
+    NamedInVariant,
+    VariantParts, // it has `number`, and the pattern `other`
+    NoPatternName,
+    FieldTwice,
+    LeavesOut, // the names from `number` on in `missing`, `other` of them
+    NotCovered, // `ty`; from `number` on in `missing`: the number of variants that no arm names, these, and a value. `name` can grow
+    ArmNotReached, // `number` is 1 if one before it matches everything
+    // Values of types and variants. `other` is the type.
+    NoVariant,
+    NeedsValues,
+    UnknownArgs,
+    UnknownArg, // type parameter `number` of the row `other`; `name` is the variant or `NO_NAME`
+    UnknownStruct,
+    CannotMake, // `name` is private
+    FieldCount, // `number` are expected, and there are `other`
+    ValueCount, // the same
+    SomeNamed,
+    NoFieldOn,
+    NoFieldOnVariant,
+    DuplicateField,
+    FieldType, // `name` has `ty`, and the value `ty2`
+    PartMismatch, // `number` is 0 for a variant and 1 for an array
+    EmptyArray,
+    // Calls. `node` is the value of an argument.
+    UndefinedFn,
+    NamedArgs, // `number` is the row, and `node` the call
+    ArgCount, // as `FieldCount`
+    NeedsInout,
+    NeedsMove,
+    UnexpectedInout,
+    ProgramStart,
+    UnsafeCall,
+    UnsafeC,
+    CTypeArgs,
+    NoTypeArgs,
+    PtrOf,
+    UselessForCall,
+    // Methods. `name` is the method, and `ty` the type of the value.
+    CallsDrop,
+    NoFunctionOn, // `other` is the head of the type
+    OldFromUtf8,
+    FilledCount,
+    FilledType,
+    FilledElement, // `ty` and `ty2`
+    MakesIo, // `name` is the type
+    UnknownTypeArg, // parameter `number` of the impl `other` for the type `node`
+    PrivateMethod, // `number` is its row
+    Ambiguous,
+    UnknownMethod, // `node` is the call, and `number` 1 for an iterator
+    NoLenOfText, // the same
+    NotIterator,
+    UnsafeMethod,
+    MethodCount, // as `FieldCount`
+    MethodTypeArgs, // the same
+    WholeReceiver,
+    ImmutableReceiver, // `name` is the variable, `other` the method, and `number` 1 for a `SliceMut`
+    CopyArgs,
+    NoCopyMethod, // `ty`; `number` is a fix for `Heads`, or `NONE`
+    ReadOnlyElement,
+    TakesColumn,
+    // Operators that call a method: `ty` lacks the trait `name`.
+    NoOperator, // `number` as above
+    NoUnary,
+    IndexTraitType, // `ty` and `ty2`
+    // Functions that return a place.
+    NewValueReturned, // `ty`
+    PlaceType, // `ty` and `ty2`
+    WholeReturned,
+    ByValue, // the parameter `name` of type `ty`
+    PassedOn,
+    // `requires`.
+    RequiresBool, // `ty`
+    RequiresUsize, // `ty`
+    NoProof,
+    NoProofNotEqual,
+    NoProofValue,
+    NoProofElement,
+    NoParam,
+    NoNumber,
+    NoLen,
+    TooLargeToProve,
+}
+
+// The `what` of a `Mismatch`.
+pub comptime let TYPE: u32 = 0
+pub comptime let RETURN: u32 = 1
+pub comptime let ARGUMENT: u32 = 2
+
+@derive(Copy)
+pub type BodyError {
+    pub kind: Wrong,
+    // The function, and the first and last token of the place, counted from its part.
+    pub row: u32,
+    pub first: u32,
+    pub last: u32,
+    pub name: u32,
+    pub other: u32,
+    pub ty: u32,
+    pub ty2: u32,
+    pub number: u32,
+    // The expression in the tree with the wrong type, or `NONE`.
+    pub node: u32,
+    // For a range where one to write in is needed: the type that it is a range of, or `ERROR`, and whether that is a variable that can
+    // change.
+    pub range_of: u32,
+    pub is_mutable: bool,
+    // The statement or expression that ends with the error.
+    pub from: u32,
+    pub to: u32,
+}
+
+impl BodyError {
+    pub fn new(kind: Wrong, first: u32, last: u32) -> BodyError {
+        BodyError(
+            kind: kind, row: NONE, first: first, last: last, name: names.NO_NAME, other: names.NO_NAME, ty: types.ERROR, ty2: types.ERROR, number: 0,
+            node: NONE, range_of: types.ERROR, is_mutable: false, from: first, to: last,
+        )
+    }
+}
+
+// Whether the error may only follow from a type that nobody knows. Rust goes by the code: E0006, E0013 and E0014.
+pub fn may_follow(kind: Wrong) -> bool {
+    match kind {
+        Wrong.TooLarge => false,
+        Wrong.FStr => false,
+        Wrong.Undefined => false,
+        Wrong.StdVariant => false,
+        Wrong.Twice => false,
+        Wrong.Arithmetic => false,
+        Wrong.ReturnInDefer => false,
+        Wrong.FnEnds => false,
+        Wrong.Unused => false,
+        Wrong.UnusedResult => false,
+        Wrong.UnusedFn => false,
+        Wrong.GuardDropped => false,
+        Wrong.NeverRuns => false,
+        Wrong.SameCondition => false,
+        Wrong.ComparedWithItself => false,
+        Wrong.TooFar => false,
+        Wrong.UselessChecked => false,
+        Wrong.Hides => false,
+        Wrong.NeverRead => false,
+        Wrong.PrivateField => false,
+        Wrong.CellField => false,
+        Wrong.Immutable => false,
+        Wrong.ReadOnlyPlace => false,
+        Wrong.ImmutableTarget => false,
+        Wrong.NoIndex => false,
+        Wrong.NoSlice => false,
+        Wrong.AssignsItself => false,
+        Wrong.CompoundNumber => false,
+        Wrong.CompoundBits => false,
+        Wrong.CompoundShift => false,
+        Wrong.NoCompound => false,
+        Wrong.NoCast => false,
+        Wrong.CastToChar => false,
+        Wrong.EmptyRange => false,
+        Wrong.NoIter => false,
+        Wrong.NoLoopToBreak => false,
+        Wrong.NoLoopToContinue => false,
+        Wrong.BreakInDefer => false,
+        Wrong.ContinueInDefer => false,
+        Wrong.ErrDeferResult => false,
+        Wrong.NoColumnView => false,
+        Wrong.TryInDefer => false,
+        Wrong.NoTry => false,
+        Wrong.TryOption => false,
+        Wrong.TryResult => false,
+        Wrong.TryFailure => false,
+        Wrong.NoModule => false,
+        Wrong.FieldTwice => false,
+        Wrong.TwiceInPattern => false,
+        Wrong.NotCovered => false,
+        Wrong.ArmNotReached => false,
+        Wrong.UnknownStruct => false,
+        Wrong.CannotMake => false,
+        Wrong.SomeNamed => false,
+        Wrong.DuplicateField => false,
+        Wrong.UndefinedFn => false,
+        Wrong.NamedArgs => false,
+        Wrong.NeedsInout => false,
+        Wrong.NeedsMove => false,
+        Wrong.UnexpectedInout => false,
+        Wrong.ProgramStart => false,
+        Wrong.UnsafeCall => false,
+        Wrong.UnsafeC => false,
+        Wrong.CTypeArgs => false,
+        Wrong.CallsDrop => false,
+        Wrong.NoFunctionOn => false,
+        Wrong.MakesIo => false,
+        Wrong.PrivateMethod => false,
+        Wrong.UnknownMethod => false,
+        Wrong.NoLenOfText => false,
+        Wrong.NotIterator => false,
+        Wrong.UnsafeMethod => false,
+        Wrong.WholeElement => false,
+        Wrong.WholeReceiver => false,
+        Wrong.ImmutableReceiver => false,
+        Wrong.NoCopyMethod => false,
+        Wrong.ReadOnlyElement => false,
+        Wrong.TakesColumn => false,
+        Wrong.NoOperator => false,
+        Wrong.NoUnary => false,
+        Wrong.NewValueReturned => false,
+        Wrong.WholeReturned => false,
+        Wrong.ByValue => false,
+        Wrong.PassedOn => false,
+        _ => true,
+    }
+}
+
+// The `number` of an `Unused` that may be meant, and for `==`.
+pub comptime let IGNORED: u32 = 1
+pub comptime let EQUAL: u32 = 2

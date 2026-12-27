@@ -11,9 +11,8 @@ use check.hir.Op
 use check.lookup
 use check.lookup.Found
 use check.methods.Written
-use check.reports
-use check.reports.BodyError
-use check.reports.Wrong
+use check.mistakes.BodyError
+use check.mistakes.Wrong
 use check.types
 use parse.files.File
 use parse.tree

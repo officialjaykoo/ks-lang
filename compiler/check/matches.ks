@@ -15,9 +15,9 @@ use check.heads.Heads
 use check.heads.Sources
 use check.hir
 use check.hir.Op
-use check.reports
-use check.reports.BodyError
-use check.reports.Wrong
+use check.mistakes
+use check.mistakes.BodyError
+use check.mistakes.Wrong
 use check.types
 use check.types.Kind
 use parse.files.File
@@ -127,7 +127,7 @@ impl Checker {
             let has_open = self.is_open || is_open(r)
             self.is_open |= was_open
             match self.pending {
-                Some(e) => { if failed && want == NONE && reports.may_follow(e.kind) { self.pending = None } }
+                Some(e) => { if failed && want == NONE && mistakes.may_follow(e.kind) { self.pending = None } }
                 None => {}
             }
             // Rust stops at some errors that an open arm hides.

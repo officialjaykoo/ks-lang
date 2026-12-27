@@ -28,10 +28,10 @@ use check.impls
 use check.lookup
 use check.lookup.Found
 use check.lookup.Method
+use check.mistakes
+use check.mistakes.BodyError
+use check.mistakes.Wrong
 use check.places
-use check.reports
-use check.reports.BodyError
-use check.reports.Wrong
 use check.types
 use check.types.Kind
 use parse.files.File
@@ -842,7 +842,7 @@ impl Checker {
         self.waiting.truncate(types)
         self.waiting.push(receiver)
         let made = self.expr(&h, s, f, arg, of)?
-        if self.ty(made) != of { return Err(self.mismatch(h, f, arg, of, made, reports.ARGUMENT)) }
+        if self.ty(made) != of { return Err(self.mismatch(h, f, arg, of, made, mistakes.ARGUMENT)) }
         let written = self.node(f, arg)
         if written.kind == NodeKind.Checked { self.marked.push(MarkedArg(row: self.body.row, callee: row, number: 1, first: written.first, last: written.last)) }
         self.waiting.push(made)

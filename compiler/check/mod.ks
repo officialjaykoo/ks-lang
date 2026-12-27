@@ -26,10 +26,10 @@ use check.loops.Virtual
 use check.matches
 use check.matches.OpenMatch
 use check.methods
+use check.mistakes
+use check.mistakes.BodyError
+use check.mistakes.Wrong
 use check.places
-use check.reports
-use check.reports.BodyError
-use check.reports.Wrong
 use check.requires
 use check.same
 use check.stmts
@@ -514,7 +514,7 @@ impl Checker {
         let point = self.point(h)
         let r = self.expr(&h, s, f, id, want)
         match self.pending {
-            Some(e) => { if !knows_type && reports.may_follow(e.kind) { self.pending = None } }
+            Some(e) => { if !knows_type && mistakes.may_follow(e.kind) { self.pending = None } }
             None => {}
         }
         let _ = self.settle(&h, point, r, self.node(f, id))
@@ -573,7 +573,7 @@ impl Checker {
         var ty = types.UNIT
         if tail != NONE {
             let point = self.point(h)
-            let r = self.owned(&h, s, f, tail, want, reports.TYPE)
+            let r = self.owned(&h, s, f, tail, want, mistakes.TYPE)
             if !self.settle(&h, point, r, self.node(f, tail)) {
                 self.leave(scope)
                 self.waiting.truncate(base)

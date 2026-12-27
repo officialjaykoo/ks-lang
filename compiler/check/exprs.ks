@@ -10,9 +10,9 @@ use check.heads.Heads
 use check.heads.Place
 use check.heads.Sources
 use check.hir.Op
-use check.reports
-use check.reports.BodyError
-use check.reports.Wrong
+use check.mistakes
+use check.mistakes.BodyError
+use check.mistakes.Wrong
 use check.types
 use check.types.Kind
 use parse.files
@@ -455,8 +455,8 @@ impl Checker {
             if result != types.UNIT { return Err(self.wrong(Wrong.NoReturnValue, node)) }
             return Ok(self.add(Op.Return, NONE, 0, result, node))
         }
-        let made = self.owned(&h, s, f, node.a, result, reports.RETURN)?
-        if self.ty(made) != result { return Err(self.mismatch(h, f, node.a, result, made, reports.RETURN)) }
+        let made = self.owned(&h, s, f, node.a, result, mistakes.RETURN)?
+        if self.ty(made) != result { return Err(self.mismatch(h, f, node.a, result, made, mistakes.RETURN)) }
         Ok(self.add(Op.Return, made, 0, result, node))
     }
 }

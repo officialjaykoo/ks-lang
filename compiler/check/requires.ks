@@ -16,9 +16,8 @@ use check.hir.Op
 use check.hir.Term
 use check.impls
 use check.loops
-use check.reports
-use check.reports.BodyError
-use check.reports.Wrong
+use check.mistakes.BodyError
+use check.mistakes.Wrong
 use check.types
 use check.types.Kind
 use parse.files.File
