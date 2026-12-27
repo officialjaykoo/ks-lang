@@ -99,7 +99,7 @@ impl Bytes {
     }
 }
 
-// --- Str / String iterators (`Chars`, `Lines`, `Split`) ---
+// --- Str / String iterators (`Chars`, `CharIndices`, `Lines`, `Split`) ---
 
 @lang(Chars, second_class) pub type Chars {
     ptr: *u8,
@@ -155,6 +155,21 @@ impl Iter for Chars {
             ),
         )
         Some(cp.wrapping_to_u32().try_to_char().unwrap())
+    }
+}
+
+pub type CharIndices {
+    chars: Chars,
+}
+
+impl Iter for CharIndices {
+    type Item = (usize, char)
+    fn next(inout self) -> Option[(usize, char)] {
+        let at = self.chars.idx
+        match self.chars.next() {
+            Some(c) => Some((at, c)),
+            None => None,
+        }
     }
 }
 
@@ -218,6 +233,11 @@ impl Str {
         Chars(ptr: __str_raw_ptr(self), idx: 0usize, len: __str_len(self))
     }
 
+    /// The characters, each with the byte offset where it starts.
+    pub fn char_indices(self) -> CharIndices {
+        CharIndices(chars: self.chars())
+    }
+
     pub fn bytes(self) -> SliceIter[u8] {
         SliceIter[u8](ptr: __str_raw_ptr(self), idx: 0usize, len: __str_len(self))
     }
@@ -241,6 +261,11 @@ impl Str {
 impl String {
     pub fn chars(self) -> Chars {
         self.as_str().chars()
+    }
+
+    /// The characters, each with the byte offset where it starts.
+    pub fn char_indices(self) -> CharIndices {
+        self.as_str().char_indices()
     }
 
     pub fn bytes(self) -> SliceIter[u8] {

@@ -220,6 +220,47 @@ impl u8 {
     pub fn shr(self, bits: u8) -> u8 { __bit_shr_u8(self, bits) }
 }
 
+// The classes of ASCII, once for `u8` and `char`. `| 32` makes a small letter of a capital one, and a letter
+// of nothing else.
+fn __ascii_digit(c: u32) -> bool { c >= 48u32 && c <= 57u32 }
+fn __ascii_upper(c: u32) -> bool { c >= 65u32 && c <= 90u32 }
+fn __ascii_lower(c: u32) -> bool { c >= 97u32 && c <= 122u32 }
+fn __ascii_letter(c: u32) -> bool { __ascii_lower(c | 32u32) }
+fn __ascii_hexdigit(c: u32) -> bool {
+    let low = c | 32u32
+    __ascii_digit(c) || (low >= 97u32 && low <= 102u32)
+}
+
+impl u8 {
+    /// `0` to `9`.
+    pub fn is_ascii_digit(self) -> bool { __ascii_digit(self.to_u32()) }
+    /// `0` to `9`, `a` to `f` or `A` to `F`.
+    pub fn is_ascii_hexdigit(self) -> bool { __ascii_hexdigit(self.to_u32()) }
+    /// `a` to `z` or `A` to `Z`.
+    pub fn is_ascii_alphabetic(self) -> bool { __ascii_letter(self.to_u32()) }
+    /// `a` to `z`, `A` to `Z` or `0` to `9`.
+    pub fn is_ascii_alphanumeric(self) -> bool { __ascii_letter(self.to_u32()) || __ascii_digit(self.to_u32()) }
+    /// `A` to `Z`.
+    pub fn is_ascii_uppercase(self) -> bool { __ascii_upper(self.to_u32()) }
+    /// `a` to `z`.
+    pub fn is_ascii_lowercase(self) -> bool { __ascii_lower(self.to_u32()) }
+}
+
+impl char {
+    /// `0` to `9`.
+    pub fn is_ascii_digit(self) -> bool { __ascii_digit(self.to_u32()) }
+    /// `0` to `9`, `a` to `f` or `A` to `F`.
+    pub fn is_ascii_hexdigit(self) -> bool { __ascii_hexdigit(self.to_u32()) }
+    /// `a` to `z` or `A` to `Z`.
+    pub fn is_ascii_alphabetic(self) -> bool { __ascii_letter(self.to_u32()) }
+    /// `a` to `z`, `A` to `Z` or `0` to `9`.
+    pub fn is_ascii_alphanumeric(self) -> bool { __ascii_letter(self.to_u32()) || __ascii_digit(self.to_u32()) }
+    /// `A` to `Z`.
+    pub fn is_ascii_uppercase(self) -> bool { __ascii_upper(self.to_u32()) }
+    /// `a` to `z`.
+    pub fn is_ascii_lowercase(self) -> bool { __ascii_lower(self.to_u32()) }
+}
+
 impl bool {
     pub fn bit_and(self, rhs: bool) -> bool { __bit_and_bool(self, rhs) }
     pub fn bit_or(self, rhs: bool) -> bool { __bit_or_bool(self, rhs) }

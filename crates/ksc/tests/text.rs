@@ -185,6 +185,25 @@ fn cuts(inout s: u64, inout out: String) {
     assert(t.strip_prefix("pre.").unwrap() == "mid.post" && t.strip_suffix(".post").unwrap() == "pre.mid" && t.strip_prefix("x").is_none())
 }
 
+fn classes(inout out: String) {
+    for i in 0u32..256u32 {
+        let b = i.wrapping_to_u8()
+        out.write_format(f"{b.is_ascii_digit()} {b.is_ascii_hexdigit()} {b.is_ascii_alphabetic()} {b.is_ascii_alphanumeric()} {b.is_ascii_uppercase()} {b.is_ascii_lowercase()}\n")
+    }
+    // ASCII, then the characters whose low bits are those of an ASCII letter or digit.
+    for from in [0u32, 0x100u32, 0x2100u32, 0xFF00u32, 0x10000u32, 0x10FF00u32][..] {
+        for i in 0u32..256u32 {
+            let c = (from + i).try_to_char().unwrap()
+            out.write_format(f"{c.is_ascii_digit()} {c.is_ascii_hexdigit()} {c.is_ascii_alphabetic()} {c.is_ascii_alphanumeric()} {c.is_ascii_uppercase()} {c.is_ascii_lowercase()}\n")
+        }
+    }
+}
+
+fn indices(t: Str, inout out: String) {
+    for (i, c) in t.char_indices() { out.write_format(f"{i}{c} ") }
+    out.push_str("\n")
+}
+
 fn characters(inout s: u64, inout out: String) {
     var all = String.new()
     var ascii = String.new()
@@ -213,6 +232,17 @@ fn characters(inout s: u64, inout out: String) {
         }
     }
     out.write_format(f"{all.byte_len()} {good}\n{all}\n")
+    for t in ["", "a", "é", "€", "🦀", "aé€🦀z", "🦀€éa"][..] { indices(t, &out) }
+    // On a `String`, and on a part of it, where the offsets start at 0 again.
+    var last = 0usize
+    for (i, c) in all.char_indices() {
+        out.write_format(f"{i}:{c.to_u32()} ")
+        last = i
+    }
+    indices(all.as_str()[checked last..], &out)
+    var it = all.char_indices()
+    while it.next().is_some() {}
+    assert(it.next().is_none() && all.char_indices().count() == all.count_chars())
 }
 
 // Texts of all lengths that are integers, or nearly.
@@ -258,6 +288,7 @@ fn main() {
     numbers(&s, &out)
     texts(&s, &out)
     cuts(&s, &out)
+    classes(&out)
     characters(&s, &out)
     BlockingIo.new().print(out.as_str())
     // Without a buffer that grows.
@@ -297,6 +328,18 @@ fn cut(t: &str, w: &str, out: &mut String) {
     }
     for p in [t.split_once(w), t.rsplit_once(w)] {
         out.push_str(&p.map_or("none ".into(), |(a, b)| format!("[{a}|{b}]")));
+    }
+    out.push('\n');
+}
+
+fn classes(of: [bool; 6], out: &mut String) {
+    out.push_str(&of.map(|x| x.to_string()).join(" "));
+    out.push('\n');
+}
+
+fn indices(t: &str, out: &mut String) {
+    for (i, c) in t.char_indices() {
+        write!(out, "{i}{c} ").unwrap();
     }
     out.push('\n');
 }
@@ -408,6 +451,16 @@ fn expected() -> String {
         cut(&t, &w, &mut out);
     }
 
+    for b in 0..=255u8 {
+        classes([b.is_ascii_digit(), b.is_ascii_hexdigit(), b.is_ascii_alphabetic(), b.is_ascii_alphanumeric(), b.is_ascii_uppercase(), b.is_ascii_lowercase()], &mut out);
+    }
+    for from in [0, 0x100, 0x2100, 0xFF00, 0x10000, 0x10FF00] {
+        for i in 0..256 {
+            let c = char::from_u32(from + i).unwrap();
+            classes([c.is_ascii_digit(), c.is_ascii_hexdigit(), c.is_ascii_alphabetic(), c.is_ascii_alphanumeric(), c.is_ascii_uppercase(), c.is_ascii_lowercase()], &mut out);
+        }
+    }
+
     let mut all = String::new();
     for i in 0..4000u64 {
         let c = (next(s) % [0x7F, 0x7FF, 0xD7FF, 0x10FFFF][i as usize % 4]) as u32;
@@ -425,6 +478,13 @@ fn expected() -> String {
         }
     }
     writeln!(out, "{} {good}\n{all}", all.len()).unwrap();
+    for t in ["", "a", "é", "€", "🦀", "aé€🦀z", "🦀€éa"] {
+        indices(t, &mut out);
+    }
+    for (i, c) in all.char_indices() {
+        write!(out, "{i}:{} ", c as u32).unwrap();
+    }
+    indices(&all[all.char_indices().last().unwrap().0..], &mut out);
     writeln!(out, "{:.1} {:.120} {:>8.1}", 1e300, -1.5, 2.5).unwrap();
 
     let others = [" ", "+", "-", "/", ":", "0", "a", "\n", "é", ".", "\t", "€"];
