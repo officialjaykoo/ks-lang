@@ -459,7 +459,7 @@ impl<'a> ComptimeEval<'a> {
                 }
             }
             HirExprKind::FloatLit(f) => Ok(Flow::Val(ComptimeVal::Float {
-                bits: f.to_bits(),
+                bits: if expr.ty == Ty::F32 { f64::from(*f as f32) } else { *f }.to_bits(),
                 ty: expr.ty.clone(),
             })),
             HirExprKind::BoolLit(b) => Ok(Flow::Val(ComptimeVal::Bool(*b))),
@@ -604,7 +604,7 @@ impl<'a> ComptimeEval<'a> {
                     Flow::Val(v) => v,
                     other => return Ok(other),
                 };
-                match eval_try_cast(v, to) {
+                match eval_try_cast(v, to, expr.span)? {
                     Some(ok) => Ok(Flow::Val(ComptimeVal::Enum {
                         enum_id: *option_enum_id,
                         variant_idx: 0,
@@ -1322,13 +1322,16 @@ fn eval_cast(v: ComptimeVal, to: &Ty, _kind: CastKind, span: Span) -> Result<Com
             ty: to.clone(),
         })
     } else if to.is_float() {
+        // Straight to `f32`: through `f64` it would be rounded twice.
+        let single = *to == Ty::F32;
         let f: f64 = match v {
-            ComptimeVal::Int { val, .. } => val as f64,
-            ComptimeVal::UInt { val, .. } => val as f64,
+            ComptimeVal::Int { val, .. } => if single { val as f32 as f64 } else { val as f64 },
+            ComptimeVal::UInt { val, .. } => if single { val as f32 as f64 } else { val as f64 },
+            ComptimeVal::Char(c) => f64::from(c),
             ComptimeVal::Float { bits, .. } => f64::from_bits(bits),
             _ => return Err(err("comptime error: invalid cast to float", span)),
         };
-        let f = if *to == Ty::F32 { (f as f32) as f64 } else { f };
+        let f = if single { (f as f32) as f64 } else { f };
         Ok(ComptimeVal::Float {
             bits: f.to_bits(),
             ty: to.clone(),
@@ -1346,56 +1349,39 @@ fn eval_cast(v: ComptimeVal, to: &Ty, _kind: CastKind, span: Span) -> Result<Com
     }
 }
 
-fn eval_try_cast(v: ComptimeVal, to: &Ty) -> Option<ComptimeVal> {
-    if *to == Ty::Char {
-        let code: u32 = match v {
-            ComptimeVal::UInt { val, .. } => u32::try_from(val).ok()?,
-            ComptimeVal::Int { val, .. } => u32::try_from(val).ok()?,
-            ComptimeVal::Char(c) => c,
-            _ => return None,
-        };
-        char::from_u32(code).map(|c| ComptimeVal::Char(c as u32))
-    } else if to.is_signed_int() {
-        let bits = to.int_bits()?;
-        let (min, max) = if bits == 128 {
-            (i128::MIN, i128::MAX)
-        } else {
-            (-(1i128 << (bits - 1)), (1i128 << (bits - 1)) - 1)
-        };
-        let val = match v {
-            ComptimeVal::Int { val, .. } => val,
-            ComptimeVal::UInt { val, .. } => i128::try_from(val).ok()?,
-            _ => return None,
-        };
-        if val >= min && val <= max {
-            Some(ComptimeVal::Int {
-                val,
-                ty: to.clone(),
-            })
-        } else {
-            None
-        }
-    } else if to.is_unsigned_int() {
-        let bits = to.int_bits()?;
-        let max = if bits == 128 {
-            u128::MAX
-        } else {
-            (1u128 << bits) - 1
-        };
-        let val = match v {
-            ComptimeVal::UInt { val, .. } => val,
-            ComptimeVal::Int { val, .. } => u128::try_from(val).ok()?,
-            _ => return None,
-        };
-        if val <= max {
-            Some(ComptimeVal::UInt {
-                val,
-                ty: to.clone(),
-            })
-        } else {
-            None
+/// `try_to_T`: `None` if the value does not fit. `emit_try_cast_value` of `ks_codegen` is the same at run time.
+fn eval_try_cast(v: ComptimeVal, to: &Ty, span: Span) -> Result<Option<ComptimeVal>, SemaError> {
+    let no_check = || err(format!("internal error: no range check for `try_to` from `{v:?}` to `{to:?}`"), span);
+    let fits = if let ComptimeVal::Float { bits, .. } = &v {
+        let f = f64::from_bits(*bits);
+        match to {
+            Ty::F64 => true,
+            // An infinity stays one and NaN stays NaN; a number must not become infinite.
+            Ty::F32 => !f.is_finite() || (f as f32).is_finite(),
+            _ => {
+                let (min, end) = to.float_range().ok_or_else(no_check)?;
+                f >= min && f < end && !(*to == Ty::Char && (0xD800 as f64..0xE000 as f64).contains(&f))
+            }
         }
     } else {
-        None
-    }
+        let (signed, unsigned) = match &v {
+            ComptimeVal::Int { val, .. } => (Some(*val), u128::try_from(*val).ok()),
+            ComptimeVal::UInt { val, .. } => (i128::try_from(*val).ok(), Some(*val)),
+            ComptimeVal::Char(c) => (Some(i128::from(*c)), Some(u128::from(*c))),
+            _ => return Err(no_check()),
+        };
+        match to {
+            Ty::F64 => true,
+            Ty::F32 => unsigned.is_none_or(|n| (n as f32).is_finite()),
+            Ty::Char => unsigned.and_then(|n| u32::try_from(n).ok()).and_then(char::from_u32).is_some(),
+            _ if to.is_signed_int() => signed.is_some_and(|n| truncate_signed(n, to) == n),
+            _ if to.is_unsigned_int() => unsigned.is_some_and(|n| truncate_unsigned(n, to) == n),
+            _ => return Err(no_check()),
+        }
+    };
+    Ok(match v {
+        _ if !fits => None,
+        ComptimeVal::Float { bits, .. } if *to == Ty::Char => Some(ComptimeVal::Char(f64::from_bits(bits) as u32)),
+        v => Some(eval_cast(v, to, CastKind::Normal, span)?),
+    })
 }

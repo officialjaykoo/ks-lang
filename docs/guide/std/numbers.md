@@ -44,7 +44,7 @@ built in: bool
 built in: char  // one Unicode character
     to_u32(self) -> u32  // its number; also to the other types with room for 21 bits, such as `to_i64` and `to_usize`
     wrapping_to_u8(self) -> u8  // keeps the low bits of its number, which is all of it for an ASCII character
-    try_to_u8(self) -> Option[u8]  // write `c.to_u32().try_to_u8()`: on a `char` itself it does not check the range yet and is never `None`
+    try_to_u8(self) -> Option[u8]  // `None` if its number does not fit
     copy(self) -> char  // the same value; `let b = a` copies too
 built in: numbers  // the number types
     to_i64(self) -> i64  // to a type that has every value of this one, or from integer to float; also for the other types
@@ -89,7 +89,7 @@ fn test_char() {
     let c = 'é'
     assert(c.to_u32() == 233u32 && c.to_u32().try_to_char().unwrap() == c.copy())
     assert('a'.wrapping_to_u8() == 97u8 && 97u8.to_char() == 'a')
-    assert('A'.try_to_u8().unwrap() == 65u8 && '€'.to_u32().try_to_u8().is_none())
+    assert('A'.try_to_u8().unwrap() == 65u8 && '€'.try_to_u8().is_none())
 }
 
 @test

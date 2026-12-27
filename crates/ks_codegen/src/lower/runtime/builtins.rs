@@ -121,6 +121,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     }
 
 
+    /// `try_to_T`: `None` if the value does not fit. `eval_try_cast` of `ks_sema` is the same at compile time.
     pub(in crate::lower) fn emit_try_cast_value(
         &mut self,
         v: BasicValueEnum<'ctx>,
@@ -128,7 +129,13 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         to: &Ty,
         option_enum_id: usize,
     ) -> Result<BasicValueEnum<'ctx>, CodegenError> {
-        let in_range: IntValue<'ctx> = if from_ty.is_int() && (to.is_int() || *to == Ty::Char) {
+        let from_whole = from_ty.is_int() || *from_ty == Ty::Char;
+        let always_fits = from_ty == to
+            || from_whole && (*to == Ty::F64 || *to == Ty::F32 && *from_ty != Ty::U128)
+            || *from_ty == Ty::F32 && *to == Ty::F64;
+        let in_range: IntValue<'ctx> = if always_fits {
+            self.ctx.bool_type().const_int(1, false)
+        } else if from_whole && (to.is_int() || *to == Ty::Char) {
             let i128_t = self.ctx.i128_type();
             let iv = v.into_int_value();
             let wide = if from_ty.int_bits().unwrap() < 128 {
@@ -213,10 +220,32 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 };
                 self.builder.build_and(ge_min, le_max, "in_rng").map_err(b_err)?
             }
-        } else if from_ty.is_float() && to.is_int() {
+        } else if *from_ty == Ty::U128 && *to == Ty::F32 {
+            // From here on the nearest `f32` is infinite.
+            let end = self.ctx.i128_type().const_int_arbitrary_precision(&[0, (F32_END as u128 >> 64) as u64]);
+            self.builder.build_int_compare(IntPredicate::ULT, v.into_int_value(), end, "lt_f32").map_err(b_err)?
+        } else if *from_ty == Ty::F64 && *to == Ty::F32 {
+            // An infinity stays one and NaN stays NaN; a number must not become infinite.
+            let fv = v.into_float_value();
+            let at = |f: f64| fv.get_type().const_float(f);
+            let tests = [
+                (FloatPredicate::ULT, F32_END, "lt_f32"),
+                (FloatPredicate::UGT, -F32_END, "gt_f32"),
+                (FloatPredicate::OEQ, f64::INFINITY, "inf"),
+                (FloatPredicate::OEQ, f64::NEG_INFINITY, "neg_inf"),
+            ];
+            let mut ok = Vec::new();
+            for (pred, bound, name) in tests {
+                ok.push(self.builder.build_float_compare(pred, fv, at(bound), name).map_err(b_err)?);
+            }
+            let finite = self.builder.build_and(ok[0], ok[1], "finite").map_err(b_err)?;
+            let infinite = self.builder.build_or(ok[2], ok[3], "infinite").map_err(b_err)?;
+            self.builder.build_or(finite, infinite, "f_ok").map_err(b_err)?
+        } else if from_ty.is_float()
+            && let Some((min_f, end_f)) = to.float_range()
+        {
             let fv = v.into_float_value();
             let ft = fv.get_type();
-            let (min_f, max_excl_f) = float_excl_bounds_for_int(to);
             let ord = self
                 .builder
                 .build_float_compare(FloatPredicate::ORD, fv, fv, "ord")
@@ -227,12 +256,20 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 .map_err(b_err)?;
             let lt = self
                 .builder
-                .build_float_compare(FloatPredicate::OLT, fv, ft.const_float(max_excl_f), "flt")
+                .build_float_compare(FloatPredicate::OLT, fv, ft.const_float(end_f), "flt")
                 .map_err(b_err)?;
             let a = self.builder.build_and(ord, ge, "fa").map_err(b_err)?;
-            self.builder.build_and(a, lt, "f_ok").map_err(b_err)?
+            let fits = self.builder.build_and(a, lt, "f_ok").map_err(b_err)?;
+            if *to == Ty::Char {
+                let below = self.builder.build_float_compare(FloatPredicate::OLT, fv, ft.const_float(0xD800 as f64), "lt_sur");
+                let above = self.builder.build_float_compare(FloatPredicate::OGE, fv, ft.const_float(0xE000 as f64), "ge_sur");
+                let not_sur = self.builder.build_or(below.map_err(b_err)?, above.map_err(b_err)?, "not_sur").map_err(b_err)?;
+                self.builder.build_and(fits, not_sur, "c_ok").map_err(b_err)?
+            } else {
+                fits
+            }
         } else {
-            self.ctx.bool_type().const_int(1, false)
+            return Err(CodegenError(format!("internal error: no range check for `try_to` from `{from_ty:?}` to `{to:?}`")));
         };
 
         let ety = self.enum_types[option_enum_id];
@@ -272,6 +309,9 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     }
 }
 
+/// 2^128 - 2^103, half a step above the largest `f32`: from here on a number rounds to infinity.
+const F32_END: f64 = 340282356779733661637539395458142568448.0;
+
 fn i128_const<'ctx>(ctx: &'ctx inkwell::context::Context, val: i128) -> IntValue<'ctx> {
     let bits = val as u128;
     ctx.i128_type()
@@ -291,26 +331,5 @@ fn int_bounds_i128(ty: &Ty) -> (i128, i128) {
         Ty::U64 | Ty::Usize => (0, u64::MAX as i128),
         Ty::U128 => (0, i128::MAX),
         _ => (0, 0),
-    }
-}
-
-/// Exact power-of-two `(min_inclusive, max_exclusive)` bounds for float-to-int `try_to_*`.
-/// Using strict `fv < max_exclusive` avoids IEEE 754 round-up UB where `MAX as f64 == 2^N`.
-fn float_excl_bounds_for_int(ty: &Ty) -> (f64, f64) {
-    match ty {
-        Ty::I8 => (-128.0, 128.0),
-        Ty::I16 => (-32768.0, 32768.0),
-        Ty::I32 => (-2147483648.0, 2147483648.0),
-        Ty::I64 | Ty::Isize => (-9223372036854775808.0, 9223372036854775808.0),
-        Ty::I128 => (
-            -170141183460469231731687303715884105728.0,
-            170141183460469231731687303715884105728.0,
-        ),
-        Ty::U8 => (0.0, 256.0),
-        Ty::U16 => (0.0, 65536.0),
-        Ty::U32 | Ty::Char => (0.0, 4294967296.0),
-        Ty::U64 | Ty::Usize => (0.0, 18446744073709551616.0),
-        Ty::U128 => (0.0, 340282366920938463463374607431768211456.0),
-        _ => (0.0, 0.0),
     }
 }

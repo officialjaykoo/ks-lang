@@ -194,6 +194,18 @@ impl Ty {
         })
     }
 
+    /// The floats that fit in this integer type or in `char`, once cut off toward zero: from the first
+    /// one to before the second one. Both are exact. For `char` the surrogates in between do not fit.
+    pub fn float_range(&self) -> Option<(f64, f64)> {
+        let two_to = |bits: u32| 2f64.powi(bits as i32);
+        Some(match self {
+            Ty::Char => (0.0, 0x110000 as f64),
+            _ if self.is_signed_int() => (-two_to(self.int_bits()? - 1), two_to(self.int_bits()? - 1)),
+            _ if self.is_unsigned_int() => (0.0, two_to(self.int_bits()?)),
+            _ => return None,
+        })
+    }
+
     pub fn is_aggregate(&self) -> bool {
         matches!(
             self,

@@ -105,6 +105,13 @@ fn main() { }
 }
 
 #[test]
+fn a_private_trait_of_std_is_not_suggested() {
+    let src = "fn main() {\n    7.foo()\n    7u8.bit()\n}\n";
+    let all = "`i64` has: `debug`, `hash`, `show`, `wrapping_add`, `wrapping_mul`, `wrapping_neg`, `wrapping_sub`\"";
+    assert_hints("private_trait", src, &[("E0004", all), ("E0004", "`u8` has: `bit_and`, `bit_or`, `debug`")]);
+}
+
+#[test]
 fn an_unknown_simd_name_suggests_what_is_there() {
     let src = r#"fn main() {
     let v = Simd[f32, 8].splat(1.0f32)

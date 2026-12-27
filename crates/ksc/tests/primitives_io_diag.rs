@@ -166,6 +166,66 @@ fn test_blocking_io_files() {{
     assert_eq!(written, "hello_ks_io");
 }
 
+/// What `try_to_T` has to give, as lines `assert(..)`.
+fn try_casts() -> String {
+    let mut out = String::new();
+    macro_rules! chars_to {
+        ($($t:ident)*) => {$(
+            // The last character that fits, the first that does not, and the last of all.
+            let last = u32::try_from($t::MAX).unwrap_or(u32::MAX).min(0x10FFFF);
+            for n in [0, last, (last + 1).min(0x10FFFF), 0x10FFFF] {
+                let t = stringify!($t);
+                out += &match $t::try_from(n) {
+                    Ok(v) => format!("    assert(c({n}u32).try_to_{t}().unwrap() == {v}{t})\n"),
+                    Err(_) => format!("    assert(c({n}u32).try_to_{t}().is_none())\n"),
+                };
+            }
+        )*};
+    }
+    chars_to!(i8 i16 i32 i64 i128 isize u8 u16 u32 u64 u128 usize);
+
+    // Half a step above the largest `f32`: what is below rounds to it, the rest to infinity.
+    let end = 2f64.powi(128) - 2f64.powi(103);
+    let (below, whole) = (end.next_down(), end as u128);
+    out += &format!(
+        "    let inf = 1.0e300 * 1.0e300
+    let nan = inf - inf
+    assert(c(0x10FFFFu32).try_to_f32().unwrap() == 1114111.0f32 && c(65u32).try_to_f64().unwrap() == 65.0)
+    assert(c(233u32).try_to_char().unwrap() == c(233u32))
+    assert(65.9.try_to_char().unwrap() == c(65u32) && 65.0f32.try_to_char().unwrap() == c(65u32))
+    assert(1114111.0.try_to_char().unwrap() == c(0x10FFFFu32) && 1114112.0.try_to_char().is_none())
+    assert(55295.0.try_to_char().is_some() && 55296.0.try_to_char().is_none())
+    assert(57343.0.try_to_char().is_none() && 57344.0.try_to_char().is_some())
+    assert((-1.0).try_to_char().is_none() && nan.try_to_char().is_none() && inf.try_to_char().is_none())
+    assert({below:?}.try_to_f32().unwrap() == {:?}f32 && {end:?}.try_to_f32().is_none())
+    assert((-{below:?}).try_to_f32().is_some() && (-{end:?}).try_to_f32().is_none())
+    assert(inf.try_to_f32().is_some() && (-inf).try_to_f32().is_some() && nan.try_to_f32().is_some())
+    assert(0.1.try_to_f32().unwrap() == 0.1f32 && 0.1f32.try_to_f64().unwrap() != 0.1 && 0.1.try_to_f64().unwrap() == 0.1)
+    assert({}u128.try_to_f32().unwrap() == {:?}f32 && {whole}u128.try_to_f32().is_none())
+    assert({whole}u128.try_to_f64().is_some() && (-1).try_to_f32().unwrap() == -1.0f32)
+    assert(18014399583223809.try_to_f32().unwrap() == 18014400656965632.0f32)
+    assert(255.9.try_to_u8().unwrap() == 255u8 && 256.0.try_to_u8().is_none() && (-1.0).try_to_u8().is_none())
+    assert((-128.0).try_to_i8().unwrap() == -128i8 && 128.0.try_to_i8().is_none() && nan.try_to_i64().is_none())
+    assert(9223372036854775808.0.try_to_i64().is_none() && 1.0e30f32.try_to_i128().is_some())
+    assert({:?}f32.try_to_u128().is_some() && {end:?}.try_to_u128().is_some() && inf.try_to_u128().is_none())\n",
+        f32::MAX, whole - 1, f32::MAX, f32::MAX,
+    );
+    out
+}
+
+#[test]
+fn try_to_gives_none_for_what_does_not_fit_also_at_compile_time() {
+    let dir = std::env::temp_dir().join(format!("ks_try_to_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("t.ks");
+    let casts = try_casts();
+    let src = format!("fn c(n: u32) -> char {{ n.try_to_char().unwrap() }}\nfn casts() {{\n{casts}}}\ncomptime {{ casts() }}\nfn main() {{ casts() }}\n");
+    std::fs::write(&file, src).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_ksc")).arg("run").arg(&file).output().unwrap();
+    assert!(out.status.success(), "{}\n{casts}", String::from_utf8_lossy(&out.stderr));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn ksc_run_blocking_io_stdin_and_println() {
     let tmp = std::env::temp_dir().join("ks_stage1_m9_stdin");
