@@ -1791,6 +1791,47 @@ fn main() {
     );
 }
 
+/// Nothing is asked of a value of a variant, whatever its name is.
+#[test]
+fn checked_means_nothing_in_a_variant() {
+    check_cases(
+        r##"=== bare | E0047 & nothing about this value is checked
+fn main() { let _: Option[i64] = Some(checked 1) }
+=== with_type | E0047 & nothing about this value is checked
+fn main() { let _: Option[i64] = Option.Some(checked 1) }
+"##,
+    );
+}
+
+/// No amount fits.
+#[test]
+fn a_char_cannot_be_shifted() {
+    check_cases(
+        r##"=== char | E0006 & binary operator `Shl` type mismatch: `char` vs `i64`
+fn main() {
+    let c = 'a'
+    let _ = c << 127
+}
+"##,
+    );
+}
+
+/// The branch that is left of an `if` with a known condition is still the whole argument.
+#[test]
+fn checked_goes_with_a_known_if() {
+    check_cases(
+        r##"=== both | ok
+fn parted(a: i64, by: i64) -> i64 requires by != 0 { a / by }
+fn main() {
+    let x = 3
+    let _ = parted(x, checked if true { x } else { 1 })
+    let _ = parted(x, checked if false { 1 } else { x })
+    BlockingIo.new().println("ok")
+}
+"##,
+    );
+}
+
 /// The head is the only error: neither the body nor a call says something about it.
 #[test]
 fn a_wrong_signature_is_one_error() {

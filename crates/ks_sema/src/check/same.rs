@@ -50,6 +50,8 @@ impl FnChecker<'_, '_> {
     pub(super) fn check_shift(&self, ty: &Ty, written: &Expr, amount: &HirExpr) -> Result<(), SemaError> {
         let bits = match ty {
             Ty::Simd { elem, .. } => elem.int_bits(),
+            // It has no shift at all.
+            Ty::Char => None,
             _ => ty.int_bits(),
         };
         let (Some(bits), Some(by)) = (bits, self.known_int(written, amount)) else { return Ok(()) };

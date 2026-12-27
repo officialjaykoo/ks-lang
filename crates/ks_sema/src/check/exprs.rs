@@ -219,15 +219,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             } => {
                 if let Some((item, vidx)) = prelude_variant(callee) {
                     let (emod, ename) = self.mono.lang_key(item);
-                    return self.check_enum_variant_ctor(
-                        emod,
-                        &ename,
-                        type_args,
-                        vidx,
-                        args,
-                        expected,
-                        span,
-                    );
+                    return self.check_marked(args, |this, args| {
+                        this.check_enum_variant_ctor(emod, &ename, type_args, vidx, args, expected, span)
+                    });
                 }
                 if self
                     .mono
@@ -1307,7 +1301,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         span,
                     });
                 } else if let Some(eb) = else_branch {
-                    return self.check_expr(eb, expected);
+                    return Ok(HirExpr { span, ..self.check_expr(eb, expected)? });
                 } else {
                     return Ok(HirExpr {
                         kind: HirExprKind::UnitLit,
