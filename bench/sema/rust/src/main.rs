@@ -47,7 +47,7 @@ fn errors_of(path: &str, src: &str) -> String {
         writeln!(out, "module\t{p}").expect("a string takes all");
     }
     let (modules, _) = ks_sema::into_source_modules(loaded);
-    if let Err(failure) = ks_sema::check_modules(&modules) {
+    if let Err(failure) = ks_sema::check_modules_by_bounds(&modules) {
         for e in failure.errors {
             let Some(i) = e.mod_idx else {
                 let place = |s: Span| Span::new(s.start.saturating_sub(ks_sema::STD_START), s.end.saturating_sub(ks_sema::STD_START));

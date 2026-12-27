@@ -121,15 +121,18 @@ struct Builder<'b, 'a> {
     fn_uses: Uses,
     /// Those of structs and enums.
     type_uses: [Uses; 2],
+    all: bool,
 }
 
 /// Checks every generic body of `modules`, which have their numbers, and the signatures in traits; without `bodies`
-/// only the signatures. Leaves the functions and types in `mono` as they were.
+/// only the signatures. Leaves the functions and types in `mono` as they were. With `all`, types in use are checked too, and
+/// `failed_bodies` has those with an error at the end.
 pub(super) fn check_generic_bodies<'a>(
     mono: &mut MonoContext<'a>,
     modules: &[(usize, &'a Module)],
     stubs: &'a OnceCell<Stubs>,
     bodies: bool,
+    all: bool,
 ) -> Vec<ModuleError> {
     let (functions, failed_at) = (mono.functions.len(), mono.failed_at.len());
     // A body that fails with some stand-ins may be right.
@@ -138,7 +141,7 @@ pub(super) fn check_generic_bodies<'a>(
     let sized = mono.sized;
     let multiversion = mono.multiversion_fns.len();
     let std_fns = (mono.task_fns, mono.task_fns_found, mono.job_fns, mono.job_fns_found, mono.cell_fns, mono.cancels);
-    let mut builder = Builder { mono, stubs: Stubs::default(), fn_uses: Uses::default(), type_uses: Default::default() };
+    let mut builder = Builder { mono, stubs: Stubs::default(), fn_uses: Uses::default(), type_uses: Default::default(), all };
     let mut errors = Vec::new();
     for (mod_id, module) in modules {
         builder.collect(*mod_id, module, bodies, &mut errors);
@@ -154,9 +157,15 @@ pub(super) fn check_generic_bodies<'a>(
         Ok(()) => {
             // Those of the functions in use are for the caller.
             let known = std::mem::take(&mut mono.errors);
+            let mut failed = Vec::new();
             for body in &stubs.bodies {
-                errors.extend(check_body(mono, modules, body));
+                let found = check_body(mono, modules, body);
+                if all && !found.is_empty() {
+                    failed.extend(body_start(modules, body));
+                }
+                errors.extend(found);
             }
+            mono.failed_bodies.extend(failed);
             mono.errors = known;
         }
         Err(e) => errors.push(e),
@@ -246,7 +255,7 @@ impl Builder<'_, '_> {
 
     fn collect_type(&mut self, mod_id: usize, name: &str, generics: &[GenericParam], span: Span) -> Result<(), SemaError> {
         // One without parameters is checked where it is declared.
-        if generics.is_empty() || self.used_type_args(mod_id, name).is_some() {
+        if generics.is_empty() || (!self.all && self.used_type_args(mod_id, name).is_some()) {
             return Ok(());
         }
         let Some(choices) = self.choices(mod_id, generics, None)? else {
@@ -658,6 +667,21 @@ fn check_body<'a>(mono: &mut MonoContext<'a>, modules: &[(usize, &'a Module)], b
         first.get_or_insert(errors);
     }
     first.into_iter().flatten().map(|e| for_any_type(e, body)).collect()
+}
+
+/// How `failed_bodies` names the body.
+fn body_start(modules: &[(usize, &Module)], body: &GenericBody) -> Option<(usize, usize)> {
+    let BodyKind::Method { item, method, .. } = body.tries.first()? else {
+        let module = modules.iter().find(|(id, _)| *id == body.mod_id)?.1;
+        let of_item = |item: &Item| match &item.kind {
+            ItemKind::Fn(f) => (f.span == body.span).then_some(f.body.span),
+            ItemKind::Trait(t) => t.methods.iter().find(|m| m.span == body.span)?.default_body.as_ref().map(|b| b.span),
+            _ => None,
+        };
+        return module.items.iter().find_map(of_item).map(|span| (body.mod_id, span.start));
+    };
+    let ItemKind::Impl(imp) = &modules.iter().find(|(id, _)| *id == body.mod_id)?.1.items[*item].kind else { return None };
+    Some((body.mod_id, imp.methods[*method].def.body.span.start))
 }
 
 fn for_any_type(mut e: ModuleError, body: &GenericBody) -> ModuleError {

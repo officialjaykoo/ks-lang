@@ -339,16 +339,31 @@ pub fn check_modules_timed(
     Ok((hir, timings))
 }
 
+/// The same check, but what a generic body or type does wrong is said about its type parameters, also if a use of it fails
+/// too: `bench/sema` compares that with the checker in `compiler/`, which checks each generic body once.
+pub fn check_modules_by_bounds(modules: &[SourceModule]) -> Result<HirModule, Failure> {
+    match check_program(modules, None, Default::default(), ByBounds::First) {
+        Checked::Found(found) => check_twice(modules, None, Some(found)),
+        _ => unreachable!("it ends with what it found"),
+    }
+}
+
 fn check_modules_inner(
     modules: &[SourceModule],
-    mut timings: Option<&mut SemaTimings>,
+    timings: Option<&mut SemaTimings>,
 ) -> Result<HirModule, Failure> {
-    match check_program(modules, timings.as_deref_mut(), Default::default()) {
+    check_twice(modules, timings, None)
+}
+
+fn check_twice(modules: &[SourceModule], mut timings: Option<&mut SemaTimings>, found: Option<FoundByBounds>) -> Result<HirModule, Failure> {
+    let by = || found.clone().map_or(ByBounds::Last, ByBounds::Known);
+    match check_program(modules, timings.as_deref_mut(), Default::default(), by()) {
         Checked::Done(result) => *result,
-        Checked::Again(calls) => match check_program(modules, timings, calls) {
+        Checked::Again(calls) => match check_program(modules, timings, calls, by()) {
             Checked::Done(result) => *result,
-            Checked::Again(_) => unreachable!("only the first check notes calls"),
+            _ => unreachable!("only the first check notes calls"),
         },
+        Checked::Found(_) => unreachable!("only for `First`"),
     }
 }
 
@@ -356,17 +371,38 @@ enum Checked {
     Done(Box<Result<HirModule, Failure>>),
     /// See `bound_calls`.
     Again(bound_calls::BoundCalls),
+    Found(FoundByBounds),
+}
+
+/// When generic bodies are checked with stand-ins.
+enum ByBounds {
+    /// Behind the uses, and only those without an error from one.
+    Last,
+    /// All of them, and nothing else is of interest.
+    First,
+    Known(FoundByBounds),
+}
+
+/// The errors with stand-ins, and the bodies that have some.
+#[derive(Clone, Default)]
+struct FoundByBounds {
+    errors: Vec<ModuleError>,
+    bodies: HashSet<(usize, usize)>,
 }
 
 fn check_program(
     modules: &[SourceModule],
     timings: Option<&mut SemaTimings>,
     calls: bound_calls::BoundCalls,
+    by_bounds: ByBounds,
 ) -> Checked {
     let t_sema = timings.as_ref().map(|_| std::time::Instant::now());
     let stubs = std::cell::OnceCell::new();
     let mut mono = MonoContext::new();
     mono.bound_calls = calls;
+    if let ByBounds::Known(found) = &by_bounds {
+        mono.failed_bodies.clone_from(&found.bodies);
+    }
 
     // Expand `@derive(...)` attributes into AST `impl` blocks before registration.
     let mut expanded_mods: Vec<SourceModule> = Vec::with_capacity(modules.len());
@@ -486,8 +522,27 @@ fn check_program(
     mono.errors.extend(marked);
     // The bounds of a generic body may name what is not declared. The signatures of traits are checked anyway.
     let numbered: Vec<_> = modules.iter().enumerate().map(|(idx, sm)| (idx + 1, &sm.ast)).collect();
-    let found = generic_bodies::check_generic_bodies(&mut mono, &numbered, &stubs, all_declared);
-    mono.extend_errors(found);
+    match by_bounds {
+        ByBounds::Last => {
+            let found = generic_bodies::check_generic_bodies(&mut mono, &numbered, &stubs, all_declared, false);
+            mono.extend_errors(found);
+        }
+        ByBounds::First => {
+            mono.failed_bodies.clear();
+            let errors = generic_bodies::check_generic_bodies(&mut mono, &numbered, &stubs, all_declared, true);
+            return Checked::Found(FoundByBounds { errors, bodies: mono.failed_bodies });
+        }
+        ByBounds::Known(found) => {
+            // The first of two errors at one place stays.
+            let of_uses = std::mem::take(&mut mono.errors);
+            mono.extend_errors(found.errors);
+            mono.errors.extend(of_uses);
+            if all_declared {
+                // The calls of bodies are compared in the first check only.
+                let _ = generic_bodies::check_generic_bodies(&mut mono, &numbered, &stubs, all_declared, false);
+            }
+        }
+    }
     if all_declared {
         let wrong = mono.bound_calls.wrong();
         if !wrong.is_empty() {
