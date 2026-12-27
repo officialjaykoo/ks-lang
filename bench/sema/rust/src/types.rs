@@ -58,15 +58,21 @@ impl<'a> Types<'a> {
         types
     }
 
-    /// `sig module::name`, a tab, and the result and parameters of each function without type arguments; `fields TYPE`, a
+    /// `of module::Trait.method TYPE`, a tab, the module of the `impl` of the trait for the type, `own` or `default`, and the
+    /// types as for `sig`, if the method has no type arguments. For all other functions `sig module::name`, a tab, and the result and parameters of each function without type arguments; `fields TYPE`, a
     /// tab, and the types of the fields of each type. Those of an `enum` are the ones of all variants. `drop TYPE`, a tab,
     /// and `yes` or `no` for each type.
     pub fn heads(&self) -> Vec<String> {
         let hir = self.hir;
         let mut lines = Vec::new();
         for ((module, name, args), id) in &hir.origins.functions {
-            if let (true, Some(f)) = (args.is_empty(), hir.functions.get(*id)) {
-                let types: Vec<Ty> = std::iter::once(f.ret_ty.clone()).chain(f.params.iter().map(|p| p.ty.clone())).collect();
+            let Some(f) = hir.functions.get(*id) else { continue };
+            let types: Vec<Ty> = std::iter::once(f.ret_ty.clone()).chain(f.params.iter().map(|p| p.ty.clone())).collect();
+            if let Some(m) = hir.origins.trait_methods.get(id) {
+                let types = if m.args.is_empty() { self.all(&types).join("; ") } else { "..".into() };
+                let (of, ty, module) = (self.modules[m.of.0], self.text(&m.ty), self.modules[m.module]);
+                lines.push(format!("of {of}::{}.{} {ty}\t{module} {}; {types}", m.of.1, m.name, if m.is_default { "default" } else { "own" }));
+            } else if args.is_empty() {
                 lines.push(format!("sig {}::{name}\t{}", self.modules[*module], self.all(&types).join("; ")));
             }
         }

@@ -168,6 +168,8 @@ pub(super) struct MonoContext<'a> {
 
     pub(super) fn_sigs: Vec<FnSig>,
     pub(super) fn_insts: HashMap<(usize, String, Vec<Ty>), usize>,
+    /// For `Origins`.
+    pub(super) trait_methods: HashMap<usize, OfTrait>,
     pub(super) functions: Vec<Option<HirFn>>,
     pub(super) fn_is_prelude: Vec<bool>,
     /// Instances of std `clear` methods.
@@ -369,6 +371,7 @@ impl<'a> MonoContext<'a> {
             enum_origin: Vec::new(),
             fn_sigs: Vec::new(),
             fn_insts: HashMap::new(),
+            trait_methods: HashMap::new(),
             functions: Vec::new(),
             fn_is_prelude: Vec::new(),
             std_clear_fns: HashSet::new(),

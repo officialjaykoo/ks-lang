@@ -573,6 +573,7 @@ def heads(mutants):
                         different.append(f'{at}: Rust {a}, KS {b}')
         print(f'{name}: {len(rust):,} programs; the same: {count["sig", False] - sum(": Rust sig" in d for d in different):,} of {count["sig", False] + count["sig", True]:,} signatures, '
               f'{count["fields", False] - sum(": Rust fields" in d for d in different):,} of {count["fields", False] + count["fields", True]:,} lists of fields, '
+              f'{count["of", False] - sum(": Rust of" in d for d in different):,} of {count["of", False] + count["of", True]:,} methods of traits, '
               f'{count["drop", False] - sum(": Rust drop" in d for d in different):,} of {count["drop", False] + count["drop", True]:,} answers about drops; {len(different):,} different', flush=True)
         for d in different[:5]:
             print(f'  {d[:600]}')

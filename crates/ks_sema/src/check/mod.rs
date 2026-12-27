@@ -554,6 +554,7 @@ fn check_program(
             structs: mono.struct_origin,
             enums: mono.enum_origin,
             functions: mono.fn_insts,
+            trait_methods: mono.trait_methods,
             constants: mono.comptime_consts,
         },
     };

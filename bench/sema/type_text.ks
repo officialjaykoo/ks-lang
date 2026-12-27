@@ -5,6 +5,7 @@ use heads
 use heads.Heads
 use names.Names
 use tree
+use tree.NodeKind
 use tree.NONE
 use types
 use types.Kind
@@ -73,6 +74,12 @@ impl Reader {
         }
         let (id, end) = self.all.intern(name.as_bytes(), at + 2)
         if end == name.byte_len() { self.heads.decls.item(module, id) } else { NONE }
+    }
+
+    // The same for a trait, whose name can be that of a type of the module as well.
+    pub fn trait_row(inout self, name: Str) -> u32 {
+        let row = self.row(name)
+        if row != NONE && self.heads.decls.rows[checked row.to_usize()].kind == NodeKind.Trait { row } else { NONE }
     }
 
     fn id(inout self, name: Str) -> u32 {

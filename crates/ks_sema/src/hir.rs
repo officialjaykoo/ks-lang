@@ -293,8 +293,23 @@ pub struct Origins {
     pub structs: Vec<(usize, String, Vec<Ty>)>,
     pub enums: Vec<(usize, String, Vec<Ty>)>,
     pub functions: HashMap<(usize, String, Vec<Ty>), usize>,
+    /// The functions that are methods of traits.
+    pub trait_methods: HashMap<usize, OfTrait>,
     /// Each `comptime let` of a module, with whether it is `pub`.
     pub constants: HashMap<(usize, String), (bool, Ty, crate::comptime::ComptimeVal)>,
+}
+
+/// The method that a trait has for a type.
+#[derive(Debug, Clone)]
+pub struct OfTrait {
+    pub of: (usize, String),
+    pub ty: Ty,
+    pub name: String,
+    pub args: Vec<Ty>,
+    /// Where the `impl` is.
+    pub module: usize,
+    /// The body is that of the trait.
+    pub is_default: bool,
 }
 
 #[derive(Debug, Clone)]

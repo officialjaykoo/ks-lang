@@ -775,6 +775,7 @@ impl Heads {
             Kind.Ptr => self.has_name(item.a, is_one),
             Kind.LetPlace => self.has_name(item.a, is_one),
             Kind.InoutPlace => self.has_name(item.a, is_one),
+            Kind.Lent => self.has_name(item.a, is_one),
             Kind.Param => false,
             Kind.Member => self.has_name(item.a, is_one),
             Kind.CharValue => false,
@@ -926,7 +927,9 @@ impl Heads {
         let owner = self.decls.rows[checked at.row.to_usize()].owner
         if owner == NONE { return Err(Fail.Open) }
         if self.decls.rows[checked owner.to_usize()].kind == NodeKind.Trait { return Ok(self.pool.pair(Kind.Param, owner, types.SELF)) }
-        if self.ask(s, owner) != State.Right { return Err(Fail.Open) }
+        let state = self.ask(s, owner)
+        if !is_known(state) { return Err(Fail.Open) }
+        if state == State.NoViews { self.no_views() } else if state == State.Needs { self.needs = State.Needs }
         let ty = self.of(owner)[checked 0]
         if at.module != STD && !at.is_form && !self.is_loose && self.open == 0 && self.pool.item(ty).kind == Kind.Declared && !self.has_param(ty) { self.check_size(s, ty)? }
         Ok(ty)
@@ -1092,6 +1095,10 @@ impl Heads {
                 if qualifier == names.NO_NAME && node.a == names.NEVER { return self.fail(s, at, ErrorKind.Never, id, node.a, NONE, types.ERROR) }
                 if qualifier == names.NO_NAME && node.a >= names.SLICE && node.a <= names.STR_TYPE {
                     return self.built_in(s, file, at, id, node.a, node.b + 2, count)
+                }
+                if node.a == names.LENT && at.module == STD && count == 1 {
+                    let of = self.resolve(s, file, at, file.tree.number(at.part, node.b + 2))?
+                    return self.lent(s, of)
                 }
                 for a in 0..count {
                     let arg = self.argument(s, file, at, file.tree.number(at.part, node.b + 2 + a))?
@@ -1454,6 +1461,12 @@ impl Heads {
         (argument(s.file(at.which), at.part, node, 0), self.has_flag(s, row, names.SECOND_CLASS))
     }
 
+    // The name of a trait of std, which is one that a type can derive or not. `NO_NAME` for those of the program.
+    pub fn std_trait(self, row: u32) -> u32 {
+        let of = self.decls.rows[checked row.to_usize()]
+        if self.decls.module(of) == STD { of.name } else { names.NO_NAME }
+    }
+
     pub fn has_flag(self, s: Sources, row: u32, name: u32) -> bool {
         let (at, attr) = self.lang_attribute(s, row)
         if attr == NONE { return false }
@@ -1692,6 +1705,7 @@ impl Heads {
             Kind.Ptr => self.has_param(item.a),
             Kind.LetPlace => self.has_param(item.a),
             Kind.InoutPlace => self.has_param(item.a),
+            Kind.Lent => self.has_param(item.a),
             Kind.Array => self.has_param(item.a) || self.has_param(item.b),
             Kind.Simd => self.has_param(item.a) || self.has_param(item.b),
             Kind.Mask => self.has_param(item.a) || self.has_param(item.b),
@@ -1751,6 +1765,10 @@ impl Heads {
             Kind.Ptr => self.put_one(s, item, by),
             Kind.LetPlace => self.put_one(s, item, by),
             Kind.InoutPlace => self.put_one(s, item, by),
+            Kind.Lent => {
+                let of = self.put(s, item.a, by)?
+                self.lent(s, of)
+            }
             Kind.Array => self.put_sized(s, item, by),
             Kind.Simd => self.put_sized(s, item, by),
             Kind.Mask => self.put_sized(s, item, by),
@@ -1769,6 +1787,16 @@ impl Heads {
                 }
                 Ok(self.ended(item.kind, item.a, base))
             }
+        }
+    }
+
+    // What an iterator over elements of the type gives.
+    pub fn lent(inout self, s: Sources, of: u32) -> Result[u32, Fail] {
+        match self.is_copy(s, of) {
+            Answer.Yes => Ok(of),
+            Answer.No => Ok(self.pool.of_type(Kind.LetPlace, of)),
+            Answer.Args => Ok(self.pool.of_type(Kind.Lent, of)),
+            Answer.Unknown => Err(Fail.Open),
         }
     }
 
@@ -1814,7 +1842,7 @@ impl Heads {
 
     fn lends(inout self, s: Sources, ty: u32, inout seen: List[u32]) -> Result[bool, Fail] {
         let item = self.pool.item(ty)
-        if is_view(item.kind) || item.kind == Kind.FnType || item.kind == Kind.Closure || item.kind == Kind.LetPlace || item.kind == Kind.InoutPlace {
+        if is_view(item.kind) || item.kind == Kind.FnType || item.kind == Kind.Closure || item.kind == Kind.LetPlace || item.kind == Kind.InoutPlace || item.kind == Kind.Lent {
             return Ok(true)
         }
         if item.kind == Kind.Array { return self.lends(s, item.a, &seen) }
@@ -2280,6 +2308,7 @@ impl Heads {
                 buf.push_str("let ")
                 self.push_type(item.a, from, s, all, &buf)
             }
+            Kind.Lent => self.push_type(item.a, from, s, all, &buf),
             Kind.InoutPlace => {
                 buf.push_str("inout ")
                 self.push_type(item.a, from, s, all, &buf)

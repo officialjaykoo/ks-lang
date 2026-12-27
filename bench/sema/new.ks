@@ -21,6 +21,7 @@ use heads.Sources
 use heads.State
 use inputs.read_files
 use loader
+use lookup
 use names
 use names.Names
 use signatures
@@ -206,6 +207,46 @@ fn push_drop(inout reader: Reader, s: Sources, line: Str, inout buf: String) {
     }
 }
 
+// `of TRAIT.METHOD TYPE`, a tab, and the impl that the type has it from, with the types of the method.
+fn push_method(inout reader: Reader, s: Sources, program: loader.Program, line: Str, inout buf: String) {
+    let end = line.find("\t").unwrap()
+    buf.push_str(line[checked ..end + 1])
+    let name_end = line[checked 3..].find(" ").unwrap() + 3
+    let trait_at = line.find("::").unwrap()
+    let dot = line[checked trait_at..].find(".").unwrap() + trait_at
+    let of = reader.trait_row(line[checked 3..dot])
+    let ty = reader.read(line[checked name_end + 1..end])
+    let (name, _) = reader.all.intern(line[checked ..name_end].as_bytes(), dot + 1)
+    if of == tree.NONE { return buf.push_str("open\n") }
+    let method = match lookup.of_trait(reader.heads, s, of, ty, name) {
+        Some(method) => method,
+        None => return buf.push_str(if reader.heads.pool.item(ty).kind == Kind.Closure { "open\n" } else { "none\n" }),
+    }
+    let imp = if method.imp == tree.NONE { of } else { method.imp }
+    let module = reader.heads.decls.module(reader.heads.decls.rows[checked imp.to_usize()]).to_usize()
+    let is_written = method.imp != tree.NONE && reader.heads.decls.rows[checked method.imp.to_usize()].kind == NodeKind.Impl
+    var made = String.new()
+    made.push_str(if module == 0 { "std" } else { program.modules[checked module - 1].name.as_str() })
+    made.push_str(if is_written && reader.heads.decls.rows[checked method.row.to_usize()].owner == of { " default; " } else { " own; " })
+    if line.ends_with("; ..") {
+        buf.write_format(f"{made}..\n")
+        return
+    }
+    var found = List[u32].new()
+    if lookup.push_types(&reader.heads, s, method, ty, &found).is_err() { return buf.push_str("open\n") }
+    buf.push_str(made.as_str())
+    push_types(&reader, found, &buf)
+}
+
+fn push_types(inout reader: Reader, found: List[u32], inout buf: String) {
+    for (i, id) in found.iter().enumerate() {
+        if i > 0 { buf.push_str("; ") }
+        // The HIR has `()` for the result `Never`.
+        reader.push_text(if i == 0 && id == types.NEVER { types.UNIT } else { id }, &buf)
+    }
+    buf.push('\n')
+}
+
 // One line of `sema-rust heads`: `sig NAME` or `fields TYPE`, a tab and types.
 fn push_head(inout reader: Reader, s: Sources, methods: Map[String, u32], line: Str, inout buf: String) {
     let end = line.find("\t").unwrap()
@@ -221,8 +262,7 @@ fn push_head(inout reader: Reader, s: Sources, methods: Map[String, u32], line: 
         if row == tree.NONE { return buf.push_str("open\n") }
         let state = reader.heads.ask(s, row)
         if !is_right(state) { return buf.push_str("open\n") }
-        // The HIR has `()` for the result `Never`.
-        for id in reader.heads.of(row) { found.push(if id == types.NEVER { types.UNIT } else { id }) }
+        for id in reader.heads.of(row) { found.push(id) }
     } else {
         let of = reader.read(name)
         let item = reader.heads.pool.item(of)
@@ -238,11 +278,7 @@ fn push_head(inout reader: Reader, s: Sources, methods: Map[String, u32], line: 
             }
         }
     }
-    for (i, id) in found.iter().enumerate() {
-        if i > 0 { buf.push_str("; ") }
-        reader.push_text(id, &buf)
-    }
-    buf.push('\n')
+    push_types(&reader, found, &buf)
 }
 
 // The methods of impls with the names that they have in Rust: `module::Type__name`, with the module in front of the type
@@ -284,6 +320,10 @@ fn heads_back(io: Io, pack: Str, list: Str) {
         if line.is_empty() { continue }
         if line.starts_with("drop ") {
             push_drop(&reader, sources, line, &buf)
+            continue
+        }
+        if line.starts_with("of ") {
+            push_method(&reader, sources, sources.program, line, &buf)
             continue
         }
         if !line.starts_with("== ") {

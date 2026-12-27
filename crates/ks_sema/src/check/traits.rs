@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use ks_syntax::{Applicability, BinOp, Fix, GenericParam, ImplDef, Param, Span, TypeArg, TypeExpr, TypeExprKind};
 
-use crate::hir::{LangItem, Ty};
+use crate::hir::{LangItem, OfTrait, Ty};
 
 use super::modules::{TargetKey, PRELUDE_MOD};
 use super::mono::{MonoBody, MonoContext, MonoTask, ProgramMethod};
@@ -1140,6 +1140,15 @@ impl<'a> MonoContext<'a> {
         self.fn_sigs.push(FnSig { params, ret_ty });
         self.functions.push(None);
         self.fn_insts.insert(key, fn_id);
+        let method = OfTrait {
+            of: trait_key.clone(),
+            ty: target_ty.clone(),
+            name: method_name.to_string(),
+            args: method_args,
+            module: impl_mod,
+            is_default: matches!(body, MonoBody::TraitDefault(_)),
+        };
+        self.trait_methods.insert(fn_id, method);
         self.queue(MonoTask {
             fn_id,
             mod_id: body_mod,

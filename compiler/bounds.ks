@@ -157,7 +157,7 @@ fn impl_applies(inout h: Heads, s: Sources, of: u32, ty: u32, inout seen: List[u
     let head = impls.head_of(item, parts)
     if head == NONE { return Ok(None) }
     let lang = h.lang(s, of).0
-    if item.kind == Kind.Tuple && impls.is_of_tuples(lang, head) {
+    if item.kind == Kind.Tuple && impls.is_of_tuples(h.std_trait(of), head) {
         if lang == names.ORD {
             let eq = h.decls.std_item(names.EQ)
             if !all_have(&h, s, eq, ty, &seen)? { return Ok(Some(false)) }

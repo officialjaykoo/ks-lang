@@ -133,7 +133,7 @@ impl Impls {
     }
 }
 
-// Whether std has an impl of a trait with this name for tuples of so many parts. They have no row.
+// Whether std has an impl of its trait with this name for tuples of so many parts. They have no row.
 pub fn is_of_tuples(name: u32, head: u32) -> bool {
     head > TUPLE && head <= TUPLE + MOST_PARTS && name >= names.EQ && name < names.COPY
 }

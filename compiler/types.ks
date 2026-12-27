@@ -56,6 +56,8 @@ pub enum Kind {
     // Types.
     Slice, SliceMut, Ptr, // type
     LetPlace, InoutPlace, // type, of what `-> let T` and `-> inout T` give
+    // `__Lent[T]` of std for a type parameter: `T` if that is `Copy`, or else a `LetPlace` of it.
+    Lent,
     Array, Simd, Mask, // type, length: a value
     // A type parameter, or a value if it is `comptime`: the row that declares it, its number there. That of a trait with
     // the number `SELF` is its `Self`.
@@ -90,6 +92,7 @@ fn number(kind: Kind) -> u32 {
         Kind.Ptr => 3,
         Kind.LetPlace => 4,
         Kind.InoutPlace => 5,
+        Kind.Lent => 14,
         Kind.Array => 6,
         Kind.Simd => 7,
         Kind.Mask => 8,
@@ -99,22 +102,22 @@ fn number(kind: Kind) -> u32 {
         Kind.SmallInt => 12,
         Kind.StrValue => 13,
         Kind.Declared => FIRST_WITH_LIST,
-        Kind.FnItem => 15,
-        Kind.Closure => 16,
-        Kind.Tuple => 17,
-        Kind.FnType => 18,
-        Kind.CFnType => 19,
-        Kind.BoxedFn => 20,
-        Kind.BigInt => 21,
-        Kind.Float => 22,
-        Kind.TupleValue => 23,
-        Kind.ArrayValue => 24,
-        Kind.TypeValue => 25,
-        Kind.EnumValue => 26,
+        Kind.FnItem => 16,
+        Kind.Closure => 17,
+        Kind.Tuple => 18,
+        Kind.FnType => 19,
+        Kind.CFnType => 20,
+        Kind.BoxedFn => 21,
+        Kind.BigInt => 22,
+        Kind.Float => 23,
+        Kind.TupleValue => 24,
+        Kind.ArrayValue => 25,
+        Kind.TypeValue => 26,
+        Kind.EnumValue => 27,
     }
 }
 
-comptime let FIRST_WITH_LIST: u32 = 14
+comptime let FIRST_WITH_LIST: u32 = 15
 
 @soa
 @derive(Copy)
@@ -192,7 +195,7 @@ impl Pool {
         parts[checked 0].to_u64() | parts[checked 1].to_u64() << 32u64
     }
 
-    // The kinds with one type and nothing else: from `Slice` to `InoutPlace`.
+    // The kinds with one type and nothing else: from `Slice` to `Lent`.
     pub fn of_type(inout self, kind: Kind, of: u32) -> u32 {
         self.find_or_add(Item(kind: kind, a: of, b: 0), hash_of(kind, of, 0))
     }
@@ -424,6 +427,7 @@ fn test_near_equal_items() {
                     79 => pool.char_value('\0'),
                     80 => pool.char_value('4'),
                     81 => pool.int(U8, 52),
+                    82 => pool.of_type(Kind.Lent, U8),
                     _ => continue,
                 }
             }
@@ -435,11 +439,11 @@ fn test_near_equal_items() {
             }
             i += 1
         }
-        assert(i == 82)
+        assert(i == 83)
     }
     assert(alloc_count() == allocations && pool.extra.len() == memory.0 && pool.text.byte_len() == memory.1)
     // One more than those in the list: the length 5.
-    assert(pool.len() == FIXED_COUNT.to_usize() + 83)
+    assert(pool.len() == FIXED_COUNT.to_usize() + 84)
 }
 
 fn pool_len(inout pool: Pool, n: u128) -> u32 {
