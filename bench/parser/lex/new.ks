@@ -1,13 +1,18 @@
-// The lexer of `compiler/` for `run.py lex-compare` and `lex-race`, which put it next to its sources.
+// The lexer and parser of `compiler/` for `run.py lex-compare`, `lex-race`, `part-compare` and `part-race`, which put
+// this next to its sources.
 //
 //     new dump-lex LIST          tokens and lex errors of each file that LIST names, as `{:?}` of Rust writes them
 //     new bench-lex LIST ROUNDS  the time over all files, ROUNDS times
+//     new dump-parts FILE        types and patterns: each is `t` or `p` and its text up to a 0 byte
+//     new bench-parts LIST ROUNDS  the time of a file of types and one of patterns, one on a line
 
+use errors
 use lexer
-use lexer.Token
 use lexer.TokenKind
 use names
+use parser.Parser
 use text
+use tree_text
 
 fn read_files(io: Io, list: Str) -> Result[List[(String, String)], IoError] {
     let names = io.read_file(list)?
@@ -18,43 +23,10 @@ fn read_files(io: Io, list: Str) -> Result[List[(String, String)], IoError] {
     Ok(files)
 }
 
-fn write_suffix(suffix: u32, all: names.Names, inout buf: String) {
-    if suffix == names.NO_NAME { buf.push_str(", None)") } else { buf.write_format(f", Some(\"{all.name(suffix)}\"))") }
-}
-
 fn write_token(tokens: lexer.Tokens, i: usize, src: Str, all: names.Names, inout buf: String) {
-    let t = tokens.list[checked i]
-    let at = t.value.to_usize()
     buf.push_str("Token { kind: ")
-    match t.kind {
-        TokenKind.Ident => buf.write_format(f"Ident(\"{all.name(t.value)}\")"),
-        TokenKind.IntLit => {
-            let lit = tokens.ints[checked at]
-            buf.write_format(f"IntLit({lit.value}")
-            write_suffix(lit.suffix, all, &buf)
-        }
-        TokenKind.FloatLit => {
-            let lit = tokens.floats[checked at]
-            buf.push_str("FloatLit(")
-            text.debug_f64(lit.value, &buf)
-            write_suffix(lit.suffix, all, &buf)
-        }
-        TokenKind.CharLit => {
-            buf.push_str("CharLit(")
-            text.debug_char(tokens.chars[checked at].value, &buf)
-            buf.push(')')
-        }
-        TokenKind.StrLit => write_str("StrLit(", tokens.str_text(tokens.strs[checked at], src), &buf),
-        TokenKind.FStrLit => write_str("FStrLit(", tokens.str_text(tokens.strs[checked at], src), &buf),
-        _ => t.kind.show(&buf),
-    }
-    buf.write_format(f", span: Span {{ start: {t.start}, end: {tokens.end(i, src, all)} }} }}\n")
-}
-
-fn write_str(kind: Str, value: Str, inout buf: String) {
-    buf.push_str(kind)
-    text.debug_str(value, &buf)
-    buf.push(')')
+    errors.push_token(tokens, i, src, all, &buf)
+    buf.write_format(f", span: Span {{ start: {tokens.list[checked i].start}, end: {tokens.end(i, src, all)} }} }}\n")
 }
 
 fn dump(io: Io, files: List[(String, String)]) {
@@ -120,10 +92,83 @@ fn bench(io: Io, files: List[(String, String)], rounds: usize) {
     io.println(f"tokens={tokens_count} errors={error_count} ends={ends} lex_allocs={lex_allocs}")
 }
 
+fn dump_parts(io: Io, all_parts: Str) {
+    var all = names.Names.new()
+    var buf = String.new()
+    var from = 0usize
+    let bytes = all_parts.as_bytes()
+    while from < bytes.len() {
+        let end = from + bytes[checked from..].find_byte(0u8).unwrap()
+        let src = all_parts[checked from + 1..end]
+        buf.clear()
+        let tokens = lexer.lex(src, &all)
+        var p = Parser.new(src.to_string(), move tokens)
+        p.start_part()
+        let parsed = if bytes[checked from] == 116u8 { p.parse_type() } else { p.parse_pattern() }
+        p.end_part()
+        if p.needs_expr {
+            buf.push_str("needs an expression")
+        } else {
+            match parsed {
+                Ok(id) => tree_text.push_node(p, all, id, &buf),
+                Err(e) => tree_text.push_report(errors.report(e, p.tokens, src, all), &buf),
+            }
+            buf.write_format(f" at {p.pos}")
+        }
+        buf.push('\n')
+        io.print(buf.as_str())
+        from = end + 1
+    }
+}
+
+fn free_parser(move p: Parser) {}
+
+fn bench_parts(io: Io, files: List[(String, String)], rounds: usize) {
+    var all = names.Names.new()
+    var (count, bad, nodes, allocs) = (0usize, 0usize, 0usize, 0usize)
+    for (which, f) in files.iter().enumerate() {
+        var (parse_ns, free_ns) = (0u64, 0u64)
+        for _ in 0..rounds {
+            // The parser takes text and tokens over, so each round gets new ones, which are not in the time.
+            let tokens = lexer.lex(f.1.as_str(), &all)
+            let src = f.1.copy()
+            let a0 = alloc_count()
+            let t0 = io.now()
+            var p = Parser.new(move src, move tokens)
+            while !p.at(TokenKind.Eof) {
+                p.start_part()
+                let parsed = if which == 0 { p.parse_type() } else { p.parse_pattern() }
+                if parsed.is_err() { bad += 1 }
+                p.end_part()
+                count += 1
+                if !p.eat(TokenKind.Nl) { p.bump() }
+            }
+            let t1 = io.now()
+            allocs += alloc_count() - a0
+            nodes += p.tree.nodes.len()
+            let t2 = io.now()
+            free_parser(move p)
+            let t3 = io.now()
+            parse_ns += t1.since(t0).as_nanos()
+            free_ns += t3.since(t2).as_nanos()
+        }
+        let name = if which == 0 { "types" } else { "patterns" }
+        io.println(f"{name}_ns={parse_ns} {name}_free_ns={free_ns}")
+    }
+    io.println(f"count={count} bad={bad} nodes={nodes} allocs={allocs}")
+}
+
 fn main() {
     let io = BlockingIo.new()
     let args = io.args()
     assert(args.len() >= 3)
+    if args[1].as_str() == "dump-parts" {
+        match io.read_file(args[2].as_str()) {
+            Ok(all) => dump_parts(io, all.as_str()),
+            Err(_) => assert(false),
+        }
+        return
+    }
     let files = match read_files(io, args[2].as_str()) {
         Ok(files) => files,
         Err(_) => {
@@ -135,6 +180,7 @@ fn main() {
         dump(io, files)
     } else {
         assert(args.len() >= 4)
-        bench(io, files, args[3].try_parse_usize().unwrap())
+        let rounds = args[3].try_parse_usize().unwrap()
+        if args[1].as_str() == "bench-parts" { bench_parts(io, files, rounds) } else { bench(io, files, rounds) }
     }
 }

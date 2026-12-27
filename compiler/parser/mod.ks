@@ -1,0 +1,262 @@
+// The parser: tokens to a `Tree`. The rules, errors and places are those of `crates/ks_syntax/src/parser`. Its other
+// methods are in the files of this folder.
+//
+// A method that parses something gives the id of its node, or an error that it does not record.
+
+use errors.ErrorKind
+use errors.ParseError
+use lexer.Token
+use lexer.TokenKind
+use lexer.Tokens
+use names
+use parser.patterns
+use parser.types
+use tree.NONE
+use tree.Node
+use tree.NodeKind
+use tree.Part
+use tree.Tree
+
+pub type Parser {
+    pub src: String,
+    pub tokens: Tokens,
+    pub tree: Tree,
+    pub pos: usize,
+    // Where the part that is parsed now starts.
+    pub part: Part,
+    // The children of the nodes that are not finished. The last list on it is the innermost one.
+    pub waiting: List[u32],
+    // Expressions are not parsed yet: one was asked for.
+    pub needs_expr: bool,
+}
+
+// A state for `go_back`.
+@derive(Copy)
+pub type Saved {
+    pos: usize,
+    nodes: usize,
+    extra: usize,
+    waiting: usize,
+}
+
+fn index(i: usize) -> u32 { i.wrapping_to_u32() }
+
+impl Parser {
+    pub fn new(move src: String, move tokens: Tokens) -> Parser {
+        let count = tokens.list.len()
+        assert(count > 0)
+        Parser(
+            src: src,
+            tokens: tokens,
+            tree: Tree.new(count),
+            pos: 0,
+            part: Part(token: 0, nodes: 0, node_count: 0, extra: 0, extra_count: 0, members: 0, close: 0),
+            waiting: List[u32].with_capacity(64),
+            needs_expr: false,
+        )
+    }
+
+    // What is parsed from here on counts from the next token.
+    pub fn start_part(inout self) {
+        self.part = Part(
+            token: index(self.pos), nodes: index(self.tree.nodes.len()), node_count: 0,
+            extra: index(self.tree.extra.len()), extra_count: 0, members: 0, close: 0,
+        )
+    }
+
+    pub fn end_part(inout self) {
+        self.part.node_count = index(self.tree.nodes.len()) - self.part.nodes
+        self.part.extra_count = index(self.tree.extra.len()) - self.part.extra
+        self.tree.parts.push(self.part.copy())
+    }
+
+    pub fn here(self) -> Saved {
+        Saved(pos: self.pos, nodes: self.tree.nodes.len(), extra: self.tree.extra.len(), waiting: self.waiting.len())
+    }
+
+    pub fn go_back(inout self, to: Saved) {
+        self.pos = to.pos
+        self.tree.nodes.truncate(to.nodes)
+        self.tree.extra.truncate(to.extra)
+        self.waiting.truncate(to.waiting)
+    }
+
+    // The kind of token `i`. Behind the last one, `Eof`, there is only that.
+    pub fn kind_at(self, i: usize) -> TokenKind {
+        if i < self.tokens.list.len() { self.tokens.list[i].kind } else { TokenKind.Eof }
+    }
+
+    pub fn kind(self) -> TokenKind {
+        self.kind_at(self.pos)
+    }
+
+    pub fn at(self, kind: TokenKind) -> bool {
+        self.kind() == kind
+    }
+
+    // Whether the next token is `kind`, or the end of the file.
+    pub fn at_end(self, kind: TokenKind) -> bool {
+        self.at(kind) || self.at(TokenKind.Eof)
+    }
+
+    // The value of the next token: the id of a name, or the index of a literal.
+    pub fn value(self) -> u32 {
+        self.value_at(self.pos)
+    }
+
+    pub fn value_at(self, i: usize) -> u32 {
+        if i < self.tokens.list.len() { self.tokens.list[i].value } else { 0 }
+    }
+
+    // Whether the name at token `i` starts with a capital letter.
+    pub fn is_upper(self, i: usize) -> bool {
+        let b = self.src.as_bytes()[checked self.tokens.list[checked i].start.to_usize()]
+        b >= 65u8 && b <= 90u8
+    }
+
+    // Goes to the next token, but not behind `Eof`.
+    pub fn bump(inout self) {
+        if self.pos + 1 < self.tokens.list.len() { self.pos += 1 }
+    }
+
+    pub fn eat(inout self, kind: TokenKind) -> bool {
+        let is_there = self.at(kind)
+        if is_there { self.bump() }
+        is_there
+    }
+
+    // Gives the index of the token.
+    pub fn expect(inout self, kind: TokenKind) -> Result[usize, ParseError] {
+        let at = self.pos
+        if !self.eat(kind) {
+            return Err(ParseError(kind: ErrorKind.Token, want: kind, first: index(at), last: index(at)))
+        }
+        Ok(at)
+    }
+
+    // The error `kind` for tokens `first..=last`.
+    @cold
+    pub fn error(self, kind: ErrorKind, first: usize, last: usize) -> ParseError {
+        let end = self.tokens.list.len() - 1
+        ParseError(kind: kind, want: TokenKind.Eof, first: index(first), last: index(if last < end { last } else { end }))
+    }
+
+    pub fn error_here(self, kind: ErrorKind) -> ParseError {
+        self.error(kind, self.pos, self.pos)
+    }
+
+    // The name of something that the program declares, or that it can have declared.
+    pub fn expect_ident(inout self) -> Result[u32, ParseError] {
+        if names.is_reserved(self.value()) && self.at(TokenKind.Ident) {
+            return Err(self.error_here(ErrorKind.Name))
+        }
+        self.expect_name()
+    }
+
+    // Like `expect_ident`, but also `self`: for parameters and captures.
+    pub fn expect_ident_or_self(inout self) -> Result[u32, ParseError] {
+        if self.value() == names.SELF { self.expect_name() } else { self.expect_ident() }
+    }
+
+    // The name after a `.`, which may also be a word like `select`, as in `mask.select(a, b)`.
+    pub fn expect_name(inout self) -> Result[u32, ParseError] {
+        if !self.at(TokenKind.Ident) {
+            return Err(self.error_here(ErrorKind.Name))
+        }
+        let name = self.value()
+        self.bump()
+        Ok(name)
+    }
+
+    // Adds a node for the tokens `first..=last`.
+    pub fn add(inout self, kind: NodeKind, first: usize, last: usize, a: u32, b: u32) -> u32 {
+        let id = index(self.tree.nodes.len()) - self.part.nodes
+        let base = self.part.token
+        self.tree.nodes.push(Node(kind: kind, first: index(first) - base, last: index(last) - base, a: a, b: b))
+        id
+    }
+
+    // A node for all from `first` to the token before the next one.
+    pub fn finish(inout self, kind: NodeKind, first: usize, a: u32, b: u32) -> u32 {
+        self.add(kind, first, self.pos - 1, a, b)
+    }
+
+    // The next number goes to this place in `extra`.
+    pub fn extra_place(self) -> u32 {
+        index(self.tree.extra.len()) - self.part.extra
+    }
+
+    // Moves the list that starts at `from` in `waiting` to `extra`.
+    pub fn take_list(inout self, from: usize) {
+        for i in from..self.waiting.len() { self.tree.extra.push(self.waiting[i]) }
+        self.waiting.truncate(from)
+    }
+
+    // The last token of node `id`, as an index of all tokens.
+    pub fn last_of(self, id: u32) -> usize {
+        (self.part.token + self.tree.nodes[checked (self.part.nodes + id).to_usize()].last).to_usize()
+    }
+
+    // The error for the path separator `::` of Rust.
+    pub fn check_double_colon(self) -> Result[(), ParseError] {
+        if self.at(TokenKind.Colon) && self.kind_at(self.pos + 1) == TokenKind.Colon {
+            let i = self.pos
+            if self.tokens.list[checked i].start + 1 == self.tokens.list[checked i + 1].start {
+                return Err(self.error(ErrorKind.DoubleColon, i, i + 1))
+            }
+        }
+        Ok(())
+    }
+
+    // The error for the generics `<T, ...>` of Rust, if they start at token `open`. In an expression, `needs_follow`, they
+    // are only taken for that if a `.`, `(` or `:` comes behind them, and never if there is a token in them that no
+    // type argument has: `A < x || y > (z + 1)` is right.
+    @cold
+    pub fn angle_generics(self, open: usize, needs_follow: bool) -> Option[ParseError] {
+        var (angles, brackets, parens) = (1usize, 0usize, 0usize)
+        var i = open + 1
+        loop {
+            match self.kind_at(i) {
+                TokenKind.Lt => { angles += 1 }
+                TokenKind.Gt => { angles -= 1 }
+                TokenKind.Shr => {
+                    if angles < 2 { return None }
+                    angles -= 2
+                }
+                TokenKind.LBracket => { brackets += 1 }
+                TokenKind.RBracket => {
+                    if brackets == 0 { return None }
+                    brackets -= 1
+                }
+                TokenKind.LParen => { parens += 1 }
+                TokenKind.RParen => {
+                    if parens == 0 { return None }
+                    parens -= 1
+                }
+                TokenKind.Ident => {}
+                TokenKind.Dot => {}
+                TokenKind.Comma => {}
+                TokenKind.Star => {}
+                TokenKind.IntLit => {}
+                TokenKind.StrLit => {}
+                TokenKind.Fn => {}
+                TokenKind.Extern => {}
+                TokenKind.Arrow => {}
+                _ => return None
+            }
+            if angles == 0 {
+                let next = self.kind_at(i + 1)
+                let has_follow = next == TokenKind.Dot || next == TokenKind.LParen || next == TokenKind.Colon
+                return if needs_follow && !has_follow { None } else { Some(self.error(ErrorKind.AngleGenerics, open, i)) }
+            }
+            i += 1
+        }
+    }
+
+    // Any expression as an argument of a type, as `N + 1` in `Array[i64, N + 1]`. Expressions are not parsed yet: job 3
+    // calls their method here.
+    pub fn parse_const_arg(inout self) -> Result[u32, ParseError] {
+        self.needs_expr = true
+        Err(self.error_here(ErrorKind.Type))
+    }
+}

@@ -19,6 +19,30 @@ comptime let KEYWORDS: Array[Str, 32] = [
     "break", "continue", "return", "true", "false",
 ]
 
+// The names behind them that the program cannot declare, from `self` on. For the lexer they are names: `self` and `Self`
+// name something, `vector` starts a loop, `Mask` has a method `select`, and the others are kept free for later.
+comptime let RESERVED: Array[Str, 17] = [
+    "self", "Self", "vector", "select", "timeout", "ensures", "async", "await", "as", "const", "static", "where", "yield",
+    "try", "mod", "dyn", "macro",
+]
+pub comptime let SELF: u32 = 33
+pub comptime let SELF_TYPE: u32 = 34
+pub comptime let VECTOR: u32 = 35
+pub comptime let LAST_RESERVED: u32 = 49
+
+// And names that the parser looks for.
+comptime let KNOWN: Array[Str, 5] = ["_", "str", "mut", "Sendable", "Sync"]
+pub comptime let UNDERSCORE: u32 = 50
+pub comptime let STR: u32 = 51
+pub comptime let MUT: u32 = 52
+pub comptime let SENDABLE: u32 = 53
+pub comptime let SYNC: u32 = 54
+
+// Whether a name can only be used and not declared.
+pub fn is_reserved(id: u32) -> bool {
+    id > KEYWORD_COUNT && id <= LAST_RESERVED
+}
+
 @derive(Copy)
 type Slot {
     low: u64,
@@ -102,9 +126,9 @@ impl Names {
             text: String.with_capacity(16384),
         )
         names.places.push(Place(start: 0, len: 0))
-        for word in KEYWORDS[..] {
-            let _ = names.intern(word.as_bytes(), 0)
-        }
+        for word in KEYWORDS[..] { let _ = names.intern(word.as_bytes(), 0) }
+        for word in RESERVED[..] { let _ = names.intern(word.as_bytes(), 0) }
+        for word in KNOWN[..] { let _ = names.intern(word.as_bytes(), 0) }
         names
     }
 
@@ -214,6 +238,9 @@ impl Names {
 fn test_names() {
     var names = Names.new()
     assert(names.name(1).as_bytes() == "fn".as_bytes() && names.name(FIRST_ENDING) == "break" && names.name(KEYWORD_COUNT) == "false")
+    assert(names.name(SELF) == "self" && names.name(SELF_TYPE) == "Self" && names.name(VECTOR) == "vector")
+    assert(names.name(LAST_RESERVED) == "macro" && names.name(UNDERSCORE) == "_" && names.name(STR) == "str")
+    assert(names.name(MUT) == "mut" && names.name(SENDABLE) == "Sendable" && names.name(SYNC) == "Sync")
     let text = "a abcdefghijklmnop abcdefghijklmnopq abcdefghijklmnopr abcdefghijklmnopqrstuvwxyz0123456789_ABCDEFG a"
     var at = 0usize
     var ids = List[u32].new()

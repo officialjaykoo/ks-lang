@@ -4,7 +4,7 @@ use crate::lexer::TokenKind;
 use super::{ParseError, Parser};
 
 impl Parser<'_> {
-    pub(super) fn parse_type_expr(&mut self) -> Result<TypeExpr, ParseError> {
+    pub(crate) fn parse_type_expr(&mut self) -> Result<TypeExpr, ParseError> {
         let tok = self.peek().clone();
         match tok.kind {
             TokenKind::Amp => {

@@ -11,6 +11,7 @@ use names.KEYWORD_COUNT
 use names.NO_NAME
 use names.Names
 use names.WIDTH
+use text
 
 @derive(Copy, Eq, Show)
 pub enum TokenKind {
@@ -99,6 +100,11 @@ impl Tokens {
             TokenKind.Ident => t.start + names.text_len(t.value),
             _ => t.start + t.value,
         }
+    }
+
+    // Where tokens `first..=last` are.
+    pub fn span(self, first: usize, last: usize, src: Str, names: Names) -> Span {
+        Span(start: self.list[checked first].start, end: self.end(last, src, names))
     }
 
     pub fn str_text(self, lit: StrLit, src: Str) -> Str {
@@ -324,36 +330,8 @@ fn span(start: usize, end: usize) -> Span {
 }
 
 fn unknown_escape(c: char, span: Span) -> LexError {
-    let message = f"unknown escape `\\{escaped(c)}`: there are `\\n`, `\\t`, `\\r`, `\\0`, `\\\\`, `\\'` and `\\\"`".to_string()
+    let message = f"unknown escape `\\{text.escape_debug(c)}`: there are `\\n`, `\\t`, `\\r`, `\\0`, `\\\\`, `\\'` and `\\\"`".to_string()
     LexError(message: message, span: span)
-}
-
-// Control and format characters, those for private use, and the marks of the common blocks that belong to the
-// character before them.
-fn is_invisible(n: u32) -> bool {
-    if n < 0x300u32 {
-        return n < 0x20u32 || (n >= 0x7Fu32 && n < 0xA1u32) || n == 0xADu32
-    }
-    n < 0x370u32 ||
-        (n >= 0x2000u32 && n <= 0x200Fu32) ||
-        (n >= 0x2028u32 && n <= 0x202Fu32) ||
-        (n >= 0x205Fu32 && n <= 0x206Fu32) ||
-        (n >= 0x20D0u32 && n <= 0x20F0u32) ||
-        n == 0x3000u32 ||
-        (n >= 0xE000u32 && n <= 0xF8FFu32) ||
-        (n >= 0xFE00u32 && n <= 0xFE0Fu32) ||
-        n == 0xFEFFu32 ||
-        n >= 0xE0000u32
-}
-
-// A character as an error shows it: an invisible one by its number.
-fn escaped(c: char) -> String {
-    match c {
-        '\0' => "\\0".to_string(),
-        '\r' => "\\r".to_string(),
-        '\t' => "\\t".to_string(),
-        _ => if is_invisible(c.to_u32()) { f"\\u{{{c.to_u32():x}}}".to_string() } else { f"{c}".to_string() }
-    }
 }
 
 fn char_value(inner: Str, span: Span) -> Result[char, LexError] {

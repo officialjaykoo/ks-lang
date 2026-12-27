@@ -3,6 +3,9 @@
 //!     parser-rust dump LIST          tokens, tree and errors of each file that LIST names, one path on a line
 //!     parser-rust bench LIST ROUNDS  the time of each phase, over all files, ROUNDS times
 //!     parser-rust dump-lex LIST, parser-rust bench-lex LIST ROUNDS  the same for the lexer alone
+//!     parser-rust cut LIST               each type and pattern in the files: `t` or `p`, its text and a 0 byte
+//!     parser-rust dump-parts FILE        parses each of them alone
+//!     parser-rust bench-parts LIST ROUNDS  the time of a file of types and one of patterns, one on a line
 //!
 //! The sources are modules here and not a dependency, to stop between the lexer and the parser, which
 //! the crate does not offer: `lexer::lex_all` gives the parser the tokens that are already there.
@@ -165,8 +168,125 @@ fn bench_lex(files: &[(String, String)], rounds: usize) {
     println!("tokens={tokens} errors={errors} ends={ends} lex_allocs={lex_allocs}");
 }
 
+/// The places of all types and patterns in the `{:?}` of a tree. A visitor for all nodes would be much longer.
+fn cut(debug: &str, src: &str, out: &mut impl Write) -> std::io::Result<()> {
+    let b = debug.as_bytes();
+    // Each open `{`: what it is, and the last span that ended directly in it.
+    let mut open: Vec<(u8, usize, usize)> = Vec::new();
+    let number = |at: usize| debug[at..].bytes().take_while(u8::is_ascii_digit).fold(0, |n, d| n * 10 + (d - b'0') as usize);
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'"' => {
+                i += 1;
+                while b[i] != b'"' {
+                    i += if b[i] == b'\\' { 2 } else { 1 };
+                }
+            }
+            b'\'' => {
+                i += if b[i + 1] == b'\\' { 3 } else { 2 };
+                while b[i] != b'\'' {
+                    i += 1;
+                }
+            }
+            b'{' => {
+                let before = &debug[..i];
+                let kind = if before.ends_with("TypeExpr ") {
+                    b't'
+                } else if before.ends_with(" Pattern ") || before.ends_with("(Pattern ") || before.ends_with("[Pattern ") {
+                    b'p'
+                } else if before.ends_with("span: Span ") {
+                    b's'
+                } else {
+                    b'-'
+                };
+                open.push((kind, 0, 0));
+                if kind == b's' {
+                    let start = i + "{ start: ".len();
+                    let end = start + debug[start..].find("end: ").unwrap() + 5;
+                    let n = open.len();
+                    if n > 1 {
+                        open[n - 2].1 = number(start);
+                        open[n - 2].2 = number(end);
+                    }
+                }
+            }
+            b'}' => {
+                let (kind, start, end) = open.pop().unwrap();
+                if (kind == b't' || kind == b'p') && let Some(text) = src.get(start..end) {
+                    out.write_all(&[kind])?;
+                    out.write_all(text.as_bytes())?;
+                    out.write_all(&[0])?;
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    Ok(())
+}
+
+fn dump_parts(all: &str, out: &mut impl Write) -> std::io::Result<()> {
+    for part in all.split_terminator('\0') {
+        let mut p = parser::Parser::for_expr(lexer::lex_all(&part[1..]).0);
+        if part.starts_with('t') {
+            match p.parse_type_expr() {
+                Ok(t) => write!(out, "{t:?}")?,
+                Err(e) => write!(out, "{e:?}")?,
+            }
+        } else {
+            match p.parse_pattern() {
+                Ok(t) => write!(out, "{t:?}")?,
+                Err(e) => write!(out, "{e:?}")?,
+            }
+        }
+        writeln!(out, " at {}", p.pos)?;
+    }
+    Ok(())
+}
+
+fn bench_parts(files: &[(String, String)], rounds: usize) {
+    let (mut count, mut bad, mut allocs) = (0, 0, 0);
+    for (name, (_, src)) in ["types", "patterns"].iter().zip(files) {
+        let (mut parse, mut free) = (Duration::ZERO, Duration::ZERO);
+        for _ in 0..rounds {
+            let tokens = lexer::lex_all(src).0;
+            let mut p = parser::Parser::for_expr(tokens);
+            let (mut types, mut patterns) = (Vec::new(), Vec::new());
+            let a0 = alloc_count();
+            let t0 = Instant::now();
+            while p.peek().kind != lexer::TokenKind::Eof {
+                if *name == "types" {
+                    types.push(p.parse_type_expr());
+                } else {
+                    patterns.push(p.parse_pattern());
+                }
+                p.bump();
+            }
+            let t1 = Instant::now();
+            allocs += alloc_count() - a0;
+            count += types.len() + patterns.len();
+            bad += types.iter().filter(|t| t.is_err()).count() + patterns.iter().filter(|t| t.is_err()).count();
+            let parsed = black_box((types, patterns));
+            let t2 = Instant::now();
+            drop(parsed);
+            drop(p);
+            let t3 = Instant::now();
+            parse += t1 - t0;
+            free += t3 - t2;
+        }
+        println!("{name}_ns={} {name}_free_ns={}", parse.as_nanos(), free.as_nanos());
+    }
+    println!("count={count} bad={bad} allocs={allocs}");
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if args[1] == "dump-parts" {
+        let all = std::fs::read_to_string(&args[2]).expect("cannot read the parts");
+        dump_parts(&all, &mut std::io::BufWriter::new(std::io::stdout().lock())).unwrap();
+        return;
+    }
     let list = std::fs::read_to_string(&args[2]).expect("cannot read the list");
     let files: Vec<(String, String)> = list
         .lines()
@@ -180,6 +300,15 @@ fn main() {
                 write(path, src, &mut out).unwrap();
             }
         }
+        "cut" => {
+            let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+            for (_, src) in &files {
+                for item in &parser::parse_all(src).0.items {
+                    cut(&format!("{item:?}"), src, &mut out).unwrap();
+                }
+            }
+        }
+        "bench-parts" => bench_parts(&files, args[3].parse().unwrap()),
         "bench" => bench(&files, args[3].parse().unwrap()),
         "bench-lex" => bench_lex(&files, args[3].parse().unwrap()),
         "sizes" => {
