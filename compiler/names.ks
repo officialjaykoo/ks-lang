@@ -32,7 +32,7 @@ pub comptime let CONST: u32 = 42
 pub comptime let LAST_RESERVED: u32 = 49
 
 // And names that the parser looks for, and from `std` on the type checker.
-comptime let KNOWN: Array[Str, 69] = [
+comptime let KNOWN: Array[Str, 85] = [
     "_", "str", "mut", "Sendable", "Sync",
     "bool", "char", "i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize", "f32", "f64",
     "checked", "requires", "width", "grain", "reduce", "min", "max", "fast_math", "relaxed",
@@ -41,6 +41,8 @@ comptime let KNOWN: Array[Str, 69] = [
     "noinline", "main", "struct",
     "std", "core", "Slice", "SliceMut", "Array", "Simd", "Mask", "Ptr", "Str", "Never", "f16", "bf16", "f128", "i256", "u256",
     "Some", "None", "Ok", "Err",
+    "Io", "Box", "Mutex", "RwLock", "MutexGuard", "RwLockReadGuard", "RwLockWriteGuard", "second_class",
+    "Eq", "Ord", "Hash", "Show", "Debug", "Copyable", "Copy", "Drop",
 ]
 pub comptime let UNDERSCORE: u32 = 50
 pub comptime let STR: u32 = 51
@@ -72,6 +74,7 @@ pub comptime let LINK: u32 = 90
 pub comptime let REFERENCE: u32 = 92
 pub comptime let REFERENCE_CASE: u32 = 93
 pub comptime let TEST: u32 = 95
+pub comptime let LANG: u32 = 96
 pub comptime let NOINLINE: u32 = 97
 pub comptime let MAIN: u32 = 98
 pub comptime let STRUCT: u32 = 99
@@ -89,6 +92,18 @@ pub comptime let SOME: u32 = 115
 pub comptime let NONE_VARIANT: u32 = 116
 pub comptime let OK: u32 = 117
 pub comptime let ERR: u32 = 118
+pub comptime let IO: u32 = 119
+pub comptime let BOX: u32 = 120
+pub comptime let MUTEX: u32 = 121
+pub comptime let RW_LOCK: u32 = 122
+// Up to the guard for writing.
+pub comptime let MUTEX_GUARD: u32 = 123
+pub comptime let WRITE_GUARD: u32 = 125
+pub comptime let SECOND_CLASS: u32 = 126
+// From `Eq` to `Copy` are the traits of `@derive`.
+pub comptime let EQ: u32 = 127
+pub comptime let COPY: u32 = 133
+pub comptime let DROP: u32 = 134
 
 // Whether a name can only be used and not declared.
 pub fn is_reserved(id: u32) -> bool {
@@ -322,6 +337,8 @@ fn test_names() {
     assert(names.name(STD) == "std" && names.name(CORE) == "core" && names.name(SLICE) == "Slice" && names.name(STR_TYPE) == "Str")
     assert(names.name(NEVER) == "Never" && names.name(F16) == "f16" && names.name(U256) == "u256" && names.name(SOME) == "Some")
     assert(names.name(NONE_VARIANT) == "None" && names.name(OK) == "Ok" && names.name(ERR) == "Err")
+    assert(names.name(IO) == "Io" && names.name(RW_LOCK) == "RwLock" && names.name(WRITE_GUARD) == "RwLockWriteGuard")
+    assert(names.name(SECOND_CLASS) == "second_class" && names.name(EQ) == "Eq" && names.name(COPY) == "Copy" && names.name(DROP) == "Drop")
     let text = "a abcdefghijklmnop abcdefghijklmnopq abcdefghijklmnopr abcdefghijklmnopqrstuvwxyz0123456789_ABCDEFG a"
     var at = 0usize
     var ids = List[u32].new()

@@ -3,6 +3,8 @@
     python bench/sema/run.py compare [MUTANTS]   the errors of both must be the same, but for what KS says is open
     python bench/sema/run.py types [MUTANTS]     all types and values in the HIR of Rust, put into `compiler/types.ks` and
                                                  written back: the same text, and one id for each text
+    python bench/sema/run.py heads [MUTANTS]     the signature of each function without type arguments and the fields of
+                                                 each type in the HIR of Rust: `compiler/heads.ks` has the same types
 
 Inputs and helpers are those of `bench/parser/run.py`: each .ks file as the root of a program, with the modules it
 uses, and programs of one file. All output goes to `bench/parser/build`. What the two sides write is in
@@ -99,7 +101,11 @@ def difference(ks, rust):
     later = {mistake(e) for e in missing}
     # Not hidden, but the same one with another place or hint.
     at = {(e[0], e[1], mistake(e)): e for e in missing}
+    # Rust drops errors about missing types if any type is unknown.
+    has_unknown = any('code: "E0005"' in e for e in later)
     for e in ks.errors:
+        if e not in is_open and has_unknown and 'code: "E0014"' in e[2]:
+            continue
         if e not in is_open and (e[0], e[1], mistake(e)) in at:
             return f'KS has {e}, Rust {at[e[0], e[1], mistake(e)]}', 0
         if e not in is_open and mistake(e) not in later:
@@ -182,11 +188,87 @@ def use_programs():
     return {f'bench/sema/modules/{i:05}.ks': '\n'.join(p) + '\n\nfn main() {}\n' for i, p in enumerate(several)}
 
 
+TYPES = """i64|Str|()|Never|Nope|Point|shapes.Point|shapes.Hidden|shapes.Nope|shapes.area|shapes.LIMIT|nope.Point|sync.Arc[i64]|sync.List[i64]
+sync.Rc[i64]|sync.nothing|sync.channel|Arc[i64]|Rc[i64]|Deque[i64]|List[i64]|List|List[i64, i64]|List[Nope]|List[4]|Map[Str, Hidden]|Option[Never]
+Local|Local[i64]|One|One[i64]|One[Slice[i64]]|One[Nope]|One[4]|Wrong|List[Wrong]|Odd|Sized[3]|Sized[i64]|Tree|Endless|Choice|Alias|main|LEN
+Slice|Slice[i64]|Slice[i64, i64]|Slice[4]|Slice[Slice[i64]]|Slice[Local]|SliceMut[Str]|List[Slice[i64]]|Option[Slice[i64]]|Box[Slice[u8]]
+Array[i64, 4]|Array[i64]|Array|Array[4, i64]|Array[i64, Nope]|Array[i64, i64]|Array[i64, LEN]|Array[Slice[i64], 2]|Array[i64, shapes.LIMIT]
+Simd[f32, 8]|Simd[f32, 3]|Simd[bool, 4]|Simd[Local, 4]|Simd[usize, 128]|Mask[i32, 4]|Mask[Str, 4]|Simd[Box[fn()], 4]|Simd[f32]|i64[i64]|Str[i64]
+(i64, Str)|(i64, Nope)|(Slice[i64], i64)|((i64, Point), Hidden)|*i64|*Nope|*Slice[i64]|fn(i64) -> Str|fn(Nope)|fn() -> Nope|Box[fn(i64) -> i64]
+Box[fn() + Sendable]|List[fn() + Sync]|List[fn() + Sendable + Sync]|Option[fn()]|extern "C" fn(i64) -> i64|extern "C" fn(Str)|Self|Self.Item|T|Local.Item
+MutexGuard[i64]|sync.MutexGuard[i64]|Chars|Option[Chars]|List[List[Option[(i64, Array[Point, 2])]]]|Result[Nope, Never]|Region""".replace('\n', '|').split('|')
+PLACES = ['fn f(a: {}) {{}}', 'fn f(a: i64, b: {}, c: Nope) {{}}', 'fn f() -> {} {{ loop {{}} }}', 'type P {{ a: i64, pub b: {} }}', 'enum E {{ A, B(i64, {}) }}', 'enum E {{ A(b: {}) }}',
+          'impl Local {{\n    fn m(self, a: {}) {{}}\n}}', 'impl Local {{\n    pub fn m() -> {} {{ loop {{}} }}\n}}', 'extern "C" fn f(a: {})', 'extern "C" fn f() -> {}',
+          'fn f[T](a: {}, b: T) {{}}', 'type P[T] {{ a: {}, b: T }}', 'fn f(io: Io, a: {}) {{}}', 'comptime let C: {} = 1', 'fn f(a: One[{}]) {{}}', 'fn f(a: {}) requires a > 0 {{}}']
+# Names in heads.
+HEADS = """fn f[T, T](a: T) {}|fn f[i64](a: i64) {}|fn f[Slice](a: i64) {}|fn f[Some](a: Some) {}|fn f(a: i64, a: i64) {}|fn f(_: i64, _: i64) {}|fn f[comptime n: usize](n: i64) {}
+fn f(Some: i64) {}|type P[T, U, T] { a: T }|type P[Self] { a: i64 }|enum E[f16] { A }|enum E { A, B, A }|enum E[T, T] { A, A }|type P { a: i64, a: i64 }
+trait R[T] {}|trait R { type A; type A }|trait R {\\n    type i64\\n}|trait R {\\n    fn m(self)\\n    fn m(self)\\n}|trait R {\\n    type A\\n    fn m[A](self)\\n}
+trait R {\\n    fn m[T, T](self)\\n}|trait R {\\n    fn m(self, a: i64, a: i64)\\n}|impl Local {\\n    fn m[T, T](self) {}\\n}|impl[T] One[T] {\\n    fn m[T](self) {}\\n}
+impl[T, T] One[T] {\\n    fn m(self) {}\\n}|impl[u8] One[u8] {}|impl Local {\\n    fn m(self, a: i64, a: i64) {}\\n}|impl Local {\\n    fn m[Str](self) {}\\n}|fn f[T: Nope](a: T) {}""".replace('\n', '|').replace('\\n', '\n').split('|')
+MAINS = ['fn main() {}'] * 5 + ['fn main() -> i64 { 1 }', 'fn main(a: Nope) {}', 'fn main[T]() {}', 'fn main() -> () {}', 'fn main() -> Never { loop {} }']
+FIXTURE = """use shapes
+use shapes.Point
+use shapes.area
+use std.sync
+
+type Local { a: i64 }
+type Hidden { a: i64 }
+type One[T] { a: T }
+type Sized[comptime N: usize] { a: Array[i64, N] }
+enum Choice { A(Local), B(List[Choice]) }
+"""
+WRONG = """type Wrong { a: Gone }
+type Odd { a: Slice[i64] }
+enum Tree { Leaf, Node(Box[Tree]) }
+type Endless { a: Option[Endless] }
+comptime let LEN: usize = 4
+"""
+
+
+def type_programs():
+    """Each type of `TYPES` at each place, and some programs of more."""
+    r = random.Random(2)
+    one = [[p.format(t)] for t in TYPES for p in PLACES] + [[h] for h in HEADS]
+    # In one program, a function has another name each time, so that only the types are wrong.
+    head = lambda i: re.sub(r'\b([fmPEC])\b(?=[\[({: ])', rf'\g<1>{i}', r.choice(PLACES).format(r.choice(TYPES)) if r.random() < 0.8 else r.choice(HEADS), count=1)
+    several = [[head(i) for i in range(r.randint(2, 7))] for _ in range(2000)]
+    return {f'bench/sema/modules/type{i:05}.ks': FIXTURE + (WRONG if i % 3 else '') + '\n'.join(p) + '\n' + r.choice(MAINS) + '\n' for i, p in enumerate(one + several)}
+
+
+def heads(mutants):
+    build()
+    os.chdir(parser.ROOT)
+    failed = False
+    for name, texts in inputs_of(mutants).items():
+        pack = parser.pack_file('sema', texts)
+        listed = parser.dump('sema-rust', pack, 'heads')
+        rust = read_types(listed)
+        ks = read_types(parser.dump('sema-ks', pack, 'heads', listed))
+        count, different = Counter(), []
+        if list(ks) != list(rust) or any(len(ks[at]) != len(rust[at]) for at in ks):
+            different.append('KS stopped, or has other programs')
+        else:
+            for at, lines in rust.items():
+                for a, b in zip(lines, ks[at]):
+                    is_open = b.endswith('\topen')
+                    count[a.split(' ')[0], is_open] += 1
+                    if a != b and not is_open:
+                        different.append(f'{at}: Rust {a}, KS {b}')
+        print(f'{name}: {len(rust):,} programs; the same: {count["sig", False] - sum(": Rust sig" in d for d in different):,} of {count["sig", False] + count["sig", True]:,} signatures, '
+              f'{count["fields", False] - sum(": Rust fields" in d for d in different):,} of {count["fields", False] + count["fields", True]:,} lists of fields; {len(different):,} different', flush=True)
+        for d in different[:5]:
+            print(f'  {d[:600]}')
+        failed |= bool(different)
+    sys.exit(1 if failed else 0)
+
+
 def inputs_of(mutants):
     inputs = parser.compare_inputs(mutants)
     # The generated program is one file there, whose `use` lines find nothing.
     inputs['generated modules'] = parser.read_all([os.path.join(parser.OUT, 'generated', '50000', 'ks', 'main.ks')])
     inputs['use'] = use_programs()
+    inputs['heads'] = type_programs()
     return inputs
 
 
@@ -233,7 +315,7 @@ def show(c):
 
 
 if __name__ == '__main__':
-    commands = {'compare': compare, 'types': types}
+    commands = {'compare': compare, 'types': types, 'heads': heads}
     if len(sys.argv) < 2 or sys.argv[1] not in commands:
         sys.exit(__doc__)
     commands[sys.argv[1]](int(sys.argv[2]) if len(sys.argv) > 2 else 4000)

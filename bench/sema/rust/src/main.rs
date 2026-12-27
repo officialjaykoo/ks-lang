@@ -3,6 +3,8 @@
 //!     sema-rust dump PACK   a `.pack` has a path and a text for each program, and a 0 byte behind both
 //!     sema-rust types PACK  all types of the programs without errors, a line for each: see `types.rs`
 //!
+//!     sema-rust heads PACK  the signatures and field types of the same programs: see `types.rs`
+//!
 //! The text is the root file; what it uses is read from the disk. For each program there is a line `== path`, then
 //! `module` and the path for each file if all of them load, then for each error `error`, its file, where it starts,
 //! and all of it. The fields have tabs in between. The file of an error in std is `std`, and its place is that in
@@ -58,14 +60,25 @@ fn errors_of(path: &str, src: &str) -> String {
 }
 
 fn types_of(path: &str, src: &str) -> String {
+    lines_of(path, src, |hir, names| {
+        let types = types::Types::of(hir, names);
+        types.check();
+        types.texts
+    })
+}
+
+fn heads_of(path: &str, src: &str) -> String {
+    lines_of(path, src, |hir, names| types::Types::of(hir, names).heads())
+}
+
+/// What `lines` says about the program, if it has no error.
+fn lines_of(path: &str, src: &str, lines: impl Fn(&ks_sema::HirModule, &[&str]) -> Vec<String>) -> String {
     let texts = HashMap::from([(PathBuf::from(path), src.to_string())]);
     let Ok(loaded) = ks_sema::load_program_with_overrides(Path::new(path), &texts) else { return String::new() };
     let (modules, _) = ks_sema::into_source_modules(loaded);
     let Ok(hir) = ks_sema::check_modules(&modules) else { return String::new() };
     let names: Vec<&str> = modules.iter().map(|m| m.name.as_str()).collect();
-    let types = types::Types::of(&hir, &names);
-    types.check();
-    format!("== {path}\n{}", types.texts.iter().map(|t| format!("{t}\n")).collect::<String>())
+    format!("== {path}\n{}", lines(&hir, &names).iter().map(|t| format!("{t}\n")).collect::<String>())
 }
 
 fn main() {
@@ -73,7 +86,8 @@ fn main() {
     let command = match args.get(1).map(String::as_str) {
         Some("dump") if args.len() == 3 => errors_of,
         Some("types") if args.len() == 3 => types_of,
-        _ => panic!("sema-rust dump|types PACK"),
+        Some("heads") if args.len() == 3 => heads_of,
+        _ => panic!("sema-rust dump|types|heads PACK"),
     };
     let pack = std::fs::read_to_string(&args[2]).expect("a pack");
     let fields: Vec<&str> = pack.split('\0').collect();

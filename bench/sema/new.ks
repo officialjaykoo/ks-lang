@@ -4,6 +4,8 @@
 //     new dump PACK
 //     new types LIST    LIST is the output of `sema-rust types`. All go into one pool, and each line comes back with the
 //                       id in front. The last line is the number of ids
+//     new heads PACK LIST   LIST is the output of `sema-rust heads`. The same lines, with the types of `compiler/heads.ks`, or
+//                       `open` behind the tab for what waits for a later job
 //     new std PACK      the time to read and to enter std
 //
 // A program without errors of the loader also has a line `area` for each part of its files, with `done` or `open`, the
@@ -11,6 +13,9 @@
 
 use decls
 use errors.Report
+use heads.Heads
+use heads.Sources
+use heads.State
 use inputs.read_files
 use loader
 use names.Names
@@ -20,6 +25,8 @@ use tree
 use tree.NodeKind
 use tree_text
 use type_text.Reader
+use types
+use types.Kind
 
 // From the folder in which `run.py` starts this.
 comptime let STD: Str = "crates/ks_sema/src/std"
@@ -52,7 +59,22 @@ fn kind_of(kind: NodeKind) -> Str {
     }
 }
 
-fn push_areas(m: loader.Module, all: Names, inout buf: String) {
+// Whether all errors that Rust has in the head of a part are checked. Whoever builds a check of the kind says so here. Heads
+// with type parameters wait for the uses in bodies, and those with attributes for the checks of attributes.
+fn is_done(h: Heads, s: Sources, m: loader.Module, part: tree.Part, id: u32) -> bool {
+    let row = h.decls.rows[checked id.to_usize()]
+    if row.owner != tree.NONE && row.kind != NodeKind.Use { return false }
+    let root = m.file.tree.node(part, part.node_count - 1)
+    if m.file.tree.number(part, root.b + 1) > 0 { return false }
+    if row.kind == NodeKind.Use { return true }
+    if row.kind != NodeKind.Type && row.kind != NodeKind.Enum && row.kind != NodeKind.Fn { return false }
+    if row.flags & decls.WRONG != 0 { return true }
+    if row.kind == NodeKind.Fn && m.file.tree.number(part, m.file.tree.declaration(part).b + 2) != tree.NONE { return false }
+    let state = h.state(id)
+    h.is_alone(s, id) && (state == State.Right || state == State.Wrong)
+}
+
+fn push_areas(h: Heads, s: Sources, m: loader.Module, first: u32, all: Names, inout buf: String) {
     let path = m.path.as_str()
     let count = m.file.tree.parts.len()
     for i in 0..count {
@@ -75,9 +97,7 @@ fn push_areas(m: loader.Module, all: Names, inout buf: String) {
                 head_end = m.file.span(part, block.first, block.last, all).start
             }
         }
-        // Whoever builds a check of the kind says `done` here. Those of attributes are not there yet.
-        let is_done = kind == NodeKind.Use && m.file.tree.number(part, m.file.tree.node(part, part.node_count - 1).b + 1) == 0
-        push_area(if is_done { "done" } else { "open" }, kind_of(kind), path, start, head_end, &buf)
+        push_area(if is_done(h, s, m, part, first + i.wrapping_to_u32()) { "done" } else { "open" }, kind_of(kind), path, start, head_end, &buf)
         if head_end < end { push_area("open", "body", path, head_end, end, &buf) }
     }
 }
@@ -87,7 +107,7 @@ fn types_back(io: Io, list: Str) {
     var all = Names.new()
     let std = load_std(io, &all)
     let program = loader.Program(modules: List.new(), errors: List.new())
-    var reader = Reader.new(decls.enter(std, program), move all)
+    var reader = Reader.new(Heads.new(decls.enter(std, program)), move all)
     var ids = List[u32].new()
     var buf = String.new()
     for line in text.split("\n") {
@@ -101,16 +121,109 @@ fn types_back(io: Io, list: Str) {
             buf.push('\n')
         }
     }
-    buf.write_format(f"{reader.pool.len()}\n")
+    buf.write_format(f"{reader.heads.pool.len()}\n")
     // Again: nothing new.
-    let count = reader.pool.len()
+    let count = reader.heads.pool.len()
     var i = 0usize
     for line in text.split("\n") {
         if line.starts_with("== ") || line.is_empty() { continue }
         assert(reader.read(line) == ids[checked i])
         i += 1
     }
-    assert(reader.pool.len() == count)
+    assert(reader.heads.pool.len() == count)
+    io.print(buf.as_str())
+}
+
+// One line of `sema-rust heads`: `sig NAME` or `fields TYPE`, a tab and types.
+fn push_head(inout reader: Reader, s: Sources, methods: Map[String, u32], line: Str, inout buf: String) {
+    let end = line.find("\t").unwrap()
+    buf.push_str(line[checked ..end + 1])
+    let is_signature = line.starts_with("sig ")
+    let name = line[checked if is_signature { 4 } else { 7 }..end]
+    var found = List[u32].new()
+    if is_signature {
+        let row = match methods.get(name) {
+            Some(row) => row,
+            None => reader.row(name),
+        }
+        if row == tree.NONE { return buf.push_str("open\n") }
+        let state = reader.heads.ask(s, row)
+        if state != State.Right && state != State.Needs { return buf.push_str("open\n") }
+        // The HIR has `()` for the result `Never`.
+        for id in reader.heads.of(row) { found.push(if id == types.NEVER { types.UNIT } else { id }) }
+    } else {
+        let of = reader.read(name)
+        let item = reader.heads.pool.item(of)
+        // What the compiler makes for closures.
+        if item.kind != Kind.Declared || item.a.to_usize() >= reader.heads.decls.rows.len() { return buf.push_str("open\n") }
+        let state = reader.heads.ask(s, item.a)
+        if state != State.Right && state != State.Needs { return buf.push_str("open\n") }
+        for i in 0..reader.heads.of(item.a).len() {
+            let field = reader.heads.of(item.a)[checked i]
+            match reader.heads.replaced(field, of) {
+                Some(id) => found.push(id),
+                None => return buf.push_str("open\n"),
+            }
+        }
+    }
+    for (i, id) in found.iter().enumerate() {
+        if i > 0 { buf.push_str("; ") }
+        reader.push_text(id, &buf)
+    }
+    buf.push('\n')
+}
+
+// The methods of impls with the names that they have in Rust: `module::Type__name`, with the module in front of the type
+// again if it is not the root.
+fn methods_of(h: Heads, program: loader.Program, all: Names) -> Map[String, u32] {
+    var found = Map[String, u32].new()
+    for (i, row) in h.decls.rows.iter().enumerate() {
+        if row.owner == tree.NONE || row.kind != NodeKind.Fn { continue }
+        let owner = h.decls.rows[checked row.owner.to_usize()]
+        if owner.kind != NodeKind.Impl { continue }
+        let module = h.decls.module(row).to_usize()
+        var name = String.new()
+        name.push_str(if module == 0 { "std" } else { program.modules[checked module - 1].name.as_str() })
+        name.push_str("::")
+        if module > 1 {
+            for c in program.modules[checked module - 1].name.chars() { name.push(if c == '.' { '_' } else { c }) }
+            name.push_str("__")
+        }
+        name.write_format(f"{all.name(owner.name)}__{all.name(row.name)}")
+        // Two impls can have it for different traits: then it names none.
+        let id = if found.has_key(name.as_str()) { tree.NONE } else { i.wrapping_to_u32() }
+        let _ = found.insert(move name, id)
+    }
+    found
+}
+
+fn heads_back(io: Io, pack: Str, list: Str) {
+    var texts = Map[String, String].new()
+    for input in read_files(io, pack).unwrap().into_iter() { let _ = texts.insert(input.0.copy(), input.1.copy()) }
+    var all = Names.new()
+    let std = load_std(io, &all)
+    let none = loader.Program(modules: List.new(), errors: List.new())
+    var reader = Reader.new(Heads.new(decls.enter(std, none)), move all)
+    var sources = Sources(std: std, program: none)
+    var methods = Map[String, u32].new()
+    var buf = String.new()
+    let text = io.read_file(list).unwrap()
+    for line in text.split("\n") {
+        if line.is_empty() { continue }
+        if !line.starts_with("== ") {
+            push_head(&reader, sources, methods, line, &buf)
+            continue
+        }
+        io.print(buf.as_str())
+        buf.clear()
+        buf.write_format(f"{line}\n")
+        let path = line[checked 3..]
+        sources.program = loader.load(io, path, texts.get(path).unwrap().copy(), &reader.all)
+        reader.heads = Heads.new(decls.enter(sources.std, sources.program))
+        reader.start_program()
+        for (i, m) in sources.program.modules.iter().enumerate() { let _ = reader.modules.insert(m.name.copy(), i.wrapping_to_u32() + 1) }
+        methods = methods_of(reader.heads, sources.program, reader.all)
+    }
     io.print(buf.as_str())
 }
 
@@ -128,6 +241,7 @@ fn time_std(io: Io) {
 fn main() {
     let io = BlockingIo.new()
     let args = io.args()
+    if args.len() == 4 && args[1].as_str() == "heads" { return heads_back(io, args[2].as_str(), args[3].as_str()) }
     assert(args.len() == 3)
     if args[1].as_str() == "types" { return types_back(io, args[2].as_str()) }
     if args[1].as_str() == "std" { return time_std(io) }
@@ -141,17 +255,22 @@ fn main() {
     var all = Names.new()
     let std = load_std(io, &all)
     var buf = String.new()
+    var sources = Sources(std: std, program: loader.Program(modules: List.new(), errors: List.new()))
     for input in inputs {
         buf.clear()
         buf.write_format(f"== {input.0}\n")
-        let program = loader.load(io, input.0.as_str(), input.1.copy(), &all)
-        for e in program.errors { push_error(e.path.as_str(), e.report, &buf) }
-        if program.errors.is_empty() {
-            for m in program.modules { buf.write_format(f"module\t{m.path}\n") }
-            for (module, report) in decls.enter(std, program).reports(program, all).into_iter() {
-                push_error(program.modules[checked module].path.as_str(), report, &buf)
+        sources.program = loader.load(io, input.0.as_str(), input.1.copy(), &all)
+        for e in sources.program.errors { push_error(e.path.as_str(), e.report, &buf) }
+        if sources.program.errors.is_empty() {
+            for m in sources.program.modules { buf.write_format(f"module\t{m.path}\n") }
+            var found = Heads.new(decls.enter(sources.std, sources.program))
+            found.check(sources)
+            for (module, report) in found.reports(sources, all).into_iter() {
+                push_error(sources.program.modules[checked module].path.as_str(), report, &buf)
             }
-            for m in program.modules { push_areas(m, all, &buf) }
+            for (i, m) in sources.program.modules.iter().enumerate() {
+                push_areas(found, sources, m, found.decls.files[checked sources.std.len() + i].first, all, &buf)
+            }
             push_area("open", "std", "std", 0, 4294967295, &buf)
         }
         io.print(buf.as_str())

@@ -58,6 +58,28 @@ impl<'a> Types<'a> {
         types
     }
 
+    /// `sig module::name`, a tab, and the result and parameters of each function without type arguments; `fields TYPE`, a
+    /// tab, and the types of the fields of each type. Those of an `enum` are the ones of all variants.
+    pub fn heads(&self) -> Vec<String> {
+        let hir = self.hir;
+        let mut lines = Vec::new();
+        for ((module, name, args), id) in &hir.origins.functions {
+            if let (true, Some(f)) = (args.is_empty(), hir.functions.get(*id)) {
+                let types: Vec<Ty> = std::iter::once(f.ret_ty.clone()).chain(f.params.iter().map(|p| p.ty.clone())).collect();
+                lines.push(format!("sig {}::{name}\t{}", self.modules[*module], self.all(&types).join("; ")));
+            }
+        }
+        let mut fields = |ty: Ty, types: Vec<Ty>| lines.push(format!("fields {}\t{}", self.text(&ty), self.all(&types).join("; ")));
+        for (id, s) in hir.structs.iter().enumerate().filter(|(_, s)| s.soa_elem.is_none()) {
+            fields(Ty::Struct(id), s.fields.iter().map(|f| f.1.clone()).collect());
+        }
+        for (id, e) in hir.enums.iter().enumerate() {
+            fields(Ty::Enum(id), e.variants.iter().flat_map(|v| &v.fields).map(|f| f.1.clone()).collect());
+        }
+        lines.sort();
+        lines
+    }
+
     /// Checks that the text says as much as the type does.
     pub fn check(&self) {
         let texts: HashMap<&String, ()> = self.texts.iter().map(|t| (t, ())).collect();

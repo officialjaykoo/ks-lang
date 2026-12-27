@@ -21,13 +21,12 @@ use std_files.StdFile
 use tree
 use tree.NodeKind
 use tree.NONE
+use tree.Tree
 
 // Bits of `Row.flags`.
 pub comptime let PUB: u32 = 1
 // It has an error, so nothing finds it.
 pub comptime let WRONG: u32 = 2
-// It has an error that is shown, and gets no second one.
-comptime let REPORTED: u32 = 4
 
 @derive(Copy)
 pub type Row {
@@ -81,6 +80,11 @@ enum ErrorKind {
     TwoUses,
     UseAndItem,
     TwoItems,
+    // Twice in one list of the declaration: `other` is the kind of the node.
+    Twice,
+    // `main` has a parameter or a result, or a trait a type parameter.
+    Main,
+    TraitGeneric,
     // `other` is private.
     Private,
     NoItem,
@@ -98,6 +102,48 @@ type DeclError {
     kind: ErrorKind,
     row: u32,
     other: u32,
+    // The name it is about, and where: a node of the part of row `at`, or `NONE` for all of `row`.
+    name: u32,
+    at: u32,
+    node: u32,
+}
+
+// An error in the names of a declaration.
+@derive(Copy)
+type NameError {
+    kind: ErrorKind,
+    part: usize,
+    other: u32,
+    name: u32,
+    node: u32,
+}
+
+// Names of one list, to find one that is there twice.
+type Seen {
+    few: List[u32],
+    // All of them, if there are many.
+    many: Set[u32],
+}
+
+impl Seen {
+    fn clear(inout self) {
+        self.few.clear()
+        self.many.clear()
+    }
+
+    // Whether it is new. `_` always is.
+    fn add(inout self, name: u32) -> bool {
+        if name == names.UNDERSCORE { return true }
+        if self.few.len() < 16 {
+            for known in self.few { if known == name { return false } }
+            self.few.push(name)
+            return true
+        }
+        if self.many.is_empty() {
+            for known in self.few { let _ = self.many.insert(known) }
+        }
+        self.many.insert(name)
+    }
 }
 
 pub type Decls {
@@ -112,6 +158,7 @@ pub type Decls {
     errors: List[DeclError],
     // The names of rows with an error.
     broken: Set[u32],
+    seen: Seen,
 }
 
 fn is_named(kind: NodeKind) -> bool {
@@ -155,12 +202,12 @@ pub fn enter(std: List[StdFile], program: Program) -> Decls {
         again: List.new(),
         errors: List.new(),
         broken: Set.new(),
+        seen: Seen(few: List.new(), many: Set.new()),
     )
     for f in std { all.enter_file(f.file, STD, f.module) }
     let std_uses = all.uses.len()
     for (i, m) in program.modules.iter().enumerate() { all.enter_file(m.file, i.wrapping_to_u32() + 1, names.NO_NAME) }
     all.check_modules(program, std_uses)
-    all.errors.sort_by_key(fn(e) => e.row)
     all
 }
 
@@ -198,6 +245,18 @@ impl Decls {
         self.rows[checked id.to_usize()].next
     }
 
+    // What a `use` line of `module` brings in with this name: the last one, if there are two after an error.
+    pub fn used(self, module: u32, name: u32) -> Target {
+        var found = Target.Nothing
+        var id = self.first(module, name)
+        while id != NONE {
+            let row = self.rows[checked id.to_usize()]
+            if row.kind == NodeKind.Use && self.uses[checked row.owner.to_usize()] != Target.Nothing { found = self.uses[checked row.owner.to_usize()] }
+            id = row.next
+        }
+        found
+    }
+
     // The item that `module` declares with this name, or `NONE`.
     pub fn item(self, module: u32, name: u32) -> u32 {
         var found = NONE
@@ -224,7 +283,7 @@ impl Decls {
         NONE
     }
 
-    fn std_name(self, id: u32) -> u32 {
+    pub fn std_name(self, id: u32) -> u32 {
         self.files[checked self.rows[checked id.to_usize()].file.to_usize()].std_name
     }
 
@@ -234,15 +293,15 @@ impl Decls {
         self.files.push(FileRows(module: module, std_name: std_name, first: first))
         var owner = NONE
         var members = 0u32
-        for part in file.tree.parts {
+        for (i, part) in file.tree.parts.iter().enumerate() {
             let id = self.rows.len().wrapping_to_u32()
             let root = file.tree.node(part, part.node_count - 1)
             if members > 0 {
                 members -= 1
                 let is_pub = root.kind == NodeKind.Fn && file.tree.number(part, root.b) & tree.PUB != 0
                 self.rows.push(Row(kind: root.kind, flags: if is_pub { PUB } else { 0 }, name: root.a, file: which, owner: owner, next: NONE))
-                let is_broken = self.rows[checked owner.to_usize()].flags & WRONG != 0
-                if is_broken && root.kind == NodeKind.Fn { let _ = self.broken.insert(root.a) }
+                let above = self.rows[checked owner.to_usize()]
+                if above.kind == NodeKind.Impl && above.flags & WRONG != 0 && root.kind == NodeKind.Fn { let _ = self.broken.insert(root.a) }
                 continue
             }
             let decl = file.tree.node(part, root.a)
@@ -264,23 +323,24 @@ impl Decls {
             let is_checked = module != STD
             if is_checked && is_pub && (decl.kind == NodeKind.Use || !is_named(decl.kind)) {
                 self.fail(ErrorKind.UselessPub, id, NONE)
-                if decl.kind == NodeKind.Impl {
-                    if !names.is_primitive(row.name) { let _ = self.broken.insert(row.name) }
-                    let trait_name = file.tree.number(part, decl.b + 1)
-                    if trait_name != names.NO_NAME { let _ = self.broken.insert(trait_name) }
+            }
+            if is_checked && self.rows[checked id.to_usize()].flags & WRONG == 0 {
+                match self.find_name_error(file.tree, i, module == 1) {
+                    Some(e) => self.fail_at(e.kind, id, e.other, e.name, id + (e.part - i).wrapping_to_u32(), e.node),
+                    None => {}
                 }
+            }
+            let is_wrong_impl = decl.kind == NodeKind.Impl && self.rows[checked id.to_usize()].flags & WRONG != 0
+            if is_wrong_impl {
+                if !names.is_primitive(row.name) { let _ = self.broken.insert(row.name) }
+                let trait_name = file.tree.number(part, decl.b + 1)
+                if trait_name != names.NO_NAME { let _ = self.broken.insert(trait_name) }
             }
             if is_named(decl.kind) { self.enter_name(id, row, module, is_checked) }
         }
     }
 
     fn enter_name(inout self, id: u32, row: Row, module: u32, is_checked: bool) {
-        if is_checked {
-            match check_name(row.kind, row.name) {
-                Some(kind) => self.fail(kind, id, NONE),
-                None => {}
-            }
-        }
         let slot = self.slot(module, row.name)
         var other = self.slots[checked slot]
         if other == NONE {
@@ -302,24 +362,169 @@ impl Decls {
         self.again.push((id, other))
     }
 
+    // The first error in the names that a declaration has in its head, and an impl or trait in its members: all that are
+    // of a built-in type, and then all that are there twice. It is part `i` of the file.
+    fn find_name_error(inout self, t: Tree, i: usize, is_root: bool) -> Option[NameError] {
+        let part = t.parts[checked i]
+        let decl = t.declaration(part)
+        if decl.kind == NodeKind.Use || decl.kind == NodeKind.ComptimeBlock { return None }
+        if decl.kind != NodeKind.Impl {
+            match check_name(decl.kind, decl.a) {
+                Some(kind) => return Some(NameError(kind: kind, part: i, other: NONE, name: decl.a, node: NONE)),
+                None => {}
+            }
+        }
+        let end = i + 1 + part.members.to_usize()
+        let has_generics = t.generics(part, decl).1 > 0
+        if has_generics {
+            match built_in_generic(t, i) { Some(e) => return Some(e), None => {} }
+        }
+        if decl.kind == NodeKind.Trait {
+            for k in i + 1..end {
+                let member = t.declaration(t.parts[checked k])
+                if member.kind != NodeKind.AssocType { continue }
+                match check_name(NodeKind.Type, member.a) {
+                    Some(ErrorKind.Variant) => {}
+                    Some(kind) => return Some(NameError(kind: kind, part: i, other: NONE, name: member.a, node: NONE)),
+                    None => {}
+                }
+            }
+        }
+        for k in i + 1..end {
+            match built_in_generic(t, k) { Some(e) => return Some(e), None => {} }
+        }
+        // In a trait, the place of an associated type is all of the trait.
+        for kind in [NodeKind.AssocType, NodeKind.Fn][..] {
+            if part.members == 0 || (kind == NodeKind.Fn && decl.kind == NodeKind.Impl) { continue }
+            self.seen.clear()
+            for k in i + 1..end {
+                let member = t.declaration(t.parts[checked k])
+                if member.kind != kind || self.seen.add(member.a) { continue }
+                let is_whole = kind == NodeKind.AssocType && decl.kind == NodeKind.Trait
+                let node = t.parts[checked k].node_count - 1
+                return Some(NameError(kind: ErrorKind.Twice, part: if is_whole { i } else { k }, other: twice_of(kind), name: member.a, node: if is_whole { NONE } else { node }))
+            }
+        }
+        if decl.kind == NodeKind.Impl || decl.kind == NodeKind.Trait {
+            for k in i + 1..end {
+                if t.root_kind(t.parts[checked k]) != NodeKind.Fn { continue }
+                match self.find_twice(t, i, k) { Some(e) => return Some(e), None => {} }
+            }
+        } else {
+            match self.find_twice(t, i, i) { Some(e) => return Some(e), None => {} }
+        }
+        // Errors of attributes, which are not there yet, come before the others.
+        let root = t.node(part, part.node_count - 1)
+        if t.number(part, root.b + 1) > 0 { return None }
+        if decl.kind == NodeKind.Trait && has_generics {
+            let first = t.number(part, t.generics(part, decl).0)
+            return Some(NameError(kind: ErrorKind.TraitGeneric, part: i, other: t.node(part, first).a, name: decl.a, node: first))
+        }
+        if !is_root || decl.kind != NodeKind.Fn || decl.a != names.MAIN { return None }
+        let result = t.number(part, decl.b + 1)
+        var is_result = false
+        if result != NONE {
+            let ty = t.node(part, result)
+            is_result = ty.kind != NodeKind.UnitType && !(ty.kind == NodeKind.NameType && ty.a == names.NEVER)
+        }
+        if !is_result && !has_generics && t.inside(part, decl).1 == 0 { return None }
+        Some(NameError(kind: ErrorKind.Main, part: i, other: NONE, name: decl.a, node: if is_result { result } else { NONE }))
+    }
+
+    // Generics, variants and parameters that are there twice in part `k`, with those of the impl or trait `i` it is in.
+    fn find_twice(inout self, t: Tree, i: usize, k: usize) -> Option[NameError] {
+        let (above, part) = (t.parts[checked i], t.parts[checked k])
+        let (head, decl) = (t.declaration(above), t.declaration(part))
+        let outer = if i == k || head.kind == NodeKind.Trait { (0u32, 0u32) } else { t.generics(above, head) }
+        let own = t.generics(part, decl)
+        let twice = fn(which: usize, node: u32, name: u32, kind: NodeKind) -> Option[NameError] =>
+            Some(NameError(kind: ErrorKind.Twice, part: which, other: twice_of(kind), name: name, node: node))
+        if outer.1 + own.1 > 0 {
+            // First with the generics of the impl, then with the associated types.
+            self.seen.clear()
+            for g in 0..outer.1 {
+                let node = t.number(above, outer.0 + g)
+                let generic = t.node(above, node)
+                if generic.kind != NodeKind.AssocBound && !self.seen.add(generic.a) { return twice(i, node, generic.a, NodeKind.Generic) }
+            }
+            for g in 0..own.1 {
+                let node = t.number(part, own.0 + g)
+                let generic = t.node(part, node)
+                if generic.kind != NodeKind.AssocBound && !self.seen.add(generic.a) { return twice(k, node, generic.a, NodeKind.Generic) }
+            }
+            if i != k {
+                self.seen.clear()
+                for m in i + 1..i + 1 + above.members.to_usize() {
+                    let member = t.declaration(t.parts[checked m])
+                    if member.kind == NodeKind.AssocType { let _ = self.seen.add(member.a) }
+                }
+                for g in 0..own.1 {
+                    let node = t.number(part, own.0 + g)
+                    let generic = t.node(part, node)
+                    if generic.kind != NodeKind.AssocBound && !self.seen.add(generic.a) { return twice(k, node, generic.a, NodeKind.Generic) }
+                }
+            }
+        }
+        let inside = t.inside(part, decl)
+        if inside.1 == 0 || (decl.kind != NodeKind.Fn && decl.kind != NodeKind.Enum) { return None }
+        self.seen.clear()
+        if decl.kind == NodeKind.Fn {
+            // `comptime` ones are values too.
+            for g in 0..outer.1 {
+                let generic = t.node(above, t.number(above, outer.0 + g))
+                if generic.kind == NodeKind.ComptimeGeneric { let _ = self.seen.add(generic.a) }
+            }
+            for g in 0..own.1 {
+                let generic = t.node(part, t.number(part, own.0 + g))
+                if generic.kind == NodeKind.ComptimeGeneric { let _ = self.seen.add(generic.a) }
+            }
+        }
+        for p in 0..inside.1 {
+            let node = t.number(part, inside.0 + p)
+            let inner = t.node(part, node)
+            let name = if is_self(inner.kind) { names.SELF } else { inner.a }
+            if decl.kind == NodeKind.Fn && name >= names.SOME && name <= names.ERR {
+                return Some(NameError(kind: ErrorKind.Variant, part: k, other: NONE, name: name, node: node))
+            }
+            if !self.seen.add(name) { return twice(k, node, name, if decl.kind == NodeKind.Fn { NodeKind.Param } else { NodeKind.Variant }) }
+        }
+        None
+    }
+
     // An error that makes the row wrong.
     fn fail(inout self, kind: ErrorKind, id: u32, other: u32) {
-        self.record(kind, id, other)
+        let name = self.rows[checked id.to_usize()].name
+        self.fail_at(kind, id, other, name, id, NONE)
+    }
+
+    fn fail_at(inout self, kind: ErrorKind, id: u32, other: u32, name: u32, at: u32, node: u32) {
+        self.record_at(kind, id, other, name, at, node)
         self.rows[checked id.to_usize()].flags |= WRONG
+        self.break_name(id)
+    }
+
+    // Marks the name of a declaration that is wrong: later errors that name it are hidden.
+    pub fn break_name(inout self, id: u32) {
         let row = self.rows[checked id.to_usize()]
         if is_named(row.kind) { let _ = self.broken.insert(row.name) }
     }
 
-    // An error that names something wrong comes only from that.
+    pub fn is_broken(self, name: u32) -> bool {
+        self.broken.contains(name)
+    }
+
     fn record(inout self, kind: ErrorKind, id: u32, other: u32) {
-        let row = self.rows[checked id.to_usize()]
-        if row.flags & REPORTED != 0 { return }
+        let name = self.rows[checked id.to_usize()].name
+        self.record_at(kind, id, other, name, id, NONE)
+    }
+
+    // An error that names something wrong comes only from that.
+    fn record_at(inout self, kind: ErrorKind, id: u32, other: u32, name: u32, at: u32, node: u32) {
         if !self.broken.is_empty() {
             let has_name = kind != ErrorKind.UselessPub && kind != ErrorKind.OnlyStd && kind != ErrorKind.Core && kind != ErrorKind.NoStdModule
-            if has_name && self.broken.contains(row.name) { return }
+            if has_name && self.broken.contains(name) { return }
         }
-        self.rows[checked id.to_usize()].flags |= REPORTED
-        self.errors.push(DeclError(kind: kind, row: id, other: other))
+        self.errors.push(DeclError(kind: kind, row: id, other: other, name: name, at: at, node: node))
     }
 
     // The same, for a message that has the names of `path` too.
@@ -421,7 +626,7 @@ impl Decls {
         }
     }
 
-    fn push_std_names(self, module: u32, all: Names, inout buf: String) {
+    pub fn push_std_names(self, module: u32, all: Names, inout buf: String) {
         buf.write_format(f"`std.{all.name(module)}` has ")
         var is_first = true
         // In the order of Rust, by the names of its kinds.
@@ -441,7 +646,8 @@ impl Decls {
         }
     }
 
-    // The errors as they are shown, in the order of the program, each with the number of its module in `Program.modules`.
+    // The errors as they are shown, in the order in which they were found, each with the number of its module in
+    // `Program.modules`. `heads.reports` sorts them.
     pub fn reports(self, program: Program, all: Names) -> List[(usize, Report)] {
         var reports = List[(usize, Report)].with_capacity(self.errors.len())
         for e in self.errors {
@@ -453,8 +659,14 @@ impl Decls {
 
     fn report(self, e: DeclError, program: Program, file: File, all: Names) -> Report {
         let row = self.rows[checked e.row.to_usize()]
-        let name = all.name(row.name)
-        let span = span_of(file, self.part(e.row), all)
+        let name = all.name(e.name)
+        let span = if e.node == NONE {
+            span_of(file, self.part(e.at), all)
+        } else {
+            let part = file.tree.parts[checked self.part(e.at)]
+            let node = file.tree.node(part, e.node)
+            file.span(part, node.first, node.last, all)
+        }
         var path = List[u32].new()
         if row.kind == NodeKind.Use {
             for name in path_of(file, self.part(e.row)) { path.push(name) }
@@ -481,7 +693,7 @@ impl Decls {
                 hint.push_str("choose another name")
             }
             ErrorKind.Variant => {
-                let owner = if row.name <= names.NONE_VARIANT { "Option" } else { "Result" }
+                let owner = if e.name <= names.NONE_VARIANT { "Option" } else { "Result" }
                 text.write_format(f"duplicate definition of `{name}`: it is a variant of `{owner}` everywhere")
                 hint.push_str("choose another name; only a variant of an `enum` can have this one")
             }
@@ -518,6 +730,20 @@ impl Decls {
             ErrorKind.TwoItems => {
                 text.write_format(f"duplicate name `{name}`: this file declares it twice")
                 hint.push_str("rename one of the two")
+            }
+            ErrorKind.Twice => {
+                text.write_format(f"duplicate {TWICE[checked e.other.to_usize()]} `{name}`")
+                hint.push_str("rename one of the duplicate definitions")
+            }
+            ErrorKind.Main => {
+                code = Code.E0006
+                text.push_str("`main` has no parameters and returns nothing")
+                hint.push_str("write `fn main() { ... }`; read the arguments with `io.args()`, and handle an error in `main`")
+            }
+            ErrorKind.TraitGeneric => {
+                code = Code.E0014
+                text.write_format(f"trait `{name}` cannot have type parameters")
+                hint.write_format(f"write `type {all.name(e.other)}` in the trait: each `impl` gives it a type")
             }
             ErrorKind.Private => {
                 code = Code.E0021
@@ -571,9 +797,44 @@ impl Decls {
     }
 }
 
+// What can be there twice, for `twice_of`.
+comptime let TWICE: Array[Str, 5] = ["type parameter", "parameter", "variant", "associated type", "method"]
+
+fn twice_of(kind: NodeKind) -> u32 {
+    match kind {
+        NodeKind.Generic => 0,
+        NodeKind.Param => 1,
+        NodeKind.Variant => 2,
+        NodeKind.AssocType => 3,
+        _ => 4,
+    }
+}
+
+pub fn is_self(kind: NodeKind) -> bool {
+    kind == NodeKind.SelfParam || kind == NodeKind.InoutSelfParam || kind == NodeKind.MoveSelfParam || kind == NodeKind.ComptimeSelfParam
+}
+
+// The first type parameter in part `i` with the name of a built-in type.
+fn built_in_generic(t: Tree, i: usize) -> Option[NameError] {
+    let part = t.parts[checked i]
+    let (at, count) = t.generics(part, t.declaration(part))
+    for g in 0..count {
+        let node = t.number(part, at + g)
+        let generic = t.node(part, node)
+        if generic.kind == NodeKind.AssocBound { continue }
+        match check_name(NodeKind.Type, generic.a) {
+            // These may have the name of a variant.
+            Some(ErrorKind.Variant) => {}
+            Some(kind) => return Some(NameError(kind: kind, part: i, other: NONE, name: generic.a, node: node)),
+            None => {}
+        }
+    }
+    None
+}
+
 comptime let STD_KINDS: Array[NodeKind, 6] = [NodeKind.ComptimeLet, NodeKind.Enum, NodeKind.ExternFn, NodeKind.Fn, NodeKind.Trait, NodeKind.Type]
 
-fn kind_text(kind: NodeKind) -> Str {
+pub fn kind_text(kind: NodeKind) -> Str {
     match kind {
         NodeKind.Type => "type",
         NodeKind.Enum => "enum",

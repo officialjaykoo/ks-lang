@@ -11,7 +11,7 @@ use names.Names
 use text
 
 @derive(Copy, Eq, Show)
-pub enum Code { E0001, E0002, E0007, E0020, E0021, E0027, E0039, E0047, E0050 }
+pub enum Code { E0001, E0002, E0005, E0006, E0007, E0014, E0020, E0021, E0024, E0026, E0027, E0033, E0039, E0047, E0050 }
 
 @derive(Copy, Eq)
 pub enum ErrorKind {
@@ -180,7 +180,7 @@ impl Report {
         self.replacing_at(span, label, replacement)
     }
 
-    fn replacing_at(move self, span: Span, label: Str, replacement: Str) -> Report {
+    pub fn replacing_at(move self, span: Span, label: Str, replacement: Str) -> Report {
         self.fixed(label, one_edit(span, label, replacement))
     }
 

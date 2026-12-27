@@ -1,7 +1,8 @@
 // Types and values of the pool as the text of `rust/src/types.rs`, and back. A text that is none stops the program.
 
 use decls
-use decls.Decls
+use heads
+use heads.Heads
 use names.Names
 use tree
 use tree.NONE
@@ -35,52 +36,68 @@ comptime let OPEN: u8 = 91
 comptime let CLOSE: u8 = 93
 comptime let COMMA: u8 = 44
 
-// The declarations: a type of std is its row. The list has only types and no program, so there are no rows for types of
-// programs, and closures and functions have names that Rust gave them: all these get numbers behind the rows of std.
-pub type Declarations {
-    rows: Decls,
-    all: Names,
+// Reads and writes types with the rows of one program, or of std alone. A type is `module::name`, as in Rust. Those of
+// modules that are not there, closures and functions get numbers behind the rows.
+pub type Reader {
+    pub heads: Heads,
+    pub all: Names,
+    // The number of each module of the program in `Decls`.
+    pub modules: Map[String, u32],
     ids: Map[String, u32],
     names: List[String],
+    // The parts of the types that are not whole yet.
+    parts: List[u32],
 }
 
-impl Declarations {
-    fn id(inout self, name: Str) -> u32 {
-        // What the compiler makes for a closure is in `std` too.
-        if name.starts_with("std::") && !name.starts_with("std::__") {
-            let (id, end) = self.all.intern(name.as_bytes(), 5)
-            let row = self.rows.item(decls.STD, id)
-            assert(end == name.byte_len() && row != NONE)
-            return row
+impl Reader {
+    pub fn new(move heads: Heads, move all: Names) -> Reader {
+        Reader(heads: heads, all: all, modules: Map.new(), ids: Map.new(), names: List.new(), parts: List.new())
+    }
+
+    // Forgets the names of the last program, as `heads` is new.
+    pub fn start_program(inout self) {
+        self.modules.clear()
+        self.ids.clear()
+        self.names.clear()
+    }
+
+    // The row of `module::name`, or `NONE`.
+    pub fn row(inout self, name: Str) -> u32 {
+        let at = match name.find("::") {
+            Some(at) => at,
+            None => return NONE,
         }
+        let module = match self.modules.get(name[checked ..at]) {
+            Some(module) => module,
+            None => if name[checked ..at] == "std" { decls.STD } else { return NONE },
+        }
+        let (id, end) = self.all.intern(name.as_bytes(), at + 2)
+        if end == name.byte_len() { self.heads.decls.item(module, id) } else { NONE }
+    }
+
+    fn id(inout self, name: Str) -> u32 {
+        let row = self.row(name)
+        if row != NONE { return row }
+        // What the compiler makes for a closure is in `std` too.
+        assert(!name.starts_with("std::") || name.starts_with("std::__"))
         match self.ids.get(name) {
             Some(id) => return id,
             None => {}
         }
-        let id = (self.rows.rows.len() + self.names.len()).wrapping_to_u32()
+        let id = (self.heads.decls.rows.len() + self.names.len()).wrapping_to_u32()
         let _ = self.ids.insert(name.to_string(), id)
         self.names.push(name.to_string())
         id
     }
 
     fn push_name(self, id: u32, inout buf: String) {
-        let count = self.rows.rows.len()
+        let count = self.heads.decls.rows.len()
         if id.to_usize() >= count { return buf.push_str(self.names[checked id.to_usize() - count].as_str()) }
-        buf.write_format(f"std::{self.all.name(self.rows.rows[checked id.to_usize()].name)}")
-    }
-}
-
-pub type Reader {
-    pub pool: Pool,
-    pub declarations: Declarations,
-    // The parts of the types that are not whole yet.
-    parts: List[u32],
-}
-
-impl Reader {
-    pub fn new(move rows: Decls, move all: Names) -> Reader {
-        let declarations = Declarations(rows: rows, all: all, ids: Map.new(), names: List.new())
-        Reader(pool: Pool.new(), declarations: declarations, parts: List.new())
+        let row = self.heads.decls.rows[checked id.to_usize()]
+        let module = self.heads.decls.module(row)
+        for (name, number) in self.modules.iter() { if number == module { buf.push_str(name.as_str()) } }
+        if module == decls.STD { buf.push_str("std") }
+        buf.write_format(f"::{self.all.name(row.name)}")
     }
 
     pub fn read(inout self, text: Str) -> u32 {
@@ -130,7 +147,7 @@ impl Reader {
                 value.push(c)
             }
         }
-        (self.pool.str_value(value.as_str()), end)
+        (self.heads.pool.str_value(value.as_str()), end)
     }
 
     fn fixed(name: Str) -> u32 {
@@ -156,7 +173,7 @@ impl Reader {
         }
         let of = Reader.fixed(digits[checked end..])
         if end == 0 { return of }
-        self.pool.int(of, if is_negative { !bits + 1 } else { bits })
+        self.heads.pool.int(of, if is_negative { !bits + 1 } else { bits })
     }
 
     // `char:97`, and an `f32` or `f64` with its bits in hex.
@@ -165,7 +182,7 @@ impl Reader {
         let base = if of == types.CHAR { 10u64 } else { 16u64 }
         var n = 0u64
         for b in digits.bytes() { n = n * base + (if b >= 97u8 { b - 87u8 } else { b - 48u8 }).to_u64() }
-        if of == types.CHAR { self.pool.char_value(n.wrapping_to_u32().try_to_char().unwrap()) } else { self.pool.float(of, n) }
+        if of == types.CHAR { self.heads.pool.char_value(n.wrapping_to_u32().try_to_char().unwrap()) } else { self.heads.pool.float(of, n) }
     }
 
     // The type with the parts from `base` on.
@@ -181,9 +198,9 @@ impl Reader {
         var at = 0usize
         while WORDS[checked at] != word { at += 1 }
         let kind = KINDS[checked at]
-        if at < OF_TYPE { return self.pool.of_type(kind, self.parts[checked base]) }
-        if at < SIZED { return self.pool.sized(kind, self.parts[checked base], self.parts[checked base + 1]) }
-        if at < NAMED { return self.ended(kind, self.declarations.id(rest), base) }
+        if at < OF_TYPE { return self.heads.pool.of_type(kind, self.parts[checked base]) }
+        if at < SIZED { return self.heads.pool.sized(kind, self.parts[checked base], self.parts[checked base + 1]) }
+        if at < NAMED { return self.ended(kind, self.id(rest), base) }
         if kind == Kind.TypeValue { return self.ended(kind, self.parts[checked base], base + 1) }
         if kind == Kind.EnumValue {
             // The number of the variant goes where the type was.
@@ -195,13 +212,13 @@ impl Reader {
     }
 
     fn ended(inout self, kind: Kind, a: u32, from: usize) -> u32 {
-        self.pool.start()
-        for part in self.parts[checked from..] { self.pool.push(part) }
-        self.pool.end(kind, a)
+        self.heads.pool.start()
+        for part in self.parts[checked from..] { self.heads.pool.push(part) }
+        self.heads.pool.end(kind, a)
     }
 
     pub fn push_text(self, id: u32, inout buf: String) {
-        let item = self.pool.item(id)
+        let item = self.heads.pool.item(id)
         match item.kind {
             Kind.Fixed => buf.push_str(FIXED[checked id.to_usize()]),
             Kind.CharValue => buf.write_format(f"char:{item.a}"),
@@ -209,7 +226,7 @@ impl Reader {
             Kind.BigInt => self.push_int(item, &buf),
             Kind.StrValue => {
                 buf.push('"')
-                for c in self.pool.str_text(item).chars() {
+                for c in self.heads.pool.str_text(item).chars() {
                     match c {
                         '\\' => buf.push_str("\\\\"),
                         '"' => buf.push_str("\\\""),
@@ -223,17 +240,17 @@ impl Reader {
             }
             Kind.Float => {
                 self.push_text(item.a, &buf)
-                buf.write_format(f":{self.pool.float_bits(item):016x}")
+                buf.write_format(f":{self.heads.pool.float_bits(item):016x}")
             }
             Kind.BoxedFn => {
                 buf.push_str("box")
                 if item.a & tree.SENDABLE_MARK != 0 { buf.push_str("+Sendable") }
                 if item.a & tree.SYNC_MARK != 0 { buf.push_str("+Sync") }
-                self.push_list("", self.pool.list(item), &buf)
+                self.push_list("", self.heads.pool.list(item), &buf)
             }
-            Kind.TypeValue => self.push_value(item.a, self.pool.list(item), "value", &buf),
+            Kind.TypeValue => self.push_value(item.a, self.heads.pool.list(item), "value", &buf),
             Kind.EnumValue => {
-                let parts = self.pool.list(item)
+                let parts = self.heads.pool.list(item)
                 buf.write_format(f"variant {parts[checked 0]}")
                 self.push_value(item.a, parts[checked 1..], "", &buf)
             }
@@ -244,15 +261,15 @@ impl Reader {
                 if at < SIZED { return self.push_list("", [item.a, item.b][..], &buf) }
                 if at < NAMED {
                     buf.push(' ')
-                    self.declarations.push_name(item.a, &buf)
+                    self.push_name(item.a, &buf)
                 }
-                self.push_list("", self.pool.list(item), &buf)
+                self.push_list("", self.heads.pool.list(item), &buf)
         }
         }
     }
 
     fn push_int(self, item: types.Item, inout buf: String) {
-        let bits = self.pool.int_bits(item)
+        let bits = self.heads.pool.int_bits(item)
         if item.a >= types.I8 && item.a <= types.ISIZE {
             buf.write_format(f"{bits.wrapping_to_i128()}")
         } else {

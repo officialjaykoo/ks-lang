@@ -1,6 +1,6 @@
 # Design of the type checker in `compiler/`
 
-A new design, not a port of `crates/ks_sema` (37,000 lines). What must be the same as in Rust: which programs are right, the errors, and what the typed code means. Built so far: `loader.ks` (job 1), `types.ks` (job 2), and `decls.ks` with `std_files.ks` (job 3a). `docs/design/ks-compiler.md` has the form and the rules of the tree it reads.
+A new design, not a port of `crates/ks_sema` (37,000 lines). What must be the same as in Rust: which programs are right, the errors, and what the typed code means. Built so far: `loader.ks` (job 1), `types.ks` (job 2), `decls.ks` with `std_files.ks` (job 3a), and `heads.ks` (job 4a). `docs/design/ks-compiler.md` has the form and the rules of the tree it reads.
 
 ## Tables
 
@@ -8,6 +8,7 @@ A new design, not a port of `crates/ks_sema` (37,000 lines). What must be the sa
 - A `type` or `enum` with arguments is (declaration, arguments), not a number of a copy as `Ty::Struct(usize)` is now. Type parameters (owner, number) and `T.Item` are types too, so a generic body has real types.
 - **What is known about a type** (`Copy`, does it hold a view, and the other answers for the loan check) will be lists beside the pool with one entry for each id, filled when the shape is done (job 4). The pool itself never needs a declaration.
 - **Declarations** (`decls.ks`): one row for each part of the tree: kind, flags, name, file, owner. The number of a row is the first of its file plus the number of the part. Files of std come first, so their rows are the same in every program; `parse_part` keeps the parts and so the rows. After a full parse (job 27), rows are matched again by owner, kind, name and head, so that ids stay. A row has up to three results, each with a state *new*, *running* or *done*: **signature**, **shape** (fields, variants, `Copy`, drop) and **body**. To ask for one that is *running* is the error for a cycle.
+- **Heads** (`heads.ks`): the types in the head of a row are a list of ids: of a function the result and the parameters, of a type its fields, of an impl its `Self`, of a constant its type. The list is made when something asks for it, with the parameters of the row as types; `replaced` puts arguments in. Beside *right* and *wrong* a head can be *needs*, right as it is written but not yet checked for all arguments, and *open*, where a check is still missing. A head ends at its first error, so nothing behind an open check is reported. Rust shows errors in a head with type parameters only in some programs, depending on the uses in bodies; KS does not record them before the bodies are there (jobs 12 and 13).
 - **Lookup:** one map each for (module, name), which is built, (type, member) and (trait, head of the type) to its impls; blanket impls are in a list for each trait. Coherence is checked where an impl goes in. All of std is entered like a program, its bodies are checked only when something reaches them. To read and parse std (557 KB, 40 files on Windows) takes 6 to 10 ms, to enter its 1,847 rows 0.1 ms. That is fine for each run, so there is no index. If it ever counts, keep the tokens and trees of std in a file made at build time: the rows need no index.
 
 ## Typed output (HIR)
@@ -83,6 +84,7 @@ For the codegen stage: `LLVMInitializeNative...` are only in C headers, so call 
 - **Errors:** code, text, hint, place, fixes, order.
 - **HIR:** by instance, named by module, path and arguments; KS puts the arguments into its generic body to write it. Locals are numbered by first use. The Rust side writes its special nodes as the calls they stand for.
 - **Types:** `python bench/sema/run.py types`. The Rust side lists each type in the HIR of a program without errors, what is inside of it, its values and the constants of modules. All go into one pool and come back as text. A type of std is there with its row; types of programs have only a number, as the list has no program to enter. Closures and functions that are values are named by the function in Rust's program. Not in the list: values that exist only while compile-time code runs, and `ERROR`.
+- **Heads:** `python bench/sema/run.py heads`. The Rust side lists the signature of each function without type arguments and the fields of each type in its HIR; KS finds the row by module and name and writes the same, or *open*. Closures, and methods of trait impls until job 5, are open.
 - **Errors by area:** each part of a file is one area, a function two: its head and its body; std is one more. The KS side says for each area if it is *done* or *open*. An error of Rust that KS lacks must be in an open area; one that KS has must be in Rust, or be hidden there by an earlier one with the same text in an open area. The same error at the same start, but with another end or hint, is different. A program is *same* without open areas, else *open*. *Different* must be 0. So jobs 3 to 5 show in the numbers of heads and `use` lines that are done and of errors that are found, while all bodies are open.
 - Without Rust: a check after an edit gives the same bytes as a new one, and so do 1 and 6 threads.
 
@@ -94,8 +96,10 @@ Each ends with `compare`; behind the colon is what is new in it.
 2. Pool of types and values, with its text: every type in Rust's HIR, written and read back, is the same. The Rust side writes only a list of types for this. Done.
 3. Declarations, modules, `use`, visibility: errors of names and imports.
    - 3a: rows, lookup, names declared twice or not allowed, all errors of `use` lines, also about private items. Inputs: 4,721 small programs of `use` lines and items, with the modules in `bench/sema/modules`. Done. A `use` line with an attribute stays open until job 25.
-   - 3b: visibility of fields and methods, and of names written as `module.name`.
+   - There is no 3b: `module.name` in types is in 4a, `pub` of fields and methods comes with the bodies (jobs 7 and 11).
 4. Signatures, shapes, type expressions: the signature of each function, the fields of each type.
+   - 4a: type parameters, names declared twice in a head, type expressions with their errors, signatures and fields. Inputs: 3,676 small programs with errors in types. `python bench/sema/run.py heads` compares with the HIR of Rust. Done, but for what is open: lengths that need evaluation (job 15), bounds, `T.Item` and `Mutex[T]` (job 5), which types C functions can take (job 25), attributes other than a few known ones.
+   - 4b: `Copy`, drop, the error for a type that contains itself (E0061), heads of traits and impls.
 5. Traits, impls, coherence, lookup of members: their errors, the impl for each (trait, type) in Rust.
 5b. Writer of HIR, for the Rust side.
 6. Bodies 1: literals, locals, operators on primitives, blocks, `if`, `return`: first equal HIR.

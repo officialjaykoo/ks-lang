@@ -235,10 +235,10 @@ def generated():
     return write_all('one', ['\n'.join(read(p) for p in parts)])
 
 
-def dump(name, listed, command):
+def dump(name, listed, command, *more):
     path = os.path.join(OUT, name + '.dump')
     with open(path, 'wb') as f:
-        r = subprocess.run([exe(name), command, listed], stdout=f, stderr=subprocess.PIPE)
+        r = subprocess.run([exe(name), command, listed, *more], stdout=f, stderr=subprocess.PIPE)
     if r.returncode != 0:
         print(f'{name} ended with {r.returncode}: {r.stderr[-1000:]}')
     return path

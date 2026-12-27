@@ -207,6 +207,38 @@ impl Tree {
     pub fn number(self, part: Part, at: u32) -> u32 {
         self.extra[checked (part.extra + at).to_usize()]
     }
+
+    // What a part declares, without `pub` and attributes.
+    pub fn declaration(self, part: Part) -> Node {
+        let root = self.node(part, part.node_count - 1)
+        if root.kind == NodeKind.Item { self.node(part, root.a) } else { root }
+    }
+
+    // The generics of a declaration: where the list starts, for `number`, and how many there are.
+    pub fn generics(self, part: Part, decl: Node) -> (u32, u32) {
+        match decl.kind {
+            NodeKind.Fn => (decl.b + 6, self.number(part, decl.b + 4)),
+            NodeKind.Impl => (decl.b + 6, self.number(part, decl.b + 4)),
+            NodeKind.Type => (decl.b + 2, self.number(part, decl.b)),
+            NodeKind.Enum => (decl.b + 2, self.number(part, decl.b)),
+            NodeKind.Trait => (decl.b + 1, self.number(part, decl.b)),
+            _ => (0, 0),
+        }
+    }
+
+    // The same for its parameters, fields or variants, or the type arguments of an impl.
+    pub fn inside(self, part: Part, decl: Node) -> (u32, u32) {
+        let (at, count) = self.generics(part, decl)
+        match decl.kind {
+            NodeKind.Fn => (at + count, self.number(part, decl.b + 5)),
+            NodeKind.Impl => (at + count, self.number(part, decl.b + 5)),
+            NodeKind.Type => (at + count, self.number(part, decl.b + 1)),
+            NodeKind.Enum => (at + count, self.number(part, decl.b + 1)),
+            NodeKind.ExternFn => (decl.b + 3, self.number(part, decl.b + 2)),
+            NodeKind.Variant => (decl.b + 1, self.number(part, decl.b)),
+            _ => (0, 0),
+        }
+    }
 }
 
 // The marks of a `FnType`: what a `Box[fn() + Sendable + Sync]` promises for the closure in it.

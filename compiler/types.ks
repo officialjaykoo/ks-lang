@@ -12,8 +12,7 @@
 // Lists cannot be in each other: get the ids of all arguments first. In the tree children come before their parent, so
 // a pass over type nodes has them.
 //
-// Free for later: ids with the bit `LOCAL`, for a small pool of each thread. A type parameter (owner, number) and
-// `T.Item` (type, name) will be kinds without a list. What is known about each type, like `Copy` and the answers for
+// Free for later: ids with the bit `LOCAL`, for a small pool of each thread. What is known about each type, like `Copy` and the answers for
 // the loan check, goes into lists beside `kinds`, one entry for each id, by whoever finds it out. The answers need the
 // fields, which are part of the shape of a declaration.
 
@@ -58,6 +57,10 @@ pub enum Kind {
     Slice, SliceMut, Ptr, // type
     LetPlace, InoutPlace, // type, of what `-> let T` and `-> inout T` give
     Array, Simd, Mask, // type, length: a value
+    // A type parameter, or a value if it is `comptime`: the row that declares it, its number there. That of a trait with
+    // the number `SELF` is its `Self`.
+    Param,
+    Member, // type, name: `T.Item`
     // Values.
     CharValue, // the character
     SmallInt, // type, value: from 0 to 2^32 - 1
@@ -90,26 +93,28 @@ fn number(kind: Kind) -> u32 {
         Kind.Array => 6,
         Kind.Simd => 7,
         Kind.Mask => 8,
-        Kind.CharValue => 9,
-        Kind.SmallInt => 10,
-        Kind.StrValue => 11,
+        Kind.Param => 9,
+        Kind.Member => 10,
+        Kind.CharValue => 11,
+        Kind.SmallInt => 12,
+        Kind.StrValue => 13,
         Kind.Declared => FIRST_WITH_LIST,
-        Kind.FnItem => 13,
-        Kind.Closure => 14,
-        Kind.Tuple => 15,
-        Kind.FnType => 16,
-        Kind.CFnType => 17,
-        Kind.BoxedFn => 18,
-        Kind.BigInt => 19,
-        Kind.Float => 20,
-        Kind.TupleValue => 21,
-        Kind.ArrayValue => 22,
-        Kind.TypeValue => 23,
-        Kind.EnumValue => 24,
+        Kind.FnItem => 15,
+        Kind.Closure => 16,
+        Kind.Tuple => 17,
+        Kind.FnType => 18,
+        Kind.CFnType => 19,
+        Kind.BoxedFn => 20,
+        Kind.BigInt => 21,
+        Kind.Float => 22,
+        Kind.TupleValue => 23,
+        Kind.ArrayValue => 24,
+        Kind.TypeValue => 25,
+        Kind.EnumValue => 26,
     }
 }
 
-comptime let FIRST_WITH_LIST: u32 = 12
+comptime let FIRST_WITH_LIST: u32 = 14
 
 @soa
 @derive(Copy)
@@ -130,6 +135,9 @@ pub type Pool {
 }
 
 comptime let NO_LIST: usize = 0
+
+// The number of the type parameter `Self` of a trait.
+pub comptime let SELF: u32 = 0xFFFF_FFFF
 
 impl Pool {
     pub fn new() -> Pool {
@@ -192,6 +200,11 @@ impl Pool {
     // `Array`, `Simd` and `Mask`. The length is a value: later it can be a parameter.
     pub fn sized(inout self, kind: Kind, of: u32, len: u32) -> u32 {
         self.find_or_add(Item(kind: kind, a: of, b: len), hash_of(kind, of, len))
+    }
+
+    // The kinds with two numbers, `Param` and `Member`.
+    pub fn pair(inout self, kind: Kind, a: u32, b: u32) -> u32 {
+        self.find_or_add(Item(kind: kind, a: a, b: b), hash_of(kind, a, b))
     }
 
     pub fn char_value(inout self, c: char) -> u32 {
