@@ -444,7 +444,6 @@ pub fn lex_report(src: Str, e: LexError) -> Report {
 comptime let ITEM_ATTRIBUTES: Array[Str, 12] = [
     "align", "c", "cold", "derive", "export", "fast_math", "link", "multiversion", "reference", "reference_case", "soa", "test",
 ]
-
 comptime let METHOD_ATTRIBUTES: Array[Str, 2] = ["cold", "fast_math"]
 
 fn unknown_attribute(what: Str, name: Str, known: Slice[Str], span: Span) -> Report {

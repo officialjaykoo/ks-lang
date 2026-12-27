@@ -411,4 +411,52 @@ impl Checker {
         if local.flags & hir.IS_VAR != 0 { return Ok(()) }
         Err(self.wrong_name(Wrong.ImmutableTarget, at, local.name))
     }
+
+    // The result of a function that returns a place, `want`: where it is.
+    pub fn returned_place(inout self, inout h: Heads, s: Sources, f: File, id: u32, want: u32) -> Result[u32, Fail] {
+        let node = self.node(f, id)
+        let result = h.pool.item(want)
+        let made = self.expr(&h, s, f, id, result.a)?
+        if self.ends[checked made.to_usize()] {
+            self.body.nodes[checked made.to_usize()].ty = want
+            return Ok(made)
+        }
+        if !self.is_place(made) || self.is_of_copy(f, id) { return Err(self.wrong_type(Wrong.NewValueReturned, node, want)) }
+        if self.ty(made) != result.a {
+            var e = BodyError.new(Wrong.PlaceType, node.first, node.last)
+            e.ty = result.a
+            e.ty2 = self.ty(made)
+            return Err(self.fail(e))
+        }
+        if self.op(made) == Op.Index && self.has_columns(h, s, self.ty(self.body.node(made).a)) { return Err(self.wrong(Wrong.WholeReturned, node)) }
+        let root = self.start_of(made)
+        if root.op == Op.Local && root.a < self.body.params && !self.is_behind(h, made) {
+            let local = self.body.locals[checked root.a.to_usize()]
+            let kind = h.pool.item(local.ty).kind
+            let is_pointer = local.flags & hir.IS_INOUT != 0 || kind == Kind.Declared || kind == Kind.Tuple || kind == Kind.Array || kind == Kind.Closure
+            if !is_pointer {
+                var e = BodyError.new(Wrong.ByValue, node.first, node.last)
+                e.name = local.name
+                e.ty = local.ty
+                return Err(self.fail(e))
+            }
+        }
+        if result.kind == Kind.InoutPlace {
+            self.check_writable(h, f, made, id, node)?
+            if root.op == Op.Local && self.body.locals[checked root.a.to_usize()].flags & hir.IS_VAR == 0 && !self.is_in_slice_mut(h, made) { return Err(self.wrong_name(Wrong.PassedOn, node, self.body.locals[checked root.a.to_usize()].name)) }
+        }
+        Ok(self.add(Op.Address, made, 0, want, node))
+    }
+
+    // Whether a place lies in storage that its variable only points at.
+    fn is_behind(self, h: Heads, place: u32) -> bool {
+        var node = self.body.node(place)
+        while node.op == Op.Field || node.op == Op.Index {
+            let inner = self.body.node(node.a)
+            let kind = h.pool.item(inner.ty).kind
+            if node.op == Op.Index && (kind == Kind.Slice || kind == Kind.SliceMut) { return true }
+            node = inner
+        }
+        node.op != Op.Local
+    }
 }

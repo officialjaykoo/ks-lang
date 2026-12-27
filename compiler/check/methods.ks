@@ -12,12 +12,9 @@ use check.abilities.Answer
 use check.bounds
 use check.calls
 use check.calls.Callee
-use check.calls.Mark
-use check.calls.MarkedArg
 use check.Checker
 use check.decls
 use check.decls.STD
-use check.exprs
 use check.heads
 use check.heads.Fail
 use check.heads.Heads
@@ -28,9 +25,9 @@ use check.impls
 use check.lookup
 use check.lookup.Found
 use check.lookup.Method
-use check.mistakes
 use check.mistakes.BodyError
 use check.mistakes.Wrong
+use check.operators
 use check.places
 use check.types
 use check.types.Kind
@@ -365,7 +362,7 @@ impl Checker {
         self.check_bounds(&h, s, c.id, method, ty)
     }
 
-    fn check_bounds(inout self, inout h: Heads, s: Sources, id: u32, method: Method, ty: u32) -> Result[(), Fail] {
+    pub fn check_bounds(inout self, inout h: Heads, s: Sources, id: u32, method: Method, ty: u32) -> Result[(), Fail] {
         // It is not what the trait says.
         let flags = h.decls.rows[checked method.row.to_usize()].flags
         if flags & decls.WRONG != 0 { return Err(Fail.Reported) }
@@ -611,7 +608,7 @@ impl Checker {
     }
 
     // The method of a trait for a type, or `None` if the type does not have the trait.
-    fn of_trait(self, h: Heads, s: Sources, of: u32, ty: u32, name: u32) -> Result[Option[Method], Fail] {
+    pub fn of_trait(self, h: Heads, s: Sources, of: u32, ty: u32, name: u32) -> Result[Option[Method], Fail] {
         let head = head_of(h, ty)
         if head == NONE { return Ok(None) }
         if h.impls.is_open(of, head) { return Err(Fail.Open) }
@@ -641,283 +638,6 @@ impl Checker {
         self.back_to(before)
         Ok(if c.name == names.LEN { self.add(Op.Value, item.b, 0, types.USIZE, node) } else { self.add(Op.Bool, if is_zero { 1 } else { 0 }, 0, types.BOOL, node) })
     }
-
-    // Calls the method that a trait of std has for an operator, or gives `NONE` if the type does not have the trait. `args` are the
-    // operands: the first one has the type `ty`.
-    fn trait_call(inout self, inout h: Heads, s: Sources, id: u32, of: u32, name: u32, ty: u32, args: Slice[u32], at: tree.Node) -> Result[u32, Fail] {
-        let method = match self.of_trait(h, s, of, ty, name)? {
-            Some(method) => method,
-            None => return Ok(NONE),
-        }
-        if self.has_columns(h, s, ty) { return Err(Fail.Open) }
-        self.check_bounds(&h, s, id, method, ty)?
-        let types = self.waiting.len()
-        lookup.push_types(&h, s, method, ty, &self.waiting)?
-        let result = self.waiting[checked types]
-        self.waiting.truncate(types)
-        for arg in args { self.waiting.push(arg) }
-        let start = self.end_list(types)
-        let callee = method_item(&h, method, ty, name)
-        Ok(self.add(Op.Call, callee, start, result, at))
-    }
-
-    // `l + r` and the like for a type that is no number. `op` is the number of the operator in `reports.OPERATORS`.
-    pub fn operator_call(inout self, inout h: Heads, s: Sources, id: u32, node: tree.Node, op: usize, l: u32, r: u32) -> Result[u32, Fail] {
-        let number = op.wrapping_to_u32()
-        let ty = self.ty(l)
-        let of = if number < 8 { names.ADD + number } else if number < 10 { names.SHL + number - 8 } else if number < 12 { names.EQ } else { names.ORD }
-        let name = if number < 10 { of - names.ADD + names.ADD_METHOD } else if number < 12 { names.EQ_METHOD } else { names.LT_METHOD }
-        // `a > b` is `b < a`, and `a <= b` is `!(b < a)`. With a literal first, `Str.eq` is two compares.
-        let swaps = number == 13 || number == 14 || (of == names.EQ && ty == types.STR && self.op(r) == Op.Str)
-        let args = if swaps { [r, l] } else { [l, r] }
-        let made = self.trait_call(&h, s, id, h.decls.std_item(of), name, ty, args[..], node)?
-        if made == NONE {
-            var e = BodyError.new(Wrong.NoOperator, node.first, node.last)
-            e.ty = ty
-            e.number = number
-            e.name = of
-            return Err(self.fail(e))
-        }
-        Ok(if number == 11 || number == 13 || number == 15 { self.add(Op.Not, made, 0, types.BOOL, node) } else { made })
-    }
-
-    // `-x` and `!x` for a type that is no number.
-    pub fn unary_call(inout self, inout h: Heads, s: Sources, id: u32, node: tree.Node, made: u32) -> Result[u32, Fail] {
-        let of = if node.kind == NodeKind.Neg { names.NEG } else { names.NOT }
-        let ty = self.ty(made)
-        let called = self.trait_call(&h, s, id, h.decls.std_item(of), of - names.ADD + names.ADD_METHOD, ty, [made][..], node)?
-        if called != NONE { return Ok(called) }
-        var e = BodyError.new(Wrong.NoUnary, node.first, node.last)
-        e.ty = ty
-        e.name = of
-        Err(self.fail(e))
-    }
-
-    // `place += value` for a type that is no number: `place = place + value`, where the place is found once. `at` is the number of the
-    // operator, from 1 on. Gives `NONE` if the type does not have the trait.
-    pub fn compound(inout self, inout h: Heads, s: Sources, id: u32, at: u32, place: u32, value: u32, node: tree.Node) -> Result[u32, Fail] {
-        let of = if at < 9 { names.ADD + at - 1 } else { names.SHL + at - 9 }
-        let ty = self.ty(place)
-        // It must have the trait before anything is made.
-        if self.of_trait(h, s, h.decls.std_item(of), ty, of - names.ADD + names.ADD_METHOD)?.is_none() { return Ok(NONE) }
-        let (first, again) = self.twice(place, self.may_write(value)?)?
-        let sum = self.trait_call(&h, s, id, h.decls.std_item(of), of - names.ADD + names.ADD_METHOD, ty, [first, value][..], node)?
-        if sum == NONE { return Err(Fail.Open) }
-        Ok(self.add(Op.Assign, again, sum, types.UNIT, node))
-    }
-
-    // A place to use now, and the same one to use again. What could be another index then is kept in a local.
-    fn twice(inout self, place: u32, changes: bool) -> Result[(u32, u32), Fail] {
-        let node = self.body.node(place)
-        let at = tree.Node(kind: NodeKind.Index, first: node.first, last: node.last, a: 0, b: 0)
-        match node.op {
-            Op.Local => Ok((place, place)),
-            Op.Index => {
-                let writes = self.may_write(node.b)?
-                let (first, again) = self.twice(node.a, changes || writes)?
-                if !changes && !writes { return Ok(if first == node.a && again == node.a { (place, place) } else { (self.add(Op.Index, first, node.b, node.ty, at), self.add(Op.Index, again, node.b, node.ty, at)) }) }
-                let (block, other) = self.keep(node.b)
-                Ok((self.add(Op.Index, first, block, node.ty, at), self.add(Op.Index, again, other, node.ty, at)))
-            }
-            Op.Field => {
-                let (first, again) = self.twice(node.a, changes)?
-                if first == node.a && again == node.a { return Ok((place, place)) }
-                Ok((self.add(Op.Field, first, node.b, node.ty, at), self.add(Op.Field, again, node.b, node.ty, at)))
-            }
-            Op.Deref => {
-                if self.op(node.a) == Op.Local { return Ok((place, place)) }
-                // The call runs once: it is where it points to that is kept.
-                let (block, other) = self.keep(node.a)
-                Ok((self.add(Op.Deref, block, 0, node.ty, at), self.add(Op.Deref, other, 0, node.ty, at)))
-            }
-            _ => Err(Fail.Open),
-        }
-    }
-
-    // A block that keeps a value in a local and gives it, and the local. If the value is `checked`, so are they.
-    fn keep(inout self, value: u32) -> (u32, u32) {
-        let node = self.body.node(value)
-        let there = tree.Node(kind: NodeKind.Name, first: node.first, last: node.last, a: 0, b: 0)
-        let local = self.add_local(names.NO_NAME, node.ty, 0)
-        let base = self.waiting.len()
-        self.waiting.push(self.add(Op.Let, local, value, types.UNIT, there))
-        let kept = self.like(node.op, self.add(Op.Local, local, 0, node.ty, there), there)
-        let block = self.like(node.op, self.end_block(base, kept, node.ty, there), there)
-        (block, self.like(node.op, self.add(Op.Local, local, 0, node.ty, there), there))
-    }
-
-    fn like(inout self, op: Op, id: u32, at: tree.Node) -> u32 {
-        if op == Op.Checked { self.add(Op.Checked, id, 0, self.ty(id), at) } else { id }
-    }
-
-    // Whether it may change something that another operand reads.
-    fn may_write(self, id: u32) -> Result[bool, Fail] {
-        let node = self.body.node(id)
-        match node.op {
-            Op.Call => Ok(true),
-            Op.CallPlace => Ok(true),
-            Op.CallBuiltin => if node.a == names.SQRT { self.any_writes(node.b + 1) } else { Ok(true) },
-            Op.Try => Ok(true),
-            Op.Match => Ok(true),
-            Op.Return => Ok(true),
-            Op.Field => self.may_write(node.a),
-            Op.Deref => self.may_write(node.a),
-            Op.Move => self.may_write(node.a),
-            Op.Checked => self.may_write(node.a),
-            Op.Neg => self.may_write(node.a),
-            Op.Not => self.may_write(node.a),
-            Op.Cast => self.may_write(node.a),
-            Op.WrappingCast => self.may_write(node.a),
-            Op.TruncatedCast => self.may_write(node.a),
-            Op.TryCast => self.may_write(node.a),
-            Op.Filled => self.may_write(node.a),
-            Op.Index => Ok(self.may_write(node.a)? || self.may_write(node.b)?),
-            Op.Make => self.any_writes(node.a),
-            Op.Variant => self.any_writes(node.a),
-            Op.Array => self.any_writes(node.a),
-            Op.Tuple => self.any_writes(node.a),
-            Op.Slice => {
-                let (start, end) = (self.body.number(node.b), self.body.number(node.b + 1))
-                Ok(self.may_write(node.a)? || (start != NONE && self.may_write(start)?) || (end != NONE && self.may_write(end)?))
-            }
-            Op.Local => Ok(false),
-            Op.Int => Ok(false),
-            Op.Float => Ok(false),
-            Op.Str => Ok(false),
-            Op.Bool => Ok(false),
-            Op.Char => Ok(false),
-            Op.Value => Ok(false),
-            Op.Unit => Ok(false),
-            Op.Function => Ok(false),
-            Op.Address => self.may_write(node.a),
-            // Statements.
-            Op.Block => Err(Fail.Open),
-            Op.If => Err(Fail.Open),
-            Op.Relaxed => Err(Fail.Open),
-            _ => Ok(self.may_write(node.a)? || self.may_write(node.b)?),
-        }
-    }
-
-    fn any_writes(self, list: u32) -> Result[bool, Fail] {
-        for id in self.body.list(list) { if self.may_write(id)? { return Ok(true) } }
-        Ok(false)
-    }
-
-    // `base[index]` for the trait `Index`, or `NONE` if the type does not have it.
-    pub fn index_call(inout self, inout h: Heads, s: Sources, f: File, id: u32, node: tree.Node, base: u32) -> Result[u32, Fail] {
-        let ty = self.ty(base)
-        let method = match self.of_trait(h, s, self.std.index, ty, names.INDEX_METHOD)? {
-            Some(method) => method,
-            None => return Ok(NONE),
-        }
-        self.check_bounds(&h, s, id, method, ty)?
-        let types = self.waiting.len()
-        lookup.push_types(&h, s, method, ty, &self.waiting)?
-        let (result, of) = (self.waiting[checked types], self.waiting[checked types + 2])
-        self.waiting.truncate(types)
-        let index = self.expr(&h, s, f, node.b, of)?
-        let written = self.node(f, node.b)
-        if self.ty(index) != of {
-            var e = BodyError.new(Wrong.IndexTraitType, written.first, written.last)
-            e.ty = of
-            e.ty2 = self.ty(index)
-            return Err(self.fail(e))
-        }
-        if written.kind == NodeKind.Checked { self.marked.push(MarkedArg(row: self.body.row, callee: method.row, number: 1, first: written.first, last: written.last)) }
-        self.waiting.push(base)
-        self.waiting.push(index)
-        let start = self.end_list(types)
-        let callee = method_item(&h, method, ty, names.INDEX_METHOD)
-        Ok(self.add(Op.Call, callee, start, result, node))
-    }
-
-    // A call of a method of std with one argument, which is written somewhere else than in a call.
-    fn std_call_with(inout self, inout h: Heads, s: Sources, f: File, name: u32, receiver: u32, ty: u32, arg: u32, node: tree.Node) -> Result[u32, Fail] {
-        let row = lookup.own(h, STD, h.pool.item(ty).a, name)
-        if row == NONE { return Err(Fail.Open) }
-        let method = Method(row: row, of: NONE, imp: h.decls.rows[checked row.to_usize()].owner)
-        let types = self.waiting.len()
-        lookup.push_types(&h, s, method, ty, &self.waiting)?
-        let (result, of) = (self.waiting[checked types], self.waiting[checked types + 2])
-        self.waiting.truncate(types)
-        self.waiting.push(receiver)
-        let made = self.expr(&h, s, f, arg, of)?
-        if self.ty(made) != of { return Err(self.mismatch(h, f, arg, of, made, mistakes.ARGUMENT)) }
-        let written = self.node(f, arg)
-        if written.kind == NodeKind.Checked { self.marked.push(MarkedArg(row: self.body.row, callee: row, number: 1, first: written.first, last: written.last)) }
-        self.waiting.push(made)
-        let start = self.end_list(types)
-        let callee = method_item(&h, method, ty, name)
-        Ok(self.add(Op.Call, callee, start, result, node))
-    }
-
-    // `q[i]` of a `Deque`: the place that `q.value(i)` returns.
-    pub fn deque_element(inout self, inout h: Heads, s: Sources, f: File, node: tree.Node, base: u32) -> Result[u32, Fail] {
-        let called = self.std_call_with(&h, s, f, names.VALUE, base, self.ty(base), node.b, node)?
-        let of = h.pool.item(self.ty(called)).a
-        Ok(self.add(Op.Deref, called, places.IS_ELEMENT, of, node))
-    }
-
-    // `list[i]` for a new list whose elements are not `Copy`: nobody else can use the list, so the element moves out of it.
-    pub fn take_element(inout self, inout h: Heads, s: Sources, f: File, node: tree.Node, list: u32) -> Result[u32, Fail] {
-        let ty = self.ty(list)
-        if self.has_columns(h, s, ty) { return Err(self.wrong(Wrong.TakesColumn, node)) }
-        let local = self.add_local(names.NO_NAME, ty, hir.IS_VAR)
-        let base = self.waiting.len()
-        self.waiting.push(self.add(Op.Let, local, list, types.UNIT, self.node(f, node.a)))
-        let place = self.add(Op.Local, local, 0, ty, node)
-        let receiver = self.add(Op.Inout, place, 0, ty, node)
-        let taken = self.std_call_with(&h, s, f, names.SWAP_REMOVE, receiver, ty, node.b, node)?
-        Ok(self.end_block(base, taken, self.ty(taken), node))
-    }
-
-    // The result of a function that returns a place, `want`: where it is.
-    pub fn returned_place(inout self, inout h: Heads, s: Sources, f: File, id: u32, want: u32) -> Result[u32, Fail] {
-        let node = self.node(f, id)
-        let result = h.pool.item(want)
-        let made = self.expr(&h, s, f, id, result.a)?
-        if self.ends[checked made.to_usize()] {
-            self.body.nodes[checked made.to_usize()].ty = want
-            return Ok(made)
-        }
-        if !self.is_place(made) || self.is_of_copy(f, id) { return Err(self.wrong_type(Wrong.NewValueReturned, node, want)) }
-        if self.ty(made) != result.a {
-            var e = BodyError.new(Wrong.PlaceType, node.first, node.last)
-            e.ty = result.a
-            e.ty2 = self.ty(made)
-            return Err(self.fail(e))
-        }
-        if self.op(made) == Op.Index && self.has_columns(h, s, self.ty(self.body.node(made).a)) { return Err(self.wrong(Wrong.WholeReturned, node)) }
-        let root = self.start_of(made)
-        if root.op == Op.Local && root.a < self.body.params && !self.is_behind(h, made) {
-            let local = self.body.locals[checked root.a.to_usize()]
-            let kind = h.pool.item(local.ty).kind
-            let is_pointer = local.flags & hir.IS_INOUT != 0 || kind == Kind.Declared || kind == Kind.Tuple || kind == Kind.Array || kind == Kind.Closure
-            if !is_pointer {
-                var e = BodyError.new(Wrong.ByValue, node.first, node.last)
-                e.name = local.name
-                e.ty = local.ty
-                return Err(self.fail(e))
-            }
-        }
-        if result.kind == Kind.InoutPlace {
-            self.check_writable(h, f, made, id, node)?
-            if root.op == Op.Local && self.body.locals[checked root.a.to_usize()].flags & hir.IS_VAR == 0 && !self.is_in_slice_mut(h, made) { return Err(self.wrong_name(Wrong.PassedOn, node, self.body.locals[checked root.a.to_usize()].name)) }
-        }
-        Ok(self.add(Op.Address, made, 0, want, node))
-    }
-
-    // Whether a place lies in storage that its variable only points at.
-    fn is_behind(self, h: Heads, place: u32) -> bool {
-        var node = self.body.node(place)
-        while node.op == Op.Field || node.op == Op.Index {
-            let inner = self.body.node(node.a)
-            let kind = h.pool.item(inner.ty).kind
-            if node.op == Op.Index && (kind == Kind.Slice || kind == Kind.SliceMut) { return true }
-            node = inner
-        }
-        node.op != Op.Local
-    }
 }
 
 fn head_of(h: Heads, ty: u32) -> u32 {
@@ -926,7 +646,7 @@ fn head_of(h: Heads, ty: u32) -> u32 {
 }
 
 // The id of a `FnItem` for the method of a type.
-fn method_item(inout h: Heads, method: Method, ty: u32, name: u32) -> u32 {
+pub fn method_item(inout h: Heads, method: Method, ty: u32, name: u32) -> u32 {
     if method.of != NONE {
         h.pool.start()
         h.pool.push(ty)
