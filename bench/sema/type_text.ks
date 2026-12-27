@@ -1,6 +1,10 @@
 // Types and values of the pool as the text of `rust/src/types.rs`, and back. A text that is none stops the program.
 
+use decls
+use decls.Decls
+use names.Names
 use tree
+use tree.NONE
 use types
 use types.Kind
 use types.Pool
@@ -31,26 +35,38 @@ comptime let OPEN: u8 = 91
 comptime let CLOSE: u8 = 93
 comptime let COMMA: u8 = 44
 
-// Stands for the declarations: a number for each `module::name`, and for the names of closures and functions.
+// The declarations: a type of std is its row. The list has only types and no program, so there are no rows for types of
+// programs, and closures and functions have names that Rust gave them: all these get numbers behind the rows of std.
 pub type Declarations {
+    rows: Decls,
+    all: Names,
     ids: Map[String, u32],
     names: List[String],
 }
 
 impl Declarations {
-    pub fn new() -> Declarations {
-        Declarations(ids: Map.new(), names: List.new())
-    }
-
     fn id(inout self, name: Str) -> u32 {
+        // What the compiler makes for a closure is in `std` too.
+        if name.starts_with("std::") && !name.starts_with("std::__") {
+            let (id, end) = self.all.intern(name.as_bytes(), 5)
+            let row = self.rows.item(decls.STD, id)
+            assert(end == name.byte_len() && row != NONE)
+            return row
+        }
         match self.ids.get(name) {
             Some(id) => return id,
             None => {}
         }
-        let id = self.names.len().wrapping_to_u32()
+        let id = (self.rows.rows.len() + self.names.len()).wrapping_to_u32()
         let _ = self.ids.insert(name.to_string(), id)
         self.names.push(name.to_string())
         id
+    }
+
+    fn push_name(self, id: u32, inout buf: String) {
+        let count = self.rows.rows.len()
+        if id.to_usize() >= count { return buf.push_str(self.names[checked id.to_usize() - count].as_str()) }
+        buf.write_format(f"std::{self.all.name(self.rows.rows[checked id.to_usize()].name)}")
     }
 }
 
@@ -62,8 +78,9 @@ pub type Reader {
 }
 
 impl Reader {
-    pub fn new() -> Reader {
-        Reader(pool: Pool.new(), declarations: Declarations.new(), parts: List.new())
+    pub fn new(move rows: Decls, move all: Names) -> Reader {
+        let declarations = Declarations(rows: rows, all: all, ids: Map.new(), names: List.new())
+        Reader(pool: Pool.new(), declarations: declarations, parts: List.new())
     }
 
     pub fn read(inout self, text: Str) -> u32 {
@@ -227,7 +244,7 @@ impl Reader {
                 if at < SIZED { return self.push_list("", [item.a, item.b][..], &buf) }
                 if at < NAMED {
                     buf.push(' ')
-                    buf.push_str(self.declarations.names[checked item.a.to_usize()].as_str())
+                    self.declarations.push_name(item.a, &buf)
                 }
                 self.push_list("", self.pool.list(item), &buf)
         }

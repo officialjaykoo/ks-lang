@@ -13,15 +13,27 @@ use files
 use files.File
 use lexer
 use names.Names
+use names.STD
 use std.collections.Deque
 use tree
 use tree.NodeKind
+
+// What the names of a `use` line found: a module by its number in `Program.modules`, or `tree.NONE` for a line that
+// names std, or nothing.
+@derive(Copy)
+pub type UseTarget {
+    pub module: u32,
+    // All names are the module; else the last one is an item in it.
+    pub is_whole: bool,
+}
 
 pub type Module {
     // `a.b`. That of the root is the name of its file.
     pub name: String,
     pub path: String,
     pub file: File,
+    // For each `use` line, in the order of the parts.
+    pub uses: List[UseTarget],
 }
 
 // An error of the parser, or about a file that is not there.
@@ -91,8 +103,9 @@ pub fn load(io: Io, root: Str, move src: String, inout names: Names) -> Program 
         Some(name) => name,
         None => file_name,
     }
-    var known = Set[String].new()
-    let _ = known.insert(root_name.to_string())
+    // The number that each module has or will have: they are read in the order in which they are found.
+    var known = Map[String, u32].new()
+    let _ = known.insert(root_name.to_string(), 0)
     var waiting = Deque[Found].new()
     waiting.push_back(Found(name: root_name.to_string(), path: root.to_string(), src: src))
     var modules = List[Module].new()
@@ -105,6 +118,7 @@ pub fn load(io: Io, root: Str, move src: String, inout names: Names) -> Program 
         var file = files.parse_file(move next.src, &names)
         var reports = List[Report].new()
         swap(&reports, &file.errors)
+        var uses = List[UseTarget].new()
         var which = 0usize
         while which < file.tree.parts.len() {
             let part = file.tree.parts[checked which]
@@ -112,35 +126,40 @@ pub fn load(io: Io, root: Str, move src: String, inout names: Names) -> Program 
             if file.tree.root_kind(part) != NodeKind.Use { continue }
             let item = file.tree.node(part, part.node_count - 1)
             let line = file.tree.node(part, item.a)
-            if line.b == 0 || names.name(file.tree.number(part, line.a)) == "std" { continue }
+            if line.b == 0 || file.tree.number(part, line.a) == STD {
+                uses.push(UseTarget(module: tree.NONE, is_whole: false))
+                continue
+            }
             // The whole path is a module, or all but its last name.
-            var is_found = false
+            var found_at = tree.NONE
             var count = line.b
-            while count > 0 && count + 1 >= line.b && !is_found {
+            while count > 0 && count + 1 >= line.b && found_at == tree.NONE {
                 let name = joined(file, part, line, count, ".", names)
-                if known.contains(name) {
-                    is_found = true
-                } else {
-                    let path = joined(file, part, line, count, "/", names)
-                    match find_file(io, folder, path.as_str()) {
-                        Some((found, text)) => {
-                            let _ = known.insert(name.copy())
-                            waiting.push_back(Found(name: name, path: found, src: text))
-                            is_found = true
+                match known.get(name) {
+                    Some(number) => { found_at = number }
+                    None => {
+                        let path = joined(file, part, line, count, "/", names)
+                        match find_file(io, folder, path.as_str()) {
+                            Some((found, text)) => {
+                                found_at = known.len().wrapping_to_u32()
+                                let _ = known.insert(name.copy(), found_at)
+                                waiting.push_back(Found(name: name, path: found, src: text))
+                            }
+                            None => {}
                         }
-                        None => {}
                     }
                 }
                 count -= 1
             }
-            if !is_found {
+            uses.push(UseTarget(module: found_at, is_whole: count + 1 == line.b))
+            if found_at == tree.NONE {
                 let (name, path) = (joined(file, part, line, line.b, ".", names), joined(file, part, line, line.b, "/", names))
                 reports.push(not_found(name.as_str(), path.as_str(), file.span(part, item.first, item.last, names)))
             }
         }
         reports.sort_by_key(fn(r) => r.span.start)
         for r in reports.into_iter() { errors.push(LoadError(path: next.path.copy(), report: r)) }
-        modules.push(Module(name: next.name, path: next.path, file: file))
+        modules.push(Module(name: next.name, path: next.path, file: file, uses: uses))
     }
     Program(modules: modules, errors: errors)
 }

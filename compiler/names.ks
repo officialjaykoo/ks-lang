@@ -31,14 +31,16 @@ pub comptime let VECTOR: u32 = 35
 pub comptime let CONST: u32 = 42
 pub comptime let LAST_RESERVED: u32 = 49
 
-// And names that the parser looks for.
-comptime let KNOWN: Array[Str, 50] = [
+// And names that the parser looks for, and from `std` on the type checker.
+comptime let KNOWN: Array[Str, 69] = [
     "_", "str", "mut", "Sendable", "Sync",
     "bool", "char", "i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize", "f32", "f64",
     "checked", "requires", "width", "grain", "reduce", "min", "max", "fast_math", "relaxed",
     "println", "print", "format", "vec", "assert",
     "align", "c", "cold", "derive", "export", "link", "multiversion", "reference", "reference_case", "soa", "test", "lang",
     "noinline", "main", "struct",
+    "std", "core", "Slice", "SliceMut", "Array", "Simd", "Mask", "Ptr", "Str", "Never", "f16", "bf16", "f128", "i256", "u256",
+    "Some", "None", "Ok", "Err",
 ]
 pub comptime let UNDERSCORE: u32 = 50
 pub comptime let STR: u32 = 51
@@ -73,6 +75,20 @@ pub comptime let TEST: u32 = 95
 pub comptime let NOINLINE: u32 = 97
 pub comptime let MAIN: u32 = 98
 pub comptime let STRUCT: u32 = 99
+pub comptime let STD: u32 = 100
+pub comptime let CORE: u32 = 101
+// From `Slice` to `Str` are built-in types, as those of `is_primitive`.
+pub comptime let SLICE: u32 = 102
+pub comptime let STR_TYPE: u32 = 108
+pub comptime let NEVER: u32 = 109
+// From `f16` to `u256` may be types of a later version.
+pub comptime let F16: u32 = 110
+pub comptime let U256: u32 = 114
+// The variants that stand alone.
+pub comptime let SOME: u32 = 115
+pub comptime let NONE_VARIANT: u32 = 116
+pub comptime let OK: u32 = 117
+pub comptime let ERR: u32 = 118
 
 // Whether a name can only be used and not declared.
 pub fn is_reserved(id: u32) -> bool {
@@ -303,6 +319,9 @@ fn test_names() {
     assert(names.name(ALIGN) == "align" && names.name(COLD) == "cold" && names.name(DERIVE) == "derive" && names.name(EXPORT) == "export")
     assert(names.name(LINK) == "link" && names.name(REFERENCE) == "reference" && names.name(REFERENCE_CASE) == "reference_case")
     assert(names.name(TEST) == "test" && names.name(NOINLINE) == "noinline" && names.name(MAIN) == "main" && names.name(STRUCT) == "struct")
+    assert(names.name(STD) == "std" && names.name(CORE) == "core" && names.name(SLICE) == "Slice" && names.name(STR_TYPE) == "Str")
+    assert(names.name(NEVER) == "Never" && names.name(F16) == "f16" && names.name(U256) == "u256" && names.name(SOME) == "Some")
+    assert(names.name(NONE_VARIANT) == "None" && names.name(OK) == "Ok" && names.name(ERR) == "Err")
     let text = "a abcdefghijklmnop abcdefghijklmnopq abcdefghijklmnopr abcdefghijklmnopqrstuvwxyz0123456789_ABCDEFG a"
     var at = 0usize
     var ids = List[u32].new()

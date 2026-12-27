@@ -12,7 +12,9 @@ An *area* is a part of a file: a `use`, the head of a declaration, the body of a
 of Rust that KS does not have must be in an open area, and one that only KS has must repeat one with the same code and
 text in an open area, since Rust says the same mistake once. All else is *different*, and the exit code is 1.
 """
+import glob
 import os
+import random
 import re
 import shutil
 import sys
@@ -24,7 +26,17 @@ sys.path.insert(0, os.path.join(os.path.dirname(HERE), 'parser'))
 import run as parser  # noqa: E402
 
 
+def check_std_list():
+    """`compiler/std_files.ks` has the files of std, which a KS program cannot list, in the order of Rust."""
+    folder = os.path.join(parser.ROOT, 'crates', 'ks_sema', 'src', 'std')
+    found = sorted(os.path.relpath(p, folder)[:-3].replace(os.sep, '/') for p in glob.glob(os.path.join(folder, '**', '*.ks'), recursive=True))
+    listed = re.findall(r'"([\w/]+)"', parser.read(os.path.join(parser.ROOT, 'compiler', 'std_files.ks')).split('= [')[1].split(']')[0])
+    if sorted(listed) != found:
+        sys.exit(f'compiler/std_files.ks is not the list of std: {sorted(set(listed) ^ set(found))}')
+
+
 def build():
+    check_std_list()
     os.makedirs(parser.OUT, exist_ok=True)
     texts = [os.path.join(parser.HERE, 'lex', p) for p in ['inputs.ks', *parser.TEXTS]]
     folder = parser.gather('sema-new', os.path.join(parser.ROOT, 'compiler'), [os.path.join(HERE, 'new.ks'), os.path.join(HERE, 'type_text.ks'), *texts])
@@ -85,7 +97,11 @@ def difference(ks, rust):
         if not is_open[e]:
             return f'only in Rust: {e}', 0
     later = {mistake(e) for e in missing}
+    # Not hidden, but the same one with another place or hint.
+    at = {(e[0], e[1], mistake(e)): e for e in missing}
     for e in ks.errors:
+        if e not in is_open and (e[0], e[1], mistake(e)) in at:
+            return f'KS has {e}, Rust {at[e[0], e[1], mistake(e)]}', 0
         if e not in is_open and mistake(e) not in later:
             return f'only in KS: {e}', 0
     if [e for e in ks.errors if e in is_open] != [e for e in rust.errors if e in known]:
@@ -148,10 +164,29 @@ def types(mutants):
     sys.exit(1 if failed else 0)
 
 
+USES = """use shapes|use shapes.Point|use shapes.Hidden|use shapes.Tone|use shapes.HiddenTone|use shapes.Area|use shapes.HiddenArea|use shapes.area
+use shapes.secret|use shapes.LIMIT|use shapes.INNER|use shapes.nothing|use shapes.inner|use shapes.color|use shapes.color.red|use deep.inner
+use deep.inner.area|use deep.inner.Tone|use deep.inner.Point|use std|use std.core|use std.core.List|use std.sync|use std.sync.Arc|use std.sync.List
+use std.sync.Rc|use std.sync.nothing|use std.sync.Arc.new|use std.rc.Rc.Arc|use std.rc|use std.time.Some|use std.nothing|use std.nothing.Arc
+use std.nothing.List|use std.collections.Deque|pub use shapes|pub use std.sync.Arc""".replace('\n', '|').split('|')
+ITEMS = """type Point { x: i64 }|enum Point { A }|trait Point {}|fn Point() {}|comptime let Point: i64 = 1|extern "C" fn Point()|fn area() {}
+extern "C" fn area()|fn shapes() {}|type Arc { x: i64 }|enum Tone { A }|type Some { x: i64 }|fn Err() {}|extern "C" fn Ok()|comptime let None: i64 = 1
+type f16 { x: i64 }|fn u256() {}|type Slice { x: i64 }|enum i64 { A }|trait Str {}|type Never { x: i64 }|pub comptime {}
+pub impl Point {}|pub type Tone { x: i64 }""".replace('\n', '|').split('|')
+
+
+def use_programs():
+    """Each two lines of `USES` and `ITEMS`, and some of more, in a folder with modules."""
+    lines, r = USES + ITEMS, random.Random(1)
+    several = [[a, b] for a in lines for b in lines] + [r.choices(lines, k=r.randint(3, 6)) for _ in range(1000)]
+    return {f'bench/sema/modules/{i:05}.ks': '\n'.join(p) + '\n\nfn main() {}\n' for i, p in enumerate(several)}
+
+
 def inputs_of(mutants):
     inputs = parser.compare_inputs(mutants)
     # The generated program is one file there, whose `use` lines find nothing.
     inputs['generated modules'] = parser.read_all([os.path.join(parser.OUT, 'generated', '50000', 'ks', 'main.ks')])
+    inputs['use'] = use_programs()
     return inputs
 
 
