@@ -20,7 +20,9 @@ pub(super) fn drain_worklist(mono: &mut MonoContext<'_>) -> Result<(), SemaError
     while let Some(task) = mono.worklist.pop_front() {
         let (mod_id, span, from) = (task.mod_id, task.body.block().span, mono.errors.len());
         let outer = std::mem::replace(&mut mono.current_fn, task.mangled_name.clone());
+        let outer_id = mono.current_id.replace(task.fn_id);
         let checked = check_function(mono, task);
+        mono.current_id = outer_id;
         mono.current_fn = outer;
         if let Err(e) = checked {
             mono.record(mod_id, e);

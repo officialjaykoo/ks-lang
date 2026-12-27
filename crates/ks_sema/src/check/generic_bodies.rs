@@ -721,7 +721,7 @@ fn for_any_type(mut e: ModuleError, body: &GenericBody) -> ModuleError {
         e.message = format!("a std function used here needs more than the bounds promise: {}", e.message);
     }
     // These do not depend on the types.
-    let is_silent = ("E0049"..="E0056").contains(&e.code);
+    let is_silent = ("E0049"..="E0056").contains(&e.code) || e.code == "E0064";
     // `io: Io` makes a function generic too, but few errors in one are about that.
     let is_generic = body.bounds.iter().any(|b| !b.trim_end_matches('`').ends_with(": Io"));
     let is_ambiguous = e.message.starts_with("ambiguous ");

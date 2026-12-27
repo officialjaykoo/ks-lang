@@ -46,6 +46,23 @@ fn main() { }
 use std.sync
 fn get[T: Copy](a: sync.Arc[T]) -> T { a.get() }
 fn main() { BlockingIo.new().println(f"{get(sync.Arc.new(5))}") }
+=== g_endless | E0064 & `g` needs itself
+fn g[T](n: i64) -> i64 { g[Option[T]](n) }
+fn main() { let o = g[i64](1) }
+=== g_endless_twice | E0064
+fn g[T](n: i64) -> i64 { if n == 0 { 0 } else { g[(T, T)](n - 1) } }
+fn main() { }
+=== g_endless_closure | E0064
+fn f(g: fn(i64) -> i64, n: i64) -> i64 { if n == 0 { g(1) } else { f(fn(x) => g(x) + 1, n - 1) } }
+fn main() { let o = f(fn(x) => x, 3) }
+=== g_ends | 2,1
+fn g[T: Show](x: T, n: i64) -> i64 { if n == 0 { 1 } else { g(x, n - 1) + h[Option[T]](n) } }
+fn h[T](n: i64) -> i64 { 0 }
+fn f[comptime N: usize]() -> i64 { if N == 0 { 1 } else { f[N - 1]() } }
+fn main() { let io = BlockingIo.new()
+ let n = g(1, 3) + g(true, 2)
+ io.println(f"{n}")
+ io.println(f"{f[40]()}") }
 === g_op | E0022
 fn add[T](a: T, b: T) -> T { a + b }
 fn main() { let n = add(1, 2) }

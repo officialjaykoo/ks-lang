@@ -224,6 +224,9 @@ pub(super) struct MonoContext<'a> {
     pub(super) labels: HashMap<String, usize>,
     /// The name of the function that is checked.
     pub(super) current_fn: String,
+    /// The number of it, and what asked for each function. See `check_instances_end`.
+    pub(super) current_id: Option<usize>,
+    pub(super) askers: Vec<super::sizes::Asker>,
     pub(super) worklist: VecDeque<MonoTask<'a>>,
     pub(super) reference_specs: Vec<ReferenceSpec<'a>>,
     pub(super) multiversion_fns: Vec<HirMultiversion>,
@@ -329,6 +332,10 @@ impl<'a> MonoContext<'a> {
             self.fn_is_prelude.resize(task.fn_id + 1, false);
         }
         self.fn_is_prelude[task.fn_id] = task.mod_id == PRELUDE_MOD;
+        if let Err(e) = self.check_instances_end(&task) {
+            self.record(task.mod_id, e);
+            return;
+        }
         self.worklist.push_back(task);
     }
 
@@ -405,6 +412,8 @@ impl<'a> MonoContext<'a> {
             fn_item_labels: HashMap::new(),
             labels: HashMap::new(),
             current_fn: "comptime".into(),
+            current_id: None,
+            askers: Vec::new(),
             worklist: VecDeque::new(),
             reference_specs: Vec::new(),
             multiversion_fns: Vec::new(),

@@ -4,13 +4,27 @@ use ks_syntax::Span;
 
 use crate::hir::*;
 
-use super::mono::MonoContext;
+use super::mono::{MonoContext, MonoTask};
 use super::modules::PRELUDE_MOD;
 use super::recover::reported;
 use super::{err, SemaError};
 
 /// A generic type may use itself with other arguments, but not with larger ones each time.
 const MOST_OPEN_OF_ONE_TYPE: usize = 32;
+
+/// How often a function may need itself with types that are deeper than all before. With `(T, T)` they double each time.
+const MOST_RISES: usize = 16;
+
+/// What asked for an instance of a function.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Asker {
+    by: Option<usize>,
+    /// Where its body is, which is the same for all its instances.
+    body: usize,
+    /// How deep its types go: the most since `rises` was 0, and how often that grew.
+    depth: usize,
+    rises: usize,
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Node {
@@ -150,6 +164,53 @@ impl MonoContext<'_> {
             }
         };
         spans.and_then(|s| s.get(at).copied()).unwrap_or(Span::new(0, 0))
+    }
+
+    /// Rejects `fn f[T]() { f[List[T]]() }`, which is a new function at each step.
+    pub(super) fn check_instances_end(&mut self, task: &MonoTask<'_>) -> Result<(), SemaError> {
+        let body = std::ptr::from_ref(task.body.block()) as usize;
+        let sig = &self.fn_sigs[task.fn_id];
+        let depth = task.subst.values().chain(sig.params.iter().map(|p| &p.1)).map(|t| self.depth(t)).max().unwrap_or(0);
+        let mut before = self.current_id;
+        while let Some(id) = before.filter(|id| self.askers[*id].body != body) {
+            before = self.askers[id].by;
+        }
+        let mut asker = Asker { by: self.current_id, body, depth, rises: 0 };
+        if let Some(of) = before.map(|id| self.askers[id]) {
+            asker.depth = depth.max(of.depth);
+            asker.rises = of.rises + usize::from(depth > of.depth);
+        }
+        if task.fn_id >= self.askers.len() {
+            self.askers.resize(task.fn_id + 1, Asker::default());
+        }
+        self.askers[task.fn_id] = asker;
+        if asker.rises <= MOST_RISES || task.mod_id == PRELUDE_MOD {
+            return Ok(());
+        }
+        let name = task.body.name();
+        let mut e = err(format!("`{name}` needs itself with larger types each time, without an end"), task.body.span());
+        e.code = "E0064";
+        e.hint = Some(format!("call `{name}` with the same types inside of itself, or use a loop"));
+        Err(e)
+    }
+
+    /// 1 for `List[i64]`, 2 for `List[List[i64]]`. A closure is as deep as what it captures, plus 1.
+    fn depth(&self, ty: &Ty) -> usize {
+        let most = |parts: &[Ty]| parts.iter().map(|t| self.depth(t)).max().map_or(0, |d| d + 1);
+        match ty {
+            Ty::Slice(t) | Ty::SliceMut(t) | Ty::Ptr(t) => 1 + self.depth(t),
+            Ty::Array { elem, .. } | Ty::Simd { elem, .. } | Ty::Mask { elem, .. } => 1 + self.depth(elem),
+            Ty::CapturePtr { ty, .. } => self.depth(ty),
+            Ty::Tuple(parts) => most(parts),
+            Ty::Struct(id) => most(&self.struct_origin[*id].2),
+            Ty::Enum(id) => most(&self.enum_origin[*id].2),
+            Ty::CFn { params, ret } | Ty::FnSig { params, ret } | Ty::BoxedFn { params, ret, .. } => most(params).max(1 + self.depth(ret)),
+            Ty::Closure(id) => {
+                let env = self.closures[*id].env_struct_id;
+                1 + self.field_types(Node::Struct(env)).iter().map(|t| self.depth(t)).max().unwrap_or(0)
+            }
+            _ => 0,
+        }
     }
 
     /// Rejects `type A[T] { a: Option[Box[A[List[T]]]] }`, which is a new type at each step.
