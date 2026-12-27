@@ -1855,12 +1855,9 @@ impl<'a> MonoContext<'a> {
         inferred: &mut HashMap<String, Ty>,
     ) {
         match &pat.kind {
-            TypeExprKind::Named {
-                qualifier: None,
-                name,
-                args,
-            } => {
-                if generic_names.iter().any(|g| g == name) {
+            // `T.Item` comes here too, and says nothing about `T`.
+            TypeExprKind::Named { qualifier, name, args } => {
+                if qualifier.is_none() && generic_names.iter().any(|g| g == name) {
                     inferred.entry(name.clone()).or_insert_with(|| actual.clone());
                     return;
                 }

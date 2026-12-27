@@ -42,6 +42,10 @@ type L { a: i64 }
 impl L { fn a[T: Nope](self, x: T) {}
  fn b[T](self, x: Gone) {} }
 fn main() { }
+=== g_other_module | 5
+use std.sync
+fn get[T: Copy](a: sync.Arc[T]) -> T { a.get() }
+fn main() { BlockingIo.new().println(f"{get(sync.Arc.new(5))}") }
 === g_op | E0022
 fn add[T](a: T, b: T) -> T { a + b }
 fn main() { let n = add(1, 2) }
