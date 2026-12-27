@@ -1986,3 +1986,37 @@ fn main() { let io = BlockingIo.new()
 "##,
     );
 }
+
+/// It changed `v` itself, without a word.
+#[test]
+fn a_copy_that_changes_is_a_new_value() {
+    check_cases(
+        r##"=== argument | E0006 & expression is not a mutable place
+@derive(Copy)
+type V { a: i64 }
+fn bump(inout v: V) { v.a += 1 }
+fn main() { var v = V(a: 1)
+    bump(&v.copy()) }
+=== field | E0006 & cannot mutate a temporary value; put it in a `var` first
+@derive(Copy)
+type V { a: i64 }
+fn main() { var v = V(a: 1)
+    v.copy().a = 2 }
+=== returned | E0024 & but this is a new value
+@derive(Copy)
+type V { a: i64 }
+fn f(inout v: V) -> inout V { v.copy() }
+fn main() { var v = V(a: 1)
+    f(&v).a = 2 }
+=== receiver | 2 1
+@derive(Copy)
+type V { a: i64 }
+impl V { fn next(inout self) -> i64 { self.a += 1
+    self.a } }
+fn main() { let io = BlockingIo.new()
+    var v = V(a: 1)
+    let next = v.copy().next()
+    io.println(f"{next} {v.a}") }
+"##,
+    );
+}

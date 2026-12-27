@@ -354,7 +354,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 let is_field_reinit =
                     is_plain_assign && matches!(target.kind, ExprKind::Field { .. } | ExprKind::TupleIndex { .. });
                 let place = self.check_place_inner(target, !(is_direct_reinit || is_field_reinit))?;
-                self.check_place_writable(&place, target.span)?;
+                self.check_place_writable(&place, target, target.span)?;
                 let root = place_root_local(&place);
                 if is_field_reinit {
                     if let Some((froot, fpath)) = super::moves::extract_field_path(&place) {

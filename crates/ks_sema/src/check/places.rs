@@ -65,6 +65,22 @@ fn root_expr(expr: &Expr) -> &Expr {
     root
 }
 
+/// True for `x.copy()`. If `x` is `Copy` it is checked as `x`, but what changes is a new value.
+fn is_copy_call(expr: &Expr) -> bool {
+    matches!(&expr.kind, ExprKind::MethodCall { method, args, .. } if method == "copy" && args.is_empty())
+}
+
+/// Fails if `expr`, which is to change, is `x.copy()` or a part of it.
+pub(super) fn check_not_copied(expr: &Expr, span: Span) -> Result<(), SemaError> {
+    if is_copy_call(expr) {
+        return Err(err("expression is not a mutable place", expr.span));
+    }
+    if is_copy_call(root_expr(expr)) {
+        return Err(err("cannot mutate a temporary value; put it in a `var` first", span));
+    }
+    Ok(())
+}
+
 /// True if `place` is reached through a `Slice`, which only reads.
 fn read_only_view(place: &HirPlace) -> bool {
     match &place.kind {
@@ -134,7 +150,7 @@ impl FnChecker<'_, '_> {
             base.kind,
             ExprKind::Call { .. } | ExprKind::MethodCall { .. } | ExprKind::CallValue { .. } | ExprKind::Try(_)
         );
-        if !is_call || self.is_call_place(base)? {
+        if !is_call || !is_copy_call(base) && self.is_call_place(base)? {
             return self.check_place(base);
         }
         let e = self.check_expr(base, None)?;
@@ -283,8 +299,12 @@ impl FnChecker<'_, '_> {
     }
 
     /// Fails if `place` was returned as `let T` or is reached through a `Slice`: no part of it
-    /// may change.
-    pub(super) fn check_place_writable(&self, place: &HirPlace, span: Span) -> Result<(), SemaError> {
+    /// may change. It was written as `expr`.
+    pub(super) fn check_place_writable(&self, place: &HirPlace, expr: &Expr, span: Span) -> Result<(), SemaError> {
+        // As a receiver it is a value of its own already.
+        if !matches!(place.kind, HirPlaceKind::Call { .. }) {
+            check_not_copied(expr, span)?;
+        }
         if read_only_view(place) {
             return Err(err("cannot mutate through read-only `Slice[T]`; use `SliceMut[T]`", span));
         }
@@ -377,7 +397,7 @@ impl FnChecker<'_, '_> {
             return Ok(HirExpr { ty: ptr_ty, ..e });
         }
         let place = match e.kind {
-            HirExprKind::Place(p) => p,
+            HirExprKind::Place(p) if !is_copy_call(root_expr(expr)) => p,
             _ => {
                 let mut e = err(
                     format!("this function returns a second-class place (`{}`), but this is a new value", self.show(&ptr_ty)),
@@ -421,7 +441,7 @@ impl FnChecker<'_, '_> {
             return Err(e);
         }
         if mutable {
-            self.check_place_writable(&place, span)?;
+            self.check_place_writable(&place, expr, span)?;
             if !self.place_is_mutable(&place) {
                 let mut e = err(
                     format!(

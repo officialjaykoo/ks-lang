@@ -265,6 +265,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                             ));
                         }
                         let place = self.check_place(&args[0].expr)?;
+                        super::places::check_not_copied(&args[0].expr, args[0].span)?;
                         let inner_ty = place.ty.clone();
                         return Ok(HirExpr {
                             kind: HirExprKind::Call {
@@ -725,7 +726,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                             arg.span,
                         ));
                     }
-                    self.check_place_writable(&place, arg.span)?;
+                    self.check_place_writable(&place, &arg.expr, arg.span)?;
                     let root = place_root_local(&place);
                     if !self.locals[root].mutable {
                         return Err(self.immutable(
@@ -1601,7 +1602,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         base.span,
                     ));
                 }
-                self.check_place_writable(&place, base.span)?;
+                self.check_place_writable(&place, base, base.span)?;
                 let root = place_root_local(&place);
                 if !self.locals[root].mutable {
                     return Err(self.immutable(

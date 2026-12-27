@@ -182,7 +182,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         if method == "with_mut"
             && let HirExprKind::Place(p) = &elem_expr.kind
         {
-            self.check_place_writable(p, base.span)?;
+            self.check_place_writable(p, base, base.span)?;
         }
         let inner_ty = self.mono.struct_origin[sid].2[0].clone();
         let ExprKind::Closure {
