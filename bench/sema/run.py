@@ -346,6 +346,7 @@ type One[T] { a: T }
 type Holder { a: Local }
 trait Shape {
     type Item
+    type Other
     fn plain(self, a: i64) -> bool
     fn mine(self, a: Self, b: Local) -> One[Self]
     fn parts(self, a: Self.Item, b: Item) -> List[Item]
@@ -353,7 +354,7 @@ trait Shape {
     fn limited[T: Eq + Show, I: Iter](self, a: T, b: I) -> T where_
     fn waits(self, io: Io, a: Local) -> Option[Item]
     fn quiet[I: Io](self, io: I)
-    fn away(a: shapes.Point, b: Slice[Item]) -> (Local, shapes.Point)
+    fn away(a: shapes.Point, b: Slice[Item]) -> (Local, Other)
     fn apply(f: fn(i64, Item) -> Local, g: Box[fn(Self) -> i64 + Sendable])
     fn many[comptime N: usize](self, a: Array[Item, N])
     fn flag[comptime B: bool](self)
@@ -366,10 +367,10 @@ trait Shape {
 def signature_programs():
     """Impls whose methods have, or nearly have, the signatures of a trait, and traits with wrong types in theirs."""
     r = random.Random(5)
-    methods = [m.strip().replace(' where_', '') for m in SIGNATURE_FIXTURE.split('type Item\n')[1].splitlines() if m.strip().startswith('fn')]
+    methods = [m.strip().replace(' where_', '') for m in SIGNATURE_FIXTURE.split('type Other\n')[1].splitlines() if m.strip().startswith('fn')]
     fixture = SIGNATURE_FIXTURE.replace(' where_', '')
     some = ['i64', 'Local', 'Self', 'Item', 'Self.Item', 'One[Self]', 'One[Local]', 'shapes.Point', 'Slice[Item]', 'List[Self]', 'T', 'Nope', '()', '(i64, Item)', 'Str', 'Array[Item, 3]', 'fn(Self) -> i64',
-            'Io', '*Self', 'Holder', 'Option[Local]', 'Self.Nope', 'Box[fn(Item) -> i64]', 'Never', 'Slice[Slice[Item]]', 'One', 'i64[Self]', 'Simd[Self, 4]', 'Simd[f32, 3]', 'List[Slice[Self]]',
+            'Io', '*Self', 'Holder', 'Option[Local]', 'Self.Nope', 'Self.Other', 'Slice[Other]', 'Box[fn(Item) -> i64]', 'Never', 'Slice[Slice[Item]]', 'One', 'i64[Self]', 'Simd[Self, 4]', 'Simd[f32, 3]', 'List[Slice[Self]]',
             'Array[Str, 2]', 'shapes.Nope', 'Map[Str, Item]', 'Mutex[Self]', 'One[Slice[Item]]', 'Array[Self, LEN]', 'Arc[Item]']
     generics = ['', '', '[T]', '[T: Eq]', '[T: Show + Eq]', '[T: Eq + Show, I: Iter]', '[T: Eq, I: Iter, I.Item: Show]', '[T: Eq + Show, I: Iter, I.Item = i64]', '[I: Io]', '[comptime N: usize]', '[comptime N]',
                 '[comptime N: Local]', '[comptime B: bool]', '[comptime B: Nope]', '[T: Nope]', '[T: Eq, T.Item: Show]', '[T: shape]', '[T: Eq, I: Iter, I.Item: Nope]', '[comptime N: usize, T: Eq]', '[T: SimdElem]']
@@ -409,12 +410,14 @@ def signature_programs():
         if i % 3 == 0:
             own = [m if r.random() < 0.4 else change(m) for m in r.sample(methods, k=r.randint(1, 6))]
             unlike = [f'    {m}' + (' { loop {} }' if r.random() < 0.1 else '') for m in own]
-            parts.append(fixture.split('trait')[0] + 'trait Shape {\n' + ('    type Item\n' if r.random() < 0.85 else '') + '\n'.join(unlike) + '\n}')
+            parts.append(fixture.split('trait')[0] + 'trait Shape {\n' + ('    type Item\n    type Other\n' if r.random() < 0.85 else '') + '\n'.join(unlike) + '\n}')
         else:
             own = methods
         for name, params, target in r.sample(targets[:3] if r.random() < 0.7 else targets[2:], k=r.randint(1, 2)):
             item = r.choice(['i64', 'Local', 'One[Local]', target, 'List[Self]', 'Self', 'Nope', 'shapes.Point', 'Str', 'Slice[i64]'] if r.random() < 0.5 else ['i64', 'Local'])
-            lines = [f'type Item = {item}']
+            lines = [f'type Item = {item}', f'type Other = {r.choice(["i64", "Item", "Self.Item", "List[Item]", "Self.Other", "Other", "Nope"] if r.random() < 0.4 else ["i64", "List[Item]"])}']
+            if r.random() < 0.06:
+                lines[0] = f'type Item = {r.choice(["Self.Other", "Item", "List[Self.Item]", "Other"])}'
             for m in own:
                 m = of_impl(m, item, target)
                 lines.append((change(m) if r.random() < 0.2 else m) + ' { loop {} }')

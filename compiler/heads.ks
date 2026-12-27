@@ -107,6 +107,7 @@ enum ErrorKind {
     NoTraitIn, // the same
     Private, // `other` is the row
     NoMember, // `ty` has no associated type `name`
+    MemberCycle, // `name` of `ty` stands for itself
     NoBound, // `other` is the type parameter
     MissingUse, // `other` is the row
     // `other` is the row, and `name` its field or variant.
@@ -203,6 +204,8 @@ pub type Heads {
     needs: State,
     // How many types are not whole yet.
     open: usize,
+    // Associated types that are read for a form.
+    open_forms: usize,
     // The open row has parameters, or something that asked for it does: then no type is made for it.
     is_loose: bool,
     second_class: List[Answer],
@@ -258,6 +261,7 @@ impl Heads {
             parts: List.new(),
             needs: State.Right,
             open: 0,
+            open_forms: 0,
             is_loose: false,
             second_class: List.new(),
             sizes: List.new(),
@@ -806,7 +810,7 @@ impl Heads {
 
     // What a name stands for in this place without a lookup: a type parameter, `Self`, or an associated type of the trait or
     // of the impl it is in. Else `NONE`.
-    fn known(inout self, s: Sources, file: File, at: Place, name: u32) -> Result[u32, Fail] {
+    fn known(inout self, s: Sources, file: File, at: Place, id: u32, name: u32) -> Result[u32, Fail] {
         let param = self.param(file, at, name)
         if param != NONE { return Ok(param) }
         let owner = self.decls.rows[checked at.row.to_usize()].owner
@@ -821,7 +825,14 @@ impl Heads {
         }
         // One associated type may name only those in front of it.
         if self.decls.rows[checked at.row.to_usize()].kind == NodeKind.AssocType && member >= at.row { return Ok(NONE) }
+        if !at.is_form && self.state(member) == State.Running { return self.stands_for_itself(s, at, id, member) }
         self.value_of(s, member, at.is_form)
+    }
+
+    fn stands_for_itself(inout self, s: Sources, at: Place, id: u32, member: u32) -> Result[u32, Fail] {
+        let row = self.decls.rows[checked member.to_usize()]
+        if self.ask(s, row.owner) != State.Right { return Err(Fail.Open) }
+        self.fail(at, ErrorKind.MemberCycle, id, row.name, NONE, self.of(row.owner)[checked 0])
     }
 
     // The associated type with this name in a trait or an impl of one, or `NONE`.
@@ -860,8 +871,13 @@ impl Heads {
         if is_form {
             let at = self.spot(s, member)
             if at.decl.b == NONE { return Err(Fail.Open) }
+            // It stands for itself.
+            if self.open_forms > MOST_OPEN { return Err(Fail.Reported) }
+            self.open_forms += 1
             let place = Place(row: member, module: self.decls.module(self.decls.rows[checked member.to_usize()]), part: at.part, is_shown: false, is_form: true)
-            return self.resolve(s, s.file(at.which), place, at.decl.b)
+            let found = self.resolve(s, s.file(at.which), place, at.decl.b)
+            self.open_forms -= 1
+            return found
         }
         let state = self.ask_row(s, member)
         if state == State.Wrong { return Err(if self.is_alone(s, member) { Fail.Reported } else { Fail.Open }) }
@@ -916,7 +932,7 @@ impl Heads {
             NodeKind.FnType => self.function(s, file, at, node, Kind.FnType, base),
             NodeKind.CFnType => self.function(s, file, at, node, Kind.CFnType, base),
             NodeKind.NameType => {
-                let of = self.known(s, file, at, if node.b == names.NO_NAME { node.a } else { node.b })?
+                let of = self.known(s, file, at, id, if node.b == names.NO_NAME { node.a } else { node.b })?
                 if of != NONE { return if node.b == names.NO_NAME { Ok(of) } else { self.member(s, file, at, id, of, node.a) } }
                 self.named(s, file, at, id, node.a, node.b, base)
             }
@@ -924,7 +940,7 @@ impl Heads {
                 let qualifier = file.tree.number(at.part, node.b)
                 let count = file.tree.number(at.part, node.b + 1)
                 let first = if qualifier == names.NO_NAME { node.a } else { qualifier }
-                if self.known(s, file, at, first)? != NONE {
+                if self.known(s, file, at, id, first)? != NONE {
                     return self.fail(at, if qualifier == names.NO_NAME { ErrorKind.ParamArgs } else { ErrorKind.MemberArgs }, id, node.a, NONE, types.ERROR)
                 }
                 if qualifier == names.NO_NAME && (names.is_primitive(node.a) || node.a == names.STR_TYPE) {
@@ -957,13 +973,14 @@ impl Heads {
             if item.kind == Kind.Param && item.b == types.SELF { return self.fail(at, ErrorKind.NoMember, id, name, NONE, of) }
             return if at.is_shown { Err(Fail.Open) } else { Ok(self.pool.pair(Kind.Member, of, name)) }
         }
-        let found = self.assoc_type_of(s, at.module, of, name, at.is_form)?
+        let found = self.assoc_type_of(s, at, id, of, name)?
         if found == NONE { self.fail(at, ErrorKind.NoMember, id, name, NONE, of) } else { Ok(found) }
     }
 
     // The associated type of a known type, from the impl that gives it, or `NONE`. Traits of the program come first, and std
     // knows only its own. Of several, it is that of the first impl.
-    fn assoc_type_of(inout self, s: Sources, module: u32, of: u32, name: u32, is_form: bool) -> Result[u32, Fail] {
+    fn assoc_type_of(inout self, s: Sources, at: Place, id: u32, of: u32, name: u32) -> Result[u32, Fail] {
+        let (module, is_form) = (at.module, at.is_form)
         let item = self.pool.item(of)
         let head = impls.head_of(item, if item.kind == Kind.Tuple { self.pool.list(item).len() } else { 0 })
         var (found, is_std) = (NONE, true)
@@ -982,6 +999,7 @@ impl Heads {
         if found == NONE { return Ok(NONE) }
         let member = self.assoc_of(found, name)
         if member == NONE { return Err(Fail.Open) }
+        if !is_form && self.state(member) == State.Running { return self.stands_for_itself(s, at, id, member) }
         let needs = self.needs
         self.needs = State.Right
         let value = self.value_of(s, member, is_form)
@@ -1041,16 +1059,35 @@ impl Heads {
         }
         if kind == Kind.Array && has_view { return self.fail(at, ErrorKind.ViewInArray, id, name, NONE, of) }
         let len = self.length(file, at, file.tree.number(at.part, from + 1))?
-        if self.has_param(of) || self.has_param(len) { if kind == Kind.Array { self.no_views() } else { self.needs = State.Needs } }
+        if self.has_param(of) || self.has_param(len) { if kind == Kind.Array { self.no_views() } else if !at.is_shown { self.needs = State.Needs } }
         if kind != Kind.Array {
             let is_element = of >= types.I8 && of <= types.F64 && of != types.I128 && of != types.ISIZE && of != types.U128 && of != types.USIZE
-            if !is_element && !self.has_param(of) { return self.fail(at, ErrorKind.Element, id, name, NONE, of) }
+            // Only a bound makes a type parameter one. Those of other heads are checked with the uses.
+            let is_wrong = if self.has_param(of) { at.is_shown && !self.has_bound(s, of, names.SIMD_ELEM) } else { !is_element }
+            if is_wrong { return self.fail(at, ErrorKind.Element, id, name, NONE, of) }
             if !self.has_param(len) {
                 let n = self.pool.int_bits(self.pool.item(len))
                 if n < 2 || n > 64 || n & (n - 1) != 0 { return self.fail(at, ErrorKind.Lanes, id, name, NONE, len) }
             }
         }
         Ok(self.pool.sized(kind, of, len))
+    }
+
+    // Whether a type is a parameter with a bound for this trait of std.
+    fn has_bound(self, s: Sources, ty: u32, lang: u32) -> bool {
+        let item = self.pool.item(ty)
+        if item.kind != Kind.Param || item.b == types.SELF { return false }
+        let at = self.spot(s, item.a)
+        let id = self.generic(s.file(at.which), at, item.b)
+        if id == NONE { return false }
+        let generic = s.file(at.which).tree.node(at.part, id)
+        if generic.kind != NodeKind.Generic { return false }
+        let module = self.decls.module(self.decls.rows[checked item.a.to_usize()])
+        for b in 0..s.file(at.which).tree.number(at.part, generic.b) {
+            let row = self.look_up(module, s.file(at.which).tree.number(at.part, generic.b + 1 + b), true).0
+            if row != NONE && self.lang(s, row).0 == lang { return true }
+        }
+        false
     }
 
     fn length(inout self, file: File, at: Place, id: u32) -> Result[u32, Fail] {
@@ -1393,7 +1430,9 @@ impl Heads {
                 let of = self.put(s, item.a, by)?
                 let kind = self.pool.item(of).kind
                 if kind == Kind.Param || kind == Kind.Member { return Ok(self.pool.pair(Kind.Member, of, item.b)) }
-                let found = self.assoc_type_of(s, by.module, of, item.b, by.imp != NONE)?
+                let row = if by.row == NONE { by.imp } else { by.row }
+                let place = Place(row: row, module: by.module, part: self.spot(s, row).part, is_shown: false, is_form: by.imp != NONE)
+                let found = self.assoc_type_of(s, place, NONE, of, item.b)?
                 if found == NONE { Err(Fail.Open) } else { Ok(found) }
             }
             Kind.Slice => self.put_one(s, item, by),
@@ -2083,6 +2122,9 @@ impl Heads {
             }
             ErrorKind.Length => text.push_str("second argument to `Array` must be a constant integer or comptime value"),
             ErrorKind.Element => {
+                if self.pool.item(e.ty).kind == Kind.Param || self.pool.item(e.ty).kind == Kind.Member {
+                    hint.push_str("only types with the bound `SimdElem` can be in a `Simd`: write `[T: SimdElem]`")
+                }
                 // Rust finds the code by the text, and this one is in it.
                 if ty.contains("Box[fn") {
                     code = Code.E0026
@@ -2143,6 +2185,11 @@ impl Heads {
                 code = Code.E0016
                 text.write_format(f"type `{ty}` has no associated type `{name}`")
                 hint.push_str("check the trait definition and implement all required methods and associated types")
+            }
+            ErrorKind.MemberCycle => {
+                code = Code.E0016
+                text.write_format(f"associated type `{name}` of `{ty}` stands for itself")
+                hint.push_str("write the type that it stands for")
             }
             ErrorKind.NoBound => {
                 code = Code.E0015
