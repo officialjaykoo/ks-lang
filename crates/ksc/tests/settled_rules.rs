@@ -1664,6 +1664,44 @@ pub fn unit() -> Unit { Unit(x: 1) }
 "##);
 }
 
+/// An associated type may name those in front of it, also if it is found by a name like `X.Item`, but not itself.
+#[test]
+fn an_associated_type_stands_for_another_type() {
+    check_cases(
+        r##"=== itself | E0016 & associated type `Item` of `L` stands for itself
+trait A { type Item
+    fn f(self) -> Item }
+type L { a: i64 }
+impl A for L { type Item = List[Self.Item]
+    fn f(self) -> Item { loop {} } }
+fn main() {}
+=== two | E0016 & associated type `One` of `L` stands for itself
+trait A { type One
+    type Two
+    fn f(self) -> One }
+type L { a: i64 }
+impl A for L { type One = Self.Two
+    type Two = (i64, One)
+    fn f(self) -> One { loop {} } }
+fn main() {}
+=== earlier | 3,3
+trait A { type One
+    type Two
+    fn f(self) -> Two }
+type L { a: i64 }
+impl A for L { type One = i64
+    type Two = List[One]
+    fn f(self) -> Two { List.filled(3, self.a) } }
+fn g[T: A](t: T) -> T.Two { t.f() }
+fn main() {
+    let io = BlockingIo.new()
+    io.println(f"{L(a: 1).f().len()}")
+    io.println(f"{g(L(a: 1)).len()}")
+}
+"##,
+    );
+}
+
 /// The head is the only error: neither the body nor a call says something about it.
 #[test]
 fn a_wrong_signature_is_one_error() {

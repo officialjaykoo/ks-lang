@@ -227,6 +227,8 @@ pub(super) struct MonoContext<'a> {
     pub(super) stand_ins: HashSet<usize>,
     /// The associated types of stand-ins that a bound like `I.Item = i64` fixes.
     pub(super) stand_in_assoc: HashMap<(Ty, String), Ty>,
+    /// The associated types that are being looked up now.
+    pub(super) open_assoc: Vec<(Ty, String)>,
     pub(super) bound_calls: super::bound_calls::BoundCalls,
     /// What the types of the program say about copies.
     pub(super) declared_copies: HashMap<(usize, String), super::copies::Declared>,
@@ -402,6 +404,7 @@ impl<'a> MonoContext<'a> {
             multiversion_fns: Vec::new(),
             stand_ins: HashSet::new(),
             stand_in_assoc: HashMap::new(),
+            open_assoc: Vec::new(),
             bound_calls: Default::default(),
             declared_copies: HashMap::new(),
             lacks_copy: Default::default(),

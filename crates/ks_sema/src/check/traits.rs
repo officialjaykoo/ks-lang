@@ -11,6 +11,22 @@ use super::{err, err_with_fix, FnSig, SemaError};
 
 pub(super) const DROP_IO_HINT: &str = "do the work that waits in a method like `fn close(move self, io: Io)` and call it; `drop` only gives back what needs no wait";
 
+/// Where `name` is in `ty`, alone or in front of a `.`.
+fn place_of(ty: &TypeExpr, name: &str) -> Option<Span> {
+    let first = |ts: &[TypeExpr]| ts.iter().find_map(|t| place_of(t, name));
+    match &ty.kind {
+        TypeExprKind::Unit => None,
+        TypeExprKind::Tuple(parts) => first(parts),
+        TypeExprKind::Ptr(to) => place_of(to, name),
+        TypeExprKind::Fn { params, ret, .. } | TypeExprKind::CFn { params, ret } => first(params).or_else(|| place_of(ret, name)),
+        TypeExprKind::Named { qualifier, name: own, .. } if qualifier.as_ref().unwrap_or(own) == name => Some(ty.span),
+        TypeExprKind::Named { args, .. } => args.iter().find_map(|a| match a {
+            TypeArg::Type(t) => place_of(t, name),
+            _ => None,
+        }),
+    }
+}
+
 impl<'a> MonoContext<'a> {
     pub(super) fn register_trait_impl(
         &mut self,
@@ -939,8 +955,48 @@ impl<'a> MonoContext<'a> {
         for (gp, cty) in imp.generics.iter().zip(target_args.iter()) {
             subst.insert(gp.name.clone(), cty.clone());
         }
-        let found = self.resolve_type(impl_mod, assoc_ty_expr, &subst);
+        let found = self.resolve_type_of_impl(impl_mod, imp, assoc_name, assoc_ty_expr, &subst, span);
         self.at_declaration(impl_mod, span, found)
+    }
+
+    /// `ty` behind `type name = ` in an `impl`, for what is at `span`. It may name the associated types in front of it.
+    fn resolve_type_of_impl(
+        &mut self,
+        impl_mod: usize,
+        imp: &'a ImplDef,
+        name: &str,
+        ty: &'a TypeExpr,
+        subst: &HashMap<String, Ty>,
+        span: Span,
+    ) -> Result<Ty, SemaError> {
+        let of = subst["Self"].clone();
+        let key = (of, name.to_string());
+        if self.open_assoc.contains(&key) {
+            return Err(SemaError {
+                code: "E0016",
+                message: format!("associated type `{name}` of `{}` stands for itself", key.0.display(&self.structs, &self.enums)),
+                hint: Some("write the type that it stands for".into()),
+                span,
+                fixes: Vec::new(),
+            });
+        }
+        self.open_assoc.push(key);
+        let mut known = subst.clone();
+        let mut found = Ok(());
+        for (earlier, of, _) in imp.assoc_types.iter().take_while(|(n, _, _)| n != name) {
+            // That of a parameter with the same name comes first.
+            let Some(at) = place_of(ty, earlier).filter(|_| !known.contains_key(earlier)) else { continue };
+            match self.resolve_type_of_impl(impl_mod, imp, earlier, of, subst, at) {
+                Ok(t) => _ = known.insert(earlier.clone(), t),
+                Err(e) => {
+                    found = Err(e);
+                    break;
+                }
+            }
+        }
+        let found = found.and_then(|()| self.resolve_type(impl_mod, ty, &known));
+        self.open_assoc.pop();
+        found
     }
 
     /// The associated type `name` of a type, with the `impl` that gives it.
@@ -1016,11 +1072,12 @@ impl<'a> MonoContext<'a> {
         for (gp, cty) in imp.generics.iter().zip(target_args.iter()) {
             subst.insert(gp.name.clone(), cty.clone());
         }
+        let own = subst.clone();
         for (aname, aty_expr, _) in &imp.assoc_types {
             let concrete_assoc = match self.stand_in_assoc.get(&(target_ty.clone(), aname.clone())) {
                 Some(t) => t.clone(),
                 None => {
-                    let ty = self.resolve_type(impl_mod, aty_expr, &subst);
+                    let ty = self.resolve_type_of_impl(impl_mod, imp, aname, aty_expr, &own, span);
                     self.at_declaration(impl_mod, span, ty)?
                 }
             };
