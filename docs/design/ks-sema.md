@@ -1,0 +1,113 @@
+# Design of the type checker in `compiler/`
+
+A new design, not a port of `crates/ks_sema` (37,000 lines). What must be the same as in Rust: which programs are right, the errors, and what the typed code means. Nothing of it is built. `docs/design/ks-compiler.md` has the form and the rules of the tree it reads.
+
+## Tables
+
+- **Types and values** (`types.ks`): one pool, each type or compile-time value once, as a `u32` id with a kind, two numbers and a list `extra`. Equal types have equal ids, so comparing and hashing cost nothing. Fixed ids for the primitives, `()`, `Never` and `ERROR`. Values are in the same pool because they are arguments of types (`Array[T, 4]`).
+- A `type` or `enum` with arguments is (declaration, arguments), not a number of a copy as `Ty::Struct(usize)` is now. Type parameters (owner, number) and `T.Item` are types too, so a generic body has real types.
+- **Declarations** (`decls.ks`): one row for each part of the tree: file, part, kind, owner, name, flags. After a full parse, rows are matched again by owner, kind, name and head, so that ids stay. A row has up to three results, each with a state *new*, *running* or *done*: **signature**, **shape** (fields, variants, `Copy`, drop) and **body**. To ask for one that is *running* is the error for a cycle.
+- **Lookup:** one map each for (module, name), (type, member) and (trait, head of the type) to its impls; blanket impls are in a list for each trait. Coherence is checked where an impl goes in. All of std is entered like a program, its bodies are checked only when something reaches them. If reading std (557 KB) costs too much, it gets an index at build time as in Rust.
+
+## Typed output (HIR)
+
+One `Body` for each function part, with its closures: flat `@soa` nodes, children first, with kind, `a`, `b`, type and place (first and last token, counted from the part), then `extra` and the locals. A body owns its lists, so it can be made on any thread and replaced alone.
+
+It is a tree of its own, not types beside the syntax tree: operators, `for`, f-strings, `?` and methods are calls or a few plain nodes there, and MIR should see each meaning once. It has what MIR needs:
+- for each use: copy, move, lend or lend for writing; for each call: the declaration and its type arguments, or a trait method with the type it is for;
+- std functions that the compiler knows are calls with the id of their `@lang` item. `RcAccess`, `ThreadSpawn` and the like are no nodes of their own;
+- from the move check: what is still to drop at each exit and assignment, and which locals need a drop flag;
+- `requires`, `checked` marks, what a loop holds still, regions, and the marks of the function.
+
+## Generics, compile time, derives
+
+- **A generic body is checked once,** with its parameters as types that can do what the bounds say. What the language checks only for the types in use (SPEC §6: a copy without `Copy`, `I.Item`, the elements of `Simd`) goes into a list of **needs** of that body. An instance is (declaration, arguments); making one checks the needs, with those of its calls. MIR puts the arguments in when it lowers. Today each copy is checked in full, and generic bodies once more with made-up types: for the KS parser that phase takes 114 ms, all other checks 9 ms (`ksc build --time-report`).
+- A branch on a compile-time value stays in the HIR with both sides; the instance picks one.
+- **Compile-time evaluation** is an interpreter over HIR and arguments, with the limits of `comptime.rs`. A signature that needs a function has its body checked at that moment; for bodies see "Parallel checking".
+- **Derives** make the HIR of a method from the shape, without syntax. The impl is a normal row, marked as derived. A field without the trait is an error at the place Rust gives.
+
+## Moves and loans
+
+They run on **HIR, not on MIR and not while types are checked**, and once for a generic body. After the types of a body are known, one walk writes its **access list**: flat, in evaluation order, with branches, loops and exits. Moves, loans and regions are three readers of it. Reasons:
+- `access.rs` proves the form for loans and regions, so errors and places can stay the same. MIR has a body for each instance and has lost what a message says.
+- Moves inside of the type check need a state to save, merge and roll back, and `match` is checked up to three times. Here the check only notes which bindings a body moves out of; then the `match` lends or takes its value.
+- Bodies of closures are in the same list, as the loan check needs them.
+
+## Checking per function
+
+A result is stored with **what it asked for**: the source of its part, the signature, shape, value or body of a declaration, or a lookup, also one that found nothing. A body depends on the body of another only through compile-time evaluation.
+
+After a change, the parts with new text run again. If the new result is equal to the old one, nothing behind it runs; if not, what asked for it does. So a new body of a normal function makes only itself stale, a new signature its callers, and a new name those that looked for it. Places count from the part, so moved text changes nothing. Facts about the whole program (`cancels`) are collected after the check.
+
+In one run, ids are compared. **To skip tests** between runs, results get a hash made of texts, not ids: a test has the hashes of all bodies, shapes and values it reaches, with compiler and options, and is skipped if they are as in its last good run. A test that makes an `Io` or reaches a C function outside of std always runs.
+
+## Errors
+
+As in the parser: a kind, places, and ids of types and names; text, hint and fixes only in the end. Codes belong to kinds. A wrong expression has the type `ERROR`, which fits everywhere and gives no second error. The filters of Rust (one mistake once, order, errors in std) run over kinds.
+
+## Parallel checking
+
+Rows and lookup maps, signatures and shapes first, on one thread. Then bodies, in rounds: a round checks all bodies known to be needed, and those it reaches first are the next round. During a round everything shared is **read only**, `Names` too: the source has all names already, and those of derives have fixed ids. A body puts new types into a small pool of its own, with a bit in the id. After the round, these go into the shared pool in the order of the parts, and the ids are rewritten. So there are no locks, and the ids and output are the same with any number of threads. A body that needs a compile-time value from a function not yet checked stops, and runs again in the round after that function.
+
+## LLVM directly, or MLIR
+
+**Directly.** A KS program that uses the LLVM-C API through `extern "C"` works today: context, module, function, verify, target machine, object file; linked to C, the function gives the right result. Vector loops, proofs and parallel loops are decided in our MIR, so MLIR would add a second IR, a large dependency and compile time, without a benchmark that needs it. Look at it again for a GPU target, or if a benchmark needs loops to be fused or tiled.
+
+For the codegen stage: `LLVMInitializeNative...` are only in C headers, so call `LLVMInitializeX86...`; a C out-parameter needs a `List` or array, since a local has no address in KS; handles need a dummy `@c` type; `cpp/pgo.cpp` has no C API and stays C++. Tested with `libLLVM-23.dll` on Windows, not linked statically.
+
+## What was taken
+
+- **Zig:** types and values in one pool; dependencies by kind (`src_hash`, `nav_ty`, `nav_val`, `namespace_name` for names not found). Not its locked shards: rounds need no lock.
+- **Carbon** (SemIR): flat typed nodes in the order they are checked, types as ids of constants, a generic checked once with a list of what depends on the arguments.
+- **rustc:** an equal result stops the spread of a change (red-green). Not its queries for everything: three results for each declaration are enough.
+- **Hylo:** one store that gives equal types one identity, with fixed ones for common types; lending or taking in `match`.
+
+## Accidental in `ks_sema`, should go
+
+- Codes and hints found by searching the message (`classify_sema_error`, 90 searches), and control flow by message (`patterns.rs`, `recover.rs`).
+- Types as boxed trees; tables by (module, `String`); type arguments as a map from `String`.
+- A check for each copy, stand-in types (`generic_bodies.rs`), a second check of the whole program (`bound_calls.rs`).
+- Derives and `io: Io` as rewritten syntax, for which each module is cloned.
+- Trying a body and rolling back; flags like `first_error_only` and `hide_borrowed_moves`.
+- Kinds of nodes for single std functions (`ThreadSpawn`, `RcAccess`, `AddrAccess`, ...); lengths known by the names of methods (`LenEffect::of`), which should be marks in std.
+
+## How each step is compared with Rust
+
+`python bench/sema/run.py compare`, with the inputs of the parser: all .ks files, the 2,400 programs in tests and docs, and damaged ones. A small Rust program writes errors and HIR as text, one in KS the same:
+- **Errors:** code, text, hint, place, fixes, order.
+- **HIR:** by instance, named by module, path and arguments; KS puts the arguments into its generic body to write it. Locals are numbered by first use. The Rust side writes its special nodes as the calls they stand for.
+- **Not built yet** is an error kind of its own. A body with it counts as *open*, and its errors are left out. Each job makes *open* smaller, and *different* must be 0.
+- Without Rust: a check after an edit gives the same bytes as a new one, and so do 1 and 6 threads.
+
+## Jobs, about 30 minutes each
+
+Each ends with `compare`; behind the colon is what is new in it.
+
+1. `bench/sema`: Rust side writes errors and HIR, inputs, counts; KS side says *open* for all.
+2. Pool of types and values, with its text: every type in Rust's HIR, written and read back, is the same.
+3. Declarations, modules, `use`, visibility: errors of names and imports.
+4. Signatures, shapes, type expressions: the signature of each function, the fields of each type.
+5. Traits, impls, coherence, lookup of members: their errors, the impl for each (trait, type) in Rust.
+6. Bodies 1: literals, locals, operators on primitives, blocks, `if`, `return`: first equal HIR.
+7. Bodies 2: calls, argument marks, `requires` and `checked`, fields, tuples, struct and enum literals.
+8. Bodies 3: places, index, ranges, assignment, casts.
+9. Bodies 4: loops, `defer`, iterators, `?`.
+10. `match`, patterns, missing and useless arms.
+11. Methods, traits with operators, `-> let` and `-> inout`.
+12. Generics 1: parameters as types, inferred arguments, bounds.
+13. Generics 2: needs, instances, associated types; bodies of std.
+14. Closures and function types.
+15. Compile-time evaluation, constants, `comptime` parameters.
+16. Derives and `Copy`.
+17. f-strings and `Show`.
+18. Access list, compared as text with `access.rs`.
+19. Moves and drops: E0011, drops at exits.
+20. Loans 1: views, calls, loops. 21. Loans 2: closures, `Rc`, `Pool`, threads.
+22. Regions; unused values, unread variables, code that never runs.
+23. `par for`, task groups, `Sendable`, `Io` rules. 24. `vector for`, `Simd`, `@soa`.
+25. `unsafe`, C functions, attributes, `@reference`, `@multiversion`. No body is *open* now.
+26. Errors: filters, similar names, fixes; damaged programs all the same.
+27. Dependencies and checking again after an edit. 28. Rounds on several threads.
+29. Race with Rust, and the slowest parts made faster.
+
+By lines of Rust for each job of the parser this would be about 40 jobs; 29 counts on what goes away. Jobs 13, 14, 20 and 21 are the ones most likely to need two.
