@@ -14,6 +14,7 @@ These rules apply to every coding session (human or agent) in this repository.
    - `docs/BENCH.md` — benchmark suite, measurement rules, and stage gates
    - `docs/DECISIONS.md` — confirmed decision record and reopening rules
    - `docs/ROADMAP.md` — stage plan and harness design
+   - `docs/design/ks-compiler.md` — how the KS compiler in `compiler/` is built, and the rules for the stages on top of it
    - `docs/SETUP.md` — Windows/MSYS2/Rust/LLVM toolchain setup
    - `docs/TESTS.md` — feature map of all integration tests in `crates/ksc/tests`
    - `docs/HISTORY.md` — index of per-stage session logs under `docs/history/` (read only when historical context is needed)
