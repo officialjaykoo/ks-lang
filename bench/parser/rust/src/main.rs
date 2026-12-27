@@ -2,6 +2,7 @@
 //!
 //!     parser-rust dump LIST          tokens, tree and errors of each file that LIST names, one path on a line
 //!     parser-rust bench LIST ROUNDS  the time of each phase, over all files, ROUNDS times
+//!     parser-rust dump-lex LIST, parser-rust bench-lex LIST ROUNDS  the same for the lexer alone
 //!
 //! The sources are modules here and not a dependency, to stop between the lexer and the parser, which
 //! the crate does not offer: `lexer::lex_all` gives the parser the tokens that are already there.
@@ -80,7 +81,7 @@ fn alloc_count() -> u64 {
     0
 }
 
-fn dump(path: &str, src: &str, out: &mut impl Write) -> std::io::Result<()> {
+fn dump_lex(path: &str, src: &str, out: &mut impl Write) -> std::io::Result<()> {
     writeln!(out, "== {path}")?;
     let (tokens, lex_errors) = lexer::lex_all(src);
     for t in &tokens {
@@ -89,6 +90,11 @@ fn dump(path: &str, src: &str, out: &mut impl Write) -> std::io::Result<()> {
     for e in &lex_errors {
         writeln!(out, "{e:?}")?;
     }
+    Ok(())
+}
+
+fn dump(path: &str, src: &str, out: &mut impl Write) -> std::io::Result<()> {
+    dump_lex(path, src, out)?;
     let (module, errors) = parser::parse_all(src);
     for item in &module.items {
         writeln!(out, "{item:?}")?;
@@ -133,6 +139,32 @@ fn bench(files: &[(String, String)], rounds: usize) {
     println!("lex_allocs={lex_allocs} parse_allocs={parse_allocs}");
 }
 
+fn bench_lex(files: &[(String, String)], rounds: usize) {
+    let (mut lex, mut walk, mut free) = (Duration::ZERO, Duration::ZERO, Duration::ZERO);
+    let (mut lex_allocs, mut tokens, mut errors, mut ends) = (0, 0, 0, 0);
+    for _ in 0..rounds {
+        for (_, src) in files {
+            let a0 = alloc_count();
+            let t0 = Instant::now();
+            let lexed = black_box(lexer::lex_all(black_box(src)));
+            let t1 = Instant::now();
+            lex_allocs += alloc_count() - a0;
+            tokens += lexed.0.len();
+            errors += lexed.1.len();
+            let t2 = Instant::now();
+            ends += black_box(lexed.0.iter().map(|t| t.span.end).sum::<usize>());
+            let t3 = Instant::now();
+            drop(lexed);
+            let t4 = Instant::now();
+            lex += t1 - t0;
+            walk += t3 - t2;
+            free += t4 - t3;
+        }
+    }
+    println!("lex_ns={} ends_ns={} free_ns={}", lex.as_nanos(), walk.as_nanos(), free.as_nanos());
+    println!("tokens={tokens} errors={errors} ends={ends} lex_allocs={lex_allocs}");
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let list = std::fs::read_to_string(&args[2]).expect("cannot read the list");
@@ -141,13 +173,15 @@ fn main() {
         .map(|p| (p.to_string(), std::fs::read_to_string(p).unwrap_or_else(|e| panic!("{p}: {e}"))))
         .collect();
     match args[1].as_str() {
-        "dump" => {
+        "dump" | "dump-lex" => {
+            let write = if args[1] == "dump" { dump } else { dump_lex };
             let mut out = std::io::BufWriter::new(std::io::stdout().lock());
             for (path, src) in &files {
-                dump(path, src, &mut out).unwrap();
+                write(path, src, &mut out).unwrap();
             }
         }
         "bench" => bench(&files, args[3].parse().unwrap()),
+        "bench-lex" => bench_lex(&files, args[3].parse().unwrap()),
         "sizes" => {
             use std::mem::size_of;
             println!("Token {} Expr {} Stmt {} TypeExpr {} Item {} ParseError {}", size_of::<lexer::Token>(), size_of::<ast::Expr>(), size_of::<ast::Stmt>(), size_of::<ast::TypeExpr>(), size_of::<ast::Item>(), size_of::<parser::ParseError>());

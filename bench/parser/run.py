@@ -2,6 +2,8 @@
 
     python bench/parser/run.py compare [MUTANTS]   tokens, tree and errors of both must be the same text
     python bench/parser/run.py race [RUNS]         time, memory and allocations, in turns, on one thread
+    python bench/parser/run.py lex-compare [MUTANTS], lex-race [RUNS]
+                                                   the same for the lexer of `compiler/` (`new`), tokens and lex errors only
 
 Both build first. Inputs and results go to `bench/parser/build`, which git ignores. `compare` reads all
 .ks files of the repository, the programs inside of the tests and docs, `broken/`, and MUTANTS programs
@@ -24,6 +26,7 @@ OUT = os.path.join(HERE, 'build')
 KSC = os.path.join(ROOT, 'target', 'release', 'ksc.exe')
 WARMUP = 3
 PIN_MASK = 3
+PIN_MASK_LEX = 1
 SECONDS = 1.0
 
 
@@ -38,19 +41,45 @@ def run(args, **more):
     return r.stdout
 
 
-def build(counts):
-    os.makedirs(OUT, exist_ok=True)
-    main = os.path.join(HERE, 'ks', 'main.ks')
-    run([KSC, 'build', main, '-o', exe('ks')])
+def build_ks(name, main, counts):
+    run([KSC, 'build', main, '-o', exe(name)])
+    if counts:
+        run([KSC, 'build', main, '--count-allocs', '-o', exe(name + '-count')])
+
+
+def build_lexers(counts):
+    """`lex/new.ks` and `lex/port.ks`, each next to a copy of its lexer: a program finds only modules in its own folder."""
+    port = os.path.join(HERE, 'ks')
+    parts = {'new': os.path.join(ROOT, 'compiler')}
+    if counts:
+        parts['port'] = port
+    for name, sources in parts.items():
+        folder = os.path.join(OUT, 'lex-' + name)
+        shutil.rmtree(folder, ignore_errors=True)
+        shutil.copytree(sources, folder)
+        shutil.copy(os.path.join(port, 'text.ks'), folder)
+        shutil.copy(os.path.join(HERE, 'lex', name + '.ks'), folder)
+        build_ks(name, os.path.join(folder, name + '.ks'), counts)
+
+
+def build_rust(counts):
     variants = [('rust', []), ('rust-mimalloc', ['--features', 'mimalloc'])] if counts else [('rust', [])]
     if counts:
-        run([KSC, 'build', main, '--count-allocs', '-o', exe('ks-count')])
         variants.append(('rust-count', ['--features', 'count']))
     env = dict(os.environ, RUSTFLAGS='-C target-cpu=native')
     bench = os.path.join(ROOT, 'bench')
     for name, features in variants:
         run(['cargo', 'build', '--release', '-p', 'parser-rust', *features], cwd=bench, env=env)
         shutil.copy(os.path.join(bench, 'target', 'release', 'parser-rust.exe'), exe(name))
+
+
+def build(counts, is_lex=False):
+    os.makedirs(OUT, exist_ok=True)
+    if is_lex:
+        build_lexers(counts)
+    else:
+        build_ks('ks', os.path.join(HERE, 'ks', 'main.ks'), counts)
+    build_rust(counts)
 
 
 def read(path):
@@ -173,17 +202,18 @@ def generated():
     return write_all('one', ['\n'.join(read(p) for p in parts)])
 
 
-def dump(name, listed):
+def dump(name, listed, command):
     path = os.path.join(OUT, name + '.dump')
     with open(path, 'wb') as f:
-        r = subprocess.run([exe(name), 'dump', listed], stdout=f, stderr=subprocess.PIPE)
+        r = subprocess.run([exe(name), command, listed], stdout=f, stderr=subprocess.PIPE)
     if r.returncode != 0:
         print(f'{name} ended with {r.returncode}: {r.stderr[-1000:]}')
     return path
 
 
-def compare(mutant_count):
-    build(False)
+def compare(mutant_count, is_lex=False):
+    build(False, is_lex)
+    ks, command, error = ('new', 'dump-lex', b'LexError ') if is_lex else ('ks', 'dump', b'ParseError ')
     ok = True
     for name, paths in [
         ('all .ks files', files('**/*.ks')),
@@ -194,7 +224,7 @@ def compare(mutant_count):
         ('damaged programs', write_all('mutants', mutants(mutant_count))),
     ]:
         listed = list_file('compare', paths)
-        a, b = dump('ks', listed), dump('rust', listed)
+        a, b = dump(ks, listed, command), dump('rust', listed, command)
         same = size = errors = 0
         at, differ, ended = '', set(), False
         with open(a, 'rb') as x, open(b, 'rb') as y:
@@ -202,7 +232,7 @@ def compare(mutant_count):
                 size += len(m)
                 if m.startswith(b'== '):
                     at = m.decode().strip()
-                errors += m.startswith(b'ParseError ')
+                errors += m.startswith(error)
                 if l != m:
                     if at not in differ and len(differ) < 8:
                         c = max(0, len(os.path.commonprefix([l, m])) - 120)
@@ -222,8 +252,8 @@ class Memory(ctypes.Structure):
         'peak', 'working', 'qpp', 'qp', 'qpn', 'qn', 'pagefile', 'peak_pagefile')]
 
 
-def measure(name, listed, rounds):
-    p = subprocess.Popen([exe(name), 'bench', listed, str(rounds)], stdout=subprocess.PIPE, encoding='utf-8')
+def measure(name, listed, rounds, command='bench'):
+    p = subprocess.Popen([exe(name), command, listed, str(rounds)], stdout=subprocess.PIPE, encoding='utf-8')
     out, _ = p.communicate()
     if p.returncode != 0:
         sys.exit(f'{name} ended with {p.returncode}')
@@ -236,53 +266,64 @@ def measure(name, listed, rounds):
     return values
 
 
-def race(runs):
-    build(True)
+def race(runs, is_lex=False):
+    build(True, is_lex)
     kernel = ctypes.windll.kernel32
     kernel.GetCurrentProcess.restype = wintypes.HANDLE
     inputs = [('std', std_files()), ('bench+examples', bench_files()), ('50k lines', generated()), ('errors', race_errors())]
+    names, command, phases, same = ['ks', 'rust', 'rust-mimalloc'], 'bench', ('lex', 'parse', 'free'), ('tokens', 'items', 'errors')
+    if is_lex:
+        inputs = [inputs[0], inputs[2]]
+        names, command, phases, same = ['new', 'port', 'rust', 'rust-mimalloc'], 'bench-lex', ('lex', 'ends', 'free'), ('tokens', 'errors', 'ends')
+    ks = names[0]
     # Programs started from here run on the same cores.
-    if not kernel.SetProcessAffinityMask(wintypes.HANDLE(kernel.GetCurrentProcess()), ctypes.c_size_t(PIN_MASK)):
+    if not kernel.SetProcessAffinityMask(wintypes.HANDLE(kernel.GetCurrentProcess()), ctypes.c_size_t(PIN_MASK_LEX if is_lex else PIN_MASK)):
         sys.exit('cannot pin')
-    names = ['ks', 'rust', 'rust-mimalloc']
     for title, paths in inputs:
         listed = list_file('race', paths)
         size = sum(os.path.getsize(p) for p in paths)
         lines = sum(read(p).count('\n') for p in paths)
-        first = measure('rust', listed, 3)
-        rounds = max(1, round(3 * SECONDS * 1e9 / (first['lex_ns'] + first['parse_ns'] + first['free_ns'])))
-        print(f'\n## {title}: {len(paths)} files, {lines:,} lines, {size:,} bytes, {rounds} rounds in a run, {runs} runs')
+        # The parsers do the same number of rounds. The lexers differ too much for that: about a second for each.
+        rounds = {}
+        for n in names if is_lex else ['rust']:
+            first = measure(n, listed, 3, command)
+            rounds[n] = max(1, round(3 * SECONDS * 1e9 / sum(first[p + '_ns'] for p in phases)))
+        rounds = {n: rounds.get(n, rounds['rust']) for n in names}
+        shown = ', '.join(f'{n} {k}' for n, k in rounds.items()) if is_lex else rounds['rust']
+        print(f'\n## {title}: {len(paths)} files, {lines:,} lines, {size:,} bytes, {shown} rounds in a run, {runs} runs')
         taken = {n: [] for n in names}
         for i in range(WARMUP + runs):
-            for n in names[i % 3:] + names[:i % 3]:
-                values = measure(n, listed, rounds)
+            k = i % len(names)
+            for n in names[k:] + names[:k]:
+                values = measure(n, listed, rounds[n], command)
                 if i >= WARMUP:
                     taken[n].append(values)
-        counts = {n: measure(n, listed, 1) for n in ('ks-count', 'rust-count')}
-        for other in ('rust', 'rust-mimalloc'):
-            for key in ('tokens', 'items', 'errors'):
-                assert taken['ks'][0][key] == taken[other][0][key], key
-        print('| phase | program | min ms | median ms | sigma % | KS is x times as fast (median) | (min) |\n|---|---|---|---|---|---|---|')
-        for phase in ('lex', 'parse', 'free', 'all'):
-            times = {n: [sum(v[p + '_ns'] for p in (('lex', 'parse', 'free') if phase == 'all' else (phase,))) / rounds / 1e6
+        counts = {n: measure(n, listed, 1, command) for n in [ks + '-count'] + ['port-count'] * is_lex + ['rust-count']}
+        for other in names[1:]:
+            for key in same:
+                assert taken[ks][0][key] // rounds[ks] == taken[other][0][key] // rounds[other], key
+        print(f'| phase | program | min ms | median ms | sigma % | {ks} is x times as fast (median) | (min) |\n|---|---|---|---|---|---|---|')
+        for phase in (*phases, 'all'):
+            times = {n: [sum(v[p + '_ns'] for p in (phases if phase == 'all' else (phase,))) / rounds[n] / 1e6
                          for v in taken[n]] for n in names}
             for n in names:
                 t = times[n]
                 mid = statistics.median(t)
-                ratio = f'{mid / statistics.median(times["ks"]):.2f} | {min(t) / min(times["ks"]):.2f}' if n != 'ks' else ' | '
+                ratio = f'{mid / statistics.median(times[ks]):.2f} | {min(t) / min(times[ks]):.2f}' if n != ks else ' | '
                 print(f'| {phase} | {n} | {min(t):.3f} | {mid:.3f} | {statistics.stdev(t) / statistics.mean(t) * 100:.1f} | {ratio} |')
         for n in names:
             print(f'peak memory {n}: {statistics.median(v["peak"] for v in taken[n]) / 1e6:.1f} MB')
         for n, v in counts.items():
-            print(f'allocations {n}: lexer {v["lex_allocs"]:,}, parser {v["parse_allocs"]:,}')
+            print(f'allocations {n}: lexer {v["lex_allocs"]:,}' + ('' if is_lex else f', parser {v["parse_allocs"]:,}'))
         sys.stdout.flush()
 
 
 if __name__ == '__main__':
     number = int(sys.argv[2]) if len(sys.argv) > 2 else None
-    if sys.argv[1:2] == ['compare']:
-        compare(number or 4000)
-    elif sys.argv[1:2] == ['race']:
-        race(number or 10)
+    command = sys.argv[1] if len(sys.argv) > 1 else ''
+    if command in ('compare', 'lex-compare'):
+        compare(number or 4000, command == 'lex-compare')
+    elif command in ('race', 'lex-race'):
+        race(number or 10, command == 'lex-race')
     else:
         sys.exit(__doc__)

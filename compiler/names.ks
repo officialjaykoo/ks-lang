@@ -1,0 +1,234 @@
+// Names as numbers: each text once, for all files of a program. Two names are the same if their ids are.
+//
+// The first 16 bytes of a name are its key, as two numbers, and the key lies in the hash table itself. So a
+// name of up to 16 bytes is found without a look at its text. A table only grows: a file that is lexed again
+// gives its names the ids they had.
+
+// How many bytes are looked at together in the lexer: 16, 32 or 64.
+pub comptime let WIDTH: usize = 32
+
+// No name, which is also an empty slot.
+pub comptime let NO_NAME: u32 = 0
+
+// The keywords have the ids from 1 on, in this order. Those from `break` on can end a statement.
+pub comptime let KEYWORD_COUNT: u32 = 32
+pub comptime let FIRST_ENDING: u32 = 28
+comptime let KEYWORDS: Array[Str, 32] = [
+    "fn", "let", "var", "type", "enum", "trait", "impl", "for", "in", "while", "loop", "if", "else", "match", "use", "pub",
+    "move", "inout", "comptime", "defer", "errdefer", "unsafe", "extern", "par", "task_group", "region", "cancel_shield",
+    "break", "continue", "return", "true", "false",
+]
+
+@derive(Copy)
+type Slot {
+    low: u64,
+    high: u64, // the highest bit is set for more than 16 bytes, which no name of ASCII has
+    id: u32,
+}
+
+@derive(Copy)
+type Place {
+    start: u32,
+    len: u32,
+}
+
+pub type Names {
+    slots: List[Slot], // a power of two, at most half of them full
+    places: List[Place], // of each id, in `text`
+    text: String,
+}
+
+// What is left of the bytes 0..8 and 8..16 for a name of `len` bytes.
+fn key_masks(from: usize) -> Array[u64, 32] {
+    var masks: Array[u64, 32] = Array.filled(!0u64)
+    for len in 0..32usize {
+        if len < from {
+            masks[len] = 0
+        } else if len < from + 8 {
+            masks[len] = (1u64 << ((len - from) * 8).to_u64()) - 1
+        }
+    }
+    masks
+}
+
+comptime let LOW_MASKS: Array[u64, 32] = key_masks(0)
+comptime let HIGH_MASKS: Array[u64, 32] = key_masks(8)
+
+// `WIDTH` bytes from `at` on, with zeros behind the end.
+pub fn load(bytes: Slice[u8], at: usize) -> Simd[u8, WIDTH] {
+    if bytes.len() >= WIDTH && at <= bytes.len() - WIDTH { Simd[u8, WIDTH].load(bytes, at) } else { load_end(bytes, at) }
+}
+
+@cold
+fn load_end(bytes: Slice[u8], at: usize) -> Simd[u8, WIDTH] {
+    var part: Array[u8, WIDTH] = Array.filled(0)
+    for i in 0..WIDTH {
+        if at + i < bytes.len() { part[i] = bytes[at + i] }
+    }
+    Simd[u8, WIDTH].load(part, 0)
+}
+
+fn word(bytes: Slice[u8], at: usize) -> u64 {
+    if bytes.len() >= 8 && at <= bytes.len() - 8 { u64.from_le_bytes(bytes, at) } else { word_end(bytes, at) }
+}
+
+@cold
+fn word_end(bytes: Slice[u8], at: usize) -> u64 {
+    var value = 0u64
+    for i in 0..8usize {
+        if at + i < bytes.len() { value = value | bytes[at + i].to_u64() << (i * 8).to_u64() }
+    }
+    value
+}
+
+// Bit `k` is set if byte `k` is no letter, digit or `_`.
+fn no_name_bits(v: Simd[u8, WIDTH]) -> u64 {
+    let lower = (v | Simd[u8, WIDTH].splat(32u8)) - Simd[u8, WIDTH].splat(97u8)
+    let digit = v - Simd[u8, WIDTH].splat(48u8)
+    let is_name = (lower < Simd[u8, WIDTH].splat(26u8)) | (digit < Simd[u8, WIDTH].splat(10u8)) | (v == Simd[u8, WIDTH].splat(95u8))
+    (!is_name).to_bitmask()
+}
+
+fn mix(low: u64, high: u64) -> u64 {
+    let h = (low ^ high.wrapping_mul(0x9E3779B97F4A7C15u64)).wrapping_mul(0xD6E8FEB86659FD93u64)
+    h ^ h >> 32u64
+}
+
+impl Names {
+    pub fn new() -> Names {
+        var names = Names(
+            slots: List[Slot].filled(4096, Slot(low: 0, high: 0, id: NO_NAME)),
+            places: List[Place].with_capacity(2048),
+            text: String.with_capacity(16384),
+        )
+        names.places.push(Place(start: 0, len: 0))
+        for word in KEYWORDS[..] {
+            let _ = names.intern(word.as_bytes(), 0)
+        }
+        names
+    }
+
+    // The number of ids, with that of no name.
+    pub fn len(self) -> usize {
+        self.places.len()
+    }
+
+    pub fn text_len(self, id: u32) -> u32 {
+        self.places[checked id.to_usize()].len
+    }
+
+    pub fn name(self, id: u32) -> Str {
+        let place = self.places[checked id.to_usize()]
+        let start = place.start.to_usize()
+        self.text.as_str()[checked start..start + place.len.to_usize()]
+    }
+
+    // The id of the name at `at`, which goes on as long as there are letters, digits and `_`, and its end.
+    pub fn intern(inout self, bytes: Slice[u8], at: usize) -> (u32, usize) {
+        let stops = no_name_bits(load(bytes, at))
+        let len = stops.trailing_zeros().to_usize()
+        // Without a stop the name may go on.
+        if stops == 0 || len > 16 {
+            return self.intern_long(bytes, at)
+        }
+        let low = word(bytes, at) & LOW_MASKS[len & 31]
+        let high = word(bytes, at + 8) & HIGH_MASKS[len & 31]
+        let mask = self.slots.len() - 1
+        var i = mix(low, high).to_usize() & mask
+        loop {
+            let slot = self.slots[checked i]
+            if slot.low == low && slot.high == high && slot.id != NO_NAME {
+                return (slot.id, at + len)
+            }
+            if slot.id == NO_NAME {
+                return (self.add(bytes, at, len, low, high), at + len)
+            }
+            i = (i + 1) & mask
+        }
+    }
+
+    @cold
+    fn intern_long(inout self, bytes: Slice[u8], at: usize) -> (u32, usize) {
+        var end = at
+        loop {
+            let stops = no_name_bits(load(bytes, end))
+            if stops != 0 {
+                end += stops.trailing_zeros().to_usize()
+                break
+            }
+            end += WIDTH
+        }
+        // The key is a hash of all of it, so the text is compared too.
+        let low = word(bytes, at)
+        var high = (end - at).to_u64()
+        var from = at + 8
+        while from + 8 < end {
+            high = mix(word(bytes, from), high)
+            from += 8
+        }
+        high = mix(word(bytes, end - 8), high) | 1u64 << 63u64
+        let mask = self.slots.len() - 1
+        var i = mix(low, high).to_usize() & mask
+        loop {
+            let slot = self.slots[checked i]
+            if slot.id == NO_NAME {
+                return (self.add(bytes, at, end - at, low, high), end)
+            }
+            if slot.low == low && slot.high == high && self.name(slot.id).as_bytes() == bytes[checked at..end] {
+                return (slot.id, end)
+            }
+            i = (i + 1) & mask
+        }
+    }
+
+    @cold
+    fn add(inout self, bytes: Slice[u8], at: usize, len: usize, low: u64, high: u64) -> u32 {
+        let id = self.places.len().wrapping_to_u32()
+        if (self.places.len() + 1) * 2 > self.slots.len() { self.grow() }
+        self.put(Slot(low: low, high: high, id: id))
+        self.places.push(Place(start: self.text.byte_len().wrapping_to_u32(), len: len.wrapping_to_u32()))
+        // Letters, digits and `_` only.
+        unsafe {
+            self.text.push_str(Str.from_utf8_unchecked(bytes[checked at..at + len]))
+        }
+        id
+    }
+
+    fn put(inout self, slot: Slot) {
+        let mask = self.slots.len() - 1
+        var i = mix(slot.low, slot.high).to_usize() & mask
+        while self.slots[checked i].id != NO_NAME { i = (i + 1) & mask }
+        self.slots[checked i] = slot
+    }
+
+    fn grow(inout self) {
+        var old = List[Slot].filled(self.slots.len() * 2, Slot(low: 0, high: 0, id: NO_NAME))
+        swap(&self.slots, &old)
+        for slot in old {
+            if slot.id != NO_NAME { self.put(slot) }
+        }
+    }
+}
+
+@test
+fn test_names() {
+    var names = Names.new()
+    assert(names.name(1).as_bytes() == "fn".as_bytes() && names.name(FIRST_ENDING) == "break" && names.name(KEYWORD_COUNT) == "false")
+    let text = "a abcdefghijklmnop abcdefghijklmnopq abcdefghijklmnopr abcdefghijklmnopqrstuvwxyz0123456789_ABCDEFG a"
+    var at = 0usize
+    var ids = List[u32].new()
+    while at < text.byte_len() {
+        let (id, end) = names.intern(text.as_bytes(), at)
+        assert(names.name(id) == text[checked at..end])
+        ids.push(id)
+        at = end + 1
+    }
+    assert(ids.len() == 6 && ids[checked 0] == ids[checked 5] && ids[checked 2] != ids[checked 3])
+    // Many names, so that the table grows.
+    for i in 0..5000 {
+        let name = f"name_{i}".to_string()
+        let (id, end) = names.intern(name.as_bytes(), 0)
+        assert(end == name.byte_len() && names.name(id) == name.as_str())
+        assert(names.intern(name.as_bytes(), 0).0 == id)
+    }
+}
