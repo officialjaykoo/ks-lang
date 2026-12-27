@@ -64,7 +64,7 @@ impl Checker {
             for i in 0..f.tree.number(self.part, node.b + 1) { self.declare(f.tree.number(self.part, node.b + 2 + i), id) }
         }
         let point = self.point(h)
-        let r = if tree.is_statement(node.kind) { self.stmt(&h, s, f, node) } else { self.unused(&h, s, f, id) }
+        let r = if tree.is_statement(node.kind) { self.stmt(&h, s, f, id, node) } else { self.unused(&h, s, f, id) }
         if self.settle(&h, point, r, node) {
             for i in declared..self.declared.len() {
                 // The number of its name, up to here.
@@ -92,7 +92,7 @@ impl Checker {
         self.states[checked id.to_usize()] = check.BROKEN
     }
 
-    fn stmt(inout self, inout h: Heads, s: Sources, f: File, node: tree.Node) -> Result[u32, Fail] {
+    fn stmt(inout self, inout h: Heads, s: Sources, f: File, id: u32, node: tree.Node) -> Result[u32, Fail] {
         if is_let(node.kind) {
             let _ = self.check_variable(node, node.a)?
             let is_typed = node.kind == NodeKind.TypedLet || node.kind == NodeKind.TypedVar
@@ -103,7 +103,7 @@ impl Checker {
         }
         if is_tuple_let(node.kind) { return self.tuple_let(&h, s, f, node) }
         let at = assignment(node.kind)
-        if at < ASSIGNS[..].len() { return self.assign_or_mark(&h, s, f, node, at) }
+        if at < ASSIGNS[..].len() { return self.assign_or_mark(&h, s, f, id, node, at) }
         match node.kind {
             NodeKind.ForRange => self.for_range(&h, s, f, node),
             NodeKind.ForEach => self.for_each(&h, s, f, node),
@@ -116,9 +116,9 @@ impl Checker {
     }
 
     // An assignment does not read the variable that it changes. If nobody has read that one yet, it stays so.
-    fn assign_or_mark(inout self, inout h: Heads, s: Sources, f: File, node: tree.Node, at: usize) -> Result[u32, Fail] {
+    fn assign_or_mark(inout self, inout h: Heads, s: Sources, f: File, id: u32, node: tree.Node, at: usize) -> Result[u32, Fail] {
         let only = self.only_written(&h, s, f, node.a)?
-        let r = self.assign(&h, s, f, node, at, only)
+        let r = self.assign(&h, s, f, id, node, at, only)
         if only != NONE && r.is_ok() && self.states[checked only.to_usize()] & check.NAMED == 0 {
             self.states[checked only.to_usize()] ^= check.READ
             self.states[checked only.to_usize()] |= check.ASSIGNED
@@ -145,7 +145,7 @@ impl Checker {
     }
 
     // `at` is the number of the operator in `ASSIGNS`. The value of a variable that is `only` written must not name it.
-    fn assign(inout self, inout h: Heads, s: Sources, f: File, node: tree.Node, at: usize, only: u32) -> Result[u32, Fail] {
+    fn assign(inout self, inout h: Heads, s: Sources, f: File, id: u32, node: tree.Node, at: usize, only: u32) -> Result[u32, Fail] {
         let target = self.node(f, node.a)
         match self.local_of(f, node.a) {
             Some(local) => { if self.states[checked local.to_usize()] & check.VIRTUAL != 0 { return Err(self.wrong_name(Wrong.ReadOnlyBinding, target, self.body.locals[checked local.to_usize()].name)) } }
@@ -181,10 +181,12 @@ impl Checker {
             return Err(self.fail(e))
         }
         if has_trait {
-            let of = h.decls.std_item(if at < 6 { names.ADD + at.wrapping_to_u32() - 1 } else if at < 9 { names.BIT_AND + at.wrapping_to_u32() - 6 } else { names.SHL + at.wrapping_to_u32() - 9 })
-            let head = if ty == types.STR { impls.head_of_fixed(ty) } else { h.pool.item(ty).a }
-            // The operators of traits.
-            if h.impls.of_trait(of, head) != NONE || h.impls.is_open(of, head) { return Err(Fail.Open) }
+            let made = self.compound(&h, s, id, at.wrapping_to_u32(), place, value, node)?
+            if made != NONE {
+                self.waiting.push(made)
+                return Ok(value)
+            }
+            let of = h.decls.std_item(if at < 9 { names.ADD + at.wrapping_to_u32() - 1 } else { names.SHL + at.wrapping_to_u32() - 9 })
             var e = BodyError.new(Wrong.NoCompound, node.first, node.last)
             e.ty = ty
             e.name = h.decls.rows[checked of.to_usize()].name

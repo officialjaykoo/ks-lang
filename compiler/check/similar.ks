@@ -1,0 +1,268 @@
+// What the program may have meant by the name of a method that a type does not have.
+
+use check.reports.BodyError
+use decls
+use decls.STD
+use errors
+use heads.Heads
+use heads.Sources
+use impls
+use names
+use names.Names
+use tree.NodeKind
+use tree.NONE
+use types
+use types.Kind
+
+// Names from other languages, and behind the `=` what they may be called here. The first one that the type has is meant. An operator
+// is always one that it has.
+comptime let OTHER_NAMES: Array[Str, 52] = [
+    "read_to_end read_bytes=read_all_bytes",
+    "read_to_string read_stdin read_input stdin read slurp=read_all",
+    "readline getline gets input next_line read_until=read_line",
+    "lines read_lines=read_line",
+    "write write_all write_str puts printf=print write_bytes",
+    "reduce_sum reduce_add reduce_plus horizontal_sum horizontal_add hsum hadd add_across sum_across=sum",
+    "reduce_mul reduce_product horizontal_product=product",
+    "hmin horizontal_min min_across min_element=reduce_min",
+    "hmax horizontal_max max_across max_element=reduce_max",
+    "movemask move_mask to_bits bitmask=to_bitmask",
+    "blend if_then_else=select",
+    "fma fmadd=mul_add",
+    "reduce_or any_true=any",
+    "reduce_and all_true=all",
+    "from_slice loadu=load",
+    "broadcast set1=splat",
+    "append add push_back emplace_back=push push_str push_back insert",
+    "extend append_all push_all add_all=extend_from_slice push_slice push_str",
+    "shift popleft=pop_front",
+    "unshift appendleft=push_front",
+    "pop_last=pop pop_back",
+    "length size=len byte_len",
+    "char_count num_chars=count_chars",
+    "empty=is_empty",
+    "contains_key has containsKey includes=has_key contains",
+    "put set_item=insert set",
+    "delete erase del=remove",
+    "entry get_or_insert setdefault=update",
+    "clone dup=copy",
+    "index_of indexOf position=find binary_search",
+    "parse to_int atoi=try_parse_i64 try_parse",
+    "split_whitespace split_ascii_whitespace=split",
+    "strip=trim",
+    "lstrip trim_left=trim_start",
+    "rstrip trim_right trim_end_matches=trim_end",
+    "upper to_upper to_uppercase toupper=uppercased",
+    "lower to_lower to_lowercase tolower=lowercased",
+    "repeat=repeated",
+    "replace replace_all=replaced",
+    "join concat=joined",
+    "atof to_float parse_float=try_parse_f64",
+    "to_owned=to_string",
+    "to_str=as_str",
+    "shrink_to_fit=shrink",
+    "expect=unwrap",
+    "get_or value_or=unwrap_or",
+    "is_digit isdigit is_numeric=is_ascii_digit",
+    "is_hexdigit is_hex_digit isxdigit=is_ascii_hexdigit",
+    "is_alphabetic is_alpha isalpha=is_ascii_alphabetic",
+    "is_alphanumeric is_alnum isalnum=is_ascii_alphanumeric",
+    "is_uppercase is_upper isupper=is_ascii_uppercase",
+    "is_lowercase is_lower islower=is_ascii_lowercase",
+]
+
+fn has_word(words: Str, word: Str) -> bool {
+    for w in words.split(" ") { if w == word { return true } }
+    false
+}
+
+fn is_known(known: Slice[String], name: Str) -> bool {
+    for k in known { if k.as_str() == name { return true } }
+    false
+}
+
+// The names of `known`, which are sorted, as `a`, `b`.
+fn push_quoted(known: Slice[String], between: Str, inout hint: String) {
+    for (i, name) in known.iter().enumerate() {
+        if i > 0 { hint.push_str(between) }
+        hint.write_format(f"`{name}`")
+    }
+}
+
+// The hint for `name`, which `on` does not have. It has `known`.
+fn push_hint(name: Str, on: Str, inout known: List[String], inout hint: String) {
+    known.sort()
+    var i = 1usize
+    while i < known.len() { if known[checked i] == known[checked i - 1] { let _ = known.remove(i) } else { i += 1 } }
+    for line in OTHER_NAMES[..] {
+        // Whether `name` is in front of the `=`.
+        var (is_first, is_meant) = (true, false)
+        for half in line.split("=") {
+            if is_first {
+                is_meant = has_word(half, name)
+                is_first = false
+                continue
+            }
+            if !is_meant { break }
+            for ours in half.split(" ") {
+                if !is_known(known[..], ours) { continue }
+                hint.write_format(f"in KS-Lang this is `{ours}`")
+                // Those of Rust without `ascii` also take the letters and digits of Unicode.
+                if ours.starts_with("is_ascii_") { hint.push_str(", which is false for all that is not ASCII") }
+                return
+            }
+        }
+    }
+    var close = List[String].new()
+    var best = !0usize
+    for k in known {
+        let d = errors.name_distance(name, k.as_str())
+        if d > (if k.byte_len() > name.byte_len() { k.byte_len() } else { name.byte_len() }) / 3 || d > best { continue }
+        if d < best { close.clear() }
+        best = d
+        close.push(k.copy())
+    }
+    if !close.is_empty() {
+        hint.push_str("did you mean ")
+        push_quoted(close[..], " or ", &hint)
+        hint.push('?')
+    } else if known.is_empty() {
+        hint.write_format(f"`{on}` has no methods")
+    } else {
+        hint.write_format(f"`{on}` has: ")
+        push_quoted(known[..], ", ", &hint)
+    }
+}
+
+// The names of what `module` can call on a value whose type has this head, or, without `on_value`, on the type.
+fn push_names(h: Heads, s: Sources, module: u32, head: u32, on_value: bool, all: Names, inout known: List[String]) {
+    for id in 0..h.decls.rows.len().wrapping_to_u32() {
+        let row = h.decls.rows[checked id.to_usize()]
+        if row.kind != NodeKind.Fn || row.owner == NONE { continue }
+        let name = all.name(row.name)
+        if name.starts_with("__") { continue }
+        let owner = h.decls.rows[checked row.owner.to_usize()]
+        if owner.kind == NodeKind.Trait {
+            if h.impls.of_trait(row.owner, head) == NONE && !impls.is_of_tuples(h.std_trait(row.owner), head) { continue }
+            if h.std_trait(row.owner) == names.DROP || (h.decls.module(owner) == STD && module != STD && owner.flags & decls.PUB == 0) { continue }
+        } else {
+            if h.decls.module(row) != module && row.flags & decls.PUB == 0 { continue }
+            var link = h.impls.first(head, row.name)
+            while link != NONE && h.impls.row(link) != id { link = h.impls.next(link) }
+            if link == NONE { continue }
+        }
+        if has_self(h, s, id) == on_value { known.push(name.to_string()) }
+    }
+}
+
+fn has_self(h: Heads, s: Sources, row: u32) -> bool {
+    let at = h.spot(s, row)
+    let (from, count) = s.file(at.which).tree.inside(at.part, at.decl)
+    count > 0 && decls.is_self(s.file(at.which).tree.node(at.part, s.file(at.which).tree.number(at.part, from)).kind)
+}
+
+pub fn push_head(h: Heads, head: u32, all: Names, inout text: String) {
+    if impls.is_row(head) {
+        text.push_str(all.name(h.decls.rows[checked head.to_usize()].name))
+    } else if head == impls.SLICE {
+        text.push_str("Slice")
+    } else if head == impls.SLICE_MUT {
+        text.push_str("SliceMut")
+    } else if head == impls.ARRAY {
+        text.push_str("Array")
+    } else if impls.is_tuple(head) {
+        text.push_str("tuple")
+    } else {
+        let ty = impls.fixed_of(head)
+        text.push_str(all.name(if ty == types.STR { names.STR_TYPE } else { ty - types.BOOL + names.BOOL }))
+    }
+}
+
+pub fn head_of(h: Heads, ty: u32) -> u32 {
+    let item = h.pool.item(ty)
+    impls.head_of(item, if item.kind == Kind.Tuple { h.pool.list(item).len() } else { 0 })
+}
+
+// For `x.name()`, where `x` has the type `ty`, written `on`. `is_iter` is whether it is an iterator.
+pub fn push_method_hint(h: Heads, s: Sources, module: u32, ty: u32, on: Str, name: Str, is_iter: bool, all: Names, inout hint: String) {
+    let head = head_of(h, ty)
+    if ty == types.UNIT && (name == "wait" || name == "cancel" || name == "is_done") {
+        hint.push_str("only a task with a result has a `Task`: let the closure that `g.start` gets return a value")
+        return
+    }
+    if head == NONE {
+        hint.push_str("check the name, receiver type, or `use` imports")
+        return
+    }
+    if (name == "get" || name == "set" || name == "read_with" || name == "with_mut") && impls.is_row(head) && h.decls.module(h.decls.rows[checked head.to_usize()]) == STD {
+        let of = all.name(h.decls.rows[checked head.to_usize()].name)
+        if of == "RwLockReadGuard" { hint.push_str("a read guard's value is the place `g.value()`") }
+        if of == "MutexGuard" || of == "RwLockWriteGuard" { hint.push_str("a guard's value is a place: read `g.value()`, write `g.value_mut() = v`, change it in place with `g.value_mut().push(v)`") }
+        if !hint.is_empty() { return }
+    }
+    var known = List[String].new()
+    if head == impls.ARRAY {
+        push_names(h, s, module, impls.SLICE, true, all, &known)
+        if is_known(known[..], name) { hint.write_format(f"`[..]` makes a view, which has it: `xs[..].{name}(..)`") } else { push_hint(name, on, &known, &hint) }
+        return
+    }
+    push_names(h, s, module, head, false, all, &known)
+    if is_known(known[..], name) {
+        hint.write_format(f"`{name}` belongs to the type, not to a value: `")
+        push_head(h, head, all, &hint)
+        hint.write_format(f".{name}(..)`")
+        return
+    }
+    known.clear()
+    push_names(h, s, module, head, true, all, &known)
+    if is_iter { for id in names.FIRST_OF_ITER..names.LAST_OF_ITER + 1 { known.push(all.name(id).to_string()) } }
+    push_hint(name, on, &known, &hint)
+}
+
+// For `Type.name()`.
+pub fn push_function_hint(h: Heads, s: Sources, module: u32, head: u32, name: Str, all: Names, inout hint: String) {
+    var known = List[String].new()
+    push_names(h, s, module, head, true, all, &known)
+    if is_known(known[..], name) {
+        hint.write_format(f"`{name}` is called on a value, not on the type: `x.{name}(..)`")
+        return
+    }
+    known.clear()
+    push_names(h, s, module, head, false, all, &known)
+    if impls.is_row(head) && h.decls.rows[checked head.to_usize()].kind == NodeKind.Enum {
+        let at = h.spot(s, head)
+        let (from, count) = s.file(at.which).tree.inside(at.part, at.decl)
+        for v in 0..count { known.push(all.name(s.file(at.which).tree.node(at.part, s.file(at.which).tree.number(at.part, from + v)).a).to_string()) }
+    }
+    var on = String.new()
+    push_head(h, head, all, &on)
+    push_hint(name, on.as_str(), &known, &hint)
+}
+
+// The names of the traits that have a method for the type: those of the program, or else those of std.
+pub fn traits_with(h: Heads, module: u32, ty: u32, name: u32, all: Names) -> List[String] {
+    let head = head_of(h, ty)
+    var (rows, is_std) = (List[u32].new(), true)
+    var link = h.impls.first_of_traits(name)
+    while link != NONE {
+        let row = h.decls.rows[checked h.impls.row(link).to_usize()]
+        link = h.impls.next(link)
+        let owner = h.decls.rows[checked row.owner.to_usize()]
+        let of_std = h.decls.module(owner) == STD
+        if row.kind != NodeKind.Fn || (of_std && module != STD && owner.flags & decls.PUB == 0) || (!of_std && module == STD) { continue }
+        if h.impls.of_trait(row.owner, head) == NONE && !impls.is_of_tuples(h.std_trait(row.owner), head) { continue }
+        if of_std && !is_std { continue }
+        if is_std && !of_std {
+            rows.clear()
+            is_std = false
+        }
+        rows.push(row.owner)
+    }
+    // By module and name.
+    var found = List[(u32, String)].new()
+    for id in rows { found.push((h.decls.module(h.decls.rows[checked id.to_usize()]), all.name(h.decls.rows[checked id.to_usize()].name).to_string())) }
+    found.sort()
+    var traits = List[String].new()
+    for (_, of) in found.into_iter() { traits.push(move of) }
+    traits
+}

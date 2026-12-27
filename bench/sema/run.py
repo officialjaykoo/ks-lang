@@ -119,12 +119,13 @@ def difference(ks, rust):
     missing = [e for e in rust.errors if e not in known]
     # Of two errors in one place the first counts: it can be one of a statement that Rust stopped earlier.
     extra = {e[:2] for e in ks.errors if e not in is_open and moved.intersection(area_of(e[0], e[1]))}
-    # That a variable cannot change is said once: in KS at the first place, where Rust may say that the variable is moved.
-    immutable = lambda e: re.findall(r'"cannot (?:pass|mutate) immutable (?:binding )?`(\w+)`', e[2])
-    later_at = {e[:2] for e in rust.errors if code_of(e) in LATER}
-    told = {(name, area) for e in ks.errors if e[:2] in extra & later_at for name in immutable(e) for area in area_of(e[0], e[1])}
+    # That a variable cannot change is said once: in KS at the first place, which Rust may not reach behind an error of `LATER`.
+    immutable = lambda e: re.findall(r'"cannot (?:pass immutable|mutate immutable(?: binding)?|call mutating method `\w+` on immutable) `(\w+)`', e[2])
+    stops = [(e[1], area) for e in rust.errors if code_of(e) in LATER for area in area_of(e[0], e[1])]
+    told = [(name, area, e[1]) for e in ks.errors if e[:2] in extra for name in immutable(e) for area in area_of(e[0], e[1]) if any(at <= e[1] and area == a for at, a in stops)]
+    is_told = lambda e: any(name in immutable(e) and area in area_of(e[0], e[1]) and at < e[1] for name, area, at in told)
     for e in missing:
-        if not is_open[e] and e[:2] not in extra and not any((name, area) in told for name in immutable(e) for area in area_of(e[0], e[1])):
+        if not is_open[e] and e[:2] not in extra and not is_told(e):
             return f'only in Rust: {e}', 0
     later = {mistake(e) for e in missing}
     # Not hidden, but the same one with another place or hint.
@@ -1420,6 +1421,270 @@ def match_programs():
     return {f'bench/sema/modules/match{i:05}.ks': t for i, t in enumerate(texts)}
 
 
+METHOD_FIXTURE = MATCH_FIXTURE.replace('use parts\n', 'use parts\nuse acts\nuse std.collections.Deque\n') + """@derive(Copy, Copyable, Eq, Ord, Show)
+type Vec2 { a: i64, b: i64 }
+impl Add for Vec2 { fn add(self, other: Vec2) -> Vec2 { Vec2(a: self.a + other.a, b: self.b + other.b) } }
+impl Mul for Vec2 { fn mul(self, other: Vec2) -> Vec2 { self } }
+impl Shl for Vec2 { fn shl(self, other: Vec2) -> Vec2 { other } }
+impl Neg for Vec2 { fn neg(self) -> Vec2 { Vec2(a: -self.a, b: -self.b) } }
+type Acc { n: i64, name: String, vs: List[Vec2], at: Vec2 }
+impl Acc {
+fn new(n: i64) -> Acc { Acc(n: n, name: String.new(), vs: List.new(), at: Vec2(a: n, b: n)) }
+fn named(move name: String, n: i64) -> Self { Acc(n: n, name: move name, vs: List.new(), at: Vec2(a: n, b: n)) }
+fn get(self) -> i64 { self.n }
+fn more(inout self, by: i64) { self.n += by }
+fn put(inout self, v: Vec2) -> bool {
+self.vs.push(move v)
+true }
+fn take(move self) -> String { self.name }
+fn place(self) -> let i64 { self.n }
+fn spot(inout self) -> inout i64 { self.n }
+fn vec(self, i: usize) -> let Vec2 { self.vs[checked i] }
+fn vec_in(inout self, i: usize) -> inout Vec2 { self.vs[checked i] }
+fn view(self) -> Slice[Vec2] { self.vs[..] }
+unsafe fn raw(self) -> i64 { self.n }
+fn below(self, i: usize, n: usize) -> usize requires i < n { i }
+fn mixed(self, inout v: Vec2, move s: String) -> i64 { v.a }
+}
+trait Shape {
+fn area(self) -> i64
+fn scale(inout self, by: i64)
+fn twice(self) -> i64 { self.area() * 2 }
+fn into(move self) -> i64
+}
+trait Label { fn area(self) -> Str }
+impl Shape for Vec2 {
+fn area(self) -> i64 { self.a * self.b }
+fn scale(inout self, by: i64) { self.a *= by }
+fn into(move self) -> i64 { self.a } }
+impl Shape for Acc {
+fn area(self) -> i64 { self.get() + self.at.twice() }
+fn scale(inout self, by: i64) { self.at.scale(by) }
+fn into(move self) -> i64 { self.n } }
+impl Shape for i64 {
+fn area(self) -> i64 { self }
+fn scale(inout self, by: i64) { self *= by }
+fn into(move self) -> i64 { self } }
+impl Label for Vec2 { fn area(self) -> Str { "a" } }
+type Bag[T] { v: T, n: i64 }
+impl[T: Copy] Bag[T] {
+fn of(v: T, n: i64) -> Bag[T] { Bag(v: v, n: n) }
+fn value(self) -> T { self.v }
+fn set(inout self, v: T) { self.v = v }
+fn empty() -> i64 { 1 }
+fn same(self) -> Bag[T] { Bag(v: self.v, n: 1) }
+}
+impl[T: Show] Shape for Bag[T] {
+fn area(self) -> i64 { self.n }
+fn scale(inout self, by: i64) { self.n *= by }
+fn into(move self) -> i64 { self.n } }
+enum Step { One, Many(i64) }
+impl Step {
+fn make(n: i64) -> Step { Step.Many(n) }
+fn size(self) -> i64 { match self { Step.One => 1
+Step.Many(n) => n } }
+}
+type Table { rows: List[String] }
+impl Index for Table { type Idx = Vec2
+type Output = i64
+fn index(self, i: Vec2) -> i64 { i.a } }
+"""
+# How `self` is taken, the type of the value, the method, and its parameters as in `FNS`, by result.
+METHODS_OF = {
+    'i64': [('', 'Acc', 'get', []), ('', 'Acc', 'area', []), ('', 'Vec2', 'twice', []), ('', 'Acc', 'twice', []), ('', 'i64', 'area', []), ('', 'i64', 'twice', []), ('move', 'Acc', 'into', []), ('move', 'Vec2', 'into', []),
+            ('', 'Acc', 'place', []), ('&', 'Acc', 'spot', []), ('', 'Acc', 'raw', []), ('', 'Acc', 'mixed', ['&Vec2', 'move String']), ('', 'Bag[i64]', 'value', []), ('', 'Bag[i64]', 'area', []), ('', 'Bag[u8]', 'twice', []),
+            ('', 'Step', 'size', []), ('', 'acts.Door', 'width', []), ('', 'acts.Door', 'opened', []), ('', 'Option[i64]', 'unwrap_or', [' i64']), ('', 'i64', 'wrapping_add', [' i64']), ('', 'Bag[Tone]', 'area', []),
+            ('', 'i64', 'copy', []), ('', 'Map[String, i64]', 'len', [])],
+    'u8': [('', 'Bag[u8]', 'value', []), ('', 'bool', 'to_u8', [])],
+    'usize': [('', 'List[i64]', 'len', []), ('', 'Slice[i64]', 'len', []), ('', 'Array[i64, 4]', 'len', []), ('', 'String', 'byte_len', []), ('', 'Str', 'byte_len', []), ('', 'Deque[String]', 'len', []), ('', 'List[Col]', 'len', []),
+              ('', 'Acc', 'below', ['checked usize', ' usize']), ('', 'Acc', 'below', [' usize', ' usize']), ('', 'SliceMut[i64]', 'len', [])],
+    'bool': [('', 'List[i64]', 'is_empty', []), ('', 'Str', 'starts_with', [' Str']), ('&', 'Acc', 'put', [' Vec2']), ('', 'Option[i64]', 'is_some', []), ('', 'Vec2', 'eq', [' Vec2']), ('', 'Array[i64, 4]', 'is_empty', []),
+             ('', 'Map[String, i64]', 'has_key', [' Str']), ('', 'Map[String, i64]', 'has_key', [' String']), ('', '(i64, bool)', 'eq', [' (i64, bool)'])],
+    '()': [('&', 'Acc', 'more', [' i64']), ('&', 'Vec2', 'scale', [' i64']), ('&', 'i64', 'scale', [' i64']), ('&', 'List[i64]', 'push', ['move i64']), ('&', 'String', 'push_str', [' Str']), ('&', 'Bag[i64]', 'set', [' i64']),
+           ('&', 'Bag[u8]', 'scale', [' i64']), ('&', 'acts.Door', 'widen', [' i64']), ('&', 'acts.Door', 'open', [' i64']), ('&', 'List[Vec2]', 'clear', []), ('&', 'SliceMut[i64]', 'swap', [' usize', ' usize']), ('&', 'SliceMut[Vec2]', 'sort', []), ('&', 'Deque[i64]', 'push_back', ['move i64'])],
+    'String': [('move', 'Acc', 'take', []), ('', 'Str', 'to_string', []), ('', 'String', 'copy', []), ('', 'i64', 'to_string', []), ('', 'Vec2', 'show', []), ('move', 'acts.Door', 'named', []), ('move', 'Plain', 'copy', [])],
+    'Str': [('', 'String', 'as_str', []), ('', 'Str', 'trim', []), ('', 'Str', 'copy', [])],
+    'Vec2': [('', 'Vec2', 'copy', []), ('', 'Acc', 'vec', [' usize']), ('&', 'Acc', 'vec_in', [' usize']), ('', 'Vec2', 'add', [' Vec2'])],
+    'Option[i64]': [('', 'List[i64]', 'get', [' usize']), ('&', 'List[i64]', 'pop', []), ('', 'Map[String, i64]', 'get', [' Str']), ('', 'Option[i64]', 'copy', [])],
+    'Bag[i64]': [('', 'Bag[i64]', 'same', [])],
+    'Slice[Vec2]': [('', 'Acc', 'view', [])],
+}
+# Functions of types.
+OF_TYPES = {
+    'i64': [('Bag[u8].empty', [])],
+    'Acc': [('Acc.new', [' i64']), ('Acc.named', ['move String', ' i64'])],
+    'Bag[i64]': [('Bag.of', [' i64', ' i64']), ('Bag[i64].of', [' i64', ' i64'])],
+    'Bag[u8]': [('Bag[u8].of', [' u8', ' i64']), ('Bag.of', [' u8', ' i64'])],
+    'Bag[Tone]': [],
+    'Step': [('Step.make', [' i64'])],
+    'acts.Door': [('acts.Door.new', [' i64'])],
+    'String': [('String.new', [])],
+    'List[i64]': [('List.new', []), ('List[i64].new', []), ('List[i64].with_capacity', [' usize']), ('List.filled', [' usize', ' i64'])],
+    'List[String]': [('List.new', []), ('names', [])],
+    'Array[i64, 4]': [('Array.filled', [' i64'])],
+}
+NEW_VALUES = {'Vec2': 'Vec2(a: 1, b: 2)', 'Step': 'Step.One', 'Option[i64]': 'Some(3)', 'String': '"s".to_string()', 'Bag[Tone]': 'Bag(v: Tone.Low, n: 1)', 'Slice[Vec2]': '[Vec2(a: 1, b: 2)][..]'}
+METHOD_TYPES = ['Acc', 'Vec2', 'Bag[i64]', 'Bag[u8]', 'Step', 'acts.Door', 'List[Vec2]', 'List[i64]', 'Array[i64, 4]', 'String', 'Str', 'Map[String, i64]', 'Deque[i64]', 'Deque[String]', 'Deque[Vec2]', 'List[String]', 'List[Col]',
+                'Table', 'List[Acc]', 'i64', 'SliceMut[Vec2]', 'Option[i64]', 'Slice[i64]', 'SliceMut[i64]', 'Bag[Tone]']
+
+
+class Methods(Matches):
+    """With methods, functions of types, operators of traits, and functions that return places."""
+
+    me = ''
+
+    def names(self, ty):
+        return super().names(ty) + (['self', 'self'] if self.me and ty == 'Acc' else [])
+
+    def ty(self):
+        r = self.r
+        if r.random() < 0.7 and not self.is_result:
+            return r.choice(METHOD_TYPES if self.is_head or self.wrong else ['Vec2', 'i64', 'Bag[i64]', 'Bag[u8]', 'Str', 'Option[i64]', 'Step', 'usize', 'bool'])
+        if self.is_result and r.random() < 0.5:
+            self.is_result = False
+            return r.choice(['Vec2', 'i64', 'String', 'Bag[i64]', 'Acc', 'Option[i64]'])
+        return super().ty()
+
+    def place(self, ty, depth):
+        r = self.r
+        if depth and r.random() < 0.5:
+            ways = {'i64': [('Acc', 'n'), ('Vec2', 'a'), ('Bag[i64]', 'v'), ('acts.Door', 'n')], 'String': [('Acc', 'name')], 'Vec2': [('Acc', 'at')], 'List[Vec2]': [('Acc', 'vs')], 'u8': [('Bag[u8]', 'v')]}.get(ty, [])
+            ways = ways + {'i64': [('Deque[i64]', ''), ('Table', '')], 'Vec2': [('List[Vec2]', ''), ('Deque[Vec2]', ''), ('SliceMut[Vec2]', '')], 'String': [('Deque[String]', ''), ('List[String]', '')], 'Acc': [('List[Acc]', '')]}.get(ty, [])
+            r.shuffle(ways)
+            for of, part in ways:
+                base = self.place(of, depth - 1)
+                if base:
+                    return f'{base}.{part}' if part else f'{base}[{self.value("Vec2", 0) if of == "Table" else self.index(depth - 1)}]'
+        return super().place(ty, depth)
+
+    def receiver(self, mark, ty, depth):
+        """What a method is called on."""
+        r = self.r
+        if mark == 'move':
+            names = self.names(ty)
+            return r.choice(names) if names and r.random() < 0.5 else self.new(ty, depth)
+        of = self.place(ty, 2) if r.random() < 0.8 or mark == '&' else None
+        if of or mark == '&' and not self.wrong and r.random() < 0.7:
+            return of
+        return self.new(ty, depth)
+
+    def new(self, ty, depth):
+        """A new value, or `None`."""
+        r = self.r
+        if OF_TYPES.get(ty) and (depth or not any(p for _, p in OF_TYPES[ty])):
+            name, params = r.choice(OF_TYPES[ty])
+            return self.call(name, params, depth - 1, r.random() < self.wrong)
+        if ty in NEW_VALUES:
+            return NEW_VALUES[ty]
+        return {'i64': '3', 'Str': '"ab"', 'bool': 'true', 'Array[i64, 4]': '[1, 2, 3, 4]', 'Slice[i64]': '[1, 2][..]', 'Deque[i64]': 'Deque[i64].new()', 'List[Vec2]': 'List[Vec2].new()', '(i64, bool)': '(1, true)'}.get(ty)
+
+    def method(self, ty, depth):
+        r = self.r
+        mark, of, name, params = r.choice(METHODS_OF[ty])
+        base = self.receiver(mark, of, depth - 1)
+        if base is None:
+            return None
+        if base[0] in '-0123456789"[':
+            base = f'({base})' if base[0] == '-' else base
+        wrong = r.random() < self.wrong
+        if wrong and r.random() < 0.5:
+            name = r.choice(['len', 'gett', 'ge', 'size', 'copy', 'secret', 'drop', 'append', 'area', 'nothing', 'map', 'count', 'clone', 'filter', 'length', 'empty', 'to_str', 'contains_key', 'wait', 'is_done', 'new', 'of', 'value', 'show', 'show[i64]', 'copy[i64]', 'get[i64, u8]',
+                             'twice', 'has', 'summ', 'to_i32', 'to_u8', 'unwrap', 'lines', 'position', 'add', 'neg', 'index', 'raw', 'set', 'with_mut', 'width', 'hash', 'iter', 'widenn'])
+        text = self.call(f'{base}.{name}', params, depth - 1, wrong)
+        if wrong and r.random() < 0.15 and params:
+            text = re.sub(r'\((?=[a-z0-9"])', r.choice(['(by: ', '(i: ', '(v: ', '(zz: ']), text[text.rindex(name):], count=1) if text.startswith(base) else text
+            text = f'{base}.{text}' if not text.startswith(base) else text
+        return f'unsafe {{ {text} }}' if name == 'raw' and r.random() < 0.9 else text
+
+    def value(self, ty, depth):
+        r = self.r
+        if r.random() < self.wrong / 2:
+            v = r.choice(self.names(self.r.choice(METHOD_TYPES)) or ['1'])
+            return r.choice(['Acc.nw(1)', 'Acc.get()', 'Acc.new()', f'Acc.new({v})', 'Bag.empty()', 'Bag.off(1, 2)', 'Bag[bool].of(1, 2)', 'Bag[String].of("a".to_string(), 1)', 'Step.Man(1)', 'Step.mak(1)', 'acts.Door.hidden()', 'acts.Door.nothing()',
+                             'i64.foo(1)', 'Str.from_utf8([1u8][..])', 'Array.filled(1)', 'Array.filled(1, 2)', f'{v} + {v}', f'-{v}', f'!{v}', f'{v} < {v}', f'{v} == {v}', f'{v}[0]', f'{v}[1u8]', f'{v} & {v}', f'{v}.copy(1)', f'{v}.drop()', f'{v}.copy()',
+                             'List.new()', 'List.nw()', 'Table.index(1)', f'{v}.iter().summ()', f'{v}.map(1)', 'BlockingIo.new()', 'Acc.named(name: "a".to_string(), n: 1)', 'Acc.new[i64](1)', 'names()[0]', 'cols()[1]', 'Shape.area(1)', f'{v} - {v}', '().wait()',
+                             'Acc.new(1).more(2)', 'Vec2(a: 1, b: 2).scale(1)', 'list().push(2)', '3.scale(2)', '"a".len()', f'{v}.len()', f'{v}.len(1)', 'Acc.drop()', 'Vec2.copy()', f'{v}.eq(1)', 'Acc.put(1)'])
+        if depth and r.random() < 0.45:
+            kinds = ['method'] * 3 * (ty in METHODS_OF) + ['new'] * (ty in OF_TYPES or ty in NEW_VALUES) + ['op'] * 2 * (ty in ('Vec2', 'bool'))
+            kind = r.choice(kinds or [''])
+            text = None
+            if kind == 'method':
+                text = self.method(ty, depth)
+            elif kind == 'new':
+                text = self.new(ty, depth)
+            elif kind == 'op' and ty == 'Vec2':
+                text = '-' + self.value(ty, 0) if r.random() < 0.2 else f'({self.value(ty, depth - 1)} {r.choice(["+", "+", "*", "<<", "-" if self.wrong else "+"])} {self.value(ty, depth - 1)})'
+            elif kind == 'op':
+                of = r.choice(['Vec2', 'Str', '(i64, bool)', 'Vec2', 'Option[i64]'] + ['Acc', 'Tone', 'Bag[i64]', 'Slice[i64]'] * (r.random() < self.wrong * 2))
+                sides = [self.value(of, 0) if self.names(of) or of in NEW_VALUES or of == 'Str' else None for _ in range(2)]
+                if None not in sides:
+                    text = f'({sides[0]} {r.choice(["==", "!=", "<", "<=", ">", ">="][:2 if of in ("Option[i64]", "Tone", "Slice[i64]") else 6])} {sides[1]})'
+            if text:
+                return text
+        if ty not in self.known():
+            names = self.names(ty)
+            return r.choice(names) if names and r.random() < 0.8 else self.new(ty, depth) or (r.choice(names) if names else 'gone' if r.random() < 0.1 and self.wrong else self.method(ty, 1) if ty in METHODS_OF and depth else None) or super().value(ty, depth)
+        value = super().value(ty, depth)
+        return NEW_VALUES[ty] if value == '"s"' and r.random() > self.wrong else value
+
+    def known(self):
+        return [*MADE, *PARTS, *RANGES, *INTS, *LOOPED_VALUES, 'bool', 'f64', 'f32', 'char', '()', 'Option[i64]', 'Result[i64, Str]', 'Result[(), Str]']
+
+    def stmt(self, depth):
+        r, self.is_head = self.r, False
+        kind = r.random()
+        if kind < 0.18:
+            text = self.method('()' if r.random() < 0.8 else r.choice([*METHODS_OF]), max(depth, 1))
+            if text:
+                return text if '.push' in text or r.random() < 0.9 else f'let _ = {text}'
+        elif kind < 0.3:
+            of = self.place('Vec2' if r.random() > self.wrong * 2 else r.choice(METHOD_TYPES), 3)
+            if of:
+                return f'{of} {r.choice(["+=", "*=", "<<=", "+=", "-=" if self.wrong else "+="])} {self.value("Vec2", depth)}'
+        elif kind < 0.36:
+            base = self.place('Acc', 1)
+            if base:
+                return r.choice([f'{base}.spot() = {self.value("i64", 1)}', f'{base}.vec_in({self.value("usize", 0)}).a += 1', f'{base}.vec_in(1) += {self.value("Vec2", 0)}'] + [f'{base}.place() = 2', f'{base}.vec(0).a = 1', f'{base}.vec(1).scale(2)'] * (r.random() < self.wrong * 2))
+        return super().stmt(depth)
+
+    def placed(self, n):
+        """A function that returns a place."""
+        r = self.r
+        kind = r.choice(['let', 'inout'])
+        ty = r.choice(['i64', 'Vec2', 'String', 'u8', 'Acc'])
+        of = None
+        while not of:
+            given = [r.choice(METHOD_TYPES + ['Grid', 'Row']) for _ in range(r.randint(1, 3))]
+            self.scopes = [[(f'a{i}', t) for i, t in enumerate(given)]]
+            of = self.place(ty, 3)
+        if r.random() < self.wrong * 3:
+            of = r.choice([self.value(ty, 1), 'a0', self.place(r.choice(METHOD_TYPES), 2) or 'a0'])
+        if r.random() < 0.25:
+            other = self.place(ty, 2) or of
+            of = f'if {self.value("bool", 1)} {{ {of} }} else {{ {other} }}' if r.random() < 0.7 else f'{{ let k = 1\nreturn {of} }}' if r.random() < self.wrong else f'match k {{ 0 => {of}\n_ => {other} }}'
+        params = [f'{"inout " if (kind == "inout" or t in ("i64", "Vec2")) and r.random() > self.wrong else r.choice(["", "move "] if self.wrong else [""])}a{i}: {t}' for i, t in enumerate(given)]
+        return f'fn p{n}({", ".join(params)}, k: i64) -> {kind} {ty} {{ {of} }}\n'
+
+    def function(self, number, most):
+        self.me = self.r.choice(['', '', 'self', 'inout self', 'inout self'])
+        text = super().function(number, most)
+        if self.me:
+            text = text.replace(f'fn f{number}(', f'fn f{number}({self.me}, ', 1).replace(', )', ')', 1)
+            text = f'impl Acc {{\n{text}\n}}'
+        self.me = ''
+        return text
+
+
+def method_programs():
+    """Functions with methods, functions of types, operators of traits, and returned places."""
+    r = random.Random(12)
+    texts = []
+    for i in range(6000):
+        methods = Methods(r, 0 if i % 3 == 0 else 0.02 if i % 3 == 1 else 0.08)
+        texts.append(METHOD_FIXTURE + '\n'.join(methods.function(n, r.choice([1, 2, 4])) for n in range(r.randint(1, 4))) + '\n' + ''.join(methods.placed(n) for n in range(2)) + 'fn main() {}\n')
+    return {f'bench/sema/modules/method{i:05}.ks': t for i, t in enumerate(texts)}
+
+
 def heads(mutants):
     build()
     os.chdir(parser.ROOT)
@@ -1492,6 +1757,7 @@ def inputs_of(mutants):
     inputs['places'] = place_programs()
     inputs['loops'] = loop_programs()
     inputs['matches'] = match_programs()
+    inputs['methods'] = method_programs()
     return inputs
 
 

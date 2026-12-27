@@ -4,6 +4,7 @@ use check.Bodies
 use check.BodyState
 use check.casts
 use check.matches
+use check.similar
 use coherence.Coherence
 use decls
 use errors
@@ -169,6 +170,39 @@ pub enum Wrong {
     NoTypeArgs,
     PtrOf,
     UselessForCall,
+    // Methods. `name` is the method, and `ty` the type of the value.
+    CallsDrop,
+    NoFunctionOn, // `other` is the head of the type
+    OldFromUtf8,
+    FilledCount,
+    FilledType,
+    FilledElement, // `ty` and `ty2`
+    MakesIo, // `name` is the type
+    UnknownTypeArg, // parameter `number` of the impl `other` for the type `node`
+    PrivateMethod, // `number` is its row
+    Ambiguous,
+    UnknownMethod, // `node` is the call, and `number` 1 for an iterator
+    NoLenOfText, // the same
+    NotIterator,
+    UnsafeMethod,
+    MethodCount, // as `FieldCount`
+    MethodTypeArgs, // the same
+    WholeReceiver,
+    ImmutableReceiver, // `name` is the variable, `other` the method, and `number` 1 for a `SliceMut`
+    CopyArgs,
+    NoCopyMethod, // `ty`; `number` is a fix for `Heads`, or `NONE`
+    ReadOnlyElement,
+    TakesColumn,
+    // Operators that call a method: `ty` lacks the trait `name`.
+    NoOperator, // `number` as above
+    NoUnary,
+    IndexTraitType, // `ty` and `ty2`
+    // Functions that return a place.
+    NewValueReturned, // `ty`
+    PlaceType, // `ty` and `ty2`
+    WholeReturned,
+    ByValue, // the parameter `name` of type `ty`
+    PassedOn,
     // `requires`.
     RequiresBool, // `ty`
     RequiresUsize, // `ty`
@@ -292,6 +326,26 @@ pub fn may_follow(kind: Wrong) -> bool {
         Wrong.UnsafeCall => false,
         Wrong.UnsafeC => false,
         Wrong.CTypeArgs => false,
+        Wrong.CallsDrop => false,
+        Wrong.NoFunctionOn => false,
+        Wrong.MakesIo => false,
+        Wrong.PrivateMethod => false,
+        Wrong.UnknownMethod => false,
+        Wrong.NoLenOfText => false,
+        Wrong.NotIterator => false,
+        Wrong.UnsafeMethod => false,
+        Wrong.WholeElement => false,
+        Wrong.WholeReceiver => false,
+        Wrong.ImmutableReceiver => false,
+        Wrong.NoCopyMethod => false,
+        Wrong.ReadOnlyElement => false,
+        Wrong.TakesColumn => false,
+        Wrong.NoOperator => false,
+        Wrong.NoUnary => false,
+        Wrong.NewValueReturned => false,
+        Wrong.WholeReturned => false,
+        Wrong.ByValue => false,
+        Wrong.PassedOn => false,
         _ => true,
     }
 }
@@ -323,7 +377,7 @@ pub fn push_reports(inout of_bodies: Bodies, of_impls: Coherence, h: Heads, s: S
                 let at = h.spot(s, row)
                 if h.says_broken(all, s.file(at.which).text(at.part, e.from, e.to, all)) { continue }
             }
-            found.push((made, if e.kind == Wrong.Undefined { e.name * 2 } else if e.kind == Wrong.Immutable || e.kind == Wrong.ImmutableTarget { e.name * 2 + 1 } else { names.NO_NAME }))
+            found.push((made, if e.kind == Wrong.Undefined { e.name * 2 } else if e.kind == Wrong.Immutable || e.kind == Wrong.ImmutableTarget || e.kind == Wrong.ImmutableReceiver || e.kind == Wrong.PassedOn { e.name * 2 + 1 } else { names.NO_NAME }))
         }
         // The same name once in each function, for each of these mistakes.
         found.sort_by_key(fn(e) => (e.0.span.start, e.0.span.end))
@@ -397,6 +451,7 @@ comptime let ITERATORS: Array[Str, 5] = [
 comptime let IN_DEFER: Str = "keep `defer`/`errdefer` blocks free of `return`, `?`, `break`, and `continue`"
 comptime let ONLY_OPTIONS: Str = "use `?` only on `Option`/`Result` inside a function returning a matching `Option`/`Result`"
 comptime let NEEDS_NUMBER: Str = "use a numeric type or implement the corresponding operator trait"
+comptime let ON_COLUMNS: Str = "`@soa` is supported on non-`@c`, non-empty `type` structs; `@soa` `List[T]` stores one array per field and does not support contiguous slice/pointer views"
 comptime let TYPE_ARGS: Str = "specify explicit type arguments in brackets, e.g. `f[i64](...)`"
 comptime let IN_UNSAFE: Str = "wrap the call or raw pointer operation in an `unsafe { ... }` block or mark the enclosing function `unsafe fn`"
 comptime let REQUIRES: Str = "use comparisons joined by `&&`, of `usize` parameters, their `usize` fields, `len()` and numbers, with `+`, `-` and `*` by a number, or `n != 0` for an integer parameter; check anything else in the body"
@@ -462,7 +517,7 @@ fn is_item(target: decls.Target) -> bool {
 
 // The arguments of a function have names. If these are right, a fix takes them away.
 fn named_args(e: BodyError, span: Span, h: Heads, s: Sources, all: Names) -> Report {
-    let (at, of) = (h.spot(s, e.row), h.spot(s, e.number))
+    let at = h.spot(s, e.row)
     let name = all.name(e.name)
     let text = f"the arguments of `{name}` have no names: only the fields of a struct or an enum variant do".to_string()
     var hint = "write only the values, in the order of the parameters".to_string()
@@ -471,7 +526,16 @@ fn named_args(e: BodyError, span: Span, h: Heads, s: Sources, all: Names) -> Rep
     let counts = if node.kind == NodeKind.StructLit { node.b } else { node.b + 1 }
     let from = counts + 2 + s.file(at.which).tree.number(at.part, counts)
     let count = s.file(at.which).tree.number(at.part, counts + 1)
-    let (params_from, params) = s.file(of.which).tree.inside(of.part, of.decl)
+    // Without a row nobody knows what is called.
+    let has_params = e.number != NONE
+    let of = h.spot(s, if has_params { e.number } else { e.row })
+    var (params_from, params) = s.file(of.which).tree.inside(of.part, of.decl)
+    if !has_params {
+        params = 0
+    } else if params > 0 && decls.is_self(s.file(of.which).tree.node(of.part, s.file(of.which).tree.number(of.part, params_from)).kind) {
+        params_from += 1
+        params -= 1
+    }
     // Names in between belong to no parameter for sure.
     var (is_right, has_names, in_order) = (params == count, false, true)
     var edits = List[TextEdit].new()
@@ -505,11 +569,13 @@ fn report(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Names) -
     let at = h.spot(s, e.row)
     let span = s.file(at.which).span(at.part, e.first, e.last, all)
     let start = Span(start: span.start, end: span.start)
-    let (name, other) = (all.name(e.name), all.name(e.other))
+    // Not every `other` is a name.
+    let (name, other) = (all.name(e.name), if e.other.to_usize() < all.len() { all.name(e.other) } else { "" })
     var (text, hint, ty, ty2) = (String.new(), String.new(), String.new(), String.new())
     if e.ty != types.ERROR && e.kind != Wrong.TooFar && e.kind != Wrong.EmptyRange { h.push_type(e.ty, NONE, s, all, &ty) }
     if e.ty2 != types.ERROR && e.kind != Wrong.TooFar && e.kind != Wrong.EmptyRange { h.push_type(e.ty2, NONE, s, all, &ty2) }
     var code = Code.E0006
+    let module = h.decls.module(h.decls.rows[checked e.row.to_usize()])
     match e.kind {
         Wrong.IntSuffix => text.write_format(f"unsupported integer suffix `{name}`"),
         Wrong.FloatSuffix => text.write_format(f"unknown float literal suffix `{name}` (expected `f32` or `f64`)"),
@@ -687,7 +753,11 @@ fn report(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Names) -
         }
         Wrong.ChangesTemporary => text.push_str("cannot mutate a temporary value; put it in a `var` first"),
         Wrong.ReadOnlySlice => text.push_str("cannot mutate through read-only `Slice[T]`; use `SliceMut[T]`"),
-        Wrong.WholeElement => text.push_str("cannot pass whole element of `@soa` `List[T]` as `inout` (fields are stored in separate arrays; pass a field like `&ps[i].field` or copy out and assign back)"),
+        Wrong.WholeElement => {
+            code = Code.E0037
+            text.push_str("cannot pass whole element of `@soa` `List[T]` as `inout` (fields are stored in separate arrays; pass a field like `&ps[i].field` or copy out and assign back)")
+            hint.push_str(ON_COLUMNS)
+        }
         Wrong.ImmutableTarget => {
             code = Code.E0008
             text.write_format(f"cannot mutate immutable binding `{name}` (declare it with `var`)")
@@ -780,7 +850,7 @@ fn report(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Names) -
         Wrong.NoColumnView => {
             code = Code.E0037
             text.write_format(f"`@soa` `{ty}` stores each field in a separate array and cannot produce a contiguous view via `.{name}()`")
-            hint.push_str("`@soa` is supported on non-`@c`, non-empty `type` structs; `@soa` `List[T]` stores one array per field and does not support contiguous slice/pointer views")
+            hint.push_str(ON_COLUMNS)
         }
         Wrong.TryInDefer => {
             code = Code.E0019
@@ -1005,6 +1075,146 @@ fn report(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Names) -
             code = Code.E0047
             text.push_str("`checked` means nothing here: the function requires nothing of this argument")
             hint.push_str("remove `checked`")
+        }
+        Wrong.CallsDrop => {
+            code = Code.E0025
+            text.push_str("`Drop.drop` is called automatically at scope exit and cannot be called directly")
+            hint.push_str("let scope exit call `Drop.drop` automatically; do not call internal intrinsics from user code")
+        }
+        Wrong.NoFunctionOn => {
+            code = Code.E0004
+            text.push_str("undefined function `")
+            similar.push_head(h, e.other, all, &text)
+            text.write_format(f".{name}`")
+            similar.push_function_hint(h, s, module, e.other, name, all, &hint)
+        }
+        Wrong.OldFromUtf8 => text.push_str("`Str.from_utf8` was renamed to `Str.try_from_utf8` (`try_` prefix for functions that may fail)"),
+        Wrong.FilledCount => text.push_str("`Array.filled` expects 1 argument"),
+        Wrong.FilledType => text.push_str("`Array.filled` requires a known `Array[T, N]` type from context"),
+        Wrong.FilledElement => text.write_format(f"`Array.filled` element mismatch: expected `{ty}`, found `{ty2}`"),
+        Wrong.MakesIo => {
+            code = Code.E0042
+            text.write_format(f"`{name}.new()` is only allowed in `main` and in `@test` functions")
+            hint.push_str("take `io: Io` as a parameter and pass it on from `main`")
+        }
+        Wrong.UnknownTypeArg => {
+            code = Code.E0014
+            let of = h.spot(s, e.other)
+            let param = s.file(of.which).tree.node(of.part, h.generic(s.file(of.which), of, e.number)).a
+            let owner = all.name(h.decls.rows[checked e.node.to_usize()].name)
+            text.write_format(f"cannot infer type parameter `{all.name(param)}` for `{owner}.{name}`; specify `{owner}[T].{name}(...)`")
+            hint.push_str(TYPE_ARGS)
+        }
+        Wrong.PrivateMethod => {
+            code = Code.E0021
+            let owner = h.decls.module(h.decls.rows[checked e.number.to_usize()])
+            text.write_format(f"method `{name}` on `")
+            similar.push_head(h, similar.head_of(h, e.ty), all, &text)
+            let of = if owner == decls.STD { "prelude" } else { s.program.modules[checked owner.to_usize() - 1].name.as_str() }
+            text.write_format(f"` in module `{of}` is private")
+            hint.push_str("mark the item or method with `pub` in its defining module")
+        }
+        Wrong.Ambiguous => {
+            let traits = similar.traits_with(h, module, e.ty, e.name, all)
+            text.write_format(f"ambiguous trait method `{name}` on `{ty}`: implemented by multiple traits (")
+            for (i, of) in traits.iter().enumerate() {
+                if i > 0 { text.push_str(", ") }
+                text.push_str(of.as_str())
+            }
+            text.push(')')
+            hint.write_format(f"rename one of the methods, or call it in a function with only one of the bounds: `fn f[T: {traits[checked 0]}](x: T) {{ x.{name}(..) }}`")
+        }
+        Wrong.UnknownMethod => {
+            code = Code.E0004
+            text.write_format(f"unknown method `.{name}()`")
+            similar.push_method_hint(h, s, module, e.ty, ty.as_str(), name, e.number != 0, all, &hint)
+        }
+        Wrong.NoLenOfText => {
+            text.push_str("unknown method `.len()`")
+            let made = Report.hinted(Code.E0004, text.as_str(), "KS strings have no len(); byte_len() is the byte count (same as Rust's String::len), count_chars() counts characters", span)
+            let node = s.file(at.which).tree.node(at.part, e.node)
+            if s.file(at.which).tree.number(at.part, node.b + 1) + s.file(at.which).tree.number(at.part, node.b + 2) > 0 { return made }
+            let base = s.file(at.which).tree.node(at.part, node.a)
+            let end = s.file(at.which).span(at.part, base.first, base.last, all).end
+            return made.replacing_at(Span(start: end, end: span.end), "rename `.len()` to `.byte_len()`", ".byte_len()")
+        }
+        Wrong.NotIterator => {
+            code = Code.E0015
+            text.write_format(f"type `{ty}` does not implement trait `Iter` (required by `.{name}()`)")
+            hint.write_format(f"call `.iter()` first: `.iter().{name}(...)`")
+        }
+        Wrong.UnsafeMethod => {
+            code = Code.E0031
+            text.write_format(f"unsafe operation: calling the `unsafe fn` method `{name}` requires an `unsafe` block or `unsafe fn`")
+            hint.push_str(IN_UNSAFE)
+        }
+        Wrong.MethodCount => text.write_format(f"method `{name}` expects {e.number} arguments, got {e.other}"),
+        Wrong.MethodTypeArgs => {
+            code = Code.E0014
+            text.write_format(f"method `{name}` expects {e.number} type argument(s), got {e.other}")
+            hint.push_str(TYPE_ARGS)
+        }
+        Wrong.WholeReceiver => {
+            code = Code.E0037
+            text.write_format(f"cannot call `inout` method `{name}` on whole element of `@soa` `List[T]` (fields are stored in separate arrays; mutate fields directly or copy out and assign back)")
+            hint.push_str(ON_COLUMNS)
+        }
+        Wrong.ImmutableReceiver => {
+            code = Code.E0008
+            text.write_format(f"cannot call mutating method `{other}` on immutable `{name}` (declare with `var`)")
+            hint.push_str(if e.number != 0 { "this needs a `SliceMut` that is a `var`: after `var w = v`, `w` writes to the same elements" } else { DECLARE_VAR })
+        }
+        Wrong.CopyArgs => text.push_str("`.copy()` takes no arguments"),
+        Wrong.NoCopyMethod => {
+            text.write_format(f"type `{ty}` does not implement trait `Copyable` (required by `.copy()`)")
+            if e.number != NONE { hint.write_format(f"{h.derive_label(e.number, all)}; or: ") }
+            let item = h.pool.item(e.ty)
+            let of_program = item.kind == Kind.Declared && h.decls.module(h.decls.rows[checked item.a.to_usize()]) != decls.STD
+            hint.push_str(if of_program { "add `@derive(Copyable)` to the type, or write an `impl Copyable`" } else { "add `impl Trait for Type { ... }` for this type" })
+            return h.with_copy_fix(Report.hinted(Code.E0015, text.as_str(), hint.as_str(), span), e.number, s, all)
+        }
+        Wrong.ReadOnlyElement => {
+            code = Code.E0008
+            text.push_str("cannot mutate immutable place: `q[i]` only reads an element of a `Deque`")
+            hint.push_str("use `q.value_mut(i)`")
+        }
+        Wrong.TakesColumn => {
+            code = Code.E0011
+            text.push_str("cannot move an element out of a temporary `List` by index")
+            hint.push_str("put it in a variable first, then take the element out with a method or copy it with `.copy()`")
+        }
+        Wrong.NoOperator => {
+            code = Code.E0022
+            text.write_format(f"binary operator `{OPERATORS[checked e.number.to_usize()]}` is not implemented for `{ty}` (implement trait `{name}`)")
+            hint.push_str(NEEDS_NUMBER)
+        }
+        Wrong.NoUnary => {
+            code = Code.E0022
+            let sign = if e.name == names.NEG { "-" } else { "!" }
+            text.write_format(f"cannot apply unary `{sign}` to `{ty}` (implement trait `{name}`)")
+            hint.push_str(NEEDS_NUMBER)
+        }
+        Wrong.IndexTraitType => text.write_format(f"index type mismatch: expected `{ty}`, found `{ty2}`"),
+        Wrong.NewValueReturned => {
+            code = Code.E0024
+            text.write_format(f"this function returns a second-class place (`{ty}`), but this is a new value")
+            hint.push_str("end the body in a variable, field, element or place result that belongs to a parameter, or return the type without `let` or `inout`")
+        }
+        Wrong.PlaceType => text.write_format(f"return type mismatch: expected `{ty}`, found `{ty2}`"),
+        Wrong.WholeReturned => {
+            code = Code.E0037
+            text.push_str("cannot return a whole element of `@soa` `List[T]` as a place (fields are stored in separate arrays; return a field such as `ps[i].field`)")
+            hint.push_str(ON_COLUMNS)
+        }
+        Wrong.ByValue => {
+            code = Code.E0024
+            text.write_format(f"cannot return a second-class place inside `{name}`: a parameter of type `{ty}` is passed by value")
+            hint.push_str("return the value itself, or take the parameter as `inout`")
+        }
+        Wrong.PassedOn => {
+            code = Code.E0008
+            text.write_format(f"cannot pass immutable `{name}` on as an `inout` place")
+            hint.push_str("take the parameter as `inout`, or return `let T`")
         }
         Wrong.RequiresBool => text.write_format(f"type mismatch: `requires` needs a `bool`, found `{ty}`"),
         _ => {

@@ -5,6 +5,7 @@ use check.exprs
 use check.reports
 use check.reports.BodyError
 use check.reports.Wrong
+use check.methods.Written
 use decls.STD
 use files.File
 use heads.Fail
@@ -12,6 +13,7 @@ use heads.Heads
 use heads.Sources
 use hir.Op
 use lookup
+use lookup.Found
 use names
 use tree
 use tree.NodeKind
@@ -40,12 +42,12 @@ fn needed(from: u32, to: u32) -> u32 {
 }
 
 impl Checker {
-    // `x.name()` with one of these names. `count` is the number of arguments.
-    pub fn cast(inout self, inout h: Heads, s: Sources, f: File, id: u32, node: tree.Node, name: u32, count: u32) -> Result[u32, Fail] {
+    // `x.name()` with one of these names.
+    pub fn cast(inout self, inout h: Heads, s: Sources, f: File, c: Written, node: tree.Node) -> Result[u32, Fail] {
+        let (name, count) = (c.name, c.count)
         let number = name - names.FIRST_CAST
         let (mode, to) = (number / names.CAST_TYPES, types.CHAR + number % names.CAST_TYPES)
-        // It has errors of its own.
-        if self.node(f, node.a).kind == NodeKind.FStr { return Err(Fail.Open) }
+        let before = self.counts()
         let r = self.expr(&h, s, f, node.a, NONE)
         if r.is_err() {
             // Rust looks at the arguments first, if the program has no such method.
@@ -56,11 +58,12 @@ impl Checker {
         let made = r?
         let from = self.ty(made)
         // A method of the program with this name comes first.
-        match lookup.find(h, s, self.module, from, name)? {
-            lookup.Found.Nothing => {}
-            lookup.Found.One(method) => { if h.decls.module(h.decls.rows[checked method.row.to_usize()]) != STD || from == types.BOOL { return Err(Fail.Open) } }
-            lookup.Found.Several(_) => return Err(Fail.Open),
+        let is_method = match lookup.find(h, s, self.module, from, name)? {
+            Found.Nothing => false,
+            Found.One(method) => h.decls.module(h.decls.rows[checked method.row.to_usize()]) != STD || from == types.BOOL,
+            Found.Several(_) => true,
         }
+        if is_method { return self.on_value(&h, s, f, c, made, before) }
         var e = BodyError.new(Wrong.CastArgs, node.first, node.last)
         e.name = name
         e.ty = from
@@ -81,7 +84,7 @@ impl Checker {
             return Err(self.fail(e))
         }
         if mode == TRYING {
-            let ty = h.with_types(s, self.place(), id, self.std.option, [to][..])?
+            let ty = h.with_types(s, self.place(), c.id, self.std.option, [to][..])?
             return Ok(self.add(Op.TryCast, made, 0, ty, node))
         }
         Ok(self.add(if mode == NORMAL { Op.Cast } else if mode == WRAPPING { Op.WrappingCast } else { Op.TruncatedCast }, made, 0, to, node))

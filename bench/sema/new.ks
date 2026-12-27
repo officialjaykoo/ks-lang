@@ -337,6 +337,25 @@ fn methods_of(h: Heads, program: loader.Program, all: Names) -> Map[String, u32]
     found
 }
 
+// Those of traits: `of module::Trait.name type`.
+fn push_methods_of_traits(inout reader: Reader, s: Sources, inout found: Map[String, u32]) {
+    for id in 0..reader.heads.decls.rows.len().wrapping_to_u32() {
+        let row = reader.heads.decls.rows[checked id.to_usize()]
+        if row.kind != NodeKind.Fn || row.owner == tree.NONE || reader.heads.decls.module(row) == decls.STD || !reader.heads.is_alone(s, id) { continue }
+        if reader.heads.decls.rows[checked row.owner.to_usize()].kind != NodeKind.Impl || reader.heads.of(row.owner).is_empty() { continue }
+        let of = reader.heads.trait_of(s, row.owner)
+        if of == tree.NONE { continue }
+        let method = reader.heads.method_of(of, row.name)
+        if method == tree.NONE { continue }
+        reader.heads.pool.start()
+        reader.heads.pool.push(reader.heads.of(row.owner)[checked 0])
+        let item = reader.heads.pool.end(Kind.FnItem, method)
+        var name = String.new()
+        reader.push_function(item, &name)
+        let _ = found.insert(move name, id)
+    }
+}
+
 // What `sema-rust` lists about each program of a pack.
 @derive(Copy, Eq)
 enum Listed { Heads, Bodies }
@@ -391,6 +410,7 @@ fn lists_back(io: Io, what: Listed, pack: Str, list: Str) {
             }
         }
         methods = methods_of(reader.heads, sources.program, reader.all)
+        push_methods_of_traits(&reader, sources, &methods)
     }
     io.print(buf.as_str())
 }

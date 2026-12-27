@@ -191,7 +191,7 @@ fn impl_applies(inout h: Heads, s: Sources, of: u32, ty: u32, inout seen: List[u
 }
 
 // Type argument `number` of a type, for the type parameters of an impl for it.
-fn arg_of(h: Heads, ty: u32, number: usize) -> u32 {
+pub fn arg_of(h: Heads, ty: u32, number: usize) -> u32 {
     let item = h.pool.item(ty)
     if item.kind == Kind.Declared || item.kind == Kind.Tuple {
         let list = h.pool.list(item)

@@ -233,9 +233,10 @@ impl Writer {
                 if body.node(node.a).op == Op.Local {
                     self.expr(reader, file, part, body, node.a)
                 } else {
-                    // Rust has a place around the call.
-                    self.one("(call_place ", reader, file, part, body, node.a)
-                    self.end(reader, file, part, body.node(node.a))
+                    // Rust has a place around the call, which also names the local where the pointer is kept.
+                    let call = if body.node(node.a).op == Op.Block { body.node(body.list(body.node(node.a).a + 1)[checked 0]).b } else { node.a }
+                    self.one("(call_place ", reader, file, part, body, call)
+                    self.end(reader, file, part, body.node(call))
                 }
             }
             Op.CallPlace => self.one("call_place ", reader, file, part, body, node.a),

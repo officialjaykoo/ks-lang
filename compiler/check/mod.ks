@@ -19,6 +19,7 @@ use check.casts
 use check.loops
 use check.loops.Virtual
 use check.matches
+use check.methods
 use check.matches.OpenMatch
 use decls.STD
 use files.File
@@ -176,6 +177,8 @@ pub fn check(inout h: Heads, s: Sources, all: Names) -> Bodies {
     var c = Checker.new(h, all)
     for id in h.decls.files[checked s.std.len()].first..count.wrapping_to_u32() {
         if h.decls.rows[checked id.to_usize()].kind != NodeKind.Fn || !h.is_alone(s, id) || h.state(id) != State.Right { continue }
+        // A test with parameters or a result is wrong as a whole.
+        if (h.of(id).len() != 1 || h.of(id)[checked 0] != types.UNIT) && h.has_attribute(s, id, names.TEST) { continue }
         let at = h.spot(s, id)
         if s.file(at.which).tree.number(at.part, at.decl.b + 3) == NONE { continue }
         c.start(h, id, at.which, at.part)

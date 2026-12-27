@@ -2,6 +2,7 @@
 
 use check
 use check.Checker
+use check.calls
 use check.reports
 use check.reports.BodyError
 use check.reports.Wrong
@@ -117,9 +118,11 @@ impl Checker {
     // An expression where the type `want` is needed, or anything if that is `NONE`. The type can still be another one.
     pub fn expr(inout self, inout h: Heads, s: Sources, f: File, id: u32, want: u32) -> Result[u32, Fail] {
         if want != NONE {
-            // Functions that return a place, and elements that an iterator lends.
             let kind = h.pool.item(want).kind
-            if kind == Kind.LetPlace || kind == Kind.InoutPlace { return Err(Fail.Open) }
+            if (kind == Kind.LetPlace || kind == Kind.InoutPlace) && !is_control_flow(self.node(f, id).kind) {
+                // An element that an iterator lends is the other one.
+                return if want == self.body.result { self.returned_place(&h, s, f, id, want) } else { Err(Fail.Open) }
+            }
         }
         let made = self.expr_value(&h, s, f, id, want)?
         if self.ends_here(made) { return Ok(self.never_as(&h, made, if want == NONE { types.UNIT } else { want })) }
@@ -179,15 +182,15 @@ impl Checker {
             NodeKind.Str => Ok(self.add(Op.Str, 0, 0, types.STR, node)),
             NodeKind.Unit => Ok(self.add(Op.Unit, 0, 0, types.UNIT, node)),
             NodeKind.FStr => Err(self.wrong(Wrong.FStr, node)),
-            NodeKind.Name => self.name(&h, s, node),
+            NodeKind.Name => self.name(&h, s, f, id, node, want),
             NodeKind.Checked => {
                 let made = self.expr(&h, s, f, node.a, want)?
                 let inner = self.body.node(made)
                 let at = tree.Node(kind: NodeKind.Checked, first: inner.first, last: inner.last, a: 0, b: 0)
                 Ok(self.add(Op.Checked, made, 0, inner.ty, at))
             }
-            NodeKind.Neg => self.unary(&h, s, f, node, want),
-            NodeKind.Not => self.unary(&h, s, f, node, want),
+            NodeKind.Neg => self.unary(&h, s, f, id, node, want),
+            NodeKind.Not => self.unary(&h, s, f, id, node, want),
             NodeKind.If => self.if_else(&h, s, f, node, want),
             NodeKind.Block => self.block(&h, s, f, id, want),
             NodeKind.ValueBlock => self.block(&h, s, f, id, want),
@@ -207,7 +210,7 @@ impl Checker {
             NodeKind.Match => self.match_value(&h, s, f, node, want),
             NodeKind.Field => self.member(&h, s, f, id, node, want),
             NodeKind.TupleField => self.tuple_part(&h, s, f, node),
-            NodeKind.Index => self.index(&h, s, f, node),
+            NodeKind.Index => self.index(&h, s, f, id, node),
             NodeKind.Slice => self.slice(&h, s, f, node),
             NodeKind.Tuple => self.tuple(&h, s, f, node, want),
             NodeKind.Array => self.array(&h, s, f, node, want),
@@ -226,7 +229,7 @@ impl Checker {
             }
             _ => {
                 let op = operator(node.kind)
-                if op < 18 { self.binary(&h, s, f, node, op, want) } else { Err(Fail.Open) }
+                if op < 18 { self.binary(&h, s, f, id, node, op, want) } else { Err(Fail.Open) }
             }
         }
     }
@@ -260,14 +263,20 @@ impl Checker {
         Ok(made)
     }
 
-    fn name(inout self, inout h: Heads, s: Sources, node: tree.Node) -> Result[u32, Fail] {
+    fn name(inout self, inout h: Heads, s: Sources, f: File, id: u32, node: tree.Node, want: u32) -> Result[u32, Fail] {
         let name = node.a
         match self.use_local(name) {
             Some(id) => return self.local_place(h, id, node),
             None => {}
         }
         let _ = h.find_constant(s, self.place(), NONE, name, names.NO_NAME)?
-        if name >= names.SOME && name <= names.ERR { return Err(Fail.Open) }
+        if name >= names.SOME && name <= names.ERR {
+            let row = if name <= names.NONE_VARIANT { self.std.option } else { self.std.result }
+            match h.member_of(s, row, name) {
+                Some(variant) => return self.unit_variant(&h, s, f, id, row, variant, calls.Named(qualifier: names.NO_NAME, name: name, from: 0, count: 0), want),
+                None => return Err(Fail.Open),
+            }
+        }
         let of = variant_owner(h, s, self.which, name)
         if of != names.NO_NAME {
             var e = BodyError.new(Wrong.Unqualified, node.first, node.last)
@@ -305,14 +314,13 @@ impl Checker {
         found != NONE && h.decls.rows[checked found.to_usize()].kind == NodeKind.Fn
     }
 
-    fn unary(inout self, inout h: Heads, s: Sources, f: File, node: tree.Node, want: u32) -> Result[u32, Fail] {
+    fn unary(inout self, inout h: Heads, s: Sources, f: File, id: u32, node: tree.Node, want: u32) -> Result[u32, Fail] {
         let inner = self.node(f, node.a)
         let is_neg = node.kind == NodeKind.Neg
         let made = if is_neg && inner.kind == NodeKind.Int { self.int(f, inner, true, want)? } else { self.expr(&h, s, f, node.a, want)? }
         let ty = self.ty(made)
         let is_plain = if is_neg { is_signed(ty) || is_float(ty) } else { ty == types.BOOL || is_int(ty) }
-        // Traits with operators, and `Simd`.
-        if !is_plain { return Err(Fail.Open) }
+        if !is_plain { return if is_lanes(h.pool.item(ty).kind) { Err(Fail.Open) } else { self.unary_call(&h, s, id, node, made) } }
         Ok(self.add(if is_neg { Op.Neg } else { Op.Not }, made, 0, ty, node))
     }
 
@@ -344,7 +352,7 @@ impl Checker {
         }
     }
 
-    fn binary(inout self, inout h: Heads, s: Sources, f: File, node: tree.Node, op: usize, want: u32) -> Result[u32, Fail] {
+    fn binary(inout self, inout h: Heads, s: Sources, f: File, id: u32, node: tree.Node, op: usize, want: u32) -> Result[u32, Fail] {
         let is_shift = node.kind == NodeKind.Shl || node.kind == NodeKind.Shr
         var hint = NONE
         if want != NONE && (is_number(want) || (!is_shift && is_lanes(h.pool.item(want).kind))) { hint = want }
@@ -374,8 +382,7 @@ impl Checker {
         }
         let made = BINARY[checked op]
         let is_logical = made == Op.And || made == Op.Or
-        // The operators of traits.
-        if !is_logical && has_operator_traits(h.pool.item(ty).kind, ty) { return Err(Fail.Open) }
+        if !is_logical && has_operator_traits(h.pool.item(ty).kind, ty) { return self.operator_call(&h, s, id, node, op, l, r) }
         let _ = self.check_compared(h, f, made, l, r, node)?
         if op < 5 {
             if !is_number(ty) { return Err(self.wrong(Wrong.Arithmetic, node)) }
@@ -451,6 +458,22 @@ impl Checker {
         let made = self.owned(&h, s, f, node.a, result, reports.RETURN)?
         if self.ty(made) != result { return Err(self.mismatch(h, f, node.a, result, made, reports.RETURN)) }
         Ok(self.add(Op.Return, made, 0, result, node))
+    }
+}
+
+// Those whose parts have the type that is wanted of all.
+fn is_control_flow(kind: NodeKind) -> bool {
+    match kind {
+        NodeKind.If => true,
+        NodeKind.Match => true,
+        NodeKind.Block => true,
+        NodeKind.ValueBlock => true,
+        NodeKind.Unsafe => true,
+        NodeKind.Relaxed => true,
+        NodeKind.Return => true,
+        NodeKind.Break => true,
+        NodeKind.Continue => true,
+        _ => false,
     }
 }
 

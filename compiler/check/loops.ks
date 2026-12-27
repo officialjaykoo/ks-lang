@@ -159,7 +159,11 @@ impl Checker {
         for i in 0..names_of.count { self.check_variable(node, f.tree.number(self.part, names_of.from + i))? }
         let at = self.node(f, value)
         if !names_of.is_tuple && at.kind == NodeKind.MethodCall && f.tree.number(self.part, at.b) == names.ITER && f.tree.number(self.part, at.b + 1) == 0 && f.tree.number(self.part, at.b + 2) == 0 {
-            return self.for_iter(&h, s, f, node, at, names_of)
+            let before = self.counts()
+            match self.for_iter(&h, s, f, node, at, names_of)? {
+                Some(made) => return Ok(made),
+                None => self.back_to(before),
+            }
         }
         let made = self.expr(&h, s, f, value, NONE)?
         let ty = self.ty(made)
@@ -190,16 +194,15 @@ impl Checker {
         node.op != Op.Local
     }
 
-    // `for x in xs.iter()`: over elements that are not `Copy`, that is the loop over `xs`.
-    fn for_iter(inout self, inout h: Heads, s: Sources, f: File, node: tree.Node, at: tree.Node, names_of: Pattern) -> Result[u32, Fail] {
-        let made = self.expr(&h, s, f, at.a, NONE)?
+    // `for x in xs.iter()`: over elements that are not `Copy`, that is the loop over `xs`. `None` if `iter` is a method like any other here.
+    fn for_iter(inout self, inout h: Heads, s: Sources, f: File, node: tree.Node, at: tree.Node, names_of: Pattern) -> Result[Option[u32], Fail] {
+        let made = self.first_check(&h, s, f, at.a, NONE)?
         let ty = self.ty(made)
         let item = h.pool.item(ty)
         let of = if self.is_list(h, ty) { h.pool.list(item)[checked 0] } else if item.kind == Kind.Slice || item.kind == Kind.SliceMut { item.a } else { NONE }
-        // A method like any other.
-        if of == NONE || !self.is_place(made) || self.is_from_call(made) || !self.is_std_method(h, s, ty, names.ITER)? { return Err(Fail.Open) }
-        if !self.has_columns(h, s, ty) && h.is_copy(s, of) != Answer.No { return Err(Fail.Open) }
-        self.for_place(&h, s, f, node, at, names_of, made, false)
+        if of == NONE || !self.is_place(made) || self.is_from_call(made) || !self.is_std_method(h, s, ty, names.ITER)? { return Ok(None) }
+        if !self.has_columns(h, s, ty) && h.is_copy(s, of) != Answer.No { return Ok(None) }
+        Ok(Some(self.for_place(&h, s, f, node, at, names_of, made, false)?))
     }
 
     fn is_std_method(self, h: Heads, s: Sources, ty: u32, name: u32) -> Result[bool, Fail] {

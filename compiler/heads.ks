@@ -869,16 +869,21 @@ impl Heads {
             let bound = if kind == ErrorKind.NoTrait { self.decls.rows[checked other.to_usize()].name } else { NONE }
             var fix = NONE
             if kind == ErrorKind.NotCopy || ((bound == names.COPY || bound == names.COPYABLE) && self.lang(s, other).0 == bound) {
-                let rows = copies.lacking(&self, s, at.module, ty)?
-                if !rows.is_empty() {
-                    fix = self.fixes.len().wrapping_to_u32()
-                    self.fixes.push(rows.len().wrapping_to_u32())
-                    for row in rows { self.fixes.push(row) }
-                }
+                fix = self.copy_fix(s, at.module, ty)?
             }
             self.errors.push(HeadError(from: NONE, to: NONE, kind: kind, row: at.row, node: node, name: name, other: other, ty: ty, fix: fix))
         }
         Err(Fail.Reported)
+    }
+
+    // Which types of the program need `@derive(Copy)` so that `ty` is `Copy`, for `with_copy_fix`. `NONE` if that is not enough.
+    pub fn copy_fix(inout self, s: Sources, module: u32, ty: u32) -> Result[u32, Fail] {
+        let rows = copies.lacking(&self, s, module, ty)?
+        if rows.is_empty() { return Ok(NONE) }
+        let fix = self.fixes.len().wrapping_to_u32()
+        self.fixes.push(rows.len().wrapping_to_u32())
+        for row in rows { self.fixes.push(row) }
+        Ok(fix)
     }
 
     // Whether the text of a type has the name of a declaration that is wrong.
@@ -1483,7 +1488,7 @@ impl Heads {
     }
 
     // An argument of a declaration: a type, or a value.
-    fn argument(inout self, s: Sources, file: File, at: Place, id: u32) -> Result[u32, Fail] {
+    pub fn argument(inout self, s: Sources, file: File, at: Place, id: u32) -> Result[u32, Fail] {
         let node = file.tree.node(at.part, id)
         if node.kind == NodeKind.ConstInt { return Ok(self.pool.int(types.USIZE, tree.join_u64(node.a, node.b).to_u128())) }
         if !is_type_node(node.kind) { return Err(Fail.Open) }
@@ -1707,7 +1712,7 @@ impl Heads {
             self.pool.start()
             for i in base..self.parts.len() { self.pool.push(self.parts[checked i]) }
             let ty = self.pool.end(Kind.Declared, row)
-            if self.size_of(ty) == Size.Unknown { self.check_args(s, at, id, ty)? }
+            if self.size_of(ty) == Size.Unknown { self.check_args(s, at, id, row, ty)? }
         }
         let lang = self.lang(s, row).0
         if lang == names.MUTEX || lang == names.RW_LOCK {
@@ -1744,9 +1749,8 @@ impl Heads {
         Ok(ty)
     }
 
-    // Whether type arguments fulfil the bounds of the declaration of `ty`, the type with them.
-    fn check_args(inout self, s: Sources, at: Place, id: u32, ty: u32) -> Result[(), Fail] {
-        let row = self.pool.item(ty).a
+    // Whether the arguments of a type fulfil the bounds of its declaration, or of an impl for it.
+    pub fn check_args(inout self, s: Sources, at: Place, id: u32, row: u32, ty: u32) -> Result[(), Fail] {
         let of = self.spot(s, row)
         let module = self.decls.module(self.decls.rows[checked row.to_usize()])
         let (from, generics) = s.file(of.which).tree.generics(of.part, of.decl)
@@ -1754,8 +1758,9 @@ impl Heads {
         for g in 0..generics {
             let generic = s.file(of.which).tree.node(of.part, s.file(of.which).tree.number(of.part, from + g))
             if generic.kind == NodeKind.AssocBound { continue }
-            let arg = self.pool.list(self.pool.item(ty))[checked number]
+            let arg = bounds.arg_of(self, ty, number)
             number += 1
+            if arg == NONE { return Err(Fail.Open) }
             if generic.kind == NodeKind.ComptimeGeneric {
                 if self.is_type_arg(s, arg) { self.lacks(s, at, ErrorKind.NoValue, id, generic.a, NONE, arg)? }
                 continue
@@ -1771,17 +1776,36 @@ impl Heads {
         }
         for g in 0..generics {
             let bound = s.file(of.which).tree.node(of.part, s.file(of.which).tree.number(of.part, from + g))
-            if bound.kind == NodeKind.AssocBound { self.check_assoc_arg(s, at, id, ty, of, module, bound)? }
+            if bound.kind == NodeKind.AssocBound { self.check_assoc_arg(s, at, id, row, ty, of, module, bound)? }
+        }
+        Ok(())
+    }
+
+    // The same where the type derives the trait: each parameter has to have it too.
+    pub fn check_derive_args(inout self, s: Sources, at: Place, id: u32, of_trait: u32, ty: u32) -> Result[(), Fail] {
+        let row = self.pool.item(ty).a
+        let of = self.spot(s, row)
+        let (from, generics) = s.file(of.which).tree.generics(of.part, of.decl)
+        let eq = self.decls.std_item(names.EQ)
+        var number = 0usize
+        for g in 0..generics {
+            let generic = s.file(of.which).tree.node(of.part, s.file(of.which).tree.number(of.part, from + g))
+            if generic.kind == NodeKind.AssocBound { continue }
+            let arg = self.pool.list(self.pool.item(ty))[checked number]
+            number += 1
+            if generic.kind == NodeKind.ComptimeGeneric { continue }
+            if self.lang(s, of_trait).0 == names.ORD && !bounds.implements(&self, s, eq, arg)? { self.lacks(s, at, ErrorKind.NoTrait, id, generic.a, eq, arg)? }
+            if !bounds.implements(&self, s, of_trait, arg)? { self.lacks(s, at, ErrorKind.NoTrait, id, generic.a, of_trait, arg)? }
         }
         Ok(())
     }
 
     // The same for one bound of an associated type, like `I.Item: Show` or `I.Item = i64`.
-    fn check_assoc_arg(inout self, s: Sources, at: Place, id: u32, ty: u32, of: Spot, module: u32, bound: Node) -> Result[(), Fail] {
-        let row = self.pool.item(ty).a
+    fn check_assoc_arg(inout self, s: Sources, at: Place, id: u32, row: u32, ty: u32, of: Spot, module: u32, bound: Node) -> Result[(), Fail] {
         let owner_name = s.file(of.which).tree.number(of.part, bound.b)
         let owner = self.param_of(s.file(of.which), row, owner_name).1
-        let arg = self.pool.list(self.pool.item(ty))[checked owner.to_usize()]
+        let arg = bounds.arg_of(self, ty, owner.to_usize())
+        if arg == NONE { return Err(Fail.Open) }
         let there = Place(row: at.row, module: module, part: at.part, is_shown: at.is_shown, is_form: false)
         let found = self.member(s, s.file(of.which), there, id, arg, bound.a)?
         let equals = s.file(of.which).tree.number(of.part, bound.b + 1)
@@ -1795,10 +1819,7 @@ impl Heads {
                 Ok(wanted) => wanted,
                 Err(_) => return Err(Fail.Open),
             }
-            let made = match self.replaced(s, wanted, ty) {
-                Some(made) => made,
-                None => return Err(Fail.Open),
-            }
+            let made = self.put(s, wanted, Subst(module: module, row: row, of: ty, of_trait: NONE, this: NONE, imp: NONE, method: NONE, other: NONE))?
             if made != found { self.lacks_assoc(s, at, ErrorKind.AssocOther, id, owner_name, AssocError(name: bound.a, wanted: made, of: arg), found)? }
         }
         for b in 0..s.file(of.which).tree.number(of.part, bound.b + 2) {
@@ -1870,6 +1891,30 @@ impl Heads {
                 }
             }
         }
+        Ok(())
+    }
+
+    // Whether one of the arguments of the type only lends something.
+    pub fn has_view_arg(inout self, s: Sources, ty: u32) -> Result[bool, Fail] {
+        let item = self.pool.item(ty)
+        if item.kind != Kind.Declared { return Ok(false) }
+        for i in 0..self.pool.list(item).len() {
+            if self.is_second_class(s, self.pool.list(item)[checked i])? { return Ok(true) }
+        }
+        Ok(false)
+    }
+
+    // The same checks as for a type that is written, for one that came from a signature with such an argument put in.
+    pub fn check_made(inout self, s: Sources, at: Place, id: u32, ty: u32) -> Result[(), Fail] {
+        let item = self.pool.item(ty)
+        if item.kind != Kind.Declared && item.kind != Kind.Tuple { return Ok(()) }
+        for i in 0..self.pool.list(item).len() { self.check_made(s, at, id, self.pool.list(item)[checked i])? }
+        if !self.has_view_arg(s, ty)? { return Ok(()) }
+        let base = self.parts.len()
+        for i in 0..self.pool.list(item).len() { self.parts.push(self.pool.list(item)[checked i]) }
+        let made = self.declared(s, at, id, item.a, base)
+        self.parts.truncate(base)
+        let _ = made?
         Ok(())
     }
 
@@ -2907,10 +2952,14 @@ impl Heads {
         if code == Code.E0024 && hint.is_empty() { hint.push_str("use an owned type such as `List[T]` or `String` when storing in fields or returning") }
         if hint.is_empty() { return Report.new(code, text.as_str(), None, span) }
         let made = Report.hinted(code, text.as_str(), hint.as_str(), span)
-        if e.fix == NONE { made } else { made.fixed(self.derive_label(e.fix, all).as_str(), self.derive_edits(e.fix, s, all)) }
+        self.with_copy_fix(move made, e.fix, s, all)
     }
 
-    fn derive_label(self, fix: u32, all: Names) -> String {
+    pub fn with_copy_fix(self, move made: Report, fix: u32, s: Sources, all: Names) -> Report {
+        if fix == NONE { made } else { made.fixed(self.derive_label(fix, all).as_str(), self.derive_edits(fix, s, all)) }
+    }
+
+    pub fn derive_label(self, fix: u32, all: Names) -> String {
         var label = "add `@derive(Copy)` to `".to_string()
         for i in 0..self.fixes[checked fix.to_usize()] {
             if i > 0 { label.push_str("` and `") }
@@ -2971,6 +3020,8 @@ fn is_word_byte(b: u8) -> bool {
 }
 
 pub fn has_word(text: Str, word: Str) -> bool {
+    // An impl can be for a type without a name.
+    if word.is_empty() { return false }
     let bytes = text.as_bytes()
     var from = 0usize
     loop {

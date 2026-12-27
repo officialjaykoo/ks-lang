@@ -6,6 +6,7 @@ use check
 use check.Checker
 use check.calls.MarkedArg
 use check.exprs
+use check.loops
 use check.reports
 use check.reports.BodyError
 use check.reports.Wrong
@@ -17,6 +18,8 @@ use hir
 use hir.Fact
 use hir.Op
 use hir.Term
+use impls
+use names
 use tree
 use tree.NodeKind
 use tree.NONE
@@ -24,6 +27,9 @@ use types
 use types.Kind
 
 // Larger factors and numbers are not worth it, and with these no sum can overflow.
+// What `len_field` returns if it is no number of a field.
+comptime let IN_VIEW: u32 = 0xFFFF_FFFE
+comptime let NO_LEN: u32 = 0xFFFF_FFFF
 comptime let MAX_FACTOR: i128 = 0x10_0000
 comptime let MAX_NUMBER: i128 = 0x1_0000_0000_0000_0000
 
@@ -153,6 +159,24 @@ impl Checker {
             one.terms.push(move term)
             return Ok(one)
         }
+        if node.op == Op.Call {
+            let field = self.len_field(h, node.a)
+            let list = self.body.list(node.b)[checked 0]
+            if field != NO_LEN && self.is_place(list) {
+                var term = self.param_term(list)?
+                if field == IN_VIEW {
+                    term.kind = hir.IS_LEN
+                } else {
+                    // The path is the last one.
+                    self.body.paths.push(field)
+                    self.body.paths[checked term.path.to_usize()] += 1
+                    if h.pool.item(self.ty(list)).a == self.std.bytes { term.kind = hir.IS_LEN }
+                }
+                var one = Linear.number(0)
+                one.terms.push(move term)
+                return Ok(one)
+            }
+        }
         if node.op != Op.Add && node.op != Op.Sub && node.op != Op.Mul { return Err(self.at_node(if node.op == Op.Call || node.op == Op.CallBuiltin { Wrong.NoLen } else { Wrong.NoProofValue }, id)) }
         let a = self.linear(h, node.a)?
         let b = self.linear(h, node.b)?
@@ -167,6 +191,16 @@ impl Checker {
             return Err(self.at_node(Wrong.NoNumber, id))
         }
         if fits { Ok(sum) } else { Err(self.at_node(Wrong.TooLargeToProve, id)) }
+    }
+
+    // Where a type keeps what its method `len` returns, for the `FnItem` of that: `IN_VIEW`, or the number of a field. `NO_LEN` for all
+    // others.
+    fn len_field(self, h: Heads, callee: u32) -> u32 {
+        let row = h.pool.item(callee).a
+        for head in [impls.SLICE, impls.SLICE_MUT, self.std.list][..] { if row == loops.std_method(h, head, names.LEN) { return IN_VIEW } }
+        if row == loops.std_method(h, self.std.bytes, names.LEN) { return 0 }
+        // Behind the pointer and the first index.
+        if row == loops.std_method(h, self.std.deque, names.LEN) { 2 } else { NO_LEN }
     }
 
     // A parameter, or a field of one.

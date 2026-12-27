@@ -32,7 +32,7 @@ pub comptime let CONST: u32 = 42
 pub comptime let LAST_RESERVED: u32 = 49
 
 // And names that the parser looks for, and from `std` on the type checker.
-comptime let KNOWN: Array[Str, 136] = [
+comptime let KNOWN: Array[Str, 213] = [
     "_", "str", "mut", "Sendable", "Sync",
     "bool", "char", "i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize", "f32", "f64",
     "checked", "requires", "width", "grain", "reduce", "min", "max", "fast_math", "relaxed",
@@ -50,13 +50,19 @@ comptime let KNOWN: Array[Str, 136] = [
     "sqrt", "ptr_of", "cold_path", "compile_error", "par_set_threads", "par_num_threads", "thread_spawn", "args",
     "Bytes", "Deque", "as_str", "as_slice", "Iter", "iter", "next", "into_iter", "len", "__shield_open",
     "__slice_raw_ptr", "__slice_mut_raw_ptr", "__slice_len", "__slice_mut_len", "__ptr_read_at", "__ptr_offset_usize",
+    "add", "sub", "mul", "div", "rem", "bitand", "bitor", "bitxor", "not", "shl", "shr", "neg", "eq", "lt", "index", "value", "swap_remove", "filled", "new", "BlockingIo", "IocpIo", "from_utf8", "env",
+    "is_empty", "capacity", "reserve", "push", "pop", "set", "swap", "truncate", "clear", "with_capacity",
+    "get", "has_key", "remove", "contains", "get_str", "has_key_str", "remove_str", "contains_str", "Map", "Set",
+    "with_ref", "with_mut", "get_mut", "make_mut", "start", "spawn", "alloc", "alloc_id", "alloc_slice", "Region",
+    "write_format", "eprint", "eprintln", "show", "debug", "wait", "cancel", "is_done", "read_with", "byte_len",
+    "map", "filter", "enumerate", "zip", "take", "skip", "chain", "fold", "sum", "count", "any", "all", "find", "collect",
 ]
 
 // The methods that turn one number into another, behind them: each of these for `char` and the types from `i8` to `f64`.
 comptime let CASTS: Array[Str, 4] = ["to_", "wrapping_to_", "truncated_to_", "try_to_"]
 pub comptime let CAST_TYPES: u32 = 15
-pub comptime let FIRST_CAST: u32 = 186
-pub comptime let LAST_CAST: u32 = 245
+pub comptime let FIRST_CAST: u32 = 263
+pub comptime let LAST_CAST: u32 = 322
 pub comptime let UNDERSCORE: u32 = 50
 pub comptime let STR: u32 = 51
 pub comptime let MUT: u32 = 52
@@ -167,6 +173,48 @@ pub comptime let SLICE_LEN: u32 = 182
 pub comptime let SLICE_MUT_LEN: u32 = 183
 pub comptime let PTR_READ_AT: u32 = 184
 pub comptime let PTR_OFFSET_USIZE: u32 = 185
+// From `add` to `neg` are the methods of the traits from `Add` to `Neg`.
+pub comptime let ADD_METHOD: u32 = 186
+pub comptime let EQ_METHOD: u32 = 198
+pub comptime let LT_METHOD: u32 = 199
+pub comptime let INDEX_METHOD: u32 = 200
+pub comptime let VALUE: u32 = 201
+pub comptime let SWAP_REMOVE: u32 = 202
+pub comptime let FILLED: u32 = 203
+pub comptime let NEW: u32 = 204
+pub comptime let BLOCKING_IO: u32 = 205
+pub comptime let IOCP_IO: u32 = 206
+pub comptime let FROM_UTF8: u32 = 207
+pub comptime let ENV: u32 = 208
+// With `len`, from `is_empty` to `with_capacity` are the methods that a `List` of a `@soa` type has.
+pub comptime let IS_EMPTY: u32 = 209
+pub comptime let SET_METHOD: u32 = 214
+pub comptime let WITH_CAPACITY: u32 = 218
+// Four methods of maps and sets, and what they are called with a `Str` for a key that is a `String`.
+pub comptime let GET: u32 = 219
+pub comptime let HAS_KEY: u32 = 220
+pub comptime let REMOVE: u32 = 221
+pub comptime let CONTAINS: u32 = 222
+pub comptime let GET_STR: u32 = 223
+pub comptime let MAP: u32 = 227
+pub comptime let SET: u32 = 228
+// From `with_ref` to `alloc_slice` are methods of std with rules of their own.
+pub comptime let WITH_REF: u32 = 229
+pub comptime let WITH_MUT: u32 = 230
+pub comptime let ALLOC_SLICE: u32 = 237
+pub comptime let REGION: u32 = 238
+pub comptime let WRITE_FORMAT: u32 = 239
+pub comptime let EPRINT: u32 = 240
+pub comptime let EPRINTLN: u32 = 241
+pub comptime let SHOW_METHOD: u32 = 242
+pub comptime let DEBUG_METHOD: u32 = 243
+pub comptime let WAIT: u32 = 244
+pub comptime let IS_DONE: u32 = 246
+pub comptime let READ_WITH: u32 = 247
+pub comptime let BYTE_LEN: u32 = 248
+// From `map` to `collect` are the methods that every iterator has.
+pub comptime let FIRST_OF_ITER: u32 = 249
+pub comptime let LAST_OF_ITER: u32 = 262
 
 // Whether a name can only be used and not declared.
 pub fn is_reserved(id: u32) -> bool {
