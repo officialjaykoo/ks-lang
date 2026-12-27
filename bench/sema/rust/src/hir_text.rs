@@ -23,6 +23,7 @@ pub struct Functions<'a> {
 /// One function while it is written.
 struct Writer<'a> {
     of: &'a Functions<'a>,
+    id: usize,
     f: &'a HirFn,
     out: String,
     numbers: HashMap<usize, usize>,
@@ -65,7 +66,7 @@ impl<'a> Functions<'a> {
             let of_trait = self.hir.origins.trait_methods.get(id);
             let is_whole = of_trait.map_or(args.is_empty(), |m| m.args.is_empty() && !m.is_default && m.module != 0);
             let Some(f) = self.hir.functions.get(*id).filter(|_| is_whole && *module != 0) else { continue };
-            lines.push(format!("fn {}\t{}", self.names[id], Writer { of: self, f, out: String::new(), numbers: HashMap::new() }.function()));
+            lines.push(format!("fn {}\t{}", self.names[id], Writer { of: self, id: *id, f, out: String::new(), numbers: HashMap::new() }.function()));
         }
         lines.sort();
         lines
@@ -81,6 +82,15 @@ impl Writer<'_> {
         }
         let ret = self.of.types.text(&self.f.ret_ty);
         write!(self.out, "-> {ret} ").expect("a string takes all");
+        for fact in self.of.hir.requires.get(&self.id).into_iter().flatten().flat_map(|r| &r.facts) {
+            write!(self.out, "requires {} >=", fact.max).expect("a string takes all");
+            for (term, factor) in &fact.terms {
+                write!(self.out, " {factor}*{}", term.param).expect("a string takes all");
+                term.fields.iter().for_each(|f| write!(self.out, ".{f}").expect("a string takes all"));
+                self.out.push_str(if term.is_len { " len" } else if term.is_zero { " zero" } else { "" });
+            }
+            self.out.push_str("; ");
+        }
         self.block(&self.f.body);
         self.out
     }

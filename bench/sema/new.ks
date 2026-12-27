@@ -73,7 +73,7 @@ fn kind_of(kind: NodeKind) -> Str {
 
 // Whether all errors that Rust has in the head of a part are checked. Whoever builds a check of the kind says so here. Heads
 // with type parameters wait for the uses in bodies, and those with attributes for the checks of attributes.
-fn is_done(h: Heads, s: Sources, m: loader.Module, part: tree.Part, id: u32) -> bool {
+fn is_done(h: Heads, s: Sources, of_bodies: Bodies, m: loader.Module, part: tree.Part, id: u32) -> bool {
     let row = h.decls.rows[checked id.to_usize()]
     let root = m.file.tree.node(part, part.node_count - 1)
     if root.kind == NodeKind.Item && m.file.tree.number(part, root.b + 1) > 0 { return false }
@@ -91,7 +91,8 @@ fn is_done(h: Heads, s: Sources, m: loader.Module, part: tree.Part, id: u32) -> 
     if row.kind == NodeKind.Trait { return true }
     if row.kind != NodeKind.AssocType && row.kind != NodeKind.Type && row.kind != NodeKind.Enum && row.kind != NodeKind.Fn { return false }
     if row.flags & decls.WRONG != 0 { return true }
-    if row.kind == NodeKind.Fn && has_requires(m.file.tree, part) { return false }
+    // The condition is checked with the body.
+    if row.kind == NodeKind.Fn && has_requires(m.file.tree, part) && body_state(h, s, of_bodies, id) == "open" { return false }
     let state = h.state(id)
     h.is_alone(s, id) && (state == State.Right || state == State.Wrong)
 }
@@ -163,7 +164,7 @@ fn push_areas(h: Heads, s: Sources, of_bodies: Bodies, m: loader.Module, first: 
                 head_end = m.file.span(part, block.first, block.last, all).start
             }
         }
-        push_area(if is_done(h, s, m, part, first + i.wrapping_to_u32()) { "done" } else { "open" }, kind_of(kind), path, start, head_end, &buf)
+        push_area(if is_done(h, s, of_bodies, m, part, first + i.wrapping_to_u32()) { "done" } else { "open" }, kind_of(kind), path, start, head_end, &buf)
         if head_end < end { push_area(body_state(h, s, of_bodies, first + i.wrapping_to_u32()), "body", path, head_end, end, &buf) }
     }
 }
@@ -434,9 +435,9 @@ fn main() {
             found.check(sources)
             var of_heads = of_impls.reports(found, sources, all)
             of_methods.push_reports(found, sources, all, &of_heads)
-            let of_bodies = check.check(&found, sources, all)
+            var of_bodies = check.check(&found, sources, all)
             var in_bodies = List[(usize, Report)].new()
-            reports.push_reports(of_bodies.errors, found, sources, all, &in_bodies)
+            reports.push_reports(&of_bodies, of_impls, found, sources, all, &in_bodies)
             for (module, report) in found.reports(sources, all, move of_heads, move in_bodies).into_iter() {
                 push_error(sources.program.modules[checked module].path.as_str(), report, &buf)
             }

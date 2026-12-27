@@ -123,7 +123,12 @@ impl Checker {
         }
         let made = self.expr_value(&h, s, f, id, want)?
         if self.ends_here(made) { return Ok(self.never_as(&h, made, if want == NONE { types.UNIT } else { want })) }
-        Ok(made)
+        let node = self.body.node(made)
+        if node.op != Op.Call && node.op != Op.Try { return Ok(made) }
+        // A function that returns a place.
+        let item = h.pool.item(node.ty)
+        if item.kind != Kind.LetPlace && item.kind != Kind.InoutPlace { return Ok(made) }
+        Ok(self.add(Op.Deref, made, 0, item.a, tree.Node(kind: NodeKind.Call, first: node.first, last: node.last, a: 0, b: 0)))
     }
 
     // Whether it is a call that does not come back: to a function that returns `Never`, `assert(false)`, an abort.
@@ -196,6 +201,23 @@ impl Checker {
                 Ok(self.add(Op.Relaxed, made, 0, self.ty(made), node))
             }
             NodeKind.Return => self.returned(&h, s, f, node),
+            NodeKind.Field => self.member(&h, s, f, id, node, want),
+            NodeKind.TupleField => self.tuple_part(&h, s, f, node),
+            NodeKind.Tuple => self.tuple(&h, s, f, node, want),
+            NodeKind.Array => self.array(&h, s, f, node, want),
+            NodeKind.StructLit => self.struct_node(&h, s, f, id, node, want),
+            NodeKind.Call => self.call(&h, s, f, id, node, want),
+            NodeKind.MethodCall => self.method_call(&h, s, f, id, node, want),
+            NodeKind.Move => {
+                let made = self.expr(&h, s, f, node.a, want)?
+                if !self.is_place(made) { return Ok(made) }
+                let moved = self.moved(&h, s, made, node)?
+                if self.op(moved) == Op.Move {
+                    self.body.nodes[checked moved.to_usize()].first = node.first
+                    self.body.nodes[checked moved.to_usize()].last = node.last
+                }
+                Ok(moved)
+            }
             _ => {
                 let op = operator(node.kind)
                 if op < 18 { self.binary(&h, s, f, node, op, want) } else { Err(Fail.Open) }
@@ -227,7 +249,9 @@ impl Checker {
             e.number = if is_negated { 1 } else { 0 }
             return Err(self.fail(e))
         }
-        Ok(self.add(Op.Int, 0, 0, ty, node))
+        let made = self.add(Op.Int, 0, 0, ty, node)
+        if self.in_requires && !is_negated { let _ = self.literals.insert(made, lit.value) }
+        Ok(made)
     }
 
     fn name(inout self, inout h: Heads, s: Sources, node: tree.Node) -> Result[u32, Fail] {
@@ -364,7 +388,11 @@ impl Checker {
             Some(is_taken) => {
                 self.skips_branch = true
                 if !is_taken {
-                    return if other == NONE { Ok(self.add(Op.Unit, 0, 0, types.UNIT, node)) } else { self.expr(&h, s, f, other, want) }
+                    if other == NONE { return Ok(self.add(Op.Unit, 0, 0, types.UNIT, node)) }
+                    let made = self.expr(&h, s, f, other, want)?
+                    self.body.nodes[checked made.to_usize()].first = node.first
+                    self.body.nodes[checked made.to_usize()].last = node.last
+                    return Ok(made)
                 }
                 let made = self.block(&h, s, f, block, want)?
                 if other == NONE { let _ = self.check_tail_used(&h, s, f, block, made)? }

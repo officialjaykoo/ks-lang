@@ -103,6 +103,12 @@ impl File {
         Span(start: origin + span.start, end: origin + span.end)
     }
 
+    // What is written there.
+    pub fn text(self, part: Part, first: u32, last: u32, names: Names) -> Str {
+        let span = self.span(part, first, last, names)
+        self.src[checked span.start.to_usize()..span.end.to_usize()]
+    }
+
     // The part whose member `which` is, if it is one.
     pub fn owner(self, which: usize) -> Option[usize] {
         var i = 0usize

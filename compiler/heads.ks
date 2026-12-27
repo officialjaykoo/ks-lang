@@ -124,6 +124,7 @@ pub enum ErrorKind {
     MemberCycle, // `name` of `ty` stands for itself
     NoBound, // `other` is the type parameter
     MissingUse, // `other` is the row
+    NoFnIn, // `other` is the module
     // `other` is the row, and `name` its field or variant.
     InField,
     InVariant,
@@ -136,6 +137,9 @@ pub enum ErrorKind {
 
 @derive(Copy)
 type HeadError {
+    // In a body, the first and last token of the statement that ends with it, or `NONE`; `HIDDEN` for one that is not shown.
+    from: u32,
+    to: u32,
     kind: ErrorKind,
     // Its part has the node, or it is about all of the row if that is `NONE`.
     row: u32,
@@ -194,6 +198,26 @@ pub type Spot {
     pub decl: Node,
 }
 
+// A field of a `type`, or a variant of an `enum`.
+@derive(Copy)
+pub type Member {
+    pub name: u32,
+    pub number: u32,
+    // The first of its fields in `of(row)`, and how many there are.
+    pub first: u32,
+    pub count: u32,
+    pub is_pub: bool,
+}
+
+// The members of a row, once something asked for one.
+@derive(Copy)
+type Members {
+    start: u32,
+    count: u32,
+    // The number of the first one that is private, or `NONE`.
+    private: u32,
+}
+
 // What is known about a type: one entry for each id.
 @derive(Copy, Eq, Show)
 pub enum Answer {
@@ -227,11 +251,18 @@ pub type Heads {
     results: List[HeadResult],
     lists: List[u32],
     errors: List[HeadError],
+    // By row, where each of them is in `members`, which has them in the order of the declaration.
+    member_lists: Map[u32, Members],
+    members: List[Member],
+    // By row and name: the place in `members`.
+    member_names: Map[u64, u32],
     assocs: List[AssocError],
     // Rows of types, behind their number.
     fixes: List[u32],
     // The names of types that may be wrong: that is not known, so neither is whether an error with one of them is shown.
     unsure: Set[u32],
+    // The rows of std and the views in them that there is an error for.
+    with_view: Set[u64],
     // A type whose arguments stand for the parameters of its declaration, or `NONE`.
     any: u32,
     // Types that are not whole yet: the arguments of the open ones.
@@ -252,6 +283,8 @@ pub type Heads {
     made_types: List[u32],
     made_enums: List[u32],
 }
+
+comptime let HIDDEN: u32 = 0xFFFF_FFFE
 
 // The most types that may be in each other, for one that contains itself with larger and larger arguments.
 comptime let MOST_OPEN: usize = 32
@@ -310,9 +343,13 @@ impl Heads {
             results: List[HeadResult].filled(count, HeadResult(state: State.New, start: 0, count: 0)),
             lists: List.new(),
             errors: List.new(),
+            member_lists: Map.new(),
+            members: List.new(),
+            member_names: Map.new(),
             assocs: List.new(),
             fixes: List.new(),
             unsure: Set.new(),
+            with_view: Set.new(),
             any: NONE,
             parts: List.new(),
             needs: State.Right,
@@ -585,6 +622,16 @@ impl Heads {
         true
     }
 
+    pub fn has_attribute(self, s: Sources, id: u32, name: u32) -> bool {
+        let at = self.spot(s, id)
+        let root = s.file(at.which).tree.node(at.part, at.part.node_count - 1)
+        if root.kind != NodeKind.Item { return false }
+        for a in 0..s.file(at.which).tree.number(at.part, root.b + 1) {
+            if s.file(at.which).tree.node(at.part, s.file(at.which).tree.number(at.part, root.b + 2 + a)).a == name { return true }
+        }
+        false
+    }
+
     // Whether all types are there without a use: there are no parameters, also none for `io: Io`, a function or a value.
     pub fn is_alone(self, s: Sources, id: u32) -> bool {
         let row = self.decls.rows[checked id.to_usize()]
@@ -641,6 +688,92 @@ impl Heads {
     pub fn leave_open(inout self, id: u32) {
         self.results[checked id.to_usize()].state = State.Open
         let _ = self.unsure.insert(self.decls.rows[checked id.to_usize()].name)
+    }
+
+    fn members_of(inout self, s: Sources, row: u32) -> Members {
+        match self.member_lists.get(row) {
+            Some(known) => return known,
+            None => {}
+        }
+        let at = self.spot(s, row)
+        let (from, count) = s.file(at.which).tree.inside(at.part, at.decl)
+        let of = Members(start: self.members.len().wrapping_to_u32(), count: count, private: NONE)
+        var made = of
+        var first = 0u32
+        for i in 0..count {
+            let node = s.file(at.which).tree.node(at.part, s.file(at.which).tree.number(at.part, from + i))
+            let is_pub = node.kind != NodeKind.FieldDef
+            let fields = if node.kind == NodeKind.Variant { s.file(at.which).tree.number(at.part, node.b) } else { 1 }
+            if !is_pub && made.private == NONE { made.private = i }
+            let key = row.to_u64() << 32u64 | node.a.to_u64()
+            if !self.member_names.has_key(key) { let _ = self.member_names.insert(key, of.start + i) }
+            self.members.push(Member(name: node.a, number: i, first: first, count: fields, is_pub: is_pub))
+            first += fields
+        }
+        let _ = self.member_lists.insert(row, made.copy())
+        made
+    }
+
+    // The field of a `type` or the variant of an `enum` with this name.
+    pub fn member_of(inout self, s: Sources, row: u32, name: u32) -> Option[Member] {
+        let _ = self.members_of(s, row)
+        let at = self.member_names.get(row.to_u64() << 32u64 | name.to_u64())?
+        Some(self.members[checked at.to_usize()])
+    }
+
+    // All of them, in the order of the declaration.
+    pub fn member_at(inout self, s: Sources, row: u32, number: u32) -> Member {
+        self.members[checked (self.members_of(s, row).start + number).to_usize()]
+    }
+
+    pub fn member_count(inout self, s: Sources, row: u32) -> u32 {
+        self.members_of(s, row).count
+    }
+
+    // The number of the first private field of a `type`, or `NONE`.
+    pub fn first_private(inout self, s: Sources, row: u32) -> u32 {
+        self.members_of(s, row).private
+    }
+
+    // The type of a row with these arguments, with all checks, as if it were written at the node `id`.
+    pub fn with_types(inout self, s: Sources, at: Place, id: u32, row: u32, args: Slice[u32]) -> Result[u32, Fail] {
+        let base = self.parts.len()
+        for arg in args { self.parts.push(move arg) }
+        let made = self.declared(s, at, id, row, base)
+        self.parts.truncate(base)
+        made
+    }
+
+    // The same for arguments that are written there: `count` nodes, whose numbers are at `from`.
+    pub fn with_nodes(inout self, s: Sources, file: File, at: Place, id: u32, row: u32, from: u32, count: u32) -> Result[u32, Fail] {
+        let base = self.parts.len()
+        for i in 0..count {
+            match self.argument(s, file, at, file.tree.number(at.part, from + i)) {
+                Ok(arg) => self.parts.push(arg),
+                Err(fail) => {
+                    self.parts.truncate(base)
+                    return Err(fail)
+                }
+            }
+        }
+        let made = self.declared(s, at, id, row, base)
+        self.parts.truncate(base)
+        made
+    }
+
+    // How many errors there are, for `end_errors`.
+    pub fn error_count(self) -> usize {
+        self.errors.len()
+    }
+
+    // The errors of a statement of `row` from `count` on: they end with it, from token `from` to `to`. They go away if it uses
+    // something that failed before.
+    pub fn end_errors(inout self, count: usize, row: u32, from: u32, to: u32, is_shown: bool) {
+        for i in count..self.errors.len() {
+            if self.errors[i].row != row || self.errors[i].from != NONE { continue }
+            self.errors[i].from = if is_shown { from } else { HIDDEN }
+            self.errors[i].to = to
+        }
     }
 
     // The type at a node in the declaration of `any`, whose arguments stand for the parameters. Errors at the node are not
@@ -722,7 +855,7 @@ impl Heads {
 
     pub fn fail(inout self, s: Sources, at: Place, kind: ErrorKind, node: u32, name: u32, other: u32, ty: u32) -> Result[u32, Fail] {
         if at.is_shown {
-            let e = HeadError(kind: kind, row: at.row, node: node, name: name, other: other, ty: ty, fix: NONE)
+            let e = HeadError(from: NONE, to: NONE, kind: kind, row: at.row, node: node, name: name, other: other, ty: ty, fix: NONE)
             if !self.unsure.is_empty() && self.mentions(e, fn(n: u32) -> bool => self.unsure.contains(n)) { return Err(Fail.Open) }
             if self.mentions(e, fn(n: u32) -> bool => self.decls.is_broken(n)) { return Err(Fail.Reported) }
             let bound = if kind == ErrorKind.NoTrait { self.decls.rows[checked other.to_usize()].name } else { NONE }
@@ -735,7 +868,7 @@ impl Heads {
                     for row in rows { self.fixes.push(row) }
                 }
             }
-            self.errors.push(HeadError(kind: kind, row: at.row, node: node, name: name, other: other, ty: ty, fix: fix))
+            self.errors.push(HeadError(from: NONE, to: NONE, kind: kind, row: at.row, node: node, name: name, other: other, ty: ty, fix: fix))
         }
         Err(Fail.Reported)
     }
@@ -1445,6 +1578,46 @@ impl Heads {
         self.fail(s, at, if is_trait { ErrorKind.UnknownTrait } else { ErrorKind.UnknownType }, id, name, names.NO_NAME, types.ERROR)
     }
 
+    // The type that a name in an expression means, or `NONE`: it can mean something else then.
+    pub fn find_type_or_none(inout self, s: Sources, at: Place, id: u32, name: u32, qualifier: u32) -> Result[u32, Fail] {
+        if qualifier != names.NO_NAME {
+            return if self.module_of(s, at, id, name, qualifier)? == NONE { Ok(NONE) } else { self.find_type(s, at, id, name, qualifier) }
+        }
+        let (found, is_known) = self.look_up(at.module, name, false)
+        if is_known { Ok(found) } else { self.fail(s, at, ErrorKind.MissingUse, id, name, found, types.ERROR) }
+    }
+
+    fn is_fn(self, row: u32) -> bool {
+        row != NONE && (self.decls.rows[checked row.to_usize()].kind == NodeKind.Fn || self.decls.rows[checked row.to_usize()].kind == NodeKind.ExternFn)
+    }
+
+    // The function that the program declares and that a name means in a module, or `NONE`.
+    pub fn own_fn(self, module: u32, name: u32) -> u32 {
+        let own = self.decls.fn_item(module, name)
+        if own != NONE { return own }
+        match self.decls.used(module, name) {
+            Target.Row(row) => if self.is_fn(row) { row } else { NONE },
+            _ => NONE,
+        }
+    }
+
+    // The function that a name in an expression means, or `NONE`.
+    pub fn find_fn(inout self, s: Sources, at: Place, id: u32, name: u32, qualifier: u32) -> Result[u32, Fail] {
+        if qualifier != names.NO_NAME {
+            let module = self.module_of(s, at, id, name, qualifier)?
+            if module == NONE { return Ok(NONE) }
+            let found = self.decls.fn_item(module, name)
+            if found == NONE { return self.fail(s, at, ErrorKind.NoFnIn, id, name, module, types.ERROR) }
+            return if self.is_visible(at, found) { Ok(found) } else { self.fail(s, at, ErrorKind.Private, id, name, found, types.ERROR) }
+        }
+        let own = self.own_fn(at.module, name)
+        if own != NONE || at.module == STD { return Ok(own) }
+        let found = self.decls.std_item(name)
+        if !self.is_fn(found) { return Ok(NONE) }
+        if self.decls.std_name(found) == names.CORE { return Ok(found) }
+        self.fail(s, at, ErrorKind.MissingUse, id, name, found, types.ERROR)
+    }
+
     // The row of the type that an impl names. Its message has no module.
     pub fn find_target(inout self, s: Sources, at: Place, name: u32, qualifier: u32) -> Result[u32, Fail] {
         if qualifier != names.NO_NAME && self.module_of(s, at, NONE, name, qualifier)? == NONE {
@@ -1680,6 +1853,8 @@ impl Heads {
                 if item.kind == Kind.Param {
                     let arg = self.parts[checked base + item.b.to_usize()]
                     if is_view(self.pool.item(arg).kind) {
+                        // Rust says it once for each type, and then takes the type for one without variants or fields.
+                        if at.is_shown && !self.with_view.insert(row.to_u64() << 32u64 | arg.to_u64()) { return Err(Fail.Open) }
                         let _ = self.fail(s, at, if decl.kind == NodeKind.Enum { ErrorKind.InVariant } else { ErrorKind.InField }, id, member.a, row, arg)?
                     }
                 } else if item.kind != Kind.Ptr && item.kind != Kind.Fixed {
@@ -1987,7 +2162,7 @@ impl Heads {
         let is_std = self.decls.module(row) == STD
         if !is_std && self.open >= MOST_OPEN && self.count_recent(item.a, self.open + 1) > MOST_OPEN {
             if !self.decls.is_broken(row.name) {
-                self.errors.push(HeadError(kind: ErrorKind.Endless, row: item.a, node: NONE, name: row.name, other: NONE, ty: types.ERROR, fix: NONE))
+                self.errors.push(HeadError(from: NONE, to: NONE, kind: ErrorKind.Endless, row: item.a, node: NONE, name: row.name, other: NONE, ty: types.ERROR, fix: NONE))
             }
             return Err(Fail.Reported)
         }
@@ -2124,7 +2299,7 @@ impl Heads {
         let row = self.pool.item(from).a
         let node = self.field_with(s, from, next)
         let name = self.decls.rows[checked row.to_usize()].name
-        self.errors.push(HeadError(kind: if has_end { ErrorKind.NoSize } else { ErrorKind.NoEnd }, row: row, node: node, name: name, other: other, ty: from, fix: NONE))
+        self.errors.push(HeadError(from: NONE, to: NONE, kind: if has_end { ErrorKind.NoSize } else { ErrorKind.NoEnd }, row: row, node: node, name: name, other: other, ty: from, fix: NONE))
     }
 
     fn is_std(self, ty: u32) -> bool {
@@ -2445,13 +2620,24 @@ impl Heads {
         self.push_type(list[checked 0], from, s, all, &buf)
     }
 
-    // All errors of the program as Rust shows them: in the order of the files, the first one of each place, and an unknown
-    // type once in each file.
+    // Whether one of the names of declarations that are wrong is a word of the text.
+    pub fn says_broken(self, all: Names, text: Str) -> bool {
+        for name in self.decls.broken.iter() { if has_word(text, all.name(name)) { return true } }
+        false
+    }
+
+    // All errors of the program as Rust shows them: in the order of the files, the first one of each place, and what is
+    // missing once in each file.
     // `of_impls` are those of `coherence.ks`, and `of_bodies` those of `check`.
     pub fn reports(self, s: Sources, all: Names, move of_impls: List[(usize, Report)], move of_bodies: List[(usize, Report)]) -> List[(usize, Report)] {
         var reports = self.decls.reports(s.program, all)
         for r in of_impls.into_iter() { reports.push(move r) }
         for e in self.errors {
+            if e.from == HIDDEN { continue }
+            if e.from != NONE && !self.decls.broken.is_empty() {
+                let at = self.spot(s, e.row)
+                if self.says_broken(all, s.file(at.which).text(at.part, e.from, e.to, all)) { continue }
+            }
             let row = self.decls.rows[checked e.row.to_usize()]
             reports.push(((self.decls.module(row) - 1).to_usize(), self.report(e, s, all)))
         }
@@ -2459,17 +2645,20 @@ impl Heads {
         // Sorting is stable, so the first one that was found stays in front.
         reports.sort_by_key(fn(r) => (r.0, r.1.span.start, r.1.span.end))
         var kept = List[(usize, Report)].with_capacity(reports.len())
-        var unknown = Set[String].new()
+        var seen = Set[String].new()
+        var has_unknown = false
         var last = (!0usize, 0u32, 0u32)
         for (module, report) in reports.into_iter() {
             let key = (module, report.span.start, report.span.end)
             if key == last { continue }
             last = key
-            if report.code == Code.E0005 && !unknown.insert(f"{module} {report.message}".to_string()) { continue }
+            let is_missing = report.code == Code.E0004 || report.code == Code.E0005 || report.message.starts_with("no field") || report.message.starts_with("no variant")
+            if is_missing && !seen.insert(f"{module} {report.message}".to_string()) { continue }
+            if report.code == Code.E0005 { has_unknown = true }
             kept.push((module, report))
         }
         // Such a type cannot be inferred where it is used.
-        if !unknown.is_empty() { kept.retain(fn(r) => r.1.code != Code.E0014) }
+        if has_unknown { kept.retain(fn(r) => r.1.code != Code.E0014) }
         kept
     }
 
@@ -2580,6 +2769,12 @@ impl Heads {
                 code = Code.E0020
                 let module = if e.other == STD { "prelude" } else { s.program.modules[checked e.other.to_usize() - 1].name.as_str() }
                 text.write_format(f"no type `{name}` in module `{module}`")
+                hint.push_str("verify the `.ks` file path and exported item name")
+            }
+            ErrorKind.NoFnIn => {
+                code = Code.E0020
+                let module = if e.other == STD { "prelude" } else { s.program.modules[checked e.other.to_usize() - 1].name.as_str() }
+                text.write_format(f"no function `{name}` in module `{module}`")
                 hint.push_str("verify the `.ks` file path and exported item name")
             }
             ErrorKind.Private => {
@@ -2760,6 +2955,24 @@ impl Heads {
         let text = f"`{name}` is in the module `std.{all.name(module)}`, and no `use` line of this file names it".to_string()
         let label = f"add `{line}`".to_string()
         Report.hinted(Code.E0020, text.as_str(), hint.as_str(), span).replacing_at(Span(start: at, end: at), label.as_str(), f"{line}\n".to_string().as_str())
+    }
+}
+
+fn is_word_byte(b: u8) -> bool {
+    b >= 128 || (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || b == 95 || (b >= 97 && b <= 122)
+}
+
+pub fn has_word(text: Str, word: Str) -> bool {
+    let bytes = text.as_bytes()
+    var from = 0usize
+    loop {
+        let at = match text[checked from..].find(word) {
+            Some(at) => from + at,
+            None => return false,
+        }
+        let end = at + word.byte_len()
+        if (at == 0 || !is_word_byte(bytes[checked at - 1])) && (end == bytes.len() || !is_word_byte(bytes[checked end])) { return true }
+        from = end
     }
 }
 

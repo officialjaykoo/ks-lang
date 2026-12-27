@@ -268,6 +268,7 @@ impl Reader {
         let item = self.heads.pool.item(id)
         let args = self.heads.pool.list(item)
         let row = self.heads.decls.rows[checked item.a.to_usize()]
+        if row.kind == NodeKind.ExternFn { return buf.write_format(f"extern {self.all.name(row.name)}") }
         if row.owner == NONE {
             self.push_name(item.a, &buf)
             if !args.is_empty() { self.push_list("", args, &buf) }

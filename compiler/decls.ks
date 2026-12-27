@@ -276,6 +276,18 @@ impl Decls {
         found
     }
 
+    // The same for a function, also where a type has the name too.
+    pub fn fn_item(self, module: u32, name: u32) -> u32 {
+        var found = NONE
+        var id = self.first(module, name)
+        while id != NONE {
+            let row = self.rows[checked id.to_usize()]
+            if (row.kind == NodeKind.Fn || row.kind == NodeKind.ExternFn) && row.flags & WRONG == 0 { found = id }
+            id = row.next
+        }
+        found
+    }
+
     // The public item of std with this name, or `NONE`.
     pub fn std_item(self, name: u32) -> u32 {
         var id = self.first(STD, name)

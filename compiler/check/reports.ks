@@ -1,8 +1,13 @@
 // Errors in bodies: a kind with places, names and types while a body is checked, and the text at the end.
 
+use check.Bodies
+use check.BodyState
+use coherence.Coherence
 use decls
+use errors
 use errors.Code
 use errors.Report
+use errors.TextEdit
 use files
 use files.File
 use heads.Heads
@@ -59,12 +64,66 @@ pub enum Wrong {
     UselessChecked,
     Hides,
     NeverRead, // `number` is 1 for a `type`
+    // Places. `number` of an error with a private field, or with values of a variant, is the row.
+    NoPlace,
+    NoStruct, // `name` of `ty`
+    NoField, // the same
+    PrivateField,
+    CellField,
+    PartOfTemporary, // `ty`
+    NoTupleIndex, // `number` of `ty`
+    TupleEnds, // `number`, and `other` is the length
+    Immutable, // `number` is 1 for a `SliceMut`
+    ReadOnlyPlace, // `name` returns `ty`
+    ChangesTemporary,
+    // Values of types and variants. `other` is the type.
+    NoVariant,
+    NeedsValues,
+    UnknownArgs,
+    UnknownArg, // type parameter `number` of the row `other`; `name` is the variant or `NO_NAME`
+    UnknownStruct,
+    CannotMake, // `name` is private
+    FieldCount, // `number` are expected, and there are `other`
+    ValueCount, // the same
+    SomeNamed,
+    NoFieldOn,
+    NoFieldOnVariant,
+    DuplicateField,
+    FieldType, // `name` has `ty`, and the value `ty2`
+    PartMismatch, // `number` is 0 for a variant and 1 for an array
+    EmptyArray,
+    // Calls. `node` is the value of an argument.
+    UndefinedFn,
+    NamedArgs, // `number` is the row, and `node` the call
+    ArgCount, // as `FieldCount`
+    NeedsInout,
+    NeedsMove,
+    UnexpectedInout,
+    ProgramStart,
+    UnsafeCall,
+    UnsafeC,
+    CTypeArgs,
+    NoTypeArgs,
+    PtrOf,
+    UselessForCall,
+    // `requires`.
+    RequiresBool, // `ty`
+    RequiresUsize, // `ty`
+    NoProof,
+    NoProofNotEqual,
+    NoProofValue,
+    NoProofElement,
+    NoParam,
+    NoNumber,
+    NoLen,
+    TooLargeToProve,
 }
 
 // The `what` of a `Mismatch`.
 pub comptime let TYPE: u32 = 0
 pub comptime let RETURN: u32 = 1
-comptime let WHAT: Array[Str, 2] = ["type mismatch", "return type mismatch"]
+pub comptime let ARGUMENT: u32 = 2
+comptime let WHAT: Array[Str, 3] = ["type mismatch", "return type mismatch", "argument type mismatch"]
 
 // As Rust names them, from `Add` on.
 comptime let OPERATORS: Array[Str, 18] = [
@@ -99,54 +158,54 @@ impl BodyError {
     }
 }
 
-// Whether the error may only follow from a type that nobody knows.
+// Whether the error may only follow from a type that nobody knows. Rust goes by the code: E0006, E0013 and E0014.
 pub fn may_follow(kind: Wrong) -> bool {
     match kind {
-        Wrong.IntSuffix => true,
-        Wrong.FloatSuffix => true,
-        Wrong.Unqualified => true,
-        Wrong.OpTypes => true,
-        Wrong.Bitwise => true,
-        Wrong.ShiftLeft => true,
-        Wrong.ShiftAmount => true,
-        Wrong.Logical => true,
-        Wrong.NoBool => true,
-        Wrong.Branches => true,
-        Wrong.Mismatch => true,
-        Wrong.ReturnNever => true,
-        Wrong.NoReturnValue => true,
-        Wrong.NoTuple => true,
-        Wrong.TupleCount => true,
-        _ => false,
+        Wrong.TooLarge => false,
+        Wrong.FStr => false,
+        Wrong.Undefined => false,
+        Wrong.StdVariant => false,
+        Wrong.Twice => false,
+        Wrong.Arithmetic => false,
+        Wrong.ReturnInDefer => false,
+        Wrong.FnEnds => false,
+        Wrong.Unused => false,
+        Wrong.UnusedResult => false,
+        Wrong.UnusedFn => false,
+        Wrong.GuardDropped => false,
+        Wrong.NeverRuns => false,
+        Wrong.SameCondition => false,
+        Wrong.ComparedWithItself => false,
+        Wrong.TooFar => false,
+        Wrong.UselessChecked => false,
+        Wrong.Hides => false,
+        Wrong.NeverRead => false,
+        Wrong.PrivateField => false,
+        Wrong.CellField => false,
+        Wrong.Immutable => false,
+        Wrong.ReadOnlyPlace => false,
+        Wrong.UnknownStruct => false,
+        Wrong.CannotMake => false,
+        Wrong.SomeNamed => false,
+        Wrong.DuplicateField => false,
+        Wrong.UndefinedFn => false,
+        Wrong.NamedArgs => false,
+        Wrong.NeedsInout => false,
+        Wrong.NeedsMove => false,
+        Wrong.UnexpectedInout => false,
+        Wrong.ProgramStart => false,
+        Wrong.UnsafeCall => false,
+        Wrong.UnsafeC => false,
+        Wrong.CTypeArgs => false,
+        _ => true,
     }
 }
 
-// Whether one of the names of declarations that are wrong is a word of the text.
-fn has_broken(h: Heads, all: Names, text: Str) -> bool {
-    for name in h.decls.broken.iter() { if has_word(text, all.name(name)) { return true } }
-    false
-}
-
-fn is_word_byte(b: u8) -> bool {
-    b >= 128 || (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || b == 95 || (b >= 97 && b <= 122)
-}
-
-fn has_word(text: Str, word: Str) -> bool {
-    let bytes = text.as_bytes()
-    var from = 0usize
-    loop {
-        let at = match text[checked from..].find(word) {
-            Some(at) => from + at,
-            None => return false,
-        }
-        let end = at + word.byte_len()
-        if (at == 0 || !is_word_byte(bytes[checked at - 1])) && (end == bytes.len() || !is_word_byte(bytes[checked end])) { return true }
-        from = end
-    }
-}
-
-// The errors of all bodies, those of each function together. `None` for one that follows from a wrong declaration.
-pub fn push_reports(errors: List[BodyError], h: Heads, s: Sources, all: Names, inout reports: List[(usize, Report)]) {
+// The errors of all bodies, those of each function together, without those that follow from a wrong declaration. Where an impl
+// that is not checked yet may hide one, the body becomes open.
+pub fn push_reports(inout of_bodies: Bodies, of_impls: Coherence, h: Heads, s: Sources, all: Names, inout reports: List[(usize, Report)]) {
+    var errors = List[BodyError].new()
+    swap(&errors, &of_bodies.errors)
     var from = 0usize
     while from < errors.len() {
         let row = errors[from].row
@@ -156,19 +215,22 @@ pub fn push_reports(errors: List[BodyError], h: Heads, s: Sources, all: Names, i
             let e = errors[end]
             end += 1
             let made = report(e, h, s, all)
+            if of_impls.may_hide(all, made.message.as_str()) {
+                of_bodies.states[checked row.to_usize()] = BodyState.Open
+                continue
+            }
             if !h.decls.broken.is_empty() {
-                if has_broken(h, all, made.message.as_str()) { continue }
+                if h.says_broken(all, made.message.as_str()) { continue }
                 if e.from == NONE {
                     found.push((move made, NONE))
                     continue
                 }
                 let at = h.spot(s, row)
-                let span = s.file(at.which).span(at.part, e.from, e.to, all)
-                if has_broken(h, all, s.file(at.which).src[checked span.start.to_usize()..span.end.to_usize()]) { continue }
+                if h.says_broken(all, s.file(at.which).text(at.part, e.from, e.to, all)) { continue }
             }
-            found.push((made, if e.kind == Wrong.Undefined { e.name } else { names.NO_NAME }))
+            found.push((made, if e.kind == Wrong.Undefined { e.name * 2 } else if e.kind == Wrong.Immutable { e.name * 2 + 1 } else { names.NO_NAME }))
         }
-        // The same name once in each function.
+        // The same name once in each function, for each of these mistakes.
         found.sort_by_key(fn(e) => (e.0.span.start, e.0.span.end))
         var seen = List[u32].new()
         var last = (NONE, NONE)
@@ -210,6 +272,111 @@ fn with_text_hint(move made: Report, e: BodyError, wanted: u32, found: u32, h: H
     if !has_name && (call != ".to_string()" || !is_value) { return with_hint }
     let end = s.file(at.which).span(at.part, node.first, node.last, all).end
     with_hint.replacing_at(Span(start: end, end: end), f"add `{call}`".to_string().as_str(), call)
+}
+
+comptime let DECLARE_VAR: Str = "declare the binding with `var` instead of `let`; a parameter has to be `inout`"
+comptime let TYPE_ARGS: Str = "specify explicit type arguments in brackets, e.g. `f[i64](...)`"
+comptime let IN_UNSAFE: Str = "wrap the call or raw pointer operation in an `unsafe { ... }` block or mark the enclosing function `unsafe fn`"
+comptime let REQUIRES: Str = "use comparisons joined by `&&`, of `usize` parameters, their `usize` fields, `len()` and numbers, with `+`, `-` and `*` by a number, or `n != 0` for an integer parameter; check anything else in the body"
+
+// In front of the value of an argument.
+fn value_start(e: BodyError, h: Heads, s: Sources, all: Names) -> Span {
+    let at = h.spot(s, e.row)
+    let node = s.file(at.which).tree.node(at.part, e.node)
+    let start = s.file(at.which).span(at.part, node.first, node.last, all).start
+    Span(start: start, end: start)
+}
+
+// `x: .., y: ..` for the values of a variant.
+fn push_value_names(h: Heads, s: Sources, e: BodyError, all: Names, inout hint: String) {
+    let at = h.spot(s, e.number)
+    let (from, count) = s.file(at.which).tree.inside(at.part, at.decl)
+    for v in 0..count {
+        let variant = s.file(at.which).tree.node(at.part, s.file(at.which).tree.number(at.part, from + v))
+        if variant.a != e.name { continue }
+        for i in 0..s.file(at.which).tree.number(at.part, variant.b) {
+            if i > 0 { hint.push_str(", ") }
+            let name = s.file(at.which).tree.node(at.part, s.file(at.which).tree.number(at.part, variant.b + 1 + i)).a
+            if name == names.NO_NAME { hint.write_format(f"_{i}: ..") } else { hint.write_format(f"{all.name(name)}: ..") }
+        }
+        return
+    }
+}
+
+// The names of functions that `name` is probably a mistake for: those of the module, what `use` lines bring in, and those of std.
+fn push_close_functions(h: Heads, module: u32, name: Str, all: Names, inout hint: String) {
+    var close = List[Str].new()
+    var best = !0usize
+    for row in h.decls.rows {
+        let is_std = h.decls.module(row) == 0
+        let is_use = row.kind == NodeKind.Use && h.decls.module(row) == module && is_item(h.decls.uses[checked row.owner.to_usize()])
+        let is_fn = row.kind == NodeKind.Fn && row.owner == NONE && (if is_std { row.flags & decls.PUB != 0 } else { h.decls.module(row) == module })
+        if !is_use && !is_fn { continue }
+        let known = all.name(row.name)
+        if known.starts_with("__") { continue }
+        let d = errors.name_distance(name, known)
+        if d > (if known.byte_len() > name.byte_len() { known.byte_len() } else { name.byte_len() }) / 3 || d > best { continue }
+        if d < best { close.clear() }
+        best = d
+        close.push(move known)
+    }
+    if close.is_empty() { return }
+    close.sort()
+    hint.push_str("did you mean ")
+    for (i, known) in close.iter().enumerate() {
+        if i > 0 && known == close[checked i - 1] { continue }
+        if i > 0 { hint.push_str(" or ") }
+        hint.write_format(f"`{known}`")
+    }
+    hint.push('?')
+}
+
+fn is_item(target: decls.Target) -> bool {
+    match target {
+        decls.Target.Row(_) => true,
+        _ => false,
+    }
+}
+
+// The arguments of a function have names. If these are right, a fix takes them away.
+fn named_args(e: BodyError, span: Span, h: Heads, s: Sources, all: Names) -> Report {
+    let (at, of) = (h.spot(s, e.row), h.spot(s, e.number))
+    let name = all.name(e.name)
+    let text = f"the arguments of `{name}` have no names: only the fields of a struct or an enum variant do".to_string()
+    var hint = "write only the values, in the order of the parameters".to_string()
+    let node = s.file(at.which).tree.node(at.part, e.node)
+    // `StructLit` or `MethodCall`.
+    let counts = if node.kind == NodeKind.StructLit { node.b } else { node.b + 1 }
+    let from = counts + 2 + s.file(at.which).tree.number(at.part, counts)
+    let count = s.file(at.which).tree.number(at.part, counts + 1)
+    let (params_from, params) = s.file(of.which).tree.inside(of.part, of.decl)
+    // Names in between belong to no parameter for sure.
+    var (is_right, has_names, in_order) = (params == count, false, true)
+    var edits = List[TextEdit].new()
+    for i in 0..count {
+        let arg = s.file(at.which).tree.node(at.part, s.file(at.which).tree.number(at.part, from + i))
+        let given = if arg.kind == NodeKind.FieldInit { arg.a } else if arg.kind == NodeKind.NamedArg || arg.kind == NodeKind.InoutArg || arg.kind == NodeKind.MoveArg { arg.b } else { names.NO_NAME }
+        if given == names.NO_NAME {
+            if has_names { in_order = false }
+            continue
+        }
+        has_names = true
+        if is_right && s.file(of.which).tree.node(of.part, s.file(of.which).tree.number(of.part, params_from + i)).a != given { is_right = false }
+        // Behind the name and its `:`.
+        let start = s.file(at.which).span(at.part, arg.first, arg.first, all).start
+        let end = s.file(at.which).span(at.part, arg.first + 2, arg.first + 2, all).start
+        edits.push(TextEdit(span: Span(start: start, end: end), replacement: String.new(), label: f"remove `{all.name(given)}:`".to_string()))
+    }
+    if in_order && params > 0 {
+        hint.write_format(f": `{name}(")
+        for p in 0..params {
+            if p > 0 { hint.push_str(", ") }
+            hint.push_str(all.name(s.file(of.which).tree.node(of.part, s.file(of.which).tree.number(of.part, params_from + p)).a))
+        }
+        hint.push_str(")`")
+    }
+    let made = Report.hinted(Code.E0009, text.as_str(), hint.as_str(), span)
+    if is_right && in_order { made.fixed("remove the names of the arguments", move edits) } else { made }
 }
 
 fn report(e: BodyError, h: Heads, s: Sources, all: Names) -> Report {
@@ -260,9 +427,11 @@ fn report(e: BodyError, h: Heads, s: Sources, all: Names) -> Report {
         }
         Wrong.OpTypes => {
             text.write_format(f"binary operator `{OPERATORS[checked e.number.to_usize()]}` type mismatch: `{ty}` vs `{ty2}`")
-            let made = Report.new(code, text.as_str(), None, span)
-            // The `String` becomes a `Str`, which copies nothing.
-            return if e.ty == types.STR || e.ty2 == types.STR { with_text_hint(move made, e, types.STR, if e.ty == types.STR { e.ty2 } else { e.ty }, h, s, all) } else { made }
+            let other = if e.ty == types.STR { e.ty2 } else if e.ty2 == types.STR { e.ty } else { NONE }
+            if other != NONE && is_string(h, s, other) {
+                // The `String` becomes a `Str`, which copies nothing.
+                return with_text_hint(Report.new(code, text.as_str(), None, span), e, types.STR, other, h, s, all)
+            }
         }
         Wrong.Arithmetic => {
             code = Code.E0022
@@ -357,11 +526,173 @@ fn report(e: BodyError, h: Heads, s: Sources, all: Names) -> Report {
             text.write_format(f"`{name}` is assigned, but never read")
             if e.number != 0 { hint.write_format(f"`{name}` is a copy; to change the original, assign to it directly") } else { hint.write_format(f"use `{name}`, or remove it") }
         }
+        Wrong.NoPlace => text.push_str("expression is not a mutable place"),
+        Wrong.NoStruct => text.write_format(f"field access `.{name}` on non-struct type `{ty}`"),
+        Wrong.NoField => text.write_format(f"no field `{name}` on type `{ty}`"),
+        Wrong.PrivateField => {
+            code = Code.E0021
+            let row = h.decls.rows[checked e.number.to_usize()]
+            let (of, module) = (all.name(row.name), h.decls.module(row))
+            if module == 0 {
+                text.write_format(f"field `{name}` of the std type `{of}` is private")
+                hint.write_format(f"create and use `{of}` only through its functions and methods")
+            } else {
+                text.write_format(f"field `{name}` of `{of}` in module `{s.program.modules[checked module.to_usize() - 1].name}` is private")
+                hint.write_format(f"write `pub {name}: ...` in the declaration of `{of}`, or use a method of `{of}`")
+            }
+        }
+        Wrong.CellField => {
+            code = Code.E0031
+            text.write_format(f"unsafe operation: field `{name}` of `UnsafeCell` is not checked for races")
+            hint.push_str("use the pointer that `.get()` returns, inside an `unsafe` block")
+        }
+        Wrong.PartOfTemporary => {
+            text.write_format(f"cannot take a part of a temporary `{ty}`: it must be dropped, but no variable owns it")
+            hint.push_str("put it in a variable first: `let x = ...`")
+        }
+        Wrong.NoTupleIndex => text.write_format(f"tuple index `.{e.number}` on non-tuple type `{ty}`"),
+        Wrong.TupleEnds => text.write_format(f"tuple index `.{e.number}` out of bounds for tuple of length {e.other}"),
+        Wrong.Immutable => {
+            code = Code.E0008
+            text.write_format(f"cannot pass immutable `{name}` as `inout` (`&`)")
+            hint.push_str(if e.number != 0 { "this needs a `SliceMut` that is a `var`: after `var w = v`, `w` writes to the same elements" } else { DECLARE_VAR })
+        }
+        Wrong.ReadOnlyPlace => {
+            code = Code.E0008
+            text.write_format(f"cannot mutate immutable place: `{name}` returns `{ty}`")
+            hint.push_str("call a function that returns `inout T`, or copy the value into a `var`")
+        }
+        Wrong.ChangesTemporary => text.push_str("cannot mutate a temporary value; put it in a `var` first"),
+        Wrong.NoVariant => text.write_format(f"no variant `{name}` on enum `{other}`"),
+        Wrong.NeedsValues => text.write_format(f"enum variant `{other}.{name}` requires field arguments"),
+        Wrong.UnknownArgs => {
+            code = Code.E0014
+            text.write_format(f"cannot infer type arguments for `{other}.{name}`; specify them explicitly (e.g. `{other}[T].{name}`)")
+            hint.push_str(TYPE_ARGS)
+        }
+        Wrong.UnknownArg => {
+            code = Code.E0014
+            let of = h.spot(s, e.other)
+            let param = s.file(of.which).tree.node(of.part, h.generic(s.file(of.which), of, e.number)).a
+            text.write_format(f"cannot infer type parameter `{all.name(param)}` for `{all.name(h.decls.rows[checked e.other.to_usize()].name)}")
+            if e.name != names.NO_NAME { text.write_format(f".{name}") }
+            text.push_str("`; specify it explicitly")
+            hint.push_str(TYPE_ARGS)
+        }
+        Wrong.UnknownStruct => {
+            code = Code.E0005
+            text.write_format(f"unknown struct `{name}`")
+            hint.push_str("import the type/trait with `use` or check its spelling")
+        }
+        Wrong.CannotMake => {
+            code = Code.E0021
+            let row = h.decls.rows[checked e.number.to_usize()]
+            let (of, module) = (all.name(row.name), s.program.modules[checked h.decls.module(row).to_usize() - 1].name.as_str())
+            text.write_format(f"`{of}` in module `{module}` cannot be created here: its field `{name}` is private")
+            hint.write_format(f"call a function of `{module}` that returns a `{of}`, or write `pub` in front of the fields of `{of}`")
+        }
+        Wrong.FieldCount => text.write_format(f"`{name}` expects {e.number} fields, got {e.other}"),
+        Wrong.ValueCount => text.write_format(f"variant `{name}` expects {e.number} arguments, got {e.other}"),
+        Wrong.SomeNamed => {
+            code = Code.E0009
+            text.write_format(f"some values of variant `{name}` have a name and some have none")
+            hint.write_format(f"name all of them, `{name}(")
+            push_value_names(h, s, e, all, &hint)
+            hint.push_str(")`, or none")
+        }
+        Wrong.NoFieldOn => text.write_format(f"no field `{name}` on `{other}`"),
+        Wrong.NoFieldOnVariant => text.write_format(f"no field `{name}` on variant `{other}`"),
+        Wrong.DuplicateField => {
+            code = Code.E0007
+            text.write_format(f"duplicate field `{name}`")
+            hint.push_str("rename one of the duplicate definitions")
+        }
+        Wrong.FieldType => text.write_format(f"field `{name}` expects `{ty}`, found `{ty2}`"),
+        Wrong.PartMismatch => {
+            text.push_str(if e.number == 0 { "variant field type mismatch" } else { "array element mismatch" })
+            text.write_format(f": expected `{ty}`, found `{ty2}`")
+        }
+        Wrong.EmptyArray => text.push_str("empty array literals are not supported"),
+        Wrong.UndefinedFn => {
+            code = Code.E0004
+            text.write_format(f"undefined function `{name}`")
+            push_close_functions(h, h.decls.module(h.decls.rows[checked e.row.to_usize()]), name, all, &hint)
+            if hint.is_empty() { hint.push_str("check the name, receiver type, or `use` imports") }
+        }
+        Wrong.NamedArgs => return named_args(e, span, h, s, all),
+        Wrong.ArgCount => text.write_format(f"`{name}` expects {e.number} arguments, got {e.other}"),
+        Wrong.NeedsInout => {
+            let value = value_start(e, h, s, all)
+            return Report.hinted(Code.E0009, "parameter is `inout`; call site must mark the argument with `&`", "prefix the argument with `&` at the call site", span)
+                .replacing_at(value, "prefix argument with `&`", "&")
+        }
+        Wrong.NeedsMove => {
+            let value = value_start(e, h, s, all)
+            return Report.hinted(Code.E0009, "parameter is `move`; call site must mark moved variable with `move`", "prefix the argument with `move` (or pass `x.copy()`)", span)
+                .replacing_at(value, "insert `move ` before argument", "move ")
+        }
+        Wrong.UnexpectedInout => {
+            let made = Report.hinted(Code.E0009, "unexpected `&` on argument for non-`inout` parameter", "remove `&` from this argument", span)
+            if e.name != names.NO_NAME { return made }
+            return made.replacing_at(Span(start: span.start, end: value_start(e, h, s, all).start), "remove `&` from argument", "")
+        }
+        Wrong.ProgramStart => {
+            code = Code.E0042
+            text.write_format(f"`{name}` starts a program or a test, so other code cannot call it")
+            hint.push_str("move what both need into a function that takes `io: Io`")
+        }
+        Wrong.UnsafeCall => {
+            code = Code.E0031
+            text.write_format(f"unsafe operation: calling `unsafe fn {name}` requires an `unsafe` block or `unsafe fn`")
+            hint.push_str(IN_UNSAFE)
+        }
+        Wrong.UnsafeC => {
+            code = Code.E0031
+            text.push_str("unsafe operation: calling `extern \"C\" fn ")
+            text.write_format(f"{name}` requires an `unsafe` block or `unsafe fn`")
+            hint.push_str(IN_UNSAFE)
+        }
+        Wrong.CTypeArgs => {
+            code = Code.E0032
+            text.push_str("FFI error: `extern \"C\" fn ")
+            text.write_format(f"{name}` does not take generic type arguments")
+            hint.push_str("use C-ABI-compatible types (`*T`, primitives, `@c` structs by `*S`, `extern \"C\" fn(...)`), and pass `Str`/`Bytes`/`Slice` via `.as_ptr()` and `.len()`")
+        }
+        Wrong.NoTypeArgs => text.write_format(f"`{name}` does not take type arguments"),
+        Wrong.PtrOf => text.push_str("`ptr_of` expects a single `&place` argument (e.g. `ptr_of(&x)`)"),
+        Wrong.UselessForCall => {
+            code = Code.E0047
+            text.push_str("`checked` means nothing here: the function requires nothing of this argument")
+            hint.push_str("remove `checked`")
+        }
+        Wrong.RequiresBool => text.write_format(f"type mismatch: `requires` needs a `bool`, found `{ty}`"),
+        _ => {
+            code = Code.E0047
+            hint.push_str(REQUIRES)
+            match e.kind {
+                Wrong.RequiresUsize => text.write_format(f"`requires` compares `usize` values, found `{ty}`"),
+                Wrong.NoProof => text.push_str("the compiler cannot prove this kind of condition"),
+                Wrong.NoProofNotEqual => text.push_str("`!=` can only be proven for `0`"),
+                Wrong.NoProofElement => text.push_str("the compiler cannot prove anything about an element"),
+                Wrong.NoParam => text.push_str("`requires` can only be about parameters"),
+                Wrong.NoNumber => text.push_str("one side of `*` in `requires` must be a number"),
+                Wrong.NoLen => text.push_str("only `len()` of a list or slice can be called in `requires`"),
+                Wrong.TooLargeToProve => text.push_str("a number in this condition is too large"),
+                _ => text.push_str("the compiler cannot prove anything about this value"),
+            }
+        }
     }
     // Rust goes by the words of the message.
-    if code == Code.E0006 && (text.contains("Box[fn") || text.contains("closure")) {
-        code = Code.E0026
-        hint.push_str("capture outer variables with `move` for escaping `Box[fn(..)]` closures, or add parameter type annotations")
+    if code == Code.E0006 && hint.is_empty() {
+        match place_hint(text.as_str()) {
+            Some(of_place) => { hint = of_place }
+            None => {
+                if !text.contains("type mismatch: expected") && (text.contains("Box[fn") || text.contains("closure")) {
+                    code = Code.E0026
+                    hint.push_str("capture outer variables with `move` for escaping `Box[fn(..)]` closures, or add parameter type annotations")
+                }
+            }
+        }
     }
     if hint.is_empty() { Report.new(code, text.as_str(), None, span) } else { Report.hinted(code, text.as_str(), hint.as_str(), span) }
 }

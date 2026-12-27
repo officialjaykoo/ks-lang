@@ -1,0 +1,213 @@
+// `requires <condition>`: what a function asks of its callers.
+//
+// The condition is read as sums over the parameters: `hir.Fact`. The body starts with them, and they are proven at each call.
+
+use check
+use check.Checker
+use check.calls.MarkedArg
+use check.exprs
+use check.reports
+use check.reports.BodyError
+use check.reports.Wrong
+use files.File
+use heads.Fail
+use heads.Heads
+use heads.Sources
+use hir
+use hir.Fact
+use hir.Op
+use hir.Term
+use tree
+use tree.NodeKind
+use tree.NONE
+use types
+use types.Kind
+
+// Larger factors and numbers are not worth it, and with these no sum can overflow.
+comptime let MAX_FACTOR: i128 = 0x10_0000
+comptime let MAX_NUMBER: i128 = 0x1_0000_0000_0000_0000
+
+// A sum of terms and a number.
+type Linear {
+    terms: List[Term],
+    number: i128,
+}
+
+impl Linear {
+    fn number(number: i128) -> Linear {
+        Linear(terms: List.new(), number: number)
+    }
+
+    fn never_below_zero(self) -> bool {
+        self.number >= 0 && self.terms.iter().all(fn(t) => t.factor > 0)
+    }
+
+    fn is_zero(self) -> bool {
+        self.terms.is_empty() && self.number == 0
+    }
+}
+
+impl Checker {
+    // Reads the condition of the function at a node. Its nodes are no part of the body.
+    pub fn requires(inout self, inout h: Heads, s: Sources, f: File, id: u32) -> Result[(), Fail] {
+        let made = self.expr(&h, s, f, id, types.BOOL)?
+        if self.ty(made) != types.BOOL { return Err(self.at_node(Wrong.RequiresBool, made)) }
+        self.conditions(h, made)?
+        self.body.nodes.clear()
+        self.ends.clear()
+        self.body.extra.clear()
+        Ok(())
+    }
+
+    // An error about a node, with its type.
+    fn at_node(inout self, kind: Wrong, id: u32) -> Fail {
+        let node = self.body.node(id)
+        var e = BodyError.new(kind, node.first, node.last)
+        e.ty = node.ty
+        self.fail(e)
+    }
+
+    fn conditions(inout self, h: Heads, id: u32) -> Result[(), Fail] {
+        let node = self.body.node(self.bare(id))
+        if node.op == Op.And {
+            self.conditions(h, node.a)?
+            return self.conditions(h, node.b)
+        }
+        let is_equal = node.op == Op.EqualTo || node.op == Op.NotEqual
+        if !is_equal && node.op != Op.Less && node.op != Op.LessEq && node.op != Op.Greater && node.op != Op.GreaterEq { return Err(self.at_node(Wrong.NoProof, id)) }
+        if node.op == Op.NotEqual && self.not_zero(node.a, node.b)? { return Ok(()) }
+        var a = self.linear(h, node.a)?
+        var b = self.linear(h, node.b)?
+        match node.op {
+            Op.Less => self.fact(id, a, b, 1),
+            Op.LessEq => self.fact(id, a, b, 0),
+            Op.Greater => self.fact(id, b, a, 1),
+            Op.GreaterEq => self.fact(id, b, a, 0),
+            Op.EqualTo => {
+                self.fact(id, b, a, 0)?
+                self.fact(id, a, b, 0)
+            }
+            _ => {
+                if b.is_zero() && !a.is_zero() && a.never_below_zero() { return self.fact(id, b, a, 1) }
+                if a.is_zero() && !b.is_zero() && b.never_below_zero() { return self.fact(id, a, b, 1) }
+                Err(self.at_node(Wrong.NoProofNotEqual, id))
+            }
+        }
+    }
+
+    // `x - y + by <= 0`
+    fn fact(inout self, id: u32, x: Linear, y: Linear, by: i128) -> Result[(), Fail] {
+        var sum = Linear(terms: x.terms.copy(), number: x.number)
+        if !self.add_to(&sum, y, -1) { return Err(self.at_node(Wrong.TooLargeToProve, id)) }
+        sum.number += by
+        if sum.number > MAX_NUMBER || sum.number < -MAX_NUMBER { return Err(self.at_node(Wrong.TooLargeToProve, id)) }
+        self.body.facts.push(Fact(first: self.body.terms.len().wrapping_to_u32(), count: sum.terms.len().wrapping_to_u32(), max: -sum.number))
+        self.body.terms.extend_from_slice(sum.terms[..])
+        Ok(())
+    }
+
+    // `sum += times * other`, or `false` if the numbers become large.
+    fn add_to(self, inout sum: Linear, other: Linear, times: i128) -> bool {
+        for term in other.terms {
+            var at = 0usize
+            while at < sum.terms.len() && self.body.is_before(sum.terms[at], term) { at += 1 }
+            if at == sum.terms.len() || self.body.is_before(term, sum.terms[at]) {
+                var first = term
+                first.factor = 0
+                sum.terms.insert(at, move first)
+            }
+            sum.terms[checked at].factor += term.factor * times
+            let factor = sum.terms[checked at].factor
+            if factor > MAX_FACTOR || factor < -MAX_FACTOR { return false }
+            if factor == 0 { let _ = sum.terms.remove(at) }
+        }
+        sum.number += other.number * times
+        sum.number <= MAX_NUMBER && sum.number >= -MAX_NUMBER
+    }
+
+    // Reads `n != 0` for a parameter of another type than `usize`. `false` if it is something else.
+    fn not_zero(inout self, l: u32, r: u32) -> Result[bool, Fail] {
+        let (a, b) = (self.bare(l), self.bare(r))
+        let n = if self.is_place(a) && self.is_literal_zero(b) { a } else if self.is_place(b) && self.is_literal_zero(a) { b } else { return Ok(false) }
+        let node = self.body.node(n)
+        if node.ty == types.USIZE || node.op != Op.Local || exprs.int_width(node.ty) == 0 || exprs.int_width(node.ty) > 64 { return Ok(false) }
+        let term = self.param_term(n)?
+        self.body.facts.push(Fact(first: self.body.terms.len().wrapping_to_u32(), count: 1, max: 0))
+        self.body.terms.push(Term(param: term.param, path: term.path, kind: hir.IS_ZERO, factor: 1))
+        Ok(true)
+    }
+
+    fn is_literal_zero(self, id: u32) -> bool {
+        self.op(id) == Op.Int && self.literals.get(id).unwrap_or(1) == 0
+    }
+
+    // The value of a node.
+    fn linear(inout self, h: Heads, written: u32) -> Result[Linear, Fail] {
+        let id = self.bare(written)
+        let node = self.body.node(id)
+        if node.ty != types.USIZE { return Err(self.at_node(Wrong.RequiresUsize, id)) }
+        if node.op == Op.Int { return Ok(Linear.number(self.literals.get(id).unwrap_or(0).wrapping_to_i128())) }
+        if self.is_place(id) {
+            let term = self.param_term(id)?
+            var one = Linear.number(0)
+            one.terms.push(move term)
+            return Ok(one)
+        }
+        if node.op != Op.Add && node.op != Op.Sub && node.op != Op.Mul { return Err(self.at_node(if node.op == Op.Call || node.op == Op.CallBuiltin { Wrong.NoLen } else { Wrong.NoProofValue }, id)) }
+        let a = self.linear(h, node.a)?
+        let b = self.linear(h, node.b)?
+        var sum = Linear.number(0)
+        let fits = if node.op != Op.Mul {
+            self.add_to(&sum, a, 1) && self.add_to(&sum, b, if node.op == Op.Add { 1 } else { -1 })
+        } else if b.terms.is_empty() {
+            self.add_to(&sum, a, b.number)
+        } else if a.terms.is_empty() {
+            self.add_to(&sum, b, a.number)
+        } else {
+            return Err(self.at_node(Wrong.NoNumber, id))
+        }
+        if fits { Ok(sum) } else { Err(self.at_node(Wrong.TooLargeToProve, id)) }
+    }
+
+    // A parameter, or a field of one.
+    fn param_term(inout self, id: u32) -> Result[Term, Fail] {
+        var at = id
+        while self.op(at) == Op.Field { at = self.body.nodes[checked at.to_usize()].a }
+        let root = self.body.node(at)
+        if root.op != Op.Local { return Err(self.at_node(Wrong.NoProofElement, at)) }
+        if root.a >= self.body.params { return Err(self.at_node(Wrong.NoParam, at)) }
+        // The fields from the outside in.
+        let start = self.body.paths.len()
+        self.body.paths.push(0)
+        at = id
+        while self.op(at) == Op.Field {
+            let node = self.body.node(at)
+            self.body.paths.insert(start + 1, node.b)
+            at = node.a
+        }
+        self.body.paths[checked start] = (self.body.paths.len() - start - 1).wrapping_to_u32()
+        Ok(Term(param: root.a, path: start.wrapping_to_u32(), kind: hir.IS_VALUE, factor: 1))
+    }
+}
+
+// Every `checked` in front of an argument has to be in front of one that its function requires something of. Where that is not known,
+// the body stays open.
+pub fn check_marked(marked: List[MarkedArg], h: Heads, s: Sources, inout found: check.Bodies) {
+    for arg in marked {
+        let state = found.states[checked arg.callee.to_usize()]
+        let at = h.spot(s, arg.callee)
+        let asks = at.decl.kind == NodeKind.Fn && s.file(at.which).tree.number(at.part, at.decl.b + 2) != NONE
+        if asks && found.about.contains(arg.callee.to_u64() << 32u64 | arg.number.to_u64()) { continue }
+        if state == check.BodyState.Wrong { continue }
+        let is_std = h.decls.module(h.decls.rows[checked arg.callee.to_usize()]) == 0
+        if state == check.BodyState.Open || (asks && state == check.BodyState.Unchecked) || (state == check.BodyState.Unchecked && !is_std && at.decl.kind == NodeKind.Fn) {
+            found.states[checked arg.row.to_usize()] = check.BodyState.Open
+            found.numbers[checked arg.row.to_usize()] = NONE
+            continue
+        }
+        var e = BodyError.new(Wrong.UselessForCall, arg.first, arg.last)
+        e.row = arg.row
+        e.from = NONE
+        found.errors.push(move e)
+    }
+}

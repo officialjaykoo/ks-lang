@@ -59,6 +59,16 @@ pub fn push(reader: Reader, file: File, part: Part, body: Body, inout buf: Strin
     // The HIR of Rust has `()` for the result `Never`.
     reader.push_text(if body.result == types.NEVER { types.UNIT } else { body.result }, &w.buf)
     w.buf.push(' ')
+    for fact in body.facts {
+        w.buf.write_format(f"requires {fact.max} >=")
+        for i in fact.first.to_usize()..(fact.first + fact.count).to_usize() {
+            let term = body.terms[checked i]
+            w.buf.write_format(f" {term.factor}*{term.param}")
+            for field in body.path(term) { w.buf.write_format(f".{field}") }
+            w.buf.push_str(if term.kind == hir.IS_LEN { " len" } else if term.kind == hir.IS_ZERO { " zero" } else { "" })
+        }
+        w.buf.push_str("; ")
+    }
     w.block(reader, file, part, body, body.root())
     buf.push_str(w.buf.as_str())
 }

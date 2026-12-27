@@ -5,11 +5,15 @@
 // too, without an error of its own. A block with such a statement fails, so that nothing around it is checked against a
 // type that nobody knows. What waits for a later job fails with `Fail.Open` and makes the body open, and all else goes on.
 
+use check.calls
+use check.calls.MarkedArg
 use check.exprs
 use check.reports
 use check.reports.BodyError
 use check.reports.Wrong
+use check.requires
 use check.same
+use check.places
 use check.stmts
 use files.File
 use heads.Answer
@@ -42,6 +46,8 @@ pub comptime let BROKEN: u32 = 8
 pub comptime let IN_DEFER: u32 = 1
 pub comptime let IN_UNSAFE: u32 = 2
 pub comptime let IN_RELAXED: u32 = 4
+// The first error ends the check, and is not recorded.
+pub comptime let IN_PEEK: u32 = 8
 
 // A variable of the open blocks, for the check that it is read.
 @derive(Copy)
@@ -68,6 +74,7 @@ pub type Point {
     loops: usize,
     flags: u32,
     uses_broken: bool,
+    head_errors: usize,
 }
 
 // The rows of std that have rules of their own.
@@ -95,6 +102,8 @@ pub type Bodies {
     // The number in `bodies` of each row that is right.
     pub numbers: List[u32],
     pub bodies: List[Body],
+    // The rows of functions and the numbers of their parameters that `requires` asks something of.
+    pub about: Set[u64],
 }
 
 pub type Checker {
@@ -125,13 +134,18 @@ pub type Checker {
     // The error of what just failed, if nobody recorded it.
     pub pending: Option[BodyError],
     pub errors: List[BodyError],
+    // The arguments with `checked` of all bodies.
+    pub marked: List[MarkedArg],
+    // The values of the literals in the condition of `requires`, by node.
+    pub literals: Map[u32, u128],
+    pub in_requires: bool,
     pub std: StdRows,
 }
 
 // Checks each function of the program that Rust checks without a use, and that has no parameters for types or values.
 pub fn check(inout h: Heads, s: Sources, all: Names) -> Bodies {
     let count = h.decls.rows.len()
-    var found = Bodies(errors: List.new(), states: List[BodyState].filled(count, BodyState.Unchecked), numbers: List[u32].filled(count, NONE), bodies: List.new())
+    var found = Bodies(errors: List.new(), states: List[BodyState].filled(count, BodyState.Unchecked), numbers: List[u32].filled(count, NONE), bodies: List.new(), about: Set.new())
     if s.program.modules.is_empty() { return found }
     var c = Checker.new(h, all)
     for id in h.decls.files[checked s.std.len()].first..count.wrapping_to_u32() {
@@ -140,6 +154,11 @@ pub fn check(inout h: Heads, s: Sources, all: Names) -> Bodies {
         if s.file(at.which).tree.number(at.part, at.decl.b + 3) == NONE { continue }
         c.start(h, id, at.which, at.part)
         let is_right = c.function(&h, s, s.file(at.which), at.decl)
+        for fact in c.body.facts {
+            for t in c.body.terms[checked fact.first.to_usize()..fact.first.to_usize() + fact.count.to_usize()] {
+                if t.kind != hir.IS_LEN && c.body.path(t).is_empty() { let _ = found.about.insert(id.to_u64() << 32u64 | t.param.to_u64()) }
+            }
+        }
         let state = if c.is_open { BodyState.Open } else if is_right { BodyState.Right } else { BodyState.Wrong }
         found.states[checked id.to_usize()] = state
         if state == BodyState.Right {
@@ -150,6 +169,7 @@ pub fn check(inout h: Heads, s: Sources, all: Names) -> Bodies {
         }
     }
     swap(&found.errors, &c.errors)
+    requires.check_marked(c.marked, h, s, &found)
     found
 }
 
@@ -176,6 +196,9 @@ impl Checker {
             is_open: false,
             pending: None,
             errors: List.new(),
+            marked: List.new(),
+            literals: Map.new(),
+            in_requires: false,
             std: StdRows(
                 option: h.decls.std_item(names.OPTION), result: h.decls.std_item(names.RESULT), string: h.decls.std_item(names.STRING),
                 list: h.decls.std_item(names.LIST),
@@ -199,8 +222,6 @@ impl Checker {
 
     // Whether the body has no error, as far as it is checked.
     fn function(inout self, inout h: Heads, s: Sources, f: File, decl: tree.Node) -> bool {
-        // The condition of `requires` comes with calls.
-        if f.tree.number(self.part, decl.b + 2) != NONE { self.is_open = true }
         if f.tree.number(self.part, decl.b) & tree.UNSAFE != 0 { self.flags |= IN_UNSAFE }
         self.body.result = h.of(self.body.row)[checked 0]
         let (from, count) = f.tree.inside(self.part, decl)
@@ -216,6 +237,21 @@ impl Checker {
             if !is_move && copy != Answer.Yes { self.states[checked id.to_usize()] |= BORROWED }
         }
         self.body.params = count
+        let condition = f.tree.number(self.part, decl.b + 2)
+        if condition != NONE {
+            self.in_requires = true
+            let r = self.requires(&h, s, f, condition)
+            self.in_requires = false
+            self.literals.clear()
+            if r.is_err() {
+                match r {
+                    Err(Fail.Open) => { self.is_open = true }
+                    _ => {}
+                }
+                self.end_function()
+                return false
+            }
+        }
         let id = f.tree.number(self.part, decl.b + 3)
         let written = self.node(f, id)
         let never = self.body.result == types.NEVER
@@ -245,6 +281,11 @@ impl Checker {
                 }
             }
         }
+        self.end_function()
+        is_right
+    }
+
+    fn end_function(inout self) {
         match self.pending {
             Some(e) => self.record(e, NONE, NONE),
             None => {}
@@ -254,7 +295,6 @@ impl Checker {
         self.waiting.clear()
         self.declared.clear()
         self.loops.clear()
-        is_right
     }
 
     pub fn node(self, f: File, id: u32) -> tree.Node {
@@ -393,17 +433,17 @@ impl Checker {
         self.errors.push(move with_place)
     }
 
-    pub fn point(inout self) -> Point {
+    pub fn point(inout self, h: Heads) -> Point {
         let at = Point(
             hidden: self.hidden.len(), waiting: self.waiting.len(), declared: self.declared.len(), loops: self.loops.len(), flags: self.flags,
-            uses_broken: self.uses_broken,
+            uses_broken: self.uses_broken, head_errors: h.error_count(),
         )
         self.uses_broken = false
         at
     }
 
     // Ends the check of a statement or expression that began at `point`. `false` if it failed: its error is recorded then.
-    pub fn settle(inout self, point: Point, r: Result[u32, Fail], at: tree.Node) -> bool {
+    pub fn settle(inout self, inout h: Heads, point: Point, r: Result[u32, Fail], at: tree.Node) -> bool {
         let uses_broken = self.uses_broken
         self.uses_broken = point.uses_broken
         match r {
@@ -416,6 +456,8 @@ impl Checker {
         self.declared.truncate(point.declared)
         self.loops.truncate(point.loops)
         self.flags = point.flags
+        if self.flags & IN_PEEK != 0 { return false }
+        h.end_errors(point.head_errors, self.body.row, at.first, at.last, !uses_broken)
         match self.pending {
             Some(e) => { if !uses_broken { self.record(e, at.first, at.last) } }
             None => {}
@@ -427,13 +469,13 @@ impl Checker {
     // Checks an expression only for its errors: something next to it failed already. `knows_type` is false if its type should have
     // come from there.
     pub fn look_for_errors(inout self, inout h: Heads, s: Sources, f: File, id: u32, want: u32, knows_type: bool) {
-        let point = self.point()
+        let point = self.point(h)
         let r = self.expr(&h, s, f, id, want)
         match self.pending {
             Some(e) => { if !knows_type && reports.may_follow(e.kind) { self.pending = None } }
             None => {}
         }
-        let _ = self.settle(point, r, self.node(f, id))
+        let _ = self.settle(&h, point, r, self.node(f, id))
     }
 
     // A `Block` or `ValueBlock`.
@@ -446,26 +488,36 @@ impl Checker {
         var (failed, ends) = (false, false)
         // The statement or value that never runs, because the one before it ends.
         var never_runs = NONE
+        var (is_open, has_open) = (self.is_open, false)
         for i in 0..count {
             let stmt = f.tree.number(self.part, block.a + i)
             let skips = self.skips_branch
             self.skips_branch = false
             let before = self.waiting.len()
-            if !self.stmt_or_recover(&h, s, f, stmt) { failed = true }
+            self.is_open = false
+            if !self.stmt_or_recover(&h, s, f, stmt) {
+                failed = true
+                if self.flags & IN_PEEK != 0 { break }
+            }
             // Where a branch was left out, another instance may go on.
             if never_runs == NONE && !self.skips_branch {
                 for made in self.waiting[checked before..] { if self.ends[checked made.to_usize()] { ends = true } }
                 if ends && i + 1 < block.b { never_runs = f.tree.number(self.part, block.a + i + 1) }
             }
             if skips { self.skips_branch = true }
+            // An error of its own would come first.
+            if self.is_open && never_runs == stmt { has_open = true }
+            is_open |= self.is_open
         }
-        if never_runs != NONE {
+        self.is_open = is_open
+        if never_runs != NONE && !has_open && self.pending.is_none() {
             let next = self.node(f, never_runs)
-            self.record(BodyError.new(Wrong.NeverRuns, next.first, next.last), NONE, NONE)
+            let e = BodyError.new(Wrong.NeverRuns, next.first, next.last)
+            if self.flags & IN_PEEK != 0 { self.pending = Some(e) } else { self.record(e, NONE, NONE) }
             failed = true
         }
         if failed {
-            if tail != NONE { self.look_for_errors(&h, s, f, tail, want, true) }
+            if tail != NONE && self.flags & IN_PEEK == 0 { self.look_for_errors(&h, s, f, tail, want, true) }
             self.leave(scope)
             self.waiting.truncate(base)
             self.declared.truncate(declared)
@@ -474,9 +526,9 @@ impl Checker {
         var value = NONE
         var ty = types.UNIT
         if tail != NONE {
-            let point = self.point()
+            let point = self.point(h)
             let r = self.owned(&h, s, f, tail, want, reports.TYPE)
-            if !self.settle(point, r, self.node(f, tail)) {
+            if !self.settle(&h, point, r, self.node(f, tail)) {
                 self.leave(scope)
                 self.waiting.truncate(base)
                 self.declared.truncate(declared)
@@ -545,7 +597,9 @@ impl Checker {
             at = self.body.nodes[checked at.to_usize()].a
             if self.has_own_drop(h, self.ty(at)) { return Err(Fail.Open) }
         }
-        if self.op(at) != Op.Local || self.states[checked self.body.nodes[checked at.to_usize()].a.to_usize()] & BORROWED != 0 { return Err(Fail.Open) }
+        if self.op(at) != Op.Local || self.states[checked self.body.nodes[checked at.to_usize()].a.to_usize()] & BORROWED != 0 {
+            return Err(Fail.Open)
+        }
         let place = self.body.nodes[checked id.to_usize()]
         Ok(self.add(Op.Move, id, 0, ty, tree.Node(kind: NodeKind.Move, first: place.first, last: place.last, a: 0, b: 0)))
     }

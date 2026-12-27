@@ -106,7 +106,9 @@ def difference(ks, rust):
             return f'a place that is not in its file: {e}', 0
         areas = area_of(file, at)
         is_later = code_of(e) in LATER and any(x[0] == 'typed' for x in areas)
-        is_open[e] = is_later or any(x[0] == 'open' for x in areas)
+        # Job 15 runs the bodies that constants call: the error is where that stopped.
+        is_run = code_of(e) == 'E0030' and any(x[0] == 'typed' for x in areas)
+        is_open[e] = is_later or is_run or any(x[0] == 'open' for x in areas)
         if is_later:
             moved |= {x for x in areas if x[0] == 'typed'}
     known = set(ks.errors)
@@ -589,6 +591,9 @@ INTS = ['i64', 'i64', 'i32', 'u8', 'usize', 'i8', 'u128', 'i128', 'u32']
 class Bodies:
     """Functions with statements that mostly fit together. `wrong` is how often one part does not."""
 
+    # How often a parameter that is no integer is `move`: nothing can move out of the others.
+    owns = 0
+
     def __init__(self, r, wrong):
         self.r, self.wrong, self.scopes, self.count = r, wrong, [], 0
 
@@ -599,6 +604,11 @@ class Bodies:
 
     def names(self, ty):
         return [n for scope in self.scopes for n, t in scope if t == ty]
+
+    def operand(self, ty, depth):
+        """A value next to an operator, where an `if` or a block needs parentheses."""
+        value = self.value(ty, depth)
+        return f'({value})' if value.startswith(('if ', '{', 'unsafe ', '@fast_math ', 'checked ', 'move ')) else value
 
     def value(self, ty, depth):
         r = self.r
@@ -614,32 +624,32 @@ class Bodies:
         if depth and r.random() < 0.18 and ty != '()':
             return f'if {self.value("bool", depth - 1)} {{ {self.value(ty, depth - 1)} }} else {{ {self.value(ty, depth - 1)} }}'
         if depth and r.random() < 0.05:
-            return r.choice(['', '', 'unsafe ', 'relaxed ']) + self.block(ty, depth - 1, 1)
-        if depth and r.random() < 0.02:
-            return f'checked {self.value(ty, 0)}'
+            return r.choice(['', '', 'unsafe ', '@fast_math ']) + self.block(ty, depth - 1, 1)
+        if depth and r.random() < 0.002:
+            return f'checked {self.operand(ty, 0)}'
         if ty in INTS:
             if depth and r.random() < 0.55:
                 op = r.choice(['+', '-', '*', '/', '%', '&', '|', '^', '<<', '>>'])
-                right = self.value(r.choice(INTS) if op in ('<<', '>>') and r.random() < 0.4 else ty, depth - 1)
+                right = self.operand(r.choice(INTS) if op in ('<<', '>>') and r.random() < 0.4 else ty, depth - 1)
                 if op in ('<<', '>>') and r.random() < 0.6:
                     right = str(r.choice([0, 1, 3, 7, 8, 31, 32, 64, 127, 128]))
-                return f'({self.value(ty, depth - 1)} {op} {right})'
+                return f'({self.operand(ty, depth - 1)} {op} {right})'
             if depth and r.random() < 0.15 and ty != 'u8':
-                return r.choice('-!') + self.value(ty, depth - 1)
+                return r.choice('-!') + self.operand(ty, depth - 1)
             return r.choice(['0', '1', '2', '7', '100', '127', '128', '255', '256', '65_536', '0xFF', '1' + ty, '3' + ty, '9223372036854775808'][:r.choice([4, 6, 8, 14])])
         if ty == 'bool':
             if depth and r.random() < 0.7:
                 if r.random() < 0.35:
-                    return f'({self.value("bool", depth - 1)} {r.choice(["&&", "||", "==", "!=", "&", "|", "^", "<"])} {self.value("bool", depth - 1)})'
+                    return f'({self.operand("bool", depth - 1)} {r.choice(["&&", "||", "==", "!=", "&", "|", "^", "<"])} {self.operand("bool", depth - 1)})'
                 of = r.choice(INTS + ['f64', 'char', 'f32']) if r.random() < 0.97 else 'Str'
-                left = self.value(of, depth - 1)
-                right = left if r.random() < 0.08 else self.value(of, depth - 1)
+                left = self.operand(of, depth - 1)
+                right = left if r.random() < 0.08 else self.operand(of, depth - 1)
                 return f'({left} {r.choice(["==", "!=", "<", "<=", ">", ">="])} {right})'
-            return '!' + self.value('bool', depth - 1) if depth and r.random() < 0.3 else r.choice(['true', 'false'])
+            return '!' + self.operand('bool', depth - 1) if depth and r.random() < 0.3 else r.choice(['true', 'false'])
         if ty in ('f64', 'f32'):
             if depth and r.random() < 0.5:
-                return f'({self.value(ty, depth - 1)} {r.choice("+-*/%")} {self.value(ty, depth - 1)})'
-            return '-' + self.value(ty, depth - 1) if depth and r.random() < 0.1 else r.choice(['0.0', '1.5', '2.25e3', '0.1', '1.0f64', '3.5f32'][:r.choice([4, 4, 6])])
+                return f'({self.operand(ty, depth - 1)} {r.choice("+-*/%")} {self.operand(ty, depth - 1)})'
+            return '-' + self.operand(ty, depth - 1) if depth and r.random() < 0.1 else r.choice(['0.0', '1.5', '2.25e3', '0.1', '1.0f64', '3.5f32'][:r.choice([4, 4, 6])])
         if ty == 'char':
             return r.choice(["'a'", "'b'", "'\\n'", "'\u00e9'"])
         if ty == 'Str':
@@ -649,13 +659,13 @@ class Bodies:
         return r.choice(names) if names else self.value(r.choice(INTS), 0)
 
     def block(self, ty, depth, most):
-        """A block in one line. `ty` is that of its last expression, or `None`."""
+        """A block. `ty` is that of its last expression, or `None`."""
         self.scopes.append([])
         lines = [self.stmt(depth) for _ in range(self.r.randint(0, most))]
         if ty is not None:
             lines.append(self.value(ty, depth))
         self.scopes.pop()
-        return '{ ' + '; '.join(lines) + ' }'
+        return '{ ' + '\n'.join(lines) + ' }'
 
     def stmt(self, depth):
         r = self.r
@@ -688,7 +698,7 @@ class Bodies:
             if r.random() < 0.25:
                 tail = f' else if {self.value("bool", 1)} {self.block(None, depth - 1, 2)}{tail}'
             return f'if {self.value("bool", depth)} {self.block(None, depth - 1, 2)}{tail}'
-        return r.choice(['', 'unsafe ', 'relaxed ']) + self.block(None, depth - 1, 2) if r.random() < 0.8 else 'let _ = 2'
+        return r.choice(['', 'unsafe ', '@fast_math ']) + self.block(None, depth - 1, 2) if r.random() < 0.8 else 'let _ = 2'
 
     def function(self, number, most):
         r = self.r
@@ -696,10 +706,11 @@ class Bodies:
         if r.random() < 0.02:
             self.result = 'Never'
         given = [self.ty() for _ in range(r.randint(0, 5))] + ([self.result] if r.random() < 0.7 and self.result != 'Never' else [])
-        params = []
+        params, self.given = [], given
         for i, ty in enumerate(given):
             self.scopes[0].append((f'a{i}', ty))
-            params.append(f'{r.choice(["", "", "", "move ", "inout "])}a{i}: {ty}')
+            is_owned = self.owns and ty not in INTS and r.random() < self.owns
+            params.append(f'{"move " if is_owned else r.choice(["", "", "", "move ", "inout "])}a{i}: {ty}')
         lines = [self.stmt(r.randint(0, 3)) for _ in range(r.randint(0, most))]
         if self.result != '()':
             lines.append(self.value(self.result, r.randint(0, 2)))
@@ -715,6 +726,183 @@ def hir_programs():
         bodies = Bodies(r, 0 if i % 3 == 0 else 0.02 if i % 3 == 1 else 0.08)
         texts.append(BODY_FIXTURE + '\n'.join(bodies.function(n, r.choice([1, 2, 6])) for n in range(r.randint(1, 4))) + '\nfn main() {}\n')
     return {f'bench/sema/modules/body{i:05}.ks': t for i, t in enumerate(texts)}
+
+
+CALL_FIXTURE = BODY_FIXTURE.replace('use shapes\n', 'use shapes\nuse parts\n') + """type Deep { small: Small, slot: Slot[i64], pair: (i64, bool), xs: List[i64], n: usize }
+type Two[A, B] { a: A, b: B }
+enum Tree[T] { Leaf, Node(T), Two(left: T, right: i64) }
+type Row { xs: List[i64], n: usize, small: Small }
+fn sum(a: i64, b: i64) -> i64 { a + b }
+fn total(a: usize, b: usize) -> usize { a.wrapping_add(b) }
+fn is_low(tone: Tone) -> bool { true }
+fn grow(inout a: i64, by: i64) { a += by }
+fn swap_in(inout s: Small, move p: Plain) -> bool { true }
+fn take(move p: Plain, a: i64) -> i64 { a }
+fn small(a: i64) -> Small { Small(a: a) }
+fn plain(move name: String) -> Plain { Plain(a: 1, name: move name) }
+fn deep(d: Deep) -> i64 { d.small.a }
+fn half(x: f64) -> f64 { x / 2.0 }
+fn words(s: Str, c: char) -> Str { s }
+fn stop() -> Never { stop() }
+fn below(i: usize, n: usize) -> usize requires i < n { i }
+fn parted(a: i64, by: i64) -> i64 requires by != 0 { a / by }
+fn in_row(r: Row, i: usize) -> i64 requires i < r.xs.len() && r.n <= r.xs.len() { 1 }
+unsafe fn raw(a: i64) -> i64 { a }
+extern "C" fn labs(a: i64) -> i64
+"""
+# Name, marks and types of the parameters, by result.
+FNS = {
+    'i64': [('sum', [' i64', ' i64']), ('parts.sum', [' i64', ' i64']), ('take', ['move Plain', ' i64']), ('deep', [' Deep']), ('parted', [' i64', 'checked i64']),
+            ('in_row', [' Row', 'checked usize']), ('raw', [' i64']), ('labs', [' i64']), ('parts.take', ['move String'])],
+    'usize': [('total', [' usize', ' usize']), ('below', [' usize', ' usize']), ('below', ['checked usize', ' usize']), ('parts.at_most', ['checked usize', ' usize'])],
+    'bool': [('is_low', [' Tone']), ('swap_in', ['&Small', 'move Plain'])],
+    '()': [('grow', ['&i64', ' i64']), ('parts.grow', ['&i64', ' i64']), ('nothing', []), ('assert', [' bool'])],
+    'f64': [('half', [' f64']), ('sqrt', [' f64'])],
+    'Str': [('words', [' Str', ' char'])],
+    'Small': [('small', [' i64'])],
+    'Plain': [('plain', ['move String'])],
+    'parts.Shut': [('parts.shut', [' i64'])],
+}
+# The literal, and names and types of its parts, by type.
+MADE = {
+    'Small': [('Small', [('a', 'i64')])],
+    'Plain': [('Plain', [('a', 'i64'), ('name', 'String')])],
+    'Closes': [('Closes', [('a', 'i64')])],
+    'Row': [('Row', [('xs', 'List[i64]'), ('n', 'usize'), ('small', 'Small')])],
+    'Deep': [('Deep', [('small', 'Small'), ('slot', 'Slot[i64]'), ('pair', '(i64, bool)'), ('xs', 'List[i64]'), ('n', 'usize')])],
+    'Slot[i64]': [('Slot', [('value', 'i64')]), ('Slot[i64]', [('value', 'i64')])],
+    'Slot[i32]': [('Slot', [('value', 'i32')]), ('Slot[i32]', [('value', 'i32')])],
+    'Two[i64, bool]': [('Two', [('a', 'i64'), ('b', 'bool')])],
+    'Tone': [('Tone.Low', []), ('Tone.High', []), ('Tone.Other', [('', 'i64')])],
+    'Tree[i64]': [('Tree.Leaf', []), ('Tree.Node', [('', 'i64')]), ('Tree.Two', [('left', 'i64'), ('right', 'i64')]), ('Tree[i64].Leaf', [])],
+    'Option[i64]': [('Some', [('', 'i64')]), ('None', []), ('Option.Some', [('', 'i64')])],
+    'Result[i64, Str]': [('Ok', [('', 'i64')]), ('Err', [('', 'Str')])],
+    'shapes.Point': [('shapes.Point', [('x', 'i64')])],
+    'parts.Open': [('parts.Open', [('x', 'i64'), ('name', 'String')])],
+    'parts.Part': [('parts.Part.Empty', []), ('parts.Part.One', [('', 'i64')]), ('parts.Part.Both', [('at', 'i64'), ('by', 'u8')])],
+}
+# The path to a part, by its type.
+PARTS = {
+    'i64': [('Small', 'a'), ('Plain', 'a'), ('Deep', 'small.a'), ('Deep', 'slot.value'), ('Deep', 'pair.0'), ('(i64, bool)', '0'), ('shapes.Point', 'x'), ('parts.Shut', 'x'), ('Two[i64, bool]', 'a'), ('Slot[i64]', 'value')],
+    'i32': [('Slot[i32]', 'value')],
+    'u8': [('(String, u8)', '1')],
+    'usize': [('Deep', 'n'), ('Row', 'n')],
+    'bool': [('(i64, bool)', '1'), ('Deep', 'pair.1'), ('Two[i64, bool]', 'b')],
+    'Small': [('Deep', 'small'), ('Row', 'small')],
+    'String': [('Plain', 'name'), ('(String, u8)', '0'), ('parts.Open', 'name')],
+    '(i64, bool)': [('Deep', 'pair')],
+}
+
+
+class Calls(Bodies):
+    """With calls, fields, tuples, and literals of types and variants."""
+
+    owns = 0.8
+
+    def ty(self):
+        return self.r.choice([*MADE, *PARTS, 'parts.Shut', 'String', '(i64, bool)', '(String, u8)', 'Array[i64, 3]']) if self.r.random() < 0.5 else super().ty()
+
+    def value(self, ty, depth):
+        r, wrong = self.r, self.r.random() < self.wrong
+        if wrong and r.random() < 0.3:
+            v = self.value('i64', 0)
+            return r.choice([f'summ({v}, 1)', f'parts.summ({v})', f'parts.hidden({v})', f'parts.Shut(x: {v}, y: 1)', f'parts.Shut(x: {v})', f'parts.shut({v}).y', f'({v}).a', f'({v}).0', f'Tone.Lowe({v})',
+                             'Tone.Lowe', 'Tone.Other', f'Tone.Low({v})', f'Smal(a: {v})', f'sum(a: {v}, b: 2)', f'Small({v})', 'Small', f'gone.sum({v})', f'({v}, 1).2', '[]', f'[{v}, true]', f'Tree.Node(x: {v})',
+                             f'parts.Part.Both({v}, 1)', f'Tree.Two(left: {v}, right: 2, up: 3)', 'Tree.Leaf', 'None', f'ptr_of({v})', f'ptr_of(&{v})', 'sqrt(1)', f'sqrt({v}, 2.0)', 'assert(1)', 'assert()', f'sum[i64]({v}, 1)',
+                             f'v1({v})', 'main()', 'Slot(value: gone)', f'Slot[bool](value: {v})', f'Two[i64](a: {v}, b: 1)', f'move {v}', 'stop()', f'shapes.secret()', f'parts({v})'])
+        if self.r.random() < 0.55 or ty not in INTS + ['bool', 'f64', 'f32', 'char', 'Str', '()']:
+            kinds = []
+            if ty in FNS and depth:
+                kinds += ['call'] * 2
+            if ty in MADE:
+                kinds += ['made'] * (2 if depth else 1)
+            of = [(n, path) for t, path in PARTS.get(ty, []) for n in self.names(t)]
+            if of:
+                kinds += ['part'] * 2
+            if ty.startswith('(') and ty != '()':
+                kinds.append('tuple')
+            if ty.startswith('Array'):
+                kinds.append('array')
+            if self.names(ty):
+                kinds.append('name')
+            kind = r.choice(kinds or [''])
+            if kind == 'call':
+                return self.call(*r.choice(FNS[ty]), depth - 1, wrong)
+            if kind == 'made':
+                name, parts = r.choice(MADE[ty])
+                given = [(n, self.moved(t, max(depth - 1, 0))) for n, t in parts]
+                if r.random() < 0.2:
+                    r.shuffle(given)
+                if wrong and given:
+                    given = r.choice([given[1:], given + given[:1], [('zz', given[0][1])] + given[1:], [('', given[0][1])] + given[1:], [(given[0][0], '&' + given[0][1])] + given[1:]])
+                return name + (f'({", ".join(f"{n}: {v}" if n else v for n, v in given)})' if given or wrong else '')
+            if kind == 'part':
+                n, path = r.choice(of)
+                return f'{n}.{path}' + (r.choice(['.a', '.0', '.name', '.zz']) if wrong else '')
+            if kind == 'tuple':
+                parts = [self.moved(t, max(depth - 1, 0)) for t in ty[1:-1].split(', ')]
+                return f'({", ".join(parts[:1] + parts if wrong else parts)})'
+            if kind == 'array':
+                return f'[{", ".join(self.value("i64", max(depth - 1, 0)) for _ in range(3 if not wrong else r.choice([0, 2, 4])))}]'
+            if kind == 'name':
+                return r.choice(self.names(ty))
+            if ty == 'String':
+                return 'String.new()' if r.random() < 0.05 else 'gone'  if r.random() < 0.02 else '"s"'
+        return super().value(ty, depth)
+
+    def moved(self, ty, depth):
+        """A value that may say that it moves."""
+        value = self.value(ty, depth)
+        return 'move ' + value if ty in ('String', 'Plain', 'Closes', 'Deep', 'Row') and self.r.random() < 0.5 and (value.isalnum() or '.' in value) else value
+
+    def call(self, name, params, depth, wrong):
+        r, args = self.r, []
+        for p in params:
+            mark, ty = ('&', p[1:]) if p[0] == '&' else p.split(' ', 1)
+            names = self.names(ty) + [f'{n}.{path}' for t, path in PARTS.get(ty, []) for n in self.names(t)]
+            value = r.choice(names) if names and mark in ('&', 'move') and r.random() < 0.9 else self.value(ty, depth)
+            if mark == 'move' and value not in names:
+                mark = ''
+            if r.random() < (0.3 if wrong else 0.005):
+                mark = r.choice(['', '&', 'move', 'checked'])
+            args.append(mark + (' ' if mark not in ('', '&') else '') + value)
+        if wrong and r.random() < 0.4:
+            args = r.choice([args[1:], args + ['1'], args[::-1]])
+        text = f'{name}({", ".join(args)})'
+        return f'unsafe {{ {text} }}' if name in ('raw', 'labs') and r.random() < 0.9 else text
+
+    def condition(self, given):
+        """What follows `requires`."""
+        r = self.r
+        terms = [f'a{i}' for i, t in enumerate(given) if t == 'usize'] + [f'a{i}.n' for i, t in enumerate(given) if t in ('Row', 'Deep')] + [f'a{i}.xs.len()' for i, t in enumerate(given) if t in ('Row', 'Deep')]
+        terms += [f'a{i}.len()' for i, t in enumerate(given) if t in ('Str', 'List[i64]', 'Slice[u8]')]
+        whole = [f'a{i}' for i, t in enumerate(given) if t in INTS]
+
+        def side():
+            if r.random() < 2 * self.wrong or not terms:
+                return r.choice(['a0', 'a1', '1', 'gone', 'a0 / 2', 'nothing()', 'true', '-1', 'total(1, 2)', '0x1_0000_0000_0000', 'a0 * a1', '2 - 1'])
+            return r.choice(['{0}', '{0}', '{0} + {1}', '{0} + 1', '{0} - 1', '2 * {0}', '{0} * 3 - {1}', '7', '(1 + {0}) * 2']).format(r.choice(terms), r.choice(terms))
+        parts = []
+        for _ in range(r.choice([1, 1, 2, 3])):
+            parts.append(f'{r.choice(whole)} != 0' if whole and r.random() < 0.3 else f'{side()} {r.choice(["<", "<=", ">", ">=", "==", "<", "<=", "!=" if r.random() < 0.3 else "<"])} {side()}')
+        return (' && ' if r.random() > self.wrong else ' || ').join(parts)
+
+    def function(self, number, most):
+        text = super().function(number, most)
+        if self.r.random() < 0.25 and self.given:
+            head, rest = text.split(' {', 1)
+            text = f'{head} requires {self.condition(self.given)} {{{rest}'
+        return text
+
+
+def call_programs():
+    """Functions with calls, fields, tuples, literals of types and variants, and `requires`."""
+    r = random.Random(8)
+    texts = []
+    for i in range(6000):
+        calls = Calls(r, 0 if i % 3 == 0 else 0.02 if i % 3 == 1 else 0.08)
+        texts.append(CALL_FIXTURE + '\n'.join(calls.function(n, r.choice([1, 2, 6])) for n in range(r.randint(1, 4))) + '\nfn main() {}\n')
+    return {f'bench/sema/modules/call{i:05}.ks': t for i, t in enumerate(texts)}
 
 
 def heads(mutants):
@@ -785,6 +973,7 @@ def inputs_of(mutants):
     inputs['signatures'] = signature_programs()
     inputs['bounds'] = bound_programs()
     inputs['bodies'] = hir_programs()
+    inputs['calls'] = call_programs()
     return inputs
 
 

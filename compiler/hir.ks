@@ -100,6 +100,29 @@ pub type Local {
     pub flags: u32,
 }
 
+// What `requires` asks: the sum of `count` terms, from `terms[first]` on, is at most `max`. It never overflows.
+@derive(Copy)
+pub type Fact {
+    pub first: u32,
+    pub count: u32,
+    pub max: i128,
+}
+
+// `factor` times a parameter, or a field of one. The factor is never 0.
+@derive(Copy)
+pub type Term {
+    pub param: u32,
+    // Where `[n, numbers of fields]` is in `paths`.
+    pub path: u32,
+    pub kind: u32,
+    pub factor: i128,
+}
+
+// The kinds of terms: the value, the length of it, and 1 if it is zero or else 0.
+pub comptime let IS_VALUE: u32 = 0
+pub comptime let IS_ZERO: u32 = 1
+pub comptime let IS_LEN: u32 = 2
+
 pub type Body {
     pub row: u32,
     // The type of the result.
@@ -109,11 +132,15 @@ pub type Body {
     pub nodes: List[Node],
     pub extra: List[u32],
     pub locals: List[Local],
+    // The condition of `requires`.
+    pub facts: List[Fact],
+    pub terms: List[Term],
+    pub paths: List[u32],
 }
 
 impl Body {
     pub fn new(row: u32) -> Body {
-        Body(row: row, result: 0, params: 0, nodes: List.new(), extra: List.new(), locals: List.new())
+        Body(row: row, result: 0, params: 0, nodes: List.new(), extra: List.new(), locals: List.new(), facts: List.new(), terms: List.new(), paths: List.new())
     }
 
     pub fn node(self, id: u32) -> Node {
@@ -122,6 +149,18 @@ impl Body {
 
     pub fn number(self, at: u32) -> u32 {
         self.extra[checked at.to_usize()]
+    }
+
+    pub fn path(self, term: Term) -> Slice[u32] {
+        let at = term.path.to_usize()
+        self.paths[checked at + 1..at + 1 + self.paths[checked at].to_usize()]
+    }
+
+    // The order of the terms in a fact. None is before itself.
+    pub fn is_before(self, a: Term, b: Term) -> bool {
+        if a.param != b.param { return a.param < b.param }
+        let (x, y) = (self.path(a), self.path(b))
+        if x == y { a.kind < b.kind } else { x < y }
     }
 
     pub fn root(self) -> u32 {

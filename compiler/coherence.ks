@@ -93,10 +93,12 @@ pub type Coherence {
     errors: List[ImplError],
     // Names in impls that wait for the checks of attributes: whether they hide something is not known.
     doubtful: Set[u32],
+    // The names of the types of these impls.
+    targets: Set[u32],
 }
 
 pub fn check(inout h: Heads, s: Sources) -> Coherence {
-    var all = Coherence(errors: List.new(), doubtful: Set.new())
+    var all = Coherence(errors: List.new(), doubtful: Set.new(), targets: Set.new())
     for id in 0..h.decls.rows.len().wrapping_to_u32() {
         let row = h.decls.rows[checked id.to_usize()]
         if row.kind != NodeKind.Trait || row.flags & decls.WRONG != 0 { continue }
@@ -181,6 +183,7 @@ impl Coherence {
             if imp.of != NONE && imp.head != NONE { h.impls.add_open(imp.of, imp.head) }
             for member in id..id + 1 + at.part.members { let _ = self.doubtful.insert(h.decls.rows[checked member.to_usize()].name) }
             let _ = self.doubtful.insert(trait_name)
+            if !names.is_primitive(row.name) && row.name != names.STR_TYPE { let _ = self.targets.insert(row.name) }
         }
         if found.is_err() {
             h.decls.mark(id, decls.LEFT_OUT)
@@ -201,6 +204,13 @@ impl Coherence {
     }
 
     // Whether the name is in an impl that may be wrong: an error with it may be hidden.
+    // Whether the text names something of an impl that may be wrong.
+    pub fn may_hide(self, all: Names, text: Str) -> bool {
+        for name in self.doubtful.iter() { if heads.has_word(text, all.name(name)) { return true } }
+        for name in self.targets.iter() { if heads.has_word(text, all.name(name)) { return true } }
+        false
+    }
+
     pub fn is_doubtful(self, name: u32) -> bool {
         self.doubtful.contains(name)
     }

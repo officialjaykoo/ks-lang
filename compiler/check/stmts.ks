@@ -38,9 +38,9 @@ impl Checker {
         } else if is_tuple_let(node.kind) {
             for i in 0..f.tree.number(self.part, node.b + 1) { self.declare(f.tree.number(self.part, node.b + 2 + i), id) }
         }
-        let point = self.point()
+        let point = self.point(h)
         let r = if tree.is_statement(node.kind) { self.stmt(&h, s, f, node) } else { self.unused(&h, s, f, id) }
-        if self.settle(point, r, node) {
+        if self.settle(&h, point, r, node) {
             for i in declared..self.declared.len() {
                 // The number of its name, up to here.
                 let name = self.declared[checked i].local

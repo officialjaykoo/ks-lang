@@ -11,7 +11,7 @@ use names.Names
 use text
 
 @derive(Copy, Eq, Show)
-pub enum Code { E0001, E0002, E0003, E0005, E0006, E0007, E0013, E0014, E0015, E0016, E0017, E0018, E0020, E0021, E0022, E0023, E0024, E0026, E0027, E0029, E0031, E0033, E0039, E0044, E0047, E0049, E0050, E0051, E0052, E0053, E0054, E0055, E0056, E0061, E0063 }
+pub enum Code { E0001, E0002, E0003, E0004, E0005, E0006, E0007, E0008, E0009, E0013, E0014, E0015, E0016, E0017, E0018, E0020, E0021, E0022, E0023, E0024, E0026, E0027, E0029, E0031, E0032, E0033, E0039, E0042, E0044, E0047, E0049, E0050, E0051, E0052, E0053, E0054, E0055, E0056, E0061, E0063 }
 
 @derive(Copy, Eq)
 pub enum ErrorKind {
@@ -561,6 +561,21 @@ fn edit_distance(a_text: Str, b_text: Str) -> usize {
         }
     }
     d[checked a.len() * width + b.len()]
+}
+
+// How far a name is from one that exists: 0 also for other upper and lower case, and for the same words in another order.
+pub fn name_distance(name: Str, known: Str) -> usize {
+    if words_of(name) == words_of(known) { 0 } else { edit_distance(name, known) }
+}
+
+fn words_of(name: Str) -> String {
+    let small = name.to_string().lowercased()
+    var words = List[Str].new()
+    for word in small.as_str().split("_") { words.push(move word) }
+    words.sort()
+    var all = String.new()
+    for word in words { all.write_format(f"{word}_") }
+    all
 }
 
 // Whether an expression that starts with this may go on with that of the line before.
