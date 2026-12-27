@@ -7,6 +7,8 @@
     python bench/parser/run.py file-compare [MUTANTS]
                                                    `compare` for the lexer and parser of `compiler/`, which also gets
                                                    damaged pieces of the inputs, each in a function of its own
+    python bench/parser/run.py file-race [RUNS]    `race` for the lexer and parser of `compiler/`. The table of names, which
+                                                   Rust does not have, is new in each round and counts
 
 Both build first. Inputs and results go to `bench/parser/build`, which git ignores. `compare` reads all
 .ks files of the repository, the programs inside of the tests and docs, `broken/`, and MUTANTS programs
@@ -51,11 +53,11 @@ def build_ks(name, main, counts):
         run([KSC, 'build', main, '--count-allocs', '-o', exe(name + '-count')])
 
 
-def build_lexers(counts):
+def build_lexers(counts, has_port):
     """`lex/new.ks`, with the parser, and `lex/port.ks`, each next to a copy of its lexer: a program finds only modules in its own folder."""
     port = os.path.join(HERE, 'ks')
     parts = {'new': os.path.join(ROOT, 'compiler')}
-    if counts:
+    if has_port:
         parts['port'] = port
     for name, sources in parts.items():
         folder = os.path.join(OUT, 'lex-' + name)
@@ -80,7 +82,7 @@ def build_rust(counts):
 def build(counts, kind='parser'):
     os.makedirs(OUT, exist_ok=True)
     if kind != 'parser':
-        build_lexers(counts)
+        build_lexers(counts, counts and kind == 'lex')
     else:
         build_ks('ks', os.path.join(HERE, 'ks', 'main.ks'), counts)
     build_rust(counts)
@@ -405,9 +407,11 @@ def race(runs, kind='parser'):
     if is_lex:
         inputs = [inputs[0], inputs[2]]
         names, command, phases, same = ['new', 'port', 'rust', 'rust-mimalloc'], 'bench-lex', ('lex', 'ends', 'free'), ('tokens', 'errors', 'ends')
+    if kind == 'file':
+        names[0] = 'new'
     ks = names[0]
     # Programs started from here run on the same cores.
-    if not kernel.SetProcessAffinityMask(wintypes.HANDLE(kernel.GetCurrentProcess()), ctypes.c_size_t(PIN_MASK if kind == 'parser' else PIN_MASK_LEX)):
+    if not kernel.SetProcessAffinityMask(wintypes.HANDLE(kernel.GetCurrentProcess()), ctypes.c_size_t(PIN_MASK_LEX if is_lex else PIN_MASK)):
         sys.exit('cannot pin')
     for title, paths in inputs:
         listed = list_file('race', paths)
@@ -415,11 +419,11 @@ def race(runs, kind='parser'):
         lines = sum(read(p).count('\n') for p in paths)
         # The parsers do the same number of rounds. The lexers differ too much for that: about a second for each.
         rounds = {}
-        for n in ['rust'] if kind == 'parser' else names:
+        for n in names if is_lex else ['rust']:
             first = measure(n, listed, 3, command)
             rounds[n] = max(1, round(3 * SECONDS * 1e9 / sum(first[p + '_ns'] for p in phases)))
         rounds = {n: rounds.get(n, rounds['rust']) for n in names}
-        shown = ', '.join(f'{n} {k}' for n, k in rounds.items()) if kind != 'parser' else rounds['rust']
+        shown = ', '.join(f'{n} {k}' for n, k in rounds.items()) if is_lex else rounds['rust']
         print(f'\n## {title}: {len(paths)} files, {lines:,} lines, {size:,} bytes, {shown} rounds in a run, {runs} runs')
         taken = {n: [] for n in names}
         for i in range(WARMUP + runs):
@@ -453,7 +457,7 @@ if __name__ == '__main__':
     command = sys.argv[1] if len(sys.argv) > 1 else ''
     if command in ('compare', 'lex-compare', 'file-compare'):
         compare(number or 4000, {'compare': 'parser', 'lex-compare': 'lex', 'file-compare': 'file'}[command])
-    elif command in ('race', 'lex-race'):
-        race(number or 10, 'lex' if command == 'lex-race' else 'parser')
+    elif command in ('race', 'lex-race', 'file-race'):
+        race(number or 10, {'race': 'parser', 'lex-race': 'lex', 'file-race': 'file'}[command])
     else:
         sys.exit(__doc__)

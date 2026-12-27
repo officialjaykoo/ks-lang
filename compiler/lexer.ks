@@ -145,7 +145,7 @@ pub fn keyword(kind: TokenKind) -> u32 {
 
 // What starts with a byte.
 @derive(Copy, Eq)
-enum Class { Other, Space, Line, Name, Digit, Quote, Open, Close, OpenBlock, CloseBlock, Operator }
+enum Class { Other, Space, Line, Name, Digit, Quote, Single, OpenBlock, CloseBlock, Operator }
 
 fn class_table() -> Array[Class, 256] {
     var t: Array[Class, 256] = Array.filled(Class.Other)
@@ -159,14 +159,13 @@ fn class_table() -> Array[Class, 256] {
     t[95] = Class.Name
     t[34] = Class.Quote
     t[39] = Class.Quote
-    t[40] = Class.Open
-    t[91] = Class.Open
-    t[41] = Class.Close
-    t[93] = Class.Close
     t[123] = Class.OpenBlock
     t[125] = Class.CloseBlock
-    let operators: Array[usize, 17] = [33, 37, 38, 42, 43, 44, 45, 46, 47, 58, 60, 61, 62, 63, 64, 94, 124]
-    for i in 0..17usize { t[operators[i] & 127] = Class.Operator }
+    let operators: Array[usize, 13] = [33, 37, 38, 42, 43, 45, 46, 47, 60, 61, 62, 94, 124]
+    for i in 0..13usize { t[operators[i] & 127] = Class.Operator }
+    // ( ) , : ? @ [ ]
+    let singles: Array[usize, 8] = [40, 41, 44, 58, 63, 64, 91, 93]
+    for i in 0..8usize { t[singles[i] & 127] = Class.Single }
     t
 }
 
@@ -186,13 +185,14 @@ fn second_table() -> Array[u8, 256] {
 // The operator of a first byte and the number of the second one, or that of the first byte alone.
 fn operator_table() -> Array[TokenKind, 1024] {
     var t: Array[TokenKind, 1024] = Array.filled(TokenKind.Eof)
-    let single: Array[(usize, TokenKind), 17] = [
+    let single: Array[(usize, TokenKind), 21] = [
         (33, TokenKind.Bang), (37, TokenKind.Percent), (38, TokenKind.Amp), (42, TokenKind.Star), (43, TokenKind.Plus),
         (44, TokenKind.Comma), (45, TokenKind.Minus), (46, TokenKind.Dot), (47, TokenKind.Slash), (58, TokenKind.Colon),
         (60, TokenKind.Lt), (61, TokenKind.Eq), (62, TokenKind.Gt), (63, TokenKind.Question), (64, TokenKind.At),
         (94, TokenKind.Caret), (124, TokenKind.Pipe),
+        (40, TokenKind.LParen), (41, TokenKind.RParen), (91, TokenKind.LBracket), (93, TokenKind.RBracket),
     ]
-    for i in 0..17usize {
+    for i in 0..21usize {
         let (b, kind) = single[i]
         for second in 0..8usize { t[(b * 8 + second) & 1023] = kind }
     }
@@ -568,7 +568,7 @@ pub fn lex_into(src: Str, inout out: Tokens, inout names: Names) {
                     if b == 46u8 && out.ends_with(TokenKind.Nl) { let _ = out.list.pop() }
                     out.add(kind, start, 1)
                     at = start + 1
-                    can_end = b == 63u8
+                    can_end = false
                     continue
                 }
                 var len = 2usize
@@ -604,17 +604,14 @@ pub fn lex_into(src: Str, inout out: Tokens, inout names: Names) {
                 }
                 at = skip_spaces(bytes, at)
             }
-            Class.Open => {
-                depth += 1
-                out.add(if b == 40u8 { TokenKind.LParen } else { TokenKind.LBracket }, start, 1)
+            // What never starts a longer token, all without a branch: the CPU cannot guess which one comes next.
+            Class.Single => {
+                let is_open = (b == 40u8) | (b == 91u8)
+                let is_close = (b == 41u8) | (b == 93u8)
+                depth = depth + (if is_open { 1 } else { 0 }) - (if is_close & (depth > 0) { 1 } else { 0 })
+                out.add(OPERATORS[(b.to_usize() * 8) & 1023], start, 1)
                 at += 1
-                can_end = false
-            }
-            Class.Close => {
-                depth = if depth > 0 { depth - 1 } else { 0 }
-                out.add(if b == 41u8 { TokenKind.RParen } else { TokenKind.RBracket }, start, 1)
-                at += 1
-                can_end = true
+                can_end = is_close | (b == 63u8)
             }
             Class.Digit => {
                 var value = (b - 48u8).to_u64()

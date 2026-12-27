@@ -125,7 +125,7 @@ fn free_file(move file: files.File) {}
 
 fn bench(io: Io, inputs: List[(String, String)], rounds: usize) {
     var (lex_ns, parse_ns, free_ns) = (0u64, 0u64, 0u64)
-    var (lex_allocs, parse_allocs, tokens_count, parts, nodes, error_count) = (0usize, 0usize, 0usize, 0usize, 0usize, 0usize)
+    var (lex_allocs, parse_allocs, tokens_count, items, nodes, error_count) = (0usize, 0usize, 0usize, 0usize, 0usize, 0usize)
     for _ in 0..rounds {
         let t0 = io.now()
         var all = names.Names.new()
@@ -144,7 +144,9 @@ fn bench(io: Io, inputs: List[(String, String)], rounds: usize) {
             let t4 = io.now()
             parse_allocs += alloc_count() - a2
             lex_allocs += a1 - a0
-            parts += file.tree.parts.len()
+            // All parts without the members of others.
+            items += file.tree.parts.len()
+            for part in file.tree.parts { items -= part.members.to_usize() }
             nodes += file.tree.nodes.len()
             error_count += file.errors.len()
             let t5 = io.now()
@@ -158,7 +160,7 @@ fn bench(io: Io, inputs: List[(String, String)], rounds: usize) {
         free_ns += io.now().since(t6).as_nanos()
     }
     io.println(f"lex_ns={lex_ns} parse_ns={parse_ns} free_ns={free_ns}")
-    io.println(f"tokens={tokens_count} errors={error_count} parts={parts} nodes={nodes}")
+    io.println(f"tokens={tokens_count} errors={error_count} items={items} nodes={nodes}")
     io.println(f"lex_allocs={lex_allocs} parse_allocs={parse_allocs}")
 }
 

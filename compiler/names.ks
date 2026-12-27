@@ -1,8 +1,8 @@
 // Names as numbers: each text once, for all files of a program. Two names are the same if their ids are.
 //
-// The first 16 bytes of a name are its key, as two numbers, and the key lies in the hash table itself. So a
-// name of up to 16 bytes is found without a look at its text. A table only grows: a file that is lexed again
-// gives its names the ids they had.
+// The first 16 bytes of a name are its key, as two numbers. So a name of up to 16 bytes is found without a look at
+// its text. The hash table has only ids: it is small enough for the first cache, and a new one costs little. A table
+// only grows: a file that is lexed again gives its names the ids they had.
 
 // How many bytes are looked at together in the lexer: 16, 32 or 64.
 pub comptime let WIDTH: usize = 32
@@ -85,10 +85,9 @@ pub fn is_primitive(id: u32) -> bool {
 }
 
 @derive(Copy)
-type Slot {
+type Key {
     low: u64,
     high: u64, // the highest bit is set for more than 16 bytes, which no name of ASCII has
-    id: u32,
 }
 
 @derive(Copy)
@@ -98,7 +97,9 @@ type Place {
 }
 
 pub type Names {
-    slots: List[Slot], // a power of two, at most half of them full
+    slots: List[u32], // ids; a power of two, at most half of them full
+    shift: u64, // of a hash, to get a slot
+    keys: List[Key], // of each id
     places: List[Place], // of each id, in `text`
     text: String,
 }
@@ -154,19 +155,29 @@ fn no_name_bits(v: Simd[u8, WIDTH]) -> u64 {
     (!is_name).to_bitmask()
 }
 
+// The upper bits are the good ones.
 fn mix(low: u64, high: u64) -> u64 {
-    let h = (low ^ high.wrapping_mul(0x9E3779B97F4A7C15u64)).wrapping_mul(0xD6E8FEB86659FD93u64)
+    (low ^ high.wrapping_mul(0x9E3779B97F4A7C15u64)).wrapping_mul(0xD6E8FEB86659FD93u64)
+}
+
+// The same with good bits everywhere, for a hash of more than two words.
+fn mix_all(low: u64, high: u64) -> u64 {
+    let h = mix(low, high)
     h ^ h >> 32u64
 }
 
 impl Names {
     pub fn new() -> Names {
         var names = Names(
-            slots: List[Slot].filled(4096, Slot(low: 0, high: 0, id: NO_NAME)),
+            slots: List[u32].filled(8192, NO_NAME),
+            shift: 51,
+            keys: List[Key].with_capacity(2048),
             places: List[Place].with_capacity(2048),
             text: String.with_capacity(16384),
         )
         names.places.push(Place(start: 0, len: 0))
+        // The key of an empty slot, which no name has.
+        names.keys.push(Key(low: 0, high: !0u64))
         for word in KEYWORDS[..] { let _ = names.intern(word.as_bytes(), 0) }
         for word in RESERVED[..] { let _ = names.intern(word.as_bytes(), 0) }
         for word in KNOWN[..] { let _ = names.intern(word.as_bytes(), 0) }
@@ -175,7 +186,7 @@ impl Names {
 
     // Without the names that every table has, to put there while the real one is somewhere else.
     pub fn empty() -> Names {
-        Names(slots: List.new(), places: List.new(), text: String.new())
+        Names(slots: List.new(), shift: 0, keys: List.new(), places: List.new(), text: String.new())
     }
 
     // The number of ids, with that of no name.
@@ -203,17 +214,17 @@ impl Names {
         }
         let low = word(bytes, at) & LOW_MASKS[len & 31]
         let high = word(bytes, at + 8) & HIGH_MASKS[len & 31]
-        let mask = self.slots.len() - 1
-        var i = mix(low, high).to_usize() & mask
+        var i = (mix(low, high) >> self.shift).to_usize()
         loop {
-            let slot = self.slots[checked i]
-            if slot.low == low && slot.high == high && slot.id != NO_NAME {
-                return (slot.id, at + len)
+            let id = self.slots[checked i]
+            let key = self.keys[checked id.to_usize()]
+            if key.low == low && key.high == high {
+                return (id, at + len)
             }
-            if slot.id == NO_NAME {
+            if id == NO_NAME {
                 return (self.add(bytes, at, len, low, high), at + len)
             }
-            i = (i + 1) & mask
+            i = (i + 1) & (self.slots.len() - 1)
         }
     }
 
@@ -233,21 +244,21 @@ impl Names {
         var high = (end - at).to_u64()
         var from = at + 8
         while from + 8 < end {
-            high = mix(word(bytes, from), high)
+            high = mix_all(word(bytes, from), high)
             from += 8
         }
-        high = mix(word(bytes, end - 8), high) | 1u64 << 63u64
-        let mask = self.slots.len() - 1
-        var i = mix(low, high).to_usize() & mask
+        high = mix_all(word(bytes, end - 8), high) | 1u64 << 63u64
+        var i = (mix(low, high) >> self.shift).to_usize()
         loop {
-            let slot = self.slots[checked i]
-            if slot.id == NO_NAME {
+            let id = self.slots[checked i]
+            if id == NO_NAME {
                 return (self.add(bytes, at, end - at, low, high), end)
             }
-            if slot.low == low && slot.high == high && self.name(slot.id).as_bytes() == bytes[checked at..end] {
-                return (slot.id, end)
+            let key = self.keys[checked id.to_usize()]
+            if key.low == low && key.high == high && self.name(id).as_bytes() == bytes[checked at..end] {
+                return (id, end)
             }
-            i = (i + 1) & mask
+            i = (i + 1) & (self.slots.len() - 1)
         }
     }
 
@@ -255,7 +266,8 @@ impl Names {
     fn add(inout self, bytes: Slice[u8], at: usize, len: usize, low: u64, high: u64) -> u32 {
         let id = self.places.len().wrapping_to_u32()
         if (self.places.len() + 1) * 2 > self.slots.len() { self.grow() }
-        self.put(Slot(low: low, high: high, id: id))
+        self.keys.push(Key(low: low, high: high))
+        self.put(id)
         self.places.push(Place(start: self.text.byte_len().wrapping_to_u32(), len: len.wrapping_to_u32()))
         // Letters, digits and `_` only.
         unsafe {
@@ -264,19 +276,17 @@ impl Names {
         id
     }
 
-    fn put(inout self, slot: Slot) {
-        let mask = self.slots.len() - 1
-        var i = mix(slot.low, slot.high).to_usize() & mask
-        while self.slots[checked i].id != NO_NAME { i = (i + 1) & mask }
-        self.slots[checked i] = slot
+    fn put(inout self, id: u32) {
+        let key = self.keys[checked id.to_usize()]
+        var i = (mix(key.low, key.high) >> self.shift).to_usize()
+        while self.slots[checked i] != NO_NAME { i = (i + 1) & (self.slots.len() - 1) }
+        self.slots[checked i] = id
     }
 
     fn grow(inout self) {
-        var old = List[Slot].filled(self.slots.len() * 2, Slot(low: 0, high: 0, id: NO_NAME))
-        swap(&self.slots, &old)
-        for slot in old {
-            if slot.id != NO_NAME { self.put(slot) }
-        }
+        self.slots = List[u32].filled(self.slots.len() * 2, NO_NAME)
+        self.shift -= 1
+        for id in 1..self.keys.len() { self.put(id.wrapping_to_u32()) }
     }
 }
 
