@@ -182,6 +182,7 @@ impl Heads {
             Code.E0053 => true,
             Code.E0054 => true,
             Code.E0055 => true,
+            Code.E0056 => true,
             Code.E0064 => true,
             _ => false,
         }
