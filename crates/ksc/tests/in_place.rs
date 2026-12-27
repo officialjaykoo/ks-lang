@@ -298,3 +298,92 @@ fn main() { f(5) }
 "#;
     assert_eq!(run("borrowed", src, &[]).1, "12");
 }
+
+// LLVM would split a load of a whole value into one for each number in it, and drop code written out
+// at each place grows with the number of ways to a part. Both took minutes for a few KB.
+#[test]
+fn the_code_does_not_grow_with_the_size_of_a_value() {
+    // `T{depth}` has `16 << depth` bytes.
+    let moves = |depth: usize| {
+        let mut src = "@derive(Copy)\ntype T0 { a: i64, b: i64 }\n".to_string();
+        let mut made = "    let z0 = T0(a: n, b: n + 1)\n".to_string();
+        for i in 1..=depth {
+            src += &format!("@derive(Copy)\ntype T{i} {{ a: T{0}, b: T{0} }}\n", i - 1);
+            made += &format!("    let z{i} = T{i}(a: z{0}, b: z{0})\n", i - 1);
+        }
+        let first = |v: &str| format!("{v}{}", ".a".repeat(depth + 1));
+        let last = |v: &str| format!("{v}{}", ".b".repeat(depth + 1));
+        src + &r#"type V { t: TT, n: i64 }
+enum E { One(V), Two(i64, V), Nothing }
+@cold
+fn make(n: i64) -> TT {
+MADE    zDEPTH
+}
+@cold
+fn sum(t: TT) -> i64 { FIRST * 10 + LAST }
+@cold
+fn turned(move p: (TT, TT)) -> (TT, TT) {
+    var q = p
+    q = (q.1, q.0)
+    q
+}
+@cold
+fn maybe(t: TT, n: i64) -> Option[TT] { if n > 0 { Some(t) } else { None } }
+@cold
+fn again(t: TT, n: i64) -> Option[E] {
+    let m = maybe(t, n)?
+    var a = V(t: m, n: n)
+    var b = V(t: make(n + 2), n: n + 1)
+    swap(&a, &b)
+    Some(if n > 1 { E.One(a) } else { E.Two(b.n, b) })
+}
+@cold
+fn boxed(t: TT) -> Box[TT] { Box.new(t.copy()) }
+@cold
+fn kept(t: TT) -> Box[fn(i64) -> i64] {
+    let own = t
+    Box.new(fn[move own](i: i64) -> i64 => sum(own) + i)
+}
+fn main() {
+    let p = turned((make(1), make(3)))
+    let e = match again(p.0, 2) { Some(E.One(v)) => sum(v.t), Some(E.Two(n, v)) => n + v.n, _ => -1 }
+    var l: List[TT] = List.new()
+    l.push(p.1.copy())
+    l.push(p.0.copy())
+    l.swap(0, 1)
+    let three: Array[TT, 3] = Array.filled(p.0)
+    let f = kept(p.1)
+    let b = boxed(l[1])
+    BlockingIo.new().println(f"{sum(p.0)} {e} {sum(l[0])} {sum(b.value())} {sum(three[2])} {f(1)}")
+}
+"#
+        .replace("MADE", &made)
+        .replace("DEPTH", &depth.to_string())
+        .replace("FIRST", &first("t"))
+        .replace("LAST", &last("t"))
+        .replace("TT", &format!("T{depth}"))
+    };
+    // A value with an owner, in `1 << depth` places.
+    let drops = |depth: usize| {
+        let mut src = "type D { n: i64 }\nimpl Drop for D { fn drop(inout self) { self.n = 0 } }\n\
+                       enum N0 { A(D), B(D, i64), C }\n"
+            .to_string();
+        for i in 1..=depth {
+            src += &format!("enum N{i} {{ A(N{0}, N{0}), B(N{0}), C(i64) }}\n", i - 1);
+        }
+        src + &format!(
+            "@cold\nfn f(n: i64) -> i64 {{\n    let b = Box.new(N{depth}.C(n))\n    \
+             match b.value() {{ N{depth}.C(n) => n, _ => 0 }}\n}}\n\
+             fn main() {{ BlockingIo.new().println(f\"{{f(7)}}\") }}\n"
+        )
+    };
+    let lines = |name: &str, src: String, wanted: &str| {
+        let (ir, out) = run(name, &src, &[]);
+        assert_eq!(out, wanted, "{name}");
+        ir.lines().count()
+    };
+    let (small, large) = (lines("moves_1k", moves(6), "34 45 34 12 34 13\n"), lines("moves_16k", moves(10), "34 45 34 12 34 13\n"));
+    assert!(large < small + small / 10, "{small} lines for 1 KB, {large} for 16 KB");
+    let (small, large) = (lines("drops_6", drops(6), "7\n"), lines("drops_12", drops(12), "7\n"));
+    assert!(large < small * 2, "{small} lines for 6 levels, {large} for 12");
+}

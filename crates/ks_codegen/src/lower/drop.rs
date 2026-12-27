@@ -1,3 +1,4 @@
+use inkwell::attributes::{Attribute, AttributeLoc};
 use inkwell::module::Linkage;
 use inkwell::values::{FunctionValue, PointerValue};
 use inkwell::{AddressSpace, IntPredicate};
@@ -8,25 +9,96 @@ use crate::CodegenError;
 
 use super::{b_err, Lowerer};
 
+/// The most steps of `drop_steps` that are written out where a local is dropped.
+const MAX_FOR_LOCAL: u32 = 32;
+
+/// The same within the code that drops what a list, a box or another value owns. There is little of
+/// it, and it runs for each node of a tree, where a call takes time.
+const MAX_FOR_PART: u32 = 256;
+
 impl<'a, 'ctx> Lowerer<'a, 'ctx> {
-    /// Recursively runs `Drop.drop` (if any) and drops all fields/variants/elements of `ty` at `ptr`.
-    pub(super) fn emit_drop_in_place(
-        &mut self,
-        ptr: PointerValue<'ctx>,
-        ty: &Ty,
-    ) -> Result<(), CodegenError> {
-        let mut active_s = Vec::new();
-        let mut active_e = Vec::new();
-        self.emit_drop_in_place_inner(ptr, ty, &mut active_s, &mut active_e)
+    /// Drops a local. A type with many parts has a function for it: written out at each place, the
+    /// code of nested types would grow with the number of ways to a part, which can double with each
+    /// level.
+    pub(super) fn emit_drop_local(&mut self, ptr: PointerValue<'ctx>, ty: &Ty) -> Result<(), CodegenError> {
+        self.emit_drop_within(ptr, ty, MAX_FOR_LOCAL)
     }
 
-    fn emit_drop_in_place_inner(
-        &mut self,
-        ptr: PointerValue<'ctx>,
-        ty: &Ty,
-        active_s: &mut Vec<usize>,
-        active_e: &mut Vec<usize>,
-    ) -> Result<(), CodegenError> {
+    fn emit_drop_within(&mut self, ptr: PointerValue<'ctx>, ty: &Ty, most: u32) -> Result<(), CodegenError> {
+        if self.drop_steps(ty) <= most {
+            return self.emit_drop_in_place(ptr, ty);
+        }
+        let drop_fn = self.drop_fn(ty)?;
+        self.builder.build_call(drop_fn, &[ptr.into()], "").map_err(b_err)?;
+        Ok(())
+    }
+
+    /// About how many calls and branches it takes to drop `ty`, if all of them are written out.
+    fn drop_steps(&mut self, ty: &Ty) -> u32 {
+        if !self.mir.ty_needs_drop(ty) {
+            return 0;
+        }
+        if let Some(&n) = self.drop_steps.get(ty) {
+            return n;
+        }
+        let mir = self.mir;
+        let n = match ty {
+            Ty::Struct(s) => {
+                let own = u32::from(mir.struct_drops[*s].is_some());
+                mir.structs[*s].fields.iter().fold(own, |n, (_, t)| n.saturating_add(self.drop_steps(t)))
+            }
+            Ty::Enum(e) => {
+                let own = 1 + u32::from(mir.enum_drops[*e].is_some());
+                let fields = mir.enums[*e].variants.iter().flat_map(|v| &v.fields);
+                fields.fold(own, |n, (_, t)| n.saturating_add(self.drop_steps(t)))
+            }
+            Ty::Closure(c) => self.drop_steps(&Ty::Struct(mir.closures[*c].env_struct_id)),
+            Ty::Tuple(ts) => ts.iter().fold(0, |n: u32, t| n.saturating_add(self.drop_steps(t))),
+            Ty::Array { elem, .. } => self.drop_steps(elem).saturating_add(1),
+            _ => 1,
+        };
+        self.drop_steps.insert(ty.clone(), n);
+        n
+    }
+
+    /// The function that drops a `ty` in place.
+    fn drop_fn(&mut self, ty: &Ty) -> Result<FunctionValue<'ctx>, CodegenError> {
+        if let Some(&f) = self.drop_fns.get(ty) {
+            return Ok(f);
+        }
+        let ptr_t = self.ctx.ptr_type(AddressSpace::default());
+        let f = self.module.add_function(
+            &format!("__ks_drop_{}", self.drop_fns.len()),
+            self.ctx.void_type().fn_type(&[ptr_t.into()], false),
+            Some(Linkage::Private),
+        );
+        let nounwind = Attribute::get_named_enum_kind_id("nounwind");
+        f.add_attribute(AttributeLoc::Function, self.ctx.create_enum_attribute(nounwind, 0));
+        self.drop_fns.insert(ty.clone(), f);
+
+        let saved = (self.builder.get_insert_block(), self.builder.get_current_debug_location());
+        self.builder.unset_current_debug_location();
+        let entry = self.ctx.append_basic_block(f, "entry");
+        self.builder.position_at_end(entry);
+        self.emit_drop_in_place(f.get_nth_param(0).expect("the value").into_pointer_value(), ty)?;
+        self.builder.build_return(None).map_err(b_err)?;
+        if let Some(bb) = saved.0 {
+            self.builder.position_at_end(bb);
+        }
+        if let Some(loc) = saved.1 {
+            self.builder.set_current_debug_location(loc);
+        }
+        Ok(f)
+    }
+
+    /// The most steps that are written out for one of `parts`. If only one needs a drop, nothing grows.
+    fn most_for_part(&self, parts: &[Ty]) -> u32 {
+        let one = parts.iter().filter(|t| self.mir.ty_needs_drop(t)).count() == 1;
+        if one { u32::MAX } else { MAX_FOR_PART }
+    }
+
+    /// Runs `Drop.drop` (if any) and drops all fields/variants/elements of `ty` at `ptr`.
+    pub(super) fn emit_drop_in_place(&mut self, ptr: PointerValue<'ctx>, ty: &Ty) -> Result<(), CodegenError> {
         if !self.mir.ty_needs_drop(ty) {
             return Ok(());
         }
@@ -36,13 +108,9 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             }
             Ty::Closure(cid) => {
                 let sid = self.mir.closures[*cid].env_struct_id;
-                self.emit_drop_in_place_inner(ptr, &Ty::Struct(sid), active_s, active_e)?;
+                self.emit_drop_in_place(ptr, &Ty::Struct(sid))?;
             }
             Ty::Struct(sid) => {
-                if active_s.contains(sid) {
-                    return Ok(());
-                }
-                active_s.push(*sid);
                 if let Some(drop_fid) = self.mir.struct_drops[*sid] {
                     self.builder
                         .build_call(self.fns.get(drop_fid), &[ptr.into()], "")
@@ -54,6 +122,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .map(|(_, t)| t.clone())
                     .collect();
                 let sty = self.struct_types[*sid];
+                let most = self.most_for_part(&fields);
                 for (i, fty) in fields.iter().enumerate() {
                     if self.mir.ty_needs_drop(fty) {
                         let llvm_fi = self.struct_field_indices[*sid][i];
@@ -61,16 +130,11 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                             .builder
                             .build_struct_gep(sty, ptr, llvm_fi, "drop.f")
                             .map_err(b_err)?;
-                        self.emit_drop_in_place_inner(fptr, fty, active_s, active_e)?;
+                        self.emit_drop_within(fptr, fty, most)?;
                     }
                 }
-                active_s.pop();
             }
             Ty::Enum(eid) => {
-                if active_e.contains(eid) {
-                    return Ok(());
-                }
-                active_e.push(*eid);
                 if let Some(drop_fid) = self.mir.enum_drops[*eid] {
                     self.builder
                         .build_call(self.fns.get(drop_fid), &[ptr.into()], "")
@@ -81,7 +145,6 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .iter()
                     .any(|v| v.fields.iter().any(|(_, t)| self.mir.ty_needs_drop(t)));
                 if !any_variant_drops {
-                    active_e.pop();
                     return Ok(());
                 }
                 let variant = self.load_enum_variant(*eid, ptr)?;
@@ -110,7 +173,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     for (fi, fty) in fields.iter().enumerate() {
                         if self.mir.ty_needs_drop(fty) {
                             let fptr = self.enum_field_ptr(*eid, vidx, fi, ptr)?;
-                            self.emit_drop_in_place_inner(fptr, fty, active_s, active_e)?;
+                            self.emit_drop_within(fptr, fty, MAX_FOR_PART)?;
                         }
                     }
                     if !self.current_block_terminated() {
@@ -120,17 +183,17 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     }
                 }
                 self.builder.position_at_end(done_bb);
-                active_e.pop();
             }
             Ty::Tuple(elems) => {
                 let tup_ty = self.lower_ty(ty).into_struct_type();
+                let most = self.most_for_part(elems);
                 for (i, ety) in elems.iter().enumerate() {
                     if self.mir.ty_needs_drop(ety) {
                         let eptr = self
                             .builder
                             .build_struct_gep(tup_ty, ptr, i as u32, "drop.t")
                             .map_err(b_err)?;
-                        self.emit_drop_in_place_inner(eptr, ety, active_s, active_e)?;
+                        self.emit_drop_within(eptr, ety, most)?;
                     }
                 }
             }
@@ -177,7 +240,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         .build_in_bounds_gep(arr_ty, ptr, &[i64_t.const_zero(), cur], "de")
                         .map_err(b_err)?
                 };
-                self.emit_drop_in_place_inner(eptr, elem, active_s, active_e)?;
+                self.emit_drop_within(eptr, elem, MAX_FOR_PART)?;
                 let next = self
                     .builder
                     .build_int_add(cur, i64_t.const_int(1, false), "di.next")

@@ -501,9 +501,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .basic()
                     .unwrap()
                     .into_pointer_value();
-                let env_val =
-                    self.lower_mir_operand(env, mir, mir_locals, borrow_ptr_slots, fn_val)?;
-                self.builder.build_store(env_ptr, env_val).map_err(b_err)?;
+                self.store_operand(env_ptr, env, Frame { mir, locals: mir_locals, borrow_ptr_slots, fn_val })?;
 
                 let call_ptr = call_fn.as_global_value().as_pointer_value();
                 let drop_ptr = drop_fn.as_global_value().as_pointer_value();

@@ -30,6 +30,7 @@ use ks_syntax::ParamConv;
 use crate::CodegenError;
 
 use super::super::types::{fn_uses_sret, ty_abi_size_align};
+use super::proofs::Frame;
 use super::{b_err, Ending, Lowerer};
 
 /// Where the frame of a closure holds the address of what it captured: behind the state.
@@ -349,8 +350,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             MirArg::Operand(op) => op,
         };
         let slot = self.build_lasting_temp(&param.ty, "arg")?;
-        let v = self.lower_mir_operand(op, mir, locals, borrow_ptr_slots, fn_val)?;
-        self.builder.build_store(slot, v).map_err(b_err)?;
+        self.store_operand(slot, op, Frame { mir, locals, borrow_ptr_slots, fn_val })?;
         Ok(slot)
     }
 
@@ -430,11 +430,12 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     /// Starts a task. Its memory holds what the closure captured, and its frame if it may wait. The frame
     /// may not be known yet: the task may call the function that starts it. Returns the cell for its
     /// result, unless it returns `()`; its address is also the last word of the header of the task.
-    pub(in crate::lower) fn start_task(
+    pub(super) fn start_task(
         &mut self,
         group: BasicValueEnum<'ctx>,
         closure_id: usize,
-        env: BasicValueEnum<'ctx>,
+        env: &Operand,
+        frame: Frame<'_, 'ctx>,
     ) -> Result<Option<IntValue<'ctx>>, CodegenError> {
         let i64_t = self.ctx.i64_type();
         let waits = self.closure_waits(closure_id);
@@ -452,7 +453,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         let mem = self.call_std_fn(fns.task_new, &[group.into(), size.into(), code.into()])?;
         let mem = mem.expect("an address").into_int_value();
         let at = self.builder.build_int_to_ptr(mem, self.ctx.ptr_type(AddressSpace::default()), "task.m").map_err(b_err)?;
-        self.builder.build_store(at, env).map_err(b_err)?;
+        self.store_operand(at, env, frame)?;
         if waits {
             let frame_at = self.task_const(closure_id, "frame").as_pointer_value();
             let frame_at = self.builder.build_load(i64_t, frame_at, "frame.at").map_err(b_err)?.into_int_value();

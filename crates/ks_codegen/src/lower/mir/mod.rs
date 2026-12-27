@@ -460,7 +460,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                             borrow_ptr_slots,
                             fn_val,
                         )?;
-                        self.emit_drop_in_place(ptr, &place.ty)?;
+                        self.emit_drop_local(ptr, &place.ty)?;
                     }
                     self.builder
                         .build_unconditional_branch(mir_bbs[target.0 as usize])

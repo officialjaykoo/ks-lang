@@ -10,6 +10,7 @@ use ks_syntax::ParamConv;
 use crate::CodegenError;
 
 use super::super::stop::as_format;
+use super::proofs::Frame;
 use super::{b_err, mir_operand_ty, Lowerer};
 
 impl<'a, 'ctx> Lowerer<'a, 'ctx> {
@@ -26,6 +27,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         mir_bbs: &[BasicBlock<'ctx>],
         fn_val: FunctionValue<'ctx>,
     ) -> Result<(), CodegenError> {
+        let frame = Frame { mir, locals: mir_locals, borrow_ptr_slots, fn_val };
         match callee {
             MirCallee::Fn(fid) => {
                 let callee_fn = &self.mir.functions[*fid];
@@ -69,14 +71,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                                     }
                                     other => {
                                         let slot = self.build_lasting_temp(&param.ty, "mir.arg.agg")?;
-                                        let val = self.lower_mir_operand(
-                                            other,
-                                            mir,
-                                            mir_locals,
-                                            borrow_ptr_slots,
-                                            fn_val,
-                                        )?;
-                                        self.builder.build_store(slot, val).map_err(b_err)?;
+                                        self.store_operand(slot, other, frame)?;
                                         slot
                                     }
                                 };
@@ -376,6 +371,11 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     Ok(())
                 }
                 other => {
+                    if self.lower_large_access(other, args, destination, frame)? {
+                        let target = target.expect("a read or a write returns");
+                        self.builder.build_unconditional_branch(mir_bbs[target.0 as usize]).map_err(b_err)?;
+                        return Ok(());
+                    }
                     let mut eval_args: Vec<super::EvalArg<'ctx>> = Vec::with_capacity(args.len());
                     for (i, a) in args.iter().enumerate() {
                         match a {
@@ -500,14 +500,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                                     }
                                     other => {
                                         let slot = self.build_entry_alloca_for_ty(&aty, "bf.arg")?;
-                                        let v = self.lower_mir_operand(
-                                            other,
-                                            mir,
-                                            mir_locals,
-                                            borrow_ptr_slots,
-                                            fn_val,
-                                        )?;
-                                        self.builder.build_store(slot, v).map_err(b_err)?;
+                                        self.store_operand(slot, other, frame)?;
                                         slot
                                     }
                                 };

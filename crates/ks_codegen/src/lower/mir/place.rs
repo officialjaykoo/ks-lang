@@ -2,7 +2,7 @@ use inkwell::module::Linkage;
 use inkwell::values::{FunctionValue, GlobalValue, PointerValue};
 use inkwell::{AddressSpace, IntPredicate};
 
-use ks_mir::{AggregateKind, MirBody, MirConst, Operand, Place, PlaceElem, Rvalue};
+use ks_mir::{AggregateKind, Builtin, MirArg, MirBody, MirConst, Operand, Place, PlaceElem, Rvalue};
 use ks_mir::{ListPart, ListRoot, Ty, Why};
 
 use crate::CodegenError;
@@ -10,9 +10,14 @@ use crate::CodegenError;
 use super::super::types::{llvm_natural_align, ty_abi_size_align};
 use super::proofs::Frame;
 use super::{b_err, mir_operand_ty, Lowerer};
+use crate::lower::EvalArg;
 
 /// Arrays up to this many bytes are copied by element, which keeps them in registers.
 const MAX_ARRAY_BY_ELEMENT: u32 = 32;
+
+/// No other value of more bytes is loaded either. LLVM splits a load of a whole value into one for
+/// each number in it, and the time it takes for them grows faster than their count.
+const MAX_LOADED: u32 = 128;
 
 impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     /// Static memory that holds the array made of `operands`, if they are constants and many.
@@ -28,14 +33,19 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         if table.leaves() < MirConst::STATIC_LEAVES {
             return Ok(None);
         }
-        let init = self.lower_mir_const(&table)?;
-        let g = self.module.add_global(self.lower_ty(&ty), None, "mir.table");
+        Ok(Some(self.static_value(&table, &ty)?))
+    }
+
+    /// Static memory that holds a constant.
+    fn static_value(&self, c: &MirConst, ty: &Ty) -> Result<GlobalValue<'ctx>, CodegenError> {
+        let init = self.lower_mir_const(c)?;
+        let g = self.module.add_global(self.lower_ty(ty), None, "mir.table");
         g.set_linkage(Linkage::Private);
         g.set_constant(true);
         g.set_unnamed_addr(true);
-        g.set_alignment(self.ty_align(&ty) as u32);
+        g.set_alignment(self.ty_align(ty) as u32);
         g.set_initializer(&init);
-        Ok(Some(g))
+        Ok(g)
     }
 
     /// The address of a place, which is aligned to its type.
@@ -242,6 +252,16 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
 
     #[allow(clippy::too_many_arguments)]
     /// True for an array of more than `MAX_ARRAY_BY_ELEMENT` bytes, and for what has one in it.
+    /// Whether values of this type go from place to place with one copy of memory, and are never
+    /// loaded as a whole.
+    pub(in crate::lower) fn moves_in_memory(&self, ty: &Ty) -> bool {
+        if !ty.is_aggregate() {
+            return false;
+        }
+        let size = ty_abi_size_align(ty, self.layouts).0;
+        size > MAX_LOADED || (size > MAX_ARRAY_BY_ELEMENT && self.has_large_array(ty))
+    }
+
     fn has_large_array(&self, ty: &Ty) -> bool {
         match ty {
             Ty::Array { .. } => ty_abi_size_align(ty, self.layouts).0 > MAX_ARRAY_BY_ELEMENT,
@@ -249,6 +269,120 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             Ty::Tuple(ts) => ts.iter().any(|t| self.has_large_array(t)),
             _ => false,
         }
+    }
+
+    /// Copies a value between two places that are apart, or the same.
+    pub(in crate::lower) fn copy_in_memory(
+        &self,
+        to: PointerValue<'ctx>,
+        from: PointerValue<'ctx>,
+        ty: &Ty,
+    ) -> Result<(), CodegenError> {
+        if self.moves_in_memory(ty) {
+            let align = llvm_natural_align(ty, self.layouts);
+            self.builder.build_memcpy(to, align, from, align, self.ty_size_i64(ty)).map_err(b_err)?;
+        } else {
+            let v = self.builder.build_load(self.lower_ty(ty), from, "v").map_err(b_err)?;
+            self.builder.build_store(to, v).map_err(b_err)?;
+        }
+        Ok(())
+    }
+
+    /// Where a value that `moves_in_memory` is.
+    fn large_operand_ptr(&mut self, op: &Operand, f: Frame<'_, 'ctx>) -> Result<PointerValue<'ctx>, CodegenError> {
+        match op {
+            Operand::Copy(p) | Operand::Move(p) => self.mir_place_ptr(p, f.mir, f.locals, f.borrow_ptr_slots, f.fn_val),
+            Operand::Const(c) => Ok(self.static_value(c, mir_operand_ty(op))?.as_pointer_value()),
+        }
+    }
+
+    /// Writes an operand to memory that is apart from it, or the same.
+    pub(super) fn store_operand(
+        &mut self,
+        to: PointerValue<'ctx>,
+        op: &Operand,
+        f: Frame<'_, 'ctx>,
+    ) -> Result<(), CodegenError> {
+        let ty = mir_operand_ty(op);
+        if self.moves_in_memory(ty) {
+            let from = self.large_operand_ptr(op, f)?;
+            return self.copy_in_memory(to, from, ty);
+        }
+        let v = self.lower_mir_operand(op, f.mir, f.locals, f.borrow_ptr_slots, f.fn_val)?;
+        self.builder.build_store(to, v).map_err(b_err)?;
+        Ok(())
+    }
+
+    /// Reads an operand before something is written over it: a large one into a temporary.
+    fn read_operand(&mut self, op: &Operand, f: Frame<'_, 'ctx>) -> Result<EvalArg<'ctx>, CodegenError> {
+        let ty = mir_operand_ty(op);
+        if self.moves_in_memory(ty) {
+            let temp = self.build_entry_alloca_for_ty(ty, "part")?;
+            self.store_operand(temp, op, f)?;
+            return Ok(EvalArg::Ptr(temp));
+        }
+        Ok(EvalArg::Val(self.lower_mir_operand(op, f.mir, f.locals, f.borrow_ptr_slots, f.fn_val)?))
+    }
+
+    /// Writes what `read_operand` read.
+    fn store_read(&self, to: PointerValue<'ctx>, read: EvalArg<'ctx>, ty: &Ty) -> Result<(), CodegenError> {
+        match read {
+            EvalArg::Ptr(from) => self.copy_in_memory(to, from, ty),
+            EvalArg::Val(v) => self.builder.build_store(to, v).map(|_| ()).map_err(b_err),
+        }
+    }
+
+    /// Reads or writes a value that `moves_in_memory` through a pointer. False if `builtin` is
+    /// something else.
+    pub(super) fn lower_large_access(
+        &mut self,
+        builtin: &Builtin,
+        args: &[MirArg],
+        destination: Option<&Place>,
+        f: Frame<'_, 'ctx>,
+    ) -> Result<bool, CodegenError> {
+        let (ty, has_index, written) = match builtin {
+            Builtin::PtrReadAt(ty) | Builtin::MemRead(ty) | Builtin::PtrReadUnaligned(ty) => (ty, true, None),
+            Builtin::PtrRead(ty) => (ty, false, None),
+            Builtin::PtrWriteAt(ty) | Builtin::MemWrite(ty) => (ty, true, Some(2)),
+            Builtin::PtrWrite(ty) => (ty, false, Some(1)),
+            _ => return Ok(false),
+        };
+        if !self.moves_in_memory(ty) {
+            return Ok(false);
+        }
+        let operand = |i: usize| match &args[i] {
+            MirArg::Operand(op) => op,
+            MirArg::Inout(_) => unreachable!("an operand"),
+        };
+        let value = |l: &mut Self, i: usize| {
+            l.lower_mir_operand(operand(i), f.mir, f.locals, f.borrow_ptr_slots, f.fn_val)
+        };
+        let base = value(self, 0)?;
+        let mut at = if base.is_int_value() {
+            let ptr_t = self.ctx.ptr_type(AddressSpace::default());
+            self.builder.build_int_to_ptr(base.into_int_value(), ptr_t, "p").map_err(b_err)?
+        } else {
+            base.into_pointer_value()
+        };
+        let unaligned = matches!(builtin, Builtin::PtrReadUnaligned(_));
+        if has_index {
+            let index = value(self, 1)?.into_int_value();
+            let unit = if unaligned { self.ctx.i8_type().into() } else { self.lower_ty(ty) };
+            at = unsafe { self.builder.build_in_bounds_gep(unit, at, &[index], "ep").map_err(b_err)? };
+        }
+        if let Some(i) = written {
+            self.store_operand(at, operand(i), f)?;
+        } else if let Some(dst) = destination {
+            let to = self.mir_place_ptr(dst, f.mir, f.locals, f.borrow_ptr_slots, f.fn_val)?;
+            if unaligned {
+                let align = llvm_natural_align(ty, self.layouts);
+                self.builder.build_memcpy(to, align, at, 1, self.ty_size_i64(ty)).map_err(b_err)?;
+            } else {
+                self.copy_in_memory(to, at, ty)?;
+            }
+        }
+        Ok(true)
     }
 
     pub(super) fn lower_mir_assign_into(
@@ -262,10 +396,11 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         borrow_ptr_slots: &[bool],
         fn_val: FunctionValue<'ctx>,
     ) -> Result<(), CodegenError> {
+        let frame = Frame { mir, locals: mir_locals, borrow_ptr_slots, fn_val };
         match rv {
             // One copy instead of a load and a store for each element.
             Rvalue::Use(Operand::Copy(src) | Operand::Move(src))
-                if self.has_large_array(&src.ty) =>
+                if self.moves_in_memory(&src.ty) =>
             {
                 let src_ptr = self.mir_place_ptr(src, mir, mir_locals, borrow_ptr_slots, fn_val)?;
                 let align = llvm_natural_align(dst_ty, self.layouts);
@@ -277,6 +412,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 }
                 Ok(())
             }
+            Rvalue::Use(op @ Operand::Const(_)) if self.moves_in_memory(mir_operand_ty(op)) => self.store_operand(dst_ptr, op, frame),
             Rvalue::Aggregate { kind, operands } => match kind {
                 AggregateKind::Array(elem_ty) => {
                     if let Some(table) = self.static_table(elem_ty, operands)? {
@@ -296,7 +432,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     let mut loaded = Vec::new();
                     if operands.iter().any(is_part) {
                         for op in operands {
-                            loaded.push(self.lower_mir_operand(op, mir, mir_locals, borrow_ptr_slots, fn_val)?);
+                            loaded.push(self.read_operand(op, frame)?);
                         }
                     }
                     for (i, op) in operands.iter().enumerate() {
@@ -306,12 +442,14 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                                 .build_in_bounds_gep(llvm_elem, dst_ptr, &[idx], "ae")
                                 .map_err(b_err)?
                         };
-                        let v = match loaded.get(i) {
-                            Some(v) => *v,
-                            None => self.lower_mir_operand(op, mir, mir_locals, borrow_ptr_slots, fn_val)?,
-                        };
-                        if *elem_ty != Ty::Unit {
-                            self.builder.build_store(ep, v).map_err(b_err)?;
+                        if let Some(read) = loaded.get(i) {
+                            if *elem_ty != Ty::Unit {
+                                self.store_read(ep, *read, elem_ty)?;
+                            }
+                        } else if *elem_ty != Ty::Unit {
+                            self.store_operand(ep, op, frame)?;
+                        } else {
+                            self.lower_mir_operand(op, mir, mir_locals, borrow_ptr_slots, fn_val)?;
                         }
                     }
                     Ok(())
@@ -344,7 +482,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     let mut loaded = Vec::new();
                     if operands.iter().any(|(_, op)| is_part(self, op)) {
                         for (_, op) in &operands {
-                            loaded.push(self.lower_mir_operand(op, mir, mir_locals, borrow_ptr_slots, fn_val)?);
+                            loaded.push(self.read_operand(op, frame)?);
                         }
                     }
                     if let AggregateKind::Enum { enum_id, variant_idx } = kind {
@@ -370,12 +508,15 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                             }
                             AggregateKind::Array(_) => unreachable!("above"),
                         };
-                        let v = match loaded.get(n) {
-                            Some(v) => *v,
-                            None => self.lower_mir_operand(op, mir, mir_locals, borrow_ptr_slots, fn_val)?,
-                        };
-                        if is_enum || *mir_operand_ty(op) != Ty::Unit {
-                            self.builder.build_store(ptr, v).map_err(b_err)?;
+                        let is_stored = is_enum || *mir_operand_ty(op) != Ty::Unit;
+                        if let Some(read) = loaded.get(n) {
+                            if is_stored {
+                                self.store_read(ptr, *read, mir_operand_ty(op))?;
+                            }
+                        } else if is_stored {
+                            self.store_operand(ptr, op, frame)?;
+                        } else {
+                            self.lower_mir_operand(op, mir, mir_locals, borrow_ptr_slots, fn_val)?;
                         }
                     }
                     Ok(())
@@ -383,7 +524,16 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             },
             Rvalue::Repeat { operand, len } => {
                 let elem_ty = mir_operand_ty(operand).clone();
-                let v = self.lower_mir_operand(operand, mir, mir_locals, borrow_ptr_slots, fn_val)?;
+                let v = match operand {
+                    // No copy, unless the first element could lie over it.
+                    Operand::Copy(p) | Operand::Move(p)
+                        if self.moves_in_memory(&elem_ty) && self.in_place.share(dst_place, p) =>
+                    {
+                        self.read_operand(operand, frame)?
+                    }
+                    _ if self.moves_in_memory(&elem_ty) => EvalArg::Ptr(self.large_operand_ptr(operand, frame)?),
+                    _ => self.read_operand(operand, frame)?,
+                };
                 if elem_ty != Ty::Unit && *len > 0 {
                     let llvm_elem = self.lower_ty(&elem_ty);
                     let i64_t = self.ctx.i64_type();
@@ -395,7 +545,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                                     .build_in_bounds_gep(llvm_elem, dst_ptr, &[idx], "re")
                                     .map_err(b_err)?
                             };
-                            self.builder.build_store(ep, v).map_err(b_err)?;
+                            self.store_read(ep, v, &elem_ty)?;
                         }
                     } else {
                         let idx_slot = self.build_entry_alloca(i64_t.into(), "rep.i")?;
@@ -430,7 +580,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                                 .build_in_bounds_gep(llvm_elem, dst_ptr, &[i_v], "re")
                                 .map_err(b_err)?
                         };
-                        self.builder.build_store(ep, v).map_err(b_err)?;
+                        self.store_read(ep, v, &elem_ty)?;
                         let next = self
                             .builder
                             .build_int_add(i_v, i64_t.const_int(1, false), "ri.n")

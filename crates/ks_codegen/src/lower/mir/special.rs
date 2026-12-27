@@ -8,6 +8,7 @@ use ks_syntax::ParamConv;
 
 use crate::CodegenError;
 
+use super::proofs::Frame;
 use super::{b_err, mir_operand_ty, Lowerer};
 
 impl<'a, 'ctx> Lowerer<'a, 'ctx> {
@@ -23,6 +24,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         mir_bbs: &[BasicBlock<'ctx>],
         fn_val: FunctionValue<'ctx>,
     ) -> Result<(), CodegenError> {
+        let frame = Frame { mir, locals: mir_locals, borrow_ptr_slots, fn_val };
         match callee {
             MirCallee::MutElemAccess {
                 guard,
@@ -47,9 +49,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 let cls = &self.mir.closures[*closure_id];
                 let env_alloca =
                     self.build_entry_alloca_for_ty(&Ty::Struct(cls.env_struct_id), "gm.env")?;
-                let env_val =
-                    self.lower_mir_operand(env, mir, mir_locals, borrow_ptr_slots, fn_val)?;
-                self.builder.build_store(env_alloca, env_val).map_err(b_err)?;
+                self.store_operand(env_alloca, env, frame)?;
 
                 let call_fn = &self.mir.functions[cls.call_fn_id];
                 let elem_param = &call_fn.params[1];
@@ -139,9 +139,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
 
                         let env_alloca =
                             self.build_entry_alloca_for_ty(&Ty::Struct(cls.env_struct_id), "rc.env")?;
-                        let env_val =
-                            self.lower_mir_operand(env, mir, mir_locals, borrow_ptr_slots, fn_val)?;
-                        self.builder.build_store(env_alloca, env_val).map_err(b_err)?;
+                        self.store_operand(env_alloca, env, frame)?;
 
                         let arg1: BasicMetadataValueEnum<'ctx> = if inner_ty.is_aggregate() {
                             data_ptr.into()
@@ -247,9 +245,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
 
                         let env_alloca =
                             self.build_entry_alloca_for_ty(&Ty::Struct(cls.env_struct_id), "rc.env")?;
-                        let env_val =
-                            self.lower_mir_operand(env, mir, mir_locals, borrow_ptr_slots, fn_val)?;
-                        self.builder.build_store(env_alloca, env_val).map_err(b_err)?;
+                        self.store_operand(env_alloca, env, frame)?;
 
                         let fptr = self.enum_field_ptr(*option_enum_id, 0, 0, opt_slot)?;
                         if super::types::ty_uses_sret(c_ret_ty, self.layouts) {
@@ -331,9 +327,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
 
                         let env_alloca =
                             self.build_entry_alloca_for_ty(&Ty::Struct(cls.env_struct_id), "rc.env")?;
-                        let env_val =
-                            self.lower_mir_operand(env, mir, mir_locals, borrow_ptr_slots, fn_val)?;
-                        self.builder.build_store(env_alloca, env_val).map_err(b_err)?;
+                        self.store_operand(env_alloca, env, frame)?;
 
                         if super::types::ty_uses_sret(c_ret_ty, self.layouts) {
                             let sret_ptr = if let Some(dst) = destination {
@@ -415,9 +409,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     self.builder.position_at_end(some_bb);
                     let env_alloca =
                         self.build_entry_alloca_for_ty(&Ty::Struct(cls.env_struct_id), "addr.env")?;
-                    let env_val =
-                        self.lower_mir_operand(env, mir, mir_locals, borrow_ptr_slots, fn_val)?;
-                    self.builder.build_store(env_alloca, env_val).map_err(b_err)?;
+                    self.store_operand(env_alloca, env, frame)?;
                     let arg1: BasicMetadataValueEnum<'ctx> =
                         if is_inout || inner_ty.is_aggregate() {
                             data_ptr.into()
@@ -464,9 +456,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 } else {
                     let env_alloca =
                         self.build_entry_alloca_for_ty(&Ty::Struct(cls.env_struct_id), "addr.env")?;
-                    let env_val =
-                        self.lower_mir_operand(env, mir, mir_locals, borrow_ptr_slots, fn_val)?;
-                    self.builder.build_store(env_alloca, env_val).map_err(b_err)?;
+                    self.store_operand(env_alloca, env, frame)?;
                     let arg1: BasicMetadataValueEnum<'ctx> =
                         if is_inout || inner_ty.is_aggregate() {
                             data_ptr.into()
@@ -539,9 +529,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .basic()
                     .unwrap()
                     .into_pointer_value();
-                let env_val =
-                    self.lower_mir_operand(env, mir, mir_locals, borrow_ptr_slots, fn_val)?;
-                self.builder.build_store(env_ptr, env_val).map_err(b_err)?;
+                self.store_operand(env_ptr, env, frame)?;
 
                 let res_size = self.ty_size_i64(ret_ty);
                 let res_align = i64_t.const_int(self.ty_align(ret_ty).max(16), false);
@@ -653,9 +641,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .basic()
                     .unwrap()
                     .into_pointer_value();
-                let env_val =
-                    self.lower_mir_operand(env, mir, mir_locals, borrow_ptr_slots, fn_val)?;
-                self.builder.build_store(env_ptr, env_val).map_err(b_err)?;
+                self.store_operand(env_ptr, env, frame)?;
 
                 let tramp = self.emit_thread_trampoline(*closure_id, None)?;
                 let tramp_ptr = tramp.as_global_value().as_pointer_value();
@@ -695,8 +681,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 let tg = self.lower_mir_operand(group, mir, mir_locals, borrow_ptr_slots, fn_val)?.into_struct_value();
                 let tg = self.builder.build_extract_value(tg, 0, "tg.p").map_err(b_err)?.into_pointer_value();
                 let tg = self.builder.build_ptr_to_int(tg, self.ctx.i64_type(), "tg.a").map_err(b_err)?;
-                let env = self.lower_mir_operand(env, mir, mir_locals, borrow_ptr_slots, fn_val)?;
-                let cell = self.start_task(tg.into(), *closure_id, env)?;
+                let cell = self.start_task(tg.into(), *closure_id, env, frame)?;
                 if let (Some(cell), Some(dst)) = (cell, destination) {
                     // A `Task[T]` is the address of the result.
                     let at = self.builder.build_int_add(cell, self.ctx.i64_type().const_int(64, false), "result.a").map_err(b_err)?;
@@ -738,16 +723,12 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         .builder
                         .build_struct_gep(env_st, env_alloca, llvm_fi, "pe.f")
                         .map_err(b_err)?;
-                    let fv =
-                        self.lower_mir_operand(fop, mir, mir_locals, borrow_ptr_slots, fn_val)?;
-                    self.builder.build_store(fptr, fv).map_err(b_err)?;
+                    self.store_operand(fptr, fop, frame)?;
                 }
                 let reduce = match reduce {
                     Some(r) => {
                         let slot = self.build_entry_alloca_for_ty(&r.ty, "par.acc")?;
-                        let iv =
-                            self.lower_mir_operand(&r.init, mir, mir_locals, borrow_ptr_slots, fn_val)?;
-                        self.builder.build_store(slot, iv).map_err(b_err)?;
+                        self.store_operand(slot, &r.init, frame)?;
                         Some((slot, r))
                     }
                     None => None,
@@ -760,14 +741,10 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     *kernel_fn_id,
                     reduce,
                 )?;
-                if let (Some(dst), Some(val)) = (destination, res) {
+                if let (Some(dst), Some(res)) = (destination, res) {
                     let ptr =
                         self.mir_place_ptr(dst, mir, mir_locals, borrow_ptr_slots, fn_val)?;
-                    if dst.ty.is_aggregate() {
-                        self.store_scalarized(val, ptr)?;
-                    } else {
-                        self.builder.build_store(ptr, val).map_err(b_err)?;
-                    }
+                    self.copy_in_memory(ptr, res, &dst.ty)?;
                 }
                 if let Some(t) = target {
                     self.builder

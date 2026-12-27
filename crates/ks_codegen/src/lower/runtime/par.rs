@@ -60,6 +60,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         Ok(())
     }
 
+    /// Returns where the result of the reduction is.
     pub(in crate::lower) fn emit_par_for_values(
         &mut self,
         [lo_val, hi_val, grain_val]: [BasicValueEnum<'ctx>; 3],
@@ -68,7 +69,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         num_caps: usize,
         kernel_fn_id: usize,
         reduce: Option<(PointerValue<'ctx>, &ParReduce)>,
-    ) -> Result<Option<BasicValueEnum<'ctx>>, CodegenError> {
+    ) -> Result<Option<PointerValue<'ctx>>, CodegenError> {
         let ptr_t = self.ctx.ptr_type(AddressSpace::default());
         let i64_t = self.ctx.i64_type();
         let void_t = self.ctx.void_type();
@@ -81,8 +82,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
 
             // Pack `{ env_ptr: ptr, init_ptr: ptr }` on the stack for the chunk trampoline.
             let init_slot = self.build_entry_alloca_for_ty(aty, "par.init")?;
-            let init_v = self.builder.build_load(acc_llvm_ty, out_acc, "init.v").map_err(b_err)?;
-            self.builder.build_store(init_slot, init_v).map_err(b_err)?;
+            self.copy_in_memory(init_slot, out_acc, aty)?;
             let rctx_ty = self.ctx.struct_type(&[ptr_t.into(), ptr_t.into()], false);
             let rctx = self.build_entry_alloca(rctx_ty.into(), "par.rctx")?;
             let r0 = self.builder.build_struct_gep(rctx_ty, rctx, 0, "rc.0").map_err(b_err)?;
@@ -201,11 +201,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             self.builder.build_call(comb_wrap, &[init_slot.into(), out_acc.into()], "").map_err(b_err)?;
             self.builder.build_unconditional_branch(done).map_err(b_err)?;
             self.builder.position_at_end(done);
-            let res = self
-                .builder
-                .build_load(acc_llvm_ty, init_slot, "par.res")
-                .map_err(b_err)?;
-            Ok(Some(res))
+            Ok(Some(init_slot))
         } else {
             // Non-reducing `par for`: void(lo: i64, hi: i64, env_ptr: ptr)
             let chunk_name = self.mv_trampoline_name(format!("__ks_par_chunk_{kernel_fn_id}"));
