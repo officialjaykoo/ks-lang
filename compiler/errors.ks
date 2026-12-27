@@ -11,7 +11,7 @@ use names.Names
 use text
 
 @derive(Copy, Eq, Show)
-pub enum Code { E0001, E0002, E0005, E0006, E0007, E0014, E0015, E0016, E0017, E0018, E0020, E0021, E0024, E0026, E0027, E0031, E0033, E0039, E0044, E0047, E0050, E0061 }
+pub enum Code { E0001, E0002, E0005, E0006, E0007, E0014, E0015, E0016, E0017, E0018, E0020, E0021, E0024, E0026, E0027, E0029, E0031, E0033, E0039, E0044, E0047, E0050, E0061, E0063 }
 
 @derive(Copy, Eq)
 pub enum ErrorKind {
@@ -191,7 +191,7 @@ impl Report {
         fixed
     }
 
-    fn fixed(move self, label: Str, move edits: List[TextEdit]) -> Report {
+    pub fn fixed(move self, label: Str, move edits: List[TextEdit]) -> Report {
         var fixes = List[Fix].with_capacity(1)
         fixes.push(Fix(label: label.to_string(), applicability: Applicability.MachineApplicable, edits: edits))
         Report(code: self.code, message: self.message, hint: self.hint, span: self.span, fixes: fixes)

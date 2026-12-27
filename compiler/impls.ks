@@ -58,6 +58,8 @@ type Link {
 pub type Impls {
     // By trait and head: the row of the impl, or of the type if it derives the trait.
     of_traits: Map[u64, u32],
+    // The same for impls that may be wrong or not.
+    open: Set[u64],
     // By the row of a trait or of an impl of one, or by the head of a type for its own impls, and by name: the first in
     // `links`. Only a type can have two of a name.
     members: Map[u64, u32],
@@ -72,12 +74,21 @@ fn key(a: u32, b: u32) -> u64 {
 
 impl Impls {
     pub fn new() -> Impls {
-        Impls(of_traits: Map.new(), members: Map.new(), links: List.new(), of_name: Map.new())
+        Impls(of_traits: Map.new(), open: Set.new(), members: Map.new(), links: List.new(), of_name: Map.new())
     }
 
     // Of two for the same trait and type, the first one stays.
     pub fn add_impl(inout self, of: u32, head: u32, row: u32) {
         if !self.of_traits.has_key(key(of, head)) { let _ = self.of_traits.insert(key(of, head), row) }
+    }
+
+    pub fn add_open(inout self, of: u32, head: u32) {
+        let _ = self.open.insert(key(of, head))
+    }
+
+    // Whether there may be an impl that `of_trait` does not find.
+    pub fn is_open(self, of: u32, head: u32) -> bool {
+        !self.open.is_empty() && self.open.contains(key(of, head))
     }
 
     // The impl of a trait for a type, or `NONE`. It is the row of the type itself if that derives the trait.

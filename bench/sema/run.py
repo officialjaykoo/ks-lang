@@ -430,6 +430,128 @@ def signature_programs():
     return {f'bench/sema/modules/signature{i:05}.ks': t for i, t in enumerate(texts)}
 
 
+BOUND_FIXTURE = """use shapes
+use std.sync.Mutex
+use std.sync.RwLock
+use std.rc.Rc
+trait Mark { fn mark(self) -> i64 }
+trait Gives { type Thing
+    type Rest
+    fn give(self) -> Thing }
+type Plain { a: i64 }
+@derive(Copy, Eq, Ord)
+type Small { a: i64 }
+type Held { a: String }
+type Closes { a: i64 }
+type Raw { a: *i64 }
+@derive(Eq, Show)
+type Own[T] { a: T }
+type Wants[T: Eq] { a: T }
+type Copies[T: Copy] { a: T }
+type Sends[T: Sendable] { a: T }
+type Shares[T: Sync] { a: T }
+type Marked[T: Mark, U: Mark + Eq] { a: T, b: U }
+type Runs[I: Iter, I.Item: Eq] { a: I }
+type Fixed[I: Iter, I.Item = i64] { a: I }
+type Given[G: Gives, G.Thing: Mark, G.Rest = G.Thing] { a: G }
+type Lanes[T: SimdElem] { a: Simd[T, 4] }
+type Sized[comptime N: usize, T: Show] { a: Array[T, N] }
+enum Maybe[T: Mark] { One(T), Two }
+type Sorts[T: Ord] { a: T }
+type Prints[T: Show, U: Debug] { a: T, b: U }
+type Keys[T: Hash + Eq] { a: T }
+type Dupes[T: Copyable] { a: T }
+type Math[T: Add + Neg] { a: T }
+type Bits[T: BitAnd + Not] { a: T }
+type Shifts[T: Shl] { a: T }
+type Drops[T: Drop] { a: T }
+@derive(Copyable, Ord, Eq, Hash, Debug)
+type Full[T] { a: T, b: T }
+@derive(Copy)
+type Slim[T] { a: T }
+type Same[T] { a: T }
+impl[T: Mark + Show] Mark for Same[T] { fn mark(self) -> i64 { 1 } }
+impl[T: Mark] Show for Same[T] { fn show(self, inout buf: String) {} }
+type Ranks { a: i64 }
+impl Ord for Ranks { fn lt(self, rhs: Self) -> bool { true } }
+impl Hash for Small { fn hash(self) -> u64 { 1 } }
+impl Add for Small { fn add(self, other: Small) -> Small { self } }
+impl Drop for Closes { fn drop(inout self) {} }
+impl Mark for Plain { fn mark(self) -> i64 { 1 } }
+impl Mark for Small { fn mark(self) -> i64 { 1 } }
+impl[T: Mark] Mark for Own[T] { fn mark(self) -> i64 { 1 } }
+impl[T] Mark for List[T] { fn mark(self) -> i64 { 1 } }
+impl[T: Eq] Mark for Option[T] { fn mark(self) -> i64 { 1 } }
+impl Mark for i64 { fn mark(self) -> i64 { 1 } }
+impl Iter for Plain { type Item = i64
+    fn next(inout self) -> Option[i64] { None } }
+impl Iter for Small { type Item = Held
+    fn next(inout self) -> Option[Held] { None } }
+impl Gives for Plain { type Thing = Small
+    type Rest = Small
+    fn give(self) -> Small { loop {} } }
+impl Gives for Held { type Thing = i64
+    type Rest = bool
+    fn give(self) -> i64 { 1 } }
+impl[T] Gives for Own[T] { type Thing = T
+    type Rest = Self.Thing
+    fn give(self) -> T { loop {} } }
+unsafe impl Sendable for Raw {}
+unsafe impl[T: Sendable] Sync for Own[T] {}
+"""
+
+
+def bound_programs():
+    """Types with type arguments that have, or do not have, what the bounds ask for."""
+    r = random.Random(6)
+    plain = ['i64', 'u8', 'f32', 'bool', 'char', 'usize', 'String', 'Plain', 'Small', 'Held', 'Closes', 'Raw', 'Ranks', 'shapes.Point', '*i64', 'Str', 'Nope', '()', 'Box[fn(i64) -> i64]', 'Box[fn(i64) -> i64 + Sendable]',
+             'fn(i64) -> i64', 'Simd[f32, 4]', 'Sorts[Full[Ranks]]', 'Dupes[Full[Closes]]', 'Sorts[(Ranks, i64)]']
+    one = ['Own', 'Own', 'Wants', 'Copies', 'Sends', 'Shares', 'Runs', 'Fixed', 'Given', 'Lanes', 'Maybe', 'List', 'Option', 'Box', 'Mutex', 'RwLock', 'Rc', 'Arc', 'Slice', 'Set', 'Sorts', 'Keys',
+           'Dupes', 'Math', 'Bits', 'Shifts', 'Drops', 'Full', 'Slim', 'Same', 'MutElem', 'SliceMut', 'UnsafeCell', 'AtomicU64']
+    generics = ['T', 'T: Eq', 'T: Copy', 'T: Mark', 'T: Sendable', 'T: Mark + Eq', 'T: SimdElem', 'T: Iter', 'T: Iter, T.Item: Eq', 'T: Iter, T.Item = i64', 'T: Gives', 'T: Gives, T.Thing: Mark',
+                'T: Gives, T.Thing: Mark, T.Rest = T.Thing', 'T: Gives, T.Thing = Small', 'T: Gives, T.Item: Eq', 'T: Ord', 'T: Nope', 'T: Sync + Show']
+
+    def ty(depth, params):
+        kind = r.random()
+        if depth == 0 or kind < 0.35:
+            if params and r.random() < 0.6:
+                return r.choice(['T', 'T', 'T', 'T.Item', 'T.Thing', 'T.Rest'])
+            return r.choice(plain)
+        if kind < 0.8:
+            return f'{r.choice(one)}[{ty(depth - 1, params)}]'
+        if kind < 0.86:
+            return f'({ty(depth - 1, params)}, {ty(depth - 1, params)})'
+        if kind < 0.92:
+            return f'{r.choice(["Marked", "Prints"])}[{ty(depth - 1, params)}, {ty(depth - 1, params)}]'
+        if kind < 0.96:
+            return f'Sized[{r.choice(["3", "3", "i64", "LEN"])}, {ty(depth - 1, params)}]'
+        return f'Array[{ty(depth - 1, params)}, 3]'
+
+    texts = []
+    for i in range(3000):
+        # Every third program is small, so that some have no errors.
+        is_small = i % 3 == 0
+        deep = 1 if is_small else 3
+        parts = [BOUND_FIXTURE]
+        for n in range(1 if is_small else r.randint(2, 7)):
+            kind, params = r.random(), r.choice(generics)
+            if kind < 0.4:
+                derive = '@derive(Copy)\n' if r.random() < 0.1 else ''
+                parts.append(f'{derive}type A{n} {{ a: {ty(deep, False)}, b: {r.choice(["i64", f"A{r.randint(0, 0 if is_small else 6)}", f"Option[Box[A{n}]]"])} }}')
+            elif kind < 0.5:
+                parts.append(f'type G{n}[{params}] {{ a: {ty(2, True)} }}\ntype H{n} {{ a: G{n}[{ty(1, False)}] }}')
+            elif kind < 0.6:
+                parts.append(f'fn f{n}(a: {ty(2, False)}) -> {ty(2, False)} {{ loop {{}} }}')
+            elif kind < 0.7:
+                parts.append(f'fn g{n}[{params}](a: {ty(2, True)}) -> {ty(2, True)} {{ loop {{}} }}')
+            elif kind < 0.85:
+                parts.append(f'trait Q{n} {{ fn q[{params}](self, a: {ty(2, True)}) -> {ty(1, True)} }}')
+            else:
+                parts.append(f'trait R{n} {{ fn r(self) }}\nimpl[{params}] R{n} for {r.choice(one)}[T] {{ fn r(self) {{}} }}')
+        texts.append('\n'.join(parts) + '\nfn main() {}\n')
+    return {f'bench/sema/modules/bound{i:05}.ks': t for i, t in enumerate(texts)}
+
+
 def heads(mutants):
     build()
     os.chdir(parser.ROOT)
@@ -467,6 +589,7 @@ def inputs_of(mutants):
     inputs['sizes'] = size_programs()
     inputs['impls'] = impl_programs()
     inputs['signatures'] = signature_programs()
+    inputs['bounds'] = bound_programs()
     return inputs
 
 

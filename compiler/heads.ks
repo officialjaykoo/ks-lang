@@ -13,6 +13,8 @@
 // result is `Open`: maybe wrong, and nothing behind it is looked at. Errors in a head with type parameters are not
 // recorded: whether and how Rust shows them depends on the uses in bodies.
 
+use bounds
+use copies
 use decls
 use decls.Decls
 use decls.STD
@@ -20,6 +22,7 @@ use decls.Target
 use errors.Applicability
 use errors.Code
 use errors.Report
+use errors.TextEdit
 use files
 use files.File
 use impls
@@ -81,7 +84,7 @@ pub enum Fail {
 }
 
 @derive(Copy, Eq, Show)
-enum ErrorKind {
+pub enum ErrorKind {
     UnknownType, // `other` is the qualifier
     UnknownTrait,
     UnknownModule,
@@ -107,6 +110,17 @@ enum ErrorKind {
     NoTraitIn, // the same
     Private, // `other` is the row
     NoMember, // `ty` has no associated type `name`
+    NoTrait, // `ty` lacks the trait `other`, which type parameter `name` asks for
+    NoMarker, // the same for `Sendable` and `Sync`
+    NotSendable, // `name` is `Mutex` or `RwLock`
+    NoValue, // `ty` for `comptime` parameter `name`
+    // About `T.Item` of `name`, with `other` for the rest in `assocs`.
+    AssocNoTrait,
+    AssocOther,
+    // `@derive(Copy)`: part `name` has the type `ty`, or one that is called `other`, or the type has a `Drop`.
+    NotCopy,
+    PartNotCopy,
+    CopyDrops,
     MemberCycle, // `name` of `ty` stands for itself
     NoBound, // `other` is the type parameter
     MissingUse, // `other` is the row
@@ -129,6 +143,18 @@ type HeadError {
     name: u32,
     other: u32,
     ty: u32,
+    // Where in `fixes` the types are that need `@derive(Copy)`, or `NONE`.
+    fix: u32,
+}
+
+// The rest of an error about a bound of `T.Item`.
+@derive(Copy)
+type AssocError {
+    // `Item`.
+    name: u32,
+    // The trait, or the type that the bound asks for and the one that has the associated type.
+    wanted: u32,
+    of: u32,
 }
 
 // Where a type is written.
@@ -175,15 +201,16 @@ pub enum Answer {
     Unknown,
     Yes,
     No,
-    // Only the impls can say, which have no lookup yet: the type or one in it may have its own `Drop`, or it is a parameter
-    // that may have a bound.
-    Impls,
+    // The types that the parameters in it stand for decide.
+    Args,
 }
 
 // How far the check of a type without parameters is.
 @derive(Copy, Eq)
 enum Size {
     Unknown,
+    // Its fields are being looked at.
+    Making,
     // It is there, and what it contains is still to be looked at.
     Made,
     Right,
@@ -195,9 +222,18 @@ pub type Heads {
     pub decls: Decls,
     pub pool: Pool,
     pub impls: Impls,
+    // By the row of a trait and a type: whether the type has it. See `bounds.ks`.
+    pub traits: Map[u64, bool],
     results: List[HeadResult],
     lists: List[u32],
     errors: List[HeadError],
+    assocs: List[AssocError],
+    // Rows of types, behind their number.
+    fixes: List[u32],
+    // The names of types that may be wrong: that is not known, so neither is whether an error with one of them is shown.
+    unsure: Set[u32],
+    // A type whose arguments stand for the parameters of its declaration, or `NONE`.
+    any: u32,
     // Types that are not whole yet: the arguments of the open ones.
     parts: List[u32],
     // The open row can be wrong with some arguments; `NoViews` or `Needs`, or else `Right`.
@@ -228,6 +264,21 @@ fn state_of[T](r: Result[T, Fail]) -> State {
     }
 }
 
+comptime let RACE_HINT: Str = "use `move` captures of `Sendable` values for `thread_spawn`, or share via `Mutex[T]`, `RwLock[T]`, or `Atomic*` inside `thread_scope`/`task_group`"
+
+// Only for the traits that no `impl` can give.
+fn push_trait_hint(lang: u32, inout hint: String) {
+    if lang == names.COPY {
+        hint.push_str("a `type` or `enum` is `Copy` with `@derive(Copy)`, if all its parts are; pass a `Copy` value, or let the function take it by `move`")
+    } else if lang == names.SIMD_ELEM {
+        hint.push_str("only `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `f32` and `f64` are `SimdElem`")
+    }
+}
+
+fn is_known(state: State) -> bool {
+    state == State.Right || state == State.NoViews || state == State.Needs
+}
+
 fn is_size(kind: ErrorKind) -> bool {
     kind == ErrorKind.NoSize || kind == ErrorKind.NoEnd || kind == ErrorKind.Endless
 }
@@ -255,9 +306,14 @@ impl Heads {
             decls: decls,
             pool: Pool.new(),
             impls: Impls.new(),
+            traits: Map.new(),
             results: List[HeadResult].filled(count, HeadResult(state: State.New, start: 0, count: 0)),
             lists: List.new(),
             errors: List.new(),
+            assocs: List.new(),
+            fixes: List.new(),
+            unsure: Set.new(),
+            any: NONE,
             parts: List.new(),
             needs: State.Right,
             open: 0,
@@ -302,6 +358,8 @@ impl Heads {
                 if self.ask(s, id) == State.Wrong { self.decls.break_name(id) }
             }
             if row.kind == NodeKind.Impl { self.check_impl(s, id) }
+            // Rust puts the derived impls behind the rest of a module.
+            if id + 1 == self.count() || self.decls.rows[checked id.to_usize() + 1].file != row.file { self.check_derived(s, row.file) }
         }
         // Last, as in Rust, so that all wrong names are known.
         for id in first..self.count() {
@@ -310,6 +368,26 @@ impl Heads {
             for member in id + 1..id + 1 + self.spot(s, id).part.members {
                 if self.decls.rows[checked member.to_usize()].kind != NodeKind.Fn { continue }
                 if !self.is_whole(s, id) || !self.check_in_trait(s, member) { self.decls.mark(member, decls.OPEN) }
+            }
+        }
+    }
+
+    // The derived impls of a type that is wrong are wrong too, and hide the names in them.
+    fn check_derived(inout self, s: Sources, file: u32) {
+        let first = self.decls.files[checked file.to_usize()].first
+        for id in first..self.count() {
+            let row = self.decls.rows[checked id.to_usize()]
+            if row.file != file { return }
+            if !is_type(row.kind) || row.flags & decls.WRONG != 0 || !self.is_alone(s, id) { continue }
+            let state = self.state(id)
+            if state != State.Wrong && state != State.Open { continue }
+            for name in names.EQ..names.COPYABLE + 1 {
+                if !self.derives(s, id, name) && (name != names.COPYABLE || !self.derives(s, id, names.COPY)) { continue }
+                let of = self.decls.item(STD, name)
+                for member in of..of + 1 + self.spot(s, of).part.members {
+                    let hidden = self.decls.rows[checked member.to_usize()].name
+                    if state == State.Wrong { self.decls.hide(hidden) } else { let _ = self.unsure.insert(hidden) }
+                }
             }
         }
     }
@@ -416,9 +494,9 @@ impl Heads {
         let generic = file.tree.node(at.part, id)
         let (from, generics) = file.tree.generics(at.part, spot.decl)
         let count = file.tree.number(at.part, generic.b)
-        for b in 0..count { let _ = self.find_trait(at, id, file.tree.number(at.part, generic.b + 1 + b), names.NO_NAME)? }
+        for b in 0..count { let _ = self.find_trait(s, at, id, file.tree.number(at.part, generic.b + 1 + b), names.NO_NAME)? }
         for b in 0..count {
-            let of = self.find_trait(at, id, file.tree.number(at.part, generic.b + 1 + b), names.NO_NAME)?
+            let of = self.find_trait(s, at, id, file.tree.number(at.part, generic.b + 1 + b), names.NO_NAME)?
             for member in of + 1..of + 1 + self.spot(s, of).part.members {
                 let m = self.decls.rows[checked member.to_usize()]
                 if m.kind != NodeKind.AssocType { continue }
@@ -427,7 +505,7 @@ impl Heads {
                     let bound = file.tree.node(at.part, node)
                     if bound.kind != NodeKind.AssocBound || bound.a != m.name || file.tree.number(at.part, bound.b) != generic.a { continue }
                     for i in 0..file.tree.number(at.part, bound.b + 2) {
-                        let row = self.find_trait(at, node, file.tree.number(at.part, bound.b + 3 + i), names.NO_NAME)?
+                        let row = self.find_trait(s, at, node, file.tree.number(at.part, bound.b + 3 + i), names.NO_NAME)?
                         if self.lang(s, row).0 == names.SIMD_ELEM { return Err(Fail.Open) }
                     }
                 }
@@ -439,10 +517,10 @@ impl Heads {
             if bound.kind != NodeKind.AssocBound || file.tree.number(at.part, bound.b) != generic.a { continue }
             var is_known = false
             for b in 0..count {
-                let of = self.find_trait(at, id, file.tree.number(at.part, generic.b + 1 + b), names.NO_NAME)?
+                let of = self.find_trait(s, at, id, file.tree.number(at.part, generic.b + 1 + b), names.NO_NAME)?
                 if self.assoc_of(of, bound.a) != NONE { is_known = true }
             }
-            if !is_known { return self.fail(at, ErrorKind.NoBound, node, bound.a, generic.a, types.ERROR) }
+            if !is_known { return self.fail(s, at, ErrorKind.NoBound, node, bound.a, generic.a, types.ERROR) }
         }
         Ok(0)
     }
@@ -559,6 +637,38 @@ impl Heads {
         true
     }
 
+    // Nothing is said about a type and what has it in it.
+    pub fn leave_open(inout self, id: u32) {
+        self.results[checked id.to_usize()].state = State.Open
+        let _ = self.unsure.insert(self.decls.rows[checked id.to_usize()].name)
+    }
+
+    // The type at a node in the declaration of `any`, whose arguments stand for the parameters. Errors at the node are not
+    // shown, and those at the declarations of other types are.
+    pub fn with_args(inout self, s: Sources, file: File, at: Place, id: u32, any: u32) -> Result[u32, Fail] {
+        // It may contain itself, with its own parameters.
+        if self.has_args(any) { let _ = self.ask_row(s, at.row) }
+        let quiet = Place(row: at.row, module: at.module, part: at.part, is_shown: false, is_form: false)
+        let (needs, base) = (self.needs, self.parts.len())
+        self.any = any
+        let made = self.resolve(s, file, quiet, id)
+        self.any = NONE
+        self.needs = needs
+        self.parts.truncate(base)
+        made
+    }
+
+    fn has_args(self, ty: u32) -> bool {
+        self.pool.list(self.pool.item(ty)).len() > 0
+    }
+
+    // The name and qualifier of a type at a node, if it is one with a name.
+    pub fn name_of(self, file: File, part: Part, id: u32) -> Option[(u32, u32)] {
+        let node = file.tree.node(part, id)
+        if node.kind == NodeKind.NameType { return Some((node.a, node.b)) }
+        if node.kind == NodeKind.AppType { Some((node.a, file.tree.number(part, node.b))) } else { None }
+    }
+
     // The result of a row, made now if it is not there. A type without parameters is checked for its size too.
     pub fn ask(inout self, s: Sources, id: u32) -> State {
         let row = self.decls.rows[checked id.to_usize()]
@@ -610,38 +720,70 @@ impl Heads {
         state
     }
 
-    fn fail(inout self, at: Place, kind: ErrorKind, node: u32, name: u32, other: u32, ty: u32) -> Result[u32, Fail] {
+    pub fn fail(inout self, s: Sources, at: Place, kind: ErrorKind, node: u32, name: u32, other: u32, ty: u32) -> Result[u32, Fail] {
         if at.is_shown {
-            // The message has the name of the type too.
-            let is_inside = kind == ErrorKind.InField || kind == ErrorKind.InVariant
-            let is_hidden = self.decls.is_broken(name) || (is_inside && self.decls.is_broken(self.decls.rows[checked other.to_usize()].name)) ||
-                (ty != types.ERROR && kind != ErrorKind.Lanes && self.names_broken(ty))
-            if !is_hidden { self.errors.push(HeadError(kind: kind, row: at.row, node: node, name: name, other: other, ty: ty)) }
+            let e = HeadError(kind: kind, row: at.row, node: node, name: name, other: other, ty: ty, fix: NONE)
+            if !self.unsure.is_empty() && self.mentions(e, fn(n: u32) -> bool => self.unsure.contains(n)) { return Err(Fail.Open) }
+            if self.mentions(e, fn(n: u32) -> bool => self.decls.is_broken(n)) { return Err(Fail.Reported) }
+            let bound = if kind == ErrorKind.NoTrait { self.decls.rows[checked other.to_usize()].name } else { NONE }
+            var fix = NONE
+            if kind == ErrorKind.NotCopy || ((bound == names.COPY || bound == names.COPYABLE) && self.lang(s, other).0 == bound) {
+                let rows = copies.lacking(&self, s, at.module, ty)?
+                if !rows.is_empty() {
+                    fix = self.fixes.len().wrapping_to_u32()
+                    self.fixes.push(rows.len().wrapping_to_u32())
+                    for row in rows { self.fixes.push(row) }
+                }
+            }
+            self.errors.push(HeadError(kind: kind, row: at.row, node: node, name: name, other: other, ty: ty, fix: fix))
         }
         Err(Fail.Reported)
     }
 
     // Whether the text of a type has the name of a declaration that is wrong.
+    // Whether one of the names in the message is such a name.
+    fn mentions(self, e: HeadError, is_one: fn(u32) -> bool) -> bool {
+        if is_one(e.name) || (e.ty != types.ERROR && e.kind != ErrorKind.Lanes && self.has_name(e.ty, is_one)) { return true }
+        match e.kind {
+            ErrorKind.InField => is_one(self.decls.rows[checked e.other.to_usize()].name),
+            ErrorKind.InVariant => is_one(self.decls.rows[checked e.other.to_usize()].name),
+            ErrorKind.NoTrait => is_one(self.decls.rows[checked e.other.to_usize()].name),
+            ErrorKind.NoMarker => is_one(self.decls.rows[checked e.other.to_usize()].name),
+            ErrorKind.NotCopy => is_one(self.decls.rows[checked e.row.to_usize()].name),
+            ErrorKind.PartNotCopy => is_one(e.other) || is_one(self.decls.rows[checked e.row.to_usize()].name),
+            _ => false,
+        }
+    }
+
     pub fn names_broken(self, ty: u32) -> bool {
+        self.has_name(ty, fn(name: u32) -> bool => self.decls.is_broken(name))
+    }
+
+    // Whether one of the names in the text of the type is such a name.
+    fn has_name(self, ty: u32, is_one: fn(u32) -> bool) -> bool {
         let item = self.pool.item(ty)
         match item.kind {
-            Kind.Fixed => false,
-            Kind.Slice => self.names_broken(item.a),
-            Kind.SliceMut => self.names_broken(item.a),
-            Kind.Ptr => self.names_broken(item.a),
-            Kind.LetPlace => self.names_broken(item.a),
-            Kind.InoutPlace => self.names_broken(item.a),
-            Kind.Array => self.names_broken(item.a),
-            Kind.Simd => self.names_broken(item.a),
-            Kind.Mask => self.names_broken(item.a),
+            Kind.Fixed => {
+                if ty == types.STR { return is_one(names.STR_TYPE) }
+                ty >= types.BOOL && ty <= types.F64 && is_one(ty - types.BOOL + names.BOOL)
+            }
+            Kind.Slice => is_one(names.SLICE) || self.has_name(item.a, is_one),
+            Kind.SliceMut => is_one(names.SLICE + 1) || self.has_name(item.a, is_one),
+            Kind.Array => is_one(names.SLICE + 2) || self.has_name(item.a, is_one),
+            Kind.Simd => is_one(names.SLICE + 3) || self.has_name(item.a, is_one),
+            Kind.Mask => is_one(names.SLICE + 4) || self.has_name(item.a, is_one),
+            Kind.Ptr => self.has_name(item.a, is_one),
+            Kind.LetPlace => self.has_name(item.a, is_one),
+            Kind.InoutPlace => self.has_name(item.a, is_one),
             Kind.Param => false,
-            Kind.Member => self.names_broken(item.a),
+            Kind.Member => self.has_name(item.a, is_one),
             Kind.CharValue => false,
             Kind.SmallInt => false,
             Kind.StrValue => false,
             _ => {
-                if item.kind == Kind.Declared && self.decls.is_broken(self.decls.rows[checked item.a.to_usize()].name) { return true }
-                for part in self.pool.list(item) { if self.names_broken(part) { return true } }
+                if item.kind == Kind.Declared && is_one(self.decls.rows[checked item.a.to_usize()].name) { return true }
+                if item.kind == Kind.BoxedFn && is_one(names.BOX) { return true }
+                for part in self.pool.list(item) { if self.has_name(part, is_one) { return true } }
                 false
             }
         }
@@ -670,7 +812,7 @@ impl Heads {
         let node = file.tree.node(at.part, result)
         let is_never = node.kind == NodeKind.NameType && node.a == names.NEVER && node.b == names.NO_NAME
         var ty = if is_never { types.NEVER } else { self.resolve(s, file, at, result)? }
-        if at.module != STD && !self.is_of_trait(s, at.row) && !self.is_returnable(s, ty)? { return self.fail(at, ErrorKind.InResult, NONE, decl.a, at.row, ty) }
+        if at.module != STD && !self.is_of_trait(s, at.row) && !self.is_returnable(s, ty)? { return self.fail(s, at, ErrorKind.InResult, NONE, decl.a, at.row, ty) }
         let flags = file.tree.number(at.part, decl.b)
         if flags & tree.LET_PLACE != 0 { ty = self.pool.of_type(Kind.LetPlace, ty) }
         if flags & tree.INOUT_PLACE != 0 { ty = self.pool.of_type(Kind.InoutPlace, ty) }
@@ -718,7 +860,7 @@ impl Heads {
             let field = file.tree.node(at.part, id)
             let ty = self.resolve(s, file, at, field.b)?
             if is_view(self.pool.item(ty).kind) || (at.module != STD && self.is_second_class(s, ty)?) {
-                return self.fail(at, ErrorKind.InField, id, field.a, at.row, ty)
+                return self.fail(s, at, ErrorKind.InField, id, field.a, at.row, ty)
             }
             self.parts.push(ty)
         }
@@ -733,7 +875,7 @@ impl Heads {
             for f in 0..inner.1 {
                 let id = file.tree.number(at.part, inner.0 + f)
                 let ty = self.resolve(s, file, at, file.tree.node(at.part, id).b)?
-                if is_view(self.pool.item(ty).kind) { return self.fail(at, ErrorKind.InVariant, id, variant.a, at.row, ty) }
+                if is_view(self.pool.item(ty).kind) { return self.fail(s, at, ErrorKind.InVariant, id, variant.a, at.row, ty) }
                 self.parts.push(ty)
             }
         }
@@ -832,7 +974,7 @@ impl Heads {
     fn stands_for_itself(inout self, s: Sources, at: Place, id: u32, member: u32) -> Result[u32, Fail] {
         let row = self.decls.rows[checked member.to_usize()]
         if self.ask(s, row.owner) != State.Right { return Err(Fail.Open) }
-        self.fail(at, ErrorKind.MemberCycle, id, row.name, NONE, self.of(row.owner)[checked 0])
+        self.fail(s, at, ErrorKind.MemberCycle, id, row.name, NONE, self.of(row.owner)[checked 0])
     }
 
     // The associated type with this name in a trait or an impl of one, or `NONE`.
@@ -863,7 +1005,7 @@ impl Heads {
         let name = s.file(at.which).tree.number(at.part, at.decl.b + 1)
         if name == names.NO_NAME { return NONE }
         let place = Place(row: id, module: self.decls.module(self.decls.rows[checked id.to_usize()]), part: at.part, is_shown: false, is_form: true)
-        self.find_trait(place, NONE, name, s.file(at.which).tree.number(at.part, at.decl.b)).unwrap_or(NONE)
+        self.find_trait(s, place, NONE, name, s.file(at.which).tree.number(at.part, at.decl.b)).unwrap_or(NONE)
     }
 
     // The type that an associated type of an impl is.
@@ -889,6 +1031,7 @@ impl Heads {
     // The type parameter with this name, of the row or the impl or trait it is in, or `NONE`.
     fn param(inout self, file: File, at: Place, name: u32) -> u32 {
         let (row, number) = self.param_of(file, at.row, name)
+        if self.any != NONE && row != NONE && self.pool.item(self.any).a == row { return self.pool.list(self.pool.item(self.any))[checked number.to_usize()] }
         if row == NONE { NONE } else { self.pool.pair(Kind.Param, row, number) }
     }
 
@@ -941,12 +1084,12 @@ impl Heads {
                 let count = file.tree.number(at.part, node.b + 1)
                 let first = if qualifier == names.NO_NAME { node.a } else { qualifier }
                 if self.known(s, file, at, id, first)? != NONE {
-                    return self.fail(at, if qualifier == names.NO_NAME { ErrorKind.ParamArgs } else { ErrorKind.MemberArgs }, id, node.a, NONE, types.ERROR)
+                    return self.fail(s, at, if qualifier == names.NO_NAME { ErrorKind.ParamArgs } else { ErrorKind.MemberArgs }, id, node.a, NONE, types.ERROR)
                 }
                 if qualifier == names.NO_NAME && (names.is_primitive(node.a) || node.a == names.STR_TYPE) {
-                    return self.fail(at, ErrorKind.BuiltInArgs, id, node.a, NONE, types.ERROR)
+                    return self.fail(s, at, ErrorKind.BuiltInArgs, id, node.a, NONE, types.ERROR)
                 }
-                if qualifier == names.NO_NAME && node.a == names.NEVER { return self.fail(at, ErrorKind.Never, id, node.a, NONE, types.ERROR) }
+                if qualifier == names.NO_NAME && node.a == names.NEVER { return self.fail(s, at, ErrorKind.Never, id, node.a, NONE, types.ERROR) }
                 if qualifier == names.NO_NAME && node.a >= names.SLICE && node.a <= names.STR_TYPE {
                     return self.built_in(s, file, at, id, node.a, node.b + 2, count)
                 }
@@ -962,19 +1105,47 @@ impl Heads {
         }
     }
 
-    // `T.Item`. Of a type parameter it stays, if a bound promises it.
+    // `T.Item`. Of a type parameter it stays, unless a bound says which type it is.
     fn member(inout self, s: Sources, file: File, at: Place, id: u32, of: u32, name: u32) -> Result[u32, Fail] {
         let item = self.pool.item(of)
         if item.kind == Kind.Param || item.kind == Kind.Member {
+            if at.is_form { return Ok(self.pool.pair(Kind.Member, of, name)) }
+            let fixed = self.fixed_member(s, item, name)?
+            if fixed != NONE { return Ok(fixed) }
             if !at.is_shown { self.needs = State.Needs }
-            let is_there = item.kind == Kind.Param && item.b == types.SELF && self.assoc_of(item.a, name) != NONE
-            // What is wrong with the others takes their bounds.
-            if at.is_form || is_there { return Ok(self.pool.pair(Kind.Member, of, name)) }
-            if item.kind == Kind.Param && item.b == types.SELF { return self.fail(at, ErrorKind.NoMember, id, name, NONE, of) }
-            return if at.is_shown { Err(Fail.Open) } else { Ok(self.pool.pair(Kind.Member, of, name)) }
+            if at.is_shown && !self.any_bound(s, of, fn(row: u32) -> bool => self.assoc_of(row, name) != NONE) { return self.fail(s, at, ErrorKind.NoMember, id, name, NONE, of) }
+            return Ok(self.pool.pair(Kind.Member, of, name))
         }
         let found = self.assoc_type_of(s, at, id, of, name)?
-        if found == NONE { self.fail(at, ErrorKind.NoMember, id, name, NONE, of) } else { Ok(found) }
+        if found == NONE { self.fail(s, at, ErrorKind.NoMember, id, name, NONE, of) } else { Ok(found) }
+    }
+
+    // The type that a bound like `I.Item = i64` gives to `T.Item`, or `NONE`.
+    fn fixed_member(inout self, s: Sources, param: types.Item, name: u32) -> Result[u32, Fail] {
+        if param.kind != Kind.Param || param.b == types.SELF { return Ok(NONE) }
+        let at = self.spot(s, param.a)
+        let id = self.generic(s.file(at.which), at, param.b)
+        if id == NONE { return Ok(NONE) }
+        let owner = s.file(at.which).tree.node(at.part, id).a
+        let (from, count) = s.file(at.which).tree.generics(at.part, at.decl)
+        for g in 0..count {
+            let bound = s.file(at.which).tree.node(at.part, s.file(at.which).tree.number(at.part, from + g))
+            if bound.kind != NodeKind.AssocBound || bound.a != name || s.file(at.which).tree.number(at.part, bound.b) != owner { continue }
+            let equals = s.file(at.which).tree.number(at.part, bound.b + 1)
+            if equals == NONE { continue }
+            // It may name itself.
+            if self.open_forms > MOST_OPEN { return Err(Fail.Open) }
+            self.open_forms += 1
+            let place = Place(row: param.a, module: self.decls.module(self.decls.rows[checked param.a.to_usize()]), part: at.part, is_shown: false, is_form: false)
+            let found = self.resolve(s, s.file(at.which), place, equals)
+            self.open_forms -= 1
+            // Its error is where it is written.
+            return match found {
+                Ok(ty) => Ok(ty),
+                Err(_) => Err(Fail.Open),
+            }
+        }
+        Ok(NONE)
     }
 
     // The associated type of a known type, from the impl that gives it, or `NONE`. Traits of the program come first, and std
@@ -1041,7 +1212,7 @@ impl Heads {
         // `Ptr` is no name for a type: it is written `*T`.
         if kind == Kind.Ptr { return Err(Fail.Open) }
         let want = if is_sized { 2u32 } else { 1u32 }
-        if count != want { return self.fail(at, if is_sized { ErrorKind.TwoArgs } else { ErrorKind.OneArg }, id, name, NONE, types.ERROR) }
+        if count != want { return self.fail(s, at, if is_sized { ErrorKind.TwoArgs } else { ErrorKind.OneArg }, id, name, NONE, types.ERROR) }
         let first = file.tree.number(at.part, from)
         if at.is_form {
             let of = self.argument(s, file, at, first)?
@@ -1049,48 +1220,67 @@ impl Heads {
             let len = self.argument(s, file, at, file.tree.number(at.part, from + 1))?
             return Ok(self.pool.sized(kind, of, len))
         }
-        if !is_type_node(file.tree.node(at.part, first).kind) { return self.fail(at, ErrorKind.NoType, first, name, NONE, types.ERROR) }
+        if !is_type_node(file.tree.node(at.part, first).kind) { return self.fail(s, at, ErrorKind.NoType, first, name, NONE, types.ERROR) }
         let of = self.resolve(s, file, at, first)?
         let has_view = is_view(self.pool.item(of).kind)
         if !is_sized {
-            if has_view { return self.fail(at, ErrorKind.ViewInView, id, name, NONE, of) }
+            if has_view { return self.fail(s, at, ErrorKind.ViewInView, id, name, NONE, of) }
             if self.has_param(of) { self.no_views() }
             return Ok(self.pool.of_type(kind, of))
         }
-        if kind == Kind.Array && has_view { return self.fail(at, ErrorKind.ViewInArray, id, name, NONE, of) }
-        let len = self.length(file, at, file.tree.number(at.part, from + 1))?
+        if kind == Kind.Array && has_view { return self.fail(s, at, ErrorKind.ViewInArray, id, name, NONE, of) }
+        let len = self.length(s, file, at, file.tree.number(at.part, from + 1))?
         if self.has_param(of) || self.has_param(len) { if kind == Kind.Array { self.no_views() } else if !at.is_shown { self.needs = State.Needs } }
         if kind != Kind.Array {
             let is_element = of >= types.I8 && of <= types.F64 && of != types.I128 && of != types.ISIZE && of != types.U128 && of != types.USIZE
             // Only a bound makes a type parameter one. Those of other heads are checked with the uses.
             let is_wrong = if self.has_param(of) { at.is_shown && !self.has_bound(s, of, names.SIMD_ELEM) } else { !is_element }
-            if is_wrong { return self.fail(at, ErrorKind.Element, id, name, NONE, of) }
+            if is_wrong { return self.fail(s, at, ErrorKind.Element, id, name, NONE, of) }
             if !self.has_param(len) {
                 let n = self.pool.int_bits(self.pool.item(len))
-                if n < 2 || n > 64 || n & (n - 1) != 0 { return self.fail(at, ErrorKind.Lanes, id, name, NONE, len) }
+                if n < 2 || n > 64 || n & (n - 1) != 0 { return self.fail(s, at, ErrorKind.Lanes, id, name, NONE, len) }
             }
         }
         Ok(self.pool.sized(kind, of, len))
     }
 
-    // Whether a type is a parameter with a bound for this trait of std.
-    fn has_bound(self, s: Sources, ty: u32, lang: u32) -> bool {
+    // Whether one of the bounds of a type parameter, or of `T.Item`, is such a trait. `Self` has that of the trait.
+    pub fn any_bound(self, s: Sources, ty: u32, is_one: fn(u32) -> bool) -> bool {
         let item = self.pool.item(ty)
-        if item.kind != Kind.Param || item.b == types.SELF { return false }
-        let at = self.spot(s, item.a)
-        let id = self.generic(s.file(at.which), at, item.b)
-        if id == NONE { return false }
+        let param = if item.kind == Kind.Member { self.pool.item(item.a) } else { item }
+        if param.kind != Kind.Param { return false }
+        if param.b == types.SELF { return item.kind == Kind.Param && is_one(param.a) }
+        let at = self.spot(s, param.a)
+        let module = self.decls.module(self.decls.rows[checked param.a.to_usize()])
+        let id = self.generic(s.file(at.which), at, param.b)
+        if id == NONE { return item.kind == Kind.Param && is_one(self.decls.std_item(names.IO)) }
         let generic = s.file(at.which).tree.node(at.part, id)
         if generic.kind != NodeKind.Generic { return false }
-        let module = self.decls.module(self.decls.rows[checked item.a.to_usize()])
-        for b in 0..s.file(at.which).tree.number(at.part, generic.b) {
-            let row = self.look_up(module, s.file(at.which).tree.number(at.part, generic.b + 1 + b), true).0
-            if row != NONE && self.lang(s, row).0 == lang { return true }
+        if item.kind == Kind.Param { return self.any_of(s, at, module, generic.b, is_one) }
+        let (from, count) = s.file(at.which).tree.generics(at.part, at.decl)
+        for g in 0..count {
+            let bound = s.file(at.which).tree.node(at.part, s.file(at.which).tree.number(at.part, from + g))
+            if bound.kind != NodeKind.AssocBound || bound.a != item.b || s.file(at.which).tree.number(at.part, bound.b) != generic.a { continue }
+            if self.any_of(s, at, module, bound.b + 2, is_one) { return true }
         }
         false
     }
 
-    fn length(inout self, file: File, at: Place, id: u32) -> Result[u32, Fail] {
+    // The same for a list of names in `extra`, behind their number.
+    fn any_of(self, s: Sources, at: Spot, module: u32, from: u32, is_one: fn(u32) -> bool) -> bool {
+        for b in 0..s.file(at.which).tree.number(at.part, from) {
+            let row = self.look_up(module, s.file(at.which).tree.number(at.part, from + 1 + b), true).0
+            if row != NONE && is_one(row) { return true }
+        }
+        false
+    }
+
+    // Whether a type is a parameter with a bound for this trait of std.
+    fn has_bound(self, s: Sources, ty: u32, lang: u32) -> bool {
+        self.any_bound(s, ty, fn(row: u32) -> bool => self.lang(s, row).0 == lang)
+    }
+
+    fn length(inout self, s: Sources, file: File, at: Place, id: u32) -> Result[u32, Fail] {
         let node = file.tree.node(at.part, id)
         if node.kind == NodeKind.ConstInt { return Ok(self.pool.int(types.USIZE, tree.join_u64(node.a, node.b).to_u128())) }
         // Expressions have to run.
@@ -1100,20 +1290,20 @@ impl Heads {
                 let param = self.param(file, at, node.a)
                 if param != NONE { return Ok(param) }
             }
-            let _ = self.find_constant(at, id, node.a, node.b)?
+            let _ = self.find_constant(s, at, id, node.a, node.b)?
         }
-        self.fail(at, ErrorKind.Length, id, node.a, NONE, types.ERROR)
+        self.fail(s, at, ErrorKind.Length, id, node.a, NONE, types.ERROR)
     }
 
     // Fails if the name is a constant, whose value is not known yet, or if it is wrong.
-    fn find_constant(inout self, at: Place, id: u32, name: u32, qualifier: u32) -> Result[u32, Fail] {
+    fn find_constant(inout self, s: Sources, at: Place, id: u32, name: u32, qualifier: u32) -> Result[u32, Fail] {
         var found = NONE
         if qualifier != names.NO_NAME {
-            let module = self.module_of(at, id, name, qualifier)?
+            let module = self.module_of(s, at, id, name, qualifier)?
             if module == NONE { return Ok(0) }
             found = self.decls.item(module, name)
             if found == NONE || self.decls.rows[checked found.to_usize()].kind != NodeKind.ComptimeLet { return Ok(0) }
-            if !self.is_visible(at, found) { return self.fail(at, ErrorKind.Private, id, name, found, types.ERROR) }
+            if !self.is_visible(at, found) { return self.fail(s, at, ErrorKind.Private, id, name, found, types.ERROR) }
             return Err(Fail.Open)
         }
         found = self.decls.item(at.module, name)
@@ -1132,13 +1322,13 @@ impl Heads {
     }
 
     // The module that `alias.name` looks into, or `NONE`.
-    fn module_of(inout self, at: Place, id: u32, name: u32, alias: u32) -> Result[u32, Fail] {
+    fn module_of(inout self, s: Sources, at: Place, id: u32, name: u32, alias: u32) -> Result[u32, Fail] {
         match self.decls.used(at.module, alias) {
             Target.Module(module) => Ok(module),
             Target.StdModule(module) => {
                 let item = self.decls.std_item(name)
                 if item != NONE && self.decls.std_name(item) == module { return Ok(STD) }
-                self.fail(at, ErrorKind.NoStdItem, id, name, module, types.ERROR)
+                self.fail(s, at, ErrorKind.NoStdItem, id, name, module, types.ERROR)
             }
             _ => Ok(NONE),
         }
@@ -1151,7 +1341,7 @@ impl Heads {
         if !is_type_node(node.kind) { return Err(Fail.Open) }
         if node.kind == NodeKind.NameType && !(node.b == names.NO_NAME && self.param(file, at, node.a) != NONE) {
             let is_member = node.b != names.NO_NAME && (node.b == names.SELF_TYPE || self.param(file, at, node.b) != NONE)
-            if !is_member { let _ = self.find_constant(at, id, node.a, node.b)? }
+            if !is_member { let _ = self.find_constant(s, at, id, node.a, node.b)? }
         }
         let ty = self.resolve(s, file, at, id)?
         let marks = if node.kind == NodeKind.FnType { file.tree.number(at.part, node.a) } else { 0 }
@@ -1168,7 +1358,7 @@ impl Heads {
         if qualifier == names.NO_NAME {
             if names.is_primitive(name) { return Ok(primitive(name)) }
             if name == names.STR_TYPE { return Ok(types.STR) }
-            if name == names.NEVER { return self.fail(at, ErrorKind.Never, id, name, NONE, types.ERROR) }
+            if name == names.NEVER { return self.fail(s, at, ErrorKind.Never, id, name, NONE, types.ERROR) }
             if name >= names.SLICE && name <= names.STR_TYPE {
                 let kind = BUILT_IN[checked (name - names.SLICE).to_usize()]
                 // The target of an impl.
@@ -1177,10 +1367,10 @@ impl Heads {
                 }
                 if count == 1 && is_view(kind) { return Ok(self.pool.of_type(kind, self.parts[checked base])) }
                 if kind == Kind.Ptr || id == NONE { return Err(Fail.Open) }
-                return self.fail(at, if is_view(kind) { ErrorKind.OneArg } else { ErrorKind.TwoArgs }, id, name, NONE, types.ERROR)
+                return self.fail(s, at, if is_view(kind) { ErrorKind.OneArg } else { ErrorKind.TwoArgs }, id, name, NONE, types.ERROR)
             }
         }
-        let row = self.find_type(at, id, name, qualifier)?
+        let row = self.find_type(s, at, id, name, qualifier)?
         // The marks of a function type are only for a box.
         var marks = 0u32
         for i in base..self.parts.len() {
@@ -1194,13 +1384,13 @@ impl Heads {
             for part in self.pool.list(of) { self.parts.push(part) }
             return Ok(self.ended(Kind.BoxedFn, marks, list))
         }
-        if marks != 0 && !at.is_form { return self.fail(at, ErrorKind.Marks, id, name, marks, types.ERROR) }
+        if marks != 0 && !at.is_form { return self.fail(s, at, ErrorKind.Marks, id, name, marks, types.ERROR) }
         self.declared(s, at, id, row, base)
     }
 
     // The type or trait that a name means in a module: declared there, brought in, or of std. `false` if the file needs a
     // `use` line for it.
-    fn look_up(self, module: u32, name: u32, is_trait: bool) -> (u32, bool) {
+    pub fn look_up(self, module: u32, name: u32, is_trait: bool) -> (u32, bool) {
         let own = self.decls.item(module, name)
         if own != NONE && self.is_a(own, is_trait) { return (own, true) }
         match self.decls.used(module, name) {
@@ -1219,58 +1409,69 @@ impl Heads {
         if is_trait { kind == NodeKind.Trait } else { is_type(kind) }
     }
 
-    pub fn find_type(inout self, at: Place, id: u32, name: u32, qualifier: u32) -> Result[u32, Fail] {
-        self.find(at, id, name, qualifier, false)
+    pub fn find_type(inout self, s: Sources, at: Place, id: u32, name: u32, qualifier: u32) -> Result[u32, Fail] {
+        self.find(s, at, id, name, qualifier, false)
     }
 
-    pub fn find_trait(inout self, at: Place, id: u32, name: u32, qualifier: u32) -> Result[u32, Fail] {
-        self.find(at, id, name, qualifier, true)
+    pub fn find_trait(inout self, s: Sources, at: Place, id: u32, name: u32, qualifier: u32) -> Result[u32, Fail] {
+        self.find(s, at, id, name, qualifier, true)
     }
 
-    fn find(inout self, at: Place, id: u32, name: u32, qualifier: u32, is_trait: bool) -> Result[u32, Fail] {
+    fn find(inout self, s: Sources, at: Place, id: u32, name: u32, qualifier: u32, is_trait: bool) -> Result[u32, Fail] {
         if qualifier != names.NO_NAME {
-            let module = self.module_of(at, id, name, qualifier)?
+            let module = self.module_of(s, at, id, name, qualifier)?
             if module == NONE {
-                if is_trait { return self.fail(at, ErrorKind.UnknownModule, id, qualifier, NONE, types.ERROR) }
+                if is_trait { return self.fail(s, at, ErrorKind.UnknownModule, id, qualifier, NONE, types.ERROR) }
                 // The text has both names.
                 if self.decls.is_broken(qualifier) { return Err(Fail.Reported) }
-                return self.fail(at, ErrorKind.UnknownType, id, name, qualifier, types.ERROR)
+                return self.fail(s, at, ErrorKind.UnknownType, id, name, qualifier, types.ERROR)
             }
             let found = self.decls.item(module, name)
             if found == NONE || !self.is_a(found, is_trait) {
-                return self.fail(at, if is_trait { ErrorKind.NoTraitIn } else { ErrorKind.NoTypeIn }, id, name, module, types.ERROR)
+                return self.fail(s, at, if is_trait { ErrorKind.NoTraitIn } else { ErrorKind.NoTypeIn }, id, name, module, types.ERROR)
             }
-            return if self.is_visible(at, found) { Ok(found) } else { self.fail(at, ErrorKind.Private, id, name, found, types.ERROR) }
+            return if self.is_visible(at, found) { Ok(found) } else { self.fail(s, at, ErrorKind.Private, id, name, found, types.ERROR) }
         }
         let (found, is_known) = self.look_up(at.module, name, is_trait)
-        if !is_known { return self.fail(at, ErrorKind.MissingUse, id, name, found, types.ERROR) }
+        if !is_known { return self.fail(s, at, ErrorKind.MissingUse, id, name, found, types.ERROR) }
         if found != NONE { return Ok(found) }
-        self.fail(at, if is_trait { ErrorKind.UnknownTrait } else { ErrorKind.UnknownType }, id, name, names.NO_NAME, types.ERROR)
+        self.fail(s, at, if is_trait { ErrorKind.UnknownTrait } else { ErrorKind.UnknownType }, id, name, names.NO_NAME, types.ERROR)
     }
 
     // The row of the type that an impl names. Its message has no module.
-    pub fn find_target(inout self, at: Place, name: u32, qualifier: u32) -> Result[u32, Fail] {
-        if qualifier != names.NO_NAME && self.module_of(at, NONE, name, qualifier)? == NONE {
-            return self.fail(at, ErrorKind.UnknownType, NONE, name, names.NO_NAME, types.ERROR)
+    pub fn find_target(inout self, s: Sources, at: Place, name: u32, qualifier: u32) -> Result[u32, Fail] {
+        if qualifier != names.NO_NAME && self.module_of(s, at, NONE, name, qualifier)? == NONE {
+            return self.fail(s, at, ErrorKind.UnknownType, NONE, name, names.NO_NAME, types.ERROR)
         }
-        self.find_type(at, NONE, name, qualifier)
+        self.find_type(s, at, NONE, name, qualifier)
     }
 
     // What `@lang` says of a type of std: its name for the compiler, and whether it is second-class.
     pub fn lang(self, s: Sources, row: u32) -> (u32, bool) {
-        let r = self.decls.rows[checked row.to_usize()]
-        if self.decls.module(r) != STD { return (names.NO_NAME, false) }
-        let which = r.file.to_usize()
-        let part = s.file(which).tree.parts[checked self.decls.part(row)]
-        let root = s.file(which).tree.node(part, part.node_count - 1)
-        for a in 0..s.file(which).tree.number(part, root.b + 1) {
-            let attr = s.file(which).tree.node(part, s.file(which).tree.number(part, root.b + 2 + a))
-            if attr.a != names.LANG { continue }
-            var is_second = false
-            for k in 1..s.file(which).tree.number(part, attr.b) { if argument(s.file(which), part, attr, k) == names.SECOND_CLASS { is_second = true } }
-            return (argument(s.file(which), part, attr, 0), is_second)
+        let (at, attr) = self.lang_attribute(s, row)
+        if attr == NONE { return (names.NO_NAME, false) }
+        let node = s.file(at.which).tree.node(at.part, attr)
+        (argument(s.file(at.which), at.part, node, 0), self.has_flag(s, row, names.SECOND_CLASS))
+    }
+
+    pub fn has_flag(self, s: Sources, row: u32, name: u32) -> bool {
+        let (at, attr) = self.lang_attribute(s, row)
+        if attr == NONE { return false }
+        let node = s.file(at.which).tree.node(at.part, attr)
+        for k in 1..s.file(at.which).tree.number(at.part, node.b) { if argument(s.file(at.which), at.part, node, k) == name { return true } }
+        false
+    }
+
+    fn lang_attribute(self, s: Sources, row: u32) -> (Spot, u32) {
+        let at = self.spot(s, row)
+        if self.decls.module(self.decls.rows[checked row.to_usize()]) != STD { return (at, NONE) }
+        let root = s.file(at.which).tree.node(at.part, at.part.node_count - 1)
+        if root.kind != NodeKind.Item { return (at, NONE) }
+        for a in 0..s.file(at.which).tree.number(at.part, root.b + 1) {
+            let id = s.file(at.which).tree.number(at.part, root.b + 2 + a)
+            if s.file(at.which).tree.node(at.part, id).a == names.LANG { return (at, id) }
         }
-        (names.NO_NAME, false)
+        (at, NONE)
     }
 
     // A `type` or `enum` with the arguments from `base` on.
@@ -1283,30 +1484,43 @@ impl Heads {
         let part = s.file(which).tree.parts[checked self.decls.part(row)]
         let decl = s.file(which).tree.declaration(part)
         if count.wrapping_to_u32() != self.param_count(s.file(which), part, decl) {
-            return self.fail(at, ErrorKind.ArgCount, id, r.name, row, self.pool.int(types.USIZE, count.to_u128()))
+            return self.fail(s, at, ErrorKind.ArgCount, id, r.name, row, self.pool.int(types.USIZE, count.to_u128()))
         }
         if at.is_form { return Ok(self.ended(Kind.Declared, row, base)) }
         let (from, generics) = s.file(which).tree.generics(part, decl)
         var number = base
-        var (has_params, grows, has_second) = (false, false, false)
+        var (has_params, grows, has_second, has_bounds) = (false, false, false, false)
         for g in 0..generics {
             let generic = s.file(which).tree.node(part, s.file(which).tree.number(part, from + g))
-            // Whether a type fulfils its bounds takes the impls.
-            if generic.kind == NodeKind.AssocBound || (generic.kind == NodeKind.Generic && s.file(which).tree.number(part, generic.b) > 0) { return Err(Fail.Open) }
+            if generic.kind == NodeKind.AssocBound || (generic.kind == NodeKind.Generic && s.file(which).tree.number(part, generic.b) > 0) { has_bounds = true }
+            if generic.kind == NodeKind.AssocBound { continue }
             let arg = self.parts[checked number]
             number += 1
             let is_param = self.pool.item(arg).kind == Kind.Param
-            if !is_param && is_value(self.pool.item(arg).kind) != (generic.kind == NodeKind.ComptimeGeneric) { return Err(Fail.Open) }
+            if generic.kind == NodeKind.ComptimeGeneric { has_bounds = true } else if is_value(self.pool.item(arg).kind) { return Err(Fail.Open) }
             if self.has_param(arg) {
                 has_params = true
                 if !is_param { grows = true }
+                if at.is_shown && self.is_second_class(s, arg)? {
+                    if module != STD { return Err(Fail.Open) }
+                    has_second = true
+                }
             } else if !is_value(self.pool.item(arg).kind) && self.is_second_class(s, arg)? {
                 has_second = true
             }
         }
+        if has_bounds {
+            self.pool.start()
+            for i in base..self.parts.len() { self.pool.push(self.parts[checked i]) }
+            let ty = self.pool.end(Kind.Declared, row)
+            if self.size_of(ty) == Size.Unknown { self.check_args(s, at, id, ty)? }
+        }
         let lang = self.lang(s, row).0
-        // Their argument has to be `Sendable`.
-        if lang == names.MUTEX || lang == names.RW_LOCK { return Err(Fail.Open) }
+        if lang == names.MUTEX || lang == names.RW_LOCK {
+            let arg = self.parts[checked base]
+            let is_sendable = bounds.implements(&self, s, self.decls.std_item(names.SENDABLE), arg)?
+            if !is_sendable { self.lacks(s, at, ErrorKind.NotSendable, id, lang, NONE, arg)? }
+        }
         if module == STD && has_second { self.check_std_fields(s, at, id, row, base)? }
         if module != STD && (has_params || self.is_loose) {
             if grows { self.no_views() }
@@ -1336,6 +1550,100 @@ impl Heads {
         Ok(ty)
     }
 
+    // Whether type arguments fulfil the bounds of the declaration of `ty`, the type with them.
+    fn check_args(inout self, s: Sources, at: Place, id: u32, ty: u32) -> Result[(), Fail] {
+        let row = self.pool.item(ty).a
+        let of = self.spot(s, row)
+        let module = self.decls.module(self.decls.rows[checked row.to_usize()])
+        let (from, generics) = s.file(of.which).tree.generics(of.part, of.decl)
+        var number = 0usize
+        for g in 0..generics {
+            let generic = s.file(of.which).tree.node(of.part, s.file(of.which).tree.number(of.part, from + g))
+            if generic.kind == NodeKind.AssocBound { continue }
+            let arg = self.pool.list(self.pool.item(ty))[checked number]
+            number += 1
+            if generic.kind == NodeKind.ComptimeGeneric {
+                if self.is_type_arg(s, arg) { self.lacks(s, at, ErrorKind.NoValue, id, generic.a, NONE, arg)? }
+                continue
+            }
+            for b in 0..s.file(of.which).tree.number(of.part, generic.b) {
+                let (bound, is_there) = self.look_up(module, s.file(of.which).tree.number(of.part, generic.b + 1 + b), true)
+                // Its error is at the declaration, wherever the type is used first.
+                if bound == NONE || !is_there { return Err(Fail.Open) }
+                if bounds.implements(&self, s, bound, arg)? { continue }
+                let lang = self.lang(s, bound).0
+                self.lacks(s, at, if lang == names.SENDABLE || lang == names.SYNC { ErrorKind.NoMarker } else { ErrorKind.NoTrait }, id, generic.a, bound, arg)?
+            }
+        }
+        for g in 0..generics {
+            let bound = s.file(of.which).tree.node(of.part, s.file(of.which).tree.number(of.part, from + g))
+            if bound.kind == NodeKind.AssocBound { self.check_assoc_arg(s, at, id, ty, of, module, bound)? }
+        }
+        Ok(())
+    }
+
+    // The same for one bound of an associated type, like `I.Item: Show` or `I.Item = i64`.
+    fn check_assoc_arg(inout self, s: Sources, at: Place, id: u32, ty: u32, of: Spot, module: u32, bound: Node) -> Result[(), Fail] {
+        let row = self.pool.item(ty).a
+        let owner_name = s.file(of.which).tree.number(of.part, bound.b)
+        let owner = self.param_of(s.file(of.which), row, owner_name).1
+        let arg = self.pool.list(self.pool.item(ty))[checked owner.to_usize()]
+        let there = Place(row: at.row, module: module, part: at.part, is_shown: at.is_shown, is_form: false)
+        let found = self.member(s, s.file(of.which), there, id, arg, bound.a)?
+        let equals = s.file(of.which).tree.number(of.part, bound.b + 1)
+        if equals != NONE {
+            let quiet = Place(row: row, module: module, part: of.part, is_shown: false, is_form: false)
+            let needs = self.needs
+            let written = self.resolve(s, s.file(of.which), quiet, equals)
+            self.needs = needs
+            // An error in it is at the declaration.
+            let wanted = match written {
+                Ok(wanted) => wanted,
+                Err(_) => return Err(Fail.Open),
+            }
+            let made = match self.replaced(s, wanted, ty) {
+                Some(made) => made,
+                None => return Err(Fail.Open),
+            }
+            if made != found { self.lacks_assoc(s, at, ErrorKind.AssocOther, id, owner_name, AssocError(name: bound.a, wanted: made, of: arg), found)? }
+        }
+        for b in 0..s.file(of.which).tree.number(of.part, bound.b + 2) {
+            let (wanted, is_there) = self.look_up(module, s.file(of.which).tree.number(of.part, bound.b + 3 + b), true)
+            if wanted == NONE || !is_there { return Err(Fail.Open) }
+            if bounds.implements(&self, s, wanted, found)? { continue }
+            self.lacks_assoc(s, at, ErrorKind.AssocNoTrait, id, owner_name, AssocError(name: bound.a, wanted: wanted, of: arg), found)?
+        }
+        Ok(())
+    }
+
+    // An argument does not fulfil a bound. One with a type parameter may do so where the head is used, if that is not the only
+    // time it is checked.
+    fn lacks(inout self, s: Sources, at: Place, kind: ErrorKind, id: u32, name: u32, other: u32, ty: u32) -> Result[(), Fail] {
+        if !at.is_shown && self.has_param(ty) {
+            self.needs = State.Needs
+            return Ok(())
+        }
+        let _ = self.fail(s, at, kind, id, name, other, ty)?
+        Ok(())
+    }
+
+    fn lacks_assoc(inout self, s: Sources, at: Place, kind: ErrorKind, id: u32, name: u32, rest: AssocError, ty: u32) -> Result[(), Fail] {
+        let names_wrong = if kind == ErrorKind.AssocOther { self.names_broken(rest.wanted) || self.names_broken(rest.of) } else { self.decls.is_broken(self.decls.rows[checked rest.wanted.to_usize()].name) }
+        if names_wrong { return Err(Fail.Reported) }
+        self.assocs.push(rest.copy())
+        self.lacks(s, at, kind, id, name, (self.assocs.len() - 1).wrapping_to_u32(), ty)
+    }
+
+    // Whether an argument is no value: also a type parameter that is none.
+    fn is_type_arg(self, s: Sources, ty: u32) -> bool {
+        let item = self.pool.item(ty)
+        if item.kind != Kind.Param { return !is_value(item.kind) }
+        if item.b == types.SELF { return true }
+        let at = self.spot(s, item.a)
+        let id = self.generic(s.file(at.which), at, item.b)
+        id == NONE || s.file(at.which).tree.node(at.part, id).kind != NodeKind.ComptimeGeneric
+    }
+
     fn no_views(inout self) {
         if self.needs == State.Right { self.needs = State.NoViews }
     }
@@ -1359,7 +1667,7 @@ impl Heads {
                 if item.kind == Kind.Param {
                     let arg = self.parts[checked base + item.b.to_usize()]
                     if is_view(self.pool.item(arg).kind) {
-                        let _ = self.fail(at, if decl.kind == NodeKind.Enum { ErrorKind.InVariant } else { ErrorKind.InField }, id, member.a, row, arg)?
+                        let _ = self.fail(s, at, if decl.kind == NodeKind.Enum { ErrorKind.InVariant } else { ErrorKind.InField }, id, member.a, row, arg)?
                     }
                 } else if item.kind != Kind.Ptr && item.kind != Kind.Fixed {
                     return Err(Fail.Open)
@@ -1429,7 +1737,10 @@ impl Heads {
                 }
                 let of = self.put(s, item.a, by)?
                 let kind = self.pool.item(of).kind
-                if kind == Kind.Param || kind == Kind.Member { return Ok(self.pool.pair(Kind.Member, of, item.b)) }
+                if kind == Kind.Param || kind == Kind.Member {
+                    let fixed = if by.imp == NONE { self.fixed_member(s, self.pool.item(of), item.b)? } else { NONE }
+                    return Ok(if fixed != NONE { fixed } else { self.pool.pair(Kind.Member, of, item.b) })
+                }
                 let row = if by.row == NONE { by.imp } else { by.row }
                 let place = Place(row: row, module: by.module, part: self.spot(s, row).part, is_shown: false, is_form: by.imp != NONE)
                 let found = self.assoc_type_of(s, place, NONE, of, item.b)?
@@ -1542,6 +1853,40 @@ impl Heads {
         found
     }
 
+    // How many fields a type has, of all variants of an `enum`, once they are known. `field` has the type of one.
+    pub fn fields_of(inout self, s: Sources, ty: u32) -> Result[usize, Fail] {
+        let row = self.pool.item(ty).a
+        let is_there = if self.has_param(ty) { is_known(self.ask_row(s, row)) } else { self.check_size(s, ty).is_ok() }
+        if is_there { Ok(self.of(row).len()) } else { Err(Fail.Open) }
+    }
+
+    pub fn field(inout self, s: Sources, ty: u32, number: usize) -> Result[u32, Fail] {
+        let field = self.of(self.pool.item(ty).a)[checked number]
+        match self.replaced(s, field, ty) {
+            Some(made) => Ok(made),
+            None => Err(Fail.Open),
+        }
+    }
+
+    // Whether the fields of a type in it are being made, so that nothing can be said about them.
+    pub fn is_in_progress(self, ty: u32) -> bool {
+        if self.open == 0 { return false }
+        let item = self.pool.item(ty)
+        match item.kind {
+            Kind.Array => self.is_in_progress(item.a),
+            Kind.Tuple => {
+                for part in self.pool.list(item) { if self.is_in_progress(part) { return true } }
+                false
+            }
+            Kind.Declared => {
+                if self.size_of(ty) == Size.Making { return true }
+                for part in self.pool.list(item) { if self.is_in_progress(part) { return true } }
+                false
+            }
+            _ => false,
+        }
+    }
+
     fn size_of(self, ty: u32) -> Size {
         let i = ty.to_usize()
         if i < self.sizes.len() { self.sizes[i] } else { Size.Unknown }
@@ -1614,15 +1959,16 @@ impl Heads {
         let is_std = self.decls.module(row) == STD
         if !is_std && self.open >= MOST_OPEN && self.count_recent(item.a, self.open + 1) > MOST_OPEN {
             if !self.decls.is_broken(row.name) {
-                self.errors.push(HeadError(kind: ErrorKind.Endless, row: item.a, node: NONE, name: row.name, other: NONE, ty: types.ERROR))
+                self.errors.push(HeadError(kind: ErrorKind.Endless, row: item.a, node: NONE, name: row.name, other: NONE, ty: types.ERROR, fix: NONE))
             }
             return Err(Fail.Reported)
         }
         if row.kind == NodeKind.Enum { self.made_enums.push(ty) } else { self.made_types.push(ty) }
-        self.set_size(ty, Size.Made)
+        self.set_size(ty, Size.Making)
         self.open += 1
         let made = self.make_fields(s, ty, is_std)
         self.open -= 1
+        self.set_size(ty, Size.Made)
         if state_of(made) == State.Wrong { self.break_type(ty) }
         made
     }
@@ -1750,7 +2096,7 @@ impl Heads {
         let row = self.pool.item(from).a
         let node = self.field_with(s, from, next)
         let name = self.decls.rows[checked row.to_usize()].name
-        self.errors.push(HeadError(kind: if has_end { ErrorKind.NoSize } else { ErrorKind.NoEnd }, row: row, node: node, name: name, other: other, ty: from))
+        self.errors.push(HeadError(kind: if has_end { ErrorKind.NoSize } else { ErrorKind.NoEnd }, row: row, node: node, name: name, other: other, ty: from, fix: NONE))
     }
 
     fn is_std(self, ty: u32) -> bool {
@@ -1796,14 +2142,14 @@ impl Heads {
         let item = self.pool.item(ty)
         let found = match item.kind {
             Kind.BoxedFn => Answer.Yes,
-            Kind.Param => Answer.Impls,
-            Kind.Member => Answer.Impls,
+            Kind.Param => self.param_drop(s, ty),
+            Kind.Member => self.param_drop(s, ty),
             // What a closure holds is known with its body.
             Kind.Closure => return Answer.Unknown,
             Kind.Array => {
                 let of = self.needs_drop(s, item.a)
                 if self.pool.item(item.b).kind == Kind.Param {
-                    if of == Answer.Yes { Answer.Impls } else { of }
+                    if of == Answer.Yes { Answer.Args } else { of }
                 } else if self.pool.int_bits(self.pool.item(item.b)) == 0 { Answer.No } else { of }
             }
             Kind.Tuple => {
@@ -1816,9 +2162,15 @@ impl Heads {
             }
             Kind.Declared => {
                 // Its own `Drop`, or that of a type in it.
-                var all = Answer.Impls
-                if !self.has_param(ty) {
-                    if self.check_size(s, ty).is_err() { return Answer.Unknown }
+                let of = self.decls.std_item(names.DROP)
+                if self.impls.is_open(of, item.a) { return Answer.Unknown }
+                var all = if self.impls.of_trait(of, item.a) != NONE { Answer.Yes } else { Answer.No }
+                if all == Answer.No {
+                    let is_there = if self.has_param(ty) { self.size_of(ty) != Size.Making && is_known(self.ask_row(s, item.a)) } else { self.is_made(s, ty) }
+                    if !is_there { return Answer.Unknown }
+                    // It may contain itself, which is found when all types are there.
+                    let size = self.size_of(ty)
+                    self.set_size(ty, Size.Making)
                     for i in 0..self.of(item.a).len() {
                         let field = self.of(item.a)[checked i]
                         match self.replaced(s, field, ty) {
@@ -1826,6 +2178,7 @@ impl Heads {
                             None => {}
                         }
                     }
+                    self.set_size(ty, size)
                 }
                 all
             }
@@ -1834,6 +2187,27 @@ impl Heads {
         while self.drops.len() < self.pool.len() { self.drops.push(Answer.Unknown) }
         self.drops[checked i] = found
         found
+    }
+
+    // Whether the fields of a type are known, which it is made for if it is new.
+    fn is_made(inout self, s: Sources, ty: u32) -> bool {
+        match self.size_of(ty) {
+            Size.Unknown => if self.open == 0 { self.check_size(s, ty).is_ok() } else { self.make(s, ty).is_ok() },
+            Size.Made => true,
+            Size.Right => true,
+            _ => false,
+        }
+    }
+
+    fn param_drop(self, s: Sources, ty: u32) -> Answer {
+        let is_copy = self.any_bound(s, ty, fn(row: u32) -> bool => self.is_copy_trait(s, row))
+        if is_copy { Answer.No } else { Answer.Args }
+    }
+
+    // `Copy`, or `SimdElem`, which only numbers have.
+    fn is_copy_trait(self, s: Sources, row: u32) -> bool {
+        let lang = self.lang(s, row).0
+        lang == names.COPY || lang == names.SIMD_ELEM
     }
 
     // Whether a use that has to own a value copies it.
@@ -1845,7 +2219,7 @@ impl Heads {
         var found = match self.needs_drop(s, ty) {
             Answer.Yes => Answer.No,
             Answer.No => Answer.Yes,
-            Answer.Impls => Answer.Impls,
+            Answer.Args => Answer.Args,
             Answer.Unknown => return Answer.Unknown,
         }
         if item.kind == Kind.Array { found = both(found, self.is_copy(s, item.a)) }
@@ -1858,7 +2232,7 @@ impl Heads {
                 if !is_value(self.pool.item(part).kind) { found = both(found, self.is_copy(s, part)) }
             }
         }
-        if item.kind == Kind.Declared && !self.has_param(ty) {
+        if item.kind == Kind.Declared {
             for i in 0..self.of(item.a).len() {
                 let field = self.of(item.a)[checked i]
                 match self.replaced(s, field, ty) {
@@ -2078,6 +2452,7 @@ impl Heads {
         let row = self.decls.rows[checked e.row.to_usize()]
         let span = self.span(s, e.row, e.node, all)
         let name = all.name(e.name)
+        let part = if row.kind == NodeKind.Enum { "variant" } else { "field" }
         var (text, hint, ty) = (String.new(), String.new(), String.new())
         if e.ty != types.ERROR { self.push_type(e.ty, NONE, s, all, &ty) }
         var code = Code.E0006
@@ -2138,7 +2513,7 @@ impl Heads {
                 text.push_str("data-race error: only a `Box[fn(..)]` can promise `")
                 push_marks(e.other, "", &text)
                 text.push('`')
-                hint.push_str("use `move` captures of `Sendable` values for `thread_spawn`, or share via `Mutex[T]`, `RwLock[T]`, or `Atomic*` inside `thread_scope`/`task_group`")
+                hint.push_str(RACE_HINT)
             }
             ErrorKind.ArgCount => {
                 code = Code.E0014
@@ -2186,6 +2561,69 @@ impl Heads {
                 text.write_format(f"type `{ty}` has no associated type `{name}`")
                 hint.push_str("check the trait definition and implement all required methods and associated types")
             }
+            ErrorKind.NoTrait => {
+                code = Code.E0015
+                let bound = self.decls.rows[checked e.other.to_usize()].name
+                text.write_format(f"type `{ty}` does not implement trait `{all.name(bound)}` (required by bound on `{name}`)")
+                push_trait_hint(self.lang(s, e.other).0, &hint)
+                if e.fix != NONE {
+                    let own = hint
+                    hint = self.derive_label(e.fix, all)
+                    if !own.is_empty() { hint.write_format(f"; or: {own}") }
+                }
+            }
+            ErrorKind.NotCopy => {
+                code = Code.E0063
+                text.write_format(f"`{all.name(row.name)}` cannot be `Copy`: the {part} `{name}` has the type `{ty}`, which is not")
+                if e.fix != NONE {
+                    hint = self.derive_label(e.fix, all)
+                    hint.push_str(", or remove `Copy` from the `@derive`")
+                } else {
+                    hint.push_str("remove `Copy` from the `@derive`; `@derive(Copyable)` gives the type a `.copy()`")
+                }
+            }
+            ErrorKind.PartNotCopy => {
+                code = Code.E0063
+                let of = all.name(e.other)
+                text.write_format(f"`{all.name(row.name)}` cannot be `Copy`: the {part} `{name}` has the type `{of}`, which is not")
+                hint.write_format(f"add `@derive(Copy)` to `{of}`, or remove `Copy` from the `@derive`")
+            }
+            ErrorKind.CopyDrops => {
+                code = Code.E0063
+                text.write_format(f"`{name}` cannot be `Copy`: it implements `Drop`")
+                hint.push_str("each copy would be dropped; remove `Copy` from the `@derive`")
+            }
+            ErrorKind.AssocNoTrait => {
+                code = Code.E0015
+                let rest = self.assocs[checked e.other.to_usize()]
+                text.write_format(f"type `{ty}` does not implement trait `{all.name(self.decls.rows[checked rest.wanted.to_usize()].name)}` (required by bound on `{name}.{all.name(rest.name)}`)")
+                push_trait_hint(self.lang(s, rest.wanted).0, &hint)
+            }
+            ErrorKind.AssocOther => {
+                code = Code.E0015
+                let rest = self.assocs[checked e.other.to_usize()]
+                let item = all.name(rest.name)
+                var (of, wanted) = (String.new(), String.new())
+                self.push_type(rest.of, NONE, s, all, &of)
+                self.push_type(rest.wanted, NONE, s, all, &wanted)
+                text.write_format(f"`{name}.{item}` is `{ty}` for `{of}`, but the bound `{name}.{item} = {wanted}` asks for `{wanted}`")
+            }
+            ErrorKind.NoMarker => {
+                code = Code.E0033
+                let marker = all.name(self.decls.rows[checked e.other.to_usize()].name)
+                text.write_format(f"data-race error: `{ty}` is not `{marker}` and cannot be used for `{name}: {marker}`")
+                hint.push_str(RACE_HINT)
+            }
+            ErrorKind.NotSendable => {
+                code = Code.E0033
+                text.write_format(f"data-race error: `{ty}` is not `Sendable` and cannot be wrapped in `{name}[T]`")
+                hint.push_str(RACE_HINT)
+            }
+            ErrorKind.NoValue => {
+                code = Code.E0029
+                hint.push_str("ensure all values used at comptime are compile-time constants and do not perform I/O or heap allocation")
+                text.write_format(f"comptime generic parameter `{name}` requires a compile-time value, found type `{ty}`")
+            }
             ErrorKind.MemberCycle => {
                 code = Code.E0016
                 text.write_format(f"associated type `{name}` of `{ty}` stands for itself")
@@ -2231,7 +2669,41 @@ impl Heads {
         }
         if is_size(e.kind) { code = Code.E0061 }
         if code == Code.E0024 && hint.is_empty() { hint.push_str("use an owned type such as `List[T]` or `String` when storing in fields or returning") }
-        if hint.is_empty() { Report.new(code, text.as_str(), None, span) } else { Report.hinted(code, text.as_str(), hint.as_str(), span) }
+        if hint.is_empty() { return Report.new(code, text.as_str(), None, span) }
+        let made = Report.hinted(code, text.as_str(), hint.as_str(), span)
+        if e.fix == NONE { made } else { made.fixed(self.derive_label(e.fix, all).as_str(), self.derive_edits(e.fix, s, all)) }
+    }
+
+    fn derive_label(self, fix: u32, all: Names) -> String {
+        var label = "add `@derive(Copy)` to `".to_string()
+        for i in 0..self.fixes[checked fix.to_usize()] {
+            if i > 0 { label.push_str("` and `") }
+            label.push_str(all.name(self.decls.rows[checked self.fixes[checked (fix + 1 + i).to_usize()].to_usize()].name))
+        }
+        label.push('`')
+        label
+    }
+
+    // In front of the `)` of the last `@derive`, or a new one.
+    fn derive_edits(self, fix: u32, s: Sources, all: Names) -> List[TextEdit] {
+        var edits = List[TextEdit].new()
+        for i in 0..self.fixes[checked fix.to_usize()] {
+            let id = self.fixes[checked (fix + 1 + i).to_usize()]
+            let at = self.spot(s, id)
+            let root = s.file(at.which).tree.node(at.part, at.part.node_count - 1)
+            var (place, text) = (self.span(s, id, NONE, all).start, "@derive(Copy)\n")
+            if root.kind == NodeKind.Item {
+                place = s.file(at.which).span(at.part, root.first, root.last, all).start
+                for a in 0..s.file(at.which).tree.number(at.part, root.b + 1) {
+                    let attr = s.file(at.which).tree.node(at.part, s.file(at.which).tree.number(at.part, root.b + 2 + a))
+                    if attr.a != names.DERIVE { continue }
+                    place = s.file(at.which).span(at.part, attr.first, attr.last, all).end - 1
+                    text = ", Copy"
+                }
+            }
+            edits.push(TextEdit(span: Span(start: place, end: place), replacement: text.to_string(), label: f"make `{all.name(self.decls.rows[checked id.to_usize()].name)}` `Copy`".to_string()))
+        }
+        edits
     }
 
     fn missing_use(self, e: HeadError, s: Sources, all: Names, span: Span) -> Report {
@@ -2268,7 +2740,7 @@ fn is_view(kind: Kind) -> bool {
     kind == Kind.Slice || kind == Kind.SliceMut
 }
 
-fn is_value(kind: Kind) -> bool {
+pub fn is_value(kind: Kind) -> bool {
     match kind {
         Kind.CharValue => true,
         Kind.SmallInt => true,
@@ -2371,9 +2843,9 @@ fn copies_and_drops() {
     var heads = Heads.new(move found)
     assert(heads.ask(sources, 3) == State.Right)
 
-    // `P` has no `@derive(Copy)`, and all that holds one is not `Copy`. An own `Drop` may be there for `Q` and `P`.
-    let copies = [Answer.Yes, Answer.No, Answer.Impls, Answer.No, Answer.No, Answer.No, Answer.No, Answer.Yes]
-    let drops = [Answer.No, Answer.Impls, Answer.Impls, Answer.Impls, Answer.Impls, Answer.Impls, Answer.Impls, Answer.No]
+    // `P` has no `@derive(Copy)`, and all that holds one is not `Copy`. No type has an own `Drop`.
+    let copies = [Answer.Yes, Answer.No, Answer.Yes, Answer.No, Answer.No, Answer.No, Answer.No, Answer.Yes]
+    let drops = [Answer.No, Answer.No, Answer.No, Answer.No, Answer.No, Answer.No, Answer.No, Answer.No]
     assert(heads.of(3).len() == 8)
     let count = heads.pool.len()
     for i in 0..8usize {

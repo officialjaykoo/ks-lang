@@ -178,6 +178,7 @@ impl Coherence {
         }
         if is_open {
             h.decls.mark(id, decls.OPEN)
+            if imp.of != NONE && imp.head != NONE { h.impls.add_open(imp.of, imp.head) }
             for member in id..id + 1 + at.part.members { let _ = self.doubtful.insert(h.decls.rows[checked member.to_usize()].name) }
             let _ = self.doubtful.insert(trait_name)
         }
@@ -264,11 +265,11 @@ impl Coherence {
             }
         }
         if trait_name != names.NO_NAME {
-            imp.of = h.find_trait(place, NONE, trait_name, s.file(at.which).tree.number(at.part, at.decl.b))?
+            imp.of = h.find_trait(s, place, NONE, trait_name, s.file(at.which).tree.number(at.part, at.decl.b))?
         } else if is_unsafe {
             return self.fail(&h, s, imp, ErrorKind.Unsafe, names.SENDABLE)
         }
-        imp.head = target(&h, place, row.name, s.file(at.which).tree.number(at.part, at.decl.b + 2))?
+        imp.head = target(&h, s, place, row.name, s.file(at.which).tree.number(at.part, at.decl.b + 2))?
         if place.module == STD { return Ok(()) }
         if imp.of == NONE {
             if !covers(h, s, s.file(at.which), at, imp.head) { return self.fail(&h, s, imp, ErrorKind.Covers, NONE) }
@@ -436,7 +437,7 @@ fn is_like(file: File, of: Spot, name: u32) -> bool {
 }
 
 // The head of the type that an impl names.
-fn target(inout h: Heads, place: Place, name: u32, qualifier: u32) -> Result[u32, Fail] {
+fn target(inout h: Heads, s: Sources, place: Place, name: u32, qualifier: u32) -> Result[u32, Fail] {
     if qualifier == names.NO_NAME {
         if name == names.SLICE { return Ok(impls.SLICE) }
         if name == names.SLICE + 1 { return Ok(impls.SLICE_MUT) }
@@ -444,7 +445,7 @@ fn target(inout h: Heads, place: Place, name: u32, qualifier: u32) -> Result[u32
         if names.is_primitive(name) { return Ok(impls.head_of_fixed(types.BOOL + name - names.BOOL)) }
         if name == names.STR_TYPE { return Ok(impls.head_of_fixed(types.STR)) }
     }
-    h.find_target(place, name, qualifier)
+    h.find_target(s, place, name, qualifier)
 }
 
 // Whether the impl has one type parameter for each of the type, and gives them to it in order.

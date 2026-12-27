@@ -12,6 +12,7 @@
 // kind, the file, and where it starts and ends. A function has two, for its head and its body. Std is one more.
 
 use coherence
+use copies
 use decls
 use errors.Report
 use heads.Answer
@@ -20,6 +21,7 @@ use heads.Sources
 use heads.State
 use inputs.read_files
 use loader
+use names
 use names.Names
 use signatures
 use std_files
@@ -69,7 +71,7 @@ fn is_done(h: Heads, s: Sources, m: loader.Module, part: tree.Part, id: u32) -> 
     let root = m.file.tree.node(part, part.node_count - 1)
     if root.kind == NodeKind.Item && m.file.tree.number(part, root.b + 1) > 0 { return false }
     if row.kind == NodeKind.Use { return true }
-    if row.kind == NodeKind.Impl { return row.flags & decls.OPEN == 0 && !has_bounds(m.file.tree, part) }
+    if row.kind == NodeKind.Impl { return row.flags & decls.OPEN == 0 && !has_bounds(m.file.tree, part) && !is_bound(h, s, id) }
     if row.owner != tree.NONE {
         let of = h.decls.rows[checked row.owner.to_usize()]
         if of.kind == NodeKind.Trait { return of.flags & decls.WRONG != 0 || (h.is_whole(s, row.owner) && (row.kind != NodeKind.Fn || (row.flags & decls.OPEN == 0 && !has_requires(m.file.tree, part)))) }
@@ -109,6 +111,17 @@ fn has_bounds(t: tree.Tree, part: tree.Part) -> bool {
         if generic.kind != NodeKind.Generic || t.number(part, generic.b) > 0 { return true }
     }
     false
+}
+
+// Whether the type of an impl without bounds asks for some. With type parameters that is checked with the bodies.
+fn is_bound(h: Heads, s: Sources, id: u32) -> bool {
+    let at = h.spot(s, id)
+    if s.file(at.which).tree.generics(at.part, at.decl).1 == 0 || h.of(id).is_empty() { return false }
+    let item = h.pool.item(h.of(id)[checked 0])
+    if item.kind != Kind.Declared { return false }
+    let lang = h.lang(s, item.a).0
+    let of = h.spot(s, item.a)
+    lang == names.MUTEX || lang == names.RW_LOCK || has_bounds(s.file(of.which).tree, of.part)
 }
 
 fn push_areas(h: Heads, s: Sources, m: loader.Module, first: u32, all: Names, inout buf: String) {
@@ -331,6 +344,7 @@ fn main() {
             var found = Heads.new(decls.enter(sources.std, sources.program))
             let of_impls = coherence.check(&found, sources)
             let of_methods = signatures.check(&found, sources, of_impls)
+            copies.check(&found, sources)
             found.check(sources)
             var reports = of_impls.reports(found, sources, all)
             of_methods.push_reports(found, sources, all, &reports)

@@ -327,7 +327,7 @@ fn read_bounds(inout h: Heads, s: Sources, side: Side, from: u32, count: u32) ->
     var found = List[u32].with_capacity(count.to_usize())
     for i in 0..count {
         let name = s.file(side.at.which).tree.number(side.at.part, from + i)
-        let row = h.find_trait(side.place, NONE, name, names.NO_NAME)?
+        let row = h.find_trait(s, side.place, NONE, name, names.NO_NAME)?
         if !found.iter().any(fn(other) => other == row) { found.push(row) }
     }
     found.sort()
