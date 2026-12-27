@@ -1894,6 +1894,18 @@ fn main() { match P(a: 1) { gone.Tone.P(a) => assert(a == 1) } }
     );
 }
 
+/// The first arm has an error, and a later one moves a part away: what is wrong there is an error too.
+#[test]
+fn an_error_in_a_match_hides_none_behind_a_move() {
+    let dir = folder("behind_a_move");
+    let text = "enum K { A, B(String), C(i64) }\nfn same(move s: String) -> String { s }\nfn f(move k: K) {\n    match k {\n        K.A => { let a: bool = 1 }\n        K.B(s) => match same(move s) { _ => { let b: char = 2 } }\n        K.C(n) => { let c: Str = n }\n    }\n}\nfn main() { f(K.A) }\n";
+    std::fs::write(dir.join("t.ks"), text).unwrap();
+    let out = ksc(&["check", "--error-format=json", "t.ks"], &dir);
+    let _ = std::fs::remove_dir_all(&dir);
+    let all = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
+    assert!(["`bool`", "`char`", "`Str`"].iter().all(|ty| all.contains(ty)), "{all}");
+}
+
 /// `a` may be read in the branch that is left out, also if a `match` before it has an error.
 #[test]
 fn an_error_in_a_match_keeps_what_was_left_out() {

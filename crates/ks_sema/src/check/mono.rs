@@ -119,6 +119,8 @@ pub(super) struct MonoContext<'a> {
     pub(super) first_error_only: bool,
     /// The check runs only for the errors besides moves out of borrowed values.
     pub(super) hide_borrowed_moves: bool,
+    /// That check met such a move.
+    pub(super) hid_borrowed_move: bool,
     /// The names of items whose declaration is wrong. What mentions one is not reported.
     pub(super) broken_names: HashSet<String>,
     pub(super) broken_structs: HashSet<usize>,
@@ -336,6 +338,7 @@ impl<'a> MonoContext<'a> {
             errors: Vec::new(),
             first_error_only: false,
             hide_borrowed_moves: false,
+            hid_borrowed_move: false,
             broken_names: HashSet::new(),
             broken_structs: HashSet::new(),
             broken_enums: HashSet::new(),

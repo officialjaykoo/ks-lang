@@ -72,11 +72,21 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     self.go_back(before);
                     self.skips_branch = skips_branch;
                     if !moves {
-                        // Once more, for the errors in all arms. A move may be fine or not.
-                        let hidden = std::mem::replace(&mut self.mono.hide_borrowed_moves, true);
+                        // Once more, for the errors in all arms.
+                        let before = self.locals_state();
+                        let (errors, hidden) = (self.mono.errors.len(), self.mono.hidden.clone());
+                        let hides = std::mem::replace(&mut self.mono.hide_borrowed_moves, true);
+                        let hid = std::mem::replace(&mut self.mono.hid_borrowed_move, false);
                         let again = self.check_match_arms(arms, &scr_ty, expected, false);
-                        self.mono.hide_borrowed_moves = hidden;
-                        return Err(again.err().unwrap_or(e));
+                        self.mono.hide_borrowed_moves = hides;
+                        if !std::mem::replace(&mut self.mono.hid_borrowed_move, hid) {
+                            return Err(again.err().unwrap_or(e));
+                        }
+                        // An arm behind the one with the error moves a part: the `match` takes the value.
+                        self.go_back(before);
+                        self.skips_branch = skips_branch;
+                        self.mono.errors.truncate(errors);
+                        self.mono.hidden = hidden;
                     }
                     let scr = self.consume_if_non_copy(raw_scr)?;
                     let (hir_arms, result_ty) =

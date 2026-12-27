@@ -97,6 +97,7 @@ impl MonoContext<'_> {
         }
         let follows = has_word(&e.message, &self.broken_names);
         let is_retry = self.hide_borrowed_moves && e.message.contains("cannot move out of borrowed value");
+        self.hid_borrowed_move |= is_retry;
         self.failed = true;
         if e.is_reported() {
             return;
