@@ -1,8 +1,9 @@
 // What the check of a body makes: the typed code of a function, for the checks of moves and loans and for MIR.
 //
 // Flat lists: children come before their parent, the last node is the body, and each node has its type and its place, the
-// first and last token, counted from the part as in the tree. A child always has a lower number than one that runs after it, so
-// the fields of a literal stand in the order of the declaration, and their numbers say in which order they run.
+// first and last token, counted from the part as in the tree. The fields of a literal stand in the order of the declaration, and
+// their numbers say in which order they run. Elsewhere the order of the lists counts: what a loop or a `defer` adds in front of
+// its block is made after it. A place can have several parents: the list of a loop is also that of its `len` and of each element.
 //
 // A place (`Local`, `Field`, `Index`, `Deref`, `CallPlace`) and a value are the same nodes. A place where a value is needed is read:
 // copied, or only looked at. `Move` takes the value out of it.

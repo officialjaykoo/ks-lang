@@ -169,7 +169,7 @@ impl Checker {
                 let part = if item.a == self.std.list { h.pool.list(item)[checked 0] } else { types.U8 }
                 of = h.pool.of_type(Kind.Slice, part)
             }
-            base = self.view(&h, made, item.a, of)?
+            base = self.view(&h, s, made, item.a, of, node)?
         } else if item.kind != Kind.Slice && item.kind != Kind.SliceMut && ty != types.STR {
             return Err(self.wrong_type(Wrong.NoSlice, node, ty))
         }
@@ -197,17 +197,16 @@ impl Checker {
     }
 
     // `.as_str()` of a `String`, or `.as_slice()` of a `List` or `Bytes`.
-    fn view(inout self, inout h: Heads, made: u32, row: u32, of: u32) -> Result[u32, Fail] {
-        let method = h.impls.member(row, if row == self.std.string { names.AS_STR } else { names.AS_SLICE })
-        if method == NONE { return Err(Fail.Open) }
-        h.pool.start()
-        if row == self.std.list { h.pool.push(h.pool.item(of).a) }
-        let callee = h.pool.end(Kind.FnItem, method)
-        let base = self.waiting.len()
-        self.waiting.push(made)
-        let start = self.end_list(base)
+    fn view(inout self, inout h: Heads, s: Sources, made: u32, row: u32, of: u32, range: tree.Node) -> Result[u32, Fail] {
         let node = self.body.node(made)
-        Ok(self.add(Op.Call, callee, start, of, tree.Node(kind: NodeKind.Call, first: node.first, last: node.last, a: 0, b: 0)))
+        let at = tree.Node(kind: NodeKind.Call, first: node.first, last: node.last, a: 0, b: 0)
+        if self.has_columns(h, s, node.ty) {
+            var e = BodyError.new(Wrong.NoColumnView, range.first, range.last)
+            e.ty = node.ty
+            e.name = names.AS_SLICE
+            return Err(self.fail(e))
+        }
+        self.std_call(&h, row, if row == self.std.string { names.AS_STR } else { names.AS_SLICE }, if row == self.std.list { h.pool.item(of).a } else { NONE }, made, of, at)
     }
 
     fn field(inout self, inout h: Heads, s: Sources, base: u32, node: tree.Node) -> Result[u32, Fail] {
@@ -342,7 +341,7 @@ impl Checker {
     }
 
     // Whether it is a `List` of a `@soa` type, which has no whole elements.
-    fn has_columns(self, h: Heads, s: Sources, ty: u32) -> bool {
+    pub fn has_columns(self, h: Heads, s: Sources, ty: u32) -> bool {
         let item = h.pool.item(ty)
         if item.kind != Kind.Declared || item.a != self.std.list { return false }
         let of = h.pool.item(h.pool.list(item)[checked 0])

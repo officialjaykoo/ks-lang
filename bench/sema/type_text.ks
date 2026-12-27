@@ -1,6 +1,7 @@
 // Types and values of the pool as the text of `rust/src/types.rs`, and back. A text that is none stops the program.
 
 use decls
+use names
 use heads
 use heads.Heads
 use names.Names
@@ -48,11 +49,13 @@ pub type Reader {
     names: List[String],
     // The parts of the types that are not whole yet.
     parts: List[u32],
+    // The rows of the `@soa` types.
+    pub columns: Set[u32],
 }
 
 impl Reader {
     pub fn new(move heads: Heads, move all: Names) -> Reader {
-        Reader(heads: heads, all: all, modules: Map.new(), ids: Map.new(), names: List.new(), parts: List.new())
+        Reader(heads: heads, all: all, modules: Map.new(), ids: Map.new(), names: List.new(), parts: List.new(), columns: Set.new())
     }
 
     // Forgets the names of the last program, as `heads` is new.
@@ -293,6 +296,8 @@ impl Reader {
             }
         }
         if module == decls.STD { buf.push_str("std::") }
+        // Rust makes the methods of a list of these itself.
+        if owner.name == names.LIST && module == decls.STD && !args.is_empty() && self.columns.contains(self.heads.pool.item(args[checked 0]).a) { buf.push_str("__soa_") }
         buf.write_format(f"{self.all.name(owner.name)}__{self.all.name(row.name)}")
         if !args.is_empty() { self.push_list("", args, &buf) }
     }

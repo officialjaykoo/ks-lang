@@ -1061,6 +1061,138 @@ def place_programs():
     return {f'bench/sema/modules/place{i:05}.ks': t for i, t in enumerate(texts)}
 
 
+LOOP_FIXTURE = PLACE_FIXTURE + """@soa
+type Wide { a: i64, name: String }
+type Up { n: i64 }
+impl Iter for Up { type Item = i64
+fn next(inout self) -> Option[i64] { None } }
+type Pairs { n: i64 }
+impl Iter for Pairs { type Item = (i64, String)
+fn next(inout self) -> Option[(i64, String)] { None } }
+type Holds { io: BlockingIo, n: i64 }
+fn up() -> Up { Up(n: 1) }
+fn maybe(a: i64) -> Option[i64] { Some(a) }
+fn fails(a: i64) -> Result[i64, Str] { Ok(a) }
+fn ends(a: i64) -> Result[(), Str] { Ok(()) }
+fn other(a: i64) -> Result[i64, bool] { Ok(a) }
+fn log(io: BlockingIo, a: i64) {}
+fn names() -> List[String] { List.new() }
+fn cols() -> List[Col] { List.new() }
+"""
+# What a loop goes through, by the type of its variable.
+LOOPED = {**ELEMENTS, 'Wide': ['List[Wide]'], '(i64, String)': ['Pairs', 'List[(i64, String)]'], '(i64, bool)': ['List[(i64, bool)]', 'SliceMut[(i64, bool)]', 'Slice[(i64, bool)]'], 'String': ['List[String]', 'Slice[String]']}
+LOOPED['i64'] = LOOPED['i64'][:3] + ['Up']
+LOOPED_VALUES = {'i64': ['up()', 'Up(n: 2)', '[1, 2][..]', 'list()', 'list()[..]', 'Up'], '(i64, String)': ['Pairs(n: 1)'], 'String': ['names()'], 'Col': ['cols()'], '(i64, bool)': ['[(1, true)][..]']}
+
+
+class Loops(Places):
+    """With loops, what leaves them, `defer` and `?`."""
+
+    loops = 0
+    in_defer = False
+
+    def ty(self):
+        r = self.r
+        if self.is_result:
+            if r.random() < 0.5:
+                self.is_result = False
+                return r.choice(['Option[i64]', 'Result[i64, Str]', 'Result[(), Str]'])
+        elif self.is_head and r.random() < 0.5:
+            return r.choice([*r.choice(list(LOOPED.values())), 'Option[i64]', 'Result[i64, Str]', 'BlockingIo', 'Holds'])
+        return super().ty()
+
+    def function(self, number, most):
+        self.loops, self.in_defer, self.result = 0, False, '()'
+        return super().function(number, most)
+
+    def value(self, ty, depth):
+        r = self.r
+        if ty == 'Result[(), Str]':
+            return r.choice(['Ok(())', 'ends(1)', 'Err("a")'])
+        if ty in ('i64', '()') and r.random() < 0.12 and (not self.in_defer or r.random() < self.wrong):
+            of = [('maybe', 'Option[i64]')] * (ty == 'i64' and (self.result == 'Option[i64]' or r.random() < self.wrong))
+            of += [('fails' if ty == 'i64' else 'ends', 'Result[i64, Str]' if ty == 'i64' else 'Result[(), Str]')] * (self.result.startswith('Result') or r.random() < self.wrong)
+            of += [('other', 'Result[i64, bool]'), ('sum', 'i64'), ('deep', 'Deep'), ('small', 'Small')] * (r.random() < self.wrong / 2)
+            if of:
+                name, given = r.choice(of)
+                return f'{r.choice(self.names(given) or [f"{name}({self.value(chr(105) + str(64), 0)})"])}?'
+        return super().value(ty, depth)
+
+    def body(self, given, depth, most=3):
+        """The block of a loop with these variables."""
+        self.scopes.append([(n, t) for n, t in given if n != '_'])
+        self.loops += 1
+        text = self.block(None, depth, most)
+        self.loops -= 1
+        self.scopes.pop()
+        return text
+
+    def deferred(self, depth):
+        before, self.loops, self.in_defer = (self.loops, self.in_defer), 0, True
+        text = self.block(None, depth, 2)
+        self.loops, self.in_defer = before
+        return text
+
+    def looped(self, ty):
+        """Something to go through, with elements of this type."""
+        r = self.r
+        of = self.place(r.choice(LOOPED[ty]), 2) if r.random() < 0.85 else None
+        if of is None:
+            return r.choice(LOOPED_VALUES[ty]) if ty in LOOPED_VALUES else None
+        kind = r.random()
+        return f'{of}.iter()' if kind < 0.25 else f'{of}[{r.choice(["", "1"])}..]' if kind < 0.35 else of
+
+    def stmt(self, depth):
+        r, self.is_head = self.r, False
+        wrong = r.random() < self.wrong
+        kind = r.random()
+        self.count += 1
+        name = f'x{self.count}' if not wrong or r.random() < 0.7 else r.choice(['Some', '_', 'a0', 'Up'])
+        if kind < 0.12 and (self.loops and not self.in_defer or wrong):
+            jump = r.choice(['break', 'continue'])
+            return jump if r.random() < 0.2 else f'if {self.value("bool", 1)} {{ {jump} }}'
+        if kind < 0.2:
+            ios = [f'log({n}, 1)' for n in self.names('BlockingIo')] + [f'log({n}.io, 1)' for n in self.names('Holds')]
+            if ios:
+                return f'defer {{ {r.choice(ios)} }}' if r.random() < 0.5 and not self.in_defer else r.choice(ios)
+        if not depth or kind > 0.62:
+            text = super().stmt(depth)
+            return 'let _ = 3' if text.startswith('return') and self.in_defer and not wrong else text
+        if kind < 0.3:
+            ty = r.choice(INTS)
+            if wrong and r.random() < 0.5:
+                low, high = r.choice([('5', '2'), ('3', '-2'), ("'a'", "'b'"), ('1.5', '2.5'), ('a0', '1'), ('0', 'true'), ('1u8', '2i8'), ('gone', '1'), ('0', 'gone')])
+            else:
+                low, high = r.choice(['0', '1', '0' + ty, self.operand(ty, 0)]), self.operand(ty, 1)
+            return f'for {name} in {low}..{high} {self.body([(name, ty)], depth - 1)}'
+        if kind < 0.48:
+            ty = r.choice([*LOOPED])
+            of = self.looped(ty) if not wrong or r.random() < 0.5 else self.value(r.choice([self.ty(), 'Str', 'String', 'Array[i64, 3]', 'i64']), 1)
+            if of:
+                if ty.startswith('(') and r.random() < 0.6 or wrong and r.random() < 0.3:
+                    names = [r.choice(['_', f'{p}{self.count}']) for p in ('pqr' if wrong and r.random() < 0.5 else 'pq')]
+                    return f'for ({", ".join(names)}) in {of} {self.body(list(zip(names, ty[1:-1].split(", "))), depth - 1)}'
+                return f'for {name} in {of} {self.body([(name, ty)], depth - 1)}'
+        if kind < 0.53:
+            return f'while {self.value("bool" if not wrong else self.ty(), 1)} {self.body([], depth - 1)}'
+        if kind < 0.56:
+            return f'loop {self.body([], depth - 1)}'
+        if kind < 0.6 and (not self.in_defer or wrong):
+            word = 'errdefer' if self.result.startswith('Result') and r.random() < 0.5 or wrong else 'defer'
+            return f'{word} {self.deferred(depth - 1)}'
+        return super().stmt(depth)
+
+
+def loop_programs():
+    """Functions with loops, `defer` and `?`."""
+    r = random.Random(10)
+    texts = []
+    for i in range(6000):
+        loops = Loops(r, 0 if i % 3 == 0 else 0.02 if i % 3 == 1 else 0.08)
+        texts.append(LOOP_FIXTURE + '\n'.join(loops.function(n, r.choice([1, 2, 5])) for n in range(r.randint(1, 4))) + '\nfn main() {}\n')
+    return {f'bench/sema/modules/loop{i:05}.ks': t for i, t in enumerate(texts)}
+
+
 def heads(mutants):
     build()
     os.chdir(parser.ROOT)
@@ -1131,6 +1263,7 @@ def inputs_of(mutants):
     inputs['bodies'] = hir_programs()
     inputs['calls'] = call_programs()
     inputs['places'] = place_programs()
+    inputs['loops'] = loop_programs()
     return inputs
 
 

@@ -104,7 +104,15 @@ impl Checker {
         if is_tuple_let(node.kind) { return self.tuple_let(&h, s, f, node) }
         let at = assignment(node.kind)
         if at < ASSIGNS[..].len() { return self.assign_or_mark(&h, s, f, node, at) }
-        Err(Fail.Open)
+        match node.kind {
+            NodeKind.ForRange => self.for_range(&h, s, f, node),
+            NodeKind.ForEach => self.for_each(&h, s, f, node),
+            NodeKind.While => self.while_loop(&h, s, f, node),
+            NodeKind.Loop => self.endless(&h, s, f, node),
+            NodeKind.Defer => self.deferred(&h, s, f, node),
+            NodeKind.ErrDefer => self.deferred(&h, s, f, node),
+            _ => Err(Fail.Open),
+        }
     }
 
     // An assignment does not read the variable that it changes. If nobody has read that one yet, it stays so.
@@ -139,6 +147,10 @@ impl Checker {
     // `at` is the number of the operator in `ASSIGNS`. The value of a variable that is `only` written must not name it.
     fn assign(inout self, inout h: Heads, s: Sources, f: File, node: tree.Node, at: usize, only: u32) -> Result[u32, Fail] {
         let target = self.node(f, node.a)
+        match self.local_of(f, node.a) {
+            Some(local) => { if self.states[checked local.to_usize()] & check.VIRTUAL != 0 { return Err(self.wrong_name(Wrong.ReadOnlyBinding, target, self.body.locals[checked local.to_usize()].name)) } }
+            None => {}
+        }
         let place = self.place_of(&h, s, f, node.a)?
         self.check_target(h, place, target)?
         let ty = self.ty(place)
@@ -190,7 +202,7 @@ impl Checker {
         Ok(made)
     }
 
-    fn check_variable(inout self, node: tree.Node, name: u32) -> Result[(), Fail] {
+    pub fn check_variable(inout self, node: tree.Node, name: u32) -> Result[(), Fail] {
         if name >= names.SOME && name <= names.ERR { return Err(self.wrong_name(Wrong.StdVariant, node, name)) }
         Ok(())
     }
@@ -203,7 +215,7 @@ impl Checker {
         Ok(made)
     }
 
-    fn needs_drop(self, inout h: Heads, s: Sources, ty: u32) -> Result[bool, Fail] {
+    pub fn needs_drop(self, inout h: Heads, s: Sources, ty: u32) -> Result[bool, Fail] {
         match h.needs_drop(s, ty) {
             Answer.Yes => Ok(true),
             Answer.No => Ok(false),

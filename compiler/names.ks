@@ -32,7 +32,7 @@ pub comptime let CONST: u32 = 42
 pub comptime let LAST_RESERVED: u32 = 49
 
 // And names that the parser looks for, and from `std` on the type checker.
-comptime let KNOWN: Array[Str, 124] = [
+comptime let KNOWN: Array[Str, 136] = [
     "_", "str", "mut", "Sendable", "Sync",
     "bool", "char", "i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize", "f32", "f64",
     "checked", "requires", "width", "grain", "reduce", "min", "max", "fast_math", "relaxed",
@@ -48,14 +48,15 @@ comptime let KNOWN: Array[Str, 124] = [
     "UnsafeCell", "MutElem", "SliceMutIter", "MapIterMut", "region_ref", "__Lent",
     "Option", "Result", "String", "List", "abort",
     "sqrt", "ptr_of", "cold_path", "compile_error", "par_set_threads", "par_num_threads", "thread_spawn", "args",
-    "Bytes", "Deque", "as_str", "as_slice",
+    "Bytes", "Deque", "as_str", "as_slice", "Iter", "iter", "next", "into_iter", "len", "__shield_open",
+    "__slice_raw_ptr", "__slice_mut_raw_ptr", "__slice_len", "__slice_mut_len", "__ptr_read_at", "__ptr_offset_usize",
 ]
 
 // The methods that turn one number into another, behind them: each of these for `char` and the types from `i8` to `f64`.
 comptime let CASTS: Array[Str, 4] = ["to_", "wrapping_to_", "truncated_to_", "try_to_"]
 pub comptime let CAST_TYPES: u32 = 15
-pub comptime let FIRST_CAST: u32 = 174
-pub comptime let LAST_CAST: u32 = 233
+pub comptime let FIRST_CAST: u32 = 186
+pub comptime let LAST_CAST: u32 = 245
 pub comptime let UNDERSCORE: u32 = 50
 pub comptime let STR: u32 = 51
 pub comptime let MUT: u32 = 52
@@ -154,6 +155,18 @@ pub comptime let BYTES: u32 = 170
 pub comptime let DEQUE: u32 = 171
 pub comptime let AS_STR: u32 = 172
 pub comptime let AS_SLICE: u32 = 173
+pub comptime let ITER_TRAIT: u32 = 174
+pub comptime let ITER: u32 = 175
+pub comptime let NEXT: u32 = 176
+pub comptime let INTO_ITER: u32 = 177
+pub comptime let LEN: u32 = 178
+pub comptime let SHIELD_OPEN: u32 = 179
+pub comptime let SLICE_RAW_PTR: u32 = 180
+pub comptime let SLICE_MUT_RAW_PTR: u32 = 181
+pub comptime let SLICE_LEN: u32 = 182
+pub comptime let SLICE_MUT_LEN: u32 = 183
+pub comptime let PTR_READ_AT: u32 = 184
+pub comptime let PTR_OFFSET_USIZE: u32 = 185
 
 // Whether a name can only be used and not declared.
 pub fn is_reserved(id: u32) -> bool {
@@ -399,7 +412,7 @@ fn test_names() {
     assert(names.name(ORD) == "Ord" && names.name(DEBUG) == "Debug" && names.name(REM) == "Rem" && names.name(NOT) == "Not" && names.name(NEG) == "Neg")
     assert(names.name(UNSAFE_CELL) == "UnsafeCell" && names.name(REGION_REF) == "region_ref" && names.name(LENT) == "__Lent")
     assert(names.name(OPTION) == "Option" && names.name(LIST) == "List" && names.name(ABORT) == "abort" && names.name(ARGS) == "args")
-    assert(names.name(SOA) == "soa" && names.name(BYTES) == "Bytes" && names.name(AS_SLICE) == "as_slice")
+    assert(names.name(SOA) == "soa" && names.name(BYTES) == "Bytes" && names.name(AS_SLICE) == "as_slice" && names.name(ITER) == "iter" && names.name(PTR_OFFSET_USIZE) == "__ptr_offset_usize")
     assert(names.name(FIRST_CAST) == "to_char" && names.name(FIRST_CAST + CAST_TYPES) == "wrapping_to_char" && names.name(LAST_CAST) == "try_to_f64")
     let text = "a abcdefghijklmnop abcdefghijklmnopq abcdefghijklmnopr abcdefghijklmnopqrstuvwxyz0123456789_ABCDEFG a"
     var at = 0usize

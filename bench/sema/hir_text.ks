@@ -251,8 +251,13 @@ impl Writer {
             Op.Bool => self.buf.push_str(if node.a != 0 { "true" } else { "false" }),
             Op.Char => self.buf.write_format(f"char {node.a}"),
             Op.Value => {
-                self.buf.push_str("value ")
-                reader.push_text(node.a, &self.buf)
+                let item = reader.heads.pool.item(node.a)
+                if item.kind == Kind.SmallInt || item.kind == Kind.BigInt {
+                    self.buf.write_format(f"int {reader.heads.pool.int_bits(item)}")
+                } else {
+                    self.buf.push_str("value ")
+                    reader.push_text(node.a, &self.buf)
+                }
             }
             Op.Unit => self.buf.push_str("unit"),
             Op.Function => {

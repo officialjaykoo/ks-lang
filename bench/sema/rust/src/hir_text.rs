@@ -43,6 +43,17 @@ fn snake(value: &impl std::fmt::Debug) -> String {
     out
 }
 
+/// True if nothing behind the expression runs.
+fn ends(e: &HirExpr) -> bool {
+    match &e.kind {
+        HirExprKind::Return { .. } | HirExprKind::Break { .. } | HirExprKind::Continue { .. } => true,
+        HirExprKind::Block(b) | HirExprKind::Relaxed(b) => b.tail.as_ref().is_some_and(|e| ends(e)),
+        HirExprKind::If { then_block, else_branch: Some(other), .. } => then_block.tail.as_ref().is_some_and(|e| ends(e)) && ends(other),
+        HirExprKind::Match { arms, .. } => arms.iter().all(|a| ends(&a.body)),
+        _ => false,
+    }
+}
+
 impl<'a> Functions<'a> {
     pub fn of(hir: &'a HirModule, types: &'a Types<'a>) -> Self {
         let mut names = HashMap::new();
@@ -124,9 +135,9 @@ impl Writer<'_> {
         self.out.push('}');
     }
 
-    /// One that is an expression of type `ty`.
+    /// One that is an expression of type `ty`. The type of a block whose end nothing reaches means nothing.
     fn block_value(&mut self, b: &HirBlock, ty: &Ty) {
-        if b.ty == *ty { self.inside(b) } else { self.block(b) }
+        if b.ty == *ty || b.tail.as_ref().is_some_and(|e| ends(e)) { self.inside(b) } else { self.block(b) }
     }
 
     fn stmt(&mut self, s: &HirStmt) {

@@ -201,6 +201,9 @@ impl Checker {
                 Ok(self.add(Op.Relaxed, made, 0, self.ty(made), node))
             }
             NodeKind.Return => self.returned(&h, s, f, node),
+            NodeKind.Break => self.jump(node),
+            NodeKind.Continue => self.jump(node),
+            NodeKind.Try => self.try_value(&h, s, f, node),
             NodeKind.Field => self.member(&h, s, f, id, node, want),
             NodeKind.TupleField => self.tuple_part(&h, s, f, node),
             NodeKind.Index => self.index(&h, s, f, node),
@@ -279,6 +282,9 @@ impl Checker {
     pub fn local_place(inout self, h: Heads, id: u32, node: tree.Node) -> Result[u32, Fail] {
         if self.states[checked id.to_usize()] & check.BROKEN != 0 { return Err(Fail.Reported) }
         let ty = self.body.locals[checked id.to_usize()].ty
+        if self.states[checked id.to_usize()] & check.VIRTUAL != 0 {
+            for of in self.virtuals.iter().rev() { if of.local == id { return Ok(self.add(Op.Index, of.list, self.add(Op.Local, of.index, 0, types.USIZE, node), ty, node)) } }
+        }
         let made = self.add(Op.Local, id, 0, ty, node)
         // A name for an element that an iterator lends is the element.
         let item = h.pool.item(ty)

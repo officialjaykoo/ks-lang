@@ -385,6 +385,10 @@ fn lists_back(io: Io, what: Listed, pack: Str, list: Str) {
             copies.check(&reader.heads, sources)
             reader.heads.check(sources)
             of_bodies = check.check(&reader.heads, sources, reader.all)
+            reader.columns.clear()
+            for id in 0..reader.heads.decls.rows.len().wrapping_to_u32() {
+                if reader.heads.decls.rows[checked id.to_usize()].kind == NodeKind.Type && reader.heads.has_attribute(sources, id, names.SOA) { let _ = reader.columns.insert(id) }
+            }
         }
         methods = methods_of(reader.heads, sources.program, reader.all)
     }

@@ -97,6 +97,24 @@ pub enum Wrong {
     NoCast,
     CastToChar,
     LossyCast, // `number` is the prefix that is needed
+    // Loops, and what leaves something.
+    RangeType, // `ty`
+    EmptyRange, // from the value `ty` to `ty2`
+    NoIter, // `ty`; `number` says what would be an iterator: see `ITERATORS`
+    NoTupleItem, // `ty`
+    ItemCount, // `number` names for `other` parts
+    NoLoopToBreak,
+    NoLoopToContinue,
+    BreakInDefer,
+    ContinueInDefer,
+    ErrDeferResult,
+    ReadOnlyBinding,
+    NoColumnView, // `ty` of an `@soa` list has no `name`
+    TryInDefer,
+    NoTry, // `ty`, or the enum `name`
+    TryOption,
+    TryResult,
+    TryFailure, // `ty` and not `ty2`
     // Values of types and variants. `other` is the type.
     NoVariant,
     NeedsValues,
@@ -219,6 +237,19 @@ pub fn may_follow(kind: Wrong) -> bool {
         Wrong.NoCompound => false,
         Wrong.NoCast => false,
         Wrong.CastToChar => false,
+        Wrong.EmptyRange => false,
+        Wrong.NoIter => false,
+        Wrong.NoLoopToBreak => false,
+        Wrong.NoLoopToContinue => false,
+        Wrong.BreakInDefer => false,
+        Wrong.ContinueInDefer => false,
+        Wrong.ErrDeferResult => false,
+        Wrong.NoColumnView => false,
+        Wrong.TryInDefer => false,
+        Wrong.NoTry => false,
+        Wrong.TryOption => false,
+        Wrong.TryResult => false,
+        Wrong.TryFailure => false,
         Wrong.UnknownStruct => false,
         Wrong.CannotMake => false,
         Wrong.SomeNamed => false,
@@ -326,6 +357,16 @@ fn range_report(e: BodyError, text: Str, span: Span, h: Heads, s: Sources, all: 
 }
 
 comptime let DECLARE_VAR: Str = "declare the binding with `var` instead of `let`; a parameter has to be `inout`"
+// By the `number` of a `NoIter`.
+comptime let ITERATORS: Array[Str, 5] = [
+    "add `impl Trait for Type { ... }` for this type",
+    "say what to go through: `.chars()`, `.bytes()`, `.lines()` or `.split(..)`",
+    "go through a view of the array, `a[..]`, where `a` is a variable",
+    "this value has no name, so the loop has to take its elements: add `.into_iter()`",
+    "this value has no name, so the loop has to take its elements: add `.into_iter()`",
+]
+comptime let IN_DEFER: Str = "keep `defer`/`errdefer` blocks free of `return`, `?`, `break`, and `continue`"
+comptime let ONLY_OPTIONS: Str = "use `?` only on `Option`/`Result` inside a function returning a matching `Option`/`Result`"
 comptime let NEEDS_NUMBER: Str = "use a numeric type or implement the corresponding operator trait"
 comptime let TYPE_ARGS: Str = "specify explicit type arguments in brackets, e.g. `f[i64](...)`"
 comptime let IN_UNSAFE: Str = "wrap the call or raw pointer operation in an `unsafe { ... }` block or mark the enclosing function `unsafe fn`"
@@ -437,8 +478,8 @@ fn report(e: BodyError, h: Heads, s: Sources, all: Names) -> Report {
     let start = Span(start: span.start, end: span.start)
     let (name, other) = (all.name(e.name), all.name(e.other))
     var (text, hint, ty, ty2) = (String.new(), String.new(), String.new(), String.new())
-    if e.ty != types.ERROR && e.kind != Wrong.TooFar { h.push_type(e.ty, NONE, s, all, &ty) }
-    if e.ty2 != types.ERROR && e.kind != Wrong.TooFar { h.push_type(e.ty2, NONE, s, all, &ty2) }
+    if e.ty != types.ERROR && e.kind != Wrong.TooFar && e.kind != Wrong.EmptyRange { h.push_type(e.ty, NONE, s, all, &ty) }
+    if e.ty2 != types.ERROR && e.kind != Wrong.TooFar && e.kind != Wrong.EmptyRange { h.push_type(e.ty2, NONE, s, all, &ty2) }
     var code = Code.E0006
     match e.kind {
         Wrong.IntSuffix => text.write_format(f"unsupported integer suffix `{name}`"),
@@ -504,7 +545,7 @@ fn report(e: BodyError, h: Heads, s: Sources, all: Names) -> Report {
         Wrong.ReturnInDefer => {
             code = Code.E0023
             text.push_str("`return` is not allowed inside `defer` or `errdefer`")
-            hint.push_str("keep `defer`/`errdefer` blocks free of `return`, `?`, `break`, and `continue`")
+            hint.push_str(IN_DEFER)
         }
         Wrong.ReturnNever => text.push_str("`return` in a function that returns `Never`"),
         Wrong.NoReturnValue => text.push_str("missing return value"),
@@ -665,6 +706,79 @@ fn report(e: BodyError, h: Heads, s: Sources, all: Names) -> Report {
             code = Code.E0022
             text.write_format(f"compound assignment `{name}Assign` is not implemented for `{ty}` (implement trait `{name}`)")
             hint.push_str(NEEDS_NUMBER)
+        }
+        Wrong.RangeType => text.write_format(f"`for` range bounds must both have type `{ty}`"),
+        Wrong.EmptyRange => {
+            code = Code.E0051
+            let (a, b) = (h.pool.int_bits(h.pool.item(e.ty)).wrapping_to_i128(), h.pool.int_bits(h.pool.item(e.ty2)).wrapping_to_i128())
+            text.write_format(f"this loop never runs: `{a}..{b}` is empty")
+            hint.write_format(f"a range goes up, from the smaller number; to count down, use `for i in {b}..{a}` and `{a + b - 1} - i`")
+        }
+        Wrong.NoIter => {
+            code = Code.E0015
+            text.write_format(f"type `{ty}` does not implement trait `Iter` (required by `for ... in`)")
+            let made = Report.hinted(code, text.as_str(), ITERATORS[checked e.number.to_usize()], span)
+            return if e.number == 4 { made.replacing_at(Span(start: span.end, end: span.end), "add `.into_iter()`", ".into_iter()") } else { made }
+        }
+        Wrong.NoTupleItem => text.write_format(f"cannot destructure non-tuple `for` item type `{ty}`"),
+        Wrong.ItemCount => text.write_format(f"`for` tuple pattern has {e.number} bindings, expected {e.other}"),
+        Wrong.NoLoopToBreak => {
+            code = Code.E0062
+            text.push_str("`break` outside of a loop")
+            hint.push_str("remove it, or write `return` to leave the function")
+        }
+        Wrong.NoLoopToContinue => {
+            code = Code.E0062
+            text.push_str("`continue` outside of a loop")
+            hint.push_str("remove it, or write `return` to leave the function")
+        }
+        Wrong.BreakInDefer => {
+            code = Code.E0023
+            text.push_str("`break` is not allowed inside `defer` or `errdefer`")
+            hint.push_str(IN_DEFER)
+        }
+        Wrong.ContinueInDefer => {
+            code = Code.E0023
+            text.push_str("`continue` is not allowed inside `defer` or `errdefer`")
+            hint.push_str(IN_DEFER)
+        }
+        Wrong.ErrDeferResult => {
+            code = Code.E0023
+            text.push_str("`errdefer` may only be used in a function returning `Result[T, E]`")
+            hint.push_str(IN_DEFER)
+        }
+        Wrong.ReadOnlyBinding => text.write_format(f"cannot mutate through read-only iterator binding `{name}`"),
+        Wrong.NoColumnView => {
+            code = Code.E0037
+            text.write_format(f"`@soa` `{ty}` stores each field in a separate array and cannot produce a contiguous view via `.{name}()`")
+            hint.push_str("`@soa` is supported on non-`@c`, non-empty `type` structs; `@soa` `List[T]` stores one array per field and does not support contiguous slice/pointer views")
+        }
+        Wrong.TryInDefer => {
+            code = Code.E0019
+            text.push_str("`?` is not allowed inside `defer` or `errdefer`")
+            hint.push_str(ONLY_OPTIONS)
+        }
+        Wrong.NoTry => {
+            code = Code.E0019
+            text.push_str("`?` requires `Option[T]` or `Result[T, E]`, found `")
+            text.push_str(if e.ty == types.ERROR { name } else { ty.as_str() })
+            text.push('`')
+            hint.push_str(ONLY_OPTIONS)
+        }
+        Wrong.TryOption => {
+            code = Code.E0019
+            text.push_str("`?` on `Option` requires enclosing function to return `Option`")
+            hint.push_str(ONLY_OPTIONS)
+        }
+        Wrong.TryResult => {
+            code = Code.E0019
+            text.push_str("`?` on `Result` requires enclosing function to return `Result`")
+            hint.push_str(ONLY_OPTIONS)
+        }
+        Wrong.TryFailure => {
+            code = Code.E0019
+            text.write_format(f"`?` error type mismatch: expression has `{ty}`, function returns `{ty2}`")
+            hint.push_str(ONLY_OPTIONS)
         }
         Wrong.CastArgs => text.write_format(f"`.{name}()` takes no arguments"),
         Wrong.NoCast => {

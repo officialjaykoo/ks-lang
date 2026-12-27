@@ -614,6 +614,9 @@ impl Heads {
                     if trait_name < names.EQ || trait_name > names.COPY { all_known = false }
                 }
                 all_known
+            } else if attr.a == names.SOA {
+                // Without a field it is wrong.
+                args == 0 && row.kind == NodeKind.Type && s.file(which).tree.inside(part, s.file(which).tree.declaration(part)).1 > 0
             } else {
                 (attr.a == names.TEST || attr.a == names.COLD) && args == 0 && row.kind == NodeKind.Fn
             }

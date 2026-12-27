@@ -16,6 +16,8 @@ use check.same
 use check.places
 use check.stmts
 use check.casts
+use check.loops
+use check.loops.Virtual
 use files.File
 use heads.Answer
 use heads.Fail
@@ -44,6 +46,8 @@ pub comptime let BORROWED: u32 = 4
 pub comptime let BROKEN: u32 = 8
 // It was named, also in an assignment to it.
 pub comptime let NAMED: u32 = 16
+// It is one of `virtuals`.
+pub comptime let VIRTUAL: u32 = 32
 
 // Where the check is.
 pub comptime let IN_DEFER: u32 = 1
@@ -133,6 +137,7 @@ pub type Checker {
     pub declared: List[Declared],
     // Of each loop around: whether a `break` leaves it.
     pub loops: List[bool],
+    pub virtuals: List[Virtual],
     // A statement used a name whose declaration failed.
     pub uses_broken: bool,
     // A branch was left out, because its condition is known.
@@ -198,6 +203,7 @@ impl Checker {
             waiting: List.new(),
             declared: List.new(),
             loops: List.new(),
+            virtuals: List.new(),
             uses_broken: false,
             skips_branch: false,
             is_open: false,
@@ -303,6 +309,7 @@ impl Checker {
         self.waiting.clear()
         self.declared.clear()
         self.loops.clear()
+        self.virtuals.clear()
     }
 
     pub fn node(self, f: File, id: u32) -> tree.Node {
