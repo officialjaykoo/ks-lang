@@ -1881,6 +1881,31 @@ fn main() { for i in 0..-9223372036854775808 { let _ = i } }
     );
 }
 
+#[test]
+fn errors_in_matches_are_right() {
+    check_cases(
+        r##"=== the_type | E0012 & non-exhaustive `match` on `Option[bool]`: missing `Some(false)`
+fn f(x: Option[bool]) -> i64 { match x { None => 1, Some(true) => 2 } }
+fn main() { let _ = f(None) }
+=== no_such_path | E0006 & pattern `P` does not match scrutinee `P`
+type P { a: i64 }
+fn main() { match P(a: 1) { gone.Tone.P(a) => assert(a == 1) } }
+"##,
+    );
+}
+
+/// `a` may be read in the branch that is left out, also if a `match` before it has an error.
+#[test]
+fn an_error_in_a_match_keeps_what_was_left_out() {
+    let dir = folder("left_out");
+    let text = "fn f(move s: List[i64], x: bool, a: i64) {\n    match x {\n        true => {\n            if false { }\n            match s { m => { 2\n                let q = 1 } }\n        }\n        false => { var a = 3 }\n    }\n}\nfn main() { f(List.new(), true, 1) }\n";
+    std::fs::write(dir.join("t.ks"), text).unwrap();
+    let out = ksc(&["check", "--error-format=json", "t.ks"], &dir);
+    let _ = std::fs::remove_dir_all(&dir);
+    let all = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
+    assert!(all.contains("E0049") && !all.contains("E0052"), "{all}");
+}
+
 /// The head is the only error: neither the body nor a call says something about it.
 #[test]
 fn a_wrong_signature_is_one_error() {

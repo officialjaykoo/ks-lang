@@ -58,6 +58,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             // local stays live (including across loop iterations). If any arm moves a
             // pattern binding, roll back and consume the local instead.
             let before = self.locals_state();
+            let skips_branch = self.skips_branch;
             let first_error_only = std::mem::replace(&mut self.mono.first_error_only, true);
             let lent = self.check_match_arms(arms, &scr_ty, expected, false);
             self.mono.first_error_only = first_error_only;
@@ -69,6 +70,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         return Err(e);
                     }
                     self.go_back(before);
+                    self.skips_branch = skips_branch;
                     if !moves {
                         // Once more, for the errors in all arms. A move may be fine or not.
                         let hidden = std::mem::replace(&mut self.mono.hide_borrowed_moves, true);
@@ -324,7 +326,14 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 rest,
             } => {
                 if let Ty::Struct(sid) = *scr_ty {
-                    let module = if mod_name.is_none() { enum_name.as_deref() } else { None };
+                    let module = match mod_name {
+                        None => enum_name.as_deref(),
+                        // `a.b.P`: no type is in a type.
+                        Some(_) => {
+                            let name = &self.mono.struct_origin[sid].1;
+                            return Err(err(format!("pattern `{variant}` does not match scrutinee `{name}`"), pat.span));
+                        }
+                    };
                     return self.check_struct_pattern(sid, module, variant, pats, *rest, pattern_owns, pat);
                 }
                 let Ty::Enum(eid) = *scr_ty else {
@@ -541,7 +550,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     .map(|(_, v)| v.name.as_str())
                     .collect();
                 let what = if unseen.is_empty() { format!("`{}`", missing[0]) } else { unseen.join(", ") };
-                format!("non-exhaustive `match` on `{}`: missing {what}", edef.name)
+                format!("non-exhaustive `match` on `{}`: missing {what}", scr_ty.display(&self.mono.structs, &self.mono.enums))
             }
             _ if missing[0] != "_" => format!("non-exhaustive `match`: missing `{}`", missing[0]),
             _ => "non-exhaustive `match`: add a wildcard `_ => ...` arm".to_string(),
