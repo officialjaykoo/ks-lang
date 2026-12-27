@@ -13,6 +13,7 @@
 
 use decls
 use errors.Report
+use heads.Answer
 use heads.Heads
 use heads.Sources
 use heads.State
@@ -134,6 +135,28 @@ fn types_back(io: Io, list: Str) {
     io.print(buf.as_str())
 }
 
+fn is_right(state: State) -> bool {
+    state == State.Right || state == State.NoViews || state == State.Needs
+}
+
+// `drop TYPE`, a tab, and whether something happens when a value of the type goes away.
+fn push_drop(inout reader: Reader, s: Sources, line: Str, inout buf: String) {
+    let end = line.find("\t").unwrap()
+    buf.push_str(line[checked ..end + 1])
+    let name = line[checked 5..end]
+    // What the compiler makes for closures has no row.
+    if name.contains("std::__") || name.contains("closure ") { return buf.push_str("open\n") }
+    let ty = reader.read(name)
+    let count = reader.heads.pool.len()
+    let found = reader.heads.needs_drop(s, ty)
+    if found == Answer.Yes { buf.push_str("yes\n") } else if found == Answer.No { buf.push_str("no\n") } else { buf.push_str("open\n") }
+    // Asked again, nothing is made.
+    if found != Answer.Unknown {
+        let after = reader.heads.pool.len()
+        assert(after >= count && reader.heads.needs_drop(s, ty) == found && reader.heads.pool.len() == after)
+    }
+}
+
 // One line of `sema-rust heads`: `sig NAME` or `fields TYPE`, a tab and types.
 fn push_head(inout reader: Reader, s: Sources, methods: Map[String, u32], line: Str, inout buf: String) {
     let end = line.find("\t").unwrap()
@@ -148,7 +171,7 @@ fn push_head(inout reader: Reader, s: Sources, methods: Map[String, u32], line: 
         }
         if row == tree.NONE { return buf.push_str("open\n") }
         let state = reader.heads.ask(s, row)
-        if state != State.Right && state != State.Needs { return buf.push_str("open\n") }
+        if !is_right(state) { return buf.push_str("open\n") }
         // The HIR has `()` for the result `Never`.
         for id in reader.heads.of(row) { found.push(if id == types.NEVER { types.UNIT } else { id }) }
     } else {
@@ -157,7 +180,7 @@ fn push_head(inout reader: Reader, s: Sources, methods: Map[String, u32], line: 
         // What the compiler makes for closures.
         if item.kind != Kind.Declared || item.a.to_usize() >= reader.heads.decls.rows.len() { return buf.push_str("open\n") }
         let state = reader.heads.ask(s, item.a)
-        if state != State.Right && state != State.Needs { return buf.push_str("open\n") }
+        if !is_right(state) { return buf.push_str("open\n") }
         for i in 0..reader.heads.of(item.a).len() {
             let field = reader.heads.of(item.a)[checked i]
             match reader.heads.replaced(field, of) {
@@ -210,6 +233,10 @@ fn heads_back(io: Io, pack: Str, list: Str) {
     let text = io.read_file(list).unwrap()
     for line in text.split("\n") {
         if line.is_empty() { continue }
+        if line.starts_with("drop ") {
+            push_drop(&reader, sources, line, &buf)
+            continue
+        }
         if !line.starts_with("== ") {
             push_head(&reader, sources, methods, line, &buf)
             continue

@@ -4,7 +4,8 @@
     python bench/sema/run.py types [MUTANTS]     all types and values in the HIR of Rust, put into `compiler/types.ks` and
                                                  written back: the same text, and one id for each text
     python bench/sema/run.py heads [MUTANTS]     the signature of each function without type arguments and the fields of
-                                                 each type in the HIR of Rust: `compiler/heads.ks` has the same types
+                                                 each type in the HIR of Rust, and whether it needs a drop:
+                                                 `compiler/heads.ks` has the same
 
 Inputs and helpers are those of `bench/parser/run.py`: each .ks file as the root of a program, with the modules it
 uses, and programs of one file. All output goes to `bench/parser/build`. What the two sides write is in
@@ -236,6 +237,37 @@ def type_programs():
     return {f'bench/sema/modules/type{i:05}.ks': FIXTURE + (WRONG if i % 3 else '') + '\n'.join(p) + '\n' + r.choice(MAINS) + '\n' for i, p in enumerate(one + several)}
 
 
+SIZED = """i64|A|B|C|D|A|B|C|D|W[A]|W[B]|W[D]|W[i64]|Option[A]|Option[B]|Option[C]|Option[W[C]]|Box[A]|Box[D]|List[B]|List[W[A]]|(i64, B)|(D, A)|Array[C, 2]
+Loop[i64]|Loop[A]|Two[A, B]|Two[i64, i64]|Even[i64]|Even[C]|Grow[i64]|Grow[B]|Option[Grow[i64]]|Slow[i64]|Gone|Slice[i64]|Box[fn(A) -> B]|fn(A)|*A|Self""".replace('\n', '|').split('|')
+
+BOXED = """i64|Str|bool|Box[A]|List[B]|Option[Box[C]]|Option[Box[D]]|Box[fn(A) -> B]|(i64, Box[fn() -> i64])|Array[Box[fn()], 0]|Array[Box[fn()], 2]|Array[i64, 3]
+W[i64]|W[Box[fn()]]|W[Box[A]]|W[(i64, bool)]|Two[A, i64]|Two[i64, Box[fn()]]|Option[Box[fn()]]|Option[i64]|*A|(i64, (bool, *B))|String|Simd[i32, 4]""".replace('\n', '|').split('|')
+
+
+def size_programs():
+    """Types that contain each other, with and without arguments, and with larger ones each time; and right ones."""
+    r = random.Random(3)
+    generic = ['type W[T] { a: T }', 'type Loop[T] { a: T, b: Option[Loop[T]] }', 'type Two[T, U] { a: List[T], b: U }', 'type Even[T] { a: Odd[T] }', 'enum Odd[T] { E, O(Even[T], T) }',
+               'type Grow[T] { a: Option[Box[Grow[List[T]]]] }', 'enum Slow[T] { E, S(Box[Slow[(T, i64)]]) }']
+    texts = {}
+    for i in range(2000):
+        fields = lambda: [r.choice(SIZED) for _ in range(r.randint(1, 3))]
+        items = [f'type {n} {{ ' + ', '.join(f'{x}: {t}' for x, t in zip('xyz', fields())) + ' }' for n in 'ABC']
+        items += ['enum D { N, ' + ', '.join(f'{x}({t})' for x, t in zip('XYZ', fields())) + ' }', *generic]
+        items += [f'fn f{k}(a: {r.choice(SIZED)}) {{}}' for k in range(2)]
+        r.shuffle(items)
+        # Most of them are right by themselves.
+        if i % 2:
+            items = [s for s in items if not re.search(r'\bGone\b|Slice|: fn|\(fn|Self', s)]
+        texts[f'bench/sema/modules/size{i:05}.ks'] = '\n'.join(items) + '\nfn main() {}\n'
+    for i in range(300):
+        fields = lambda: [r.choice(BOXED) for _ in range(r.randint(1, 3))]
+        items = [f'type {n} {{ ' + ', '.join(f'{x}: {t}' for x, t in zip('xyz', fields())) + ' }' for n in 'ABC']
+        items += ['enum D { N, ' + ', '.join(f'{x}({t})' for x, t in zip('XYZ', fields())) + ' }', 'type W[T] { a: T }', 'type Two[T, U] { a: List[T], b: U }']
+        texts[f'bench/sema/modules/drop{i:05}.ks'] = '\n'.join(items) + '\nfn main() {}\n'
+    return texts
+
+
 def heads(mutants):
     build()
     os.chdir(parser.ROOT)
@@ -256,7 +288,8 @@ def heads(mutants):
                     if a != b and not is_open:
                         different.append(f'{at}: Rust {a}, KS {b}')
         print(f'{name}: {len(rust):,} programs; the same: {count["sig", False] - sum(": Rust sig" in d for d in different):,} of {count["sig", False] + count["sig", True]:,} signatures, '
-              f'{count["fields", False] - sum(": Rust fields" in d for d in different):,} of {count["fields", False] + count["fields", True]:,} lists of fields; {len(different):,} different', flush=True)
+              f'{count["fields", False] - sum(": Rust fields" in d for d in different):,} of {count["fields", False] + count["fields", True]:,} lists of fields, '
+              f'{count["drop", False] - sum(": Rust drop" in d for d in different):,} of {count["drop", False] + count["drop", True]:,} answers about drops; {len(different):,} different', flush=True)
         for d in different[:5]:
             print(f'  {d[:600]}')
         failed |= bool(different)
@@ -269,6 +302,7 @@ def inputs_of(mutants):
     inputs['generated modules'] = parser.read_all([os.path.join(parser.OUT, 'generated', '50000', 'ks', 'main.ks')])
     inputs['use'] = use_programs()
     inputs['heads'] = type_programs()
+    inputs['sizes'] = size_programs()
     return inputs
 
 

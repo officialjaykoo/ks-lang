@@ -59,7 +59,8 @@ impl<'a> Types<'a> {
     }
 
     /// `sig module::name`, a tab, and the result and parameters of each function without type arguments; `fields TYPE`, a
-    /// tab, and the types of the fields of each type. Those of an `enum` are the ones of all variants.
+    /// tab, and the types of the fields of each type. Those of an `enum` are the ones of all variants. `drop TYPE`, a tab,
+    /// and `yes` or `no` for each type.
     pub fn heads(&self) -> Vec<String> {
         let hir = self.hir;
         let mut lines = Vec::new();
@@ -76,6 +77,8 @@ impl<'a> Types<'a> {
         for (id, e) in hir.enums.iter().enumerate() {
             fields(Ty::Enum(id), e.variants.iter().flat_map(|v| &v.fields).map(|f| f.1.clone()).collect());
         }
+        let types = self.seen.iter().filter(|t| !matches!(t, Ty::Comptime(_)));
+        lines.extend(types.map(|t| format!("drop {}\t{}", self.text(t), if hir.ty_needs_drop(t) { "yes" } else { "no" })));
         lines.sort();
         lines
     }
