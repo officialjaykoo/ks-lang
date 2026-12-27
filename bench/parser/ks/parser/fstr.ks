@@ -100,7 +100,7 @@ pub fn parse_fstr_parts(inner: Str, span: Span) -> Result[List[FStrPart], ParseE
             // One that was written as `\\` is two bytes long there.
             i += 1
         } else {
-            let ch = raw[checked i..].chars().next().unwrap()
+            let ch = raw[i..].chars().next().unwrap()
             lit.push(ch)
             i += lexer.len_utf8(ch)
         }

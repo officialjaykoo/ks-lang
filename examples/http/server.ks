@@ -244,8 +244,8 @@ fn without_query(target: Str) -> Str {
     let bytes = target.as_bytes()
     for i in 0..bytes.len() {
         if bytes[i] == 63u8 {
-            // Also checks that a character ends there.
-            return target[checked ..i]
+            // Stops if no character ends there.
+            return target[..i]
         }
     }
     target

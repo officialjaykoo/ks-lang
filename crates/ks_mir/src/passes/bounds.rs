@@ -76,13 +76,11 @@ pub(super) fn goal(
 }
 
 /// What has to hold for the range of a slice or the elements of a vector to be in the container.
-/// `None` for the parts that cannot be followed.
+/// `None` for the parts that cannot be followed. That a `Str` is not cut inside a character is not
+/// among them: `ksc` always checks it when the program runs.
 pub(super) fn range_goals(s: &StatementKind, facts: &Facts<'_>) -> Option<Vec<Option<Fact>>> {
     let (idx, width, len) = match s {
         StatementKind::Assign(_, Rvalue::Slice { base, start, end, .. }) => {
-            if matches!(base, MirSliceBase::Operand(op) if *op.ty() == Ty::Str) {
-                return None;
-            }
             let len = facts.base_len(base);
             let start = start.as_ref().map_or(Some((None, 0)), |op| facts.number(op));
             let end = end.as_ref().map_or(len.clone(), |op| facts.number(op));

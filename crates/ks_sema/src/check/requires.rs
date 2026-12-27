@@ -216,7 +216,8 @@ impl FnChecker<'_, '_> {
                     _ => None,
                 };
                 match (args.as_slice(), len) {
-                    ([HirArg::Value(HirExpr { kind: HirExprKind::Place(p), .. }) | HirArg::Inout(p)], Some(len)) => {
+                    // The language has no conditions about text here.
+                    ([HirArg::Value(HirExpr { kind: HirExprKind::Place(p), .. }) | HirArg::Inout(p)], Some(len)) if !self.mono.is_text(&p.ty) => {
                         let (mut term, text) = self.param_place(p, len.is_len, params)?;
                         term.fields.extend(len.fields);
                         Ok((Linear::term(term), format!("{text}.len()")))

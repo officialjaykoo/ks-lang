@@ -26,6 +26,8 @@ Each session overwrites "Current state", "Stage plan", "Open questions for J", a
 2. SPEC §7.10 says that language features never allocate on their own, but the scheduler takes the blocks for tasks and groups from `malloc` (§9). Should §7.10 name that as an exception?
 3. Does the 3% gate of stages 4 and 5 count at 1 thread only, as the Stage 3 verdict did, or at 6 threads too? `docs/BENCH.md` does not say. *Proposal:* the verdict is taken at 1 thread; 6 threads are reported, and a drop there is looked into only if an interleaved A/B confirms it.
 
+4. *Proposal:* `requires` accepts `s.byte_len()` of a `Str` or `String` parameter. The prover could use it as it is; it is an error now because the language is frozen, although the help of E0046 suggests to "let this function require it".
+
 Possible later addition, no question: a `Task[()]` for `let t = g.start(..)` of a closure without a result, which returns `()` now.
 
 ## Known issues
@@ -47,8 +49,7 @@ Possible later addition, no question: a `Task[()]` for `let t = g.start(..)` of 
 
 ## Session log
 
-### 2026-12-26: Full suite and full benchmark run
-- The freeze is declared. `struct-buffers` at 6 threads was diagnosed, and no change was made.
-- The suite is green, all 29 problems, the tasks, HTTP and the parser race were timed, and the causes of the misses looked for. One fix, in the generator of `loans`. SPEC §9 now says where the memory of a task comes from. Full log in `docs/history/stage4.md`.
+### 2026-12-27: The length of a `Str` is followed
+- A range of a `Str` or `String` is proven by the rules for slices; that no character is cut is still checked at run time. Eight `checked` went. Only the related tests ran, no full suite and no benchmark. Full log in `docs/history/stage4.md`. The sessions since 2026-12-26 in between have no entry, only their commits (`3f46acf` to `be0acbf`).
 
 Older session entries are archived by stage in `docs/history/` (indexed in `docs/HISTORY.md`).

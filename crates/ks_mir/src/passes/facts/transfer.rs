@@ -207,6 +207,9 @@ impl<'a> Facts<'a> {
         };
         let mut p = Place::from_local(c.local, Ty::Unit);
         p.projection = c.fields.iter().map(|f| f.elem()).collect();
+        if type_after(&p, p.projection.len(), &self.decls, self.locals.cx.tables) == Some(&Ty::Str) {
+            return Some(i64::MAX.into());
+        }
         p.projection.push(PlaceElem::Index(RETURN_PLACE));
         let size = match type_after(&p, p.projection.len(), &self.decls, self.locals.cx.tables) {
             Some(Ty::U8 | Ty::I8 | Ty::Bool) => 1,

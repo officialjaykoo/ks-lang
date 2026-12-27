@@ -1619,6 +1619,11 @@ impl<'a> MonoContext<'a> {
         traits.iter().any(|t| t.0 != PRELUDE_MOD).then_some(ProgramMethod::OfTrait)
     }
 
+    /// Whether it is a `Str` or a `String`.
+    pub(super) fn is_text(&self, ty: &Ty) -> bool {
+        *ty == Ty::Str || matches!(ty, Ty::Struct(id) if self.structs[*id].lang == Some(LangItem::String))
+    }
+
     /// Remembers what the compiler knows about the method of a std type.
     pub(super) fn note_std_method(&mut self, fn_id: usize, impl_mod: usize, target_ty: &Ty, method_name: &str) {
         if impl_mod != PRELUDE_MOD {
@@ -1642,23 +1647,28 @@ impl<'a> MonoContext<'a> {
         let len = match target_ty {
             Ty::Struct(sid) => match self.structs[*sid].lang {
                 Some(LangItem::List) => Some(list),
-                Some(LangItem::Bytes) => Some(LenFn { fields: vec![0], ..list }),
+                Some(LangItem::Bytes | LangItem::String) => Some(LenFn { fields: vec![0], ..list }),
                 Some(LangItem::Deque) => {
                     let field = self.structs[*sid].fields.iter().position(|(name, _)| name == "len");
                     field.map(|f| LenFn { fields: vec![f], is_len: false, ..list })
                 }
                 _ => None,
             },
-            _ => target_ty.is_slice_view().then_some(list),
+            _ => (target_ty.is_slice_view() || *target_ty == Ty::Str).then_some(list),
         };
+        let is_text = self.is_text(target_ty);
         let has_len = len.as_ref().is_some_and(|len| len.is_len);
         let is_deque = matches!(target_ty, Ty::Struct(sid) if self.structs[*sid].lang == Some(LangItem::Deque));
-        if let Some(len) = len.filter(|_| matches!(method_name, "len" | "is_empty")) {
+        let len_name = if is_text { "byte_len" } else { "len" };
+        if let Some(len) = len.filter(|_| method_name == len_name || method_name == "is_empty") {
             self.len_fns.insert(fn_id, len);
         }
-        // The bytes of a `Str` are as many as it is long.
-        if *target_ty == Ty::Str && method_name == "as_bytes" {
-            self.len_effects.insert(fn_id, LenEffect::View);
+        // Other names than those of a list, and `push` adds up to four bytes.
+        if is_text {
+            if let Some(effect) = LenEffect::of_text(method_name) {
+                self.len_effects.insert(fn_id, effect);
+            }
+            return;
         }
         let effect = if is_deque { LenEffect::of_deque(method_name) } else { LenEffect::of(method_name) };
         // A method cannot replace the view that it is called on.

@@ -115,7 +115,7 @@ fn push_plain(v: f64, is_debug: bool, inout buf: String) {
     let (digits, point) = if v == 0.0 { ("0".to_string(), 1) } else { shortest_digits(v) }
     var trimmed = digits.as_str()
     while trimmed.byte_len() > 1 && trimmed.ends_with("0") {
-        trimmed = trimmed[checked ..trimmed.byte_len() - 1]
+        trimmed = trimmed[..trimmed.byte_len() - 1]
     }
     let len = trimmed.byte_len().wrapping_to_i64()
     if point <= 0 {
@@ -128,9 +128,9 @@ fn push_plain(v: f64, is_debug: bool, inout buf: String) {
         if is_debug { buf.push_str(".0") }
     } else {
         let at = point.wrapping_to_usize()
-        buf.push_str(trimmed[checked ..at])
+        buf.push_str(trimmed[..at])
         buf.push('.')
-        buf.push_str(trimmed[checked at..])
+        buf.push_str(trimmed[at..])
     }
 }
 
@@ -153,7 +153,7 @@ pub fn debug_f64(v: f64, inout buf: String) {
     }
     let (digits, point) = shortest_digits(v)
     buf.push_str(digits[checked ..1])
-    var rest = digits[checked 1..]
+    var rest = digits[1..]
     while rest.ends_with("0") {
         rest = rest[checked ..rest.byte_len() - 1]
     }

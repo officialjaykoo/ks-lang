@@ -470,7 +470,7 @@ fn parse_int_lit(raw: Str, span: Span) -> Result[TokenKind, LexError] {
     if !has_digits {
         return Err(LexError(message: f"invalid integer literal `{raw}`: cannot parse integer from empty string".to_string(), span: span))
     }
-    let suffix = if at < raw.byte_len() { Suffix(name: Some(raw[checked at..].to_string())) } else { Suffix.none() }
+    let suffix = if at < raw.byte_len() { Suffix(name: Some(raw[at..].to_string())) } else { Suffix.none() }
     Ok(TokenKind.IntLit(value, suffix))
 }
 

@@ -921,7 +921,7 @@ impl Parser {
 
     fn lone_else(self, span: Span) -> ParseError {
         var fixes = List[Fix].new()
-        if self.if_end <= span.start && self.src.byte_len() >= span.start && self.src[checked self.if_end..span.start].trim().is_empty() {
+        if self.if_end <= span.start && self.src.byte_len() >= span.start && self.src[self.if_end..span.start].trim().is_empty() {
             let gap = Span.new(self.if_end, span.start)
             fixes.push(Fix.single("put `else` behind the `}`", Applicability.MachineApplicable, gap, " "))
         }

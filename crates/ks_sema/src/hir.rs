@@ -413,7 +413,7 @@ pub struct LenFn {
     pub is_empty: bool,
 }
 
-/// What a function of `List` or `Bytes` says about lengths.
+/// What a function of `List`, `Bytes`, `Str` or `String` says about lengths.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LenEffect {
     /// The result is as long as the list, which stays as it is.
@@ -447,6 +447,16 @@ impl LenEffect {
             "set" | "swap" | "reverse" | "sort" | "sort_unstable" | "sort_by" | "sort_unstable_by" | "sort_by_key" => {
                 Some(LenEffect::Keep)
             }
+            "clear" => Some(LenEffect::Clear),
+            _ => None,
+        }
+    }
+
+    /// The same for a `Str` or a `String`, about their bytes.
+    pub(crate) fn of_text(method: &str) -> Option<Self> {
+        match method {
+            "as_str" | "as_bytes" | "to_string" | "from_str" => Some(LenEffect::View),
+            "new" | "with_capacity" => Some(LenEffect::Empty),
             "clear" => Some(LenEffect::Clear),
             _ => None,
         }

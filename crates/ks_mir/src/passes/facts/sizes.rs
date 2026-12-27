@@ -119,6 +119,7 @@ impl<'a> Facts<'a> {
     pub fn base_len(&self, base: &MirSliceBase) -> Option<Sum> {
         match base {
             MirSliceBase::Place(p) | MirSliceBase::Operand(Operand::Copy(p) | Operand::Move(p)) => self.place_len(p),
+            MirSliceBase::Operand(Operand::Const(MirConst::Str(s))) => Some((None, s.len() as i128)),
             MirSliceBase::Operand(Operand::Const(_)) => None,
         }
     }
@@ -126,7 +127,7 @@ impl<'a> Facts<'a> {
     pub fn place_len(&self, p: &Place) -> Option<Sum> {
         match &p.ty {
             // The list in it.
-            Ty::Struct(id) if self.locals.cx.tables.structs[*id].lang == Some(LangItem::Bytes) => {
+            Ty::Struct(id) if matches!(self.locals.cx.tables.structs[*id].lang, Some(LangItem::Bytes | LangItem::String)) => {
                 let mut list = container(p.local, &p.projection)?;
                 list.fields.push(Part::Field(0));
                 Some((Some(self.len(list)?), 0))
@@ -177,7 +178,7 @@ impl<'a> Facts<'a> {
         next
     }
 
-    /// The lengths that a function of `List` leaves.
+    /// The lengths that a function of `List`, `Bytes`, `Str` or `String` leaves.
     pub(super) fn call_lengths(&self, callee: &MirCallee, args: &[MirArg], to: Option<&Place>, block: usize, state: &mut State) {
         if let (MirCallee::Builtin(Builtin::SliceFromParts(_) | Builtin::SliceMutFromParts(_)), [_, MirArg::Operand(n)]) =
             (callee, args)

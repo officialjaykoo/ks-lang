@@ -141,9 +141,17 @@ impl<'a> Names<'a> {
                     MirArg::Inout(p) => self.place(p, depth + 1),
                 });
                 match on {
-                    Some(on) if self.hir.len_fns.get(f).is_some_and(|len| !len.is_empty) => format!("{on}.len()"),
-                    // A view of a list has the length of the list.
-                    Some(on) if self.hir.len_effects.get(f) == Some(&LenEffect::View) => on,
+                    Some(on) if self.hir.len_fns.get(f).is_some_and(|len| !len.is_empty) => {
+                        let ty = match &args[0] {
+                            MirArg::Operand(op) => op.ty(),
+                            MirArg::Inout(p) => &p.ty,
+                        };
+                        format!("{on}.{}", self.len_name(Some(ty)))
+                    }
+                    // A view of a list has the length of the list. The bytes of a text have other methods.
+                    Some(on) if self.hir.len_effects.get(f) == Some(&LenEffect::View) => {
+                        if self.hir.functions[*f].name.ends_with("as_bytes") { format!("{on}.as_bytes()") } else { on }
+                    }
                     _ => match self.hir.functions[*f].name.as_str() {
                         name if name.contains("__") => NO_NAME.into(),
                         name => format!("{name}(..)"),
@@ -168,7 +176,7 @@ impl<'a> Names<'a> {
             match e {
                 PlaceElem::Field(f) => match ty() {
                     // Std keeps these to itself.
-                    Some(Ty::Struct(id)) if tables.structs[*id].lang == Some(LangItem::Bytes) => {}
+                    Some(Ty::Struct(id)) if matches!(tables.structs[*id].lang, Some(LangItem::Bytes | LangItem::String)) => {}
                     Some(Ty::Struct(id)) if tables.structs[*id].lang == Some(LangItem::Deque) => {
                         out += &format!(".{}()", tables.structs[*id].fields[*f].0);
                     }
@@ -224,8 +232,32 @@ impl<'a> Names<'a> {
     }
 
     fn container(&self, c: &Container) -> String {
-        let projection = c.fields.iter().map(|f| f.elem()).collect();
-        self.place(&Place { local: c.local, projection, ty: Ty::Unit }, 0)
+        self.place(&self.container_place(c), 0)
+    }
+
+    fn container_place(&self, c: &Container) -> Place {
+        Place { local: c.local, projection: c.fields.iter().map(|f| f.elem()).collect(), ty: Ty::Unit }
+    }
+
+    /// The method of `ty` that returns its length.
+    fn len_name(&self, ty: Option<&Ty>) -> &'static str {
+        match ty {
+            Some(Ty::Str) => "byte_len()",
+            Some(Ty::Struct(id)) if self.hir.structs[*id].lang == Some(LangItem::String) => "byte_len()",
+            _ => "len()",
+        }
+    }
+
+    /// The length of `c`, which for a `String` is the list in it.
+    fn container_len(&self, c: &Container) -> String {
+        let p = self.container_place(c);
+        let ty = |n: usize| type_after(&p, n, &self.body.locals, self.hir.tables());
+        let n = p.projection.len();
+        let name = match n.checked_sub(1).map(|n| self.len_name(ty(n))) {
+            Some("byte_len()") => "byte_len()",
+            _ => self.len_name(ty(n)),
+        };
+        format!("{}.{name}", self.place(&p, 0))
     }
 
     /// `None` if it is about something that has no name in the program.
@@ -240,7 +272,7 @@ impl<'a> Names<'a> {
         let term = |t: &Term| match t {
             Term::Local(id) | Term::Signed(id) | Term::IsZero(id) => self.local(*id, 0),
             Term::Product(a, b) => format!("{} * {}", self.local(*a, 0), self.local(*b, 0)),
-            Term::Len(c) => format!("{}.len()", self.container(c)),
+            Term::Len(c) => self.container_len(c),
             Term::Field(c) => self.container(c),
         };
         let terms: Vec<_> = fact.terms.iter().map(|(t, factor)| (term(t), *factor)).collect();
@@ -392,13 +424,14 @@ impl<'a> Names<'a> {
     fn len(&self, p: &Place, ty: Option<&Ty>) -> String {
         match ty {
             Some(Ty::Array { len, .. }) => len.to_string(),
-            _ => format!("{}.len()", self.place(p, 0)),
+            ty => format!("{}.{}", self.place(p, 0), self.len_name(ty)),
         }
     }
 
     fn base_len(&self, base: &MirSliceBase) -> String {
         match base {
             MirSliceBase::Place(p) | MirSliceBase::Operand(Operand::Copy(p) | Operand::Move(p)) => self.len(p, Some(&p.ty)),
+            MirSliceBase::Operand(Operand::Const(MirConst::Str(s))) => s.len().to_string(),
             MirSliceBase::Operand(op @ Operand::Const(_)) => format!("{}.len()", self.operand(op, 0)),
         }
     }
@@ -437,9 +470,6 @@ fn find(
     body: &MirBody,
     out: &mut Vec<UnprovenAccess>,
 ) -> Option<Arc<Vec<Option<Arc<State>>>>> {
-    let is_str = |s: &StatementKind| {
-        matches!(s, StatementKind::Assign(_, Rvalue::Slice { base: MirSliceBase::Operand(op), .. }) if *op.ty() == Ty::Str)
-    };
     let mut found = false;
     let mut look = |p: &Place| found |= p.projection.iter().any(|e| matches!(e, PlaceElem::Index(_)));
     for b in &body.blocks {
@@ -559,7 +589,7 @@ fn find(
         }
         if !missing.is_empty() {
             // Only the end of a range is compared with a length.
-            let rewrite = if missing.iter().any(|m| m.contains(".len()")) { names.rewrite(&numbers, &|op, most| is_at_most(op, most, state)) } else { None };
+            let rewrite = if missing.iter().any(|m| m.contains("len()")) { names.rewrite(&numbers, &|op, most| is_at_most(op, most, state)) } else { None };
             add(s.span, kind, missing.join(" and "), note.or_else(|| limit(state)), names.known(&goals, state), rewrite, None);
         }
     });
@@ -587,15 +617,5 @@ fn find(
         add(s.span, "divide", format!("{text} != 0"), note, names.known(&goals, state), names.zero_sum(by), None);
     });
 
-    for s in body.blocks.iter().enumerate().filter(|(b, _)| facts.at_entry(*b).is_some()).flat_map(|(_, b)| &b.statements) {
-        if let StatementKind::Assign(_, Rvalue::Slice { base, start, end, .. }) = &s.kind
-            && is_str(&s.kind)
-        {
-            let len = names.base_len(base);
-            let from = start.as_ref().map_or("0".into(), |op| names.operand(op, 0));
-            let to = end.as_ref().map_or(len.clone(), |op| names.operand(op, 0));
-            add(s.span, "slice", format!("{from} <= {to} and {to} <= {len}"), Some("the length of a `str` is not followed"), Vec::new(), None, None);
-        }
-    }
     Some(facts.known())
 }

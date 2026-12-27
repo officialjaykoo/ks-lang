@@ -7,7 +7,7 @@ An access that could go wrong needs a proof that it cannot. Without one the prog
 | Needs a proof | Error | Condition |
 |---|---|---|
 | `xs[i]`, for a list, array, slice, `Bytes` | [E0046](../errors/E0046.md) | `i < xs.len()` |
-| `xs[a..b]`, also of a `Str` | E0046 | `a <= b && b <= xs.len()` |
+| `xs[a..b]`, also of a `Str` | E0046 | `a <= b && b <= xs.len()`, or `byte_len()` |
 | `Simd` load and store of `N` lanes | E0046 | `N` elements from `i` on |
 | `a / b`, `a % b` for integers | [E0048](../errors/E0048.md) | `b != 0` |
 | a call of `fn f(...) requires ...` | E0046 | what `requires` says |

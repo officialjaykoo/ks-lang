@@ -2,6 +2,12 @@
 
 For current state, stage plan, open questions, and known issues, see `docs/HANDOFF.md`.
 
+## 2026-12-27: The length of a `Str` is followed
+- **Proven now:** ranges of a `Str`, a `String`, a literal and a field of one, from conditions on `byte_len()`, `is_empty()` and `as_bytes().len()`, and through `as_str()`, `to_string()`, `String.from_str`, `new`, `with_capacity`, `clear` and `t = s[a..b]`. A `String` counts as the list in it, as `Bytes` did. `ksc` still checks at run time that no character is cut.
+- **Left out:** `push` and `push_str` (all that is known about the length is dropped, unlike `push` of a list), `truncate` (dropped, as for a list), the results of `find`, `trim` and `char_indices`, the length of `s.copy()`, and `byte_len()` in `requires` (HANDOFF, open questions).
+- **`checked` removed:** 7 in `bench/parser` (55 to 48 left) and 1 in `examples/http` (18 to 17). None in std, where no range is one of a `Str`.
+- `check_proofs.py gen` makes ranges of text too: `gen 30 0`, 176 functions, 696 accesses proven, 0 false. The programs of older seeds are others now.
+
 ## 2026-12-26: `struct-buffers` at 6 threads: a diagnosis, no fix
 - **The language freeze is declared** (J; `docs/DECISIONS.md`).
 - **Where it starts:** `b6d3409`. Medians of 15 rounds in turns, x-times Rust-safe: `b6d3409~1` (C pool) 0.925x, `b6d3409` 0.793x, `01035a7` 0.759x, `2423b53` 0.761x, today 0.787x; sigma 8 to 14%, Rust 5.9%. 384 runs of all kinds in this diagnosis.

@@ -1122,6 +1122,177 @@ fn strs() -> List[String] { var l: List[String] = List.new()
 }
 
 /// What changes the list, the tuple, or which list it is ends what was known about its length.
+/// Without `checked`, so each range is proven; and the program knows what comes out.
+const TEXT_RANGES: &str = r#"
+type Part { name: String, view: Str, from: usize }
+fn head(s: Str) -> Str { if s.byte_len() >= 3 { s[0..3] } else { "" } }
+fn first(s: Str) -> Str { if s.is_empty() { "-" } else { s[..1] } }
+fn within(s: Str, a: usize, b: usize) -> Str { if a <= b && b <= s.byte_len() { s[a..b] } else { "" } }
+fn twice(s: Str, n: usize) -> Str {
+    if n > s.byte_len() { return "" }
+    let t = s[n..]
+    if t.byte_len() >= 2 { t[..2] } else { t[..] }
+}
+fn bytes(s: Str) -> i64 {
+    var n = 0
+    let b = s.as_bytes()
+    for i in 0..s.byte_len() { n += b[i].to_i64() }
+    if b.len() >= 2 { n += s[..2].byte_len().wrapping_to_i64() }
+    n
+}
+fn literal() -> Str { let s = "hello"
+    s[1..4] }
+fn constant() -> Str { "hello"[1..5] }
+fn owned(s: String) -> Str { if s.byte_len() >= 3 { s[1..3] } else { s[..] } }
+fn owned_bytes(s: String, i: usize) -> u8 { if i < s.byte_len() { s.as_bytes()[i] } else { 0u8 } }
+fn field(p: Part) -> usize {
+    var n = 0usize
+    if p.name.byte_len() >= 2 { n += p.name[..2].byte_len() }
+    if p.from <= p.view.byte_len() { n += p.view[p.from..].byte_len() }
+    n
+}
+fn upper(inout s: String) -> usize {
+    if s.byte_len() < 2 { return 0 }
+    s.uppercase()
+    s[..2].byte_len()
+}
+fn copied(s: Str) -> String {
+    let t = s.to_string()
+    if s.byte_len() >= 2 { t[..2].to_string() } else { t }
+}
+fn again(inout s: String) -> usize {
+    s.push_str("abc")
+    if s.byte_len() < 3 { return 0 }
+    let a = s[..3].byte_len()
+    s.clear()
+    a + s[0..0].byte_len()
+}
+fn scan(s: Str) -> usize {
+    var n = 0usize
+    var i: usize = 0
+    while i < s.byte_len() { n += s[i..].byte_len() + s[..i].byte_len() + s[i..i + 1].byte_len()
+        i += 1 }
+    n
+}
+fn trimmed(s: Str) -> Str { var t = s
+    while t.byte_len() > 1 { t = t[..t.byte_len() - 1] }
+    t }
+fn main() {
+    assert(head("abcd") == "abc" && head("ab") == "" && first("") == "-" && first("xy") == "x")
+    assert(within("hello", 1, 3) == "el" && within("hello", 3, 1) == "" && within("hello", 2, 9) == "" && within("", 0, 0) == "")
+    assert(twice("abcdef", 3) == "de" && twice("abcd", 3) == "d" && twice("ab", 3) == "" && twice("ab", 2) == "")
+    assert(bytes("ab") == 197 && literal() == "ell" && constant() == "ello")
+    let s = "hey".to_string()
+    assert(owned(s) == "ey" && owned_bytes(s, 1) == 101u8 && owned_bytes(s, 3) == 0u8)
+    assert(field(Part(name: "abc".to_string(), view: "xyz", from: 1)) == 4 && field(Part(name: String.new(), view: "", from: 1)) == 0)
+    var u = "abc".to_string()
+    assert(upper(&u) == 2 && u.as_str() == "ABC" && again(&u) == 3 && u.is_empty())
+    assert(copied("abc").as_str() == "ab" && copied("a").as_str() == "a" && scan("abc") == 12 && trimmed("abc") == "a")
+}
+"#;
+
+#[test]
+fn ranges_of_text_are_proven() {
+    let ir = emit_unopt_ir("bce_text_ranges", TEXT_RANGES);
+    assert!(!extract_fn_ir(&ir, "within").contains("slice.oob") && extract_fn_ir(&ir, "within").contains("utf8.chk"));
+    let out = Command::new(compile_binary("bce_text_ranges", TEXT_RANGES)).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+}
+
+#[test]
+fn ranges_of_text_that_may_be_too_long_are_not_proven() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("bce_text_not_proven");
+    std::fs::create_dir_all(&dir).unwrap();
+    let cases = r#"
+fn pushed(inout s: String) -> Str { if s.byte_len() >= 3 { s.push('x') }
+    s[..3] }
+---
+fn cleared(inout s: String) -> usize { if s.byte_len() < 3 { return 0 }
+    s.clear()
+    s[..3].byte_len() }
+---
+fn truncated(inout s: String, n: usize) -> usize { if s.byte_len() < 3 { return 0 }
+    s.truncate(n)
+    s[..3].byte_len() }
+---
+fn called(inout s: String) -> usize { if s.byte_len() < 3 { return 0 }
+    fill(&s)
+    s[..3].byte_len() }
+---
+fn other(s: Str, t: Str) -> Str { if s.byte_len() >= 3 { t[..3] } else { "" } }
+---
+fn replaced(s: Str, t: Str) -> Str { var u = s
+    if u.byte_len() < 3 { return "" }
+    u = t
+    u[..3] }
+---
+fn field_changed(inout p: Part) -> usize { if p.name.byte_len() < 3 { return 0 }
+    p.name = String.new()
+    p.name[..3].byte_len() }
+---
+fn whole_changed(inout p: Part) -> usize { if p.view.byte_len() < 3 { return 0 }
+    p = Part(name: String.new(), view: "", from: 0)
+    p.view[..3].byte_len() }
+---
+fn other_field(p: Part) -> usize { if p.view.byte_len() < 3 { return 0 }
+    p.name[..3].byte_len() }
+---
+fn swapped(inout a: String, inout b: String) -> usize { if a.byte_len() < 3 { return 0 }
+    swap(&a, &b)
+    a[..3].byte_len() }
+---
+fn empty(s: Str) -> Str { if s.is_empty() { s[..1] } else { "" } }
+---
+fn not_empty(s: Str) -> Str { if s.is_empty() { "" } else { s[..2] } }
+---
+fn too_long() -> Str { "abc"[..4] }
+---
+fn backwards(s: Str, a: usize, b: usize) -> Str { if a <= s.byte_len() && b <= s.byte_len() { s[a..b] } else { "" } }
+---
+fn wraps(s: Str, i: usize) -> Str { if i + 2 <= s.byte_len() { s[i..i + 2] } else { "" } }
+---
+fn chars(s: Str) -> Str { if s.count_chars() >= 3 { s[..3] } else { "" } }
+---
+fn part(s: Str) -> Str { if s.byte_len() < 3 { return "" }
+    let t = s[1..]
+    t[..3] }
+---
+fn merged(s: Str, k: bool) -> Str { var t = s
+    let n = t.byte_len()
+    if k { t = "" }
+    t[..n] }
+---
+fn looped(inout s: String) -> usize { var n = 0usize
+    for i in 0..s.byte_len() { n += s[i..].byte_len()
+        s.clear() }
+    n }
+"#;
+    for (i, case) in cases.split("---").enumerate() {
+        let path = dir.join(format!("{i}.ks"));
+        let src = format!("type Part {{ name: String, view: Str, from: usize }}\n@cold\nfn fill(inout s: String) {{ s.truncate(1) }}\n{case}\nfn main() {{ }}\n");
+        std::fs::write(&path, src).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_ksc")).arg("check").arg(&path).output().unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success() && stderr.contains("E0046") && stderr.matches("Error").count() == 1, "{case}: {stderr}");
+    }
+}
+
+#[test]
+fn a_proven_range_of_text_still_stops_inside_a_character() {
+    let src = r#"
+fn head(s: Str) -> Str { if s.byte_len() >= 2 { s[..2] } else { "" } }
+fn main() {
+    let io = BlockingIo.new()
+    io.println(head("abc"))
+    io.println(head("aéb"))
+    io.println("not here")
+}
+"#;
+    let out = Command::new(compile_binary("bce_text_cut", src)).output().unwrap();
+    let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(!out.status.success() && stdout.trim() == "ab" && stderr.contains("inside a character"), "{stdout}{stderr}");
+}
+
 #[test]
 fn lists_in_tuples_that_change_are_not_proven() {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("bce_tuple_changes");

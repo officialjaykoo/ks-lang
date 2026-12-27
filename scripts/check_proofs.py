@@ -272,6 +272,27 @@ class Gen:
         text = f'{xs}[{i}] = 1' if write else f's = s + {xs}[{i}]'
         return ('index', id, pad, text, f'({i}) < {xs}.len()', None)
 
+    def text_range(self, env, pad):
+        """Ranges of a `Str` or a `String`, which may change between the condition and the range."""
+        r = self.r
+        st = 'tx' if env['par'] else r.choice(['tx', 'sg', 'sg'])
+        size, k = f'{st}.byte_len()', self.const()
+        v, n = r.choice(env['nums']), r.choice(env['nums'])
+        i, j = r.choice([('', v), (v, ''), (n, v), (v, size), ('', f'{size} - {k}'), (k, ''), (v, f'{v} + {k}'), (self.num(env, 1), self.num(env, 1))])
+        test = r.choice([f'{v} <= {size}', f'{n} <= {v} && {v} <= {size}', f'{size} >= {k}', f'!{st}.is_empty()', f'{v} < {st}.as_bytes().len()',
+                         f'{size} > {k} && {v} < {size} - {k}', f'{n} <= {v}'])
+        inner = pad + '    '
+        out = [f'{pad}if {test} {{']
+        if st == 'sg' and r.random() < 0.4:
+            out.append(inner + r.choice(["sg.push('a')", 'sg.push_str(tx)', 'sg.clear()', f'sg.truncate({self.num(env, 1)})', 'sg = tx.to_string()', 'cut(&sg)', 'sg.uppercase()']))
+        self.count += 2
+        id, part = self.count, self.fresh('p')
+        body = [('index', id - 1, inner + '    ', f's = s + {part}[..{k}].byte_len().wrapping_to_i64()', f'({k}) <= {part}.byte_len()', None)]
+        if r.random() < 0.5:
+            body = [f'{inner}    if {part}.byte_len() >= {k} {{'] + body + [f'{inner}    }}']
+        guard = f'({i or "0usize"}) <= ({j or size}) && ({j or size}) <= {size}'
+        return out + [('range', id, inner, f'let {part} = {st}[{i}..{j}]', guard, body), f'{pad}}}']
+
     def block(self, env, pad, size):
         out = []
         env = dict(env, nums=list(env['nums']), ints=list(env['ints']), flags=list(env['flags']), vars=list(env['vars']))
@@ -313,6 +334,8 @@ class Gen:
             return self.capture(env, pad)
         if r.random() < 0.1:
             return self.divide(env, pad)
+        if r.random() < 0.1:
+            return self.text_range(env, pad)
         if k < 0.3 or size <= 0:
             return [self.access(env, pad)]
         if k < 0.4:
@@ -479,15 +502,16 @@ class Gen:
         return out
 
     def text(self):
-        head = f'fn {self.name}(inout xs: List[i64], ys: List[i64], a: usize, b: usize, c0: usize, k: i64) -> i64 {{'
-        return [(head, None), ('    var c = c0', None), ('    var s = 0', None), ('    var fuel = 60usize', None)] \
+        head = f'fn {self.name}(inout xs: List[i64], ys: List[i64], tx: Str, a: usize, b: usize, c0: usize, k: i64) -> i64 {{'
+        return [(head, None), ('    var c = c0', None), ('    var s = 0', None), ('    var fuel = 60usize', None), ('    var sg = tx.to_string()', None)] \
             + ([('    var p = (xs.copy(), ys.copy())', None)] if self.tuple else []) \
-            + self.lines(self.body, []) + [('    s', None), ('}', None)]
+            + self.lines(self.body, []) + [('    s + sg.byte_len().wrapping_to_i64()', None), ('}', None)]
 
 
 AT = '''fn at(xs: List[i64], i: usize, j: usize) -> i64 requires i < xs.len() && j <= i { xs[i] + xs[j] + xs[i - j] }
 type SF { xs: List[i64], n: usize }
 fn shrink(inout xs: List[i64]) { xs.truncate(xs.len() / 2usize) }
+fn cut(inout s: String) { s.truncate(s.byte_len() / 2usize) }
 fn halve(inout p: (List[i64], List[i64])) { p.0.truncate(p.0.len() / 2usize) }
 fn bump(inout s: SF) { s.n += 5usize }
 fn refill(inout s: SF) { s.xs = List[i64].filled(1usize, 1) }
@@ -509,11 +533,12 @@ def main_of(names, rounds):
     calls = '\n'.join(f'''    for r in 0..{rounds} {{
         var xs = List[i64].filled(next(&seed) % 10usize, 1)
         let ys = List[i64].filled(next(&seed) % 10usize, 1)
+        let tx = "abcdefghij"[checked ..next(&seed) % 10usize]
         let a = pick(&seed)
         let b = pick(&seed)
         let c = pick(&seed)
         let k = pick(&seed).wrapping_to_i64()
-        t = t + {n}(&xs, ys, a, b, c, k)
+        t = t + {n}(&xs, ys, tx, a, b, c, k)
     }}''' for n in names)
     return f'{MAIN}fn main() {{\n    var seed = 88172645463325252u64\n    var t = 0\n{calls}\n    BlockingIo.new().println(f"{{t}}")\n}}\n'
 
