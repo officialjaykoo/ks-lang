@@ -28,19 +28,46 @@ comptime let RESERVED: Array[Str, 17] = [
 pub comptime let SELF: u32 = 33
 pub comptime let SELF_TYPE: u32 = 34
 pub comptime let VECTOR: u32 = 35
+pub comptime let CONST: u32 = 42
 pub comptime let LAST_RESERVED: u32 = 49
 
 // And names that the parser looks for.
-comptime let KNOWN: Array[Str, 5] = ["_", "str", "mut", "Sendable", "Sync"]
+comptime let KNOWN: Array[Str, 35] = [
+    "_", "str", "mut", "Sendable", "Sync",
+    "bool", "char", "i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize", "f32", "f64",
+    "checked", "requires", "width", "grain", "reduce", "min", "max", "fast_math", "relaxed",
+    "println", "print", "format", "vec", "assert",
+]
 pub comptime let UNDERSCORE: u32 = 50
 pub comptime let STR: u32 = 51
 pub comptime let MUT: u32 = 52
 pub comptime let SENDABLE: u32 = 53
 pub comptime let SYNC: u32 = 54
+pub comptime let BOOL: u32 = 55
+pub comptime let F64: u32 = 70
+pub comptime let CHECKED: u32 = 71
+pub comptime let REQUIRES: u32 = 72
+pub comptime let WIDTH_OPTION: u32 = 73
+pub comptime let GRAIN: u32 = 74
+pub comptime let REDUCE: u32 = 75
+pub comptime let MIN: u32 = 76
+pub comptime let MAX: u32 = 77
+pub comptime let FAST_MATH: u32 = 78
+pub comptime let RELAXED: u32 = 79
+pub comptime let PRINTLN: u32 = 80
+pub comptime let PRINT: u32 = 81
+pub comptime let FORMAT: u32 = 82
+pub comptime let VEC: u32 = 83
+pub comptime let ASSERT: u32 = 84
 
 // Whether a name can only be used and not declared.
 pub fn is_reserved(id: u32) -> bool {
     id > KEYWORD_COUNT && id <= LAST_RESERVED
+}
+
+// Whether this is a type like `i64`, whose name starts with a small letter.
+pub fn is_primitive(id: u32) -> bool {
+    id >= BOOL && id <= F64
 }
 
 @derive(Copy)
@@ -241,6 +268,8 @@ fn test_names() {
     assert(names.name(SELF) == "self" && names.name(SELF_TYPE) == "Self" && names.name(VECTOR) == "vector")
     assert(names.name(LAST_RESERVED) == "macro" && names.name(UNDERSCORE) == "_" && names.name(STR) == "str")
     assert(names.name(MUT) == "mut" && names.name(SENDABLE) == "Sendable" && names.name(SYNC) == "Sync")
+    assert(names.name(CONST) == "const" && names.name(BOOL) == "bool" && names.name(F64) == "f64")
+    assert(names.name(CHECKED) == "checked" && names.name(MAX) == "max" && names.name(ASSERT) == "assert")
     let text = "a abcdefghijklmnop abcdefghijklmnopq abcdefghijklmnopr abcdefghijklmnopqrstuvwxyz0123456789_ABCDEFG a"
     var at = 0usize
     var ids = List[u32].new()

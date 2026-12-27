@@ -4,7 +4,7 @@
 // each of their members. All numbers in the nodes of a part count from its start: node ids, places in `extra`, tokens.
 // So the nodes of a part that did not change are the same bytes wherever it is, and a part that is parsed again
 // goes to the end of the lists, with a new `Part`. A pass that has a value for each node keeps it at
-// `part.nodes + id`.
+// `part.nodes + id`. After an error, a part can have nodes that no other one has.
 //
 // Children come before their parent, and the last node of a part is its root. A name is an id of `Names`. The value
 // of a literal is found through its token.
@@ -35,7 +35,7 @@ pub enum NodeKind {
     TuplePattern, // list
     VariantPattern, // name, [module, enum, token of `..` or NONE, n, (name of the field or NO_NAME, pattern)]
 
-    // Expressions. Those of one token have their value there.
+    // Expressions. Those of one token have their value there. Parentheses around one are no node and not in its place.
     Int, Float, Str, Char,
     Bool, // 0 or 1
     Unit,
@@ -48,13 +48,15 @@ pub enum NodeKind {
     StructLit, // name, [n, m, type arguments, `FieldInit`s]
     FieldInit, // name, value
     Field, // base, name
-    TupleField, // base, number
+    TupleField, // base. The number is its last token
     Index, // base, index
     Slice, // base, [start or NONE, end or NONE]
     Call, // name, [n, m, type arguments, arguments]
     CallValue, // called value, [n, arguments]
     MethodCall, // base, [name, n, m, type arguments, arguments]
-    NamedArg, InoutArg, MoveArg, // value, name or NO_NAME. An argument without all three is the expression alone
+    // Value, name or NO_NAME. An argument without a name, `&` and `move` is the expression alone, or a `NamedArg` without
+    // name if it is in parentheses, because its place starts at the `(`.
+    NamedArg, InoutArg, MoveArg,
     Move, Try, Checked, Neg, Not, // operand
     Add, Sub, Mul, Div, Rem, BitAnd, BitOr, BitXor, Shl, Shr, EqualTo, NotEqual, Less, LessEq, Greater, GreaterEq, And, Or, // left, right
     If, // condition, [block, `else` or NONE]
@@ -68,7 +70,7 @@ pub enum NodeKind {
     Unsafe, Relaxed, Comptime, CancelShield, // block
     ParFor, // body, [index name or NO_NAME, name, start or slice, end or NONE, grain or NONE, `Reduce` or NONE]
     Reduce, // start value, operator: 0 `+`, 1 `*`, 2 `min`, 3 `max`, or 4 + an expression
-    VectorFor, // body, [name, start, end, width or NONE]
+    VectorFor, // body, [name, start, end, token of the width or NONE]
     TaskGroup, Region, // name, block
     Return, // value or NONE
     Break, Continue,
@@ -82,13 +84,12 @@ pub enum NodeKind {
     ForRange, // body, [name, start, end]
     ForEach, // body, [value, 1 for a tuple, n, names]
     While, // condition, block
-    Loop, Defer, ErrDefer, // block
-    Requires, // condition
+    Loop, Defer, ErrDefer, // block. Of `defer f()`, a `Block` with the place of `f()`
 
     // Roots of parts, and what is in them.
     Item, // declaration, [1 for `pub`, n, `Attr`s]
     Attr, // name, [n, m, tokens, expressions]
-    Fn, // name, [flags, result or NONE, body or NONE, n, m, `Generic`s, parameters]
+    Fn, // name, [flags, result or NONE, condition of `requires` or NONE, body or NONE, n, m, `Generic`s, parameters]
     ExternFn, // name, [token of the ABI, result or NONE, n, parameters]
     Param, SelfParam, // name, [0 let, 1 inout, 2 move, 3 comptime; type]
     Generic, // name, [type of a comptime one or NONE, n, m, names of traits, `AssocBound`s]
@@ -103,6 +104,36 @@ pub enum NodeKind {
     Use, // place in `extra` of the names, their number
     ComptimeLet, // name, [type or NONE, value]
     ComptimeBlock, // block
+}
+
+// Whether it is a statement that is no expression, so that no block has it as its value.
+pub fn is_statement(kind: NodeKind) -> bool {
+    match kind {
+        NodeKind.Let => true,
+        NodeKind.Var => true,
+        NodeKind.TypedLet => true,
+        NodeKind.TypedVar => true,
+        NodeKind.TupleLet => true,
+        NodeKind.TupleVar => true,
+        NodeKind.Assign => true,
+        NodeKind.AddAssign => true,
+        NodeKind.SubAssign => true,
+        NodeKind.MulAssign => true,
+        NodeKind.DivAssign => true,
+        NodeKind.RemAssign => true,
+        NodeKind.BitAndAssign => true,
+        NodeKind.BitOrAssign => true,
+        NodeKind.BitXorAssign => true,
+        NodeKind.ShlAssign => true,
+        NodeKind.ShrAssign => true,
+        NodeKind.ForRange => true,
+        NodeKind.ForEach => true,
+        NodeKind.While => true,
+        NodeKind.Loop => true,
+        NodeKind.Defer => true,
+        NodeKind.ErrDefer => true,
+        _ => false,
+    }
 }
 
 // Its first and last token are the place for errors. Each field is a list of its own, so a pass that does not

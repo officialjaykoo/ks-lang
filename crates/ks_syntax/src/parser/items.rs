@@ -488,7 +488,7 @@ impl Parser<'_> {
     }
 
     /// `requires <condition>` before the body of a function. `requires` is a name anywhere else.
-    fn parse_requires(&mut self) -> Result<Option<Expr>, ParseError> {
+    pub(crate) fn parse_requires(&mut self) -> Result<Option<Expr>, ParseError> {
         let mut at = 0;
         while matches!(self.peek_at(at).kind, TokenKind::Nl) {
             at += 1;

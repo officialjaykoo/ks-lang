@@ -181,10 +181,10 @@ impl Parser {
                     None => {}
                 }
             }
-            return self.parse_const_arg()
+            return self.parse_expr()
         }
         if starts_const_arg(kind) {
-            return self.parse_const_arg()
+            return self.parse_expr()
         }
         let ty = self.parse_type()?
         if self.at(TokenKind.Plus) { self.parse_marks(ty)? }

@@ -81,10 +81,10 @@ fn lex_error(src: &str, e: &LexError) -> ParseError {
 pub(super) struct Parser<'a> {
     pub(super) tokens: Vec<Token>,
     pub(super) pos: usize,
-    src: &'a str,
+    pub(crate) src: &'a str,
     /// Goes on after an error, which is then in `errors`.
-    recovers: bool,
-    errors: Vec<ParseError>,
+    pub(crate) recovers: bool,
+    pub(crate) errors: Vec<ParseError>,
     /// The length of `errors` at the start of the item.
     item_errors: usize,
     /// An item starts inside of a block: all blocks up to the item around them end here.

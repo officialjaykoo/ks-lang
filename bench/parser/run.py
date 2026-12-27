@@ -5,7 +5,8 @@
     python bench/parser/run.py lex-compare [MUTANTS], lex-race [RUNS]
                                                    the same for the lexer of `compiler/` (`new`), tokens and lex errors only
     python bench/parser/run.py part-compare, part-race [RUNS]
-                                                   the same for its types and patterns, cut from the inputs of `compare`
+                                                   the same for its types, patterns, expressions and statements, cut from
+                                                   the inputs of `compare`
 
 Both build first. Inputs and results go to `bench/parser/build`, which git ignores. `compare` reads all
 .ks files of the repository, the programs inside of the tests and docs, `broken/`, and MUTANTS programs
@@ -20,6 +21,7 @@ import shutil
 import statistics
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from ctypes import wintypes
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -59,7 +61,7 @@ def build_lexers(counts):
         folder = os.path.join(OUT, 'lex-' + name)
         shutil.rmtree(folder, ignore_errors=True)
         shutil.copytree(sources, folder)
-        for p in [name + '.ks'] + ['tree_text.ks'] * (name == 'new'):
+        for p in [name + '.ks'] + ['tree_text.ks', 'expr_text.ks'] * (name == 'new'):
             shutil.copy(os.path.join(HERE, 'lex', p), folder)
         build_ks(name, os.path.join(folder, name + '.ks'), counts)
 
@@ -257,58 +259,87 @@ PART_PIECES = ['&', '&str', '&mut ', '&[', '::', '<i64>', '<A, B[C]>', '<A<B>>',
                '+', ' + Sendable', ' + Sync', 'fn', 'fn()', 'extern', 'extern "C" fn(', '"C"', 'let ', 'inout ', 'self', 'Self', 'Self.', 'select',
                'as', 'type', 'match', '_', 'x', 'X', '1', '-', '-1', '-9223372036854775808', '-9223372036854775809', '9223372036854775808',
                '340282366920938463463374607431768211455', '0x1F', '1usize', '1.5', "'a'", 'true', 'false', '"s"', 'f"s"', '\n', '=', 'x: ', 'None']
+# And for expressions and statements.
+CODE_PIECES = PIECES + PART_PIECES + [
+    'checked ', 'checked', 'const x', 'let mut ', 'if let ', 'while let ', 'f(&mut x)', '&mut (', 'println!(', 'assert!(', 'vec![', 'as',
+    ' else {', '\nelse {', '\n{', '// c\n{', ' {\n', '}\n', 'pub fn f() {', '\nfn f() {', '\ntype T {', 'fn[&a, move b](x: T, inout y) => ',
+    'fn(x) -> T {', '|x| ', 'P { x: 1 }', 'P[A] { x: 1, y: (2) }', 'P(x: 1)', 'P[A](x: (1))', 'T[i]', 'TABLE[i].x', 'T[1].x', 'A[X].f()', 'm.V[i64].f()',
+    'm.V[i].f()', 'x.f[T](a)', 'f[i](x)', 'f[i][j](x)', '(x)', '((x))', '(x, )', '()', '[1, 2]', 'x.0.1', 'x.1u8', 'n: ', 'n: &', 'n: move ', 'n: (',
+    '..', '[..]', '[a..]', '[checked ..b]', '[checked a..b]', '/ checked ', '%= checked ', '@fast_math {', '@relaxed {', '@cold {', 'vector for ',
+    '(width: 4) ', '(4) ', '(wide: 4) ', 'par for ', '(grain: 64) ', '(i, x) ', 'grain', ' reduce(+: 0) ', ' reduce(min: x) ', ' reduce(f: 0) ',
+    'defer ', 'errdefer ', 'cancel_shield {', 'task_group g {', 'region r {', 'unsafe {', 'comptime {', 'return', 'break', 'continue', 'loop {',
+    'requires ', 'let (a, b) = ', 'var (a, b): (A, B) = ', 'for (i, x) in xs {', '<<', '>>=', '%', '/', '==', '!=', '||', '|', '^']
 
 
 def cut(paths):
-    """The types and patterns in these files, each as `t` or `p` and its text."""
+    """The parts of these files that `cut` of `rust/src/main.rs` finds, each as its letter and its text."""
     r = subprocess.run([exe('rust'), 'cut', list_file('cut', paths)], stdout=subprocess.PIPE)
     if r.returncode != 0:
-        sys.exit('cannot cut the types and patterns')
+        sys.exit('cannot cut the files')
     return r.stdout.decode('utf-8').split('\0')[:-1]
 
 
-def dump_parts(parts):
-    """What both parsers say about each part."""
+def dump_parts(parts, names=('new', 'rust')):
+    """What the parsers say about each part, as files with a line for each."""
     path = os.path.join(OUT, 'parts.txt')
     with open(path, 'w', encoding='utf-8', newline='') as f:
         f.write(''.join(p + '\0' for p in parts))
-    said = []
-    for name in ('new', 'rust'):
-        with open(dump(name, path, 'dump-parts'), encoding='utf-8', newline='') as f:
-            said.append(f.read().split('\n')[:-1])
-    return said
+    with ThreadPoolExecutor() as pool:
+        return list(pool.map(lambda name: dump(name, path, 'dump-parts'), names))
+
+
+def lines(path):
+    with open(path, 'rb') as f:
+        yield from f
+
+
+KINDS = {'t': 'types', 'p': 'patterns', 'e': 'expressions', 's': 'statements', 'r': '`requires`'}
+SKIPPED = b'has an f-string\n'
 
 
 def compare_parts():
     build(False, 'parts')
     r = random.Random(13)
     global PIECES
-    PIECES = PART_PIECES
     ok, seen = True, set()
     for name, paths in compare_inputs(4000):
-        right = [p for p in dict.fromkeys(cut(paths)) if p not in seen]
+        right = [p for p in dict.fromkeys(p[0].lower() + p[1:] for p in cut(paths)) if p not in seen]
         seen.update(right)
-        damaged = list(dict.fromkeys(p[0] + damage(r, p[1:], r.randrange(1, 4)).replace('\0', '') for p in right for _ in range(8)))
-        for title, parts in ((name, right), (name + ', damaged', damaged)):
+        damaged = {}
+        for p in right:
+            is_code = p[0] not in 'tp'
+            PIECES = CODE_PIECES if is_code else PART_PIECES
+            for _ in range(0 if len(p) > 2000 else 1 if is_code else 8):
+                damaged[p[0] + damage(r, p[1:], r.randrange(1, 4)).replace('\0', '')] = None
+        for title, parts in ((name, right), (name + ', damaged', list(damaged))):
+            count = skipped = errors = 0
+            differ = []
             new, rust = dump_parts(parts)
-            skipped = sum(a == 'needs an expression' for a in new)
-            differ = [i for i, (a, b) in enumerate(zip(new, rust)) if a != b and a != 'needs an expression']
-            for i in differ[:5]:
-                print(f'{parts[i]!r}\n  KS   {new[i][:400]}\n  Rust {rust[i][:400]}')
-            same = not differ and len(new) == len(rust) == len(parts)
+            for i, (a, b) in enumerate(zip(lines(new), lines(rust), strict=True)):
+                count += 1
+                errors += b.count(b'ParseError {')
+                if a == SKIPPED:
+                    skipped += 1
+                elif a != b:
+                    differ.append(i)
+                    if len(differ) <= 5:
+                        c = max(0, len(os.path.commonprefix([a, b])) - 150)
+                        print(f'{parts[i][:600]!r}\n  KS   {a[c:c + 400]}\n  Rust {b[c:c + 400]}')
+            same = not differ and count == len(parts)
             ok &= same
-            errors = sum(b.startswith('ParseError') for b in rust)
-            types = sum(p[0] == 't' for p in parts)
-            print(f'{"same" if same else "DIFFERENT"}: {title}, {types:,} types, {len(parts) - types:,} patterns, {errors:,} errors, '
-                  f'{skipped:,} skipped for an expression', flush=True)
+            kinds = ', '.join(f'{sum(p[0] == k for p in parts):,} {word}' for k, word in KINDS.items())
+            print(f'{"same" if same else f"{len(differ)} DIFFERENT"}: {title}, {kinds}, {errors:,} errors, '
+                  f'{skipped:,} skipped for an f-string', flush=True)
     sys.exit(0 if ok else 1)
 
 
 def race_parts():
-    """All right types and patterns of std, the benchmarks and the 50k lines, as often as they are there."""
-    parts = [p for p in cut(std_files() + bench_files() + generated()) if p[1:2] != ')']
-    parts = [p for p, said in zip(parts, dump_parts(parts)[0]) if said != 'needs an expression']
-    return write_all('race-parts', ['\n'.join(p[1:] for p in parts if p[0] == kind) + '\n' for kind in 'tp'])
+    """The right types, patterns, expressions and statements of std, the benchmarks and the 50k lines, as often as they are
+    there, without f-strings. Of expressions and statements, those that are in no other one that is measured."""
+    parts = [p for p in cut(std_files() + bench_files() + generated()) if p[0] in 'tpES' and p[1:2] != ')']
+    said = lines(dump_parts(parts, ['new'])[0])
+    parts = [p for p, a in zip(parts, said, strict=True) if a != SKIPPED and not a.startswith(b'ParseError') and b' and ParseError' not in a]
+    return write_all('race-parts', ['\n'.join(p[1:] for p in parts if p[0] == kind) + '\n' for kind in 'tpES'])
 
 
 class Memory(ctypes.Structure):
@@ -335,7 +366,7 @@ def race(runs, kind='parser'):
     build(True, kind)
     kernel = ctypes.windll.kernel32
     kernel.GetCurrentProcess.restype = wintypes.HANDLE
-    inputs = [('types and patterns', race_parts())] if kind == 'parts' else [
+    inputs = [('types, patterns, expressions and statements', race_parts())] if kind == 'parts' else [
         ('std', std_files()), ('bench+examples', bench_files()), ('50k lines', generated()), ('errors', race_errors())]
     names, command, phases, same = ['ks', 'rust', 'rust-mimalloc'], 'bench', ('lex', 'parse', 'free'), ('tokens', 'items', 'errors')
     if is_lex:
@@ -343,7 +374,7 @@ def race(runs, kind='parser'):
         names, command, phases, same = ['new', 'port', 'rust', 'rust-mimalloc'], 'bench-lex', ('lex', 'ends', 'free'), ('tokens', 'errors', 'ends')
     if kind == 'parts':
         names, command, same = ['new', 'rust', 'rust-mimalloc'], 'bench-parts', ('count', 'bad')
-        phases = ('types', 'types_free', 'patterns', 'patterns_free')
+        phases = tuple(p + free for p in ('types', 'patterns', 'exprs', 'stmts') for free in ('', '_free'))
     ks = names[0]
     # Programs started from here run on the same cores.
     if not kernel.SetProcessAffinityMask(wintypes.HANDLE(kernel.GetCurrentProcess()), ctypes.c_size_t(PIN_MASK if kind == 'parser' else PIN_MASK_LEX)):

@@ -9,7 +9,10 @@ use lexer.Token
 use lexer.TokenKind
 use lexer.Tokens
 use names
+use parser.exprs
+use parser.loops
 use parser.patterns
+use parser.stmts
 use parser.types
 use tree.NONE
 use tree.Node
@@ -26,8 +29,16 @@ pub type Parser {
     pub part: Part,
     // The children of the nodes that are not finished. The last list on it is the innermost one.
     pub waiting: List[u32],
-    // Expressions are not parsed yet: one was asked for.
-    pub needs_expr: bool,
+    // Those after which the parser went on.
+    pub errors: List[ParseError],
+    // The length of `errors` at the start of the part.
+    pub part_errors: usize,
+    // An item starts inside of a block: all blocks up to the item around them end here.
+    pub unwinding: bool,
+    // The `}` of the last `if` without `else`.
+    pub if_end: usize,
+    // There was an f-string, whose inside is not parsed yet.
+    pub has_fstr: bool,
 }
 
 // A state for `go_back`.
@@ -37,6 +48,7 @@ pub type Saved {
     nodes: usize,
     extra: usize,
     waiting: usize,
+    errors: usize,
 }
 
 fn index(i: usize) -> u32 { i.wrapping_to_u32() }
@@ -52,7 +64,11 @@ impl Parser {
             pos: 0,
             part: Part(token: 0, nodes: 0, node_count: 0, extra: 0, extra_count: 0, members: 0, close: 0),
             waiting: List[u32].with_capacity(64),
-            needs_expr: false,
+            errors: List.new(),
+            part_errors: 0,
+            unwinding: false,
+            if_end: count,
+            has_fstr: false,
         )
     }
 
@@ -62,6 +78,7 @@ impl Parser {
             token: index(self.pos), nodes: index(self.tree.nodes.len()), node_count: 0,
             extra: index(self.tree.extra.len()), extra_count: 0, members: 0, close: 0,
         )
+        self.part_errors = self.errors.len()
     }
 
     pub fn end_part(inout self) {
@@ -71,7 +88,10 @@ impl Parser {
     }
 
     pub fn here(self) -> Saved {
-        Saved(pos: self.pos, nodes: self.tree.nodes.len(), extra: self.tree.extra.len(), waiting: self.waiting.len())
+        Saved(
+            pos: self.pos, nodes: self.tree.nodes.len(), extra: self.tree.extra.len(), waiting: self.waiting.len(),
+            errors: self.errors.len(),
+        )
     }
 
     pub fn go_back(inout self, to: Saved) {
@@ -79,6 +99,8 @@ impl Parser {
         self.tree.nodes.truncate(to.nodes)
         self.tree.extra.truncate(to.extra)
         self.waiting.truncate(to.waiting)
+        self.errors.truncate(to.errors)
+        self.unwinding = false
     }
 
     // The kind of token `i`. Behind the last one, `Eof`, there is only that.
@@ -192,7 +214,19 @@ impl Parser {
         self.waiting.truncate(from)
     }
 
-    // The last token of node `id`, as an index of all tokens.
+    pub fn count_from(self, from: usize) -> u32 {
+        index(self.waiting.len() - from)
+    }
+
+    pub fn kind_of(self, id: u32) -> NodeKind {
+        self.tree.nodes[checked (self.part.nodes + id).to_usize()].kind
+    }
+
+    // The first and the last token of node `id`, as indexes of all tokens.
+    pub fn first_of(self, id: u32) -> usize {
+        (self.part.token + self.tree.nodes[checked (self.part.nodes + id).to_usize()].first).to_usize()
+    }
+
     pub fn last_of(self, id: u32) -> usize {
         (self.part.token + self.tree.nodes[checked (self.part.nodes + id).to_usize()].last).to_usize()
     }
@@ -253,10 +287,44 @@ impl Parser {
         }
     }
 
-    // Any expression as an argument of a type, as `N + 1` in `Array[i64, N + 1]`. Expressions are not parsed yet: job 3
-    // calls their method here.
-    pub fn parse_const_arg(inout self) -> Result[u32, ParseError] {
-        self.needs_expr = true
-        Err(self.error_here(ErrorKind.Type))
+    pub fn skip_newlines(inout self) {
+        while self.at(TokenKind.Nl) { self.bump() }
+    }
+
+    // Whether there is a new line between tokens `i` and `next`, or only in a comment between them.
+    pub fn has_line_between(self, i: usize, next: usize) -> bool {
+        let t = self.tokens.list[checked i]
+        // A name has no new line in it, so its end is not needed.
+        let from = match t.kind {
+            TokenKind.Ident => t.start,
+            TokenKind.StrLit => self.tokens.strs[checked t.value.to_usize()].end,
+            TokenKind.FStrLit => self.tokens.strs[checked t.value.to_usize()].end,
+            TokenKind.CharLit => self.tokens.chars[checked t.value.to_usize()].end,
+            TokenKind.IntLit => t.start,
+            TokenKind.FloatLit => t.start,
+            _ => t.start + t.value,
+        }
+        let bytes = self.src.as_bytes()
+        for at in from.to_usize()..self.tokens.list[checked next].start.to_usize() {
+            if bytes[checked at] == 10u8 { return true }
+        }
+        false
+    }
+
+    // The `{` of a construct, which is on the line of the token before it (SPEC §2). On another line it is an error, but
+    // the parser goes on, so that `ksc fix` can move every one at once.
+    pub fn open_brace(inout self) -> Result[(), ParseError] {
+        var next = self.pos
+        while self.kind_at(next) == TokenKind.Nl { next += 1 }
+        if self.kind_at(next) != TokenKind.LBrace {
+            let _ = self.expect(TokenKind.LBrace)?
+        }
+        var before = self.pos - 1
+        while before > 0 && self.kind_at(before) == TokenKind.Nl { before -= 1 }
+        if self.has_line_between(before, next) {
+            self.errors.push(self.error(ErrorKind.BraceLine, next, next))
+        }
+        self.pos = next + 1
+        Ok(())
     }
 }

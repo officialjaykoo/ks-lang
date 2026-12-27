@@ -1,6 +1,7 @@
 // Nodes and errors of `compiler/` as `{:?}` of Rust writes those of `crates/ks_syntax`.
 
 use errors.Report
+use expr_text
 use lexer.Span
 use names
 use names.Names
@@ -9,25 +10,25 @@ use text
 use tree
 use tree.NodeKind
 
-fn push_span(s: Span, inout buf: String) {
+pub fn push_span(s: Span, inout buf: String) {
     buf.write_format(f"Span {{ start: {s.start}, end: {s.end} }}")
 }
 
-fn push_name(id: u32, all: Names, inout buf: String) {
+pub fn push_name(id: u32, all: Names, inout buf: String) {
     buf.write_format(f"\"{all.name(id)}\"")
 }
 
-fn push_opt_name(id: u32, all: Names, inout buf: String) {
+pub fn push_opt_name(id: u32, all: Names, inout buf: String) {
     if id == names.NO_NAME { buf.push_str("None") } else { buf.write_format(f"Some(\"{all.name(id)}\")") }
 }
 
 // Token `i` of the part.
-fn span_of(p: Parser, all: Names, first: u32, last: u32) -> Span {
+pub fn span_of(p: Parser, all: Names, first: u32, last: u32) -> Span {
     p.tokens.span((p.part.token + first).to_usize(), (p.part.token + last).to_usize(), p.src.as_str(), all)
 }
 
 // The nodes at `count` places of `extra` from `at` on, as a list.
-fn push_list(p: Parser, all: Names, at: u32, count: u32, are_args: bool, inout buf: String) {
+pub fn push_list(p: Parser, all: Names, at: u32, count: u32, are_args: bool, inout buf: String) {
     buf.push('[')
     for i in 0..count {
         if i > 0 { buf.push_str(", ") }
@@ -37,19 +38,22 @@ fn push_list(p: Parser, all: Names, at: u32, count: u32, are_args: bool, inout b
     buf.push(']')
 }
 
-fn push_type_arg(p: Parser, all: Names, id: u32, inout buf: String) {
+pub fn push_type_arg(p: Parser, all: Names, id: u32, inout buf: String) {
     let n = p.tree.node(p.part, id)
     if n.kind == NodeKind.ConstInt {
         buf.write_format(f"ConstInt({tree.join_u64(n.a, n.b)}, ")
         push_span(span_of(p, all, n.first, n.last), &buf)
-    } else {
+    } else if is_type(n.kind) {
         buf.push_str("Type(")
         push_node(p, all, id, &buf)
+    } else {
+        buf.push_str("ConstExpr(")
+        expr_text.push_expr(p, all, id, &buf)
     }
     buf.push(')')
 }
 
-fn is_type(kind: NodeKind) -> bool {
+pub fn is_type(kind: NodeKind) -> bool {
     match kind {
         NodeKind.UnitType => true,
         NodeKind.NameType => true,
