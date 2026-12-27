@@ -1,6 +1,6 @@
 # Design of the type checker in `compiler/`
 
-A new design, not a port of `crates/ks_sema` (37,000 lines). What must be the same as in Rust: which programs are right, the errors, and what the typed code means. Built so far: `loader.ks` (job 1), `types.ks` (job 2), `decls.ks` with `std_files.ks` (job 3a), `heads.ks` (job 4), and `impls.ks` with `coherence.ks` (job 5). `docs/design/ks-compiler.md` has the form and the rules of the tree it reads.
+A new design, not a port of `crates/ks_sema` (37,000 lines). What must be the same as in Rust: which programs are right, the errors, and what the typed code means. Built so far: `loader.ks` (job 1), `types.ks` (job 2), `decls.ks` with `std_files.ks` (job 3a), `heads.ks` (job 4), `impls.ks` with `coherence.ks`, `bounds.ks`, `copies.ks`, `signatures.ks`, `lookup.ks` and `hir.ks` (job 5), and `check/` for bodies (from job 6 on). `docs/design/ks-compiler.md` has the form and the rules of the tree it reads.
 
 ## Tables
 
@@ -51,7 +51,7 @@ In one run, ids are compared. **To skip tests** between runs, results get a hash
 
 ## Errors
 
-As in the parser: a kind, places, and ids of types and names; text, hint and fixes only in the end. Codes belong to kinds. A wrong expression has the type `ERROR`, which fits everywhere and gives no second error. The filters of Rust (one mistake once, order, errors in std) run over kinds. A name with an error hides later errors that name it; Rust compares the words of the message, so there a wrong item called `name` also hides "duplicate name", which KS does not copy. A place in std is never one in a file of the program: its number is `STD_START` or more, and an error there that a use causes moves to the use (`at_declaration`).
+As in the parser: a kind, places, and ids of types and names; text, hint and fixes only in the end. Codes belong to kinds. A wrong type in a head is `ERROR`, which fits everywhere and gives no second error. In a body a statement that fails is left out, and the names that it declares are *broken*: another statement that uses one fails too, without an error. A part that waits for a later job fails the same way and makes the body *open*, so the errors around it are found already. The filters of Rust (one mistake once, order, errors in std) run over kinds. A name with an error hides later errors that name it; Rust compares the words of the message, so there a wrong item called `name` also hides "duplicate name", which KS does not copy. A place in std is never one in a file of the program: its number is `STD_START` or more, and an error there that a use causes moves to the use (`at_declaration`).
 
 ## Parallel checking
 
@@ -86,7 +86,7 @@ For the codegen stage: `LLVMInitializeNative...` are only in C headers, so call 
 - **HIR:** by instance, named by module, path and arguments; KS puts the arguments into its generic body to write it. Locals are numbered by first use. `python bench/sema/run.py hir` has one line for each function without type arguments, and KS says *open* for one that it cannot check yet. What the check of moves adds is not in it, and nodes of closures, threads and `Simd` have only a name on the Rust side until their jobs.
 - **Types:** `python bench/sema/run.py types`. The Rust side lists each type in the HIR of a program without errors, what is inside of it, its values and the constants of modules. All go into one pool and come back as text. A type of std is there with its row; types of programs have only a number, as the list has no program to enter. Closures and functions that are values are named by the function in Rust's program. Not in the list: values that exist only while compile-time code runs, and `ERROR`.
 - **Heads:** `python bench/sema/run.py heads`. The Rust side lists the signature of each function without type arguments and the fields of each type in its HIR; KS finds the row by module and name and writes the same, or *open*. Closures are open.
-- **Errors by area:** each part of a file is one area, a function two: its head and its body; std is one more. The KS side says for each area if it is *done* or *open*. An error of Rust that KS lacks must be in an open area; one that KS has must be in Rust, or be hidden there by an earlier one with the same text in an open area. The same error at the same start, but with another end or hint, is different. A program is *same* without open areas, else *open*. *Different* must be 0. So jobs 3 to 5 show in the numbers of heads and `use` lines that are done and of errors that are found, while all bodies are open.
+- **Errors by area:** each part of a file is one area, a function two: its head and its body; std is one more. The KS side says for each area if it is *done* or *open*. An error of Rust that KS lacks must be in an open area; one that KS has must be in Rust, or be hidden there by an earlier one with the same text in an open area. The same error at the same start, but with another end or hint, is different. A program is *same* without open areas, else *open*. *Different* must be 0. A body is *typed* when all is checked in it but for moves and loans (E0010, E0011, E0035, E0040, E0041): Rust stops a statement at such an error, so there one that only KS has is allowed too, until jobs 19 to 22.
 - Without Rust: a check after an edit gives the same bytes as a new one, and so do 1 and 6 threads.
 
 ## Jobs, about 30 minutes each
@@ -107,7 +107,7 @@ Each ends with `compare`; behind the colon is what is new in it.
    - 5c: which types have which traits (`compiler/bounds.ks`), the bounds of the type arguments of a type, `T.Item` of a type parameter, `Mutex` and `RwLock`, own `Drop` in the answers about drops, and `@derive(Copy)` with its fix (`compiler/copies.ks`). The answers are kept by the ids of the trait and the type. Inputs: 3,000 small programs. Done. Heads with bounds on type parameters outside of traits are checked with their bodies, as in Rust: the errors there depend on the bodies before them.
    - 5d: which method a call means (`compiler/lookup.ks`), and what its types are for a type. `heads` compares each method of a trait that a program uses: the module of the impl, whether it is the default one, and its types. Elements that std lends (`__Lent[T]`) have a kind of their own until `T` is known. Done. Which of two methods with the same name a call takes is also compared with the bodies of job 11.
    - 5e: a text for the body of a function (`bench/sema/rust/src/hir_text.rs`), the form of a body in KS (`compiler/hir.ks`), and the same text from it. `python bench/sema/run.py hir` compares them. Done; all bodies are open.
-6. Bodies 1: literals, locals, operators on primitives, blocks, `if`, `return`: first equal HIR.
+6. Bodies 1: literals, locals, operators on primitives, blocks, `if`, `return`: first equal HIR. Also what would quietly do something else, as unused values, unread variables and code that never runs (E0049 to E0056): a statement with such an error fails like any other, so it hides later errors. Inputs: 6,000 small programs. Done. Operators on other types come with job 11, functions as values with job 14, constants with job 15.
 7. Bodies 2: calls, argument marks, `requires` and `checked`, fields, tuples, struct and enum literals.
 8. Bodies 3: places, index, ranges, assignment, casts.
 9. Bodies 4: loops, `defer`, iterators, `?`.
@@ -122,7 +122,7 @@ Each ends with `compare`; behind the colon is what is new in it.
 18. Access list, compared as text with `access.rs`.
 19. Moves and drops: E0011, drops at exits.
 20. Loans 1: views, calls, loops. 21. Loans 2: closures, `Rc`, `Pool`, threads.
-22. Regions; unused values, unread variables, code that never runs.
+22. Regions.
 23. `par for`, task groups, `Sendable`, `Io` rules. 24. `vector for`, `Simd`, `@soa`.
 25. `unsafe`, C functions, attributes, `@reference`, `@multiversion`. No body is *open* now.
 26. Errors: filters, similar names, fixes; damaged programs all the same.

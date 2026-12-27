@@ -161,7 +161,7 @@ pub type Decls {
     again: List[(u32, u32)],
     errors: List[DeclError],
     // The names of rows with an error.
-    broken: Set[u32],
+    pub broken: Set[u32],
     seen: Seen,
 }
 

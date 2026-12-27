@@ -352,7 +352,7 @@ impl Writer {
         } else if tokens.kind == TokenKind.FloatLit {
             let value = if is_inner { file.inner.floats[checked at].value } else { file.tokens.floats[checked at].value }
             self.buf.push_str("float ")
-            self.buf.push_str(text.show_f64(value).as_str())
+            text.debug_f64(value, &self.buf)
         } else {
             self.buf.push_str("str ")
             let lit = if is_inner { file.inner.strs[checked at] } else { file.tokens.strs[checked at] }

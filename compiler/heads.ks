@@ -1303,7 +1303,7 @@ impl Heads {
     }
 
     // Fails if the name is a constant, whose value is not known yet, or if it is wrong.
-    fn find_constant(inout self, s: Sources, at: Place, id: u32, name: u32, qualifier: u32) -> Result[u32, Fail] {
+    pub fn find_constant(inout self, s: Sources, at: Place, id: u32, name: u32, qualifier: u32) -> Result[u32, Fail] {
         var found = NONE
         if qualifier != names.NO_NAME {
             let module = self.module_of(s, at, id, name, qualifier)?
@@ -2244,6 +2244,11 @@ impl Heads {
         while self.copies.len() < self.pool.len() { self.copies.push(Answer.Unknown) }
         if self.copies[checked i] != Answer.Unknown { return self.copies[checked i] }
         let item = self.pool.item(ty)
+        let is_own = item.kind == Kind.Declared && !self.is_std(ty)
+        if is_own && !self.derives(s, item.a, names.COPY) {
+            self.copies[checked i] = Answer.No
+            return Answer.No
+        }
         var found = match self.needs_drop(s, ty) {
             Answer.Yes => Answer.No,
             Answer.No => Answer.Yes,
@@ -2251,8 +2256,6 @@ impl Heads {
             Answer.Unknown => return Answer.Unknown,
         }
         if item.kind == Kind.Array { found = both(found, self.is_copy(s, item.a)) }
-        let is_own = item.kind == Kind.Declared && !self.is_std(ty)
-        if is_own && !self.derives(s, item.a, names.COPY) { found = Answer.No }
         // Those of a type of the program have to be `Copy` too, whether there is a value of them or not.
         if item.kind == Kind.Tuple || is_own {
             for i in 0..self.pool.list(item).len() {
@@ -2444,14 +2447,15 @@ impl Heads {
 
     // All errors of the program as Rust shows them: in the order of the files, the first one of each place, and an unknown
     // type once in each file.
-    // `of_impls` are those of `coherence.ks`.
-    pub fn reports(self, s: Sources, all: Names, move of_impls: List[(usize, Report)]) -> List[(usize, Report)] {
+    // `of_impls` are those of `coherence.ks`, and `of_bodies` those of `check`.
+    pub fn reports(self, s: Sources, all: Names, move of_impls: List[(usize, Report)], move of_bodies: List[(usize, Report)]) -> List[(usize, Report)] {
         var reports = self.decls.reports(s.program, all)
         for r in of_impls.into_iter() { reports.push(move r) }
         for e in self.errors {
             let row = self.decls.rows[checked e.row.to_usize()]
             reports.push(((self.decls.module(row) - 1).to_usize(), self.report(e, s, all)))
         }
+        for r in of_bodies.into_iter() { reports.push(move r) }
         // Sorting is stable, so the first one that was found stays in front.
         reports.sort_by_key(fn(r) => (r.0, r.1.span.start, r.1.span.end))
         var kept = List[(usize, Report)].with_capacity(reports.len())
@@ -2853,7 +2857,7 @@ fn results_when_asked() {
     let _ = heads.ask(sources, 4)
     let _ = heads.ask(sources, 5)
     assert(heads.state(4) == State.Wrong && heads.state(5) != State.Right && heads.state(1) == State.New)
-    let reports = heads.reports(sources, all, List.new())
+    let reports = heads.reports(sources, all, List.new(), List.new())
     assert(reports.len() == 1 && reports[checked 0].1.message.as_str() == "unknown type `Gone`")
 }
 

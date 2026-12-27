@@ -32,7 +32,7 @@ pub comptime let CONST: u32 = 42
 pub comptime let LAST_RESERVED: u32 = 49
 
 // And names that the parser looks for, and from `std` on the type checker.
-comptime let KNOWN: Array[Str, 107] = [
+comptime let KNOWN: Array[Str, 112] = [
     "_", "str", "mut", "Sendable", "Sync",
     "bool", "char", "i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize", "f32", "f64",
     "checked", "requires", "width", "grain", "reduce", "min", "max", "fast_math", "relaxed",
@@ -46,6 +46,7 @@ comptime let KNOWN: Array[Str, 107] = [
     "copy", "drop", "Index", "SimdElem",
     "Add", "Sub", "Mul", "Div", "Rem", "BitAnd", "BitOr", "BitXor", "Not", "Shl", "Shr", "Neg",
     "UnsafeCell", "MutElem", "SliceMutIter", "MapIterMut", "region_ref", "__Lent",
+    "Option", "Result", "String", "List", "abort",
 ]
 pub comptime let UNDERSCORE: u32 = 50
 pub comptime let STR: u32 = 51
@@ -129,6 +130,11 @@ pub comptime let SLICE_MUT_ITER: u32 = 153
 pub comptime let MAP_ITER_MUT: u32 = 154
 pub comptime let REGION_REF: u32 = 155
 pub comptime let LENT: u32 = 156
+pub comptime let OPTION: u32 = 157
+pub comptime let RESULT: u32 = 158
+pub comptime let STRING: u32 = 159
+pub comptime let LIST: u32 = 160
+pub comptime let ABORT: u32 = 161
 
 // Whether a name can only be used and not declared.
 pub fn is_reserved(id: u32) -> bool {
@@ -367,6 +373,7 @@ fn test_names() {
     assert(names.name(COPYABLE) == "Copyable" && names.name(COPY_METHOD) == "copy" && names.name(SIMD_ELEM) == "SimdElem")
     assert(names.name(ORD) == "Ord" && names.name(DEBUG) == "Debug" && names.name(REM) == "Rem" && names.name(NOT) == "Not" && names.name(NEG) == "Neg")
     assert(names.name(UNSAFE_CELL) == "UnsafeCell" && names.name(REGION_REF) == "region_ref" && names.name(LENT) == "__Lent")
+    assert(names.name(OPTION) == "Option" && names.name(LIST) == "List" && names.name(ABORT) == "abort")
     let text = "a abcdefghijklmnop abcdefghijklmnopq abcdefghijklmnopr abcdefghijklmnopqrstuvwxyz0123456789_ABCDEFG a"
     var at = 0usize
     var ids = List[u32].new()

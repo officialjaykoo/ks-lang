@@ -12,6 +12,10 @@
 // A program without errors of the loader also has a line `area` for each part of its files, with `done` or `open`, the
 // kind, the file, and where it starts and ends. A function has two, for its head and its body. Std is one more.
 
+use check
+use check.Bodies
+use check.BodyState
+use check.reports
 use coherence
 use copies
 use decls
@@ -127,7 +131,16 @@ fn is_bound(h: Heads, s: Sources, id: u32) -> bool {
     lang == names.MUTEX || lang == names.RW_LOCK || has_bounds(s.file(of.which).tree, of.part)
 }
 
-fn push_areas(h: Heads, s: Sources, m: loader.Module, first: u32, all: Names, inout buf: String) {
+// Whether all errors that Rust has in the body of a function are checked, but for those of later jobs: loans and the like.
+fn body_state(h: Heads, s: Sources, of_bodies: Bodies, id: u32) -> Str {
+    let state = of_bodies.states[checked id.to_usize()]
+    if state == BodyState.Right || state == BodyState.Wrong { return "typed" }
+    // Rust does not check it either.
+    let row = h.decls.rows[checked id.to_usize()]
+    if row.owner == tree.NONE && h.is_alone(s, id) && h.state(id) == State.Wrong { "done" } else { "open" }
+}
+
+fn push_areas(h: Heads, s: Sources, of_bodies: Bodies, m: loader.Module, first: u32, all: Names, inout buf: String) {
     let path = m.path.as_str()
     let count = m.file.tree.parts.len()
     for i in 0..count {
@@ -151,7 +164,7 @@ fn push_areas(h: Heads, s: Sources, m: loader.Module, first: u32, all: Names, in
             }
         }
         push_area(if is_done(h, s, m, part, first + i.wrapping_to_u32()) { "done" } else { "open" }, kind_of(kind), path, start, head_end, &buf)
-        if head_end < end { push_area("open", "body", path, head_end, end, &buf) }
+        if head_end < end { push_area(body_state(h, s, of_bodies, first + i.wrapping_to_u32()), "body", path, head_end, end, &buf) }
     }
 }
 
@@ -284,10 +297,19 @@ fn push_head(inout reader: Reader, s: Sources, methods: Map[String, u32], line: 
 }
 
 // `fn NAME`, a tab, and its body in the form of `hir_text.ks`.
-fn push_body(line: Str, inout buf: String) {
+fn push_body(inout reader: Reader, s: Sources, of_bodies: Bodies, methods: Map[String, u32], line: Str, inout buf: String) {
     let end = line.find("\t").unwrap()
     buf.push_str(line[checked ..end + 1])
-    buf.push_str("open\n")
+    let name = line[checked 3..end]
+    let row = match methods.get(name) {
+        Some(row) => row,
+        None => if name.starts_with("of ") { tree.NONE } else { reader.row(name) },
+    }
+    let number = if row == tree.NONE { tree.NONE } else { of_bodies.numbers[checked row.to_usize()] }
+    if number == tree.NONE { return buf.push_str("open\n") }
+    let at = reader.heads.spot(s, row)
+    hir_text.push(reader, s.file(at.which), at.part, of_bodies.bodies[checked number.to_usize()], &buf)
+    buf.push('\n')
 }
 
 // The methods of impls with the names that they have in Rust: `module::Type__name`, with the module in front of the type
@@ -327,12 +349,13 @@ fn lists_back(io: Io, what: Listed, pack: Str, list: Str) {
     var reader = Reader.new(Heads.new(decls.enter(std, none)), move all)
     var sources = Sources(std: std, program: none)
     var methods = Map[String, u32].new()
+    var of_bodies = check.check(&reader.heads, sources, reader.all)
     var buf = String.new()
     let text = io.read_file(list).unwrap()
     for line in text.split("\n") {
         if line.is_empty() { continue }
         if line.starts_with("fn ") {
-            push_body(line, &buf)
+            push_body(&reader, sources, of_bodies, methods, line, &buf)
             continue
         }
         if line.starts_with("drop ") {
@@ -360,6 +383,7 @@ fn lists_back(io: Io, what: Listed, pack: Str, list: Str) {
         if what == Listed.Bodies {
             copies.check(&reader.heads, sources)
             reader.heads.check(sources)
+            of_bodies = check.check(&reader.heads, sources, reader.all)
         }
         methods = methods_of(reader.heads, sources.program, reader.all)
     }
@@ -408,13 +432,16 @@ fn main() {
             let of_methods = signatures.check(&found, sources, of_impls)
             copies.check(&found, sources)
             found.check(sources)
-            var reports = of_impls.reports(found, sources, all)
-            of_methods.push_reports(found, sources, all, &reports)
-            for (module, report) in found.reports(sources, all, move reports).into_iter() {
+            var of_heads = of_impls.reports(found, sources, all)
+            of_methods.push_reports(found, sources, all, &of_heads)
+            let of_bodies = check.check(&found, sources, all)
+            var in_bodies = List[(usize, Report)].new()
+            reports.push_reports(of_bodies.errors, found, sources, all, &in_bodies)
+            for (module, report) in found.reports(sources, all, move of_heads, move in_bodies).into_iter() {
                 push_error(sources.program.modules[checked module].path.as_str(), report, &buf)
             }
             for (i, m) in sources.program.modules.iter().enumerate() {
-                push_areas(found, sources, m, found.decls.files[checked sources.std.len() + i].first, all, &buf)
+                push_areas(found, sources, of_bodies, m, found.decls.files[checked sources.std.len() + i].first, all, &buf)
             }
             push_area("open", "std", "std", 0, 4294967295, &buf)
         }

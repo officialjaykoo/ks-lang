@@ -1,0 +1,557 @@
+// The check of bodies: a part of the syntax tree to a `hir.Body`. The rules and errors are those of
+// `crates/ks_sema/src/check`. Its other methods are in the files of this folder.
+//
+// A statement that fails is left out, and the names that it declares are broken: another statement that uses one fails
+// too, without an error of its own. A block with such a statement fails, so that nothing around it is checked against a
+// type that nobody knows. What waits for a later job fails with `Fail.Open` and makes the body open, and all else goes on.
+
+use check.exprs
+use check.reports
+use check.reports.BodyError
+use check.reports.Wrong
+use check.same
+use check.stmts
+use files.File
+use heads.Answer
+use heads.Fail
+use heads.Heads
+use heads.Sources
+use heads.State
+use hir
+use hir.Body
+use hir.Local
+use hir.Op
+use names
+use names.Names
+use tree
+use tree.NodeKind
+use tree.NONE
+use tree.Part
+use types
+use types.Kind
+
+// What is known about a local.
+pub comptime let READ: u32 = 1
+pub comptime let ASSIGNED: u32 = 2
+// It belongs to someone else, so nothing can move out of it.
+pub comptime let BORROWED: u32 = 4
+// Its statement failed.
+pub comptime let BROKEN: u32 = 8
+
+// Where the check is.
+pub comptime let IN_DEFER: u32 = 1
+pub comptime let IN_UNSAFE: u32 = 2
+pub comptime let IN_RELAXED: u32 = 4
+
+// A variable of the open blocks, for the check that it is read.
+@derive(Copy)
+pub type Declared {
+    pub local: u32,
+    pub node: u32,
+    // There is another variable with its name around it.
+    pub hides: bool,
+}
+
+// A name that means another local again when the block ends.
+@derive(Copy)
+type Hidden {
+    name: u32,
+    local: u32,
+}
+
+// What goes back if a statement fails.
+@derive(Copy)
+pub type Point {
+    hidden: usize,
+    waiting: usize,
+    declared: usize,
+    loops: usize,
+    flags: u32,
+    uses_broken: bool,
+}
+
+// The rows of std that have rules of their own.
+@derive(Copy)
+pub type StdRows {
+    pub option: u32,
+    pub result: u32,
+    pub string: u32,
+    pub list: u32,
+}
+
+@derive(Copy, Eq, Show)
+pub enum BodyState {
+    Unchecked,
+    Right,
+    Open,
+    Wrong,
+}
+
+// All bodies of a program.
+pub type Bodies {
+    pub errors: List[BodyError],
+    // By row.
+    pub states: List[BodyState],
+    // The number in `bodies` of each row that is right.
+    pub numbers: List[u32],
+    pub bodies: List[Body],
+}
+
+pub type Checker {
+    pub body: Body,
+    // Of each node: whether nothing behind it runs.
+    pub ends: List[bool],
+    pub which: usize,
+    pub module: u32,
+    pub part: Part,
+    pub flags: u32,
+    // Of each local.
+    pub states: List[u32],
+    // The local that each name means now, plus 1.
+    locals: List[u32],
+    hidden: List[Hidden],
+    // Of each name: whether it starts with `_`.
+    pub private: List[bool],
+    // The children of the nodes that are not finished. The last list on it is the innermost one.
+    pub waiting: List[u32],
+    pub declared: List[Declared],
+    // Of each loop around: whether a `break` leaves it.
+    pub loops: List[bool],
+    // A statement used a name whose declaration failed.
+    pub uses_broken: bool,
+    // A branch was left out, because its condition is known.
+    pub skips_branch: bool,
+    pub is_open: bool,
+    // The error of what just failed, if nobody recorded it.
+    pub pending: Option[BodyError],
+    pub errors: List[BodyError],
+    pub std: StdRows,
+}
+
+// Checks each function of the program that Rust checks without a use, and that has no parameters for types or values.
+pub fn check(inout h: Heads, s: Sources, all: Names) -> Bodies {
+    let count = h.decls.rows.len()
+    var found = Bodies(errors: List.new(), states: List[BodyState].filled(count, BodyState.Unchecked), numbers: List[u32].filled(count, NONE), bodies: List.new())
+    if s.program.modules.is_empty() { return found }
+    var c = Checker.new(h, all)
+    for id in h.decls.files[checked s.std.len()].first..count.wrapping_to_u32() {
+        if h.decls.rows[checked id.to_usize()].kind != NodeKind.Fn || !h.is_alone(s, id) || h.state(id) != State.Right { continue }
+        let at = h.spot(s, id)
+        if s.file(at.which).tree.number(at.part, at.decl.b + 3) == NONE { continue }
+        c.start(h, id, at.which, at.part)
+        let is_right = c.function(&h, s, s.file(at.which), at.decl)
+        let state = if c.is_open { BodyState.Open } else if is_right { BodyState.Right } else { BodyState.Wrong }
+        found.states[checked id.to_usize()] = state
+        if state == BodyState.Right {
+            found.numbers[checked id.to_usize()] = found.bodies.len().wrapping_to_u32()
+            var body = Body.new(id)
+            swap(&body, &c.body)
+            found.bodies.push(move body)
+        }
+    }
+    swap(&found.errors, &c.errors)
+    found
+}
+
+impl Checker {
+    pub fn new(h: Heads, all: Names) -> Checker {
+        var private = List[bool].with_capacity(all.len())
+        for id in 0..all.len() { private.push(all.name(id.wrapping_to_u32()).starts_with("_")) }
+        Checker(
+            body: Body.new(NONE),
+            ends: List.new(),
+            which: 0,
+            module: 0,
+            part: Part(token: 0, nodes: 0, node_count: 0, extra: 0, extra_count: 0, inner: 0, members: 0, close: 0),
+            flags: 0,
+            states: List.new(),
+            locals: List[u32].filled(all.len(), 0),
+            hidden: List.new(),
+            private: private,
+            waiting: List.new(),
+            declared: List.new(),
+            loops: List.new(),
+            uses_broken: false,
+            skips_branch: false,
+            is_open: false,
+            pending: None,
+            errors: List.new(),
+            std: StdRows(
+                option: h.decls.std_item(names.OPTION), result: h.decls.std_item(names.RESULT), string: h.decls.std_item(names.STRING),
+                list: h.decls.std_item(names.LIST),
+            ),
+        )
+    }
+
+    fn start(inout self, h: Heads, row: u32, which: usize, part: Part) {
+        self.body = Body.new(row)
+        self.ends.clear()
+        self.which = which
+        self.module = h.decls.module(h.decls.rows[checked row.to_usize()])
+        self.part = part
+        self.flags = 0
+        self.states.clear()
+        self.uses_broken = false
+        self.skips_branch = false
+        self.is_open = false
+        self.pending = None
+    }
+
+    // Whether the body has no error, as far as it is checked.
+    fn function(inout self, inout h: Heads, s: Sources, f: File, decl: tree.Node) -> bool {
+        // The condition of `requires` comes with calls.
+        if f.tree.number(self.part, decl.b + 2) != NONE { self.is_open = true }
+        if f.tree.number(self.part, decl.b) & tree.UNSAFE != 0 { self.flags |= IN_UNSAFE }
+        self.body.result = h.of(self.body.row)[checked 0]
+        let (from, count) = f.tree.inside(self.part, decl)
+        for p in 0..count {
+            let param = f.tree.node(self.part, f.tree.number(self.part, from + p))
+            let ty = h.of(self.body.row)[checked p.to_usize() + 1]
+            let is_inout = param.kind == NodeKind.InoutParam || param.kind == NodeKind.InoutSelfParam
+            let is_move = param.kind == NodeKind.MoveParam || param.kind == NodeKind.MoveSelfParam
+            let copy = h.is_copy(s, ty)
+            if copy == Answer.Unknown || copy == Answer.Args { self.is_open = true }
+            let name = if param.kind == NodeKind.SelfParam || param.kind == NodeKind.InoutSelfParam || param.kind == NodeKind.MoveSelfParam { names.SELF } else { param.a }
+            let id = self.add_local(name, ty, if is_inout { hir.IS_INOUT | hir.IS_VAR } else if is_move { hir.IS_MOVE | hir.IS_VAR } else { 0 })
+            if !is_move && copy != Answer.Yes { self.states[checked id.to_usize()] |= BORROWED }
+        }
+        self.body.params = count
+        let id = f.tree.number(self.part, decl.b + 3)
+        let written = self.node(f, id)
+        let never = self.body.result == types.NEVER
+        let want = if never { types.UNIT } else { self.body.result }
+        let is_right = match self.block(&h, s, f, id, want) {
+            Err(e) => {
+                if e == Fail.Open { self.is_open = true }
+                false
+            }
+            Ok(made) => {
+                let ty = self.ty(made)
+                if never && !self.ends[checked made.to_usize()] {
+                    var e = BodyError.new(Wrong.FnEnds, written.first, written.last)
+                    e.name = decl.a
+                    self.pending = Some(e)
+                    false
+                } else if ty != want {
+                    var e = BodyError.new(Wrong.FnReturns, written.first, written.last)
+                    e.name = decl.a
+                    e.ty = want
+                    e.ty2 = ty
+                    if written.kind == NodeKind.ValueBlock { e.node = f.tree.number(self.part, written.a + written.b - 1) }
+                    self.pending = Some(e)
+                    false
+                } else {
+                    true
+                }
+            }
+        }
+        match self.pending {
+            Some(e) => self.record(e, NONE, NONE),
+            None => {}
+        }
+        self.pending = None
+        self.leave(0)
+        self.waiting.clear()
+        self.declared.clear()
+        self.loops.clear()
+        is_right
+    }
+
+    pub fn node(self, f: File, id: u32) -> tree.Node {
+        f.tree.node(self.part, id)
+    }
+
+    pub fn ty(self, id: u32) -> u32 {
+        self.body.nodes[checked id.to_usize()].ty
+    }
+
+    pub fn op(self, id: u32) -> Op {
+        self.body.nodes[checked id.to_usize()].op
+    }
+
+    // A node with the place of one of the syntax tree.
+    pub fn add(inout self, op: Op, a: u32, b: u32, ty: u32, at: tree.Node) -> u32 {
+        let ends = self.is_end(op, a, b)
+        let id = self.body.nodes.len().wrapping_to_u32()
+        self.body.nodes.push(hir.Node(op: op, a: a, b: b, ty: ty, first: at.first, last: at.last))
+        self.ends.push(ends)
+        id
+    }
+
+    fn is_end(self, op: Op, a: u32, b: u32) -> bool {
+        match op {
+            Op.Return => true,
+            Op.Break => true,
+            Op.Continue => true,
+            Op.CallBuiltin => a == names.ABORT,
+            Op.Loop => b == 0,
+            Op.Relaxed => self.ends[checked a.to_usize()],
+            Op.Block => {
+                let tail = self.body.number(a)
+                if tail != NONE && self.ends[checked tail.to_usize()] { return true }
+                for id in self.body.list(a + 1) { if self.ends[checked id.to_usize()] { return true } }
+                false
+            }
+            Op.If => {
+                let other = self.body.number(b + 1)
+                other != NONE && self.ends[checked self.body.number(b).to_usize()] && self.ends[checked other.to_usize()]
+            }
+            Op.Match => {
+                if self.ends[checked a.to_usize()] { return true }
+                for i in 0..self.body.number(b) { if !self.ends[checked self.body.number(b + 2 + 2 * i).to_usize()] { return false } }
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub fn push_extra(inout self, number: u32) -> u32 {
+        self.body.extra.push(number)
+        self.body.extra.len().wrapping_to_u32() - 1
+    }
+
+    // `[n, nodes]` of those that wait from `base` on.
+    pub fn end_list(inout self, base: usize) -> u32 {
+        let at = self.push_extra((self.waiting.len() - base).wrapping_to_u32())
+        for id in self.waiting[checked base..] { self.body.extra.push(id) }
+        self.waiting.truncate(base)
+        at
+    }
+
+    // A block with the statements that wait from `base` on.
+    pub fn end_block(inout self, base: usize, tail: u32, ty: u32, at: tree.Node) -> u32 {
+        let start = self.push_extra(tail)
+        let _ = self.end_list(base)
+        self.add(Op.Block, start, 0, ty, at)
+    }
+
+    // A new local that its name means until the block ends.
+    pub fn add_local(inout self, name: u32, ty: u32, flags: u32) -> u32 {
+        let id = self.body.locals.len().wrapping_to_u32()
+        self.body.locals.push(Local(name: name, ty: ty, flags: flags))
+        self.states.push(0)
+        if name != names.NO_NAME && name != names.UNDERSCORE {
+            self.hidden.push(Hidden(name: name, local: self.locals[checked name.to_usize()]))
+            self.locals[checked name.to_usize()] = id + 1
+        }
+        id
+    }
+
+    // The names that are in scope, for `leave`.
+    pub fn scope(self) -> usize {
+        self.hidden.len()
+    }
+
+    pub fn leave(inout self, scope: usize) {
+        while self.hidden.len() > scope {
+            let last = self.hidden.pop().unwrap()
+            self.locals[checked last.name.to_usize()] = last.local
+        }
+    }
+
+    pub fn find_local(self, name: u32) -> Option[u32] {
+        let found = self.locals[checked name.to_usize()]
+        if found == 0 { None } else { Some(found - 1) }
+    }
+
+    // The same for a name that is used there.
+    pub fn use_local(inout self, name: u32) -> Option[u32] {
+        let id = self.find_local(name)?
+        if self.states[checked id.to_usize()] & BROKEN != 0 { self.uses_broken = true }
+        self.states[checked id.to_usize()] |= READ
+        Some(id)
+    }
+
+    pub fn fail(inout self, e: BodyError) -> Fail {
+        self.pending = Some(e)
+        Fail.Reported
+    }
+
+    // An error that says nothing but its place.
+    pub fn wrong(inout self, kind: Wrong, at: tree.Node) -> Fail {
+        self.fail(BodyError.new(kind, at.first, at.last))
+    }
+
+    pub fn wrong_type(inout self, kind: Wrong, at: tree.Node, ty: u32) -> Fail {
+        var e = BodyError.new(kind, at.first, at.last)
+        e.ty = ty
+        self.fail(e)
+    }
+
+    pub fn wrong_name(inout self, kind: Wrong, at: tree.Node, name: u32) -> Fail {
+        var e = BodyError.new(kind, at.first, at.last)
+        e.name = name
+        self.fail(e)
+    }
+
+    // `from` and `to` are the tokens of the statement that ends with the error, or `NONE`.
+    pub fn record(inout self, e: BodyError, from: u32, to: u32) {
+        var with_place = e
+        with_place.row = self.body.row
+        with_place.from = from
+        with_place.to = to
+        self.errors.push(move with_place)
+    }
+
+    pub fn point(inout self) -> Point {
+        let at = Point(
+            hidden: self.hidden.len(), waiting: self.waiting.len(), declared: self.declared.len(), loops: self.loops.len(), flags: self.flags,
+            uses_broken: self.uses_broken,
+        )
+        self.uses_broken = false
+        at
+    }
+
+    // Ends the check of a statement or expression that began at `point`. `false` if it failed: its error is recorded then.
+    pub fn settle(inout self, point: Point, r: Result[u32, Fail], at: tree.Node) -> bool {
+        let uses_broken = self.uses_broken
+        self.uses_broken = point.uses_broken
+        match r {
+            Ok(_) => { if !uses_broken { return true } }
+            Err(Fail.Open) => { self.is_open = true }
+            Err(_) => {}
+        }
+        self.leave(point.hidden)
+        self.waiting.truncate(point.waiting)
+        self.declared.truncate(point.declared)
+        self.loops.truncate(point.loops)
+        self.flags = point.flags
+        match self.pending {
+            Some(e) => { if !uses_broken { self.record(e, at.first, at.last) } }
+            None => {}
+        }
+        self.pending = None
+        false
+    }
+
+    // Checks an expression only for its errors: something next to it failed already. `knows_type` is false if its type should have
+    // come from there.
+    pub fn look_for_errors(inout self, inout h: Heads, s: Sources, f: File, id: u32, want: u32, knows_type: bool) {
+        let point = self.point()
+        let r = self.expr(&h, s, f, id, want)
+        match self.pending {
+            Some(e) => { if !knows_type && reports.may_follow(e.kind) { self.pending = None } }
+            None => {}
+        }
+        let _ = self.settle(point, r, self.node(f, id))
+    }
+
+    // A `Block` or `ValueBlock`.
+    pub fn block(inout self, inout h: Heads, s: Sources, f: File, id: u32, want: u32) -> Result[u32, Fail] {
+        let block = self.node(f, id)
+        let scope = self.scope()
+        let (base, declared) = (self.waiting.len(), self.declared.len())
+        let tail = if block.kind == NodeKind.ValueBlock { f.tree.number(self.part, block.a + block.b - 1) } else { NONE }
+        let count = if tail == NONE { block.b } else { block.b - 1 }
+        var (failed, ends) = (false, false)
+        // The statement or value that never runs, because the one before it ends.
+        var never_runs = NONE
+        for i in 0..count {
+            let stmt = f.tree.number(self.part, block.a + i)
+            let skips = self.skips_branch
+            self.skips_branch = false
+            let before = self.waiting.len()
+            if !self.stmt_or_recover(&h, s, f, stmt) { failed = true }
+            // Where a branch was left out, another instance may go on.
+            if never_runs == NONE && !self.skips_branch {
+                for made in self.waiting[checked before..] { if self.ends[checked made.to_usize()] { ends = true } }
+                if ends && i + 1 < block.b { never_runs = f.tree.number(self.part, block.a + i + 1) }
+            }
+            if skips { self.skips_branch = true }
+        }
+        if never_runs != NONE {
+            let next = self.node(f, never_runs)
+            self.record(BodyError.new(Wrong.NeverRuns, next.first, next.last), NONE, NONE)
+            failed = true
+        }
+        if failed {
+            if tail != NONE { self.look_for_errors(&h, s, f, tail, want, true) }
+            self.leave(scope)
+            self.waiting.truncate(base)
+            self.declared.truncate(declared)
+            return Err(Fail.Reported)
+        }
+        var value = NONE
+        var ty = types.UNIT
+        if tail != NONE {
+            let point = self.point()
+            let r = self.owned(&h, s, f, tail, want, reports.TYPE)
+            if !self.settle(point, r, self.node(f, tail)) {
+                self.leave(scope)
+                self.waiting.truncate(base)
+                self.declared.truncate(declared)
+                return Err(Fail.Reported)
+            }
+            value = r?
+            ty = self.ty(value)
+        } else if want != NONE {
+            // A block that never reaches its end has whatever type is asked for.
+            for made in self.waiting[checked base..] { if self.ends[checked made.to_usize()] { ty = want } }
+        }
+        self.leave(scope)
+        let is_read = self.check_read(&h, s, f, declared)
+        self.declared.truncate(declared)
+        let _ = is_read?
+        Ok(self.end_block(base, value, ty, block))
+    }
+
+    // An expression whose value goes somewhere: it is copied, or moves there.
+    pub fn owned(inout self, inout h: Heads, s: Sources, f: File, id: u32, want: u32, what: u32) -> Result[u32, Fail] {
+        let made = self.expr(&h, s, f, id, want)?
+        self.consume_for(&h, s, f, made, id, want, what)
+    }
+
+    // A `String` that cannot be moved here, where a `Str` is needed, does not have to be moved.
+    pub fn consume_for(inout self, inout h: Heads, s: Sources, f: File, made: u32, id: u32, want: u32, what: u32) -> Result[u32, Fail] {
+        let r = self.consume(&h, s, made)
+        if r.is_ok() || want != types.STR { return r }
+        let item = h.pool.item(self.ty(made))
+        if item.kind != Kind.Declared || item.a != self.std.string { return r }
+        Err(self.mismatch(f, id, want, self.ty(made), what))
+    }
+
+    pub fn mismatch(inout self, f: File, id: u32, want: u32, found: u32, what: u32) -> Fail {
+        let at = self.node(f, id)
+        var e = BodyError.new(Wrong.Mismatch, at.first, at.last)
+        e.ty = want
+        e.ty2 = found
+        e.number = what
+        e.node = id
+        self.fail(e)
+    }
+
+    pub fn is_place(self, id: u32) -> bool {
+        match self.op(id) {
+            Op.Local => true,
+            Op.Index => true,
+            Op.Deref => true,
+            Op.CallPlace => true,
+            Op.Field => self.is_place(self.body.nodes[checked id.to_usize()].a),
+            _ => false,
+        }
+    }
+
+    // The value in a place moves out of it, if it is not `Copy`. What cannot move is an error of the check of moves.
+    pub fn consume(inout self, inout h: Heads, s: Sources, id: u32) -> Result[u32, Fail] {
+        if !self.is_place(id) { return Ok(id) }
+        let ty = self.ty(id)
+        match h.is_copy(s, ty) {
+            Answer.Yes => return Ok(id),
+            Answer.No => {}
+            _ => return Err(Fail.Open),
+        }
+        var at = id
+        while self.op(at) == Op.Field {
+            at = self.body.nodes[checked at.to_usize()].a
+            if self.has_own_drop(h, self.ty(at)) { return Err(Fail.Open) }
+        }
+        if self.op(at) != Op.Local || self.states[checked self.body.nodes[checked at.to_usize()].a.to_usize()] & BORROWED != 0 { return Err(Fail.Open) }
+        let place = self.body.nodes[checked id.to_usize()]
+        Ok(self.add(Op.Move, id, 0, ty, tree.Node(kind: NodeKind.Move, first: place.first, last: place.last, a: 0, b: 0)))
+    }
+
+    pub fn has_own_drop(self, h: Heads, ty: u32) -> bool {
+        let item = h.pool.item(ty)
+        item.kind == Kind.Declared && h.impls.of_trait(h.decls.std_item(names.DROP), item.a) != NONE
+    }
+}

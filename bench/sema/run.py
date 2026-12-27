@@ -73,8 +73,12 @@ def read_dump(path):
                 program.errors.append((rest[0], int(rest[1]), rest[2]))
             else:
                 state, what, file, start, end = rest
-                program.areas.append((state == 'open', what, file, int(start), int(end)))
+                program.areas.append((state, what, file, int(start), int(end)))
     return programs
+
+
+def code_of(error):
+    return re.match(r'ParseError \{ code: "(\w+)"', error[2])[1]
 
 
 def mistake(error):
@@ -82,18 +86,29 @@ def mistake(error):
     return re.match(r'ParseError \{ code: "\w+", message: "(?:[^"\\]|\\.)*"', error[2])[0]
 
 
+# The errors of jobs 18 to 21 and 23, about moves and loans. A body can be checked without them.
+LATER = {'E0010', 'E0011', 'E0035', 'E0040', 'E0041'}
+
+
 def difference(ks, rust):
-    """What is different, or None, and how many errors of Rust are open."""
+    """What is different, or None, and how many errors of Rust are open.
+
+    In a `typed` area an error of `LATER` is open, and Rust stops a statement there: KS may have more errors in it."""
     if ks.modules != rust.modules:
         return f'modules: KS {ks.modules}, Rust {rust.modules}', 0
     size = {f: max(b for _, _, g, _, b in ks.areas if g == f) for _, _, f, _, _ in ks.areas}
-    is_open = {}
+    is_open, moved = {}, set()
+    area_of = lambda file, at: [x for x in ks.areas if x[2] == file and (x[3] <= at < x[4] or at == x[4] == size[file])]
     for e in rust.errors:
         file, at, text = e
         # The places of the fixes too: each has to be one in the file of the error.
         if any(int(end) > size.get(file, int(end)) for end in re.findall(r'span: Span \{ start: \d+, end: (\d+)', text)):
             return f'a place that is not in its file: {e}', 0
-        is_open[e] = any(o and f == file and (a <= at < b or at == b == size[f]) for o, _, f, a, b in ks.areas)
+        areas = area_of(file, at)
+        is_later = code_of(e) in LATER and any(x[0] == 'typed' for x in areas)
+        is_open[e] = is_later or any(x[0] == 'open' for x in areas)
+        if is_later:
+            moved |= {x for x in areas if x[0] == 'typed'}
     known = set(ks.errors)
     if len(known) != len(ks.errors):
         return 'KS has an error twice', 0
@@ -111,6 +126,9 @@ def difference(ks, rust):
             continue
         if e not in is_open and (e[0], e[1], mistake(e)) in at:
             return f'KS has {e}, Rust {at[e[0], e[1], mistake(e)]}', 0
+        # Rust stops at the error about a move, and KS goes on in the same statement.
+        if e not in is_open and moved.intersection(area_of(e[0], e[1])):
+            continue
         if e not in is_open and mistake(e) not in later:
             return f'only in KS: {e}', 0
     if [e for e in ks.errors if e in is_open] != [e for e in rust.errors if e in known]:
@@ -554,6 +572,151 @@ def bound_programs():
     return {f'bench/sema/modules/bound{i:05}.ks': t for i, t in enumerate(texts)}
 
 
+BODY_FIXTURE = """use shapes
+type Plain { a: i64, name: String }
+@derive(Copy)
+type Small { a: i64 }
+type Slot[T] { value: T }
+type Closes { a: i64 }
+impl Drop for Closes { fn drop(inout self) {} }
+enum Tone { Low, High, Other(i64) }
+comptime let LIMIT: i64 = 3
+fn nothing() {}
+"""
+INTS = ['i64', 'i64', 'i32', 'u8', 'usize', 'i8', 'u128', 'i128', 'u32']
+
+
+class Bodies:
+    """Functions with statements that mostly fit together. `wrong` is how often one part does not."""
+
+    def __init__(self, r, wrong):
+        self.r, self.wrong, self.scopes, self.count = r, wrong, [], 0
+
+    def ty(self):
+        r = self.r
+        return r.choice(INTS + ['bool', 'bool', 'f64', 'f32', 'char', 'Str', '()']) if r.random() < 0.8 else r.choice(
+            ['String', 'Plain', 'Small', 'Closes', 'Tone', 'shapes.Point', 'List[i64]', 'Option[i64]', 'Result[i64, Str]', '(i64, bool)', '(String, u8)', 'Slot[i32]', 'Slice[u8]', 'fn(i64) -> bool'])
+
+    def names(self, ty):
+        return [n for scope in self.scopes for n, t in scope if t == ty]
+
+    def value(self, ty, depth):
+        r = self.r
+        if r.random() < self.wrong:
+            kind = r.random()
+            if kind < 0.15:
+                return r.choice(['gone', 'nothing', 'Low', 'Other', 'red', 'LIMIT', '3q8', '1.5f16', '300u8', '-1u8', '129i8', '-128i8', '-129i8', 'f"{1}"', 'Some', 'None', 'Arc', 'shapes'])
+            if kind < 0.7:
+                ty = self.ty()
+        names = self.names(ty)
+        if names and r.random() < 0.45:
+            return r.choice(names)
+        if depth and r.random() < 0.18 and ty != '()':
+            return f'if {self.value("bool", depth - 1)} {{ {self.value(ty, depth - 1)} }} else {{ {self.value(ty, depth - 1)} }}'
+        if depth and r.random() < 0.05:
+            return r.choice(['', '', 'unsafe ', 'relaxed ']) + self.block(ty, depth - 1, 1)
+        if depth and r.random() < 0.02:
+            return f'checked {self.value(ty, 0)}'
+        if ty in INTS:
+            if depth and r.random() < 0.55:
+                op = r.choice(['+', '-', '*', '/', '%', '&', '|', '^', '<<', '>>'])
+                right = self.value(r.choice(INTS) if op in ('<<', '>>') and r.random() < 0.4 else ty, depth - 1)
+                if op in ('<<', '>>') and r.random() < 0.6:
+                    right = str(r.choice([0, 1, 3, 7, 8, 31, 32, 64, 127, 128]))
+                return f'({self.value(ty, depth - 1)} {op} {right})'
+            if depth and r.random() < 0.15 and ty != 'u8':
+                return r.choice('-!') + self.value(ty, depth - 1)
+            return r.choice(['0', '1', '2', '7', '100', '127', '128', '255', '256', '65_536', '0xFF', '1' + ty, '3' + ty, '9223372036854775808'][:r.choice([4, 6, 8, 14])])
+        if ty == 'bool':
+            if depth and r.random() < 0.7:
+                if r.random() < 0.35:
+                    return f'({self.value("bool", depth - 1)} {r.choice(["&&", "||", "==", "!=", "&", "|", "^", "<"])} {self.value("bool", depth - 1)})'
+                of = r.choice(INTS + ['f64', 'char', 'f32']) if r.random() < 0.97 else 'Str'
+                left = self.value(of, depth - 1)
+                right = left if r.random() < 0.08 else self.value(of, depth - 1)
+                return f'({left} {r.choice(["==", "!=", "<", "<=", ">", ">="])} {right})'
+            return '!' + self.value('bool', depth - 1) if depth and r.random() < 0.3 else r.choice(['true', 'false'])
+        if ty in ('f64', 'f32'):
+            if depth and r.random() < 0.5:
+                return f'({self.value(ty, depth - 1)} {r.choice("+-*/%")} {self.value(ty, depth - 1)})'
+            return '-' + self.value(ty, depth - 1) if depth and r.random() < 0.1 else r.choice(['0.0', '1.5', '2.25e3', '0.1', '1.0f64', '3.5f32'][:r.choice([4, 4, 6])])
+        if ty == 'char':
+            return r.choice(["'a'", "'b'", "'\\n'", "'\u00e9'"])
+        if ty == 'Str':
+            return r.choice(['"a"', '"some text"', '""', '"\\n"'])
+        if ty == '()':
+            return '()'
+        return r.choice(names) if names else self.value(r.choice(INTS), 0)
+
+    def block(self, ty, depth, most):
+        """A block in one line. `ty` is that of its last expression, or `None`."""
+        self.scopes.append([])
+        lines = [self.stmt(depth) for _ in range(self.r.randint(0, most))]
+        if ty is not None:
+            lines.append(self.value(ty, depth))
+        self.scopes.pop()
+        return '{ ' + '; '.join(lines) + ' }'
+
+    def stmt(self, depth):
+        r = self.r
+        kind = r.random()
+        if kind < 0.6:
+            ty = self.ty()
+            while ty not in INTS + ['bool', 'f64', 'f32', 'char', 'Str', '()'] and not self.names(ty):
+                ty = self.ty()
+            value = self.value(ty, depth)
+            known = [n for scope in self.scopes for n, _ in scope]
+            self.count += 1
+            name = r.choice(known) if known and r.random() < 0.06 else '_' if r.random() < 0.12 else 'Some' if r.random() < self.wrong / 8 else f'{"_" if r.random() < 0.05 else ""}v{self.count}'
+            written = f': {ty}' if ty in INTS[2:] + ['f32'] or r.random() < 0.4 else ''
+            self.scopes[-1].append((name, ty)) if name != '_' else None
+            return f'{r.choice(["let", "let", "let", "var"])} {name}{written} = {value}'
+        if kind < 0.66:
+            pair = self.names('(i64, bool)') + self.names('(String, u8)')
+            if pair or r.random() < self.wrong:
+                names = r.choice([['x', 'y'], ['x', 'y'], ['_', 'y'], ['x', '_'], ['x', 'x'], ['x', 'y', 'z']] if r.random() < 2 * self.wrong else [['p', 'q'], ['_', 'q']])
+                of = r.choice(pair) if pair else self.value('i64', 1)
+                return f'{r.choice(["let", "var"])} ({", ".join(names)}) = {of}'
+        if kind < 0.7 + self.wrong / 4:
+            return self.value(self.ty(), depth)
+        if kind < 0.74:
+            return f'return {self.value(self.result, depth)}' if self.result != '()' or r.random() < 0.1 else 'return'
+        if not depth:
+            return 'let _ = 1'
+        if kind < 0.9:
+            tail = f' else {self.block(None, depth - 1, 2)}' if r.random() < 0.4 else ''
+            if r.random() < 0.25:
+                tail = f' else if {self.value("bool", 1)} {self.block(None, depth - 1, 2)}{tail}'
+            return f'if {self.value("bool", depth)} {self.block(None, depth - 1, 2)}{tail}'
+        return r.choice(['', 'unsafe ', 'relaxed ']) + self.block(None, depth - 1, 2) if r.random() < 0.8 else 'let _ = 2'
+
+    def function(self, number, most):
+        r = self.r
+        self.scopes, self.result = [[]], self.ty() if r.random() < 0.7 else '()'
+        if r.random() < 0.02:
+            self.result = 'Never'
+        given = [self.ty() for _ in range(r.randint(0, 5))] + ([self.result] if r.random() < 0.7 and self.result != 'Never' else [])
+        params = []
+        for i, ty in enumerate(given):
+            self.scopes[0].append((f'a{i}', ty))
+            params.append(f'{r.choice(["", "", "", "move ", "inout "])}a{i}: {ty}')
+        lines = [self.stmt(r.randint(0, 3)) for _ in range(r.randint(0, most))]
+        if self.result != '()':
+            lines.append(self.value(self.result, r.randint(0, 2)))
+        head = f'{"unsafe " if r.random() < 0.05 else ""}fn f{number}({", ".join(params)}) -> {self.result} {{'
+        return '\n    '.join([head, *lines]) + '\n}'
+
+
+def hir_programs():
+    """Functions with literals, variables, operators, blocks, `if` and `return`."""
+    r = random.Random(7)
+    texts = []
+    for i in range(6000):
+        bodies = Bodies(r, 0 if i % 3 == 0 else 0.02 if i % 3 == 1 else 0.08)
+        texts.append(BODY_FIXTURE + '\n'.join(bodies.function(n, r.choice([1, 2, 6])) for n in range(r.randint(1, 4))) + '\nfn main() {}\n')
+    return {f'bench/sema/modules/body{i:05}.ks': t for i, t in enumerate(texts)}
+
+
 def heads(mutants):
     build()
     os.chdir(parser.ROOT)
@@ -621,6 +784,7 @@ def inputs_of(mutants):
     inputs['impls'] = impl_programs()
     inputs['signatures'] = signature_programs()
     inputs['bounds'] = bound_programs()
+    inputs['bodies'] = hir_programs()
     return inputs
 
 
@@ -646,14 +810,14 @@ def compare(mutants):
                     with open(os.path.join(folder, at.replace('/', '-').removesuffix('.ks') + '.ks'), 'w', encoding='utf-8', newline='') as f:
                         f.write(text)
                 continue
-            count['open' if any(x[0] for x in a.areas) else 'same'] += 1
+            count['open' if any(x[0] == 'open' for x in a.areas) else 'same'] += 1
             count['modules'] += len(b.modules) > 1
             count['errors'] += len(b.errors)
             count['open errors'] += missing
             count['only in std'] += bool(b.errors) and all(e[0] == 'std' for e in b.errors)
-            for is_open, kind, *_ in a.areas:
+            for state, kind, *_ in a.areas:
                 areas[kind] += 1
-                done[kind] += not is_open
+                done[kind] += state != 'open'
         total += count
         print(f'{name}: {show(count)}', flush=True)
     print(f'all: {show(total)}')
