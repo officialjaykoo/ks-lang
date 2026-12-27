@@ -55,7 +55,7 @@ impl Heads {
                 self.push_function("fn(", item, from, s, all, &buf)
                 push_marks(item.a, " + ", &buf)
             }
-            Kind.Param => buf.push_str(all.name(self.param_name(s, item))),
+            Kind.Param => buf.push_str(if self.callable_of(s, ty) == NONE { all.name(self.param_name(s, item)) } else { "fn" }),
             Kind.Member => {
                 self.push_type(item.a, from, s, all, &buf)
                 buf.write_format(f".{all.name(item.b)}")
@@ -79,6 +79,9 @@ impl Heads {
                     buf.push(']')
                 }
             }
+            // Rust has a number for each. This one only tells them apart.
+            Kind.Closure => buf.write_format(f"closure#{item.a}"),
+            Kind.FnItem => buf.write_format(f"fn#{item.a}"),
             _ => buf.push('_'),
         }
     }

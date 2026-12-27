@@ -747,24 +747,11 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             return self.check_expr(&expr(ExprKind::Block(block)), None);
         }
         let place = self.check_place(callee)?;
-        let (ty, element) = (place.ty.clone(), place.clone());
+        let ty = place.ty.clone();
         let Some(call) = self.try_call_place("fn value", place, args, span)? else {
             let ty = ty.display(&self.mono.structs, &self.mono.enums);
             return Err(err(format!("cannot call a value of type `{ty}`"), span));
         };
-        // A plain function is known from its type, but the index must still be checked.
-        if matches!(ty, Ty::FnItem(_)) {
-            let local_id = self.add_local("__fn".into(), ty.clone(), false, false);
-            let read = HirExpr { kind: HirExprKind::Place(element), ty, span: callee.span };
-            let ty = call.ty.clone();
-            let block = HirBlock {
-                stmts: vec![HirStmt::Let { local_id, value: read }],
-                tail: Some(Box::new(call)),
-                ty: ty.clone(),
-                partial_drops: Vec::new(),
-            };
-            return Ok(HirExpr { kind: HirExprKind::Block(block), ty, span });
-        }
         Ok(call)
     }
 
@@ -808,14 +795,29 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             }
             Ty::FnItem(fid) => {
                 let sig = self.mono.fn_sigs[fid].clone();
-                Ok(Some(self.check_call_with_sig(
+                let call = self.check_call_with_sig(
                     name,
                     HirCallee::Fn(fid),
                     &sig.params,
                     sig.ret_ty,
                     args,
                     span,
-                )?))
+                )?;
+                if !runs_something(&place) {
+                    return Ok(Some(call));
+                }
+                // The function is known from the type, but the index must still be checked.
+                let (ty, place_span) = (place.ty.clone(), place.span);
+                let local_id = self.add_local("__fn".into(), ty.clone(), false, false);
+                let read = HirExpr { kind: HirExprKind::Place(place), ty, span: place_span };
+                let ty = call.ty.clone();
+                let block = HirBlock {
+                    stmts: vec![HirStmt::Let { local_id, value: read }],
+                    tail: Some(Box::new(call)),
+                    ty: ty.clone(),
+                    partial_drops: Vec::new(),
+                };
+                Ok(Some(HirExpr { kind: HirExprKind::Block(block), ty, span }))
             }
             Ty::BoxedFn { params, ret, .. } => {
                 if args.len() != params.len() {
@@ -1293,5 +1295,14 @@ pub(super) fn collect_free_vars_expr(expr: &Expr, bound: &mut HashSet<String>, o
             }
         }
         _ => {}
+    }
+}
+
+/// Whether reading the place checks an index or calls something.
+fn runs_something(place: &HirPlace) -> bool {
+    match &place.kind {
+        HirPlaceKind::Index { .. } | HirPlaceKind::Call { .. } => true,
+        HirPlaceKind::Local(_) => false,
+        HirPlaceKind::Field { base, .. } | HirPlaceKind::TupleIndex { base, .. } | HirPlaceKind::DerefCapture(base) => runs_something(base),
     }
 }

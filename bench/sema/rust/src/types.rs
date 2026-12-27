@@ -3,7 +3,8 @@
 //!
 //!     type main::P[i64, Array[Str, 4usize]]     a `type` or `enum`, with its module; one in std is in `std`
 //!     fn[i64, Str]  cfn[..]  box+Sync[..]       the result first, then the parameters
-//!     closure NAME  item NAME                   numbers in Rust. The name is that of the function in the program
+//!     closure NAME  item NAME                   numbers in Rust. The name is that of the function in the program. In the text of
+//!                                               `hir_text.rs` it is where a closure starts, or the function with its arguments
 //!     -1i64  f64:3ff8000000000000  char:97  "a\n"
 //!     values[1i64, "a"]  array[..]  value[type main::P, ..]  variant 2[type main::E, ..]
 
@@ -16,6 +17,10 @@ pub struct Types<'a> {
     hir: &'a HirModule,
     modules: Vec<&'a str>,
     seen: HashSet<Ty>,
+    /// Whether closures and functions have names that KS can know.
+    by_place: bool,
+    /// By the number of a function, its module, name and arguments.
+    functions: HashMap<usize, &'a (usize, String, Vec<Ty>)>,
     /// In the order of `seen`, what is inside first.
     pub texts: Vec<String>,
 }
@@ -33,7 +38,7 @@ impl<'a> Types<'a> {
     /// `modules` are the names of the modules of the program.
     pub fn of(hir: &'a HirModule, modules: &[&'a str]) -> Self {
         let modules = ["std"].iter().chain(modules).copied().collect();
-        let mut types = Types { hir, modules, seen: HashSet::new(), texts: Vec::new() };
+        let mut types = Types { hir, modules, seen: HashSet::new(), by_place: false, functions: hir.origins.functions.iter().map(|(of, id)| (*id, of)).collect(), texts: Vec::new() };
         for f in &hir.functions {
             f.params.iter().for_each(|p| types.add(&p.ty));
             f.locals.iter().for_each(|l| types.add(&l.ty));
@@ -92,6 +97,21 @@ impl<'a> Types<'a> {
         lines.extend(types.map(|t| format!("drop {}\t{}", self.text(t), if hir.ty_needs_drop(t) { "yes" } else { "no" })));
         lines.sort();
         lines
+    }
+
+    pub fn by_place(mut self) -> Self {
+        self.by_place = true;
+        self
+    }
+
+    /// The function `id` with its arguments: `module::name`, `module::Type__method`, or `of module::Trait.method TYPE`.
+    pub fn function(&self, id: usize) -> String {
+        let listed = |args: &[Ty]| if args.is_empty() { String::new() } else { format!("[{}]", self.all(args).join(", ")) };
+        if let Some(m) = self.hir.origins.trait_methods.get(&id) {
+            return format!("of {}::{}.{} {}{}", self.module(m.of.0), m.of.1, m.name, self.text(&m.ty), listed(&m.args));
+        }
+        let (module, name, args) = self.functions[&id];
+        format!("{}::{name}{}", self.module(*module), listed(args))
     }
 
     /// Checks that the text says as much as the type does.
@@ -170,6 +190,11 @@ impl<'a> Types<'a> {
             Ty::CFn { params, ret } => call("cfn", params, ret),
             Ty::FnSig { params, ret } => call("fn", params, ret),
             Ty::BoxedFn { params, ret, marks } => call(&format!("box{}", marks.text().replace(' ', "")), params, ret),
+            Ty::Closure(id) if self.by_place => {
+                let f = &self.hir.functions[self.hir.closures[*id].call_fn_id];
+                format!("closure {}@{}[]", self.modules[f.mod_idx.map_or(0, |i| i + 1)], f.span.start)
+            }
+            Ty::FnItem(id) if self.by_place => format!("item {}[]", self.function(*id)),
             Ty::Closure(id) => listed(&format!("closure {}", self.hir.functions[self.hir.closures[*id].call_fn_id].name), Vec::new()),
             Ty::FnItem(id) => listed(&format!("item {}", self.hir.functions[*id].name), Vec::new()),
             Ty::Struct(id) => self.declared(&self.hir.origins.structs[*id]),

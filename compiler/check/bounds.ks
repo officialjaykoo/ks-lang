@@ -119,6 +119,22 @@ pub fn is_exclusive(inout h: Heads, s: Sources, ty: u32) -> Result[bool, Fail] {
     Ok(false)
 }
 
+// Whether a value of the type is the only one that may change something, so that it cannot be copied into a closure. A closure is one
+// if it took such a value.
+pub fn holds_exclusive(inout h: Heads, s: Sources, ty: u32) -> Result[bool, Fail] {
+    if h.pool.item(ty).kind == Kind.InoutPlace { return Ok(true) }
+    if h.pool.item(ty).kind != Kind.Closure { return Ok(h.is_second_class(s, ty)? && is_exclusive(&h, s, ty)?) }
+    let taken = match h.closure(s, ty) {
+        Some(info) => info.taken,
+        None => return Err(Fail.Open),
+    }
+    for i in 0..h.pool.list(h.pool.item(taken)).len() {
+        let part = h.pool.list(h.pool.item(taken))[checked i]
+        if holds_exclusive(&h, s, part)? { return Ok(true) }
+    }
+    Ok(false)
+}
+
 // `Sendable` or `Sync`: from the `unsafe impl`, or if everything in the type has it.
 fn has_marker(inout h: Heads, s: Sources, of: u32, lang: u32, ty: u32, inout seen: List[u64]) -> Result[bool, Fail] {
     let item = h.pool.item(ty)
@@ -127,6 +143,7 @@ fn has_marker(inout h: Heads, s: Sources, of: u32, lang: u32, ty: u32, inout see
         Kind.Simd => return Ok(true),
         Kind.Mask => return Ok(true),
         Kind.CFnType => return Ok(true),
+        Kind.FnItem => return Ok(true),
         Kind.BoxedFn => return Ok(item.a & (if lang == names.SYNC { SYNC_MARK } else { SENDABLE_MARK }) != 0),
         Kind.Tuple => return all_have(&h, s, of, ty, &seen),
         Kind.Array => return has_trait(&h, s, of, item.a, &seen),

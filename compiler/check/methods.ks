@@ -156,7 +156,10 @@ impl Checker {
             Some(n) => {
                 if variant.is_some() { return self.made(&h, s, f, id, calls.Made(row: row, variant: variant), n, c.from, c.count, want) }
                 if row != NONE {
-                    if self.may_box_closure(h, s, f, c, row, n, want) { return Err(Fail.Open) }
+                    if self.may_box_closure(h, s, f, c, row, n, want) {
+                        let ty = if n.count == 1 { h.with_nodes(s, f, self.place(), node.a, row, n.from, 1)? } else { want }
+                        return self.box_closure(&h, s, f, node, self.given(f, f.tree.number(self.part, c.from)).value, ty)
+                    }
                     match self.type_call(&h, s, f, c, row, n, want)? {
                         Some(made) => return Ok(made),
                         None => { if c.name != names.DROP_METHOD { return Err(self.no_function(node, c.name, row, row)) } }
@@ -283,7 +286,7 @@ impl Checker {
         if id == NONE || has_self(h, s, id) { return Ok(None) }
         if h.decls.module(h.decls.rows[checked row.to_usize()]) == STD && c.name == names.NEW { self.check_makes_io(h, s, f, c, row)? }
         var method = Method(row: id, of: NONE, imp: h.decls.rows[checked id.to_usize()].owner, own: NONE)
-        if calls.has_later_params(h, s, id) { return Err(Fail.Open) }
+        if calls.has_later_params(h, s, id) || h.fn_params(s, id) > 0 { return Err(Fail.Open) }
         let (before, base) = (self.counts(), self.waiting.len())
         let count = calls.type_params(h, s, row)
         let is_inferred = n.count == 0 && count > 0
@@ -314,7 +317,10 @@ impl Checker {
         let name = h.decls.rows[checked of.to_usize()].name
         if name != names.BLOCKING_IO && name != names.IOCP_IO { return Ok(()) }
         let row = h.decls.rows[checked self.body.row.to_usize()]
-        if row.owner == NONE && ((row.name == names.MAIN && self.module == 1) || h.has_attribute(s, self.body.row, names.TEST)) { return Ok(()) }
+        if row.owner == NONE && ((row.name == names.MAIN && self.module == 1) || h.has_attribute(s, self.body.row, names.TEST)) {
+            self.makes_io = true
+            return Ok(())
+        }
         Err(self.wrong_name(Wrong.MakesIo, self.node(f, c.id), name))
     }
 
@@ -336,7 +342,8 @@ impl Checker {
         let (own, peeked) = self.type_args(&h, s, f, self.node(f, c.id), of, by, calls.Written(types_from: c.types_from, types: c.types, from: c.from, count: c.count), want)?
         // What the result is then is not known here.
         method.own = own
-        if self.lends(&h, s, own)? { self.check_lent(&h, s, method.row, own, lookup.subst(h, method, ty))? }
+        let (written, hidden) = h.own_params(s, method.row)
+        if self.lends(&h, s, own, written + hidden)? { self.check_lent(&h, s, method.row, own, lookup.subst(h, method, ty))? }
         Ok(peeked)
     }
 
@@ -432,9 +439,6 @@ impl Checker {
             Kind.Simd => return Err(Fail.Open),
             Kind.Mask => return Err(Fail.Open),
             Kind.Ptr => return self.ptr_method(&h, s, f, c, made),
-            Kind.Closure => return Err(Fail.Open),
-            Kind.FnItem => return Err(Fail.Open),
-            Kind.BoxedFn => return Err(Fail.Open),
             Kind.CFnType => return Err(Fail.Open),
             _ => {}
         }
@@ -443,7 +447,12 @@ impl Checker {
             match h.member_of(s, item.a, c.name) {
                 Some(field) => {
                     let of = h.field(s, ty, field.number.to_usize())?
-                    if calls.is_callable(h.pool.item(of).kind) || c.types == 1 { return Err(Fail.Open) }
+                    if h.is_callable(s, of) || c.types == 1 {
+                        match self.call_field(&h, s, f, c, made)? {
+                            Some(called) => return Ok(called),
+                            None => {}
+                        }
+                    }
                 }
                 None => {}
             }
@@ -463,7 +472,7 @@ impl Checker {
         for i in 0..c.types { let _ = h.argument(s, f, self.place(), f.tree.number(self.part, c.types_from + i))? }
         if (!is_own && method.of != NONE) || method.row == NONE {
             // Those that every iterator has take functions.
-            if is_iter_method(c.name) && bounds.implements(&h, s, h.decls.std_item(names.ITER_TRAIT), ty)? { return Err(Fail.Open) }
+            if is_iter_method(c.name) && bounds.implements(&h, s, h.decls.std_item(names.ITER_TRAIT), ty)? { return self.iter_call(&h, s, f, c, made, want) }
         }
         match found {
             Found.Several(_) => {
@@ -502,6 +511,23 @@ impl Checker {
             e.number = 1
         }
         Err(self.fail(e))
+    }
+
+    // `x.f(..)` or `x.fs[i](..)` for a field, or `None` if that is no function.
+    fn call_field(inout self, inout h: Heads, s: Sources, f: File, c: Written, made: u32) -> Result[Option[u32], Fail] {
+        let node = self.node(f, c.id)
+        // Unlike what `make()` returns, a function in a new value cannot be called, but one in a field or an element of it can.
+        var whole = self.node(f, c.base)
+        while whole.kind == NodeKind.TupleField { whole = self.node(f, whole.a) }
+        let is_part = whole.kind == NodeKind.Field || whole.kind == NodeKind.Index
+        if self.op(made) != Op.Deref && !is_part && !(self.is_place(made) && self.is_storage(made)) { return Err(self.wrong(Wrong.NoPlace, whole)) }
+        let base = if is_part && self.is_place(made) { made } else { self.kept(&h, s, made)? }
+        let place = self.field(&h, s, base, tree.Node(kind: NodeKind.Field, first: node.first, last: node.last, a: c.base, b: c.name))?
+        if h.is_callable(s, self.ty(place)) { return self.call_place(&h, s, f, node, c.name, place, c.from, c.count) }
+        match self.called_element(&h, s, f, node, place, f.tree.number(self.part, c.types_from))? {
+            Some(element) => Ok(Some(self.call_of(&h, s, f, node, element, c.from, c.count)?)),
+            None => Ok(None),
+        }
     }
 
     // Whether `.iter()` of a type of std is what was meant.
@@ -599,7 +625,7 @@ impl Checker {
             }
             None => {}
         }
-        self.args(&h, s, f, node, Callee(name: c.name, row: method.row, at: Some(at), count: params, only: NONE, types: types.wrapping_to_u32(), skip: skip), c.from, c.count, peeked)?
+        self.args(&h, s, f, node, Callee(name: c.name, row: method.row, at: Some(at), count: params, only: NONE, types: types.wrapping_to_u32(), skip: skip, closure: NONE), c.from, c.count, peeked)?
         let result = self.waiting[checked types]
         let start = self.end_list(base)
         self.waiting.truncate(types)
@@ -622,7 +648,7 @@ impl Checker {
                 if self.op(place) == Op.Index && self.has_columns(h, s, self.ty(self.body.node(place).a)) { return Err(self.wrong_name(Wrong.WholeReceiver, at, c.name)) }
                 self.check_writable(h, f, place, c.base, at)?
                 let root = self.start_of(place)
-                if root.op == Op.Local && self.body.locals[checked root.a.to_usize()].flags & hir.IS_VAR == 0 {
+                if root.op == Op.Local && self.body.locals[checked root.a.to_usize()].flags & hir.IS_VAR == 0 && !self.check_captured(h, place, at)? {
                     let local = self.body.locals[checked root.a.to_usize()]
                     var e = BodyError.new(Wrong.ImmutableReceiver, at.first, at.last)
                     e.name = local.name
@@ -753,7 +779,7 @@ fn has_self(h: Heads, s: Sources, row: u32) -> bool {
 // Whether a method has type parameters of its own, also as `io: Io`.
 fn has_own_params(h: Heads, s: Sources, row: u32) -> bool {
     let (written, hidden) = h.own_params(s, row)
-    written + hidden > 0
+    written + hidden + h.fn_params(s, row) > 0
 }
 
 // Whether the type of an impl has the parameters of the impl as its arguments, in their order.

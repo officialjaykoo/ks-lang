@@ -127,7 +127,7 @@ impl Checker {
         let made = self.expr_value(&h, s, f, id, want)?
         if self.ends_here(made) { return Ok(self.never_as(&h, made, if want == NONE { types.UNIT } else { want })) }
         let node = self.body.node(made)
-        if node.op != Op.Call && node.op != Op.Try && node.op != Op.CallBuiltin { return Ok(made) }
+        if node.op != Op.Call && node.op != Op.CallValue && node.op != Op.Try && node.op != Op.CallBuiltin { return Ok(made) }
         // A function that returns a place.
         let item = h.pool.item(node.ty)
         if !types.is_place(item.kind) { return Ok(made) }
@@ -216,6 +216,8 @@ impl Checker {
             NodeKind.Array => self.array(&h, s, f, node, want),
             NodeKind.StructLit => self.struct_node(&h, s, f, id, node, want),
             NodeKind.Call => self.call(&h, s, f, id, node, want),
+            NodeKind.CallValue => self.call_value(&h, s, f, node),
+            NodeKind.Closure => self.closure(&h, s, f, id, want),
             NodeKind.MethodCall => self.method_call(&h, s, f, id, node, want),
             NodeKind.Move => {
                 let made = self.expr(&h, s, f, node.a, want)?
@@ -263,7 +265,7 @@ impl Checker {
         Ok(made)
     }
 
-    fn name(inout self, inout h: Heads, s: Sources, f: File, id: u32, node: tree.Node, want: u32) -> Result[u32, Fail] {
+    pub fn name(inout self, inout h: Heads, s: Sources, f: File, id: u32, node: tree.Node, want: u32) -> Result[u32, Fail] {
         let name = node.a
         match self.use_local(name) {
             Some(id) => return self.local_place(h, id, node),
@@ -284,8 +286,11 @@ impl Checker {
             e.other = of
             return Err(self.fail(e))
         }
-        // A function that is a value.
-        if self.names_function(h, name) { return Err(Fail.Open) }
+        let row = h.find_fn(s, self.place(), id, name, names.NO_NAME)?
+        if row != NONE {
+            let made = self.fn_value(&h, s, node, row, want)?
+            if made != NONE { return Ok(made) }
+        }
         Err(self.wrong_name(Wrong.Undefined, node, name))
     }
 
@@ -300,18 +305,6 @@ impl Checker {
         let item = h.pool.item(ty)
         if types.is_place(item.kind) { return Ok(self.add(Op.Deref, made, 0, item.a, node)) }
         Ok(made)
-    }
-
-    // Whether the name is that of a function that the module sees.
-    fn names_function(self, h: Heads, name: u32) -> bool {
-        let own = h.decls.item(self.module, name)
-        if own != NONE && h.decls.rows[checked own.to_usize()].kind == NodeKind.Fn { return true }
-        match h.decls.used(self.module, name) {
-            decls.Target.Row(row) => { if h.decls.rows[checked row.to_usize()].kind == NodeKind.Fn { return true } }
-            _ => {}
-        }
-        let found = h.decls.std_item(name)
-        found != NONE && h.decls.rows[checked found.to_usize()].kind == NodeKind.Fn
     }
 
     fn unary(inout self, inout h: Heads, s: Sources, f: File, id: u32, node: tree.Node, want: u32) -> Result[u32, Fail] {

@@ -48,7 +48,7 @@ impl Checker {
         if self.holds_guard(&h, s, ty)? { return Err(self.wrong_type(Wrong.GuardDropped, at, ty)) }
         let item = h.pool.item(ty)
         if item.kind == Kind.Declared && item.a == self.std.result { return Err(self.wrong_type(Wrong.UnusedResult, at, ty)) }
-        if item.kind == Kind.FnItem || item.kind == Kind.Closure { return Err(self.wrong(Wrong.UnusedFn, at)) }
+        if item.kind == Kind.FnItem || item.kind == Kind.Closure || h.callable_of(s, ty) != NONE { return Err(self.wrong(Wrong.UnusedFn, at)) }
         var e = BodyError.new(Wrong.Unused, at.first, at.last)
         e.ty = ty
         if at.kind == NodeKind.EqualTo { e.number = mistakes.EQUAL }
@@ -198,6 +198,7 @@ impl Checker {
             Op.Char => true,
             Op.Str => true,
             Op.Unit => true,
+            Op.CallBuiltin => self.is_sort_kind(node.a),
             Op.Checked => self.is_literal(node.a),
             Op.Neg => self.is_literal(node.a),
             Op.Not => self.is_literal(node.a),
@@ -215,6 +216,7 @@ impl Checker {
             Op.Bool => return Some(node.a.to_u128()),
             Op.Char => return Some(node.a.to_u128()),
             Op.Int => return Some(self.int_lit(f, node.last).value),
+            Op.CallBuiltin => return Some(self.body.number(node.b + 2).to_u128()),
             Op.Neg => return if exprs.is_int(node.ty) { Some(wrapped(0u128 - self.value(f, node.a)?, node.ty)) } else { None },
             Op.Not => {
                 let bits = self.value(f, node.a)?

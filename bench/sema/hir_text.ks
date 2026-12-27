@@ -342,6 +342,19 @@ impl Writer {
                 self.buf.push(']')
                 self.all(reader, file, part, body, body.list(node.b + 1))
             }
+            Op.CallValue => {
+                let callee = reader.heads.pool.item(body.node(node.a).ty)
+                // Of a function that is known, the value is only read if that checks or calls something.
+                if callee.kind == Kind.FnItem && !runs_something(body, node.a) {
+                    self.buf.push_str("call ")
+                    reader.push_function(body.node(node.a).ty, &self.buf)
+                } else {
+                    self.one("call_value ", reader, file, part, body, node.a)
+                }
+                self.all(reader, file, part, body, body.list(node.b))
+            }
+            Op.Closure => self.closure(reader, file, part, body, node),
+            Op.BoxClosure => self.one("box ", reader, file, part, body, node.a),
             Op.If => {
                 self.one("if ", reader, file, part, body, node.a)
                 self.buf.push(' ')
@@ -385,6 +398,34 @@ impl Writer {
         self.end(reader, file, part, node)
     }
 
+    fn closure(inout self, reader: Reader, file: File, part: Part, body: Body, node: Node) {
+        self.buf.push_str("closure [")
+        let first = body.number(node.b)
+        let captures = body.list(node.b + 2)
+        for (i, made) in captures.iter().enumerate() {
+            if i > 0 { self.buf.push_str(", ") }
+            let local = first + i.wrapping_to_u32()
+            let flags = body.locals[checked local.to_usize()].flags
+            let from = body.node(made)
+            let is_own = flags & (hir.IS_MOVE | hir.IS_COPIED) != 0
+            self.buf.push_str(if from.op == Op.Move { "move " } else if is_own { "copy " } else if flags & hir.IS_INOUT != 0 { "inout " } else { "let " })
+            self.local(reader, body, local)
+            self.buf.push_str(" = (")
+            self.local(reader, body, if from.op == Op.Move { body.node(from.a).a } else { from.a })
+            self.end(reader, file, part, from)
+        }
+        self.buf.push_str("] ")
+        let params = first + captures.len().wrapping_to_u32()
+        for i in 0..body.number(node.b + 3 + captures.len().wrapping_to_u32()) {
+            self.buf.push_str(if body.locals[checked (params + i).to_usize()].flags & hir.IS_INOUT != 0 { "inout " } else { "let " })
+            self.local(reader, body, params + i)
+            self.buf.push_str("; ")
+        }
+        self.buf.push_str("-> ")
+        reader.push_text(body.node(node.a).ty, &self.buf)
+        self.one(" ", reader, file, part, body, node.a)
+    }
+
     fn end(inout self, reader: Reader, file: File, part: Part, node: Node) {
         self.buf.push_str("):")
         reader.push_text(node.ty, &self.buf)
@@ -417,5 +458,16 @@ impl Writer {
             let lit = if is_inner { file.inner.strs[checked at] } else { file.tokens.strs[checked at] }
             type_text.push_quoted(if is_inner { file.inner.str_text(lit, file.src.as_str()) } else { file.tokens.str_text(lit, file.src.as_str()) }, &self.buf)
         }
+    }
+}
+
+// Whether reading the place checks an index or calls something.
+fn runs_something(body: Body, id: u32) -> bool {
+    let node = body.node(id)
+    match node.op {
+        Op.Local => false,
+        Op.Field => runs_something(body, node.a),
+        Op.Deref => runs_something(body, node.a),
+        _ => true,
     }
 }

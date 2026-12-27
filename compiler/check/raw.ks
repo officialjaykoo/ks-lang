@@ -52,6 +52,17 @@ comptime let RAW: Array[(Str, Str), 114] = [
     ("__call_c", "izzzzzzzzz"), ("__sched_state", "z"),
 ]
 
+// Only `__ty_sort_kind` has it.
+comptime let SORT_KIND: Str = "i"
+// The types that sorts of std are made for, in the order of their numbers from 1 on.
+comptime let SORTED: Array[u32, 11] = [types.BOOL, types.U8, types.I8, types.U16, types.I16, types.U32, types.I32, types.U64, types.I64, types.F32, types.F64]
+
+fn sort_kind(ty: u32) -> u32 {
+    let of = if ty == types.USIZE { types.U64 } else if ty == types.ISIZE { types.I64 } else { ty }
+    for (i, one) in SORTED[..].iter().enumerate() { if one == of { return i.wrapping_to_u32() + 1 } }
+    0
+}
+
 // The place in `RAW` by name.
 pub fn table(all: Names) -> Map[u32, u32] {
     var found = Map[u32, u32].new()
@@ -84,15 +95,25 @@ impl Checker {
         let result = self.waiting[checked types]
         let node = self.node(f, id)
         let base = self.waiting.len()
-        let callee = Callee(name: named.name, row: NONE, at: None, count: (base - types).wrapping_to_u32() - 1, only: moves, types: types.wrapping_to_u32(), skip: 0)
+        let callee = Callee(name: named.name, row: NONE, at: None, count: (base - types).wrapping_to_u32() - 1, only: moves, types: types.wrapping_to_u32(), skip: 0, closure: NONE)
         self.args(&h, s, f, node, callee, from, count, NONE)?
         h.pool.start()
         if of != NONE { h.pool.push(of) }
         let list = h.pool.end(Kind.Tuple, 0)
         let start = self.push_extra(list)
         let _ = self.end_list(base)
+        // What it returns, for a condition that depends on it.
+        if signature == SORT_KIND { self.body.extra.push(sort_kind(of)) }
         self.waiting.truncate(types)
         Ok(self.add(Op.CallBuiltin, self.raw_name(h, named.name, signature, result), start, result, node))
+    }
+
+    // Whether it is `__ty_sort_kind`, whose result is known.
+    pub fn is_sort_kind(self, name: u32) -> bool {
+        match self.raws.get(name) {
+            Some(at) => RAW[checked at.to_usize()].1 == SORT_KIND,
+            None => false,
+        }
     }
 
     // Some of them are one function for the rest of the compiler.

@@ -32,6 +32,12 @@ impl<'a> MonoContext<'a> {
             .fn_defs
             .get(&(mod_id, name.to_string()))
             .ok_or_else(|| err(format!("undefined function `{name}`"), span))?;
+        if type_args.len() != def.generics.len() {
+            return Err(err(
+                format!("function `{name}` expects {} type argument(s), got {}", def.generics.len(), type_args.len()),
+                span,
+            ));
+        }
         self.check_trait_bounds(mod_id, &def.generics, &type_args, span)?;
         let mut subst = HashMap::new();
         for (gp, ty) in def.generics.iter().zip(type_args.iter()) {

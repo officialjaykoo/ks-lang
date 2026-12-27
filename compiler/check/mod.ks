@@ -11,6 +11,7 @@ use check.abilities.Answer
 use check.calls
 use check.calls.MarkedArg
 use check.casts
+use check.closures
 use check.decls
 use check.decls.STD
 use check.exprs
@@ -24,6 +25,7 @@ use check.hir.Local
 use check.hir.Op
 use check.instances
 use check.instances.Instances
+use check.iters
 use check.loops
 use check.loops.Virtual
 use check.matches
@@ -166,6 +168,10 @@ pub type Checker {
     pub uses_broken: bool,
     // A branch was left out, because its condition is known.
     pub skips_branch: bool,
+    // The body is that of a closure that several threads may call at once.
+    pub is_frozen: bool,
+    // The body, or that of the closure, makes an `Io` of its own.
+    pub makes_io: bool,
     pub is_open: bool,
     // The body calls a function of std with a type parameter. That can need more than the bounds say, which is an error of the head.
     pub asks_std: bool,
@@ -264,6 +270,8 @@ impl Checker {
             growing: growing,
             uses_broken: false,
             skips_branch: false,
+            is_frozen: false,
+            makes_io: false,
             is_open: false,
             asks_std: false,
             is_again: false,
@@ -290,6 +298,8 @@ impl Checker {
         self.states.clear()
         self.uses_broken = false
         self.skips_branch = false
+        self.is_frozen = false
+        self.makes_io = false
         self.is_open = false
         self.asks_std = false
         self.pending = None
@@ -309,6 +319,12 @@ impl Checker {
         // The types of the head wait at the start of `waiting`.
         self.body.result = self.waiting[checked 0]
         let (from, count) = f.tree.inside(self.part, decl)
+        // Rust does not know the parameters of a function of a type that take functions.
+        if h.decls.rows[checked self.body.row.to_usize()].owner != NONE && h.fn_params(s, self.body.row) > 0 && !decls.is_self(f.tree.node(self.part, f.tree.number(self.part, from)).kind) {
+            self.is_open = true
+            self.waiting.clear()
+            return false
+        }
         for p in 0..count {
             let param = f.tree.node(self.part, f.tree.number(self.part, from + p))
             let ty = self.waiting[checked p.to_usize() + 1]
@@ -372,8 +388,15 @@ impl Checker {
 
     // The result and the parameters, with the types of the instance if it is one.
     fn head_types(inout self, inout h: Heads, s: Sources) -> Result[(), Fail] {
+        let (written, hidden) = h.own_params(s, self.body.row)
+        var next = written + hidden
         for i in 0..h.of(self.body.row).len() {
-            let ty = h.of(self.body.row)[checked i]
+            var ty = h.of(self.body.row)[checked i]
+            // One that takes a function has the type of that.
+            if i > 0 && h.pool.item(ty).kind == Kind.FnType {
+                ty = h.pool.pair(Kind.Param, self.body.row, next)
+                next += 1
+            }
             self.waiting.push(h.here(s, ty)?)
         }
         Ok(())
@@ -470,6 +493,17 @@ impl Checker {
             self.locals[checked name.to_usize()] = id + 1
         }
         id
+    }
+
+    // Makes all names mean nothing, until `leave`.
+    pub fn hide_locals(inout self) {
+        for i in 0..self.hidden.len() {
+            let name = self.hidden[checked i].name
+            let local = self.locals[checked name.to_usize()]
+            if local == 0 { continue }
+            self.hidden.push(Hidden(name: name, local: local))
+            self.locals[checked name.to_usize()] = 0
+        }
     }
 
     // The names that are in scope, for `leave`.

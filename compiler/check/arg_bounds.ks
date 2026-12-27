@@ -4,6 +4,7 @@ use base.names
 use check.abilities.is_value
 use check.abilities.is_view
 use check.bounds
+use check.decls
 use check.head_errors.AssocError
 use check.head_errors.ErrorKind
 use check.heads.Fail
@@ -20,6 +21,7 @@ use parse.files.File
 use parse.tree.Node
 use parse.tree.NodeKind
 use parse.tree.NONE
+use parse.tree.Part
 
 impl Heads {
     // Whether one of the bounds of a type parameter, or of `T.Item`, is such a trait. `Self` has that of the trait.
@@ -31,7 +33,7 @@ impl Heads {
         let at = self.spot(s, param.a)
         let module = self.decls.module(self.decls.rows[checked param.a.to_usize()])
         let id = self.generic(s.file(at.which), at, param.b)
-        if id == NONE { return item.kind == Kind.Param && is_one(self.decls.std_item(names.IO)) }
+        if id == NONE { return item.kind == Kind.Param && self.callable_of(s, ty) == NONE && is_one(self.decls.std_item(names.IO)) }
         let generic = s.file(at.which).tree.node(at.part, id)
         if generic.kind != NodeKind.Generic { return false }
         if item.kind == Kind.Param { return self.any_of(s, at, module, generic.b, is_one) }
@@ -92,7 +94,8 @@ impl Heads {
         // Those behind `io: Io`.
         if self.decls.rows[checked row.to_usize()].kind == NodeKind.Fn {
             let io = self.decls.std_item(names.IO)
-            for i in number..self.pool.list(self.pool.item(ty)).len() {
+            let all = self.pool.list(self.pool.item(ty)).len()
+            for i in number..all - self.fn_params(s, row).to_usize() {
                 let arg = bounds.arg_of(self, ty, i)
                 if !bounds.implements(&self, s, io, arg)? { self.lacks(s, at, ErrorKind.NoIo, id, self.hidden_param(s.file(of.which), of, row, i - number), io, arg)? }
             }
@@ -197,7 +200,8 @@ impl Heads {
         names.NO_NAME
     }
 
-    // How many type parameters a function has: those that are written, and behind them one for each `io: Io`.
+    // How many type parameters a function has: those that are written, and behind them one for each `io: Io`. Those behind these, for
+    // parameters that are functions, are left out: see `callables.ks`.
     pub fn own_params(self, s: Sources, row: u32) -> (u32, u32) {
         let at = self.spot(s, row)
         self.count_params(s.file(at.which), at, row)
@@ -268,4 +272,10 @@ impl Heads {
         let _ = made?
         Ok(())
     }
+}
+
+// Whether a parameter takes a function.
+pub fn takes_fn(file: File, part: Part, id: u32) -> bool {
+    let param = file.tree.node(part, id)
+    !decls.is_self(param.kind) && param.kind != NodeKind.ComptimeParam && file.tree.node(part, param.b).kind == NodeKind.FnType
 }

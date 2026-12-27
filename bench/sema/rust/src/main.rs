@@ -75,7 +75,7 @@ fn heads_of(path: &str, src: &str) -> String {
 }
 
 fn hir_of(path: &str, src: &str) -> String {
-    lines_of(path, src, |hir, names| hir_text::Functions::of(hir, &types::Types::of(hir, names)).lines())
+    lines_of(path, src, |hir, names| hir_text::Functions::of(hir, &types::Types::of(hir, names).by_place()).lines())
 }
 
 /// What `lines` says about the program, if it has no error.

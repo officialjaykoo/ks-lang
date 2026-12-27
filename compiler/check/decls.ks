@@ -290,10 +290,19 @@ impl Decls {
 
     // The public item of std with this name, or `NONE`.
     pub fn std_item(self, name: u32) -> u32 {
+        self.of_std(name, PUB)
+    }
+
+    // The same for one that programs cannot use.
+    pub fn std_own(self, name: u32) -> u32 {
+        self.of_std(name, 0)
+    }
+
+    fn of_std(self, name: u32, flags: u32) -> u32 {
         var id = self.first(STD, name)
         while id != NONE {
             let row = self.rows[checked id.to_usize()]
-            if row.kind != NodeKind.Use && row.flags & PUB != 0 { return id }
+            if row.kind != NodeKind.Use && row.flags & flags == flags { return id }
             id = row.next
         }
         NONE

@@ -29,8 +29,8 @@ use parse.tree.NodeKind
 use parse.tree.NONE
 
 impl Heads {
-    // Whether a function, `type` or `enum` of the program has type parameters, and only such ones: no functions or values, and no
-    // `SimdElem`, for which Rust tries ten types. These wait for later jobs.
+    // Whether a function, `type` or `enum` of the program has type parameters, and only such ones: no values, and no `SimdElem`, for
+    // which Rust tries ten types. These wait for later jobs. A parameter that is a function counts as one.
     pub fn is_by_bounds(self, s: Sources, id: u32) -> bool {
         let row = self.decls.rows[checked id.to_usize()]
         if (row.kind != NodeKind.Fn && !heads.is_type(row.kind)) || self.decls.module(row) == STD || self.is_alone(s, id) || !self.has_plain_params(s, id) { return false }
@@ -40,10 +40,11 @@ impl Heads {
         for p in 0..count {
             let param = s.file(at.which).tree.node(at.part, s.file(at.which).tree.number(at.part, from + p))
             if param.kind == NodeKind.ComptimeParam || param.kind == NodeKind.ComptimeSelfParam { return false }
-            if !decls.is_self(param.kind) && s.file(at.which).tree.node(at.part, param.b).kind == NodeKind.FnType { return false }
         }
         if row.owner == NONE { return true }
         let owner = self.decls.rows[checked row.owner.to_usize()]
+        // Nothing can call it.
+        if owner.kind == NodeKind.Impl && self.is_of_trait(s, id) && self.fn_params(s, id) > 0 { return false }
         // The target may have parameters that the impl leaves out.
         if owner.kind == NodeKind.Impl && self.of(row.owner).is_empty() { return false }
         owner.flags & (decls.WRONG | decls.LEFT_OUT | decls.OPEN) == 0 && self.has_plain_params(s, row.owner)

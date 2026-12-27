@@ -4,7 +4,8 @@
 //!
 //! NAME is as in `types.rs`: `module::name`, `module::Type__method`, or `of module::Trait.method TYPE`. An expression is
 //! `(kind parts):type@start-end`, a place too. A local is `%` and a number in the order of the text; behind the first one is its
-//! type. Something that runs with a check has `checked ` in front. What the check of moves adds is left out: drops, and which locals change or need a drop.
+//! type. Something that runs with a check has `checked ` in front. A closure has its body in it, with locals of its own for what
+//! it captures: `(closure [copy %2:i64 = (%0):i64@7-8] let %3:i64; -> i64 BODY)`. What the check of moves adds is left out: drops, and which locals change or need a drop.
 
 use std::collections::HashMap;
 use std::fmt::Write;
@@ -26,8 +27,15 @@ struct Writer<'a> {
     id: usize,
     f: &'a HirFn,
     out: String,
-    numbers: HashMap<usize, usize>,
+    /// By the number of the closure they are in, plus 1, and their own. What the closure captures comes from `CAPTURED` on.
+    numbers: HashMap<(usize, usize), usize>,
+    /// The closure whose body `f` is, plus 1.
+    body: usize,
+    /// Whether what a closure captures is a pointer.
+    is_ptr: HashMap<(usize, usize), bool>,
 }
+
+const CAPTURED: usize = 1 << 32;
 
 /// `IoPrintln` -> `io_println`: of what `Debug` says, the name in front of the parts.
 fn snake(value: &impl std::fmt::Debug) -> String {
@@ -56,18 +64,7 @@ fn ends(e: &HirExpr) -> bool {
 
 impl<'a> Functions<'a> {
     pub fn of(hir: &'a HirModule, types: &'a Types<'a>) -> Self {
-        let mut names = HashMap::new();
-        for ((module, name, args), id) in hir.origins.functions.iter().filter(|(_, id)| **id < hir.functions.len()) {
-            let args = if args.is_empty() { String::new() } else { format!("[{}]", types.all(args).join(", ")) };
-            let name = match hir.origins.trait_methods.get(id) {
-                Some(m) => {
-                    let args = if m.args.is_empty() { String::new() } else { format!("[{}]", types.all(&m.args).join(", ")) };
-                    format!("of {}::{}.{} {}{args}", types.module(m.of.0), m.of.1, m.name, types.text(&m.ty))
-                }
-                None => format!("{}::{name}{args}", types.module(*module)),
-            };
-            names.insert(*id, name);
-        }
+        let names = hir.origins.functions.values().filter(|id| **id < hir.functions.len()).map(|id| (*id, types.function(*id))).collect();
         Functions { hir, types, names }
     }
 
@@ -78,11 +75,7 @@ impl<'a> Functions<'a> {
             let is_std = of_trait.map_or(*module, |m| m.module) == 0;
             let is_whole = of_trait.map_or(args.is_empty(), |m| m.args.is_empty() && !m.is_default);
             let Some(f) = self.hir.functions.get(*id) else { continue };
-            // What the compiler makes for closures is a job of its own.
-            if self.names[id].contains("closure") {
-                continue;
-            }
-            lines.push(format!("{} {}\t{}", if is_std { "std" } else if is_whole { "fn" } else { "instance" }, self.names[id], Writer { of: self, id: *id, f, out: String::new(), numbers: HashMap::new() }.function()));
+            lines.push(format!("{} {}\t{}", if is_std { "std" } else if is_whole { "fn" } else { "instance" }, self.names[id], Writer { of: self, id: *id, f, out: String::new(), numbers: HashMap::new(), body: 0, is_ptr: HashMap::new() }.function()));
         }
         lines.sort();
         lines
@@ -113,11 +106,98 @@ impl Writer<'_> {
 
     fn local(&mut self, id: usize) {
         let next = self.numbers.len();
-        let number = *self.numbers.entry(id).or_insert(next);
+        let number = *self.numbers.entry((self.body, id)).or_insert(next);
         write!(self.out, "%{number}").expect("a string takes all");
         if number == next {
             let ty = self.of.types.text(&self.f.locals[id].ty);
             write!(self.out, ":{ty}").expect("a string takes all");
+        }
+    }
+
+    /// The number of what the closure around captures, if the place is that and no part of it.
+    fn captured(&self, p: &HirPlace) -> Option<usize> {
+        let field = |p: &HirPlace| match &p.kind {
+            HirPlaceKind::Field { base, field_idx } if self.body > 0 && matches!(base.kind, HirPlaceKind::Local(0)) => Some(*field_idx),
+            _ => None,
+        };
+        let is_ptr = |i: usize| self.is_ptr[&(self.body, i)];
+        match &p.kind {
+            HirPlaceKind::DerefCapture(base) => field(base).filter(|i| is_ptr(*i)),
+            _ => field(p).filter(|i| !is_ptr(*i)),
+        }
+    }
+
+    fn closure(&mut self, id: usize, fields: &[HirExpr]) {
+        let hir = self.of.hir;
+        let closure = &hir.closures[id];
+        let f = &hir.functions[closure.call_fn_id];
+        let (outer, body) = (self.body, id + 1);
+        self.out.push_str("(closure [");
+        let fields = if hir.structs[closure.env_struct_id].fields[0].0 == "_dummy" { &[] } else { fields };
+        for (i, e) in fields.iter().enumerate() {
+            self.out.push_str(if i > 0 { ", " } else { "" });
+            let from_outer = |p: &HirPlace| match p.kind {
+                HirPlaceKind::Field { field_idx, .. } => self.is_ptr[&(outer, field_idx)],
+                _ => false,
+            };
+            let ptr = match &e.kind {
+                HirExprKind::AddrOfLocal(_) => true,
+                HirExprKind::Place(p) => from_outer(p),
+                _ => false,
+            };
+            self.is_ptr.insert((body, i), ptr);
+            let (ty, is_changed) = match &e.ty {
+                Ty::CapturePtr { ty, mutable } if ptr => (&**ty, *mutable),
+                ty => (ty, false),
+            };
+            let is_moved = matches!(e.kind, HirExprKind::MoveLocal(_));
+            self.out.push_str(if is_moved { "move " } else if is_changed { "inout " } else if ptr { "let " } else { "copy " });
+            let number = self.numbers.len();
+            self.numbers.insert((body, CAPTURED + i), number);
+            let text = self.of.types.text(ty);
+            write!(self.out, "%{number}:{text} = (").expect("a string takes all");
+            match &e.kind {
+                HirExprKind::AddrOfLocal(local) | HirExprKind::MoveLocal(local) => self.local(*local),
+                HirExprKind::Place(HirPlace { kind: HirPlaceKind::Local(local), .. }) => self.local(*local),
+                HirExprKind::Place(HirPlace { kind: HirPlaceKind::Field { field_idx, .. }, .. }) => {
+                    let number = self.numbers[&(outer, CAPTURED + field_idx)];
+                    write!(self.out, "%{number}").expect("a string takes all");
+                }
+                _ => unreachable!("a local, or what is captured already"),
+            }
+            self.end(ty, e.span);
+        }
+        self.out.push_str("] ");
+        let f = std::mem::replace(&mut self.f, f);
+        self.body = body;
+        for p in &self.f.params[1..] {
+            write!(self.out, "{} ", snake(&p.conv)).expect("a string takes all");
+            self.local(p.local_id);
+            self.out.push_str("; ");
+        }
+        let ret = self.of.types.text(&self.f.ret_ty);
+        write!(self.out, "-> {ret} ").expect("a string takes all");
+        self.expr(self.f.body.tail.as_ref().expect("the body is an expression"));
+        self.f = f;
+        self.body = outer;
+    }
+
+    /// The call of a value that is no plain function.
+    fn call_value(&mut self, callee: &HirPlace) {
+        self.out.push_str("(call_value ");
+        self.place(callee);
+    }
+
+    fn args(&mut self, args: &[HirArg]) {
+        for arg in args {
+            self.out.push(' ');
+            match arg {
+                HirArg::Value(e) => self.expr(e),
+                HirArg::Inout(p) => {
+                    self.out.push('&');
+                    self.place(p);
+                }
+            }
         }
     }
 
@@ -215,6 +295,11 @@ impl Writer<'_> {
     }
 
     fn place(&mut self, p: &HirPlace) {
+        if let Some(i) = self.captured(p) {
+            let number = self.numbers[&(self.body, CAPTURED + i)];
+            write!(self.out, "(%{number}").expect("a string takes all");
+            return self.end(&p.ty, p.span);
+        }
         match &p.kind {
             HirPlaceKind::Local(id) => {
                 self.out.push('(');
@@ -320,7 +405,13 @@ impl Writer<'_> {
             K::UnitLit => value(self, "(unit".into()),
             K::MoveField(p) => {
                 self.out.push_str("(move ");
-                self.place(p);
+                match self.captured(p) {
+                    Some(i) => {
+                        let number = self.numbers[&(self.body, CAPTURED + i)];
+                        write!(self.out, "%{number}").expect("a string takes all");
+                    }
+                    None => self.place(p),
+                }
             }
             K::AddrOf(p) => {
                 self.out.push_str("(address ");
@@ -374,6 +465,33 @@ impl Writer<'_> {
                 self.out.push_str("(try_cast ");
                 self.expr(expr);
             }
+            K::Call { callee: HirCallee::Fn(id), args } if self.of.hir.closures.iter().any(|c| c.call_fn_id == *id) => {
+                let HirArg::Inout(callee) = &args[0] else { unreachable!("the closure") };
+                self.call_value(callee);
+                self.args(&args[1..]);
+            }
+            K::CallBoxedFn { callee, args } => {
+                let K::Place(callee) = &callee.kind else { unreachable!("a place") };
+                self.call_value(callee);
+                for arg in args {
+                    self.out.push(' ');
+                    self.expr(arg);
+                }
+            }
+            // The function is known, but not whether the place is there.
+            K::Block(HirBlock { stmts, tail: Some(call), .. })
+                if matches!(&stmts[..], [HirStmt::Let { local_id, value }] if self.f.locals[*local_id].name == "__fn" && matches!(value.kind, K::Place(_))) =>
+            {
+                let ([HirStmt::Let { value: HirExpr { kind: K::Place(callee), .. }, .. }], K::Call { args, .. }) = (&stmts[..], &call.kind) else { unreachable!("a call") };
+                self.call_value(callee);
+                self.args(args);
+            }
+            K::ClosureLit { closure_id, fields } => self.closure(*closure_id, fields),
+            K::BoxClosure { closure_expr, .. } => {
+                self.out.push_str("(box ");
+                self.expr(closure_expr);
+            }
+            K::CFnPtr(id) => value(self, format!("(function {}", self.of.names[id])),
             K::Call { callee, args } => {
                 match callee {
                     HirCallee::Fn(id) => write!(self.out, "(call {}", self.of.names.get(id).map_or("?", |n| n)),
@@ -384,16 +502,7 @@ impl Writer<'_> {
                     }
                 }
                 .expect("a string takes all");
-                for arg in args {
-                    self.out.push(' ');
-                    match arg {
-                        HirArg::Value(e) => self.expr(e),
-                        HirArg::Inout(p) => {
-                            self.out.push('&');
-                            self.place(p);
-                        }
-                    }
-                }
+                self.args(args);
             }
             K::Unary { op, expr } => {
                 write!(self.out, "({} ", snake(op)).expect("a string takes all");
@@ -440,8 +549,8 @@ impl Writer<'_> {
             }
             K::Break { .. } => self.out.push_str("(break"),
             K::Continue { .. } => self.out.push_str("(continue"),
-            // Of later jobs: closures, and what std does with them, and `Simd`. The name alone, so that KS cannot be the same by chance.
-            K::AddrOfLocal(_) | K::ClosureLit { .. } | K::CFnPtr(_) | K::BoxClosure { .. } | K::CallBoxedFn { .. } | K::ThreadSpawn { .. }
+            // Of later jobs: what std does with closures, and `Simd`. The name alone, so that KS cannot be the same by chance.
+            K::AddrOfLocal(_) | K::ThreadSpawn { .. }
             | K::ScopeSpawn { .. } | K::TaskGroupSpawn { .. } | K::MutElemAccess { .. } | K::RcAccess { .. } | K::AddrAccess { .. }
             | K::ParFor { .. } | K::VectorFor { .. } | K::SimdOp { .. } | K::SimdLoad { .. } | K::SimdStore { .. } => {
                 write!(self.out, "(later {}", snake(&e.kind)).expect("a string takes all");

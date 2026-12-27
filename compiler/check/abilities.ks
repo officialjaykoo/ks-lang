@@ -118,8 +118,10 @@ impl Heads {
             Kind.BoxedFn => Answer.Yes,
             Kind.Param => self.param_drop(s, ty),
             Kind.Member => self.param_drop(s, ty),
-            // What a closure holds is known with its body.
-            Kind.Closure => return Answer.Unknown,
+            Kind.Closure => match self.closure(s, ty) {
+                Some(info) => self.drop_of(s, info.taken),
+                None => return Answer.Unknown,
+            },
             Kind.Array => {
                 let of = self.drop_of(s, item.a)
                 if self.pool.item(item.b).kind == Kind.Param {
@@ -174,7 +176,8 @@ impl Heads {
     }
 
     fn param_drop(self, s: Sources, ty: u32) -> Answer {
-        let is_copy = self.any_bound(s, ty, fn(row: u32) -> bool => self.is_copy_trait(s, row))
+        // One that stands for a function is that function, as far as the bounds say.
+        let is_copy = self.callable_of(s, ty) != NONE || self.any_bound(s, ty, fn(row: u32) -> bool => self.is_copy_trait(s, row))
         if is_copy { Answer.No } else { Answer.Args }
     }
 

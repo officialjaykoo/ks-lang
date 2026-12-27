@@ -70,7 +70,8 @@ def read_dump(path):
             if kind == 'module':
                 program.modules.append(rest[0])
             elif kind == 'error':
-                program.errors.append((rest[0], int(rest[1]), rest[2]))
+                # The types of closures and functions have numbers, which are others in KS.
+                program.errors.append((rest[0], int(rest[1]), re.sub(r'\b(closure|fn)#\d+', r'\1#', rest[2])))
             else:
                 state, what, file, start, end = rest
                 program.areas.append((state, what, file, int(start), int(end)))
@@ -1976,6 +1977,131 @@ def instance_programs():
     return texts
 
 
+CLOSURE_FIXTURE = """type P { s: String, n: i64 }
+type Holds { f: Box[fn(i64) -> i64], all: List[Box[fn(i64) -> i64]], n: i64 }
+type With[F] { f: F, n: i64 }
+extern "C" fn sort(n: i32, f: extern "C" fn(i32) -> i32)
+fn dbl(x: i64) -> i64 { x * 2 }
+fn is_big(x: i64) -> bool { x > 2 }
+fn bump(inout x: i64) { x += 1 }
+fn len_of(s: String) -> i64 { s.byte_len().wrapping_to_i64() }
+fn small(x: i32) -> i32 { x }
+fn above(x: usize) -> usize requires x > 0 { x }
+unsafe fn raw(x: i64) -> i64 { x }
+fn same[T](move x: T) -> T { x }
+fn apply(f: fn(i64) -> i64, x: i64) -> i64 { f(x) }
+fn twice(f: fn(i64) -> i64, g: fn(i64) -> i64) -> i64 { f(g(1)) }
+fn turn[T, U](f: fn(T) -> U, x: T) -> U { f(x) }
+fn each[T](xs: Slice[T], f: fn(T)) { for x in xs { f(x) } }
+fn fold[T, U](xs: Slice[T], move first: U, f: fn(U, T) -> U) -> U { var a = first
+    for x in xs { a = f(a, x) }
+    a }
+fn run(f: fn()) { f() }
+fn later(n: i64) -> Box[fn(i64) -> i64] { Box.new(fn[move n](x) => x + n) }
+impl P {
+    fn on(self, f: fn(i64) -> i64) -> i64 { f(self.n) }
+    fn map_n[U](self, f: fn(i64) -> U) -> U { f(self.n) }
+    fn change(inout self, f: fn(i64) -> i64) { self.n = f(self.n) }
+}
+"""
+# What a closure can use, by its type.
+OUTSIDE = {'i64': ['n', 'k', 'p.n', 'h.n', 'xs[0]', '1', '20'], 'String': ['s', 'p.s', 'names[0]'], 'bool': ['b', 'true'], 'Str': ['t', '"a"'], 'usize': ['xs.len()', 's.byte_len()', '3usize']}
+
+
+def closure_programs():
+    """Closures, functions as values and what takes them, right and wrong ones."""
+    r = random.Random(14)
+
+    def value(ty, scope, depth=0):
+        """An expression; `scope` has the names of the closures around it with their types."""
+        if r.random() < 0.02:
+            ty = r.choice(list(OUTSIDE))
+        inner = [n for n, t in scope if t == ty]
+        if inner and r.random() < 0.6:
+            return r.choice(inner)
+        if depth > 2 or r.random() < 0.3 or ty not in ('i64', 'bool', 'usize', 'String'):
+            return r.choice(OUTSIDE.get(ty, ['1']))
+        v = lambda t: value(t, scope, depth + 1)
+        return r.choice({
+            'i64': [lambda: f'{v("i64")} + {v("i64")}', lambda: f'{v("i64")} * 2', lambda: f'{r.choice(CALLS)}({v("i64")})', lambda: f'apply({closure(["i64"], "i64", scope, depth + 1)}, {v("i64")})',
+                    lambda: f'(if {v("bool")} {{ {v("i64")} }} else {{ {v("i64")} }})', lambda: f'len_of({v("String")})', lambda: f'h.all[{r.choice(["0", "k", "n0", "1usize"])}]({v("i64")})', lambda: f'later({v("i64")})({v("i64")})'],
+            'bool': [lambda: f'{v("i64")} > {v("i64")}', lambda: f'is_big({v("i64")})', lambda: f'!{v("bool")}'],
+            'usize': [lambda: f'{v("String")}.byte_len()', lambda: f'{v("usize")} + 1'],
+            'String': [lambda: f'{v("String")}.copy()', lambda: f'{v("Str")}.to_string()'],
+        }[ty])()
+
+    CALLS = ['f', 'g', 'h.f', 'dbl', 'w.f', 'f', 'dbl', 'b']
+
+    def closure(params, ret, scope, depth=0, typed=0.4):
+        names = r.sample(['x', 'y', 'z', 'x1', 'y1', 'k', 's'] if r.random() < 0.1 else ['x', 'y', 'z', 'x1', 'y1'], k=len(params))
+        if r.random() < 0.02:
+            names = names[1:] or ['x', 'y']
+        takes = ''
+        if r.random() < 0.25:
+            takes = '[' + ', '.join(f'{r.choice(["&", "move ", "move ", "&"])}{c}' for c in r.sample(['n', 'k', 's', 'p', 'xs', 't', 'f', 'h', 'nope', 'v', 'names'], k=r.randint(1, 2))) + ']'
+        shown = [f'{"inout " if r.random() < 0.02 else ""}{c}' + (f': {t if r.random() < 0.97 else "Str"}' if r.random() < typed else '') for c, t in zip(names, params + ['i64'])]
+        of = f' -> {ret if r.random() < 0.95 else "bool"}' if ret and ret != '()' and r.random() < 0.2 else ''
+        inside = scope + list(zip(names, params))
+        if ret is None:
+            ret = r.choice(['i64', 'i64', 'bool', 'usize', 'String'])
+        if ret == '()':
+            return f'fn{takes}({", ".join(shown)}) {{ {r.choice(["n += " + value("i64", inside, depth + 1), "let y = " + value("i64", inside, depth + 1), "k += 1", "bump(&n)", "names.push(" + value("String", inside, depth + 1) + ")", ""])} }}'
+        body = value(ret, inside, depth + 1)
+        if r.random() < 0.7:
+            return f'fn{takes}({", ".join(shown)}){of} => {body}'
+        first = r.choice([f'let q = {value("i64", inside, depth + 1)}', f'if {value("bool", inside, depth + 1)} {{ return {value(ret, inside, depth + 1)} }}', 'n += 1', f'let c = {closure(["i64"], "i64", inside, depth + 1, 1)}'])
+        return f'fn{takes}({", ".join(shown)}){of} {{ {first}\n        {body} }}'
+
+    def statement(i):
+        c = lambda params, ret, typed=0.3: closure(params, ret, [], 0, typed)
+        ns = lambda: r.choice(['xs.iter()', 'xs[..].iter()', 'xs.iter()'])
+        chain = lambda: ''.join(r.choice([lambda: f'.map({c(["i64"], "i64")})', lambda: f'.filter({r.choice([c(["i64"], "bool"), "is_big"])})', lambda: '.map(dbl)', lambda: f'.take({r.choice(["2", "k", "1usize"])})', lambda: '.skip(1)',
+                                          lambda: '.chain(xs.iter())', lambda: f'.chain({r.choice(["ps", "xs"])}.iter())'])() for _ in range(r.randint(0, 2)))
+        end = lambda: r.choice([lambda: '.count()', lambda: '.sum()', lambda: f'.fold({r.choice(["0", "0", "t"])}, {c(["i64", "i64"], "i64")})', lambda: f'.any({r.choice([c(["i64"], "bool"), "is_big"])})', lambda: f'.all({c(["i64"], "bool")})',
+                                lambda: f'.find({c(["i64"], "bool")})', lambda: f'.map({c(["i64"], None)}).count()', lambda: '.enumerate().map(fn(e) => e.1).sum()', lambda: '.zip(xs.iter()).map(fn(e) => e.0 + e.1).sum()', lambda: '.collect()'])()
+        return r.choice([
+            lambda: f'let c{i} = {c(["i64"], "i64", 0.95)}\n    let d{i} = c{i}({value("i64", [])})',
+            lambda: f'let c{i} = {c([], None)}\n    let d{i} = c{i}()',
+            lambda: f'let c{i} = {c(["i64", "String"], None, 0.95)}\n    let d{i} = c{i}({value("i64", [])}, {value("String", [])})',
+            lambda: f'let c{i} = apply({r.choice([c(["i64"], "i64"), "dbl", "f", "g", "is_big", "above", "raw", "bump", "h.f", "w.f", "same", "len_of", "3"])}, {value("i64", [])})',
+            lambda: f'let c{i} = turn({r.choice([c(["i64"], None), "dbl", "is_big", "f"])}, {value("i64", [])})',
+            lambda: f'let c{i} = turn({c(["String"], None)}, {value("String", [])})',
+            lambda: f'let c{i} = turn[i64, {r.choice(["i64", "bool", "Str"])}]({c(["i64"], "i64")}, 2)',
+            lambda: f'let c{i} = twice({c(["i64"], "i64")}, {r.choice(["dbl", c(["i64"], "i64")])})',
+            lambda: f'each(xs[..], {r.choice([c(["i64"], "()"), c(["i64"], "()"), "dbl"])})',
+            lambda: f'each(names[..], {c(["String"], "()")})',
+            lambda: f'let c{i} = fold(xs[..], {r.choice(["0", "0", "String.new()", "true"])}, {c(["i64", "i64"], "i64")})',
+            lambda: f'run({c([], "()")})',
+            lambda: f'let c{i} = p.on({r.choice([c(["i64"], "i64"), "dbl", "f"])})',
+            lambda: f'let c{i} = p.map_n({c(["i64"], None)})',
+            lambda: f'{r.choice(["v", "p"])}.change({c(["i64"], "i64")})',
+            lambda: f'let c{i} = {ns()}{chain()}{end()}', lambda: f'let c{i} = {ns()}{chain()}{end()}', lambda: f'let c{i} = {ns()}{chain()}{end()}',
+            lambda: f'let c{i}: {r.choice(["List[i64]", "List[i64]", "Set[i64]", "Array[i64, 2]", "String", "Map[i64, bool]"])} = {ns()}{chain()}.collect()',
+            lambda: f'let c{i}: List[String] = ps.iter().map(fn(p) => {r.choice(["p.s.copy()", "p.s", "p.n", "s.copy()"])}).collect()',
+            lambda: f'let c{i} = ps.iter().filter({c(["P"], "bool")}).map(fn(q) => q.n).sum()',
+            lambda: f'for e in {ns()}{chain()} {{ n += e }}',
+            lambda: f'let c{i}: Box[fn(i64) -> i64{r.choice(["", "", " + Sendable", " + Sync", " + Sendable + Sync"])}] = Box.new({c(["i64"], "i64")})\n    let d{i} = c{i}(1)',
+            lambda: f'let c{i} = Box.new({r.choice([c(["i64"], "i64", 0.95), "dbl", "f", "3"])})',
+            lambda: f'let c{i} = {r.choice(["dbl", "same", "above", "raw", "main", "is_big", "sort"])}',
+            lambda: f'let c{i} = [{r.choice(["dbl", "f", "later(1)"])}, {r.choice(["dbl", "f", "later(2)"])}]\n    let d{i} = c{i}[0](1)',
+            lambda: f'unsafe {{ sort(1i32, {r.choice(["small", "small", "dbl", "fn(x: i32) => x", "bump"])}) }}',
+            lambda: f'let c{i} = With(f: {r.choice(["dbl", c(["i64"], "i64", 0.95), "later(1)"])}, n: 1).f(2)',
+            lambda: f'let c{i} = {r.choice(["h.f(1)", "(h.f)(1)", "h.all[0](2)", "h.n(1)", "h.f(t)", "w.f(3)", "h.f()", "w.f(1, 2)"])}',
+            lambda: f'let c{i} = same({c(["i64"], "i64", 0.95)})',
+            lambda: f'let c{i} = {r.choice(["Some(n)", "Some(s.copy())"])}.map({c(["i64"], None)})',
+        ])()
+
+    texts = {}
+    for i in range(1800):
+        lines = ['let k = 3', 'var n = 1', 'let n0 = 0usize', 'let b = true', 'let t = "t"', 'let s = "s".to_string()', 'var xs = List[i64].new()', 'xs.push(4)', 'var names = List[String].new()', 'var ps = List[P].new()',
+                 'let p = P(s: "p".to_string(), n: 1)', 'var v = P(s: "v".to_string(), n: 1)', 'let h = Holds(f: later(1), all: List.new(), n: 2)', 'let w = With(f: dbl, n: 1)', 'let g = later(3)',
+                 'let f = fn(x: i64) => x + 1']
+
+        lines += [statement(n) for n in range(r.randint(1, 4))]
+        texts[f'bench/sema/modules/closure{i:05}.ks'] = CLOSURE_FIXTURE + 'fn main() {\n' + ''.join(f'    {line}\n' for line in lines) + '}\n'
+    return texts
+
+
 def heads(mutants):
     build()
     os.chdir(parser.ROOT)
@@ -2051,6 +2177,7 @@ def inputs_of(mutants):
     inputs['methods'] = method_programs()
     inputs['generics'] = generic_programs()
     inputs['instances'] = instance_programs()
+    inputs['closures'] = closure_programs()
     return inputs
 
 

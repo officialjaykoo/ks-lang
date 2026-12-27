@@ -33,6 +33,9 @@ comptime let OF_TYPE: usize = 5
 comptime let SIZED: usize = 8
 comptime let NAMED: usize = 11
 
+// The ids of names that no row has.
+comptime let FIRST_NAME: u32 = 1 << 30
+
 comptime let QUOTE: u8 = 34
 comptime let OPEN: u8 = 91
 comptime let CLOSE: u8 = 93
@@ -47,6 +50,8 @@ pub type Reader {
     pub modules: Map[String, u32],
     ids: Map[String, u32],
     names: List[String],
+    // Where each closure starts: `module@place`.
+    pub closures: List[String],
     // The parts of the types that are not whole yet.
     parts: List[u32],
     // The rows of the `@soa` types.
@@ -55,7 +60,7 @@ pub type Reader {
 
 impl Reader {
     pub fn new(move heads: Heads, move all: Names) -> Reader {
-        Reader(heads: heads, all: all, modules: Map.new(), ids: Map.new(), names: List.new(), parts: List.new(), columns: Set.new())
+        Reader(heads: heads, all: all, modules: Map.new(), ids: Map.new(), names: List.new(), closures: List.new(), parts: List.new(), columns: Set.new())
     }
 
     // Forgets the names of the last program, as `heads` is new.
@@ -63,6 +68,7 @@ impl Reader {
         self.modules.clear()
         self.ids.clear()
         self.names.clear()
+        self.closures.clear()
     }
 
     // The row of `module::name`, or `NONE`.
@@ -94,15 +100,14 @@ impl Reader {
             Some(id) => return id,
             None => {}
         }
-        let id = (self.heads.decls.rows.len() + self.names.len()).wrapping_to_u32()
+        let id = FIRST_NAME + self.names.len().wrapping_to_u32()
         let _ = self.ids.insert(name.to_string(), id)
         self.names.push(name.to_string())
         id
     }
 
     fn push_name(self, id: u32, inout buf: String) {
-        let count = self.heads.decls.rows.len()
-        if id.to_usize() >= count { return buf.push_str(self.names[checked id.to_usize() - count].as_str()) }
+        if id >= FIRST_NAME { return buf.push_str(self.names[checked (id - FIRST_NAME).to_usize()].as_str()) }
         let row = self.heads.decls.rows[checked id.to_usize()]
         let module = self.heads.decls.module(row)
         for (name, number) in self.modules.iter() { if number == module { buf.push_str(name.as_str()) } }
@@ -256,6 +261,12 @@ impl Reader {
                 buf.push_str(WORDS[checked at])
                 if at < OF_TYPE { return self.push_list("", [item.a][..], &buf) }
                 if at < SIZED { return self.push_list("", [item.a, item.b][..], &buf) }
+                if item.kind == Kind.Closure && item.a < FIRST_NAME { return buf.write_format(f" {self.closures[checked item.a.to_usize()]}[]") }
+                if item.kind == Kind.FnItem && item.a < FIRST_NAME {
+                    buf.push(' ')
+                    self.push_function(id, &buf)
+                    return buf.push_str("[]")
+                }
                 if at < NAMED {
                     buf.push(' ')
                     self.push_name(item.a, &buf)

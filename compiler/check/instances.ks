@@ -14,11 +14,13 @@ use check.abilities.Answer
 use check.Bodies
 use check.BodyState
 use check.Checker
+use check.closures
 use check.decls.STD
 use check.heads.Fail
 use check.heads.Heads
 use check.heads.Sources
 use check.heads.State
+use check.hir
 use check.hir.Asked
 use check.hir.Body
 use check.hir.Op
@@ -79,7 +81,7 @@ pub fn check(inout c: Checker, inout h: Heads, s: Sources, inout found: Bodies) 
     for i in 0..whole {
         let row = found.bodies[checked i].row
         if h.decls.module(h.decls.rows[checked row.to_usize()]) == STD || h.is_alone(s, row) || found.numbers[checked row.to_usize()] != i.wrapping_to_u32() { continue }
-        let item = own_item(&h, s, row)
+        let item = h.own_item(s, row)
         reach(&c, &h, s, &found, item, NONE)
     }
     let _ = make_all(&c, &h, s, &found, next)
@@ -99,22 +101,6 @@ fn make_all(inout c: Checker, inout h: Heads, s: Sources, inout found: Bodies, f
         next += 1
     }
     next
-}
-
-// A function with its own parameters as arguments.
-fn own_item(inout h: Heads, s: Sources, row: u32) -> u32 {
-    let owner = h.decls.rows[checked row.to_usize()].owner
-    var args = List[u32].new()
-    if owner != NONE && h.decls.rows[checked owner.to_usize()].kind == NodeKind.Trait {
-        args.push(h.pool.pair(Kind.Param, owner, types.SELF))
-    } else if owner != NONE {
-        for i in 0..h.own_params(s, owner).0 { args.push(h.pool.pair(Kind.Param, owner, i)) }
-    }
-    let (written, hidden) = h.own_params(s, row)
-    for i in 0..written + hidden { args.push(h.pool.pair(Kind.Param, row, i)) }
-    h.pool.start()
-    for arg in args { h.pool.push(arg) }
-    h.pool.end(Kind.FnItem, row)
 }
 
 // All that a body calls or names.
@@ -152,7 +138,7 @@ fn reach(inout c: Checker, inout h: Heads, s: Sources, inout found: Bodies, item
     }
     let is_std = h.decls.module(h.decls.rows[checked row.to_usize()]) == STD
     if (is_std && h.has_param(item)) || (!is_std && h.is_alone(s, row)) { return }
-    var it = Instance(item: item, number: NONE, asker: asker, depth: depth(h, item), rises: 0, row: row)
+    var it = Instance(item: item, number: NONE, asker: asker, depth: depth_of_all(&h, s, item), rises: 0, row: row)
     var before = asker
     while before != NONE && found.instances.list[checked before.to_usize()].row != row { before = found.instances.list[checked before.to_usize()].asker }
     if before != NONE {
@@ -169,15 +155,39 @@ fn reach(inout c: Checker, inout h: Heads, s: Sources, inout found: Bodies, item
 }
 
 // 1 for `List[i64]`, 2 for `List[List[i64]]`.
-fn depth(h: Heads, ty: u32) -> u32 {
+fn depth(inout h: Heads, s: Sources, ty: u32) -> u32 {
     let item = h.pool.item(ty)
     if item.kind == Kind.Slice || item.kind == Kind.SliceMut || item.kind == Kind.Ptr || item.kind == Kind.Array || item.kind == Kind.Simd || item.kind == Kind.Mask {
-        return 1 + depth(h, item.a)
+        return depth(&h, s, item.a) + 1
     }
-    if item.kind != Kind.Declared && item.kind != Kind.Tuple && item.kind != Kind.FnItem && item.kind != Kind.FnType && item.kind != Kind.CFnType && item.kind != Kind.BoxedFn { return 0 }
+    if item.kind == Kind.LetPlace || item.kind == Kind.InoutPlace { return depth(&h, s, item.a) }
+    if item.kind == Kind.FnItem { return 0 }
+    // Its parts are what it holds.
+    if item.kind == Kind.Closure {
+        return match h.closure(s, ty) {
+            Some(info) => {
+                let (taken, borrowed) = (depth(&h, s, info.taken), depth(&h, s, info.borrowed))
+                if taken > borrowed { taken } else if borrowed > 0 { borrowed } else { 1 }
+            }
+            None => 1,
+        }
+    }
+    if item.kind != Kind.Declared && item.kind != Kind.Tuple && item.kind != Kind.FnType && item.kind != Kind.CFnType && item.kind != Kind.BoxedFn { return 0 }
     var most = 0u32
-    for part in h.pool.list(item) {
-        let of = depth(h, part) + 1
+    for i in 0..h.pool.list(item).len() {
+        let part = h.pool.list(item)[checked i]
+        let of = depth(&h, s, part) + 1
+        if of > most { most = of }
+    }
+    most
+}
+
+// The same for the arguments of a function.
+fn depth_of_all(inout h: Heads, s: Sources, id: u32) -> u32 {
+    var most = 0u32
+    for i in 0..h.pool.list(h.pool.item(id)).len() {
+        let arg = h.pool.list(h.pool.item(id))[checked i]
+        let of = depth(&h, s, arg) + 1
         if of > most { most = of }
     }
     most
@@ -192,7 +202,7 @@ fn of_item(inout h: Heads, s: Sources, id: u32) -> Option[(u32, Subst)] {
     let module = h.decls.module(row)
     if row.owner == NONE { return Some((item.a, Subst(module: module, row: item.a, of: id, of_trait: NONE, this: NONE, imp: NONE, method: NONE, other: NONE, own: NONE))) }
     if h.decls.rows[checked row.owner.to_usize()].kind != NodeKind.Trait {
-        let own = own_from(&h, item, h.own_params(s, row.owner).0.to_usize())
+        let own = h.args_from(id, h.own_params(s, row.owner).0.to_usize())
         let method = if own == NONE { NONE } else { item.a }
         return Some((item.a, Subst(module: module, row: row.owner, of: id, of_trait: NONE, this: NONE, imp: NONE, method: method, other: NONE, own: own)))
     }
@@ -200,19 +210,10 @@ fn of_item(inout h: Heads, s: Sources, id: u32) -> Option[(u32, Subst)] {
     let method = lookup.of_trait(h, s, row.owner, ty, row.name)?
     let at = h.spot(s, method.row)
     if s.file(at.which).tree.number(at.part, at.decl.b + 3) == NONE { return None }
-    let own = own_from(&h, item, 1)
+    let own = h.args_from(id, 1)
     var by = lookup.subst(h, Method(row: method.row, of: method.of, imp: method.imp, own: own), ty)
     if by.row == NONE { by.row = row.owner }
     Some((method.row, by))
-}
-
-// The arguments from `first` on, as a tuple.
-fn own_from(inout h: Heads, item: types.Item, first: usize) -> u32 {
-    let count = h.pool.list(item).len()
-    if first >= count { return NONE }
-    h.pool.start()
-    for i in first..count { h.pool.push(h.pool.list(item)[checked i]) }
-    h.pool.end(Kind.Tuple, 0)
 }
 
 // The body of an instance, or `NONE` if it is open.
@@ -268,7 +269,13 @@ fn put_in(inout h: Heads, s: Sources, body: Body, by: Subst) -> Option[Body] {
     var made = body.copy()
     made.asked.clear()
     made.result = h.put_made(s, body.result, by)?
-    for i in 0..made.locals.len() { made.locals[i].ty = h.put_made(s, made.locals[i].ty, by)? }
+    for i in 0..made.locals.len() {
+        let local = made.locals[i]
+        let ty = h.put_made(s, local.ty, by)?
+        made.locals[i].ty = ty
+        // What a closure only looks at is copied if it is small.
+        if ty != local.ty && local.flags & hir.IS_CAPTURED != 0 && local.flags & (hir.IS_MOVE | hir.IS_INOUT) == 0 && closures.is_copied(&h, s, ty) { made.locals[i].flags |= hir.IS_COPIED }
+    }
     for i in 0..made.nodes.len() {
         let node = made.nodes[i]
         made.nodes[i].ty = h.put_made(s, node.ty, by)?

@@ -122,7 +122,7 @@ impl Checker {
     }
 
     // The same for one that is made.
-    fn kept(inout self, inout h: Heads, s: Sources, made: u32) -> Result[u32, Fail] {
+    pub fn kept(inout self, inout h: Heads, s: Sources, made: u32) -> Result[u32, Fail] {
         if self.is_storage(made) { return Ok(made) }
         let node = self.body.node(made)
         let at = tree.Node(kind: NodeKind.Call, first: node.first, last: node.last, a: 0, b: 0)
@@ -135,7 +135,7 @@ impl Checker {
     }
 
     // What an index of this place names: the type of an element, or `NONE` if it has none.
-    fn element(self, h: Heads, base: u32) -> u32 {
+    pub fn element(self, h: Heads, base: u32) -> u32 {
         let item = h.pool.item(self.ty(base))
         if item.kind == Kind.Array || item.kind == Kind.Slice || item.kind == Kind.SliceMut { return item.a }
         if item.kind == Kind.Declared && item.a == self.std.list { h.pool.list(item)[checked 0] } else { NONE }
@@ -250,7 +250,7 @@ impl Checker {
         self.std_call(&h, row, if row == self.std.string { names.AS_STR } else { names.AS_SLICE }, if row == self.std.list { h.pool.item(of).a } else { NONE }, made, of, at)
     }
 
-    fn field(inout self, inout h: Heads, s: Sources, base: u32, node: tree.Node) -> Result[u32, Fail] {
+    pub fn field(inout self, inout h: Heads, s: Sources, base: u32, node: tree.Node) -> Result[u32, Fail] {
         let ty = self.ty(base)
         let item = h.pool.item(ty)
         if types.is_param(item.kind) { return Err(self.no_member(Wrong.NoField, node, ty)) }
@@ -309,8 +309,11 @@ impl Checker {
         let at = self.place()
         if base.kind == NodeKind.Name && self.names_module(h, base.a) {
             let _ = h.find_constant(s, at, id, node.b, base.a)?
-            // A function that is a value.
-            if h.find_fn(s, at, id, node.b, base.a)? != NONE { return Err(Fail.Open) }
+            let found = h.find_fn(s, at, id, node.b, base.a)?
+            if found != NONE {
+                let made = self.fn_value(&h, s, node, found, want)?
+                if made != NONE { return Ok(made) }
+            }
         }
         match self.named_type(h, f, base) {
             Some(named) => {
@@ -379,7 +382,7 @@ impl Checker {
         let root = self.start_of(place)
         if root.op != Op.Local { return Ok(()) }
         let local = self.body.locals[checked root.a.to_usize()]
-        if local.flags & hir.IS_VAR != 0 { return Ok(()) }
+        if local.flags & hir.IS_VAR != 0 || self.check_captured(h, place, arg)? { return Ok(()) }
         var e = BodyError.new(Wrong.Immutable, arg.first, arg.last)
         e.name = local.name
         e.number = if h.pool.item(local.ty).kind == Kind.SliceMut { 1 } else { 0 }
@@ -410,7 +413,7 @@ impl Checker {
         let node = self.start_of(place)
         if node.op != Op.Local || self.is_in_slice_mut(h, place) { return Ok(()) }
         let local = self.body.locals[checked node.a.to_usize()]
-        if local.flags & hir.IS_VAR != 0 { return Ok(()) }
+        if local.flags & hir.IS_VAR != 0 || self.check_captured(h, place, at)? { return Ok(()) }
         Err(self.wrong_name(Wrong.ImmutableTarget, at, local.name))
     }
 

@@ -32,7 +32,7 @@ pub comptime let CONST: u32 = 42
 pub comptime let LAST_RESERVED: u32 = 49
 
 // And names that the parser looks for, and from `std` on the type checker.
-comptime let KNOWN: Array[Str, 221] = [
+comptime let KNOWN: Array[Str, 243] = [
     "_", "str", "mut", "Sendable", "Sync",
     "bool", "char", "i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize", "f32", "f64",
     "checked", "requires", "width", "grain", "reduce", "min", "max", "fast_math", "relaxed",
@@ -57,13 +57,16 @@ comptime let KNOWN: Array[Str, 221] = [
     "write_format", "eprint", "eprintln", "show", "debug", "wait", "cancel", "is_done", "read_with", "byte_len",
     "map", "filter", "enumerate", "zip", "take", "skip", "chain", "fold", "sum", "count", "any", "all", "find", "collect",
     "null", "from_addr", "is_null", "addr", "cast", "read", "write", "offset",
+    "MapAdapter", "FilterAdapter", "EnumerateAdapter", "ZipAdapter", "TakeAdapter", "SkipAdapter", "ChainAdapter", "__iter_fold", "__iter_count",
+    "__iter_sum_i32", "__iter_sum_i64", "__iter_sum_u64", "__iter_sum_usize", "__iter_sum_f32", "__iter_sum_f64", "__iter_any", "__iter_all", "__iter_find",
+    "__iter_collect_list", "__iter_collect_set", "__iter_collect_map", "__iter_collect_string",
 ]
 
 // The methods that turn one number into another, behind them: each of these for `char` and the types from `i8` to `f64`.
 comptime let CASTS: Array[Str, 4] = ["to_", "wrapping_to_", "truncated_to_", "try_to_"]
 pub comptime let CAST_TYPES: u32 = 15
-pub comptime let FIRST_CAST: u32 = 271
-pub comptime let LAST_CAST: u32 = 330
+pub comptime let FIRST_CAST: u32 = 293
+pub comptime let LAST_CAST: u32 = 352
 pub comptime let UNDERSCORE: u32 = 50
 pub comptime let STR: u32 = 51
 pub comptime let MUT: u32 = 52
@@ -216,6 +219,18 @@ pub comptime let READ_WITH: u32 = 247
 pub comptime let BYTE_LEN: u32 = 248
 // From `map` to `collect` are the methods that every iterator has.
 pub comptime let FIRST_OF_ITER: u32 = 249
+pub comptime let MAP_METHOD: u32 = 249
+pub comptime let FILTER: u32 = 250
+pub comptime let ENUMERATE: u32 = 251
+pub comptime let ZIP: u32 = 252
+pub comptime let TAKE: u32 = 253
+pub comptime let SKIP: u32 = 254
+pub comptime let CHAIN: u32 = 255
+pub comptime let FOLD: u32 = 256
+pub comptime let SUM: u32 = 257
+pub comptime let COUNT: u32 = 258
+pub comptime let ANY: u32 = 259
+pub comptime let COLLECT: u32 = 262
 pub comptime let LAST_OF_ITER: u32 = 262
 // The functions and methods of raw pointers.
 pub comptime let NULL: u32 = 263
@@ -226,6 +241,20 @@ pub comptime let CAST: u32 = 267
 pub comptime let READ: u32 = 268
 pub comptime let WRITE: u32 = 269
 pub comptime let OFFSET: u32 = 270
+// What the methods of iterators make or call. The sums are for `i32`, `i64`, `u64`, `usize`, `f32` and `f64`; behind `any` are `all` and
+// `find`; and what collects makes a `List`, `Set`, `Map` or `String`.
+pub comptime let MAP_ADAPTER: u32 = 271
+pub comptime let FILTER_ADAPTER: u32 = 272
+pub comptime let ENUMERATE_ADAPTER: u32 = 273
+pub comptime let ZIP_ADAPTER: u32 = 274
+pub comptime let TAKE_ADAPTER: u32 = 275
+pub comptime let SKIP_ADAPTER: u32 = 276
+pub comptime let CHAIN_ADAPTER: u32 = 277
+pub comptime let ITER_FOLD: u32 = 278
+pub comptime let ITER_COUNT: u32 = 279
+pub comptime let ITER_SUM: u32 = 280
+pub comptime let ITER_ANY: u32 = 286
+pub comptime let ITER_COLLECT: u32 = 289
 
 // Whether a name can only be used and not declared.
 pub fn is_reserved(id: u32) -> bool {
@@ -473,7 +502,7 @@ fn test_names() {
     assert(names.name(OPTION) == "Option" && names.name(LIST) == "List" && names.name(ABORT) == "abort" && names.name(ARGS) == "args")
     assert(names.name(SOA) == "soa" && names.name(BYTES) == "Bytes" && names.name(AS_SLICE) == "as_slice" && names.name(ITER) == "iter" && names.name(PTR_OFFSET_USIZE) == "__ptr_offset_usize")
     assert(names.name(FIRST_CAST) == "to_char" && names.name(FIRST_CAST + CAST_TYPES) == "wrapping_to_char" && names.name(LAST_CAST) == "try_to_f64")
-    assert(names.name(NULL) == "null" && names.name(OFFSET) == "offset")
+    assert(names.name(NULL) == "null" && names.name(OFFSET) == "offset" && names.name(MAP_ADAPTER) == "MapAdapter" && names.name(ITER_COLLECT) == "__iter_collect_list")
     let text = "a abcdefghijklmnop abcdefghijklmnopq abcdefghijklmnopr abcdefghijklmnopqrstuvwxyz0123456789_ABCDEFG a"
     var at = 0usize
     var ids = List[u32].new()

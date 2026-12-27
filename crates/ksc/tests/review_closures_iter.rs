@@ -498,3 +498,31 @@ fn main() {
         }
     }
 }
+
+#[test]
+fn calling_a_function_in_an_element_checks_the_index() {
+    let src = r#"
+type W[T] { f: T }
+fn dbl(x: i64) -> i64 { x * 2 }
+fn next(inout i: usize) -> usize {
+    i += 1
+    i - 1
+}
+fn main() {
+    var i = 0usize
+    let all = [W(f: dbl), W(f: dbl)]
+    assert(all[..][checked next(&i)].f(4) == 8)
+    assert(i == 1)
+}
+"#;
+    run_ok("fn_item_in_element", src, &[]);
+}
+
+#[test]
+fn a_function_with_fn_parameters_checks_its_type_arguments() {
+    let src = r#"
+fn call(f: fn(i64) -> i64) -> i64 { f(1) }
+fn main() { let _ = call[bool](fn(x) => x) }
+"#;
+    check_fails("fn_param_type_args", src, "function `call` expects 0 type argument(s), got 1");
+}

@@ -255,7 +255,7 @@ impl Checker {
         self.body.nodes[checked block.to_usize()].ty = types.UNIT
     }
 
-    fn zero(inout self, inout h: Heads, at: tree.Node) -> u32 {
+    pub fn zero(inout self, inout h: Heads, at: tree.Node) -> u32 {
         self.add(Op.Value, h.pool.int(types.USIZE, 0u128), 0, types.USIZE, at)
     }
 
@@ -388,21 +388,14 @@ impl Checker {
         let ty = self.ty(value)
         let of = h.decls.std_item(names.ITER_TRAIT)
         if !bounds.implements(&h, s, of, ty)? { return Err(self.not_a_loop(&h, s, at, ty)) }
-        var all = List[u32].new()
-        match self.of_trait(&h, s, of, ty, names.NEXT)? {
-            Some(method) => lookup.push_types(&h, s, method, ty, &all)?,
-            None => return Err(Fail.Open),
-        }
-        let option = h.pool.item(all[checked 0])
-        if option.kind != Kind.Declared || option.a != self.std.option { return Err(Fail.Open) }
-        let given = h.pool.list(option)[checked 0]
+        let (option, given) = self.next_of(&h, s, ty)?
         let iterator = self.add_local(names.NO_NAME, ty, hir.IS_VAR)
         let base = self.waiting.len()
         let callee = self.method_with(&h, h.method_of(of, names.NEXT), ty)
         let place = self.add(Op.Local, iterator, 0, ty, at)
         self.waiting.push(self.add(Op.Inout, place, 0, ty, at))
         let args = self.end_list(base)
-        let next = self.add(Op.Call, callee, args, all[checked 0], at)
+        let next = self.add(Op.Call, callee, args, option, at)
         let scope = self.scope()
         let item = self.add_local(if names_of.is_tuple { names.NO_NAME } else { f.tree.number(self.part, names_of.from) }, given, 0)
         if names_of.is_tuple { self.parts(&h, s, f, node, names_of, item, false)? }
@@ -412,8 +405,8 @@ impl Checker {
         let bind = self.add(Op.Bind, item, 0, given, node)
         let fields = self.push_extra(1)
         self.body.extra.push(bind)
-        let some = self.add(Op.VariantPattern, fields, 0, all[checked 0], node)
-        let none = self.add(Op.VariantPattern, self.push_extra(0), 1, all[checked 0], node)
+        let some = self.add(Op.VariantPattern, fields, 0, option, node)
+        let none = self.add(Op.VariantPattern, self.push_extra(0), 1, option, node)
         let leave = self.add(Op.Break, 0, 0, types.UNIT, node)
         let arms = self.push_extra(2)
         for part in [some, body, none, leave][..] { self.body.extra.push(part) }
@@ -532,7 +525,7 @@ pub fn std_method(h: Heads, head: u32, name: u32) -> u32 {
 }
 
 // `seen` are the types that are being looked at.
-fn holds_io(inout h: Heads, s: Sources, ty: u32, inout seen: List[u32]) -> Result[bool, Fail] {
+pub fn holds_io(inout h: Heads, s: Sources, ty: u32, inout seen: List[u32]) -> Result[bool, Fail] {
     let item = h.pool.item(ty)
     match item.kind {
         Kind.Array => return holds_io(&h, s, item.a, &seen),

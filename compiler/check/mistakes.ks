@@ -200,6 +200,52 @@ pub enum Wrong {
     NoNumber,
     NoLen,
     TooLargeToProve,
+    // Closures. `name` is the parameter or what is captured.
+    NeedsParamType,
+    ClosureForC,
+    TwiceParam,
+    TwiceCaptured,
+    CapturesUndefined,
+    CapturesImmutable,
+    CapturesFrozen,
+    ReadOnlyCapture,
+    MovesBorrowed,
+    MovesCaptured, // `number` is a fix for `Heads`, or `NONE`
+    CapturesCaptured, // the same
+    ClosureReturns, // `ty2` and not `ty`
+    // Functions as values. `ty` is the `FnType` that is needed, and `ty2` what there is.
+    NoCallable, // `other` is 1 for one that gets a part that stays in its container
+    InoutCallable, // `number` is 1 for a function and 0 for a closure
+    OtherCallable,
+    NoFunction, // `ty`
+    BoxedArgCount, // as `FieldCount`
+    RequiresValue,
+    UnsafeValue,
+    NeverValue,
+    PlaceValue, // `name` returns `ty`
+    CallbackType, // `ty`
+    // `Box.new` of a closure.
+    BoxesOther, // `ty`
+    BoxBorrows,
+    BoxInout,
+    BoxKeepsIo,
+    MayChange,
+    NotSureMarker, // `number` is 0 for `Sendable` and 1 for `Sync`
+    CapturedNoMarker, // the same, for `name` of type `ty`
+    // The methods of iterators. `name` is the method.
+    IterCount, // as `FieldCount`
+    IterNumber, // `ty`
+    IterInout,
+    IterParams, // it has `number`, and gets `other`
+    IterParamType, // the parameter `name` gets `ty`, and not `ty2`
+    NoOtherIter, // `ty`
+    ChainItem, // `ty` and `ty2`
+    NoSum, // `ty`
+    CollectArgs,
+    CollectUnknown,
+    CollectLent, // `ty`
+    CollectNoList,
+    CollectOther, // `name` is the type
 }
 
 // The `what` of a `Mismatch`.
@@ -329,6 +375,32 @@ pub fn may_follow(kind: Wrong) -> bool {
         Wrong.WholeReturned => false,
         Wrong.ByValue => false,
         Wrong.PassedOn => false,
+        Wrong.NeedsParamType => false,
+        Wrong.ClosureForC => false,
+        Wrong.TwiceParam => false,
+        Wrong.TwiceCaptured => false,
+        Wrong.CapturesUndefined => false,
+        Wrong.CapturesImmutable => false,
+        Wrong.CapturesFrozen => false,
+        Wrong.ReadOnlyCapture => false,
+        Wrong.MovesBorrowed => false,
+        Wrong.MovesCaptured => false,
+        Wrong.CapturesCaptured => false,
+        Wrong.ClosureReturns => false,
+        Wrong.RequiresValue => false,
+        Wrong.UnsafeValue => false,
+        Wrong.CallbackType => false,
+        Wrong.PlaceValue => false,
+        Wrong.BoxesOther => false,
+        Wrong.BoxBorrows => false,
+        Wrong.BoxInout => false,
+        Wrong.BoxKeepsIo => false,
+        Wrong.MayChange => false,
+        Wrong.NotSureMarker => false,
+        Wrong.CapturedNoMarker => false,
+        Wrong.IterInout => false,
+        Wrong.NoOtherIter => false,
+        Wrong.CollectLent => false,
         _ => true,
     }
 }

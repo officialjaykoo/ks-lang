@@ -386,11 +386,29 @@ fn push_body(inout reader: Reader, s: Sources, of_bodies: Bodies, methods: Map[S
 
 fn push_text(reader: Reader, s: Sources, body: hir.Body, inout buf: String) {
     let at = reader.heads.spot(s, body.row)
-    // Rust counts the places in std from this number on at its first file, with a line break between two.
-    var start = if at.which < s.std.len() { 1usize << 40usize } else { 0usize }
-    if at.which < s.std.len() { for i in 0..at.which { start += s.std[checked i].file.src.byte_len() + 1 } }
-    hir_text.push(reader, s.file(at.which), at.part, start.to_u64(), body, &buf)
+    hir_text.push(reader, s.file(at.which), at.part, start_of(s, at.which), body, &buf)
     buf.push('\n')
+}
+
+// Rust counts the places in std from this number on at its first file, with a line break between two.
+fn start_of(s: Sources, which: usize) -> u64 {
+    if which >= s.std.len() { return 0 }
+    var start = 1usize << 40usize
+    for i in 0..which { start += s.std[checked i].file.src.byte_len() + 1 }
+    start.to_u64()
+}
+
+// The names of the closures, as `Reader` has them.
+fn name_closures(inout reader: Reader, s: Sources) {
+    for i in 0..reader.heads.closures.places.len() {
+        let (row, id) = reader.heads.closures.places[checked i]
+        let at = reader.heads.spot(s, row)
+        let node = s.file(at.which).tree.node(at.part, id)
+        let start = start_of(s, at.which) + s.file(at.which).span(at.part, node.first, node.last, reader.all).start.to_u64()
+        let module = reader.heads.decls.module(reader.heads.decls.rows[checked row.to_usize()]).to_usize()
+        let name = if module == 0 { "std" } else { s.program.modules[checked module - 1].name.as_str() }
+        reader.closures.push(f"{name}@{start}".to_string())
+    }
 }
 
 // The numbers of the bodies of all instances, by their names.
@@ -502,6 +520,7 @@ fn lists_back(io: Io, what: Listed, pack: Str, list: Str) {
                 if reader.heads.decls.rows[checked id.to_usize()].kind == NodeKind.Type && reader.heads.has_attribute(sources, id, names.SOA) { let _ = reader.columns.insert(id) }
             }
         }
+        name_closures(&reader, sources)
         instances = instances_of(reader, of_bodies)
         methods = methods_of(reader.heads, sources.program, reader.all)
         push_methods_of_traits(&reader, sources, &methods)

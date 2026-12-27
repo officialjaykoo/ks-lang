@@ -256,8 +256,15 @@ impl Heads {
         let of_value = self.needs
         self.needs = needs
         let ty = value?
-        if of_value == State.Needs || (of_value == State.NoViews && !is_form && self.is_second_class(s, of)?) { return Err(Fail.Open) }
+        if !self.stores_nothing(ty) && (of_value == State.Needs || (of_value == State.NoViews && !is_form && self.is_second_class(s, of)?)) { return Err(Fail.Open) }
         self.put(s, ty, Subst(module: self.decls.module(self.decls.rows[checked found.to_usize()]), row: found, of: of, of_trait: NONE, this: NONE, imp: NONE, method: NONE, other: NONE, own: NONE))
+    }
+
+    // Whether it is only a parameter, or a tuple of some: then a view for one of them is stored in nothing.
+    fn stores_nothing(self, ty: u32) -> bool {
+        let item = self.pool.item(ty)
+        if item.kind == Kind.Tuple { return !self.pool.list(item).iter().any(fn(part) => !self.stores_nothing(part)) }
+        item.kind == Kind.Param || item.kind == Kind.Member || item.kind == Kind.Fixed
     }
 
     // The type with the parts from `base` on, which go away.
@@ -381,19 +388,18 @@ impl Heads {
             let item = self.pool.item(self.parts[checked i])
             if item.kind == Kind.FnType && item.a != 0 && marks == 0 { marks = item.a }
         }
-        let lang = self.lang(s, row)
-        if count == 1 && lang.0 == names.BOX && self.pool.item(self.parts[checked base]).kind == Kind.FnType {
-            let list = self.parts.len()
-            let of = self.pool.item(self.parts[checked base])
-            for part in self.pool.list(of) { self.parts.push(part) }
-            return Ok(self.ended(Kind.BoxedFn, marks, list))
-        }
-        if marks != 0 && !at.is_form { return self.fail(s, at, ErrorKind.Marks, id, name, marks, types.ERROR) }
+        let is_box = count == 1 && self.lang(s, row).0 == names.BOX && self.pool.item(self.parts[checked base]).kind == Kind.FnType
+        if marks != 0 && !is_box && !at.is_form { return self.fail(s, at, ErrorKind.Marks, id, name, marks, types.ERROR) }
         self.declared(s, at, id, row, base)
     }
 
     // A `type` or `enum` with the arguments from `base` on.
     pub fn declared(inout self, s: Sources, at: Place, id: u32, row: u32, base: usize) -> Result[u32, Fail] {
+        if self.parts.len() == base + 1 && self.lang(s, row).0 == names.BOX && self.pool.item(self.parts[checked base]).kind == Kind.FnType {
+            let of = self.pool.item(self.parts[checked base])
+            for part in self.pool.list(of) { self.parts.push(part) }
+            return Ok(self.ended(Kind.BoxedFn, of.a, base + 1))
+        }
         let r = self.decls.rows[checked row.to_usize()]
         let module = self.decls.module(r)
         let count = self.parts.len() - base

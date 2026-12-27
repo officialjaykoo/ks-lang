@@ -63,7 +63,7 @@ pub fn push_reports(inout of_bodies: Bodies, of_impls: Coherence, h: Heads, s: S
                 let at = h.spot(s, row)
                 if h.says_broken(all, s.file(at.which).text(at.part, e.from, e.to, all)) { continue }
             }
-            found.push((made, if e.kind == Wrong.Undefined { e.name * 2 } else if e.kind == Wrong.Immutable || e.kind == Wrong.ImmutableTarget || e.kind == Wrong.ImmutableReceiver || e.kind == Wrong.PassedOn { e.name * 2 + 1 } else { names.NO_NAME }))
+            found.push((made, if e.kind == Wrong.Undefined { e.name * 2 } else if e.kind == Wrong.Immutable || e.kind == Wrong.ImmutableTarget || e.kind == Wrong.ImmutableReceiver || e.kind == Wrong.CapturesImmutable || e.kind == Wrong.PassedOn { e.name * 2 + 1 } else { names.NO_NAME }))
         }
         // The same name once in each function, for each of these mistakes.
         found.sort_by_key(fn(e) => (e.0.span.start, e.0.span.end))
@@ -134,6 +134,9 @@ comptime let ITERATORS: Array[Str, 5] = [
     "this value has no name, so the loop has to take its elements: add `.into_iter()`",
     "this value has no name, so the loop has to take its elements: add `.into_iter()`",
 ]
+comptime let OF_CLOSURES: Str = "capture outer variables with `move` for escaping `Box[fn(..)]` closures, or add parameter type annotations"
+comptime let FOR_C: Str = "use C-ABI-compatible types (`*T`, primitives, `@c` structs by `*S`, `extern \"C\" fn(...)`), and pass `Str`/`Bytes`/`Slice` via `.as_ptr()` and `.len()`"
+comptime let MARKERS: Array[Str, 2] = ["Sendable", "Sync"]
 comptime let IN_DEFER: Str = "keep `defer`/`errdefer` blocks free of `return`, `?`, `break`, and `continue`"
 comptime let ONLY_OPTIONS: Str = "use `?` only on `Option`/`Result` inside a function returning a matching `Option`/`Result`"
 comptime let NEEDS_NUMBER: Str = "use a numeric type or implement the corresponding operator trait"
@@ -260,6 +263,8 @@ fn report(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Names) -
     var (text, hint, ty, ty2) = (String.new(), String.new(), String.new(), String.new())
     if e.ty != types.ERROR && e.kind != Wrong.TooFar && e.kind != Wrong.EmptyRange { h.push_type(e.ty, NONE, s, all, &ty) }
     if e.ty2 != types.ERROR && e.kind != Wrong.TooFar && e.kind != Wrong.EmptyRange { h.push_type(e.ty2, NONE, s, all, &ty2) }
+    // What a call calls may have no name.
+    let called = if e.name == names.NO_NAME { "fn value" } else { name }
     var code = Code.E0006
     let module = h.decls.module(h.decls.rows[checked e.row.to_usize()])
     match e.kind {
@@ -332,8 +337,10 @@ fn report(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Names) -
         Wrong.NoReturnValue => text.push_str("missing return value"),
         Wrong.FnReturns => {
             text.write_format(f"function `{name}` returns `{ty2}`, expected `{ty}`")
-            let made = Report.new(code, text.as_str(), place_hint(text.as_str()), span)
-            return if e.node == NONE { made } else { with_text_hint(move made, e, e.ty, e.ty2, h, s, all) }
+            if place_hint(text.as_str()).is_some() || !names_closure(text.as_str()) {
+                let made = Report.new(code, text.as_str(), place_hint(text.as_str()), span)
+                return if e.node == NONE { made } else { with_text_hint(move made, e, e.ty, e.ty2, h, s, all) }
+            }
         }
         Wrong.FnEnds => {
             text.write_format(f"function `{name}` returns `Never`, but its end can be reached")
@@ -728,7 +735,7 @@ fn report(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Names) -
             if hint.is_empty() { hint.push_str("check the name, receiver type, or `use` imports") }
         }
         Wrong.NamedArgs => return named_args(e, span, h, s, all),
-        Wrong.ArgCount => text.write_format(f"`{name}` expects {e.number} arguments, got {e.other}"),
+        Wrong.ArgCount => text.write_format(f"`{called}` expects {e.number} arguments, got {e.other}"),
         Wrong.NeedsInout => {
             let value = value_start(e, h, s, all)
             return Report.hinted(Code.E0009, "parameter is `inout`; call site must mark the argument with `&`", "prefix the argument with `&` at the call site", span)
@@ -764,7 +771,7 @@ fn report(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Names) -
             code = Code.E0032
             text.push_str("FFI error: `extern \"C\" fn ")
             text.write_format(f"{name}` does not take generic type arguments")
-            hint.push_str("use C-ABI-compatible types (`*T`, primitives, `@c` structs by `*S`, `extern \"C\" fn(...)`), and pass `Str`/`Bytes`/`Slice` via `.as_ptr()` and `.len()`")
+            hint.push_str(FOR_C)
         }
         Wrong.NoTypeArgs => text.write_format(f"`{name}` does not take type arguments"),
         Wrong.FnTypeArgs => {
@@ -800,6 +807,163 @@ fn report(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Names) -
             text.write_format(f".{name}`")
             similar.push_function_hint(h, s, module, e.other, name, all, &hint)
         }
+        Wrong.ClosureForC => {
+            code = Code.E0032
+            text.push_str("FFI error: closures cannot be passed as `extern \"C\" fn` callbacks; use a top-level `fn`")
+            hint.push_str(FOR_C)
+        }
+        Wrong.NeedsParamType => {
+            code = Code.E0039
+            text.write_format(f"closure parameter `{name}` requires a type annotation in KS-Lang")
+            hint.push_str("KS-Lang does not infer closure parameter types without an expected function type; write `fn(x: T) -> R => ...`")
+        }
+        Wrong.TwiceParam => {
+            code = Code.E0007
+            text.write_format(f"duplicate parameter `{name}`")
+            hint.push_str("rename one of the duplicate definitions")
+        }
+        Wrong.TwiceCaptured => {
+            code = Code.E0007
+            text.write_format(f"duplicate capture `{name}` in closure")
+            hint.push_str("rename one of the duplicate definitions")
+        }
+        Wrong.CapturesUndefined => {
+            code = Code.E0003
+            text.write_format(f"undefined variable `{name}` in closure capture list")
+            hint.push_str("check the spelling or declare the binding with `let` / `var`")
+        }
+        Wrong.CapturesImmutable => {
+            code = Code.E0008
+            text.write_format(f"cannot capture immutable `{name}` by `&` (declare it with `var`)")
+            hint.push_str(DECLARE_VAR)
+        }
+        Wrong.CapturesFrozen => {
+            code = Code.E0033
+            text.write_format(f"data-race error: a closure in a `Box[fn(..) + Sync]` cannot change its captured `{name}`: several threads may call it at once")
+            hint.push_str("use an `Atomic*` or a `Mutex[T]` for it, or leave out `+ Sync`")
+        }
+        Wrong.ReadOnlyCapture => {
+            code = Code.E0026
+            text.write_format(f"cannot mutate `{name}` in a closure that captured it read-only")
+            hint.write_format(f"capture it by `&`: `fn[&{name}](...)`")
+        }
+        Wrong.MovesBorrowed => {
+            code = Code.E0011
+            text.write_format(f"cannot move out of borrowed capture `{name}`")
+            hint.push_str("call `.copy()` before moving, or re-assign the `var` (or moved field) before reusing it")
+        }
+        Wrong.MovesCaptured => {
+            text.write_format(f"cannot move non-Copy captured value `{name}` out of enclosing closure; call `.copy()`")
+            if e.number != NONE { hint.write_format(f"{h.derive_label(e.number, all)}; or: ") }
+            hint.push_str(OF_CLOSURES)
+            return h.with_copy_fix(Report.hinted(Code.E0026, text.as_str(), hint.as_str(), span), e.number, s, all)
+        }
+        Wrong.CapturesCaptured => {
+            text.write_format(f"cannot capture non-Copy value `{name}` from enclosing closure; call `.copy()` or pass it as a parameter")
+            if e.number != NONE { hint.write_format(f"{h.derive_label(e.number, all)}; or: ") }
+            hint.push_str(OF_CLOSURES)
+            return h.with_copy_fix(Report.hinted(Code.E0026, text.as_str(), hint.as_str(), span), e.number, s, all)
+        }
+        Wrong.ClosureReturns => {
+            code = Code.E0026
+            text.write_format(f"closure returns `{ty2}`, expected `{ty}`")
+            hint.push_str(OF_CLOSURES)
+        }
+        Wrong.NoCallable => {
+            text.write_format(f"expected callable `{ty}`, found `{ty2}`")
+            if e.other == 1 {
+                hint.push_str("a part of this tuple stays in its container; pass a closure that hands over the parts, as in `fn(p) => f(p.0, p.1)`")
+            }
+        }
+        Wrong.InoutCallable => {
+            text.push_str(if e.number == 1 { "function" } else { "callable" })
+            text.push_str(" with `inout` parameter cannot be passed where `fn(...)` is expected")
+            if e.other == 1 {
+                hint.push_str("a part of this tuple stays in its container; pass a closure that hands over the parts, as in `fn(p) => f(p.0, p.1)`")
+            }
+        }
+        Wrong.OtherCallable => {
+            text.write_format(f"callable signature mismatch: expected `{ty}`, found `{ty2}`")
+            if e.other == 1 {
+                hint.push_str("a part of this tuple stays in its container; pass a closure that hands over the parts, as in `fn(p) => f(p.0, p.1)`")
+            }
+        }
+        Wrong.NoFunction => text.write_format(f"cannot call a value of type `{ty}`"),
+        Wrong.BoxedArgCount => text.write_format(f"`{called}` expects {e.number} argument(s), got {e.other}"),
+        Wrong.RequiresValue => {
+            code = Code.E0047
+            text.write_format(f"`{name}` has `requires`, so it cannot be a function value")
+            hint.push_str("call it in a closure that makes sure of the condition")
+        }
+        Wrong.UnsafeValue => {
+            code = Code.E0031
+            text.write_format(f"unsafe operation: cannot use `unsafe fn {name}` as a safe function value (wrap it in a closure with an `unsafe` block instead)")
+            hint.push_str(IN_UNSAFE)
+        }
+        Wrong.NeverValue => {
+            text.write_format(f"`{name}` never returns, so it is no function value")
+            hint.push_str("call it in a closure")
+        }
+        Wrong.PlaceValue => {
+            code = Code.E0024
+            text.write_format(f"`{name}` returns a second-class place (`{ty}`) and cannot be used as a function value")
+            hint.push_str("use an owned type such as `List[T]` or `String` when storing in fields or returning")
+        }
+        Wrong.CallbackType => {
+            code = Code.E0032
+            text.write_format(f"FFI error: function `{name}` signature does not match callback type `{ty}`")
+            hint.push_str(FOR_C)
+        }
+        Wrong.BoxesOther => text.write_format(f"`Box[fn(..)]` expects a closure, found `{ty}`"),
+        Wrong.BoxBorrows => text.push_str("escaping `Box[fn(..)]` closure cannot borrow outer variables; capture owned values with `move`, not views"),
+        Wrong.BoxInout => text.push_str("escaping `Box[fn(..)]` closure cannot have `inout` parameters"),
+        Wrong.BoxKeepsIo => {
+            code = Code.E0045
+            text.push_str("a closure in a `Box[fn(..)]` keeps an `Io`: a call of the box may wait, and its type does not say so")
+            hint.push_str("give the closure an `Io` parameter, as in `Box[fn(BlockingIo) -> ()]`, and pass it in each call")
+        }
+        Wrong.MayChange => {
+            code = Code.E0033
+            text.push_str("data-race error: this closure may change its captured values, so it is not `Sync`")
+            hint.push_str("write the closure directly in `Box.new(...)`, where the type `Box[fn(..) + Sync]` is known")
+        }
+        Wrong.NotSureMarker => {
+            code = Code.E0033
+            text.write_format(f"data-race error: cannot tell if this closure is `{MARKERS[checked e.number.to_usize()]}`")
+            hint.push_str("write the closure directly in `Box.new(...)`")
+        }
+        Wrong.CapturedNoMarker => {
+            code = Code.E0033
+            text.write_format(f"data-race error: captured variable `{name}` of type `{ty}` is not `{MARKERS[checked e.number.to_usize()]}`, so the boxed closure is not either")
+            hint.push_str("use `move` captures of `Sendable` values for `thread_spawn`, or share via `Mutex[T]`, `RwLock[T]`, or `Atomic*` inside `thread_scope`/`task_group`")
+        }
+        Wrong.IterCount => text.write_format(f"`Iter.{name}` expects {e.number} argument(s), got {e.other}"),
+        Wrong.IterNumber => text.write_format(f"`Iter.{name}` expects `usize`, found `{ty}`"),
+        Wrong.IterInout => text.push_str("iterator adapter closure cannot have `inout` parameters"),
+        Wrong.IterParams => {
+            text.write_format(f"callable signature mismatch: this closure has {e.number} parameter(s), but gets {e.other}")
+            return Report.new(code, text.as_str(), None, span)
+        }
+        Wrong.IterParamType => {
+            text.write_format(f"type mismatch: closure parameter `{name}` gets a `{ty}`, not a `{ty2}`")
+            hint.write_format(f"write `{name}: {ty}`, or leave the type out")
+        }
+        Wrong.NoOtherIter => {
+            code = Code.E0015
+            text.write_format(f"type `{ty}` does not implement trait `Iter` (required by `Iter.{name}`)")
+            hint.push_str("add `impl Trait for Type { ... }` for this type")
+        }
+        Wrong.ChainItem => text.write_format(f"`Iter.chain` item type mismatch: expected `{ty}`, found `{ty2}`"),
+        Wrong.NoSum => text.write_format(f"`Iter.sum` is not supported for item type `{ty}`"),
+        Wrong.CollectArgs => text.push_str("`collect` expects 1 target collection type argument"),
+        Wrong.CollectUnknown => text.push_str("cannot infer target collection type for `.collect()`; specify e.g. `.collect[List[i64]]()` or annotate the binding"),
+        Wrong.CollectLent => {
+            code = Code.E0011
+            text.write_format(f"`.collect()` needs elements it can own, but this iterator only borrows each `{ty}`")
+            hint.push_str("copy them first with `.map(fn(x) => x.copy())`, or take them out of the container with `.into_iter()`")
+        }
+        Wrong.CollectNoList => text.push_str("`collect` target must be `List`, `Set`, `Map`, or `String`"),
+        Wrong.CollectOther => text.write_format(f"`collect` does not support target type `{name}`"),
         Wrong.OldFromUtf8 => text.push_str("`Str.from_utf8` was renamed to `Str.try_from_utf8` (`try_` prefix for functions that may fail)"),
         Wrong.FilledCount => text.push_str("`Array.filled` expects 1 argument"),
         Wrong.FilledType => text.push_str("`Array.filled` requires a known `Array[T, N]` type from context"),
@@ -950,14 +1114,18 @@ fn report(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Names) -
         match place_hint(text.as_str()) {
             Some(of_place) => { hint = of_place }
             None => {
-                if !text.contains("type mismatch: expected") && (text.contains("Box[fn") || text.contains("closure")) {
+                if !text.contains("type mismatch: expected") && names_closure(text.as_str()) {
                     code = Code.E0026
-                    hint.push_str("capture outer variables with `move` for escaping `Box[fn(..)]` closures, or add parameter type annotations")
+                    hint.push_str(OF_CLOSURES)
                 }
             }
         }
     }
     if hint.is_empty() { Report.new(code, text.as_str(), None, span) } else { Report.hinted(code, text.as_str(), hint.as_str(), span) }
+}
+
+fn names_closure(text: Str) -> bool {
+    text.contains("Box[fn") || text.contains("closure")
 }
 
 // For an element that an iterator lends, in the types of the message.

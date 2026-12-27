@@ -14,6 +14,7 @@
 // its bounds allow: see `is_by_bounds`.
 
 use base.names
+use check.callables.Closures
 use check.abilities
 use check.abilities.Answer
 use check.abilities.is_view
@@ -185,6 +186,8 @@ pub type Heads {
     // All types that have or had a size, in the order in which Rust makes them.
     pub made_types: List[u32],
     pub made_enums: List[u32],
+    // See `callables.ks`.
+    pub closures: Closures,
 }
 
 pub fn state_of[T](r: Result[T, Fail]) -> State {
@@ -241,6 +244,7 @@ impl Heads {
             copies: List.new(),
             made_types: List.new(),
             made_enums: List.new(),
+            closures: Closures.new(),
         )
     }
 

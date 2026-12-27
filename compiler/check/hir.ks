@@ -40,6 +40,12 @@ pub enum Op {
     Call,
     // Name of a function that only the compiler knows, [`Tuple` of its types, n, arguments].
     CallBuiltin,
+    // A closure: the value of its body, [first local, one behind its last, n, captures, number of parameters]. Its locals are first
+    // the captures, in this order, then the parameters, then the rest. A capture is a place, or a `Move` of one.
+    Closure,
+    BoxClosure, // `Closure`, on the heap
+    // The type of the place says what it calls: a closure, a function, a parameter that takes one, or a box.
+    CallValue, // place, [n, arguments]
     // Around an argument that the call may change, and around an index, bound or argument that is checked when it runs.
     Inout, Checked, // place, value
     Neg, Not, // value
@@ -86,12 +92,17 @@ pub type Node {
     pub last: u32,
 }
 
-// The flags of a local. A parameter without one of the last two is lent.
+// The flags of a local. A parameter without `IS_INOUT` or `IS_MOVE` is lent.
 pub comptime let IS_VAR: u32 = 1
 // It is a name for a place somewhere else.
 pub comptime let IS_LENT: u32 = 2
 pub comptime let IS_INOUT: u32 = 4
 pub comptime let IS_MOVE: u32 = 8
+// A closure has it from outside: a value of its own if it is `IS_MOVE` or `IS_COPIED`, or else a pointer. Without `IS_VAR` the
+// closure cannot change it.
+pub comptime let IS_CAPTURED: u32 = 16
+// It is not written that the closure takes it, but such a small value is copied.
+pub comptime let IS_COPIED: u32 = 32
 
 @derive(Copy)
 pub type Local {
