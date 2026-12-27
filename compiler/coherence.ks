@@ -102,7 +102,7 @@ pub fn check(inout h: Heads, s: Sources) -> Coherence {
         if row.kind != NodeKind.Trait || row.flags & decls.WRONG != 0 { continue }
         for member in id + 1..id + 1 + h.spot(s, id).part.members {
             let m = h.decls.rows[checked member.to_usize()]
-            if m.kind == NodeKind.Fn { h.impls.add_trait_method(id, m.name, member) } else { h.impls.add_member(id, m.name, member) }
+            h.impls.add_trait_member(id, m.name, member)
         }
     }
     for i in 0..h.decls.files.len() {
@@ -169,7 +169,7 @@ impl Coherence {
         let trait_name = s.file(at.which).tree.number(at.part, at.decl.b + 1)
         // What is wrong with its attributes is not known yet.
         let is_whole = h.has_known_attributes(s, id)
-        let place = Place(row: id, module: module, part: at.part, is_shown: module != STD && is_whole)
+        let place = Place(row: id, module: module, part: at.part, is_shown: module != STD && is_whole, is_form: false)
         var imp = Impl(id: id, node: NONE, of: NONE, head: NONE)
         let found = self.check(&h, s, at, place, &imp)
         let is_open = match found {
@@ -186,6 +186,7 @@ impl Coherence {
             if !names.is_primitive(row.name) && row.name != names.STR_TYPE { h.decls.hide(row.name) }
             if trait_name != names.NO_NAME { h.decls.hide(trait_name) }
         }
+        if found.is_ok() && module != STD && !is_open { h.set_self(id, imp.head, h.param_count(s.file(at.which), at.part, at.decl)) }
         if found.is_ok() && imp.of != NONE { h.impls.add_impl(imp.of, imp.head, id) }
         for member in id + 1..id + 1 + at.part.members {
             let m = h.decls.rows[checked member.to_usize()]
@@ -196,6 +197,11 @@ impl Coherence {
                 h.decls.hide(m.name)
             }
         }
+    }
+
+    // Whether the name is in an impl that may be wrong: an error with it may be hidden.
+    pub fn is_doubtful(self, name: u32) -> bool {
+        self.doubtful.contains(name)
     }
 
     // The impls that the attributes of a type stand for.
@@ -361,7 +367,7 @@ impl Coherence {
             if m.kind != NodeKind.Fn { continue }
             let root = root_of(h, s, member)
             if m.flags & decls.PUB != 0 { return self.fail_at(&h, s, imp, ErrorKind.Pub, NONE, member, root, NONE) }
-            let wanted = method_of(h, imp.of, m.name)
+            let wanted = h.method_of(imp.of, m.name)
             if wanted == NONE { return self.fail_at(&h, s, imp, ErrorKind.NoMember, m.name, member, root, NONE) }
             let _ = found.insert(wanted)
             let (ours, theirs) = (h.spot(s, member), h.spot(s, wanted))
@@ -404,16 +410,6 @@ fn root_of(h: Heads, s: Sources, id: u32) -> u32 {
 fn has_self(h: Heads, s: Sources, id: u32) -> bool {
     let at = h.spot(s, id)
     at.decl.kind == NodeKind.Fn && is_method(s.file(at.which), at)
-}
-
-// The method of a trait, or `NONE`.
-fn method_of(h: Heads, of: u32, name: u32) -> u32 {
-    var link = h.impls.first(of, name)
-    while link != NONE {
-        if h.decls.rows[checked h.impls.row(link).to_usize()].kind == NodeKind.Fn { return h.impls.row(link) }
-        link = h.impls.next(link)
-    }
-    NONE
 }
 
 // Whether a type parameter of the method has the bound `Io`, also the one that `io: Io` stands for.

@@ -340,6 +340,93 @@ def impl_programs():
     return {f'bench/sema/modules/impl{i:05}.ks': IMPL_FIXTURE + '\n'.join(p) + '\nfn main() {}\n' for i, p in enumerate(texts)}
 
 
+SIGNATURE_FIXTURE = """use shapes
+type Local { a: i64 }
+type One[T] { a: T }
+type Holder { a: Local }
+trait Shape {
+    type Item
+    fn plain(self, a: i64) -> bool
+    fn mine(self, a: Self, b: Local) -> One[Self]
+    fn parts(self, a: Self.Item, b: Item) -> List[Item]
+    fn pick[T](self, a: T, b: Self) -> T
+    fn limited[T: Eq + Show, I: Iter](self, a: T, b: I) -> T where_
+    fn waits(self, io: Io, a: Local) -> Option[Item]
+    fn quiet[I: Io](self, io: I)
+    fn away(a: shapes.Point, b: Slice[Item]) -> (Local, shapes.Point)
+    fn apply(f: fn(i64, Item) -> Local, g: Box[fn(Self) -> i64 + Sendable])
+    fn many[comptime N: usize](self, a: Array[Item, N])
+    fn flag[comptime B: bool](self)
+    fn stop(self) -> Never
+    fn aim(self, a: *Item, b: Array[Local, 4]) -> Slice[u8]
+}
+"""
+
+
+def signature_programs():
+    """Impls whose methods have, or nearly have, the signatures of a trait, and traits with wrong types in theirs."""
+    r = random.Random(5)
+    methods = [m.strip().replace(' where_', '') for m in SIGNATURE_FIXTURE.split('type Item\n')[1].splitlines() if m.strip().startswith('fn')]
+    fixture = SIGNATURE_FIXTURE.replace(' where_', '')
+    some = ['i64', 'Local', 'Self', 'Item', 'Self.Item', 'One[Self]', 'One[Local]', 'shapes.Point', 'Slice[Item]', 'List[Self]', 'T', 'Nope', '()', '(i64, Item)', 'Str', 'Array[Item, 3]', 'fn(Self) -> i64',
+            'Io', '*Self', 'Holder', 'Option[Local]', 'Self.Nope', 'Box[fn(Item) -> i64]', 'Never', 'Slice[Slice[Item]]', 'One', 'i64[Self]', 'Simd[Self, 4]', 'Simd[f32, 3]', 'List[Slice[Self]]',
+            'Array[Str, 2]', 'shapes.Nope', 'Map[Str, Item]', 'Mutex[Self]', 'One[Slice[Item]]', 'Array[Self, LEN]', 'Arc[Item]']
+    generics = ['', '', '[T]', '[T: Eq]', '[T: Show + Eq]', '[T: Eq + Show, I: Iter]', '[T: Eq, I: Iter, I.Item: Show]', '[T: Eq + Show, I: Iter, I.Item = i64]', '[I: Io]', '[comptime N: usize]', '[comptime N]',
+                '[comptime N: Local]', '[comptime B: bool]', '[comptime B: Nope]', '[T: Nope]', '[T: Eq, T.Item: Show]', '[T: shape]', '[T: Eq, I: Iter, I.Item: Nope]', '[comptime N: usize, T: Eq]', '[T: SimdElem]']
+    targets = [('Local', '', 'Local'), ('One[T]', '[T]', 'One[T]'), ('Holder', '', 'Holder'), ('One[U]', '[U]', 'One[U]')]
+
+    def change(m):
+        """One change of a signature."""
+        kind = r.random()
+        if kind < 0.45:
+            places = [x.span(1) for x in re.finditer(r': ([^,()]+|\([^()]*\)|fn\([^()]*\) -> \w+)(?=[,)])', m)]
+            if '->' in m:
+                places += [(m.rindex('-> ') + 3, len(m))] * 2
+            if not places:
+                return m + ' -> ' + r.choice(some)
+            a, b = r.choice(places)
+            return m[:a] + r.choice(some) + m[b:]
+        if kind < 0.6:
+            return re.sub(r'^(fn \w+)(\[[^(]*\])?\(', lambda x: x[1] + r.choice(generics) + '(', m)
+        if kind < 0.7:
+            return m[:m.index(') ->') + 1] if ') ->' in m else m + ' -> ' + r.choice(some)
+        if kind < 0.8:
+            return re.sub(r'(?<=[(\s])[ab](?=: )', lambda x: r.choice(['c', 'item', 'self_']), m)
+        if kind < 0.9:
+            return m.replace('(self, ', '(a: Self, ').replace('(self)', '(a: Self)')
+        return m.replace('[T', '[V').replace(': T', ': V').replace('-> T', '-> V')
+
+    def of_impl(m, item, target):
+        """The signature as an impl can write it."""
+        for a, b in [(r'(Self\.)?\bItem\b(?! [=:])', item), (r'\bSelf\b', target)]:
+            if r.random() < 0.5:
+                m = re.sub(a, lambda _: b, m)
+        return m
+
+    texts = []
+    for i in range(3000):
+        parts = [fixture] if i % 3 else []
+        if i % 3 == 0:
+            own = [m if r.random() < 0.4 else change(m) for m in r.sample(methods, k=r.randint(1, 6))]
+            unlike = [f'    {m}' + (' { loop {} }' if r.random() < 0.1 else '') for m in own]
+            parts.append(fixture.split('trait')[0] + 'trait Shape {\n' + ('    type Item\n' if r.random() < 0.85 else '') + '\n'.join(unlike) + '\n}')
+        else:
+            own = methods
+        for name, params, target in r.sample(targets[:3] if r.random() < 0.7 else targets[2:], k=r.randint(1, 2)):
+            item = r.choice(['i64', 'Local', 'One[Local]', target, 'List[Self]', 'Self', 'Nope', 'shapes.Point', 'Str', 'Slice[i64]'] if r.random() < 0.5 else ['i64', 'Local'])
+            lines = [f'type Item = {item}']
+            for m in own:
+                m = of_impl(m, item, target)
+                lines.append((change(m) if r.random() < 0.2 else m) + ' { loop {} }')
+            if r.random() < 0.2:
+                r.shuffle(lines)
+            parts.append(f'impl{params} Shape for {name} {{\n    ' + '\n    '.join(lines) + '\n}')
+        if r.random() < 0.1:
+            parts.append(r.choice(['type Nope { a: i64 }', 'type plain { a: i64 }', 'type Holder {}', 'type Io { a: i64 }', 'trait Eq {}', 'comptime let LEN: usize = 3', 'impl Show for Local {}']))
+        texts.append('\n'.join(parts) + '\nfn main() {}\n')
+    return {f'bench/sema/modules/signature{i:05}.ks': t for i, t in enumerate(texts)}
+
+
 def heads(mutants):
     build()
     os.chdir(parser.ROOT)
@@ -376,6 +463,7 @@ def inputs_of(mutants):
     inputs['heads'] = type_programs()
     inputs['sizes'] = size_programs()
     inputs['impls'] = impl_programs()
+    inputs['signatures'] = signature_programs()
     return inputs
 
 

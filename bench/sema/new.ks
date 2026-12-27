@@ -21,6 +21,7 @@ use heads.State
 use inputs.read_files
 use loader
 use names.Names
+use signatures
 use std_files
 use std_files.StdFile
 use tree
@@ -65,16 +66,39 @@ fn kind_of(kind: NodeKind) -> Str {
 // with type parameters wait for the uses in bodies, and those with attributes for the checks of attributes.
 fn is_done(h: Heads, s: Sources, m: loader.Module, part: tree.Part, id: u32) -> bool {
     let row = h.decls.rows[checked id.to_usize()]
-    if row.owner != tree.NONE && row.kind != NodeKind.Use { return false }
     let root = m.file.tree.node(part, part.node_count - 1)
-    if m.file.tree.number(part, root.b + 1) > 0 { return false }
+    if root.kind == NodeKind.Item && m.file.tree.number(part, root.b + 1) > 0 { return false }
     if row.kind == NodeKind.Use { return true }
     if row.kind == NodeKind.Impl { return row.flags & decls.OPEN == 0 && !has_bounds(m.file.tree, part) }
-    if row.kind != NodeKind.Type && row.kind != NodeKind.Enum && row.kind != NodeKind.Fn { return false }
+    if row.owner != tree.NONE {
+        let of = h.decls.rows[checked row.owner.to_usize()]
+        if of.kind == NodeKind.Trait { return of.flags & decls.WRONG != 0 || (h.is_whole(s, row.owner) && (row.kind != NodeKind.Fn || (row.flags & decls.OPEN == 0 && !has_requires(m.file.tree, part)))) }
+        if (of.flags | row.flags) & decls.OPEN != 0 { return false }
+        // Bodies with type parameters are checked in wrong impls too.
+        let above = h.spot(s, row.owner)
+        if s.file(above.which).tree.generics(above.part, above.decl).1 > 0 || (row.kind == NodeKind.Fn && is_generic(m.file.tree, part)) { return false }
+        if of.flags & decls.LEFT_OUT != 0 { return true }
+    }
+    if row.kind == NodeKind.Trait { return true }
+    if row.kind != NodeKind.AssocType && row.kind != NodeKind.Type && row.kind != NodeKind.Enum && row.kind != NodeKind.Fn { return false }
     if row.flags & decls.WRONG != 0 { return true }
-    if row.kind == NodeKind.Fn && m.file.tree.number(part, m.file.tree.declaration(part).b + 2) != tree.NONE { return false }
+    if row.kind == NodeKind.Fn && has_requires(m.file.tree, part) { return false }
     let state = h.state(id)
     h.is_alone(s, id) && (state == State.Right || state == State.Wrong)
+}
+
+fn is_generic(t: tree.Tree, part: tree.Part) -> bool {
+    if t.generics(part, t.declaration(part)).1 > 0 { return true }
+    let (from, count) = t.inside(part, t.declaration(part))
+    for p in 0..count {
+        let kind = t.node(part, t.number(part, from + p)).kind
+        if kind == NodeKind.ComptimeParam || kind == NodeKind.ComptimeSelfParam { return true }
+    }
+    false
+}
+
+fn has_requires(t: tree.Tree, part: tree.Part) -> bool {
+    t.number(part, t.declaration(part).b + 2) != tree.NONE
 }
 
 // Whether a type parameter has a bound, or may only be a value.
@@ -195,7 +219,7 @@ fn push_head(inout reader: Reader, s: Sources, methods: Map[String, u32], line: 
         if !is_right(state) { return buf.push_str("open\n") }
         for i in 0..reader.heads.of(item.a).len() {
             let field = reader.heads.of(item.a)[checked i]
-            match reader.heads.replaced(field, of) {
+            match reader.heads.replaced(s, field, of) {
                 Some(id) => found.push(id),
                 None => return buf.push_str("open\n"),
             }
@@ -259,6 +283,8 @@ fn heads_back(io: Io, pack: Str, list: Str) {
         let path = line[checked 3..]
         sources.program = loader.load(io, path, texts.get(path).unwrap().copy(), &reader.all)
         reader.heads = Heads.new(decls.enter(sources.std, sources.program))
+        let of_impls = coherence.check(&reader.heads, sources)
+        let _ = signatures.check(&reader.heads, sources, of_impls)
         reader.start_program()
         for (i, m) in sources.program.modules.iter().enumerate() { let _ = reader.modules.insert(m.name.copy(), i.wrapping_to_u32() + 1) }
         methods = methods_of(reader.heads, sources.program, reader.all)
@@ -304,8 +330,11 @@ fn main() {
             for m in sources.program.modules { buf.write_format(f"module\t{m.path}\n") }
             var found = Heads.new(decls.enter(sources.std, sources.program))
             let of_impls = coherence.check(&found, sources)
+            let of_methods = signatures.check(&found, sources, of_impls)
             found.check(sources)
-            for (module, report) in found.reports(sources, all, of_impls.reports(found, sources, all)).into_iter() {
+            var reports = of_impls.reports(found, sources, all)
+            of_methods.push_reports(found, sources, all, &reports)
+            for (module, report) in found.reports(sources, all, move reports).into_iter() {
                 push_error(sources.program.modules[checked module].path.as_str(), report, &buf)
             }
             for (i, m) in sources.program.modules.iter().enumerate() {

@@ -62,7 +62,7 @@ pub type Impls {
     // `links`. Only a type can have two of a name.
     members: Map[u64, u32],
     links: List[Link],
-    // By name: the methods of traits that have it.
+    // By name: the members of traits that have it.
     of_name: Map[u32, u32],
 }
 
@@ -90,8 +90,8 @@ impl Impls {
         self.links.push(Link(row: row, next: next))
     }
 
-    // Also makes the method known by its name alone.
-    pub fn add_trait_method(inout self, of: u32, name: u32, row: u32) {
+    // Also makes the member known by its name alone.
+    pub fn add_trait_member(inout self, of: u32, name: u32, row: u32) {
         self.add_member(of, name, row)
         let next = self.of_name.insert(name, self.links.len().wrapping_to_u32()).unwrap_or(NONE)
         self.links.push(Link(row: row, next: next))
@@ -102,7 +102,7 @@ impl Impls {
         self.members.get(key(owner, name)).unwrap_or(NONE)
     }
 
-    // The same for all methods of traits with this name.
+    // The same for all members of traits with this name.
     pub fn first_of_traits(self, name: u32) -> u32 {
         self.of_name.get(name).unwrap_or(NONE)
     }
