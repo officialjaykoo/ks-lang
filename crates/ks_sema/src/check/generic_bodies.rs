@@ -736,9 +736,10 @@ fn without_numbers(message: &str) -> String {
     parts.fold(first, |text, part| text + part.trim_start_matches(|c: char| c.is_ascii_digit()))
 }
 
-/// True for errors while running comptime code: a stand-in has no values to run it with.
+/// True for errors while running comptime code: a stand-in has no values to run it with. A type in place of
+/// a value is wrong with all of them.
 fn depends_on_values(e: &ModuleError) -> bool {
-    matches!(e.code, "E0029" | "E0030")
+    matches!(e.code, "E0029" | "E0030") && !e.message.starts_with("comptime generic parameter ")
 }
 
 impl<'a> MonoContext<'a> {

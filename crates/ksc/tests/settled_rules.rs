@@ -1733,6 +1733,43 @@ fn main() {}
     );
 }
 
+/// The error of a part is there too if the part is looked at for `Copy` first.
+#[test]
+fn a_wrong_part_of_a_copy_type() {
+    check_cases(
+        r##"=== view | E0024 & `Slice[char]` is second-class and cannot be stored in enum `Option` variant `Some`
+@derive(Copy)
+type A { a: Option[Slice[char]] }
+fn main() {}
+"##,
+    );
+}
+
+/// Also in a trait and in a body that nothing uses, where the values of comptime parameters are not known.
+#[test]
+fn a_type_is_no_comptime_value() {
+    check_cases(
+        r##"=== trait | E0029 & comptime generic parameter `N` requires a compile-time value, found type `i64`
+type S[comptime N: usize] { a: Array[i64, N] }
+trait Q { fn q(self) -> S[i64] }
+fn main() {}
+=== parameter | E0029 & comptime generic parameter `N` requires a compile-time value, found type `T`
+type S[comptime N: usize] { a: Array[i64, N] }
+fn f[T](a: S[T]) {}
+fn main() {}
+=== value | 3
+type S[comptime N: usize] { a: Array[i64, N] }
+trait Q { fn q[comptime M: usize](self, a: S[M]) -> usize }
+impl Q for i64 { fn q[comptime M: usize](self, a: S[M]) -> usize { M } }
+fn main() {
+    let io = BlockingIo.new()
+    let i = 1
+    io.println(f"{i.q(S(a: [1, 2, 3]))}")
+}
+"##,
+    );
+}
+
 /// The head is the only error: neither the body nor a call says something about it.
 #[test]
 fn a_wrong_signature_is_one_error() {

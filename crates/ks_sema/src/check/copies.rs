@@ -177,6 +177,12 @@ impl MonoContext<'_> {
         Some(Fix { label, applicability: Applicability::MachineApplicable, edits })
     }
 
+    /// Lets the next use of a type that was made after so many others find its error again.
+    fn forget_broken(&mut self, structs: usize, enums: usize) {
+        self.struct_insts.retain(|_, id| *id < structs || !self.broken_structs.contains(id));
+        self.enum_insts.retain(|_, id| *id < enums || !self.broken_enums.contains(id));
+    }
+
     /// Fails if a type with `@derive(Copy)` has a part that is not `Copy`. A type parameter stands for a
     /// type that is.
     pub(super) fn check_derived_copy(&mut self, mod_id: usize, item: &Item) -> Result<(), SemaError> {
@@ -210,8 +216,10 @@ impl MonoContext<'_> {
         });
         let any = any.collect();
         for (part, ty) in parts {
+            let (structs, enums) = (self.structs.len(), self.enums.len());
             let Ok(found) = self.resolve_type(mod_id, ty, &any) else {
                 // `i64` lacks a bound, or the type is wrong, which is found where it is used.
+                self.forget_broken(structs, enums);
                 if let TypeExprKind::Named { qualifier, name: of, .. } = &ty.kind
                     && let Ok(Some(ResolvedTypeTarget::Struct(owner, real) | ResolvedTypeTarget::Enum(owner, real))) =
                         self.resolve_type_target(mod_id, qualifier.as_deref(), of, ty.span)
