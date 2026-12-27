@@ -125,6 +125,9 @@ pub(super) struct MonoContext<'a> {
     pub(super) broken_enums: HashSet<usize>,
     /// The bodies with errors, by module and start.
     pub(super) failed_bodies: HashSet<(usize, usize)>,
+    /// The methods, by module and start, whose signature is not the one of the trait. Nothing checks their
+    /// bodies, and a call of one fails without an error of its own.
+    pub(super) wrong_methods: HashSet<(usize, usize)>,
     /// The bodies whose check failed, with their module.
     pub(super) failed_at: Vec<(Option<usize>, Span)>,
     /// Some check failed. There must be an error then, if need be `hidden`.
@@ -331,6 +334,7 @@ impl<'a> MonoContext<'a> {
             broken_structs: HashSet::new(),
             broken_enums: HashSet::new(),
             failed_bodies: HashSet::new(),
+            wrong_methods: HashSet::new(),
             failed_at: Vec::new(),
             failed: false,
             hidden: None,

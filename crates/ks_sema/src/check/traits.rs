@@ -924,14 +924,7 @@ impl<'a> MonoContext<'a> {
                 span,
             ));
         };
-        let has_it = |key: &(usize, String)| self.trait_defs[key].1.assoc_types.iter().any(|n| n == assoc_name);
-        let traits = of_one_side(from_mod, self.impls.traits_of(&tk).into_iter().filter(has_it).collect());
-        let found = traits.iter().find_map(|key| {
-            let (imod, imp) = self.impls.of_trait(key, &tk)?;
-            let (_, aty, _) = imp.assoc_types.iter().find(|(n, _, _)| n == assoc_name)?;
-            Some((imod, imp, aty))
-        });
-        let Some((impl_mod, imp, assoc_ty_expr)) = found else {
+        let Some((impl_mod, imp, assoc_ty_expr)) = self.assoc_type_of(from_mod, &tk, assoc_name) else {
             return Err(err(
                 format!(
                     "type `{}` has no associated type `{assoc_name}`",
@@ -948,6 +941,17 @@ impl<'a> MonoContext<'a> {
         }
         let found = self.resolve_type(impl_mod, assoc_ty_expr, &subst);
         self.at_declaration(impl_mod, span, found)
+    }
+
+    /// The associated type `name` of a type, with the `impl` that gives it.
+    pub(super) fn assoc_type_of(&self, from_mod: usize, of: &TargetKey, name: &str) -> Option<(usize, &'a ImplDef, &'a TypeExpr)> {
+        let has_it = |key: &(usize, String)| self.trait_defs[key].1.assoc_types.iter().any(|n| n == name);
+        let traits = of_one_side(from_mod, self.impls.traits_of(of).into_iter().filter(has_it).collect());
+        traits.iter().find_map(|key| {
+            let (module, imp) = self.impls.of_trait(key, of)?;
+            let (_, ty, _) = imp.assoc_types.iter().find(|(n, _, _)| n == name)?;
+            Some((module, imp, ty))
+        })
     }
 
     pub(super) fn instantiate_trait_method(
@@ -982,6 +986,12 @@ impl<'a> MonoContext<'a> {
         let Some(tm) = tdef.methods.iter().find(|m| m.name == method_name) else {
             return Ok(None);
         };
+        if !self.wrong_methods.is_empty()
+            && let Some(m) = imp.methods.iter().find(|m| m.def.name == method_name)
+            && self.wrong_methods.contains(&(impl_mod, m.def.span.start))
+        {
+            return Err(super::recover::reported());
+        }
         let target_args = self.target_type_args(target_ty);
         self.check_trait_bounds(impl_mod, &imp.generics, &target_args, span)?;
         let mut all_args = target_args.clone();

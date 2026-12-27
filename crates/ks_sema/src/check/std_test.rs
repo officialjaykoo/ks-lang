@@ -34,9 +34,17 @@ fn check(mut mono: MonoContext<'static>, module: &'static Module, text: &str) ->
     for item in &module.items {
         if let ItemKind::Impl(imp) = &item.kind
             && imp.trait_name.is_some()
-            && let Err(e) = mono.check_trait_impl(PRELUDE_MOD, imp)
         {
-            mono.record(PRELUDE_MOD, e);
+            let checked = mono.check_trait_impl(PRELUDE_MOD, imp).and_then(|(of, target)| {
+                for m in &imp.methods {
+                    let was_compared = mono.check_signature(PRELUDE_MOD, imp, &of, &target, &m.def)?;
+                    assert!(was_compared, "`{}` of `{}` for `{}`", m.def.name, of.1, imp.target);
+                }
+                Ok(())
+            });
+            if let Err(e) = checked {
+                mono.record(PRELUDE_MOD, e);
+            }
         }
         if let Err(e) = items::seed_concrete_roots(&mut mono, PRELUDE_MOD, std::slice::from_ref(item)) {
             mono.record(PRELUDE_MOD, e);
@@ -45,7 +53,7 @@ fn check(mut mono: MonoContext<'static>, module: &'static Module, text: &str) ->
     let _ = comptime_eval::drain_worklist(&mut mono);
     let stubs = Box::leak(Box::new(OnceCell::new()));
     let mut errors = std::mem::take(&mut mono.errors);
-    errors.extend(check_generic_bodies(&mut mono, &[(PRELUDE_MOD, module)], stubs));
+    errors.extend(check_generic_bodies(&mut mono, &[(PRELUDE_MOD, module)], stubs, true));
     errors.iter().map(|e| (function_at(text, e.span.start - STD_START), format!("{} {}", e.code, e.message))).collect()
 }
 

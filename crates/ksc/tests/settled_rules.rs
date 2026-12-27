@@ -1383,3 +1383,241 @@ impl T for i64[Str] { fn m(self) {} }
 fn main() { 1.m() }
 "##);
 }
+
+#[test]
+fn types_in_a_trait_are_checked_without_a_use() {
+    check_cases(r##"
+=== result | E0005 & unknown type `Nope` & "line_start":2
+trait T {
+    fn m(self) -> Nope
+}
+fn main() {}
+=== parameter_with_an_impl | E0005 & unknown type `Nope`
+trait T { fn m(self, x: List[Nope]) -> i64 }
+type P { x: i64 }
+impl T for P { fn m(self, x: List[i64]) -> i64 { 1 } }
+fn main() {}
+=== beside_a_wrong_declaration | E0005 & unknown type `Nope` & unknown trait `Missing`
+trait T { fn m(self) -> Nope }
+type P { x: i64 }
+impl Missing for P {}
+fn main() {}
+=== arguments | E0006 & built-in type `i64` does not take type arguments
+trait T { fn m(self) -> i64[Str] }
+fn main() {}
+=== arguments_of_self | E0006 & type parameter `Self` does not take type arguments
+trait T { fn m(self) -> Self[i64] }
+fn main() {}
+=== number_of_arguments | E00 & "line_start":1
+trait T { fn m(self) -> Option[i64, i64] }
+fn main() {}
+=== private | E0021 & is private
+use shapes
+trait T { fn m(self) -> shapes.Hidden }
+fn main() {}
+--- shapes.ks
+type Hidden { x: i64 }
+pub fn f() -> i64 { 1 }
+=== bound | E0005 & unknown trait `Nope`
+trait T { fn m[U: Nope](self, x: U) }
+fn main() {}
+=== comptime_parameter | E0005 & unknown type `Nope`
+trait T { fn m[comptime N: Nope](self) }
+fn main() {}
+=== of_a_wrong_trait | E0007 & duplicate associated type `A`
+trait Eq { type A
+    type A
+    fn m(self) -> Nope }
+fn main() {}
+=== default_method | E0005 & unknown type `Nope`
+trait T { fn m(self) -> Nope { 1 } }
+fn main() {}
+=== right | 4
+trait Shape {
+    type Part
+    fn part(self, at: usize) -> Option[Part]
+    fn parts(self) -> List[Self.Part]
+    fn with[U: Show, comptime N: usize](self, x: U, xs: Array[Part, N]) -> (U, Self)
+    fn stop(self) -> Never
+    fn each(self, f: fn(Part) -> i64) -> i64
+}
+fn main() { BlockingIo.new().println("4") }
+"##);
+}
+
+#[test]
+fn a_method_has_the_signature_of_the_trait() {
+    check_cases(r##"
+=== result | E0016 & returns `i64`, trait expects `bool` & write `bool`
+trait T { fn m(self) -> bool }
+type P { x: i64 }
+impl T for P { fn m(self) -> i64 { self.x } }
+fn main() {}
+=== no_result | E0016 & returns `()`, trait expects `i64` & write `-> i64`
+trait T { fn m(self) -> i64 }
+type P { x: i64 }
+impl T for P { fn m(self) { } }
+fn main() {}
+=== result_too_much | E0016 & returns `i64`, trait expects `()`
+trait T { fn m(self) }
+type P { x: i64 }
+impl T for P { fn m(self) -> i64 { 1 } }
+fn main() {}
+=== parameter | E0016 & parameter `b` in method `m` has type `List[i64]`, trait expects `List[bool]`
+trait T { fn m(self, a: i64, b: List[bool]) }
+type P { x: i64 }
+impl T for P { fn m(self, a: i64, b: List[i64]) { } }
+fn main() {}
+=== self_type | E0016 & has type `i64`, trait expects `P`
+trait T { fn m(self, other: Self) }
+type P { x: i64 }
+impl T for P { fn m(self, other: i64) { } }
+fn main() {}
+=== self_or_not | E0016 & stands where the trait expects `self`
+trait T { fn m(self) -> i64 }
+type P { x: i64 }
+impl T for P { fn m(p: P) -> i64 { 1 } }
+fn main() {}
+=== associated | E0016 & returns `bool`, trait expects `i64`
+trait T { type Item
+    fn m(self) -> Item }
+type P { x: i64 }
+impl T for P { type Item = i64
+    fn m(self) -> bool { true } }
+fn main() {}
+=== of_std | E0016 & returns `P`, trait expects `bool`
+type P { x: i64 }
+impl Eq for P { fn eq(self, rhs: P) -> P { rhs.copy() } }
+impl Copyable for P { fn copy(self) -> P { P(x: self.x) } }
+fn main() {}
+=== generic_type | E0016 & returns `Option[U]`, trait expects `Option[Pair[U]]`
+trait T { fn m(self) -> Option[Self] }
+type Pair[U] { a: U, b: U }
+impl[U] T for Pair[U] { fn m(self) -> Option[U] { None } }
+fn main() {}
+=== own_parameters_swapped | E0016 & has type `B`, trait expects `A`
+trait T { fn m[X, Y](self, x: X, y: Y) }
+type P { x: i64 }
+impl T for P { fn m[A, B](self, x: B, y: A) { } }
+fn main() {}
+=== number_of_type_parameters | E0016 & has 0 type parameter(s), trait expects 1
+trait T { fn m[X](self, x: X) }
+type P { x: i64 }
+impl T for P { fn m(self, x: i64) { } }
+fn main() {}
+=== bounds | E0016 & type parameter `Y: Ord`, trait expects `Y: Show`
+trait T { fn m[X: Show](self, x: X) }
+type P { x: i64 }
+impl T for P { fn m[Y: Ord](self, x: Y) { } }
+fn main() {}
+=== fewer_bounds | E0016 & type parameter `Y`, trait expects `Y: Show`
+trait T { fn m[X: Show](self, x: X) }
+type P { x: i64 }
+impl T for P { fn m[Y](self, x: Y) { } }
+fn main() {}
+=== associated_bounds | E0016 & `I: Iter, I.Item: Show`, trait expects `I: Iter, I.Item = i64`
+trait T { fn m[I: Iter, I.Item = i64](self, move x: I) }
+type P { x: i64 }
+impl T for P { fn m[I: Iter, I.Item: Show](self, move x: I) { } }
+fn main() {}
+=== kind | E0016 & type parameter `N`, trait expects `comptime N: usize`
+trait T { fn m[comptime N: usize](self) }
+type P { x: i64 }
+impl T for P { fn m[N](self) { } }
+fn main() {}
+=== type_of_comptime | E0016 & `comptime N: i64`, trait expects `comptime N: usize`
+trait T { fn m[comptime N: usize](self) }
+type P { x: i64 }
+impl T for P { fn m[comptime N: i64](self) { } }
+fn main() {}
+=== comptime_value | E0016 & has convention `Comptime`, trait expects `Let`
+trait T { fn m(self, n: usize) }
+type P { x: i64 }
+impl T for P { fn m(self, comptime n: usize) { } }
+fn main() {}
+=== io | E0016 & has type `BlockingIo`, trait expects `Io`
+trait T { fn m(self, io: Io) }
+type P { x: i64 }
+impl T for P { fn m(self, io: BlockingIo) { } }
+fn main() {}
+=== io_with_other_bound | E0016 & trait expects `J: Io`
+trait T { fn m(self, io: Io) }
+type P { x: i64 }
+impl T for P { fn m[J: Show](self, io: J) { } }
+fn main() {}
+=== length | E0016 & `Array[i64, 5]`, trait expects `Array[i64, 4]`
+comptime let N: usize = 4
+trait T { fn m(self, a: Array[i64, N]) }
+type P { x: i64 }
+impl T for P { fn m(self, a: Array[i64, 5]) { } }
+fn main() {}
+=== length_with_parameter | E0016 & `Array[i64, N]`, trait expects `Array[i64, N + 1]`
+trait T { fn m[comptime N: usize](self, a: Array[i64, N + 1]) }
+type P { x: i64 }
+impl T for P { fn m[comptime N: usize](self, a: Array[i64, N]) { } }
+fn main() {}
+=== same_name_in_another_file | E0016 & has type `Q`, trait expects `shapes.Q`
+use shapes
+type Q { x: i64 }
+impl shapes.T for Q { fn m(self, q: Q) { } }
+fn main() {}
+--- shapes.ks
+pub type Q { x: i64 }
+pub trait T { fn m(self, q: Q) }
+=== function | E0016 & has type `fn(i64) -> bool`, trait expects `fn(i64) -> i64`
+trait T { fn m(self, f: fn(i64) -> i64) }
+type P { x: i64 }
+impl T for P { fn m(self, f: fn(i64) -> bool) { } }
+fn main() {}
+=== place | E0024 & cannot return a second-class place
+trait T { fn m(inout self) -> i64 }
+type P { x: i64 }
+impl T for P { fn m(inout self) -> inout i64 { self.x } }
+fn main() {}
+=== same_in_other_words | 1,2,9
+use shapes
+use shapes.Unit
+comptime let FOUR: usize = 4
+trait T {
+    type Item
+    fn a(self, x: Item, o: Self) -> Option[Self.Item]
+    fn b[X: Show + Ord, comptime N: usize](self, x: X, a: Array[X, N], io: Io)
+    fn c(self, a: Array[i64, FOUR]) -> ()
+    fn d(self, u: shapes.Unit) -> Item
+    fn e() -> Self
+}
+type P[U] { x: U }
+impl[U: Copyable + Show] T for P[U] {
+    type Item = U
+    fn a(self, x: U, o: P[U]) -> Option[Item] { Some(o.x.copy()) }
+    fn b[Y: Ord + Show, comptime M: usize, I: Io](self, x: Y, a: Array[Y, M], io: I) { io.println(f"{x}") }
+    fn c(self, a: Array[i64, 2 + 2]) { assert(a[2] == 7) }
+    fn d(self, u: Unit) -> Self.Item { self.x.copy() }
+    fn e() -> P[U] { loop { } }
+}
+fn main() {
+    let io = BlockingIo.new()
+    let p = P(x: 1)
+    io.println(f"{p.a(3, P(x: 1)).unwrap()}")
+    p.b(2, [4, 5], io)
+    p.c([5, 6, 7, 8])
+    io.println(f"{P(x: 9).d(shapes.unit())}")
+}
+--- shapes.ks
+pub type Unit { x: i64 }
+pub fn unit() -> Unit { Unit(x: 1) }
+"##);
+}
+
+/// The head is the only error: neither the body nor a call says something about it.
+#[test]
+fn a_wrong_signature_is_one_error() {
+    let dir = folder("one_error");
+    let text = "trait T { fn m(self) -> bool }\ntype P { x: i64 }\nimpl T for P { fn m(self) -> i64 { true } }\nfn main() {\n    let b: bool = P(x: 1).m()\n    assert(b)\n}\n";
+    std::fs::write(dir.join("t.ks"), text).unwrap();
+    let out = ksc(&["check", "--error-format=json", "t.ks"], &dir);
+    let _ = std::fs::remove_dir_all(&dir);
+    let all = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
+    assert_eq!(all.matches("\"E00").count(), 1, "{all}");
+    assert!(all.contains("trait expects `bool`"), "{all}");
+}

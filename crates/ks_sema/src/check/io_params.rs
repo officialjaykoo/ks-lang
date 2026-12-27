@@ -17,7 +17,7 @@ fn hidden_name(param: &str) -> String {
     format!("{IO}({param})")
 }
 
-fn is_hidden(g: &GenericParam) -> bool {
+pub(super) fn is_hidden(g: &GenericParam) -> bool {
     g.name.starts_with("Io(")
 }
 

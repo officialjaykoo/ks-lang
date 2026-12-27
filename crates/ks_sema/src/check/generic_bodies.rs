@@ -108,6 +108,9 @@ enum BodyKind {
     Method { item: usize, method: usize, outer: Vec<Arg>, args: Vec<Arg>, comptime: Vec<(usize, Ty)> },
     /// A default method of a trait, for a `Self` with only that trait.
     Default { trait_key: (usize, String), method: String, this: Arg, args: Vec<Arg> },
+    /// The types in the signature of method `method` of a trait. Without `args`, a comptime parameter has a type
+    /// without sample values, and only the types of those parameters are checked.
+    Signature { trait_key: (usize, String), method: usize, this: Arg, args: Option<Vec<Arg>> },
     /// The fields of a type or enum that nothing uses.
     Type { name: String, args: Vec<Arg> },
 }
@@ -120,12 +123,13 @@ struct Builder<'b, 'a> {
     type_uses: [Uses; 2],
 }
 
-/// Checks every generic body of `modules`, which have their numbers. Leaves the functions and types in `mono` as
-/// they were.
+/// Checks every generic body of `modules`, which have their numbers, and the signatures in traits; without `bodies`
+/// only the signatures. Leaves the functions and types in `mono` as they were.
 pub(super) fn check_generic_bodies<'a>(
     mono: &mut MonoContext<'a>,
     modules: &[(usize, &'a Module)],
     stubs: &'a OnceCell<Stubs>,
+    bodies: bool,
 ) -> Vec<ModuleError> {
     let (functions, failed_at) = (mono.functions.len(), mono.failed_at.len());
     // A body that fails with some stand-ins may be right.
@@ -137,7 +141,7 @@ pub(super) fn check_generic_bodies<'a>(
     let mut builder = Builder { mono, stubs: Stubs::default(), fn_uses: Uses::default(), type_uses: Default::default() };
     let mut errors = Vec::new();
     for (mod_id, module) in modules {
-        builder.collect(*mod_id, module, &mut errors);
+        builder.collect(*mod_id, module, bodies, &mut errors);
     }
     let found = builder.stubs;
     if found.bodies.is_empty() {
@@ -182,8 +186,14 @@ fn in_module(mod_id: usize, e: SemaError) -> ModuleError {
 }
 
 impl Builder<'_, '_> {
-    fn collect(&mut self, mod_id: usize, module: &Module, errors: &mut Vec<ModuleError>) {
+    fn collect(&mut self, mod_id: usize, module: &Module, bodies: bool, errors: &mut Vec<ModuleError>) {
         for (item, it) in module.items.iter().enumerate() {
+            if let ItemKind::Trait(t) = &it.kind {
+                self.collect_signatures(mod_id, t, errors);
+            }
+            if !bodies {
+                continue;
+            }
             let collected = match &it.kind {
                 ItemKind::Fn(f) => self.collect_fn(mod_id, f),
                 ItemKind::Impl(imp) => self.collect_impl(mod_id, item, imp),
@@ -308,20 +318,46 @@ impl Builder<'_, '_> {
         Ok(())
     }
 
+    fn collect_signatures(&mut self, mod_id: usize, t: &TraitDef, errors: &mut Vec<ModuleError>) {
+        // One with an error is not there, and its name may be one of std.
+        if !self.mono.trait_defs.get(&(mod_id, t.name.clone())).is_some_and(|(_, known)| std::ptr::eq(*known, t)) {
+            return;
+        }
+        let mut this = None;
+        for (method, m) in t.methods.iter().enumerate() {
+            // What is wrong with a bound is found here too.
+            let choices = self.choices(mod_id, &m.generics, None);
+            let arg = match &this {
+                Some(arg) => Ok(Arg::clone(arg)),
+                None => self.stand_in(mod_id, &self_param(t)),
+            };
+            let (choices, arg) = match (choices, arg) {
+                (Ok(choices), Ok(arg)) => (choices, arg),
+                (Err(e), _) | (_, Err(e)) => {
+                    errors.push(in_module(mod_id, e));
+                    continue;
+                }
+            };
+            this = Some(arg.clone());
+            let kind = |args| BodyKind::Signature { trait_key: (mod_id, t.name.clone()), method, this: arg.clone(), args };
+            let groups = match choices {
+                Some(choices) => combine(&choices).into_iter().map(|g| g.into_iter().map(|args| kind(Some(args))).collect()).collect(),
+                None => vec![vec![kind(None)]],
+            };
+            for tries in groups {
+                self.add_body(mod_id, tries, m.span, &[]);
+            }
+        }
+    }
+
     fn collect_trait(&mut self, mod_id: usize, t: &TraitDef) -> Result<(), SemaError> {
-        let this = GenericParam {
-            is_comptime: false,
-            name: "Self".into(),
-            const_ty: None,
-            bounds: vec![t.name.clone()],
-            assoc: Vec::new(),
-            span: t.span,
-        };
+        let this = self_param(t);
         for m in t.methods.iter().filter(|m| m.default_body.is_some()) {
             if m.params.iter().any(|p| matches!(p.ty.kind, TypeExprKind::Fn { .. })) {
                 continue;
             }
-            let Some(choices) = self.choices(mod_id, &m.generics, None)? else {
+            // `collect_signatures` has the errors.
+            let Ok(Some(choices)) = self.choices(mod_id, &m.generics, None) else {
                 continue;
             };
             let this_arg = self.stand_in(mod_id, &this)?;
@@ -545,12 +581,24 @@ fn comptime_and_fn_params(f: &FnDef) -> SemaError {
     e
 }
 
+/// `Self` in a trait.
+fn self_param(t: &TraitDef) -> GenericParam {
+    GenericParam {
+        is_comptime: false,
+        name: "Self".into(),
+        const_ty: None,
+        bounds: vec![t.name.clone()],
+        assoc: Vec::new(),
+        span: t.span,
+    }
+}
+
 fn has_type_param(generics: &[GenericParam]) -> bool {
     generics.iter().any(|g| !g.is_comptime)
 }
 
 /// `Io` for the type parameter behind `io: Io`.
-fn shown_name(g: &GenericParam) -> &str {
+pub(super) fn shown_name(g: &GenericParam) -> &str {
     g.name.split('(').next().unwrap_or(&g.name)
 }
 
@@ -807,6 +855,29 @@ impl<'a> MonoContext<'a> {
                     self.fix_assoc(mod_id, &m.generics, &subst)?;
                 }
                 self.instantiate_trait_method(trait_key, &this, method, args, span)?;
+            }
+            BodyKind::Signature { trait_key, method, this, args } => {
+                let (_, def) = self.trait_defs[trait_key];
+                let m = &def.methods[*method];
+                let this = self.stub_ty(this, span)?;
+                for ty in m.generics.iter().filter_map(|g| g.const_ty.as_ref()) {
+                    self.resolve_type(mod_id, ty, &HashMap::new())?;
+                }
+                let Some(args) = args else { return Ok(()) };
+                let args = self.stub_tys(args, span)?;
+                let mut subst = names_to_types(&m.generics, &args);
+                subst.insert("Self".into(), this.clone());
+                for a in &def.assoc_types {
+                    let ty = self.resolve_assoc_type(mod_id, &this, a, span)?;
+                    subst.insert(a.clone(), ty);
+                }
+                self.fix_assoc(mod_id, &m.generics, &subst)?;
+                for p in &m.params {
+                    self.resolve_type(mod_id, &p.ty, &subst)?;
+                }
+                if let Some(ty) = &m.ret_ty {
+                    self.resolve_ret_type(mod_id, ty, &subst)?;
+                }
             }
         }
         Ok(())

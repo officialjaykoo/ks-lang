@@ -27,6 +27,7 @@ mod regions;
 mod requires;
 mod soa;
 mod same;
+mod signatures;
 mod silent;
 mod sizes;
 mod similar;
@@ -402,6 +403,9 @@ fn check_program(
         each_item(&mut mono, idx + 1, sm, items::register_module_impls);
     }
 
+    // Before a constant can call a method, and again for those with a constant in a type.
+    let by_constant: Vec<_> = modules.iter().enumerate().map(|(idx, sm)| mono.check_signatures(idx + 1, &sm.ast.items, None)).collect();
+
     for (idx, sm) in modules.iter().enumerate() {
         each_item(&mut mono, idx + 1, sm, |mono, mod_id, items| items.iter().try_for_each(|item| mono.check_derived_copy(mod_id, item)));
     }
@@ -409,6 +413,11 @@ fn check_program(
     // Pass 3.5: evaluate module-level `comptime let` constants and `comptime { ... }` blocks.
     for (idx, sm) in modules.iter().enumerate() {
         each_item(&mut mono, idx + 1, sm, items::eval_module_comptimes);
+    }
+    for (idx, (sm, methods)) in modules.iter().zip(&by_constant).enumerate() {
+        if !methods.is_empty() {
+            mono.check_signatures(idx + 1, &sm.ast.items, Some(methods));
+        }
     }
     let all_declared = mono.broken_names.is_empty();
 
@@ -475,11 +484,11 @@ fn check_program(
 
     let marked = requires::check_marked_args(&mono);
     mono.errors.extend(marked);
-    // The bounds of a generic body may name what is not declared.
+    // The bounds of a generic body may name what is not declared. The signatures of traits are checked anyway.
+    let numbered: Vec<_> = modules.iter().enumerate().map(|(idx, sm)| (idx + 1, &sm.ast)).collect();
+    let found = generic_bodies::check_generic_bodies(&mut mono, &numbered, &stubs, all_declared);
+    mono.extend_errors(found);
     if all_declared {
-        let numbered: Vec<_> = modules.iter().enumerate().map(|(idx, sm)| (idx + 1, &sm.ast)).collect();
-        let found = generic_bodies::check_generic_bodies(&mut mono, &numbered, &stubs);
-        mono.errors.extend(found);
         let wrong = mono.bound_calls.wrong();
         if !wrong.is_empty() {
             return Checked::Again(bound_calls::BoundCalls::with(wrong));

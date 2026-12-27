@@ -109,6 +109,18 @@ impl MonoContext<'_> {
         }
     }
 
+    /// Adds errors that were found with stand-ins, except those that follow from a wrong declaration.
+    pub(super) fn extend_errors(&mut self, found: Vec<ModuleError>) {
+        for e in found {
+            if has_word(&e.message, &self.broken_names) {
+                self.failed = true;
+                self.hidden.get_or_insert(e);
+            } else {
+                self.errors.push(e);
+            }
+        }
+    }
+
     /// For an error in the declaration of an item of `mod_id`, found where it is used: records it
     /// there. The others are about the use at `span`, and so are those in std: nobody can mend them
     /// there, and the caller takes the place for one in its own module.
