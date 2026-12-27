@@ -202,7 +202,7 @@ impl Checker {
         }
     }
 
-    // The bits of what `is_literal`. Casts and calculations with floats are left to the job that runs code while compiling.
+    // The bits of what `is_literal` and no float.
     fn value(self, f: File, id: u32) -> Option[u128] {
         let node = self.body.node(self.bare(id))
         match node.op {
@@ -216,6 +216,7 @@ impl Checker {
             }
             _ => {}
         }
+        if node.op == Op.Cast || node.op == Op.WrappingCast || node.op == Op.TruncatedCast { return self.cast_value(f, node) }
         if !is_binary(node.op) { return None }
         let ty = self.ty(node.a)
         if exprs.is_float(ty) {
@@ -252,6 +253,25 @@ impl Checker {
         Some(if truth { 1 } else { 0 })
     }
 
+    fn cast_value(self, f: File, node: hir.Node) -> Option[u128] {
+        let from = self.ty(node.a)
+        if !exprs.is_float(from) {
+            let bits = self.value(f, node.a)?
+            return Some(if exprs.is_int(node.ty) { wrapped(bits, node.ty) } else { bits })
+        }
+        if !exprs.is_int(node.ty) { return None }
+        let value = self.float_value(f, node.a)?
+        let rest = 128u32 - exprs.int_width(node.ty)
+        // It stops at the limits.
+        if !exprs.is_signed(node.ty) {
+            let (bits, most) = (value.truncated_to_u128(), !0u128 >> rest.to_u128())
+            return Some(if bits > most { most } else { bits })
+        }
+        let most = (!0u128 >> (rest + 1).to_u128()).wrapping_to_i128()
+        let bits = value.truncated_to_i128()
+        Some((if bits > most { most } else if bits < -most - 1 { -most - 1 } else { bits }).wrapping_to_u128())
+    }
+
     fn calculated(self, op: Op, a: u128, b: u128, ty: u32) -> Option[u128] {
         if ty == types.BOOL {
             return match op {
@@ -283,7 +303,20 @@ impl Checker {
 
     fn float_value(self, f: File, id: u32) -> Option[f64] {
         let node = self.body.node(self.bare(id))
+        if node.op == Op.Cast && !exprs.is_float(self.ty(node.a)) {
+            let bits = self.value(f, node.a)?
+            // Straight to `f32`: through `f64` it would be rounded twice.
+            let is_signed = exprs.is_signed(self.ty(node.a))
+            return Some(if node.ty == types.F64 {
+                if is_signed { bits.wrapping_to_i128().to_f64() } else { bits.to_f64() }
+            } else {
+                (if is_signed { bits.wrapping_to_i128().to_f32() } else { bits.to_f32() }).to_f64()
+            })
+        }
         let value = match node.op {
+            Op.Cast => self.float_value(f, node.a)?,
+            Op.WrappingCast => self.float_value(f, node.a)?,
+            Op.TruncatedCast => self.float_value(f, node.a)?,
             Op.Float => self.float_lit(f, node.last).value,
             Op.Neg => -self.float_value(f, node.a)?,
             Op.Add => self.float_value(f, node.a)? + self.float_value(f, node.b)?,
@@ -337,7 +370,7 @@ impl Checker {
         }
     }
 
-    fn is_same_place(self, h: Heads, f: File, x: u32, y: u32) -> bool {
+    pub fn is_same_place(self, h: Heads, f: File, x: u32, y: u32) -> bool {
         let (a, b) = (self.body.node(x), self.body.node(y))
         if a.op != b.op { return false }
         match a.op {

@@ -15,6 +15,7 @@ use check.requires
 use check.same
 use check.places
 use check.stmts
+use check.casts
 use files.File
 use heads.Answer
 use heads.Fail
@@ -41,6 +42,8 @@ pub comptime let ASSIGNED: u32 = 2
 pub comptime let BORROWED: u32 = 4
 // Its statement failed.
 pub comptime let BROKEN: u32 = 8
+// It was named, also in an assignment to it.
+pub comptime let NAMED: u32 = 16
 
 // Where the check is.
 pub comptime let IN_DEFER: u32 = 1
@@ -84,6 +87,10 @@ pub type StdRows {
     pub result: u32,
     pub string: u32,
     pub list: u32,
+    pub bytes: u32,
+    pub deque: u32,
+    // The trait `Index`.
+    pub index: u32,
 }
 
 @derive(Copy, Eq, Show)
@@ -201,7 +208,8 @@ impl Checker {
             in_requires: false,
             std: StdRows(
                 option: h.decls.std_item(names.OPTION), result: h.decls.std_item(names.RESULT), string: h.decls.std_item(names.STRING),
-                list: h.decls.std_item(names.LIST),
+                list: h.decls.std_item(names.LIST), bytes: h.decls.std_item(names.BYTES), deque: h.decls.std_item(names.DEQUE),
+                index: h.decls.std_item(names.INDEX),
             ),
         )
     }
@@ -398,7 +406,7 @@ impl Checker {
     pub fn use_local(inout self, name: u32) -> Option[u32] {
         let id = self.find_local(name)?
         if self.states[checked id.to_usize()] & BROKEN != 0 { self.uses_broken = true }
-        self.states[checked id.to_usize()] |= READ
+        self.states[checked id.to_usize()] |= READ | NAMED
         Some(id)
     }
 
@@ -559,16 +567,25 @@ impl Checker {
         if r.is_ok() || want != types.STR { return r }
         let item = h.pool.item(self.ty(made))
         if item.kind != Kind.Declared || item.a != self.std.string { return r }
-        Err(self.mismatch(f, id, want, self.ty(made), what))
+        Err(self.mismatch(h, f, id, want, made, what))
     }
 
-    pub fn mismatch(inout self, f: File, id: u32, want: u32, found: u32, what: u32) -> Fail {
+    // `made` is what the expression `id` became.
+    pub fn mismatch(inout self, h: Heads, f: File, id: u32, want: u32, made: u32, what: u32) -> Fail {
         let at = self.node(f, id)
+        let found = self.ty(made)
         var e = BodyError.new(Wrong.Mismatch, at.first, at.last)
         e.ty = want
         e.ty2 = found
         e.number = what
         e.node = id
+        if h.pool.item(want).kind == Kind.SliceMut && at.kind == NodeKind.Slice {
+            e.range_of = self.range_of(h, want, made)
+            e.is_mutable = match self.local_of(f, at.a) {
+                Some(local) => self.body.locals[checked local.to_usize()].flags & hir.IS_VAR != 0,
+                None => false,
+            }
+        }
         self.fail(e)
     }
 

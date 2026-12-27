@@ -203,6 +203,8 @@ impl Checker {
             NodeKind.Return => self.returned(&h, s, f, node),
             NodeKind.Field => self.member(&h, s, f, id, node, want),
             NodeKind.TupleField => self.tuple_part(&h, s, f, node),
+            NodeKind.Index => self.index(&h, s, f, node),
+            NodeKind.Slice => self.slice(&h, s, f, node),
             NodeKind.Tuple => self.tuple(&h, s, f, node, want),
             NodeKind.Array => self.array(&h, s, f, node, want),
             NodeKind.StructLit => self.struct_node(&h, s, f, id, node, want),
@@ -440,7 +442,7 @@ impl Checker {
             return Ok(self.add(Op.Return, NONE, 0, result, node))
         }
         let made = self.owned(&h, s, f, node.a, result, reports.RETURN)?
-        if self.ty(made) != result { return Err(self.mismatch(f, node.a, result, self.ty(made), reports.RETURN)) }
+        if self.ty(made) != result { return Err(self.mismatch(h, f, node.a, result, made, reports.RETURN)) }
         Ok(self.add(Op.Return, made, 0, result, node))
     }
 }

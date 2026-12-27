@@ -93,7 +93,7 @@ LATER = {'E0010', 'E0011', 'E0035', 'E0040', 'E0041'}
 def difference(ks, rust):
     """What is different, or None, and how many errors of Rust are open.
 
-    In a `typed` area an error of `LATER` is open, and Rust stops a statement there: KS may have more errors in it."""
+    In a `typed` or `open` area an error of `LATER` is open, and Rust stops a statement there: KS may have more errors in it."""
     if ks.modules != rust.modules:
         return f'modules: KS {ks.modules}, Rust {rust.modules}', 0
     size = {f: max(b for _, _, g, _, b in ks.areas if g == f) for _, _, f, _, _ in ks.areas}
@@ -105,18 +105,22 @@ def difference(ks, rust):
         if any(int(end) > size.get(file, int(end)) for end in re.findall(r'span: Span \{ start: \d+, end: (\d+)', text)):
             return f'a place that is not in its file: {e}', 0
         areas = area_of(file, at)
-        is_later = code_of(e) in LATER and any(x[0] == 'typed' for x in areas)
+        is_later = code_of(e) in LATER and any(x[0] != 'done' for x in areas)
         # Job 15 runs the bodies that constants call: the error is where that stopped.
         is_run = code_of(e) == 'E0030' and any(x[0] == 'typed' for x in areas)
-        is_open[e] = is_later or is_run or any(x[0] == 'open' for x in areas)
+        # Job 20: a view of something that ends with the function. It hides nothing.
+        is_view = 'message: "cannot return a second-class view of' in text and any(x[0] == 'typed' for x in areas)
+        is_open[e] = is_later or is_run or is_view or any(x[0] == 'open' for x in areas)
         if is_later:
-            moved |= {x for x in areas if x[0] == 'typed'}
+            moved |= {x for x in areas if x[0] != 'done'}
     known = set(ks.errors)
     if len(known) != len(ks.errors):
         return 'KS has an error twice', 0
     missing = [e for e in rust.errors if e not in known]
+    # Of two errors in one place the first counts: it can be one of a statement that Rust stopped earlier.
+    extra = {e[:2] for e in ks.errors if e not in is_open and moved.intersection(area_of(e[0], e[1]))}
     for e in missing:
-        if not is_open[e]:
+        if not is_open[e] and e[:2] not in extra:
             return f'only in Rust: {e}', 0
     later = {mistake(e) for e in missing}
     # Not hidden, but the same one with another place or hint.
@@ -635,7 +639,7 @@ class Bodies:
                     right = str(r.choice([0, 1, 3, 7, 8, 31, 32, 64, 127, 128]))
                 return f'({self.operand(ty, depth - 1)} {op} {right})'
             if depth and r.random() < 0.15 and ty != 'u8':
-                return r.choice('-!') + self.operand(ty, depth - 1)
+                return r.choice('-!' if ty[0] == 'i' or self.wrong else '!') + self.operand(ty, depth - 1)
             return r.choice(['0', '1', '2', '7', '100', '127', '128', '255', '256', '65_536', '0xFF', '1' + ty, '3' + ty, '9223372036854775808'][:r.choice([4, 6, 8, 14])])
         if ty == 'bool':
             if depth and r.random() < 0.7:
@@ -827,7 +831,9 @@ class Calls(Bodies):
                 kinds.append('name')
             kind = r.choice(kinds or [''])
             if kind == 'call':
-                return self.call(*r.choice(FNS[ty]), depth - 1, wrong)
+                name, params = r.choice(FNS[ty])
+                if self.wrong or all(p[0] != '&' or self.names(p[1:]) for p in params):
+                    return self.call(name, params, depth - 1, wrong)
             if kind == 'made':
                 name, parts = r.choice(MADE[ty])
                 given = [(n, self.moved(t, max(depth - 1, 0))) for n, t in parts]
@@ -889,7 +895,7 @@ class Calls(Bodies):
 
     def function(self, number, most):
         text = super().function(number, most)
-        if self.r.random() < 0.25 and self.given:
+        if self.r.random() < 0.25 and (self.given if self.wrong else 'usize' in self.given):
             head, rest = text.split(' {', 1)
             text = f'{head} requires {self.condition(self.given)} {{{rest}'
         return text
@@ -903,6 +909,156 @@ def call_programs():
         calls = Calls(r, 0 if i % 3 == 0 else 0.02 if i % 3 == 1 else 0.08)
         texts.append(CALL_FIXTURE + '\n'.join(calls.function(n, r.choice([1, 2, 6])) for n in range(r.randint(1, 4))) + '\nfn main() {}\n')
     return {f'bench/sema/modules/call{i:05}.ks': t for i, t in enumerate(texts)}
+
+
+PLACE_FIXTURE = CALL_FIXTURE + """@derive(Copy)
+@soa
+type Col { a: i64, b: u8 }
+type Grid { cells: Array[Array[u8, 4], 2], rows: List[Row], names: List[String], n: usize }
+type Board { a: i64 }
+impl Index for Board { type Idx = usize
+type Output = i64
+fn index(self, i: usize) -> i64 { 1 } }
+fn first(xs: Slice[i64]) -> let i64 { xs[checked 0] }
+fn first_in(xs: SliceMut[i64]) -> inout i64 { xs[checked 0] }
+fn part(xs: Slice[i64]) -> Slice[i64] { xs }
+fn fill(xs: SliceMut[i64]) {}
+fn list() -> List[i64] { List.new() }
+"""
+# The types of what has elements, by that of an element.
+ELEMENTS = {
+    'i64': ['List[i64]', 'Slice[i64]', 'SliceMut[i64]', 'Array[i64, 4]'],
+    'u8': ['Slice[u8]', 'Array[u8, 4]'],
+    'Small': ['List[Small]', 'SliceMut[Small]'],
+    'Plain': ['List[Plain]', 'Slice[Plain]'],
+    'Row': ['List[Row]'],
+    'String': ['List[String]'],
+    'Col': ['List[Col]'],
+    'List[i64]': ['List[List[i64]]'],
+    'Array[u8, 4]': ['Array[Array[u8, 4], 2]'],
+    '(i64, bool)': ['List[(i64, bool)]', 'SliceMut[(i64, bool)]'],
+}
+# What a range of a type is.
+RANGES = {
+    'Slice[i64]': ['List[i64]', 'Slice[i64]', 'Array[i64, 4]'], 'SliceMut[i64]': ['SliceMut[i64]'], 'Slice[u8]': ['Bytes', 'Slice[u8]', 'Array[u8, 4]'],
+    'SliceMut[Small]': ['SliceMut[Small]'], 'Slice[Plain]': ['List[Plain]', 'Slice[Plain]'], 'Str': ['String', 'Str'],
+}
+PLACE_PATHS = {**PARTS, 'i64': PARTS['i64'] + [('Col', 'a'), ('Board', 'a')], 'u8': PARTS['u8'] + [('Col', 'b')], 'usize': PARTS['usize'] + [('Grid', 'n')],
+          'List[i64]': [('Row', 'xs'), ('Deep', 'xs')], 'List[Row]': [('Grid', 'rows')], 'List[String]': [('Grid', 'names')], 'Array[Array[u8, 4], 2]': [('Grid', 'cells')]}
+OTHERS = ['Bytes', 'Deque[i64]', 'Grid', 'Board', 'Small', 'Deep', 'Row', 'String', 'Plain', '(i64, bool)', 'Tone', 'Slot[i64]']
+
+
+class Places(Calls):
+    """With elements, ranges, assignments and casts."""
+
+    is_result = is_head = False
+
+    def ty(self):
+        r = self.r
+        # Most values that move somewhere are errors here, so programs without mistakes have only others.
+        if not self.wrong and (self.is_result or not self.is_head):
+            is_result, self.is_result = self.is_result, False
+            return r.choice(INTS + ['bool', 'f64', 'f32', 'char', 'Str', 'Small', 'Col', '(i64, bool)'] + ['Slice[i64]', 'SliceMut[i64]', 'Slice[u8]'] * (not is_result))
+        ty = r.choice([*r.choice([*ELEMENTS.values(), [*RANGES], OTHERS])]) if r.random() < 0.6 else r.choice(INTS + ['bool', 'f64', 'f32', 'char', 'Str'])
+        if self.is_result and 'SliceMut' in ty:
+            return self.ty()
+        self.is_result = False
+        return ty
+
+    def function(self, number, most):
+        # The first type is that of the result, which cannot be a view to write in.
+        self.is_result = self.is_head = True
+        text = super().function(number, most)
+        if self.wrong:
+            return text
+        # All can change.
+        head, rest = text.split('\n', 1)
+        return re.sub(r'([(] ?|, )(a\d+: )', r'\1move \2', head) + '\n' + re.sub(r'\blet (v\d)', r'var \1', rest)
+
+    def place(self, ty, depth):
+        """A variable of this type or a part of one, or `None`."""
+        r = self.r
+        ways = [('name', n) for n in self.names(ty)] * 2
+        if depth:
+            ways += [('part', way) for way in PLACE_PATHS.get(ty, [])] + [('element', of) for of in ELEMENTS.get(ty, [])] * 2
+            ways += [('call', 'first(')] * (ty == 'i64') + [('call', 'first_in(')] * (ty == 'i64')
+        r.shuffle(ways)
+        for kind, way in ways:
+            if kind == 'name':
+                return way
+            if kind == 'call':
+                if r.random() < 0.2:
+                    return f'{way}{self.value("Slice[i64]" if way == "first(" else "SliceMut[i64]", 1)})'
+                continue
+            of = self.place(way if kind == 'element' else way[0], depth - 1)
+            if of:
+                return f'{of}[{self.index(depth - 1)}]' if kind == 'element' else f'{of}.{way[1]}'
+        return None
+
+    def index(self, depth):
+        r = self.r
+        value = self.value('usize' if r.random() > self.wrong else r.choice(INTS), depth) if r.random() < 0.5 else r.choice(['0', '1', '2'])
+        return value if value.startswith(('checked', 'if ', '{', 'unsafe', '@')) or r.random() < 0.5 else 'checked ' + value
+
+    def value(self, ty, depth):
+        r = self.r
+        if r.random() < self.wrong / 2:
+            v = self.value(r.choice(INTS), 0)
+            some = self.place(self.ty(), 1) or 'a0'
+            return r.choice([f'{some}[{v}]', f'{some}[{v}..]', f'{some}[..{v}]', f'i64[{v}]', f'gone[{v}]', f'LIMIT[{v}]', f'{some}.to_i64(1)', f'{some}.to_i64()', f'{some}.try_to_char()', f'{some}.wrapping_to_char()',
+                             f'{some}.to_u8()', f'gone[{v}..{v}]', f'gone.to_i64()', 'list()[0]', f'fill({some}[..])', f'(1, {v})[0]', f'nothing()[0]', f'[{v}, 2][checked 5..{v}]', f'sum[{v}]', f'"a"[{v}]'])
+        if r.random() < 0.3:
+            of = self.place(ty, 2)
+            if of:
+                return of
+        if ty in RANGES and r.random() < 0.6:
+            of = self.place(r.choice(RANGES[ty]), 1)
+            if ty == 'SliceMut[i64]' and r.random() < self.wrong * 2:
+                of = self.place('List[i64]', 2)
+            if of is None and ty in ('Slice[i64]', 'SliceMut[i64]'):
+                inner = self.names(ty)
+                of = f'part({r.choice(inner)})' if inner and ty == 'Slice[i64]' else None
+            if of:
+                low, high = (r.choice(['', self.index(0)]) for _ in range(2))
+                return f'{of}[{low}..{high.removeprefix("checked ")}]' if low or not high.startswith('checked ') else f'{of}[checked ..{high.removeprefix("checked ")}]'
+        if ty in INTS + ['f64', 'f32', 'char'] and depth and r.random() < 0.3:
+            of = r.choice(INTS + ['f64', 'f32', 'char'])
+            how = r.choice(['to_', 'wrapping_to_', 'truncated_to_'] + ['try_to_'] * (r.random() < self.wrong))
+            fits = of == ty or ty in ('f64', 'f32') or (of in ('f64', 'f32') and ty != 'char') or (of, ty) in (('u8', 'char'), ('char', 'u32'), ('i32', 'i64'), ('u8', 'i64'), ('u8', 'usize'), ('u32', 'i64'))
+            if r.random() > self.wrong * 2:
+                how = 'to_' if fits and 'f' not in of else 'truncated_to_' if 'f' in of else 'wrapping_to_'
+                if ty == 'char' and of != 'u8':
+                    of, how = 'u8', 'to_'
+            given = r.choice(self.names(of) or [{'char': "'c'", 'f64': '1.5', 'f32': '2.5f32'}.get(of, '3' + of)]) if r.random() < 0.8 or not self.wrong else self.operand(of, depth - 1)
+            return f'{given}.{how}{ty}()' if not self.r.random() < 0.02 else f'(-{self.operand("i32", 0)}).{how}{ty}()'
+        if ty in ('Slice[i64]', 'Slice[u8]', 'List[i64]') and not self.names(ty):
+            return {'Slice[i64]': '[1, 2, 3][..]', 'Slice[u8]': '[1u8, 2][..]', 'List[i64]': 'list()'}[ty]
+        return super().value(ty, depth)
+
+    def stmt(self, depth):
+        r, self.is_head = self.r, False
+        if r.random() < 0.5:
+            ty = r.choice([*INTS, 'bool', 'f64', *ELEMENTS, 'Str', 'Tone', 'char'])
+            of = self.place(ty, 3)
+            if of:
+                op = '='
+                if r.random() < 0.5 and (ty in INTS + ['f64', 'bool'] or r.random() < self.wrong):
+                    op = r.choice(['+=', '-=', '*=', '/=', '%=', '&=', '|=', '^=', '<<=', '>>='][:5 if ty == 'f64' and r.random() > self.wrong else 10][5 if ty == 'bool' and r.random() > self.wrong else 0:])
+                value = of if r.random() < 0.02 else self.value(r.choice(INTS) if op in ('<<=', '>>=') and r.random() < 0.5 else ty, depth)
+                if r.random() < self.wrong / 2:
+                    of = r.choice([of + '.a', of + '[0]', of + '[0..1]', 'gone', 'LIMIT', f'{of}[checked 1].a', 'list()[0]', 'small(1).a', f'sum(1, 2)', f'part(a0)[0]', '(a0, 1).1'])
+                return f'{of} {op} {value}'
+        return super().stmt(depth)
+
+
+def place_programs():
+    """Functions with elements, ranges, assignments and casts."""
+    r = random.Random(9)
+    texts = []
+    for i in range(6000):
+        places = Places(r, 0 if i % 3 == 0 else 0.02 if i % 3 == 1 else 0.08)
+        texts.append(PLACE_FIXTURE + '\n'.join(places.function(n, r.choice([1, 2, 6])) for n in range(r.randint(1, 4))) + '\nfn main() {}\n')
+    return {f'bench/sema/modules/place{i:05}.ks': t for i, t in enumerate(texts)}
 
 
 def heads(mutants):
@@ -974,6 +1130,7 @@ def inputs_of(mutants):
     inputs['bounds'] = bound_programs()
     inputs['bodies'] = hir_programs()
     inputs['calls'] = call_programs()
+    inputs['places'] = place_programs()
     return inputs
 
 

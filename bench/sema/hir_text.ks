@@ -228,7 +228,16 @@ impl Writer {
                 self.expr(reader, file, part, body, node.a)
             }
             Op.Index => self.two("index ", reader, file, part, body, node.a, node.b),
-            Op.Deref => self.one("deref ", reader, file, part, body, node.a),
+            Op.Deref => {
+                self.buf.push_str("deref ")
+                if body.node(node.a).op == Op.Local {
+                    self.expr(reader, file, part, body, node.a)
+                } else {
+                    // Rust has a place around the call.
+                    self.one("(call_place ", reader, file, part, body, node.a)
+                    self.end(reader, file, part, body.node(node.a))
+                }
+            }
             Op.CallPlace => self.one("call_place ", reader, file, part, body, node.a),
             Op.Move => {
                 self.buf.push_str("move ")
@@ -337,6 +346,10 @@ impl Writer {
                 if at > 1 { self.one(" ", reader, file, part, body, node.b) }
             }
         }
+        self.end(reader, file, part, node)
+    }
+
+    fn end(inout self, reader: Reader, file: File, part: Part, node: Node) {
         self.buf.push_str("):")
         reader.push_text(node.ty, &self.buf)
         let span = file.span(part, node.first, node.last, reader.all)

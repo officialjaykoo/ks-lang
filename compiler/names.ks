@@ -32,7 +32,7 @@ pub comptime let CONST: u32 = 42
 pub comptime let LAST_RESERVED: u32 = 49
 
 // And names that the parser looks for, and from `std` on the type checker.
-comptime let KNOWN: Array[Str, 120] = [
+comptime let KNOWN: Array[Str, 124] = [
     "_", "str", "mut", "Sendable", "Sync",
     "bool", "char", "i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize", "f32", "f64",
     "checked", "requires", "width", "grain", "reduce", "min", "max", "fast_math", "relaxed",
@@ -48,7 +48,14 @@ comptime let KNOWN: Array[Str, 120] = [
     "UnsafeCell", "MutElem", "SliceMutIter", "MapIterMut", "region_ref", "__Lent",
     "Option", "Result", "String", "List", "abort",
     "sqrt", "ptr_of", "cold_path", "compile_error", "par_set_threads", "par_num_threads", "thread_spawn", "args",
+    "Bytes", "Deque", "as_str", "as_slice",
 ]
+
+// The methods that turn one number into another, behind them: each of these for `char` and the types from `i8` to `f64`.
+comptime let CASTS: Array[Str, 4] = ["to_", "wrapping_to_", "truncated_to_", "try_to_"]
+pub comptime let CAST_TYPES: u32 = 15
+pub comptime let FIRST_CAST: u32 = 174
+pub comptime let LAST_CAST: u32 = 233
 pub comptime let UNDERSCORE: u32 = 50
 pub comptime let STR: u32 = 51
 pub comptime let MUT: u32 = 52
@@ -78,6 +85,7 @@ pub comptime let EXPORT: u32 = 89
 pub comptime let LINK: u32 = 90
 pub comptime let REFERENCE: u32 = 92
 pub comptime let REFERENCE_CASE: u32 = 93
+pub comptime let SOA: u32 = 94
 pub comptime let TEST: u32 = 95
 pub comptime let LANG: u32 = 96
 pub comptime let NOINLINE: u32 = 97
@@ -142,6 +150,10 @@ pub comptime let PTR_OF: u32 = 163
 pub comptime let COLD_PATH: u32 = 164
 pub comptime let THREAD_SPAWN: u32 = 168
 pub comptime let ARGS: u32 = 169
+pub comptime let BYTES: u32 = 170
+pub comptime let DEQUE: u32 = 171
+pub comptime let AS_STR: u32 = 172
+pub comptime let AS_SLICE: u32 = 173
 
 // Whether a name can only be used and not declared.
 pub fn is_reserved(id: u32) -> bool {
@@ -251,6 +263,12 @@ impl Names {
         for word in KEYWORDS[..] { let _ = names.intern(word.as_bytes(), 0) }
         for word in RESERVED[..] { let _ = names.intern(word.as_bytes(), 0) }
         for word in KNOWN[..] { let _ = names.intern(word.as_bytes(), 0) }
+        for cast in CASTS[..] {
+            for ty in BOOL + 1..F64 + 1 {
+                let word = f"{cast}{names.name(ty)}".to_string()
+                let _ = names.intern(word.as_bytes(), 0)
+            }
+        }
         names
     }
 
@@ -381,6 +399,8 @@ fn test_names() {
     assert(names.name(ORD) == "Ord" && names.name(DEBUG) == "Debug" && names.name(REM) == "Rem" && names.name(NOT) == "Not" && names.name(NEG) == "Neg")
     assert(names.name(UNSAFE_CELL) == "UnsafeCell" && names.name(REGION_REF) == "region_ref" && names.name(LENT) == "__Lent")
     assert(names.name(OPTION) == "Option" && names.name(LIST) == "List" && names.name(ABORT) == "abort" && names.name(ARGS) == "args")
+    assert(names.name(SOA) == "soa" && names.name(BYTES) == "Bytes" && names.name(AS_SLICE) == "as_slice")
+    assert(names.name(FIRST_CAST) == "to_char" && names.name(FIRST_CAST + CAST_TYPES) == "wrapping_to_char" && names.name(LAST_CAST) == "try_to_f64")
     let text = "a abcdefghijklmnop abcdefghijklmnopq abcdefghijklmnopr abcdefghijklmnopqrstuvwxyz0123456789_ABCDEFG a"
     var at = 0usize
     var ids = List[u32].new()

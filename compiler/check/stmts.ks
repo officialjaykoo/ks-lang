@@ -3,6 +3,7 @@
 use check
 use check.Checker
 use check.Declared
+use check.exprs
 use check.reports
 use check.reports.BodyError
 use check.reports.Wrong
@@ -13,12 +14,36 @@ use heads.Heads
 use heads.Sources
 use hir
 use hir.Op
+use impls
 use names
 use tree
 use tree.NodeKind
 use tree.NONE
 use types
 use types.Kind
+
+comptime let ASSIGNS: Array[Op, 11] = [
+    Op.Assign, Op.AddAssign, Op.SubAssign, Op.MulAssign, Op.DivAssign, Op.RemAssign, Op.BitAndAssign, Op.BitOrAssign, Op.BitXorAssign,
+    Op.ShlAssign, Op.ShrAssign,
+]
+
+// The number of an assignment there, or 11 for another node.
+fn assignment(kind: NodeKind) -> usize {
+    match kind {
+        NodeKind.Assign => 0,
+        NodeKind.AddAssign => 1,
+        NodeKind.SubAssign => 2,
+        NodeKind.MulAssign => 3,
+        NodeKind.DivAssign => 4,
+        NodeKind.RemAssign => 5,
+        NodeKind.BitAndAssign => 6,
+        NodeKind.BitOrAssign => 7,
+        NodeKind.BitXorAssign => 8,
+        NodeKind.ShlAssign => 9,
+        NodeKind.ShrAssign => 10,
+        _ => 11,
+    }
+}
 
 fn is_let(kind: NodeKind) -> bool {
     kind == NodeKind.Let || kind == NodeKind.Var || kind == NodeKind.TypedLet || kind == NodeKind.TypedVar
@@ -77,7 +102,84 @@ impl Checker {
             return self.bind(&h, s, f, node, value, made, is_var)
         }
         if is_tuple_let(node.kind) { return self.tuple_let(&h, s, f, node) }
+        let at = assignment(node.kind)
+        if at < ASSIGNS[..].len() { return self.assign_or_mark(&h, s, f, node, at) }
         Err(Fail.Open)
+    }
+
+    // An assignment does not read the variable that it changes. If nobody has read that one yet, it stays so.
+    fn assign_or_mark(inout self, inout h: Heads, s: Sources, f: File, node: tree.Node, at: usize) -> Result[u32, Fail] {
+        let only = self.only_written(&h, s, f, node.a)?
+        let r = self.assign(&h, s, f, node, at, only)
+        if only != NONE && r.is_ok() && self.states[checked only.to_usize()] & check.NAMED == 0 {
+            self.states[checked only.to_usize()] ^= check.READ
+            self.states[checked only.to_usize()] |= check.ASSIGNED
+        }
+        r
+    }
+
+    // The variable that an assignment to this place changes, if nobody has read it, and if nothing else can see the change: it owns
+    // nothing. Else `NONE`.
+    fn only_written(self, inout h: Heads, s: Sources, f: File, target: u32) -> Result[u32, Fail] {
+        var root = self.node(f, target)
+        while root.kind == NodeKind.Field || root.kind == NodeKind.TupleField { root = self.node(f, root.a) }
+        if root.kind != NodeKind.Name { return Ok(NONE) }
+        let local = match self.find_local(root.a) {
+            Some(local) => local,
+            None => return Ok(NONE),
+        }
+        if self.states[checked local.to_usize()] & (check.READ | check.BROKEN) != 0 { return Ok(NONE) }
+        let ty = self.body.locals[checked local.to_usize()].ty
+        if exprs.is_number(ty) || ty == types.BOOL { return Ok(local) }
+        let item = h.pool.item(ty)
+        if item.kind != Kind.Tuple && (item.kind != Kind.Declared || h.decls.rows[checked item.a.to_usize()].kind != NodeKind.Type) { return Ok(NONE) }
+        Ok(if self.needs_drop(&h, s, ty)? { NONE } else { local })
+    }
+
+    // `at` is the number of the operator in `ASSIGNS`. The value of a variable that is `only` written must not name it.
+    fn assign(inout self, inout h: Heads, s: Sources, f: File, node: tree.Node, at: usize, only: u32) -> Result[u32, Fail] {
+        let target = self.node(f, node.a)
+        let place = self.place_of(&h, s, f, node.a)?
+        self.check_target(h, place, target)?
+        let ty = self.ty(place)
+        let is_shift = at > 8
+        if only != NONE { self.states[checked only.to_usize()] &= !check.NAMED }
+        let made = self.expr(&h, s, f, node.b, if is_shift && exprs.is_int(ty) { NONE } else { ty })?
+        let written = self.node(f, node.b)
+        if at == 0 {
+            if self.is_place(made) && self.is_same_place(h, f, place, made) { return Err(self.wrong(Wrong.AssignsItself, node)) }
+        } else if is_shift {
+            self.check_shift(&h, f, ty, written, made)?
+        }
+        let value = self.consume(&h, s, made)?
+        if written.kind == NodeKind.Checked && (at == 4 || at == 5) && !exprs.is_int(ty) { return Err(self.wrong(Wrong.UselessChecked, written)) }
+        let other = self.ty(value)
+        let kind = h.pool.item(ty).kind
+        let has_trait = at > 0 && (kind == Kind.Declared || ty == types.STR)
+        if at > 0 && !has_trait {
+            let fits = if at < 6 { exprs.is_number(ty) } else { exprs.is_int(ty) || (at < 9 && ty == types.BOOL) }
+            if !fits { return Err(self.wrong(if at < 6 { Wrong.CompoundNumber } else if at < 9 { Wrong.CompoundBits } else { Wrong.CompoundShift }, node)) }
+        }
+        if is_shift && !has_trait {
+            if !exprs.is_int(other) { return Err(self.wrong_type(Wrong.ShiftAmount, written, other)) }
+        } else if ty != other {
+            var e = BodyError.new(Wrong.AssignType, written.first, written.last)
+            e.ty = ty
+            e.ty2 = other
+            return Err(self.fail(e))
+        }
+        if has_trait {
+            let of = h.decls.std_item(if at < 6 { names.ADD + at.wrapping_to_u32() - 1 } else if at < 9 { names.BIT_AND + at.wrapping_to_u32() - 6 } else { names.SHL + at.wrapping_to_u32() - 9 })
+            let head = if ty == types.STR { impls.head_of_fixed(ty) } else { h.pool.item(ty).a }
+            // The operators of traits.
+            if h.impls.of_trait(of, head) != NONE || h.impls.is_open(of, head) { return Err(Fail.Open) }
+            var e = BodyError.new(Wrong.NoCompound, node.first, node.last)
+            e.ty = ty
+            e.name = h.decls.rows[checked of.to_usize()].name
+            return Err(self.fail(e))
+        }
+        self.waiting.push(self.add(ASSIGNS[checked at], place, value, types.UNIT, node))
+        Ok(value)
     }
 
     // An expression whose value nobody gets.
@@ -97,7 +199,7 @@ impl Checker {
     fn bound(inout self, inout h: Heads, s: Sources, f: File, written: u32, value: u32) -> Result[u32, Fail] {
         let want = if written == NONE { NONE } else { h.resolve(s, f, self.place(), written)? }
         let made = self.owned(&h, s, f, value, want, reports.TYPE)?
-        if want != NONE && self.ty(made) != want { return Err(self.mismatch(f, value, want, self.ty(made), reports.TYPE)) }
+        if want != NONE && self.ty(made) != want { return Err(self.mismatch(h, f, value, want, made, reports.TYPE)) }
         Ok(made)
     }
 

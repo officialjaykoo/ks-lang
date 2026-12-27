@@ -599,6 +599,7 @@ impl Checker {
     // Checks the arguments of a call. Their nodes wait then.
     fn args(inout self, inout h: Heads, s: Sources, f: File, node: tree.Node, callee: Callee, from: u32, count: u32) -> Result[(), Fail] {
         if count != callee.count { return Err(self.wrong_count(Wrong.ArgCount, node, callee.name, callee.count, count)) }
+        let base = self.waiting.len()
         // The first `checked` that says nothing.
         var useless = NONE
         let is_fn = match callee.at { Some(at) => at.decl.kind == NodeKind.Fn, None => false }
@@ -627,12 +628,17 @@ impl Checker {
                 self.waiting.push(made)
                 continue
             }
-            self.marked.push(MarkedArg(row: self.body.row, callee: callee.row, number: i, first: mark.first, last: mark.last))
             let inner = self.body.node(made)
             self.waiting.push(self.add(Op.Checked, made, 0, inner.ty, tree.Node(kind: NodeKind.Checked, first: inner.first, last: inner.last, a: 0, b: 0)))
         }
-        if useless == NONE { return Ok(()) }
-        Err(self.wrong(Wrong.UselessChecked, self.node(f, self.given(f, useless).value)))
+        if useless != NONE { return Err(self.wrong(Wrong.UselessChecked, self.node(f, self.given(f, useless).value))) }
+        // Only if all arguments are right.
+        for i in 0..count {
+            if self.op(self.waiting[checked base + i.to_usize()]) != Op.Checked { continue }
+            let mark = self.node(f, self.given(f, f.tree.number(self.part, from + i)).value)
+            self.marked.push(MarkedArg(row: self.body.row, callee: callee.row, number: i, first: mark.first, last: mark.last))
+        }
+        Ok(())
     }
 
     // One argument for a parameter of this kind and type.
@@ -641,7 +647,7 @@ impl Checker {
         if kind == NodeKind.InoutParam || kind == NodeKind.InoutSelfParam {
             if g.mark != Mark.Inout { return Err(self.wrong_arg(Wrong.NeedsInout, f, g)) }
             let place = self.place_of(&h, s, f, g.value)?
-            self.check_may_change(h, f, place, at)?
+            self.check_may_change(h, s, place, at)?
             if self.ty(place) != ty {
                 var e = BodyError.new(Wrong.Mismatch, at.first, at.last)
                 e.ty = ty
@@ -658,12 +664,17 @@ impl Checker {
         if is_local && !is_plain && g.mark != Mark.Move { return Err(self.wrong_arg(Wrong.NeedsMove, f, g)) }
         let made = self.expr(&h, s, f, g.value, ty)?
         if self.ty(made) != ty {
-            var e = BodyError.new(Wrong.Mismatch, at.first, at.last)
-            e.ty = ty
-            e.ty2 = self.ty(made)
-            e.number = reports.ARGUMENT
-            e.node = g.value
-            return Err(self.fail(e))
+            let r = self.mismatch(h, f, g.value, ty, made, reports.ARGUMENT)
+            match self.pending {
+                Some(e) => {
+                    var with_mark = e
+                    with_mark.first = at.first
+                    with_mark.last = at.last
+                    self.pending = Some(with_mark)
+                }
+                None => {}
+            }
+            return Err(r)
         }
         if !moves || !self.is_place(made) { return Ok(made) }
         if !is_local { return self.consume(&h, s, made) }
@@ -719,10 +730,13 @@ impl Checker {
                     let variant = h.member_of(s, row, name)
                     if variant.is_some() { return self.made(&h, s, f, id, Made(row: row, variant: variant), named, from, count, want) }
                 }
+                // The functions of types.
+                if row != NONE { return Err(Fail.Open) }
             }
             None => {}
         }
-        // Methods, and the functions of types.
+        if name >= names.FIRST_CAST && name <= names.LAST_CAST { return self.cast(&h, s, f, id, node, name, count) }
+        // Methods.
         Err(Fail.Open)
     }
 }

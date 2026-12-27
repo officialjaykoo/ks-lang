@@ -33,8 +33,12 @@ impl Checker {
 
     // Whether an expression is a local or a part of one.
     pub fn is_of_local(self, f: File, id: u32) -> bool {
+        self.local_of(f, id).is_some()
+    }
+
+    pub fn local_of(self, f: File, id: u32) -> Option[u32] {
         let root = self.root(f, id)
-        root.kind == NodeKind.Name && self.find_local(root.a).is_some()
+        if root.kind == NodeKind.Name { self.find_local(root.a) } else { None }
     }
 
     // Whether a place is a variable or what a call returned, or a part of one: not a value that the compiler keeps for a moment.
@@ -62,7 +66,12 @@ impl Checker {
                 let base = self.place_of(&h, s, f, node.a)?
                 self.tuple_field(h, f, base, node)
             }
-            NodeKind.Index => Err(Fail.Open),
+            NodeKind.Index => {
+                let base = self.base_of(&h, s, f, node.a)?
+                let of = self.element(h, base)?
+                if of == NONE { return Err(self.no_index(node, self.ty(base), 0)) }
+                self.element_at(&h, s, f, base, of, node)
+            }
             _ => {
                 if !is_call(node.kind) { return Err(self.wrong(Wrong.NoPlace, node)) }
                 let made = self.expr(&h, s, f, id, NONE)?
@@ -75,6 +84,11 @@ impl Checker {
     fn base_of(inout self, inout h: Heads, s: Sources, f: File, id: u32) -> Result[u32, Fail] {
         if self.root(f, id).kind == NodeKind.Name { return self.place_of(&h, s, f, id) }
         let made = self.expr(&h, s, f, id, NONE)?
+        self.kept(&h, s, made)
+    }
+
+    // The same for one that is made.
+    fn kept(inout self, inout h: Heads, s: Sources, made: u32) -> Result[u32, Fail] {
         if self.is_storage(made) { return Ok(made) }
         let node = self.body.node(made)
         let at = tree.Node(kind: NodeKind.Call, first: node.first, last: node.last, a: 0, b: 0)
@@ -84,6 +98,116 @@ impl Checker {
             _ => return Err(Fail.Open),
         }
         Ok(self.add(Op.CallPlace, made, 0, node.ty, at))
+    }
+
+    // What an index of this place names: the type of an element, or `NONE` if it has none.
+    fn element(self, h: Heads, base: u32) -> Result[u32, Fail] {
+        let item = h.pool.item(self.ty(base))
+        if item.kind == Kind.Array || item.kind == Kind.Slice || item.kind == Kind.SliceMut { return Ok(item.a) }
+        if item.kind != Kind.Declared { return Ok(NONE) }
+        // That is a call of `value`.
+        if item.a == self.std.deque { return Err(Fail.Open) }
+        Ok(if item.a == self.std.list { h.pool.list(item)[checked 0] } else { NONE })
+    }
+
+    // `number` is 1 where a trait would help.
+    fn no_index(inout self, node: tree.Node, ty: u32, number: u32) -> Fail {
+        var e = BodyError.new(Wrong.NoIndex, node.first, node.last)
+        e.ty = ty
+        e.number = number
+        self.fail(e)
+    }
+
+    fn element_at(inout self, inout h: Heads, s: Sources, f: File, base: u32, of: u32, node: tree.Node) -> Result[u32, Fail] {
+        let index = self.position(&h, s, f, node.b, Wrong.IndexType, 0)?
+        Ok(self.add(Op.Index, base, index, of, node))
+    }
+
+    // A `usize` that says where something is.
+    fn position(inout self, inout h: Heads, s: Sources, f: File, id: u32, kind: Wrong, number: u32) -> Result[u32, Fail] {
+        let made = self.expr(&h, s, f, id, types.USIZE)?
+        if self.ty(made) == types.USIZE { return Ok(made) }
+        let at = self.node(f, id)
+        var e = BodyError.new(kind, at.first, at.last)
+        e.ty = self.ty(made)
+        e.number = number
+        Err(self.fail(e))
+    }
+
+    // `x[i]` as a value.
+    pub fn index(inout self, inout h: Heads, s: Sources, f: File, node: tree.Node) -> Result[u32, Fail] {
+        let base = self.node(f, node.a)
+        // `i64[Str].max_value()`: a name with a small letter looks like a list.
+        if base.kind == NodeKind.Name && names.is_primitive(base.a) && self.find_local(base.a).is_none() { return Err(self.wrong_name(Wrong.BuiltInArgs, node, base.a)) }
+        let made = self.expr(&h, s, f, node.a, NONE)?
+        let ty = self.ty(made)
+        let of = self.element(h, made)?
+        let item = h.pool.item(ty)
+        if of != NONE {
+            // An element of a new list is copied by a call, or moves out of it.
+            if item.kind == Kind.Declared && !self.is_storage(made) { return Err(Fail.Open) }
+            let place = self.kept(&h, s, made)?
+            return self.element_at(&h, s, f, place, of, node)
+        }
+        // The trait `Index`.
+        if item.kind == Kind.Declared && (h.impls.of_trait(self.std.index, item.a) != NONE || h.impls.is_open(self.std.index, item.a)) { return Err(Fail.Open) }
+        Err(self.no_index(node, ty, 1))
+    }
+
+    // `x[a..b]`
+    pub fn slice(inout self, inout h: Heads, s: Sources, f: File, node: tree.Node) -> Result[u32, Fail] {
+        let made = self.expr(&h, s, f, node.a, NONE)?
+        let ty = self.ty(made)
+        let item = h.pool.item(ty)
+        var (base, of) = (made, ty)
+        if item.kind == Kind.Array {
+            of = h.pool.of_type(Kind.Slice, item.a)
+        } else if item.kind == Kind.Declared && (item.a == self.std.string || item.a == self.std.list || item.a == self.std.bytes) {
+            if item.a == self.std.string {
+                of = types.STR
+            } else {
+                let part = if item.a == self.std.list { h.pool.list(item)[checked 0] } else { types.U8 }
+                of = h.pool.of_type(Kind.Slice, part)
+            }
+            base = self.view(&h, made, item.a, of)?
+        } else if item.kind != Kind.Slice && item.kind != Kind.SliceMut && ty != types.STR {
+            return Err(self.wrong_type(Wrong.NoSlice, node, ty))
+        }
+        var bounds = (NONE, NONE)
+        let (first, last) = (f.tree.number(self.part, node.b), f.tree.number(self.part, node.b + 1))
+        if first != NONE { bounds.0 = self.position(&h, s, f, first, Wrong.BoundType, 0)? }
+        if last != NONE { bounds.1 = self.position(&h, s, f, last, Wrong.BoundType, 1)? }
+        let start = self.push_extra(bounds.0)
+        self.body.extra.push(bounds.1)
+        Ok(self.add(Op.Slice, base, start, of, node))
+    }
+
+    // The type of the list that `made` is a range of, if a view of it could give the `want`ed `SliceMut`. Else `ERROR`.
+    pub fn range_of(self, h: Heads, want: u32, made: u32) -> u32 {
+        let range = self.body.node(made)
+        if range.op != Op.Slice || h.pool.item(range.ty).a != h.pool.item(want).a { return types.ERROR }
+        let view = self.body.node(range.a)
+        if view.op != Op.Call { return types.ERROR }
+        let args = self.body.list(view.b)
+        if args.is_empty() { return types.ERROR }
+        let ty = self.ty(args[0])
+        let item = h.pool.item(ty)
+        let is_view = item.kind == Kind.Declared && (item.a == self.std.list || item.a == self.std.bytes) && h.pool.item(view.a).a == h.impls.member(item.a, names.AS_SLICE)
+        if is_view { ty } else { types.ERROR }
+    }
+
+    // `.as_str()` of a `String`, or `.as_slice()` of a `List` or `Bytes`.
+    fn view(inout self, inout h: Heads, made: u32, row: u32, of: u32) -> Result[u32, Fail] {
+        let method = h.impls.member(row, if row == self.std.string { names.AS_STR } else { names.AS_SLICE })
+        if method == NONE { return Err(Fail.Open) }
+        h.pool.start()
+        if row == self.std.list { h.pool.push(h.pool.item(of).a) }
+        let callee = h.pool.end(Kind.FnItem, method)
+        let base = self.waiting.len()
+        self.waiting.push(made)
+        let start = self.end_list(base)
+        let node = self.body.node(made)
+        Ok(self.add(Op.Call, callee, start, of, tree.Node(kind: NodeKind.Call, first: node.first, last: node.last, a: 0, b: 0)))
     }
 
     fn field(inout self, inout h: Heads, s: Sources, base: u32, node: tree.Node) -> Result[u32, Fail] {
@@ -168,31 +292,74 @@ impl Checker {
         self.place_of(&h, s, f, id)
     }
 
-    // Fails if nothing may change the place. `arg` is the argument that lends it.
-    pub fn check_may_change(inout self, h: Heads, f: File, place: u32, arg: tree.Node) -> Result[(), Fail] {
+    // The local or call that a place starts at. A `Deref` of a call stays in front of it.
+    fn start_of(self, place: u32) -> hir.Node {
         var at = self.body.node(place)
-        while at.op == Op.Field { at = self.body.node(at.a) }
-        match at.op {
-            Op.Local => {
-                let local = self.body.locals[checked at.a.to_usize()]
-                if local.flags & hir.IS_VAR != 0 { return Ok(()) }
-                var e = BodyError.new(Wrong.Immutable, arg.first, arg.last)
-                e.name = local.name
-                e.number = if h.pool.item(local.ty).kind == Kind.SliceMut { 1 } else { 0 }
-                Err(self.fail(e))
-            }
-            Op.CallPlace => if h.pool.item(at.ty).kind == Kind.SliceMut { Ok(()) } else { Err(self.wrong(Wrong.ChangesTemporary, arg)) },
+        while at.op == Op.Field || at.op == Op.Index { at = self.body.node(at.a) }
+        at
+    }
+
+    // Fails if it is reached through something that only reads: a `Slice`, or what a call returned.
+    pub fn check_writable(inout self, h: Heads, place: u32, at: tree.Node) -> Result[(), Fail] {
+        var id = place
+        loop {
+            let node = self.body.node(id)
+            if node.op != Op.Field && node.op != Op.Index { break }
+            if node.op == Op.Index && h.pool.item(self.ty(node.a)).kind == Kind.Slice { return Err(self.wrong(Wrong.ReadOnlySlice, at)) }
+            id = node.a
+        }
+        let root = self.body.node(id)
+        match root.op {
+            Op.Local => Ok(()),
+            Op.CallPlace => if h.pool.item(root.ty).kind == Kind.SliceMut { Ok(()) } else { Err(self.wrong(Wrong.ChangesTemporary, at)) },
             Op.Deref => {
-                let of = self.body.node(at.a)
+                let of = self.body.node(root.a)
                 // Elements that an iterator lends.
                 if of.op != Op.Call { return Err(Fail.Open) }
                 if h.pool.item(of.ty).kind == Kind.InoutPlace { return Ok(()) }
-                var e = BodyError.new(Wrong.ReadOnlyPlace, arg.first, arg.last)
+                var e = BodyError.new(Wrong.ReadOnlyPlace, at.first, at.last)
                 e.name = h.decls.rows[checked h.pool.item(of.a).a.to_usize()].name
                 e.ty = of.ty
                 Err(self.fail(e))
             }
             _ => Err(Fail.Open),
         }
+    }
+
+    // Fails if nothing may change the place. `arg` is the argument that lends it.
+    pub fn check_may_change(inout self, h: Heads, s: Sources, place: u32, arg: tree.Node) -> Result[(), Fail] {
+        let node = self.body.node(place)
+        if node.op == Op.Index && self.has_columns(h, s, self.ty(node.a)) { return Err(self.wrong(Wrong.WholeElement, arg)) }
+        self.check_writable(h, place, arg)?
+        let root = self.start_of(place)
+        if root.op != Op.Local { return Ok(()) }
+        let local = self.body.locals[checked root.a.to_usize()]
+        if local.flags & hir.IS_VAR != 0 { return Ok(()) }
+        var e = BodyError.new(Wrong.Immutable, arg.first, arg.last)
+        e.name = local.name
+        e.number = if h.pool.item(local.ty).kind == Kind.SliceMut { 1 } else { 0 }
+        Err(self.fail(e))
+    }
+
+    // Whether it is a `List` of a `@soa` type, which has no whole elements.
+    fn has_columns(self, h: Heads, s: Sources, ty: u32) -> bool {
+        let item = h.pool.item(ty)
+        if item.kind != Kind.Declared || item.a != self.std.list { return false }
+        let of = h.pool.item(h.pool.list(item)[checked 0])
+        of.kind == Kind.Declared && h.has_attribute(s, of.a, names.SOA)
+    }
+
+    // The same for the target of an assignment, which can also go through a `SliceMut` that is no `var`.
+    pub fn check_target(inout self, h: Heads, place: u32, at: tree.Node) -> Result[(), Fail] {
+        self.check_writable(h, place, at)?
+        var node = self.body.node(place)
+        while node.op == Op.Field || node.op == Op.Index {
+            if node.op == Op.Index && h.pool.item(self.ty(node.a)).kind == Kind.SliceMut { return Ok(()) }
+            node = self.body.node(node.a)
+        }
+        if node.op != Op.Local { return Ok(()) }
+        let local = self.body.locals[checked node.a.to_usize()]
+        if local.flags & hir.IS_VAR != 0 { return Ok(()) }
+        Err(self.wrong_name(Wrong.ImmutableTarget, at, local.name))
     }
 }

@@ -2,6 +2,7 @@
 
 use check.Bodies
 use check.BodyState
+use check.casts
 use coherence.Coherence
 use decls
 use errors
@@ -76,6 +77,26 @@ pub enum Wrong {
     Immutable, // `number` is 1 for a `SliceMut`
     ReadOnlyPlace, // `name` returns `ty`
     ChangesTemporary,
+    ReadOnlySlice,
+    WholeElement, // of a `@soa` list
+    ImmutableTarget,
+    NoIndex, // `ty`; `number` is 1 for a value
+    BuiltInArgs,
+    IndexType, // `ty`
+    NoSlice, // `ty`
+    BoundType, // `ty`; `number` is 0 for the start and 1 for the end
+    // Assignments.
+    AssignsItself,
+    AssignType, // as `Mismatch`
+    CompoundNumber,
+    CompoundBits,
+    CompoundShift,
+    NoCompound, // `ty` lacks the trait `name`
+    // Conversions of `ty` to `ty2` with the method `name`.
+    CastArgs,
+    NoCast,
+    CastToChar,
+    LossyCast, // `number` is the prefix that is needed
     // Values of types and variants. `other` is the type.
     NoVariant,
     NeedsValues,
@@ -144,6 +165,10 @@ pub type BodyError {
     pub number: u32,
     // The expression in the tree with the wrong type, or `NONE`.
     pub node: u32,
+    // For a range where one to write in is needed: the type that it is a range of, or `ERROR`, and whether that is a variable that can
+    // change.
+    pub range_of: u32,
+    pub is_mutable: bool,
     // The statement or expression that ends with the error.
     pub from: u32,
     pub to: u32,
@@ -153,7 +178,7 @@ impl BodyError {
     pub fn new(kind: Wrong, first: u32, last: u32) -> BodyError {
         BodyError(
             kind: kind, row: NONE, first: first, last: last, name: names.NO_NAME, other: names.NO_NAME, ty: types.ERROR, ty2: types.ERROR, number: 0,
-            node: NONE, from: first, to: last,
+            node: NONE, range_of: types.ERROR, is_mutable: false, from: first, to: last,
         )
     }
 }
@@ -184,6 +209,16 @@ pub fn may_follow(kind: Wrong) -> bool {
         Wrong.CellField => false,
         Wrong.Immutable => false,
         Wrong.ReadOnlyPlace => false,
+        Wrong.ImmutableTarget => false,
+        Wrong.NoIndex => false,
+        Wrong.NoSlice => false,
+        Wrong.AssignsItself => false,
+        Wrong.CompoundNumber => false,
+        Wrong.CompoundBits => false,
+        Wrong.CompoundShift => false,
+        Wrong.NoCompound => false,
+        Wrong.NoCast => false,
+        Wrong.CastToChar => false,
         Wrong.UnknownStruct => false,
         Wrong.CannotMake => false,
         Wrong.SomeNamed => false,
@@ -222,13 +257,13 @@ pub fn push_reports(inout of_bodies: Bodies, of_impls: Coherence, h: Heads, s: S
             if !h.decls.broken.is_empty() {
                 if h.says_broken(all, made.message.as_str()) { continue }
                 if e.from == NONE {
-                    found.push((move made, NONE))
+                    found.push((move made, names.NO_NAME))
                     continue
                 }
                 let at = h.spot(s, row)
                 if h.says_broken(all, s.file(at.which).text(at.part, e.from, e.to, all)) { continue }
             }
-            found.push((made, if e.kind == Wrong.Undefined { e.name * 2 } else if e.kind == Wrong.Immutable { e.name * 2 + 1 } else { names.NO_NAME }))
+            found.push((made, if e.kind == Wrong.Undefined { e.name * 2 } else if e.kind == Wrong.Immutable || e.kind == Wrong.ImmutableTarget { e.name * 2 + 1 } else { names.NO_NAME }))
         }
         // The same name once in each function, for each of these mistakes.
         found.sort_by_key(fn(e) => (e.0.span.start, e.0.span.end))
@@ -274,7 +309,24 @@ fn with_text_hint(move made: Report, e: BodyError, wanted: u32, found: u32, h: H
     with_hint.replacing_at(Span(start: end, end: end), f"add `{call}`".to_string().as_str(), call)
 }
 
+fn range_report(e: BodyError, text: Str, span: Span, h: Heads, s: Sources, all: Names) -> Report {
+    var hint = "a range of a `".to_string()
+    h.push_type(e.range_of, NONE, s, all, &hint)
+    hint.push_str("` can only be read; one to write in is `xs.as_slice_mut()[a..b]`")
+    if !e.is_mutable { hint.push_str(", where the list is a `var` or an `inout` parameter") }
+    let made = Report.hinted(Code.E0006, text, hint.as_str(), span)
+    let at = h.spot(s, e.row)
+    let base = s.file(at.which).tree.node(at.part, s.file(at.which).tree.node(at.part, e.node).a)
+    // An element of a variable may be behind a view that can only be read.
+    var root = base
+    while root.kind == NodeKind.Field { root = s.file(at.which).tree.node(at.part, root.a) }
+    if !e.is_mutable || root.kind != NodeKind.Name { return made }
+    let end = s.file(at.which).span(at.part, base.first, base.last, all).end
+    made.replacing_at(Span(start: end, end: end), "take the range of `.as_slice_mut()`", ".as_slice_mut()")
+}
+
 comptime let DECLARE_VAR: Str = "declare the binding with `var` instead of `let`; a parameter has to be `inout`"
+comptime let NEEDS_NUMBER: Str = "use a numeric type or implement the corresponding operator trait"
 comptime let TYPE_ARGS: Str = "specify explicit type arguments in brackets, e.g. `f[i64](...)`"
 comptime let IN_UNSAFE: Str = "wrap the call or raw pointer operation in an `unsafe { ... }` block or mark the enclosing function `unsafe fn`"
 comptime let REQUIRES: Str = "use comparisons joined by `&&`, of `usize` parameters, their `usize` fields, `len()` and numbers, with `+`, `-` and `*` by a number, or `n != 0` for an integer parameter; check anything else in the body"
@@ -436,7 +488,7 @@ fn report(e: BodyError, h: Heads, s: Sources, all: Names) -> Report {
         Wrong.Arithmetic => {
             code = Code.E0022
             text.push_str("arithmetic operator requires numeric operands")
-            hint.push_str("use a numeric type or implement the corresponding operator trait")
+            hint.push_str(NEEDS_NUMBER)
         }
         Wrong.Bitwise => text.push_str("bitwise operator requires integer or `bool` operands"),
         Wrong.ShiftLeft => text.push_str("shift operator requires an integer left operand"),
@@ -446,6 +498,7 @@ fn report(e: BodyError, h: Heads, s: Sources, all: Names) -> Report {
         Wrong.Branches => text.write_format(f"`if`/`else` branch mismatch: `{ty}` vs `{ty2}`"),
         Wrong.Mismatch => {
             text.write_format(f"{WHAT[checked e.number.to_usize()]}: expected `{ty}`, found `{ty2}`")
+            if e.range_of != types.ERROR { return range_report(e, text.as_str(), span, h, s, all) }
             return with_text_hint(Report.new(code, text.as_str(), place_hint(text.as_str()), span), e, e.ty, e.ty2, h, s, all)
         }
         Wrong.ReturnInDefer => {
@@ -563,6 +616,71 @@ fn report(e: BodyError, h: Heads, s: Sources, all: Names) -> Report {
             hint.push_str("call a function that returns `inout T`, or copy the value into a `var`")
         }
         Wrong.ChangesTemporary => text.push_str("cannot mutate a temporary value; put it in a `var` first"),
+        Wrong.ReadOnlySlice => text.push_str("cannot mutate through read-only `Slice[T]`; use `SliceMut[T]`"),
+        Wrong.WholeElement => text.push_str("cannot pass whole element of `@soa` `List[T]` as `inout` (fields are stored in separate arrays; pass a field like `&ps[i].field` or copy out and assign back)"),
+        Wrong.ImmutableTarget => {
+            code = Code.E0008
+            text.write_format(f"cannot mutate immutable binding `{name}` (declare it with `var`)")
+            hint.push_str(DECLARE_VAR)
+        }
+        Wrong.NoIndex => {
+            code = Code.E0022
+            text.write_format(f"cannot index type `{ty}`")
+            if e.number != 0 { text.push_str(" (implement trait `Index`)") }
+            hint.push_str(NEEDS_NUMBER)
+        }
+        Wrong.BuiltInArgs => text.write_format(f"built-in type `{name}` does not take type arguments"),
+        Wrong.IndexType => text.write_format(f"array index must be `usize`, found `{ty}`"),
+        Wrong.NoSlice => {
+            code = Code.E0022
+            text.write_format(f"cannot slice type `{ty}`")
+            hint.push_str(NEEDS_NUMBER)
+        }
+        Wrong.BoundType => {
+            text.push_str(if e.number == 0 { "slice start" } else { "slice end" })
+            text.write_format(f" index must be `usize`, found `{ty}`")
+        },
+        Wrong.AssignsItself => {
+            code = Code.E0054
+            text.push_str("this assigns a value to itself")
+            hint.push_str("one side should be something else, as in `self.x = x`")
+        }
+        Wrong.AssignType => text.write_format(f"assignment type mismatch: expected `{ty}`, found `{ty2}`"),
+        Wrong.CompoundNumber => {
+            code = Code.E0022
+            text.push_str("compound assignment requires a numeric type")
+            hint.push_str(NEEDS_NUMBER)
+        }
+        Wrong.CompoundBits => {
+            code = Code.E0022
+            text.push_str("bitwise compound assignment requires an integer or `bool` type")
+            hint.push_str(NEEDS_NUMBER)
+        }
+        Wrong.CompoundShift => {
+            code = Code.E0022
+            text.push_str("shift compound assignment requires an integer target")
+            hint.push_str(NEEDS_NUMBER)
+        }
+        Wrong.NoCompound => {
+            code = Code.E0022
+            text.write_format(f"compound assignment `{name}Assign` is not implemented for `{ty}` (implement trait `{name}`)")
+            hint.push_str(NEEDS_NUMBER)
+        }
+        Wrong.CastArgs => text.write_format(f"`.{name}()` takes no arguments"),
+        Wrong.NoCast => {
+            code = Code.E0022
+            text.write_format(f"cannot call `.{name}()` on `{ty}`")
+            hint.push_str(NEEDS_NUMBER)
+        }
+        Wrong.CastToChar => {
+            code = Code.E0022
+            text.write_format(f"cannot call `.{name}()`: the result could be a number that is no `char`")
+            hint.push_str("write `.try_to_char()`, which is `None` if there is no such `char`")
+        }
+        Wrong.LossyCast => {
+            text.write_format(f"`.{name}()` on `{ty}` can change the value: not every `{ty}` fits in `{ty2}`")
+            casts.push_hint(e.number, ty2.as_str(), &hint)
+        }
         Wrong.NoVariant => text.write_format(f"no variant `{name}` on enum `{other}`"),
         Wrong.NeedsValues => text.write_format(f"enum variant `{other}.{name}` requires field arguments"),
         Wrong.UnknownArgs => {
