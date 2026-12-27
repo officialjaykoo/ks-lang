@@ -1,0 +1,136 @@
+// What the check of a body makes: the typed code of a function, for the checks of moves and loans and for MIR.
+//
+// Flat lists: children come before their parent, the last node is the body, and each node has its type and its place, the
+// first and last token, counted from the part as in the tree. A child always has a lower number than one that runs after it, so
+// the fields of a literal stand in the order of the declaration, and their numbers say in which order they run.
+//
+// A place (`Local`, `Field`, `Index`, `Deref`, `CallPlace`) and a value are the same nodes. A place where a value is needed is read:
+// copied, or only looked at. `Move` takes the value out of it.
+
+use tree
+
+// Behind each kind is what `a` and `b` are. `[x, n, ys]` is the place in `extra` of `x`, the number of `ys`, and the `ys`.
+@derive(Copy, Eq, Show)
+pub enum Op {
+    // Places. `Field` is of any base, also of a value that is in no place, and for tuples too.
+    Local, // number
+    Field, // base, number
+    Index, // base, index
+    Deref, // place or call with the type `let T` or `inout T`
+    CallPlace, // `Call`
+
+    Move, // place
+    Address, // place. Only as the result of a function that returns one
+    // The value of a literal is that of its token, which is the last one of the node.
+    Int, Float, Str,
+    Bool, // 0 or 1
+    Char, // the character
+    Value, // id of a value in the pool
+    Unit,
+    Function, // id of its `FnItem`
+    Make, // [n, fields]: a value of a `type`
+    Variant, // [n, fields], number of the variant
+    Array, Tuple, // [n, parts]
+    Filled, // value
+    Try, // value
+    Slice, // base, [start or NONE, end or NONE]
+    Cast, WrappingCast, TruncatedCast, TryCast, // value
+    // Id of the `FnItem`, whose `a` is the row and whose list has the type arguments, [n, arguments].
+    Call,
+    // Name of a function that only the compiler knows, [`Tuple` of its types, n, arguments].
+    CallBuiltin,
+    // Around an argument that the call may change, and around an index, bound or argument that is checked when it runs.
+    Inout, Checked, // place, value
+    Neg, Not, // value
+    Add, Sub, Mul, Div, Rem, BitAnd, BitOr, BitXor, Shl, Shr, EqualTo, NotEqual, Less, LessEq, Greater, GreaterEq, And, Or, // left, right
+    If, // condition, [`Block`, expression or NONE]
+    Match, // value, [n, (pattern, expression)]
+    Block, // [tail or NONE, n, statements]
+    Relaxed, // `Block`
+    Return, // value or NONE
+    Break, Continue,
+
+    // Statements. An expression is one too.
+    Let, // local, value
+    Lend, // local, place: the local is another name for it
+    // Until the block ends, nothing may change this of the list or slice in a place: its length, its elements, or all of these but
+    // the one at the index in a local.
+    HoldLen, HoldElements, // place
+    HoldOthers, // place, local
+    Assign, AddAssign, SubAssign, MulAssign, DivAssign, RemAssign, // place, value
+    BitAndAssign, BitOrAssign, BitXorAssign, ShlAssign, ShrAssign,
+    For, // `Block`, [local, start, end]
+    While, // condition, `Block`
+    Loop, // `Block`, 1 if a `break` leaves it
+    Defer, ErrDefer, // `Block`
+
+    // Patterns.
+    AnyPattern,
+    Bind, // local
+    IntPattern, // low and high half of an `i64`
+    BoolPattern, // 0 or 1
+    CharPattern, // the character
+    VariantPattern, // [n, one pattern for each field], number of the variant
+    PartsPattern, // the same for a tuple or a `type`
+}
+
+@soa
+@derive(Copy)
+pub type Node {
+    pub op: Op,
+    pub a: u32,
+    pub b: u32,
+    pub ty: u32,
+    pub first: u32,
+    pub last: u32,
+}
+
+// The flags of a local. A parameter without one of the last two is lent.
+pub comptime let IS_VAR: u32 = 1
+// It is a name for a place somewhere else.
+pub comptime let IS_LENT: u32 = 2
+pub comptime let IS_INOUT: u32 = 4
+pub comptime let IS_MOVE: u32 = 8
+
+@derive(Copy)
+pub type Local {
+    // `NO_NAME` if the compiler made it.
+    pub name: u32,
+    pub ty: u32,
+    pub flags: u32,
+}
+
+pub type Body {
+    pub row: u32,
+    // The type of the result.
+    pub result: u32,
+    // The first of `locals` are the parameters.
+    pub params: u32,
+    pub nodes: List[Node],
+    pub extra: List[u32],
+    pub locals: List[Local],
+}
+
+impl Body {
+    pub fn new(row: u32) -> Body {
+        Body(row: row, result: 0, params: 0, nodes: List.new(), extra: List.new(), locals: List.new())
+    }
+
+    pub fn node(self, id: u32) -> Node {
+        self.nodes[checked id.to_usize()]
+    }
+
+    pub fn number(self, at: u32) -> u32 {
+        self.extra[checked at.to_usize()]
+    }
+
+    pub fn root(self) -> u32 {
+        self.nodes.len().wrapping_to_u32() - 1
+    }
+
+    // The nodes of a list `[n, nodes]`.
+    pub fn list(self, at: u32) -> Slice[u32] {
+        let count = self.number(at).to_usize()
+        self.extra[checked at.to_usize() + 1..at.to_usize() + 1 + count]
+    }
+}

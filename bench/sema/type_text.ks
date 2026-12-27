@@ -231,20 +231,7 @@ impl Reader {
             Kind.CharValue => buf.write_format(f"char:{item.a}"),
             Kind.SmallInt => self.push_int(item, &buf),
             Kind.BigInt => self.push_int(item, &buf),
-            Kind.StrValue => {
-                buf.push('"')
-                for c in self.heads.pool.str_text(item).chars() {
-                    match c {
-                        '\\' => buf.push_str("\\\\"),
-                        '"' => buf.push_str("\\\""),
-                        '\n' => buf.push_str("\\n"),
-                        '\r' => buf.push_str("\\r"),
-                        '\0' => buf.push_str("\\0"),
-                        _ => buf.push(c),
-                    }
-                }
-                buf.push('"')
-            }
+            Kind.StrValue => push_quoted(self.heads.pool.str_text(item), &buf),
             Kind.Float => {
                 self.push_text(item.a, &buf)
                 buf.write_format(f":{self.heads.pool.float_bits(item):016x}")
@@ -273,6 +260,40 @@ impl Reader {
                 self.push_list("", self.heads.pool.list(item), &buf)
         }
         }
+    }
+
+    // The name of the function with the id of a `FnItem`, as `methods_of` in `new.ks` has it, and its type arguments. That of a
+    // trait has the type in front of them that it is for.
+    pub fn push_function(self, id: u32, inout buf: String) {
+        let item = self.heads.pool.item(id)
+        let args = self.heads.pool.list(item)
+        let row = self.heads.decls.rows[checked item.a.to_usize()]
+        if row.owner == NONE {
+            self.push_name(item.a, &buf)
+            if !args.is_empty() { self.push_list("", args, &buf) }
+            return
+        }
+        let owner = self.heads.decls.rows[checked row.owner.to_usize()]
+        if owner.kind == NodeKind.Trait {
+            buf.push_str("of ")
+            self.push_name(row.owner, &buf)
+            buf.write_format(f".{self.all.name(row.name)} ")
+            self.push_text(args[checked 0], &buf)
+            if args.len() > 1 { self.push_list("", args[checked 1..], &buf) }
+            return
+        }
+        let module = self.heads.decls.module(owner)
+        for (name, number) in self.modules.iter() {
+            if number != module { continue }
+            buf.write_format(f"{name}::")
+            if module > 1 {
+                for c in name.chars() { buf.push(if c == '.' { '_' } else { c }) }
+                buf.push_str("__")
+            }
+        }
+        if module == decls.STD { buf.push_str("std::") }
+        buf.write_format(f"{self.all.name(owner.name)}__{self.all.name(row.name)}")
+        if !args.is_empty() { self.push_list("", args, &buf) }
     }
 
     fn push_int(self, item: types.Item, inout buf: String) {
@@ -305,6 +326,22 @@ impl Reader {
         }
         buf.push(']')
     }
+}
+
+// The text between quotes, with escapes.
+pub fn push_quoted(text: Str, inout buf: String) {
+    buf.push('"')
+    for c in text.chars() {
+        match c {
+            '\\' => buf.push_str("\\\\"),
+            '"' => buf.push_str("\\\""),
+            '\n' => buf.push_str("\\n"),
+            '\r' => buf.push_str("\\r"),
+            '\0' => buf.push_str("\\0"),
+            _ => buf.push(c),
+        }
+    }
+    buf.push('"')
 }
 
 fn word_of(kind: Kind) -> usize {

@@ -5,6 +5,8 @@
 //!
 //!     sema-rust heads PACK  the signatures and field types of the same programs: see `types.rs`
 //!
+//!     sema-rust hir PACK    the bodies of their functions: see `hir_text.rs`
+//!
 //! The text is the root file; what it uses is read from the disk. For each program there is a line `== path`, then
 //! `module` and the path for each file if all of them load, then for each error `error`, its file, where it starts,
 //! and all of it. The fields have tabs in between. The file of an error in std is `std`, and its place is that in
@@ -14,6 +16,7 @@ use std::collections::HashMap;
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
+mod hir_text;
 mod types;
 
 use ks_syntax::{Fix, ParseError, Span};
@@ -71,6 +74,10 @@ fn heads_of(path: &str, src: &str) -> String {
     lines_of(path, src, |hir, names| types::Types::of(hir, names).heads())
 }
 
+fn hir_of(path: &str, src: &str) -> String {
+    lines_of(path, src, |hir, names| hir_text::Functions::of(hir, &types::Types::of(hir, names)).lines())
+}
+
 /// What `lines` says about the program, if it has no error.
 fn lines_of(path: &str, src: &str, lines: impl Fn(&ks_sema::HirModule, &[&str]) -> Vec<String>) -> String {
     let texts = HashMap::from([(PathBuf::from(path), src.to_string())]);
@@ -87,7 +94,8 @@ fn main() {
         Some("dump") if args.len() == 3 => errors_of,
         Some("types") if args.len() == 3 => types_of,
         Some("heads") if args.len() == 3 => heads_of,
-        _ => panic!("sema-rust dump|types|heads PACK"),
+        Some("hir") if args.len() == 3 => hir_of,
+        _ => panic!("sema-rust dump|types|heads|hir PACK"),
     };
     let pack = std::fs::read_to_string(&args[2]).expect("a pack");
     let fields: Vec<&str> = pack.split('\0').collect();

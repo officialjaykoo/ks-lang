@@ -24,6 +24,11 @@ fn listed(head: &str, parts: Vec<String>) -> String {
     format!("{head}[{}]", parts.join(", "))
 }
 
+pub fn quoted(text: &str) -> String {
+    let escapes = [('\\', "\\\\"), ('"', "\\\""), ('\n', "\\n"), ('\r', "\\r"), ('\0', "\\0")];
+    format!("\"{}\"", escapes.iter().fold(text.to_string(), |s, (c, e)| s.replace(*c, e)))
+}
+
 impl<'a> Types<'a> {
     /// `modules` are the names of the modules of the program.
     pub fn of(hir: &'a HirModule, modules: &[&'a str]) -> Self {
@@ -136,15 +141,19 @@ impl<'a> Types<'a> {
         self.texts.push(self.text(ty));
     }
 
+    pub fn module(&self, number: usize) -> &str {
+        self.modules[number]
+    }
+
     fn declared(&self, (module, name, args): &(usize, String, Vec<Ty>)) -> String {
         listed(&format!("type {}::{name}", self.modules[*module]), self.all(args))
     }
 
-    fn all(&self, types: &[Ty]) -> Vec<String> {
+    pub fn all(&self, types: &[Ty]) -> Vec<String> {
         types.iter().map(|t| self.text(t)).collect()
     }
 
-    fn text(&self, ty: &Ty) -> String {
+    pub fn text(&self, ty: &Ty) -> String {
         let one = |head: &str, t: &Ty| listed(head, vec![self.text(t)]);
         let sized = |head: &str, t: &Ty, n: usize| listed(head, vec![self.text(t), format!("{n}usize")]);
         let call = |head: &str, params: &[Ty], ret: &Ty| listed(head, [vec![self.text(ret)], self.all(params)].concat());
@@ -183,10 +192,7 @@ impl<'a> Types<'a> {
             ComptimeVal::Int { val, ty } => format!("{val}{}", self.text(ty)),
             ComptimeVal::UInt { val, ty } => format!("{val}{}", self.text(ty)),
             ComptimeVal::Float { bits, ty } => format!("{}:{bits:016x}", self.text(ty)),
-            ComptimeVal::Str(s) => {
-                let escapes = [('\\', "\\\\"), ('"', "\\\""), ('\n', "\\n"), ('\r', "\\r"), ('\0', "\\0")];
-                format!("\"{}\"", escapes.iter().fold(s.clone(), |s, (c, e)| s.replace(*c, e)))
-            }
+            ComptimeVal::Str(s) => quoted(s),
             ComptimeVal::Tuple(values) => listed("values", all(values)),
             ComptimeVal::Array(values) => listed("array", all(values)),
             ComptimeVal::Struct { struct_id, fields } => listed("value", [vec![self.text(&Ty::Struct(*struct_id))], all(fields)].concat()),

@@ -6,6 +6,7 @@
 //                       id in front. The last line is the number of ids
 //     new heads PACK LIST   LIST is the output of `sema-rust heads`. The same lines, with the types of `compiler/heads.ks`, or
 //                       `open` behind the tab for what waits for a later job
+//     new hir PACK LIST   LIST is the output of `sema-rust hir`. The same lines, with the bodies that KS has checked
 //     new std PACK      the time to read and to enter std
 //
 // A program without errors of the loader also has a line `area` for each part of its files, with `done` or `open`, the
@@ -15,6 +16,7 @@ use coherence
 use copies
 use decls
 use errors.Report
+use hir_text
 use heads.Answer
 use heads.Heads
 use heads.Sources
@@ -281,6 +283,13 @@ fn push_head(inout reader: Reader, s: Sources, methods: Map[String, u32], line: 
     push_types(&reader, found, &buf)
 }
 
+// `fn NAME`, a tab, and its body in the form of `hir_text.ks`.
+fn push_body(line: Str, inout buf: String) {
+    let end = line.find("\t").unwrap()
+    buf.push_str(line[checked ..end + 1])
+    buf.push_str("open\n")
+}
+
 // The methods of impls with the names that they have in Rust: `module::Type__name`, with the module in front of the type
 // again if it is not the root.
 fn methods_of(h: Heads, program: loader.Program, all: Names) -> Map[String, u32] {
@@ -305,7 +314,11 @@ fn methods_of(h: Heads, program: loader.Program, all: Names) -> Map[String, u32]
     found
 }
 
-fn heads_back(io: Io, pack: Str, list: Str) {
+// What `sema-rust` lists about each program of a pack.
+@derive(Copy, Eq)
+enum Listed { Heads, Bodies }
+
+fn lists_back(io: Io, what: Listed, pack: Str, list: Str) {
     var texts = Map[String, String].new()
     for input in read_files(io, pack).unwrap().into_iter() { let _ = texts.insert(input.0.copy(), input.1.copy()) }
     var all = Names.new()
@@ -318,6 +331,10 @@ fn heads_back(io: Io, pack: Str, list: Str) {
     let text = io.read_file(list).unwrap()
     for line in text.split("\n") {
         if line.is_empty() { continue }
+        if line.starts_with("fn ") {
+            push_body(line, &buf)
+            continue
+        }
         if line.starts_with("drop ") {
             push_drop(&reader, sources, line, &buf)
             continue
@@ -340,6 +357,10 @@ fn heads_back(io: Io, pack: Str, list: Str) {
         let _ = signatures.check(&reader.heads, sources, of_impls)
         reader.start_program()
         for (i, m) in sources.program.modules.iter().enumerate() { let _ = reader.modules.insert(m.name.copy(), i.wrapping_to_u32() + 1) }
+        if what == Listed.Bodies {
+            copies.check(&reader.heads, sources)
+            reader.heads.check(sources)
+        }
         methods = methods_of(reader.heads, sources.program, reader.all)
     }
     io.print(buf.as_str())
@@ -359,7 +380,8 @@ fn time_std(io: Io) {
 fn main() {
     let io = BlockingIo.new()
     let args = io.args()
-    if args.len() == 4 && args[1].as_str() == "heads" { return heads_back(io, args[2].as_str(), args[3].as_str()) }
+    if args.len() == 4 && args[1].as_str() == "heads" { return lists_back(io, Listed.Heads, args[2].as_str(), args[3].as_str()) }
+    if args.len() == 4 && args[1].as_str() == "hir" { return lists_back(io, Listed.Bodies, args[2].as_str(), args[3].as_str()) }
     assert(args.len() == 3)
     if args[1].as_str() == "types" { return types_back(io, args[2].as_str()) }
     if args[1].as_str() == "std" { return time_std(io) }

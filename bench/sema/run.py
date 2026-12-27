@@ -6,6 +6,8 @@
     python bench/sema/run.py heads [MUTANTS]     the signature of each function without type arguments and the fields of
                                                  each type in the HIR of Rust, and whether it needs a drop:
                                                  `compiler/heads.ks` has the same
+    python bench/sema/run.py hir [MUTANTS]       the body of each function without type arguments in the HIR of Rust:
+                                                 `compiler/hir.ks` has the same, or says that it is open
 
 Inputs and helpers are those of `bench/parser/run.py`: each .ks file as the root of a program, with the modules it
 uses, and programs of one file. All output goes to `bench/parser/build`. What the two sides write is in
@@ -42,7 +44,7 @@ def build():
     check_std_list()
     os.makedirs(parser.OUT, exist_ok=True)
     texts = [os.path.join(parser.HERE, 'lex', p) for p in ['inputs.ks', *parser.TEXTS]]
-    folder = parser.gather('sema-new', os.path.join(parser.ROOT, 'compiler'), [os.path.join(HERE, 'new.ks'), os.path.join(HERE, 'type_text.ks'), *texts])
+    folder = parser.gather('sema-new', os.path.join(parser.ROOT, 'compiler'), [os.path.join(HERE, 'new.ks'), os.path.join(HERE, 'type_text.ks'), os.path.join(HERE, 'hir_text.ks'), *texts])
     bench = os.path.join(parser.ROOT, 'bench')
     with ThreadPoolExecutor() as pool:
         ks = pool.submit(parser.build_ks, 'sema-ks', os.path.join(folder, 'new.ks'), False)
@@ -581,6 +583,34 @@ def heads(mutants):
     sys.exit(1 if failed else 0)
 
 
+def hir(mutants):
+    build()
+    os.chdir(parser.ROOT)
+    failed = False
+    for name, texts in inputs_of(mutants).items():
+        pack = parser.pack_file('sema', texts)
+        listed = parser.dump('sema-rust', pack, 'hir')
+        rust = read_types(listed)
+        ks = read_types(parser.dump('sema-ks', pack, 'hir', listed))
+        count, different = Counter(), []
+        if list(ks) != list(rust) or any(len(ks[at]) != len(rust[at]) for at in ks):
+            different.append('KS stopped, or has other programs')
+        else:
+            for at, lines in rust.items():
+                for a, b in zip(lines, ks[at]):
+                    state = 'same' if a == b else 'open' if b.endswith('\topen') else 'different'
+                    count[state] += 1
+                    if state == 'different':
+                        first = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+                        start = max(first - 120, 0)
+                        different.append(f'{at}: {a[:a.index(chr(9))]}\n    Rust ..{a[start:first + 160]}\n    KS   ..{b[start:first + 160]}')
+        print(f'{name}: {len(rust):,} programs; {count["same"]:,} bodies the same, {count["open"]:,} open, {len(different):,} different', flush=True)
+        for d in different[:5]:
+            print(f'  {d}')
+        failed |= bool(different)
+    sys.exit(1 if failed else 0)
+
+
 def inputs_of(mutants):
     inputs = parser.compare_inputs(mutants)
     # The generated program is one file there, whose `use` lines find nothing.
@@ -637,7 +667,7 @@ def show(c):
 
 
 if __name__ == '__main__':
-    commands = {'compare': compare, 'types': types, 'heads': heads}
+    commands = {'compare': compare, 'types': types, 'heads': heads, 'hir': hir}
     if len(sys.argv) < 2 or sys.argv[1] not in commands:
         sys.exit(__doc__)
     commands[sys.argv[1]](int(sys.argv[2]) if len(sys.argv) > 2 else 4000)
