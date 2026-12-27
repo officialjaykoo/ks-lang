@@ -2,6 +2,7 @@ use ks_syntax::{CallArg, Expr, ParamConv, Span, TypeArg};
 
 use crate::hir::{Builtin, CastKind, HirArg, HirCallee, HirExpr, HirExprKind, LangItem, Ty};
 
+use super::methods::check_no_inout;
 use super::modules::{TargetKey, PRELUDE_MOD};
 use super::{err, FnChecker, SemaError};
 
@@ -990,6 +991,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         if args.len() != 1 {
             return Err(err("`Array.filled` expects 1 argument", span));
         }
+        check_no_inout(args)?;
         let Some(Ty::Array { elem, len }) = expected else {
             return Err(err(
                 "`Array.filled` requires a known `Array[T, N]` type from context",

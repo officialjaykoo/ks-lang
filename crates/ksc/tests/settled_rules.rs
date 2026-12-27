@@ -1930,3 +1930,59 @@ fn a_wrong_signature_is_one_error() {
     assert_eq!(all.matches("\"E00").count(), 1, "{all}");
     assert!(all.contains("trait expects `bool`"), "{all}");
 }
+
+/// Both were accepted, and the suffix and the `&` meant nothing.
+#[test]
+fn suffixes_of_patterns_and_marks_mean_something() {
+    check_cases(
+        r##"=== pattern_suffix | E0006 & integer pattern `1u8` on a value of type `i64`
+fn main() { let x = 1
+    match x { 1u8 => {}
+        _ => {} } }
+=== pattern_suffix_in_option | E0006 & integer pattern `-1i32` on a value of type `i64`
+fn main() { let x = Some(1)
+    match x { Some(-1i32) => {}
+        _ => {} } }
+=== pattern_same_suffix | 2
+fn main() { let x = 1u8
+    let io = BlockingIo.new()
+    match x { 1u8 => io.println("2")
+        _ => {} } }
+=== filled_with_mark | E0009 & unexpected `&`
+fn main() { var x = 1
+    let xs: Array[i64, 2] = Array.filled(&x)
+    let _ = xs }
+=== splat_with_mark | E0009 & unexpected `&`
+fn main() { var x = 1.0f32
+    let xs = Simd[f32, 4].splat(&x)
+    let _ = xs }
+"##,
+    );
+}
+
+#[test]
+fn a_defer_reads_nothing_by_itself() {
+    check_cases(
+        r##"=== assigned_in_defer | E0052 & `v` is assigned, but never read
+fn main() { var v = 2
+    defer { v += 100 } }
+=== read_in_defer | 2
+fn main() { let io = BlockingIo.new()
+    let v = 2
+    defer { io.println(f"{v}") } }
+"##,
+    );
+}
+
+/// The copy of a number is the number, so the mark was said to mean nothing.
+#[test]
+fn a_checked_argument_can_be_a_copy() {
+    check_cases(
+        r##"=== checked_copy | 1
+fn below(i: usize, n: usize) -> usize requires i < n { i }
+fn f(x: usize) -> usize { below(checked x.copy(), 2) }
+fn main() { let io = BlockingIo.new()
+    io.println(f"{f(1)}") }
+"##,
+    );
+}

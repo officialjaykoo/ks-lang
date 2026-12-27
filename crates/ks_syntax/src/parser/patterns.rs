@@ -28,7 +28,7 @@ impl Parser<'_> {
                     span: tok.span,
                 })
             }
-            TokenKind::IntLit(v, _) => {
+            TokenKind::IntLit(v, suffix) => {
                 self.bump();
                 let val = i64::try_from(v).map_err(|_| ParseError {
                     code: "E0002",
@@ -38,14 +38,14 @@ impl Parser<'_> {
                     fixes: Vec::new(),
                 })?;
                 Ok(Pattern {
-                    kind: PatternKind::IntLit(val),
+                    kind: PatternKind::IntLit(val, suffix),
                     span: tok.span,
                 })
             }
             TokenKind::Minus => {
                 self.bump();
                 let next = self.bump();
-                if let TokenKind::IntLit(v, _) = next.kind {
+                if let TokenKind::IntLit(v, suffix) = next.kind {
                     let span = tok.span.merge(next.span);
                     let val = if v == (i64::MAX as u128) + 1 {
                         i64::MIN
@@ -63,7 +63,7 @@ impl Parser<'_> {
                         });
                     };
                     Ok(Pattern {
-                        kind: PatternKind::IntLit(val),
+                        kind: PatternKind::IntLit(val, suffix),
                         span,
                     })
                 } else {

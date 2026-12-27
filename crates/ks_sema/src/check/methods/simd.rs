@@ -125,6 +125,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         span: Span,
     ) -> Result<HirExpr, SemaError> {
         let (elem, len) = self.resolve_simd_type_args("Simd", type_args, span)?;
+        super::check_no_inout(args)?;
         let vec_ty = Ty::Simd {
             elem: Box::new(elem.clone()),
             len,

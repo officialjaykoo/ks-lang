@@ -730,12 +730,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let mut marks = Vec::new();
         for a in &mut args {
             if let ExprKind::Checked(value) = a.expr.kind.clone() {
-                // `move` of a value that is no variable leaves only the value.
-                let mut moved = &*value;
-                while let ExprKind::Move(inner) = &moved.kind {
-                    moved = inner;
-                }
-                marks.push((a.expr.span, [value.span, moved.span]));
+                marks.push((a.expr.span, value.span));
                 a.expr = *value;
             }
         }
@@ -745,15 +740,17 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             _ => &call,
         };
         for (mark, value) in marks {
+            // `move` of a value that is no variable leaves only the value, and `x.copy()` of a number is `x`.
+            let is_marked = |at: Span| value.start <= at.start && at.end <= value.end;
             let found = match &made.kind {
                 HirExprKind::SimdLoad { unchecked: false, idx, .. } | HirExprKind::SimdStore { unchecked: false, idx, .. }
-                    if value.contains(&idx.span) =>
+                    if is_marked(idx.span) =>
                 {
                     idx.span
                 }
                 HirExprKind::Call { callee: HirCallee::Fn(f), args } => {
                     let param = args.iter().enumerate().find_map(|(i, a)| match a {
-                        HirArg::Value(v) if value.contains(&v.span) => Some((i, v.span)),
+                        HirArg::Value(v) if is_marked(v.span) => Some((i, v.span)),
                         _ => None,
                     });
                     let Some((param, span)) = param else { return Err(unused_checked(mark)) };

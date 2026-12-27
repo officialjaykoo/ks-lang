@@ -270,9 +270,13 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 }
                 Ok(HirPattern::BoolLit(*b))
             }
-            PatternKind::IntLit(n) => {
+            PatternKind::IntLit(n, suffix) => {
                 if !scr_ty.is_int() {
                     return Err(err("integer pattern on non-integer scrutinee", pat.span));
+                }
+                let shown = scr_ty.display(&self.mono.structs, &self.mono.enums);
+                if let Some(suffix) = suffix.as_ref().filter(|s| **s != shown) {
+                    return Err(err(format!("integer pattern `{n}{suffix}` on a value of type `{shown}`"), pat.span));
                 }
                 let in_range = match scr_ty {
                     Ty::I8 => *n >= i8::MIN as i64 && *n <= i8::MAX as i64,
@@ -288,8 +292,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 if !in_range {
                     return Err(err(
                         format!(
-                            "integer pattern `{n}` is out of range for type `{}`",
-                            scr_ty.display(&self.mono.structs, &self.mono.enums)
+                            "integer pattern `{n}` is out of range for type `{shown}`"
                         ),
                         pat.span,
                     ));

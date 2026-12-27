@@ -453,7 +453,8 @@ pub struct Pattern {
 pub enum PatternKind {
     Wildcard,
     Ident(String),
-    IntLit(i64),
+    /// With its suffix, as in `1u8`.
+    IntLit(i64, Option<String>),
     BoolLit(bool),
     CharLit(char),
     /// `Shape.Circle(r)`, `Some(x)` or, on a struct, `Point(x: a, ..)`: the types tell them apart.

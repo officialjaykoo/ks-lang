@@ -21,7 +21,8 @@ impl FnChecker<'_, '_> {
         let mut names = Vec::new();
         collect_free_vars_block(body, &mut HashSet::new(), &mut names);
         names.iter().any(|name| {
-            let ty = match self.lookup_local(name) {
+            // Not `lookup_local`: nothing is read here.
+            let ty = match self.find_local(name) {
                 Some(id) => Some(&self.locals[id].ty),
                 None => self.capture_map.get(name).map(|c| &c.ty),
             };
