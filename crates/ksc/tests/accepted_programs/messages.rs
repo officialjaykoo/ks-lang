@@ -452,3 +452,23 @@ fn g(xs: List[i64], i: usize) -> i64 { xs[i] }
 "#;
     assert_eq!(errors_of("unknown_signature", &[("main.ks", src)]), ["main:1 E0005", "main:10 E0046"]);
 }
+
+/// An error in a type of std that the types of the program cause is where the program uses it, also
+/// in a file so long that it has the place in std too. Uses at one place are one error.
+#[test]
+fn errors_of_std_types_are_at_their_use() {
+    let bad = "fn f(s: Slice[i64]) {\n    let a = Some(s)\n}\n";
+    let main = |rest: &str| format!("{rest}fn main() {{}}\n");
+    let long = format!("{}{}", main(bad), "// A line that is only here for its length.\n".repeat(20_000));
+    let cases = [
+        ("short", main(bad), vec!["main:2 E0024"]),
+        ("long", long, vec!["main:2 E0024"]),
+        ("once", main("fn f(s: Slice[i64]) {\n    let a = Some(Some(s))\n    let b = Some(s)\n}\n"), vec!["main:2 E0024"]),
+        ("field", main("type H {\n    o: Option[Slice[i64]]\n}\n"), vec!["main:2 E0024"]),
+    ];
+    for (name, src, expected) in cases {
+        assert_eq!(errors_of(&format!("std_use_{name}"), &[("main.ks", &src)]), expected, "{name}");
+    }
+    let files = [("main.ks", "use b.g\nfn main() { g() }\n"), ("b.ks", "pub fn g() {}\n\nfn f(s: Slice[i64]) { let a = Some(s) }\n")];
+    assert_eq!(errors_of("std_use_module", &files), ["b:3 E0024"]);
+}

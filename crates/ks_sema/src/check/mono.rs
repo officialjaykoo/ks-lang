@@ -761,7 +761,7 @@ impl<'a> MonoContext<'a> {
                 return Ok(None);
             };
             if target_mod == PRELUDE_MOD {
-                self.eval_std_const(name)?;
+                self.eval_std_const(name, span)?;
             }
             if let Some((is_pub, ty, val)) = self.comptime_consts.get(&(target_mod, name.to_string())) {
                 self.check_visibility(from_mod, target_mod, *is_pub, "comptime constant", name, span)?;
@@ -770,14 +770,14 @@ impl<'a> MonoContext<'a> {
             return Ok(None);
         }
         if from_mod == PRELUDE_MOD {
-            self.eval_std_const(name)?;
+            self.eval_std_const(name, span)?;
         }
         if let Some((_, ty, val)) = self.comptime_consts.get(&(from_mod, name.to_string())) {
             return Ok(Some((ty.clone(), val.clone())));
         }
         if let Some((target_mod, orig_name)) = self.mod_scopes[from_mod].imported_items.get(name).cloned() {
             if target_mod == PRELUDE_MOD {
-                self.eval_std_const(&orig_name)?;
+                self.eval_std_const(&orig_name, span)?;
             }
             if let Some((_, ty, val)) = self.comptime_consts.get(&(target_mod, orig_name)) {
                 return Ok(Some((ty.clone(), val.clone())));
@@ -787,7 +787,7 @@ impl<'a> MonoContext<'a> {
     }
 
     /// Has the constant `name` of std in `comptime_consts`, if there is one.
-    fn eval_std_const(&mut self, name: &str) -> Result<(), SemaError> {
+    fn eval_std_const(&mut self, name: &str, span: Span) -> Result<(), SemaError> {
         if std_index::find(Kind::Const, name).is_none() || self.comptime_consts.contains_key(&(PRELUDE_MOD, name.to_string())) {
             return Ok(());
         }
@@ -798,7 +798,7 @@ impl<'a> MonoContext<'a> {
         let found = super::items::eval_module_comptimes(self, PRELUDE_MOD, std::slice::from_ref(item));
         self.worklist.extend(worklist);
         self.current_fn = current_fn;
-        found
+        self.at_declaration(PRELUDE_MOD, span, found)
     }
 
     pub(super) fn resolve_array_len(
@@ -1470,7 +1470,8 @@ impl<'a> MonoContext<'a> {
             .extern_fn_defs
             .get(&key)
             .ok_or_else(|| err(format!("undefined extern function `{name}`"), span))?;
-        self.check_and_instantiate_extern_fn_def(mod_id, def)
+        let found = self.check_and_instantiate_extern_fn_def(mod_id, def);
+        self.at_declaration(mod_id, span, found)
     }
 
     pub(super) fn instantiate_fn_with_comptime(

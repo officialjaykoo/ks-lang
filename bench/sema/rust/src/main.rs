@@ -41,8 +41,14 @@ fn errors_of(path: &str, src: &str) -> String {
     let (modules, _) = ks_sema::into_source_modules(loaded);
     if let Err(failure) = ks_sema::check_modules(&modules) {
         for e in failure.errors {
-            let path = e.mod_idx.map_or("std", |i| paths[i].as_str());
-            push_error(&mut out, path, e.code, e.message, e.hint, Some(e.span), e.fixes);
+            let Some(i) = e.mod_idx else {
+                let place = |s: Span| Span::new(s.start.saturating_sub(ks_sema::STD_START), s.end.saturating_sub(ks_sema::STD_START));
+                let mut fixes = e.fixes;
+                fixes.iter_mut().flat_map(|f| &mut f.edits).for_each(|edit| edit.span = place(edit.span));
+                push_error(&mut out, "std", e.code, e.message, e.hint, Some(place(e.span)), fixes);
+                continue;
+            };
+            push_error(&mut out, &paths[i], e.code, e.message, e.hint, Some(e.span), e.fixes);
         }
     }
     out

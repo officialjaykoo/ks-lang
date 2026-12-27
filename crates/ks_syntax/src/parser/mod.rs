@@ -26,17 +26,18 @@ pub fn parse(src: &str) -> Result<Module, ParseError> {
     errors.into_iter().next().map_or(Ok(module), Err)
 }
 
-/// Parses the items in `start..end` of `src`, with their places in `src`.
-pub fn parse_part(src: &str, start: usize, end: usize) -> Result<Module, ParseError> {
+/// Parses the items in `start..end` of `src`. The places in them count from `origin`, where `src` starts.
+pub fn parse_part(src: &str, start: usize, end: usize, origin: usize) -> Result<Module, ParseError> {
     let (mut tokens, lex_errors) = lex_all(&src[start..end]);
+    let from = origin + start;
     for t in &mut tokens {
-        t.span = Span::new(start + t.span.start, start + t.span.end);
+        t.span = Span::new(from + t.span.start, from + t.span.end);
     }
     if let Some(e) = lex_errors.first() {
-        let span = Span::new(start + e.span.start, start + e.span.end);
+        let span = Span::new(from + e.span.start, from + e.span.end);
         return Err(lex_error(src, &LexError { message: e.message.clone(), span }));
     }
-    let mut parser = Parser { tokens, pos: 0, src, places: Places::default(), recovers: true, errors: Vec::new(), item_errors: 0, unwinding: false, if_end: usize::MAX };
+    let mut parser = Parser { tokens, pos: 0, origin, src, places: Places::default(), recovers: true, errors: Vec::new(), item_errors: 0, unwinding: false, if_end: usize::MAX };
     let module = parser.parse_module();
     parser.errors.into_iter().next().map_or(Ok(module), Err)
 }
@@ -49,7 +50,7 @@ pub fn parse_all(src: &str) -> (Module, Vec<ParseError>) {
         // Without its other quote, all text after some place is read the wrong way around.
         return (Module { items: Vec::new() }, vec![lex_error(src, quote)]);
     }
-    let mut parser = Parser { tokens, pos: 0, src, places: Places::default(), recovers: true, errors: Vec::new(), item_errors: 0, unwinding: false, if_end: usize::MAX };
+    let mut parser = Parser { tokens, pos: 0, src, origin: 0, places: Places::default(), recovers: true, errors: Vec::new(), item_errors: 0, unwinding: false, if_end: usize::MAX };
     let module = parser.parse_module();
     let mut errors = parser.errors;
     if !lex_errors.is_empty() {
@@ -83,6 +84,8 @@ pub(super) struct Parser<'a> {
     pub(super) tokens: Vec<Token>,
     pub(super) pos: usize,
     src: &'a str,
+    /// The place where `src` starts.
+    origin: usize,
     /// Where the text of the tokens is in the source, if they are of an f-string.
     places: Places<'a>,
     /// Goes on after an error, which is then in `errors`.
@@ -99,7 +102,7 @@ pub(super) struct Parser<'a> {
 impl<'a> Parser<'a> {
     /// A parser for one expression of an f-string, which stops at the first error.
     pub(super) fn for_expr(tokens: Vec<Token>, places: Places<'a>) -> Self {
-        Parser { tokens, pos: 0, src: "", places, recovers: false, errors: Vec::new(), item_errors: 0, unwinding: false, if_end: usize::MAX }
+        Parser { tokens, pos: 0, src: "", origin: 0, places, recovers: false, errors: Vec::new(), item_errors: 0, unwinding: false, if_end: usize::MAX }
     }
 
     /// A state for [`Parser::go_back`].
@@ -113,9 +116,14 @@ impl<'a> Parser<'a> {
         self.unwinding = false;
     }
 
+    /// The source between two places, if there is any.
+    pub(super) fn text(&self, from: usize, to: usize) -> Option<&'a str> {
+        self.src.get(from.checked_sub(self.origin)?..to.checked_sub(self.origin)?)
+    }
+
     fn record(&mut self, e: ParseError) {
         // After another error, brackets that do not match say nothing new.
-        let rest = &self.src[e.span.start..];
+        let rest = &self.src[e.span.start - self.origin..];
         let is_bracket = self.unwinding
             || rest.is_empty()
             || [")", "]", "}", "=>", "else"].iter().any(|t| rest.starts_with(t))
@@ -159,12 +167,12 @@ impl<'a> Parser<'a> {
     fn is_item(&self, i: usize) -> bool {
         let start = self.tokens[i].span.start;
         (self.declares(i) || matches!(self.kind_at(i), TokenKind::Extern | TokenKind::Comptime))
-            && (start == 0 || self.src.as_bytes()[start - 1] == b'\n')
+            && (start == self.origin || self.src.as_bytes()[start - self.origin - 1] == b'\n')
     }
 
     fn is_first_in_line(&self) -> bool {
         let before = self.tokens[self.pos - 1].span.end;
-        self.src[before..self.peek().span.start].contains('\n')
+        self.text(before, self.peek().span.start).is_some_and(|t| t.contains('\n'))
     }
 
     /// What was parsed before this, `what`, ends at the end of its line, or before a `}`.
@@ -364,10 +372,10 @@ impl<'a> Parser<'a> {
             return self.expect(TokenKind::LBrace, "`{`");
         }
         let before = (0..self.pos).rev().map(|i| &self.tokens[i]).find(|t| t.kind != TokenKind::Nl);
-        let end = before.map_or(0, |t| t.span.end);
+        let end = before.map_or(self.origin, |t| t.span.end);
         self.skip_newlines();
         let brace = self.expect(TokenKind::LBrace, "`{`")?;
-        let gap = self.src.get(end..brace.start).unwrap_or("");
+        let gap = self.text(end, brace.start).unwrap_or("");
         if gap.contains('\n') {
             let edit = |span, replacement: &str| TextEdit { span, replacement: replacement.into(), label: "move the `{`".into() };
             let edits = if gap.trim().is_empty() {

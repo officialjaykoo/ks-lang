@@ -475,7 +475,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 runtime_args.push(arg.clone());
                 continue;
             }
-            let expected_ty = self.mono.resolve_type(def_mod, &p.ty, def_subst)?;
+            let expected_ty = self.mono.resolve_type(def_mod, &p.ty, def_subst);
+            let expected_ty = self.mono.at_declaration(def_mod, arg.span, expected_ty)?;
             let (val_ty, val) = super::comptime_eval::eval_comptime_expr(
                 self.mono,
                 self.mod_id,

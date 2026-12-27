@@ -11,13 +11,20 @@
 use std::collections::HashMap;
 use std::sync::{LazyLock, OnceLock};
 
-use ks_syntax::{EnumDef, ExternFnDef, FnDef, ImplDef, Item, ItemKind, TraitDef, TypeDef};
+use ks_syntax::{EnumDef, ExternFnDef, FnDef, ImplDef, Item, ItemKind, Span, TraitDef, TypeDef};
 
 use crate::check::expand_std_io;
 use crate::derive::{tuple_impl, MAX_TUPLE, SUPPORTED_DERIVES};
 use crate::hir::{LangItem, TypeFlags};
 
-/// All of std, one file after the other. Spans of std count from its start.
+/// The place where `SOURCE` starts. No file of a program is that long, so each place says if it is one in std.
+pub const STD_START: usize = 1 << 40;
+
+pub fn is_in_std(span: Span) -> bool {
+    span.end >= STD_START
+}
+
+/// All of std, one file after the other. Its first byte has the place `STD_START`.
 pub static SOURCE: &str = include_str!(concat!(env!("OUT_DIR"), "/std.ks"));
 
 /// The module whose names need no `use`.
@@ -110,7 +117,7 @@ pub(crate) fn lang_named(name: &str) -> Option<LangItem> {
 }
 
 fn parse(start: usize, end: usize) -> &'static Item {
-    let mut part = ks_syntax::parse_part(SOURCE, start, end).expect("build.rs has parsed it");
+    let mut part = ks_syntax::parse_part(SOURCE, start, end, STD_START).expect("build.rs has parsed it");
     expand_std_io(&mut part);
     Box::leak(Box::new(part.items.pop().expect("an item")))
 }
@@ -199,7 +206,7 @@ mod tests {
     /// A part of std alone reads as it does in its file, with the same positions.
     #[test]
     fn parts_are_what_the_whole_has() {
-        let mut whole = ks_syntax::parse(SOURCE).expect("std parses");
+        let mut whole = ks_syntax::parse_part(SOURCE, 0, SOURCE.len(), STD_START).expect("std parses");
         expand_std_io(&mut whole);
         let mut places: Vec<(usize, usize)> =
             ALL_DECLS.iter().map(|d| (d.start, d.end)).chain(ALL_IMPLS.iter().map(|i| (i.start, i.end))).collect();

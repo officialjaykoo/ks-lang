@@ -165,7 +165,7 @@ fn emit_diagnostic(
 pub(crate) fn resolve_prelude_span(
     span: ks_syntax::Span,
 ) -> Option<(&'static str, &'static str, ks_syntax::Span)> {
-    let mut offset = 0usize;
+    let mut offset = ks_sema::STD_START;
     for (idx, &(name, src)) in ks_sema::prelude_files().iter().enumerate() {
         if idx > 0 {
             offset += 1; // '\n' separator inserted by prelude_source()

@@ -5,7 +5,7 @@ pub fn prelude_files() -> &'static [(&'static str, &'static str)] {
     crate::std_index::files()
 }
 
-/// All of them, with a line break between two. Spans of the standard library count from its start.
+/// All of them, with a line break between two. Its first byte has the place `STD_START`.
 pub fn prelude_source() -> &'static str {
     crate::std_index::SOURCE
 }

@@ -2,6 +2,12 @@
 
 For current state, stage plan, open questions, and known issues, see `docs/HANDOFF.md`.
 
+## 2026-12-27: No error in a file of the program has a place in std
+- **Cause:** `at_declaration` returned an error of a std declaration as it was, and the caller recorded its place under the module of the user. One error in the inputs of `bench/sema` had that (`Some(s)` with a `Slice[i64]`), none has it now. On the same inputs all other errors are the same as before.
+- **Places in std start at `STD_START` (2^40),** so one is known in a file of any length. `at_declaration` moves such an error to the use and drops fixes that would edit std; the ways around it (associated types, functions with `fn` parameters, `extern` functions, constants of std, types of `comptime` parameters) go through it now. `ModuleError::new` asserts it in debug builds.
+- `bench/sema/run.py` has no exception for it any more, and checks the places of fixes too.
+- Only 8 test files of `ksc`, the unit tests of `ks_sema` and `ks_syntax`, and `compare` (0 different) ran.
+
 ## 2026-12-27: The length of a `Str` is followed
 - **Proven now:** ranges of a `Str`, a `String`, a literal and a field of one, from conditions on `byte_len()`, `is_empty()` and `as_bytes().len()`, and through `as_str()`, `to_string()`, `String.from_str`, `new`, `with_capacity`, `clear` and `t = s[a..b]`. A `String` counts as the list in it, as `Bytes` did. `ksc` still checks at run time that no character is cut.
 - **Left out:** `push` and `push_str` (all that is known about the length is dropped, unlike `push` of a list), `truncate` (dropped, as for a list), the results of `find`, `trim` and `char_indices`, the length of `s.copy()`, and `byte_len()` in `requires` (HANDOFF, open questions).

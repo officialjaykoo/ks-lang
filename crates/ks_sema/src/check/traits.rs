@@ -946,7 +946,8 @@ impl<'a> MonoContext<'a> {
         for (gp, cty) in imp.generics.iter().zip(target_args.iter()) {
             subst.insert(gp.name.clone(), cty.clone());
         }
-        self.resolve_type(impl_mod, assoc_ty_expr, &subst)
+        let found = self.resolve_type(impl_mod, assoc_ty_expr, &subst);
+        self.at_declaration(impl_mod, span, found)
     }
 
     pub(super) fn instantiate_trait_method(
@@ -1008,7 +1009,10 @@ impl<'a> MonoContext<'a> {
         for (aname, aty_expr, _) in &imp.assoc_types {
             let concrete_assoc = match self.stand_in_assoc.get(&(target_ty.clone(), aname.clone())) {
                 Some(t) => t.clone(),
-                None => self.resolve_type(impl_mod, aty_expr, &subst)?,
+                None => {
+                    let ty = self.resolve_type(impl_mod, aty_expr, &subst);
+                    self.at_declaration(impl_mod, span, ty)?
+                }
             };
             subst.insert(aname.clone(), concrete_assoc);
         }

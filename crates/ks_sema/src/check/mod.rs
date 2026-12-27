@@ -71,6 +71,18 @@ pub struct ModuleError {
     pub fixes: Vec<Fix>,
 }
 
+impl ModuleError {
+    /// `e` in module `mod_id`, where its places have to be: see `MonoContext::at_declaration`.
+    pub(super) fn new(mod_id: usize, e: SemaError) -> Self {
+        debug_assert!(
+            mod_id == modules::PRELUDE_MOD
+                || !e.fixes.iter().flat_map(|f| &f.edits).map(|edit| edit.span).chain([e.span]).any(crate::std_index::is_in_std),
+            "an error in a file of the program has a place in std: {e:?}"
+        );
+        Self { mod_idx: mod_id.checked_sub(1), code: e.code, message: e.message, hint: e.hint, span: e.span, fixes: e.fixes }
+    }
+}
+
 pub(super) fn err(message: impl Into<String>, span: Span) -> SemaError {
     let message = message.into();
     let (code, mut hint) = classify_sema_error(&message);

@@ -48,7 +48,7 @@ In one run, ids are compared. **To skip tests** between runs, results get a hash
 
 ## Errors
 
-As in the parser: a kind, places, and ids of types and names; text, hint and fixes only in the end. Codes belong to kinds. A wrong expression has the type `ERROR`, which fits everywhere and gives no second error. The filters of Rust (one mistake once, order, errors in std) run over kinds.
+As in the parser: a kind, places, and ids of types and names; text, hint and fixes only in the end. Codes belong to kinds. A wrong expression has the type `ERROR`, which fits everywhere and gives no second error. The filters of Rust (one mistake once, order, errors in std) run over kinds. A place in std is never one in a file of the program: its number is `STD_START` or more, and an error there that a use causes moves to the use (`at_declaration`).
 
 ## Parallel checking
 

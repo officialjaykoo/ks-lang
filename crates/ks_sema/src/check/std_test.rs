@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 
 use ks_syntax::{ItemKind, Module};
 
+use crate::std_index::STD_START;
+
 use super::generic_bodies::check_generic_bodies;
 use super::modules::{ModScope, PRELUDE_MOD};
 use super::mono::MonoContext;
@@ -20,7 +22,7 @@ fn files_of(dir: &Path, ending: &str) -> Vec<PathBuf> {
 }
 
 fn parse(text: &str) -> &'static Module {
-    let mut module = ks_syntax::parse(text).unwrap_or_else(|e| panic!("{}: {}", e.span.start, e.message));
+    let mut module = ks_syntax::parse_part(text, 0, text.len(), STD_START).unwrap_or_else(|e| panic!("{}: {}", e.span.start, e.message));
     expand_std_io(&mut module);
     Box::leak(Box::new(module))
 }
@@ -44,7 +46,7 @@ fn check(mut mono: MonoContext<'static>, module: &'static Module, text: &str) ->
     let stubs = Box::leak(Box::new(OnceCell::new()));
     let mut errors = std::mem::take(&mut mono.errors);
     errors.extend(check_generic_bodies(&mut mono, &[(PRELUDE_MOD, module)], stubs));
-    errors.iter().map(|e| (function_at(text, e.span.start), format!("{} {}", e.code, e.message))).collect()
+    errors.iter().map(|e| (function_at(text, e.span.start - STD_START), format!("{} {}", e.code, e.message))).collect()
 }
 
 /// `Type.name` or `name` of the function that has the place `at`.

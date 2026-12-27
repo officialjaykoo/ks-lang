@@ -5,7 +5,6 @@ use ks_syntax::{Expr, ExprKind, ParamConv, Span, UnaryOp};
 use crate::comptime::ComptimeVal;
 use crate::hir::*;
 
-use super::modules::PRELUDE_MOD;
 use super::mono::MonoContext;
 use super::{err, ModuleError, SemaError};
 
@@ -18,18 +17,7 @@ pub(super) fn resolve_reference_checks(
     let mut checks = Vec::new();
 
     for spec in specs {
-        let to_mod_err = |e: SemaError| ModuleError {
-            mod_idx: if spec.mod_id == PRELUDE_MOD {
-                None
-            } else {
-                Some(spec.mod_id - 1)
-            },
-            code: e.code,
-            message: e.message,
-            hint: e.hint,
-            span: e.span,
-            fixes: e.fixes,
-        };
+        let to_mod_err = |e: SemaError| ModuleError::new(spec.mod_id, e);
 
         // 1. Resolve fast function.
         let fast_fn_id = mono

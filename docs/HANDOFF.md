@@ -49,7 +49,7 @@ Possible later addition, no question: a `Task[()]` for `let t = g.start(..)` of 
 
 ## Session log
 
-### 2026-12-27: The length of a `Str` is followed
-- A range of a `Str` or `String` is proven by the rules for slices; that no character is cut is still checked at run time. Eight `checked` went. Only the related tests ran, no full suite and no benchmark. Full log in `docs/history/stage4.md`. The sessions since 2026-12-26 in between have no entry, only their commits (`3f46acf` to `be0acbf`).
+### 2026-12-27: No error in a file of the program has a place in std
+- Such an error is at its use now, and an assertion in debug builds keeps it so. Only the related tests ran, no full suite and no benchmark. Full log in `docs/history/stage4.md`. The other sessions on the KS compiler (Stage 6) have no entry, only their commits and `docs/design/`.
 
 Older session entries are archived by stage in `docs/history/` (indexed in `docs/HISTORY.md`).

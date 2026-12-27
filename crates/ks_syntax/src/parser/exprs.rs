@@ -1230,7 +1230,7 @@ impl Parser<'_> {
                 fixes: Vec::new(),
             }),
             TokenKind::Else => {
-                let between = self.src.get(self.if_end..tok.span.start).filter(|t| t.trim().is_empty());
+                let between = self.text(self.if_end, tok.span.start).filter(|t| t.trim().is_empty());
                 let fix = between.map(|_| {
                     let gap = Span { start: self.if_end, end: tok.span.start };
                     crate::diag::Fix::single("put `else` behind the `}`", crate::diag::Applicability::MachineApplicable, gap, " ")

@@ -70,10 +70,10 @@ def difference(ks, rust):
     size = {f: max(b for _, _, g, _, b in ks.areas if g == f) for _, _, f, _, _ in ks.areas}
     is_open = {}
     for e in rust.errors:
-        file, at, _ = e
-        if at > size.get(file, at):
-            # A mistake of Rust: some errors in declarations of std come with the file of the program.
-            file = 'std'
+        file, at, text = e
+        # The places of the fixes too: each has to be one in the file of the error.
+        if any(int(end) > size.get(file, int(end)) for end in re.findall(r'span: Span \{ start: \d+, end: (\d+)', text)):
+            return f'a place that is not in its file: {e}', 0
         is_open[e] = any(o and f == file and (a <= at < b or at == b == size[f]) for o, _, f, a, b in ks.areas)
     known = set(ks.errors)
     if len(known) != len(ks.errors):

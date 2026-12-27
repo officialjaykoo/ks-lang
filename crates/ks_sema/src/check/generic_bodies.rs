@@ -178,14 +178,7 @@ pub(super) fn check_generic_bodies<'a>(
 }
 
 fn in_module(mod_id: usize, e: SemaError) -> ModuleError {
-    ModuleError {
-        mod_idx: mod_id.checked_sub(1),
-        code: e.code,
-        message: e.message,
-        hint: e.hint,
-        span: e.span,
-        fixes: e.fixes,
-    }
+    ModuleError::new(mod_id, e)
 }
 
 impl Builder<'_, '_> {

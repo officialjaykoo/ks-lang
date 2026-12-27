@@ -11,6 +11,7 @@ use std::collections::HashSet;
 use ks_syntax::{Expr, ExprKind, ItemKind, Span, Stmt, StmtKind};
 
 use crate::hir::Ty;
+use crate::std_index::is_in_std;
 
 use super::modules::PRELUDE_MOD;
 use super::mono::MonoContext;
@@ -25,6 +26,17 @@ pub(super) fn reported() -> SemaError {
 impl SemaError {
     pub(super) fn is_reported(&self) -> bool {
         self.code.is_empty()
+    }
+
+    /// The error at its use `span` if its place is in std, without the fixes that would edit std.
+    fn out_of_std(mut self, span: Span) -> Self {
+        if is_in_std(self.span) {
+            self.span = span;
+        }
+        if !is_in_std(span) {
+            self.fixes.retain(|f| !f.edits.iter().any(|edit| is_in_std(edit.span)));
+        }
+        self
     }
 }
 
@@ -89,14 +101,7 @@ impl MonoContext<'_> {
         if e.is_reported() {
             return;
         }
-        let e = ModuleError {
-            mod_idx: if mod_id == PRELUDE_MOD { None } else { Some(mod_id - 1) },
-            code: e.code,
-            message: e.message,
-            hint: e.hint,
-            span: e.span,
-            fixes: e.fixes,
-        };
+        let e = ModuleError::new(mod_id, e);
         if follows || is_retry {
             self.hidden.get_or_insert(e);
         } else {
@@ -105,9 +110,11 @@ impl MonoContext<'_> {
     }
 
     /// For an error in the declaration of an item of `mod_id`, found where it is used: records it
-    /// there. The others are about the use at `span`.
+    /// there. The others are about the use at `span`, and so are those in std: nobody can mend them
+    /// there, and the caller takes the place for one in its own module.
     pub(super) fn at_declaration<T>(&mut self, mod_id: usize, span: Span, r: Result<T, SemaError>) -> Result<T, SemaError> {
         r.map_err(|e| {
+            let e = e.out_of_std(span);
             if mod_id == PRELUDE_MOD || e.is_reported() || e.span == span {
                 return e;
             }
@@ -273,5 +280,27 @@ fn assigned_name(target: &Expr) -> Option<&str> {
         ExprKind::Ident(name) => Some(name),
         ExprKind::Field { base, .. } | ExprKind::TupleIndex { base, .. } | ExprKind::Index { base, .. } => assigned_name(base),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ks_syntax::{Applicability, Fix};
+
+    use super::*;
+    use crate::std_index::STD_START;
+
+    #[test]
+    fn an_error_leaves_std_without_fixes_there() {
+        let (used, in_std) = (Span::new(30, 40), Span::new(STD_START + 30, STD_START + 40));
+        let fix = |span| Fix::single("a fix", Applicability::MachineApplicable, span, "x");
+        let e = |span| SemaError { fixes: vec![fix(in_std), fix(used)], span, ..crate::check::err("no", span) };
+        let moved = e(in_std).out_of_std(used);
+        assert_eq!((moved.span, moved.fixes.len(), moved.fixes[0].edits[0].span), (used, 1, used));
+        let own = e(Span::new(1, 2)).out_of_std(used);
+        assert_eq!((own.span, own.fixes.len()), (Span::new(1, 2), 1));
+        // One item of std that uses another.
+        let inside = e(in_std).out_of_std(Span::new(STD_START, STD_START + 9));
+        assert_eq!((inside.span.start, inside.fixes.len()), (STD_START, 2));
     }
 }

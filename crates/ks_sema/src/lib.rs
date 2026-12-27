@@ -18,6 +18,7 @@ pub use check::{
 };
 pub use effects::{arg_may_exit, arg_may_write, may_exit, may_write, place_may_exit, place_may_write};
 pub use hir::*;
+pub use std_index::{is_in_std, STD_START};
 pub use loader::{
     into_source_modules, load_program, load_program_with_overrides, LoadError, LoadedFile,
 };

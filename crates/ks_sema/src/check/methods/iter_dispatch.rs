@@ -43,12 +43,16 @@ impl<'a> MonoContext<'a> {
             let ty = if let Some((_, ov)) = param_overrides.iter().find(|(idx, _)| *idx == i) {
                 ov.clone()
             } else {
-                self.resolve_type(mod_id, &p.ty, &subst)?
+                let ty = self.resolve_type(mod_id, &p.ty, &subst);
+                self.at_declaration(mod_id, span, ty)?
             };
             params.push((p.conv, ty));
         }
         let ret_ty = match &def.ret_ty {
-            Some(t) => self.resolve_ret_type(mod_id, t, &subst)?,
+            Some(t) => {
+                let ty = self.resolve_ret_type(mod_id, t, &subst);
+                self.at_declaration(mod_id, span, ty)?
+            }
             None => Ty::Unit,
         };
         if mod_id != PRELUDE_MOD && !self.ty_is_returnable(&ret_ty) {
@@ -145,12 +149,16 @@ impl<'a> MonoContext<'a> {
             let ty = if let Some((_, ov)) = param_overrides.iter().find(|(idx, _)| *idx == i) {
                 ov.clone()
             } else {
-                self.resolve_type(impl_mod, &p.ty, &subst)?
+                let ty = self.resolve_type(impl_mod, &p.ty, &subst);
+                self.at_declaration(impl_mod, span, ty)?
             };
             params.push((p.conv, ty));
         }
         let ret_ty = match &m.def.ret_ty {
-            Some(t) => self.resolve_ret_type(impl_mod, t, &subst)?,
+            Some(t) => {
+                let ty = self.resolve_ret_type(impl_mod, t, &subst);
+                self.at_declaration(impl_mod, span, ty)?
+            }
             None => Ty::Unit,
         };
         if impl_mod != PRELUDE_MOD && !self.ty_is_returnable(&ret_ty) {
