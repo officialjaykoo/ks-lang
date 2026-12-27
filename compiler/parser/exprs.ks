@@ -470,8 +470,8 @@ impl Parser {
         let first = self.first_of(arg)
         // The token of the name of a type.
         let at = match self.kind_of(arg) {
-            NodeKind.NameType => self.last_of(arg),
-            NodeKind.AppType => if self.kind_at(first + 1) == TokenKind.Dot { first + 2 } else { first },
+            NodeKind.NameType => self.name_of_type(first),
+            NodeKind.AppType => self.name_of_type(first),
             NodeKind.UnitType => return false
             NodeKind.TupleType => return false
             NodeKind.PtrType => return false
@@ -491,6 +491,11 @@ impl Parser {
         }
         let b = bytes[checked self.tokens.list[checked at].start.to_usize()]
         (is_small_letter(b) || b == 95u8) && !names.is_primitive(self.value_at(at))
+    }
+
+    // The token of the name of a type that starts at token `first`: behind its module, if it has one.
+    fn name_of_type(self, first: usize) -> usize {
+        if self.kind_at(first + 1) == TokenKind.Dot { first + 2 } else { first }
     }
 
     // The rest of a call or of a struct behind its `(`. Its type arguments are from `from` on in `waiting`.

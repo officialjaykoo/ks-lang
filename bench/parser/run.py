@@ -288,6 +288,16 @@ def dump_parts(parts, names=('new', 'rust')):
         return list(pool.map(lambda name: dump(name, path, 'dump-parts'), names))
 
 
+def brackets():
+    """`x[a]` with all that decides if it is an index or has type arguments. Random damage finds little of this."""
+    names = ['T', 'TAB', 'x', 'm.T', 'm.TAB', 'm.x', 'f().T', '_T']
+    args = ['', 'a', '_', 'i64', 'B', 'a[]', 'a[b]', 'm.a', 'm.B', 'm.a[]', 'm.i64', 'i64[]', '1', '-1', 'N + 1', 'a + 1', 'true', '"s"', '(a)',
+            '(a, b)', '*a', 'fn(a)', 'fn(a) + Sync', 'a, b', 'a,', '1,', 'A[1]', 'A[a]', 'a[1', 'a.b.c', 'A<b>', '&a', 'f(x)', '(a) + 1',
+            'checked a', 'a..b']
+    ends = ['', '.x', '.f(1)', '(1)', '(x: 1)', '[0]', ' { x: 1 }', '?', '.x[a](1)', '![1]']
+    return [f'e{name}[{arg}]{end}' for name in names for arg in args for end in ends]
+
+
 def lines(path):
     with open(path, 'rb') as f:
         yield from f
@@ -297,11 +307,33 @@ KINDS = {'t': 'types', 'p': 'patterns', 'e': 'expressions', 's': 'statements', '
 SKIPPED = b'has an f-string\n'
 
 
+def same_parts(title, parts):
+    """Whether both parsers say the same about each part."""
+    count = skipped = errors = 0
+    differ = []
+    new, rust = dump_parts(parts)
+    for i, (a, b) in enumerate(zip(lines(new), lines(rust), strict=True)):
+        count += 1
+        errors += b.count(b'ParseError {')
+        if a == SKIPPED:
+            skipped += 1
+        elif a != b:
+            differ.append(i)
+            if len(differ) <= 5:
+                c = max(0, len(os.path.commonprefix([a, b])) - 150)
+                print(f'{parts[i][:600]!r}\n  KS   {a[c:c + 400]}\n  Rust {b[c:c + 400]}')
+    same = not differ and count == len(parts)
+    kinds = ', '.join(f'{sum(p[0] == k for p in parts):,} {word}' for k, word in KINDS.items())
+    print(f'{"same" if same else f"{len(differ)} DIFFERENT"}: {title}, {kinds}, {errors:,} errors, '
+          f'{skipped:,} skipped for an f-string', flush=True)
+    return same
+
+
 def compare_parts():
     build(False, 'parts')
     r = random.Random(13)
     global PIECES
-    ok, seen = True, set()
+    ok, seen = same_parts('brackets', brackets()), set()
     for name, paths in compare_inputs(4000):
         right = [p for p in dict.fromkeys(p[0].lower() + p[1:] for p in cut(paths)) if p not in seen]
         seen.update(right)
@@ -311,25 +343,8 @@ def compare_parts():
             PIECES = CODE_PIECES if is_code else PART_PIECES
             for _ in range(0 if len(p) > 2000 else 1 if is_code else 8):
                 damaged[p[0] + damage(r, p[1:], r.randrange(1, 4)).replace('\0', '')] = None
-        for title, parts in ((name, right), (name + ', damaged', list(damaged))):
-            count = skipped = errors = 0
-            differ = []
-            new, rust = dump_parts(parts)
-            for i, (a, b) in enumerate(zip(lines(new), lines(rust), strict=True)):
-                count += 1
-                errors += b.count(b'ParseError {')
-                if a == SKIPPED:
-                    skipped += 1
-                elif a != b:
-                    differ.append(i)
-                    if len(differ) <= 5:
-                        c = max(0, len(os.path.commonprefix([a, b])) - 150)
-                        print(f'{parts[i][:600]!r}\n  KS   {a[c:c + 400]}\n  Rust {b[c:c + 400]}')
-            same = not differ and count == len(parts)
-            ok &= same
-            kinds = ', '.join(f'{sum(p[0] == k for p in parts):,} {word}' for k, word in KINDS.items())
-            print(f'{"same" if same else f"{len(differ)} DIFFERENT"}: {title}, {kinds}, {errors:,} errors, '
-                  f'{skipped:,} skipped for an f-string', flush=True)
+        ok &= same_parts(name, right)
+        ok &= same_parts(name + ', damaged', list(damaged))
     sys.exit(0 if ok else 1)
 
 
