@@ -1693,6 +1693,9 @@ impl A for L { type One = i64
     type Two = List[One]
     fn f(self) -> Two { List.filled(3, self.a) } }
 fn g[T: A](t: T) -> T.Two { t.f() }
+impl A for i64 { type One = i64
+    type Two = List[One]
+    fn f(self) -> Self.Two { List.filled(3, self) } }
 fn main() {
     let io = BlockingIo.new()
     io.println(f"{L(a: 1).f().len()}")

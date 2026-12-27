@@ -12,7 +12,7 @@ use super::{err, err_with_fix, FnSig, SemaError};
 pub(super) const DROP_IO_HINT: &str = "do the work that waits in a method like `fn close(move self, io: Io)` and call it; `drop` only gives back what needs no wait";
 
 /// Where `name` is in `ty`, alone or in front of a `.`.
-fn place_of(ty: &TypeExpr, name: &str) -> Option<Span> {
+pub(super) fn place_of(ty: &TypeExpr, name: &str) -> Option<Span> {
     let first = |ts: &[TypeExpr]| ts.iter().find_map(|t| place_of(t, name));
     match &ty.kind {
         TypeExprKind::Unit => None,

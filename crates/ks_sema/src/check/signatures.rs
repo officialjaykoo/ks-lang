@@ -17,6 +17,7 @@ use super::generic_bodies::shown_name;
 use super::io_params::is_hidden;
 use super::modules::{ResolvedTypeTarget, TargetKey, PRELUDE_MOD};
 use super::mono::{fn_marks, MonoContext};
+use super::traits::place_of;
 use super::{err, SemaError};
 
 type Key = (usize, String);
@@ -301,7 +302,18 @@ impl<'a> MonoContext<'a> {
         let (impl_mod, imp, ty) = self.assoc_type_of(module, &target, name)?;
         let mut known: HashMap<String, Form> = imp.generics.iter().map(|g| g.name.clone()).zip(args).collect();
         known.insert("Self".into(), base);
-        self.form(&Names { module: impl_mod, known }, ty, depth)
+        self.form_of_impl(&Names { module: impl_mod, known }, imp, name, ty, depth)
+    }
+
+    /// `ty` behind `type name = ` in an `impl`, which may name the associated types in front of it.
+    fn form_of_impl(&mut self, names: &Names, imp: &'a ImplDef, name: &str, ty: &TypeExpr, depth: usize) -> Option<Form> {
+        let mut known = names.known.clone();
+        for (earlier, of, _) in imp.assoc_types.iter().take_while(|(n, _, _)| n != name) {
+            if !names.known.contains_key(earlier) && place_of(ty, earlier).is_some() {
+                known.insert(earlier.clone(), self.form_of_impl(names, imp, earlier, of, depth)?);
+            }
+        }
+        self.form(&Names { module: names.module, known }, ty, depth)
     }
 
     fn arg_form(&mut self, names: &Names, arg: &TypeArg, depth: usize) -> Option<Form> {
