@@ -1007,10 +1007,10 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         // 1b. `Box.new(closure)` or `Box[fn(..)].new(closure)` -> `Box[fn(..)]`
         if method == "new" && args.len() == 1 {
             let is_box_fn = match &base.kind {
-                ExprKind::TypeApp { qualifier: None, name, type_args: ta } if self.names_box(name, span)? && ta.len() == 1 => {
+                ExprKind::TypeApp { qualifier: None, name, type_args: ta } if self.names_box(name, base.span)? && ta.len() == 1 => {
                     matches!(&ta[0], TypeArg::Type(t) if matches!(t.kind, ks_syntax::TypeExprKind::Fn { .. }))
                 }
-                ExprKind::Ident(name) if self.names_box(name, span)? => {
+                ExprKind::Ident(name) if self.names_box(name, base.span)? => {
                     matches!(expected, Some(Ty::BoxedFn { .. }))
                         || matches!(args[0].expr.kind, ExprKind::Closure { .. })
                 }

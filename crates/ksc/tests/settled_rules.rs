@@ -1791,6 +1791,18 @@ fn main() {
     );
 }
 
+/// The name is what is missing, also in front of `new` with one value.
+#[test]
+fn a_missing_use_is_at_the_name() {
+    check_cases(
+        r##"=== one | E0020 & "col_start":21,"line_end":1,"col_end":23
+fn main() { let _ = Rc.new(1) }
+=== two | E0020 & "col_start":21,"line_end":1,"col_end":23
+fn main() { let _ = Rc.new(1, 2) }
+"##,
+    );
+}
+
 /// Nothing is asked of a value of a variant, whatever its name is.
 #[test]
 fn checked_means_nothing_in_a_variant() {
