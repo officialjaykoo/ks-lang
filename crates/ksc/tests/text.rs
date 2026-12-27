@@ -144,6 +144,47 @@ fn texts(inout s: u64, inout out: String) {
     assert(lines == 5)
 }
 
+fn pair(p: Option[(Str, Str)], inout out: String) {
+    match p {
+        Some((a, b)) => out.write_format(f"[{a}|{b}]"),
+        None => out.push_str("none "),
+    }
+}
+
+fn part(p: Option[Str], inout out: String) {
+    match p {
+        Some(a) => out.write_format(f"[{a}]"),
+        None => out.push_str("none "),
+    }
+}
+
+fn cut(t: Str, w: Str, inout out: String) {
+    part(t.strip_prefix(w), &out)
+    part(t.strip_suffix(w), &out)
+    pair(t.split_once(w), &out)
+    pair(t.rsplit_once(w), &out)
+    out.push_str("\n")
+}
+
+fn cuts(inout s: u64, inout out: String) {
+    let values = ["", "a", "aa", "aaa", "aaaa", "ab", "aba", "ababa", "key=value=x", "=", "==", "=a", "a=", "äö", "äöä", "€ä€", "ö", "0123456789012345678=0123456789"]
+    for t in values[..] {
+        for w in values[..] { cut(t, w, &out) }
+    }
+    for _ in 0..3000 {
+        let t = letters(&s, next(&s) % 90u64)
+        let w = letters(&s, next(&s) % 24u64)
+        cut(t.as_str(), w.as_str(), &out)
+    }
+    // On a `String`. The parts are views of it.
+    let t = "pre.mid.post".to_string()
+    let (a, b) = t.rsplit_once(".").unwrap()
+    assert(a == "pre.mid" && b == "post" && b.as_ptr().addr() == t.as_ptr().addr() + 8usize)
+    let (a, b) = t.split_once(".").unwrap()
+    assert(a == "pre" && b == "mid.post" && a.as_ptr().addr() == t.as_ptr().addr())
+    assert(t.strip_prefix("pre.").unwrap() == "mid.post" && t.strip_suffix(".post").unwrap() == "pre.mid" && t.strip_prefix("x").is_none())
+}
+
 fn characters(inout s: u64, inout out: String) {
     var all = String.new()
     var ascii = String.new()
@@ -216,6 +257,7 @@ fn main() {
     floats(&s, &out)
     numbers(&s, &out)
     texts(&s, &out)
+    cuts(&s, &out)
     characters(&s, &out)
     BlockingIo.new().print(out.as_str())
     // Without a buffer that grows.
@@ -247,6 +289,16 @@ fn parse(t: &str, out: &mut String) {
         Ok(x) => writeln!(out, "{:x}", x.to_bits()).unwrap(),
         Err(_) => writeln!(out, "none {t}").unwrap(),
     }
+}
+
+fn cut(t: &str, w: &str, out: &mut String) {
+    for p in [t.strip_prefix(w), t.strip_suffix(w)] {
+        out.push_str(&p.map_or("none ".into(), |p| format!("[{p}]")));
+    }
+    for p in [t.split_once(w), t.rsplit_once(w)] {
+        out.push_str(&p.map_or("none ".into(), |(a, b)| format!("[{a}|{b}]")));
+    }
+    out.push('\n');
 }
 
 fn whole(t: &str, out: &mut String) {
@@ -341,6 +393,20 @@ fn expected() -> String {
     }
     writeln!(out, "a, , bc 0 äää").unwrap();
     out.push_str("<a><bc><><0123456789012345678901234567890123456789><last>");
+
+    let values = ["", "a", "aa", "aaa", "aaaa", "ab", "aba", "ababa", "key=value=x", "=", "==", "=a", "a=", "äö", "äöä", "€ä€", "ö", "0123456789012345678=0123456789"];
+    for t in values {
+        for w in values {
+            cut(t, w, &mut out);
+        }
+    }
+    for _ in 0..3000 {
+        let n = next(s) % 90;
+        let t = letters(s, n);
+        let n = next(s) % 24;
+        let w = letters(s, n);
+        cut(&t, &w, &mut out);
+    }
 
     let mut all = String::new();
     for i in 0..4000u64 {

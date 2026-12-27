@@ -131,7 +131,59 @@ fn __bytes_search(p: *u8, from: usize, n: usize, wanted: *u8, m: usize) -> usize
     n
 }
 
+/// Where the `m` bytes at `wanted` last are in the `n` bytes at `p`, or `n`. `m` is not 0.
+fn __bytes_search_last(p: *u8, n: usize, wanted: *u8, m: usize) -> usize {
+    if m > n {
+        return n
+    }
+    let to_last = m - 1usize
+    let (first, last) = (__ptr_read[u8](wanted, 0usize), __ptr_read[u8](wanted, to_last))
+    var i = n - to_last
+    while i > 0usize {
+        i -= 1usize
+        // The first and the last byte say no at most places.
+        if __ptr_read[u8](p, i + to_last) == last && __ptr_read[u8](p, i) == first && (m <= 2usize || __bytes_equal(__ptr_offset[u8](p, i + 1usize), __ptr_offset[u8](wanted, 1usize), m - 2usize)) {
+            return i
+        }
+    }
+    n
+}
+
 impl Str {
+    /// The parts before `at` and from `at + skipped` on.
+    fn __around(self, at: usize, skipped: usize) -> (Str, Str) {
+        let (p, after) = (__str_raw_ptr(self), at + skipped)
+        (__str_from_raw(p, at), __str_from_raw(__ptr_offset[u8](p, after), __str_len(self) - after))
+    }
+
+    /// The text after `prefix`, or `None` if it does not start with it.
+    pub fn strip_prefix(self, prefix: Str) -> Option[Str] {
+        if self.starts_with(prefix) { Some(self.__around(0usize, __str_len(prefix)).1) } else { None }
+    }
+
+    /// The text before `suffix`, or `None` if it does not end with it.
+    pub fn strip_suffix(self, suffix: Str) -> Option[Str] {
+        if self.ends_with(suffix) { Some(self.__around(__str_len(self) - __str_len(suffix), 0usize).0) } else { None }
+    }
+
+    /// The text before and after the first `sep`. An empty `sep` is at the start.
+    pub fn split_once(self, sep: Str) -> Option[(Str, Str)] {
+        match self.find(sep) {
+            Some(at) => Some(self.__around(at, __str_len(sep))),
+            None => None,
+        }
+    }
+
+    /// The text before and after the last `sep`. An empty `sep` is at the end.
+    pub fn rsplit_once(self, sep: Str) -> Option[(Str, Str)] {
+        let (n, m) = (__str_len(self), __str_len(sep))
+        if m == 0usize {
+            return Some(self.__around(n, 0usize))
+        }
+        let at = __bytes_search_last(__str_raw_ptr(self), n, __str_raw_ptr(sep), m)
+        if at < n { Some(self.__around(at, m)) } else { None }
+    }
+
     /// A copy with `to` in place of each `from`, looked for from the start and not in what was put
     /// there. The same text if `from` is empty.
     pub fn replaced(self, from: Str, to: Str) -> String {
@@ -154,6 +206,22 @@ impl Str {
 }
 
 impl String {
+    pub fn strip_prefix(self, prefix: Str) -> Option[Str] {
+        self.as_str().strip_prefix(prefix)
+    }
+
+    pub fn strip_suffix(self, suffix: Str) -> Option[Str] {
+        self.as_str().strip_suffix(suffix)
+    }
+
+    pub fn split_once(self, sep: Str) -> Option[(Str, Str)] {
+        self.as_str().split_once(sep)
+    }
+
+    pub fn rsplit_once(self, sep: Str) -> Option[(Str, Str)] {
+        self.as_str().rsplit_once(sep)
+    }
+
     pub fn replaced(self, from: Str, to: Str) -> String {
         self.as_str().replaced(from, to)
     }
