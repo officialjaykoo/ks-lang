@@ -48,7 +48,7 @@ built in: char  // one Unicode character
     copy(self) -> char  // the same value; `let b = a` copies too
 built in: numbers  // the number types
     to_i64(self) -> i64  // to a type that has every value of this one, or from integer to float; also for the other types
-    try_to_u8(self) -> Option[u8]  // `None` if it does not fit
+    try_to_u8(self) -> Option[u8]  // `None` if it does not fit. A fraction is cut off and still fits: `255.9.try_to_u8()` is `Some(255)`
     wrapping_to_u32(self) -> u32  // keeps the low bits; between integers
     truncated_to_i32(self) -> i32  // from a float: toward zero, stops at the limits
     to_char(self) -> char  // from a `u8`
@@ -78,7 +78,7 @@ fn test_numbers() {
     assert(n == 0u64 && digits == 0)
     let (year, len) = u64.from_le_bytes("x=2024;y=1".as_bytes(), 2).leading_digits()
     assert(year == 2024u64 && len == 4)
-    assert(sqrt(2.25).truncated_to_i32() == 1i32)
+    assert(sqrt(2.25).truncated_to_i32() == 1i32 && 255.9.try_to_u8().unwrap() == 255u8)
     if alloc_count() == 0 {
         cold_path()
     }

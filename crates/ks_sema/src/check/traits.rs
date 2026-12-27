@@ -1113,8 +1113,13 @@ impl<'a> MonoContext<'a> {
         self.instantiate_trait_method(&matches[0], recv_ty, method_name, method_args, span)
     }
 
+    /// Whether std keeps the trait to itself and `from_mod` is not of std.
+    pub(super) fn is_private_of_std(&self, from_mod: usize, key: &(usize, String)) -> bool {
+        key.0 == PRELUDE_MOD && !super::modules::is_visible(from_mod, key.0, self.trait_defs[key].0)
+    }
+
     /// The traits that `ty` implements and that have the method: those of the program if there are
-    /// any, or else those of std. In std, only those of std.
+    /// any, or else those of std. In std, only those of std. A program does not see private traits of std.
     pub(super) fn traits_with_method(&self, from_mod: usize, ty: &Ty, method_name: &str) -> Vec<(usize, String)> {
         let Some(tk) = TargetKey::from_ty(ty, self) else {
             return Vec::new();
@@ -1122,7 +1127,9 @@ impl<'a> MonoContext<'a> {
         if let Some(of) = self.trait_of_call(from_mod, &tk, method_name) {
             return vec![of.clone()];
         }
-        let has_it = |key: &(usize, String)| self.trait_defs[key].1.methods.iter().any(|m| m.name == method_name);
+        let has_it = |key: &(usize, String)| {
+            !self.is_private_of_std(from_mod, key) && self.trait_defs[key].1.methods.iter().any(|m| m.name == method_name)
+        };
         of_one_side(from_mod, self.impls.traits_of(&tk).into_iter().filter(has_it).collect())
     }
 

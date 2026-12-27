@@ -226,6 +226,103 @@ fn try_to_gives_none_for_what_does_not_fit_also_at_compile_time() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// `x.wrapping_to_T()` and `x.truncated_to_T()` for all pairs of types, with what `as` of Rust gives. One
+/// function for each type of `x`; its `k` is 0, which the optimizer must not know.
+fn direct_casts() -> (String, Vec<&'static str>) {
+    trait Text {
+        fn text(self) -> String;
+    }
+    macro_rules! whole {
+        ($($t:ident)*) => {$(impl Text for $t {
+            fn text(self) -> String {
+                // The smallest number has no literal: `-128` is `-` before 128.
+                #[allow(unused_comparisons)]
+                if self < 0 { format!("({}{t} - 1{t})", self + 1, t = stringify!($t)) } else { format!("{self}{}", stringify!($t)) }
+            }
+        })*};
+    }
+    macro_rules! float {
+        ($($t:ident $big:literal)*) => {$(impl Text for $t {
+            fn text(self) -> String {
+                let inf = concat!("(", $big, stringify!($t), " * ", $big, stringify!($t), ")");
+                if self.is_nan() {
+                    format!("({inf} - {inf})")
+                } else if self.is_infinite() {
+                    format!("({}{inf})", if self < 0.0 { "-" } else { "" })
+                } else {
+                    format!("({self:?}{})", stringify!($t))
+                }
+            }
+        })*};
+    }
+    whole!(i8 i16 i32 i64 i128 isize u8 u16 u32 u64 u128 usize);
+    float!(f32 "1.0e38" f64 "1.0e300");
+
+    let mut out = String::new();
+    // `$x` as KS writes it, and as a number of Rust.
+    macro_rules! to_all {
+        ($text:expr, $x:expr, $($t:ident)*) => {
+            out += &format!("    x = {}\n", $text);
+            $(for kind in ["wrapping", "truncated"] {
+                let (want, t) = ($x as $t, stringify!($t));
+                #[allow(clippy::eq_op)]
+                let same = if want != want { "r != r".into() } else { format!("r == {}", want.text()) };
+                out += &format!("    {{\n        let r = x.{kind}_to_{t}()\n        assert({same})\n    }}\n");
+            })*
+        };
+    }
+    macro_rules! from {
+        ($s:ident: $($x:expr),*) => {
+            let s = stringify!($s);
+            out += &format!("fn from_{s}(k: {s}) {{\n    var x = k\n");
+            $(let x: $s = $x;
+            to_all!(format!("{} + k", x.text()), x, i8 i16 i32 i64 i128 isize u8 u16 u32 u64 u128 usize f32 f64);)*
+            out += "}\n";
+        };
+    }
+    macro_rules! from_whole {
+        ($($s:ident)*) => {$(from!($s: $s::MIN, $s::MAX, 100, $s::MAX / 3 * 2);)*};
+    }
+    from_whole!(i8 i16 i32 i64 i128 isize u8 u16 u32 u64 u128 usize);
+    from!(i64: -1, 0x1_2345_6789, 18014399583223809);
+    out = out.replacen("fn from_i64(k", "fn from_i64_limits(k", 1);
+    from!(f32: f32::NAN, f32::INFINITY, f32::NEG_INFINITY, f32::MAX, -2.9, 255.9, 256.0, 1e10, -1e10, 0.1);
+    from!(f64: f64::NAN, f64::INFINITY, f64::NEG_INFINITY, f64::MAX, f64::MIN, -0.9, -129.0, 999.0, 65536.5, 4294967296.0,
+        9223372036854775808.0, -9223372036854775808.0, 18446744073709551616.0, 1.0e39, -1.0e39, 0.1);
+    out += "fn from_char(k: u32) {\n    var x = 'a'\n";
+    for n in [0u32, 0xE9, 0xD7FF, 0xE000, 0x10FFFF] {
+        to_all!(format!("({n}u32 + k).try_to_char().unwrap()"), n, i8 i16 i32 i64 i128 isize u8 u16 u32 u64 u128 usize f32 f64);
+    }
+    out += "}\n";
+    (out, vec!["i8", "i16", "i32", "i64", "i64_limits", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize", "f32", "f64", "char"])
+}
+
+#[test]
+fn direct_conversions_are_the_same_at_compile_time() {
+    let dir = std::env::temp_dir().join(format!("ks_direct_to_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("t.ks");
+    let (fns, names) = direct_casts();
+    let calls = |zero: &str| -> String {
+        let ty = |n: &str| if n == "char" { "u32".into() } else { n.replace("_limits", "") };
+        names.iter().map(|n| format!("    from_{n}({zero}.wrapping_to_{}())\n", ty(n))).collect()
+    };
+    let src = format!(
+        "{fns}comptime {{\n{}}}\nfn main() {{\n    let zero = BlockingIo.new().args().len() / 1000\n{}
+    // In lanes.
+    let xs = [1.0e30f32, -1.0e30f32, 2.9f32, -2.9f32, 1.0e10f32, 7.0f32, 0.0f32, -1.0f32]
+    var out = List[i32].filled(8usize, 0i32)
+    vector for i in 0usize..8usize {{ out[i] = xs[i].wrapping_to_i32() }}
+    assert(out[..] == [2147483647i32, -2147483647i32 - 1i32, 2i32, -2i32, 2147483647i32, 7i32, 0i32, -1i32][..])\n}}\n",
+        calls("0"), calls("zero"),
+    );
+    std::fs::write(&file, src).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_ksc")).arg("run").arg(&file).output().unwrap();
+    let error: String = String::from_utf8_lossy(&out.stderr).chars().take(3000).collect();
+    assert!(out.status.success(), "{}: {error}", file.display());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn ksc_run_blocking_io_stdin_and_println() {
     let tmp = std::env::temp_dir().join("ks_stage1_m9_stdin");

@@ -36,6 +36,11 @@ fn std_internals_are_private() {
         ("E0004", "__sort_swap[i64](8usize, 0usize, 1usize)"),
         ("E0004", "__soa_reverse_col[i64](8usize, 4usize)"),
         ("E0005", "let x: Option[PoolMeta] = None"),
+        // Methods of private traits.
+        ("E0004", "let n = 7.bits()"),
+        ("E0004", "let n = 7u8.bits()"),
+        ("E0004", "let t = \"a\".text()"),
+        ("E0004", "let t = String.new().text()"),
     ];
     for (code, body) in cases {
         let src = format!(
@@ -57,7 +62,20 @@ impl[T] List[T] {
 }
 fn __sort_swap(x: i64) -> i64 { x + 1 }
 
+// So do the methods of private traits, which std calls also for a program.
+trait Bits { fn bits(self) -> i64 }
+impl Bits for i64 { fn bits(self) -> i64 { self + 1 } }
+
 fn main() {
+    assert(7.bits() == 8)
+    var by_key = Map[TrustedKey[i64], i64].new()
+    let _ = by_key.insert(TrustedKey[i64].new(7), 3)
+    assert(by_key.get(TrustedKey[i64].new(7)).unwrap() == 3)
+    var parts = List[String].new()
+    parts.push("a".to_string())
+    parts.push("b".to_string())
+    assert(parts.joined("-").as_str() == "a-b")
+
     var xs = List[i64].new()
     for i in 0..100 { xs.push(100 - i) }
     xs.sort()

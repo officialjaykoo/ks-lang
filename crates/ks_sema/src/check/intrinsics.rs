@@ -1042,6 +1042,12 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 span,
             ));
         }
+        // The numbers that are no character are free for `Option` and other enums to use as tags.
+        if to == Ty::Char && matches!(mode, CastMode::Direct(CastKind::Wrapping | CastKind::Truncated)) {
+            let mut e = err(format!("cannot call `.{method}()`: the result could be a number that is no `char`"), span);
+            e.hint = Some("write `.try_to_char()`, which is `None` if there is no such `char`".into());
+            return Err(e);
+        }
         if matches!(mode, CastMode::Direct(CastKind::Normal))
             && let Some(prefix) = lossy_cast_prefix(&recv.ty, &to)
         {
@@ -1091,11 +1097,11 @@ fn lossy_cast_prefix(from: &Ty, to: &Ty) -> Option<&'static str> {
     if from == to || to.is_float() {
         return None;
     }
-    if from.is_float() {
-        return Some("truncated_to_");
-    }
     if *to == Ty::Char {
         return (*from != Ty::U8).then_some("try_to_");
+    }
+    if from.is_float() {
+        return Some("truncated_to_");
     }
     // The bits that hold a value: a `char` is at most 0x10FFFF.
     let value_bits = |t: &Ty| match t {

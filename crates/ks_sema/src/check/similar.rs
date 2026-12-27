@@ -7,7 +7,7 @@ use crate::hir::{HirExpr, LangItem, Ty};
 
 use crate::std_index::{self, Kind};
 use super::modules::{is_visible, TargetKey};
-use super::{err, FnChecker, SemaError, PRELUDE_MOD};
+use super::{err, FnChecker, SemaError};
 
 /// Names from other languages, and what they may be called here. The first one that the type has is
 /// meant. An operator is always one that it has.
@@ -146,12 +146,10 @@ impl FnChecker<'_, '_> {
             if *key == mono.lang_key(LangItem::Drop) {
                 continue;
             }
-            let (is_pub, def) = mono.trait_defs[key];
-            // A trait that std keeps to itself.
-            if key.0 == PRELUDE_MOD && !is_visible(self.mod_id, key.0, is_pub) {
+            if mono.is_private_of_std(self.mod_id, key) {
                 continue;
             }
-            let methods = def.methods.iter();
+            let methods = mono.trait_defs[key].1.methods.iter();
             names.extend(methods.filter(|m| m.params.first().is_some_and(|p| p.is_self) == on_value).map(|m| m.name.as_str()));
         }
         if ty.is_some_and(|ty| on_value && mono.implements_trait(&mono.lang_key(LangItem::Iter), ty)) {

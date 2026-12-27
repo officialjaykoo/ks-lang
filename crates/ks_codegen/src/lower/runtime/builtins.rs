@@ -53,11 +53,12 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .into())
             };
         }
-        // Float -> Int/Char (with UB-free LLVM saturating intrinsic for CastKind::Truncated)
+        // Float -> Int/Char. A plain `fptosi` is undefined for what does not fit: only `CastKind::Normal`,
+        // behind the check of `try_to_T`, may use it. The others stop at the limits, and NaN is 0.
         if from.is_float() && (to.is_int() || *to == Ty::Char) {
             let fv = v.into_float_value();
             let it = self.lower_ty(to).into_int_type();
-            if kind == CastKind::Truncated {
+            if kind != CastKind::Normal {
                 let ft = fv.get_type();
                 let f_suffix = if *from == Ty::F32 { "f32" } else { "f64" };
                 let i_bits = to.int_bits().unwrap_or(32);

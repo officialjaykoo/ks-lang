@@ -112,6 +112,13 @@ fn a_private_trait_of_std_is_not_suggested() {
 }
 
 #[test]
+fn no_conversion_makes_a_number_that_is_no_char() {
+    let src = "fn main() {\n    let a = 55296.wrapping_to_char()\n    let b = 1.0e9.truncated_to_char()\n    let c = 65.0.to_char()\n    let d = 7u8.wrapping_to_char()\n    let e = 65u32.to_char()\n}\ncomptime { let f = 55296.wrapping_to_char() }\n";
+    let want = ["E0022", "E0022", "E0006", "E0022", "E0006", "E0022"].map(|code| (code, "write `.try_to_char()`"));
+    assert_hints("no_char", src, &want);
+}
+
+#[test]
 fn an_unknown_simd_name_suggests_what_is_there() {
     let src = r#"fn main() {
     let v = Simd[f32, 8].splat(1.0f32)

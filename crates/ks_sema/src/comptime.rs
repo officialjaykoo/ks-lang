@@ -1299,7 +1299,11 @@ fn eval_cast(v: ComptimeVal, to: &Ty, _kind: CastKind, span: Span) -> Result<Com
         let raw: i128 = match v {
             ComptimeVal::Int { val, .. } => val,
             ComptimeVal::UInt { val, .. } => val as i128,
-            ComptimeVal::Float { bits, .. } => f64::from_bits(bits) as i128,
+            // Stops at the limits of `to`, and NaN is 0, as at run time.
+            ComptimeVal::Float { bits, .. } => {
+                let unused = 128 - to.int_bits().unwrap_or(128);
+                (f64::from_bits(bits) as i128).clamp(i128::MIN >> unused, i128::MAX >> unused)
+            }
             ComptimeVal::Char(c) => c as i128,
             ComptimeVal::Bool(b) => i128::from(b),
             _ => return Err(err("comptime error: invalid cast to signed int", span)),
@@ -1312,7 +1316,9 @@ fn eval_cast(v: ComptimeVal, to: &Ty, _kind: CastKind, span: Span) -> Result<Com
         let raw: u128 = match v {
             ComptimeVal::Int { val, .. } => val as u128,
             ComptimeVal::UInt { val, .. } => val,
-            ComptimeVal::Float { bits, .. } => f64::from_bits(bits) as u128,
+            ComptimeVal::Float { bits, .. } => {
+                (f64::from_bits(bits) as u128).min(u128::MAX >> (128 - to.int_bits().unwrap_or(128)))
+            }
             ComptimeVal::Char(c) => c as u128,
             ComptimeVal::Bool(b) => u128::from(b),
             _ => return Err(err("comptime error: invalid cast to unsigned int", span)),

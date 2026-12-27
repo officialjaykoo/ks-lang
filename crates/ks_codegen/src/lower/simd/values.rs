@@ -682,7 +682,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         }
         if from.is_float() {
             let op = if to.is_signed_int() { "fptosi" } else { "fptoui" };
-            if kind == CastKind::Truncated {
+            if kind != CastKind::Normal {
                 let bits = to.int_bits().unwrap();
                 let float = if *from == Ty::F32 { "f32" } else { "f64" };
                 let name = format!("llvm.{op}.sat.v{len}i{bits}.v{len}{float}");
