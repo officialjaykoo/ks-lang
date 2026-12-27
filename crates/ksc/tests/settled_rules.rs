@@ -1770,6 +1770,27 @@ fn main() {
     );
 }
 
+/// `&` lends a variable to a function that changes it. A literal keeps its values, so nothing in it has one.
+#[test]
+fn a_value_of_a_literal_has_no_mark() {
+    check_cases(
+        r##"=== std_variant | E0009 & unexpected `&` on argument
+fn main() {
+    var x = 3
+    let o = Some(&x)
+    let _ = o
+}
+=== variant | E0009 & unexpected `&` on argument
+enum E { A(i64), B }
+fn main() {
+    var x = 3
+    let o = E.A(&x)
+    let _ = o
+}
+"##,
+    );
+}
+
 /// The head is the only error: neither the body nor a call says something about it.
 #[test]
 fn a_wrong_signature_is_one_error() {

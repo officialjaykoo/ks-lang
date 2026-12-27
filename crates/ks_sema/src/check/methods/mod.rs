@@ -21,6 +21,22 @@ use super::mono::{MonoContext, ProgramMethod};
 use super::moves::{place_root_local, try_expr_root_local};
 use super::{err, FnChecker, SemaError};
 
+/// `&` on an argument that nobody may change.
+fn unexpected_mark(arg: &CallArg) -> SemaError {
+    let message = "unexpected `&` on argument for non-`inout` parameter";
+    if arg.name.is_some() {
+        return err(message, arg.span);
+    }
+    let amp = Span { start: arg.span.start, end: arg.expr.span.start };
+    let fix = ks_syntax::Fix::single("remove `&` from argument", ks_syntax::Applicability::MachineApplicable, amp, "");
+    super::err_with_fix(message, arg.span, fix)
+}
+
+/// The values of a literal move or are copied into it, so none of them has a `&`.
+pub(super) fn check_no_inout(args: &[CallArg]) -> Result<(), SemaError> {
+    args.iter().find(|a| a.mark == ArgMark::Inout).map_or(Ok(()), |a| Err(unexpected_mark(a)))
+}
+
 impl<'a, 'm> FnChecker<'a, 'm> {
     /// True if `name` is std's `Box` in this module.
     fn names_box(&self, name: &str, span: Span) -> Result<bool, SemaError> {
@@ -750,28 +766,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         ),
                     ));
                 }
-                (_, ArgMark::Inout) => {
-                    if arg.name.is_none() && arg.span.start < arg.expr.span.start {
-                        let amp_span = Span {
-                            start: arg.span.start,
-                            end: arg.expr.span.start,
-                        };
-                        return Err(super::err_with_fix(
-                            "unexpected `&` on argument for non-`inout` parameter",
-                            arg.span,
-                            ks_syntax::Fix::single(
-                                "remove `&` from argument",
-                                ks_syntax::Applicability::MachineApplicable,
-                                amp_span,
-                                "",
-                            ),
-                        ));
-                    }
-                    return Err(err(
-                        "unexpected `&` on argument for non-`inout` parameter",
-                        arg.span,
-                    ));
-                }
+                (_, ArgMark::Inout) => return Err(unexpected_mark(arg)),
                 (ParamConv::Sink, mark) => {
                     let is_place = try_expr_root_local(&arg.expr, self);
                     let is_prim_copy = pty.is_numeric()
@@ -1047,6 +1042,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         {
             let all_named = !args.is_empty() && args.iter().all(|a| a.name.is_some());
             if all_named {
+                check_no_inout(args)?;
                 let fields: Vec<FieldInit> = args
                     .iter()
                     .map(|a| FieldInit {

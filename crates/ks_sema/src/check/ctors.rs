@@ -6,7 +6,7 @@ use crate::hir::*;
 
 use super::arg_names::names_of_args;
 use super::modules::{ResolvedTypeTarget, TargetKey, PRELUDE_MOD};
-use super::methods::type_args_in_order;
+use super::methods::{check_no_inout, type_args_in_order};
 use super::{err, FnChecker, SemaError};
 
 impl<'a, 'm> FnChecker<'a, 'm> {
@@ -166,6 +166,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         expected: Option<&Ty>,
         span: Span,
     ) -> Result<HirExpr, SemaError> {
+        check_no_inout(args)?;
         let (_, edef) = self.mono.enum_defs[&(enum_mod, ename.to_string())];
         let vdef = &edef.variants[vidx];
         let resolved_args = if !type_args.is_empty() {
