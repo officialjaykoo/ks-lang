@@ -148,7 +148,6 @@ impl Heads {
         Ok(fix)
     }
 
-    // Whether the text of a type has the name of a declaration that is wrong.
     // Whether one of the names in the message is such a name.
     fn mentions(self, e: HeadError, is_one: fn(u32) -> bool) -> bool {
         if is_one(e.name) || (e.ty != types.ERROR && e.kind != ErrorKind.Lanes && self.has_name(e.ty, is_one)) { return true }
@@ -163,6 +162,7 @@ impl Heads {
         }
     }
 
+    // Whether the text of a type has the name of a declaration that is wrong.
     pub fn names_broken(self, ty: u32) -> bool {
         self.has_name(ty, fn(name: u32) -> bool => self.decls.is_broken(name))
     }

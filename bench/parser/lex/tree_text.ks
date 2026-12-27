@@ -9,6 +9,7 @@ use base.errors.Span
 use base.names
 use base.names.Names
 use base.text
+use parse.lexer.IntLit
 use parse.tree
 use parse.tree.Part
 use parse.tree.NodeKind
@@ -44,15 +45,17 @@ pub fn push_literal(p: Shown, all: Names, i: u32, inout buf: String) {
     }
 }
 
-// The value of token `i`, which is an integer.
-pub fn int_of(p: Shown, i: u32) -> u128 {
+// Token `i`, which is an integer.
+fn int_lit(p: Shown, i: u32) -> IntLit {
     if i & tree.INNER != 0 {
         let at = p.file.inner.list[checked files.inner_index(p.part, i)].value
-        return p.file.inner.ints[checked at.to_usize()].value
+        return p.file.inner.ints[checked at.to_usize()]
     }
     let at = p.file.tokens.list[checked (p.part.token + i).to_usize()].value
-    p.file.tokens.ints[checked at.to_usize()].value
+    p.file.tokens.ints[checked at.to_usize()]
 }
+
+pub fn int_of(p: Shown, i: u32) -> u128 { int_lit(p, i).value }
 
 // The nodes at `count` places of `extra` from `at` on, as a list.
 pub fn push_list(p: Shown, all: Names, at: u32, count: u32, are_args: bool, inout buf: String) {
@@ -135,7 +138,11 @@ pub fn push_node(p: Shown, all: Names, id: u32, inout buf: String) {
         }
         NodeKind.AnyPattern => buf.push_str("Wildcard"),
         NodeKind.NamePattern => buf.write_format(f"Ident(\"{all.name(a)}\")"),
-        NodeKind.IntPattern => buf.write_format(f"IntLit({tree.join_u64(a, b).wrapping_to_i64()})"),
+        NodeKind.IntPattern => {
+            buf.write_format(f"IntLit({tree.join_u64(a, b).wrapping_to_i64()}, ")
+            push_opt_name(int_lit(p, n.last).suffix, all, &buf)
+            buf.push(')')
+        }
         NodeKind.BoolPattern => buf.write_format(f"BoolLit({a != 0})"),
         NodeKind.CharPattern => {
             buf.push_str("CharLit(")
