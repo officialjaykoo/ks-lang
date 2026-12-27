@@ -123,16 +123,26 @@ def difference(ks, rust):
     immutable = lambda e: re.findall(r'"cannot (?:pass immutable|mutate immutable(?: binding)?|call mutating method `\w+` on immutable) `(\w+)`', e[2])
     stops = [(e[1], area) for e in rust.errors if code_of(e) in LATER for area in area_of(e[0], e[1])]
     told = [(name, area, e[1]) for e in ks.errors if e[:2] in extra for name in immutable(e) for area in area_of(e[0], e[1]) if any(at <= e[1] and area == a for at, a in stops)]
-    is_told = lambda e: any(name in immutable(e) and area in area_of(e[0], e[1]) and at < e[1] for name, area, at in told)
+    # So is any other mistake that a body says once.
+    said = [(mistake(e), area, e[1]) for e in ks.errors if e[:2] in extra for area in area_of(e[0], e[1]) if any(at <= e[1] and area == a for at, a in stops)]
+    is_told = lambda e: any(name in immutable(e) and area in area_of(e[0], e[1]) and at < e[1] for name, area, at in told) or any(text == mistake(e) and area in area_of(e[0], e[1]) and at < e[1] for text, area, at in said)
+    # The type of an arm in which Rust stopped at a moved value: KS stops at it or at the next arm, and Rust goes on behind it.
+    end_of = lambda e: int(re.search(rf'span: Span \{{ start: {e[1]}, end: (\d+)', e[2])[1])
+    around = [(end_of(e), area) for e in ks.errors if e[:2] in extra and '"`match` arm type mismatch' in e[2] for area in area_of(e[0], e[1]) if any(at < end_of(e) and area == a for at, a in stops)]
+    is_behind = lambda e: any(area in area_of(e[0], e[1]) and end <= e[1] for end, area in around)
     for e in missing:
-        if not is_open[e] and e[:2] not in extra and not is_told(e):
+        if not is_open[e] and e[:2] not in extra and not is_told(e) and not is_behind(e):
             return f'only in Rust: {e}', 0
     later = {mistake(e) for e in missing}
     # Not hidden, but the same one with another place or hint.
     at = {(e[0], e[1], mistake(e)): e for e in missing}
     # Rust drops errors about missing types if any type is unknown.
     has_unknown = any('code: "E0005"' in e for e in later)
+    # Of a body that is open KS may not know the first place where a variable that cannot change is changed.
+    unknown = [(name, area, e[1]) for e in missing if is_open[e] for name in immutable(e) for area in area_of(e[0], e[1]) if area[0] == 'open']
     for e in ks.errors:
+        if e not in is_open and any(name in immutable(e) and area in area_of(e[0], e[1]) and at < e[1] for name, area, at in unknown):
+            continue
         if e not in is_open and has_unknown and 'code: "E0014"' in e[2]:
             continue
         if e not in is_open and (e[0], e[1], mistake(e)) in at:
@@ -1603,7 +1613,7 @@ class Methods(Matches):
             return r.choice(['Acc.nw(1)', 'Acc.get()', 'Acc.new()', f'Acc.new({v})', 'Bag.empty()', 'Bag.off(1, 2)', 'Bag[bool].of(1, 2)', 'Bag[String].of("a".to_string(), 1)', 'Step.Man(1)', 'Step.mak(1)', 'acts.Door.hidden()', 'acts.Door.nothing()',
                              'i64.foo(1)', 'Str.from_utf8([1u8][..])', 'Array.filled(1)', 'Array.filled(1, 2)', f'{v} + {v}', f'-{v}', f'!{v}', f'{v} < {v}', f'{v} == {v}', f'{v}[0]', f'{v}[1u8]', f'{v} & {v}', f'{v}.copy(1)', f'{v}.drop()', f'{v}.copy()',
                              'List.new()', 'List.nw()', 'Table.index(1)', f'{v}.iter().summ()', f'{v}.map(1)', 'BlockingIo.new()', 'Acc.named(name: "a".to_string(), n: 1)', 'Acc.new[i64](1)', 'names()[0]', 'cols()[1]', 'Shape.area(1)', f'{v} - {v}', '().wait()',
-                             'Acc.new(1).more(2)', 'Vec2(a: 1, b: 2).scale(1)', 'list().push(2)', '3.scale(2)', '"a".len()', f'{v}.len()', f'{v}.len(1)', 'Acc.drop()', 'Vec2.copy()', f'{v}.eq(1)', 'Acc.put(1)'])
+                             'Acc.new(1).more(2)', 'Vec2(a: 1, b: 2).scale(1)', 'list().push(2)', '3.scale(2)', '"a".len()', f'{v}.len()', f'{v}.len(1)', 'Acc.drop()', 'Vec2.copy()', f'{v}.eq(1)', 'Acc.put(1)', f'{v}.wrapping_to_i64[u8]()', f'{v}.copy().scale(1)', f'Acc.new(1).mixed(&{v}.copy(), String.new())', f'Acc.new(1).mixed(&{v}.at.copy(), String.new())', 'match 1 { 1u8 => 1\n_ => 2 }', 'match 1u8 { -1i8 => 1\n1u8 => 3\n_ => 2 }'])
         if depth and r.random() < 0.45:
             kinds = ['method'] * 3 * (ty in METHODS_OF) + ['new'] * (ty in OF_TYPES or ty in NEW_VALUES) + ['op'] * 2 * (ty in ('Vec2', 'bool'))
             kind = r.choice(kinds or [''])
@@ -1644,7 +1654,13 @@ class Methods(Matches):
         elif kind < 0.36:
             base = self.place('Acc', 1)
             if base:
-                return r.choice([f'{base}.spot() = {self.value("i64", 1)}', f'{base}.vec_in({self.value("usize", 0)}).a += 1', f'{base}.vec_in(1) += {self.value("Vec2", 0)}'] + [f'{base}.place() = 2', f'{base}.vec(0).a = 1', f'{base}.vec(1).scale(2)'] * (r.random() < self.wrong * 2))
+                return r.choice([f'{base}.spot() = {self.value("i64", 1)}', f'{base}.vec_in({self.value("usize", 0)}).a += 1', f'{base}.vec_in(1) += {self.value("Vec2", 0)}'] + [f'{base}.place() = 2', f'{base}.vec(0).a = 1', f'{base}.vec(1).scale(2)', f'{base}.at.copy().scale(2)', f'{base}.at.copy().a = 1', f'{base}.at.copy() = Vec2(a: 1, b: 2)'] * (r.random() < self.wrong * 2))
+        elif kind < 0.36 + self.wrong / 3:
+            # The same condition twice, if nothing in it has an effect.
+            text, items, acc = [r.choice(self.names(t) or [other]) for t, other in (('Str', '"ab"'), ('List[i64]', '[1, 2]'), ('Acc', 'Acc.new(1)'))]
+            tests = [f'{text} == "a"', f'"a" < {text}', f'{text}.trim() != "a"', f'{text}.byte_len() == 1', f'{text}.starts_with("a")', f'{items}.len() > 1', f'{items}.is_empty()', f'{items}.len().to_i64() == 2', f'{acc}.get() == 1', f'{acc}.n == 1']
+            first = r.choice(tests)
+            return f'if {first} {{}} else if {r.choice(tests)} {{}} else if {first} {{}}'
         return super().stmt(depth)
 
     def placed(self, n):

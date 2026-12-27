@@ -206,6 +206,15 @@ impl Checker {
             NodeKind.CharPattern => if ty == types.CHAR { Ok(self.add(Op.CharPattern, node.a, 0, ty, node)) } else { Err(self.wrong(Wrong.NoCharValue, node)) },
             NodeKind.IntPattern => {
                 if !exprs.is_int(ty) { return Err(self.wrong(Wrong.NoIntValue, node)) }
+                let suffix = self.int_lit(f, node.last).suffix
+                if suffix != names.NO_NAME && exprs.int_named(suffix) != ty {
+                    var e = BodyError.new(Wrong.PatternSuffix, node.first, node.last)
+                    e.name = suffix
+                    e.ty = ty
+                    e.number = node.a
+                    e.node = node.b
+                    return Err(self.fail(e))
+                }
                 let (value, bits) = (tree.join_u64(node.a, node.b).wrapping_to_i64(), exprs.int_width(ty))
                 let fits = if !exprs.is_signed(ty) {
                     value >= 0 && (bits >= 64 || value >> bits == 0)

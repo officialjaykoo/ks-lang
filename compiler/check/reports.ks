@@ -123,6 +123,7 @@ pub enum Wrong {
     TwiceInPattern,
     NoBoolValue,
     NoIntValue,
+    PatternSuffix, // `ty`, and `name` is the suffix
     NoCharValue,
     PatternRange, // `ty`; `number` and `node` are the halves of the value
     NoTupleValue, // `ty`
@@ -889,6 +890,7 @@ fn report(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Names) -
         Wrong.NoBoolValue => text.push_str("bool pattern on non-`bool` scrutinee"),
         Wrong.NoIntValue => text.push_str("integer pattern on non-integer scrutinee"),
         Wrong.NoCharValue => text.push_str("char pattern on non-`char` scrutinee"),
+        Wrong.PatternSuffix => text.write_format(f"integer pattern `{tree.join_u64(e.number, e.node).wrapping_to_i64()}{name}` on a value of type `{ty}`"),
         Wrong.PatternRange => text.write_format(f"integer pattern `{tree.join_u64(e.number, e.node).wrapping_to_i64()}` is out of range for type `{ty}`"),
         Wrong.NoTupleValue => text.write_format(f"tuple pattern on non-tuple type `{ty}`"),
         Wrong.PatternParts => text.write_format(f"tuple pattern has {e.number} elements, expected {e.other}"),

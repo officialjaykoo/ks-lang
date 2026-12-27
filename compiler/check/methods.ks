@@ -168,7 +168,11 @@ impl Checker {
         }
         // It has a method that only the compiler knows.
         if base.kind == NodeKind.FStr { return Err(Fail.Open) }
-        if c.name == names.DROP_METHOD { return Err(self.wrong(Wrong.CallsDrop, node)) }
+        if c.name == names.DROP_METHOD {
+            // An error in the value comes first. `P.drop()` has none.
+            if self.is_of_local(f, node.a) || self.root(f, node.a).kind != NodeKind.Name { let _ = self.first_check(&h, s, f, node.a, NONE)? }
+            return Err(self.wrong(Wrong.CallsDrop, node))
+        }
         if c.name == names.COPY_METHOD { return self.copy_call(&h, s, f, c, want) }
         if c.name >= names.FIRST_CAST && c.name <= names.LAST_CAST { return self.cast(&h, s, f, c, node) }
         let before = self.counts()
@@ -248,11 +252,10 @@ impl Checker {
     fn filled(inout self, inout h: Heads, s: Sources, f: File, c: Written, want: u32) -> Result[u32, Fail] {
         let node = self.node(f, c.id)
         if c.count != 1 { return Err(self.wrong(Wrong.FilledCount, node)) }
+        self.check_no_inout(f, c.from, c.count)?
         if want == NONE || h.pool.item(want).kind != Kind.Array { return Err(self.wrong(Wrong.FilledType, node)) }
         let of = h.pool.item(want).a
         let g = self.given(f, f.tree.number(self.part, c.from))
-        // Rust says nothing about it.
-        if g.mark != Mark.Nothing { return Err(Fail.Open) }
         let made = self.expr(&h, s, f, g.value, of)?
         if self.ty(made) != of {
             let at = self.node(f, g.node)
@@ -539,16 +542,15 @@ impl Checker {
         let at = self.node(f, c.base)
         if is_inout(kind) {
             var place = made
-            if places.is_call(at.kind) && self.op(made) != Op.Deref {
-                let value = self.body.node(made)
-                place = self.add(Op.CallPlace, made, 0, value.ty, tree.Node(kind: NodeKind.Call, first: value.first, last: value.last, a: 0, b: 0))
+            if places.is_call(at.kind) && (self.is_of_copy(f, c.base) || self.op(made) != Op.Deref) {
+                place = self.new_place(made)
             } else {
                 if at.kind != NodeKind.Field && !(self.is_place(made) && self.is_storage(made)) {
                     self.back_to(before)
                     place = self.place_of(&h, s, f, c.base)?
                 }
                 if self.op(place) == Op.Index && self.has_columns(h, s, self.ty(self.body.node(place).a)) { return Err(self.wrong_name(Wrong.WholeReceiver, at, c.name)) }
-                self.check_writable(h, place, at)?
+                self.check_writable(h, f, place, c.base, at)?
                 let root = self.start_of(place)
                 if root.op == Op.Local && self.body.locals[checked root.a.to_usize()].flags & hir.IS_VAR == 0 {
                     let local = self.body.locals[checked root.a.to_usize()]
@@ -878,7 +880,7 @@ impl Checker {
             self.body.nodes[checked made.to_usize()].ty = want
             return Ok(made)
         }
-        if !self.is_place(made) { return Err(self.wrong_type(Wrong.NewValueReturned, node, want)) }
+        if !self.is_place(made) || self.is_of_copy(f, id) { return Err(self.wrong_type(Wrong.NewValueReturned, node, want)) }
         if self.ty(made) != result.a {
             var e = BodyError.new(Wrong.PlaceType, node.first, node.last)
             e.ty = result.a
@@ -899,7 +901,7 @@ impl Checker {
             }
         }
         if result.kind == Kind.InoutPlace {
-            self.check_writable(h, made, node)?
+            self.check_writable(h, f, made, id, node)?
             if root.op == Op.Local && self.body.locals[checked root.a.to_usize()].flags & hir.IS_VAR == 0 && !self.is_in_slice_mut(h, made) { return Err(self.wrong_name(Wrong.PassedOn, node, self.body.locals[checked root.a.to_usize()].name)) }
         }
         Ok(self.add(Op.Address, made, 0, want, node))

@@ -188,6 +188,7 @@ pub comptime let FROM_UTF8: u32 = 207
 pub comptime let ENV: u32 = 208
 // With `len`, from `is_empty` to `with_capacity` are the methods that a `List` of a `@soa` type has.
 pub comptime let IS_EMPTY: u32 = 209
+pub comptime let CAPACITY: u32 = 210
 pub comptime let SET_METHOD: u32 = 214
 pub comptime let WITH_CAPACITY: u32 = 218
 // Four methods of maps and sets, and what they are called with a `Str` for a key that is a `String`.

@@ -83,7 +83,7 @@ fn is_lanes(kind: Kind) -> bool {
 }
 
 // The integer type with this name, or `NONE`.
-fn int_named(name: u32) -> u32 {
+pub fn int_named(name: u32) -> u32 {
     if !names.is_primitive(name) { return NONE }
     let ty = name - names.BOOL + types.BOOL
     if is_int(ty) { ty } else { NONE }

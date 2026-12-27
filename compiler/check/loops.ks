@@ -119,7 +119,7 @@ impl Checker {
     }
 
     fn check_range(inout self, inout h: Heads, f: File, start: u32, end: u32, first: tree.Node, last: tree.Node) -> Result[(), Fail] {
-        match (self.int_value(f, start), self.int_value(f, end)) {
+        match (self.int_value(h, f, start), self.int_value(h, f, end)) {
             (Some(a), Some(b)) => {
                 if a <= b { return Ok(()) }
                 var e = BodyError.new(Wrong.EmptyRange, first.first, last.last)

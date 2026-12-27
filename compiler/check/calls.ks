@@ -554,6 +554,7 @@ impl Checker {
             let arg = if count == 1 { self.given(f, f.tree.number(self.part, from)) } else { Given(node: 0, value: 0, name: 0, mark: Mark.Nothing) }
             if arg.mark != Mark.Inout { return Err(self.wrong(Wrong.PtrOf, node)) }
             let place = self.place_of(&h, s, f, arg.value)?
+            self.check_not_copied(f, arg.value, self.node(f, arg.node))?
             of = self.ty(place)
             ty = h.pool.of_type(Kind.Ptr, of)
             self.waiting.push(self.add(Op.Inout, place, 0, of, self.node(f, arg.node)))
@@ -663,7 +664,7 @@ impl Checker {
         if kind == NodeKind.InoutParam || kind == NodeKind.InoutSelfParam {
             if g.mark != Mark.Inout { return Err(self.wrong_arg(Wrong.NeedsInout, f, g)) }
             let place = self.place_of(&h, s, f, g.value)?
-            self.check_may_change(h, s, place, at)?
+            self.check_may_change(h, s, f, place, g.value, at)?
             if self.ty(place) != ty {
                 var e = BodyError.new(Wrong.Mismatch, at.first, at.last)
                 e.ty = ty

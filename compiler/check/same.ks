@@ -144,7 +144,7 @@ impl Checker {
     pub fn check_shift(inout self, inout h: Heads, f: File, ty: u32, written: tree.Node, amount: u32) -> Result[(), Fail] {
         let bits = exprs.int_width(ty)
         if bits == 0 { return Ok(()) }
-        match self.int_value(f, amount) {
+        match self.int_value(h, f, amount) {
             Some(by) => {
                 if by >= 0 && by < bits.to_i128() { return Ok(()) }
                 var e = BodyError.new(Wrong.TooFar, written.first, written.last)
@@ -158,17 +158,23 @@ impl Checker {
     }
 
     // The value of an integer of less than 128 bits that is known before the program runs, and that does not wrap.
-    pub fn int_value(self, f: File, id: u32) -> Option[i128] {
+    pub fn int_value(self, h: Heads, f: File, id: u32) -> Option[i128] {
         let node = self.body.node(self.bare(id))
         let bits = exprs.int_width(node.ty)
         if bits == 0 || bits == 128 { return None }
         let value = match node.op {
             Op.Int => self.int_lit(f, node.last).value.wrapping_to_i128(),
-            Op.Neg => -self.int_value(f, node.a)?,
-            Op.Add => self.int_value(f, node.a)? + self.int_value(f, node.b)?,
-            Op.Sub => self.int_value(f, node.a)? - self.int_value(f, node.b)?,
+            // The length of an array.
+            Op.Value => {
+                let item = h.pool.item(node.a)
+                if item.kind != Kind.SmallInt && item.kind != Kind.BigInt { return None }
+                h.pool.int_bits(item).wrapping_to_i128()
+            }
+            Op.Neg => -self.int_value(h, f, node.a)?,
+            Op.Add => self.int_value(h, f, node.a)? + self.int_value(h, f, node.b)?,
+            Op.Sub => self.int_value(h, f, node.a)? - self.int_value(h, f, node.b)?,
             // A product of two that fit in 64 bits is below 2^128, so one that is too large for an `i128` is negative here.
-            Op.Mul => self.int_value(f, node.a)? * self.int_value(f, node.b)?,
+            Op.Mul => self.int_value(h, f, node.a)? * self.int_value(h, f, node.b)?,
             _ => return None,
         }
         let end = 1i128 << (if exprs.is_signed(node.ty) { bits - 1 } else { bits }).to_i128()
@@ -399,11 +405,33 @@ impl Checker {
             Op.Cast => self.is_same(h, f, a.a, b.a),
             Op.WrappingCast => self.is_same(h, f, a.a, b.a),
             Op.TruncatedCast => self.is_same(h, f, a.a, b.a),
+            Op.Call => {
+                if a.a != b.a || !self.is_plain_call(h, a) { return false }
+                let (xs, ys) = (self.body.list(a.b), self.body.list(b.b))
+                if xs.len() != ys.len() { return false }
+                for i in 0..xs.len() { if !self.is_same(h, f, xs[i], ys[i]) { return false } }
+                true
+            }
             _ => {
                 if is_binary(a.op) { return self.is_same(h, f, a.a, b.a) && self.is_same(h, f, a.b, b.b) }
                 self.is_place(left) && self.is_place(right) && self.is_same_place(h, f, left, right)
             }
         }
+    }
+
+    // The length of something of std, or a function of std from text to text or a length, or that compares two texts.
+    fn is_plain_call(self, h: Heads, call: hir.Node) -> bool {
+        let row = h.decls.rows[checked h.pool.item(call.a).a.to_usize()]
+        if h.decls.module(row) != 0 { return false }
+        if row.owner != NONE && (row.name == names.LEN || row.name == names.IS_EMPTY || row.name == names.CAPACITY) { return true }
+        let args = self.body.list(call.b)
+        if call.ty != types.STR && call.ty != types.USIZE && (call.ty != types.BOOL || args.len() != 2) { return false }
+        for arg in args {
+            let ty = self.ty(arg)
+            if ty != types.STR && h.pool.item(ty).a != self.std.string { return false }
+            if ty != types.STR && h.pool.item(ty).kind != Kind.Declared { return false }
+        }
+        true
     }
 
     pub fn str_lit(self, f: File, token: u32) -> StrLit {

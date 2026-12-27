@@ -28,10 +28,26 @@ pub comptime let IS_ELEMENT: u32 = 1
 
 impl Checker {
     // `a` for `a.b[i].0`.
-    fn root(self, f: File, id: u32) -> tree.Node {
+    pub fn root(self, f: File, id: u32) -> tree.Node {
         var node = self.node(f, id)
         while node.kind == NodeKind.Field || node.kind == NodeKind.TupleField || node.kind == NodeKind.Index { node = self.node(f, node.a) }
         node
+    }
+
+    // Whether it is `x.copy()` or a part of it. If `x` is `Copy` that is checked as `x`, but what changes is a new value.
+    pub fn is_of_copy(self, f: File, id: u32) -> bool {
+        self.is_copy_call(f, self.root(f, id))
+    }
+
+    // Fails if an expression that is to change is `x.copy()` or a part of it.
+    pub fn check_not_copied(inout self, f: File, id: u32, at: tree.Node) -> Result[(), Fail] {
+        let whole = self.node(f, id)
+        if self.is_copy_call(f, whole) { return Err(self.wrong(Wrong.NoPlace, whole)) }
+        if self.is_of_copy(f, id) { Err(self.wrong(Wrong.ChangesTemporary, at)) } else { Ok(()) }
+    }
+
+    fn is_copy_call(self, f: File, node: tree.Node) -> bool {
+        node.kind == NodeKind.MethodCall && f.tree.number(self.part, node.b) == names.COPY_METHOD && f.tree.number(self.part, node.b + 2) == 0
     }
 
     // Whether an expression is a local or a part of one.
@@ -80,7 +96,7 @@ impl Checker {
             _ => {
                 if !is_call(node.kind) { return Err(self.wrong(Wrong.NoPlace, node)) }
                 let made = self.expr(&h, s, f, id, NONE)?
-                if self.op(made) == Op.Deref { Ok(made) } else { Err(self.wrong(Wrong.NoPlace, node)) }
+                if self.op(made) == Op.Deref || (self.is_copy_call(f, node) && self.is_place(made) && self.is_storage(made)) { Ok(made) } else { Err(self.wrong(Wrong.NoPlace, node)) }
             }
         }
     }
@@ -98,6 +114,12 @@ impl Checker {
     fn is_deque(self, h: Heads, ty: u32) -> bool {
         let item = h.pool.item(ty)
         item.kind == Kind.Declared && item.a == self.std.deque
+    }
+
+    // A new value, kept for a moment.
+    pub fn new_place(inout self, made: u32) -> u32 {
+        let node = self.body.node(made)
+        self.add(Op.CallPlace, made, 0, node.ty, tree.Node(kind: NodeKind.Call, first: node.first, last: node.last, a: 0, b: 0))
     }
 
     // The same for one that is made.
@@ -149,7 +171,7 @@ impl Checker {
         let base = self.node(f, node.a)
         // `i64[Str].max_value()`: a name with a small letter looks like a list.
         if base.kind == NodeKind.Name && names.is_primitive(base.a) && self.find_local(base.a).is_none() { return Err(self.wrong_name(Wrong.BuiltInArgs, node, base.a)) }
-        let made = self.expr(&h, s, f, node.a, NONE)?
+        let made = self.first_check(&h, s, f, node.a, NONE)?
         let ty = self.ty(made)
         let of = self.element(h, made)
         let item = h.pool.item(ty)
@@ -176,7 +198,7 @@ impl Checker {
 
     // `x[a..b]`
     pub fn slice(inout self, inout h: Heads, s: Sources, f: File, node: tree.Node) -> Result[u32, Fail] {
-        let made = self.expr(&h, s, f, node.a, NONE)?
+        let made = self.first_check(&h, s, f, node.a, NONE)?
         let ty = self.ty(made)
         let item = h.pool.item(ty)
         var (base, of) = (made, ty)
@@ -319,7 +341,9 @@ impl Checker {
     }
 
     // Fails if it is reached through something that only reads: a `Slice`, or what a call returned.
-    pub fn check_writable(inout self, h: Heads, place: u32, at: tree.Node) -> Result[(), Fail] {
+    // It was written as the expression `written`.
+    pub fn check_writable(inout self, h: Heads, f: File, place: u32, written: u32, at: tree.Node) -> Result[(), Fail] {
+        self.check_not_copied(f, written, at)?
         var id = place
         loop {
             let node = self.body.node(id)
@@ -347,10 +371,10 @@ impl Checker {
     }
 
     // Fails if nothing may change the place. `arg` is the argument that lends it.
-    pub fn check_may_change(inout self, h: Heads, s: Sources, place: u32, arg: tree.Node) -> Result[(), Fail] {
+    pub fn check_may_change(inout self, h: Heads, s: Sources, f: File, place: u32, written: u32, arg: tree.Node) -> Result[(), Fail] {
         let node = self.body.node(place)
         if node.op == Op.Index && self.has_columns(h, s, self.ty(node.a)) { return Err(self.wrong(Wrong.WholeElement, arg)) }
-        self.check_writable(h, place, arg)?
+        self.check_writable(h, f, place, written, arg)?
         let root = self.start_of(place)
         if root.op != Op.Local { return Ok(()) }
         let local = self.body.locals[checked root.a.to_usize()]
@@ -380,8 +404,8 @@ impl Checker {
     }
 
     // The same for the target of an assignment, which can also go through a `SliceMut` that is no `var`.
-    pub fn check_target(inout self, h: Heads, place: u32, at: tree.Node) -> Result[(), Fail] {
-        self.check_writable(h, place, at)?
+    pub fn check_target(inout self, h: Heads, f: File, place: u32, written: u32, at: tree.Node) -> Result[(), Fail] {
+        self.check_writable(h, f, place, written, at)?
         let node = self.start_of(place)
         if node.op != Op.Local || self.is_in_slice_mut(h, place) { return Ok(()) }
         let local = self.body.locals[checked node.a.to_usize()]

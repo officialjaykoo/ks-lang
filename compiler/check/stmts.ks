@@ -152,7 +152,7 @@ impl Checker {
             None => {}
         }
         let place = self.place_of(&h, s, f, node.a)?
-        self.check_target(h, place, target)?
+        self.check_target(h, f, place, node.a, target)?
         let ty = self.ty(place)
         let is_shift = at > 8
         if only != NONE { self.states[checked only.to_usize()] &= !check.NAMED }

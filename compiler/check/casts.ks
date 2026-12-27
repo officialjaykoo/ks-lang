@@ -85,8 +85,10 @@ impl Checker {
         }
         if mode == TRYING {
             let ty = h.with_types(s, self.place(), c.id, self.std.option, [to][..])?
+            if c.types > 0 { return Err(self.wrong_name(Wrong.NoTypeArgs, node, name)) }
             return Ok(self.add(Op.TryCast, made, 0, ty, node))
         }
+        if c.types > 0 { return Err(self.wrong_name(Wrong.NoTypeArgs, node, name)) }
         Ok(self.add(if mode == NORMAL { Op.Cast } else if mode == WRAPPING { Op.WrappingCast } else { Op.TruncatedCast }, made, 0, to, node))
     }
 }
