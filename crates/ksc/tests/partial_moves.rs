@@ -450,3 +450,386 @@ fn main() {
         "cannot move out of field of type `Guard` because it implements `Drop`",
     );
 }
+
+/// Values that say when they are dropped.
+const DROPS: &str = r##"
+extern "C" fn putchar(c: i32) -> i32
+fn show(s: Str) { for i in 0usize..s.byte_len() { unsafe { let _ = putchar(s.as_bytes()[checked i].to_i32()) } } }
+type D { n: i64 }
+impl Drop for D { fn drop(inout self) { show(f"-{self.n} ".to_string().as_str()) } }
+type P { a: D, b: D, c: (D, D) }
+fn p(n: i64) -> P { P(a: D(n: n), b: D(n: n + 1), c: (D(n: n + 2), D(n: n + 3))) }
+@cold
+fn eat(move d: D) { show(f"e{d.n} ".to_string().as_str()) }
+fn ps(n: i64) -> List[P] {
+    var l: List[P] = List.new()
+    for i in 0..n { l.push(p(i * 10)) }
+    l
+}
+"##;
+
+/// A moved variable has a value again after a `match` if each arm that goes on gives it one.
+#[test]
+fn a_value_that_each_arm_of_a_match_gives_back() {
+    let src = format!("{DROPS}{}", r##"
+@cold
+fn every(k: i64) {
+    var v = D(n: 1)
+    eat(move v)
+    match k { 0 => { v = D(n: 2) }, 1 => { v = D(n: 3) }, _ => { v = D(n: 4) } }
+    show(f"v{v.n} ".to_string().as_str())
+}
+@cold
+fn leaves(k: i64) -> i64 {
+    var v = D(n: 1)
+    for i in 0..3 {
+        eat(move v)
+        match k { 0 => { v = D(n: 10 + i) }, 1 => { return 5 }, 2 => { break }, 3 => { v = D(n: 20)
+                continue }, _ => { v = D(n: 30) } }
+        show(f"v{v.n} ".to_string().as_str())
+    }
+    0
+}
+@cold
+fn part(k: i64) {
+    var x = p(0)
+    eat(move x.a)
+    match k { 0 => { x.a = D(n: 7) }, _ => { x.a = D(n: 8) } }
+    show(f"{x.a.n} ".to_string().as_str())
+}
+@cold
+fn some(move o: Option[D]) {
+    var v = o
+    match v { Some(d) => { eat(move d)
+            v = None }, None => { v = Some(D(n: 9)) } }
+    match v { Some(d) => show(f"s{d.n} ".to_string().as_str()), None => show("none ") }
+}
+@cold
+fn inner(a: i64, b: i64) {
+    var v = D(n: 1)
+    eat(move v)
+    match a { 0 => { match b { 0 => { v = D(n: 2) }, _ => { v = D(n: 3) } } }, _ => { if b == 0 { v = D(n: 4) } else { return } } }
+    eat(move v)
+}
+fn main() {
+    every(0)
+    every(1)
+    every(5)
+    show("\n")
+    for k in 0..5 { let _ = leaves(k)
+        show("\n") }
+    part(0)
+    part(1)
+    show("\n")
+    some(Some(D(n: 1)))
+    some(None)
+    show("\n")
+    inner(0, 0)
+    inner(0, 1)
+    inner(1, 0)
+    inner(1, 1)
+    show("\n")
+}
+"##);
+    let out = run_ks_count_allocs("a_value_that_each_arm_of_a_match_gives_back", &src);
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(
+        lines,
+        [
+            "e1 -1 v2 -2 e1 -1 v3 -3 e1 -1 v4 -4 ",
+            "e1 -1 v10 e10 -10 v11 e11 -11 v12 -12 ",
+            "e1 -1 ",
+            "e1 -1 ",
+            "e1 -1 e20 -20 e20 -20 -20 ",
+            "e1 -1 v30 e30 -30 v30 e30 -30 v30 -30 ",
+            "e0 -0 7 -7 -1 -2 -3 e0 -0 8 -8 -1 -2 -3 ",
+            "e1 -1 none s9 -9 ",
+            "e1 -1 e2 -2 e1 -1 e3 -3 e1 -1 e4 -4 e1 -1 ",
+        ]
+    );
+}
+
+/// One arm that goes on without a new value is enough: the variable is still moved.
+#[test]
+fn an_arm_that_gives_no_value_back() {
+    for (case, src, message) in [
+        (
+            "one",
+            r#"
+fn f(k: i64) { var v = D(n: 1)
+    eat(move v)
+    match k { 0 => { v = D(n: 2) }, _ => { } }
+    eat(move v) }
+fn main() { f(1) }
+"#,
+            "use of moved value `v`",
+        ),
+        (
+            "inner",
+            r#"
+fn f(k: i64) { var v = D(n: 1)
+    eat(move v)
+    match k { 0 => { v = D(n: 2) }, _ => { if k == 3 { v = D(n: 2) } } }
+    eat(move v) }
+fn main() { f(1) }
+"#,
+            "use of moved value `v`",
+        ),
+        (
+            "again",
+            r#"
+fn f(k: i64) { var v = D(n: 1)
+    eat(move v)
+    match k { 0 => { v = D(n: 2) }, _ => { v = D(n: 2)
+            eat(move v) } }
+    eat(move v) }
+fn main() { f(1) }
+"#,
+            "use of moved value `v`",
+        ),
+        (
+            "break",
+            r#"
+fn f(k: i64) { var v = D(n: 1)
+    for i in 0..2 { eat(move v)
+        match k { 0 => { v = D(n: 2) }, _ => { break } } }
+    eat(move v) }
+fn main() { f(1) }
+"#,
+            "use of moved value `v`",
+        ),
+        (
+            "continue",
+            r#"
+fn f(k: i64) { var v = D(n: 1)
+    for i in 0..2 { eat(move v)
+        match k { 0 => { v = D(n: 2) }, _ => { continue } } } }
+fn main() { f(1) }
+"#,
+            "an earlier iteration of the loop moved it",
+        ),
+        (
+            "part",
+            r#"
+fn f(k: i64) { var x = p(0)
+    eat(move x.a)
+    match k { 0 => { x.a = D(n: 2) }, _ => { } }
+    eat(move x.a) }
+fn main() { f(1) }
+"#,
+            "cannot partially move field of `x` on only some `match` arms",
+        ),
+    ] {
+        let src = format!("{DROPS}{src}");
+        expect_compile_err(&format!("an_arm_that_gives_no_value_back_{case}"), &src, "E0011", message);
+    }
+}
+
+/// The parts of the elements of `into_iter()` can be moved. The rest is dropped once, on each way out.
+#[test]
+fn parts_of_what_a_round_of_a_loop_owns() {
+    let src = format!("{DROPS}{}", r##"
+@cold
+fn all() { for x in ps(2).into_iter() { eat(move x.b) } }
+@cold
+fn deep() { for x in ps(2).into_iter() { eat(move x.c.1)
+        eat(move x.a) } }
+@cold
+fn leaves(k: i64) {
+    for x in ps(4).into_iter() {
+        eat(move x.a)
+        if k == 0 { eat(move x.b)
+            continue }
+        if k == 1 { eat(move x.c.0)
+            break }
+        if k == 2 { eat(move x.b)
+            return }
+        show("k ")
+    }
+}
+@cold
+fn tried(n: i64) -> Result[i64, String] { if n > 0 { Err("no".to_string()) } else { Ok(n) } }
+@cold
+fn asks() -> Result[i64, String] {
+    var s = 0
+    for x in ps(3).into_iter() {
+        let first = x.a
+        s += tried(first.n)?
+        eat(move x.b)
+    }
+    Ok(s)
+}
+@cold
+fn pairs() {
+    var l: List[(P, D)] = List.new()
+    l.push((p(0), D(n: 5)))
+    l.push((p(10), D(n: 15)))
+    for (x, d) in l.into_iter() { eat(move x.a)
+        if x.b.n == 1 { eat(move d)
+            continue }
+        show("| ") }
+}
+@cold
+fn kept() -> List[D] {
+    var out: List[D] = List.new()
+    for x in ps(3).into_iter() { out.push(move x.b) }
+    out
+}
+@cold
+fn nested() {
+    for x in ps(2).into_iter() {
+        for y in ps(1).into_iter() { eat(move y.a) }
+        let c = x.c
+        let (u, v) = c
+        eat(move v)
+    }
+}
+@cold
+fn matched(k: i64) {
+    for x in ps(2).into_iter() {
+        defer { show("d ") }
+        match k { 0 => { eat(move x.a) }, 1 => { eat(move x.a)
+                eat(move x.b)
+                return }, _ => { eat(move x.a) } }
+        show("m ")
+    }
+}
+fn main() {
+    all()
+    show("\n")
+    deep()
+    show("\n")
+    leaves(0)
+    show("\n")
+    leaves(1)
+    show("\n")
+    leaves(2)
+    show("\n")
+    leaves(3)
+    show("\n")
+    match asks() { Ok(n) => show("ok"), Err(e) => show(e.as_str()) }
+    show("\n")
+    pairs()
+    show("\n")
+    let k = kept()
+    show(f"{k.len()} ".to_string().as_str())
+    for d in k { show(f"{d.n} ".to_string().as_str()) }
+    show("\n")
+    nested()
+    show("\n")
+    matched(0)
+    show("\n")
+    matched(1)
+    show("\n")
+}
+"##);
+    let out = run_ks_count_allocs("parts_of_what_a_round_of_a_loop_owns", &src);
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(
+        lines,
+        [
+            "e1 -1 -0 -2 -3 e11 -11 -10 -12 -13 ",
+            "e3 -3 e0 -0 -1 -2 e13 -13 e10 -10 -11 -12 ",
+            "e0 -0 e1 -1 -2 -3 e10 -10 e11 -11 -12 -13 e20 -20 e21 -21 -22 -23 e30 -30 e31 -31 -32 -33 ",
+            "e0 -0 e2 -2 -1 -3 -10 -11 -12 -13 -20 -21 -22 -23 -30 -31 -32 -33 ",
+            "e0 -0 e1 -1 -2 -3 -10 -11 -12 -13 -20 -21 -22 -23 -30 -31 -32 -33 ",
+            "e0 -0 k -1 -2 -3 e10 -10 k -11 -12 -13 e20 -20 k -21 -22 -23 e30 -30 k -31 -32 -33 ",
+            "e1 -1 -0 -2 -3 -10 -11 -12 -13 -20 -21 -22 -23 no",
+            "e0 -0 e5 -5 -1 -2 -3 e10 -10 | -15 -11 -12 -13 ",
+            "-0 -2 -3 -10 -12 -13 -20 -22 -23 3 1 11 21 ",
+            "e0 -0 -1 -2 -3 e3 -3 -2 -0 -1 e0 -0 -1 -2 -3 e13 -13 -12 -10 -11 ",
+            "e0 -0 m d -1 -2 -3 e10 -10 m d -11 -12 -13 ",
+            "e0 -0 e1 -1 d -2 -3 -10 -11 -12 -13 ",
+            "-1 -11 -21 ",
+        ]
+    );
+}
+
+/// A part is moved once a round, on all ways, and only out of what the round owns.
+#[test]
+fn parts_of_elements_that_cannot_be_moved() {
+    for (case, src, message) in [
+        (
+            "use",
+            r#"
+fn main() { for x in ps(2).into_iter() { eat(move x.a)
+        eat(move x.a) } }
+"#,
+            "use of moved field `x.a`",
+        ),
+        (
+            "whole",
+            r#"
+fn main() { for x in ps(2).into_iter() { eat(move x.a)
+        let y = x } }
+"#,
+            "use of partially moved value `x`",
+        ),
+        (
+            "branch",
+            r#"
+fn main() { for x in ps(2).into_iter() { if x.a.n == 1 { eat(move x.a) }
+        eat(move x.a) } }
+"#,
+            "cannot partially move field of `x` on only one branch of `if`",
+        ),
+        (
+            "inner",
+            r#"
+fn main() { for x in ps(2).into_iter() { for k in 0..2 { eat(move x.a) } } }
+"#,
+            "cannot partially move field of `x` inside a loop",
+        ),
+        (
+            "outer",
+            r#"
+fn main() { let y = p(5)
+    for x in ps(2).into_iter() { eat(move y.a) } }
+"#,
+            "cannot partially move field of `y` inside a loop",
+        ),
+        (
+            "defer",
+            r#"
+fn main() { for x in ps(2).into_iter() { defer { eat(D(n: x.a.n)) }
+        eat(move x.a) } }
+"#,
+            "a `defer` above uses it",
+        ),
+        (
+            "borrowed",
+            r#"
+fn main() { let l = ps(2)
+    for x in l { eat(move x.a) } }
+"#,
+            "cannot move out of borrowed value `x`",
+        ),
+    ] {
+        let src = format!("{DROPS}{src}");
+        expect_compile_err(&format!("parts_of_elements_that_cannot_be_moved_{case}"), &src, "E0011", message);
+    }
+}
+
+#[test]
+fn a_part_of_an_element_with_its_own_drop() {
+    expect_compile_err(
+        "element_with_drop",
+        r#"
+type G {
+    a: String,
+}
+impl Drop for G {
+    fn drop(inout self) {}
+}
+fn main() {
+    var l: List[G] = List.new()
+    l.push(G(a: "a".to_string()))
+    for x in l.into_iter() {
+        let a = x.a
+    }
+}
+"#,
+        "E0011",
+        "cannot move out of field of type `G` because it implements `Drop`",
+    );
+}

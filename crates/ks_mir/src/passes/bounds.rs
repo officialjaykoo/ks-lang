@@ -1022,7 +1022,7 @@ impl Seen {
 
     /// True if the list is in memory that a write to some element may change.
     fn is_inside(&self) -> bool {
-        self.container.projection.iter().any(|e| !matches!(e, PlaceElem::Field(_)))
+        self.container.projection.iter().any(|e| Part::of(e).is_none())
     }
 }
 

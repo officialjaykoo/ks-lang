@@ -224,7 +224,7 @@ impl<'a> Names<'a> {
     }
 
     fn container(&self, c: &Container) -> String {
-        let projection = c.fields.iter().map(|f| PlaceElem::Field(*f)).collect();
+        let projection = c.fields.iter().map(|f| f.elem()).collect();
         self.place(&Place { local: c.local, projection, ty: Ty::Unit }, 0)
     }
 

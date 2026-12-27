@@ -5,6 +5,7 @@ use ks_syntax::{Expr, FieldPattern, MatchArm, Pattern, PatternKind, Span};
 use crate::hir::*;
 
 use super::recover::reported;
+use super::moves::join_moved;
 use super::prelude::prelude_variant;
 use super::{err, FnChecker, SemaError, PRELUDE_MOD};
 
@@ -122,7 +123,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
     ) -> Result<(Vec<HirMatchArm>, Option<Ty>), SemaError> {
         let saved_moved = self.moved.clone();
         let saved_partial = self.partial_moved.clone();
-        let mut merged_moved = saved_moved.clone();
+        // What any of the arms that go on moved, or left moved.
+        let mut merged_moved: Option<Vec<bool>> = None;
         let mut merged_partial: Option<Vec<HashSet<Vec<usize>>>> = None;
 
         let mut hir_arms = Vec::with_capacity(arms.len());
@@ -197,8 +199,10 @@ impl<'a, 'm> FnChecker<'a, 'm> {
 
             // An arm that leaves says nothing about what comes after the `match`.
             if !arm_div {
-                for i in 0..saved_moved.len() {
-                    merged_moved[i] |= self.moved[i];
+                let after = &self.moved[..saved_moved.len()];
+                match &mut merged_moved {
+                    Some(merged) => join_moved(merged, after),
+                    None => merged_moved = Some(after.to_vec()),
                 }
             }
             hir_arms.push(HirMatchArm {
@@ -211,7 +215,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         if failed {
             return Err(reported());
         }
-        self.moved[..saved_moved.len()].copy_from_slice(&merged_moved);
+        self.moved[..saved_moved.len()].copy_from_slice(&merged_moved.unwrap_or(saved_moved));
         if let Some(mp) = merged_partial {
             for (i, set) in mp.into_iter().enumerate() {
                 self.partial_moved[i] = set;

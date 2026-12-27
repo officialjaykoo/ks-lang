@@ -25,8 +25,6 @@ use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use ks_sema::Ty;
-
 use super::cfg::Cfg;
 use super::Cx;
 use crate::ir::*;
@@ -117,8 +115,7 @@ impl<'a> Facts<'a> {
         if !facts.needs_products(body) {
             facts.roots = Roots::default();
         }
-        let is_list = |i: usize| !matches!(body.locals[i].ty, Ty::Tuple(_)) && !facts.locals.is_scalar[i];
-        facts.tracked = (0..body.locals.len()).map(|i| facts.used[i] || facts.flags[i] || is_list(i)).collect();
+        facts.tracked = (0..body.locals.len()).map(|i| facts.used[i] || facts.flags[i] || !facts.locals.is_scalar[i]).collect();
         // A loop may come back to the first block.
         if cfg.preds[0].is_empty() {
             facts.start = facts.required(body);

@@ -656,7 +656,31 @@ impl Term {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Container {
     pub local: LocalId,
-    pub fields: Vec<usize>,
+    pub fields: Vec<Part>,
+}
+
+/// A step from a value to a part of it that is always there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Part {
+    Field(usize),
+    Tuple(usize),
+}
+
+impl Part {
+    pub fn of(e: &PlaceElem) -> Option<Self> {
+        match e {
+            PlaceElem::Field(f) => Some(Part::Field(*f)),
+            PlaceElem::TupleIndex(i) => Some(Part::Tuple(*i)),
+            _ => None,
+        }
+    }
+
+    pub fn elem(self) -> PlaceElem {
+        match self {
+            Part::Field(f) => PlaceElem::Field(f),
+            Part::Tuple(i) => PlaceElem::TupleIndex(i),
+        }
+    }
 }
 
 /// A linear inequality over the integers: the sum of `factor * term` is at most `max`. The terms

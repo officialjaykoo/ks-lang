@@ -17,7 +17,7 @@ use inkwell::types::BasicType;
 use inkwell::values::{BasicValueEnum, FunctionValue, IntValue, PointerValue};
 use inkwell::{AddressSpace, IntPredicate};
 
-use ks_mir::{Container, Fact, LangItem, ListPart, ListRoot, LocalId, MirBody, MirFn, Place, PlaceElem, Proof, Rvalue, Term, Ty, Why};
+use ks_mir::{Container, Fact, LangItem, ListPart, ListRoot, LocalId, MirBody, MirFn, Part, Place, PlaceElem, Proof, Rvalue, Term, Ty, Why};
 use ks_syntax::{ParamConv, Span};
 
 use crate::CodegenError;
@@ -401,13 +401,15 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             }
         };
         for f in &c.fields {
-            let id = match &place.ty {
-                Ty::Struct(id) => *id,
-                Ty::Closure(id) => self.mir.closures[*id].env_struct_id,
-                other => return Err(CodegenError(format!("a fact about a field of `{other:?}`"))),
+            place.ty = match (&place.ty, f) {
+                (Ty::Struct(id), Part::Field(f)) => self.mir.structs[*id].fields[*f].1.clone(),
+                (Ty::Closure(id), Part::Field(f)) => {
+                    self.mir.structs[self.mir.closures[*id].env_struct_id].fields[*f].1.clone()
+                }
+                (Ty::Tuple(types), Part::Tuple(i)) => types[*i].clone(),
+                (other, _) => return Err(CodegenError(format!("a fact about a part of `{other:?}`"))),
             };
-            place.ty = self.mir.structs[id].fields[*f].1.clone();
-            place.projection.push(PlaceElem::Field(*f));
+            place.projection.push(f.elem());
             captured(&mut place);
         }
         Ok(place)

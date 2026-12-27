@@ -43,7 +43,7 @@ impl<'a> Facts<'a> {
         if has_len(ty, self.locals.cx.tables) || *ty == Ty::Str {
             let [x, y] = [to, from].map(|c| (Some(Term::Len(c.clone())), 0));
             self.learn_equal(&x, &y, block, state);
-        } else if matches!(ty, Ty::Struct(_)) {
+        } else if matches!(ty, Ty::Struct(_) | Ty::Tuple(_)) {
             let is_inside = |t: &&Term| match t {
                 Term::Len(c) | Term::Field(c) => c.local == from.local && c.fields.starts_with(&from.fields),
                 Term::Product(..) | Term::Local(_) | Term::Signed(_) | Term::IsZero(_) => false,
@@ -85,10 +85,10 @@ impl<'a> Facts<'a> {
                     self.same_lengths(to, &from, op.ty(), block, state);
                 }
             }
-            Rvalue::Aggregate { kind: AggregateKind::Struct(_), operands, .. } => {
+            Rvalue::Aggregate { kind: kind @ (AggregateKind::Struct(_) | AggregateKind::Tuple), operands } => {
                 for (i, op) in operands.iter().enumerate() {
                     let mut to = to.clone();
-                    to.fields.push(i);
+                    to.fields.push(if matches!(kind, AggregateKind::Tuple) { Part::Tuple(i) } else { Part::Field(i) });
                     if *op.ty() == Ty::Usize {
                         if let Some(y) = self.number(op).filter(other) {
                             self.learn_equal(&(Some(Term::Field(to)), 0), &y, block, state);
@@ -128,7 +128,7 @@ impl<'a> Facts<'a> {
             // The list in it.
             Ty::Struct(id) if self.locals.cx.tables.structs[*id].lang == Some(LangItem::Bytes) => {
                 let mut list = container(p.local, &p.projection)?;
-                list.fields.push(0);
+                list.fields.push(Part::Field(0));
                 Some((Some(self.len(list)?), 0))
             }
             Ty::Array { len, .. } => Some((None, *len as i128)),

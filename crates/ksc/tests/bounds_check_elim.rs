@@ -1057,3 +1057,248 @@ fn main() {
         );
     }
 }
+
+/// The length of a list in a tuple is followed like that of a list in a struct.
+#[test]
+fn lists_in_tuples_are_proven() {
+    let bin = compile_binary(
+        "bce_tuple_lists",
+        r#"
+type W { t: (i64, List[i64]), n: i64 }
+@cold
+fn a(v: (i64, List[i64])) -> i64 { var s = v.0
+    for e in v.1 { s += e }
+    s }
+@cold
+fn b(v: (List[String], (i64, List[i64]))) -> i64 {
+    var s = 0
+    for e in v.1.1 { s = s * 10 + e }
+    for t in v.0 { s = s * 10 + t.byte_len().wrapping_to_i64() }
+    s
+}
+@cold
+fn c(inout v: (i64, List[i64])) -> i64 {
+    var s = 0
+    for i in 0..v.1.len() { v.0 += v.1[i]
+        v.1[i] = 1
+        s += v.1[i] }
+    s + v.0
+}
+@cold
+fn d(w: W) -> i64 { var s = 0
+    for e in w.t.1 { s += e * w.n }
+    s }
+@cold
+fn e(n: i64) -> i64 {
+    var l: List[i64] = List.new()
+    for i in 0..n { l.push(i) }
+    let t = (l, n)
+    let u = t
+    var s = 0
+    for i in 0..u.0.len() { s += u.0[i] }
+    let (x, y) = u
+    for i in 0..x.len() { s += x[i] * y }
+    s
+}
+fn main() {
+    let v = (1, list([1, 2, 3][..]))
+    var w = (0, list([4, 5][..]))
+    let z = (strs(), (0, list([7, 8][..])))
+    let q = W(t: (0, list([1, 2][..])), n: 3)
+    let r = c(&w)
+    BlockingIo.new().println(f"{a(v)} {b(z)} {r} {d(q)} {e(4)}")
+}
+fn list(xs: Slice[i64]) -> List[i64] { var l: List[i64] = List.new()
+    for x in xs { l.push(x) }
+    l }
+fn strs() -> List[String] { var l: List[String] = List.new()
+    l.push("a".to_string())
+    l }
+"#,
+    );
+    let out = Command::new(&bin).output().unwrap();
+    assert!(out.status.success());
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "7 781 11 9 30");
+}
+
+/// What changes the list, the tuple, or which list it is ends what was known about its length.
+#[test]
+fn lists_in_tuples_that_change_are_not_proven() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("bce_tuple_changes");
+    std::fs::create_dir_all(&dir).unwrap();
+    for (case, src) in [
+        (
+            "callpart",
+            r#"
+@cold
+fn h(inout l: List[i64]) { l.clear() }
+fn f(inout v: (i64, List[i64])) -> i64 { var s = 0
+    for i in 0..v.1.len() { s += v.1[i]
+        h(&v.1) }
+    s }
+fn main() { }
+"#,
+        ),
+        (
+            "ifmerge",
+            r#"
+fn f(w: List[i64], k: bool) -> i64 { var t = (w.copy(), 1)
+    let n = t.0.len()
+    if k { t = (List.new(), 1) }
+    var s = 0
+    for i in 0..n { s += t.0[i] }
+    s }
+fn main() { }
+"#,
+        ),
+        (
+            "pop",
+            r#"
+fn f(inout v: (i64, List[i64])) -> i64 { var s = 0
+    for i in 0..v.1.len() { s += v.1[i]
+        let _ = v.1.pop() }
+    s }
+fn main() { }
+"#,
+        ),
+        (
+            "destruct",
+            r#"
+fn f(w: List[i64]) -> i64 { var t = (w.copy(), w.copy())
+    t.1.clear()
+    let (a, b) = t
+    var s = 0
+    for i in 0..a.len() { s += b[i] }
+    s }
+fn main() { }
+"#,
+        ),
+        (
+            "lenself",
+            r#"
+fn f(inout v: (usize, List[i64])) -> i64 { v.0 = v.1.len()
+    var s = 0
+    v.1.clear()
+    for i in 0..v.0 { s += v.1[i] }
+    s }
+fn main() { }
+"#,
+        ),
+        (
+            "samelen",
+            r#"
+fn f(a: List[i64], b: List[i64]) -> i64 { var t = (a.copy(), b.copy())
+    var s = 0
+    for i in 0..t.0.len() { s += t.1[i] }
+    s }
+fn main() { }
+"#,
+        ),
+        (
+            "swaplists",
+            r#"
+fn f(a: List[i64], b: List[i64]) -> i64 { let t = (a.copy(), b.copy())
+    let u = (t.1.copy(), t.0.copy())
+    var s = 0
+    for i in 0..a.len() { s += u.0[i] }
+    s }
+fn main() { }
+"#,
+        ),
+        (
+            "matcharm",
+            r#"
+fn f(w: List[i64], k: i64) -> i64 { var t = (w.copy(), 1)
+    let n = t.0.len()
+    match k { 0 => { t.0.clear() }, _ => { } }
+    var s = 0
+    for i in 0..n { s += t.0[i] }
+    s }
+fn main() { }
+"#,
+        ),
+        (
+            "break",
+            r#"
+fn f(w: List[i64], k: i64) -> i64 { var t = (w.copy(), 1)
+    let n = t.0.len()
+    loop { t.0 = List.new()
+        break }
+    var s = 0
+    for i in 0..n { s += t.0[i] }
+    s }
+fn main() { }
+"#,
+        ),
+        (
+            "clear",
+            r#"
+fn f(inout v: (i64, List[i64])) -> i64 { var s = 0
+    for i in 0..v.1.len() { s += v.1[i]
+        v.1.clear() }
+    s }
+fn main() { }
+"#,
+        ),
+        (
+            "part",
+            r#"
+fn f(inout v: (i64, List[i64]), w: List[i64]) -> i64 { var s = 0
+    for i in 0..v.1.len() { s += v.1[i]
+        v.1 = w.copy() }
+    s }
+fn main() { }
+"#,
+        ),
+        (
+            "whole",
+            r#"
+fn f(inout v: (i64, List[i64]), w: List[i64]) -> i64 { var s = 0
+    for i in 0..v.1.len() { s += v.1[i]
+        v = (0, w.copy()) }
+    s }
+fn main() { }
+"#,
+        ),
+        (
+            "inner",
+            r#"
+fn f(w: List[i64]) -> i64 { var t = ((w.copy(), 1), 1)
+    var s = 0
+    for i in 0..t.0.0.len() { s += t.0.0[i]
+        t.0 = (List.new(), 2) }
+    s }
+fn main() { }
+"#,
+        ),
+        (
+            "swap",
+            r#"
+fn f(inout v: (List[i64], List[i64])) -> i64 { var s = 0
+    let n = v.0.len()
+    swap(&v.0, &v.1)
+    for i in 0..n { s += v.0[i] }
+    s }
+fn main() { }
+"#,
+        ),
+        (
+            "push",
+            r#"
+fn f(inout v: (i64, List[i64])) {
+    for e in v.1 {
+        v.1.push(e)
+    }
+}
+fn main() {}
+"#,
+        ),
+    ] {
+        let path = dir.join(format!("{case}.ks"));
+        std::fs::write(&path, src).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_ksc")).arg("check").arg(&path).output().unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let code = if case == "push" { "E0041" } else { "E0046" };
+        assert!(!out.status.success() && stderr.contains(code), "{case}: {stderr}");
+    }
+}

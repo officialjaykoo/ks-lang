@@ -147,11 +147,11 @@ fn is_index(e: &PlaceElem) -> bool {
     matches!(e, PlaceElem::Index(_) | PlaceElem::IndexUnchecked(..))
 }
 
-/// False if `a` and `b` are different fields of something.
+/// False if `a` and `b` are different parts of something.
 fn may_overlap(a: &[PlaceElem], b: &[PlaceElem]) -> bool {
     for (a, b) in a.iter().zip(b) {
         match (a, b) {
-            (PlaceElem::Field(a), PlaceElem::Field(b)) if a != b => return false,
+            (PlaceElem::Field(a), PlaceElem::Field(b)) | (PlaceElem::TupleIndex(a), PlaceElem::TupleIndex(b)) if a != b => return false,
             _ if a == b || (is_index(a) && is_index(b)) => {}
             _ => return true,
         }
@@ -163,11 +163,7 @@ fn may_overlap(a: &[PlaceElem], b: &[PlaceElem]) -> bool {
 pub fn container(local: LocalId, projection: &[PlaceElem]) -> Option<Container> {
     // What a closure captured counts as a field of what it gets.
     let is_capture = |(i, e): &(usize, &PlaceElem)| *i > 0 && **e == PlaceElem::DerefCapture;
-    let field = |(_, e): (usize, &PlaceElem)| match e {
-        PlaceElem::Field(f) => Some(*f),
-        _ => None,
-    };
-    let fields = projection.iter().enumerate().filter(|e| !is_capture(e)).map(field);
+    let fields = projection.iter().enumerate().filter(|e| !is_capture(e)).map(|(_, e)| Part::of(e));
     Some(Container { local, fields: fields.collect::<Option<_>>()? })
 }
 
@@ -239,10 +235,7 @@ impl<'a> Locals<'a> {
         let in_element = p.projection.iter().any(is_index);
         // An element is not part of the list, so no length of the list or around it changes.
         if !in_element {
-            let fields = p.projection.iter().map_while(|e| match e {
-                PlaceElem::Field(f) => Some(*f),
-                _ => None,
-            });
+            let fields = p.projection.iter().map_while(Part::of);
             out(if p.projection.is_empty() {
                 Change::Local(p.local)
             } else {

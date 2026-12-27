@@ -109,7 +109,7 @@ impl fmt::Display for Why {
 impl fmt::Display for Container {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "_{}", self.local.0)?;
-        self.fields.iter().try_for_each(|x| write!(f, ".{x}"))
+        self.fields.iter().try_for_each(|(Part::Field(x) | Part::Tuple(x))| write!(f, ".{x}"))
     }
 }
 

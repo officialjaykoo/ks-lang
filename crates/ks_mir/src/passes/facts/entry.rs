@@ -28,7 +28,7 @@ fn fixed_fields(closure: &MirBody, env: LocalId, n: usize, cx: Cx<'_>) -> Vec<bo
     let mut fixed = vec![!locals.is_shared(env); n];
     let mut look = |change: Change| match change {
         Change::Field(c) if c.local == env => match c.fields.first() {
-            Some(i) => fixed[*i] = false,
+            Some(Part::Field(i) | Part::Tuple(i)) => fixed[*i] = false,
             None => fixed.fill(false),
         },
         Change::Local(id) | Change::Scalars(id) if id == env => fixed.fill(false),
@@ -154,7 +154,7 @@ impl<'a> Facts<'a> {
             let env = *kernel.params.first()?;
             let fixed = fixed_fields(kernel, env, operands.len(), self.locals.cx);
             for (i, op) in operands.iter().enumerate().filter(|(i, _)| fixed[*i]) {
-                let to = Container { local: inner(env), fields: vec![i] };
+                let to = Container { local: inner(env), fields: vec![Part::Field(i)] };
                 let ty = match op.ty() {
                     Ty::CapturePtr { mutable: true, .. } => continue,
                     Ty::CapturePtr { ty, .. } => ty,

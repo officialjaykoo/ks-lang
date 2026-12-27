@@ -118,7 +118,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let start = self.locals_state();
         let moved_by_loop = self.moved_by_loop.clone();
         let mut entry = self.moved.clone();
-        let mut checked = self.check_iteration(kind, body);
+        let mut checked = self.check_iteration(kind, body, bound);
         if let Ok(c) = &checked {
             let news: Vec<usize> = (0..bound).filter(|&i| !entry[i] && c.next[i]).collect();
             if !news.is_empty() {
@@ -129,7 +129,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     self.partial_moved[i].clear();
                 }
                 self.moved_by_loop.extend(news);
-                checked = self.check_iteration(kind, body);
+                checked = self.check_iteration(kind, body, bound);
             }
         }
         self.moved_by_loop = moved_by_loop;
@@ -143,7 +143,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         Ok(checked)
     }
 
-    fn check_iteration(&mut self, kind: LoopKind, body: &Block) -> Result<CheckedLoop, SemaError> {
+    /// The locals from `bound` on belong to one iteration, so it may leave them moved in part.
+    fn check_iteration(&mut self, kind: LoopKind, body: &Block, bound: usize) -> Result<CheckedLoop, SemaError> {
         let known = self.moved.len();
         let mut left = vec![false; known];
         let cond = match kind {
@@ -160,9 +161,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             _ => None,
         };
         self.loops.push(LoopFrame {
-            entry_partial: self.partial_moved.clone(),
+            entry_partial: self.partial_moved[..bound].to_vec(),
             // A `for` and a `while` can also end before an iteration.
-            left_partial: (!matches!(kind, LoopKind::Loop)).then(|| self.partial_moved.clone()),
+            left_partial: (!matches!(kind, LoopKind::Loop)).then(|| self.partial_moved[..bound].to_vec()),
             breaks: false,
             left,
             next: vec![false; known],
@@ -176,7 +177,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             self.check_loop_partial_moves(&frame.entry_partial, body.span)?;
         }
         let after = frame.left_partial.take().unwrap_or(frame.entry_partial);
-        self.partial_moved[..known].clone_from_slice(&after[..known]);
+        self.partial_moved[..bound].clone_from_slice(&after);
         if !diverges {
             join_moved(&mut frame.next, &self.moved);
         }
@@ -1559,6 +1560,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             hir_body.stmts = arm_stmts;
         }
 
+        // The item ends with the arm.
+        let partial_drops = hir_body.partial_drops.clone();
         let match_expr = HirExpr {
             kind: HirExprKind::Match {
                 scrutinee: Box::new(next_call),
@@ -1574,7 +1577,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                             ty: Ty::Unit,
                             span: body.span,
                         },
-                        partial_drops: Vec::new(),
+                        partial_drops,
                     },
                     HirMatchArm {
                         pattern: HirPattern::Variant {

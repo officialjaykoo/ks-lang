@@ -80,7 +80,7 @@ impl<'a> Facts<'a> {
                         vec![idx]
                     }
                     s if divisor(s).is_some_and(|by| range(by.ty()).is_some()) => divisor(s).into_iter().collect(),
-                    StatementKind::Assign(_, Rvalue::Aggregate { kind: AggregateKind::Struct(_) | AggregateKind::Closure(_), operands, .. }) => {
+                    StatementKind::Assign(_, Rvalue::Aggregate { kind: AggregateKind::Struct(_) | AggregateKind::Closure(_) | AggregateKind::Tuple, operands, .. }) => {
                         operands.iter().filter(|op| *op.ty() == Ty::Usize).collect()
                     }
                     _ => Vec::new(),

@@ -206,7 +206,7 @@ impl<'a> Facts<'a> {
             Term::Signed(_) | Term::Local(_) | Term::Field(_) => return Some(self.range(t).1),
         };
         let mut p = Place::from_local(c.local, Ty::Unit);
-        p.projection = c.fields.iter().map(|f| PlaceElem::Field(*f)).collect();
+        p.projection = c.fields.iter().map(|f| f.elem()).collect();
         p.projection.push(PlaceElem::Index(RETURN_PLACE));
         let size = match type_after(&p, p.projection.len(), &self.decls, self.locals.cx.tables) {
             Some(Ty::U8 | Ty::I8 | Ty::Bool) => 1,

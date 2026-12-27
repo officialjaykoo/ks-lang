@@ -21,7 +21,7 @@ fn keeps(change: &Change, p: LocalId, body: &MirBody, cx: Cx<'_>) -> bool {
         change => return !change.is_local(p),
     };
     let mut place = Place::from_local(p, Ty::Unit);
-    place.projection = c.fields.iter().map(|f| PlaceElem::Field(*f)).collect();
+    place.projection = c.fields.iter().map(|f| f.elem()).collect();
     // The fields of a list are its length and where the elements are.
     let is_list = |ty: &Ty| {
         has_len(ty, cx.tables) || matches!(ty, Ty::Struct(id) if cx.tables.structs[*id].lang == Some(LangItem::Deque))

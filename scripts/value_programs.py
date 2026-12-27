@@ -429,13 +429,12 @@ class Gen:
             a = ['bin', 'add', a, ['lit', I64, 1]]
         return ['cmp', r.choice(['==', '<', '!=', '>=']), I64, a, b]
 
-    def branches(self, makers, is_match=False):
-        """What each of `makers` gives, of which only one runs. What one of them moved is moved after it, and
-        for KS also what was moved before a `match` and has a value again after each arm."""
+    def branches(self, makers):
+        """What each of `makers` gives, of which only one runs. What one of them moved is moved after it."""
         count = len(self.vars)
         saved, self.outer, self.leaving = (self.outer, self.leaving), count, False
         before = [set(v.moved) for v in self.vars]
-        after = [set(m) if is_match else set() for m in before]
+        after = [set() for _ in before]
         ends = 0
         out = []
         for m in makers:
@@ -543,7 +542,7 @@ class Gen:
             moved.extend(m for m in made if m.lost)
             return e
         was, v.hidden = v.hidden, True
-        bodies = self.branches([lambda names=names: arm(names) for _, names in arms], True)
+        bodies = self.branches([lambda names=names: arm(names) for _, names in arms])
         v.hidden = was
         if moved:
             self.move(v, p)
@@ -635,8 +634,8 @@ class Gen:
         outer, self.outer = self.outer, len(self.vars)
         before = [set(v.moved) for v in self.vars]
         self.vars.append(Var(name, t, kind, False, self.depth))
-        # Its parts cannot be moved.
-        self.outer += 1
+        # The parts of what each round owns can be moved, those of a lent element not.
+        self.outer += kind != 'own'
         body = self.block(n, True)
         self.vars.pop()
         # What got a value again may not have it, if the loop never ran.
@@ -866,9 +865,7 @@ class Gen:
 
     def do_lists(self, loop):
         r = self.r
-        # The length of a list in a tuple is not followed, so there is no loop over one.
-        in_tuple = lambda t, p: bool(p) and (t[0] == 't' or in_tuple(self.types.fields(t)[p[0]], p[1:]))
-        found = self.some_place(lambda t: t[0] == 'l', lambda v, p: self.readable(v, p) and not in_tuple(v.t, p))
+        found = self.some_place(lambda t: t[0] == 'l', self.readable)
         if not found or self.depth == 2:
             return None
         v, p, t = found

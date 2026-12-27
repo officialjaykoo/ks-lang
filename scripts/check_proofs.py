@@ -160,6 +160,7 @@ class Gen:
         self.name = name
         self.count = 0
         self.guarded = {}
+        self.tuple = False
 
     def fresh(self, kind):
         self.count += 1
@@ -336,6 +337,8 @@ class Gen:
             return [f'{pad}{v} {r.choice(["=", "+=", "+=", "-=", "-="])} {r.choice([self.const(), self.num(env, 1)])}']
         if k < 0.63 and env['own'] and not env['fixed']:
             xs = r.choice(env['own'])
+            if self.tuple and r.random() < 0.3:
+                return [pad + r.choice(['swap(&p.0, &p.1)', 'p = (List[i64].filled(b % 6usize, 1), ys.copy())', 'p.1 = p.0.copy()', 'shrink(&p.1)', 'halve(&p)'])]
             what = r.choice([f'{xs}.push(1)', f'{xs}.push(1)', f'let _ = {xs}.pop()', f'{xs}.clear()', f'{xs}.truncate({self.num(env, 1)})'])
             return [pad + what]
         if k < 0.67 and not env['loop'] and not env['par']:
@@ -449,6 +452,10 @@ class Gen:
 
     def make(self):
         env = dict(nums=['a', 'b', 'c'], ints=['k'], flags=[], hints=[], vars=['c'], lists=['xs', 'ys', 'ys'], own=['xs'], fixed=False, loop=False, par=False)
+        # The lists of some functions are parts of a tuple.
+        self.tuple = self.r.random() < 0.3
+        if self.tuple:
+            env.update(lists=['p.0', 'p.1', 'ys'], own=['p.0', 'p.1'])
         self.body = []
         for _ in range(self.r.randint(4, 8)):
             self.body += self.stmt(env, '    ', 4)
@@ -474,12 +481,14 @@ class Gen:
     def text(self):
         head = f'fn {self.name}(inout xs: List[i64], ys: List[i64], a: usize, b: usize, c0: usize, k: i64) -> i64 {{'
         return [(head, None), ('    var c = c0', None), ('    var s = 0', None), ('    var fuel = 60usize', None)] \
+            + ([('    var p = (xs.copy(), ys.copy())', None)] if self.tuple else []) \
             + self.lines(self.body, []) + [('    s', None), ('}', None)]
 
 
 AT = '''fn at(xs: List[i64], i: usize, j: usize) -> i64 requires i < xs.len() && j <= i { xs[i] + xs[j] + xs[i - j] }
 type SF { xs: List[i64], n: usize }
 fn shrink(inout xs: List[i64]) { xs.truncate(xs.len() / 2usize) }
+fn halve(inout p: (List[i64], List[i64])) { p.0.truncate(p.0.len() / 2usize) }
 fn bump(inout s: SF) { s.n += 5usize }
 fn refill(inout s: SF) { s.xs = List[i64].filled(1usize, 1) }
 '''
