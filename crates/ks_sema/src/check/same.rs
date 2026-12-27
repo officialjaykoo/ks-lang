@@ -242,6 +242,8 @@ fn int_value(e: &HirExpr) -> Option<i128> {
         HirExprKind::U8Lit(v) => i128::from(*v),
         HirExprKind::UsizeLit(v) => i128::from(*v),
         HirExprKind::IntVal(v) => i128::try_from(*v).unwrap_or(*v as i128),
+        // The literal `9223372036854775808` has wrapped.
+        HirExprKind::Unary { op: UnaryOp::Neg, expr } if matches!(expr.kind, HirExprKind::IntLit(i64::MIN)) => i128::from(i64::MIN),
         HirExprKind::Unary { op: UnaryOp::Neg, expr } => int_value(expr)?.checked_neg()?,
         HirExprKind::Binary { op, lhs, rhs, .. } => {
             let (a, b) = (int_value(lhs)?, int_value(rhs)?);

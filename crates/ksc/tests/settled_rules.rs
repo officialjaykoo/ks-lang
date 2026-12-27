@@ -1864,6 +1864,23 @@ fn main() { let _ = parted(checked move 1, 2) }
     );
 }
 
+/// The digits of the smallest `i64` are those of a number that is too large.
+#[test]
+fn a_range_can_start_at_the_smallest_number() {
+    check_cases(
+        r##"=== up | ok
+fn main() {
+    var n = 0
+    for i in -9223372036854775808..0 { n += 1
+        if i < 0 && n > 2 { break } }
+    if n == 3 { BlockingIo.new().println("ok") }
+}
+=== down | E0051 & this loop never runs: `0..-9223372036854775808` is empty
+fn main() { for i in 0..-9223372036854775808 { let _ = i } }
+"##,
+    );
+}
+
 /// The head is the only error: neither the body nor a call says something about it.
 #[test]
 fn a_wrong_signature_is_one_error() {
