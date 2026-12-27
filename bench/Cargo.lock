@@ -562,6 +562,20 @@ name = "k-nucleotide-rust-std"
 version = "0.1.0"
 
 [[package]]
+name = "ks_sema"
+version = "0.0.1"
+dependencies = [
+ "ks_syntax",
+]
+
+[[package]]
+name = "ks_syntax"
+version = "0.0.1"
+dependencies = [
+ "logos",
+]
+
+[[package]]
 name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -979,6 +993,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "93fc1dc3aaa9bfed95e02e6eadabb4baf7e3078b0bd1b4d7b6b0b68378900502"
 dependencies = [
  "winapi-util",
+]
+
+[[package]]
+name = "sema-rust"
+version = "0.0.1"
+dependencies = [
+ "ks_sema",
+ "ks_syntax",
 ]
 
 [[package]]

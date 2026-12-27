@@ -1,0 +1,60 @@
+//! The Rust side of `bench/sema/run.py compare`: all errors of each program, as text.
+//!
+//!     sema-rust dump PACK   a `.pack` has a path and a text for each program, and a 0 byte behind both
+//!
+//! The text is the root file; what it uses is read from the disk. For each program there is a line `== path`, then
+//! `module` and the path for each file if all of them load, then for each error `error`, its file, where it starts,
+//! and all of it. The fields have tabs in between. The file of an error in std is `std`, and its place is that in
+//! the text of all of std, one file behind the other as `crates/ks_sema/build.rs` puts them.
+
+use std::collections::HashMap;
+use std::fmt::Write;
+use std::path::{Path, PathBuf};
+
+use ks_syntax::{Fix, ParseError, Span};
+
+fn push_error(out: &mut String, path: &str, code: &'static str, message: String, hint: Option<String>, span: Option<Span>, fixes: Vec<Fix>) {
+    let span = span.unwrap_or(Span::new(0, 0));
+    let start = span.start;
+    // The form in which the parsers are compared too.
+    let e = ParseError { code, message, hint, span, fixes };
+    writeln!(out, "error\t{path}\t{start}\t{e:?}").expect("a string takes all");
+}
+
+fn errors_of(path: &str, src: &str) -> String {
+    let mut out = format!("== {path}\n");
+    let slashes = |p: &str| p.replace('\\', "/");
+    let texts = HashMap::from([(PathBuf::from(path), src.to_string())]);
+    let loaded = match ks_sema::load_program_with_overrides(Path::new(path), &texts) {
+        Ok(loaded) => loaded,
+        Err(errors) => {
+            for e in errors {
+                push_error(&mut out, &slashes(&e.file_path), e.code, e.message, e.hint, e.span, e.fixes);
+            }
+            return out;
+        }
+    };
+    let paths: Vec<String> = loaded.iter().map(|f| slashes(&f.path.to_string_lossy())).collect();
+    for p in &paths {
+        writeln!(out, "module\t{p}").expect("a string takes all");
+    }
+    let (modules, _) = ks_sema::into_source_modules(loaded);
+    if let Err(failure) = ks_sema::check_modules(&modules) {
+        for e in failure.errors {
+            let path = e.mod_idx.map_or("std", |i| paths[i].as_str());
+            push_error(&mut out, path, e.code, e.message, e.hint, Some(e.span), e.fixes);
+        }
+    }
+    out
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    assert!(args.len() == 3 && args[1] == "dump", "sema-rust dump PACK");
+    let pack = std::fs::read_to_string(&args[2]).expect("a pack");
+    let fields: Vec<&str> = pack.split('\0').collect();
+    let programs: Vec<(&str, &str)> = fields.chunks_exact(2).map(|p| (p[0], p[1])).collect();
+    for text in ks_sema::parallel::map(programs.len(), 1, |i| errors_of(programs[i].0, programs[i].1)) {
+        print!("{text}");
+    }
+}

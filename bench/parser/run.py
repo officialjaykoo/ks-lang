@@ -53,6 +53,19 @@ def build_ks(name, main, counts):
         run([KSC, 'build', main, '--count-allocs', '-o', exe(name + '-count')])
 
 
+TEXTS = ['tree_text.ks', 'expr_text.ks', 'item_text.ks']
+
+
+def gather(name, sources, more):
+    """A folder with a copy of `sources` and the files `more`: a program finds only modules in its own folder."""
+    folder = os.path.join(OUT, name)
+    shutil.rmtree(folder, ignore_errors=True)
+    shutil.copytree(sources, folder)
+    for p in more:
+        shutil.copy(p, folder)
+    return folder
+
+
 def build_lexers(counts, has_port):
     """`lex/new.ks`, with the parser, and `lex/port.ks`, each next to a copy of its lexer: a program finds only modules in its own folder."""
     port = os.path.join(HERE, 'ks')
@@ -60,11 +73,8 @@ def build_lexers(counts, has_port):
     if has_port:
         parts['port'] = port
     for name, sources in parts.items():
-        folder = os.path.join(OUT, 'lex-' + name)
-        shutil.rmtree(folder, ignore_errors=True)
-        shutil.copytree(sources, folder)
-        for p in [name + '.ks'] + ['tree_text.ks', 'expr_text.ks', 'item_text.ks'] * (name == 'new'):
-            shutil.copy(os.path.join(HERE, 'lex', p), folder)
+        own = [name + '.ks'] + ['inputs.ks', *TEXTS] * (name == 'new')
+        folder = gather('lex-' + name, sources, [os.path.join(HERE, 'lex', p) for p in own])
         build_ks(name, os.path.join(folder, name + '.ks'), counts)
 
 

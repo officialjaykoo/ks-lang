@@ -11,7 +11,7 @@ use names.Names
 use text
 
 @derive(Copy, Eq, Show)
-pub enum Code { E0001, E0002, E0027, E0039, E0047, E0050 }
+pub enum Code { E0001, E0002, E0020, E0027, E0039, E0047, E0050 }
 
 @derive(Copy, Eq)
 pub enum ErrorKind {
@@ -170,7 +170,7 @@ impl Report {
         Report(code: Code.E0002, message: message, hint: None, span: span, fixes: List.new())
     }
 
-    fn hinted(code: Code, message: Str, hint: Str, span: Span) -> Report {
+    pub fn hinted(code: Code, message: Str, hint: Str, span: Span) -> Report {
         Report(code: code, message: message.to_string(), hint: Some(hint.to_string()), span: span, fixes: List.new())
     }
 

@@ -28,10 +28,15 @@ It is a tree of its own, not types beside the syntax tree: operators, `for`, f-s
 
 ## Moves and loans
 
-They run on **HIR, not on MIR and not while types are checked**, and once for a generic body. After the types of a body are known, one walk writes its **access list**: flat, in evaluation order, with branches, loops and exits. Moves, loans and regions are three readers of it. Reasons:
+They run on **HIR, not on MIR and not while types are checked**, and for a generic body once for each set of answers about its types (below). After the types of a body are known, one walk writes its **access list**: flat, in evaluation order, with branches, loops and exits. Moves, loans and regions are three readers of it. Reasons:
 - `access.rs` proves the form for loans and regions, so errors and places can stay the same. MIR has a body for each instance and has lost what a message says.
 - Moves inside of the type check need a state to save, merge and roll back, and `match` is checked up to three times. Here the check only notes which bindings a body moves out of; then the `match` lends or takes its value.
 - Bodies of closures are in the same list, as the loan check needs them.
+
+**When `T` itself holds a view.** The check asks the types only small questions: is it `Copy`, does it hold a view, can one be written through it, does its drop look through one, is it a lock guard, can a view in A end up in B, can a view in A point into what B owns. While it runs on a generic body, each question about an open type is noted with its answer. An instance answers the noted questions for its own arguments; if a stored run got the same answers, its errors and drops hold, else the check runs again with these types. So the result is the one that Rust gets by checking each copy: nothing wrong is accepted and nothing right is rejected, and most instances share one run. The first run is that for a `T` that owns something and holds no view, or is `Copy` if a bound says so. Loans with conditions in them would need no second run, but an exclusive view ends other loans when it is read, so conditions would also have to say "not". One check for each kind of view is not exact:
+- With `T = u8`, a `Str` can point into a `List[T]`; with `T = i64` it cannot. `T` holds no view in either. `let v = pick(xs, s)`, `xs.push(move x)`, then a use of `v` is an error (E0041) for `u8` only.
+- Hardest is a `T` that is an exclusive view (`SliceMut[i64]`, `MutElem`): a read of it lends it, so the access list has other steps. So a run includes writing the list.
+- Closures that come in from outside are easy: `closures_in` looks only at bodies in this function, others count by their signature. A run for each closure is not needed.
 
 ## Checking per function
 
@@ -73,21 +78,22 @@ For the codegen stage: `LLVMInitializeNative...` are only in C headers, so call 
 
 ## How each step is compared with Rust
 
-`python bench/sema/run.py compare`, with the inputs of the parser: all .ks files, the 2,400 programs in tests and docs, and damaged ones. A small Rust program writes errors and HIR as text, one in KS the same:
+`python bench/sema/run.py compare`, with the inputs of the parser: all .ks files with their modules, the 2,400 programs in tests and docs, and damaged ones. Errors of the prover (E0046 and others from MIR) are left out. A small Rust program writes errors and HIR as text, one in KS the same:
 - **Errors:** code, text, hint, place, fixes, order.
 - **HIR:** by instance, named by module, path and arguments; KS puts the arguments into its generic body to write it. Locals are numbered by first use. The Rust side writes its special nodes as the calls they stand for.
-- **Not built yet** is an error kind of its own. A body with it counts as *open*, and its errors are left out. Each job makes *open* smaller, and *different* must be 0.
+- **Not built yet:** each part of a file is one area, a function two: its head and its body; std is one more. The KS side says for each area if it is *done* or *open*. An error of Rust that KS lacks must be in an open area; one that KS has must be in Rust, or be hidden there by an earlier one with the same text in an open area. A program is *same* without open areas, else *open*. *Different* must be 0. So jobs 3 to 5 show in the numbers of heads and `use` lines that are done and of errors that are found, while all bodies are open.
 - Without Rust: a check after an edit gives the same bytes as a new one, and so do 1 and 6 threads.
 
 ## Jobs, about 30 minutes each
 
 Each ends with `compare`; behind the colon is what is new in it.
 
-1. `bench/sema`: Rust side writes errors and HIR, inputs, counts; KS side says *open* for all.
-2. Pool of types and values, with its text: every type in Rust's HIR, written and read back, is the same.
+1. `bench/sema`: Rust side writes the errors; KS side loads all modules of a program and says *open* for what it has not checked. Done.
+2. Pool of types and values, with its text: every type in Rust's HIR, written and read back, is the same. The Rust side writes only a list of types for this.
 3. Declarations, modules, `use`, visibility: errors of names and imports.
 4. Signatures, shapes, type expressions: the signature of each function, the fields of each type.
 5. Traits, impls, coherence, lookup of members: their errors, the impl for each (trait, type) in Rust.
+5b. Writer of HIR, for the Rust side.
 6. Bodies 1: literals, locals, operators on primitives, blocks, `if`, `return`: first equal HIR.
 7. Bodies 2: calls, argument marks, `requires` and `checked`, fields, tuples, struct and enum literals.
 8. Bodies 3: places, index, ranges, assignment, casts.
@@ -110,4 +116,4 @@ Each ends with `compare`; behind the colon is what is new in it.
 27. Dependencies and checking again after an edit. 28. Rounds on several threads.
 29. Race with Rust, and the slowest parts made faster.
 
-By lines of Rust for each job of the parser this would be about 40 jobs; 29 counts on what goes away. Jobs 13, 14, 20 and 21 are the ones most likely to need two.
+By lines of Rust for each job of the parser this would be about 40 jobs; 30 counts on what goes away. Jobs 13, 14, 20 and 21 are the ones most likely to need two.

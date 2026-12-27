@@ -1,0 +1,146 @@
+// A program: its root file and all files that it uses, each parsed once.
+//
+//     var names = Names.new()
+//     let program = loader.load(io, "app/main.ks", io.read_file("app/main.ks")?, &names)
+//
+// `use a.b.c` names the file `a/b/c.ks` or `a/b/c/mod.ks` next to the root file, or else the item `c` of `a/b.ks` or
+// `a/b/mod.ks`. Modules of std have no file.
+
+use errors
+use errors.Code
+use errors.Report
+use files
+use files.File
+use lexer
+use names.Names
+use std.collections.Deque
+use tree
+use tree.NodeKind
+
+pub type Module {
+    // `a.b`. That of the root is the name of its file.
+    pub name: String,
+    pub path: String,
+    pub file: File,
+}
+
+// An error of the parser, or about a file that is not there.
+pub type LoadError {
+    pub path: String,
+    pub report: Report,
+}
+
+pub type Program {
+    // The root first, the others in the order in which they are found.
+    pub modules: List[Module],
+    // Of all files. With one, nothing more can be said about the program.
+    pub errors: List[LoadError],
+}
+
+type Found {
+    name: String,
+    path: String,
+    src: String,
+}
+
+// Where the name of a file starts in its path.
+fn name_at(path: Str) -> usize {
+    var at = 0usize
+    for (i, b) in path.as_bytes().iter().enumerate() {
+        if b == 47u8 { at = i + 1 }
+    }
+    at
+}
+
+// The file of the module at `path`, which has no ending, and its text.
+fn find_file(io: Io, folder: Str, path: Str) -> Option[(String, String)] {
+    let ends = ["", "/mod"]
+    for end in ends[..] {
+        let file = f"{folder}{path}{end}.ks".to_string()
+        match io.read_file(file.as_str()) {
+            Ok(src) => return Some((file, src)),
+            Err(_) => {}
+        }
+    }
+    None
+}
+
+// The first `count` names, with `between` in between.
+fn joined(file: File, part: tree.Part, use_line: tree.Node, count: u32, between: Str, names: Names) -> String {
+    var out = String.new()
+    for i in 0..count {
+        if i > 0 { out.push_str(between) }
+        out.push_str(names.name(file.tree.number(part, use_line.a + i)))
+    }
+    out
+}
+
+fn not_found(module: Str, path: Str, span: lexer.Span) -> Report {
+    Report.hinted(
+        Code.E0020, f"cannot find module `{module}`".to_string().as_str(),
+        f"create `{path}.ks` relative to the root module".to_string().as_str(), span,
+    )
+}
+
+// Never fails. `src` is the text of the file at `root`.
+pub fn load(io: Io, root: Str, move src: String, inout names: Names) -> Program {
+    let at = name_at(root)
+    let folder = root[checked ..at]
+    let file_name = root[checked at..]
+    let root_name = match file_name.strip_suffix(".ks") {
+        Some(name) => name,
+        None => file_name,
+    }
+    var known = Set[String].new()
+    let _ = known.insert(root_name.to_string())
+    var waiting = Deque[Found].new()
+    waiting.push_back(Found(name: root_name.to_string(), path: root.to_string(), src: src))
+    var modules = List[Module].new()
+    var errors = List[LoadError].new()
+    loop {
+        let next = match waiting.pop_front() {
+            Some(next) => next,
+            None => break,
+        }
+        var file = files.parse_file(move next.src, &names)
+        var reports = List[Report].new()
+        swap(&reports, &file.errors)
+        var which = 0usize
+        while which < file.tree.parts.len() {
+            let part = file.tree.parts[checked which]
+            which += 1 + part.members.to_usize()
+            if file.tree.root_kind(part) != NodeKind.Use { continue }
+            let item = file.tree.node(part, part.node_count - 1)
+            let line = file.tree.node(part, item.a)
+            if line.b == 0 || names.name(file.tree.number(part, line.a)) == "std" { continue }
+            // The whole path is a module, or all but its last name.
+            var is_found = false
+            var count = line.b
+            while count > 0 && count + 1 >= line.b && !is_found {
+                let name = joined(file, part, line, count, ".", names)
+                if known.contains(name) {
+                    is_found = true
+                } else {
+                    let path = joined(file, part, line, count, "/", names)
+                    match find_file(io, folder, path.as_str()) {
+                        Some((found, text)) => {
+                            let _ = known.insert(name.copy())
+                            waiting.push_back(Found(name: name, path: found, src: text))
+                            is_found = true
+                        }
+                        None => {}
+                    }
+                }
+                count -= 1
+            }
+            if !is_found {
+                let (name, path) = (joined(file, part, line, line.b, ".", names), joined(file, part, line, line.b, "/", names))
+                reports.push(not_found(name.as_str(), path.as_str(), file.span(part, item.first, item.last, names)))
+            }
+        }
+        reports.sort_by_key(fn(r) => r.span.start)
+        for r in reports.into_iter() { errors.push(LoadError(path: next.path.copy(), report: r)) }
+        modules.push(Module(name: next.name, path: next.path, file: file))
+    }
+    Program(modules: modules, errors: errors)
+}
