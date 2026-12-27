@@ -1844,6 +1844,26 @@ fn main() {
     );
 }
 
+/// `move` of a value that is no variable is the value itself, and `checked` still goes with it.
+#[test]
+fn checked_goes_with_a_moved_value() {
+    check_cases(
+        r##"=== both | ok
+type P { n: i64 }
+fn parted(a: i64, by: i64) -> i64 requires by != 0 { a / by }
+fn main() {
+    let p = P(n: 3)
+    let _ = parted(1, checked move 128)
+    let _ = parted(1, checked move p.n)
+    BlockingIo.new().println("ok")
+}
+=== nothing_required | E0047 & requires nothing of this argument
+fn parted(a: i64, by: i64) -> i64 requires by != 0 { a / by }
+fn main() { let _ = parted(checked move 1, 2) }
+"##,
+    );
+}
+
 /// The head is the only error: neither the body nor a call says something about it.
 #[test]
 fn a_wrong_signature_is_one_error() {

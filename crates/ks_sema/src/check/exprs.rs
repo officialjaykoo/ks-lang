@@ -730,7 +730,12 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let mut marks = Vec::new();
         for a in &mut args {
             if let ExprKind::Checked(value) = a.expr.kind.clone() {
-                marks.push((a.expr.span, value.span));
+                // `move` of a value that is no variable leaves only the value.
+                let mut moved = &*value;
+                while let ExprKind::Move(inner) = &moved.kind {
+                    moved = inner;
+                }
+                marks.push((a.expr.span, [value.span, moved.span]));
                 a.expr = *value;
             }
         }
@@ -740,17 +745,24 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             _ => &call,
         };
         for (mark, value) in marks {
-            match &made.kind {
+            let found = match &made.kind {
                 HirExprKind::SimdLoad { unchecked: false, idx, .. } | HirExprKind::SimdStore { unchecked: false, idx, .. }
-                    if idx.span == value => {}
+                    if value.contains(&idx.span) =>
+                {
+                    idx.span
+                }
                 HirExprKind::Call { callee: HirCallee::Fn(f), args } => {
-                    let param = args.iter().position(|a| matches!(a, HirArg::Value(v) if v.span == value));
-                    let Some(param) = param else { return Err(unused_checked(mark)) };
+                    let param = args.iter().enumerate().find_map(|(i, a)| match a {
+                        HirArg::Value(v) if value.contains(&v.span) => Some((i, v.span)),
+                        _ => None,
+                    });
+                    let Some((param, span)) = param else { return Err(unused_checked(mark)) };
                     self.mono.marked_args.push((*f, param, self.mod_id, mark));
+                    span
                 }
                 _ => return Err(unused_checked(mark)),
-            }
-            self.mark_checked(value);
+            };
+            self.mark_checked(found);
         }
         Ok(call)
     }
