@@ -425,7 +425,7 @@ impl Decls {
         var is_result = false
         if result != NONE {
             let ty = t.node(part, result)
-            is_result = ty.kind != NodeKind.UnitType && !(ty.kind == NodeKind.NameType && ty.a == names.NEVER)
+            is_result = ty.kind != NodeKind.UnitType && !((ty.kind == NodeKind.NameType || ty.kind == NodeKind.AppType) && ty.a == names.NEVER)
         }
         if !is_result && !has_generics && t.inside(part, decl).1 == 0 { return None }
         Some(NameError(kind: ErrorKind.Main, part: i, other: NONE, name: decl.a, node: if is_result { result } else { NONE }))

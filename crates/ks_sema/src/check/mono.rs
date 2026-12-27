@@ -232,6 +232,11 @@ pub(super) struct MonoContext<'a> {
     pub(super) lacks_copy: std::cell::RefCell<Option<(Span, Ty)>>,
 }
 
+/// `i64[Str]`, as a type or in front of a `.`.
+pub(super) fn built_in_with_args(name: &str, span: Span) -> SemaError {
+    err(format!("built-in type `{name}` does not take type arguments"), span)
+}
+
 impl<'a> MonoContext<'a> {
     /// The std item called `name` in module `mod_id`, if the compiler knows it.
     pub(super) fn lang_of(&self, mod_id: usize, name: &str) -> Option<LangItem> {
@@ -579,6 +584,12 @@ impl<'a> MonoContext<'a> {
                 if let Some(q) = qualifier
                     && let Some(base_ty) = subst.get(q).cloned()
                 {
+                    if !args.is_empty() {
+                        return Err(err(
+                            format!("associated type `{name}` does not take type arguments"),
+                            ty.span,
+                        ));
+                    }
                     return self.resolve_assoc_type(from_mod, &base_ty, name, ty.span);
                 }
                 if qualifier.is_none()
@@ -594,6 +605,9 @@ impl<'a> MonoContext<'a> {
                 }
                 if qualifier.is_none() {
                     if let Some(prim) = Ty::from_primitive_name(name) {
+                        if !args.is_empty() {
+                            return Err(built_in_with_args(name, ty.span));
+                        }
                         return Ok(prim);
                     }
                     if name == "Never" {

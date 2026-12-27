@@ -79,6 +79,8 @@ enum Fail {
 enum ErrorKind {
     UnknownType, // `other` is the qualifier
     ParamArgs,
+    MemberArgs,
+    BuiltInArgs,
     Never,
     // `Slice` and `SliceMut` without one argument, and `Array`, `Simd` and `Mask` without two.
     OneArg,
@@ -562,14 +564,14 @@ impl Heads {
             NodeKind.AppType => {
                 let qualifier = file.tree.number(at.part, node.b)
                 let count = file.tree.number(at.part, node.b + 1)
-                if qualifier == names.NO_NAME && self.param(file, at, node.a) != NONE {
-                    return self.fail(at, ErrorKind.ParamArgs, id, node.a, NONE, types.ERROR)
+                let first = if qualifier == names.NO_NAME { node.a } else { qualifier }
+                let is_self = first == names.SELF_TYPE && self.decls.rows[checked at.row.to_usize()].owner != NONE
+                if is_self || self.param(file, at, first) != NONE {
+                    return self.fail(at, if qualifier == names.NO_NAME { ErrorKind.ParamArgs } else { ErrorKind.MemberArgs }, id, node.a, NONE, types.ERROR)
                 }
-                if qualifier != names.NO_NAME {
-                    let of = self.param(file, at, qualifier)
-                    if of != NONE { return self.member(of, node.a) }
+                if qualifier == names.NO_NAME && (names.is_primitive(node.a) || node.a == names.STR_TYPE) {
+                    return self.fail(at, ErrorKind.BuiltInArgs, id, node.a, NONE, types.ERROR)
                 }
-                if qualifier == names.NO_NAME && names.is_primitive(node.a) { return Ok(primitive(node.a)) }
                 if qualifier == names.NO_NAME && node.a == names.NEVER { return self.fail(at, ErrorKind.Never, id, node.a, NONE, types.ERROR) }
                 if qualifier == names.NO_NAME && node.a >= names.SLICE && node.a <= names.STR_TYPE {
                     return self.built_in(s, file, at, id, node.a, node.b + 2, count)
@@ -615,9 +617,8 @@ impl Heads {
         Ok(self.ended(kind, 0, base))
     }
 
-    // `Slice` to `Ptr`, which are no declarations.
+    // `Slice` to `Ptr`, which are no declarations, with arguments.
     fn built_in(inout self, s: Sources, file: File, at: Place, id: u32, name: u32, from: u32, count: u32) -> Result[u32, Fail] {
-        if name == names.STR_TYPE { return Ok(types.STR) }
         let kind = BUILT_IN[checked (name - names.SLICE).to_usize()]
         let is_sized = kind == Kind.Array || kind == Kind.Simd || kind == Kind.Mask
         // `Ptr` is no name for a type: it is written `*T`.
@@ -1197,6 +1198,8 @@ impl Heads {
                 hint.push_str("import the type/trait with `use` or check its spelling")
             }
             ErrorKind.ParamArgs => text.write_format(f"type parameter `{name}` does not take type arguments"),
+            ErrorKind.MemberArgs => text.write_format(f"associated type `{name}` does not take type arguments"),
+            ErrorKind.BuiltInArgs => text.write_format(f"built-in type `{name}` does not take type arguments"),
             ErrorKind.Never => {
                 text.push_str("`Never` is not the type of a value")
                 hint.push_str("only a KS function that never returns can have it, as its return type")

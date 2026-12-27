@@ -1345,3 +1345,41 @@ fn main() { let a = AtomicI64.new(1)
         "@derive(Eq, Copy)\ntype Q { a: i64 }\n@derive(Eq, Copy)\ntype P { q: Q, b: i64 }\nfn main() {\n    let p = P(q: Q(a: 1), b: 2)\n    let r = p\n    assert(p.b == r.b)\n}\n",
     );
 }
+
+#[test]
+fn arguments_for_a_type_without_parameters() {
+    check_cases(r##"
+=== primitive | E0006 & built-in type `i64` does not take type arguments
+fn main() { let a: i64[Str] = 1
+ let _ = a }
+=== unknown_argument | E0006 & built-in type `Str` does not take type arguments
+fn f(a: Str[Nope]) {}
+fn main() { f("a") }
+=== inside | E0006 & built-in type `bool` does not take type arguments
+type P { a: List[bool[4]] }
+fn main() {}
+=== call | E0006 & built-in type `i64` does not take type arguments
+fn main() { let a = i64[Str].max_value()
+ let _ = a }
+=== call_on_str | E0006 & built-in type `Str` does not take type arguments
+fn main() { let a = Str[i64].try_from_utf8("a".as_bytes())
+ let _ = a }
+=== associated | E0006 & associated type `Item` does not take type arguments
+trait T {
+    type Item
+    fn m(self) -> Self.Item
+}
+impl T for i64 {
+    type Item = i64
+    fn m(self) -> Self.Item[Nope] { 1 }
+}
+fn main() { let _ = 1.m() }
+=== of_a_parameter | E0006 & associated type `Item` does not take type arguments
+fn f[I: Iter](it: I, first: I.Item[Str]) {}
+fn main() { f([1][..].iter(), 2) }
+=== impl_target | E0016 & not for one with certain type arguments
+trait T { fn m(self) }
+impl T for i64[Str] { fn m(self) {} }
+fn main() { 1.m() }
+"##);
+}

@@ -319,6 +319,11 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             && self.peek_expr_type(base).is_ok_and(|ty| self.mono.program_method(self.mod_id, &ty, method).is_some())
     }
 
+    /// True if `name` is `i64` or the like, and no variable.
+    pub(in crate::check) fn names_primitive(&self, name: &str) -> bool {
+        Ty::from_primitive_name(name).is_some() && self.lookup_local(name).is_none() && !self.capture_map.contains_key(name)
+    }
+
     /// True if `name(..)` calls a local, or a function that the program declares.
     pub(super) fn names_function(&self, name: &str) -> bool {
         let ty = match self.lookup_local(name) {

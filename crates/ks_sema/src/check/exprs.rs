@@ -127,6 +127,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             ExprKind::Try(inner) => self.check_try_expr(inner, span),
             ExprKind::Ident(name) => self.check_ident_expr(expr, name, expected, span),
             ExprKind::TypeApp { qualifier, name, type_args } => {
+                if qualifier.is_none() && self.names_primitive(name) {
+                    return Err(super::mono::built_in_with_args(name, span));
+                }
                 // Uppercase comptime constant array indexing (`SQUARES[5usize]`) parses as `TypeApp`.
                 if type_args.len() == 1
                     && let Some((Ty::Array { elem, len }, crate::comptime::ComptimeVal::Array(elems))) =
@@ -766,6 +769,12 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         expected: Option<&Ty>,
         span: Span,
     ) -> Result<HirExpr, SemaError> {
+        // `i64[Str].max_value()`: a name in lower case looks like a list.
+        if let ExprKind::Ident(name) = &base.kind
+            && self.names_primitive(name)
+        {
+            return Err(super::mono::built_in_with_args(name, span));
+        }
         if let ExprKind::Ident(name) = &base.kind
             && let Some(known) = self.known_table_element(name, index, span)?
         {

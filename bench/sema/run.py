@@ -193,9 +193,9 @@ sync.Rc[i64]|sync.nothing|sync.channel|Arc[i64]|Rc[i64]|Deque[i64]|List[i64]|Lis
 Local|Local[i64]|One|One[i64]|One[Slice[i64]]|One[Nope]|One[4]|Wrong|List[Wrong]|Odd|Sized[3]|Sized[i64]|Tree|Endless|Choice|Alias|main|LEN
 Slice|Slice[i64]|Slice[i64, i64]|Slice[4]|Slice[Slice[i64]]|Slice[Local]|SliceMut[Str]|List[Slice[i64]]|Option[Slice[i64]]|Box[Slice[u8]]
 Array[i64, 4]|Array[i64]|Array|Array[4, i64]|Array[i64, Nope]|Array[i64, i64]|Array[i64, LEN]|Array[Slice[i64], 2]|Array[i64, shapes.LIMIT]
-Simd[f32, 8]|Simd[f32, 3]|Simd[bool, 4]|Simd[Local, 4]|Simd[usize, 128]|Mask[i32, 4]|Mask[Str, 4]|Simd[Box[fn()], 4]|Simd[f32]|i64[i64]|Str[i64]
+Simd[f32, 8]|Simd[f32, 3]|Simd[bool, 4]|Simd[Local, 4]|Simd[usize, 128]|Mask[i32, 4]|Mask[Str, 4]|Simd[Box[fn()], 4]|Simd[f32]|i64[i64]|Str[i64]|i64[Nope]|Str[Nope]|List[bool[4]]|Never[i64]
 (i64, Str)|(i64, Nope)|(Slice[i64], i64)|((i64, Point), Hidden)|*i64|*Nope|*Slice[i64]|fn(i64) -> Str|fn(Nope)|fn() -> Nope|Box[fn(i64) -> i64]
-Box[fn() + Sendable]|List[fn() + Sync]|List[fn() + Sendable + Sync]|Option[fn()]|extern "C" fn(i64) -> i64|extern "C" fn(Str)|Self|Self.Item|T|Local.Item
+Box[fn() + Sendable]|List[fn() + Sync]|List[fn() + Sendable + Sync]|Option[fn()]|extern "C" fn(i64) -> i64|extern "C" fn(Str)|Self|Self.Item|T|Local.Item|Self[i64]|Self.Item[i64]|T[i64]|T.Item[Nope]|Local.Item[i64]
 MutexGuard[i64]|sync.MutexGuard[i64]|Chars|Option[Chars]|List[List[Option[(i64, Array[Point, 2])]]]|Result[Nope, Never]|Region""".replace('\n', '|').split('|')
 PLACES = ['fn f(a: {}) {{}}', 'fn f(a: i64, b: {}, c: Nope) {{}}', 'fn f() -> {} {{ loop {{}} }}', 'type P {{ a: i64, pub b: {} }}', 'enum E {{ A, B(i64, {}) }}', 'enum E {{ A(b: {}) }}',
           'impl Local {{\n    fn m(self, a: {}) {{}}\n}}', 'impl Local {{\n    pub fn m() -> {} {{ loop {{}} }}\n}}', 'extern "C" fn f(a: {})', 'extern "C" fn f() -> {}',
@@ -206,7 +206,7 @@ fn f(Some: i64) {}|type P[T, U, T] { a: T }|type P[Self] { a: i64 }|enum E[f16] 
 trait R[T] {}|trait R { type A; type A }|trait R {\\n    type i64\\n}|trait R {\\n    fn m(self)\\n    fn m(self)\\n}|trait R {\\n    type A\\n    fn m[A](self)\\n}
 trait R {\\n    fn m[T, T](self)\\n}|trait R {\\n    fn m(self, a: i64, a: i64)\\n}|impl Local {\\n    fn m[T, T](self) {}\\n}|impl[T] One[T] {\\n    fn m[T](self) {}\\n}
 impl[T, T] One[T] {\\n    fn m(self) {}\\n}|impl[u8] One[u8] {}|impl Local {\\n    fn m(self, a: i64, a: i64) {}\\n}|impl Local {\\n    fn m[Str](self) {}\\n}|fn f[T: Nope](a: T) {}""".replace('\n', '|').replace('\\n', '\n').split('|')
-MAINS = ['fn main() {}'] * 5 + ['fn main() -> i64 { 1 }', 'fn main(a: Nope) {}', 'fn main[T]() {}', 'fn main() -> () {}', 'fn main() -> Never { loop {} }']
+MAINS = ['fn main() {}'] * 5 + ['fn main() -> i64 { 1 }', 'fn main(a: Nope) {}', 'fn main[T]() {}', 'fn main() -> () {}', 'fn main() -> Never { loop {} }', 'fn main() -> Never[i64] { loop {} }']
 FIXTURE = """use shapes
 use shapes.Point
 use shapes.area
