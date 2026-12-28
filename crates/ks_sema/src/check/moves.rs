@@ -5,6 +5,7 @@ use ks_syntax::{Expr, ExprKind, Span};
 
 use crate::hir::*;
 
+use super::modules::PRELUDE_MOD;
 use super::{err, FnChecker, SemaError};
 
 /// A loop around the current statement.
@@ -106,6 +107,12 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 span,
             );
             return Err(self.or_derive_copy(e, &self.locals[local_id].ty));
+        }
+        // Its memory is there until its block ends: what points into it has no loan that a move would end.
+        if self.mod_id != PRELUDE_MOD && self.std_item(&self.locals[local_id].ty) == Some(LangItem::Region) {
+            let mut e = err(format!("region escape: region `{}` cannot be moved: its memory is freed when its block ends", self.locals[local_id].name), span);
+            e.hint = Some("lend it with `&`, to a parameter `inout r: Region`".into());
+            return Err(e);
         }
         Ok(())
     }

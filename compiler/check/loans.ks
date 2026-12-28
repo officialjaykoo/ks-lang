@@ -1393,7 +1393,7 @@ impl Loans {
         if !is_right { return false }
         if self.gone { self.now = move skipped } else { let _ = join(&self.now, skipped[..]) }
         self.gone = false
-        self.set_val(e.b, result[..])
+        if v.holds_view(&h, s, e.c) { self.set_val(e.b, result[..]) }
         true
     }
 
@@ -1536,7 +1536,14 @@ impl Checker {
     pub fn check_loans(inout self, inout h: Heads, s: Sources) -> bool {
         let notes = h.notes
         h.notes = false
+        self.flow.views.has_regions = !self.opened.is_empty()
         self.flow.build(&h, s, self.body, false)
+        let has_regions = self.flow.views.has_regions
+        self.flow.views.has_regions = false
+        if has_regions && !self.check_regions(&h, s) {
+            h.notes = notes
+            return false
+        }
         self.loans.in_drop = self.is_in_drop(&h, s)
         if !self.loans.check(&h, s, self.body, &self.flow.made, &self.flow.views) {
             match self.loans.error {
@@ -1570,7 +1577,8 @@ impl Checker {
             }
         }
         h.notes = notes
-        if self.flow.views.asks { h.ask_later(Question.Owns, types.UNIT) }
+        // In an instance other values may point into a region.
+        if self.flow.views.asks || (has_regions && self.varies) { h.ask_later(Question.Owns, types.UNIT) }
         self.loans.error.is_none()
     }
 }

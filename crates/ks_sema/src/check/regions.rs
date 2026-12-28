@@ -14,7 +14,6 @@
 //! written through it to the value it came from, so those edges go both ways.
 
 use std::cell::RefCell;
-use std::collections::hash_map::Entry;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
@@ -524,30 +523,29 @@ impl<'c> RegionCheck<'c, '_, '_> {
     // ---- result ----
 
     fn solve(self) -> Result<(), SemaError> {
-        // For each node, the regions it may point into and the use that brought each there.
-        let mut reach: Vec<HashMap<usize, Span>> = vec![HashMap::new(); self.ids.len()];
-        let mut next: HashMap<usize, Vec<(usize, Span)>> = HashMap::new();
-        for (from, to, span) in &self.edges {
-            next.entry(*from).or_default().push((*to, *span));
+        // For each node, the regions it may point into.
+        let mut reach: Vec<HashSet<usize>> = vec![HashSet::new(); self.ids.len()];
+        let mut next: HashMap<usize, Vec<usize>> = HashMap::new();
+        for (from, to, _) in &self.edges {
+            next.entry(*from).or_default().push(*to);
         }
         for (i, r) in self.regions.iter().enumerate() {
             let var = Node::Var(CaptureRoot::Local { body: r.body, id: r.local });
             let Some(&start) = self.ids.get(&var) else {
                 continue;
             };
-            reach[start].insert(i, Span::new(0, 0));
+            reach[start].insert(i);
             let mut todo = vec![start];
             while let Some(from) = todo.pop() {
-                for (to, span) in next.get(&from).into_iter().flatten() {
-                    if let Entry::Vacant(e) = reach[*to].entry(i) {
-                        e.insert(*span);
+                for to in next.get(&from).into_iter().flatten() {
+                    if reach[*to].insert(i) {
                         todo.push(*to);
                     }
                 }
             }
         }
         for (node, region, span) in &self.leaving {
-            if reach[*node].contains_key(region) {
+            if reach[*node].contains(region) {
                 let name = self.region_name(*region);
                 return Err(err(
                     format!("region escape: a value that may point into region `{name}` cannot leave the region block"),
@@ -555,25 +553,27 @@ impl<'c> RegionCheck<'c, '_, '_> {
                 ));
             }
         }
-        // Ordered, so that the same error is reported every time: the first in the source.
-        let mut found: BTreeSet<(usize, usize, &str, usize)> = BTreeSet::new();
-        for (node, id) in &self.ids {
-            let Node::Var(CaptureRoot::Local { body, id: local }) = node else {
+        // Of all variables that may keep something, the one in the first use that brings it there.
+        let nodes: HashMap<usize, &Node> = self.ids.iter().map(|(n, i)| (*i, n)).collect();
+        let mut found: BTreeSet<(usize, usize, usize, usize, usize)> = BTreeSet::new();
+        for (from, to, span) in &self.edges {
+            let Node::Var(CaptureRoot::Local { body, id: local }) = nodes[to] else {
                 continue;
             };
-            let (locals, depths) = self.bodies[body];
-            for (region, span) in &reach[*id] {
+            let (_, depths) = self.bodies[body];
+            for region in &reach[*from] {
                 let r = &self.regions[*region];
                 // A closure that gets a value from a region around its call returns before that
                 // region ends, so only regions opened inside the closure count.
                 if r.depth > depths[*local] && self.is_inside(r.body, *body) {
-                    found.insert((span.start, span.end, &locals[*local].name, *region));
+                    found.insert((span.start, span.end, *body, *local, *region));
                 }
             }
         }
-        let Some((start, end, var, region)) = found.pop_first() else {
+        let Some((start, end, body, local, region)) = found.pop_first() else {
             return Ok(());
         };
+        let var = &self.bodies[&body].0[local].name;
         let name = self.region_name(region);
         let var = if var.starts_with("__") { "a temporary value".to_string() } else { format!("`{var}`") };
         Err(err(

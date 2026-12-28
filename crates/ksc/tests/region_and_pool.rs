@@ -702,3 +702,20 @@ fn main() {
     );
     assert_eq!(out.trim(), "15");
 }
+
+/// What points into a region has no loan that a move would end, so a region that moved away would leave freed memory behind.
+#[test]
+fn a_region_cannot_be_moved_away() {
+    for (name, body) in [
+        ("to_a_function", "eat(move r)"),
+        ("to_a_variable", "{ let k = move r }"),
+        ("to_a_closure", "{ let f = fn[move r]() { let _ = r.chunk_count() }\n f() }"),
+    ] {
+        let src = format!(
+            "use std.mem.Region\nfn eat(move r: Region) {{}}\nfn main() {{ region r {{ let id = r.alloc_id(5)\n {body}\n region q {{ let _ = q.get(id) }} }} }}\n"
+        );
+        expect_err(&format!("region_moved_{name}"), &src, "region `r` cannot be moved");
+    }
+    let out = run_ks("region_lent", "use std.mem.Region\nfn fill(inout r: Region) -> i64 { let id = r.alloc_id(5)\n r.get(id) }\nfn main() { region r { BlockingIo.new().println(f\"{fill(&r)}\".to_string().as_str()) } }\n");
+    assert_eq!(out.trim(), "5");
+}

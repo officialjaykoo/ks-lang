@@ -160,6 +160,13 @@ pub enum Wrong {
     LockedCall, // `name` holds the lock; `number` is 0 for a `Mutex` and 1 for an `RwLock`
     DropWaits,
     // Of `check/spawn.ks`. `other` is the function or method.
+    RegionCount, RegionTypes, // `name`, `number` is needed, `other` is there
+    RegionTypeArg, // `name`
+    RegionDrops, // `ty`
+    RegionNoId, // `name`
+    RegionMoves, // `name`
+    RegionLeaves, // `other` is the region
+    RegionKeeps, // `name` is outside of the region `other`
     SpawnCount, // `number`
     SpawnNoClosure,
     SpawnInout, // `name`
@@ -533,6 +540,14 @@ pub fn may_follow(kind: Wrong) -> bool {
         Wrong.MayChange => false,
         Wrong.NotSureMarker => false,
         Wrong.CapturedNoMarker => false,
+        Wrong.RegionCount => false,
+        Wrong.RegionTypes => false,
+        Wrong.RegionTypeArg => false,
+        Wrong.RegionDrops => false,
+        Wrong.RegionNoId => false,
+        Wrong.RegionMoves => false,
+        Wrong.RegionLeaves => false,
+        Wrong.RegionKeeps => false,
         Wrong.SpawnCount => false,
         Wrong.SpawnNoClosure => false,
         Wrong.SpawnInout => false,

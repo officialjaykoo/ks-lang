@@ -95,7 +95,8 @@ impl Loans {
             if self.gone { return true }
         }
         self.store_args(&h, s, body, &a, &v, args[..])
-        if out == NONE { return true }
+        // A raw pointer or an id has a number only for the check of regions.
+        if out == NONE || !v.holds_view(&h, s, of.ret) { return true }
         let is_exclusive = v.is_exclusive(&h, s, of.ret)
         // A place that can change is in no argument that is only read, and std lends elements of the first argument, never of a key.
         let is_changing_place = is_exclusive && types.is_place(h.pool.item(of.ret).kind)

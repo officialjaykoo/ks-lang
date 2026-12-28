@@ -97,7 +97,7 @@ impl Checker {
     }
 
     // The type of an expression, or `ERROR` if it has an error, which nobody hears of. Nothing else is left of the check.
-    fn type_of(inout self, inout h: Heads, s: Sources, f: File, id: u32) -> Result[u32, Fail] {
+    pub fn type_of(inout self, inout h: Heads, s: Sources, f: File, id: u32) -> Result[u32, Fail] {
         let (at, flags, is_open, count) = (self.counts(), self.flags, self.is_open, h.error_count())
         let pending = self.pending
         self.flags |= check.IN_PEEK
@@ -473,7 +473,9 @@ impl Checker {
                 if c.types > 0 { return Err(self.wrong_name(Wrong.NoTypeArgs, node, c.name)) }
                 return Ok(done)
             }
-            if self.is_special(h, c, ty) { return Err(Fail.Open) }
+            if lang == names.REGION && ((c.name >= names.ALLOC && c.name <= names.ALLOC_SLICE) || c.name == names.GET || c.name == names.SET_METHOD) {
+                return self.region_call(&h, s, f, c, method, ty, made, before)
+            }
             match self.format_call(&h, s, f, c, made, before)? {
                 Some(done) => return Ok(done),
                 None => {}
@@ -551,14 +553,6 @@ impl Checker {
         item.a == h.decls.std_item(names.MAP) || item.a == h.decls.std_item(names.SET)
     }
 
-    // Whether the compiler has rules of its own for a method of std.
-    fn is_special(self, h: Heads, c: Written, ty: u32) -> bool {
-        let item = h.pool.item(ty)
-        if item.kind != Kind.Declared || h.decls.module(h.decls.rows[checked item.a.to_usize()]) != STD { return false }
-        if c.name >= names.START && c.name <= names.ALLOC_SLICE { return true }
-        (c.name == names.GET || c.name == names.SET_METHOD) && h.decls.rows[checked item.a.to_usize()].name == names.REGION
-    }
-
     // The method of std that looks for a `String` with the `Str` that is given, or `NONE`. Without it the caller had to make a `String`.
     fn by_text(inout self, inout h: Heads, s: Sources, f: File, c: Written, item: types.Item) -> Result[u32, Fail] {
         if c.count != 1 || c.name < names.GET || c.name > names.CONTAINS || item.kind != Kind.Declared { return Ok(NONE) }
@@ -587,7 +581,7 @@ impl Checker {
     }
 
     // The same for a method that has type parameters of its own. What is in front of the `.` has to be there before the arguments.
-    fn call_with_own(inout self, inout h: Heads, s: Sources, f: File, c: Written, called: Method, ty: u32, made: u32, before: Counts, want: u32) -> Result[u32, Fail] {
+    pub fn call_with_own(inout self, inout h: Heads, s: Sources, f: File, c: Written, called: Method, ty: u32, made: u32, before: Counts, want: u32) -> Result[u32, Fail] {
         var method = called
         let base = self.waiting.len()
         let receiver = self.receiver(&h, s, f, c, self.kind_of_self(h, s, method.row), made, before)

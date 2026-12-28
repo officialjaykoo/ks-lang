@@ -246,7 +246,7 @@ impl Checker {
     }
 
     // The statements that wait from `base` on run at the start of a block.
-    fn put_first(inout self, base: usize, block: u32) {
+    pub fn put_first(inout self, base: usize, block: u32) {
         let at = self.body.node(block).a
         for i in 0..self.body.number(at + 1) { self.waiting.push(self.body.number(at + 2 + i)) }
         let start = self.push_extra(self.body.number(at))
@@ -271,7 +271,7 @@ impl Checker {
     }
 
     // The function with one type argument, or none if that is `NONE`.
-    fn method_with(self, inout h: Heads, method: u32, of: u32) -> u32 {
+    pub fn method_with(self, inout h: Heads, method: u32, of: u32) -> u32 {
         h.pool.start()
         if of != NONE { h.pool.push(of) }
         h.pool.end(Kind.FnItem, method)

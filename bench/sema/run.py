@@ -88,10 +88,6 @@ def mistake(error):
     return re.match(r'ParseError \{ code: "\w+", message: "(?:[^"\\]|\\.)*"', error[2])[0]
 
 
-# The errors of job 22, about regions. A body can be checked without them, but Rust has no other error about loans in it then.
-LATER = {'E0035'}
-
-
 def is_flow(error):
     """Whether it is about what happened to a value before. Rust looks for these in each statement, and KS once a body has no other error."""
     return is_loan(error) or bool(re.search(r'code: "E0011", message: "(use of |cannot partially |cannot assign to |`\w+` is moved here)', error[2]))
@@ -100,14 +96,13 @@ def is_flow(error):
 def is_loan(error):
     """Whether it is about a view and what it borrows from. Rust finds only the first one of a function."""
     return code_of(error) in {'E0010', 'E0040', 'E0041'} or bool(re.search(
-        r'message: "(cannot (return|leave) a second-class view of|a closure passed to another function cannot store a view|.*closure cannot (return a view of a value it captured with|borrow outer variables: it captured a `Str`))', error[2]))
+        r'message: "(region escape: (a value|a temporary value|`\w+`) |cannot (return|leave) a second-class view of|a closure passed to another function cannot store a view|.*closure cannot (return a view of a value it captured with|borrow outer variables: it captured a `Str`))', error[2]))
 
 
 def difference(ks, rust):
     """What is different, or None, and how many errors of Rust are open.
 
-    In a `typed` or `open` area an error of `LATER` is open, and Rust stops a statement there: KS may have more errors in it. The same
-    goes for an error of `is_flow` if KS has one of another kind in that body."""
+    An error of `is_flow` is open if KS has one of another kind in that body. Rust stops a statement there: KS may have more errors in it."""
     if ks.modules != rust.modules:
         return f'modules: KS {ks.modules}, Rust {rust.modules}', 0
     size = {f: max(b for _, _, g, _, b in ks.areas if g == f) for _, _, f, _, _ in ks.areas}
@@ -120,8 +115,7 @@ def difference(ks, rust):
         if any(int(end) > size.get(file, int(end)) for end in re.findall(r'span: Span \{ start: \d+, end: (\d+)', text)):
             return f'a place that is not in its file: {e}', 0
         areas = area_of(file, at)
-        is_later = code_of(e) in LATER and any(x[0] != 'done' for x in areas)
-        is_later |= is_flow(e) and any(x in other for x in areas)
+        is_later = is_flow(e) and any(x in other for x in areas)
         # Rust looks for moves behind a `defer` and for loans in one pass, and KS for all moves first.
         is_later |= is_loan(e) and any('is moved here, but' in k[2] and set(areas) & set(area_of(k[0], k[1])) for k in ks.errors)
         is_open[e] = is_later or any(x[0] == 'open' for x in areas)
@@ -133,9 +127,9 @@ def difference(ks, rust):
     missing = [e for e in rust.errors if e not in known]
     # Of two errors in one place the first counts: it can be one of a statement that Rust stopped earlier.
     extra = {e[:2] for e in ks.errors if e not in is_open and moved.intersection(area_of(e[0], e[1]))}
-    # That a variable cannot change is said once: in KS at the first place, which Rust may not reach behind an error of `LATER`.
+    # That a variable cannot change is said once: in KS at the first place, which Rust may not reach behind an error of `is_flow`.
     immutable = lambda e: re.findall(r'"cannot (?:pass immutable|mutate immutable(?: binding)?|call mutating method `\w+` on immutable) `(\w+)`', e[2])
-    stops = [(e[1], area) for e in rust.errors if code_of(e) in LATER or is_flow(e) for area in area_of(e[0], e[1])]
+    stops = [(e[1], area) for e in rust.errors if is_flow(e) for area in area_of(e[0], e[1])]
     told = [(name, area, e[1]) for e in ks.errors if e[:2] in extra for name in immutable(e) for area in area_of(e[0], e[1]) if any(at <= e[1] and area == a for at, a in stops)]
     # So is any other mistake that a body says once.
     said = [(mistake(e), area, e[1]) for e in ks.errors if e[:2] in extra for area in area_of(e[0], e[1]) if any(at <= e[1] and area == a for at, a in stops)]
@@ -1829,6 +1823,173 @@ def spawn_programs():
     return texts
 
 
+REGION_FIXTURE = """use std.mem.Region
+use std.mem.RegionBox
+use std.mem.RegionId
+use std.rc.Rc
+type Kept { p: *i64, n: i64 }
+type Pair[T] { a: T, b: i64 }
+type Node { next: Option[RegionId[i64]], n: i64 }
+fn is_so() -> bool { true }
+fn look[T](x: T) -> bool { true }
+fn put_ptr(inout to: *i64, p: *i64) { to = p }
+fn put_kept(inout to: Kept, p: *i64) { to.p = p }
+fn put_id(inout to: List[RegionId[i64]], move id: RegionId[i64]) { to.push(move id) }
+fn put[T: Copy](inout to: T, x: T) { to = x }
+fn both[T](inout x: T, inout y: T) { swap(&x, &y) }
+fn make(inout r: Region, n: i64) -> RegionId[i64] { r.alloc_id(n) }
+fn one[T](move x: T) -> List[T] { var made = List[T].new()
+made.push(move x)
+made }
+fn sum(xs: Slice[i64]) -> i64 { 1 }
+fn fill(xs: SliceMut[i64], x: i64) {}
+fn keep_region(move r: Region) {}
+fn first(p: *i64, q: *i64) -> *i64 { p }
+fn run(f: fn() -> bool) -> bool { f() }
+fn with(p: *i64, f: fn(*i64) -> bool) -> bool { f(p) }
+fn made[T: Copy](x: T, inout r: Region) -> T { let id = r.alloc_id(move x)
+r.get(id) }
+"""
+
+
+class InRegion:
+    """Functions with `region` blocks, what points into them, and ways out."""
+
+    # The value of a new variable of each type, without a region.
+    EMPTY = {'i64': '1', '*i64': 'Ptr[i64].null()', 'RegionId[i64]': 'RegionId[i64].invalid()', 'List[RegionId[i64]]': 'List[RegionId[i64]].new()', 'List[*i64]': 'List[*i64].new()',
+             'Kept': 'Kept(p: Ptr[i64].null(), n: 1)', 'Option[*i64]': 'None', 'Slice[i64]': '[1, 2][..]', 'Node': 'Node(next: None, n: 1)', 'Pair[*i64]': 'Pair(a: Ptr[i64].null(), b: 1)',
+             '(*i64, i64)': '(Ptr[i64].null(), 1)', 'List[i64]': 'one(1)', 'usize': '1usize', 'List[usize]': 'List[usize].new()'}
+
+    def __init__(self, r):
+        self.r, self.scopes, self.count, self.closed, self.loops = r, [], 0, False, 0
+
+    def of(self, ty, changes=False):
+        known = [v[0] for scope in self.scopes for v in scope if v[1] == ty and (v[2] or not changes)]
+        return self.r.choice(known) if known else None
+
+    def pick(self, *options):
+        return self.r.choice([o for o in options if o] or [''])
+
+    def value(self, ty, depth=2):
+        r, again = self.r, lambda t=ty: self.value(t, depth - 1)
+        known, reg, box, ids = self.of(ty), self.of('Region', True), self.of('RegionBox[i64]'), self.of('RegionId[i64]')
+        copied = f'{known}.copy()' if known and (ty == 'RegionId[i64]' or ty.startswith('List')) else known if ty not in ('Kept', 'Node') else f'move {known}' if known and not self.closed and r.random() < 0.2 else None
+        if not depth:
+            return copied or self.EMPTY[ty]
+        kept, ps, cells, some, pair, nested = self.of('Kept'), self.of('List[*i64]'), self.of('SliceMut[i64]', True), self.of('Option[*i64]'), self.of('(*i64, i64)'), self.of('Pair[*i64]')
+        if ty == '*i64':
+            return self.pick(copied, copied, *[box and f'{box}.as_ptr()'] * 3, kept and f'{kept}.p', ps and f'{ps}[checked 0]', reg and f'{reg}.alloc({again("i64")}).as_ptr()', cells and f'ptr_of(&{cells}[checked 0])', pair and f'{pair}.0',
+                             nested and f'{nested}.a', known and f'first({again()}, {again()})', f'(if is_so() {{ {again()} }} else {{ {again()} }})', some and f'{some}.unwrap()') or self.EMPTY[ty]
+        if ty == 'RegionId[i64]':
+            node = self.of('Node')
+            return self.pick(copied, copied, *[reg and f'{reg}.alloc_id({again("i64")})'] * 2, reg and f'make(&{reg}, 2)', self.of('List[RegionId[i64]]') and f'{self.of("List[RegionId[i64]]")}[checked 0].copy()', node and f'{node}.next.copy().unwrap()') or self.EMPTY[ty]
+        if ty == 'i64':
+            xs = self.of('Slice[i64]')
+            return self.pick('2', copied, box and f'{box}.get()', box and f'{box}.value() + 1', reg and ids and f'{reg}.get({ids})', cells and f'{cells}[checked 1]', xs and f'sum({xs})', reg and f'made(3, &{reg})', kept and f'{kept}.n')
+        if ty == 'Slice[i64]':
+            return self.pick(copied, cells and f'{cells}[..]', cells and f'{cells}.as_slice()', reg and f'{reg}.alloc_slice(3usize, 1).as_slice()') or self.EMPTY[ty]
+        if ty == 'usize':
+            ptr = self.of('*i64')
+            return self.pick(copied, ptr and f'{ptr}.addr()') or self.EMPTY[ty]
+        return self.pick(copied, {'Kept': f'Kept(p: {again("*i64")}, n: {again("i64")})', 'Option[*i64]': f'Some({again("*i64")})', 'Node': f'Node(next: Some({again("RegionId[i64]")}), n: 1)',
+                                  'Pair[*i64]': f'Pair(a: {again("*i64")}, b: 2)', '(*i64, i64)': f'({again("*i64")}, {again("i64")})', 'List[*i64]': f'one({again("*i64")})',
+                                  'List[RegionId[i64]]': f'one({again("RegionId[i64]")})'}.get(ty)) or self.EMPTY[ty]
+
+    def new(self, ty, value, is_var=None):
+        self.count += 1
+        is_var = self.r.random() < 0.6 if is_var is None else is_var
+        self.scopes[-1].append((f'v{self.count}', ty, is_var))
+        return f'{"var" if is_var else "let"} v{self.count}{f": {ty}" if value in self.EMPTY.values() or self.r.random() < 0.5 else ""} = {value}'
+
+    def change(self):
+        ty = self.r.choice(list(self.EMPTY))
+        to, other, ids, ps = self.of(ty, True), self.of(ty, True), self.of('List[RegionId[i64]]', True), self.of('List[*i64]', True)
+        ptr, kept, node, box, reg, cells = self.of('*i64', True), self.of('Kept', True), self.of('Node', True), self.of('RegionBox[i64]', True), self.of('Region', True), self.of('SliceMut[i64]', True)
+        id = self.of('RegionId[i64]')
+
+        def v(ty):
+            text = self.value(ty)
+            return text if text != to else self.EMPTY[ty]
+        return self.pick(*[to and f'{to} = {v(ty)}'] * 3, ids and f'{ids}.push({v("RegionId[i64]")})', ids and f'put_id(&{ids}, {v("RegionId[i64]")})', ps and f'{ps}.push({v("*i64")})', ptr and f'put_ptr(&{ptr}, {v("*i64")})',
+                         kept and f'{kept}.p = {v("*i64")}', kept and f'put_kept(&{kept}, {v("*i64")})', node and f'{node}.next = Some({v("RegionId[i64]")})', box and f'{box}.set({v("i64")})', box and f'{box}.value_mut() = 3',
+                         reg and id and f'{reg}.set({id}, {v("i64")})', cells and f'fill({cells}, {v("i64")})', cells and f'{cells}[checked 0] = {v("i64")}', ptr and f'put(&{ptr}, {v("*i64")})',
+                         to and other and to != other and f'both(&{to}, &{other})', reg and self.r.random() < 0.03 and f'keep_region(move {reg})') or 'let _ = is_so()'
+
+    def closure(self, params='', given=()):
+        """One that gives a `bool`, and changes at most one variable."""
+        r, scopes, closed, loops = self.r, self.scopes, self.closed, self.loops
+        changed = r.choice([v for s in scopes for v in s if v[2]] or [None])
+        self.scopes = [[(n, t, bool(changed) and n == changed[0]) for n, t, _ in s if t != 'fn'] for s in scopes] + [list(given)]
+        self.closed, self.loops = True, 0
+        lines = ''.join((self.change() if r.random() < 0.8 else self.stmt(0)) + '\n' for _ in range(r.randint(1, 2)))
+        self.scopes, self.closed, self.loops = scopes, closed, loops
+        return f'fn{f"[&{changed[0]}]" if changed else ""}({params}) -> bool {{ {lines}is_so() }}'
+
+    def block(self, depth, given=(), most=4, tail=None):
+        self.scopes.append(list(given))
+        text = ''.join(self.stmt(depth) + '\n' for _ in range(self.r.randint(1, most)))
+        if tail:
+            text += self.value(tail) + '\n'
+        self.scopes.pop()
+        return f'{{ {text} }}'
+
+    def in_region(self, depth, tail=None):
+        self.count += 1
+        return f'region r{self.count} {self.block(depth, [(f"r{self.count}", "Region", True)], 5, tail)}'
+
+    def stmt(self, depth):
+        r, kind = self.r, self.r.random()
+        reg = self.of('Region', True)
+        if reg and kind < 0.2:
+            made = r.choice([('RegionBox[i64]', f'{reg}.alloc({self.value("i64")})'), ('SliceMut[i64]', f'{reg}.alloc_slice(4usize, {self.value("i64")})'), ('RegionId[i64]', f'{reg}.alloc_id({self.value("i64")})')])
+            return self.new(*made)
+        if kind < 0.36:
+            ty = r.choice(list(self.EMPTY))
+            return self.new(ty, self.value(ty))
+        if kind < 0.6 or not depth:
+            return self.change()
+        if kind < 0.72:
+            return self.in_region(depth - 1)
+        if kind < 0.8:
+            ty = r.choice(['i64', 'i64', 'i64', '*i64', 'RegionId[i64]', 'Kept', 'usize', 'List[RegionId[i64]]'])
+            return self.new(ty, self.in_region(depth - 1, ty))
+        if kind < 0.85:
+            return f'if is_so() {self.block(depth - 1)}' + (f' else {self.block(depth - 1)}' if r.random() < 0.4 else '')
+        if kind < 0.9:
+            self.loops += 1
+            text = f'while is_so() {self.block(depth - 1)}'
+            self.loops -= 1
+            return text
+        if kind < 0.93 and self.loops:
+            return f'if is_so() {{ {r.choice(["break", "continue"])} }}'
+        fn = self.of('fn')
+        if fn and r.random() < 0.5:
+            return f'let _ = {fn}()'
+        if r.random() < 0.4:
+            return f'let _ = with({self.value("*i64")}, {self.closure("p: *i64", [("p", "*i64", False)])})'
+        if r.random() < 0.4:
+            return f'let _ = run({self.closure()})'
+        text = self.closure()
+        self.count += 1
+        self.scopes[-1].append((f'f{self.count}', 'fn', False))
+        return f'let f{self.count} = {text}'
+
+    def function(self, number):
+        self.scopes, self.count = [[]], 0
+        params = ', '.join(f'inout {name}: {ty}' for name, ty in [('a', 'Kept'), ('b', '*i64'), ('c', 'List[RegionId[i64]]'), ('q', 'Region')] if self.r.random() < 0.3 and not self.scopes[0].append((name, ty, True)))
+        lines = [self.new(ty, self.EMPTY[ty], True) for ty in self.r.sample(list(self.EMPTY), 2)]
+        lines += [self.in_region(2) if i == 0 else self.stmt(2) for i in range(self.r.randint(1, 3))]
+        return f'fn f{number}({params}) {{ ' + '\n'.join(lines) + '\n}'
+
+
+def region_programs():
+    r = random.Random(23)
+    texts = {}
+    for i in range(1200):
+        texts[f'bench/sema/modules/region{i:05}.ks'] = REGION_FIXTURE + '\n'.join(InRegion(r).function(n) for n in range(4)) + '\nfn main() {}\n'
+    return texts
+
+
 def loan_programs():
     """Short functions, as Rust shows only the first error about loans in each."""
     r = random.Random(20)
@@ -3134,6 +3295,7 @@ def inputs_of(mutants):
     inputs['loans'] = loan_programs()
     inputs['insides'] = inside_programs()
     inputs['spawns'] = spawn_programs()
+    inputs['regions'] = region_programs()
     inputs['matches'] = match_programs()
     inputs['methods'] = method_programs()
     inputs['generics'] = generic_programs()

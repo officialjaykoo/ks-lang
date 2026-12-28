@@ -26,6 +26,8 @@ use check.hir
 use check.hir.Body
 use check.hir.Local
 use check.hir.Op
+use check.regions
+use check.regions.Opened
 use check.instances
 use check.instances.Instances
 use check.iters
@@ -271,6 +273,8 @@ pub type Checker {
     pub first_inner: u32,
     // The locals of closures that captured something, each with the local that it was.
     pub outer: List[(u32, u32)],
+    // The regions that it opens.
+    pub opened: List[Opened],
     pub is_open: bool,
     // The body calls a function of std with a type parameter. That can need more than the bounds say, which is an error of the head.
     pub asks_std: bool,
@@ -403,7 +407,7 @@ impl Checker {
             starts_once: false,
             runs_once: false,
             first_inner: 0,
-            outer: List.new(),
+            outer: List.new(), opened: List.new(),
             is_open: false,
             asks_std: false,
             is_again: false,
@@ -438,6 +442,7 @@ impl Checker {
         self.starts_once = false
         self.runs_once = false
         self.outer.clear()
+        self.opened.clear()
         self.is_open = false
         self.asks_std = false
         self.pending = None
@@ -894,6 +899,7 @@ impl Checker {
             if self.has_own_drop(h, self.ty(at)) { return Err(self.cannot_move(&h, s, id, how, place)?) }
         }
         if self.op(at) != Op.Local || !self.take(self.body.nodes[checked at.to_usize()].a) { return Err(self.cannot_move(&h, s, id, how, place)?) }
+        self.check_stays(h, s, self.body.nodes[checked at.to_usize()].a, place)?
         Ok(self.add(Op.Move, id, if how == moves.AS_VALUE { hir.IS_UNMARKED } else { 0 }, ty, tree.Node(kind: NodeKind.Move, first: place.first, last: place.last, a: 0, b: 0)))
     }
 

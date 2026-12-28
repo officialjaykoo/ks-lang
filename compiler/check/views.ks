@@ -8,6 +8,7 @@ use base.names
 use check.callables
 use check.heads.Heads
 use check.reach.Reaches
+use check.regions
 use check.heads.Sources
 use check.types
 use check.types.Kind
@@ -28,11 +29,13 @@ pub type Views {
     // Whether an answer about what a type owns may be another one in an instance.
     pub asks: bool,
     pub reaches: Reaches,
+    // Whether the function opens a region, so that raw pointers and ids are followed too.
+    pub has_regions: bool,
 }
 
 impl Views {
     pub fn new() -> Views {
-        Views(known: List.new(), asks: false, reaches: Reaches.new())
+        Views(known: List.new(), asks: false, reaches: Reaches.new(), has_regions: false)
     }
 
     fn answers(inout self, inout h: Heads, s: Sources, ty: u32) -> u8 {
@@ -66,6 +69,16 @@ impl Views {
     // Whether loans follow a value of the type: also the pointers to elements in a `for` loop.
     pub fn is_tracked(inout self, inout h: Heads, s: Sources, ty: u32) -> bool {
         self.answers(&h, s, ty) & HOLDS != 0 || h.pool.item(ty).kind == Kind.Ptr
+    }
+
+    // Whether the access list has a number for a value of the type.
+    pub fn is_numbered(inout self, inout h: Heads, s: Sources, ty: u32) -> bool {
+        self.is_tracked(&h, s, ty) || (self.has_regions && regions.may_point(&h, s, &self, ty))
+    }
+
+    // The same for the result of a call.
+    pub fn is_result(inout self, inout h: Heads, s: Sources, ty: u32) -> bool {
+        self.holds_view(&h, s, ty) || (self.has_regions && regions.may_point(&h, s, &self, ty))
     }
 
     pub fn is_exclusive(inout self, inout h: Heads, s: Sources, ty: u32) -> bool {

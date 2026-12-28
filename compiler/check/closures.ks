@@ -434,6 +434,7 @@ impl Checker {
         }
         if copy == Answer.Yes && !bounds.holds_exclusive(&h, s, of.ty)? { return Ok((place, flags)) }
         if !self.take(local) { return Err(self.cannot_move(&h, s, place, moves.AS_MOVE, capture)?) }
+        self.check_stays(h, s, local, capture)?
         Ok((self.add(Op.Move, place, 0, of.ty, capture), flags))
     }
 

@@ -209,6 +209,7 @@ impl Checker {
                 let made = self.marked_block(&h, s, f, node, want, check.IN_RELAXED)?
                 Ok(self.add(Op.Relaxed, made, 0, self.ty(made), node))
             }
+            NodeKind.Region => self.region_block(&h, s, f, node, want),
             NodeKind.Return => self.returned(&h, s, f, node),
             NodeKind.Break => self.jump(node),
             NodeKind.Continue => self.jump(node),
@@ -487,6 +488,7 @@ fn is_control_flow(kind: NodeKind) -> bool {
         NodeKind.ValueBlock => true,
         NodeKind.Unsafe => true,
         NodeKind.Relaxed => true,
+        NodeKind.Region => true,
         NodeKind.Return => true,
         NodeKind.Break => true,
         NodeKind.Continue => true,

@@ -42,7 +42,7 @@ pub enum Act {
     // The value, a copy of the exclusive view in the path, may be written through: until its last use, nothing else may use that view.
     Lend, // path, value
     // A value that is made of others.
-    Derive, // [n, values], value
+    Derive, // [n, values], value, type or NONE for one of any
     // A local gets its first value. With `BindRef` it is another name for what the value views.
     Bind, BindRef, // local, value or NONE
     // Behind the `Modify` of the path.
@@ -75,7 +75,7 @@ pub enum Act {
     EndLoop,
     Break, Continue,
     // The scope of a local ends.
-    End, // local
+    End, // local, value that leaves the scope or NONE
     // The values from this number on die, but for the one that leaves the scope.
     EndTemps, // number, value or NONE
     Exit, // value or NONE, 0, type
@@ -405,18 +405,18 @@ impl Builder {
 
     // A value of type `ty` that is made of `from`, or of any type if that is `NONE`.
     fn derive(inout self, inout h: Heads, s: Sources, from: Slice[u32], ty: u32) -> u32 {
-        if from.iter().all(fn(val) => val == NONE) || (ty != NONE && !self.views.is_tracked(&h, s, ty)) { return NONE }
+        if from.iter().all(fn(val) => val == NONE) || (ty != NONE && !self.views.is_numbered(&h, s, ty)) { return NONE }
         let out = self.new_val()
-        self.derive_into(from, out)
+        self.derive_into(from, out, ty)
         out
     }
 
-    fn derive_into(inout self, from: Slice[u32], out: u32) {
+    fn derive_into(inout self, from: Slice[u32], out: u32, ty: u32) {
         let at = self.made.numbers.len()
         self.made.numbers.push(0)
         for val in from { if val != NONE { self.made.numbers.push(val) } }
         self.made.numbers[checked at] = (self.made.numbers.len() - at - 1).wrapping_to_u32()
-        self.push(Act.Derive, at.wrapping_to_u32(), out, 0, NONE)
+        self.push(Act.Derive, at.wrapping_to_u32(), out, ty, NONE)
     }
 
     fn borrow(inout self, path: u32) -> u32 {
@@ -427,7 +427,7 @@ impl Builder {
 
     // Reads or consumes a place.
     fn access(inout self, inout h: Heads, s: Sources, act: Act, path: u32, ty: u32, at: u32) -> u32 {
-        let out = if self.views.is_tracked(&h, s, ty) { self.new_val() } else { NONE }
+        let out = if self.views.is_numbered(&h, s, ty) { self.new_val() } else { NONE }
         self.push(act, path, out, ty, at)
         out
     }
@@ -521,7 +521,7 @@ impl Builder {
         let local = self.kept(body, id)
         let call = if body.node(id).op == Op.Block { body.node(body.list(body.node(id).a + 1)[checked 0]).b } else { id }
         let val = self.expr(&h, s, body, call)
-        self.push(Act.End, local, 0, 0, call)
+        self.push(Act.End, local, NONE, 0, call)
         self.push(Act.Bind, local, val, 0, NONE)
         val
     }
@@ -532,7 +532,7 @@ impl Builder {
         while i > depth {
             i -= 1
             match self.cleanups[checked i] {
-                Cleanup.Local(local, from) => self.push(Act.End, local, 0, 0, if at == NONE { from } else { at }),
+                Cleanup.Local(local, from) => self.push(Act.End, local, keep, 0, if at == NONE { from } else { at }),
                 Cleanup.Temps(from) => self.end_temps(from, keep),
                 Cleanup.Pending(val, ty, node) => self.push(Act.Drop, val, 0, ty, node),
                 Cleanup.Held(val, node) => self.push(Act.Held, val, 0, 0, node),
@@ -572,7 +572,7 @@ impl Builder {
             let r = self.receivers[checked i]
             if r.before < from { continue }
             if r.val != NONE { self.push(Act.Drop, r.val, 0, r.ty, r.at) }
-            self.push(Act.End, r.local, 0, 0, r.at)
+            self.push(Act.End, r.local, NONE, 0, r.at)
         }
         if self.made.count > from { self.push(Act.EndTemps, from, keep, 0, NONE) }
     }
@@ -838,7 +838,7 @@ impl Builder {
             if !call.clears { self.made.args[checked i.to_usize()].val = self.access(&h, s, Act.Read, arg.place, arg.ty, arg.at) }
             if arg.ptr == NONE { self.made.args[checked i.to_usize()].ptr = self.borrow(arg.place) }
         }
-        let out = if self.views.holds_view(&h, s, call.ret) { self.new_val() } else { NONE }
+        let out = if self.views.is_result(&h, s, call.ret) { self.new_val() } else { NONE }
         self.push(Act.Call, self.made.calls.len().wrapping_to_u32(), out, 0, at)
         self.made.calls.push(move call)
         out
@@ -977,11 +977,11 @@ impl Builder {
                 let (first, second) = (body.number(node.b), body.number(node.b + 1))
                 let arm = self.open(Act.Arm, 0)
                 let val = self.block(&h, s, body, first, ErrDefers.Never)
-                if val != NONE { self.derive_into([val][..], out) }
+                if val != NONE { self.derive_into([val][..], out, NONE) }
                 self.end_arm(arm)
                 let other = self.open(Act.Arm, 0)
                 let val2 = if second == NONE { NONE } else { self.expr(&h, s, body, second) }
-                if val2 != NONE { self.derive_into([val2][..], out) }
+                if val2 != NONE { self.derive_into([val2][..], out, NONE) }
                 self.end_arm(other)
                 self.close(start, Act.EndBranch)
                 if val == NONE && val2 == NONE { NONE } else { out }
@@ -1113,7 +1113,7 @@ impl Builder {
         self.push(Act.Bind, kept, NONE, 0, NONE)
         self.end(from)
         let val = self.call(&h, s, body, id, body.node(node.a).ty, NONE, body.list(node.b))
-        self.push(Act.End, kept, 0, 0, id)
+        self.push(Act.End, kept, NONE, 0, id)
         val
     }
 
@@ -1149,7 +1149,7 @@ impl Builder {
         } else { self.operand(&h, s, body, on) }
         let closure = self.expr(&h, s, body, body.number(node.b))
         let place = if is_place(body, of) { self.path(h, body, of) } else { self.temp(val) }
-        let out = if self.views.holds_view(&h, s, node.ty) { self.new_val() } else { NONE }
+        let out = if self.views.is_result(&h, s, node.ty) { self.new_val() } else { NONE }
         let number = self.made.insides.len().wrapping_to_u32()
         self.made.insides.push(Inside(place: place, val: val, ty: body.node(if is_place(body, of) { of } else { on }).ty, closure: closure, node: body.number(node.b)))
         self.push(Act.Inside, number, out, node.ty, id)
@@ -1223,7 +1223,7 @@ impl Builder {
             self.cleanups.truncate(depth)
             if val != NONE {
                 is_known = true
-                self.derive_into([val][..], out)
+                self.derive_into([val][..], out, NONE)
             }
             self.end_arm(arm)
         }

@@ -988,7 +988,10 @@ impl Checker {
         let node = self.body.node(id)
         // One that a closure copied is there for each of its calls.
         let is_copied = node.op == Op.Local && self.body.locals[checked node.a.to_usize()].flags & hir.IS_CAPTURED != 0 && h.is_copy(s, node.ty) == Answer.Yes
-        if node.op == Op.Local && !is_copied && self.take(node.a) { return Ok(self.add(Op.Move, id, 0, node.ty, tree.Node(kind: NodeKind.Move, first: node.first, last: node.last, a: 0, b: 0))) }
+        if node.op == Op.Local && !is_copied && self.take(node.a) {
+            self.check_stays(h, s, node.a, at)?
+            return Ok(self.add(Op.Move, id, 0, node.ty, tree.Node(kind: NodeKind.Move, first: node.first, last: node.last, a: 0, b: 0)))
+        }
         let made = self.move_out(&h, s, id, how, at)?
         if self.op(made) == Op.Move {
             self.body.nodes[checked made.to_usize()].first = at.first

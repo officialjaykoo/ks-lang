@@ -166,6 +166,7 @@ comptime let ITERATORS: Array[Str, 5] = [
     "this value has no name, so the loop has to take its elements: add `.into_iter()`",
 ]
 pub comptime let DROP_WAITS: Str = "do the work that waits in a method like `fn close(move self, io: Io)` and call it; `drop` only gives back what needs no wait"
+comptime let IN_REGION: Str = "keep region-allocated values and views inside their `region` block, copy out plain values, and use `Pool[T]` for types with `Drop`"
 comptime let FOR_THREADS: Str = "use `move` captures of `Sendable` values for `thread_spawn`, or share via `Mutex[T]`, `RwLock[T]`, or `Atomic*` inside `thread_scope`/`task_group`"
 comptime let OF_CLOSURES: Str = "capture outer variables with `move` for escaping `Box[fn(..)]` closures, or add parameter type annotations"
 comptime let FOR_C: Str = "use C-ABI-compatible types (`*T`, primitives, `@c` structs by `*S`, `extern \"C\" fn(...)`), and pass `Str`/`Bytes`/`Slice` via `.as_ptr()` and `.len()`"
@@ -1115,6 +1116,33 @@ pub fn report(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Name
             code = Code.E0033
             text.write_format(f"data-race error: captured variable `{name}` of type `{ty}` is not `{MARKERS[checked e.number.to_usize()]}`, so the boxed closure is not either")
             hint.push_str(FOR_THREADS)
+        }
+        Wrong.RegionCount => text.write_format(f"`Region.{name}` expects {e.number} argument(s), got {e.other}"),
+        Wrong.RegionTypes => text.write_format(f"`Region.{name}` expects 1 type argument, got {e.other}"),
+        Wrong.RegionTypeArg => text.write_format(f"`Region.{name}` expects a type argument, not a comptime expression"),
+        Wrong.RegionNoId => text.write_format(f"`Region.{name}` expects a `RegionId[T]` as its first argument"),
+        Wrong.RegionDrops => {
+            code = Code.E0035
+            text.write_format(f"cannot allocate type with `Drop` in a region (`{ty}`); regions bulk-free memory without running per-object destructors (use `Pool[T]` for types with `Drop`)")
+            hint.push_str(IN_REGION)
+        }
+        Wrong.RegionMoves => {
+            code = Code.E0035
+            text.write_format(f"region escape: region `{name}` cannot be moved: its memory is freed when its block ends")
+            hint.push_str("lend it with `&`, to a parameter `inout r: Region`")
+        }
+        Wrong.RegionLeaves => {
+            code = Code.E0035
+            text.write_format(f"region escape: a value that may point into region `{all.name(e.other)}` cannot leave the region block")
+            hint.push_str(IN_REGION)
+        }
+        Wrong.RegionKeeps => {
+            code = Code.E0035
+            let of_region = all.name(e.other)
+            text.push_str("region escape: ")
+            if e.name == names.NO_NAME || name.starts_with("__") { text.push_str("a temporary value") } else { text.write_format(f"`{name}`") }
+            text.write_format(f" is declared outside region `{of_region}`, so it cannot keep a value that may point into `{of_region}`")
+            hint.push_str(IN_REGION)
         }
         Wrong.SpawnCount => {
             code = Code.E0026
