@@ -975,7 +975,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 !is_soa_list,
                 false,
             );
-            self.borrowed[elem_local] = true;
+            self.borrowed[elem_local] = is_soa_list || !self.mono.ty_is_copy(&elem_ty);
             if is_soa_list {
                 self.soa_elem_bindings
                     .insert(elem_local, (base_place.clone(), idx_local, false));
@@ -1177,7 +1177,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     !self.mono.owns_nothing(&elem_ty),
                     false,
                 );
-                self.borrowed[elem_local] = true;
+                self.borrowed[elem_local] = !self.mono.ty_is_copy(&elem_ty);
                 let hold = HirStmt::Hold { place: base_place.clone(), part: HoldPart::Len };
                 let elem_place = HirPlace {
                     kind: HirPlaceKind::Index {

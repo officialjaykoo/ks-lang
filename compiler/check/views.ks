@@ -1,11 +1,12 @@
 // What the checks of moves and loans ask about a type: whether a value of it can hold a view, and whether it can write through one.
 //
 // The answers are kept by the id of the type. A type parameter stands for a type that holds no view, as in the check of its body, and
-// one that takes a function stands for a closure. Who asks about a type with a parameter in it gets `varies`: an instance may get
-// another answer, so its body is checked again.
+// one that takes a function stands for a closure. What a parameter may own is not known: who asks for that gets `asks`, so that the
+// instances of the body are checked again.
 
 use base.names
 use check.heads.Heads
+use check.reach.Reaches
 use check.heads.Sources
 use check.types
 use check.types.Kind
@@ -23,21 +24,19 @@ comptime let WRITES: u8 = 8
 pub type Views {
     // By type.
     known: List[u8],
-    // Whether an answer may be another one in an instance.
-    pub varies: bool,
+    // Whether an answer about what a type owns may be another one in an instance.
+    pub asks: bool,
+    pub reaches: Reaches,
 }
 
 impl Views {
     pub fn new() -> Views {
-        Views(known: List.new(), varies: false)
+        Views(known: List.new(), asks: false, reaches: Reaches.new())
     }
 
     fn answers(inout self, inout h: Heads, s: Sources, ty: u32) -> u8 {
         let i = ty.to_usize()
-        if i < self.known.len() && self.known[i] != 0 {
-            if self.known[i] & VARIES != 0 { self.varies = true }
-            return self.known[i]
-        }
+        if i < self.known.len() && self.known[i] != 0 { return self.known[i] }
         var found = KNOWN
         var seen = List[u32].new()
         if holds(&h, s, ty, true, &seen) {
@@ -49,10 +48,6 @@ impl Views {
                 if writes(&h, s, ty, &seen) { found |= WRITES }
             }
         }
-        if h.has_param(ty) {
-            found |= VARIES
-            self.varies = true
-        }
         while self.known.len() < h.pool.len() { self.known.push(0) }
         self.known[checked i] = found
         found
@@ -60,6 +55,11 @@ impl Views {
 
     pub fn holds_view(inout self, inout h: Heads, s: Sources, ty: u32) -> bool {
         self.answers(&h, s, ty) & HOLDS != 0
+    }
+
+    // Whether it is second-class.
+    pub fn lends(inout self, inout h: Heads, s: Sources, ty: u32) -> bool {
+        self.answers(&h, s, ty) & LENDS != 0
     }
 
     // Whether loans follow a value of the type: also the pointers to elements in a `for` loop.
@@ -72,7 +72,6 @@ impl Views {
     }
 }
 
-comptime let VARIES: u8 = 16
 
 pub fn is_aggregate(kind: Kind) -> bool {
     kind == Kind.Declared || kind == Kind.Tuple || kind == Kind.Array || kind == Kind.Closure || types.is_param(kind)

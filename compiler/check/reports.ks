@@ -359,6 +359,7 @@ pub fn report(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Name
     let at = h.spot(s, e.row)
     // Some errors have no place in Rust.
     let span = if e.first == NONE { Span(start: 0, end: 0) } else { s.file(at.which).span(at.part, e.first, e.last, all) }
+    if mistakes.is_of_loans(e.kind) { return loan_report(e, all, span) }
     let start = Span(start: span.start, end: span.start)
     // Not every `other` is a name.
     let (name, other) = (all.name(e.name), if e.other.to_usize() < all.len() { all.name(e.other) } else { "" })
@@ -1494,4 +1495,102 @@ fn push_unknown(h: Heads, s: Sources, e: BodyError, all: Names, on: Str, inout t
     text.write_format(f"cannot infer type parameter `{param}` for `{name}`; specify it explicitly (e.g. `{on}")
     if on != "" { text.push_str(".") }
     text.write_format(f"{name}[T](...)`)")
+}
+
+// ---- loans ----
+
+// What a value of an error about loans is called.
+fn push_source(inout out: String, kind: u32, name: Str) {
+    if kind == mistakes.A_NAME { out.write_format(f"`{name}`") } else if kind == mistakes.A_PLACE {
+        let shown = if name.is_empty() { "?" } else { name }
+        out.write_format(f"the place that `{shown}` returned")
+    } else if kind == mistakes.AN_ELEMENT { out.push_str("the place that `[i]` returned") } else if kind == mistakes.A_PARAM { out.push_str("a parameter") } else { out.push_str("a temporary value") }
+}
+
+comptime let ENDS: Array[Str, 5] = ["was used again", "changed", "changed", "was moved", "was dropped"]
+comptime let AFTER_CHANGE: Str = "make the view again after the change, finish using it before the change, or copy the data out first"
+comptime let ONE_CLOSURE: Str = "let only one closure capture the value, and pass it to the other one as a parameter"
+comptime let HOW_TO_LIVE: Array[Str, 5] = [
+    "a mutable view is exclusive: finish using it before using what it borrows from, or make it again afterwards", AFTER_CHANGE,
+    "make the closure again after the change, let this closure make the change itself, or pass the value to it as a parameter instead of capturing it", AFTER_CHANGE,
+    "keep the value it borrows from in a variable that lives longer, or copy the data out",
+]
+
+fn loan_report(e: BodyError, all: Names, span: Span) -> Report {
+    let user_name = if e.name == names.NO_NAME { "" } else { all.name(e.name) }
+    let other_name = if e.other == names.NO_NAME { "" } else { all.name(e.other) }
+    let (user, source_kind, how) = (e.number >> mistakes.USER & 15, e.number >> mistakes.SOURCE & 15, (e.number & 15).to_usize())
+    var (used, source, text) = (String.new(), String.new(), String.new())
+    push_source(&used, user, user_name)
+    push_source(&source, source_kind, other_name)
+    let ended = ENDS[checked how]
+    var hint = HOW_TO_LIVE[checked how]
+    var code = Code.E0040
+    match e.kind {
+        Wrong.StaleView => {
+            code = Code.E0041
+            if user == mistakes.A_HIDDEN {
+                text.write_format(f"this loop iterates over a view of {source}, but {source} {ended} during the loop")
+            } else {
+                let shown = if user == 0 { "a view" } else { used.as_str() }
+                text.write_format(f"use of {shown} after {source} {ended}: it borrows from {source}")
+            }
+        }
+        Wrong.StaleLoop => {
+            code = Code.E0041
+            text.write_format(f"this loop iterates over a view of {source}, but {source} {ended} during the loop")
+        }
+        Wrong.DropsStale => {
+            code = Code.E0041
+            text.write_format(f"{used} is dropped after {source} {ended}: it borrows from {source}, and its `drop` uses it")
+            hint = "declare the value it borrows from first, so that it is dropped last"
+        }
+        Wrong.LeavesView => {
+            code = Code.E0024
+            if user == 0 { text.write_format(f"cannot return a second-class view of {source}") } else { text.write_format(f"cannot leave a second-class view of {source} in `{user_name}`") }
+            text.write_format(f": {source} is dropped when the function returns")
+            hint = "return an owned value such as `String` or `List[T]`, or borrow from a parameter"
+        }
+        Wrong.SharesArgument => {
+            code = Code.E0010
+            text.write_format(f"exclusivity violation: {source} can be changed through one argument of this call and is used or viewed by another")
+            hint = "make two separate calls, or copy the viewed data out first"
+        }
+        Wrong.SharesWithClosure => {
+            text.write_format(f"exclusivity violation: {source} is used by an argument of this call and also captured by a closure this call can run")
+            hint = "use the value through the closure or through the argument, not both"
+        }
+        Wrong.TwoClosures => {
+            text.write_format(f"exclusivity violation: this call can run two closures that captured {source}, and one of them can change it")
+            hint = ONE_CLOSURE
+        }
+        Wrong.ChangesCaptured => {
+            text.write_format(f"exclusivity violation: a closure changes {source} while another closure that captured {source} is running")
+            hint = ONE_CLOSURE
+        }
+        Wrong.KeepsParam => {
+            code = Code.E0026
+            text.write_format(f"a closure passed to another function cannot store a view of its parameter {used} in {source}: {used} may be dropped or changed right after the call")
+            hint = "use a `for` loop, or store a copy such as `s.to_string()`"
+        }
+        Wrong.BoxLends => {
+            code = Code.E0026
+            text.push_str("escaping `Box[fn(..)]` closure cannot return a view of a value it captured with `move`")
+            hint = "return an owned value (`.copy()`), or call the closure without boxing it"
+        }
+        Wrong.ThreadLends => {
+            code = Code.E0033
+            text.push_str("data-race error: `thread_spawn` closure cannot return a view of a value it captured with `move`: the value dies with the thread")
+            hint = "return an owned value (`.copy()`)"
+        }
+        _ => {
+            let is_thread = e.kind == Wrong.ThreadBorrowsStr
+            code = if is_thread { Code.E0033 } else { Code.E0026 }
+            text.push_str(if is_thread { "data-race error: `thread_spawn` closure" } else { "escaping `Box[fn(..)]` closure" })
+            let shown = if source_kind == 0 { "a view that its body stores in a captured value" } else { source.as_str() }
+            text.write_format(f" cannot borrow outer variables: it captured a `Str` that borrows from {shown}")
+            hint = if is_thread { "capture owned values with `move`, such as `s.to_string()`, or a string literal, or use `thread_scope`" } else { "capture owned values with `move`, such as `s.to_string()`, or a string literal" }
+        }
+    }
+    Report.hinted(code, text.as_str(), hint, span)
 }

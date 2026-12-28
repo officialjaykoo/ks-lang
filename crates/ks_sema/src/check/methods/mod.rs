@@ -18,7 +18,7 @@ use crate::hir::*;
 use super::intrinsics::{is_prelude_intrinsic, parse_numeric_cast};
 use super::modules::{side, ResolvedTypeTarget, TargetKey, OF_STD, PRELUDE_MOD};
 use super::mono::{MonoContext, ProgramMethod};
-use super::moves::{place_root_local, try_expr_root_local};
+use super::moves::{is_captured_place, place_root_local, try_expr_root_local};
 use super::{err, FnChecker, SemaError};
 
 /// `&` on an argument that nobody may change.
@@ -798,7 +798,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                             ),
                         )
                     };
-                    if is_place.is_some() && !is_prim_copy && mark != ArgMark::Move {
+                    if (is_place.is_some() || is_captured_place(&arg.expr, self)) && !is_prim_copy && mark != ArgMark::Move {
                         return Err(unmarked());
                     }
                     let mut val = self.check_expr(&arg.expr, Some(pty))?;

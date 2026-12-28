@@ -111,6 +111,7 @@ impl Writer {
             Step.NotCurrent => self.buf.write_format(f"[not {file.span(part, body.node(body.node(of.number).a).first, body.node(body.node(of.number).a).last, all).start}]"),
             Step.Len => self.buf.push_str(".len"),
             Step.Deref => self.buf.push('*'),
+            _ => {}
         }
     }
 

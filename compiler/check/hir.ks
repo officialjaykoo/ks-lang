@@ -156,6 +156,8 @@ pub enum Question {
     Shows,
     // No instance has the form of the body.
     Prints,
+    // An instance may lend a view of what stands for a parameter, which the check of loans has to see.
+    Owns,
 }
 
 @derive(Copy)

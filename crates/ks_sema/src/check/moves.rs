@@ -679,6 +679,15 @@ pub(super) fn extract_place_field_prefix(place: &HirPlace) -> Option<(usize, Vec
     Some((root, prefix))
 }
 
+/// True for a captured variable or a part of one.
+pub(super) fn is_captured_place(expr: &Expr, checker: &FnChecker<'_, '_>) -> bool {
+    match &expr.kind {
+        ExprKind::Ident(name) => checker.lookup_local(name).is_none() && checker.capture_map.contains_key(name),
+        ExprKind::Field { base, .. } | ExprKind::TupleIndex { base, .. } | ExprKind::Index { base, .. } => is_captured_place(base, checker),
+        _ => false,
+    }
+}
+
 pub(super) fn try_expr_root_local(expr: &Expr, checker: &FnChecker<'_, '_>) -> Option<usize> {
     match &expr.kind {
         ExprKind::Ident(name) => checker.lookup_local(name),

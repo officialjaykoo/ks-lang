@@ -294,7 +294,7 @@ pub fn make(inout c: Checker, inout h: Heads, s: Sources, item: u32, row: u32, b
     } else {
         // Without a view, all errors were found in the generic body. If that is wrong and takes a function, they are about that of the
         // first use. What a line can print is known only here.
-        let is_shown = shows_first || (!is_std && generic != NONE && (has_view(&h, s, item) || h.body(generic).asked.iter().any(fn(asked) => asked.what == Question.Prints)))
+        let is_shown = shows_first || (!is_std && generic != NONE && (has_view(&h, s, item) || h.body(generic).asked.iter().any(fn(asked) => asked.what == Question.Prints || asked.what == Question.Owns)))
         c.again(&h, s, row, by, is_shown, false)
     }
     c.hand_over(&h)
@@ -315,6 +315,7 @@ fn has_same_form(inout h: Heads, s: Sources, number: u32, by: Subst) -> bool {
             Question.IsBuiltIn => h.pool.item(ty).kind == Kind.Declared && !h.is_std(ty),
             Question.Shows => h.pool.item(ty).kind != Kind.Tuple && !exprs.is_number(ty),
             Question.Prints => false,
+            Question.Owns => false,
         }
         if !is_same { return false }
     }
@@ -354,6 +355,18 @@ fn put_in(inout h: Heads, s: Sources, number: u32, by: Subst) -> Option[Body] {
         // What a closure only looks at is copied if it is small.
         if ty != local.ty && local.flags & hir.IS_CAPTURED != 0 && local.flags & (hir.IS_MOVE | hir.IS_INOUT) == 0 && closures.is_copied(&h, s, ty) { made.locals[i].flags |= hir.IS_COPIED }
     }
+    // But not from a closure that only borrows it. A closure comes behind those in it.
+    for i in 0..made.nodes.len() {
+        let node = made.nodes[checked made.nodes.len() - 1 - i]
+        if node.op != Op.Closure { continue }
+        let first = made.number(node.b).to_usize()
+        for k in 0..made.list(node.b + 2).len() {
+            let from = made.node(made.list(node.b + 2)[checked k])
+            if from.op != Op.Local { continue }
+            let of = made.locals[checked from.a.to_usize()].flags
+            if of & hir.IS_CAPTURED != 0 && of & (hir.IS_MOVE | hir.IS_COPIED) == 0 { made.locals[checked first + k].flags &= !hir.IS_COPIED }
+        }
+    }
     for i in 0..made.nodes.len() {
         let node = made.nodes[i]
         made.nodes[i].ty = h.put_made(s, node.ty, by)?
@@ -367,7 +380,7 @@ impl Heads {
     // Notes that the form of the body that is checked depends on the type.
     pub fn ask_later(inout self, what: Question, ty: u32) {
         if !self.notes { return }
-        let key = ty.to_u64() << 3u64 | (match what { Question.Copies => 0u64, Question.Drops => 1u64, Question.Lends => 2u64, Question.IsBuiltIn => 3u64, Question.Shows => 4u64, Question.Prints => 5u64 })
+        let key = ty.to_u64() << 3u64 | (match what { Question.Copies => 0u64, Question.Drops => 1u64, Question.Lends => 2u64, Question.IsBuiltIn => 3u64, Question.Shows => 4u64, Question.Prints => 5u64, Question.Owns => 6u64 })
         if self.noted.insert(key) { self.asked.push(Asked(what: what, ty: ty)) }
     }
 

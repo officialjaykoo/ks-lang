@@ -136,6 +136,21 @@ pub enum Wrong {
     MovesPartOfLent, // `ty`, and `ty2` is that too if it is `Copyable`; `other` is one from `OF_LIST` on
     MovesPlace, // `other`: 0 for a value without a name, 1 for an element of a `Deque`, 2 for what the function `name` returned
     MovesIndexed,
+    // Loans. `name` is what is used and `other` what it borrows from. `number` has what happened to that, and from the bits `USER` and
+    // `SOURCE` on what kind of names they are.
+    StaleView,
+    StaleLoop,
+    DropsStale,
+    LeavesView, // out of the function, in `name` if there is one
+    SharesArgument,
+    SharesWithClosure,
+    TwoClosures,
+    ChangesCaptured,
+    KeepsParam, // `name` in `other`
+    BoxLends,
+    BoxBorrowsStr,
+    ThreadLends,
+    ThreadBorrowsStr,
     // Values of types and variants. `other` is the type.
     NoVariant,
     NeedsValues,
@@ -322,6 +337,43 @@ impl BodyError {
             kind: kind, row: NONE, first: first, last: last, name: names.NO_NAME, other: names.NO_NAME, ty: types.ERROR, ty2: types.ERROR, number: 0,
             node: NONE, range_of: types.ERROR, is_mutable: false, from: first, to: last, is_of_instance: false,
         )
+    }
+}
+
+// What ended a loan.
+pub comptime let USED: u32 = 0
+pub comptime let CHANGED: u32 = 1
+pub comptime let CHANGED_OUTSIDE: u32 = 2
+pub comptime let MOVED: u32 = 3
+pub comptime let DROPPED: u32 = 4
+// Where the kinds of the two names of an error about loans are in its `number`.
+pub comptime let USER: u32 = 4
+pub comptime let SOURCE: u32 = 8
+// Those kinds. 0 is nothing.
+pub comptime let A_NAME: u32 = 1
+pub comptime let A_PLACE: u32 = 2 // that the function `name` returned, or `?`
+pub comptime let AN_ELEMENT: u32 = 3 // of a `Deque`
+pub comptime let A_RECEIVER: u32 = 4
+pub comptime let A_HIDDEN: u32 = 5
+pub comptime let A_VALUE: u32 = 6
+pub comptime let A_PARAM: u32 = 7
+
+pub fn is_of_loans(kind: Wrong) -> bool {
+    match kind {
+        Wrong.StaleView => true,
+        Wrong.StaleLoop => true,
+        Wrong.DropsStale => true,
+        Wrong.LeavesView => true,
+        Wrong.SharesArgument => true,
+        Wrong.SharesWithClosure => true,
+        Wrong.TwoClosures => true,
+        Wrong.ChangesCaptured => true,
+        Wrong.KeepsParam => true,
+        Wrong.BoxLends => true,
+        Wrong.BoxBorrowsStr => true,
+        Wrong.ThreadLends => true,
+        Wrong.ThreadBorrowsStr => true,
+        _ => false,
     }
 }
 

@@ -95,6 +95,9 @@ fn reports(inout p: Parser) -> List[Report] {
 impl File {
     // Where tokens `first..=last` of a part are, as a node has them.
     pub fn span(self, part: Part, first: u32, last: u32, names: Names) -> Span {
+        // One end is in an f-string and the other one is not, or is in another one.
+        let (from, to) = (self.outer(part, first), self.outer(part, last))
+        if (from.1 || to.1) && (from.0 != to.0 || from.1 != to.1) { return Span(start: self.span(part, first, first, names).start, end: self.span(part, last, last, names).end) }
         if first & (INNER | PIECE) == PIECE {
             let piece = self.tree.node(part, first & (PIECE - 1))
             let start = self.span(part, piece.first, piece.first, names).start
@@ -110,6 +113,21 @@ impl File {
         let origin = self.tokens.list[checked (part.token + self.inner.list[checked head].value).to_usize()].start
         let span = self.inner.span(i, k, names)
         Span(start: origin + span.start, end: origin + span.end)
+    }
+
+    // The token of the text in front that a token is in or is, and whether it is in an f-string.
+    fn outer(self, part: Part, token: u32) -> (u32, bool) {
+        if token & (INNER | PIECE) == PIECE { return self.outer(part, self.tree.node(part, token & (PIECE - 1)).first) }
+        if token & INNER == 0 { return (token, false) }
+        var head = inner_index(part, token)
+        while self.inner.list[checked head].kind != TokenKind.Comment { head -= 1 }
+        (self.inner.list[checked head].value, true)
+    }
+
+    // Whether token `a` starts in front of `b`.
+    pub fn is_before(self, part: Part, a: u32, b: u32) -> bool {
+        let (x, y) = (self.outer(part, a), self.outer(part, b))
+        if x.0 != y.0 { x.0 < y.0 } else if x.1 != y.1 { y.1 } else { a < b }
     }
 
     // What is written there.

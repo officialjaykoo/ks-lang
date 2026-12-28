@@ -433,6 +433,8 @@ impl Checker {
         if state & check.VIRTUAL != 0 { return Err(Fail.Open) }
         let of = self.body.locals[checked local.to_usize()]
         var is_copied = is_copied(&h, s, of.ty)
+        // The closure around it borrows it too.
+        if of.flags & hir.IS_CAPTURED != 0 && of.flags & (hir.IS_MOVE | hir.IS_COPIED) == 0 { is_copied = false }
         // The closure around it has a value of its own.
         if of.flags & hir.IS_CAPTURED != 0 && of.flags & (hir.IS_MOVE | hir.IS_COPIED) != 0 {
             match h.is_copy(s, of.ty) {

@@ -88,13 +88,19 @@ def mistake(error):
     return re.match(r'ParseError \{ code: "\w+", message: "(?:[^"\\]|\\.)*"', error[2])[0]
 
 
-# The errors of jobs 20 to 23, about loans. A body can be checked without them.
-LATER = {'E0010', 'E0035', 'E0040', 'E0041'}
+# The errors of job 22, about regions. A body can be checked without them, but Rust has no other error about loans in it then.
+LATER = {'E0035'}
 
 
 def is_flow(error):
     """Whether it is about what happened to a value before. Rust looks for these in each statement, and KS once a body has no other error."""
-    return bool(re.search(r'code: "E0011", message: "(use of |cannot partially |cannot assign to |`\w+` is moved here)', error[2]))
+    return is_loan(error) or bool(re.search(r'code: "E0011", message: "(use of |cannot partially |cannot assign to |`\w+` is moved here)', error[2]))
+
+
+def is_loan(error):
+    """Whether it is about a view and what it borrows from. Rust finds only the first one of a function."""
+    return code_of(error) in {'E0010', 'E0040', 'E0041'} or bool(re.search(
+        r'message: "(cannot (return|leave) a second-class view of|a closure passed to another function cannot store a view|.*closure cannot (return a view of a value it captured with|borrow outer variables: it captured a `Str`))', error[2]))
 
 
 def difference(ks, rust):
@@ -116,11 +122,11 @@ def difference(ks, rust):
         areas = area_of(file, at)
         is_later = code_of(e) in LATER and any(x[0] != 'done' for x in areas)
         is_later |= is_flow(e) and any(x in other for x in areas)
-        # Job 20: a view of something that ends with the function. It hides nothing.
-        is_view = 'message: "cannot return a second-class view of' in text and any(x[0] == 'typed' for x in areas)
-        # Job 21: a lock that is held where it may not be.
-        is_view |= ' is still locked by ' in text and any(x[0] == 'typed' for x in areas)
-        is_open[e] = is_later or is_view or any(x[0] == 'open' for x in areas)
+        # Rust looks for moves behind a `defer` and for loans in one pass, and KS for all moves first.
+        is_later |= is_loan(e) and any('is moved here, but' in k[2] and set(areas) & set(area_of(k[0], k[1])) for k in ks.errors)
+        # Job 21: a lock that is held where it may not be, and what a closure uses in place.
+        is_lock = (' is still locked by ' in text or 'is used inside a closure that is accessing it in place' in text) and any(x[0] == 'typed' for x in areas)
+        is_open[e] = is_later or is_lock or any(x[0] == 'open' for x in areas)
         if is_later:
             moved |= {x for x in areas if x[0] != 'done'}
     known = set(ks.errors)
@@ -1381,6 +1387,279 @@ def move_programs():
     """Half of them are so short that many have no error: what is dropped in these is compared as a part of the access list."""
     r = random.Random(19)
     return {f'bench/sema/modules/move{i:05}.ks': MOVE_FIXTURE + '\n'.join(Moves(r, 3 if i % 2 else 7).function(n) for n in range(r.randint(1, 2))) + '\nfn main() {}\n' for i in range(2000)}
+
+
+LOAN_FIXTURE = """type Named { name: Str, n: i64 }
+type Row { text: String, xs: List[i64], n: i64 }
+type Watch { on: Str }
+impl Drop for Watch { fn drop(inout self) {} }
+type Holds[T] { item: T, n: i64 }
+trait Lends {
+    fn shown(self) -> Str
+    fn add(inout self, s: Str)
+}
+impl Lends for Row {
+    fn shown(self) -> Str { self.text.as_str() }
+    fn add(inout self, s: Str) { self.text.push_str(s) }
+}
+impl Row {
+    fn cells(self) -> Slice[i64] { self.xs[..] }
+}
+fn text() -> String { String.new() }
+fn texts() -> List[String] { List.new() }
+fn list() -> List[i64] { List.new() }
+fn row() -> Row { Row(text: text(), xs: list(), n: 1) }
+fn rows() -> List[Row] { List.new() }
+fn is_so() -> bool { true }
+fn same(s: Str) -> Str { s }
+fn one_of(a: Str, b: Str) -> Str { if is_so() { a } else { b } }
+fn first_of(xs: List[String]) -> Str { xs[checked 0].as_str() }
+fn cut(xs: Slice[i64]) -> Slice[i64] { xs }
+fn maybe(s: Str) -> Option[Str] { Some(s) }
+fn named(s: Str) -> Named { Named(name: s, n: 1) }
+fn grow(inout xs: List[i64]) { xs.push(1) }
+fn save(inout names: List[Str], s: Str) { names.push(move s) }
+fn put(inout to: Str, s: Str) { to = s }
+fn fill(xs: SliceMut[i64], from: Slice[i64]) {}
+fn copy_to(inout t: String, s: Str) {}
+fn at(xs: List[Row]) -> let Row { xs[checked 0] }
+fn at_mut(inout xs: List[Row]) -> inout Row { xs[checked 0] }
+fn look[T](x: T) -> bool { true }
+fn look_two[A, B](a: A, b: B) -> bool { true }
+fn change[T](inout x: T) {}
+fn change_with[A, B](inout a: A, b: B) {}
+fn wrap[T](move x: T) -> Holds[T] { Holds(item: move x, n: 1) }
+fn back[T](move x: T) -> T { move x }
+fn drop_it[T](move x: T) {}
+fn run(f: fn() -> bool) -> bool { f() }
+fn run_two(f: fn() -> bool, g: fn() -> bool) -> bool { f() && g() }
+fn once(f: fn(String) -> bool) -> bool { f(text()) }
+fn each(xs: List[String], f: fn(String) -> bool) {}
+fn pick(xs: List[String], f: fn(String) -> Str) -> Str { f(xs[checked 0]) }
+fn edit(inout xs: List[i64], f: fn(i64) -> bool) {}
+"""
+
+
+class Loaned:
+    """Functions without type errors that make views, change what they borrow from, and use them again."""
+
+    # The value of a new variable of each type that owns something.
+    OWN = {'String': 'text()', 'List[String]': 'texts()', 'List[i64]': 'list()', 'Row': 'row()', 'List[Row]': 'rows()'}
+    VIEWS = ['Str', 'Str', 'Str', 'Slice[i64]', 'Slice[i64]', 'SliceMut[i64]', 'Named', 'Option[Str]', '(Str, i64)', 'List[Str]', 'Watch', 'Holds[Str]', 'Slice[String]']
+
+    def __init__(self, r, most):
+        self.r, self.most, self.scopes, self.count, self.loops, self.closed, self.ret = r, most, [], 0, 0, False, ''
+
+    def of(self, ty, changes=False):
+        """A variable of the type."""
+        known = [v[0] for scope in self.scopes for v in scope if v[1] == ty and (v[2] or not changes)]
+        return self.r.choice(known[-4:]) if known else None
+
+    def pick(self, *options):
+        return self.r.choice([o for o in options if o] or [''])
+
+    def place(self, ty, changes=False):
+        """A place of a type that owns something, also as a part of another one."""
+        r, options = self.r, [self.of(ty, changes)] * 4
+        rows = self.of('List[Row]', changes)
+        row = self.of('Row', changes)
+        if rows:
+            row = self.pick(row, row, f'{rows}[checked 0]', f'at_mut(&{rows})' if changes else f'at({rows})')
+        options.append({'String': row and f'{row}.text', 'List[i64]': row and f'{row}.xs', 'Row': row}.get(ty))
+        texts = self.of('List[String]', changes)
+        if ty == 'String' and texts:
+            options.append(f'{texts}[checked {r.randint(0, 1)}]')
+        return self.pick(*options)
+
+    def value(self, ty, depth=2):
+        r = self.r
+        again = lambda t=ty: self.value(t, depth - 1)
+        known = self.of(ty)
+        if ty in self.OWN:
+            return self.OWN[ty]
+        if known and (r.random() < 0.4 or not depth):
+            return known if ty not in ('List[Str]', 'Watch') else f'back(move {known})' if r.random() < 0.3 else self.fresh(ty)
+        if not depth:
+            return self.fresh(ty)
+        if ty == 'Str':
+            any_row = self.of('T')
+            t, xs, n, o, p, names, h, w, row, ts = self.place('String'), self.of('List[String]'), self.of('Named'), self.of('Option[Str]'), self.of('(Str, i64)'), self.of('List[Str]'), self.of('Holds[Str]'), self.of('Watch'), self.place('Row'), self.of('Slice[String]')
+            return self.pick(*[any_row and f'{any_row}.shown()'] * 4, *[t and f'{t}.as_str()'] * 5, f'same({again()})', f'one_of({again()}, {again()})', f'{again()}.trim()', xs and f'first_of({xs})', n and f'{n}.name', o and f'{o}.unwrap_or({self.moved(depth - 1)})',
+                             p and f'{p}.0', names and f'{names}[checked 0]', h and f'{h}.item', w and f'{w}.on', row and f'{row}.shown()', ts and f'{ts}[checked 0].as_str()', 'text().as_str()' if r.random() < 0.2 else '',
+                             f'(if is_so() {{ {again()} }} else {{ {again()} }})', xs and f'pick({xs}, fn(x: String) => {r.choice(["x.as_str()", again()])})')
+        if ty == 'Slice[i64]':
+            xs, row, m = self.place('List[i64]'), self.place('Row'), self.of('SliceMut[i64]')
+            return self.pick(*[xs and f'{xs}[..]'] * 3, xs and f'{xs}.as_slice()', f'cut({again()})', row and f'{row}.cells()', known and f'{known}[..]', m and f'{m}[..]', self.fresh(ty))
+        if ty == 'SliceMut[i64]':
+            xs = self.place('List[i64]', True)
+            return f'{xs}.as_slice_mut()' if xs else self.fresh(ty)
+        if ty == 'Slice[String]':
+            xs = self.of('List[String]')
+            return self.pick(xs and f'{xs}[..]', known) or self.fresh(ty)
+        if ty == 'Named':
+            return self.pick(f'Named(name: {again("Str")}, n: 2)', f'named({again("Str")})')
+        if ty == 'Option[Str]':
+            return self.pick(f'Some({again("Str")})', f'maybe({again("Str")})', 'None')
+        if ty == '(Str, i64)':
+            return f'({again("Str")}, 1)'
+        if ty == 'Holds[Str]':
+            return self.pick(f'wrap({self.moved(depth - 1)})', f'Holds(item: {again("Str")}, n: 3)')
+        if ty == 'Watch':
+            return f'Watch(on: {again("Str")})'
+        return self.fresh(ty)
+
+    def moved(self, depth=2):
+        text = self.value('Str', depth)
+        return f'move {text}' if re.fullmatch(r'[a-z][\w.]*', text) else text
+
+    def other(self, name, ty):
+        text = self.value(ty)
+        return text if text != name else self.fresh(ty)
+
+    def fresh(self, ty):
+        return {'Str': '"k"', 'Slice[i64]': 'list()[..]', 'SliceMut[i64]': 'list().as_slice_mut()', 'Slice[String]': 'texts()[..]', 'Named': 'named("k")', 'Option[Str]': 'maybe("k")', '(Str, i64)': '("k", 1)',
+                'List[Str]': 'List[Str].new()', 'Watch': 'Watch(on: "k")', 'Holds[Str]': 'wrap("k")'}[ty]
+
+    def new(self, ty, value):
+        self.count += 1
+        is_var = self.r.random() < 0.65
+        self.scopes[-1].append((f'v{self.count}', ty, is_var))
+        return f'{"var" if is_var else "let"} v{self.count}: {ty} = {value}'
+
+    def block(self, depth, given=(), most=3):
+        self.scopes.append(list(given))
+        text = ''.join(self.stmt(depth) + '\n' for _ in range(self.r.randint(1, most)))
+        self.scopes.pop()
+        return f'{{ {text} }}'
+
+    def use(self):
+        r = self.r
+        ty = r.choice(self.VIEWS)
+        known = self.of(ty) or self.of('Str')
+        f = self.of('fn')
+        if f and r.random() < 0.35:
+            return f'let _ = {f}()'
+        return f'let _ = look({known or self.value("Str")})' if r.random() < 0.75 else f'let _ = look_two({known or self.value("Str")}, {self.value(r.choice(self.VIEWS[:6]))})'
+
+    def change(self):
+        r = self.r
+        t, xs, names, row, rows, n, s, m = self.place('String', True), self.place('List[i64]', True), self.of('List[Str]', True), self.place('Row', True), self.of('List[Row]', True), self.of('Named', True), self.of('Str', True), self.of('SliceMut[i64]')
+        texts, h, o = self.of('List[String]', True), self.of('Holds[Str]', True), self.of('Option[Str]', True)
+        c, any_row = self.of('fn'), self.of('T', True)
+        v = lambda ty: self.value(ty)
+        return self.pick(*[any_row and f'{any_row}.add({v("Str")})'] * 3, *[t and f'{t}.push_str({v("Str")})'] * 2, t and f'{t} = text()', t and f'copy_to(&{t}, {v("Str")})', t and f'{t}.clear()', xs and f'{xs}.push(1)', xs and f'{xs}[checked 0] = 2', xs and f'grow(&{xs})',
+                         xs and f'change_with(&{xs}, {v("Slice[i64]")})', xs and f'edit(&{xs}, fn(x: i64) => {self.test()})', names and f'{names}.push({self.moved()})', names and f'save(&{names}, {v("Str")})', names and f'{names}.clear()',
+                         names and f'{names}[checked 0] = {v("Str")}', row and f'{row}.add({v("Str")})', row and f'{row}.n = 3', rows and f'{rows}.push(row())', rows and f'at_mut(&{rows}).n = 4', n and f'{n}.name = {v("Str")}', *[s and f'{s} = {self.other(s, "Str")}'] * 2,
+                         s and f'put(&{s}, {v("Str")})', m and f'{m}[checked 0] = 3', m and f'fill({m}, {v("Slice[i64]")})', texts and f'{texts}.push(text())', texts and f'{texts}[checked 0] = text()', h and f'{h}.item = {v("Str")}', o and f'{o} = {self.other(o, "Option[Str]")}',
+                         o and f'let _ = {o}.take()', texts and f'let _ = {texts}.pop()', c and f'change_with(&{t}, {c})' if t else '') or 'let _ = 1'
+
+    def test(self, depth=1):
+        r, f = self.r, self.of('fn')
+        if depth and r.random() < 0.2:
+            return f'{self.test(0)} {r.choice(["&&", "||"])} {self.test(0)}'
+        view = self.of(r.choice(self.VIEWS)) or self.of('Str')
+        return self.pick('is_so()', view and f'look({view})', view and f'look({view})', f and f'{f}()', f and f'run({f})')
+
+    def closure(self, params=''):
+        """One that gives a `bool`, and changes at most one variable."""
+        r = self.r
+        before, self.closed, loops, self.loops = self.closed, True, self.loops, 0
+        given = [('x', 'String', False)] if 'x: String' in params else []
+        changed = self.r.choice([v for scope in self.scopes for v in scope if v[2] and v[1] != 'fn'] or [None])
+        frozen = [[(n, t, w and (n, t, w) == changed) for n, t, w in scope] for scope in self.scopes]
+        scopes, self.scopes = self.scopes, frozen
+        # A variable that a closure may change is written in front.
+        if changed and r.random() < 0.55:
+            capture = f'[&{changed[0]}]'
+        else:
+            capture, self.scopes = '', [[(n, t, False) for n, t, _ in scope] for scope in scopes]
+        self.scopes.append(given)
+        lines = ' '.join((self.change() if capture and r.random() < 0.7 else self.use()) + '\n' for _ in range(r.randint(1, 2)))
+        text = f'fn{capture}({params}) -> bool {{ {lines} {self.test()} }}'
+        self.scopes, self.closed, self.loops = scopes, before, loops
+        return text
+
+    def stmt(self, depth):
+        r, kind = self.r, self.r.random()
+        if kind < 0.05:
+            ty = r.choice(list(self.OWN))
+            return self.new(ty, self.value(ty))
+        if kind < 0.27:
+            ty = r.choice(self.VIEWS)
+            return self.new(ty, self.value(ty))
+        if kind < 0.46:
+            return self.use()
+        if kind < 0.68 or not depth:
+            return self.change()
+        if kind < 0.72:
+            of = self.of(r.choice([*self.OWN, 'Str', 'Watch']))
+            jumps = ['break', 'continue'] * 2 * (self.loops > 0) + ([self.leave()] if not self.closed else [])
+            return self.pick(of and f'drop_it(move {of})' if r.random() < 0.3 else '', *[f'if {self.test()} {{ {j} }}' for j in jumps]) or self.use()
+        if kind < 0.79:
+            return f'if {self.test()} {self.block(depth - 1)}' + (f' else {self.block(depth - 1)}' if r.random() < 0.5 else '')
+        if kind < 0.9:
+            texts, names, xs, m, rows = self.of('List[String]'), self.of('List[Str]'), self.place('List[i64]'), self.of('List[i64]', True), self.of('List[Row]', True)
+            heads = [('for _ in 0..3', []), (f'while {self.test()}', []), (texts and f'for x in {texts}', [('x', 'String', False)]), (names and f'for x in {names}', [('x', 'Str', False)]), (xs and f'for x in {xs}[..]', []), (f'for x in {self.value("Slice[i64]")}', []),
+                     (texts and f'for (i, x) in {texts}.iter().enumerate()', [('x', 'String', False)]), (rows and f'for x in {rows}.iter_mut()', []), (f'for x in {self.value("Str")}.split(" ")', [('x', 'Str', False)]), (texts and f'for x in {texts}.iter().map(fn(t: String) => t.as_str())', [('x', 'Str', False)])]
+            head, given = r.choice([h for h in heads if h[0]])
+            self.loops += 1
+            text = f'{head} {self.block(depth - 1, given)}'
+            self.loops -= 1
+            return text
+        if kind < 0.92:
+            o = self.of('Option[Str]')
+            text = o or self.value("Option[Str]")
+            return f'match {text if text != "None" else self.fresh("Option[Str]")} {{ Some(q) => {self.block(depth - 1, [("q", "Str", False)])}\nNone => {self.block(depth - 1)}\n}}'
+        if kind < 0.93 and not self.closed:
+            loops, self.loops, self.closed = self.loops, 0, True
+            text = f'defer {self.block(0, most=2)}'
+            self.loops, self.closed = loops, False
+            return text
+        texts = self.of('List[String]')
+        if r.random() < 0.5:
+            made = self.closure()
+            self.count += 1
+            self.scopes[-1].append((f'f{self.count}', 'fn', False))
+            return f'let f{self.count} = {made}'
+        return self.pick(f'let _ = run({self.closure()})', f'let _ = run_two({self.closure()}, {self.closure()})', f'let _ = once({self.closure("x: String")})', texts and f'each({texts}, {self.closure("x: String")})')
+
+    def leave(self):
+        return f'return {self.value(self.ret)}' if self.ret != 'bool' else 'return false'
+
+    def function(self, number, is_generic=False):
+        """The function, and a call of it if it is generic, as its instances get errors of their own."""
+        r = self.r
+        self.scopes, self.closed, self.ret, params = [[]], False, r.choice(['bool', 'bool', 'bool', 'Str', 'Slice[i64]', 'Named', 'Option[Str]']), []
+        given = []
+        for i in range(r.randint(2, 5)):
+            ty = r.choice([*self.OWN, *self.OWN, 'Str', 'Slice[i64]', 'SliceMut[i64]', 'Named', 'List[Str]', 'Option[Str]'])
+            how = r.choice(['', 'inout ', 'inout ', 'move '])
+            if is_generic and i < 2:
+                ty = 'T'
+            if how == 'move ' and ty in ('Str', 'Slice[i64]', 'SliceMut[i64]'):
+                how = ''
+            params.append(f'{how}p{i}: {ty}')
+            given.append((how, ty))
+            self.scopes[0].append((f'p{i}', ty, how == 'inout '))
+        lines = [self.new(ty, self.value(ty)) for ty in r.sample(list(self.OWN), 2)]
+        lines += [self.stmt(2 if self.most > 5 else 1) for _ in range(r.randint(2, self.most))]
+        if r.random() < 0.7:
+            lines.append(self.use())
+        lines.append('true' if self.ret == 'bool' else self.value(self.ret))
+        body = '\n    '.join(lines)
+        made = [f'var a{i} = {self.OWN[ty] if ty in self.OWN else "row()" if ty == "T" else self.fresh(ty)}\n' for i, (_, ty) in enumerate(given)]
+        call = f'let _ = f{number}({", ".join({"inout ": "&", "move ": "move "}.get(how, "") + f"a{i}" for i, (how, _) in enumerate(given))})\n'
+        return f'fn f{number}{"[T: Lends]" * is_generic}({", ".join(params)}) -> {self.ret} {{\n    {body}\n}}', '    if is_so() {\n' + ''.join(made) + call + '}\n' if is_generic else ''
+
+
+def loan_programs():
+    """Short functions, as Rust shows only the first error about loans in each."""
+    r = random.Random(20)
+    texts = {}
+    for i in range(2000):
+        made = [Loaned(r, 4 if i % 3 else 9).function(n, n == 3 and i % 2 == 0) for n in range(4)]
+        texts[f'bench/sema/modules/loan{i:05}.ks'] = LOAN_FIXTURE + '\n'.join(text for text, _ in made) + '\nfn main() {\n' + ''.join(call for _, call in made) + '}\n'
+    return texts
 
 
 MATCH_FIXTURE = LOOP_FIXTURE + """enum Kept { Nothing, One(String), Two(Plain, i64), Shut(Closes) }
@@ -2675,6 +2954,7 @@ def inputs_of(mutants):
     inputs['places'] = place_programs()
     inputs['loops'] = loop_programs()
     inputs['moves'] = move_programs()
+    inputs['loans'] = loan_programs()
     inputs['matches'] = match_programs()
     inputs['methods'] = method_programs()
     inputs['generics'] = generic_programs()

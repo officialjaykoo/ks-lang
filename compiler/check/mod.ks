@@ -40,6 +40,8 @@ use check.mistakes.Wrong
 use check.places
 use check.raw
 use check.requires
+use check.loan_calls
+use check.loans.Loans
 use check.moves
 use check.moves.Moves
 use check.same
@@ -234,6 +236,7 @@ pub type Checker {
     // What reads the body once it is right.
     pub flow: Builder,
     pub moves: Moves,
+    pub loans: Loans,
     // The local that each name means now, plus 1.
     locals: List[u32],
     hidden: List[Hidden],
@@ -373,6 +376,7 @@ impl Checker {
             states: List.new(),
             flow: Builder.new(),
             moves: Moves.new(),
+            loans: Loans.new(),
             locals: List[u32].filled(h.tables.private.len(), 0),
             hidden: List.new(),
             private: h.tables.private.copy(),
@@ -501,7 +505,10 @@ impl Checker {
             }
         }
         self.end_function()
-        is_right && (self.is_open || self.module == STD || self.check_moves(&h, s))
+        if !is_right || self.is_open || self.module == STD || (self.check_moves(&h, s) && self.check_loans(&h, s)) { return is_right }
+        // The errors in the instances that it needs do not depend on its own ones.
+        if h.is_alone(s, self.body.row) { for node in self.body.nodes { if node.op == Op.Call || node.op == Op.Function { h.code.wanted.push(node.a) } } }
+        false
     }
 
     // The result and the parameters, with the types of the instance if it is one.

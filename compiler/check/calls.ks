@@ -856,7 +856,17 @@ impl Checker {
     pub fn args(inout self, inout h: Heads, s: Sources, f: File, node: tree.Node, callee: Callee, from: u32, count: u32, peeked: u32) -> Result[(), Fail] {
         if count != callee.count { return Err(self.wrong_count(Wrong.ArgCount, node, callee.name, callee.count, count)) }
         let base = self.waiting.len()
-        var is_peeked = peeked != NONE
+        // The first argument whose check does not hold. It is undone before any node of another one is made behind it.
+        var last = if peeked == NONE { 0u32 } else { count }
+        for i in 0..count {
+            if i >= last || self.is_known_arg(s, callee, i) { continue }
+            let first = peeked.to_usize() + i.to_usize() * PEEKED
+            if self.waiting[checked first + 1] == NONE { continue }
+            let (kind, ty) = self.param(h, s, callee, i)
+            if self.ty(self.waiting[checked first]) == ty && kind != NodeKind.InoutParam { continue }
+            self.undo(self.waiting[checked first + 1], self.waiting[checked first + 2], self.waiting[checked first + 3])
+            last = i
+        }
         // The first `checked` that says nothing.
         var useless = NONE
         let is_fn = match callee.at { Some(at) => at.decl.kind == NodeKind.Fn, None => false }
@@ -866,33 +876,14 @@ impl Checker {
             var g = self.given(f, f.tree.number(self.part, from + i))
             let mark = self.node(f, g.value)
             if mark.kind == NodeKind.Checked { g.value = mark.a }
-            var kind = NodeKind.Param
-            match callee.at {
-                Some(at) => {
-                    if at.decl.kind == NodeKind.Fn {
-                        let (list, _) = s.file(at.which).tree.inside(at.part, at.decl)
-                        kind = s.file(at.which).tree.node(at.part, s.file(at.which).tree.number(at.part, list + callee.skip + i)).kind
-                    }
-                }
-                None => {}
-            }
-            if callee.row == NONE && callee.types != NONE && callee.only == i { kind = NodeKind.MoveParam }
-            if callee.closure != NONE && h.is_inout_of(s, callee.closure, i) { kind = NodeKind.InoutParam }
-            let number = (callee.skip + i).to_usize() + 1
-            let ty = if callee.types != NONE { self.waiting[checked callee.types.to_usize() + number] } else if callee.row == NONE { callee.only } else { h.of(callee.row)[checked number] }
+            let (kind, ty) = self.param(h, s, callee, i)
             var known = NONE
-            if is_peeked {
+            if i < last {
                 let first = peeked.to_usize() + i.to_usize() * PEEKED
                 known = self.waiting[checked first]
-                if self.waiting[checked first + 1] == NONE {
-                    if known != NONE {
-                        self.waiting.push(known)
-                        continue
-                    }
-                } else if self.ty(known) != ty || kind == NodeKind.InoutParam {
-                    self.undo(self.waiting[checked first + 1], self.waiting[checked first + 2], self.waiting[checked first + 3])
-                    is_peeked = false
-                    known = NONE
+                if self.waiting[checked first + 1] == NONE && known != NONE {
+                    self.waiting.push(known)
+                    continue
                 }
             }
             let made = self.arg(&h, s, f, g, kind, ty, known)?
@@ -919,6 +910,24 @@ impl Checker {
             self.marked.push(MarkedArg(row: self.body.row, callee: callee.row, number: callee.skip + number - 1, first: mark.first, last: mark.last))
         }
         Ok(())
+    }
+
+    // The kind and the type of the parameter for argument `i`.
+    fn param(self, h: Heads, s: Sources, callee: Callee, i: u32) -> (NodeKind, u32) {
+        var kind = NodeKind.Param
+        match callee.at {
+            Some(at) => {
+                if at.decl.kind == NodeKind.Fn {
+                    let (list, _) = s.file(at.which).tree.inside(at.part, at.decl)
+                    kind = s.file(at.which).tree.node(at.part, s.file(at.which).tree.number(at.part, list + callee.skip + i)).kind
+                }
+            }
+            None => {}
+        }
+        if callee.row == NONE && callee.types != NONE && callee.only == i { kind = NodeKind.MoveParam }
+        if callee.closure != NONE && h.is_inout_of(s, callee.closure, i) { kind = NodeKind.InoutParam }
+        let number = (callee.skip + i).to_usize() + 1
+        (kind, if callee.types != NONE { self.waiting[checked callee.types.to_usize() + number] } else if callee.row == NONE { callee.only } else { h.of(callee.row)[checked number] })
     }
 
     // Whether argument `i` is for a parameter `comptime n: T`.

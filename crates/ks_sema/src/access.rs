@@ -238,7 +238,7 @@ fn build<'h>(
 ) -> (Vec<AccessOp>, Vec<HirExpr>) {
     let mut b = Builder::new(cx, locals, par);
     let owned = params.iter().filter(|p| p.conv == ParamConv::Sink);
-    b.cleanups.extend(owned.map(|p| Cleanup::Local(p.local_id)));
+    b.cleanups.extend(owned.map(|p| Cleanup::Local(p.local_id, NOWHERE)));
     b.note_successes(body.tail.as_deref());
     let val = b.block_until(body, ErrDefers::Maybe);
     b.cleanup(0, Some(val), ErrDefers::Maybe, &body.partial_drops, span);
@@ -251,9 +251,12 @@ pub fn is_fat_view(ty: &Ty) -> bool {
     matches!(ty, Ty::Slice(_) | Ty::SliceMut(_) | Ty::Str)
 }
 
+const NOWHERE: Span = Span { start: 0, end: 0 };
+
 #[derive(Clone, Copy)]
 enum Cleanup<'h> {
-    Local(usize),
+    /// With the place of its value, for a block without a result.
+    Local(usize, Span),
     Temps(Val),
     /// A view that must still be good when its scope ends.
     Held(Val, Span),
@@ -434,7 +437,8 @@ impl<'c, 'h> Builder<'c, 'h> {
         let leaving = self.cleanups.split_off(depth);
         for (i, c) in leaving.iter().enumerate().rev() {
             match *c {
-                Cleanup::Local(local) => {
+                Cleanup::Local(local, from) => {
+                    let span = if span == NOWHERE { from } else { span };
                     let gone = moved.iter().find(|(id, _)| *id == local).map_or_else(Vec::new, |(_, parts)| parts.clone());
                     self.ops.push(AccessOp::End { local, keep, gone, span });
                 }
@@ -520,7 +524,7 @@ impl<'c, 'h> Builder<'c, 'h> {
         self.cleanups.push(Cleanup::Temps(from));
         let (val, span) = match &b.tail {
             Some(t) => (self.expr(t), t.span),
-            None => (self.new_val(), Span::new(0, 0)),
+            None => (self.new_val(), NOWHERE),
         };
         self.cleanup(depth, Some(val), err, &b.partial_drops, span);
         self.cleanups.truncate(depth);
@@ -544,7 +548,7 @@ impl<'c, 'h> Builder<'c, 'h> {
                     let val = s.expr(value);
                     s.bind(*local_id, val, by_ref);
                 });
-                self.cleanups.push(Cleanup::Local(*local_id));
+                self.cleanups.push(Cleanup::Local(*local_id, value.span));
             }
             HirStmt::BindBorrow { local_id, place } => {
                 self.statement(|s| {
@@ -552,7 +556,7 @@ impl<'c, 'h> Builder<'c, 'h> {
                     let val = s.reference(place, place.span);
                     s.bind(*local_id, val, true);
                 });
-                self.cleanups.push(Cleanup::Local(*local_id));
+                self.cleanups.push(Cleanup::Local(*local_id, place.span));
             }
             HirStmt::Hold { place, part } => {
                 let mut path = self.contents(place);
@@ -682,7 +686,7 @@ impl<'c, 'h> Builder<'c, 'h> {
                     self.bind(id, val, false);
                 }
             }
-            self.cleanups.push(Cleanup::Local(id));
+            self.cleanups.push(Cleanup::Local(id, NOWHERE));
         }
     }
 

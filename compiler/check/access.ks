@@ -98,6 +98,8 @@ pub enum Step {
     // The start of a path.
     Local, // local
     Temp, // value
+    // What a parameter of the function points at when it is called, and of a closure that is read on its own.
+    Caller, Behind, // local
     // A field of a `type` or part of a tuple.
     Field,
     // Some element.
@@ -179,6 +181,11 @@ pub type Closure {
     // The entries of its body.
     pub start: u32,
     pub end: u32,
+    // Its values, and its part of `hidden`.
+    pub vals_from: u32,
+    pub vals_to: u32,
+    pub hidden_from: u32,
+    pub hidden_to: u32,
 }
 
 pub type Accesses {
@@ -271,7 +278,8 @@ impl Accesses {
 
 @derive(Copy)
 enum Cleanup {
-    Local(u32),
+    // With the node that its value comes from, or `NONE`.
+    Local(u32, u32),
     Temps(u32),
     // A view that must still be good when its scope ends, and its node.
     Held(u32, u32),
@@ -320,13 +328,13 @@ impl Builder {
     pub fn build(inout self, inout h: Heads, s: Sources, body: Body, marks: bool) {
         self.marks = marks
         self.made.clear()
-        self.views.varies = false
+        self.views.asks = false
         self.cleanups.clear()
         self.loops.clear()
         self.receivers.clear()
         self.current.clear()
         self.successes.clear()
-        for i in 0..body.params { if body.locals[checked i.to_usize()].flags & hir.IS_MOVE != 0 { self.cleanups.push(Cleanup.Local(i)) } }
+        for i in 0..body.params { if body.locals[checked i.to_usize()].flags & hir.IS_MOVE != 0 { self.cleanups.push(Cleanup.Local(i, NONE)) } }
         let root = body.root()
         let tail = body.number(body.node(root).a)
         self.note_successes(h, body, tail)
@@ -508,7 +516,7 @@ impl Builder {
         while i > depth {
             i -= 1
             match self.cleanups[checked i] {
-                Cleanup.Local(local) => self.push(Act.End, local, 0, 0, at),
+                Cleanup.Local(local, from) => self.push(Act.End, local, 0, 0, if at == NONE { from } else { at }),
                 Cleanup.Temps(from) => self.end_temps(from, keep),
                 Cleanup.Pending(val, ty, node) => self.push(Act.Drop, val, 0, ty, node),
                 Cleanup.Held(val, node) => self.push(Act.Held, val, 0, 0, node),
@@ -624,7 +632,7 @@ impl Builder {
                 let is_ref = h.pool.item(body.node(self.plain(body, node.b)).ty).kind == Kind.Ptr && h.pool.item(body.locals[checked node.a.to_usize()].ty).kind != Kind.Ptr
                 self.push(if is_ref { Act.BindRef } else { Act.Bind }, node.a, val, 0, NONE)
                 self.end(from)
-                self.cleanups.push(Cleanup.Local(node.a))
+                self.cleanups.push(Cleanup.Local(node.a, node.b))
             }
             Op.Lend => {
                 let from = self.begin()
@@ -632,7 +640,7 @@ impl Builder {
                 let val = self.reference(&h, s, body, node.b, node.b)
                 self.push(Act.BindRef, node.a, val, 0, NONE)
                 self.end(from)
-                self.cleanups.push(Cleanup.Local(node.a))
+                self.cleanups.push(Cleanup.Local(node.a, node.b))
             }
             Op.HoldLen => self.hold(h, body, node.a, Step.Len, 0),
             Op.HoldElements => self.hold(h, body, node.a, Step.Any, 0),
@@ -767,7 +775,6 @@ impl Builder {
     }
 
     fn is_copy(inout self, inout h: Heads, s: Sources, ty: u32) -> bool {
-        if h.has_param(ty) { self.views.varies = true }
         h.is_copy(s, ty) == Answer.Yes
     }
 
@@ -852,7 +859,6 @@ impl Builder {
         var row = h.pool.item(item).a
         let owner = h.decls.rows[checked row.to_usize()].owner
         if owner != NONE && h.decls.rows[checked owner.to_usize()].kind == NodeKind.Trait {
-            if h.has_param(item) { self.views.varies = true }
             match instances.of_item(&h, s, item) {
                 Some(found) => { row = found.0 }
                 None => {}
@@ -1120,7 +1126,7 @@ impl Builder {
         self.made.captures.extend_from_slice(made[..])
         self.push(Act.Closure, number, out, 0, id)
         let from = self.made.entries.len().wrapping_to_u32()
-        self.made.closures.push(Closure(node: id, first: start, count: count, param: first + count, params: body.number(node.b + 3 + count), start: from, end: 0))
+        self.made.closures.push(Closure(node: id, first: start, count: count, param: first + count, params: body.number(node.b + 3 + count), start: from, end: 0, vals_from: self.made.count, vals_to: 0, hidden_from: self.made.hidden.len().wrapping_to_u32(), hidden_to: 0))
         // Nothing of what is around it runs in it.
         var around = (List[Cleanup].new(), List[usize].new(), List[Receiver].new(), List[u32].new())
         swap(&around.0, &self.cleanups)
@@ -1134,6 +1140,8 @@ impl Builder {
         swap(&around.2, &self.receivers)
         swap(&around.3, &self.successes)
         self.made.closures[checked number.to_usize()].end = self.made.entries.len().wrapping_to_u32()
+        self.made.closures[checked number.to_usize()].vals_to = self.made.count
+        self.made.closures[checked number.to_usize()].hidden_to = self.made.hidden.len().wrapping_to_u32()
         self.push(Act.EndClosure, number, 0, 0, id)
         out
     }
@@ -1180,7 +1188,7 @@ impl Builder {
             if exclusive != NONE && self.views.is_exclusive(&h, s, ty) { self.push(Act.Lend, exclusive, val, 0, id) }
             self.push(Act.Bind, node.a, val, 0, NONE)
         }
-        self.cleanups.push(Cleanup.Local(node.a))
+        self.cleanups.push(Cleanup.Local(node.a, NONE))
     }
 }
 

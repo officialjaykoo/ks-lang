@@ -227,7 +227,7 @@ impl Checker {
         let len = self.std_call(&h, impls.head_of(item, 0), names.LEN, of, list, types.USIZE, at)?
         let scope = self.scope()
         let local = self.add_local(f.tree.number(self.part, names_of.from), of, if is_name { hir.IS_LENT } else { 0 })
-        self.states[checked local.to_usize()] |= check.BORROWED
+        if is_virtual || h.is_copy(s, of) != Answer.Yes { self.states[checked local.to_usize()] |= check.BORROWED }
         let base = self.waiting.len()
         self.waiting.push(self.add(if is_virtual { Op.HoldElements } else { Op.HoldLen }, list, 0, types.UNIT, at))
         if is_virtual {

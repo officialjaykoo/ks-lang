@@ -104,3 +104,31 @@ fn main() {
     let (ok, out) = ksc("break", "check", "fn f() -> i64 { loop { if true { break } } }\nfn main() { let _ = f() }\n");
     assert!(!ok && out.contains("E0006"), "{out}");
 }
+
+/// A `move` parameter shows `move` at the call in a closure too, and an element of a list that is
+/// `Copy` can be given to one.
+#[test]
+fn views_and_copies_move_like_outside_of_a_closure() {
+    let head = "@derive(Copy)\ntype P { a: i64, b: i64, c: i64 }\nfn put[T](inout xs: List[T], move x: T) { xs.push(move x) }\n";
+    let (ok, out) = ksc("mark", "check", &format!("{head}fn main() {{\nlet s = \"a\"\nlet f = fn() {{ var xs = List[Str].new()\n put(&xs, s) }}\nf()\n}}\n"));
+    assert!(!ok && out.contains("E0009"), "{out}");
+    let src = format!(
+        "{head}fn main() {{
+    var (names, all) = (List[Str].new(), List[P].new())
+    names.push(\"a\")
+    names.push(\"b\")
+    all.push(P(a: 1, b: 2, c: 3))
+    var (names2, all2, sum) = (List[Str].new(), List[P].new(), 0)
+    for x in names {{ put(&names2, move x) }}
+    for p in all {{ put(&all2, move p) }}
+    all.clear()
+    for p in all2 {{ sum += p.a * 100 + p.b * 10 + p.c }}
+    let s = names2[checked 1]
+    let f = fn() {{ names2.push(move s) }}
+    BlockingIo.new().println(f\"{{sum}} {{s}}\".to_string().as_str())
+}}
+"
+    )
+    .replace("fn() { names2", "fn[&names2]() { names2");
+    assert_eq!(ksc("copies", "run", &src), (true, "123 b\n".to_string()));
+}

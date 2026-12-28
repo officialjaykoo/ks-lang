@@ -149,3 +149,12 @@ fn accepts_in_place_access_with_unrelated_closures() {
         ("closure used before the access", "var rc = Rc[i64].new(1)\nlet f = fn[&rc]() { rc = Rc[i64].new(2) }\nf()\nlet _ = rc.get_mut(fn(inout v) { v += 1 })"),
     ]);
 }
+
+#[test]
+fn a_drop_in_a_block_without_a_result_is_reported_at_its_variable() {
+    let src = format!(
+        "{PRELUDE}type Watch {{ on: Str }}\nimpl Drop for Watch {{ fn drop(inout self) {{}} }}\nfn main() {{\nvar t = \"a\".to_string()\nif t.is_empty() {{\nlet w = Watch(on: t.as_str())\nt = \"b\".to_string()\n}}\n}}"
+    );
+    let e = ks_sema::check_module(&ks_syntax::parse(&src).unwrap()).map(|_| ()).unwrap_err();
+    assert_eq!((e.code.to_string().as_str(), &src[e.span.start as usize..e.span.end as usize]), ("E0041", "Watch(on: t.as_str())"));
+}
