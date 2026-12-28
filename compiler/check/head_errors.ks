@@ -137,6 +137,11 @@ impl Heads {
         self.errors.len()
     }
 
+    // Whether there is one of `row` since there were `count`.
+    pub fn has_error(self, count: usize, row: u32) -> bool {
+        self.errors[checked count..].iter().any(fn(e) => e.row == row)
+    }
+
     // The errors of a statement of `row` from `count` on: they end with it, from token `from` to `to`. They go away if it uses
     // something that failed before.
     pub fn end_errors(inout self, count: usize, row: u32, from: u32, to: u32, is_shown: bool) {

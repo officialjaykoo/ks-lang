@@ -45,6 +45,16 @@ fn has_word(text: &str, names: &HashSet<String>) -> bool {
     text.split(|c: char| !c.is_alphanumeric() && c != '_').any(|word| names.contains(word))
 }
 
+/// True if one of `names` is in the syntax tree that `text` shows with `{:?}`. The words outside of quotes are
+/// names of the compiler: a type of the program may be called `Binary` too.
+fn has_name(text: &str, names: &HashSet<String>) -> bool {
+    let is_end = |c: Option<char>| matches!(c, Some('"' | '.'));
+    names.iter().any(|name| {
+        text.match_indices(name.as_str())
+            .any(|(at, _)| is_end(text[..at].chars().next_back()) && is_end(text[at + name.len()..].chars().next()))
+    })
+}
+
 /// The functions and methods of the program, with their module.
 pub(super) fn written_functions(modules: &[SourceModule]) -> Vec<(Option<usize>, Span)> {
     let mut out = Vec::new();
@@ -96,7 +106,7 @@ impl MonoContext<'_> {
             e = self.or_derive_copy(mod_id, e, &ty);
         }
         let follows = has_word(&e.message, &self.broken_names);
-        let is_retry = self.hide_borrowed_moves && e.message.contains("cannot move out of borrowed value");
+        let is_retry = self.hide_borrowed_moves.as_ref().is_some_and(|around| borrowed_move(&e).is_some_and(|name| !around.contains(name)));
         self.hid_borrowed_move |= is_retry;
         self.failed = true;
         if e.is_reported() {
@@ -231,7 +241,7 @@ impl FnChecker<'_, '_> {
                 _ => self.partial_moved[id].clear(),
             }
         }
-        if !e.is_reported() && !uses_broken && !(self.has_broken_names() && has_word(&text(), &self.mono.broken_names)) {
+        if !e.is_reported() && !uses_broken && !(self.has_broken_names() && has_name(&text(), &self.mono.broken_names)) {
             self.mono.record(self.mod_id, e);
         }
         Err(())
@@ -289,6 +299,12 @@ impl FnChecker<'_, '_> {
         let id = self.add_local_with_drop(name.to_string(), Ty::Unit, true, false, false);
         self.broken.insert(id);
     }
+}
+
+/// The variable of which `e` says that it is borrowed, so that nothing moves out of it.
+pub(super) fn borrowed_move(e: &SemaError) -> Option<&str> {
+    let (_, rest) = e.message.split_once("cannot move out of borrowed value `")?;
+    rest.split(['`', '.', '[']).next()
 }
 
 fn assigned_name(target: &Expr) -> Option<&str> {

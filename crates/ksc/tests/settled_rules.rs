@@ -1358,10 +1358,11 @@ pub type P { pub x: i64 }
 pub fn mk() -> P { P(x: 1) }
 === atomic_copy | E0011
 use std.sync.AtomicI64
+use std.sync.Ordering
 fn main() { let a = AtomicI64.new(1)
  let b = a
- let _ = a.load()
- let _ = b.load() }
+ let _ = a.load(Ordering.Relaxed)
+ let _ = b.load(Ordering.Relaxed) }
 "##);
     fixes(
         "derive_copy",
@@ -2086,6 +2087,50 @@ fn main() {}
 fn f(n: i64) -> i64 { n }
 @reference(b)
 fn g(n: i64) -> i64 { n }
+fn main() {}
+"#,
+    );
+}
+
+/// What moves in code that nothing gets to says nothing, a closure given as an argument takes its values
+/// there and not earlier, and an error is at the use itself.
+#[test]
+fn moves_where_they_happen() {
+    check_cases(
+        r#"
+=== after_a_branch_that_returns | 0
+fn take(move s: String) {}
+fn f(move s: String) { if true { take(move s)
+ return }
+ take(move s) }
+fn main() { let io = BlockingIo.new()
+ f("a".to_string())
+ io.println("0") }
+=== after_a_branch_that_may_return | E0011 & use of moved value `s`
+fn so(n: i64) -> bool { n > 0 }
+fn take(move s: String) {}
+fn f(move s: String, n: i64) { if so(n) { take(move s) }
+ take(move s) }
+fn main() {}
+=== closure_takes_after_a_read | 4
+fn run(n: usize, f: fn() -> usize) -> usize { n + f() }
+fn main() { let io = BlockingIo.new()
+ let s = "ab".to_string()
+ let n = run(s.byte_len(), fn[move s]() => s.byte_len())
+ io.println(f"{n}") }
+=== read_after_a_closure_takes | E0011 & use of moved value `s`
+fn run(f: fn() -> usize, n: usize) -> usize { n + f() }
+fn main() { let s = "ab".to_string()
+ let n = run(fn[move s]() => s.byte_len(), s.byte_len()) }
+=== list_of_a_for_in_a_loop | E0011 & use of moved value `xs`: an earlier iteration of the loop moved it
+fn so() -> bool { true }
+fn take(move x: List[i64]) {}
+fn main() { let xs = List[i64].new()
+ while so() { for x in xs { take(move xs)
+ break } } }
+=== type_named_like_a_part_of_the_compiler | E0006 & expected `Str`, found `usize`
+type Binary { a: Nope }
+fn f(n: usize) { let x: Str = n + 3 }
 fn main() {}
 "#,
     );

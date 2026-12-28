@@ -43,9 +43,6 @@ comptime let SAFE: u32 = 2
 comptime let UNMARKED: u32 = 4
 comptime let BY_LOOP: u32 = 8
 
-// The `number` of an error about what is assigned to.
-comptime let IN_TARGET: u32 = 1
-
 // Something that has moved.
 @derive(Copy)
 pub type Moved {
@@ -76,6 +73,8 @@ type Found {
 
 // A loop around.
 type Frame {
+    // That of a `for`.
+    block: u32,
     // At the start of an iteration.
     entry: List[Moved],
     // Where it was left first, for the parts of values.
@@ -135,8 +134,17 @@ impl Moves {
             let e = a.entries[checked at]
             at += 1
             match e.act {
-                Act.Read => { if !self.is_there(a, e.a, e.at) { return false } }
-                Act.Target => { if !self.is_target_there(a, e.a, e.at) { return false } }
+                Act.Read => { if !self.is_next(a, body, e) && !self.is_there(a, e.a, e.at) { return false } }
+                Act.Target => {
+                    let is_there = if e.b == access.IS_FIELD {
+                        self.is_target(a, e.a, e.at)
+                    } else if e.b == access.IS_ARG {
+                        self.is_there(a, e.a, e.at)
+                    } else {
+                        self.is_there(a, e.a, e.at)
+                    }
+                    if !is_there { return false }
+                }
                 Act.Modify => {
                     let next = a.entries[checked at]
                     let is_there = if next.act == Act.Store && next.a == e.a { self.is_target(a, e.a, e.at) } else { self.is_there(a, e.a, e.at) }
@@ -292,7 +300,7 @@ impl Moves {
             let (left, parts) = (self.left.len(), self.parts.len())
             self.now = entry.copy()
             self.gone = false
-            self.frames.push(Frame(entry: entry.copy(), left: if e.b == access.LEAVES_AT_START { Some(entry.copy()) } else { None }, breaks: None, next: None))
+            self.frames.push(Frame(block: if e.b == access.OF_FOR { e.at } else { NONE }, entry: entry.copy(), left: if e.b != 0 { Some(entry.copy()) } else { None }, breaks: None, next: None))
             var is_right = self.run(a, body, first, e.a.to_usize() - 1)
             if is_right && !self.gone { is_right = self.go_on(a, loop_block(body, e.at)) }
             let frame = self.frames.pop().unwrap()
@@ -336,6 +344,15 @@ impl Moves {
         self.wrong_parts(a, mistakes.IN_LOOP, local, node)
     }
 
+    // Whether a `for` takes its next element from a list that an earlier iteration moved. The error is at the `move`: it runs again.
+    fn is_next(self, a: Accesses, body: Body, e: access.Entry) -> bool {
+        if self.now.is_empty() || self.frames.is_empty() { return false }
+        let around = self.frames[checked self.frames.len() - 1].block
+        // What is written in front of the block, but for the condition of a `while`.
+        if around == NONE || body.node(e.at).first >= body.node(around).first { return false }
+        self.now.iter().any(fn(m) => m.flags & BY_LOOP != 0 && is_in(a, e.a, m.path))
+    }
+
     // Whether a place has a value, and all of it. If not, that is an error at `node`.
     fn is_there(inout self, a: Accesses, path: u32, node: u32) -> bool {
         if self.now.is_empty() && self.broken.is_empty() { return true }
@@ -365,20 +382,12 @@ impl Moves {
     fn is_target(inout self, a: Accesses, path: u32, node: u32) -> bool {
         let of = a.path(path)
         if self.is_broken(a, of.root) { return false }
-        if self.deferred != 0 && of.depth > 0 || !is_plain(a, path) { return self.is_target_there(a, path, node) }
+        if self.deferred != 0 && of.depth > 0 || !is_plain(a, path) { return self.is_there(a, path, node) }
         // A new value for a variable that lost a part: the old one is dropped as a whole or not at all.
         if self.deferred != 0 { for m in self.now.copy().into_iter() { if m.path != path && is_in(a, m.path, path) { return self.used_later(a, m) } } }
         var of_moved = NONE
         for m in self.now { if m.path != path && is_in(a, path, m.path) { of_moved = m.path } }
         of_moved == NONE || self.wrong(a, Found(kind: Wrong.AssignsMoved, node: node, path: path, part: of_moved, flags: 0, number: 0))
-    }
-
-    // The error is at all of the target.
-    fn is_target_there(inout self, a: Accesses, path: u32, node: u32) -> bool {
-        let count = self.found.len()
-        let is_there = self.is_there(a, path, node)
-        if self.found.len() > count { self.found[checked count].number = IN_TARGET }
-        is_there
     }
 
     fn is_broken(self, a: Accesses, root: u32) -> bool {
@@ -561,13 +570,20 @@ impl Checker {
             }
         }
         for (i, e) in found.iter().enumerate() {
+            let local = self.flow.made.path(self.flow.made.path(e.path).root).number
+            if self.left_out.iter().any(fn(known) => known == local) { continue }
             // One place in a `defer` or a loop can be reached twice.
             if found[checked ..i].iter().any(fn(known) => known.node == e.node && known.kind == e.kind && known.path == e.path) { continue }
             // The place itself, without a `move` in front, or what an index in it is taken of.
             var at = self.body.node(e.node)
             if e.kind != Wrong.MovesPart && e.kind != Wrong.MovedBeforeDefer {
                 if at.op == Op.Move || at.op == Op.Inout { at = self.body.node(at.a) }
-                while at.op == Op.Index && e.number != IN_TARGET { at = self.body.node(at.a) }
+                var inner = at
+                while inner.op == Op.Index || inner.op == Op.Field {
+                    let base = self.body.node(inner.a)
+                    if inner.op == Op.Index { at = base }
+                    inner = base
+                }
             }
             var made = BodyError.new(e.kind, at.first, at.last)
             made.name = self.body.locals[checked self.flow.made.path(self.flow.made.path(e.path).root).number.to_usize()].name

@@ -98,6 +98,11 @@ pub type Entry {
 pub comptime let WHOLE: u32 = 0xffff_fffe
 // The `b` of a `Loop` that can end before an iteration: a `for` or `while`.
 pub comptime let LEAVES_AT_START: u32 = 1
+// The same in a `for`.
+pub comptime let OF_FOR: u32 = 2
+// The `b` of a `Target`: a field gets a new value, or a call may change the place.
+pub comptime let IS_FIELD: u32 = 1
+pub comptime let IS_ARG: u32 = 2
 
 @derive(Copy, Eq, Show)
 pub enum Step {
@@ -689,7 +694,7 @@ impl Builder {
                 self.close(start, Act.EndLoop)
             }
             Op.Loop => {
-                let start = self.open_at(Act.Loop, if node.b == hir.IS_FOR { LEAVES_AT_START } else { 0 }, node.a)
+                let start = self.open_at(Act.Loop, if node.b == hir.IS_FOR { OF_FOR } else { 0 }, node.a)
                 self.loop_body(&h, s, body, node.a)
                 self.close(start, Act.EndLoop)
             }
@@ -711,7 +716,8 @@ impl Builder {
 
     fn assign(inout self, inout h: Heads, s: Sources, body: Body, node: hir.Node) {
         let depth = self.cleanups.len()
-        if (node.op != Op.Assign || body.node(node.a).op == Op.Index) && is_of_local(body, node.a) { self.push(Act.Target, self.path(h, body, node.a), 0, 0, node.a) }
+        let is_part = node.op != Op.Assign || body.node(node.a).op == Op.Index
+        if (is_part || body.node(node.a).op == Op.Field) && is_of_local(body, node.a) { self.push(Act.Target, self.path(h, body, node.a), if is_part { 0 } else { IS_FIELD }, 0, node.a) }
         let val = self.expr(&h, s, body, node.b)
         self.pend(&h, s, body, val, node.b)
         self.indices(&h, s, body, node.a)
@@ -759,7 +765,7 @@ impl Builder {
         let _ = self.expr(&h, s, body, first)
         let _ = self.expr(&h, s, body, last)
         self.end(from)
-        let start = self.open_at(Act.Loop, LEAVES_AT_START, block)
+        let start = self.open_at(Act.Loop, OF_FOR, block)
         self.may_break(NONE)
         self.push(Act.Bind, local, NONE, 0, NONE)
         self.loop_body(&h, s, body, block)
@@ -878,10 +884,15 @@ impl Builder {
         let only_reads = of.is_std && node.ty != types.UNIT && !self.views.is_exclusive(&h, s, node.ty)
         let depth = self.cleanups.len()
         var made = List[Arg].new()
-        if on != NONE { made.push(self.inout_arg(&h, s, body, on, false)) }
+        if on != NONE {
+            made.push(self.inout_arg(&h, s, body, on, false))
+            if !args.is_empty() { self.push(Act.Target, made[0].place, IS_ARG, 0, on) }
+        }
         for (i, arg) in args.iter().enumerate() {
             if body.node(arg).op == Op.Inout {
-                made.push(self.inout_arg(&h, s, body, body.node(arg).a, of.is_std))
+                let given = self.inout_arg(&h, s, body, body.node(arg).a, of.is_std)
+                if i + 1 < args.len() { self.push(Act.Target, given.place, IS_ARG, 0, given.at) }
+                made.push(move given)
                 continue
             }
             let conv = self.conv_of(h, s, of.row, i)

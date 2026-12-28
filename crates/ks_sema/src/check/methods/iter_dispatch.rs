@@ -4,6 +4,7 @@ use ks_syntax::{CallArg, Expr, ExprKind, FnDef, GenericParam, Span, TypeArg, Typ
 
 use crate::hir::*;
 
+use super::Prechecked;
 use crate::check::modules::{is_visible, TargetKey, PRELUDE_MOD};
 use crate::check::mono::{MonoBody, MonoContext, MonoTask};
 use crate::check::places::place_ret_ty;
@@ -209,9 +210,10 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         def_subst: &mut HashMap<String, Ty>,
         args: &[CallArg],
         param_offset: usize,
-    ) -> Result<(Vec<(usize, Ty)>, HashMap<usize, HirExpr>), SemaError> {
+    ) -> Result<(Vec<(usize, Ty)>, Prechecked), SemaError> {
         let mut overrides = Vec::new();
-        let mut prechecked = HashMap::new();
+        let mut prechecked = Prechecked::new();
+        let moved = self.moved.clone();
         for (arg_i, p) in def.params[param_offset..].iter().enumerate() {
             let TypeExprKind::Fn { params, ret, .. } = &p.ty.kind else {
                 continue;
@@ -231,8 +233,11 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 Err(_) => {}
             }
             overrides.push((param_offset + arg_i, checked.ty.clone()));
-            prechecked.insert(arg_i, checked);
+            let news = (0..moved.len()).filter(|&id| self.moved[id] && !moved[id]).collect();
+            prechecked.insert(arg_i, (checked, news));
         }
+        // The arguments in front run before they take anything.
+        self.moved[..moved.len()].copy_from_slice(&moved);
         Ok((overrides, prechecked))
     }
 

@@ -273,6 +273,8 @@ struct FnChecker<'a, 'm> {
     assigned: HashSet<usize>,
     /// A branch was left out because its condition is known at compile time.
     skips_branch: bool,
+    /// Nothing gets to the current statement. What has moved is no error there: see `moves.rs`.
+    gone: bool,
     /// This is one copy of a generic body, or of the default body of a trait method.
     varies: bool,
 }

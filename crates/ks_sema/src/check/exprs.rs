@@ -1156,7 +1156,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         };
         if let Some(saved) = saved_partial {
             for (i, saved_set) in saved.iter().enumerate() {
-                if self.partial_moved[i] != *saved_set {
+                if !self.gone && self.partial_moved[i] != *saved_set {
                     return Err(err(
                         format!(
                             "cannot partially move field of `{}` on the right-hand side of short-circuit `{op:?}`",
@@ -1403,7 +1403,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 }
                 (true, true) => {}
                 (false, false) => {
-                    if then_partial[i] != self.partial_moved[i] {
+                    if !self.gone && then_partial[i] != self.partial_moved[i] {
                         return Err(err(
                             format!(
                                 "cannot partially move field of `{}` on only one branch of `if`",

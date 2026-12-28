@@ -881,6 +881,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             read: Vec::new(),
             assigned: Default::default(),
             skips_branch: false,
+            gone: false,
             varies: self.varies,
         };
 

@@ -268,6 +268,10 @@ pub type Checker {
     pub uses_broken: bool,
     // A branch was left out, because its condition is known.
     pub skips_branch: bool,
+    // A statement failed because of an error in another declaration.
+    lacks_stmt: bool,
+    // The variables that got a new value in such a statement.
+    pub left_out: List[u32],
     // The body is that of a closure that several threads may call at once.
     pub is_frozen: bool,
     // The body, or that of the closure, makes an `Io` of its own.
@@ -409,6 +413,8 @@ impl Checker {
             growing: h.tables.growing.copy(),
             uses_broken: false,
             skips_branch: false,
+            lacks_stmt: false,
+            left_out: List.new(),
             is_frozen: false,
             makes_io: false,
             starts_once: false,
@@ -459,6 +465,8 @@ impl Checker {
     pub fn function(inout self, inout h: Heads, s: Sources, f: File, decl: tree.Node) -> bool {
         if f.tree.number(self.part, decl.b) & tree.UNSAFE != 0 { self.flags |= IN_UNSAFE }
         self.varies = !h.is_alone(s, self.body.row)
+        self.lacks_stmt = false
+        self.left_out.clear()
         self.is_instance = self.varies && (self.is_again || !h.has_type_params(s, self.body.row))
         match self.head_types(&h, s) {
             Ok(_) => {}
@@ -532,7 +540,11 @@ impl Checker {
             }
         }
         self.end_function()
-        if !is_right || self.is_open || self.module == STD || (self.check_moves(&h, s) && self.check_loans(&h, s)) { return is_right }
+        if self.is_open || self.module == STD { return is_right && !self.lacks_stmt }
+        if is_right {
+            let moves_right = self.check_moves(&h, s)
+            if !self.lacks_stmt && moves_right && self.check_loans(&h, s) { return true }
+        }
         // The errors in the instances that it needs do not depend on its own ones.
         if h.is_alone(s, self.body.row) { for item in self.body.called().into_iter() { h.code.wanted.push(item) } }
         false
@@ -766,6 +778,22 @@ impl Checker {
         let _ = self.settle(&h, point, r, self.node(f, id))
     }
 
+    // Statement `id` failed because of an error in another declaration, which does not hide the moves of this body.
+    fn leave_out(inout self, f: File, id: u32) {
+        self.lacks_stmt = true
+        let node = self.node(f, id)
+        if !closures.is_assignment(node.kind) { return }
+        // Its new value is gone, so an older move says nothing about it.
+        var at = self.node(f, node.a)
+        while at.kind == NodeKind.Field || at.kind == NodeKind.TupleField || at.kind == NodeKind.Index { at = self.node(f, at.a) }
+        if at.kind == NodeKind.Name {
+            match self.find_local(at.a) {
+                Some(local) => self.left_out.push(local),
+                None => {}
+            }
+        }
+    }
+
     // A `Block` or `ValueBlock`.
     pub fn block(inout self, inout h: Heads, s: Sources, f: File, id: u32, want: u32) -> Result[u32, Fail] {
         let block = self.node(f, id)
@@ -783,8 +811,10 @@ impl Checker {
             self.skips_branch = false
             let before = self.waiting.len()
             self.is_open = false
+            let (errors, of_heads) = (self.errors.len(), h.error_count())
             if !self.stmt_or_recover(&h, s, f, stmt) {
-                failed = true
+                // An error in another declaration does not hide the moves of this body.
+                if !self.is_open && self.flags & IN_PEEK == 0 && self.errors.len() == errors && !h.has_error(of_heads, self.body.row) { self.leave_out(f, stmt) } else { failed = true }
                 if self.flags & IN_PEEK != 0 { break }
             }
             // Where a branch was left out, another instance may go on.
@@ -819,8 +849,17 @@ impl Checker {
         var ty = types.UNIT
         if tail != NONE {
             let point = self.point(h)
+            let (errors, of_heads) = (self.errors.len(), h.error_count())
             let r = self.owned(&h, s, f, tail, want, mistakes.TYPE)
             if !self.settle(&h, point, r, self.node(f, tail)) {
+                if want != NONE && !self.is_open && self.flags & IN_PEEK == 0 && self.errors.len() == errors && !h.has_error(of_heads, self.body.row) {
+                    self.lacks_stmt = true
+                    self.leave(scope)
+                    self.declared.truncate(declared)
+                    // What stands for it: nothing reads more than its type.
+                    let value = self.add(Op.Unit, 0, 0, want, self.node(f, tail))
+                    return Ok(self.end_block(base, value, want, block))
+                }
                 self.leave(scope)
                 self.waiting.truncate(base)
                 self.declared.truncate(declared)
@@ -833,7 +872,8 @@ impl Checker {
             for made in self.waiting[checked base..] { if self.ends[checked made.to_usize()] { ty = want } }
         }
         self.leave(scope)
-        let is_read = self.check_read(&h, s, f, declared)
+        // A statement that was left out may read them.
+        let is_read = if self.lacks_stmt { Result[(), Fail].Ok(()) } else { self.check_read(&h, s, f, declared) }
         self.declared.truncate(declared)
         let _ = is_read?
         Ok(self.end_block(base, value, ty, block))

@@ -14,8 +14,8 @@ use super::{err, FnChecker, SemaError};
 /// error has no body there; the errors are in `mono.errors` and the result is `reported`.
 pub(super) fn drain_worklist(mono: &mut MonoContext<'_>) -> Result<(), SemaError> {
     // Whatever asks for the functions, each is checked only here.
-    let modes = (mono.first_error_only, mono.hide_borrowed_moves);
-    (mono.first_error_only, mono.hide_borrowed_moves) = (false, false);
+    let modes = (mono.first_error_only, std::mem::take(&mut mono.hide_borrowed_moves));
+    mono.first_error_only = false;
     let mut result = Ok(());
     while let Some(task) = mono.worklist.pop_front() {
         let (mod_id, span, from) = (task.mod_id, task.body.block().span, mono.errors.len());
@@ -81,6 +81,7 @@ fn check_function(mono: &mut MonoContext<'_>, task: MonoTask<'_>) -> Result<(), 
         read: Vec::new(),
         assigned: Default::default(),
         skips_branch: false,
+        gone: false,
         varies,
     };
     // Only non-comptime parameters exist in the runtime HIR signature;
@@ -254,6 +255,7 @@ pub(super) fn eval_comptime_expr(
             read: Vec::new(),
             assigned: Default::default(),
             skips_branch: false,
+            gone: false,
             varies: subst.keys().any(|k| k != "Self"),
         };
         checker.check_expr(expr, expected)
@@ -321,6 +323,7 @@ pub(super) fn eval_comptime_block(
             read: Vec::new(),
             assigned: Default::default(),
             skips_branch: false,
+            gone: false,
             varies: subst.keys().any(|k| k != "Self"),
         };
         checker.check_block(block, expected)

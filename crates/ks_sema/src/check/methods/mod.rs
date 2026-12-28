@@ -37,6 +37,9 @@ pub(super) fn check_no_inout(args: &[CallArg]) -> Result<(), SemaError> {
     args.iter().find(|a| a.mark == ArgMark::Inout).map_or(Ok(()), |a| Err(unexpected_mark(a)))
 }
 
+/// The arguments that say which instance is called, by their numbers, with the locals that each one takes.
+pub(super) type Prechecked = HashMap<usize, (HirExpr, Vec<usize>)>;
+
 impl<'a, 'm> FnChecker<'a, 'm> {
     /// The place of an argument with `&`, which the call may change.
     pub(super) fn check_inout_place(&mut self, arg: &CallArg) -> Result<HirPlace, SemaError> {
@@ -177,7 +180,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         expected: Option<&Ty>,
         span: Span,
     ) -> Result<HirExpr, SemaError> {
-        let mut prechecked: HashMap<usize, HirExpr> = HashMap::new();
+        let mut prechecked = Prechecked::new();
         let is_spawn = callee == "thread_spawn"
             && matches!(self.mono.resolve_fn_target(self.mod_id, qualifier, callee, span)?, Some((PRELUDE_MOD, _)));
         // What the program declares comes before the functions of std that the compiler knows.
@@ -422,7 +425,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         args: &[CallArg],
         expected: Option<&Ty>,
         span: Span,
-    ) -> Result<(HirCallee, Vec<(ParamConv, Ty)>, Ty, HashMap<usize, HirExpr>, Vec<CallArg>), SemaError> {
+    ) -> Result<(HirCallee, Vec<(ParamConv, Ty)>, Ty, Prechecked, Vec<CallArg>), SemaError> {
         let (from, callee) = side(self.mod_id, callee);
         if let Some((ef_mod, ef_name)) =
             self.mono
@@ -718,7 +721,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         param_sigs: &[(ParamConv, Ty)],
         ret_ty: Ty,
         args: &[CallArg],
-        mut prechecked: HashMap<usize, HirExpr>,
+        mut prechecked: Prechecked,
         span: Span,
     ) -> Result<HirExpr, SemaError> {
         if let HirCallee::Fn(fid) = hir_callee {
@@ -738,7 +741,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let mut hir_args = Vec::with_capacity(args.len());
 
         for (arg_idx, (arg, (conv, pty))) in args.iter().zip(param_sigs.iter()).enumerate() {
-            if let Some(pre) = prechecked.remove(&arg_idx) {
+            if let Some((pre, takes)) = prechecked.remove(&arg_idx) {
+                takes.into_iter().for_each(|id| self.moved[id] = true);
                 hir_args.push(HirArg::Value(pre));
                 continue;
             }
@@ -1604,7 +1608,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         method: &str,
         fid: usize,
         args: &[CallArg],
-        prechecked: HashMap<usize, HirExpr>,
+        prechecked: Prechecked,
         span: Span,
     ) -> Result<HirExpr, SemaError> {
         self.check_unsafe_method(method, fid, span)?;
@@ -1713,7 +1717,10 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         // The type is known without the parts that moved, and what is done with it may not need them.
         self.partial_moved.iter_mut().for_each(|parts| parts.clear());
         let first_error_only = std::mem::replace(&mut self.mono.first_error_only, true);
+        // The check that follows says what has moved, in all branches.
+        let gone = std::mem::replace(&mut self.gone, true);
         let res = check(self).map(|e| e.ty);
+        self.gone = gone;
         self.mono.first_error_only = first_error_only;
         self.moved[..saved_moved.len()].copy_from_slice(&saved_moved);
         for i in 0..saved_partial.len() {

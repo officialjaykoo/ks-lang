@@ -8,6 +8,9 @@ use crate::hir::*;
 use super::modules::PRELUDE_MOD;
 use super::{err, FnChecker, SemaError};
 
+// What has moved is no error in code that nothing gets to: a mistake that never runs would only stand beside the one that ends the
+// way (E0051), and `if true { return }` in front of a body is there to try something out. See `FnChecker::gone`.
+
 /// A loop around the current statement.
 pub(super) struct LoopFrame {
     /// `partial_moved` at its start.
@@ -152,6 +155,11 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let Some(mut frame) = self.loops.pop() else {
             return Ok(());
         };
+        if self.gone {
+            frame.breaks |= breaks;
+            self.loops.push(frame);
+            return Ok(());
+        }
         let checked = if breaks {
             self.check_exit_partial_moves(&mut frame, span)
         } else {
@@ -393,6 +401,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
     }
 
     pub(super) fn check_not_moved(&self, local_id: usize, span: Span) -> Result<(), SemaError> {
+        if self.gone {
+            return Ok(());
+        }
         if self.moved[local_id] {
             return Err(self.moved_error(local_id, span));
         }
@@ -418,9 +429,10 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         place: &HirPlace,
         span: Span,
     ) -> Result<(), SemaError> {
-        let Some((root, path)) = extract_place_field_prefix(place) else {
+        let Some((root, path)) = extract_place_field_prefix(place).filter(|_| !self.gone) else {
             return Ok(());
         };
+        let span = indexed(place).map_or(span, |base| base.span);
         if self.moved[root] {
             return Err(self.moved_error(root, span));
         }
@@ -454,7 +466,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let Some((root, path)) = extract_field_path(place) else {
             return self.check_place_not_moved(place, span);
         };
-        let gone = if self.moved[root] {
+        let gone = if self.gone {
+            return Ok(());
+        } else if self.moved[root] {
             self.locals[root].name.clone()
         } else if let Some(part) = self.partial_moved[root].iter().find(|part| path.len() > part.len() && path.starts_with(part)) {
             self.format_field_path(root, part)
@@ -552,7 +566,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         span: Span,
     ) -> Result<(), SemaError> {
         for (i, entry_set) in entry.iter().enumerate() {
-            if self.partial_moved[i] != *entry_set {
+            if !self.gone && self.partial_moved[i] != *entry_set {
                 return Err(err(
                     format!(
                         "cannot partially move field of `{}` inside a loop without re-initializing it",
@@ -664,6 +678,15 @@ pub(super) fn extract_field_path(place: &HirPlace) -> Option<(usize, Vec<usize>)
 
 /// Walks `place` down to its root `Local(root)` (returning `None` for captured places) and
 /// returns the leading chain of struct and tuple field indices from `root` before any `Index`.
+/// The place in front of the first index in `place`: only that can have moved.
+fn indexed(place: &HirPlace) -> Option<&HirPlace> {
+    match &place.kind {
+        HirPlaceKind::Index { base, .. } => Some(indexed(base).unwrap_or(base)),
+        HirPlaceKind::Field { base, .. } | HirPlaceKind::TupleIndex { base, .. } => indexed(base),
+        _ => None,
+    }
+}
+
 pub(super) fn extract_place_field_prefix(place: &HirPlace) -> Option<(usize, Vec<usize>)> {
     enum Step {
         Field(usize),

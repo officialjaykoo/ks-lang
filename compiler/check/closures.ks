@@ -704,7 +704,7 @@ impl Checker {
     }
 }
 
-fn is_assignment(kind: NodeKind) -> bool {
+pub fn is_assignment(kind: NodeKind) -> bool {
     match kind {
         NodeKind.Assign => true,
         NodeKind.AddAssign => true,

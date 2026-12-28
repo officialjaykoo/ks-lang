@@ -36,7 +36,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         expected: Option<&Ty>,
     ) -> Result<HirBlock, SemaError> {
         let deferred = self.moved_in_defer.len();
+        let gone = self.gone;
         let checked = self.check_block_parts(block, expected);
+        self.gone = gone;
         // The `defer`s run now.
         for id in self.moved_in_defer.drain(deferred..) {
             self.moved[id] = true;
@@ -66,6 +68,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 never_runs = next.map(|span| self.never_runs(span));
             }
             self.skips_branch |= skips_branch;
+            self.gone |= stmts[before..].iter().any(ends_way);
             self.note_declared(s, &hides, &stmts[before..], &mut declared);
         }
         if let Some(e) = never_runs {
@@ -657,7 +660,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             }
         }
         for (i, saved_set) in saved_partial.iter().enumerate() {
-            if self.partial_moved[i] != *saved_set {
+            if !self.gone && self.partial_moved[i] != *saved_set {
                 return Err(err(
                     format!("cannot partially move field of `{}` inside `{what}`", self.locals[i].name),
                     span,
@@ -1750,6 +1753,11 @@ pub(super) fn hir_stmt_diverges(s: &HirStmt) -> bool {
         HirStmt::Loop { breaks, .. } => !breaks,
         _ => false,
     }
+}
+
+/// Whether nothing gets behind the statement, also if that is no mistake.
+fn ends_way(s: &HirStmt) -> bool {
+    hir_stmt_diverges(s) || matches!(s, HirStmt::Let { value, .. } if hir_expr_diverges(value))
 }
 
 pub(super) fn hir_expr_diverges(e: &HirExpr) -> bool {

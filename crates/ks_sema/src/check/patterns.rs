@@ -4,6 +4,7 @@ use ks_syntax::{Expr, FieldPattern, MatchArm, Pattern, PatternKind, Span};
 
 use crate::hir::*;
 
+use super::closures::collect_pattern_names;
 use super::recover::reported;
 use super::moves::join_moved;
 use super::prelude::prelude_variant;
@@ -60,12 +61,19 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             let before = self.locals_state();
             let skips_branch = self.skips_branch;
             let first_error_only = std::mem::replace(&mut self.mono.first_error_only, true);
+            // A move in here says nothing about a `match` around that is checked once more.
+            let hides = std::mem::take(&mut self.mono.hide_borrowed_moves);
+            let mut names = HashSet::new();
+            arms.iter().for_each(|a| collect_pattern_names(&a.pattern, &mut names));
+            let mut around: HashSet<String> = self.scopes.iter().flat_map(HashMap::keys).chain(self.capture_map.keys()).cloned().collect();
+            around.retain(|name| !names.contains(name));
             let lent = self.check_match_arms(arms, &scr_ty, expected, false);
+            self.mono.hide_borrowed_moves = hides;
             self.mono.first_error_only = first_error_only;
             match lent {
                 Ok((hir_arms, result_ty)) => (raw_scr, hir_arms, result_ty),
                 Err(e) => {
-                    let moves = e.message.contains("cannot move out of borrowed value");
+                    let moves = super::recover::borrowed_move(&e).is_some_and(|name| !around.contains(name));
                     if !moves && !self.recovers() {
                         return Err(e);
                     }
@@ -75,7 +83,10 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         // Once more, for the errors in all arms.
                         let before = self.locals_state();
                         let (errors, hidden) = (self.mono.errors.len(), self.mono.hidden.clone());
-                        let hides = std::mem::replace(&mut self.mono.hide_borrowed_moves, true);
+                        if let Some(outer) = &self.mono.hide_borrowed_moves {
+                            around.retain(|name| outer.contains(name));
+                        }
+                        let hides = self.mono.hide_borrowed_moves.replace(around);
                         let hid = std::mem::replace(&mut self.mono.hid_borrowed_move, false);
                         let again = self.check_match_arms(arms, &scr_ty, expected, false);
                         self.mono.hide_borrowed_moves = hides;
@@ -194,7 +205,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 }
                 if let Some(ref expected_partial) = merged_partial {
                     for (i, exp_set) in expected_partial.iter().enumerate() {
-                        if self.partial_moved[i] != *exp_set {
+                        if !self.gone && self.partial_moved[i] != *exp_set {
                             return Err(err(
                                 format!(
                                     "cannot partially move field of `{}` on only some `match` arms",

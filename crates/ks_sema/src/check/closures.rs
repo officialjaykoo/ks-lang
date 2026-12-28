@@ -582,6 +582,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             read: Vec::new(),
             assigned: Default::default(),
             skips_branch: false,
+            gone: false,
             varies: self.varies,
         };
         let mut hir_params = Vec::with_capacity(params.len() + 1);
@@ -1133,7 +1134,7 @@ fn collect_free_vars_stmt(stmt: &Stmt, bound: &mut HashSet<String>, out: &mut Ve
     }
 }
 
-fn collect_pattern_names(pat: &Pattern, bound: &mut HashSet<String>) {
+pub(super) fn collect_pattern_names(pat: &Pattern, bound: &mut HashSet<String>) {
     match &pat.kind {
         PatternKind::Ident(n) => {
             bound.insert(n.clone());

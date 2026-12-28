@@ -118,8 +118,9 @@ pub(super) struct MonoContext<'a> {
     pub(super) errors: Vec<ModuleError>,
     /// The check returns its first error and records none: it may run again in another way.
     pub(super) first_error_only: bool,
-    /// The check runs only for the errors besides moves out of borrowed values.
-    pub(super) hide_borrowed_moves: bool,
+    /// The check of the arms of a `match` runs only for the errors besides moves out of parts of its value. The names are those from
+    /// around it: they are no such part.
+    pub(super) hide_borrowed_moves: Option<HashSet<String>>,
     /// That check met such a move.
     pub(super) hid_borrowed_move: bool,
     /// The names of items whose declaration is wrong. What mentions one is not reported.
@@ -352,7 +353,7 @@ impl<'a> MonoContext<'a> {
             mod_scopes: Vec::new(),
             errors: Vec::new(),
             first_error_only: false,
-            hide_borrowed_moves: false,
+            hide_borrowed_moves: None,
             hid_borrowed_move: false,
             broken_names: HashSet::new(),
             broken_structs: HashSet::new(),
