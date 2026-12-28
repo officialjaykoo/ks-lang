@@ -93,10 +93,10 @@ const NEED_REAL_TYPES: &[&str] = &[
     "ChainAdapter.next", "FilterAdapter.next", "MapAdapter.next",
     "Mutex.drop", "Mutex.into_inner", "Mutex.lock", "Mutex.new", "Mutex.try_lock",
     "RwLock.drop", "RwLock.into_inner", "RwLock.new", "RwLock.read", "RwLock.write",
-    "SoaIter.next", "TrustedKey.get", "__iter_all", "__iter_any",
+    "SoaIter.next", "SoaRevIter.next", "TrustedKey.get", "__iter_all", "__iter_any",
     "__iter_collect_list", "__iter_collect_map", "__iter_collect_set", "__iter_collect_string", "__iter_find", "__iter_fold",
     "__iter_sum_f32", "__iter_sum_f64", "__iter_sum_i32", "__iter_sum_i64", "__iter_sum_u64", "__iter_sum_usize",
-    "__soa_last", "__vq_sort2", "__vq_sort_4_rows", "__vq_sort_in_row",
+    "__soa_first", "__soa_get", "__soa_last", "__vq_sort2", "__vq_sort_4_rows", "__vq_sort_in_row",
 ];
 
 const USES: &str = r#"
@@ -136,6 +136,8 @@ fn sorts(inout a: List[i64], inout b: List[f64], inout c: List[i32], inout d: Li
     d.sort_unstable()
     e.sort_unstable()
     let _ = ps.iter().map(fn(p) => p.x).sum()
+    let _ = ps.iter().rev().next()
+    let _ = ps.first()
     let _ = ps.last()
 }
 fn keys(k: TrustedKey[i64]) -> i64 { k.get() }

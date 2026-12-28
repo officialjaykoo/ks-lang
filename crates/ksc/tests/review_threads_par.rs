@@ -123,7 +123,8 @@ fn main() {
     add(&g.value_mut(), fn[move g]() { let _ = g.value().byte_len() })
 }
 "#,
-        "use of moved value `g`",
+        // The closure takes `g` after `value_mut` gave its place, so the place is what is wrong.
+        "use of the place that `value_mut` returned after `g` was moved",
     );
 
     expect_compile_err(
