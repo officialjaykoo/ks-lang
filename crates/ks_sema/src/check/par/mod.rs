@@ -121,7 +121,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         // An error that leaves the group cancels its tasks, as with an `errdefer`: nobody gets their results.
         if self.returns_result() && block_may_exit(&hb) {
             let run = self.cancel_group(tg_local, tg_ty, span)?;
-            hb.stmts.insert(0, HirStmt::ErrDefer(run));
+            hb.stmts.insert(0, HirStmt::ErrDefer(run, span));
         }
         hb.stmts.insert(0, let_stmt);
         Ok(HirExpr {

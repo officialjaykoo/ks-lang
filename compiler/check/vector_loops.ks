@@ -257,11 +257,10 @@ impl Checker {
                 self.vector_node(h, &v, node.a, true)?
                 self.vector_block(h, &v, node.b, true)
             }
-            // The program does not say where these begin.
-            Op.Loop => Err(self.no_lanes_for(ENDLESS, NONE, NONE, names.NO_NAME, names.NO_NAME, types.ERROR)),
-            Op.Defer => Err(self.no_lanes_for(DEFERS, NONE, NONE, names.NO_NAME, names.NO_NAME, types.ERROR)),
-            Op.ErrDefer => Err(self.no_lanes_for(DEFERS, NONE, NONE, names.NO_NAME, names.NO_NAME, types.ERROR)),
-            Op.Lend => Err(self.no_lanes_for(ITERATOR, NONE, NONE, names.NO_NAME, names.NO_NAME, types.ERROR)),
+            Op.Loop => self.vector_error(ENDLESS, id, NONE, types.ERROR),
+            Op.Defer => self.vector_error(DEFERS, id, NONE, types.ERROR),
+            Op.ErrDefer => self.vector_error(DEFERS, id, NONE, types.ERROR),
+            Op.Lend => self.vector_error(ITERATOR, node.b, NONE, types.ERROR),
             Op.HoldLen => Ok(()),
             Op.HoldElements => Ok(()),
             Op.HoldOthers => Ok(()),

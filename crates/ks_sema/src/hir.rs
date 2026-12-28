@@ -786,9 +786,10 @@ pub enum HirStmt {
         body: HirBlock,
         /// False if no `break` leaves the loop, so nothing after it runs.
         breaks: bool,
+        span: Span,
     },
-    Defer(HirBlock),
-    ErrDefer(HirBlock),
+    Defer(HirBlock, Span),
+    ErrDefer(HirBlock, Span),
     Expr(HirExpr),
 }
 

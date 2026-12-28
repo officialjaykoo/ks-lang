@@ -606,11 +606,11 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             }
             StmtKind::Loop { body } => {
                 let checked = self.check_loop(LoopKind::Loop, body)?;
-                out.push(HirStmt::Loop { body: checked.body, breaks: checked.breaks });
+                out.push(HirStmt::Loop { body: checked.body, breaks: checked.breaks, span: stmt.span });
             }
             // The function was checked with it (`check_requires`).
             StmtKind::Requires(_) => {}
-            StmtKind::Defer(body) => out.push(HirStmt::Defer(self.check_deferred(body, "defer", stmt.span)?)),
+            StmtKind::Defer(body) => out.push(HirStmt::Defer(self.check_deferred(body, "defer", stmt.span)?, stmt.span)),
             StmtKind::ErrDefer(body) => {
                 let is_result_ret = matches!(
                     self.ret_ty,
@@ -623,7 +623,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         stmt.span,
                     ));
                 }
-                out.push(HirStmt::ErrDefer(self.check_deferred(body, "errdefer", stmt.span)?));
+                out.push(HirStmt::ErrDefer(self.check_deferred(body, "errdefer", stmt.span)?, stmt.span));
             }
             StmtKind::Expr(e) => {
                 let value = self.check_expr(e, None)?;
@@ -1601,6 +1601,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 partial_drops: Vec::new(),
             },
             breaks: true,
+            span,
         };
         out.push(loop_over(it_local, iter_hir, vec![the_loop], span));
         Ok(())

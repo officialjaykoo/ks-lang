@@ -805,6 +805,8 @@ impl Checker {
         // The statement or value that never runs, because the one before it ends.
         var never_runs = NONE
         var (is_open, has_open) = (self.is_open, false)
+        let lacked = self.lacks_stmt
+        self.lacks_stmt = false
         for i in 0..count {
             let stmt = f.tree.number(self.part, block.a + i)
             let skips = self.skips_branch
@@ -828,6 +830,9 @@ impl Checker {
             is_open |= self.is_open
         }
         self.is_open = is_open
+        // Whether this block lacks one.
+        let lacks_own = self.lacks_stmt
+        self.lacks_stmt |= lacked
         if never_runs != NONE && !has_open && self.pending.is_none() {
             let next = self.node(f, never_runs)
             let e = BodyError.new(Wrong.NeverRuns, next.first, next.last)
@@ -873,7 +878,7 @@ impl Checker {
         }
         self.leave(scope)
         // A statement that was left out may read them.
-        let is_read = if self.lacks_stmt { Result[(), Fail].Ok(()) } else { self.check_read(&h, s, f, declared) }
+        let is_read = if lacks_own { Result[(), Fail].Ok(()) } else { self.check_read(&h, s, f, declared) }
         self.declared.truncate(declared)
         let _ = is_read?
         Ok(self.end_block(base, value, ty, block))

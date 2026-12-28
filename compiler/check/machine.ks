@@ -287,9 +287,12 @@ impl Machine {
             Op.HoldLen => Ok(Flow.Next),
             Op.HoldElements => Ok(Flow.Next),
             Op.HoldOthers => Ok(Flow.Next),
-            Op.Lend => self.text(h, frame, mistakes.BORROWED, NOWHERE),
-            Op.Defer => self.text(h, frame, mistakes.DEFERRED, NOWHERE),
-            Op.ErrDefer => self.text(h, frame, mistakes.DEFERRED, NOWHERE),
+            Op.Lend => {
+                let place = h.body(frame.body).node(node.b)
+                self.text(h, frame, mistakes.BORROWED, (place.first, place.last))
+            }
+            Op.Defer => self.text(h, frame, mistakes.DEFERRED, (node.first, node.last)),
+            Op.ErrDefer => self.text(h, frame, mistakes.DEFERRED, (node.first, node.last)),
             Op.For => self.for_loop(&h, s, frame, node),
             Op.While => {
                 let height = self.memory.len()

@@ -276,8 +276,8 @@ impl Heads {
                 if item.kind == Kind.Param {
                     let arg = self.parts[checked base + item.b.to_usize()]
                     if is_view(self.pool.item(arg).kind) {
-                        // Rust says it once for each type, and then takes the type for one without variants or fields.
-                        if at.is_shown && !self.with_view.insert(row.to_u64() << 32u64 | arg.to_u64()) { return Err(Fail.Open) }
+                        // One error for each type is enough.
+                        if at.is_shown && !self.with_view.insert(row.to_u64() << 32u64 | arg.to_u64()) { return Err(Fail.Reported) }
                         let _ = self.fail(s, at, if decl.kind == NodeKind.Enum { ErrorKind.InVariant } else { ErrorKind.InField }, id, member.a, row, arg)?
                     }
                 } else if item.kind != Kind.Ptr && item.kind != Kind.Fixed {

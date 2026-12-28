@@ -2315,7 +2315,10 @@ impl<'c> LoanCheck<'c, '_, '_> {
                 }
                 let mut views = held.keys().filter(|l| l.is_view()).chain(own.keys());
                 let hit = views.find(|l| captured.iter().any(|t| t.conflicts(l))).or_else(|| {
-                    held.keys().find(|l| !l.is_view() && exclusive.iter().any(|t| t.conflicts(l)))
+                    // What a closure has a copy of is not in reach of a write: a copied view counts with what it borrows.
+                    held.keys().find(|l| {
+                        matches!(l.kind, LoanKind::Capture { of, .. } if of != Captured::Copied) && exclusive.iter().any(|t| t.conflicts(l))
+                    })
                 });
                 if let Some(l) = hit {
                     return Err(self.exclusivity_error(l.place.root, true, a.span.merge(b.span)));

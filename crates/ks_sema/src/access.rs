@@ -607,8 +607,8 @@ impl<'c, 'h> Builder<'c, 'h> {
                 let ops = self.list(|s| s.loop_body(body));
                 self.ops.push(AccessOp::Loop(ops));
             }
-            HirStmt::Defer(b) => self.cleanups.push(Cleanup::Defer(b)),
-            HirStmt::ErrDefer(b) => self.cleanups.push(Cleanup::ErrDefer(b)),
+            HirStmt::Defer(b, _) => self.cleanups.push(Cleanup::Defer(b)),
+            HirStmt::ErrDefer(b, _) => self.cleanups.push(Cleanup::ErrDefer(b)),
             HirStmt::Expr(e) => {
                 self.statement(|s| s.expr(e));
             }

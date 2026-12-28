@@ -184,7 +184,7 @@ fn block_uses_any_local(block: &HirBlock, set: &HashSet<usize>) -> bool {
         HirStmt::While { cond, body } => {
             expr_uses_any_local(cond, set) || block_uses_any_local(body, set)
         }
-        HirStmt::Loop { body, .. } | HirStmt::Defer(body) | HirStmt::ErrDefer(body) => {
+        HirStmt::Loop { body, .. } | HirStmt::Defer(body, _) | HirStmt::ErrDefer(body, _) => {
             block_uses_any_local(body, set)
         }
         HirStmt::BindBorrow { place, .. } => place_uses_any_local(place, set),
@@ -614,18 +614,18 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 written_containers,
                 collect_writes_only,
             ),
-            HirStmt::Loop { .. } => Err(vec_err(
+            HirStmt::Loop { span, .. } => Err(vec_err(
                 "`vector for` does not support unbounded `loop` (use `while` with a lane condition)",
-                Span::new(0, 0),
+                *span,
             )),
-            HirStmt::Defer(_) | HirStmt::ErrDefer(_) => Err(vec_err(
+            HirStmt::Defer(_, span) | HirStmt::ErrDefer(_, span) => Err(vec_err(
                 "`vector for` does not support `defer`/`errdefer`",
-                Span::new(0, 0),
+                *span,
             )),
             HirStmt::Hold { .. } => Ok(()),
-            HirStmt::BindBorrow { .. } => Err(vec_err(
+            HirStmt::BindBorrow { place, .. } => Err(vec_err(
                 "`vector for` does not support iterator loops inside vector body",
-                Span::new(0, 0),
+                place.span,
             )),
         }
     }

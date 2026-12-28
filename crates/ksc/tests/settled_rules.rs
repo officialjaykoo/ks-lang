@@ -2135,3 +2135,54 @@ fn main() {}
 "#,
     );
 }
+
+/// A closure has a copy of the view, and writes what it borrows.
+#[test]
+fn a_closure_writes_through_a_view() {
+    check_cases(
+        r#"
+=== write_through_a_view | 5
+fn once(kh: fn(i64)) { kh(5) }
+fn main() { let io = BlockingIo.new()
+ var xs = List[i64].filled(1usize, 1)
+ let d = xs.as_slice_mut()
+ once(fn(x: i64) { d[checked 0] = x })
+ io.println(f"{xs[checked 0]}") }
+=== view_beside_the_closure | E0041
+fn both(kh: fn(i64), xs: SliceMut[i64]) { kh(5) }
+fn main() { var xs = List[i64].filled(1usize, 1)
+ let d = xs.as_slice_mut()
+ both(fn(x: i64) { d[checked 0] = x }, d) }
+=== two_closures_with_the_view | E0041
+fn both(a: fn(i64), b: fn(i64)) { a(5) }
+fn main() { var xs = List[i64].filled(1usize, 1)
+ let d = xs.as_slice_mut()
+ both(fn(x: i64) { d[checked 0] = x }, fn(x: i64) { d[checked 0] = 1 }) }
+"#,
+    );
+}
+
+/// These had no place.
+#[test]
+fn errors_in_code_for_lanes_and_at_comptime_have_a_place() {
+    check_cases(
+        r#"
+=== loop_in_a_vector_for | E0036 & "line_start":2
+fn f(inout xs: List[f32]) { vector for i in 0..8 {
+ loop { break }
+ xs[checked i] = 1.0 } }
+fn main() {}
+=== defer_in_a_vector_for | E0036 & "line_start":2
+fn f(inout xs: List[f32]) { vector for i in 0..8 {
+ defer { let a = 1 }
+ xs[checked i] = 1.0 } }
+fn main() {}
+=== defer_at_comptime | E0029 & "line_start":2
+fn f() -> i64 {
+ defer { let a = 1 }
+ 4 }
+comptime let A: i64 = f()
+fn main() {}
+"#,
+    );
+}

@@ -165,7 +165,7 @@ fn classify_sema_error(msg: &str) -> (&'static str, Option<String>) {
         ("E0021", Some("mark the item or method with `pub` in its defining module".into()))
     } else if msg.contains("cannot call `.to_") || msg.contains("cannot call `.try_to_") || msg.contains("cannot call `.wrapping_to_") || msg.contains("cannot call `.truncated_to_") || msg.contains("cannot apply unary") || msg.contains("is not implemented for") || msg.contains("cannot index type") || msg.contains("cannot slice type") || msg.contains("arithmetic operator") || msg.contains("compound assignment") {
         ("E0022", Some("use a numeric type or implement the corresponding operator trait".into()))
-    } else if msg.contains("inside `defer`") || msg.contains("`errdefer`") {
+    } else if (msg.contains("inside `defer`") || msg.contains("`errdefer`")) && !msg.starts_with("comptime error:") {
         ("E0023", Some("keep `defer`/`errdefer` blocks free of `return`, `?`, `break`, and `continue`".into()))
     } else if msg.contains("second-class") {
         ("E0024", Some("use an owned type such as `List[T]` or `String` when storing in fields or returning".into()))
@@ -662,7 +662,7 @@ fn each_item<'a>(
 /// Stands for a function with an error. It never returns.
 fn without_body(id: usize, sig: &FnSig) -> HirFn {
     let block = |stmts| HirBlock { stmts, tail: None, ty: Ty::Unit, partial_drops: Vec::new() };
-    let mut body = block(vec![HirStmt::Loop { body: block(Vec::new()), breaks: false }]);
+    let mut body = block(vec![HirStmt::Loop { body: block(Vec::new()), breaks: false, span: Span::new(0, 0) }]);
     let ret_ty = if sig.ret_ty == Ty::Never { Ty::Unit } else { sig.ret_ty.clone() };
     body.ty = ret_ty.clone();
     let name = |i: usize| format!("_{i}");

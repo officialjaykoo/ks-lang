@@ -317,7 +317,7 @@ impl Loans {
                 if found == NONE {
                     for h in held {
                         let loan = self.of(h.loan)
-                        if loan.kind >= loans.CAPTURE && self.hits(a, exclusive[..], [h][..]) != NONE && (found == NONE || loans.is_path_before(a, loan.path, found)) { found = loan.path }
+                        if loan.kind >= loans.CAPTURE && loan.kind & loans.COPIED == 0 && self.hits(a, exclusive[..], [h][..]) != NONE && (found == NONE || loans.is_path_before(a, loan.path, found)) { found = loan.path }
                     }
                 }
                 if found != NONE { return self.fail_from(body, a, if self.is_par { Wrong.ParShares } else { Wrong.SharesWithClosure }, NONE, a.path(found).root, 0, arg.at, other.at) }

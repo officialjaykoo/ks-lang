@@ -52,7 +52,7 @@ pub comptime let CHANGES: u32 = 4
 // Of a capture whose value `[move x]` would copy, and of one where the closure has a copy without being told to keep it: a change ends
 // that loan, and nothing else does.
 comptime let TO_COPY: u32 = 8
-comptime let COPIED: u32 = 16
+pub comptime let COPIED: u32 = 16
 
 // Longer paths are cut here, as a type that contains itself has paths without an end. The shorter one has more in it, never less.
 comptime let MAX_STEPS: u32 = 8

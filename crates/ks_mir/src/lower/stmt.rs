@@ -323,7 +323,7 @@ impl<'a> MirBuilder<'a> {
                 self.cur_bb = exit_bb;
                 Ok(())
             }
-            HirStmt::Loop { body, breaks } => {
+            HirStmt::Loop { body, breaks, .. } => {
                 let body_bb = self.new_block(false);
                 let exit_bb = self.new_block(false);
                 self.terminate(TerminatorKind::Goto { target: body_bb }, self.fn_span);
@@ -400,14 +400,14 @@ impl<'a> MirBuilder<'a> {
                 self.push_stmt(StatementKind::BindBorrow { local, place: mp }, place.span);
                 Ok(())
             }
-            HirStmt::Defer(block) => {
+            HirStmt::Defer(block, _) => {
                 let relaxed = self.in_relaxed;
                 if let Some(frame) = self.scope_stack.last_mut() {
                     frame.cleanups.push(MirCleanup::Defer(block, relaxed));
                 }
                 Ok(())
             }
-            HirStmt::ErrDefer(block) => {
+            HirStmt::ErrDefer(block, _) => {
                 let relaxed = self.in_relaxed;
                 if let Some(frame) = self.scope_stack.last_mut() {
                     frame.cleanups.push(MirCleanup::ErrDefer(block, relaxed));

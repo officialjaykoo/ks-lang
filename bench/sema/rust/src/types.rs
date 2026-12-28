@@ -250,7 +250,7 @@ impl<'a> Types<'a> {
                 self.expr(cond);
                 self.block(body);
             }
-            HirStmt::Loop { body, .. } | HirStmt::Defer(body) | HirStmt::ErrDefer(body) => self.block(body),
+            HirStmt::Loop { body, .. } | HirStmt::Defer(body, _) | HirStmt::ErrDefer(body, _) => self.block(body),
             HirStmt::Expr(e) => self.expr(e),
         }
     }

@@ -490,15 +490,15 @@ impl Writer<'_> {
                 self.out.push(' ');
                 self.block(body);
             }
-            HirStmt::Loop { body, breaks } => {
+            HirStmt::Loop { body, breaks, .. } => {
                 self.out.push_str(if *breaks { "loop " } else { "endless " });
                 self.block(body);
             }
-            HirStmt::Defer(body) => {
+            HirStmt::Defer(body, _) => {
                 self.out.push_str("defer ");
                 self.block(body);
             }
-            HirStmt::ErrDefer(body) => {
+            HirStmt::ErrDefer(body, _) => {
                 self.out.push_str("errdefer ");
                 self.block(body);
             }
