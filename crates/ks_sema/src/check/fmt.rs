@@ -96,7 +96,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         parts: &[FStrPart],
         span: Span,
     ) -> Result<HirExpr, SemaError> {
-        let buf_place = self.check_place(base)?;
+        let mut buf_place = self.check_place(base)?;
         if !self.place_is_mutable(&buf_place) {
             let root = place_root_local(&buf_place);
             return Err(err(
@@ -108,6 +108,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             ));
         }
         let mut stmts = Vec::new();
+        self.evaluate_first(&mut buf_place, has_placeholder(parts), &mut stmts);
         self.emit_write_format(buf_place, parts, &mut stmts, span)?;
         Ok(HirExpr {
             kind: HirExprKind::Block(HirBlock {
@@ -240,7 +241,10 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let mut stmts = Vec::new();
         let io_val = self.check_expr(io, None)?;
         let io_place = match io_val.kind {
-            HirExprKind::Place(p) => p,
+            HirExprKind::Place(mut p) => {
+                self.evaluate_first(&mut p, has_placeholder(parts), &mut stmts);
+                p
+            }
             _ => self.fmt_local("__fmt_io", io_val, &mut stmts),
         };
         let value = |kind, ty| HirExpr { kind, ty, span };
@@ -358,7 +362,10 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         }
         if let (Ty::Tuple(elems), None) = (&ty, spec.width) {
             let place = match val.kind {
-                HirExprKind::Place(p) => p,
+                HirExprKind::Place(mut p) => {
+                    self.evaluate_first(&mut p, false, out);
+                    p
+                }
                 _ => self.fmt_local("__fmt_tup", val, out),
             };
             self.emit_line_str(line, "(", span, out)?;
@@ -434,7 +441,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 ),
             ));
         }
-        let buf_place = self.check_place(&args[0].expr)?;
+        let mut buf_place = self.check_place(&args[0].expr)?;
         if !self.place_is_mutable(&buf_place) {
             let root = place_root_local(&buf_place);
             return Err(err(
@@ -457,8 +464,18 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 args[0].span,
             ));
         }
-        let val = self.check_expr(base, None)?;
+        let mut val = self.check_expr(base, None)?;
         let mut stmts = Vec::new();
+        // What is in front of the `.` comes first.
+        match &mut val.kind {
+            HirExprKind::Place(p) => self.evaluate_first(p, true, &mut stmts),
+            _ => {
+                let (ty, span) = (val.ty.clone(), val.span);
+                let place = self.fmt_local("__fmt_tup", val, &mut stmts);
+                val = HirExpr { kind: HirExprKind::Place(place), ty, span };
+            }
+        }
+        self.evaluate_first(&mut buf_place, false, &mut stmts);
         self.emit_format_value(val, &buf_place, debug, span, &mut stmts)?;
         Ok(HirExpr {
             kind: HirExprKind::Block(HirBlock {
@@ -802,7 +819,10 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let val_ty = val.ty.clone();
         if let Ty::Tuple(elems) = val_ty {
             let tmp_place = match val.kind {
-                HirExprKind::Place(p) => p,
+                HirExprKind::Place(mut p) => {
+                    self.evaluate_first(&mut p, false, out);
+                    p
+                }
                 _ => {
                     let lid = self.add_local("__fmt_tup".into(), Ty::Tuple(elems.clone()), false, false);
                     out.push(HirStmt::Let {
@@ -875,6 +895,10 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         }));
         Ok(())
     }
+}
+
+fn has_placeholder(parts: &[FStrPart]) -> bool {
+    parts.iter().any(|p| matches!(p, FStrPart::Placeholder { .. }))
 }
 
 /// The element itself for a part of a tuple that points at a lent element.

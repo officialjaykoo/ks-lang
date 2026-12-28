@@ -238,6 +238,39 @@ impl FnChecker<'_, '_> {
         again
     }
 
+    /// `place` for any number of uses. Its calls run now, in `out`, and so does each index that runs
+    /// code, or that another expression could change before the last use (`changes`).
+    pub(super) fn evaluate_first(&mut self, place: &mut HirPlace, changes: bool, out: &mut Vec<HirStmt>) {
+        match &mut place.kind {
+            HirPlaceKind::Local(_) => {}
+            HirPlaceKind::Field { base, .. }
+            | HirPlaceKind::TupleIndex { base, .. }
+            | HirPlaceKind::DerefCapture(base) => self.evaluate_first(base, changes, out),
+            HirPlaceKind::Call { local, call } => {
+                let empty = HirExpr { kind: HirExprKind::UnitLit, ty: Ty::Unit, span: call.span };
+                let (local, value) = (*local, std::mem::replace(&mut **call, empty));
+                out.push(HirStmt::Let { local_id: local, value });
+                place.kind = HirPlaceKind::Local(local);
+            }
+            HirPlaceKind::Index { base, index } => {
+                self.evaluate_first(base, changes || may_write(index), out);
+                let is_fixed = match &index.kind {
+                    HirExprKind::IntLit(_) | HirExprKind::UsizeLit(_) | HirExprKind::IntVal(_) => true,
+                    HirExprKind::Place(HirPlace { kind: HirPlaceKind::Local(id), .. }) => !self.locals[*id].mutable,
+                    _ => false,
+                };
+                if !may_write(index) && (is_fixed || !changes) {
+                    return;
+                }
+                let (ty, span) = (index.ty.clone(), index.span);
+                let local_id = self.add_local(INDEX_LOCAL.into(), ty.clone(), false, false);
+                let kept = HirPlace { kind: HirPlaceKind::Local(local_id), ty: ty.clone(), span };
+                let value = std::mem::replace(&mut **index, HirExpr { kind: HirExprKind::Place(kept), ty, span });
+                out.push(HirStmt::Let { local_id, value });
+            }
+        }
+    }
+
     fn keep_indices(&mut self, place: &mut HirPlace, changes: bool) {
         match &mut place.kind {
             HirPlaceKind::Local(_) | HirPlaceKind::Call { .. } => {}

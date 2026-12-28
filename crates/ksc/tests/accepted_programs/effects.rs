@@ -758,3 +758,59 @@ fn main() { let l = L(a: 1) }
 "##,
     );
 }
+
+/// Whatever an f-string is written to, or takes its parts from, is found once.
+#[test]
+fn the_places_of_a_format_are_evaluated_once() {
+    let src = r##"type C { n: usize }
+impl C {
+    fn next(inout self) -> usize {
+        self.n += 1usize
+        self.n - 1usize
+    }
+}
+type Lines { all: List[String], n: usize }
+impl Lines {
+    fn at(inout self) -> inout String {
+        self.n += 1usize
+        self.all[checked self.n - 1usize]
+    }
+}
+@derive(Copy)
+type P { t: (i64, i64) }
+type Out { io: BlockingIo }
+fn made(inout n: i64) -> P {
+    n += 1
+    P(t: (n, n * 10))
+}
+fn main() {
+    let io = BlockingIo.new()
+    var c = C(n: 0usize)
+    var all = List[String].new()
+    for i in 0..5 { all.push(String.new()) }
+    all[checked c.next()].write_format(f"a{1}b{2}c")
+    var i = 1usize
+    all[checked i].write_format(f"x{if true { i += 1usize
+        i } else { i }}y{i:>3}")
+    var lines = Lines(all: move all, n: 2usize)
+    lines.at().write_format(f"d{3}e{4}")
+    for line in lines.all { io.print(f"[{line}]") }
+    io.println(f" {c.n} {lines.n}")
+    let pairs = [(1, 2), (3, 4), (5, 6)]
+    io.println(f"{pairs[checked c.next()]} {c.n}")
+    let text = f"{pairs[checked c.next()]:?} {c.n}".to_string()
+    io.println(f"{text}")
+    var n = 0
+    io.println(f"{made(&n).t} {n}")
+    let outs = [Out(io: io), Out(io: io), Out(io: io), Out(io: io)]
+    outs[checked c.next()].io.println(f"{c.n} {c.n}")
+    c.n = 0usize
+    let long = [(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13)]
+    var buf = [String.new(), String.new()]
+    long[checked c.next()].show(&buf[checked c.next()])
+    io.println(f"{buf[0]}{buf[1]} {c.n}")
+}
+"##;
+    let want = "[a1b2c][x2y  2][d3e4][][] 1 3\n(3, 4) 2\n(5, 6) 3\n(1, 10) 1\n4 4\n(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13) 2\n";
+    assert_eq!(super::build_and_run("format_places", src, &[(b"", "1")]), [want]);
+}
