@@ -124,9 +124,7 @@ def difference(ks, rust):
         is_later |= is_flow(e) and any(x in other for x in areas)
         # Rust looks for moves behind a `defer` and for loans in one pass, and KS for all moves first.
         is_later |= is_loan(e) and any('is moved here, but' in k[2] and set(areas) & set(area_of(k[0], k[1])) for k in ks.errors)
-        # Job 21b: a lock that is held where it may not be.
-        is_lock = ' is still locked by ' in text and any(x[0] == 'typed' for x in areas)
-        is_open[e] = is_later or is_lock or any(x[0] == 'open' for x in areas)
+        is_open[e] = is_later or any(x[0] == 'open' for x in areas)
         if is_later:
             moved |= {x for x in areas if x[0] != 'done'}
     known = set(ks.errors)
@@ -1723,13 +1721,111 @@ class Inside(Loaned):
 def inside_programs():
     r = random.Random(21)
     texts = {}
-    for i in range(2000):
+    for i in range(1400):
         made = []
         for n in range(4):
             of = Inside(r, 4 if i % 3 else 7)
             text = of.function(n)[0]
             made.append(text.replace('(', '(inout b: RegionBox[Row], ', 1))
         texts[f'bench/sema/modules/inside{i:05}.ks'] = INSIDE_FIXTURE + '\n'.join(made) + '\nfn main() {}\n'
+    return texts
+
+
+SPAWN_FIXTURE = """use std.rc.Rc
+use std.sync.Mutex
+use std.sync.MutexGuard
+use std.sync.RwLock
+use std.task.Task
+use std.task.TaskGroup
+use std.thread.thread_scope
+use std.thread.thread_spawn
+""" + LOAN_FIXTURE + """type Locks { m: Mutex[i64], rw: RwLock[i64], n: i64 }
+fn send[I: Io](io: I) {}
+fn send_all[I: Io](io: I, s: Str) {}
+fn take(move s: String) {}
+fn length(s: String) -> usize { s.byte_len() }
+fn address(xs: List[i64]) -> usize { 1 }
+"""
+
+
+class Spawned(Loaned):
+    """The same with threads, tasks and locks."""
+
+    OWN = {**Loaned.OWN, 'Locks': 'Locks(m: Mutex.new(1), rw: RwLock.new(1), n: 1)'}
+    GIVEN = [('b', 'BlockingIo', False), ('tasks', 'group', False)]
+
+    def started(self, depth, scope):
+        """A call that starts a thread or a task, and the type of its result."""
+        r = self.r
+        scopes, before, loops = self.scopes, self.closed, self.loops
+        self.closed, self.loops = True, 0
+        known = [v for s in scopes for v in s if v[1] not in ('fn', 'scope', 'group', 'BlockingIo', 'guard', 'handle')]
+        owned = [v for v in known if v[1] in self.OWN]
+        moved = r.sample(owned, min(len(owned), r.randint(0, 2))) if r.random() < (0.9 if not scope else 0.35) else []
+        writable = [v for v in known if v[2] and v not in moved]
+        changed = r.choice(writable) if writable and r.random() < 0.05 else None
+        see = lambda v: v in moved or (r.random() < 0.8 if scope else r.random() < 0.05)
+        self.scopes = [[(n, t, (n, t, w) in moved or (n, t, w) == changed) for n, t, w in s if t in ('scope', 'group') or see((n, t, w))] for s in scopes] + [[]]
+        lines = [self.stmt(depth - 1) for _ in range(r.randint(0, 2))]
+        lines += [self.pick(f'take(move {n})' if t == 'String' else f'drop_it(move {n})', f'if is_so() {{ drop_it(move {n}) }}' if r.random() < 0.3 else '', t == 'Row' and f'take(move {n}.text)') for n, t, _ in moved if r.random() < 0.4]
+        out = r.choice(['()', 'bool', 'String', 'String', 'Str', 'List[i64]', 'List[i64]', 'Rc[i64]'] if r.random() < 0.4 else ['()', 'bool'])
+        given = [n for n, t, _ in moved if t == out]
+        tail = {'()': '', 'bool': 'true', 'String': f'move {given[0]}' if given else 'text()', 'Str': '"k"' if r.random() < 0.6 else self.value('Str'), 'List[i64]': f'move {given[0]}' if given else 'list()', 'Rc[i64]': 'Rc.new(1)'}[out]
+        self.scopes, self.closed, self.loops = scopes, before, loops
+        captures = [f'move {n}' for n, _, _ in moved] + ([f'&{changed[0]}'] if changed else [])
+        what = 'fn' + (f'[{", ".join(captures)}]' if captures else '') + f'(){f" -> {out}" * (out != "()" or r.random() < 0.1)} {{ ' + ''.join(line + '\n' for line in lines) + tail + ' }'
+        return f'{scope + ".spawn" if scope and scope != "tasks" else scope + ".start" if scope else "thread_spawn"}({what})', out
+
+    def locked(self):
+        """A lock, or a call that may wait."""
+        r = self.r
+        k = self.of('Locks')
+        guard = self.of('guard')
+        calls = ['send(b)', 'send_all(b, "k")', 'b.println("k")', guard and f'drop_it(move {guard})', guard and f'let _ = look({guard})', f'let _ = run(fn() -> bool {{ send(b)\ntrue }})']
+        if k and r.random() < 0.6:
+            made = r.choice([f'{k}.m.lock()', f'{k}.rw.read()', f'{k}.rw.write()'])
+            if r.random() < 0.1:
+                return f'let _ = {made}'
+            self.count += 1
+            self.scopes[-1].append((f'g{self.count}', 'guard', False))
+            return f'let g{self.count} = {made}'
+        return self.pick(*calls)
+
+    def stmt(self, depth):
+        r, kind = self.r, self.r.random()
+        if kind < 0.14:
+            return self.locked() or self.use()
+        if kind < 0.42 and depth:
+            scope, group = self.of('scope'), self.of('group')
+            where = self.pick(scope, group, scope, group, '' if r.random() < 0.9 else None) if scope or group else ''
+            if not where and r.random() < 0.6 and not self.closed:
+                self.count += 1
+                name = f's{self.count}'
+                scopes, loops, self.loops, closed, self.closed = self.scopes, self.loops, 0, self.closed, True
+                changed = [v[0] for s in scopes for v in s if v[2]]
+                capture = r.choice(changed) if changed and r.random() < 0.6 else ''
+                self.scopes = [[(n, t, w and n == capture) for n, t, w in s] for s in scopes]
+                text = f'thread_scope(fn{f"[&{capture}]" if capture else ""}({name}) {self.block(depth, [(name, "scope", False)], 4)})'
+                self.scopes, self.loops, self.closed = scopes, loops, closed
+                return text
+            text, out = self.started(depth, where)
+            if out == '()' or r.random() < 0.3:
+                return f'let _ = {text}' if out != '()' or not where else text
+            self.count += 1
+            self.scopes[-1].append((f'h{self.count}', 'handle', False))
+            return f'let h{self.count} = {text}'
+        if kind < 0.47:
+            handle = self.of('handle')
+            return f'let _ = {handle}.{r.choice(["join", "wait"])}()' if handle else self.use()
+        return super().stmt(depth)
+
+
+def spawn_programs():
+    r = random.Random(22)
+    texts = {}
+    for i in range(600):
+        made = [Spawned(r, 3 if i % 3 else 6).function(n)[0].replace('(', '(b: BlockingIo, tasks: TaskGroup, ', 1) for n in range(3)]
+        texts[f'bench/sema/modules/spawn{i:05}.ks'] = SPAWN_FIXTURE + '\n'.join(made) + '\nfn main() {}\n'
     return texts
 
 
@@ -3037,6 +3133,7 @@ def inputs_of(mutants):
     inputs['moves'] = move_programs()
     inputs['loans'] = loan_programs()
     inputs['insides'] = inside_programs()
+    inputs['spawns'] = spawn_programs()
     inputs['matches'] = match_programs()
     inputs['methods'] = method_programs()
     inputs['generics'] = generic_programs()

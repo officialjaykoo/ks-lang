@@ -29,6 +29,7 @@ struct Writer<'a> {
     out: String,
     /// By the number of the closure they are in, plus 1, and their own. What the closure captures comes from `CAPTURED` on.
     numbers: HashMap<(usize, usize), usize>,
+    count: usize,
     /// The closure whose body `f` is, plus 1.
     body: usize,
     /// Whether what a closure captures is a pointer.
@@ -79,7 +80,7 @@ impl<'a> Functions<'a> {
             let text = match texts.get(id) {
                 Some(text) => text.clone(),
                 None if !texts.is_empty() => continue,
-                None => Writer { of: self, id: *id, f, out: String::new(), numbers: HashMap::new(), body: 0, is_ptr: HashMap::new() }.function(),
+                None => Writer { of: self, id: *id, f, out: String::new(), numbers: HashMap::new(), count: 0, body: 0, is_ptr: HashMap::new() }.function(),
             };
             lines.push(format!("{} {}\t{}", if is_std { "std" } else if is_whole { "fn" } else { "instance" }, self.names[id], text));
         }
@@ -111,8 +112,9 @@ impl Writer<'_> {
     }
 
     fn local(&mut self, id: usize) {
-        let next = self.numbers.len();
+        let next = self.count;
         let number = *self.numbers.entry((self.body, id)).or_insert(next);
+        self.count = self.count.max(number + 1);
         write!(self.out, "%{number}").expect("a string takes all");
         if number == next {
             let ty = self.of.types.text(&self.f.locals[id].ty);
@@ -158,7 +160,8 @@ impl Writer<'_> {
             };
             let is_moved = matches!(e.kind, HirExprKind::MoveLocal(_));
             self.out.push_str(if is_moved { "move " } else if is_changed { "inout " } else if ptr { "let " } else { "copy " });
-            let number = self.numbers.len();
+            let number = self.count;
+            self.count += 1;
             self.numbers.insert((body, CAPTURED + i), number);
             let text = self.of.types.text(ty);
             write!(self.out, "%{number}:{text} = (").expect("a string takes all");
@@ -180,6 +183,13 @@ impl Writer<'_> {
             write!(self.out, "{} ", snake(&p.conv)).expect("a string takes all");
             self.local(p.local_id);
             self.out.push_str("; ");
+        }
+        // A closure that runs once first puts what it took in variables of its own.
+        for stmt in &self.f.body.stmts {
+            if let HirStmt::Let { local_id, value: HirExpr { kind: HirExprKind::MoveField(HirPlace { kind: HirPlaceKind::Field { field_idx, .. }, .. }), .. } } = stmt {
+                let number = self.numbers[&(body, CAPTURED + field_idx)];
+                self.numbers.insert((body, *local_id), number);
+            }
         }
         let ret = self.of.types.text(&self.f.ret_ty);
         write!(self.out, "-> {ret} ").expect("a string takes all");
@@ -520,6 +530,16 @@ impl Writer<'_> {
                     write!(self.out, " {}", self.of.names[&id]).expect("a string takes all");
                 }
             }
+            K::ThreadSpawn { closure_expr, .. } => {
+                self.out.push_str("(spawn ");
+                self.expr(closure_expr);
+            }
+            K::ScopeSpawn { scope_expr: on, closure_expr, .. } | K::TaskGroupSpawn { group_expr: on, closure_expr, .. } => {
+                self.out.push_str("(spawn ");
+                self.expr(on);
+                self.out.push(' ');
+                self.expr(closure_expr);
+            }
             K::BoxClosure { closure_expr, .. } => {
                 self.out.push_str("(box ");
                 self.expr(closure_expr);
@@ -583,8 +603,7 @@ impl Writer<'_> {
             K::Break { .. } => self.out.push_str("(break"),
             K::Continue { .. } => self.out.push_str("(continue"),
             // Of later jobs: what std does with closures, and `Simd`. The name alone, so that KS cannot be the same by chance.
-            K::AddrOfLocal(_) | K::ThreadSpawn { .. }
-            | K::ScopeSpawn { .. } | K::TaskGroupSpawn { .. }
+            K::AddrOfLocal(_)
             | K::ParFor { .. } | K::VectorFor { .. } | K::SimdOp { .. } | K::SimdLoad { .. } | K::SimdStore { .. } => {
                 write!(self.out, "(later {}", snake(&e.kind)).expect("a string takes all");
             }

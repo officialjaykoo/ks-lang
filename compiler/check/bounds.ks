@@ -167,6 +167,12 @@ fn has_marker(inout h: Heads, s: Sources, of: u32, lang: u32, ty: u32, inout see
     Ok(true)
 }
 
+// Whether an `unsafe impl` gives the type the marker, whatever is in it.
+pub fn vouches(inout h: Heads, s: Sources, of: u32, ty: u32) -> Result[bool, Fail] {
+    var seen = List[u64].new()
+    Ok(impl_applies(&h, s, of, ty, &seen)?.unwrap_or(false))
+}
+
 // Whether the bounds of the impl for the type hold, or `None` without an impl.
 fn impl_applies(inout h: Heads, s: Sources, of: u32, ty: u32, inout seen: List[u64]) -> Result[Option[bool], Fail] {
     let item = h.pool.item(ty)

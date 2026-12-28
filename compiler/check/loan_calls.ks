@@ -47,6 +47,7 @@ impl Loans {
             if !self.is_good(body, a, NONE, self.val(arg.val)[..], arg.at) || !self.is_good(body, a, NONE, self.val(arg.ptr)[..], arg.at) { return false }
         }
         if !self.are_apart(h, body, &a, args[..]) { return false }
+        if !self.may_wait(&h, s, body, &a, of, args[..], at) { return false }
         for (i, arg) in args.iter().enumerate() {
             // What a closure has does not change as a whole: its body says what does.
             if i == 0 && !direct.is_empty() { continue }
@@ -55,7 +56,7 @@ impl Loans {
         }
         if of.clears && args[checked 0].place != NONE {
             let place = args[checked 0].place
-            if v.drop_looks(&h, s, args[checked 0].ty) && !self.is_drop_good(body, a, a.path(place).root, at) { return false }
+            if v.drop_looks(&h, s, args[checked 0].ty) && !self.is_drop_good(h, s, body, a, a.path(place).root, at) { return false }
             self.clear(a, place)
             self.set_val(out, List[Held].new()[..])
             return true
@@ -86,7 +87,8 @@ impl Loans {
             let c = a.closures[checked closure.to_usize()]
             for i in 0..c.params {
                 let ty = body.locals[checked (c.param + i).to_usize()].ty
-                let held = self.lent_by(&h, s, &a, &v, args[..], NONE, ty, false, v.is_exclusive(&h, s, ty))
+                // A scope only holds what its tasks captured, not what the closure itself does.
+                let held = if loans.runs_tasks(h, s, ty) { List[Held].new() } else { self.lent_by(&h, s, &a, &v, args[..], NONE, ty, false, v.is_exclusive(&h, s, ty)) }
                 params.push(ForParam(alias: if reachable.is_empty() { Alias.No } else { Alias.Element }, to: reachable.copy(), held: move held))
             }
             if !self.run_often(&h, s, body, &a, &v, closure, params, &result) { return false }
@@ -106,10 +108,12 @@ impl Loans {
         self.end_taken(&h, s, body, a, args[..], of.ret, &result)
         if !self.is_good(body, a, NONE, result[..], at) { return false }
         self.set_val(out, result[..])
+        self.note_lock(&h, s, args[..], of.ret, out)
         true
     }
 
     fn change_arg(inout self, h: Heads, body: Body, inout a: Accesses, arg: Arg) -> bool {
+        self.at = arg.at
         self.change(h, body, &a, arg.place, arg.at)
     }
 
@@ -132,6 +136,16 @@ impl Loans {
     fn store_args(inout self, inout h: Heads, s: Sources, body: Body, inout a: Accesses, inout v: Views, args: Slice[Arg]) {
         for (i, arg) in args.iter().enumerate() {
             let kind = h.pool.item(arg.ty).kind
+            if loans.runs_tasks(h, s, arg.ty) {
+                // The callee may start tasks that use its other arguments.
+                let lent = self.lent_by(&h, s, &a, &v, args, i.wrapping_to_u32(), arg.ty, false, false)
+                let seen = self.seen_by_task(lent[..])
+                for scope in self.val(arg.ptr).into_iter() {
+                    let root = a.path(a.path(self.of(scope.loan).path).root)
+                    if root.step == Step.Local { self.give(root.number, seen[..]) }
+                }
+                continue
+            }
             if arg.place == NONE || !v.holds_view(&h, s, arg.ty) || kind == Kind.Closure || kind == Kind.FnType || kind == Kind.Param { continue }
             // What is in a region is only in reach through the box or the number that the call returned.
             if views.lang_of(h, s, arg.ty) == names.REGION { continue }

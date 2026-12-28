@@ -848,8 +848,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             moved_unmarked: Default::default(),
             starts_once: false,
             freezes_captures: false,
-            may_move_captures: false,
-            moved_captures: false,
             may_make_io: self.may_make_io,
             borrowed: Vec::new(),
             region_depth: self.region_depth,

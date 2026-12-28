@@ -174,13 +174,10 @@ impl Calls {
                     Some(TerminatorKind::Drop { place, .. }) => tys.push(&place.ty),
                     Some(TerminatorKind::Call { callee, .. }) => match callee {
                         MirCallee::Builtin(Builtin::PtrDropInPlace(ty) | Builtin::MemDropInPlace(ty)) => tys.push(ty),
-                        // The end of a task drops what its closure has, and its result if nobody wants it.
+                        // The end of a task drops its result if nobody wants it. What its closure took, its body drops.
                         MirCallee::TaskGroupSpawn { closure_id, .. } => {
                             let task = &mir.closures[*closure_id];
                             tys.push(&mir.functions[task.call_fn_id].ret_ty);
-                            if !task.once {
-                                tys.extend(mir.structs[task.env_struct_id].fields.iter().map(|(_, t)| t));
-                            }
                         }
                         _ => {}
                     },

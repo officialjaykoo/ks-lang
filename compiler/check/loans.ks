@@ -25,6 +25,7 @@ use check.access.Accesses
 use check.access.Act
 use check.access.Step
 use check.Checker
+use check.decls.STD
 use check.heads.Heads
 use check.heads.Sources
 use check.abilities.Answer
@@ -32,6 +33,7 @@ use check.hir
 use check.hir.Body
 use check.hir.Op
 use check.hir.Question
+use check.locks
 use check.mistakes
 use check.mistakes.BodyError
 use check.mistakes.Wrong
@@ -63,6 +65,8 @@ type Ended {
     // The start of what it borrows from.
     source: u32,
     how: u32,
+    // The node of the access that did it, or `NONE`.
+    at: u32,
 }
 
 // A loan that something holds. `ended` is `NONE` or a number in `ends`.
@@ -175,6 +179,13 @@ pub type Loans {
     // The closure that is read on its own.
     pub alone: u32,
     pub error: Option[BodyError],
+    // The node of the access that is read.
+    pub at: u32,
+    // The values that hold a lock, each with its kind, and the first frame whose locks count.
+    pub locks: List[(u32, u32)],
+    pub lock_frame: usize,
+    // The body is that of the `drop` of a type of the program.
+    pub in_drop: bool,
 }
 
 // ---- lists ----
@@ -354,6 +365,7 @@ impl Loans {
         Loans(
             loans: List.new(), ids: Map.new(), ends: List.new(), now: List.new(), gone: false, frames: List.new(), loops: List.new(), names: List.new(),
             given: List.new(), running: List.new(), closures: List.new(), owners: List.new(), alone: NONE, error: None,
+            at: NONE, locks: List.new(), lock_frame: 0, in_drop: false,
         )
     }
 
@@ -372,6 +384,8 @@ impl Loans {
         self.owners.clear()
         self.alone = NONE
         self.error = None
+        self.locks.clear()
+        self.lock_frame = 0
         let count = body.locals.len() + a.hidden.len()
         for _ in 0..count { self.names.push(Alias.No) }
         if !a.closures.is_empty() {
@@ -640,7 +654,7 @@ impl Loans {
     }
 
     pub fn new_end(inout self, a: Accesses, place: u32, how: u32) -> u32 {
-        self.ends.push(Ended(source: a.path(place).root, how: how))
+        self.ends.push(Ended(source: a.path(place).root, how: how, at: self.at))
         (self.ends.len() - 1).wrapping_to_u32()
     }
 
@@ -810,11 +824,59 @@ impl Loans {
     }
 
     // The value in `root` is dropped, and its `drop` looks through the views in it.
-    pub fn is_drop_good(inout self, body: Body, a: Accesses, root: u32, at: u32) -> bool {
+    pub fn is_drop_good(inout self, h: Heads, s: Sources, body: Body, a: Accesses, root: u32, at: u32) -> bool {
+        if a.path(root).step == Step.Local && runs_tasks(h, s, self.type_of(body, a, a.path(root).number)) { return self.is_task_good(body, a, root, at) }
         let end = self.first_end(a, self.loans_of(a, root)[..])
         if end == NONE { return true }
         let of = self.ends[checked end.to_usize()]
         self.fail_at(body, a, Wrong.DropsStale, root, of.source, of.how, at)
+    }
+
+    // The first local or value that holds a lock in a body that runs now, but for the local `unlocked`: the start of its path or `NONE`,
+    // and the kind of lock or `NONE`.
+    pub fn held_lock(self, inout h: Heads, s: Sources, body: Body, inout a: Accesses, unlocked: u32) -> (u32, u32) {
+        var last = NONE
+        for fact in self.now {
+            if fact.holder == last || fact.holder == unlocked { continue }
+            last = fact.holder
+            if fact.holder & VALUE != 0 {
+                let val = fact.holder & !VALUE
+                for lock in self.locks { if lock.0 == val && self.runs_now(a, val, true) { return (NONE, lock.1) } }
+                continue
+            }
+            let kind = locks.lock_in(&h, s, self.type_of(body, a, fact.holder))
+            if kind != NONE && self.runs_now(a, fact.holder, false) { return (a.local(fact.holder), kind) }
+        }
+        (NONE, NONE)
+    }
+
+    // Whether a local or value belongs to one of the bodies around the call, up to the one that is read on its own.
+    fn runs_now(self, a: Accesses, id: u32, is_val: bool) -> bool {
+        var owner = if is_val || self.owners.is_empty() { NONE } else { self.owners[checked id.to_usize()] }
+        if is_val {
+            // The innermost closure that made the value comes last.
+            for (i, of) in a.closures.iter().enumerate() { if id >= of.vals_from && id < of.vals_to { owner = i.wrapping_to_u32() } }
+        }
+        self.frames[checked self.lock_frame..].iter().any(fn(frame) => frame.closure == owner)
+    }
+
+    // Nothing that the running tasks of the scope in `root` can see may have changed since they started.
+    fn is_task_good(inout self, body: Body, a: Accesses, root: u32, at: u32) -> bool {
+        let end = self.first_end(a, self.loans_of(a, root)[..])
+        if end == NONE { return true }
+        let of = self.ends[checked end.to_usize()]
+        self.fail_at(body, a, Wrong.TaskSees, NONE, of.source, of.how, if of.at != NONE { of.at } else { at })
+    }
+
+    // Unlike a closure that is called later, a running task must not see that what it captured changes.
+    pub fn seen_by_task(inout self, held: Slice[Held]) -> List[Held] {
+        var out = List[Held].new()
+        for h in held {
+            let loan = self.of(h.loan)
+            let id = if loan.kind >= CAPTURE { self.loan(loan.path, SHARED, 0) } else { h.loan }
+            let _ = put(&out, id, h.ended)
+        }
+        out
     }
 
     // A view that leaves the function may only borrow from what stays. `out` is where it is left, or `NONE`.
@@ -833,6 +895,7 @@ impl Loans {
         while at < to && !self.gone {
             let e = a.entries[checked at]
             at += 1
+            if e.at != NONE { self.at = e.at }
             let is_right = match e.act {
                 Act.Read => self.use_of(&h, s, body, &a, &v, e),
                 Act.Modify => self.use_of(&h, s, body, &a, &v, e),
@@ -921,6 +984,11 @@ impl Loans {
                 }
                 Act.Exit => self.exit(&h, s, body, &a, &v, e),
                 Act.Inside => self.inside(&h, s, body, &a, &v, e),
+                Act.Spawn => {
+                    let held = self.seen_by_task(self.val(e.b)[..])
+                    self.store_into(&a, e.a, held[..])
+                    true
+                }
                 _ => true,
             }
             if !is_right { return false }
@@ -936,6 +1004,7 @@ impl Loans {
         var out = List[Held].new()
         if is_read || a.is_through_view(e.a) || self.alias(a, root) == Alias.Held || self.alias(a, root) == Alias.Inside {
             let held = self.loans_of(a, root)
+            if runs_tasks(h, s, e.c) && !self.is_task_good(body, a, root, e.at) { return false }
             if !self.is_good(body, a, if a.path(root).step == Step.Local { root } else { NONE }, held[..], e.at) { return false }
             if is_read {
                 out = move held
@@ -951,7 +1020,7 @@ impl Loans {
             self.end_exclusive(h, body, &a, e.a)
         } else if e.act == Act.Modify {
             // The old value is dropped.
-            if v.drop_looks(&h, s, e.c) && !self.is_drop_good(body, a, root, e.at) { return false }
+            if v.drop_looks(&h, s, e.c) && !self.is_drop_good(h, s, body, a, root, e.at) { return false }
             if !self.change(h, body, &a, e.a, e.at) { return false }
         } else if of.depth == 0 {
             self.end_value(&h, s, body, &a, root, e.c, mistakes.MOVED)
@@ -1025,7 +1094,7 @@ impl Loans {
         let ty = self.type_of(body, a, e.a)
         let root = a.local(e.a)
         let has_drop = e.a.to_usize() < body.locals.len() && body.locals[checked e.a.to_usize()].flags & hir.IS_LENT == 0
-        if has_drop && v.drop_looks(&h, s, ty) && h.needs_drop(s, ty) == Answer.Yes && !self.is_drop_good(body, a, root, e.at) { return false }
+        if has_drop && v.drop_looks(&h, s, ty) && h.needs_drop(s, ty) == Answer.Yes && !self.is_drop_good(h, s, body, a, root, e.at) { return false }
         self.end_value(&h, s, body, &a, root, ty, mistakes.DROPPED)
         self.forget(e.a)
         true
@@ -1060,6 +1129,14 @@ impl Loans {
             if !self.may_leave(body, a, NONE, result[..], e.at) { return false }
         }
         let i = self.frames.len() - 1
+        let of = self.frames[checked i].closure
+        let first = if of == NONE { 0u32 } else { a.closures[checked of.to_usize()].param }
+        for local in first..first + (if of == NONE { body.params } else { a.closures[checked of.to_usize()].params }) {
+            if runs_tasks(h, s, body.locals[checked local.to_usize()].ty) {
+                let root = a.local(local)
+                if !self.is_task_good(body, a, root, e.at) { return false }
+            }
+        }
         if self.frames[checked i].closure == NONE {
             for local in 0..body.params {
                 let of = body.locals[checked local.to_usize()]
@@ -1154,9 +1231,12 @@ impl Loans {
         for i in 0..of.params { self.mark(&h, s, body, &a, &v, of.param + i, Step.Behind) }
         let alone = self.alone
         self.alone = number
+        let lock_frame = self.lock_frame
+        self.lock_frame = self.frames.len()
         var result = List[Held].new()
         let is_right = self.run_body(&h, s, body, &a, &v, number, &result)
         self.alone = alone
+        self.lock_frame = lock_frame
         if !is_right { return false }
         let at = self.known(number)
         for r in result {
@@ -1389,6 +1469,12 @@ impl Loans {
     }
 }
 
+// A thread scope or a task group.
+pub fn runs_tasks(h: Heads, s: Sources, ty: u32) -> bool {
+    let lang = views.lang_of(h, s, ty)
+    lang == names.THREAD_SCOPE || lang == names.TASK_GROUP
+}
+
 // Whether `path` goes through a view that is stored in `place` or a part of it.
 fn is_behind(a: Accesses, path: u32, place: u32) -> bool {
     let of = a.path(place)
@@ -1439,11 +1525,19 @@ fn writes_capture(h: Heads, body: Body, a: Accesses, of: access.Closure, local: 
 }
 
 impl Checker {
+    // Whether the function is the `drop` of a type of the program.
+    fn is_in_drop(self, inout h: Heads, s: Sources) -> bool {
+        let row = h.decls.rows[checked self.body.row.to_usize()]
+        if self.module == STD || row.name != names.DROP_METHOD || row.owner == NONE { return false }
+        h.trait_of(s, row.owner) == h.decls.std_item(names.DROP)
+    }
+
     // Runs the check on a body whose moves are right.
     pub fn check_loans(inout self, inout h: Heads, s: Sources) -> bool {
         let notes = h.notes
         h.notes = false
         self.flow.build(&h, s, self.body, false)
+        self.loans.in_drop = self.is_in_drop(&h, s)
         if !self.loans.check(&h, s, self.body, &self.flow.made, &self.flow.views) {
             match self.loans.error {
                 Some(found) => {

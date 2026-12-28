@@ -38,6 +38,9 @@ fn threads_and_tasks_move_captured_values_out() {
         ("field", "let p = B(a: move s, b: D(n: 2))\nlet h = thread_spawn(fn[move p]() -> i64 { eat(move p.a) + p.b.n })\nlet _ = h.join()", "drop 1\ndrop 2\n"),
         ("task", "let u = D(n: 2)\ntask_group g { g.start(fn[move s, move u]() { let _ = s.done() }) }", "drop 1\ndrop 2\n"),
         ("iter", "var xs = List[D].new()\nxs.push(move s)\nxs.push(D(n: 2))\nxs.push(D(n: 3))\nlet it = xs.into_iter()\nlet h = thread_spawn(fn[move it]() -> i64 {\n    for d in it { if d.n == 2 { return d.n } }\n    0\n})\nlet _ = h.join()", "drop 1\ndrop 2\ndrop 3\n"),
+        ("branch", "let u = D(n: 2)\nlet h = thread_spawn(fn[move s, move u]() { if s.n == 1 { let _ = eat(move u) }\nshow(\"end\") })\nh.join()", "drop 2\nenddrop 1\n"),
+        ("again", "let h = thread_spawn(fn[move s]() { let _ = eat(move s)\ns = D(n: 5) })\nh.join()", "drop 1\ndrop 5\n"),
+        ("changed", "let h = thread_spawn(fn[move s]() -> D { s.n = 7\ns })\nlet d = h.join()", "drop 7\n"),
     ] {
         let src = format!("{HEAD}fn main() {{\nlet s = D(n: 1)\n{body}\n}}\n");
         assert_eq!(ksc(tag, "run", &src), (true, want.to_string()), "`{tag}`");

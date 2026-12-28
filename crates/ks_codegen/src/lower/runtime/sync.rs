@@ -874,9 +874,6 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             (arg, None)
         };
 
-        if !self.mir.closures[closure_id].once && self.mir.ty_needs_drop(&env_ty) {
-            self.emit_drop_in_place(env_ptr, &env_ty)?;
-        }
         let env_size = self.ty_size_i64(&env_ty);
         let env_align = self
             .ctx

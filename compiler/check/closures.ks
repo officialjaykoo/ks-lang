@@ -44,6 +44,8 @@ type Outside {
     skips_branch: bool,
     is_frozen: bool,
     makes_io: bool,
+    runs_once: bool,
+    first_inner: u32,
     loops: List[bool],
 }
 
@@ -262,6 +264,8 @@ impl Checker {
     // threads may call it at once.
     pub fn closure_for(inout self, inout h: Heads, s: Sources, f: File, id: u32, sig: u32, has_result: bool, is_frozen: bool) -> Result[u32, Fail] {
         let node = self.node(f, id)
+        let runs_once = self.starts_once
+        self.starts_once = false
         let (written, captures, params) = (f.tree.number(self.part, node.b), f.tree.number(self.part, node.b + 1), f.tree.number(self.part, node.b + 2))
         let base = self.waiting.len()
         let hints = if sig == NONE { 0usize } else { h.pool.list(h.pool.item(sig)).len() - 1 }
@@ -314,19 +318,25 @@ impl Checker {
         }
         var outside = Outside(
             result: self.body.result, flags: self.flags, scope: self.scope(), waiting: self.waiting.len(), skips_branch: self.skips_branch, is_frozen: self.is_frozen,
-            makes_io: self.makes_io, loops: List.new(),
+            makes_io: self.makes_io, runs_once: self.runs_once, first_inner: self.first_inner, loops: List.new(),
         )
         swap(&outside.loops, &self.loops)
         self.flags &= !check.IN_DEFER
         self.skips_branch = false
         self.is_frozen = is_frozen
         self.makes_io = false
+        self.runs_once = runs_once
         self.hide_locals()
         let first = self.body.locals.len().wrapping_to_u32()
         for (i, name) in names_of.iter().enumerate() {
             let ty = self.ty(self.waiting[checked captured + 2 * i])
             let local = self.add_local(name, ty, self.waiting[checked captured + 2 * i + 1])
-            if h.is_copy(s, ty) != Answer.Yes { self.states[checked local.to_usize()] |= check.BORROWED }
+            let is_own = self.waiting[checked captured + 2 * i + 1] & hir.IS_MOVE != 0
+            if h.is_copy(s, ty) != Answer.Yes {
+                if runs_once && is_own { self.body.locals[checked local.to_usize()].flags = hir.IS_GIVEN | hir.IS_MOVE | hir.IS_VAR } else { self.states[checked local.to_usize()] |= check.BORROWED }
+            }
+            let of = self.body.node(self.waiting[checked captured + 2 * i])
+            self.outer.push((local, if of.op == Op.Move { self.body.node(of.a).a } else { of.a }))
         }
         var has_inout = false
         for i in 0..params {
@@ -337,6 +347,7 @@ impl Checker {
             let local = self.add_local(param.a, ty, if is_inout { hir.IS_INOUT | hir.IS_VAR } else { 0 })
             if h.is_copy(s, ty) != Answer.Yes { self.states[checked local.to_usize()] |= check.BORROWED }
         }
+        self.first_inner = self.body.locals.len().wrapping_to_u32()
         let result = self.waiting[checked base]
         self.body.result = if result == NONE { types.UNIT } else { result }
         let r = self.owned_value(&h, s, f, node.a, result)
@@ -346,6 +357,8 @@ impl Checker {
         self.flags = outside.flags
         self.skips_branch = outside.skips_branch
         self.is_frozen = outside.is_frozen
+        self.runs_once = outside.runs_once
+        self.first_inner = outside.first_inner
         swap(&outside.loops, &self.loops)
         let makes_io = self.makes_io
         self.makes_io |= outside.makes_io

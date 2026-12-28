@@ -1,0 +1,140 @@
+// What starts a closure on another thread: `thread_spawn`, `s.spawn` of a `ThreadScope` and `g.start` of a `TaskGroup`.
+//
+// It has to be written in the call and runs once, so it may give away what it captured. What it captured is checked here; that nobody
+// changes or drops it too early is a matter of `loans.ks`.
+
+use base.names
+use check.addresses
+use check.bounds
+use check.Checker
+use check.closures
+use check.heads.Fail
+use check.heads.Heads
+use check.heads.Sources
+use check.hir
+use check.hir.Op
+use check.mistakes.BodyError
+use check.mistakes.Wrong
+use check.types
+use check.types.Kind
+use parse.files.File
+use parse.tree
+use parse.tree.NodeKind
+use parse.tree.NONE
+
+// Whether `name` is such a method of the type of std with the `@lang` name `lang`.
+pub fn is_one(lang: u32, name: u32) -> bool {
+    (lang == names.THREAD_SCOPE && name == names.SPAWN) || (lang == names.TASK_GROUP && name == names.START)
+}
+
+impl Checker {
+    // `how` is the name of the function or method, `on` the place of the scope or `NONE`, and the arguments are `count` from `from` on.
+    pub fn spawn(inout self, inout h: Heads, s: Sources, f: File, node: tree.Node, how: u32, on: u32, from: u32, count: u32) -> Result[u32, Fail] {
+        var e = BodyError.new(Wrong.SpawnCount, node.first, node.last)
+        e.other = how
+        e.number = count
+        if count != 1 { return Err(self.fail(e)) }
+        let g = self.given(f, f.tree.number(self.part, from))
+        let (closure, at) = (self.node(f, g.value), self.node(f, g.node))
+        e.first = at.first
+        e.last = at.last
+        if closure.kind != NodeKind.Closure {
+            e.kind = Wrong.SpawnNoClosure
+            return Err(self.fail(e))
+        }
+        let is_thread = how == names.THREAD_SPAWN
+        if !is_thread {
+            for i in 0..f.tree.number(self.part, closure.b + 1) {
+                let capture = self.node(f, f.tree.number(self.part, closure.b + 3 + i))
+                if capture.kind != NodeKind.InoutCapture { continue }
+                e = BodyError.new(Wrong.SpawnInout, capture.first, capture.last)
+                e.other = how
+                e.name = capture.a
+                return Err(self.fail(e))
+            }
+        }
+        self.starts_once = true
+        let made = self.closure_for(&h, s, f, g.value, NONE, false, false)?
+        let params = f.tree.number(self.part, closure.b + 2)
+        if params > 0 {
+            e.kind = Wrong.SpawnParams
+            e.number = params
+            return Err(self.fail(e))
+        }
+        let info = match h.closure(s, self.ty(made)) {
+            Some(info) => info,
+            None => return Err(Fail.Open),
+        }
+        let ret = self.ty(self.body.node(made).a)
+        let sendable = h.decls.std_item(names.SENDABLE)
+        e.ty = ret
+        if is_thread {
+            if !h.pool.list(h.pool.item(info.borrowed)).is_empty() || h.is_second_class(s, info.taken)? {
+                e.kind = Wrong.SpawnBorrows
+                return Err(self.fail(e))
+            }
+        } else if how == names.SPAWN {
+            e.kind = Wrong.SpawnReturns
+            if ret != types.UNIT { return Err(self.fail(e)) }
+        } else if ret != types.UNIT {
+            e.kind = Wrong.TaskLends
+            if self.flow.views.holds_view(&h, s, ret) { return Err(self.fail(e)) }
+            e.kind = Wrong.SpawnResult
+            if !bounds.implements(&h, s, sendable, ret)? { return Err(self.fail(e)) }
+        }
+        self.check_taken(&h, s, made, e, on)?
+        if is_thread && !bounds.implements(&h, s, sendable, ret)? {
+            e.kind = Wrong.SpawnResult
+            return Err(self.fail(e))
+        }
+        let out = if how == names.SPAWN || (ret == types.UNIT && !is_thread) { types.UNIT } else {
+            h.with_types(s, self.place(), g.value, h.decls.std_item(if is_thread { names.JOIN_HANDLE } else { names.TASK }), [ret][..])?
+        }
+        Ok(self.add(Op.Spawn, on, made, out, node))
+    }
+
+    // Whether all that the closure `made` captured may be on another thread. `e` has its place.
+    fn check_taken(inout self, inout h: Heads, s: Sources, made: u32, e: BodyError, on: u32) -> Result[(), Fail] {
+        var wrong = e
+        let is_thread = e.other == names.THREAD_SPAWN
+        let first = self.body.number(self.body.node(made).b)
+        let count = self.body.list(self.body.node(made).b + 2).len()
+        // The address rule comes first for a thread, and for the others with each value.
+        for only_address in [true, false][..] {
+            if only_address && !is_thread { continue }
+            for i in 0..count {
+                let from = self.body.list(self.body.node(made).b + 2)[checked i]
+                let local = self.body.locals[checked first.to_usize() + i]
+                let is_shared = local.flags & (hir.IS_MOVE | hir.IS_COPIED) == 0
+                wrong.name = local.name
+                wrong.ty = local.ty
+                wrong.number = if is_shared { 1 } else { 0 }
+                if (only_address || !is_thread) && self.holds_address(&h, s, from, if is_shared { names.SYNC } else { names.SENDABLE })? {
+                    wrong.kind = Wrong.SpawnAddress
+                    return Err(self.fail(wrong))
+                }
+                if only_address { continue }
+                if is_shared && self.dies_before(from, on) {
+                    wrong.kind = Wrong.SpawnInner
+                    return Err(self.fail(wrong))
+                }
+                wrong.kind = Wrong.SpawnCaptures
+                // The check of loans only lets constants through.
+                if is_thread && local.ty == types.STR { continue }
+                let item = h.pool.item(local.ty)
+                let is_slice = !is_thread && item.kind == Kind.Slice
+                let has = bounds.implements(&h, s, h.decls.std_item(if is_shared || is_slice { names.SYNC } else { names.SENDABLE }), if is_slice { item.a } else { local.ty })?
+                if !has { return Err(self.fail(wrong)) }
+            }
+        }
+        Ok(())
+    }
+
+    // Whether the variable in `from` is one of a block in which the scope `on` is known, so that it dies before the scope ends.
+    fn dies_before(self, from: u32, on: u32) -> bool {
+        let of = self.body.node(from)
+        if of.op != Op.Local || of.a < self.first_inner || self.body.locals[checked of.a.to_usize()].flags & hir.IS_CAPTURED != 0 { return false }
+        let root = self.start_of(on)
+        root.op != Op.Local || self.body.locals[checked root.a.to_usize()].flags & hir.IS_CAPTURED != 0 || of.a > root.a
+    }
+}

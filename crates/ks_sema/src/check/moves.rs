@@ -237,18 +237,14 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         }
     }
 
-    /// A closure may run more than once, so only one that is started once as a thread or a task may
-    /// move a captured value out.
+    /// A closure may run more than once, so it may not move a captured value out. One that is started once,
+    /// as a thread or a task, has these in variables of its own.
     fn check_capture_move(&mut self, root: usize, path: &[usize], span: Span) -> Result<(), SemaError> {
         let Some(closure) = self.body_id.checked_sub(1).and_then(|id| self.mono.closures.get(id)) else {
             return Ok(());
         };
         let env = closure.env_struct_id;
         if root != 0 || self.locals[0].ty != Ty::Struct(env) {
-            return Ok(());
-        }
-        self.moved_captures = true;
-        if self.may_move_captures {
             return Ok(());
         }
         let name = &self.mono.structs[env].fields[path[0]].0;

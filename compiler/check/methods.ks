@@ -24,6 +24,7 @@ use check.hir.Op
 use check.hir.Question
 use check.impls
 use check.inside
+use check.spawn
 use check.lookup
 use check.lookup.Found
 use check.lookup.Method
@@ -192,7 +193,7 @@ impl Checker {
     // `module.f(..)`, or `module.P(x: 1)`.
     fn module_call(inout self, inout h: Heads, s: Sources, f: File, c: Written, module: u32, first: u32, is_all_named: bool, want: u32) -> Result[u32, Fail] {
         // What the compiler knows itself.
-        if c.name == names.ARGS || c.name == names.THREAD_SPAWN { return Err(Fail.Open) }
+        if c.name == names.ARGS { return Err(Fail.Open) }
         let named = calls.Named(qualifier: module, name: c.name, from: c.types_from, count: c.types)
         if first != NONE {
             var quiet = self.place()
@@ -206,6 +207,7 @@ impl Checker {
         }
         let row = h.find_fn(s, self.place(), c.id, c.name, module)?
         if row == NONE { return Err(Fail.Open) }
+        if c.name == names.THREAD_SPAWN && h.decls.module(h.decls.rows[checked row.to_usize()]) == STD { return self.thread_spawn(&h, s, f, c.id, named, c.from, c.count) }
         self.call_fn(&h, s, f, c.id, row, named, c.from, c.count, want)
     }
 
@@ -466,6 +468,11 @@ impl Checker {
         if !is_own {
             let lang = if item.kind == Kind.Declared && h.decls.module(h.decls.rows[checked item.a.to_usize()]) == STD { h.lang(s, item.a).0 } else { names.NO_NAME }
             if lang != names.NO_NAME && inside.is_one(lang, c.name) { return self.inside(&h, s, f, c, lang, made, before, want) }
+            if lang != names.NO_NAME && spawn.is_one(lang, c.name) {
+                let done = self.spawn(&h, s, f, node, c.name, made, c.from, c.count)?
+                if c.types > 0 { return Err(self.wrong_name(Wrong.NoTypeArgs, node, c.name)) }
+                return Ok(done)
+            }
             if self.is_special(h, c, ty) { return Err(Fail.Open) }
             match self.format_call(&h, s, f, c, made, before)? {
                 Some(done) => return Ok(done),

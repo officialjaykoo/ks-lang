@@ -53,6 +53,8 @@ pub enum Act {
     EndClosure,
     Call, // number in `calls`, value or NONE
     Inside, // number in `insides`, value
+    // A scope has a task from now on, which sees what the closure captured.
+    Spawn, // path of the scope, value of the closure
     // A view that a loop goes over must still be good.
     Held, // value
     // A value that waited for others is dropped.
@@ -352,15 +354,15 @@ impl Builder {
         let root = body.root()
         let tail = body.number(body.node(root).a)
         self.note_successes(h, body, tail)
-        self.whole(&h, s, body, root, body.node(root).ty, true)
+        self.whole(&h, s, body, root, body.node(root).ty, true, WHOLE)
     }
 
     // The body of a function or closure, with all that runs when it returns.
-    fn whole(inout self, inout h: Heads, s: Sources, body: Body, root: u32, ty: u32, is_block: bool) {
+    fn whole(inout self, inout h: Heads, s: Sources, body: Body, root: u32, ty: u32, is_block: bool, at: u32) {
         let val = if is_block { self.block(&h, s, body, root, ErrDefers.Maybe) } else { self.only_tail(&h, s, body, root, ErrDefers.Maybe) }
-        self.cleanup(&h, s, body, 0, val, ErrDefers.Maybe, WHOLE)
+        self.cleanup(&h, s, body, 0, val, ErrDefers.Maybe, at)
         let tail = if is_block { body.number(body.node(root).a) } else { root }
-        self.push(Act.Exit, val, 0, ty, if tail == NONE { WHOLE } else { tail })
+        self.push(Act.Exit, val, 0, ty, if tail == NONE { at } else { tail })
     }
 
     fn push(inout self, act: Act, a: u32, b: u32, c: u32, at: u32) {
@@ -962,6 +964,7 @@ impl Builder {
             Op.CallValue => self.call_value(&h, s, body, id),
             Op.Closure => self.closure(&h, s, body, id),
             Op.Inside => self.inside(&h, s, body, id),
+            Op.Spawn => self.spawn(&h, s, body, id),
             Op.BoxClosure => {
                 let val = self.expr(&h, s, body, node.a)
                 self.push(Act.ToBox, val, node.a, 0, node.a)
@@ -1114,6 +1117,25 @@ impl Builder {
         val
     }
 
+    fn spawn(inout self, inout h: Heads, s: Sources, body: Body, id: u32) -> u32 {
+        let node = body.node(id)
+        if node.a == NONE {
+            let val = self.expr(&h, s, body, node.b)
+            self.push(Act.ToThread, val, node.b, 0, node.b)
+            return self.derive(&h, s, [val][..], node.ty)
+        }
+        let _ = self.expr(&h, s, body, node.a)
+        let closure = self.value_arg(&h, s, body, node.b, Conv.Move, false)
+        let first = self.made.args.len().wrapping_to_u32()
+        self.made.args.push(closure.copy())
+        let out = self.finish_call(&h, s, Call(callee: NONE, is_std: false, is_direct: false, clears: false, first: first, count: 1, ret: node.ty), id)
+        if is_place(body, node.a) {
+            let path = self.path(h, body, node.a)
+            self.push(Act.Spawn, path, closure.val, 0, id)
+        }
+        out
+    }
+
     fn inside(inout self, inout h: Heads, s: Sources, body: Body, id: u32) -> u32 {
         let node = body.node(id)
         let on = self.plain(body, node.a)
@@ -1169,7 +1191,8 @@ impl Builder {
         swap(&around.2, &self.receivers)
         swap(&around.3, &self.successes)
         self.note_successes(h, body, node.a)
-        self.whole(&h, s, body, node.a, body.node(self.plain(body, node.a)).ty, false)
+        for local in first..first + count { if body.locals[checked local.to_usize()].flags & hir.IS_GIVEN != 0 { self.cleanups.push(Cleanup.Local(local, NONE)) } }
+        self.whole(&h, s, body, node.a, body.node(self.plain(body, node.a)).ty, false, node.a)
         swap(&around.0, &self.cleanups)
         swap(&around.1, &self.loops)
         swap(&around.2, &self.receivers)

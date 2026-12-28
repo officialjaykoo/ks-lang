@@ -127,6 +127,7 @@ pub comptime let MUTEX: u32 = 121
 pub comptime let RW_LOCK: u32 = 122
 // Up to the guard for writing.
 pub comptime let MUTEX_GUARD: u32 = 123
+pub comptime let READ_GUARD: u32 = 124
 pub comptime let WRITE_GUARD: u32 = 125
 pub comptime let SECOND_CLASS: u32 = 126
 // From `Eq` to `Copy` are the traits of `@derive`.
@@ -551,7 +552,7 @@ fn test_names() {
     assert(names.name(STD) == "std" && names.name(CORE) == "core" && names.name(SLICE) == "Slice" && names.name(STR_TYPE) == "Str")
     assert(names.name(NEVER) == "Never" && names.name(F16) == "f16" && names.name(U256) == "u256" && names.name(SOME) == "Some")
     assert(names.name(NONE_VARIANT) == "None" && names.name(OK) == "Ok" && names.name(ERR) == "Err")
-    assert(names.name(IO) == "Io" && names.name(RW_LOCK) == "RwLock" && names.name(WRITE_GUARD) == "RwLockWriteGuard")
+    assert(names.name(IO) == "Io" && names.name(RW_LOCK) == "RwLock" && names.name(READ_GUARD) == "RwLockReadGuard" && names.name(WRITE_GUARD) == "RwLockWriteGuard")
     assert(names.name(SECOND_CLASS) == "second_class" && names.name(EQ) == "Eq" && names.name(COPY) == "Copy" && names.name(DROP) == "Drop")
     assert(names.name(COPYABLE) == "Copyable" && names.name(COPY_METHOD) == "copy" && names.name(SIMD_ELEM) == "SimdElem")
     assert(names.name(ORD) == "Ord" && names.name(DEBUG) == "Debug" && names.name(REM) == "Rem" && names.name(NOT) == "Not" && names.name(NEG) == "Neg")

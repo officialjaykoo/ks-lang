@@ -527,7 +527,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             is_non_escaping,
             is_frozen,
             holds_str,
-            once: false,
         });
         self.mono.closure_captures.push(captures_by_field(&capture_map));
         self.mono.closure_regions.push(Vec::new());
@@ -552,8 +551,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             moved_unmarked: Default::default(),
             starts_once: false,
             freezes_captures: false,
-            may_move_captures: starts_once,
-            moved_captures: false,
             may_make_io: self.may_make_io,
             borrowed: Vec::new(),
             region_depth: self.region_depth,
@@ -606,6 +603,29 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             });
         }
 
+        // One that is started once owns what it takes: these are variables of its own, which it may give away.
+        let mut own: Vec<(String, CaptureBinding)> = child
+            .capture_map
+            .iter()
+            .filter(|(_, c)| starts_once && !c.is_ptr && !child.mono.ty_is_copy(&c.ty))
+            .map(|(name, c)| (name.clone(), c.clone()))
+            .collect();
+        own.sort_by_key(|(_, c)| c.field_idx);
+        let mut stmts = Vec::with_capacity(own.len());
+        for (name, c) in own {
+            child.capture_map.remove(&name);
+            let needs_drop = child.mono.ty_needs_drop(&c.ty);
+            let local_id = child.add_local_with_drop(name, c.ty.clone(), c.mutable, false, needs_drop);
+            child.read[local_id].set(true);
+            if c.holds_address {
+                child.address_locals.insert(local_id);
+            }
+            let env = HirPlace { kind: HirPlaceKind::Local(env_local), ty: Ty::Struct(env_struct_id), span };
+            let field = HirPlace { kind: HirPlaceKind::Field { base: Box::new(env), field_idx: c.field_idx }, ty: c.ty.clone(), span };
+            let value = HirExpr { kind: HirExprKind::MoveField(field), ty: c.ty, span };
+            stmts.push(HirStmt::Let { local_id, value });
+        }
+
         let checked_body = child.check_expr(body, explicit_ret.as_ref())?;
         let checked_body = child.consume_if_non_copy(checked_body)?;
         let actual_ret = checked_body.ty.clone();
@@ -622,14 +642,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             ));
         }
 
-        let once = child.moved_captures;
-        if once {
-            child.locals[env_local].needs_drop =
-                child.mono.ty_needs_drop(&Ty::Struct(env_struct_id));
-            hir_params[0].conv = ParamConv::Sink;
-        }
         let body_block = HirBlock {
-            stmts: Vec::new(),
+            stmts,
             tail: Some(Box::new(checked_body)),
             ty: actual_ret.clone(),
             partial_drops: child.snapshot_partial_drops(),
@@ -649,7 +663,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         self.mono.closure_regions[closure_id] = child_regions;
         self.mono.fn_sigs[call_fn_id].ret_ty = actual_ret.clone();
         self.mono.closures[closure_id].ret_ty = actual_ret;
-        self.mono.closures[closure_id].once = once;
         self.mono.fn_sigs[call_fn_id].params[0].0 = hir_params[0].conv;
         self.mono.functions[call_fn_id] = Some(HirFn {
             name: fn_name,

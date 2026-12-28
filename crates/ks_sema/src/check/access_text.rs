@@ -19,6 +19,7 @@ struct Writer<'c, 'a, 'm> {
     out: String,
     body: usize,
     locals: HashMap<CaptureRoot, usize>,
+    count: usize,
     vals: HashMap<(usize, Val), usize>,
     /// The values that can hold a view.
     known: HashSet<(usize, Val)>,
@@ -27,7 +28,7 @@ struct Writer<'c, 'a, 'm> {
 impl FnChecker<'_, '_> {
     pub(super) fn access_text(&self, params: &[HirParam], body: &HirBlock, span: Span) -> String {
         let ops = self.accesses(&self.locals, params, body, span);
-        let mut w = Writer { ck: self, out: String::new(), body: self.body_id, locals: HashMap::new(), vals: HashMap::new(), known: HashSet::new() };
+        let mut w = Writer { ck: self, out: String::new(), body: self.body_id, locals: HashMap::new(), count: 0, vals: HashMap::new(), known: HashSet::new() };
         for p in params {
             w.local(p.local_id);
             w.out.push(' ');
@@ -42,9 +43,15 @@ impl Writer<'_, '_, '_> {
         write!(self.out, "{text}").expect("a string takes all");
     }
 
-    fn root(&mut self, root: CaptureRoot) {
-        let next = self.locals.len();
+    fn number_of(&mut self, root: CaptureRoot) -> usize {
+        let next = self.count;
         let n = *self.locals.entry(root).or_insert(next);
+        self.count = self.count.max(n + 1);
+        n
+    }
+
+    fn root(&mut self, root: CaptureRoot) {
+        let n = self.number_of(root);
         self.text(format_args!("%{n}"));
     }
 
@@ -251,7 +258,25 @@ impl Writer<'_, '_, '_> {
                     self.local(p.local_id);
                     self.text(" ");
                 }
-                let ops = self.ck.accesses(&f.locals, &f.params, &f.body, f.span);
+                let mut ops = self.ck.accesses(&f.locals, &f.params, &f.body, f.span);
+                if !f.body.stmts.is_empty() {
+                    // A closure that runs once first puts what it took in variables of its own: here they are the captures.
+                    let fields = f.body.stmts.iter().filter_map(|s| match s {
+                        HirStmt::Let { local_id, value: HirExpr { kind: HirExprKind::MoveField(HirPlace { kind: HirPlaceKind::Field { field_idx, .. }, .. }), .. } } => {
+                            Some((*local_id, *field_idx))
+                        }
+                        _ => None,
+                    });
+                    for (id, field) in fields {
+                        let root = self.ck.mono.closure_captures[self.body - 1][field].1;
+                        let n = self.number_of(root);
+                        self.locals.insert(CaptureRoot::Local { body: self.body, id }, n);
+                    }
+                    let binds = ops.iter().enumerate().filter(|(_, o)| matches!(o, AccessOp::Bind { .. }));
+                    let first = binds.map(|(i, _)| i).nth(f.body.stmts.len() - 1).expect("each one is bound") + 1;
+                    ops.drain(..first);
+                    ops.retain(|o| !matches!(o, AccessOp::End { local: 0, .. }));
+                }
                 self.list("", &ops);
                 self.body = outer;
                 self.made(*out);

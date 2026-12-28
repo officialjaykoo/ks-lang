@@ -263,6 +263,14 @@ pub type Checker {
     pub is_frozen: bool,
     // The body, or that of the closure, makes an `Io` of its own.
     pub makes_io: bool,
+    // The next closure that is checked is started once, as a thread or task, and the body is that of such a one: it may give away what it
+    // captured.
+    pub starts_once: bool,
+    pub runs_once: bool,
+    // The first local of the function or closure behind its parameters.
+    pub first_inner: u32,
+    // The locals of closures that captured something, each with the local that it was.
+    pub outer: List[(u32, u32)],
     pub is_open: bool,
     // The body calls a function of std with a type parameter. That can need more than the bounds say, which is an error of the head.
     pub asks_std: bool,
@@ -392,6 +400,10 @@ impl Checker {
             skips_branch: false,
             is_frozen: false,
             makes_io: false,
+            starts_once: false,
+            runs_once: false,
+            first_inner: 0,
+            outer: List.new(),
             is_open: false,
             asks_std: false,
             is_again: false,
@@ -423,6 +435,9 @@ impl Checker {
         self.skips_branch = false
         self.is_frozen = false
         self.makes_io = false
+        self.starts_once = false
+        self.runs_once = false
+        self.outer.clear()
         self.is_open = false
         self.asks_std = false
         self.pending = None
@@ -459,6 +474,7 @@ impl Checker {
             if !is_move && copy != Answer.Yes { self.states[checked id.to_usize()] |= BORROWED }
         }
         self.body.params = self.body.locals.len().wrapping_to_u32()
+        self.first_inner = self.body.params
         self.waiting.clear()
         let condition = f.tree.number(self.part, decl.b + 2)
         if condition != NONE {

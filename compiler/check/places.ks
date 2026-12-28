@@ -9,6 +9,7 @@ use check.heads.Heads
 use check.heads.Sources
 use check.hir
 use check.hir.Op
+use check.hir.Question
 use check.mistakes.BodyError
 use check.mistakes.Wrong
 use check.types
@@ -450,7 +451,9 @@ impl Checker {
         if root.op == Op.Local && root.a < self.body.params && !self.is_behind(h, made) {
             let local = self.body.locals[checked root.a.to_usize()]
             let kind = h.pool.item(local.ty).kind
-            let is_pointer = local.flags & hir.IS_INOUT != 0 || kind == Kind.Declared || kind == Kind.Tuple || kind == Kind.Array || kind == Kind.Closure
+            // For a type parameter it depends on the type.
+            if types.is_param(kind) { h.ask_later(Question.Owns, local.ty) }
+            let is_pointer = types.is_param(kind) || local.flags & hir.IS_INOUT != 0 || kind == Kind.Declared || kind == Kind.Tuple || kind == Kind.Array || kind == Kind.Closure
             if !is_pointer {
                 var e = BodyError.new(Wrong.ByValue, node.first, node.last)
                 e.name = local.name

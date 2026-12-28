@@ -165,6 +165,8 @@ comptime let ITERATORS: Array[Str, 5] = [
     "this value has no name, so the loop has to take its elements: add `.into_iter()`",
     "this value has no name, so the loop has to take its elements: add `.into_iter()`",
 ]
+pub comptime let DROP_WAITS: Str = "do the work that waits in a method like `fn close(move self, io: Io)` and call it; `drop` only gives back what needs no wait"
+comptime let FOR_THREADS: Str = "use `move` captures of `Sendable` values for `thread_spawn`, or share via `Mutex[T]`, `RwLock[T]`, or `Atomic*` inside `thread_scope`/`task_group`"
 comptime let OF_CLOSURES: Str = "capture outer variables with `move` for escaping `Box[fn(..)]` closures, or add parameter type annotations"
 comptime let FOR_C: Str = "use C-ABI-compatible types (`*T`, primitives, `@c` structs by `*S`, `extern \"C\" fn(...)`), and pass `Str`/`Bytes`/`Slice` via `.as_ptr()` and `.len()`"
 comptime let MARKERS: Array[Str, 2] = ["Sendable", "Sync"]
@@ -1112,8 +1114,23 @@ pub fn report(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Name
         Wrong.CapturedNoMarker => {
             code = Code.E0033
             text.write_format(f"data-race error: captured variable `{name}` of type `{ty}` is not `{MARKERS[checked e.number.to_usize()]}`, so the boxed closure is not either")
-            hint.push_str("use `move` captures of `Sendable` values for `thread_spawn`, or share via `Mutex[T]`, `RwLock[T]`, or `Atomic*` inside `thread_scope`/`task_group`")
+            hint.push_str(FOR_THREADS)
         }
+        Wrong.SpawnCount => {
+            code = Code.E0026
+            text.write_format(f"{starter(e.other)} expects 1 closure argument, got {e.number}")
+            hint.push_str(OF_CLOSURES)
+        }
+        Wrong.TaskLends => text.write_format(f"the result of a task may not borrow, and `{ty}` does: return a value of its own, such as a `String` instead of a `Str`"),
+        Wrong.SpawnNoClosure => spawn_report(e, name, ty.as_str(), &code, &text, &hint),
+        Wrong.SpawnInout => spawn_report(e, name, ty.as_str(), &code, &text, &hint),
+        Wrong.SpawnParams => spawn_report(e, name, ty.as_str(), &code, &text, &hint),
+        Wrong.SpawnReturns => spawn_report(e, name, ty.as_str(), &code, &text, &hint),
+        Wrong.SpawnBorrows => spawn_report(e, name, ty.as_str(), &code, &text, &hint),
+        Wrong.SpawnResult => spawn_report(e, name, ty.as_str(), &code, &text, &hint),
+        Wrong.SpawnAddress => spawn_report(e, name, ty.as_str(), &code, &text, &hint),
+        Wrong.SpawnInner => spawn_report(e, name, ty.as_str(), &code, &text, &hint),
+        Wrong.SpawnCaptures => spawn_report(e, name, ty.as_str(), &code, &text, &hint),
         Wrong.IterCount => text.write_format(f"`Iter.{name}` expects {e.number} argument(s), got {e.other}"),
         Wrong.IterNumber => text.write_format(f"`Iter.{name}` expects `usize`, found `{ty}`"),
         Wrong.IterInout => text.push_str("iterator adapter closure cannot have `inout` parameters"),
@@ -1519,6 +1536,54 @@ fn push_unknown(h: Heads, s: Sources, e: BodyError, all: Names, on: Str, inout t
     text.write_format(f"{name}[T](...)`)")
 }
 
+// ---- threads ----
+
+fn starter(how: u32) -> Str {
+    if how == names.THREAD_SPAWN { "`thread_spawn`" } else if how == names.SPAWN { "`ThreadScope.spawn`" } else { "`TaskGroup.start`" }
+}
+
+// What is wrong with a closure that is started on another thread.
+fn spawn_report(e: BodyError, name: Str, ty: Str, inout code: Code, inout text: String, inout hint: String) {
+    code = Code.E0033
+    hint.push_str(FOR_THREADS)
+    text.push_str("data-race error: ")
+    let by = starter(e.other)
+    let (is_thread, is_scope) = (e.other == names.THREAD_SPAWN, e.other == names.SPAWN)
+    let task = if is_scope { "scoped thread" } else { "`task_group` task" }
+    match e.kind {
+        Wrong.SpawnNoClosure => {
+            let form = if is_thread { "fn[move ...]() { ... }" } else { "fn() { ... }" }
+            text.write_format(f"{by} expects a zero-parameter closure `{form}`")
+        }
+        Wrong.SpawnInout => text.write_format(f"{task} cannot mutably capture `&{name}`; wrap shared mutable state in `Mutex[T]`, `RwLock[T]`, or an `Atomic*` type"),
+        Wrong.SpawnParams => {
+            let what = if is_thread || is_scope { by } else { task }
+            text.write_format(f"{what} closure must take 0 parameters, got {e.number}")
+        }
+        Wrong.SpawnReturns => text.write_format(f"{by} closure must return `()`, found `{ty}`"),
+        Wrong.SpawnBorrows => text.push_str("`thread_spawn` closure cannot borrow outer variables; capture with `move` or use `thread_scope`"),
+        Wrong.SpawnResult => {
+            if is_thread { text.write_format(f"`thread_spawn` return type `{ty}` is not `Sendable`") } else { text.write_format(f"the result of a task has the type `{ty}`, which is not `Sendable`") }
+        }
+        Wrong.SpawnAddress => {
+            let marker = MARKERS[checked e.number.to_usize()]
+            text.write_format(f"captured variable `{name}` holds the address of a `*T`, so like `*T` it is not `{marker}`")
+            hint.clear()
+            hint.write_format(f"share the value through `Arc`, `Mutex` or a slice, or wrap the address in a type with `unsafe impl {marker}`")
+        }
+        Wrong.SpawnInner => {
+            let scope = if is_scope { "thread_scope" } else { "task_group" }
+            let inside = if is_scope { "`thread_scope`" } else { "the `task_group`" }
+            let end = if is_scope { "thread joins" } else { "task finishes" }
+            text.write_format(f"{task} cannot borrow `{name}` declared inside {inside} or an inner block (it would be dropped before the {end}; declare `{name}` outside `{scope}` or capture with `move {name}`)")
+        }
+        _ => {
+            let other = if is_thread || is_scope { "thread" } else { "task" }
+            if e.number != 0 { text.write_format(f"captured variable `{name}` of type `{ty}` is not `Sync` and cannot be shared across {other}s") } else { text.write_format(f"captured variable `{name}` of type `{ty}` is not `Sendable` and cannot be moved to another {other}") }
+        }
+    }
+}
+
 // ---- loans ----
 
 // What a value of an error about loans is called.
@@ -1593,6 +1658,23 @@ fn loan_report(e: BodyError, all: Names, span: Span) -> Report {
         Wrong.InPlace => {
             text.write_format(f"exclusivity violation: {source} is used inside a closure that is accessing it in place")
             hint = "use the closure parameter instead, or move this use before or after the access"
+        }
+        Wrong.TaskSees => {
+            code = Code.E0033
+            text.write_format(f"data-race error: {source} {ended} while a task started earlier may still be using it")
+            hint = FOR_THREADS
+        }
+        Wrong.LockedCall => {
+            code = Code.E0043
+            text.push_str(if how == 0 { "a `Mutex` is still locked" } else { "an `RwLock` is still locked" })
+            if user == mistakes.A_NAME && !user_name.starts_with("__") { text.write_format(f" by `{user_name}`") }
+            text.push_str(" during a call that gets an `Io`, which may wait")
+            hint = "copy or move what the call needs out of the lock first, and end the lock before the call: put it in a block of its own"
+        }
+        Wrong.DropWaits => {
+            code = Code.E0044
+            text.push_str("`drop` calls a function that gets an `Io`, which may wait")
+            hint = DROP_WAITS
         }
         Wrong.KeepsParam => {
             code = Code.E0026

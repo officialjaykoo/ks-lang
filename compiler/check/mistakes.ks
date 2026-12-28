@@ -156,6 +156,22 @@ pub enum Wrong {
     NoClosureInside,
     NoCopyInside, // `ty` is in the `other`
     InPlace, // `other` is used in a closure that has it
+    TaskSees, // as `StaleView`, in a thread that may still run
+    LockedCall, // `name` holds the lock; `number` is 0 for a `Mutex` and 1 for an `RwLock`
+    DropWaits,
+    // Of `check/spawn.ks`. `other` is the function or method.
+    SpawnCount, // `number`
+    SpawnNoClosure,
+    SpawnInout, // `name`
+    SpawnParams, // `number`
+    SpawnReturns, // `ty`
+    SpawnBorrows,
+    SpawnResult, // `ty`
+    TaskLends, // `ty`
+    // For `name` of type `ty`; `number` is 1 if the threads share it.
+    SpawnAddress,
+    SpawnInner,
+    SpawnCaptures,
     // Values of types and variants. `other` is the type.
     NoVariant,
     NeedsValues,
@@ -379,6 +395,9 @@ pub fn is_of_loans(kind: Wrong) -> bool {
         Wrong.ThreadLends => true,
         Wrong.ThreadBorrowsStr => true,
         Wrong.InPlace => true,
+        Wrong.TaskSees => true,
+        Wrong.LockedCall => true,
+        Wrong.DropWaits => true,
         _ => false,
     }
 }
@@ -514,6 +533,17 @@ pub fn may_follow(kind: Wrong) -> bool {
         Wrong.MayChange => false,
         Wrong.NotSureMarker => false,
         Wrong.CapturedNoMarker => false,
+        Wrong.SpawnCount => false,
+        Wrong.SpawnNoClosure => false,
+        Wrong.SpawnInout => false,
+        Wrong.SpawnParams => false,
+        Wrong.SpawnReturns => false,
+        Wrong.SpawnBorrows => false,
+        Wrong.SpawnResult => false,
+        Wrong.TaskLends => false,
+        Wrong.SpawnAddress => false,
+        Wrong.SpawnInner => false,
+        Wrong.SpawnCaptures => false,
         Wrong.IterInout => false,
         Wrong.NoOtherIter => false,
         Wrong.CollectLent => false,

@@ -447,7 +447,7 @@ impl Checker {
         self.check_tail_used(&h, s, f, node.a, made)?
         // `?` is not allowed in there, so a wait must be able to end. Nothing waits without an `Io`.
         if self.names_io(&h, s, locals, from)? {
-            let open = h.decls.std_item(names.SHIELD_OPEN)
+            let open = h.decls.std_own(names.SHIELD_OPEN)
             if open == NONE || h.ask(s, open) != heads.State.Right { return Err(Fail.Open) }
             let ty = h.of(open)[checked 0]
             let shield = self.add_local(names.NO_NAME, ty, 0)

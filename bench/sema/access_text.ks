@@ -205,6 +205,12 @@ impl Writer {
                     self.made(e.b)
                     self.at(all, file, part, body, e.at)
                 }
+                Act.Spawn => {
+                    self.buf.push_str("spawn ")
+                    self.path(all, file, part, made, body, e.a)
+                    self.buf.push(' ')
+                    self.val(e.b)
+                }
                 Act.Inside => {
                     let of = made.insides[checked e.a.to_usize()]
                     self.buf.push_str("in_place ")

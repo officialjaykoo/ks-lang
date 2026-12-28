@@ -258,7 +258,7 @@ fn threads_are_joined_before_the_end_of_their_handles() {
         ("overwritten", "    var h = thread_spawn(fn() { 5 })\n    h = thread_spawn(fn() { 5 })\n    let _ = h.join_on(io)", "the end of `h`"),
         ("in_option", "    let h = Some(thread_spawn(fn() { 5 }))", "the end of `h`"),
         ("in_box", "    let h = thread_spawn(fn() { 5 })\n    let f = Box.new(fn[move h]() -> i64 { 3 })", "the end of `f`"),
-        ("in_task", "    let h = thread_spawn(fn() { 5 })\n    task_group g { g.start(fn[move h]() { let _ = io.sleep(Duration.from_millis(1u64)) }) }", "the end of this task"),
+        ("in_task", "    let h = thread_spawn(fn() { 5 })\n    task_group g { g.start(fn[move h]() { let _ = io.sleep(Duration.from_millis(1u64)) }) }", "the end of `h`"),
         ("scope", "    thread_scope(fn(s) { s.spawn(fn() { let x = 1 }) })", "`thread_scope` blocks the thread"),
     ] {
         fails(name, &format!("{start}{body}\n}}\n"), "E0060", says);

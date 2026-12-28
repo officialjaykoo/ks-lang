@@ -48,6 +48,8 @@ pub enum Op {
     CallValue, // place, [n, arguments]
     // A closure that runs on what is in a place or value: a view, an `Rc`, or the address that a `Pool` gives for a handle.
     Inside, // value, [`Closure`, name of the method, `FnItem` that it calls first or NONE]
+    // Starts a closure on another thread.
+    Spawn, // the scope or NONE, `Closure`
     // Around an argument that the call may change, and around an index, bound or argument that is checked when it runs.
     Inout, Checked, // place, value
     Neg, Not, // value
@@ -105,6 +107,8 @@ pub comptime let IS_MOVE: u32 = 8
 pub comptime let IS_CAPTURED: u32 = 16
 // It is not written that the closure takes it, but such a small value is copied.
 pub comptime let IS_COPIED: u32 = 32
+// A closure that runs once, as a thread, took it. It is not `IS_CAPTURED` but like a variable of the closure, which it may give away, or else drops.
+pub comptime let IS_GIVEN: u32 = 64
 
 @derive(Copy)
 pub type Local {
@@ -158,7 +162,8 @@ pub enum Question {
     Shows,
     // No instance has the form of the body.
     Prints,
-    // An instance may lend a view of what stands for a parameter, which the check of loans has to see.
+    // An instance may lend a view of what stands for a parameter, which the check of loans has to see,
+    // or a part of an argument that is passed by value.
     Owns,
 }
 

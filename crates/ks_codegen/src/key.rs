@@ -260,8 +260,8 @@ impl Key<'_> {
 
     fn closure(&mut self, id: usize) {
         if self.is_new(What::Closure, id) {
-            let MirClosure { env_struct_id, call_fn_id, params, ret_ty, is_non_escaping, is_frozen, holds_str, makes_io, once } = &self.build.mir.closures[id];
-            (is_non_escaping, is_frozen, holds_str, makes_io, once).hash(self);
+            let MirClosure { env_struct_id, call_fn_id, params, ret_ty, is_non_escaping, is_frozen, holds_str, makes_io } = &self.build.mir.closures[id];
+            (is_non_escaping, is_frozen, holds_str, makes_io).hash(self);
             self.struct_(*env_struct_id);
             self.function(*call_fn_id);
             params.key(self);

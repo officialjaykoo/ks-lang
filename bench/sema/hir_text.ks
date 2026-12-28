@@ -356,6 +356,14 @@ impl Writer {
                     reader.push_function(body.number(node.b + 2), &self.buf)
                 }
             }
+            Op.Spawn => {
+                self.buf.push_str("spawn ")
+                if node.a != NONE {
+                    self.expr(reader, file, part, body, node.a)
+                    self.buf.push(' ')
+                }
+                self.expr(reader, file, part, body, node.b)
+            }
             Op.If => {
                 self.one("if ", reader, file, part, body, node.a)
                 self.buf.push(' ')

@@ -544,7 +544,6 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         frame: Option<(&FrameLayout<'ctx>, u64)>,
     ) -> Result<(), CodegenError> {
         let cls = &self.mir.closures[closure_id];
-        let env_ty = Ty::Struct(cls.env_struct_id);
         self.builder.unset_current_debug_location();
         let entry = self.ctx.append_basic_block(f, "entry");
         self.builder.position_at_end(entry);
@@ -596,9 +595,6 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     self.builder.build_store(to, v).map_err(b_err)?;
                 }
             }
-        }
-        if !cls.once && self.mir.ty_needs_drop(&env_ty) {
-            self.emit_drop_in_place(mem, &env_ty)?;
         }
         if let Some((cell, at)) = result {
             let fns = self.mir.cell_fns.expect("a task with a result");

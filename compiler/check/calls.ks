@@ -602,8 +602,15 @@ impl Checker {
         self.call_fn(&h, s, f, id, row, named, from, count, want)
     }
 
+    pub fn thread_spawn(inout self, inout h: Heads, s: Sources, f: File, id: u32, named: Named, from: u32, count: u32) -> Result[u32, Fail] {
+        let made = self.spawn(&h, s, f, self.node(f, id), names.THREAD_SPAWN, NONE, from, count)?
+        if named.count > 0 { return Err(self.wrong_name(Wrong.NoTypeArgs, self.node(f, id), named.name)) }
+        Ok(made)
+    }
+
     // A function that the compiler knows.
     fn call_known(inout self, inout h: Heads, s: Sources, f: File, id: u32, named: Named, from: u32, count: u32) -> Result[u32, Fail] {
+        if named.name == names.THREAD_SPAWN { return self.thread_spawn(&h, s, f, id, named, from, count) }
         let node = self.node(f, id)
         let base = self.waiting.len()
         var (ty, of) = (types.UNIT, NONE)
