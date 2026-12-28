@@ -133,6 +133,8 @@ pub(super) struct MonoContext<'a> {
     pub(super) wrong_methods: HashSet<(usize, usize)>,
     /// The bodies whose check failed, with their module.
     pub(super) failed_at: Vec<(Option<usize>, Span)>,
+    /// See `Origins::accesses`.
+    pub(super) access_texts: Option<HashMap<usize, String>>,
     /// A function that needs itself without an end was left out.
     pub(super) is_endless: bool,
     /// Some check failed. There must be an error then, if need be `hidden`.
@@ -359,6 +361,7 @@ impl<'a> MonoContext<'a> {
             failed_bodies: HashSet::new(),
             wrong_methods: HashSet::new(),
             failed_at: Vec::new(),
+            access_texts: None,
             is_endless: false,
             failed: false,
             hidden: None,

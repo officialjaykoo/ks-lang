@@ -8,6 +8,7 @@
                                                  `compiler/check/heads.ks` has the same
     python bench/sema/run.py hir [MUTANTS]       the body of each function without type arguments in the HIR of Rust:
                                                  `compiler/check/hir.ks` has the same, or says that it is open
+    python bench/sema/run.py access [MUTANTS]    their access lists
 
 Inputs and helpers are those of `bench/parser/run.py`: each .ks file as the root of a program, with the modules it
 uses, and programs of one file. All output goes to `bench/parser/build`. What the two sides write is in
@@ -2454,15 +2455,15 @@ def heads(mutants):
     sys.exit(1 if failed else 0)
 
 
-def hir(mutants):
+def hir(mutants, what='hir'):
     build()
     os.chdir(parser.ROOT)
     failed = False
     for name, texts in inputs_of(mutants).items():
         pack = parser.pack_file('sema', texts)
-        listed = parser.dump('sema-rust', pack, 'hir')
+        listed = parser.dump('sema-rust', pack, what)
         rust = read_types(listed)
-        ks = read_types(parser.dump('sema-ks', pack, 'hir', listed))
+        ks = read_types(parser.dump('sema-ks', pack, what, listed))
         count, different = Counter(), []
         if list(ks) != list(rust) or any(len(ks[at]) != len(rust[at]) for at in ks):
             different.append('KS stopped, or has other programs')
@@ -2480,6 +2481,10 @@ def hir(mutants):
             print(f'  {d}')
         failed |= bool(different)
     sys.exit(1 if failed else 0)
+
+
+def access(mutants):
+    hir(mutants, 'access')
 
 
 def inputs_of(mutants):
@@ -2550,7 +2555,7 @@ def show(c):
 
 
 if __name__ == '__main__':
-    commands = {'compare': compare, 'types': types, 'heads': heads, 'hir': hir}
+    commands = {'compare': compare, 'types': types, 'heads': heads, 'hir': hir, 'access': access}
     if len(sys.argv) < 2 or sys.argv[1] not in commands:
         sys.exit(__doc__)
     commands[sys.argv[1]](int(sys.argv[2]) if len(sys.argv) > 2 else 4000)

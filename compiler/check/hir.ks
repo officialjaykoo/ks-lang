@@ -18,7 +18,7 @@ pub enum Op {
     Field, // base, number
     Index, // base, index
     Deref, // place or call with the type `let T` or `inout T`
-    CallPlace, // `Call`
+    CallPlace, // `Call`, and `IS_RECEIVER` if a method changes the value, which dies when the statement ends
 
     Move, // place
     Address, // place. Only as the result of a function that returns one
@@ -111,6 +111,9 @@ pub type Local {
     pub ty: u32,
     pub flags: u32,
 }
+
+// The `b` of a `CallPlace`.
+pub comptime let IS_RECEIVER: u32 = 1
 
 // What `requires` asks: the sum of `count` terms, from `terms[first]` on, is at most `max`. It never overflows.
 @derive(Copy)
@@ -209,5 +212,58 @@ impl Body {
     pub fn list(self, at: u32) -> Slice[u32] {
         let count = self.number(at).to_usize()
         self.extra[checked at.to_usize() + 1..at.to_usize() + 1 + count]
+    }
+}
+
+pub fn is_assign(op: Op) -> bool {
+    match op {
+        Op.Assign => true,
+        Op.AddAssign => true,
+        Op.SubAssign => true,
+        Op.MulAssign => true,
+        Op.DivAssign => true,
+        Op.RemAssign => true,
+        Op.BitAndAssign => true,
+        Op.BitOrAssign => true,
+        Op.BitXorAssign => true,
+        Op.ShlAssign => true,
+        Op.ShrAssign => true,
+        _ => false,
+    }
+}
+
+// Whether it is an operator with two sides.
+pub fn is_binary(op: Op) -> bool {
+    match op {
+        Op.Add => true,
+        Op.Sub => true,
+        Op.Mul => true,
+        Op.Div => true,
+        Op.Rem => true,
+        Op.BitAnd => true,
+        Op.BitOr => true,
+        Op.BitXor => true,
+        Op.Shl => true,
+        Op.Shr => true,
+        Op.EqualTo => true,
+        Op.NotEqual => true,
+        Op.Less => true,
+        Op.LessEq => true,
+        Op.Greater => true,
+        Op.GreaterEq => true,
+        Op.And => true,
+        Op.Or => true,
+        _ => false,
+    }
+}
+
+// Whether reading a place checks an index or calls something.
+pub fn runs_something(body: Body, id: u32) -> bool {
+    let node = body.node(id)
+    match node.op {
+        Op.Local => false,
+        Op.Field => runs_something(body, node.a),
+        Op.Deref => runs_something(body, node.a),
+        _ => true,
     }
 }

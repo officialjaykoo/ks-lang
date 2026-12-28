@@ -7,12 +7,15 @@
 //     new heads PACK LIST   LIST is the output of `sema-rust heads`. The same lines, with the types of `compiler/check/heads.ks`, or
 //                       `open` behind the tab for what waits for a later job
 //     new hir PACK LIST   LIST is the output of `sema-rust hir`. The same lines, with the bodies that KS has checked
+//     new access PACK LIST   LIST is the output of `sema-rust access`. The same lines, with the access lists of these bodies
 //     new std PACK      the time to read and to enter std
 //
 // A program without errors of the loader also has a line `area` for each part of its files, with `done` or `open`, the
 // kind, the file, and where it starts and ends. A function has two, for its head and its body. Std is one more.
 
+use access_text
 use check
+use check.access.Builder
 use check.Bodies
 use check.BodyState
 use check.reports
@@ -369,14 +372,14 @@ fn push_head(inout reader: Reader, s: Sources, methods: Map[String, u32], line: 
 }
 
 // `fn NAME`, a tab, and its body in the form of `hir_text.ks`.
-fn push_body(inout reader: Reader, s: Sources, of_bodies: Bodies, methods: Map[String, u32], instances: Map[String, u32], line: Str, inout buf: String) {
+fn push_body(inout reader: Reader, s: Sources, of_bodies: Bodies, methods: Map[String, u32], instances: Map[String, u32], line: Str, what: Listed, inout buf: String) {
     let end = line.find("\t").unwrap()
     buf.push_str(line[checked ..end + 1])
     let name = line[checked line.find(" ").unwrap() + 1..end]
     if !line.starts_with("fn ") {
         let number = instances.get(name).unwrap_or(tree.NONE)
         if number == tree.NONE { return buf.push_str(if instances.has_key(name) { "reached\topen\n" } else { "open\n" }) }
-        push_text(reader, s, of_bodies.bodies[checked number.to_usize()], &buf)
+        push_text(&reader, s, of_bodies.bodies[checked number.to_usize()], what, &buf)
         return
     }
     let row = match methods.get(name) {
@@ -385,11 +388,18 @@ fn push_body(inout reader: Reader, s: Sources, of_bodies: Bodies, methods: Map[S
     }
     let number = if row == tree.NONE { instances.get(name).unwrap_or(tree.NONE) } else { of_bodies.numbers[checked row.to_usize()] }
     if number == tree.NONE { return buf.push_str("open\n") }
-    push_text(reader, s, of_bodies.bodies[checked number.to_usize()], &buf)
+    push_text(&reader, s, of_bodies.bodies[checked number.to_usize()], what, &buf)
 }
 
-fn push_text(reader: Reader, s: Sources, body: hir.Body, inout buf: String) {
+fn push_text(inout reader: Reader, s: Sources, body: hir.Body, what: Listed, inout buf: String) {
     let at = reader.heads.spot(s, body.row)
+    if what == Listed.Accesses {
+        var builder = Builder.new()
+        builder.build(&reader.heads, s, body)
+        access_text.push(reader.all, s.file(at.which), at.part, builder.made, body, &buf)
+        buf.push('\n')
+        return
+    }
     hir_text.push(reader, s.file(at.which), at.part, start_of(s, at.which), body, &buf)
     buf.push('\n')
 }
@@ -472,7 +482,7 @@ fn push_methods_of_traits(inout reader: Reader, s: Sources, inout found: Map[Str
 
 // What `sema-rust` lists about each program of a pack.
 @derive(Copy, Eq)
-enum Listed { Heads, Bodies }
+enum Listed { Heads, Bodies, Accesses }
 
 fn lists_back(io: Io, what: Listed, pack: Str, list: Str) {
     var texts = Map[String, String].new()
@@ -490,7 +500,7 @@ fn lists_back(io: Io, what: Listed, pack: Str, list: Str) {
     for line in text.split("\n") {
         if line.is_empty() { continue }
         if line.starts_with("fn ") || line.starts_with("instance ") || line.starts_with("std ") {
-            push_body(&reader, sources, of_bodies, methods, instances, line, &buf)
+            push_body(&reader, sources, of_bodies, methods, instances, line, what, &buf)
             continue
         }
         if line.starts_with("drop ") {
@@ -515,7 +525,7 @@ fn lists_back(io: Io, what: Listed, pack: Str, list: Str) {
         let _ = signatures.check(&reader.heads, sources, of_impls)
         reader.start_program()
         for (i, m) in sources.program.modules.iter().enumerate() { let _ = reader.modules.insert(m.name.copy(), i.wrapping_to_u32() + 1) }
-        if what == Listed.Bodies {
+        if what != Listed.Heads {
             copies.check(&reader.heads, sources)
             reader.heads.check(sources, reader.all)
             of_bodies = check.check(&reader.heads, sources, reader.all)
@@ -548,6 +558,7 @@ fn main() {
     let args = io.args()
     if args.len() == 4 && args[1].as_str() == "heads" { return lists_back(io, Listed.Heads, args[2].as_str(), args[3].as_str()) }
     if args.len() == 4 && args[1].as_str() == "hir" { return lists_back(io, Listed.Bodies, args[2].as_str(), args[3].as_str()) }
+    if args.len() == 4 && args[1].as_str() == "access" { return lists_back(io, Listed.Accesses, args[2].as_str(), args[3].as_str()) }
     assert(args.len() == 3)
     if args[1].as_str() == "types" { return types_back(io, args[2].as_str()) }
     if args[1].as_str() == "std" { return time_std(io) }

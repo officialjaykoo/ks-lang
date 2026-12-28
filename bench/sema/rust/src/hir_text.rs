@@ -75,7 +75,13 @@ impl<'a> Functions<'a> {
             let is_std = of_trait.map_or(*module, |m| m.module) == 0;
             let is_whole = of_trait.map_or(args.is_empty(), |m| m.args.is_empty() && !m.is_default);
             let Some(f) = self.hir.functions.get(*id) else { continue };
-            lines.push(format!("{} {}\t{}", if is_std { "std" } else if is_whole { "fn" } else { "instance" }, self.names[id], Writer { of: self, id: *id, f, out: String::new(), numbers: HashMap::new(), body: 0, is_ptr: HashMap::new() }.function()));
+            let texts = &self.hir.origins.accesses;
+            let text = match texts.get(id) {
+                Some(text) => text.clone(),
+                None if !texts.is_empty() => continue,
+                None => Writer { of: self, id: *id, f, out: String::new(), numbers: HashMap::new(), body: 0, is_ptr: HashMap::new() }.function(),
+            };
+            lines.push(format!("{} {}\t{}", if is_std { "std" } else if is_whole { "fn" } else { "instance" }, self.names[id], text));
         }
         lines.sort();
         lines

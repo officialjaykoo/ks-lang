@@ -1,3 +1,4 @@
+mod access_text;
 mod addresses;
 mod arg_names;
 mod bound_calls;
@@ -348,6 +349,18 @@ pub fn check_modules_by_bounds(modules: &[SourceModule]) -> Result<HirModule, Fa
     }
 }
 
+/// The same check, which also fills `Origins::accesses`.
+pub fn check_modules_with_accesses(modules: &[SourceModule]) -> Result<HirModule, Failure> {
+    let mut calls = bound_calls::BoundCalls::default();
+    loop {
+        match check_program(modules, None, calls, ByBounds::Listed) {
+            Checked::Done(result) => return *result,
+            Checked::Again(found) => calls = found,
+            Checked::Found(_) => unreachable!("only for `First`"),
+        }
+    }
+}
+
 fn check_modules_inner(
     modules: &[SourceModule],
     timings: Option<&mut SemaTimings>,
@@ -381,6 +394,8 @@ enum ByBounds {
     /// All of them, and nothing else is of interest.
     First,
     Known(FoundByBounds),
+    /// Like `Last`, for a program that is right.
+    Listed,
 }
 
 /// The errors with stand-ins, and the bodies that have some.
@@ -401,6 +416,7 @@ fn check_program(
     let stubs = std::cell::OnceCell::new();
     let mut mono = MonoContext::new();
     mono.bound_calls = calls;
+    mono.access_texts = matches!(by_bounds, ByBounds::Listed).then(HashMap::new);
     if let ByBounds::Known(found) = &by_bounds {
         mono.failed_bodies.clone_from(&found.bodies);
         mono.said_lent.clone_from(&found.said_lent);
@@ -524,8 +540,9 @@ fn check_program(
     mono.errors.extend(marked);
     // The bounds of a generic body may name what is not declared. The signatures of traits are checked anyway.
     let numbered: Vec<_> = modules.iter().enumerate().map(|(idx, sm)| (idx + 1, &sm.ast)).collect();
+    let access_texts = mono.access_texts.take().unwrap_or_default();
     match by_bounds {
-        ByBounds::Last => {
+        ByBounds::Last | ByBounds::Listed => {
             let found = generic_bodies::check_generic_bodies(&mut mono, &numbered, &stubs, all_declared, false);
             mono.extend_errors(found);
         }
@@ -614,6 +631,7 @@ fn check_program(
             functions: mono.fn_insts,
             trait_methods: mono.trait_methods,
             constants: mono.comptime_consts,
+            accesses: access_texts,
         },
     };
     if errors.is_empty() {

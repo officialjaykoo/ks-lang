@@ -32,7 +32,7 @@ pub comptime let CONST: u32 = 42
 pub comptime let LAST_RESERVED: u32 = 49
 
 // And names that the parser looks for, and from `std` on the type checker.
-comptime let KNOWN: Array[Str, 263] = [
+comptime let KNOWN: Array[Str, 271] = [
     "_", "str", "mut", "Sendable", "Sync",
     "bool", "char", "i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize", "f32", "f64",
     "checked", "requires", "width", "grain", "reduce", "min", "max", "fast_math", "relaxed",
@@ -63,13 +63,14 @@ comptime let KNOWN: Array[Str, 263] = [
     "push_str", "hash", "__hash_combine", "__variant_of",
     "to_string", "__line_new", "__line_str", "__line_string", "__line_quoted_string", "__line_quoted", "__line_padded", "__line_show",
     "__line_debug", "__line_base", "__line_float", "__line_end", "__fmt_u64_base", "__fmt_u128_base", "__fmt_f64", "__fmt_pad_in_place",
+    "RegionBox", "RegionId", "Handle", "ThreadScope", "TaskGroup", "Chars", "Lines", "Split",
 ]
 
 // The methods that turn one number into another, behind them: each of these for `char` and the types from `i8` to `f64`.
 comptime let CASTS: Array[Str, 4] = ["to_", "wrapping_to_", "truncated_to_", "try_to_"]
 pub comptime let CAST_TYPES: u32 = 15
-pub comptime let FIRST_CAST: u32 = 313
-pub comptime let LAST_CAST: u32 = 372
+pub comptime let FIRST_CAST: u32 = 321
+pub comptime let LAST_CAST: u32 = 380
 pub comptime let UNDERSCORE: u32 = 50
 pub comptime let STR: u32 = 51
 pub comptime let MUT: u32 = 52
@@ -202,6 +203,7 @@ pub comptime let SET_METHOD: u32 = 214
 pub comptime let WITH_CAPACITY: u32 = 218
 // Four methods of maps and sets, and what they are called with a `Str` for a key that is a `String`.
 pub comptime let GET: u32 = 219
+pub comptime let CLEAR: u32 = 217
 pub comptime let HAS_KEY: u32 = 220
 pub comptime let REMOVE: u32 = 221
 pub comptime let CONTAINS: u32 = 222
@@ -282,6 +284,15 @@ pub comptime let FMT_U64_BASE: u32 = 309
 pub comptime let FMT_U128_BASE: u32 = 310
 pub comptime let FMT_F64: u32 = 311
 pub comptime let FMT_PAD: u32 = 312
+// Types of std that the check of loans knows.
+pub comptime let REGION_BOX: u32 = 313
+pub comptime let REGION_ID: u32 = 314
+pub comptime let HANDLE: u32 = 315
+pub comptime let THREAD_SCOPE: u32 = 316
+pub comptime let TASK_GROUP: u32 = 317
+pub comptime let CHARS: u32 = 318
+pub comptime let LINES: u32 = 319
+pub comptime let SPLIT: u32 = 320
 
 // Whether a name can only be used and not declared.
 pub fn is_reserved(id: u32) -> bool {
@@ -535,7 +546,7 @@ fn test_names() {
     assert(names.name(FIRST_CAST) == "to_char" && names.name(FIRST_CAST + CAST_TYPES) == "wrapping_to_char" && names.name(LAST_CAST) == "try_to_f64")
     assert(names.name(NULL) == "null" && names.name(OFFSET) == "offset" && names.name(MAP_ADAPTER) == "MapAdapter" && names.name(ITER_COLLECT) == "__iter_collect_list")
     assert(names.name(PUSH_STR) == "push_str" && names.name(HASH_METHOD) == "hash" && names.name(VARIANT_OF) == "__variant_of")
-    assert(names.name(TO_STRING) == "to_string" && names.name(LINE_END) == "__line_end" && names.name(FMT_PAD) == "__fmt_pad_in_place")
+    assert(names.name(TO_STRING) == "to_string" && names.name(LINE_END) == "__line_end" && names.name(FMT_PAD) == "__fmt_pad_in_place" && names.name(SPLIT) == "Split")
     let text = "a abcdefghijklmnop abcdefghijklmnopq abcdefghijklmnopr abcdefghijklmnopqrstuvwxyz0123456789_ABCDEFG a"
     var at = 0usize
     var ids = List[u32].new()

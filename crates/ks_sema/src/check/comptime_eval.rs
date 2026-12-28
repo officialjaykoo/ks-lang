@@ -148,6 +148,10 @@ fn check_function(mono: &mut MonoContext<'_>, task: MonoTask<'_>) -> Result<(), 
     if task_mod != super::modules::PRELUDE_MOD {
         checker
             .check_loans(&hir_params, &body, task.body.span())?;
+        if checker.mono.access_texts.is_some() {
+            let text = checker.access_text(&hir_params, &body, task.body.span());
+            checker.mono.access_texts.get_or_insert_default().insert(task.fn_id, text);
+        }
     }
     let is_c_abi = task.export_name.is_some();
     let is_relaxed = task.body.is_relaxed();

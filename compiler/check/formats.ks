@@ -286,7 +286,7 @@ impl Checker {
         let has_width = format.flags & tree.HAS_WIDTH != 0
         var start = NONE
         if has_width {
-            let len = self.string_call(&h, names.BYTE_LEN, self.ty(buf), [buf][..], types.USIZE, at)?
+            let len = self.string_call(&h, names.BYTE_LEN, self.ty(buf), [self.again(buf, at)][..], types.USIZE, at)?
             start = self.add_local(names.NO_NAME, types.USIZE, 0)
             self.waiting.push(self.add(Op.Let, start, len, types.UNIT, at))
         }
@@ -355,6 +355,12 @@ impl Checker {
 
     fn cast_to(inout self, op: Op, value: u32, to: u32, at: tree.Node) -> u32 {
         if self.ty(value) == to { value } else { self.add(op, value, 0, to, at) }
+    }
+
+    // The same place, used at `at`.
+    fn again(inout self, id: u32, at: tree.Node) -> u32 {
+        let node = self.body.node(id)
+        self.add(node.op, node.a, node.b, node.ty, at)
     }
 
     // The element itself for a part of a tuple that points at one that is lent.
@@ -446,7 +452,7 @@ impl Checker {
     // `name(io, &line, args..)`, with `ty` as a further type argument if there is one.
     fn line_call(inout self, inout h: Heads, name: u32, to: Line, ty: u32, args: Slice[u32], at: tree.Node) -> Result[(), Fail] {
         var all = List[u32].with_capacity(args.len() + 2)
-        all.push(to.io)
+        all.push(self.again(to.io, at))
         all.push(self.inout_of(to.line))
         all.extend_from_slice(args)
         let of = [self.ty(to.io), ty]

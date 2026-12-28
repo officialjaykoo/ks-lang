@@ -297,6 +297,8 @@ pub struct Origins {
     pub trait_methods: HashMap<usize, OfTrait>,
     /// Each `comptime let` of a module, with whether it is `pub`.
     pub constants: HashMap<(usize, String), (bool, Ty, crate::comptime::ComptimeVal)>,
+    /// By function, the text of its access list. Only `check_modules_with_accesses` fills it.
+    pub accesses: HashMap<usize, String>,
 }
 
 /// The method that a trait has for a type.

@@ -126,10 +126,10 @@ impl Checker {
         item.kind == Kind.Declared && item.a == self.std.deque
     }
 
-    // A new value, kept for a moment.
+    // A new value, kept for a method that changes it.
     pub fn new_place(inout self, made: u32) -> u32 {
         let node = self.body.node(made)
-        self.add(Op.CallPlace, made, 0, node.ty, tree.Node(kind: NodeKind.Call, first: node.first, last: node.last, a: 0, b: 0))
+        self.add(Op.CallPlace, made, hir.IS_RECEIVER, node.ty, tree.Node(kind: NodeKind.Call, first: node.first, last: node.last, a: 0, b: 0))
     }
 
     // The same for one that is made.

@@ -1228,6 +1228,9 @@ impl<'a> MonoContext<'a> {
         });
         self.functions.push(Some(hir_fn));
         self.fn_insts.insert(key, fn_id);
+        if method_name == "clear" {
+            self.std_clear_fns.insert(fn_id);
+        }
         if matches!(method_name, "len" | "is_empty") {
             self.len_fns.insert(fn_id, LenFn { fields: Vec::new(), is_len: true, is_empty: method_name == "is_empty" });
         }

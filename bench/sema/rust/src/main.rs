@@ -7,6 +7,8 @@
 //!
 //!     sema-rust hir PACK    the bodies of their functions: see `hir_text.rs`
 //!
+//!     sema-rust access PACK   their access lists: see `check/access_text.rs`
+//!
 //! The text is the root file; what it uses is read from the disk. For each program there is a line `== path`, then
 //! `module` and the path for each file if all of them load, then for each error `error`, its file, where it starts,
 //! and all of it. The fields have tabs in between. The file of an error in std is `std`, and its place is that in
@@ -63,7 +65,7 @@ fn errors_of(path: &str, src: &str) -> String {
 }
 
 fn types_of(path: &str, src: &str) -> String {
-    lines_of(path, src, |hir, names| {
+    lines_of(path, src, ks_sema::check_modules, |hir, names| {
         let types = types::Types::of(hir, names);
         types.check();
         types.texts
@@ -71,19 +73,25 @@ fn types_of(path: &str, src: &str) -> String {
 }
 
 fn heads_of(path: &str, src: &str) -> String {
-    lines_of(path, src, |hir, names| types::Types::of(hir, names).heads())
+    lines_of(path, src, ks_sema::check_modules, |hir, names| types::Types::of(hir, names).heads())
 }
 
 fn hir_of(path: &str, src: &str) -> String {
-    lines_of(path, src, |hir, names| hir_text::Functions::of(hir, &types::Types::of(hir, names).by_place()).lines())
+    lines_of(path, src, ks_sema::check_modules, |hir, names| hir_text::Functions::of(hir, &types::Types::of(hir, names).by_place()).lines())
+}
+
+fn accesses_of(path: &str, src: &str) -> String {
+    lines_of(path, src, ks_sema::check_modules_with_accesses, |hir, names| hir_text::Functions::of(hir, &types::Types::of(hir, names).by_place()).lines())
 }
 
 /// What `lines` says about the program, if it has no error.
-fn lines_of(path: &str, src: &str, lines: impl Fn(&ks_sema::HirModule, &[&str]) -> Vec<String>) -> String {
+type Check = fn(&[ks_sema::SourceModule]) -> Result<ks_sema::HirModule, ks_sema::Failure>;
+
+fn lines_of(path: &str, src: &str, check: Check, lines: impl Fn(&ks_sema::HirModule, &[&str]) -> Vec<String>) -> String {
     let texts = HashMap::from([(PathBuf::from(path), src.to_string())]);
     let Ok(loaded) = ks_sema::load_program_with_overrides(Path::new(path), &texts) else { return String::new() };
     let (modules, _) = ks_sema::into_source_modules(loaded);
-    let Ok(hir) = ks_sema::check_modules(&modules) else { return String::new() };
+    let Ok(hir) = check(&modules) else { return String::new() };
     let names: Vec<&str> = modules.iter().map(|m| m.name.as_str()).collect();
     format!("== {path}\n{}", lines(&hir, &names).iter().map(|t| format!("{t}\n")).collect::<String>())
 }
@@ -95,7 +103,8 @@ fn main() {
         Some("types") if args.len() == 3 => types_of,
         Some("heads") if args.len() == 3 => heads_of,
         Some("hir") if args.len() == 3 => hir_of,
-        _ => panic!("sema-rust dump|types|heads|hir PACK"),
+        Some("access") if args.len() == 3 => accesses_of,
+        _ => panic!("sema-rust dump|types|heads|hir|access PACK"),
     };
     let pack = std::fs::read_to_string(&args[2]).expect("a pack");
     let fields: Vec<&str> = pack.split('\0').collect();
