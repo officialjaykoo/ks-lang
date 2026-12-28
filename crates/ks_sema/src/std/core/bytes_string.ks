@@ -331,7 +331,7 @@ fn __scan_u64(p: *u8, from: usize, n: usize) -> Option[(u64, usize)] {
     let start = i
     var value = 0u64
     // One by one, as most numbers are short and the processor guesses how many digits there are.
-    let short = if n - i >= 13usize { i + 5usize } else { n }
+    let short = if n >= 13usize && i <= n - 13usize { i + 5usize } else { n }
     while i < short {
         let digit = __ptr_read[u8](p, i).wrapping_sub(48u8)
         if digit > 9u8 {

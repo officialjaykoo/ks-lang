@@ -176,6 +176,9 @@ fn numbers_are_read_from_bytes() {
     }
     at = 0usize
     io.println(f"{usize.try_next(all, &at):?} {usize.try_next(all, &at):?} {at}".to_string().as_str())
+    // A digit behind the end is not read.
+    at = 2usize
+    io.println(f"{i64.try_next(all[checked ..1], &at):?} {usize.try_next(all[checked ..1], &at):?} {at}".to_string().as_str())
 }
 "##;
     let out = build_and_run("numbers", src, &[(b"  1 -2\r\n+3\t12345678901234567890123 4 ", "1")]);
@@ -183,6 +186,6 @@ fn numbers_are_read_from_bytes() {
         None None\nNone None\nSome(12) Some(12)\nSome(9223372036854775807) Some(9223372036854775807)\n\
         None Some(9223372036854775808)\nSome(-9223372036854775808) None\nNone None\nNone Some(18446744073709551615)\n\
         None None\nNone None\n\
-        Some(1) 3\nSome(-2) 6\nSome(3) 10\nNone 11\nSome(4) 36\nNone 37\nNone 60\nSome(1) None 4\n";
+        Some(1) 3\nSome(-2) 6\nSome(3) 10\nNone 11\nSome(4) 36\nNone 37\nNone 60\nSome(1) None 4\nNone None 2\n";
     assert_eq!(out[0], want);
 }
