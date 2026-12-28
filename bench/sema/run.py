@@ -2127,6 +2127,101 @@ fn fails() -> Result[i64, IoError] { Ok(1) }
     return {f'bench/sema/modules/thread{i:05}.ks': head + '\n'.join([*(function(n) for n in range(12)), *(group(n) for n in range(4))] if i < 12 else [right(function, 0)] if i < 24 else [group(0)]) + '\nfn main() {}\n' for i in range(30)}
 
 
+def lane_programs():
+    """`Simd` and `Mask`, `vector for`, and lists of `@soa` types."""
+    r = random.Random(26)
+    head = """@soa
+@derive(Copy)
+type Flat { x: f64, y: i64 }
+@soa
+type Row { x: f64, name: String, y: i64 }
+type Box2 { flat: List[Flat], n: i64 }
+fn made() -> List[Flat] { List.new() }
+fn eat(move s: String) {}
+fn twice[T: SimdElem](v: Simd[T, 4]) -> Simd[T, 4] { v + v }
+fn largest[T: SimdElem](v: Simd[T, 4]) -> T { v.reduce_max() }
+fn count[T](xs: List[T]) -> usize { xs.len() }
+"""
+    args = 'v: Simd[f64, 4], w: Simd[f64, 4], q: Simd[i32, 4], m: Mask[f64, 4], xs: List[f64], ns: List[i64], inout out: List[f64], inout ints: List[i64], n: usize, k: f64, late: i64, inout flat: List[Flat], inout rows: List[Row], frozen: List[Flat], inout both: Box2, move text: String'
+
+    def lanes():
+        f = lambda: r.choice(['v', 'w', 'v', 'w', 'q', 'v + w', 'v * w', 'twice(v)', 'Simd[f64, 4].splat(k)', 'Simd[f64, 4].load(xs, 0)', 'v.abs()', 'm.select(v, w)', 'v.mul_add(w, v)', '-v', 'v.sqrt()', 'k'])
+        g = lambda: r.choice(['m', 'v < w', 'v >= w', '!m', 'm & (v == w)', 'm | m', 'v'])
+        return r.choice([lambda: f'let a = {f()}\nlet _ = a.{r.choice(["sum()", "reduce_max()", "product()", "min(w)", "max_fast(w)", "floor()", "shuffle[0, 1, 2, 3]()", "add(w)", "sum(1)"])}',
+                         lambda: f'let b = {g()}\nlet _ = b.{r.choice(["any()", "all()", "to_bitmask()", "select(v, w)", "select(q, q)", "count()"])}',
+                         lambda: f'{f()}.store(&out, {r.choice(["0", "n", "k"])})', lambda: f'v.store({r.choice(["out", "&xs", "&out", "&ints"])}, 0)', lambda: f'let _ = {f()} {r.choice(["+", "/", "<", "&", "%", "=="])} {f()}',
+                         lambda: f'let _ = largest({f()})'])()
+
+    def vectors():
+        at = lambda: r.choice(['i', 'i', 'i', 'i + 1', 'i * 2', '2 * i', 'n - i', 'i + n', '0', 'j'])
+        value = lambda: r.choice([f'xs[checked {at()}]', f'xs[checked {at()}] * k', 'k', '1.0', f'out[checked {at()}]', 'sqrt(k)', 'a', 'made()[checked i].x', f'if xs[checked i] > k {{ 1.0 }} else {{ xs[checked i] }}', 'late.to_f64()', 'i.to_f64()'])
+        lines = [f'let a = {value()}'] if r.random() < 0.6 else []
+        lines += r.choices([f'out[checked {at()}] = {value()}', f'out[checked {at()}] += {value()}', 'if k > 1.0 { out[checked i] = k }', f'for j in 0..4usize {{ out[checked {at()}] = {value()} }}', 'ints[checked i] = ns[checked i] * 2', 'break', 'flat[checked i].x = k', 'let _ = count(xs)'], k=r.randint(1, 3))
+        return f'vector for{r.choice(["", "", " (width: 8)", " (width: 3)"])} i in 0..{r.choice(["n", "n", "out.len()", "8", "k"])} {{\n' + '\n'.join(lines) + '\n}'
+
+    def columns():
+        of, item = r.choice([('flat', 'f'), ('flat', 'f'), ('rows', 'r'), ('rows', 'r'), ('frozen', 'f'), ('both.flat', 'f')])
+        key = lambda: r.choice(['x.x', 'x.y', 'x.y + late', 'x', 'x.name.byte_len()' if item == 'r' else 'x.y * 2', 'x.name.as_str()' if item == 'r' else '(x.y, late)', '{ let z = move text\nx.y }'])
+        change = lambda: r.choice(['x.y += 1', 'x.x = k', 'x.y = late', 'late += 1', 'ints.push(x.y)', 'x.name.push_str("a")' if item == 'r' else 'x = Flat(x: k, y: 1)', 'return', 'break', f'{of}.clear()', 'eat(move text)', 'let _ = x.y'])
+        return r.choice([lambda: f'{of}.sort_by_key(fn{r.choice(["", "", "[move text]", f"[&{of}]" if "." not in of else "[&both]"])}(x) => {key()})',
+                         lambda: f'for e in {of}.iter_mut() {{\n' + '\n'.join(r.choices([f'e.with_mut(fn{r.choice(["", "", "[&ints]", "[move text]"])}(inout x) {{ {change()} }})', f'let _ = e.with_ref(fn(x) => {key()})', 'let _ = e', 'if n > 2 { continue }', f'let _ = {of}.len()', f'{of}.clear()'], k=r.randint(1, 2))) + '\n}',
+                         lambda: f'for e in {of} {{ ints.push(e.y) }}', lambda: f'for e in {of} {{ {r.choice(["e.x = k", "let g = fn() => e.x", "let _ = e.x", "eat(e.name)"])} }}',
+                         lambda: f'let _ = {of}.{r.choice(["get(n)", "first()", "iter()", "as_slice()", "len()", "pop()", "swap_remove(0)", "copy()", "sort()", "capacity()", "index(0)", "reverse()"])}',
+                         lambda: f'let _ = {of}[checked n].y', lambda: f'let _ = count({of})', lambda: 'let _ = made()[checked n].x'])()
+
+    texts = {}
+    for i in range(30):
+        body = '\n'.join(r.choice([lanes, vectors, columns])() for _ in range(r.randint(1, 3)))
+        texts[f'bench/sema/modules/lane{i:05}.ks'] = head + f'fn f({args}) {{\n{body}\n}}\n'
+    return texts
+
+
+def mark_programs():
+    """Attributes, functions of C, raw pointers, and what only std may call."""
+    r = random.Random(27)
+    head = """use std.mem
+extern "C" fn abs(x: i32) -> i32
+extern "C" fn each(p: *i32, f: extern "C" fn(*i32, i32) -> i32) -> i32
+type Own { s: String, n: i64 }
+@derive(Copy)
+type Pair { a: i64, b: i64 }
+comptime let N: i64 = 4
+fn plain(x: i64) -> i64 { x + 1 }
+fn total(xs: Slice[f64]) -> f64 { 1.0 }
+fn needs(x: i64) -> i64 requires x != 0 { x }
+fn other[T](x: T) {}
+fn step(p: *i32, n: i32) -> i32 { n }
+unsafe fn danger(p: *i64) -> i64 { p.read() }
+"""
+    marks = ['@inline', '@cold', '@test', '@fast_math', '@c', '@soa', '@soa', '@align(16)', '@align(3)', '@align', '@align(N)', '@export("made")', '@export', '@multiversion(avx2)', '@multiversion(avx2, avx512)', '@multiversion(sse)', '@multiversion(avx2, avx2)', '@derive(Copy)',
+             '@reference(plain)', '@reference(plain, tol = 1e-9)', '@reference(total, tol = 0.5)', '@reference(needs)', '@reference(other)', '@reference(nobody)', '@reference(plain)\n@reference_case(3)', '@reference(plain)\n@reference_case(N * 2)', '@reference(plain)\n@reference_case(true)', '@reference_case(1)', '@reference(total)\n@reference_case([1.0, 2.5])', '@noinline', '@fast']
+    types = ['i64', 'i32', 'f64', 'bool', '*i64', '*Pair', 'Pair', 'Str', 'String', 'Own', 'usize', 'u128', 'Slice[f64]', 'Array[i32, 4]', 'Simd[f32, 4]', 'fn(i64) -> i64', 'extern "C" fn(i32) -> i32', 'extern "C" fn(Str) -> i32', '()']
+
+    def declared(i):
+        mark = lambda: r.choice(marks) + '\n'
+        attributes = ''.join(mark() for _ in range(r.choice([1, 1, 1, 2])))
+        return attributes + r.choice([lambda: f'fn d{i}(x: i64) -> i64 {{ x }}', lambda: f'fn d{i}(x: i64) -> i64 {{ x }}', lambda: f'fn d{i}(xs: Slice[f64]) -> f64 {{ 1.0 }}', lambda: f'fn d{i}({r.choice(["", "", "inout ", "move ", "comptime "])}x: {r.choice(types)}) -> {r.choice(types)} {{ abort("") }}', lambda: f'fn d{i}[T](x: T) {{}}',
+                                      lambda: f'type D{i} {{ x: {r.choice(types)}, y: {r.choice(types)} }}', lambda: f'type D{i} {{ x: i64, y: f64 }}', lambda: f'type D{i} {{}}', lambda: f'enum D{i} {{ A{i}, B{i}(i64) }}', lambda: f'impl Pair {{ fn d{i}(self) -> i64 {{ self.a }} }}'])()
+
+    def of_c(i):
+        return f'extern "C" fn {r.choice([f"c{i}", f"c{i}", "abs", "malloc", "strlen", "printf"])}({", ".join(f"a{k}: {r.choice(types)}" for k in range(r.randint(0, 3)))}) -> {r.choice(types)}'
+
+    def pointers():
+        p = lambda: r.choice(['p', 'p', 'q', 's', 'a', 'x', 'Ptr[i64].null()', 'p.offset(1)', 'p.cast[Pair]()', 'xs.as_ptr()', 'Ptr[i64].from_addr(n)'])
+        v = lambda: r.choice(['x', '1', 'n', 'move own.s', 'move text', 'text', '&x', 'a.read()', 'danger(p)', 'abs(1)', 'each(c, step)', 'each(c, plain)'])
+        line = lambda: r.choice([lambda: f'let _ = {p()}.{r.choice(["read()", "read(1)", "is_null()", "addr()", "cast[u8]()", "cast()", "len()", "offset(n)", "offset(1)", "offset(x: 1)"])}', lambda: f'{p()}.write({v()})', lambda: f'let _ = {v()}', lambda: f'let _ = {p()} {r.choice(["==", "<", "+"])} {p()}',
+                                 lambda: f'let _: *{r.choice(["i64", "u8", "Pair"])} = {p()}', lambda: r.choice(['let _ = Ptr[i64].make()', 'let _: Ptr[i64] = p', '__abort()', '__ptr_read(p, 0)', '__io_print("a")', 'let _ = mem.size_of[Own]()', 'let _ = step.addr()', 'par_set_threads(n)', 'let _ = par_num_threads()', 'x = p.read()'])])()
+        lines = [line() for _ in range(r.randint(1, 2))]
+        return '\n'.join(lines) if r.random() < 0.3 else 'unsafe {\n' + '\n'.join(lines) + '\n}'
+
+    args = 'p: *i64, q: *Own, s: *String, a: *Pair, c: *i32, xs: Slice[i64], inout x: i64, inout own: Own, move text: String, n: usize'
+    texts = {}
+    for i in range(30):
+        parts = [declared(k) for k in range(r.randint(2, 5))] + [of_c(k) for k in range(r.choice([0, 0, 1, 2]))] + [f'fn f{k}({args}) {{\n{pointers()}\n}}' for k in range(r.randint(2, 5))]
+        texts[f'bench/sema/modules/mark{i:05}.ks'] = head + '\n'.join(parts) + '\nfn main() {}\n'
+    return texts
+
+
 def loan_programs():
     """Short functions, as Rust shows only the first error about loans in each."""
     r = random.Random(20)
@@ -3435,6 +3530,8 @@ def inputs_of(mutants):
     inputs['regions'] = region_programs()
     inputs['captures'] = capture_programs()
     inputs['threads'] = thread_programs()
+    inputs['lanes'] = lane_programs()
+    inputs['marks'] = mark_programs()
     inputs['matches'] = match_programs()
     inputs['methods'] = method_programs()
     inputs['generics'] = generic_programs()

@@ -30,7 +30,6 @@ impl Checker {
             Some(method) => method,
             None => return Ok(NONE),
         }
-        if self.has_columns(h, s, ty) { return Err(Fail.Open) }
         self.check_bounds(&h, s, id, method, ty)?
         let types = self.waiting.len()
         lookup.push_types(&h, s, method, ty, &self.waiting)?
@@ -141,6 +140,9 @@ impl Checker {
             Op.Try => Ok(true),
             Op.Match => Ok(true),
             Op.Return => Ok(true),
+            Op.ParFor => Ok(true),
+            Op.SortColumns => Ok(true),
+            Op.VectorFor => Ok(true),
             Op.Field => self.may_write(node.a),
             Op.Deref => self.may_write(node.a),
             Op.Move => self.may_write(node.a),
@@ -153,6 +155,7 @@ impl Checker {
             Op.TryCast => self.may_write(node.a),
             Op.Filled => self.may_write(node.a),
             Op.Index => Ok(self.may_write(node.a)? || self.may_write(node.b)?),
+            Op.Lanes => if node.a == names.STORE || node.a == names.STORE_UNCHECKED { Ok(true) } else { self.any_writes(node.b) },
             Op.Make => self.any_writes(node.a),
             Op.Variant => self.any_writes(node.a),
             Op.Array => self.any_writes(node.a),
@@ -172,9 +175,15 @@ impl Checker {
             Op.Function => Ok(false),
             Op.Address => self.may_write(node.a),
             // Statements.
-            Op.Block => Err(Fail.Open),
-            Op.If => Err(Fail.Open),
-            Op.Relaxed => Err(Fail.Open),
+            Op.Block => {
+                let tail = self.body.number(node.a)
+                Ok(self.body.number(node.a + 1) > 0 || (tail != NONE && self.may_write(tail)?))
+            }
+            Op.If => {
+                let other = self.body.number(node.b + 1)
+                Ok(self.may_write(node.a)? || self.may_write(self.body.number(node.b))? || (other != NONE && self.may_write(other)?))
+            }
+            Op.Relaxed => self.may_write(node.a),
             _ => Ok(self.may_write(node.a)? || self.may_write(node.b)?),
         }
     }
@@ -192,6 +201,7 @@ impl Checker {
             None => return Ok(NONE),
         }
         self.check_bounds(&h, s, id, method, ty)?
+        if self.has_columns(h, s, ty) { self.check_columns(&h, s, node, names.INDEX_METHOD, ty)? }
         let types = self.waiting.len()
         lookup.push_types(&h, s, method, ty, &self.waiting)?
         let (result, of) = (self.waiting[checked types], self.waiting[checked types + 2])

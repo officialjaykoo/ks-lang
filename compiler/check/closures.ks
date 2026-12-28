@@ -14,6 +14,7 @@ use check.calls
 use check.calls.Callee
 use check.calls.Given
 use check.Checker
+use check.columns.InPlace
 use check.decls.STD
 use check.exprs
 use check.heads.Fail
@@ -47,6 +48,7 @@ type Outside {
     runs_once: bool,
     first_inner: u32,
     loops: List[bool],
+    in_place: Option[InPlace],
 }
 
 // Whether Rust copies such a value into a closure that only looks at it, if it is `Copy`. It has a pointer to all others.
@@ -318,10 +320,11 @@ impl Checker {
         }
         var outside = Outside(
             result: self.body.result, flags: self.flags, scope: self.scope(), waiting: self.waiting.len(), skips_branch: self.skips_branch, is_frozen: self.is_frozen,
-            makes_io: self.makes_io, runs_once: self.runs_once, first_inner: self.first_inner, loops: List.new(),
+            makes_io: self.makes_io, runs_once: self.runs_once, first_inner: self.first_inner, loops: List.new(), in_place: None,
         )
         swap(&outside.loops, &self.loops)
-        self.flags &= !(check.IN_DEFER | check.IN_PAR)
+        swap(&outside.in_place, &self.in_place)
+        self.flags = (self.flags & !(check.IN_DEFER | check.IN_PAR)) | check.IN_CLOSURE
         self.skips_branch = false
         self.is_frozen = is_frozen
         self.makes_io = false
@@ -360,6 +363,7 @@ impl Checker {
         self.runs_once = outside.runs_once
         self.first_inner = outside.first_inner
         swap(&outside.loops, &self.loops)
+        swap(&outside.in_place, &self.in_place)
         let makes_io = self.makes_io
         self.makes_io |= outside.makes_io
         let made = r?
@@ -408,7 +412,7 @@ impl Checker {
     }
 
     // `&x` or `move x` in front of the parameters.
-    fn explicit_capture(inout self, inout h: Heads, s: Sources, f: File, capture: tree.Node, is_frozen: bool) -> Result[(u32, u32), Fail] {
+    pub fn explicit_capture(inout self, inout h: Heads, s: Sources, f: File, capture: tree.Node, is_frozen: bool) -> Result[(u32, u32), Fail] {
         let local = match self.use_local(capture.a) {
             Some(local) => local,
             None => return Err(self.wrong_name(Wrong.CapturesUndefined, capture, capture.a)),

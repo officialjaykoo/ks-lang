@@ -136,7 +136,7 @@ impl Checker {
             Some(local) => local,
             None => return Ok(NONE),
         }
-        if self.states[checked local.to_usize()] & (check.READ | check.BROKEN) != 0 { return Ok(NONE) }
+        if self.states[checked local.to_usize()] & (check.READ | check.BROKEN | check.VIRTUAL) != 0 { return Ok(NONE) }
         let ty = self.body.locals[checked local.to_usize()].ty
         if exprs.is_number(ty) || ty == types.BOOL { return Ok(local) }
         let item = h.pool.item(ty)
@@ -147,10 +147,7 @@ impl Checker {
     // `at` is the number of the operator in `ASSIGNS`. The value of a variable that is `only` written must not name it.
     fn assign(inout self, inout h: Heads, s: Sources, f: File, id: u32, node: tree.Node, at: usize, only: u32) -> Result[u32, Fail] {
         let target = self.node(f, node.a)
-        match self.local_of(f, node.a) {
-            Some(local) => { if self.states[checked local.to_usize()] & check.VIRTUAL != 0 { return Err(self.wrong_name(Wrong.ReadOnlyBinding, target, self.body.locals[checked local.to_usize()].name)) } }
-            None => {}
-        }
+        self.check_element(f, node.a, target)?
         let place = self.place_of(&h, s, f, node.a)?
         self.check_target(h, f, place, node.a, target)?
         let ty = self.ty(place)

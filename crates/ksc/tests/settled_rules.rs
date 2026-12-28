@@ -2044,3 +2044,49 @@ fn main() { let io = BlockingIo.new()
 "##,
     );
 }
+
+#[test]
+fn raw_pointers_exports_and_references_are_checked() {
+    check_cases(
+        r#"
+=== ptr_write_inout | E0009 & unexpected `&` on argument
+fn f(p: *i64, inout x: i64) { unsafe { p.write(&x) } }
+fn main() {}
+=== ptr_offset_inout | E0009 & unexpected `&` on argument
+fn f(p: *i64, inout n: i64) { let _ = unsafe { p.offset(&n) } }
+fn main() {}
+=== value_for_type | E0006 & generic parameter `T` requires a type, found a value
+type Own[T] { n: i64 }
+fn f(a: Own[4]) {}
+fn main() {}
+=== value_for_type_of_list | E0006 & generic parameter `T` requires a type, found a value
+fn main() { let xs = List[4].new() }
+=== print_of_std | E0025 & __io_print
+fn main() { __io_print("a") }
+=== export_comptime | E0006 & cannot have `inout`, `move`, or `comptime` parameters
+@export("made")
+fn f(comptime n: i64) -> i64 { n }
+fn main() {}
+=== export_fn | E0006 & cannot be applied to generic function
+@export("made")
+fn f(g: fn(i64) -> i64) -> i64 { g(1) }
+fn main() {}
+=== reference_requires | E0047 & cannot have `requires`
+fn plain(n: usize) -> usize { n }
+@reference(plain)
+fn f(n: usize) -> usize requires n > 0 { n }
+fn main() {}
+=== reference_comptime | E0006 & cannot be generic
+fn plain(comptime n: i64) -> i64 { n }
+@reference(plain)
+fn f(n: i64) -> i64 { n }
+fn main() {}
+=== two_references | E0006 & target function `a` not found & target function `b` not found
+@reference(a)
+fn f(n: i64) -> i64 { n }
+@reference(b)
+fn g(n: i64) -> i64 { n }
+fn main() {}
+"#,
+    );
+}

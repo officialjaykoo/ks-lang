@@ -6,10 +6,12 @@ use base.names
 use check
 use check.calls.MarkedArg
 use check.Checker
+use check.decls
 use check.exprs
 use check.heads.Fail
 use check.heads.Heads
 use check.heads.Sources
+use check.heads.Spot
 use check.hir
 use check.hir.Fact
 use check.hir.Op
@@ -225,17 +227,39 @@ impl Checker {
     }
 }
 
+// Whether the condition has the parameter itself in it, and not only its length or a field.
+fn names_param(file: File, at: Spot, number: u32) -> bool {
+    let param = file.tree.node(at.part, file.tree.number(at.part, file.tree.inside(at.part, at.decl).0 + number))
+    let root = file.tree.number(at.part, at.decl.b + 2)
+    let whole = file.tree.node(at.part, root)
+    let name = if decls.is_self(param.kind) { names.SELF } else { param.a }
+    // The nodes in a node are in front of it.
+    for id in 0..root + 1 {
+        let node = file.tree.node(at.part, id)
+        if node.kind != NodeKind.Name || node.a != name || node.first < whole.first || node.last > whole.last { continue }
+        var is_base = false
+        for of in id + 1..root + 1 {
+            let above = file.tree.node(at.part, of)
+            if (above.kind == NodeKind.Field || above.kind == NodeKind.MethodCall) && above.a == id { is_base = true }
+        }
+        if !is_base { return true }
+    }
+    false
+}
+
 // Every `checked` in front of an argument has to be in front of one that its function requires something of. Where that is not known,
 // the body stays open.
 pub fn check_marked(marked: List[MarkedArg], h: Heads, s: Sources, inout found: check.Bodies) {
     for arg in marked {
         let state = found.states[checked arg.callee.to_usize()]
         let at = h.spot(s, arg.callee)
+        let is_std = h.decls.module(h.decls.rows[checked arg.callee.to_usize()]) == 0
         let asks = at.decl.kind == NodeKind.Fn && s.file(at.which).tree.number(at.part, at.decl.b + 2) != NONE
         if asks && found.about.contains(arg.callee.to_u64() << 32u64 | arg.number.to_u64()) { continue }
         if state == check.BodyState.Wrong { continue }
-        let is_std = h.decls.module(h.decls.rows[checked arg.callee.to_usize()]) == 0
-        if state == check.BodyState.Open || (asks && state == check.BodyState.Unchecked) || (state == check.BodyState.Unchecked && !is_std && at.decl.kind == NodeKind.Fn) {
+        // Those of std are checked with the types of a use, and maybe later.
+        if asks && is_std && names_param(s.file(at.which), at, arg.number) { continue }
+        if state == check.BodyState.Open || (asks && !is_std && state == check.BodyState.Unchecked) || (state == check.BodyState.Unchecked && !is_std && at.decl.kind == NodeKind.Fn) {
             found.states[checked arg.row.to_usize()] = check.BodyState.Open
             found.numbers[checked arg.row.to_usize()] = NONE
             continue

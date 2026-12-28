@@ -52,6 +52,7 @@ type Particle {
 }
 
 @soa
+@derive(Copyable)
 type NamedItem {
     id: i64,
     label: String,

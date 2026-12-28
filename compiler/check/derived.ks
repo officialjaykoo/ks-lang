@@ -17,6 +17,7 @@ use check.BodyState
 use check.Checker
 use check.decls.STD
 use check.exprs.is_lanes
+use check.lane_reports
 use check.heads
 use check.heads.Fail
 use check.heads.Heads
@@ -120,7 +121,7 @@ pub fn check_types(inout c: Checker, inout h: Heads, s: Sources) {
 
 fn check_type(inout c: Checker, inout h: Heads, s: Sources, id: u32) -> BodyState {
     let state = h.state(id)
-    if !h.is_whole(s, id) || state == State.Open { return BodyState.Open }
+    if !h.is_whole(id) || state == State.Open { return BodyState.Open }
     let is_alone = h.is_alone(s, id)
     // An error in the head is all that Rust says then. With type parameters there is no check if any declaration is wrong.
     if !is_alone && !h.all_declared { return BodyState.Right }
@@ -322,6 +323,13 @@ impl Checker {
 
     // `l == r`, `l != r` or `l < r`: 10, 11 or 12, as operators are numbered.
     fn compared(inout self, inout h: Heads, s: Sources, id: u32, op: usize, l: u32, r: u32, at: tree.Node) -> Result[u32, Fail] {
+        // Comparing lanes gives a `Mask`.
+        if is_lanes(h.pool.item(self.ty(l)).kind) {
+            var e = BodyError.new(Wrong.Lanes, at.first, at.last)
+            e.number = lane_reports.DERIVED
+            e.ty = self.ty(l)
+            return Err(self.fail(e))
+        }
         self.binary_of(&h, s, id, at, op, l, r)
     }
 
@@ -570,8 +578,13 @@ impl Checker {
     // The method of a trait of std for the first of `args`. A type without the trait is an error, as if the method was called.
     fn method_call(inout self, inout h: Heads, s: Sources, id: u32, of: u32, name: u32, args: Slice[u32], at: tree.Node) -> Result[u32, Fail] {
         let ty = self.ty(args[checked 0])
-        // Those of lanes are not known yet.
-        if is_lanes(h.pool.item(ty).kind) { return Err(Fail.Open) }
+        if is_lanes(h.pool.item(ty).kind) {
+            var e = BodyError.new(Wrong.Lanes, at.first, at.last)
+            e.number = lane_reports.NO_METHOD
+            e.name = name
+            e.ty = ty
+            return Err(self.fail(e))
+        }
         let made = self.trait_call(&h, s, id, h.decls.std_item(of), name, ty, args, at)?
         if made != NONE { return Ok(made) }
         var e = BodyError.new(Wrong.UnknownMethod, at.first, at.last)

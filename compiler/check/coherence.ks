@@ -171,14 +171,12 @@ impl Coherence {
         let row = h.decls.rows[checked id.to_usize()]
         let module = h.decls.module(row)
         let trait_name = s.file(at.which).tree.number(at.part, at.decl.b + 1)
-        // What is wrong with its attributes is not known yet.
-        let is_whole = h.has_known_attributes(s, id)
-        let place = Place(row: id, module: module, part: at.part, is_shown: module != STD && is_whole, is_form: false)
+        let place = Place(row: id, module: module, part: at.part, is_shown: module != STD, is_form: false)
         var imp = Impl(id: id, node: NONE, of: NONE, head: NONE)
         let found = self.check(&h, s, at, place, &imp)
         let is_open = match found {
             Err(Fail.Open) => true,
-            _ => waits(h, s, imp),
+            _ => false,
         }
         if is_open {
             h.decls.mark(id, decls.OPEN)
@@ -268,7 +266,6 @@ impl Coherence {
     }
 
     fn fail_at(inout self, inout h: Heads, s: Sources, imp: Impl, kind: ErrorKind, name: u32, row: u32, node: u32, method: u32) -> Result[(), Fail] {
-        if waits(h, s, imp) { return Err(Fail.Open) }
         let e = ImplError(kind: kind, row: row, node: node, name: name, of: imp.of, head: imp.head, method: method)
         if !self.doubtful.is_empty() && has_name(h, e, fn(name: u32) -> bool => self.doubtful.contains(name)) { return Err(Fail.Open) }
         if !has_name(h, e, fn(name: u32) -> bool => h.decls.is_broken(name)) { self.errors.push(move e) }
@@ -488,12 +485,6 @@ fn head_name(h: Heads, head: u32) -> u32 {
     if head == impls.SLICE_MUT { return names.SLICE + 1 }
     let ty = impls.fixed_of(head)
     if ty == types.STR { names.STR_TYPE } else { ty - types.BOOL + names.BOOL }
-}
-
-// Whether something that an impl is about waits for the checks of its attributes.
-fn waits(h: Heads, s: Sources, imp: Impl) -> bool {
-    if !h.has_known_attributes(s, imp.id) || (imp.of != NONE && !h.has_known_attributes(s, imp.of)) { return true }
-    impls.is_row(imp.head) && !h.has_known_attributes(s, imp.head)
 }
 
 // Whether one of the names in the message is one of these. An error that names something wrong comes only from that.

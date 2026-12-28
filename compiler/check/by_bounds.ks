@@ -30,8 +30,7 @@ use parse.tree.NodeKind
 use parse.tree.NONE
 
 impl Heads {
-    // Whether a function, `type` or `enum` of the program has type parameters, and no `SimdElem`, for which Rust tries ten types. That
-    // waits for a later job. A parameter that is a function counts as one, and one for a value too if there are samples of its type.
+    // Whether a function, `type` or `enum` of the program has type parameters. A parameter that is a function counts as one, and one for a value too if there are samples of its type.
     pub fn is_by_bounds(self, s: Sources, id: u32) -> bool {
         let row = self.decls.rows[checked id.to_usize()]
         if (row.kind != NodeKind.Fn && !heads.is_type(row.kind)) || self.decls.module(row) == STD || self.is_alone(s, id) || !self.has_plain_params(s, id) { return false }
@@ -58,12 +57,7 @@ impl Heads {
         let (from, count) = s.file(at.which).tree.generics(at.part, at.decl)
         for g in 0..count {
             let generic = s.file(at.which).tree.node(at.part, s.file(at.which).tree.number(at.part, from + g))
-            if generic.kind == NodeKind.ComptimeGeneric {
-                if generic.b != NONE && !has_samples(s.file(at.which), at.part, generic.b) { return false }
-                continue
-            }
-            let list = if generic.kind == NodeKind.AssocBound { generic.b + 2 } else { generic.b }
-            for b in 0..s.file(at.which).tree.number(at.part, list) { if s.file(at.which).tree.number(at.part, list + 1 + b) == names.SIMD_ELEM { return false } }
+            if generic.kind == NodeKind.ComptimeGeneric && generic.b != NONE && !has_samples(s.file(at.which), at.part, generic.b) { return false }
         }
         true
     }
@@ -94,7 +88,7 @@ impl Heads {
     pub fn check_by_bounds(inout self, s: Sources, id: u32) {
         let row = self.decls.rows[checked id.to_usize()]
         if row.kind == NodeKind.Impl { return self.check_generic_impl(s, id) }
-        if row.owner != NONE || !self.is_whole(s, id) || !self.is_by_bounds(s, id) { return }
+        if row.owner != NONE || !self.is_whole(id) || !self.is_by_bounds(s, id) { return }
         let state = self.ask(s, id)
         if !heads.is_type(row.kind) || !heads.is_known(state) { return }
         // One that contains itself.

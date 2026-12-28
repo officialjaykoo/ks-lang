@@ -300,7 +300,7 @@ pub(super) fn register_module_items<'a>(
                     mono.fn_multiversion.insert(key.clone(), targets);
                 }
                 if let Some((ref_name, tol, attr_span)) = ref_attr {
-                    if !f.generics.is_empty() {
+                    if !f.generics.is_empty() || fn_has_comptime_param(f) || fn_has_fn_param(f) {
                         return Err(err(
                             format!("`@reference` is not supported on generic function `{}`", f.name),
                             attr_span,
@@ -756,6 +756,17 @@ pub(super) fn seed_concrete_roots<'a>(
     for item in items {
         match &item.kind {
             ItemKind::Fn(f) if takes_fn_and_comptime(f) => mono.record(mod_id, comptime_and_fn_params(f)),
+            // Only a use would make it, and C cannot give it such an argument.
+            ItemKind::Fn(f) if f.generics.is_empty() && (fn_has_fn_param(f) || fn_has_comptime_param(f)) => {
+                if let Some(exp) = mono.fn_export_names.get(&(mod_id, f.name.clone())) {
+                    let what = if fn_has_fn_param(f) {
+                        format!("`@export(\"{exp}\")` cannot be applied to generic function `{}`", f.name)
+                    } else {
+                        format!("`@export(\"{exp}\")` function `{}` cannot have `inout`, `move`, or `comptime` parameters; use `*T` for pointers", f.name)
+                    };
+                    mono.record(mod_id, err(what, f.span));
+                }
+            }
             ItemKind::Type(t) if t.generics.is_empty() => {
                 mono.instantiate_struct(mod_id, &t.name, Vec::new(), t.span)?;
             }

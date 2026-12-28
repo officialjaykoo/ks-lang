@@ -1,5 +1,6 @@
 // The functions `__name` that only std can call, and only the compiler knows: raw memory, atomics and the like.
 
+use base.errors.Code
 use base.names
 use base.names.Names
 use check
@@ -13,18 +14,21 @@ use check.heads.Heads
 use check.heads.Sources
 use check.hir.Op
 use check.methods.Written
+use check.mistakes.BodyError
+use check.mistakes.Wrong
 use check.types
 use check.types.Kind
 use parse.files.File
-use parse.tree.NodeKind
+use parse.tree.Node
 use parse.tree.NONE
 
 // The name, and a letter for the result and for each parameter; `T` is the type argument:
 //
 //     n  `()`     b  `bool`    c  `u8`      w  `u32`     u  `u64`     i  `i32`          z  `usize`    s  `Str`
 //     t  `T`      m  `move T`  p  `Ptr[T]`  y  `Ptr[u8]`  v  `Slice[T]`  V  `SliceMut[T]`  a  `Array[u32, 8]`
+//     N  `()` of the one that never returns
 //     x  `(bool, T)`           d  a place with a `T`       l  what an iterator over `T` gives
-comptime let RAW: Array[(Str, Str), 114] = [
+comptime let RAW: Array[(Str, Str), 116] = [
     ("__mem_alloc", "zz"), ("__mem_realloc", "zzzz"), ("__mem_dealloc", "nzz"), ("__mem_read", "tzz"), ("__mem_write", "nzzm"),
     ("__mem_drop_in_place", "nzz"), ("__mem_forget", "nm"), ("__mem_copy_nonoverlapping", "nzzz"), ("__mem_copy", "nzzz"),
     ("__mem_zero", "nzz"), ("__mem_size_of", "z"), ("__mem_align_of", "z"), ("__mem_alloc_raw", "yzz"), ("__mem_dealloc_raw", "nyzz"),
@@ -41,7 +45,7 @@ comptime let RAW: Array[(Str, Str), 114] = [
     ("__wrapping_add_u64", "uuu"), ("__folded_mul_u64", "uuu"), ("__bit_and_u8", "ccc"), ("__bit_or_u8", "ccc"), ("__bit_shl_u8", "ccc"),
     ("__bit_shr_u8", "ccc"), ("__bit_and_bool", "bbb"), ("__bit_or_bool", "bbb"), ("__bool_to_u8", "cb"), ("__ctz_u32", "ww"),
     ("__ctz_u64", "uu"), ("__clz_u64", "uu"), ("__popcnt_u32", "ww"), ("__simd_match_u8x16", "wyc"), ("__simd_has_avx2", "b"),
-    ("__simd_load_u32x8", "az"), ("__simd_store_u32x8", "nza"), ("__simd_permute_u32x8", "aaa"), ("__abort", "ns"), ("__hash_seed", "u"),
+    ("__simd_load_u32x8", "az"), ("__simd_store_u32x8", "nza"), ("__simd_permute_u32x8", "aaa"), ("__abort", "Ns"), ("__hash_seed", "u"),
     ("__io_argc", "z"), ("__io_argv_at", "sz"), ("__io_stdin_buf", "z"), ("__io_write_stderr_bytes", "nzz"), ("__thread_join", "nz"),
     ("__thread_yield", "n"), ("__thread_blocks", "n"), ("__spin_hint", "n"), ("__mutex_lock", "nz"), ("__mutex_trylock", "bz"),
     ("__mutex_unlock", "nz"), ("__futex_wait", "nzw"), ("__futex_wake_one", "nz"), ("__futex_wake_all", "nz"), ("__rwlock_new", "z"),
@@ -49,7 +53,7 @@ comptime let RAW: Array[(Str, Str), 114] = [
     ("__rwlock_free", "nz"), ("__sync_addr_of", "zt"), ("__atomic_fence", "ni"), ("__atomic_load", "tzi"), ("__atomic_store", "nzti"),
     ("__atomic_swap", "tzti"), ("__atomic_fetch_add", "tzti"), ("__atomic_fetch_sub", "tzti"), ("__atomic_cmpxchg", "xzttii"),
     ("__task_park", "n"), ("__task_current", "z"), ("__cancels", "b"), ("__uses_cancel", "n"), ("__task_run", "bzzz"),
-    ("__call_c", "izzzzzzzzz"), ("__sched_state", "z"),
+    ("__call_c", "izzzzzzzzz"), ("__sched_state", "z"), ("__io_print", "ns"), ("__io_println", "ns"),
 ]
 
 // Only `__ty_sort_kind` has it.
@@ -134,7 +138,7 @@ impl Checker {
 
     // Some of them are one function for the rest of the compiler.
     fn raw_name(self, h: Heads, name: u32, signature: Str, result: u32) -> u32 {
-        if signature == "ns" { return names.ABORT }
+        if signature == "Ns" { return names.ABORT }
         if signature == "tpz" { return names.PTR_READ_AT }
         if signature == "ppz" || signature == "dpz" { return names.PTR_OFFSET_USIZE }
         if signature == "lpz" { return if h.pool.item(result).kind == Kind.LetPlace { names.PTR_OFFSET_USIZE } else { names.PTR_READ_AT } }
@@ -142,66 +146,113 @@ impl Checker {
     }
 }
 
-// The methods of raw pointers. What is wrong with one is not said yet.
+// The places in `TEXTS`, for the `number` of a `Wrong.Pointer`.
+comptime let NULL_ARGS: u32 = 0
+comptime let NO_FUNCTION: u32 = 1
+comptime let NO_ARGS: u32 = 2
+comptime let CAST_ARGS: u32 = 3
+comptime let CAST_TYPE: u32 = 4
+comptime let NOT_SAFE: u32 = 5
+comptime let NO_METHOD: u32 = 6
+pub comptime let NOT_FOR_PROGRAMS: u32 = 7
+
+// `%n` is the name of the method, and `%t` the type of the pointer.
+pub comptime let TEXTS: Array[(Code, Str, Str), 8] = [
+    (Code.E0006, "`Ptr[T].null()` takes no arguments", ""),
+    (Code.E0004, "unknown method `%n` on `Ptr` (expected `null` or `from_addr`)", "check the name, receiver type, or `use` imports"),
+    (Code.E0006, "`%n()` takes no arguments", ""),
+    (Code.E0006, "`cast[U]()` takes no value arguments", ""),
+    (Code.E0006, "`cast[U]()` expects 1 type argument", ""),
+    (Code.E0031, "unsafe operation: raw pointer `.%n()` requires an `unsafe` block or `unsafe fn`", "wrap the call or raw pointer operation in an `unsafe { ... }` block or mark the enclosing function `unsafe fn`"),
+    (Code.E0004, "unknown method `%n` on `%t`", "check the name, receiver type, or `use` imports"),
+    (Code.E0025, "compiler intrinsic `%n` is internal to the standard library prelude and cannot be called from user code", "let scope exit call `Drop.drop` automatically; do not call internal intrinsics from user code"),
+]
+
+// The methods of raw pointers.
 impl Checker {
+    pub fn pointer_error(inout self, number: u32, at: Node, name: u32, ty: u32) -> Fail {
+        var e = BodyError.new(Wrong.Pointer, at.first, at.last)
+        e.number = number
+        e.name = name
+        e.ty = ty
+        self.fail(e)
+    }
+
     // `Ptr[T].null()` and `Ptr[T].from_addr(n)`
     pub fn ptr_function(inout self, inout h: Heads, s: Sources, f: File, c: Written, named: Named) -> Result[u32, Fail] {
-        if named.count != 1 || c.types > 0 { return Err(Fail.Open) }
+        let node = self.node(f, c.id)
+        if named.count != 1 { return Err(self.wrong_name(Wrong.AppliedName, self.node(f, node.a), named.name)) }
         let of = h.argument(s, f, self.place(), f.tree.number(self.part, named.from))?
         let ty = h.pool.of_type(Kind.Ptr, of)
-        if c.name == names.NULL && c.count == 0 { return Ok(self.ptr_call(&h, f, c, [of][..], NONE, NONE, ty)) }
-        if c.name != names.FROM_ADDR { return Err(Fail.Open) }
-        let addr = self.ptr_arg(&h, s, f, c, types.USIZE)?
-        Ok(self.ptr_call(&h, f, c, [of][..], addr, NONE, ty))
+        if c.name != names.NULL && c.name != names.FROM_ADDR { return Err(self.pointer_error(NO_FUNCTION, node, c.name, types.ERROR)) }
+        if c.name == names.NULL && c.count > 0 { return Err(self.pointer_error(NULL_ARGS, node, c.name, types.ERROR)) }
+        let made = if c.name == names.NULL { self.ptr_call(&h, f, c, [of][..], NONE, ty) } else { self.ptr_with(&h, s, f, c, of, NONE, types.USIZE, ty)? }
+        if c.types > 0 { Err(self.wrong_name(Wrong.NoTypeArgs, node, c.name)) } else { Ok(made) }
     }
 
     pub fn ptr_method(inout self, inout h: Heads, s: Sources, f: File, c: Written, base: u32) -> Result[u32, Fail] {
+        let node = self.node(f, c.id)
         let of = h.pool.item(self.ty(base)).a
         if c.name == names.CAST {
-            if c.types != 1 || c.count > 0 { return Err(Fail.Open) }
+            if c.count > 0 { return Err(self.pointer_error(CAST_ARGS, node, c.name, types.ERROR)) }
+            if c.types != 1 { return Err(self.pointer_error(CAST_TYPE, node, c.name, types.ERROR)) }
             let to = h.argument(s, f, self.place(), f.tree.number(self.part, c.types_from))?
             let ty = h.pool.of_type(Kind.Ptr, to)
-            return Ok(self.ptr_call(&h, f, c, [of, to][..], base, NONE, ty))
+            return Ok(self.ptr_call(&h, f, c, [of, to][..], base, ty))
         }
-        if c.types > 0 { return Err(Fail.Open) }
-        if (c.name == names.IS_NULL || c.name == names.ADDR) && c.count == 0 {
-            return Ok(self.ptr_call(&h, f, c, [of][..], base, NONE, if c.name == names.ADDR { types.USIZE } else { types.BOOL }))
+        let is_safe = c.name == names.IS_NULL || c.name == names.ADDR
+        if !is_safe && c.name != names.READ && c.name != names.WRITE && c.name != names.OFFSET { return Err(self.pointer_error(NO_METHOD, node, c.name, self.ty(base))) }
+        if !is_safe && self.flags & check.IN_UNSAFE == 0 { return Err(self.pointer_error(NOT_SAFE, node, c.name, types.ERROR)) }
+        let made = if c.name == names.WRITE {
+            self.ptr_with(&h, s, f, c, of, base, of, types.UNIT)?
+        } else if c.name == names.OFFSET {
+            self.ptr_with(&h, s, f, c, of, base, types.ISIZE, self.ty(base))?
+        } else {
+            if c.count > 0 { return Err(self.pointer_error(NO_ARGS, node, c.name, types.ERROR)) }
+            self.ptr_call(&h, f, c, [of][..], base, if c.name == names.READ { of } else if c.name == names.ADDR { types.USIZE } else { types.BOOL })
         }
-        if self.flags & check.IN_UNSAFE == 0 { return Err(Fail.Open) }
-        if c.name == names.READ && c.count == 0 { return Ok(self.ptr_call(&h, f, c, [of][..], base, NONE, of)) }
-        if c.name != names.WRITE && c.name != names.OFFSET { return Err(Fail.Open) }
-        let arg = self.ptr_arg(&h, s, f, c, if c.name == names.WRITE { of } else { types.ISIZE })?
-        Ok(self.ptr_call(&h, f, c, [of][..], base, arg, if c.name == names.WRITE { types.UNIT } else { self.ty(base) }))
+        if c.types > 0 { Err(self.wrong_name(Wrong.NoTypeArgs, node, c.name)) } else { Ok(made) }
     }
 
-    fn ptr_arg(inout self, inout h: Heads, s: Sources, f: File, c: Written, ty: u32) -> Result[u32, Fail] {
-        if c.count != 1 { return Err(Fail.Open) }
-        let given = self.given(f, f.tree.number(self.part, c.from))
-        if c.name == names.WRITE {
-            if given.mark != Mark.Move && self.is_of_local(f, given.value) && h.is_copy(s, ty) != Answer.Yes { return Err(Fail.Open) }
-            return self.arg(&h, s, f, given, NodeKind.MoveParam, ty, NONE)
-        }
-        let made = self.expr(&h, s, f, given.value, ty)?
-        if self.ty(made) != ty || given.mark == Mark.Inout { return Err(Fail.Open) }
-        self.consume(&h, s, made)
-    }
-
-    fn ptr_call(inout self, inout h: Heads, f: File, c: Written, args: Slice[u32], first: u32, second: u32, ty: u32) -> u32 {
-        h.pool.start()
-        for arg in args { h.pool.push(arg) }
-        let list = h.pool.end(Kind.Tuple, 0)
+    // One with an argument of the type `param` behind the pointer `first`, if that is not `NONE`. `write` takes it.
+    fn ptr_with(inout self, inout h: Heads, s: Sources, f: File, c: Written, of: u32, first: u32, param: u32, ty: u32) -> Result[u32, Fail] {
+        // As for any `move` parameter, but a value that is copied needs no `move`.
+        let is_moved = c.count > 0 && self.given(f, f.tree.number(self.part, c.from)).mark == Mark.Move
+        let takes = c.name == names.WRITE && (is_moved || h.is_copy(s, param) != Answer.Yes)
+        let types = self.waiting.len()
+        self.waiting.push(ty)
+        self.waiting.push(param)
         let base = self.waiting.len()
         if first != NONE { self.waiting.push(first) }
-        if second != NONE { self.waiting.push(second) }
+        let callee = Callee(name: c.name, row: NONE, at: None, count: 1, only: if takes { 0 } else { NONE }, types: types.wrapping_to_u32(), skip: 0, closure: NONE)
+        self.args(&h, s, f, self.node(f, c.id), callee, c.from, c.count, NONE)?
+        let made = self.ptr_node(&h, f, c, [of][..], base, ty)
+        self.waiting.truncate(types)
+        Ok(made)
+    }
+
+    fn ptr_call(inout self, inout h: Heads, f: File, c: Written, of: Slice[u32], first: u32, ty: u32) -> u32 {
+        let base = self.waiting.len()
+        if first != NONE { self.waiting.push(first) }
+        self.ptr_node(&h, f, c, of, base, ty)
+    }
+
+    // With the arguments that wait from `base` on.
+    fn ptr_node(inout self, inout h: Heads, f: File, c: Written, of: Slice[u32], base: usize, ty: u32) -> u32 {
+        h.pool.start()
+        for one in of { h.pool.push(one) }
+        let list = h.pool.end(Kind.Tuple, 0)
         let start = self.push_extra(list)
         let _ = self.end_list(base)
         self.add(Op.CallBuiltin, c.name, start, ty, self.node(f, c.id))
     }
 }
 
+// The type that a letter of `RAW` stands for.
 fn raw_type(inout h: Heads, s: Sources, letter: char, of: u32) -> Result[u32, Fail] {
     let fixed = match letter {
         'n' => types.UNIT,
+        'N' => types.UNIT,
         'b' => types.BOOL,
         'c' => types.U8,
         'w' => types.U32,

@@ -298,6 +298,10 @@ impl Reader {
                 if !self.heads.pool.list(of).is_empty() { self.push_list("", self.heads.pool.list(of), &buf) }
                 return
             }
+            if (row.name == names.COPY_METHOD || row.name == names.DROP_METHOD) && self.has_columns(args[checked 0]) {
+                buf.write_format(f"std::__soa_List__{self.all.name(self.heads.decls.rows[checked row.owner.to_usize()].name)}__{self.all.name(row.name)}")
+                return self.push_list("", self.heads.pool.list(self.heads.pool.item(args[checked 0])), &buf)
+            }
             buf.push_str("of ")
             self.push_name(row.owner, &buf)
             buf.write_format(f".{self.all.name(row.name)} ")
@@ -313,6 +317,12 @@ impl Reader {
         }
         buf.write_format(f"__{self.all.name(row.name)}")
         if !args.is_empty() { self.push_list("", args, &buf) }
+    }
+
+    fn has_columns(self, ty: u32) -> bool {
+        let item = self.heads.pool.item(ty)
+        if item.kind != Kind.Declared || item.a != self.heads.decls.std_item(names.LIST) { return false }
+        self.columns.contains(self.heads.pool.item(self.heads.pool.list(item)[checked 0]).a)
     }
 
     // The type or impl in front of the name of a method.

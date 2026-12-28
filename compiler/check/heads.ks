@@ -20,6 +20,7 @@ use check.abilities.Answer
 use check.abilities.is_view
 use check.arg_bounds
 use check.attributes
+use check.c_calls
 use check.decls
 use check.decls.Decls
 use check.decls.STD
@@ -30,6 +31,8 @@ use check.head_errors.HeadError
 use check.hir.Asked
 use check.impls
 use check.impls.Impls
+use check.references
+use check.references.Reference
 use check.scopes
 use check.shown_types
 use check.by_bounds
@@ -150,6 +153,10 @@ pub type Heads {
     pub first_by_bounds: usize,
     // Whether all names were right before the heads of functions and types were checked. Only then are those with type parameters.
     pub all_declared: bool,
+    // Only of the module that is run.
+    pub references: List[Reference],
+    // The first declaration of each C function.
+    pub c_names: Map[u32, u32],
     // By row, where each of them is in `members`, which has them in the order of the declaration.
     member_lists: Map[u32, Members],
     members: List[Member],
@@ -253,6 +260,8 @@ impl Heads {
             open_forms: 0,
             is_loose: false,
             is_wrong_head: false,
+            c_names: Map.new(),
+            references: List.new(),
             second_class: List.new(),
             sizes: List.new(),
             drops: List.new(),
@@ -293,17 +302,16 @@ impl Heads {
         var has_open = false
         for id in first..self.count() {
             let row = self.decls.rows[checked id.to_usize()]
-            if (row.kind != NodeKind.ComptimeLet && row.kind != NodeKind.ComptimeBlock) || !self.is_whole(s, id) { continue }
+            if (row.kind != NodeKind.ComptimeLet && row.kind != NodeKind.ComptimeBlock) || !self.is_whole(id) { continue }
             let state = self.ask(s, id)
             if row.kind == NodeKind.ComptimeBlock { continue }
             if state == State.Wrong { self.decls.break_name(id) }
             if state == State.Open { has_open = true }
         }
-        // Whether an attribute is right is not known yet.
         self.all_declared = self.decls.broken.is_empty() && !has_open
         for id in first..self.count() {
             let row = self.decls.rows[checked id.to_usize()]
-            if row.owner != NONE || (self.is_whole(s, id) && (!is_type(row.kind) || self.state(id) != State.Open)) { continue }
+            if row.owner != NONE || (self.is_whole(id) && (!is_type(row.kind) || self.state(id) != State.Open)) { continue }
             self.all_declared = false
             // Its attribute can be wrong, and then so is each bound with it.
             if row.kind == NodeKind.Trait && row.flags & decls.WRONG == 0 { let _ = self.unsure.insert(row.name) }
@@ -311,8 +319,9 @@ impl Heads {
         for id in first..self.count() {
             let row = self.decls.rows[checked id.to_usize()]
             let is_checked = row.owner == NONE && (is_type(row.kind) || row.kind == NodeKind.Fn || row.kind == NodeKind.ExternFn)
-            if is_checked && self.is_whole(s, id) && self.is_alone(s, id) {
-                match self.ask(s, id) {
+            if is_checked && self.is_whole(id) && self.is_alone(s, id) {
+                let state = self.ask(s, id)
+                match if row.kind == NodeKind.ExternFn && state == State.Right { self.check_c_name(s, all, id) } else { state } {
                     State.Wrong => self.decls.break_name(id),
                     State.Open => {
                         let _ = self.unsure.insert(row.name)
@@ -327,13 +336,14 @@ impl Heads {
             // Rust puts the derived impls behind the rest of a module.
             if id + 1 == self.count() || self.decls.rows[checked id.to_usize() + 1].file != row.file { self.check_derived(s, row.file) }
         }
+        self.check_references(s, all)
         // Last, as in Rust, so that all wrong names are known.
         for id in first..self.count() {
             let row = self.decls.rows[checked id.to_usize()]
             if row.kind != NodeKind.Trait || row.flags & decls.WRONG != 0 { continue }
             for member in id + 1..id + 1 + self.spot(s, id).part.members {
                 if self.decls.rows[checked member.to_usize()].kind != NodeKind.Fn { continue }
-                if !self.is_whole(s, id) || !self.check_in_trait(s, member) { self.decls.mark(member, decls.OPEN) }
+                if !self.is_whole(id) || !self.check_in_trait(s, member) { self.decls.mark(member, decls.OPEN) }
             }
         }
         self.first_by_bounds = self.errors.len()
@@ -347,7 +357,7 @@ impl Heads {
             let row = self.decls.rows[checked id.to_usize()]
             if row.file != file { return }
             if !is_type(row.kind) || row.flags & decls.WRONG != 0 || !self.is_alone(s, id) { continue }
-            let state = if self.is_whole(s, id) { self.state(id) } else { State.Open }
+            let state = if self.is_whole(id) { self.state(id) } else { State.Open }
             if state != State.Wrong && state != State.Open { continue }
             for name in names.EQ..names.COPYABLE + 1 {
                 if !self.derives(s, id, name) && (name != names.COPYABLE || !self.derives(s, id, names.COPY)) { continue }
@@ -469,7 +479,7 @@ impl Heads {
                     if bound.kind != NodeKind.AssocBound || bound.a != m.name || file.tree.number(at.part, bound.b) != generic.a { continue }
                     for i in 0..file.tree.number(at.part, bound.b + 2) {
                         let row = self.find_trait(s, at, node, file.tree.number(at.part, bound.b + 3 + i), names.NO_NAME)?
-                        if self.lang(s, row).0 == names.SIMD_ELEM { return Err(Fail.Open) }
+                        if self.lang(s, row).0 == names.SIMD_ELEM { return self.fail(s, at, ErrorKind.ElementOf, node, bound.a, generic.a, types.ERROR) }
                     }
                 }
             }
@@ -676,7 +686,7 @@ impl Heads {
         let made = match of_bounds {
             Err(fail) => Result[u32, Fail].Err(fail),
             Ok(_) => match row.kind {
-                NodeKind.Fn => self.signature(s, s.file(which), at, decl),
+                NodeKind.Fn => self.checked_signature(s, s.file(which), at, decl),
                 NodeKind.ExternFn => self.c_signature(s, s.file(which), at, decl),
                 NodeKind.Type => self.fields(s, s.file(which), at, decl),
                 NodeKind.Enum => self.variants(s, s.file(which), at, decl),
@@ -723,6 +733,21 @@ impl Heads {
         self.parts.truncate(base)
         let _ = made?
         Ok(())
+    }
+
+    // With what `@export` asks for.
+    fn checked_signature(inout self, s: Sources, file: File, at: Place, decl: Node) -> Result[u32, Fail] {
+        let base = self.parts.len()
+        let made = self.signature(s, file, at, decl)?
+        if at.module == STD || !self.has_attribute(s, at.row, names.EXPORT) { return Ok(made) }
+        if file.tree.generics(at.part, decl).1 > 0 || self.fn_params(s, at.row) > 0 { return self.fail(s, at, ErrorKind.ExportGeneric, NONE, decl.a, NONE, types.ERROR) }
+        let t = file.tree.inside(at.part, decl)
+        for p in 0..t.1 {
+            if file.tree.node(at.part, file.tree.number(at.part, t.0 + p)).kind != NodeKind.Param { return self.fail(s, at, ErrorKind.ExportMarks, NONE, decl.a, NONE, types.ERROR) }
+            self.check_c_type(s, at, self.parts[checked base + 1 + p.to_usize()], NONE, decl.a, c_calls.EXPORT_PARAM)?
+        }
+        self.check_c_type(s, at, self.parts[checked base], NONE, decl.a, c_calls.EXPORT_RESULT)?
+        Ok(made)
     }
 
     // The result first, then the parameters.
@@ -797,7 +822,6 @@ impl Heads {
         above.decl.kind == NodeKind.Trait || (above.decl.kind == NodeKind.Impl && s.file(above.which).tree.number(above.part, above.decl.b + 1) != names.NO_NAME)
     }
 
-    // The checks of C types come later. What could fail there ends the head.
     fn c_signature(inout self, s: Sources, file: File, at: Place, decl: Node) -> Result[u32, Fail] {
         let place = self.parts.len()
         self.parts.push(types.UNIT)
@@ -805,25 +829,21 @@ impl Heads {
         for p in 0..t.1 {
             let param = file.tree.node(at.part, file.tree.number(at.part, t.0 + p))
             let ty = self.resolve(s, file, at, param.b)?
-            if !self.is_c_type(ty) { return Err(Fail.Open) }
+            self.check_c_type(s, at, ty, file.tree.number(at.part, t.0 + p), param.a, c_calls.PARAM)?
             self.parts.push(ty)
         }
         let result = file.tree.number(at.part, decl.b + 1)
         if result == NONE { return Ok(0) }
         let ty = self.resolve(s, file, at, result)?
-        if ty != types.UNIT && !self.is_c_type(ty) { return Err(Fail.Open) }
+        self.check_c_type(s, at, ty, result, decl.a, c_calls.RESULT)?
         self.parts[checked place] = ty
         Ok(0)
     }
 
-    pub fn is_c_type(self, ty: u32) -> bool {
-        let kind = self.pool.item(ty).kind
-        if kind == Kind.Ptr || kind == Kind.CFnType { return true }
-        kind == Kind.Fixed && ty >= types.BOOL && ty <= types.F64 && ty != types.I128 && ty != types.U128
-    }
-
     fn fields(inout self, s: Sources, file: File, at: Place, decl: Node) -> Result[u32, Fail] {
         let t = file.tree.inside(at.part, decl)
+        if t.1 == 0 && at.module != STD && self.has_attribute(s, at.row, names.SOA) { return self.fail(s, at, ErrorKind.NoColumns, NONE, decl.a, NONE, types.ERROR) }
+        let is_c = at.module != STD && self.has_attribute(s, at.row, names.C)
         for f in 0..t.1 {
             let id = file.tree.number(at.part, t.0 + f)
             let field = file.tree.node(at.part, id)
@@ -832,6 +852,7 @@ impl Heads {
             if is_view(self.pool.item(ty).kind) {
                 return self.fail(s, at, ErrorKind.InField, id, field.a, at.row, ty)
             }
+            if is_c { self.check_c_type(s, at, ty, id, field.a, c_calls.FIELD)? }
             self.parts.push(ty)
         }
         Ok(0)

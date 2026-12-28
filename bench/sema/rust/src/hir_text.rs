@@ -80,6 +80,7 @@ impl<'a> Functions<'a> {
             let Some(f) = self.hir.functions.get(*id) else { continue };
             let texts = &self.hir.origins.accesses;
             let text = match texts.get(id) {
+                _ if self.names[id].starts_with("std::__soa_List__") => "(columns)".into(),
                 Some(text) => text.clone(),
                 None if !texts.is_empty() => continue,
                 None => Writer { of: self, id: *id, f, out: String::new(), numbers: HashMap::new(), count: 0, body: 0, same: HashMap::new(), is_ptr: HashMap::new() }.function(),
@@ -785,6 +786,18 @@ impl Writer<'_> {
                     self.expr(&arm.body);
                 }
             }
+            K::Block(HirBlock { stmts, .. }) if matches!(stmts.first(), Some(HirStmt::Let { local_id, .. }) if self.f.locals[*local_id].name == "__soa_sk_len") => {
+                let [HirStmt::Let { value: HirExpr { kind: K::Call { args, .. }, .. }, .. }, HirStmt::Expr(HirExpr { kind: K::If { then_block, .. }, .. }), ..] = &stmts[..] else { unreachable!("two") };
+                let [_, HirStmt::Let { local_id: index, .. }, HirStmt::While { body, .. }, ..] = &then_block.stmts[..] else { unreachable!("a loop") };
+                let HirStmt::Expr(HirExpr { kind: K::Call { args: written, .. }, .. }) = &body.stmts[1] else { unreachable!("the key") };
+                let (HirArg::Value(list), HirArg::Value(key)) = (&args[0], &written[2]) else { unreachable!("values") };
+                self.out.push_str("(sort_columns ");
+                self.expr(list);
+                self.out.push(' ');
+                self.local(*index);
+                self.out.push(' ');
+                self.expr(key);
+            }
             K::Block(b) if self.par_block(b).is_some() => {
                 let of = self.par_block(b).expect("was there");
                 self.par_for(of, &b.stmts);
@@ -808,11 +821,78 @@ impl Writer<'_> {
             K::Break { .. } => self.out.push_str("(break"),
             K::Continue { .. } => self.out.push_str("(continue"),
             // Of later jobs: what std does with closures, and `Simd`. The name alone, so that KS cannot be the same by chance.
-            K::AddrOfLocal(_)
-            | K::VectorFor { .. } | K::SimdOp { .. } | K::SimdLoad { .. } | K::SimdStore { .. } => {
+            K::SimdOp { op, args } => {
+                let (name, numbers) = lane_op(op);
+                write!(self.out, "(lanes {name}").expect("a string takes all");
+                self.fields(args, &[]);
+                for n in numbers {
+                    write!(self.out, " {n}").expect("a string takes all");
+                }
+            }
+            K::SimdLoad { src, idx, unchecked, .. } => {
+                self.out.push_str(if *unchecked { "(lanes load_unchecked " } else { "(lanes load " });
+                self.exprs([&**src, &**idx]);
+            }
+            K::SimdStore { vec, dst_place, idx, unchecked, .. } => {
+                self.out.push_str(if *unchecked { "(lanes store_unchecked " } else { "(lanes store " });
+                self.expr(vec);
+                self.out.push_str(" &");
+                self.place(dst_place);
+                self.out.push(' ');
+                self.expr(idx);
+            }
+            K::VectorFor { var_local, start, end, width, body } => {
+                write!(self.out, "(vector_for {width} ").expect("a string takes all");
+                self.local(*var_local);
+                self.out.push(' ');
+                self.exprs([&**start, &**end]);
+                self.out.push(' ');
+                self.block(body);
+            }
+            K::AddrOfLocal(_) => {
                 write!(self.out, "(later {}", snake(&e.kind)).expect("a string takes all");
             }
         }
         self.end(&e.ty, e.span);
+    }
+}
+
+/// The method that an operation on lanes is written as, and the numbers of lanes in it.
+fn lane_op(op: &SimdOp) -> (&'static str, Vec<usize>) {
+    use SimdOp as O;
+    match op {
+        O::Get(n) => ("get", vec![*n]),
+        O::Set(n) => ("set", vec![*n]),
+        O::Shuffle(all) => ("shuffle", all.clone()),
+        _ => {
+            let name = match op {
+                O::Splat => "splat",
+                O::From => "from",
+                O::Min => "min",
+                O::Max => "max",
+                O::MinFast => "min_fast",
+                O::MaxFast => "max_fast",
+                O::Abs => "abs",
+                O::Sqrt => "sqrt",
+                O::ApproxRecipSqrt => "approx_recip_sqrt",
+                O::ApproxRecip => "approx_recip",
+                O::MulAdd => "mul_add",
+                O::Floor => "floor",
+                O::Ceil => "ceil",
+                O::Round => "round",
+                O::Sum => "sum",
+                O::Product => "product",
+                O::ReduceMin => "reduce_min",
+                O::ReduceMax => "reduce_max",
+                O::TableLookup => "table_lookup_16",
+                O::TableLookupFast => "table_lookup_16_fast",
+                O::MaskAny => "any",
+                O::MaskAll => "all",
+                O::MaskSelect => "select",
+                O::MaskToBitmask => "to_bitmask",
+                O::Get(_) | O::Set(_) | O::Shuffle(_) => unreachable!("was before"),
+            };
+            (name, Vec::new())
+        }
     }
 }

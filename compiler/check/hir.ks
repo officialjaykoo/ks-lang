@@ -50,6 +50,9 @@ pub enum Op {
     Inside, // value, [`Closure`, name of the method, `FnItem` that it calls first or NONE]
     // Starts a closure on another thread.
     Spawn, // the scope or NONE, `Closure`
+    // A function, method or operator of `Simd` or `Mask`: its name, [n, arguments, m, numbers of lanes]. The place of a `store` is an `Inout`,
+    // behind the value.
+    Lanes,
     // Around an argument that the call may change, and around an index, bound or argument that is checked when it runs.
     Inout, Checked, // place, value
     Neg, Not, // value
@@ -63,6 +66,10 @@ pub enum Op {
     // of locals, the operator is 0 for `+` and then `*`, `min`, `max` and that of the function. The strides are nodes of the kernel: for
     // each one the program has to make sure, before the loop, that `i * stride` does not wrap.
     ParFor,
+    // `sort_by_key` of a list with columns: its place, [index local, `Block` that gives the key of the element at that index, `FnItem` that
+    // makes the order out of the keys, n, two for each column: the one that turns it around, and the one that puts it in that order].
+    SortColumns,
+    VectorFor, // `Block`, [local, start, end, how many lanes]
     Return, // value or NONE
     Break, Continue,
 
@@ -242,6 +249,10 @@ impl Body {
         for i in 0..self.nodes.len() {
             let node = self.nodes[i]
             if node.op == Op.Call || node.op == Op.Function { all.push(node.a) }
+            if node.op == Op.SortColumns {
+                all.push(self.number(node.b + 2))
+                for k in 0u32..2 * self.number(node.b + 3) { all.push(self.number(node.b + 4 + k)) }
+            }
         }
         for kernel in self.kernels { kernel.push_called(&all) }
     }

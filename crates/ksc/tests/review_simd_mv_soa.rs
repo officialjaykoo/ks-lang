@@ -430,3 +430,39 @@ fn closures_on_soa_elements_are_checked_like_others() {
         check_fails("soa_closure", &src, expected);
     }
 }
+
+#[test]
+fn methods_of_simd_need_the_right_arguments() {
+    for (tag, src, message) in [
+        ("store_slice", "fn f(v: Simd[f64, 4], inout to: Slice[f64]) { v.store(&to, 0) }\nfn main() {}", "found `Slice[f64]`"),
+        ("store_captured", "fn f(v: Simd[f64, 4], inout to: List[f64]) { let g = fn() { v.store(&to, 0) }\n g() }\nfn main() {}", "captured it read-only"),
+        ("stray_mark", "fn f(v: Simd[f64, 4], inout w: Simd[f64, 4]) -> Simd[f64, 4] { v.min(&w) }\nfn main() {}", "E0009"),
+        ("derived_eq", "@derive(Eq)\ntype P { v: Simd[f64, 4] }\nfn main() {}", "`@derive` cannot compare a field of type `Simd[f64, 4]`"),
+    ] {
+        check_fails(tag, src, message);
+    }
+}
+
+#[test]
+fn an_soa_list_names_the_methods_that_it_does_not_have() {
+    let list = |body: &str| {
+        format!(
+            "@soa\n@derive(Copy)\ntype Q {{ x: f64, y: i64 }}\n@soa\ntype N {{ name: String, y: i64 }}\nfn made() -> List[Q] {{ List.new() }}\nfn eat(move s: String) {{}}\n\
+             fn f(inout qs: List[Q], inout ns: List[N], rs: List[Q], move t: String) {{ {body} }}\nfn main() {{}}"
+        )
+    };
+    for (tag, body, message) in [
+        ("retain", "qs.retain(fn(q) => q.x > 0.0)", "`@soa` `List[Q]` does not support `.retain()` here"),
+        ("reverse", "qs.reverse()", "`@soa` `List[Q]` does not support `.reverse()` here"),
+        ("index", "let a = made()[checked 0].y", "so `.index()` cannot lend a whole element"),
+        // Its fields could be copied, but `N` does not say that it can be.
+        ("copy", "let a = ns.copy()", "`N` does not implement trait `Copyable`"),
+        ("type_args", "qs.push[i64](Q(x: 1.0, y: 1))", "expects 0 type argument(s)"),
+        ("captured", "let g = fn() { rs.sort_by_key(fn(q) => q.x) }", "captured it read-only"),
+        // The key is made for each element, so this gave the same `String` away more than once.
+        ("moves_each_time", "qs.sort_by_key(fn(q) { eat(move t)\n q.y })", "use of moved value `t`"),
+        ("moves_taken", "qs.sort_by_key(fn[move t](q) { eat(move t)\n q.y })", "use of moved value `t`"),
+    ] {
+        check_fails(tag, &list(body), message);
+    }
+}

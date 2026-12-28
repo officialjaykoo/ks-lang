@@ -77,12 +77,11 @@ fn kind_of(kind: NodeKind) -> Str {
 }
 
 // Whether all errors that Rust has in the head of a part are checked. Whoever builds a check of the kind says so here. Heads
-// with type parameters wait for the uses in bodies, and those with attributes for the checks of attributes.
+// with type parameters wait for the uses in bodies.
 fn is_done(h: Heads, s: Sources, of_bodies: Bodies, m: loader.Module, part: tree.Part, id: u32) -> bool {
     let row = h.decls.rows[checked id.to_usize()]
-    let root = m.file.tree.node(part, part.node_count - 1)
-    if root.kind == NodeKind.Item && m.file.tree.number(part, root.b + 1) > 0 {
-        if !h.has_known_attributes(s, id) { return false }
+    if row.owner == tree.NONE && row.kind != NodeKind.Impl && row.flags & decls.WRONG != 0 { return true }
+    if h.attribute(s, id, names.DERIVE) != tree.NONE {
         if (row.kind == NodeKind.Type || row.kind == NodeKind.Enum) && (of_bodies.states[checked id.to_usize()] == BodyState.Open || of_bodies.states[checked id.to_usize()] == BodyState.Unchecked) { return false }
     }
     if row.kind == NodeKind.Use || h.is_uncallable(s, id) { return true }
@@ -94,7 +93,7 @@ fn is_done(h: Heads, s: Sources, of_bodies: Bodies, m: loader.Module, part: tree
     if row.kind == NodeKind.Impl { return row.flags & decls.OPEN == 0 && !has_bounds(m.file.tree, part) && !is_bound(h, s, id) }
     if row.owner != tree.NONE {
         let of = h.decls.rows[checked row.owner.to_usize()]
-        if of.kind == NodeKind.Trait { return of.flags & decls.WRONG != 0 || (h.is_whole(s, row.owner) && (row.kind != NodeKind.Fn || (row.flags & decls.OPEN == 0 && !has_requires(m.file.tree, part)))) }
+        if of.kind == NodeKind.Trait { return of.flags & decls.WRONG != 0 || ((row.kind != NodeKind.Fn || (row.flags & decls.OPEN == 0 && !has_requires(m.file.tree, part)))) }
         if (of.flags | row.flags) & decls.OPEN != 0 { return false }
         if h.is_by_bounds(s, id) { return of.flags & decls.UNFIT != 0 || is_done_by_bounds(h, s, of_bodies, m, part, id) }
         // Bodies with type parameters are checked in wrong impls too.
@@ -105,7 +104,7 @@ fn is_done(h: Heads, s: Sources, of_bodies: Bodies, m: loader.Module, part: tree
     }
     if row.kind == NodeKind.Trait { return true }
     if row.kind == NodeKind.ComptimeLet || row.kind == NodeKind.ComptimeBlock { return row.flags & decls.WRONG != 0 || h.state(id) == State.Right || h.state(id) == State.NoViews || h.state(id) == State.Wrong }
-    if row.kind != NodeKind.AssocType && row.kind != NodeKind.Type && row.kind != NodeKind.Enum && row.kind != NodeKind.Fn { return false }
+    if row.kind != NodeKind.AssocType && row.kind != NodeKind.Type && row.kind != NodeKind.Enum && row.kind != NodeKind.Fn && row.kind != NodeKind.ExternFn { return false }
     if row.flags & decls.WRONG != 0 { return true }
     if h.is_by_bounds(s, id) { return is_done_by_bounds(h, s, of_bodies, m, part, id) }
     // The condition is checked with the body.
@@ -203,6 +202,13 @@ fn is_bound(h: Heads, s: Sources, id: u32) -> bool {
     lang == names.MUTEX || lang == names.RW_LOCK || has_bounds(s.file(of.which).tree, of.part)
 }
 
+// Whether a member is wrong, or what it is in: then nobody checks it.
+fn is_skipped(h: Heads, s: Sources, id: u32) -> bool {
+    let row = h.decls.rows[checked id.to_usize()]
+    let of = h.decls.rows[checked row.owner.to_usize()]
+    (row.flags | of.flags) & (decls.WRONG | decls.LEFT_OUT | decls.UNFIT) != 0 || (h.is_alone(s, id) && (h.state(id) == State.Wrong || h.state(row.owner) == State.Wrong))
+}
+
 // Whether all errors that Rust has in the body of a function are checked, but for those of later jobs: loans and the like.
 fn body_state(h: Heads, s: Sources, of_bodies: Bodies, id: u32) -> Str {
     let state = of_bodies.states[checked id.to_usize()]
@@ -210,8 +216,10 @@ fn body_state(h: Heads, s: Sources, of_bodies: Bodies, id: u32) -> Str {
     let is_by_bounds = h.is_by_bounds(s, id)
     if state == BodyState.Right || state == BodyState.Wrong { return "typed" }
     // Rust does not check it either.
+    if state == BodyState.Unchecked && row.owner != tree.NONE && is_skipped(h, s, id) { return "done" }
+    if row.owner == tree.NONE && row.flags & decls.WRONG != 0 { return "done" }
     if h.is_uncallable(s, id) { return "done" }
-    if is_by_bounds && h.all_declared && (h.state(id) == State.Wrong || (row.owner != tree.NONE && h.decls.rows[checked row.owner.to_usize()].flags & decls.UNFIT != 0)) { return "done" }
+    if is_by_bounds && (!h.all_declared || h.state(id) == State.Wrong || (row.owner != tree.NONE && h.decls.rows[checked row.owner.to_usize()].flags & decls.UNFIT != 0)) { return "done" }
     if row.owner == tree.NONE && h.is_alone(s, id) && h.state(id) == State.Wrong { "done" } else { "open" }
 }
 
@@ -378,6 +386,8 @@ fn push_body(inout reader: Reader, s: Sources, of_bodies: Bodies, methods: Map[S
     let name = line[checked line.find(" ").unwrap() + 1..end]
     if !line.starts_with("fn ") {
         let number = instances.get(name).unwrap_or(tree.NONE)
+        // Its body is made from the fields.
+        if number == tree.NONE && name.starts_with("std::__soa_List__") && instances.has_key(name) { return buf.push_str("(columns)\n") }
         if number == tree.NONE { return buf.push_str(if instances.has_key(name) { "reached\topen\n" } else { "open\n" }) }
         push_text(&reader, s, of_bodies.bodies[checked number.to_usize()], what, &buf)
         return
@@ -441,23 +451,28 @@ fn instances_of(reader: Reader, of_bodies: Bodies) -> Map[String, u32] {
 
 // The methods of impls with the names that they have in Rust: `module::Type__name`, with the module in front of the type
 // again if it is not the root.
-fn methods_of(h: Heads, program: loader.Program, all: Names) -> Map[String, u32] {
+fn methods_of(inout h: Heads, s: Sources, all: Names) -> Map[String, u32] {
     var found = Map[String, u32].new()
-    for (i, row) in h.decls.rows.iter().enumerate() {
+    var inherent = Map[String, u32].new()
+    for i in 0..h.decls.rows.len() {
+        let row = h.decls.rows[checked i]
         if row.owner == tree.NONE || row.kind != NodeKind.Fn { continue }
         let owner = h.decls.rows[checked row.owner.to_usize()]
         if owner.kind != NodeKind.Impl { continue }
         let module = h.decls.module(row).to_usize()
         var name = String.new()
-        name.push_str(if module == 0 { "std" } else { program.modules[checked module - 1].name.as_str() })
+        name.push_str(if module == 0 { "std" } else { s.program.modules[checked module - 1].name.as_str() })
         name.push_str("::")
         if module > 1 {
-            for c in program.modules[checked module - 1].name.chars() { name.push(if c == '.' { '_' } else { c }) }
+            for c in s.program.modules[checked module - 1].name.chars() { name.push(if c == '.' { '_' } else { c }) }
             name.push_str("__")
         }
         name.write_format(f"{all.name(owner.name)}__{all.name(row.name)}")
-        // Two impls can have it for different traits: then it names none.
-        let id = if found.has_key(name.as_str()) { tree.NONE } else { i.wrapping_to_u32() }
+        // One without a trait has it before those of traits. Two impls can have it for different traits: then it names none.
+        let of_trait = h.trait_of(s, row.owner) != tree.NONE
+        if of_trait && inherent.has_key(name.as_str()) { continue }
+        if !of_trait { let _ = inherent.insert(name.copy(), 0) }
+        let id = if of_trait && found.has_key(name.as_str()) { tree.NONE } else { i.wrapping_to_u32() }
         let _ = found.insert(move name, id)
     }
     found
@@ -538,7 +553,7 @@ fn lists_back(io: Io, what: Listed, pack: Str, list: Str) {
         }
         name_closures(&reader, sources)
         instances = instances_of(reader, of_bodies)
-        methods = methods_of(reader.heads, sources.program, reader.all)
+        methods = methods_of(&reader.heads, sources, reader.all)
         push_methods_of_traits(&reader, sources, &methods)
     }
     io.print(buf.as_str())

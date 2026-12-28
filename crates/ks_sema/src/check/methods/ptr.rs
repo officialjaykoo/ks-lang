@@ -138,41 +138,10 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         span,
                     ));
                 }
-                if args.len() != 1 {
-                    return Err(err(
-                        format!("`write` expects 1 argument, got {}", args.len()),
-                        span,
-                    ));
-                }
-                let val = self.check_expr(&args[0].expr, Some(&inner))?;
-                if val.ty != inner {
-                    return Err(err(
-                        format!(
-                            "argument type mismatch: expected `{}`, found `{}`",
-                            inner.display(&self.mono.structs, &self.mono.enums),
-                            val.ty.display(&self.mono.structs, &self.mono.enums)
-                        ),
-                        args[0].span,
-                    ));
-                }
-                if !self.mono.ty_is_copy(&inner)
-                    && matches!(val.kind, HirExprKind::Place(_))
-                    && args[0].mark != ks_syntax::ArgMark::Move
-                {
-                    return Err(err(
-                        "parameter is `move`; call site must mark moved variable with `move`",
-                        args[0].span,
-                    ));
-                }
-                let val = self.consume_if_non_copy(val)?;
-                Ok(HirExpr {
-                    kind: HirExprKind::Call {
-                        callee: HirCallee::Builtin(Builtin::PtrWrite(inner)),
-                        args: vec![HirArg::Value(base_expr), HirArg::Value(val)],
-                    },
-                    ty: Ty::Unit,
-                    span,
-                })
+                // As for any `move` parameter, but a value that is copied needs no `move`.
+                let is_copied = self.mono.ty_is_copy(&inner) && args.first().is_some_and(|a| a.mark != ks_syntax::ArgMark::Move);
+                let conv = if is_copied { ParamConv::Let } else { ParamConv::Sink };
+                self.check_ptr_call(base_expr, method, Builtin::PtrWrite(inner.clone()), (conv, inner), Ty::Unit, args, span)
             }
             "offset" => {
                 if !self.in_unsafe {
@@ -181,30 +150,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         span,
                     ));
                 }
-                if args.len() != 1 {
-                    return Err(err(
-                        format!("`offset` expects 1 `isize` argument, got {}", args.len()),
-                        span,
-                    ));
-                }
-                let count = self.check_expr(&args[0].expr, Some(&Ty::Isize))?;
-                if count.ty != Ty::Isize {
-                    return Err(err(
-                        format!(
-                            "argument type mismatch: expected `isize`, found `{}`",
-                            count.ty.display(&self.mono.structs, &self.mono.enums)
-                        ),
-                        args[0].span,
-                    ));
-                }
-                Ok(HirExpr {
-                    kind: HirExprKind::Call {
-                        callee: HirCallee::Builtin(Builtin::PtrOffset(inner.clone())),
-                        args: vec![HirArg::Value(base_expr), HirArg::Value(count)],
-                    },
-                    ty: Ty::Ptr(Box::new(inner)),
-                    span,
-                })
+                let ty = Ty::Ptr(Box::new(inner.clone()));
+                self.check_ptr_call(base_expr, method, Builtin::PtrOffset(inner), (ParamConv::Let, Ty::Isize), ty, args, span)
             }
             _ => Err(err(
                 format!(
@@ -214,5 +161,15 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 span,
             )),
         }
+    }
+
+    /// A method with one argument behind the pointer.
+    #[allow(clippy::too_many_arguments)]
+    fn check_ptr_call(&mut self, base: HirExpr, method: &str, of: Builtin, param: (ParamConv, Ty), ty: Ty, args: &[CallArg], span: Span) -> Result<HirExpr, SemaError> {
+        let mut made = self.check_call_with_sig(method, HirCallee::Builtin(of), &[param], ty, args, span)?;
+        if let HirExprKind::Call { args, .. } = &mut made.kind {
+            args.insert(0, HirArg::Value(base));
+        }
+        Ok(made)
     }
 }

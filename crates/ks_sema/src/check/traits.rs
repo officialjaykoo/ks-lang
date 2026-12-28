@@ -807,6 +807,9 @@ impl<'a> MonoContext<'a> {
                 }
                 continue;
             }
+            if matches!(cty, Ty::Comptime(_)) {
+                return Err(err(format!("generic parameter `{}` requires a type, found a value", gp.name), span));
+            }
             for bound in &gp.bounds {
                 let trait_key = self.resolve_trait_target(from_mod, None, bound, gp.span)?;
                 if let Some(item) = self.trait_lang(&trait_key).filter(|i| i.is_marker()) {
@@ -1031,6 +1034,12 @@ impl<'a> MonoContext<'a> {
             )? {
                 return Ok(Some(res));
             }
+        }
+        if let Ty::Struct(list_sid) = target_ty
+            && let Some(elem_sid) = self.structs[*list_sid].soa_elem
+            && self.trait_lang(trait_key) == Some(LangItem::Index)
+        {
+            return Err(self.no_soa_element(elem_sid, span));
         }
         let Some(tk) = TargetKey::from_ty(target_ty, self) else {
             return Ok(None);

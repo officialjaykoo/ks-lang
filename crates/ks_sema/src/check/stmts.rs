@@ -1041,6 +1041,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         {
             let elem_ty = Ty::Struct(elem_sid);
                 if method == "iter_mut" {
+                    self.check_soa_list_change(&base_place, base)?;
                     if !self.place_is_mutable(&base_place) {
                         return Err(err(
                             format!(

@@ -766,6 +766,22 @@ impl Builder {
         self.close(start, Act.EndLoop)
     }
 
+    // Runs the block for the key of each element, and then changes them all.
+    fn sort_columns(inout self, inout h: Heads, s: Sources, body: Body, id: u32) -> u32 {
+        let node = body.node(id)
+        let _ = self.operand(&h, s, body, node.a)
+        let block = body.number(node.b + 1)
+        let start = self.open_at(Act.Loop, LEAVES_AT_START, block)
+        self.may_break(NONE)
+        self.push(Act.Bind, body.number(node.b), NONE, 0, NONE)
+        self.loop_body(&h, s, body, block)
+        self.close(start, Act.EndLoop)
+        let to = self.contents(h, body, node.a)
+        let elements = self.made.join(to, Step.Any, 0)
+        self.modify(elements, body.node(node.a).ty, id)
+        self.new_val()
+    }
+
     // A pointer to a place, which also reaches the views that are stored there.
     fn reference(inout self, inout h: Heads, s: Sources, body: Body, id: u32, at: u32) -> u32 {
         let path = self.path(h, body, id)
@@ -968,6 +984,7 @@ impl Builder {
             Op.TryCast => self.of_one(&h, s, body, node),
             Op.Neg => self.of_one(&h, s, body, node),
             Op.Not => self.of_one(&h, s, body, node),
+            Op.Lanes => self.lanes(&h, s, body, id),
             Op.Try => self.question(&h, s, body, id),
             Op.Slice => self.slice(&h, s, body, id),
             Op.Call => self.call(&h, s, body, id, if h.decls.rows[checked h.pool.item(node.a).a.to_usize()].kind == NodeKind.ExternFn { NONE } else { node.a }, NONE, body.list(node.b)),
@@ -977,6 +994,12 @@ impl Builder {
             Op.Inside => self.inside(&h, s, body, id),
             Op.Spawn => self.spawn(&h, s, body, id),
             Op.ParFor => self.par_for(&h, s, body, id),
+            Op.SortColumns => self.sort_columns(&h, s, body, id),
+            Op.VectorFor => {
+                let at = node.b
+                self.range(&h, s, body, node.a, body.number(at), body.number(at + 1), body.number(at + 2))
+                self.new_val()
+            }
             Op.BoxClosure => {
                 let val = self.expr(&h, s, body, node.a)
                 self.push(Act.ToBox, val, node.a, 0, node.a)
@@ -1094,6 +1117,25 @@ impl Builder {
             return self.derive(&h, s, [out][..], node.ty)
         }
         self.derive(&h, s, [held, view][..], node.ty)
+    }
+
+    fn lanes(inout self, inout h: Heads, s: Sources, body: Body, id: u32) -> u32 {
+        let node = body.node(id)
+        let args = body.list(node.b)
+        if node.a == names.LOAD || node.a == names.LOAD_UNCHECKED {
+            let _ = self.operand(&h, s, body, args[checked 0])
+            let _ = self.expr(&h, s, body, args[checked 1])
+            return self.new_val()
+        }
+        if node.a != names.STORE && node.a != names.STORE_UNCHECKED { return self.owned(&h, s, body, args, node.ty) }
+        let place = body.node(args[checked 1]).a
+        let _ = self.expr(&h, s, body, args[checked 0])
+        self.indices(&h, s, body, place)
+        let _ = self.expr(&h, s, body, args[checked 2])
+        let to = self.contents(h, body, place)
+        let elements = self.made.join(to, Step.Any, 0)
+        self.modify(elements, h.pool.item(body.node(args[checked 0]).ty).a, id)
+        self.new_val()
     }
 
     fn built_in(inout self, inout h: Heads, s: Sources, body: Body, id: u32) -> u32 {

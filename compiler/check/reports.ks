@@ -18,14 +18,19 @@ use check.formats
 use check.decls
 use check.heads.Heads
 use check.heads.Sources
+use check.lane_reports
 use check.matches
 use check.mistakes
 use check.mistakes.BodyError
 use check.mistakes.EQUAL
 use check.mistakes.IGNORED
 use check.mistakes.Wrong
+use check.raw
+use check.references
 use check.similar
 use check.types
+use check.vector_loops
+use check.columns
 use check.types.Kind
 use parse.files
 use parse.files.File
@@ -169,6 +174,7 @@ pub comptime let DROP_WAITS: Str = "do the work that waits in a method like `fn 
 comptime let IN_REGION: Str = "keep region-allocated values and views inside their `region` block, copy out plain values, and use `Pool[T]` for types with `Drop`"
 comptime let FOR_THREADS: Str = "use `move` captures of `Sendable` values for `thread_spawn`, or share via `Mutex[T]`, `RwLock[T]`, or `Atomic*` inside `thread_scope`/`task_group`"
 comptime let OF_PAR: Str = "write only to disjoint indices (`out[i]` or `out[i * stride + j]`), use `reduce(+: init)` for reductions, or use `Atomic*`/`Mutex[T]`"
+comptime let SHARES: Str = "use the value through the closure or through the argument, not both: drop it from the closure and pass it in as a parameter, copy it first with `.copy()`, or make two separate calls"
 comptime let OF_CLOSURES: Str = "capture outer variables with `move` for escaping `Box[fn(..)]` closures, or add parameter type annotations"
 comptime let FOR_C: Str = "use C-ABI-compatible types (`*T`, primitives, `@c` structs by `*S`, `extern \"C\" fn(...)`), and pass `Str`/`Bytes`/`Slice` via `.as_ptr()` and `.len()`"
 comptime let MARKERS: Array[Str, 2] = ["Sendable", "Sync"]
@@ -215,6 +221,20 @@ fn moved_report(e: BodyError, text: Str, own: Str, h: Heads, s: Sources, all: Na
     }
     hint.push_str(if own.is_empty() { COPY_FIRST } else { own })
     h.with_copy_fix(Report.hinted(Code.E0011, text, hint.as_str(), span), e.node, s, all)
+}
+
+// `form` with what stands for the marks in it: see `columns.TEXTS`.
+fn push_filled(form: Str, name: Str, ty: Str, other: Str, count: u32, inout out: String) {
+    var is_first = true
+    for part in form.split("%") {
+        if is_first {
+            is_first = false
+            out.push_str(part)
+            continue
+        }
+        if part.starts_with("n") { out.push_str(name) } else if part.starts_with("t") { out.push_str(ty) } else if part.starts_with("u") { out.push_str(other) } else { out.write_format(f"{count}") }
+        out.push_str(part[checked 1..])
+    }
 }
 
 // In front of the value of an argument.
@@ -687,12 +707,12 @@ pub fn report(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Name
         Wrong.NoLoopToBreak => {
             code = Code.E0062
             text.push_str("`break` outside of a loop")
-            hint.push_str("remove it, or write `return` to leave the function")
+            hint.push_str(if e.number != 0 { "a closure is a function of its own: `break` cannot reach a loop around it; return a value and check it there" } else { "remove it, or write `return` to leave the function" })
         }
         Wrong.NoLoopToContinue => {
             code = Code.E0062
             text.push_str("`continue` outside of a loop")
-            hint.push_str("remove it, or write `return` to leave the function")
+            hint.push_str(if e.number != 0 { "a closure is a function of its own: `continue` cannot reach a loop around it; return a value and check it there" } else { "remove it, or write `return` to leave the function" })
         }
         Wrong.BreakInDefer => {
             code = Code.E0023
@@ -1531,6 +1551,58 @@ pub fn report(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Name
             return Report.hinted(Code.E0009, text.as_str(), "prefix the argument with `&` at the call site", span).replacing_at(value, "prefix argument with `&`", "&")
         }
         Wrong.FormatTarget => text.write_format(f"method `{name}` expects `inout String`, found `{ty}`"),
+        Wrong.Reference => {
+            let row = references.TEXTS[checked e.number.to_usize()]
+            code = row.0
+            let other = if e.number == references.CASE_COUNT || e.ty2 != types.ERROR { ty2.as_str() } else { all.name(e.other) }
+            push_filled(row.1, name, ty.as_str(), other, e.other, &text)
+            if e.number == references.CASE_COUNT { text.write_format(f"{e.node}") }
+            if e.number == references.HEADS {
+                text.write_format(f"`{name}` has `")
+                h.push_signature(e.row, s, all, &text)
+                text.write_format(f"` but `{all.name(e.other)}` has `")
+                h.push_signature(e.node, s, all, &text)
+                text.push('`')
+            }
+        }
+        Wrong.Pointer => {
+            let row = raw.TEXTS[checked e.number.to_usize()]
+            code = row.0
+            push_filled(row.1, name, ty.as_str(), "", 0, &text)
+            hint.push_str(row.2)
+        }
+        Wrong.Columns => {
+            let row = columns.TEXTS[checked e.number.to_usize()]
+            code = row.0
+            push_filled(row.1, name, ty.as_str(), ty2.as_str(), e.other, &text)
+            if row.2.is_empty() {
+                hint.push_str(if row.0 == Code.E0026 { OF_CLOSURES } else if row.0 == Code.E0037 { ON_COLUMNS } else if row.0 == Code.E0040 { SHARES } else { "" })
+            } else {
+                push_filled(row.2, name, "", "", 0, &hint)
+            }
+            if e.node != NONE {
+                let whole = f"{h.derive_label(e.node, all)}; or: {hint}".to_string()
+                return h.with_copy_fix(Report.hinted(code, text.as_str(), whole.as_str(), span), e.node, s, all)
+            }
+        }
+        Wrong.VectorLoop => {
+            code = Code.E0036
+            text.push_str("`vector for` ")
+            hint.push_str("`vector for` requires primitive lanes, unit-stride memory accesses, and no loop-carried dependencies or calls")
+            var is_first = true
+            for part in vector_loops.TEXTS[checked e.number.to_usize()].split("%") {
+                if is_first { text.push_str(part) } else {
+                    text.push_str(if part.starts_with("n") { name } else if part.starts_with("t") { ty.as_str() } else { all.name(e.other) })
+                    text.push_str(part[checked 1..])
+                }
+                is_first = false
+            }
+        }
+        Wrong.Lanes => {
+            let of = if e.number == lane_reports.OPERANDS || e.number == lane_reports.NO_OPERATOR { OPERATORS[checked e.other.to_usize()] } else { name }
+            if e.number == lane_reports.DERIVED { code = Code.E0028 }
+            lane_reports.push(e, of, ty.as_str(), ty2.as_str(), h, &text, &hint)
+        }
         Wrong.AppliedName => text.write_format(f"unexpected type application `{name}[...]` as value"),
         Wrong.RequiresBool => text.write_format(f"type mismatch: `requires` needs a `bool`, found `{ty}`"),
         _ => {

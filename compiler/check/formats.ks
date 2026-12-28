@@ -139,6 +139,7 @@ impl Checker {
         let is_wrong = writable.is_err()
         if root.op != Op.Local { return if is_wrong { Err(Fail.Open) } else { Ok(()) } }
         let local = self.body.locals[checked root.a.to_usize()]
+        if !is_wrong { self.check_in_place(place, at)? }
         if !is_wrong && (local.flags & hir.IS_VAR != 0 || self.check_captured(h, place, at)?) { return Ok(()) }
         var e = BodyError.new(Wrong.ImmutableReceiver, at.first, at.last)
         e.name = local.name
@@ -376,7 +377,6 @@ impl Checker {
         let value = self.lent_value(h, written)
         let ty = self.ty(value)
         let item = h.pool.item(ty)
-        if exprs.is_lanes(item.kind) { return Err(Fail.Open) }
         if item.kind == Kind.Tuple {
             let place = if self.is_place(value) { self.settled(value, false)? } else { self.kept_as(value, 0, at) }
             let count = h.pool.list(item).len()

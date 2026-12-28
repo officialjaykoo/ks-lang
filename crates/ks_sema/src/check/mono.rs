@@ -1741,12 +1741,23 @@ impl<'a> MonoContext<'a> {
             if let Some(res) =
                 self.instantiate_soa_list_method(*list_sid, elem_sid, method_name, span)?
             {
+                if !method_args.is_empty() {
+                    let msg = format!("method `{method_name}` expects 0 type argument(s), got {}", method_args.len());
+                    return Err(err(msg, span));
+                }
                 return Ok(Some(res));
             }
         }
         let Some((impl_mod, imp, m)) = self.inherent_method(from_mod, target_key, method_name) else {
             return Ok(None);
         };
+        // The code of std is for lists that have their elements in one array.
+        if impl_mod == PRELUDE_MOD
+            && let Ty::Struct(list_sid) = target_ty
+            && let Some(elem_sid) = self.structs[*list_sid].soa_elem
+        {
+            return Err(self.no_soa_method(elem_sid, method_name, span));
+        }
         if !is_visible(from_mod, impl_mod, m.is_pub) {
             let mod_name = &self.mod_scopes[impl_mod].name;
             return Err(err(

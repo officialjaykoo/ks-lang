@@ -51,7 +51,7 @@ fn id_plain(x: i8) -> i8 { x }
 @reference_case(128)
 fn id_fast(x: i8) -> i8 { x }
 "#,
-        "out of range for `i8`",
+        "does not fit in `i8`",
     );
 
     expect_check_err(
@@ -63,7 +63,7 @@ fn id_plain(x: i8) -> i8 { x }
 @reference_case(-129)
 fn id_fast(x: i8) -> i8 { x }
 "#,
-        "out of range for `i8`",
+        "does not fit in `i8`",
     );
 
     expect_check_err(
@@ -75,7 +75,7 @@ fn id_plain(x: u8) -> u8 { x }
 @reference_case(256)
 fn id_fast(x: u8) -> u8 { x }
 "#,
-        "out of range for `u8`",
+        "does not fit in `u8`",
     );
 
     expect_check_err(
@@ -87,7 +87,7 @@ fn id_plain(x: u8) -> u8 { x }
 @reference_case(-1)
 fn id_fast(x: u8) -> u8 { x }
 "#,
-        "out of range for `u8`",
+        "cannot apply unary `-` to `u8`",
     );
 
     expect_check_err(

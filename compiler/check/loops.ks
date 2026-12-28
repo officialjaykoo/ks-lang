@@ -5,6 +5,7 @@ use check
 use check.abilities.Answer
 use check.bounds
 use check.Checker
+use check.columns
 use check.decls.STD
 use check.exprs
 use check.heads
@@ -40,11 +41,13 @@ pub type Virtual {
     pub local: u32,
     pub list: u32,
     pub index: u32,
+    // `READS`, `CHANGES` or `LENDS` of `columns.ks`.
+    pub kind: u32,
 }
 
 impl Checker {
     // The block of a loop, and whether a `break` leaves it.
-    fn loop_body(inout self, inout h: Heads, s: Sources, f: File, id: u32) -> Result[(u32, bool), Fail] {
+    pub fn loop_body(inout self, inout h: Heads, s: Sources, f: File, id: u32) -> Result[(u32, bool), Fail] {
         self.loops.push(false)
         let r = self.block(&h, s, f, id, types.UNIT)
         let breaks = self.loops.pop().unwrap_or(false)
@@ -79,9 +82,18 @@ impl Checker {
     // `break` or `continue`
     pub fn jump(inout self, node: tree.Node) -> Result[u32, Fail] {
         let is_break = node.kind == NodeKind.Break
-        if is_break && self.loops.is_empty() && self.flags & check.IN_PAR != 0 { return Err(self.wrong(Wrong.ParBreak, node)) }
+        let around = match self.in_place {
+            Some(of) => of.loops,
+            None => 0,
+        }
+        let is_outside = self.loops.len() <= around
+        if is_break && is_outside && self.flags & check.IN_PAR != 0 { return Err(self.wrong(Wrong.ParBreak, node)) }
         if self.flags & check.IN_DEFER != 0 { return Err(self.wrong(if is_break { Wrong.BreakInDefer } else { Wrong.ContinueInDefer }, node)) }
-        if self.loops.is_empty() && self.flags & check.IN_PAR == 0 { return Err(self.wrong(if is_break { Wrong.NoLoopToBreak } else { Wrong.NoLoopToContinue }, node)) }
+        if is_outside && self.flags & check.IN_PAR == 0 {
+            var e = BodyError.new(if is_break { Wrong.NoLoopToBreak } else { Wrong.NoLoopToContinue }, node.first, node.last)
+            e.number = if self.in_place.is_some() || self.flags & check.IN_CLOSURE != 0 { 1 } else { 0 }
+            return Err(self.fail(e))
+        }
         if is_break {
             let last = self.loops.len() - 1
             self.loops[checked last] = true
@@ -166,7 +178,7 @@ impl Checker {
         let names_of = Pattern(is_tuple: f.tree.number(self.part, node.b + 1) != 0, from: node.b + 3, count: f.tree.number(self.part, node.b + 2))
         for i in 0..names_of.count { self.check_variable(node, f.tree.number(self.part, names_of.from + i))? }
         let at = self.node(f, value)
-        if !names_of.is_tuple && at.kind == NodeKind.MethodCall && f.tree.number(self.part, at.b) == names.ITER && f.tree.number(self.part, at.b + 1) == 0 && f.tree.number(self.part, at.b + 2) == 0 {
+        if !names_of.is_tuple && at.kind == NodeKind.MethodCall && (f.tree.number(self.part, at.b) == names.ITER || f.tree.number(self.part, at.b) == names.ITER_MUT) && f.tree.number(self.part, at.b + 1) == 0 && f.tree.number(self.part, at.b + 2) == 0 {
             let before = self.counts()
             match self.for_iter(&h, s, f, node, at, names_of)? {
                 Some(made) => return Ok(made),
@@ -177,7 +189,7 @@ impl Checker {
         let ty = self.ty(made)
         if self.is_place(made) && self.is_list(h, ty) {
             if !self.is_from_call(made) {
-                if !names_of.is_tuple { return self.for_place(&h, s, f, node, at, names_of, made, true) }
+                if !names_of.is_tuple { return self.for_place(&h, s, f, node, at, names_of, made, true, columns.READS) }
             } else if !self.has_columns(h, s, ty) || h.is_copy(s, h.pool.list(h.pool.item(ty))[checked 0]) == Answer.Yes {
                 // The place is a view then, so that the call runs only once.
                 let view = self.iter_of(&h, s, made, at)?
@@ -202,18 +214,23 @@ impl Checker {
         node.op != Op.Local
     }
 
-    // `for x in xs.iter()`: over elements that are not `Copy`, that is the loop over `xs`. `None` if `iter` is a method like any other here.
+    // `for x in xs.iter()`: over elements that are not `Copy`, that is the loop over `xs`. So is one over `xs.iter_mut()` if the list has
+    // columns. `None` if it is a method like any other here.
     fn for_iter(inout self, inout h: Heads, s: Sources, f: File, node: tree.Node, at: tree.Node, names_of: Pattern) -> Result[Option[u32], Fail] {
+        let name = f.tree.number(self.part, at.b)
         let made = self.first_check(&h, s, f, at.a, NONE)?
         let ty = self.ty(made)
         let item = h.pool.item(ty)
         let of = if self.is_list(h, ty) { h.pool.list(item)[checked 0] } else if item.kind == Kind.Slice || item.kind == Kind.SliceMut { item.a } else { NONE }
-        if of == NONE || !self.is_place(made) || self.is_from_call(made) || !self.is_std_method(h, s, ty, names.ITER)? { return Ok(None) }
-        if !self.has_columns(h, s, ty) {
+        if of == NONE || !self.is_place(made) || self.is_from_call(made) || !self.is_std_method(h, s, ty, name)? { return Ok(None) }
+        if self.has_columns(h, s, ty) {
+            if name == names.ITER_MUT { self.check_columns_change(h, f, made, at.a, name)? }
+        } else {
+            if name == names.ITER_MUT { return Ok(None) }
             let copy = h.is_copy(s, of)
             if copy == Answer.Yes || copy == Answer.Unknown { return Ok(None) }
         }
-        Ok(Some(self.for_place(&h, s, f, node, at, names_of, made, false)?))
+        Ok(Some(self.for_place(&h, s, f, node, at, names_of, made, false, if name == names.ITER_MUT { columns.LENDS } else { columns.READS })?))
     }
 
     fn is_std_method(self, h: Heads, s: Sources, ty: u32, name: u32) -> Result[bool, Fail] {
@@ -224,8 +241,8 @@ impl Checker {
     }
 
     // A loop over the indices of a list or slice in a place, whose elements stay where they are. `at` is what the loop goes through.
-    // `is_lent` is whether the variable is always a name for the element. It can also be a copy of one that owns nothing.
-    fn for_place(inout self, inout h: Heads, s: Sources, f: File, node: tree.Node, at: tree.Node, names_of: Pattern, list: u32, is_lent: bool) -> Result[u32, Fail] {
+    // `kind` is that of the variable if the list has columns, and `is_lent` whether it is always a name for the element else. It can also be a copy of one that owns nothing.
+    fn for_place(inout self, inout h: Heads, s: Sources, f: File, node: tree.Node, at: tree.Node, names_of: Pattern, list: u32, is_lent: bool, kind: u32) -> Result[u32, Fail] {
         let item = h.pool.item(self.ty(list))
         let of = if item.kind == Kind.Declared { h.pool.list(item)[checked 0] } else { item.a }
         let is_virtual = self.has_columns(h, s, self.ty(list))
@@ -234,13 +251,14 @@ impl Checker {
         let zero = self.zero(&h, at)
         let len = self.std_call(&h, impls.head_of(item, 0), names.LEN, of, list, types.USIZE, at)?
         let scope = self.scope()
-        let local = self.add_local(f.tree.number(self.part, names_of.from), of, if is_name { hir.IS_LENT } else { 0 })
+        let given = if kind == columns.LENDS { h.with_types(s, self.place(), NONE, h.decls.std_item(names.MUT_ELEM), [of][..])? } else { of }
+        let local = self.add_local(f.tree.number(self.part, names_of.from), given, if is_name { hir.IS_LENT } else { 0 })
         if is_virtual || h.is_copy(s, of) != Answer.Yes { self.states[checked local.to_usize()] |= check.BORROWED }
         let base = self.waiting.len()
-        self.waiting.push(self.add(if is_virtual { Op.HoldElements } else { Op.HoldLen }, list, 0, types.UNIT, at))
+        self.waiting.push(self.add(if kind == columns.LENDS { Op.HoldOthers } else if is_virtual { Op.HoldElements } else { Op.HoldLen }, list, if kind == columns.LENDS { index } else { 0 }, types.UNIT, at))
         if is_virtual {
             self.states[checked local.to_usize()] |= check.VIRTUAL
-            self.virtuals.push(Virtual(local: local, list: list, index: index))
+            self.virtuals.push(Virtual(local: local, list: list, index: index, kind: kind))
         } else {
             let place = self.add(Op.Index, list, self.add(Op.Local, index, 0, types.USIZE, at), of, at)
             self.waiting.push(self.add(if is_name { Op.Lend } else { Op.Let }, local, place, types.UNIT, at))
@@ -447,14 +465,13 @@ impl Checker {
         let is_defer = node.kind == NodeKind.Defer
         if !is_defer && !self.returns(h, self.std.result) { return Err(self.wrong(Wrong.ErrDeferResult, node)) }
         let before = self.flags
-        let (locals, from) = (self.body.locals.len().wrapping_to_u32(), self.body.nodes.len())
         self.flags |= check.IN_DEFER
         let r = self.block(&h, s, f, node.a, types.UNIT)
         self.flags = before
         let made = r?
         self.check_tail_used(&h, s, f, node.a, made)?
         // `?` is not allowed in there, so a wait must be able to end. Nothing waits without an `Io`.
-        if self.names_io(&h, s, locals, from)? { self.shield(&h, s, made, node)? }
+        if self.names_io(&h, s, f, node.a)? { self.shield(&h, s, made, node)? }
         self.statement(if is_defer { Op.Defer } else { Op.ErrDefer }, made, 0, node)
     }
 
@@ -463,19 +480,17 @@ impl Checker {
         item.kind == Kind.Declared && item.a == row
     }
 
-    // Whether one of the first `count` locals that holds an `Io` is in the nodes from `from` on.
-    fn names_io(self, inout h: Heads, s: Sources, count: u32, from: usize) -> Result[bool, Fail] {
-        for i in from..self.body.nodes.len() {
-            let node = self.body.nodes[checked i]
-            if node.op != Op.Local || node.a >= count { continue }
-            var seen = List[u32].new()
-            if holds_io(&h, s, node.ty, &seen)? { return Ok(true) }
-        }
-        // Rust also looks in a branch that was left out.
-        if self.skips_branch {
-            for i in 0..count {
-                var seen = List[u32].new()
-                if holds_io(&h, s, self.body.locals[checked i.to_usize()].ty, &seen)? { return Err(Fail.Open) }
+    // Whether block `id` names a variable around it that holds an `Io`, also in a branch that is left out.
+    fn names_io(self, inout h: Heads, s: Sources, f: File, id: u32) -> Result[bool, Fail] {
+        var (bound, free) = (List[u32].new(), List[u32].new())
+        self.free_names(f, id, &bound, &free)
+        for name in free {
+            match self.find_local(name) {
+                Some(local) => {
+                    var seen = List[u32].new()
+                    if holds_io(&h, s, self.body.locals[checked local.to_usize()].ty, &seen)? { return Ok(true) }
+                }
+                None => {}
             }
         }
         Ok(false)
@@ -483,6 +498,7 @@ impl Checker {
 
     // `value?`
     pub fn try_value(inout self, inout h: Heads, s: Sources, f: File, node: tree.Node) -> Result[u32, Fail] {
+        if self.in_place.is_some() { return Err(self.column_error(columns.TRIES, node, names.NO_NAME)) }
         if self.flags & check.IN_PAR != 0 { return Err(self.wrong(Wrong.ParTry, node)) }
         if self.flags & check.IN_DEFER != 0 { return Err(self.wrong(Wrong.TryInDefer, node)) }
         let made = self.expr(&h, s, f, node.a, NONE)?

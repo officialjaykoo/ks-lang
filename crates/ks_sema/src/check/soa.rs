@@ -82,6 +82,24 @@ fn unit_block(stmts: Vec<HirStmt>) -> HirBlock {
 }
 
 impl<'a> MonoContext<'a> {
+    pub(super) fn no_soa_method(&self, elem_sid: usize, name: &str, span: Span) -> SemaError {
+        let elem = Ty::Struct(elem_sid).display(&self.structs, &self.enums);
+        let mut e = err(format!("`@soa` `List[{elem}]` does not support `.{name}()` here"), span);
+        e.hint = Some(if name == "iter_mut" {
+            "loop over it directly: `for m in ps.iter_mut() { m.with_mut(fn(inout p) { ... }) }`".into()
+        } else {
+            "use `push`, `pop`, `set`, `swap`, `truncate` or an index loop over `ps[i].field`".into()
+        });
+        e
+    }
+
+    pub(super) fn no_soa_element(&self, elem_sid: usize, span: Span) -> SemaError {
+        let elem = Ty::Struct(elem_sid).display(&self.structs, &self.enums);
+        let mut e = err(format!("`@soa` `List[{elem}]` stores each field in a separate array, so `.index()` cannot lend a whole element"), span);
+        e.hint = Some("read the fields in place: `ps[i].field`".into());
+        e
+    }
+
     /// Synthesizes inherent `List[T]` methods when `T` is an `@soa` struct.
     /// Returns `Ok(Some((fn_id, has_self)))` if handled, or `Err` if the method is unsupported on `@soa`.
     pub(super) fn instantiate_soa_list_method(
@@ -105,12 +123,7 @@ impl<'a> MonoContext<'a> {
         }
 
         if method_name == "index" {
-            let mut e = err(
-                format!("`@soa` `List[{elem_name}]` stores each field in a separate array, so `.index()` cannot lend a whole element"),
-                span,
-            );
-            e.hint = Some("read the fields in place: `ps[i].field`".into());
-            return Err(e);
+            return Err(self.no_soa_element(elem_sid, span));
         }
 
         if matches!(method_name, "iter" | "get" | "first" | "last") {
@@ -135,13 +148,7 @@ impl<'a> MonoContext<'a> {
             method_name,
             "iter_mut" | "into_iter" | "retain" | "insert" | "remove" | "swap_remove" | "shrink" | "filled"
         ) {
-            let mut e = err(format!("`@soa` `List[{elem_name}]` does not support `.{method_name}()` here"), span);
-            e.hint = Some(if method_name == "iter_mut" {
-                "loop over it directly: `for m in ps.iter_mut() { m.with_mut(fn(inout p) { ... }) }`".into()
-            } else {
-                "use `push`, `pop`, `set`, `swap`, `truncate` or an index loop over `ps[i].field`".into()
-            });
-            return Err(e);
+            return Err(self.no_soa_method(elem_sid, method_name, span));
         }
 
         let has_self = !matches!(method_name, "new" | "with_capacity");
@@ -1266,6 +1273,10 @@ impl<'a> MonoContext<'a> {
         method_name: &str,
         span: Span,
     ) -> Result<Option<(usize, bool)>, SemaError> {
+        // As for any other list, the elements have to be `Copyable` themselves, and not only their fields.
+        if item == LangItem::Copyable && !self.implements_trait(&self.lang_key(item), &Ty::Struct(elem_sid)) {
+            return Ok(None);
+        }
         let inst_key_name = format!("__soa_List__{}__{method_name}", item.text());
         let key = (PRELUDE_MOD, inst_key_name.clone(), vec![Ty::Struct(elem_sid)]);
         if let Some(&id) = self.fn_insts.get(&key) {

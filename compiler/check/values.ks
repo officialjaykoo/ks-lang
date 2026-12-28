@@ -6,10 +6,14 @@
 // What a body does can depend on the values, so it is checked with some. Without type parameters each use checks it, and the first one
 // that fails says why. With type parameters, or without a use, it is checked for itself: with the values of the first use, or with a few
 // samples, of which one has to be right.
+//
+// The argument for a `T: SimdElem` is a type, but the body is checked with each of the ten types that a `Simd` can hold, and has to be
+// right with all of them: what the methods of `Simd` take depends on the type.
 
 use base.names
 use check
 use check.BodyState
+use check.bounds
 use check.Checker
 use check.decls.STD
 use check.head_errors.ErrorKind
@@ -33,6 +37,8 @@ use parse.tree.NONE
 
 // The numbers to try, as in Rust.
 comptime let SAMPLES: Array[u32, 9] = [4, 8, 2, 16, 1, 0, 3, 32, 64]
+// The types that a `Simd` can hold, in the order in which Rust tries them.
+comptime let ELEMENTS: Array[u32, 10] = [types.I64, types.F64, types.U8, types.I8, types.I16, types.I32, types.U16, types.U32, types.U64, types.F32]
 // The most sets of samples for one body.
 comptime let MOST_SETS: usize = 200
 
@@ -47,7 +53,7 @@ impl Heads {
         found
     }
 
-    // Whether one of the arguments of a function, or of the impl around it, is a value.
+    // Whether one of the arguments of a function, or of the impl around it, is a value or an element of a `Simd`.
     pub fn has_values(self, s: Sources, row: u32) -> bool {
         if self.value_params(s, row) > 0 || self.has_generic(s, row, NodeKind.ComptimeGeneric) { return true }
         let owner = self.decls.rows[checked row.to_usize()].owner
@@ -64,8 +70,31 @@ impl Heads {
     fn has_generic(self, s: Sources, row: u32, kind: NodeKind) -> bool {
         let at = self.spot(s, row)
         let (from, count) = s.file(at.which).tree.generics(at.part, at.decl)
-        for g in 0..count { if s.file(at.which).tree.node(at.part, s.file(at.which).tree.number(at.part, from + g)).kind == kind { return true } }
+        let module = self.decls.module(self.decls.rows[checked row.to_usize()])
+        for g in 0..count {
+            let generic = s.file(at.which).tree.node(at.part, s.file(at.which).tree.number(at.part, from + g))
+            if generic.kind == kind { return true }
+            if kind != NodeKind.ComptimeGeneric || generic.kind != NodeKind.Generic { continue }
+            if self.any_of(s, at, module, generic.b, fn(of: u32) -> bool => self.lang(s, of).0 == names.SIMD_ELEM) { return true }
+        }
         false
+    }
+
+    // The types for a parameter that is an element of a `Simd`: those with all its bounds. None for another parameter.
+    fn elements(inout self, s: Sources, param: u32) -> Result[List[u32], Fail] {
+        var found = List[u32].new()
+        if !self.has_bound(s, param, names.SIMD_ELEM) { return Ok(found) }
+        var rows = List[u32].new()
+        let _ = self.any_bound(s, param, fn[&rows](row: u32) -> bool {
+            rows.push(row)
+            false
+        })
+        for elem in ELEMENTS[..] {
+            var fits = true
+            for row in rows[..].iter() { if !bounds.implements(&self, s, row, elem)? { fits = false } }
+            if fits { found.push(elem) }
+        }
+        Ok(found)
     }
 
     // The type of the values for a type parameter, or `NONE` if its arguments are types.
@@ -223,11 +252,11 @@ impl Checker {
         Ok(made)
     }
 
-    // The body of a function for one use, whose arguments are only values: the first use that fails says why.
-    pub fn body_for(inout self, inout h: Heads, s: Sources, row: u32, by: Subst) -> Option[hir.Body] {
+    // The body of a function for one use with values. If all its arguments are values, the first use that fails says why.
+    pub fn body_for(inout self, inout h: Heads, s: Sources, row: u32, by: Subst, is_shown: bool) -> Option[hir.Body] {
         let had = h.code.states[checked row.to_usize()]
         let is_first = had == BodyState.Unchecked || had == BodyState.Right
-        let made = self.again(&h, s, row, by, is_first && !h.has_type_params(s, row), had == BodyState.Unchecked)
+        let made = self.again(&h, s, row, by, is_shown || (is_first && !h.has_type_params(s, row)), had == BodyState.Unchecked && !is_shown)
         if is_first && !h.has_type_params(s, row) {
             h.code.states[checked row.to_usize()] = if made.is_some() { BodyState.Right } else if self.is_open { BodyState.Open } else { BodyState.Wrong }
             match made { Some(body) => check.note_facts(&h, body, row), None => {} }
@@ -252,16 +281,20 @@ impl Checker {
     // Checks a function for itself.
     fn check_with_samples(inout self, inout h: Heads, s: Sources, row: u32) {
         let own = h.own_item(s, row)
-        // Of each argument: what it can be.
-        var choices = List[List[u32]].new()
+        // Of each argument: what it can be, and whether the body has to be right with all of that.
+        var choices = List[(List[u32], bool)].new()
         var sets = 1usize
+        var groups = 1usize
         for i in 0..h.pool.list(h.pool.item(own)).len() {
             let arg = h.pool.list(h.pool.item(own))[checked i]
             var choice = List[u32].new()
+            var is_element = false
             match h.type_of_values(s, h.pool.item(arg)) {
                 Ok(ty) => {
                     if ty == NONE {
-                        choice.push(arg)
+                        choice = h.elements(s, arg).unwrap_or(List.new())
+                        is_element = h.has_bound(s, arg, names.SIMD_ELEM)
+                        if !is_element { choice.push(arg) }
                     } else {
                         let used = h.first_use(s, row, arg, i)
                         if used == types.ERROR {
@@ -277,10 +310,21 @@ impl Checker {
                 h.code.states[checked row.to_usize()] = BodyState.Open
                 return
             }
-            if sets < MOST_SETS { sets *= choice.len() }
-            choices.push(move choice)
+            if is_element { groups *= choice.len() } else if sets < MOST_SETS { sets *= choice.len() }
+            choices.push((move choice, is_element))
         }
         if sets > MOST_SETS { sets = MOST_SETS }
+        var state = BodyState.Right
+        for group in 0..groups {
+            let found = self.check_group(&h, s, row, choices[..], group, sets)
+            if found == BodyState.Running { return }
+            if found == BodyState.Open || state == BodyState.Right { state = found }
+        }
+        h.code.states[checked row.to_usize()] = state
+    }
+
+    // Checks it with one choice for each element of a `Simd`, and all sets of values. `Running` if no such function can be made.
+    fn check_group(inout self, inout h: Heads, s: Sources, row: u32, choices: Slice[(List[u32], bool)], group: usize, sets: usize) -> BodyState {
         let (errors, of_heads) = (self.errors.len(), h.errors.len())
         // Those of the first set.
         var first = (List[BodyError].new(), List[HeadError].new())
@@ -288,17 +332,18 @@ impl Checker {
         for set in 0..sets {
             // The last one changes with each set.
             var args = List[u32].new()
-            var rest = set
-            for choice in choices[..].iter().rev() {
-                args.push(choice[checked rest % checked choice.len()])
-                rest /= checked choice.len()
+            var (rest, elements) = (set, group)
+            for choice in choices.iter().rev() {
+                let count = choice.0.len()
+                args.push(choice.0[checked (if choice.1 { elements } else { rest }) % checked count])
+                if choice.1 { elements /= checked count } else { rest /= checked count }
             }
             h.pool.start()
             for arg in args[..].iter().rev() { h.pool.push(arg) }
             let item = h.pool.end(Kind.FnItem, row)
             let by = match instances.of_item(&h, s, item) {
                 Some(of) => of.1,
-                None => return,
+                None => return BodyState.Running,
             }
             let made = self.again(&h, s, row, by, true, true)
             match made { Some(body) => check.note_facts(&h, body, row), None => {} }
@@ -313,10 +358,10 @@ impl Checker {
             h.errors.truncate(of_heads)
             if state != BodyState.Wrong { break }
         }
-        h.code.states[checked row.to_usize()] = state
-        if state != BodyState.Wrong { return }
+        if state != BodyState.Wrong { return state }
         self.errors.extend_from_slice(first.0[..])
         h.errors.extend_from_slice(first.1[..])
+        state
     }
 }
 

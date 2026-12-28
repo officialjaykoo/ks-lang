@@ -1,6 +1,7 @@
 // Type expressions: the type that a node of the tree stands for, with the arguments that are written there.
 
 use base.names
+use check.c_calls
 use check.abilities.is_view
 use check.attributes.argument
 use check.bounds
@@ -212,7 +213,10 @@ impl Heads {
             let fixed = self.fixed_member(s, item, name)?
             if fixed != NONE { return Ok(fixed) }
             if !at.is_shown { self.needs = State.Needs }
-            if at.is_shown && !self.any_bound(s, of, fn(row: u32) -> bool => self.assoc_of(row, name) != NONE) { return self.fail(s, at, ErrorKind.NoMember, id, name, NONE, of) }
+            if at.is_shown && !self.any_bound(s, of, fn(row: u32) -> bool => self.assoc_of(row, name) != NONE) {
+                // Such a body is checked with each type that a `Simd` can hold, and `i64` is the first.
+                return self.fail(s, at, ErrorKind.NoMember, id, name, NONE, if self.has_bound(s, of, names.SIMD_ELEM) { types.I64 } else { of })
+            }
             return Ok(self.pool.pair(Kind.Member, of, name))
         }
         let found = self.assoc_type_of(s, at, id, of, name)?
@@ -302,21 +306,21 @@ impl Heads {
         self.parts.push(types.UNIT)
         for i in 0..node.b {
             let param = self.resolve(s, file, at, file.tree.number(at.part, node.a + 2 + i))?
-            if is_c && !at.is_form && !self.is_c_type(param) { return Err(Fail.Open) }
+            if is_c && !at.is_form { self.check_c_type(s, at, param, file.tree.number(at.part, node.a + 2 + i), names.NO_NAME, c_calls.CALLBACK_PARAM)? }
             self.parts.push(param)
         }
         let result = self.resolve(s, file, at, file.tree.number(at.part, node.a + 1))?
-        if is_c && !at.is_form && result != types.UNIT && !self.is_c_type(result) { return Err(Fail.Open) }
+        if is_c && !at.is_form { self.check_c_type(s, at, result, file.tree.number(at.part, node.a + 1), names.NO_NAME, c_calls.CALLBACK_RESULT)? }
         self.parts[checked base] = result
         Ok(self.ended(kind, marks, base))
     }
 
     // `Slice` to `Ptr`, which are no declarations, with arguments.
-    fn built_in(inout self, s: Sources, file: File, at: Place, id: u32, name: u32, from: u32, count: u32) -> Result[u32, Fail] {
+    pub fn built_in(inout self, s: Sources, file: File, at: Place, id: u32, name: u32, from: u32, count: u32) -> Result[u32, Fail] {
         let kind = BUILT_IN[checked (name - names.SLICE).to_usize()]
         let is_sized = kind == Kind.Array || kind == Kind.Simd || kind == Kind.Mask
         // `Ptr` is no name for a type: it is written `*T`.
-        if kind == Kind.Ptr { return Err(Fail.Open) }
+        if kind == Kind.Ptr { return self.fail(s, at, ErrorKind.UnknownType, id, name, names.NO_NAME, types.ERROR) }
         let want = if is_sized { 2u32 } else { 1u32 }
         if count != want { return self.fail(s, at, if is_sized { ErrorKind.TwoArgs } else { ErrorKind.OneArg }, id, name, NONE, types.ERROR) }
         let first = file.tree.number(at.part, from)
@@ -421,7 +425,8 @@ impl Heads {
                     return Ok(self.pool.sized(kind, self.parts[checked base], self.parts[checked base + 1]))
                 }
                 if count == 1 && is_view(kind) { return Ok(self.pool.of_type(kind, self.parts[checked base])) }
-                if kind == Kind.Ptr || id == NONE { return Err(Fail.Open) }
+                if kind == Kind.Ptr { return self.fail(s, at, ErrorKind.UnknownType, id, name, names.NO_NAME, types.ERROR) }
+                if id == NONE { return Err(Fail.Open) }
                 return self.fail(s, at, if is_view(kind) { ErrorKind.OneArg } else { ErrorKind.TwoArgs }, id, name, NONE, types.ERROR)
             }
         }
@@ -462,7 +467,7 @@ impl Heads {
         let r = self.decls.rows[checked row.to_usize()]
         let module = self.decls.module(r)
         let count = self.parts.len() - base
-        if !at.is_form && !self.is_whole(s, row) { return Err(Fail.Open) }
+        if !at.is_form && !self.is_whole(row) { return Err(Fail.Open) }
         let which = r.file.to_usize()
         let part = s.file(which).tree.parts[checked self.decls.part(row)]
         let decl = s.file(which).tree.declaration(part)
@@ -480,7 +485,7 @@ impl Heads {
             let arg = self.parts[checked number]
             number += 1
             let is_param = self.pool.item(arg).kind == Kind.Param
-            if generic.kind == NodeKind.ComptimeGeneric { has_bounds = true } else if self.is_value_id(arg) { return Err(Fail.Open) }
+            if generic.kind == NodeKind.ComptimeGeneric || !self.is_type_arg(s, arg) { has_bounds = true }
             if self.has_param(arg) {
                 has_params = true
                 if !is_param { grows = true }

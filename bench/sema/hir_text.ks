@@ -357,6 +357,12 @@ impl Writer {
                     reader.push_function(body.number(node.b + 2), &self.buf)
                 }
             }
+            Op.Lanes => {
+                self.buf.write_format(f"lanes {reader.all.name(node.a)}")
+                self.all(reader, file, part, body, body.list(node.b))
+                let at = node.b + 1 + body.number(node.b)
+                for number in body.list(at) { self.buf.write_format(f" {number}") }
+            }
             Op.Spawn => {
                 self.buf.push_str("spawn ")
                 if node.a != NONE {
@@ -366,6 +372,24 @@ impl Writer {
                 self.expr(reader, file, part, body, node.b)
             }
             Op.ParFor => self.par_for(reader, file, part, body, node, NONE),
+            Op.SortColumns => {
+                self.buf.push_str("sort_columns ")
+                self.expr(reader, file, part, body, node.a)
+                self.buf.push(' ')
+                self.local(reader, body, body.number(node.b))
+                self.buf.push(' ')
+                self.expr(reader, file, part, body, body.number(body.node(body.number(node.b + 1)).a))
+            }
+            Op.VectorFor => {
+                self.buf.write_format(f"vector_for {body.number(node.b + 3)} ")
+                self.local(reader, body, body.number(node.b))
+                self.buf.push(' ')
+                self.expr(reader, file, part, body, body.number(node.b + 1))
+                self.buf.push(' ')
+                self.expr(reader, file, part, body, body.number(node.b + 2))
+                self.buf.push(' ')
+                self.block(reader, file, part, body, node.a)
+            }
             Op.If => {
                 self.one("if ", reader, file, part, body, node.a)
                 self.buf.push(' ')

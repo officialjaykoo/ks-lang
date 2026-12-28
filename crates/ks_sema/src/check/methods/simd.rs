@@ -3,7 +3,6 @@ use ks_syntax::{ArgMark, BinOp, CallArg, Expr, ExprKind, Span, TypeArg, UnaryOp}
 use crate::hir::*;
 
 use crate::check::mono::MonoContext;
-use crate::check::moves::place_root_local;
 use crate::check::{err, similar, FnChecker, SemaError};
 
 /// Validates a `Simd[T, N]` or `Mask[T, N]` element type and lane count.
@@ -287,6 +286,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             len,
         };
         let recv = self.check_expr(base, Some(&vec_ty))?;
+        if similar::SIMD_METHODS.contains(&method) && method != "store" {
+            super::check_no_inout(args)?;
+        }
         match method {
             "store" | "store_unchecked" => {
                 let unchecked = method == "store_unchecked";
@@ -311,18 +313,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         args[0].span,
                     ));
                 }
-                let dst_place = self.check_place(&args[0].expr)?;
-                let root = place_root_local(&dst_place);
-                if !self.place_is_mutable(&dst_place) {
-                    return Err(self.immutable(
-                        format!(
-                            "cannot pass immutable `{}` as `inout` (`&`)",
-                            self.locals[root].name
-                        ),
-                        root,
-                        args[0].span,
-                    ));
-                }
+                super::check_no_inout(&args[1..])?;
+                let dst_place = self.check_inout_place(&args[0])?;
                 let dst_elem = match &dst_place.ty {
                     Ty::SliceMut(e) | Ty::Array { elem: e, .. } => Some((**e).clone()),
                     Ty::Struct(_) => self.mono.list_elem_ty(&dst_place.ty),
@@ -668,6 +660,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             len,
         };
         let recv = self.check_expr(base, Some(&mask_ty))?;
+        if similar::MASK_METHODS.contains(&method) {
+            super::check_no_inout(args)?;
+        }
         match method {
             "any" => {
                 if !args.is_empty() {
@@ -795,6 +790,12 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         r: HirExpr,
         span: Span,
     ) -> Result<HirExpr, SemaError> {
+        // Only what `@derive` makes has all in one place.
+        if l.span == span && r.span == span {
+            let mut e = err(format!("`@derive` cannot compare a field of type `{}`", self.show(&l.ty)), span);
+            e.hint = Some("write the `impl` for the type: `(a == b).all()` says whether all lanes are equal".into());
+            return Err(e);
+        }
         match &l.ty {
             Ty::Simd { elem, len } => {
                 let len = *len;

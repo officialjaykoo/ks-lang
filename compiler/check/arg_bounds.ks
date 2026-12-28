@@ -51,7 +51,7 @@ impl Heads {
     }
 
     // The same for a list of names in `extra`, behind their number.
-    fn any_of(self, s: Sources, at: Spot, module: u32, from: u32, is_one: fn(u32) -> bool) -> bool {
+    pub fn any_of(self, s: Sources, at: Spot, module: u32, from: u32, is_one: fn(u32) -> bool) -> bool {
         for b in 0..s.file(at.which).tree.number(at.part, from) {
             let row = self.look_up(module, s.file(at.which).tree.number(at.part, from + 1 + b), true).0
             if row != NONE && is_one(row) { return true }
@@ -86,6 +86,10 @@ impl Heads {
                 if self.is_type_arg(s, arg) { self.lacks(s, at, ErrorKind.NoValue, id, generic.a, NONE, arg)? }
                 continue
             }
+            if !self.is_type_arg(s, arg) {
+                self.lacks(s, at, ErrorKind.GotValue, id, generic.a, NONE, arg)?
+                continue
+            }
             for b in 0..s.file(of.which).tree.number(of.part, generic.b) {
                 let (bound, is_there) = self.look_up(module, s.file(of.which).tree.number(of.part, generic.b + 1 + b), true)
                 // Its error is at the declaration, wherever the type is used first.
@@ -107,6 +111,19 @@ impl Heads {
         for g in 0..generics {
             let bound = s.file(of.which).tree.node(of.part, s.file(of.which).tree.number(of.part, from + g))
             if bound.kind == NodeKind.AssocBound { self.check_assoc_arg(s, at, id, row, ty, of, module, bound, by)? }
+        }
+        Ok(())
+    }
+
+    // The same for a tuple, which has a trait if all its parts have it.
+    pub fn check_parts(inout self, s: Sources, at: Place, id: u32, of_trait: u32, ty: u32) -> Result[(), Fail] {
+        if self.pool.item(ty).kind != Kind.Tuple { return if bounds.implements(&self, s, of_trait, ty)? { Ok(()) } else { Err(Fail.Open) } }
+        let eq = self.decls.std_item(names.EQ)
+        for i in 0..self.pool.list(self.pool.item(ty)).len() {
+            let part = self.pool.list(self.pool.item(ty))[checked i]
+            let number = i.wrapping_to_u32()
+            if self.lang(s, of_trait).0 == names.ORD && !bounds.implements(&self, s, eq, part)? { self.lacks(s, at, ErrorKind.NoTraitPart, id, number, eq, part)? }
+            if !bounds.implements(&self, s, of_trait, part)? { self.lacks(s, at, ErrorKind.NoTraitPart, id, number, of_trait, part)? }
         }
         Ok(())
     }
@@ -171,8 +188,23 @@ impl Heads {
             self.needs = State.Needs
             return if self.has_param(ty) { Ok(()) } else { Err(Fail.Reported) }
         }
-        let _ = self.fail(s, at, kind, id, name, other, ty)?
+        let shown = self.first_element(s, ty)
+        let _ = self.fail(s, at, kind, id, name, other, shown)?
         Ok(())
+    }
+
+    // The type with the first type that a `T: SimdElem` can be, as an error about one names it.
+    fn first_element(inout self, s: Sources, ty: u32) -> u32 {
+        if !self.has_param(ty) { return ty }
+        let item = self.pool.item(ty)
+        if item.kind == Kind.Param { return if self.has_bound(s, ty, names.SIMD_ELEM) { types.I64 } else { ty } }
+        if item.kind != Kind.Declared && item.kind != Kind.Tuple { return ty }
+        let base = self.parts.len()
+        for i in 0..self.pool.list(item).len() {
+            let part = self.first_element(s, self.pool.list(item)[checked i])
+            self.parts.push(part)
+        }
+        self.ended(item.kind, item.a, base)
     }
 
     fn lacks_assoc(inout self, s: Sources, at: Place, kind: ErrorKind, id: u32, name: u32, rest: AssocError, ty: u32) -> Result[(), Fail] {
@@ -183,7 +215,7 @@ impl Heads {
     }
 
     // Whether an argument is no value: also a type parameter that is none.
-    fn is_type_arg(self, s: Sources, ty: u32) -> bool {
+    pub fn is_type_arg(self, s: Sources, ty: u32) -> bool {
         let item = self.pool.item(ty)
         if item.kind != Kind.Param { return !self.is_value_id(ty) }
         if item.b == types.SELF { return true }

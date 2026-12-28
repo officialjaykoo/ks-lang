@@ -93,6 +93,9 @@ pub enum Wrong {
     ErrDeferResult,
     ReadOnlyBinding,
     NoColumnView, // `ty` of an `@soa` list has no `name`
+    Columns, // `number` in `columns.TEXTS`
+    Pointer, // `number` in `raw.TEXTS`
+    Reference, // `number` in `references.TEXTS`
     TryInDefer,
     NoTry, // `ty`, or the enum `name`
     TryOption,
@@ -339,6 +342,8 @@ pub enum Wrong {
     CollectUnknown,
     CollectLent, // `ty`
     CollectNoList,
+    VectorLoop, // `number` is that of a text in `vector_loops.ks`
+    Lanes, // `number` is that of a text in `lane_reports.ks`
     // At compile time.
     AtComptime, // `number` is that of the text
     OutOfArray, // the index `ty2`, of `number` elements
@@ -504,6 +509,9 @@ pub fn may_follow(kind: Wrong) -> bool {
         Wrong.ContinueInDefer => false,
         Wrong.ErrDeferResult => false,
         Wrong.NoColumnView => false,
+        Wrong.Columns => false,
+        Wrong.Pointer => false,
+        Wrong.Reference => false,
         Wrong.TryInDefer => false,
         Wrong.NoTry => false,
         Wrong.TryOption => false,
@@ -637,6 +645,7 @@ pub fn may_follow(kind: Wrong) -> bool {
         Wrong.IterInout => false,
         Wrong.NoOtherIter => false,
         Wrong.CollectLent => false,
+        Wrong.VectorLoop => false,
         Wrong.AtComptime => false,
         Wrong.OutOfArray => false,
         Wrong.OutOfTable => false,

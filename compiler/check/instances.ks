@@ -280,20 +280,54 @@ pub fn make(inout c: Checker, inout h: Heads, s: Sources, item: u32, row: u32, b
     let generic = h.code.numbers[checked row.to_usize()]
     let has_values = !is_std && h.has_values(s, row)
     let shows_first = !is_std && generic == NONE && h.code.states[checked row.to_usize()] == BodyState.Wrong && h.fn_params(s, row) > 0 && h.code.instances.shown.insert(row)
+    // Beside a wrong declaration no generic body is checked for itself, so the first use that fails says why.
+    let shows_use = !is_std && generic == NONE && !h.all_declared && h.has_type_params(s, row) && !h.code.instances.shown.contains(row)
     // While constants are made, no generic body is checked yet.
     if !is_std && !has_values && generic == NONE && h.all_declared && !shows_first { return NONE }
+    let gets_columns = !is_std && generic != NONE && gets_columns(c, &h, s, generic, by)
     let made = if has_values {
-        c.body_for(&h, s, row, by)
-    } else if !is_std && generic != NONE && !has_view(&h, s, item) && has_same_form(&h, s, generic, by) {
+        c.body_for(&h, s, row, by, shows_use)
+    } else if !is_std && generic != NONE && !gets_columns && !has_view(&h, s, item) && has_same_form(&h, s, generic, by) {
         put_in(&h, s, generic, by)
     } else {
         // Without a view, all errors were found in the generic body. If that is wrong and takes a function, they are about that of the
         // first use. What a line can print is known only here.
-        let is_shown = shows_first || (!is_std && generic != NONE && (has_view(&h, s, item) || h.body(generic).asked.iter().any(fn(asked) => asked.what == Question.Prints || asked.what == Question.Owns)))
+        let is_shown = shows_first || shows_use || gets_columns || (!is_std && generic != NONE && (has_view(&h, s, item) || h.body(generic).asked.iter().any(fn(asked) => asked.what == Question.Prints || asked.what == Question.Owns)))
         c.again(&h, s, row, by, is_shown, false)
     }
+    if shows_use && made.is_none() && !c.is_open { let _ = h.code.instances.shown.insert(row) }
     c.hand_over(&h)
     keep(&h, move made)
+}
+
+// Whether a list of a type parameter in the body gets columns, so that it is another type with other methods.
+fn gets_columns(c: Checker, inout h: Heads, s: Sources, number: u32, by: Subst) -> bool {
+    for i in 0..h.body(number).locals.len() {
+        let ty = h.body(number).locals[checked i].ty
+        if has_columns_now(c, &h, s, ty, by) { return true }
+    }
+    for i in 0..h.body(number).nodes.len() {
+        let ty = h.body(number).nodes[checked i].ty
+        if has_columns_now(c, &h, s, ty, by) { return true }
+    }
+    // What is in a kernel comes from the body around it, or is made there.
+    for k in 0..h.body(number).kernels.len() {
+        for i in 0..h.body(number).kernels[checked k].nodes.len() {
+            let ty = h.body(number).kernels[checked k].nodes[checked i].ty
+            if has_columns_now(c, &h, s, ty, by) { return true }
+        }
+    }
+    false
+}
+
+fn has_columns_now(c: Checker, inout h: Heads, s: Sources, ty: u32, by: Subst) -> bool {
+    if !h.has_param(ty) { return false }
+    let item = h.pool.item(ty)
+    if item.kind != Kind.Declared || item.a != c.std.list || !types.is_param(h.pool.item(h.pool.list(item)[checked 0]).kind) { return false }
+    match h.put(s, ty, by) {
+        Ok(made) => c.has_columns(h, s, made),
+        Err(_) => false,
+    }
 }
 
 fn has_same_form(inout h: Heads, s: Sources, number: u32, by: Subst) -> bool {

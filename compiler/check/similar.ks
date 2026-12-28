@@ -14,8 +14,7 @@ use check.types.Kind
 use parse.tree.NodeKind
 use parse.tree.NONE
 
-// Names from other languages, and behind the `=` what they may be called here. The first one that the type has is meant. An operator
-// is always one that it has.
+// Names from other languages, and behind the `=` what they may be called here. The first one that the type has is meant.
 comptime let OTHER_NAMES: Array[Str, 52] = [
     "read_to_end read_bytes=read_all_bytes",
     "read_to_string read_stdin read_input stdin read slurp=read_all",
@@ -71,6 +70,12 @@ comptime let OTHER_NAMES: Array[Str, 52] = [
     "is_lowercase is_lower islower=is_ascii_lowercase",
 ]
 
+// The same for the operators that compare a `Simd`.
+comptime let COMPARES: Array[(Str, Str), 6] = [
+    ("lt simd_lt cmp_lt cmplt", "<"), ("le simd_le cmp_le cmple", "<="), ("gt simd_gt cmp_gt cmpgt", ">"), ("ge simd_ge cmp_ge cmpge", ">="),
+    ("eq simd_eq cmp_eq cmpeq", "=="), ("ne simd_ne cmp_ne cmpne", "!="),
+]
+
 fn has_word(words: Str, word: Str) -> bool {
     for w in words.split(" ") { if w == word { return true } }
     false
@@ -90,10 +95,13 @@ fn push_quoted(known: Slice[String], between: Str, inout hint: String) {
 }
 
 // The hint for `name`, which `on` does not have. It has `known`.
-fn push_hint(name: Str, on: Str, inout known: List[String], inout hint: String) {
+pub fn push_hint(name: Str, on: Str, inout known: List[String], inout hint: String) {
     known.sort()
     var i = 1usize
     while i < known.len() { if known[checked i] == known[checked i - 1] { let _ = known.remove(i) } else { i += 1 } }
+    if on.starts_with("Simd") {
+        for (theirs, ours) in COMPARES[..] { if has_word(theirs, name) { return hint.write_format(f"compare with the operator `{ours}`, which gives a `Mask`") } }
+    }
     for line in OTHER_NAMES[..] {
         // Whether `name` is in front of the `=`.
         var (is_first, is_meant) = (true, false)

@@ -361,6 +361,7 @@ impl Checker {
     // It was written as the expression `written`.
     pub fn check_writable(inout self, h: Heads, f: File, place: u32, written: u32, at: tree.Node) -> Result[(), Fail] {
         self.check_not_copied(f, written, at)?
+        self.check_element(f, written, at)?
         var id = place
         loop {
             let node = self.body.node(id)
@@ -395,6 +396,7 @@ impl Checker {
         let root = self.start_of(place)
         if root.op != Op.Local { return Ok(()) }
         let local = self.body.locals[checked root.a.to_usize()]
+        self.check_in_place(place, arg)?
         if local.flags & hir.IS_VAR != 0 || self.check_captured(h, place, arg)? { return Ok(()) }
         var e = BodyError.new(Wrong.Immutable, arg.first, arg.last)
         e.name = local.name
@@ -426,6 +428,7 @@ impl Checker {
         let node = self.start_of(place)
         if node.op != Op.Local || self.is_in_slice_mut(h, place) { return Ok(()) }
         let local = self.body.locals[checked node.a.to_usize()]
+        self.check_in_place(place, at)?
         if local.flags & hir.IS_VAR != 0 || self.check_captured(h, place, at)? { return Ok(()) }
         Err(self.wrong_name(Wrong.ImmutableTarget, at, local.name))
     }

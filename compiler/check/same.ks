@@ -132,7 +132,8 @@ impl Checker {
     }
 
     pub fn check_shift(inout self, inout h: Heads, f: File, ty: u32, written: tree.Node, amount: u32) -> Result[(), Fail] {
-        let bits = exprs.int_width(ty)
+        let item = h.pool.item(ty)
+        let bits = exprs.int_width(if exprs.is_lanes(item.kind) { item.a } else { ty })
         // In another instance it can be right.
         if bits == 0 || self.is_instance { return Ok(()) }
         match self.int_value(h, f, amount) {

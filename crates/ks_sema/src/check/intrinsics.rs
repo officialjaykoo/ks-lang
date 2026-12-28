@@ -123,6 +123,8 @@ pub(super) fn is_prelude_intrinsic(name: &str) -> bool {
             | "__sched_state"
             | "__thread_blocks"
             | "__call_c"
+            | "__io_print"
+            | "__io_println"
     )
 }
 

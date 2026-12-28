@@ -23,6 +23,7 @@ use check.mistakes
 use check.mistakes.BodyError
 use check.mistakes.Wrong
 use check.moves
+use check.raw
 use check.substs.Subst
 use check.types
 use check.types.Kind
@@ -596,7 +597,7 @@ impl Checker {
         if row == NONE {
             // It may be one that only std can call.
             if self.module == STD { return self.raw_call(&h, s, f, id, named, from, count) }
-            if self.private[checked name.to_usize()] { return Err(Fail.Open) }
+            if h.tables.raws.has_key(name) { return Err(self.pointer_error(raw.NOT_FOR_PROGRAMS, node, name, 0)) }
             return Err(self.wrong_name(Wrong.UndefinedFn, node, name))
         }
         self.call_fn(&h, s, f, id, row, named, from, count, want)
@@ -611,6 +612,12 @@ impl Checker {
     // A function that the compiler knows.
     fn call_known(inout self, inout h: Heads, s: Sources, f: File, id: u32, named: Named, from: u32, count: u32) -> Result[u32, Fail] {
         if named.name == names.THREAD_SPAWN { return self.thread_spawn(&h, s, f, id, named, from, count) }
+        if named.name == names.PAR_SET_THREADS || named.name == names.PAR_NUM_THREADS {
+            // Functions of std with another name.
+            let row = h.decls.std_own(names.POOL_SET_THREADS + (named.name - names.PAR_SET_THREADS))
+            let made = self.call_fn(&h, s, f, id, row, Named(qualifier: names.NO_NAME, name: named.name, from: 0, count: 0), from, count, NONE)?
+            return if named.count > 0 { Err(self.wrong_name(Wrong.NoTypeArgs, self.node(f, id), named.name)) } else { Ok(made) }
+        }
         let node = self.node(f, id)
         let base = self.waiting.len()
         var (ty, of) = (types.UNIT, NONE)
@@ -623,7 +630,6 @@ impl Checker {
             ty = h.pool.of_type(Kind.Ptr, of)
             self.waiting.push(self.add(Op.Inout, place, 0, of, self.node(f, arg.node)))
         } else {
-            if named.name != names.SQRT && named.name != names.ASSERT && named.name != names.COLD_PATH && named.name != names.COMPILE_ERROR { return Err(Fail.Open) }
             if named.name == names.COMPILE_ERROR && count == 1 && self.flags & check.IN_BRANCH == 0 {
                 let arg = self.node(f, self.given(f, f.tree.number(self.part, from)).value)
                 if arg.kind == NodeKind.Str {

@@ -38,6 +38,32 @@ pub(super) fn check_no_inout(args: &[CallArg]) -> Result<(), SemaError> {
 }
 
 impl<'a, 'm> FnChecker<'a, 'm> {
+    /// The place of an argument with `&`, which the call may change.
+    pub(super) fn check_inout_place(&mut self, arg: &CallArg) -> Result<HirPlace, SemaError> {
+        let place = self.check_place(&arg.expr)?;
+        if matches!(
+            &place.kind,
+            HirPlaceKind::Index { base, .. }
+                if matches!(base.ty, Ty::Struct(sid) if self.mono.structs[sid].soa_elem.is_some())
+        ) {
+            return Err(err(
+                "cannot pass whole element of `@soa` `List[T]` as `inout` (fields are stored in separate arrays; pass a field like `&ps[i].field` or copy out and assign back)",
+                arg.span,
+            ));
+        }
+        self.check_place_writable(&place, &arg.expr, arg.span)?;
+        let root = place_root_local(&place);
+        if !self.locals[root].mutable {
+            return Err(self.immutable(
+                format!("cannot pass immutable `{}` as `inout` (`&`)", self.locals[root].name),
+                root,
+                arg.span,
+            ));
+        }
+        self.check_captured_mutable(&place, arg.span)?;
+        Ok(place)
+    }
+
     /// True if `name` is std's `Box` in this module.
     fn names_box(&self, name: &str, span: Span) -> Result<bool, SemaError> {
         let target = self.type_in_expr(None, name, span)?;
@@ -299,12 +325,12 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                             Ty::Unit,
                         )
                     }
-                    "__io_print" => (
+                    "__io_print" if self.mod_id == PRELUDE_MOD => (
                         HirCallee::Builtin(Builtin::IoPrint),
                         vec![(ParamConv::Let, Ty::Str)],
                         Ty::Unit,
                     ),
-                    "__io_println" => (
+                    "__io_println" if self.mod_id == PRELUDE_MOD => (
                         HirCallee::Builtin(Builtin::IoPrintln),
                         vec![(ParamConv::Let, Ty::Str)],
                         Ty::Unit,
@@ -718,30 +744,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             }
             match (conv, arg.mark) {
                 (ParamConv::Inout, ArgMark::Inout) => {
-                    let place = self.check_place(&arg.expr)?;
-                    if matches!(
-                        &place.kind,
-                        HirPlaceKind::Index { base, .. }
-                            if matches!(base.ty, Ty::Struct(sid) if self.mono.structs[sid].soa_elem.is_some())
-                    ) {
-                        return Err(err(
-                            "cannot pass whole element of `@soa` `List[T]` as `inout` (fields are stored in separate arrays; pass a field like `&ps[i].field` or copy out and assign back)",
-                            arg.span,
-                        ));
-                    }
-                    self.check_place_writable(&place, &arg.expr, arg.span)?;
-                    let root = place_root_local(&place);
-                    if !self.locals[root].mutable {
-                        return Err(self.immutable(
-                            format!(
-                                "cannot pass immutable `{}` as `inout` (`&`)",
-                                self.locals[root].name
-                            ),
-                            root,
-                            arg.span,
-                        ));
-                    }
-                    self.check_captured_mutable(&place, arg.span)?;
+                    let place = self.check_inout_place(arg)?;
                     if &place.ty != pty {
                         return Err(err(
                             format!(
@@ -1394,6 +1397,12 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         {
             if super::items::takes_fn_and_comptime(&m.def) {
                 return Err(super::recover::reported());
+            }
+            if impl_mod == PRELUDE_MOD
+                && let Ty::Struct(sid) = recv_ty
+                && let Some(elem) = self.mono.structs[*sid].soa_elem
+            {
+                return Err(self.mono.no_soa_method(elem, method, span));
             }
             let mut def_subst = HashMap::new();
             def_subst.insert("Self".into(), recv_ty.clone());

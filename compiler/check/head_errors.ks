@@ -6,6 +6,8 @@ use base.errors.Span
 use base.errors.TextEdit
 use base.names
 use base.names.Names
+use check.attributes
+use check.c_calls
 use check.copies
 use check.decls
 use check.decls.STD
@@ -50,10 +52,12 @@ pub enum ErrorKind {
     Private, // `other` is the row
     NoMember, // `ty` has no associated type `name`
     NoTrait, // `ty` lacks the trait `other`, which type parameter `name` asks for
+    NoTraitPart, // the same for part `name` of a tuple
     NoIo, // the same for parameter `name: Io`
     NoMarker, // the same for `Sendable` and `Sync`
     NotSendable, // `name` is `Mutex` or `RwLock`
     NoValue, // `ty` for `comptime` parameter `name`
+    GotValue, // a value for type parameter `name`
     // About `T.Item` of `name`, with `other` for the rest in `assocs`.
     AssocNoTrait,
     AssocOther,
@@ -63,6 +67,7 @@ pub enum ErrorKind {
     CopyDrops,
     MemberCycle, // `name` of `ty` stands for itself
     NoBound, // `other` is the type parameter
+    ElementOf, // `name` is an associated type of the parameter `other`, and has the bound `SimdElem`
     MissingUse, // `other` is the row
     NoFnIn, // `other` is the module
     // `other` is the row, and `name` its field or variant.
@@ -78,6 +83,15 @@ pub enum ErrorKind {
     Endless,
     // An expression that runs at compile time: `other` is the place in `Early.faults`.
     InValue,
+    NoColumns, // the `@soa` type `name` has no fields
+    // `ty` cannot be in a C function: `other` is one of the places in `c_calls.ks`.
+    CType,
+    // The function `name` has `@export`.
+    ExportGeneric,
+    ExportMarks,
+    // The C function `name` is known with other types: from the row `other`, or as `RUNTIME[ty]`.
+    CNames,
+    CRuntime,
 }
 
 @derive(Copy)
@@ -148,7 +162,7 @@ impl Heads {
             let e = HeadError(from: NONE, to: NONE, kind: kind, row: at.row, node: node, name: name, other: other, ty: ty, fix: NONE, is_of_instance: self.by.is_some())
             if !self.unsure.is_empty() && self.mentions(e, fn(n: u32) -> bool => self.unsure.contains(n)) { return Err(Fail.Open) }
             if self.mentions(e, fn(n: u32) -> bool => self.decls.is_broken(n)) { return Err(Fail.Reported) }
-            let bound = if kind == ErrorKind.NoTrait { self.decls.rows[checked other.to_usize()].name } else { NONE }
+            let bound = if kind == ErrorKind.NoTrait || kind == ErrorKind.NoTraitPart { self.decls.rows[checked other.to_usize()].name } else { NONE }
             var fix = NONE
             if kind == ErrorKind.NotCopy || ((bound == names.COPY || bound == names.COPYABLE) && self.lang(s, other).0 == bound) {
                 fix = self.copy_fix(s, at.module, ty)?
@@ -170,13 +184,15 @@ impl Heads {
 
     // Whether one of the names in the message is such a name.
     fn mentions(self, e: HeadError, is_one: fn(u32) -> bool) -> bool {
-        if is_one(e.name) || (e.ty != types.ERROR && e.kind != ErrorKind.Lanes && self.has_name(e.ty, is_one)) { return true }
+        if is_one(e.name) || (e.ty != types.ERROR && e.kind != ErrorKind.Lanes && e.kind != ErrorKind.CRuntime && self.has_name(e.ty, is_one)) { return true }
         match e.kind {
             ErrorKind.InField => is_one(self.decls.rows[checked e.other.to_usize()].name),
             ErrorKind.InVariant => is_one(self.decls.rows[checked e.other.to_usize()].name),
             ErrorKind.NoTrait => is_one(self.decls.rows[checked e.other.to_usize()].name),
+            ErrorKind.NoTraitPart => is_one(self.decls.rows[checked e.other.to_usize()].name),
             ErrorKind.NoMarker => is_one(self.decls.rows[checked e.other.to_usize()].name),
             ErrorKind.NotCopy => is_one(self.decls.rows[checked e.row.to_usize()].name),
+            ErrorKind.CType => (e.other == c_calls.PARAM || e.other == c_calls.RESULT || e.other == c_calls.FIELD) && is_one(self.decls.rows[checked e.row.to_usize()].name),
             ErrorKind.PartNotCopy => is_one(e.other) || is_one(self.decls.rows[checked e.row.to_usize()].name),
             _ => false,
         }
@@ -292,6 +308,18 @@ impl Heads {
         s.file(at.which).span(at.part, node.first, if is_open { at.part.close } else { node.last }, all)
     }
 
+    // That the type `ty` of `e` lacks a trait, which `of` asks for.
+    fn push_lacking(self, s: Sources, all: Names, e: HeadError, ty: Str, of: Str, inout text: String, inout hint: String) {
+        text.write_format(f"type `{ty}` does not implement trait `{all.name(self.decls.rows[checked e.other.to_usize()].name)}` (required by bound on {of})")
+        var own = String.new()
+        push_trait_hint(self.lang(s, e.other).0, &own)
+        if e.fix != NONE {
+            hint.push_str(self.derive_label(e.fix, all).as_str())
+            if !own.is_empty() { hint.push_str("; or: ") }
+        }
+        hint.push_str(own.as_str())
+    }
+
     fn report(self, e: HeadError, s: Sources, all: Names) -> Report {
         if e.kind == ErrorKind.InValue { return reports.report(self.early.faults[checked e.other.to_usize()], self.early.missing[..], self, s, all) }
         let row = self.decls.rows[checked e.row.to_usize()]
@@ -299,7 +327,7 @@ impl Heads {
         let name = all.name(e.name)
         let part = if row.kind == NodeKind.Enum { "variant" } else { "field" }
         var (text, hint, ty) = (String.new(), String.new(), String.new())
-        if e.ty != types.ERROR { self.push_type(e.ty, NONE, s, all, &ty) }
+        if e.ty != types.ERROR && e.kind != ErrorKind.CRuntime { self.push_type(e.ty, NONE, s, all, &ty) }
         var code = Code.E0006
         match e.kind {
             ErrorKind.UnknownType => {
@@ -414,14 +442,13 @@ impl Heads {
             }
             ErrorKind.NoTrait => {
                 code = Code.E0015
-                let bound = self.decls.rows[checked e.other.to_usize()].name
-                text.write_format(f"type `{ty}` does not implement trait `{all.name(bound)}` (required by bound on `{name}`)")
-                push_trait_hint(self.lang(s, e.other).0, &hint)
-                if e.fix != NONE {
-                    let own = hint
-                    hint = self.derive_label(e.fix, all)
-                    if !own.is_empty() { hint.write_format(f"; or: {own}") }
-                }
+                let of = f"`{name}`".to_string()
+                self.push_lacking(s, all, e, ty.as_str(), of.as_str(), &text, &hint)
+            }
+            ErrorKind.NoTraitPart => {
+                code = Code.E0015
+                let of = f"`T{e.name}`".to_string()
+                self.push_lacking(s, all, e, ty.as_str(), of.as_str(), &text, &hint)
             }
             ErrorKind.NoIo => {
                 code = Code.E0015
@@ -479,6 +506,7 @@ impl Heads {
                 hint.push_str("ensure all values used at comptime are compile-time constants and do not perform I/O or heap allocation")
                 text.write_format(f"comptime generic parameter `{name}` requires a compile-time value, found type `{ty}`")
             }
+            ErrorKind.GotValue => { text.write_format(f"generic parameter `{name}` requires a type, found a value") }
             ErrorKind.MemberCycle => {
                 code = Code.E0016
                 text.write_format(f"associated type `{name}` of `{ty}` stands for itself")
@@ -487,6 +515,11 @@ impl Heads {
             ErrorKind.NoBound => {
                 code = Code.E0015
                 text.write_format(f"no bound of `{all.name(e.other)}` has an associated type `{name}`")
+            }
+            ErrorKind.ElementOf => {
+                code = Code.E0015
+                text.write_format(f"`SimdElem` needs a type parameter, not `{all.name(e.other)}.{name}`")
+                hint.write_format(f"write `[T: SimdElem, ..., {all.name(e.other)}.{name} = T]`")
             }
             ErrorKind.MissingUse => return self.missing_use(e, s, all, span),
             ErrorKind.InField => {
@@ -516,6 +549,28 @@ impl Heads {
                 code = Code.E0009
                 text.write_format(f"`{name}` cannot be called: no function takes both `comptime` and `fn(..)` parameters")
                 hint.push_str("write the comptime value as a type parameter, as in `[comptime N: usize]`")
+            }
+            ErrorKind.NoColumns => {
+                code = Code.E0037
+                text.write_format(f"`@soa` struct `{name}` must have at least one field")
+                hint.push_str(attributes.SOA_HINT)
+            }
+            ErrorKind.CType => {
+                code = Code.E0032
+                self.push_c_type(e, ty.as_str(), s, all, &text)
+                hint.push_str(attributes.C_HINT)
+            }
+            ErrorKind.ExportGeneric => text.write_format(f"`@export(\"{self.export_name(s, e.row, all)}\")` cannot be applied to generic function `{name}`"),
+            ErrorKind.ExportMarks => text.write_format(f"`@export(\"{self.export_name(s, e.row, all)}\")` function `{name}` cannot have `inout`, `move`, or `comptime` parameters; use `*T` for pointers"),
+            ErrorKind.CNames => {
+                code = Code.E0038
+                self.push_conflict(e, s, all, &text)
+                hint.push_str(c_calls.CONFLICT)
+            }
+            ErrorKind.CRuntime => {
+                code = Code.E0038
+                self.push_conflict(e, s, all, &text)
+                hint.push_str(c_calls.CONFLICT)
             }
             ErrorKind.TestHead => { text.push_str("`@test` functions must take no parameters, no generics, and return `()`") }
             ErrorKind.Endless => {

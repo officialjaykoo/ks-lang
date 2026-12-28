@@ -482,10 +482,7 @@ fn check_program(
     }
 
     // Validate `@reference(...)` equivalence checks and collect root-module checks.
-    let reference_checks = reference::resolve_reference_checks(&mut mono).unwrap_or_else(|e| {
-        mono.errors.push(e);
-        Vec::new()
-    });
+    let reference_checks = reference::resolve_reference_checks(&mut mono);
 
     // Pass 5: drain the monomorphization worklist, instantiating `Drop.drop` impls
     // for all reachable structs/enums until a fixpoint is reached.

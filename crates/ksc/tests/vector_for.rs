@@ -721,9 +721,12 @@ fn a_vector_for_rejects_what_its_lanes_would_do_in_another_order() {
         ("other_row", "a[checked i] = m[checked i][0]", "needs the same container in all lanes"),
         ("diagonal", "m[checked i][checked i] = 1", "needs the same container in all lanes"),
         ("call_in_index", "a[checked i] = b[checked next(&n)]", "cannot call non-vectorizable functions"),
+        // The call ran once for all lanes.
+        ("called_container", "a[checked i] = made()[checked i]", "cannot call non-vectorizable functions"),
+        ("part_of_tuple", "a[checked i] = b[checked (i, 0).0]", ""),
     ] {
         let src = format!(
-            "fn next(inout n: usize) -> usize {{\n    n += 1\n    n\n}}\nfn main() {{\n    var n = 0usize\n    let b: Array[i64, 16] = Array.filled(1)\n    \
+            "fn next(inout n: usize) -> usize {{\n    n += 1\n    n\n}}\nfn made() -> List[i64] {{ [1, 2][..].to_list() }}\nfn main() {{\n    var n = 0usize\n    let b: Array[i64, 16] = Array.filled(1)\n    \
              var a: Array[i64, 16] = Array.filled(1)\n    var m: Array[Array[i64, 8], 8] = Array.filled(Array.filled(0))\n    vector for i in 0usize..8 {{ {body} }}\n    \
              assert(n + b[checked 0].wrapping_to_usize() + m[checked 0][0].wrapping_to_usize() + a[checked 0].wrapping_to_usize() > 0)\n}}\n"
         );

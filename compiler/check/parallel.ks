@@ -15,6 +15,8 @@ use check.bounds
 use check.calls.Given
 use check.calls.Mark
 use check.Checker
+use check.columns
+use check.columns.InPlace
 use check.decls.STD
 use check.exprs
 use check.heads
@@ -88,6 +90,7 @@ type Around {
     runs_once: bool,
     first_inner: u32,
     whole: Option[(u32, u32)],
+    in_place: Option[InPlace],
 }
 
 fn has_deref(steps: Slice[access.Path]) -> bool {
@@ -163,6 +166,8 @@ impl Checker {
         if d.kind == hir.ELEMENTS && self.op(d.list) != Op.Local { return Err(self.wrong(Wrong.ParBind, node)) }
         var list = NONE
         if d.kind == hir.ELEMENTS { for (i, id) in free.iter().enumerate() { if id == d.name { list = i.wrapping_to_u32() } } }
+        // Where it is written as what the loop goes over.
+        if list != NONE { captures[checked list.to_usize()] = d.list }
         if d.list != NONE && list == NONE {
             list = captures.len().wrapping_to_u32()
             captures.push(d.list)
@@ -362,6 +367,7 @@ impl Checker {
         swap(&self.outer, &a.outer)
         swap(&self.opened, &a.opened)
         swap(&self.loops, &a.loops)
+        swap(&self.in_place, &a.in_place)
     }
 
     // Checks the body, puts it in `out`, and returns the strides whose products may wrap.
@@ -377,7 +383,7 @@ impl Checker {
         var around = Around(
             body: Body.new(self.body.row), ends: List.new(), states: List.new(), virtuals: List.new(), matches: List.new(), outer: List.new(), opened: List.new(),
             loops: List.new(), scope: self.scope(), flags: self.flags, skips_branch: self.skips_branch, is_frozen: self.is_frozen, makes_io: self.makes_io,
-            runs_once: self.runs_once, first_inner: self.first_inner, whole: self.whole,
+            runs_once: self.runs_once, first_inner: self.first_inner, whole: self.whole, in_place: None,
         )
         self.switch(&around)
         self.flags = (self.flags & (check.IN_UNSAFE | check.IN_RELAXED | check.IN_PEEK | check.IN_EARLY)) | check.IN_PAR
@@ -421,7 +427,7 @@ impl Checker {
             self.lend(&h, s, local)?
             if is_virtual {
                 self.states[checked local.to_usize()] |= check.VIRTUAL
-                self.virtuals.push(Virtual(local: local, list: place, index: counter))
+                self.virtuals.push(Virtual(local: local, list: place, index: counter, kind: columns.READS))
             } else {
                 let element = self.add(Op.Index, place, self.add(Op.Local, counter, 0, types.USIZE, node), d.of, node)
                 self.waiting.push(self.add(if is_lent { Op.Lend } else { Op.Let }, local, element, types.UNIT, node))

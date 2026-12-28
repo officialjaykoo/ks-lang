@@ -81,6 +81,12 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         Err(e)
     }
 
+    /// Fails for a change of the list `place`, written as `base`, if it is only lent or a closure has not captured it by `&`.
+    pub(in crate::check) fn check_soa_list_change(&self, place: &HirPlace, base: &Expr) -> Result<(), SemaError> {
+        self.check_place_writable(place, base, base.span)?;
+        self.check_captured_mutable(place, base.span)
+    }
+
     /// Fails if `expr` is a part of an element that is only lent.
     pub(in crate::check) fn check_not_read_only_element(&self, expr: &Expr, span: Span) -> Result<(), SemaError> {
         match self.element_of(expr) {
@@ -141,15 +147,15 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         };
         let elem_sid = self.mono.structs[list_sid].soa_elem.unwrap();
         let elem_ty = Ty::Struct(elem_sid);
-        let (stmts, made) = self.check_in_place(&args[0].expr, &list_place, idx_local, elem_ty, expected)?;
+        let (stmts, made) = self.check_in_place(&args[0].expr, &list_place, idx_local, elem_ty, expected, false)?;
         Ok(with_taken(stmts, made, span))
     }
 
     /// Checks a closure with one parameter, which is the element `list[index]`. Gives the variables for what it takes by `move`, and
-    /// its body.
-    fn check_in_place(&mut self, closure: &Expr, list: &HirPlace, index: usize, elem: Ty, expected: Option<&Ty>) -> Result<(Vec<HirStmt>, HirExpr), SemaError> {
+    /// its body. If it `repeats`, that runs for each element, and what it takes by `move` is there only once.
+    fn check_in_place(&mut self, closure: &Expr, list: &HirPlace, index: usize, elem: Ty, expected: Option<&Ty>, repeats: bool) -> Result<(Vec<HirStmt>, HirExpr), SemaError> {
         let ExprKind::Closure { captures, params, ret_ty, body, .. } = &closure.kind else { unreachable!("was looked at") };
-        let param = &params[0];
+        let (param, span) = (&params[0], closure.span);
         if let Some(written) = &param.ty {
             let ty = self.mono.resolve_type(self.mod_id, written, self.subst)?;
             if ty != elem {
@@ -164,12 +170,15 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let around = self.in_place.take();
         self.scopes.push(HashMap::new());
         let made = self.start_in_place(captures, list).and_then(|stmts| {
-            let local = self.add_local_with_drop(param.name.clone(), elem, param.is_inout, false, false);
-            self.borrowed[local] = true;
-            self.soa_elem_bindings.insert(local, (list.clone(), index, param.is_inout));
-            let made = self.check_expr(body, result.as_ref().or(expected));
-            self.soa_elem_bindings.remove(&local);
-            let made = self.consume_if_non_copy(made?)?;
+            let mut check = |c: &mut Self| {
+                let local = c.add_local_with_drop(param.name.clone(), elem.clone(), param.is_inout, false, false);
+                c.borrowed[local] = true;
+                c.soa_elem_bindings.insert(local, (list.clone(), index, param.is_inout));
+                let made = c.check_expr(body, result.as_ref().or(expected));
+                c.soa_elem_bindings.remove(&local);
+                c.consume_if_non_copy(made?)
+            };
+            let made = if repeats { self.check_each(&mut check, span)? } else { check(self)? };
             match &result {
                 Some(ty) if made.ty != *ty => Err(self.mismatch("return type mismatch", ty, &made.ty, body, body.span)),
                 _ => Ok((stmts, made)),
@@ -177,6 +186,27 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         });
         self.scopes.pop();
         self.in_place = around;
+        made
+    }
+
+    /// Runs a check of what happens once for each element: again with what the first one may have moved, as for a loop.
+    fn check_each(&mut self, check: &mut impl FnMut(&mut Self) -> Result<HirExpr, SemaError>, span: Span) -> Result<HirExpr, SemaError> {
+        let start = self.locals_state();
+        let (moved, partial_moved, moved_by_loop) = (self.moved.clone(), self.partial_moved.clone(), self.moved_by_loop.clone());
+        let made = check(self)?;
+        let news: Vec<usize> = (0..moved.len()).filter(|&i| !moved[i] && self.moved[i]).collect();
+        if news.is_empty() {
+            self.check_loop_partial_moves(&partial_moved, span)?;
+            return Ok(made);
+        }
+        self.go_back(start);
+        for &i in &news {
+            self.moved[i] = true;
+            self.partial_moved[i].clear();
+        }
+        self.moved_by_loop.extend(news);
+        let made = check(self);
+        self.moved_by_loop = moved_by_loop;
         made
     }
 
@@ -201,12 +231,13 @@ impl<'a, 'm> FnChecker<'a, 'm> {
 
         if args.len() != 1 {
             return Err(err(
-                format!("method `sort_by_key` expects 1 argument, got {}", args.len()),
+                format!("method `sort_by_key` expects 1 arguments, got {}", args.len()),
                 span,
             ));
         }
 
         let list_place = self.check_place(base)?;
+        self.check_soa_list_change(&list_place, base)?;
         let root = place_root_local(&list_place);
         if !self.place_is_mutable(&list_place) {
             return Err(err(
@@ -288,7 +319,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             }
         }
         // `HirStmt::Hold` below keeps the key body from changing the list.
-        let (taken, key_expr) = self.check_in_place(&args[0].expr, &list_place, i_local, elem_ty, None)?;
+        let (taken, key_expr) = self.check_in_place(&args[0].expr, &list_place, i_local, elem_ty, None, true)?;
 
         let key_ty = key_expr.ty.clone();
         // Instantiate `__soa_sort_key_perm[K]` (this also enforces `K: Ord`).

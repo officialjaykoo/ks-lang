@@ -3,6 +3,7 @@
 use base.names
 use check
 use check.calls
+use check.columns
 use check.Checker
 use check.decls
 use check.heads.Fail
@@ -213,6 +214,7 @@ impl Checker {
             NodeKind.TaskGroup => self.group_block(&h, s, f, node, want),
             NodeKind.CancelShield => self.shield_block(&h, s, f, node, want),
             NodeKind.ParFor => self.par_for(&h, s, f, node, want),
+            NodeKind.VectorFor => self.vector_for(&h, s, f, node),
             NodeKind.Return => self.returned(&h, s, f, node),
             NodeKind.Break => self.jump(node),
             NodeKind.Continue => self.jump(node),
@@ -309,7 +311,11 @@ impl Checker {
         if self.states[checked id.to_usize()] & check.BROKEN != 0 { return Err(Fail.Reported) }
         let ty = self.body.locals[checked id.to_usize()].ty
         if self.states[checked id.to_usize()] & check.VIRTUAL != 0 {
-            for of in self.virtuals.iter().rev() { if of.local == id { return Ok(self.add(Op.Index, of.list, self.add(Op.Local, of.index, 0, types.USIZE, node), ty, node)) } }
+            for of in self.virtuals.iter().rev() {
+                if of.local != id { continue }
+                if of.kind == columns.LENDS { return Err(self.whole_element(node, self.body.locals[checked id.to_usize()].name)) }
+                return Ok(self.add(Op.Index, of.list, self.add(Op.Local, of.index, 0, types.USIZE, node), ty, node))
+            }
         }
         let made = self.add(Op.Local, id, 0, ty, node)
         // A name for an element that an iterator lends is the element.
@@ -324,7 +330,7 @@ impl Checker {
         let made = if is_neg && inner.kind == NodeKind.Int { self.int(f, inner, true, want)? } else { self.expr(&h, s, f, node.a, want)? }
         let ty = self.ty(made)
         let is_plain = if is_neg { is_signed(ty) || is_float(ty) } else { ty == types.BOOL || is_int(ty) }
-        if !is_plain { return if is_lanes(h.pool.item(ty).kind) { Err(Fail.Open) } else { self.unary_call(&h, s, id, node, made) } }
+        if !is_plain { return if is_lanes(h.pool.item(ty).kind) { self.lane_unary(h, node, made) } else { self.unary_call(&h, s, id, node, made) } }
         Ok(self.add(if is_neg { Op.Neg } else { Op.Not }, made, 0, ty, node))
     }
 
@@ -369,11 +375,9 @@ impl Checker {
         let r = self.expr(&h, s, f, node.b, if is_shift && is_int(ty) { NONE } else { ty })?
         let other = self.ty(r)
         if is_shift {
-            // The lanes of a `Simd` are shifted by the same amount.
-            if is_lanes(h.pool.item(ty).kind) { return Err(Fail.Open) }
             let _ = self.check_shift(&h, f, ty, written, r)?
         }
-        if is_lanes(h.pool.item(ty).kind) { return Err(Fail.Open) }
+        if is_lanes(h.pool.item(ty).kind) { return self.lane_binary(&h, BINARY[checked op], op, l, r, node) }
         if is_shift && is_int(ty) {
             if !is_int(other) { return Err(self.wrong_type(Wrong.ShiftAmount, written, other)) }
         } else if ty != other {
@@ -387,11 +391,11 @@ impl Checker {
         self.binary_of(&h, s, id, node, op, l, r)
     }
 
-    // The same for two values of a type that fits, except for lanes.
+    // The same for two values of a type that fits.
     pub fn binary_of(inout self, inout h: Heads, s: Sources, id: u32, node: tree.Node, op: usize, l: u32, r: u32) -> Result[u32, Fail] {
         let ty = self.ty(l)
-        if is_lanes(h.pool.item(ty).kind) { return Err(Fail.Open) }
         let made = BINARY[checked op]
+        if is_lanes(h.pool.item(ty).kind) { return self.lane_binary(&h, made, op, l, r, node) }
         let is_logical = made == Op.And || made == Op.Or
         if !is_logical && has_operator_traits(h.pool.item(ty).kind, ty) { return self.operator_call(&h, s, id, node, op, l, r) }
         let _ = self.check_compared(h, s.file(self.which), made, l, r, node)?
@@ -469,6 +473,7 @@ impl Checker {
     }
 
     fn returned(inout self, inout h: Heads, s: Sources, f: File, node: tree.Node) -> Result[u32, Fail] {
+        if self.in_place.is_some() { return Err(self.column_error(columns.RETURNS, node, names.NO_NAME)) }
         if self.flags & check.IN_PAR != 0 { return Err(self.wrong(Wrong.ParReturn, node)) }
         if self.flags & check.IN_DEFER != 0 { return Err(self.wrong(Wrong.ReturnInDefer, node)) }
         let result = self.body.result

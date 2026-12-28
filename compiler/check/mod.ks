@@ -12,6 +12,7 @@ use check.calls
 use check.calls.MarkedArg
 use check.casts
 use check.closures
+use check.columns.InPlace
 use check.decls
 use check.decls.STD
 use check.access.Builder
@@ -31,6 +32,7 @@ use check.regions.Opened
 use check.instances
 use check.instances.Instances
 use check.iters
+use check.lanes
 use check.loops
 use check.loops.Virtual
 use check.matches
@@ -83,6 +85,8 @@ pub comptime let IN_BRANCH: u32 = 16
 pub comptime let IN_EARLY: u32 = 32
 // The body of a `par for`, and not a closure in it.
 pub comptime let IN_PAR: u32 = 64
+// It is that of a closure.
+pub comptime let IN_CLOSURE: u32 = 128
 
 // A variable of the open blocks, for the check that it is read.
 @derive(Copy)
@@ -251,6 +255,8 @@ pub type Checker {
     // Of each loop around: whether a `break` leaves it.
     pub loops: List[bool],
     pub virtuals: List[Virtual],
+    // The closure on an element of a list with columns that is checked as a part of the body.
+    pub in_place: Option[InPlace],
     // Those around whose variables may still take the value away.
     pub matches: List[OpenMatch],
     // Lists of patterns, one behind the other, while a `match` is checked.
@@ -396,6 +402,7 @@ impl Checker {
             declared: List.new(),
             loops: List.new(),
             virtuals: List.new(),
+            in_place: None,
             matches: List.new(),
             rows: List.new(),
             missing: List.new(),
@@ -563,6 +570,7 @@ impl Checker {
         self.declared.clear()
         self.loops.clear()
         self.virtuals.clear()
+        self.in_place = None
     }
 
     pub fn node(self, f: File, id: u32) -> tree.Node {

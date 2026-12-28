@@ -28,11 +28,12 @@ comptime let RESERVED: Array[Str, 17] = [
 pub comptime let SELF: u32 = 33
 pub comptime let SELF_TYPE: u32 = 34
 pub comptime let VECTOR: u32 = 35
+pub comptime let SELECT: u32 = 36
 pub comptime let CONST: u32 = 42
 pub comptime let LAST_RESERVED: u32 = 49
 
 // And names that the parser looks for, and from `std` on the type checker.
-comptime let KNOWN: Array[Str, 287] = [
+comptime let KNOWN: Array[Str, 335] = [
     "_", "str", "mut", "Sendable", "Sync",
     "bool", "char", "i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize", "f32", "f64",
     "checked", "requires", "width", "grain", "reduce", "min", "max", "fast_math", "relaxed",
@@ -67,13 +68,24 @@ comptime let KNOWN: Array[Str, 287] = [
     "Rc", "Arc", "Pool", "JoinHandle", "Task", "__slot_addr", "__is_unique", "__make_unique", "__push_handle",
     "__new", "__reset",
     "chunks_mut", "split_at_offsets_mut", "cancel_all", "__task_group_new", "__collect_args",
+    "splat", "from", "load", "load_unchecked", "store", "store_unchecked", "min_fast", "max_fast", "abs", "approx_recip_sqrt", "approx_recip", "floor",
+    "ceil", "round", "mul_add", "product", "reduce_min", "reduce_max", "shuffle", "table_lookup_16", "table_lookup_16_fast", "to_bitmask",
+    "as_ptr", "as_slice_mut", "iter_mut", "retain", "insert", "shrink", "first", "last", "sort", "sort_unstable", "sort_by", "sort_unstable_by", "sort_by_key",
+    "__soa_iter", "__soa_get", "__soa_first", "__soa_last", "__soa_sort_key_perm", "__soa_reverse_col", "__soa_gather_col",
+    "avx2", "avx512", "tol", "_errno", "__pool_set_threads", "__pool_num_threads",
 ]
 
 // The methods that turn one number into another, behind them: each of these for `char` and the types from `i8` to `f64`.
 comptime let CASTS: Array[Str, 4] = ["to_", "wrapping_to_", "truncated_to_", "try_to_"]
 pub comptime let CAST_TYPES: u32 = 15
-pub comptime let FIRST_CAST: u32 = 337
-pub comptime let LAST_CAST: u32 = 396
+pub comptime let AVX2: u32 = 379
+pub comptime let AVX512: u32 = 380
+pub comptime let TOL: u32 = 381
+// Std declares this C function on Windows only.
+pub comptime let ERRNO: u32 = 382
+pub comptime let POOL_SET_THREADS: u32 = 383
+pub comptime let FIRST_CAST: u32 = 385
+pub comptime let LAST_CAST: u32 = 444
 pub comptime let UNDERSCORE: u32 = 50
 pub comptime let STR: u32 = 51
 pub comptime let MUT: u32 = 52
@@ -97,10 +109,12 @@ pub comptime let VEC: u32 = 83
 pub comptime let ASSERT: u32 = 84
 // From `align` to `noinline`, and `fast_math`, are the attributes of items.
 pub comptime let ALIGN: u32 = 85
+pub comptime let C: u32 = 86
 pub comptime let COLD: u32 = 87
 pub comptime let DERIVE: u32 = 88
 pub comptime let EXPORT: u32 = 89
 pub comptime let LINK: u32 = 90
+pub comptime let MULTIVERSION: u32 = 91
 pub comptime let REFERENCE: u32 = 92
 pub comptime let REFERENCE_CASE: u32 = 93
 pub comptime let SOA: u32 = 94
@@ -169,6 +183,8 @@ pub comptime let SQRT: u32 = 162
 pub comptime let PTR_OF: u32 = 163
 pub comptime let COLD_PATH: u32 = 164
 pub comptime let COMPILE_ERROR: u32 = 165
+pub comptime let PAR_SET_THREADS: u32 = 166
+pub comptime let PAR_NUM_THREADS: u32 = 167
 pub comptime let THREAD_SPAWN: u32 = 168
 pub comptime let ARGS: u32 = 169
 pub comptime let BYTES: u32 = 170
@@ -246,6 +262,7 @@ pub comptime let FOLD: u32 = 256
 pub comptime let SUM: u32 = 257
 pub comptime let COUNT: u32 = 258
 pub comptime let ANY: u32 = 259
+pub comptime let ALL: u32 = 260
 pub comptime let COLLECT: u32 = 262
 pub comptime let LAST_OF_ITER: u32 = 262
 // The functions and methods of raw pointers.
@@ -315,6 +332,50 @@ pub comptime let SPLIT_AT_OFFSETS_MUT: u32 = 333
 pub comptime let CANCEL_ALL: u32 = 334
 pub comptime let TASK_GROUP_NEW: u32 = 335
 pub comptime let COLLECT_ARGS: u32 = 336
+// The functions and methods of `Simd` and `Mask`, from `splat` to `to_bitmask`. Others have the names of other methods.
+pub comptime let SPLAT: u32 = 337
+pub comptime let FROM: u32 = 338
+pub comptime let LOAD: u32 = 339
+pub comptime let LOAD_UNCHECKED: u32 = 340
+pub comptime let STORE: u32 = 341
+pub comptime let STORE_UNCHECKED: u32 = 342
+pub comptime let MIN_FAST: u32 = 343
+pub comptime let MAX_FAST: u32 = 344
+pub comptime let ABS: u32 = 345
+pub comptime let APPROX_RECIP_SQRT: u32 = 346
+pub comptime let APPROX_RECIP: u32 = 347
+pub comptime let FLOOR: u32 = 348
+pub comptime let CEIL: u32 = 349
+pub comptime let ROUND: u32 = 350
+pub comptime let MUL_ADD: u32 = 351
+pub comptime let PRODUCT: u32 = 352
+pub comptime let REDUCE_MIN: u32 = 353
+pub comptime let REDUCE_MAX: u32 = 354
+pub comptime let SHUFFLE: u32 = 355
+pub comptime let TABLE_LOOKUP_16: u32 = 356
+pub comptime let TABLE_LOOKUP_16_FAST: u32 = 357
+pub comptime let TO_BITMASK: u32 = 358
+// Methods of lists that those of a `@soa` type have in another way, or not at all, and what std has for them.
+pub comptime let AS_PTR: u32 = 359
+pub comptime let AS_SLICE_MUT: u32 = 360
+pub comptime let ITER_MUT: u32 = 361
+pub comptime let RETAIN: u32 = 362
+pub comptime let INSERT: u32 = 363
+pub comptime let SHRINK: u32 = 364
+pub comptime let FIRST: u32 = 365
+pub comptime let LAST: u32 = 366
+pub comptime let SORT: u32 = 367
+pub comptime let SORT_UNSTABLE: u32 = 368
+pub comptime let SORT_BY: u32 = 369
+pub comptime let SORT_UNSTABLE_BY: u32 = 370
+pub comptime let SORT_BY_KEY: u32 = 371
+pub comptime let SOA_ITER: u32 = 372
+pub comptime let SOA_GET: u32 = 373
+pub comptime let SOA_FIRST: u32 = 374
+pub comptime let SOA_LAST: u32 = 375
+pub comptime let SOA_SORT_KEY_PERM: u32 = 376
+pub comptime let SOA_REVERSE_COL: u32 = 377
+pub comptime let SOA_GATHER_COL: u32 = 378
 pub comptime let CHARS: u32 = 318
 pub comptime let LINES: u32 = 319
 pub comptime let SPLIT: u32 = 320
@@ -573,6 +634,7 @@ fn test_names() {
     assert(names.name(PUSH_STR) == "push_str" && names.name(HASH_METHOD) == "hash" && names.name(VARIANT_OF) == "__variant_of")
     assert(names.name(TO_STRING) == "to_string" && names.name(LINE_END) == "__line_end" && names.name(FMT_PAD) == "__fmt_pad_in_place" && names.name(SPLIT) == "Split")
     assert(names.name(RC) == "Rc" && names.name(PUSH_HANDLE) == "__push_handle" && names.name(REGION_RESET) == "__reset" && names.name(CHUNKS_MUT) == "chunks_mut" && names.name(COLLECT_ARGS) == "__collect_args" && names.name(GET_MUT) == "get_mut" && names.name(SPAWN) == "spawn" && names.name(ALLOC) == "alloc")
+    assert(names.name(SPLAT) == "splat" && names.name(TO_BITMASK) == "to_bitmask" && names.name(SORT_BY_KEY) == "sort_by_key" && names.name(SOA_GATHER_COL) == "__soa_gather_col")
     let text = "a abcdefghijklmnop abcdefghijklmnopq abcdefghijklmnopr abcdefghijklmnopqrstuvwxyz0123456789_ABCDEFG a"
     var at = 0usize
     var ids = List[u32].new()

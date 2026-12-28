@@ -36,7 +36,6 @@ pub fn check(inout h: Heads, s: Sources) {
 }
 
 fn check_type(inout h: Heads, s: Sources, id: u32) -> Result[(), Fail] {
-    if !h.has_known_attributes(s, id) { return Err(Fail.Open) }
     let row = h.decls.rows[checked id.to_usize()]
     let at = h.spot(s, id)
     let place = Place(row: id, module: h.decls.module(row), part: at.part, is_shown: true, is_form: false)

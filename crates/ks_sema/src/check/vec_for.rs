@@ -112,7 +112,22 @@ enum IndexPattern {
 
 fn expr_uses_any_local(expr: &HirExpr, set: &HashSet<usize>) -> bool {
     match &expr.kind {
+        HirExprKind::IntLit(_)
+        | HirExprKind::U8Lit(_)
+        | HirExprKind::UsizeLit(_)
+        | HirExprKind::IntVal(_)
+        | HirExprKind::FloatLit(_)
+        | HirExprKind::BoolLit(_)
+        | HirExprKind::CharLit(_)
+        | HirExprKind::StrLit(_)
+        | HirExprKind::UnitLit
+        | HirExprKind::FnItemLit(_) => false,
         HirExprKind::Place(p) | HirExprKind::MoveField(p) => place_uses_any_local(p, set),
+        HirExprKind::TupleIndex { base, .. } => expr_uses_any_local(base, set),
+        HirExprKind::TupleLit(parts) | HirExprKind::ArrayLit(parts) => parts.iter().any(|e| expr_uses_any_local(e, set)),
+        HirExprKind::StructLit { fields, .. } | HirExprKind::EnumLit { fields, .. } => {
+            fields.iter().any(|e| expr_uses_any_local(e, set))
+        }
         HirExprKind::MoveLocal(id) | HirExprKind::AddrOfLocal(id) => set.contains(id),
         HirExprKind::Unary { expr: e, .. }
         | HirExprKind::Cast { expr: e, .. }
@@ -136,7 +151,7 @@ fn expr_uses_any_local(expr: &HirExpr, set: &HashSet<usize>) -> bool {
             HirArg::Value(e) => expr_uses_any_local(e, set),
             HirArg::Inout(p) => place_uses_any_local(p, set),
         }),
-        _ => false,
+        _ => true,
     }
 }
 
@@ -389,7 +404,11 @@ impl<'a, 'm> FnChecker<'a, 'm> {
     ) -> Result<(), SemaError> {
         match stmt {
             HirStmt::Let { local_id, value } => {
-                let ty = &self.locals[*local_id].ty;
+                let HirLocal { name, ty, .. } = &self.locals[*local_id];
+                // A table that is known before the program runs.
+                if name == "__table" {
+                    return Err(vec_err("`vector for` contains an expression that cannot be vectorized", value.span));
+                }
                 if !is_vec_primitive(ty) {
                     return Err(vec_err(
                         format!(
@@ -490,7 +509,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                             ));
                         };
                         // Lane by lane, the last write to an element is the one of the last lane, and not of the last round of the inner loop.
-                        if let Some(id) = inner_locals.iter().find(|id| !varying.contains(id) && expr_uses_any_local(index, &HashSet::from([**id]))) {
+                        if let Some(id) = inner_locals.iter().filter(|id| !varying.contains(id) && expr_uses_any_local(index, &HashSet::from([**id]))).min() {
                             return Err(vec_err(
                                 format!(
                                     "`vector for` cannot store to `{}` at an index with the inner loop variable `{}`: lanes would write the same element in another order",
@@ -632,7 +651,11 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             (place, index) = match &place.kind {
                 HirPlaceKind::Index { base, index } => (base, Some(&**index)),
                 HirPlaceKind::Field { base, .. } | HirPlaceKind::TupleIndex { base, .. } | HirPlaceKind::DerefCapture(base) => (base, None),
-                HirPlaceKind::Local(_) | HirPlaceKind::Call { .. } => return Ok(()),
+                HirPlaceKind::Local(_) => return Ok(()),
+                // It would run once for all lanes.
+                HirPlaceKind::Call { .. } => {
+                    return Err(vec_err("`vector for` cannot call non-vectorizable functions (only `sqrt` and primitive casts are allowed)", place.span));
+                }
             };
         }
     }
