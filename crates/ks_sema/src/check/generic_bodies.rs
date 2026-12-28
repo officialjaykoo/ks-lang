@@ -159,15 +159,25 @@ pub(super) fn check_generic_bodies<'a>(
         Ok(()) => {
             // Those of the functions in use are for the caller.
             let known = std::mem::take(&mut mono.errors);
-            let mut failed = Vec::new();
+            let (mut failed, mut wrong, mut in_bodies) = (Vec::new(), Vec::new(), Vec::new());
             for body in &stubs.bodies {
                 let found = check_body(mono, modules, body);
-                if all && !found.is_empty() {
-                    failed.extend(body_start(modules, body));
+                if let Some((mod_id, span)) = body_block(modules, body).filter(|_| !found.is_empty()) {
+                    failed.push((mod_id, span.start));
+                    if found.iter().any(|e| is_inside(e, mod_id, span)) {
+                        wrong.push((mod_id, span));
+                    }
                 }
-                errors.extend(found);
+                in_bodies.extend(found.into_iter().map(|e| (body.mod_id, body.span, e)));
             }
-            mono.failed_bodies.extend(failed);
+            // What a use finds in a body that is wrong for any type only follows from that.
+            in_bodies.retain(|(mod_id, own, e)| {
+                is_inside(e, *mod_id, *own) || !wrong.iter().any(|(mod_id, span)| is_inside(e, *mod_id, *span))
+            });
+            errors.extend(in_bodies.into_iter().map(|(.., e)| e));
+            if all {
+                mono.failed_bodies.extend(failed);
+            }
             mono.errors = known;
         }
         Err(e) => errors.push(e),
@@ -695,8 +705,12 @@ fn check_body<'a>(mono: &mut MonoContext<'a>, modules: &[(usize, &'a Module)], b
     first.into_iter().flatten().map(|e| for_any_type(e, body)).collect()
 }
 
-/// How `failed_bodies` names the body.
-fn body_start(modules: &[(usize, &Module)], body: &GenericBody) -> Option<(usize, usize)> {
+fn is_inside(e: &ModuleError, mod_id: usize, span: Span) -> bool {
+    e.mod_idx == mod_id.checked_sub(1) && span.start <= e.span.start && e.span.end <= span.end
+}
+
+/// The module and the block of the body. `failed_bodies` names it by the start.
+fn body_block(modules: &[(usize, &Module)], body: &GenericBody) -> Option<(usize, Span)> {
     let BodyKind::Method { item, method, .. } = body.tries.first()? else {
         let module = modules.iter().find(|(id, _)| *id == body.mod_id)?.1;
         let of_item = |item: &Item| match &item.kind {
@@ -704,10 +718,10 @@ fn body_start(modules: &[(usize, &Module)], body: &GenericBody) -> Option<(usize
             ItemKind::Trait(t) => t.methods.iter().find(|m| m.span == body.span)?.default_body.as_ref().map(|b| b.span),
             _ => None,
         };
-        return module.items.iter().find_map(of_item).map(|span| (body.mod_id, span.start));
+        return module.items.iter().find_map(of_item).map(|span| (body.mod_id, span));
     };
     let ItemKind::Impl(imp) = &modules.iter().find(|(id, _)| *id == body.mod_id)?.1.items[*item].kind else { return None };
-    Some((body.mod_id, imp.methods[*method].def.body.span.start))
+    Some((body.mod_id, imp.methods[*method].def.body.span))
 }
 
 fn for_any_type(mut e: ModuleError, body: &GenericBody) -> ModuleError {
@@ -774,9 +788,9 @@ fn try_body<'a>(mono: &mut MonoContext<'a>, modules: &[(usize, &'a Module)], bod
     mono.failed_bodies = known;
     let mut errors = std::mem::take(&mut mono.errors);
     errors.retain(|e| !depends_on_values(e));
-    let is_inside = |e: &ModuleError| e.mod_idx == body.mod_id.checked_sub(1) && span.start <= e.span.start && e.span.end <= span.end;
-    if errors.iter().any(is_inside) {
-        errors.retain(is_inside);
+    let is_own = |e: &ModuleError| is_inside(e, body.mod_id, span);
+    if errors.iter().any(is_own) {
+        errors.retain(is_own);
     } else {
         errors.truncate(1);
     }

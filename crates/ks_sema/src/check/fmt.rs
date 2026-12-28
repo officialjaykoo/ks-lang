@@ -446,7 +446,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             let root = place_root_local(&buf_place);
             return Err(err(
                 format!(
-                    "cannot pass immutable `{}` as `inout`",
+                    "cannot pass immutable `{}` as `inout` (`&`)",
                     self.locals[root].name
                 ),
                 args[0].span,

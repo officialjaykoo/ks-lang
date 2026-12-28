@@ -32,7 +32,7 @@ pub comptime let CONST: u32 = 42
 pub comptime let LAST_RESERVED: u32 = 49
 
 // And names that the parser looks for, and from `std` on the type checker.
-comptime let KNOWN: Array[Str, 247] = [
+comptime let KNOWN: Array[Str, 263] = [
     "_", "str", "mut", "Sendable", "Sync",
     "bool", "char", "i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize", "f32", "f64",
     "checked", "requires", "width", "grain", "reduce", "min", "max", "fast_math", "relaxed",
@@ -61,13 +61,15 @@ comptime let KNOWN: Array[Str, 247] = [
     "__iter_sum_i32", "__iter_sum_i64", "__iter_sum_u64", "__iter_sum_usize", "__iter_sum_f32", "__iter_sum_f64", "__iter_any", "__iter_all", "__iter_find",
     "__iter_collect_list", "__iter_collect_set", "__iter_collect_map", "__iter_collect_string",
     "push_str", "hash", "__hash_combine", "__variant_of",
+    "to_string", "__line_new", "__line_str", "__line_string", "__line_quoted_string", "__line_quoted", "__line_padded", "__line_show",
+    "__line_debug", "__line_base", "__line_float", "__line_end", "__fmt_u64_base", "__fmt_u128_base", "__fmt_f64", "__fmt_pad_in_place",
 ]
 
 // The methods that turn one number into another, behind them: each of these for `char` and the types from `i8` to `f64`.
 comptime let CASTS: Array[Str, 4] = ["to_", "wrapping_to_", "truncated_to_", "try_to_"]
 pub comptime let CAST_TYPES: u32 = 15
-pub comptime let FIRST_CAST: u32 = 297
-pub comptime let LAST_CAST: u32 = 356
+pub comptime let FIRST_CAST: u32 = 313
+pub comptime let LAST_CAST: u32 = 372
 pub comptime let UNDERSCORE: u32 = 50
 pub comptime let STR: u32 = 51
 pub comptime let MUT: u32 = 52
@@ -263,6 +265,23 @@ pub comptime let HASH_METHOD: u32 = 294
 pub comptime let HASH_COMBINE: u32 = 295
 // The number of the variant that a value has, for the methods of `@derive`. No program can call it.
 pub comptime let VARIANT_OF: u32 = 296
+pub comptime let TO_STRING: u32 = 297
+// The functions that write the parts of an f-string: to a line that is printed, or to a `String`.
+pub comptime let LINE_NEW: u32 = 298
+pub comptime let LINE_STR: u32 = 299
+pub comptime let LINE_STRING: u32 = 300
+pub comptime let LINE_QUOTED_STRING: u32 = 301
+pub comptime let LINE_QUOTED: u32 = 302
+pub comptime let LINE_PADDED: u32 = 303
+pub comptime let LINE_SHOW: u32 = 304
+pub comptime let LINE_DEBUG: u32 = 305
+pub comptime let LINE_BASE: u32 = 306
+pub comptime let LINE_FLOAT: u32 = 307
+pub comptime let LINE_END: u32 = 308
+pub comptime let FMT_U64_BASE: u32 = 309
+pub comptime let FMT_U128_BASE: u32 = 310
+pub comptime let FMT_F64: u32 = 311
+pub comptime let FMT_PAD: u32 = 312
 
 // Whether a name can only be used and not declared.
 pub fn is_reserved(id: u32) -> bool {
@@ -384,6 +403,10 @@ impl Names {
     // Without the names that every table has, to put there while the real one is somewhere else.
     pub fn empty() -> Names {
         Names(slots: List.new(), shift: 0, keys: List.new(), places: List.new(), text: String.new())
+    }
+
+    pub fn copied(self) -> Names {
+        Names(slots: self.slots.copy(), shift: self.shift, keys: self.keys.copy(), places: self.places.copy(), text: self.text.copy())
     }
 
     // The number of ids, with that of no name.
@@ -512,6 +535,7 @@ fn test_names() {
     assert(names.name(FIRST_CAST) == "to_char" && names.name(FIRST_CAST + CAST_TYPES) == "wrapping_to_char" && names.name(LAST_CAST) == "try_to_f64")
     assert(names.name(NULL) == "null" && names.name(OFFSET) == "offset" && names.name(MAP_ADAPTER) == "MapAdapter" && names.name(ITER_COLLECT) == "__iter_collect_list")
     assert(names.name(PUSH_STR) == "push_str" && names.name(HASH_METHOD) == "hash" && names.name(VARIANT_OF) == "__variant_of")
+    assert(names.name(TO_STRING) == "to_string" && names.name(LINE_END) == "__line_end" && names.name(FMT_PAD) == "__fmt_pad_in_place")
     let text = "a abcdefghijklmnop abcdefghijklmnopq abcdefghijklmnopr abcdefghijklmnopqrstuvwxyz0123456789_ABCDEFG a"
     var at = 0usize
     var ids = List[u32].new()

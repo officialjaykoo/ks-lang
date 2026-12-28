@@ -16,6 +16,7 @@ use check.Checker
 use check.closures
 use check.decls.STD
 use check.derived
+use check.exprs
 use check.heads.Fail
 use check.heads.Heads
 use check.heads.Sources
@@ -132,6 +133,11 @@ fn walk(inout c: Checker, inout h: Heads, s: Sources, at: usize) {
     let by = match of_item(&h, s, it.item) {
         Some(of) => of.1,
         None => return,
+    }
+    if prints_known(&h, s, number, by) {
+        // Only for its errors.
+        let _ = c.again(&h, s, it.row, by, true, false)
+        c.hand_over(&h)
     }
     for i in 0..h.code.bodies[checked number.to_usize()].nodes.len() {
         let node = h.code.bodies[checked number.to_usize()].nodes[checked i]
@@ -270,8 +276,8 @@ pub fn make(inout c: Checker, inout h: Heads, s: Sources, item: u32, row: u32, b
         put_in(&h, s, generic, by)
     } else {
         // Without a view, all errors were found in the generic body. If that is wrong and takes a function, they are about that of the
-        // first use.
-        let is_shown = shows_first || (!is_std && generic != NONE && has_view(&h, s, item))
+        // first use. What a line can print is known only here.
+        let is_shown = shows_first || (!is_std && generic != NONE && (has_view(&h, s, item) || h.body(generic).asked.iter().any(fn(asked) => asked.what == Question.Prints)))
         c.again(&h, s, row, by, is_shown, false)
     }
     c.hand_over(&h)
@@ -290,10 +296,25 @@ fn has_same_form(inout h: Heads, s: Sources, number: u32, by: Subst) -> bool {
             Question.Drops => h.needs_drop(s, ty) == Answer.Yes,
             Question.Lends => !h.is_second_class(s, ty).unwrap_or(true),
             Question.IsBuiltIn => h.pool.item(ty).kind == Kind.Declared && !h.is_std(ty),
+            Question.Shows => h.pool.item(ty).kind != Kind.Tuple && !exprs.is_number(ty),
+            Question.Prints => false,
         }
         if !is_same { return false }
     }
     true
+}
+
+// Whether a generic body prints a type parameter that stands for a known type.
+fn prints_known(inout h: Heads, s: Sources, number: u32, by: Subst) -> bool {
+    for i in 0..h.body(number).asked.len() {
+        let asked = h.body(number).asked[checked i]
+        if asked.what != Question.Prints { continue }
+        match h.put(s, asked.ty, by) {
+            Ok(ty) => if !types.is_param(h.pool.item(ty).kind) { return true },
+            Err(_) => {}
+        }
+    }
+    false
 }
 
 fn has_view(inout h: Heads, s: Sources, id: u32) -> bool {
@@ -329,7 +350,7 @@ impl Heads {
     // Notes that the form of the body that is checked depends on the type.
     pub fn ask_later(inout self, what: Question, ty: u32) {
         if !self.notes { return }
-        let key = ty.to_u64() << 2u64 | (match what { Question.Copies => 0u64, Question.Drops => 1u64, Question.Lends => 2u64, Question.IsBuiltIn => 3u64 })
+        let key = ty.to_u64() << 3u64 | (match what { Question.Copies => 0u64, Question.Drops => 1u64, Question.Lends => 2u64, Question.IsBuiltIn => 3u64, Question.Shows => 4u64, Question.Prints => 5u64 })
         if self.noted.insert(key) { self.asked.push(Asked(what: what, ty: ty)) }
     }
 

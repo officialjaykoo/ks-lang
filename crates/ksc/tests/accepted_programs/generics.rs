@@ -456,3 +456,16 @@ fn main() { }
 "##,
     );
 }
+
+/// A body that is wrong for any type gets no further errors from the types that it is used with.
+#[test]
+fn a_wrong_generic_body_has_only_its_own_errors() {
+    let dir = std::env::temp_dir().join(format!("ks_wrong_body_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = "fn g[T: Show](io: Io, x: T) { let _ = x.copy() + 1.5 }\nfn h(io: Io) { g(io, 1) }\nfn main() { }\n";
+    std::fs::write(dir.join("t.ks"), src).unwrap();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_ksc")).current_dir(&dir).args(["check", "--error-format=json", "t.ks"]).output().expect("run ksc");
+    let _ = std::fs::remove_dir_all(&dir);
+    let text = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success() && text.contains("E0015") && !text.contains("E0006"), "{text}");
+}

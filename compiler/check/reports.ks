@@ -2,6 +2,7 @@
 
 use base.errors
 use base.errors.Code
+use base.errors.one_edit
 use base.errors.Report
 use base.errors.Span
 use base.errors.TextEdit
@@ -13,6 +14,7 @@ use check.by_bounds
 use check.casts
 use check.coherence.Coherence
 use check.early
+use check.formats
 use check.decls
 use check.heads.Heads
 use check.heads.Sources
@@ -153,6 +155,7 @@ fn range_report(e: BodyError, text: Str, span: Span, h: Heads, s: Sources, all: 
     made.replacing_at(Span(start: end, end: end), "take the range of `.as_slice_mut()`", ".as_slice_mut()")
 }
 
+comptime let OF_FORMATS: Str = "ensure placeholder types implement `Show` (or `Debug` for `:?`), integer types for `:x`/`:X`/`:b`, and float types for `:.N`"
 comptime let DECLARE_VAR: Str = "declare the binding with `var` instead of `let`; a parameter has to be `inout`"
 // By the `number` of a `NoIter`.
 comptime let ITERATORS: Array[Str, 5] = [
@@ -180,6 +183,39 @@ fn value_start(e: BodyError, h: Heads, s: Sources, all: Names) -> Span {
     let start = s.file(at.which).span(at.part, node.first, node.last, all).start
     Span(start: start, end: start)
 }
+
+// An f-string whose `f` was forgotten: a bit of `number` says for each `{..}` whether it is one. Other braces have to be doubled then.
+fn in_plain_string(e: BodyError, file: File, part: tree.Part, span: Span) -> Report {
+    let text = files.text_at(file, part, e.last)
+    let bytes = text.as_bytes()
+    var is_one = List[bool].filled(bytes.len(), false)
+    var (from, bits, whole) = (0usize, e.number, "")
+    loop {
+        let (first, last) = match formats.next_braces(text, from) {
+            Some(braces) => braces,
+            None => break,
+        }
+        from = first + 1
+        if bits & 1 != 0 {
+            if whole.is_empty() { whole = text[checked first..last + 1] }
+            for i in first..last + 1 { is_one[checked i] = true }
+            from = last + 1
+        }
+        bits = bits >> 1
+    }
+    var edits = one_edit(Span(start: span.start, end: span.start), TO_FSTR, "f")
+    for i in 0..bytes.len() {
+        if is_one[checked i] || (bytes[i] != 123u8 && bytes[i] != 125u8) { continue }
+        let at = span.start + 1 + i.wrapping_to_u32()
+        edits.push(TextEdit(span: Span(start: at, end: at), replacement: (if bytes[i] == 123u8 { "{" } else { "}" }).to_string(), label: TO_FSTR.to_string()))
+    }
+    let made = Report.hinted(Code.E0057, f"`{whole}` stands in a plain string, so it is not replaced by a value".to_string().as_str(), "write `f\"...\"` to put the value there; to have the braces in the text on purpose, double them in an f-string: `f\"{{x}}\"`", span)
+    // Where the braces are is known only without escapes, and `{{` may be meant as one or as two.
+    let is_plain = (span.end - span.start).to_usize() == bytes.len() + 2
+    if edits.len() == 1 || (is_plain && !text.contains("{{")) { made.fixed("make it an f-string", move edits) } else { made }
+}
+
+comptime let TO_FSTR: Str = "write `f` and double the other braces"
 
 // `x: .., y: ..` for the values of a variant.
 fn push_value_names(h: Heads, s: Sources, e: BodyError, all: Names, inout hint: String) {
@@ -308,7 +344,7 @@ pub fn report(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Name
         Wrong.FStr => {
             code = Code.E0027
             text.push_str("format string cannot be used directly as a value; call `.to_string()`, print it with `io.println(f\"...\")`, or pass to `buf.write_format(f\"...\")`")
-            hint.push_str("ensure placeholder types implement `Show` (or `Debug` for `:?`), integer types for `:x`/`:X`/`:b`, and float types for `:.N`")
+            hint.push_str(OF_FORMATS)
         }
         Wrong.Undefined => {
             code = Code.E0003
@@ -1172,6 +1208,55 @@ pub fn report(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Name
             }
             hint.push_str(KNOWN_VALUES)
         }
+        Wrong.FStrMethod => {
+            code = Code.E0027
+            text.write_format(f"format string only supports `.to_string()` (or pass directly to `buf.write_format(f\"...\")`), not `.{name}()`")
+            hint.push_str(OF_FORMATS)
+        }
+        Wrong.FormatCount => {
+            code = Code.E0027
+            text.write_format(f"`write_format` expects 1 format string argument, got {e.other}")
+            hint.push_str(OF_FORMATS)
+        }
+        Wrong.FormatArg => {
+            code = Code.E0027
+            text.push_str("format argument to `write_format` must be an f-string literal (`f\"...\"`)")
+            hint.push_str(OF_FORMATS)
+        }
+        Wrong.NotInteger => {
+            code = Code.E0027
+            let letter = if e.number & tree.BINARY != 0 { "b" } else if e.number & tree.UPPER_HEX != 0 { "X" } else { "x" }
+            text.write_format(f"format specifier `:{letter}` requires an integer type, found `{ty}`")
+            hint.push_str(OF_FORMATS)
+        }
+        Wrong.NotFloat => {
+            code = Code.E0027
+            text.write_format(f"format precision `.{e.number}` requires a floating-point type (`f32` or `f64`), found `{ty}`")
+            hint.push_str(OF_FORMATS)
+        }
+        Wrong.NoFormat => {
+            code = Code.E0027
+            text.write_format(f"format placeholder of type `{ty}` does not implement `{name}` (implement `{name}` or add `@derive({name})`)")
+            hint.push_str(OF_FORMATS)
+        }
+        Wrong.NoFormatTrait => {
+            code = Code.E0015
+            text.write_format(f"format placeholder of type `{ty}` does not implement trait `{name}`")
+            hint.push_str("add `impl Trait for Type { ... }` for this type")
+        }
+        Wrong.Allocates => {
+            code = Code.E0027
+            text.write_format(f"format placeholder of type `{ty}` cannot be printed without allocating its text")
+            hint.push_str("make the allocation visible: `io.println(f\"...\".to_string().as_str())`, or print its fields")
+        }
+        Wrong.Placeholder => return in_plain_string(e, s.file(at.which), at.part, span),
+        Wrong.FormatTuple => text.write_format(f"method `{name}` expects 1 argument, got {e.other}"),
+        Wrong.FormatInout => {
+            let value = value_start(e, h, s, all)
+            text.write_format(f"argument 1 of `{name}`: parameter is `inout` (prefix with `&`)")
+            return Report.hinted(Code.E0009, text.as_str(), "prefix the argument with `&` at the call site", span).replacing_at(value, "prefix argument with `&`", "&")
+        }
+        Wrong.FormatTarget => text.write_format(f"method `{name}` expects `inout String`, found `{ty}`"),
         Wrong.AppliedName => text.write_format(f"unexpected type application `{name}[...]` as value"),
         Wrong.RequiresBool => text.write_format(f"type mismatch: `requires` needs a `bool`, found `{ty}`"),
         _ => {
@@ -1202,10 +1287,12 @@ pub fn report(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Name
             }
         }
     }
-    if code == Code.E0029 && names_closure(text.as_str()) {
+    if (code == Code.E0029 || code == Code.E0027) && names_closure(text.as_str()) {
         code = Code.E0026
-        hint.clear()
-        hint.push_str(OF_CLOSURES)
+        if e.kind != Wrong.Allocates {
+            hint.clear()
+            hint.push_str(OF_CLOSURES)
+        }
     }
     if hint.is_empty() { Report.new(code, text.as_str(), None, span) } else { Report.hinted(code, text.as_str(), hint.as_str(), span) }
 }

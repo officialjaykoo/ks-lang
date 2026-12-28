@@ -257,6 +257,19 @@ pub enum Wrong {
     LengthValue, // `name`, or `NO_NAME` for an expression
     AppliedName, // `name[..]`
     CollectOther, // `name` is the type
+    // About f-strings, and `show` and `debug` of tuples.
+    FStrMethod, // `name`
+    FormatCount, // `other` arguments
+    FormatArg,
+    NotInteger, // `ty`, and the flags of the format in `number`
+    NotFloat, // `ty`, and the precision
+    NoFormat, // `ty` lacks the trait `name`
+    NoFormatTrait, // the same for a type parameter that is printed
+    Allocates, // `ty`
+    Placeholder, // `number` has a bit for each `{..}`: whether it is one
+    FormatTuple, // `other` arguments for method `name`
+    FormatInout, // method `name`
+    FormatTarget, // `ty` for method `name`
 }
 
 // The `what` of a `Mismatch`.
@@ -303,6 +316,16 @@ pub fn may_follow(kind: Wrong) -> bool {
     match kind {
         Wrong.TooLarge => false,
         Wrong.FStr => false,
+        Wrong.FStrMethod => false,
+        Wrong.FormatCount => false,
+        Wrong.FormatArg => false,
+        Wrong.NotInteger => false,
+        Wrong.NotFloat => false,
+        Wrong.NoFormat => false,
+        Wrong.NoFormatTrait => false,
+        Wrong.Allocates => false,
+        Wrong.Placeholder => false,
+        Wrong.FormatInout => false,
         Wrong.Undefined => false,
         Wrong.StdVariant => false,
         Wrong.Twice => false,

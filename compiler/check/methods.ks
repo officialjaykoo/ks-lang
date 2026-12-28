@@ -70,10 +70,6 @@ fn is_iter_method(name: u32) -> bool {
     name >= names.FIRST_OF_ITER && name <= names.LAST_OF_ITER
 }
 
-fn is_print(name: u32) -> bool {
-    name == names.PRINT || name == names.PRINTLN || name == names.EPRINT || name == names.EPRINTLN
-}
-
 // Whether it is `self` that the method may change, takes, or only looks at.
 fn is_inout(kind: NodeKind) -> bool {
     kind == NodeKind.InoutParam || kind == NodeKind.InoutSelfParam
@@ -178,7 +174,7 @@ impl Checker {
             None => {}
         }
         // It has a method that only the compiler knows.
-        if base.kind == NodeKind.FStr { return Err(Fail.Open) }
+        if base.kind == NodeKind.FStr { return self.fstr_method(&h, s, f, c) }
         if c.name == names.DROP_METHOD {
             // An error in the value comes first. `P.drop()` has none.
             if self.is_of_local(f, node.a) || self.root(f, node.a).kind != NodeKind.Name { let _ = self.first_check(&h, s, f, node.a, NONE)? }
@@ -465,7 +461,11 @@ impl Checker {
         }
         let is_own = method.row != NONE && self.module != STD && h.decls.module(h.decls.rows[checked (if method.of == NONE { method.row } else { method.of }).to_usize()]) != STD
         if !is_own {
-            if self.is_special(&h, s, f, c, ty)? { return Err(Fail.Open) }
+            if self.is_special(h, c, ty) { return Err(Fail.Open) }
+            match self.format_call(&h, s, f, c, made, before)? {
+                Some(done) => return Ok(done),
+                None => {}
+            }
             let by_text = self.by_text(&h, s, f, c, item)?
             if by_text != NONE { method = Method(row: by_text, of: NONE, imp: h.decls.rows[checked by_text.to_usize()].owner, own: NONE) }
         }
@@ -540,20 +540,11 @@ impl Checker {
     }
 
     // Whether the compiler has rules of its own for a method of std.
-    fn is_special(self, inout h: Heads, s: Sources, f: File, c: Written, ty: u32) -> Result[bool, Fail] {
+    fn is_special(self, h: Heads, c: Written, ty: u32) -> bool {
         let item = h.pool.item(ty)
-        if item.kind == Kind.Tuple { return Ok((c.name == names.SHOW_METHOD || c.name == names.DEBUG_METHOD) && (h.pool.list(item).len() > 12 || h.is_second_class(s, ty)?)) }
-        if item.kind != Kind.Declared && !types.is_param(item.kind) { return Ok(false) }
-        if item.kind == Kind.Declared && h.decls.module(h.decls.rows[checked item.a.to_usize()]) == STD {
-            if c.name >= names.WITH_REF && c.name <= names.ALLOC_SLICE { return Ok(true) }
-            if (c.name == names.GET || c.name == names.SET_METHOD) && h.decls.rows[checked item.a.to_usize()].name == names.REGION { return Ok(true) }
-            if c.name == names.WRITE_FORMAT && item.a == self.std.string { return Ok(true) }
-        }
-        // A text that has `{` may be an f-string without its `f`.
-        if c.count != 1 || (c.name != names.WRITE_FORMAT && !is_print(c.name)) { return Ok(false) }
-        let value = self.node(f, self.given(f, f.tree.number(self.part, c.from)).value)
-        if value.kind != NodeKind.FStr && value.kind != NodeKind.Str { return Ok(false) }
-        Ok(c.name == names.WRITE_FORMAT || bounds.implements(&h, s, h.decls.std_item(names.IO), ty)?)
+        if item.kind != Kind.Declared || h.decls.module(h.decls.rows[checked item.a.to_usize()]) != STD { return false }
+        if c.name >= names.WITH_REF && c.name <= names.ALLOC_SLICE { return true }
+        (c.name == names.GET || c.name == names.SET_METHOD) && h.decls.rows[checked item.a.to_usize()].name == names.REGION
     }
 
     // The method of std that looks for a `String` with the `Str` that is given, or `NONE`. Without it the caller had to make a `String`.

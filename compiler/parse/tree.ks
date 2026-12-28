@@ -247,6 +247,8 @@ pub comptime let SYNC_MARK: u32 = 2
 
 // The bit of token numbers in f-strings.
 pub comptime let INNER: u32 = 0x8000_0000
+// A number with this bit is no token but the id of a `FStrValue` or `FStrFormat`, for the place of its braces.
+pub comptime let PIECE: u32 = 0x4000_0000
 
 // The flags of a `Fn`. That of `pub` is only for members: another function has it in its `Item`.
 pub comptime let PUB: u32 = 1

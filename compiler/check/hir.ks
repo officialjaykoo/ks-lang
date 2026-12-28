@@ -146,6 +146,10 @@ pub enum Question {
     Lends,
     // .. for a `type` or `enum` of the program: operators and loops have other forms for those of std and the language.
     IsBuiltIn,
+    // .. for one that is no number and no tuple.
+    Shows,
+    // No instance has the form of the body.
+    Prints,
 }
 
 @derive(Copy)

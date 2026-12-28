@@ -127,12 +127,12 @@ impl Checker {
         (block, self.like(node.op, self.add(Op.Local, local, 0, node.ty, there), there))
     }
 
-    fn like(inout self, op: Op, id: u32, at: tree.Node) -> u32 {
+    pub fn like(inout self, op: Op, id: u32, at: tree.Node) -> u32 {
         if op == Op.Checked { self.add(Op.Checked, id, 0, self.ty(id), at) } else { id }
     }
 
     // Whether it may change something that another operand reads.
-    fn may_write(self, id: u32) -> Result[bool, Fail] {
+    pub fn may_write(self, id: u32) -> Result[bool, Fail] {
         let node = self.body.node(id)
         match node.op {
             Op.Call => Ok(true),

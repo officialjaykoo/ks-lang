@@ -70,8 +70,8 @@ def read_dump(path):
             if kind == 'module':
                 program.modules.append(rest[0])
             elif kind == 'error':
-                # The types of closures and functions have numbers, which are others in KS.
-                program.errors.append((rest[0], int(rest[1]), re.sub(r'\b(closure|fn)#\d+', r'\1#', rest[2])))
+                # The types of closures and functions have numbers, which are others in KS. Rust leaves them out in generic bodies.
+                program.errors.append((rest[0], int(rest[1]), re.sub(r'\b(closure|fn)#\d+', r'\1', rest[2])))
             else:
                 state, what, file, start, end = rest
                 program.areas.append((state, what, file, int(start), int(end)))
@@ -109,6 +109,8 @@ def difference(ks, rust):
         is_later = code_of(e) in LATER and any(x[0] != 'done' for x in areas)
         # Job 20: a view of something that ends with the function. It hides nothing.
         is_view = 'message: "cannot return a second-class view of' in text and any(x[0] == 'typed' for x in areas)
+        # Job 21: a lock that is held where it may not be.
+        is_view |= ' is still locked by ' in text and any(x[0] == 'typed' for x in areas)
         is_open[e] = is_later or is_view or any(x[0] == 'open' for x in areas)
         if is_later:
             moved |= {x for x in areas if x[0] != 'done'}
@@ -2284,6 +2286,145 @@ def derive_programs():
     return texts
 
 
+def format_programs():
+    """F-strings with each kind of value and format, right and wrong ones, and what they are written to."""
+    r = random.Random(17)
+
+    # By what can be done with them: any format but a precision, a precision, and only `Show` and `Debug` where nothing is printed.
+    INTS = ['n', 'm', 'u', 'w', 'big', '1', '-7', 'SIZE', 'n + 1', 'twice(n)', 'q.a', 'k', 'q.sum()', 'ts[checked next(&k)].0', 'pairs[checked k].0', 'xs[checked i]', 'f(n)', 's.byte_len()', 'long.3', 'lent.0', 'made().a']
+    FLOATS = ['x', 'y', '1.5', 'x * 2.0', '-x']
+    TEXTS = ['s', 't', 'b', 'c', 'l[checked i]', "'z'", 'true', 'p.s', 'p.t.1', 'own', 'n > 2', 'ts[checked next(&k)].1', 'f\\"{n}{c}\\".to_string()']
+    TUPLES = ['ts[checked i]', 'ts[checked next(&k)]', 'p.t', 'pair', 'long', 'longs[checked next(&k)]', '(n, x)', '(s,)', '(1, (b, 2.5))', 'q.b', 'made().b', 'l2[checked next(&k)]']
+
+    def right_piece(prints):
+        x = r.random()
+        fill = r.choice(['', '', '5', '08', '<4', '>6', '^12', '*^12', '->3'])
+        if x < 0.3:
+            return f'{{{r.choice(INTS)}{r.choice(["", ":" + fill + r.choice(["x", "X", "b", "?"])])}}}'
+        if x < 0.45:
+            return f'{{{r.choice(FLOATS)}{r.choice(["", ":" + fill + r.choice([".2", ".0", "?"])])}}}'
+        if x < 0.65:
+            return f'{{{r.choice(TEXTS)}{r.choice(["", ":" + (fill or "?")])}}}'
+        if x < 0.8:
+            return f'{{{r.choice(TUPLES)}{r.choice(["", ":?"] + ([] if prints else [":" + (fill or "9")]))}}}'
+        return r.choice(['a', ' b ', 'ä€', '\\n', '\\t\\\\', '{{', '}}', ': ', '\\"'] + ([] if prints else ['{q}', '{q:?}', '{q:>9}', '{(q, 1)}', '{made()}']))
+
+    def right_line(i):
+        text = lambda prints: f'f"{"".join(right_piece(prints) for _ in range(r.randint(0, 5)))}"'
+        return r.choice([
+            lambda: f'{r.choice(["to", "own", "p2.s", "p2.at(k)", "l2[checked i]", "l2[checked k]", "l2[checked next(&k)]", "l2[1]", "pairs[checked next(&k)].1"])}.write_format({text(False)})',
+            lambda: f'{r.choice(["io", "io", "real", "ios[checked next(&k)].io"])}.{r.choice(["println", "print", "eprint", "eprintln"])}({text(True)})', lambda: f'let u{i} = {text(False)}.to_string()',
+            lambda: r.choice([f'{r.choice(["long", "longs[checked next(&k)]", "lent.0", "pair"])}.{r.choice(["show", "debug"])}({r.choice(["&to", "&own", "&l2[checked next(&k)]"])})', 'for (j, a) in l.iter().enumerate() { io.println(f"{j}{a}{(j, a)}") }',
+                              'for a in ts { to.write_format(f"{a}{a.1:>4}") }', f'let c{i} = fn(z: i64) => f"{{z}}{{n}}".to_string()', 'io.println("{ n} {} {nope}")']),
+        ])()
+
+    def value(depth=0):
+        part = lambda: value(depth + 1)
+        plain = ['n', 'n', 'm', 'b', 'c', 's', 't', 'x', 'y', 'u', 'w', 'big', 'f', '1', '-7', '1.5', 'true', "'z'", 'SIZE']
+        others = [
+            'p', 'q', 'q.a', 'p.s', 'p.t', 'p.t.0', 'l', 'l[checked i]', 'ts[checked i]', 'ts[checked next(&k)]', 'ts[checked k]', 'ts[checked next(&k)].1', 'o', 'e', 'v', 'pair', 'lent.0', 'lent',
+            'long', 'long.3', '()', 'n + 1', 'n > 2', 'n.wrapping_to_u8()', 'twice(n)', 'q.sum()', 's.len()', 's.byte_len()', 'q.at(1)', 'f(n)', 'nope', 'q.nope', 'if b { n } else { m }',
+            'g', 'xs.iter().sum()', 'f\\"{n}\\".to_string()', 'f\\"{n}\\"', '[1, 2]', 'made()', 'made().t', 'move t', 't.copy()',
+        ]
+        if depth < 2 and r.random() < 0.12:
+            return r.choice([lambda: f'({part()}, {part()})', lambda: f'({part()},)', lambda: f'({part()}, {part()}, {part()})'])()
+        return r.choice(plain if r.random() < 0.6 else others)
+
+    def form():
+        if r.random() < 0.55:
+            return ''
+        fill = r.choice(['', '', '<', '>', '^', '*^', '->', '0<', "'>"])
+        width = r.choice(['', '', '5', '08', '12', '1'])
+        kind = r.choice(['', '', '?', '?', 'x', 'X', 'b', '.2', '.0', '.3'])
+        return f':{fill if width else ""}{width}{kind}' if width or kind else ''
+
+    def text(is_fstr):
+        pieces = []
+        for _ in range(r.randint(0, 5)):
+            x = r.random()
+            if x < 0.65:
+                pieces.append(f'{{{value() if is_fstr else value().replace(chr(92) + chr(34), "")}{form()}}}')
+            elif x < 0.72:
+                pieces.append(r.choice(['{{', '}}', '{{n}}'] if is_fstr else ['{', '}', '{{', '{{n}}', '{ n}', '{}', '{n', '{n} {m}']))
+            else:
+                pieces.append(r.choice(['a', ' b ', 'ä€', '\\n', '\\t\\\\', ' ', "'", ': ', '\\"']))
+        return ('f' if is_fstr else '') + f'"{"".join(pieces)}"'
+
+    def line(i):
+        fstr = lambda: text(r.random() < 0.93)
+        to = r.choice(['to', 'to', 'to', 'own', 'p2.s', 'p2.at(k)', 'l2[checked i]', 'l2[checked k]', 'l2[checked next(&k)]', 'l2[1]', 'l[checked i]', 't', 'pairs[checked next(&k)].1', 'view[checked i]', 'made2()'])
+        io = r.choice(['io'] * 9 + ['one', 'real', 'real', 'real', 'ios[checked next(&k)].io', 'ios[checked i].io'])
+        return r.choice([
+            lambda: f'{to}.write_format({fstr()})', lambda: f'{to}.write_format({fstr()})', lambda: f'{io}.{r.choice(["println", "println", "print", "eprint", "eprintln"])}({fstr()})',
+            lambda: f'{io}.{r.choice(["println", "println", "print", "eprint", "eprintln"])}({fstr()})', lambda: f'let u{i} = f{text(True)[1:]}.to_string()', lambda: f'use_it({text(True)}.to_string().as_str())',
+            lambda: r.choice([
+                f'long.{r.choice(["show", "debug"])}({r.choice(["&to", "&own", "&l2[checked next(&k)]", "&t", "to", "&n", "&to, 1", ""])})', f'lent.{r.choice(["show", "debug"])}(&to)', f'pair.show(&to)', f'longs[checked next(&k)].show(&l2[checked next(&k)])',
+                f'let u{i} = {text(True)}', f'let u{i} = {text(True)}.{r.choice(["len()", "to_string(1)", "as_str()"])}', f'to.write_format({r.choice(["", "s", "n", text(True) + ", 1"])})', f'n.write_format({text(True)})', f'n.println({text(True)})',
+                f'for (j, a) in l.iter().enumerate() {{ io.println(f"{{j}}{{a}}{{(j, a)}}") }}', f'for a in ts {{ to.write_format(f"{{a}}{{a.1:>4}}") }}', f'let c{i} = fn(z: i64) => f"{{z}}{{n}}".to_string()',
+            ]),
+        ])()
+
+    def generic(i):
+        bound = r.choice(['', ': Show', ': Show', ': Debug', ': Show + Debug', ': Copy + Show'])
+        what = r.choice(['x', 'x', 'x', '(x, 1)', 'xs[checked i]', 'x.copy()'])
+        out = r.choice([f'to.write_format(f"a{{{what}{form()}}}{{{what}}}")', f'io.println(f"{{{what}{form()}}} b")', f'use_it(f"{{{what}{form()}}}".to_string().as_str())'])
+        uses = ''.join(f'fn h{i}{k}(io: Io, inout to: String, {a}) {{ g{i}(io, &to, {b}, [{b}][..], 0) }}\n' for k, (a, b) in enumerate(r.sample([('a: i64', 'a'), ('a: Str', 'a'), ('a: Q', 'a'), ('a: (i64, bool)', 'a'), ('a: f64', 'a'), ('a: P2', 'a'), ('a: bool', 'a')], r.randint(0, 3))))
+        return f'fn g{i}[T{bound}](io: Io, inout to: String, x: T, xs: Slice[T], i: usize) {{\n    {out}\n}}\n{uses}'
+
+    texts = {}
+    for i in range(1800):
+        is_right = r.random() < 0.5
+        parts = [generic(n) for n in range(0 if is_right and r.random() < 0.8 else r.choice([0, 0, 0, 1, 2]))]
+        for n in range(r.randint(1, 4)):
+            body = ''.join(f'    {right_line(k) if is_right else line(k)}\n' for k in range(r.randint(1, 2)))
+            parts.append(f'fn a{n}(io: Io, real: BlockingIo, one: One, inout to: String, inout l2: List[String], inout p2: P, l: List[String], n: i64, m: usize, b: bool, c: char, s: Str, t: String, x: f64, y: f32, u: u8, w: i32, big: i128, p: P, q: Q, i: usize) {{\n{FORMAT_LOCALS}{body}}}\n')
+        texts[f'bench/sema/modules/format{i:05}.ks'] = FORMAT_FIXTURE + ''.join(parts) + 'fn main() { }\n'
+    return texts
+
+
+FORMAT_FIXTURE = """comptime let SIZE: i64 = 3
+@derive(Show, Debug, Copy)
+type Q { a: i64, b: (i64, i64) }
+impl Q {
+    fn sum(self) -> i64 { self.a }
+    fn at(self, i: i64) -> i64 { i }
+}
+@derive(Show)
+type P2 { a: String }
+type P { s: String, t: (i64, String), l: List[String] }
+impl P { fn at(inout self, i: usize) -> inout String { self.l[checked i] } }
+@derive(Debug, Eq)
+enum E { A, B(i64) }
+type One { a: i64 }
+type Has { io: BlockingIo }
+fn twice(n: i64) -> i64 { n * 2 }
+fn next(inout n: usize) -> usize {
+    n += 1
+    n
+}
+fn made() -> Q { Q(a: 1, b: (2, 3)) }
+fn made2() -> String { String.new() }
+fn use_it(s: Str) { }
+"""
+
+FORMAT_LOCALS = """    var k = 0usize
+    var own = String.new()
+    let xs = [1, 2, 3]
+    let ts = [(1, "a"), (2, "b"), (3, "c")]
+    let pair = (n, b)
+    let long = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13)
+    let longs = [long, long]
+    let lent = (n, xs[..])
+    let o = Some(n)
+    let e = E.B(n)
+    let v = xs[..]
+    let f = fn(z: i64) => z + n
+    var pairs = [(1, String.new()), (2, String.new())]
+    let view = l2.as_slice()
+    let ios = [Has(io: real), Has(io: real)]
+"""
+
+
 def heads(mutants):
     build()
     os.chdir(parser.ROOT)
@@ -2362,6 +2503,7 @@ def inputs_of(mutants):
     inputs['closures'] = closure_programs()
     inputs['early'] = early_programs()
     inputs['derives'] = derive_programs()
+    inputs['formats'] = format_programs()
     return inputs
 
 

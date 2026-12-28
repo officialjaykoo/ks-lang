@@ -19,6 +19,7 @@ use parse.syntax_errors
 use parse.tree
 use parse.tree.INNER
 use parse.tree.NONE
+use parse.tree.PIECE
 use parse.tree.Part
 use parse.tree.Tree
 
@@ -94,6 +95,11 @@ fn reports(inout p: Parser) -> List[Report] {
 impl File {
     // Where tokens `first..=last` of a part are, as a node has them.
     pub fn span(self, part: Part, first: u32, last: u32, names: Names) -> Span {
+        if first & (INNER | PIECE) == PIECE {
+            let piece = self.tree.node(part, first & (PIECE - 1))
+            let start = self.span(part, piece.first, piece.first, names).start
+            return Span(start: start + self.tree.number(part, piece.b), end: start + self.tree.number(part, piece.b + 1))
+        }
         if first & INNER == 0 {
             return self.tokens.span((part.token + first).to_usize(), (part.token + last).to_usize(), names)
         }

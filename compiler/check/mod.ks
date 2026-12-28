@@ -172,6 +172,8 @@ pub type Tables {
     growing: Set[u32],
     // The names that the `show` and `debug` of `@derive` write.
     pub texts: Map[u32, String],
+    // All of them, for text that is parsed while bodies are checked.
+    pub names: Names,
 }
 
 impl Heads {
@@ -201,13 +203,14 @@ impl Tables {
     }
 
     pub fn new() -> Tables {
-        Tables(private: List.new(), raws: Map.new(), growing: Set.new(), texts: Map.new())
+        Tables(private: List.new(), raws: Map.new(), growing: Set.new(), texts: Map.new(), names: Names.empty())
     }
 
     pub fn fill(inout self, of: decls.Decls, all: Names) {
         if !self.private.is_empty() { return }
         for id in 0..all.len() { self.private.push(all.name(id.wrapping_to_u32()).starts_with("_")) }
         self.raws = raw.table(all)
+        self.names = all.copied()
         for id in 0..of.rows.len().wrapping_to_u32() {
             let row = of.rows[checked id.to_usize()]
             if of.module(row) == STD && row.kind == NodeKind.Enum && all.name(row.name).ends_with("Error") { let _ = self.growing.insert(id) }
