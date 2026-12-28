@@ -125,7 +125,7 @@ pub fn lacking(inout h: Heads, s: Sources, module: u32, ty: u32) -> Result[List[
         // The type arguments have to be `Copy` too, whether there is a value of them or not.
         for i in 0..h.pool.list(part).len() {
             let arg = h.pool.list(part)[checked i]
-            if abilities.is_value(h.pool.item(arg).kind) { continue }
+            if h.is_value_id(arg) { continue }
             if !owns_nothing(&h, s, arg)? { return Ok(List.new()) }
             push_parts(&h, s, arg, &all)?
         }

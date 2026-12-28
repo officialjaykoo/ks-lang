@@ -15,6 +15,8 @@ use check.heads.Heads
 use check.heads.Place
 use check.heads.Sources
 use check.shown_types.push_marks
+use check.reports
+use check.abilities.is_value
 use check.types
 use check.types.Kind
 use parse.tree.NodeKind
@@ -71,6 +73,8 @@ pub enum ErrorKind {
     NoSize,
     NoEnd,
     Endless,
+    // An expression that runs at compile time: `other` is the place in `Early.faults`.
+    InValue,
 }
 
 @derive(Copy)
@@ -126,6 +130,11 @@ impl Heads {
         for i in count..self.errors.len() { if self.errors[i].row == row && self.errors[i].node == node { self.errors[i].from = HIDDEN } }
     }
 
+    // Hides all errors of a row since there were `count`.
+    pub fn hide_from(inout self, count: usize, row: u32) {
+        for i in count..self.errors.len() { if self.errors[i].row == row { self.errors[i].from = HIDDEN } }
+    }
+
     pub fn fail(inout self, s: Sources, at: Place, kind: ErrorKind, node: u32, name: u32, other: u32, ty: u32) -> Result[u32, Fail] {
         if at.is_shown {
             let e = HeadError(from: NONE, to: NONE, kind: kind, row: at.row, node: node, name: name, other: other, ty: ty, fix: NONE, is_of_instance: self.by.is_some())
@@ -171,7 +180,7 @@ impl Heads {
     }
 
     // Whether one of the names in the text of the type is such a name.
-    fn has_name(self, ty: u32, is_one: fn(u32) -> bool) -> bool {
+    pub fn has_name(self, ty: u32, is_one: fn(u32) -> bool) -> bool {
         let item = self.pool.item(ty)
         match item.kind {
             Kind.Fixed => {
@@ -189,10 +198,8 @@ impl Heads {
             Kind.Lent => self.has_name(item.a, is_one),
             Kind.Param => false,
             Kind.Member => self.has_name(item.a, is_one),
-            Kind.CharValue => false,
-            Kind.SmallInt => false,
-            Kind.StrValue => false,
             _ => {
+                if is_value(item.kind) { return false }
                 if item.kind == Kind.Declared && is_one(self.decls.rows[checked item.a.to_usize()].name) { return true }
                 if item.kind == Kind.BoxedFn && is_one(names.BOX) { return true }
                 for part in self.pool.list(item) { if self.has_name(part, is_one) { return true } }
@@ -213,6 +220,8 @@ impl Heads {
     pub fn reports(self, s: Sources, all: Names, move of_impls: List[(usize, Report)], move of_bodies: List[(usize, Report)]) -> List[(usize, Report)] {
         var reports = self.decls.reports(s.program, all)
         for r in of_impls.into_iter() { reports.push(move r) }
+        // The names that are missing outside of functions.
+        var outside = Set[u64].new()
         // Those of generic heads come first, so that an error is about `T` and not about one of its types.
         let count = self.errors.len()
         for i in 0..count {
@@ -225,7 +234,9 @@ impl Heads {
             let row = self.decls.rows[checked e.row.to_usize()]
             let made = self.report(e, s, all)
             if (i + self.first_by_bounds) % count >= self.first_by_bounds && !self.decls.broken.is_empty() && self.says_broken(all, made.message.as_str()) { continue }
-            reports.push(((self.decls.module(row) - 1).to_usize(), self.with_bounds_of(move made, e, s, all)))
+            let module = (self.decls.module(row) - 1).to_usize()
+            if made.code == Code.E0003 && row.kind != NodeKind.Fn { let _ = outside.insert(module.to_u64() << 32u64 | made.span.start.to_u64()) }
+            reports.push((module, self.with_bounds_of(move made, e, s, all)))
         }
         for r in of_bodies.into_iter() { reports.push(move r) }
         // Sorting is stable, so the first one that was found stays in front.
@@ -238,7 +249,8 @@ impl Heads {
             let key = (module, report.span.start, report.span.end)
             if key == last { continue }
             last = key
-            let is_missing = report.code == Code.E0004 || report.code == Code.E0005 || report.message.starts_with("no field") || report.message.starts_with("no variant")
+            let is_missing = report.code == Code.E0004 || report.code == Code.E0005 || report.message.starts_with("no field") || report.message.starts_with("no variant") ||
+                (report.code == Code.E0003 && outside.contains(module.to_u64() << 32u64 | report.span.start.to_u64()))
             if is_missing && !seen.insert(f"{module} {report.message}".to_string()) { continue }
             if report.code == Code.E0005 { has_unknown = true }
             kept.push((module, report))
@@ -265,6 +277,7 @@ impl Heads {
     }
 
     fn report(self, e: HeadError, s: Sources, all: Names) -> Report {
+        if e.kind == ErrorKind.InValue { return reports.report(self.early.faults[checked e.other.to_usize()], self.early.missing[..], self, s, all) }
         let row = self.decls.rows[checked e.row.to_usize()]
         let span = self.span(s, e.row, e.node, all)
         let name = all.name(e.name)

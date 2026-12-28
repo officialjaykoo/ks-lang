@@ -11,10 +11,12 @@ use check.Bodies
 use check.BodyState
 use check.casts
 use check.coherence.Coherence
+use check.early
 use check.decls
 use check.heads.Heads
 use check.heads.Sources
 use check.matches
+use check.mistakes
 use check.mistakes.BodyError
 use check.mistakes.EQUAL
 use check.mistakes.IGNORED
@@ -29,6 +31,27 @@ use parse.tree.NodeKind
 use parse.tree.NONE
 
 comptime let WHAT: Array[Str, 3] = ["type mismatch", "return type mismatch", "argument type mismatch"]
+
+// By the number of an `AtComptime`, which `mistakes.ks` has names for.
+comptime let AT_COMPTIME: Array[Str, 16] = [
+    "comptime evaluation limit exceeded (1000000 steps)", "comptime evaluation limit exceeded (64 nested calls)",
+    "comptime error: borrowed iteration is not supported in `comptime`", "comptime error: `defer`/`errdefer` is not supported at comptime",
+    "comptime error: indexing non-array at comptime", "comptime error: place results are not supported at comptime",
+    "comptime error: cannot write through a place result or closure capture at comptime",
+    "comptime error: expression is not supported at comptime (closures/slices/raw pointers are runtime-only)",
+    "comptime error: non-exhaustive `match`", "comptime error: division by zero", "comptime error: remainder by zero",
+    "comptime error: calling `extern \"C\" fn` is not allowed at compile time", "comptime error: called function body is not available at comptime",
+    "comptime error: unsupported `inout` builtin argument at comptime", "comptime assertion failed", "comptime error: `__abort()` reached at comptime",
+]
+comptime let KNOWN_VALUES: Str = "ensure all values used at comptime are compile-time constants and do not perform I/O or heap allocation"
+
+// Functions with other names in Rust than their own.
+comptime let BUILTINS: Array[(Str, Str), 16] = [
+    ("null", "PtrNull"), ("from_addr", "PtrFromAddr"), ("is_null", "PtrIsNull"), ("addr", "PtrAddr"), ("cast", "PtrCast"), ("read", "PtrRead"),
+    ("write", "PtrWrite"), ("offset", "PtrOffset"), ("__ptr_write", "PtrWriteAt"), ("__mutex_trylock", "MutexTryLock"),
+    ("__atomic_cmpxchg", "AtomicCmpXchg"), ("__rwlock_new", "RwLockNew"), ("__rwlock_read", "RwLockRead"), ("__rwlock_write", "RwLockWrite"),
+    ("__rwlock_free", "RwLockFree"), ("__copies_bits", "TyIsCopy"),
+]
 
 // As Rust names them, from `Add` on.
 comptime let OPERATORS: Array[Str, 18] = [
@@ -254,15 +277,16 @@ fn named_args(e: BodyError, span: Span, h: Heads, s: Sources, all: Names) -> Rep
     if is_right && in_order { made.fixed("remove the names of the arguments", move edits) } else { made }
 }
 
-fn report(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Names) -> Report {
+pub fn report(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Names) -> Report {
     let at = h.spot(s, e.row)
-    let span = s.file(at.which).span(at.part, e.first, e.last, all)
+    // Some errors have no place in Rust.
+    let span = if e.first == NONE { Span(start: 0, end: 0) } else { s.file(at.which).span(at.part, e.first, e.last, all) }
     let start = Span(start: span.start, end: span.start)
     // Not every `other` is a name.
     let (name, other) = (all.name(e.name), if e.other.to_usize() < all.len() { all.name(e.other) } else { "" })
     var (text, hint, ty, ty2) = (String.new(), String.new(), String.new(), String.new())
     if e.ty != types.ERROR && e.kind != Wrong.TooFar && e.kind != Wrong.EmptyRange { h.push_type(e.ty, NONE, s, all, &ty) }
-    if e.ty2 != types.ERROR && e.kind != Wrong.TooFar && e.kind != Wrong.EmptyRange { h.push_type(e.ty2, NONE, s, all, &ty2) }
+    if e.ty2 != types.ERROR && early.has_types(e.kind) { h.push_type(e.ty2, NONE, s, all, &ty2) }
     // What a call calls may have no name.
     let called = if e.name == names.NO_NAME { "fn value" } else { name }
     var code = Code.E0006
@@ -1092,6 +1116,58 @@ fn report(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Names) -
             text.write_format(f"cannot pass immutable `{name}` on as an `inout` place")
             hint.push_str("take the parameter as `inout`, or return `let T`")
         }
+        Wrong.AtComptime => {
+            code = if e.number <= mistakes.CALLS { Code.E0030 } else { Code.E0029 }
+            text.push_str(AT_COMPTIME[checked e.number.to_usize()])
+            hint.push_str(if e.number <= mistakes.CALLS { "check for infinite loops or unbounded recursion inside `comptime` code" } else { KNOWN_VALUES })
+        }
+        Wrong.OutOfArray => {
+            code = Code.E0029
+            text.write_format(f"comptime error: array index {h.pool.int_bits(h.pool.item(e.ty2))} out of bounds (len {e.number})")
+            hint.push_str(KNOWN_VALUES)
+        }
+        Wrong.OutOfTable => {
+            code = Code.E0029
+            text.write_format(f"comptime error: array index {h.pool.int_bits(h.pool.item(e.ty2))} out of bounds for `{name}` (len {e.number})")
+            hint.push_str(KNOWN_VALUES)
+        }
+        Wrong.SaysError => {
+            code = Code.E0029
+            text.write_format(f"comptime error: {h.pool.str_text(h.pool.item(e.ty2))}")
+            hint.push_str(KNOWN_VALUES)
+        }
+        Wrong.RuntimeOnly => {
+            code = Code.E0029
+            text.push_str("comptime error: `")
+            push_builtin(name, &text)
+            text.push_str("` is not allowed at comptime (I/O and raw heap memory are runtime-only)")
+            hint.push_str(KNOWN_VALUES)
+        }
+        Wrong.RuntimeVar => {
+            code = Code.E0029
+            text.write_format(f"comptime error: runtime variable `{name}` cannot be used at comptime")
+            hint.push_str(KNOWN_VALUES)
+        }
+        Wrong.ConstantType => {
+            code = Code.E0029
+            text.write_format(f"comptime error: constant `{name}` has type `{ty}`, expected `{ty2}`")
+            hint.push_str(KNOWN_VALUES)
+        }
+        Wrong.ParamValue => {
+            code = Code.E0029
+            text.write_format(f"comptime parameter `{name}` expects `{ty}`, found `{ty2}`")
+            hint.push_str(KNOWN_VALUES)
+        }
+        Wrong.LengthValue => {
+            code = Code.E0029
+            if e.name == names.NO_NAME {
+                text.push_str("comptime error: `Array` length must evaluate to a non-negative integer")
+            } else {
+                text.write_format(f"comptime error: `Array` length `{name}` must be a non-negative integer")
+            }
+            hint.push_str(KNOWN_VALUES)
+        }
+        Wrong.AppliedName => text.write_format(f"unexpected type application `{name}[...]` as value"),
         Wrong.RequiresBool => text.write_format(f"type mismatch: `requires` needs a `bool`, found `{ty}`"),
         _ => {
             code = Code.E0047
@@ -1121,7 +1197,26 @@ fn report(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Names) -
             }
         }
     }
+    if code == Code.E0029 && names_closure(text.as_str()) {
+        code = Code.E0026
+        hint.clear()
+        hint.push_str(OF_CLOSURES)
+    }
     if hint.is_empty() { Report.new(code, text.as_str(), None, span) } else { Report.hinted(code, text.as_str(), hint.as_str(), span) }
+}
+
+// The name that Rust has for a function which only the compiler knows: `PtrAlloc` for `__ptr_alloc`.
+fn push_builtin(name: Str, inout text: String) {
+    for (known, of) in BUILTINS[..].iter() { if known == name { return text.push_str(of) } }
+    var is_first = true
+    for c in name.chars() {
+        if c == '_' {
+            is_first = true
+            continue
+        }
+        if is_first { text.push(if c >= 'a' && c <= 'z' { (c.to_u32() - 32).try_to_char().unwrap() } else { c }) } else { text.push(c) }
+        is_first = false
+    }
 }
 
 fn names_closure(text: Str) -> bool {

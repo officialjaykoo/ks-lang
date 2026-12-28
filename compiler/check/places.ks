@@ -28,9 +28,16 @@ pub comptime let IS_ELEMENT: u32 = 1
 impl Checker {
     // `a` for `a.b[i].0`.
     pub fn root(self, f: File, id: u32) -> tree.Node {
-        var node = self.node(f, id)
-        while node.kind == NodeKind.Field || node.kind == NodeKind.TupleField || node.kind == NodeKind.Index { node = self.node(f, node.a) }
-        node
+        self.node(f, self.root_id(f, id))
+    }
+
+    fn root_id(self, f: File, id: u32) -> u32 {
+        var at = id
+        loop {
+            let node = self.node(f, at)
+            if self.is_standing(at) || (node.kind != NodeKind.Field && node.kind != NodeKind.TupleField && node.kind != NodeKind.Index) { return at }
+            at = node.a
+        }
     }
 
     // Whether it is `x.copy()` or a part of it. If `x` is `Copy` that is checked as `x`, but what changes is a new value.
@@ -55,7 +62,9 @@ impl Checker {
     }
 
     pub fn local_of(self, f: File, id: u32) -> Option[u32] {
-        let root = self.root(f, id)
+        let at = self.root_id(f, id)
+        if self.is_standing(at) { return Some(self.standing.1) }
+        let root = self.node(f, at)
         if root.kind == NodeKind.Name { self.find_local(root.a) } else { None }
     }
 
@@ -69,6 +78,7 @@ impl Checker {
     // An expression that has to be a place.
     pub fn place_of(inout self, inout h: Heads, s: Sources, f: File, id: u32) -> Result[u32, Fail] {
         let node = self.node(f, id)
+        if self.is_standing(id) { return self.local_place(h, self.standing.1, node) }
         match node.kind {
             NodeKind.Name => {
                 match self.use_local(node.a) {
@@ -107,7 +117,7 @@ impl Checker {
     }
 
     fn part_of_base(inout self, inout h: Heads, s: Sources, f: File, id: u32) -> Result[u32, Fail] {
-        if self.root(f, id).kind == NodeKind.Name { self.place_of(&h, s, f, id) } else { self.expr(&h, s, f, id, NONE) }
+        if self.root(f, id).kind == NodeKind.Name || self.is_standing(self.root_id(f, id)) { self.place_of(&h, s, f, id) } else { self.expr(&h, s, f, id, NONE) }
     }
 
     fn is_deque(self, h: Heads, ty: u32) -> bool {
@@ -172,6 +182,8 @@ impl Checker {
         if base.kind == NodeKind.Name && names.is_primitive(base.a) && self.find_local(base.a).is_none() { return Err(self.wrong_name(Wrong.BuiltInArgs, node, base.a)) }
         let made = self.first_check(&h, s, f, node.a, NONE)?
         let ty = self.ty(made)
+        // Rust looks for a place, which a `comptime` parameter is not.
+        if base.kind == NodeKind.Name && self.op(made) == Op.Value && h.pool.item(ty).kind == Kind.Array { return Err(self.wrong_name(Wrong.Undefined, base, base.a)) }
         let of = self.element(h, made)
         let item = h.pool.item(ty)
         let is_list = item.kind == Kind.Declared && item.a == self.std.list
@@ -308,7 +320,8 @@ impl Checker {
         let base = self.node(f, node.a)
         let at = self.place()
         if base.kind == NodeKind.Name && self.names_module(h, base.a) {
-            let _ = h.find_constant(s, at, id, node.b, base.a)?
+            let known = self.named_value(&h, s, f, id, node.b, base.a, node)?
+            if known != NONE { return Ok(known) }
             let found = h.find_fn(s, at, id, node.b, base.a)?
             if found != NONE {
                 let made = self.fn_value(&h, s, node, found, want)?

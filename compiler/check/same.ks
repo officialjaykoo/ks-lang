@@ -15,24 +15,14 @@ use check.hir.Op
 use check.mistakes
 use check.mistakes.BodyError
 use check.mistakes.Wrong
+use check.numbers
 use check.types
 use check.types.Kind
 use parse.files
 use parse.files.File
-use parse.lexer.StrLit
 use parse.tree
 use parse.tree.NodeKind
 use parse.tree.NONE
-
-// The bits of an integer of this type, cut off as the type does, with the sign in all upper ones.
-fn wrapped(bits: u128, ty: u32) -> u128 {
-    let rest = (128u32 - exprs.int_width(ty)).to_u128()
-    if exprs.is_signed(ty) { ((bits << rest).wrapping_to_i128() >> rest.wrapping_to_i128()).wrapping_to_u128() } else { bits << rest >> rest }
-}
-
-fn is_less(a: u128, b: u128, ty: u32) -> bool {
-    if exprs.is_signed(ty) { a.wrapping_to_i128() < b.wrapping_to_i128() } else { a < b }
-}
 
 impl Checker {
     // A node without the `checked` in front.
@@ -135,7 +125,7 @@ impl Checker {
         let is_true = op == Op.EqualTo || op == Op.LessEq || op == Op.GreaterEq
         if !is_true && op != Op.NotEqual && op != Op.Less && op != Op.Greater { return Ok(()) }
         // A float is not equal to itself if it is NaN.
-        if !exprs.is_int(self.ty(l)) || !self.is_place(l) || !self.is_place(r) || !self.is_same_place(h, f, l, r) { return Ok(()) }
+        if self.is_instance || !exprs.is_int(self.ty(l)) || !self.is_place(l) || !self.is_place(r) || !self.is_same_place(h, f, l, r) { return Ok(()) }
         var e = BodyError.new(Wrong.ComparedWithItself, at.first, at.last)
         e.number = if is_true { 1 } else { 0 }
         Err(self.fail(e))
@@ -143,7 +133,8 @@ impl Checker {
 
     pub fn check_shift(inout self, inout h: Heads, f: File, ty: u32, written: tree.Node, amount: u32) -> Result[(), Fail] {
         let bits = exprs.int_width(ty)
-        if bits == 0 { return Ok(()) }
+        // In another instance it can be right.
+        if bits == 0 || self.is_instance { return Ok(()) }
         match self.int_value(h, f, amount) {
             Some(by) => {
                 if by >= 0 && by < bits.to_i128() { return Ok(()) }
@@ -167,6 +158,7 @@ impl Checker {
             // The length of an array.
             Op.Value => {
                 let item = h.pool.item(node.a)
+                if self.varies { return None }
                 if item.kind != Kind.SmallInt && item.kind != Kind.BigInt { return None }
                 h.pool.int_bits(item).wrapping_to_i128()
             }
@@ -184,12 +176,12 @@ impl Checker {
     }
 
     // The value of a condition that has only literals in it, if that is known.
-    pub fn known_bool(self, f: File, id: u32) -> Option[bool] {
-        if !self.is_literal(id) { return None }
-        Some(self.value(f, id)? != 0)
+    pub fn known_bool(self, h: Heads, f: File, id: u32) -> Option[bool] {
+        if !self.is_literal(h, id) { return None }
+        Some(self.value(h, f, id)? != 0)
     }
 
-    fn is_literal(self, id: u32) -> bool {
+    fn is_literal(self, h: Heads, id: u32) -> bool {
         let node = self.body.node(id)
         match node.op {
             Op.Bool => true,
@@ -198,144 +190,50 @@ impl Checker {
             Op.Char => true,
             Op.Str => true,
             Op.Unit => true,
-            Op.CallBuiltin => self.is_sort_kind(node.a),
-            Op.Checked => self.is_literal(node.a),
-            Op.Neg => self.is_literal(node.a),
-            Op.Not => self.is_literal(node.a),
-            Op.Cast => self.is_literal(node.a),
-            Op.WrappingCast => self.is_literal(node.a),
-            Op.TruncatedCast => self.is_literal(node.a),
-            _ => is_binary(node.op) && self.is_literal(node.a) && self.is_literal(node.b),
+            // No tuples and the like.
+            Op.Value => is_scalar(h.pool.item(node.a).kind),
+            Op.CallBuiltin => h.is_sort_kind(node.a),
+            Op.Checked => self.is_literal(h, node.a),
+            Op.Neg => self.is_literal(h, node.a),
+            Op.Not => self.is_literal(h, node.a),
+            Op.Cast => self.is_literal(h, node.a),
+            Op.WrappingCast => self.is_literal(h, node.a),
+            Op.TruncatedCast => self.is_literal(h, node.a),
+            _ => is_binary(node.op) && self.is_literal(h, node.a) && self.is_literal(h, node.b),
         }
     }
 
-    // The bits of what `is_literal` and no float.
-    fn value(self, f: File, id: u32) -> Option[u128] {
+    // The value of what `is_literal`, as `numbers.ks` has it. `None` for text and for what has no result.
+    fn value(self, h: Heads, f: File, id: u32) -> Option[u128] {
         let node = self.body.node(self.bare(id))
         match node.op {
             Op.Bool => return Some(node.a.to_u128()),
             Op.Char => return Some(node.a.to_u128()),
             Op.Int => return Some(self.int_lit(f, node.last).value),
+            Op.Float => return Some(numbers.of_float(self.float_lit(f, node.last).value, node.ty)),
+            Op.Value => {
+                let item = h.pool.item(node.a)
+                if item.kind == Kind.Float { return Some(h.pool.float_bits(item).to_u128()) }
+                return if item.kind == Kind.SmallInt || item.kind == Kind.BigInt { Some(h.pool.int_bits(item)) } else { None }
+            }
             Op.CallBuiltin => return Some(self.body.number(node.b + 2).to_u128()),
-            Op.Neg => return if exprs.is_int(node.ty) { Some(wrapped(0u128 - self.value(f, node.a)?, node.ty)) } else { None },
+            Op.Neg => {
+                let bits = self.value(h, f, node.a)?
+                return Some(if exprs.is_int(node.ty) { numbers.wrapped(0u128 - bits, node.ty) } else { numbers.of_float(-numbers.to_float(bits), node.ty) })
+            }
             Op.Not => {
-                let bits = self.value(f, node.a)?
-                return Some(if node.ty == types.BOOL { 1 - bits } else { wrapped(!bits, node.ty) })
+                let bits = self.value(h, f, node.a)?
+                return Some(if node.ty == types.BOOL { 1 - bits } else { numbers.wrapped(!bits, node.ty) })
             }
             _ => {}
         }
-        if node.op == Op.Cast || node.op == Op.WrappingCast || node.op == Op.TruncatedCast { return self.cast_value(f, node) }
+        if node.op == Op.Cast || node.op == Op.WrappingCast || node.op == Op.TruncatedCast { return numbers.cast(self.value(h, f, node.a)?, self.ty(node.a), node.ty) }
         if !is_binary(node.op) { return None }
-        let ty = self.ty(node.a)
-        if exprs.is_float(ty) {
-            let (a, b) = (self.float_value(f, node.a)?, self.float_value(f, node.b)?)
-            return match node.op {
-                Op.EqualTo => Some(if a == b { 1 } else { 0 }),
-                Op.NotEqual => Some(if a != b { 1 } else { 0 }),
-                Op.Less => Some(if a < b { 1 } else { 0 }),
-                Op.LessEq => Some(if a <= b { 1 } else { 0 }),
-                Op.Greater => Some(if a > b { 1 } else { 0 }),
-                Op.GreaterEq => Some(if a >= b { 1 } else { 0 }),
-                _ => None,
-            }
-        }
-        let a = self.value(f, node.a)?
+        let a = self.value(h, f, node.a)?
         if node.op == Op.And && a == 0 { return Some(0) }
         if node.op == Op.Or && a != 0 { return Some(1) }
-        let b = self.value(f, node.b)?
-        if ty == types.BOOL && (node.op == Op.Less || node.op == Op.LessEq || node.op == Op.Greater || node.op == Op.GreaterEq) { return None }
-        let truth = match node.op {
-            Op.And => b != 0,
-            Op.Or => b != 0,
-            Op.EqualTo => a == b,
-            Op.NotEqual => a != b,
-            Op.Less => is_less(a, b, ty),
-            Op.LessEq => !is_less(b, a, ty),
-            Op.Greater => is_less(b, a, ty),
-            Op.GreaterEq => !is_less(a, b, ty),
-            _ => {
-                if !exprs.is_int(ty) && ty != types.BOOL { return None }
-                return self.calculated(node.op, a, b, ty)
-            }
-        }
-        Some(if truth { 1 } else { 0 })
-    }
-
-    fn cast_value(self, f: File, node: hir.Node) -> Option[u128] {
-        let from = self.ty(node.a)
-        if !exprs.is_float(from) {
-            let bits = self.value(f, node.a)?
-            return Some(if exprs.is_int(node.ty) { wrapped(bits, node.ty) } else { bits })
-        }
-        if !exprs.is_int(node.ty) { return None }
-        let value = self.float_value(f, node.a)?
-        let rest = 128u32 - exprs.int_width(node.ty)
-        // It stops at the limits.
-        if !exprs.is_signed(node.ty) {
-            let (bits, most) = (value.truncated_to_u128(), !0u128 >> rest.to_u128())
-            return Some(if bits > most { most } else { bits })
-        }
-        let most = (!0u128 >> (rest + 1).to_u128()).wrapping_to_i128()
-        let bits = value.truncated_to_i128()
-        Some((if bits > most { most } else if bits < -most - 1 { -most - 1 } else { bits }).wrapping_to_u128())
-    }
-
-    fn calculated(self, op: Op, a: u128, b: u128, ty: u32) -> Option[u128] {
-        if ty == types.BOOL {
-            return match op {
-                Op.BitAnd => Some(a & b),
-                Op.BitOr => Some(a | b),
-                Op.BitXor => Some(a ^ b),
-                _ => None,
-            }
-        }
-        let is_signed = exprs.is_signed(ty)
-        let shift = b & (exprs.int_width(ty) - 1).to_u128()
-        if (op == Op.Div || op == Op.Rem) && b == 0 { return None }
-        // The smallest number by -1.
-        let wraps = is_signed && b == !0u128
-        Some(wrapped(match op {
-            Op.Add => a + b,
-            Op.Sub => a - b,
-            Op.Mul => a * b,
-            Op.Div => if wraps { 0u128 - a } else if is_signed { (a.wrapping_to_i128() / checked b.wrapping_to_i128()).wrapping_to_u128() } else { a / checked b },
-            Op.Rem => if wraps { 0u128 } else if is_signed { (a.wrapping_to_i128() % checked b.wrapping_to_i128()).wrapping_to_u128() } else { a % checked b },
-            Op.BitAnd => a & b,
-            Op.BitOr => a | b,
-            Op.BitXor => a ^ b,
-            Op.Shl => a << shift,
-            Op.Shr => if is_signed { (a.wrapping_to_i128() >> shift.wrapping_to_i128()).wrapping_to_u128() } else { a >> shift },
-            _ => return None,
-        }, ty))
-    }
-
-    fn float_value(self, f: File, id: u32) -> Option[f64] {
-        let node = self.body.node(self.bare(id))
-        if node.op == Op.Cast && !exprs.is_float(self.ty(node.a)) {
-            let bits = self.value(f, node.a)?
-            // Straight to `f32`: through `f64` it would be rounded twice.
-            let is_signed = exprs.is_signed(self.ty(node.a))
-            return Some(if node.ty == types.F64 {
-                if is_signed { bits.wrapping_to_i128().to_f64() } else { bits.to_f64() }
-            } else {
-                (if is_signed { bits.wrapping_to_i128().to_f32() } else { bits.to_f32() }).to_f64()
-            })
-        }
-        let value = match node.op {
-            Op.Cast => self.float_value(f, node.a)?,
-            Op.WrappingCast => self.float_value(f, node.a)?,
-            Op.TruncatedCast => self.float_value(f, node.a)?,
-            Op.Float => self.float_lit(f, node.last).value,
-            Op.Neg => -self.float_value(f, node.a)?,
-            Op.Add => self.float_value(f, node.a)? + self.float_value(f, node.b)?,
-            Op.Sub => self.float_value(f, node.a)? - self.float_value(f, node.b)?,
-            Op.Mul => self.float_value(f, node.a)? * self.float_value(f, node.b)?,
-            Op.Div => self.float_value(f, node.a)? / self.float_value(f, node.b)?,
-            Op.Rem => self.float_value(f, node.a)? % self.float_value(f, node.b)?,
-            _ => return None,
-        }
-        // Rounded twice, a result is the same as calculated with 32 bits.
-        Some(if node.ty == types.F32 { value.to_f32().to_f64() } else { value })
+        let b = self.value(h, f, node.b)?
+        if node.op == Op.And || node.op == Op.Or { Some(b) } else { numbers.calculated(node.op, a, b, self.ty(node.a)) }
     }
 
     // `cond` was false when a condition in `rest`, the `else` of its `if`, is tested. So the same condition there is false too,
@@ -395,8 +293,11 @@ impl Checker {
     fn is_same(self, h: Heads, f: File, x: u32, y: u32) -> bool {
         let (left, right) = (self.bare(x), self.bare(y))
         let (a, b) = (self.body.node(left), self.body.node(right))
-        if a.ty != b.ty || a.op != b.op { return false }
+        if a.ty != b.ty { return false }
+        // A constant and its value are the same.
+        if a.op != b.op { return (a.op == Op.Value || b.op == Op.Value) && self.is_number(left) && self.is_number(right) && self.has_same_value(h, f, left, right) }
         match a.op {
+            Op.Value => a.a == b.a && is_scalar(h.pool.item(a.a).kind),
             Op.Int => self.int_lit(f, a.last).value == self.int_lit(f, b.last).value,
             Op.Float => self.float_lit(f, a.last).value == self.float_lit(f, b.last).value,
             Op.Bool => a.a == b.a,
@@ -421,6 +322,18 @@ impl Checker {
         }
     }
 
+    fn has_same_value(self, h: Heads, f: File, a: u32, b: u32) -> bool {
+        match (self.value(h, f, a), self.value(h, f, b)) {
+            (Some(x), Some(y)) => x == y,
+            _ => false,
+        }
+    }
+
+    fn is_number(self, id: u32) -> bool {
+        let op = self.op(id)
+        op == Op.Int || op == Op.Float || op == Op.Value
+    }
+
     // The length of something of std, or a function of std from text to text or a length, or that compares two texts.
     fn is_plain_call(self, h: Heads, call: hir.Node) -> bool {
         let row = h.decls.rows[checked h.pool.item(call.a).a.to_usize()]
@@ -436,17 +349,13 @@ impl Checker {
         true
     }
 
-    pub fn str_lit(self, f: File, token: u32) -> StrLit {
-        if token & tree.INNER != 0 { return f.inner.strs[checked f.inner.list[checked files.inner_index(self.part, token)].value.to_usize()] }
-        f.tokens.strs[checked f.tokens.list[checked (self.part.token + token).to_usize()].value.to_usize()]
-    }
-
     fn is_same_text(self, f: File, a: u32, b: u32) -> bool {
-        let (x, y) = (self.str_lit(f, a), self.str_lit(f, b))
-        let left = if a & tree.INNER != 0 { f.inner.str_text(x, f.src.as_str()) } else { f.tokens.str_text(x, f.src.as_str()) }
-        let right = if b & tree.INNER != 0 { f.inner.str_text(y, f.src.as_str()) } else { f.tokens.str_text(y, f.src.as_str()) }
-        left == right
+        files.text_at(f, self.part, a) == files.text_at(f, self.part, b)
     }
+}
+
+fn is_scalar(kind: Kind) -> bool {
+    kind == Kind.SmallInt || kind == Kind.BigInt || kind == Kind.Float || kind == Kind.StrValue
 }
 
 pub fn is_binary(op: Op) -> bool {

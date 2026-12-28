@@ -5,13 +5,17 @@
 
 use std::path::PathBuf;
 use std::process::{Command, Output};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 fn ksc(args: &[&str], dir: &PathBuf) -> Output {
     Command::new(env!("CARGO_BIN_EXE_ksc")).current_dir(dir).args(args).output().expect("run ksc")
 }
 
 fn folder(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("ks_settled_{name}_{}", std::process::id()));
+    // Two tests that run at the same time may have cases of one name.
+    static COUNT: AtomicUsize = AtomicUsize::new(0);
+    let number = COUNT.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("ks_settled_{name}_{}_{number}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir

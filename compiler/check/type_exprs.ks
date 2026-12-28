@@ -1,7 +1,6 @@
 // Type expressions: the type that a node of the tree stands for, with the arguments that are written there.
 
 use base.names
-use check.abilities.is_value
 use check.abilities.is_view
 use check.attributes.argument
 use check.bounds
@@ -18,6 +17,8 @@ use check.sizes.Size
 use check.substs.Subst
 use check.types
 use check.types.Kind
+use check.mistakes.BodyError
+use check.mistakes.Wrong
 use parse.files.File
 use parse.tree
 use parse.tree.Node
@@ -124,10 +125,29 @@ impl Heads {
                 number += 1
             }
             let kind = self.decls.rows[checked row.to_usize()].kind
+            if kind == NodeKind.Fn && name != names.IO {
+                let behind = self.value_param(file, part, row, name)
+                if behind != NONE { return (row, number + behind) }
+            }
             if kind != NodeKind.Fn && kind != NodeKind.AssocType { return (NONE, 0) }
             row = self.decls.rows[checked row.to_usize()].owner
         }
         (NONE, 0)
+    }
+
+    // The place of a parameter `comptime name: T` behind the written ones, or `NONE`.
+    fn value_param(self, file: File, part: Part, id: u32, name: u32) -> u32 {
+        let (from, count) = file.tree.inside(part, file.tree.declaration(part))
+        var (values, found) = (0u32, NONE)
+        for p in 0..count {
+            let param = file.tree.node(part, file.tree.number(part, from + p))
+            if param.kind != NodeKind.ComptimeParam { continue }
+            if param.a == name && found == NONE { found = values }
+            values += 1
+        }
+        if found == NONE { return NONE }
+        for p in 0..count { if self.is_io(file, part, file.tree.node(part, file.tree.number(part, from + p)), id) { found += 1 } }
+        found
     }
 
     // The type that a node stands for.
@@ -333,26 +353,50 @@ impl Heads {
     fn length(inout self, s: Sources, file: File, at: Place, id: u32) -> Result[u32, Fail] {
         let node = file.tree.node(at.part, id)
         if node.kind == NodeKind.ConstInt { return Ok(self.pool.int(types.USIZE, tree.join_u64(node.a, node.b).to_u128())) }
-        // Expressions have to run.
-        if !is_type_node(node.kind) { return Err(Fail.Open) }
+        if !is_type_node(node.kind) {
+            let (_, value) = self.evaluate(s, at, id, types.USIZE)?
+            return self.length_of(at, id, node, value, names.NO_NAME)
+        }
         if node.kind == NodeKind.NameType {
             if node.b == names.NO_NAME {
                 let param = self.param(s, file, at, node.a)
-                if param != NONE { return Ok(param) }
+                if param != NONE { return if self.is_value_id(param) { self.length_of(at, id, node, param, node.a) } else { Ok(param) } }
             }
-            let _ = self.find_constant(s, at, id, node.a, node.b)?
+            let row = self.find_constant(s, at, id, node.a, node.b)?
+            match self.constant_of(s, row)? {
+                Some((_, value)) => return self.length_of(at, id, node, value, node.a),
+                None => {}
+            }
         }
         self.fail(s, at, ErrorKind.Length, id, node.a, NONE, types.ERROR)
+    }
+
+    // The value as the length of an array. `name` is what it is called, or `NO_NAME` for an expression.
+    fn length_of(inout self, at: Place, id: u32, node: Node, value: u32, name: u32) -> Result[u32, Fail] {
+        match self.as_length(value) {
+            Some(length) => Ok(length),
+            None => {
+                var e = BodyError.new(Wrong.LengthValue, node.first, node.last)
+                e.name = name
+                Err(self.fault(at, id, e))
+            }
+        }
     }
 
     // An argument of a declaration: a type, or a value.
     pub fn argument(inout self, s: Sources, file: File, at: Place, id: u32) -> Result[u32, Fail] {
         let node = file.tree.node(at.part, id)
         if node.kind == NodeKind.ConstInt { return Ok(self.pool.int(types.USIZE, tree.join_u64(node.a, node.b).to_u128())) }
-        if !is_type_node(node.kind) { return Err(Fail.Open) }
+        if !is_type_node(node.kind) { return Ok(self.evaluate(s, at, id, NONE)?.1) }
         if node.kind == NodeKind.NameType && !(node.b == names.NO_NAME && self.param(s, file, at, node.a) != NONE) {
             let is_member = node.b != names.NO_NAME && (node.b == names.SELF_TYPE || self.param(s, file, at, node.b) != NONE)
-            if !is_member { let _ = self.find_constant(s, at, id, node.a, node.b)? }
+            if !is_member {
+                let row = self.find_constant(s, at, id, node.a, node.b)?
+                match self.constant_of(s, row)? {
+                    Some((_, value)) => return Ok(value),
+                    None => {}
+                }
+            }
         }
         let ty = self.resolve(s, file, at, id)?
         let marks = if node.kind == NodeKind.FnType { file.tree.number(at.part, node.a) } else { 0 }
@@ -421,7 +465,7 @@ impl Heads {
             let arg = self.parts[checked number]
             number += 1
             let is_param = self.pool.item(arg).kind == Kind.Param
-            if generic.kind == NodeKind.ComptimeGeneric { has_bounds = true } else if is_value(self.pool.item(arg).kind) { return Err(Fail.Open) }
+            if generic.kind == NodeKind.ComptimeGeneric { has_bounds = true } else if self.is_value_id(arg) { return Err(Fail.Open) }
             if self.has_param(arg) {
                 has_params = true
                 if !is_param { grows = true }
@@ -434,7 +478,7 @@ impl Heads {
                     }
                     has_second = true
                 }
-            } else if !is_value(self.pool.item(arg).kind) && self.is_second_class(s, arg)? {
+            } else if !self.is_value_id(arg) && self.is_second_class(s, arg)? {
                 has_second = true
             }
         }

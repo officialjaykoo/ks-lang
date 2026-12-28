@@ -49,7 +49,7 @@ impl Checker {
         let of = if number < 8 { names.ADD + number } else if number < 10 { names.SHL + number - 8 } else if number < 12 { names.EQ } else { names.ORD }
         let name = if number < 10 { of - names.ADD + names.ADD_METHOD } else if number < 12 { names.EQ_METHOD } else { names.LT_METHOD }
         // `a > b` is `b < a`, and `a <= b` is `!(b < a)`. With a literal first, `Str.eq` is two compares.
-        let swaps = number == 13 || number == 14 || (of == names.EQ && ty == types.STR && self.op(r) == Op.Str)
+        let swaps = number == 13 || number == 14 || (of == names.EQ && ty == types.STR && (self.op(r) == Op.Str || self.op(r) == Op.Value))
         let args = if swaps { [r, l] } else { [l, r] }
         let made = self.trait_call(&h, s, id, h.decls.std_item(of), name, ty, args[..], node)?
         if made == NONE {

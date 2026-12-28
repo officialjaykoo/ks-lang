@@ -171,8 +171,8 @@ impl Checker {
                     }
                 } else if n.qualifier == names.NO_NAME && n.name >= names.SLICE && n.name <= names.STR_TYPE {
                     if n.name == names.STR_TYPE - 1 { return self.ptr_function(&h, s, f, c, n) }
-                    // `Simd` and `Mask`.
-                    return Err(Fail.Open)
+                    // `Simd` and `Mask`. The others have no functions with arguments here.
+                    if n.name > names.SLICE + 2 { return Err(Fail.Open) }
                 }
             }
             None => {}
@@ -252,7 +252,7 @@ impl Checker {
         let method = Method(row: row, of: NONE, imp: h.decls.rows[checked row.to_usize()].owner, own: NONE)
         self.check_method(&h, s, f, c, method, ty)?
         if has_self(h, s, row) { return Err(self.no_function(node, c.name, head, ty)) }
-        if calls.has_later_params(h, s, row) || has_own_params(h, s, row) { return Err(Fail.Open) }
+        if has_own_params(h, s, row) { return Err(Fail.Open) }
         let types = self.waiting.len()
         lookup.push_types(&h, s, method, ty, &self.waiting)?
         let made = self.finish_call(&h, s, f, c, method, ty, types, None, NONE)?
@@ -286,7 +286,7 @@ impl Checker {
         if id == NONE || has_self(h, s, id) { return Ok(None) }
         if h.decls.module(h.decls.rows[checked row.to_usize()]) == STD && c.name == names.NEW { self.check_makes_io(h, s, f, c, row)? }
         var method = Method(row: id, of: NONE, imp: h.decls.rows[checked id.to_usize()].owner, own: NONE)
-        if calls.has_later_params(h, s, id) || h.fn_params(s, id) > 0 { return Err(Fail.Open) }
+        if h.fn_params(s, id) > 0 { return Err(Fail.Open) }
         let (before, base) = (self.counts(), self.waiting.len())
         let count = calls.type_params(h, s, row)
         let is_inferred = n.count == 0 && count > 0
@@ -317,7 +317,7 @@ impl Checker {
         let name = h.decls.rows[checked of.to_usize()].name
         if name != names.BLOCKING_IO && name != names.IOCP_IO { return Ok(()) }
         let row = h.decls.rows[checked self.body.row.to_usize()]
-        if row.owner == NONE && ((row.name == names.MAIN && self.module == 1) || h.has_attribute(s, self.body.row, names.TEST)) {
+        if self.flags & check.IN_EARLY == 0 && row.owner == NONE && ((row.name == names.MAIN && self.module == 1) || h.has_attribute(s, self.body.row, names.TEST)) {
             self.makes_io = true
             return Ok(())
         }
@@ -341,9 +341,9 @@ impl Checker {
         let by = lookup.subst(h, method, ty)
         let (own, peeked) = self.type_args(&h, s, f, self.node(f, c.id), of, by, calls.Written(types_from: c.types_from, types: c.types, from: c.from, count: c.count), want)?
         // What the result is then is not known here.
-        method.own = own
+        method.own = self.value_args(&h, s, f, self.node(f, c.id), c.name, method.row, of.skip, own, by, c.from, c.count)?
         let (written, hidden) = h.own_params(s, method.row)
-        if self.lends(&h, s, own, written + hidden)? { self.check_lent(&h, s, method.row, own, lookup.subst(h, method, ty))? }
+        if self.lends(&h, s, own, written + hidden)? { self.check_lent(&h, s, method.row, method.own, lookup.subst(h, method, ty))? }
         Ok(peeked)
     }
 
@@ -484,7 +484,8 @@ impl Checker {
             _ => {}
         }
         if method.row != NONE {
-            if calls.has_later_params(h, s, method.row) { return Err(Fail.Open) }
+            // Rust knows such parameters only without a trait.
+            if h.value_params(s, method.row) > 0 && (method.of != NONE || h.is_of_trait(s, method.row)) { return Err(Fail.Open) }
             if self.has_columns(h, s, ty) && !is_own && !(c.name == names.LEN || (c.name >= names.IS_EMPTY && c.name <= names.WITH_CAPACITY)) { return Err(Fail.Open) }
             if has_self(h, s, method.row) { return self.call_on(&h, s, f, c, method, ty, made, before, want) }
             // It belongs to the type.
@@ -630,6 +631,7 @@ impl Checker {
         let start = self.end_list(base)
         self.waiting.truncate(types)
         let callee = method_item(&h, method, ty, c.name)
+        self.note_use(&h, s, callee)
         Ok(self.add(Op.Call, callee, start, result, node))
     }
 
@@ -779,7 +781,7 @@ fn has_self(h: Heads, s: Sources, row: u32) -> bool {
 // Whether a method has type parameters of its own, also as `io: Io`.
 fn has_own_params(h: Heads, s: Sources, row: u32) -> bool {
     let (written, hidden) = h.own_params(s, row)
-    written + hidden + h.fn_params(s, row) > 0
+    written + hidden + h.value_params(s, row) + h.fn_params(s, row) > 0
 }
 
 // Whether the type of an impl has the parameters of the impl as its arguments, in their order.

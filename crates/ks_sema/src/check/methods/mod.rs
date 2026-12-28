@@ -1509,7 +1509,12 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             let view = Expr { kind, span: base.span };
             return self.check_method_call(&view, &format!("{OF_STD}{method}"), &[], &[], None, span);
         }
-        self.check_place(base)?;
+        // A constant is no place.
+        if self.is_place_expr(base)? {
+            self.check_place(base)?;
+        } else {
+            self.check_expr(base, None)?;
+        }
         let (kind, ty) = match method {
             "len" => (HirExprKind::UsizeLit(len as u64), Ty::Usize),
             _ => (HirExprKind::BoolLit(len == 0), Ty::Bool),

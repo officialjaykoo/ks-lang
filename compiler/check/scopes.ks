@@ -11,21 +11,22 @@ use check.heads.is_known
 use check.heads.is_type
 use check.heads.Place
 use check.heads.Sources
+use check.heads.State
 use check.types
 use parse.tree.NodeKind
 use parse.tree.NONE
 
 impl Heads {
-    // Fails if the name is a constant, whose value is not known yet, or if it is wrong.
+    // Fails if the constant is wrong, or if its value is not known.
     pub fn find_constant(inout self, s: Sources, at: Place, id: u32, name: u32, qualifier: u32) -> Result[u32, Fail] {
         var found = NONE
         if qualifier != names.NO_NAME {
             let module = self.module_of(s, at, id, name, qualifier)?
-            if module == NONE { return Ok(0) }
+            if module == NONE { return Ok(NONE) }
             found = self.decls.item(module, name)
-            if found == NONE || self.decls.rows[checked found.to_usize()].kind != NodeKind.ComptimeLet { return Ok(0) }
+            if found == NONE || self.decls.rows[checked found.to_usize()].kind != NodeKind.ComptimeLet || !self.has_value(found) { return Ok(NONE) }
             if !self.is_visible(at, found) { return self.fail(s, at, ErrorKind.Private, id, name, found, types.ERROR) }
-            return Err(Fail.Open)
+            return Ok(found)
         }
         found = self.decls.item(at.module, name)
         if found == NONE {
@@ -34,7 +35,14 @@ impl Heads {
                 _ => {}
             }
         }
-        if found != NONE && self.decls.rows[checked found.to_usize()].kind == NodeKind.ComptimeLet { Err(Fail.Open) } else { Ok(0) }
+        if found != NONE && self.decls.rows[checked found.to_usize()].kind == NodeKind.ComptimeLet { Ok(found) } else { Ok(NONE) }
+    }
+
+    // Whether a constant is there: one of std always is, and nobody can name another one before its turn.
+    fn has_value(self, row: u32) -> bool {
+        if self.decls.module(self.decls.rows[checked row.to_usize()]) == STD || !self.early.is_ready { return true }
+        let state = self.state(row)
+        state != State.New && state != State.Running && state != State.Wrong
     }
 
     pub fn is_visible(self, at: Place, row: u32) -> bool {

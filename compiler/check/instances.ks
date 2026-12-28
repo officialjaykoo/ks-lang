@@ -11,7 +11,6 @@
 
 use base.names
 use check.abilities.Answer
-use check.Bodies
 use check.BodyState
 use check.Checker
 use check.closures
@@ -32,6 +31,7 @@ use check.mistakes.Wrong
 use check.sizes.Size
 use check.substs.Subst
 use check.types
+use check.values
 use check.types.Kind
 use parse.tree
 use parse.tree.NodeKind
@@ -49,7 +49,7 @@ pub type Instance {
     depth: u32,
     rises: u32,
     // The row of the function whose body it has.
-    row: u32,
+    pub row: u32,
 }
 
 // How often a function may need itself with types that are deeper than all before. With `(T, T)` they double each time.
@@ -61,42 +61,50 @@ pub type Instances {
     pub places: Map[u32, u32],
     // The functions with E0064.
     endless: Set[u32],
+    // Those that take a function and have shown their errors with one.
+    shown: Set[u32],
 }
 
 impl Instances {
     pub fn new() -> Instances {
-        Instances(list: List.new(), places: Map.new(), endless: Set.new())
+        Instances(list: List.new(), places: Map.new(), endless: Set.new(), shown: Set.new())
     }
 }
 
-pub fn check(inout c: Checker, inout h: Heads, s: Sources, inout found: Bodies) {
-    for i in 0..found.bodies.len() {
-        let row = found.bodies[checked i].row
-        if h.is_alone(s, row) { reach_all(&c, &h, s, &found, i, NONE) }
+pub fn check(inout c: Checker, inout h: Heads, s: Sources) {
+    for i in 0..h.code.bodies.len() {
+        let row = h.code.bodies[checked i].row
+        if h.is_alone(s, row) { reach_all(&c, &h, s, i, NONE) }
+    }
+    for i in 0..h.code.wanted.len() {
+        let item = h.code.wanted[checked i]
+        reach(&c, &h, s, item, NONE)
     }
     var next = 0usize
-    next = make_all(&c, &h, s, &found, next)
+    next = make_all(&c, &h, s, next)
     // Those with parameters in their arguments, only to see that they end.
-    let whole = found.bodies.len()
+    let whole = h.code.bodies.len()
     for i in 0..whole {
-        let row = found.bodies[checked i].row
-        if h.decls.module(h.decls.rows[checked row.to_usize()]) == STD || h.is_alone(s, row) || found.numbers[checked row.to_usize()] != i.wrapping_to_u32() { continue }
+        let row = h.code.bodies[checked i].row
+        if h.decls.module(h.decls.rows[checked row.to_usize()]) == STD || h.is_alone(s, row) || h.code.numbers[checked row.to_usize()] != i.wrapping_to_u32() { continue }
         let item = h.own_item(s, row)
-        reach(&c, &h, s, &found, item, NONE)
+        reach(&c, &h, s, item, NONE)
     }
-    let _ = make_all(&c, &h, s, &found, next)
+    let _ = make_all(&c, &h, s, next)
+    values.check_rest(&c, &h, s)
 }
 
-fn make_all(inout c: Checker, inout h: Heads, s: Sources, inout found: Bodies, first: usize) -> usize {
+fn make_all(inout c: Checker, inout h: Heads, s: Sources, first: usize) -> usize {
     var next = first
-    while next < found.instances.list.len() {
-        let it = found.instances.list[next]
+    while next < h.code.instances.list.len() {
+        let it = h.code.instances.list[next]
         if h.has_param(it.item) {
-            walk(&c, &h, s, &found, next)
+            walk(&c, &h, s, next)
         } else {
-            let number = make(&c, &h, s, &found, it)
-            found.instances.list[checked next].number = number
-            if number != NONE { reach_all(&c, &h, s, &found, number.to_usize(), next.wrapping_to_u32()) }
+            let (row, by) = of_item(&h, s, it.item).unwrap()
+            let number = make(&c, &h, s, it.item, row, by)
+            h.code.instances.list[checked next].number = number
+            if number != NONE { reach_all(&c, &h, s, number.to_usize(), next.wrapping_to_u32()) }
         }
         next += 1
     }
@@ -104,34 +112,34 @@ fn make_all(inout c: Checker, inout h: Heads, s: Sources, inout found: Bodies, f
 }
 
 // All that a body calls or names.
-fn reach_all(inout c: Checker, inout h: Heads, s: Sources, inout found: Bodies, body: usize, asker: u32) {
-    for i in 0..found.bodies[checked body].nodes.len() {
-        let node = found.bodies[checked body].nodes[checked i]
-        if node.op == Op.Call || node.op == Op.Function { reach(&c, &h, s, &found, node.a, asker) }
+fn reach_all(inout c: Checker, inout h: Heads, s: Sources, body: usize, asker: u32) {
+    for i in 0..h.code.bodies[checked body].nodes.len() {
+        let node = h.code.bodies[checked body].nodes[checked i]
+        if node.op == Op.Call || node.op == Op.Function { reach(&c, &h, s, node.a, asker) }
     }
 }
 
 // The same for the generic body of an instance whose arguments have parameters in them.
-fn walk(inout c: Checker, inout h: Heads, s: Sources, inout found: Bodies, at: usize) {
-    let it = found.instances.list[checked at]
-    let number = found.numbers[checked it.row.to_usize()]
+fn walk(inout c: Checker, inout h: Heads, s: Sources, at: usize) {
+    let it = h.code.instances.list[checked at]
+    let number = h.code.numbers[checked it.row.to_usize()]
     if number == NONE { return }
     let by = match of_item(&h, s, it.item) {
         Some(of) => of.1,
         None => return,
     }
-    for i in 0..found.bodies[checked number.to_usize()].nodes.len() {
-        let node = found.bodies[checked number.to_usize()].nodes[checked i]
+    for i in 0..h.code.bodies[checked number.to_usize()].nodes.len() {
+        let node = h.code.bodies[checked number.to_usize()].nodes[checked i]
         if node.op != Op.Call && node.op != Op.Function { continue }
         match h.put(s, node.a, by) {
-            Ok(item) => reach(&c, &h, s, &found, item, at.wrapping_to_u32()),
+            Ok(item) => reach(&c, &h, s, item, at.wrapping_to_u32()),
             Err(_) => {}
         }
     }
 }
 
-fn reach(inout c: Checker, inout h: Heads, s: Sources, inout found: Bodies, item: u32, asker: u32) {
-    if found.instances.places.has_key(item) { return }
+fn reach(inout c: Checker, inout h: Heads, s: Sources, item: u32, asker: u32) {
+    if h.code.instances.places.has_key(item) { return }
     let row = match of_item(&h, s, item) {
         Some(of) => of.0,
         None => return,
@@ -140,18 +148,18 @@ fn reach(inout c: Checker, inout h: Heads, s: Sources, inout found: Bodies, item
     if (is_std && h.has_param(item)) || (!is_std && h.is_alone(s, row)) { return }
     var it = Instance(item: item, number: NONE, asker: asker, depth: depth_of_all(&h, s, item), rises: 0, row: row)
     var before = asker
-    while before != NONE && found.instances.list[checked before.to_usize()].row != row { before = found.instances.list[checked before.to_usize()].asker }
+    while before != NONE && h.code.instances.list[checked before.to_usize()].row != row { before = h.code.instances.list[checked before.to_usize()].asker }
     if before != NONE {
-        let of = found.instances.list[checked before.to_usize()]
+        let of = h.code.instances.list[checked before.to_usize()]
         it.rises = if it.depth > of.depth { of.rises + 1 } else { of.rises }
         if of.depth > it.depth { it.depth = of.depth }
     }
     if it.rises > MOST_RISES && !is_std {
-        if found.instances.endless.insert(row) { c.endless(h, s, row) }
+        if h.code.instances.endless.insert(row) { c.endless(h, s, row) }
         return
     }
-    let _ = found.instances.places.insert(item, found.instances.list.len().wrapping_to_u32())
-    found.instances.list.push(move it)
+    let _ = h.code.instances.places.insert(item, h.code.instances.list.len().wrapping_to_u32())
+    h.code.instances.list.push(move it)
 }
 
 // 1 for `List[i64]`, 2 for `List[List[i64]]`.
@@ -195,7 +203,7 @@ fn depth_of_all(inout h: Heads, s: Sources, id: u32) -> u32 {
 
 // The function whose body an instance has, and what stands for the parameters in it. `None` if there is no body, or only the compiler
 // knows it.
-fn of_item(inout h: Heads, s: Sources, id: u32) -> Option[(u32, Subst)] {
+pub fn of_item(inout h: Heads, s: Sources, id: u32) -> Option[(u32, Subst)] {
     let item = h.pool.item(id)
     let row = h.decls.rows[checked item.a.to_usize()]
     if row.kind != NodeKind.Fn { return None }
@@ -216,31 +224,40 @@ fn of_item(inout h: Heads, s: Sources, id: u32) -> Option[(u32, Subst)] {
     Some((method.row, by))
 }
 
-// The body of an instance, or `NONE` if it is open.
-fn make(inout c: Checker, inout h: Heads, s: Sources, inout found: Bodies, it: Instance) -> u32 {
-    let (row, by) = of_item(&h, s, it.item).unwrap()
+// The body of an instance, or `NONE` if it is open: that of function `row` with the types of `by`.
+pub fn make(inout c: Checker, inout h: Heads, s: Sources, item: u32, row: u32, by: Subst) -> u32 {
     let is_std = h.decls.module(h.decls.rows[checked row.to_usize()]) == STD
     // The methods for lists with columns are made from the fields.
     if is_std && by.this != NONE && c.has_columns(h, s, by.this) { return NONE }
-    if is_std && by.this == NONE && c.is_of_columns(h, s, row, it.item) { return NONE }
-    let generic = found.numbers[checked row.to_usize()]
-    if !is_std && generic == NONE { return NONE }
-    let made = if !is_std && !has_view(&h, s, it.item) && has_same_form(&h, s, found.bodies[checked generic.to_usize()].asked, by) {
-        put_in(&h, s, found.bodies[checked generic.to_usize()], by)
+    if is_std && by.this == NONE && c.is_of_columns(h, s, row, item) { return NONE }
+    let generic = h.code.numbers[checked row.to_usize()]
+    let has_values = !is_std && h.has_values(s, row)
+    let shows_first = !is_std && generic == NONE && h.code.states[checked row.to_usize()] == BodyState.Wrong && h.fn_params(s, row) > 0 && h.code.instances.shown.insert(row)
+    // While constants are made, no generic body is checked yet.
+    if !is_std && !has_values && generic == NONE && h.all_declared && !shows_first { return NONE }
+    let made = if has_values {
+        c.body_for(&h, s, row, by)
+    } else if !is_std && generic != NONE && !has_view(&h, s, item) && has_same_form(&h, s, generic, by) {
+        put_in(&h, s, generic, by)
     } else {
-        c.again(&h, s, row, by, it.item, !is_std)
+        // Without a view, all errors were found in the generic body. If that is wrong and takes a function, they are about that of the
+        // first use.
+        let is_shown = shows_first || (!is_std && generic != NONE && has_view(&h, s, item))
+        c.again(&h, s, row, by, is_shown, false)
     }
+    c.hand_over(&h)
     match made {
         Some(body) => {
-            found.bodies.push(move body)
-            found.bodies.len().wrapping_to_u32() - 1
+            h.code.bodies.push(move body)
+            h.code.bodies.len().wrapping_to_u32() - 1
         }
         None => NONE,
     }
 }
 
-fn has_same_form(inout h: Heads, s: Sources, all: List[Asked], by: Subst) -> bool {
-    for asked in all {
+fn has_same_form(inout h: Heads, s: Sources, number: u32, by: Subst) -> bool {
+    for i in 0..h.body(number).asked.len() {
+        let asked = h.body(number).asked[checked i]
         let ty = match h.put(s, asked.ty, by) {
             Ok(ty) => ty,
             Err(_) => return false,
@@ -265,10 +282,10 @@ fn has_view(inout h: Heads, s: Sources, id: u32) -> bool {
 }
 
 // The generic body with the types put in.
-fn put_in(inout h: Heads, s: Sources, body: Body, by: Subst) -> Option[Body] {
-    var made = body.copy()
+fn put_in(inout h: Heads, s: Sources, number: u32, by: Subst) -> Option[Body] {
+    var made = h.body(number).copy()
     made.asked.clear()
-    made.result = h.put_made(s, body.result, by)?
+    made.result = h.put_made(s, made.result, by)?
     for i in 0..made.locals.len() {
         let local = made.locals[i]
         let ty = h.put_made(s, local.ty, by)?
@@ -311,21 +328,20 @@ impl Heads {
 }
 
 impl Checker {
-    // Checks a body with the types of an instance.
-    fn again(inout self, inout h: Heads, s: Sources, row: u32, by: Subst, item: u32, is_shown: bool) -> Option[Body] {
+    // Checks a body with the types of an instance. `is_first` is for one that nobody has checked yet.
+    pub fn again(inout self, inout h: Heads, s: Sources, row: u32, by: Subst, is_shown: bool, is_first: bool) -> Option[Body] {
         let state = h.ask(s, row)
         if state != State.Right && state != State.NoViews && state != State.Needs { return None }
         let (errors, of_heads, marked, missing) = (self.errors.len(), h.errors.len(), self.marked.len(), self.missing.len())
         let at = h.spot(s, row)
         h.by = Some(by)
-        self.is_again = true
+        self.is_again = !is_first
         self.start(h, row, at.which, at.part)
         let is_right = self.function(&h, s, s.file(at.which), at.decl)
         self.is_again = false
         h.by = None
         self.marked.truncate(marked)
-        // Without a view, all errors were found in the generic body.
-        if !is_shown || !has_view(&h, s, item) {
+        if !is_shown {
             self.errors.truncate(errors)
             self.missing.truncate(missing)
             h.errors.truncate(of_heads)

@@ -67,6 +67,10 @@ pub comptime let IN_UNSAFE: u32 = 2
 pub comptime let IN_RELAXED: u32 = 4
 // The first error ends the check, and is not recorded.
 pub comptime let IN_PEEK: u32 = 8
+// A branch of an `if` whose condition is not known.
+pub comptime let IN_BRANCH: u32 = 16
+// The code runs at compile time, and is no part of the function around it.
+pub comptime let IN_EARLY: u32 = 32
 
 // A variable of the open blocks, for the check that it is read.
 @derive(Copy)
@@ -112,6 +116,7 @@ pub type StdRows {
 @derive(Copy, Eq, Show)
 pub enum BodyState {
     Unchecked,
+    Running,
     Right,
     Open,
     Wrong,
@@ -131,7 +136,47 @@ pub type Bodies {
     pub missing: List[u32],
     // The rows of functions whose head may still have an error, by what the body calls.
     pub ask_std: Set[u32],
+    // The uses of functions with values as arguments, in all bodies.
+    pub wanted: List[u32],
     pub instances: Instances,
+    // The arguments with `checked` of all bodies.
+    pub marked: List[MarkedArg],
+}
+
+impl Bodies {
+    // Of a program with this number of rows.
+    pub fn new(count: usize) -> Bodies {
+        Bodies(
+            errors: List.new(), states: List[BodyState].filled(count, BodyState.Unchecked), numbers: List[u32].filled(count, NONE), bodies: List.new(),
+            about: Set.new(), missing: List.new(), ask_std: Set.new(), wanted: List.new(), instances: Instances.new(), marked: List.new(),
+        )
+    }
+}
+
+// What all checkers know of the names.
+pub type Tables {
+    // Of each name: whether it starts with `_`.
+    pub private: List[bool],
+    // The functions that only std can call: see `raw.ks`.
+    pub raws: Map[u32, u32],
+    // The rows of the `enum`s of std that a later std may add variants to.
+    growing: Set[u32],
+}
+
+impl Tables {
+    pub fn new() -> Tables {
+        Tables(private: List.new(), raws: Map.new(), growing: Set.new())
+    }
+
+    pub fn fill(inout self, of: decls.Decls, all: Names) {
+        if !self.private.is_empty() { return }
+        for id in 0..all.len() { self.private.push(all.name(id.wrapping_to_u32()).starts_with("_")) }
+        self.raws = raw.table(all)
+        for id in 0..of.rows.len().wrapping_to_u32() {
+            let row = of.rows[checked id.to_usize()]
+            if of.module(row) == STD && row.kind == NodeKind.Enum && all.name(row.name).ends_with("Error") { let _ = self.growing.insert(id) }
+        }
+    }
 }
 
 pub type Checker {
@@ -149,8 +194,6 @@ pub type Checker {
     hidden: List[Hidden],
     // Of each name: whether it starts with `_`.
     pub private: List[bool],
-    // The functions that only std can call: see `raw.ks`.
-    pub raws: Map[u32, u32],
     // The children of the nodes that are not finished. The last list on it is the innermost one.
     pub waiting: List[u32],
     pub declared: List[Declared],
@@ -177,58 +220,90 @@ pub type Checker {
     pub asks_std: bool,
     // The body is that of an instance, so the generic one is right.
     pub is_again: bool,
+    // The body has types or values that are others in each instance, and whether it is checked with these.
+    pub varies: bool,
+    pub is_instance: bool,
     // The error of what just failed, if nobody recorded it.
     pub pending: Option[BodyError],
     pub errors: List[BodyError],
-    // The arguments with `checked` of all bodies.
     pub marked: List[MarkedArg],
     // The values of the literals in the condition of `requires`, by node.
     pub literals: Map[u32, u128],
     pub in_requires: bool,
+    // A node that is no name but stands for a local, and that: see `table_part` in `early.ks`.
+    pub standing: (u32, u32),
     pub std: StdRows,
 }
 
 // Checks each function of the program that Rust checks without a use, and once each one with type parameters: see `by_bounds.ks`.
 pub fn check(inout h: Heads, s: Sources, all: Names) -> Bodies {
-    let count = h.decls.rows.len()
-    var found = Bodies(errors: List.new(), states: List[BodyState].filled(count, BodyState.Unchecked), numbers: List[u32].filled(count, NONE), bodies: List.new(), about: Set.new(), missing: List.new(), ask_std: Set.new(), instances: Instances.new())
-    if s.program.modules.is_empty() { return found }
-    var c = Checker.new(h, all)
-    for id in h.decls.files[checked s.std.len()].first..count.wrapping_to_u32() {
-        if h.decls.rows[checked id.to_usize()].kind != NodeKind.Fn || !is_checked(&h, s, id) { continue }
-        // A test with parameters or a result is wrong as a whole.
-        if (!h.is_alone(s, id) || h.of(id).len() != 1 || h.of(id)[checked 0] != types.UNIT) && h.has_attribute(s, id, names.TEST) { continue }
-        let at = h.spot(s, id)
-        if s.file(at.which).tree.number(at.part, at.decl.b + 3) == NONE { continue }
-        c.start(h, id, at.which, at.part)
-        h.notes = !h.is_alone(s, id)
-        let is_right = c.function(&h, s, s.file(at.which), at.decl)
-        h.notes = false
-        c.body.asked = h.take_asked()
-        for fact in c.body.facts {
-            for t in c.body.terms[checked fact.first.to_usize()..fact.first.to_usize() + fact.count.to_usize()] {
-                if t.kind != hir.IS_LEN && c.body.path(t).is_empty() { let _ = found.about.insert(id.to_u64() << 32u64 | t.param.to_u64()) }
-            }
-        }
-        let state = if c.is_open { BodyState.Open } else if is_right { BodyState.Right } else { BodyState.Wrong }
-        found.states[checked id.to_usize()] = state
-        if c.asks_std { let _ = found.ask_std.insert(id) }
-        if state == BodyState.Right {
-            found.numbers[checked id.to_usize()] = found.bodies.len().wrapping_to_u32()
-            var body = Body.new(id)
-            swap(&body, &c.body)
-            found.bodies.push(move body)
-        }
+    if s.program.modules.is_empty() { return Bodies.new(h.decls.rows.len()) }
+    h.tables.fill(h.decls, all)
+    var c = h.checker()
+    for id in h.decls.files[checked s.std.len()].first..h.decls.rows.len().wrapping_to_u32() {
+        if h.decls.rows[checked id.to_usize()].kind == NodeKind.Fn && h.code.states[checked id.to_usize()] == BodyState.Unchecked { check_one(&c, &h, s, id) }
     }
-    instances.check(&c, &h, s, &found)
-    swap(&found.errors, &c.errors)
-    swap(&found.missing, &c.missing)
-    requires.check_marked(c.marked, h, s, &found)
+    c.hand_over(&h)
+    let count = h.code.errors.len()
+    instances.check(&c, &h, s)
+    c.hand_over(&h)
+    // Those with the function that an instance takes come first.
+    var errors = List[BodyError].with_capacity(h.code.errors.len())
+    errors.extend_from_slice(h.code.errors[checked count..])
+    errors.extend_from_slice(h.code.errors[checked ..count])
+    swap(&errors, &h.code.errors)
+    h.early.missing = h.code.missing.copy()
+    var found = Bodies.new(0)
+    swap(&found, &h.code)
+    var marked = List[MarkedArg].new()
+    swap(&marked, &found.marked)
+    requires.check_marked(marked, h, s, &found)
     found
 }
 
+// Checks a function of the program, if Rust does.
+pub fn check_one(inout c: Checker, inout h: Heads, s: Sources, id: u32) {
+    // Those are checked with the values.
+    if !is_checked(&h, s, id) || h.has_values(s, id) { return }
+    // A test with parameters or a result is wrong as a whole.
+    if (!h.is_alone(s, id) || h.of(id).len() != 1 || h.of(id)[checked 0] != types.UNIT) && h.has_attribute(s, id, names.TEST) { return }
+    let at = h.spot(s, id)
+    if s.file(at.which).tree.number(at.part, at.decl.b + 3) == NONE { return }
+    h.code.states[checked id.to_usize()] = BodyState.Running
+    c.start(h, id, at.which, at.part)
+    // Something may be checked in between.
+    var before = (List[hir.Asked].new(), Set[u64].new())
+    swap(&before.0, &h.asked)
+    swap(&before.1, &h.noted)
+    h.notes = !h.is_alone(s, id)
+    let is_right = c.function(&h, s, s.file(at.which), at.decl)
+    h.notes = false
+    c.body.asked = h.take_asked()
+    swap(&before.0, &h.asked)
+    swap(&before.1, &h.noted)
+    note_facts(&h, c.body, id)
+    let state = if c.is_open { BodyState.Open } else if is_right { BodyState.Right } else { BodyState.Wrong }
+    h.code.states[checked id.to_usize()] = state
+    if c.asks_std { let _ = h.code.ask_std.insert(id) }
+    c.hand_over(&h)
+    if state != BodyState.Right { return }
+    h.code.numbers[checked id.to_usize()] = h.code.bodies.len().wrapping_to_u32()
+    var body = Body.new(id)
+    swap(&body, &c.body)
+    h.code.bodies.push(move body)
+}
+
+// The parameters that `requires` asks something of.
+pub fn note_facts(inout h: Heads, body: Body, id: u32) {
+    for fact in body.facts {
+        for t in body.terms[checked fact.first.to_usize()..fact.first.to_usize() + fact.count.to_usize()] {
+            if t.kind != hir.IS_LEN && body.path(t).is_empty() { let _ = h.code.about.insert(id.to_u64() << 32u64 | t.param.to_u64()) }
+        }
+    }
+}
+
 // Whether the head of a function is right, as far as its body needs it.
-fn is_checked(inout h: Heads, s: Sources, id: u32) -> bool {
+pub fn is_checked(inout h: Heads, s: Sources, id: u32) -> bool {
     if h.is_alone(s, id) { return h.state(id) == State.Right }
     if !h.all_declared || !h.is_by_bounds(s, id) { return false }
     let row = h.decls.rows[checked id.to_usize()]
@@ -240,14 +315,7 @@ fn is_checked(inout h: Heads, s: Sources, id: u32) -> bool {
 }
 
 impl Checker {
-    pub fn new(h: Heads, all: Names) -> Checker {
-        var private = List[bool].with_capacity(all.len())
-        for id in 0..all.len() { private.push(all.name(id.wrapping_to_u32()).starts_with("_")) }
-        var growing = Set[u32].new()
-        for id in 0..h.decls.rows.len().wrapping_to_u32() {
-            let row = h.decls.rows[checked id.to_usize()]
-            if h.decls.module(row) == STD && row.kind == NodeKind.Enum && all.name(row.name).ends_with("Error") { let _ = growing.insert(id) }
-        }
+    pub fn new(h: Heads) -> Checker {
         Checker(
             body: Body.new(NONE),
             ends: List.new(),
@@ -256,10 +324,9 @@ impl Checker {
             part: Part(token: 0, nodes: 0, node_count: 0, extra: 0, extra_count: 0, inner: 0, members: 0, close: 0),
             flags: 0,
             states: List.new(),
-            locals: List[u32].filled(all.len(), 0),
+            locals: List[u32].filled(h.tables.private.len(), 0),
             hidden: List.new(),
-            private: private,
-            raws: raw.table(all),
+            private: h.tables.private.copy(),
             waiting: List.new(),
             declared: List.new(),
             loops: List.new(),
@@ -267,7 +334,7 @@ impl Checker {
             matches: List.new(),
             rows: List.new(),
             missing: List.new(),
-            growing: growing,
+            growing: h.tables.growing.copy(),
             uses_broken: false,
             skips_branch: false,
             is_frozen: false,
@@ -275,11 +342,14 @@ impl Checker {
             is_open: false,
             asks_std: false,
             is_again: false,
+            varies: false,
+            is_instance: false,
             pending: None,
             errors: List.new(),
             marked: List.new(),
             literals: Map.new(),
             in_requires: false,
+            standing: (NONE, NONE),
             std: StdRows(
                 option: h.decls.std_item(names.OPTION), result: h.decls.std_item(names.RESULT), string: h.decls.std_item(names.STRING),
                 list: h.decls.std_item(names.LIST), bytes: h.decls.std_item(names.BYTES), deque: h.decls.std_item(names.DEQUE),
@@ -303,11 +373,14 @@ impl Checker {
         self.is_open = false
         self.asks_std = false
         self.pending = None
+        self.standing = (NONE, NONE)
     }
 
     // Whether the body has no error, as far as it is checked.
     pub fn function(inout self, inout h: Heads, s: Sources, f: File, decl: tree.Node) -> bool {
         if f.tree.number(self.part, decl.b) & tree.UNSAFE != 0 { self.flags |= IN_UNSAFE }
+        self.varies = !h.is_alone(s, self.body.row)
+        self.is_instance = self.varies && (self.is_again || !h.has_type_params(s, self.body.row))
         match self.head_types(&h, s) {
             Ok(_) => {}
             Err(_) => {
@@ -327,6 +400,8 @@ impl Checker {
         }
         for p in 0..count {
             let param = f.tree.node(self.part, f.tree.number(self.part, from + p))
+            // Its value is known.
+            if param.kind == NodeKind.ComptimeParam { continue }
             let ty = self.waiting[checked p.to_usize() + 1]
             let is_inout = param.kind == NodeKind.InoutParam || param.kind == NodeKind.InoutSelfParam
             let is_move = param.kind == NodeKind.MoveParam || param.kind == NodeKind.MoveSelfParam
@@ -336,7 +411,7 @@ impl Checker {
             let id = self.add_local(name, ty, if is_inout { hir.IS_INOUT | hir.IS_VAR } else if is_move { hir.IS_MOVE | hir.IS_VAR } else { 0 })
             if !is_move && copy != Answer.Yes { self.states[checked id.to_usize()] |= BORROWED }
         }
-        self.body.params = count
+        self.body.params = self.body.locals.len().wrapping_to_u32()
         self.waiting.clear()
         let condition = f.tree.number(self.part, decl.b + 2)
         if condition != NONE {
@@ -408,6 +483,11 @@ impl Checker {
             None => {}
         }
         self.pending = None
+        self.clear()
+    }
+
+    // Leaves all scopes.
+    pub fn clear(inout self) {
         self.leave(0)
         self.waiting.clear()
         self.declared.clear()

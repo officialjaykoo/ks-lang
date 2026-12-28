@@ -159,6 +159,7 @@ pub comptime let ABORT: u32 = 161
 pub comptime let SQRT: u32 = 162
 pub comptime let PTR_OF: u32 = 163
 pub comptime let COLD_PATH: u32 = 164
+pub comptime let COMPILE_ERROR: u32 = 165
 pub comptime let THREAD_SPAWN: u32 = 168
 pub comptime let ARGS: u32 = 169
 pub comptime let BYTES: u32 = 170

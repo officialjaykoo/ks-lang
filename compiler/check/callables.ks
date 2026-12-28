@@ -97,7 +97,7 @@ impl Heads {
             for i in 0..self.own_params(s, owner).0 { args.push(self.pool.pair(Kind.Param, owner, i)) }
         }
         let (written, hidden) = self.own_params(s, row)
-        for i in 0..written + hidden + self.fn_params(s, row) { args.push(self.pool.pair(Kind.Param, row, i)) }
+        for i in 0..written + hidden + self.value_params(s, row) + self.fn_params(s, row) { args.push(self.pool.pair(Kind.Param, row, i)) }
         self.pool.start()
         for arg in args { self.pool.push(arg) }
         self.pool.end(Kind.FnItem, row)

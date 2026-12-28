@@ -10,6 +10,7 @@ use check.hir.Question
 use check.instances
 use check.sizes.MOST_OPEN
 use check.sizes.Size
+use check.types
 use check.types.Kind
 use parse.tree.NodeKind
 use parse.tree.NONE
@@ -78,7 +79,7 @@ impl Heads {
         if item.kind == Kind.Tuple || self.decls.rows[checked item.a.to_usize()].kind == NodeKind.Type {
             for i in 0..self.pool.list(item).len() {
                 let part = self.pool.list(item)[checked i]
-                if !is_value(self.pool.item(part).kind) && self.lends(s, part, &seen)? { return Ok(true) }
+                if !self.is_value_id(part) && self.lends(s, part, &seen)? { return Ok(true) }
             }
         }
         if item.kind == Kind.Tuple { return Ok(false) }
@@ -215,7 +216,7 @@ impl Heads {
         if item.kind == Kind.Tuple || is_own {
             for i in 0..self.pool.list(item).len() {
                 let part = self.pool.list(item)[checked i]
-                if !is_value(self.pool.item(part).kind) { found = both(found, self.copy_of(s, part)) }
+                if !self.is_value_id(part) { found = both(found, self.copy_of(s, part)) }
             }
         }
         if item.kind == Kind.Declared {
@@ -247,6 +248,13 @@ fn both(a: Answer, b: Answer) -> Answer {
 
 pub fn is_view(kind: Kind) -> bool {
     kind == Kind.Slice || kind == Kind.SliceMut
+}
+
+impl Heads {
+    // Whether an argument is a value, and not a type.
+    pub fn is_value_id(self, id: u32) -> bool {
+        (id >= types.UNIT_VALUE && id <= types.TRUE) || is_value(self.pool.item(id).kind)
+    }
 }
 
 pub fn is_value(kind: Kind) -> bool {

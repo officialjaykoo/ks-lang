@@ -1,6 +1,8 @@
 // Puts types in for the parameters of a type.
 
+use check.decls
 use check.abilities.Answer
+use check.abilities.is_value
 use check.heads.Fail
 use check.heads.Heads
 use check.heads.Place
@@ -36,9 +38,6 @@ impl Heads {
             Kind.Param => true,
             Kind.Member => true,
             Kind.Fixed => false,
-            Kind.CharValue => false,
-            Kind.SmallInt => false,
-            Kind.StrValue => false,
             Kind.Slice => self.has_param(item.a),
             Kind.SliceMut => self.has_param(item.a),
             Kind.Ptr => self.has_param(item.a),
@@ -49,6 +48,7 @@ impl Heads {
             Kind.Simd => self.has_param(item.a) || self.has_param(item.b),
             Kind.Mask => self.has_param(item.a) || self.has_param(item.b),
             _ => {
+                if is_value(item.kind) { return false }
                 for part in self.pool.list(item) { if self.has_param(part) { return true } }
                 false
             }
@@ -152,6 +152,14 @@ impl Heads {
     fn put_sized(inout self, s: Sources, item: types.Item, by: Subst) -> Result[u32, Fail] {
         let a = self.put(s, item.a, by)?
         let b = self.put(s, item.b, by)?
-        Ok(self.pool.sized(item.kind, a, b))
+        if b == item.b || !self.is_value_id(b) { return Ok(self.pool.sized(item.kind, a, b)) }
+        // The error of a value that is no length is where the type is written.
+        match self.as_length(b) {
+            Some(length) => Ok(self.pool.sized(item.kind, a, length)),
+            None => {
+                if self.pool.item(item.b).kind == Kind.Param { self.decls.mark(self.pool.item(item.b).a, decls.OPEN) }
+                Err(Fail.Open)
+            }
+        }
     }
 }

@@ -91,13 +91,11 @@ pub fn int_named(name: u32) -> u32 {
 
 impl Checker {
     pub fn int_lit(self, f: File, token: u32) -> IntLit {
-        if token & tree.INNER != 0 { return f.inner.ints[checked f.inner.list[checked files.inner_index(self.part, token)].value.to_usize()] }
-        f.tokens.ints[checked f.tokens.list[checked (self.part.token + token).to_usize()].value.to_usize()]
+        files.int_at(f, self.part, token)
     }
 
     pub fn float_lit(self, f: File, token: u32) -> FloatLit {
-        if token & tree.INNER != 0 { return f.inner.floats[checked f.inner.list[checked files.inner_index(self.part, token)].value.to_usize()] }
-        f.tokens.floats[checked f.tokens.list[checked (self.part.token + token).to_usize()].value.to_usize()]
+        files.float_at(f, self.part, token)
     }
 
     // The character of a literal, as a number.
@@ -169,6 +167,11 @@ impl Checker {
 
     fn expr_value(inout self, inout h: Heads, s: Sources, f: File, id: u32, want: u32) -> Result[u32, Fail] {
         let node = self.node(f, id)
+        if node.kind == NodeKind.Field || node.kind == NodeKind.TupleField || node.kind == NodeKind.Index {
+            if self.is_standing(id) { return self.local_place(h, self.standing.1, node) }
+            let made = self.table_part(&h, s, f, id, node, want)?
+            if made != NONE { return Ok(made) }
+        }
         match node.kind {
             NodeKind.Int => self.int(f, node, false, want),
             NodeKind.Float => {
@@ -182,7 +185,9 @@ impl Checker {
             NodeKind.Str => Ok(self.add(Op.Str, 0, 0, types.STR, node)),
             NodeKind.Unit => Ok(self.add(Op.Unit, 0, 0, types.UNIT, node)),
             NodeKind.FStr => Err(self.wrong(Wrong.FStr, node)),
-            NodeKind.Name => self.name(&h, s, f, id, node, want),
+            NodeKind.Name => if self.is_standing(id) { self.local_place(h, self.standing.1, node) } else { self.name(&h, s, f, id, node, want) },
+            NodeKind.TypeName => self.applied_name(&h, s, f, id, node),
+            NodeKind.Comptime => self.comptime_value(&h, s, node, want),
             NodeKind.Checked => {
                 let made = self.expr(&h, s, f, node.a, want)?
                 let inner = self.body.node(made)
@@ -271,7 +276,8 @@ impl Checker {
             Some(id) => return self.local_place(h, id, node),
             None => {}
         }
-        let _ = h.find_constant(s, self.place(), NONE, name, names.NO_NAME)?
+        let known = self.named_value(&h, s, f, NONE, name, names.NO_NAME, node)?
+        if known != NONE { return Ok(known) }
         if name >= names.SOME && name <= names.ERR {
             let row = if name <= names.NONE_VARIANT { self.std.option } else { self.std.result }
             match h.member_of(s, row, name) {
@@ -393,7 +399,7 @@ impl Checker {
         let c = self.expr(&h, s, f, node.a, types.BOOL)?
         if self.ty(c) != types.BOOL { return Err(self.wrong(Wrong.NoBool, self.node(f, node.a))) }
         let (block, other) = (f.tree.number(self.part, node.b), f.tree.number(self.part, node.b + 1))
-        match self.known_bool(f, c) {
+        match self.known_bool(h, f, c) {
             Some(is_taken) => {
                 self.skips_branch = true
                 if !is_taken {
@@ -410,10 +416,20 @@ impl Checker {
             }
             None => {}
         }
+        let flags = self.flags
+        self.flags |= check.IN_BRANCH
+        let made = self.branches(&h, s, f, node, c, want)
+        self.flags = flags
+        made
+    }
+
+    // The same where the condition is not known: it is the node `c`.
+    fn branches(inout self, inout h: Heads, s: Sources, f: File, node: tree.Node, c: u32, want: u32) -> Result[u32, Fail] {
+        let (block, other) = (f.tree.number(self.part, node.b), f.tree.number(self.part, node.b + 1))
         let r = self.block(&h, s, f, block, want)
         if r.is_err() {
-            // The other branch has its own errors.
-            if self.pending.is_none() && other != NONE { self.look_for_errors(&h, s, f, other, want, want != NONE) }
+            // The other branch has its own errors, unless the first one ends the check.
+            if self.flags & check.IN_PEEK == 0 && self.pending.is_none() && other != NONE { self.look_for_errors(&h, s, f, other, want, want != NONE) }
             return r
         }
         let then = r?

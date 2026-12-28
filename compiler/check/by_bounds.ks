@@ -24,13 +24,14 @@ use check.heads.State
 use check.types
 use check.types.Kind
 use parse.files.File
+use parse.tree
 use parse.tree.Node
 use parse.tree.NodeKind
 use parse.tree.NONE
 
 impl Heads {
-    // Whether a function, `type` or `enum` of the program has type parameters, and only such ones: no values, and no `SimdElem`, for
-    // which Rust tries ten types. These wait for later jobs. A parameter that is a function counts as one.
+    // Whether a function, `type` or `enum` of the program has type parameters, and no `SimdElem`, for which Rust tries ten types. That
+    // waits for a later job. A parameter that is a function counts as one, and one for a value too if there are samples of its type.
     pub fn is_by_bounds(self, s: Sources, id: u32) -> bool {
         let row = self.decls.rows[checked id.to_usize()]
         if (row.kind != NodeKind.Fn && !heads.is_type(row.kind)) || self.decls.module(row) == STD || self.is_alone(s, id) || !self.has_plain_params(s, id) { return false }
@@ -39,8 +40,10 @@ impl Heads {
         let (from, count) = s.file(at.which).tree.inside(at.part, at.decl)
         for p in 0..count {
             let param = s.file(at.which).tree.node(at.part, s.file(at.which).tree.number(at.part, from + p))
-            if param.kind == NodeKind.ComptimeParam || param.kind == NodeKind.ComptimeSelfParam { return false }
+            if param.kind == NodeKind.ComptimeSelfParam || (param.kind == NodeKind.ComptimeParam && !has_samples(s.file(at.which), at.part, param.b)) { return false }
         }
+        // Rust says that no function takes both.
+        if self.value_params(s, id) > 0 && (self.fn_params(s, id) > 0 || (row.owner != NONE && self.is_of_trait(s, id))) { return false }
         if row.owner == NONE { return true }
         let owner = self.decls.rows[checked row.owner.to_usize()]
         // Nothing can call it.
@@ -55,7 +58,10 @@ impl Heads {
         let (from, count) = s.file(at.which).tree.generics(at.part, at.decl)
         for g in 0..count {
             let generic = s.file(at.which).tree.node(at.part, s.file(at.which).tree.number(at.part, from + g))
-            if generic.kind == NodeKind.ComptimeGeneric { return false }
+            if generic.kind == NodeKind.ComptimeGeneric {
+                if generic.b != NONE && !has_samples(s.file(at.which), at.part, generic.b) { return false }
+                continue
+            }
             let list = if generic.kind == NodeKind.AssocBound { generic.b + 2 } else { generic.b }
             for b in 0..s.file(at.which).tree.number(at.part, list) { if s.file(at.which).tree.number(at.part, list + 1 + b) == names.SIMD_ELEM { return false } }
         }
@@ -238,6 +244,20 @@ impl Heads {
                 bounds.push(move text)
             }
         }
+    }
+}
+
+// Whether the type at a node is one that Rust has sample values of.
+fn has_samples(file: File, part: tree.Part, id: u32) -> bool {
+    let node = file.tree.node(part, id)
+    match node.kind {
+        NodeKind.NameType => node.b == names.NO_NAME && (names.is_primitive(node.a) || node.a == names.STR_TYPE),
+        NodeKind.TupleType => {
+            for i in 0..node.b { if !has_samples(file, part, file.tree.number(part, node.a + i)) { return false } }
+            true
+        }
+        NodeKind.AppType => node.a == names.SLICE + 2 && has_samples(file, part, file.tree.number(part, node.b + 2)),
+        _ => false,
     }
 }
 

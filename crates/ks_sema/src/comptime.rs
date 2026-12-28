@@ -12,6 +12,9 @@ use crate::hir::*;
 pub const MAX_STEPS: usize = 1_000_000;
 pub const MAX_RECURSION: usize = 64;
 
+/// The error at a call of a function that failed its check, or that is being checked.
+pub(crate) const NO_BODY: &str = "comptime error: called function body is not available at comptime";
+
 /// A compile-time value produced by the HIR interpreter.
 ///
 /// Implements `Eq` and `Hash` (floats stored as raw IEEE-754 `u64` bits) so
@@ -208,16 +211,17 @@ enum Flow {
 
 pub struct ComptimeEval<'a> {
     functions: &'a [Option<HirFn>],
-    fn_is_prelude: &'a [bool],
+    /// The module of the code that runs, or `None` for std.
+    module: Option<usize>,
     steps: usize,
     depth: usize,
 }
 
 impl<'a> ComptimeEval<'a> {
-    pub fn new(functions: &'a [Option<HirFn>], fn_is_prelude: &'a [bool]) -> Self {
+    pub fn new(functions: &'a [Option<HirFn>], module: Option<usize>) -> Self {
         Self {
             functions,
-            fn_is_prelude,
+            module,
             steps: 0,
             depth: 0,
         }
@@ -716,10 +720,7 @@ impl<'a> ComptimeEval<'a> {
                     ));
                 }
                 let Some(hfn) = self.functions.get(*fid).and_then(|o| o.as_ref()) else {
-                    return Err(err(
-                        "comptime error: called function body is not available at comptime",
-                        span,
-                    ));
+                    return Err(err(NO_BODY, span));
                 };
                 let mut arg_vals = Vec::with_capacity(args.len());
                 let mut inout_places: Vec<(usize, &HirPlace)> = Vec::new();
@@ -741,11 +742,13 @@ impl<'a> ComptimeEval<'a> {
                     callee_locals[p.local_id] = v;
                 }
                 self.depth += 1;
+                let caller = std::mem::replace(&mut self.module, hfn.mod_idx);
                 let res = self.eval_block_flow(&hfn.body, &mut callee_locals);
+                self.module = caller;
                 self.depth -= 1;
-                let is_prelude = self.fn_is_prelude.get(*fid).copied().unwrap_or(false);
+                // The error belongs to the module that asked: a place in another one is no place there.
                 let flow = res.map_err(|mut e| {
-                    if is_prelude {
+                    if hfn.mod_idx != caller {
                         e.span = span;
                     }
                     e
@@ -865,7 +868,9 @@ impl<'a> ComptimeEval<'a> {
             Builtin::Abort => Err(err("comptime error: `__abort()` reached at comptime", span)),
             _ => Err(err(
                 format!(
-                    "comptime error: `{b:?}` is not allowed at comptime (I/O and raw heap memory are runtime-only)"
+                    "comptime error: `{}` is not allowed at comptime (I/O and raw heap memory are runtime-only)",
+                    // Without its types, which have only numbers there.
+                    format!("{b:?}").split('(').next().unwrap_or_default()
                 ),
                 span,
             )),

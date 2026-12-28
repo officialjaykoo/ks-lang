@@ -1293,7 +1293,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         // skipping type-checking of the dead branch.
         if hir_expr_is_pure_const(&c) {
             let mut eval =
-                crate::comptime::ComptimeEval::new(&self.mono.functions, &self.mono.fn_is_prelude);
+                crate::comptime::ComptimeEval::new(&self.mono.functions, self.mod_id.checked_sub(1));
             if let Ok(crate::comptime::ComptimeVal::Bool(taken)) =
                 eval.eval_expr(&c, &mut Vec::new())
             {

@@ -24,6 +24,7 @@ use check.mistakes.Wrong
 use check.substs.Subst
 use check.types
 use check.types.Kind
+use parse.files
 use parse.files.File
 use parse.tree
 use parse.tree.NodeKind
@@ -613,8 +614,16 @@ impl Checker {
             ty = h.pool.of_type(Kind.Ptr, of)
             self.waiting.push(self.add(Op.Inout, place, 0, of, self.node(f, arg.node)))
         } else {
-            if named.name != names.SQRT && named.name != names.ASSERT && named.name != names.COLD_PATH { return Err(Fail.Open) }
-            let only = if named.name == names.SQRT { types.F64 } else if named.name == names.ASSERT { types.BOOL } else { NONE }
+            if named.name != names.SQRT && named.name != names.ASSERT && named.name != names.COLD_PATH && named.name != names.COMPILE_ERROR { return Err(Fail.Open) }
+            if named.name == names.COMPILE_ERROR && count == 1 && self.flags & check.IN_BRANCH == 0 {
+                let arg = self.node(f, self.given(f, f.tree.number(self.part, from)).value)
+                if arg.kind == NodeKind.Str {
+                    var e = BodyError.new(Wrong.SaysError, node.first, node.last)
+                    e.ty2 = h.pool.str_value(files.text_at(f, self.part, arg.last))
+                    return Err(self.fail(e))
+                }
+            }
+            let only = if named.name == names.SQRT { types.F64 } else if named.name == names.COMPILE_ERROR { types.STR } else if named.name == names.ASSERT { types.BOOL } else { NONE }
             if named.name == names.SQRT { ty = types.F64 }
             self.args(&h, s, f, node, Callee(name: named.name, row: NONE, at: None, count: if only == NONE { 0 } else { 1 }, only: only, types: NONE, skip: 0, closure: NONE), from, count, NONE)?
         }
@@ -642,10 +651,12 @@ impl Checker {
             if (name == names.MAIN && module == 1) || h.has_attribute(s, row, names.TEST) { return Err(self.wrong_name(Wrong.ProgramStart, node, name)) }
             if s.file(at.which).tree.number(at.part, at.decl.b) & tree.UNSAFE != 0 && !is_unsafe { return Err(self.wrong_name(Wrong.UnsafeCall, node, name)) }
             let (written, hidden) = h.own_params(s, row)
-            if written + hidden + h.fn_params(s, row) > 0 { return self.call_generic(&h, s, f, id, row, named, from, count, want) }
+            if written + hidden + h.value_params(s, row) + h.fn_params(s, row) > 0 { return self.call_generic(&h, s, f, id, row, named, from, count, want) }
             if !h.is_alone(s, row) { return Err(Fail.Open) }
             if named.count > 0 {
                 for i in 0..named.count { let _ = h.argument(s, f, self.place(), f.tree.number(self.part, named.from + i))? }
+                // Nothing is said about a function whose head is wrong.
+                if h.ask(s, row) == State.Open { return Err(Fail.Open) }
                 return Err(self.wrong_count(Wrong.FnTypeArgs, node, name, 0, named.count))
             }
         }
@@ -663,23 +674,28 @@ impl Checker {
 
     // The same with type parameters: their arguments are written, or follow from the type that is needed and from the arguments.
     fn call_generic(inout self, inout h: Heads, s: Sources, f: File, id: u32, row: u32, named: Named, from: u32, count: u32, want: u32) -> Result[u32, Fail] {
-        if has_later_params(h, s, row) { return Err(Fail.Open) }
         let node = self.node(f, id)
         let name = h.decls.rows[checked row.to_usize()].name
         let at = h.spot(s, row)
         let params = s.file(at.which).tree.inside(at.part, at.decl).1
         let (written, hidden) = h.own_params(s, row)
         if named.count == 0 && written + hidden > 0 && count != params { return Err(self.wrong_count(Wrong.ArgCount, node, name, params, count)) }
+        if named.count > 0 && count != params && h.value_params(s, row) > 0 {
+            for i in 0..named.count { let _ = h.argument(s, f, self.place(), f.tree.number(self.part, named.from + i))? }
+            return Err(self.wrong_count(Wrong.ArgCount, node, named.name, params, count))
+        }
         let state = h.ask(s, row)
         if state != State.Right && state != State.NoViews { return Err(Fail.Open) }
         let base = self.waiting.len()
         let of = TypeArgs(row: row, skip: 0, name: name, wrong: Wrong.FnTypeArgs, unknown: Wrong.UnknownFnArg, owner: NONE)
         let by = Subst(module: h.decls.module(h.decls.rows[checked row.to_usize()]), row: NONE, of: NONE, of_trait: NONE, this: NONE, imp: NONE, method: row, other: NONE, own: NONE)
-        let own = self.type_args(&h, s, f, node, of, by, Written(types_from: named.from, types: named.count, from: from, count: count), want)?
+        var own = self.type_args(&h, s, f, node, of, by, Written(types_from: named.from, types: named.count, from: from, count: count), want)?
+        own.0 = self.value_args(&h, s, f, node, named.name, row, 0, own.0, by, from, count)?
         h.pool.start()
         for i in 0..h.pool.list(h.pool.item(own.0)).len() { h.pool.push(h.pool.list(h.pool.item(own.0))[checked i]) }
         let callee = h.pool.end(Kind.FnItem, row)
         h.check_args(s, self.place(), id, row, callee)?
+        self.note_use(&h, s, callee)
         self.note_std(h, row, own.0)
         // With a view the types of the function can be wrong.
         let has_view = self.lends(&h, s, own.0, written + hidden)?
@@ -843,6 +859,8 @@ impl Checker {
         var useless = NONE
         let is_fn = match callee.at { Some(at) => at.decl.kind == NodeKind.Fn, None => false }
         for i in 0..count {
+            // It is one of the type arguments.
+            if self.is_known_arg(s, callee, i) { continue }
             var g = self.given(f, f.tree.number(self.part, from + i))
             let mark = self.node(f, g.value)
             if mark.kind == NodeKind.Checked { g.value = mark.a }
@@ -890,12 +908,23 @@ impl Checker {
         }
         if useless != NONE { return Err(self.wrong(Wrong.UselessChecked, self.node(f, self.given(f, useless).value))) }
         // Only if all arguments are right.
+        var number = 0u32
         for i in 0..count {
-            if self.op(self.waiting[checked base + i.to_usize()]) != Op.Checked { continue }
+            if self.is_known_arg(s, callee, i) { continue }
+            number += 1
+            if self.op(self.waiting[checked base + number.to_usize() - 1]) != Op.Checked { continue }
             let mark = self.node(f, self.given(f, f.tree.number(self.part, from + i)).value)
-            self.marked.push(MarkedArg(row: self.body.row, callee: callee.row, number: callee.skip + i, first: mark.first, last: mark.last))
+            self.marked.push(MarkedArg(row: self.body.row, callee: callee.row, number: callee.skip + number - 1, first: mark.first, last: mark.last))
         }
         Ok(())
+    }
+
+    // Whether argument `i` is for a parameter `comptime n: T`.
+    fn is_known_arg(self, s: Sources, callee: Callee, i: u32) -> bool {
+        let at = match callee.at { Some(at) => at, None => return false }
+        if at.decl.kind != NodeKind.Fn { return false }
+        let (list, _) = s.file(at.which).tree.inside(at.part, at.decl)
+        s.file(at.which).tree.node(at.part, s.file(at.which).tree.number(at.part, list + callee.skip + i)).kind == NodeKind.ComptimeParam
     }
 
     // One argument for a parameter of this kind and type. `known` is its node, or `NONE` if it is not checked yet.
@@ -961,19 +990,6 @@ fn lacks_own(h: Heads, row: u32, pattern: u32, found: List[u32]) -> bool {
     if item.kind == Kind.Param { return item.a == row && found[checked item.b.to_usize()] == NONE }
     if item.kind == Kind.Array || item.kind == Kind.Simd || item.kind == Kind.Mask { return lacks_own(h, row, item.a, found) || lacks_own(h, row, item.b, found) }
     if types.has_list(item.kind) { h.pool.list(item).iter().any(fn(part) => lacks_own(h, row, part, found)) } else { lacks_own(h, row, item.a, found) }
-}
-
-// Whether a function has parameters for values, which wait for a later job.
-pub fn has_later_params(h: Heads, s: Sources, row: u32) -> bool {
-    let at = h.spot(s, row)
-    let (from, count) = s.file(at.which).tree.generics(at.part, at.decl)
-    for g in 0..count { if s.file(at.which).tree.node(at.part, s.file(at.which).tree.number(at.part, from + g)).kind == NodeKind.ComptimeGeneric { return true } }
-    let (first, params) = s.file(at.which).tree.inside(at.part, at.decl)
-    for p in 0..params {
-        let param = s.file(at.which).tree.node(at.part, s.file(at.which).tree.number(at.part, first + p))
-        if param.kind == NodeKind.ComptimeParam || param.kind == NodeKind.ComptimeSelfParam { return true }
-    }
-    false
 }
 
 // How many arguments a type needs.

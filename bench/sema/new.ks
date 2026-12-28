@@ -97,6 +97,7 @@ fn is_done(h: Heads, s: Sources, of_bodies: Bodies, m: loader.Module, part: tree
         if row.kind == NodeKind.AssocType && h.state(id) == State.Wrong && !has_checked_method(h, s, row.owner) { return false }
     }
     if row.kind == NodeKind.Trait { return true }
+    if row.kind == NodeKind.ComptimeLet || row.kind == NodeKind.ComptimeBlock { return row.flags & decls.WRONG != 0 || h.state(id) == State.Right || h.state(id) == State.NoViews || h.state(id) == State.Wrong }
     if row.kind != NodeKind.AssocType && row.kind != NodeKind.Type && row.kind != NodeKind.Enum && row.kind != NodeKind.Fn { return false }
     if row.flags & decls.WRONG != 0 { return true }
     if h.is_by_bounds(s, id) { return is_done_by_bounds(h, s, of_bodies, m, part, id) }
@@ -513,7 +514,7 @@ fn lists_back(io: Io, what: Listed, pack: Str, list: Str) {
         for (i, m) in sources.program.modules.iter().enumerate() { let _ = reader.modules.insert(m.name.copy(), i.wrapping_to_u32() + 1) }
         if what == Listed.Bodies {
             copies.check(&reader.heads, sources)
-            reader.heads.check(sources)
+            reader.heads.check(sources, reader.all)
             of_bodies = check.check(&reader.heads, sources, reader.all)
             reader.columns.clear()
             for id in 0..reader.heads.decls.rows.len().wrapping_to_u32() {
@@ -569,7 +570,7 @@ fn main() {
             let of_impls = coherence.check(&found, sources)
             let of_methods = signatures.check(&found, sources, of_impls)
             copies.check(&found, sources)
-            found.check(sources)
+            found.check(sources, all)
             var of_heads = of_impls.reports(found, sources, all)
             of_methods.push_reports(found, sources, all, &of_heads)
             var of_bodies = check.check(&found, sources, all)

@@ -51,6 +51,17 @@ impl Heads {
         }
     }
 
+    // Whether all fields of a type are right with its arguments.
+    pub fn has_fields(inout self, s: Sources, ty: u32) -> bool {
+        match self.fields_of(s, ty) {
+            Ok(count) => {
+                for i in 0..count { if self.field(s, ty, i).is_err() { return false } }
+                true
+            }
+            Err(_) => false,
+        }
+    }
+
     // Whether the fields of a type in it are being made, so that nothing can be said about them.
     pub fn is_in_progress(self, ty: u32) -> bool {
         if self.open == 0 { return false }

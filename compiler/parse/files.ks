@@ -8,7 +8,10 @@ use base.errors.Report
 use base.errors.Span
 use base.names.Names
 use parse.lexer
+use parse.lexer.FloatLit
+use parse.lexer.IntLit
 use parse.lexer.LexError
+use parse.lexer.StrLit
 use parse.lexer.TokenKind
 use parse.lexer.Tokens
 use parse.parser.Parser
@@ -198,6 +201,27 @@ impl File {
         new.len() >= from + rest && start < tokens.list.len() && tokens.list[checked start].start.to_usize() == from &&
             old[checked ..from] == new[checked ..from] && old[checked old.len() - rest..] == new[checked new.len() - rest..]
     }
+}
+
+// The literals at tokens of a part.
+pub fn int_at(f: File, part: Part, token: u32) -> IntLit {
+    if token & INNER != 0 { return f.inner.ints[checked f.inner.list[checked inner_index(part, token)].value.to_usize()] }
+    f.tokens.ints[checked f.tokens.list[checked (part.token + token).to_usize()].value.to_usize()]
+}
+
+pub fn float_at(f: File, part: Part, token: u32) -> FloatLit {
+    if token & INNER != 0 { return f.inner.floats[checked f.inner.list[checked inner_index(part, token)].value.to_usize()] }
+    f.tokens.floats[checked f.tokens.list[checked (part.token + token).to_usize()].value.to_usize()]
+}
+
+pub fn str_at(f: File, part: Part, token: u32) -> StrLit {
+    if token & INNER != 0 { return f.inner.strs[checked f.inner.list[checked inner_index(part, token)].value.to_usize()] }
+    f.tokens.strs[checked f.tokens.list[checked (part.token + token).to_usize()].value.to_usize()]
+}
+
+pub fn text_at(f: File, part: Part, token: u32) -> Str {
+    let lit = str_at(f, part, token)
+    if token & INNER != 0 { f.inner.str_text(lit, f.src.as_str()) } else { f.tokens.str_text(lit, f.src.as_str()) }
 }
 
 // The index in `File.inner` of a token of a part that has the bit `INNER`.

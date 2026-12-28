@@ -74,10 +74,34 @@ pub fn table(all: Names) -> Map[u32, u32] {
     found
 }
 
+// Those that can run at compile time, with their operators.
+comptime let OPERATORS: Array[(Str, Op), 11] = [
+    ("__bit_and_u64", Op.BitAnd), ("__bit_or_u64", Op.BitOr), ("__bit_xor_u64", Op.BitXor), ("__bit_shl_u64", Op.Shl), ("__bit_shr_u64", Op.Shr),
+    ("__wrapping_mul_u64", Op.Mul), ("__wrapping_add_u64", Op.Add), ("__bit_and_u8", Op.BitAnd), ("__bit_or_u8", Op.BitOr),
+    ("__bit_shl_u8", Op.Shl), ("__bit_shr_u8", Op.Shr),
+]
+
+impl Heads {
+    // Whether it is `__ty_sort_kind`, whose result is known.
+    pub fn is_sort_kind(self, name: u32) -> bool {
+        match self.tables.raws.get(name) {
+            Some(at) => RAW[checked at.to_usize()].1 == SORT_KIND,
+            None => false,
+        }
+    }
+
+    // The operator that a function is, if it is one of `OPERATORS`.
+    pub fn bit_operator(self, name: u32) -> Option[Op] {
+        let at = self.tables.raws.get(name)?
+        for (known, op) in OPERATORS[..].iter() { if known == RAW[checked at.to_usize()].0 { return Some(op) } }
+        None
+    }
+}
+
 impl Checker {
     // A call of one of them, or `Fail.Open` if there is no such function.
     pub fn raw_call(inout self, inout h: Heads, s: Sources, f: File, id: u32, named: Named, from: u32, count: u32) -> Result[u32, Fail] {
-        let at = match self.raws.get(named.name) {
+        let at = match h.tables.raws.get(named.name) {
             Some(at) => at.to_usize(),
             None => return Err(Fail.Open),
         }
@@ -106,14 +130,6 @@ impl Checker {
         if signature == SORT_KIND { self.body.extra.push(sort_kind(of)) }
         self.waiting.truncate(types)
         Ok(self.add(Op.CallBuiltin, self.raw_name(h, named.name, signature, result), start, result, node))
-    }
-
-    // Whether it is `__ty_sort_kind`, whose result is known.
-    pub fn is_sort_kind(self, name: u32) -> bool {
-        match self.raws.get(name) {
-            Some(at) => RAW[checked at.to_usize()].1 == SORT_KIND,
-            None => false,
-        }
     }
 
     // Some of them are one function for the rest of the compiler.

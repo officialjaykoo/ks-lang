@@ -152,6 +152,8 @@ impl Checker {
         let node = self.body.node(id)
         if node.ty != types.USIZE { return Err(self.at_node(Wrong.RequiresUsize, id)) }
         if node.op == Op.Int { return Ok(Linear.number(self.literals.get(id).unwrap_or(0).wrapping_to_i128())) }
+        // What a `comptime` parameter is.
+        if node.op == Op.Value { return Ok(Linear.number(h.pool.int_bits(h.pool.item(node.a)).wrapping_to_i128())) }
         if self.is_place(id) {
             let term = self.param_term(id)?
             var one = Linear.number(0)

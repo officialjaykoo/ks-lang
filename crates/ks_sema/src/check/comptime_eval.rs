@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use ks_syntax::{Block, Expr, ParamConv, Span};
 
-use crate::comptime::{ComptimeEval, ComptimeVal};
+use crate::comptime::{ComptimeEval, ComptimeVal, NO_BODY};
 use crate::hir::*;
 
 use super::mono::{MonoContext, MonoTask};
@@ -180,7 +180,7 @@ fn check_function(mono: &mut MonoContext<'_>, task: MonoTask<'_>) -> Result<(), 
 /// The error of a comptime evaluation. One that ran a function without a body follows from the
 /// error in it.
 fn eval_error(mono: &MonoContext<'_>, e: SemaError) -> SemaError {
-    if mono.failed_bodies.is_empty() { e } else { reported() }
+    if e.message != NO_BODY || mono.failed_bodies.is_empty() { e } else { reported() }
 }
 
 /// Whether evaluating the expression takes no function body: numbers and operators on them.
@@ -259,10 +259,11 @@ pub(super) fn eval_comptime_expr(
     // Checking the waiting functions here nests them in the one that is being checked, and those
     // that they ask for in them: a deep stack for a chain of generic functions with `4usize * N`.
     if !is_arithmetic(&hir_expr) {
-        drain_worklist(mono)?;
+        // An error there is recorded. It matters here only if that function runs.
+        let _ = drain_worklist(mono);
     }
     let mut locals = Vec::new();
-    let mut eval = ComptimeEval::new(&mono.functions, &mono.fn_is_prelude);
+    let mut eval = ComptimeEval::new(&mono.functions, mod_id.checked_sub(1));
     let val = eval.eval_expr(&hir_expr, &mut locals).map_err(|e| eval_error(mono, e))?;
     Ok((hir_expr.ty, val))
 }
@@ -322,9 +323,9 @@ pub(super) fn eval_comptime_block(
     };
     mono.first_error_only = first_error_only;
     let hir_block = hir_block?;
-    drain_worklist(mono)?;
+    let _ = drain_worklist(mono);
     let mut locals = Vec::new();
-    let mut eval = ComptimeEval::new(&mono.functions, &mono.fn_is_prelude);
+    let mut eval = ComptimeEval::new(&mono.functions, mod_id.checked_sub(1));
     let val = eval.eval_block(&hir_block, &mut locals).map_err(|e| eval_error(mono, e))?;
     Ok((hir_block.ty, val))
 }

@@ -1,7 +1,6 @@
 // Whether the arguments of a type fulfil what its declaration asks of them, and which bounds a type parameter has.
 
 use base.names
-use check.abilities.is_value
 use check.abilities.is_view
 use check.bounds
 use check.decls
@@ -95,7 +94,7 @@ impl Heads {
         if self.decls.rows[checked row.to_usize()].kind == NodeKind.Fn {
             let io = self.decls.std_item(names.IO)
             let all = self.pool.list(self.pool.item(ty)).len()
-            for i in number..all - self.fn_params(s, row).to_usize() {
+            for i in number..all - (self.value_params(s, row) + self.fn_params(s, row)).to_usize() {
                 let arg = bounds.arg_of(self, ty, i)
                 if !bounds.implements(&self, s, io, arg)? { self.lacks(s, at, ErrorKind.NoIo, id, self.hidden_param(s.file(of.which), of, row, i - number), io, arg)? }
             }
@@ -180,11 +179,13 @@ impl Heads {
     // Whether an argument is no value: also a type parameter that is none.
     fn is_type_arg(self, s: Sources, ty: u32) -> bool {
         let item = self.pool.item(ty)
-        if item.kind != Kind.Param { return !is_value(item.kind) }
+        if item.kind != Kind.Param { return !self.is_value_id(ty) }
         if item.b == types.SELF { return true }
         let at = self.spot(s, item.a)
         let id = self.generic(s.file(at.which), at, item.b)
-        id == NONE || s.file(at.which).tree.node(at.part, id).kind != NodeKind.ComptimeGeneric
+        if id != NONE { return s.file(at.which).tree.node(at.part, id).kind != NodeKind.ComptimeGeneric }
+        let (written, hidden) = self.own_params(s, item.a)
+        item.b < written + hidden || self.value_params(s, item.a) == 0
     }
 
     // The name of parameter `number` of those that are written as `io: Io`.

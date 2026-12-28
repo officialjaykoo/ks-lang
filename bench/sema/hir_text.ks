@@ -281,15 +281,7 @@ impl Writer {
             Op.Str => self.literal(file, part, node),
             Op.Bool => self.buf.push_str(if node.a != 0 { "true" } else { "false" }),
             Op.Char => self.buf.write_format(f"char {node.a}"),
-            Op.Value => {
-                let item = reader.heads.pool.item(node.a)
-                if item.kind == Kind.SmallInt || item.kind == Kind.BigInt {
-                    self.buf.write_format(f"int {reader.heads.pool.int_bits(item)}")
-                } else {
-                    self.buf.push_str("value ")
-                    reader.push_text(node.a, &self.buf)
-                }
-            }
+            Op.Value => self.value(reader, node.a, self.place(reader, file, part, node).as_str()),
             Op.Unit => self.buf.push_str("unit"),
             Op.Function => {
                 self.buf.push_str("function ")
@@ -429,8 +421,12 @@ impl Writer {
     fn end(inout self, reader: Reader, file: File, part: Part, node: Node) {
         self.buf.push_str("):")
         reader.push_text(node.ty, &self.buf)
+        self.buf.push_str(self.place(reader, file, part, node).as_str())
+    }
+
+    fn place(self, reader: Reader, file: File, part: Part, node: Node) -> String {
         let span = file.span(part, node.first, node.last, reader.all)
-        self.buf.write_format(f"@{self.start + span.start.to_u64()}-{self.start + span.end.to_u64()}")
+        f"@{self.start + span.start.to_u64()}-{self.start + span.end.to_u64()}".to_string()
     }
 
     fn one(inout self, head: Str, reader: Reader, file: File, part: Part, body: Body, id: u32) {
@@ -441,6 +437,66 @@ impl Writer {
     fn two(inout self, head: Str, reader: Reader, file: File, part: Part, body: Body, a: u32, b: u32) {
         self.one(head, reader, file, part, body, a)
         self.one(" ", reader, file, part, body, b)
+    }
+
+    // A constant is one literal in another, all at the same `place`.
+    fn value(inout self, reader: Reader, id: u32, place: Str) {
+        let item = reader.heads.pool.item(id)
+        match item.kind {
+            Kind.SmallInt => self.int(reader, item),
+            Kind.BigInt => self.int(reader, item),
+            Kind.Float => {
+                let bits = reader.heads.pool.float_bits(item)
+                self.buf.push_str("float ")
+                text.debug_f64(unsafe { ptr_of(&bits).cast[f64]().read() }, &self.buf)
+            }
+            Kind.StrValue => {
+                self.buf.push_str("str ")
+                type_text.push_quoted(reader.heads.pool.str_text(item), &self.buf)
+            }
+            Kind.Fixed => self.buf.push_str(if id == types.UNIT_VALUE { "unit" } else if id == types.TRUE { "true" } else { "false" }),
+            Kind.CharValue => self.buf.write_format(f"char {item.a}"),
+            _ => {
+                let is_variant = item.kind == Kind.EnumValue
+                let parts = reader.heads.pool.list(item)
+                if is_variant { self.buf.write_format(f"variant {parts[checked 0]}") } else { self.buf.push_str(if item.kind == Kind.ArrayValue { "array" } else if item.kind == Kind.TupleValue { "tuple" } else { "make" }) }
+                for part in parts[checked (if is_variant { 1 } else { 0 })..] {
+                    self.buf.push_str(" (")
+                    self.value(reader, part, place)
+                    self.buf.push_str("):")
+                    self.value_type(reader, part)
+                    self.buf.push_str(place)
+                }
+            }
+        }
+    }
+
+    fn int(inout self, reader: Reader, item: types.Item) {
+        let bits = reader.heads.pool.int_bits(item)
+        if item.a >= types.I8 && item.a <= types.ISIZE { self.buf.write_format(f"int {bits.wrapping_to_i128()}") } else { self.buf.write_format(f"int {bits}") }
+    }
+
+    // The type of a value in a constant.
+    fn value_type(inout self, reader: Reader, id: u32) {
+        let item = reader.heads.pool.item(id)
+        let ty = match item.kind {
+            Kind.Fixed => if id == types.UNIT_VALUE { types.UNIT } else { types.BOOL },
+            Kind.CharValue => types.CHAR,
+            Kind.StrValue => types.STR,
+            Kind.ArrayValue => NONE,
+            Kind.TupleValue => NONE,
+            _ => item.a,
+        }
+        if ty != NONE { return reader.push_text(ty, &self.buf) }
+        let parts = reader.heads.pool.list(item)
+        let is_array = item.kind == Kind.ArrayValue
+        self.buf.push_str(if is_array { "Array[" } else { "tuple[" })
+        for (i, part) in parts.iter().enumerate() {
+            if i > 0 { self.buf.push_str(if is_array { "" } else { ", " }) }
+            if i == 0 || !is_array { self.value_type(reader, part) }
+        }
+        if is_array { self.buf.write_format(f", {parts.len()}usize") }
+        self.buf.push(']')
     }
 
     fn literal(inout self, file: File, part: Part, node: Node) {

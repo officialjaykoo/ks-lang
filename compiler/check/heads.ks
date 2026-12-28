@@ -6,7 +6,7 @@
 // *made*, as in Rust: with all that its fields need, to find one that contains itself.
 //
 //     var heads = Heads.new(decls.enter(std, program))
-//     heads.check(sources)              // what Rust checks without a use: all that has no type parameters
+//     heads.check(sources, names)       // what Rust checks without a use: all that has no type parameters
 //     heads.ask(sources, row)           // `State`; the ids are in `heads.of(row)`
 //
 // A head ends at its first error, as in Rust, so what fails must be known exactly. Where a check is not there yet, the
@@ -33,6 +33,9 @@ use check.impls.Impls
 use check.scopes
 use check.shown_types
 use check.by_bounds
+use check.Bodies
+use check.early
+use check.early.Early
 use check.sizes
 use check.sizes.MOST_OPEN
 use check.sizes.Size
@@ -42,6 +45,8 @@ use check.type_exprs
 use check.types
 use check.types.Kind
 use check.types.Pool
+use check.Tables
+use base.names.Names
 use parse.files.File
 use parse.loader.Program
 use parse.std_files.StdFile
@@ -188,6 +193,10 @@ pub type Heads {
     pub made_enums: List[u32],
     // See `callables.ks`.
     pub closures: Closures,
+    // All bodies while they are checked, and what the checkers of these have in common. See `early.ks`.
+    pub code: Bodies,
+    pub tables: Tables,
+    pub early: Early,
 }
 
 pub fn state_of[T](r: Result[T, Fail]) -> State {
@@ -245,6 +254,9 @@ impl Heads {
             made_types: List.new(),
             made_enums: List.new(),
             closures: Closures.new(),
+            code: Bodies.new(count),
+            tables: Tables.new(),
+            early: Early.new(),
         )
     }
 
@@ -265,20 +277,38 @@ impl Heads {
     }
 
     // Checks the heads that Rust checks without a use, in its order.
-    pub fn check(inout self, s: Sources) {
+    pub fn check(inout self, s: Sources, all: Names) {
+        self.tables.fill(self.decls, all)
+        self.early.is_ready = true
         let first = if s.std.len() < self.decls.files.len() { self.decls.files[checked s.std.len()].first } else { self.count() }
+        // A constant that is not known can be wrong.
+        var has_open = false
         for id in first..self.count() {
             let row = self.decls.rows[checked id.to_usize()]
-            if row.kind == NodeKind.ComptimeLet && self.is_whole(s, id) && self.ask(s, id) == State.Wrong { self.decls.break_name(id) }
+            if (row.kind != NodeKind.ComptimeLet && row.kind != NodeKind.ComptimeBlock) || !self.is_whole(s, id) { continue }
+            let state = self.ask(s, id)
+            if row.kind == NodeKind.ComptimeBlock { continue }
+            if state == State.Wrong { self.decls.break_name(id) }
+            if state == State.Open { has_open = true }
         }
         // Whether an attribute is right is not known yet.
-        self.all_declared = self.decls.broken.is_empty()
-        for id in first..self.count() { if self.decls.rows[checked id.to_usize()].owner == NONE && !self.is_whole(s, id) { self.all_declared = false } }
+        self.all_declared = self.decls.broken.is_empty() && !has_open
+        for id in first..self.count() {
+            let row = self.decls.rows[checked id.to_usize()]
+            if row.owner != NONE || self.is_whole(s, id) { continue }
+            self.all_declared = false
+            // Its attribute can be wrong, and then so is each bound with it.
+            if row.kind == NodeKind.Trait && row.flags & decls.WRONG == 0 { let _ = self.unsure.insert(row.name) }
+        }
         for id in first..self.count() {
             let row = self.decls.rows[checked id.to_usize()]
             let is_checked = row.owner == NONE && (is_type(row.kind) || row.kind == NodeKind.Fn || row.kind == NodeKind.ExternFn)
             if is_checked && self.is_whole(s, id) && self.is_alone(s, id) {
-                if self.ask(s, id) == State.Wrong { self.decls.break_name(id) }
+                match self.ask(s, id) {
+                    State.Wrong => self.decls.break_name(id),
+                    State.Open => { let _ = self.unsure.insert(row.name) }
+                    _ => {}
+                }
             }
             if row.kind == NodeKind.Impl { self.check_impl(s, id) }
             // Rust puts the derived impls behind the rest of a module.
@@ -621,7 +651,7 @@ impl Heads {
         let decl = s.file(which).tree.declaration(part)
         let module = self.decls.module(row)
         let is_by_bounds = self.is_by_bounds(s, id) && self.decls.rows[checked (if row.owner == NONE { id } else { row.owner }).to_usize()].kind != NodeKind.Trait
-        let is_shown = module != STD && (row.kind == NodeKind.Impl || row.kind == NodeKind.ComptimeLet || is_by_bounds || self.is_alone(s, id))
+        let is_shown = module != STD && (row.kind == NodeKind.Impl || row.kind == NodeKind.ComptimeLet || row.kind == NodeKind.ComptimeBlock || is_by_bounds || self.is_alone(s, id))
         let at = Place(row: id, module: module, part: part, is_shown: is_shown, is_form: false)
         self.results[checked id.to_usize()].state = State.Running
         let by = self.by
@@ -639,6 +669,7 @@ impl Heads {
                 NodeKind.Enum => self.variants(s, s.file(which), at, decl),
                 NodeKind.Impl => self.target(s, s.file(which), at, decl),
                 NodeKind.ComptimeLet => self.constant(s, s.file(which), at, decl),
+                NodeKind.ComptimeBlock => self.comptime_block(s, at, decl),
                 NodeKind.AssocType => self.assoc_type(s, s.file(which), at, decl),
                 _ => Err(Fail.Open),
             },
@@ -765,14 +796,6 @@ impl Heads {
                 self.parts.push(ty)
             }
         }
-        Ok(0)
-    }
-
-    fn constant(inout self, s: Sources, file: File, at: Place, decl: Node) -> Result[u32, Fail] {
-        let node = file.tree.number(at.part, decl.b)
-        if node == NONE { return Err(Fail.Open) }
-        let ty = self.resolve(s, file, at, node)?
-        self.parts.push(ty)
         Ok(0)
     }
 

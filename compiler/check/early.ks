@@ -1,0 +1,546 @@
+// What runs at compile time: when, and with which functions. `machine.ks` runs it.
+//
+// The value of each constant is made once, in the order of the program, before the heads and bodies are checked. A constant whose turn
+// has not come is not there yet, as in Rust. Those of std are made when something asks for them. An expression in a type or in a body
+// runs when the check reaches it. Before it runs, all functions that it reaches are checked, with a `Checker` of their own each, so
+// this can happen in the middle of a body.
+
+use base.names
+use check
+use check.Bodies
+use check.BodyState
+use check.Checker
+use check.decls
+use check.decls.STD
+use check.exprs
+use check.head_errors.ErrorKind
+use check.head_errors.HeadError
+use check.heads.Fail
+use check.heads.Heads
+use check.heads.Place
+use check.heads.Sources
+use check.heads.State
+use check.hir.Body
+use check.hir.Op
+use check.instances
+use check.machine
+use check.mistakes.BodyError
+use check.mistakes.Wrong
+use check.raw
+use check.same
+use check.substs.Subst
+use check.types
+use check.types.Kind
+use parse.files.File
+use parse.tree
+use parse.tree.NodeKind
+use parse.tree.NONE
+
+// What the heads need for the check of bodies in between.
+pub type Early {
+    // By the row of a constant.
+    values: Map[u32, u32],
+    // Whether the values of constants are made by now, or are being made.
+    pub is_ready: bool,
+    // Checkers that nobody uses now.
+    pub spare: List[Checker],
+    // The number of the body of each `FnItem` that an expression reached.
+    bodies: Map[u32, u32],
+    // Those that are being made.
+    running: Set[u32],
+    // The errors of `ErrorKind.InValue`.
+    pub faults: List[BodyError],
+    // `Bodies.missing` for these.
+    pub missing: List[u32],
+}
+
+impl Early {
+    pub fn new() -> Early {
+        Early(values: Map.new(), is_ready: false, spare: List.new(), bodies: Map.new(), running: Set.new(), faults: List.new(), missing: List.new())
+    }
+}
+
+// What is set aside while something else is checked in between.
+@derive(Copy)
+type Aside {
+    by: Option[Subst],
+    notes: bool,
+    needs: State,
+    is_loose: bool,
+}
+
+impl Heads {
+    // A body that is checked, or that is being run.
+    pub fn body(self, number: u32) -> let Body {
+        self.code.bodies[checked number.to_usize()]
+    }
+
+    fn set_aside(inout self) -> Aside {
+        let before = Aside(by: self.by, notes: self.notes, needs: self.needs, is_loose: self.is_loose)
+        self.notes = false
+        self.needs = State.Right
+        before
+    }
+
+    fn set_back(inout self, before: Aside) {
+        self.by = before.by
+        self.notes = before.notes
+        self.needs = before.needs
+        self.is_loose = before.is_loose
+    }
+
+    // The value of a constant and its type. `None` if it has none, or not yet.
+    pub fn constant_of(inout self, s: Sources, row: u32) -> Result[Option[(u32, u32)], Fail] {
+        if row == NONE { return Ok(None) }
+        if !self.early.is_ready { return Err(Fail.Open) }
+        let state = if self.decls.module(self.decls.rows[checked row.to_usize()]) == STD { self.ask_row(s, row) } else { self.state(row) }
+        if state == State.Open { return Err(Fail.Open) }
+        if state != State.Right && state != State.NoViews { return Ok(None) }
+        match self.early.values.get(row) {
+            Some(value) => Ok(Some((self.of(row)[checked 0], value))),
+            None => Err(Fail.Open),
+        }
+    }
+
+    // The type and value of `comptime let NAME: type = value`.
+    pub fn constant(inout self, s: Sources, file: File, at: Place, decl: tree.Node) -> Result[u32, Fail] {
+        let node = file.tree.number(at.part, decl.b)
+        let wanted = if node == NONE { NONE } else { self.resolve(s, file, at, node)? }
+        let id = file.tree.number(at.part, decl.b + 1)
+        let (ty, value) = self.evaluate(s, at, id, wanted)?
+        if wanted != NONE && ty != wanted {
+            let written = file.tree.node(at.part, id)
+            var e = BodyError.new(Wrong.ConstantType, written.first, written.last)
+            e.name = decl.a
+            e.ty = ty
+            e.ty2 = wanted
+            return Err(self.fault(at, id, e))
+        }
+        self.parts.push(ty)
+        let _ = self.early.values.insert(at.row, value)
+        Ok(0)
+    }
+
+    pub fn comptime_block(inout self, s: Sources, at: Place, decl: tree.Node) -> Result[u32, Fail] {
+        let _ = self.evaluate(s, at, decl.a, NONE)?
+        Ok(0)
+    }
+
+    // Records an error of an expression that runs at compile time.
+    pub fn fault(inout self, at: Place, id: u32, e: BodyError) -> Fail {
+        if !at.is_shown { return Fail.Reported }
+        if !self.unsure.is_empty() && self.names_one(e, fn(n: u32) -> bool => self.unsure.contains(n)) { return Fail.Open }
+        if !self.decls.broken.is_empty() && self.names_one(e, fn(n: u32) -> bool => self.decls.is_broken(n)) { return Fail.Reported }
+        var made = e
+        if made.row == NONE { made.row = at.row }
+        self.early.faults.push(move made)
+        let number = self.early.faults.len().wrapping_to_u32() - 1
+        self.errors.push(HeadError(from: NONE, to: NONE, kind: ErrorKind.InValue, row: at.row, node: id, name: e.name, other: number, ty: types.ERROR, fix: NONE, is_of_instance: self.by.is_some()))
+        Fail.Reported
+    }
+
+    // Whether one of the names in the message is such a name.
+    fn names_one(self, e: BodyError, is_one: fn(u32) -> bool) -> bool {
+        is_one(e.name) || (e.ty != types.ERROR && self.has_name(e.ty, is_one)) || (e.ty2 != types.ERROR && has_types(e.kind) && self.has_name(e.ty2, is_one))
+    }
+
+    // The type and the value of an expression or block at a node, which is written in this place.
+    pub fn evaluate(inout self, s: Sources, at: Place, id: u32, want: u32) -> Result[(u32, u32), Fail] {
+        if !self.early.is_ready { return Err(Fail.Open) }
+        let before = self.set_aside()
+        var c = self.checker()
+        let root = c.expression(&self, s, at, id, want)
+        var fault = c.take_fault(&self)
+        var body = Body.new(at.row)
+        swap(&body, &c.body)
+        self.early.spare.push(move c)
+        let made = match root {
+            Ok(root) => self.run(s, move body, root, &fault),
+            Err(fail) => Err(fail),
+        }
+        self.set_back(before)
+        match made {
+            Err(Fail.Reported) => match fault {
+                Some(e) => Err(self.fault(at, id, e)),
+                None => made,
+            },
+            _ => made,
+        }
+    }
+
+    fn run(inout self, s: Sources, move body: Body, root: u32, inout fault: Option[BodyError]) -> Result[(u32, u32), Fail] {
+        let ty = body.node(root).ty
+        let is_plain = is_arithmetic(body, root)
+        let number = self.code.bodies.len().wrapping_to_u32()
+        self.code.bodies.push(move body)
+        if !is_plain { self.reach_bodies(s, number) }
+        let value = machine.run(&self, s, number, root, ty, &fault)
+        // Else it stays: what it needs is a part of the program.
+        if is_plain { let _ = self.code.bodies.pop() }
+        Ok((ty, value?))
+    }
+
+    pub fn checker(inout self) -> Checker {
+        match self.early.spare.pop() {
+            Some(c) => c,
+            None => Checker.new(self),
+        }
+    }
+
+    // Checks all functions that a body reaches, whether they run or not.
+    fn reach_bodies(inout self, s: Sources, first: u32) {
+        var next = List[u32].new()
+        next.push(first)
+        loop {
+            let number = match next.pop() {
+                Some(number) => number,
+                None => return,
+            }
+            for i in 0..self.body(number).nodes.len() {
+                let node = self.body(number).nodes[checked i]
+                if (node.op != Op.Call && node.op != Op.Function) || self.early.bodies.has_key(node.a) || self.has_param(node.a) { continue }
+                let made = self.make_body(s, node.a)
+                if made == NONE { continue }
+                let _ = self.early.bodies.insert(node.a, made)
+                next.push(made)
+            }
+        }
+    }
+
+    // The number of the body of a function, checked now if it is not there. `NONE` if it has none.
+    fn make_body(inout self, s: Sources, item: u32) -> u32 {
+        let (row, by) = match instances.of_item(&self, s, item) {
+            Some(of) => of,
+            None => return NONE,
+        }
+        let is_std = self.decls.module(self.decls.rows[checked row.to_usize()]) == STD
+        if !self.early.running.insert(item) { return NONE }
+        let before = self.set_aside()
+        self.by = None
+        self.is_loose = false
+        var c = self.checker()
+        if !is_std && self.code.states[checked row.to_usize()] == BodyState.Unchecked { check.check_one(&c, &self, s, row) }
+        let made = if !is_std && self.is_alone(s, row) { self.code.numbers[checked row.to_usize()] } else { instances.make(&c, &self, s, item, row, by) }
+        self.early.spare.push(move c)
+        self.set_back(before)
+        let _ = self.early.running.remove(item)
+        made
+    }
+
+    // The body of a function that is called now. `None` if it is not there yet, because it is being checked.
+    pub fn ready_body(inout self, s: Sources, item: u32) -> Result[Option[u32], Fail] {
+        match self.early.bodies.get(item) {
+            Some(number) => return Ok(Some(number)),
+            None => {}
+        }
+        let row = match instances.of_item(&self, s, item) {
+            Some(of) => of.0,
+            None => return Err(Fail.Open),
+        }
+        match self.code.states[checked row.to_usize()] {
+            BodyState.Running => Ok(None),
+            BodyState.Wrong => Err(Fail.Reported),
+            BodyState.Unchecked => Err(if self.state(row) == State.Wrong && self.is_alone(s, row) { Fail.Reported } else { Fail.Open }),
+            _ => Err(Fail.Open),
+        }
+    }
+
+    // `n` as the length of an array: a number of any integer type that is not negative. `None` for other values.
+    pub fn as_length(inout self, value: u32) -> Option[u32] {
+        let item = self.pool.item(value)
+        if (item.kind != Kind.SmallInt && item.kind != Kind.BigInt) || !exprs.is_int(item.a) { return None }
+        let bits = self.pool.int_bits(item)
+        if bits >> 64u128 != 0 { None } else { Some(self.pool.int(types.USIZE, bits)) }
+    }
+
+    // The type of a value, or `ERROR` for an empty array.
+    pub fn type_of_value(inout self, value: u32) -> u32 {
+        let item = self.pool.item(value)
+        match item.kind {
+            Kind.SmallInt => item.a,
+            Kind.BigInt => item.a,
+            Kind.Float => item.a,
+            Kind.TypeValue => item.a,
+            Kind.EnumValue => item.a,
+            Kind.StrValue => types.STR,
+            Kind.CharValue => types.CHAR,
+            Kind.Fixed => if value == types.UNIT_VALUE { types.UNIT } else { types.BOOL },
+            Kind.ArrayValue => {
+                let count = self.pool.list(item).len()
+                if count == 0 { return types.ERROR }
+                let of = self.type_of_value(self.pool.list(item)[checked 0])
+                let len = self.pool.int(types.USIZE, count.to_u128())
+                if of == types.ERROR { of } else { self.pool.sized(Kind.Array, of, len) }
+            }
+            Kind.TupleValue => {
+                let base = self.parts.len()
+                for i in 0..self.pool.list(item).len() {
+                    let of = self.type_of_value(self.pool.list(item)[checked i])
+                    self.parts.push(of)
+                }
+                self.ended(Kind.Tuple, 0, base)
+            }
+            _ => types.ERROR,
+        }
+    }
+}
+
+impl Checker {
+    // Checks an expression or block that is written in this place, for itself. The first error ends the check, and is `pending`.
+    fn expression(inout self, inout h: Heads, s: Sources, at: Place, id: u32, want: u32) -> Result[u32, Fail] {
+        let which = h.decls.rows[checked at.row.to_usize()].file.to_usize()
+        self.start(h, at.row, which, at.part)
+        self.flags = check.IN_PEEK | check.IN_EARLY
+        self.varies = !h.is_alone(s, at.row)
+        self.is_instance = self.varies
+        self.body.result = if want == NONE { types.UNIT } else { want }
+        let marked = self.marked.len()
+        let made = self.expr(&h, s, s.file(which), id, want)
+        self.marked.truncate(marked)
+        self.clear()
+        match made {
+            Err(Fail.Reported) => if self.is_open { Err(Fail.Open) } else { made },
+            _ => made,
+        }
+    }
+
+    // The error that is `pending`, for the errors of the program.
+    fn take_fault(inout self, inout h: Heads) -> Option[BodyError] {
+        var e = self.pending
+        self.pending = None
+        match e {
+            Some(found) => {
+                var moved = found
+                if has_missing(found.kind) { moved.number += h.code.missing.len().wrapping_to_u32() }
+                e = Some(moved)
+            }
+            None => {}
+        }
+        h.code.missing.extend_from_slice(self.missing[..])
+        self.missing.clear()
+        e
+    }
+
+    // Gives all errors of bodies, and what is said for them, to those of the program.
+    pub fn hand_over(inout self, inout h: Heads) {
+        let start = h.code.missing.len().wrapping_to_u32()
+        for i in 0..self.errors.len() {
+            var e = self.errors[i]
+            if has_missing(e.kind) { e.number += start }
+            h.code.errors.push(move e)
+        }
+        self.errors.clear()
+        h.code.missing.extend_from_slice(self.missing[..])
+        self.missing.clear()
+        h.code.marked.extend_from_slice(self.marked[..])
+        self.marked.clear()
+    }
+
+    // A constant, or what a `comptime` parameter is, as an expression.
+    pub fn value_node(inout self, value: u32, ty: u32, node: tree.Node) -> u32 {
+        if value == types.TRUE || value == types.FALSE { return self.add(Op.Bool, if value == types.TRUE { 1 } else { 0 }, 0, types.BOOL, node) }
+        if value == types.UNIT_VALUE { return self.add(Op.Unit, 0, 0, types.UNIT, node) }
+        self.add(Op.Value, value, 0, ty, node)
+    }
+
+    // What a name stands for that is known before the program runs, as an expression, or `NONE`.
+    pub fn named_value(inout self, inout h: Heads, s: Sources, f: File, id: u32, name: u32, qualifier: u32, node: tree.Node) -> Result[u32, Fail] {
+        if qualifier == names.NO_NAME {
+            let (value, ty) = self.param_value(&h, s, f, name)?
+            if value != NONE { return Ok(self.value_node(value, ty, node)) }
+        }
+        let row = h.find_constant(s, self.place(), id, name, qualifier)?
+        match h.constant_of(s, row)? {
+            Some((ty, value)) => Ok(self.value_node(value, ty, node)),
+            None => Ok(NONE),
+        }
+    }
+
+    // What stands for a `comptime` parameter, and its type, or `NONE`.
+    pub fn param_value(self, inout h: Heads, s: Sources, f: File, name: u32) -> Result[(u32, u32), Fail] {
+        let (row, number) = h.param_of(f, self.body.row, name)
+        if row == NONE { return Ok((NONE, types.ERROR)) }
+        let param = h.pool.pair(Kind.Param, row, number)
+        let made = h.here(s, param)?
+        if made == param || h.pool.item(made).kind == Kind.Param {
+            // It is not known in a body that is checked for all values.
+            return if h.type_of_values(s, h.pool.item(param))? != NONE { Err(Fail.Open) } else { Ok((NONE, types.ERROR)) }
+        }
+        let ty = h.type_of_value(made)
+        if ty != types.ERROR { return Ok((made, ty)) }
+        if h.pool.item(made).kind == Kind.ArrayValue { Err(Fail.Open) } else { Ok((NONE, types.ERROR)) }
+    }
+
+    // `comptime { .. }` in a body.
+    pub fn comptime_value(inout self, inout h: Heads, s: Sources, node: tree.Node, want: u32) -> Result[u32, Fail] {
+        let (ty, value) = self.known_value(&h, s, node.a, want)?
+        Ok(self.value_node(value, ty, node))
+    }
+
+    // The elements of an array constant that a name in an expression means: its value and type, or `NONE`.
+    fn table(inout self, inout h: Heads, s: Sources, id: u32, name: u32, qualifier: u32) -> Result[(u32, u32), Fail] {
+        if qualifier == names.NO_NAME && self.find_local(name).is_some() { return Ok((NONE, NONE)) }
+        let row = h.find_constant(s, self.place(), id, name, qualifier)?
+        match h.constant_of(s, row)? {
+            Some((ty, value)) => if h.pool.item(value).kind == Kind.ArrayValue { Ok((value, ty)) } else { Ok((NONE, NONE)) },
+            None => Ok((NONE, NONE)),
+        }
+    }
+
+    // `NAME[i]` of an array constant, where the index is known too. Else `NONE`.
+    pub fn known_element(inout self, inout h: Heads, s: Sources, f: File, id: u32) -> Result[u32, Fail] {
+        let node = self.node(f, id)
+        let base = self.node(f, node.a)
+        if node.kind != NodeKind.Index || base.kind != NodeKind.Name || self.is_standing(node.a) { return Ok(NONE) }
+        let (value, ty) = self.table(&h, s, NONE, base.a, names.NO_NAME)?
+        if value == NONE { return Ok(NONE) }
+        // The common case that is not known.
+        let index = self.node(f, node.b)
+        if index.kind == NodeKind.Name && self.find_local(index.a).is_some() { return Ok(NONE) }
+        var at = self.place()
+        at.is_shown = false
+        let count = h.error_count()
+        let found = h.evaluate(s, at, node.b, types.USIZE)
+        h.hide_from(count, self.body.row)
+        match found {
+            Ok((_, number)) => match h.as_length(number) {
+                Some(number) => self.element_value(&h, value, ty, number, base.a, node),
+                None => Ok(NONE),
+            },
+            Err(Fail.Open) => Err(Fail.Open),
+            Err(_) => Ok(NONE),
+        }
+    }
+
+    fn element_value(inout self, inout h: Heads, table: u32, ty: u32, number: u32, name: u32, node: tree.Node) -> Result[u32, Fail] {
+        let index = h.pool.int_bits(h.pool.item(number))
+        let count = h.pool.list(h.pool.item(table)).len()
+        if index >= count.to_u128() {
+            var e = BodyError.new(Wrong.OutOfTable, node.first, node.last)
+            e.name = name
+            e.ty2 = number
+            e.number = count.wrapping_to_u32()
+            return Err(self.fail(e))
+        }
+        Ok(self.value_node(h.pool.list(h.pool.item(table))[checked index.wrapping_to_usize()], h.pool.item(ty).a, node))
+    }
+
+    // `NAME[i]` where the parser takes `i` for a type argument.
+    pub fn applied_name(inout self, inout h: Heads, s: Sources, f: File, id: u32, node: tree.Node) -> Result[u32, Fail] {
+        let (qualifier, count) = (f.tree.number(self.part, node.b), f.tree.number(self.part, node.b + 1))
+        if qualifier == names.NO_NAME && names.is_primitive(node.a) && self.find_local(node.a).is_none() { return Err(self.wrong_name(Wrong.BuiltInArgs, node, node.a)) }
+        if count == 1 {
+            let row = h.find_constant(s, self.place(), id, node.a, qualifier)?
+            match h.constant_of(s, row)? {
+                Some((ty, value)) => {
+                    let arg = f.tree.number(self.part, node.b + 2)
+                    let index = self.node(f, arg)
+                    var number = NONE
+                    if h.pool.item(value).kind != Kind.ArrayValue {
+                    } else if index.kind == NodeKind.ConstInt {
+                        number = h.pool.int(types.USIZE, tree.join_u64(index.a, index.b).to_u128())
+                    } else if index.kind == NodeKind.NameType {
+                        if index.b == names.NO_NAME {
+                            number = self.param_value(&h, s, f, index.a)?.0
+                            if number == NONE {
+                                let of = h.find_constant(s, self.place(), arg, index.a, names.NO_NAME)?
+                                match h.constant_of(s, of)? {
+                                    Some(found) => { number = found.1 }
+                                    None => {}
+                                }
+                            }
+                        }
+                    } else if !is_type(index.kind) {
+                        number = h.evaluate(s, self.place(), arg, types.USIZE)?.1
+                    }
+                    if number != NONE {
+                        match h.as_length(number) {
+                            Some(number) => return self.element_value(&h, value, ty, number, node.a, node),
+                            None => {}
+                        }
+                    }
+                }
+                None => {}
+            }
+        }
+        Err(self.wrong_name(Wrong.AppliedName, node, node.a))
+    }
+
+    // Whether the node stands for the local that has the table of `table_part`.
+    pub fn is_standing(self, id: u32) -> bool {
+        self.standing.0 == id
+    }
+
+    // A part of an array constant: a block with a local for the table, and the part of that. `NONE` for all other expressions.
+    pub fn table_part(inout self, inout h: Heads, s: Sources, f: File, id: u32, node: tree.Node, want: u32) -> Result[u32, Fail] {
+        var root = id
+        loop {
+            let at = self.node(f, root)
+            if self.is_standing(root) || (at.kind != NodeKind.Index && at.kind != NodeKind.Field && at.kind != NodeKind.TupleField) { break }
+            if at.kind == NodeKind.Index && self.node(f, at.a).kind == NodeKind.Name {
+                // The whole expression is checked as such an element later.
+                let known = self.known_element(&h, s, f, root)?
+                if known != NONE { return if root == id { Ok(known) } else { self.part_of_table(&h, s, f, id, root, known, node, want) } }
+            }
+            root = at.a
+        }
+        let at = self.node(f, root)
+        if root == id || at.kind != NodeKind.Name || self.is_standing(root) { return Ok(NONE) }
+        // A module or a type in front of a `.` is no constant.
+        let (value, ty) = self.table(&h, s, NONE, at.a, names.NO_NAME)?
+        if value == NONE { return Ok(NONE) }
+        let made = self.value_node(value, ty, at)
+        self.part_of_table(&h, s, f, id, root, made, node, want)
+    }
+
+    fn part_of_table(inout self, inout h: Heads, s: Sources, f: File, id: u32, root: u32, table: u32, node: tree.Node, want: u32) -> Result[u32, Fail] {
+        let (scope, base, before) = (self.scope(), self.waiting.len(), self.standing)
+        let local = self.add_local(names.NO_NAME, self.ty(table), 0)
+        let binding = self.add(Op.Let, local, table, types.UNIT, self.node(f, root))
+        self.waiting.push(binding)
+        self.standing = (root, local)
+        let r = self.owned(&h, s, f, id, want, 0)
+        self.standing = before
+        self.leave(scope)
+        match r {
+            Ok(tail) => Ok(self.end_block(base, tail, self.ty(tail), node)),
+            Err(fail) => {
+                self.waiting.truncate(base)
+                Err(fail)
+            }
+        }
+    }
+}
+
+// Whether an expression is only numbers and operators on them. Then no function is checked for it.
+fn is_arithmetic(body: Body, id: u32) -> bool {
+    let node = body.node(id)
+    match node.op {
+        Op.Bool => true,
+        Op.Char => true,
+        Op.Int => true,
+        Op.Float => true,
+        Op.Value => true,
+        Op.Checked => is_arithmetic(body, node.a),
+        Op.Neg => is_arithmetic(body, node.a),
+        Op.Not => is_arithmetic(body, node.a),
+        Op.Cast => is_arithmetic(body, node.a),
+        Op.WrappingCast => is_arithmetic(body, node.a),
+        Op.TruncatedCast => is_arithmetic(body, node.a),
+        _ => same.is_binary(node.op) && is_arithmetic(body, node.a) && is_arithmetic(body, node.b),
+    }
+}
+
+// Whether `number` of such an error is a place in `missing`.
+fn has_missing(kind: Wrong) -> bool {
+    kind == Wrong.LeavesOut || kind == Wrong.NotCovered
+}
+
+// Whether `ty2` of such an error is a type, and not a value.
+pub fn has_types(kind: Wrong) -> bool {
+    kind != Wrong.TooFar && kind != Wrong.EmptyRange && kind != Wrong.OutOfArray && kind != Wrong.OutOfTable && kind != Wrong.SaysError
+}
+
+fn is_type(kind: NodeKind) -> bool {
+    kind == NodeKind.UnitType || kind == NodeKind.NameType || kind == NodeKind.AppType || kind == NodeKind.TupleType || kind == NodeKind.PtrType || kind == NodeKind.FnType || kind == NodeKind.CFnType
+}

@@ -107,11 +107,9 @@ def difference(ks, rust):
             return f'a place that is not in its file: {e}', 0
         areas = area_of(file, at)
         is_later = code_of(e) in LATER and any(x[0] != 'done' for x in areas)
-        # Job 15 runs the bodies that constants call: the error is where that stopped.
-        is_run = code_of(e) == 'E0030' and any(x[0] == 'typed' for x in areas)
         # Job 20: a view of something that ends with the function. It hides nothing.
         is_view = 'message: "cannot return a second-class view of' in text and any(x[0] == 'typed' for x in areas)
-        is_open[e] = is_later or is_run or is_view or any(x[0] == 'open' for x in areas)
+        is_open[e] = is_later or is_view or any(x[0] == 'open' for x in areas)
         if is_later:
             moved |= {x for x in areas if x[0] != 'done'}
     known = set(ks.errors)
@@ -141,11 +139,7 @@ def difference(ks, rust):
     has_unknown = any('code: "E0005"' in e for e in later)
     # Of a body that is open KS may not know the first place where a variable that cannot change is changed.
     unknown = [(name, area, e[1]) for e in missing if is_open[e] for name in immutable(e) for area in area_of(e[0], e[1]) if area[0] == 'open']
-    # Rust checks what has type parameters only if all constants are right, and those wait for job 15.
-    has_wrong_constant = any(x[:2] == ('open', 'comptime') for e in rust.errors for x in area_of(e[0], e[1]))
     for e in ks.errors:
-        if e not in is_open and has_wrong_constant and any(x[1] in ('type', 'function', 'body') for x in area_of(e[0], e[1])):
-            continue
         if e not in is_open and any(name in immutable(e) and area in area_of(e[0], e[1]) and at < e[1] for name, area, at in unknown):
             continue
         if e not in is_open and has_unknown and 'code: "E0014"' in e[2]:
@@ -2102,6 +2096,124 @@ def closure_programs():
     return texts
 
 
+EARLY_FIXTURE = """@derive(Copy)
+type P { a: i64, b: (bool, char) }
+@derive(Copy)
+enum E { A, B(i64), C(i64, bool) }
+type Buf[T, comptime N: usize] { a: Array[T, N], n: i64 }
+type Flag[comptime ON: bool] { n: i64 }
+comptime let ONE = 1
+comptime let SIZE: usize = 4
+comptime let NAME = "abc"
+comptime let ON = true
+comptime let PRIMES: Array[i64, 5] = [2, 3, 5, 7, 11]
+comptime let PAIRS: Array[(i64, Str), 2] = [(1, "one"), (2, "two")]
+comptime let POINTS = [P(a: 1, b: (true, 'x')), P(a: 2, b: (false, 'y'))]
+comptime let KINDS: Array[E, 3] = [E.A, E.B(4), E.C(5, true)]
+fn fact(n: i64) -> i64 { if n < 2 { 1 } else { n * fact(n - 1) } }
+fn sum_to(n: i64) -> i64 {
+    var s = 0
+    for i in 0..n { s += i }
+    s
+}
+fn at(i: usize) -> i64 { PRIMES[i] }
+fn kind(e: E) -> i64 {
+    match e {
+        E.A => 0,
+        E.B(n) => n,
+        E.C(n, _) => n + 1,
+    }
+}
+fn squares() -> Array[i64, 4] {
+    var a = [0, 0, 0, 0]
+    for i in 0..4usize { a[i] = (i * i).wrapping_to_i64() }
+    a
+}
+fn big(n: usize) -> usize requires n > 2 { n }
+fn fill[comptime N: usize](x: i64) -> Array[i64, N] { Array.filled(x) }
+fn len_of[T, comptime N: usize](a: Array[T, N]) -> usize { N }
+fn pick[comptime B: bool](x: i64, y: i64) -> i64 { if B { x } else { y } }
+fn scale(comptime k: i64, x: i64) -> i64 { x * k }
+fn named(comptime s: Str, comptime n: usize) -> usize { s.byte_len() + n }
+fn down[comptime N: usize]() -> usize { if N == 0 { 0 } else { N + down[N - 1]() } }
+impl[T, comptime N: usize] Buf[T, N] {
+    fn len(self) -> usize { N }
+    fn more(self, comptime by: i64) -> i64 { self.n + by }
+}
+"""
+
+
+def early_programs():
+    """Constants, `comptime { }`, tables, lengths and `comptime` parameters, right and wrong ones."""
+    r = random.Random(15)
+
+    def value(ty, early, depth=0):
+        """An expression; `early` is whether it runs at compile time."""
+        if r.random() < 0.015:
+            ty = r.choice(['i64', 'usize', 'bool', 'Str'])
+        v = lambda t: value(t, early, depth + 1)
+        leaves = {'i64': ['ONE', '3', '7', '0', '-2'] + ([] if early else ['n', 'k']), 'usize': ['SIZE', '2usize', '1usize', 'SIZE'] + ([] if early else ['i']),
+                  'bool': ['ON', 'true', 'false'] + ([] if early else ['b']), 'Str': ['NAME', '"t"'] + ([] if early else ['s'])}
+        if early and r.random() < 0.02:
+            return r.choice(['n', 'i', 's', 'nope'])
+        if depth > 2 or r.random() < 0.3:
+            return r.choice(leaves[ty])
+        return r.choice({
+            'i64': [lambda: f'{v("i64")} + {v("i64")}', lambda: f'({v("i64")} - {v("i64")}) * 2', lambda: f'{v("i64")} / {r.choice(["2", "3", "checked " + v("i64")])}', lambda: f'fact({r.choice(["5", "3", v("i64")])})', lambda: f'sum_to({v("i64")})',
+                    lambda: f'PRIMES[{r.choice(["0", "2", "4", "1 + 1", "7", "checked " + v("usize")])}]', lambda: f'PAIRS[{r.choice(["0", "1", "2"])}].0', lambda: f'POINTS[{r.choice(["0", "1", "checked " + v("usize")])}].a', lambda: f'kind(KINDS[{r.choice(["0", "1", "2", "3"])}])',
+                    lambda: f'(if {v("bool")} {{ {v("i64")} }} else {{ {v("i64")} }})', lambda: f'scale({value("i64", True, depth + 1)}, {v("i64")})', lambda: f'pick[{r.choice(["true", "false", "ON"])}]({v("i64")}, {v("i64")})', lambda: f'comptime {{ {value("i64", True, depth + 1)} }}', lambda: f'fill[{r.choice(["3", "SIZE", "2 + 1"])}]({v("i64")})[{r.choice(["0", "2", "9"])}]',
+                    lambda: f'at({r.choice(["1", "3", "9"])})', lambda: 'squares()[3]'],
+            'usize': [lambda: f'{v("usize")} + {v("usize")}', lambda: f'{v("usize")} * 2', lambda: f'{v("Str")}.byte_len()', lambda: f'len_of([{v("i64")}, 2, 3])', lambda: f'named({r.choice(["NAME", chr(34) + "xy" + chr(34), value("Str", True, depth + 1)])}, {value("usize", True, depth + 1)})',
+                      lambda: f'down[{r.choice(["3", "SIZE", "0"])}]()', lambda: 'PRIMES.len()', lambda: f'big({r.choice(["3", "SIZE", "checked " + v("usize")])})'],
+            'bool': [lambda: f'{v("i64")} < {v("i64")}', lambda: f'{v("usize")} == {v("usize")}', lambda: f'!{v("bool")}', lambda: f'{v("bool")} && {v("bool")}', lambda: f'POINTS[{r.choice(["0", "1", "5"])}].b.0', lambda: f'{v("Str")} == {v("Str")}'],
+            'Str': [lambda: f'PAIRS[{r.choice(["0", "1", "checked " + v("usize")])}].1', lambda: f'(if {v("bool")} {{ {v("Str")} }} else {{ {v("Str")} }})'],
+        }[ty])()
+
+    KINDS = ['i64', 'i64', 'i64', 'usize', 'usize', 'bool', 'Str']
+
+    def constant(i):
+        ty = r.choice(KINDS)
+        early = lambda t: value(t, True)
+        return r.choice([
+            lambda: f'comptime let C{i} = {early(ty)}', lambda: f'comptime let C{i}: {ty if r.random() < 0.95 else r.choice(KINDS)} = {early(ty)}',
+            lambda: f'comptime let C{i}: Array[{ty}, {r.choice(["2", "2", "3", "ONE + 1", "SIZE - 2"])}] = [{early(ty)}, {early(ty)}]', lambda: f'comptime let C{i} = P(a: {early("i64")}, b: ({early("bool")}, \'z\'))',
+            lambda: f'comptime let C{i} = E.B({early("i64")})', lambda: f'comptime let C{i} = ({early(ty)}, {early("i64")})', lambda: f'comptime {{ assert({early("bool")} || ON) }}',
+            lambda: f'comptime {{\n    let q = {early("i64")}\n    assert(q {r.choice(["<", ">", "!="])} {early("i64")})\n}}', lambda: f'comptime {{ if {early("bool")} && !ON {{ compile_error("stop {i}") }} }}',
+        ])()
+
+    def function(i):
+        ty = r.choice(KINDS)
+        now, early = (lambda t: value(t, False)), (lambda t: value(t, True))
+        head = 'n: i64, k: i64, i: usize, b: bool, s: Str'
+        n_or = lambda t: 'N' if t == 'usize' and r.random() < 0.5 else now(t)
+        return r.choice([
+            lambda: f'fn f{i}({head}) -> {ty} {{ {now(ty)} }}', lambda: f'fn f{i}({head}) -> {ty} {{\n    let x = {now("i64")}\n    let y = comptime {{ {early("usize")} }}\n    {now(ty)}\n}}',
+            lambda: f'fn f{i}(a: Array[i64, {r.choice(["SIZE", "2 + 1", "SIZE * 2", "ONE", "ONE - 3", "ON", "NAME", "NOPE", "3"])}]) -> i64 {{ a[0] }}',
+            lambda: f'fn f{i}(a: Buf[i64, {r.choice(["3", "SIZE", "2 + 1", "true", "i64", "ONE"])}]) -> {r.choice(["i64", "i64", "bool"])} {{ a.n + a.more({early("i64")}) }}',
+            lambda: f'fn f{i}(a: Flag[{r.choice(["true", "ON", "false", "3", "Str"])}]) -> i64 {{ a.n }}',
+            lambda: f'fn f{i}[comptime N: usize]({head}) -> {ty} {{ {n_or(ty)} }}', lambda: f'fn f{i}[comptime N: usize](a: Array[i64, N], n: i64) -> i64 {{\n    var s = n\n    for i in 0..N {{ s += a[i] }}\n    {r.choice(["s", "s", "N", "a"])}\n}}',
+            lambda: f'fn f{i}[T, comptime N: usize](a: Array[T, N], n: i64) -> {r.choice(["usize", "usize", "i64"])} {{ if N > {r.choice(["2", "8", "ONE"])} {{ N }} else {{ {r.choice(["a.len()", "n", "0usize"])} }} }}',
+            lambda: f'fn f{i}(comptime c: {ty}, {head}) -> {r.choice([ty, ty, "i64"])} {{ {r.choice(["c", "c", now(ty)])} }}', lambda: f'fn f{i}[T](comptime c: i64, x: T) -> i64 {{ c {r.choice(["+", "*"])} {r.choice(["2", "ONE", "x"])} }}',
+        ])()
+
+    def use(i):
+        now, early = (lambda t: value(t, False)), (lambda t: value(t, True))
+        return r.choice([
+            lambda: f'let u{i} = {now(r.choice(KINDS))}', lambda: f'let u{i} = f{r.randint(0, 3)}[{r.choice(["2", "SIZE", "ONE", "true"])}]({now("i64")}, 2, 1, true, "a")', lambda: f'let u{i} = f{r.randint(0, 3)}([1, 2, 3], {now("i64")})',
+            lambda: f'let u{i} = f{r.randint(0, 3)}({early(r.choice(KINDS))}, 1, 2, 1, true, "a")', lambda: f'let u{i} = C{r.randint(0, 3)}', lambda: f'let u{i} = C{r.randint(0, 3)}[{r.choice(["0", "1", "2", "checked i"])}]', lambda: f'let u{i} = f{r.randint(0, 3)}({early("i64")}, {now("i64")})',
+            lambda: f'let u{i}: Array[i64, {r.choice(["SIZE", "2", "1 + 1"])}] = fill({now("i64")})', lambda: f'if {now("bool")} {{ {r.choice(["compile_error(" + chr(34) + "no" + chr(34) + ")", "n += 1", "return"])} }}',
+        ])()
+
+    texts = {}
+    for i in range(1800):
+        parts = [constant(n) for n in range(r.randint(1, 4))] + [function(n) for n in range(r.randint(1, 4))]
+        r.shuffle(parts)
+        body = ''.join(f'    {use(n)}\n' for n in range(r.randint(0, 4)))
+        parts.append(f'fn last(k: i64, i: usize, b: bool, s: Str) {{\n    var n = 1\n{body}}}')
+        texts[f'bench/sema/modules/early{i:05}.ks'] = EARLY_FIXTURE + '\n'.join(parts) + '\n'
+    return texts
+
+
 def heads(mutants):
     build()
     os.chdir(parser.ROOT)
@@ -2178,6 +2290,7 @@ def inputs_of(mutants):
     inputs['generics'] = generic_programs()
     inputs['instances'] = instance_programs()
     inputs['closures'] = closure_programs()
+    inputs['early'] = early_programs()
     return inputs
 
 

@@ -558,7 +558,7 @@ impl Checker {
         if at.decl.kind != NodeKind.Fn { return Ok(NONE) }
         let (written, hidden) = h.own_params(s, row)
         if written + hidden > 0 { return Ok(NONE) }
-        if calls.has_later_params(h, s, row) || h.fn_params(s, row) > 0 { return Err(Fail.Open) }
+        if h.has_values(s, row) || h.fn_params(s, row) > 0 { return Err(Fail.Open) }
         let name = h.decls.rows[checked row.to_usize()].name
         if (name == names.MAIN && h.decls.module(h.decls.rows[checked row.to_usize()]) == 1) || h.has_attribute(s, row, names.TEST) { return Err(self.wrong_name(Wrong.ProgramStart, node, name)) }
         if s.file(at.which).tree.number(at.part, at.decl.b + 2) != NONE { return Err(self.wrong_name(Wrong.RequiresValue, node, name)) }

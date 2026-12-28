@@ -761,6 +761,8 @@ fn try_body<'a>(mono: &mut MonoContext<'a>, modules: &[(usize, &'a Module)], bod
     if has_failed && !mono.bound_calls.is_open((body.mod_id, span)) {
         return Vec::new();
     }
+    // A function that this one calls is checked with it. Its errors are for its own turn.
+    let known = mono.failed_bodies.clone();
     mono.bound_calls.body = Some((body.mod_id, span));
     let _ = super::comptime_eval::drain_worklist(mono);
     mono.bound_calls.body = None;
@@ -769,7 +771,7 @@ fn try_body<'a>(mono: &mut MonoContext<'a>, modules: &[(usize, &'a Module)], bod
         return Vec::new();
     }
     // The next try, and a later body, start without what this one found.
-    mono.failed_bodies.remove(&failed);
+    mono.failed_bodies = known;
     let mut errors = std::mem::take(&mut mono.errors);
     errors.retain(|e| !depends_on_values(e));
     let is_inside = |e: &ModuleError| e.mod_idx == body.mod_id.checked_sub(1) && span.start <= e.span.start && e.span.end <= span.end;

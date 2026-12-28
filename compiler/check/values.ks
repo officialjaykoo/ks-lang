@@ -1,0 +1,331 @@
+// Parameters whose arguments are values: `comptime N: usize` in `[..]`, and `comptime n: i64` among the others.
+//
+// Both are type parameters whose arguments are values of the pool. Nobody writes the arguments for the second kind in `[..]`: their
+// numbers are behind those of the function, also those for `io: Io`, and a call makes them from its arguments.
+//
+// What a body does can depend on the values, so it is checked with some. Without type parameters each use checks it, and the first one
+// that fails says why. With type parameters, or without a use, it is checked for itself: with the values of the first use, or with a few
+// samples, of which one has to be right.
+
+use base.names
+use check
+use check.BodyState
+use check.Checker
+use check.decls.STD
+use check.head_errors.ErrorKind
+use check.head_errors.HeadError
+use check.heads.Fail
+use check.heads.Heads
+use check.heads.Place
+use check.heads.Sources
+use check.hir
+use check.instances
+use check.mistakes
+use check.mistakes.BodyError
+use check.mistakes.Wrong
+use check.substs.Subst
+use check.types
+use check.types.Kind
+use parse.files.File
+use parse.tree
+use parse.tree.NodeKind
+use parse.tree.NONE
+
+// The numbers to try, as in Rust.
+comptime let SAMPLES: Array[u32, 9] = [4, 8, 2, 16, 1, 0, 3, 32, 64]
+// The most sets of samples for one body.
+comptime let MOST_SETS: usize = 200
+
+impl Heads {
+    // How many parameters of a function are `comptime n: T`.
+    pub fn value_params(self, s: Sources, row: u32) -> u32 {
+        if self.decls.rows[checked row.to_usize()].kind != NodeKind.Fn { return 0 }
+        let at = self.spot(s, row)
+        let (from, count) = s.file(at.which).tree.inside(at.part, at.decl)
+        var found = 0u32
+        for p in 0..count { if s.file(at.which).tree.node(at.part, s.file(at.which).tree.number(at.part, from + p)).kind == NodeKind.ComptimeParam { found += 1 } }
+        found
+    }
+
+    // Whether one of the arguments of a function, or of the impl around it, is a value.
+    pub fn has_values(self, s: Sources, row: u32) -> bool {
+        if self.value_params(s, row) > 0 || self.has_generic(s, row, NodeKind.ComptimeGeneric) { return true }
+        let owner = self.decls.rows[checked row.to_usize()].owner
+        owner != NONE && self.has_generic(s, owner, NodeKind.ComptimeGeneric)
+    }
+
+    // Whether one of them is a type, also that of an `io: Io` or a function.
+    pub fn has_type_params(self, s: Sources, row: u32) -> bool {
+        if self.own_params(s, row).1 + self.fn_params(s, row) > 0 || self.has_generic(s, row, NodeKind.Generic) { return true }
+        let owner = self.decls.rows[checked row.to_usize()].owner
+        owner != NONE && (self.decls.rows[checked owner.to_usize()].kind == NodeKind.Trait || self.has_generic(s, owner, NodeKind.Generic))
+    }
+
+    fn has_generic(self, s: Sources, row: u32, kind: NodeKind) -> bool {
+        let at = self.spot(s, row)
+        let (from, count) = s.file(at.which).tree.generics(at.part, at.decl)
+        for g in 0..count { if s.file(at.which).tree.node(at.part, s.file(at.which).tree.number(at.part, from + g)).kind == kind { return true } }
+        false
+    }
+
+    // The type of the values for a type parameter, or `NONE` if its arguments are types.
+    pub fn type_of_values(inout self, s: Sources, param: types.Item) -> Result[u32, Fail] {
+        if param.kind != Kind.Param || param.b == types.SELF { return Ok(NONE) }
+        let at = self.spot(s, param.a)
+        let id = self.generic(s.file(at.which), at, param.b)
+        if id != NONE {
+            let generic = s.file(at.which).tree.node(at.part, id)
+            if generic.kind != NodeKind.ComptimeGeneric { return Ok(NONE) }
+            if generic.b == NONE { return Ok(types.USIZE) }
+            let quiet = Place(row: param.a, module: self.decls.module(self.decls.rows[checked param.a.to_usize()]), part: at.part, is_shown: false, is_form: false)
+            return self.resolve(s, s.file(at.which), quiet, generic.b)
+        }
+        let (written, hidden) = self.own_params(s, param.a)
+        if param.b < written + hidden { return Ok(NONE) }
+        let (from, count) = s.file(at.which).tree.inside(at.part, at.decl)
+        var next = written + hidden
+        for p in 0..count {
+            if s.file(at.which).tree.node(at.part, s.file(at.which).tree.number(at.part, from + p)).kind != NodeKind.ComptimeParam { continue }
+            if next == param.b { return if p.to_usize() + 1 < self.of(param.a).len() { Ok(self.of(param.a)[checked p.to_usize() + 1]) } else { Err(Fail.Open) } }
+            next += 1
+        }
+        Ok(NONE)
+    }
+
+    // Sample values of a type. None if it has no such.
+    fn samples(inout self, ty: u32) -> List[u32] {
+        var found = List[u32].new()
+        let item = self.pool.item(ty)
+        match item.kind {
+            Kind.Fixed => {
+                if ty == types.BOOL {
+                    found.push(types.TRUE)
+                    found.push(types.FALSE)
+                } else if ty == types.CHAR {
+                    for c in ['a', '0'][..] { found.push(self.pool.char_value(c)) }
+                } else if ty == types.STR {
+                    for text in ["a", ""][..] { found.push(self.pool.str_value(text)) }
+                } else if ty == types.F32 || ty == types.F64 {
+                    for n in SAMPLES[..] {
+                        let x = n.to_f64()
+                        found.push(self.pool.float(ty, unsafe { ptr_of(&x).cast[u64]().read() }))
+                    }
+                } else if ty >= types.I8 && ty <= types.USIZE {
+                    for n in SAMPLES[..] { found.push(self.pool.int(ty, n.to_u128())) }
+                }
+            }
+            Kind.Array => {
+                let count = self.pool.int_bits(self.pool.item(item.b))
+                if self.pool.item(item.b).kind != Kind.SmallInt { return found }
+                for value in self.samples(item.a).into_iter() {
+                    self.pool.start()
+                    for _ in 0..count { self.pool.push(value) }
+                    found.push(self.pool.end(Kind.ArrayValue, 0))
+                }
+            }
+            Kind.Tuple => {
+                var parts = List[List[u32]].new()
+                var most = 0usize
+                for i in 0..self.pool.list(item).len() {
+                    let part = self.pool.list(item)[checked i]
+                    let of = self.samples(part)
+                    if of.is_empty() { return found }
+                    if of.len() > most { most = of.len() }
+                    parts.push(move of)
+                }
+                for i in 0..most {
+                    self.pool.start()
+                    for part in parts { if part.len() > 0 { self.pool.push(part[checked i % part.len()]) } }
+                    found.push(self.pool.end(Kind.TupleValue, 0))
+                }
+            }
+            _ => {}
+        }
+        found
+    }
+
+    // `ERROR` if the first such type is wrong, about which its declaration has an error.
+    // The arguments of the first use of a function, or of the type of its impl: for a parameter `at` of its own item.
+    fn first_use(inout self, s: Sources, row: u32, own: u32, at: usize) -> u32 {
+        for it in self.code.instances.list {
+            if it.row != row || self.has_param(it.item) { continue }
+            let args = self.pool.list(self.pool.item(it.item))
+            return if at < args.len() { args[at] } else { NONE }
+        }
+        let owner = self.decls.rows[checked row.to_usize()].owner
+        if owner == NONE || self.pool.item(own).a != owner || self.of(owner).is_empty() { return NONE }
+        let target = self.pool.item(self.of(owner)[checked 0])
+        if target.kind != Kind.Declared { return NONE }
+        for i in 0..self.pool.list(target).len() {
+            if self.pool.list(target)[checked i] != own { continue }
+            let param = self.pool.item(own)
+            let takes_values = self.type_of_values(s, param).unwrap_or(NONE) != NONE
+            for id in 0..self.pool.len().wrapping_to_u32() {
+                let item = self.pool.item(id)
+                if item.kind != Kind.Declared || item.a != target.a || self.has_param(id) { continue }
+                // One without a value is no use.
+                let value = self.pool.list(item)[checked i]
+                if self.is_value_id(value) == takes_values { return if self.has_fields(s, id) { value } else { types.ERROR } }
+            }
+        }
+        NONE
+    }
+}
+
+impl Checker {
+    // Runs an argument that has to be known before the program runs.
+    pub fn known_value(self, inout h: Heads, s: Sources, id: u32, want: u32) -> Result[(u32, u32), Fail] {
+        let count = h.early.faults.len()
+        let found = h.evaluate(s, self.place(), id, want)
+        if found.is_err() && h.early.faults.len() > count {
+            // It names a variable of the function.
+            let last = h.early.faults[checked count]
+            if last.kind == Wrong.Undefined && self.find_local(last.name).is_some() { h.early.faults[checked count].kind = Wrong.RuntimeVar }
+        }
+        found
+    }
+
+    // Notes a use of a function whose body is checked with its values, also in a body that is wrong.
+    pub fn note_use(self, inout h: Heads, s: Sources, callee: u32) {
+        let row = h.pool.item(callee).a
+        if h.decls.module(h.decls.rows[checked row.to_usize()]) != STD && !h.has_param(callee) && (h.has_values(s, row) || h.fn_params(s, row) > 0) { h.code.wanted.push(callee) }
+    }
+
+    // The arguments of a call for `comptime n: T`, behind those of the tuple `own`. `by` is what stands for the parameters around it.
+    pub fn value_args(inout self, inout h: Heads, s: Sources, f: File, node: tree.Node, name: u32, row: u32, skip: u32, own: u32, by: Subst, from: u32, count: u32) -> Result[u32, Fail] {
+        if h.value_params(s, row) == 0 { return Ok(own) }
+        let at = h.spot(s, row)
+        let (first, params) = s.file(at.which).tree.inside(at.part, at.decl)
+        if count + skip != params { return Err(self.wrong_count(Wrong.ArgCount, node, name, params - skip, count)) }
+        var made = own
+        for i in 0..count {
+            let param = s.file(at.which).tree.node(at.part, s.file(at.which).tree.number(at.part, first + skip + i))
+            if param.kind != NodeKind.ComptimeParam { continue }
+            let g = self.given(f, f.tree.number(self.part, from + i))
+            var with_own = by
+            with_own.method = row
+            with_own.own = made
+            let want = h.put(s, h.of(row)[checked (skip + i).to_usize() + 1], with_own)?
+            let (ty, value) = self.known_value(&h, s, g.value, want)?
+            if ty != want {
+                let place = self.node(f, g.node)
+                var e = BodyError.new(Wrong.ParamValue, place.first, place.last)
+                e.name = param.a
+                e.ty = want
+                e.ty2 = ty
+                return Err(self.fail(e))
+            }
+            h.pool.start()
+            for k in 0..h.pool.list(h.pool.item(made)).len() { h.pool.push(h.pool.list(h.pool.item(made))[checked k]) }
+            h.pool.push(value)
+            made = h.pool.end(Kind.Tuple, 0)
+        }
+        Ok(made)
+    }
+
+    // The body of a function for one use, whose arguments are only values: the first use that fails says why.
+    pub fn body_for(inout self, inout h: Heads, s: Sources, row: u32, by: Subst) -> Option[hir.Body] {
+        let had = h.code.states[checked row.to_usize()]
+        let is_first = had == BodyState.Unchecked || had == BodyState.Right
+        let made = self.again(&h, s, row, by, is_first && !h.has_type_params(s, row), had == BodyState.Unchecked)
+        if is_first && !h.has_type_params(s, row) {
+            h.code.states[checked row.to_usize()] = if made.is_some() { BodyState.Right } else if self.is_open { BodyState.Open } else { BodyState.Wrong }
+            match made { Some(body) => check.note_facts(&h, body, row), None => {} }
+        }
+        made
+    }
+
+    // Drops the errors from `errors` and `of_heads` on that are about the values: samples are no real ones.
+    fn drop_value_errors(inout self, inout h: Heads, errors: usize, of_heads: usize) {
+        var kept = List[BodyError].new()
+        for e in self.errors[checked errors..] { if !mistakes.is_about_values(e.kind) { kept.push(move e) } }
+        self.errors.truncate(errors)
+        self.errors.extend_from_slice(kept[..])
+        var others = List[HeadError].new()
+        for e in h.errors[checked of_heads..] {
+            if e.kind != ErrorKind.InValue || !mistakes.is_about_values(h.early.faults[checked e.other.to_usize()].kind) { others.push(move e) }
+        }
+        h.errors.truncate(of_heads)
+        h.errors.extend_from_slice(others[..])
+    }
+
+    // Checks a function for itself.
+    fn check_with_samples(inout self, inout h: Heads, s: Sources, row: u32) {
+        let own = h.own_item(s, row)
+        // Of each argument: what it can be.
+        var choices = List[List[u32]].new()
+        var sets = 1usize
+        for i in 0..h.pool.list(h.pool.item(own)).len() {
+            let arg = h.pool.list(h.pool.item(own))[checked i]
+            var choice = List[u32].new()
+            match h.type_of_values(s, h.pool.item(arg)) {
+                Ok(ty) => {
+                    if ty == NONE {
+                        choice.push(arg)
+                    } else {
+                        let used = h.first_use(s, row, arg, i)
+                        if used == types.ERROR {
+                            h.code.states[checked row.to_usize()] = BodyState.Open
+                            return
+                        }
+                        if used != NONE { choice.push(used) } else { choice = h.samples(ty) }
+                    }
+                }
+                Err(_) => {}
+            }
+            if choice.is_empty() {
+                h.code.states[checked row.to_usize()] = BodyState.Open
+                return
+            }
+            if sets < MOST_SETS { sets *= choice.len() }
+            choices.push(move choice)
+        }
+        if sets > MOST_SETS { sets = MOST_SETS }
+        let (errors, of_heads) = (self.errors.len(), h.errors.len())
+        // Those of the first set.
+        var first = (List[BodyError].new(), List[HeadError].new())
+        var state = BodyState.Wrong
+        for set in 0..sets {
+            // The last one changes with each set.
+            var args = List[u32].new()
+            var rest = set
+            for choice in choices[..].iter().rev() {
+                args.push(choice[checked rest % checked choice.len()])
+                rest /= checked choice.len()
+            }
+            h.pool.start()
+            for arg in args[..].iter().rev() { h.pool.push(arg) }
+            let item = h.pool.end(Kind.FnItem, row)
+            let by = match instances.of_item(&h, s, item) {
+                Some(of) => of.1,
+                None => return,
+            }
+            let made = self.again(&h, s, row, by, true, true)
+            match made { Some(body) => check.note_facts(&h, body, row), None => {} }
+            self.drop_value_errors(&h, errors, of_heads)
+            if self.is_open { state = BodyState.Open }
+            if state != BodyState.Open && self.errors.len() == errors && h.errors.len() == of_heads { state = BodyState.Right }
+            if set == 0 {
+                first.0.extend_from_slice(self.errors[checked errors..])
+                first.1.extend_from_slice(h.errors[checked of_heads..])
+            }
+            self.errors.truncate(errors)
+            h.errors.truncate(of_heads)
+            if state != BodyState.Wrong { break }
+        }
+        h.code.states[checked row.to_usize()] = state
+        if state != BodyState.Wrong { return }
+        self.errors.extend_from_slice(first.0[..])
+        h.errors.extend_from_slice(first.1[..])
+    }
+}
+
+// Checks the bodies that no use has checked, behind all uses.
+pub fn check_rest(inout c: Checker, inout h: Heads, s: Sources) {
+    for id in h.decls.files[checked s.std.len()].first..h.decls.rows.len().wrapping_to_u32() {
+        if h.decls.rows[checked id.to_usize()].kind != NodeKind.Fn || h.code.states[checked id.to_usize()] != BodyState.Unchecked || !h.has_values(s, id) { continue }
+        if !check.is_checked(&h, s, id) || h.has_attribute(s, id, names.TEST) { continue }
+        let at = h.spot(s, id)
+        if s.file(at.which).tree.number(at.part, at.decl.b + 3) != NONE { c.check_with_samples(&h, s, id) }
+    }
+}

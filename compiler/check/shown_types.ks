@@ -2,6 +2,8 @@
 
 use base.names
 use base.names.Names
+use check.abilities.is_value
+use check.exprs
 use check.decls.STD
 use check.heads.Heads
 use check.heads.Sources
@@ -20,10 +22,16 @@ impl Heads {
                 if ty == types.UNIT { buf.push_str("()") }
                 if ty == types.NEVER { buf.push_str("Never") }
                 if ty == types.STR { buf.push_str("Str") }
+                if ty == types.UNIT_VALUE { buf.push_str("unit") }
+                if ty == types.FALSE { buf.push_str("false") }
+                if ty == types.TRUE { buf.push_str("true") }
                 if ty >= types.BOOL && ty <= types.F64 { buf.push_str(all.name(ty - types.BOOL + names.BOOL)) }
             }
             Kind.SmallInt => buf.write_format(f"{item.b}"),
-            Kind.BigInt => buf.write_format(f"{self.pool.int_bits(item)}"),
+            Kind.BigInt => {
+                let bits = self.pool.int_bits(item)
+                if exprs.is_signed(item.a) && bits.wrapping_to_i128() < 0 { buf.write_format(f"n{0u128 - bits}") } else { buf.write_format(f"{bits}") }
+            }
             Kind.Ptr => {
                 buf.push('*')
                 self.push_type(item.a, from, s, all, &buf)
@@ -82,7 +90,28 @@ impl Heads {
             // Rust has a number for each. This one only tells them apart.
             Kind.Closure => buf.write_format(f"closure#{item.a}"),
             Kind.FnItem => buf.write_format(f"fn#{item.a}"),
-            _ => buf.push('_'),
+            Kind.CharValue => buf.write_format(f"c{item.a.try_to_char().unwrap_or(' ')}"),
+            Kind.Float => buf.write_format(f"f{self.pool.float_bits(item):x}"),
+            Kind.StrValue => buf.write_format(f"s{hashed(HASH, self.pool.str_text(item)):x}"),
+            Kind.ArrayValue => {
+                let parts = self.pool.list(item)
+                var hash = HASH
+                for part in parts {
+                    var text = String.new()
+                    self.push_type(part, from, s, all, &text)
+                    hash = (hashed(hash, text.as_str()) ^ 0xFFu64).wrapping_mul(PRIME)
+                }
+                buf.write_format(f"a{parts.len()}_{hash:x}")
+            }
+            Kind.TupleValue => {
+                buf.push('t')
+                self.push_parts(self.pool.list(item), from, s, all, &buf)
+            }
+            // Rust has a number for the type too, which nobody else knows.
+            _ => {
+                buf.push(if item.kind == Kind.EnumValue { 'E' } else { 'S' })
+                self.push_parts(self.pool.list(item)[checked (if item.kind == Kind.EnumValue { 1 } else { 0 })..], from, s, all, &buf)
+            }
         }
     }
 
@@ -114,8 +143,6 @@ impl Heads {
             Kind.Param => true,
             Kind.SmallInt => true,
             Kind.BigInt => true,
-            Kind.CharValue => false,
-            Kind.StrValue => false,
             Kind.Member => self.can_write_type(s, item.a, from),
             Kind.Slice => self.can_write_type(s, item.a, from),
             Kind.SliceMut => self.can_write_type(s, item.a, from),
@@ -124,10 +151,19 @@ impl Heads {
             Kind.Simd => self.can_write_type(s, item.a, from) && self.can_write_type(s, item.b, from),
             Kind.Mask => self.can_write_type(s, item.a, from) && self.can_write_type(s, item.b, from),
             _ => {
+                if is_value(item.kind) { return false }
                 if item.kind == Kind.Declared && !self.can_write(s, item.a, from) { return false }
                 for part in self.pool.list(item) { if !self.can_write_type(s, part, from) { return false } }
                 true
             }
+        }
+    }
+
+    fn push_parts(self, list: Slice[u32], from: u32, s: Sources, all: Names, inout buf: String) {
+        if list.is_empty() { buf.push('_') }
+        for part in list {
+            buf.push('_')
+            self.push_type(part, from, s, all, &buf)
         }
     }
 
@@ -156,6 +192,16 @@ impl Heads {
         buf.push_str(") -> ")
         self.push_type(list[checked 0], from, s, all, &buf)
     }
+}
+
+// FNV-1a, as Rust makes the names of values.
+comptime let HASH: u64 = 0xCBF2_9CE4_8422_2325
+comptime let PRIME: u64 = 0x100_0000_01B3
+
+fn hashed(from: u64, text: Str) -> u64 {
+    var hash = from
+    for b in text.bytes() { hash = (hash ^ b.to_u64()).wrapping_mul(PRIME) }
+    hash
 }
 
 pub fn push_marks(marks: u32, before: Str, inout buf: String) {

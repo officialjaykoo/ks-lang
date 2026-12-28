@@ -297,3 +297,26 @@ fn main() {}
         );
     }
 }
+
+/// The length of a constant, and errors that name the operation without its types and stand where
+/// the program asks for the value.
+#[test]
+fn length_of_a_constant_and_places_of_errors() {
+    let tmp = std::env::temp_dir().join(format!("ksc-comptime-places-{}", std::process::id()));
+    std::fs::create_dir_all(&tmp).unwrap();
+    let build = |name: &str, src: &str| {
+        let p = tmp.join(name);
+        std::fs::write(&p, src).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_ksc")).args(["build", p.to_str().unwrap()]).output().expect("run ksc build");
+        (out.status.success(), String::from_utf8_lossy(&out.stderr).into_owned())
+    };
+    let (is_ok, text) = build("length.ks", "comptime let NAMES = [\"a\", \"b\"]\ncomptime let COUNT = NAMES.len()\nfn main() {\n    let n = NAMES.len()\n    assert(n == COUNT && !NAMES.is_empty())\n}\n");
+    assert!(is_ok, "{text}");
+
+    std::fs::write(tmp.join("other.ks"), "// Some lines, so that the place is another one.\n//\n//\n//\npub fn third(i: usize) -> i64 {\n    let a = [1, 2]\n    a[checked i]\n}\n").unwrap();
+    let (is_ok, text) = build("places.ks", "use other.third\ncomptime let X = third(2)\nfn main() {}\n");
+    assert!(!is_ok && text.contains("E0029") && text.contains("places.ks:2:18"), "{text}");
+
+    let (is_ok, text) = build("operation.ks", "comptime let SAME = \"a\" == \"b\"\nfn main() {}\n");
+    assert!(!is_ok && text.contains("`StrLen` is not allowed"), "{text}");
+}

@@ -245,6 +245,17 @@ pub enum Wrong {
     CollectUnknown,
     CollectLent, // `ty`
     CollectNoList,
+    // At compile time.
+    AtComptime, // `number` is that of the text
+    OutOfArray, // the index `ty2`, of `number` elements
+    OutOfTable, // the same for the constant `name`
+    SaysError, // the text `ty2`
+    RuntimeOnly, // the function `name`
+    RuntimeVar, // `name`
+    ConstantType, // `name` has `ty` and not `ty2`
+    ParamValue, // `name` needs `ty`, and not `ty2`
+    LengthValue, // `name`, or `NO_NAME` for an expression
+    AppliedName, // `name[..]`
     CollectOther, // `name` is the type
 }
 
@@ -401,10 +412,53 @@ pub fn may_follow(kind: Wrong) -> bool {
         Wrong.IterInout => false,
         Wrong.NoOtherIter => false,
         Wrong.CollectLent => false,
+        Wrong.AtComptime => false,
+        Wrong.OutOfArray => false,
+        Wrong.OutOfTable => false,
+        Wrong.SaysError => false,
+        Wrong.RuntimeOnly => false,
+        Wrong.RuntimeVar => false,
+        Wrong.ConstantType => false,
+        Wrong.ParamValue => false,
+        Wrong.LengthValue => false,
         _ => true,
+    }
+}
+
+// Whether the error is about a value at compile time, and not about its code.
+pub fn is_about_values(kind: Wrong) -> bool {
+    match kind {
+        Wrong.AtComptime => true,
+        Wrong.OutOfArray => true,
+        Wrong.OutOfTable => true,
+        Wrong.SaysError => true,
+        Wrong.RuntimeOnly => true,
+        Wrong.RuntimeVar => true,
+        Wrong.ConstantType => true,
+        Wrong.ParamValue => true,
+        Wrong.LengthValue => true,
+        _ => false,
     }
 }
 
 // The `number` of an `Unused` that may be meant, and for `==`.
 pub comptime let IGNORED: u32 = 1
 pub comptime let EQUAL: u32 = 2
+
+// The `number` of an `AtComptime`.
+pub comptime let STEPS: u32 = 0
+pub comptime let CALLS: u32 = 1
+pub comptime let BORROWED: u32 = 2
+pub comptime let DEFERRED: u32 = 3
+pub comptime let NO_ARRAY: u32 = 4
+pub comptime let PLACE_RESULT: u32 = 5
+pub comptime let WRITES_PLACE: u32 = 6
+pub comptime let RUNTIME_ONLY: u32 = 7
+pub comptime let NO_ARM: u32 = 8
+pub comptime let DIVIDED: u32 = 9
+pub comptime let REMAINDER: u32 = 10
+pub comptime let CALLS_C: u32 = 11
+pub comptime let NO_BODY: u32 = 12
+pub comptime let INOUT_ARG: u32 = 13
+pub comptime let ASSERTED: u32 = 14
+pub comptime let ABORTED: u32 = 15

@@ -51,7 +51,7 @@ fn results_when_asked() {
     }
 
     // An error is there once, and that of a head with parameters is left to the bodies.
-    heads.check(sources)
+    heads.check(sources, all)
     let _ = heads.ask(sources, 4)
     let _ = heads.ask(sources, 5)
     assert(heads.state(4) == State.Wrong && heads.state(5) != State.Right && heads.state(1) == State.New)
