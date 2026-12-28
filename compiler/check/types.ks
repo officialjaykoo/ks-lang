@@ -17,6 +17,8 @@
 // fields, which are part of the shape of a declaration.
 
 use base.names
+use check.decls.Decls
+use parse.tree.NONE
 
 // The bit of ids that are not in the shared pool.
 pub comptime let LOCAL: u32 = 0x8000_0000
@@ -86,6 +88,23 @@ pub enum Kind {
 // Whether an item of the kind has a list.
 pub fn has_list(kind: Kind) -> bool {
     number(kind) >= FIRST_WITH_LIST
+}
+
+// Whether its first number is that of a type, and it has no list.
+pub fn has_type(kind: Kind) -> bool {
+    match kind {
+        Kind.Slice => true,
+        Kind.SliceMut => true,
+        Kind.Ptr => true,
+        Kind.LetPlace => true,
+        Kind.InoutPlace => true,
+        Kind.Lent => true,
+        Kind.Array => true,
+        Kind.Simd => true,
+        Kind.Mask => true,
+        Kind.Member => true,
+        _ => false,
+    }
 }
 
 // Whether it stands for a type: `T`, or `T.Item`.
@@ -330,6 +349,71 @@ impl Pool {
         }
         self.put(id)
         id
+    }
+
+    // Gives all rows in it new numbers: `rows` has them by the old ones. What is of a row that is gone is no type any more, and its id stays free.
+    pub fn renumber(inout self, rows: List[u32]) {
+        for i in 0..self.slots.len() { self.slots[i] = ERROR }
+        for id in FIXED_COUNT..self.len().wrapping_to_u32() {
+            var item = self.item(id)
+            if item.kind == Kind.Declared || item.kind == Kind.FnItem || item.kind == Kind.Param {
+                let row = rows[checked item.a.to_usize()]
+                item = if row == NONE { Item(kind: Kind.Fixed, a: id, b: 0) } else { Item(kind: item.kind, a: row, b: item.b) }
+                self.items[checked id.to_usize()] = item
+                self.hashes[checked id.to_usize()] = self.hash(item)
+            }
+            if item.kind != Kind.Fixed { self.put(id) }
+        }
+    }
+
+    // The hash of an item with a row.
+    fn hash(self, item: Item) -> u32 {
+        if !has_list(item.kind) { return hash_of(item.kind, item.a, item.b) }
+        var h = first_hash(item.kind, item.a, self.list(item).len().wrapping_to_u32())
+        for part in self.list(item) { h = names.mix_all(part.to_u64(), h) }
+        upper(h)
+    }
+
+    // By id the marks of what is in a type or value: those of its rows, and of the rows that these are members of.
+    pub fn marks(self, of_rows: List[u8], of: Decls, closures: List[(u32, u32)]) -> List[u8] {
+        var all = List[u8].with_capacity(self.len())
+        for id in 0..self.len() {
+            let item = self.items[checked id]
+            var found = 0u8
+            match item.kind {
+                Kind.Fixed => {}
+                Kind.CharValue => {}
+                Kind.StrValue => {}
+                Kind.Tuple => {}
+                Kind.FnType => {}
+                Kind.CFnType => {}
+                Kind.BoxedFn => {}
+                Kind.TupleValue => {}
+                Kind.ArrayValue => {}
+                Kind.Closure => {
+                    let row = closures[checked item.a.to_usize()].0
+                    found = if row == NONE { 255 } else { of_rows[checked row.to_usize()] }
+                }
+                _ => {
+                    if item.kind == Kind.Declared || item.kind == Kind.FnItem || item.kind == Kind.Param {
+                        found = of_rows[checked item.a.to_usize()]
+                        let owner = of.rows[checked item.a.to_usize()].owner
+                        if owner != NONE && item.kind != Kind.Declared { found |= of_rows[checked owner.to_usize()] }
+                    } else {
+                        found = all[checked item.a.to_usize()]
+                        if item.kind == Kind.Array || item.kind == Kind.Simd || item.kind == Kind.Mask { found |= all[checked item.b.to_usize()] }
+                    }
+                }
+            }
+            // The first number of an `EnumValue` is that of the variant.
+            if has_list(item.kind) && item.kind != Kind.BigInt && item.kind != Kind.Float {
+                for part in self.list(item)[checked (if item.kind == Kind.EnumValue { 1 } else { 0 })..] { found |= all[checked part.to_usize()] }
+            }
+            all.push(found)
+        }
+        // A type that is gone.
+        for id in FIXED_COUNT.to_usize()..self.len() { if self.items[checked id].kind == Kind.Fixed { all[checked id] = 255 } }
+        all
     }
 
     fn put(inout self, id: u32) {

@@ -189,15 +189,38 @@ impl Heads {
             if self.pool.list(target)[checked i] != own { continue }
             let param = self.pool.item(own)
             let takes_values = self.type_of_values(s, param).unwrap_or(NONE) != NONE
-            for id in 0..self.pool.len().wrapping_to_u32() {
-                let item = self.pool.item(id)
-                if item.kind != Kind.Declared || item.a != target.a || self.has_param(id) { continue }
+            for id in self.used_types(target.a).into_iter() {
                 // One without a value is no use.
-                let value = self.pool.list(item)[checked i]
+                let value = self.pool.list(self.pool.item(id))[checked i]
                 if self.is_value_id(value) == takes_values { return if self.has_fields(s, id) { value } else { types.ERROR } }
             }
         }
         NONE
+    }
+}
+
+impl Heads {
+    // The types of a declaration without parameters in them that the heads, also wrong ones, and the bodies use, in the order of these. The pool also has
+    // those of earlier texts, and its order says nothing.
+    fn used_types(self, row: u32) -> List[u32] {
+        var all = List[u32].new()
+        var seen = List[bool].filled(self.pool.len(), false)
+        for ty in self.named { self.push_used(ty, row, &seen, &all) }
+        for i in 0..self.code.bodies.len() {
+            for k in 0..self.code.bodies[i].locals.len() { self.push_used(self.code.bodies[i].locals[checked k].ty, row, &seen, &all) }
+            for k in 0..self.code.bodies[i].nodes.len() { self.push_used(self.code.bodies[i].nodes[checked k].ty, row, &seen, &all) }
+        }
+        all
+    }
+
+    fn push_used(self, ty: u32, row: u32, inout seen: List[bool], inout all: List[u32]) {
+        if ty.to_usize() >= seen.len() || seen[ty.to_usize()] { return }
+        seen[ty.to_usize()] = true
+        let item = self.pool.item(ty)
+        if types.has_type(item.kind) { return self.push_used(item.a, row, &seen, &all) }
+        if !types.has_list(item.kind) || item.kind == Kind.BigInt || item.kind == Kind.Float || item.kind == Kind.EnumValue { return }
+        for part in self.pool.list(item) { self.push_used(part, row, &seen, &all) }
+        if item.kind == Kind.Declared && item.a == row && !self.has_param(ty) { all.push(ty) }
     }
 }
 

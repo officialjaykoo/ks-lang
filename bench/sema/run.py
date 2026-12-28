@@ -9,6 +9,7 @@
     python bench/sema/run.py hir [MUTANTS]       the body of each function without type arguments in the HIR of Rust:
                                                  `compiler/check/hir.ks` has the same, or says that it is open
     python bench/sema/run.py access [MUTANTS]    their access lists
+    python bench/sema/run.py edits [PROGRAMS]    after a change, KS checks a program again and from the start: both must say the same
 
 Inputs and helpers are those of `bench/parser/run.py`: each .ks file as the root of a program, with the modules it
 uses, and programs of one file. All output goes to `bench/parser/build`. What the two sides write is in
@@ -45,7 +46,7 @@ def build():
     check_std_list()
     os.makedirs(parser.OUT, exist_ok=True)
     texts = [os.path.join(parser.HERE, 'lex', p) for p in ['inputs.ks', *parser.TEXTS]]
-    folder = parser.gather('sema-new', os.path.join(parser.ROOT, 'compiler'), [os.path.join(HERE, 'new.ks'), os.path.join(HERE, 'type_text.ks'), os.path.join(HERE, 'hir_text.ks'), *texts])
+    folder = parser.gather('sema-new', os.path.join(parser.ROOT, 'compiler'), [os.path.join(HERE, 'new.ks'), os.path.join(HERE, 'type_text.ks'), os.path.join(HERE, 'hir_text.ks'), os.path.join(HERE, 'access_text.ks'), *texts])
     bench = os.path.join(parser.ROOT, 'bench')
     with ThreadPoolExecutor() as pool:
         ks = pool.submit(parser.build_ks, 'sema-ks', os.path.join(folder, 'new.ks'), False)
@@ -3509,6 +3510,109 @@ def access(mutants):
     hir(mutants, 'access')
 
 
+def split_items(text):
+    """The declarations of a file: each starts at the start of a line."""
+    items = []
+    for line in text.splitlines(True):
+        if items and line[:1] in ' \t}\n)':
+            items[-1] += line
+        else:
+            items.append(line)
+    return items
+
+
+def new_item(r):
+    n = r.randrange(10**6)
+    return r.choice([
+        f'fn extra{n}(x: i64) -> i64 {{ x + {n} }}\n', f'type Extra{n} {{ a: i64, b: String }}\n', f'comptime let EXTRA{n}: i64 = {n}\n', f'// a comment {n}\n\n',
+        f'fn wrong{n}() -> i64 {{ "a" }}\n', f'fn lost{n}() {{ nothing{n}() }}\n', f'trait Extra{n} {{ fn it(self) -> i64 }}\n',
+        f'fn first{n}[T: Copyable](xs: List[T]) -> T {{ xs[checked 0].copy() }}\nfn uses{n}() -> i64 {{ first{n}([1, 2].to_list()) }}\n'])
+
+
+def edited(r, text):
+    """The text of a file after a change like one that a person makes."""
+    def place(pattern):
+        found = list(re.finditer(pattern, text, re.M))
+        return r.choice(found) if found else None
+
+    def behind(pattern, more):
+        at = place(pattern)
+        return text[:at.end()] + more + text[at.end():] if at else '\n' + text
+
+    def instead(pattern, new):
+        at = place(pattern)
+        return text[:at.start()] + new + text[at.end():] if at else '\n' + text
+
+    items, what = split_items(text), r.randrange(11)
+    at = r.randrange(len(items))
+    if what == 0:
+        items.insert(at if at else len(items), new_item(r))
+    elif what == 1:
+        del items[at]
+    elif what == 2:
+        other = r.randrange(len(items))
+        items[at], items[other] = (items[i].rstrip('\n') + '\n' for i in (other, at))
+    if what < 3:
+        return ''.join(items)
+    if what == 3:
+        return instead(r'(?<![\w.])\d+(?![\w.])', str(r.randrange(9)))
+    if what == 4:
+        return instead(r'\b(i64|usize|u32|bool|String|Str|f64)\b', r.choice(['i64', 'usize', 'u32', 'bool', 'String', 'f64']))
+    if what == 5:
+        return behind(r'^(pub )?type \w+(\[[^\n]*\])? \{\n', f'    more{r.randrange(99)}: {r.choice(["i64", "String", "List[i64]"])},\n')
+    if what == 6:
+        return instead(r'^    .*[^{}\n]\n', '')
+    if what == 7:
+        return behind(r'^ *(pub )?fn [^\n]*\{\n', f'        let _ = {r.choice(["1 + 2", "3usize", "[1, 2].to_list()", "(1, true)"])}\n')
+    if what == 8:
+        names = sorted(set(re.findall(r'\b(?:fn|type|comptime let) (\w+)', text)))
+        return re.sub(rf'\b{(name := r.choice(names))}\b', name + 'x', text, count=r.randrange(2)) if names else text
+    if what == 9:
+        return behind(r'^impl[^\n]*\{\n', f'    pub fn more{r.randrange(9)}(self) -> i64 {{ {r.randrange(9)} }}\n\n')
+    return instead(r'^@derive\([^\n]*\)\n', r.choice(['', '@derive(Copyable)\n', '@derive(Copy, Eq, Show)\n']))
+
+
+def edits(count):
+    """Changes of `count` small programs, ten each, and of the files of `new.ks` itself. After each one, the check that goes on from the last one has to say what a new one says."""
+    build()
+    os.chdir(parser.ROOT)
+    r = random.Random(1)
+    groups = [f() for f in (type_programs, impl_programs, bound_programs, generic_programs, instance_programs, closure_programs, early_programs, derive_programs, format_programs,
+                            loan_programs, method_programs, lane_programs, thread_programs, mark_programs, move_programs)]
+    small, large = [], []
+    for i in range(count):
+        texts = groups[i % len(groups)]
+        name, text = f'bench/sema/modules/edit{i:03}.ks', texts[r.choice(sorted(texts))]
+        small.append((name, text))
+        for _ in range(10):
+            new = edited(r, text)
+            small.append((f'{name}|{name}', new))
+            if r.random() < 0.35:
+                small.append((f'{name}|{name}', text))
+            else:
+                text = new
+    root = os.path.relpath(os.path.join(parser.OUT, 'sema-new', 'new.ks'), parser.ROOT).replace('\\', '/')
+    files = sorted(p.replace('\\', '/') for p in glob.glob(os.path.dirname(root) + '/*/*.ks'))
+    large.append((root, parser.read(root)))
+    for _ in range(count):
+        path = r.choice(files)
+        text = parser.read(path)
+        large += [(f'{root}|{path}', edited(r, text)), (f'{root}|{path}', text)]
+    wrong = 0
+    for name, inputs in (('small', small), ('large', large)):
+        with open(path := os.path.join(parser.OUT, f'edits-{name}.pack'), 'w', encoding='utf-8', newline='') as f:
+            f.write(''.join(f'{at}\0{text}\0' for at, text in inputs))
+        out = parser.run([parser.exe('sema-ks'), 'edits', path])
+        found = Counter(line.split(':')[0] for line in out.splitlines() if not line.startswith((' ', '==')))
+        times = [[int(t) for t in re.findall(r'(\d+) us', line)] for line in out.splitlines() if line.startswith('same')]
+        print(f'{name}: ' + ', '.join(f'{n} {what}' for what, n in found.items()) + '; median and longest: ' +
+              ', '.join(f'{what} {sorted(ts)[len(ts) // 2]:,} and {max(ts):,} us' for what, ts in zip(('load', 'again', 'from the start'), zip(*times))))
+        for line in [line for line in out.splitlines() if line.startswith(('different', '  '))][:15]:
+            print(line[:700])
+        wrong += found['different']
+    sys.exit(1 if wrong else 0)
+
+
 def inputs_of(mutants):
     inputs = parser.compare_inputs(mutants)
     # The generated program is one file there, whose `use` lines find nothing.
@@ -3586,7 +3690,7 @@ def show(c):
 
 
 if __name__ == '__main__':
-    commands = {'compare': compare, 'types': types, 'heads': heads, 'hir': hir, 'access': access}
+    commands = {'compare': compare, 'types': types, 'heads': heads, 'hir': hir, 'access': access, 'edits': lambda count: edits(min(count, 30))}
     if len(sys.argv) < 2 or sys.argv[1] not in commands:
         sys.exit(__doc__)
     commands[sys.argv[1]](int(sys.argv[2]) if len(sys.argv) > 2 else 4000)

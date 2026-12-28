@@ -39,6 +39,7 @@ use check.by_bounds
 use check.Bodies
 use check.early
 use check.early.Early
+use check.edits.Kept
 use check.sizes
 use check.sizes.MOST_OPEN
 use check.sizes.Size
@@ -201,6 +202,9 @@ pub type Heads {
     // All types that have or had a size, in the order in which Rust makes them.
     pub made_types: List[u32],
     pub made_enums: List[u32],
+    // The types with arguments that the heads name, also wrong ones, in their order.
+    pub named: List[u32],
+    pub is_naming: bool,
     // See `callables.ks`.
     pub closures: Closures,
     // All bodies while they are checked, and what the checkers of these have in common. See `early.ks`.
@@ -209,6 +213,8 @@ pub type Heads {
     pub early: Early,
     // The type whose derived methods are checked by its bounds, and the trait: each type parameter has that too.
     pub deriving: (u32, u32),
+    // The bodies of the check before: see `edits.ks`.
+    pub kept: Kept,
 }
 
 pub fn state_of[T](r: Result[T, Fail]) -> State {
@@ -268,11 +274,14 @@ impl Heads {
             copies: List.new(),
             made_types: List.new(),
             made_enums: List.new(),
+            named: List.new(),
+            is_naming: true,
             closures: Closures.new(),
             code: Bodies.new(count),
             tables: Tables.new(),
             early: Early.new(),
             deriving: (NONE, NONE),
+            kept: Kept.new(),
         )
     }
 
@@ -348,6 +357,7 @@ impl Heads {
         }
         self.first_by_bounds = self.errors.len()
         if self.all_declared { for id in first..self.count() { self.check_by_bounds(s, id) } }
+        self.is_naming = false
     }
 
     // The derived impls of a type that is wrong are wrong too, and hide the names in them.

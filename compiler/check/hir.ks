@@ -8,7 +8,9 @@
 // A place (`Local`, `Field`, `Index`, `Deref`, `CallPlace`) and a value are the same nodes. A place where a value is needed is read:
 // copied, or only looked at. `Move` takes the value out of it.
 
+use check.calls.MarkedArg
 use parse.tree
+use parse.tree.NONE
 
 // Behind each kind is what `a` and `b` are. `[x, n, ys]` is the place in `extra` of `x`, the number of `ys`, and the `ys`.
 @derive(Copy, Eq, Show)
@@ -211,11 +213,16 @@ pub type Body {
     pub kernels: List[Body],
     // Of a generic body: what an instance has to answer in the same way to have this form.
     pub asked: List[Asked],
+    // What a later check takes over with the body, if `is_settled`: see `edits.ks`. The first two are what it added to those in `Bodies`.
+    pub wanted: List[u32],
+    pub marked: List[MarkedArg],
+    // The body is right, and nothing else came out of its check.
+    pub is_settled: bool,
 }
 
 impl Body {
     pub fn new(row: u32) -> Body {
-        Body(row: row, result: 0, params: 0, nodes: List.new(), extra: List.new(), locals: List.new(), facts: List.new(), terms: List.new(), paths: List.new(), kernels: List.new(), asked: List.new())
+        Body(row: row, result: 0, params: 0, nodes: List.new(), extra: List.new(), locals: List.new(), facts: List.new(), terms: List.new(), paths: List.new(), kernels: List.new(), asked: List.new(), wanted: List.new(), marked: List.new(), is_settled: false)
     }
 
     pub fn node(self, id: u32) -> Node {
@@ -255,6 +262,31 @@ impl Body {
             }
         }
         for kernel in self.kernels { kernel.push_called(&all) }
+    }
+
+    // Whether a type or value in it has one of the marks.
+    pub fn has_mark(self, marks: List[u8], what: u8) -> bool {
+        if marks[checked self.result.to_usize()] & what != 0 { return true }
+        for local in self.locals { if marks[checked local.ty.to_usize()] & what != 0 { return true } }
+        for i in 0..self.nodes.len() {
+            if marks[checked self.nodes[i].ty.to_usize()] & what != 0 { return true }
+            let op = self.nodes[i].op
+            if (op == Op.Call || op == Op.Function || op == Op.Value) && marks[checked self.nodes[i].a.to_usize()] & what != 0 { return true }
+            if op == Op.CallBuiltin && marks[checked self.number(self.nodes[i].b).to_usize()] & what != 0 { return true }
+            if op == Op.Inside {
+                let item = self.number(self.nodes[i].b + 2)
+                if item != NONE && marks[checked item.to_usize()] & what != 0 { return true }
+            }
+            if op == Op.SortColumns { for item in self.called().into_iter() { if marks[checked item.to_usize()] & what != 0 { return true } } }
+        }
+        for kernel in self.kernels { if kernel.has_mark(marks, what) { return true } }
+        false
+    }
+
+    // Gives it the number that its row has now.
+    pub fn move_to(inout self, row: u32) {
+        self.row = row
+        for i in 0..self.kernels.len() { self.kernels[i].move_to(row) }
     }
 
     pub fn root(self) -> u32 {

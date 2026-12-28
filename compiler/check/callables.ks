@@ -59,6 +59,49 @@ impl Closures {
         self.places.push((row, node))
         id
     }
+
+    // Whether it is in the program, and not only in what was there before a change.
+    pub fn is_there(self, id: u32) -> bool {
+        let (row, node) = self.places[checked id.to_usize()]
+        row != NONE && self.ids.get(row.to_u64() << 32u64 | node.to_u64()).unwrap_or(NONE) == id
+    }
+
+    // The body of the row is checked again, so its closures are others.
+    pub fn forget(inout self, row: u32) {
+        for i in 0..self.places.len() {
+            let (of, node) = self.places[i]
+            if of != row { continue }
+            let _ = self.ids.remove(row.to_u64() << 32u64 | node.to_u64())
+            self.places[i] = (NONE, node)
+        }
+    }
+
+    // Gives all rows new numbers. No closure has an id by its place until `keep`.
+    pub fn renumber(inout self, rows: List[u32]) {
+        for i in 0..self.places.len() {
+            let (row, node) = self.places[i]
+            // One of an earlier text may have had the same place.
+            if !self.is_there(i.wrapping_to_u32()) { self.places[i] = (NONE, node) } else { self.places[i] = (rows[checked row.to_usize()], node) }
+        }
+        self.ids.clear()
+    }
+
+    // Those in the rows that are the same are still there. All others get a new type when their bodies are checked. What is known about a type with one of the
+    // marks is forgotten.
+    pub fn keep(inout self, is_right: List[bool], marks: List[u8]) {
+        for i in 0..self.places.len() {
+            let (row, node) = self.places[i]
+            if row == NONE || !is_right[checked row.to_usize()] { continue }
+            let key = row.to_u64() << 32u64 | node.to_u64()
+            if !self.ids.has_key(key) { let _ = self.ids.insert(key, i.wrapping_to_u32()) }
+        }
+        if marks.is_empty() { return }
+        var kept = Map[u32, ClosureInfo].with_capacity(self.infos.len())
+        for (ty, info) in self.infos.iter() {
+            if ty.to_usize() < marks.len() && marks[checked ty.to_usize()] == 0 { let _ = kept.insert(ty, info.copy()) }
+        }
+        swap(&kept, &self.infos)
+    }
 }
 
 impl Heads {

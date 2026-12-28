@@ -296,7 +296,9 @@ impl Heads {
         self.pool.start()
         for i in base..self.parts.len() { self.pool.push(self.parts[checked i]) }
         self.parts.truncate(base)
-        self.pool.end(kind, a)
+        let ty = self.pool.end(kind, a)
+        if self.is_naming && kind == Kind.Declared { self.named.push(ty) }
+        ty
     }
 
     fn function(inout self, s: Sources, file: File, at: Place, node: Node, kind: Kind, base: usize) -> Result[u32, Fail] {
@@ -506,6 +508,7 @@ impl Heads {
             self.pool.start()
             for i in base..self.parts.len() { self.pool.push(self.parts[checked i]) }
             let ty = self.pool.end(Kind.Declared, row)
+            if self.is_naming { self.named.push(ty) }
             if self.size_of(ty) == Size.Unknown {
                 let count = self.errors.len()
                 match self.check_args(s, at, id, row, ty) {
@@ -552,6 +555,7 @@ impl Heads {
         self.pool.start()
         for i in base..self.parts.len() { self.pool.push(self.parts[checked i]) }
         let ty = self.pool.end(Kind.Declared, row)
+        if self.is_naming { self.named.push(ty) }
         if has_params {
             if module == STD { self.no_views() }
         } else if self.size_of(ty) == Size.Broken {

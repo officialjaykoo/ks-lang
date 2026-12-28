@@ -920,10 +920,9 @@ impl Machine {
 fn is_of_columns(h: Heads, s: Sources, item: u32) -> bool {
     let of = h.pool.item(item)
     let owner = h.decls.rows[checked of.a.to_usize()].owner
-    if owner == NONE || h.of(owner).is_empty() || h.pool.list(of).is_empty() { return false }
-    let target = h.pool.item(h.of(owner)[checked 0])
+    if owner == NONE || h.decls.rows[checked owner.to_usize()].name != names.LIST || h.pool.list(of).is_empty() { return false }
     let element = h.pool.item(h.pool.list(of)[checked 0])
-    target.kind == Kind.Declared && target.a == h.decls.std_item(names.LIST) && element.kind == Kind.Declared && h.has_attribute(s, element.a, names.SOA)
+    element.kind == Kind.Declared && h.has_attribute(s, element.a, names.SOA)
 }
 
 // The number of elements of an array.

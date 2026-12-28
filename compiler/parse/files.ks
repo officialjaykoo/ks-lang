@@ -33,6 +33,10 @@ pub type File {
     pub errors: List[Report],
 }
 
+pub fn empty() -> File {
+    File(src: String.new(), tokens: Tokens.new(0), inner: Tokens.new(0), tree: Tree.empty(), errors: List.new())
+}
+
 // Never fails: it goes on after each error. Files with the same `names` have the same ids for their names.
 pub fn parse_file(move src: String, inout names: Names) -> File {
     let tokens = lexer.lex(src.as_str(), &names)

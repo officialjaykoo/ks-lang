@@ -237,6 +237,12 @@ impl Reader {
         match item.kind {
             Kind.Fixed => buf.push_str(FIXED[checked id.to_usize()]),
             Kind.CharValue => buf.write_format(f"char:{item.a}"),
+            // Only of generic bodies, which Rust does not list.
+            Kind.Param => buf.write_format(f"param {item.a} {item.b}"),
+            Kind.Member => {
+                buf.write_format(f"member {item.b} of ")
+                self.push_text(item.a, &buf)
+            }
             Kind.SmallInt => self.push_int(item, &buf),
             Kind.BigInt => self.push_int(item, &buf),
             Kind.StrValue => push_quoted(self.heads.pool.str_text(item), &buf),

@@ -56,6 +56,11 @@ pub type Early {
 }
 
 impl Early {
+    // The value of a constant that has one.
+    pub fn value(self, row: u32) -> Option[u32] {
+        self.values.get(row)
+    }
+
     pub fn new() -> Early {
         Early(values: Map.new(), is_ready: false, spare: List.new(), bodies: Map.new(), running: Set.new(), faults: List.new(), missing: List.new())
     }
@@ -74,6 +79,11 @@ impl Heads {
     // A body that is checked, or that is being run.
     pub fn body(self, number: u32) -> let Body {
         self.code.bodies[checked number.to_usize()]
+    }
+
+    // Whether the function ran at compile time, or could have.
+    pub fn runs_early(self, row: u32) -> bool {
+        self.early.bodies.iter().any(fn(e) => self.pool.item(e.0).a == row)
     }
 
     fn set_aside(inout self) -> Aside {

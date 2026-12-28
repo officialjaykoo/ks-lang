@@ -8,6 +8,8 @@
 //                       `open` behind the tab for what waits for a later job
 //     new hir PACK LIST   LIST is the output of `sema-rust hir`. The same lines, with the bodies that KS has checked
 //     new access PACK LIST   LIST is the output of `sema-rust access`. The same lines, with the access lists of these bodies
+//     new edits PACK    PACK has programs and changes of them: `ROOT` starts one, and `ROOT|FILE` is the new text of a file. After each
+//                       change the program is checked again and from the start, and both have to say the same
 //     new std PACK      the time to read and to enter std
 //
 // A program without errors of the loader also has a line `area` for each part of its files, with `done` or `open`, the
@@ -18,13 +20,14 @@ use check
 use check.access.Builder
 use check.Bodies
 use check.BodyState
-use check.reports
 use check.coherence
 use check.copies
 use check.decls
 use base.errors.Report
 use hir_text
 use check.hir
+use check.program
+use check.program.Checked
 use check.abilities.Answer
 use check.heads.Heads
 use check.heads.Sources
@@ -428,6 +431,11 @@ fn start_of(s: Sources, which: usize) -> u64 {
 fn name_closures(inout reader: Reader, s: Sources) {
     for i in 0..reader.heads.closures.places.len() {
         let (row, id) = reader.heads.closures.places[checked i]
+        // It was in an earlier text of the program.
+        if !reader.heads.closures.is_there(i.wrapping_to_u32()) {
+            reader.closures.push(String.new())
+            continue
+        }
         let at = reader.heads.spot(s, row)
         let node = s.file(at.which).tree.node(at.part, id)
         let start = start_of(s, at.which) + s.file(at.which).span(at.part, node.first, node.last, reader.all).start.to_u64()
@@ -559,6 +567,108 @@ fn lists_back(io: Io, what: Listed, pack: Str, list: Str) {
     io.print(buf.as_str())
 }
 
+// All that a check found: the errors, and the bodies of functions and instances as text. Gives how many bodies there are.
+fn push_checked(inout reader: Reader, inout made: Checked, s: Sources, inout buf: String) -> usize {
+    for r in made.reports { push_error(s.program.modules[checked r.0].path.as_str(), r.1, &buf) }
+    swap(&reader.heads, &made.heads)
+    reader.start_program()
+    name_closures(&reader, s)
+    var count = 0usize
+    for id in 0..reader.heads.decls.rows.len().wrapping_to_u32() {
+        let number = made.bodies.numbers[checked id.to_usize()]
+        buf.write_format(f"{id} {made.bodies.states[checked id.to_usize()]} ")
+        if number == tree.NONE {
+            buf.push('\n')
+            continue
+        }
+        count += 1
+        push_text(&reader, s, made.bodies.bodies[checked number.to_usize()], Listed.Bodies, &buf)
+    }
+    for it in made.bodies.instances.list {
+        reader.push_function(it.item, &buf)
+        buf.push(' ')
+        if it.number == tree.NONE {
+            buf.push('\n')
+            continue
+        }
+        count += 1
+        push_text(&reader, s, made.bodies.bodies[checked it.number.to_usize()], Listed.Bodies, &buf)
+    }
+    swap(&reader.heads, &made.heads)
+    count
+}
+
+fn check_edits(io: Io, inputs: List[(String, String)]) {
+    var all = Names.new()
+    let std = load_std(io, &all)
+    let none = loader.Program(modules: List.new(), errors: List.new())
+    var reader = Reader.new(Heads.new(decls.enter(std, none)), Names.new())
+    var sources = Sources(std: std, program: none)
+    var last = Option[Checked].None
+    for input in inputs {
+        let start = match input.0.find("|") {
+            None => {
+                sources.program = loader.load(io, input.0.as_str(), input.1.copy(), &all)
+                last = None
+                if sources.program.errors.is_empty() { last = Some(program.check_program(sources, all)) }
+                io.println(f"== {input.0}: {sources.program.errors.len()} errors in the files")
+                continue
+            }
+            Some(at) => at,
+        }
+        var changed = Map[String, String].new()
+        let _ = changed.insert(input.0.as_str()[checked start + 1..].to_string(), input.1.copy())
+        var before = loader.Program(modules: List.new(), errors: List.new())
+        swap(&before, &sources.program)
+        let t0 = io.now()
+        let (next, taken) = loader.load_again(io, input.0.as_str()[checked ..start], changed, &before, &all)
+        sources.program = next
+        if !sources.program.errors.is_empty() {
+            loader.give_back(&before, &sources.program, taken)
+            swap(&before, &sources.program)
+            io.println("a wrong file")
+            continue
+        }
+        var old = Option[Checked].None
+        swap(&old, &last)
+        let t1 = io.now()
+        var again = match old {
+            Some(checked_before) => program.check_again(move checked_before, move before, taken, sources, all),
+            None => program.check_program(sources, all),
+        }
+        let t2 = io.now()
+        var fresh = program.check_program(sources, all)
+        let t3 = io.now()
+        swap(&reader.all, &all)
+        var (a, b) = (String.new(), String.new())
+        let _ = push_checked(&reader, &again, sources, &a)
+        let count = push_checked(&reader, &fresh, sources, &b)
+        swap(&reader.all, &all)
+        let times = f"load {t1.since(t0).as_nanos() / 1000} us, again {t2.since(t1).as_nanos() / 1000} us, from the start {t3.since(t2).as_nanos() / 1000} us".to_string()
+        if a == b {
+            io.println(f"same: {again.reports.len()} errors, {count} bodies, {again.taken} taken; {times}")
+        } else {
+            io.println(f"different: {again.reports.len()} and {fresh.reports.len()} errors; {times}")
+            var rest = b.split("\n")
+            for line in a.split("\n") {
+                let other = rest.next().unwrap_or("nothing")
+                if line == other { continue }
+                // From a little before the place at which they part.
+                var at = 0usize
+                while at < line.byte_len() && at < other.byte_len() && line.as_bytes()[checked at] == other.as_bytes()[checked at] { at += 1 }
+                at = if at > 300 { at - 300 } else { 0 }
+                io.println(f"  again: {part_of(line, at)}\n  fresh: {part_of(other, at)}")
+                break
+            }
+        }
+        last = Some(again)
+    }
+}
+
+fn part_of(line: Str, at: usize) -> Str {
+    line[checked (if at < line.byte_len() { at } else { line.byte_len() })..(if line.byte_len() > at + 500 { at + 500 } else { line.byte_len() })]
+}
+
 fn time_std(io: Io) {
     var all = Names.new()
     let start = io.now()
@@ -586,6 +696,7 @@ fn main() {
             assert(false)
         }
     }
+    if args[1].as_str() == "edits" { return check_edits(io, inputs) }
     var all = Names.new()
     let std = load_std(io, &all)
     var buf = String.new()
@@ -597,21 +708,12 @@ fn main() {
         for e in sources.program.errors { push_error(e.path.as_str(), e.report, &buf) }
         if sources.program.errors.is_empty() {
             for m in sources.program.modules { buf.write_format(f"module\t{m.path}\n") }
-            var found = Heads.new(decls.enter(sources.std, sources.program))
-            let of_impls = coherence.check(&found, sources)
-            let of_methods = signatures.check(&found, sources, of_impls)
-            copies.check(&found, sources)
-            found.check(sources, all)
-            var of_heads = of_impls.reports(found, sources, all)
-            of_methods.push_reports(found, sources, all, &of_heads)
-            var of_bodies = check.check(&found, sources, all)
-            var in_bodies = List[(usize, Report)].new()
-            reports.push_reports(&of_bodies, of_impls, found, sources, all, &in_bodies)
-            for (module, report) in found.reports(sources, all, move of_heads, move in_bodies).into_iter() {
-                push_error(sources.program.modules[checked module].path.as_str(), report, &buf)
+            let made = program.check_program(sources, all)
+            for r in made.reports {
+                push_error(sources.program.modules[checked r.0].path.as_str(), r.1, &buf)
             }
             for (i, m) in sources.program.modules.iter().enumerate() {
-                push_areas(found, sources, of_bodies, m, found.decls.files[checked sources.std.len() + i].first, all, &buf)
+                push_areas(made.heads, sources, made.bodies, m, made.heads.decls.files[checked sources.std.len() + i].first, all, &buf)
             }
             push_area("open", "std", "std", 0, 4294967295, &buf)
         }

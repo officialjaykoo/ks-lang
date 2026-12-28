@@ -344,6 +344,8 @@ pub fn check_one(inout c: Checker, inout h: Heads, s: Sources, id: u32) {
     if (!h.is_alone(s, id) || h.of(id).len() != 1 || h.of(id)[checked 0] != types.UNIT) && h.has_attribute(s, id, names.TEST) { return }
     let at = h.spot(s, id)
     if s.file(at.which).tree.number(at.part, at.decl.b + 3) == NONE { return }
+    if h.take_body(id) { return }
+    let (trace, wanted, marked) = (h.trace(c), h.code.wanted.len(), c.marked.len())
     h.code.states[checked id.to_usize()] = BodyState.Running
     c.start(h, id, at.which, at.part)
     // Something may be checked in between.
@@ -359,6 +361,11 @@ pub fn check_one(inout c: Checker, inout h: Heads, s: Sources, id: u32) {
     note_facts(&h, c.body, id)
     let state = if c.is_open { BodyState.Open } else if is_right { BodyState.Right } else { BodyState.Wrong }
     h.code.states[checked id.to_usize()] = state
+    if state == BodyState.Right {
+        c.body.is_settled = h.trace(c) == trace
+        c.body.wanted.extend_from_slice(h.code.wanted[checked wanted..])
+        c.body.marked.extend_from_slice(c.marked[checked marked..])
+    }
     c.hand_over(&h)
     if state != BodyState.Right { return }
     h.code.numbers[checked id.to_usize()] = h.code.bodies.len().wrapping_to_u32()

@@ -248,6 +248,20 @@ pub fn of_item(inout h: Heads, s: Sources, id: u32) -> Option[(u32, Subst)] {
 }
 
 pub fn body_of(inout c: Checker, inout h: Heads, s: Sources, item: u32) -> u32 {
+    let row = h.pool.item(item).a
+    // Else what is said depends on the uses before this one.
+    let is_plain = h.decls.module(h.decls.rows[checked row.to_usize()]) == STD || (h.code.numbers[checked row.to_usize()] != NONE && !h.has_values(s, row))
+    if is_plain {
+        let kept = h.take_instance(item)
+        if kept != NONE { return kept }
+    }
+    let trace = h.trace(c)
+    let number = new_body(&c, &h, s, item)
+    if number != NONE && is_plain && h.trace(c) == trace + 1 { h.code.bodies[checked number.to_usize()].is_settled = true }
+    number
+}
+
+fn new_body(inout c: Checker, inout h: Heads, s: Sources, item: u32) -> u32 {
     match of_item(&h, s, item) {
         Some(of) => return make(&c, &h, s, item, of.0, of.1),
         None => {}
@@ -380,6 +394,9 @@ fn put_in(inout h: Heads, s: Sources, number: u32, by: Subst) -> Option[Body] {
 fn put_all(inout h: Heads, s: Sources, move of: Body, by: Subst) -> Option[Body] {
     var made = move of
     made.asked.clear()
+    made.wanted.clear()
+    made.marked.clear()
+    made.is_settled = false
     var kernels = List[Body].new()
     swap(&kernels, &made.kernels)
     for kernel in kernels.into_iter() { made.kernels.push(put_all(&h, s, move kernel, by)?) }
@@ -466,9 +483,8 @@ impl Checker {
     // Whether it is a method of a list with columns.
     fn is_of_columns(self, h: Heads, s: Sources, row: u32, id: u32) -> bool {
         let owner = h.decls.rows[checked row.to_usize()].owner
-        if owner == NONE || h.of(owner).is_empty() { return false }
-        let target = h.pool.item(h.of(owner)[checked 0])
-        if target.kind != Kind.Declared || target.a != self.std.list { return false }
+        // The head of the impl may not be there yet.
+        if owner == NONE || h.decls.rows[checked owner.to_usize()].name != names.LIST { return false }
         let of = h.pool.item(h.pool.list(h.pool.item(id))[checked 0])
         of.kind == Kind.Declared && h.has_attribute(s, of.a, names.SOA)
     }

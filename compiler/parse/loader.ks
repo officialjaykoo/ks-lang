@@ -52,6 +52,15 @@ type Found {
     name: String,
     path: String,
     src: String,
+    // The number of the file in the program before, if it is still the same one: then there is no text. Or `tree.NONE`.
+    old: u32,
+}
+
+// Where files come from that are not read again: see `load_again`.
+type Known {
+    changed: Map[String, String],
+    // Of the program before: by path, the number of the file.
+    before: Map[String, u32],
 }
 
 // Where the name of a file starts in its path.
@@ -64,12 +73,20 @@ fn name_at(path: Str) -> usize {
 }
 
 // The file of the module at `path`, which has no ending, and its text.
-fn find_file(io: Io, folder: Str, path: Str) -> Option[(String, String)] {
+fn find_file(io: Io, known: Known, folder: Str, path: Str) -> Option[(String, String, u32)] {
     let ends = ["", "/mod"]
     for end in ends[..] {
         let file = f"{folder}{path}{end}.ks".to_string()
+        match known.changed.get(file) {
+            Some(src) => return Some((file, src.copy(), tree.NONE)),
+            None => {}
+        }
+        match known.before.get(file) {
+            Some(number) => return Some((file, String.new(), number)),
+            None => {}
+        }
         match io.read_file(file.as_str()) {
-            Ok(src) => return Some((file, src)),
+            Ok(src) => return Some((file, src, tree.NONE)),
             Err(_) => {}
         }
     }
@@ -95,6 +112,18 @@ fn not_found(module: Str, path: Str, span: errors.Span) -> Report {
 
 // Never fails. `src` is the text of the file at `root`.
 pub fn load(io: Io, root: Str, move src: String, inout names: Names) -> Program {
+    var changed = Map[String, String].new()
+    let _ = changed.insert(root.to_string(), move src)
+    var before = Program(modules: List.new(), errors: List.new())
+    load_again(io, root, changed, &before, &names).0
+}
+
+// The program after changes: `changed` has the new texts by path, and all other files of `before` are as they were. These move from there
+// to the new program. Also gives the number in `before` of each module whose file is such a one, or else `tree.NONE`.
+pub fn load_again(io: Io, root: Str, changed: Map[String, String], inout before: Program, inout names: Names) -> (Program, List[u32]) {
+    var known_files = Known(changed: changed.copy(), before: Map.new())
+    for (i, m) in before.modules.iter().enumerate() { let _ = known_files.before.insert(m.path.copy(), i.wrapping_to_u32()) }
+    var taken = List[u32].new()
     let at = name_at(root)
     let folder = root[checked ..at]
     let file_name = root[checked at..]
@@ -106,20 +135,58 @@ pub fn load(io: Io, root: Str, move src: String, inout names: Names) -> Program 
     var known = Map[String, u32].new()
     let _ = known.insert(root_name.to_string(), 0)
     var waiting = Deque[Found].new()
-    waiting.push_back(Found(name: root_name.to_string(), path: root.to_string(), src: src))
+    let root_path = root.to_string()
+    waiting.push_back(match known_files.changed.get(root_path) {
+        Some(src) => Found(name: root_name.to_string(), path: root.to_string(), src: src.copy(), old: tree.NONE),
+        None => Found(name: root_name.to_string(), path: root.to_string(), src: String.new(), old: 0),
+    })
     var modules = List[Module].new()
     var errors = List[LoadError].new()
     loop {
-        let next = match waiting.pop_front() {
+        var next = match waiting.pop_front() {
             Some(next) => next,
             None => break,
         }
-        var file = files.parse_file(move next.src, &names)
+        var file = if next.old == tree.NONE {
+            var src = String.new()
+            swap(&src, &next.src)
+            files.parse_file(move src, &names)
+        } else {
+            var same = files.empty()
+            swap(&same, &before.modules[checked next.old.to_usize()].file)
+            same
+        }
+        taken.push(next.old)
         var reports = List[Report].new()
         swap(&reports, &file.errors)
         var uses = List[UseTarget].new()
+        // An unchanged file uses the same ones, so nobody has to look for the others that its lines could name.
+        if next.old != tree.NONE {
+            for i in 0..before.modules[checked next.old.to_usize()].uses.len() {
+                var target = before.modules[checked next.old.to_usize()].uses[checked i]
+                if target.module != tree.NONE {
+                    let name = before.modules[checked target.module.to_usize()].name.copy()
+                    match known.get(name) {
+                        Some(number) => { target.module = number }
+                        None => {
+                            let path = before.modules[checked target.module.to_usize()].path.copy()
+                            let text = known_files.changed.get(path)
+                            let old = if text.is_none() { target.module } else { tree.NONE }
+                            let src = match text {
+                                Some(src) => src.copy(),
+                                None => String.new(),
+                            }
+                            target.module = known.len().wrapping_to_u32()
+                            let _ = known.insert(name.copy(), target.module)
+                            waiting.push_back(Found(name: name, path: path, src: src, old: old))
+                        }
+                    }
+                }
+                uses.push(move target)
+            }
+        }
         var which = 0usize
-        while which < file.tree.parts.len() {
+        while next.old == tree.NONE && which < file.tree.parts.len() {
             let part = file.tree.parts[checked which]
             which += 1 + part.members.to_usize()
             if file.tree.root_kind(part) != NodeKind.Use { continue }
@@ -138,11 +205,11 @@ pub fn load(io: Io, root: Str, move src: String, inout names: Names) -> Program 
                     Some(number) => { found_at = number }
                     None => {
                         let path = joined(file, part, line, count, "/", names)
-                        match find_file(io, folder, path.as_str()) {
-                            Some((found, text)) => {
+                        match find_file(io, known_files, folder, path.as_str()) {
+                            Some((found, text, old)) => {
                                 found_at = known.len().wrapping_to_u32()
                                 let _ = known.insert(name.copy(), found_at)
-                                waiting.push_back(Found(name: name, path: found, src: text))
+                                waiting.push_back(Found(name: name, path: found, src: text, old: old))
                             }
                             None => {}
                         }
@@ -160,5 +227,12 @@ pub fn load(io: Io, root: Str, move src: String, inout names: Names) -> Program 
         for r in reports.into_iter() { errors.push(LoadError(path: next.path.copy(), report: r)) }
         modules.push(Module(name: next.name, path: next.path, file: file, uses: uses))
     }
-    Program(modules: modules, errors: errors)
+    (Program(modules: modules, errors: errors), taken)
+}
+
+// Puts the files back that `load_again` took.
+pub fn give_back(inout before: Program, inout program: Program, taken: List[u32]) {
+    for (i, old) in taken.iter().enumerate() {
+        if old != tree.NONE { swap(&before.modules[checked old.to_usize()].file, &program.modules[checked i].file) }
+    }
 }
