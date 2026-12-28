@@ -11,6 +11,7 @@ use ks_syntax::{
 use crate::derive::SAME_FIELDS;
 use crate::hir::*;
 
+use super::items::takes_fn_without_self;
 use super::recover::reported;
 use super::ModuleError;
 use crate::std_index::{self, Kind};
@@ -132,6 +133,8 @@ pub(super) struct MonoContext<'a> {
     pub(super) wrong_methods: HashSet<(usize, usize)>,
     /// The bodies whose check failed, with their module.
     pub(super) failed_at: Vec<(Option<usize>, Span)>,
+    /// A function that needs itself without an end was left out.
+    pub(super) is_endless: bool,
     /// Some check failed. There must be an error then, if need be `hidden`.
     pub(super) failed: bool,
     /// The first error that was left out because it follows from another.
@@ -336,6 +339,7 @@ impl<'a> MonoContext<'a> {
         self.fn_is_prelude[task.fn_id] = task.mod_id == PRELUDE_MOD;
         if let Err(e) = self.check_instances_end(&task) {
             self.record(task.mod_id, e);
+            self.is_endless = true;
             return;
         }
         self.worklist.push_back(task);
@@ -355,6 +359,7 @@ impl<'a> MonoContext<'a> {
             failed_bodies: HashSet::new(),
             wrong_methods: HashSet::new(),
             failed_at: Vec::new(),
+            is_endless: false,
             failed: false,
             hidden: None,
             type_defs: Defs::new(Kind::Type, std_index::type_def),
@@ -1750,6 +1755,9 @@ impl<'a> MonoContext<'a> {
             ));
         }
         let has_self = m.def.params.first().is_some_and(|p| p.is_self);
+        if takes_fn_without_self(&m.def) {
+            return Err(reported());
+        }
 
         let mut all_args = target_args.clone();
         all_args.extend(method_args.iter().cloned());

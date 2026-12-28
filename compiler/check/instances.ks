@@ -50,19 +50,26 @@ pub type Instance {
     // How deep its arguments go: the most since `rises` was 0, and how often that grew. For one with the same body as an asker.
     depth: u32,
     rises: u32,
+    // The first instance of its body that led to this one, and how many it led to, if it is that.
+    root: u32,
+    made: u32,
     // The row of the function whose body it has.
     pub row: u32,
 }
 
 // How often a function may need itself with types that are deeper than all before. With `(T, T)` they double each time.
 comptime let MOST_RISES: u32 = 16
+// How many instances of a function one of them may need, whatever their types and values are.
+comptime let MOST_MADE: u32 = 1000
 
 pub type Instances {
     pub list: List[Instance],
     // By `FnItem`, the place in `list`.
     pub places: Map[u32, u32],
     // The functions with E0064.
-    endless: Set[u32],
+    pub endless: Set[u32],
+    // Whether the last one that was too many has larger types than those before.
+    pub grows: bool,
     // Those that take a function and have shown their errors with one.
     shown: Set[u32],
 }
@@ -70,11 +77,31 @@ pub type Instances {
 impl Instances {
     pub fn add(inout self, item: u32, row: u32, number: u32) {
         let _ = self.places.insert(item, self.list.len().wrapping_to_u32())
-        self.list.push(Instance(item: item, number: number, asker: NONE, depth: 0, rises: 0, row: row))
+        self.list.push(Instance(item: item, number: number, asker: NONE, depth: 0, rises: 0, root: self.list.len().wrapping_to_u32(), made: 0, row: row))
+    }
+
+    // Adds one that `asker` needs. Gives `false` if it is one of too many of its function: see `grows`.
+    pub fn follow(inout self, item: u32, row: u32, asker: u32, depth: u32, is_std: bool) -> bool {
+        let number = self.list.len().wrapping_to_u32()
+        var it = Instance(item: item, number: NONE, asker: asker, depth: depth, rises: 0, root: number, made: 0, row: row)
+        var before = asker
+        while before != NONE && self.list[checked before.to_usize()].row != row { before = self.list[checked before.to_usize()].asker }
+        if before != NONE {
+            let of = self.list[checked before.to_usize()]
+            it.rises = if it.depth > of.depth { of.rises + 1 } else { of.rises }
+            if of.depth > it.depth { it.depth = of.depth }
+            it.root = of.root
+            self.list[checked of.root.to_usize()].made += 1
+        }
+        self.grows = it.rises > MOST_RISES
+        if !is_std && (self.grows || (before != NONE && self.list[checked it.root.to_usize()].made > MOST_MADE)) { return false }
+        let _ = self.places.insert(item, number)
+        self.list.push(move it)
+        true
     }
 
     pub fn new() -> Instances {
-        Instances(list: List.new(), places: Map.new(), endless: Set.new(), shown: Set.new())
+        Instances(list: List.new(), places: Map.new(), endless: Set.new(), grows: false, shown: Set.new())
     }
 }
 
@@ -157,20 +184,10 @@ fn reach(inout c: Checker, inout h: Heads, s: Sources, item: u32, asker: u32) {
     }
     let is_std = h.decls.module(h.decls.rows[checked row.to_usize()]) == STD
     if (is_std && h.has_param(item)) || (!is_std && h.is_alone(s, row)) { return }
-    var it = Instance(item: item, number: NONE, asker: asker, depth: depth_of_all(&h, s, item), rises: 0, row: row)
-    var before = asker
-    while before != NONE && h.code.instances.list[checked before.to_usize()].row != row { before = h.code.instances.list[checked before.to_usize()].asker }
-    if before != NONE {
-        let of = h.code.instances.list[checked before.to_usize()]
-        it.rises = if it.depth > of.depth { of.rises + 1 } else { of.rises }
-        if of.depth > it.depth { it.depth = of.depth }
-    }
-    if it.rises > MOST_RISES && !is_std {
-        if h.code.instances.endless.insert(row) { c.endless(h, s, row) }
-        return
-    }
-    let _ = h.code.instances.places.insert(item, h.code.instances.list.len().wrapping_to_u32())
-    h.code.instances.list.push(move it)
+    let depth = depth_of_all(&h, s, item)
+    if h.code.instances.follow(item, row, asker, depth, is_std) { return }
+    let grows = h.code.instances.grows
+    if h.code.instances.endless.insert(row) { c.says_endless(h, s, row, grows) }
 }
 
 // 1 for `List[i64]`, 2 for `List[List[i64]]`.
@@ -202,7 +219,7 @@ fn depth(inout h: Heads, s: Sources, ty: u32) -> u32 {
 }
 
 // The same for the arguments of a function.
-fn depth_of_all(inout h: Heads, s: Sources, id: u32) -> u32 {
+pub fn depth_of_all(inout h: Heads, s: Sources, id: u32) -> u32 {
     var most = 0u32
     for i in 0..h.pool.list(h.pool.item(id)).len() {
         let arg = h.pool.list(h.pool.item(id))[checked i]
@@ -406,10 +423,11 @@ impl Checker {
         of.kind == Kind.Declared && h.has_attribute(s, of.a, names.SOA)
     }
 
-    fn endless(inout self, h: Heads, s: Sources, row: u32) {
+    pub fn says_endless(inout self, h: Heads, s: Sources, row: u32, grows: bool) {
         let at = h.spot(s, row)
         var e = BodyError.new(Wrong.Endless, at.decl.first, at.decl.last)
         e.name = h.decls.rows[checked row.to_usize()].name
+        e.number = if grows { 0 } else { 1 }
         self.body.row = row
         self.record(e, NONE, NONE)
     }

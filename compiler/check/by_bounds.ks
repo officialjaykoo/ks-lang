@@ -195,7 +195,7 @@ impl Heads {
             Code.E0064 => true,
             _ => false,
         }
-        if is_silent || made.message.starts_with("ambiguous ") { return made }
+        if is_silent || made.message.starts_with("ambiguous ") || made.message.ends_with("cannot take `fn(..)` parameters") { return made }
         var bounds = List[String].new()
         self.push_bounds(s, id, derived, all, &bounds)
         // `io: Io` is a type parameter too, but few errors are about that.

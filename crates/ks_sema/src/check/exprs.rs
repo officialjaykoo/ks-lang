@@ -1,5 +1,6 @@
 use ks_syntax::{BinOp, Block, CallArg, Expr, ExprKind, Span, TypeArg, UnaryOp};
 
+use crate::comptime::ComptimeVal;
 use crate::hir::*;
 
 use super::modules::{ResolvedTypeTarget, PRELUDE_MOD};
@@ -45,9 +46,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
     ) -> Result<HirExpr, SemaError> {
         let span = expr.span;
         if matches!(expr.kind, ExprKind::Index { .. } | ExprKind::Field { .. } | ExprKind::TupleIndex { .. })
-            && let Some(block) = self.table_element(expr)?
+            && let Some(known) = self.part_of_constant(expr, expected)?
         {
-            return self.check_expr(&block, expected);
+            return Ok(known);
         }
         match &expr.kind {
             ExprKind::IntLit(v, suffix) => {
@@ -132,7 +133,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 }
                 // Uppercase comptime constant array indexing (`SQUARES[5usize]`) parses as `TypeApp`.
                 if type_args.len() == 1
-                    && let Some((Ty::Array { elem, len }, crate::comptime::ComptimeVal::Array(elems))) =
+                    && let Some((Ty::Array { elem, len }, ComptimeVal::Array(elems))) =
                         self.mono
                             .lookup_comptime_const(self.mod_id, qualifier.as_deref(), name, span)?
                 {
@@ -630,65 +631,75 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         Ok(HirExpr { kind, ty, span })
     }
 
-    /// The element of the array constant `name`, if `index` is known at compile time.
-    fn known_table_element(
-        &mut self,
-        name: &str,
-        index: &Expr,
-        span: Span,
-    ) -> Result<Option<HirExpr>, SemaError> {
-        if self.lookup_local(name).is_some() || self.capture_map.contains_key(name) {
-            return Ok(None);
-        }
-        let Some((Ty::Array { elem, len }, crate::comptime::ComptimeVal::Array(elems))) =
-            self.mono.lookup_comptime_const(self.mod_id, None, name, span)?
-        else {
-            return Ok(None);
-        };
-        let known = super::comptime_eval::eval_comptime_expr(self.mono, self.mod_id, self.subst, index, Some(&Ty::Usize));
-        let Some(idx) = known.ok().and_then(|(_, v)| v.as_usize()) else {
-            return Ok(None);
-        };
-        match elems.get(idx) {
-            Some(val) => Ok(Some(val.to_hir_expr(&elem, span))),
-            None => Err(err(
-                format!("comptime error: array index {idx} out of bounds for `{name}` (len {len})"),
-                span,
-            )),
+    /// The type and value of a constant, a `comptime` parameter or a part of one, if it is known at compile time.
+    fn known_part(&mut self, expr: &Expr) -> Result<Option<(Ty, ComptimeVal)>, SemaError> {
+        match &expr.kind {
+            ExprKind::Ident(name) => {
+                if self.lookup_local(name).is_some() || self.capture_map.contains_key(name) {
+                    return Ok(None);
+                }
+                if let Some(Ty::Comptime(val)) = self.subst.get(name) {
+                    return Ok(Some((val.inferred_ty(), (**val).clone())));
+                }
+                self.mono.lookup_comptime_const(self.mod_id, None, name, expr.span)
+            }
+            ExprKind::Field { base, field } => {
+                if let ExprKind::Ident(module) = &base.kind
+                    && self.names_module(module)
+                {
+                    return self.mono.lookup_comptime_const(self.mod_id, Some(module), field, expr.span);
+                }
+                let Some((Ty::Struct(id), ComptimeVal::Struct { mut fields, .. })) = self.known_part(base)? else {
+                    return Ok(None);
+                };
+                let Some(at) = self.mono.structs[id].fields.iter().position(|(name, _)| name == field) else {
+                    return Ok(None);
+                };
+                self.check_field_visible(id, field, expr.span)?;
+                Ok(Some((self.mono.structs[id].fields[at].1.clone(), fields.swap_remove(at))))
+            }
+            ExprKind::TupleIndex { base, index } => {
+                let Some((Ty::Tuple(tys), ComptimeVal::Tuple(vals))) = self.known_part(base)? else {
+                    return Ok(None);
+                };
+                Ok(tys.into_iter().zip(vals).nth(*index))
+            }
+            ExprKind::Index { base, index } => {
+                let Some((Ty::Array { elem, len }, ComptimeVal::Array(mut elems))) = self.known_part(base)? else {
+                    return Ok(None);
+                };
+                let known = super::comptime_eval::eval_comptime_expr(self.mono, self.mod_id, self.subst, index, Some(&Ty::Usize));
+                let Some(at) = known.ok().and_then(|(_, v)| v.as_usize()) else {
+                    return Ok(None);
+                };
+                if at < elems.len() {
+                    return Ok(Some((*elem, elems.swap_remove(at))));
+                }
+                let of = if let ExprKind::Ident(name) = &base.kind { format!(" for `{name}`") } else { String::new() };
+                Err(err(format!("comptime error: array index {at} out of bounds{of} (len {len})"), expr.span))
+            }
+            _ => Ok(None),
         }
     }
 
-    /// `{ let __table = NAME; __table[i].f }` for a part of the array constant `NAME`, or the same
-    /// with `NAME[3]` for `NAME`. Codegen keeps large constants in static memory.
-    fn table_element(&mut self, expr: &Expr) -> Result<Option<Expr>, SemaError> {
+    /// A part of a constant or of a `comptime` parameter: its value if that is known, or else
+    /// `{ let __table = NAME; __table[i].f }`, where `NAME` can also be a known part. Codegen keeps
+    /// large constants in static memory.
+    fn part_of_constant(&mut self, expr: &Expr, expected: Option<&Ty>) -> Result<Option<HirExpr>, SemaError> {
         let mut root = expr;
         let mut depth = 0;
-        while let ExprKind::Index { base, .. } | ExprKind::Field { base, .. } | ExprKind::TupleIndex { base, .. } =
-            &root.kind
-        {
-            if let (ExprKind::Index { index, .. }, ExprKind::Ident(name)) = (&root.kind, &base.kind)
-                && self.known_table_element(name, index, root.span)?.is_some()
-            {
+        loop {
+            if let Some((ty, val)) = self.known_part(root)? {
+                if depth == 0 {
+                    return Ok(Some(val.to_hir_expr(&ty, expr.span)));
+                }
                 break;
             }
+            let (ExprKind::Index { base, .. } | ExprKind::Field { base, .. } | ExprKind::TupleIndex { base, .. }) = &root.kind else {
+                return Ok(None);
+            };
             root = base;
             depth += 1;
-        }
-        if let ExprKind::Ident(name) = &root.kind {
-            let is_table = self.lookup_local(name).is_none()
-                && !self.capture_map.contains_key(name)
-                && matches!(
-                    self.mono.lookup_comptime_const(self.mod_id, None, name, root.span)?,
-                    Some((Ty::Array { .. }, _))
-                );
-            if !is_table {
-                return Ok(None);
-            }
-        } else if !matches!(root.kind, ExprKind::Index { .. }) {
-            return Ok(None);
-        }
-        if depth == 0 {
-            return Ok(None);
         }
         let local = "__table".to_string();
         let mut place = expr.clone();
@@ -708,7 +719,12 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             tail: Some(Box::new(place)),
             span: expr.span,
         };
-        Ok(Some(Expr { kind: ExprKind::Block(block), span: expr.span }))
+        self.check_expr(&Expr { kind: ExprKind::Block(block), span: expr.span }, expected).map(Some)
+    }
+
+    /// Whether `name` stands for a value that is known at compile time, and so for no place.
+    pub(super) fn names_constant(&mut self, name: &str, span: Span) -> Result<bool, SemaError> {
+        Ok(self.known_part(&Expr { kind: ExprKind::Ident(name.to_string()), span })?.is_some())
     }
 
     /// The check of the index or bound at `span` is meant.
@@ -777,11 +793,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             && self.names_primitive(name)
         {
             return Err(super::mono::built_in_with_args(name, span));
-        }
-        if let ExprKind::Ident(name) = &base.kind
-            && let Some(known) = self.known_table_element(name, index, span)?
-        {
-            return Ok(known);
         }
         let base_ty = self.peek_expr_type(base)?;
         let owns_buffer = self.mono.list_elem_ty(&base_ty).is_some()
@@ -1294,7 +1305,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         if hir_expr_is_pure_const(&c) {
             let mut eval =
                 crate::comptime::ComptimeEval::new(&self.mono.functions, self.mod_id.checked_sub(1));
-            if let Ok(crate::comptime::ComptimeVal::Bool(taken)) =
+            if let Ok(ComptimeVal::Bool(taken)) =
                 eval.eval_expr(&c, &mut Vec::new())
             {
                 self.skips_branch = true;

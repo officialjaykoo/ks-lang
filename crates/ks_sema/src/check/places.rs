@@ -322,7 +322,11 @@ impl FnChecker<'_, '_> {
 
     /// True if `expr` starts at a name or at a place that a call returned, not at a new value.
     pub(super) fn is_storage(&mut self, expr: &Expr) -> Result<bool, SemaError> {
-        Ok(matches!(root_expr(expr).kind, ExprKind::Ident(_)) || self.is_call_place(expr)?)
+        let root = root_expr(expr);
+        if let ExprKind::Ident(name) = &root.kind {
+            return Ok(!self.names_constant(name, root.span)?);
+        }
+        self.is_call_place(expr)
     }
 
     /// True if `expr` names storage: a variable, a place that a call returned, or a part of one.

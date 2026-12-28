@@ -117,7 +117,8 @@ impl Checker {
     }
 
     fn part_of_base(inout self, inout h: Heads, s: Sources, f: File, id: u32) -> Result[u32, Fail] {
-        if self.root(f, id).kind == NodeKind.Name || self.is_standing(self.root_id(f, id)) { self.place_of(&h, s, f, id) } else { self.expr(&h, s, f, id, NONE) }
+        let root = self.root_id(f, id)
+        if self.is_standing(root) || (self.node(f, root).kind == NodeKind.Name && self.known_part(&h, s, f, root)?.0 == NONE) { self.place_of(&h, s, f, id) } else { self.expr(&h, s, f, id, NONE) }
     }
 
     fn is_deque(self, h: Heads, ty: u32) -> bool {
@@ -182,8 +183,6 @@ impl Checker {
         if base.kind == NodeKind.Name && names.is_primitive(base.a) && self.find_local(base.a).is_none() { return Err(self.wrong_name(Wrong.BuiltInArgs, node, base.a)) }
         let made = self.first_check(&h, s, f, node.a, NONE)?
         let ty = self.ty(made)
-        // Rust looks for a place, which a `comptime` parameter is not.
-        if base.kind == NodeKind.Name && self.op(made) == Op.Value && h.pool.item(ty).kind == Kind.Array { return Err(self.wrong_name(Wrong.Undefined, base, base.a)) }
         let of = self.element(h, made)
         let item = h.pool.item(ty)
         let is_list = item.kind == Kind.Declared && item.a == self.std.list

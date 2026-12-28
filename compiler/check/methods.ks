@@ -282,7 +282,8 @@ impl Checker {
         if id == NONE || has_self(h, s, id) { return Ok(None) }
         if h.decls.module(h.decls.rows[checked row.to_usize()]) == STD && c.name == names.NEW { self.check_makes_io(h, s, f, c, row)? }
         var method = Method(row: id, of: NONE, imp: h.decls.rows[checked id.to_usize()].owner, own: NONE)
-        if h.fn_params(s, id) > 0 { return Err(Fail.Open) }
+        // Its declaration has an error.
+        if h.fn_params(s, id) > 0 { return Err(Fail.Reported) }
         let (before, base) = (self.counts(), self.waiting.len())
         let count = calls.type_params(h, s, row)
         let is_inferred = n.count == 0 && count > 0

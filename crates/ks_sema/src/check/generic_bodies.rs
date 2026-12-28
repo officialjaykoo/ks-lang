@@ -19,7 +19,7 @@ use ks_syntax::*;
 use crate::comptime::ComptimeVal;
 use crate::hir::*;
 
-use super::items::{fn_has_comptime_param, fn_has_fn_param};
+use super::items::{fn_has_comptime_param, fn_has_fn_param, takes_fn_without_self};
 use super::modules::TargetKey;
 use super::mono::MonoContext;
 use super::{FnSig, ModuleError, SemaError};
@@ -308,12 +308,12 @@ impl Builder<'_, '_> {
         used: Option<&[Ty]>,
     ) -> Result<(), SemaError> {
         let def = &imp.methods[method].def;
+        // One with an `fn` parameter cannot be called at all in a trait, and is an error already without `self`.
+        if fn_has_fn_param(def) && (imp.trait_name.is_some() || takes_fn_without_self(def)) {
+            return Ok(());
+        }
         if fn_has_comptime_param(def) && fn_has_fn_param(def) {
             return Err(comptime_and_fn_params(def));
-        }
-        // A trait method with an `fn` parameter cannot be called at all.
-        if imp.trait_name.is_some() && fn_has_fn_param(def) {
-            return Ok(());
         }
         let base = self.mono.mod_prefixed_name(mod_id, target.display_name());
         let used_method = self.used_args(mod_id, &format!("{base}__{}", def.name));

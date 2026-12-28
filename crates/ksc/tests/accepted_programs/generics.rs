@@ -469,3 +469,50 @@ fn a_wrong_generic_body_has_only_its_own_errors() {
     let text = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success() && text.contains("E0015") && !text.contains("E0006"), "{text}");
 }
+
+/// Parts of constants and of `comptime` parameters are known values, and a use without an end is an error.
+#[test]
+fn parts_of_known_values() {
+    check_cases(
+        r##"
+=== parts_of_constants | 23 true 15 7
+type Q { b: bool, c: Array[(i64, bool), 2] }
+type P { a: i64, t: Array[i64, 2], q: (i64, Q) }
+impl P { fn sum(self) -> i64 { self.a + self.t[1] } }
+comptime let C = P(a: 1, t: [2, 4], q: (3, Q(b: true, c: [(5, true), (6, false)])))
+comptime let D = C.q.1.c[1].0 + C.a
+fn of(comptime p: P, comptime t: Array[i64, 2], i: usize) -> i64 { p.t[checked i] + t[checked i] + t[1] + p.a }
+fn main() {
+    let io = BlockingIo.new()
+    let i = io.args().len() - 1
+    if C.q.1.b { io.print(f"{C.t[checked i] + C.a + C.q.0 + C.q.1.c[checked i].0 + C.q.1.c[1].0 + C.sum() + 1} ") } else { nope() }
+    io.println(f"{C.q.1.b} {of(C, [3, 9], i)} {D}")
+}
+=== no_field_of_a_constant | E0006
+type P { a: i64 }
+comptime let C = P(a: 1)
+fn main() { let x = C.b }
+=== behind_the_end_of_a_parameter | E0029
+fn f(comptime t: Array[i64, 2]) -> i64 { t[2] }
+fn main() { let x = f([1, 2]) }
+=== other_values_without_an_end | E0064
+fn f[comptime N: usize]() -> usize { f[N + 1]() + f[N * 2]() }
+fn main() { let x = f[1]() }
+=== other_values_of_two | E0064
+fn f(comptime n: i64) -> i64 { g(n + 1) }
+fn g(comptime n: i64) -> i64 { f(n + 1) }
+fn main() { let x = f(1) }
+=== without_an_end_at_compile_time | E0064
+comptime let X = f[1]()
+fn f[comptime N: usize]() -> usize { f[N + 1]() }
+fn main() { }
+=== many_values_with_an_end | 300
+fn f[comptime N: usize]() -> usize { if N == 0 { 0 } else { f[N - 1]() + 1 } }
+fn main() { BlockingIo.new().println(f"{f[300]()}") }
+=== function_of_a_type_with_a_function | E0009
+type P { a: i64 }
+impl P { fn make(f: fn(i64) -> i64) -> P { P(a: f(1)) } }
+fn main() { let p = P.make(fn(x: i64) => x) }
+"##,
+    );
+}

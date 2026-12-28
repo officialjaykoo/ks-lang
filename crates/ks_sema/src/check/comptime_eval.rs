@@ -180,7 +180,7 @@ fn check_function(mono: &mut MonoContext<'_>, task: MonoTask<'_>) -> Result<(), 
 /// The error of a comptime evaluation. One that ran a function without a body follows from the
 /// error in it.
 fn eval_error(mono: &MonoContext<'_>, e: SemaError) -> SemaError {
-    if e.message != NO_BODY || mono.failed_bodies.is_empty() { e } else { reported() }
+    if e.message != NO_BODY || (mono.failed_bodies.is_empty() && !mono.is_endless) { e } else { reported() }
 }
 
 /// Whether evaluating the expression takes no function body: numbers and operators on them.

@@ -433,12 +433,6 @@ impl Checker {
         // The types of the head wait at the start of `waiting`.
         self.body.result = self.waiting[checked 0]
         let (from, count) = f.tree.inside(self.part, decl)
-        // Rust does not know the parameters of a function of a type that take functions.
-        if h.decls.rows[checked self.body.row.to_usize()].owner != NONE && h.fn_params(s, self.body.row) > 0 && !decls.is_self(f.tree.node(self.part, f.tree.number(self.part, from)).kind) {
-            self.is_open = true
-            self.waiting.clear()
-            return false
-        }
         for p in 0..count {
             let param = f.tree.node(self.part, f.tree.number(self.part, from + p))
             // Its value is known.

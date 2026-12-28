@@ -15,6 +15,9 @@ const MOST_OPEN_OF_ONE_TYPE: usize = 32;
 /// How often a function may need itself with types that are deeper than all before. With `(T, T)` they double each time.
 const MOST_RISES: usize = 16;
 
+/// How many instances of a function one of them may need, whatever their types and values are.
+const MOST_MADE: usize = 1000;
+
 /// What asked for an instance of a function.
 #[derive(Clone, Copy, Default)]
 pub(super) struct Asker {
@@ -24,6 +27,9 @@ pub(super) struct Asker {
     /// How deep its types go: the most since `rises` was 0, and how often that grew.
     depth: usize,
     rises: usize,
+    /// The first instance of the body that led to this one, and how many it led to, if it is that.
+    root: usize,
+    made: usize,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -245,22 +251,30 @@ impl MonoContext<'_> {
         while let Some(id) = before.filter(|id| self.askers[*id].body != body) {
             before = self.askers[id].by;
         }
-        let mut asker = Asker { by: self.current_id, body, depth, rises: 0 };
+        let mut asker = Asker { by: self.current_id, body, depth, rises: 0, root: task.fn_id, made: 0 };
         if let Some(of) = before.map(|id| self.askers[id]) {
             asker.depth = depth.max(of.depth);
             asker.rises = of.rises + usize::from(depth > of.depth);
+            asker.root = of.root;
+            self.askers[of.root].made += 1;
         }
         if task.fn_id >= self.askers.len() {
             self.askers.resize(task.fn_id + 1, Asker::default());
         }
         self.askers[task.fn_id] = asker;
-        if asker.rises <= MOST_RISES || task.mod_id == PRELUDE_MOD {
+        let grows = asker.rises > MOST_RISES;
+        if (!grows && self.askers[asker.root].made <= MOST_MADE) || task.mod_id == PRELUDE_MOD {
             return Ok(());
         }
         let name = task.body.name();
-        let mut e = err(format!("`{name}` needs itself with larger types each time, without an end"), task.body.span());
+        let how = if grows { "larger types" } else { "other values" };
+        let mut e = err(format!("`{name}` needs itself with {how} each time, without an end"), task.body.span());
         e.code = "E0064";
-        e.hint = Some(format!("call `{name}` with the same types inside of itself, or use a loop"));
+        e.hint = Some(if grows {
+            format!("call `{name}` with the same types inside of itself, or use a loop")
+        } else {
+            "end it with an `if` about the values: the branch that is not taken is not compiled; or use a loop".into()
+        });
         Err(e)
     }
 

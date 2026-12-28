@@ -190,20 +190,36 @@ impl Heads {
 
     // Checks all functions that a body reaches, whether they run or not.
     fn reach_bodies(inout self, s: Sources, first: u32) {
-        var next = List[u32].new()
-        next.push(first)
+        // Those that this body reaches, and the numbers in it of the ones whose own calls are not looked at yet.
+        var (all, next) = (instances.Instances.new(), List[u32].new())
+        all.add(NONE, self.body(first).row, first)
+        next.push(0)
         loop {
-            let number = match next.pop() {
-                Some(number) => number,
+            let asker = match next.pop() {
+                Some(asker) => asker,
                 None => return,
             }
+            let number = all.list[checked asker.to_usize()].number
             for i in 0..self.body(number).nodes.len() {
                 let node = self.body(number).nodes[checked i]
                 if (node.op != Op.Call && node.op != Op.Function) || self.early.bodies.has_key(node.a) || self.has_param(node.a) { continue }
+                let row = self.pool.item(node.a).a
+                let depth = instances.depth_of_all(&self, s, node.a)
+                if !all.follow(node.a, row, asker, depth, self.decls.module(self.decls.rows[checked row.to_usize()]) == STD) {
+                    if self.code.instances.endless.insert(row) {
+                        var c = self.checker()
+                        c.says_endless(self, s, row, all.grows)
+                        c.hand_over(&self)
+                        self.early.spare.push(move c)
+                    }
+                    continue
+                }
                 let made = self.make_body(s, node.a)
                 if made == NONE { continue }
                 let _ = self.early.bodies.insert(node.a, made)
-                next.push(made)
+                let place = all.list.len() - 1
+                all.list[checked place].number = made
+                next.push(place.wrapping_to_u32())
             }
         }
     }
@@ -248,6 +264,7 @@ impl Heads {
             Some(of) => of.0,
             None => return Err(if derived.is_made(&self, s, item) { Fail.Reported } else { Fail.Open }),
         }
+        if self.code.instances.endless.contains(row) { return Err(Fail.Reported) }
         match self.code.states[checked row.to_usize()] {
             BodyState.Running => Ok(None),
             BodyState.Wrong => Err(Fail.Reported),
@@ -388,26 +405,42 @@ impl Checker {
         Ok(self.value_node(value, ty, node))
     }
 
-    // The elements of an array constant that a name in an expression means: its value and type, or `NONE`.
-    fn table(inout self, inout h: Heads, s: Sources, id: u32, name: u32, qualifier: u32) -> Result[(u32, u32), Fail] {
-        if qualifier == names.NO_NAME && self.find_local(name).is_some() { return Ok((NONE, NONE)) }
-        let row = h.find_constant(s, self.place(), id, name, qualifier)?
-        match h.constant_of(s, row)? {
-            Some((ty, value)) => if h.pool.item(value).kind == Kind.ArrayValue { Ok((value, ty)) } else { Ok((NONE, NONE)) },
-            None => Ok((NONE, NONE)),
-        }
-    }
-
-    // `NAME[i]` of an array constant, where the index is known too. Else `NONE`.
-    pub fn known_element(inout self, inout h: Heads, s: Sources, f: File, id: u32) -> Result[u32, Fail] {
+    // The value and type of a constant, a `comptime` parameter or a part of one, or `NONE` if it is not known before the program runs.
+    pub fn known_part(inout self, inout h: Heads, s: Sources, f: File, id: u32) -> Result[(u32, u32), Fail] {
+        let unknown = (NONE, NONE)
+        if self.is_standing(id) { return Ok(unknown) }
         let node = self.node(f, id)
+        if node.kind == NodeKind.Name {
+            if self.find_local(node.a).is_some() { return Ok(unknown) }
+            let (value, ty) = self.param_value(&h, s, f, node.a)?
+            if value != NONE { return Ok((value, ty)) }
+            return self.constant_value(&h, s, NONE, node.a, names.NO_NAME)
+        }
+        if node.kind != NodeKind.Field && node.kind != NodeKind.TupleField && node.kind != NodeKind.Index { return Ok(unknown) }
         let base = self.node(f, node.a)
-        if node.kind != NodeKind.Index || base.kind != NodeKind.Name || self.is_standing(node.a) { return Ok(NONE) }
-        let (value, ty) = self.table(&h, s, NONE, base.a, names.NO_NAME)?
-        if value == NONE { return Ok(NONE) }
+        if node.kind == NodeKind.Field && base.kind == NodeKind.Name && self.names_module(h, base.a) { return self.constant_value(&h, s, id, node.b, base.a) }
+        let (value, ty) = self.known_part(&h, s, f, node.a)?
+        if value == NONE { return Ok(unknown) }
+        let item = h.pool.item(value)
+        let of = h.pool.item(ty)
+        if node.kind == NodeKind.Field {
+            if item.kind != Kind.TypeValue { return Ok(unknown) }
+            let field = match h.member_of(s, of.a, node.b) {
+                Some(field) => field,
+                None => return Ok(unknown),
+            }
+            if !field.is_pub && h.decls.module(h.decls.rows[checked of.a.to_usize()]) != self.module { return Err(self.private_field(of.a, node.b, node)) }
+            return Ok((h.pool.list(item)[checked field.number.to_usize()], h.field(s, ty, field.number.to_usize())?))
+        }
+        if node.kind == NodeKind.TupleField {
+            let number = self.int_lit(f, node.last).value
+            if item.kind != Kind.TupleValue || number >= h.pool.list(item).len().to_u128() { return Ok(unknown) }
+            return Ok((h.pool.list(item)[checked number.wrapping_to_usize()], h.pool.list(of)[checked number.wrapping_to_usize()]))
+        }
+        if item.kind != Kind.ArrayValue { return Ok(unknown) }
         // The common case that is not known.
         let index = self.node(f, node.b)
-        if index.kind == NodeKind.Name && self.find_local(index.a).is_some() { return Ok(NONE) }
+        if index.kind == NodeKind.Name && self.find_local(index.a).is_some() { return Ok(unknown) }
         var at = self.place()
         at.is_shown = false
         let count = h.error_count()
@@ -415,15 +448,24 @@ impl Checker {
         h.hide_from(count, self.body.row)
         match found {
             Ok((_, number)) => match h.as_length(number) {
-                Some(number) => self.element_value(&h, value, ty, number, base.a, node),
-                None => Ok(NONE),
+                Some(number) => self.element_value(&h, value, ty, number, if base.kind == NodeKind.Name { base.a } else { names.NO_NAME }, node),
+                None => Ok(unknown),
             },
             Err(Fail.Open) => Err(Fail.Open),
-            Err(_) => Ok(NONE),
+            Err(_) => Ok(unknown),
         }
     }
 
-    fn element_value(inout self, inout h: Heads, table: u32, ty: u32, number: u32, name: u32, node: tree.Node) -> Result[u32, Fail] {
+    fn constant_value(inout self, inout h: Heads, s: Sources, id: u32, name: u32, qualifier: u32) -> Result[(u32, u32), Fail] {
+        let row = h.find_constant(s, self.place(), id, name, qualifier)?
+        match h.constant_of(s, row)? {
+            Some((ty, value)) => Ok((value, ty)),
+            None => Ok((NONE, NONE)),
+        }
+    }
+
+    // The element of an array that is known, and its type.
+    fn element_value(inout self, inout h: Heads, table: u32, ty: u32, number: u32, name: u32, node: tree.Node) -> Result[(u32, u32), Fail] {
         let index = h.pool.int_bits(h.pool.item(number))
         let count = h.pool.list(h.pool.item(table)).len()
         if index >= count.to_u128() {
@@ -433,7 +475,7 @@ impl Checker {
             e.number = count.wrapping_to_u32()
             return Err(self.fail(e))
         }
-        Ok(self.value_node(h.pool.list(h.pool.item(table))[checked index.wrapping_to_usize()], h.pool.item(ty).a, node))
+        Ok((h.pool.list(h.pool.item(table))[checked index.wrapping_to_usize()], h.pool.item(ty).a))
     }
 
     // `NAME[i]` where the parser takes `i` for a type argument.
@@ -466,7 +508,10 @@ impl Checker {
                     }
                     if number != NONE {
                         match h.as_length(number) {
-                            Some(number) => return self.element_value(&h, value, ty, number, node.a, node),
+                            Some(number) => {
+                                let (part, of) = self.element_value(&h, value, ty, number, node.a, node)?
+                                return Ok(self.value_node(part, of, node))
+                            }
                             None => {}
                         }
                     }
@@ -482,26 +527,20 @@ impl Checker {
         self.standing.0 == id
     }
 
-    // A part of an array constant: a block with a local for the table, and the part of that. `NONE` for all other expressions.
+    // A part of a constant or of a `comptime` parameter: its value if that is known, or else a block with a local for the largest part
+    // that is known, and the rest of that. `NONE` for all other expressions.
     pub fn table_part(inout self, inout h: Heads, s: Sources, f: File, id: u32, node: tree.Node, want: u32) -> Result[u32, Fail] {
         var root = id
         loop {
+            let (value, ty) = self.known_part(&h, s, f, root)?
             let at = self.node(f, root)
-            if self.is_standing(root) || (at.kind != NodeKind.Index && at.kind != NodeKind.Field && at.kind != NodeKind.TupleField) { break }
-            if at.kind == NodeKind.Index && self.node(f, at.a).kind == NodeKind.Name {
-                // The whole expression is checked as such an element later.
-                let known = self.known_element(&h, s, f, root)?
-                if known != NONE { return if root == id { Ok(known) } else { self.part_of_table(&h, s, f, id, root, known, node, want) } }
+            if value != NONE {
+                let made = self.value_node(value, ty, at)
+                return if root == id { Ok(made) } else { self.part_of_table(&h, s, f, id, root, made, node, want) }
             }
+            if self.is_standing(root) || (at.kind != NodeKind.Index && at.kind != NodeKind.Field && at.kind != NodeKind.TupleField) { return Ok(NONE) }
             root = at.a
         }
-        let at = self.node(f, root)
-        if root == id || at.kind != NodeKind.Name || self.is_standing(root) { return Ok(NONE) }
-        // A module or a type in front of a `.` is no constant.
-        let (value, ty) = self.table(&h, s, NONE, at.a, names.NO_NAME)?
-        if value == NONE { return Ok(NONE) }
-        let made = self.value_node(value, ty, at)
-        self.part_of_table(&h, s, f, id, root, made, node, want)
     }
 
     fn part_of_table(inout self, inout h: Heads, s: Sources, f: File, id: u32, root: u32, table: u32, node: tree.Node, want: u32) -> Result[u32, Fail] {

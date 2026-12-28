@@ -473,6 +473,10 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             return Ok(None);
         }
         self.check_makes_io(tmod, tname, method, span)?;
+        if super::items::takes_fn_without_self(&m.def) {
+            // Its declaration has an error.
+            return Err(super::recover::reported());
+        }
         let target_args = if !type_args.is_empty() {
             self.mono
                 .resolve_type_args(self.mod_id, type_args, self.subst)?

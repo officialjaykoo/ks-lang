@@ -413,8 +413,13 @@ pub fn report(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Name
         }
         Wrong.Endless => {
             code = Code.E0064
-            text.write_format(f"`{name}` needs itself with larger types each time, without an end")
-            hint.write_format(f"call `{name}` with the same types inside of itself, or use a loop")
+            let how = if e.number == 0 { "larger types" } else { "other values" }
+            text.write_format(f"`{name}` needs itself with {how} each time, without an end")
+            if e.number == 0 {
+                hint.write_format(f"call `{name}` with the same types inside of itself, or use a loop")
+            } else {
+                hint.push_str("end it with an `if` about the values: the branch that is not taken is not compiled; or use a loop")
+            }
         }
         Wrong.NoTuple => text.write_format(f"cannot destructure non-tuple type `{ty}`"),
         Wrong.TupleCount => text.write_format(f"tuple destructuring has {e.number} bindings, expected {e.other}"),
@@ -1169,7 +1174,9 @@ pub fn report(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Name
         }
         Wrong.OutOfTable => {
             code = Code.E0029
-            text.write_format(f"comptime error: array index {h.pool.int_bits(h.pool.item(e.ty2))} out of bounds for `{name}` (len {e.number})")
+            text.write_format(f"comptime error: array index {h.pool.int_bits(h.pool.item(e.ty2))} out of bounds")
+            if e.name != names.NO_NAME { text.write_format(f" for `{name}`") }
+            text.write_format(f" (len {e.number})")
             hint.push_str(KNOWN_VALUES)
         }
         Wrong.SaysError => {

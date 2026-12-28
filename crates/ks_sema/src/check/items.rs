@@ -769,13 +769,25 @@ pub(super) fn seed_concrete_roots<'a>(
             ItemKind::ExternFn(ef) => {
                 mono.check_and_instantiate_extern_fn_def(mod_id, ef)?;
             }
-            ItemKind::Impl(imp) if imp.generics.is_empty() => {
+            ItemKind::Impl(imp) => {
                 let target_key = mono.resolve_target_key(
                     mod_id,
                     imp.target_mod.as_deref(),
                     &imp.target,
                     imp.span,
                 )?;
+                for m in &imp.methods {
+                    if imp.trait_name.is_none() && takes_fn_without_self(&m.def) {
+                        let name = &m.def.name;
+                        let mut e = err(format!("`{name}` has no `self`, so it cannot take `fn(..)` parameters"), m.def.span);
+                        e.code = "E0009";
+                        e.hint = Some(format!("write it as a free function, `fn {name}(..)`, or as a method with `self`"));
+                        mono.record(mod_id, e);
+                    }
+                }
+                if !imp.generics.is_empty() {
+                    continue;
+                }
                 let target_ty = match &target_key {
                     TargetKey::Named(tm, tn) => {
                         if mono.type_defs.contains_key(&(*tm, tn.clone())) {
@@ -894,6 +906,11 @@ pub(super) fn fn_has_fn_param(f: &ks_syntax::FnDef) -> bool {
     f.params
         .iter()
         .any(|p| matches!(p.ty.kind, ks_syntax::TypeExprKind::Fn { .. }))
+}
+
+/// True for a function of a type that takes functions and no `self`: that is an error where it is declared.
+pub(super) fn takes_fn_without_self(f: &ks_syntax::FnDef) -> bool {
+    fn_has_fn_param(f) && !f.params.first().is_some_and(|p| p.is_self)
 }
 
 pub(super) fn fn_has_comptime_param(f: &ks_syntax::FnDef) -> bool {

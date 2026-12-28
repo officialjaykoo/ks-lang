@@ -716,6 +716,7 @@ impl Heads {
     // The result first, then the parameters.
     fn signature(inout self, s: Sources, file: File, at: Place, decl: Node) -> Result[u32, Fail] {
         let t = file.tree.inside(at.part, decl)
+        if self.takes_fn_without_self(s, at.row) { return self.fail(s, at, ErrorKind.TakesFn, NONE, decl.a, NONE, types.ERROR) }
         let place = self.parts.len()
         self.parts.push(types.UNIT)
         var hidden = self.param_count(file, at.part, decl)
@@ -751,6 +752,14 @@ impl Heads {
         if !self.has_attribute(s, id, names.TEST) || self.value_params(s, id) > 0 || self.fn_params(s, id) > 0 { return false }
         let at = self.spot(s, id)
         result != types.UNIT || s.file(at.which).tree.inside(at.part, at.decl).1 > 0 || s.file(at.which).tree.generics(at.part, at.decl).1 > 0
+    }
+
+    // Whether it is a function of a type that takes functions and no `self`.
+    fn takes_fn_without_self(self, s: Sources, id: u32) -> bool {
+        if self.decls.rows[checked id.to_usize()].owner == NONE || self.fn_params(s, id) == 0 || self.is_of_trait(s, id) { return false }
+        let at = self.spot(s, id)
+        let first = s.file(at.which).tree.inside(at.part, at.decl).0
+        !decls.is_self(s.file(at.which).tree.node(at.part, s.file(at.which).tree.number(at.part, first)).kind)
     }
 
     // Whether it is a member of a trait or of an impl of one.

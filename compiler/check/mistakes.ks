@@ -248,7 +248,7 @@ pub enum Wrong {
     // At compile time.
     AtComptime, // `number` is that of the text
     OutOfArray, // the index `ty2`, of `number` elements
-    OutOfTable, // the same for the constant `name`
+    OutOfTable, // the same for the constant `name`, or for a part of one
     SaysError, // the text `ty2`
     RuntimeOnly, // the function `name`
     RuntimeVar, // `name`
