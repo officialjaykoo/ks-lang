@@ -506,6 +506,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
     }
 
     fn check_try_expr(&mut self, inner: &Expr, span: Span) -> Result<HirExpr, SemaError> {
+        self.check_no_exit("?", span)?;
         if self.body_id == PAR_KERNEL_BODY {
             return Err(err("par for error: `?` is not allowed inside `par for`", span));
         }
@@ -1426,10 +1427,10 @@ impl<'a, 'm> FnChecker<'a, 'm> {
     }
 
     fn check_in_loop(&self, word: &str, span: Span) -> Result<(), SemaError> {
-        if !self.loops.is_empty() {
+        if self.loops.len() > self.in_place.as_ref().map_or(0, |of| of.loops) {
             return Ok(());
         }
-        let in_closure = self.body_id != 0;
+        let in_closure = self.body_id != 0 || self.in_place.is_some();
         let mut e = err(format!("`{word}` outside of a loop"), span);
         e.code = "E0062";
         e.hint = Some(if in_closure {
@@ -1441,6 +1442,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
     }
 
     fn check_return(&mut self, val: Option<&Expr>, span: Span) -> Result<HirExpr, SemaError> {
+        self.check_no_exit("return", span)?;
         if self.body_id == PAR_KERNEL_BODY {
             return Err(err("par for error: `return` is not allowed inside `par for`", span));
         }

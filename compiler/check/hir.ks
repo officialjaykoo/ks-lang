@@ -58,6 +58,11 @@ pub enum Op {
     Match, // value, [n, (pattern, expression)]
     Block, // [tail or NONE, n, statements]
     Relaxed, // `Block`
+    // `par for`: number in `kernels`, [kind, start, end, grain, init, operator, function, number of the list in the captures, n, captures,
+    // m, strides]. The first and last are for a `RANGE`, the list for the others, and what is not there is `NONE`. The captures are places
+    // of locals, the operator is 0 for `+` and then `*`, `min`, `max` and that of the function. The strides are nodes of the kernel: for
+    // each one the program has to make sure, before the loop, that `i * stride` does not wrap.
+    ParFor,
     Return, // value or NONE
     Break, Continue,
 
@@ -95,6 +100,13 @@ pub type Node {
     pub first: u32,
     pub last: u32,
 }
+
+// What a `par for` goes over: numbers, the elements of a list, or parts of one, which have one length or stand between the numbers of a
+// slice. That length or slice is the capture behind the list.
+pub comptime let RANGE: u32 = 0
+pub comptime let ELEMENTS: u32 = 1
+pub comptime let CHUNKS: u32 = 2
+pub comptime let OFFSETS: u32 = 3
 
 // The flags of a local. A parameter without `IS_INOUT` or `IS_MOVE` is lent.
 pub comptime let IS_VAR: u32 = 1
@@ -187,13 +199,16 @@ pub type Body {
     pub facts: List[Fact],
     pub terms: List[Term],
     pub paths: List[u32],
+    // The bodies of `par for`: functions of their own, as other threads run them. One runs a single iteration: its parameters are the
+    // captures, the number of the iteration, and for `CHUNKS` and `OFFSETS` the part of the list, and its result is what is reduced.
+    pub kernels: List[Body],
     // Of a generic body: what an instance has to answer in the same way to have this form.
     pub asked: List[Asked],
 }
 
 impl Body {
     pub fn new(row: u32) -> Body {
-        Body(row: row, result: 0, params: 0, nodes: List.new(), extra: List.new(), locals: List.new(), facts: List.new(), terms: List.new(), paths: List.new(), asked: List.new())
+        Body(row: row, result: 0, params: 0, nodes: List.new(), extra: List.new(), locals: List.new(), facts: List.new(), terms: List.new(), paths: List.new(), kernels: List.new(), asked: List.new())
     }
 
     pub fn node(self, id: u32) -> Node {
@@ -214,6 +229,21 @@ impl Body {
         if a.param != b.param { return a.param < b.param }
         let (x, y) = (self.path(a), self.path(b))
         if x == y { a.kind < b.kind } else { x < y }
+    }
+
+    // The functions that it calls or names, also in its kernels.
+    pub fn called(self) -> List[u32] {
+        var all = List[u32].new()
+        self.push_called(&all)
+        all
+    }
+
+    fn push_called(self, inout all: List[u32]) {
+        for i in 0..self.nodes.len() {
+            let node = self.nodes[i]
+            if node.op == Op.Call || node.op == Op.Function { all.push(node.a) }
+        }
+        for kernel in self.kernels { kernel.push_called(&all) }
     }
 
     pub fn root(self) -> u32 {

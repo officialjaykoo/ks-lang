@@ -153,7 +153,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let mut env = self.check_par_captures(idx_var, var, body, &mut domain, &mut lent, span)?;
 
         // 5. Handle optional reduction (`reduce(op: init)`) and `__par_combine_N`.
-        let reduce = self.check_par_reduce(&env.label, reduce_ast, expected)?;
+        let reduce = self.check_par_reduce(&env.label, reduce_ast, expected, &mut lent)?;
 
         // 6. Build `__par_kernel_N(lo, hi, caps..., [init, inout out_acc])`, check it for races, and
         // lower to HIR.
@@ -219,6 +219,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             if self.broken.contains(&id) {
                 return Err(super::recover::reported());
             }
+            self.check_has_place(id, span)?;
             self.check_not_moved(id, span)?;
             let l = &self.locals[id];
             return Ok(Some((local(id, &l.ty), l.mutable)));
@@ -308,6 +309,12 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     {
                         hsrc.kind = HirExprKind::Place(place);
                         src_name = Some(name.clone());
+                    } else if matches!(hsrc.ty, Ty::Slice(_) | Ty::SliceMut(_)) {
+                        // Its length and its elements are of one value.
+                        let id = self.add_local_with_drop("__par_list".into(), hsrc.ty.clone(), false, false, false);
+                        let bound = self::chunks::local_expr(id, &hsrc.ty, src_ast.span);
+                        let value = std::mem::replace(&mut hsrc, bound);
+                        lent.stmts.push(HirStmt::Let { local_id: id, value });
                     }
                     let (elem_ty, len_expr) = match &hsrc.ty {
                         Ty::Slice(et) => {
@@ -683,6 +690,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         label: &str,
         reduce_ast: Option<&ParReduce>,
         expected: Option<&Ty>,
+        lent: &mut ParLent,
     ) -> Result<ParReducePlan, SemaError> {
         let Some(red) = reduce_ast else {
             return Ok(ParReducePlan {
@@ -721,7 +729,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 ret: Box::new(acc_ty.clone()),
             };
             let hc = self.check_expr(op_ast, Some(&exp_sig))?;
-            match hc.ty {
+            match hc.ty.clone() {
                 Ty::Closure(cid) => {
                     let cls = &self.mono.closures[cid];
                     if cls.params != vec![acc_ty.clone(), acc_ty.clone()] || cls.ret_ty != acc_ty {
@@ -743,7 +751,11 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                             op_ast.span,
                         ));
                     }
-                    Some((cls.call_fn_id, Some(cls.env_struct_id)))
+                    let found = (cls.call_fn_id, Some(cls.env_struct_id));
+                    // So that the checks of the function around it read its body too.
+                    let id = self.add_local_with_drop("__par_op".into(), hc.ty.clone(), false, false, false);
+                    lent.stmts.push(HirStmt::Let { local_id: id, value: hc });
+                    Some(found)
                 }
                 Ty::FnItem(fid) => {
                     let sig = &self.mono.fn_sigs[fid];
@@ -862,6 +874,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             body_id: PAR_KERNEL_BODY,
             soa_elem_bindings: HashMap::new(),
             soa_mut_iter_bindings: HashMap::new(),
+            in_place: None,
             uses_broken: Default::default(),
             broken: Default::default(),
             forgiven: Default::default(),
@@ -1029,6 +1042,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             let is_captured = env.captures.iter().all(|c| c.name != "__par_src");
             let in_place = matches!(src_ty, Ty::Slice(_) | Ty::SliceMut(_) | Ty::Array { .. })
                 || is_captured
+                || is_soa
                 || is_lent;
             let src = HirPlace { kind: HirPlaceKind::Local(src_lid), ty: src_ty.clone(), span };
             if is_lent && is_soa {

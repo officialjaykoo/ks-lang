@@ -755,6 +755,7 @@ pub(super) fn seed_concrete_roots<'a>(
 ) -> Result<(), SemaError> {
     for item in items {
         match &item.kind {
+            ItemKind::Fn(f) if takes_fn_and_comptime(f) => mono.record(mod_id, comptime_and_fn_params(f)),
             ItemKind::Type(t) if t.generics.is_empty() => {
                 mono.instantiate_struct(mod_id, &t.name, Vec::new(), t.span)?;
             }
@@ -783,6 +784,8 @@ pub(super) fn seed_concrete_roots<'a>(
                         e.code = "E0009";
                         e.hint = Some(format!("write it as a free function, `fn {name}(..)`, or as a method with `self`"));
                         mono.record(mod_id, e);
+                    } else if imp.trait_name.is_none() && takes_fn_and_comptime(&m.def) {
+                        mono.record(mod_id, comptime_and_fn_params(&m.def));
                     }
                 }
                 if !imp.generics.is_empty() {
@@ -911,6 +914,18 @@ pub(super) fn fn_has_fn_param(f: &ks_syntax::FnDef) -> bool {
 /// True for a function of a type that takes functions and no `self`: that is an error where it is declared.
 pub(super) fn takes_fn_without_self(f: &ks_syntax::FnDef) -> bool {
     fn_has_fn_param(f) && !f.params.first().is_some_and(|p| p.is_self)
+}
+
+/// True for a function that nothing can call: that is an error where it is declared.
+pub(super) fn takes_fn_and_comptime(f: &ks_syntax::FnDef) -> bool {
+    fn_has_fn_param(f) && fn_has_comptime_param(f)
+}
+
+fn comptime_and_fn_params(f: &ks_syntax::FnDef) -> SemaError {
+    let mut e = err(format!("`{}` cannot be called: no function takes both `comptime` and `fn(..)` parameters", f.name), f.span);
+    e.code = "E0009";
+    e.hint = Some("write the comptime value as a type parameter, as in `[comptime N: usize]`".into());
+    e
 }
 
 pub(super) fn fn_has_comptime_param(f: &ks_syntax::FnDef) -> bool {

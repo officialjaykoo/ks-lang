@@ -71,6 +71,7 @@ pub enum ErrorKind {
     InResult,
     TestHead,
     TakesFn, // the function `name` of a type
+    TakesBoth, // the function `name`
     // A type that contains itself: `ty` through `other`. With an `enum` in between, which can end it, or without.
     NoSize,
     NoEnd,
@@ -510,6 +511,11 @@ impl Heads {
                 code = Code.E0009
                 text.write_format(f"`{name}` has no `self`, so it cannot take `fn(..)` parameters")
                 hint.write_format(f"write it as a free function, `fn {name}(..)`, or as a method with `self`")
+            }
+            ErrorKind.TakesBoth => {
+                code = Code.E0009
+                text.write_format(f"`{name}` cannot be called: no function takes both `comptime` and `fn(..)` parameters")
+                hint.push_str("write the comptime value as a type parameter, as in `[comptime N: usize]`")
             }
             ErrorKind.TestHead => { text.push_str("`@test` functions must take no parameters, no generics, and return `()`") }
             ErrorKind.Endless => {

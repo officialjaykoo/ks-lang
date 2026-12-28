@@ -79,8 +79,9 @@ impl Checker {
     // `break` or `continue`
     pub fn jump(inout self, node: tree.Node) -> Result[u32, Fail] {
         let is_break = node.kind == NodeKind.Break
+        if is_break && self.loops.is_empty() && self.flags & check.IN_PAR != 0 { return Err(self.wrong(Wrong.ParBreak, node)) }
         if self.flags & check.IN_DEFER != 0 { return Err(self.wrong(if is_break { Wrong.BreakInDefer } else { Wrong.ContinueInDefer }, node)) }
-        if self.loops.is_empty() { return Err(self.wrong(if is_break { Wrong.NoLoopToBreak } else { Wrong.NoLoopToContinue }, node)) }
+        if self.loops.is_empty() && self.flags & check.IN_PAR == 0 { return Err(self.wrong(if is_break { Wrong.NoLoopToBreak } else { Wrong.NoLoopToContinue }, node)) }
         if is_break {
             let last = self.loops.len() - 1
             self.loops[checked last] = true
@@ -93,9 +94,21 @@ impl Checker {
         let name = f.tree.number(self.part, node.b)
         self.check_variable(node, name)?
         let (first, last) = (f.tree.number(self.part, node.b + 1), f.tree.number(self.part, node.b + 2))
+        let (start, end) = self.range_bounds(&h, s, f, name, first, last, last + 1, node.a)?
+        let ty = self.ty(end)
+        if !exprs.is_int(self.ty(start)) || ty != self.ty(start) { return Err(self.wrong_type(Wrong.RangeType, node, self.ty(start))) }
+        let scope = self.scope()
+        let local = self.add_local(name, ty, 0)
+        let body = self.loop_body(&h, s, f, node.a)?.0
+        self.leave(scope)
+        self.counted(local, start, end, body, node)
+    }
+
+    // The two ends of a range, for a variable that is used in the nodes from `from` to `to`.
+    pub fn range_bounds(inout self, inout h: Heads, s: Sources, f: File, name: u32, first: u32, last: u32, from: u32, to: u32) -> Result[(u32, u32), Fail] {
         var hint = self.int_hint(f, last)
         if hint == NONE { hint = self.int_hint(f, first) }
-        if hint == NONE && self.is_index(f, name, last + 1, node.a) { hint = types.USIZE }
+        if hint == NONE && self.is_index(f, name, from, to) { hint = types.USIZE }
         let (written, until) = (self.node(f, first), self.node(f, last))
         var start = self.expr(&h, s, f, first, if hint == NONE { types.I64 } else { hint })?
         let end = self.expr(&h, s, f, last, self.ty(start))?
@@ -103,12 +116,7 @@ impl Checker {
         // A plain number at the start takes the type of the end.
         if self.ty(start) != ty && exprs.is_int(ty) && written.kind == NodeKind.Int && self.int_lit(f, written.last).suffix == names.NO_NAME { start = self.expr(&h, s, f, first, ty)? }
         self.check_range(&h, f, start, end, written, until)?
-        if !exprs.is_int(self.ty(start)) || ty != self.ty(start) { return Err(self.wrong_type(Wrong.RangeType, node, self.ty(start))) }
-        let scope = self.scope()
-        let local = self.add_local(name, ty, 0)
-        let body = self.loop_body(&h, s, f, node.a)?.0
-        self.leave(scope)
-        self.counted(local, start, end, body, node)
+        Ok((start, end))
     }
 
     fn counted(inout self, local: u32, start: u32, end: u32, body: u32, node: tree.Node) -> Result[u32, Fail] {
@@ -336,7 +344,7 @@ impl Checker {
     }
 
     // Nothing can move out of the local if it is not `Copy`.
-    fn lend(inout self, inout h: Heads, s: Sources, local: u32) -> Result[(), Fail] {
+    pub fn lend(inout self, inout h: Heads, s: Sources, local: u32) -> Result[(), Fail] {
         match h.is_copy(s, self.body.locals[checked local.to_usize()].ty) {
             Answer.Yes => {}
             Answer.Unknown => return Err(Fail.Open),
@@ -446,23 +454,11 @@ impl Checker {
         let made = r?
         self.check_tail_used(&h, s, f, node.a, made)?
         // `?` is not allowed in there, so a wait must be able to end. Nothing waits without an `Io`.
-        if self.names_io(&h, s, locals, from)? {
-            let open = h.decls.std_own(names.SHIELD_OPEN)
-            if open == NONE || h.ask(s, open) != heads.State.Right { return Err(Fail.Open) }
-            let ty = h.of(open)[checked 0]
-            let shield = self.add_local(names.NO_NAME, ty, 0)
-            let base = self.waiting.len()
-            let callee = self.method_with(&h, open, NONE)
-            let call = self.add(Op.Call, callee, self.push_extra(0), ty, node)
-            self.waiting.push(self.add(Op.Let, shield, call, types.UNIT, node))
-            let is_ty = self.ty(made)
-            self.put_first(base, made)
-            self.body.nodes[checked made.to_usize()].ty = is_ty
-        }
+        if self.names_io(&h, s, locals, from)? { self.shield(&h, s, made, node)? }
         self.statement(if is_defer { Op.Defer } else { Op.ErrDefer }, made, 0, node)
     }
 
-    fn returns(self, h: Heads, row: u32) -> bool {
+    pub fn returns(self, h: Heads, row: u32) -> bool {
         let item = h.pool.item(self.body.result)
         item.kind == Kind.Declared && item.a == row
     }
@@ -487,6 +483,7 @@ impl Checker {
 
     // `value?`
     pub fn try_value(inout self, inout h: Heads, s: Sources, f: File, node: tree.Node) -> Result[u32, Fail] {
+        if self.flags & check.IN_PAR != 0 { return Err(self.wrong(Wrong.ParTry, node)) }
         if self.flags & check.IN_DEFER != 0 { return Err(self.wrong(Wrong.TryInDefer, node)) }
         let made = self.expr(&h, s, f, node.a, NONE)?
         let value = self.consume(&h, s, made)?

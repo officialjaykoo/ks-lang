@@ -17,6 +17,7 @@ use type_text
 use type_text.Reader
 use check.types
 use check.types.Kind
+use check.views
 
 // The names of the kinds from `Neg` to `Or`, and from `Assign` to `ShrAssign`.
 comptime let OPERATORS: Array[Str, 20] = [
@@ -364,6 +365,7 @@ impl Writer {
                 }
                 self.expr(reader, file, part, body, node.b)
             }
+            Op.ParFor => self.par_for(reader, file, part, body, node, NONE),
             Op.If => {
                 self.one("if ", reader, file, part, body, node.a)
                 self.buf.push(' ')
@@ -383,8 +385,13 @@ impl Writer {
                 }
             }
             Op.Block => {
-                self.buf.push_str("block ")
-                self.inside(reader, file, part, body, id)
+                let tail = body.number(node.a)
+                if tail != NONE && body.node(tail).op == Op.ParFor && body.node(tail).first == node.first && body.node(tail).last == node.last {
+                    self.par_for(reader, file, part, body, body.node(tail), id)
+                } else {
+                    self.buf.push_str("block ")
+                    self.inside(reader, file, part, body, id)
+                }
             }
             Op.Relaxed => {
                 self.buf.push_str("relaxed ")
@@ -433,6 +440,73 @@ impl Writer {
         self.buf.push_str("-> ")
         reader.push_text(body.node(node.a).ty, &self.buf)
         self.one(" ", reader, file, part, body, node.a)
+    }
+
+    // What the variable is that `around`, a block, makes for the loop, or the place.
+    fn behind(self, body: Body, around: u32, place: u32) -> u32 {
+        if around != NONE {
+            for id in body.list(body.node(around).a + 1) { if body.node(id).op == Op.Let && body.node(id).a == body.node(place).a { return body.node(id).b } }
+        }
+        place
+    }
+
+    fn some(inout self, reader: Reader, file: File, part: Part, body: Body, id: u32) {
+        if id == NONE { self.buf.push_str(" _") } else { self.one(" ", reader, file, part, body, id) }
+    }
+
+    fn par_for(inout self, reader: Reader, file: File, part: Part, body: Body, node: Node, around: u32) {
+        let kernel = node.a.to_usize()
+        let at = node.b
+        let captures = body.list(at + 8)
+        let kind = body.number(at)
+        self.buf.push_str("par_for")
+        if kind == hir.RANGE {
+            self.some(reader, file, part, body, body.number(at + 1))
+            self.some(reader, file, part, body, body.number(at + 2))
+        } else {
+            self.buf.push_str(if kind == hir.ELEMENTS { " elements" } else if kind == hir.CHUNKS { " chunks" } else { " offsets" })
+            let list = body.number(at + 7).to_usize()
+            for i in list..(if kind == hir.ELEMENTS { list + 1 } else { list + 2 }) {
+                var value = self.behind(body, around, captures[checked i])
+                let of = body.node(value)
+                // All of a list.
+                if kind != hir.ELEMENTS && of.op == Op.Slice && body.number(of.b) == NONE && body.number(of.b + 1) == NONE { value = of.a }
+                self.some(reader, file, part, body, value)
+            }
+        }
+        self.some(reader, file, part, body, body.number(at + 3))
+        self.some(reader, file, part, body, body.number(at + 4))
+        let function = body.number(at + 6)
+        if function != NONE && body.node(function).op == Op.Closure { self.some(reader, file, part, body, function) } else if function != NONE { self.buf.push_str(" function") }
+        self.buf.push_str(" [")
+        let locals = body.kernels[checked kernel].locals.len()
+        var numbers = List[u32].filled(locals, 0)
+        for (i, from) in captures.iter().enumerate() {
+            let of = body.kernels[checked kernel].locals[checked i]
+            if of.name == names.NO_NAME { continue }
+            self.buf.push_str(if of.flags & hir.IS_INOUT != 0 { "inout " } else if views.is_aggregate(reader.heads.pool.item(of.ty).kind) { "let " } else { "copy " })
+            self.buf.write_format(f"%{self.count}:")
+            self.count += 1
+            numbers[checked i] = self.count
+            reader.push_text(of.ty, &self.buf)
+            self.buf.push_str(" = (")
+            self.local(reader, body, body.node(from).a)
+            self.buf.push_str("); ")
+        }
+        self.buf.write_format(f"] {body.number(at + 9 + captures.len().wrapping_to_u32())} {{")
+        swap(&self.numbers, &numbers)
+        let root = body.kernels[checked kernel].node(body.kernels[checked kernel].root())
+        for (i, id) in body.kernels[checked kernel].list(root.a + 1).iter().enumerate() {
+            let first = body.kernels[checked kernel].node(id)
+            // The element, which the compiler reads.
+            if i == 0 && kind == hir.ELEMENTS && (first.op == Op.Let || first.op == Op.Lend) && first.first == node.first && first.last == node.last { continue }
+            self.stmt(reader, file, part, body.kernels[checked kernel], id)
+            self.buf.push_str("; ")
+        }
+        let tail = body.kernels[checked kernel].number(root.a)
+        if tail != NONE { self.expr(reader, file, part, body.kernels[checked kernel], tail) }
+        self.buf.push('}')
+        swap(&self.numbers, &numbers)
     }
 
     fn end(inout self, reader: Reader, file: File, part: Part, node: Node) {

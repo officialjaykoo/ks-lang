@@ -345,6 +345,7 @@ impl FnChecker<'_, '_> {
         if !matches!(place.kind, HirPlaceKind::Call { .. }) {
             check_not_copied(expr, span)?;
         }
+        self.check_not_read_only_element(expr, span)?;
         if read_only_view(place) {
             return Err(err("cannot mutate through read-only `Slice[T]`; use `SliceMut[T]`", span));
         }

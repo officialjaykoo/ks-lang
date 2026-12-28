@@ -164,6 +164,14 @@ type Known {
     kept: Option[(u32, u32)],
 }
 
+// A use of what the body of a `par for` has from outside.
+@derive(Copy, Eq)
+pub type Logged {
+    pub place: u32,
+    pub is_write: bool,
+    pub at: u32,
+}
+
 pub type Loans {
     loans: List[Loan],
     ids: Map[u64, u32],
@@ -190,6 +198,11 @@ pub type Loans {
     pub lock_frame: usize,
     // The body is that of the `drop` of a type of the program.
     pub in_drop: bool,
+    // The uses of the first `logs` locals are noted in `log`.
+    pub logs: u32,
+    pub log: List[Logged],
+    // The call that is read is a `par for`.
+    pub is_par: bool,
 }
 
 // ---- lists ----
@@ -283,7 +296,7 @@ fn has_view(a: Accesses, path: u32, from: u32) -> bool {
 }
 
 fn is_element(step: Step) -> bool {
-    step == Step.Any || step == Step.Current || step == Step.NotCurrent
+    step == Step.Any || step == Step.Own || step == Step.Current || step == Step.NotCurrent
 }
 
 // Whether two steps from the same place can lead to the same storage.
@@ -343,10 +356,11 @@ fn rank(step: Step) -> u32 {
         Step.Behind => 3,
         Step.Field => 4,
         Step.Any => 5,
-        Step.Current => 6,
-        Step.NotCurrent => 7,
-        Step.Len => 8,
-        Step.Deref => 9,
+        Step.Own => 6,
+        Step.Current => 7,
+        Step.NotCurrent => 8,
+        Step.Len => 9,
+        Step.Deref => 10,
     }
 }
 
@@ -369,7 +383,7 @@ impl Loans {
         Loans(
             loans: List.new(), ids: Map.new(), ends: List.new(), now: List.new(), gone: false, frames: List.new(), loops: List.new(), names: List.new(),
             given: List.new(), running: List.new(), closures: List.new(), owners: List.new(), alone: NONE, error: None,
-            at: NONE, locks: List.new(), lock_frame: 0, in_drop: false,
+            at: NONE, locks: List.new(), lock_frame: 0, in_drop: false, logs: 0, log: List.new(), is_par: false,
         )
     }
 
@@ -390,6 +404,7 @@ impl Loans {
         self.error = None
         self.locks.clear()
         self.lock_frame = 0
+        self.log.clear()
         let count = body.locals.len() + a.hidden.len()
         for _ in 0..count { self.names.push(Alias.No) }
         if !a.closures.is_empty() {
@@ -608,6 +623,7 @@ impl Loans {
     // Makes `val` the only copy of the exclusive view in `path` that may be used.
     pub fn lend(inout self, inout a: Accesses, path: u32, val: u32) {
         let places = self.behind(&a, path)
+        if self.logs > 0 { for place in places { self.note(a, place, true) } }
         for place in places { self.end(a, place, false, mistakes.USED) }
         var held = self.val(val)
         for place in places {
@@ -617,6 +633,19 @@ impl Loans {
             renew(&held, loan)
         }
         self.set_val(val, held[..])
+    }
+
+    // Notes a use of a place, if it is in one of the locals that the body of a `par for` has from outside.
+    fn note(inout self, a: Accesses, place: u32, is_write: bool) {
+        let root = a.path(a.path(place).root)
+        if root.step != Step.Local || root.number >= self.logs { return }
+        let new = Logged(place: place, is_write: is_write, at: self.at)
+        if !self.log.iter().any(fn(known) => known == new) { self.log.push(new.copy()) }
+    }
+
+    pub fn note_all(inout self, h: Heads, body: Body, inout a: Accesses, path: u32, is_write: bool) {
+        if self.logs == 0 { return }
+        for t in self.targets(h, body, &a, path).into_iter() { self.note(a, t.place, is_write) }
     }
 
     // ---- ends of loans ----
@@ -954,6 +983,13 @@ impl Loans {
                     let of = a.calls[checked e.a.to_usize()]
                     self.call(&h, s, body, &a, &v, of, e.b, e.at)
                 },
+                Act.ParFor => {
+                    let of = a.calls[checked e.a.to_usize()]
+                    self.is_par = true
+                    let is_right = self.call(&h, s, body, &a, &v, of, NONE, e.at)
+                    self.is_par = false
+                    is_right
+                }
                 Act.Held => {
                     let end = self.first_end(a, self.val(e.a)[..])
                     if end == NONE { true } else {
@@ -1012,6 +1048,7 @@ impl Loans {
         let root = of.root
         let is_read = e.act != Act.Modify && v.is_tracked(&h, s, e.c)
         if !self.is_outside(h, body, &a, e.a, e.act != Act.Read, e.at) { return false }
+        self.note_all(h, body, &a, e.a, e.act != Act.Read)
         var out = List[Held].new()
         if is_read || a.is_through_view(e.a) || self.alias(a, root) == Alias.Held || self.alias(a, root) == Alias.Inside {
             let held = self.loans_of(a, root)
@@ -1400,6 +1437,7 @@ impl Loans {
         let param = a.closures[checked number.to_usize()].param
         let changes = body.locals[checked param.to_usize()].flags & hir.IS_INOUT != 0
         if !self.is_outside(h, body, &a, of.place, changes, e.at) { return false }
+        self.note_all(h, body, &a, of.place, changes)
         let content = a.join(of.place, if v.is_exclusive(&h, s, of.ty) { Step.Deref } else { Step.Any }, 0)
         let targets = self.targets(h, body, &a, content)
         if changes && !self.change(h, body, &a, content, e.at) { return false }
@@ -1578,8 +1616,9 @@ impl Checker {
                     var e = found
                     if e.first == NONE {
                         let decl = s.file(self.which).tree.declaration(self.part)
-                        e.first = decl.first
-                        e.last = decl.last
+                        let whole = self.whole.unwrap_or((decl.first, decl.last))
+                        e.first = whole.0
+                        e.last = whole.1
                     } else {
                         let (x, y) = (self.body.node(found.first), self.body.node(found.last))
                         e.first = if s.file(self.which).is_before(self.part, y.first, x.first) { y.first } else { x.first }

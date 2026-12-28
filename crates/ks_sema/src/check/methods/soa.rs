@@ -1,12 +1,100 @@
 use std::collections::HashMap;
 
-use ks_syntax::{CallArg, ExprKind, Span};
+use ks_syntax::{CallArg, ClosureCapture, Expr, ExprKind, Span};
 
 use crate::hir::*;
 
+use crate::check::closures::CaptureKind;
+use crate::check::moves::CaptureRoot;
 use crate::check::{err, FnChecker, SemaError};
 
+/// A closure on an element of an `@soa` list, whose body is checked as a part of the body around it: nothing holds the element as a
+/// whole, so there is nothing to call the closure with. What it may do with the variables outside is the same as for any other.
+pub(in crate::check) struct InPlace {
+    /// How many loops are around it.
+    pub loops: usize,
+    /// The first local in it.
+    first: usize,
+    /// What it may change: the list, and the captures by `&`.
+    changes: Vec<CaptureRoot>,
+}
+
 impl<'a, 'm> FnChecker<'a, 'm> {
+    /// Checks the capture list of such a closure. What it takes by `move` becomes a variable of the new scope, by the statements
+    /// that are returned.
+    fn start_in_place(&mut self, captures: &[ClosureCapture], list: &HirPlace) -> Result<Vec<HirStmt>, SemaError> {
+        self.scopes.push(HashMap::new());
+        let mut of = InPlace { loops: self.loops.len(), first: self.locals.len(), changes: vec![self.capture_root(list)] };
+        let mut taken = Vec::new();
+        for (i, cap) in captures.iter().enumerate() {
+            if captures[..i].iter().any(|c| c.name == cap.name) {
+                return Err(err(format!("duplicate capture `{}` in closure", cap.name), cap.span));
+            }
+            let (_, ty, kind) = self.check_capture(cap)?;
+            match kind {
+                CaptureKind::Inout => of.changes.push(match self.lookup_local(&cap.name) {
+                    Some(id) => self.local_root(id),
+                    None => self.capture_map[&cap.name].root,
+                }),
+                _ => {
+                    let name = Expr { kind: ExprKind::Ident(cap.name.clone()), span: cap.span };
+                    let copies = matches!(kind, CaptureKind::Move { copies: true });
+                    let value = if copies { name } else { Expr { kind: ExprKind::Move(Box::new(name)), span: cap.span } };
+                    let value = self.check_expr(&value, Some(&ty))?;
+                    let value = self.consume_if_non_copy(value)?;
+                    taken.push((cap.name.clone(), value));
+                }
+            }
+        }
+        let mut stmts = Vec::new();
+        for (name, value) in taken {
+            let local_id = self.add_local(name, value.ty.clone(), true, false);
+            stmts.push(HirStmt::Let { local_id, value });
+        }
+        self.in_place = Some(of);
+        Ok(stmts)
+    }
+
+    pub(in crate::check) fn check_no_exit(&self, word: &str, span: Span) -> Result<(), SemaError> {
+        if self.in_place.is_none() {
+            return Ok(());
+        }
+        let mut e = err(format!("`{word}` cannot leave a closure on an element of an `@soa` list"), span);
+        e.code = "E0037";
+        e.hint = Some("the closure is a part of the loop: let its last expression say what it returns, with `if` and `match`".into());
+        Err(e)
+    }
+
+    /// Fails for a change of a variable outside that such a closure has not captured by `&`.
+    pub(in crate::check) fn check_in_place_change(&self, place: &HirPlace, span: Span) -> Result<(), SemaError> {
+        let Some(of) = &self.in_place else { return Ok(()) };
+        let root = self.capture_root(place);
+        if of.changes.contains(&root) || matches!(root, CaptureRoot::Local { body, id } if body == self.body_id && id >= of.first) {
+            return Ok(());
+        }
+        let name = match root {
+            CaptureRoot::Local { body, id } if body == self.body_id => &self.locals[id].name,
+            _ => self.capture_map.iter().find(|(_, cb)| cb.root == root).map_or("_", |(name, _)| name),
+        };
+        let mut e = err(format!("cannot mutate `{name}` in a closure that captured it read-only"), span);
+        e.hint = Some(format!("capture it by `&`: `fn[&{name}](...)`"));
+        Err(e)
+    }
+
+    /// Fails if `expr` is a part of an element that is only lent.
+    pub(in crate::check) fn check_not_read_only_element(&self, expr: &Expr, span: Span) -> Result<(), SemaError> {
+        match self.element_of(expr) {
+            Some(false) => Err(err(format!("cannot mutate through read-only iterator binding `{}`", root_name(expr).unwrap_or_default()), span)),
+            _ => Ok(()),
+        }
+    }
+
+    /// Whether `expr` is a part of an element that a closure or loop has as a variable, and whether that may change.
+    pub(in crate::check) fn element_of(&self, expr: &Expr) -> Option<bool> {
+        let id = self.lookup_local(root_name(expr)?)?;
+        self.soa_elem_bindings.get(&id).map(|(_, _, is_mut)| *is_mut)
+    }
+
     /// Virtual SoA `m.with_mut(fn(inout p) { ... })` and `m.with_ref(fn(p) { ... })`
     /// inside `for m in ps.iter_mut()` on an `@soa` `List[T]`: inline-check the closure
     /// body with `p` bound directly to the SoA element projection `(ps, idx)` so only
@@ -26,7 +114,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 span,
             ));
         }
-        let ExprKind::Closure { params, body, .. } = &args[0].expr.kind else {
+        let ExprKind::Closure { params, .. } = &args[0].expr.kind else {
             return Err(err(
                 if method == "with_mut" {
                     "`with_mut` expects a closure `fn(inout x) { ... }`"
@@ -53,23 +141,43 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         };
         let elem_sid = self.mono.structs[list_sid].soa_elem.unwrap();
         let elem_ty = Ty::Struct(elem_sid);
+        let (stmts, made) = self.check_in_place(&args[0].expr, &list_place, idx_local, elem_ty, expected)?;
+        Ok(with_taken(stmts, made, span))
+    }
+
+    /// Checks a closure with one parameter, which is the element `list[index]`. Gives the variables for what it takes by `move`, and
+    /// its body.
+    fn check_in_place(&mut self, closure: &Expr, list: &HirPlace, index: usize, elem: Ty, expected: Option<&Ty>) -> Result<(Vec<HirStmt>, HirExpr), SemaError> {
+        let ExprKind::Closure { captures, params, ret_ty, body, .. } = &closure.kind else { unreachable!("was looked at") };
+        let param = &params[0];
+        if let Some(written) = &param.ty {
+            let ty = self.mono.resolve_type(self.mod_id, written, self.subst)?;
+            if ty != elem {
+                let (wanted, found) = (self.show(&elem), self.show(&ty));
+                return Err(err(format!("closure parameter `{}` is an element of type `{wanted}`, found `{found}`", param.name), param.span));
+            }
+        }
+        let result = match ret_ty {
+            Some(written) => Some(self.mono.resolve_type(self.mod_id, written, self.subst)?),
+            None => None,
+        };
+        let around = self.in_place.take();
         self.scopes.push(HashMap::new());
-        let param_local = self.add_local_with_drop(
-            params[0].name.clone(),
-            elem_ty,
-            method == "with_mut",
-            false,
-            false,
-        );
-        self.borrowed[param_local] = true;
-        self.soa_elem_bindings.insert(
-            param_local,
-            (list_place, idx_local, method == "with_mut"),
-        );
-        let res = self.check_expr(body, expected);
-        self.soa_elem_bindings.remove(&param_local);
+        let made = self.start_in_place(captures, list).and_then(|stmts| {
+            let local = self.add_local_with_drop(param.name.clone(), elem, param.is_inout, false, false);
+            self.borrowed[local] = true;
+            self.soa_elem_bindings.insert(local, (list.clone(), index, param.is_inout));
+            let made = self.check_expr(body, result.as_ref().or(expected));
+            self.soa_elem_bindings.remove(&local);
+            let made = self.consume_if_non_copy(made?)?;
+            match &result {
+                Some(ty) if made.ty != *ty => Err(self.mismatch("return type mismatch", ty, &made.ty, body, body.span)),
+                _ => Ok((stmts, made)),
+            }
+        });
         self.scopes.pop();
-        res
+        self.in_place = around;
+        made
     }
 
     /// Column-aware stable `ps.sort_by_key(fn(p) => ...)` on an `@soa` `List[T]`:
@@ -109,7 +217,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 base.span,
             ));
         }
-        let list_root = self.capture_root(&list_place);
 
         let elem_fields = self.mono.structs[elem_sid].fields.clone();
         let num_fields = elem_fields.len();
@@ -157,57 +264,31 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         // Check the key expression once per element.
         // If `args[0]` is a closure literal, inline-check its body with `soa_elem_bindings`
         // so only the column(s) accessed by the key closure are loaded.
-        let key_expr = if let ExprKind::Closure {
-            captures,
-            params,
-            body,
-            ..
-        } = &args[0].expr.kind
-        {
-            if params.len() != 1 || params[0].is_inout {
+        let ExprKind::Closure { captures, params, .. } = &args[0].expr.kind else {
+            return Err(err("`@soa` `List.sort_by_key` expects a closure `fn(x) => x.field`", args[0].span));
+        };
+        if params.len() != 1 || params[0].is_inout {
+            return Err(err("`sort_by_key` expects a 1-parameter `let` closure, e.g. `fn(x) => x.key`", args[0].span));
+        }
+        // The body is checked in place, so the loan check never sees its capture list.
+        let list_root = self.capture_root(&list_place);
+        for cap in captures {
+            let cap_root = match self.lookup_local(&cap.name) {
+                Some(id) => Some(self.local_root(id)),
+                None => self.capture_map.get(&cap.name).map(|cb| cb.root),
+            };
+            if cap.mode == ks_syntax::CaptureMode::Inout && cap_root == Some(list_root) {
                 return Err(err(
-                    "`sort_by_key` expects a 1-parameter `let` closure, e.g. `fn(x) => x.key`",
-                    args[0].span,
+                    format!(
+                        "exclusivity violation: `{}` is mutated by this call and also captured by `&` in a closure this call can run",
+                        cap.name
+                    ),
+                    base.span.merge(args[0].span),
                 ));
             }
-            // The body is checked inline, so the loan check never sees its capture list.
-            for cap in captures {
-                let cap_root = match self.lookup_local(&cap.name) {
-                    Some(id) => Some(self.local_root(id)),
-                    None => self.capture_map.get(&cap.name).map(|cb| cb.root),
-                };
-                if cap.mode == ks_syntax::CaptureMode::Inout && cap_root == Some(list_root) {
-                    return Err(err(
-                        format!(
-                            "exclusivity violation: `{}` is mutated by this call and also captured by `&` in a closure this call can run",
-                            cap.name
-                        ),
-                        base.span.merge(args[0].span),
-                    ));
-                }
-            }
-            self.scopes.push(HashMap::new());
-            let param_local = self.add_local_with_drop(
-                params[0].name.clone(),
-                elem_ty.clone(),
-                false,
-                false,
-                false,
-            );
-            self.borrowed[param_local] = true;
-            self.soa_elem_bindings
-                .insert(param_local, (list_place.clone(), i_local, false));
-            // `HirStmt::Hold` below keeps the key body from changing the list.
-            let res = self.check_expr(body, None);
-            self.soa_elem_bindings.remove(&param_local);
-            self.scopes.pop();
-            self.consume_if_non_copy(res?)?
-        } else {
-            return Err(err(
-                "`@soa` `List.sort_by_key` expects a closure `fn(x) => x.field`",
-                args[0].span,
-            ));
-        };
+        }
+        // `HirStmt::Hold` below keeps the key body from changing the list.
+        let (taken, key_expr) = self.check_in_place(&args[0].expr, &list_place, i_local, elem_ty, None)?;
 
         let key_ty = key_expr.ty.clone();
         // Instantiate `__soa_sort_key_perm[K]` (this also enforces `K: Ord`).
@@ -465,7 +546,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             span,
         });
 
-        Ok(HirExpr {
+        let sorted = HirExpr {
             kind: HirExprKind::Block(HirBlock {
                 stmts: vec![
                     HirStmt::Let {
@@ -473,6 +554,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         value: len_expr,
                     },
                     outer_if,
+                    HirStmt::Hold { place: list_place, part: HoldPart::Changes },
                 ],
                 tail: None,
                 ty: Ty::Unit,
@@ -480,6 +562,25 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             }),
             ty: Ty::Unit,
             span,
-        })
+        };
+        Ok(with_taken(taken, sorted, span))
+    }
+}
+
+fn with_taken(stmts: Vec<HirStmt>, made: HirExpr, span: Span) -> HirExpr {
+    if stmts.is_empty() {
+        return made;
+    }
+    let ty = made.ty.clone();
+    let block = HirBlock { stmts, tail: Some(Box::new(made)), ty: ty.clone(), partial_drops: Vec::new() };
+    HirExpr { kind: HirExprKind::Block(block), ty, span }
+}
+
+/// The variable that a place starts at.
+fn root_name(expr: &Expr) -> Option<&str> {
+    match &expr.kind {
+        ExprKind::Field { base, .. } | ExprKind::TupleIndex { base, .. } | ExprKind::Index { base, .. } => root_name(base),
+        ExprKind::Ident(name) => Some(name),
+        _ => None,
     }
 }

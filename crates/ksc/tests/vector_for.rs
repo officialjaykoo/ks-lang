@@ -711,3 +711,23 @@ fn a_vector_for_rejects_reads_before_the_start_and_of_other_lanes() {
         assert!(!ok && text.contains(code) && text.contains(message), "{tag}: {text}");
     }
 }
+
+#[test]
+fn a_vector_for_rejects_what_its_lanes_would_do_in_another_order() {
+    for (tag, body, message) in [
+        ("inner_store", "for k in 0usize..3 { a[checked i + k] = 1 }", "at an index with the inner loop variable `k`"),
+        ("inner_both", "for k in 0usize..3 { a[checked i + k] = a[checked i + k] * 2 }", "at an index with the inner loop variable `k`"),
+        ("inner_read", "for k in 0usize..3 { a[checked i] = a[checked i + k] }", "loop-carried dependency on `a`"),
+        ("other_row", "a[checked i] = m[checked i][0]", "needs the same container in all lanes"),
+        ("diagonal", "m[checked i][checked i] = 1", "needs the same container in all lanes"),
+        ("call_in_index", "a[checked i] = b[checked next(&n)]", "cannot call non-vectorizable functions"),
+    ] {
+        let src = format!(
+            "fn next(inout n: usize) -> usize {{\n    n += 1\n    n\n}}\nfn main() {{\n    var n = 0usize\n    let b: Array[i64, 16] = Array.filled(1)\n    \
+             var a: Array[i64, 16] = Array.filled(1)\n    var m: Array[Array[i64, 8], 8] = Array.filled(Array.filled(0))\n    vector for i in 0usize..8 {{ {body} }}\n    \
+             assert(n + b[checked 0].wrapping_to_usize() + m[checked 0][0].wrapping_to_usize() + a[checked 0].wrapping_to_usize() > 0)\n}}\n"
+        );
+        let (ok, text) = ksc(tag, &["build", "--error-format=json"], &src);
+        assert!(!ok && text.contains("E0036") && text.contains(message), "{tag}: {text}");
+    }
+}

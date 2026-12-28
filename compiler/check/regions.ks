@@ -310,6 +310,10 @@ impl Graph {
                     self.at = e.at
                     self.call(&h, s, body, a, &v, e.a, e.b)
                 }
+                Act.ParFor => {
+                    self.at = e.at
+                    self.call(&h, s, body, a, &v, e.a, NONE)
+                }
                 Act.Inside => {
                     self.at = e.at
                     self.inside(&h, s, body, a, &v, e.a, e.b, e.c)

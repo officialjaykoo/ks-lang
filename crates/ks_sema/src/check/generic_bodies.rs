@@ -19,7 +19,7 @@ use ks_syntax::*;
 use crate::comptime::ComptimeVal;
 use crate::hir::*;
 
-use super::items::{fn_has_comptime_param, fn_has_fn_param, takes_fn_without_self};
+use super::items::{fn_has_comptime_param, fn_has_fn_param, takes_fn_and_comptime, takes_fn_without_self};
 use super::modules::TargetKey;
 use super::mono::MonoContext;
 use super::{FnSig, ModuleError, SemaError};
@@ -236,8 +236,8 @@ impl Builder<'_, '_> {
         if !has_type_param(&f.generics) && (!depends || used.is_some()) {
             return Ok(());
         }
-        if fn_has_comptime_param(f) && fn_has_fn_param(f) {
-            return Err(comptime_and_fn_params(f));
+        if takes_fn_and_comptime(f) {
+            return Ok(());
         }
         let Some(mut choices) = self.choices(mod_id, &f.generics, used.as_deref())? else {
             return Ok(());
@@ -308,12 +308,9 @@ impl Builder<'_, '_> {
         used: Option<&[Ty]>,
     ) -> Result<(), SemaError> {
         let def = &imp.methods[method].def;
-        // One with an `fn` parameter cannot be called at all in a trait, and is an error already without `self`.
-        if fn_has_fn_param(def) && (imp.trait_name.is_some() || takes_fn_without_self(def)) {
+        // One with an `fn` parameter cannot be called at all in a trait, and is an error already without `self` or with a value.
+        if fn_has_fn_param(def) && (imp.trait_name.is_some() || takes_fn_without_self(def) || fn_has_comptime_param(def)) {
             return Ok(());
-        }
-        if fn_has_comptime_param(def) && fn_has_fn_param(def) {
-            return Err(comptime_and_fn_params(def));
         }
         let base = self.mono.mod_prefixed_name(mod_id, target.display_name());
         let used_method = self.used_args(mod_id, &format!("{base}__{}", def.name));
@@ -617,13 +614,6 @@ impl Builder<'_, '_> {
         self.stubs.impls.push(StubImpl { trait_key, target, imp });
         Ok(())
     }
-}
-
-fn comptime_and_fn_params(f: &FnDef) -> SemaError {
-    let mut e = super::err(format!("`{}` cannot be called: no function takes both `comptime` and `fn(..)` parameters", f.name), f.span);
-    e.code = "E0009";
-    e.hint = Some("write the comptime value as a type parameter, as in `[comptime N: usize]`".into());
-    e
 }
 
 /// `Self` in a trait.

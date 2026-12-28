@@ -558,6 +558,11 @@ impl<'c, 'h> Builder<'c, 'h> {
                 });
                 self.cleanups.push(Cleanup::Local(*local_id, place.span));
             }
+            HirStmt::Hold { place, part: HoldPart::Changes } => {
+                let mut path = self.contents(place);
+                path.steps.push(Step::Index(Elem::Any));
+                self.modify(path, &place.ty, place.span);
+            }
             HirStmt::Hold { place, part } => {
                 let mut path = self.contents(place);
                 path.steps.push(match part {
@@ -567,6 +572,7 @@ impl<'c, 'h> Builder<'c, 'h> {
                         self.soa_loops.push((*index, place.span.start));
                         Step::Index(Elem::NotCurrent(place.span.start))
                     }
+                    HoldPart::Changes => unreachable!("holds nothing"),
                 });
                 let held = self.borrow(path);
                 self.cleanups.push(Cleanup::Held(held, place.span));

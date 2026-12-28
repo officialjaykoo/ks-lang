@@ -746,6 +746,8 @@ pub enum HoldPart {
     Elements,
     /// The elements but the one at the index in this local, which the loop may write.
     OtherElements(usize),
+    /// No hold: the elements change here, by code that is made from raw pointers.
+    Changes,
 }
 
 #[derive(Debug, Clone)]

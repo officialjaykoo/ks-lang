@@ -361,6 +361,18 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         self.or_derive_copy(e, &place.ty)
     }
 
+    /// Fails for an element of an `@soa` list: nothing holds it as a whole, so it cannot be captured.
+    pub(super) fn check_has_place(&self, id: usize, span: Span) -> Result<(), SemaError> {
+        if !self.soa_elem_bindings.contains_key(&id) && !self.soa_mut_iter_bindings.contains_key(&id) {
+            return Ok(());
+        }
+        let name = &self.locals[id].name;
+        let mut e = err(format!("cannot capture `{name}`: it is an element of an `@soa` list, whose fields are in arrays of their own"), span);
+        e.code = "E0026";
+        e.hint = Some(format!("read the fields that are needed into variables first, as in `let x = {name}.x`, and capture those"));
+        Err(e)
+    }
+
     pub(super) fn lookup_local(&self, name: &str) -> Option<usize> {
         let id = self.find_local(name)?;
         if self.broken.contains(&id) {
@@ -559,6 +571,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         place: &HirPlace,
         span: Span,
     ) -> Result<(), SemaError> {
+        self.check_in_place_change(place, span)?;
         if self.capture_map.is_empty()
             || place_root_local(place) != 0
             || self.place_is_mutable(place)

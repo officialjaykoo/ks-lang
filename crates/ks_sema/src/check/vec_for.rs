@@ -66,7 +66,12 @@ enum OffsetKey {
     Opaque,
 }
 
-fn extract_offset_key(expr: &HirExpr) -> OffsetKey {
+/// `inner` are the variables of the `for` loops in the body. All lanes have the same value in them, but not for the whole loop, so
+/// nothing can be said about two places with one in their index.
+fn extract_offset_key(expr: &HirExpr, inner: &HashSet<usize>) -> OffsetKey {
+    if expr_uses_any_local(expr, inner) {
+        return OffsetKey::Opaque;
+    }
     let of = |parts: &[&OffsetKey], key: OffsetKey| {
         if parts.contains(&&OffsetKey::Opaque) { OffsetKey::Opaque } else { key }
     };
@@ -79,15 +84,15 @@ fn extract_offset_key(expr: &HirExpr) -> OffsetKey {
             ..
         }) => OffsetKey::Local(*id),
         HirExprKind::Unary { op, expr: e } => {
-            let e = extract_offset_key(e);
+            let e = extract_offset_key(e, inner);
             of(&[&e], OffsetKey::Unary(*op, Box::new(e.clone())))
         }
         HirExprKind::Binary { op, lhs, rhs } => {
-            let (l, r) = (extract_offset_key(lhs), extract_offset_key(rhs));
+            let (l, r) = (extract_offset_key(lhs, inner), extract_offset_key(rhs, inner));
             of(&[&l, &r], OffsetKey::Binary(*op, Box::new(l.clone()), Box::new(r.clone())))
         }
         HirExprKind::Cast { expr: e, to, .. } => {
-            let e = extract_offset_key(e);
+            let e = extract_offset_key(e, inner);
             of(&[&e], OffsetKey::Cast(Box::new(e.clone()), to.clone()))
         }
         _ => OffsetKey::Opaque,
@@ -175,7 +180,7 @@ fn block_uses_any_local(block: &HirBlock, set: &HashSet<usize>) -> bool {
         .is_some_and(|t| expr_uses_any_local(t, set))
 }
 
-fn classify_index(expr: &HirExpr, iv: usize, varying: &HashSet<usize>) -> IndexPattern {
+fn classify_index(expr: &HirExpr, iv: usize, inner: &HashSet<usize>, varying: &HashSet<usize>) -> IndexPattern {
     if !expr_uses_any_local(expr, varying) {
         return IndexPattern::Uniform;
     }
@@ -204,9 +209,9 @@ fn classify_index(expr: &HirExpr, iv: usize, varying: &HashSet<usize>) -> IndexP
                 }) if *id == iv
             );
             if l_is_iv && !expr_uses_any_local(rhs, varying) {
-                IndexPattern::UnitStride(extract_offset_key(rhs))
+                IndexPattern::UnitStride(extract_offset_key(rhs, inner))
             } else if r_is_iv && !expr_uses_any_local(lhs, varying) {
-                IndexPattern::UnitStride(extract_offset_key(lhs))
+                IndexPattern::UnitStride(extract_offset_key(lhs, inner))
             } else {
                 IndexPattern::Unsupported
             }
@@ -215,7 +220,7 @@ fn classify_index(expr: &HirExpr, iv: usize, varying: &HashSet<usize>) -> IndexP
             if matches!(&lhs.kind, HirExprKind::Place(HirPlace { kind: HirPlaceKind::Local(id), .. }) if *id == iv)
                 && !expr_uses_any_local(rhs, varying) =>
         {
-            IndexPattern::UnitStride(match extract_offset_key(rhs) {
+            IndexPattern::UnitStride(match extract_offset_key(rhs, inner) {
                 key @ (OffsetKey::Zero | OffsetKey::Opaque) => key,
                 key => OffsetKey::Minus(Box::new(key)),
             })
@@ -470,7 +475,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                                 target.span,
                             ));
                         }
-                                                let pat = classify_index(index, iv, varying);
+                        self.check_vec_base(base, index, varying)?;
+                        let pat = classify_index(index, iv, inner_locals, varying);
                         let is_minus = matches!(index.kind, HirExprKind::Binary { op: ks_syntax::BinOp::Sub, .. });
                         let (IndexPattern::UnitStride(write_off), false) = (pat, is_minus) else {
                             return Err(vec_err(
@@ -483,6 +489,16 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                                 index.span,
                             ));
                         };
+                        // Lane by lane, the last write to an element is the one of the last lane, and not of the last round of the inner loop.
+                        if let Some(id) = inner_locals.iter().find(|id| !varying.contains(id) && expr_uses_any_local(index, &HashSet::from([**id]))) {
+                            return Err(vec_err(
+                                format!(
+                                    "`vector for` cannot store to `{}` at an index with the inner loop variable `{}`: lanes would write the same element in another order",
+                                    self.locals[root].name, self.locals[*id].name
+                                ),
+                                index.span,
+                            ));
+                        }
                         if collect_writes_only {
                             let offs = written_containers.entry(root).or_default();
                             if write_off == OffsetKey::Opaque || !offs.contains(&write_off) {
@@ -595,6 +611,32 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         }
     }
 
+    /// The container in front of an index has to be the same one for all lanes, and what is computed for it and for the index runs once
+    /// for all of them.
+    fn check_vec_base(&self, base: &HirPlace, index: &HirExpr, varying: &HashSet<usize>) -> Result<(), SemaError> {
+        if place_uses_any_local(base, varying) {
+            return Err(vec_err(
+                format!(
+                    "`vector for` needs the same container in all lanes: the place in front of the last index on `{}` is another one in each",
+                    self.locals[place_root_local(base)].name
+                ),
+                base.span,
+            ));
+        }
+        let mut place = base;
+        let mut index = Some(index);
+        loop {
+            if let Some(index) = index.filter(|i| crate::effects::may_write(i)) {
+                return Err(vec_err("`vector for` cannot call non-vectorizable functions (only `sqrt` and primitive casts are allowed)", index.span));
+            }
+            (place, index) = match &place.kind {
+                HirPlaceKind::Index { base, index } => (base, Some(&**index)),
+                HirPlaceKind::Field { base, .. } | HirPlaceKind::TupleIndex { base, .. } | HirPlaceKind::DerefCapture(base) => (base, None),
+                HirPlaceKind::Local(_) | HirPlaceKind::Call { .. } => return Ok(()),
+            };
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn verify_vec_expr(
         &self,
@@ -649,7 +691,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                             place.span,
                         ));
                     }
-                    let pat = classify_index(index, iv, varying);
+                    self.check_vec_base(base, index, varying)?;
+                    let pat = classify_index(index, iv, inner_locals, varying);
                     match pat {
                         IndexPattern::UnitStride(read_off) => {
                             if !collect_writes_only

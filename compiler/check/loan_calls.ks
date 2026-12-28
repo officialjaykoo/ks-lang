@@ -114,6 +114,7 @@ impl Loans {
 
     fn change_arg(inout self, h: Heads, body: Body, inout a: Accesses, arg: Arg) -> bool {
         self.at = arg.at
+        self.note_all(h, body, &a, arg.place, true)
         self.change(h, body, &a, arg.place, arg.at)
     }
 
@@ -296,7 +297,7 @@ impl Loans {
                     }
                     if hit != NONE {
                         let is_closure = held.iter().any(fn(h) => self.of(h.loan).kind >= loans.CAPTURE && targets.iter().any(fn(t) => t.place == hit && loans.is_in_way(a, t.place, t.weak, self.of(h.loan))))
-                        return self.fail_from(body, a, if is_closure { Wrong.SharesWithClosure } else { Wrong.SharesArgument }, NONE, a.path(hit).root, 0, arg.at, other.at)
+                        return self.fail_from(body, a, if self.is_par { Wrong.ParShares } else if is_closure { Wrong.SharesWithClosure } else { Wrong.SharesArgument }, NONE, a.path(hit).root, 0, arg.at, other.at)
                     }
                 }
                 // The callee can run both closures, in any order.
@@ -319,7 +320,7 @@ impl Loans {
                         if loan.kind >= loans.CAPTURE && self.hits(a, exclusive[..], [h][..]) != NONE && (found == NONE || loans.is_path_before(a, loan.path, found)) { found = loan.path }
                     }
                 }
-                if found != NONE { return self.fail_from(body, a, Wrong.SharesWithClosure, NONE, a.path(found).root, 0, arg.at, other.at) }
+                if found != NONE { return self.fail_from(body, a, if self.is_par { Wrong.ParShares } else { Wrong.SharesWithClosure }, NONE, a.path(found).root, 0, arg.at, other.at) }
             }
         }
         true

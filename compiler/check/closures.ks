@@ -61,7 +61,7 @@ pub fn is_copied(inout h: Heads, s: Sources, ty: u32) -> bool {
 
 impl Checker {
     // The names of locals that an expression or statement uses and does not declare itself, in the order of the program.
-    fn free_names(self, f: File, id: u32, inout bound: List[u32], inout free: List[u32]) {
+    pub fn free_names(self, f: File, id: u32, inout bound: List[u32], inout free: List[u32]) {
         if id == NONE { return }
         let node = self.node(f, id)
         let count = bound.len()
@@ -321,7 +321,7 @@ impl Checker {
             makes_io: self.makes_io, runs_once: self.runs_once, first_inner: self.first_inner, loops: List.new(),
         )
         swap(&outside.loops, &self.loops)
-        self.flags &= !check.IN_DEFER
+        self.flags &= !(check.IN_DEFER | check.IN_PAR)
         self.skips_branch = false
         self.is_frozen = is_frozen
         self.makes_io = false
@@ -415,7 +415,7 @@ impl Checker {
         }
         let state = self.states[checked local.to_usize()]
         if state & check.BROKEN != 0 { return Err(Fail.Reported) }
-        if state & check.VIRTUAL != 0 { return Err(Fail.Open) }
+        if state & check.VIRTUAL != 0 { return Err(self.wrong_name(Wrong.CapturesElement, capture, capture.a)) }
         let of = self.body.locals[checked local.to_usize()]
         let is_captured = of.flags & hir.IS_CAPTURED != 0
         let place = self.add(Op.Local, local, 0, of.ty, capture)
@@ -446,7 +446,7 @@ impl Checker {
         }
         let state = self.states[checked local.to_usize()]
         if state & check.BROKEN != 0 { return Err(Fail.Reported) }
-        if state & check.VIRTUAL != 0 { return Err(Fail.Open) }
+        if state & check.VIRTUAL != 0 { return Err(self.wrong_name(Wrong.CapturesElement, node, name)) }
         let of = self.body.locals[checked local.to_usize()]
         var is_copied = is_copied(&h, s, of.ty)
         // The closure around it borrows it too.

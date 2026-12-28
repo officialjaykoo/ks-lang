@@ -210,6 +210,9 @@ impl Checker {
                 Ok(self.add(Op.Relaxed, made, 0, self.ty(made), node))
             }
             NodeKind.Region => self.region_block(&h, s, f, node, want),
+            NodeKind.TaskGroup => self.group_block(&h, s, f, node, want),
+            NodeKind.CancelShield => self.shield_block(&h, s, f, node, want),
+            NodeKind.ParFor => self.par_for(&h, s, f, node, want),
             NodeKind.Return => self.returned(&h, s, f, node),
             NodeKind.Break => self.jump(node),
             NodeKind.Continue => self.jump(node),
@@ -466,6 +469,7 @@ impl Checker {
     }
 
     fn returned(inout self, inout h: Heads, s: Sources, f: File, node: tree.Node) -> Result[u32, Fail] {
+        if self.flags & check.IN_PAR != 0 { return Err(self.wrong(Wrong.ParReturn, node)) }
         if self.flags & check.IN_DEFER != 0 { return Err(self.wrong(Wrong.ReturnInDefer, node)) }
         let result = self.body.result
         if result == types.NEVER { return Err(self.wrong(Wrong.ReturnNever, node)) }
@@ -489,6 +493,8 @@ fn is_control_flow(kind: NodeKind) -> bool {
         NodeKind.Unsafe => true,
         NodeKind.Relaxed => true,
         NodeKind.Region => true,
+        NodeKind.TaskGroup => true,
+        NodeKind.CancelShield => true,
         NodeKind.Return => true,
         NodeKind.Break => true,
         NodeKind.Continue => true,

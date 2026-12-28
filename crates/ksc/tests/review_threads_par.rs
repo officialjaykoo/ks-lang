@@ -232,3 +232,66 @@ fn main() {
 "#;
     run_ok("par_mixed_caps", src);
 }
+
+#[test]
+fn what_a_par_for_goes_over_is_made_once() {
+    let src = r#"
+@soa
+@derive(Copy)
+type Flat { x: i64, y: i64 }
+fn part(inout n: i64, xs: Slice[i64]) -> Slice[i64] {
+    n += 1
+    xs[..]
+}
+fn main() {
+    let xs = List[i64].filled(8, 1)
+    var n = 0
+    let s = par for x in part(&n, xs[..]) reduce(+: 0) { x }
+    assert(s == 8 && n == 1)
+
+    var flat = List[Flat].new()
+    for i in 0..5 { flat.push(Flat(x: i, y: i * 10)) }
+    let t = par for (i, v) in flat reduce(+: 0) { v.y * i.wrapping_to_i64() + v.x }
+    assert(t == 310)
+
+    let offsets = [0usize, 2, 4]
+    var out = [0, 0, 0, 0]
+    let run = fn[&out]() { par for (i, c) in out.split_at_offsets_mut(offsets) { c[checked 0] = i.wrapping_to_i64() + 7 } }
+    run()
+    assert(out[0] == 7 && out[2] == 8)
+}
+"#;
+    run_ok("par_made_once", src);
+}
+
+#[test]
+fn the_operator_of_a_reduction_is_checked_for_views() {
+    let src = r#"
+fn main() {
+    let s = par for i in 0..4 reduce(fn(a: i64, b: i64) -> i64 {
+        var t = "abc".to_string()
+        let v = t.as_str()
+        t = "longer than before".to_string()
+        a + b + v.byte_len().wrapping_to_i64()
+    }: 0) { i }
+    assert(s > 0)
+}
+"#;
+    expect_compile_err("reduce_view", src, "use of `v` after `t` changed");
+}
+
+#[test]
+fn an_element_of_an_soa_list_cannot_be_captured() {
+    for body in ["let f = fn() => q.x\nlet _ = f()", "let f = fn[move q]() => 1\nlet _ = f()", "let _ = par for i in 0..4 reduce(+: 0) { q.x + i }"] {
+        let src = format!("@soa\ntype Q {{ x: i64, y: String }}\nfn main() {{\nlet qs = List[Q].new()\nfor q in qs {{ {body} }}\n}}\n");
+        expect_compile_err("soa_element", &src, "cannot capture `q`: it is an element of an `@soa` list");
+    }
+}
+
+#[test]
+fn no_function_takes_both_functions_and_values() {
+    for rest in ["", "let _ = f(fn(a) => a, 3)"] {
+        let src = format!("fn f(g: fn(i64) -> i64, comptime n: i64) -> i64 {{ g(n) }}\nfn main() {{ {rest} }}\n");
+        expect_compile_err("both", &src, "`f` cannot be called: no function takes both");
+    }
+}

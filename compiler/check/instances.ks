@@ -146,10 +146,7 @@ fn make_all(inout c: Checker, inout h: Heads, s: Sources, first: usize) -> usize
 
 // All that a body calls or names.
 fn reach_all(inout c: Checker, inout h: Heads, s: Sources, body: usize, asker: u32) {
-    for i in 0..h.code.bodies[checked body].nodes.len() {
-        let node = h.code.bodies[checked body].nodes[checked i]
-        if node.op == Op.Call || node.op == Op.Function { reach(&c, &h, s, node.a, asker) }
-    }
+    for item in h.code.bodies[checked body].called().into_iter() { reach(&c, &h, s, item, asker) }
 }
 
 // The same for the generic body of an instance whose arguments have parameters in them.
@@ -166,10 +163,8 @@ fn walk(inout c: Checker, inout h: Heads, s: Sources, at: usize) {
         let _ = c.again(&h, s, it.row, by, true, false)
         c.hand_over(&h)
     }
-    for i in 0..h.code.bodies[checked number.to_usize()].nodes.len() {
-        let node = h.code.bodies[checked number.to_usize()].nodes[checked i]
-        if node.op != Op.Call && node.op != Op.Function { continue }
-        match h.put(s, node.a, by) {
+    for callee in h.code.bodies[checked number.to_usize()].called().into_iter() {
+        match h.put(s, callee, by) {
             Ok(item) => reach(&c, &h, s, item, at.wrapping_to_u32()),
             Err(_) => {}
         }
@@ -345,8 +340,15 @@ fn has_view(inout h: Heads, s: Sources, id: u32) -> bool {
 
 // The generic body with the types put in.
 fn put_in(inout h: Heads, s: Sources, number: u32, by: Subst) -> Option[Body] {
-    var made = h.body(number).copy()
+    put_all(&h, s, h.body(number).copy(), by)
+}
+
+fn put_all(inout h: Heads, s: Sources, move of: Body, by: Subst) -> Option[Body] {
+    var made = move of
     made.asked.clear()
+    var kernels = List[Body].new()
+    swap(&kernels, &made.kernels)
+    for kernel in kernels.into_iter() { made.kernels.push(put_all(&h, s, move kernel, by)?) }
     made.result = h.put_made(s, made.result, by)?
     for i in 0..made.locals.len() {
         let local = made.locals[i]

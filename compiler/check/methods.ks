@@ -243,7 +243,7 @@ impl Checker {
         let node = self.node(f, c.id)
         if name == names.STR_TYPE && c.name == names.FROM_UTF8 { return Err(self.wrong(Wrong.OldFromUtf8, node)) }
         if name == names.SLICE + 2 && c.name == names.FILLED { return Ok(Some(self.filled(&h, s, f, c, want)?)) }
-        if name == names.ENV && c.name == names.ARGS { return Err(Fail.Open) }
+        if name == names.ENV && c.name == names.ARGS { return Ok(Some(self.env_args(&h, s, node, c.count)?)) }
         if !names.is_primitive(name) && name != names.STR_TYPE { return Ok(None) }
         let ty = if name == names.STR_TYPE { types.STR } else { name - names.BOOL + types.BOOL }
         let head = impls.head_of_fixed(ty)
@@ -396,10 +396,8 @@ impl Checker {
     // What is wrong with a method before its arguments are looked at: it is private, or the type does not fulfil what the impl asks.
     fn check_method(inout self, inout h: Heads, s: Sources, f: File, c: Written, method: Method, ty: u32) -> Result[(), Fail] {
         self.check_private(h, c, f, method, ty)?
-        self.note_std(h, method.row, ty)
         self.check_bounds(&h, s, c.id, method, ty)?
         if method.own == NONE { return Ok(()) }
-        self.note_std(h, method.row, method.own)
         h.check_args_of(s, self.place(), c.id, method.row, method.own, lookup.subst(h, method, ty))
     }
 

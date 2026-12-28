@@ -2037,6 +2037,96 @@ fn is_so() -> bool { true }
     return {f'bench/sema/modules/capture{i:05}.ks': head + '\n'.join(function(n) for n in range(8)) + '\nfn main() {}\n' for i in range(30)}
 
 
+def thread_programs():
+    """`par for` over all that it can go over, with races and without, and task groups."""
+    r = random.Random(25)
+    head = """use std.sync.AtomicI64
+use std.sync.Ordering
+use std.sync.Mutex
+@derive(Copy)
+type Pair { a: i64, b: i64 }
+type Own { a: i64, s: String }
+@soa
+type Row { x: i64, s: String }
+@soa
+@derive(Copy)
+type Flat { x: i64, y: i64 }
+fn add(a: i64, b: i64) -> i64 { a + b }
+fn join(a: Pair, b: Pair) -> Pair { Pair(a: a.a + b.a, b: b.b) }
+fn all(xs: List[i64]) -> Slice[i64] { xs[..] }
+fn put(inout x: i64) { x = 1 }
+fn fails() -> Result[i64, IoError] { Ok(1) }
+"""
+    args = 'io: Io, n: i64, m: usize, k: usize, inout out: List[i64], inout xs: List[i64], inout part: SliceMut[i64], inout grid: Array[i64, 8], texts: List[String], owned: List[Own], rows: List[Row], flat: List[Flat], sum: AtomicI64, lock: Mutex[i64], pair: Pair'
+
+    def function(n):
+        index = r.choice(['i', 'i', 'i', '_'])
+        over, item = r.choice([('i in 0..m', None), ('i in 0..m', None), ('i in 0..out.len()', None), ('i in 0..n', None), ('i in 3..n', None), ('i in 0i64..m', None),
+                               (f'({index}, v) in xs', 'v'), ('v in xs', 'v'), (f'({index}, v) in all(xs)', 'v'), ('(i, v) in part', 'v'), ('(i, v) in grid', 'v'),
+                               ('(i, v) in xs[1..]', 'v'), ('(i, v) in owned', 'v.a'), ('(i, v) in rows', 'v.x'), ('(i, v) in flat', 'v.y'), ('v in texts', 'v.byte_len().wrapping_to_i64()'),
+                               (f'({index}, c) in out.chunks_mut({r.choice(["k", "4", "4usize", "n"])})', 'c[checked 0]'), ('c in part.chunks_mut(k)', 'c[checked 0]'), ('c in grid.chunks_mut(2)', 'c[checked 1]'),
+                               ('(i, c) in out.split_at_offsets_mut(offsets)', 'c[checked 0]'), ('c in xs.split_at_offsets_mut(offsets[..])', 'c[checked 0]'), ('(i, a) in 0..n', None), ('v in [1, 2]', 'v'), ('v in n', 'v')])
+        named = 'i' if over.startswith(('i ', '(i')) else None
+        i = 'i' if over in ('i in 0..m', 'i in 0..out.len()') or over.startswith('(i') else 'i.wrapping_to_usize()'
+        value = lambda: r.choice(['n', 'n + 1', 'pair.a', 'xs[checked 0]', 'texts.len().wrapping_to_i64()', 'late', 'made'] + [item or 'n'] * 4 + ([f'{i}.wrapping_to_i64()'] if named else []))
+        lines, before = [], ['var late = n', 'let made = fn[move n]() => n' if False else 'let made = n * 2', 'let offsets = [0usize, 2, 4]']
+        for _ in range(r.randint(1, 4)):
+            kind = r.random()
+            if kind < 0.35 and named:
+                at = r.choice([i, i, i, f'{i} * 4 + 1', f'{i} * k + 1', f'{i} * k', f'{i} * 4 + j', f'{i} * k + j', f'{i} + 1', 'j', '0'])
+                line = f'{r.choice(["out", "out", "xs", "part", "grid"])}[checked {at}] {r.choice(["=", "+="])} {value()}'
+                lines.append(f'for j in 0..{r.choice(["4usize", "4", "3", "k", "5"])} {{ {line} }}' if 'j' in at else line)
+            elif kind < 0.42 and 'c' in (item or ''):
+                lines.append(f'c[checked {r.choice(["0", "1"])}] = {value()}')
+            elif kind < 0.5:
+                lines.append(r.choice(['let _ = sum.fetch_add(n, Ordering.SeqCst)', 'late = 1', 'late += n', 'put(&late)', 'out.push(1)', 'let g = lock.lock()\nlet _ = g.value().copy()', 'put(&out[checked 0])']))
+            elif kind < 0.62:
+                lines.append(r.choice([f'let f = fn() => {value()}\nlet _ = f()', 'let w = pair\nlet _ = w.b', 'let moved = move owned\nlet _ = moved.len()', 'let y = [1, 2, 3]\nlet _ = y[0]', 'let _ = fails()?']))
+            elif kind < 0.78:
+                lines.append(r.choice([f'if {value()} > 3 {{ continue }}', f'if {value()} > 3 {{ continue }}', f'if {value()} > 3 {{ return }}', 'break', 'while late > 5 { break }', 'for q in 0..3 { if q == 1 { continue } }', 'defer { let _ = sum.fetch_add(1, Ordering.SeqCst) }']))
+            else:
+                lines.append(f'let _ = {value()}')
+        grain = r.choice(['', '', '', '(grain: 4)', '(grain: k)', '(grain: 4i32)'])
+        reduce = r.choice([None, None, '+: 0', '+: 0', 'min: n', 'max: 0i64', '*: 1.5', 'add: 0', 'fn(a: i64, b: i64) => if a > b { a } else { b }: 0', 'fn(a, b) => a + b: 1', 'join: pair', 'fn(a: i64, b: i64) => a + late: 0', 'join: 0', '+: pair', '+: "a".to_string()'])
+        if reduce:
+            tail = {'*: 1.5': '1.5', 'join: pair': 'Pair(a: 1, b: 2)'}.get(reduce, value())
+            loop = f'let got = par for{grain} {over} reduce({reduce}) {{ ' + '\n'.join(lines + [tail]) + ' }\nlet _ = got'
+        else:
+            loop = f'par for{grain} {over} {{ ' + '\n'.join(lines) + ' }'
+        shape = r.random()
+        if shape < 0.1:
+            loop = f'let run = fn[&out]() {{ {loop} }}\nrun()'
+        elif shape < 0.16:
+            loop = f'let view = xs[..]\n{loop}\nlet _ = view.len()'
+        elif shape < 0.22:
+            loop = f'par for z in 0..4 {{ {loop} }}'
+        return f'fn f{n}({args}) {{ ' + '\n'.join([*before, loop, 'let _ = (late, made, offsets)']) + '\n}'
+
+    def group(n):
+        lines = []
+        for i in range(r.randint(1, 4)):
+            lines.append(r.choice(['g.start(fn() { let _ = sum.fetch_add(1, Ordering.SeqCst) })', f'let t{i} = g.start(fn[move n]() => n)\nlet _ = t{i}.wait(io)', 'let _ = fails()?', 'if n > 3 { return Ok(2) }', 'g.cancel_all()', 'for i in 0..3 { if i == 2 { break } }',
+                                   'g.start(fn() { let _ = text.byte_len() })', 'text = "b".to_string()', 'let f = fn() -> Result[i64, IoError] { fails() }\nlet _ = f()', 'defer { let _ = sum.fetch_add(1, Ordering.SeqCst) }', 'cancel_shield { let _ = sum.fetch_add(1, Ordering.SeqCst) }', 'let _ = cancel_shield { n + 1 }', 'let _ = env.args().len()']))
+        body = '\n'.join(lines)
+        ret = r.choice(['Result[i64, IoError]'] * 4 + ['Option[i64]'])
+        inner = r.choice([f'task_group g {{ {body} }}', f'let got = task_group g {{ {body}\nn }}\nlet _ = got', f'cancel_shield {{ task_group g {{ {body} }} }}'])
+        return f'fn g{n}(io: Io, n: i64, sum: AtomicI64) -> {ret} {{ var text = "a".to_string()\n{inner}\nlet _ = text\n{"Ok(n)" if "Result" in ret else "Some(n)"} }}'
+
+    # Only a program without errors has HIR to compare.
+    wrong = re.compile(r'0i64|\(i, a\)|in n[ )]|chunks_mut\((4|n)\)|4i32|out\.push|late [+]?=|&late|&out\[|move owned|\?\s|return|break|add: 0i|late: 0|join: 0|\+: pair|to_string\(\):|\+: "|\+ 1\]|\[checked (0|j)\] [+]?=|\* \w+ \+ j|in \[1, 2\]|1\.5|xs\[..\]\n|in xs\.split')
+
+    def right(make, n):
+        for _ in range(5000):
+            text = make(n)
+            body = text.split('\n', 1)[1]
+            writes = len(set(re.findall(r'(out|xs|part|grid)\[checked [^\n]* [+]?= ', body)))
+            if not wrong.search(body) and writes < 2 and not (writes and ' * ' in body.split('n * 2', 1)[-1]):
+                return text
+        raise ValueError('no program is right')
+
+    return {f'bench/sema/modules/thread{i:05}.ks': head + '\n'.join([*(function(n) for n in range(12)), *(group(n) for n in range(4))] if i < 12 else [right(function, 0)] if i < 24 else [group(0)]) + '\nfn main() {}\n' for i in range(30)}
+
+
 def loan_programs():
     """Short functions, as Rust shows only the first error about loans in each."""
     r = random.Random(20)
@@ -3344,6 +3434,7 @@ def inputs_of(mutants):
     inputs['spawns'] = spawn_programs()
     inputs['regions'] = region_programs()
     inputs['captures'] = capture_programs()
+    inputs['threads'] = thread_programs()
     inputs['matches'] = match_programs()
     inputs['methods'] = method_programs()
     inputs['generics'] = generic_programs()

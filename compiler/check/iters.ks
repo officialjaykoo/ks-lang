@@ -121,7 +121,6 @@ impl Checker {
             }
         }
         let made = h.with_types(s, self.place(), c.id, row, args[..])?
-        self.note_std(h, row, made)
         let fields = self.end_list(base)
         Ok(self.add(Op.Make, fields, 0, made, node))
     }
@@ -133,7 +132,6 @@ impl Checker {
         for arg in args { h.pool.push(arg) }
         let callee = h.pool.end(Kind.FnItem, row)
         h.check_args(s, self.place(), id, row, callee)?
-        self.note_std(h, row, callee)
         let _ = h.ask(s, row)
         let of = h.of(row)[checked 0]
         let result = match h.replaced(s, of, callee) {

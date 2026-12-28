@@ -259,6 +259,8 @@ struct FnChecker<'a, 'm> {
     /// Virtual SoA mutable-element iterator bindings from `for m in ps.iter_mut()`:
     /// maps `local_id -> (list_place, idx_local)`.
     soa_mut_iter_bindings: HashMap<usize, (HirPlace, usize)>,
+    /// The closure on an element of an `@soa` list whose body is checked in place.
+    in_place: Option<methods::soa::InPlace>,
     /// The current statement looked up a name whose declaration failed.
     uses_broken: std::cell::Cell<bool>,
     /// The locals of such names.

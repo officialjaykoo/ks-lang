@@ -3,7 +3,7 @@ mod iter_dispatch;
 pub(super) use iter_dispatch::ITER_METHODS;
 mod ptr;
 pub(super) mod simd;
-mod soa;
+pub(super) mod soa;
 mod sync;
 use std::collections::HashMap;
 
@@ -441,6 +441,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 format!("unsafe operation: calling `unsafe fn {fn_name}` requires an `unsafe` block or `unsafe fn`"),
                 span,
             ));
+        }
+        if super::items::takes_fn_and_comptime(def) {
+            return Err(super::recover::reported());
         }
         let concrete_args = if !type_args.is_empty() {
             let given = self.mono.resolve_type_args(self.mod_id, type_args, self.subst)?;
@@ -1131,6 +1134,16 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             return Err(self.or_derive_copy(e, &recv_ty));
         }
 
+        if matches!(method, "with_mut" | "with_ref")
+            && let ExprKind::Ident(mname) = &base.kind
+            && let Some(mid) = self.lookup_local(mname)
+            && let Some((list_place, idx_local)) = self.soa_mut_iter_bindings.get(&mid).cloned()
+        {
+            return self.check_soa_mut_iter_access(
+                method, list_place, idx_local, args, expected, span,
+            );
+        }
+
         // 5. What the program declares comes before all of std, which can then grow.
         if from != PRELUDE_MOD && self.mono.impls.program_has(method) {
             let recv_ty = self.peek_expr_type(base)?;
@@ -1173,15 +1186,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             && self.mono.structs[sid].lang == Some(LangItem::TaskGroup)
         {
             return self.check_task_group_start(base, args, span);
-        }
-        if matches!(method, "with_mut" | "with_ref")
-            && let ExprKind::Ident(mname) = &base.kind
-            && let Some(mid) = self.lookup_local(mname)
-            && let Some((list_place, idx_local)) = self.soa_mut_iter_bindings.get(&mid).cloned()
-        {
-            return self.check_soa_mut_iter_access(
-                method, list_place, idx_local, args, expected, span,
-            );
         }
         if matches!(method, "alloc" | "alloc_id" | "alloc_slice")
             && let Ty::Struct(sid) = recv_ty
@@ -1388,6 +1392,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             && m.def.params.first().is_some_and(|p| p.is_self)
             && (super::items::fn_has_fn_param(&m.def) || super::items::fn_has_comptime_param(&m.def))
         {
+            if super::items::takes_fn_and_comptime(&m.def) {
+                return Err(super::recover::reported());
+            }
             let mut def_subst = HashMap::new();
             def_subst.insert("Self".into(), recv_ty.clone());
             for (gp, ty) in imp.generics.iter().zip(target_args.iter()) {

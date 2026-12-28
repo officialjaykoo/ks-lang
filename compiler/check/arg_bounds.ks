@@ -164,6 +164,7 @@ impl Heads {
     // An argument does not fulfil a bound. One with a type parameter may do so where the head is used, if that is not the only
     // time it is checked.
     pub fn lacks(inout self, s: Sources, at: Place, kind: ErrorKind, id: u32, name: u32, other: u32, ty: u32) -> Result[(), Fail] {
+        if self.is_wrong_head { return Ok(()) }
         // In a type with parameters, whether something is `Sendable` is only asked for each use.
         let is_for_uses = (kind == ErrorKind.NoMarker || kind == ErrorKind.NotSendable) && is_type(self.decls.rows[checked at.row.to_usize()].kind)
         if (!at.is_shown && self.has_param(ty)) || (is_for_uses && (self.has_param(ty) || !self.is_alone(s, at.row))) {

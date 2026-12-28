@@ -85,7 +85,7 @@ fn is_done(h: Heads, s: Sources, of_bodies: Bodies, m: loader.Module, part: tree
         if !h.has_known_attributes(s, id) { return false }
         if (row.kind == NodeKind.Type || row.kind == NodeKind.Enum) && (of_bodies.states[checked id.to_usize()] == BodyState.Open || of_bodies.states[checked id.to_usize()] == BodyState.Unchecked) { return false }
     }
-    if row.kind == NodeKind.Use { return true }
+    if row.kind == NodeKind.Use || h.is_uncallable(s, id) { return true }
     if row.kind == NodeKind.Impl && m.file.tree.generics(part, m.file.tree.declaration(part)).1 > 0 {
         if row.flags & decls.WRONG != 0 { return true }
         // Only the bodies in it show what is wrong with its bounds.
@@ -120,8 +120,6 @@ fn is_done_by_bounds(h: Heads, s: Sources, of_bodies: Bodies, m: loader.Module, 
     if !h.all_declared || (state != State.Right && state != State.NoViews && state != State.Wrong) { return false }
     if h.decls.rows[checked id.to_usize()].flags & decls.OPEN != 0 { return false }
     if h.decls.rows[checked id.to_usize()].kind != NodeKind.Fn { return !h.lent.contains(id) && (state == State.Wrong || !has_view_use(h, s, id) || h.says_lent(id)) && (state != State.Wrong || !has_whole_use(h, id)) }
-    // What std needs beyond the bounds is said at the whole function.
-    if of_bodies.ask_std.contains(id) { return false }
     !has_requires(m.file.tree, part) || body_state(h, s, of_bodies, id) != "open"
 }
 
@@ -212,6 +210,7 @@ fn body_state(h: Heads, s: Sources, of_bodies: Bodies, id: u32) -> Str {
     let is_by_bounds = h.is_by_bounds(s, id)
     if state == BodyState.Right || state == BodyState.Wrong { return "typed" }
     // Rust does not check it either.
+    if h.is_uncallable(s, id) { return "done" }
     if is_by_bounds && h.all_declared && (h.state(id) == State.Wrong || (row.owner != tree.NONE && h.decls.rows[checked row.owner.to_usize()].flags & decls.UNFIT != 0)) { return "done" }
     if row.owner == tree.NONE && h.is_alone(s, id) && h.state(id) == State.Wrong { "done" } else { "open" }
 }

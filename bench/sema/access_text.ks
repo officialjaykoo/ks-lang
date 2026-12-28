@@ -107,6 +107,7 @@ impl Writer {
             Step.Temp => self.val(of.number),
             Step.Field => self.buf.write_format(f".{of.number}"),
             Step.Any => self.buf.push_str("[]"),
+            Step.Own => self.buf.push_str("[own]"),
             Step.Current => self.buf.write_format(f"[at {file.span(part, body.node(body.node(of.number).a).first, body.node(body.node(of.number).a).last, all).start}]"),
             Step.NotCurrent => self.buf.write_format(f"[not {file.span(part, body.node(body.node(of.number).a).first, body.node(body.node(of.number).a).last, all).start}]"),
             Step.Len => self.buf.push_str(".len"),
@@ -203,6 +204,11 @@ impl Writer {
                     }
                     self.buf.push(']')
                     self.made(e.b)
+                    self.at(all, file, part, body, e.at)
+                }
+                Act.ParFor => {
+                    let call = made.calls[checked e.a.to_usize()]
+                    self.buf.write_format(f"par_for {call.count}")
                     self.at(all, file, part, body, e.at)
                 }
                 Act.Spawn => {

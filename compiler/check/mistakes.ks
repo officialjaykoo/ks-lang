@@ -144,6 +144,7 @@ pub enum Wrong {
     LeavesView, // out of the function, in `name` if there is one
     SharesArgument,
     SharesWithClosure,
+    ParShares,
     TwoClosures,
     ChangesCaptured,
     KeepsParam, // `name` in `other`
@@ -179,6 +180,42 @@ pub enum Wrong {
     SpawnAddress,
     SpawnInner,
     SpawnCaptures,
+    // Of `check/parallel.ks`.
+    ParPair,
+    ParBounds,
+    ParGrain,
+    ParBind,
+    ParOver, // `ty`
+    ParElement, // `ty`
+    ParPartsCount, // of the method `name`, as `FieldCount`
+    ParPartsMark,
+    ParPartsOf,
+    ParPartsFixed,
+    ParPartsType, // `ty` for the method `name`
+    ParPartsSend, // `ty`
+    ParChunkSize, // `ty`
+    ParOffsets, // `ty`
+    ParOffsetsBind,
+    ParPartsUsed, // `name` in place of `other`
+    ParReduceSend, // `ty`
+    ParReduceCopy, // `ty`; `number` is a fix, as for `NoCopyMethod`
+    ParNumeric, // `ty`
+    ParOperator, // for `ty`
+    ParOperatorTakes,
+    ParOperatorKind,
+    ParYields, // `ty` and not `ty2`
+    ParBreak,
+    ParReturn,
+    ParTry,
+    ParAddress, // `name`
+    ParShared, // `name` of type `ty`; `number` is 1 if it is written
+    ParEvery, // `name`; here and below `other` is the index
+    ParOwn,
+    ParNoIndex,
+    ParStrides,
+    ParReaches, // `number` is 1 for a write
+    EnvArgs,
+    CapturesElement, // `name`
     // Values of types and variants. `other` is the type.
     NoVariant,
     NeedsValues,
@@ -396,6 +433,7 @@ pub fn is_of_loans(kind: Wrong) -> bool {
         Wrong.LeavesView => true,
         Wrong.SharesArgument => true,
         Wrong.SharesWithClosure => true,
+        Wrong.ParShares => true,
         Wrong.TwoClosures => true,
         Wrong.ChangesCaptured => true,
         Wrong.KeepsParam => true,
@@ -558,6 +596,41 @@ pub fn may_follow(kind: Wrong) -> bool {
         Wrong.SpawnBorrows => false,
         Wrong.SpawnResult => false,
         Wrong.TaskLends => false,
+        Wrong.ParPair => false,
+        Wrong.ParBounds => false,
+        Wrong.ParGrain => false,
+        Wrong.ParBind => false,
+        Wrong.ParOver => false,
+        Wrong.ParElement => false,
+        Wrong.ParPartsCount => false,
+        Wrong.ParPartsMark => false,
+        Wrong.ParPartsOf => false,
+        Wrong.ParPartsFixed => false,
+        Wrong.ParPartsType => false,
+        Wrong.ParPartsSend => false,
+        Wrong.ParChunkSize => false,
+        Wrong.ParOffsets => false,
+        Wrong.ParOffsetsBind => false,
+        Wrong.ParPartsUsed => false,
+        Wrong.ParReduceSend => false,
+        Wrong.ParReduceCopy => false,
+        Wrong.ParNumeric => false,
+        Wrong.ParOperator => false,
+        Wrong.ParOperatorTakes => false,
+        Wrong.ParOperatorKind => false,
+        Wrong.ParYields => false,
+        Wrong.ParBreak => false,
+        Wrong.ParReturn => false,
+        Wrong.ParTry => false,
+        Wrong.ParAddress => false,
+        Wrong.ParShared => false,
+        Wrong.ParEvery => false,
+        Wrong.ParOwn => false,
+        Wrong.ParNoIndex => false,
+        Wrong.ParStrides => false,
+        Wrong.ParReaches => false,
+        Wrong.EnvArgs => false,
+        Wrong.CapturesElement => false,
         Wrong.SpawnAddress => false,
         Wrong.SpawnInner => false,
         Wrong.SpawnCaptures => false,

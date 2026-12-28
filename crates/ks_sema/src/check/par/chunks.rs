@@ -308,8 +308,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 // `offsets[..]`, so that the loan check sees what the loop reads.
                 Ty::SliceMut(et) if **et == Ty::Usize => whole_slice(hoff, off_slice_ty.clone()),
                 Ty::Array { elem, .. } if **elem == Ty::Usize => {
-                    let HirExprKind::Place(HirPlace { kind: HirPlaceKind::Local(_), .. }) = &hoff.kind
-                    else {
+                    // A variable, also one that the closure around the loop captured.
+                    let (ExprKind::Ident(_), HirExprKind::Place(_)) = (&args[0].expr.kind, &hoff.kind) else {
                         return Err(err(
                             "par for error: bind the offsets array to a local variable before calling `.split_at_offsets_mut()`",
                             args[0].span,

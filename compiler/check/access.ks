@@ -25,6 +25,7 @@ use check.hir
 use check.hir.Body
 use check.hir.Op
 use check.instances
+use check.iter_index.IterIndex
 use check.types
 use check.types.Kind
 use check.views
@@ -48,6 +49,8 @@ pub enum Act {
     // Behind the `Modify` of the path.
     Store, // path, value or NONE
     // A closure goes where its type does not show what it borrows.
+    // The other threads run the body of a `par for`, on what it captured: its number in `calls`.
+    ParFor,
     ToBox, ToThread, // value or NONE, node of the closure
     Closure, // number in `closures`, value
     EndClosure,
@@ -109,6 +112,8 @@ pub enum Step {
     Any,
     // The current element of the loop with this `HoldOthers`, or any but that.
     Current, NotCurrent,
+    // An element that only this iteration of the `par for` has, if all accesses use the stride with this number.
+    Own,
     // The length, which no write to an element changes.
     Len,
     // Through the view that is stored there, to what it points at.
@@ -333,11 +338,13 @@ pub type Builder {
     successes: List[u32],
     // Whether statements and blocks have entries.
     marks: bool,
+    // Of the body of a `par for`: which indexes are those of one iteration.
+    pub iter: IterIndex,
 }
 
 impl Builder {
     pub fn new() -> Builder {
-        Builder(made: Accesses.new(), views: Views.new(), cleanups: List.new(), loops: List.new(), receivers: List.new(), current: List.new(), successes: List.new(), marks: false)
+        Builder(made: Accesses.new(), views: Views.new(), cleanups: List.new(), loops: List.new(), receivers: List.new(), current: List.new(), successes: List.new(), marks: false, iter: IterIndex.none())
     }
 
     // Lists the accesses of `body` in `made`.
@@ -482,6 +489,10 @@ impl Builder {
                 let index = body.node(self.plain(body, node.b))
                 if index.op == Op.Local {
                     for (local, hold) in self.current.iter() { if local == index.a { return self.made.join(base, Step.Current, hold) } }
+                }
+                if self.iter.is_on() {
+                    let stride = self.iter.classify(body, node.b)
+                    if stride != NONE { return self.made.join(base, Step.Own, stride) }
                 }
                 self.made.join(base, Step.Any, 0)
             }
@@ -821,7 +832,7 @@ impl Builder {
         var at = self.made.path(path)
         var has_index = false
         while at.depth > 0 {
-            has_index |= at.step == Step.Any || at.step == Step.Current
+            has_index |= at.step == Step.Any || at.step == Step.Current || at.step == Step.Own
             at = self.made.path(at.up)
         }
         let pointer = if has_index { self.borrow(path) } else { NONE }
@@ -965,6 +976,7 @@ impl Builder {
             Op.Closure => self.closure(&h, s, body, id),
             Op.Inside => self.inside(&h, s, body, id),
             Op.Spawn => self.spawn(&h, s, body, id),
+            Op.ParFor => self.par_for(&h, s, body, id),
             Op.BoxClosure => {
                 let val = self.expr(&h, s, body, node.a)
                 self.push(Act.ToBox, val, node.a, 0, node.a)
@@ -1008,7 +1020,12 @@ impl Builder {
     }
 
     fn leave(inout self, inout h: Heads, s: Sources, body: Body, id: u32, act: Act) -> u32 {
-        if self.loops.is_empty() { return NONE }
+        if self.loops.is_empty() {
+            // `continue` in the body of a `par for` ends the iteration.
+            self.cleanup(&h, s, body, 0, NONE, ErrDefers.Never, id)
+            self.push(Act.Exit, NONE, 0, types.UNIT, id)
+            return NONE
+        }
         let depth = self.loops[self.loops.len() - 1]
         self.cleanup(&h, s, body, depth, NONE, ErrDefers.Never, id)
         self.push(act, 0, 0, 0, id)
@@ -1134,6 +1151,37 @@ impl Builder {
             self.push(Act.Spawn, path, closure.val, 0, id)
         }
         out
+    }
+
+    fn par_for(inout self, inout h: Heads, s: Sources, body: Body, id: u32) -> u32 {
+        let node = body.node(id)
+        let kernel = node.a.to_usize()
+        // The function first, whose body nothing else reads.
+        for i in [6u32, 1, 2, 3, 4][..] { if body.number(node.b + i) != NONE { let _ = self.expr(&h, s, body, body.number(node.b + i)) } }
+        var made = List[Arg].new()
+        for (i, from) in body.list(node.b + 8).iter().enumerate() {
+            let of = body.kernels[checked kernel].locals[checked i]
+            let is_written = of.flags & hir.IS_VAR != 0
+            if !views.is_aggregate(h.pool.item(of.ty).kind) {
+                made.push(self.value_arg(&h, s, body, from, Conv.Let, !is_written))
+                continue
+            }
+            let path = self.path(h, body, from)
+            let val = self.access(&h, s, Act.Read, path, of.ty, from)
+            let is_exclusive = self.views.is_exclusive(&h, s, of.ty)
+            if is_exclusive && !is_written {
+                let behind = self.made.join(path, Step.Deref, 0)
+                self.push(Act.Read, behind, NONE, types.UNIT, from)
+            }
+            let conv = if is_written { Conv.Inout } else { Conv.Let }
+            made.push(Arg(conv: conv, ty: of.ty, place: if is_written { path } else { NONE }, lend: if is_written && is_exclusive { path } else { NONE }, val: val, ptr: self.borrow(path), at: id))
+        }
+        let first = self.made.args.len().wrapping_to_u32()
+        self.made.args.extend_from_slice(made[..])
+        self.push(Act.ParFor, self.made.calls.len().wrapping_to_u32(), NONE, 0, id)
+        self.made.calls.push(Call(callee: NONE, is_std: false, is_direct: false, clears: false, first: first, count: made.len().wrapping_to_u32(), ret: types.UNIT))
+        // What it returns is `Sendable`, so there is no view in it.
+        NONE
     }
 
     fn inside(inout self, inout h: Heads, s: Sources, body: Body, id: u32) -> u32 {

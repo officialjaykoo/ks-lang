@@ -168,6 +168,7 @@ comptime let ITERATORS: Array[Str, 5] = [
 pub comptime let DROP_WAITS: Str = "do the work that waits in a method like `fn close(move self, io: Io)` and call it; `drop` only gives back what needs no wait"
 comptime let IN_REGION: Str = "keep region-allocated values and views inside their `region` block, copy out plain values, and use `Pool[T]` for types with `Drop`"
 comptime let FOR_THREADS: Str = "use `move` captures of `Sendable` values for `thread_spawn`, or share via `Mutex[T]`, `RwLock[T]`, or `Atomic*` inside `thread_scope`/`task_group`"
+comptime let OF_PAR: Str = "write only to disjoint indices (`out[i]` or `out[i * stride + j]`), use `reduce(+: init)` for reductions, or use `Atomic*`/`Mutex[T]`"
 comptime let OF_CLOSURES: Str = "capture outer variables with `move` for escaping `Box[fn(..)]` closures, or add parameter type annotations"
 comptime let FOR_C: Str = "use C-ABI-compatible types (`*T`, primitives, `@c` structs by `*S`, `extern \"C\" fn(...)`), and pass `Str`/`Bytes`/`Slice` via `.as_ptr()` and `.len()`"
 comptime let MARKERS: Array[Str, 2] = ["Sendable", "Sync"]
@@ -356,6 +357,59 @@ fn named_args(e: BodyError, span: Span, h: Heads, s: Sources, all: Names) -> Rep
     }
     let made = Report.hinted(Code.E0009, text.as_str(), hint.as_str(), span)
     if is_right && in_order { made.fixed("remove the names of the arguments", move edits) } else { made }
+}
+
+// Of a `par for`.
+fn par_report(e: BodyError, name: Str, other: Str, ty: Str, ty2: Str, h: Heads, s: Sources, all: Names, span: Span) -> Report {
+    var (text, hint) = ("par for error: ".to_string(), OF_PAR.to_string())
+    match e.kind {
+        Wrong.ParPair => text.push_str("range `par for` binds a single index variable, not `(idx, elem)`"),
+        Wrong.ParBounds => text.push_str("range bounds must both be `i64` or both be `usize`"),
+        Wrong.ParGrain => text.push_str("`grain` must be an `i64` or `usize`"),
+        Wrong.ParBind => text.push_str("bind the array/list to a `let` variable before iterating it with `par for`"),
+        Wrong.ParOver => text.write_format(f"cannot iterate `{ty}` in `par for` (expected range `a..b`, `Slice[T]`, `SliceMut[T]`, `Array[T, N]`, or `List[T]`)"),
+        Wrong.ParElement => text.write_format(f"element type `{ty}` is not `Sync` and cannot be shared across `par for` iterations"),
+        Wrong.ParPartsCount => text.write_format(f"`.{name}()` expects {e.number} argument, got {e.other}"),
+        Wrong.ParPartsMark => text.write_format(f"`.{name}()` argument cannot use `&` or `move`"),
+        Wrong.ParPartsOf => text.write_format(f"`.{name}()` receiver must be a mutable local variable (`var` or `inout`)"),
+        Wrong.ParPartsFixed => text.write_format(f"cannot mutably chunk immutable variable `{name}` (declare it with `var` or `inout`)"),
+        Wrong.ParPartsType => text.write_format(f"`.{name}()` requires `List[T]`, `SliceMut[T]`, or `Array[T, N]`, found `{ty}`"),
+        Wrong.ParPartsSend => text.write_format(f"element type `{ty}` is not `Sendable` and cannot be mutably chunked across threads"),
+        Wrong.ParChunkSize => text.write_format(f"`.chunks_mut()` expects a `usize` chunk size, found `{ty}`"),
+        Wrong.ParOffsets => text.write_format(f"`.split_at_offsets_mut()` expects `Slice[usize]`, `Array[usize, K]`, or `List[usize]`, found `{ty}`"),
+        Wrong.ParOffsetsBind => text.push_str("bind the offsets array to a local variable before calling `.split_at_offsets_mut()`"),
+        Wrong.ParPartsUsed => text.write_format(f"cannot access `{name}` directly inside `par for` while iterating its mutable chunks (use `{other}` instead)"),
+        Wrong.ParReduceSend => text.write_format(f"reduction type `{ty}` is not `Sendable`"),
+        Wrong.ParReduceCopy => {
+            text.write_format(f"reduction type `{ty}` is not `Copy`, and `reduce` copies it")
+            if e.number != NONE { hint = f"{h.derive_label(e.number, all)}; or: {OF_PAR}".to_string() }
+            return h.with_copy_fix(Report.hinted(Code.E0034, text.as_str(), hint.as_str(), span), e.number, s, all)
+        }
+        Wrong.ParNumeric => text.write_format(f"built-in reduction requires a numeric type, found `{ty}`"),
+        Wrong.ParOperator => text.write_format(f"custom reduction op must have signature `fn({ty}, {ty}) -> {ty}`"),
+        Wrong.ParOperatorTakes => text.push_str("custom reduction op cannot capture outer variables"),
+        Wrong.ParOperatorKind => text.push_str("custom reduction op must be a function or non-capturing closure"),
+        Wrong.ParYields => text.write_format(f"reduction body yields `{ty}`, expected `{ty2}`"),
+        Wrong.ParBreak => text.push_str("`break` is not allowed to exit a `par for` loop"),
+        Wrong.ParReturn => text.push_str("`return` is not allowed inside `par for`"),
+        Wrong.ParTry => text.push_str("`?` is not allowed inside `par for`"),
+        Wrong.ParAddress => {
+            text.write_format(f"captured variable `{name}` holds the address of a `*T`, so like `*T` it is not `Sync`")
+            hint = "share the value through `Arc`, `Mutex` or a slice, or wrap the address in a type with `unsafe impl Sync`".to_string()
+        }
+        Wrong.ParEvery => text.write_format(f"every iteration may change `{name}`; use `reduce(+: init)` for reductions, or `Atomic*`/`Mutex[T]`"),
+        Wrong.ParOwn => text.write_format(f"cannot prove that each iteration writes its own elements of `{name}` (use `{name}[{other}]`, or `{name}[{other} * stride + j]` with `j < stride` and a stride made outside the loop)"),
+        Wrong.ParNoIndex => text.write_format(f"this loop has no index to write its own elements of `{name}` with; loop over an index range `par for i in 0..n`"),
+        Wrong.ParStrides => text.write_format(f"`{name}` is indexed with two different strides, so iterations can reach each other's elements"),
+        Wrong.ParReaches => {
+            let does = if e.number != 0 { "writes" } else { "reads" }
+            text.write_format(f"this {does} `{name}` at elements that other iterations write")
+        }
+        _ => if e.number != 0 { text.write_format(f"cannot write disjointly to `{name}` of type `{ty}`") } else {
+            text.write_format(f"captured variable `{name}` of type `{ty}` is not `Sync` and cannot be shared across `par for` iterations")
+        },
+    }
+    Report.hinted(Code.E0034, text.as_str(), hint.as_str(), span)
 }
 
 pub fn report(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Names) -> Report {
@@ -942,6 +996,45 @@ pub fn report(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Name
             code = Code.E0003
             text.write_format(f"undefined variable `{name}` in closure capture list")
             hint.push_str("check the spelling or declare the binding with `let` / `var`")
+        }
+        Wrong.ParPair => return par_report(e, name, other, ty.as_str(), ty2.as_str(), h, s, all, span),
+        Wrong.ParBounds => return par_report(e, name, other, ty.as_str(), ty2.as_str(), h, s, all, span),
+        Wrong.ParGrain => return par_report(e, name, other, ty.as_str(), ty2.as_str(), h, s, all, span),
+        Wrong.ParBind => return par_report(e, name, other, ty.as_str(), ty2.as_str(), h, s, all, span),
+        Wrong.ParOver => return par_report(e, name, other, ty.as_str(), ty2.as_str(), h, s, all, span),
+        Wrong.ParElement => return par_report(e, name, other, ty.as_str(), ty2.as_str(), h, s, all, span),
+        Wrong.ParPartsCount => return par_report(e, name, other, ty.as_str(), ty2.as_str(), h, s, all, span),
+        Wrong.ParPartsMark => return par_report(e, name, other, ty.as_str(), ty2.as_str(), h, s, all, span),
+        Wrong.ParPartsOf => return par_report(e, name, other, ty.as_str(), ty2.as_str(), h, s, all, span),
+        Wrong.ParPartsFixed => return par_report(e, name, other, ty.as_str(), ty2.as_str(), h, s, all, span),
+        Wrong.ParPartsType => return par_report(e, name, other, ty.as_str(), ty2.as_str(), h, s, all, span),
+        Wrong.ParPartsSend => return par_report(e, name, other, ty.as_str(), ty2.as_str(), h, s, all, span),
+        Wrong.ParChunkSize => return par_report(e, name, other, ty.as_str(), ty2.as_str(), h, s, all, span),
+        Wrong.ParOffsets => return par_report(e, name, other, ty.as_str(), ty2.as_str(), h, s, all, span),
+        Wrong.ParOffsetsBind => return par_report(e, name, other, ty.as_str(), ty2.as_str(), h, s, all, span),
+        Wrong.ParPartsUsed => return par_report(e, name, other, ty.as_str(), ty2.as_str(), h, s, all, span),
+        Wrong.ParReduceSend => return par_report(e, name, other, ty.as_str(), ty2.as_str(), h, s, all, span),
+        Wrong.ParReduceCopy => return par_report(e, name, other, ty.as_str(), ty2.as_str(), h, s, all, span),
+        Wrong.ParNumeric => return par_report(e, name, other, ty.as_str(), ty2.as_str(), h, s, all, span),
+        Wrong.ParOperator => return par_report(e, name, other, ty.as_str(), ty2.as_str(), h, s, all, span),
+        Wrong.ParOperatorTakes => return par_report(e, name, other, ty.as_str(), ty2.as_str(), h, s, all, span),
+        Wrong.ParOperatorKind => return par_report(e, name, other, ty.as_str(), ty2.as_str(), h, s, all, span),
+        Wrong.ParYields => return par_report(e, name, other, ty.as_str(), ty2.as_str(), h, s, all, span),
+        Wrong.ParBreak => return par_report(e, name, other, ty.as_str(), ty2.as_str(), h, s, all, span),
+        Wrong.ParReturn => return par_report(e, name, other, ty.as_str(), ty2.as_str(), h, s, all, span),
+        Wrong.ParTry => return par_report(e, name, other, ty.as_str(), ty2.as_str(), h, s, all, span),
+        Wrong.ParAddress => return par_report(e, name, other, ty.as_str(), ty2.as_str(), h, s, all, span),
+        Wrong.ParShared => return par_report(e, name, other, ty.as_str(), ty2.as_str(), h, s, all, span),
+        Wrong.ParEvery => return par_report(e, name, other, ty.as_str(), ty2.as_str(), h, s, all, span),
+        Wrong.ParOwn => return par_report(e, name, other, ty.as_str(), ty2.as_str(), h, s, all, span),
+        Wrong.ParNoIndex => return par_report(e, name, other, ty.as_str(), ty2.as_str(), h, s, all, span),
+        Wrong.ParStrides => return par_report(e, name, other, ty.as_str(), ty2.as_str(), h, s, all, span),
+        Wrong.ParReaches => return par_report(e, name, other, ty.as_str(), ty2.as_str(), h, s, all, span),
+        Wrong.EnvArgs => text.push_str("`env.args()` takes no arguments"),
+        Wrong.CapturesElement => {
+            code = Code.E0026
+            text.write_format(f"cannot capture `{name}`: it is an element of an `@soa` list, whose fields are in arrays of their own")
+            hint.write_format(f"read the fields that are needed into variables first, as in `let x = {name}.x`, and capture those")
         }
         Wrong.CapturesImmutable => {
             code = Code.E0008
@@ -1674,6 +1767,11 @@ fn loan_report(e: BodyError, all: Names, span: Span) -> Report {
         Wrong.SharesWithClosure => {
             text.write_format(f"exclusivity violation: {source} is used by an argument of this call and also captured by a closure this call can run")
             hint = "use the value through the closure or through the argument, not both"
+        }
+        Wrong.ParShares => {
+            code = Code.E0034
+            text.write_format(f"par for error: the loop body writes {source}, and also uses a view of it that other iterations may be writing to")
+            hint = OF_PAR
         }
         Wrong.TwoClosures => {
             text.write_format(f"exclusivity violation: this call can run two closures that captured {source}, and one of them can change it")

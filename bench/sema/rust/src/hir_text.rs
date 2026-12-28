@@ -32,6 +32,8 @@ struct Writer<'a> {
     count: usize,
     /// The closure whose body `f` is, plus 1.
     body: usize,
+    /// The counter of a `par for` that a local is a copy of.
+    same: HashMap<(usize, usize), usize>,
     /// Whether what a closure captures is a pointer.
     is_ptr: HashMap<(usize, usize), bool>,
 }
@@ -80,7 +82,7 @@ impl<'a> Functions<'a> {
             let text = match texts.get(id) {
                 Some(text) => text.clone(),
                 None if !texts.is_empty() => continue,
-                None => Writer { of: self, id: *id, f, out: String::new(), numbers: HashMap::new(), count: 0, body: 0, is_ptr: HashMap::new() }.function(),
+                None => Writer { of: self, id: *id, f, out: String::new(), numbers: HashMap::new(), count: 0, body: 0, same: HashMap::new(), is_ptr: HashMap::new() }.function(),
             };
             lines.push(format!("{} {}\t{}", if is_std { "std" } else if is_whole { "fn" } else { "instance" }, self.names[id], text));
         }
@@ -113,7 +115,8 @@ impl Writer<'_> {
 
     fn local(&mut self, id: usize) {
         let next = self.count;
-        let number = *self.numbers.entry((self.body, id)).or_insert(next);
+        let of = *self.same.get(&(self.body, id)).unwrap_or(&id);
+        let number = *self.numbers.entry((self.body, of)).or_insert(next);
         self.count = self.count.max(number + 1);
         write!(self.out, "%{number}").expect("a string takes all");
         if number == next {
@@ -198,6 +201,202 @@ impl Writer<'_> {
         self.body = outer;
     }
 
+    /// The `par for` in a block that the checker made around it.
+    fn par_block<'e>(&self, b: &'e HirBlock) -> Option<&'e HirExpr> {
+        let is_made = |s: &HirStmt| match s {
+            HirStmt::Let { local_id, .. } => self.f.locals[*local_id].name.starts_with("__par_"),
+            // What a closure around the loop has captured is lent to it.
+            HirStmt::BindBorrow { local_id, place } => {
+                self.f.locals[*local_id].name.starts_with("__par_") || b.tail.as_ref().is_some_and(|e| e.span == place.span) || b.stmts.iter().any(|s| matches!(s, HirStmt::Let { local_id, .. } if self.f.locals[*local_id].name.starts_with("__par_")))
+            }
+            _ => false,
+        };
+        if !is_made(b.stmts.first()?) {
+            return None;
+        }
+        let values = b.stmts.iter().filter_map(|s| if let HirStmt::Let { value, .. } = s { Some(value) } else { None });
+        b.tail.as_deref().into_iter().chain(values).find(|e| matches!(e.kind, HirExprKind::ParFor { .. }))
+    }
+
+    /// `(par_for START END or KIND LIST.., GRAIN INIT OPERATOR [CAPTURES] STRIDES {BODY}`, without what the checker adds to it.
+    fn par_for(&mut self, e: &HirExpr, around: &[HirStmt]) {
+        use HirExprKind as K;
+        let K::ParFor { start, end, grain, env_struct_id, env_fields, env_written, kernel_fn_id, reduce_init, acc_ty, .. } = &e.kind else { unreachable!() };
+        let hir = self.of.hir;
+        let locals = &self.f.locals;
+        let made = |name: &str| {
+            around.iter().find_map(|s| match s {
+                HirStmt::Let { local_id, value } if locals[*local_id].name == name => Some(value),
+                _ => None,
+            })
+        };
+        fn first_place(e: &HirExpr) -> Option<&HirPlace> {
+            match &e.kind {
+                K::Place(p) => Some(p),
+                K::Cast { expr, .. } => first_place(expr),
+                K::Slice { base, .. } => first_place(base),
+                K::Call { args, .. } => args.iter().find_map(|a| match a {
+                    HirArg::Value(e) => first_place(e),
+                    HirArg::Inout(p) => Some(p),
+                }),
+                _ => None,
+            }
+        }
+        let kernel = &hir.functions[*kernel_fn_id];
+        let HirStmt::For { var_local: counter, body, .. } = kernel.body.stmts.iter().find(|s| matches!(s, HirStmt::For { .. })).expect("the loop") else { unreachable!() };
+        // The statements that the checker puts in front have the place of the whole loop.
+        let is_made = |s: &&HirStmt| match s {
+            HirStmt::Let { value, .. } => value.span == e.span,
+            HirStmt::BindBorrow { place, .. } => place.span == e.span,
+            HirStmt::Expr(of) => of.span == e.span,
+            _ => false,
+        };
+        let prefix = body.stmts.iter().take_while(is_made).count();
+        self.out.push_str("(par_for");
+        let names: Vec<&str> = hir.structs[*env_struct_id].fields.iter().map(|f| f.0.as_str()).collect();
+        if let Some(base) = made("__par_cbase") {
+            let offsets = made("__par_offs");
+            self.out.push_str(if offsets.is_some() { " offsets " } else { " chunks " });
+            self.lent(first_place(base).expect("a variable"), around, None);
+            self.out.push(' ');
+            let size = offsets.or(made("__par_csize")).expect("one of them");
+            match &size.kind {
+                K::Slice { base, start: None, end: None } => self.of_lent(base, around),
+                K::Call { args, .. } if offsets.is_some() && size.span == args.first().map_or(size.span, |a| if let HirArg::Value(e) = a { e.span } else { size.span }) && !args.is_empty() => {
+                    let HirArg::Value(list) = &args[0] else { unreachable!() };
+                    self.of_lent(list, around);
+                }
+                _ => self.expr(size),
+            }
+        } else if kernel.locals[*counter].name == "__par_i" {
+            self.out.push_str(" elements ");
+            match made("__par_list") {
+                Some(value) => self.expr(value),
+                None => {
+                    let place = first_place(end).cloned().unwrap_or_else(|| {
+                        let of = body.stmts[..prefix].iter().rev().find_map(|s| match s {
+                            HirStmt::BindBorrow { place, .. } | HirStmt::Let { value: HirExpr { kind: K::Place(place), .. }, .. } => Some(place),
+                            _ => None,
+                        });
+                        let HirPlaceKind::Index { base, .. } = &of.expect("the element").kind else { unreachable!() };
+                        let HirPlaceKind::Local(id) = base.kind else { unreachable!() };
+                        let K::AddrOfLocal(id) = env_fields[id - 2].kind else { unreachable!() };
+                        HirPlace { kind: HirPlaceKind::Local(id), ty: base.ty.clone(), span: end.span }
+                    });
+                    self.lent(&place, around, Some(end.span));
+                }
+            }
+        } else {
+            for (bound, name) in [(start, "__par_start"), (end, "__par_end")] {
+                self.out.push(' ');
+                self.expr(made(name).unwrap_or(bound));
+            }
+        }
+        self.out.push(' ');
+        match grain.as_deref() {
+            None => self.out.push('_'),
+            Some(HirExpr { kind: K::Cast { expr, .. }, span, .. }) if *span == expr.span && expr.ty == Ty::Usize => self.expr(expr),
+            Some(e) => self.expr(e),
+        }
+        self.out.push(' ');
+        let is_custom = matches!((acc_ty, &e.ty), (Some(Ty::Tuple(_)), _)) && matches!(reduce_init.as_deref(), Some(HirExpr { kind: K::TupleLit(p), .. }) if matches!(p[0].kind, K::BoolLit(true)) && p[0].span == p[1].span);
+        match reduce_init.as_deref() {
+            None => self.out.push('_'),
+            Some(HirExpr { kind: K::TupleLit(parts), .. }) if is_custom => self.expr(&parts[1]),
+            Some(e) => self.expr(e),
+        }
+        if is_custom {
+            match made("__par_op") {
+                Some(op) => {
+                    self.out.push(' ');
+                    self.expr(op);
+                }
+                None => self.out.push_str(" function"),
+            }
+        }
+        self.out.push_str(" [");
+        let (outer, inner) = (self.body, usize::MAX - *kernel_fn_id);
+        for (i, field) in env_fields.iter().enumerate().filter(|(i, _)| !names[*i].starts_with('_')) {
+            let is_ptr = matches!(field.kind, K::AddrOfLocal(_));
+            let ty = self.of.types.text(match &field.ty {
+                Ty::CapturePtr { ty, .. } if is_ptr => ty,
+                ty => ty,
+            });
+            let number = self.count;
+            self.count += 1;
+            self.numbers.insert((inner, i + 2), number);
+            let how = if !is_ptr { "copy" } else if env_written[i] { "inout" } else { "let" };
+            write!(self.out, "{how} %{number}:{ty} = (").expect("a string takes all");
+            let place = match &field.kind {
+                K::AddrOfLocal(id) => HirPlace { kind: HirPlaceKind::Local(*id), ty: field.ty.clone(), span: e.span },
+                K::Place(p) => p.clone(),
+                _ => unreachable!("a variable"),
+            };
+            self.lent_number(&place, around);
+            self.out.push_str("); ");
+        }
+        let checks = around.iter().skip_while(|s| !matches!(s, HirStmt::Let { local_id, .. } if locals[*local_id].name == "__par_end")).filter(|s| matches!(s, HirStmt::Expr(_))).count();
+        write!(self.out, "] {checks} {{").expect("a string takes all");
+        let f = std::mem::replace(&mut self.f, kernel);
+        self.body = inner;
+        for s in &body.stmts[..prefix] {
+            if let HirStmt::Let { local_id, value: HirExpr { kind: K::Cast { expr, .. }, .. } } = s
+                && matches!(expr.kind, K::Place(HirPlace { kind: HirPlaceKind::Local(id), .. }) if id == *counter)
+            {
+                self.same.insert((inner, *local_id), *counter);
+            }
+        }
+        let mut value = None;
+        for s in &body.stmts[prefix..] {
+            if let HirStmt::Let { local_id, value: v } = s
+                && kernel.locals[*local_id].name == "__rval"
+            {
+                value = Some(v);
+                break;
+            }
+            self.stmt(s);
+            self.out.push_str("; ");
+        }
+        if let Some(e) = value.or(body.tail.as_deref()) {
+            self.expr(e);
+        }
+        self.out.push('}');
+        self.f = f;
+        self.body = outer;
+    }
+
+    /// The number of a variable, which can be one that a closure around it captured.
+    fn lent_number(&mut self, p: &HirPlace, around: &[HirStmt]) {
+        let found = around.iter().find_map(|s| match (s, &p.kind) {
+            (HirStmt::BindBorrow { local_id, place }, HirPlaceKind::Local(id)) if local_id == id => Some(place),
+            _ => None,
+        });
+        let p = found.unwrap_or(p);
+        match self.captured(p) {
+            Some(i) => {
+                let number = self.numbers[&(self.body, CAPTURED + i)];
+                write!(self.out, "%{number}").expect("a string takes all");
+            }
+            None => {
+                let HirPlaceKind::Local(id) = p.kind else { unreachable!("a variable") };
+                self.local(id);
+            }
+        }
+    }
+
+    fn lent(&mut self, p: &HirPlace, around: &[HirStmt], span: Option<ks_syntax::Span>) {
+        self.out.push('(');
+        self.lent_number(p, around);
+        self.end(&p.ty, span.unwrap_or(p.span));
+    }
+
+    fn of_lent(&mut self, e: &HirExpr, around: &[HirStmt]) {
+        match &e.kind {
+            HirExprKind::Place(p) if matches!(p.kind, HirPlaceKind::Local(_)) => self.lent(p, around, None),
+            _ => self.expr(e),
+        }
+    }
+
     /// The call of a value that is no plain function.
     fn call_value(&mut self, callee: &HirPlace) {
         self.out.push_str("(call_value ");
@@ -259,6 +458,7 @@ impl Writer<'_> {
             HirStmt::Hold { place, part } => {
                 self.out.push_str("hold ");
                 match part {
+                    HoldPart::Changes => self.out.push_str("changes "),
                     HoldPart::Len => self.out.push_str("len "),
                     HoldPart::Elements => self.out.push_str("elements "),
                     HoldPart::OtherElements(local) => {
@@ -585,6 +785,11 @@ impl Writer<'_> {
                     self.expr(&arm.body);
                 }
             }
+            K::Block(b) if self.par_block(b).is_some() => {
+                let of = self.par_block(b).expect("was there");
+                self.par_for(of, &b.stmts);
+            }
+            K::ParFor { .. } => self.par_for(e, &[]),
             K::Block(b) => {
                 self.out.push_str("(block ");
                 self.block_value(b, &e.ty);
@@ -604,7 +809,7 @@ impl Writer<'_> {
             K::Continue { .. } => self.out.push_str("(continue"),
             // Of later jobs: what std does with closures, and `Simd`. The name alone, so that KS cannot be the same by chance.
             K::AddrOfLocal(_)
-            | K::ParFor { .. } | K::VectorFor { .. } | K::SimdOp { .. } | K::SimdLoad { .. } | K::SimdStore { .. } => {
+            | K::VectorFor { .. } | K::SimdOp { .. } | K::SimdLoad { .. } | K::SimdStore { .. } => {
                 write!(self.out, "(later {}", snake(&e.kind)).expect("a string takes all");
             }
         }

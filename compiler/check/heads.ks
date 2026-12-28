@@ -185,6 +185,8 @@ pub type Heads {
     pub open_forms: usize,
     // The open row has parameters, or something that asked for it does: then no type is made for it.
     pub is_loose: bool,
+    // The head that is made is wrong, and only its types are needed: nothing is said about what they lack.
+    pub is_wrong_head: bool,
     pub second_class: List[Answer],
     pub sizes: List[Size],
     pub drops: List[Answer],
@@ -250,6 +252,7 @@ impl Heads {
             open: 0,
             open_forms: 0,
             is_loose: false,
+            is_wrong_head: false,
             second_class: List.new(),
             sizes: List.new(),
             drops: List.new(),
@@ -320,6 +323,7 @@ impl Heads {
                 }
             }
             if row.kind == NodeKind.Impl { self.check_impl(s, id) }
+            self.check_callable(s, id)
             // Rust puts the derived impls behind the rest of a module.
             if id + 1 == self.count() || self.decls.rows[checked id.to_usize() + 1].file != row.file { self.check_derived(s, row.file) }
         }
@@ -683,9 +687,17 @@ impl Heads {
                 _ => Err(Fail.Open),
             },
         }
+        var state = state_of(made)
+        // A call still finds its type arguments and what they lack.
+        if state == State.Wrong && is_by_bounds && row.kind == NodeKind.Fn && !self.is_wrong_head {
+            self.parts.truncate(base)
+            self.is_wrong_head = true
+            let types = self.signature(s, s.file(which), Place(row: id, module: module, part: part, is_shown: false, is_form: false), decl)
+            self.is_wrong_head = false
+            if types.is_err() { self.parts.truncate(base) }
+        }
         self.is_loose = is_loose
         self.by = by
-        var state = state_of(made)
         if state == State.Right { state = self.needs }
         self.needs = needs
         let start = self.lists.len()
@@ -760,6 +772,21 @@ impl Heads {
         let at = self.spot(s, id)
         let first = s.file(at.which).tree.inside(at.part, at.decl).0
         !decls.is_self(s.file(at.which).tree.node(at.part, s.file(at.which).tree.number(at.part, first)).kind)
+    }
+
+    // Whether nothing can call it, as it takes both functions and values.
+    pub fn is_uncallable(self, s: Sources, id: u32) -> bool {
+        self.decls.rows[checked id.to_usize()].kind == NodeKind.Fn && self.value_params(s, id) > 0 && self.fn_params(s, id) > 0 && !self.is_of_trait(s, id)
+    }
+
+    fn check_callable(inout self, s: Sources, id: u32) {
+        if !self.is_uncallable(s, id) { return }
+        let row = self.decls.rows[checked id.to_usize()]
+        let at = Place(row: id, module: self.decls.module(row), part: self.spot(s, id).part, is_shown: true, is_form: false)
+        let _ = self.fail(s, at, if self.takes_fn_without_self(s, id) { ErrorKind.TakesFn } else { ErrorKind.TakesBoth }, NONE, row.name, NONE, types.ERROR)
+        self.results[checked id.to_usize()].state = State.Wrong
+        // A free function keeps its name.
+        if row.owner != NONE { self.decls.mark(id, decls.WRONG) }
     }
 
     // Whether it is a member of a trait or of an impl of one.

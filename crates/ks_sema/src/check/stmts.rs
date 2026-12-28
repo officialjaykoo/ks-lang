@@ -332,40 +332,15 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             }
             StmtKind::Assign { target, op, value } => {
                 // Check if target is rooted at a virtual SoA element binding (`for p in ps` / `m.with_mut`).
-                let soa_root_mut = {
-                    let mut cur = target;
-                    loop {
-                        match &cur.kind {
-                            ExprKind::Field { base, .. }
-                            | ExprKind::TupleIndex { base, .. }
-                            | ExprKind::Index { base, .. } => cur = base,
-                            ExprKind::Ident(name) => {
-                                break self.lookup_local(name).and_then(|id| {
-                                    self.soa_elem_bindings
-                                        .get(&id)
-                                        .map(|(_, _, is_mut)| (id, *is_mut))
-                                });
-                            }
-                            _ => break None,
-                        }
-                    }
-                };
-                if let Some((soa_lid, false)) = soa_root_mut {
-                    return Err(err(
-                        format!(
-                            "cannot mutate through read-only iterator binding `{}`",
-                            self.locals[soa_lid].name
-                        ),
-                        target.span,
-                    ));
-                }
-                let is_soa_mut_write = matches!(soa_root_mut, Some((_, true)));
+                self.check_not_read_only_element(target, target.span)?;
+                let is_soa_mut_write = self.element_of(target) == Some(true);
                 let is_plain_assign = !is_soa_mut_write && *op == AssignOp::Assign;
                 let is_direct_reinit = is_plain_assign && matches!(target.kind, ExprKind::Ident(_));
                 let is_field_reinit =
                     is_plain_assign && matches!(target.kind, ExprKind::Field { .. } | ExprKind::TupleIndex { .. });
                 let place = self.check_place_inner(target, !(is_direct_reinit || is_field_reinit))?;
                 self.check_place_writable(&place, target, target.span)?;
+                self.check_in_place_change(&place, target.span)?;
                 let root = place_root_local(&place);
                 if is_field_reinit {
                     self.check_field_target(&place, target.span)?;
@@ -771,6 +746,15 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 if let Some(id) = self.lookup_local(name) {
                     if self.broken.contains(&id) {
                         return Err(reported());
+                    }
+                    if self.soa_mut_iter_bindings.contains_key(&id) {
+                        let mut e = err(
+                            format!("`{name}` stands for an element of an `@soa` list, which is in no place as a whole: only its `with_mut` and `with_ref` can be used"),
+                            expr.span,
+                        );
+                        e.code = "E0037";
+                        e.hint = Some(format!("write `{name}.with_mut(fn(inout x) {{ ... x.field ... }})` here"));
+                        return Err(e);
                     }
                     if let Some((list_place, idx_local, _)) = self.soa_elem_bindings.get(&id).cloned()
                     {

@@ -23,7 +23,12 @@ pub(super) struct CaptureBinding {
     pub(super) root: CaptureRoot,
 }
 
-enum CaptureKind {
+pub(super) enum CapSource {
+    Local(usize),
+    Parent(CaptureBinding),
+}
+
+pub(super) enum CaptureKind {
     Inout,
     /// Taken into the closure: moved, or copied if `copies`.
     Move { copies: bool },
@@ -58,6 +63,82 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             exp_ret,
             span,
         )
+    }
+
+    /// What `&x` or `move x` in a capture list takes, and from where.
+    pub(super) fn check_capture(&mut self, cap: &ClosureCapture) -> Result<(CapSource, Ty, CaptureKind), SemaError> {
+        if let Some(outer_id) = self.lookup_local(&cap.name) {
+            if self.broken.contains(&outer_id) {
+                return Err(super::recover::reported());
+            }
+            self.check_has_place(outer_id, cap.span)?;
+            self.check_not_moved(outer_id, cap.span)?;
+            let var_ty = self.locals[outer_id].ty.clone();
+            let kind = match cap.mode {
+                CaptureMode::Inout => {
+                    if !self.locals[outer_id].mutable {
+                        return Err(err(
+                            format!(
+                                "cannot capture immutable `{}` by `&` (declare it with `var`)",
+                                cap.name
+                            ),
+                            cap.span,
+                        ));
+                    }
+                    CaptureKind::Inout
+                }
+                CaptureMode::Move => {
+                    self.check_can_move(outer_id, cap.span)?;
+                    // `move` is also how a closure gets its own copy of a `Copy` value.
+                    CaptureKind::Move { copies: self.mono.ty_is_copy(&var_ty) && !self.is_exclusive(&var_ty) }
+                }
+            };
+            Ok((CapSource::Local(outer_id), var_ty, kind))
+        } else if let Some(parent_cb) = self.capture_map.get(&cap.name).cloned() {
+            let var_ty = parent_cb.ty.clone();
+            let kind = match cap.mode {
+                CaptureMode::Inout => {
+                    if !parent_cb.mutable && !parent_cb.is_ptr && self.mono.closures[self.body_id - 1].is_frozen {
+                        return Err(self.frozen_capture_error(&cap.name, cap.span));
+                    }
+                    if !parent_cb.mutable {
+                        return Err(err(
+                            format!(
+                                "cannot capture immutable `{}` by `&` (declare it with `var`)",
+                                cap.name
+                            ),
+                            cap.span,
+                        ));
+                    }
+                    CaptureKind::Inout
+                }
+                CaptureMode::Move => {
+                    if parent_cb.is_ptr {
+                        return Err(err(
+                            format!("cannot move out of borrowed capture `{}`", cap.name),
+                            cap.span,
+                        ));
+                    }
+                    if !self.mono.ty_is_copy(&var_ty) {
+                        let e = err(
+                            format!(
+                                "cannot move non-Copy captured value `{}` out of enclosing closure; call `.copy()`",
+                                cap.name
+                            ),
+                            cap.span,
+                        );
+                        return Err(self.or_derive_copy(e, &var_ty));
+                    }
+                    CaptureKind::Move { copies: true }
+                }
+            };
+            Ok((CapSource::Parent(parent_cb), var_ty, kind))
+        } else {
+            Err(err(
+                format!("undefined variable `{}` in closure capture list", cap.name),
+                cap.span,
+            ))
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -120,89 +201,14 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             explicit_map.insert(cap.name.clone(), (cap.mode, cap.span));
         }
 
-        enum CapSource {
-            Local(usize),
-            Parent(CaptureBinding),
-        }
-
         let mut cap_specs: Vec<(String, CapSource, Ty, CaptureKind, Span)> = Vec::new();
         let mut seen_caps: HashSet<String> = HashSet::new();
 
         // Explicit captures first (preserves declaration order).
         for cap in captures {
-            if let Some(outer_id) = self.lookup_local(&cap.name) {
-                if self.broken.contains(&outer_id) {
-                    return Err(super::recover::reported());
-                }
-                self.check_not_moved(outer_id, cap.span)?;
-                let var_ty = self.locals[outer_id].ty.clone();
-                let kind = match cap.mode {
-                    CaptureMode::Inout => {
-                        if !self.locals[outer_id].mutable {
-                            return Err(err(
-                                format!(
-                                    "cannot capture immutable `{}` by `&` (declare it with `var`)",
-                                    cap.name
-                                ),
-                                cap.span,
-                            ));
-                        }
-                        CaptureKind::Inout
-                    }
-                    CaptureMode::Move => {
-                        self.check_can_move(outer_id, cap.span)?;
-                        // `move` is also how a closure gets its own copy of a `Copy` value.
-                        CaptureKind::Move { copies: self.mono.ty_is_copy(&var_ty) && !self.is_exclusive(&var_ty) }
-                    }
-                };
-                seen_caps.insert(cap.name.clone());
-                cap_specs.push((cap.name.clone(), CapSource::Local(outer_id), var_ty, kind, cap.span));
-            } else if let Some(parent_cb) = self.capture_map.get(&cap.name).cloned() {
-                let var_ty = parent_cb.ty.clone();
-                let kind = match cap.mode {
-                    CaptureMode::Inout => {
-                        if !parent_cb.mutable && !parent_cb.is_ptr && self.mono.closures[self.body_id - 1].is_frozen {
-                            return Err(self.frozen_capture_error(&cap.name, cap.span));
-                        }
-                        if !parent_cb.mutable {
-                            return Err(err(
-                                format!(
-                                    "cannot capture immutable `{}` by `&` (declare it with `var`)",
-                                    cap.name
-                                ),
-                                cap.span,
-                            ));
-                        }
-                        CaptureKind::Inout
-                    }
-                    CaptureMode::Move => {
-                        if parent_cb.is_ptr {
-                            return Err(err(
-                                format!("cannot move out of borrowed capture `{}`", cap.name),
-                                cap.span,
-                            ));
-                        }
-                        if !self.mono.ty_is_copy(&var_ty) {
-                            let e = err(
-                                format!(
-                                    "cannot move non-Copy captured value `{}` out of enclosing closure; call `.copy()`",
-                                    cap.name
-                                ),
-                                cap.span,
-                            );
-                            return Err(self.or_derive_copy(e, &var_ty));
-                        }
-                        CaptureKind::Move { copies: true }
-                    }
-                };
-                seen_caps.insert(cap.name.clone());
-                cap_specs.push((cap.name.clone(), CapSource::Parent(parent_cb), var_ty, kind, cap.span));
-            } else {
-                return Err(err(
-                    format!("undefined variable `{}` in closure capture list", cap.name),
-                    cap.span,
-                ));
-            }
+            let (src, ty, kind) = self.check_capture(cap)?;
+            seen_caps.insert(cap.name.clone());
+            cap_specs.push((cap.name.clone(), src, ty, kind, cap.span));
         }
 
         // Implicit read-only (`let`) captures for any remaining outer locals or parent captures used in the body.
@@ -214,6 +220,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 if self.broken.contains(&outer_id) {
                     return Err(super::recover::reported());
                 }
+                self.check_has_place(outer_id, span)?;
                 self.check_not_moved(outer_id, span)?;
                 let var_ty = self.locals[outer_id].ty.clone();
                 let kind = if self.mono.ty_is_copy(&var_ty) && !var_ty.is_aggregate() {
@@ -568,6 +575,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             body_id: closure_id + 1,
             soa_elem_bindings: HashMap::new(),
             soa_mut_iter_bindings: HashMap::new(),
+            in_place: None,
             uses_broken: Default::default(),
             broken: Default::default(),
             forgiven: Default::default(),

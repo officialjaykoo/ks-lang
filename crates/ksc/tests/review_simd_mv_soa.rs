@@ -378,3 +378,55 @@ fn main() {
         }
     }
 }
+
+const FLAT: &str = r#"
+@soa
+@derive(Copy)
+type Flat { x: i64, a: Array[i64, 2] }
+fn make() -> List[Flat] {
+    var ps = List[Flat].new()
+    for i in 0..5 { ps.push(Flat(x: 5 - i, a: [i, 2])) }
+    ps
+}
+"#;
+
+#[test]
+fn closures_on_soa_elements_have_their_captures() {
+    let src = format!("{FLAT}{}", r#"
+fn main() {
+    var ps = make()
+    var n = 0
+    let k = 2
+    let name = "abc".to_string()
+    for m in ps.iter_mut() {
+        let first = m.with_mut(fn[&n](inout p) {
+            p.x *= k
+            n += p.x
+            p.a[checked 0]
+        })
+        assert(first < 5)
+    }
+    for m in ps.iter_mut() { m.with_mut(fn[move k](inout p) { p.x += k }) }
+    ps.sort_by_key(fn[move name](p) => p.x + name.byte_len().wrapping_to_i64())
+    assert(n == 30 && ps[checked 0].x == 4 && ps[checked 0].a[checked 0] == 4)
+}
+"#);
+    run_ok("soa_closure_captures", &src, &[]);
+}
+
+#[test]
+fn closures_on_soa_elements_are_checked_like_others() {
+    let cases = [
+        ("for m in ps.iter_mut() { m.with_mut(fn(inout p) { n += p.x }) }", "cannot mutate `n` in a closure that captured it read-only"),
+        ("for m in ps.iter_mut() { m.with_mut(fn(inout p) { p.x = 3\nreturn }) }", "`return` cannot leave a closure"),
+        ("for m in ps.iter_mut() { m.with_mut(fn(inout p) { if p.x > 2 { break } }) }", "`break` outside of a loop"),
+        ("for m in ps.iter_mut() { m.with_ref(fn(p) { inc(&p.x) }) }", "cannot mutate through read-only iterator binding `p`"),
+        ("for m in ps.iter_mut() { let k = m\nk.with_mut(fn(inout p) { p.x = 1 }) }", "`m` stands for an element of an `@soa` list"),
+        ("let v = ps[checked 0].a[..]\nps.sort_by_key(fn(p) => p.x)\nassert(v[checked 0] == 0)", "use of `v` after `ps` changed"),
+        ("for p in ps { ps.sort_by_key(fn(q) => q.x) }", "but `ps` changed during the loop"),
+    ];
+    for (body, expected) in cases {
+        let src = format!("{FLAT}fn inc(inout x: i64) {{ x += 1 }}\nfn main() {{\nvar ps = make()\nvar n = 0\n{body}\n}}\n");
+        check_fails("soa_closure", &src, expected);
+    }
+}

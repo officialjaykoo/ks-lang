@@ -659,6 +659,7 @@ impl Checker {
         } else {
             if (name == names.MAIN && module == 1) || h.has_attribute(s, row, names.TEST) { return Err(self.wrong_name(Wrong.ProgramStart, node, name)) }
             if s.file(at.which).tree.number(at.part, at.decl.b) & tree.UNSAFE != 0 && !is_unsafe { return Err(self.wrong_name(Wrong.UnsafeCall, node, name)) }
+            if h.is_uncallable(s, row) { return Err(Fail.Reported) }
             let (written, hidden) = h.own_params(s, row)
             if written + hidden + h.value_params(s, row) + h.fn_params(s, row) > 0 { return self.call_generic(&h, s, f, id, row, named, from, count, want) }
             if !h.is_alone(s, row) { return Err(Fail.Open) }
@@ -694,7 +695,8 @@ impl Checker {
             return Err(self.wrong_count(Wrong.ArgCount, node, named.name, params, count))
         }
         let state = h.ask(s, row)
-        if state != State.Right && state != State.NoViews { return Err(Fail.Open) }
+        if state == State.Wrong && h.of(row).is_empty() { return Err(Fail.Reported) }
+        if state != State.Right && state != State.NoViews && state != State.Wrong { return Err(Fail.Open) }
         let base = self.waiting.len()
         let of = TypeArgs(row: row, skip: 0, name: name, wrong: Wrong.FnTypeArgs, unknown: Wrong.UnknownFnArg, owner: NONE)
         let by = Subst(module: h.decls.module(h.decls.rows[checked row.to_usize()]), row: NONE, of: NONE, of_trait: NONE, this: NONE, imp: NONE, method: row, other: NONE, own: NONE)
@@ -704,8 +706,8 @@ impl Checker {
         for i in 0..h.pool.list(h.pool.item(own.0)).len() { h.pool.push(h.pool.list(h.pool.item(own.0))[checked i]) }
         let callee = h.pool.end(Kind.FnItem, row)
         h.check_args(s, self.place(), id, row, callee)?
+        if state == State.Wrong { return Err(Fail.Reported) }
         self.note_use(&h, s, callee)
-        self.note_std(h, row, own.0)
         // With a view the types of the function can be wrong.
         let has_view = self.lends(&h, s, own.0, written + hidden)?
         if has_view { self.check_lent(&h, s, row, own.0, Subst(module: by.module, row: NONE, of: NONE, of_trait: NONE, this: NONE, imp: NONE, method: row, other: NONE, own: own.0))? }
@@ -738,11 +740,6 @@ impl Checker {
             if h.has_param(ty) && kind != Kind.Param { return Err(Fail.Open) }
         }
         Ok(())
-    }
-
-    // Keeps in mind that std gets one of the type parameters around.
-    pub fn note_std(inout self, h: Heads, row: u32, ty: u32) {
-        if h.decls.module(h.decls.rows[checked row.to_usize()]) == STD && h.has_param(ty) { self.asks_std = true }
     }
 
     // The arguments for the type parameters of a function, as a tuple, and where what `PEEKED` says waits, or `NONE`. `by` is what stands

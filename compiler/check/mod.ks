@@ -46,6 +46,7 @@ use check.loan_calls
 use check.loans.Loans
 use check.moves
 use check.moves.Moves
+use check.parallel
 use check.same
 use check.stmts
 use check.types
@@ -80,6 +81,8 @@ pub comptime let IN_PEEK: u32 = 8
 pub comptime let IN_BRANCH: u32 = 16
 // The code runs at compile time, and is no part of the function around it.
 pub comptime let IN_EARLY: u32 = 32
+// The body of a `par for`, and not a closure in it.
+pub comptime let IN_PAR: u32 = 64
 
 // A variable of the open blocks, for the check that it is read.
 @derive(Copy)
@@ -143,8 +146,6 @@ pub type Bodies {
     pub about: Set[u64],
     // Values that a `match` leaves out, for its error: see `matches`.
     pub missing: List[u32],
-    // The rows of functions whose head may still have an error, by what the body calls.
-    pub ask_std: Set[u32],
     // The uses of functions with values as arguments, in all bodies.
     pub wanted: List[u32],
     pub instances: Instances,
@@ -164,7 +165,7 @@ impl Bodies {
     pub fn new(count: usize) -> Bodies {
         Bodies(
             errors: List.new(), states: List[BodyState].filled(count, BodyState.Unchecked), numbers: List[u32].filled(count, NONE), bodies: List.new(),
-            about: Set.new(), missing: List.new(), ask_std: Set.new(), wanted: List.new(), instances: Instances.new(), marked: List.new(),
+            about: Set.new(), missing: List.new(), wanted: List.new(), instances: Instances.new(), marked: List.new(),
         )
     }
 }
@@ -275,9 +276,9 @@ pub type Checker {
     pub outer: List[(u32, u32)],
     // The regions that it opens.
     pub opened: List[Opened],
+    // The first and last token of a `par for` while its body is checked, for errors about all of it.
+    pub whole: Option[(u32, u32)],
     pub is_open: bool,
-    // The body calls a function of std with a type parameter. That can need more than the bounds say, which is an error of the head.
-    pub asks_std: bool,
     // The body is that of an instance, so the generic one is right.
     pub is_again: bool,
     // The body has types or values that are others in each instance, and whether it is checked with these.
@@ -346,7 +347,6 @@ pub fn check_one(inout c: Checker, inout h: Heads, s: Sources, id: u32) {
     note_facts(&h, c.body, id)
     let state = if c.is_open { BodyState.Open } else if is_right { BodyState.Right } else { BodyState.Wrong }
     h.code.states[checked id.to_usize()] = state
-    if c.asks_std { let _ = h.code.ask_std.insert(id) }
     c.hand_over(&h)
     if state != BodyState.Right { return }
     h.code.numbers[checked id.to_usize()] = h.code.bodies.len().wrapping_to_u32()
@@ -407,9 +407,8 @@ impl Checker {
             starts_once: false,
             runs_once: false,
             first_inner: 0,
-            outer: List.new(), opened: List.new(),
+            outer: List.new(), opened: List.new(), whole: None,
             is_open: false,
-            asks_std: false,
             is_again: false,
             varies: false,
             is_instance: false,
@@ -443,8 +442,8 @@ impl Checker {
         self.runs_once = false
         self.outer.clear()
         self.opened.clear()
+        self.whole = None
         self.is_open = false
-        self.asks_std = false
         self.pending = None
         self.standing = (NONE, NONE)
     }
@@ -528,7 +527,7 @@ impl Checker {
         self.end_function()
         if !is_right || self.is_open || self.module == STD || (self.check_moves(&h, s) && self.check_loans(&h, s)) { return is_right }
         // The errors in the instances that it needs do not depend on its own ones.
-        if h.is_alone(s, self.body.row) { for node in self.body.nodes { if node.op == Op.Call || node.op == Op.Function { h.code.wanted.push(node.a) } } }
+        if h.is_alone(s, self.body.row) { for item in self.body.called().into_iter() { h.code.wanted.push(item) } }
         false
     }
 
