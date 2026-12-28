@@ -96,9 +96,9 @@ pub fn push_reports(inout of_bodies: Bodies, of_impls: Coherence, h: Heads, s: S
                     continue
                 }
                 let at = h.spot(s, row)
-                if h.says_broken(all, s.file(at.which).text(at.part, e.from, e.to, all)) { continue }
+                if h.uses_broken(s.file(at.which), at.part, e.from, e.to, all) { continue }
             }
-            found.push((made, if e.kind == Wrong.Undefined { e.name * 2 } else if e.kind == Wrong.Immutable || e.kind == Wrong.ImmutableTarget || e.kind == Wrong.ImmutableReceiver || e.kind == Wrong.CapturesImmutable || e.kind == Wrong.PassedOn { e.name * 2 + 1 } else { names.NO_NAME }))
+            found.push((made, if e.kind == Wrong.Undefined || e.kind == Wrong.CapturesUndefined { e.name * 2 } else if e.kind == Wrong.Immutable || e.kind == Wrong.ImmutableTarget || e.kind == Wrong.ImmutableReceiver || e.kind == Wrong.CapturesImmutable || e.kind == Wrong.PassedOn { e.name * 2 + 1 } else { names.NO_NAME }))
         }
         // The same name once in each function, for each of these mistakes.
         found.sort_by_key(fn(e) => (e.0.span.start, e.0.span.end))

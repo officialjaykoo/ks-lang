@@ -51,7 +51,10 @@ fn has_name(text: &str, names: &HashSet<String>) -> bool {
     let is_end = |c: Option<char>| matches!(c, Some('"' | '.'));
     names.iter().any(|name| {
         text.match_indices(name.as_str())
-            .any(|(at, _)| is_end(text[..at].chars().next_back()) && is_end(text[at + name.len()..].chars().next()))
+            .any(|(at, _)| {
+                let before = &text[..at];
+                is_end(before.chars().next_back()) && is_end(text[at + name.len()..].chars().next()) && !before.ends_with("StrLit(\"")
+            })
     })
 }
 

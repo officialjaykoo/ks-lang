@@ -2128,6 +2128,10 @@ fn take(move x: List[i64]) {}
 fn main() { let xs = List[i64].new()
  while so() { for x in xs { take(move xs)
  break } } }
+=== text_that_names_a_broken_type | E0006 & expected `i64`, found `Str`
+type Row { a: Nope }
+fn f() { let x: i64 = "a Row is" }
+fn main() {}
 === type_named_like_a_part_of_the_compiler | E0006 & expected `Str`, found `usize`
 type Binary { a: Nope }
 fn f(n: usize) { let x: Str = n + 3 }

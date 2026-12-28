@@ -21,6 +21,9 @@ use check.reports
 use check.abilities.is_value
 use check.types
 use check.types.Kind
+use parse.files.File
+use parse.lexer.TokenKind
+use parse.tree
 use parse.tree.NodeKind
 use parse.tree.NONE
 
@@ -243,6 +246,17 @@ impl Heads {
         false
     }
 
+    // Whether tokens `first..=last` name one of them. What a string or a comment says is no use of it.
+    pub fn uses_broken(self, file: File, part: tree.Part, first: u32, last: u32, all: Names) -> bool {
+        if (first | last) & (tree.INNER | tree.PIECE) != 0 { return self.says_broken(all, file.text(part, first, last, all)) }
+        for i in first..last + 1 {
+            let token = file.tokens.list[checked (part.token + i).to_usize()]
+            if token.kind == TokenKind.Ident && self.decls.is_broken(token.value) { return true }
+            if token.kind == TokenKind.FStrLit && self.says_broken(all, file.text(part, i, i, all)) { return true }
+        }
+        false
+    }
+
     // The same for those that can be wrong.
     pub fn says_unsure(self, all: Names, text: Str) -> bool {
         for name in self.unsure.iter() { if has_word(text, all.name(name)) { return true } }
@@ -264,7 +278,7 @@ impl Heads {
             if e.from == HIDDEN || self.is_of_lent(e) || (!self.all_declared && self.is_of_generic(s, e)) { continue }
             if e.from != NONE && !self.decls.broken.is_empty() {
                 let at = self.spot(s, e.row)
-                if self.says_broken(all, s.file(at.which).text(at.part, e.from, e.to, all)) { continue }
+                if self.uses_broken(s.file(at.which), at.part, e.from, e.to, all) { continue }
             }
             let row = self.decls.rows[checked e.row.to_usize()]
             let made = self.report(e, s, all)

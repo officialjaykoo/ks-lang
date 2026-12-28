@@ -270,6 +270,8 @@ pub type Checker {
     pub skips_branch: bool,
     // A statement failed because of an error in another declaration.
     lacks_stmt: bool,
+    // The block of the function.
+    whole_block: u32,
     // The variables that got a new value in such a statement.
     pub left_out: List[u32],
     // The body is that of a closure that several threads may call at once.
@@ -414,6 +416,7 @@ impl Checker {
             uses_broken: false,
             skips_branch: false,
             lacks_stmt: false,
+            whole_block: NONE,
             left_out: List.new(),
             is_frozen: false,
             makes_io: false,
@@ -511,6 +514,7 @@ impl Checker {
             }
         }
         let id = f.tree.number(self.part, decl.b + 3)
+        self.whole_block = id
         let written = self.node(f, id)
         let never = self.body.result == types.NEVER
         let want = if never { types.UNIT } else { self.body.result }
@@ -815,8 +819,8 @@ impl Checker {
             self.is_open = false
             let (errors, of_heads) = (self.errors.len(), h.error_count())
             if !self.stmt_or_recover(&h, s, f, stmt) {
-                // An error in another declaration does not hide the moves of this body.
-                if !self.is_open && self.flags & IN_PEEK == 0 && self.errors.len() == errors && !h.has_error(of_heads, self.body.row) { self.leave_out(f, stmt) } else { failed = true }
+                // An error in another declaration does not hide the moves of this body. What is around an inner block fails with it.
+                if id == self.whole_block && !self.is_open && self.errors.len() == errors && !h.has_error(of_heads, self.body.row) { self.leave_out(f, stmt) } else { failed = true }
                 if self.flags & IN_PEEK != 0 { break }
             }
             // Where a branch was left out, another instance may go on.
@@ -857,7 +861,8 @@ impl Checker {
             let (errors, of_heads) = (self.errors.len(), h.error_count())
             let r = self.owned(&h, s, f, tail, want, mistakes.TYPE)
             if !self.settle(&h, point, r, self.node(f, tail)) {
-                if want != NONE && !self.is_open && self.flags & IN_PEEK == 0 && self.errors.len() == errors && !h.has_error(of_heads, self.body.row) {
+                // An expression around it fails with it.
+                if id == self.whole_block && !self.is_open && self.flags & IN_PEEK == 0 && self.errors.len() == errors && !h.has_error(of_heads, self.body.row) {
                     self.lacks_stmt = true
                     self.leave(scope)
                     self.declared.truncate(declared)
