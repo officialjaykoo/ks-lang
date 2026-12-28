@@ -552,6 +552,7 @@ pub comptime let AS_ARGUMENT: u32 = 2
 impl Checker {
     // Checks the moves of the body, which has no other error. `false` if there is one.
     pub fn check_moves(inout self, inout h: Heads, s: Sources) -> bool {
+        self.flow.is_ready = false
         if !self.body.nodes.iter().any(fn(node) => node.op == Op.Move) { return true }
         let notes = h.notes
         h.notes = false

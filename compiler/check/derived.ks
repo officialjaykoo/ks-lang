@@ -91,9 +91,7 @@ pub fn make(inout c: Checker, inout h: Heads, s: Sources, item: u32) -> Option[B
     c.pending = None
     c.clear()
     if made.is_err() || c.is_open { return None }
-    var body = Body.new(row)
-    swap(&body, &c.body)
-    Some(body)
+    Some(c.body.take())
 }
 
 // The first attribute of a type that derives the trait. `Copy` brings `Copyable` with it, unless that is there too.

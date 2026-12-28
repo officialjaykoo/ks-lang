@@ -343,18 +343,21 @@ pub type Builder {
     successes: List[u32],
     // Whether statements and blocks have entries.
     marks: bool,
+    // Whether `made` is what the loan check of the body needs too.
+    pub is_ready: bool,
     // Of the body of a `par for`: which indexes are those of one iteration.
     pub iter: IterIndex,
 }
 
 impl Builder {
     pub fn new() -> Builder {
-        Builder(made: Accesses.new(), views: Views.new(), cleanups: List.new(), loops: List.new(), receivers: List.new(), current: List.new(), successes: List.new(), marks: false, iter: IterIndex.none())
+        Builder(made: Accesses.new(), views: Views.new(), cleanups: List.new(), loops: List.new(), receivers: List.new(), current: List.new(), successes: List.new(), marks: false, is_ready: false, iter: IterIndex.none())
     }
 
     // Lists the accesses of `body` in `made`.
     pub fn build(inout self, inout h: Heads, s: Sources, body: Body, marks: bool) {
         self.marks = marks
+        self.is_ready = !marks && !self.views.has_regions
         self.made.clear()
         self.views.asks = false
         self.cleanups.clear()

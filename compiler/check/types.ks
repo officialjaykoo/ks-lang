@@ -164,6 +164,7 @@ pub type Item {
 @derive(Copyable)
 pub type Pool {
     items: List[Item],
+    params: List[bool], // of each id: whether a type parameter is in the type
     hashes: List[u32], // of each id, so that growing reads nothing else and most wrong items are seen at once
     slots: List[u32], // ids; a power of two, at most half of them full
     shift: u32, // of a hash, to get a slot
@@ -181,6 +182,7 @@ impl Pool {
     pub fn new() -> Pool {
         var pool = Pool(
             items: List[Item].with_capacity(1024),
+            params: List[bool].with_capacity(1024),
             hashes: List[u32].with_capacity(1024),
             slots: List[u32].filled(2048, ERROR),
             shift: 21,
@@ -190,6 +192,7 @@ impl Pool {
         )
         for id in 0..FIXED_COUNT {
             pool.items.push(Item(kind: Kind.Fixed, a: id, b: 0))
+            pool.params.push(false)
             pool.hashes.push(0)
         }
         pool.extra.push(0)
@@ -341,6 +344,8 @@ impl Pool {
     fn add(inout self, item: Item, hash: u32) -> u32 {
         let id = self.len().wrapping_to_u32()
         assert(id < LOCAL)
+        let has_param = self.finds_param(item)
+        self.params.push(has_param)
         self.items.push(move item)
         self.hashes.push(hash)
         if self.len() * 2 > self.slots.len() {
@@ -350,6 +355,20 @@ impl Pool {
         }
         self.put(id)
         id
+    }
+
+    // Whether a type parameter is in the type. A value has none.
+    pub fn has_param(self, id: u32) -> bool {
+        self.params[checked id.to_usize()]
+    }
+
+    fn finds_param(self, item: Item) -> bool {
+        if is_param(item.kind) { return true }
+        if item.kind == Kind.Array || item.kind == Kind.Simd || item.kind == Kind.Mask { return self.has_param(item.a) || self.has_param(item.b) }
+        if has_type(item.kind) { return self.has_param(item.a) }
+        if number(item.kind) < FIRST_WITH_LIST || number(item.kind) > number(Kind.BoxedFn) { return false }
+        for part in self.list(item) { if self.has_param(part) { return true } }
+        false
     }
 
     // Gives all rows in it new numbers: `rows` has them by the old ones. What is of a row that is gone is no type any more, and its id stays free.

@@ -25,6 +25,7 @@ use check.decls
 use check.decls.Decls
 use check.decls.STD
 use check.head_errors
+use check.instances.Forms
 use check.head_errors.AssocError
 use check.head_errors.ErrorKind
 use check.head_errors.HeadError
@@ -142,6 +143,22 @@ type Members {
     private: u32,
 }
 
+// What the tree says about a row, and is asked for again and again.
+@derive(Copy)
+pub type Facts {
+    pub lang: u32,
+    pub is_second_class: bool,
+    // `None` if the head of the impl around it is not there yet.
+    is_alone: Option[bool],
+    pub own_params: (u32, u32),
+    pub value_params: u32,
+    pub fn_params: u32,
+    pub has_values: bool,
+}
+
+// A program with fewer rows does not ask often enough.
+comptime let MANY_ROWS: usize = 1000
+
 pub type Heads {
     pub decls: Decls,
     pub pool: Pool,
@@ -149,6 +166,10 @@ pub type Heads {
     // By the row of a trait and a type: whether the type has it. See `bounds.ks`.
     pub traits: Map[u64, bool],
     pub results: List[HeadResult],
+    // By row, if the program is large: see `facts_of`.
+    facts: List[Facts],
+    // By type, whether a function that gets a value of it can wait: see `locks.ks`.
+    pub io_givers: Map[u32, bool],
     pub lists: List[u32],
     pub errors: List[HeadError],
     // The errors from here on are those of heads with type parameters. They are not shown if a declaration has an error.
@@ -216,6 +237,7 @@ pub type Heads {
     pub deriving: (u32, u32),
     // The bodies of the check before: see `edits.ks`.
     pub kept: Kept,
+    pub forms: Forms,
     // What other threads found: see `rounds.ks`.
     pub crew: Crew,
 }
@@ -245,6 +267,8 @@ impl Heads {
             impls: Impls.new(),
             traits: Map.new(),
             results: List[HeadResult].filled(count, HeadResult(state: State.New, start: 0, count: 0)),
+            facts: List.new(),
+            io_givers: Map.new(),
             lists: List.new(),
             errors: List.new(),
             first_by_bounds: 0,
@@ -285,6 +309,7 @@ impl Heads {
             early: Early.new(),
             deriving: (NONE, NONE),
             kept: Kept.new(),
+            forms: Forms.new(),
             crew: Crew.new(),
         )
     }
@@ -297,6 +322,8 @@ impl Heads {
             impls: self.impls.copy(),
             traits: self.traits.copy(),
             results: self.results.copy(),
+            facts: self.facts.copy(),
+            io_givers: self.io_givers.copy(),
             lists: self.lists.copy(),
             errors: List.new(),
             first_by_bounds: 0,
@@ -337,6 +364,7 @@ impl Heads {
             early: self.early.for_thread(),
             deriving: self.deriving,
             kept: Kept.new(),
+            forms: Forms.new(),
             crew: Crew.new(),
         )
     }
@@ -362,6 +390,7 @@ impl Heads {
         self.tables.fill(self.decls, all)
         self.note_texts(s, all)
         self.early.is_ready = true
+        self.note_rows(s)
         let first = if s.std.len() < self.decls.files.len() { self.decls.files[checked s.std.len()].first } else { self.count() }
         // A constant that is not known can be wrong.
         var has_open = false
@@ -596,6 +625,44 @@ impl Heads {
 
     // Whether all types are there without a use: there are no parameters, also none for `io: Io`, a function or a value.
     pub fn is_alone(self, s: Sources, id: u32) -> bool {
+        match self.facts_of(id) {
+            Some(facts) => match facts.is_alone {
+                Some(is_alone) => return is_alone,
+                None => {}
+            },
+            None => {}
+        }
+        self.finds_alone(s, id)
+    }
+
+    pub fn facts_of(self, id: u32) -> Option[Facts] {
+        if id.to_usize() < self.facts.len() { Some(self.facts[id.to_usize()]) } else { None }
+    }
+
+    fn note_rows(inout self, s: Sources) {
+        let of_std = if s.std.len() < self.decls.files.len() { self.decls.files[checked s.std.len()].first.to_usize() } else { self.decls.rows.len() }
+        if self.decls.rows.len() - of_std < MANY_ROWS { return }
+        var all = List[Facts].with_capacity(self.decls.rows.len())
+        for id in 0..self.count() {
+            let row = self.decls.rows[checked id.to_usize()]
+            let owner = if row.kind == NodeKind.Impl { id } else { row.owner }
+            let is_known = owner == NONE || self.decls.rows[checked owner.to_usize()].kind != NodeKind.Impl || !self.of(owner).is_empty()
+            let (lang, is_second_class) = self.lang(s, id)
+            let is_fn = row.kind == NodeKind.Fn
+            all.push(Facts(
+                lang: lang,
+                is_second_class: is_second_class,
+                is_alone: if is_known { Some(self.finds_alone(s, id)) } else { None },
+                own_params: self.own_params(s, id),
+                value_params: self.value_params(s, id),
+                fn_params: self.fn_params(s, id),
+                has_values: is_fn && self.has_values(s, id),
+            ))
+        }
+        self.facts = all
+    }
+
+    fn finds_alone(self, s: Sources, id: u32) -> bool {
         let row = self.decls.rows[checked id.to_usize()]
         let which = row.file.to_usize()
         let part = s.file(which).tree.parts[checked self.decls.part(id)]

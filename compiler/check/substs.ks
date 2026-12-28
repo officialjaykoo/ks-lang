@@ -33,26 +33,7 @@ pub type Subst {
 impl Heads {
     // Whether a type parameter is in the type.
     pub fn has_param(self, ty: u32) -> bool {
-        let item = self.pool.item(ty)
-        match item.kind {
-            Kind.Param => true,
-            Kind.Member => true,
-            Kind.Fixed => false,
-            Kind.Slice => self.has_param(item.a),
-            Kind.SliceMut => self.has_param(item.a),
-            Kind.Ptr => self.has_param(item.a),
-            Kind.LetPlace => self.has_param(item.a),
-            Kind.InoutPlace => self.has_param(item.a),
-            Kind.Lent => self.has_param(item.a),
-            Kind.Array => self.has_param(item.a) || self.has_param(item.b),
-            Kind.Simd => self.has_param(item.a) || self.has_param(item.b),
-            Kind.Mask => self.has_param(item.a) || self.has_param(item.b),
-            _ => {
-                if is_value(item.kind) { return false }
-                for part in self.pool.list(item) { if self.has_param(part) { return true } }
-                false
-            }
-        }
+        self.pool.has_param(ty)
     }
 
     // The type with the arguments of `of`, a `Declared` or `FnItem`, for the parameters of its row. `None` if that is not known yet.

@@ -10,6 +10,7 @@
                                                  `compiler/check/hir.ks` has the same, or says that it is open
     python bench/sema/run.py access [MUTANTS]    their access lists
     python bench/sema/run.py threads [PROGRAMS]  1 and 6 threads find the same in these programs of each kind, with all bodies
+    python bench/sema/run.py race                the time to check 52,000 generated lines and `new.ks` with all of `compiler/`: Rust, and KS with 1 and 6 threads
     python bench/sema/run.py edits [PROGRAMS]    after a change, KS checks a program again and from the start: both must say the same
 
 Inputs and helpers are those of `bench/parser/run.py`: each .ks file as the root of a program, with the modules it
@@ -3608,6 +3609,21 @@ def rounds(count):
     sys.exit(1 if wrong else 0)
 
 
+def race():
+    build()
+    os.chdir(parser.ROOT)
+    sides = [('Rust', 'sema-rust', 1), ('KS, 1 thread', 'sema-ks', 1), ('KS, 6 threads', 'sema-ks', 6)]
+    for path in (os.path.join(parser.OUT, 'generated', '50000', 'ks', 'main.ks'), os.path.join(parser.OUT, 'sema-new', 'new.ks')):
+        path = os.path.relpath(path, parser.ROOT).replace('\\', '/')
+        times = {name: [] for name, _, _ in sides}
+        # In turns, so that all of them have the same machine.
+        for _ in range(3):
+            for name, exe, threads in sides:
+                times[name] += map(float, parser.run([parser.exe(exe), 'time', path], env=os.environ | {'KS_THREADS': str(threads)}).split())
+        median = {name: sorted(ts)[len(ts) // 2] for name, ts in times.items()}
+        print(f'{path}: ' + ', '.join(f'{name} {ms:.1f} ms ({median["Rust"] / ms:.1f}x)' for name, ms in median.items()))
+
+
 def edits(count):
     """Changes of `count` small programs, ten each, and of the files of `new.ks` itself. After each one, the check that goes on from the last one has to say what a new one says."""
     build()
@@ -3726,7 +3742,7 @@ def show(c):
 
 
 if __name__ == '__main__':
-    commands = {'compare': compare, 'types': types, 'heads': heads, 'hir': hir, 'access': access, 'edits': lambda count: edits(min(count, 30)), 'threads': lambda count: rounds(min(count, 30))}
+    commands = {'compare': compare, 'types': types, 'heads': heads, 'hir': hir, 'access': access, 'edits': lambda count: edits(min(count, 30)), 'race': lambda _: race(), 'threads': lambda count: rounds(min(count, 30))}
     if len(sys.argv) < 2 or sys.argv[1] not in commands:
         sys.exit(__doc__)
     commands[sys.argv[1]](int(sys.argv[2]) if len(sys.argv) > 2 else 4000)

@@ -45,6 +45,10 @@ comptime let MOST_SETS: usize = 200
 impl Heads {
     // How many parameters of a function are `comptime n: T`.
     pub fn value_params(self, s: Sources, row: u32) -> u32 {
+        match self.facts_of(row) {
+            Some(facts) => return facts.value_params,
+            None => {}
+        }
         if self.decls.rows[checked row.to_usize()].kind != NodeKind.Fn { return 0 }
         let at = self.spot(s, row)
         let (from, count) = s.file(at.which).tree.inside(at.part, at.decl)
@@ -55,6 +59,10 @@ impl Heads {
 
     // Whether one of the arguments of a function, or of the impl around it, is a value or an element of a `Simd`.
     pub fn has_values(self, s: Sources, row: u32) -> bool {
+        match self.facts_of(row) {
+            Some(facts) => return facts.has_values,
+            None => {}
+        }
         if self.value_params(s, row) > 0 || self.has_generic(s, row, NodeKind.ComptimeGeneric) { return true }
         let owner = self.decls.rows[checked row.to_usize()].owner
         owner != NONE && self.has_generic(s, owner, NodeKind.ComptimeGeneric)

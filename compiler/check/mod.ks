@@ -377,9 +377,7 @@ pub fn check_one(inout c: Checker, inout h: Heads, s: Sources, id: u32) {
     c.hand_over(&h)
     if state != BodyState.Right { return }
     h.code.numbers[checked id.to_usize()] = h.code.bodies.len().wrapping_to_u32()
-    var body = Body.new(id)
-    swap(&body, &c.body)
-    h.code.bodies.push(move body)
+    h.code.bodies.push(c.body.take())
 }
 
 // The parameters that `requires` asks something of.
@@ -458,7 +456,7 @@ impl Checker {
     }
 
     pub fn start(inout self, h: Heads, row: u32, which: usize, part: Part) {
-        self.body = Body.new(row)
+        self.body.clear(row)
         self.ends.clear()
         self.which = which
         self.module = h.decls.module(h.decls.rows[checked row.to_usize()])

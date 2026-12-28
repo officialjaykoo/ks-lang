@@ -225,6 +225,35 @@ impl Body {
         Body(row: row, result: 0, params: 0, nodes: List.new(), extra: List.new(), locals: List.new(), facts: List.new(), terms: List.new(), paths: List.new(), kernels: List.new(), asked: List.new(), wanted: List.new(), marked: List.new(), is_settled: false)
     }
 
+    // Empty, for another function. The memory stays.
+    pub fn clear(inout self, row: u32) {
+        self.row = row
+        self.result = 0
+        self.params = 0
+        self.nodes.clear()
+        self.extra.clear()
+        self.locals.clear()
+        self.facts.clear()
+        self.terms.clear()
+        self.paths.clear()
+        self.kernels.clear()
+        self.asked.clear()
+        self.wanted.clear()
+        self.marked.clear()
+        self.is_settled = false
+    }
+
+    // What is in it, in no more memory than that needs. What is left has its memory for the next one.
+    pub fn take(inout self) -> Body {
+        var kernels = List[Body].new()
+        swap(&kernels, &self.kernels)
+        var made = self.copy()
+        swap(&kernels, &made.kernels)
+        let row = self.row
+        self.clear(row)
+        made
+    }
+
     pub fn node(self, id: u32) -> Node {
         self.nodes[checked id.to_usize()]
     }

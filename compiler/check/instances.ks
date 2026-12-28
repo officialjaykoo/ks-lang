@@ -2,9 +2,11 @@
 //
 // A generic body is checked once. Where its form depends on a type with a parameter in it, the check notes what it asked and goes on
 // with the answer of a type that may own something and holds no view: see `hir.Question`. An instance asks again, with its own types. If
-// the answers are the same, its body is the generic one with the types put in. Else the body is checked again with these types,
-// and so is each body of std, which nobody checks by its bounds. All of them write to the pool, so this is a phase of its own behind
-// the check of the bodies.
+// the answers are the same, its body is the generic one with the types put in. Else the body is checked again with these types.
+// All of them write to the pool, so this is a phase of its own behind the check of the bodies.
+//
+// Nobody checks a body of std by its bounds, and it need not be right for all types. The second instance tries: if the body is right with
+// its own parameters as the types, it is used like a generic one of the program, and else each instance checks it: see `Forms`.
 //
 // What an instance can do wrong is what no bound says: a view where none can be, or a function that needs itself with larger types
 // each time (E0064). The last one is also looked for in functions that nothing uses.
@@ -304,6 +306,13 @@ pub fn make(inout c: Checker, inout h: Heads, s: Sources, item: u32, row: u32, b
     // While constants are made, no generic body is checked yet.
     if !is_std && !has_values && generic == NONE && h.all_declared && !shows_first { return NONE }
     let gets_columns = !is_std && generic != NONE && gets_columns(c, &h, s, generic, by)
+    if is_std {
+        let form = form_of(&c, &h, s, row)
+        if form != NONE && fits_form(c, &h, s, form, by) {
+            let made = put_all(&h, s, h.forms.bodies[checked form.to_usize()].copy(), by)
+            if made.is_some() { return keep(&h, move made) }
+        }
+    }
     let made = if has_values {
         c.body_for(&h, s, row, by, shows_use)
     } else if !is_std && generic != NONE && !gets_columns && !has_view(&h, s, item) && has_same_form(&h, s, generic, by) {
@@ -321,22 +330,69 @@ pub fn make(inout c: Checker, inout h: Heads, s: Sources, item: u32, row: u32, b
 
 // Whether a list of a type parameter in the body gets columns, so that it is another type with other methods.
 fn gets_columns(c: Checker, inout h: Heads, s: Sources, number: u32, by: Subst) -> bool {
-    for i in 0..h.body(number).locals.len() {
-        let ty = h.body(number).locals[checked i].ty
-        if has_columns_now(c, &h, s, ty, by) { return true }
-    }
-    for i in 0..h.body(number).nodes.len() {
-        let ty = h.body(number).nodes[checked i].ty
-        if has_columns_now(c, &h, s, ty, by) { return true }
-    }
+    var of = Body.new(NONE)
+    swap(&of, &h.code.bodies[checked number.to_usize()])
+    let gets = has_columns_in(c, &h, s, of, by)
+    swap(&of, &h.code.bodies[checked number.to_usize()])
+    gets
+}
+
+fn has_columns_in(c: Checker, inout h: Heads, s: Sources, of: Body, by: Subst) -> bool {
+    for local in of.locals { if has_columns_now(c, &h, s, local.ty, by) { return true } }
+    for i in 0..of.nodes.len() { if has_columns_now(c, &h, s, of.nodes[i].ty, by) { return true } }
     // What is in a kernel comes from the body around it, or is made there.
-    for k in 0..h.body(number).kernels.len() {
-        for i in 0..h.body(number).kernels[checked k].nodes.len() {
-            let ty = h.body(number).kernels[checked k].nodes[checked i].ty
-            if has_columns_now(c, &h, s, ty, by) { return true }
+    for kernel in of.kernels { for i in 0..kernel.nodes.len() { if has_columns_now(c, &h, s, kernel.nodes[i].ty, by) { return true } } }
+    false
+}
+
+// The bodies of std with their own type parameters as the types, for all instances of the same form. Nothing in std promises that there is one.
+@derive(Copyable)
+pub type Forms {
+    pub bodies: List[Body],
+    // By row the number of the body, `SEEN_ONCE` for one that had an instance, or `NONE`.
+    pub of_rows: Map[u32, u32],
+}
+
+comptime let SEEN_ONCE: u32 = 0xFFFF_FFFE
+
+impl Forms {
+    pub fn new() -> Forms {
+        Forms(bodies: List.new(), of_rows: Map.new())
+    }
+}
+
+fn fits_form(c: Checker, inout h: Heads, s: Sources, form: u32, by: Subst) -> bool {
+    var of = Body.new(NONE)
+    swap(&of, &h.forms.bodies[checked form.to_usize()])
+    let is_same = has_form_of(&h, s, of, by) && !has_columns_in(c, &h, s, of, by)
+    swap(&of, &h.forms.bodies[checked form.to_usize()])
+    is_same
+}
+
+// The number of the form of a function of std, or `NONE`. The first instance does without one, as most functions have no other.
+fn form_of(inout c: Checker, inout h: Heads, s: Sources, row: u32) -> u32 {
+    match h.forms.of_rows.get(row) {
+        Some(number) => if number != SEEN_ONCE { return number },
+        None => {
+            let _ = h.forms.of_rows.insert(row, SEEN_ONCE)
+            return NONE
         }
     }
-    false
+    let at = h.spot(s, row)
+    // A derived method is only declared in its trait.
+    let has_body = s.file(at.which).tree.number(at.part, at.decl.b + 3) != NONE
+    let faults = h.early.faults.len()
+    let made = if has_body { c.form(&h, s, row) } else { None }
+    h.early.faults.truncate(faults)
+    let number = match made {
+        Some(body) => {
+            h.forms.bodies.push(move body)
+            h.forms.bodies.len().wrapping_to_u32() - 1
+        }
+        None => NONE,
+    }
+    let _ = h.forms.of_rows.insert(row, number)
+    number
 }
 
 fn has_columns_now(c: Checker, inout h: Heads, s: Sources, ty: u32, by: Subst) -> bool {
@@ -350,8 +406,15 @@ fn has_columns_now(c: Checker, inout h: Heads, s: Sources, ty: u32, by: Subst) -
 }
 
 fn has_same_form(inout h: Heads, s: Sources, number: u32, by: Subst) -> bool {
-    for i in 0..h.body(number).asked.len() {
-        let asked = h.body(number).asked[checked i]
+    var of = Body.new(NONE)
+    swap(&of, &h.code.bodies[checked number.to_usize()])
+    let is_same = has_form_of(&h, s, of, by)
+    swap(&of, &h.code.bodies[checked number.to_usize()])
+    is_same
+}
+
+fn has_form_of(inout h: Heads, s: Sources, of: Body, by: Subst) -> bool {
+    for asked in of.asked {
         let ty = match h.put(s, asked.ty, by) {
             Ok(ty) => ty,
             Err(_) => return false,
@@ -486,9 +549,33 @@ impl Checker {
             h.errors.truncate(of_heads)
         }
         if !is_right || self.is_open { return None }
-        var body = Body.new(row)
-        swap(&body, &self.body)
-        Some(body)
+        Some(self.body.take())
+    }
+
+    // The body with its own type parameters as the types, and what its form depends on.
+    fn form(inout self, inout h: Heads, s: Sources, row: u32) -> Option[Body] {
+        let state = h.ask(s, row)
+        if state != State.Right && state != State.NoViews && state != State.Needs { return None }
+        var before = (List[Asked].new(), Set[u64].new())
+        swap(&before.0, &h.asked)
+        swap(&before.1, &h.noted)
+        let by = h.by
+        h.by = None
+        h.notes = true
+        let (errors, of_heads, marked, missing) = (self.errors.len(), h.errors.len(), self.marked.len(), self.missing.len())
+        let at = h.spot(s, row)
+        self.start(h, row, at.which, at.part)
+        let is_right = self.function(&h, s, s.file(at.which), at.decl)
+        h.notes = false
+        h.by = by
+        self.errors.truncate(errors)
+        self.marked.truncate(marked)
+        self.missing.truncate(missing)
+        h.errors.truncate(of_heads)
+        self.body.asked = h.take_asked()
+        swap(&before.0, &h.asked)
+        swap(&before.1, &h.noted)
+        if is_right && !self.is_open { Some(self.body.take()) } else { None }
     }
 
     // Whether it is a method of a list with columns.

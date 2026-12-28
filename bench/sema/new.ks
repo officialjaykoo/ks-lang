@@ -11,6 +11,7 @@
 //     new edits PACK    PACK has programs and changes of them: `ROOT` starts one, and `ROOT|FILE` is the new text of a file. After each
 //                       change the program is checked again and from the start, and both have to say the same
 //     new whole PACK    all that the check of each program finds: the errors, and the bodies of functions and instances
+//     new time FILE     milliseconds of seven checks of this program, without the time to read it
 //     new std PACK      the time to read and to enter std
 //
 // A program without errors of the loader also has a line `area` for each part of its files, with `done` or `open`, the
@@ -681,6 +682,23 @@ fn time_std(io: Io) {
     io.println(f"{std.len()} files, {found.rows.len()} rows; read {read.since(start).as_nanos() / 1000} us, enter {end.since(read).as_nanos() / 1000} us")
 }
 
+fn times(io: Io, path: Str) {
+    var all = Names.new()
+    let std = load_std(io, &all)
+    let text = match io.read_file(path) {
+        Ok(text) => text,
+        Err(_) => { assert(false) }
+    }
+    let sources = Sources(std: std, program: loader.load(io, path, move text, &all))
+    assert(sources.program.errors.is_empty())
+    for _ in 0..7 {
+        let start = io.now()
+        let made = program.check_program(sources, all)
+        io.println(f"{io.now().since(start).as_nanos().to_f64() / 1000000.0}")
+        assert(made.reports.is_empty())
+    }
+}
+
 fn main() {
     let io = BlockingIo.new()
     let args = io.args()
@@ -689,6 +707,7 @@ fn main() {
     if args.len() == 4 && args[1].as_str() == "access" { return lists_back(io, Listed.Accesses, args[2].as_str(), args[3].as_str()) }
     assert(args.len() == 3)
     if args[1].as_str() == "types" { return types_back(io, args[2].as_str()) }
+    if args[1].as_str() == "time" { return times(io, args[2].as_str()) }
     if args[1].as_str() == "std" { return time_std(io) }
     let inputs = match read_files(io, args[2].as_str()) {
         Ok(inputs) => inputs,

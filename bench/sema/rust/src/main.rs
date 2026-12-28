@@ -96,8 +96,23 @@ fn lines_of(path: &str, src: &str, check: Check, lines: impl Fn(&ks_sema::HirMod
     format!("== {path}\n{}", lines(&hir, &names).iter().map(|t| format!("{t}\n")).collect::<String>())
 }
 
+/// Milliseconds of seven checks of the program at `path`, without the time to read it.
+fn times_of(path: &str) {
+    for _ in 0..7 {
+        let program = ks_sema::load_program_with_overrides(std::path::Path::new(path), &std::collections::HashMap::new()).ok().expect("a program");
+        let (modules, _) = ks_sema::into_source_modules(program);
+        let start = std::time::Instant::now();
+        let found = ks_sema::check_modules(&modules);
+        println!("{}", start.elapsed().as_secs_f64() * 1e3);
+        assert!(found.is_ok());
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if args.len() == 3 && args[1] == "time" {
+        return times_of(&args[2]);
+    }
     let command = match args.get(1).map(String::as_str) {
         Some("dump") if args.len() == 3 => errors_of,
         Some("types") if args.len() == 3 => types_of,

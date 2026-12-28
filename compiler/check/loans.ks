@@ -1602,7 +1602,7 @@ impl Checker {
         let notes = h.notes
         h.notes = false
         self.flow.views.has_regions = !self.opened.is_empty()
-        self.flow.build(&h, s, self.body, false)
+        if !self.flow.is_ready || self.flow.views.has_regions { self.flow.build(&h, s, self.body, false) }
         let has_regions = self.flow.views.has_regions
         self.flow.views.has_regions = false
         if has_regions && !self.check_regions(&h, s) {

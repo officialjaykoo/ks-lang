@@ -108,6 +108,10 @@ impl Closures {
 impl Heads {
     // How many parameters of a function take functions.
     pub fn fn_params(self, s: Sources, row: u32) -> u32 {
+        match self.facts_of(row) {
+            Some(facts) => return facts.fn_params,
+            None => {}
+        }
         if self.decls.rows[checked row.to_usize()].kind != NodeKind.Fn { return 0 }
         let at = self.spot(s, row)
         let (from, count) = s.file(at.which).tree.inside(at.part, at.decl)

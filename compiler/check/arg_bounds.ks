@@ -242,6 +242,10 @@ impl Heads {
     // How many type parameters a function has: those that are written, and behind them one for each `io: Io`. Those behind these, for
     // parameters that are functions, are left out: see `callables.ks`.
     pub fn own_params(self, s: Sources, row: u32) -> (u32, u32) {
+        match self.facts_of(row) {
+            Some(facts) => return facts.own_params,
+            None => {}
+        }
         let at = self.spot(s, row)
         self.count_params(s.file(at.which), at, row)
     }

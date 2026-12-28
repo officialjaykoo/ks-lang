@@ -14,6 +14,7 @@ use check.heads.Sources
 use check.hir.Body
 use check.loans.Loans
 use check.mistakes.Wrong
+use check.types
 use check.types.Kind
 use check.views
 use parse.tree.NONE
@@ -56,6 +57,21 @@ pub fn lock_in(inout h: Heads, s: Sources, ty: u32) -> u32 {
     NONE
 }
 
+// The same, found out once for each type.
+fn can_give_io(inout h: Heads, s: Sources, ty: u32) -> bool {
+    if ty < types.FIXED_COUNT { return false }
+    match h.io_givers.get(ty) {
+        Some(gives) => return gives,
+        None => {}
+    }
+    var seen = List[u32].new()
+    let gives = gives_io(&h, s, ty, &seen)
+    let _ = h.io_givers.insert(ty, gives)
+    // If it does not, neither does anything in it.
+    if !gives { for part in seen { let _ = h.io_givers.insert(part, false) } }
+    gives
+}
+
 // Whether a function that gets a value of the type can wait with it. Std containers only store what they get.
 fn gives_io(inout h: Heads, s: Sources, ty: u32, inout seen: List[u32]) -> bool {
     if bounds.implements(&h, s, h.decls.std_item(names.IO), ty).unwrap_or(false) { return true }
@@ -95,8 +111,7 @@ impl Loans {
         // Most calls get none.
         var gets = false
         for arg in args {
-            var seen = List[u32].new()
-            gets |= if of.is_std { bounds.implements(&h, s, h.decls.std_item(names.IO), arg.ty).unwrap_or(false) } else { gives_io(&h, s, arg.ty, &seen) }
+            gets |= if of.is_std { bounds.implements(&h, s, h.decls.std_item(names.IO), arg.ty).unwrap_or(false) } else { can_give_io(&h, s, arg.ty) }
         }
         if !gets { return true }
         // `Condvar.wait_on` unlocks the one that it gets.

@@ -36,6 +36,10 @@ impl Heads {
 
     // What `@lang` says of a type of std: its name for the compiler, and whether it is second-class.
     pub fn lang(self, s: Sources, row: u32) -> (u32, bool) {
+        match self.facts_of(row) {
+            Some(facts) => return (facts.lang, facts.is_second_class),
+            None => {}
+        }
         let (at, attr) = self.lang_attribute(s, row)
         if attr == NONE { return (names.NO_NAME, false) }
         let node = s.file(at.which).tree.node(at.part, attr)
