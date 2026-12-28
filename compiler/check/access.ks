@@ -52,6 +52,7 @@ pub enum Act {
     Closure, // number in `closures`, value
     EndClosure,
     Call, // number in `calls`, value or NONE
+    Inside, // number in `insides`, value
     // A view that a loop goes over must still be good.
     Held, // value
     // A value that waited for others is dropped.
@@ -159,6 +160,17 @@ pub type Call {
     pub ret: u32,
 }
 
+// A closure that runs on what is in a place: the place, the value there or the address of a slot in it, and the closure.
+@derive(Copy)
+pub type Inside {
+    pub place: u32,
+    pub val: u32,
+    pub ty: u32,
+    pub closure: u32,
+    // The node of the closure.
+    pub node: u32,
+}
+
 // What a closure has from outside: the path that it points at, or its own value and the place of the exclusive view that this is of.
 @derive(Copy)
 pub type Capture {
@@ -193,6 +205,7 @@ pub type Accesses {
     pub paths: List[Path],
     pub numbers: List[u32],
     pub calls: List[Call],
+    pub insides: List[Inside],
     pub args: List[Arg],
     pub closures: List[Closure],
     pub captures: List[Capture],
@@ -207,7 +220,7 @@ pub type Accesses {
 impl Accesses {
     pub fn new() -> Accesses {
         Accesses(
-            entries: List.new(), paths: List.new(), numbers: List.new(), calls: List.new(), args: List.new(), closures: List.new(), captures: List.new(),
+            entries: List.new(), paths: List.new(), numbers: List.new(), calls: List.new(), insides: List.new(), args: List.new(), closures: List.new(), captures: List.new(),
             starts: List.new(), hidden: List.new(), count: 0,
         )
     }
@@ -217,6 +230,7 @@ impl Accesses {
         self.paths.clear()
         self.numbers.clear()
         self.calls.clear()
+        self.insides.clear()
         self.args.clear()
         self.closures.clear()
         self.captures.clear()
@@ -947,6 +961,7 @@ impl Builder {
             Op.CallBuiltin => self.built_in(&h, s, body, id),
             Op.CallValue => self.call_value(&h, s, body, id),
             Op.Closure => self.closure(&h, s, body, id),
+            Op.Inside => self.inside(&h, s, body, id),
             Op.BoxClosure => {
                 let val = self.expr(&h, s, body, node.a)
                 self.push(Act.ToBox, val, node.a, 0, node.a)
@@ -1097,6 +1112,26 @@ impl Builder {
         let val = self.call(&h, s, body, id, body.node(node.a).ty, NONE, body.list(node.b))
         self.push(Act.End, kept, 0, 0, id)
         val
+    }
+
+    fn inside(inout self, inout h: Heads, s: Sources, body: Body, id: u32) -> u32 {
+        let node = body.node(id)
+        let on = self.plain(body, node.a)
+        // The address of a slot in a `Pool` is of the `Pool`.
+        let is_slot = body.node(on).op == Op.Call && h.pool.item(body.node(on).ty).kind == Kind.Ptr
+        let of = if is_slot { self.plain(body, body.list(body.node(on).b)[checked 0]) } else { on }
+        // The address in a `RegionBox` has no loans, so the box is read.
+        let val = if is_place(body, on) && views.lang_of(h, s, body.node(on).ty) == names.REGION_BOX {
+            let path = self.path(h, body, on)
+            self.access(&h, s, Act.Read, path, body.node(on).ty, on)
+        } else { self.operand(&h, s, body, on) }
+        let closure = self.expr(&h, s, body, body.number(node.b))
+        let place = if is_place(body, of) { self.path(h, body, of) } else { self.temp(val) }
+        let out = if self.views.holds_view(&h, s, node.ty) { self.new_val() } else { NONE }
+        let number = self.made.insides.len().wrapping_to_u32()
+        self.made.insides.push(Inside(place: place, val: val, ty: body.node(if is_place(body, of) { of } else { on }).ty, closure: closure, node: body.number(node.b)))
+        self.push(Act.Inside, number, out, node.ty, id)
+        out
     }
 
     fn closure(inout self, inout h: Heads, s: Sources, body: Body, id: u32) -> u32 {

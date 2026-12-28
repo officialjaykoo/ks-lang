@@ -124,8 +124,8 @@ def difference(ks, rust):
         is_later |= is_flow(e) and any(x in other for x in areas)
         # Rust looks for moves behind a `defer` and for loans in one pass, and KS for all moves first.
         is_later |= is_loan(e) and any('is moved here, but' in k[2] and set(areas) & set(area_of(k[0], k[1])) for k in ks.errors)
-        # Job 21: a lock that is held where it may not be, and what a closure uses in place.
-        is_lock = (' is still locked by ' in text or 'is used inside a closure that is accessing it in place' in text) and any(x[0] == 'typed' for x in areas)
+        # Job 21b: a lock that is held where it may not be.
+        is_lock = ' is still locked by ' in text and any(x[0] == 'typed' for x in areas)
         is_open[e] = is_later or is_lock or any(x[0] == 'open' for x in areas)
         if is_later:
             moved |= {x for x in areas if x[0] != 'done'}
@@ -1445,6 +1445,7 @@ class Loaned:
 
     # The value of a new variable of each type that owns something.
     OWN = {'String': 'text()', 'List[String]': 'texts()', 'List[i64]': 'list()', 'Row': 'row()', 'List[Row]': 'rows()'}
+    GIVEN = []
     VIEWS = ['Str', 'Str', 'Str', 'Slice[i64]', 'Slice[i64]', 'SliceMut[i64]', 'Named', 'Option[Str]', '(Str, i64)', 'List[Str]', 'Watch', 'Holds[Str]', 'Slice[String]']
 
     def __init__(self, r, most):
@@ -1629,7 +1630,7 @@ class Loaned:
     def function(self, number, is_generic=False):
         """The function, and a call of it if it is generic, as its instances get errors of their own."""
         r = self.r
-        self.scopes, self.closed, self.ret, params = [[]], False, r.choice(['bool', 'bool', 'bool', 'Str', 'Slice[i64]', 'Named', 'Option[Str]']), []
+        self.scopes, self.closed, self.ret, params = [list(self.GIVEN)], False, r.choice(['bool', 'bool', 'bool', 'Str', 'Slice[i64]', 'Named', 'Option[Str]']), []
         given = []
         for i in range(r.randint(2, 5)):
             ty = r.choice([*self.OWN, *self.OWN, 'Str', 'Slice[i64]', 'SliceMut[i64]', 'Named', 'List[Str]', 'Option[Str]'])
@@ -1650,6 +1651,86 @@ class Loaned:
         made = [f'var a{i} = {self.OWN[ty] if ty in self.OWN else "row()" if ty == "T" else self.fresh(ty)}\n' for i, (_, ty) in enumerate(given)]
         call = f'let _ = f{number}({", ".join({"inout ": "&", "move ": "move "}.get(how, "") + f"a{i}" for i, (how, _) in enumerate(given))})\n'
         return f'fn f{number}{"[T: Lends]" * is_generic}({", ".join(params)}) -> {self.ret} {{\n    {body}\n}}', '    if is_so() {\n' + ''.join(made) + call + '}\n' if is_generic else ''
+
+
+INSIDE_FIXTURE = """use std.mem.Handle
+use std.mem.Pool
+use std.mem.RegionBox
+use std.rc.Rc
+use std.sync.Arc
+""" + LOAN_FIXTURE + """fn any_row() -> Handle[Row] { Handle[Row].invalid() }
+fn any_str() -> Handle[Str] { Handle[Str].invalid() }
+type Kept { rc: Rc[Row], pool: Pool[Row], n: i64 }
+fn kept() -> Kept { Kept(rc: Rc.new(row()), pool: Pool.new(), n: 1) }
+fn rc_of(k: Kept) -> let Rc[Row] { k.rc }
+fn pool_of(inout k: Kept) -> inout Pool[Row] { k.pool }
+fn count[T](x: T) -> usize { 1 }
+"""
+
+
+class Inside(Loaned):
+    """The same with `Rc`, `Arc`, `Pool` and views of single elements, whose methods run a closure on what is in them."""
+
+    OWN = {**Loaned.OWN, 'Rc[Row]': 'Rc.new(row())', 'Arc[String]': 'Arc.new(text())', 'Rc[Str]': 'Rc.new("k")', 'Pool[Row]': 'Pool[Row].new()', 'Pool[Str]': 'Pool[Str].new()', 'Kept': 'kept()'}
+    GIVEN = [('b', 'RegionBox[Row]', True)]
+    HOLDERS = ['Rc[Row]', 'Rc[Row]', 'Arc[String]', 'Rc[Str]', 'Pool[Row]', 'Pool[Row]', 'Pool[Str]', 'RegionBox[Row]', 'MutElem[Row]']
+
+    def holder(self, ty, changes):
+        kept = self.of('Kept', changes)
+        parts = {'Rc[Row]': [f'{kept}.rc', '' if changes else f'rc_of({kept})'], 'Pool[Row]': [f'{kept}.pool', f'pool_of(&{kept})' if self.of('Kept', True) == kept else '']}
+        return self.pick(*[self.of(ty, changes and ty != 'MutElem[Row]')] * 2, *(parts.get(ty, []) if kept else []), '' if changes or ty == 'RegionBox[Row]' else self.OWN.get(ty) if self.r.random() < 0.1 else '')
+
+    def inside(self):
+        """A call of such a method, and the type of its result."""
+        r, ty = self.r, self.r.choice(self.HOLDERS)
+        what = ty[ty.index('[') + 1:-1]
+        name = r.choice(['with_ref', 'get_mut', 'make_mut'] if ty[:2] in ('Rc', 'Ar') else ['with_ref', 'with_mut'])
+        if name == 'make_mut' and what == 'Row' and r.random() < 0.9:
+            name = 'get_mut'
+        on = self.holder(ty, name != 'with_ref')
+        if not on:
+            return None
+        changes = name != 'with_ref'
+        before, self.closed, loops, self.loops, scopes = self.closed, True, self.loops, 0, self.scopes
+        changed = r.choice([v for scope in scopes for v in scope if v[2] and v[1] not in ('fn', 'MutElem[Row]')] or [None])
+        capture = changed and r.random() < 0.45
+        self.scopes = [[(n, t, w and bool(capture) and (n, t, w) == changed) for n, t, w in scope] for scope in scopes] + [[('x', what, changes)]]
+        lines = [self.stmt(1) if r.random() < 0.7 else self.change() if capture or changes else self.use() for _ in range(r.randint(0, 2))]
+        out = r.choice(['bool', 'bool', 'Str', 'Str', '()'])
+        x = {'Row': 'x.text.as_str()', 'String': 'x.as_str()', 'Str': 'x'}[what]
+        tail = {'bool': self.test(), 'Str': x if r.random() < 0.6 else self.value('Str'), '()': ''}[out]
+        self.scopes, self.closed, self.loops = scopes, before, loops
+        text = f'fn{f"[&{changed[0]}]" if capture else ""}({"inout " * (changes != (r.random() < 0.02))}x{f": {what}" * (r.random() < 0.2)}){f" -> {out}" * (r.random() < 0.3)} {{ ' + ''.join(line + '\n' for line in lines) + tail + ' }'
+        handle = ('any_row(), ' if what == 'Row' else 'any_str(), ') if ty.startswith('Pool') else ''
+        if r.random() < 0.02:
+            handle, text = r.choice([('', text), (handle, '1'), ('1, ', text), (handle, 'fn() => 1')])
+        return f'{on}.{name}({handle}{text})', f'Option[{out}]' if handle or name == 'get_mut' else out
+
+    def stmt(self, depth):
+        r = self.r
+        if r.random() < 0.4:
+            made = self.inside()
+            if made:
+                text, ty = made
+                return self.new(ty, text) if ty in ('Str', 'Option[Str]') and r.random() < 0.8 else f'let _ = {text}'
+        if r.random() < 0.15:
+            pool, rows, rc, names, k = self.of('Pool[Row]', True), self.of('List[Row]', True), self.of('Rc[Row]'), self.of('Pool[Str]', True), self.of('Kept', True)
+            return self.pick(pool and f'let _ = {pool}.remove(any_row())', pool and f'let _ = {pool}.insert(row())', names and f'let _ = {names}.insert({self.value("Str")})', names and f'{names}.clear()', rc and f'let _ = count({rc}.clone())', pool and f'let _ = {pool}.len()', k and f'{k} = kept()',
+                             rows and f'for m in {rows}.iter_mut() {self.block(depth - 1, [("m", "MutElem[Row]", False)])}') or self.use()
+        return super().stmt(depth)
+
+
+def inside_programs():
+    r = random.Random(21)
+    texts = {}
+    for i in range(2000):
+        made = []
+        for n in range(4):
+            of = Inside(r, 4 if i % 3 else 7)
+            text = of.function(n)[0]
+            made.append(text.replace('(', '(inout b: RegionBox[Row], ', 1))
+        texts[f'bench/sema/modules/inside{i:05}.ks'] = INSIDE_FIXTURE + '\n'.join(made) + '\nfn main() {}\n'
+    return texts
 
 
 def loan_programs():
@@ -2955,6 +3036,7 @@ def inputs_of(mutants):
     inputs['loops'] = loop_programs()
     inputs['moves'] = move_programs()
     inputs['loans'] = loan_programs()
+    inputs['insides'] = inside_programs()
     inputs['matches'] = match_programs()
     inputs['methods'] = method_programs()
     inputs['generics'] = generic_programs()

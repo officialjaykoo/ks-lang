@@ -376,7 +376,9 @@ impl Checker {
         h.pool.start()
         for i in 0..names_of.len() { if self.waiting[checked captured + 2 * i + 1] & hir.IS_MOVE == 0 { h.pool.push(self.ty(self.waiting[checked captured + 2 * i])) } }
         let borrowed = h.pool.end(Kind.Tuple, 0)
-        let flags = (if is_frozen { callables.IS_FROZEN } else { 0 }) | (if has_inout { callables.HAS_INOUT } else { 0 }) | (if makes_io { callables.MAKES_IO } else { 0 })
+        var copies_writer = false
+        for i in 0..names_of.len() { copies_writer |= self.waiting[checked captured + 2 * i + 1] & hir.IS_COPIED != 0 && h.pool.item(self.ty(self.waiting[checked captured + 2 * i])).kind == Kind.SliceMut }
+        let flags = (if copies_writer { callables.COPIES_WRITER } else { 0 }) | (if is_frozen { callables.IS_FROZEN } else { 0 }) | (if has_inout { callables.HAS_INOUT } else { 0 }) | (if makes_io { callables.MAKES_IO } else { 0 })
         let _ = h.closures.infos.insert(ty, ClosureInfo(sig: sig, taken: taken, borrowed: borrowed, flags: flags))
         let start = self.push_extra(first)
         self.body.extra.push(self.body.locals.len().wrapping_to_u32())

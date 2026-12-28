@@ -493,6 +493,33 @@ impl Writer<'_> {
                 self.args(args);
             }
             K::ClosureLit { closure_id, fields } => self.closure(*closure_id, fields),
+            K::MutElemAccess { elem_expr: on, closure_expr, .. }
+            | K::RcAccess { rc_expr: on, closure_expr, .. }
+            | K::AddrAccess { addr_expr: on, closure_expr, .. } => {
+                let changes = match &closure_expr.ty {
+                    Ty::Closure(id) => {
+                        let call = self.of.hir.closures[*id].call_fn_id;
+                        self.of.hir.functions[call].params[1].conv == ks_syntax::ParamConv::Inout
+                    }
+                    _ => unreachable!("a closure"),
+                };
+                let (name, called) = match &e.kind {
+                    K::RcAccess { kind: RcAccessKind::GetMut { is_unique_fn: id, .. }, .. } => ("get_mut", Some(*id)),
+                    K::RcAccess { kind: RcAccessKind::MakeMut { make_unique_fn: id }, .. } => ("make_mut", Some(*id)),
+                    _ => (if changes { "with_mut" } else { "with_ref" }, None),
+                };
+                write!(self.out, "(inside {name} ").expect("a string takes all");
+                match (&e.kind, &on.kind) {
+                    // The address that is stored in a `RegionBox`.
+                    (K::AddrAccess { .. }, K::Place(HirPlace { kind: HirPlaceKind::Field { base, .. }, .. })) => self.place(base),
+                    _ => self.expr(on),
+                }
+                self.out.push(' ');
+                self.expr(closure_expr);
+                if let Some(id) = called {
+                    write!(self.out, " {}", self.of.names[&id]).expect("a string takes all");
+                }
+            }
             K::BoxClosure { closure_expr, .. } => {
                 self.out.push_str("(box ");
                 self.expr(closure_expr);
@@ -557,7 +584,7 @@ impl Writer<'_> {
             K::Continue { .. } => self.out.push_str("(continue"),
             // Of later jobs: what std does with closures, and `Simd`. The name alone, so that KS cannot be the same by chance.
             K::AddrOfLocal(_) | K::ThreadSpawn { .. }
-            | K::ScopeSpawn { .. } | K::TaskGroupSpawn { .. } | K::MutElemAccess { .. } | K::RcAccess { .. } | K::AddrAccess { .. }
+            | K::ScopeSpawn { .. } | K::TaskGroupSpawn { .. }
             | K::ParFor { .. } | K::VectorFor { .. } | K::SimdOp { .. } | K::SimdLoad { .. } | K::SimdStore { .. } => {
                 write!(self.out, "(later {}", snake(&e.kind)).expect("a string takes all");
             }

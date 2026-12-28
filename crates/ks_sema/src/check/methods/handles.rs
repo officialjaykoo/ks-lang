@@ -3,174 +3,151 @@ use ks_syntax::{CallArg, Expr, ExprKind, Span, TypeArg};
 use crate::hir::*;
 
 use crate::check::modules::{TargetKey, PRELUDE_MOD};
-use crate::check::moves::{place_root_local, try_expr_root_local};
 use crate::check::{err, FnChecker, SemaError};
 
 impl<'a, 'm> FnChecker<'a, 'm> {
-    /// `Rc[T]` and `Arc[T]` closure-based access: `with_ref(fn(x) -> R)`,
-    /// `get_mut(fn(inout x) -> R) -> Option[R]`, and `make_mut(fn(inout x) -> R) -> R`.
-    pub(in crate::check) fn check_rc_arc_access(
+    /// The methods of std that run a closure on what a value holds, where it is: `with_ref(fn(x) -> R)`
+    /// and `with_mut(fn(inout x) -> R)` of `MutElem`, `RegionBox` and, behind a handle and as an
+    /// `Option[R]`, of `Pool`; `with_ref`, `get_mut` (an `Option[R]`) and `make_mut` of `Rc` and `Arc`.
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::check) fn check_inside(
         &mut self,
         base: &Expr,
+        recv_ty: &Ty,
         sid: usize,
         method: &str,
         args: &[CallArg],
         expected: Option<&Ty>,
         span: Span,
     ) -> Result<HirExpr, SemaError> {
-        if args.len() != 1 {
-            return Err(err(
-                format!("`{method}` expects 1 closure argument, got {}", args.len()),
-                span,
-            ));
-        }
-        let inner_ty = self.mono.struct_origin[sid].2[0].clone();
-        let is_mut_op = matches!(method, "get_mut" | "make_mut");
-        if is_mut_op {
-            if let Some(root_lid) = try_expr_root_local(base, self) {
-                if !self.locals[root_lid].mutable {
-                    return Err(err(
-                        format!(
-                            "cannot call `.{method}()` on immutable `{}`; declare it with `var`",
-                            self.locals[root_lid].name
-                        ),
-                        base.span,
-                    ));
-                }
-            } else {
-                return Err(err(
-                    format!("`.{method}()` requires a mutable variable (`var` or `inout`)"),
-                    base.span,
-                ));
-            }
-        }
-        let rc_expr = self.check_expr(base, None)?;
-        let ExprKind::Closure {
-            captures,
-            params,
-            ret_ty,
-            body,
-        } = &args[0].expr.kind
-        else {
-            return Err(err(
-                format!(
-                    "`{method}` expects a closure (`fn({}x) {{ ... }}`)",
-                    if is_mut_op { "inout " } else { "" }
-                ),
-                args[0].span,
-            ));
+        let changes = method != "with_ref";
+        let lang = self.mono.structs[sid].lang;
+        let is_pool = lang == Some(LangItem::Pool);
+        let of = match lang {
+            Some(LangItem::Rc) => "Rc",
+            Some(LangItem::Arc) => "Arc",
+            Some(LangItem::MutElem) => "MutElem",
+            Some(LangItem::RegionBox) => "RegionBox",
+            _ => "Pool",
         };
-        if params.len() != 1 {
-            return Err(err(
-                format!(
-                    "`{method}` closure must take 1 parameter, got {}",
-                    params.len()
-                ),
-                args[0].span,
-            ));
+        let wanted = 1 + usize::from(is_pool);
+        if args.len() != wanted {
+            let takes = if is_pool { "a handle and a closure" } else { "a closure" };
+            return Err(err(format!("`{of}.{method}` takes {takes}, got {} argument(s)", args.len()), span));
         }
-        if is_mut_op && !params[0].is_inout {
-            return Err(err(
-                format!(
-                    "`{method}` expects an `inout` closure parameter, e.g. `fn(inout x) {{ ... }}`"
-                ),
-                args[0].span,
-            ));
+        let arg = &args[wanted - 1];
+        let ExprKind::Closure { captures, params, ret_ty, body } = &arg.expr.kind else {
+            return Err(Self::wrong_inside(of, method, arg.span));
+        };
+        if params.len() != 1 || params[0].is_inout != changes {
+            return Err(Self::wrong_inside(of, method, arg.span));
         }
-        if !is_mut_op && params[0].is_inout {
-            return Err(err(
-                "`with_ref` provides read-only shared access; remove `inout` (use `get_mut` or `make_mut` to mutate)",
-                args[0].span,
-            ));
-        }
-        let c_expected = if method == "get_mut" { None } else { expected };
-        let c_expr = self.check_closure_with_param_hints(
+
+        let place = |place: HirPlace| HirExpr { ty: place.ty.clone(), kind: HirExprKind::Place(place), span: base.span };
+        let on = if changes && lang == Some(LangItem::MutElem) {
+            // It is a view, which writes through any variable that holds it.
+            let on = self.check_expr(base, None)?;
+            if let HirExprKind::Place(p) = &on.kind {
+                self.check_place_writable(p, base, base.span)?;
+            }
+            on
+        } else if changes {
+            place(self.mutable_receiver(base, method)?)
+        } else if lang == Some(LangItem::RegionBox) {
+            place(self.check_place(base)?)
+        } else {
+            self.check_expr(base, None)?
+        };
+        let inner_ty = self.mono.struct_origin[sid].2[0].clone();
+        let handle = if is_pool {
+            let handle_ty = Ty::Struct(self.mono.lang_struct(LangItem::Handle, vec![inner_ty.clone()], args[0].span)?);
+            let handle = self.check_expr(&args[0].expr, Some(&handle_ty))?;
+            if handle.ty != handle_ty {
+                return Err(self.mismatch("argument type mismatch", &handle_ty, &handle.ty, &args[0].expr, args[0].span));
+            }
+            Some(handle)
+        } else {
+            None
+        };
+        // What it returns is inside of an `Option`.
+        let expected = if is_pool || method == "get_mut" { None } else { expected };
+        let closure = self.check_closure_with_param_hints(
             captures,
             params,
             ret_ty.as_ref(),
             body,
-            &[inner_ty.clone()],
-            c_expected,
-            args[0].span,
+            std::slice::from_ref(&inner_ty),
+            expected,
+            arg.span,
         )?;
-        let Ty::Closure(cid) = c_expr.ty else {
-            unreachable!()
+        let Ty::Closure(closure_id) = closure.ty else { unreachable!() };
+        let ret = self.mono.closures[closure_id].ret_ty.clone();
+        if !changes && !is_pool && lang != Some(LangItem::MutElem) {
+            // Others may have a pointer to it too: no `noalias` and `readonly`.
+            let call_fn = self.mono.closures[closure_id].call_fn_id;
+            if let Some(f) = &mut self.mono.functions[call_fn] {
+                f.has_shared_ref_param = true;
+            }
+        }
+        let closure_expr = Box::new(closure);
+        let (kind, ty) = match (lang, method) {
+            (Some(LangItem::MutElem), _) => (HirExprKind::MutElemAccess { elem_expr: Box::new(on), closure_id, closure_expr }, ret),
+            (Some(LangItem::RegionBox), _) => {
+                let HirExprKind::Place(on) = on.kind else { unreachable!() };
+                let ty = Ty::Ptr(Box::new(inner_ty.clone()));
+                let kind = HirPlaceKind::Field { base: Box::new(on), field_idx: 0 };
+                let addr = HirPlace { kind, ty: ty.clone(), span: base.span };
+                let addr_expr = Box::new(HirExpr { kind: HirExprKind::Place(addr), ty, span: base.span });
+                (HirExprKind::AddrAccess { addr_expr, closure_id, closure_expr, inner_ty, option_enum_id: None }, ret)
+            }
+            (Some(LangItem::Pool), _) => {
+                let slot = self.method_inside(recv_ty, &inner_ty, "__slot_addr", span)?;
+                let args = [on].into_iter().chain(handle).map(HirArg::Value).collect();
+                let kind = HirExprKind::Call { callee: HirCallee::Fn(slot), args };
+                let addr_expr = Box::new(HirExpr { kind, ty: Ty::Ptr(Box::new(inner_ty.clone())), span });
+                let option = self.mono.lang_enum(LangItem::Option, vec![ret], span)?;
+                (HirExprKind::AddrAccess { addr_expr, closure_id, closure_expr, inner_ty, option_enum_id: Some(option) }, Ty::Enum(option))
+            }
+            _ => {
+                let (kind, ty) = match method {
+                    "with_ref" => (RcAccessKind::WithRef, ret),
+                    "get_mut" => {
+                        let is_unique_fn = self.method_inside(recv_ty, &inner_ty, "__is_unique", span)?;
+                        let option_enum_id = self.mono.lang_enum(LangItem::Option, vec![ret], span)?;
+                        (RcAccessKind::GetMut { is_unique_fn, option_enum_id }, Ty::Enum(option_enum_id))
+                    }
+                    _ => {
+                        let copyable = self.mono.lang_key(LangItem::Copyable);
+                        if !self.mono.implements_trait(&copyable, &inner_ty) {
+                            let inner = self.show(&inner_ty);
+                            return Err(err(format!("type `{inner}` does not implement trait `Copyable` (required by `{of}.make_mut`)"), span));
+                        }
+                        (RcAccessKind::MakeMut { make_unique_fn: self.method_inside(recv_ty, &inner_ty, "__make_unique", span)? }, ret)
+                    }
+                };
+                (HirExprKind::RcAccess { rc_expr: Box::new(on), kind, closure_id, closure_expr, inner_ty }, ty)
+            }
         };
-        let call_fid = self.mono.closures[cid].call_fn_id;
-        let ret_t = self.mono.closures[cid].ret_ty.clone();
-        let tk = TargetKey::from_ty(&rc_expr.ty, self.mono).expect("`Rc` and `Arc` are structs");
+        Ok(HirExpr { kind, ty, span })
+    }
 
-        let (kind, out_ty) = match method {
-            "with_ref" => {
-                // Mark closure param 1 as shared behind Rc/Arc -> suppress `noalias` and `readonly`.
-                if let Some(ref mut f) = self.mono.functions[call_fid] {
-                    f.has_shared_ref_param = true;
-                }
-                (RcAccessKind::WithRef, ret_t)
-            }
-            "get_mut" => {
-                let (is_unique_fn, _) = self
-                    .mono
-                    .instantiate_inherent_method(
-                        PRELUDE_MOD,
-                        &tk,
-                        &rc_expr.ty,
-                        vec![inner_ty.clone()],
-                        "__is_unique",
-                        Vec::new(),
-                        span,
-                    )?
-                    .ok_or_else(|| err("missing __is_unique on Rc/Arc", span))?;
-                let opt_eid =
-                    self.mono
-                        .lang_enum(LangItem::Option, vec![ret_t.clone()], span)?;
-                (
-                    RcAccessKind::GetMut {
-                        is_unique_fn,
-                        option_enum_id: opt_eid,
-                    },
-                    Ty::Enum(opt_eid),
-                )
-            }
-            "make_mut" => {
-                let copy_trait = self.mono.lang_key(LangItem::Copyable);
-                if !self.mono.implements_trait(&copy_trait, &inner_ty) {
-                    return Err(err(
-                        format!(
-                            "`make_mut` requires `{}` to implement `Copyable` for copy-on-write",
-                            inner_ty.display(&self.mono.structs, &self.mono.enums)
-                        ),
-                        span,
-                    ));
-                }
-                let (make_unique_fn, _) = self
-                    .mono
-                    .instantiate_inherent_method(
-                        PRELUDE_MOD,
-                        &tk,
-                        &rc_expr.ty,
-                        vec![inner_ty.clone()],
-                        "__make_unique",
-                        Vec::new(),
-                        span,
-                    )?
-                    .ok_or_else(|| err("missing __make_unique on Rc/Arc", span))?;
-                (RcAccessKind::MakeMut { make_unique_fn }, ret_t)
-            }
-            _ => unreachable!(),
-        };
+    /// The argument of `of.method` is no closure that it can run.
+    fn wrong_inside(of: &str, method: &str, span: Span) -> SemaError {
+        let form = if method == "with_ref" { "fn(x) { ... }" } else { "fn(inout x) { ... }" };
+        let mut e = err(format!("`{of}.{method}` expects a closure with one parameter, as in `{form}`"), span);
+        e.hint = Some(match (of, method) {
+            (_, "with_ref") if matches!(of, "Rc" | "Arc") => "`with_ref` only reads: to change the value, use `get_mut` or `make_mut`".into(),
+            (_, "with_ref") => "`with_ref` only reads: to change the value, use `with_mut`".into(),
+            _ => format!("write the closure in the call; `{method}` changes the value through its `inout` parameter"),
+        });
+        e
+    }
 
-        Ok(HirExpr {
-            kind: HirExprKind::RcAccess {
-                rc_expr: Box::new(rc_expr),
-                kind,
-                closure_id: cid,
-                closure_expr: Box::new(c_expr),
-                inner_ty,
-            },
-            ty: out_ty,
-            span,
-        })
+    /// A method that only the compiler calls.
+    fn method_inside(&mut self, on: &Ty, inner: &Ty, name: &str, span: Span) -> Result<usize, SemaError> {
+        let tk = TargetKey::from_ty(on, self.mono).expect("a type of std");
+        let found = self.mono.instantiate_inherent_method(PRELUDE_MOD, &tk, on, vec![inner.clone()], name, Vec::new(), span)?;
+        found.map(|(fid, _)| fid).ok_or_else(|| err(format!("missing `{name}`"), span))
     }
 
     /// `Region.alloc[T](val)`, `Region.alloc_id[T](val)`, and `Region.alloc_slice[T](count, fill)`:
@@ -320,260 +297,5 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             )?
             .ok_or_else(|| err(format!("missing `Region.{method}`"), span))?;
         self.check_instance_method(base, recv_ty, method, fid, args, span)
-    }
-
-    /// `Pool[T].with_ref(h, fn(x) -> R)` and `Pool[T].with_mut(h, fn(inout x) -> R)`:
-    /// Returns `Option[R]` (`None` on stale/invalid handle). Exclusive `inout` keeps LLVM `noalias`.
-    pub(in crate::check) fn check_pool_access(
-        &mut self,
-        base: &Expr,
-        recv_ty: &Ty,
-        sid: usize,
-        method: &str,
-        args: &[CallArg],
-        span: Span,
-    ) -> Result<HirExpr, SemaError> {
-        let is_mut_op = method == "with_mut";
-        if args.len() != 2 {
-            return Err(err(
-                format!(
-                    "`Pool.{method}` expects 2 arguments (handle and closure), got {}",
-                    args.len()
-                ),
-                span,
-            ));
-        }
-        if is_mut_op {
-            let place = self.check_place(base)?;
-            if !self.place_is_mutable(&place) {
-                let root = place_root_local(&place);
-                return Err(err(
-                    format!(
-                        "cannot call mutating method `{method}` on immutable `{}` (declare with `var`)",
-                        self.locals[root].name
-                    ),
-                    base.span,
-                ));
-            }
-        }
-        let inner_ty = self.mono.struct_origin[sid].2[0].clone();
-        let handle_sid = self.mono.lang_struct(
-            LangItem::Handle,
-            vec![inner_ty.clone()],
-            args[0].span,
-        )?;
-        let handle_ty = Ty::Struct(handle_sid);
-        let h_expr = self.check_expr(&args[0].expr, Some(&handle_ty))?;
-        if h_expr.ty != handle_ty {
-            return Err(err(
-                format!(
-                    "`Pool.{method}` expects `{}`, found `{}`",
-                    handle_ty.display(&self.mono.structs, &self.mono.enums),
-                    h_expr.ty.display(&self.mono.structs, &self.mono.enums)
-                ),
-                args[0].span,
-            ));
-        }
-        let pool_expr = self.check_expr(base, None)?;
-        let tk = self.mono.lang_target(LangItem::Pool);
-        let (slot_addr_fid, _) = self
-            .mono
-            .instantiate_inherent_method(
-                PRELUDE_MOD,
-                &tk,
-                recv_ty,
-                vec![inner_ty.clone()],
-                "__slot_addr",
-                Vec::new(),
-                span,
-            )?
-            .ok_or_else(|| err("missing `Pool.__slot_addr`", span))?;
-        let addr_expr = HirExpr {
-            kind: HirExprKind::Call {
-                callee: HirCallee::Fn(slot_addr_fid),
-                args: vec![HirArg::Value(pool_expr), HirArg::Value(h_expr)],
-            },
-            ty: Ty::Ptr(Box::new(inner_ty.clone())),
-            span,
-        };
-        let ExprKind::Closure {
-            captures,
-            params,
-            ret_ty,
-            body,
-        } = &args[1].expr.kind
-        else {
-            return Err(err(
-                format!(
-                    "`Pool.{method}` expects a closure (`fn({}x) {{ ... }}`)",
-                    if is_mut_op { "inout " } else { "" }
-                ),
-                args[1].span,
-            ));
-        };
-        if params.len() != 1 {
-            return Err(err(
-                format!(
-                    "`Pool.{method}` closure must take 1 parameter, got {}",
-                    params.len()
-                ),
-                args[1].span,
-            ));
-        }
-        if is_mut_op && !params[0].is_inout {
-            return Err(err(
-                "`Pool.with_mut` expects an `inout` closure parameter, e.g. `fn(inout x) { ... }`",
-                args[1].span,
-            ));
-        }
-        if !is_mut_op && params[0].is_inout {
-            return Err(err(
-                "`Pool.with_ref` provides read-only access; remove `inout` or use `with_mut`",
-                args[1].span,
-            ));
-        }
-        let c_expr = self.check_closure_with_param_hints(
-            captures,
-            params,
-            ret_ty.as_ref(),
-            body,
-            &[inner_ty.clone()],
-            None,
-            args[1].span,
-        )?;
-        let Ty::Closure(cid) = c_expr.ty else {
-            unreachable!()
-        };
-        let ret_t = self.mono.closures[cid].ret_ty.clone();
-        let opt_eid = self
-            .mono
-            .lang_enum(LangItem::Option, vec![ret_t], span)?;
-        Ok(HirExpr {
-            kind: HirExprKind::AddrAccess {
-                addr_expr: Box::new(addr_expr),
-                closure_id: cid,
-                closure_expr: Box::new(c_expr),
-                inner_ty,
-                option_enum_id: Some(opt_eid),
-            },
-            ty: Ty::Enum(opt_eid),
-            span,
-        })
-    }
-
-    /// `RegionBox[T].with_ref(fn(x) -> R)` and `RegionBox[T].with_mut(fn(inout x) -> R)`:
-    /// `with_mut` requires `var` (exclusive, keeps `noalias`); `with_ref` marks `has_shared_ref_param = true`.
-    pub(in crate::check) fn check_region_box_access(
-        &mut self,
-        base: &Expr,
-        sid: usize,
-        method: &str,
-        args: &[CallArg],
-        expected: Option<&Ty>,
-        span: Span,
-    ) -> Result<HirExpr, SemaError> {
-        let is_mut_op = method == "with_mut";
-        if args.len() != 1 {
-            return Err(err(
-                format!(
-                    "`RegionBox.{method}` expects 1 closure argument, got {}",
-                    args.len()
-                ),
-                span,
-            ));
-        }
-        let rb_place = self.check_place(base)?;
-        let rb_root = place_root_local(&rb_place);
-        if is_mut_op {
-            if !self.place_is_mutable(&rb_place) {
-                return Err(err(
-                    format!(
-                        "cannot call mutating method `{method}` on immutable `{}` (declare with `var`)",
-                        self.locals[rb_root].name
-                    ),
-                    base.span,
-                ));
-            }
-        }
-        let inner_ty = self.mono.struct_origin[sid].2[0].clone();
-        let ptr_ty = Ty::Ptr(Box::new(inner_ty.clone()));
-        let addr_expr = HirExpr {
-            kind: HirExprKind::Place(HirPlace {
-                kind: HirPlaceKind::Field {
-                    base: Box::new(rb_place),
-                    field_idx: 0,
-                },
-                ty: ptr_ty.clone(),
-                span: base.span,
-            }),
-            ty: ptr_ty,
-            span: base.span,
-        };
-        let ExprKind::Closure {
-            captures,
-            params,
-            ret_ty,
-            body,
-        } = &args[0].expr.kind
-        else {
-            return Err(err(
-                format!(
-                    "`RegionBox.{method}` expects a closure (`fn({}x) {{ ... }}`)",
-                    if is_mut_op { "inout " } else { "" }
-                ),
-                args[0].span,
-            ));
-        };
-        if params.len() != 1 {
-            return Err(err(
-                format!(
-                    "`RegionBox.{method}` closure must take 1 parameter, got {}",
-                    params.len()
-                ),
-                args[0].span,
-            ));
-        }
-        if is_mut_op && !params[0].is_inout {
-            return Err(err(
-                "`RegionBox.with_mut` expects an `inout` closure parameter, e.g. `fn(inout x) { ... }`",
-                args[0].span,
-            ));
-        }
-        if !is_mut_op && params[0].is_inout {
-            return Err(err(
-                "`RegionBox.with_ref` provides read-only access; remove `inout` or use `with_mut`",
-                args[0].span,
-            ));
-        }
-        let c_expr = self.check_closure_with_param_hints(
-            captures,
-            params,
-            ret_ty.as_ref(),
-            body,
-            &[inner_ty.clone()],
-            expected,
-            args[0].span,
-        )?;
-        let Ty::Closure(cid) = c_expr.ty else {
-            unreachable!()
-        };
-        let call_fid = self.mono.closures[cid].call_fn_id;
-        let ret_t = self.mono.closures[cid].ret_ty.clone();
-        if !is_mut_op {
-            if let Some(ref mut f) = self.mono.functions[call_fid] {
-                f.has_shared_ref_param = true;
-            }
-        }
-        Ok(HirExpr {
-            kind: HirExprKind::AddrAccess {
-                addr_expr: Box::new(addr_expr),
-                closure_id: cid,
-                closure_expr: Box::new(c_expr),
-                inner_ty,
-                option_enum_id: None,
-            },
-            ty: ret_t,
-            span,
-        })
     }
 }

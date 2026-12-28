@@ -50,7 +50,7 @@ impl Loans {
         for (i, arg) in args.iter().enumerate() {
             // What a closure has does not change as a whole: its body says what does.
             if i == 0 && !direct.is_empty() { continue }
-            if arg.place != NONE && !self.change_arg(h, body, &a, arg) { return false }
+            if arg.place != NONE && !(self.is_outside(h, body, &a, arg.place, true, arg.at) && self.change_arg(h, body, &a, arg)) { return false }
             if arg.lend != NONE { self.lend(&a, arg.lend, arg.val) }
         }
         if of.clears && args[checked 0].place != NONE {

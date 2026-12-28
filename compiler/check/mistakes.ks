@@ -151,6 +151,11 @@ pub enum Wrong {
     BoxBorrowsStr,
     ThreadLends,
     ThreadBorrowsStr,
+    // Of `check/inside.ks`: `name` of the type of std `other`.
+    InsideCount,
+    NoClosureInside,
+    NoCopyInside, // `ty` is in the `other`
+    InPlace, // `other` is used in a closure that has it
     // Values of types and variants. `other` is the type.
     NoVariant,
     NeedsValues,
@@ -373,6 +378,7 @@ pub fn is_of_loans(kind: Wrong) -> bool {
         Wrong.BoxBorrowsStr => true,
         Wrong.ThreadLends => true,
         Wrong.ThreadBorrowsStr => true,
+        Wrong.InPlace => true,
         _ => false,
     }
 }

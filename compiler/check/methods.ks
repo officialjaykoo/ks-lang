@@ -23,6 +23,7 @@ use check.hir
 use check.hir.Op
 use check.hir.Question
 use check.impls
+use check.inside
 use check.lookup
 use check.lookup.Found
 use check.lookup.Method
@@ -463,6 +464,8 @@ impl Checker {
         }
         let is_own = method.row != NONE && self.module != STD && h.decls.module(h.decls.rows[checked (if method.of == NONE { method.row } else { method.of }).to_usize()]) != STD
         if !is_own {
+            let lang = if item.kind == Kind.Declared && h.decls.module(h.decls.rows[checked item.a.to_usize()]) == STD { h.lang(s, item.a).0 } else { names.NO_NAME }
+            if lang != names.NO_NAME && inside.is_one(lang, c.name) { return self.inside(&h, s, f, c, lang, made, before, want) }
             if self.is_special(h, c, ty) { return Err(Fail.Open) }
             match self.format_call(&h, s, f, c, made, before)? {
                 Some(done) => return Ok(done),
@@ -545,7 +548,7 @@ impl Checker {
     fn is_special(self, h: Heads, c: Written, ty: u32) -> bool {
         let item = h.pool.item(ty)
         if item.kind != Kind.Declared || h.decls.module(h.decls.rows[checked item.a.to_usize()]) != STD { return false }
-        if c.name >= names.WITH_REF && c.name <= names.ALLOC_SLICE { return true }
+        if c.name >= names.START && c.name <= names.ALLOC_SLICE { return true }
         (c.name == names.GET || c.name == names.SET_METHOD) && h.decls.rows[checked item.a.to_usize()].name == names.REGION
     }
 
@@ -629,7 +632,7 @@ impl Checker {
     }
 
     // What stands in front of the `.`, for a `self` of this kind.
-    fn receiver(inout self, inout h: Heads, s: Sources, f: File, c: Written, kind: NodeKind, made: u32, before: Counts) -> Result[u32, Fail] {
+    pub fn receiver(inout self, inout h: Heads, s: Sources, f: File, c: Written, kind: NodeKind, made: u32, before: Counts) -> Result[u32, Fail] {
         let at = self.node(f, c.base)
         if is_inout(kind) {
             var place = made

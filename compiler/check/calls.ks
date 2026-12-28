@@ -958,7 +958,14 @@ impl Checker {
         let takes = kind == NodeKind.MoveParam || kind == NodeKind.MoveSelfParam
         let is_local = takes && self.is_of_local(f, g.value)
         let is_plain = is_plain_copy(h.pool.item(ty).kind, ty)
-        if is_local && !is_plain && g.mark != Mark.Move { return Err(self.wrong_arg(Wrong.NeedsMove, f, g)) }
+        if is_local && !is_plain && g.mark != Mark.Move {
+            // A variable without a value has had its error.
+            match self.local_of(f, g.value) {
+                Some(local) => { if self.states[checked local.to_usize()] & check.BROKEN != 0 { return Err(Fail.Reported) } }
+                None => {}
+            }
+            return Err(self.wrong_arg(Wrong.NeedsMove, f, g))
+        }
         let made = if known != NONE { known } else { self.expr(&h, s, f, g.value, ty)? }
         if self.ty(made) != ty {
             return Err(self.wrong_argument(h, f, g, ty, made))

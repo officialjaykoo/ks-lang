@@ -102,6 +102,18 @@ pub enum Alias {
     Held,
     // The parameter of a closure: exactly these places, or some element of one of them.
     Exact, Element,
+    // The parameter of a closure that runs on what is in a place. In there it is a variable of its own.
+    Inside,
+}
+
+// Such a closure, while it runs.
+type Running {
+    param: u32,
+    changes: bool,
+    // The places that nothing else in it may get to.
+    places: List[u32],
+    // What the place held before.
+    held: List[Held],
 }
 
 type Given {
@@ -156,6 +168,7 @@ pub type Loans {
     // By local.
     names: List[Alias],
     given: List[Given],
+    running: List[Running],
     pub closures: List[Known],
     // The closure of each local, or `NONE`.
     owners: List[u32],
@@ -340,7 +353,7 @@ impl Loans {
     pub fn new() -> Loans {
         Loans(
             loans: List.new(), ids: Map.new(), ends: List.new(), now: List.new(), gone: false, frames: List.new(), loops: List.new(), names: List.new(),
-            given: List.new(), closures: List.new(), owners: List.new(), alone: NONE, error: None,
+            given: List.new(), running: List.new(), closures: List.new(), owners: List.new(), alone: NONE, error: None,
         )
     }
 
@@ -354,6 +367,7 @@ impl Loans {
         self.loops.clear()
         self.names.clear()
         self.given.clear()
+        self.running.clear()
         self.closures.clear()
         self.owners.clear()
         self.alone = NONE
@@ -364,6 +378,8 @@ impl Loans {
             for _ in 0..count { self.owners.push(NONE) }
             // Those of a closure in another one come later.
             for (i, of) in a.closures.iter().enumerate() {
+                // One in a `defer` is there for each way out, and only the first one is read.
+                if a.closures[checked ..i].iter().any(fn(c) => c.node == of.node) { continue }
                 let last = body.number(body.node(of.node).b + 1)
                 for local in of.param - of.count..last { if local.to_usize() < count { self.owners[checked local.to_usize()] = i.wrapping_to_u32() } }
                 for hidden in of.hidden_from..of.hidden_to {
@@ -518,6 +534,7 @@ impl Loans {
         }
         match alias {
             Alias.No => out.push(Target(place: cut(a, path), weak: false, ended: NONE)),
+            Alias.Inside => out.push(Target(place: cut(a, path), weak: false, ended: NONE)),
             Alias.Held => {
                 let to = self.loans_of(a, of.root)
                 self.through(&a, to[..], false, path, 0, true, follow, &out)
@@ -902,7 +919,8 @@ impl Loans {
                     self.end_temps(a, e.a, e.b)
                     true
                 }
-                Act.Exit => self.exit(&h, s, body, a, &v, e),
+                Act.Exit => self.exit(&h, s, body, &a, &v, e),
+                Act.Inside => self.inside(&h, s, body, &a, &v, e),
                 _ => true,
             }
             if !is_right { return false }
@@ -914,8 +932,9 @@ impl Loans {
         let of = a.path(e.a)
         let root = of.root
         let is_read = e.act != Act.Modify && v.is_tracked(&h, s, e.c)
+        if !self.is_outside(h, body, &a, e.a, e.act != Act.Read, e.at) { return false }
         var out = List[Held].new()
-        if is_read || a.is_through_view(e.a) || self.alias(a, root) == Alias.Held {
+        if is_read || a.is_through_view(e.a) || self.alias(a, root) == Alias.Held || self.alias(a, root) == Alias.Inside {
             let held = self.loans_of(a, root)
             if !self.is_good(body, a, if a.path(root).step == Step.Local { root } else { NONE }, held[..], e.at) { return false }
             if is_read {
@@ -1034,7 +1053,7 @@ impl Loans {
         self.now.truncate(kept)
     }
 
-    fn exit(inout self, inout h: Heads, s: Sources, body: Body, a: Accesses, inout v: Views, e: access.Entry) -> bool {
+    fn exit(inout self, inout h: Heads, s: Sources, body: Body, inout a: Accesses, inout v: Views, e: access.Entry) -> bool {
         var result = List[Held].new()
         if e.a != NONE && v.holds_view(&h, s, e.c) {
             result = self.val(e.a)
@@ -1051,6 +1070,7 @@ impl Loans {
             }
         } else {
             let closure = self.frames[checked i].closure
+            self.leave_inside(&a, closure, &result)
             for held in result { if !self.is_inside(a, closure, self.of(held.loan).path) { let _ = put(&self.frames[checked i].result, held.loan, held.ended) } }
             join_way(&self.frames[checked i].exits, self.now)
         }
@@ -1250,17 +1270,111 @@ impl Loans {
             // An exclusive view that is passed by value is a new one, lent for the call.
             let is_name = is_inout || (views.is_aggregate(h.pool.item(param.ty).kind) && !v.is_exclusive(&h, s, param.ty))
             self.given.retain(fn(g) => g.local != local)
-            self.names[checked local.to_usize()] = if is_name { given.alias } else { Alias.No }
-            if is_name && given.alias != Alias.No { self.given.push(Given(local: local, to: given.to.copy())) }
+            let is_inside = given.alias == Alias.Inside
+            self.names[checked local.to_usize()] = if is_name || is_inside { given.alias } else { Alias.No }
+            if (is_name || is_inside) && given.alias != Alias.No { self.given.push(Given(local: local, to: given.to.copy())) }
             // One for `inout` is the argument itself, so it holds what that holds.
             let is_arg = is_inout && given.alias == Alias.Exact
             self.forget(local)
-            if !is_arg && v.holds_view(&h, s, param.ty) { self.set(local, given.held[..]) }
+            if !is_arg && (is_inside || v.holds_view(&h, s, param.ty)) { self.set(local, given.held[..]) }
         }
         let is_right = self.run_body(&h, s, body, &a, &v, closure, &result)
         for i in 0..of.params { self.names[checked (of.param + i).to_usize()] = Alias.No }
         self.given.retain(fn(g) => g.local < of.param || g.local >= of.param + of.params)
         is_right
+    }
+
+    // Runs a closure on what is in a place, or not at all if there is nothing.
+    fn inside(inout self, inout h: Heads, s: Sources, body: Body, inout a: Accesses, inout v: Views, e: access.Entry) -> bool {
+        let of = a.insides[checked e.a.to_usize()]
+        let held = self.val(of.val)
+        if !self.is_good(body, a, NONE, held[..], e.at) || !self.is_good(body, a, NONE, self.val(of.closure)[..], e.at) { return false }
+        var number = NONE
+        for (i, c) in a.closures.iter().enumerate() { if c.node == of.node && number == NONE { number = i.wrapping_to_u32() } }
+        if number == NONE { return true }
+        let param = a.closures[checked number.to_usize()].param
+        let changes = body.locals[checked param.to_usize()].flags & hir.IS_INOUT != 0
+        if !self.is_outside(h, body, &a, of.place, changes, e.at) { return false }
+        let content = a.join(of.place, if v.is_exclusive(&h, s, of.ty) { Step.Deref } else { Step.Any }, 0)
+        let targets = self.targets(h, body, &a, content)
+        if changes && !self.change(h, body, &a, content, e.at) { return false }
+        let to = self.view_of(&a, content, SHARED)
+        var places = List[u32].new()
+        for t in targets { if !t.weak { places.push(t.place) } }
+        for t in self.targets(h, body, &a, of.place).into_iter() { if !t.weak { places.push(t.place) } }
+        if !self.may_pass(body, &a, number, e.at) { return false }
+        self.running.push(Running(param: param, changes: changes, places: move places, held: held.copy()))
+        var params = List[ForParam].new()
+        params.push(ForParam(alias: Alias.Inside, to: move to, held: move held))
+        let skipped = self.now.copy()
+        var result = List[Held].new()
+        let is_right = self.run_closure(&h, s, body, &a, &v, number, params, &result)
+        let _ = self.running.pop()
+        if !is_right { return false }
+        if self.gone { self.now = move skipped } else { let _ = join(&self.now, skipped[..]) }
+        self.gone = false
+        self.set_val(e.b, result[..])
+        true
+    }
+
+    // Whether `path` does not lead to where a closure is running, but through its parameter.
+    pub fn is_outside(inout self, h: Heads, body: Body, inout a: Accesses, path: u32, changes: bool, at: u32) -> bool {
+        if self.running.is_empty() { return true }
+        let root = a.path(a.path(path).root)
+        var from = 0usize
+        for (i, r) in self.running.iter().enumerate() { if root.step == Step.Local && r.param == root.number { from = i + 1 } }
+        if from >= self.running.len() { return true }
+        let targets = self.targets(h, body, &a, path)
+        for i in from..self.running.len() {
+            if !changes && !self.running[checked i].changes { continue }
+            for place in self.running[checked i].places.copy().into_iter() {
+                if targets.iter().any(fn(t) => !t.weak && is_in_way(a, t.place, false, Loan(path: place, kind: SHARED, by: 0))) {
+                    return self.fail_at(body, a, Wrong.InPlace, NONE, a.path(place).root, 0, at)
+                }
+            }
+        }
+        true
+    }
+
+    // The closure returns: loans of its parameter, if that is a name for what is in a place, become loans of that.
+    fn leave_inside(inout self, inout a: Accesses, closure: u32, inout result: List[Held]) {
+        if self.running.is_empty() { return }
+        let last = self.running.len() - 1
+        let param = self.running[last].param
+        if self.owners[checked param.to_usize()] != closure || self.names[checked param.to_usize()] != Alias.Inside { return }
+        let to = self.given_to(param)
+        let root = a.local(param)
+        if self.running[last].changes {
+            // The place holds what was stored through the parameter.
+            var stored = self.loans_of(a, root)
+            let before = self.running[last].held.copy()
+            stored.retain(fn(held) => a.path(self.of(held.loan).path).root != root && !before.iter().any(fn(b) => b.loan == held.loan))
+            for t in to { self.give_root(a, a.path(self.of(t.loan).path).root, stored[..]) }
+        }
+        var now = List[Fact].new()
+        swap(&now, &self.now)
+        for fact in now {
+            if a.path(self.of(fact.loan).path).root != root { let _ = add(&self.now, fact) } else {
+                for loan in self.moved_to(&a, fact.loan, to).into_iter() { let _ = add(&self.now, Fact(holder: fact.holder, loan: loan, ended: fact.ended)) }
+            }
+        }
+        var out = List[Held].new()
+        for held in result {
+            if a.path(self.of(held.loan).path).root != root { let _ = put(&out, held.loan, held.ended) } else {
+                for loan in self.moved_to(&a, held.loan, to).into_iter() { let _ = put(&out, loan, held.ended) }
+            }
+        }
+        result = move out
+    }
+
+    fn moved_to(inout self, inout a: Accesses, loan: u32, to: List[Held]) -> List[u32] {
+        var out = List[u32].new()
+        let of = self.of(loan)
+        for t in to {
+            let place = append(&a, self.of(t.loan).path, of.path, 0, false)
+            out.push(self.loan(place, of.kind, of.by))
+        }
+        out
     }
 
     // Runs one that the callee may call any number of times.
@@ -1304,6 +1418,11 @@ fn writes_capture(h: Heads, body: Body, a: Accesses, of: access.Closure, local: 
             Act.Call => {
                 let call = a.calls[checked e.a.to_usize()]
                 for arg in a.args[checked call.first.to_usize()..(call.first + call.count).to_usize()] { if is_of(if arg.lend != NONE { arg.lend } else { arg.place }) { return true } }
+            }
+            Act.Inside => {
+                let on = a.insides[checked e.a.to_usize()]
+                let param = body.number(body.node(on.node).b) + body.list(body.node(on.node).b + 2).len().wrapping_to_u32()
+                if is_of(on.place) && body.locals[checked param.to_usize()].flags & hir.IS_INOUT != 0 { return true }
             }
             Act.Closure => {
                 let inner = a.closures[checked e.a.to_usize()]

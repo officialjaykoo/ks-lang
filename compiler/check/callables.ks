@@ -31,6 +31,8 @@ pub type ClosureInfo {
 pub comptime let IS_FROZEN: u32 = 1
 pub comptime let HAS_INOUT: u32 = 2
 pub comptime let MAKES_IO: u32 = 4
+// It has a copy of a `SliceMut` that is not written in front of its parameters.
+pub comptime let COPIES_WRITER: u32 = 8
 
 pub type Closures {
     // By row and node.

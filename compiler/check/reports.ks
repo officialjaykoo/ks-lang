@@ -1201,6 +1201,28 @@ pub fn report(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Name
             text.write_format(f"unsafe operation: calling the `unsafe fn` method `{name}` requires an `unsafe` block or `unsafe fn`")
             hint.push_str(IN_UNSAFE)
         }
+        Wrong.InsideCount => {
+            code = Code.E0026
+            let takes = if e.other == names.POOL { "a handle and a closure" } else { "a closure" }
+            text.write_format(f"`{other}.{name}` takes {takes}, got {e.number} argument(s)")
+            hint.push_str(OF_CLOSURES)
+        }
+        Wrong.NoClosureInside => {
+            code = Code.E0026
+            let form = if e.name == names.WITH_REF { "fn(x) { ... }" } else { "fn(inout x) { ... }" }
+            text.write_format(f"`{other}.{name}` expects a closure with one parameter, as in `{form}`")
+            if e.name != names.WITH_REF {
+                hint.write_format(f"write the closure in the call; `{name}` changes the value through its `inout` parameter")
+            } else {
+                let changing = if e.other == names.RC || e.other == names.ARC { "`get_mut` or `make_mut`" } else { "`with_mut`" }
+                hint.write_format(f"`with_ref` only reads: to change the value, use {changing}")
+            }
+        }
+        Wrong.NoCopyInside => {
+            code = Code.E0015
+            text.write_format(f"type `{ty}` does not implement trait `Copyable` (required by `{other}.make_mut`)")
+            hint.push_str("add `impl Trait for Type { ... }` for this type")
+        }
         Wrong.MethodCount => text.write_format(f"method `{name}` expects {e.number} arguments, got {e.other}"),
         Wrong.MethodTypeArgs => {
             code = Code.E0014
@@ -1567,6 +1589,10 @@ fn loan_report(e: BodyError, all: Names, span: Span) -> Report {
         Wrong.ChangesCaptured => {
             text.write_format(f"exclusivity violation: a closure changes {source} while another closure that captured {source} is running")
             hint = ONE_CLOSURE
+        }
+        Wrong.InPlace => {
+            text.write_format(f"exclusivity violation: {source} is used inside a closure that is accessing it in place")
+            hint = "use the closure parameter instead, or move this use before or after the access"
         }
         Wrong.KeepsParam => {
             code = Code.E0026

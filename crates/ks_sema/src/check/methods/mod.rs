@@ -1183,18 +1183,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 method, list_place, idx_local, args, expected, span,
             );
         }
-        if matches!(method, "with_mut" | "with_ref")
-            && let Ty::Struct(sid) = recv_ty
-            && self.mono.structs[sid].lang == Some(LangItem::MutElem)
-        {
-            return self.check_mut_elem_access(base, sid, method, args, expected, span);
-        }
-        if matches!(method, "with_ref" | "get_mut" | "make_mut")
-            && let Ty::Struct(sid) = recv_ty
-            && matches!(self.mono.structs[sid].lang, Some(LangItem::Rc | LangItem::Arc))
-        {
-            return self.check_rc_arc_access(base, sid, method, args, expected, span);
-        }
         if matches!(method, "alloc" | "alloc_id" | "alloc_slice")
             && let Ty::Struct(sid) = recv_ty
             && self.mono.structs[sid].lang == Some(LangItem::Region)
@@ -1207,17 +1195,14 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         {
             return self.check_region_get_set_method(base, &recv_ty, method, type_args, args, span);
         }
-        if matches!(method, "with_ref" | "with_mut")
-            && let Ty::Struct(sid) = recv_ty
-            && self.mono.structs[sid].lang == Some(LangItem::Pool)
+        if let Ty::Struct(sid) = recv_ty
+            && match self.mono.structs[sid].lang {
+                Some(LangItem::MutElem | LangItem::Pool | LangItem::RegionBox) => matches!(method, "with_ref" | "with_mut"),
+                Some(LangItem::Rc | LangItem::Arc) => matches!(method, "with_ref" | "get_mut" | "make_mut"),
+                _ => false,
+            }
         {
-            return self.check_pool_access(base, &recv_ty, sid, method, args, span);
-        }
-        if matches!(method, "with_ref" | "with_mut")
-            && let Ty::Struct(sid) = recv_ty
-            && self.mono.structs[sid].lang == Some(LangItem::RegionBox)
-        {
-            return self.check_region_box_access(base, sid, method, args, expected, span);
+            return self.check_inside(base, &recv_ty, sid, method, args, expected, span);
         }
         if method == "spawn"
             && let Ty::Struct(sid) = recv_ty
@@ -1554,6 +1539,37 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         finds.then_some(by_str)
     }
 
+    /// What stands in front of `.method(..)`, which changes it.
+    pub(in crate::check) fn mutable_receiver(&mut self, base: &Expr, method: &str) -> Result<HirPlace, SemaError> {
+        let place = self.receiver_place(base)?;
+        if matches!(
+            &place.kind,
+            HirPlaceKind::Index { base: list_base, .. }
+                if matches!(list_base.ty, Ty::Struct(sid) if self.mono.structs[sid].soa_elem.is_some())
+        ) {
+            return Err(err(
+                format!(
+                    "cannot call `inout` method `{method}` on whole element of `@soa` `List[T]` (fields are stored in separate arrays; mutate fields directly or copy out and assign back)"
+                ),
+                base.span,
+            ));
+        }
+        self.check_place_writable(&place, base, base.span)?;
+        let root = place_root_local(&place);
+        if !self.locals[root].mutable {
+            return Err(self.immutable(
+                format!(
+                    "cannot call mutating method `{method}` on immutable `{}` (declare with `var`)",
+                    self.locals[root].name
+                ),
+                root,
+                base.span,
+            ));
+        }
+        self.check_captured_mutable(&place, base.span)?;
+        Ok(place)
+    }
+
     fn check_unsafe_method(&self, method: &str, fid: usize, span: Span) -> Result<(), SemaError> {
         if self.in_unsafe || !self.mono.unsafe_methods.contains(&fid) {
             return Ok(());
@@ -1596,32 +1612,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
 
         match recv_conv {
             ParamConv::Inout => {
-                let place = self.receiver_place(base)?;
-                if matches!(
-                    &place.kind,
-                    HirPlaceKind::Index { base: list_base, .. }
-                        if matches!(list_base.ty, Ty::Struct(sid) if self.mono.structs[sid].soa_elem.is_some())
-                ) {
-                    return Err(err(
-                        format!(
-                            "cannot call `inout` method `{method}` on whole element of `@soa` `List[T]` (fields are stored in separate arrays; mutate fields directly or copy out and assign back)"
-                        ),
-                        base.span,
-                    ));
-                }
-                self.check_place_writable(&place, base, base.span)?;
-                let root = place_root_local(&place);
-                if !self.locals[root].mutable {
-                    return Err(self.immutable(
-                        format!(
-                            "cannot call mutating method `{method}` on immutable `{}` (declare with `var`)",
-                            self.locals[root].name
-                        ),
-                        root,
-                        base.span,
-                    ));
-                }
-                self.check_captured_mutable(&place, base.span)?;
+                let place = self.mutable_receiver(base, method)?;
                 all_args.push(HirArg::Inout(place));
             }
             ParamConv::Sink => {

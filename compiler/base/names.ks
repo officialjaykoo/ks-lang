@@ -32,7 +32,7 @@ pub comptime let CONST: u32 = 42
 pub comptime let LAST_RESERVED: u32 = 49
 
 // And names that the parser looks for, and from `std` on the type checker.
-comptime let KNOWN: Array[Str, 271] = [
+comptime let KNOWN: Array[Str, 280] = [
     "_", "str", "mut", "Sendable", "Sync",
     "bool", "char", "i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize", "f32", "f64",
     "checked", "requires", "width", "grain", "reduce", "min", "max", "fast_math", "relaxed",
@@ -64,13 +64,14 @@ comptime let KNOWN: Array[Str, 271] = [
     "to_string", "__line_new", "__line_str", "__line_string", "__line_quoted_string", "__line_quoted", "__line_padded", "__line_show",
     "__line_debug", "__line_base", "__line_float", "__line_end", "__fmt_u64_base", "__fmt_u128_base", "__fmt_f64", "__fmt_pad_in_place",
     "RegionBox", "RegionId", "Handle", "ThreadScope", "TaskGroup", "Chars", "Lines", "Split",
+    "Rc", "Arc", "Pool", "JoinHandle", "Task", "__slot_addr", "__is_unique", "__make_unique", "__push_handle",
 ]
 
 // The methods that turn one number into another, behind them: each of these for `char` and the types from `i8` to `f64`.
 comptime let CASTS: Array[Str, 4] = ["to_", "wrapping_to_", "truncated_to_", "try_to_"]
 pub comptime let CAST_TYPES: u32 = 15
-pub comptime let FIRST_CAST: u32 = 321
-pub comptime let LAST_CAST: u32 = 380
+pub comptime let FIRST_CAST: u32 = 330
+pub comptime let LAST_CAST: u32 = 389
 pub comptime let UNDERSCORE: u32 = 50
 pub comptime let STR: u32 = 51
 pub comptime let MUT: u32 = 52
@@ -213,6 +214,11 @@ pub comptime let SET: u32 = 228
 // From `with_ref` to `alloc_slice` are methods of std with rules of their own.
 pub comptime let WITH_REF: u32 = 229
 pub comptime let WITH_MUT: u32 = 230
+pub comptime let GET_MUT: u32 = 231
+pub comptime let MAKE_MUT: u32 = 232
+pub comptime let START: u32 = 233
+pub comptime let SPAWN: u32 = 234
+pub comptime let ALLOC: u32 = 235
 pub comptime let ALLOC_SLICE: u32 = 237
 pub comptime let REGION: u32 = 238
 pub comptime let WRITE_FORMAT: u32 = 239
@@ -290,6 +296,15 @@ pub comptime let REGION_ID: u32 = 314
 pub comptime let HANDLE: u32 = 315
 pub comptime let THREAD_SCOPE: u32 = 316
 pub comptime let TASK_GROUP: u32 = 317
+pub comptime let RC: u32 = 321
+pub comptime let ARC: u32 = 322
+pub comptime let POOL: u32 = 323
+pub comptime let JOIN_HANDLE: u32 = 324
+pub comptime let TASK: u32 = 325
+pub comptime let SLOT_ADDR: u32 = 326
+pub comptime let IS_UNIQUE: u32 = 327
+pub comptime let MAKE_UNIQUE: u32 = 328
+pub comptime let PUSH_HANDLE: u32 = 329
 pub comptime let CHARS: u32 = 318
 pub comptime let LINES: u32 = 319
 pub comptime let SPLIT: u32 = 320
@@ -547,6 +562,7 @@ fn test_names() {
     assert(names.name(NULL) == "null" && names.name(OFFSET) == "offset" && names.name(MAP_ADAPTER) == "MapAdapter" && names.name(ITER_COLLECT) == "__iter_collect_list")
     assert(names.name(PUSH_STR) == "push_str" && names.name(HASH_METHOD) == "hash" && names.name(VARIANT_OF) == "__variant_of")
     assert(names.name(TO_STRING) == "to_string" && names.name(LINE_END) == "__line_end" && names.name(FMT_PAD) == "__fmt_pad_in_place" && names.name(SPLIT) == "Split")
+    assert(names.name(RC) == "Rc" && names.name(PUSH_HANDLE) == "__push_handle" && names.name(GET_MUT) == "get_mut" && names.name(SPAWN) == "spawn" && names.name(ALLOC) == "alloc")
     let text = "a abcdefghijklmnop abcdefghijklmnopq abcdefghijklmnopr abcdefghijklmnopqrstuvwxyz0123456789_ABCDEFG a"
     var at = 0usize
     var ids = List[u32].new()

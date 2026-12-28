@@ -470,3 +470,31 @@ fn main() {
     );
     assert_eq!(out.trim(), "align32-ok");
 }
+
+/// `get_mut`, `make_mut` and `with_mut` change a value, so what holds it has to be one that can change.
+#[test]
+fn in_place_methods_need_a_place_that_can_change() {
+    let head = "use std.mem.Handle\nuse std.mem.Pool\nuse std.rc.Rc\n";
+    for (tag, body) in [
+        ("rc", "fn f(p: Slice[Rc[i64]]) { var s = p\n let _ = s[checked 0].make_mut(fn(inout x) { x = 9 }) }"),
+        ("pool", "fn f(p: Slice[Pool[i64]], h: Handle[i64]) { var s = p\n let _ = s[checked 0].with_mut(h, fn(inout x) { x = 9 }) }"),
+        ("captured", "fn f(inout p: Rc[i64]) { let c = fn() { p.make_mut(fn(inout x) { x = 9 }) }\n c() }"),
+    ] {
+        let code = if tag == "captured" { "E0026" } else { "E0006" };
+        expect_err(&format!("in_place_{tag}"), &format!("{head}{body}\nfn main() {{}}\n"), code);
+    }
+    let out = run_ks(
+        "in_place_captured",
+        "use std.rc.Rc
+fn main() {
+    var xs = List[Rc[i64]].new()
+    xs.push(Rc.new(1))
+    for m in xs.iter_mut() { m.with_mut(fn(inout r) { let _ = r.get_mut(fn(inout v) { v += 4 }) }) }
+    let c = fn[&xs]() { let _ = xs[checked 0].get_mut(fn(inout v) { v += 5 }) }
+    c()
+    BlockingIo.new().println(f\"{xs[checked 0].with_ref(fn(x) => x)}\".to_string().as_str())
+}
+",
+    );
+    assert_eq!(out.trim(), "10");
+}

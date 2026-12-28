@@ -1174,7 +1174,8 @@ pub fn container_place(base: &HirExpr) -> Option<&HirPlace> {
             ..
         }) => Some(base),
         HirExprKind::Place(p) => Some(p),
-        HirExprKind::Call { args, .. } => match args.first()? {
+        // The address of a slot in a `Pool`.
+        HirExprKind::Call { args, .. } if matches!(base.ty, Ty::Ptr(_)) => match args.first()? {
             HirArg::Value(HirExpr { kind: HirExprKind::Place(p), .. }) => Some(p),
             _ => None,
         },

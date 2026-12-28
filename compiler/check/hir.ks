@@ -46,6 +46,8 @@ pub enum Op {
     BoxClosure, // `Closure`, on the heap
     // The type of the place says what it calls: a closure, a function, a parameter that takes one, or a box.
     CallValue, // place, [n, arguments]
+    // A closure that runs on what is in a place or value: a view, an `Rc`, or the address that a `Pool` gives for a handle.
+    Inside, // value, [`Closure`, name of the method, `FnItem` that it calls first or NONE]
     // Around an argument that the call may change, and around an index, bound or argument that is checked when it runs.
     Inout, Checked, // place, value
     Neg, Not, // value

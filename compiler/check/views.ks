@@ -5,6 +5,7 @@
 // instances of the body are checked again.
 
 use base.names
+use check.callables
 use check.heads.Heads
 use check.reach.Reaches
 use check.heads.Sources
@@ -142,7 +143,7 @@ fn writes(inout h: Heads, s: Sources, ty: u32, inout seen: List[u32]) -> bool {
         // Only as the result of a call: what a closure captured by reference has loans of its own.
         Kind.InoutPlace => return true,
         Kind.Closure => return match h.closure(s, ty) {
-            Some(info) => writes(&h, s, info.taken, &seen),
+            Some(info) => info.flags & callables.COPIES_WRITER != 0 || writes(&h, s, info.taken, &seen),
             None => false,
         },
         Kind.Array => {}

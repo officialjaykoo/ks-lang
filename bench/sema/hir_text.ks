@@ -347,6 +347,15 @@ impl Writer {
             }
             Op.Closure => self.closure(reader, file, part, body, node),
             Op.BoxClosure => self.one("box ", reader, file, part, body, node.a),
+            Op.Inside => {
+                self.buf.write_format(f"inside {reader.all.name(body.number(node.b + 1))} ")
+                self.expr(reader, file, part, body, node.a)
+                self.one(" ", reader, file, part, body, body.number(node.b))
+                if body.number(node.b + 2) != NONE {
+                    self.buf.push(' ')
+                    reader.push_function(body.number(node.b + 2), &self.buf)
+                }
+            }
             Op.If => {
                 self.one("if ", reader, file, part, body, node.a)
                 self.buf.push(' ')

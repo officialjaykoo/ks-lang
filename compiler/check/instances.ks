@@ -371,6 +371,7 @@ fn put_in(inout h: Heads, s: Sources, number: u32, by: Subst) -> Option[Body] {
         let node = made.nodes[i]
         made.nodes[i].ty = h.put_made(s, node.ty, by)?
         if node.op == Op.Call || node.op == Op.Function || node.op == Op.Value { made.nodes[i].a = h.put_made(s, node.a, by)? }
+        if node.op == Op.Inside && made.number(node.b + 2) != NONE { made.extra[checked node.b.to_usize() + 2] = h.put_made(s, made.number(node.b + 2), by)? }
         if node.op == Op.CallBuiltin { made.extra[checked node.b.to_usize()] = h.put_made(s, made.extra[checked node.b.to_usize()], by)? }
     }
     Some(made)

@@ -205,6 +205,17 @@ impl Writer {
                     self.made(e.b)
                     self.at(all, file, part, body, e.at)
                 }
+                Act.Inside => {
+                    let of = made.insides[checked e.a.to_usize()]
+                    self.buf.push_str("in_place ")
+                    self.path(all, file, part, made, body, of.place)
+                    self.buf.push(' ')
+                    self.val(of.val)
+                    self.buf.push(' ')
+                    self.val(of.closure)
+                    self.made(e.b)
+                    self.at(all, file, part, body, e.at)
+                }
                 Act.Held => {
                     self.buf.push_str("held ")
                     self.val(e.a)
