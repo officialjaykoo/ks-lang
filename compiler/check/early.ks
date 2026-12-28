@@ -12,6 +12,7 @@ use check.BodyState
 use check.Checker
 use check.decls
 use check.decls.STD
+use check.derived
 use check.exprs
 use check.head_errors.ErrorKind
 use check.head_errors.HeadError
@@ -140,7 +141,7 @@ impl Heads {
     }
 
     // Whether one of the names in the message is such a name.
-    fn names_one(self, e: BodyError, is_one: fn(u32) -> bool) -> bool {
+    pub fn names_one(self, e: BodyError, is_one: fn(u32) -> bool) -> bool {
         is_one(e.name) || (e.ty != types.ERROR && self.has_name(e.ty, is_one)) || (e.ty2 != types.ERROR && has_types(e.kind) && self.has_name(e.ty2, is_one))
     }
 
@@ -211,7 +212,17 @@ impl Heads {
     fn make_body(inout self, s: Sources, item: u32) -> u32 {
         let (row, by) = match instances.of_item(&self, s, item) {
             Some(of) => of,
-            None => return NONE,
+            None => {
+                if !derived.is_made(&self, s, item) { return NONE }
+                let before = self.set_aside()
+                self.by = None
+                self.is_loose = false
+                var c = self.checker()
+                let made = instances.body_of(&c, &self, s, item)
+                self.early.spare.push(move c)
+                self.set_back(before)
+                return made
+            }
         }
         let is_std = self.decls.module(self.decls.rows[checked row.to_usize()]) == STD
         if !self.early.running.insert(item) { return NONE }
@@ -235,7 +246,7 @@ impl Heads {
         }
         let row = match instances.of_item(&self, s, item) {
             Some(of) => of.0,
-            None => return Err(Fail.Open),
+            None => return Err(if derived.is_made(&self, s, item) { Fail.Reported } else { Fail.Open }),
         }
         match self.code.states[checked row.to_usize()] {
             BodyState.Running => Ok(None),

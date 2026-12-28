@@ -425,6 +425,8 @@ impl Writer {
     }
 
     fn place(self, reader: Reader, file: File, part: Part, node: Node) -> String {
+        // The methods of tuples are written nowhere.
+        if node.first == NONE { return "@0-0".to_string() }
         let span = file.span(part, node.first, node.last, reader.all)
         f"@{self.start + span.start.to_u64()}-{self.start + span.end.to_u64()}".to_string()
     }

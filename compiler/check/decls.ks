@@ -12,6 +12,7 @@ use base.errors.Report
 use base.errors.Span
 use base.names
 use base.names.Names
+use check.attributes
 use parse.files.File
 use parse.loader
 use parse.loader.Program
@@ -58,6 +59,8 @@ pub type FileRows {
 // All of std is one module: its files need no `use` for each other, and no two have the same public name.
 pub comptime let STD: u32 = 0
 
+comptime let DERIVED: Str = "supported `@derive` traits on `type`/`enum` are `Eq`, `Ord`, `Hash`, `Show`, `Debug`, `Copyable`"
+
 // What a `use` line brings in.
 @derive(Copy, Eq, Show)
 pub enum Target {
@@ -99,6 +102,10 @@ enum ErrorKind {
     NoStdModule,
     NoStdItem,
     AlwaysThere,
+    // `@derive` without a name, with one that is no trait to derive, and in front of something else than a type.
+    DerivesNothing,
+    DerivesUnknown,
+    DerivesNoType,
 }
 
 @derive(Copy)
@@ -210,6 +217,7 @@ pub fn enter(std: List[StdFile], program: Program) -> Decls {
     )
     for f in std { all.enter_file(f.file, STD, f.module) }
     let std_uses = all.uses.len()
+    all.check_derives(program)
     for (i, m) in program.modules.iter().enumerate() { all.enter_file(m.file, i.wrapping_to_u32() + 1, names.NO_NAME) }
     all.check_modules(program, std_uses)
     all
@@ -224,6 +232,67 @@ impl Decls {
     pub fn part(self, id: u32) -> usize {
         let row = self.rows[checked id.to_usize()]
         (id - self.files[checked row.file.to_usize()].first).to_usize()
+    }
+
+    // The attributes `@derive` of a program, before all else, as in Rust. The rows of its modules are not there yet.
+    fn check_derives(inout self, program: Program) {
+        var first = self.rows.len()
+        for m in program.modules {
+            var members = 0u32
+            for (i, part) in m.file.tree.parts.iter().enumerate() {
+                if members > 0 {
+                    members -= 1
+                    continue
+                }
+                members = part.members
+                let root = m.file.tree.node(part, part.node_count - 1)
+                for a in 0..m.file.tree.number(part, root.b + 1) {
+                    let id = m.file.tree.number(part, root.b + 2 + a)
+                    let attr = m.file.tree.node(part, id)
+                    if attr.a != names.DERIVE { continue }
+                    let count = m.file.tree.number(part, attr.b)
+                    let decl = m.file.tree.node(part, root.a)
+                    var found = if count == 0 { Some((ErrorKind.DerivesNothing, names.NO_NAME)) } else { None }
+                    for k in 0..count {
+                        let name = attributes.argument(m.file, part, attr, k)
+                        let is_known = name >= names.EQ && name <= names.COPY
+                        if is_known && (decl.kind == NodeKind.Type || decl.kind == NodeKind.Enum) { continue }
+                        found = Some((if is_known { ErrorKind.DerivesNoType } else { ErrorKind.DerivesUnknown }, name))
+                        break
+                    }
+                    match found {
+                        Some((kind, name)) => self.fail_derive(m.file, i, first, id, kind, name),
+                        None => {}
+                    }
+                }
+            }
+            first += m.file.tree.parts.len()
+        }
+    }
+
+    fn fail_derive(inout self, file: File, i: usize, first: usize, node: u32, kind: ErrorKind, name: u32) {
+        // The message names the traits.
+        var is_hidden = self.broken.contains(name)
+        for n in names.EQ..names.COPY + 1 { if self.broken.contains(n) { is_hidden = true } }
+        if !is_hidden || kind == ErrorKind.DerivesNoType {
+            let row = (first + i).wrapping_to_u32()
+            self.errors.push(DeclError(kind: kind, row: row, other: NONE, name: name, at: row, node: node))
+        }
+        let part = file.tree.parts[checked i]
+        let decl = file.tree.node(part, file.tree.node(part, part.node_count - 1).a)
+        if decl.kind == NodeKind.ComptimeBlock { return }
+        if decl.kind != NodeKind.Impl {
+            let _ = self.broken.insert(if decl.kind == NodeKind.Use { file.tree.number(part, decl.a + decl.b - 1) } else { decl.a })
+            return
+        }
+        if !names.is_primitive(decl.a) && decl.a != names.STR_TYPE { let _ = self.broken.insert(decl.a) }
+        let trait_name = file.tree.number(part, decl.b + 1)
+        if trait_name != names.NO_NAME { let _ = self.broken.insert(trait_name) }
+        for m in i + 1..i + 1 + part.members.to_usize() {
+            let member = file.tree.parts[checked m]
+            let root = file.tree.node(member, member.node_count - 1)
+            if root.kind == NodeKind.Fn { let _ = self.broken.insert(root.a) }
+        }
     }
 
     // The slot of a name in a module: the one that has it, or an empty one.
@@ -708,6 +777,21 @@ impl Decls {
         var (text, hint) = (String.new(), String.new())
         var code = Code.E0007
         match e.kind {
+            ErrorKind.DerivesNothing => {
+                code = Code.E0028
+                text.push_str("`@derive` requires at least one trait name (e.g. `@derive(Eq, Debug)`)")
+                hint.push_str(DERIVED)
+            }
+            ErrorKind.DerivesUnknown => {
+                code = Code.E0028
+                text.write_format(f"unknown `@derive` trait `{name}` (supported: `Eq`, `Ord`, `Hash`, `Show`, `Debug`, `Copyable`, `Copy`)")
+                hint.push_str(DERIVED)
+            }
+            ErrorKind.DerivesNoType => {
+                code = Code.E0028
+                text.push_str("`@derive` is only supported on `type` structs and `enum` definitions")
+                hint.push_str(DERIVED)
+            }
             ErrorKind.UselessPub => {
                 code = Code.E0002
                 let (what, why) = match row.kind {

@@ -2214,6 +2214,76 @@ def early_programs():
     return texts
 
 
+def derive_programs():
+    """Types with `@derive`, right and wrong ones, and what the methods of these and of tuples are used for."""
+    r = random.Random(16)
+    TRAITS = ['Eq', 'Ord', 'Hash', 'Show', 'Debug', 'Copyable', 'Copy']
+
+    def attribute(is_fit):
+        if r.random() < 0.02:
+            return r.choice(['@derive()\n', '@derive(Eq, Iter)\n', '@derive(Clone)\n', '@derive(Show, Show)\n'])
+        traits = r.sample(TRAITS, r.randint(1, 6))
+        if is_fit:
+            traits = [t for t in traits if t != 'Copy' or r.random() < 0.3]
+            traits += ['Eq'] if 'Ord' in traits and 'Eq' not in traits else []
+        if not traits:
+            return ''
+        at = r.randint(1, len(traits))
+        return f'@derive({", ".join(traits)})\n' if at == len(traits) or r.random() < 0.8 else f'@derive({", ".join(traits[:at])})\n@derive({", ".join(traits[at:])})\n'
+
+    def field(known, params, is_fit, depth=0):
+        """The type of a part; `known` are the types declared before it, each with the number of its parameters."""
+        part = lambda: field(known, params, is_fit, depth + 1)
+        plain = ['i64', 'i64', 'bool', 'char', 'u8', 'String', 'usize', 'u128'] + ([] if is_fit else ['f64', 'Str', 'f32', '()']) + params * 4
+        x = r.random()
+        if depth > 1 or x < 0.45:
+            return r.choice(plain)
+        if x < 0.7 and known:
+            name, count = r.choice(known)
+            return name + (f'[{", ".join(part() for _ in range(count))}]' if count else '')
+        made = [lambda: f'({part()}, {part()})', lambda: f'({part()}, {part()}, {part()})', lambda: f'Option[{part()}]', lambda: f'List[{part()}]']
+        wrong = [lambda: f'Array[{part()}, 3]', lambda: f'Box[{part()}]', lambda: f'Map[i64, {part()}]', lambda: f'Slice[{part()}]', lambda: '*i64', lambda: 'fn(i64) -> i64', lambda: 'Nope', lambda: 'Simd[f32, 4]', lambda: f'Result[{part()}, {part()}]']
+        return r.choice(made if is_fit or r.random() < 0.7 else wrong)()
+
+    def declared(i, known, is_fit):
+        params = r.choice([[], [], [], ['T'], ['T', 'U']])
+        head = f'[{", ".join(p + r.choice(["", "", ": Eq", ": Hash", ": Copyable + Show", ": Ord"]) for p in params)}]' if params else ''
+        part = lambda: field(known, params, is_fit)
+        if r.random() < 0.5:
+            fields = [part() for _ in range(r.randint(0 if r.random() < 0.1 else 1, 4))]
+            text = f'type D{i}{head} {{ {", ".join(f"f{k}: {t}" for k, t in enumerate(fields))} }}'
+        else:
+            count = r.randint(1, 5)
+            text = f'enum D{i}{head} {{ {", ".join(f"V{k}" + (f"({chr(44).join(part() for _ in range(r.randint(1, 3)))})" if r.random() < 0.5 else "") for k in range(count))} }}'
+        known.append((f'D{i}', len(params)))
+        return attribute(is_fit or r.random() < 0.7) + text
+
+    def use(i, known, is_fit):
+        plain = ['i64', 'String', 'bool'] if is_fit else ['i64', 'String', 'Str', 'f64']
+        name, count = r.choice(known)
+        ty = name + (f'[{", ".join(r.choice(plain) for _ in range(count))}]' if count else '')
+        if r.random() < 0.3:
+            ty = r.choice([f'({ty}, i64)', f'(bool, {ty}, char)', f'Option[{ty}]', f'({ty}, ({ty}, u8))', f'List[{ty}]'])
+        return r.choice([
+            lambda: f'fn u{i}(a: {ty}, b: {ty}) -> bool {{ a {r.choice(["==", "!=", "<", ">=", "=="])} b }}', lambda: f'fn u{i}(a: {ty}) -> u64 {{ a.hash() }}', lambda: f'fn u{i}(a: {ty}) -> {ty} {{ a.copy() }}',
+            lambda: f'fn u{i}(a: {ty}, inout to: String) {{ a.{r.choice(["show", "debug"])}(&to) }}', lambda: f'fn u{i}(move a: {ty}) {{\n    var m = Map[{ty}, i64].new()\n    let _ = m.insert(move a, 1)\n}}',
+            lambda: f'fn u{i}(a: {ty}) -> bool {{ same(a, a) }}', lambda: f'fn u{i}(a: {ty}) -> {r.choice([ty, ty, "bool"])} {{ a.{r.choice(["eq", "lt", "copy", "show"])}({r.choice(["", "a"])}) }}',
+        ])()
+
+    texts = {}
+    for i in range(1800):
+        is_fit = r.random() < 0.6
+        known, parts = [], []
+        for n in range(r.randint(1, 4)):
+            parts.append(declared(n, known, is_fit))
+        parts += [use(n, known, is_fit) for n in range(r.randint(0, 3))]
+        if r.random() < 0.05:
+            parts.append(r.choice(['@derive(Eq)\nfn g() { }', 'impl Eq for D0 { fn eq(self, rhs: D0) -> bool { true } }', '@derive(Eq)\ntype D0 { a: i64 }', '@derive(Copy)\ntrait Q { fn q(self) }']))
+        parts.append('fn same[T: Eq](a: T, b: T) -> bool { a == b }')
+        texts[f'bench/sema/modules/derive{i:05}.ks'] = '\n'.join(parts) + '\nfn main() { }\n'
+    return texts
+
+
 def heads(mutants):
     build()
     os.chdir(parser.ROOT)
@@ -2291,6 +2361,7 @@ def inputs_of(mutants):
     inputs['instances'] = instance_programs()
     inputs['closures'] = closure_programs()
     inputs['early'] = early_programs()
+    inputs['derives'] = derive_programs()
     return inputs
 
 

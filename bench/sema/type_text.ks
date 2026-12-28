@@ -290,6 +290,14 @@ impl Reader {
         }
         let owner = self.heads.decls.rows[checked row.owner.to_usize()]
         if owner.kind == NodeKind.Trait {
+            // The part of a derived `eq` that compares the fields.
+            if args.len() == 2 && args[checked 1] == types.UNIT_VALUE {
+                let of = self.heads.pool.item(args[checked 0])
+                self.push_type_of_method(self.heads.decls.rows[checked of.a.to_usize()], &buf)
+                buf.push_str("____eq.fields")
+                if !self.heads.pool.list(of).is_empty() { self.push_list("", self.heads.pool.list(of), &buf) }
+                return
+            }
             buf.push_str("of ")
             self.push_name(row.owner, &buf)
             buf.write_format(f".{self.all.name(row.name)} ")
@@ -297,6 +305,18 @@ impl Reader {
             if args.len() > 1 { self.push_list("", args[checked 1..], &buf) }
             return
         }
+        // Rust makes the methods of a list of these itself.
+        if owner.name == names.LIST && self.heads.decls.module(owner) == decls.STD && !args.is_empty() && self.columns.contains(self.heads.pool.item(args[checked 0]).a) {
+            buf.push_str("std::__soa_List")
+        } else {
+            self.push_type_of_method(owner, &buf)
+        }
+        buf.write_format(f"__{self.all.name(row.name)}")
+        if !args.is_empty() { self.push_list("", args, &buf) }
+    }
+
+    // The type or impl in front of the name of a method.
+    fn push_type_of_method(self, owner: decls.Row, inout buf: String) {
         let module = self.heads.decls.module(owner)
         for (name, number) in self.modules.iter() {
             if number != module { continue }
@@ -307,10 +327,7 @@ impl Reader {
             }
         }
         if module == decls.STD { buf.push_str("std::") }
-        // Rust makes the methods of a list of these itself.
-        if owner.name == names.LIST && module == decls.STD && !args.is_empty() && self.columns.contains(self.heads.pool.item(args[checked 0]).a) { buf.push_str("__soa_") }
-        buf.write_format(f"{self.all.name(owner.name)}__{self.all.name(row.name)}")
-        if !args.is_empty() { self.push_list("", args, &buf) }
+        buf.push_str(self.all.name(owner.name))
     }
 
     fn push_int(self, item: types.Item, inout buf: String) {

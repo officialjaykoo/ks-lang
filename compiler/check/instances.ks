@@ -15,6 +15,7 @@ use check.BodyState
 use check.Checker
 use check.closures
 use check.decls.STD
+use check.derived
 use check.heads.Fail
 use check.heads.Heads
 use check.heads.Sources
@@ -66,6 +67,11 @@ pub type Instances {
 }
 
 impl Instances {
+    pub fn add(inout self, item: u32, row: u32, number: u32) {
+        let _ = self.places.insert(item, self.list.len().wrapping_to_u32())
+        self.list.push(Instance(item: item, number: number, asker: NONE, depth: 0, rises: 0, row: row))
+    }
+
     pub fn new() -> Instances {
         Instances(list: List.new(), places: Map.new(), endless: Set.new(), shown: Set.new())
     }
@@ -101,8 +107,7 @@ fn make_all(inout c: Checker, inout h: Heads, s: Sources, first: usize) -> usize
         if h.has_param(it.item) {
             walk(&c, &h, s, next)
         } else {
-            let (row, by) = of_item(&h, s, it.item).unwrap()
-            let number = make(&c, &h, s, it.item, row, by)
+            let number = if it.number != NONE { it.number } else { body_of(&c, &h, s, it.item) }
             h.code.instances.list[checked next].number = number
             if number != NONE { reach_all(&c, &h, s, number.to_usize(), next.wrapping_to_u32()) }
         }
@@ -142,7 +147,7 @@ fn reach(inout c: Checker, inout h: Heads, s: Sources, item: u32, asker: u32) {
     if h.code.instances.places.has_key(item) { return }
     let row = match of_item(&h, s, item) {
         Some(of) => of.0,
-        None => return,
+        None => if derived.is_made(&h, s, item) { h.pool.item(item).a } else { return },
     }
     let is_std = h.decls.module(h.decls.rows[checked row.to_usize()]) == STD
     if (is_std && h.has_param(item)) || (!is_std && h.is_alone(s, row)) { return }
@@ -224,6 +229,30 @@ pub fn of_item(inout h: Heads, s: Sources, id: u32) -> Option[(u32, Subst)] {
     Some((method.row, by))
 }
 
+pub fn body_of(inout c: Checker, inout h: Heads, s: Sources, item: u32) -> u32 {
+    match of_item(&h, s, item) {
+        Some(of) => return make(&c, &h, s, item, of.0, of.1),
+        None => {}
+    }
+    if !derived.is_made(&h, s, item) { return NONE }
+    let (errors, of_heads) = (c.errors.len(), h.errors.len())
+    let made = derived.make(&c, &h, s, item)
+    // They were found in the check of the type.
+    c.errors.truncate(errors)
+    h.errors.truncate(of_heads)
+    keep(&h, move made)
+}
+
+fn keep(inout h: Heads, move made: Option[Body]) -> u32 {
+    match made {
+        Some(body) => {
+            h.code.bodies.push(move body)
+            h.code.bodies.len().wrapping_to_u32() - 1
+        }
+        None => NONE,
+    }
+}
+
 // The body of an instance, or `NONE` if it is open: that of function `row` with the types of `by`.
 pub fn make(inout c: Checker, inout h: Heads, s: Sources, item: u32, row: u32, by: Subst) -> u32 {
     let is_std = h.decls.module(h.decls.rows[checked row.to_usize()]) == STD
@@ -246,13 +275,7 @@ pub fn make(inout c: Checker, inout h: Heads, s: Sources, item: u32, row: u32, b
         c.again(&h, s, row, by, is_shown, false)
     }
     c.hand_over(&h)
-    match made {
-        Some(body) => {
-            h.code.bodies.push(move body)
-            h.code.bodies.len().wrapping_to_u32() - 1
-        }
-        None => NONE,
-    }
+    keep(&h, move made)
 }
 
 fn has_same_form(inout h: Heads, s: Sources, number: u32, by: Subst) -> bool {

@@ -9,6 +9,7 @@ use base.names
 use base.names.Names
 use check.Bodies
 use check.BodyState
+use check.by_bounds
 use check.casts
 use check.coherence.Coherence
 use check.early
@@ -72,8 +73,12 @@ pub fn push_reports(inout of_bodies: Bodies, of_impls: Coherence, h: Heads, s: S
             let e = errors[end]
             end += 1
             let plain = report(e, of_bodies.missing[..], h, s, all)
-            let made = if e.is_of_instance { plain } else { h.with_bounds(move plain, row, s, all) }
-            if of_impls.may_hide(all, made.message.as_str()) {
+            let made = if e.is_of_instance { plain } else { h.with_bounds(move plain, row, by_bounds.derived_trait(e.from, e.to), s, all) }
+            let lists_methods = match made.hint {
+                Some(hint) => made.code == Code.E0004 && of_impls.may_hide(all, hint.as_str()),
+                None => false,
+            }
+            if lists_methods || of_impls.may_hide(all, made.message.as_str()) || h.says_unsure(all, made.message.as_str()) {
                 of_bodies.states[checked row.to_usize()] = BodyState.Open
                 continue
             }
@@ -1026,7 +1031,7 @@ pub fn report(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Name
         }
         Wrong.UnknownMethod => {
             code = Code.E0004
-            text.write_format(f"unknown method `.{name}()`")
+            if h.pool.item(e.ty).kind == Kind.Ptr { text.write_format(f"unknown method `{name}` on `{ty}`") } else { text.write_format(f"unknown method `.{name}()`") }
             similar.push_method_hint(h, s, module, e.ty, ty.as_str(), name, e.number != 0, all, &hint)
         }
         Wrong.NoLenOfText => {

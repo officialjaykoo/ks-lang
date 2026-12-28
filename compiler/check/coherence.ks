@@ -220,7 +220,9 @@ impl Coherence {
     // The impls that the attributes of a type stand for.
     fn enter_derived(inout self, inout h: Heads, s: Sources, id: u32) {
         let row = h.decls.rows[checked id.to_usize()]
-        if row.flags & decls.WRONG != 0 { return }
+        // One with the name of another type gives that the same impls again.
+        let twin = if row.flags & decls.WRONG == 0 { NONE } else { h.decls.item(h.decls.module(row), row.name) }
+        if twin == NONE && row.flags & decls.WRONG != 0 { return }
         let at = h.spot(s, id)
         let root = s.file(at.which).tree.node(at.part, at.part.node_count - 1)
         let count = s.file(at.which).tree.number(at.part, root.b + 1)
@@ -237,6 +239,17 @@ impl Coherence {
                 // The rest of a wrong one is not there.
                 if name < names.EQ || name > names.COPYABLE { break }
                 let imp = Impl(id: id, node: node, of: h.decls.item(STD, name), head: id)
+                if twin != NONE {
+                    if h.impls.of_trait(imp.of, twin) == NONE {
+                        let _ = self.doubtful.insert(row.name)
+                        let _ = h.unsure.insert(name)
+                        for member in imp.of + 1..imp.of + 1 + h.spot(s, imp.of).part.members { let _ = h.unsure.insert(h.decls.rows[checked member.to_usize()].name) }
+                        continue
+                    }
+                    h.decls.hide(name)
+                    for member in imp.of + 1..imp.of + 1 + h.spot(s, imp.of).part.members { h.decls.hide(h.decls.rows[checked member.to_usize()].name) }
+                    continue
+                }
                 if h.impls.of_trait(imp.of, id) == NONE {
                     h.impls.add_impl(imp.of, id, id)
                     continue

@@ -107,7 +107,7 @@ impl Heads {
     }
 
     // A type with its own parameters as arguments.
-    fn own_type(inout self, s: Sources, id: u32) -> u32 {
+    pub fn own_type(inout self, s: Sources, id: u32) -> u32 {
         let at = self.spot(s, id)
         let base = self.parts.len()
         for i in 0..self.param_count(s.file(at.which), at.part, at.decl) {
@@ -161,6 +161,7 @@ impl Heads {
     // Whether the hint of an error in a head is about the bounds. What is wrong with the bounds themselves needs no such hint.
     fn is_about_bounds(self, s: Sources, e: HeadError) -> bool {
         let row = self.decls.rows[checked e.row.to_usize()]
+        if derived_trait(e.from, e.to) != names.NO_NAME { return true }
         if e.is_of_instance || is_size(e.kind) || (row.kind != NodeKind.Fn && row.kind != NodeKind.Impl) { return false }
         // Those in bodies say where they end.
         if e.from != NONE { return true }
@@ -174,11 +175,12 @@ impl Heads {
     pub fn with_bounds_of(self, move made: Report, e: HeadError, s: Sources, all: Names) -> Report {
         if !self.is_about_bounds(s, e) { return made }
         let row = if self.decls.rows[checked e.row.to_usize()].kind == NodeKind.Impl { self.first_generic(s, e.row) } else { e.row }
-        if row == NONE { made } else { self.with_bounds(move made, row, s, all) }
+        if row == NONE { made } else { self.with_bounds(move made, row, derived_trait(e.from, e.to), s, all) }
     }
 
-    // An error in function `id`, with a hint that says what its type parameters can do if it has some.
-    pub fn with_bounds(self, move made: Report, id: u32, s: Sources, all: Names) -> Report {
+    // An error in function `id`, with a hint that says what its type parameters can do if it has some. In a method of a type that
+    // derives `derived`, all of them have that trait too.
+    pub fn with_bounds(self, move made: Report, id: u32, derived: u32, s: Sources, all: Names) -> Report {
         if !self.is_by_bounds(s, id) { return made }
         // These do not depend on the types.
         let is_silent = match made.code {
@@ -195,7 +197,7 @@ impl Heads {
         }
         if is_silent || made.message.starts_with("ambiguous ") { return made }
         var bounds = List[String].new()
-        self.push_bounds(s, id, all, &bounds)
+        self.push_bounds(s, id, derived, all, &bounds)
         // `io: Io` is a type parameter too, but few errors are about that.
         if bounds.iter().all(fn(b) => b.ends_with(": Io`")) { return made }
         var hint = "a generic function may use only what its bounds promise, whatever types it is used with; here ".to_string()
@@ -213,13 +215,14 @@ impl Heads {
         with_hint
     }
 
-    fn push_bounds(self, s: Sources, id: u32, all: Names, inout bounds: List[String]) {
+    // `derived` is the trait of `@derive` that an error is about, or no name.
+    fn push_bounds(self, s: Sources, id: u32, derived: u32, all: Names, inout bounds: List[String]) {
         let row = self.decls.rows[checked id.to_usize()]
         if row.owner != NONE {
             let owner = self.decls.rows[checked row.owner.to_usize()]
-            if owner.kind == NodeKind.Trait { bounds.push(f"`Self: {all.name(owner.name)}`".to_string()) } else { self.push_generics(s, row.owner, all, &bounds) }
+            if owner.kind == NodeKind.Trait { bounds.push(f"`Self: {all.name(owner.name)}`".to_string()) } else { self.push_generics(s, row.owner, derived, all, &bounds) }
         }
-        self.push_generics(s, id, all, &bounds)
+        self.push_generics(s, id, derived, all, &bounds)
         let at = self.spot(s, id)
         let (from, count) = s.file(at.which).tree.inside(at.part, at.decl)
         for p in 0..count {
@@ -227,20 +230,20 @@ impl Heads {
         }
     }
 
-    fn push_generics(self, s: Sources, id: u32, all: Names, inout bounds: List[String]) {
+    fn push_generics(self, s: Sources, id: u32, derived: u32, all: Names, inout bounds: List[String]) {
         let at = self.spot(s, id)
         let (from, count) = s.file(at.which).tree.generics(at.part, at.decl)
         for g in 0..count {
             let generic = s.file(at.which).tree.node(at.part, s.file(at.which).tree.number(at.part, from + g))
             if generic.kind != NodeKind.Generic { continue }
             var text = f"`{all.name(generic.a)}".to_string()
-            if s.file(at.which).tree.number(at.part, generic.b) == 0 { text.push_str("` has no bounds") } else { push_names(s, at, generic.b, all, &text) }
+            if s.file(at.which).tree.number(at.part, generic.b) == 0 && derived == names.NO_NAME { text.push_str("` has no bounds") } else { self.push_names(s, at, generic.b, derived, all, &text) }
             bounds.push(move text)
             for a in 0..count {
                 let assoc = s.file(at.which).tree.node(at.part, s.file(at.which).tree.number(at.part, from + a))
                 if assoc.kind != NodeKind.AssocBound || s.file(at.which).tree.number(at.part, assoc.b) != generic.a { continue }
                 var text = f"`{all.name(generic.a)}.{all.name(assoc.a)}".to_string()
-                if s.file(at.which).tree.number(at.part, assoc.b + 1) != NONE { text.push_str("` is fixed") } else { push_names(s, at, assoc.b + 2, all, &text) }
+                if s.file(at.which).tree.number(at.part, assoc.b + 1) != NONE { text.push_str("` is fixed") } else { self.push_names(s, at, assoc.b + 2, names.NO_NAME, all, &text) }
                 bounds.push(move text)
             }
         }
@@ -261,13 +264,38 @@ fn has_samples(file: File, part: tree.Part, id: u32) -> bool {
     }
 }
 
-// The names of a list in `extra`, behind their number.
-fn push_names(s: Sources, at: Spot, list: u32, all: Names, inout text: String) {
-    for b in 0..s.file(at.which).tree.number(at.part, list) {
-        text.push_str(if b == 0 { ": " } else { " + " })
-        text.push_str(all.name(s.file(at.which).tree.number(at.part, list + 1 + b)))
+// The trait that an error is about if it is in a method of `@derive`: with no statement, `to` has it. See `derived.ks`.
+pub fn derived_trait(from: u32, to: u32) -> u32 {
+    if from == NONE && to != NONE { to } else { names.NO_NAME }
+}
+
+impl Heads {
+    // The names of a list in `extra`, behind their number, and what `@derive` adds to them.
+    fn push_names(self, s: Sources, at: Spot, list: u32, derived: u32, all: Names, inout text: String) {
+        var before = ": "
+        // A trait of the module with the name of one of std is another one.
+        let is_own = fn(name: u32) -> bool => self.decls.first(self.decls.files[checked at.which].module, name) != NONE
+        var (has_eq, has_derived) = (derived != names.ORD, derived == names.NO_NAME)
+        for b in 0..s.file(at.which).tree.number(at.part, list) {
+            let name = s.file(at.which).tree.number(at.part, list + 1 + b)
+            if name == names.EQ && !is_own(name) { has_eq = true }
+            if name == derived && !is_own(name) { has_derived = true }
+            text.push_str(before)
+            text.push_str(all.name(name))
+            before = " + "
+        }
+        if !has_eq {
+            text.push_str(before)
+            text.push_str(if is_own(names.EQ) { "std.Eq" } else { "Eq" })
+            before = " + "
+        }
+        if !has_derived {
+            text.push_str(before)
+            if is_own(derived) { text.push_str("std.") }
+            text.push_str(all.name(derived))
+        }
+        text.push('`')
     }
-    text.push('`')
 }
 
 // Whether the hint says something that the bounds do not.

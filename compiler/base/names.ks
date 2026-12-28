@@ -32,7 +32,7 @@ pub comptime let CONST: u32 = 42
 pub comptime let LAST_RESERVED: u32 = 49
 
 // And names that the parser looks for, and from `std` on the type checker.
-comptime let KNOWN: Array[Str, 243] = [
+comptime let KNOWN: Array[Str, 247] = [
     "_", "str", "mut", "Sendable", "Sync",
     "bool", "char", "i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize", "f32", "f64",
     "checked", "requires", "width", "grain", "reduce", "min", "max", "fast_math", "relaxed",
@@ -60,13 +60,14 @@ comptime let KNOWN: Array[Str, 243] = [
     "MapAdapter", "FilterAdapter", "EnumerateAdapter", "ZipAdapter", "TakeAdapter", "SkipAdapter", "ChainAdapter", "__iter_fold", "__iter_count",
     "__iter_sum_i32", "__iter_sum_i64", "__iter_sum_u64", "__iter_sum_usize", "__iter_sum_f32", "__iter_sum_f64", "__iter_any", "__iter_all", "__iter_find",
     "__iter_collect_list", "__iter_collect_set", "__iter_collect_map", "__iter_collect_string",
+    "push_str", "hash", "__hash_combine", "__variant_of",
 ]
 
 // The methods that turn one number into another, behind them: each of these for `char` and the types from `i8` to `f64`.
 comptime let CASTS: Array[Str, 4] = ["to_", "wrapping_to_", "truncated_to_", "try_to_"]
 pub comptime let CAST_TYPES: u32 = 15
-pub comptime let FIRST_CAST: u32 = 293
-pub comptime let LAST_CAST: u32 = 352
+pub comptime let FIRST_CAST: u32 = 297
+pub comptime let LAST_CAST: u32 = 356
 pub comptime let UNDERSCORE: u32 = 50
 pub comptime let STR: u32 = 51
 pub comptime let MUT: u32 = 52
@@ -127,6 +128,7 @@ pub comptime let SECOND_CLASS: u32 = 126
 // From `Eq` to `Copy` are the traits of `@derive`.
 pub comptime let EQ: u32 = 127
 pub comptime let ORD: u32 = 128
+pub comptime let HASH: u32 = 129
 pub comptime let SHOW: u32 = 130
 pub comptime let DEBUG: u32 = 131
 pub comptime let COPYABLE: u32 = 132
@@ -256,6 +258,11 @@ pub comptime let ITER_COUNT: u32 = 279
 pub comptime let ITER_SUM: u32 = 280
 pub comptime let ITER_ANY: u32 = 286
 pub comptime let ITER_COLLECT: u32 = 289
+pub comptime let PUSH_STR: u32 = 293
+pub comptime let HASH_METHOD: u32 = 294
+pub comptime let HASH_COMBINE: u32 = 295
+// The number of the variant that a value has, for the methods of `@derive`. No program can call it.
+pub comptime let VARIANT_OF: u32 = 296
 
 // Whether a name can only be used and not declared.
 pub fn is_reserved(id: u32) -> bool {
@@ -504,6 +511,7 @@ fn test_names() {
     assert(names.name(SOA) == "soa" && names.name(BYTES) == "Bytes" && names.name(AS_SLICE) == "as_slice" && names.name(ITER) == "iter" && names.name(PTR_OFFSET_USIZE) == "__ptr_offset_usize")
     assert(names.name(FIRST_CAST) == "to_char" && names.name(FIRST_CAST + CAST_TYPES) == "wrapping_to_char" && names.name(LAST_CAST) == "try_to_f64")
     assert(names.name(NULL) == "null" && names.name(OFFSET) == "offset" && names.name(MAP_ADAPTER) == "MapAdapter" && names.name(ITER_COLLECT) == "__iter_collect_list")
+    assert(names.name(PUSH_STR) == "push_str" && names.name(HASH_METHOD) == "hash" && names.name(VARIANT_OF) == "__variant_of")
     let text = "a abcdefghijklmnop abcdefghijklmnopq abcdefghijklmnopr abcdefghijklmnopqrstuvwxyz0123456789_ABCDEFG a"
     var at = 0usize
     var ids = List[u32].new()

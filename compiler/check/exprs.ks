@@ -78,7 +78,7 @@ pub fn is_number(ty: u32) -> bool {
     ty >= types.I8 && ty <= types.F64
 }
 
-fn is_lanes(kind: Kind) -> bool {
+pub fn is_lanes(kind: Kind) -> bool {
     kind == Kind.Simd || kind == Kind.Mask
 }
 
@@ -379,10 +379,17 @@ impl Checker {
             e.node = if ty == types.STR { node.b } else { node.a }
             return Err(self.fail(e))
         }
+        self.binary_of(&h, s, id, node, op, l, r)
+    }
+
+    // The same for two values of a type that fits, except for lanes.
+    pub fn binary_of(inout self, inout h: Heads, s: Sources, id: u32, node: tree.Node, op: usize, l: u32, r: u32) -> Result[u32, Fail] {
+        let ty = self.ty(l)
+        if is_lanes(h.pool.item(ty).kind) { return Err(Fail.Open) }
         let made = BINARY[checked op]
         let is_logical = made == Op.And || made == Op.Or
         if !is_logical && has_operator_traits(h.pool.item(ty).kind, ty) { return self.operator_call(&h, s, id, node, op, l, r) }
-        let _ = self.check_compared(h, f, made, l, r, node)?
+        let _ = self.check_compared(h, s.file(self.which), made, l, r, node)?
         if op < 5 {
             if !is_number(ty) { return Err(self.wrong(Wrong.Arithmetic, node)) }
         } else if op < 8 {

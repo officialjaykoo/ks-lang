@@ -35,7 +35,12 @@ impl Heads {
         if id == NONE { return item.kind == Kind.Param && self.callable_of(s, ty) == NONE && is_one(self.decls.std_item(names.IO)) }
         let generic = s.file(at.which).tree.node(at.part, id)
         if generic.kind != NodeKind.Generic { return false }
-        if item.kind == Kind.Param { return self.any_of(s, at, module, generic.b, is_one) }
+        if item.kind == Kind.Param {
+            // What `@derive` asks of it. `Ord` needs `Eq` too.
+            let (row, lang) = self.deriving
+            if row == param.a && (is_one(self.decls.std_item(lang)) || (lang == names.ORD && is_one(self.decls.std_item(names.EQ)))) { return true }
+            return self.any_of(s, at, module, generic.b, is_one)
+        }
         let (from, count) = s.file(at.which).tree.generics(at.part, at.decl)
         for g in 0..count {
             let bound = s.file(at.which).tree.node(at.part, s.file(at.which).tree.number(at.part, from + g))

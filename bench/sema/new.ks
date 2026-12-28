@@ -77,7 +77,10 @@ fn kind_of(kind: NodeKind) -> Str {
 fn is_done(h: Heads, s: Sources, of_bodies: Bodies, m: loader.Module, part: tree.Part, id: u32) -> bool {
     let row = h.decls.rows[checked id.to_usize()]
     let root = m.file.tree.node(part, part.node_count - 1)
-    if root.kind == NodeKind.Item && m.file.tree.number(part, root.b + 1) > 0 { return false }
+    if root.kind == NodeKind.Item && m.file.tree.number(part, root.b + 1) > 0 {
+        if !h.has_known_attributes(s, id) { return false }
+        if (row.kind == NodeKind.Type || row.kind == NodeKind.Enum) && (of_bodies.states[checked id.to_usize()] == BodyState.Open || of_bodies.states[checked id.to_usize()] == BodyState.Unchecked) { return false }
+    }
     if row.kind == NodeKind.Use { return true }
     if row.kind == NodeKind.Impl && m.file.tree.generics(part, m.file.tree.declaration(part)).1 > 0 {
         if row.flags & decls.WRONG != 0 { return true }
@@ -380,7 +383,7 @@ fn push_body(inout reader: Reader, s: Sources, of_bodies: Bodies, methods: Map[S
         Some(row) => row,
         None => if name.starts_with("of ") { tree.NONE } else { reader.row(name) },
     }
-    let number = if row == tree.NONE { tree.NONE } else { of_bodies.numbers[checked row.to_usize()] }
+    let number = if row == tree.NONE { instances.get(name).unwrap_or(tree.NONE) } else { of_bodies.numbers[checked row.to_usize()] }
     if number == tree.NONE { return buf.push_str("open\n") }
     push_text(reader, s, of_bodies.bodies[checked number.to_usize()], &buf)
 }

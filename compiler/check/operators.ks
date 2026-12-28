@@ -25,7 +25,7 @@ use parse.tree.NONE
 impl Checker {
     // Calls the method that a trait of std has for an operator, or gives `NONE` if the type does not have the trait. `args` are the
     // operands: the first one has the type `ty`.
-    fn trait_call(inout self, inout h: Heads, s: Sources, id: u32, of: u32, name: u32, ty: u32, args: Slice[u32], at: tree.Node) -> Result[u32, Fail] {
+    pub fn trait_call(inout self, inout h: Heads, s: Sources, id: u32, of: u32, name: u32, ty: u32, args: Slice[u32], at: tree.Node) -> Result[u32, Fail] {
         let method = match self.of_trait(&h, s, of, ty, name)? {
             Some(method) => method,
             None => return Ok(NONE),

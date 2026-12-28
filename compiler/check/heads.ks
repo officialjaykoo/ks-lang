@@ -165,6 +165,7 @@ pub type Heads {
     // Types of the program that a head with type parameters uses with an argument that lends. Whether that is wrong is not said.
     pub lent: Set[u32],
     // Types of which it was said that a field only lends.
+    // Twice the row, and one more for a use with type parameters.
     pub said_lent: Set[u32],
     // A type whose arguments stand for the parameters of its declaration, or `NONE`.
     pub any: u32,
@@ -197,6 +198,8 @@ pub type Heads {
     pub code: Bodies,
     pub tables: Tables,
     pub early: Early,
+    // The type whose derived methods are checked by its bounds, and the trait: each type parameter has that too.
+    pub deriving: (u32, u32),
 }
 
 pub fn state_of[T](r: Result[T, Fail]) -> State {
@@ -257,6 +260,7 @@ impl Heads {
             code: Bodies.new(count),
             tables: Tables.new(),
             early: Early.new(),
+            deriving: (NONE, NONE),
         )
     }
 
@@ -279,6 +283,7 @@ impl Heads {
     // Checks the heads that Rust checks without a use, in its order.
     pub fn check(inout self, s: Sources, all: Names) {
         self.tables.fill(self.decls, all)
+        self.note_texts(s, all)
         self.early.is_ready = true
         let first = if s.std.len() < self.decls.files.len() { self.decls.files[checked s.std.len()].first } else { self.count() }
         // A constant that is not known can be wrong.
@@ -295,7 +300,7 @@ impl Heads {
         self.all_declared = self.decls.broken.is_empty() && !has_open
         for id in first..self.count() {
             let row = self.decls.rows[checked id.to_usize()]
-            if row.owner != NONE || self.is_whole(s, id) { continue }
+            if row.owner != NONE || (self.is_whole(s, id) && (!is_type(row.kind) || self.state(id) != State.Open)) { continue }
             self.all_declared = false
             // Its attribute can be wrong, and then so is each bound with it.
             if row.kind == NodeKind.Trait && row.flags & decls.WRONG == 0 { let _ = self.unsure.insert(row.name) }
@@ -306,7 +311,11 @@ impl Heads {
             if is_checked && self.is_whole(s, id) && self.is_alone(s, id) {
                 match self.ask(s, id) {
                     State.Wrong => self.decls.break_name(id),
-                    State.Open => { let _ = self.unsure.insert(row.name) }
+                    State.Open => {
+                        let _ = self.unsure.insert(row.name)
+                        // Its impls may be wrong, and then nothing is said about bounds.
+                        if is_type(row.kind) { for name in names.EQ..names.COPYABLE + 1 { if self.derives(s, id, name) { self.all_declared = false } } }
+                    }
                     _ => {}
                 }
             }
@@ -334,7 +343,7 @@ impl Heads {
             let row = self.decls.rows[checked id.to_usize()]
             if row.file != file { return }
             if !is_type(row.kind) || row.flags & decls.WRONG != 0 || !self.is_alone(s, id) { continue }
-            let state = self.state(id)
+            let state = if self.is_whole(s, id) { self.state(id) } else { State.Open }
             if state != State.Wrong && state != State.Open { continue }
             for name in names.EQ..names.COPYABLE + 1 {
                 if !self.derives(s, id, name) && (name != names.COPYABLE || !self.derives(s, id, names.COPY)) { continue }
@@ -724,16 +733,24 @@ impl Heads {
             self.parts.push(ty)
         }
         let result = file.tree.number(at.part, decl.b + 1)
-        if result == NONE { return Ok(0) }
+        if result == NONE { return if self.is_wrong_test(s, at.row, types.UNIT) { self.fail(s, at, ErrorKind.TestHead, NONE, names.NO_NAME, NONE, types.ERROR) } else { Ok(0) } }
         let node = file.tree.node(at.part, result)
         let is_never = node.kind == NodeKind.NameType && node.a == names.NEVER && node.b == names.NO_NAME
         var ty = if is_never { types.NEVER } else { self.resolve(s, file, at, result)? }
         if at.module != STD && !self.is_of_trait(s, at.row) && !self.is_returnable(s, ty)? { return self.fail(s, at, ErrorKind.InResult, NONE, decl.a, at.row, ty) }
+        if self.is_wrong_test(s, at.row, ty) { return self.fail(s, at, ErrorKind.TestHead, NONE, names.NO_NAME, NONE, types.ERROR) }
         let flags = file.tree.number(at.part, decl.b)
         if flags & tree.LET_PLACE != 0 { ty = self.pool.of_type(Kind.LetPlace, ty) }
         if flags & tree.INOUT_PLACE != 0 { ty = self.pool.of_type(Kind.InoutPlace, ty) }
         self.parts[checked place] = ty
         Ok(0)
+    }
+
+    // Whether it is a `@test` with parameters or a result. Rust does not look at one that takes a function or a value.
+    fn is_wrong_test(self, s: Sources, id: u32, result: u32) -> bool {
+        if !self.has_attribute(s, id, names.TEST) || self.value_params(s, id) > 0 || self.fn_params(s, id) > 0 { return false }
+        let at = self.spot(s, id)
+        result != types.UNIT || s.file(at.which).tree.inside(at.part, at.decl).1 > 0 || s.file(at.which).tree.generics(at.part, at.decl).1 > 0
     }
 
     // Whether it is a member of a trait or of an impl of one.

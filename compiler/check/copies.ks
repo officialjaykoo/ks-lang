@@ -101,6 +101,8 @@ fn check_part(inout h: Heads, s: Sources, at: Place, which: usize, any: u32, nam
                 Err(Fail.Open) => return Err(Fail.Open),
                 Err(Fail.Reported) => return Ok(()),
             }
+            // One that is wrong by its bounds may be right with `i64`.
+            if !h.is_alone(s, row) && !heads.is_known(h.ask(s, row)) && h.wrong_for(row) == Fail.Open { return Err(Fail.Open) }
             if h.decls.module(h.decls.rows[checked row.to_usize()]) == STD || h.derives(s, row, names.COPY) { return Ok(()) }
             let _ = h.fail(s, at, ErrorKind.PartNotCopy, node, name, of, types.ERROR)?
             Ok(())

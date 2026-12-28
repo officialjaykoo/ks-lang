@@ -681,8 +681,7 @@ impl Checker {
             Answer.Unknown => return Err(Fail.Open),
             _ => false,
         }
-        let is_plain = types.is_param(item.kind) || item.kind == Kind.Tuple || item.kind == Kind.Array || (item.kind == Kind.Declared && h.decls.module(h.decls.rows[checked item.a.to_usize()]) != STD)
-        if !is_plain || !is_copy {
+        if !needs_no_call(h, item, is_copy) {
             let copyable = h.decls.std_item(names.COPYABLE)
             if self.has_columns(h, s, ty) { return Err(Fail.Open) }
             match self.of_trait(&h, s, copyable, ty, c.name)? {
@@ -752,6 +751,11 @@ fn head_of(h: Heads, ty: u32) -> u32 {
 }
 
 // The id of a `FnItem` for the method of a type.
+// Whether `.copy()` of such a type is the value itself: it is `Copy`, and no type of std with a `copy` of its own.
+pub fn needs_no_call(h: Heads, item: types.Item, is_copy: bool) -> bool {
+    is_copy && (types.is_param(item.kind) || item.kind == Kind.Tuple || item.kind == Kind.Array || (item.kind == Kind.Declared && h.decls.module(h.decls.rows[checked item.a.to_usize()]) != STD))
+}
+
 pub fn method_item(inout h: Heads, method: Method, ty: u32, name: u32) -> u32 {
     if method.of != NONE {
         h.pool.start()

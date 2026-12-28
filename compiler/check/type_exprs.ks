@@ -437,6 +437,21 @@ impl Heads {
         self.declared(s, at, id, row, base)
     }
 
+    // Whether there is a type of the program in it with an argument that only lends.
+    fn stores_lent(inout self, s: Sources, ty: u32) -> Result[bool, Fail] {
+        let item = self.pool.item(ty)
+        if self.is_value_id(ty) { return Ok(false) }
+        if item.kind == Kind.Array || item.kind == Kind.Slice { return self.stores_lent(s, item.a) }
+        if item.kind != Kind.Declared && item.kind != Kind.Tuple { return Ok(false) }
+        let is_own = item.kind == Kind.Declared && self.decls.module(self.decls.rows[checked item.a.to_usize()]) != STD
+        for i in 0..self.pool.list(item).len() {
+            let part = self.pool.list(item)[checked i]
+            if self.is_value_id(part) { continue }
+            if (is_own && !self.has_param(part) && self.is_second_class(s, part)?) || self.stores_lent(s, part)? { return Ok(true) }
+        }
+        Ok(false)
+    }
+
     // A `type` or `enum` with the arguments from `base` on.
     pub fn declared(inout self, s: Sources, at: Place, id: u32, row: u32, base: usize) -> Result[u32, Fail] {
         if self.parts.len() == base + 1 && self.lang(s, row).0 == names.BOX && self.pool.item(self.parts[checked base]).kind == Kind.FnType {
@@ -486,7 +501,21 @@ impl Heads {
             self.pool.start()
             for i in base..self.parts.len() { self.pool.push(self.parts[checked i]) }
             let ty = self.pool.end(Kind.Declared, row)
-            if self.size_of(ty) == Size.Unknown { self.check_args(s, at, id, row, ty)? }
+            if self.size_of(ty) == Size.Unknown {
+                let count = self.errors.len()
+                match self.check_args(s, at, id, row, ty) {
+                    Ok(_) => {}
+                    Err(fail) => {
+                        // Rust makes the arguments first, and says at the field that one stores something that only lends.
+                        for i in base..self.parts.len() {
+                            if !self.stores_lent(s, self.parts[checked i])? { continue }
+                            self.errors.truncate(count)
+                            return Err(Fail.Open)
+                        }
+                        return Err(fail)
+                    }
+                }
+            }
         }
         let lang = self.lang(s, row).0
         if lang == names.MUTEX || lang == names.RW_LOCK {
@@ -501,7 +530,7 @@ impl Heads {
             let state = self.ask_row(s, row)
             if state == State.Wrong {
                 let _ = self.ended(Kind.Declared, row, base)
-                return Err(Fail.Reported)
+                return Err(if has_params { Fail.Reported } else { self.wrong_for(row) })
             }
             if state == State.Open { return Err(Fail.Open) }
             if count > 0 && (state == State.Needs || has_second) {

@@ -14,7 +14,9 @@ use check.casts
 use check.closures
 use check.decls
 use check.decls.STD
+use check.derived
 use check.exprs
+use check.heads
 use check.heads.Fail
 use check.heads.Heads
 use check.heads.Sources
@@ -144,6 +146,13 @@ pub type Bodies {
 }
 
 impl Bodies {
+    // The body of an instance that nothing asked for.
+    pub fn add_instance(inout self, item: u32, row: u32, move body: Body) {
+        let number = self.bodies.len().wrapping_to_u32()
+        self.bodies.push(move body)
+        self.instances.add(item, row, number)
+    }
+
     // Of a program with this number of rows.
     pub fn new(count: usize) -> Bodies {
         Bodies(
@@ -161,11 +170,38 @@ pub type Tables {
     pub raws: Map[u32, u32],
     // The rows of the `enum`s of std that a later std may add variants to.
     growing: Set[u32],
+    // The names that the `show` and `debug` of `@derive` write.
+    pub texts: Map[u32, String],
+}
+
+impl Heads {
+    // Keeps the names of the types that derive `Show` or `Debug`, and of what is in them.
+    pub fn note_texts(inout self, s: Sources, all: Names) {
+        if !self.tables.texts.is_empty() { return }
+        for id in 0..self.decls.rows.len().wrapping_to_u32() {
+            let row = self.decls.rows[checked id.to_usize()]
+            if !heads.is_type(row.kind) || (!self.derives(s, id, names.SHOW) && !self.derives(s, id, names.DEBUG)) { continue }
+            let _ = self.tables.texts.insert(row.name, all.name(row.name).to_string())
+            let at = self.spot(s, id)
+            let (from, count) = s.file(at.which).tree.inside(at.part, at.decl)
+            for i in 0..count {
+                let name = s.file(at.which).tree.node(at.part, s.file(at.which).tree.number(at.part, from + i)).a
+                let _ = self.tables.texts.insert(name, all.name(name).to_string())
+            }
+        }
+    }
 }
 
 impl Tables {
+    pub fn text(self, name: u32) -> Str {
+        match self.texts.get(name) {
+            Some(text) => text.as_str(),
+            None => "",
+        }
+    }
+
     pub fn new() -> Tables {
-        Tables(private: List.new(), raws: Map.new(), growing: Set.new())
+        Tables(private: List.new(), raws: Map.new(), growing: Set.new(), texts: Map.new())
     }
 
     pub fn fill(inout self, of: decls.Decls, all: Names) {
@@ -239,11 +275,13 @@ pub type Checker {
 pub fn check(inout h: Heads, s: Sources, all: Names) -> Bodies {
     if s.program.modules.is_empty() { return Bodies.new(h.decls.rows.len()) }
     h.tables.fill(h.decls, all)
+    h.note_texts(s, all)
     var c = h.checker()
     for id in h.decls.files[checked s.std.len()].first..h.decls.rows.len().wrapping_to_u32() {
         if h.decls.rows[checked id.to_usize()].kind == NodeKind.Fn && h.code.states[checked id.to_usize()] == BodyState.Unchecked { check_one(&c, &h, s, id) }
     }
     c.hand_over(&h)
+    derived.check_types(&c, &h, s)
     let count = h.code.errors.len()
     instances.check(&c, &h, s)
     c.hand_over(&h)

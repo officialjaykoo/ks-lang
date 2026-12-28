@@ -4,6 +4,7 @@ use check.decls.STD
 use check.abilities.is_view
 use check.head_errors.ErrorKind
 use check.head_errors.HeadError
+use check.head_errors.is_of_copy
 use check.head_errors.is_size
 use check.heads.Fail
 use check.heads.Heads
@@ -49,6 +50,17 @@ impl Heads {
             Some(made) => Ok(made),
             None => Err(Fail.Open),
         }
+    }
+
+    // The number of the fields of a type, or of the parts of a tuple.
+    pub fn fields_of_any(inout self, s: Sources, ty: u32) -> Result[usize, Fail] {
+        let item = self.pool.item(ty)
+        if item.kind == Kind.Tuple { Ok(self.pool.list(item).len()) } else { self.fields_of(s, ty) }
+    }
+
+    pub fn field_of_any(inout self, s: Sources, ty: u32, number: usize) -> Result[u32, Fail] {
+        let item = self.pool.item(ty)
+        if item.kind == Kind.Tuple { Ok(self.pool.list(item)[checked number]) } else { self.field(s, ty, number) }
     }
 
     // Whether all fields of a type are right with its arguments.
@@ -129,7 +141,7 @@ impl Heads {
 
     // Rust forgets another error in the fields of a type that has no size or lends.
     fn forget_fields(inout self, row: u32) {
-        self.errors.retain(fn(e) => e.row != row || is_size(e.kind))
+        self.errors.retain(fn(e) => e.row != row || is_size(e.kind) || is_of_copy(e.kind) || e.is_of_instance)
     }
 
     fn is_cycle_from(inout self, s: Sources, start: u32, inout path: List[u32]) -> bool {
@@ -183,11 +195,26 @@ impl Heads {
                     self.make_parts(s, made)?
                     // It was not known with the parameter in it.
                     if !is_std && made != field && is_view(self.pool.item(made).kind) { return self.stores_view(s, item.a, i, made) }
+                    // Rust says that at the field, as for a type of std that is written so.
+                    if !is_std && made != field && self.pool.item(made).kind == Kind.Declared && self.is_std(made) {
+                        for arg in self.pool.list(self.pool.item(made)) { if is_view(self.pool.item(arg).kind) { return Err(Fail.Open) } }
+                    }
                 }
                 None => return Err(Fail.Open),
             }
         }
-        if state == State.Wrong { Err(Fail.Reported) } else { Ok(()) }
+        if state == State.Wrong { Err(self.wrong_for(item.a)) } else { Ok(()) }
+    }
+
+    // A generic type whose parameters lack a bound may be right with other types: Rust goes on with these.
+    pub fn wrong_for(self, row: u32) -> Fail {
+        var is_open = false
+        for e in self.errors {
+            if e.row != row || e.is_of_instance || is_of_copy(e.kind) { continue }
+            if e.kind != ErrorKind.NoTrait { return Fail.Reported }
+            is_open = true
+        }
+        if is_open { Fail.Open } else { Fail.Reported }
     }
 
     // A `type` of the program that was made since there were `first` cannot have a field that only lends. That is known when all types
@@ -207,7 +234,11 @@ impl Heads {
                 Some(at) => {
                     is_said = true
                     // Once for all arguments that a generic type is used with.
-                    if self.said_lent.insert(self.pool.item(lent[i]).a) { let _ = self.stores_view(s, self.pool.item(lent[i]).a, at.0, at.1) }
+                    if self.said_lent.insert(self.pool.item(lent[i]).a * 2 + (if self.has_param(lent[i]) { 1 } else { 0 })) {
+                        let count = self.errors.len()
+                        let _ = self.stores_view(s, self.pool.item(lent[i]).a, at.0, at.1)
+                        if !self.has_param(lent[i]) { for e in count..self.errors.len() { self.errors[e].is_of_instance = true } }
+                    }
                 }
                 None => {}
             }

@@ -69,6 +69,7 @@ pub enum ErrorKind {
     InField,
     InVariant,
     InResult,
+    TestHead,
     // A type that contains itself: `ty` through `other`. With an `enum` in between, which can end it, or without.
     NoSize,
     NoEnd,
@@ -106,6 +107,11 @@ pub type AssocError {
 }
 
 comptime let HIDDEN: u32 = 0xFFFF_FFFE
+
+// Whether it is about the attribute `@derive(Copy)`.
+pub fn is_of_copy(kind: ErrorKind) -> bool {
+    kind == ErrorKind.CopyDrops || kind == ErrorKind.NotCopy || kind == ErrorKind.PartNotCopy
+}
 
 comptime let RACE_HINT: Str = "use `move` captures of `Sendable` values for `thread_spawn`, or share via `Mutex[T]`, `RwLock[T]`, or `Atomic*` inside `thread_scope`/`task_group`"
 
@@ -214,6 +220,12 @@ impl Heads {
         false
     }
 
+    // The same for those that can be wrong.
+    pub fn says_unsure(self, all: Names, text: Str) -> bool {
+        for name in self.unsure.iter() { if has_word(text, all.name(name)) { return true } }
+        false
+    }
+
     // All errors of the program as Rust shows them: in the order of the files, the first one of each place, and what is
     // missing once in each file.
     // `of_impls` are those of `coherence.ks`, and `of_bodies` those of `check`.
@@ -264,6 +276,8 @@ impl Heads {
     fn is_of_generic(self, s: Sources, e: HeadError) -> bool {
         let row = self.decls.rows[checked e.row.to_usize()]
         if row.kind == NodeKind.Impl { return false }
+        // These are about a use with other types, or `i64` in place of the parameters.
+        if (e.is_of_instance && (e.kind == ErrorKind.InField || e.kind == ErrorKind.InVariant)) || is_of_copy(e.kind) { return false }
         let is_of_trait = row.owner != NONE && self.decls.rows[checked row.owner.to_usize()].kind == NodeKind.Trait
         (!is_of_trait || e.from != NONE) && !is_size(e.kind) && self.is_by_bounds(s, e.row)
     }
@@ -491,6 +505,7 @@ impl Heads {
                 let what = if row.owner == NONE { "function" } else { "method" }
                 text.write_format(f"`{ty}` is second-class and cannot be returned from {what} `{name}`")
             }
+            ErrorKind.TestHead => { text.push_str("`@test` functions must take no parameters, no generics, and return `()`") }
             ErrorKind.Endless => {
                 text.write_format(f"`{name}` contains itself with larger type arguments each time, without an end")
                 hint.write_format(f"use `{name}` with the same type arguments inside of itself")
