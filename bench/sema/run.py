@@ -9,6 +9,7 @@
     python bench/sema/run.py hir [MUTANTS]       the body of each function without type arguments in the HIR of Rust:
                                                  `compiler/check/hir.ks` has the same, or says that it is open
     python bench/sema/run.py access [MUTANTS]    their access lists
+    python bench/sema/run.py threads [PROGRAMS]  1 and 6 threads find the same in these programs of each kind, with all bodies
     python bench/sema/run.py edits [PROGRAMS]    after a change, KS checks a program again and from the start: both must say the same
 
 Inputs and helpers are those of `bench/parser/run.py`: each .ks file as the root of a program, with the modules it
@@ -3572,6 +3573,41 @@ def edited(r, text):
     return instead(r'^@derive\([^\n]*\)\n', r.choice(['', '@derive(Copyable)\n', '@derive(Copy, Eq, Show)\n']))
 
 
+def rounds(count):
+    """What KS finds with 6 threads has to be what it finds with 1, to the byte. The program that checks this starts the threads also for a few bodies."""
+    build()
+    os.chdir(parser.ROOT)
+    folder = os.path.join(parser.OUT, 'sema-new')
+    path = os.path.join(folder, 'check', 'rounds.ks')
+    text = parser.read(path)
+    for name in ('FEWEST', 'FEWEST_MORE', 'STEP'):
+        text, n = re.subn(rf'(comptime let {name}: usize = )\d+', r'\g<1>1', text)
+        assert n == 1
+    with open(path, 'w', encoding='utf-8', newline='') as f:
+        f.write(text)
+    parser.build_ks('sema-rounds', os.path.join(folder, 'new.ks'), False)
+    r = random.Random(1)
+    root = os.path.relpath(os.path.join(folder, 'new.ks'), parser.ROOT).replace('\\', '/')
+    small, wrong = {}, 0
+    for programs in (type_programs, impl_programs, bound_programs, generic_programs, instance_programs, closure_programs, early_programs, derive_programs, format_programs, loan_programs,
+                     method_programs, lane_programs, thread_programs, mark_programs, move_programs, loop_programs, call_programs, spawn_programs, region_programs, capture_programs):
+        texts = programs()
+        small |= {name: texts[name] for name in r.sample(sorted(texts), min(count, len(texts)))}
+    large = {root: parser.read(root)} | parser.read_all([os.path.join(parser.OUT, 'generated', '50000', 'ks', 'main.ks')])
+    for name, exe, texts in (('small', 'sema-rounds', small), ('large', 'sema-ks', large)):
+        pack = parser.pack_file(f'threads-{name}', texts)
+        with ThreadPoolExecutor(2) as pool:
+            one, six = pool.map(lambda n: parser.run([parser.exe(exe), 'whole', pack], env=os.environ | {'KS_THREADS': str(n)}), (1, 6))
+        one, six = (re.split(r'^== ', text, flags=re.M)[1:] for text in (one, six))
+        different = [(a, b) for a, b in zip(one, six) if a != b]
+        wrong += len(different) + (len(one) != len(texts)) + (len(six) != len(texts))
+        print(f'{name}: {len(texts)} programs, {len(different)} different, {sum(map(len, one)):,} characters')
+        for a, b in different[:8]:
+            at = next(i for i, (x, y) in enumerate(zip(a + '\0', b + '\1')) if x != y)
+            print(f'{a.splitlines()[0]}\n  one: {a[max(at - 200, 0):at + 200]!r}\n  six: {b[max(at - 200, 0):at + 200]!r}')
+    sys.exit(1 if wrong else 0)
+
+
 def edits(count):
     """Changes of `count` small programs, ten each, and of the files of `new.ks` itself. After each one, the check that goes on from the last one has to say what a new one says."""
     build()
@@ -3690,7 +3726,7 @@ def show(c):
 
 
 if __name__ == '__main__':
-    commands = {'compare': compare, 'types': types, 'heads': heads, 'hir': hir, 'access': access, 'edits': lambda count: edits(min(count, 30))}
+    commands = {'compare': compare, 'types': types, 'heads': heads, 'hir': hir, 'access': access, 'edits': lambda count: edits(min(count, 30)), 'threads': lambda count: rounds(min(count, 30))}
     if len(sys.argv) < 2 or sys.argv[1] not in commands:
         sys.exit(__doc__)
     commands[sys.argv[1]](int(sys.argv[2]) if len(sys.argv) > 2 else 4000)

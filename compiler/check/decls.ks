@@ -132,6 +132,7 @@ type NameError {
 }
 
 // Names of one list, to find one that is there twice.
+@derive(Copyable)
 type Seen {
     few: List[u32],
     // All of them, if there are many.
@@ -159,6 +160,7 @@ impl Seen {
     }
 }
 
+@derive(Copyable)
 pub type Decls {
     pub rows: List[Row],
     pub files: List[FileRows],

@@ -55,6 +55,7 @@ type Link {
     next: u32,
 }
 
+@derive(Copyable)
 pub type Impls {
     // By trait and head: the row of the impl, or of the type if it derives the trait.
     of_traits: Map[u64, u32],

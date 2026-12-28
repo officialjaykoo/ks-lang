@@ -454,12 +454,30 @@ impl Heads {
             self.assocs.len() + self.fixes.len() + self.unsure.len() + self.with_view.len() + self.lent.len() + self.said_lent.len()
     }
 
-    // Takes over the body of a function that is checked for itself, if that is possible.
-    pub fn take_body(inout self, id: u32) -> bool {
+    // Whether the body of the check before is still that of the function.
+    pub fn has_kept(self, id: u32) -> bool {
         if self.kept.of_rows.is_empty() { return false }
         let number = self.kept.of_rows[checked id.to_usize()]
-        if number == NONE || !self.kept.can_take(number) { return false }
-        let body = self.kept.take(number)
+        number != NONE && self.kept.can_take(number)
+    }
+
+    // The number of the body of an instance in the check before, or `NONE`.
+    pub fn kept_instance(self, item: u32) -> u32 {
+        match self.kept.instances.places.get(item) {
+            Some(place) => {
+                let number = self.kept.instances.list[checked place.to_usize()].number
+                if number == NONE || !self.kept.can_take(number) { NONE } else { number }
+            }
+            None => NONE,
+        }
+    }
+
+    // Takes over the body of a function that is checked for itself, if that is possible.
+    pub fn take_body(inout self, id: u32) -> bool {
+        let body = match if self.has_kept(id) { Some(self.kept.take(self.kept.of_rows[checked id.to_usize()])) } else { self.take_row(id) } {
+            Some(body) => body,
+            None => return false,
+        }
         check.note_facts(&self, body, id)
         self.code.wanted.extend_from_slice(body.wanted[..])
         self.code.marked.extend_from_slice(body.marked[..])
@@ -471,12 +489,11 @@ impl Heads {
 
     // The same for an instance. Gives the number of its body, or `NONE`.
     pub fn take_instance(inout self, item: u32) -> u32 {
-        let number = match self.kept.instances.places.get(item) {
-            Some(place) => self.kept.instances.list[checked place.to_usize()].number,
+        let number = self.kept_instance(item)
+        let body = match if number != NONE { Some(self.kept.take(number)) } else { self.take_item(item) } {
+            Some(body) => body,
             None => return NONE,
         }
-        if number == NONE || !self.kept.can_take(number) { return NONE }
-        let body = self.kept.take(number)
         self.code.bodies.push(move body)
         self.code.bodies.len().wrapping_to_u32() - 1
     }

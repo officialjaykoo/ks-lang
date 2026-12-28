@@ -61,6 +61,11 @@ impl Early {
         self.values.get(row)
     }
 
+    // Without what is only for the errors.
+    pub fn for_thread(self) -> Early {
+        Early(values: self.values.copy(), is_ready: self.is_ready, spare: List.new(), bodies: self.bodies.copy(), running: Set.new(), faults: List.new(), missing: List.new())
+    }
+
     pub fn new() -> Early {
         Early(values: Map.new(), is_ready: false, spare: List.new(), bodies: Map.new(), running: Set.new(), faults: List.new(), missing: List.new())
     }

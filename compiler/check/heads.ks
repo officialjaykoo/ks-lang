@@ -40,6 +40,7 @@ use check.Bodies
 use check.early
 use check.early.Early
 use check.edits.Kept
+use check.rounds.Crew
 use check.sizes
 use check.sizes.MOST_OPEN
 use check.sizes.Size
@@ -215,6 +216,8 @@ pub type Heads {
     pub deriving: (u32, u32),
     // The bodies of the check before: see `edits.ks`.
     pub kept: Kept,
+    // What other threads found: see `rounds.ks`.
+    pub crew: Crew,
 }
 
 pub fn state_of[T](r: Result[T, Fail]) -> State {
@@ -282,6 +285,59 @@ impl Heads {
             early: Early.new(),
             deriving: (NONE, NONE),
             kept: Kept.new(),
+            crew: Crew.new(),
+        )
+    }
+
+    // A copy for another thread, for the check of bodies. It has no errors yet.
+    pub fn for_thread(self) -> Heads {
+        Heads(
+            decls: self.decls.copy(),
+            pool: self.pool.copy(),
+            impls: self.impls.copy(),
+            traits: self.traits.copy(),
+            results: self.results.copy(),
+            lists: self.lists.copy(),
+            errors: List.new(),
+            first_by_bounds: 0,
+            all_declared: self.all_declared,
+            member_lists: self.member_lists.copy(),
+            members: self.members.copy(),
+            member_names: self.member_names.copy(),
+            assocs: List.new(),
+            fixes: List.new(),
+            unsure: self.unsure.copy(),
+            with_view: self.with_view.copy(),
+            lent: self.lent.copy(),
+            said_lent: self.said_lent.copy(),
+            any: self.any,
+            by: None,
+            notes: false,
+            asked: List.new(),
+            noted: Set.new(),
+            parts: List.new(),
+            needs: self.needs,
+            open: self.open,
+            open_forms: self.open_forms,
+            is_loose: self.is_loose,
+            is_wrong_head: self.is_wrong_head,
+            c_names: self.c_names.copy(),
+            references: List.new(),
+            second_class: self.second_class.copy(),
+            sizes: self.sizes.copy(),
+            drops: self.drops.copy(),
+            copies: self.copies.copy(),
+            made_types: self.made_types.copy(),
+            made_enums: self.made_enums.copy(),
+            named: self.named.copy(),
+            is_naming: self.is_naming,
+            closures: self.closures.copy(),
+            code: self.code.copy(),
+            tables: self.tables.copied(),
+            early: self.early.for_thread(),
+            deriving: self.deriving,
+            kept: Kept.new(),
+            crew: Crew.new(),
         )
     }
 

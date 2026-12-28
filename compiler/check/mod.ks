@@ -17,6 +17,7 @@ use check.decls
 use check.decls.STD
 use check.access.Builder
 use check.derived
+use check.rounds.Crew
 use check.exprs
 use check.heads
 use check.heads.Fail
@@ -139,6 +140,7 @@ pub enum BodyState {
 }
 
 // All bodies of a program.
+@derive(Copyable)
 pub type Bodies {
     pub errors: List[BodyError],
     // By row.
@@ -216,6 +218,10 @@ impl Tables {
 
     pub fn new() -> Tables {
         Tables(private: List.new(), raws: Map.new(), growing: Set.new(), texts: Map.new(), names: Names.empty())
+    }
+
+    pub fn copied(self) -> Tables {
+        Tables(private: self.private.copy(), raws: self.raws.copy(), growing: self.growing.copy(), texts: self.texts.copy(), names: self.names.copied())
     }
 
     pub fn fill(inout self, of: decls.Decls, all: Names) {
@@ -314,6 +320,7 @@ pub fn check(inout h: Heads, s: Sources, all: Names) -> Bodies {
     h.tables.fill(h.decls, all)
     h.note_texts(s, all)
     var c = h.checker()
+    h.check_ahead(s)
     for id in h.decls.files[checked s.std.len()].first..h.decls.rows.len().wrapping_to_u32() {
         if h.decls.rows[checked id.to_usize()].kind == NodeKind.Fn && h.code.states[checked id.to_usize()] == BodyState.Unchecked { check_one(&c, &h, s, id) }
     }
@@ -322,6 +329,7 @@ pub fn check(inout h: Heads, s: Sources, all: Names) -> Bodies {
     let count = h.code.errors.len()
     instances.check(&c, &h, s)
     c.hand_over(&h)
+    h.crew = Crew.new()
     // Those with the function that an instance takes come first.
     var errors = List[BodyError].with_capacity(h.code.errors.len())
     errors.extend_from_slice(h.code.errors[checked count..])

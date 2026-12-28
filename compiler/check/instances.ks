@@ -62,6 +62,7 @@ comptime let MOST_RISES: u32 = 16
 // How many instances of a function one of them may need, whatever their types and values are.
 comptime let MOST_MADE: u32 = 1000
 
+@derive(Copyable)
 pub type Instances {
     pub list: List[Instance],
     // By `FnItem`, the place in `list`.
@@ -129,9 +130,13 @@ pub fn check(inout c: Checker, inout h: Heads, s: Sources) {
 }
 
 fn make_all(inout c: Checker, inout h: Heads, s: Sources, first: usize) -> usize {
-    var next = first
+    var (next, wave) = (first, first)
     while next < h.code.instances.list.len() {
-        let it = h.code.instances.list[next]
+        if next == wave {
+            wave = h.code.instances.list.len()
+            h.make_ahead(s, next)
+        }
+        let it = h.code.instances.list[checked next]
         if h.has_param(it.item) {
             walk(&c, &h, s, next)
         } else {
@@ -426,6 +431,12 @@ fn put_all(inout h: Heads, s: Sources, move of: Body, by: Subst) -> Option[Body]
         if node.op == Op.Call || node.op == Op.Function || node.op == Op.Value { made.nodes[i].a = h.put_made(s, node.a, by)? }
         if node.op == Op.Inside && made.number(node.b + 2) != NONE { made.extra[checked node.b.to_usize() + 2] = h.put_made(s, made.number(node.b + 2), by)? }
         if node.op == Op.CallBuiltin { made.extra[checked node.b.to_usize()] = h.put_made(s, made.extra[checked node.b.to_usize()], by)? }
+        if node.op == Op.SortColumns {
+            for k in 0..made.sorters(node) {
+                let at = made.sorter(node, k).to_usize()
+                made.extra[checked at] = h.put_made(s, made.extra[checked at], by)?
+            }
+        }
     }
     Some(made)
 }

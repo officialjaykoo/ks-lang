@@ -34,6 +34,7 @@ pub comptime let MAKES_IO: u32 = 4
 // It has a copy of a `SliceMut` that is not written in front of its parameters.
 pub comptime let COPIES_WRITER: u32 = 8
 
+@derive(Copyable)
 pub type Closures {
     // By row and node.
     ids: Map[u64, u32],

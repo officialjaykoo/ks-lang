@@ -245,6 +245,15 @@ impl Body {
         if x == y { a.kind < b.kind } else { x < y }
     }
 
+    // How many functions a `SortColumns` has, and where in `extra` each one is.
+    pub fn sorters(self, node: Node) -> u32 {
+        1 + 2 * self.number(node.b + 3)
+    }
+
+    pub fn sorter(self, node: Node, number: u32) -> u32 {
+        if number == 0 { node.b + 2 } else { node.b + 3 + number }
+    }
+
     // The functions that it calls or names, also in its kernels.
     pub fn called(self) -> List[u32] {
         var all = List[u32].new()
@@ -256,10 +265,7 @@ impl Body {
         for i in 0..self.nodes.len() {
             let node = self.nodes[i]
             if node.op == Op.Call || node.op == Op.Function { all.push(node.a) }
-            if node.op == Op.SortColumns {
-                all.push(self.number(node.b + 2))
-                for k in 0u32..2 * self.number(node.b + 3) { all.push(self.number(node.b + 4 + k)) }
-            }
+            if node.op == Op.SortColumns { for k in 0..self.sorters(node) { all.push(self.number(self.sorter(node, k))) } }
         }
         for kernel in self.kernels { kernel.push_called(&all) }
     }

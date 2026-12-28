@@ -10,6 +10,7 @@
 //     new access PACK LIST   LIST is the output of `sema-rust access`. The same lines, with the access lists of these bodies
 //     new edits PACK    PACK has programs and changes of them: `ROOT` starts one, and `ROOT|FILE` is the new text of a file. After each
 //                       change the program is checked again and from the start, and both have to say the same
+//     new whole PACK    all that the check of each program finds: the errors, and the bodies of functions and instances
 //     new std PACK      the time to read and to enter std
 //
 // A program without errors of the loader also has a line `area` for each part of its files, with `done` or `open`, the
@@ -697,16 +698,23 @@ fn main() {
         }
     }
     if args[1].as_str() == "edits" { return check_edits(io, inputs) }
+    let is_whole = args[1].as_str() == "whole"
     var all = Names.new()
     let std = load_std(io, &all)
     var buf = String.new()
     var sources = Sources(std: std, program: loader.Program(modules: List.new(), errors: List.new()))
+    var reader = Reader.new(Heads.new(decls.enter(sources.std, sources.program)), Names.new())
     for input in inputs {
         buf.clear()
         buf.write_format(f"== {input.0}\n")
         sources.program = loader.load(io, input.0.as_str(), input.1.copy(), &all)
         for e in sources.program.errors { push_error(e.path.as_str(), e.report, &buf) }
-        if sources.program.errors.is_empty() {
+        if is_whole && sources.program.errors.is_empty() {
+            var made = program.check_program(sources, all)
+            swap(&reader.all, &all)
+            let _ = push_checked(&reader, &made, sources, &buf)
+            swap(&reader.all, &all)
+        } else if sources.program.errors.is_empty() {
             for m in sources.program.modules { buf.write_format(f"module\t{m.path}\n") }
             let made = program.check_program(sources, all)
             for r in made.reports {

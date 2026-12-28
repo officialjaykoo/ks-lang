@@ -161,6 +161,7 @@ pub type Item {
     pub b: u32,
 }
 
+@derive(Copyable)
 pub type Pool {
     items: List[Item],
     hashes: List[u32], // of each id, so that growing reads nothing else and most wrong items are seen at once
