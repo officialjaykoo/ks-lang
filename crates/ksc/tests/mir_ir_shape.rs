@@ -431,3 +431,84 @@ fn main() {{
     let ir = build_ir("derived_eq", &src);
     assert!(!ir.contains("i32 30, label"), "a jump by variant:\n{ir}");
 }
+
+/// A function that calls itself does its base case where it calls: `ks_codegen/cpp/base_cases.cpp`.
+#[test]
+fn base_cases_of_a_recursion_need_no_call() {
+    let ir = build_ir(
+        "base_cases",
+        r#"
+use std.mem.Region
+use std.mem.RegionId
+
+@derive(Copyable)
+type Node { left: RegionId[Node], right: RegionId[Node] }
+
+fn make(inout r: Region, depth: i64) -> RegionId[Node] {
+    if depth == 0 {
+        return r.alloc_id(Node(left: RegionId[Node].invalid(), right: RegionId[Node].invalid()))
+    }
+    let left = make(&r, depth - 1)
+    let right = make(&r, depth - 1)
+    r.alloc_id(Node(left: left, right: right))
+}
+
+fn count(r: Region, id: RegionId[Node]) -> i64 {
+    let n = r.get(id)
+    if !n.left.is_valid() { return 1 }
+    1 + count(r, n.left) + count(r, n.right)
+}
+
+// Two tests, and the leaves have an order.
+fn walk(inout out: SliceMut[i64], inout at: usize, n: i64) {
+    if n < 0 { return }
+    if n < 2 {
+        out[checked at] = n
+        at += 1
+        return
+    }
+    walk(&out, &at, n - 1)
+    out[checked at] = n * 10
+    at += 1
+    walk(&out, &at, n - 3)
+}
+
+// The tests are in a loop, and the call is in it too.
+fn skip(inout out: SliceMut[i64], from: usize, n: i64) -> i64 {
+    var i = from
+    var sum: i64 = 0
+    while i < out.len() {
+        out[i] += n
+        if n > 0 { sum += skip(&out, i + 1usize, n - 1) }
+        i += 1usize
+    }
+    sum + 1
+}
+
+fn main() {
+    let nodes = region r {
+        let root = make(&r, 9)
+        count(r, root)
+    }
+    assert(nodes == 1023)
+
+    var out = List[i64].filled(16, 0)
+    var at = 0usize
+    var to = out.as_slice_mut()
+    walk(&to, &at, 5)
+    let expected = [1, 20, 30, 0, 40, 1, 50, 1, 20]
+    assert(at == expected.len())
+    for i in 0usize..at { assert(to[checked i] == expected[checked i]) }
+
+    var all = List[i64].filled(5, 0)
+    var each = all.as_slice_mut()
+    assert(skip(&each, 0usize, 2) == 16)
+    let added = [2, 3, 4, 5, 6]
+    for i in 0usize..5usize { assert(each[checked i] == added[checked i]) }
+}
+"#,
+    );
+    // More than its own two nodes: leaves in place of calls.
+    let make = ir_fn(&ir, "make");
+    assert!(make.matches("@Region__bump_alloc_slow(").count() > 2, "{make}");
+}

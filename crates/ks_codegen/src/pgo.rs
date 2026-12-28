@@ -25,7 +25,7 @@ use crate::key::Id;
 use crate::{err, CodegenError};
 
 unsafe extern "C" {
-    fn ks_run_passes_with_profile(m: LLVMModuleRef, passes: *const c_char, tm: LLVMTargetMachineRef, path: *const c_char, train: bool, stale: *mut u32) -> *mut c_char;
+    fn ks_run_passes(m: LLVMModuleRef, passes: *const c_char, tm: LLVMTargetMachineRef, path: *const c_char, train: bool, stale: *mut u32) -> *mut c_char;
     fn ks_merge_profiles(files: *const *const c_char, count: usize, out: *const c_char, bad: *mut *mut c_char) -> *mut c_char;
 }
 
@@ -149,22 +149,22 @@ unsafe fn message(m: *mut c_char) -> Option<String> {
     }
 }
 
-/// Runs the passes with the profile. Returns how many functions were not the same as in the profile, or
-/// `None` without a profile, when nothing ran.
-pub(crate) fn run_passes(pgo: &Pgo, module: &Module<'_>, passes: &str, tm: &TargetMachine) -> Result<Option<usize>, CodegenError> {
+/// Runs the passes. Returns how many functions were not the same as in the profile.
+pub(crate) fn run_passes(pgo: &Pgo, module: &Module<'_>, passes: &str, tm: &TargetMachine) -> Result<usize, CodegenError> {
     let (path, train) = match pgo {
-        Pgo::Off => return Ok(None),
-        Pgo::Train(path) => (path, true),
-        Pgo::Use(p) => (&p.path, false),
+        Pgo::Off => (None, false),
+        Pgo::Train(path) => (Some(path), true),
+        Pgo::Use(p) => (Some(&p.path), false),
     };
     // The second pipeline is of no use for counting.
     let passes = c_string(if train { "default<O3>" } else { passes })?;
-    let path = c_string(path)?;
+    let path = path.map(|p| c_string(p)).transpose()?;
+    let path = path.as_ref().map_or(std::ptr::null(), |p| p.as_ptr());
     let mut stale = 0;
     // SAFETY: the module and the target machine live longer than the call, as do the strings.
-    let error = unsafe { message(ks_run_passes_with_profile(module.as_mut_ptr(), passes.as_ptr(), tm.as_mut_ptr(), path.as_ptr(), train, &mut stale)) };
+    let error = unsafe { message(ks_run_passes(module.as_mut_ptr(), passes.as_ptr(), tm.as_mut_ptr(), path, train, &mut stale)) };
     match error {
-        Some(e) => Err(CodegenError(format!("running O3 pipeline with a profile: {e}"))),
-        None => Ok(Some(stale as usize)),
+        Some(e) => Err(CodegenError(format!("running O3 pipeline: {e}"))),
+        None => Ok(stale as usize),
     }
 }

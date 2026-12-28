@@ -510,24 +510,14 @@ impl Build<'_> {
         let ir_gen = t_ir.elapsed();
         let largest_fns = if self.collect_timings { collect_largest_fns(&module) } else { Vec::new() };
         let t_opt = Instant::now();
-        let opts = PassBuilderOptions::create();
-        opts.set_loop_vectorization(true);
-        opts.set_loop_slp_vectorization(true);
-        opts.set_loop_unrolling(true);
-        opts.set_loop_interleaving(true);
         let remark_cap = self
             .why_slow
             .is_enabled()
             .then(|| remarks::RemarkCapture::start(&ctx, &module, self.source_files));
         // The second pipeline finds a little more in small kernels. In a large program it takes a
         // quarter of the time, much of it for loops that it unrolls once more.
-        let passes = if part.is_some() { "default<O3>" } else { "default<O3>,lto<O3>" };
+        let passes = if part.is_some() { "default<O3>,ks-base-cases" } else { "default<O3>,ks-base-cases,lto<O3>" };
         let stale = pgo::run_passes(self.pgo, &module, passes, &tm)?;
-        if stale.is_none() {
-            module
-                .run_passes(passes, &tm, opts)
-                .map_err(|e| err("running O3 pipeline", e.to_string_lossy()))?;
-        }
         let remarks = match remark_cap {
             Some(cap) => cap.finish(&module, self.why_slow, self.mir, self.source_files),
             None => Vec::new(),
@@ -549,7 +539,7 @@ impl Build<'_> {
             threads: 1,
             largest_fns,
         });
-        Ok(SmokeOutput { ir, timings, remarks, objects: vec![obj_path.to_path_buf()], stale: stale.unwrap_or(0) })
+        Ok(SmokeOutput { ir, timings, remarks, objects: vec![obj_path.to_path_buf()], stale })
     }
 }
 
