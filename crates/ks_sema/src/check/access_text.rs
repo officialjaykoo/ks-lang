@@ -68,6 +68,17 @@ impl Writer<'_, '_, '_> {
         self.number(val);
     }
 
+    /// The parts that are left out where something is dropped.
+    fn gone(&mut self, parts: &[Vec<usize>]) {
+        for part in parts {
+            self.text(" -");
+            for (i, number) in part.iter().enumerate() {
+                self.text(if i == 0 { "" } else { "." });
+                self.text(number);
+            }
+        }
+    }
+
     fn at(&mut self, span: Span) {
         self.text(format_args!(" @{}-{}", span.start, span.end));
     }
@@ -191,11 +202,16 @@ impl Writer<'_, '_, '_> {
                 self.text(" ");
                 self.val(*val);
             }
-            AccessOp::Store { path, val } => {
+            AccessOp::Store { path, val, drop_old } => {
                 self.text("store ");
                 self.path(path);
                 self.text(" ");
                 self.val(*val);
+                match drop_old {
+                    AssignDrop::Full => {}
+                    AssignDrop::Skip => self.text(" -"),
+                    AssignDrop::Partial(gone) => self.gone(gone),
+                }
             }
             AccessOp::Escape { val, thread, span, .. } => {
                 self.text(if *thread { "to_thread " } else { "to_box " });
@@ -303,10 +319,11 @@ impl Writer<'_, '_, '_> {
             AccessOp::Loop(ops) => self.list("loop ", ops),
             AccessOp::Break => self.text("break"),
             AccessOp::Continue => self.text("continue"),
-            AccessOp::End { local, span, .. } => {
+            AccessOp::End { local, gone, span, .. } => {
                 self.text("end ");
                 self.local(*local);
                 self.at(*span);
+                self.gone(gone);
             }
             AccessOp::EndTemps { from, keep } => {
                 let mut dead: Vec<usize> = self.vals.iter().filter(|((b, v), _)| *b == self.body && v >= from).map(|(_, n)| *n).collect();

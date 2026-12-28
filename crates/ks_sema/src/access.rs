@@ -125,8 +125,8 @@ pub enum AccessOp {
     Derive { out: Val, from: Vec<Val>, ty: Option<Ty> },
     /// Initializes a local. `by_ref`: the local is a pointer to what `val` views.
     Bind { local: usize, val: Val, by_ref: bool },
-    /// Writes `val` into `path`, whose `Modify` access precedes this.
-    Store { path: Path, val: Val },
+    /// Writes `val` into `path`, whose `Modify` access precedes this. `drop_old` is what happens to the old value.
+    Store { path: Path, val: Val, drop_old: AssignDrop },
     /// `Box[fn(..)]`, or a new thread if `thread`, takes closure `id`, held by `val`, out of reach
     /// of its loans.
     Escape { id: usize, val: Val, thread: bool, span: Span },
@@ -164,7 +164,7 @@ pub enum AccessOp {
     Continue,
     /// The scope of a local ends: its value is dropped and its storage dies.
     /// `keep` is the value that leaves the scope.
-    End { local: usize, keep: Option<Val>, span: Span },
+    End { local: usize, keep: Option<Val>, gone: Vec<Vec<usize>>, span: Span },
     /// Temporaries numbered `from` and up die. `keep` is the value that leaves the scope.
     EndTemps { from: Val, keep: Option<Val> },
     /// The function returns.
@@ -241,7 +241,7 @@ fn build<'h>(
     b.cleanups.extend(owned.map(|p| Cleanup::Local(p.local_id)));
     b.note_successes(body.tail.as_deref());
     let val = b.block_until(body, ErrDefers::Maybe);
-    b.cleanup(0, Some(val), ErrDefers::Maybe, span);
+    b.cleanup(0, Some(val), ErrDefers::Maybe, &body.partial_drops, span);
     let span = body.tail.as_ref().map_or(span, |t| t.span);
     b.ops.push(AccessOp::Exit { val: Some(val), ty: body.ty.clone(), span });
     (b.ops, b.par.map(IterIndex::into_strides).unwrap_or_default())
@@ -411,7 +411,7 @@ impl<'c, 'h> Builder<'c, 'h> {
         match &place.kind {
             HirPlaceKind::Call { local, call } => {
                 let val = self.expr(call);
-                self.ops.push(AccessOp::End { local: *local, keep: None, span: call.span });
+                self.ops.push(AccessOp::End { local: *local, keep: None, gone: Vec::new(), span: call.span });
                 self.bind(*local, val, false);
                 if self.locals[*local].name == RECEIVER_LOCAL {
                     self.receivers.push((*local, val, &call.ty, call.span));
@@ -429,11 +429,15 @@ impl<'c, 'h> Builder<'c, 'h> {
     }
 
     /// Emits everything that runs when control leaves the scopes above `depth`.
-    fn cleanup(&mut self, depth: usize, keep: Option<Val>, err: ErrDefers, span: Span) {
+    /// `moved` are the parts of locals that have moved there.
+    fn cleanup(&mut self, depth: usize, keep: Option<Val>, err: ErrDefers, moved: &PartialDrops, span: Span) {
         let leaving = self.cleanups.split_off(depth);
         for (i, c) in leaving.iter().enumerate().rev() {
             match *c {
-                Cleanup::Local(local) => self.ops.push(AccessOp::End { local, keep, span }),
+                Cleanup::Local(local) => {
+                    let gone = moved.iter().find(|(id, _)| *id == local).map_or_else(Vec::new, |(_, parts)| parts.clone());
+                    self.ops.push(AccessOp::End { local, keep, gone, span });
+                }
                 Cleanup::Temps(from) => self.end_temps(from, keep),
                 Cleanup::Pending(val, ty, span) => self.ops.push(AccessOp::Drop { val, ty: ty.clone(), span }),
                 Cleanup::Held(val, span) => self.ops.push(AccessOp::Held { val, span }),
@@ -477,7 +481,7 @@ impl<'c, 'h> Builder<'c, 'h> {
     fn end_temps(&mut self, from: Val, keep: Option<Val>) {
         for &(local, val, ty, span) in self.receivers.iter().rev().filter(|r| r.1 >= from) {
             self.ops.push(AccessOp::Drop { val, ty: ty.clone(), span });
-            self.ops.push(AccessOp::End { local, keep: None, span });
+            self.ops.push(AccessOp::End { local, keep: None, gone: Vec::new(), span });
         }
         self.ops.push(AccessOp::EndTemps { from, keep });
     }
@@ -518,7 +522,7 @@ impl<'c, 'h> Builder<'c, 'h> {
             Some(t) => (self.expr(t), t.span),
             None => (self.new_val(), Span::new(0, 0)),
         };
-        self.cleanup(depth, Some(val), err, span);
+        self.cleanup(depth, Some(val), err, &b.partial_drops, span);
         self.cleanups.truncate(depth);
         self.receivers.retain(|r| r.1 < from);
         val
@@ -563,7 +567,7 @@ impl<'c, 'h> Builder<'c, 'h> {
                 let held = self.borrow(path);
                 self.cleanups.push(Cleanup::Held(held, place.span));
             }
-            HirStmt::Assign { target, op, value, .. } => self.statement(|s| {
+            HirStmt::Assign { target, op, value, drop_old } => self.statement(|s| {
                 let depth = s.cleanups.len();
                 let val = s.expr(value);
                 s.pend(val, value);
@@ -575,7 +579,7 @@ impl<'c, 'h> Builder<'c, 'h> {
                 }
                 s.modify(path.clone(), &target.ty, target.span);
                 if *op == AssignOp::Assign {
-                    s.ops.push(AccessOp::Store { path, val });
+                    s.ops.push(AccessOp::Store { path, val, drop_old: drop_old.clone() });
                 }
             }),
             HirStmt::For { var_local, start, end, body } => {
@@ -982,7 +986,7 @@ impl<'c, 'h> Builder<'c, 'h> {
                 }
                 self.derive(from, &e.ty)
             }
-            HirExprKind::Try { expr, err_variant, is_result, .. } => {
+            HirExprKind::Try { expr, err_variant, is_result, partial_drops, .. } => {
                 let val = self.expr(expr);
                 let on_err = self.list(|s| {
                     let err_ty = match &expr.ty {
@@ -992,7 +996,7 @@ impl<'c, 'h> Builder<'c, 'h> {
                         _ => Ty::Unit,
                     };
                     let err = s.derive(vec![val], &err_ty);
-                    s.cleanup(0, Some(err), ErrDefers::Always, e.span);
+                    s.cleanup(0, Some(err), ErrDefers::Always, partial_drops, e.span);
                     s.ops.push(AccessOp::Exit { val: Some(err), ty: err_ty, span: e.span });
                 });
                 self.ops.push(AccessOp::Branch(vec![on_err, Vec::new()]));
@@ -1057,7 +1061,7 @@ impl<'c, 'h> Builder<'c, 'h> {
                         let depth = s.cleanups.len();
                         s.bind_pattern(&a.pattern, value, pointer, exclusive.as_ref());
                         let val = s.expr(&a.body);
-                        s.cleanup(depth, Some(val), ErrDefers::Never, a.body.span);
+                        s.cleanup(depth, Some(val), ErrDefers::Never, &a.partial_drops, a.body.span);
                         s.cleanups.truncate(depth);
                         val
                     }));
@@ -1066,19 +1070,19 @@ impl<'c, 'h> Builder<'c, 'h> {
                 out
             }
             HirExprKind::Block(b) | HirExprKind::Relaxed(b) => self.block(b),
-            HirExprKind::Return { value, .. } => {
+            HirExprKind::Return { value, partial_drops } => {
                 self.note_successes(value.as_deref());
                 let (val, ty) = match value {
                     Some(v) => (self.expr(v), v.ty.clone()),
                     None => (self.new_val(), Ty::Unit),
                 };
-                self.cleanup(0, Some(val), ErrDefers::Maybe, e.span);
+                self.cleanup(0, Some(val), ErrDefers::Maybe, partial_drops, e.span);
                 self.ops.push(AccessOp::Exit { val: Some(val), ty, span: e.span });
                 self.new_val()
             }
-            HirExprKind::Break { .. } | HirExprKind::Continue { .. } => {
+            HirExprKind::Break { partial_drops } | HirExprKind::Continue { partial_drops } => {
                 if let Some(&depth) = self.loops.last() {
-                    self.cleanup(depth, None, ErrDefers::Never, e.span);
+                    self.cleanup(depth, None, ErrDefers::Never, partial_drops, e.span);
                     self.ops.push(match e.kind {
                         HirExprKind::Break { .. } => AccessOp::Break,
                         _ => AccessOp::Continue,

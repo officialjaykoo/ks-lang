@@ -19,6 +19,8 @@ pub(super) struct LoopFrame {
     pub(super) left: Vec<bool>,
     /// What may be moved at the start of the next iteration.
     pub(super) next: Vec<bool>,
+    /// How many of `moved_in_defer` are from outside of it.
+    pub(super) deferred: usize,
 }
 
 /// See `FnChecker::go_back`.
@@ -30,6 +32,7 @@ pub(super) struct LocalsState {
     decl_region: Vec<usize>,
     decl_scope: Vec<usize>,
     scopes: usize,
+    moved_in_defer: usize,
 }
 
 pub(super) fn join_moved(into: &mut [bool], moved: &[bool]) {
@@ -147,7 +150,13 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         } else {
             self.check_loop_partial_moves(&frame.entry_partial, span)
         };
-        join_moved(if breaks { &mut frame.left } else { &mut frame.next }, &self.moved);
+        let into = if breaks { &mut frame.left } else { &mut frame.next };
+        join_moved(into, &self.moved);
+        // The `defer`s of the blocks that it leaves run now.
+        let known = into.len();
+        for &id in self.moved_in_defer[frame.deferred..].iter().filter(|&&id| id < known) {
+            into[id] = true;
+        }
         frame.breaks |= breaks;
         self.loops.push(frame);
         checked
@@ -162,6 +171,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             decl_region: self.local_decl_region.clone(),
             decl_scope: self.local_decl_scope.clone(),
             scopes: self.scopes.len(),
+            moved_in_defer: self.moved_in_defer.len(),
         }
     }
 
@@ -174,6 +184,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         self.local_decl_region = state.decl_region;
         self.local_decl_scope = state.decl_scope;
         self.scopes.truncate(state.scopes);
+        self.moved_in_defer.truncate(state.moved_in_defer);
     }
 
     pub(super) fn format_field_path(&self, local_id: usize, path: &[usize]) -> String {
@@ -421,6 +432,21 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             }
         }
         Ok(())
+    }
+
+    /// Checks that the field `place` can get a new value: what it is a part of has to be there.
+    pub(super) fn check_field_target(&self, place: &HirPlace, span: Span) -> Result<(), SemaError> {
+        let Some((root, path)) = extract_field_path(place) else {
+            return self.check_place_not_moved(place, span);
+        };
+        let gone = if self.moved[root] {
+            self.locals[root].name.clone()
+        } else if let Some(part) = self.partial_moved[root].iter().find(|part| path.len() > part.len() && path.starts_with(part)) {
+            self.format_field_path(root, part)
+        } else {
+            return Ok(());
+        };
+        Err(err(format!("cannot assign to field of moved value `{gone}`"), span))
     }
 
     /// An `inout` argument may not be moved away by a later argument of the same call.

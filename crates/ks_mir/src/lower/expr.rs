@@ -434,10 +434,21 @@ impl<'a> MirBuilder<'a> {
                 Ok(Some(self.operand_for_temp(dst)))
             }
             HirExprKind::TupleIndex { base, index } => {
-                let mut bp = self.materialize_place(base)?;
-                bp.projection.push(PlaceElem::TupleIndex(*index));
-                bp.ty = expr.ty.clone();
-                Ok(Some(Operand::Copy(bp)))
+                let tuple = self.materialize_place(base)?;
+                let mut part = tuple.clone();
+                part.projection.push(PlaceElem::TupleIndex(*index));
+                part.ty = expr.ty.clone();
+                if !self.hir.ty_needs_drop(&expr.ty) {
+                    return Ok(Some(Operand::Copy(part)));
+                }
+                // The part moves out of the tuple, which nothing else can use: the rest of it is dropped here.
+                let tmp = self.new_temp(expr.ty.clone(), expr.span);
+                let dst = Place::from_local(tmp, expr.ty.clone());
+                self.push_stmt(StatementKind::Assign(dst.clone(), Rvalue::Use(Operand::Move(part))), expr.span);
+                self.set_drop_flag(tuple.local, false, expr.span);
+                self.emit_drop_place_excluding(&tuple, &[&[*index]], expr.span);
+                self.mark_temp_live(tmp, expr.span);
+                Ok(Some(self.operand_for_temp(dst)))
             }
             HirExprKind::ArrayLit(elems) => {
                 let Ty::Array { elem, .. } = &expr.ty else {

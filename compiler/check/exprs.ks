@@ -13,6 +13,7 @@ use check.hir.Op
 use check.mistakes
 use check.mistakes.BodyError
 use check.mistakes.Wrong
+use check.moves
 use check.types
 use check.types.Kind
 use parse.files
@@ -227,7 +228,7 @@ impl Checker {
             NodeKind.Move => {
                 let made = self.expr(&h, s, f, node.a, want)?
                 if !self.is_place(made) { return Ok(made) }
-                let moved = self.moved(&h, s, made, node)?
+                let moved = self.moved(&h, s, made, moves.AS_MOVE, node)?
                 if self.op(moved) == Op.Move {
                     self.body.nodes[checked moved.to_usize()].first = node.first
                     self.body.nodes[checked moved.to_usize()].last = node.last

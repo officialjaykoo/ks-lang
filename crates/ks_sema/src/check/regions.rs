@@ -377,7 +377,7 @@ impl<'c> RegionCheck<'c, '_, '_> {
                     self.flow(var, val);
                 }
             }
-            AccessOp::Store { path, val } => self.flow(self.val(*val), self.root(path)),
+            AccessOp::Store { path, val, .. } => self.flow(self.val(*val), self.root(path)),
             AccessOp::Spawn { scope, task } => self.flow(self.val(*task), self.root(scope)),
             AccessOp::Closure { id, captures, out, span } => {
                 self.at = *span;
@@ -409,7 +409,7 @@ impl<'c> RegionCheck<'c, '_, '_> {
             }
             AccessOp::Branch(arms) => arms.iter().for_each(|a| self.ops(a)),
             AccessOp::Loop(body) | AccessOp::Deferred { ops: body, .. } => self.ops(body),
-            AccessOp::End { local, keep, span } => {
+            AccessOp::End { local, keep, span, .. } => {
                 let region = self.regions.iter().position(|r| r.local == *local && r.body == self.body);
                 if let (Some(region), Some(keep)) = (region, keep) {
                     let keep = self.id(self.val(*keep));

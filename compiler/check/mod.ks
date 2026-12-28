@@ -14,6 +14,7 @@ use check.casts
 use check.closures
 use check.decls
 use check.decls.STD
+use check.access.Builder
 use check.derived
 use check.exprs
 use check.heads
@@ -39,6 +40,8 @@ use check.mistakes.Wrong
 use check.places
 use check.raw
 use check.requires
+use check.moves
+use check.moves.Moves
 use check.same
 use check.stmts
 use check.types
@@ -228,6 +231,9 @@ pub type Checker {
     pub flags: u32,
     // Of each local.
     pub states: List[u32],
+    // What reads the body once it is right.
+    pub flow: Builder,
+    pub moves: Moves,
     // The local that each name means now, plus 1.
     locals: List[u32],
     hidden: List[Hidden],
@@ -365,6 +371,8 @@ impl Checker {
             part: Part(token: 0, nodes: 0, node_count: 0, extra: 0, extra_count: 0, inner: 0, members: 0, close: 0),
             flags: 0,
             states: List.new(),
+            flow: Builder.new(),
+            moves: Moves.new(),
             locals: List[u32].filled(h.tables.private.len(), 0),
             hidden: List.new(),
             private: h.tables.private.copy(),
@@ -493,7 +501,7 @@ impl Checker {
             }
         }
         self.end_function()
-        is_right
+        is_right && (self.is_open || self.module == STD || self.check_moves(&h, s))
     }
 
     // The result and the parameters, with the types of the instance if it is one.
@@ -512,7 +520,7 @@ impl Checker {
         Ok(())
     }
 
-    fn end_function(inout self) {
+    pub fn end_function(inout self) {
         match self.pending {
             Some(e) => self.record(e, NONE, NONE),
             None => {}
@@ -843,6 +851,12 @@ impl Checker {
 
     // The value in a place moves out of it, if it is not `Copy`. What cannot move is an error of the check of moves.
     pub fn consume(inout self, inout h: Heads, s: Sources, id: u32) -> Result[u32, Fail] {
+        let node = self.body.node(id)
+        self.move_out(&h, s, id, moves.AS_VALUE, tree.Node(kind: NodeKind.Move, first: node.first, last: node.last, a: 0, b: 0))
+    }
+
+    // The same with the place that errors have, and whether the program says that it moves.
+    pub fn move_out(inout self, inout h: Heads, s: Sources, id: u32, how: u32, place: tree.Node) -> Result[u32, Fail] {
         if !self.is_place(id) { return Ok(id) }
         let ty = self.ty(id)
         match h.is_copy(s, ty) {
@@ -854,11 +868,10 @@ impl Checker {
         var at = id
         while self.op(at) == Op.Field {
             at = self.body.nodes[checked at.to_usize()].a
-            if self.has_own_drop(h, self.ty(at)) { return Err(Fail.Open) }
+            if self.has_own_drop(h, self.ty(at)) { return Err(self.cannot_move(&h, s, id, how, place)?) }
         }
-        if self.op(at) != Op.Local || !self.take(self.body.nodes[checked at.to_usize()].a) { return Err(Fail.Open) }
-        let place = self.body.nodes[checked id.to_usize()]
-        Ok(self.add(Op.Move, id, 0, ty, tree.Node(kind: NodeKind.Move, first: place.first, last: place.last, a: 0, b: 0)))
+        if self.op(at) != Op.Local || !self.take(self.body.nodes[checked at.to_usize()].a) { return Err(self.cannot_move(&h, s, id, how, place)?) }
+        Ok(self.add(Op.Move, id, if how == moves.AS_VALUE { hir.IS_UNMARKED } else { 0 }, ty, tree.Node(kind: NodeKind.Move, first: place.first, last: place.last, a: 0, b: 0)))
     }
 
     // Whether something can move out of the local. If it is a part of what a `match` is about, that takes its value then.

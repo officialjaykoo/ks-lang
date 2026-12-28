@@ -166,3 +166,73 @@ fn main() { let k = f() }
     let (ok, out) = ksc("view_ok", "run", &fine);
     assert_eq!((ok, out.as_str()), (true, "a\n"));
 }
+
+/// What is left of a value after a part of it moved is dropped once.
+#[test]
+fn rest_of_a_value_is_dropped_once() {
+    let src = r#"extern "C" fn putchar(c: i32) -> i32
+fn show(n: i64) { unsafe { let _ = putchar((48 + n).wrapping_to_i32()) } }
+fn line() { unsafe { let _ = putchar(10) } }
+type D { n: i64 }
+impl Drop for D { fn drop(inout self) { show(self.n) } }
+type Two { a: D, b: D }
+fn two() -> (D, D) { (D(n: 1), D(n: 2)) }
+fn eat(move d: D) {}
+fn of_let() { let d = two().1
+    show(9) }
+fn of_arg() { eat(two().1)
+    show(9) }
+fn of_result() -> D { two().0 }
+fn of_defer(flag: bool) {
+    let d = D(n: 3)
+    if flag { defer { eat(move d) }
+        show(d.n + 1) } else { eat(move d) }
+    show(9)
+}
+fn of_errdefer(end: i64) -> Result[(), Str] {
+    for i in 0..3 {
+        let d = D(n: i)
+        errdefer { eat(move d) }
+        if i == end { return Err("end") }
+    }
+    Ok(())
+}
+type Pairs { n: i64 }
+impl Iter for Pairs {
+    type Item = (D, D)
+    fn next(inout self) -> Option[(D, D)] {
+        if self.n == 6 { return None }
+        self.n += 2
+        Some((D(n: self.n), D(n: self.n + 1)))
+    }
+}
+fn of_loop(skip: i64, end: i64) {
+    for (a, _) in Pairs(n: 0) {
+        if a.n == skip { continue }
+        if a.n == end { break }
+        show(0)
+    }
+}
+fn main() {
+    of_let()
+    line()
+    of_arg()
+    line()
+    eat(of_result())
+    line()
+    of_defer(true)
+    of_defer(false)
+    line()
+    let _ = of_errdefer(1)
+    line()
+    let _ = of_errdefer(5)
+    line()
+    of_loop(2, 6)
+    line()
+    of_loop(0, 4)
+    line()
+}
+"#;
+    let drops = "192\n129\n21\n43939\n01\n012\n3205476\n03254\n";
+    assert_eq!(ksc("rest", "run", src), (true, drops.to_string()));
+}

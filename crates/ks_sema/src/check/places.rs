@@ -134,6 +134,9 @@ impl FnChecker<'_, '_> {
     pub(super) fn temp_place(&mut self, expr: &Expr) -> Result<HirPlace, SemaError> {
         let e = self.check_expr(expr, None)?;
         let (ty, span) = (e.ty.clone(), e.span);
+        if let HirExprKind::Place(place) = e.kind {
+            return Ok(place);
+        }
         if self.mono.ty_needs_drop(&ty) {
             let mut e = err(format!("cannot take a part of a temporary `{}`: it must be dropped, but no variable owns it", self.show(&ty)), span);
             e.hint = Some("put it in a variable first: `let x = ...`".into());

@@ -548,6 +548,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             partial_moved: Vec::new(),
             loops: Vec::new(),
             moved_by_loop: HashSet::new(),
+            moved_in_defer: Vec::new(),
             moved_unmarked: Default::default(),
             starts_once: false,
             freezes_captures: false,

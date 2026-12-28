@@ -1100,6 +1100,11 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 span,
             )
         })?;
+        // Something behind a view belongs to someone else.
+        if let HirExprKind::Place(place) = b.kind {
+            let place = HirPlace { kind: HirPlaceKind::TupleIndex { base: Box::new(place), index }, ty: ety.clone(), span };
+            return Ok(HirExpr { kind: HirExprKind::Place(place), ty: ety, span });
+        }
         Ok(HirExpr {
             kind: HirExprKind::TupleIndex {
                 base: Box::new(b),

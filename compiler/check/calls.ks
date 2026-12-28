@@ -5,6 +5,7 @@
 
 use base.names
 use check
+use check.abilities.Answer
 use check.Checker
 use check.decls
 use check.decls.STD
@@ -21,6 +22,7 @@ use check.hir.Op
 use check.mistakes
 use check.mistakes.BodyError
 use check.mistakes.Wrong
+use check.moves
 use check.substs.Subst
 use check.types
 use check.types.Kind
@@ -944,25 +946,27 @@ impl Checker {
             return Ok(self.add(Op.Inout, place, 0, ty, at))
         }
         if g.mark == Mark.Inout { return Err(self.unexpected_inout(f, g)) }
-        let moves = kind == NodeKind.MoveParam || kind == NodeKind.MoveSelfParam
-        let is_local = moves && self.is_of_local(f, g.value)
+        let takes = kind == NodeKind.MoveParam || kind == NodeKind.MoveSelfParam
+        let is_local = takes && self.is_of_local(f, g.value)
         let is_plain = is_plain_copy(h.pool.item(ty).kind, ty)
         if is_local && !is_plain && g.mark != Mark.Move { return Err(self.wrong_arg(Wrong.NeedsMove, f, g)) }
         let made = if known != NONE { known } else { self.expr(&h, s, f, g.value, ty)? }
         if self.ty(made) != ty {
             return Err(self.wrong_argument(h, f, g, ty, made))
         }
-        if !moves || !self.is_place(made) { return Ok(made) }
+        if !takes || !self.is_place(made) { return Ok(made) }
         if !is_local { return self.consume(&h, s, made) }
         if is_plain && g.mark != Mark.Move { return Ok(made) }
-        self.moved(&h, s, made, at)
+        self.moved(&h, s, made, moves.AS_ARGUMENT, at)
     }
 
     // The value of a place moves out of it because the program says so. `at` is where.
-    pub fn moved(inout self, inout h: Heads, s: Sources, id: u32, at: tree.Node) -> Result[u32, Fail] {
+    pub fn moved(inout self, inout h: Heads, s: Sources, id: u32, how: u32, at: tree.Node) -> Result[u32, Fail] {
         let node = self.body.node(id)
-        if node.op == Op.Local && self.take(node.a) { return Ok(self.add(Op.Move, id, 0, node.ty, tree.Node(kind: NodeKind.Move, first: node.first, last: node.last, a: 0, b: 0))) }
-        let made = self.consume(&h, s, id)?
+        // One that a closure copied is there for each of its calls.
+        let is_copied = node.op == Op.Local && self.body.locals[checked node.a.to_usize()].flags & hir.IS_CAPTURED != 0 && h.is_copy(s, node.ty) == Answer.Yes
+        if node.op == Op.Local && !is_copied && self.take(node.a) { return Ok(self.add(Op.Move, id, 0, node.ty, tree.Node(kind: NodeKind.Move, first: node.first, last: node.last, a: 0, b: 0))) }
+        let made = self.move_out(&h, s, id, how, at)?
         if self.op(made) == Op.Move {
             self.body.nodes[checked made.to_usize()].first = at.first
             self.body.nodes[checked made.to_usize()].last = at.last

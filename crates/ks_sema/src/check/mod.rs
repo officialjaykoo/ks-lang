@@ -225,6 +225,8 @@ struct FnChecker<'a, 'm> {
     loops: Vec<moves::LoopFrame>,
     /// Locals that an earlier iteration of a loop around the current statement may have moved.
     moved_by_loop: HashSet<usize>,
+    /// What the `defer`s of the blocks around move when these end.
+    moved_in_defer: Vec<usize>,
     /// Locals, and fields of locals, that moved without a `move` in the source.
     moved_unmarked: HashSet<(usize, Vec<usize>)>,
     /// The closure literal checked next is started exactly once, as a thread or a task.

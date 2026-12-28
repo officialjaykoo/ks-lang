@@ -28,6 +28,7 @@ use check.lookup.Found
 use check.lookup.Method
 use check.mistakes.BodyError
 use check.mistakes.Wrong
+use check.moves
 use check.operators
 use check.places
 use check.types
@@ -657,7 +658,7 @@ impl Checker {
         let item = h.pool.item(self.ty(made))
         let is_std_enum = item.kind == Kind.Declared && h.decls.rows[checked item.a.to_usize()].kind == NodeKind.Enum && h.decls.module(h.decls.rows[checked item.a.to_usize()]) == STD
         if is_std_enum && h.is_copy(s, self.ty(made)) == Answer.Yes { return Ok(made) }
-        self.moved(&h, s, made, at)
+        self.moved(&h, s, made, moves.AS_ARGUMENT, at)
     }
 
     // `x.copy()`. A type of the program that is `Copy` needs no call.

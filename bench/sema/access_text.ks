@@ -8,6 +8,10 @@ use check.access.Conv
 use check.access.Step
 use check.hir
 use check.hir.Body
+use check.moves
+use check.moves.Left
+use check.moves.Moved
+use check.moves.Moves
 use parse.files.File
 use parse.tree.NodeKind
 use parse.tree.NONE
@@ -23,13 +27,15 @@ type Writer {
     // The closure that each value belongs to, plus 1: only its own die at the end of a statement.
     owners: List[u32],
     owner: u32,
+    left: List[Left],
+    parts: List[Moved],
     buf: String,
 }
 
-pub fn push(all: Names, file: File, part: Part, made: Accesses, body: Body, inout buf: String) {
+pub fn push(all: Names, file: File, part: Part, made: Accesses, body: Body, move of_moves: Moves, inout buf: String) {
     var w = Writer(
         locals: List[u32].filled(made.paths.len(), 0), unused: List[u32].filled(body.locals.len() + made.hidden.len(), 0), vals: List[u32].filled(made.count.to_usize(), 0), count: (0, 0),
-        owners: List[u32].filled(made.count.to_usize(), 0), owner: 0, buf: String.new(),
+        owners: List[u32].filled(made.count.to_usize(), 0), owner: 0, left: move of_moves.left, parts: move of_moves.parts, buf: String.new(),
     )
     for i in 0..body.params {
         w.start(made, i)
@@ -159,6 +165,7 @@ impl Writer {
                     self.path(all, file, part, made, body, e.a)
                     self.buf.push(' ')
                     self.val(e.b)
+                    self.gone(made, at - 1, e.a)
                 }
                 Act.ToBox => {
                     self.buf.push_str("to_box ")
@@ -214,6 +221,15 @@ impl Writer {
                     at = e.a.to_usize()
                 }
                 Act.EndDeferred => {}
+                Act.Registered => {
+                    at = e.a.to_usize()
+                    continue
+                }
+                Act.EndRegistered => {}
+                Act.Never => continue,
+                Act.Target => continue,
+                Act.Stmt => continue,
+                Act.Block => continue,
                 Act.Succeeds => self.buf.push_str("succeeds"),
                 Act.Branch => {
                     self.buf.push_str("branch ")
@@ -241,6 +257,7 @@ impl Writer {
                     self.buf.push_str("end ")
                     self.start(made, e.a)
                     self.at(all, file, part, body, e.at)
+                    if e.a.to_usize() < made.starts.len() && made.starts[checked e.a.to_usize()] != NONE { self.gone(made, at - 1, made.starts[checked e.a.to_usize()]) }
                 }
                 Act.EndTemps => { if !self.temps(e.a, e.b) { continue } }
                 Act.Exit => {
@@ -251,6 +268,38 @@ impl Writer {
             }
             self.buf.push_str("; ")
         }
+    }
+
+    // The parts of `path` that are left out where it is dropped, or that all of it is, as a part of something that moved.
+    fn gone(inout self, made: Accesses, entry: usize, path: u32) {
+        var paths = List[u32].new()
+        for of in self.left {
+            if of.entry.to_usize() != entry { continue }
+            for i in of.first..of.first + of.count { paths.push(self.parts[checked i.to_usize()].path) }
+        }
+        if paths.is_empty() { return }
+        let depth = made.path(path).depth
+        for p in paths {
+            if made.path(p).depth <= depth {
+                if depth > 0 { self.buf.push_str(" -") }
+                return
+            }
+        }
+        while !paths.is_empty() {
+            var first = 0usize
+            for i in 1..paths.len() { if moves.is_before(made, paths[checked i], paths[checked first]) { first = i } }
+            if first >= paths.len() { return }
+            let part = paths.remove(first)
+            self.buf.push_str(" -")
+            self.numbers(made, part, depth, true)
+        }
+    }
+
+    fn numbers(inout self, made: Accesses, path: u32, depth: u32, is_last: bool) {
+        let of = made.path(path)
+        if of.depth > depth + 1 { self.numbers(made, of.up, depth, false) }
+        self.buf.write_format(f"{of.number}")
+        if !is_last { self.buf.push('.') }
     }
 
     fn temps(inout self, from: u32, keep: u32) -> bool {

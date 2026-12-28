@@ -134,7 +134,7 @@ impl Checker {
 
     // The same for one that is made.
     pub fn kept(inout self, inout h: Heads, s: Sources, made: u32) -> Result[u32, Fail] {
-        if self.is_storage(made) { return Ok(made) }
+        if self.is_place(made) { return Ok(made) }
         let node = self.body.node(made)
         let at = tree.Node(kind: NodeKind.Call, first: node.first, last: node.last, a: 0, b: 0)
         match h.needs_drop(s, node.ty) {

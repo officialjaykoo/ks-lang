@@ -833,3 +833,39 @@ fn main() {
         "cannot move out of field of type `G` because it implements `Drop`",
     );
 }
+
+#[test]
+fn a_value_moves_into_what_is_written_to_it() {
+    let types = "type P { s: String, t: String }\nfn len(move p: P) -> String { move p.s }\nfn text(move xs: List[String]) -> String { String.new() }\n";
+    let bodies = [
+        ("field", "fn main() {\n    var p = P(s: String.new(), t: String.new())\n    p.s = len(move p)\n}\n", "moved"),
+        ("element", "fn main() {\n    var xs = List[String].new()\n    xs.push(String.new())\n    xs[checked 0] = text(move xs)\n}\n", "moved"),
+        (
+            "deferred",
+            "fn main() {\n    var p = P(s: String.new(), t: String.new())\n    defer { p = P(s: String.new(), t: String.new()) }\n    let s = move p.s\n}\n",
+            "moved",
+        ),
+        ("after_defer", "fn main() {\n    let p = P(s: String.new(), t: String.new())\n    { defer { let _ = len(move p) } }\n    let n = p.s.byte_len()\n}\n", "moved"),
+        ("part_of_view", "fn part(xs: Slice[(P, i64)]) -> Slice[(P, i64)] { xs }\nfn f(xs: List[(P, i64)]) {\n    let p = part(xs[..])[checked 0].0\n}\nfn main() {}\n", ""),
+    ];
+    for (name, body, text) in bodies {
+        expect_compile_err(&format!("into_{name}"), &format!("{types}{body}"), "E0011", text);
+    }
+}
+
+#[test]
+fn only_the_moved_part_is_gone() {
+    let src = r#"type P { s: String, n: i64 }
+type H { f: Box[fn(i64) -> i64], all: List[String] }
+fn part(xs: Slice[(P, i64)]) -> Slice[(P, i64)] { xs }
+fn count(move xs: List[String]) -> usize { xs.len() }
+fn main() {
+    let h = H(f: Box.new(fn(x: i64) => x + 1), all: List.new())
+    let n = count(move h.all)
+    var xs = List[(P, i64)].new()
+    xs.push((P(s: "abc".to_string(), n: 2), 5))
+    BlockingIo.new().println(f"{n} {h.f(1)} {part(xs[..])[checked 0].0.s.byte_len()}".to_string().as_str())
+}
+"#;
+    assert!(run_ks_count_allocs("only_part", src).starts_with("0 2 3"));
+}

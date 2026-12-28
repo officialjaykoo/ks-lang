@@ -1225,7 +1225,7 @@ impl<'c> LoanCheck<'c, '_, '_> {
                 }
             }
             AccessOp::Borrow { path, exclusive, out } => {
-                self.check_deferred_use(path)?;
+                self.check_deferred_use(path, false)?;
                 let kind = if *exclusive { LoanKind::Exclusive } else { LoanKind::Shared };
                 let loans = self.view_of(path, kind);
                 self.set_val(*out, loans);
@@ -1250,7 +1250,7 @@ impl<'c> LoanCheck<'c, '_, '_> {
                 self.set(Holder::Var(var), loans);
                 self.st.moved.retain(|(v, _), _| *v != var);
             }
-            AccessOp::Store { path, val } => {
+            AccessOp::Store { path, val, .. } => {
                 for t in self.targets(path).into_iter().filter(|t| !t.weak) {
                     self.forget_behind(t.place.root, &t.place.steps);
                 }
@@ -1422,13 +1422,14 @@ impl<'c> LoanCheck<'c, '_, '_> {
     }
 
     /// The order of the source says nothing about what a `defer` uses: it runs later. All other
-    /// uses of moved values are found before this.
-    fn check_deferred_use(&self, path: &Path) -> Result<(), SemaError> {
+    /// uses of moved values are found before this. A variable that `is_replaced` may have moved, but
+    /// not a part of it: its old value is dropped as a whole or not at all.
+    fn check_deferred_use(&self, path: &Path, is_replaced: bool) -> Result<(), SemaError> {
         let (Some(on_err), (Root::Var(v), steps)) = (self.deferred, self.root(path)) else {
             return Ok(());
         };
         for ((m, part), &(span, may_fail)) in &self.st.moved {
-            if *m == v && (may_fail || !on_err) && (part.starts_with(steps) || steps.starts_with(part)) {
+            if *m == v && (may_fail || !on_err) && !(is_replaced && part.is_empty()) && (part.starts_with(steps) || steps.starts_with(part)) {
                 let name = self.source_name(Root::Var(v));
                 let what = if on_err { "an `errdefer`" } else { "a `defer`" };
                 return Err(Self::error(
@@ -1454,9 +1455,7 @@ impl<'c> LoanCheck<'c, '_, '_> {
         ty: &Ty,
         span: Span,
     ) -> Result<Loans, SemaError> {
-        if kind != AccessKind::Modify || !path.steps.is_empty() {
-            self.check_deferred_use(path)?;
-        }
+        self.check_deferred_use(path, kind == AccessKind::Modify && path.steps.is_empty())?;
         let (root, steps) = self.root(path);
         let whole = steps.is_empty();
         let indirect = path.through_view()

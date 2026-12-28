@@ -35,6 +35,16 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         block: &Block,
         expected: Option<&Ty>,
     ) -> Result<HirBlock, SemaError> {
+        let deferred = self.moved_in_defer.len();
+        let checked = self.check_block_parts(block, expected);
+        // The `defer`s run now.
+        for id in self.moved_in_defer.drain(deferred..) {
+            self.moved[id] = true;
+        }
+        checked
+    }
+
+    fn check_block_parts(&mut self, block: &Block, expected: Option<&Ty>) -> Result<HirBlock, SemaError> {
         self.scopes.push(HashMap::new());
         let mut stmts = Vec::with_capacity(block.stmts.len());
         let recovers = self.recovers();
@@ -167,6 +177,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             breaks: false,
             left,
             next: vec![false; known],
+            deferred: self.moved_in_defer.len(),
         });
         let res = self.check_block(body, Some(&Ty::Unit));
         let mut frame = self.loops.pop().unwrap();
@@ -357,31 +368,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 self.check_place_writable(&place, target, target.span)?;
                 let root = place_root_local(&place);
                 if is_field_reinit {
-                    if let Some((froot, fpath)) = super::moves::extract_field_path(&place) {
-                        if self.moved[froot] {
-                            return Err(err(
-                                format!(
-                                    "cannot assign to field of moved value `{}`",
-                                    self.locals[froot].name
-                                ),
-                                target.span,
-                            ));
-                        }
-                        if let Some(mp) = self.partial_moved[froot]
-                            .iter()
-                            .find(|mp| fpath.starts_with(mp.as_slice()) && fpath.len() > mp.len())
-                        {
-                            return Err(err(
-                                format!(
-                                    "cannot assign to field of moved value `{}`",
-                                    self.format_field_path(froot, mp)
-                                ),
-                                target.span,
-                            ));
-                        }
-                    } else {
-                        self.check_place_not_moved(&place, target.span)?;
-                    }
+                    self.check_field_target(&place, target.span)?;
                 }
                 let is_slice_mut_write = matches!(
                     &place.kind,
@@ -411,6 +398,12 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     self.check_shift(&place.ty, value, &val)?;
                 }
                 let val = self.consume_if_non_copy(val)?;
+                // The value may have moved what it is written to.
+                if is_field_reinit {
+                    self.check_field_target(&place, target.span)?;
+                } else if !is_direct_reinit {
+                    self.check_place_not_moved(&place, target.span)?;
+                }
                 if let ExprKind::Checked(_) = value.kind
                     && matches!(op, AssignOp::DivAssign | AssignOp::RemAssign)
                     && !place.ty.is_int()
@@ -667,6 +660,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
     /// `check_loans`.
     fn check_deferred(&mut self, body: &Block, what: &str, span: ks_syntax::Span) -> Result<HirBlock, SemaError> {
         let saved_partial = self.partial_moved.clone();
+        let saved_moved = self.moved.clone();
         let prev = std::mem::replace(&mut self.in_defer, true);
         // `?` is not allowed in there, so a wait must be able to end.
         let res = if self.uses_io(body) {
@@ -677,6 +671,16 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         self.in_defer = prev;
         let hb = res?;
         self.check_tail_used(body, &hb)?;
+        // It moves them when the block around it ends.
+        for (id, was_moved) in saved_moved.into_iter().enumerate() {
+            if self.moved[id] && !was_moved {
+                self.moved[id] = false;
+                // Nothing in the function runs after an `errdefer`.
+                if what == "defer" {
+                    self.moved_in_defer.push(id);
+                }
+            }
+        }
         for (i, saved_set) in saved_partial.iter().enumerate() {
             if self.partial_moved[i] != *saved_set {
                 return Err(err(
@@ -1541,6 +1545,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 let kind = if ety_copy {
                     HirExprKind::Place(place)
                 } else {
+                    self.partial_moved[item_local].insert(vec![idx]);
                     HirExprKind::MoveField(place)
                 };
                 arm_stmts.push(HirStmt::Let {

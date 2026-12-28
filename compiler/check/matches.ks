@@ -75,19 +75,48 @@ impl Checker {
             takes = self.matches[matches].takes
             self.matches.truncate(matches)
         }
+        // The errors of arms that move a part of a value that stays whole. Those of the other arms are known.
+        let is_trial = r.is_err() && self.flags & check.IN_PEEK != 0
+        let is_whole = !takes || is_trial || self.own_all(&h, s, base)?
         let result = r?
+        if !is_whole { return Err(Fail.Reported) }
         if takes {
             if is_place {
                 let at = self.body.node(value)
-                value = self.add(Op.Move, value, 0, ty, tree.Node(kind: NodeKind.Move, first: at.first, last: at.last, a: 0, b: 0))
+                value = self.add(Op.Move, value, hir.IS_UNMARKED, ty, tree.Node(kind: NodeKind.Move, first: at.first, last: at.last, a: 0, b: 0))
             }
-            for i in 0..count.to_usize() { self.own(&h, s, self.waiting[checked base + 2 * i])? }
         }
         let arms = self.push_extra(count)
         for id in self.waiting[checked base..] { self.body.extra.push(id) }
         self.waiting.truncate(base)
         self.check_covered(&h, s, node, ty, arms)?
         Ok(self.add(Op.Match, value, arms, result, node))
+    }
+
+    // The parts of the value belong to the patterns that wait from `base` on, each with the expression of its arm. `false` if one has an
+    // error.
+    fn own_all(inout self, inout h: Heads, s: Sources, base: usize) -> Result[bool, Fail] {
+        let of_arms = self.pending
+        var (at, is_right) = (base, true)
+        while at < self.waiting.len() {
+            let pattern = self.waiting[at]
+            at += 2
+            self.pending = None
+            match self.own(&h, s, pattern) {
+                Ok(_) => {}
+                Err(Fail.Open) => return Err(Fail.Open),
+                Err(_) => {
+                    is_right = false
+                    let node = self.body.node(pattern)
+                    match self.pending {
+                        Some(e) => { if self.flags & check.IN_PEEK == 0 { self.record(e, node.first, node.last) } }
+                        None => {}
+                    }
+                }
+            }
+        }
+        self.pending = of_arms
+        Ok(is_right)
     }
 
     // Whether a pattern of the syntax tree has a variable.
@@ -191,8 +220,6 @@ impl Checker {
     // The pattern `id` for a value of type `ty`. `state` is that of the variables whose types are not `Copy`.
     fn pattern(inout self, inout h: Heads, s: Sources, f: File, id: u32, ty: u32, state: u32) -> Result[u32, Fail] {
         let node = self.node(f, id)
-        // A type with its own `Drop` stays whole. A move out of it is an error of the check of moves.
-        if state == 0 && self.has_own_drop(h, ty) && node.kind != NodeKind.NamePattern && self.binds(f, id) { return Err(Fail.Open) }
         match node.kind {
             NodeKind.AnyPattern => Ok(self.add(Op.AnyPattern, 0, 0, ty, node)),
             NodeKind.NamePattern => {
@@ -304,6 +331,7 @@ impl Checker {
             e.other = count
             return Err(self.fail(e))
         }
+        if state == 0 && self.has_own_drop(h, ty) && self.binds(f, id) { return Err(self.splits_drop(node, ty)) }
         let _ = h.fields_of(s, ty)?
         let base = self.waiting.len()
         for i in 0..count {
@@ -361,6 +389,7 @@ impl Checker {
                 return Err(self.fail(e))
             }
         }
+        if state == 0 && self.has_own_drop(h, ty) && self.binds(f, id) { return Err(self.splits_drop(node, ty)) }
         let _ = h.fields_of(s, ty)?
         for i in 0..fields.to_usize() {
             let part = h.field(s, ty, i)?
@@ -388,9 +417,17 @@ impl Checker {
             Op.PartsPattern => {}
             _ => return Ok(()),
         }
-        if self.has_own_drop(h, node.ty) { return if self.has_variable(id) { Err(Fail.Open) } else { Ok(()) } }
+        if self.has_own_drop(h, node.ty) { return if self.has_variable(id) { Err(self.splits_drop(tree.Node(kind: NodeKind.Move, first: node.first, last: node.last, a: 0, b: 0), node.ty)) } else { Ok(()) } }
         for i in 0..self.body.number(node.a) { self.own(&h, s, self.body.number(node.a + 1 + i))? }
         Ok(())
+    }
+
+    // A type with its own `Drop` stays whole.
+    fn splits_drop(inout self, at: tree.Node, ty: u32) -> Fail {
+        var e = BodyError.new(Wrong.MovesFromDrop, at.first, at.last)
+        e.ty = ty
+        e.other = 1
+        self.fail(e)
     }
 
     fn has_variable(self, id: u32) -> bool {

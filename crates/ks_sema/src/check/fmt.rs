@@ -300,7 +300,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
     ) -> Result<(), SemaError> {
         let type_args = std::iter::once(line.io_ty.clone()).chain(value_ty).collect();
         let fid = self.mono.instantiate_fn(PRELUDE_MOD, name, type_args, span)?;
-        let io = HirExpr { kind: HirExprKind::Place(line.io.clone()), ty: line.io_ty.clone(), span };
+        let place = HirPlace { span, ..line.io.clone() };
+        let io = HirExpr { kind: HirExprKind::Place(place), ty: line.io_ty.clone(), span };
         let mut all = vec![HirArg::Value(io), HirArg::Inout(line.line.clone())];
         all.extend(args.into_iter().map(HirArg::Value));
         out.push(HirStmt::Expr(HirExpr {
@@ -552,7 +553,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             kind: HirExprKind::Call {
                 callee: HirCallee::Fn(byte_len_fid),
                 args: vec![HirArg::Value(HirExpr {
-                    kind: HirExprKind::Place(buf_place.clone()),
+                    kind: HirExprKind::Place(HirPlace { span, ..buf_place.clone() }),
                     ty: buf_place.ty.clone(),
                     span,
                 })],

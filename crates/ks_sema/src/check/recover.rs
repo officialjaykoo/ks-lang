@@ -164,6 +164,7 @@ pub(super) struct Point {
     /// `None` if no field is moved.
     partial_moved: Option<Vec<HashSet<Vec<usize>>>>,
     uses_broken: bool,
+    moved_in_defer: usize,
 }
 
 impl FnChecker<'_, '_> {
@@ -188,6 +189,7 @@ impl FnChecker<'_, '_> {
             moved: self.moved.clone(),
             partial_moved: self.partial_moved.iter().any(|p| !p.is_empty()).then(|| self.partial_moved.clone()),
             uses_broken: self.uses_broken.replace(false),
+            moved_in_defer: self.moved_in_defer.len(),
         }
     }
 
@@ -207,6 +209,7 @@ impl FnChecker<'_, '_> {
         };
         self.scopes.truncate(point.scopes);
         self.loops.truncate(point.loops);
+        self.moved_in_defer.truncate(point.moved_in_defer);
         self.region_depth = point.region_depth;
         [
             self.in_defer,

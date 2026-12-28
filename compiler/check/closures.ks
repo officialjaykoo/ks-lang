@@ -26,6 +26,7 @@ use check.loops
 use check.mistakes
 use check.mistakes.BodyError
 use check.mistakes.Wrong
+use check.moves
 use check.places
 use check.types
 use check.types.Kind
@@ -417,7 +418,7 @@ impl Checker {
             return Ok((place, flags))
         }
         if copy == Answer.Yes && !bounds.holds_exclusive(&h, s, of.ty)? { return Ok((place, flags)) }
-        if !self.take(local) { return Err(Fail.Open) }
+        if !self.take(local) { return Err(self.cannot_move(&h, s, place, moves.AS_MOVE, capture)?) }
         Ok((self.add(Op.Move, place, 0, of.ty, capture), flags))
     }
 

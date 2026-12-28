@@ -122,6 +122,20 @@ pub enum Wrong {
     LeavesOut, // the names from `number` on in `missing`, `other` of them
     NotCovered, // `ty`; from `number` on in `missing`: the number of variants that no arm names, these, and a value. `name` can grow
     ArmNotReached, // `number` is 1 if one before it matches everything
+    // Moves. The names of the fields that lead to a place are in `missing` from `number` on, behind how many there are, and `node` is
+    // what `copy_fix` gave.
+    UsesMoved, // `name`; `other` is not 0 if it moved in an earlier iteration
+    UsesMovedPart, // of the variable `name`; behind its fields are those of the part that moved
+    UsesMovedField, // the same
+    AssignsMoved, // the same
+    MovesPart, // of `name` on some ways; `other` is one from `IN_IF` on
+    MovedBeforeDefer, // `other` is 1 for an `errdefer`
+    MovesLent, // `name`
+    MovesFromDrop, // `ty`; `other` is 1 for a pattern
+    MovesCapture, // `name`
+    MovesPartOfLent, // `ty`, and `ty2` is that too if it is `Copyable`; `other` is one from `OF_LIST` on
+    MovesPlace, // `other`: 0 for a value without a name, 1 for an element of a `Deque`, 2 for what the function `name` returned
+    MovesIndexed,
     // Values of types and variants. `other` is the type.
     NoVariant,
     NeedsValues,
@@ -417,6 +431,16 @@ pub fn may_follow(kind: Wrong) -> bool {
         Wrong.CapturesImmutable => false,
         Wrong.CapturesFrozen => false,
         Wrong.ReadOnlyCapture => false,
+        Wrong.UsesMoved => false,
+        Wrong.UsesMovedPart => false,
+        Wrong.UsesMovedField => false,
+        Wrong.AssignsMoved => false,
+        Wrong.MovesPart => false,
+        Wrong.MovesLent => false,
+        Wrong.MovesFromDrop => false,
+        Wrong.MovesCapture => false,
+        Wrong.MovesPartOfLent => false,
+        Wrong.MovesPlace => false,
         Wrong.MovesBorrowed => false,
         Wrong.MovesCaptured => false,
         Wrong.CapturesCaptured => false,
@@ -466,6 +490,22 @@ pub fn is_about_values(kind: Wrong) -> bool {
 
 // The `number` of an `Unused` that may be meant, and for `==`.
 pub comptime let IGNORED: u32 = 1
+// The `other` of a `MovesPart`.
+pub comptime let IN_IF: u32 = 0
+pub comptime let IN_MATCH: u32 = 1
+pub comptime let IN_AND: u32 = 2
+pub comptime let IN_OR: u32 = 3
+pub comptime let IN_LOOP: u32 = 4
+pub comptime let LEAVING: u32 = 5
+pub comptime let IN_DEFER: u32 = 6
+pub comptime let IN_ERRDEFER: u32 = 7
+// The `other` of a `MovesPartOfLent`.
+pub comptime let OF_LIST: u32 = 0
+pub comptime let OF_INDEX: u32 = 1
+pub comptime let OF_PATH: u32 = 2
+pub comptime let OF_PLACE: u32 = 3
+// In front of the number of a part of a tuple.
+pub comptime let IS_NUMBER: u32 = 0x8000_0000
 pub comptime let EQUAL: u32 = 2
 
 // The `number` of an `AtComptime`.

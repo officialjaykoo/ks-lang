@@ -8,6 +8,10 @@
 //     Deferred end, on_err | .. | EndDeferred                    the block of a `defer`, where it runs
 //     Closure    | .. | EndClosure                               the body of the closure, which runs when something calls it
 //
+//     Registered end | .. | EndRegistered                        the same block where the `defer` stands, only for the check of moves
+//     Stmt end   | ..                                            a statement or the tail of a block, and
+//     Block end  | ..                                            a block, only if the check of moves asks for them
+//
 // Each way through it ends with `Exit`. A path is a number too: each one is there once, and knows the one that it is a part of, so two
 // places are compared without a list of steps. A closure is a part of the body around it, and what it has by reference is the
 // variable itself here. A value gets a number only if it can hold a view: no check asks for another one, and most values are none.
@@ -54,6 +58,12 @@ pub enum Act {
     Drop, // value, 0, type
     Deferred, // end, 1 for an `errdefer`
     EndDeferred,
+    Registered, // end
+    EndRegistered,
+    // Nothing behind this runs.
+    Never,
+    Target, // path of what gets a new value once that is there, if it has to have one before
+    Stmt, Block, // end
     // The function returns an `Ok` from here, so no `errdefer` runs.
     Succeeds,
     Branch, Arm, // end or next
@@ -80,6 +90,8 @@ pub type Entry {
 }
 
 pub comptime let WHOLE: u32 = 0xffff_fffe
+// The `b` of a `Loop` that can end before an iteration: a `for` or `while`.
+pub comptime let LEAVES_AT_START: u32 = 1
 
 @derive(Copy, Eq, Show)
 pub enum Step {
@@ -153,6 +165,7 @@ pub type Capture {
     pub changes: bool,
     pub path: u32,
     pub val: u32,
+    pub at: u32,
 }
 
 @derive(Copy)
@@ -294,15 +307,18 @@ pub type Builder {
     current: List[(u32, u32)],
     // The `Ok(..)` that are the result of the function.
     successes: List[u32],
+    // Whether statements and blocks have entries.
+    marks: bool,
 }
 
 impl Builder {
     pub fn new() -> Builder {
-        Builder(made: Accesses.new(), views: Views.new(), cleanups: List.new(), loops: List.new(), receivers: List.new(), current: List.new(), successes: List.new())
+        Builder(made: Accesses.new(), views: Views.new(), cleanups: List.new(), loops: List.new(), receivers: List.new(), current: List.new(), successes: List.new(), marks: false)
     }
 
     // Lists the accesses of `body` in `made`.
-    pub fn build(inout self, inout h: Heads, s: Sources, body: Body) {
+    pub fn build(inout self, inout h: Heads, s: Sources, body: Body, marks: bool) {
+        self.marks = marks
         self.made.clear()
         self.views.varies = false
         self.cleanups.clear()
@@ -333,6 +349,20 @@ impl Builder {
     fn open(inout self, act: Act, b: u32) -> usize {
         self.push(act, 0, b, 0, NONE)
         self.made.entries.len() - 1
+    }
+
+    // `open` with the node that errors about it are at.
+    fn open_at(inout self, act: Act, b: u32, at: u32) -> usize {
+        self.push(act, 0, b, 0, at)
+        self.made.entries.len() - 1
+    }
+
+    fn open_mark(inout self, act: Act, at: u32) -> usize {
+        if self.marks { self.open_at(act, 0, at) } else { 0 }
+    }
+
+    fn end_mark(inout self, at: usize) {
+        if self.marks { self.end_arm(at) }
     }
 
     fn close(inout self, at: usize, act: Act) {
@@ -558,8 +588,15 @@ impl Builder {
     fn block(inout self, inout h: Heads, s: Sources, body: Body, id: u32, errs: ErrDefers) -> u32 {
         let at = body.node(id).a
         let depth = self.cleanups.len()
-        for stmt in body.list(at + 1) { self.stmt(&h, s, body, stmt) }
-        self.tail(&h, s, body, depth, body.number(at), errs)
+        let block = self.open_mark(Act.Block, id)
+        for stmt in body.list(at + 1) {
+            let mark = self.open_mark(Act.Stmt, stmt)
+            self.stmt(&h, s, body, stmt)
+            self.end_mark(mark)
+        }
+        let val = self.tail(&h, s, body, depth, body.number(at), errs)
+        self.end_mark(block)
+        val
     }
 
     fn only_tail(inout self, inout h: Heads, s: Sources, body: Body, id: u32, errs: ErrDefers) -> u32 {
@@ -569,7 +606,9 @@ impl Builder {
     fn tail(inout self, inout h: Heads, s: Sources, body: Body, depth: usize, tail: u32, errs: ErrDefers) -> u32 {
         let from = self.made.count
         self.cleanups.push(Cleanup.Temps(from))
+        let mark = self.open_mark(Act.Stmt, tail)
         let val = if tail == NONE { NONE } else { self.expr(&h, s, body, tail) }
+        self.end_mark(mark)
         self.cleanup(&h, s, body, depth, val, errs, tail)
         self.cleanups.truncate(depth)
         self.forget_receivers(from)
@@ -606,21 +645,27 @@ impl Builder {
                 self.range(&h, s, body, node.a, body.number(at), body.number(at + 1), body.number(at + 2))
             }
             Op.While => {
-                let start = self.open(Act.Loop, 0)
+                let start = self.open_at(Act.Loop, LEAVES_AT_START, node.b)
                 let from = self.begin()
                 let _ = self.expr(&h, s, body, node.a)
                 self.end(from)
-                self.may_break()
+                self.may_break(node.a)
                 self.loop_body(&h, s, body, node.b)
                 self.close(start, Act.EndLoop)
             }
             Op.Loop => {
-                let start = self.open(Act.Loop, 0)
+                let start = self.open_at(Act.Loop, if node.b == hir.IS_FOR { LEAVES_AT_START } else { 0 }, node.a)
                 self.loop_body(&h, s, body, node.a)
                 self.close(start, Act.EndLoop)
             }
-            Op.Defer => self.cleanups.push(Cleanup.Defer(node.a)),
-            Op.ErrDefer => self.cleanups.push(Cleanup.ErrDefer(node.a)),
+            Op.Defer => {
+                self.registered(&h, s, body, id, node.a)
+                self.cleanups.push(Cleanup.Defer(node.a))
+            }
+            Op.ErrDefer => {
+                self.registered(&h, s, body, id, node.a)
+                self.cleanups.push(Cleanup.ErrDefer(node.a))
+            }
             _ => {
                 let from = self.begin()
                 if hir.is_assign(node.op) { self.assign(&h, s, body, node) } else { let _ = self.expr(&h, s, body, id) }
@@ -631,6 +676,7 @@ impl Builder {
 
     fn assign(inout self, inout h: Heads, s: Sources, body: Body, node: hir.Node) {
         let depth = self.cleanups.len()
+        if (node.op != Op.Assign || body.node(node.a).op == Op.Index) && is_of_local(body, node.a) { self.push(Act.Target, self.path(h, body, node.a), 0, 0, node.a) }
         let val = self.expr(&h, s, body, node.b)
         self.pend(&h, s, body, val, node.b)
         self.indices(&h, s, body, node.a)
@@ -650,10 +696,17 @@ impl Builder {
         self.cleanups.push(Cleanup.Held(held, id))
     }
 
-    fn may_break(inout self) {
+    fn registered(inout self, inout h: Heads, s: Sources, body: Body, id: u32, block: u32) {
+        let start = self.open_at(Act.Registered, 0, id)
+        let _ = self.block(&h, s, body, block, ErrDefers.Never)
+        self.close(start, Act.EndRegistered)
+    }
+
+    // `at` is the condition of a `while`, or `NONE`.
+    fn may_break(inout self, at: u32) {
         let start = self.open(Act.Branch, 0)
         let first = self.open(Act.Arm, 0)
-        self.push(Act.Break, 0, 0, 0, NONE)
+        self.push(Act.Break, 0, if at == NONE { 0 } else { 1 }, 0, at)
         self.end_arm(first)
         let second = self.open(Act.Arm, 0)
         self.end_arm(second)
@@ -671,8 +724,8 @@ impl Builder {
         let _ = self.expr(&h, s, body, first)
         let _ = self.expr(&h, s, body, last)
         self.end(from)
-        let start = self.open(Act.Loop, 0)
-        self.may_break()
+        let start = self.open_at(Act.Loop, LEAVES_AT_START, block)
+        self.may_break(NONE)
         self.push(Act.Bind, local, NONE, 0, NONE)
         self.loop_body(&h, s, body, block)
         self.close(start, Act.EndLoop)
@@ -896,7 +949,7 @@ impl Builder {
             Op.If => {
                 let _ = self.expr(&h, s, body, node.a)
                 let out = self.new_val()
-                let start = self.open(Act.Branch, 0)
+                let start = self.open_at(Act.Branch, 0, id)
                 let (first, second) = (body.number(node.b), body.number(node.b + 1))
                 let arm = self.open(Act.Arm, 0)
                 let val = self.block(&h, s, body, first, ErrDefers.Never)
@@ -909,7 +962,7 @@ impl Builder {
                 self.close(start, Act.EndBranch)
                 if val == NONE && val2 == NONE { NONE } else { out }
             }
-            Op.Match => self.matched(&h, s, body, node),
+            Op.Match => self.matched(&h, s, body, id),
             Op.Block => self.block(&h, s, body, id, ErrDefers.Never),
             Op.Relaxed => self.block(&h, s, body, node.a, ErrDefers.Never),
             Op.Return => {
@@ -921,7 +974,7 @@ impl Builder {
             }
             Op.Break => self.leave(&h, s, body, id, Act.Break),
             Op.Continue => self.leave(&h, s, body, id, Act.Continue),
-            _ => self.binary(&h, s, body, node),
+            _ => self.binary(&h, s, body, id),
         }
     }
 
@@ -934,19 +987,20 @@ impl Builder {
         if self.loops.is_empty() { return NONE }
         let depth = self.loops[self.loops.len() - 1]
         self.cleanup(&h, s, body, depth, NONE, ErrDefers.Never, id)
-        self.push(act, 0, 0, 0, NONE)
+        self.push(act, 0, 0, 0, id)
         NONE
     }
 
     // An operator with two sides. Only literals have no other kind, and nothing to do.
-    fn binary(inout self, inout h: Heads, s: Sources, body: Body, node: hir.Node) -> u32 {
+    fn binary(inout self, inout h: Heads, s: Sources, body: Body, id: u32) -> u32 {
+        let node = body.node(id)
         if !hir.is_binary(node.op) { return NONE }
         let _ = self.expr(&h, s, body, node.a)
         if node.op != Op.And && node.op != Op.Or {
             let _ = self.expr(&h, s, body, node.b)
             return NONE
         }
-        let start = self.open(Act.Branch, 0)
+        let start = self.open_at(Act.Branch, 0, id)
         let first = self.open(Act.Arm, 0)
         let _ = self.expr(&h, s, body, node.b)
         self.end_arm(first)
@@ -1010,7 +1064,9 @@ impl Builder {
             for arg in args[checked 1..] { let _ = self.expr(&h, s, body, arg) }
             return self.derive(&h, s, [val][..], node.ty)
         }
-        self.call(&h, s, body, id, NONE, NONE, args)
+        let val = self.call(&h, s, body, id, NONE, NONE, args)
+        if node.a == names.ABORT { self.push(Act.Never, 0, 0, 0, NONE) }
+        val
     }
 
     fn call_value(inout self, inout h: Heads, s: Sources, body: Body, id: u32) -> u32 {
@@ -1049,14 +1105,14 @@ impl Builder {
             if flags & (hir.IS_MOVE | hir.IS_COPIED) != 0 {
                 let path = self.exclusive_place(&h, s, body, from)
                 let val = self.operand(&h, s, body, from)
-                made.push(Capture(local: local, is_own: true, changes: false, path: path, val: val))
+                made.push(Capture(local: local, is_own: true, changes: false, path: path, val: val, at: from))
                 continue
             }
             let path = self.path(h, body, from)
             // It is a name for the variable.
             let _ = self.made.local(local)
             self.made.starts[checked local.to_usize()] = path
-            made.push(Capture(local: local, is_own: false, changes: flags & hir.IS_INOUT != 0, path: path, val: NONE))
+            made.push(Capture(local: local, is_own: false, changes: flags & hir.IS_INOUT != 0, path: path, val: NONE, at: from))
         }
         let out = self.new_val()
         let number = self.made.closures.len().wrapping_to_u32()
@@ -1082,19 +1138,20 @@ impl Builder {
         out
     }
 
-    fn matched(inout self, inout h: Heads, s: Sources, body: Body, node: hir.Node) -> u32 {
+    fn matched(inout self, inout h: Heads, s: Sources, body: Body, id: u32) -> u32 {
+        let node = body.node(id)
         let on = self.plain(body, node.a)
         let value = self.operand(&h, s, body, on)
         let exclusive = self.exclusive_place(&h, s, body, on)
         let pointer = if is_place(body, on) { self.reference(&h, s, body, on, on) } else { NONE }
         let out = self.new_val()
         var is_known = false
-        let start = self.open(Act.Branch, 0)
+        let start = self.open_at(Act.Branch, 0, id)
         for i in 0..body.number(node.b) {
-            let arm = self.open(Act.Arm, 0)
+            let made = body.number(node.b + 2 + 2 * i)
+            let arm = self.open_at(Act.Arm, 0, made)
             let depth = self.cleanups.len()
             self.bind_pattern(&h, s, body, body.number(node.b + 1 + 2 * i), value, pointer, exclusive)
-            let made = body.number(node.b + 2 + 2 * i)
             let val = self.expr(&h, s, body, made)
             self.cleanup(&h, s, body, depth, val, ErrDefers.Never, made)
             self.cleanups.truncate(depth)
@@ -1138,6 +1195,12 @@ pub fn is_direct(h: Heads, s: Sources, ty: u32) -> bool {
     if h.pool.item(ty).kind == Kind.SliceMut { return true }
     let lang = views.lang_of(h, s, ty)
     lang == names.MUT_ELEM || lang == names.REGION_BOX
+}
+
+fn is_of_local(body: Body, id: u32) -> bool {
+    var at = body.node(id)
+    while at.op == Op.Field || at.op == Op.Index { at = body.node(at.a) }
+    at.op == Op.Local
 }
 
 pub fn is_place(body: Body, id: u32) -> bool {

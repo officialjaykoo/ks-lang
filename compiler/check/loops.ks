@@ -412,7 +412,7 @@ impl Checker {
         for part in [some, body, none, leave][..] { self.body.extra.push(part) }
         let _ = self.statement(Op.Match, next, arms, node)?
         let block = self.end_block(base, NONE, types.UNIT, node)
-        let _ = self.statement(Op.Loop, block, 1, node)?
+        let _ = self.statement(Op.Loop, block, hir.IS_FOR, node)?
         self.with(value, iterator, base, node)
     }
 

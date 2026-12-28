@@ -583,7 +583,18 @@ fn is_arithmetic(body: Body, id: u32) -> bool {
 
 // Whether `number` of such an error is a place in `missing`.
 fn has_missing(kind: Wrong) -> bool {
-    kind == Wrong.LeavesOut || kind == Wrong.NotCovered
+    match kind {
+        Wrong.LeavesOut => true,
+        Wrong.NotCovered => true,
+        Wrong.UsesMoved => true,
+        Wrong.UsesMovedPart => true,
+        Wrong.UsesMovedField => true,
+        Wrong.AssignsMoved => true,
+        Wrong.MovesPart => true,
+        Wrong.MovedBeforeDefer => true,
+        Wrong.MovesPartOfLent => true,
+        _ => false,
+    }
 }
 
 // Whether `ty2` of such an error is a type, and not a value.

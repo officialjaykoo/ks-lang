@@ -1273,7 +1273,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             && matches!(fty, Ty::Closure(_) | Ty::FnItem(_) | Ty::BoxedFn { .. })
         {
             self.check_field_visible(sid, method, span)?;
-            let base_place = self.check_place(base)?;
+            let base_place = self.check_place_inner(base, false)?;
             let field_place = HirPlace {
                 kind: HirPlaceKind::Field {
                     base: Box::new(base_place),
@@ -1282,6 +1282,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 ty: fty,
                 span,
             };
+            // Other fields may have moved.
+            self.check_place_not_moved(&field_place, base.span)?;
             if let Some(called) = self.try_call_place(method, field_place, args, span)? {
                 return Ok(called);
             }
@@ -1701,6 +1703,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
     ) -> Result<Ty, SemaError> {
         let saved_moved = self.moved.clone();
         let saved_partial = self.partial_moved.clone();
+        // The type is known without the parts that moved, and what is done with it may not need them.
+        self.partial_moved.iter_mut().for_each(|parts| parts.clear());
         let first_error_only = std::mem::replace(&mut self.mono.first_error_only, true);
         let res = check(self).map(|e| e.ty);
         self.mono.first_error_only = first_error_only;

@@ -176,6 +176,43 @@ comptime let TYPE_ARGS: Str = "specify explicit type arguments in brackets, e.g.
 comptime let IN_UNSAFE: Str = "wrap the call or raw pointer operation in an `unsafe { ... }` block or mark the enclosing function `unsafe fn`"
 comptime let REQUIRES: Str = "use comparisons joined by `&&`, of `usize` parameters, their `usize` fields, `len()` and numbers, with `+`, `-` and `*` by a number, or `n != 0` for an integer parameter; check anything else in the body"
 
+comptime let COPY_FIRST: Str = "call `.copy()` before moving, or re-assign the `var` (or moved field) before reusing it"
+comptime let WHOLE_FIRST: Str = "move the whole struct or call `.copy()` on the field instead of moving a field on only some paths"
+// By the `other` of a `MovesPart`.
+comptime let PARTS_ON: Array[Str, 8] = [
+    "on only one branch of `if`", "on only some `match` arms", "on the right-hand side of short-circuit `And`",
+    "on the right-hand side of short-circuit `Or`", "inside a loop without re-initializing it",
+    "at only some of the places that leave the loop", "inside `defer`", "inside `errdefer`",
+]
+
+// The place whose fields are in `missing` from `at` on, and the end of that.
+fn path_at(at: u32, name: Str, missing: Slice[u32], all: Names) -> (String, u32) {
+    var text = name.to_string()
+    let count = missing[checked at.to_usize()]
+    for i in 0..count {
+        let field = missing[checked (at + 1 + i).to_usize()]
+        if field & mistakes.IS_NUMBER != 0 { text.write_format(f".{field & !mistakes.IS_NUMBER}") } else { text.write_format(f".{all.name(field)}") }
+    }
+    (text, at + 1 + count)
+}
+
+// The place, and what of it has moved.
+fn paths_of(e: BodyError, name: Str, missing: Slice[u32], all: Names) -> (String, String) {
+    let (whole, next) = path_at(e.number, name, missing, all)
+    (whole, path_at(next, name, missing, all).0)
+}
+
+// An error about a type that would be right if it were `Copy`.
+fn moved_report(e: BodyError, text: Str, own: Str, h: Heads, s: Sources, all: Names, span: Span) -> Report {
+    var hint = String.new()
+    if e.node != NONE {
+        hint.push_str(h.derive_label(e.node, all).as_str())
+        hint.push_str("; or: ")
+    }
+    hint.push_str(if own.is_empty() { COPY_FIRST } else { own })
+    h.with_copy_fix(Report.hinted(Code.E0011, text, hint.as_str(), span), e.node, s, all)
+}
+
 // In front of the value of an argument.
 fn value_start(e: BodyError, h: Heads, s: Sources, all: Names) -> Span {
     let at = h.spot(s, e.row)
@@ -917,10 +954,79 @@ pub fn report(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Name
             text.write_format(f"cannot mutate `{name}` in a closure that captured it read-only")
             hint.write_format(f"capture it by `&`: `fn[&{name}](...)`")
         }
+        Wrong.UsesMoved => {
+            code = Code.E0011
+            text.write_format(f"use of moved value `{name}`")
+            if e.other != 0 {
+                text.push_str(": an earlier iteration of the loop moved it")
+                hint.write_format(f"move `{name}.copy()`, or give `{name}` a new value before the next iteration")
+            }
+            return moved_report(e, text.as_str(), hint.as_str(), h, s, all, span)
+        }
+        Wrong.UsesMovedPart => {
+            let (whole, part) = paths_of(e, name, missing, all)
+            text.write_format(f"use of partially moved value `{whole}` (field `{part}` was moved)")
+            return moved_report(e, text.as_str(), WHOLE_FIRST, h, s, all, span)
+        }
+        Wrong.UsesMovedField => {
+            text.write_format(f"use of moved field `{paths_of(e, name, missing, all).1}`")
+            return moved_report(e, text.as_str(), "", h, s, all, span)
+        }
+        Wrong.AssignsMoved => {
+            code = Code.E0011
+            text.write_format(f"cannot assign to field of moved value `{paths_of(e, name, missing, all).1}`")
+            hint.push_str(COPY_FIRST)
+        }
+        Wrong.MovesPart => {
+            code = Code.E0011
+            text.write_format(f"cannot partially move field of `{name}` {PARTS_ON[checked e.other.to_usize()]}")
+            hint.push_str(WHOLE_FIRST)
+        }
+        Wrong.MovedBeforeDefer => {
+            code = Code.E0011
+            let what = if e.other == 1 { "an `errdefer`" } else { "a `defer`" }
+            text.write_format(f"`{name}` is moved here, but {what} above uses it when its block ends")
+            hint.push_str("move a `.copy()` of it, or do what the `defer` does where it is needed")
+        }
+        Wrong.MovesLent => {
+            text.write_format(f"cannot move out of borrowed value `{name}`; call `.copy()` or declare parameter as `move`")
+            return moved_report(e, text.as_str(), "", h, s, all, span)
+        }
+        Wrong.MovesFromDrop => {
+            code = Code.E0011
+            text.write_format(f"cannot move out of field of type `{ty}` because it implements `Drop`")
+            hint.push_str(if e.other == 1 { "put the matched value in a local and only read the parts in the arms" } else { "types implementing `Drop` cannot be partially moved; move the whole struct or call `.copy()` on the field" })
+        }
+        Wrong.MovesCapture => {
+            code = Code.E0011
+            text.write_format(f"cannot move out of borrowed value `{name}`: the closure captured it and may run more than once")
+            hint.push_str("call `.copy()`, or move it inside a closure given directly to `thread_spawn`, `s.spawn` or `g.start`")
+        }
+        Wrong.MovesPartOfLent => {
+            if e.other <= mistakes.OF_INDEX { text.push_str("cannot move an element out by index") }
+            if e.other == mistakes.OF_PATH { text.write_format(f"cannot move out of borrowed value `{path_at(e.number, name, missing, all).0}`") }
+            if e.other == mistakes.OF_PLACE { text.push_str("cannot move out of borrowed place") }
+            text.write_format(f": `{ty}` is not `Copy`")
+            hint.push_str("use it in place, ")
+            if e.ty2 == types.ERROR { hint.write_format(f"implement `Copyable` for `{ty}` and ") }
+            hint.push_str("copy it with `.copy()`")
+            if e.other == mistakes.OF_LIST { hint.push_str(", or take it out of the list with `.swap_remove(i)`, `.remove(i)` or `.pop()`") }
+            return moved_report(e, text.as_str(), hint.as_str(), h, s, all, span)
+        }
+        Wrong.MovesPlace => {
+            if e.other == 1 {
+                text.write_format(f"cannot move an element out by index: `{ty}` is not `Copy`")
+                return moved_report(e, text.as_str(), "use it in place, copy it with `.copy()`, or take it out with `.pop_front()` or `.pop_back()`", h, s, all, span)
+            }
+            text.push_str("cannot move out of borrowed place: ")
+            if e.other == 0 { text.write_format(f"`{ty}` is not `Copy`, and this view only borrows it") } else { text.write_format(f"`{name}` returns `{ty2}`, and `{ty}` is not `Copy`") }
+            return moved_report(e, text.as_str(), "use the place directly, or copy it with `.copy()`", h, s, all, span)
+        }
+        Wrong.MovesIndexed => text.push_str("cannot move out of indexed or captured place; call `.copy()`"),
         Wrong.MovesBorrowed => {
             code = Code.E0011
             text.write_format(f"cannot move out of borrowed capture `{name}`")
-            hint.push_str("call `.copy()` before moving, or re-assign the `var` (or moved field) before reusing it")
+            hint.push_str(COPY_FIRST)
         }
         Wrong.MovesCaptured => {
             text.write_format(f"cannot move non-Copy captured value `{name}` out of enclosing closure; call `.copy()`")

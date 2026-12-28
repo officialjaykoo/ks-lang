@@ -112,6 +112,9 @@ pub type Local {
     pub flags: u32,
 }
 
+// The `b` of a `Loop` that no written `break` leaves, one of a `for`, and of a `Move` that the program does not write.
+pub comptime let IS_FOR: u32 = 2
+pub comptime let IS_UNMARKED: u32 = 1
 // The `b` of a `CallPlace`.
 pub comptime let IS_RECEIVER: u32 = 1
 

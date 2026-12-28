@@ -88,19 +88,26 @@ def mistake(error):
     return re.match(r'ParseError \{ code: "\w+", message: "(?:[^"\\]|\\.)*"', error[2])[0]
 
 
-# The errors of jobs 18 to 21 and 23, about moves and loans. A body can be checked without them.
-LATER = {'E0010', 'E0011', 'E0035', 'E0040', 'E0041'}
+# The errors of jobs 20 to 23, about loans. A body can be checked without them.
+LATER = {'E0010', 'E0035', 'E0040', 'E0041'}
+
+
+def is_flow(error):
+    """Whether it is about what happened to a value before. Rust looks for these in each statement, and KS once a body has no other error."""
+    return bool(re.search(r'code: "E0011", message: "(use of |cannot partially |cannot assign to |`\w+` is moved here)', error[2]))
 
 
 def difference(ks, rust):
     """What is different, or None, and how many errors of Rust are open.
 
-    In a `typed` or `open` area an error of `LATER` is open, and Rust stops a statement there: KS may have more errors in it."""
+    In a `typed` or `open` area an error of `LATER` is open, and Rust stops a statement there: KS may have more errors in it. The same
+    goes for an error of `is_flow` if KS has one of another kind in that body."""
     if ks.modules != rust.modules:
         return f'modules: KS {ks.modules}, Rust {rust.modules}', 0
     size = {f: max(b for _, _, g, _, b in ks.areas if g == f) for _, _, f, _, _ in ks.areas}
     is_open, moved = {}, set()
     area_of = lambda file, at: [x for x in ks.areas if x[2] == file and (x[3] <= at < x[4] or at == x[4] == size[file])]
+    other = {x for e in ks.errors if not is_flow(e) for x in area_of(e[0], e[1])}
     for e in rust.errors:
         file, at, text = e
         # The places of the fixes too: each has to be one in the file of the error.
@@ -108,6 +115,7 @@ def difference(ks, rust):
             return f'a place that is not in its file: {e}', 0
         areas = area_of(file, at)
         is_later = code_of(e) in LATER and any(x[0] != 'done' for x in areas)
+        is_later |= is_flow(e) and any(x in other for x in areas)
         # Job 20: a view of something that ends with the function. It hides nothing.
         is_view = 'message: "cannot return a second-class view of' in text and any(x[0] == 'typed' for x in areas)
         # Job 21: a lock that is held where it may not be.
@@ -123,7 +131,7 @@ def difference(ks, rust):
     extra = {e[:2] for e in ks.errors if e not in is_open and moved.intersection(area_of(e[0], e[1]))}
     # That a variable cannot change is said once: in KS at the first place, which Rust may not reach behind an error of `LATER`.
     immutable = lambda e: re.findall(r'"cannot (?:pass immutable|mutate immutable(?: binding)?|call mutating method `\w+` on immutable) `(\w+)`', e[2])
-    stops = [(e[1], area) for e in rust.errors if code_of(e) in LATER for area in area_of(e[0], e[1])]
+    stops = [(e[1], area) for e in rust.errors if code_of(e) in LATER or is_flow(e) for area in area_of(e[0], e[1])]
     told = [(name, area, e[1]) for e in ks.errors if e[:2] in extra for name in immutable(e) for area in area_of(e[0], e[1]) if any(at <= e[1] and area == a for at, a in stops)]
     # So is any other mistake that a body says once.
     said = [(mistake(e), area, e[1]) for e in ks.errors if e[:2] in extra for area in area_of(e[0], e[1]) if any(at <= e[1] and area == a for at, a in stops)]
@@ -1208,6 +1216,171 @@ def loop_programs():
         loops = Loops(r, 0 if i % 3 == 0 else 0.02 if i % 3 == 1 else 0.08)
         texts.append(LOOP_FIXTURE + '\n'.join(loops.function(n, r.choice([1, 2, 5])) for n in range(r.randint(1, 4))) + '\nfn main() {}\n')
     return {f'bench/sema/modules/loop{i:05}.ks': t for i, t in enumerate(texts)}
+
+
+MOVE_FIXTURE = """type Name { text: String, n: i64 }
+type Pair { left: Name, right: String, n: i64 }
+type Shut { name: String }
+impl Drop for Shut { fn drop(inout self) {} }
+@derive(Copyable)
+type Copied { text: String }
+type Bare { n: i64 }
+enum Kind { Nothing, One(String), Two(Name, String) }
+fn text() -> String { String.new() }
+fn name() -> Name { Name(text: text(), n: 1) }
+fn pair() -> Pair { Pair(left: name(), right: text(), n: 1) }
+fn shut() -> Shut { Shut(name: text()) }
+fn copied() -> Copied { Copied(text: text()) }
+fn bare() -> Bare { Bare(n: 1) }
+fn kind() -> Kind { Kind.Nothing }
+fn both() -> (String, Name) { (text(), name()) }
+fn maybe() -> Option[String] { None }
+fn texts() -> List[String] { List.new() }
+fn bares() -> List[Bare] { List.new() }
+fn is_so() -> bool { true }
+fn fails() -> Result[(), Str] { Ok(()) }
+fn drop_it[T](move x: T) {}
+fn swallow[T](move x: T) -> bool { true }
+fn back[T](move x: T) -> T { move x }
+fn look[T](x: T) -> bool { true }
+fn change[T](inout x: T) {}
+fn first(xs: List[Bare]) -> let Bare { xs[checked 0] }
+fn run(f: fn() -> bool) -> bool { f() }
+"""
+# The fields of each type.
+MOVE_FIELDS = {
+    'Name': [('text', 'String'), ('n', 'i64')], 'Pair': [('left', 'Name'), ('right', 'String'), ('n', 'i64')], 'Shut': [('name', 'String')],
+    'Copied': [('text', 'String')], '(String, Name)': [('0', 'String'), ('1', 'Name')], 'Bare': [('n', 'i64')],
+}
+MOVE_VALUES = {
+    'String': 'text()', 'Name': 'name()', 'Pair': 'pair()', 'Shut': 'shut()', 'Copied': 'copied()', 'Bare': 'bare()', 'Kind': 'kind()',
+    '(String, Name)': 'both()', 'Option[String]': 'maybe()', 'List[String]': 'texts()', 'List[Bare]': 'bares()', 'i64': '1',
+}
+
+
+class Moves:
+    """Functions without type errors that move variables and parts of them on some of their ways."""
+
+    def __init__(self, r, most=7):
+        self.most = most
+        self.r, self.scopes, self.count, self.loops, self.deferred, self.in_closure = r, [], 0, 0, False, False
+
+    def place(self, changes=False):
+        """A place, its type, and whether it is a whole variable."""
+        r = self.r
+        known = [v for scope in self.scopes for v in scope if v[2] or not changes]
+        if not known:
+            return None
+        text, ty, _ = r.choice(known[-5:])
+        whole = True
+        while ty in MOVE_FIELDS and r.random() < 0.45:
+            field, ty = r.choice(MOVE_FIELDS[ty])
+            text, whole = f'{text}.{field}', False
+        if ty.startswith('List') and r.random() < 0.3:
+            text, ty, whole = f'{text}[checked 0]', ty[5:-1], False
+        return text, ty, whole
+
+    def value(self, ty):
+        r = self.r
+        of = [p for p in (self.place() for _ in range(6)) if p and p[1] == ty]
+        if of and r.random() < 0.7:
+            text = r.choice(of)[0]
+            return r.choice([f'move {text}', f'back(move {text})', text, f'move {text}'])
+        if ty == 'Name' and r.random() < 0.4:
+            return f'Name(text: {self.value("String")}, n: 2)'
+        if ty == 'Kind' and r.random() < 0.6:
+            return f'Kind.One({self.value("String")})'
+        if ty == '(String, Name)' and r.random() < 0.6:
+            return f'({self.value("String")}, {self.value("Name")})'
+        return MOVE_VALUES[ty]
+
+    def test(self, depth=2):
+        r, of = self.r, self.place()
+        if of is None or r.random() < 0.3:
+            return 'is_so()'
+        if depth and r.random() < 0.3:
+            return f'{self.test(depth - 1)} {r.choice(["&&", "||"])} {self.test(depth - 1)}'
+        return f'swallow(move {of[0]})' if r.random() < 0.4 else f'look({of[0]})'
+
+    def new(self, ty, value):
+        self.count += 1
+        is_var = self.r.random() < 0.6
+        self.scopes[-1].append((f'v{self.count}', ty, is_var))
+        return f'{"var" if is_var else "let"} v{self.count} = {value}'
+
+    def block(self, depth, given=()):
+        self.scopes.append(list(given))
+        text = ' '.join(self.stmt(depth) + '\n' for _ in range(self.r.randint(1, 3)))
+        self.scopes.pop()
+        return f'{{ {text} }}'
+
+    def stmt(self, depth):
+        r = self.r
+        kind = r.random()
+        if kind < 0.14:
+            ty = r.choice(list(MOVE_VALUES))
+            return self.new(ty, self.value(ty))
+        if kind < 0.3 or not depth and kind > 0.6:
+            of = self.place()
+            return f'drop_it(move {of[0]})' if of else 'let _ = 1'
+        if kind < 0.42:
+            of = self.place()
+            return f'let _ = look({of[0]})' if of else 'let _ = 1'
+        if kind < 0.56:
+            of = self.place(True)
+            if of is None:
+                return 'let _ = 1'
+            return f'{of[0]} = {self.value(of[1])}' if r.random() < 0.85 else f'change(&{of[0]})'
+        if kind < 0.6:
+            jumps = ['break', 'continue'] * (self.loops > 0) + ['return Ok(())', 'fails()?', 'return Err("a")'] * (not self.in_closure)
+            return f'if {self.test(1)} {{ {r.choice(jumps)} }}' if jumps and not self.deferred else 'let _ = 2'
+        if not depth:
+            return 'let _ = 3'
+        if kind < 0.72:
+            text = f'if {self.test()} {self.block(depth - 1)}'
+            return text + (f' else {self.block(depth - 1)}' if r.random() < 0.6 else '')
+        if kind < 0.84:
+            self.loops += 1
+            head = r.choice(['for _ in 0..3', 'loop', f'while {self.test(1)}', 'for v0 in texts().into_iter()'])
+            text = f'{head} {self.block(depth - 1, [("v0", "String", False)] if "v0" in head else [])}'
+            self.loops -= 1
+            return text[:-1] + 'break }' if head == 'loop' else text
+        if kind < 0.89 and not self.deferred:
+            before, self.loops, self.deferred = self.loops, 0, True
+            text = f'{r.choice(["defer", "defer", "errdefer"])} {self.block(depth - 1)}'
+            self.loops, self.deferred = before, False
+            return text
+        if kind < 0.96:
+            of = next((p for p in (self.place() for _ in range(8)) if p and p[1] in ('Kind', 'Option[String]', 'Name')), None)
+            if of:
+                arms = {
+                    'Kind': [('Kind.Nothing', []), ('Kind.One(m)', ['m String']), ('Kind.Two(m, k)', ['m Name', 'k String'])],
+                    'Option[String]': [('Some(m)', ['m String']), ('None', [])],
+                    'Name': [('Name(text: m, n: _)', ['m String'])],
+                }[of[1]]
+                texts = [f'{p} => {self.block(depth - 1, [(*v.split(" "), False) for v in vs])}\n' for p, vs in arms]
+                return f'match {of[0]} {{ {"".join(texts)} }}'
+        before, self.in_closure, loops, self.loops = self.in_closure, True, self.loops, 0
+        body = self.test(1)
+        self.in_closure, self.loops = before, loops
+        return f'let _ = run(fn() => {body})'
+
+    def function(self, number):
+        r = self.r
+        params = []
+        self.scopes, text = [[]], []
+        for i in range(r.randint(1, 4)):
+            ty, how = r.choice(list(MOVE_VALUES)), r.choice(['', 'move ', 'move ', 'inout '])
+            params.append(f'{how}p{i}: {ty}')
+            self.scopes[0].append((f'p{i}', ty, how == 'inout '))
+        lines = '\n    '.join(self.stmt(3 if self.most > 3 else 1) for _ in range(r.randint(2, self.most)))
+        return f'fn f{number}({", ".join(params)}) -> Result[(), Str] {{\n    {lines}\n    Ok(())\n}}'
+
+
+def move_programs():
+    """Half of them are so short that many have no error: what is dropped in these is compared as a part of the access list."""
+    r = random.Random(19)
+    return {f'bench/sema/modules/move{i:05}.ks': MOVE_FIXTURE + '\n'.join(Moves(r, 3 if i % 2 else 7).function(n) for n in range(r.randint(1, 2))) + '\nfn main() {}\n' for i in range(2000)}
 
 
 MATCH_FIXTURE = LOOP_FIXTURE + """enum Kept { Nothing, One(String), Two(Plain, i64), Shut(Closes) }
@@ -2501,6 +2674,7 @@ def inputs_of(mutants):
     inputs['calls'] = call_programs()
     inputs['places'] = place_programs()
     inputs['loops'] = loop_programs()
+    inputs['moves'] = move_programs()
     inputs['matches'] = match_programs()
     inputs['methods'] = method_programs()
     inputs['generics'] = generic_programs()

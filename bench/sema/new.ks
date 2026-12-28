@@ -32,6 +32,7 @@ use check.heads.State
 use inputs.read_files
 use parse.loader
 use check.lookup
+use check.moves.Moves
 use base.names
 use base.names.Names
 use check.signatures
@@ -395,8 +396,10 @@ fn push_text(inout reader: Reader, s: Sources, body: hir.Body, what: Listed, ino
     let at = reader.heads.spot(s, body.row)
     if what == Listed.Accesses {
         var builder = Builder.new()
-        builder.build(&reader.heads, s, body)
-        access_text.push(reader.all, s.file(at.which), at.part, builder.made, body, &buf)
+        builder.build(&reader.heads, s, body, false)
+        var moves = Moves.new()
+        moves.read(builder.made, body, false)
+        access_text.push(reader.all, s.file(at.which), at.part, builder.made, body, move moves, &buf)
         buf.push('\n')
         return
     }
