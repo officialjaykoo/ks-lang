@@ -589,7 +589,7 @@ fn main() {
     io.println(f"{a} {h(3usize)}")
     xs.push(1)
     var n = 7
-    let k = fn() -> i64 { n }
+    let k = fn[move n]() -> i64 { n }
     n = 8
     io.println(f"{k()}")
 }

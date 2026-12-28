@@ -135,3 +135,28 @@ fn views_and_copies_move_like_outside_of_a_closure() {
     .replace("fn() { names2", "fn[&names2]() { names2");
     assert_eq!(ksc("copies", "run", &src), (true, "123 b\n".to_string()));
 }
+
+fn refused(tag: &str, src: &str, message: &str) {
+    let (ok, text) = ksc(tag, "check", src);
+    assert!(!ok && text.contains(message), "`{tag}`: {text}");
+}
+
+/// A callee may skip a closure that it gets, and a closure may never return: what held before the call may still hold after it.
+#[test]
+fn a_passed_closure_may_never_run() {
+    let head = "fn look(s: Str) -> bool { s.byte_len() > 0 }\nfn maybe(f: fn()) {}\nfn main() {\n var t = \"text\".to_string()\n var v: Str = t.as_str()\n";
+    for (name, call) in [("skipped", "maybe(fn[&v]() { v = \"ok\" })"), ("endless", "maybe(fn() { loop {} })")] {
+        let src = format!("{head} {call}\n t.push_str(\"more\")\n let _ = look(v)\n}}\n");
+        refused(name, &src, "use of `v` after `t` changed");
+    }
+}
+
+/// A closure without a capture list sees its variables as they are, also those that it has a copy of.
+#[test]
+fn a_captured_number_does_not_change() {
+    let program = |list: &str| format!("fn main() {{\n var n = 1\n let f = fn{list}() => n\n n = 5\n assert(f() == 1 && n == 5)\n}}\n");
+    refused("number", &program(""), "`[move n]`");
+    refused("inout_number", "fn both(inout x: i64, f: fn() -> i64) -> i64 { f() }\nfn main() {\n var n = 1\n let _ = both(&n, fn() => n)\n}\n", "E0040");
+    assert!(ksc("kept_number", "run", &program("[move n]")).0);
+    assert!(ksc("number_in_a_task", "run", "use std.thread.thread_scope\nfn main() {\n thread_scope(fn(s) {\n  var n = 1\n  while n < 4 {\n   s.spawn(fn() { assert(n < 4) })\n   n += 1\n  }\n })\n}\n").0);
+}

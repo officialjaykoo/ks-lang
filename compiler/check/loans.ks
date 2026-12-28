@@ -49,6 +49,10 @@ pub comptime let SHARED: u32 = 0
 pub comptime let EXCLUSIVE: u32 = 1
 pub comptime let CAPTURE: u32 = 2
 pub comptime let CHANGES: u32 = 4
+// Of a capture whose value `[move x]` would copy, and of one where the closure has a copy without being told to keep it: a change ends
+// that loan, and nothing else does.
+comptime let TO_COPY: u32 = 8
+comptime let COPIED: u32 = 16
 
 // Longer paths are cut here, as a type that contains itself has paths without an end. The shorter one has more in it, never less.
 comptime let MAX_STEPS: u32 = 8
@@ -419,7 +423,7 @@ impl Loans {
     // ---- facts ----
 
     pub fn loan(inout self, path: u32, kind: u32, by: u32) -> u32 {
-        let key = path.to_u64() << 32u64 | (kind | by << 3u32).to_u64()
+        let key = path.to_u64() << 32u64 | (kind | by << 5u32).to_u64()
         match self.ids.get(key) {
             Some(id) => return id,
             None => {}
@@ -640,9 +644,13 @@ impl Loans {
             let loan = self.of(self.now[checked i].loan)
             if !is_in_way(a, place, weak, loan) { continue }
             if loan.kind >= CAPTURE {
-                if how == mistakes.USED { continue }
+                if how == mistakes.USED || (loan.kind & COPIED != 0 && how != mistakes.CHANGED) { continue }
                 if how == mistakes.CHANGED {
                     if self.is_around(loan.by) { continue }
+                    if loan.kind & (TO_COPY | COPIED) != 0 {
+                        self.now[checked i].ended = self.new_end(a, place, mistakes.CHANGED_COPY)
+                        continue
+                    }
                     if outside == NONE { outside = self.new_end(a, place, mistakes.CHANGED_OUTSIDE) }
                     self.now[checked i].ended = outside
                     continue
@@ -710,7 +718,8 @@ impl Loans {
             let of = a.closures[checked closure.to_usize()]
             for k in of.first..of.first + of.count {
                 let capture = a.captures[checked k.to_usize()]
-                if capture.is_own || a.path(capture.path).root != root || !is_in_way(a, t.place, t.weak, Loan(path: root, kind: CAPTURE, by: closure)) { continue }
+                let is_it = if capture.is_own { a.path(root).step == Step.Local && self.copied_from(body, capture) == a.path(root).number } else { a.path(capture.path).root == root }
+                if !is_it || !is_in_way(a, t.place, t.weak, Loan(path: root, kind: CAPTURE, by: closure)) { continue }
                 return self.fail_at(body, a, Wrong.ChangesCaptured, NONE, root, 0, at)
             }
         }
@@ -868,11 +877,13 @@ impl Loans {
         self.fail_at(body, a, Wrong.TaskSees, NONE, of.source, of.how, if of.at != NONE { of.at } else { at })
     }
 
-    // Unlike a closure that is called later, a running task must not see that what it captured changes.
+    // Unlike a closure that is called later, a running task must not see that what it captured changes. What it has a copy of may
+    // change: it is not called again.
     pub fn seen_by_task(inout self, held: Slice[Held]) -> List[Held] {
         var out = List[Held].new()
         for h in held {
             let loan = self.of(h.loan)
+            if loan.kind & COPIED != 0 { continue }
             let id = if loan.kind >= CAPTURE { self.loan(loan.path, SHARED, 0) } else { h.loan }
             let _ = put(&out, id, h.ended)
         }
@@ -1201,6 +1212,14 @@ impl Loans {
         self.closures.len()
     }
 
+    // The variable that the closure has a copy of without a capture list, or `NONE`. What is the own value of a closure around it
+    // cannot change.
+    fn copied_from(self, body: Body, capture: access.Capture) -> u32 {
+        if body.locals[checked capture.local.to_usize()].flags & hir.IS_COPIED == 0 { return NONE }
+        let from = body.node(capture.at).a
+        if body.locals[checked from.to_usize()].flags & hir.IS_CAPTURED != 0 { NONE } else { from }
+    }
+
     // A closure is made.
     fn closure(inout self, inout h: Heads, s: Sources, body: Body, inout a: Accesses, inout v: Views, e: access.Entry) -> bool {
         let made = a.closures[checked e.a.to_usize()]
@@ -1215,11 +1234,17 @@ impl Loans {
                 let own = self.val(capture.val)
                 let _ = put_all(&held, own[..])
                 self.set(capture.local, own[..])
+                let from = self.copied_from(body, capture)
+                if from != NONE {
+                    let at = a.local(from)
+                    let loan = self.loan(a.path(at).root, CAPTURE | COPIED, number)
+                    renew(&held, loan)
+                }
                 continue
             }
             let root = a.path(capture.path).root
             if a.path(root).step == Step.Local && !self.is_good(body, a, root, self.loans_of(a, root)[..], e.at) { return false }
-            let loan = self.loan(root, CAPTURE | (if capture.changes { CHANGES } else { 0 }), number)
+            let loan = self.loan(root, CAPTURE | (if capture.changes { CHANGES } else if h.is_copy(s, body.locals[checked capture.local.to_usize()].ty) == Answer.Yes { TO_COPY } else { 0 }), number)
             renew(&held, loan)
         }
         self.set_val(e.b, held[..])
@@ -1457,14 +1482,16 @@ impl Loans {
         out
     }
 
-    // Runs one that the callee may call any number of times.
+    // Runs one that the callee may call any number of times. The state in front of each run is the one behind the call too: the callee may
+    // not call it, or not again. That also holds for a closure that never returns.
     pub fn run_often(inout self, inout h: Heads, s: Sources, body: Body, inout a: Accesses, inout v: Views, closure: u32, params: List[ForParam], inout result: List[Held]) -> bool {
         loop {
             var start = self.now.copy()
             if !self.run_closure(&h, s, body, &a, &v, closure, params, &result) { return false }
             let grew = !self.gone && join(&start, self.now[..])
-            if !grew { return true }
             self.now = move start
+            self.gone = false
+            if !grew { return true }
         }
     }
 }

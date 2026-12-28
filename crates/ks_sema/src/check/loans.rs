@@ -89,7 +89,16 @@ enum LoanKind {
     Exclusive,
     /// A by-reference capture of closure `by`. Only that closure may change the value as long as it
     /// may still be called: what was known about the value when it was made has to stay true.
-    Capture { mutable: bool, by: usize },
+    Capture { mutable: bool, by: usize, of: Captured },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Captured {
+    Reference,
+    /// The same, to a value that `[move x]` would copy.
+    ToCopy,
+    /// The closure has a copy, but was not told to keep it: a change ends the loan, and nothing else does.
+    Copied,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -111,6 +120,8 @@ enum How {
     Changed,
     /// Changed by something other than the closure that captured it.
     ChangedOutside,
+    /// The same, for a value that `[move x]` would copy.
+    ChangedCopy,
     Moved,
     Dropped,
 }
@@ -119,7 +130,7 @@ impl How {
     fn text(self) -> &'static str {
         match self {
             How::Used => "was used again",
-            How::Changed | How::ChangedOutside => "changed",
+            How::Changed | How::ChangedOutside | How::ChangedCopy => "changed",
             How::Moved => "was moved",
             How::Dropped => "was dropped",
         }
@@ -128,7 +139,7 @@ impl How {
     fn hint(self) -> &'static str {
         match self {
             How::Used => "a mutable view is exclusive: finish using it before using what it borrows from, or make it again afterwards",
-            How::ChangedOutside => CAPTURE_HINT,
+            How::ChangedOutside | How::ChangedCopy => CAPTURE_HINT,
             How::Dropped => "keep the value it borrows from in a variable that lives longer, or copy the data out",
             _ => "make the view again after the change, finish using it before the change, or copy the data out first",
         }
@@ -141,6 +152,18 @@ struct Ended {
     source: Rc<str>,
     how: How,
     span: Span,
+}
+
+impl Ended {
+    fn hint(&self) -> String {
+        // Only a name can stand in a capture list.
+        match self.source.strip_prefix('`').and_then(|s| s.strip_suffix('`')) {
+            Some(name) if self.how == How::ChangedCopy => format!(
+                "write `[move {name}]` in front of the parameters of the closure to keep the old value; for the new one, make the closure again after the change, or pass the value to it as a parameter"
+            ),
+            _ => self.how.hint().into(),
+        }
+    }
 }
 
 type Loans = BTreeMap<Loan, Option<Ended>>;
@@ -199,8 +222,10 @@ fn map_kinds(loans: Loans, to: impl Fn(LoanKind) -> LoanKind) -> Loans {
     out
 }
 
-/// Unlike a closure called later, a running task must not see its captures change.
-fn seen_by_tasks(loans: Loans) -> Loans {
+/// Unlike a closure called later, a running task must not see its captures change. What it has a copy of may change: it is not
+/// called again.
+fn seen_by_tasks(mut loans: Loans) -> Loans {
+    loans.retain(|l, _| !matches!(l.kind, LoanKind::Capture { of: Captured::Copied, .. }));
     map_kinds(loans, |kind| if matches!(kind, LoanKind::Capture { .. }) { LoanKind::Shared } else { kind })
 }
 
@@ -316,6 +341,8 @@ struct LoanCheck<'c, 'a, 'm> {
     closures: HashMap<usize, usize>,
     /// Closures whose body stores a view from elsewhere into their environment.
     keeps_views: HashSet<usize>,
+    /// What each closure has a copy of, without a capture list.
+    copied: HashMap<usize, Vec<Root>>,
     /// Closures whose body stores a view of a parameter in something they captured.
     keeps_params: HashMap<usize, KeptParam>,
     /// The closure body that is checked on its own.
@@ -417,6 +444,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             scopes: Vec::new(),
             closures: HashMap::new(),
             keeps_views: HashSet::new(),
+            copied: HashMap::new(),
             keeps_params: HashMap::new(),
             alone: None,
             lends_captures: HashSet::new(),
@@ -808,14 +836,14 @@ impl<'c> LoanCheck<'c, '_, '_> {
             Some(n) => format!("use of `{n}` after {source} {what}: it borrows from {source}"),
             None => format!("use of a view after {source} {what}: it borrows from {source}"),
         };
-        Self::error("E0041", message, how.hint(), span)
+        Self::error("E0041", message, &ended.hint(), span)
     }
 
     fn changed_in_loop(&self, ended: &Ended, span: Span) -> SemaError {
         let Ended { source, how, .. } = ended;
         let what = how.text();
         let message = format!("this loop iterates over a view of {source}, but {source} {what} during the loop");
-        Self::error("E0041", message, how.hint(), span)
+        Self::error("E0041", message, &ended.hint(), span)
     }
 
     fn check_live(
@@ -1059,10 +1087,11 @@ impl<'c> LoanCheck<'c, '_, '_> {
         let around = self.closures_around();
         let captured = |id: usize| {
             let place = Place { root: target.place.root, steps: Vec::new() };
-            let loan = Loan { place, kind: LoanKind::Capture { mutable: false, by: id } };
+            let loan = Loan { place, kind: LoanKind::Capture { mutable: false, by: id, of: Captured::Reference } };
             let is_own = matches!(target.place.root, Root::Var(CaptureRoot::EnvField { body, .. }) if body == id + 1);
             let roots = &self.ck.mono.closure_captures[id];
-            !is_own && roots.iter().any(|(_, r)| Root::Var(*r) == target.place.root) && target.conflicts(&loan)
+            let has_copy = || self.copied.get(&id).is_some_and(|c| c.contains(&target.place.root));
+            !is_own && (roots.iter().any(|(_, r)| Root::Var(*r) == target.place.root) || has_copy()) && target.conflicts(&loan)
         };
         let mut running = self.frames.iter().filter(|f| f.body != self.ck.body_id).map(|f| f.body - 1);
         if !running.any(|id| !around.contains(&id) && captured(id)) {
@@ -1093,13 +1122,13 @@ impl<'c> LoanCheck<'c, '_, '_> {
         for loans in self.st.held.values_mut() {
             for (loan, ended) in loans.iter_mut() {
                 let how = match loan.kind {
-                    LoanKind::Capture { by, .. } if how == How::Changed => {
+                    LoanKind::Capture { by, of, .. } if how == How::Changed => {
                         if around.contains(&by) {
                             continue;
                         }
-                        How::ChangedOutside
+                        if of == Captured::Reference { How::ChangedOutside } else { How::ChangedCopy }
                     }
-                    LoanKind::Capture { .. } if how == How::Used => continue,
+                    LoanKind::Capture { of, .. } if how == How::Used || of == Captured::Copied => continue,
                     _ => how,
                 };
                 if ended.is_none() && target.conflicts(loan) {
@@ -1758,7 +1787,10 @@ impl<'c> LoanCheck<'c, '_, '_> {
                     if let Root::Var(v) = root {
                         self.check_live(Some(v), &self.loans_of(root), span)?;
                     }
-                    let kind = LoanKind::Capture { mutable: *mutable, by: id };
+                    let field = &self.ck.mono.structs[self.ck.mono.closures[id].env_struct_id].fields[field].1;
+                    let is_copy = matches!(field, Ty::CapturePtr { ty, mutable: false } if self.ck.mono.ty_is_copy(ty));
+                    let of = if is_copy { Captured::ToCopy } else { Captured::Reference };
+                    let kind = LoanKind::Capture { mutable: *mutable, by: id, of };
                     loans.insert(Loan { place: Place { root, steps: Vec::new() }, kind }, None);
                 }
                 CaptureSource::Value { val: v, path } => {
@@ -1773,6 +1805,14 @@ impl<'c> LoanCheck<'c, '_, '_> {
                 }
             }
         }
+        let mut copied = Vec::new();
+        for local in &self.ck.mono.closures[id].copied {
+            let (root, _) = self.root(&Path::local(*local));
+            let kind = LoanKind::Capture { mutable: false, by: id, of: Captured::Copied };
+            loans.insert(Loan { place: Place { root, steps: Vec::new() }, kind }, None);
+            copied.push(root);
+        }
+        self.copied.insert(id, copied);
         self.set_val(out, loans);
         let f = self.closure_fn(id);
         if self.closures.insert(self.ck.mono.closures[id].call_fn_id, id).is_some() {
@@ -2229,7 +2269,7 @@ impl<'c> LoanCheck<'c, '_, '_> {
             let mut exclusive = Vec::new();
             for loan in self.reachable(a.val).into_keys() {
                 match loan.kind {
-                    LoanKind::Capture { mutable: true, by } => {
+                    LoanKind::Capture { mutable: true, by, .. } => {
                         changed.push((strong(loan.place.clone()), by));
                         captured.push(strong(loan.place));
                     }
@@ -2361,13 +2401,16 @@ impl<'c> LoanCheck<'c, '_, '_> {
                 },
             })
             .collect();
+        // The state in front of each run is the one behind the call too: the callee may not run it, or not again. That also holds for
+        // a closure that never returns.
         loop {
             let mut head = self.st.clone();
             join_loans(ret, &self.run_closure(id, &params)?);
-            if !head.join(&self.st) {
+            let grew = head.join(&self.st);
+            self.st = head;
+            if !grew {
                 return Ok(());
             }
-            self.st = head;
         }
     }
 }

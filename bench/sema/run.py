@@ -1990,6 +1990,53 @@ def region_programs():
     return texts
 
 
+def capture_programs():
+    """Closures that callees may skip or never leave, and variables that change while a closure that uses them may still run."""
+    r = random.Random(24)
+    head = """use std.thread.thread_scope
+fn maybe(f: fn()) {}
+fn run(f: fn() -> i64) -> i64 { f() }
+fn both(inout x: i64, f: fn() -> i64) -> i64 { f() }
+fn text() -> String { String.new() }
+fn look(s: Str) -> i64 { 1 }
+fn is_so() -> bool { true }
+"""
+
+    def function(n):
+        kinds = r.sample(['i64', 'i64', '(i64, i64)', 'Str', 'String', 'bool'], 2)
+        value = {'i64': '1', '(i64, i64)': '(1, 2)', 'Str': 't.as_str()', 'String': 'text()', 'bool': 'is_so()'}
+        use = {'i64': '{}', '(i64, i64)': '{}.0', 'Str': 'look({})', 'String': 'look({}.as_str())', 'bool': 'if {} {{ 1 }} else {{ 2 }}'}
+        lines = ['var t = text()'] + [f'var v{i}: {ty} = {value[ty]}' for i, ty in enumerate(kinds)]
+        closures = 0
+        for _ in range(r.randint(3, 7)):
+            i = r.randrange(2)
+            v, ty = f'v{i}', kinds[i]
+            it = use[ty].format(v)
+            mark = r.choice(['', '', '', f'[&{v}]', f'[move {v}]' if ty != 'String' else ''])
+            change = f'{v} = {value[ty]}'
+            kind = r.random()
+            if kind < 0.3:
+                closures += 1
+                lines.append(f'let f{closures} = fn{mark}() -> i64 {{ ' + (change + '\n' if '&' in mark else '') + it + ' }')
+            elif kind < 0.55:
+                lines.append(r.choice([change, change, 't.push_str("m")', f'if is_so() {{ {change} }}']))
+            elif kind < 0.75:
+                body = r.choice([change, change, f'{change}\nloop {{}}', 'loop {}', f'if is_so() {{ return }}\n{change}'])
+                lines.append(f'maybe(fn{f"[&{v}]" if v in body else ""}() {{ {body} }})')
+            elif kind < 0.8 and ty == 'i64':
+                lines.append(f'let _ = both(&{v}, fn() => {v})')
+            elif kind < 0.86:
+                lines.append(f'thread_scope(fn[&{v}](s) {{ s.spawn(fn() {{ let _ = {it} }})\n{r.choice([change, "let _ = is_so()"])} }})')
+            elif closures and kind < 0.96:
+                lines.append(f'let _ = {r.choice([f"f{closures}()", f"run(f{closures})", "f1()"])}')
+            else:
+                lines.append(f'let _ = run(fn() => {it})')
+        lines += [f'let _ = {use[ty].format(f"v{i}")}' for i, ty in enumerate(kinds)] + (['let _ = f1()'] if closures else [])
+        return f'fn f{n}() {{ ' + '\n'.join(lines) + '\n}'
+
+    return {f'bench/sema/modules/capture{i:05}.ks': head + '\n'.join(function(n) for n in range(8)) + '\nfn main() {}\n' for i in range(30)}
+
+
 def loan_programs():
     """Short functions, as Rust shows only the first error about loans in each."""
     r = random.Random(20)
@@ -3296,6 +3343,7 @@ def inputs_of(mutants):
     inputs['insides'] = inside_programs()
     inputs['spawns'] = spawn_programs()
     inputs['regions'] = region_programs()
+    inputs['captures'] = capture_programs()
     inputs['matches'] = match_programs()
     inputs['methods'] = method_programs()
     inputs['generics'] = generic_programs()

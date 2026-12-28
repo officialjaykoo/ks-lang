@@ -250,6 +250,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let mut capture_map: HashMap<String, CaptureBinding> = HashMap::new();
         let mut is_non_escaping = false;
         let mut holds_str = false;
+        let mut copied = Vec::new();
 
         for (field_idx, (name, src, var_ty, kind, cspan)) in cap_specs.into_iter().enumerate() {
             if self.mono.ty_holds_view(&var_ty) {
@@ -392,6 +393,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 (CapSource::Local(outer_id), CaptureKind::LetCopy) => {
                     // Per SPEC §11.3 & §11.5, implicit outer captures are borrows (non-escaping).
                     is_non_escaping = true;
+                    copied.push(outer_id);
                     env_fields.push((name.clone(), var_ty.clone()));
                     init_exprs.push(HirExpr {
                         kind: HirExprKind::Place(HirPlace {
@@ -520,6 +522,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         self.mono.closures_hold_str |= holds_str;
         self.mono.closures.push(HirClosure {
             makes_io: false,
+            copied,
             env_struct_id,
             call_fn_id,
             params: param_tys.clone(),

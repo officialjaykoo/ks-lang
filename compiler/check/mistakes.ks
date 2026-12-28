@@ -374,6 +374,8 @@ pub comptime let CHANGED: u32 = 1
 pub comptime let CHANGED_OUTSIDE: u32 = 2
 pub comptime let MOVED: u32 = 3
 pub comptime let DROPPED: u32 = 4
+// Like `CHANGED_OUTSIDE`, but of a value that `[move x]` would copy.
+pub comptime let CHANGED_COPY: u32 = 5
 // Where the kinds of the two names of an error about loans are in its `number`.
 pub comptime let USER: u32 = 4
 pub comptime let SOURCE: u32 = 8

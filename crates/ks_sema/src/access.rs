@@ -73,7 +73,7 @@ impl Step {
 }
 
 impl Path {
-    fn local(id: usize) -> Self {
+    pub fn local(id: usize) -> Self {
         Path { base: Base::Local(id), steps: Vec::new() }
     }
 

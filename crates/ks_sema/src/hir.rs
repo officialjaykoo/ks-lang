@@ -327,6 +327,8 @@ pub struct HirClosure {
     pub holds_str: bool,
     /// The body calls `BlockingIo.new()`.
     pub makes_io: bool,
+    /// The variables that it uses without a capture list and has a copy of. The loan check reads this.
+    pub copied: Vec<usize>,
 }
 
 #[derive(Debug, Clone)]

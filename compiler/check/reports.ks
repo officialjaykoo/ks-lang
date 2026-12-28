@@ -1622,13 +1622,13 @@ fn push_source(inout out: String, kind: u32, name: Str) {
     } else if kind == mistakes.AN_ELEMENT { out.push_str("the place that `[i]` returned") } else if kind == mistakes.A_PARAM { out.push_str("a parameter") } else { out.push_str("a temporary value") }
 }
 
-comptime let ENDS: Array[Str, 5] = ["was used again", "changed", "changed", "was moved", "was dropped"]
+comptime let ENDS: Array[Str, 6] = ["was used again", "changed", "changed", "was moved", "was dropped", "changed"]
 comptime let AFTER_CHANGE: Str = "make the view again after the change, finish using it before the change, or copy the data out first"
 comptime let ONE_CLOSURE: Str = "let only one closure capture the value, and pass it to the other one as a parameter"
-comptime let HOW_TO_LIVE: Array[Str, 5] = [
+comptime let MAKE_AGAIN: Str = "make the closure again after the change, let this closure make the change itself, or pass the value to it as a parameter instead of capturing it"
+comptime let HOW_TO_LIVE: Array[Str, 6] = [
     "a mutable view is exclusive: finish using it before using what it borrows from, or make it again afterwards", AFTER_CHANGE,
-    "make the closure again after the change, let this closure make the change itself, or pass the value to it as a parameter instead of capturing it", AFTER_CHANGE,
-    "keep the value it borrows from in a variable that lives longer, or copy the data out",
+    MAKE_AGAIN, AFTER_CHANGE, "keep the value it borrows from in a variable that lives longer, or copy the data out", MAKE_AGAIN,
 ]
 
 fn loan_report(e: BodyError, all: Names, span: Span) -> Report {
@@ -1727,6 +1727,10 @@ fn loan_report(e: BodyError, all: Names, span: Span) -> Report {
             text.write_format(f" cannot borrow outer variables: it captured a `Str` that borrows from {shown}")
             hint = if is_thread { "capture owned values with `move`, such as `s.to_string()`, or a string literal, or use `thread_scope`" } else { "capture owned values with `move`, such as `s.to_string()`, or a string literal" }
         }
+    }
+    if e.number & 15 == mistakes.CHANGED_COPY && source_kind == mistakes.A_NAME && (e.kind == Wrong.StaleView || e.kind == Wrong.StaleLoop) {
+        let keep = f"write `[move {other_name}]` in front of the parameters of the closure to keep the old value; for the new one, make the closure again after the change, or pass the value to it as a parameter".to_string()
+        return Report.hinted(code, text.as_str(), keep.as_str(), span)
     }
     Report.hinted(code, text.as_str(), hint, span)
 }

@@ -92,7 +92,6 @@ impl Loans {
                 params.push(ForParam(alias: if reachable.is_empty() { Alias.No } else { Alias.Element }, to: reachable.copy(), held: move held))
             }
             if !self.run_often(&h, s, body, &a, &v, closure, params, &result) { return false }
-            if self.gone { return true }
         }
         self.store_args(&h, s, body, &a, &v, args[..])
         // A raw pointer or an id has a number only for the check of regions.
