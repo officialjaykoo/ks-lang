@@ -13,6 +13,12 @@ use parse.tree.NONE
 pub fn whole_text(w: Whole, inout open: List[String]) -> String {
     var writer = Writer.new()
     for unit in 0..w.unit_count().wrapping_to_u32() { writer.function(w, unit) }
+    var next = 0usize
+    while next < writer.text.later.len() {
+        let of = writer.text.later[next]
+        writer.write_later(w, of)
+        next += 1
+    }
     var i = 0usize
     while i < writer.text.box_drops.len() {
         let ty = writer.text.box_drops[i]

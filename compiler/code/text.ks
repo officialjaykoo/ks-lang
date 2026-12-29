@@ -11,6 +11,7 @@ use check.types.Kind
 use code.layouts
 use code.runtime.DECLARED
 use code.target
+use code.threads.Later
 use code.whole.Whole
 use mir.known
 use parse.tree.NodeKind
@@ -166,6 +167,8 @@ pub type Text {
     known_metadata: Map[String, u32],
     // The closures for which there has to be a function that drops their box.
     pub box_drops: List[u32],
+    // The functions that the system and the scheduler call.
+    pub later: List[Later],
 }
 
 // The metadata that each module has.
@@ -176,7 +179,7 @@ impl Text {
     pub fn new() -> Text {
         var made = Text(
             out: String.new(), globals: String.new(), definitions: String.new(), words: List.new(), word_count: WORD_COUNT, vectors: Map.new(), others: Map.new(), texts: Map.new(), constants: Map.new(),
-            declared: Set.new(), declarations: String.new(), metadata: String.new(), metadata_count: 0, known_metadata: Map.new(), box_drops: List.new(),
+            declared: Set.new(), declarations: String.new(), metadata: String.new(), metadata_count: 0, known_metadata: Map.new(), box_drops: List.new(), later: List.new(),
         )
         for line in DECLARED.split("\n") { if !line.is_empty() { made.declare(line) } }
         let _ = made.node("!\"branch_weights\", i32 2000, i32 1")

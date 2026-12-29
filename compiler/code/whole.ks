@@ -12,6 +12,8 @@ use check.types.Kind
 use code.layouts
 use code.layouts.Layouts
 use code.stops
+use code.waits
+use code.waits.Plan
 use code.stops.Stops
 use finish.middle.Middle
 use mir.form
@@ -59,6 +61,12 @@ pub type Whole {
     pub options: Options,
     pub heads: List[Head],
     pub stops: Stops,
+    // Those that wait.
+    pub plans: List[Plan],
+    // By unit: its number in `plans`, or `NONE`.
+    pub plan_of: List[u32],
+    // The units of the functions of std that the compiler calls: `PUSH_HANDLE`, and those from `BLOCK_ON` to `CELL_GIVE`.
+    own_units: Map[u32, u32],
     // The unit that starts the program, or `NONE`.
     pub main: u32,
 }
@@ -66,7 +74,7 @@ pub type Whole {
 impl Whole {
     pub fn of(move p: Program, move middle: Middle, move s: Sources, move all: Names, move options: Options) -> Whole {
         let layouts = Layouts.of(p, s)
-        var whole = Whole(p: p, middle: middle, s: s, all: all, layouts: layouts, options: options, heads: List.new(), stops: Stops.new(), main: NONE)
+        var whole = Whole(p: p, middle: middle, s: s, all: all, layouts: layouts, options: options, heads: List.new(), stops: Stops.new(), plans: List.new(), plan_of: List.new(), own_units: Map.new(), main: NONE)
         for i in 0..whole.unit_count() {
             let head = whole.new_head(i.wrapping_to_u32())
             whole.heads.push(move head)
@@ -74,6 +82,9 @@ impl Whole {
         let found = Stops.of(whole)
         for i in 0..whole.heads.len() { whole.heads[i].has_caller = found.has_caller[checked i] }
         whole.stops = found
+        whole.find_own()
+        whole.plan_of = List[u32].filled(whole.unit_count(), NONE)
+        for i in 0..whole.unit_count().wrapping_to_u32() { if waits.does_wait(whole, i) { waits.plan(&whole, i) } }
         whole
     }
 
@@ -88,6 +99,30 @@ impl Whole {
 
     pub fn lists(self, number: u32) -> let Lists {
         self.middle.lists_of(number.to_usize())
+    }
+
+    fn find_own(inout self) {
+        for unit in 0..self.unit_count().wrapping_to_u32() {
+            let row = self.head(unit).row
+            if row == NONE || !self.is_in_std(row) || self.unit(unit).inner != NONE { continue }
+            let name = self.p.checked_program.heads.decls.rows[checked row.to_usize()].name
+            if name == names.PUSH_HANDLE || (name >= names.BLOCK_ON && name <= names.CELL_GIVE) { let _ = self.own_units.insert(name, unit) }
+        }
+    }
+
+    // The unit of a function of std by its name.
+    pub fn own(self, name: u32) -> u32 {
+        self.own_units.get(name).unwrap()
+    }
+
+    pub fn plan(self, unit: u32) -> let Plan {
+        self.plans[checked self.plan_of[checked unit.to_usize()].to_usize()]
+    }
+
+    // What is known about a parameter: see `alias.ks`.
+    pub fn facts_of(self, unit: u32, number: u32) -> u8 {
+        let first = if unit == 0 { 0u32 } else { self.middle.facts.param_ends[checked unit.to_usize() - 1] }
+        self.middle.facts.params[checked (first + number).to_usize()]
     }
 
     pub fn item(self, ty: u32) -> Item {

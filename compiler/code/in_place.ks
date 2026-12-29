@@ -16,10 +16,15 @@ impl InPlace {
         InPlace(hosts: List.new(), given: Set.new())
     }
 
-    pub fn find(inout self, w: Whole, unit: u32) {
+    // Each one has memory of its own.
+    pub fn clear(inout self, count: u32) {
         self.hosts.clear()
         self.given.clear()
-        for _ in 0..w.unit(unit).locals.count { self.hosts.push(NONE) }
+        for _ in 0..count { self.hosts.push(NONE) }
+    }
+
+    pub fn find(inout self, w: Whole, unit: u32) {
+        self.clear(w.unit(unit).locals.count)
     }
 
     pub fn is_given(self, block: u32, argument: u32) -> bool {

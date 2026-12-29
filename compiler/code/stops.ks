@@ -6,6 +6,7 @@
 use base.names
 use check.types
 use check.types.Kind
+use code.waits
 use code.whole.Whole
 use mir.form
 use mir.form.ConstKind
@@ -137,7 +138,7 @@ impl Stops {
         for number in 0..count.wrapping_to_u32() {
             let u = w.unit(number)
             let head = w.head(number)
-            can_have[checked number.to_usize()] = u.body != NONE && u.inner == NONE && !head.is_export && w.is_in_std(head.row)
+            can_have[checked number.to_usize()] = u.body != NONE && u.inner == NONE && !head.is_export && !waits.does_wait(w, number) && w.is_in_std(head.row)
         }
         for item in w.p.known.own_drops {
             let unit = if item == NONE { NONE } else { w.middle.summaries.unit_of(item) }

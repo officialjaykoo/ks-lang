@@ -50,7 +50,6 @@ impl Writer {
         }
         let word = w.all.name(name)
         if word == "__abort" { return self.stop(w, "aborted") }
-        if word == "__task_park" { return self.unfinished("a function that waits") }
         let one = self.number(w, ins.c + 1)
         let made = self.builtin(w, ins, word, if one == NONE { NONE } else { w.lists(self.unit).ty(self.u, one) }, first)
         if ins.a != NONE && made.kind != ValueKind.Poison {
@@ -459,6 +458,13 @@ impl Writer {
         } else if name == "cold_path" {
             // They only say something to the compiler, or drop nothing.
             text.POISON
+        } else if name == "__task_group_new" {
+            self.new_group(w)
+        } else if name == "__task_current" {
+            self.current_task()
+        } else if name == "__task_run" {
+            let (code, frame, task) = (self.pointer(w, first, 0), self.pointer(w, first, 1), self.pointer(w, first, 2))
+            self.call(I1, f"{code}".to_string().as_str(), f"ptr {frame}, ptr {task}".to_string().as_str())
         } else if name == "__uses_cancel" {
             text.POISON
         } else if name == "__thread_blocks" {

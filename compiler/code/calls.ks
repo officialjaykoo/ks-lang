@@ -20,7 +20,30 @@ use mir.known
 use parse.tree.NodeKind
 use parse.tree.NONE
 
+// Of the functions of std that the compiler calls: see `Whole.own`.
+pub comptime let PAR_FOR: u32 = names.BLOCK_ON + 3
+pub comptime let PAR_REDUCE: u32 = names.BLOCK_ON + 4
+pub comptime let JOBS_NEW: u32 = names.BLOCK_ON + 5
+pub comptime let TASK_NEW: u32 = names.BLOCK_ON + 6
+pub comptime let TASK_START: u32 = names.BLOCK_ON + 7
+pub comptime let CELL_NEW: u32 = names.BLOCK_ON + 8
+pub comptime let CELL_DONE: u32 = names.BLOCK_ON + 9
+
 impl Writer {
+    // One of these functions, with the text of its arguments.
+    pub fn call_own(inout self, w: Whole, name: u32, args: Str) -> Value {
+        let unit = w.own(name)
+        let more = self.own_caller(w, name)
+        let word = self.result_word(w, w.result(unit))
+        self.call(word, f"@f{unit}".to_string().as_str(), f"{args}{if args.is_empty() && !more.is_empty() { more.as_str()[checked 2..] } else { more.as_str() }}".to_string().as_str())
+    }
+
+    // The last argument for it, if it wants to know who calls it.
+    pub fn own_caller(inout self, w: Whole, name: u32) -> String {
+        if !w.head(w.own(name)).has_caller { return String.new() }
+        f", ptr {self.stop_place(w)}".to_string()
+    }
+
     pub fn call_function(inout self, w: Whole, ins: Ins) {
         let item = w.lists(self.unit).function(self.u, ins.b)
         let unit = w.middle.summaries.unit_of(item)

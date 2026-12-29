@@ -62,6 +62,10 @@ pub type Writer {
     pub homes: List[Home],
     pub in_place: InPlace,
     pub is_relaxed: bool,
+    // In a function that waits: where it does, by the number of the instruction, and the frame of the callee.
+    pub waits: bool,
+    pub points: List[(u32, u32)],
+    pub callee: Value,
     registers: u32,
     labels: u32,
     temps: u32,
@@ -79,7 +83,7 @@ impl Writer {
         let range = form.Range(first: 0, count: 0)
         let none = Unit(item: 0, body: NONE, inner: NONE, params: 0, ins: range, blocks: range, locals: range, places: range, paths: range, consts: range, extra: range, preds: range, types: range, functions: range)
         Writer(
-            text: Text.new(), unit: 0, u: none, node: NONE, block: 0, homes: List.new(), in_place: InPlace.new(), is_relaxed: false, registers: 0, labels: 0, temps: 0, entry: String.new(), body: String.new(),
+            text: Text.new(), unit: 0, u: none, node: NONE, block: 0, homes: List.new(), in_place: InPlace.new(), is_relaxed: false, waits: false, points: List.new(), callee: text.POISON, registers: 0, labels: 0, temps: 0, entry: String.new(), body: String.new(),
             tail: String.new(), steps: List.new(), open: List.new(),
         )
     }
@@ -213,10 +217,15 @@ impl Writer {
     }
 
     pub fn memory_of(inout self, word: Word, align: u32) -> Value {
-        let made = text.value(ValueKind.Temp, self.temps)
-        self.temps += 1
+        let made = self.new_temp()
         self.entry.write_format(f"  {made} = alloca {word}, align {align}\n")
         made
+    }
+
+    // A name for a value that the start of the function makes.
+    pub fn new_temp(inout self) -> Value {
+        self.temps += 1
+        text.value(ValueKind.Temp, self.temps - 1)
     }
 
     // An integer of up to 64 bits as one of 64.

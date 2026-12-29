@@ -19,7 +19,9 @@ use code.text.I64
 use code.text.PTR
 use code.text.Value
 use code.text.ValueKind
+use code.threads
 use code.values
+use code.waits
 use code.whole.Whole
 use code.writer
 use code.writer.CALLER
@@ -49,6 +51,7 @@ enum Read {
 
 impl Writer {
     pub fn function(inout self, w: Whole, unit: u32) {
+        if waits.does_wait(w, unit) { return self.waiting_function(w, unit) }
         self.start()
         self.unit = unit
         self.u = w.unit(unit)
@@ -131,7 +134,7 @@ impl Writer {
         self.homes[checked local.to_usize()] = Home(at: made, is_lent: false)
     }
 
-    fn write_block(inout self, w: Whole, number: u32) {
+    pub fn write_block(inout self, w: Whole, number: u32) {
         self.block = number
         self.body.write_format(f"b{number}:\n")
         let block = w.lists(self.unit).block(self.u, number)
@@ -139,6 +142,7 @@ impl Writer {
             let ins = w.lists(self.unit).instruction(self.u, i)
             self.node = ins.node
             self.is_relaxed = ins.flags & form.RELAXED != 0
+            if self.waits && self.write_point(w, ins, i) { continue }
             if form.is_end(ins.op) { self.write_end(w, ins) } else { self.write(w, ins) }
         }
     }
@@ -173,9 +177,14 @@ impl Writer {
             Op.CallBuiltin => self.call_builtin(w, ins),
             Op.CallBoxed => self.call_boxed(w, ins),
             Op.Inside => self.call_inside(w, ins),
-            Op.Spawn => self.unfinished("a thread or a task"),
-            Op.ParFor => self.unfinished("`par for`"),
+            Op.Spawn => self.spawn(w, ins),
+            Op.ParFor => self.par_for(w, ins),
             Op.Return => {
+                // The result is in the frame.
+                if self.waits {
+                    self.body.push_str("  ret i1 1\n")
+                    return
+                }
                 let ty = self.type_of_local(w, form.RESULT)
                 let word = self.result_word(w, ty)
                 if w.head(self.unit).gives_memory || word == text.VOID {
@@ -192,11 +201,6 @@ impl Writer {
             }
             _ => self.body.push_str("  unreachable\n"),
         }
-    }
-
-    pub fn unfinished(inout self, what: Str) {
-        self.leave_open(what)
-        self.body.push_str("  unreachable\n")
     }
 
     fn choose(inout self, w: Whole, ins: Ins) {
@@ -460,7 +464,6 @@ fn weight(is_cold: u32) -> u32 {
 
 // What LLVM may take for granted about a parameter.
 fn fact_words(w: Whole, unit: u32, number: u32) -> Str {
-    let first = if unit == 0 { 0u32 } else { w.middle.facts.param_ends[checked unit.to_usize() - 1] }
-    let of = w.middle.facts.params[checked (first + number).to_usize()]
+    let of = w.facts_of(unit, number)
     if of == alias.NO_ALIAS | alias.READ_ONLY { "noalias readonly " } else if of == alias.NO_ALIAS { "noalias " } else if of == alias.READ_ONLY { "readonly " } else { "" }
 }
