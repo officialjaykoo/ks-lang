@@ -1,0 +1,470 @@
+// Writes the units: their heads, blocks and instructions.
+//
+//     var writer = Writer.new()
+//     writer.function(whole, unit)
+//     let module = writer.text.whole(runtime.text())
+
+use base.names
+use check.types
+use check.types.Kind
+use code.atomics
+use code.builtins
+use code.calls
+use code.lanes
+use code.layouts
+use code.stops
+use code.text
+use code.text.I32
+use code.text.I64
+use code.text.PTR
+use code.text.Value
+use code.text.ValueKind
+use code.values
+use code.whole.Whole
+use code.writer
+use code.writer.CALLER
+use code.writer.Home
+use code.writer.RESULT_MEMORY
+use code.writer.Writer
+use mir.alias
+use mir.form
+use mir.form.Ins
+use mir.form.Op
+use mir.form.Place
+use mir.form.Step
+use mir.known
+use parse.tree.NONE
+
+// A value for all elements of an array of up to this many is written once for each.
+comptime let MOST_FILLED: u32 = 16
+
+// What to do with a value that lies where another one is written.
+@derive(Copy)
+enum Read {
+    // It is still where it was.
+    Not,
+    Value(Value),
+    At(Value),
+}
+
+impl Writer {
+    pub fn function(inout self, w: Whole, unit: u32) {
+        self.start()
+        self.unit = unit
+        self.u = w.unit(unit)
+        self.in_place.find(w, unit)
+        let head = w.head(unit)
+        let result = w.result(unit)
+        let word = if head.gives_memory { text.VOID } else { self.result_word(w, result) }
+        var line = f"define private {word} @f{unit}(".to_string()
+        if head.gives_memory { line.write_format(f"ptr noalias %a{RESULT_MEMORY}, ") }
+        // The memory of each local. The result comes first, and then the parameters.
+        for local in 0..self.u.locals.count {
+            let of = w.lists(unit).local(self.u, local)
+            let ty = self.type_of_local(w, local)
+            let slot = text.value(ValueKind.Local, local)
+            if of.flags & form.IS_PARAM != 0 {
+                let param = text.value(ValueKind.Param, local - 1)
+                let is_pointer = of.flags & form.IS_INOUT != 0 || w.p.has(ty, known.IS_AGGREGATE)
+                let its = if is_pointer { PTR } else { self.text.word(w, ty) }
+                line.write_format(f"{its} {fact_words(w, unit, local - 1)}{param}, ")
+                self.homes.push(Home(at: if is_pointer { param } else { slot }, is_lent: false))
+                if !is_pointer {
+                    let align = w.layouts.align(ty)
+                    self.entry.write_format(f"  {slot} = alloca {its}, align {align}\n  store {its} {param}, ptr {slot}, align {align}\n")
+                }
+                continue
+            }
+            let is_lent = of.flags & form.IS_LENT != 0
+            if local == form.RESULT && head.gives_memory {
+                self.homes.push(Home(at: text.value(ValueKind.Param, RESULT_MEMORY), is_lent: false))
+                continue
+            }
+            self.homes.push(Home(at: slot, is_lent: is_lent))
+            if !is_lent && self.in_place.hosts[checked local.to_usize()] != NONE { continue }
+            let its = if is_lent { PTR } else { self.text.word(w, ty) }
+            self.entry.write_format(f"  {slot} = alloca {its}, align {if is_lent { 8u32 } else { w.layouts.align(ty) }}\n")
+        }
+        if head.has_caller { line.write_format(f"ptr %a{CALLER}, ") }
+        for local in 0..self.u.locals.count {
+            let host = self.in_place.hosts[checked local.to_usize()]
+            if host != NONE { self.put_inside(w, local, host) }
+        }
+        for block in 0..self.u.blocks.count { self.write_block(w, block) }
+        if line.ends_with(", ") { line.truncate(line.byte_len() - 2) }
+        line.push_str(") nounwind")
+        if head.is_cold { line.push_str(" cold noinline") } else if head.is_never_inline { line.push_str(" noinline") }
+        if head.is_always_inline { line.push_str(" alwaysinline") }
+        self.text.out.write_format(f"{line} #0 {{\nentry:\n{self.entry}  br label %b0\n{self.body}{self.tail}}}\n\n")
+        if head.is_export { self.export(w, unit) }
+    }
+
+    // C calls the function by another name.
+    fn export(inout self, w: Whole, unit: u32) {
+        let row = w.head(unit).row
+        let name = w.name_in(row, names.EXPORT)
+        self.text.globals.write_format(f"@\"{name}\" = alias ptr, ptr @f{unit}\n")
+    }
+
+    // The address of a local in the one that has its memory.
+    fn put_inside(inout self, w: Whole, local: u32, host: u32) {
+        let of = self.place(w, host)
+        var (bytes, ty, variant) = (0u32, self.type_of_local(w, of.local), NONE)
+        var steps = List[form.Path].new()
+        var path = of.path
+        while path != 0 {
+            steps.push(w.lists(self.unit).path(self.u, path))
+            path = w.lists(self.unit).path(self.u, path).before
+        }
+        for step in steps.iter().rev() {
+            if step.step == Step.Variant {
+                variant = step.number
+                continue
+            }
+            bytes += if variant == NONE { w.layouts.offset(w.p, ty, step.number) } else { w.layouts.offset_in(w.p, ty, variant, step.number) }
+            ty = writer.field_of(w, ty, variant, step.number)
+            variant = NONE
+        }
+        let made = text.value(ValueKind.Inside, local)
+        // The host itself is never inside of another one.
+        self.entry.write_format(f"  {made} = getelementptr inbounds nuw i8, ptr {self.homes[checked of.local.to_usize()].at}, i64 {bytes}\n")
+        self.homes[checked local.to_usize()] = Home(at: made, is_lent: false)
+    }
+
+    fn write_block(inout self, w: Whole, number: u32) {
+        self.block = number
+        self.body.write_format(f"b{number}:\n")
+        let block = w.lists(self.unit).block(self.u, number)
+        for i in block.first..block.end {
+            let ins = w.lists(self.unit).instruction(self.u, i)
+            self.node = ins.node
+            self.is_relaxed = ins.flags & form.RELAXED != 0
+            if form.is_end(ins.op) { self.write_end(w, ins) } else { self.write(w, ins) }
+        }
+    }
+
+    pub fn jump(inout self, block: u32) {
+        self.body.write_format(f"  br label %b{block}\n")
+    }
+
+    pub fn number(self, w: Whole, at: u32) -> u32 {
+        w.lists(self.unit).number(self.u, at)
+    }
+
+    fn write_end(inout self, w: Whole, ins: Ins) {
+        match ins.op {
+            Op.Goto => self.jump(ins.a),
+            Op.Switch => {
+                let is_true = self.value(w, ins.a)
+                self.body.write_format(f"  br i1 {is_true}, label %b{ins.b}, label %b{ins.c}")
+                let cold = ins.flags & (form.COLD_TRUE | form.COLD_FALSE)
+                if cold == form.COLD_FALSE { self.body.write_format(f", !prof !{text.LIKELY}") }
+                if cold == form.COLD_TRUE { self.body.write_format(f", !prof !{text.UNLIKELY}") }
+                self.body.push('\n')
+            }
+            Op.Choose => self.choose(w, ins),
+            Op.Check => {
+                let is_true = self.value(w, ins.a)
+                let reason = f"this call requires `{w.requirement(w.lists(self.unit).function(self.u, self.number(w, ins.c)), self.number(w, ins.c + 1))}`".to_string()
+                self.check_plain(w, is_true, stops.as_format(reason.as_str()).as_str())
+                self.jump(ins.b)
+            }
+            Op.Call => self.call_function(w, ins),
+            Op.CallBuiltin => self.call_builtin(w, ins),
+            Op.CallBoxed => self.call_boxed(w, ins),
+            Op.Inside => self.call_inside(w, ins),
+            Op.Spawn => self.unfinished("a thread or a task"),
+            Op.ParFor => self.unfinished("`par for`"),
+            Op.Return => {
+                let ty = self.type_of_local(w, form.RESULT)
+                let word = self.result_word(w, ty)
+                if w.head(self.unit).gives_memory || word == text.VOID {
+                    self.body.push_str("  ret void\n")
+                    return
+                }
+                let at = self.homes[checked 0].at
+                let value = self.load_result(w, ty, at)
+                self.body.write_format(f"  ret {word} {value}\n")
+            }
+            Op.Stop => {
+                let why = if ins.a == NONE { "a call that never returns has returned".to_string() } else { self.text_of(w, ins.a) }
+                self.stop(w, stops.as_format(why.as_str()).as_str())
+            }
+            _ => self.body.push_str("  unreachable\n"),
+        }
+    }
+
+    pub fn unfinished(inout self, what: Str) {
+        self.leave_open(what)
+        self.body.push_str("  unreachable\n")
+    }
+
+    fn choose(inout self, w: Whole, ins: Ins) {
+        let ty = self.type_at(w, ins.a)
+        let at = self.address(w, ins.a)
+        let count = self.number(w, ins.c)
+        let is_enum = w.is_enum(ty)
+        let found = if is_enum { self.load_variant(w, ty, at) } else { self.load_type(w, ty, at) }
+        let word = if is_enum { I32 } else { self.text.word(w, ty) }
+        let bits = if is_enum { 32u32 } else { w.layouts.size(ty) * 8 }
+        let other = self.number(w, ins.c + count)
+        if count == 1 { return self.jump(other) }
+        let first = ins.c + 1 + 2 * count
+        if count == 2 {
+            let is_first = self.two("icmp eq", word, found, self.choice(w, first, bits))
+            let (yes_cold, no_cold) = (self.number(w, ins.c + 1 + count) != 0, self.number(w, ins.c + 2 + count) != 0)
+            self.body.write_format(f"  br i1 {is_first}, label %b{self.number(w, ins.c + 1)}, label %b{other}")
+            if yes_cold != no_cold { self.body.write_format(f", !prof !{if yes_cold { text.UNLIKELY } else { text.LIKELY }}") }
+            self.body.push('\n')
+            return
+        }
+        self.body.write_format(f"  switch {word} {found}, label %b{other} [\n")
+        for i in 0..count - 1 { self.body.write_format(f"    {word} {self.choice(w, first + 2 * i, bits)}, label %b{self.number(w, ins.c + 1 + i)}\n") }
+        self.body.push_str("  ]")
+        var weights = f"!\"branch_weights\", i32 {weight(self.number(w, ins.c + 2 * count))}".to_string()
+        var has_cold = false
+        for i in 0..count {
+            let is_cold = self.number(w, ins.c + 1 + count + i)
+            if is_cold != 0 { has_cold = true }
+            if i + 1 < count { weights.write_format(f", i32 {weight(is_cold)}") }
+        }
+        if has_cold {
+            let node = self.text.node(weights.as_str())
+            self.body.write_format(f", !prof !{node}")
+        }
+        self.body.push('\n')
+    }
+
+    fn choice(self, w: Whole, at: u32, bits: u32) -> Value {
+        let number = (self.number(w, at).to_u64() | self.number(w, at + 1).to_u64() << 32).wrapping_to_i64()
+        if bits == 128 { text.int(number) } else { text.from_bits(number.wrapping_to_u64().to_u128(), if bits > 64 { 64 } else { bits }) }
+    }
+
+    fn write(inout self, w: Whole, ins: Ins) {
+        match ins.op {
+            Op.Use => self.write_use(w, ins),
+            Op.Make => self.write_fields(w, ins, NONE),
+            Op.Tuple => self.write_fields(w, ins, NONE),
+            Op.Variant => self.write_fields(w, ins, ins.c),
+            Op.Array => self.write_elements(w, ins),
+            Op.Filled => self.write_filled(w, ins),
+            Op.Lend => {
+                // What a raw pointer points at is where that says.
+                let at = self.address(w, ins.b)
+                let name = self.homes[checked ins.a.to_usize()].at
+                self.store(PTR, at, name, 8)
+            }
+            Op.Drop => self.write_drop(w, ins.a),
+            Op.DropIf => {
+                let at = self.address(w, ins.b)
+                let is_there = self.load(text.I1, at, 1)
+                let (yes, no) = (self.new_label(), self.new_label())
+                self.branch(is_there, yes, no)
+                self.begin(yes)
+                self.write_drop(w, ins.a)
+                self.go(no)
+                self.begin(no)
+            }
+            Op.Gone => {}
+            Op.Store => self.unwritten("lanes"),
+            _ => {
+                let value = self.compute(w, ins)
+                let ty = self.type_at(w, ins.a)
+                if ty == types.UNIT { return }
+                let at = self.address(w, ins.a)
+                self.store_type(w, ty, value, at)
+            }
+        }
+    }
+
+    pub fn unwritten(inout self, what: Str) {
+        self.leave_open(what)
+    }
+
+    fn write_drop(inout self, w: Whole, place: u32) {
+        let ty = self.type_at(w, place)
+        if !w.p.has(ty, known.DROPS) { return }
+        let at = self.address(w, place)
+        self.drop_at(w, ty, at)
+    }
+
+    pub fn drop_at(inout self, w: Whole, ty: u32, at: Value) {
+        if !w.p.has(ty, known.DROPS) { return }
+        if w.item(ty).kind == Kind.BoxedFn {
+            let place = self.behind(at, 8)
+            let drops = self.load(PTR, place, 8)
+            let is_there = self.two("icmp ne", PTR, drops, text.NULL)
+            let (yes, no) = (self.new_label(), self.new_label())
+            self.branch(is_there, yes, no)
+            self.begin(yes)
+            let behind = self.behind(at, 16)
+            let taken = self.load(PTR, behind, 8)
+            self.body.write_format(f"  call void {drops}(ptr {taken})\n")
+            self.go(no)
+            self.begin(no)
+            return
+        }
+        let unit = w.middle.summaries.drop_of(ty)
+        if unit != NONE { self.body.write_format(f"  call void @f{unit}(ptr {at})\n") }
+    }
+
+    fn write_use(inout self, w: Whole, ins: Ins) {
+        let ty = self.type_at(w, ins.a)
+        if form.kind_of(ins.b) != form.CONST {
+            let from = form.number_of(ins.b)
+            if self.is_same_place(w, ins.a, from) { return }
+            if self.moves_in_memory(w, ty) {
+                let to = self.address(w, ins.a)
+                let place = self.address(w, from)
+                return self.copy_bytes(w, ty, to, place, self.in_place.share(self.place(w, ins.a), self.place(w, from)))
+            }
+        }
+        // The place comes first, as an index in it can stop the program.
+        let to = self.address(w, ins.a)
+        self.store_operand(w, to, ins.b)
+    }
+
+    // Whether the two are the same memory.
+    fn is_same_place(self, w: Whole, a: u32, b: u32) -> bool {
+        self.in_place.same(w, self.unit, self.place(w, a), self.place(w, b), NONE, 0)
+    }
+
+    // Writes an operand to memory that is apart from it, or the same.
+    pub fn store_operand(inout self, w: Whole, to: Value, operand: u32) {
+        let ty = self.type_of(w, operand)
+        if ty == types.UNIT {
+            let _ = self.value(w, operand)
+            return
+        }
+        if self.moves_in_memory(w, ty) {
+            let from = self.memory_with(w, operand)
+            return self.copy_bytes(w, ty, to, from, false)
+        }
+        let value = self.value(w, operand)
+        self.store_type(w, ty, value, to)
+    }
+
+    // Where a value with fields is.
+    pub fn memory_with(inout self, w: Whole, operand: u32) -> Value {
+        if form.kind_of(operand) == form.CONST { self.constant_memory(w, form.number_of(operand)) } else { self.address(w, form.number_of(operand)) }
+    }
+
+    // Reads an operand before something is written over it.
+    fn read(inout self, w: Whole, operand: u32) -> Read {
+        let ty = self.type_of(w, operand)
+        if self.moves_in_memory(w, ty) {
+            let to = self.memory(w, ty)
+            self.store_operand(w, to, operand)
+            return Read.At(to)
+        }
+        Read.Value(self.value(w, operand))
+    }
+
+    fn store_read(inout self, w: Whole, to: Value, ty: u32, read: Read) {
+        match read {
+            Read.Not => {}
+            Read.Value(value) => if ty != types.UNIT { self.store_type(w, ty, value, to) },
+            Read.At(from) => self.copy_bytes(w, ty, to, from, false),
+        }
+    }
+
+    // Whether the operand can lie in a place that is written now. A variant can have its number and fields where something lent is.
+    fn is_in(self, w: Whole, to: u32, operand: u32, is_variant: bool) -> bool {
+        if form.kind_of(operand) == form.CONST { return false }
+        let of = self.place(w, form.number_of(operand))
+        self.in_place.share(self.place(w, to), of) || (is_variant && self.homes[checked of.local.to_usize()].is_lent)
+    }
+
+    fn write_fields(inout self, w: Whole, ins: Ins, variant: u32) {
+        let ty = self.type_at(w, ins.a)
+        let to = self.address(w, ins.a)
+        let count = self.number(w, ins.b)
+        var reads = List[Read].new()
+        var is_there = List[bool].new()
+        var lies_there = false
+        for i in 0..count {
+            let operand = self.number(w, ins.b + 1 + i)
+            let is_placed = form.kind_of(operand) != form.CONST && self.in_place.same(w, self.unit, self.place(w, ins.a), self.place(w, form.number_of(operand)), variant, i + 1)
+            is_there.push(is_placed)
+            if !is_placed && self.is_in(w, ins.a, operand, variant != NONE) { lies_there = true }
+        }
+        for i in 0..count {
+            let operand = self.number(w, ins.b + 1 + i)
+            reads.push(if lies_there && !is_there[checked i.to_usize()] { self.read(w, operand) } else { Read.Not })
+        }
+        if variant != NONE { self.store_variant(w, ty, variant, to) }
+        for i in 0..count {
+            if is_there[checked i.to_usize()] { continue }
+            let operand = self.number(w, ins.b + 1 + i)
+            let bytes = if variant == NONE { w.layouts.offset(w.p, ty, i) } else { w.layouts.offset_in(w.p, ty, variant, i) }
+            let place = self.behind(to, bytes)
+            if lies_there {
+                let its = self.type_of(w, operand)
+                self.store_read(w, place, its, reads[checked i.to_usize()])
+            } else { self.store_operand(w, place, operand) }
+        }
+    }
+
+    fn write_elements(inout self, w: Whole, ins: Ins) {
+        let ty = self.type_at(w, ins.a)
+        let one = writer.element_of(w, ty)
+        let to = self.address(w, ins.a)
+        let count = self.number(w, ins.b)
+        if self.write_table(w, ins, ty, to) { return }
+        var reads = List[Read].new()
+        var lies_there = false
+        for i in 0..count { if self.is_in(w, ins.a, self.number(w, ins.b + 1 + i), false) { lies_there = true } }
+        for i in 0..count {
+            let operand = self.number(w, ins.b + 1 + i)
+            reads.push(if lies_there { self.read(w, operand) } else { Read.Not })
+        }
+        for i in 0..count {
+            let place = self.behind(to, i * w.layouts.size(one))
+            if lies_there { self.store_read(w, place, one, reads[checked i.to_usize()]) } else { self.store_operand(w, place, self.number(w, ins.b + 1 + i)) }
+        }
+    }
+
+    fn write_filled(inout self, w: Whole, ins: Ins) {
+        let ty = self.type_at(w, ins.a)
+        let one = writer.element_of(w, ty)
+        let to = self.address(w, ins.a)
+        let count = layouts.length_of(w.p, w.item(ty).b)
+        // No copy, unless the first element could lie over it.
+        let read = if self.moves_in_memory(w, one) && !self.is_in(w, ins.a, ins.b, false) { Read.At(self.memory_with(w, ins.b)) } else { self.read(w, ins.b) }
+        if one == types.UNIT { return }
+        if count <= MOST_FILLED {
+            for i in 0..count {
+                let place = self.behind(to, i * w.layouts.size(one))
+                self.store_read(w, place, one, read)
+            }
+            return
+        }
+        let number = self.memory_of(I64, 8)
+        let (test, inside, behind) = (self.new_label(), self.new_label(), self.new_label())
+        self.store(I64, text.int(0), number, 8)
+        self.go(test)
+        self.begin(test)
+        let i = self.load(I64, number, 8)
+        let goes_on = self.two("icmp ult", I64, i, text.count(count))
+        self.branch(goes_on, inside, behind)
+        self.begin(inside)
+        let word = self.text.word(w, one)
+        let place = self.element(word, to, i)
+        self.store_read(w, place, one, read)
+        let next = self.two("add", I64, i, text.int(1))
+        self.store(I64, next, number, 8)
+        self.go(test)
+        self.begin(behind)
+    }
+}
+
+fn weight(is_cold: u32) -> u32 {
+    if is_cold != 0 { 1 } else { 2000 }
+}
+
+// What LLVM may take for granted about a parameter.
+fn fact_words(w: Whole, unit: u32, number: u32) -> Str {
+    let first = if unit == 0 { 0u32 } else { w.middle.facts.param_ends[checked unit.to_usize() - 1] }
+    let of = w.middle.facts.params[checked (first + number).to_usize()]
+    if of == alias.NO_ALIAS | alias.READ_ONLY { "noalias readonly " } else if of == alias.NO_ALIAS { "noalias " } else if of == alias.READ_ONLY { "readonly " } else { "" }
+}

@@ -1,0 +1,219 @@
+// What all threads of code generation read: the program with its finished units, where values are in memory, and what is known of each function.
+//
+//     let whole = Whole.of(move p, move middle, move sources, move names, options)
+
+use base.names
+use base.names.Names
+use check.decls.STD
+use check.heads.Sources
+use check.types
+use check.types.Item
+use check.types.Kind
+use code.layouts
+use code.layouts.Layouts
+use code.stops
+use code.stops.Stops
+use finish.middle.Middle
+use mir.form
+use mir.form.Lists
+use mir.form.Unit
+use mir.known
+use mir.program.Program
+use prove.unproven
+use parse.files
+use parse.tree.NodeKind
+use parse.tree.NONE
+
+// The number of the module that has `main`.
+comptime let ROOT: u32 = 1
+
+pub type Options {
+    // The texts of LLVM for the CPU and what it can do.
+    pub cpu: String,
+    pub features: String,
+    pub has_avx2: bool,
+}
+
+// What a call has to know of a function.
+@derive(Copy)
+pub type Head {
+    // The row that declares it, or `NONE` for one that the compiler made.
+    pub row: u32,
+    // C knows it by a name.
+    pub is_export: bool,
+    // It gives its result by memory of the caller: the first parameter.
+    pub gives_memory: bool,
+    // The last parameter is the place of the caller: see `stops.ks`.
+    pub has_caller: bool,
+    pub is_cold: bool,
+    pub is_never_inline: bool,
+    pub is_always_inline: bool,
+}
+
+pub type Whole {
+    pub p: Program,
+    pub middle: Middle,
+    pub s: Sources,
+    pub all: Names,
+    pub layouts: Layouts,
+    pub options: Options,
+    pub heads: List[Head],
+    pub stops: Stops,
+    // The unit that starts the program, or `NONE`.
+    pub main: u32,
+}
+
+impl Whole {
+    pub fn of(move p: Program, move middle: Middle, move s: Sources, move all: Names, move options: Options) -> Whole {
+        let layouts = Layouts.of(p, s)
+        var whole = Whole(p: p, middle: middle, s: s, all: all, layouts: layouts, options: options, heads: List.new(), stops: Stops.new(), main: NONE)
+        for i in 0..whole.unit_count() {
+            let head = whole.new_head(i.wrapping_to_u32())
+            whole.heads.push(move head)
+        }
+        let found = Stops.of(whole)
+        for i in 0..whole.heads.len() { whole.heads[i].has_caller = found.has_caller[checked i] }
+        whole.stops = found
+        whole
+    }
+
+    pub fn unit_count(self) -> usize {
+        self.middle.made.units.len()
+    }
+
+    // The finished unit, and its lists.
+    pub fn unit(self, number: u32) -> Unit {
+        self.middle.done[checked number.to_usize()].last
+    }
+
+    pub fn lists(self, number: u32) -> let Lists {
+        self.middle.lists_of(number.to_usize())
+    }
+
+    pub fn item(self, ty: u32) -> Item {
+        self.p.checked_program.heads.pool.item(ty)
+    }
+
+    pub fn is_enum(self, ty: u32) -> bool {
+        let of = self.item(ty)
+        of.kind == Kind.Declared && self.p.checked_program.heads.decls.rows[checked of.a.to_usize()].kind == NodeKind.Enum
+    }
+
+    // Whether it is the type of std with this name.
+    pub fn is_std(self, ty: u32, name: u32) -> bool {
+        let of = self.item(ty)
+        of.kind == Kind.Declared && of.a == self.p.checked_program.heads.decls.std_item(name)
+    }
+
+    pub fn head(self, unit: u32) -> Head {
+        self.heads[checked unit.to_usize()]
+    }
+
+    // The type of the result.
+    pub fn result(self, unit: u32) -> u32 {
+        let u = self.unit(unit)
+        self.lists(unit).ty(u, self.lists(unit).local(u, form.RESULT).ty)
+    }
+
+    // The type and the flags of a parameter.
+    pub fn param(self, unit: u32, number: u32) -> (u32, u32) {
+        let u = self.unit(unit)
+        let of = self.lists(unit).local(u, number + 1)
+        (self.lists(unit).ty(u, of.ty), of.flags)
+    }
+
+    // The declaration that the code of a unit is in, or `NONE`.
+    pub fn row_of(self, unit: u32) -> u32 {
+        let body = self.unit(unit).body
+        if body == NONE { NONE } else { self.p.checked_program.bodies.bodies[checked body.to_usize()].row }
+    }
+
+    pub fn is_in_std(self, row: u32) -> bool {
+        self.p.checked_program.heads.decls.module(self.p.checked_program.heads.decls.rows[checked row.to_usize()]) == STD
+    }
+
+    fn new_head(inout self, number: u32) -> Head {
+        let u = self.unit(number)
+        let row = self.row_of(number)
+        let is_function = u.body != NONE && u.inner == NONE
+        let is_export = is_function && self.p.checked_program.heads.has_attribute(self.s, row, names.EXPORT)
+        let result = self.result(number)
+        if is_function && self.p.checked_program.heads.decls.module(self.p.checked_program.heads.decls.rows[checked row.to_usize()]) == ROOT && self.p.checked_program.heads.decls.rows[checked row.to_usize()].owner == NONE && self.p.checked_program.heads.decls.rows[checked row.to_usize()].name == names.MAIN { self.main = number }
+        Head(
+            row: row, is_export: is_export, gives_memory: !is_export && self.layouts.is_returned_in_memory(self.p, result), has_caller: false,
+            is_cold: is_function && self.p.checked_program.heads.has_attribute(self.s, row, names.COLD),
+            is_never_inline: is_function && self.p.checked_program.heads.has_attribute(self.s, row, names.NOINLINE),
+            is_always_inline: u.body == NONE && self.drop_steps(u.item) <= stops.FEW_STEPS,
+        )
+    }
+
+    // About how many calls and branches it takes to drop a value, if all of them stand in one function. Rust writes few of them out at each place.
+    fn drop_steps(self, ty: u32) -> u32 {
+        if !self.p.has(ty, known.DROPS) { return 0 }
+        var steps = if self.is_enum(ty) { 1u32 } else { 0 }
+        if self.p.has(ty, known.OWN_DROP) { steps += 1 }
+        let of = self.item(ty)
+        if of.kind == Kind.BoxedFn { return 1 }
+        if of.kind == Kind.Array { return self.drop_steps(of.a) + 1 }
+        for field in self.p.known.fields(ty) {
+            steps += self.drop_steps(field)
+            if steps > stops.FEW_STEPS { return steps }
+        }
+        steps
+    }
+
+    // The text in the attribute `name` of a declaration.
+    pub fn name_in(self, row: u32, name: u32) -> String {
+        let at = self.p.checked_program.heads.spot(self.s, row)
+        files.text_at(self.s.file(at.which), at.part, self.s.file(at.which).tree.node(at.part, self.p.checked_program.heads.attribute(self.s, row, name)).last - 1).to_string()
+    }
+
+    // The condition with this number that a function requires, as it is written.
+    pub fn requirement(self, item: u32, fact: u32) -> String {
+        let row = if self.item(item).kind == Kind.FnItem { self.item(item).a } else { self.row_of(self.middle.summaries.unit_of(item)) }
+        let at = self.p.checked_program.heads.spot(self.s, row)
+        unproven.condition(self.s.file(at.which), at.part, self.s.file(at.which).tree.number(at.part, at.decl.b + 2), self.all, fact)
+    }
+
+    // Whether `.copy()` does no more than copy a value: it has nothing to drop, and nobody wrote a `copy` for a part of it.
+    pub fn copies_bits(self, ty: u32) -> bool {
+        if self.p.has(ty, known.DROPS) { return false }
+        !self.any_part(ty, fn(whole: Whole, row: u32) -> bool {
+            whole.p.checked_program.heads.impls.of_trait(whole.p.checked_program.heads.decls.std_item(names.COPYABLE), row) != NONE && !whole.p.checked_program.heads.derives(whole.s, row, names.COPYABLE) && !whole.p.checked_program.heads.derives(whole.s, row, names.COPY)
+        })
+    }
+
+    // Whether others may write a part of a value while it is lent.
+    pub fn has_cell(self, ty: u32) -> bool {
+        self.any_part(ty, fn(whole: Whole, row: u32) -> bool => row == whole.p.checked_program.heads.decls.std_item(names.UNSAFE_CELL))
+    }
+
+    // Whether `is_so` holds for the declaration of the type or of a part of it.
+    fn any_part(self, ty: u32, is_so: fn(Whole, u32) -> bool) -> bool {
+        var todo = List[u32].new()
+        todo.push(ty)
+        var i = 0usize
+        while i < todo.len() {
+            let of = self.item(todo[i])
+            i += 1
+            if of.kind == Kind.Declared && is_so(self, of.a) { return true }
+            if of.kind == Kind.Array {
+                if !todo.iter().any(fn(other) => other == of.a) { todo.push(of.a) }
+                continue
+            }
+            if of.kind != Kind.Declared && of.kind != Kind.Tuple && of.kind != Kind.Closure { continue }
+            for field in self.p.known.fields(todo[i - 1]) { if !todo.iter().any(fn(other) => other == field) { todo.push(field) } }
+        }
+        false
+    }
+
+    // Numbers, `bool`, `char`, and types, tuples and short arrays of them. Not an `enum`, whose fields may have no value.
+    pub fn is_plain(self, ty: u32) -> bool {
+        if ty < types.FIXED_COUNT { return ty >= types.BOOL && ty <= types.F64 }
+        let of = self.item(ty)
+        if of.kind == Kind.Simd { return true }
+        if of.kind == Kind.Array { return layouts.length_of(self.p, of.b) <= 8 && self.is_plain(of.a) }
+        if self.is_enum(ty) || (of.kind != Kind.Declared && of.kind != Kind.Tuple) { return false }
+        self.p.known.fields(ty).iter().all(fn(field) => self.is_plain(field))
+    }
+}

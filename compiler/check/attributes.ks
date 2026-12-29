@@ -324,7 +324,8 @@ fn is_one_text(file: File, part: Part, attr: Node) -> bool {
     kind_at(file, part, token) != TokenKind.StrLit || !files.text_at(file, part, token).is_empty()
 }
 
-fn align_of(file: File, part: Part, attr: Node) -> Option[u64] {
+// The number in `@align(64)`.
+pub fn align_of(file: File, part: Part, attr: Node) -> Option[u64] {
     let token = first_token(file, part, attr, 0)
     if kind_at(file, part, token) != TokenKind.IntLit { return None }
     let n = files.int_at(file, part, token).value

@@ -1,0 +1,145 @@
+// The compiler: `ksc build FILE -o EXE`.
+
+use base.errors.Report
+use base.names.Names
+use check.heads.Sources
+use check.hidden
+use check.program
+use code.llvm
+use code.llvm.Machine
+use code.target
+use code.whole.Options
+use code.whole.Whole
+use driver.module
+use driver.system_windows
+use finish.middle.Middle
+use mir.program.Program
+use parse.loader
+use parse.std_files
+
+type Command {
+    file: String,
+    exe: String,
+    libs: List[String],
+    dirs: List[String],
+    // Where to write the text before and after LLVM, or nothing.
+    raw: String,
+    ir: String,
+}
+
+fn read_command(args: List[String]) -> Option[Command] {
+    var made = Command(file: String.new(), exe: String.new(), libs: List.new(), dirs: List.new(), raw: String.new(), ir: String.new())
+    if args.len() < 3 || args[1].as_str() != "build" { return None }
+    made.file = args[2].copy()
+    var i = 3usize
+    while i < args.len() {
+        let arg = args[i].as_str()
+        let next = if i + 1 < args.len() { args[i + 1].copy() } else { return None }
+        if arg == "-o" { made.exe = next } else if arg == "-l" { made.libs.push(move next) } else if arg == "-L" { made.dirs.push(move next) } else if arg == "--raw" { made.raw = next } else if arg == "--emit-llvm" { made.ir = next } else { return None }
+        i += 2
+    }
+    if made.exe.is_empty() { None } else { Some(made) }
+}
+
+fn std_folder(io: Io, me: Str) -> String {
+    match system_windows.variable("KS_STD") {
+        Some(folder) => return folder,
+        None => {}
+    }
+    var end = 0usize
+    for (i, byte) in me.as_bytes().iter().enumerate() { if byte == 47 || byte == 92 { end = i + 1 } }
+    f"{me[checked ..end]}std".to_string()
+}
+
+fn show(io: Io, path: Str, src: Str, of: Report) {
+    var (line, start) = (1usize, 0usize)
+    for (i, byte) in src.as_bytes().iter().enumerate() {
+        if i >= of.span.start.to_usize() { break }
+        if byte == 10 {
+            line += 1
+            start = i + 1
+        }
+    }
+    io.eprintln(f"{path}:{line}:{of.span.start.to_usize() - start + 1}: {of.code}: {of.message}".to_string().as_str())
+    match of.hint {
+        Some(hint) => io.eprintln(f"  help: {hint}".to_string().as_str()),
+        None => {}
+    }
+}
+
+fn main() {
+    let io = BlockingIo.new()
+    let args = io.args()
+    match read_command(args) {
+        Some(command) => system_windows.exit(build(io, args[checked 0].as_str(), command)),
+        None => {
+            io.eprintln("usage: ksc build FILE -o EXE [-l LIB] [-L FOLDER]")
+            system_windows.exit(2)
+        }
+    }
+}
+
+fn fail(io: Io, why: Str) -> i32 {
+    io.eprintln(why)
+    1
+}
+
+fn build(io: Io, me: Str, command: Command) -> i32 {
+    let src = match io.read_file(command.file.as_str()) {
+        Ok(text) => text,
+        Err(_) => return fail(io, f"cannot read `{command.file}`".to_string().as_str()),
+    }
+    var all = Names.new()
+    let std = std_files.load(io, std_folder(io, me).as_str(), true, &all)
+    let s = Sources(std: std, program: loader.load(io, command.file.as_str(), move src, &all))
+    if !s.program.errors.is_empty() {
+        for of in s.program.errors { show(io, of.path.as_str(), io.read_file(of.path.as_str()).unwrap_or("".to_string()).as_str(), of.report) }
+        return 1
+    }
+    var checked_program = program.check_program(s, all)
+    hidden.add(&checked_program.heads, &checked_program.bodies, s)
+    var p = Program.of(move checked_program, s)
+    var middle = Middle.new()
+    // The base cases are of the pass in LLVM, or of these: see ks-codegen.md.
+    middle.peels = true
+    let reports = middle.run(&p, s, all)
+    if !reports.is_empty() {
+        for of in reports {
+            let at = if of.0 < s.program.modules.len() { of.0 } else { 0 }
+            show(io, s.program.modules[checked at].path.as_str(), s.program.modules[checked at].file.src.as_str(), of.1)
+        }
+        return 1
+    }
+    let (cpu, features) = llvm.host()
+    let has_avx2 = target.has(features.as_str(), "avx2")
+    let whole = Whole.of(move p, move middle, move s, move all, Options(cpu: cpu, features: features, has_avx2: has_avx2))
+    var open = List[String].new()
+    let text = module.whole_text(whole, &open)
+    if !command.raw.is_empty() { io.write_file(command.raw.as_str(), text.as_str()).unwrap() }
+    if !open.is_empty() {
+        for of in open { io.eprintln(f"no code yet for {of}".to_string().as_str()) }
+        return 3
+    }
+    llvm.start(false)
+    let machine = match Machine.of(whole.options.cpu.as_str(), whole.options.features.as_str()) {
+        Ok(made) => made,
+        Err(why) => return fail(io, why.as_str()),
+    }
+    let object = f"{command.exe}.o".to_string()
+    let shows = !command.ir.is_empty()
+    match machine.make_object(text.as_str(), "default<O3>,lto<O3>", object.as_str(), true, shows) {
+        Ok(ir) => { if shows { io.write_file(command.ir.as_str(), ir.as_str()).unwrap() } }
+        Err(why) => return fail(io, f"LLVM: {why}".to_string().as_str()),
+    }
+    var parts = List[String].new()
+    parts.push(object.copy())
+    for dir in command.dirs { parts.push(f"-L{dir}".to_string()) }
+    for lib in command.libs { parts.push(f"-l{lib}".to_string()) }
+    for word in ["-lsynchronization", "-lws2_32", "-o"][..] { parts.push(word.to_string()) }
+    parts.push(command.exe.copy())
+    let linker = system_windows.variable("KS_CC").unwrap_or("clang".to_string())
+    match system_windows.run(linker.as_str(), parts) {
+        Some(code) => if code != 0 { fail(io, "the linker failed") } else { 0 },
+        None => fail(io, f"cannot run `{linker}`".to_string().as_str()),
+    }
+}

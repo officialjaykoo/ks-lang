@@ -284,6 +284,18 @@ fn conditions(file: File, part: Part, id: u32, all: Names, inout found: List[(St
     found.push((file.text(part, node.first, node.last, all).to_string(), if node.kind == NodeKind.EqualTo { 2u32 } else { 1u32 }))
 }
 
+// The condition that a fact with this number is of.
+pub fn condition(file: File, part: Part, id: u32, all: Names, fact: u32) -> String {
+    var written = List[(String, u32)].new()
+    conditions(file, part, id, all, &written)
+    var left = fact
+    for of in written {
+        if left < of.1 { return of.0.copy() }
+        left -= of.1
+    }
+    String.new()
+}
+
 impl Words {
     pub fn new() -> Words {
         Words(defs: List.new(), captures: NONE, promises: List.new())

@@ -94,7 +94,7 @@ comptime let SORT_KIND: Str = "i"
 // The types that sorts of std are made for, in the order of their numbers from 1 on.
 comptime let SORTED: Array[u32, 11] = [types.BOOL, types.U8, types.I8, types.U16, types.I16, types.U32, types.I32, types.U64, types.I64, types.F32, types.F64]
 
-fn sort_kind(ty: u32) -> u32 {
+pub fn sort_kind(ty: u32) -> u32 {
     let of = if ty == types.USIZE { types.U64 } else if ty == types.ISIZE { types.I64 } else { ty }
     for (i, one) in SORTED[..].iter().enumerate() { if one == of { return i.wrapping_to_u32() + 1 } }
     0
