@@ -468,8 +468,8 @@ impl Writer {
     fn look_up(inout self, w: Whole, word: Word, table: Value, index: Value, lanes: u32, is_fast: bool) -> Value {
         // With 0x70 added, but at most 0xFF, 0 to 15 keep their lowest bits, and all above have the highest one.
         let at = if is_fast { index } else { self.call_lanes(f"@llvm.uadd.sat.v{lanes}i8".to_string().as_str(), word, word, [index, text.each(I8, text.int(0x70))][..]) }
-        if !w.options.can.has_ssse3 { return self.look_up_each(word, table, at, lanes) }
-        if lanes == 32 && w.options.can.has_avx2 { return self.call_lanes(target.LOOK_UP_TWICE, word, word, [table, at][..]) }
+        if !self.can(w).has_ssse3 { return self.look_up_each(word, table, at, lanes) }
+        if lanes == 32 && self.can(w).has_avx2 { return self.call_lanes(target.LOOK_UP_TWICE, word, word, [table, at][..]) }
         let half = self.text.vector_of(I8, 16)
         var parts = List[Value].new()
         for i in 0..lanes / 16 {
@@ -508,7 +508,7 @@ impl Writer {
 
     // `__simd_load_u32x8` and its like, for the sorts.
     pub fn eight(inout self, w: Whole, ins: Ins, name: Str, first: u32) -> Value {
-        if !w.options.can.has_avx2 {
+        if !self.can(w).has_avx2 {
             self.check_plain(w, text.flag(false), "this CPU has no AVX2")
             return text.POISON
         }

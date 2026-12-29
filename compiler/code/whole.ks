@@ -16,6 +16,7 @@ use code.layouts.Layouts
 use code.modules
 use code.modules.Modules
 use code.stops
+use code.versions
 use code.waits
 use code.waits.Plan
 use code.stops.Stops
@@ -52,6 +53,8 @@ pub type Target {
     pub cpu: String,
     pub features: String,
     pub can: Abilities,
+    // The CPU is the one that the compiler runs on.
+    pub is_host: bool,
     // How large a module is, or 0 for the usual size, and one module for a program that is not large.
     pub module_size: u32,
     pub overflow: Overflow,
@@ -100,6 +103,8 @@ pub type Whole {
     pub own_units: Map[u32, u32],
     // The constants that kernels of `par for` capture: see `constants.ks`.
     pub captured: Map[u64, (u32, u32)],
+    // The units with versions, and which: see `versions.ks`.
+    pub versions: Map[u32, u32],
     // Which module each unit is in.
     pub modules: Modules,
     // The unit that starts the program, or `NONE`.
@@ -112,7 +117,8 @@ pub type Whole {
 impl Whole {
     pub fn of(move p: Program, move middle: Middle, move s: Sources, move all: Names, move options: Target) -> Whole {
         let layouts = Layouts.of(p, s)
-        var whole = Whole(p: p, middle: middle, s: s, all: all, layouts: layouts, options: options, heads: List.new(), stops: Stops.new(), plans: List.new(), plan_of: List.new(), own_units: Map.new(), captured: Map.new(), modules: Modules.empty(), main: NONE, tests: List.new(), checks: List.new())
+        var whole = Whole(p: p, middle: middle, s: s, all: all, layouts: layouts, options: options, heads: List.new(), stops: Stops.new(), plans: List.new(), plan_of: List.new(), own_units: Map.new(), captured: Map.new(), versions: Map.new(), modules: Modules.empty(), main: NONE, tests: List.new(), checks: List.new())
+        whole.find_versions()
         for i in 0..whole.unit_count() {
             let head = whole.new_head(i.wrapping_to_u32())
             whole.heads.push(move head)
@@ -163,6 +169,17 @@ impl Whole {
         if row == NONE { return false }
         if self.options.overflow == Overflow.Stop { return !self.is_in_std(row) }
         self.all.name(self.p.checked_program.heads.decls.rows[checked row.to_usize()].name).find("wrapping_").is_none()
+    }
+
+    fn find_versions(inout self) {
+        if self.options.is_host { return }
+        for unit in 0..self.unit_count().wrapping_to_u32() {
+            let row = self.row_of(unit)
+            if row == NONE || self.unit(unit).inner != NONE { continue }
+            let which = versions.of_row(self.p.checked_program.heads, self.s, row, self.options.can)
+            if which != 0 { let _ = self.versions.insert(unit, which) }
+        }
+        self.layouts.has_versions = !self.versions.is_empty()
     }
 
     fn find_own(inout self) {

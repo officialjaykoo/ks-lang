@@ -287,13 +287,18 @@ fn ty_leaf_scalar_count(ty: &Ty, layouts: &Layouts<'_>) -> u32 {
 /// pointer instead of returning the value directly in registers.
 pub(super) fn ty_uses_sret(ty: &Ty, layouts: &Layouts<'_>) -> bool {
     if !ty.is_aggregate() {
-        return false;
+        return goes_by_pointer(ty, layouts);
     }
     let (size, _) = ty_abi_size_align(ty, layouts);
     if size > MAX_REG_RET_BYTES {
         return true;
     }
     ty_leaf_scalar_count(ty, layouts) > MAX_REG_RET_SCALARS
+}
+
+/// Whether a KS function gets a parameter of this type as a pointer, without `inout`.
+pub(super) fn goes_by_pointer(ty: &Ty, layouts: &Layouts<'_>) -> bool {
+    ty.is_aggregate() || (layouts.vectors_by_pointer.get() && matches!(ty, Ty::Simd { .. } | Ty::Mask { .. }))
 }
 
 /// Single source of truth for whether `f` uses a hidden `sret` output pointer.

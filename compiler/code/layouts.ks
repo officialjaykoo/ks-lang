@@ -96,6 +96,8 @@ pub type Layouts {
     niches: List[Option[Niche]],
     pub pieces: List[Piece],
     is_done: List[bool],
+    // The program has functions with versions: see `versions.ks`.
+    pub has_versions: bool,
 }
 
 // What the layout of a variant needs to know of a field.
@@ -166,7 +168,7 @@ impl Layouts {
     pub fn of(p: Program, s: Sources) -> Layouts {
         let count = p.known.marks.len()
         let none = Layout(size: 0, align: 1, natural: 1, scalars: 0, tag: NONE, first_piece: 0, piece_count: 0)
-        var made = Layouts(all: List[Layout].filled(count, none), offsets: List[u32].filled(p.known.parts.len(), 0), tags: List.new(), niches: List.new(), pieces: List.new(), is_done: List[bool].filled(count, false))
+        var made = Layouts(all: List[Layout].filled(count, none), offsets: List[u32].filled(p.known.parts.len(), 0), tags: List.new(), niches: List.new(), pieces: List.new(), is_done: List[bool].filled(count, false), has_versions: false)
         for ty in 0..count.wrapping_to_u32() {
             if !p.has(ty, known.HAS_PARAM | known.IS_UNKNOWN) && !p.checked_program.heads.is_value_id(ty) { let _ = made.layout(p, s, ty) }
         }
@@ -195,10 +197,18 @@ impl Layouts {
         self.tags[checked self.all[checked ty.to_usize()].tag.to_usize()]
     }
 
+    // Whether a function gets it as a pointer, also without `inout`.
+    pub fn goes_by_pointer(self, p: Program, ty: u32) -> bool {
+        if p.has(ty, known.IS_AGGREGATE) { return true }
+        let kind = p.checked_program.heads.pool.item(ty).kind
+        self.has_versions && (kind == Kind.Simd || kind == Kind.Mask)
+    }
+
     // Whether a function gives it by memory of the caller.
     pub fn is_returned_in_memory(self, p: Program, ty: u32) -> bool {
         let of = self.all[checked ty.to_usize()]
-        p.has(ty, known.IS_AGGREGATE) && (of.size > target.MOST_RETURNED || of.scalars > target.MOST_RETURNED_NUMBERS)
+        if !p.has(ty, known.IS_AGGREGATE) { return self.goes_by_pointer(p, ty) }
+        (of.size > target.MOST_RETURNED || of.scalars > target.MOST_RETURNED_NUMBERS)
     }
 
     // No value contains itself (E0061), so this ends.

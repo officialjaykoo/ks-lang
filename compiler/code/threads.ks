@@ -9,6 +9,7 @@ use check.types.Kind
 use code.calls
 use code.constants
 use code.calls.without_comma
+use code.links
 use code.text
 use code.text.I1
 use code.text.I32
@@ -44,11 +45,12 @@ pub type Later {
     pub kind: LaterKind,
     pub a: u32,
     pub b: u32,
+    pub version: u32,
 }
 
 impl Writer {
     fn later(inout self, kind: LaterKind, a: u32, b: u32) {
-        let made = Later(kind: kind, a: a, b: b)
+        let made = Later(kind: kind, a: a, b: b, version: self.version)
         if !self.text.later.iter().any(fn(other) => other == made) { self.text.later.push(move made) }
     }
 
@@ -75,7 +77,7 @@ impl Writer {
             if ins.b == NONE { self.start_thread(w, ins, unit, ty, env) } else {
                 self.later(LaterKind.Scoped, unit, ty)
                 let number = self.text.number_of(unit)
-                let handle = self.call(I64, "@__ks_thread_spawn", f"ptr @scoped{number}, ptr {env}".to_string().as_str())
+                let handle = self.call(I64, "@__ks_thread_spawn", f"ptr @scoped{number}{links.mark_of(self.version)}, ptr {env}".to_string().as_str())
                 let scope = self.address(w, form.number_of(ins.b))
                 let _ = self.call_own(w, names.PUSH_HANDLE, f"ptr {scope}, i64 {handle}".to_string().as_str())
             }
@@ -95,7 +97,7 @@ impl Writer {
         let third = self.behind(all, 16)
         self.store(I64, cell, third, 8)
         let number = self.text.number_of(unit)
-        let handle = self.call(I64, "@__ks_thread_spawn", f"ptr @thread{number}, ptr {all}".to_string().as_str())
+        let handle = self.call(I64, "@__ks_thread_spawn", f"ptr @thread{number}{links.mark_of(self.version)}, ptr {all}".to_string().as_str())
         if ins.a == NONE { return }
         let to = self.address(w, ins.a)
         let its = self.type_at(w, ins.a)
@@ -114,7 +116,7 @@ impl Writer {
         let frame = if waits { frame_in_task(w, unit, ty) } else { 0 }
         let size = if waits { frame + w.plan(unit).size } else { w.layouts.size(ty) }
         let number = self.text.number_of(unit)
-        let task = self.call_own(w, calls.TASK_NEW, f"i64 {group}, i64 {size}, i64 ptrtoint (ptr @task{number} to i64)".to_string().as_str())
+        let task = self.call_own(w, calls.TASK_NEW, f"i64 {group}, i64 {size}, i64 ptrtoint (ptr @task{number}{links.mark_of(self.version)} to i64)".to_string().as_str())
         let at = self.convert("inttoptr", I64, task, PTR)
         self.store_operand(w, at, closure)
         if waits {
@@ -169,7 +171,7 @@ impl Writer {
         self.later(LaterKind.Part, kernel, join)
         if join == NONE {
             let number = self.text.number_of(kernel)
-            let _ = self.call_own(w, calls.PAR_FOR, f"i64 {start}, i64 {last}, i64 {grain}, i64 ptrtoint (ptr @part{number} to i64), i64 {self.number_of_address(env)}".to_string().as_str())
+            let _ = self.call_own(w, calls.PAR_FOR, f"i64 {start}, i64 {last}, i64 {grain}, i64 ptrtoint (ptr @part{number}{links.mark_of(self.version)} to i64), i64 {self.number_of_address(env)}".to_string().as_str())
             return self.jump(self.number(w, ins.c))
         }
         self.later(LaterKind.Join, join, NONE)
@@ -185,14 +187,14 @@ impl Writer {
         let (a, b) = (self.number_of_address(both), self.number_of_address(sum))
         let number = self.text.number_of(kernel)
         let joined = self.text.number_of(join)
-        let _ = self.call_own(w, calls.PAR_REDUCE, f"i64 {start}, i64 {last}, i64 {grain}, i64 ptrtoint (ptr @part{number} to i64), i64 ptrtoint (ptr @join{joined} to i64), i64 {a}, i64 {b}, i64 {w.layouts.size(sum_ty)}, i64 {w.layouts.align(sum_ty)}".to_string().as_str())
+        let _ = self.call_own(w, calls.PAR_REDUCE, f"i64 {start}, i64 {last}, i64 {grain}, i64 ptrtoint (ptr @part{number}{links.mark_of(self.version)} to i64), i64 ptrtoint (ptr @join{joined}{links.mark_of(self.version)} to i64), i64 {a}, i64 {b}, i64 {w.layouts.size(sum_ty)}, i64 {w.layouts.align(sum_ty)}".to_string().as_str())
         // The first value counts once, whatever parts there were.
         let ran = self.two("icmp ne", I64, start, last)
         let (yes, behind) = (self.new_label(), self.new_label())
         self.branch(ran, yes, behind)
         self.begin(yes)
         let number = self.text.number_of(join)
-        self.body.write_format(f"  call void @join{number}(ptr {first}, ptr {sum})\n")
+        self.body.write_format(f"  call void @join{number}{links.mark_of(self.version)}(ptr {first}, ptr {sum})\n")
         self.go(behind)
         self.begin(behind)
         if ins.a != NONE {
@@ -210,6 +212,7 @@ impl Writer {
 
     pub fn write_later(inout self, w: Whole, of: Later) {
         self.start()
+        self.version = of.version
         self.unit = of.a
         let number = self.text.number_of(of.a)
         self.u = w.unit(of.a)
@@ -218,35 +221,35 @@ impl Writer {
         match of.kind {
             LaterKind.Thread => {
                 self.run_thread(w, of.a, of.b, first)
-                self.close(I32, f"@thread{number}(ptr {first})".to_string().as_str())
+                self.close(I32, f"@thread{number}{links.mark_of(self.version)}(ptr {first})".to_string().as_str())
             }
             LaterKind.Scoped => {
                 let name = self.named(w, of.a)
                 self.body.write_format(f"  call void {name}(ptr {first})\n")
                 self.free_value(w, of.b, first)
                 self.body.push_str("  ret i32 0\n")
-                self.close(I32, f"@scoped{number}(ptr {first})".to_string().as_str())
+                self.close(I32, f"@scoped{number}{links.mark_of(self.version)}(ptr {first})".to_string().as_str())
             }
             LaterKind.Task => {
                 self.run_task(w, of.a, of.b, first, second)
-                self.close(I1, f"@task{number}(ptr {first}, ptr {second})".to_string().as_str())
+                self.close(I1, f"@task{number}{links.mark_of(self.version)}(ptr {first}, ptr {second})".to_string().as_str())
             }
             LaterKind.Part => self.run_part(w, of.a, of.b),
             LaterKind.Join => {
                 let ty = w.param(of.a, 1).0
                 let name = self.named(w, of.a)
-                if w.p.has(ty, known.IS_AGGREGATE) { self.body.write_format(f"  call void {name}(ptr {first}, ptr {second})\n") } else {
+                if w.layouts.goes_by_pointer(w.p, ty) { self.body.write_format(f"  call void {name}(ptr {first}, ptr {second})\n") } else {
                     let value = self.load_type(w, ty, second)
                     self.body.write_format(f"  call void {name}(ptr {first}, {self.text.word(w, ty)} {value})\n")
                 }
                 self.body.push_str("  ret void\n")
-                self.close(VOID, f"@join{number}(ptr {first}, ptr {second})".to_string().as_str())
+                self.close(VOID, f"@join{number}{links.mark_of(self.version)}(ptr {first}, ptr {second})".to_string().as_str())
             }
         }
     }
 
     fn close(inout self, word: Word, head: Str) {
-        self.text.out.write_format(f"define private {word} {head} nounwind #0 {{\nentry:\n{self.entry}  br label %start\nstart:\n{self.body}{self.tail}}}\n\n")
+        self.text.out.write_format(f"define private {word} {head} nounwind #{self.group()} {{\nentry:\n{self.entry}  br label %start\nstart:\n{self.body}{self.tail}}}\n\n")
     }
 
     // Calls a closure whose captures are at `env`, and writes the result to `to`.
@@ -310,7 +313,7 @@ impl Writer {
     // Calls the kernel with a part of the range, and the captures out of memory.
     fn captured_constant(inout self, w: Whole, kernel: u32, number: u32, ty: u32) -> Option[Value] {
         match w.captured.get(kernel.to_u64() << 32 | number.to_u64()) {
-            Some(at) => if w.p.has(ty, known.IS_AGGREGATE) { None } else { self.short(w, constants.of(w, at), ty) },
+            Some(at) => if w.layouts.goes_by_pointer(w.p, ty) { None } else { self.short(w, constants.of(w, at), ty) },
             None => None,
         }
     }
@@ -320,7 +323,7 @@ impl Writer {
         let count = self.u.params - 2 - (if joins { 2u32 } else { 0 })
         let (offsets, _, _) = captures_of(w, kernel, count)
         let sum_ty = if joins { w.param(join, 0).0 } else { NONE }
-        let gives_fields = joins && w.p.has(sum_ty, known.IS_AGGREGATE)
+        let gives_fields = joins && w.layouts.goes_by_pointer(w.p, sum_ty)
         var env = text.value(ValueKind.Param, 2)
         var first = text.POISON
         if joins {
@@ -340,6 +343,10 @@ impl Writer {
             }
             let place = self.behind(env, offsets[checked i.to_usize()])
             if flags & form.IS_INOUT == 0 && !w.p.has(ty, known.IS_AGGREGATE) {
+                if w.layouts.goes_by_pointer(w.p, ty) {
+                    args.write_format(f"ptr {place}, ")
+                    continue
+                }
                 let value = self.load_type(w, ty, place)
                 args.write_format(f"{self.text.word(w, ty)} {value}, ")
                 continue
@@ -369,7 +376,7 @@ impl Writer {
         self.body.write_format(f"  call void {name}({without_comma(args)})\n  ret void\n")
         let more = if joins { ", ptr %a3" } else { "" }
         let number = self.text.number_of(kernel)
-        self.close(VOID, f"@part{number}(i64 %a0, i64 %a1, ptr %a2{more})".to_string().as_str())
+        self.close(VOID, f"@part{number}{links.mark_of(self.version)}(i64 %a0, i64 %a1, ptr %a2{more})".to_string().as_str())
     }
 }
 

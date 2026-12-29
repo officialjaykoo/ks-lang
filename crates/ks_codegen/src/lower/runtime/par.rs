@@ -42,6 +42,10 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             let llvm_fi = self.struct_field_indices[env_struct_id][ci];
             let fptr = self.builder.build_struct_gep(env_st, p_env, llvm_fi, "cf").map_err(b_err)?;
             if !matches!(param.conv, ParamConv::Inout) && !param.ty.is_aggregate() {
+                if super::types::goes_by_pointer(&param.ty, self.layouts) {
+                    kargs.push(fptr.into());
+                    continue;
+                }
                 kargs.push(self.builder.build_load(self.lower_ty(fty), fptr, "cv").map_err(b_err)?.into());
                 continue;
             }
@@ -123,7 +127,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 kargs.push(p_lo.into());
                 kargs.push(p_hi.into());
                 self.push_captures(&mut kargs, p_env, env_struct_id, kernel_fn_id, num_caps, !aty.is_aggregate())?;
-                if aty.is_aggregate() {
+                if super::types::goes_by_pointer(aty, self.layouts) {
                     kargs.push(p_init.into());
                 } else {
                     let iv = self.builder.build_load(acc_llvm_ty, p_init, "iv").map_err(b_err)?;
@@ -159,7 +163,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 self.builder.position_at_end(entry);
                 let p_dst = f.get_nth_param(0).unwrap().into_pointer_value();
                 let p_src = f.get_nth_param(1).unwrap().into_pointer_value();
-                let src_arg: BasicMetadataValueEnum<'ctx> = if aty.is_aggregate() {
+                let src_arg: BasicMetadataValueEnum<'ctx> = if super::types::goes_by_pointer(aty, self.layouts) {
                     p_src.into()
                 } else {
                     self.builder.build_load(acc_llvm_ty, p_src, "sv").map_err(b_err)?.into()

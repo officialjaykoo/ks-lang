@@ -629,3 +629,57 @@ fn main() {
         assert_eq!(outer_logs, 1, "mv_outer must resolve exactly once:\n{stdout}");
     });
 }
+
+/// A version for AVX2 and a function without it do not agree in which registers a large vector is.
+#[test]
+fn vectors_go_between_versions_and_other_functions() {
+    let src = r#"
+fn helper(a: Simd[f64, 4], b: Simd[f64, 4], n: i64) -> Simd[f64, 4] {
+    if n > 5 { return helper(b, a, n - 1) + helper(a, b, n - 2) }
+    if n > 0 { return helper(b, a, n - 2) + a }
+    a * b + a
+}
+fn picks(m: Mask[f64, 4], a: Simd[f64, 4], n: i64) -> Simd[f64, 4] {
+    if n > 0 { return picks(m, a + a, n - 1) }
+    m.select(a, Simd[f64, 4].splat(0.5))
+}
+fn sum(r: Simd[f64, 4]) -> f64 { r.get(0) * 1000.0 + r.get(1) * 100.0 + r.get(2) * 10.0 + r.get(3) }
+type Pair { a: Simd[f64, 4], n: i64 }
+@multiversion(avx2, avx512)
+fn go(xs: List[f64], n: i64, f: Box[fn(Simd[f64, 4], i64) -> Simd[f64, 4]]) -> f64 {
+    let v = Simd[f64, 4].load(xs, checked 0usize)
+    let own: Box[fn(Simd[f64, 4]) -> Simd[f64, 4]] = Box.new(move fn(x: Simd[f64, 4]) -> Simd[f64, 4] => x * x)
+    let made = own(f(v, n))
+    var out: Array[f64, 64] = Array.filled(0.0)
+    par for(grain: 4) i in 0..64 { out[i] = sum(helper(v, made, 3)) + i.to_f64() }
+    var most = Option[Pair].None
+    if n > 3 { most = Some(Pair(a: picks(v > Simd[f64, 4].splat(2.0), v, n), n: n)) }
+    let last = match most { Some(p) => sum(p.a) + p.n.to_f64(), None => 0.0 }
+    sum(helper(v, v + v, n)) + sum(made) + out[63] + last
+}
+@multiversion(avx2)
+fn twice(a: Simd[f64, 4], m: Mask[f64, 4]) -> Mask[f64, 4] { (a + a > Simd[f64, 4].splat(5.0)) & m }
+@multiversion(avx2)
+fn small(a: i32, b: Str) -> Option[i32] { if b.is_empty() { None } else { Some(a * 2) } }
+fn main() {
+    let io = BlockingIo.new()
+    var xs = List[f64].new()
+    for i in 0..4 { xs.push((i + 1).to_f64()) }
+    let k = Simd[f64, 4].splat(xs[checked 2])
+    let v = go(xs, 7, Box.new(move fn(x: Simd[f64, 4], n: i64) -> Simd[f64, 4] => helper(x, x + x, n)))
+    let v2 = go(xs, 2, Box.new(move fn(x: Simd[f64, 4], n: i64) -> Simd[f64, 4] => x + x))
+    let m = twice(k, Simd[f64, 4].load(xs, checked 0usize) > Simd[f64, 4].splat(1.5))
+    let (one, two) = (small(4, "a").unwrap_or(1), small(4, "").unwrap_or(1))
+    io.println(f"{v} {v2} {m.to_bitmask()} {one} {two}")
+}
+"#;
+    for cpu in ["native", "x86-64", "x86-64-v3"] {
+        with_temp_ks("vectors", src, |src_path, exe_path| {
+            let cpu = format!("--target-cpu={cpu}");
+            let build = run_ksc(&["build", &cpu, src_path.to_str().unwrap(), "-o", exe_path.to_str().unwrap()]);
+            assert!(build.status.success(), "{cpu}: {}", String::from_utf8_lossy(&build.stderr));
+            let run = Command::new(exe_path).output().expect("run");
+            assert_eq!(String::from_utf8_lossy(&run.stdout), "3682680 29829 14 8 1\n", "{cpu}: {}", run.status);
+        });
+    }
+}

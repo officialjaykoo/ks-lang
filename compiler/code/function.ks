@@ -55,6 +55,12 @@ enum Read {
 impl Writer {
     pub fn function(inout self, w: Whole, unit: u32) {
         if waits.does_wait(w, unit) { return self.waiting_function(w, unit) }
+        if self.version == 0 {
+            match w.versions.get(unit) {
+                Some(which) => return self.write_versions(w, unit, which),
+                None => {}
+            }
+        }
         self.start()
         self.unit = unit
         self.stops_overflow = w.stops_overflow(unit)
@@ -64,11 +70,12 @@ impl Writer {
         let head = w.head(unit)
         let result = w.result(unit)
         let word = self.word_given(w, unit)
-        let name = self.named(w, unit)
+        let name = if self.version == 0 { self.named(w, unit) } else { text.version(self.text.number_of(unit), self.version) }
         // The result of `__alloc` and of those that it calls is new memory.
         let is_new = head.row != NONE && w.is_in_std(head.row) && w.unit(unit).inner == NONE && w.all.name(w.p.checked_program.heads.decls.rows[checked head.row.to_usize()].name).starts_with("__alloc")
         let attribute = if is_new { "noalias " } else { "" }
-        var line = f"define {links.linkage(w, unit)} {attribute}{word} {name}({self.parameters(w, unit)}) nounwind".to_string()
+        let linkage = if self.version == 0 { links.linkage(w, unit) } else { "private" }
+        var line = f"define {linkage} {attribute}{word} {name}({self.parameters(w, unit)}) nounwind".to_string()
         // The memory of each local. The result comes first, and then the parameters.
         for local in 0..self.u.locals.count {
             let of = w.lists(unit).local(self.u, local)
@@ -76,7 +83,7 @@ impl Writer {
             let slot = text.value(ValueKind.Local, local)
             if of.flags & form.IS_PARAM != 0 {
                 let param = text.value(ValueKind.Param, local - 1)
-                let is_pointer = of.flags & form.IS_INOUT != 0 || w.p.has(ty, known.IS_AGGREGATE)
+                let is_pointer = of.flags & form.IS_INOUT != 0 || w.layouts.goes_by_pointer(w.p, ty)
                 let its = if is_pointer { PTR } else { self.text.word(w, ty) }
                 self.homes.push(Home(at: if is_pointer { param } else { slot }, is_lent: false))
                 if !is_pointer {
@@ -104,9 +111,9 @@ impl Writer {
             self.body.push_str("ret:\n")
             self.write_return(w)
         }
-        if head.is_cold { line.push_str(" cold noinline") } else if head.is_never_inline || w.modules.stays[checked unit.to_usize()] { line.push_str(" noinline") }
+        if head.is_cold { line.push_str(" cold noinline") } else if (self.version != 0 && self.u.inner == NONE) || head.is_never_inline || w.modules.stays[checked unit.to_usize()] { line.push_str(" noinline") }
         if head.is_always_inline { line.push_str(" alwaysinline") }
-        self.text.out.write_format(f"{line} #0 {{\nentry:\n{self.entry}  br label %b0\n{self.body}{self.tail}}}\n\n")
+        self.text.out.write_format(f"{line} #{self.group()} {{\nentry:\n{self.entry}  br label %b0\n{self.body}{self.tail}}}\n\n")
         if head.is_export && w.modules.module_of[checked unit.to_usize()] == self.module { self.export(w, unit) }
     }
 
@@ -137,7 +144,7 @@ impl Writer {
         let waits = waits.does_wait(w, unit)
         for number in 0..w.unit(unit).params {
             let (ty, flags) = w.param(unit, number)
-            let word = if flags & form.IS_INOUT != 0 || w.p.has(ty, known.IS_AGGREGATE) { PTR } else { self.text.word(w, ty) }
+            let word = if flags & form.IS_INOUT != 0 || w.layouts.goes_by_pointer(w.p, ty) { PTR } else { self.text.word(w, ty) }
             let facts = if waits { "" } else { fact_words(w, unit, number) }
             line.write_format(f", {word} {facts}%a{number}")
         }

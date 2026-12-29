@@ -31,7 +31,7 @@ pub fn module_text(w: Whole, number: u32, inout open: List[String]) -> String {
         before.push_str(runtime.start(false).as_str())
     }
     // Each can ask for more of all of them.
-    var (units, later, drops) = (0usize, 0usize, 0usize)
+    var (units, later, versions, drops) = (0usize, 0usize, 0usize, 0usize)
     loop {
         if units < writer.text.units.len() {
             let unit = writer.text.units[units]
@@ -40,7 +40,14 @@ pub fn module_text(w: Whole, number: u32, inout open: List[String]) -> String {
         } else if later < writer.text.later.len() {
             let of = writer.text.later[later]
             writer.write_later(w, of)
+            writer.version = 0
             later += 1
+        } else if versions < writer.text.versions.len() {
+            let (unit, version) = writer.text.versions[versions]
+            writer.version = version
+            writer.function(w, unit)
+            writer.version = 0
+            versions += 1
         } else if drops < writer.text.box_drops.len() {
             let ty = writer.text.box_drops[drops]
             writer.drop_box(w, drops, ty)
@@ -58,6 +65,10 @@ pub fn module_text(w: Whole, number: u32, inout open: List[String]) -> String {
         for of in [("__ks_stdin", text.STDIN), ("__ks_sched_state", text.SCHEDULER)][..] { writer.text.define_variable(of.0, of.1) }
     }
     before.write_format(f"attributes #0 = {{ \"target-cpu\"=\"{w.options.cpu}\" \"target-features\"=\"{w.options.features}\" }}\n")
+    if writer.text.asks_cpu {
+        before.push_str(target.ASK_CPU)
+        for (i, of) in target.VERSIONS[..].iter().enumerate() { before.write_format(f"attributes #{i + 1} = {{ \"target-cpu\"=\"{w.options.cpu}\" \"target-features\"=\"{of.features}\" }}\n") }
+    }
     if is_main { before.push_str(target.MANIFEST) }
     let made = writer.text.whole(before.as_str())
     if w.options.is_named { with_names(w, writer, made) } else { made }

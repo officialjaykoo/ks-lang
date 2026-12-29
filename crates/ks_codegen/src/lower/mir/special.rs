@@ -54,7 +54,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 let call_fn = &self.mir.functions[cls.call_fn_id];
                 let elem_param = &call_fn.params[1];
                 let elem_arg: BasicMetadataValueEnum<'ctx> =
-                    if matches!(elem_param.conv, ParamConv::Inout) || elem_param.ty.is_aggregate() {
+                    if matches!(elem_param.conv, ParamConv::Inout) || super::types::goes_by_pointer(&elem_param.ty, self.layouts) {
                         data_ptr.into()
                     } else {
                         let elem_llvm_ty = self.lower_ty(&elem_param.ty);
@@ -141,7 +141,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                             self.build_entry_alloca_for_ty(&Ty::Struct(cls.env_struct_id), "rc.env")?;
                         self.store_operand(env_alloca, env, frame)?;
 
-                        let arg1: BasicMetadataValueEnum<'ctx> = if inner_ty.is_aggregate() {
+                        let arg1: BasicMetadataValueEnum<'ctx> = if super::types::goes_by_pointer(inner_ty, self.layouts) {
                             data_ptr.into()
                         } else {
                             self.builder
@@ -411,7 +411,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         self.build_entry_alloca_for_ty(&Ty::Struct(cls.env_struct_id), "addr.env")?;
                     self.store_operand(env_alloca, env, frame)?;
                     let arg1: BasicMetadataValueEnum<'ctx> =
-                        if is_inout || inner_ty.is_aggregate() {
+                        if is_inout || super::types::goes_by_pointer(inner_ty, self.layouts) {
                             data_ptr.into()
                         } else {
                             self.builder
@@ -458,7 +458,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         self.build_entry_alloca_for_ty(&Ty::Struct(cls.env_struct_id), "addr.env")?;
                     self.store_operand(env_alloca, env, frame)?;
                     let arg1: BasicMetadataValueEnum<'ctx> =
-                        if is_inout || inner_ty.is_aggregate() {
+                        if is_inout || super::types::goes_by_pointer(inner_ty, self.layouts) {
                             data_ptr.into()
                         } else {
                             self.builder

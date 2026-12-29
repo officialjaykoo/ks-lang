@@ -90,6 +90,11 @@ pub fn value(kind: ValueKind, number: u32) -> Value {
     Value(kind: kind, low: number.to_u64(), high: 0)
 }
 
+// A function of this module in one of its versions.
+pub fn version(number: u32, of: u32) -> Value {
+    Value(kind: ValueKind.Function, low: number.to_u64(), high: links.VERSION + of.to_u64())
+}
+
 pub fn int(number: i64) -> Value {
     Value(kind: ValueKind.Int, low: number.wrapping_to_u64(), high: if number < 0 { 0xFFFF_FFFF_FFFF_FFFF } else { 0 })
 }
@@ -131,7 +136,7 @@ impl Show for Value {
             ValueKind.Zero => buf.push_str("zeroinitializer"),
             ValueKind.Poison => buf.push_str("poison"),
             ValueKind.Function => {
-                if self.high == links.OWN { buf.write_format(f"@f{self.low}") } else if self.high == links.SHARED { buf.write_format(f"@g{self.low:016x}") } else if self.high == links.OWN_WAITING { buf.write_format(f"@p{self.low}") } else { buf.write_format(f"@w{self.low:016x}") }
+                if self.high >= links.VERSION { buf.write_format(f"@f{self.low}{links.mark_of((self.high - links.VERSION).wrapping_to_u32())}") } else if self.high == links.OWN { buf.write_format(f"@f{self.low}") } else if self.high == links.SHARED { buf.write_format(f"@g{self.low:016x}") } else if self.high == links.OWN_WAITING { buf.write_format(f"@p{self.low}") } else { buf.write_format(f"@w{self.low:016x}") }
             }
             ValueKind.Constant => buf.write_format(f"@c{self.low}"),
             ValueKind.Text => buf.write_format(f"{{ ptr @s{self.low}, i64 {self.high} }}"),
@@ -175,10 +180,14 @@ pub type Text {
     // The units that this module writes, and their numbers in it: see `links.ks`.
     pub units: List[u32],
     pub needed: Set[u32],
+    // The closures and kernels in functions with versions, and their versions.
+    pub versions: List[(u32, u32)],
     pub numbers: Map[u32, u32],
     // Whether the variables of the runtime are in another module, and whether this one has them for others.
     pub is_part: bool,
     pub has_all: bool,
+    // Whether a function asks which CPU it runs on.
+    pub asks_cpu: bool,
 }
 
 // The variables of the runtime.
@@ -193,7 +202,7 @@ impl Text {
     pub fn new() -> Text {
         var made = Text(
             out: String.new(), globals: String.new(), definitions: String.new(), words: List.new(), word_count: WORD_COUNT, vectors: Map.new(), others: Map.new(), texts: Map.new(), constants: Map.new(),
-            declared: Set.new(), declarations: String.new(), metadata: String.new(), metadata_count: 0, known_metadata: Map.new(), box_drops: List.new(), later: List.new(), units: List.new(), needed: Set.new(), numbers: Map.new(), is_part: false, has_all: false,
+            declared: Set.new(), declarations: String.new(), metadata: String.new(), metadata_count: 0, known_metadata: Map.new(), box_drops: List.new(), later: List.new(), units: List.new(), needed: Set.new(), versions: List.new(), numbers: Map.new(), is_part: false, has_all: false, asks_cpu: false,
         )
         for lines in [runtime.DECLARED, target.DECLARED][..] { for line in lines.split("\n") { if !line.is_empty() { made.declare(line) } } }
         let _ = made.node("!\"branch_weights\", i32 2000, i32 1")

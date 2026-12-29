@@ -395,7 +395,7 @@ impl Writer {
             self.body.write_format(f"  {bits} = bitcast <16 x i1> {same} to i16\n")
             self.convert("zext", text.I16, bits, I32)
         } else if name == "__simd_has_avx2" {
-            text.flag(w.options.can.has_avx2)
+            text.flag(self.can(w).has_avx2)
         } else if name == "__count_alloc" {
             self.count(w, "__ks_alloc_calls")
         } else if name == "__count_dealloc" {

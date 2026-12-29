@@ -66,7 +66,7 @@ fn put(inout size: u32, inout align: u32, its_size: u32, its_align: u32) -> u32 
 // Whether a local has the address of its value.
 fn is_pointer(w: Whole, unit: u32, local: u32) -> bool {
     let of = w.lists(unit).local(w.unit(unit), local)
-    of.flags & form.IS_LENT != 0 || (of.flags & form.IS_PARAM != 0 && (of.flags & form.IS_INOUT != 0 || w.p.has(w.lists(unit).ty(w.unit(unit), of.ty), known.IS_AGGREGATE)))
+    of.flags & form.IS_LENT != 0 || (of.flags & form.IS_PARAM != 0 && (of.flags & form.IS_INOUT != 0 || w.layouts.goes_by_pointer(w.p, w.lists(unit).ty(w.unit(unit), of.ty))))
 }
 
 fn shape(w: Whole, unit: u32, local: u32) -> (u32, u32) {
@@ -78,7 +78,7 @@ fn shape(w: Whole, unit: u32, local: u32) -> (u32, u32) {
 // Whether an argument has to be in memory that lasts: a copy of a value that the callee gets for its own. What is lent stays where it is.
 fn needs_memory(w: Whole, callee: u32, number: u32, operand: u32) -> bool {
     let (ty, flags) = w.param(callee, number)
-    w.p.has(ty, known.IS_AGGREGATE) && flags & form.IS_INOUT == 0 && form.kind_of(operand) != form.INOUT && flags & (form.IS_MOVE | form.IS_VAR) != 0
+    w.layouts.goes_by_pointer(w.p, ty) && flags & form.IS_INOUT == 0 && form.kind_of(operand) != form.INOUT && flags & (form.IS_MOVE | form.IS_VAR) != 0
 }
 
 // Those of a unit and all that it calls. No unit that waits calls itself.

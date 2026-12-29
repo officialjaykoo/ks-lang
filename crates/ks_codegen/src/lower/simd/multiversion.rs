@@ -12,7 +12,6 @@ use ks_syntax::ParamConv;
 
 use crate::{CodegenError, TargetCpu};
 
-use super::super::alias_facts;
 use super::{b_err, add_param_attrs, types, Lowerer};
 
 /// x86-64-v3 feature set (AVX2 + FMA + BMI1/2 + F16C + LZCNT + MOVBE + POPCNT + SSE4.2).
@@ -31,8 +30,9 @@ pub(in crate::lower) struct MvCloneCtx {
     pub(in crate::lower) has_avx2: bool,
 }
 
-pub(in crate::lower) fn is_simd_or_mask(ty: &Ty) -> bool {
-    matches!(ty, Ty::Simd { .. } | Ty::Mask { .. })
+/// Whether a program has functions with versions above `target_cpu`.
+pub(crate) fn has_versions(mir: &ks_mir::MirModule, target_cpu: TargetCpu) -> bool {
+    mir.multiversion_fns.iter().any(|m| !active_mv_targets(&m.targets, target_cpu, cfg!(target_arch = "x86_64")).is_empty())
 }
 
 /// Returns the runtime-dispatched feature sets needed above `target_cpu` in priority order
@@ -59,12 +59,10 @@ pub(in crate::lower) fn active_mv_targets(
 fn build_fn_type<'ctx>(
     lowerer: &Lowerer<'_, 'ctx>,
     f: &MirFn,
-    indirect_vec: bool,
 ) -> (FunctionType<'ctx>, bool) {
     let ctx = lowerer.ctx;
     let ptr_t = ctx.ptr_type(AddressSpace::default());
-    let has_sret = types::fn_uses_sret(f, lowerer.layouts)
-        || (indirect_vec && !f.is_c_abi && is_simd_or_mask(&f.ret_ty));
+    let has_sret = types::fn_uses_sret(f, lowerer.layouts);
     let mut param_tys: Vec<BasicMetadataTypeEnum<'ctx>> =
         Vec::with_capacity(f.params.len() + usize::from(has_sret));
     if has_sret {
@@ -73,8 +71,7 @@ fn build_fn_type<'ctx>(
     for p in &f.params {
         if !f.is_c_abi
             && (matches!(p.conv, ParamConv::Inout)
-                || p.ty.is_aggregate()
-                || (indirect_vec && is_simd_or_mask(&p.ty)))
+                || types::goes_by_pointer(&p.ty, lowerer.layouts))
         {
             param_tys.push(ptr_t.into());
         } else {
@@ -94,32 +91,13 @@ fn copy_ks_fn_param_attrs<'ctx>(
     f: &MirFn,
     fn_val: FunctionValue<'ctx>,
     has_sret: bool,
-    indirect_vec: bool,
 ) {
-    let noalias_id = Attribute::get_named_enum_kind_id("noalias");
-    let readonly_id = Attribute::get_named_enum_kind_id("readonly");
     let nounwind_id = Attribute::get_named_enum_kind_id("nounwind");
     fn_val.add_attribute(
         AttributeLoc::Function,
         ctx.create_enum_attribute(nounwind_id, 0),
     );
     add_param_attrs(ctx, f, fn_val, has_sret);
-    if !f.is_c_abi && f.export_name.is_none() {
-        let p_off = u32::from(has_sret);
-        for (i, p) in f.params.iter().enumerate() {
-            let pidx = i as u32 + p_off;
-            if indirect_vec && alias_facts() && !matches!(p.conv, ParamConv::Inout) && is_simd_or_mask(&p.ty) {
-                fn_val.add_attribute(
-                    AttributeLoc::Param(pidx),
-                    ctx.create_enum_attribute(noalias_id, 0),
-                );
-                fn_val.add_attribute(
-                    AttributeLoc::Param(pidx),
-                    ctx.create_enum_attribute(readonly_id, 0),
-                );
-            }
-        }
-    }
 }
 
 impl<'a, 'ctx> Lowerer<'a, 'ctx> {
@@ -135,12 +113,12 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             return existing;
         }
         let f = &self.mir.functions[fid];
-        let (fn_ty, has_sret) = build_fn_type(self, f, false);
+        let (fn_ty, has_sret) = build_fn_type(self, f);
         let clone_name = format!("{}.__mv_{}", f.name, mv.suffix);
         let helper_fn = self
             .module
             .add_function(&clone_name, fn_ty, Some(Linkage::Private));
-        copy_ks_fn_param_attrs(self.ctx, f, helper_fn, has_sret, false);
+        copy_ks_fn_param_attrs(self.ctx, f, helper_fn, has_sret);
         helper_fn.add_attribute(
             AttributeLoc::Function,
             self.ctx.create_string_attribute("target-cpu", &mv.cpu),
@@ -185,7 +163,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             let clone_name = helper_fn.get_name().to_string_lossy().into_owned();
             self.has_avx2 = mv_ctx.has_avx2;
             self.cur_mv_clone = Some(mv_ctx);
-            self.lower_mir_fn_with_opts(f, &f.body, helper_fn, Some(&clone_name), false)?;
+            self.lower_mir_fn_with_opts(f, &f.body, helper_fn, Some(&clone_name))?;
         }
         self.has_avx2 = saved_has_avx2;
         self.cur_mv_clone = saved_mv;
@@ -561,14 +539,7 @@ pub(in crate::lower) fn lower_multiversion_fn<'a, 'ctx>(
     let ptr_t = ctx.ptr_type(AddressSpace::default());
     let i32_t = ctx.i32_type();
     let i8_t = ctx.i8_type();
-    // Pass/return Simd & Mask values via aligned pointers across the internal dispatch boundary
-    // so baseline x86-64 (SSE2 ABI) and AVX2/AVX-512 clones never disagree on vector registers.
-    let indirect_vec = !f.is_c_abi
-        && (is_simd_or_mask(&f.ret_ty)
-            || f.params
-                .iter()
-                .any(|p| !matches!(p.conv, ParamConv::Inout) && is_simd_or_mask(&p.ty)));
-    let (fn_ty, has_sret) = build_fn_type(lowerer, f, indirect_vec);
+    let (fn_ty, has_sret) = build_fn_type(lowerer, f);
     let is_void_ret = has_sret || f.ret_ty == Ty::Unit;
     let saved_has_avx2 = lowerer.has_avx2;
     let saved_mv = lowerer.cur_mv_clone.take();
@@ -583,7 +554,7 @@ pub(in crate::lower) fn lower_multiversion_fn<'a, 'ctx>(
         let clone_fn = lowerer
             .module
             .add_function(&clone_name, fn_ty, Some(Linkage::Private));
-        copy_ks_fn_param_attrs(ctx, f, clone_fn, has_sret, indirect_vec);
+        copy_ks_fn_param_attrs(ctx, f, clone_fn, has_sret);
         let noinline_id = Attribute::get_named_enum_kind_id("noinline");
         clone_fn.add_attribute(
             AttributeLoc::Function,
@@ -605,7 +576,7 @@ pub(in crate::lower) fn lower_multiversion_fn<'a, 'ctx>(
             has_avx2: clone_has_avx2,
         });
         let body = &lowerer.mir.functions[fn_id].body;
-        lowerer.lower_mir_fn_with_opts(f, body, clone_fn, Some(&clone_name), indirect_vec)?;
+        lowerer.lower_mir_fn_with_opts(f, body, clone_fn, Some(&clone_name))?;
         lowerer.flush_pending_mv_helpers()?;
         Ok(clone_fn)
     };
@@ -629,7 +600,7 @@ pub(in crate::lower) fn lower_multiversion_fn<'a, 'ctx>(
     let resolve_fn = lowerer
         .module
         .add_function(&resolve_name, fn_ty, Some(Linkage::Private));
-    copy_ks_fn_param_attrs(ctx, f, resolve_fn, has_sret, indirect_vec);
+    copy_ks_fn_param_attrs(ctx, f, resolve_fn, has_sret);
     let cold_id = Attribute::get_named_enum_kind_id("cold");
     let noinline_id = Attribute::get_named_enum_kind_id("noinline");
     resolve_fn.add_attribute(AttributeLoc::Function, ctx.create_enum_attribute(cold_id, 0));
@@ -811,79 +782,18 @@ pub(in crate::lower) fn lower_multiversion_fn<'a, 'ctx>(
             .map_err(b_err)?;
     }
     let fp = fp_val.into_pointer_value();
-    if !indirect_vec {
-        let d_args: Vec<BasicMetadataValueEnum<'ctx>> = dispatcher_fn
-            .get_param_iter()
-            .map(BasicMetadataValueEnum::from)
-            .collect();
-        let d_call = b
-            .build_indirect_call(fn_ty, fp, &d_args, "")
-            .map_err(b_err)?;
-        if is_void_ret {
-            b.build_return(None).map_err(b_err)?;
-        } else {
-            let rv = d_call.try_as_basic_value().basic().unwrap();
-            b.build_return(Some(&rv)).map_err(b_err)?;
-        }
+    let d_args: Vec<BasicMetadataValueEnum<'ctx>> = dispatcher_fn
+        .get_param_iter()
+        .map(BasicMetadataValueEnum::from)
+        .collect();
+    let d_call = b
+        .build_indirect_call(fn_ty, fp, &d_args, "")
+        .map_err(b_err)?;
+    if is_void_ret {
+        b.build_return(None).map_err(b_err)?;
     } else {
-        let ext_has_sret = types::fn_uses_sret(f, lowerer.layouts);
-        let mut d_args: Vec<BasicMetadataValueEnum<'ctx>> =
-            Vec::with_capacity(f.params.len() + usize::from(has_sret));
-        let vec_sret_slot = if !ext_has_sret && is_simd_or_mask(&f.ret_ty) {
-            let ret_llvm_ty = lowerer.lower_ty(&f.ret_ty);
-            let slot = b.build_alloca(ret_llvm_ty, "mv.sret").map_err(b_err)?;
-            let align = lowerer.ty_align(&f.ret_ty) as u32;
-            if align > 1 {
-                if let Some(iv) = slot.as_instruction() {
-                    let _ = iv.set_alignment(align);
-                }
-            }
-            d_args.push(slot.into());
-            Some((slot, ret_llvm_ty, align))
-        } else {
-            if ext_has_sret {
-                d_args.push(dispatcher_fn.get_nth_param(0).unwrap().into());
-            }
-            None
-        };
-        let ext_p_off = u32::from(ext_has_sret);
-        for (i, p) in f.params.iter().enumerate() {
-            let pv = dispatcher_fn.get_nth_param(i as u32 + ext_p_off).unwrap();
-            if !matches!(p.conv, ParamConv::Inout) && is_simd_or_mask(&p.ty) {
-                let p_llvm_ty = lowerer.lower_ty(&p.ty);
-                let slot = b.build_alloca(p_llvm_ty, "mv.varg").map_err(b_err)?;
-                let align = lowerer.ty_align(&p.ty) as u32;
-                if align > 1 {
-                    if let Some(iv) = slot.as_instruction() {
-                        let _ = iv.set_alignment(align);
-                    }
-                }
-                let st = b.build_store(slot, pv).map_err(b_err)?;
-                if align > 1 {
-                    let _ = st.set_alignment(align);
-                }
-                d_args.push(slot.into());
-            } else {
-                d_args.push(pv.into());
-            }
-        }
-        let d_call = b
-            .build_indirect_call(fn_ty, fp, &d_args, "")
-            .map_err(b_err)?;
-        if let Some((slot, ret_llvm_ty, align)) = vec_sret_slot {
-            let rv = b.build_load(ret_llvm_ty, slot, "mv.vret").map_err(b_err)?;
-            if align > 1 {
-                if let Some(iv) = rv.as_instruction_value() {
-                    let _ = iv.set_alignment(align);
-                }
-            }
-            b.build_return(Some(&rv)).map_err(b_err)?;
-        } else if ext_has_sret || f.ret_ty == Ty::Unit {
-            b.build_return(None).map_err(b_err)?;
-        } else {
-            let rv = d_call.try_as_basic_value().basic().unwrap();
-            b.build_return(Some(&rv)).map_err(b_err)?;
-        }
+        let rv = d_call.try_as_basic_value().basic().unwrap();
+        b.build_return(Some(&rv)).map_err(b_err)?;
     }
 
     Ok(())

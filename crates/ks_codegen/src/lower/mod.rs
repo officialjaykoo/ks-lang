@@ -8,6 +8,8 @@ mod mir;
 pub(crate) mod reference;
 mod runtime;
 mod simd;
+
+pub(crate) use self::simd::has_versions;
 mod types;
 
 use std::cell::{Cell, RefCell};
@@ -169,6 +171,7 @@ pub fn build_module<'ctx>(
 
     // Build LLVM struct and enum types
     let layouts = Layouts::new(mir);
+    layouts.vectors_by_pointer.set(simd::has_versions(mir, target_cpu));
     let llvm_types = types::build_llvm_types(ctx, &layouts);
 
     let fns = Fns {
@@ -458,7 +461,7 @@ impl<'ctx> Fns<'_, 'ctx> {
             param_tys.push(ptr_t.into());
         }
         for p in &f.params {
-            if !f.is_c_abi && (matches!(p.conv, ParamConv::Inout) || p.ty.is_aggregate()) {
+            if !f.is_c_abi && (matches!(p.conv, ParamConv::Inout) || types::goes_by_pointer(&p.ty, self.layouts)) {
                 param_tys.push(ptr_t.into());
             } else {
                 param_tys.push(basic(&p.ty).into());

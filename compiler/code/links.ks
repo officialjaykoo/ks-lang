@@ -4,18 +4,26 @@
 //     self.named(whole, unit)            // the function, which this module gets if it does not have it yet, or declares
 //     self.waiting(whole, unit)          // the same for the one that runs until it has to wait: see `waits.ks`
 
+use code.text
 use code.text.Text
 use code.text.Value
 use code.text.ValueKind
 use code.waits
 use code.whole.Whole
 use code.writer.Writer
+use parse.tree.NONE
 
 // What `Value.high` of a function is.
 pub comptime let OWN: u64 = 0
 pub comptime let SHARED: u64 = 1
 pub comptime let OWN_WAITING: u64 = 2
 pub comptime let SHARED_WAITING: u64 = 3
+// And behind it the number of a version.
+pub comptime let VERSION: u64 = 16
+
+comptime let MARKS: Array[Str, 4] = ["", ".__mv_base", ".__mv_avx2", ".__mv_avx512"]
+
+pub fn mark_of(version: u32) -> Str { MARKS[checked version.to_usize()] }
 
 impl Text {
     // The number of a unit in this module.
@@ -45,6 +53,11 @@ impl Writer {
     }
 
     fn link(inout self, w: Whole, unit: u32, waits: bool) -> Value {
+        // Those in a function with versions have the same.
+        if self.version != 0 && w.unit(unit).inner != NONE {
+            if !self.text.versions.iter().any(fn(other) => other.0 == unit && other.1 == self.version) { self.text.versions.push((unit, self.version)) }
+            return text.version(self.text.number_of(unit), self.version)
+        }
         let symbol = w.modules.symbols[checked unit.to_usize()]
         if symbol == 0 {
             self.text.need(unit)

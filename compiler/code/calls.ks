@@ -64,7 +64,7 @@ impl Writer {
                 args.write_format(f"ptr {self.address(w, form.number_of(operand))}, ")
                 continue
             }
-            if !w.p.has(ty, known.IS_AGGREGATE) {
+            if !w.layouts.goes_by_pointer(w.p, ty) {
                 let value = self.value(w, operand)
                 args.write_format(f"{self.text.word(w, ty)} {value}, ")
                 continue
@@ -147,7 +147,7 @@ impl Writer {
         for i in 0..self.number(w, ins.c + 1) {
             let operand = self.number(w, ins.c + 2 + i)
             let ty = self.type_of(w, operand)
-            if form.kind_of(operand) == form.INOUT { args.write_format(f"ptr {self.address(w, form.number_of(operand))}, ") } else if w.p.has(ty, known.IS_AGGREGATE) {
+            if form.kind_of(operand) == form.INOUT { args.write_format(f"ptr {self.address(w, form.number_of(operand))}, ") } else if w.p.has(ty, known.IS_AGGREGATE) || (!is_c && w.layouts.goes_by_pointer(w.p, ty)) {
                 let is_over = gives_memory && form.kind_of(operand) != form.CONST && ins.a != NONE && self.in_place.share(self.place(w, ins.a), self.place(w, form.number_of(operand)))
                 // The closure may change what it gets for its own.
                 if form.kind_of(operand) == form.COPY && !is_over { args.write_format(f"ptr {self.memory_with(w, operand)}, ") } else {
@@ -218,7 +218,7 @@ impl Writer {
         let target = if how == form.GETS { self.behind(whole, w.layouts.offset_in(w.p, to, 0, 0)) } else if gives_memory { self.result_memory(w, ins.a, result) } else { text.POISON }
         var args = if gives_memory { f"ptr {target}, ptr {env}, ".to_string() } else { f"ptr {env}, ".to_string() }
         let (inner, flags) = w.param(unit, 1)
-        if flags & form.IS_INOUT != 0 || w.p.has(inner, known.IS_AGGREGATE) { args.write_format(f"ptr {at}, ") } else {
+        if flags & form.IS_INOUT != 0 || w.layouts.goes_by_pointer(w.p, inner) { args.write_format(f"ptr {at}, ") } else {
             let value = self.load_type(w, inner, at)
             args.write_format(f"{self.text.word(w, inner)} {value}, ")
         }

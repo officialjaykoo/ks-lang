@@ -4,7 +4,7 @@
 //! The variant is either in a tag, which is the smallest integer that fits, with the fields packed
 //! after it, or in values that a field of the largest variant never has (a niche, as in `rustc_abi`).
 
-use std::cell::OnceCell;
+use std::cell::{Cell, OnceCell};
 use std::cmp::Reverse;
 
 use inkwell::context::Context;
@@ -30,6 +30,9 @@ const MAX_SMALL_PIECES: usize = 8;
 pub(in crate::lower) struct Layouts<'a> {
     pub(in crate::lower) mir: &'a MirModule,
     enums: Vec<OnceCell<EnumLayout>>,
+    /// The program has `@multiversion` functions for more than its CPU. Then `Simd` and `Mask` go between functions in memory: one for AVX2
+    /// and one for SSE2 do not agree in which registers a large vector is.
+    pub(in crate::lower) vectors_by_pointer: Cell<bool>,
 }
 
 /// An integer in a value that never has the values `free.0..=free.1`.
@@ -203,7 +206,7 @@ fn pack_before(parts: &[Part], last: usize) -> (Vec<u32>, u32) {
 
 impl<'a> Layouts<'a> {
     pub(in crate::lower) fn new(mir: &'a MirModule) -> Self {
-        Layouts { mir, enums: vec![OnceCell::new(); mir.enums.len()] }
+        Layouts { mir, enums: vec![OnceCell::new(); mir.enums.len()], vectors_by_pointer: Cell::new(false) }
     }
 
     /// No enum contains itself (E0061), so this ends.

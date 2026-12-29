@@ -68,6 +68,7 @@ pub(crate) fn key(build: &Build<'_>, machine: &(String, String), compiler: &Id, 
     let mut k = Key { build, plan, part: p, file: None, numbers: HashMap::new(), unread: Vec::with_capacity(BUFFER * 2), sha: Sha256::new() };
     compiler.hash(&mut k);
     machine.hash(&mut k);
+    crate::lower::has_versions(mir, target_cpu).hash(&mut k);
     // All variables of the compiler, but for those that are about where objects are kept.
     let mut variables: Vec<_> = std::env::vars_os().filter(|(name, _)| name.to_string_lossy().to_uppercase().starts_with("KSC_")).collect();
     variables.retain(|(name, _)| !crate::store::VARIABLES.contains(&name.to_string_lossy().to_uppercase().as_str()));

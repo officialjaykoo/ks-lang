@@ -53,7 +53,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                             llvm_args.push(ptr.into());
                         }
                         MirArg::Operand(op) => {
-                            if !callee_fn.is_c_abi && param.ty.is_aggregate() {
+                            if !callee_fn.is_c_abi && super::types::goes_by_pointer(&param.ty, self.layouts) {
                                 let ptr = match op {
                                     Operand::Copy(p) | Operand::Move(p)
                                         if is_given
@@ -463,7 +463,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                         }
                         MirArg::Operand(op) => {
                             let aty = mir_operand_ty(op).clone();
-                            if aty.is_aggregate() {
+                            if super::types::goes_by_pointer(&aty, self.layouts) {
                                 param_tys.push(ptr_t.into());
                                 let ptr = match op {
                                     Operand::Copy(p) | Operand::Move(p)

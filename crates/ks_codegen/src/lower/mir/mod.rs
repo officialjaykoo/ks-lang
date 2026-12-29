@@ -40,7 +40,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         mir: &'a MirBody,
         fn_val: FunctionValue<'ctx>,
     ) -> Result<(), CodegenError> {
-        self.lower_mir_fn_with_opts(mir_fn, mir, fn_val, None, false)
+        self.lower_mir_fn_with_opts(mir_fn, mir, fn_val, None)
     }
 
     pub(in crate::lower) fn lower_mir_fn_with_opts(
@@ -49,7 +49,6 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         mir: &'a MirBody,
         fn_val: FunctionValue<'ctx>,
         name_override: Option<&str>,
-        indirect_vec: bool,
     ) -> Result<(), CodegenError> {
         self.code_fn = Some(mir_fn);
         let layouts = self.layouts;
@@ -75,8 +74,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         self.in_relaxed = mir_fn.relaxed;
         self.populate_list_param_alias_md(mir, llvm_name);
 
-        let has_sret = super::types::fn_uses_sret(mir_fn, self.layouts)
-            || (indirect_vec && super::simd::is_simd_or_mask(&mir_fn.ret_ty));
+        let has_sret = super::types::fn_uses_sret(mir_fn, self.layouts);
         let has_reg_agg_ret =
             !has_sret && !mir_fn.is_c_abi && mir_fn.export_name.is_none() && mir_fn.ret_ty.is_aggregate();
         let p_off = u32::from(has_sret);
@@ -102,8 +100,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 let param_val = fn_val.get_nth_param(pidx).unwrap();
                 if !mir_fn.is_c_abi
                     && (matches!(decl.conv, Some(ParamConv::Inout))
-                        || decl.ty.is_aggregate()
-                        || (indirect_vec && super::simd::is_simd_or_mask(&decl.ty)))
+                        || super::types::goes_by_pointer(&decl.ty, self.layouts))
                 {
                     mir_locals.push(param_val.into_pointer_value());
                 } else {

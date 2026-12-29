@@ -86,7 +86,7 @@ After that: `-g`, `--why-slow`, `--pgo`, `ksc fix`, `ksc doc`, `ksc explain`; th
 - Functions (1): all `Return`s go to one block. With several `ret`, LLVM joined whole values there, and loops over iterators stayed as they were (k-nucleotide 0.92x).
 - Lists (1): `scopes.ks` says which lists of a function stay apart (struct-buffers 0.67x without). `@cold` of a method is a flag of its node and not an attribute of the function (binary-trees 0.70x without).
 - `par for` (2): what a kernel captures and is a constant is written into it as one (`constants.ks`; matmul 0.86x without).
-- Lanes (3): `@multiversion` is a normal function now. It gives right results, but no fast versions for a CPU below AVX2 (`--target-cpu=x86-64`).
+- Lanes (3): `@multiversion` has its versions in `code/versions.ks`.
 - Modules (5): the text of a module has numbers of its own, so its hash is all that the key of a kept object needs. The compiler itself: 62 modules, 13.7 s against 17.0 s in Rust; 1.5 s if nothing changed (Rust 3.7 s); about 3 s after a change in one function. `KSC_SPLIT=300` makes many small modules, for tests.
 - Driver (4): errors look as in Rust, with colors, lines of the source and `--error-format=json`. The place of three errors about waits is the block or body, not the whole item as in Rust. `ksc check` in Rust shows errors about waits now too. Not in KS yet: `-g`, `--time-report`, `--why-slow`, `--pgo`, `--emit-mir`, `--unproven=all`, `fix`, `doc`, `explain`.
 - Waiting (8): the frames are laid out for the whole program before any text, so a function that waits can be in any module.

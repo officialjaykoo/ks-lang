@@ -10,15 +10,92 @@ pub comptime let CPUS: Array[Str, 4] = ["x86-64", "x86-64-v2", "x86-64-v3", "x86
 @derive(Copy)
 pub type Abilities {
     pub has_avx2: bool,
+    pub has_avx512: bool,
     // `pshufb`.
     pub has_ssse3: bool,
 }
 
 // Of one of `CPUS`, or of the features that LLVM names.
 pub fn abilities(cpu: Str, features: Str) -> Abilities {
-    if !CPUS[..].iter().any(fn(name) => name == cpu) { return Abilities(has_avx2: has(features, "avx2"), has_ssse3: has(features, "ssse3")) }
-    Abilities(has_avx2: cpu == "x86-64-v3" || cpu == "x86-64-v4", has_ssse3: cpu != "x86-64")
+    if !CPUS[..].iter().any(fn(name) => name == cpu) { return Abilities(has_avx2: has(features, "avx2"), has_avx512: has(features, "avx512f"), has_ssse3: has(features, "ssse3")) }
+    Abilities(has_avx2: cpu == "x86-64-v3" || cpu == "x86-64-v4", has_avx512: cpu == "x86-64-v4", has_ssse3: cpu != "x86-64")
 }
+
+// What `@multiversion` can name, from the least to the most, as LLVM knows it.
+@derive(Copy)
+pub type Version {
+    pub name: Str,
+    pub features: Str,
+    pub can: Abilities,
+}
+
+pub comptime let VERSIONS: Array[Version, 2] = [
+    Version(name: "avx2", features: "+sse4.2,+popcnt,+avx,+avx2,+fma,+bmi,+bmi2,+f16c,+lzcnt,+movbe,+xsave", can: Abilities(has_avx2: true, has_avx512: false, has_ssse3: true)),
+    Version(name: "avx512", features: "+sse4.2,+popcnt,+avx,+avx2,+fma,+bmi,+bmi2,+f16c,+lzcnt,+movbe,+xsave,+avx512f,+avx512bw,+avx512cd,+avx512dq,+avx512vl", can: Abilities(has_avx2: true, has_avx512: true, has_ssse3: true)),
+]
+
+// Asks the CPU, and the system whether it keeps the large registers, once: how many of `VERSIONS` it can run.
+pub comptime let LEVEL: Str = "@__ks_cpu_level"
+pub comptime let ASK_CPU: Str = "@__ks_cpu_level_cache = private global i32 -1, align 4
+
+define private i32 @__ks_cpu_level() cold noinline nounwind #0 {
+entry:
+  %kept = load atomic i32, ptr @__ks_cpu_level_cache monotonic, align 4
+  %is.kept = icmp sge i32 %kept, 0
+  br i1 %is.kept, label %done, label %ask
+
+done:
+  ret i32 %kept
+
+ask:
+  %l0 = call { i32, i32, i32, i32 } asm \"cpuid\", \"={eax},={ebx},={ecx},={edx},{eax},{ecx},~{dirflag},~{fpsr},~{flags}\"(i32 0, i32 0)
+  %most = extractvalue { i32, i32, i32, i32 } %l0, 0
+  %has.7 = icmp uge i32 %most, 7
+  %l1 = call { i32, i32, i32, i32 } asm \"cpuid\", \"={eax},={ebx},={ecx},={edx},{eax},{ecx},~{dirflag},~{fpsr},~{flags}\"(i32 1, i32 0)
+  %l1.ecx = extractvalue { i32, i32, i32, i32 } %l1, 2
+  %l1.these = and i32 %l1.ecx, 953683968
+  %l1.all = icmp eq i32 %l1.these, 953683968
+  %goes.on = and i1 %has.7, %l1.all
+  br i1 %goes.on, label %system, label %store
+
+system:
+  %saved = call i32 asm \"xgetbv\", \"={eax},{ecx},~{edx},~{dirflag},~{fpsr},~{flags}\"(i32 0)
+  %ymm = and i32 %saved, 6
+  %saves.ymm = icmp eq i32 %ymm, 6
+  %zmm = and i32 %saved, 230
+  %saves.zmm = icmp eq i32 %zmm, 230
+  br i1 %saves.ymm, label %more, label %store
+
+more:
+  %e0 = call { i32, i32, i32, i32 } asm \"cpuid\", \"={eax},={ebx},={ecx},={edx},{eax},{ecx},~{dirflag},~{fpsr},~{flags}\"(i32 -2147483648, i32 0)
+  %most.e = extractvalue { i32, i32, i32, i32 } %e0, 0
+  %has.e1 = icmp uge i32 %most.e, -2147483647
+  %e1 = call { i32, i32, i32, i32 } asm \"cpuid\", \"={eax},={ebx},={ecx},={edx},{eax},{ecx},~{dirflag},~{fpsr},~{flags}\"(i32 -2147483647, i32 0)
+  %e1.ecx = extractvalue { i32, i32, i32, i32 } %e1, 2
+  %lzcnt = and i32 %e1.ecx, 32
+  %has.lzcnt = icmp ne i32 %lzcnt, 0
+  %has.more = and i1 %has.e1, %has.lzcnt
+  br i1 %has.more, label %last, label %store
+
+last:
+  %l7 = call { i32, i32, i32, i32 } asm \"cpuid\", \"={eax},={ebx},={ecx},={edx},{eax},{ecx},~{dirflag},~{fpsr},~{flags}\"(i32 7, i32 0)
+  %l7.ebx = extractvalue { i32, i32, i32, i32 } %l7, 1
+  %v3 = and i32 %l7.ebx, 296
+  %has.v3 = icmp eq i32 %v3, 296
+  %v4 = and i32 %l7.ebx, -805109464
+  %has.v4 = icmp eq i32 %v4, -805109464
+  %is.v4 = and i1 %has.v4, %saves.zmm
+  %one = zext i1 %has.v3 to i32
+  %best = select i1 %is.v4, i32 2, i32 %one
+  br label %store
+
+store:
+  %level = phi i32 [ 0, %ask ], [ 0, %system ], [ 0, %more ], [ %best, %last ]
+  store atomic i32 %level, ptr @__ks_cpu_level_cache monotonic, align 4
+  ret i32 %level
+}
+
+"
 
 // Instructions that LLVM has only for this CPU. All begin with `OWN`: the estimates of `1 / sqrt(x)` and `1 / x` with 12 bits for four
 // lanes, a look up of 16 or 2 times 16 bytes, eight lanes in another order, and a pause while a loop waits.
