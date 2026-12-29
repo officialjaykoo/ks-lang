@@ -117,6 +117,8 @@ def compare():
                     copies, kept = what.split()
                     count['copied'] += int(copies)
                     count['kept'] += int(kept)
+                elif kind == 'points':
+                    count['waits at'] += int(what)
                 elif kind in ('left', 'copies', 'regions'):
                     print(f'{path}\t{line}', file=finished)
                 elif kind in ('alias', 'untold'):
@@ -139,6 +141,17 @@ def compare():
     print(f'{shared[0]:,} of {shared[1]:,} functions share the code of another instance: {shared[2]:,} instructions, and {shared[3]:,} without that')
     if failures:
         sys.exit(f'{failures:,} lines in {log.name}')
+
+
+def is_same_place(ks, of_rust):
+    """Where a value ends at the end of a block, KS names the block and Rust the function around it."""
+    if ks == of_rust:
+        return True
+    (a, b) = (line.split('\t') for line in (ks, of_rust))
+    if a[1:] != b[1:] or not a[1].startswith(('the end of ', 'a `Mutex` or `RwLock` may still')):
+        return False
+    (_, m, start, end, code), (_, n, first, last, other) = a[0].split(), b[0].split()
+    return (m, code) == (n, other) and int(first) <= int(start) and int(end) <= int(last)
 
 
 def errors():
@@ -166,6 +179,8 @@ def errors():
                 x, y = ([sorted({line for line in of if line.startswith('access')}), [line for line in of if not line.startswith('access')]] for of in (x, y))
                 count['accesses'] += len(y[0])
                 count['errors'] += len(y[1])
+                if len(x[1]) == len(y[1]) and all(map(is_same_place, x[1], y[1])):
+                    y[1] = x[1]
                 count['differ'] += x != y
                 for i in (0, 1):
                     if x[i] != y[i]:
@@ -299,7 +314,7 @@ def show(c):
     return (f'{c["programs"]:,} programs, {c["fn"]:,} functions the same way, {c["open"]:,} open, {c["none"]:,} unknown; {c["goals"]:,} accesses and the like, '
             f'{c["goal"]:,} with another answer; {c["order"]:,} in another order, {c["wrong"]:,} wrong; {c["answers"]:,} answers in summaries, {c["less"]:,} say less than Rust knows and {c["more"]:,} more; '
             f'{c["told"]:,} facts about memory in both, {c["untold"]:,} only in Rust and {c["alias"]:,} only in KS; '
-            f'{c["copied"]:,} loops have a copy and {c["kept"]:,} regions stay, {c["copies"]:,} and {c["regions"]:,} functions with others in Rust, {c["left"]:,} accesses with another check')
+            f'{c["copied"]:,} loops have a copy and {c["kept"]:,} regions stay, {c["copies"]:,} and {c["regions"]:,} functions with others in Rust, {c["left"]:,} accesses with another check; {c["points"]:,} functions wait in {c["waits at"]:,} places')
 
 
 if __name__ == '__main__':

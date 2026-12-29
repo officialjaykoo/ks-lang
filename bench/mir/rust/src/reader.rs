@@ -126,7 +126,9 @@ pub fn read(hir: &HirModule, names: &Names, fn_id: usize, is_finished: bool, tex
         if is_param && is_param_ptr != f.locals[f.params[i - 1].local_id].is_param_ptr {
             return Err(format!("parameter {i} is passed in another way"));
         }
-        let name = (name != "-").then(|| name.to_string());
+        // Rust knows the iterator of a `for` by its name. KS gives a name only to what the program does.
+        let is_iterator = matches!(&ty, Ty::Struct(id) if ["ListIntoIter[", "MapIntoIter["].iter().any(|s| hir.structs[*id].shown.starts_with(s)));
+        let name = if name != "-" { Some(name.to_string()) } else { (is_iterator && !is_param).then(|| "__for_iter".to_string()) };
         locals.push(LocalDecl { ty, name, mutable: flags & IS_VAR != 0, conv: is_param.then_some(conv), is_param_ptr, needs_drop: false, span: f.span });
     }
     if locals.first().is_none_or(|l| !names.is_same(hir, &l.ty, &f.ret_ty)) || params.len() != f.params.len() {

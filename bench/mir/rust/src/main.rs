@@ -35,6 +35,8 @@ struct Texts<'t> {
     wrong: Vec<&'t str>,
     /// What the prover of KS says about each goal of a function.
     goals: Vec<(&'t str, BTreeMap<Goal, bool>)>,
+    /// Of a function that waits: how many locals it has, those that are pinned, and for each wait what it is and the others that live across it.
+    waits: HashMap<&'t str, (usize, &'t str, Vec<&'t str>)>,
     is_unchecked: bool,
 }
 
@@ -74,6 +76,9 @@ fn parts_of(text: &str) -> HashMap<&str, Texts<'_>> {
             let mut parts = line.split('\t');
             let mut part = || parts.next().expect("five parts");
             of.does.push((part(), part(), part(), part(), part()));
+        } else if let Some(line) = line.strip_prefix("waits ") {
+            let parts: Vec<&str> = line.split('\t').collect();
+            of.waits.insert(parts[0], (parts[1].parse().expect("a number"), parts[2].trim(), parts[3..].to_vec()));
         } else if let Some(line) = line.strip_prefix("goals ") {
             let mut parts = line.split('\t');
             let name = parts.next().expect("a name");
@@ -374,7 +379,7 @@ fn wrong_order(hir: &HirModule, names: &Names, is_kernel: bool, ks: &MirBody, ru
         let is_same = |of: &LocalDecl| {
             // Rust keeps the pointer of a held place in a local of its own.
             let is_held = matches!(&of.ty, Ty::CapturePtr { ty, .. } if l.is_param_ptr && l.name.is_none() && **ty == l.ty);
-            (names.is_same(hir, &of.ty, &l.ty) || is_held) && (l.name.is_none() || l.name == of.name || i == 0)
+            (names.is_same(hir, &of.ty, &l.ty) || is_held) && (l.name.as_deref().is_none_or(|n| n == "__for_iter") || l.name == of.name || i == 0)
         };
         if !rest.any(|(_, of)| is_same(of)) {
             return Some(format!("local {i} {}: {:?}", l.name.as_deref().unwrap_or("-"), l.ty));
@@ -482,7 +487,9 @@ fn compare_finished(hir: &HirModule, names: &Names, of: &Texts, out: &mut String
         Err(why) => return writeln!(out, "wrong\t-\t{why:?}").expect("a string takes all"),
     };
     let reset = hir.region_fns.map(|f| f.1);
-    for (id, body) in read_all(hir, names, of, true, out) {
+    let made = read_all(hir, names, of, true, out);
+    compare_waits(hir, names, of, &made, out);
+    for (id, body) in made {
         let name = names.functions.iter().find(|(name, of)| **of == id && !names.doubles.contains(*name)).map_or("?", |n| n.0);
         let (copies, kept, _) = of.finished.get(name).copied().unwrap_or_default();
         let theirs = &rust.functions[id].body;
@@ -502,6 +509,41 @@ fn compare_finished(hir: &HirModule, names: &Names, of: &Texts, out: &mut String
                 continue;
             }
             writeln!(out, "left\t{name}\t{} {} at {}..{}: {}, and in Rust {}", goal.2, goal.3, goal.0, goal.1, state(x), state(y)).expect("a string takes all");
+        }
+    }
+}
+
+/// Where functions wait and what lives across that, against what Rust finds in the same bodies.
+fn compare_waits(hir: &HirModule, names: &Names, of: &Texts, made: &HashMap<usize, MirBody>, out: &mut String) {
+    let suspends = match ks_mir::lower::waits_of(hir, &|id| made.get(&id).cloned()) {
+        Ok(of) => of,
+        Err(why) => return writeln!(out, "wrong\t-\twaits: {why:?}").expect("a string takes all"),
+    };
+    for (name, id) in names.functions.iter().filter(|(_, id)| made.contains_key(id)) {
+        let ks = of.waits.get(name.as_str()).map(|(_, pinned, points)| {
+            let mut points: Vec<String> = points.iter().map(|p| p.to_string()).collect();
+            points.sort();
+            (pinned.to_string(), points)
+        });
+        let count = of.waits.get(name.as_str()).map_or(usize::MAX, |w| w.0);
+        let rust = suspends.get(*id).map(|s| {
+            let pinned: Vec<String> = s.pinned.iter().enumerate().filter(|(i, is)| **is && *i < count).map(|(i, _)| i.to_string()).collect();
+            let mut points: Vec<String> = s.points.iter().map(|p| {
+                let kind = match p.callee {
+                    ks_mir::SuspendCallee::Park => "park",
+                    ks_mir::SuspendCallee::Fn(_) => "call",
+                    ks_mir::SuspendCallee::GroupEnd(_) => "group",
+                };
+                p.live.iter().filter(|l| (l.0 as usize) < count).fold(kind.to_string(), |all, l| format!("{all} {}", l.0))
+            }).collect();
+            points.sort();
+            (pinned.join(" "), points)
+        });
+        if let Some(ks) = &ks {
+            writeln!(out, "points\t{name}\t{}", ks.1.len()).expect("a string takes all");
+        }
+        if ks != rust {
+            writeln!(out, "waits\t{name}\t{ks:?}, and in Rust {rust:?}").expect("a string takes all");
         }
     }
 }
@@ -660,10 +702,12 @@ fn build(path: &str, src: &str, of: Option<&Texts>, folder: &Path) -> Result<Str
     let drops = call_drops(&mut hir, &mut names, of);
     let mut out = String::new();
     let mut made = read_all(&hir, &names, of, true, &mut out);
-    for kind in made.values_mut().flat_map(|b| &mut b.blocks).filter_map(|b| b.terminator.as_mut()).map(|t| &mut t.kind) {
+    for (locals, kind) in made.values_mut().flat_map(|b| { let locals = &b.locals; b.blocks.iter_mut().map(move |b| (locals, b)) }).filter_map(|(l, b)| Some((l, &mut b.terminator.as_mut()?.kind))) {
         if let TerminatorKind::Drop { place, target } = kind
             // The code generation waits at the end of a group.
             && !matches!(place.ty, Ty::Struct(s) if hir.structs[s].lang == Some(ks_sema::LangItem::TaskGroup))
+            // Whether this is empty decides if it can block (E0060).
+            && locals[place.local.0 as usize].name.as_deref() != Some("__for_iter")
             && let Some(id) = drops.get(&place.ty)
         {
             *kind = TerminatorKind::Call { callee: MirCallee::Fn(*id), args: vec![MirArg::Inout(place.clone())], destination: None, target: Some(*target), relaxed: false };

@@ -59,7 +59,9 @@ fn unproven_error(hir: &HirModule, u: &UnprovenAccess) -> ModuleError {
         "divide" => ", which this division needs",
         _ => "",
     };
-    let mut hint = match (u.note, u.known.as_slice()) {
+    // A loop ends at the length that a list had in front of it, which is written like the one it has now.
+    let known: Vec<&str> = u.known.iter().map(String::as_str).filter(|k| u.missing.split(" and ").all(|m| m != *k)).collect();
+    let mut hint = match (u.note, known.as_slice()) {
         // It says why, and what is known is only that the divisor is this sum.
         (None, _) if u.kind == "divide" && u.rewrite.is_some() => String::new(),
         (Some(note), []) => format!("{note}. "),
@@ -157,7 +159,7 @@ pub fn lower_module_with(hir: &HirModule, made: Made<'_>) -> Result<MirModule, M
     }
     regions::keep_memory(&mut bodies, notes.iter().map(|n| n.regions.as_slice()), hir);
     let mut mir = module_of(hir, bodies);
-    mir.suspends = suspend::suspends(&mir, hir.task_fns.map(|t| t.group_wait)).map_err(MirError::Program)?;
+    mir.suspends = suspend::suspends(&mir, hir, hir.task_fns.map(|t| t.group_wait)).map_err(MirError::Program)?;
     Ok(mir)
 }
 
@@ -251,6 +253,12 @@ pub fn caller_facts(hir: &HirModule, bodies: Vec<MirBody>) -> CallerFacts {
     let lists = mir.functions.iter().map(|f| f.body.exclusive_lists.clone()).collect();
     let locals = mir.functions.iter().map(|f| f.body.params.clone()).collect();
     CallerFacts { params, lists, locals, has_lists, kept, written: alias::written_params(&mir.functions, hir.tables()), waits: suspend::waiting(&mir), trades: mir.trades, comes_back }
+}
+
+/// Which functions wait, where, and what lives across that, for these bodies. For `bench/mir`.
+pub fn waits_of(hir: &HirModule, made: Made<'_>) -> Result<suspend::Suspends, MirError> {
+    let (bodies, _) = lower_bodies(hir, made, u8::MAX)?;
+    suspend::suspends(&module_of(hir, bodies), hir, hir.task_fns.map(|t| t.group_wait)).map_err(MirError::Program)
 }
 
 /// `lower_module` and `verify_module`; the error lists what the verifier found.

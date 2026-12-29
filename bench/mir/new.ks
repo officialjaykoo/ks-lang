@@ -2,7 +2,7 @@
 //
 //     new lower PACK    the MIR of each program: `== PATH`, then for each function `fn NAME` with the lines of `mir_text.ks`, `open NAME`
 //                       with a tab and the reason, `goals NAME` with what the prover finds, or `same NAME` if it is as in the last program that has it. `last NAME` in front of that, with how many loops have a copy and how many regions stay, is
-//                       the function as code generation gets it, if that is another one. `unchecked` if sema leaves something open
+//                       the function as code generation gets it, if that is another one. `waits NAME` is where that waits. `unchecked` if sema leaves something open
 //     new alter PACK    damages each proof in many ways, and says how many of these the check of proofs finds: see `alter.ks`
 //     new errors PACK   the errors of each program that need MIR: `== PATH`, then `error MODULE START END CODE`, the message and the hint with
 //                       tabs, in their order. In a program without other errors in front of that the same with `access` for each check that is
@@ -40,6 +40,8 @@ use mir.verify
 use mir_text
 use same_unit
 use finish.finish.Finisher
+use finish.frames.Frames
+use finish.waits
 use prove.errors
 use prove.promises.Promises
 use prove.prover.Goal
@@ -132,6 +134,8 @@ fn push_program(inout reader: Reader, move p: Program, s: Sources, inout l: Lowe
     var goals = List[Goal].new()
     var ends = List[usize].new()
     var finisher = Finisher.new(p, made.units)
+    var frames = Frames.new()
+    var waits = List[String].new()
     // The units in front of code generation, with how many copies of loops and kept regions each has.
     var finished = List[(Unit, usize, usize)].new()
     prover.start_program(p, made.lists, made.units, summaries)
@@ -160,6 +164,10 @@ fn push_program(inout reader: Reader, move p: Program, s: Sources, inout l: Lowe
             finished.push((made.units[i], 0, 0))
         }
         ends.push(goals.len())
+        var text = String.new()
+        frames.find(p, made.lists, finished[checked i].0, summaries)
+        if !frames.points.is_empty() { push_waits(frames, finished[checked i].0, &text) }
+        waits.push(move text)
     }
     var rest = p
     swap(&reader.heads, &rest.checked_program.heads)
@@ -208,6 +216,7 @@ fn push_program(inout reader: Reader, move p: Program, s: Sources, inout l: Lowe
             buf.write_format(f"last {name}\t{copied}\t{kept}\n")
             mir_text.push(reader, rest, s.file(at.which), at.part, type_text.start_of(s, at.which), rest.nodes_of(u.body, u.inner), made.lists, last, &buf)
         }
+        if !waits[checked i].is_empty() { buf.write_format(f"waits {name}\t{waits[checked i]}\n") }
         let is_same = match known.get(name.as_str()) {
             Some(before) => before == text,
             None => false,
@@ -227,8 +236,20 @@ fn push_program(inout reader: Reader, move p: Program, s: Sources, inout l: Lowe
     swap(&reader.heads, &rest.checked_program.heads)
 }
 
+// `waits NAME`, how many locals there are, the pinned ones, and for each point `park`, `call` or `group` with the others that live across it.
+fn push_waits(frames: Frames, u: Unit, inout buf: String) {
+    buf.write_format(f"{u.locals.count}\t")
+    for (i, is_pinned) in frames.pinned.iter().enumerate() { if is_pinned { buf.write_format(f"{i} ") } }
+    for of in frames.points {
+        buf.push_str(if of.ends_group { "\tgroup" } else if of.callee == NONE { "\tpark" } else { "\tcall" })
+        for local in frames.live[checked of.first.to_usize()..(of.first + of.count).to_usize()] { if !frames.pinned[checked local.to_usize()] { buf.write_format(f" {local}") } }
+    }
+}
+
 fn push_report(word: Str, of: (usize, Report), inout buf: String) {
-    buf.write_format(f"{word} {of.0} {of.1.span.start} {of.1.span.end} {of.1.code}\t{of.1.message}\t")
+    // Rust has no number for std.
+    if of.0 == waits.IN_STD { buf.write_format(f"{word} -1") } else { buf.write_format(f"{word} {of.0}") }
+    buf.write_format(f" {of.1.span.start} {of.1.span.end} {of.1.code}\t{of.1.message}\t")
     match of.1.hint {
         Some(hint) => buf.push_str(hint.as_str()),
         None => {}
@@ -265,6 +286,8 @@ fn show_errors(io: Io, path: Str) {
             if others.is_empty() {
                 for of in found { push_report(if of.is_meant { "access meant" } else { "access not" }, (of.module, unproven.report(of)), &buf) }
                 reports = unproven.reports(move found)
+                // Only then, as in Rust: a function without its checks is not looked at further.
+                if reports.is_empty() { reports = waits.find(p, s, all, made, summaries) }
             } else { reports = errors.in_rest(p, s, all, made, summaries, move found, move others) }
         } else { reports = move others }
         for of in reports { push_report("error", of, &buf) }

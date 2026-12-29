@@ -13,7 +13,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use ks_sema::{Builtin, LangItem, ModuleError, Ty};
+use ks_sema::{Builtin, HirModule, LangItem, ModuleError, Ty};
 use ks_syntax::{ParamConv, Span};
 
 use super::drops::{drop_fns, live_drops};
@@ -268,19 +268,21 @@ fn error(mir: &MirModule, f: usize, code: &'static str, message: String, hint: &
     ModuleError { mod_idx: mir.functions[f].mod_idx, code, message, hint: Some(hint.into()), span, fixes: Vec::new() }
 }
 
-/// The name of a function without the types that the instance is for. Not for methods of traits and
-/// closures, which have longer names.
-fn name_of(mir: &MirModule, f: usize) -> Option<String> {
-    let name = &mir.functions[f].name;
-    let small = |s: &str| s.starts_with(|c: char| c.is_ascii_lowercase());
-    match name.split_once("__") {
-        None => Some(name.clone()),
-        // A method: the type comes first.
-        Some((ty, rest)) if ty.starts_with(|c: char| c.is_ascii_uppercase()) => {
-            rest.split("__").next().filter(|m| small(m)).map(|m| format!("{ty}.{m}"))
+/// The names of functions in the program, without modules and types. Methods of traits and closures have none.
+struct FnNames<'a>(HashMap<usize, &'a str>);
+
+impl<'a> FnNames<'a> {
+    fn new(hir: &'a HirModule) -> Self {
+        Self(hir.origins.functions.iter().map(|((_, name, _), &id)| (id, name.as_str())).collect())
+    }
+
+    fn get(&self, f: usize) -> Option<String> {
+        let name = self.0.get(&f).filter(|n| !n.starts_with("__"))?;
+        match name.split_once("__") {
+            // A method: the type comes first.
+            Some((ty, method)) if ty.starts_with(|c: char| c.is_ascii_uppercase()) => (!method.starts_with("__")).then(|| format!("{ty}.{method}")),
+            _ => Some(name.to_string()),
         }
-        Some((n, _)) if !n.is_empty() && !n[1..].starts_with(|c: char| c.is_ascii_digit()) => Some(n.into()),
-        _ => None,
     }
 }
 
@@ -291,12 +293,13 @@ pub fn waiting(mir: &MirModule) -> Vec<bool> {
 
 /// Finds the functions that may wait. `group_end` is the function that waits for the tasks of a
 /// group, if the program has one.
-pub fn suspends(mir: &MirModule, group_end: Option<usize>) -> Result<Suspends, Vec<ModuleError>> {
+pub fn suspends(mir: &MirModule, hir: &HirModule, group_end: Option<usize>) -> Result<Suspends, Vec<ModuleError>> {
     let calls = Calls::new(mir);
     if calls.parks.iter().all(Vec::is_empty) {
         return Ok(Suspends { fns: vec![None; mir.functions.len()], order: Vec::new() });
     }
     let waits = calls.waiting();
+    let names = FnNames::new(hir);
     let span_of = |f: usize, b: usize| mir.functions[f].body.blocks[b].terminator.as_ref().expect("terminated").span;
     let mut errors = Vec::new();
 
@@ -333,7 +336,7 @@ pub fn suspends(mir: &MirModule, group_end: Option<usize>) -> Result<Suspends, V
     let (blocks, ends) = calls.blocking(mir, &waits);
     for (f, edges) in calls.edges.iter().enumerate().filter(|(f, _)| waits[*f]) {
         for (b, g, _) in edges.iter().filter(|(_, g, e)| !matches!(e, Edge::Root) && blocks[*g] && !waits[*g]) {
-            let name = name_of(mir, *g).map_or("this call".into(), |n| format!("`{n}`"));
+            let name = names.get(*g).map_or("this call".into(), |n| format!("`{n}`"));
             let hint = "wait with the `Io`: `recv_on(io)` and `send_on(io, v)` of a channel, `wait_on(io, &guard)` of a `Condvar`, `join_on(io)` of a thread; or do this in a thread of its own";
             let message = format!("{name} blocks the thread, in a function that may wait for an `Io` without one");
             errors.push(error(mir, f, "E0060", message, hint, span_of(f, *b)));
@@ -371,11 +374,15 @@ pub fn suspends(mir: &MirModule, group_end: Option<usize>) -> Result<Suspends, V
         if waits[f] {
             out.extend(calls.group_ends[f].iter().filter_map(|&b| Some((b, group_end?))));
         }
+        out.sort_by_key(|&(b, _)| span_of(f, b).start);
         out
     };
     let mut order = Vec::new();
     let mut state = vec![0u8; mir.functions.len()];
-    for start in (0..mir.functions.len()).filter(|&f| waits[f]) {
+    // In the order of the program, so that which call of a circle is wrong does not depend on numbers.
+    let mut starts: Vec<usize> = (0..mir.functions.len()).filter(|&f| waits[f]).collect();
+    starts.sort_by_key(|&f| (mir.functions[f].mod_idx.is_none(), mir.functions[f].mod_idx, mir.functions[f].span.start));
+    for start in starts {
         if state[start] != 0 {
             continue;
         }
@@ -397,7 +404,7 @@ pub fn suspends(mir: &MirModule, group_end: Option<usize>) -> Result<Suspends, V
                 }
                 1 => {
                     let f = *f;
-                    let name = name_of(mir, g).map_or("this function".into(), |n| format!("`{n}`"));
+                    let name = names.get(g).map_or("this function".into(), |n| format!("`{n}`"));
                     let hint = "what a task needs while it waits lies in a frame of fixed size, so a function that gets an `Io` cannot call itself: use a loop with a list of what is left to do";
                     errors.push(error(mir, f, "E0058", format!("{name} calls itself and may wait for an `Io`"), hint, span_of(f, b)));
                 }
@@ -406,6 +413,7 @@ pub fn suspends(mir: &MirModule, group_end: Option<usize>) -> Result<Suspends, V
         }
     }
     if !errors.is_empty() {
+        ks_sema::sort_errors(&mut errors);
         return Err(errors);
     }
 
@@ -432,6 +440,7 @@ pub fn suspends(mir: &MirModule, group_end: Option<usize>) -> Result<Suspends, V
         fns[f] = Some(suspend);
     }
     if !errors.is_empty() {
+        ks_sema::sort_errors(&mut errors);
         return Err(errors);
     }
     Ok(Suspends { fns, order })

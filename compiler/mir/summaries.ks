@@ -794,7 +794,15 @@ fn looks_at_shared(p: Program, l: Lists, u: Unit, closure: Unit, value: u32) -> 
     l.local(closure, 2).flags & form.IS_INOUT == 0 && !(item.kind == Kind.Declared && item.a == p.checked_program.heads.decls.std_item(names.MUT_ELEM))
 }
 
-fn is_group(p: Program, ty: u32) -> bool {
+// What a function of the compiler does, by its name.
+pub fn effect_of(p: Program, name: u32) -> Effect {
+    match p.checked_program.heads.tables.raws.get(name) {
+        Some(at) => raw.effect(at),
+        None => Effect.Reads,
+    }
+}
+
+pub fn is_group(p: Program, ty: u32) -> bool {
     let item = p.checked_program.heads.pool.item(ty)
     item.kind == Kind.Declared && item.a == p.checked_program.heads.decls.std_item(names.TASK_GROUP)
 }

@@ -248,6 +248,14 @@ What it cannot see, because both sides share it: what an instruction does to the
 
 **Time:** 89.5 ms for 7,601 functions on one thread, 3.11 x Rust; with the check 103.4 ms (15% more). 70% of it is `solve`, spread over all blocks.
 
+**After job 19:** the errors of waits (E0058, E0059, E0060, and E0043 where a value ends) are the same in all 9,282 programs of `run.py errors`: which, in which order, with which text. `run.py compare` holds each place where a function waits against Rust, with the values that have to survive it: 377 functions with 565 places.
+
+How it is built:
+- `finish/waits.ks` finds the errors from the summaries and the ends of values. It runs only if there is no other error. Where a value ends with a block, KS names the block and Rust the function around it.
+- `finish/frames.ks` says for codegen where a function waits, what has to survive each place and which locals need an address there. Nothing calls it yet but `bench/mir`.
+- Lowering has already decided which values end, so KS needs no `live_drops` of Rust. Only the iterator of a `for` is empty where `next` gave `None`, and that needs a walk.
+- Left, in both: a boxed closure that blocks when it is called gives no E0060, and an error in a generic function of std has its place in std.
+
 **After job 18:** `run.py errors` compares E0046 and E0048 with their places, order and hints, also in programs with other errors, and each access that says `checked`: 10,309 accesses and 17,316 errors in 9,266 programs.
 
 How it is built:

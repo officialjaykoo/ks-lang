@@ -909,12 +909,15 @@ pub fn report(of: Missing) -> Report {
         What.Simd => ("", "If the index comes from data, `checked` in front of it checks it when the program runs"),
         What.Divide => (", which this division needs", "If the divisor comes from data, `/ checked n` or `% checked n` checks it when the program runs"),
     }
+    // A loop ends at the length that a list had in front of it, which is written like the one it has now.
+    var known = List[Str].new()
+    for fact in of.known { if !of.missing.as_str().split(" and ").any(fn(part) => part == fact.as_str()) { known.push(fact.as_str()) } }
     var hint = String.new()
     // Without a note, how the divisor can be 0 says all: what is known is only that it is this sum.
     if of.what != What.Divide || of.rewrite.is_empty() || !of.note.is_empty() {
-        if !of.note.is_empty() { hint.write_format(f"{of.note}. ") } else if of.known.is_empty() { hint.push_str("nothing is known here about these numbers. ") }
-        if !of.known.is_empty() {
-            let known_here = of.known.joined("`, `")
+        if !of.note.is_empty() { hint.write_format(f"{of.note}. ") } else if known.is_empty() { hint.push_str("nothing is known here about these numbers. ") }
+        if !known.is_empty() {
+            let known_here = known.joined("`, `")
             hint.write_format(f"known here: `{known_here}`. ")
         }
     }
