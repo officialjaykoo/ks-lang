@@ -314,7 +314,7 @@ impl Prover {
                 number += 1
             }
             // The left side is checked before the right side is read.
-            if k == 0 && places.is_binary(ins.op) && form.kind_of(ins.b) != form.CONST { self.passed(m, u, block, place) }
+            if k == 0 && places.is_binary(ins.op) && form.kind_of(ins.b) != form.CONST { self.passed(p, m, u, block, place) }
         }
     }
 

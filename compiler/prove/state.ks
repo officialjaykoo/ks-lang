@@ -4,6 +4,7 @@
 // changed, and all are gone at the end of the function.
 
 use mir.form
+use mir.form.Op
 use mir.form.Range
 use parse.tree.NONE
 use prove.proofs
@@ -53,7 +54,7 @@ pub type Open {
 @derive(Copy)
 pub type Same {
     pub term: u32,
-    pub op: u32,
+    pub op: Op,
     pub ty: u32,
     pub a: Number,
     pub b: Number,

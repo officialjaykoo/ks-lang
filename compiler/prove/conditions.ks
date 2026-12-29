@@ -61,6 +61,17 @@ impl Prover {
             self.say_as(m, u, local, value, ins.b, value)
             return self.say_as(m, u, local, value, ins.c, value)
         }
+        if ins.op == Op.AtMost {
+            match self.sum_at_most(m, u, ins) {
+                Some(yes) => {
+                    let no = self.t.opposite(yes)
+                    self.say(local, true, yes)
+                    self.say(local, false, no)
+                }
+                None => {}
+            }
+            return
+        }
         if !places.is_comparison(ins.op) { return }
         match (self.number(m, u, ins.b), self.number(m, u, ins.c)) {
             (Some(a), Some(b)) => self.compared(p, local, ins.op, a, b),

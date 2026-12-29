@@ -51,6 +51,8 @@ pub comptime let IS_CONSTANT: u32 = 128
 pub comptime let IS_FAR: u32 = 256
 // The condition of a `Check`.
 pub comptime let IS_CHECK: u32 = 1024
+// Another local holds the same expression: see `repeats.ks`.
+pub comptime let IS_REPEATED: u32 = 2048
 
 // Of a path. Fields are a way that facts can be about.
 @derive(Copy)

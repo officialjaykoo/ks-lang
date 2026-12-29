@@ -18,6 +18,7 @@ use prove.places
 use prove.promises.Effect
 use prove.promises.Measure
 use prove.prover.Prover
+use prove.repeats.is_arithmetic
 
 // The operand that divides, unless it is a number that is not 0, or `NONE`.
 pub fn divisor(l: Locals, m: Lists, u: Unit, ins: Ins) -> u32 {
@@ -25,21 +26,6 @@ pub fn divisor(l: Locals, m: Lists, u: Unit, ins: Ins) -> u32 {
     if form.kind_of(ins.c) != form.CONST { return ins.c }
     let at = form.number_of(ins.c).to_usize()
     if l.kinds[checked at] == locals.IS_LARGE || (l.kinds[checked at] == locals.IS_NUMBER && l.numbers[checked at] != 0) { NONE } else { ins.c }
-}
-
-// Whether the result is a number that one looks for by adding up facts.
-fn is_arithmetic(op: Op) -> bool {
-    match op {
-        Op.Add => true,
-        Op.Sub => true,
-        Op.Mul => true,
-        Op.Div => true,
-        Op.Rem => true,
-        Op.Shl => true,
-        Op.Shr => true,
-        Op.BitAnd => true,
-        _ => false,
-    }
 }
 
 impl Prover {
@@ -123,9 +109,10 @@ impl Prover {
                 _ => { if places.is_unary(ins.op) || places.is_binary(ins.op) { self.links.push(i) } }
             }
         }
+        self.find_repeats(m, u)
         var goes_on = true
         while goes_on {
-            goes_on = false
+            goes_on = self.use_groups()
             for i in 0..self.links.len() { if self.follow(m, u, m.instruction(u, self.links[checked i])) { goes_on = true } }
         }
         for i in 0..u.locals.count {
@@ -237,7 +224,15 @@ impl Prover {
                         at = of.before
                     }
                 }
-                if whole != NONE { self.set(base, whole) }
+                if whole == NONE { continue }
+                // It is compared with what the same expression was before.
+                if self.l.has(whole, locals.IS_REPEATED) {
+                    for k in 0..self.r.members.len() {
+                        let other = self.r.members[checked k]
+                        if other != whole && self.r.group[checked other.to_usize()] == self.r.group[checked whole.to_usize()] { self.read(base, other) }
+                    }
+                }
+                self.set(base, whole)
             }
             // Names read what they name.
             for k in 0..self.l.lent.len() {

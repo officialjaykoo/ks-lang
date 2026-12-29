@@ -98,8 +98,8 @@ def compare():
                     count['answers'] += int(what)
                 elif kind == 'prover':
                     done, all_of = what.split()
-                    # In these programs, what the prover has to find is in functions with `yes_`, and what it must not find in ones with `no_`.
-                    if path.startswith('bench/mir/programs/prove_') and ('::yes_' in of and done != all_of or '::no_' in of and done != '0'):
+                    # In these programs, what the prover has to find is in functions with `yes_`, and what it must not find in ones with `no_`. In ones with `half_` it finds half of them. `later_` is for a later job, and `hard_` is right, but Rust does not prove it either.
+                    if path.startswith('bench/mir/programs/prove_') and ('::yes_' in of and done != all_of or '::no_' in of and done != '0' or '::half_' in of and 2 * int(done) != int(all_of)):
                         failures += 1
                         print(f'{path}\tprover\t{of}: {done} of {all_of} proven', file=log)
                     count['proven'] += int(done)

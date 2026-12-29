@@ -71,5 +71,8 @@ pub fn run_passes(body: &mut MirBody, cx: Cx<'_>) {
     if cx.has_soa {
         soa::split_elements(body, cx.tables);
     }
-    let _ = state_machine::optimize_state_machines(body);
+    // See `level`: the KS compiler does not do this yet.
+    if cx.level > 16 {
+        let _ = state_machine::optimize_state_machines(body);
+    }
 }

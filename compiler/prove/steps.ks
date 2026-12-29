@@ -38,20 +38,23 @@ impl Prover {
     // Goes on to what holds behind an instruction of the block. If it is a `Switch`, `take` says the rest.
     pub fn step(inout self, p: Program, m: Lists, u: Unit, s: Summaries, block: u32, ins: Ins) {
         if places.is_unary(ins.op) || places.is_binary(ins.op) {
-            self.passed_operand(m, u, block, ins.b)
-            if places.is_binary(ins.op) { self.passed_operand(m, u, block, ins.c) }
+            self.passed_operand(p, m, u, block, ins.b)
+            if places.is_binary(ins.op) { self.passed_operand(p, m, u, block, ins.c) }
         }
-        if ins.op == Op.Address { self.passed(m, u, block, ins.b) }
+        if ins.op == Op.Address { self.passed(p, m, u, block, ins.b) }
         if form.is_call(ins.op) {
             // Those of a function are read before it runs.
-            if ins.op == Op.Call && s.unit_of(m.function(u, ins.b)) != NONE { for operand in m.list(u, places.arguments(ins)) { self.passed_operand(m, u, block, operand) } }
+            if ins.op == Op.Call && s.unit_of(m.function(u, ins.b)) != NONE { for operand in m.list(u, places.arguments(ins)) { self.passed_operand(p, m, u, block, operand) } }
             return self.call(p, m, u, s, block, ins)
         }
         let to = places.result(ins)
-        if to != NONE { self.passed(m, u, block, to) }
+        if to != NONE { self.passed(p, m, u, block, to) }
         self.learn_range(p, m, u, block, ins)
         self.learn_divisor(m, u, block, ins)
-        self.changed(p, m, u, s, ins)
+        self.l.find_changes(p, m, u, s, ins, &self.t)
+        self.next_value(p, m, u, block, ins)
+        self.forget_changes()
+        self.learn_next()
         if ins.op == Op.Lend {
             let place = m.place(u, ins.b)
             let way = self.l.ways[checked place.path.to_usize()].whole
@@ -76,11 +79,14 @@ impl Prover {
             if len != NONE { self.set_number(x, place.path == 0 && self.l.has(place.local, locals.VARIES), terms.just(len), block) }
             return
         }
-        if ins.op != Op.Use || is_place(ins.b, to) { return }
-        match self.number(m, u, ins.b) {
+        if ins.op != Op.Use && ins.op != Op.Select { return self.calculated(p, m, u, block, ins, x) }
+        // If the condition is known, it is one of the two.
+        let from = if ins.op == Op.Use { ins.b } else { self.selected(p, m, u, ins) }
+        if from == NONE || is_place(from, to) { return }
+        match self.number(m, u, from) {
             Some(value) => {
                 let varies = place.path == 0 && self.l.has(place.local, locals.VARIES)
-                if varies && value.term != NONE && value.value == 0 { self.copy_facts(x, value.term) }
+                if ins.op == Op.Use && varies && value.term != NONE && value.value == 0 { self.copy_facts(x, value.term) }
                 self.set_number(x, varies, value, block)
             }
             None => {}
@@ -106,10 +112,11 @@ impl Prover {
     }
 
     // The program goes on behind an access to the place, so its indices were in bounds.
-    pub fn passed(inout self, m: Lists, u: Unit, block: u32, place: u32) {
+    pub fn passed(inout self, p: Program, m: Lists, u: Unit, block: u32, place: u32) {
         let count = self.indices_of(place).len()
         // Nothing is read or written, so nothing is checked.
         if count == 0 || m.ty(u, m.place(u, place).ty) == types.UNIT { return }
+        let before = self.now.facts.len()
         for i in 0..count {
             let index = self.indices_of(place)[checked i]
             if !index.is_followed { continue }
@@ -124,10 +131,11 @@ impl Prover {
             let reason = self.why.simple(Why.Index, block)
             self.learn(fact, reason)
         }
+        if self.now.facts.len() != before { self.settle(p, block) }
     }
 
-    pub fn passed_operand(inout self, m: Lists, u: Unit, block: u32, operand: u32) {
-        if form.kind_of(operand) != form.CONST { self.passed(m, u, block, form.number_of(operand)) }
+    pub fn passed_operand(inout self, p: Program, m: Lists, u: Unit, block: u32, operand: u32) {
+        if form.kind_of(operand) != form.CONST { self.passed(p, m, u, block, form.number_of(operand)) }
     }
 
     // What has to hold for the range of a `Slice`, or the lanes of a `Load` or `Store`, to be in bounds: up to two facts. Without one for a part
@@ -161,6 +169,7 @@ impl Prover {
                     if fact.sum == terms.NOTHING { continue }
                     let reason = self.why.simple(Why.Index, block)
                     self.learn(fact, reason)
+                    self.settle(p, block)
                 }
                 None => {}
             }
@@ -199,8 +208,7 @@ impl Prover {
     }
 
     // Forgets what the instruction changes.
-    fn changed(inout self, p: Program, m: Lists, u: Unit, s: Summaries, ins: Ins) {
-        self.l.find_changes(p, m, u, s, ins, &self.t)
+    pub fn forget_changes(inout self) {
         for i in 0..self.l.changes.len() {
             let change = self.l.changes[checked i]
             if self.l.has(change.local, locals.IS_TRACKED) { self.now.forget(&self.t, &self.why, change) }

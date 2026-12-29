@@ -24,7 +24,7 @@ use prove.terms.Number
 
 impl Prover {
     // The length that a call looks at, or `NONE`, and whether it only says if that is zero.
-    fn measured(inout self, m: Lists, u: Unit, ins: Ins) -> (u32, bool) {
+    pub fn measured(inout self, m: Lists, u: Unit, ins: Ins) -> (u32, bool) {
         let all = m.list(u, places.arguments(ins))
         if ins.op == Op.CallBoxed || all.len() != 1 || form.kind_of(all[0]) == form.CONST { return (NONE, false) }
         let place = m.place(u, form.number_of(all[0]))
@@ -54,10 +54,7 @@ impl Prover {
         let effect = if ins.op == Op.Call { self.l.promises[checked ins.b.to_usize()].effect } else { Effect.Unknown }
         self.next.clear()
         if effect == Effect.Push || effect == Effect.Remove || effect == Effect.Pop { self.resized(p, m, u, block, ins, effect) }
-        for i in 0..self.l.changes.len() {
-            let change = self.l.changes[checked i]
-            if self.l.has(change.local, locals.IS_TRACKED) { self.now.forget(&self.t, &self.why, change) }
-        }
+        self.forget_changes()
         self.learn_next()
         if effect != Effect.Unknown { self.set_lengths(p, m, u, block, ins, effect) }
         if ins.op == Op.CallBuiltin && (ins.b == names.SLICE_FROM_PARTS || ins.b == names.SLICE_MUT_FROM_PARTS) && ins.a != NONE {
@@ -72,8 +69,17 @@ impl Prover {
                 self.now.decide(&self.t, &self.why, state.flag_of(flag, true), reason)
             }
         }
-        if ins.a == NONE || m.place(u, ins.a).path != 0 || len == NONE { return }
+        if ins.a == NONE || m.place(u, ins.a).path != 0 { return }
         let to = m.place(u, ins.a).local
+        let op = if ins.op == Op.Call { self.l.promises[checked ins.b.to_usize()].op } else { Op.Use }
+        if op != Op.Use {
+            let all = m.list(u, places.arguments(ins))
+            let x = self.local_term(to)
+            if x == NONE || all.len() != 2 || places.whole(m, u, all[checked 0]) == to || places.whole(m, u, all[checked 1]) == to { return }
+            self.computed(p, m, u, block, x, op, all[checked 0], all[checked 1])
+            return self.repeated(m, u, block, to, op, all[checked 0], all[checked 1])
+        }
+        if len == NONE { return }
         if !is_empty {
             let x = self.local_term(to)
             if x == NONE { return }

@@ -114,7 +114,7 @@ pub type Made<'a> = &'a (dyn Fn(usize) -> Option<MirBody> + Sync);
 /// The bodies of all functions.
 fn lower_bodies(hir: &HirModule, made: Made<'_>, level: u8) -> Result<(Vec<MirBody>, Vec<Notes>), MirLowerError> {
     let lowered = {
-        let cx = Cx::new(hir);
+        let cx = Cx { level, ..Cx::new(hir) };
         parallel::map(hir.functions.len(), GRAIN, |f| lower_fn(hir, cx, f, made)).into_iter().collect::<Result<Vec<_>, _>>()?
     };
     let (mut bodies, notes): (Vec<_>, Vec<_>) = lowered.into_iter().unzip();
