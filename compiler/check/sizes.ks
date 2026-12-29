@@ -330,12 +330,6 @@ impl Heads {
         self.errors.iter().any(fn(e) => e.row == id && (e.kind == ErrorKind.InField || e.kind == ErrorKind.InVariant))
     }
 
-    // Whether an error is about a field that lends only with some arguments, in a type that heads with type parameters use so too.
-    // Rust says it for the first use that it finds.
-    pub fn is_of_lent(self, e: HeadError) -> bool {
-        (e.kind == ErrorKind.InField || e.kind == ErrorKind.InVariant) && self.lent.contains(e.row)
-    }
-
     // Makes what is written in a type, from the inside out.
     fn make_parts(inout self, s: Sources, ty: u32) -> Result[(), Fail] {
         let item = self.pool.item(ty)

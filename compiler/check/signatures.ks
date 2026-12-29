@@ -325,7 +325,8 @@ fn has_trait_name(h: Heads, d: Demands, is_one: fn(u32) -> bool) -> bool {
 // The form of a type in one of the methods, as the impl sees it.
 fn read(inout h: Heads, s: Sources, side: Side, node: u32) -> Result[u32, Fail] {
     let ty = h.resolve(s, s.file(side.at.which), side.place, node)?
-    if side.by.method == NONE { Ok(ty) } else { h.put(s, ty, side.by) }
+    let as_impl = if side.by.method == NONE { ty } else { h.put(s, ty, side.by)? }
+    h.summed(s, as_impl)
 }
 
 // `next` is the number of the next type parameter behind an `io: Io`.

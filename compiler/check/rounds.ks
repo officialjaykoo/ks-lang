@@ -121,6 +121,12 @@ impl Heads {
         var body = Body.new(NONE)
         swap(&body, &of.heads.code.bodies[checked number.to_usize()])
         bring_body(of.heads, &self, &of.out, of.common, &body)
+        var laters = List[(u32, u32)].new()
+        swap(&laters, &of.heads.early.new_laters)
+        for (id, value) in laters.into_iter() {
+            let its = bring(of.heads, &self, &of.out, of.common, id)
+            self.note_later(its, bring(of.heads, &self, &of.out, of.common, value))
+        }
         self.crew.workers[checked worker.to_usize()] = Some(of)
         Some(body)
     }

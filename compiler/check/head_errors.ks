@@ -275,7 +275,7 @@ impl Heads {
         let count = self.errors.len()
         for i in 0..count {
             let e = self.errors[checked (i + self.first_by_bounds) % count]
-            if e.from == HIDDEN || self.is_of_lent(e) || (!self.all_declared && self.is_of_generic(s, e)) { continue }
+            if e.from == HIDDEN || (!self.all_declared && self.is_of_generic(s, e)) { continue }
             if e.from != NONE && !self.decls.broken.is_empty() {
                 let at = self.spot(s, e.row)
                 if self.uses_broken(s.file(at.which), at.part, e.from, e.to, all) { continue }

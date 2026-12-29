@@ -109,7 +109,8 @@ impl Heads {
                         }
                     }
                 }
-                Ok(self.ended(item.kind, item.a, base))
+                let made = self.ended(item.kind, item.a, base)
+                if item.kind == Kind.Later && !self.has_param(made) { self.value_of_later(s, made) } else { Ok(made) }
             }
         }
     }

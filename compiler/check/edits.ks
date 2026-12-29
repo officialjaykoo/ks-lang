@@ -440,7 +440,7 @@ impl Heads {
     }
 
     pub fn has_errors(self) -> bool {
-        !self.errors.is_empty() || !self.early.faults.is_empty() || !self.unsure.is_empty() || !self.decls.broken.is_empty() || !self.with_view.is_empty() || !self.lent.is_empty()
+        !self.errors.is_empty() || !self.early.faults.is_empty() || !self.unsure.is_empty() || !self.decls.broken.is_empty() || !self.with_view.is_empty()
     }
 
     // Keeps these bodies and their instances for `take_instance`, where all rows are as they were.
@@ -459,7 +459,7 @@ impl Heads {
     // How much there is that a check can leave behind, beside a body.
     pub fn trace(self, c: Checker) -> usize {
         c.errors.len() + self.errors.len() + self.code.errors.len() + self.code.bodies.len() + self.code.instances.endless.len() + self.early.faults.len() +
-            self.assocs.len() + self.fixes.len() + self.unsure.len() + self.with_view.len() + self.lent.len() + self.said_lent.len()
+            self.assocs.len() + self.fixes.len() + self.unsure.len() + self.with_view.len() + self.said_lent.len()
     }
 
     // Whether the body of the check before is still that of the function.

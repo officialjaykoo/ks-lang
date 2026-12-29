@@ -182,6 +182,7 @@ fn needs_more(h: Heads, row: u32, pattern: u32, found: List[u32]) -> bool {
         Kind.FnType => h.pool.list(item).iter().any(fn(part) => needs_more(h, row, part, found)),
         Kind.CFnType => h.pool.list(item).iter().any(fn(part) => needs_more(h, row, part, found)),
         Kind.BoxedFn => h.pool.list(item).iter().any(fn(part) => needs_more(h, row, part, found)),
+        Kind.Later => h.pool.list(item).iter().any(fn(part) => needs_more(h, row, part, found)),
         _ => needs_more(h, row, item.a, found),
     }
 }
@@ -702,7 +703,7 @@ impl Checker {
         let state = h.ask(s, row)
         if state == State.Wrong && h.of(row).is_empty() { return Err(Fail.Reported) }
         // What std needs, it checks itself: a number of lanes, say, is right for each instance.
-        if state != State.Right && state != State.NoViews && state != State.Wrong && (state != State.Needs || h.decls.module(h.decls.rows[checked row.to_usize()]) != STD) { return Err(Fail.Open) }
+        if state != State.Right && state != State.NoViews && state != State.Wrong && state != State.Needs { return Err(Fail.Open) }
         let base = self.waiting.len()
         let of = TypeArgs(row: row, skip: 0, name: name, wrong: Wrong.FnTypeArgs, unknown: Wrong.UnknownFnArg, owner: NONE)
         let by = Subst(module: h.decls.module(h.decls.rows[checked row.to_usize()]), row: NONE, of: NONE, of_trait: NONE, this: NONE, imp: NONE, method: row, other: NONE, own: NONE)
@@ -716,7 +717,8 @@ impl Checker {
         self.note_use(&h, s, callee)
         // With a view the types of the function can be wrong.
         let has_view = self.lends(&h, s, own.0, written + hidden)?
-        if has_view { self.check_lent(&h, s, row, own.0, Subst(module: by.module, row: NONE, of: NONE, of_trait: NONE, this: NONE, imp: NONE, method: row, other: NONE, own: own.0))? }
+        let needs_check = state == State.Needs && h.decls.module(h.decls.rows[checked row.to_usize()]) != STD && !h.has_param(own.0)
+        if has_view || needs_check { self.check_lent(&h, s, row, own.0, Subst(module: by.module, row: NONE, of: NONE, of_trait: NONE, this: NONE, imp: NONE, method: row, other: NONE, own: own.0))? }
         let types = self.waiting.len()
         for i in 0..h.of(row).len() {
             let made = h.put(s, h.of(row)[checked i], Subst(module: by.module, row: NONE, of: NONE, of_trait: NONE, this: NONE, imp: NONE, method: row, other: NONE, own: own.0))?

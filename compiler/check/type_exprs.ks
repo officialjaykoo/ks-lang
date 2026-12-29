@@ -9,6 +9,7 @@ use check.decls.STD
 use check.head_errors.ErrorKind
 use check.heads.Fail
 use check.heads.Heads
+use check.heads.is_type
 use check.heads.Place
 use check.heads.Sources
 use check.heads.State
@@ -343,7 +344,11 @@ impl Heads {
         }
         if kind == Kind.Array && has_view { return self.fail(s, at, ErrorKind.ViewInArray, id, name, NONE, of) }
         let len = self.length(s, file, at, file.tree.number(at.part, from + 1))?
-        if self.has_param(of) || self.has_param(len) { if kind == Kind.Array { self.no_views() } else if !at.is_shown { self.needs = State.Needs } }
+        if self.has_param(of) || self.has_param(len) {
+            // The lanes of a type are looked at for each use.
+            let is_for_uses = !at.is_shown || is_type(self.decls.rows[checked at.row.to_usize()].kind)
+            if kind == Kind.Array { self.no_views() } else if is_for_uses { self.needs = State.Needs }
+        }
         if kind != Kind.Array {
             let is_element = of >= types.I8 && of <= types.F64 && of != types.I128 && of != types.ISIZE && of != types.U128 && of != types.USIZE
             // Only a bound makes a type parameter one. Those of other heads are checked with the uses.
@@ -361,7 +366,8 @@ impl Heads {
         let node = file.tree.node(at.part, id)
         if node.kind == NodeKind.ConstInt { return Ok(self.pool.int(types.USIZE, tree.join_u64(node.a, node.b).to_u128())) }
         if !is_type_node(node.kind) {
-            let (_, value) = self.evaluate(s, at, id, types.USIZE)?
+            let later = self.later(s, file, at, id, types.USIZE)?
+            let value = if later == NONE { self.evaluate(s, at, id, types.USIZE)?.1 } else if self.has_param(later) { return Ok(later) } else { later }
             return self.length_of(at, id, node, value, names.NO_NAME)
         }
         if node.kind == NodeKind.NameType {
@@ -379,7 +385,7 @@ impl Heads {
     }
 
     // The value as the length of an array. `name` is what it is called, or `NO_NAME` for an expression.
-    fn length_of(inout self, at: Place, id: u32, node: Node, value: u32, name: u32) -> Result[u32, Fail] {
+    pub fn length_of(inout self, at: Place, id: u32, node: Node, value: u32, name: u32) -> Result[u32, Fail] {
         match self.as_length(value) {
             Some(length) => Ok(length),
             None => {
@@ -394,7 +400,10 @@ impl Heads {
     pub fn argument(inout self, s: Sources, file: File, at: Place, id: u32) -> Result[u32, Fail] {
         let node = file.tree.node(at.part, id)
         if node.kind == NodeKind.ConstInt { return Ok(self.pool.int(types.USIZE, tree.join_u64(node.a, node.b).to_u128())) }
-        if !is_type_node(node.kind) { return Ok(self.evaluate(s, at, id, NONE)?.1) }
+        if !is_type_node(node.kind) {
+            let later = self.later(s, file, at, id, NONE)?
+            return if later == NONE { Ok(self.evaluate(s, at, id, NONE)?.1) } else { Ok(later) }
+        }
         if node.kind == NodeKind.NameType && !(node.b == names.NO_NAME && self.param(s, file, at, node.a) != NONE) {
             let is_member = node.b != names.NO_NAME && (node.b == names.SELF_TYPE || self.param(s, file, at, node.b) != NONE)
             if !is_member {
@@ -493,12 +502,6 @@ impl Heads {
                 has_params = true
                 if !is_param { grows = true }
                 if at.is_shown && self.is_second_class(s, arg)? {
-                    if module != STD {
-                        let _ = self.lent.insert(row)
-                        // Whoever looks for its uses finds it.
-                        let _ = self.ended(Kind.Declared, row, base)
-                        return Err(Fail.Open)
-                    }
                     has_second = true
                 }
             } else if !self.is_value_id(arg) && self.is_second_class(s, arg)? {
@@ -535,7 +538,6 @@ impl Heads {
         if module == STD && has_second { self.check_std_fields(s, at, id, row, base)? }
         if module != STD && (has_params || self.is_loose) {
             if grows { self.no_views() }
-            if has_second { let _ = self.lent.insert(row) }
             let state = self.ask_row(s, row)
             if state == State.Wrong {
                 let _ = self.ended(Kind.Declared, row, base)
@@ -543,10 +545,6 @@ impl Heads {
             }
             if state == State.Open { return Err(Fail.Open) }
             if count > 0 && has_second {
-                if !has_params {
-                    let _ = self.ended(Kind.Declared, row, base)
-                    return Err(Fail.Open)
-                }
                 self.needs = State.Needs
             } else if count > 0 && (state == State.NoViews || state == State.Needs || state == State.Running) {
                 // What it needs is found out for each type that is made.

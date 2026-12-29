@@ -192,8 +192,6 @@ pub type Heads {
     pub unsure: Set[u32],
     // The rows of std and the views in them that there is an error for.
     pub with_view: Set[u64],
-    // Types of the program that a head with type parameters uses with an argument that lends. Whether that is wrong is not said.
-    pub lent: Set[u32],
     // Types of which it was said that a field only lends.
     // Twice the row, and one more for a use with type parameters.
     pub said_lent: Set[u32],
@@ -280,7 +278,6 @@ impl Heads {
             fixes: List.new(),
             unsure: Set.new(),
             with_view: Set.new(),
-            lent: Set.new(),
             said_lent: Set.new(),
             any: NONE,
             by: None,
@@ -335,7 +332,6 @@ impl Heads {
             fixes: List.new(),
             unsure: self.unsure.copy(),
             with_view: self.with_view.copy(),
-            lent: self.lent.copy(),
             said_lent: self.said_lent.copy(),
             any: self.any,
             by: None,

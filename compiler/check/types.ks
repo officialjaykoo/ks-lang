@@ -83,6 +83,9 @@ pub enum Kind {
     TupleValue, ArrayValue, // 0, [values]
     TypeValue, // type, [values of the fields]
     EnumValue, // type, [number of the variant, values of the fields]
+    // Values that are not known yet: see `later.ks`.
+    Later, // declaration, [node, type or `UNIT`, arguments]
+    Sum, // operation, [left, right]
 }
 
 // Whether an item of the kind has a list.
@@ -148,6 +151,8 @@ pub fn number(kind: Kind) -> u32 {
         Kind.ArrayValue => 25,
         Kind.TypeValue => 26,
         Kind.EnumValue => 27,
+        Kind.Later => 28,
+        Kind.Sum => 29,
     }
 }
 
@@ -366,7 +371,7 @@ impl Pool {
         if is_param(item.kind) { return true }
         if item.kind == Kind.Array || item.kind == Kind.Simd || item.kind == Kind.Mask { return self.has_param(item.a) || self.has_param(item.b) }
         if has_type(item.kind) { return self.has_param(item.a) }
-        if number(item.kind) < FIRST_WITH_LIST || number(item.kind) > number(Kind.BoxedFn) { return false }
+        if number(item.kind) < FIRST_WITH_LIST || (number(item.kind) > number(Kind.BoxedFn) && number(item.kind) < number(Kind.Later)) { return false }
         for part in self.list(item) { if self.has_param(part) { return true } }
         false
     }
@@ -376,7 +381,7 @@ impl Pool {
         for i in 0..self.slots.len() { self.slots[i] = ERROR }
         for id in FIXED_COUNT..self.len().wrapping_to_u32() {
             var item = self.item(id)
-            if item.kind == Kind.Declared || item.kind == Kind.FnItem || item.kind == Kind.Param {
+            if item.kind == Kind.Declared || item.kind == Kind.FnItem || item.kind == Kind.Param || item.kind == Kind.Later {
                 let row = rows[checked item.a.to_usize()]
                 item = if row == NONE { Item(kind: Kind.Fixed, a: id, b: 0) } else { Item(kind: item.kind, a: row, b: item.b) }
                 self.items[checked id.to_usize()] = item
@@ -410,12 +415,13 @@ impl Pool {
                 Kind.BoxedFn => {}
                 Kind.TupleValue => {}
                 Kind.ArrayValue => {}
+                Kind.Sum => {}
                 Kind.Closure => {
                     let row = closures[checked item.a.to_usize()].0
                     found = if row == NONE { 255 } else { of_rows[checked row.to_usize()] }
                 }
                 _ => {
-                    if item.kind == Kind.Declared || item.kind == Kind.FnItem || item.kind == Kind.Param {
+                    if item.kind == Kind.Declared || item.kind == Kind.FnItem || item.kind == Kind.Param || item.kind == Kind.Later {
                         found = of_rows[checked item.a.to_usize()]
                         let owner = of.rows[checked item.a.to_usize()].owner
                         if owner != NONE && item.kind != Kind.Declared { found |= of_rows[checked owner.to_usize()] }

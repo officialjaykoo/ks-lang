@@ -154,7 +154,7 @@ impl Heads {
     }
 
     // What stands for the parameters in the function of such an item, as it is written.
-    fn by_item(inout self, s: Sources, id: u32) -> Subst {
+    pub fn by_item(inout self, s: Sources, id: u32) -> Subst {
         let item = self.pool.item(id)
         let row = self.decls.rows[checked item.a.to_usize()]
         let module = self.decls.module(row)

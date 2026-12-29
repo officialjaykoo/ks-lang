@@ -402,7 +402,7 @@ pub fn is_checked(inout h: Heads, s: Sources, id: u32) -> bool {
     let is_of_trait = row.owner != NONE && h.decls.rows[checked row.owner.to_usize()].kind == NodeKind.Trait
     // The head of a method of a trait is checked without the types that it has here.
     let state = if is_of_trait { h.ask(s, id) } else { h.state(id) }
-    state == State.Right || state == State.NoViews
+    heads.is_known(state)
 }
 
 impl Checker {

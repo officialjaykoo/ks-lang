@@ -42,9 +42,10 @@ pub enum ComptimeVal {
 }
 
 impl ComptimeVal {
+    /// As a length or an index. One from 2^63 on is a difference below 0.
     pub fn as_usize(&self) -> Option<usize> {
         match self {
-            ComptimeVal::UInt { val, .. } => usize::try_from(*val).ok(),
+            ComptimeVal::UInt { val, .. } => i64::try_from(*val).ok().map(|n| n as usize),
             ComptimeVal::Int { val, .. } if *val >= 0 => usize::try_from(*val).ok(),
             _ => None,
         }

@@ -47,6 +47,9 @@ pub type Early {
     bodies: Map[u32, u32],
     // Those that are being made.
     running: Set[u32],
+    // The value of each `Later` whose arguments are known: after the check, nothing can run any more. The last ones were not brought to another pool.
+    pub laters: Map[u32, u32],
+    pub new_laters: List[(u32, u32)],
     // The errors of `ErrorKind.InValue`.
     pub faults: List[BodyError],
     // `Bodies.missing` for these.
@@ -61,11 +64,11 @@ impl Early {
 
     // Without what is only for the errors.
     pub fn for_thread(self) -> Early {
-        Early(values: self.values.copy(), is_ready: self.is_ready, spare: List.new(), bodies: self.bodies.copy(), running: Set.new(), faults: List.new(), missing: List.new())
+        Early(values: self.values.copy(), is_ready: self.is_ready, spare: List.new(), bodies: self.bodies.copy(), running: Set.new(), laters: self.laters.copy(), new_laters: List.new(), faults: List.new(), missing: List.new())
     }
 
     pub fn new() -> Early {
-        Early(values: Map.new(), is_ready: false, spare: List.new(), bodies: Map.new(), running: Set.new(), faults: List.new(), missing: List.new())
+        Early(values: Map.new(), is_ready: false, spare: List.new(), bodies: Map.new(), running: Set.new(), laters: Map.new(), new_laters: List.new(), faults: List.new(), missing: List.new())
     }
 }
 
@@ -291,7 +294,8 @@ impl Heads {
         let item = self.pool.item(value)
         if (item.kind != Kind.SmallInt && item.kind != Kind.BigInt) || !exprs.is_int(item.a) { return None }
         let bits = self.pool.int_bits(item)
-        if bits >> 64u128 != 0 { None } else { Some(self.pool.int(types.USIZE, bits)) }
+        // One from 2^63 on is a difference below 0.
+        if bits >> 63u128 != 0 { None } else { Some(self.pool.int(types.USIZE, bits)) }
     }
 
     // The type of a value, or `ERROR` for an empty array.

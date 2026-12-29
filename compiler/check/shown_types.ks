@@ -7,6 +7,7 @@ use check.exprs
 use check.decls.STD
 use check.heads.Heads
 use check.heads.Sources
+use check.later
 use check.types
 use check.types.Kind
 use parse.tree
@@ -103,6 +104,13 @@ impl Heads {
                 }
                 buf.write_format(f"a{parts.len()}_{hash:x}")
             }
+            Kind.Later => self.push_later(s, ty, all, &buf),
+            Kind.Sum => {
+                let sides = self.pool.list(item)
+                self.push_type(sides[checked 0], from, s, all, &buf)
+                buf.write_format(f" {later.sign(item.a)} ")
+                self.push_type(sides[checked 1], from, s, all, &buf)
+            }
             Kind.TupleValue => {
                 buf.push('t')
                 self.push_parts(self.pool.list(item), from, s, all, &buf)
@@ -143,6 +151,8 @@ impl Heads {
             Kind.Param => true,
             Kind.SmallInt => true,
             Kind.BigInt => true,
+            Kind.Later => false,
+            Kind.Sum => false,
             Kind.Member => self.can_write_type(s, item.a, from),
             Kind.Slice => self.can_write_type(s, item.a, from),
             Kind.SliceMut => self.can_write_type(s, item.a, from),

@@ -1636,6 +1636,36 @@ trait T { fn m[comptime N: usize](self, a: Array[i64, N + 1]) }
 type P { x: i64 }
 impl T for P { fn m[comptime N: usize](self, a: Array[i64, N]) { } }
 fn main() {}
+=== length_of_each_use | 4,6,5,2,6
+trait Grow { fn more[comptime N: usize](self, xs: Array[i64, N]) -> Array[i64, N + 1] }
+type G { by: i64 }
+impl Grow for G { fn more[comptime K: usize](self, xs: Array[i64, K]) -> Array[i64, K + 1] { Array.filled(self.by) } }
+impl G { fn some(self, comptime n: usize) -> Array[i64, n + 1] { Array.filled(self.by) } }
+type R[comptime N: usize] { a: Array[u8, N], b: Array[u8, wide(N, 3)] }
+fn wide(a: usize, b: usize) -> usize { a * b }
+fn twice(comptime n: usize) -> Array[i64, n * 2] { Array.filled(1) }
+fn main() {
+    let io = BlockingIo.new()
+    let g = G(by: 7)
+    let r = R[2](a: Array.filled(0u8), b: Array.filled(0u8))
+    io.println(f"{g.more([1i64, 2, 3]).len()},{twice(3).len()},{g.some(4).len()},{r.a.len()},{r.b.len()}")
+}
+=== length_below_0 | E0029 & must evaluate to a non-negative integer
+fn less[comptime N: usize](xs: Array[i64, N]) -> Array[i64, N - 2] { Array.filled(1) }
+fn main() {
+    let io = BlockingIo.new()
+    io.println(f"{less([1i64]).len()}")
+}
+=== view_that_is_not_stored | 5,1
+enum P[T] { A(i64), B }
+enum Q[T] { X(P[Slice[T]]), Y }
+fn g[T](p: P[Slice[T]]) -> i64 { match p { P.A(n) => n, P.B => 0 } }
+fn main() {
+    let io = BlockingIo.new()
+    let p: P[Slice[u8]] = P.A(5)
+    let n = match Q[i64].X(P.A(1)) { Q.X(p) => g(p), Q.Y => 0 }
+    io.println(f"{g(p)},{n}")
+}
 === same_name_in_another_file | E0016 & has type `Q`, trait expects `shapes.Q`
 use shapes
 type Q { x: i64 }
