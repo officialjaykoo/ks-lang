@@ -1033,10 +1033,10 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         args: &[CallArg],
         span: Span,
     ) -> Result<HirExpr, SemaError> {
+        let recv = self.check_expr(base, None)?;
         if !args.is_empty() {
             return Err(err(format!("`.{method}()` takes no arguments"), span));
         }
-        let recv = self.check_expr(base, None)?;
         if !(recv.ty.is_numeric() || recv.ty == Ty::Char) {
             return Err(err(
                 format!(

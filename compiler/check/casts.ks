@@ -47,14 +47,7 @@ impl Checker {
         let number = name - names.FIRST_CAST
         let (mode, to) = (number / names.CAST_TYPES, types.CHAR + number % names.CAST_TYPES)
         let before = self.counts()
-        let r = self.expr(&h, s, f, node.a, NONE)
-        if r.is_err() {
-            // Rust looks at the arguments first, if the program has no such method.
-            if count == 0 { return r }
-            self.pending = None
-            return Err(Fail.Open)
-        }
-        let made = r?
+        let made = self.expr(&h, s, f, node.a, NONE)?
         let from = self.ty(made)
         // A method of the program with this name comes first.
         let is_method = match lookup.find(h, s, self.module, from, name)? {

@@ -27,6 +27,10 @@ fn main() {
     let ps = List[P].new()
     let p = ps.index(0usize)
 }
+=== receiver_of_a_cast_first | E0003 & a0
+fn main() { let x = a0.to_i64(1) }
+=== argument_of_a_cast | E0006 & `.to_i64()` takes no arguments
+fn main() { let x = 5.to_i64(1) }
 === soa_in_place | 3
 @soa
 type P { x: i64, y: i64 }
