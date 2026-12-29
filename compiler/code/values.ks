@@ -53,6 +53,7 @@ impl Writer {
             return text.POISON
         }
         let at = self.address(w, number)
+        self.mark_place(w, number)
         self.load_type(w, ty, at)
     }
 
@@ -69,7 +70,7 @@ impl Writer {
     }
 
     // A constant that is written where it is used, if it has no fields.
-    fn short(inout self, w: Whole, of: Const, ty: u32) -> Option[Value] {
+    pub fn short(inout self, w: Whole, of: Const, ty: u32) -> Option[Value] {
         match of.kind {
             ConstKind.Unit => Some(text.POISON),
             ConstKind.Int => Some(text.from_bits(of.high.to_u128() << 64 | of.low.to_u128(), w.layouts.size(ty) * 8)),

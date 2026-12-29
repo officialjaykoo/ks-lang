@@ -59,7 +59,7 @@ def programs(names):
     paths = [os.path.abspath(n) for n in names if os.path.exists(n)]
     wanted = [n for n in names if not os.path.exists(n)]
     if wanted or not names:
-        paths += [os.path.join(PROGRAMS, f) for f in all_names if f.endswith(".ks") and (not wanted or any(w in f for w in wanted))]
+        paths += [os.path.join(PROGRAMS, f) for f in all_names if f.endswith(".ks") and not f.startswith("wrong_") and (not wanted or any(w in f for w in wanted))]
     counts = {}
     with concurrent.futures.ThreadPoolExecutor(4) as pool:
         for name, state, text in pool.map(one, paths):

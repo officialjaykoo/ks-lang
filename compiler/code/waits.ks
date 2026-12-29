@@ -142,6 +142,7 @@ impl Writer {
         self.u = w.unit(unit)
         self.in_place.clear(self.u.locals.count)
         self.waits = true
+        self.find_scopes(w)
         // The numbers of the instructions, with that of the point.
         self.points.clear()
         for (i, point) in w.plan(unit).frames.points.iter().enumerate() { self.points.push((point.ins, i.wrapping_to_u32())) }

@@ -7,6 +7,7 @@ use base.names
 use check.types
 use check.types.Kind
 use code.calls
+use code.constants
 use code.calls.without_comma
 use code.text
 use code.text.I1
@@ -295,6 +296,13 @@ impl Writer {
     }
 
     // Calls the kernel with a part of the range, and the captures out of memory.
+    fn captured_constant(inout self, w: Whole, kernel: u32, number: u32, ty: u32) -> Option[Value] {
+        match w.captured.get(kernel.to_u64() << 32 | number.to_u64()) {
+            Some(at) => if w.p.has(ty, known.IS_AGGREGATE) { None } else { self.short(w, constants.of(w, at), ty) },
+            None => None,
+        }
+    }
+
     fn run_part(inout self, w: Whole, kernel: u32, join: u32) {
         let joins = join != NONE
         let count = self.u.params - 2 - (if joins { 2u32 } else { 0 })
@@ -311,6 +319,13 @@ impl Writer {
         var args = "i64 %a0, i64 %a1, ".to_string()
         for i in 0..count {
             let (ty, flags) = w.param(kernel, i + 2)
+            match self.captured_constant(w, kernel, i, ty) {
+                Some(value) => {
+                    args.write_format(f"{self.text.word(w, ty)} {value}, ")
+                    continue
+                }
+                None => {}
+            }
             let place = self.behind(env, offsets[checked i.to_usize()])
             if flags & form.IS_INOUT == 0 && !w.p.has(ty, known.IS_AGGREGATE) {
                 let value = self.load_type(w, ty, place)

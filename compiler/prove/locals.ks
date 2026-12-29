@@ -301,8 +301,8 @@ impl Locals {
         if operand != NONE && form.kind_of(operand) == form.INOUT { self.write(m.place(u, form.number_of(operand)).local) }
     }
 
-    // Those that get a value only once, and that is a constant or another one of these.
-    fn find_constants(inout self, p: Program, m: Lists, u: Unit) {
+    // How often each local is written, and what an assignment gives it.
+    pub fn find_values(inout self, p: Program, m: Lists, u: Unit) {
         self.writes.clear()
         self.values.clear()
         for i in 0..u.locals.count {
@@ -342,6 +342,11 @@ impl Locals {
                 _ => {}
             }
         }
+    }
+
+    // Those that get a value only once, and that is a constant or another one of these.
+    fn find_constants(inout self, p: Program, m: Lists, u: Unit) {
+        self.find_values(p, m, u)
         for i in 0..u.locals.count {
             var at = i
             // No chain of copies is longer than this.

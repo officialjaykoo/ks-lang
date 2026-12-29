@@ -41,6 +41,7 @@ impl Writer {
             Op.Simd => self.lane_method(w, ins, ty),
             Op.Load => {
                 let at = self.lanes_at(w, ins.b, ins.c, ty, ins.flags & form.IS_SURE != 0)
+                if form.kind_of(ins.b) != form.CONST { self.mark_elements(w, form.number_of(ins.b)) }
                 self.load(word, at, w.layouts.size(w.item(ty).a))
             }
             Op.Select => {
@@ -125,6 +126,7 @@ impl Writer {
         let value = self.value(w, ins.b)
         let at = self.lanes_at(w, ins.a, ins.c, ty, ins.flags & (form.IS_SURE | form.SAME_INDEX) != 0)
         let word = self.text.word(w, ty)
+        self.mark_elements(w, ins.a)
         self.store(word, value, at, w.layouts.size(w.item(ty).a))
     }
 

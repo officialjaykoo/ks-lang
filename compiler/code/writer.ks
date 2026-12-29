@@ -8,6 +8,8 @@ use check.types.Kind
 use code.in_place.InPlace
 use code.layouts
 use code.layouts.TagKind
+use code.scopes.Header
+use code.scopes.Scope
 use code.text
 use code.text.Text
 use code.text.Value
@@ -62,6 +64,10 @@ pub type Writer {
     pub homes: List[Home],
     pub in_place: InPlace,
     pub is_relaxed: bool,
+    // The lists that stay apart, and what the next load or store says of them.
+    pub scopes: List[Scope],
+    pub headers: List[Header],
+    pub mark: String,
     // In a function that waits: where it does, by the number of the instruction, and the frame of the callee.
     pub waits: bool,
     pub points: List[(u32, u32)],
@@ -73,7 +79,7 @@ pub type Writer {
     pub entry: String,
     pub body: String,
     pub tail: String,
-    steps: List[Path],
+    pub steps: List[Path],
     // What nothing writes yet, with its unit.
     pub open: List[(u32, String)],
 }
@@ -83,7 +89,7 @@ impl Writer {
         let range = form.Range(first: 0, count: 0)
         let none = Unit(item: 0, body: NONE, inner: NONE, params: 0, ins: range, blocks: range, locals: range, places: range, paths: range, consts: range, extra: range, preds: range, types: range, functions: range)
         Writer(
-            text: Text.new(), unit: 0, u: none, node: NONE, block: 0, homes: List.new(), in_place: InPlace.new(), is_relaxed: false, waits: false, points: List.new(), callee: text.POISON, registers: 0, labels: 0, temps: 0, entry: String.new(), body: String.new(),
+            text: Text.new(), unit: 0, u: none, node: NONE, block: 0, homes: List.new(), in_place: InPlace.new(), is_relaxed: false, scopes: List.new(), headers: List.new(), mark: String.new(), waits: false, points: List.new(), callee: text.POISON, registers: 0, labels: 0, temps: 0, entry: String.new(), body: String.new(),
             tail: String.new(), steps: List.new(), open: List.new(),
         )
     }
@@ -97,6 +103,7 @@ impl Writer {
         self.labels = 0
         self.temps = 0
         self.node = NONE
+        self.mark.clear()
     }
 
     pub fn leave_open(inout self, what: Str) {
@@ -130,12 +137,14 @@ impl Writer {
 
     pub fn load(inout self, word: Word, at: Value, align: u32) -> Value {
         let made = self.register()
-        self.body.write_format(f"  {made} = load {word}, ptr {at}, align {align}\n")
+        self.body.write_format(f"  {made} = load {word}, ptr {at}, align {align}{self.mark}\n")
+        self.mark.clear()
         made
     }
 
     pub fn store(inout self, word: Word, value: Value, at: Value, align: u32) {
-        self.body.write_format(f"  store {word} {value}, ptr {at}, align {align}\n")
+        self.body.write_format(f"  store {word} {value}, ptr {at}, align {align}{self.mark}\n")
+        self.mark.clear()
     }
 
     pub fn load_type(inout self, w: Whole, ty: u32, at: Value) -> Value {
@@ -442,6 +451,7 @@ impl Writer {
         // The bytes that are not in `at` yet, the variant that the next field is of, and the index of a list with columns.
         var (bytes, variant) = (0u32, NONE)
         var row: Option[Value] = None
+        var list = ty
         var i = self.steps.len()
         while i > 0 {
             i -= 1
@@ -453,7 +463,7 @@ impl Writer {
                     match row {
                         Some(index) => {
                             // `ty` is that of the element, and `at` is the list.
-                            at = self.column(w, at, ty, step.number, index)
+                            at = self.column(w, list, at, ty, step.number, index)
                             row = None
                         }
                         None => { bytes += if variant == NONE { w.layouts.offset(w.p, ty, step.number) } else { w.layouts.offset_in(w.p, ty, variant, step.number) } }
@@ -474,6 +484,7 @@ impl Writer {
                     let (first, len) = self.elements(w, ty, at)
                     if step.step != Step.SureIndex { self.check_index(w, index, len) }
                     let is_columns = w.p.has(ty, known.HAS_COLUMNS)
+                    list = ty
                     ty = element_of(w, ty)
                     if is_columns { row = Some(index) } else {
                         let word = self.text.word(w, ty)
@@ -504,6 +515,7 @@ impl Writer {
             return (first, self.load(I64, place, 8))
         }
         if w.p.has(ty, known.HAS_COLUMNS) { return (at, self.length(w, ty, at)) }
+        self.mark_header(w, ty)
         let first = self.load(PTR, at, 8)
         (first, self.length(w, ty, at))
     }
@@ -513,11 +525,13 @@ impl Writer {
         if of.kind == Kind.Array { return text.count(layouts.length_of(w.p, of.b)) }
         // The length of a view, and of a list in front of its capacity.
         let place = self.behind(at, if of.kind == Kind.Slice || of.kind == Kind.SliceMut || ty == types.STR { 8 } else { w.layouts.size(ty) - 16 })
+        if of.kind == Kind.Declared { self.mark_header(w, ty) }
         self.load(I64, place, 8)
     }
 
-    fn column(inout self, w: Whole, list: Value, element: u32, field: u32, index: Value) -> Value {
+    fn column(inout self, w: Whole, list_type: u32, list: Value, element: u32, field: u32, index: Value) -> Value {
         let place = self.behind(list, field * 8)
+        self.mark_header(w, list_type)
         let first = self.load(PTR, place, 8)
         let word = self.text.word(w, field_of(w, element, NONE, field))
         self.element(word, first, index)

@@ -56,6 +56,7 @@ impl Writer {
         self.unit = unit
         self.u = w.unit(unit)
         self.in_place.find(w, unit)
+        self.find_scopes(w)
         let head = w.head(unit)
         let result = w.result(unit)
         let word = if head.gives_memory { text.VOID } else { self.result_word(w, result) }
@@ -94,12 +95,24 @@ impl Writer {
             if host != NONE { self.put_inside(w, local, host) }
         }
         for block in 0..self.u.blocks.count { self.write_block(w, block) }
+        self.write_return(w)
         if line.ends_with(", ") { line.truncate(line.byte_len() - 2) }
         line.push_str(") nounwind")
         if head.is_cold { line.push_str(" cold noinline") } else if head.is_never_inline { line.push_str(" noinline") }
         if head.is_always_inline { line.push_str(" alwaysinline") }
         self.text.out.write_format(f"{line} #0 {{\nentry:\n{self.entry}  br label %b0\n{self.body}{self.tail}}}\n\n")
         if head.is_export { self.export(w, unit) }
+    }
+
+    // One for all ways that lead there: LLVM then sees each number of the result by itself, and what comes behind a call can follow from it.
+    fn write_return(inout self, w: Whole) {
+        self.body.push_str("ret:\n")
+        let ty = self.type_of_local(w, form.RESULT)
+        let word = self.result_word(w, ty)
+        if w.head(self.unit).gives_memory || word == text.VOID { return self.body.push_str("  ret void\n") }
+        let at = self.homes[checked 0].at
+        let value = self.load_result(w, ty, at)
+        self.body.write_format(f"  ret {word} {value}\n")
     }
 
     // C calls the function by another name.
@@ -185,15 +198,7 @@ impl Writer {
                     self.body.push_str("  ret i1 1\n")
                     return
                 }
-                let ty = self.type_of_local(w, form.RESULT)
-                let word = self.result_word(w, ty)
-                if w.head(self.unit).gives_memory || word == text.VOID {
-                    self.body.push_str("  ret void\n")
-                    return
-                }
-                let at = self.homes[checked 0].at
-                let value = self.load_result(w, ty, at)
-                self.body.write_format(f"  ret {word} {value}\n")
+                self.body.push_str("  br label %ret\n")
             }
             Op.Stop => {
                 let why = if ins.a == NONE { "a call that never returns has returned".to_string() } else { self.text_of(w, ins.a) }
@@ -276,6 +281,7 @@ impl Writer {
                 let ty = self.type_at(w, ins.a)
                 if ty == types.UNIT { return }
                 let at = self.address(w, ins.a)
+                self.mark_place(w, ins.a)
                 self.store_type(w, ty, value, at)
             }
         }
@@ -321,7 +327,10 @@ impl Writer {
         }
         // The place comes first, as an index in it can stop the program.
         let to = self.address(w, ins.a)
-        self.store_operand(w, to, ins.b)
+        if ty == types.UNIT || self.moves_in_memory(w, ty) { return self.store_operand(w, to, ins.b) }
+        let value = self.value(w, ins.b)
+        self.mark_place(w, ins.a)
+        self.store_type(w, ty, value, to)
     }
 
     // Whether the two are the same memory.

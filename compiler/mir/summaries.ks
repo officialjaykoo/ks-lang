@@ -1040,7 +1040,8 @@ fn lists_in(p: Program, ty: u32) -> (bool, List[u32]) {
     (!fields.is_empty(), move fields)
 }
 
-fn leads_to(p: Program, ty: u32, to: u32, inout seen: List[u32], search: u32) -> bool {
+// `seen` has a number for each type that there is, none of them `search`.
+pub fn leads_to(p: Program, ty: u32, to: u32, inout seen: List[u32], search: u32) -> bool {
     let item = p.checked_program.heads.pool.item(ty)
     if ty == to || item.kind == Kind.BoxedFn { return true }
     if seen[checked ty.to_usize()] == search { return false }

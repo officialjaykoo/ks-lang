@@ -10,6 +10,7 @@ use check.heads.Sources
 use check.types
 use check.types.Item
 use check.types.Kind
+use code.constants
 use code.layouts
 use code.layouts.Layouts
 use code.stops
@@ -69,6 +70,8 @@ pub type Whole {
     pub plan_of: List[u32],
     // The units of the functions of std that the compiler calls: `PUSH_HANDLE`, and those from `BLOCK_ON` to `CELL_GIVE`.
     own_units: Map[u32, u32],
+    // The constants that kernels of `par for` capture: see `constants.ks`.
+    pub captured: Map[u64, (u32, u32)],
     // The unit that starts the program, or `NONE`.
     pub main: u32,
 }
@@ -76,7 +79,7 @@ pub type Whole {
 impl Whole {
     pub fn of(move p: Program, move middle: Middle, move s: Sources, move all: Names, move options: Options) -> Whole {
         let layouts = Layouts.of(p, s)
-        var whole = Whole(p: p, middle: middle, s: s, all: all, layouts: layouts, options: options, heads: List.new(), stops: Stops.new(), plans: List.new(), plan_of: List.new(), own_units: Map.new(), main: NONE)
+        var whole = Whole(p: p, middle: middle, s: s, all: all, layouts: layouts, options: options, heads: List.new(), stops: Stops.new(), plans: List.new(), plan_of: List.new(), own_units: Map.new(), captured: Map.new(), main: NONE)
         for i in 0..whole.unit_count() {
             let head = whole.new_head(i.wrapping_to_u32())
             whole.heads.push(move head)
@@ -85,6 +88,7 @@ impl Whole {
         for i in 0..whole.heads.len() { whole.heads[i].has_caller = found.has_caller[checked i] }
         whole.stops = found
         whole.find_own()
+        whole.captured = constants.find(whole)
         whole.plan_of = List[u32].filled(whole.unit_count(), NONE)
         for i in 0..whole.unit_count().wrapping_to_u32() { if waits.does_wait(whole, i) { waits.plan(&whole, i) } }
         whole
