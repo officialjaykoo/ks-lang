@@ -67,8 +67,8 @@ impl Writer {
             if to == types.F64 && from != types.U128 { return text.flag(true) }
             if from == types.U128 {
                 if to == types.F64 { return text.flag(true) }
-                let number = self.convert("uitofp", word, value, DOUBLE)
-                return self.two("fcmp ult", DOUBLE, number, end_of_f32(false))
+                // From the middle between the largest `f32` and the next power of two it rounds up. An `f64` has too few digits for that.
+                return self.two("icmp ult", word, value, text.from_bits(0xFFFF_FF80_0000_0000_0000_0000_0000_0000, 128))
             }
             if from != types.F64 { return text.flag(true) }
             // Not above the largest one, or infinite.

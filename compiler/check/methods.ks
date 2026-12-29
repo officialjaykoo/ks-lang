@@ -154,6 +154,7 @@ impl Checker {
         }
         match named {
             Some(n) => {
+                if variant.is_some() && c.types > 0 { return Err(self.wrong_name(Wrong.NoTypeArgs, node, c.name)) }
                 if variant.is_some() { return self.made(&h, s, f, id, calls.Made(row: row, variant: variant), n, c.from, c.count, want) }
                 if row != NONE {
                     if self.may_box_closure(h, s, f, c, row, n, want) {

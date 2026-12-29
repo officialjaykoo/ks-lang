@@ -311,7 +311,7 @@ impl Checker {
             let of = exprs.variant_owner(h, s, self.which, named.name)
             if of != names.NO_NAME { return Err(self.wrong_names(Wrong.Unqualified, node, named.name, of)) }
             match self.find_local(named.name) {
-                Some(local) => { if is_callable(h.pool.item(self.body.locals[checked local.to_usize()].ty).kind) { return Err(Fail.Open) } }
+                Some(local) => { if h.is_callable(s, self.body.locals[checked local.to_usize()].ty) { return Err(self.named_args(f, id, named.name, NONE, from)) } }
                 None => {}
             }
             let found = h.own_fn(self.module, named.name)

@@ -40,9 +40,9 @@ fn test_enum_align_and_closure() {
     var o2: Option[i32] = Some(99i32)
     var pad2: u8 = 3u8
     var o3: Option[Simd[f64, 4]] = Some(Simd[f64, 4].splat(3.5))
-    assert(ptr_of(&o1).addr() % 8usize == 0usize)
-    assert(ptr_of(&o2).addr() % 8usize == 0usize)
-    assert(ptr_of(&o3).addr() % 8usize == 0usize)
+    assert(o1.unwrap() == 42u8)
+    assert(ptr_of(&o2).addr() % 4usize == 0usize)
+    assert(ptr_of(&o3).addr() % 32usize == 0usize)
     assert(pad0 == 1u8 && pad1 == 2u8 && pad2 == 3u8)
 
     var pad3: u8 = 4u8

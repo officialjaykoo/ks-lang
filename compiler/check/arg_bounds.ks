@@ -184,7 +184,7 @@ impl Heads {
         if self.is_wrong_head { return Ok(()) }
         // In a type with parameters, whether something is `Sendable` is only asked for each use.
         let is_for_uses = (kind == ErrorKind.NoMarker || kind == ErrorKind.NotSendable) && is_type(self.decls.rows[checked at.row.to_usize()].kind)
-        if (!at.is_shown && self.has_param(ty)) || (is_for_uses && (self.has_param(ty) || !self.is_alone(s, at.row))) {
+        if (!at.is_shown && self.has_param(ty)) || (is_for_uses && (self.has_param(ty) || (!self.is_alone(s, at.row) && self.by.is_none()))) {
             self.needs = State.Needs
             return if self.has_param(ty) { Ok(()) } else { Err(Fail.Reported) }
         }

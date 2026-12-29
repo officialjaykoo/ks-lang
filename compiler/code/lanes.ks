@@ -8,7 +8,6 @@ use check.types.Kind
 use code.calls.without_comma
 use code.casts
 use code.layouts
-use code.target
 use code.text
 use code.text.DOUBLE
 use code.text.I1
@@ -466,12 +465,9 @@ impl Writer {
     // For each lane the byte of the table with that index, in its own 16 bytes, and 0 for an index above 15. The fast one is what the CPU does: it
     // looks at the lowest four bits, and gives 0 from 128 on.
     fn look_up(inout self, w: Whole, word: Word, table: Value, index: Value, lanes: u32, is_fast: bool) -> Value {
-        if !target.has(w.options.features.as_str(), "ssse3") {
-            self.leave_open("a table without `pshufb`")
-            return text.POISON
-        }
         // With 0x70 added, but at most 0xFF, 0 to 15 keep their lowest bits, and all above have the highest one.
         let at = if is_fast { index } else { self.call_lanes(f"@llvm.uadd.sat.v{lanes}i8".to_string().as_str(), word, word, [index, text.each(I8, text.int(0x70))][..]) }
+        if !w.options.has_ssse3 { return self.look_up_each(word, table, at, lanes) }
         if lanes == 32 && w.options.has_avx2 { return self.call_lanes("@llvm.x86.avx2.pshuf.b", word, word, [table, at][..]) }
         let half = self.text.vector_of(I8, 16)
         var parts = List[Value].new()
@@ -486,6 +482,27 @@ impl Writer {
         var order = List[u32].new()
         for i in 0..32u32 { order.push(i) }
         self.shuffle(half, parts[checked 0], parts[checked 1], order)
+    }
+
+    // The same for a CPU without `pshufb`.
+    fn look_up_each(inout self, word: Word, table: Value, at: Value, lanes: u32) -> Value {
+        var made = text.POISON
+        for i in 0..lanes {
+            let index = self.register()
+            self.body.write_format(f"  {index} = extractelement {word} {at}, i32 {i}\n")
+            let low = self.two("and", I8, index, text.int(15))
+            let place = self.two("or", I8, low, text.count(i / 16 * 16))
+            let byte = self.register()
+            self.body.write_format(f"  {byte} = extractelement {word} {table}, i8 {place}\n")
+            let next = self.register()
+            self.body.write_format(f"  {next} = insertelement {word} {made}, i8 {byte}, i32 {i}\n")
+            made = next
+        }
+        let is_high = self.two("icmp slt", word, at, text.ZERO)
+        let made_word = self.text.vector_of(I1, lanes)
+        let all = self.register()
+        self.body.write_format(f"  {all} = select {made_word} {is_high}, {word} zeroinitializer, {word} {made}\n")
+        all
     }
 
     // `__simd_load_u32x8` and its like, for the sorts.

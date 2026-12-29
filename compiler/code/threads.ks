@@ -127,7 +127,8 @@ impl Writer {
         let result = w.result(unit)
         if result != types.UNIT {
             let cell = self.call_own(w, calls.CELL_NEW, f"i64 {w.layouts.size(result)}, i64 {group}".to_string().as_str())
-            self.body.write_format(f"  store i64 {cell}, ptr {self.in_front(at)}, align 8\n")
+            let slot = self.in_front(at)
+            self.body.write_format(f"  store i64 {cell}, ptr {slot}, align 8\n")
             if ins.a != NONE {
                 // A `Task[T]` is the address of the result.
                 let number = self.two("add", I64, cell, text.int(64))

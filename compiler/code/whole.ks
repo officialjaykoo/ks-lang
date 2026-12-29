@@ -19,6 +19,8 @@ use code.stops
 use code.waits
 use code.waits.Plan
 use code.stops.Stops
+use code.tests
+use code.tests.Check
 use finish.middle.Middle
 use mir.form
 use mir.form.Lists
@@ -32,7 +34,7 @@ use parse.tree.NodeKind
 use parse.tree.NONE
 
 // The number of the module that has `main`.
-comptime let ROOT: u32 = 1
+pub comptime let ROOT: u32 = 1
 
 // What a program does when a number is too large for its type.
 @derive(Copy, Eq)
@@ -49,11 +51,21 @@ pub type Target {
     pub cpu: String,
     pub features: String,
     pub has_avx2: bool,
+    // `pshufb`.
+    pub has_ssse3: bool,
     // How large a module is, or 0 for the usual size, and one module for a program that is not large.
     pub module_size: u32,
     pub overflow: Overflow,
-    // Whether the program counts what it allocates, and stops at its end if something is left.
+    // Whether the program counts what it allocates and frees.
     pub counts: bool,
+    // Each value has memory of its own, to look for mistakes of `in_place.ks`.
+    pub copies: bool,
+    // Without the sorts of std for AVX2.
+    pub sorts_plainly: bool,
+    // The functions get their names, for people who read the text of LLVM.
+    pub is_named: bool,
+    // Whether it runs the tests, and not `main`.
+    pub tests: bool,
 }
 
 // What a call has to know of a function.
@@ -93,12 +105,15 @@ pub type Whole {
     pub modules: Modules,
     // The unit that starts the program, or `NONE`.
     pub main: u32,
+    // For `ksc test`: the units with `@test`, and what `@reference` compares.
+    pub tests: List[u32],
+    pub checks: List[Check],
 }
 
 impl Whole {
     pub fn of(move p: Program, move middle: Middle, move s: Sources, move all: Names, move options: Target) -> Whole {
         let layouts = Layouts.of(p, s)
-        var whole = Whole(p: p, middle: middle, s: s, all: all, layouts: layouts, options: options, heads: List.new(), stops: Stops.new(), plans: List.new(), plan_of: List.new(), own_units: Map.new(), captured: Map.new(), modules: Modules.empty(), main: NONE)
+        var whole = Whole(p: p, middle: middle, s: s, all: all, layouts: layouts, options: options, heads: List.new(), stops: Stops.new(), plans: List.new(), plan_of: List.new(), own_units: Map.new(), captured: Map.new(), modules: Modules.empty(), main: NONE, tests: List.new(), checks: List.new())
         for i in 0..whole.unit_count() {
             let head = whole.new_head(i.wrapping_to_u32())
             whole.heads.push(move head)
@@ -107,6 +122,11 @@ impl Whole {
         for i in 0..whole.heads.len() { whole.heads[i].has_caller = found.has_caller[checked i] }
         whole.stops = found
         whole.find_own()
+        if whole.options.tests {
+            whole.main = NONE
+            whole.tests = tests.functions(whole)
+            whole.checks = tests.find(whole)
+        }
         whole.captured = constants.find(whole)
         whole.plan_of = List[u32].filled(whole.unit_count(), NONE)
         for i in 0..whole.unit_count().wrapping_to_u32() { if waits.does_wait(whole, i) { waits.plan(&whole, i) } }
@@ -125,6 +145,24 @@ impl Whole {
 
     pub fn lists(self, number: u32) -> let Lists {
         self.middle.lists_of(number.to_usize())
+    }
+
+    // Whether the program can start at the unit, or C can call it.
+    pub fn is_start(self, unit: u32) -> bool {
+        unit == self.main || self.head(unit).is_export || self.is_tested(unit)
+    }
+
+    pub fn is_tested(self, unit: u32) -> bool {
+        self.tests.iter().any(fn(other) => other == unit) || self.checks.iter().any(fn(check) => check.fast == unit || check.plain == unit)
+    }
+
+    // Whether the unit stops if a number is too large for its type.
+    pub fn stops_overflow(self, unit: u32) -> bool {
+        if self.options.overflow == Overflow.Wrap { return false }
+        let row = self.head(unit).row
+        if row == NONE { return false }
+        if self.options.overflow == Overflow.Stop { return !self.is_in_std(row) }
+        self.all.name(self.p.checked_program.heads.decls.rows[checked row.to_usize()].name).find("wrapping_").is_none()
     }
 
     fn find_own(inout self) {
@@ -203,7 +241,7 @@ impl Whole {
         Head(
             row: row, is_export: is_export, gives_memory: !is_export && self.layouts.is_returned_in_memory(self.p, result), has_caller: false,
             is_cold: is_function && self.is_cold(row),
-            is_never_inline: is_function && (self.p.checked_program.heads.has_attribute(self.s, row, names.NOINLINE) || self.compares_much(u.item, row)),
+            is_never_inline: is_function && (self.p.checked_program.heads.has_attribute(self.s, row, names.NOINLINE) || self.compares_much(u.item)),
             is_always_inline: u.body == NONE && self.drop_steps(u.item) <= stops.FEW_STEPS,
         )
     }
@@ -216,7 +254,10 @@ impl Whole {
 
     // Whether it compares the fields of an enum, for `eq` by `@derive`, and they are more than four numbers. With so much code in it `eq` would no
     // longer be inlined, not even for a variant without fields.
-    fn compares_much(self, item: u32, row: u32) -> bool {
+    fn compares_much(self, item: u32) -> bool {
+        // The method of the trait: the body is that of the type.
+        let row = self.item(item).a
+        if self.item(item).kind != Kind.FnItem || row == NONE { return false }
         let of = self.p.checked_program.heads.decls.rows[checked row.to_usize()]
         if of.owner == NONE || of.owner != self.p.checked_program.heads.decls.std_item(names.EQ) { return false }
         let args = self.p.checked_program.heads.pool.list(self.item(item))

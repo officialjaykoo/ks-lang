@@ -9,9 +9,7 @@ use code.text.Value
 use code.text.ValueKind
 use code.waits
 use code.whole.Whole
-use code.writer
 use code.writer.Writer
-use parse.tree.NONE
 
 // What `Value.high` of a function is.
 pub comptime let OWN: u64 = 0

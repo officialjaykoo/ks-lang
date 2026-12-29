@@ -38,7 +38,7 @@ declare void @llvm.trap()
 declare void @llvm.x86.sse2.pause()
 "
 
-pub comptime let FUNCTIONS: Str = "@stop.text = private unnamed_addr constant [17 x i8] c\"%s: stopped: %s\\0A\\00\", align 1
+comptime let FUNCTIONS: Str = "@stop.text = private unnamed_addr constant [17 x i8] c\"%s: stopped: %s\\0A\\00\", align 1
 @line.end = private unnamed_addr constant [2 x i8] c\"\\0A\\00\", align 1
 @stop.memory = private unnamed_addr constant [50 x i8] c\"out of memory: an allocation of %llu bytes failed\\00\", align 1
 @stop.runtime = private unnamed_addr constant [12 x i8] c\"the runtime\\00\", align 1
@@ -301,6 +301,7 @@ zero:
   ret ptr %dangling
 
 nonzero:
+; allocates
   %is_over = icmp ugt i64 %1, 16
   br i1 %is_over, label %aligned_alloc, label %std_alloc
 
@@ -333,6 +334,7 @@ fill:
   ret ptr %p
 
 from_calloc:
+; allocates
   %big = call ptr @__ks_alloc_zeroed_big(i64 %0, i64 %1, ptr %2)
   ret ptr %big
 }
@@ -345,6 +347,7 @@ entry:
   br i1 %should_free, label %do_free, label %done
 
 do_free:
+; frees
   %is_over = icmp ugt i64 %2, 16
   br i1 %is_over, label %aligned_free, label %std_free
 
@@ -580,20 +583,53 @@ entry:
 }
 "
 
-// The arguments of the program, and the start of all hashes.
-pub comptime let STATE: Str = "@__ks_argc = private global i32 0
-@__ks_argv = private global ptr null
-@__ks_hash_seed = private global i64 3257665815644502181
+// `FUNCTIONS` for a program that counts what it allocates, or names the test in which it stops.
+pub fn functions(counts: bool, tests: bool) -> String {
+    var made = FUNCTIONS.to_string()
+    if counts {
+        made = made.replaced("; allocates\n", "  %counted = atomicrmw add ptr @__ks_alloc_calls, i64 1 monotonic, align 8\n")
+        made = made.replaced("; frees\n", "  %counted = atomicrmw add ptr @__ks_dealloc_calls, i64 1 monotonic, align 8\n")
+    }
+    if tests {
+        made = made.replaced("i64 %4) cold noinline nounwind memory(inaccessiblemem: readwrite) #0", "i64 %4) cold noinline nounwind #0")
+        made = made.replaced("ptr %0, i64 %2, i64 %3, i64 %4)\n", STOP_OF_TEST)
+        made.push_str("@stop.test = private unnamed_addr constant [30 x i8] c\"test %s ... FAILED at %s: %s\\0A\\00\", align 1\n")
+    }
+    made
+}
+
+// Behind the text of the reason. What `@reference` compares runs outside of a test.
+comptime let STOP_OF_TEST: Str = "ptr %0, i64 %2, i64 %3, i64 %4)
+  %name = load ptr, ptr @__ks_test_name, align 8
+  %no.test = icmp eq ptr %name, null
+  br i1 %no.test, label %said, label %say
+
+say:
+  %printed = call i32 (ptr, ...) @printf(ptr @stop.test, ptr %name, ptr %1, ptr %reason)
+  br label %said
+
+said:
 "
 
-// The same in a module that does not start the program.
-pub comptime let STATE_ELSEWHERE: Str = "@__ks_argc = external hidden global i32
-@__ks_argv = external hidden global ptr
-@__ks_hash_seed = external hidden global i64
-"
+// The arguments of the program, the start of all hashes, the running test and the counts. Another module than that with the start only
+// declares them.
+pub fn state(how: Str, counts: bool, tests: bool) -> String {
+    var made = String.new()
+    for (name, body, start) in [("argc", "i32", "0"), ("argv", "ptr", "null"), ("hash_seed", "i64", "3257665815644502181"), ("test_name", "ptr", "null"), ("alloc_calls", "i64", "0"), ("dealloc_calls", "i64", "0")][..] {
+        if (name == "test_name" && !tests) || (name.ends_with("_calls") && !counts) { continue }
+        made.write_format(f"@__ks_{name} = {how} global {body}")
+        if !how.starts_with("external") { made.write_format(f" {start}") }
+        made.push('\n')
+    }
+    made
+}
 
-// Its start, which calls `__ks_main`.
-pub comptime let MAIN: Str = "define i32 @main(i32 %0, ptr %1) #0 {
+// Its start, which calls `__ks_main`. For tests that gives the exit code.
+pub fn start(tests: bool) -> String {
+    if tests { MAIN.replaced("  call void @__ks_main()\n  ret i32 0\n", "  %code = call i32 @__ks_main()\n  ret i32 %code\n") } else { MAIN.to_string() }
+}
+
+comptime let MAIN: Str = "define i32 @main(i32 %0, ptr %1) #0 {
 entry:
   %2 = call i32 @_setmode(i32 0, i32 32768)
   %3 = call i32 @_setmode(i32 1, i32 32768)

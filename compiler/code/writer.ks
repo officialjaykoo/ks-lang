@@ -66,6 +66,8 @@ pub type Writer {
     pub homes: List[Home],
     pub in_place: InPlace,
     pub is_relaxed: bool,
+    // Whether the unit stops if a number is too large for its type.
+    pub stops_overflow: bool,
     // The lists that stay apart, and what the next load or store says of them.
     pub scopes: List[Scope],
     pub headers: List[Header],
@@ -91,7 +93,7 @@ impl Writer {
         let range = form.Range(first: 0, count: 0)
         let none = Unit(item: 0, body: NONE, inner: NONE, params: 0, ins: range, blocks: range, locals: range, places: range, paths: range, consts: range, extra: range, preds: range, types: range, functions: range)
         Writer(
-            text: Text.new(), module: 0, unit: 0, u: none, node: NONE, block: 0, homes: List.new(), in_place: InPlace.new(), is_relaxed: false, scopes: List.new(), headers: List.new(), mark: String.new(), waits: false, points: List.new(), callee: text.POISON, registers: 0, labels: 0, temps: 0, entry: String.new(), body: String.new(),
+            text: Text.new(), module: 0, unit: 0, u: none, node: NONE, block: 0, homes: List.new(), in_place: InPlace.new(), is_relaxed: false, stops_overflow: false, scopes: List.new(), headers: List.new(), mark: String.new(), waits: false, points: List.new(), callee: text.POISON, registers: 0, labels: 0, temps: 0, entry: String.new(), body: String.new(),
             tail: String.new(), steps: List.new(), open: List.new(),
         )
     }

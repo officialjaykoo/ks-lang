@@ -459,7 +459,7 @@ impl Prover {
             }
             None => {}
         }
-        self.add_goal(GoalKind.Check, at, m.number(u, last.c + 1), is_proven, true, before)
+        self.add_goal(GoalKind.Check, at, m.number(u, last.c + 1), is_proven, m.number(u, last.c + 2) != 0, before)
     }
 
     fn add_goal(inout self, kind: GoalKind, at: u32, number: u32, is_proven: bool, is_checked: bool, before: usize) {

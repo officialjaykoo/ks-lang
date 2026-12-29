@@ -8,6 +8,11 @@ extern "C" fn _spawnvp(mode: i32, program: *u8, args: **u8) -> isize
 extern "C" fn _exit(code: i32) -> ()
 extern "C" fn fflush(file: *u8) -> i32
 extern "C" fn _getpid() -> i32
+extern "C" fn _setmode(file: i32, mode: i32) -> i32
+extern "C" fn _open(path: *u8, flags: i32, mode: i32) -> i32
+extern "C" fn _dup(file: i32) -> i32
+extern "C" fn _dup2(from: i32, to: i32) -> i32
+extern "C" fn _close(file: i32) -> i32
 extern "C" fn _mkdir(path: *u8) -> i32
 extern "C" fn _rmdir(path: *u8) -> i32
 extern "C" fn _utime(path: *u8, times: *u8) -> i32
@@ -26,6 +31,8 @@ pub type FileInfo {
 
 // `MOVEFILE_REPLACE_EXISTING`, `FILE_ATTRIBUTE_DIRECTORY`, and the size of a `WIN32_FIND_DATAA`.
 comptime let REPLACES: u32 = 1
+// `_O_WRONLY | _O_CREAT | _O_TRUNC | _O_BINARY`.
+comptime let FOR_OUTPUT: i32 = 0x8301
 comptime let IS_FOLDER: u32 = 16
 comptime let FOUND: usize = 320
 
@@ -78,8 +85,34 @@ pub fn run(program: Str, args: List[String]) -> Option[i32] {
     }
 }
 
+// The same, with all that it prints in a file.
+pub fn run_into(program: Str, args: List[String], path: Str) -> Option[i32] {
+    let name = CString.from_str(path)
+    // SAFETY: the two numbers of the C runtime for printing get back what they had.
+    unsafe {
+        let file = _open(name.as_ptr(), FOR_OUTPUT, 384)
+        if file < 0 { return None }
+        let _ = fflush(Ptr[u8].null())
+        let (out, errors) = (_dup(1), _dup(2))
+        let _ = _dup2(file, 1)
+        let _ = _dup2(file, 2)
+        let code = run(program, args)
+        let _ = _dup2(out, 1)
+        let _ = _dup2(errors, 2)
+        let _ = _close(out)
+        let _ = _close(errors)
+        let _ = _close(file)
+        code
+    }
+}
+
 pub fn process() -> i32 {
     unsafe { _getpid() }
+}
+
+// Errors are written as they are, without another end for each line.
+pub fn plain_errors() {
+    unsafe { let _ = _setmode(2, 0x8000) }
 }
 
 // The file of this program.

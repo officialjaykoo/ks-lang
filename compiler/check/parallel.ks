@@ -204,7 +204,7 @@ impl Checker {
         let at = self.node(f, first)
         if at.kind == NodeKind.MethodCall && f.tree.number(self.part, at.b + 1) == 0 {
             let method = f.tree.number(self.part, at.b)
-            if (method == names.CHUNKS_MUT || method == names.SPLIT_AT_OFFSETS_MUT) && !self.has_own_method(&h, s, f, at.a, method)? { return self.parts_of(&h, s, f, at, method) }
+            if (method == names.CHUNKS_MUT || method == names.SPLIT_AT_OFFSETS_MUT) && !self.has_own_method(&h, s, f, at.a, method)? { return self.parts_of(&h, s, f, first, at, method) }
         }
         d.kind = hir.ELEMENTS
         var list = self.expr(&h, s, f, first, NONE)?
@@ -232,12 +232,12 @@ impl Checker {
     }
 
     // `xs.chunks_mut(n)` and `xs.split_at_offsets_mut(offsets)`
-    fn parts_of(inout self, inout h: Heads, s: Sources, f: File, at: tree.Node, method: u32) -> Result[Domain, Fail] {
+    fn parts_of(inout self, inout h: Heads, s: Sources, f: File, id: u32, at: tree.Node, method: u32) -> Result[Domain, Fail] {
         let count = f.tree.number(self.part, at.b + 2)
         if count != 1 { return Err(self.wrong_count(Wrong.ParPartsCount, at, method, 1, count)) }
         let given = self.given(f, f.tree.number(self.part, at.b + 3))
         let arg = self.node(f, given.node)
-        if given.name != names.NO_NAME { return Err(Fail.Open) }
+        if given.name != names.NO_NAME { return Err(self.named_args(f, id, method, NONE, at.b + 3)) }
         if given.mark != Mark.Nothing { return Err(self.wrong_name(Wrong.ParPartsMark, arg, method)) }
         let base = self.node(f, at.a)
         if base.kind != NodeKind.Name { return Err(self.wrong_name(Wrong.ParPartsOf, base, method)) }

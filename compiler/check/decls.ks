@@ -92,6 +92,8 @@ enum ErrorKind {
     // `main` has a parameter or a result, or a trait a type parameter.
     Main,
     TraitGeneric,
+    // A trait has a method `copy` or `drop`.
+    Word,
     // `other` is private.
     Private,
     NoItem,
@@ -633,6 +635,10 @@ impl Decls {
         self.rows[checked id.to_usize()].flags |= flags
     }
 
+    pub fn unmark(inout self, id: u32, flags: u32) {
+        self.rows[checked id.to_usize()].flags &= !flags
+    }
+
     pub fn is_broken(self, name: u32) -> bool {
         self.broken.contains(name)
     }
@@ -891,6 +897,11 @@ impl Decls {
                 text.write_format(f"trait `{name}` cannot have type parameters")
                 hint.write_format(f"write `type {all.name(e.other)}` in the trait: each `impl` gives it a type")
             }
+            ErrorKind.Word => {
+                let of = if e.name == names.COPY_METHOD { "Copyable" } else { "Drop" }
+                text.write_format(f"duplicate name `{name}`: `x.{name}()` always means the `{name}` of the trait `{of}`")
+                hint.write_format(f"write `impl {of} for ...`, or choose another name")
+            }
             ErrorKind.Private => {
                 code = Code.E0021
                 let item = self.rows[checked e.other.to_usize()]
@@ -950,7 +961,17 @@ fn find_head_error(t: Tree, i: usize, is_root: bool) -> Option[NameError] {
     if decl.kind != NodeKind.Trait && (!is_root || decl.kind != NodeKind.Fn || decl.a != names.MAIN) { return None }
     let has_generics = t.generics(part, decl).1 > 0
     if decl.kind == NodeKind.Trait {
-        if !has_generics { return None }
+        if !has_generics {
+            for k in i + 1..i + 1 + part.members.to_usize() {
+                let method = t.parts[checked k]
+                let of = t.declaration(method)
+                if of.kind != NodeKind.Fn || (of.a != names.COPY_METHOD && of.a != names.DROP_METHOD) { continue }
+                let (from, count) = t.inside(method, of)
+                if count == 0 || !is_self(t.node(method, t.number(method, from)).kind) { continue }
+                return Some(NameError(kind: ErrorKind.Word, part: k, other: NONE, name: of.a, node: method.node_count - 1))
+            }
+            return None
+        }
         let first = t.number(part, t.generics(part, decl).0)
         return Some(NameError(kind: ErrorKind.TraitGeneric, part: i, other: t.node(part, first).a, name: decl.a, node: first))
     }

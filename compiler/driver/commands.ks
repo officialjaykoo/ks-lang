@@ -3,14 +3,12 @@
 use base.errors.Code
 use base.errors.Report
 use base.errors.Span
-use base.names
 use base.names.Names
 use check.heads.Sources
 use check.hidden
 use check.program
 use code.llvm
 use code.target
-use code.whole.Overflow
 use code.whole.Target
 use code.whole.Whole
 use driver.links
@@ -163,26 +161,34 @@ pub fn check(io: BlockingIo, o: Options) -> Result[(), String] {
     Ok(())
 }
 
-fn target_of(o: Options) -> Result[(String, String, bool), String] {
+// The CPU, its features, and whether it has AVX2 and SSSE3.
+fn target_of(o: Options) -> Result[(String, String, bool, bool), String] {
     if o.cpu.is_empty() || o.cpu.as_str() == "native" {
         let (cpu, features) = llvm.host()
-        let has_avx2 = target.has(features.as_str(), "avx2")
-        return Ok((cpu, features, has_avx2))
+        let (has_avx2, has_ssse3) = (target.has(features.as_str(), "avx2"), target.has(features.as_str(), "ssse3"))
+        return Ok((cpu, features, has_avx2, has_ssse3))
     }
     if !target.CPUS[..].iter().any(fn(name) => name == o.cpu.as_str()) {
         return Err(f"unknown --target-cpu `{o.cpu}` (expected `native`, `x86-64`, `x86-64-v2`, `x86-64-v3`, or `x86-64-v4`)".to_string())
     }
-    Ok((o.cpu.copy(), String.new(), o.cpu.as_str() == "x86-64-v3" || o.cpu.as_str() == "x86-64-v4"))
+    Ok((o.cpu.copy(), String.new(), o.cpu.as_str() == "x86-64-v3" || o.cpu.as_str() == "x86-64-v4", o.cpu.as_str() != "x86-64"))
+}
+
+// Two functions that `ksc test` compares, and with how many inputs.
+type Compared {
+    fast: String,
+    plain: String,
+    cases: usize,
 }
 
 // Makes the program.
-fn compile(io: BlockingIo, o: Options, exe: Str) -> Result[(), String] {
-    let (cpu, features, has_avx2) = target_of(o)?
+fn compile(io: BlockingIo, o: Options, exe: Str) -> Result[List[Compared], String] {
+    let (cpu, features, has_avx2, has_ssse3) = target_of(o)?
     let found = check_all(io, o)?
     // For tests: another size of a module, for each program.
     let module_size = system_windows.variable("KSC_SPLIT").unwrap_or("0".to_string()).try_parse_usize().unwrap_or(0).wrapping_to_u32()
     let tests = o.command == Command.Test
-    let whole = Whole.of(move found.p, move found.middle, move found.s, move found.all, Target(cpu: cpu, features: features, has_avx2: has_avx2, module_size: module_size, overflow: o.overflow, counts: o.counts))
+    let whole = Whole.of(move found.p, move found.middle, move found.s, move found.all, Target(cpu: cpu, features: features, has_avx2: has_avx2, has_ssse3: has_ssse3, module_size: module_size, overflow: o.overflow, counts: o.counts, copies: system_windows.variable("KSC_NO_IN_PLACE").is_some(), sorts_plainly: o.sorts_plainly, is_named: o.emits_llvm, tests: tests))
     if !tests && whole.main == NONE && o.libs.is_empty() {
         let hint = "a program starts at `fn main()`; `ksc check` and `ksc test` need none".to_string()
         say(io, placeless(o.file.as_str(), Code.E0004, f"undefined function `main` in {o.file}".to_string().as_str(), Some(hint)), o.is_json)
@@ -198,12 +204,16 @@ fn compile(io: BlockingIo, o: Options, exe: Str) -> Result[(), String] {
     }
     let linked = links.link(io, whole, made.paths, o.dirs, o.libs, exe)
     objects.remove(made)
-    linked
+    linked?
+    var compared = List[Compared].new()
+    for of in whole.checks { compared.push(Compared(fast: of.fast_name.copy(), plain: of.plain_name.copy(), cases: of.cases.len())) }
+    Ok(compared)
 }
 
 pub fn build(io: BlockingIo, o: Options) -> Result[(), String] {
     let exe = if o.exe.is_empty() { f"{links.without_ending(o.file.as_str())}.exe".to_string() } else { o.exe.copy() }
-    compile(io, o, exe.as_str())
+    let _ = compile(io, o, exe.as_str())?
+    Ok(())
 }
 
 // A folder of its own for a program that is only run once.
@@ -225,7 +235,7 @@ fn exit_text(code: i32) -> String {
 
 fn run_in(io: BlockingIo, o: Options, folder: Str) -> Result[(), String] {
     let exe = f"{folder}\\prog.exe".to_string()
-    compile(io, o, exe.as_str())?
+    let _ = compile(io, o, exe.as_str())?
     match system_windows.run(exe.as_str(), o.args) {
         Some(code) => if code == 0 { Ok(()) } else { Err(f"program exited with {exit_text(code)}".to_string()) },
         None => Err(f"cannot run {exe}".to_string()),
@@ -239,6 +249,60 @@ pub fn run(io: BlockingIo, o: Options) -> Result[(), String] {
     result
 }
 
+// What one of the two functions gives for a case, or the inputs: the text behind `head` in what the program prints.
+fn output_of(io: BlockingIo, exe: Str, number: usize, case: usize, side: usize, head: Str) -> Option[String] {
+    var args = List[String].new()
+    args.push("--__ks-ref-case".to_string())
+    for of in [number, case, side][..] { args.push(f"{of}".to_string()) }
+    let path = f"{exe}.txt".to_string()
+    if system_windows.run_into(exe, args, path.as_str()).unwrap_or(-1) != 0 { return None }
+    let all = io.read_file(path.as_str()).ok()?
+    for line in all.lines() {
+        match line.strip_prefix(head) {
+            Some(rest) => return Some(rest.to_string()),
+            None => {}
+        }
+    }
+    Some("<ok>".to_string())
+}
+
+// Says at which inputs one of the two functions stopped the program.
+fn say_stopped(io: BlockingIo, exe: Str, number: usize, of: Compared) {
+    for case in 0..of.cases {
+        if output_of(io, exe, number, case, 0, "").is_some() { continue }
+        let inputs = output_of(io, exe, number, case, 3, "INPUTS:").unwrap_or(f"case #{case}".to_string())
+        let fast = output_of(io, exe, number, case, 1, "VALUE:").unwrap_or("<aborted>".to_string())
+        let plain = output_of(io, exe, number, case, 2, "VALUE:").unwrap_or("<aborted>".to_string())
+        return io.print(f"FAIL @reference: {of.fast} vs {of.plain}\n  inputs: {inputs}\n  {of.fast}: {fast}\n  {of.plain}: {plain}\n")
+    }
+    io.print(f"FAIL @reference: {of.fast} vs {of.plain} (<aborted>)\n")
+}
+
+fn test_in(io: BlockingIo, o: Options, folder: Str) -> Result[(), String] {
+    let exe = f"{folder}\\tests.exe".to_string()
+    let compared = compile(io, o, exe.as_str())?
+    let code = match system_windows.run(exe.as_str(), List.new()) {
+        Some(code) => code,
+        None => return Err(f"cannot run {exe}".to_string()),
+    }
+    var is_right = true
+    for (i, of) in compared.iter().enumerate() {
+        var args = List[String].new()
+        args.push("--__ks-ref-all".to_string())
+        args.push(f"{i}".to_string())
+        let found = system_windows.run(exe.as_str(), args).unwrap_or(1)
+        if found == 0 { continue }
+        is_right = false
+        // With another result the program has said it.
+        if found != 2 { say_stopped(io, exe.as_str(), i, of) }
+    }
+    if code != 0 { return Err(f"test suite failed with {exit_text(code)}".to_string()) }
+    if is_right { Ok(()) } else { Err("@reference equivalence check failed".to_string()) }
+}
+
 pub fn test(io: BlockingIo, o: Options) -> Result[(), String] {
-    Err("no tests yet".to_string())
+    let folder = own_folder("ksc_test")
+    let result = test_in(io, o, folder.as_str())
+    remove_folder(folder.as_str())
+    result
 }

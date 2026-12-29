@@ -7,6 +7,7 @@ use base.names
 use check.types
 use check.types.Kind
 use code.waits
+use code.whole.Overflow
 use code.whole.Whole
 use mir.form
 use mir.form.ConstKind
@@ -148,7 +149,7 @@ impl Stops {
         var ends = List[u32].new()
         for number in 0..count.wrapping_to_u32() {
             let u = w.unit(number)
-            self.has_caller.push(may_stop(w, w.lists(number), u))
+            self.has_caller.push(w.options.overflow == Overflow.StopInStd || may_stop(w, w.lists(number), u))
             for i in 0..u.consts.count {
                 let constant = w.lists(number).constant(u, i)
                 if constant.kind != ConstKind.Function || w.p.kind(w.lists(number).ty(u, constant.ty)) != Kind.CFnType { continue }

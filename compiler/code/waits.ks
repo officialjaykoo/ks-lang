@@ -140,6 +140,7 @@ impl Writer {
     pub fn waiting_function(inout self, w: Whole, unit: u32) {
         self.start()
         self.unit = unit
+        self.stops_overflow = w.stops_overflow(unit)
         self.u = w.unit(unit)
         self.in_place.clear(self.u.locals.count)
         self.waits = true

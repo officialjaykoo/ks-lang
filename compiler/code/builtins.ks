@@ -30,7 +30,7 @@ use parse.tree.NodeKind
 use parse.tree.NONE
 
 // Memory of at least so many bytes starts at a cache line.
-comptime let LARGE: i64 = 4096
+pub comptime let LARGE: i64 = 4096
 
 impl Writer {
     pub fn call_builtin(inout self, w: Whole, ins: Ins) {
@@ -387,7 +387,7 @@ impl Writer {
         } else if name == "__ty_sort_kind" {
             text.count(raw.sort_kind(ty))
         } else if name == "__sort_dispatch_enabled" {
-            text.flag(true)
+            text.flag(!w.options.sorts_plainly)
         } else if name == "__sort_key_encode" {
             self.sort_key(w, ty, first)
         } else if name == "__simd_match_u8x16" {
@@ -406,9 +406,9 @@ impl Writer {
         } else if name == "__simd_has_avx2" {
             text.flag(w.options.has_avx2)
         } else if name == "__alloc_count" {
-            text.int(0)
+            self.counted(w, "__ks_alloc_calls")
         } else if name == "__dealloc_count" {
-            text.int(0)
+            self.counted(w, "__ks_dealloc_calls")
         } else if name == "__hash_seed" {
             self.load(I64, text.value(ValueKind.HashSeed, 0), 8)
         } else if name == "__io_argc" {
@@ -476,6 +476,14 @@ impl Writer {
             self.leave_open(name)
             text.POISON
         }
+    }
+
+    // What `--count-allocs` counts, or 0.
+    fn counted(inout self, w: Whole, name: Str) -> Value {
+        if !w.options.counts { return text.int(0) }
+        let made = self.register()
+        self.body.write_format(f"  {made} = load atomic i64, ptr @{name} acquire, align 8\n")
+        made
     }
 
     fn count_bits(inout self, w: Whole, first: u32, name: Str, word: Word, more: Str) -> Value {

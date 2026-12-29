@@ -247,8 +247,9 @@ pub fn push_function_hint(h: Heads, s: Sources, module: u32, head: u32, name: St
 }
 
 // The names of the traits that have a method for the type: those of the program, or else those of std.
-pub fn traits_with(h: Heads, module: u32, ty: u32, name: u32, all: Names) -> List[String] {
-    let head = head_of(h, ty)
+pub fn traits_with(h: Heads, s: Sources, module: u32, ty: u32, name: u32, all: Names) -> List[String] {
+    let is_param = h.pool.item(ty).kind == Kind.Param || h.pool.item(ty).kind == Kind.Member
+    let head = if is_param { NONE } else { head_of(h, ty) }
     var (rows, is_std) = (List[u32].new(), true)
     var link = h.impls.first_of_traits(name)
     while link != NONE {
@@ -257,7 +258,9 @@ pub fn traits_with(h: Heads, module: u32, ty: u32, name: u32, all: Names) -> Lis
         let owner = h.decls.rows[checked row.owner.to_usize()]
         let of_std = h.decls.module(owner) == STD
         if row.kind != NodeKind.Fn || (of_std && module != STD && owner.flags & decls.PUB == 0) || (!of_std && module == STD) { continue }
-        if h.impls.of_trait(row.owner, head) == NONE && !impls.is_of_tuples(h.std_trait(row.owner), head) { continue }
+        if is_param {
+            if !h.any_bound(s, ty, fn(bound) => bound == row.owner) { continue }
+        } else if h.impls.of_trait(row.owner, head) == NONE && !impls.is_of_tuples(h.std_trait(row.owner), head) { continue }
         if of_std && !is_std { continue }
         if is_std && !of_std {
             rows.clear()

@@ -187,7 +187,8 @@ impl Heads {
     fn make_fields(inout self, s: Sources, ty: u32, is_std: bool) -> Result[(), Fail] {
         let item = self.pool.item(ty)
         let state = self.ask_row(s, item.a)
-        if state == State.Open || state == State.Running || (state == State.Needs && !is_std) { return Err(Fail.Open) }
+        if state == State.Open || state == State.Running { return Err(Fail.Open) }
+        if state == State.Needs && !is_std && !self.has_param(ty) { self.check_fields_with(s, item.a, ty)? }
         for i in 0..self.of(item.a).len() {
             let field = self.of(item.a)[checked i]
             match self.replaced(s, field, ty) {

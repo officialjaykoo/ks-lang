@@ -10,7 +10,6 @@
 // What a function calls is only needed for a good plan. If a call is not known here, the module that has it writes a copy: see `Writer.named`.
 
 use base.names
-use check.decls.STD
 use check.types
 use check.types.Kind
 use code.waits
@@ -73,7 +72,7 @@ pub fn plan(w: Whole, size: u32) -> Modules {
     for unit in 0..count.wrapping_to_u32() {
         of.sizes.push(size_of(w, unit))
         of.names.push(name_of(w, unit))
-        of.is_root.push(unit == w.main || w.head(unit).is_export)
+        of.is_root.push(w.is_start(unit))
         of.uses.push(List.new())
     }
     of.sort(w)
@@ -369,6 +368,10 @@ impl Planner {
                 is_shared[checked of.to_usize()] = true
                 shared.push(of)
             }
+        }
+        // The module with the start calls the tests.
+        for unit in 0..count.wrapping_to_u32() {
+            if w.is_tested(unit) && plan.module_of[checked unit.to_usize()] != plan.main && !is_shared[checked unit.to_usize()] { shared.push(unit) }
         }
         shared.sort_by_key(fn(unit) => self.rank_of(unit))
         var taken: Set[u64] = Set.new()

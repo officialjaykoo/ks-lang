@@ -236,6 +236,7 @@ impl Writer {
             Op.Neg => {
                 let value = self.value(w, ins.b)
                 let word = self.text.word(w, ty)
+                if !writer.is_float(ty) && self.stops_overflow { return self.checked_operator(w, Op.Sub, word, ty, text.int(0), value) }
                 if !writer.is_float(ty) { return self.two("sub", word, text.int(0), value) }
                 let made = self.register()
                 self.body.write_format(f"  {made} = fneg {writer.fast(self.is_relaxed)}{word} {value}\n")
@@ -301,12 +302,38 @@ impl Writer {
             self.body.write_format(f"  {made} = {name} reassoc contract {word} {a}, {b}\n")
             return made
         }
+        let is_sum = ins.op == Op.Add || ins.op == Op.Sub || ins.op == Op.Mul
+        if is_sum && !is_float && self.stops_overflow && ins.flags & form.WRAPS == 0 { return self.checked_operator(w, ins.op, word, ty, a, b) }
         if (ins.op == Op.Div || ins.op == Op.Rem) && !is_float { return self.divide(w, ins, name, word, is_signed, a, b) }
         if ins.op == Op.Shl || ins.op == Op.Shr {
             let by = self.shift_by(w, ty, right, b)
             return self.two(name, word, a, by)
         }
         self.two(name, word, a, b)
+    }
+
+    // Stops the program if the result does not fit in the type.
+    fn checked_operator(inout self, w: Whole, op: Op, word: Word, ty: u32, a: Value, b: Value) -> Value {
+        let (name, sign) = if op == Op.Add { ("add", "+") } else if op == Op.Sub { ("sub", "-") } else { ("mul", "*") }
+        let is_signed = writer.is_signed(ty)
+        let kind = if is_signed { "s" } else { "u" }
+        let function = f"@llvm.{kind}{name}.with.overflow.{word}".to_string()
+        self.text.declare(f"declare {{ {word}, i1 }} {function}({word}, {word})".to_string().as_str())
+        let both = self.register()
+        self.body.write_format(f"  {both} = call {{ {word}, i1 }} {function}({word} {a}, {word} {b})\n")
+        let value = self.register()
+        self.body.write_format(f"  {value} = extractvalue {{ {word}, i1 }} {both}, 0\n")
+        let wraps = self.register()
+        self.body.write_format(f"  {wraps} = extractvalue {{ {word}, i1 }} {both}, 1\n")
+        let fits = self.two("xor", I1, wraps, text.int(1))
+        if w.layouts.size(ty) > 8 {
+            self.check_plain(w, fits, f"integer overflow in `{sign}`".to_string().as_str())
+            return value
+        }
+        let (left, right) = (self.wide(w, ty, a), self.wide(w, ty, b))
+        let number = if is_signed { "%lld" } else { "%llu" }
+        self.check(w, fits, f"integer overflow in {number} {sign} {number}".to_string().as_str(), [left, right][..])
+        value
     }
 
     // How far to shift: less than the number of bits.

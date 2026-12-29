@@ -247,6 +247,9 @@ fn functions_of(inout c: Checked, s: Sources) -> List[(u32, u32)] {
 
 // The function of a row as others call it: a method of a trait is that of the trait, with the type as the argument.
 fn item_of(inout h: Heads, s: Sources, row: u32) -> u32 {
+    // One with type parameters is only there as instances.
+    let (written, hidden) = h.own_params(s, row)
+    if written + hidden > 0 { return NONE }
     let of = h.decls.rows[checked row.to_usize()]
     if of.owner == NONE || h.decls.rows[checked of.owner.to_usize()].kind != NodeKind.Impl { return h.own_item(s, row) }
     let of_trait = h.trait_of(s, of.owner)

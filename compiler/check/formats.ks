@@ -549,9 +549,9 @@ impl Checker {
                 Some(braces) => braces,
                 None => break,
             }
-            // The report knows by the bits which of them were found.
-            if bit == 0 { return Err(Fail.Open) }
             let is_one = self.is_placeholder(&h, s, f, text[checked first..last + 1])?
+            // The report knows by the bits which of them were found.
+            if is_one && bit == 0 { return Err(Fail.Open) }
             if is_one { found |= bit }
             bit = bit.wrapping_mul(2)
             from = if is_one { last + 1 } else { first + 1 }
@@ -563,9 +563,9 @@ impl Checker {
     }
 
     fn is_placeholder(inout self, inout h: Heads, s: Sources, f: File, braces: Str) -> Result[bool, Fail] {
-        if braces.contains("\"") || braces.contains("\n") { return Err(Fail.Open) }
         var all = h.tables.names.copied()
-        let small = files.parse_file(f"fn f() {{ f\"{braces}\" }}".to_string(), &all)
+        let inside = braces.replaced("\"", "\\\"").as_str().replaced("\n", "\\n")
+        let small = files.parse_file(f"fn f() {{ f\"{inside}\" }}".to_string(), &all)
         if !small.errors.is_empty() || small.tree.parts.len() != 1 { return Ok(false) }
         let part = small.tree.parts[checked 0]
         // The last f-string is the outer one.

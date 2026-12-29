@@ -1326,7 +1326,7 @@ pub fn report(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Name
             hint.push_str("mark the item or method with `pub` in its defining module")
         }
         Wrong.Ambiguous => {
-            let traits = similar.traits_with(h, module, e.ty, e.name, all)
+            let traits = similar.traits_with(h, s, module, e.ty, e.name, all)
             text.write_format(f"ambiguous trait method `{name}` on `{ty}`: implemented by multiple traits (")
             for (i, of) in traits.iter().enumerate() {
                 if i > 0 { text.push_str(", ") }

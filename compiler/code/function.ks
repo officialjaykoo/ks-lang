@@ -10,6 +10,7 @@ use check.types.Kind
 use code.atomics
 use code.builtins
 use code.calls
+use code.in_place.Host
 use code.lanes
 use code.layouts
 use code.stops
@@ -56,6 +57,7 @@ impl Writer {
         if waits.does_wait(w, unit) { return self.waiting_function(w, unit) }
         self.start()
         self.unit = unit
+        self.stops_overflow = w.stops_overflow(unit)
         self.u = w.unit(unit)
         self.in_place.find(w, unit)
         self.find_scopes(w)
@@ -86,13 +88,13 @@ impl Writer {
                 continue
             }
             self.homes.push(Home(at: slot, is_lent: is_lent))
-            if !is_lent && self.in_place.hosts[checked local.to_usize()] != NONE { continue }
+            if !is_lent && self.in_place.hosts[checked local.to_usize()].local != NONE { continue }
             let its = if is_lent { PTR } else { self.text.word(w, ty) }
             self.entry.write_format(f"  {slot} = alloca {its}, align {if is_lent { 8u32 } else { w.layouts.align(ty) }}\n")
         }
         for local in 0..self.u.locals.count {
             let host = self.in_place.hosts[checked local.to_usize()]
-            if host != NONE { self.put_inside(w, local, host) }
+            if host.local != NONE { self.put_inside(w, local, host) }
         }
         for block in 0..self.u.blocks.count { self.write_block(w, block) }
         self.write_return(w)
@@ -135,33 +137,27 @@ impl Writer {
     // C calls the function by another name.
     fn export(inout self, w: Whole, unit: u32) {
         let row = w.head(unit).row
-        let name = w.name_in(row, names.EXPORT)
-        let name = self.named(w, unit)
-        self.text.globals.write_format(f"@\"{name}\" = alias ptr, ptr {name}\n")
+        let outside = w.name_in(row, names.EXPORT)
+        let inside = self.named(w, unit)
+        self.text.globals.write_format(f"@\"{outside}\" = alias ptr, ptr {inside}\n")
     }
 
     // The address of a local in the one that has its memory.
-    fn put_inside(inout self, w: Whole, local: u32, host: u32) {
-        let of = self.place(w, host)
-        var (bytes, ty, variant) = (0u32, self.type_of_local(w, of.local), NONE)
-        var steps = List[form.Path].new()
-        var path = of.path
-        while path != 0 {
-            steps.push(w.lists(self.unit).path(self.u, path))
-            path = w.lists(self.unit).path(self.u, path).before
-        }
-        for step in steps.iter().rev() {
-            if step.step == Step.Variant {
-                variant = step.number
+    fn put_inside(inout self, w: Whole, local: u32, host: Host) {
+        var (bytes, ty, variant) = (0u32, self.type_of_local(w, host.local), NONE)
+        for step in self.in_place.steps(host.way).into_iter() {
+            let number = step >> 1
+            if step & 1 == 1 {
+                variant = number
                 continue
             }
-            bytes += if variant == NONE { w.layouts.offset(w.p, ty, step.number) } else { w.layouts.offset_in(w.p, ty, variant, step.number) }
-            ty = writer.field_of(w, ty, variant, step.number)
+            bytes += if variant == NONE { w.layouts.offset(w.p, ty, number) } else { w.layouts.offset_in(w.p, ty, variant, number) }
+            ty = writer.field_of(w, ty, variant, number)
             variant = NONE
         }
         let made = text.value(ValueKind.Inside, local)
         // The host itself is never inside of another one.
-        self.entry.write_format(f"  {made} = getelementptr inbounds nuw i8, ptr {self.homes[checked of.local.to_usize()].at}, i64 {bytes}\n")
+        self.entry.write_format(f"  {made} = getelementptr inbounds nuw i8, ptr {self.homes[checked host.local.to_usize()].at}, i64 {bytes}\n")
         self.homes[checked local.to_usize()] = Home(at: made, is_lent: false)
     }
 
@@ -355,7 +351,7 @@ impl Writer {
     }
 
     // Whether the two are the same memory.
-    fn is_same_place(self, w: Whole, a: u32, b: u32) -> bool {
+    fn is_same_place(inout self, w: Whole, a: u32, b: u32) -> bool {
         self.in_place.same(w, self.unit, self.place(w, a), self.place(w, b), NONE, 0)
     }
 

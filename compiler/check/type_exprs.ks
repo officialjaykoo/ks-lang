@@ -329,7 +329,8 @@ impl Heads {
         if at.is_form {
             let of = self.argument(s, file, at, first)?
             if !is_sized { return Ok(self.pool.of_type(kind, of)) }
-            let len = self.argument(s, file, at, file.tree.number(at.part, from + 1))?
+            let written = self.argument(s, file, at, file.tree.number(at.part, from + 1))?
+            let len = if self.is_value_id(written) { self.as_length(written).unwrap_or(written) } else { written }
             return Ok(self.pool.sized(kind, of, len))
         }
         if !is_type_node(file.tree.node(at.part, first).kind) { return self.fail(s, at, ErrorKind.NoType, first, name, NONE, types.ERROR) }
@@ -541,14 +542,14 @@ impl Heads {
                 return Err(if has_params { Fail.Reported } else { self.wrong_for(row) })
             }
             if state == State.Open { return Err(Fail.Open) }
-            if count > 0 && (state == State.Needs || has_second) {
+            if count > 0 && has_second {
                 if !has_params {
                     let _ = self.ended(Kind.Declared, row, base)
                     return Err(Fail.Open)
                 }
                 self.needs = State.Needs
-            } else if count > 0 && (state == State.NoViews || state == State.Running) {
-                // What a running one needs is found out for each type that is made.
+            } else if count > 0 && (state == State.NoViews || state == State.Needs || state == State.Running) {
+                // What it needs is found out for each type that is made.
                 self.no_views()
             }
         }

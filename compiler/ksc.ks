@@ -9,6 +9,7 @@ use driver.options.Command
 use driver.system_windows
 
 fn main() {
+    system_windows.plain_errors()
     let io = BlockingIo.new()
     let args = io.args()
     let name = if args.len() > 1 { args[1].as_str() } else { "help" }

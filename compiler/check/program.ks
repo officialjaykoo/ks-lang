@@ -5,7 +5,9 @@
 //     let (next, taken) = loader.load_again(io, root, changed, &before, &names)
 //     program.check_again(move all, move before, taken, sources, names)       // the same as `check_program`, only faster
 
+use base.errors.Code
 use base.errors.Report
+use base.errors.Span
 use base.names.Names
 use check
 use check.Bodies
@@ -14,6 +16,7 @@ use check.calls.MarkedArg
 use check.coherence
 use check.copies
 use check.decls
+use check.decls.STD
 use check.edits.Rows
 use check.heads.Heads
 use check.heads.Sources
@@ -108,11 +111,30 @@ fn check_body(inout h: Heads, s: Sources, row: u32) -> bool {
     is_right
 }
 
+// What is not decided is never right. Without another error it is one that this compiler cannot check, which is a mistake of it.
+fn push_open(h: Heads, of_bodies: Bodies, s: Sources, all: Names, inout found: List[(usize, Report)]) {
+    var rows = List[u32].new()
+    for (i, row) in h.decls.rows.iter().enumerate() {
+        if h.decls.module(row) != STD && (row.flags & decls.OPEN != 0 || of_bodies.states[checked i] == BodyState.Open) { rows.push(i.wrapping_to_u32()) }
+    }
+    for of in of_bodies.instances.list { if of.number == NONE && !h.has_param(of.item) { rows.push(of.row) } }
+    for row in rows {
+        let of = h.decls.rows[checked row.to_usize()]
+        let name = if of.name == NONE { "an `impl`".to_string() } else { f"`{all.name(of.name)}`".to_string() }
+        let module = h.decls.module(of)
+        let place = if module == STD { 0usize } else { (module - 1).to_usize() }
+        let text = f"this compiler cannot check {name} yet".to_string()
+        found.push((place, Report.hinted(Code.E0006, text.as_str(), "this is a mistake of the compiler, not of the program", if module == STD { Span(start: 0, end: 0) } else { h.span(s, row, NONE, all) })))
+    }
+}
+
 fn run(move heads: Heads, s: Sources, all: Names, move before: Option[Before]) -> Checked {
     var h = heads
     let of_impls = coherence.check(&h, s)
-    let of_methods = signatures.check(&h, s, of_impls)
+    var of_methods = signatures.check(&h, s, of_impls)
     copies.check(&h, s)
+    h.start(s, all)
+    of_methods.check_open(&h, s, of_impls)
     h.check(s, all)
     let keeps_types = before.is_some()
     var of_heads = of_impls.reports(h, s, all)
@@ -129,7 +151,8 @@ fn run(move heads: Heads, s: Sources, all: Names, move before: Option[Before]) -
     var of_bodies = check.check(&h, s, all)
     var in_bodies = List[(usize, Report)].new()
     reports.push_reports(&of_bodies, of_impls, h, s, all, &in_bodies)
-    let found = h.reports(s, all, move of_heads, move in_bodies)
+    var found = h.reports(s, all, move of_heads, move in_bodies)
+    if found.is_empty() { push_open(h, of_bodies, s, all, &found) }
     let taken = h.kept.taken
     Checked(heads: h, bodies: of_bodies, reports: found, taken: taken, keeps_types: keeps_types)
 }

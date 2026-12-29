@@ -494,7 +494,7 @@ impl Checker {
     // `NAME[i]` where the parser takes `i` for a type argument.
     pub fn applied_name(inout self, inout h: Heads, s: Sources, f: File, id: u32, node: tree.Node) -> Result[u32, Fail] {
         let (qualifier, count) = (f.tree.number(self.part, node.b), f.tree.number(self.part, node.b + 1))
-        if qualifier == names.NO_NAME && names.is_primitive(node.a) && self.find_local(node.a).is_none() { return Err(self.wrong_name(Wrong.BuiltInArgs, node, node.a)) }
+        if qualifier == names.NO_NAME && (names.is_primitive(node.a) || node.a == names.STR_TYPE) && self.find_local(node.a).is_none() { return Err(self.wrong_name(Wrong.BuiltInArgs, node, node.a)) }
         if count == 1 {
             let row = h.find_constant(s, self.place(), id, node.a, qualifier)?
             match h.constant_of(s, row)? {

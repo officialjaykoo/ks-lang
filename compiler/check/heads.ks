@@ -385,12 +385,19 @@ impl Heads {
         self.lists[checked r.start.to_usize()..r.start.to_usize() + r.count.to_usize()]
     }
 
-    // Checks the heads that Rust checks without a use, in its order.
-    pub fn check(inout self, s: Sources, all: Names) {
+    // From here on constants have values.
+    pub fn start(inout self, s: Sources, all: Names) {
         self.tables.fill(self.decls, all)
         self.note_texts(s, all)
         self.early.is_ready = true
         self.note_rows(s)
+        for id in 0..self.count() {
+            if self.decls.rows[checked id.to_usize()].kind == NodeKind.ComptimeLet && self.decls.module(self.decls.rows[checked id.to_usize()]) != STD && self.is_whole(id) { let _ = self.ask(s, id) }
+        }
+    }
+
+    // Checks the heads that Rust checks without a use, in its order, after `start`.
+    pub fn check(inout self, s: Sources, all: Names) {
         let first = if s.std.len() < self.decls.files.len() { self.decls.files[checked s.std.len()].first } else { self.count() }
         // A constant that is not known can be wrong.
         var has_open = false
@@ -851,6 +858,11 @@ impl Heads {
         state
     }
 
+    // Checks the types of the fields again for a type with these arguments: with its parameters, nobody asks if they are `Sendable`.
+    pub fn check_fields_with(inout self, s: Sources, id: u32, ty: u32) -> Result[(), Fail] {
+        self.check_head_with(s, id, Subst(module: self.decls.module(self.decls.rows[checked id.to_usize()]), row: id, of: ty, of_trait: NONE, this: NONE, imp: NONE, method: NONE, other: NONE, own: NONE))
+    }
+
     // Checks the head of a function of the program with other types for its parameters, one of which lends something. The bounds do
     // not say that it may not.
     pub fn check_head_with(inout self, s: Sources, id: u32, by: Subst) -> Result[(), Fail] {
@@ -859,7 +871,11 @@ impl Heads {
         let (before, base, needs, is_loose) = (self.by, self.parts.len(), self.needs, self.is_loose)
         self.by = Some(by)
         self.is_loose = false
-        let made = self.signature(s, s.file(at.which), place, at.decl)
+        let made = match at.decl.kind {
+            NodeKind.Type => self.fields(s, s.file(at.which), place, at.decl),
+            NodeKind.Enum => self.variants(s, s.file(at.which), place, at.decl),
+            _ => self.signature(s, s.file(at.which), place, at.decl),
+        }
         self.by = before
         self.is_loose = is_loose
         self.needs = needs

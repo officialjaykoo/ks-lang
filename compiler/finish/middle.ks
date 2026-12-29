@@ -19,7 +19,9 @@
 // wrote is only read, after all of them are done. One thread goes through the groups in the order of the program and puts together
 // where everything is. So neither the number of threads nor their speed can be seen, but in where a unit lies.
 
+use base.errors.Code
 use base.errors.Report
+use base.errors.Span
 use base.names.Names
 use check.BodyState
 use check.decls.STD
@@ -53,6 +55,7 @@ use prove.prover.Goal
 use prove.prover.Prover
 use prove.unproven
 use prove.unproven.Missing
+use prove.unproven.What
 use prove.unproven.Words
 use std.sync.AtomicUsize
 use std.sync.Ordering
@@ -121,7 +124,7 @@ pub type Middle {
     pub missing: List[Missing],
     // A proof that the check does not follow is a mistake of the compiler.
     pub wrongs: List[(u32, String)],
-    // Also lists what is not proven where the program says `checked`.
+    // Only to list what is not proven, also where the program says `checked`. Then it is no error, but for what a function requires.
     pub keeps_meant: bool,
     // Without it no instance shares its code with another one. Only for tests.
     pub shares: bool,
@@ -408,7 +411,16 @@ impl Middle {
 
     pub fn reports(self, p: Program, s: Sources, all: Names) -> List[(usize, Report)] {
         if !p.checked_program.reports.is_empty() { return errors.in_rest(p, s, all, self.made, self.summaries, self.missing, p.checked_program.reports.copy()) }
-        let found = unproven.reports(self.missing)
+        // Without MIR it would be missing in the program.
+        for of in self.made.open {
+            let row = p.checked_program.bodies.bodies[checked of.work.body.to_usize()].row
+            let module = errors.module_of(p, of.work.body)
+            let name = all.name(p.checked_program.heads.decls.rows[checked row.to_usize()].name)
+            let text = f"this compiler cannot translate `{name}` yet".to_string()
+            let span = if module == STD { Span(start: 0, end: 0) } else { p.checked_program.heads.span(s, row, NONE, all) }
+            return List.filled(1, (if module == STD { 0usize } else { (module - 1).to_usize() }, Report.hinted(Code.E0006, text.as_str(), "this is a mistake of the compiler, not of the program", span)))
+        }
+        let found = if self.keeps_meant { unproven.reports_of(self.missing, fn(of) => of.what == What.Requires) } else { unproven.reports(self.missing) }
         // Only then: a function without its checks is not looked at further.
         if found.is_empty() { waits.find(p, s, all, self.made, self.summaries) } else { found }
     }

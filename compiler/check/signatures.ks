@@ -95,10 +95,12 @@ type Side {
 pub type Signatures {
     errors: List[SignatureError],
     demands: List[Demands],
+    // The impls and their methods with a constant in the length of an array, which `check` does not know yet.
+    open: List[(u32, u32)],
 }
 
 pub fn check(inout h: Heads, s: Sources, of_impls: Coherence) -> Signatures {
-    var all = Signatures(errors: List.new(), demands: List.new())
+    var all = Signatures(errors: List.new(), demands: List.new(), open: List.new())
     let first = if s.std.len() < h.decls.files.len() { h.decls.files[checked s.std.len()].first } else { h.decls.rows.len().wrapping_to_u32() }
     for id in first..h.decls.rows.len().wrapping_to_u32() {
         let row = h.decls.rows[checked id.to_usize()]
@@ -118,6 +120,16 @@ fn param_counts(h: Heads, s: Sources, at: Spot, id: u32) -> (u32, u32) {
 }
 
 impl Signatures {
+    // Looks again at those that `check` could not read, as constants have values now.
+    pub fn check_open(inout self, inout h: Heads, s: Sources, of_impls: Coherence) {
+        var open = List[(u32, u32)].new()
+        swap(&open, &self.open)
+        for (id, member) in open.into_iter() {
+            h.decls.unmark(member, decls.OPEN)
+            self.check_method(&h, s, of_impls, id, h.trait_of(s, id), member)
+        }
+    }
+
     fn check_impl(inout self, inout h: Heads, s: Sources, of_impls: Coherence, id: u32, of: u32) {
         let end = id + 1 + h.spot(s, id).part.members
         var readable: Result[u32, Fail] = Ok(0)
@@ -125,21 +137,29 @@ impl Signatures {
             if readable.is_ok() && h.decls.rows[checked member.to_usize()].kind == NodeKind.AssocType { readable = h.value_of(s, member, true) }
         }
         for member in id + 1..end {
-            let m = h.decls.rows[checked member.to_usize()]
-            if m.kind != NodeKind.Fn { continue }
-            let wanted = h.method_of(of, m.name)
-            if wanted == NONE { continue }
-            let found = match readable {
-                Ok(_) => self.compare(&h, s, id, of, member, wanted),
-                Err(fail) => Err(fail),
-            }
-            match found {
-                Ok(None) => {}
-                Ok(Some(e)) => self.record(&h, of_impls, e),
-                Err(Fail.Open) => h.decls.mark(member, decls.OPEN),
+            if h.decls.rows[checked member.to_usize()].kind != NodeKind.Fn { continue }
+            match readable {
+                Ok(_) => self.check_method(&h, s, of_impls, id, of, member),
+                Err(Fail.Open) => self.leave_open(&h, id, member),
                 Err(Fail.Reported) => {}
             }
         }
+    }
+
+    fn check_method(inout self, inout h: Heads, s: Sources, of_impls: Coherence, id: u32, of: u32, member: u32) {
+        let wanted = h.method_of(of, h.decls.rows[checked member.to_usize()].name)
+        if wanted == NONE { return }
+        match self.compare(&h, s, id, of, member, wanted) {
+            Ok(None) => {}
+            Ok(Some(e)) => self.record(&h, of_impls, e),
+            Err(Fail.Open) => self.leave_open(&h, id, member),
+            Err(Fail.Reported) => {}
+        }
+    }
+
+    fn leave_open(inout self, inout h: Heads, id: u32, member: u32) {
+        h.decls.mark(member, decls.OPEN)
+        self.open.push((id, member))
     }
 
     fn record(inout self, inout h: Heads, of_impls: Coherence, e: SignatureError) {

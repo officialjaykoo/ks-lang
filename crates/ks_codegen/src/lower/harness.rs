@@ -216,11 +216,9 @@ fn emit_windows_binary_streams<'ctx>(
     {
         let i32_t = ctx.i32_type();
         // Put stdin and stdout in binary mode (_O_BINARY = 0x8000): their bytes stay as they are.
-        let setmode = module.add_function(
-            "_setmode",
-            i32_t.fn_type(&[i32_t.into(), i32_t.into()], false),
-            None,
-        );
+        // A program can declare it too.
+        let ty = i32_t.fn_type(&[i32_t.into(), i32_t.into()], false);
+        let setmode = module.get_function("_setmode").unwrap_or_else(|| module.add_function("_setmode", ty, None));
         for file in [0, 1] {
             let args = [i32_t.const_int(file, false).into(), i32_t.const_int(0x8000, false).into()];
             builder.build_call(setmode, &args, "").map_err(b_err)?;
