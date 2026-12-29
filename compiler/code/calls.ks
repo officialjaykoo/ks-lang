@@ -101,10 +101,14 @@ impl Writer {
         self.store_result(w, ty, value, at)
     }
 
-    // The name of a function of C, which the module declares then.
+    // The name of a function of C, which the module declares then. LLVM only knows what it does if its types are right.
     pub fn declare_extern(inout self, w: Whole, item: u32) -> u32 {
         let name = w.p.checked_program.heads.decls.rows[checked w.item(item).a.to_usize()].name
-        self.text.declare(f"declare void @{w.all.name(name)}()".to_string().as_str())
+        var (result, params) = ("void".to_string(), String.new())
+        for (i, ty) in w.p.checked_program.heads.of(w.item(item).a).iter().enumerate() {
+            if i == 0 { result = f"{self.result_word(w, ty)}".to_string() } else { params.write_format(f"{self.text.word(w, ty)}, ") }
+        }
+        self.text.declare(f"declare {result} @{w.all.name(name)}({without_comma(params)})".to_string().as_str())
         name
     }
 

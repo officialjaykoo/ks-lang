@@ -4,6 +4,8 @@
 //     let machine = Machine.of(cpu, features)               // one for each thread
 //     machine.make_object(text, passes, path)?
 
+use code.remarks.Module
+use code.remarks.Remarks
 use code.target
 use std.ffi.CString
 use std.ffi.cstr_to_string
@@ -25,6 +27,9 @@ extern "C" fn LLVMPrintModuleToString(module: *u8) -> *u8
 // `crates/ks_codegen/cpp`: the passes of LLVM and `ks-base-cases`, which C cannot add to them.
 extern "C" fn ks_run_passes(module: *u8, passes: *u8, machine: *u8, profile: *u8, trains: bool, stale: *u32) -> *u8
 extern "C" fn ks_merge_profiles(files: **u8, count: usize, out: *u8, bad: **u8) -> *u8
+// The remarks of the passes: see `remarks.cpp`.
+extern "C" fn ks_keep_remarks(context: *u8) -> *u8
+extern "C" fn ks_take_remarks(context: *u8, kept: *u8) -> *u8
 extern "C" fn LLVMGetVersion(major: *u32, minor: *u32, patch: *u32) -> ()
 extern "C" fn LLVMTargetMachineEmitToFile(machine: *u8, module: *u8, path: *u8, kind: i32, error: **u8) -> i32
 
@@ -39,10 +44,14 @@ comptime let RETURN_STATUS: i32 = 2
 comptime let LIMITS: Array[Str, 3] = ["ksc", "-slp-phi-vectorization-budget=8", "-unroll-threshold=350"]
 comptime let LIMIT_OF_LARGE: Str = "-unroll-full-max-count=16"
 
-pub fn start(is_large: bool) {
+// Which passes say why they did nothing.
+comptime let REMARKS: Array[Str, 2] = ["-pass-remarks-missed=loop-vectorize|slp-vectorizer|inline|licm|gvn|loop-load-elim|loop-unroll|loop-interchange", "-pass-remarks-analysis=loop-vectorize|slp-vectorizer|inline|licm|gvn|loop-load-elim|loop-unroll|loop-interchange"]
+
+pub fn start(is_large: bool, wants_remarks: bool) {
     var texts = List[CString].new()
     for text in LIMITS[..] { texts.push(CString.from_str(text)) }
     if is_large { texts.push(CString.from_str(LIMIT_OF_LARGE)) }
+    if wants_remarks { for text in REMARKS[..] { texts.push(CString.from_str(text)) } }
     var args = List[*u8].new()
     for text in texts { args.push(text.as_ptr()) }
     target.start()
@@ -104,6 +113,8 @@ pub type Job {
     pub trains: bool,
     // Gives the module as it is after the passes.
     pub shows: bool,
+    // For `--why-slow`: the files of the program, without their folders. Or nothing.
+    pub looks_at: List[String],
 }
 
 pub type Object {
@@ -113,6 +124,7 @@ pub type Object {
     // How long LLVM read the text, and its passes took. The rest is the object file.
     pub reading: Duration,
     pub passes: Duration,
+    pub remarks: Option[Remarks],
 }
 
 pub type Machine {
@@ -145,17 +157,24 @@ impl Machine {
             if LLVMParseIRInContext(context, buffer, made.as_ptr(), error.as_ptr()) != 0 { return Err(take(error[checked 0])) }
             let module = made[checked 0]
             if LLVMVerifyModule(module, RETURN_STATUS, error.as_ptr()) != 0 { return Err(take(error[checked 0])) }
+            let looks = !job.looks_at.is_empty()
+            let first = if looks { Some(Module.of(module, job.looks_at)) } else { None }
+            let kept = if looks { ks_keep_remarks(context) } else { Ptr[u8].null() }
             let read = io.now()
             let from = if job.profile.is_empty() { Ptr[u8].null() } else { profile.as_ptr() }
             let wrong = ks_run_passes(module, passes_text.as_ptr(), self.machine, from, job.trains, stale.as_ptr())
             if !wrong.is_null() { return Err(take(wrong)) }
             let done = io.now()
+            let remarks = match first {
+                Some(before) => Some(Remarks(before: before, after: Module.of(module, job.looks_at), said: take(ks_take_remarks(context, kept)))),
+                None => None,
+            }
             // Writing the object changes the module.
             let shown = if job.shows { take(LLVMPrintModuleToString(module)) } else { String.new() }
             let failed = LLVMTargetMachineEmitToFile(self.machine, module, path_text.as_ptr(), OBJECT_FILE, error.as_ptr())
             LLVMDisposeModule(module)
             LLVMContextDispose(context)
-            if failed != 0 { Err(take(error[checked 0])) } else { Ok(Object(text: shown, stale: stale[checked 0].to_usize(), reading: read.since(start), passes: done.since(read))) }
+            if failed != 0 { Err(take(error[checked 0])) } else { Ok(Object(text: shown, stale: stale[checked 0].to_usize(), reading: read.since(start), passes: done.since(read), remarks: remarks)) }
         }
     }
 }

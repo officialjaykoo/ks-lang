@@ -204,13 +204,27 @@ impl Stops {
         let module = at.which - w.s.std.len()
         let (first, last) = if node == NONE { (at.decl.first, at.decl.last) } else { (w.p.nodes_of(u.body, u.inner).node(node).first, w.p.nodes_of(u.body, u.inner).node(node).last) }
         let start = w.s.file(at.which).span(at.part, first, last, w.all).start
+        let (line, column) = self.line_of(module, start)
+        (w.s.program.modules[checked module].path.copy(), line, column)
+    }
+
+    // The line and the column of a byte of a file, both from 1.
+    fn line_of(self, module: usize, start: u32) -> (usize, usize) {
         // The last line that starts there or before.
         var (low, high) = (self.files[checked module].to_usize(), self.files[checked module + 1].to_usize())
         while high - low > 1 {
             let half = (low + high) / 2
             if self.lines[checked half] <= start { low = half } else { high = half }
         }
-        (w.s.program.modules[checked module].path.copy(), low - self.files[checked module].to_usize() + 1, (start - self.lines[checked low] + 1).to_usize())
+        (low - self.files[checked module].to_usize() + 1, (start - self.lines[checked low] + 1).to_usize())
+    }
+
+    // The module of a function of the program, and its first and last line.
+    pub fn range(self, w: Whole, unit: u32) -> (usize, usize, usize) {
+        let at = w.p.checked_program.heads.spot(w.s, w.head(unit).row)
+        let span = w.s.file(at.which).span(at.part, at.decl.first, at.decl.last, w.all)
+        let module = at.which - w.s.std.len()
+        (module, self.line_of(module, span.start).0, self.line_of(module, span.end).0)
     }
 
     // Why an `assert` fails, with what is in it, as a format of C.

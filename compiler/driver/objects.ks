@@ -9,6 +9,7 @@ use base.sha256
 use code.llvm
 use code.llvm.Job
 use code.llvm.Machine
+use code.remarks.Remarks
 use code.whole.Whole
 use driver.module
 use driver.profile.Profile
@@ -37,6 +38,8 @@ pub type Wanted {
     pub ir: String,
     pub profile: Profile,
     pub reports_time: bool,
+    // For `--why-slow`: see `Job.looks_at`.
+    pub looks_at: List[String],
 }
 
 type Worker {
@@ -49,6 +52,7 @@ type Worker {
     work: Work,
     // What LLVM made of the modules, if it is shown.
     texts: List[(u32, String)],
+    remarks: Option[Remarks],
 }
 
 pub type Objects {
@@ -59,6 +63,7 @@ pub type Objects {
     pub stale: usize,
     pub threads: usize,
     pub work: Work,
+    pub remarks: Option[Remarks],
     // What has no code yet.
     pub open: List[String],
 }
@@ -173,9 +178,11 @@ fn make_one(io: BlockingIo, w: Whole, wanted: Wanted, number: u32, store: Str, i
     // The passes for a whole program are of no use for counting.
     let passes = if wanted.profile.trains { PASSES_OF_COUNTING } else if is_split { PASSES_OF_PART } else { PASSES_OF_WHOLE }
     let before = io.now()
-    match machine.make_object(io, text.as_str(), Job(passes: passes, profile: wanted.profile.path.copy(), trains: wanted.profile.trains, shows: shows), object.as_str()) {
-        Ok(made) => {
+    match machine.make_object(io, text.as_str(), Job(passes: passes, profile: wanted.profile.path.copy(), trains: wanted.profile.trains, shows: shows, looks_at: wanted.looks_at.copy()), object.as_str()) {
+        Ok(found) => {
+            var made = found
             worker.stale += made.stale
+            swap(&worker.remarks, &made.remarks)
             let all = io.now().since(before)
             let rest = Duration.from_nanos(all.as_nanos().wrapping_sub(sum(made.reading, made.passes).as_nanos()))
             worker.work.add(Work(text: sum(written.since(start), made.reading), passes: made.passes, object: rest, functions: List.new()))
@@ -203,7 +210,7 @@ fn work(io: BlockingIo, w: Whole, wanted: Wanted, order: List[u32], next: Atomic
 
 pub fn make(io: BlockingIo, w: Whole, wanted: Wanted) -> Result[Objects, String] {
     let count = w.modules.modules.len()
-    llvm.start(count > 1)
+    llvm.start(count > 1, !wanted.looks_at.is_empty())
     // The largest first, so that no thread has one left at the end.
     var order = List[u32].new()
     for number in 0..count { order.push(number.wrapping_to_u32()) }
@@ -223,15 +230,16 @@ pub fn make(io: BlockingIo, w: Whole, wanted: Wanted) -> Result[Objects, String]
     }
     var workers = List[Worker].new()
     let threads = if count < par_num_threads() { count } else { par_num_threads() }
-    for _ in 0..threads { workers.push(Worker(error: String.new(), open: List.new(), kept: 0, added: 0, stale: 0, work: Work.new(), texts: List.new())) }
+    for _ in 0..threads { workers.push(Worker(error: String.new(), open: List.new(), kept: 0, added: 0, stale: 0, work: Work.new(), texts: List.new(), remarks: None)) }
     let next = AtomicUsize.new(0)
     if threads == 1 { work(io, w, wanted, order, next, store.as_str(), id.as_str(), &workers[checked 0]) } else {
         par for(grain: 1) chunk in workers.chunks_mut(1) { work(io, w, wanted, order, next, store.as_str(), id.as_str(), &chunk[checked 0]) }
     }
-    var made = Objects(paths: List.new(), kept: 0, stale: 0, threads: threads, work: Work.new(), open: List.new())
+    var made = Objects(paths: List.new(), kept: 0, stale: 0, threads: threads, work: Work.new(), remarks: None, open: List.new())
     var added = 0usize
     var texts = List[(u32, String)].new()
     for number in 0..count { made.paths.push(object_path(wanted.exe.as_str(), number.wrapping_to_u32())) }
+    for number in 0..workers.len() { if workers[number].remarks.is_some() { swap(&made.remarks, &workers[number].remarks) } }
     for worker in workers {
         if !worker.error.is_empty() {
             remove(made)

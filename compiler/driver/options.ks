@@ -2,6 +2,7 @@
 
 use code.debug
 use code.whole.Overflow
+use driver.why_slow.Mode
 
 @derive(Copy, Eq)
 pub enum Command { Build, Run, Test, Check, Fix }
@@ -31,6 +32,9 @@ pub type Options {
     pub debug: u32,
     pub pgo: Pgo,
     pub reports_time: bool,
+    pub why_slow: Mode,
+    // Where to write what `why_slow` finds as JSON, or nothing.
+    pub why_slow_file: String,
     pub overflow: Overflow,
     // The CPU, or nothing for this one.
     pub cpu: String,
@@ -51,7 +55,7 @@ environment:
 "
 
 // What only the compiler in Rust can do yet.
-comptime let NOT_YET: Array[Str, 5] = ["--time-report", "--why-slow", "--pgo", "--emit-mir", "--unproven"]
+comptime let NOT_YET: Array[Str, 2] = ["--emit-mir", "--unproven"]
 
 // The value of a flag that is written `--flag value` or `--flag=value`.
 fn value_of(args: List[String], inout at: usize, flag: Str) -> Option[String] {
@@ -90,7 +94,7 @@ fn short_value(args: List[String], inout at: usize, flag: Str) -> Option[String]
 pub fn read(command: Command, args: List[String]) -> Result[Options, String] {
     var made = Options(
         command: command, file: String.new(), exe: String.new(), libs: List.new(), dirs: List.new(), emits_llvm: false, raw: String.new(), is_json: false, is_dry: false, takes_unsure: false, lists_unproven: false, sorts_plainly: false,
-        debug: 0, pgo: Pgo.Off, reports_time: false, counts: command == Command.Test, overflow: if command == Command.Test { Overflow.Stop } else { Overflow.Wrap }, cpu: String.new(), args: List.new(),
+        debug: 0, pgo: Pgo.Off, reports_time: false, why_slow: Mode(is_on: false, has_std: false, is_verbose: false), why_slow_file: String.new(), counts: command == Command.Test, overflow: if command == Command.Test { Overflow.Stop } else { Overflow.Wrap }, cpu: String.new(), args: List.new(),
     )
     let builds = command != Command.Check && command != Command.Fix
     var i = 2usize
@@ -127,6 +131,22 @@ pub fn read(command: Command, args: List[String]) -> Result[Options, String] {
         } else if command == Command.Build && arg.starts_with("--pgo") {
             if arg != "--pgo=train" && arg != "--pgo=use" { return Err(f"unknown flag `{arg}`: build with `--pgo=train`, run the program on typical input, then build with `--pgo=use`".to_string()) }
             made.pgo = if arg == "--pgo=train" { Pgo.Train } else { Pgo.Use }
+        } else if builds && command != Command.Test && arg == "--why-slow-json" {
+            match short_value(args, &i, "--why-slow-json") {
+                Some(text) => { made.why_slow_file = text }
+                None => return Err("`--why-slow-json` needs a path".to_string()),
+            }
+        } else if builds && command != Command.Test && has_name(arg, "--why-slow") {
+            made.why_slow = Mode(is_on: true, has_std: false, is_verbose: false)
+            for (n, all) in arg.split("=").enumerate() {
+                if n == 0 { continue }
+                for part in all.split(",") {
+                    let word = part.trim()
+                    if word == "all" { made.why_slow.has_std = true } else if word == "verbose" { made.why_slow.is_verbose = true } else if !word.is_empty() {
+                        return Err(f"unknown --why-slow option `{word}` (expected `all` and/or `verbose`)".to_string())
+                    }
+                }
+            }
         } else if builds && arg == "--time-report" { made.reports_time = true } else if builds && arg == "-g" { made.debug = debug.ALL } else if builds && arg == "-g1" { made.debug = debug.LINES } else if arg == "--mir" && builds {} else if arg == "--count-allocs" && builds && command != Command.Test { made.counts = true } else if builds && has_name(arg, "--check-overflow") {
             made.overflow = if arg == "--check-overflow" { Overflow.Stop } else if arg == "--check-overflow=all" { Overflow.StopInStd } else if arg == "--check-overflow=off" { Overflow.Wrap } else {
                 return Err(f"unknown flag `{arg}`: `--check-overflow`, `--check-overflow=all` or `--check-overflow=off`".to_string())
@@ -137,7 +157,7 @@ pub fn read(command: Command, args: List[String]) -> Result[Options, String] {
                 None => return Err("`--target-cpu` needs a value".to_string()),
             }
         } else if command == Command.Check && arg == "--unproven" { made.lists_unproven = true } else if builds && command != Command.Test && arg == "--no-sort-dispatch" { made.sorts_plainly = true } else if arg.starts_with("-") {
-            if NOT_YET[..].iter().any(fn(flag) => has_name(arg, flag)) || arg.starts_with("--why-slow") { return Err(f"`{arg}` is only in the compiler written in Rust yet".to_string()) }
+            if NOT_YET[..].iter().any(fn(flag) => has_name(arg, flag)) { return Err(f"`{arg}` is only in the compiler written in Rust yet".to_string()) }
             return Err(f"unknown flag `{arg}`".to_string())
         } else if made.file.is_empty() { made.file = arg.to_string() } else { return Err(f"unexpected extra input `{arg}`".to_string()) }
         i += 1

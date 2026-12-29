@@ -8,6 +8,7 @@ use base.sha256
 use check.heads.Sources
 use check.hidden
 use check.program
+use code.debug
 use code.llvm
 use code.modules
 use code.target
@@ -27,6 +28,7 @@ use driver.show.Shown
 use driver.system_windows
 use driver.time_report
 use driver.time_report.Times
+use driver.why_slow
 use finish.middle.Middle
 use finish.waits.IN_STD
 use mir.program.Program
@@ -226,16 +228,19 @@ fn compile(io: BlockingIo, o: Options, exe: Str) -> Result[List[Compared], Strin
     let found = check_all(io, o)?
     var times = found.times
     // For tests: another size of a module, for each program, or one module with 0.
-    let module_size = match system_windows.variable("KSC_SPLIT") {
+    // The remarks are of one module, and need its lines.
+    let looks = o.why_slow.is_on || !o.why_slow_file.is_empty()
+    let level = if looks && o.debug == 0 { debug.LINES } else { o.debug }
+    let module_size = if looks { modules.WHOLE } else { match system_windows.variable("KSC_SPLIT") {
         Some(size) => match size.try_parse_usize() {
             Some(0) => modules.WHOLE,
             Some(number) => number.wrapping_to_u32(),
             None => 0,
         },
         None => 0,
-    }
+    } }
     let tests = o.command == Command.Test
-    let whole = Whole.of(move found.p, move found.middle, move found.s, move found.all, Target(cpu: cpu, features: features, can: can, is_host: o.cpu.is_empty() || o.cpu.as_str() == "native", module_size: module_size, overflow: o.overflow, counts: o.counts, copies: system_windows.variable("KSC_NO_IN_PLACE").is_some(), sorts_plainly: o.sorts_plainly, is_named: o.emits_llvm || o.debug != 0 || o.reports_time, debug: o.debug, tests: tests))
+    let whole = Whole.of(move found.p, move found.middle, move found.s, move found.all, Target(cpu: cpu, features: features, can: can, is_host: o.cpu.is_empty() || o.cpu.as_str() == "native", module_size: module_size, overflow: o.overflow, counts: o.counts, copies: system_windows.variable("KSC_NO_IN_PLACE").is_some(), sorts_plainly: o.sorts_plainly, is_named: o.emits_llvm || level != 0 || o.reports_time, debug: level, tests: tests))
     if !tests && whole.main == NONE && o.libs.is_empty() {
         let hint = "a program starts at `fn main()`; `ksc check` and `ksc test` need none".to_string()
         say(io, placeless(o.file.as_str(), Code.E0004, f"undefined function `main` in {o.file}".to_string().as_str(), Some(hint)), o.is_json)
@@ -246,7 +251,9 @@ fn compile(io: BlockingIo, o: Options, exe: Str) -> Result[List[Compared], Strin
     for warning in profile.warnings { io.eprintln(f"warning: {warning}".to_string().as_str()) }
     let (is_warned, trains) = (!profile.warnings.is_empty(), profile.trains)
     let before = io.now()
-    let wanted = Wanted(exe: exe.to_string(), raw: o.raw.copy(), ir: ir, profile: profile, reports_time: o.reports_time)
+    var files = List[String].new()
+    if looks { for module in whole.s.program.modules { files.push(why_slow.base_name(module.path.as_str()).to_string()) } }
+    let wanted = Wanted(exe: exe.to_string(), raw: o.raw.copy(), ir: ir, profile: profile, reports_time: o.reports_time, looks_at: files)
     let made = objects.make(io, whole, wanted)?
     times.objects = io.now().since(before)
     if made.stale > 0 && !is_warned { io.eprintln(f"warning: {made.stale} functions do not match the profile and are optimized without it. Build with `--pgo=train` and run it again".to_string().as_str()) }
@@ -268,6 +275,14 @@ fn compile(io: BlockingIo, o: Options, exe: Str) -> Result[List[Compared], Strin
         times.modules = made.paths.len()
         times.kept = made.kept
         io.eprint(time_report.text(o.file.as_str(), times, made.work).as_str())
+    }
+    match made.remarks {
+        Some(remarks) => {
+            let found = why_slow.find(whole, remarks, o.why_slow)
+            if o.why_slow.is_on { io.eprint(why_slow.text(o.file.as_str(), found).as_str()) }
+            if !o.why_slow_file.is_empty() && io.write_file(o.why_slow_file.as_str(), why_slow.json(found).as_str()).is_err() { return Err(f"cannot write `{o.why_slow_file}`".to_string()) }
+        }
+        None => {}
     }
     var compared = List[Compared].new()
     for of in whole.checks { compared.push(Compared(fast: of.fast_name.copy(), plain: of.plain_name.copy(), cases: of.cases.len())) }
