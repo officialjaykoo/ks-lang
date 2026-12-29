@@ -7,6 +7,7 @@ use check.hir.Body
 use check.hir.Fact
 use check.hir.Term
 use check.types
+use mir.cleanups.What
 use mir.form
 use mir.form.Op
 use mir.form.Step
@@ -47,24 +48,30 @@ impl Lowering {
         let _ = self.take_waiting(base)
         self.end(Op.Call, 0, to, of, at, id)
         self.begin(behind)
-        self.result_of(p, to)
+        self.result_of(p, to, is_result)
     }
 
     // Where the value of a call goes, or `NONE` if it is `()`.
     fn target(inout self, p: Program, ty: u32, is_result: bool, node: u32) -> u32 {
         if ty == types.UNIT { return NONE }
-        if is_result { self.whole(form.RESULT) } else { self.temp(p, ty, node) }
+        if is_result { self.whole(form.RESULT) } else { self.temp(p, ty) }
     }
 
-    fn result_of(inout self, p: Program, to: u32) -> u32 {
-        if to == NONE { self.unit(p) } else { form.COPY | to }
+    fn result_of(inout self, p: Program, to: u32, is_result: bool) -> u32 {
+        if to == NONE { return self.unit(p) }
+        if !is_result { self.ends_later(p, to, What.Moment) }
+        form.COPY | to
     }
 
     // Puts the arguments of the `[n, nodes]` at `list` behind `waiting`. The function has the body `callee`, if that is not `NONE`.
     fn arguments(inout self, p: Program, f: File, b: Body, list: u32, callee: u32) {
         let nodes = b.list(list)
         var writes_until = 0usize
-        for (i, node) in nodes.iter().enumerate() { if self.may_write(node) { writes_until = i } }
+        var exits_until = 0usize
+        for (i, node) in nodes.iter().enumerate() {
+            if self.may_write(node) { writes_until = i }
+            if self.may_exit(node) { exits_until = i }
+        }
         for (i, id) in nodes.iter().enumerate() {
             let node = b.node(id)
             if node.op == hir.Op.Inout {
@@ -77,7 +84,8 @@ impl Lowering {
             let value = self.expr(p, f, b, id)
             if self.has_ended { return }
             let takes = callee != NONE && p.checked_program.bodies.bodies[checked callee.to_usize()].locals[checked i].flags & hir.IS_MOVE != 0
-            let held = self.hold(p, b, value, bare(b, id), i < writes_until, !takes && p.has(node.ty, known.IS_AGGREGATE))
+            let own = if takes { self.taken(p, value, id, i < exits_until) } else { self.looked_at(p, b, value, id) }
+            let held = self.hold(p, b, own, bare(b, id), i < writes_until, !takes && p.has(node.ty, known.IS_AGGREGATE))
             self.waiting.push(held)
         }
     }
@@ -110,7 +118,7 @@ impl Lowering {
         let _ = self.take_waiting(base)
         self.end(Op.CallBuiltin, 0, to, node.a, at, id)
         self.begin(behind)
-        self.result_of(p, to)
+        self.result_of(p, to, false)
     }
 
     // Checks what the program marks with `checked`, and all that a function of std requires. The rest has to be proven, and so may these be,
@@ -167,7 +175,7 @@ impl Lowering {
             left = right
             right = self.number(p, (-fact.max).wrapping_to_u64(), types.USIZE)
         }
-        let holds = self.temp(p, types.BOOL, id)
+        let holds = self.temp(p, types.BOOL)
         self.push(op, 0, holds, left, right, id)
         holds
     }
@@ -183,7 +191,7 @@ impl Lowering {
         let at = self.made.extra.len().wrapping_to_u32()
         self.push_large(fact.max)
         for i in fact.first..fact.first + fact.count { self.push_large(of.terms[checked i.to_usize()].factor) }
-        let holds = self.temp(p, types.BOOL, id)
+        let holds = self.temp(p, types.BOOL)
         self.push(Op.AtMost, 0, holds, values, at, id)
         holds
     }
@@ -206,7 +214,7 @@ impl Lowering {
             place = self.part_of(p, place, Step.Field, field, ty)
         }
         if term.kind != hir.IS_LEN { return form.COPY | place }
-        let len = self.temp(p, types.USIZE, id)
+        let len = self.temp(p, types.USIZE)
         self.push(Op.Len, 0, len, place, NONE, id)
         form.COPY | len
     }

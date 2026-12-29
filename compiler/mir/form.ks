@@ -24,6 +24,11 @@ pub enum Op {
     AtMost, // place, [n, values], [the `i128` in 4 parts, n factors in 4 parts each]: whether the sum of `factor * value` is at most that
     Address, // place, place: a pointer to the second one
     Lend, // local, place: until it is lent again, the local is another name for it
+    // The value in a place ends: its own `drop` runs, if its type has one, and then all its parts end.
+    Drop, // place
+    DropIf, // place, place of a `bool`: only if that is true
+    // The parts of the value went somewhere else, or it has none that a drop would do something for. Only until `drops` has looked at it.
+    Gone, // place
 
     // The last one of a block, and only that, is one of these.
     Goto, // block
@@ -187,8 +192,9 @@ pub type Lists {
 // One function. Block 0 is its start, and the blocks are in reverse postorder.
 @derive(Copy)
 pub type Unit {
+    // The `FnItem`, or the type that a unit without a body drops.
     pub item: u32,
-    // In `Bodies.bodies`.
+    // In `Bodies.bodies`, or `NONE`.
     pub body: u32,
     pub params: u32,
     pub ins: Range,
@@ -339,6 +345,14 @@ impl Numbers {
             }
         }
         self.keys.clear()
+    }
+
+    pub fn len(self) -> u32 {
+        self.keys.len().wrapping_to_u32()
+    }
+
+    pub fn key(self, number: u32) -> u64 {
+        self.keys[checked number.to_usize()]
     }
 
     // The number of the key, and whether it is new.

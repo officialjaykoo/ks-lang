@@ -11,6 +11,7 @@ use check.hir
 use check.hir.Body
 use check.heads.Sources
 use check.types
+use check.types.Kind
 use mir.effects
 use mir.effects.WRITES
 use mir.form
@@ -27,6 +28,11 @@ use mir.form.Place
 use mir.form.Step
 use mir.form.Unit
 use mir.calls
+use mir.cleanups
+use mir.cleanups.Cleanup
+use mir.cleanups.What
+use mir.drops
+use mir.drops.Drops
 use mir.exprs
 use mir.matches
 use mir.matches.Group
@@ -42,10 +48,6 @@ use parse.tree.NONE
 // What a function needs that is not built yet.
 @derive(Copy, Eq, Show)
 pub enum Later {
-    // A value or variable that has to be dropped.
-    Drops,
-    // `defer` and `errdefer`.
-    Defers,
     Closures,
     Threads,
     // A function that only the compiler knows, or one whose body it makes.
@@ -63,6 +65,8 @@ pub enum Later {
 pub type Around {
     pub behind: u32,
     pub next: u32,
+    // How many `cleanups` there were in front of its block.
+    pub base: usize,
 }
 
 pub type Lowering {
@@ -76,6 +80,12 @@ pub type Lowering {
     pub is_result: bool,
     pub is_relaxed: bool,
     pub around: List[Around],
+    pub cleanups: List[Cleanup],
+    // The function gives a `Result`.
+    pub gives_result: bool,
+    // There is a `Drop` or `Gone`.
+    has_drops: bool,
+    pub drops: Drops,
     // What evaluating a node can do: see `effects`.
     pub effects: List[u8],
     // The operands of calls and literals that are not written yet.
@@ -92,22 +102,23 @@ pub type Lowering {
     numbers: List[u32],
     held: List[(u32, u32)],
     pub first_temp: u32,
-    // The first node that a local is in.
+    // The first node that a local is in, and the locals in the order in which Rust makes them.
     births: List[u32],
+    sequence: List[u32],
     // Why there is no MIR yet, and at which node.
     pub open: Option[(Later, u32)],
     paths: Numbers,
     places: Numbers,
     types: Numbers,
     functions: Numbers,
-    sealer: Sealer,
+    pub sealer: Sealer,
 }
 
 impl Lowering {
     pub fn new() -> Lowering {
         Lowering(
-            made: Lists.new(), part: tree.Part(token: 0, nodes: 0, node_count: 0, extra: 0, extra_count: 0, inner: 0, members: 0, close: 0), block: 0, has_ended: false, is_result: false, is_relaxed: false, around: List.new(), effects: List.new(),
-            waiting: List.new(), order: List.new(), tests: List.new(), rows: List.new(), groups: List.new(), values: Numbers.new(), numbers: List.new(), held: List.new(), first_temp: 0, births: List.new(), open: None, paths: Numbers.new(), places: Numbers.new(), types: Numbers.new(), functions: Numbers.new(), sealer: Sealer.new(),
+            made: Lists.new(), part: tree.Part(token: 0, nodes: 0, node_count: 0, extra: 0, extra_count: 0, inner: 0, members: 0, close: 0), block: 0, has_ended: false, is_result: false, is_relaxed: false, around: List.new(), cleanups: List.new(), gives_result: false, has_drops: false, drops: Drops.new(), effects: List.new(),
+            waiting: List.new(), order: List.new(), tests: List.new(), rows: List.new(), groups: List.new(), values: Numbers.new(), numbers: List.new(), held: List.new(), first_temp: 0, births: List.new(), sequence: List.new(), open: None, paths: Numbers.new(), places: Numbers.new(), types: Numbers.new(), functions: Numbers.new(), sealer: Sealer.new(),
         )
     }
 
@@ -118,16 +129,26 @@ impl Lowering {
         self.part = at.part
         if self.open.is_none() { self.function(p, s.file(at.which), p.checked_program.bodies.bodies[checked body.to_usize()]) }
         if self.open.is_some() { return None }
+        self.sealer.order_blocks(self.made)
+        if self.has_drops {
+            self.decide_drops(p)
+            if self.open.is_some() { return None }
+            // A block that only jumps now is left out.
+            self.sealer.order_blocks(self.made)
+        }
         Some(self.sealer.seal(self.made, item, body, p.checked_program.bodies.bodies[checked body.to_usize()].params, &to))
     }
 
-    fn start(inout self, p: Program, s: Sources, b: Body) {
+    // Nothing is left of the last function.
+    pub fn clear(inout self) {
         self.made.clear()
         self.paths.clear()
         self.places.clear()
         self.types.clear()
         self.functions.clear()
         self.around.clear()
+        self.cleanups.clear()
+        self.has_drops = false
         self.waiting.clear()
         self.order.clear()
         self.tests.clear()
@@ -136,20 +157,28 @@ impl Lowering {
         self.values.clear()
         self.has_ended = false
         self.is_result = false
-        self.is_relaxed = p.checked_program.heads.has_attribute(s, b.row, names.FAST_MATH)
         self.open = None
-        effects.find(b, &self.effects)
         let _ = self.paths.number(0)
         self.made.paths.push(Path(before: 0, step: Step.Start, number: 0))
+    }
+
+    fn start(inout self, p: Program, s: Sources, b: Body) {
+        self.clear()
+        self.is_relaxed = p.checked_program.heads.has_attribute(s, b.row, names.FAST_MATH)
+        self.gives_result = p.kind(b.result) == Kind.Declared && p.checked_program.heads.pool.item(b.result).a == p.checked_program.heads.decls.std_item(names.RESULT)
+        effects.find(b, &self.effects)
         // Rust has `()` for the result `Never`.
         let result = if b.result == types.NEVER { types.UNIT } else { b.result }
         let _ = self.local(p, result, form.IS_VAR, NONE)
         self.find_births(b)
         self.numbers.clear()
+        for _ in 0..b.locals.len() { self.numbers.push(NONE) }
         self.held.clear()
         // Of the next `CallPlace`.
         var next = 0u32
-        for (i, of) in b.locals.iter().enumerate() {
+        for turn in 0..self.sequence.len() {
+            let i = self.sequence[checked turn].to_usize()
+            let of = b.locals[checked i]
             next = self.hold_calls(p, b, next, self.births[checked i])
             let is_param = i.wrapping_to_u32() < b.params
             var flags = 0u32
@@ -158,9 +187,9 @@ impl Lowering {
             if is_param { flags |= form.IS_PARAM }
             if is_param && of.flags & hir.IS_INOUT != 0 { flags |= form.IS_INOUT }
             if is_param && of.flags & hir.IS_MOVE != 0 { flags |= form.IS_MOVE }
-            if p.has(of.ty, known.DROPS) && (flags & form.IS_MOVE != 0 || (!is_param && flags & form.IS_LENT == 0)) { self.fail(Later.Drops, b.root()) }
             let number = self.local(p, of.ty, flags, i.wrapping_to_u32())
-            self.numbers.push(number)
+            self.numbers[checked i] = number
+            if flags & form.IS_MOVE != 0 { self.ends_later(p, self.whole(number), What.Variable) }
         }
         let _ = self.hold_calls(p, b, next, b.nodes.len().wrapping_to_u32())
         self.first_temp = self.made.locals.len().wrapping_to_u32()
@@ -179,11 +208,33 @@ impl Lowering {
             if node.op == hir.Op.For || node.op == hir.Op.VectorFor { self.births[checked b.number(node.b).to_usize()] = b.number(node.b + 2) + 1 }
             if local != NONE && self.births[checked local.to_usize()] == NONE { self.births[checked local.to_usize()] = id }
         }
-        // They have numbers in the order in which they are made.
-        for i in 1..self.births.len() {
+        // They have numbers in the order in which they are made. Only those for what a pattern does not take are made behind all arms, and in
+        // Rust with the pattern.
+        self.sequence.clear()
+        var birth = NONE
+        for i in 0..self.births.len() {
             let at = self.births.len() - 1 - i
-            if self.births[checked at] > self.births[at + 1] { self.births[checked at] = self.births[at + 1] }
+            if b.locals[checked at].name == names.UNDERSCORE && self.is_bound(b, at) { continue }
+            if self.births[checked at] > birth { self.births[checked at] = birth }
+            birth = self.births[checked at]
         }
+        var has_untaken = false
+        for i in 0..self.births.len() {
+            if b.locals[checked i].name == names.UNDERSCORE && self.is_bound(b, i) { has_untaken = true } else { self.sequence.push(i.wrapping_to_u32()) }
+        }
+        if !has_untaken { return }
+        for i in 0..self.births.len() {
+            if b.locals[checked i].name != names.UNDERSCORE || !self.is_bound(b, i) { continue }
+            var at = self.sequence.len()
+            while at > b.params.to_usize() && self.births[checked self.sequence[checked at - 1].to_usize()] > self.births[checked i] { at -= 1 }
+            self.sequence.insert(checked at, i.wrapping_to_u32())
+        }
+    }
+
+    // Whether a pattern gives the local its value.
+    fn is_bound(self, b: Body, local: usize) -> bool {
+        let birth = self.births[checked local]
+        birth.to_usize() < b.nodes.len() && b.node(birth).op == hir.Op.Bind && b.node(birth).a.to_usize() == local
     }
 
     // Makes the locals for the values of calls that are places, from node `first` to before `end`. Gives the node behind.
@@ -191,7 +242,6 @@ impl Lowering {
         if end == NONE || end < first { return first }
         for id in first..end {
             if b.node(id).op != hir.Op.CallPlace { continue }
-            if p.has(b.node(id).ty, known.DROPS) { self.fail(Later.Drops, id) }
             let local = self.local(p, b.node(id).ty, form.IS_VAR, NONE)
             self.held.push((id, local))
         }
@@ -199,6 +249,16 @@ impl Lowering {
     }
 
     pub fn held_place(inout self, node: u32) -> u32 {
+        self.whole(self.held[checked self.number_held(node)].1)
+    }
+
+    // The value of the call is in this local.
+    pub fn hold_in(inout self, node: u32, local: u32) {
+        let at = self.number_held(node)
+        self.held[checked at].1 = local
+    }
+
+    fn number_held(self, node: u32) -> usize {
         // By halves.
         var (low, high) = (0usize, self.held.len())
         while low + 1 < high {
@@ -206,7 +266,7 @@ impl Lowering {
             if self.held[checked middle].0 <= node { low = middle } else { high = middle }
         }
         assert(self.held[checked low].0 == node)
-        self.whole(self.held[checked low].1)
+        low
     }
 
     // The program is right, but this is not built yet.
@@ -236,6 +296,7 @@ impl Lowering {
 
     pub fn push(inout self, op: Op, flags: u8, a: u32, b: u32, c: u32, node: u32) {
         if self.has_ended { return }
+        if op == Op.Drop || op == Op.Gone { self.has_drops = true }
         self.made.ins.push(Ins(op: op, flags: if self.is_relaxed { flags | form.RELAXED } else { flags }, a: a, b: b, c: c, node: node))
     }
 
@@ -276,7 +337,7 @@ impl Lowering {
         number
     }
 
-    fn local(inout self, p: Program, ty: u32, flags: u32, from: u32) -> u32 {
+    pub fn local(inout self, p: Program, ty: u32, flags: u32, from: u32) -> u32 {
         let number = self.made.locals.len().wrapping_to_u32()
         let of = self.type_number(p, ty)
         self.made.locals.push(Local(ty: of, flags: flags, from: from))
@@ -284,9 +345,12 @@ impl Lowering {
     }
 
     // The place of a new local that holds a value for a moment.
-    pub fn temp(inout self, p: Program, ty: u32, node: u32) -> u32 {
-        if p.has(ty, known.DROPS) { self.fail(Later.Drops, node) }
+    pub fn temp(inout self, p: Program, ty: u32) -> u32 {
         self.whole(self.local(p, ty, form.IS_VAR, NONE))
+    }
+
+    pub fn new_flag(inout self, p: Program) -> u32 {
+        self.whole(self.local(p, types.BOOL, form.IS_VAR, NONE))
     }
 
     // The same for one that is another name of a place.
@@ -402,9 +466,15 @@ impl Lowering {
     }
 
     pub fn read_now(inout self, p: Program, value: u32, node: u32) -> u32 {
-        let to = self.temp(p, self.type_of(form.number_of(value)), node)
+        let to = self.temp(p, self.type_of(form.number_of(value)))
         self.push(Op.Use, 0, to, value, NONE, node)
+        if form.kind_of(value) == form.MOVE { self.ends_later(p, to, What.Moment) }
         form.kind_of(value) | to
+    }
+
+    // The same, if something can still change it.
+    pub fn hold_now(inout self, p: Program, value: u32, node: u32) -> u32 {
+        if self.is_settled(form.number_of(value)) { value } else { self.read_now(p, value, node) }
     }
 
     // Whether nothing can change the value in a place: it is held for a moment, or in a variable that never changes.

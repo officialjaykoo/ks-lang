@@ -34,6 +34,8 @@ impl<'a> MirBuilder<'a> {
             None
         };
         let mut merge_reachable = false;
+        // Then the variable is empty behind the `match`, whatever the arm takes.
+        let is_moved = matches!(scrutinee.kind, HirExprKind::MoveLocal(_));
 
         for (arm_i, arm) in arms.iter().enumerate() {
             let arm_bb = self.new_block(false);
@@ -55,7 +57,7 @@ impl<'a> MirBuilder<'a> {
                 cleanups: Vec::new(),
             });
 
-            self.lower_pattern_test(&arm.pattern, &scr_place, arm_bb, next_bb, cold_hint, span)?;
+            self.lower_pattern_test(&arm.pattern, &scr_place, is_moved, arm_bb, next_bb, cold_hint, span)?;
 
             self.cur_bb = arm_bb;
             let val = if to_return {
@@ -106,10 +108,12 @@ impl<'a> MirBuilder<'a> {
 
     /// Goes to `match_bb` with everything bound if the value matches, else to `fail_bb`. All tests
     /// come before the first binding, so a value that fails halfway is still whole for the next arm.
+    #[allow(clippy::too_many_arguments)]
     fn lower_pattern_test(
         &mut self,
         pat: &HirPattern,
         place: &Place,
+        is_moved: bool,
         match_bb: BasicBlockId,
         fail_bb: BasicBlockId,
         cold_hint: Option<BasicBlockId>,
@@ -117,7 +121,8 @@ impl<'a> MirBuilder<'a> {
     ) -> Result<(), MirLowerError> {
         let mut tests = Vec::new();
         self.pattern_tests(pat, place, &mut tests)?;
-        let bind_bb = if tests.is_empty() || !pattern_binds(pat) { None } else { Some(self.new_block(false)) };
+        let splits = is_moved && self.hir.ty_needs_drop(&place.ty) || self.pattern_moves_drop(pat, &place.ty);
+        let bind_bb = if tests.is_empty() || !(splits || pattern_binds(pat)) { None } else { Some(self.new_block(false)) };
         let count = tests.len();
         for (i, (tested, value)) in tests.into_iter().enumerate() {
             let is_last = i + 1 == count;
@@ -148,7 +153,6 @@ impl<'a> MirBuilder<'a> {
             self.cur_bb = pass_bb;
         }
         if count == 0 || bind_bb.is_some() {
-            let splits = self.pattern_moves_drop(pat, &place.ty);
             if splits && place.projection.is_empty() {
                 // The bindings own the parts now.
                 self.set_drop_flag(place.local, false, span);

@@ -58,8 +58,8 @@ pub fn push(reader: Reader, file: File, part: Part, start: u64, b: Body, l: List
             let ins = l.instruction(u, k)
             buf.write_format(f"\t{ins.op} {ins.flags} {ins.a} ")
             if ins.op == Op.CallBuiltin { buf.push_str(reader.all.name(ins.b)) } else { buf.write_format(f"{ins.b}") }
-            let node = b.node(ins.node)
-            // The methods of tuples are written nowhere.
+            let node = if ins.node == NONE { hir.Node(op: hir.Op.Unit, a: 0, b: 0, ty: 0, first: NONE, last: NONE) } else { b.node(ins.node) }
+            // The methods of tuples and what drops a value are written nowhere.
             let span = if node.first == NONE { (0u64, 0u64) } else {
                 let at = file.span(part, node.first, node.last, reader.all)
                 (start + at.start.to_u64(), start + at.end.to_u64())

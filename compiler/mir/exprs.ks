@@ -5,6 +5,8 @@ use check.hir.Body
 use check.hir.Node
 use check.types
 use check.types.Kind
+use mir.cleanups.OnError
+use mir.cleanups.What
 use mir.effects
 use mir.effects.IS_COLD
 use mir.form
@@ -30,7 +32,10 @@ impl Lowering {
         match node.op {
             hir.Op.Local => self.local_place(node.a),
             hir.Op.Field => {
-                let base = self.place_of(p, f, b, node.a)
+                let base = if is_rooted(b, node.a) || b.node(node.a).op != hir.Op.Field || !p.has(b.node(node.a).ty, known.DROPS) { self.place_of(p, f, b, node.a) } else {
+                    let whole = self.expr(p, f, b, node.a)
+                    self.stored(p, whole, node.a)
+                }
                 self.part(p, base, Step.Field, node.b, node.ty)
             }
             hir.Op.Index => self.element(p, f, b, node, id),
@@ -41,6 +46,12 @@ impl Lowering {
             hir.Op.CallPlace => {
                 let value = self.expr(p, f, b, node.a)
                 if self.has_ended { return NONE }
+                if p.has(node.ty, known.DROPS) {
+                    // It ends with the statement.
+                    let of = self.stored(p, value, id)
+                    self.hold_in(id, self.place(of).local)
+                    return of
+                }
                 // A method may change it, and it may be the value of a variable.
                 let to = self.held_place(id)
                 self.push(Op.Use, 0, to, value, NONE, id)
@@ -48,7 +59,7 @@ impl Lowering {
             }
             _ => {
                 let value = self.expr(p, f, b, id)
-                self.stored(p, value, id)
+                self.stored(p, if node.op == hir.Op.Move { value } else { self.looked_at(p, b, value, id) }, id)
             }
         }
     }
@@ -65,8 +76,9 @@ impl Lowering {
             if self.place(place).path == 0 { return place }
         }
         let ty = if form.kind_of(value) == form.CONST { self.made.types[checked self.made.consts[checked form.number_of(value).to_usize()].ty.to_usize()] } else { self.type_of(form.number_of(value)) }
-        let to = self.temp(p, ty, node)
-        self.push(Op.Use, 0, to, value, NONE, node)
+        let to = self.temp(p, ty)
+        self.push(Op.Use, 0, to, self.owned(p, value), NONE, node)
+        self.ends_later(p, to, What.Moment)
         to
     }
 
@@ -86,7 +98,7 @@ impl Lowering {
         if form.kind_of(index) != form.CONST && !is_checked && self.place(form.number_of(index)).path == 0 {
             local = self.place(form.number_of(index)).local
         } else {
-            let to = self.temp(p, types.USIZE, node.b)
+            let to = self.temp(p, types.USIZE)
             self.push(Op.Use, 0, to, index, NONE, node.b)
             local = self.place(to).local
         }
@@ -107,7 +119,7 @@ impl Lowering {
             hir.Op.Value => {
                 let value = self.literal(p, f, b, id)
                 if !p.has(node.ty, known.IS_AGGREGATE) { return value }
-                let to = self.temp(p, node.ty, id)
+                let to = self.temp(p, node.ty)
                 self.push(Op.Use, 0, to, value, NONE, id)
                 form.COPY | to
             }
@@ -153,15 +165,20 @@ impl Lowering {
             hir.Op.CallBuiltin => self.builtin(p, f, b, id),
             hir.Op.Return => {
                 if node.a != NONE { self.to_result(p, f, b, node.a) } else { self.set_result(p, self.unit(p), id) }
+                self.clean(p, f, b, 0, self.at_result(), id)
                 self.end(Op.Return, 0, NONE, NONE, NONE, id)
                 NONE
             }
             hir.Op.Break => {
-                self.jump(self.around[checked self.around.len() - 1].behind, id)
+                let to = self.around[checked self.around.len() - 1]
+                self.clean(p, f, b, to.base, OnError.Never, id)
+                self.jump(to.behind, id)
                 NONE
             }
             hir.Op.Continue => {
-                self.jump(self.around[checked self.around.len() - 1].next, id)
+                let to = self.around[checked self.around.len() - 1]
+                self.clean(p, f, b, to.base, OnError.Never, id)
+                self.jump(to.next, id)
                 NONE
             }
             _ => {
@@ -188,12 +205,25 @@ impl Lowering {
     // A new value of type `ty`.
     fn made_by(inout self, p: Program, op: Op, flags: u8, b: u32, c: u32, ty: u32, node: u32) -> u32 {
         if self.has_ended { return NONE }
-        let to = self.temp(p, ty, node)
+        let to = self.temp(p, ty)
         self.push(op, flags, to, b, c, node)
+        self.ends_later(p, to, What.Moment)
         form.COPY | to
     }
 
     fn read(inout self, p: Program, f: File, b: Body, node: Node, id: u32) -> u32 {
+        if node.op == hir.Op.Field && p.has(node.ty, known.DROPS) && !is_rooted(b, id) {
+            // The part moves out of a value that nothing else can use. The rest of it ends here.
+            let whole = self.expr(p, f, b, node.a)
+            let base = self.stored(p, whole, node.a)
+            if self.has_ended { return NONE }
+            let part = self.part_of(p, base, Step.Field, node.b, node.ty)
+            let to = self.temp(p, node.ty)
+            self.push(Op.Use, 0, to, form.MOVE | part, NONE, id)
+            self.push(Op.Drop, 0, base, NONE, NONE, id)
+            self.ends_later(p, to, What.Moment)
+            return form.COPY | to
+        }
         let place = self.place_of(p, f, b, id)
         if self.has_ended { return NONE }
         if p.has(node.ty, known.IS_AGGREGATE | known.DROPS) || !is_of_call(b, id) { return form.COPY | place }
@@ -213,7 +243,7 @@ impl Lowering {
         let is_and = node.op == hir.Op.And
         let left = self.expr(p, f, b, node.a)
         if self.has_ended { return NONE }
-        let to = self.temp(p, types.BOOL, id)
+        let to = self.temp(p, types.BOOL)
         // `x == A || x == B`: as jumps, LLVM makes a switch of such chains that ends up as an indirect jump, and not as a look into a table.
         if compares_constant(b, node.b) {
             let right = self.expr(p, f, b, node.b)
@@ -227,8 +257,10 @@ impl Lowering {
         self.push(Op.Use, 0, to, known_value, NONE, id)
         self.jump(behind, id)
         self.begin(second)
+        let base = self.cleanups.len()
         let right = self.expr(p, f, b, node.b)
         self.push(Op.Use, 0, to, right, NONE, node.b)
+        self.leave(p, f, b, base, node.b)
         self.jump(behind, node.b)
         self.begin(behind)
         form.COPY | to
@@ -243,12 +275,12 @@ impl Lowering {
         let (on_true, on_false, behind) = (self.new_block(), self.new_block(), self.new_block())
         let (true_cold, false_cold) = (self.is_cold(then), other != NONE && self.is_cold(other))
         let flags = if true_cold && !false_cold { form.COLD_TRUE } else if false_cold && !true_cold { form.COLD_FALSE } else { 0u8 }
-        let to = if node.ty != types.UNIT && !to_result { self.temp(p, node.ty, id) } else { NONE }
+        let to = if node.ty != types.UNIT && !to_result { self.temp(p, node.ty) } else { NONE }
         self.end(Op.Switch, flags, test, on_true, on_false, id)
         self.begin(on_true)
-        let first_comes = self.way(p, f, b, then, to, to_result, behind, id)
+        let first_comes = self.way(p, f, b, then, to, to_result, behind, id, NONE)
         self.begin(on_false)
-        let second_comes = if other != NONE { self.way(p, f, b, other, to, to_result, behind, other) } else {
+        let second_comes = if other != NONE { self.way(p, f, b, other, to, to_result, behind, other, NONE) } else {
             self.jump(behind, id)
             true
         }
@@ -257,15 +289,18 @@ impl Lowering {
             self.end(Op.Unreachable, 0, NONE, NONE, NONE, id)
             return NONE
         }
-        if to != NONE { form.COPY | to } else { self.unit(p) }
+        if to == NONE { return self.unit(p) }
+        self.ends_later(p, to, What.Moment)
+        form.COPY | to
     }
 
-    // One way of an `if`, and whether it goes on behind it.
-    pub fn way(inout self, p: Program, f: File, b: Body, id: u32, to: u32, to_result: bool, behind: u32, node: u32) -> bool {
+    // One way of an `if` or `match`, and whether it goes on behind it. For an arm, `base` says where its cleanups start.
+    pub fn way(inout self, p: Program, f: File, b: Body, id: u32, to: u32, to_result: bool, behind: u32, node: u32, base: u32) -> bool {
         if to_result { self.to_result(p, f, b, id) } else {
             let value = self.expr(p, f, b, id)
-            if to != NONE { self.push(Op.Use, 0, to, value, NONE, node) }
+            if to != NONE && !self.has_ended { self.push(Op.Use, 0, to, self.owned(p, value), NONE, node) }
         }
+        if base != NONE { self.leave(p, f, b, base.to_usize(), node) }
         let comes = !self.has_ended
         self.jump(behind, node)
         comes
@@ -280,10 +315,11 @@ impl Lowering {
         let nodes = b.list(list)
         let base = self.waiting.len()
         for _ in 0..nodes.len() { self.waiting.push(NONE) }
-        var last_write = 0u32
+        var (last_write, last_exit) = (0u32, 0u32)
         var is_sorted = true
         for (i, node) in nodes.iter().enumerate() {
             if self.may_write(node) && node > last_write { last_write = node }
+            if self.may_exit(node) && node > last_exit { last_exit = node }
             if i > 0 && nodes[checked i - 1] > node { is_sorted = false }
         }
         // Almost always they are in order.
@@ -299,7 +335,8 @@ impl Lowering {
             let id = nodes[checked next]
             let value = self.expr(p, f, b, id)
             if self.has_ended { break }
-            let held = self.hold(p, b, value, bare(b, id), id < last_write, false)
+            let own = self.taken(p, value, id, id < last_exit)
+            let held = self.hold(p, b, own, bare(b, id), id < last_write, false)
             self.waiting[checked base + next] = held
         }
         self.order.truncate(start)
@@ -401,6 +438,12 @@ fn constants_in(p: Program, b: Body, id: u32) -> u32 {
             count
         }
     }
+}
+
+// Whether it is a place, or a part of one, and not of a value.
+pub fn is_rooted(b: Body, id: u32) -> bool {
+    let node = b.node(id)
+    if node.op == hir.Op.Field { is_rooted(b, node.a) } else { effects.is_place(node.op) }
 }
 
 // Whether the place starts at what a call gave.

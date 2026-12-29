@@ -44,6 +44,8 @@ struct Reader<'a> {
     constants: Vec<MirConst>,
     extra: Vec<u32>,
     blocks: Vec<BasicBlockData>,
+    /// The one that gets the next instruction: a drop ends one for Rust, but not for KS.
+    now: usize,
     checked_indices: HashSet<LocalId>,
     checked_ranges: HashSet<Span>,
     call_checks: HashMap<LocalId, CallCheck>,
@@ -106,11 +108,7 @@ pub fn read(hir: &HirModule, names: &Names, fn_id: usize, text: &str) -> Res<Mir
             return Err(format!("parameter {i} is passed in another way"));
         }
         let name = (name != "-").then(|| name.to_string());
-        let needs_drop = hir.ty_needs_drop(&ty) && !is_param_ptr;
-        if needs_drop && i > 0 {
-            return Err(format!("the local {i} has to be dropped"));
-        }
-        locals.push(LocalDecl { ty, name, mutable: flags & IS_VAR != 0, conv: is_param.then_some(conv), is_param_ptr, needs_drop, span: f.span });
+        locals.push(LocalDecl { ty, name, mutable: flags & IS_VAR != 0, conv: is_param.then_some(conv), is_param_ptr, needs_drop: false, span: f.span });
     }
     if locals.first().is_none_or(|l| l.ty != f.ret_ty) || params.len() != f.params.len() {
         return Err("another signature".into());
@@ -149,7 +147,7 @@ pub fn read(hir: &HirModule, names: &Names, fn_id: usize, text: &str) -> Res<Mir
         places.push(place);
     }
     let mut r = Reader {
-        hir, types, functions, locals, places, constants: Vec::new(), extra: Vec::new(), blocks: Vec::new(), checked_indices,
+        hir, types, functions, locals, places, constants: Vec::new(), extra: Vec::new(), blocks: Vec::new(), now: 0, checked_indices,
         checked_ranges: HashSet::new(), call_checks: HashMap::new(),
     };
     for field in fields(lines.next(), "constants")? {
@@ -166,8 +164,9 @@ pub fn read(hir: &HirModule, names: &Names, fn_id: usize, text: &str) -> Res<Mir
     r.blocks = vec![BasicBlockData::new(false); blocks.len()];
     for (i, line) in blocks.iter().enumerate() {
         let all = fields(Some(line), "block")?;
+        r.now = i;
         for (k, ins) in all.iter().enumerate() {
-            r.instruction(i, ins, k + 1 == all.len())?;
+            r.instruction(r.now, ins, k + 1 == all.len())?;
         }
     }
     Ok(MirBody {
@@ -402,6 +401,26 @@ impl Reader<'_> {
             return Ok(());
         }
         let to = at(&self.places, a)?.clone();
+        if op == "Drop" || op == "DropIf" {
+            self.locals[to.local.0 as usize].needs_drop |= to.projection.is_empty();
+            self.now = self.blocks.len();
+            let next = BasicBlockId(self.now as u32);
+            self.blocks.push(BasicBlockData::new(false));
+            let kind = TerminatorKind::Drop { place: to, target: next };
+            if op == "Drop" {
+                self.blocks[block].terminator = Some(Terminator { kind, span });
+                return Ok(());
+            }
+            let flag = at(&self.places, b)?.clone();
+            self.locals[flag.local.0 as usize].name = Some(TAG.into());
+            let drops = BasicBlockId(self.blocks.len() as u32);
+            let mut made = BasicBlockData::new(true);
+            made.terminator = Some(Terminator { kind, span });
+            self.blocks.push(made);
+            let kind = TerminatorKind::SwitchInt { discr: Operand::Copy(flag), targets: vec![(1, drops)], otherwise: next, cold_targets: Vec::new() };
+            self.blocks[block].terminator = Some(Terminator { kind, span });
+            return Ok(());
+        }
         let binary = |op| -> Res<Rvalue> { Ok(Rvalue::BinaryOp { op, lhs: self.operand(b)?, rhs: self.operand(c)?, relaxed, nonzero: None }) };
         let unary = |op| -> Res<Rvalue> { Ok(Rvalue::UnaryOp { op, operand: self.operand(b)?, relaxed }) };
         let cast = |kind| -> Res<Rvalue> { Ok(Rvalue::Cast { kind, operand: self.operand(b)?, to: to.ty.clone() }) };

@@ -7,12 +7,14 @@
 
 use base.names
 use base.names.Names
+use check.hir.Body
 use check.heads.Heads
 use check.heads.Sources
 use check.decls
 use check.program
 use check.BodyState
 use inputs.read_files
+use mir.form.Unit
 use mir.lower.Lowering
 use mir.program.Made
 use mir.program.Program
@@ -21,7 +23,9 @@ use mir_text
 use parse.loader
 use parse.std_files
 use parse.std_files.StdFile
+use parse.tree
 use parse.tree.NodeKind
+use parse.tree.NONE
 use type_text
 use type_text.Reader
 
@@ -32,9 +36,17 @@ fn load_std(io: Io, inout all: Names) -> List[StdFile] {
     std_files.load(io, STD, true, &all)
 }
 
+// `drop TYPE` for the one that drops a value.
+fn push_name(reader: Reader, u: Unit, inout buf: String) {
+    if u.body != NONE { return reader.push_function(u.item, &buf) }
+    buf.push_str("drop ")
+    reader.push_text(u.item, &buf)
+}
+
 fn push_program(inout reader: Reader, move p: Program, s: Sources, inout l: Lowering, inout made: Made, inout known: Map[String, String], inout buf: String) {
     made.clear()
     made.lower(p, s, &l)
+    made.lower_drops(p, &l)
     var rest = p
     swap(&reader.heads, &rest.checked_program.heads)
     reader.start_program()
@@ -48,17 +60,22 @@ fn push_program(inout reader: Reader, move p: Program, s: Sources, inout l: Lowe
         match verify.check(made.lists, u) {
             Some(wrong) => {
                 buf.push_str("wrong ")
-                reader.push_function(u.item, &buf)
+                push_name(reader, u, &buf)
                 buf.write_format(f"\t{wrong}\n")
                 continue
             }
             None => {}
         }
         var name = String.new()
-        reader.push_function(u.item, &name)
-        let at = reader.heads.spot(s, rest.checked_program.bodies.bodies[checked u.body.to_usize()].row)
+        push_name(reader, u, &name)
         var text = String.new()
-        mir_text.push(reader, s.file(at.which), at.part, type_text.start_of(s, at.which), rest.checked_program.bodies.bodies[checked u.body.to_usize()], made.lists, u, &text)
+        if u.body == NONE {
+            let no_body = Body.new(NONE)
+            mir_text.push(reader, s.file(0), tree.Part(token: 0, nodes: 0, node_count: 0, extra: 0, extra_count: 0, inner: 0, members: 0, close: 0), 0, no_body, made.lists, u, &text)
+        } else {
+            let at = reader.heads.spot(s, rest.checked_program.bodies.bodies[checked u.body.to_usize()].row)
+            mir_text.push(reader, s.file(at.which), at.part, type_text.start_of(s, at.which), rest.checked_program.bodies.bodies[checked u.body.to_usize()], made.lists, u, &text)
+        }
         let is_same = match known.get(name.as_str()) {
             Some(before) => before == text,
             None => false,

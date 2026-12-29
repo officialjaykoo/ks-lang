@@ -1,0 +1,71 @@
+// Each `W` says its number when it ends, so one that ends twice or never shows.
+extern "C" fn putchar(c: i32) -> i32
+fn put(c: i32) { unsafe { let _ = putchar(c) } }
+fn show(n: i64) {
+    if n >= 10 { show(n / 10) }
+    put((48 + n % 10).wrapping_to_i32())
+}
+fn say(s: Str) {
+    for i in 0usize..s.byte_len() { put(s.as_bytes()[checked i].to_i32()) }
+    put(32)
+}
+type W { n: i64 }
+impl Drop for W {
+    fn drop(inout self) {
+        put(45)
+        show(self.n)
+        put(32)
+    }
+}
+impl W {
+    fn get(self) -> i64 { self.n }
+    fn end(move self) -> i64 { self.n }
+}
+type Two { a: W, b: W }
+fn w(n: i64) -> W { W(n: n) }
+fn two(n: i64) -> Two { Two(a: w(n), b: w(n + 1)) }
+fn look(x: W) -> i64 { x.n }
+fn eat(move x: W) -> i64 { x.n }
+fn both(move x: W, move y: W) -> i64 { x.n * 100 + y.n }
+fn give(n: i64) -> Option[i64] { if n > 0 { Some(n) } else { None } }
+fn make(n: i64) -> Result[W, W] { if n > 0 { Ok(w(n)) } else { Err(w(100 - n)) } }
+fn line() { put(10) }
+
+enum F { Full(i64), Empty }
+impl Drop for F { fn drop(inout self) { say("F") } }
+enum E { A(W), B(F), C }
+fn takes(move x: E) {
+    match x { E.A(v) => { let _ = eat(move v) }
+        E.B(F.Full(_)) => say("full")
+        E.B(_) => say("empty")
+        E.C => say("c") }
+    say("end")
+}
+fn part(move x: Option[(W, F)]) -> i64 { match x { Some((v, F.Full(_))) => eat(move v), Some((v, F.Empty)) => 5, None => 6 } }
+fn moment(n: i64) -> i64 {
+    let r = match (if n > 0 { Some((w(n), F.Full(1))) } else { None }) { Some((v, F.Full(_))) => { say("in")
+            v.n }
+        _ => 7 }
+    say("end")
+    r
+}
+fn main() {
+    takes(E.A(w(1)))
+    line()
+    takes(E.B(F.Full(2)))
+    line()
+    takes(E.B(F.Empty))
+    line()
+    takes(E.C)
+    line()
+    show(part(Some((w(3), F.Full(1)))))
+    line()
+    show(part(Some((w(4), F.Empty))))
+    line()
+    show(part(None))
+    line()
+    show(moment(0))
+    line()
+    show(moment(6))
+    line()
+}

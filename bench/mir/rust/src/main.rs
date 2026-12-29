@@ -192,10 +192,30 @@ fn wrong_order(ks: &MirBody, rust: &MirBody) -> Option<String> {
     None
 }
 
+/// Gives Rust a function for each `drop TYPE` of KS, and all drops in the bodies of KS call it: Rust itself has none in its MIR.
+fn call_drops(hir: &mut HirModule, names: &mut Names, of: &Texts) -> HashMap<ks_mir::Ty, usize> {
+    let mut all = HashMap::new();
+    for name in of.functions.keys().filter(|n| n.starts_with("drop ")) {
+        let Some(ty) = names.types.get(&name[5..]).cloned() else { continue };
+        let id = hir.functions.len();
+        let mut f = hir.functions[0].clone();
+        f.name = format!("__ks_drops_{id}");
+        (f.mod_idx, f.is_test, f.export_name, f.is_c_abi, f.has_shared_ref_param, f.relaxed, f.is_cold) = (None, false, None, false, false, false, false);
+        f.params = vec![ks_sema::HirParam { conv: ks_syntax::ParamConv::Inout, name: "self".into(), ty: ty.clone(), local_id: 0 }];
+        f.locals = vec![ks_sema::HirLocal { name: "self".into(), ty: ty.clone(), mutable: true, is_param_ptr: true, needs_drop: false }];
+        f.ret_ty = Ty::Unit;
+        f.body = ks_sema::HirBlock { stmts: Vec::new(), tail: None, ty: Ty::Unit, partial_drops: Vec::new() };
+        hir.functions.push(f);
+        names.functions.insert(name.to_string(), id);
+        all.insert(ty, id);
+    }
+    all
+}
+
 fn read_all(hir: &HirModule, names: &Names, of: &Texts, out: &mut String) -> HashMap<usize, MirBody> {
     let mut made = HashMap::new();
     for (name, text) in &of.functions {
-        // Rust drops what nothing uses.
+        // Rust drops what nothing uses, and has no functions that drop a value.
         let Some(id) = names.functions.get(*name) else { continue };
         match reader::read(hir, names, *id, text) {
             Ok(body) => drop(made.insert(*id, body)),
@@ -261,16 +281,24 @@ fn lower_module_bodies(hir: &HirModule, made: ks_mir::lower::Made<'_>) -> Result
 
 /// Makes `DIR/NAME.exe`. Gives how many functions come from KS and which of the program itself do not, or what is wrong.
 fn build(path: &str, src: &str, of: &Texts, folder: &Path) -> Result<String, String> {
-    let (hir, modules, sources) = checked(path, src).ok_or("an error in Rust")?;
-    let names = names_of(&hir, &modules);
+    let (mut hir, modules, sources) = checked(path, src).ok_or("an error in Rust")?;
+    let mut names = names_of(&hir, &modules);
+    let drops = call_drops(&mut hir, &mut names, of);
     let mut out = String::new();
-    let made = read_all(&hir, &names, of, &mut out);
+    let mut made = read_all(&hir, &names, of, &mut out);
+    for kind in made.values_mut().flat_map(|b| &mut b.blocks).filter_map(|b| b.terminator.as_mut()).map(|t| &mut t.kind) {
+        if let TerminatorKind::Drop { place, target } = kind
+            && let Some(id) = drops.get(&place.ty)
+        {
+            *kind = TerminatorKind::Call { callee: MirCallee::Fn(*id), args: vec![MirArg::Inout(place.clone())], destination: None, target: Some(*target), relaxed: false };
+        }
+    }
     if !out.is_empty() {
         return Err(out);
     }
     let of_program = |id: &usize| hir.functions[*id].mod_idx.is_some();
     let all = names.functions.values().filter(|id| of_program(id)).count();
-    let mut counts = format!("{} of {all} functions, and {} of std", made.keys().filter(|id| of_program(id)).count(), made.keys().filter(|id| !of_program(id)).count());
+    let mut counts = format!("{} of {all} functions, {} that drop, and {} of std", made.keys().filter(|id| of_program(id)).count(), drops.len(), made.keys().filter(|id| !of_program(id)).count() - drops.len());
     for (name, why) in of.open.iter().filter(|o| names.functions.get(o.0).is_some_and(of_program)) {
         write!(counts, "; open: {} ({why})", name.split_once("::").map_or(*name, |n| n.1)).expect("a string takes all");
     }

@@ -869,3 +869,38 @@ fn main() {
 "#;
     assert!(run_ks_count_allocs("only_part", src).starts_with("0 2 3"));
 }
+
+#[test]
+fn a_value_without_an_owner_is_dropped() {
+    let src = r#"extern "C" fn putchar(c: i32) -> i32
+fn put(c: i32) { unsafe { let _ = putchar(c) } }
+type W { n: i32 }
+impl Drop for W { fn drop(inout self) { put(48 + self.n) } }
+type Two { a: W, b: W }
+enum E { A(W), B(Option[W], bool), C(F) }
+enum F { X(i64), Y }
+impl Drop for F { fn drop(inout self) { put(70) } }
+fn w(n: i32) -> W { W(n: n) }
+fn look(x: W) { put(76) }
+fn take(move e: E) {
+    match e { E.A(v) => { let k = move v }
+        E.B(_, _) => put(66)
+        E.C(F.X(_)) => put(67)
+        E.C(_) => put(68) }
+    put(46)
+}
+fn main() {
+    let x = w(1)
+    look({ move x })
+    let t = Two(a: w(2), b: w(3))
+    look({ move t.b })
+    put(46)
+    take(E.A(w(4)))
+    take(E.B(Some(w(5)), true))
+    take(E.C(F.X(1)))
+    take(E.C(F.Y))
+}
+"#;
+    let out = run_ks_count_allocs("no_owner", src);
+    assert!(out.starts_with("L1L3.4.B5.FC.DF.2"), "{out}");
+}

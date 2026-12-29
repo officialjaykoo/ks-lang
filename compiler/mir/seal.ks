@@ -28,10 +28,23 @@ impl Sealer {
         Sealer(ends: List.new(), numbers: List.new(), order: List.new(), open: List.new(), waiting: List.new())
     }
 
-    // `from` has one function, whose blocks have no `preds` yet. Its other lists are copied as they are.
-    pub fn seal(inout self, from: Lists, item: u32, body: u32, params: u32, inout to: Lists) -> Unit {
+    // Comes before `seal`: which blocks there are, and in which order.
+    pub fn order_blocks(inout self, from: Lists) {
         self.find_ends(from)
         self.find_order(from)
+    }
+
+    pub fn count(self) -> usize {
+        self.order.len()
+    }
+
+    // The block that will have this number.
+    pub fn at(self, number: usize) -> u32 {
+        self.order[checked self.order.len() - 1 - number]
+    }
+
+    // `from` has one function, whose blocks have no `preds` yet. Its other lists are copied as they are.
+    pub fn seal(inout self, from: Lists, item: u32, body: u32, params: u32, inout to: Lists) -> Unit {
         let blocks = to.blocks.len()
         let preds = to.preds.len()
         let ins = to.ins.len()
@@ -60,7 +73,7 @@ impl Sealer {
         }
     }
 
-    fn end_of(self, block: u32) -> u32 {
+    pub fn end_of(self, block: u32) -> u32 {
         self.ends[checked block.to_usize()]
     }
 
@@ -94,7 +107,11 @@ impl Sealer {
         for i in 0..count { self.numbers[checked self.order[i].to_usize()] = (count - 1 - i).wrapping_to_u32() }
     }
 
-    fn new_number(self, block: u32) -> u32 {
+    pub fn has(self, block: usize) -> bool {
+        self.ends[checked block].to_usize() == block && self.numbers[checked block] != NONE
+    }
+
+    pub fn new_number(self, block: u32) -> u32 {
         self.numbers[checked self.end_of(block).to_usize()]
     }
 

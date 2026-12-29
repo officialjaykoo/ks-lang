@@ -8,6 +8,9 @@ use check.hir
 use check.hir.Body
 use check.hir.Node
 use check.types
+use mir.cleanups.OnError
+use mir.cleanups.What
+use mir.exprs.is_rooted
 use mir.form
 use mir.form.Op
 use mir.form.Step
@@ -52,7 +55,7 @@ impl Lowering {
         let place = self.place_of(p, f, b, node.a)
         if self.has_ended { return NONE }
         let behind = self.new_block()
-        let to = if node.ty != types.UNIT && !to_result { self.temp(p, node.ty, id) } else { NONE }
+        let to = if node.ty != types.UNIT && !to_result { self.temp(p, node.ty) } else { NONE }
         let (tests, rows) = (self.tests.len(), self.rows.len())
         let count = b.number(node.b)
         for i in 0..count {
@@ -62,13 +65,19 @@ impl Lowering {
             self.rows.push(Row(block: block, first: first, end: self.tests.len().wrapping_to_u32(), is_cold: self.is_cold(b.number(node.b + 2 + 2 * i)), next: NONE))
         }
         self.decide(p, rows, rows + count.to_usize(), NONE, id)
+        // The value has no other owner, or the `match` takes it away from there.
+        let is_moved = b.node(node.a).op == hir.Op.Move
+        let owns = p.has(b.node(node.a).ty, known.DROPS) && !is_rooted(b, node.a)
         var comes = false
         for i in 0..count {
             let block = self.rows[checked rows + i.to_usize()].block
             self.begin(block)
-            self.bind(p, b, b.number(node.b + 1 + 2 * i), place, id)
-            let arm = b.number(node.b + 2 + 2 * i)
-            if self.way(p, f, b, arm, to, to_result, behind, arm) { comes = true }
+            let base = self.cleanups.len().wrapping_to_u32()
+            let (pattern, arm) = (b.number(node.b + 1 + 2 * i), b.number(node.b + 2 + 2 * i))
+            let splits = owns && (is_moved || takes_part(p, b, pattern))
+            self.bind(p, b, pattern, place, id, splits)
+            if splits || (owns && leaves_nothing(p, b, pattern)) { self.push(Op.Gone, 0, place, NONE, NONE, id) }
+            if self.way(p, f, b, arm, to, to_result, behind, arm, base) { comes = true }
         }
         self.tests.truncate(tests)
         self.rows.truncate(rows)
@@ -77,7 +86,9 @@ impl Lowering {
             self.end(Op.Unreachable, 0, NONE, NONE, NONE, id)
             return NONE
         }
-        if to != NONE { form.COPY | to } else { self.unit(p) }
+        if to == NONE { return self.unit(p) }
+        self.ends_later(p, to, What.Moment)
+        form.COPY | to
     }
 
     // Adds what a pattern asks for, outer values before inner ones.
@@ -212,18 +223,21 @@ impl Lowering {
         self.end(Op.Choose, 0, place, NONE, at, id)
     }
 
-    // Gives the variables of a pattern that fits their values. `of` is the `match`.
-    fn bind(inout self, p: Program, b: Body, id: u32, place: u32, of: u32) {
+    // Gives the variables of a pattern that fits their values. `of` is the `match`. If that `splits` the value, what no variable takes ends.
+    fn bind(inout self, p: Program, b: Body, id: u32, place: u32, of: u32, splits: bool) {
         let node = b.node(id)
         if node.op == hir.Op.Bind {
             let to = self.local_place(node.a)
-            return self.push(Op.Use, 0, to, form.COPY | place, NONE, of)
+            self.push(Op.Use, 0, to, if splits { self.owned(p, form.COPY | place) } else { form.COPY | place }, NONE, of)
+            if splits { self.ends_later(p, to, What.Variable) }
+            return
         }
+        if splits && p.has(node.ty, known.OWN_DROP) { return self.push(Op.Drop, 0, place, NONE, NONE, of) }
         if node.op != hir.Op.VariantPattern && node.op != hir.Op.PartsPattern { return }
         for (i, part) in b.list(node.a).iter().enumerate() {
-            if !has_variable(b, part) { continue }
+            if !has_variable(b, part) && !splits { continue }
             let at = self.pattern_part(p, b, node, place, i.wrapping_to_u32())
-            self.bind(p, b, part, at, of)
+            self.bind(p, b, part, at, of, splits)
         }
     }
 
@@ -236,24 +250,48 @@ impl Lowering {
         let at = self.made.extra.len().wrapping_to_u32()
         for number in [2u32, goes_on, leaves, 0, 1, 0, 0][..] { self.made.extra.push(number) }
         self.end(Op.Choose, 0, place, NONE, at, id)
+        let owns = p.has(ty, known.DROPS) && !is_rooted(b, node.a)
+        let on_error = if self.gives_result { OnError.Always } else { OnError.Never }
         self.begin(leaves)
+        if owns { self.push(Op.Gone, 0, place, NONE, NONE, id) }
+        // Nothing changes a value without a name while the others end, so the error can wait there: one of them may be made in the result.
+        let is_temp = self.place(place).path == 0 && self.place(place).local >= self.first_temp
+        if is_temp { self.clean(p, f, b, 0, on_error, id) }
         let base = self.waiting.len()
         let fields = p.known.fields(ty)
         if fields.len() == 2 {
             let failure = self.part_of(p, self.part_of(p, place, Step.Variant, 1, ty), Step.Field, 0, fields[checked 1])
-            self.waiting.push(form.COPY | failure)
+            self.waiting.push(self.owned(p, form.COPY | failure))
         }
         let list = self.take_waiting(base)
         let result = self.whole(form.RESULT)
         self.push(Op.Variant, 0, result, list, 1, id)
+        if !is_temp { self.clean(p, f, b, 0, on_error, id) }
         self.end(Op.Return, 0, NONE, NONE, NONE, id)
         self.begin(goes_on)
+        if owns { self.push(Op.Gone, 0, place, NONE, NONE, id) }
         if node.ty == types.UNIT { return self.unit(p) }
         let value = self.part_of(p, self.part_of(p, place, Step.Variant, 0, ty), Step.Field, 0, node.ty)
-        let to = self.temp(p, node.ty, id)
-        self.push(Op.Use, 0, to, form.COPY | value, NONE, id)
+        let to = self.temp(p, node.ty)
+        self.push(Op.Use, 0, to, self.owned(p, form.COPY | value), NONE, id)
+        self.ends_later(p, to, What.Moment)
         form.COPY | to
     }
+}
+
+// Whether a variable of the pattern takes something that has to be dropped.
+fn takes_part(p: Program, b: Body, id: u32) -> bool {
+    let node = b.node(id)
+    if node.op == hir.Op.VariantPattern || node.op == hir.Op.PartsPattern { return b.list(node.a).iter().any(fn(part) => takes_part(p, b, part)) }
+    node.op == hir.Op.Bind && p.has(node.ty, known.DROPS)
+}
+
+// Whether a value that fits has nothing to drop.
+fn leaves_nothing(p: Program, b: Body, id: u32) -> bool {
+    let node = b.node(id)
+    if !p.has(node.ty, known.DROPS) { return true }
+    if p.has(node.ty, known.OWN_DROP) || (node.op != hir.Op.VariantPattern && node.op != hir.Op.PartsPattern) { return false }
+    b.list(node.a).iter().all(fn(part) => leaves_nothing(p, b, part))
 }
 
 pub fn has_variable(b: Body, id: u32) -> bool {

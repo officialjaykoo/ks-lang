@@ -352,7 +352,7 @@ impl<'a> MirBuilder<'a> {
                                 let exits = last_exit.is_some_and(|x| i < x);
                                 self.take_operand(op, exits, &mut pending, e.span)
                             } else {
-                                op
+                                self.own_block_value(op, e)
                             };
                             let by_ptr = !is_sink && e.ty.is_aggregate();
                             mir_args.push(MirArg::Operand(self.hold(final_op, e, later, by_ptr)));
@@ -1385,6 +1385,23 @@ impl<'a> MirBuilder<'a> {
             .ok_or_else(|| self.unsupported("diverging expression in place context"))
     }
 
+    /// What a block gives away, for something that only looks at it. If it moved out of a variable outside of the block, or out of
+    /// a part of one, nothing else would drop it.
+    fn own_block_value(&mut self, op: Operand, e: &HirExpr) -> Operand {
+        let Operand::Move(p) = &op else { return op };
+        let is_block = matches!(e.kind, HirExprKind::Block(_) | HirExprKind::Relaxed(_));
+        let has_owner = p.projection.is_empty()
+            && self.scope_stack.iter().flat_map(|f| &f.cleanups).any(|c| matches!(c, MirCleanup::DropTemp(id) if *id == p.local));
+        if !is_block || has_owner || self.is_terminated() || !self.hir.ty_needs_drop(&p.ty) {
+            return op;
+        }
+        let tmp = self.new_temp(p.ty.clone(), e.span);
+        let dst = Place::from_local(tmp, p.ty.clone());
+        self.push_stmt(StatementKind::Assign(dst.clone(), Rvalue::Use(op)), e.span);
+        self.mark_temp_live(tmp, e.span);
+        Operand::Move(dst)
+    }
+
     /// `None` if the control flow ends in `expr`.
     pub(super) fn try_materialize_place(&mut self, expr: &'a HirExpr) -> Result<Option<Place>, MirLowerError> {
         if let HirExprKind::Place(p) = &expr.kind {
@@ -1393,6 +1410,7 @@ impl<'a> MirBuilder<'a> {
         let Some(op) = self.lower_expr(expr)? else {
             return Ok(None);
         };
+        let op = self.own_block_value(op, expr);
         if let Operand::Move(ref p) | Operand::Copy(ref p) = op
             && p.projection.is_empty()
         {

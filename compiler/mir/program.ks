@@ -9,7 +9,9 @@ use check.heads.Heads
 use check.heads.Sources
 use check.program.Checked
 use check.types.Kind
+use mir.drops
 use mir.form.Lists
+use mir.form.Op
 use mir.form.Unit
 use mir.known
 use mir.known.Known
@@ -109,6 +111,28 @@ impl Made {
         self.lists.clear()
         self.units.clear()
         self.open.clear()
+    }
+
+    // The functions that drop a value of a type, for each type that something here drops, also these functions.
+    pub fn lower_drops(inout self, p: Program, inout l: Lowering) {
+        var is_there = List[bool].filled(p.known.marks.len(), false)
+        var next = 0usize
+        while next < self.lists.ins.len() {
+            let ins = self.lists.ins[checked next]
+            next += 1
+            if ins.op != Op.Drop && ins.op != Op.DropIf { continue }
+            // Which unit it is in, by halves.
+            var (low, high) = (0usize, self.units.len())
+            while low + 1 < high {
+                let middle = low + (high - low) / 2
+                if self.units[checked middle].ins.first.to_usize() < next { low = middle } else { high = middle }
+            }
+            let unit = self.units[checked low]
+            let ty = self.lists.ty(unit, self.lists.place(unit, ins.a).ty)
+            if is_there[checked ty.to_usize()] || !drops.has_function(p.kind(ty)) { continue }
+            is_there[checked ty.to_usize()] = true
+            self.units.push(l.lower_drop(p, ty, &self.lists))
+        }
     }
 
     pub fn lower(inout self, p: Program, s: Sources, inout l: Lowering) {

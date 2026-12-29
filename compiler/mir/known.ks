@@ -7,6 +7,8 @@ use check.heads.Sources
 use check.types
 use check.types.Kind
 use check.views
+use parse.tree.NodeKind
+use parse.tree.NONE
 
 // Something happens when a value goes away.
 pub comptime let DROPS: u8 = 1
@@ -21,12 +23,20 @@ pub comptime let HAS_ELEMENTS: u8 = 16
 // No answer: a wrong type, which no right body has.
 pub comptime let IS_UNKNOWN: u8 = 32
 
+// The type has a `drop` of its own.
+pub comptime let OWN_DROP: u8 = 64
+
 // For each id of the pool.
 pub type Known {
     pub marks: List[u8],
     // Where the types of its fields start in `parts`: of a `type`, a tuple, or all variants of an `enum`. One more at the end.
     pub first: List[u32],
     pub parts: List[u32],
+    // The first field and the number of fields of each variant of an `enum`, in the same way.
+    pub first_variant: List[u32],
+    pub variants: List[(u32, u32)],
+    // The `FnItem` of the `drop` of its own, or `NONE`.
+    pub own_drops: List[u32],
 }
 
 impl Known {
@@ -37,17 +47,36 @@ impl Known {
     pub fn fields(self, ty: u32) -> Slice[u32] {
         self.parts[checked self.first[checked ty.to_usize()].to_usize()..self.first[checked ty.to_usize() + 1].to_usize()]
     }
+
+    // None for a `type`.
+    pub fn variants_of(self, ty: u32) -> Slice[(u32, u32)] {
+        self.variants[checked self.first_variant[checked ty.to_usize()].to_usize()..self.first_variant[checked ty.to_usize() + 1].to_usize()]
+    }
 }
 
 pub fn answer_all(inout h: Heads, s: Sources) -> Known {
-    var known = Known(marks: answer_marks(&h, s), first: List.new(), parts: List.new())
+    var known = Known(marks: answer_marks(&h, s), first: List.new(), parts: List.new(), first_variant: List.new(), variants: List.new(), own_drops: List.new())
+    let drop = h.method_of(h.decls.std_item(names.DROP), names.DROP_METHOD)
     // The fields of a type that has a drop answer were made for that.
     for ty in 0..known.marks.len().wrapping_to_u32() {
         known.first.push(known.parts.len().wrapping_to_u32())
+        known.first_variant.push(known.variants.len().wrapping_to_u32())
+        known.own_drops.push(NONE)
         let item = h.pool.item(ty)
         if known.has(ty, HAS_PARAM | IS_UNKNOWN) || h.is_value_id(ty) { continue }
         if item.kind == Kind.Tuple { for part in h.pool.list(item) { known.parts.push(part) } }
         if item.kind != Kind.Declared { continue }
+        if h.decls.rows[checked item.a.to_usize()].kind == NodeKind.Enum {
+            for i in 0..h.member_count(s, item.a) {
+                let variant = h.member_at(s, item.a, i)
+                known.variants.push((variant.first, variant.count))
+            }
+        }
+        if known.has(ty, OWN_DROP) {
+            h.pool.start()
+            h.pool.push(ty)
+            known.own_drops[checked ty.to_usize()] = h.pool.end(Kind.FnItem, drop)
+        }
         for i in 0..h.of(item.a).len() {
             let field = h.of(item.a)[checked i]
             match h.replaced(s, field, ty) {
@@ -57,6 +86,7 @@ pub fn answer_all(inout h: Heads, s: Sources) -> Known {
         }
     }
     known.first.push(known.parts.len().wrapping_to_u32())
+    known.first_variant.push(known.variants.len().wrapping_to_u32())
     known
 }
 
@@ -79,6 +109,7 @@ fn answer_marks(inout h: Heads, s: Sources) -> List[u8] {
             let of = h.pool.item(h.pool.list(item)[checked 0])
             if of.kind == Kind.Declared && h.has_attribute(s, of.a, names.SOA) { marks |= HAS_COLUMNS }
         }
+        if item.kind == Kind.Declared && h.impls.of_trait(h.decls.std_item(names.DROP), item.a) != NONE { marks |= OWN_DROP }
         match if item.kind == Kind.FnItem { Answer.No } else { h.needs_drop(s, ty) } {
             Answer.Yes => { marks |= DROPS }
             Answer.No => {}
