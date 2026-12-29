@@ -30,7 +30,7 @@ impl Lowering {
     pub fn place_of(inout self, p: Program, f: File, b: Body, id: u32) -> u32 {
         let node = b.node(id)
         match node.op {
-            hir.Op.Local => self.local_place(node.a),
+            hir.Op.Local => self.local_place(p, node.a),
             hir.Op.Field => {
                 let base = if is_rooted(b, node.a) || b.node(node.a).op != hir.Op.Field || !p.has(b.node(node.a).ty, known.DROPS) { self.place_of(p, f, b, node.a) } else {
                     let whole = self.expr(p, f, b, node.a)
@@ -163,6 +163,15 @@ impl Lowering {
             hir.Op.Slice => self.slice(p, f, b, node, id),
             hir.Op.Call => self.call(p, f, b, id),
             hir.Op.CallBuiltin => self.builtin(p, f, b, id),
+            hir.Op.CallValue => self.call_value(p, f, b, node, id),
+            hir.Op.Closure => self.closure(p, b, node, id),
+            hir.Op.BoxClosure => {
+                let value = self.expr(p, f, b, node.a)
+                self.made_by(p, Op.Box, 0, self.owned(p, value), NONE, node.ty, id)
+            }
+            hir.Op.Inside => self.inside(p, f, b, node, id),
+            hir.Op.Spawn => self.spawn(p, f, b, node, id),
+            hir.Op.ParFor => self.par_for(p, f, b, node, id),
             hir.Op.Return => {
                 if node.a != NONE { self.to_result(p, f, b, node.a) } else { self.set_result(p, self.unit(p), id) }
                 self.clean(p, f, b, 0, self.at_result(), id)
@@ -203,7 +212,7 @@ impl Lowering {
     }
 
     // A new value of type `ty`.
-    fn made_by(inout self, p: Program, op: Op, flags: u8, b: u32, c: u32, ty: u32, node: u32) -> u32 {
+    pub fn made_by(inout self, p: Program, op: Op, flags: u8, b: u32, c: u32, ty: u32, node: u32) -> u32 {
         if self.has_ended { return NONE }
         let to = self.temp(p, ty)
         self.push(op, flags, to, b, c, node)
@@ -474,7 +483,12 @@ fn compares_constant(b: Body, id: u32) -> bool {
     let ty = b.node(node.a).ty
     if ty != types.BOOL && ty != types.CHAR && (ty < types.I8 || ty > types.USIZE) { return false }
     let (left, right) = (b.node(node.a).op, b.node(node.b).op)
-    (left == hir.Op.Local && is_number(right)) || (is_number(left) && right == hir.Op.Local)
+    // What a closure took is no variable of it.
+    (is_variable(b, node.a) && is_number(right)) || (is_number(left) && is_variable(b, node.b))
+}
+
+fn is_variable(b: Body, id: u32) -> bool {
+    b.node(id).op == hir.Op.Local && b.locals[checked b.node(id).a.to_usize()].flags & hir.IS_CAPTURED == 0
 }
 
 fn is_number(op: hir.Op) -> bool {
@@ -505,12 +519,6 @@ fn binary_of(op: hir.Op) -> Op {
 // What a later job lowers.
 fn later(op: hir.Op) -> Later {
     match op {
-        hir.Op.Closure => Later.Closures,
-        hir.Op.BoxClosure => Later.Closures,
-        hir.Op.CallValue => Later.Closures,
-        hir.Op.Inside => Later.Closures,
-        hir.Op.Spawn => Later.Threads,
-        hir.Op.ParFor => Later.Threads,
         hir.Op.VectorFor => Later.Lanes,
         hir.Op.Lanes => Later.Lanes,
         hir.Op.SortColumns => Later.Columns,

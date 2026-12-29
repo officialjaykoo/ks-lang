@@ -141,7 +141,8 @@ impl Checker {
         if signature == "Ns" { return names.ABORT }
         if signature == "tpz" { return names.PTR_READ_AT }
         if signature == "ppz" || signature == "dpz" { return names.PTR_OFFSET_USIZE }
-        if signature == "lpz" { return if h.pool.item(result).kind == Kind.LetPlace { names.PTR_OFFSET_USIZE } else { names.PTR_READ_AT } }
+        // A body for many instances is for those whose type is not `Copy`: see `instances.ks`.
+        if signature == "lpz" { return if h.pool.item(result).kind == Kind.LetPlace || h.pool.item(result).kind == Kind.Lent { names.PTR_OFFSET_USIZE } else { names.PTR_READ_AT } }
         name
     }
 }

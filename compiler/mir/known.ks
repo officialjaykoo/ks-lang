@@ -54,7 +54,14 @@ impl Known {
     }
 }
 
-pub fn answer_all(inout h: Heads, s: Sources) -> Known {
+// Of closures: their types, and where the fields of each start in the second list. These types and those inside of `Program.inners` were made
+// before.
+pub type Taken {
+    pub first: Map[u32, (u32, u32)],
+    pub parts: List[u32],
+}
+
+pub fn answer_all(inout h: Heads, s: Sources, closures: Taken) -> Known {
     var known = Known(marks: answer_marks(&h, s), first: List.new(), parts: List.new(), first_variant: List.new(), variants: List.new(), own_drops: List.new())
     let drop = h.method_of(h.decls.std_item(names.DROP), names.DROP_METHOD)
     // The fields of a type that has a drop answer were made for that.
@@ -65,6 +72,12 @@ pub fn answer_all(inout h: Heads, s: Sources) -> Known {
         let item = h.pool.item(ty)
         if known.has(ty, HAS_PARAM | IS_UNKNOWN) || h.is_value_id(ty) { continue }
         if item.kind == Kind.Tuple { for part in h.pool.list(item) { known.parts.push(part) } }
+        if item.kind == Kind.Closure {
+            match closures.first.get(ty) {
+                Some(of) => { for i in of.0..of.0 + of.1 { known.parts.push(closures.parts[checked i.to_usize()]) } }
+                None => {}
+            }
+        }
         if item.kind != Kind.Declared { continue }
         if h.decls.rows[checked item.a.to_usize()].kind == NodeKind.Enum {
             for i in 0..h.member_count(s, item.a) {

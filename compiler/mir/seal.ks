@@ -44,7 +44,7 @@ impl Sealer {
     }
 
     // `from` has one function, whose blocks have no `preds` yet. Its other lists are copied as they are.
-    pub fn seal(inout self, from: Lists, item: u32, body: u32, params: u32, inout to: Lists) -> Unit {
+    pub fn seal(inout self, from: Lists, item: u32, body: u32, inner: u32, params: u32, inout to: Lists) -> Unit {
         let blocks = to.blocks.len()
         let preds = to.preds.len()
         let ins = to.ins.len()
@@ -53,7 +53,7 @@ impl Sealer {
         write_preds(blocks, ins, extra.first.to_usize(), &to)
         self.write_loops(blocks, preds, &to)
         Unit(
-            item: item, body: body, params: params, ins: range_of(ins, to.ins.len()), blocks: range_of(blocks, to.blocks.len()), preds: range_of(preds, to.preds.len()),
+            item: item, body: body, inner: inner, params: params, ins: range_of(ins, to.ins.len()), blocks: range_of(blocks, to.blocks.len()), preds: range_of(preds, to.preds.len()),
             locals: move_all(from.locals, &to.locals), places: move_all(from.places, &to.places), paths: move_all(from.paths, &to.paths), consts: move_all(from.consts, &to.consts),
             extra: extra, types: move_all(from.types, &to.types), functions: move_all(from.functions, &to.functions),
         )
@@ -143,7 +143,7 @@ impl Sealer {
             let at = to.ins[i]
             let place = (made.first + at.c).to_usize()
             if at.op == Op.Choose { for k in 0..to.extra[checked place].to_usize() { to.extra[checked place + 1 + k] = self.new_number(to.extra[checked place + 1 + k]) } }
-            if at.op == Op.Call || at.op == Op.CallBuiltin { to.extra[checked place] = self.new_number(to.extra[checked place]) }
+            if form.is_call(at.op) { to.extra[checked place] = self.new_number(to.extra[checked place]) }
         }
         made
     }

@@ -117,7 +117,7 @@ impl Drops {
 
 // Whether there is a function that drops a value of the type. A closure in a box says itself what drops it.
 pub fn has_function(kind: Kind) -> bool {
-    kind == Kind.Declared || kind == Kind.Tuple || kind == Kind.Array
+    kind == Kind.Declared || kind == Kind.Tuple || kind == Kind.Array || kind == Kind.Closure
 }
 
 impl Lowering {
@@ -143,7 +143,7 @@ impl Lowering {
         self.set_result(p, self.unit(p), NONE)
         self.end(Op.Return, 0, NONE, NONE, NONE, NONE)
         self.sealer.order_blocks(self.made)
-        self.sealer.seal(self.made, ty, NONE, 1, &to)
+        self.sealer.seal(self.made, ty, NONE, NONE, 1, &to)
     }
 
     fn drop_fields(inout self, p: Program, of: u32, fields: Slice[u32]) {
@@ -264,12 +264,18 @@ impl Lowering {
             Op.Gone => return self.note(number, ins.a, Happens.Goes),
             Op.Use => self.note_move(p, number, ins.b),
             Op.Filled => self.note_move(p, number, ins.b),
+            Op.Box => self.note_move(p, number, ins.b),
             Op.Make => self.note_moves(p, number, ins.b),
             Op.Array => self.note_moves(p, number, ins.b),
             Op.Tuple => self.note_moves(p, number, ins.b),
             Op.Variant => self.note_moves(p, number, ins.b),
             Op.Call => self.note_moves(p, number, ins.c + 1),
             Op.CallBuiltin => self.note_moves(p, number, ins.c + 2),
+            Op.CallBoxed => self.note_moves(p, number, ins.c + 1),
+            Op.Inside => self.note_move(p, number, self.made.extra[checked (ins.c + 4).to_usize()]),
+            Op.Spawn => self.note_move(p, number, self.made.extra[checked (ins.c + 2).to_usize()]),
+            // Only what can be copied goes there.
+            Op.ParFor => {}
             _ => return,
         }
         if ins.a != NONE && p.has(self.type_of(ins.a), known.DROPS) { self.note(number, ins.a, Happens.Comes) }

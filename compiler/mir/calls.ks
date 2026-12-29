@@ -26,23 +26,28 @@ impl Lowering {
         let is_result = self.is_result
         self.is_result = false
         let node = b.node(id)
-        let row = p.checked_program.heads.pool.item(node.a).a
+        self.call_item(p, f, b, node.a, node.b, node.ty, is_result, id)
+    }
+
+    // Calls the function of a `FnItem` with the `[n, nodes]` at `list`.
+    pub fn call_item(inout self, p: Program, f: File, b: Body, item: u32, list: u32, ty: u32, is_result: bool, id: u32) -> u32 {
+        let row = p.checked_program.heads.pool.item(item).a
         let is_extern = p.checked_program.heads.decls.rows[checked row.to_usize()].kind == NodeKind.ExternFn
-        let callee = if is_extern { NONE } else { p.body_of(node.a) }
+        let callee = if is_extern { NONE } else { p.body_of(item) }
         if callee == NONE && !is_extern {
             self.fail(Later.Made, id)
             return NONE
         }
         let base = self.waiting.len()
-        self.arguments(p, f, b, node.b, callee)
+        self.arguments(p, f, b, NONE, list, callee)
         if self.has_ended {
             self.waiting.truncate(base)
             return NONE
         }
-        if callee != NONE { self.check_required(p, b, p.checked_program.bodies.bodies[checked callee.to_usize()], node.b, node.a, base, id) }
-        let of = self.function_number(node.a)
+        if callee != NONE { self.check_required(p, b, p.checked_program.bodies.bodies[checked callee.to_usize()], list, item, base, id) }
+        let of = self.function_number(item)
         let behind = self.new_block()
-        let to = self.target(p, node.ty, is_result, id)
+        let to = self.target(p, ty, is_result, id)
         let at = self.made.extra.len().wrapping_to_u32()
         self.made.extra.push(behind)
         let _ = self.take_waiting(base)
@@ -52,20 +57,27 @@ impl Lowering {
     }
 
     // Where the value of a call goes, or `NONE` if it is `()`.
-    fn target(inout self, p: Program, ty: u32, is_result: bool, node: u32) -> u32 {
+    pub fn target(inout self, p: Program, ty: u32, is_result: bool, node: u32) -> u32 {
         if ty == types.UNIT { return NONE }
         if is_result { self.whole(form.RESULT) } else { self.temp(p, ty) }
     }
 
-    fn result_of(inout self, p: Program, to: u32, is_result: bool) -> u32 {
+    pub fn result_of(inout self, p: Program, to: u32, is_result: bool) -> u32 {
         if to == NONE { return self.unit(p) }
         if !is_result { self.ends_later(p, to, What.Moment) }
         form.COPY | to
     }
 
-    // Puts the arguments of the `[n, nodes]` at `list` behind `waiting`. The function has the body `callee`, if that is not `NONE`.
-    fn arguments(inout self, p: Program, f: File, b: Body, list: u32, callee: u32) {
+    // Puts the arguments of the `[n, nodes]` at `list` behind `waiting`. The function has the body `callee`, if that is not `NONE`. If it is a
+    // closure in the place `on`, that is the first one.
+    pub fn arguments(inout self, p: Program, f: File, b: Body, on: u32, list: u32, callee: u32) {
         let nodes = b.list(list)
+        if on != NONE {
+            let place = self.place_of(p, f, b, on)
+            if self.has_ended { return }
+            let held = self.hold_place(p, place, on, nodes.iter().any(fn(id) => self.may_write(id)))
+            self.waiting.push(form.INOUT | held)
+        }
         var writes_until = 0usize
         var exits_until = 0usize
         for (i, node) in nodes.iter().enumerate() {
@@ -104,7 +116,7 @@ impl Lowering {
             return NONE
         }
         let base = self.waiting.len()
-        self.arguments(p, f, b, node.b + 1, NONE)
+        self.arguments(p, f, b, NONE, node.b + 1, NONE)
         if self.has_ended {
             self.waiting.truncate(base)
             return NONE
@@ -219,7 +231,7 @@ impl Lowering {
         form.COPY | len
     }
 
-    fn type_of_value(self, value: u32) -> u32 {
+    pub fn type_of_value(self, value: u32) -> u32 {
         let number = form.number_of(value)
         if form.kind_of(value) == form.CONST { self.made.types[checked self.made.consts[checked number.to_usize()].ty.to_usize()] } else { self.type_of(number) }
     }

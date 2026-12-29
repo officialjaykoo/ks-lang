@@ -28,6 +28,8 @@ use mir.form.Place
 use mir.form.Step
 use mir.form.Unit
 use mir.calls
+use mir.closures
+use mir.parallel
 use mir.cleanups
 use mir.cleanups.Cleanup
 use mir.cleanups.What
@@ -40,7 +42,9 @@ use mir.matches.Row
 use mir.matches.Test
 use mir.stmts
 use mir.known
+use mir.program.InnerKind
 use mir.program.Program
+use mir.program.Work
 use mir.seal.Sealer
 use parse.tree
 use parse.tree.NONE
@@ -48,8 +52,6 @@ use parse.tree.NONE
 // What a function needs that is not built yet.
 @derive(Copy, Eq, Show)
 pub enum Later {
-    Closures,
-    Threads,
     // A function that only the compiler knows, or one whose body it makes.
     Builtins, Made,
     // An `@soa` list.
@@ -59,6 +61,11 @@ pub enum Later {
     // A mistake of the compiler.
     Unknown,
 }
+
+// The birth of a local of an inner closure.
+comptime let HIDDEN: u32 = 0xFFFF_FFFE
+// In `Lowering.numbers`: what a closure took, and the number of the field with it.
+pub comptime let TAKEN: u32 = 0x8000_0000
 
 // Where `break` and `continue` go.
 @derive(Copy)
@@ -86,8 +93,13 @@ pub type Lowering {
     // There is a `Drop` or `Gone`.
     has_drops: bool,
     pub drops: Drops,
-    // What evaluating a node can do: see `effects`.
+    // What evaluating a node can do: see `effects`. Of which body and which kernel in it.
     pub effects: List[u8],
+    effects_of: (u32, u32),
+    // Of each function inside of another one: whether it is in `@fast_math` or a block like that.
+    pub relaxed: List[bool],
+    // The first kernel of the body in `Program.inners`.
+    pub kernels: u32,
     // The operands of calls and literals that are not written yet.
     pub waiting: List[u32],
     // The operands of literals that are written in another order: node, and its place in the list.
@@ -97,7 +109,7 @@ pub type Lowering {
     pub rows: List[Row],
     pub groups: List[Group],
     pub values: Numbers,
-    // The local of each one of the typed code, and that of each `CallPlace`, in the order of the nodes. The locals from `first_temp` on
+    // The local of each one of the typed code or what a closure took, and that of each `CallPlace`, in the order of the nodes. The locals from `first_temp` on
     // hold a value for a moment.
     numbers: List[u32],
     held: List[(u32, u32)],
@@ -105,6 +117,8 @@ pub type Lowering {
     // The first node that a local is in, and the locals in the order in which Rust makes them.
     births: List[u32],
     sequence: List[u32],
+    calls: List[u32],
+    counters: List[(u32, u32)],
     // Why there is no MIR yet, and at which node.
     pub open: Option[(Later, u32)],
     paths: Numbers,
@@ -117,17 +131,47 @@ pub type Lowering {
 impl Lowering {
     pub fn new() -> Lowering {
         Lowering(
-            made: Lists.new(), part: tree.Part(token: 0, nodes: 0, node_count: 0, extra: 0, extra_count: 0, inner: 0, members: 0, close: 0), block: 0, has_ended: false, is_result: false, is_relaxed: false, around: List.new(), cleanups: List.new(), gives_result: false, has_drops: false, drops: Drops.new(), effects: List.new(),
+            made: Lists.new(), part: tree.Part(token: 0, nodes: 0, node_count: 0, extra: 0, extra_count: 0, inner: 0, members: 0, close: 0), block: 0, has_ended: false, is_result: false, is_relaxed: false, around: List.new(), cleanups: List.new(), gives_result: false, has_drops: false, drops: Drops.new(), effects: List.new(), effects_of: (NONE, NONE), relaxed: List.new(), kernels: NONE, calls: List.new(), counters: List.new(),
             waiting: List.new(), order: List.new(), tests: List.new(), rows: List.new(), groups: List.new(), values: Numbers.new(), numbers: List.new(), held: List.new(), first_temp: 0, births: List.new(), sequence: List.new(), open: None, paths: Numbers.new(), places: Numbers.new(), types: Numbers.new(), functions: Numbers.new(), sealer: Sealer.new(),
         )
     }
 
-    // The function `item`, whose body has the number `body`. Without the unit it is open: a later job does what `open` says.
-    pub fn lower(inout self, p: Program, s: Sources, item: u32, body: u32, inout to: Lists) -> Option[Unit] {
-        self.start(p, s, p.checked_program.bodies.bodies[checked body.to_usize()])
-        let at = p.checked_program.heads.spot(s, p.checked_program.bodies.bodies[checked body.to_usize()].row)
+    // The memory stays, but all that is known about the last program is gone.
+    pub fn start_program(inout self, p: Program) {
+        self.relaxed.clear()
+        for _ in 0..p.inners.len() { self.relaxed.push(false) }
+        self.effects_of = (NONE, NONE)
+    }
+
+    // One function. Without the unit it is open: a later job does what `open` says.
+    pub fn lower(inout self, p: Program, s: Sources, work: Work, inout to: Lists) -> Option[Unit] {
+        self.clear()
+        let row = p.nodes(work.body, NONE).row
+        let at = p.checked_program.heads.spot(s, row)
         self.part = at.part
-        if self.open.is_none() { self.function(p, s.file(at.which), p.checked_program.bodies.bodies[checked body.to_usize()]) }
+        self.kernels = work.kernels
+        var params = 0u32
+        if work.inner == NONE {
+            self.is_relaxed = p.checked_program.heads.has_attribute(s, row, names.FAST_MATH)
+            params = p.nodes(work.body, NONE).params
+            self.find_effects(p, work.body, NONE)
+            self.start(p, p.nodes(work.body, NONE))
+            self.function(p, s.file(at.which), p.nodes(work.body, NONE))
+        } else {
+            let of = p.inner(work.inner)
+            self.is_relaxed = self.relaxed[checked work.inner.to_usize()]
+            params = match of.kind {
+                InnerKind.Closure => {
+                    self.find_effects(p, work.body, of.kernel)
+                    self.closure_function(p, s.file(at.which), p.nodes(work.body, of.kernel), of)
+                }
+                InnerKind.Kernel => {
+                    self.find_effects(p, work.body, work.inner)
+                    self.kernel_function(p, s.file(at.which), p.nodes(work.body, of.kernel), p.nodes(work.body, work.inner), of)
+                }
+                InnerKind.Join => self.join_function(p, p.nodes(work.body, of.kernel), of),
+            }
+        }
         if self.open.is_some() { return None }
         self.sealer.order_blocks(self.made)
         if self.has_drops {
@@ -136,7 +180,14 @@ impl Lowering {
             // A block that only jumps now is left out.
             self.sealer.order_blocks(self.made)
         }
-        Some(self.sealer.seal(self.made, item, body, p.checked_program.bodies.bodies[checked body.to_usize()].params, &to))
+        Some(self.sealer.seal(self.made, work.item, work.body, work.inner, params, &to))
+    }
+
+    // Closures share those of the body that they are in.
+    fn find_effects(inout self, p: Program, body: u32, kernel: u32) {
+        if self.effects_of == (body, kernel) { return }
+        effects.find(p.nodes(body, kernel), &self.effects)
+        self.effects_of = (body, kernel)
     }
 
     // Nothing is left of the last function.
@@ -162,73 +213,122 @@ impl Lowering {
         self.made.paths.push(Path(before: 0, step: Step.Start, number: 0))
     }
 
-    fn start(inout self, p: Program, s: Sources, b: Body) {
-        self.clear()
-        self.is_relaxed = p.checked_program.heads.has_attribute(s, b.row, names.FAST_MATH)
-        self.gives_result = p.kind(b.result) == Kind.Declared && p.checked_program.heads.pool.item(b.result).a == p.checked_program.heads.decls.std_item(names.RESULT)
-        effects.find(b, &self.effects)
+    fn start(inout self, p: Program, b: Body) {
+        self.start_result(p, b.result)
+        for i in 0..b.params { self.param(p, b, i) }
+        self.make_locals(p, b, b.params, b.locals.len().wrapping_to_u32(), 0, b.nodes.len().wrapping_to_u32())
+        self.start_code()
+    }
+
+    pub fn start_result(inout self, p: Program, ty: u32) {
+        self.gives_result = p.kind(ty) == Kind.Declared && p.checked_program.heads.pool.item(ty).a == p.checked_program.heads.decls.std_item(names.RESULT)
         // Rust has `()` for the result `Never`.
-        let result = if b.result == types.NEVER { types.UNIT } else { b.result }
-        let _ = self.local(p, result, form.IS_VAR, NONE)
-        self.find_births(b)
-        self.numbers.clear()
-        for _ in 0..b.locals.len() { self.numbers.push(NONE) }
+        let _ = self.local(p, if ty == types.NEVER { types.UNIT } else { ty }, form.IS_VAR, NONE)
         self.held.clear()
-        // Of the next `CallPlace`.
-        var next = 0u32
-        for turn in 0..self.sequence.len() {
-            let i = self.sequence[checked turn].to_usize()
-            let of = b.locals[checked i]
-            next = self.hold_calls(p, b, next, self.births[checked i])
-            let is_param = i.wrapping_to_u32() < b.params
-            var flags = 0u32
-            if of.flags & hir.IS_VAR != 0 { flags |= form.IS_VAR }
-            if of.flags & hir.IS_LENT != 0 { flags |= form.IS_LENT }
-            if is_param { flags |= form.IS_PARAM }
-            if is_param && of.flags & hir.IS_INOUT != 0 { flags |= form.IS_INOUT }
-            if is_param && of.flags & hir.IS_MOVE != 0 { flags |= form.IS_MOVE }
-            let number = self.local(p, of.ty, flags, i.wrapping_to_u32())
-            self.numbers[checked i] = number
-            if flags & form.IS_MOVE != 0 { self.ends_later(p, self.whole(number), What.Variable) }
-        }
-        let _ = self.hold_calls(p, b, next, b.nodes.len().wrapping_to_u32())
+    }
+
+    pub fn start_code(inout self) {
         self.first_temp = self.made.locals.len().wrapping_to_u32()
         self.block = self.new_block()
         self.begin(self.block)
     }
 
-    fn find_births(inout self, b: Body) {
-        self.births.clear()
-        for i in 0..b.locals.len() { self.births.push(if i < b.params.to_usize() { 0 } else { NONE }) }
-        for id in 0..b.nodes.len().wrapping_to_u32() {
+    pub fn set_number(inout self, local: u32, number: u32) {
+        while self.numbers.len() <= local.to_usize() { self.numbers.push(NONE) }
+        self.numbers[checked local.to_usize()] = number
+    }
+
+    pub fn param(inout self, p: Program, b: Body, i: u32) {
+        let of = b.locals[checked i.to_usize()]
+        var flags = form.IS_PARAM
+        if of.flags & hir.IS_VAR != 0 { flags |= form.IS_VAR }
+        if of.flags & hir.IS_INOUT != 0 { flags |= form.IS_INOUT }
+        if of.flags & hir.IS_MOVE != 0 { flags |= form.IS_MOVE }
+        let number = self.local(p, of.ty, flags, i)
+        self.set_number(i, number)
+        if flags & form.IS_MOVE != 0 { self.ends_later(p, self.whole(number), What.Variable) }
+    }
+
+    // The locals from `first` to before `behind` and those for the values of calls that are places, all of the nodes from `from` to before
+    // `to`. What belongs to a closure in these is left out.
+    pub fn make_locals(inout self, p: Program, b: Body, first: u32, behind: u32, from: u32, to: u32) {
+        self.find_births(b, first, behind, from, to)
+        for turn in 0..self.sequence.len() {
+            let i = self.sequence[checked turn].to_usize()
+            let of = b.locals[checked i]
+            self.hold_calls(p, b, self.births[checked i])
+            var flags = 0u32
+            if of.flags & hir.IS_VAR != 0 { flags |= form.IS_VAR }
+            if of.flags & hir.IS_LENT != 0 { flags |= form.IS_LENT }
+            let number = self.local(p, of.ty, flags, i.wrapping_to_u32())
+            self.set_number(i.wrapping_to_u32(), number)
+        }
+        self.hold_calls(p, b, to)
+    }
+
+    fn find_births(inout self, b: Body, first: u32, behind: u32, from: u32, to: u32) {
+        while self.births.len() < b.locals.len() { self.births.push(NONE) }
+        for i in first.to_usize()..behind.to_usize() { self.births[checked i] = NONE }
+        self.calls.clear()
+        self.counters.clear()
+        // Backward, so the first node that a local is in comes last, and a closure in front of what is in it.
+        var id = to
+        while id > from {
+            id -= 1
             let node = b.node(id)
-            var local = NONE
-            if node.op == hir.Op.Local || node.op == hir.Op.Let || node.op == hir.Op.Lend || node.op == hir.Op.Bind { local = node.a }
-            // It is there from the end of the range on.
-            if node.op == hir.Op.For || node.op == hir.Op.VectorFor { self.births[checked b.number(node.b).to_usize()] = b.number(node.b + 2) + 1 }
-            if local != NONE && self.births[checked local.to_usize()] == NONE { self.births[checked local.to_usize()] = id }
+            match node.op {
+                hir.Op.CallPlace => self.calls.push(id),
+                hir.Op.Local => self.born(node.a, id, first, behind),
+                hir.Op.Let => self.born(node.a, id, first, behind),
+                hir.Op.Lend => self.born(node.a, id, first, behind),
+                hir.Op.Bind => self.born(node.a, id, first, behind),
+                // It is there from the end of the range on.
+                hir.Op.For => self.counters.push((b.number(node.b), b.number(node.b + 2) + 1)),
+                hir.Op.VectorFor => self.counters.push((b.number(node.b), b.number(node.b + 2) + 1)),
+                hir.Op.Closure => {
+                    for i in b.number(node.b)..b.number(node.b + 1) { self.births[checked i.to_usize()] = HIDDEN }
+                    id = b.number(node.b + 4 + b.number(node.b + 2))
+                }
+                _ => {}
+            }
+        }
+        self.calls.reverse()
+        for i in 0..self.counters.len() {
+            let (local, at) = self.counters[i]
+            if self.births[checked local.to_usize()] != HIDDEN { self.births[checked local.to_usize()] = at }
         }
         // They have numbers in the order in which they are made. Only those for what a pattern does not take are made behind all arms, and in
         // Rust with the pattern.
         self.sequence.clear()
         var birth = NONE
-        for i in 0..self.births.len() {
-            let at = self.births.len() - 1 - i
-            if b.locals[checked at].name == names.UNDERSCORE && self.is_bound(b, at) { continue }
-            if self.births[checked at] > birth { self.births[checked at] = birth }
-            birth = self.births[checked at]
-        }
         var has_untaken = false
-        for i in 0..self.births.len() {
-            if b.locals[checked i].name == names.UNDERSCORE && self.is_bound(b, i) { has_untaken = true } else { self.sequence.push(i.wrapping_to_u32()) }
+        var i = behind.to_usize()
+        while i > first.to_usize() {
+            i -= 1
+            if self.births[checked i] == HIDDEN { continue }
+            if self.is_untaken(b, i) {
+                has_untaken = true
+                continue
+            }
+            if self.births[checked i] > birth { self.births[checked i] = birth }
+            birth = self.births[checked i]
         }
+        for i in first.to_usize()..behind.to_usize() { if self.births[checked i] != HIDDEN && !self.is_untaken(b, i) { self.sequence.push(i.wrapping_to_u32()) } }
         if !has_untaken { return }
-        for i in 0..self.births.len() {
-            if b.locals[checked i].name != names.UNDERSCORE || !self.is_bound(b, i) { continue }
+        for i in first.to_usize()..behind.to_usize() {
+            if self.births[checked i] == HIDDEN || !self.is_untaken(b, i) { continue }
             var at = self.sequence.len()
-            while at > b.params.to_usize() && self.births[checked self.sequence[checked at - 1].to_usize()] > self.births[checked i] { at -= 1 }
+            while at > 0 && self.births[checked self.sequence[checked at - 1].to_usize()] > self.births[checked i] { at -= 1 }
             self.sequence.insert(checked at, i.wrapping_to_u32())
         }
+    }
+
+    fn born(inout self, local: u32, id: u32, first: u32, behind: u32) {
+        if local >= first && local < behind && self.births[checked local.to_usize()] != HIDDEN { self.births[checked local.to_usize()] = id }
+    }
+
+    fn is_untaken(self, b: Body, local: usize) -> bool {
+        b.locals[checked local].name == names.UNDERSCORE && self.is_bound(b, local)
     }
 
     // Whether a pattern gives the local its value.
@@ -237,15 +337,13 @@ impl Lowering {
         birth.to_usize() < b.nodes.len() && b.node(birth).op == hir.Op.Bind && b.node(birth).a.to_usize() == local
     }
 
-    // Makes the locals for the values of calls that are places, from node `first` to before `end`. Gives the node behind.
-    fn hold_calls(inout self, p: Program, b: Body, first: u32, end: u32) -> u32 {
-        if end == NONE || end < first { return first }
-        for id in first..end {
-            if b.node(id).op != hir.Op.CallPlace { continue }
+    // Makes the locals for the values of calls that are places, of those in front of node `end`.
+    fn hold_calls(inout self, p: Program, b: Body, end: u32) {
+        while end != NONE && self.held.len() < self.calls.len() && self.calls[checked self.held.len()] < end {
+            let id = self.calls[checked self.held.len()]
             let local = self.local(p, b.node(id).ty, form.IS_VAR, NONE)
             self.held.push((id, local))
         }
-        end
     }
 
     pub fn held_place(inout self, node: u32) -> u32 {
@@ -364,13 +462,24 @@ impl Lowering {
         self.place_at(local, 0, self.made.locals[checked local.to_usize()].ty)
     }
 
-    // The place of a local of the typed code.
+    // The number of a local of the typed code.
     pub fn number_of(self, local: u32) -> u32 {
         self.numbers[checked local.to_usize()]
     }
 
-    pub fn local_place(inout self, local: u32) -> u32 {
-        self.whole(self.numbers[checked local.to_usize()])
+    // Its place.
+    pub fn local_place(inout self, p: Program, local: u32) -> u32 {
+        let number = self.numbers[checked local.to_usize()]
+        if number & TAKEN == 0 { return self.whole(number) }
+        let field = self.taken_field(p, number & !TAKEN)
+        let ty = self.type_of(field)
+        if types.is_place(p.kind(ty)) { self.part_of(p, field, Step.Deref, 0, p.checked_program.heads.pool.item(ty).a) } else { field }
+    }
+
+    // What the closure that is made took as this number.
+    pub fn taken_field(inout self, p: Program, number: u32) -> u32 {
+        let own = self.whole(1)
+        self.part_of(p, own, Step.Field, number, p.known.fields(self.type_of(own))[checked number.to_usize()])
     }
 
     fn place_at(inout self, local: u32, path: u32, ty: u32) -> u32 {
@@ -379,8 +488,16 @@ impl Lowering {
         number
     }
 
+    // If a place is what a pointer points at, the place of that, or else `NONE`.
+    pub fn pointer_to(inout self, place: u32) -> u32 {
+        let of = self.place(place)
+        let path = self.made.paths[checked of.path.to_usize()]
+        // That is there already, with its type.
+        if path.step == Step.Deref { self.place_at(of.local, path.before, of.ty) } else { NONE }
+    }
+
     fn path(inout self, before: u32, step: Step, number: u32) -> u32 {
-        let kind = match step { Step.Start => 0u64, Step.Field => 1u64, Step.Index => 2u64, Step.CheckedIndex => 3u64, Step.Deref => 4u64, Step.Variant => 5u64 }
+        let kind = match step { Step.Start => 0u64, Step.Field => 1u64, Step.Index => 2u64, Step.CheckedIndex => 3u64, Step.Deref => 4u64, Step.Variant => 5u64, Step.SureIndex => 6u64 }
         assert(before < 0x1000_0000)
         let (path, is_new) = self.paths.number(before.to_u64() << 35u64 | kind << 32u64 | number.to_u64())
         if is_new { self.made.paths.push(Path(before: before, step: step, number: number)) }
@@ -441,7 +558,7 @@ impl Lowering {
     fn has_index(self, path: u32) -> bool {
         var at = self.made.paths[checked path.to_usize()]
         while at.step != Step.Start {
-            if at.step == Step.Index || at.step == Step.CheckedIndex { return true }
+            if at.step == Step.Index || at.step == Step.CheckedIndex || at.step == Step.SureIndex { return true }
             at = self.made.paths[checked at.before.to_usize()]
         }
         false

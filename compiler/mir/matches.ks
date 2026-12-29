@@ -227,7 +227,7 @@ impl Lowering {
     fn bind(inout self, p: Program, b: Body, id: u32, place: u32, of: u32, splits: bool) {
         let node = b.node(id)
         if node.op == hir.Op.Bind {
-            let to = self.local_place(node.a)
+            let to = self.local_place(p, node.a)
             self.push(Op.Use, 0, to, if splits { self.owned(p, form.COPY | place) } else { form.COPY | place }, NONE, of)
             if splits { self.ends_later(p, to, What.Variable) }
             return

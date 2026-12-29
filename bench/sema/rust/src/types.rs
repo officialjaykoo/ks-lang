@@ -21,8 +21,22 @@ pub struct Types<'a> {
     by_place: bool,
     /// By the number of a function, its module, name and arguments.
     functions: HashMap<usize, &'a (usize, String, Vec<Ty>)>,
+    /// By the number of a function, what is written in it, in this order.
+    inside: HashMap<usize, Vec<Inside>>,
+    /// By the number of a closure, the function that it is in, for `bench/mir`: then the names of closures have it.
+    owners: HashMap<usize, usize>,
+    /// The closures that are nowhere in the code.
+    #[allow(dead_code)]
+    pub unused: HashSet<usize>,
     /// In the order of `seen`, what is inside first.
     pub texts: Vec<String>,
+}
+
+/// A closure, or the functions of a `par for` and the type of its captures.
+#[derive(Clone, Copy)]
+pub enum Inside {
+    Closure(usize),
+    ParFor { kernel: usize, join: Option<usize>, env: usize },
 }
 
 fn listed(head: &str, parts: Vec<String>) -> String {
@@ -38,12 +52,14 @@ impl<'a> Types<'a> {
     /// `modules` are the names of the modules of the program.
     pub fn of(hir: &'a HirModule, modules: &[&'a str]) -> Self {
         let modules = ["std"].iter().chain(modules).copied().collect();
-        let mut types = Types { hir, modules, seen: HashSet::new(), by_place: false, functions: hir.origins.functions.iter().map(|(of, id)| (*id, of)).collect(), texts: Vec::new() };
-        for f in &hir.functions {
+        let mut types = Types { hir, modules, seen: HashSet::new(), by_place: false, functions: hir.origins.functions.iter().map(|(of, id)| (*id, of)).collect(), inside: HashMap::new(), owners: HashMap::new(), unused: HashSet::new(), texts: Vec::new() };
+        for (id, f) in hir.functions.iter().enumerate() {
             f.params.iter().for_each(|p| types.add(&p.ty));
             f.locals.iter().for_each(|l| types.add(&l.ty));
             types.add(&f.ret_ty);
             types.block(&f.body);
+            let inside = types.inside.remove(&usize::MAX).unwrap_or_default();
+            types.inside.insert(id, inside);
         }
         for f in &hir.extern_fns {
             f.params.iter().chain([&f.ret_ty]).for_each(|t| types.add(t));
@@ -102,6 +118,51 @@ impl<'a> Types<'a> {
     pub fn by_place(mut self) -> Self {
         self.by_place = true;
         self
+    }
+
+    /// Names closures by the function that they are in too. Gives the names of the functions of each `par for`, as in `bench/mir/mir_text.ks`,
+    /// their numbers, and the type of the captures.
+    #[allow(dead_code)]
+    pub fn with_owners(&mut self) -> Vec<(String, usize, usize)> {
+        let mut loops = Vec::new();
+        for id in self.functions.keys().copied().filter(|id| *id < self.hir.functions.len()).collect::<Vec<_>>() {
+            self.own(id, id, "", &mut 0, &mut loops);
+        }
+        // Sema can look at a closure twice: what was made for the first time can still name that one.
+        let start = |id: usize| { let f = &self.hir.functions[self.hir.closures[id].call_fn_id]; (f.mod_idx, f.span.start) };
+        for id in 0..self.hir.closures.len() {
+            if self.owners.contains_key(&id) {
+                continue;
+            }
+            if let Some(next) = (id + 1..self.hir.closures.len()).find(|next| self.owners.contains_key(next) && !self.unused.contains(next) && start(*next) == start(id)) {
+                self.owners.insert(id, self.owners[&next]);
+                self.unused.insert(id);
+            }
+        }
+        loops.into_iter().map(|(kind, path, owner, id, env)| (format!("{kind} {path} of {}", self.function(owner)), id, env)).collect()
+    }
+
+    fn own(&mut self, owner: usize, of: usize, path: &str, count: &mut usize, loops: &mut Vec<(&'static str, String, usize, usize, usize)>) {
+        for inside in self.inside.get(&of).cloned().unwrap_or_default() {
+            match inside {
+                Inside::Closure(id) => {
+                    if self.owners.insert(id, owner).is_none() {
+                        self.own(owner, self.hir.closures[id].call_fn_id, path, count, loops);
+                    }
+                }
+                Inside::ParFor { kernel, join, env } => {
+                    let path = format!("{path}{count}");
+                    *count += 1;
+                    loops.push(("kernel", path.clone(), owner, kernel, env));
+                    loops.extend(join.map(|join| ("join", path.clone(), owner, join, env)));
+                    self.own(owner, kernel, &format!("{path}."), &mut 0, loops);
+                }
+            }
+        }
+    }
+
+    fn note(&mut self, inside: Inside) {
+        self.inside.entry(usize::MAX).or_default().push(inside);
     }
 
     /// Each type by its text. For `bench/mir`.
@@ -198,7 +259,8 @@ impl<'a> Types<'a> {
             Ty::BoxedFn { params, ret, marks } => call(&format!("box{}", marks.text().replace(' ', "")), params, ret),
             Ty::Closure(id) if self.by_place => {
                 let f = &self.hir.functions[self.hir.closures[*id].call_fn_id];
-                format!("closure {}@{}[]", self.modules[f.mod_idx.map_or(0, |i| i + 1)], f.span.start)
+                let owner = self.owners.get(id).map_or(String::new(), |of| format!(" of {}", self.function(*of)));
+                format!("closure {}@{}{owner}[]", self.modules[f.mod_idx.map_or(0, |i| i + 1)], f.span.start)
             }
             Ty::FnItem(id) if self.by_place => format!("item {}[]", self.function(*id)),
             Ty::Closure(id) => listed(&format!("closure {}", self.hir.functions[self.hir.closures[*id].call_fn_id].name), Vec::new()),
@@ -286,7 +348,11 @@ impl<'a> Types<'a> {
             K::IntLit(_) | K::U8Lit(_) | K::UsizeLit(_) | K::IntVal(_) | K::FloatLit(_) | K::BoolLit(_) | K::CharLit(_) | K::StrLit(_)
             | K::UnitLit | K::MoveLocal(_) | K::AddrOfLocal(_) | K::FnItemLit(_) | K::CFnPtr(_) | K::Break { .. } | K::Continue { .. } => {}
             K::Place(p) | K::MoveField(p) | K::AddrOf(p) => self.place(p),
-            K::ClosureLit { fields, .. } | K::StructLit { fields, .. } | K::EnumLit { fields, .. } => self.exprs(fields),
+            K::ClosureLit { closure_id, fields } => {
+                self.exprs(fields);
+                self.note(Inside::Closure(*closure_id));
+            }
+            K::StructLit { fields, .. } | K::EnumLit { fields, .. } => self.exprs(fields),
             K::ArrayLit(parts) | K::TupleLit(parts) | K::SimdOp { args: parts, .. } => self.exprs(parts),
             K::BoxClosure { closure_expr: e, .. } | K::TupleIndex { base: e, .. } | K::Try { expr: e, .. } | K::ArrayFilled { value: e, .. }
             | K::Unary { expr: e, .. } => self.expr(e),
@@ -306,11 +372,12 @@ impl<'a> Types<'a> {
                 self.exprs([&**a, &**b]);
                 self.add(inner_ty);
             }
-            K::ParFor { start, end, grain, env_fields, reduce_init, acc_ty, .. } => {
+            K::ParFor { start, end, grain, env_fields, reduce_init, acc_ty, kernel_fn_id, combine_fn_id, env_struct_id, .. } => {
                 self.exprs([&**start, &**end]);
                 self.exprs(grain.iter().chain(reduce_init).map(|e| &**e));
                 self.exprs(env_fields);
                 acc_ty.iter().for_each(|t| self.add(t));
+                self.note(Inside::ParFor { kernel: *kernel_fn_id, join: *combine_fn_id, env: *env_struct_id });
             }
             K::VectorFor { start, end, body, .. } => {
                 self.exprs([&**start, &**end]);

@@ -42,8 +42,9 @@ pub enum Op {
     Call,
     // Name of a function that only the compiler knows, [`Tuple` of its types, n, arguments].
     CallBuiltin,
-    // A closure: the value of its body, [first local, one behind its last, n, captures, number of parameters]. Its locals are first
-    // the captures, in this order, then the parameters, then the rest. A capture is a place, or a `Move` of one.
+    // A closure: the value of its body, [first local, one behind its last, n, captures, number of parameters, first node of its body, which
+    // go up to this one]. Its locals are first the captures, in this order, then the parameters, then the rest. A capture is a place, or a
+    // `Move` of one.
     Closure,
     BoxClosure, // `Closure`, on the heap
     // The type of the place says what it calls: a closure, a function, a parameter that takes one, or a box.

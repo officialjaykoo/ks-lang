@@ -4,6 +4,7 @@ use check.hir
 use check.hir.Body
 use check.hir.Node
 use check.types
+use check.types.Kind
 use mir.cleanups.OnError
 use mir.cleanups.What
 use mir.form
@@ -27,6 +28,13 @@ impl Lowering {
         self.end(Op.Return, 0, NONE, NONE, NONE, root)
     }
 
+    // All of a closure is the value of one expression.
+    pub fn value_function(inout self, p: Program, f: File, b: Body, value: u32) {
+        self.to_result(p, f, b, value)
+        self.clean(p, f, b, 0, self.at_result(), value)
+        self.end(Op.Return, 0, NONE, NONE, NONE, value)
+    }
+
     pub fn set_result(inout self, p: Program, value: u32, node: u32) {
         let to = self.whole(form.RESULT)
         self.push(Op.Use, 0, to, value, NONE, node)
@@ -36,7 +44,9 @@ impl Lowering {
     // and LLVM keeps the copy out of it.
     pub fn to_result(inout self, p: Program, f: File, b: Body, id: u32) {
         let node = b.node(id)
-        if p.has(b.result, known.IS_AGGREGATE) && node.ty == b.result {
+        let to = self.whole(form.RESULT)
+        let result = self.type_of(to)
+        if p.has(result, known.IS_AGGREGATE) && node.ty == result {
             match node.op {
                 hir.Op.Block => return self.block_to_result(p, f, b, id, OnError.Never),
                 hir.Op.If => if b.number(node.b + 1) != NONE {
@@ -48,6 +58,7 @@ impl Lowering {
                     return
                 }
                 hir.Op.Call => { self.is_result = true }
+                hir.Op.CallValue => { self.is_result = p.kind(b.node(node.a).ty) != Kind.BoxedFn }
                 _ => {}
             }
         }
@@ -86,7 +97,7 @@ impl Lowering {
                 let base = self.cleanups.len()
                 self.set_local(p, f, b, node)
                 self.leave(p, f, b, base, node.b)
-                if b.locals[checked node.a.to_usize()].flags & hir.IS_LENT == 0 { self.ends_later(p, self.local_place(node.a), What.Variable) }
+                if b.locals[checked node.a.to_usize()].flags & hir.IS_LENT == 0 { self.ends_later(p, self.local_place(p, node.a), What.Variable) }
             }
             hir.Op.Lend => {
                 let place = self.place_of(p, f, b, node.b)
@@ -118,7 +129,7 @@ impl Lowering {
         let value = self.expr(p, f, b, node.b)
         if self.has_ended { return }
         if b.locals[checked node.a.to_usize()].flags & hir.IS_LENT == 0 {
-            let to = self.local_place(node.a)
+            let to = self.local_place(p, node.a)
             return self.push(Op.Use, 0, to, self.owned(p, value), NONE, node.b)
         }
         // The value says where the place is.
@@ -197,7 +208,7 @@ impl Lowering {
         self.push(Op.Use, 0, from, start, NONE, first)
         self.push(Op.Use, 0, to, end, NONE, last)
         // It counts in a variable of the program, which the program cannot change.
-        let count = self.local_place(local)
+        let count = self.local_place(p, local)
         self.push(Op.Use, 0, count, form.COPY | from, NONE, first)
         let (test, inside, step, behind) = (self.new_block(), self.new_block(), self.new_block(), self.new_block())
         self.jump(test, first)

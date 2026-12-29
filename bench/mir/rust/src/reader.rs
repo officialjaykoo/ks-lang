@@ -4,15 +4,25 @@
 use std::collections::{HashMap, HashSet};
 
 use ks_mir::*;
-use ks_sema::{HirModule, LangItem};
+use ks_sema::{HirModule, LangItem, RcAccessKind};
 use ks_syntax::{BinOp, ParamConv, Span, UnaryOp};
 
 /// The names of a program.
 pub struct Names {
     pub types: HashMap<String, Ty>,
     pub functions: HashMap<String, usize>,
-    /// The names that two of them have: a closure in a generic function has one for all instances.
+    /// By the number of a function for a `par for`, the type of the captures.
+    pub captures: HashMap<usize, usize>,
+    /// The name of each type. Rust can have two types with one name, which are the same but for a closure that sema looked at twice.
+    pub texts: HashMap<Ty, String>,
+    /// The names that two closures of one function have, and of what is made with these.
     pub doubles: HashSet<String>,
+}
+
+impl Names {
+    pub fn is_same(&self, hir: &HirModule, a: &Ty, b: &Ty) -> bool {
+        fields_of(hir, a) == fields_of(hir, b) || self.texts.get(a).is_some_and(|text| self.texts.get(b) == Some(text))
+    }
 }
 
 const NONE: u32 = u32::MAX;
@@ -20,6 +30,7 @@ const RELAXED: u32 = 1;
 const CHECKED: u32 = 2;
 const COLD_TRUE: u32 = 4;
 const COLD_FALSE: u32 = 8;
+const IS_SURE: u32 = 16;
 const IS_PARAM: u32 = 1;
 const IS_INOUT: u32 = 2;
 const IS_MOVE: u32 = 4;
@@ -37,6 +48,7 @@ enum Callee {
 
 struct Reader<'a> {
     hir: &'a HirModule,
+    names: &'a Names,
     types: Vec<Ty>,
     functions: Vec<Callee>,
     locals: Vec<LocalDecl>,
@@ -92,12 +104,15 @@ pub fn read(hir: &HirModule, names: &Names, fn_id: usize, text: &str) -> Res<Mir
     let mut params = Vec::new();
     for (i, field) in fields(lines.next(), "locals")?.iter().enumerate() {
         let [ty, flags, name] = field.split(' ').collect::<Vec<_>>()[..] else { return Err(format!("the local `{field}`")) };
-        let (ty, flags) = (at(&types, number(ty)?)?.clone(), number::<u32>(flags)?);
+        let (mut ty, flags) = (at(&types, number(ty)?)?.clone(), number::<u32>(flags)?);
         let conv = if flags & IS_INOUT != 0 { ParamConv::Inout } else if flags & IS_MOVE != 0 { ParamConv::Sink } else { ParamConv::Let };
         let is_param = flags & IS_PARAM != 0;
         if is_param {
             params.push(LocalId(i as u32));
             let of = f.params.get(i - 1).ok_or("more parameters than in Rust")?;
+            if names.is_same(hir, &ty, &of.ty) {
+                ty = of.ty.clone();
+            }
             if of.ty != ty || of.conv != conv {
                 return Err(format!("parameter {i} is {conv:?} {ty:?}, and {:?} {:?} in Rust", of.conv, of.ty));
             }
@@ -110,7 +125,7 @@ pub fn read(hir: &HirModule, names: &Names, fn_id: usize, text: &str) -> Res<Mir
         let name = (name != "-").then(|| name.to_string());
         locals.push(LocalDecl { ty, name, mutable: flags & IS_VAR != 0, conv: is_param.then_some(conv), is_param_ptr, needs_drop: false, span: f.span });
     }
-    if locals.first().is_none_or(|l| l.ty != f.ret_ty) || params.len() != f.params.len() {
+    if locals.first().is_none_or(|l| !names.is_same(hir, &l.ty, &f.ret_ty)) || params.len() != f.params.len() {
         return Err("another signature".into());
     }
     let mut paths: Vec<(u32, &str, u32)> = Vec::new();
@@ -138,16 +153,16 @@ pub fn read(hir: &HirModule, names: &Names, fn_id: usize, text: &str) -> Res<Mir
             if step == "CheckedIndex" {
                 checked_indices.insert(LocalId(of));
             }
-            place.projection.push(elem);
+            place.projection.push(if step == "SureIndex" { PlaceElem::IndexUnchecked(LocalId(of), Why::Unsafe) } else { elem });
             place.ty = ty;
         }
-        if place.ty != *at(&types, ty)? {
+        if !names.is_same(hir, &place.ty, at(&types, ty)?) {
             return Err(format!("a place of type {:?} and not {:?}", types[ty as usize], place.ty));
         }
         places.push(place);
     }
     let mut r = Reader {
-        hir, types, functions, locals, places, constants: Vec::new(), extra: Vec::new(), blocks: Vec::new(), now: 0, checked_indices,
+        hir, names, types, functions, locals, places, constants: Vec::new(), extra: Vec::new(), blocks: Vec::new(), now: 0, checked_indices,
         checked_ranges: HashSet::new(), call_checks: HashMap::new(),
     };
     for field in fields(lines.next(), "constants")? {
@@ -175,9 +190,14 @@ pub fn read(hir: &HirModule, names: &Names, fn_id: usize, text: &str) -> Res<Mir
     })
 }
 
+/// A closure is the value that has its captures.
+pub fn fields_of(hir: &HirModule, ty: &Ty) -> Ty {
+    if let Ty::Closure(id) = ty { Ty::Struct(hir.closures[*id].env_struct_id) } else { ty.clone() }
+}
+
 fn step_to(hir: &HirModule, ty: &Ty, variant: Option<usize>, step: &str, of: u32) -> Res<(PlaceElem, Ty)> {
     let wrong = || format!("a step `{step} {of}` from {ty:?}");
-    Ok(match (step, ty) {
+    Ok(match (step, &fields_of(hir, ty)) {
         ("Field", Ty::Struct(id)) => (PlaceElem::Field(of as usize), at(&hir.structs[*id].fields, of)?.1.clone()),
         ("Variant", Ty::Enum(_)) if variant.is_none() => (PlaceElem::Downcast(of as usize), ty.clone()),
         ("Field", Ty::Enum(id)) => {
@@ -185,8 +205,8 @@ fn step_to(hir: &HirModule, ty: &Ty, variant: Option<usize>, step: &str, of: u32
             (PlaceElem::Field(of as usize), at(&of_variant.fields, of)?.1.clone())
         }
         ("Field", Ty::Tuple(parts)) => (PlaceElem::TupleIndex(of as usize), at(parts, of)?.clone()),
-        ("Index" | "CheckedIndex", Ty::Array { elem: t, .. } | Ty::Slice(t) | Ty::SliceMut(t)) => (PlaceElem::Index(LocalId(of)), (**t).clone()),
-        ("Index" | "CheckedIndex", Ty::Struct(id)) if hir.structs[*id].lang == Some(LangItem::List) && hir.structs[*id].soa_elem.is_none() => {
+        ("Index" | "CheckedIndex" | "SureIndex", Ty::Array { elem: t, .. } | Ty::Slice(t) | Ty::SliceMut(t)) => (PlaceElem::Index(LocalId(of)), (**t).clone()),
+        ("Index" | "CheckedIndex" | "SureIndex", Ty::Struct(id)) if hir.structs[*id].lang == Some(LangItem::List) && hir.structs[*id].soa_elem.is_none() => {
             (PlaceElem::Index(LocalId(of)), hir.origins.structs[*id].2[0].clone())
         }
         ("Deref", Ty::CapturePtr { ty, .. }) => (PlaceElem::DerefCapture, (**ty).clone()),
@@ -383,6 +403,36 @@ impl Reader<'_> {
                 };
                 return self.call(block, callee, a, c, c + 1, relaxed, span);
             }
+            "CallBoxed" => return self.call(block, MirCallee::BoxedFn(self.operand(b)?), a, c, c + 1, relaxed, span),
+            "Inside" | "Spawn" => {
+                let first = if op == "Inside" { c + 3 } else { c + 1 };
+                let id = self.function(*at(&self.extra, first)?)?;
+                let closure_id = self.hir.closures.iter().position(|c| c.call_fn_id == id).ok_or("a function that is no closure")?;
+                let env = self.operand(*at(&self.extra, first + 1)?)?;
+                let to = at(&self.places, a).map(|p| p.ty.clone());
+                let callee = if op == "Inside" { self.inside(b, c, closure_id, env, to.unwrap_or(Ty::Unit))? } else { self.spawn(b, closure_id, env, to)? };
+                return self.end_call(block, callee, Vec::new(), a, c, relaxed, span);
+            }
+            "ParFor" => {
+                let kernel_fn_id = self.function(b)?;
+                let part = |i: u32| -> Res<Option<Operand>> { at(&self.extra, c + i).copied().and_then(|o| if o == NONE { Ok(None) } else { self.operand(o).map(Some) }) };
+                let join = *at(&self.extra, c + 1)?;
+                let reduce = match part(5)? {
+                    Some(init) => Some(ParReduce { ty: init.ty().clone(), init, combine_fn_id: self.function(join)? }),
+                    None if join == NONE => None,
+                    None => return Err("a function that joins nothing".into()),
+                };
+                let callee = MirCallee::ParFor {
+                    start: part(2)?.ok_or("no start")?,
+                    end: part(3)?.ok_or("no end")?,
+                    grain: part(4)?.unwrap_or(Operand::Const(MirConst::Int { val: DEFAULT_GRAIN, ty: Ty::I64 })),
+                    env_struct_id: *self.names.captures.get(&kernel_fn_id).ok_or("a kernel of no loop")?,
+                    env_fields: self.operands(c + 6)?,
+                    kernel_fn_id,
+                    reduce,
+                };
+                return self.end_call(block, callee, Vec::new(), a, c, relaxed, span);
+            }
             _ => None,
         };
         if let Some(kind) = end {
@@ -458,6 +508,20 @@ impl Reader<'_> {
                 let kind = match (op, &to.ty) {
                     ("Make", Ty::Struct(id)) => AggregateKind::Struct(*id),
                     ("Array", Ty::Array { elem, .. }) => AggregateKind::Array((**elem).clone()),
+                    ("Make", Ty::Closure(id)) => {
+                        let fields = &self.hir.structs[self.hir.closures[*id].env_struct_id].fields;
+                        let mut operands = self.operands(b)?;
+                        // Rust has no closure without a field.
+                        if operands.is_empty() && fields.len() == 1 && fields[0].0 == "_dummy" {
+                            operands.push(Operand::Const(MirConst::UInt { val: 0, ty: Ty::U8 }));
+                        }
+                        if operands.len() != fields.len() || operands.iter().zip(fields).any(|(o, f)| !self.names.is_same(self.hir, o.ty(), &f.1)) {
+                            return Err(format!("a closure with {:?} and not {fields:?}", operands.iter().map(Operand::ty).collect::<Vec<_>>()));
+                        }
+                        let kind = StatementKind::Assign(to.clone(), Rvalue::Aggregate { kind: AggregateKind::Closure(*id), operands });
+                        self.blocks[block].statements.push(Statement { kind, span });
+                        return Ok(());
+                    }
                     ("Tuple", Ty::Tuple(_)) => AggregateKind::Tuple,
                     ("Variant", Ty::Enum(id)) => AggregateKind::Enum { enum_id: *id, variant_idx: c as usize },
                     _ => return Err(format!("`{op}` for {:?}", to.ty)),
@@ -476,10 +540,29 @@ impl Reader<'_> {
                 let bound = |i: u32| -> Res<Option<Operand>> { at(&self.extra, i).copied().and_then(|o| if o == NONE { Ok(None) } else { self.operand(o).map(Some) }) };
                 let (start, end) = (bound(c)?, bound(c + 1)?);
                 let base = match of {
+                    // Rust gets to all elements of a `List` with a function, which each program with a `par for` over parts of one has.
+                    Operand::Copy(p) if matches!(p.ty, Ty::Struct(_)) && start.is_none() && end.is_none() => {
+                        let Ty::Struct(id) = p.ty else { unreachable!() };
+                        let is_mutable = matches!(to.ty, Ty::SliceMut(_));
+                        let elem = &self.names.texts[&self.hir.origins.structs[id].2[0]];
+                        let name = format!("std::List__{}[{elem}]", if is_mutable { "as_slice_mut" } else { "as_slice" });
+                        let callee = MirCallee::Fn(*self.names.functions.get(&name).ok_or(format!("no function `{name}`"))?);
+                        self.now = self.blocks.len();
+                        self.blocks.push(BasicBlockData::new(false));
+                        let args = vec![if is_mutable { MirArg::Inout(p) } else { MirArg::Operand(Operand::Copy(p)) }];
+                        let kind = TerminatorKind::Call { callee, args, destination: Some(to), target: Some(BasicBlockId(self.now as u32)), relaxed: false };
+                        self.blocks[block].terminator = Some(Terminator { kind, span });
+                        return Ok(());
+                    }
                     Operand::Copy(p) if matches!(p.ty, Ty::Array { .. }) => MirSliceBase::Place(p),
                     of => MirSliceBase::Operand(of),
                 };
-                Rvalue::Slice { base, start, end, unchecked: None }
+                Rvalue::Slice { base, start, end, unchecked: (flags & IS_SURE != 0).then_some(Why::Unsafe) }
+            }
+            "Box" => {
+                let env = self.operand(b)?;
+                let Ty::Closure(closure_id) = *env.ty() else { return Err(format!("a box with {:?}", env.ty())) };
+                Rvalue::BoxClosure { closure_id, env }
             }
             "Len" => Rvalue::ContainerLen(at(&self.places, b)?.clone()),
             "Address" => Rvalue::Ref { place: at(&self.places, b)?.clone(), mutable: matches!(to.ty, Ty::CapturePtr { mutable: true, .. }) },
@@ -498,11 +581,62 @@ impl Reader<'_> {
         Ok(())
     }
 
+    /// What runs a closure on something inside of another value: see `Inside` in `form.ks`.
+    fn inside(&self, on: u32, c: u32, closure_id: usize, env: Operand, to: Ty) -> Res<MirCallee> {
+        let (how, first) = (*at(&self.extra, c + 1)?, *at(&self.extra, c + 2)?);
+        let place = (on >> 30 == 3).then(|| at(&self.places, on & 0x3FFF_FFFF).cloned()).transpose()?;
+        let value = if place.is_some() { None } else { Some(self.operand(on)?) };
+        let ty = place.as_ref().map(|p| &p.ty).or(value.as_ref().map(|v| v.ty())).expect("one of them");
+        let option = || if let Ty::Enum(id) = to { Ok(id) } else { Err("no `Option` for the result".to_string()) };
+        if let Ty::Ptr(inner) = ty {
+            let option_enum_id = if how == 1 { Some(option()?) } else { None };
+            return Ok(MirCallee::AddrAccess { inner_ty: (**inner).clone(), addr: value.ok_or("a place for an address")?, closure_id, env, option_enum_id });
+        }
+        let Ty::Struct(id) = ty else { return Err(format!("something inside of {ty:?}")) };
+        if self.hir.structs[*id].lang == Some(LangItem::MutElem) {
+            return Ok(MirCallee::MutElemAccess { guard: value.ok_or("a place for a view")?, closure_id, env });
+        }
+        if !matches!(self.hir.structs[*id].lang, Some(LangItem::Rc | LangItem::Arc)) {
+            return Err(format!("something inside of {ty:?}"));
+        }
+        let inner_ty = self.hir.origins.structs[*id].2[0].clone();
+        let kind = match how {
+            0 => RcAccessKind::WithRef,
+            1 => RcAccessKind::GetMut { is_unique_fn: self.function(first)?, option_enum_id: option()? },
+            _ => RcAccessKind::MakeMut { make_unique_fn: self.function(first)? },
+        };
+        let rc = match (how, place, value) {
+            (0, None, Some(value)) => MirRcTarget::Operand(value),
+            (1 | 2, Some(place), None) => MirRcTarget::Place(place),
+            _ => return Err("an `Rc` that is passed in another way".into()),
+        };
+        Ok(MirCallee::RcAccess { rc, kind, closure_id, env, inner_ty })
+    }
+
+    fn spawn(&self, on: u32, closure_id: usize, env: Operand, to: Res<Ty>) -> Res<MirCallee> {
+        if on == NONE {
+            let Ty::Struct(handle_struct_id) = to? else { return Err("no handle of a thread".into()) };
+            return Ok(MirCallee::ThreadSpawn { closure_id, env, handle_struct_id, ret_ty: self.hir.closures[closure_id].ret_ty.clone() });
+        }
+        if on >> 30 != 3 {
+            return Ok(MirCallee::TaskGroupSpawn { group: self.operand(on)?, closure_id, env });
+        }
+        let is_push = |id: &&usize| self.hir.functions.get(**id).is_some_and(|f| f.name.contains("__push_handle"));
+        let push_fn_id = *self.hir.origins.functions.values().find(is_push).ok_or("no `__push_handle` in Rust")?;
+        Ok(MirCallee::ScopeSpawn { scope: at(&self.places, on & 0x3FFF_FFFF)?.clone(), push_fn_id, closure_id, env })
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn call(&mut self, block: usize, callee: MirCallee, to: u32, next: u32, args: u32, relaxed: bool, span: Span) -> Res<()> {
+        let args = self.arguments(args)?;
+        self.end_call(block, callee, args, to, next, relaxed, span)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn end_call(&mut self, block: usize, callee: MirCallee, args: Vec<MirArg>, to: u32, next: u32, relaxed: bool, span: Span) -> Res<()> {
         let destination = if to == NONE { None } else { Some(at(&self.places, to)?.clone()) };
         let target = Some(self.block(*at(&self.extra, next)?)?);
-        let kind = TerminatorKind::Call { callee, args: self.arguments(args)?, destination, target, relaxed };
+        let kind = TerminatorKind::Call { callee, args, destination, target, relaxed };
         self.blocks[block].terminator = Some(Terminator { kind, span });
         Ok(())
     }

@@ -76,17 +76,38 @@ fn checked(path: &str, src: &str) -> Option<(HirModule, Vec<String>, Vec<(String
 
 fn names_of(hir: &HirModule, modules: &[String]) -> Names {
     let modules: Vec<&str> = modules.iter().map(String::as_str).collect();
-    let types = types::Types::of(hir, &modules).by_place();
-    let mut names = Names { functions: HashMap::new(), types: HashMap::new(), doubles: HashSet::new() };
+    let mut types = types::Types::of(hir, &modules).by_place();
+    let loops = types.with_owners();
+    let mut names = Names { functions: HashMap::new(), captures: HashMap::new(), types: HashMap::new(), texts: HashMap::new(), doubles: HashSet::new() };
+    for (id, c) in hir.closures.iter().enumerate().filter(|(id, _)| !types.unused.contains(id)) {
+        let name = types.text(&Ty::Closure(id));
+        if names.functions.insert(name.clone(), c.call_fn_id).is_some() {
+            names.doubles.insert(name);
+        }
+        names.types.insert(types.text(&Ty::Closure(id)), Ty::Closure(id));
+    }
+    let closures = names.doubles.clone();
+    // Two others with one name have a closure that sema looked at twice, and are the same.
+    let mut add = |names: &mut Names, text: &String| {
+        if closures.iter().any(|name| text.contains(name)) {
+            names.doubles.insert(text.clone());
+        }
+    };
     for id in hir.origins.functions.values().filter(|id| **id < hir.functions.len()) {
-        if names.functions.insert(types.function(*id), *id).is_some() {
-            names.doubles.insert(types.function(*id));
+        let name = types.function(*id);
+        add(&mut names, &name);
+        names.functions.insert(name, *id);
+    }
+    for (name, id, env) in loops {
+        names.captures.insert(id, env);
+        if names.functions.insert(name.clone(), id).is_some() {
+            names.doubles.insert(name);
         }
     }
     for (text, ty) in types.by_text() {
-        if names.types.insert(text.clone(), ty).is_some() {
-            names.doubles.insert(text);
-        }
+        add(&mut names, &text);
+        names.texts.insert(ty.clone(), text.clone());
+        names.types.entry(text).or_insert(ty);
     }
     // A program can use one of these only where the HIR of Rust has no type.
     let plain = [Ty::Unit, Ty::Bool, Ty::Char, Ty::Str, Ty::I8, Ty::I16, Ty::I32, Ty::I64, Ty::U8, Ty::U16, Ty::U32, Ty::U64, Ty::Usize, Ty::F32, Ty::F64];
@@ -176,14 +197,15 @@ fn reached(body: &MirBody) -> HashSet<usize> {
     all
 }
 
-/// The first local of KS that Rust does not have at that place in its order. Rust can have others in between.
-fn wrong_order(ks: &MirBody, rust: &MirBody) -> Option<String> {
+/// The first local of KS that Rust does not have at that place in its order. Rust can have others in between. In a kernel, only those with a
+/// name count: each compiler finds the elements of a chunk in its way.
+fn wrong_order(hir: &HirModule, names: &Names, is_kernel: bool, ks: &MirBody, rust: &MirBody) -> Option<String> {
     let mut rest = rust.locals.iter().enumerate();
-    for (i, l) in ks.locals.iter().enumerate().filter(|(_, l)| l.name.as_deref() != Some(reader::TAG)) {
+    for (i, l) in ks.locals.iter().enumerate().filter(|(_, l)| l.name.as_deref() != Some(reader::TAG) && !(is_kernel && l.name.is_none())) {
         let is_same = |of: &LocalDecl| {
             // Rust keeps the pointer of a held place in a local of its own.
             let is_held = matches!(&of.ty, Ty::CapturePtr { ty, .. } if l.is_param_ptr && l.name.is_none() && **ty == l.ty);
-            (of.ty == l.ty || is_held) && (l.name.is_none() || l.name == of.name || i == 0)
+            (names.is_same(hir, &of.ty, &l.ty) || is_held) && (l.name.is_none() || l.name == of.name || i == 0)
         };
         if !rest.any(|(_, of)| is_same(of)) {
             return Some(format!("local {i} {}: {:?}", l.name.as_deref().unwrap_or("-"), l.ty));
@@ -259,19 +281,27 @@ fn compare(path: &str, src: &str, texts: &HashMap<&str, Texts>) -> String {
     let by_id: HashMap<usize, &String> = names.functions.iter().map(|(name, id)| (*id, name)).collect();
     for id in made.keys() {
         let name = by_id[id];
-        if let Some(why) = wrong_order(&made[id], &plain[*id]) {
+        if let Some(why) = wrong_order(&hir, &names, name.starts_with("kernel "), &made[id], &plain[*id]) {
             writeln!(out, "order\t{name}\t{why}").expect("a string takes all");
+            if std::env::var("DBG").is_ok() { use std::io::Write as _; let mut log = std::fs::OpenOptions::new().append(true).create(true).open(std::env::var("DBG").unwrap()).unwrap(); let f = |b: &MirBody| b.locals.iter().map(|l| format!("{}:{:?}", l.name.as_deref().unwrap_or("-"), l.ty)).collect::<Vec<_>>().join(" "); writeln!(log, "{path} {name}\n K {}\n R {}", f(&made[id]), f(&plain[*id])).unwrap(); }
         }
         let (a, b) = (goals(&ours[*id]), goals(&plain[*id]));
         writeln!(out, "fn\t{name}\t{}", b.len()).expect("a string takes all");
         for goal in a.keys().chain(b.keys()).collect::<std::collections::BTreeSet<_>>() {
             let (x, y) = (a.get(goal).unwrap_or(&"none"), b.get(goal).unwrap_or(&"none"));
-            if x != y {
+            // In front of a `par for` and in its kernel, the compiler makes accesses that are right, and each compiler does this in its way.
+            let is_own = (*x, *y) == ("none", "proven") || (*x, *y) == ("proven", "none");
+            if x != y && !(is_own && has_loop(&ours[*id], name)) {
                 writeln!(out, "goal\t{name}\t{} {} at {}..{}: {x}, and in Rust {y}", goal.2, goal.3, goal.0, goal.1).expect("a string takes all");
             }
         }
     }
     out
+}
+
+fn has_loop(body: &MirBody, name: &str) -> bool {
+    let is_loop = |b: &BasicBlockData| matches!(&b.terminator, Some(Terminator { kind: TerminatorKind::Call { callee: MirCallee::ParFor { .. }, .. }, .. }));
+    name.starts_with("kernel ") || body.blocks.iter().any(is_loop)
 }
 
 fn lower_module_bodies(hir: &HirModule, made: ks_mir::lower::Made<'_>) -> Result<Vec<MirBody>, String> {

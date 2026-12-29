@@ -53,6 +53,8 @@ pub type Reader {
     names: List[String],
     // Where each closure starts: `module@place`.
     pub closures: List[String],
+    // By the type of a closure, the function that it is in. Then its name has that, so those of two instances are different.
+    pub owners: Map[u32, u32],
     // The parts of the types that are not whole yet.
     parts: List[u32],
     // The rows of the `@soa` types.
@@ -61,7 +63,7 @@ pub type Reader {
 
 impl Reader {
     pub fn new(move heads: Heads, move all: Names) -> Reader {
-        Reader(heads: heads, all: all, modules: Map.new(), ids: Map.new(), names: List.new(), closures: List.new(), parts: List.new(), columns: Set.new())
+        Reader(heads: heads, all: all, modules: Map.new(), ids: Map.new(), names: List.new(), closures: List.new(), owners: Map.new(), parts: List.new(), columns: Set.new())
     }
 
     // Forgets the names of the last program, as `heads` is new.
@@ -268,7 +270,17 @@ impl Reader {
                 buf.push_str(WORDS[checked at])
                 if at < OF_TYPE { return self.push_list("", [item.a][..], &buf) }
                 if at < SIZED { return self.push_list("", [item.a, item.b][..], &buf) }
-                if item.kind == Kind.Closure && item.a < FIRST_NAME { return buf.write_format(f" {self.closures[checked item.a.to_usize()]}[]") }
+                if item.kind == Kind.Closure && item.a < FIRST_NAME {
+                    buf.write_format(f" {self.closures[checked item.a.to_usize()]}")
+                    match self.owners.get(id) {
+                        Some(owner) => {
+                            buf.push_str(" of ")
+                            self.push_function(owner, &buf)
+                        }
+                        None => {}
+                    }
+                    return buf.push_str("[]")
+                }
                 if item.kind == Kind.FnItem && item.a < FIRST_NAME {
                     buf.push(' ')
                     self.push_function(id, &buf)

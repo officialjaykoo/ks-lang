@@ -353,6 +353,7 @@ impl Checker {
         self.first_inner = self.body.locals.len().wrapping_to_u32()
         let result = self.waiting[checked base]
         self.body.result = if result == NONE { types.UNIT } else { result }
+        let first_node = self.body.nodes.len().wrapping_to_u32()
         let r = self.owned_value(&h, s, f, node.a, result)
         self.leave(outside.scope)
         self.waiting.truncate(outside.waiting)
@@ -402,6 +403,7 @@ impl Checker {
         self.body.extra.push(names_of.len().wrapping_to_u32())
         for i in 0..names_of.len() { self.body.extra.push(self.waiting[checked captured + 2 * i]) }
         self.body.extra.push(params)
+        self.body.extra.push(first_node)
         self.waiting.truncate(base)
         Ok(self.add(Op.Closure, made, start, ty, node))
     }

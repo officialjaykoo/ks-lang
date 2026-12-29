@@ -865,9 +865,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     hir_args.push(v);
                 }
                 let callee_expr = HirExpr {
+                    span: place.span,
                     ty: place.ty.clone(),
                     kind: HirExprKind::Place(place),
-                    span,
                 };
                 Ok(Some(HirExpr {
                     kind: HirExprKind::CallBoxedFn {

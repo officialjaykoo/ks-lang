@@ -16,8 +16,10 @@ use check.BodyState
 use inputs.read_files
 use mir.form.Unit
 use mir.lower.Lowering
+use mir.program.InnerKind
 use mir.program.Made
 use mir.program.Program
+use mir.program.Work
 use mir.verify
 use mir_text
 use parse.loader
@@ -37,8 +39,8 @@ fn load_std(io: Io, inout all: Names) -> List[StdFile] {
 }
 
 // `drop TYPE` for the one that drops a value.
-fn push_name(reader: Reader, u: Unit, inout buf: String) {
-    if u.body != NONE { return reader.push_function(u.item, &buf) }
+fn push_name(reader: Reader, p: Program, u: Unit, inout buf: String) {
+    if u.body != NONE { return mir_text.push_name(reader, p, u.item, &buf) }
     buf.push_str("drop ")
     reader.push_text(u.item, &buf)
 }
@@ -56,25 +58,28 @@ fn push_program(inout reader: Reader, move p: Program, s: Sources, inout l: Lowe
         if reader.heads.decls.rows[checked id.to_usize()].kind == NodeKind.Type && reader.heads.has_attribute(s, id, names.SOA) { let _ = reader.columns.insert(id) }
     }
     type_text.name_closures(&reader, s)
+    // Each instance of a function has its own.
+    reader.owners.clear()
+    for of in rest.inners { if of.kind == InnerKind.Closure { let _ = reader.owners.insert(of.ty, of.item) } }
     for u in made.units {
         match verify.check(made.lists, u) {
             Some(wrong) => {
                 buf.push_str("wrong ")
-                push_name(reader, u, &buf)
+                push_name(reader, rest, u, &buf)
                 buf.write_format(f"\t{wrong}\n")
                 continue
             }
             None => {}
         }
         var name = String.new()
-        push_name(reader, u, &name)
+        push_name(reader, rest, u, &name)
         var text = String.new()
         if u.body == NONE {
             let no_body = Body.new(NONE)
-            mir_text.push(reader, s.file(0), tree.Part(token: 0, nodes: 0, node_count: 0, extra: 0, extra_count: 0, inner: 0, members: 0, close: 0), 0, no_body, made.lists, u, &text)
+            mir_text.push(reader, rest, s.file(0), tree.Part(token: 0, nodes: 0, node_count: 0, extra: 0, extra_count: 0, inner: 0, members: 0, close: 0), 0, no_body, made.lists, u, &text)
         } else {
             let at = reader.heads.spot(s, rest.checked_program.bodies.bodies[checked u.body.to_usize()].row)
-            mir_text.push(reader, s.file(at.which), at.part, type_text.start_of(s, at.which), rest.checked_program.bodies.bodies[checked u.body.to_usize()], made.lists, u, &text)
+            mir_text.push(reader, rest, s.file(at.which), at.part, type_text.start_of(s, at.which), rest.nodes_of(u.body, u.inner), made.lists, u, &text)
         }
         let is_same = match known.get(name.as_str()) {
             Some(before) => before == text,
@@ -89,7 +94,7 @@ fn push_program(inout reader: Reader, move p: Program, s: Sources, inout l: Lowe
     }
     for of in made.open {
         buf.push_str("open ")
-        reader.push_function(of.item, &buf)
+        mir_text.push_name(reader, rest, of.work.item, &buf)
         buf.write_format(f"\t{of.why}\n")
     }
     swap(&reader.heads, &rest.checked_program.heads)
@@ -109,8 +114,14 @@ fn time(io: Io, path: Str) {
     made.lower(p, s, &l)
     let open = made.open.len()
     // Rust lowers only these too.
-    p.functions.clear()
-    for u in made.units { p.functions.push((u.item, u.body)) }
+    var works = List[Work].new()
+    var next = 0usize
+    for work in p.works {
+        if next == made.units.len() || made.units[next].item != work.item { continue }
+        next += 1
+        works.push(move work)
+    }
+    p.works = move works
     for _ in 0..7 {
         made.clear()
         let count = alloc_count()

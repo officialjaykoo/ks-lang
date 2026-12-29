@@ -11,13 +11,40 @@ use mir.form.ConstKind
 use mir.form.Lists
 use mir.form.Op
 use mir.form.Unit
+use mir.program.InnerKind
+use mir.program.Program
 use parse.files
 use parse.files.File
 use parse.tree.NONE
 use parse.tree.Part
 use type_text.Reader
 
-pub fn push(reader: Reader, file: File, part: Part, start: u64, b: Body, l: Lists, u: Unit, inout buf: String) {
+// The name of a function: `kernel PATH of NAME` and `join PATH of NAME` for a `par for`, whose numbers are those of the kernels that it is in and
+// its own in that.
+pub fn push_name(reader: Reader, p: Program, id: u32, inout buf: String) {
+    if id & form.INNER != 0 {
+        let of = p.inner(id & !form.INNER)
+        buf.push_str(if of.kind == InnerKind.Kernel { "kernel " } else { "join " })
+        push_path(p, id & !form.INNER, &buf)
+        buf.push_str(" of ")
+        return reader.push_function(of.item, &buf)
+    }
+    if reader.heads.pool.item(id).kind == Kind.Closure { reader.push_text(id, &buf) } else { reader.push_function(id, &buf) }
+}
+
+fn push_path(p: Program, inner: u32, inout buf: String) {
+    let of = p.inner(inner)
+    if of.kernel != NONE {
+        push_path(p, of.kernel, &buf)
+        buf.push('.')
+    }
+    // Sema can look at a loop twice.
+    var number = 0u32
+    for i in 0..of.number { if p.inner(inner - 2 * (of.number - i)).node != NONE { number += 1 } }
+    buf.write_format(f"{number}")
+}
+
+pub fn push(reader: Reader, p: Program, file: File, part: Part, start: u64, b: Body, l: Lists, u: Unit, inout buf: String) {
     buf.push_str("types")
     for i in 0..u.types.count {
         buf.push('\t')
@@ -26,7 +53,7 @@ pub fn push(reader: Reader, file: File, part: Part, start: u64, b: Body, l: List
     buf.push_str("\nfunctions")
     for i in 0..u.functions.count {
         buf.push('\t')
-        reader.push_function(l.function(u, i), &buf)
+        push_name(reader, p, l.function(u, i), &buf)
     }
     buf.push_str("\nlocals")
     for i in 0..u.locals.count {
@@ -79,6 +106,7 @@ fn push_constant(reader: Reader, file: File, part: Part, b: Body, l: Lists, u: U
         ConstKind.Bool => buf.write_format(f" b{of.low}"),
         ConstKind.Char => buf.write_format(f" c{of.low}"),
         ConstKind.Text => push_str(files.text_at(file, part, b.node(of.low.wrapping_to_u32()).last), &buf),
+        ConstKind.Reason => push_str(form.REASONS[checked of.low.to_usize()], &buf),
         ConstKind.Value => push_value(reader, of.low.wrapping_to_u32(), &buf),
         ConstKind.Function => buf.write_format(f" F{of.low}"),
         ConstKind.Make => {

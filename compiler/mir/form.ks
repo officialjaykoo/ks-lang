@@ -23,6 +23,7 @@ pub enum Op {
     Len, // place, place of a list, slice or array
     AtMost, // place, [n, values], [the `i128` in 4 parts, n factors in 4 parts each]: whether the sum of `factor * value` is at most that
     Address, // place, place: a pointer to the second one
+    Box, // place, closure: on the heap
     Lend, // local, place: until it is lent again, the local is another name for it
     // The value in a place ends: its own `drop` runs, if its type has one, and then all its parts end.
     Drop, // place
@@ -40,6 +41,12 @@ pub enum Op {
     Call, // place or NONE, function, [block behind it, n, arguments]
     // One that only the compiler knows, by its name.
     CallBuiltin, // place or NONE, name, [block behind it, `Tuple` of its types, n, arguments]
+    CallBoxed, // place or NONE, value of a box with a closure, [block behind it, n, arguments]
+    // Runs a closure on what is in a view, an `Rc`, or at the address that a `Pool` or `RegionBox` has.
+    Inside, // place or NONE, value, [block behind it, how, function that it calls first or NONE, closure function, closure]
+    Spawn, // place or NONE, scope or group or NONE for a thread, [block behind it, closure function, closure]
+    // The threads run the kernel on parts of the range, and join the results with a function.
+    ParFor, // place or NONE, function of the kernel, [block behind it, function that joins or NONE, start, end, grain or NONE, first value or NONE, n, captures]
     Return,
     Stop, // constant or NONE: the reason. The program ends
     Unreachable,
@@ -64,6 +71,21 @@ pub comptime let CHECKED: u8 = 2
 // This way of a `Switch` is taken rarely.
 pub comptime let COLD_TRUE: u8 = 4
 pub comptime let COLD_FALSE: u8 = 8
+
+// The compiler made the range, and it is right.
+pub comptime let IS_SURE: u8 = 16
+
+// How `Inside` gets there: `with_ref` and `with_mut`; those of a `Pool` and `get_mut`, which give nothing if the value is gone or another one
+// has it too; and `make_mut`, which makes a copy then.
+pub comptime let LOOKS: u32 = 0
+pub comptime let GETS: u32 = 1
+pub comptime let MAKES: u32 = 2
+
+// Why the program stops where the compiler wrote the check: see `ConstKind.Reason`.
+pub comptime let REASONS: Array[Str, 3] = ["the size of a chunk is 0", "an offset is above the next one", "the last offset is above the length"]
+
+// The number of a function that has no `FnItem`: this, and its place in `Program.inners`. That of a closure is its type.
+pub comptime let INNER: u32 = 0x8000_0000
 
 // The two highest bits of an operand.
 pub comptime let KIND: u32 = 0xC000_0000
@@ -97,6 +119,8 @@ pub enum Step {
     Index, // local
     // The program says `checked` in front of it.
     CheckedIndex, // local
+    // The compiler made it, and it is right.
+    SureIndex, // local
     // To the parts of a variant of an `enum`, which only a `Field` behind it names.
     Variant, // number
     // From a pointer to what it points at.
@@ -119,6 +143,7 @@ pub enum ConstKind {
     Bool,
     Char,
     Text, // node of the literal
+    Reason, // number in `REASONS`
     Value, // id of a value in the pool
     Function, // number of the function
     Make, // [n, constants], number of the variant
@@ -192,10 +217,12 @@ pub type Lists {
 // One function. Block 0 is its start, and the blocks are in reverse postorder.
 @derive(Copy)
 pub type Unit {
-    // The `FnItem`, or the type that a unit without a body drops.
+    // The number of the function, or the type that a unit without a body drops.
     pub item: u32,
     // In `Bodies.bodies`, or `NONE`.
     pub body: u32,
+    // In `Program.inners`, for one that is inside of that body.
+    pub inner: u32,
     pub params: u32,
     pub ins: Range,
     pub blocks: Range,
@@ -284,6 +311,11 @@ impl Lists {
     }
 }
 
+// Whether the block behind it is the first of its numbers in `extra`.
+pub fn is_call(op: Op) -> bool {
+    op == Op.Call || op == Op.CallBuiltin || op == Op.CallBoxed || op == Op.Inside || op == Op.Spawn || op == Op.ParFor
+}
+
 pub fn is_end(op: Op) -> bool {
     match op {
         Op.Goto => true,
@@ -292,6 +324,10 @@ pub fn is_end(op: Op) -> bool {
         Op.Check => true,
         Op.Call => true,
         Op.CallBuiltin => true,
+        Op.CallBoxed => true,
+        Op.Inside => true,
+        Op.Spawn => true,
+        Op.ParFor => true,
         Op.Return => true,
         Op.Stop => true,
         Op.Unreachable => true,
@@ -307,6 +343,10 @@ pub fn target_count(extra: Slice[u32], ins: Ins) -> u32 {
         Op.Check => 1,
         Op.Call => 1,
         Op.CallBuiltin => 1,
+        Op.CallBoxed => 1,
+        Op.Inside => 1,
+        Op.Spawn => 1,
+        Op.ParFor => 1,
         Op.Switch => 2,
         _ => 0,
     }
