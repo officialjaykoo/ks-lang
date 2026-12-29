@@ -241,7 +241,10 @@ impl Prover {
 
     // The lengths and `usize` fields in one value, which has the type `ty`, are those in another one.
     fn same_lengths(inout self, p: Program, to: u32, to_way: u32, from: u32, from_way: u32, ty: u32, block: u32) {
-        if to == from || self.l.has(to, locals.IS_SHARED) || self.l.has(from, locals.IS_SHARED) { return }
+        if to != from && !self.l.has(to, locals.IS_SHARED) && !self.l.has(from, locals.IS_SHARED) { self.copy_lengths(p, to, to_way, from, from_way, ty, block) }
+    }
+
+    pub fn copy_lengths(inout self, p: Program, to: u32, to_way: u32, from: u32, from_way: u32, ty: u32, block: u32) {
         if ty == types.STR || locals.has_len(p, ty) {
             let (x, y) = (self.t.term(terms.LEN, to, to_way), self.t.term(terms.LEN, from, from_way))
             let reason = self.assigned(block)

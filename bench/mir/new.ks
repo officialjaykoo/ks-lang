@@ -2,10 +2,12 @@
 //
 //     new lower PACK    the MIR of each program: `== PATH`, then for each function `fn NAME` with the lines of `mir_text.ks`, `open NAME`
 //                       with a tab and the reason, `goals NAME` with what the prover finds, or `same NAME` if it is as in the last program that has it. `unchecked` if sema leaves something open
+//     new alter PACK    damages each proof in many ways, and says how many of these the check of proofs finds: see `alter.ks`
 //     new time FILE     seven times: milliseconds to lower this program, and how often that asks for memory. Then how many
 //                       functions these are, how many are open and not in the time, and how many instructions they have, and then the
 //                       milliseconds that the prover takes for each, and its number of goals
 
+use alter.Alter
 use base.names
 use base.names.Names
 use check.hir.Body
@@ -106,10 +108,16 @@ let is_same = alone.units.len() == made.units.len() && alone.open.len() == made.
     let promises = Promises.of(p, s, reader.all)
     var goals = List[Goal].new()
     var ends = List[usize].new()
-    for (i, u) in made.units.iter().enumerate() {
+    prover.start_program(p, made.lists, made.units, summaries)
+    for i in 0..made.units.len() {
         if wrongs[checked i].is_empty() {
-            prover.prove_unit(p, s, made.lists, u, summaries, promises)
+            prover.prove_unit(p, s, made.lists, made.units, i.wrapping_to_u32(), summaries, promises)
             for of in prover.goals { goals.push(move of) }
+            prover.check_unit(p, made.lists, made.units[i], summaries)
+            match prover.wrongs.iter().next() {
+                Some((what, block)) => { wrongs.set(checked i, f"the check of proofs: {what} in block {block}".to_string()) }
+                None => {}
+            }
         }
         ends.push(goals.len())
     }
@@ -228,9 +236,10 @@ fn time(io: Io, path: Str) {
     var least = List[f64].filled(made.units.len(), 1.0e9)
     var goals = List[usize].filled(made.units.len(), 0)
     for _ in 0..7 {
-        for (i, u) in made.units.iter().enumerate() {
+        prover.start_program(p, made.lists, made.units, all_summaries)
+        for i in 0..made.units.len() {
             let start = io.now()
-            prover.prove_unit(p, s, made.lists, u, all_summaries, promises)
+            prover.prove_unit(p, s, made.lists, made.units, i.wrapping_to_u32(), all_summaries, promises)
             let took = io.now().since(start).as_nanos().to_f64() / 1000000.0
             if took < least[checked i] { least.set(checked i, took) }
             goals.set(checked i, prover.goals.len())
@@ -240,11 +249,46 @@ fn time(io: Io, path: Str) {
     for i in 0..made.units.len() { io.println(f"{least[checked i]}\t{goals[checked i]}") }
 }
 
+// All functions of the programs with their proofs, damaged one after the other.
+fn alter(io: Io, pack: Str) {
+    var all = Names.new()
+    let std = load_std(io, &all)
+    var s = Sources(std: std, program: loader.Program(modules: List.new(), errors: List.new()))
+    var l = Lowering.new()
+    var made = Made.new()
+    var prover = Prover.new()
+    var found = Alter.new()
+    for input in read_files(io, pack).unwrap().into_iter() {
+        s.program = loader.load(io, input.0.as_str(), input.1.copy(), &all)
+        var checked_program = program.check_program(s, all)
+        assert(checked_program.reports.is_empty())
+        hidden.add(&checked_program.heads, &checked_program.bodies, s)
+        let p = Program.of(move checked_program, s)
+        made.clear()
+        made.lower(p, s, &l, true)
+        let summaries = Summaries.of(p, made.lists, made.units)
+        let promises = Promises.of(p, s, all)
+        prover.start_program(p, made.lists, made.units, summaries)
+        for (i, u) in made.units.iter().enumerate() {
+            prover.prove_unit(p, s, made.lists, made.units, i.wrapping_to_u32(), summaries, promises)
+            // Not those of std.
+            if u.body == NONE || p.checked_program.heads.decls.module(p.checked_program.heads.decls.rows[checked p.checked_program.bodies.bodies[checked u.body.to_usize()].row.to_usize()]) == decls.STD { continue }
+            let name = f"{input.0} {i}".to_string()
+            found.unit(&prover, p, made.lists, u, summaries, name.as_str())
+        }
+    }
+    var buf = String.new()
+    found.show(&buf)
+    io.print(buf.as_str())
+    io.print(found.text.as_str())
+}
+
 fn main() {
     let io = BlockingIo.new()
     let args = io.args()
     assert(args.len() == 3)
     if args[1].as_str() == "time" { return time(io, args[2].as_str()) }
+    if args[1].as_str() == "alter" { return alter(io, args[2].as_str()) }
     assert(args[1].as_str() == "lower")
     var all = Names.new()
     let std = load_std(io, &all)

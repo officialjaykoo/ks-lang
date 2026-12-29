@@ -20,6 +20,7 @@ use mir.summaries
 use mir.summaries.Summaries
 use parse.files
 use parse.tree.NONE
+use prove.entry.required_body
 use prove.places
 use prove.promises
 use prove.promises.Effect
@@ -65,6 +66,14 @@ pub type Way {
     pub has_index: bool,
 }
 
+// A parameter that is the same number or `bool` wherever its unit is started.
+@derive(Copy)
+pub type Given {
+    pub local: u32,
+    pub is_flag: bool,
+    pub value: i128,
+}
+
 @derive(Copy)
 type PathStep {
     step: Step,
@@ -83,6 +92,10 @@ pub type Locals {
     pub kinds: List[u8],
     // By number of a function.
     pub promises: List[Promise],
+    // The number of its body if it `requires` something, or `NONE`.
+    pub requires: List[u32],
+    // Set before `start`.
+    pub given: List[Given],
     // The locals that are another name of a place, and that.
     pub lent: List[(u32, u32)],
     // The pointers that only a `par for` gets, and the place that they point to.
@@ -133,7 +146,7 @@ pub fn is_index(step: Step) -> bool {
 
 impl Locals {
     pub fn new() -> Locals {
-        Locals(marks: List.new(), types: List.new(), constants: List.new(), ways: List.new(), numbers: List.new(), kinds: List.new(), promises: List.new(), lent: List.new(), captured: List.new(), changes: List.new(), steps: List.new(), writes: List.new(), values: List.new(), places: List.new())
+        Locals(marks: List.new(), types: List.new(), constants: List.new(), ways: List.new(), numbers: List.new(), kinds: List.new(), promises: List.new(), requires: List.new(), given: List.new(), lent: List.new(), captured: List.new(), changes: List.new(), steps: List.new(), writes: List.new(), values: List.new(), places: List.new())
     }
 
     pub fn has(self, local: u32, mark: u32) -> bool {
@@ -156,6 +169,7 @@ impl Locals {
         self.lent.clear()
         self.captured.clear()
         self.promises.clear()
+        self.requires.clear()
         for i in 0..u.locals.count {
             let of = m.local(u, i)
             let ty = m.ty(u, of.ty)
@@ -186,6 +200,7 @@ impl Locals {
             // Not one that is inside of another one.
             let is_item = id & form.INNER == 0 && p.kind(id) == Kind.FnItem
             self.promises.push(if is_item { all.get(p.checked_program.heads.pool.item(id).a) } else { promises.NO_PROMISE })
+            self.requires.push(if is_item { required_body(p, id) } else { NONE })
         }
         self.read_constants(p, s, m, u)
         self.find_captured(p, m, u)
@@ -336,7 +351,14 @@ impl Locals {
             // No chain of copies is longer than this.
             for _ in 0..u.locals.count {
                 let value = self.values[checked at.to_usize()]
-                if self.writes[checked at.to_usize()] != 1 || value == NONE { break }
+                if self.writes[checked at.to_usize()] != 1 { break }
+                for k in 0..self.given.len() {
+                    let of = self.given[k]
+                    if of.local != at || of.is_flag { continue }
+                    self.constants[checked i.to_usize()] = of.value
+                    let _ = self.mark(i, IS_CONSTANT)
+                }
+                if value == NONE { break }
                 if form.kind_of(value) != form.CONST {
                     at = places.whole(m, u, value)
                     if at == NONE { break }

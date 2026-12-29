@@ -27,6 +27,10 @@ pub enum Why {
     Sign,
     // The step, multiplied with the local whose number is in place of the block.
     Times,
+    // The function requires it, so its callers prove it.
+    Requires,
+    // It holds about the parameters of a kernel or closure wherever that is started or made.
+    Outside,
     // Added up from the steps, before something in them changed.
     Sum,
 }

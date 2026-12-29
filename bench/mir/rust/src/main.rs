@@ -70,8 +70,10 @@ fn parts_of(text: &str) -> HashMap<&str, Texts<'_>> {
             for part in parts {
                 let words: Vec<&str> = part.split(' ').collect();
                 let number = |i: usize| words[i].parse::<usize>().expect("a number");
-                let kind = ["Index", "Range", "Lanes", "Divisor"].iter().position(|k| *k == words[2]).expect("a kind");
-                *found.entry((number(0), number(1), ["index", "slice", "lanes", "divide"][kind], number(3))).or_insert(true) &= number(4) == 1;
+                let kind = ["Index", "Range", "Lanes", "Divisor", "Check", "Call"].iter().position(|k| *k == words[2]).expect("a kind");
+                // A call counts as one: Rust proves each part of the condition as a whole.
+                let which = if words[2] == "Call" { 0 } else { number(3) };
+                *found.entry((number(0), number(1), ["index", "slice", "lanes", "divide", "check", "call"][kind], which)).or_insert(true) &= number(4) == 1;
             }
             of.goals.push((name, found));
         } else if let Some(line) = line.strip_prefix("open ") {
@@ -202,8 +204,9 @@ fn goals(body: &MirBody) -> BTreeMap<Goal, &'static str> {
     all
 }
 
-/// Whether the prover finds each of its goals in a body. The worst counts if one is in several blocks.
-fn proven(body: &MirBody) -> BTreeMap<Goal, bool> {
+/// Whether the prover finds each of its goals in a body, where `calls` are those that miss something. The worst counts if one is in
+/// several blocks. A check in front of a call is gone if it is proven.
+fn proven(hir: &HirModule, body: &MirBody, calls: &[ks_syntax::Span]) -> BTreeMap<Goal, bool> {
     let mut all: BTreeMap<Goal, bool> = BTreeMap::new();
     let mut add = |span: ks_syntax::Span, kind, number, why: Option<Why>| {
         if matches!(why, None | Some(Why::Proof(_))) {
@@ -236,10 +239,22 @@ fn proven(body: &MirBody) -> BTreeMap<Goal, bool> {
                 {
                     add(s.span, "divide", 0, *nonzero);
                 }
+                StatementKind::Assign(p, _) if body.call_checks.contains_key(&p.local) => {
+                    let check = body.call_checks[&p.local];
+                    let before: usize = hir.requires[&check.callee][..check.requires].iter().map(|r| r.facts.len()).sum();
+                    let is_gone = matches!(body.blocks[b].terminator.as_ref().map(|t| &t.kind), Some(TerminatorKind::Goto { .. }));
+                    add(s.span, "check", before + check.fact, is_gone.then_some(Why::Proof(0)));
+                }
                 StatementKind::Assign(_, Rvalue::Slice { unchecked, .. }) => add(s.span, "slice", 0, *unchecked),
                 StatementKind::Assign(_, Rvalue::SimdLoad { unchecked, .. }) | StatementKind::SimdStore { unchecked, .. } => add(s.span, "lanes", 0, *unchecked),
                 _ => {}
             }
+        }
+        if let Some(t) = &body.blocks[b].terminator
+            && let TerminatorKind::Call { callee: MirCallee::Fn(f), .. } = &t.kind
+            && hir.requires.contains_key(f)
+        {
+            add(t.span, "call", 0, (!calls.contains(&t.span)).then_some(Why::Proof(0)));
         }
     }
     all
@@ -248,15 +263,15 @@ fn proven(body: &MirBody) -> BTreeMap<Goal, bool> {
 /// What the KS prover says, against the Rust one on the same bodies: with what the jobs up to LEVEL have, that has to be the same. `later N` is a
 /// goal that only a later job proves, `early` one that KS has before that, `more` one that Rust does not prove at all, and `missing` one
 /// that KS should have.
-const LEVEL: u8 = 15;
+const LEVEL: u8 = 16;
 
-fn compare_provers(hir: &HirModule, names: &Names, of: &Texts, made: &HashMap<usize, MirBody>, full: &[MirBody], out: &mut String) -> Result<(), String> {
+fn compare_provers(hir: &HirModule, names: &Names, of: &Texts, made: &HashMap<usize, MirBody>, full: &ks_mir::lower::Proven, out: &mut String) -> Result<(), String> {
     let at = |level: u8| lower_module_bodies(hir, &|id| made.get(&id).cloned(), level);
     let now = at(LEVEL)?;
-    let mut later: Vec<(u8, Vec<MirBody>)> = Vec::new();
+    let mut later: Vec<(u8, ks_mir::lower::Proven)> = Vec::new();
     for (name, ks) in &of.goals {
         let Some(id) = names.functions.get(*name).filter(|id| made.contains_key(id)) else { continue };
-        let (rust, all) = (proven(&now[*id]), proven(&full[*id]));
+        let (rust, all) = (proven(hir, &now.0[*id], &now.1[*id]), proven(hir, &full.0[*id], &full.1[*id]));
         writeln!(out, "prover\t{name}\t{} {}", ks.values().filter(|is| **is).count(), ks.len()).expect("a string takes all");
         for goal in ks.keys().chain(rust.keys()).collect::<std::collections::BTreeSet<_>>() {
             let what = match (ks.get(goal), rust.get(goal), all.get(goal)) {
@@ -266,13 +281,15 @@ fn compare_provers(hir: &HirModule, names: &Names, of: &Texts, made: &HashMap<us
                     (false, true, _) => "missing".to_string(),
                     (false, false, true) => {
                         if later.is_empty() {
-                            later = (LEVEL + 1..=16).map(|l| at(l).map(|b| (l, b))).collect::<Result<_, _>>()?;
+                            later = (LEVEL + 1..=17).map(|l| at(l).map(|b| (l, b))).collect::<Result<_, _>>()?;
                         }
-                        let job = later.iter().find(|(_, b)| proven(&b[*id]).get(goal) == Some(&true)).map_or(17, |l| l.0);
+                        let job = later.iter().find(|(_, b)| proven(hir, &b.0[*id], &b.1[*id]).get(goal) == Some(&true)).map_or(17, |l| l.0);
                         format!("later {job}")
                     }
                     _ => continue,
                 },
+                // All of it is checked in front of the call.
+                (None, Some(true), _) if goal.2 == "call" => continue,
                 (a, b, _) => format!("alone {a:?} {b:?}"),
             };
             writeln!(out, "{}\t{name}\t{} {} at {}..{}", what.replacen(' ', "-", 1), goal.2, goal.3, goal.0, goal.1).expect("a string takes all");
@@ -387,16 +404,16 @@ fn compare(path: &str, src: &str, texts: &HashMap<&str, Texts>) -> String {
     let by_id: HashMap<usize, &String> = names.functions.iter().map(|(name, id)| (*id, name)).collect();
     for id in made.keys() {
         let name = by_id[id];
-        if let Some(why) = wrong_order(&hir, &names, name.starts_with("kernel "), &made[id], &plain[*id]) {
+        if let Some(why) = wrong_order(&hir, &names, name.starts_with("kernel "), &made[id], &plain.0[*id]) {
             writeln!(out, "order\t{name}\t{why}").expect("a string takes all");
         }
-        let (a, b) = (goals(&ours[*id]), goals(&plain[*id]));
+        let (a, b) = (goals(&ours.0[*id]), goals(&plain.0[*id]));
         writeln!(out, "fn\t{name}\t{}", b.len()).expect("a string takes all");
         for goal in a.keys().chain(b.keys()).collect::<std::collections::BTreeSet<_>>() {
             let (x, y) = (a.get(goal).unwrap_or(&"none"), b.get(goal).unwrap_or(&"none"));
             // In front of a `par for` and in its kernel, the compiler makes accesses that are right, and each compiler does this in its way.
             let is_own = (*x, *y) == ("none", "proven") || (*x, *y) == ("proven", "none");
-            if x != y && !(is_own && has_loop(&ours[*id], name)) {
+            if x != y && !(is_own && has_loop(&ours.0[*id], name)) {
                 writeln!(out, "goal\t{name}\t{} {} at {}..{}: {x}, and in Rust {y}", goal.2, goal.3, goal.0, goal.1).expect("a string takes all");
             }
         }
@@ -404,7 +421,7 @@ fn compare(path: &str, src: &str, texts: &HashMap<&str, Texts>) -> String {
     if let Err(why) = compare_provers(&hir, &names, of, &made, &ours, &mut out) {
         writeln!(out, "wrong\t-\t{why}").expect("a string takes all");
     }
-    compare_summaries(&hir, &names, of, plain, &mut out);
+    compare_summaries(&hir, &names, of, plain.0, &mut out);
     out
 }
 
@@ -445,7 +462,7 @@ fn has_loop(body: &MirBody, name: &str) -> bool {
     name.starts_with("kernel ") || body.blocks.iter().any(is_loop)
 }
 
-fn lower_module_bodies(hir: &HirModule, made: ks_mir::lower::Made<'_>, level: u8) -> Result<Vec<MirBody>, String> {
+fn lower_module_bodies(hir: &HirModule, made: ks_mir::lower::Made<'_>, level: u8) -> Result<ks_mir::lower::Proven, String> {
     let run = || ks_mir::lower::proven_bodies(hir, made, level).map_err(|e| e.to_string());
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).unwrap_or_else(|_| Err("the Rust prover stopped".into()))
 }

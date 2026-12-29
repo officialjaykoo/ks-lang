@@ -105,8 +105,8 @@ impl Lowering {
             var value = form.COPY | place
             if p.has(of.ty, known.IS_AGGREGATE) {
                 let ty = p.pointer(of.ty, of.flags & hir.IS_VAR != 0)
-                let pointer = self.pointer_to(place)
-                value = if pointer != NONE && self.type_of(pointer) == ty { form.COPY | pointer } else { self.made_by(p, Op.Address, 0, place, NONE, ty, from) }
+                // Also of what a closure has as a pointer: the prover looks at what is named here.
+                value = self.made_by(p, Op.Address, 0, place, NONE, ty, from)
             } else if init_writes { value = self.hold_now(p, value, from) }
             self.waiting.push(value)
         }
@@ -328,7 +328,9 @@ impl Lowering {
         }
         let value = self.block_value(p, f, b, root)
         if of.ty != NONE && !self.has_ended {
-            self.push(Op.Use, 0, held, value, NONE, root)
+            // An index in the value is checked here, so this is where the program stops.
+            let last = b.number(b.node(root).a)
+            self.push(Op.Use, 0, held, value, NONE, if last == NONE { root } else { last })
             self.join_value(p, outer, l, sum, form.COPY | held, root)
         }
         let _ = self.around.pop()

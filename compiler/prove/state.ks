@@ -226,22 +226,22 @@ impl Store {
         self.facts[checked of.first.to_usize()..of.first.to_usize() + of.count.to_usize()]
     }
 
-    fn when_of(self, number: u32) -> Slice[When] {
+    pub fn when_of(self, number: u32) -> Slice[When] {
         let of = self.saved[checked number.to_usize()].when
         self.when[checked of.first.to_usize()..of.first.to_usize() + of.count.to_usize()]
     }
 
-    fn known_of(self, number: u32) -> Slice[u32] {
+    pub fn known_of(self, number: u32) -> Slice[u32] {
         let of = self.saved[checked number.to_usize()].known
         self.known[checked of.first.to_usize()..of.first.to_usize() + of.count.to_usize()]
     }
 
-    fn open_of(self, number: u32) -> Slice[Open] {
+    pub fn open_of(self, number: u32) -> Slice[Open] {
         let of = self.saved[checked number.to_usize()].open
         self.open[checked of.first.to_usize()..of.first.to_usize() + of.count.to_usize()]
     }
 
-    fn same_of(self, number: u32) -> Slice[Same] {
+    pub fn same_of(self, number: u32) -> Slice[Same] {
         let of = self.saved[checked number.to_usize()].same
         self.same[checked of.first.to_usize()..of.first.to_usize() + of.count.to_usize()]
     }
@@ -275,7 +275,7 @@ pub fn find(t: Terms, facts: Slice[Known], sum: u32) -> (usize, bool) {
     (low, false)
 }
 
-fn find_when(t: Terms, when: Slice[When], flag: u32, sum: u32) -> (usize, bool) {
+pub fn find_when(t: Terms, when: Slice[When], flag: u32, sum: u32) -> (usize, bool) {
     var (low, high) = (0usize, when.len())
     while low < high {
         let middle = low + (high - low) / 2
@@ -287,15 +287,15 @@ fn find_when(t: Terms, when: Slice[When], flag: u32, sum: u32) -> (usize, bool) 
     (low, false)
 }
 
-fn has_flag(known: Slice[u32], flag: u32) -> bool {
+pub fn has_flag(known: Slice[u32], flag: u32) -> bool {
     known.iter().any(fn(of) => of == flag)
 }
 
-fn is_same_open(a: Open, b: Open) -> bool {
+pub fn is_same_open(a: Open, b: Open) -> bool {
     a.term == b.term && a.minus == b.minus && a.a == b.a && a.b == b.b
 }
 
-fn is_same(a: Same, b: Same) -> bool {
+pub fn is_same(a: Same, b: Same) -> bool {
     a.term == b.term && a.op == b.op && a.ty == b.ty && a.a == b.a && a.b == b.b
 }
 

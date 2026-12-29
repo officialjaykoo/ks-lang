@@ -142,7 +142,8 @@ impl Prover {
             if (ins.op != Op.Mul && ins.op != Op.Div) || multiplies || self.place_term(m, u, ins.a) == NONE { continue }
             if self.factor_of(m, u, ins.c) != NONE && self.number(m, u, ins.b).is_some() { multiplies = true }
         }
-        if !multiplies { return }
+        let is_given = self.gives_products()
+        if !multiplies && !is_given { return }
         // The ones that get their value once, and not in a loop.
         var once = List[bool].new()
         for i in 0..u.locals.count { once.push(i > 0 && i <= u.params && self.l.writes[checked i.to_usize()] == 1) }
@@ -171,7 +172,7 @@ impl Prover {
             self.t.push_root(at, exprs.is_signed(ty))
         }
         self.find_sums(p, m, u)
-        if !self.needs_products(m, u) { self.t.clear_roots() }
+        if !is_given && !self.needs_products(m, u) { self.t.clear_roots() }
     }
 
     // Whether all blocks that run again are in a loop with one start.
@@ -292,7 +293,7 @@ impl Prover {
 
     // Learns those of `find_sums` that hold on the way to the block. True if there are any.
     pub fn learn_sums(inout self, p: Program, block: u32) -> bool {
-        var is_new = false
+        self.agreed.clear()
         for i in 0..self.sums.len() {
             let (at, fact) = self.sums[checked i]
             if at != block || self.now.has(self.t, fact) { continue }
@@ -300,9 +301,9 @@ impl Prover {
             if !self.prove(p, fact) { continue }
             let reason = self.why.reason(Why.Sum, 0, first)
             self.learn(fact, reason)
-            is_new = true
+            self.agreed.push((fact, reason))
         }
-        is_new
+        !self.agreed.is_empty()
     }
 
     // Puts behind `next` what is left of the facts about products with `x` after it stepped up by `by`, without overflow, and nothing else

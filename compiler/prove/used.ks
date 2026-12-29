@@ -8,7 +8,9 @@ use mir.form.Ins
 use mir.form.Lists
 use mir.form.Op
 use mir.form.Unit
+use mir.program.Program
 use parse.tree.NONE
+use prove.entry.required_body
 use prove.locals
 use prove.locals.IS_FLAG
 use prove.locals.IS_TRACKED
@@ -52,9 +54,14 @@ impl Prover {
         local != NONE && self.l.has(local, IS_USED)
     }
 
+    fn mark_all(inout self, m: Lists, u: Unit, at: u32) {
+        for operand in m.list(u, at) { let _ = self.mark(m, u, operand, IS_USED) }
+    }
+
     // What accesses need, and what decides a branch. Then what these come from and are compared with.
-    pub fn find_used(inout self, m: Lists, u: Unit) {
+    pub fn find_used(inout self, p: Program, m: Lists, u: Unit) {
         self.links.clear()
+        if !self.given.is_empty() || (u.inner == NONE && u.body != NONE && required_body(p, u.item) != NONE) { for i in 1..u.params + 1 { let _ = self.l.mark(i, IS_USED) } }
         // The steps that a place in the function has.
         for i in 0..u.places.count {
             var at = m.place(u, i).path
@@ -90,7 +97,7 @@ impl Prover {
                 }
                 Op.Call => {
                     let promise = self.l.promises[checked ins.b.to_usize()]
-                    if promise.effect == Effect.Filled { for operand in m.list(u, places.arguments(ins)) { let _ = self.mark(m, u, operand, IS_USED) } }
+                    if promise.effect == Effect.Filled || self.l.requires[checked ins.b.to_usize()] != NONE { self.mark_all(m, u, places.arguments(ins)) }
                     // Lengths can be compared with each other, so all of them count.
                     if promise.measure != Measure.No && !promise.is_empty && ins.a != NONE { let _ = self.mark(m, u, form.COPY | ins.a, IS_USED) }
                     if promise.op != Op.Use { self.links.push(i) }

@@ -1,7 +1,8 @@
 // The prover: what is known at each point of a function, and which accesses that shows to be in bounds.
 //
 //     var f = Prover.new()
-//     f.prove(p, s, m, u, summaries, promises)
+//     f.start_program(p, m, units, summaries)
+//     f.prove_unit(p, s, m, units, i, summaries, promises) // in the order of the units
 //     for goal in f.goals { … }
 //
 // A fact is a sum of terms that is at most a number (`terms.ks`). Facts come from conditions, copies, lengths, arithmetic and accesses that
@@ -24,6 +25,11 @@ use parse.tree.NONE
 use prove.arithmetic
 use prove.calls
 use prove.conditions
+use prove.check_proofs
+use prove.check_proofs.Learned
+use prove.check_proofs.Wrong
+use prove.entry
+use prove.entry.Passed
 use prove.locals
 use prove.locals.Locals
 use prove.loops
@@ -62,17 +68,30 @@ pub enum GoalKind {
     // All lanes are in the list.
     Lanes,
     Divisor,
+    // What a call `requires`: a check in front of it, which goes away if it is proven, or without one.
+    Check,
+    Call,
 }
 
 @derive(Copy)
 pub type Goal {
     pub kind: GoalKind,
-    // The instruction, and which index of it.
+    // The instruction, and which index of it, or which fact of what a function requires.
     pub ins: u32,
     pub number: u32,
     pub is_proven: bool,
     // The program checks it when it runs.
     pub is_checked: bool,
+    // In `Prover.proofs`.
+    pub first: u32,
+    pub count: u32,
+}
+
+// A fact that a goal needs, and the reason with the steps that add up to it.
+@derive(Copy)
+pub type Proof {
+    pub fact: Fact,
+    pub reason: u32,
 }
 
 // An index in a place, and what holds if it is in bounds.
@@ -111,6 +130,11 @@ pub type Prover {
     pub store: Store,
     pub live: Live,
     pub goals: List[Goal],
+    pub proofs: List[Proof],
+    // What holds at the start of the function, in `store`, and for `entry.ks` what the units around it say about its parameters.
+    pub first: u32,
+    pub given: List[Fact],
+    pub passed: Passed,
     // What is left of `MAX_WORK`.
     pub work: usize,
     // By place: the term of its value plus 2, 1 if it has none, and 0 if nobody asked.
@@ -147,13 +171,22 @@ pub type Prover {
     // For `products.ks`: what may hold about products at the start of a loop.
     pub sums: List[(u32, Fact)],
     pub q: Search,
+    // What `enter` learned on the ways to each block, where that is, and for each way of now its place in `outs` and in `ways`.
+    pub learned: List[Learned],
+    pub learned_at: List[(u32, u32)],
+    pub ways_in: List[(u32, u32)],
+    // For `check_proofs.ks`.
+    pub is_checking: bool,
+    pub checked_block: u32,
+    pub is_needed: List[bool],
+    pub wrongs: List[(Wrong, u32)],
 }
 
 impl Prover {
     pub fn new() -> Prover {
         Prover(
-            t: Terms.new(), why: Proofs.new(), l: Locals.new(), r: Looks.new(), o: Loops.new(), now: State.new(), store: Store.new(), live: Live(slots: List.new(), bits: List.new(), at: 0), goals: List.new(), work: 0, values: List.new(), spots: List.new(), indices: List.new(), largest: List.new(), has_largest: List.new(),
-            numbers: List.new(), number_of: List.new(), stamp: 0, edges: List.new(), least: List.new(), starts: List.new(), outs: List.new(), todo: List.new(), at_entry: List.new(), came: List.new(), again: List.new(), ways: List.new(), said: List.new(), agreed: List.new(), merged: List.new(), sets: List.new(), links: List.new(), inside: List.new(), next: List.new(), sums: List.new(), q: Search.new(),
+            t: Terms.new(), why: Proofs.new(), l: Locals.new(), r: Looks.new(), o: Loops.new(), now: State.new(), store: Store.new(), live: Live(slots: List.new(), bits: List.new(), at: 0), goals: List.new(), proofs: List.new(), first: 0, given: List.new(), passed: Passed.new(), work: 0, values: List.new(), spots: List.new(), indices: List.new(), largest: List.new(), has_largest: List.new(),
+            numbers: List.new(), number_of: List.new(), stamp: 0, edges: List.new(), least: List.new(), starts: List.new(), outs: List.new(), todo: List.new(), at_entry: List.new(), came: List.new(), again: List.new(), ways: List.new(), said: List.new(), agreed: List.new(), merged: List.new(), sets: List.new(), links: List.new(), inside: List.new(), next: List.new(), sums: List.new(), q: Search.new(), learned: List.new(), learned_at: List.new(), ways_in: List.new(), is_checking: false, checked_block: 0, is_needed: List.new(), wrongs: List.new(),
         )
     }
 
@@ -163,6 +196,10 @@ impl Prover {
         self.now.clear()
         self.store.clear()
         self.goals.clear()
+        self.at_entry.clear()
+        self.is_checking = false
+        self.proofs.clear()
+        self.given.clear()
         self.q.clear()
         self.values.clear()
         self.spots.clear()
@@ -321,6 +358,13 @@ impl Prover {
 
     // Whether the facts of now add up to the goal. The steps are behind each other in `why.found`, which is as before if they do not.
     pub fn prove(inout self, p: Program, goal: Fact) -> bool {
+        let first = self.why.found.len()
+        let found = self.try_once(p, goal)
+        if found && self.is_checking { self.check_found(p, goal, first) }
+        found
+    }
+
+    fn try_once(inout self, p: Program, goal: Fact) -> bool {
         if goal.sum == terms.NOTHING { return goal.max >= 0 }
         if self.t.is_simple(goal.sum) {
             if self.chain(p, goal) || self.sign(p, goal) { return true }
@@ -341,8 +385,15 @@ impl Prover {
     }
 
     fn prove_with(inout self, p: Program, goal: Fact, fuel: usize) -> bool {
+        let first = self.why.found.len()
+        let found = self.try_twice(p, goal, fuel)
+        if found && self.is_checking { self.check_found(p, goal, first) }
+        found
+    }
+
+    fn try_twice(inout self, p: Program, goal: Fact, fuel: usize) -> bool {
         if goal.sum == terms.NOTHING { return goal.max >= 0 }
-        if self.prove(p, goal) { return true }
+        if self.try_once(p, goal) { return true }
         // Temporary values come late, and lead to a product that the others are compared with.
         if self.t.has_products() { return self.search(p, goal, true, fuel) }
         if self.now.others == 0 { return false }

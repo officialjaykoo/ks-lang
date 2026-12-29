@@ -142,6 +142,11 @@ impl Terms {
         self.signed.push(is_signed)
     }
 
+    pub fn truncate_roots(inout self, count: u32) {
+        self.roots.truncate(count.to_usize())
+        self.signed.truncate(count.to_usize())
+    }
+
     pub fn has_products(self) -> bool {
         !self.roots.is_empty()
     }

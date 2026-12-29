@@ -1,6 +1,6 @@
 # Design of MIR and the prover in `compiler/`
 
-A new design, not a port of `crates/ks_mir` (16,600 lines). What must be the same as in Rust: which programs the prover accepts, its errors, and what the program does. The form of MIR, the order of the passes and the numbers of blocks may differ. Jobs 1 to 13 are built, in `compiler/mir/` and `compiler/prove/`; the rest is a plan. It reads the typed code in `compiler/check/hir.ks`; `docs/design/ks-sema.md` says how that is made.
+A new design, not a port of `crates/ks_mir` (16,600 lines). What must be the same as in Rust: which programs the prover accepts, its errors, and what the program does. The form of MIR, the order of the passes and the numbers of blocks may differ. Jobs 1 to 16 are built, in `compiler/mir/` and `compiler/prove/`; the rest is a plan. It reads the typed code in `compiler/check/hir.ks`; `docs/design/ks-sema.md` says how that is made.
 
 ## Measured first
 
@@ -107,7 +107,7 @@ Left are, in this order: lower, `seal`, drops, constants of kernels; then summar
 
 **Large functions.** The work grows with blocks times facts. Four things keep it small: only locals that an index can depend on are followed (as in Rust); a dead local leaves the state at the end of the block; blocks are taken in reverse postorder with one bit each for "again"; and a function without goals is not looked at. Functions of the compiler have up to 3,514 blocks and 1,275 locals, and the largest one is a test of every job of the prover.
 
-**Checking proofs** is a file of its own that shares only the terms and the effect of one instruction with the search. It walks each block once and never searches, but for what Rust also lets it derive where ways meet. In Rust the check costs a third of the rest, and here it may cost no more than that.
+**Checking proofs** is a file of its own that shares only the terms and the effect of one instruction with the search. It walks each block once and never searches: what was derived where ways meet was written down with its steps. In Rust the check costs a third of the rest, and here it may cost no more than that.
 
 **Rejected: ABCD.** It walks a graph over an extended SSA form for one check at a time. That is less work, but it finds other proofs: facts under a flag, products and sums of three numbers have no place in its graph. It is an idea for after the freeze. Its question "only what a check needs" is in the set of locals that are followed.
 
@@ -175,7 +175,7 @@ The MIR itself is not compared: it is meant to be different. For each job: 1 for
 
 ## Jobs, about the size of those of sema
 
-Each ends with `python bench/mir/run.py compare`. Lines behind a dash are what is new. **Done: 1 to 15.**
+Each ends with `python bench/mir/run.py compare`. Lines behind a dash are what is new. **Done: 1 to 16.**
 
 1. Frame - lists of a unit, their text, the verifier for blocks and places; the Rust side writes the lines of comparison 1. Answers about types in one pass. One set of buffers.
 2. Lower 1 - numbers, variables, operators, calls, `if`, loops, `return`; `seal`; the order of locals.
@@ -238,15 +238,22 @@ To know before jobs 12 and 13:
 
 **After job 15:** 11,634 of 24,011 goals in 3,075 programs, none missing and none more. Left are 1,602 for job 16 and 4 for job 17.
 
+**After job 16:** 13,726 of 24,776 goals in 3,084 programs, none missing and none more; 4 are left for job 17. The check of proofs accepts all of them.
+
 How it is compared: `Cx::level` turns off the rules of later jobs in the Rust prover, which reads the functions of KS. `LEVEL` in `bench/mir/rust/src/main.rs` is the last job that is done: raise it with each. `run.py compare` writes `missing` (KS should have it), `early` and `extra` (KS must not have it) to `mir.txt`, and what a later job has to find to `mir-later.txt`. Level 17 also has `state_machine`, without which 4 goals in `json.ks` are lost: job 17 or `seal` has to bring it. In `bench/mir/programs/prove_*.ks` the name of a function says what the prover has to find: `yes_` all, `no_` nothing, `half_` half. `later_` becomes `yes_` in its job.
 
-To know before jobs 14 to 16:
-- A comparison in front of a `Check` always counts for pairs, also when the check itself is proven. Rust forgot that, and a checked call after a search did not compile (fixed in job 12).
-- `Lanes` says only that a small constant start does not get larger than the result. The rest is job 14. Nothing yet needs what `Select` and `AtMost` say: when these rules were broken on purpose, no program showed it. Jobs 14 and 16, which use them, have to do that again.
-- The same is true of two more places: what is forgotten at a `Lend`, and what `next_value` leaves out because the number has another name.
-- `a <= 2 * x + 1` is known after `x = a / 2`, but adding a fact more than once needs the search of job 15.
-- A state stays in `Store` until its function is done, so a second walk of job 14 adds to the memory of the largest functions.
-- The function of a closure stands behind `Inside`, `ParFor` or `Spawn`. What its captures are at that place is not given to it before job 16.
+**The check of proofs** is `compiler/prove/check_proofs.ks`. `run.py compare` runs it over every proof. `run.py alter` damages finished proofs of `prove_*.ks`, one place at a time: all 13,006 were found (a wrong bound, a step left out or taken twice, a step or a fact from another place, the proof of another goal, a reason of another rule). Of 16 rules of the search that were broken on purpose it found all 16.
+
+What it cannot see, because both sides share it: what an instruction does to the facts, what a goal has to say (`about`, `compared_fact`, the bounds of slices), what is given to a kernel or closure (`entry.ks`), summaries and promises of std, and which numbers are constant. Only the comparison with Rust and the small programs find a mistake there.
+
+To know before jobs 17 to 20:
+- A `Check` that is proven stays in the code. Its goal, of the kind `Check`, says that it goes away: Rust turns it into a `Goto` and solves again, KS solves once. Job 17 or `seal` has to remove it.
+- A fact that is checked right before a call is no goal of the call, also when that check is proven.
+- `goals`, `proofs` and `given` belong to the unit that was proven last. Whoever needs them later has to copy them.
+- Units have to be proven in order, as `Passed` gives a kernel or closure what holds where it starts. For threads (job 22) all units of a function stay together.
+- Some rules can be broken without any program showing it, as something else also guards them: the pointer and shared captures in `enter_closure` and `drop_changed`, `starts_at_zero`, the `inout` captures of kernels, constants that differ between two starts of one kernel, `keep_unchanged`, and the function in `is_checked_before`. Look at them again if what guards them changes.
+- Neither compiler follows an `i64` in a tuple (`let (i, sum) = (0i64, 0i64)`), nor a capture of a capture.
+- `bench/mir/programs/wrong_*.ks` have errors (E0046). Job 18 can use them for its messages.
 
 ## Questions for J
 

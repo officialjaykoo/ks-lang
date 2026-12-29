@@ -252,16 +252,20 @@ pub fn lower_and_verify(hir: &HirModule) -> Result<MirModule, MirError> {
     Ok(mir)
 }
 
+/// The bodies, and for each the calls that miss something.
+pub type Proven = (Vec<MirBody>, Vec<Vec<ks_syntax::Span>>);
+
 /// All bodies as they are when the prover is done, before loops are copied. For `bench/mir`, like `lower_module_with`; see `Cx::level`.
-pub fn proven_bodies(hir: &HirModule, made: Made<'_>, level: u8) -> Result<Vec<MirBody>, MirLowerError> {
+pub fn proven_bodies(hir: &HirModule, made: Made<'_>, level: u8) -> Result<Proven, MirLowerError> {
     let (mut bodies, _) = lower_bodies(hir, made, level)?;
     let kept = lengths::kept(bodies.iter(), Cx::new(hir));
     let cx = Cx { kept: Some(&kept), level, ..Cx::new(hir) };
-    par::visit_in_order(&mut bodies, cx, &|body| {
-        bounds::drop_checks(body, cx);
-        Ok::<_, MirLowerError>(())
+    let found = par::visit_in_order(&mut bodies, cx, &|body| {
+        Ok::<_, MirLowerError>((body.fn_id, bounds::drop_checks(body, cx).into_iter().map(|u| u.span).collect()))
     })?;
-    Ok(bodies)
+    let mut unproven = vec![Vec::new(); bodies.len()];
+    found.into_iter().for_each(|(id, spans)| unproven[id] = spans);
+    Ok((bodies, unproven))
 }
 
 /// The time to lower these functions on one thread, without the prover. For `bench/mir`.

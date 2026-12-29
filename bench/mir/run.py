@@ -7,6 +7,7 @@
                                         with more or not at all, and *later* waits for a job. `mir-later.txt` has those
     python bench/mir/run.py programs    makes the programs of `programs/` with the functions of KS and with those of Rust, by way of the
                                         Rust code generation, and compares what they print
+    python bench/mir/run.py alter       damages each proof of the programs `prove_*.ks` in many ways, and counts what the check of proofs finds
     python bench/mir/run.py time        milliseconds on one thread to lower those functions of `new.ks` with all of `compiler/` that KS can
                                         lower, and how often KS asks for memory. Then what is not in that: the questions about the program before, the functions
                                         that drop, and the summaries
@@ -38,7 +39,7 @@ def sema():
 
 def build(counts=False):
     os.makedirs(parser.OUT, exist_ok=True)
-    more = [os.path.join(HERE, p) for p in ('new.ks', 'mir_text.ks', 'same_unit.ks')] + [os.path.join(parser.HERE, 'lex', 'inputs.ks'), os.path.join(HERE, '..', 'sema', 'type_text.ks')]
+    more = [os.path.join(HERE, p) for p in ('new.ks', 'alter.ks', 'mir_text.ks', 'same_unit.ks')] + [os.path.join(parser.HERE, 'lex', 'inputs.ks'), os.path.join(HERE, '..', 'sema', 'type_text.ks')]
     folder = parser.gather('mir-new', os.path.join(parser.ROOT, 'compiler'), more)
     bench = os.path.join(parser.ROOT, 'bench')
     with ThreadPoolExecutor() as pool:
@@ -128,7 +129,8 @@ def compare():
 
 def programs():
     build()
-    texts = parser.read_all(parser.files('bench/mir/programs/*.ks'))
+    # Those with `wrong_` have errors.
+    texts = {path: text for path, text in parser.read_all(parser.files('bench/mir/programs/*.ks')).items() if '/wrong_' not in path}
     pack = parser.pack_file('mir', texts)
     text = parser.dump('mir-ks', pack, 'lower')
     folder = os.path.join(parser.OUT, 'mir-programs')
@@ -184,13 +186,23 @@ def time():
     print('requests for memory in each round: ' + ', '.join(line.split('\t')[1] for line in counts[:7]))
 
 
+def alter():
+    build()
+    pack = parser.pack_file('mir', parser.read_all(parser.files('bench/mir/programs/prove_*.ks')))
+    lines = open(parser.dump('mir-ks', pack, 'alter'), encoding='utf-8').read().splitlines()
+    for kind, made, caught in (line.split('\t') for line in lines if not line.startswith('not caught')):
+        print(f'{kind}: {int(caught):,} of {int(made):,} found')
+    with open(os.path.join(parser.OUT, 'mir-alter.txt'), 'w', encoding='utf-8') as out:
+        out.write('\n'.join(line for line in lines if line.startswith('not caught')))
+
+
 def show(c):
     return (f'{c["programs"]:,} programs, {c["fn"]:,} functions the same way, {c["open"]:,} open, {c["none"]:,} unknown; {c["goals"]:,} accesses and the like, '
             f'{c["goal"]:,} with another answer; {c["order"]:,} in another order, {c["wrong"]:,} wrong; {c["answers"]:,} answers in summaries, {c["less"]:,} say less than Rust knows and {c["more"]:,} more')
 
 
 if __name__ == '__main__':
-    commands = {'compare': compare, 'programs': programs, 'time': time}
+    commands = {'compare': compare, 'programs': programs, 'alter': alter, 'time': time}
     if len(sys.argv) != 2 or sys.argv[1] not in commands:
         sys.exit(__doc__)
     commands[sys.argv[1]]()
