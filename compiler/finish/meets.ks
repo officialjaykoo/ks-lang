@@ -20,6 +20,7 @@ use mir.form.Unit
 use mir.program.Program
 use parse.tree.NONE
 use prove.locals
+use prove.nests.block_of
 use prove.places
 use prove.prover.GoalKind
 use prove.prover.Prover
@@ -75,7 +76,7 @@ fn find(p: Program, m: Lists, u: Unit, inout prover: Prover, header: u32) -> Opt
     let up = step(m, u, &prover, low, Op.Add, header)
     if up == NONE { return None }
     let to_step = block_of(m, u, down)
-    for b in [test.b, block_of(m, u, up), to_step][..] { if !is_on_way(m, u, prover, b, back, header) { return None } }
+    for b in [test.b, block_of(m, u, up), to_step][..] { if !is_on_way(m, u, b, back, header) { return None } }
     // An access with `high` in each round, before that goes down.
     var len = NONE.to_i128()
     for goal in prover.goals {
@@ -83,7 +84,7 @@ fn find(p: Program, m: Lists, u: Unit, inout prover: Prover, header: u32) -> Opt
         let (local, path) = places.with_index(m, u, goal.ins, goal.number)
         if m.path(u, path).number != high { continue }
         let at = block_of(m, u, goal.ins)
-        if !prover.o.is_in(m, u, at, header) || !is_on_way(m, u, prover, at, to_step, header) { continue }
+        if !prover.o.is_in(m, u, at, header) || !is_on_way(m, u, at, to_step, header) { continue }
         let ty = locals.type_behind(p, m, u, m.path(u, path).before, prover.l.types[checked local.to_usize()])
         if p.kind(ty) == Kind.Array && locals.array_len(p, ty) < len { len = locals.array_len(p, ty) }
     }
@@ -122,13 +123,8 @@ fn starts_at_zero(m: Lists, u: Unit, inout prover: Prover, local: u32, block: u3
     false
 }
 
-fn block_of(m: Lists, u: Unit, at: u32) -> u32 {
-    for b in 0..u.blocks.count { if at >= m.block(u, b).first && at < m.block(u, b).end { return b } }
-    NONE
-}
-
 // Whether each way from the start of the loop to the block `to` goes through `by`.
-fn is_on_way(m: Lists, u: Unit, prover: Prover, by: u32, to: u32, header: u32) -> bool {
+fn is_on_way(m: Lists, u: Unit, by: u32, to: u32, header: u32) -> bool {
     if by == to || by == header { return true }
     if to == header { return false }
     var seen = List[u32].new()

@@ -102,7 +102,7 @@ pub fn lang_of(h: Heads, s: Sources, ty: u32) -> u32 {
     if item.kind == Kind.Declared { h.lang(s, item.a).0 } else { names.NO_NAME }
 }
 
-fn has(inout seen: List[u32], ty: u32) -> bool {
+pub fn has(inout seen: List[u32], ty: u32) -> bool {
     if seen.iter().any(fn(known) => known == ty) { return true }
     seen.push(ty)
     false

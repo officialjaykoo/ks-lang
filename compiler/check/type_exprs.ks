@@ -172,8 +172,8 @@ impl Heads {
             NodeKind.CFnType => self.function(s, file, at, node, Kind.CFnType, base),
             NodeKind.NameType => {
                 let of = self.known(s, file, at, id, if node.b == names.NO_NAME { node.a } else { node.b })?
-                if of != NONE { return if node.b == names.NO_NAME { Ok(of) } else { self.member(s, file, at, id, of, node.a) } }
-                self.named(s, file, at, id, node.a, node.b, base)
+                if of != NONE { return if node.b == names.NO_NAME { Ok(of) } else { self.member(s, at, id, of, node.a) } }
+                self.named(s, at, id, node.a, node.b, base)
             }
             NodeKind.AppType => {
                 let qualifier = file.tree.number(at.part, node.b)
@@ -197,7 +197,7 @@ impl Heads {
                     let arg = self.argument(s, file, at, file.tree.number(at.part, node.b + 2 + a))?
                     self.parts.push(arg)
                 }
-                let made = self.named(s, file, at, id, node.a, qualifier, base)
+                let made = self.named(s, at, id, node.a, qualifier, base)
                 self.parts.truncate(base)
                 made
             }
@@ -206,7 +206,7 @@ impl Heads {
     }
 
     // `T.Item`. Of a type parameter it stays, unless a bound says which type it is.
-    pub fn member(inout self, s: Sources, file: File, at: Place, id: u32, of: u32, name: u32) -> Result[u32, Fail] {
+    pub fn member(inout self, s: Sources, at: Place, id: u32, of: u32, name: u32) -> Result[u32, Fail] {
         let item = self.pool.item(of)
         if item.kind == Kind.Param || item.kind == Kind.Member {
             if at.is_form { return Ok(self.pool.pair(Kind.Member, of, name)) }
@@ -215,7 +215,7 @@ impl Heads {
             if !at.is_shown { self.needs = State.Needs }
             if at.is_shown && !self.any_bound(s, of, fn(row: u32) -> bool => self.assoc_of(row, name) != NONE) {
                 // Such a body is checked with each type that a `Simd` can hold, and `i64` is the first.
-                return self.fail(s, at, ErrorKind.NoMember, id, name, NONE, if self.has_bound(s, of, names.SIMD_ELEM) { types.I64 } else { of })
+                return self.fail(s, at, ErrorKind.NoMember, id, name, NONE, if self.has_bound(s, of) { types.I64 } else { of })
             }
             return Ok(self.pool.pair(Kind.Member, of, name))
         }
@@ -346,7 +346,7 @@ impl Heads {
         if kind != Kind.Array {
             let is_element = of >= types.I8 && of <= types.F64 && of != types.I128 && of != types.ISIZE && of != types.U128 && of != types.USIZE
             // Only a bound makes a type parameter one. Those of other heads are checked with the uses.
-            let is_wrong = if self.has_param(of) { at.is_shown && !self.has_bound(s, of, names.SIMD_ELEM) } else { !is_element }
+            let is_wrong = if self.has_param(of) { at.is_shown && !self.has_bound(s, of) } else { !is_element }
             if is_wrong { return self.fail(s, at, ErrorKind.Element, id, name, NONE, of) }
             if !self.has_param(len) {
                 let n = self.pool.int_bits(self.pool.item(len))
@@ -414,7 +414,7 @@ impl Heads {
     }
 
     // The type with this name, with the arguments from `base` on. For a type without a `[..]` there are none.
-    pub fn named(inout self, s: Sources, file: File, at: Place, id: u32, name: u32, qualifier: u32, base: usize) -> Result[u32, Fail] {
+    pub fn named(inout self, s: Sources, at: Place, id: u32, name: u32, qualifier: u32, base: usize) -> Result[u32, Fail] {
         let count = self.parts.len() - base
         if qualifier == names.NO_NAME {
             if names.is_primitive(name) { return Ok(primitive(name)) }

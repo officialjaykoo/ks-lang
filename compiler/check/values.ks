@@ -91,7 +91,7 @@ impl Heads {
     // The types for a parameter that is an element of a `Simd`: those with all its bounds. None for another parameter.
     fn elements(inout self, s: Sources, param: u32) -> Result[List[u32], Fail] {
         var found = List[u32].new()
-        if !self.has_bound(s, param, names.SIMD_ELEM) { return Ok(found) }
+        if !self.has_bound(s, param) { return Ok(found) }
         var rows = List[u32].new()
         let _ = self.any_bound(s, param, fn[&rows](row: u32) -> bool {
             rows.push(row)
@@ -324,7 +324,7 @@ impl Checker {
                 Ok(ty) => {
                     if ty == NONE {
                         choice = h.elements(s, arg).unwrap_or(List.new())
-                        is_element = h.has_bound(s, arg, names.SIMD_ELEM)
+                        is_element = h.has_bound(s, arg)
                         if !is_element { choice.push(arg) }
                     } else {
                         let used = h.first_use(s, row, arg, i)

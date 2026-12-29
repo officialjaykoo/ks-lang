@@ -1,7 +1,6 @@
 // Places: a variable, or a part of another place. And the parts of values that are in no place.
 
 use base.names
-use check
 use check.abilities.Answer
 use check.Checker
 use check.heads.Fail

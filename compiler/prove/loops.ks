@@ -11,11 +11,9 @@ use mir.program.Program
 use mir.summaries.Summaries
 use parse.tree.NONE
 use prove.locals
-use prove.locals.IS_USED
 use prove.locals.VARIES
 use prove.places
 use prove.promises.Effect
-use prove.promises.Measure
 use prove.proofs
 use prove.proofs.Why
 use prove.prover.Prover

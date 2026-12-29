@@ -4,10 +4,8 @@
 // changes or drops it too early is a matter of `loans.ks`.
 
 use base.names
-use check.addresses
 use check.bounds
 use check.Checker
-use check.closures
 use check.heads.Fail
 use check.heads.Heads
 use check.heads.Sources

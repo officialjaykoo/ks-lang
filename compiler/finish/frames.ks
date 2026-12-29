@@ -137,7 +137,7 @@ impl Frames {
         var at = of.path
         while m.path(u, at).step != Step.Start {
             let step = m.path(u, at)
-            if step.step == Step.Index || step.step == Step.CheckedIndex || step.step == Step.SureIndex { self.set(step.number, true) }
+            if form.is_index(step.step) { self.set(step.number, true) }
             at = step.before
         }
     }

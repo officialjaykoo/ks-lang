@@ -7,7 +7,6 @@ use mir.form
 use mir.form.Op
 use mir.form.Range
 use parse.tree.NONE
-use prove.products
 use prove.proofs
 use prove.proofs.Proofs
 use prove.proofs.Step

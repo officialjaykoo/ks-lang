@@ -375,7 +375,7 @@ impl Prover {
     // Goes back to `now` afterwards.
     fn pass(inout self, p: Program, m: Lists, u: Unit, unit: u32, of: Unit, block: u32, ins: Ins, runs: bool) {
         let first_constant = self.passed.constants.len()
-        if ins.op == Op.ParFor { self.pass_constants(p, m, u, of, ins) }
+        if ins.op == Op.ParFor { self.pass_constants(m, u, of, ins) }
         let first_fact = self.passed.facts.len()
         if runs {
             let before = self.store.save(self.now)
@@ -410,12 +410,12 @@ impl Prover {
     }
 
     // The captures of a kernel that are a number or a `bool` which is always the same.
-    fn pass_constants(inout self, p: Program, m: Lists, u: Unit, of: Unit, ins: Ins) {
+    fn pass_constants(inout self, m: Lists, u: Unit, of: Unit, ins: Ins) {
         for (i, operand) in m.list(u, ins.c + 6).iter().enumerate() {
             let local = i.wrapping_to_u32() + 3
             let param = m.local(of, local)
             if param.flags & (form.IS_INOUT | form.IS_MOVE) != 0 { continue }
-            match self.constant_of(p, m, u, operand, m.ty(of, param.ty)) {
+            match self.constant_of(m, u, operand, m.ty(of, param.ty)) {
                 Some(found) => { self.passed.constants.push(Given(local: local, is_flag: found.0, value: found.1)) }
                 None => {}
             }
@@ -423,7 +423,7 @@ impl Prover {
     }
 
     // Whether it is a `bool`, and its value.
-    fn constant_of(self, p: Program, m: Lists, u: Unit, operand: u32, ty: u32) -> Option[(bool, i128)] {
+    fn constant_of(self, m: Lists, u: Unit, operand: u32, ty: u32) -> Option[(bool, i128)] {
         var at = operand
         for _ in 0..u.locals.count + 1 {
             if form.kind_of(at) == form.CONST {
@@ -482,7 +482,7 @@ impl Prover {
             var at = place.path
             while at != 0 {
                 let of = m.path(u, at)
-                if locals.is_index(of.step) { found.push(of.number) }
+                if form.is_index(of.step) { found.push(of.number) }
                 at = of.before
             }
         }

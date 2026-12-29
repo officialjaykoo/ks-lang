@@ -204,9 +204,9 @@ impl Checker {
     }
 
     // One about the element at the index in a local.
-    fn raw_at(inout self, inout h: Heads, name: u32, l: Columns, list: u32, number: usize, index: u32, ty: u32) -> u32 {
+    fn raw_at(inout self, inout h: Heads, name: u32, l: Columns, number: usize, index: u32, ty: u32) -> u32 {
         let base = self.waiting.len()
-        self.waiting.push(self.column(l, list, number))
+        self.waiting.push(self.column(l, SELF, number))
         self.waiting.push(self.value_of(index))
         self.raw(&h, name, l.fields[checked number].0, base, ty)
     }
@@ -265,7 +265,7 @@ impl Checker {
         }
         for i in 0..l.fields.len() {
             if h.needs_drop(s, l.fields[i].0) != Answer.Yes { continue }
-            let made = self.raw_at(&h, names.PTR_DROP_IN_PLACE, l, SELF, i, index, types.UNIT)
+            let made = self.raw_at(&h, names.PTR_DROP_IN_PLACE, l, i, index, types.UNIT)
             self.waiting.push(made)
         }
     }
@@ -440,8 +440,8 @@ impl Checker {
         self.returns_if(is_same, NONE)
         for i in 0..l.fields.len() {
             let ty = l.fields[i].0
-            let a = self.kept(ty, 0, self.raw_at(&h, names.PTR_READ_AT, l, SELF, i, 1, ty))
-            let b = self.kept(ty, 0, self.raw_at(&h, names.PTR_READ_AT, l, SELF, i, 2, ty))
+            let a = self.kept(ty, 0, self.raw_at(&h, names.PTR_READ_AT, l, i, 1, ty))
+            let b = self.kept(ty, 0, self.raw_at(&h, names.PTR_READ_AT, l, i, 2, ty))
             for (index, local) in [(1u32, b), (2u32, a)][..].iter() {
                 let base = self.waiting.len()
                 self.waiting.push(self.column(l, SELF, i))
@@ -524,7 +524,7 @@ impl Checker {
                 // One for all loops.
                 if index == NONE { index = self.add_local(names.NO_NAME, types.USIZE, 0) }
                 let inner = self.waiting.len()
-                let one = self.kept(ty, 0, self.raw_at(&h, names.PTR_READ_AT, l, SELF, i, index, ty))
+                let one = self.kept(ty, 0, self.raw_at(&h, names.PTR_READ_AT, l, i, index, ty))
                 let args = self.waiting.len()
                 self.waiting.push(self.column(l, to, i))
                 self.waiting.push(self.value_of(index))

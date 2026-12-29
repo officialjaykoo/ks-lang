@@ -30,7 +30,6 @@ use check.methods.Counts
 use check.methods.Written
 use check.mistakes.BodyError
 use check.mistakes.Wrong
-use check.moves
 use check.types
 use check.types.Kind
 use check.views
@@ -68,12 +67,6 @@ impl Holds {
     }
 }
 
-fn has(inout seen: List[u32], ty: u32) -> bool {
-    if seen.iter().any(fn(known) => known == ty) { return true }
-    seen.push(ty)
-    false
-}
-
 fn collect(inout h: Heads, s: Sources, inout v: Views, ty: u32, inout out: Holds, inout seen: List[u32]) {
     let item = h.pool.item(ty)
     if ty == types.STR {
@@ -97,7 +90,7 @@ fn collect(inout h: Heads, s: Sources, inout v: Views, ty: u32, inout out: Holds
         Kind.Array => {}
         Kind.Tuple => {}
         Kind.Declared => {
-            if has(&seen, ty) { return }
+            if views.has(&seen, ty) { return }
             let lang = views.lang_of(h, s, ty)
             if lang == names.REGION || lang == names.THREAD_SCOPE || lang == names.TASK_GROUP { out.bits |= ANY }
             if lang == names.REGION_ID {
@@ -149,7 +142,7 @@ fn is_cell(inout h: Heads, s: Sources, ty: u32, inout seen: List[u32]) -> bool {
         Kind.Tuple => {}
         Kind.Declared => {
             if views.lang_of(h, s, ty) == names.UNSAFE_CELL { return true }
-            if has(&seen, ty) { return false }
+            if views.has(&seen, ty) { return false }
         }
         _ => return false,
     }
@@ -187,7 +180,7 @@ fn collect_behind(inout h: Heads, s: Sources, inout v: Views, ty: u32, inout out
         for part in parts { collect_behind(&h, s, &v, part, &out, &around) }
         return
     }
-    if item.kind != Kind.Declared || has(&around, ty) { return }
+    if item.kind != Kind.Declared || views.has(&around, ty) { return }
     if h.is_std(ty) && h.decls.rows[checked item.a.to_usize()].kind == NodeKind.Type {
         for i in 0..h.pool.list(item).len() {
                     let part = h.pool.list(item)[checked i]
@@ -436,7 +429,7 @@ fn closures_in(inout h: Heads, s: Sources, body: Body, a: Accesses, ty: u32, ino
     todo.push(ty)
     while todo.len() > 0 {
         let ty = todo.pop().unwrap()
-        if has(&seen, ty) { continue }
+        if views.has(&seen, ty) { continue }
         if h.pool.item(ty).kind != Kind.Closure {
             views.parts_of(&h, s, ty, &todo)
             continue
@@ -529,7 +522,7 @@ impl Checker {
             if e.act != Act.End || e.b == NONE { continue }
             for (k, of) in self.opened.iter().enumerate() {
                 if of.local != e.a || !reached[checked k][checked e.b.to_usize()] { continue }
-                return self.escapes(s, Wrong.RegionLeaves, of.local, names.NO_NAME, e.at)
+                return self.escapes(Wrong.RegionLeaves, of.local, names.NO_NAME, e.at)
             }
         }
         // Of all variables that may keep something, the one in the first use that brings it there.
@@ -547,7 +540,7 @@ impl Checker {
             }
         }
         if at == NONE { return true }
-        self.escapes(s, Wrong.RegionKeeps, of_region, self.body.locals[checked variable.to_usize()].name, at)
+        self.escapes(Wrong.RegionKeeps, of_region, self.body.locals[checked variable.to_usize()].name, at)
     }
 
     fn is_first(self, s: Sources, x: u32, y: u32) -> bool {
@@ -571,7 +564,7 @@ impl Checker {
         true
     }
 
-    fn escapes(inout self, s: Sources, kind: Wrong, of_region: u32, name: u32, at: u32) -> bool {
+    fn escapes(inout self, kind: Wrong, of_region: u32, name: u32, at: u32) -> bool {
         let node = self.body.node(at)
         var e = BodyError.new(kind, node.first, node.last)
         e.name = name

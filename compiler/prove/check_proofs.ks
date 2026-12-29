@@ -21,7 +21,6 @@ use mir.program.Program
 use mir.summaries.Summaries
 use parse.tree.NONE
 use prove.entry.condition_of
-use prove.entry.is_checked_before
 use prove.locals
 use prove.places
 use prove.products
@@ -29,7 +28,6 @@ use prove.proofs
 use prove.proofs.Why
 use prove.prover.Goal
 use prove.prover.GoalKind
-use prove.prover.Proof
 use prove.prover.Prover
 use prove.state
 use prove.state.State

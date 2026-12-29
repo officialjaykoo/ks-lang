@@ -69,7 +69,7 @@ pub type Impls {
     of_name: Map[u32, u32],
 }
 
-fn key(a: u32, b: u32) -> u64 {
+pub fn key(a: u32, b: u32) -> u64 {
     a.to_u64() << 32u64 | b.to_u64()
 }
 

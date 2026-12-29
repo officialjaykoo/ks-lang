@@ -20,7 +20,6 @@ use parse.syntax_errors.ErrorKind
 use parse.syntax_errors.ParseError
 use parse.tree.Node
 use parse.tree.NodeKind
-use parse.tree.NONE
 use parse.tree.Part
 use parse.tree.Tree
 use parse.types

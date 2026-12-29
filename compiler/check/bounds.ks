@@ -7,7 +7,6 @@
 
 use base.names
 use check.abilities.Answer
-use check.decls.STD
 use check.heads
 use check.heads.Fail
 use check.heads.Heads

@@ -560,7 +560,7 @@ impl Lowering {
     fn has_index(self, path: u32) -> bool {
         var at = self.made.paths[checked path.to_usize()]
         while at.step != Step.Start {
-            if at.step == Step.Index || at.step == Step.CheckedIndex || at.step == Step.SureIndex { return true }
+            if form.is_index(at.step) { return true }
             at = self.made.paths[checked at.before.to_usize()]
         }
         false

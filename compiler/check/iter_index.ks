@@ -2,7 +2,6 @@
 // iteration its own elements, if `k` is the same in all of them and `i * k` does not wrap. `k` is the stride. Its number is that of the
 // step in a path, and `parallel.ks` says which strides have to be checked before the loop starts.
 
-use check.exprs
 use check.hir
 use check.hir.Body
 use check.hir.Node

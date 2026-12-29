@@ -10,7 +10,6 @@ use check.decls
 use check.heads.Fail
 use check.heads.Heads
 use check.heads.Sources
-use check.hir
 use check.hir.Op
 use check.loops
 use check.methods.Counts

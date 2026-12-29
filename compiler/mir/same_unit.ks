@@ -1,6 +1,5 @@
 // Whether two units are the same but for the numbers of their types and functions. For an instance that shares its code, and the one made by itself.
 
-use mir.form
 use mir.form.ConstKind
 use mir.form.Lists
 use mir.form.Op

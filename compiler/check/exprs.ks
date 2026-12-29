@@ -461,7 +461,7 @@ impl Checker {
         }
         let then_ends = self.ends[checked then.to_usize()]
         let made = self.expr(&h, s, f, other, if then_ends { want } else { self.ty(then) })?
-        let _ = self.check_conditions(h, s, f, c, made)?
+        let _ = self.check_conditions(h, f, c, made)?
         let (ty, other_ty) = (self.ty(then), self.ty(made))
         if !then_ends && !self.ends[checked made.to_usize()] && ty != other_ty {
             let at = self.node(f, other)

@@ -17,15 +17,12 @@ use check.BodyState
 use check.Checker
 use check.decls
 use check.decls.Decls
-use check.decls.STD
 use check.heads
 use check.heads.Heads
 use check.heads.Sources
-use check.heads.State
 use check.hir.Body
 use check.instances.Instances
 use check.types
-use check.types.Kind
 use parse.files.File
 use parse.lexer.TokenKind
 use parse.loader.Program

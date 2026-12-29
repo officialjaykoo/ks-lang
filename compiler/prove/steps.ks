@@ -1,7 +1,5 @@
 // What an instruction does to the facts.
 
-use base.names
-use check.exprs
 use check.types
 use check.types.Kind
 use mir.form
@@ -15,16 +13,9 @@ use mir.summaries.Summaries
 use parse.tree.NONE
 use prove.locals
 use prove.places
-use prove.proofs
 use prove.proofs.Why
-use prove.promises
-use prove.promises.Effect
-use prove.promises.Measure
-use prove.promises.Promise
 use prove.prover.Prover
 use prove.state
-use prove.state.Change
-use prove.state.How
 use prove.terms
 use prove.terms.Fact
 use prove.terms.Number

@@ -122,7 +122,7 @@ impl Loans {
         }
         let (holder, kind) = self.held_lock(&h, s, body, &a, unlocked)
         if kind == NONE && !self.in_drop { return true }
-        if self.in_drop { return self.fail_at(body, a, Wrong.DropWaits, NONE, NONE, 0, at) }
-        self.fail_at(body, a, Wrong.LockedCall, holder, NONE, kind, at)
+        if self.in_drop { return self.fail_at(Wrong.DropWaits, NONE, NONE, 0, at) }
+        self.fail_at(Wrong.LockedCall, holder, NONE, kind, at)
     }
 }

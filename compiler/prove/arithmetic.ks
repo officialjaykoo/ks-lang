@@ -1,6 +1,5 @@
 // What arithmetic and conversions say about their result. Operators wrap, so most of it holds only if something shows that this one did not.
 
-use check.exprs
 use mir.form
 use mir.form.Ins
 use mir.form.Lists
@@ -10,7 +9,6 @@ use mir.program.Program
 use parse.tree.NONE
 use prove.locals
 use prove.places
-use prove.proofs
 use prove.proofs.Why
 use prove.prover.Prover
 use prove.products.MAX_STEP

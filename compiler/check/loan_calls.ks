@@ -25,8 +25,8 @@ use check.views.Views
 use base.names
 use parse.tree.NONE
 
-// Whether an iterator lent it.
-fn holds_lent(h: Heads, ty: u32) -> bool {
+// Whether something in the type points at an element that an iterator lent.
+pub fn holds_lent(h: Heads, ty: u32) -> bool {
     let item = h.pool.item(ty)
     if types.is_place(item.kind) { return true }
     if item.kind != Kind.Tuple && item.kind != Kind.Declared { return false }
@@ -44,7 +44,7 @@ impl Loans {
         var direct = List[u32].new()
         if of.is_direct && h.pool.item(args[checked 0].ty).kind == Kind.Closure { self.closures_in(&h, s, body, a, args[checked 0].ty, &direct) }
         for arg in args {
-            if !self.is_good(body, a, NONE, self.val(arg.val)[..], arg.at) || !self.is_good(body, a, NONE, self.val(arg.ptr)[..], arg.at) { return false }
+            if !self.is_good(a, NONE, self.val(arg.val)[..], arg.at) || !self.is_good(a, NONE, self.val(arg.ptr)[..], arg.at) { return false }
         }
         if !self.are_apart(h, body, &a, args[..]) { return false }
         if !self.may_wait(&h, s, body, &a, of, args[..], at) { return false }
@@ -74,7 +74,7 @@ impl Loans {
         for arg in args {
             let known = ran.len()
             self.closures_in(&h, s, body, a, arg.ty, &ran)
-            for i in known..ran.len() { if !self.may_pass(body, &a, ran[i], arg.at) { return false } }
+            for i in known..ran.len() { if !self.may_pass(&a, ran[i], arg.at) { return false } }
         }
         for closure in ran {
             var reachable = List[Held].new()
@@ -93,7 +93,7 @@ impl Loans {
             }
             if !self.run_often(&h, s, body, &a, &v, closure, params, &result) { return false }
         }
-        self.store_args(&h, s, body, &a, &v, args[..])
+        self.store_args(&h, s, &a, &v, args[..])
         // A raw pointer or an id has a number only for the check of regions.
         if out == NONE || !v.holds_view(&h, s, of.ret) { return true }
         let is_exclusive = v.is_exclusive(&h, s, of.ret)
@@ -106,7 +106,7 @@ impl Loans {
             self.lent(&h, s, &a, &v, arg, of.ret, false, is_exclusive, &result)
         }
         self.end_taken(&h, s, body, a, args[..], of.ret, &result)
-        if !self.is_good(body, a, NONE, result[..], at) { return false }
+        if !self.is_good(a, NONE, result[..], at) { return false }
         self.set_val(out, result[..])
         self.note_lock(&h, s, args[..], of.ret, out)
         true
@@ -134,7 +134,7 @@ impl Loans {
     }
 
     // The callee may store views of its arguments in the others.
-    fn store_args(inout self, inout h: Heads, s: Sources, body: Body, inout a: Accesses, inout v: Views, args: Slice[Arg]) {
+    fn store_args(inout self, inout h: Heads, s: Sources, inout a: Accesses, inout v: Views, args: Slice[Arg]) {
         for (i, arg) in args.iter().enumerate() {
             let kind = h.pool.item(arg.ty).kind
             if loans.runs_tasks(h, s, arg.ty) {
@@ -297,7 +297,7 @@ impl Loans {
                     }
                     if hit != NONE {
                         let is_closure = held.iter().any(fn(h) => self.of(h.loan).kind >= loans.CAPTURE && targets.iter().any(fn(t) => t.place == hit && loans.is_in_way(a, t.place, t.weak, self.of(h.loan))))
-                        return self.fail_from(body, a, if self.is_par { Wrong.ParShares } else if is_closure { Wrong.SharesWithClosure } else { Wrong.SharesArgument }, NONE, a.path(hit).root, 0, arg.at, other.at)
+                        return self.fail_from(if self.is_par { Wrong.ParShares } else if is_closure { Wrong.SharesWithClosure } else { Wrong.SharesArgument }, NONE, a.path(hit).root, 0, arg.at, other.at)
                     }
                 }
                 // The callee can run both closures, in any order.
@@ -307,7 +307,7 @@ impl Loans {
                     if loan.kind < loans.CAPTURE { continue }
                     if changed.iter().any(fn(c) => c.by != loan.by && loans.is_in_way(a, c.path, false, loan)) && (found == NONE || loans.is_path_before(a, loan.path, found)) { found = loan.path }
                 }
-                if found != NONE { return self.fail_from(body, a, Wrong.TwoClosures, NONE, a.path(found).root, 0, arg.at, other.at) }
+                if found != NONE { return self.fail_from(Wrong.TwoClosures, NONE, a.path(found).root, 0, arg.at, other.at) }
                 for h in held {
                     let loan = self.of(h.loan)
                     let is_hit = if loan.kind < loans.CAPTURE { changed.iter().any(fn(c) => loans.is_in_way(a, c.path, false, loan)) } else { false }
@@ -320,7 +320,7 @@ impl Loans {
                         if loan.kind >= loans.CAPTURE && loan.kind & loans.COPIED == 0 && self.hits(a, exclusive[..], [h][..]) != NONE && (found == NONE || loans.is_path_before(a, loan.path, found)) { found = loan.path }
                     }
                 }
-                if found != NONE { return self.fail_from(body, a, if self.is_par { Wrong.ParShares } else { Wrong.SharesWithClosure }, NONE, a.path(found).root, 0, arg.at, other.at) }
+                if found != NONE { return self.fail_from(if self.is_par { Wrong.ParShares } else { Wrong.SharesWithClosure }, NONE, a.path(found).root, 0, arg.at, other.at) }
             }
         }
         true

@@ -14,7 +14,6 @@ use mir.form.Step
 use mir.form.Unit
 use mir.seal.Sealer
 use parse.tree.NONE
-use prove.locals.is_index
 use prove.places
 
 pub type Draft {
@@ -320,7 +319,7 @@ impl Draft {
         let of = self.m.paths[checked path.to_usize()]
         if of.step == Step.Start { return path }
         let before = self.renamed_path(of.before, &locals, flags)
-        let number = if is_index(of.step) { self.renamed(of.number, &locals, flags) } else { of.number }
+        let number = if form.is_index(of.step) { self.renamed(of.number, &locals, flags) } else { of.number }
         self.path(before, of.step, number)
     }
 
@@ -331,8 +330,8 @@ impl Draft {
     // The path where the index with so many others behind it is sure.
     fn sure_path(inout self, path: u32, behind: u32) -> u32 {
         let of = self.m.paths[checked path.to_usize()]
-        if is_index(of.step) && behind == 0 { return self.path(of.before, Step.SureIndex, of.number) }
-        let before = self.sure_path(of.before, if is_index(of.step) { behind - 1 } else { behind })
+        if form.is_index(of.step) && behind == 0 { return self.path(of.before, Step.SureIndex, of.number) }
+        let before = self.sure_path(of.before, if form.is_index(of.step) { behind - 1 } else { behind })
         self.path(before, of.step, of.number)
     }
 }

@@ -1022,7 +1022,7 @@ impl Heads {
             let arg = self.argument(s, file, at, file.tree.number(at.part, t.0 + a))?
             self.parts.push(arg)
         }
-        let made = self.named(s, file, at, NONE, decl.a, file.tree.number(at.part, decl.b + 2), base)?
+        let made = self.named(s, at, NONE, decl.a, file.tree.number(at.part, decl.b + 2), base)?
         self.parts.truncate(base)
         self.parts.push(made)
         Ok(0)

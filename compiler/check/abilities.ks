@@ -7,7 +7,6 @@ use check.heads.is_known
 use check.heads.Sources
 use check.heads.State
 use check.hir.Question
-use check.instances
 use check.sizes.MOST_OPEN
 use check.sizes.Size
 use check.types

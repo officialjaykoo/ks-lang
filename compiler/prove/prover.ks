@@ -341,7 +341,7 @@ impl Prover {
         let of = m.path(u, path)
         if of.step == Step.Start { return }
         self.add_indices(p, m, u, local, of.before)
-        if !locals.is_index(of.step) { return }
+        if !form.is_index(of.step) { return }
         var made = Index(step: of.step, local: of.number, is_followed: false, fact: Fact(sum: terms.NOTHING, max: 0))
         if !self.l.has(of.number, locals.IS_SHARED) {
             let ty = locals.type_behind(p, m, u, of.before, self.l.types[checked local.to_usize()])

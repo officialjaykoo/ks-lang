@@ -33,7 +33,7 @@ impl Lowering {
         self.block_to_result(p, f, b, root, self.at_result())
         self.clean(p, f, b, 0, self.at_result(), root)
         if self.has_ended { return }
-        if b.result == types.UNIT || b.result == types.NEVER { self.set_result(p, self.unit(p), root) }
+        if b.result == types.UNIT || b.result == types.NEVER { self.set_result(self.unit(p), root) }
         self.end(Op.Return, 0, NONE, NONE, NONE, root)
     }
 
@@ -44,7 +44,7 @@ impl Lowering {
         self.end(Op.Return, 0, NONE, NONE, NONE, value)
     }
 
-    pub fn set_result(inout self, p: Program, value: u32, node: u32) {
+    pub fn set_result(inout self, value: u32, node: u32) {
         let to = self.whole(form.RESULT)
         self.push(Op.Use, 0, to, value, NONE, node)
     }
@@ -74,7 +74,7 @@ impl Lowering {
         let is_call = self.is_result
         let value = self.expr(p, f, b, id)
         self.is_result = false
-        if !is_call && !self.has_ended { self.set_result(p, self.owned(p, value), id) }
+        if !is_call && !self.has_ended { self.set_result(self.owned(p, value), id) }
     }
 
     fn block_to_result(inout self, p: Program, f: File, b: Body, id: u32, on_error: OnError) {

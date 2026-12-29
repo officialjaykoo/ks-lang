@@ -15,7 +15,6 @@ use prove.proofs
 use prove.proofs.Why
 use prove.prover.Prover
 use prove.state
-use prove.state.When
 use prove.terms
 use prove.terms.Fact
 use prove.terms.Number

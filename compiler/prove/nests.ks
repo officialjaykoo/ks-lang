@@ -11,7 +11,6 @@ use check.types
 use mir.form
 use mir.form.Lists
 use mir.form.Op
-use mir.form.Step
 use mir.form.Unit
 use mir.program.Program
 use mir.summaries.Summaries

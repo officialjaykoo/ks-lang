@@ -20,7 +20,6 @@ use check.column_bodies
 use check.decls.STD
 use check.derived
 use check.exprs
-use check.heads.Fail
 use check.heads.Heads
 use check.heads.Sources
 use check.heads.State

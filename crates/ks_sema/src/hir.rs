@@ -217,17 +217,6 @@ impl Ty {
         matches!(self, Ty::Slice(_) | Ty::SliceMut(_))
     }
 
-    pub fn is_second_class(&self) -> bool {
-        matches!(
-            self,
-            Ty::Str
-                | Ty::Slice(_)
-                | Ty::SliceMut(_)
-                | Ty::FnSig { .. }
-                | Ty::CapturePtr { .. }
-        )
-    }
-
     pub fn display(&self, structs: &[HirStruct], enums: &[HirEnum]) -> String {
         if let Some(p) = self.primitive_name() {
             return p.into();

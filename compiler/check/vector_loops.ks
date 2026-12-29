@@ -5,7 +5,6 @@
 // the body writes, the second one compares the reads with that. If something is wrong there is an error, never a slower loop.
 
 use base.names
-use check
 use check.Checker
 use check.heads.Fail
 use check.heads.Heads
@@ -15,7 +14,6 @@ use check.hir.Op
 use check.mistakes.BodyError
 use check.mistakes.Wrong
 use check.types
-use check.types.Kind
 use parse.files.File
 use parse.tree
 use parse.tree.NONE

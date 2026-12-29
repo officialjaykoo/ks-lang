@@ -22,7 +22,7 @@ pub fn check(p: Program, l: Lists, u: Unit) -> Option[Str] {
     for number in 0..u.paths.count {
         let path = l.path(u, number)
         if (path.step == Step.Start) != (number == 0) || (number > 0 && path.before >= number) { return Some("a path is not behind the one it goes on from") }
-        if path.step == Step.Index || path.step == Step.CheckedIndex || path.step == Step.SureIndex {
+        if form.is_index(path.step) {
             if path.number >= u.locals.count || l.ty(u, l.local(u, path.number).ty) != types.USIZE { return Some("an index that is no local of type `usize`") }
         }
     }

@@ -8,7 +8,6 @@ use check.Checker
 use check.columns
 use check.decls.STD
 use check.exprs
-use check.heads
 use check.heads.Fail
 use check.heads.Heads
 use check.heads.Sources

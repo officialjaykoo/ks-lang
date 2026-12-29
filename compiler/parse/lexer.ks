@@ -210,7 +210,7 @@ comptime let SECONDS: Array[u8, 256] = second_table()
 comptime let OPERATORS: Array[TokenKind, 1024] = operator_table()
 
 fn is_digit(b: u8) -> bool { b >= 48u8 && b <= 57u8 }
-fn is_lower(b: u8) -> bool { b >= 97u8 && b <= 122u8 }
+pub fn is_lower(b: u8) -> bool { b >= 97u8 && b <= 122u8 }
 fn is_digit_or_line(b: u8) -> bool { is_digit(b) || b == 95u8 }
 fn is_hex_or_line(b: u8) -> bool { is_digit_or_line(b) || (b >= 97u8 && b <= 102u8) || (b >= 65u8 && b <= 70u8) }
 fn is_binary_or_line(b: u8) -> bool { b == 48u8 || b == 49u8 || b == 95u8 }

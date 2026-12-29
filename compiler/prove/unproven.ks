@@ -389,7 +389,7 @@ impl Words {
                     text.write_format(f".{field_name(p, s, all, p.checked_program.heads.pool.item(ty).a, number)}")
                     if is_std(p, ty, names.DEQUE) { text.push_str("()") }
                 }
-            } else if locals.is_index(step) { text.write_format(f"[{self.local(p, s, all, m, u, number, depth + 1)}]") }
+            } else if form.is_index(step) { text.write_format(f"[{self.local(p, s, all, m, u, number, depth + 1)}]") }
         }
         text
     }
@@ -498,7 +498,7 @@ impl Words {
     }
 
     // The local that an operand is a copy of, or `NONE`.
-    fn source(self, p: Program, all: Names, m: Lists, u: Unit, operand: u32) -> u32 {
+    fn source(self, m: Lists, u: Unit, operand: u32) -> u32 {
         var local = local_in(m, u, operand)
         while local != NONE && m.local(u, local).from == NONE {
             match self.def(m, u, local) {
@@ -547,8 +547,8 @@ impl Words {
                     if ins.op != Op.Less && ins.op != Op.LessEq { continue }
                     match self.arithmetic(m, u, ins.b) {
                         Some(of) => {
-                            let from = self.source(p, all, m, u, of.b)
-                            if of.op != Op.Add || from == NONE || !self.has_source(p, all, m, u, numbers, from) { continue }
+                            let from = self.source(m, u, of.b)
+                            if of.op != Op.Add || from == NONE || !self.has_source(m, u, numbers, from) { continue }
                             let (b, len) = (self.operand(p, s, all, m, u, of.c, 0), self.operand(p, s, all, m, u, ins.c, 0))
                             if b.contains(NO_NAME) || len.contains(NO_NAME) { continue }
                             let a = self.operand(p, s, all, m, u, of.b, 0)
@@ -563,8 +563,8 @@ impl Words {
         String.new()
     }
 
-    fn has_source(self, p: Program, all: Names, m: Lists, u: Unit, numbers: List[u32], local: u32) -> bool {
-        for operand in numbers { if self.source(p, all, m, u, operand) == local { return true } }
+    fn has_source(self, m: Lists, u: Unit, numbers: List[u32], local: u32) -> bool {
+        for operand in numbers { if self.source(m, u, operand) == local { return true } }
         false
     }
 
@@ -593,8 +593,8 @@ impl Words {
                             if of.op != Op.Mul { continue }
                             let (left, right) = (number_in(p, m, u, of.b), number_in(p, m, u, of.c))
                             let (h, by) = if right.is_some() { (of.b, right.unwrap_or(0)) } else { (of.c, left.unwrap_or(0)) }
-                            let from = self.source(p, all, m, u, h)
-                            if by < 2 || from == NONE || !self.has_source(p, all, m, u, wanted, from) || type_in(m, u, h) != types.USIZE { continue }
+                            let from = self.source(m, u, h)
+                            if by < 2 || from == NONE || !self.has_source(m, u, wanted, from) || type_in(m, u, h) != types.USIZE { continue }
                             if is_at_most(&prover, p, m, u, h, 18446744073709551615i128 / checked by) { continue }
                             let (product, name, len) = (self.operand(p, s, all, m, u, small, 0), self.operand(p, s, all, m, u, h, 0), self.operand(p, s, all, m, u, large, 0))
                             if product.contains(NO_NAME) || name.contains(NO_NAME) || len.contains(NO_NAME) { continue }
@@ -877,7 +877,7 @@ fn why_not(prover: Prover, m: Lists, u: Unit, local: u32, path: u32, numbers: Li
     }
     if local != NONE {
         if prover.l.has(local, locals.IS_SHARED) { return "the length may change through a pointer" }
-        for (step, _) in steps_of(m, u, path).into_iter() { if locals.is_index(step) { return "the lengths of elements are not followed" } }
+        for (step, _) in steps_of(m, u, path).into_iter() { if form.is_index(step) { return "the lengths of elements are not followed" } }
     }
     "this length is not followed"
 }

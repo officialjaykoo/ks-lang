@@ -18,6 +18,7 @@ use check.heads.Sources
 use check.hir
 use check.hir.Op
 use check.hir.Question
+use check.loan_calls
 use check.lookup
 use check.lookup.Method
 use check.methods.Counts
@@ -125,7 +126,7 @@ impl Checker {
             return Ok(Some(self.end_block(base, NONE, types.UNIT, node)))
         }
         if prints && value.kind == NodeKind.FStr { return Ok(Some(self.print_parts(&h, s, f, c, made, value)?)) }
-        if item.kind == Kind.Tuple && (c.name == names.SHOW_METHOD || c.name == names.DEBUG_METHOD) && (h.pool.list(item).len() > 12 || holds_lent(h, ty)) {
+        if item.kind == Kind.Tuple && (c.name == names.SHOW_METHOD || c.name == names.DEBUG_METHOD) && (h.pool.list(item).len() > 12 || loan_calls.holds_lent(h, ty)) {
             return Ok(Some(self.tuple_shown(&h, s, f, c, made)?))
         }
         Ok(None)
@@ -592,13 +593,6 @@ impl Checker {
 
 fn is_print(name: u32) -> bool {
     name == names.PRINT || name == names.PRINTLN || name == names.EPRINT || name == names.EPRINTLN
-}
-
-// Whether something in a type points at an element that is lent.
-fn holds_lent(h: Heads, ty: u32) -> bool {
-    let item = h.pool.item(ty)
-    if types.is_place(item.kind) { return true }
-    (item.kind == Kind.Tuple || item.kind == Kind.Declared) && h.pool.list(item).iter().any(fn(part) => !h.is_value_id(part) && holds_lent(h, part))
 }
 
 fn base_of(format: Format) -> u128 {

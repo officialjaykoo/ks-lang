@@ -1,7 +1,6 @@
 // What is wrong with a use of `Simd` or `Mask`: the texts for the `number` of a `Wrong.Lanes`.
 
 use base.names
-use base.names.Names
 use check.heads.Heads
 use check.lanes
 use check.mistakes.BodyError

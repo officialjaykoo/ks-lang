@@ -6,7 +6,6 @@ use base.names.Names
 use check.decls
 use check.decls.STD
 use check.heads.Heads
-use check.heads.is_known
 use check.heads.is_type
 use check.heads.Sources
 use check.heads.Spot

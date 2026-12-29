@@ -168,7 +168,7 @@ impl Lowering {
         let rest = if next < end || other == NONE { self.new_block() } else { other }
         var rest_cold = next < end
         for i in next..end { rest_cold = rest_cold && self.rows[checked i].is_cold }
-        self.end_choice(p, place, groups, rest, rest_cold, id)
+        self.end_choice(place, groups, rest, rest_cold, id)
         for i in 0..count {
             let group = self.groups[checked groups + i]
             let row = self.rows[checked group.first.to_usize()]
@@ -194,7 +194,7 @@ impl Lowering {
     }
 
     // Goes on by the value in `place`, to the blocks of the groups from `groups` on, or else to `rest`.
-    fn end_choice(inout self, p: Program, place: u32, groups: usize, rest: u32, rest_cold: bool, id: u32) {
+    fn end_choice(inout self, place: u32, groups: usize, rest: u32, rest_cold: bool, id: u32) {
         let count = self.groups.len() - groups
         var all_cold = rest_cold
         for i in 0..count { all_cold = all_cold && self.groups[checked groups + i].is_cold }

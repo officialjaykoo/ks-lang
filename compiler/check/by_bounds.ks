@@ -20,7 +20,6 @@ use check.heads.Heads
 use check.heads.Place
 use check.heads.Sources
 use check.heads.Spot
-use check.heads.State
 use check.types
 use check.types.Kind
 use parse.files.File

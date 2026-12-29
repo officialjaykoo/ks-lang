@@ -214,20 +214,6 @@ pub fn par_access_list(
     build(cx, locals, params, body, span, Some(IterIndex::new(iter, outer)))
 }
 
-/// The accesses of one block of a function, without what runs when the function returns.
-pub fn block_access_list(cx: &AccessCx<'_>, locals: &[HirLocal], block: &HirBlock) -> Vec<AccessOp> {
-    let mut b = Builder::new(cx, locals, None);
-    b.block(block);
-    b.ops
-}
-
-/// The accesses of one expression of a function.
-pub fn expr_access_list(cx: &AccessCx<'_>, locals: &[HirLocal], expr: &HirExpr) -> Vec<AccessOp> {
-    let mut b = Builder::new(cx, locals, None);
-    b.expr(expr);
-    b.ops
-}
-
 fn build<'h>(
     cx: &AccessCx<'_>,
     locals: &[HirLocal],

@@ -3,9 +3,9 @@
 // `String` holds only the string, unless a `Row` has bytes in it.
 
 use base.names
-use check.decls.STD
 use check.heads.Heads
 use check.heads.Sources
+use check.impls
 use check.types
 use check.types.Kind
 use check.views
@@ -44,16 +44,6 @@ impl Reaches {
     pub fn new() -> Reaches {
         Reaches(elems: List.new(), of: Map.new(), behind: Map.new(), owns: Map.new(), flows: Map.new(), drops: Map.new())
     }
-}
-
-fn key(a: u32, b: u32) -> u64 {
-    a.to_u64() << 32u64 | b.to_u64()
-}
-
-fn has(inout seen: List[u32], ty: u32) -> bool {
-    if seen.iter().any(fn(known) => known == ty) { return true }
-    seen.push(ty)
-    false
 }
 
 fn is_struct(h: Heads, ty: u32) -> bool {
@@ -128,7 +118,7 @@ impl Views {
             Kind.Param => return self.holds_view(&h, s, ty),
             Kind.Array => {}
             Kind.Tuple => {}
-            Kind.Declared => { if has(&seen, ty) { return false } }
+            Kind.Declared => { if views.has(&seen, ty) { return false } }
             _ => return false,
         }
         var is_any = false
@@ -196,7 +186,7 @@ impl Views {
     // Whether a value of type `ty` has storage of its own that a view in one of type `to` could point into.
     pub fn owns(inout self, inout h: Heads, s: Sources, ty: u32, to: u32) -> bool {
         let of = self.reach(&h, s, to)
-        let found = self.owns_any(&h, s, ty, of, key(ty, to))
+        let found = self.owns_any(&h, s, ty, of, impls.key(ty, to))
         self.ask(h, found || of.is_empty(), ty, to)
         found
     }
@@ -237,7 +227,7 @@ impl Views {
             },
             Kind.Tuple => views.parts_of(&h, s, ty, &parts),
             Kind.Declared => {
-                if has(&seen, ty) || self.is_view_type(&h, s, ty) { return false }
+                if views.has(&seen, ty) || self.is_view_type(&h, s, ty) { return false }
                 // Some lists of std have the address of their elements only as a number, so just the argument says what they are.
                 if h.is_std(ty) {
                     push_args(h, ty, &parts)
@@ -257,7 +247,7 @@ impl Views {
         let into = if is_behind { self.behind(&h, s, to) } else { self.reach(&h, s, to) }
         if of.is_empty() || into.is_empty() { return false }
         if of.is_any || into.is_any { return true }
-        let found = self.flows_any(&h, s, of, into, key(from, to), is_behind)
+        let found = self.flows_any(&h, s, of, into, impls.key(from, to), is_behind)
         self.ask(h, found, from, to)
         found
     }
@@ -289,7 +279,7 @@ impl Views {
     // The same as `owns` for what can be stored behind the views in `to`.
     pub fn owns_behind(inout self, inout h: Heads, s: Sources, ty: u32, to: u32) -> bool {
         let of = self.behind(&h, s, to)
-        let found = self.owns_any(&h, s, ty, of, key(ty, to | BEHIND))
+        let found = self.owns_any(&h, s, ty, of, impls.key(ty, to | BEHIND))
         self.ask(h, found || of.is_empty(), ty, to)
         found
     }
@@ -308,7 +298,7 @@ impl Views {
     }
 
     fn looks(inout self, inout h: Heads, s: Sources, ty: u32, inout seen: List[u32]) -> bool {
-        if !self.holds_view(&h, s, ty) || has(&seen, ty) { return false }
+        if !self.holds_view(&h, s, ty) || views.has(&seen, ty) { return false }
         let item = h.pool.item(ty)
         var parts = List[u32].new()
         match item.kind {

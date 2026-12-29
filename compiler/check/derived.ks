@@ -526,13 +526,13 @@ impl Checker {
                 let name = h.tables.text(of.name)
                 var text = if lang == names.DEBUG { f"{h.tables.text(h.decls.rows[checked row.to_usize()].name)}.{name}".to_string() } else { name.to_string() }
                 if of.count > 0 { text.push('(') }
-                self.push_text(&h, s, text.as_str(), at)?
+                self.push_text(&h, text.as_str(), at)?
                 for k in 0..of.count {
-                    if k > 0 { self.push_text(&h, s, ", ", at)? }
+                    if k > 0 { self.push_text(&h, ", ", at)? }
                     let part = self.bound(first + k, at)
                     self.push_shown(&h, s, id, lang, part, at)?
                 }
-                if of.count > 0 { self.push_text(&h, s, ")", at)? }
+                if of.count > 0 { self.push_text(&h, ")", at)? }
             }
             let made = self.end_block(block, tail, result, at)
             self.waiting.push(made)
@@ -621,7 +621,7 @@ impl Checker {
     }
 
     // `buf.push_str(text)`
-    fn push_text(inout self, inout h: Heads, s: Sources, text: Str, at: tree.Node) -> Result[(), Fail] {
+    fn push_text(inout self, inout h: Heads, text: Str, at: tree.Node) -> Result[(), Fail] {
         let row = lookup.own(h, STD, self.std.string, names.PUSH_STR)
         if row == NONE { return Err(Fail.Open) }
         let base = self.waiting.len()
@@ -653,17 +653,17 @@ impl Checker {
         if !is_tuple { text.push_str(h.tables.text(h.decls.rows[checked item.a.to_usize()].name)) }
         let is_debug = lang == names.DEBUG && !is_tuple
         if is_tuple || count > 0 { text.push_str(if is_debug { " { " } else { "(" }) }
-        self.push_text(&h, s, text.as_str(), at)?
+        self.push_text(&h, text.as_str(), at)?
         for i in 0..count {
-            if i > 0 { self.push_text(&h, s, ", ", at)? }
+            if i > 0 { self.push_text(&h, ", ", at)? }
             if !is_tuple {
                 let of = h.member_at(s, item.a, i.wrapping_to_u32())
                 let name = f"{h.tables.text(of.name)}: ".to_string()
-                self.push_text(&h, s, name.as_str(), at)?
+                self.push_text(&h, name.as_str(), at)?
             }
             let part = self.part(&h, s, ty, 0, i, at)?
             self.push_shown(&h, s, id, lang, part, at)?
         }
-        if is_tuple { self.push_text(&h, s, if count == 1 { ",)" } else { ")" }, at) } else if count > 0 { self.push_text(&h, s, if is_debug { " }" } else { ")" }, at) } else { Ok(()) }
+        if is_tuple { self.push_text(&h, if count == 1 { ",)" } else { ")" }, at) } else if count > 0 { self.push_text(&h, if is_debug { " }" } else { ")" }, at) } else { Ok(()) }
     }
 }

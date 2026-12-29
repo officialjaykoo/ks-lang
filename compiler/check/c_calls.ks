@@ -13,7 +13,6 @@ use check.heads.Sources
 use check.heads.State
 use check.types
 use check.types.Kind
-use parse.tree.NodeKind
 use parse.tree.NONE
 
 // Where a type is that C has to know: the `other` of an `ErrorKind.CType`.

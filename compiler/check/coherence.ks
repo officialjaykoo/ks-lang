@@ -252,7 +252,7 @@ impl Coherence {
                     h.impls.add_impl(imp.of, id, id)
                     continue
                 }
-                let _ = self.fail(&h, s, imp, ErrorKind.Conflict, name)
+                let _ = self.fail(&h, imp, ErrorKind.Conflict, name)
                 h.decls.hide(row.name)
                 h.decls.hide(name)
                 for member in imp.of + 1..imp.of + 1 + h.spot(s, imp.of).part.members { h.decls.hide(h.decls.rows[checked member.to_usize()].name) }
@@ -261,11 +261,11 @@ impl Coherence {
     }
 
     // An error about all of an impl.
-    fn fail(inout self, inout h: Heads, s: Sources, imp: Impl, kind: ErrorKind, name: u32) -> Result[(), Fail] {
-        self.fail_at(&h, s, imp, kind, name, imp.id, imp.node, NONE)
+    fn fail(inout self, inout h: Heads, imp: Impl, kind: ErrorKind, name: u32) -> Result[(), Fail] {
+        self.fail_at(&h, imp, kind, name, imp.id, imp.node, NONE)
     }
 
-    fn fail_at(inout self, inout h: Heads, s: Sources, imp: Impl, kind: ErrorKind, name: u32, row: u32, node: u32, method: u32) -> Result[(), Fail] {
+    fn fail_at(inout self, inout h: Heads, imp: Impl, kind: ErrorKind, name: u32, row: u32, node: u32, method: u32) -> Result[(), Fail] {
         let e = ImplError(kind: kind, row: row, node: node, name: name, of: imp.of, head: imp.head, method: method)
         if !self.doubtful.is_empty() && has_name(h, e, fn(name: u32) -> bool => self.doubtful.contains(name)) { return Err(Fail.Open) }
         if !has_name(h, e, fn(name: u32) -> bool => h.decls.is_broken(name)) { self.errors.push(move e) }
@@ -283,18 +283,18 @@ impl Coherence {
                 let m = h.decls.rows[checked member.to_usize()]
                 if m.kind != NodeKind.Fn || seen.insert(m.name) { continue }
                 imp.head = NONE
-                return self.fail_at(&h, s, imp, ErrorKind.TwoMethods, m.name, member, h.spot(s, member).part.node_count - 1, NONE)
+                return self.fail_at(&h, imp, ErrorKind.TwoMethods, m.name, member, h.spot(s, member).part.node_count - 1, NONE)
             }
         }
         if trait_name != names.NO_NAME {
             imp.of = h.find_trait(s, place, NONE, trait_name, s.file(at.which).tree.number(at.part, at.decl.b))?
         } else if is_unsafe {
-            return self.fail(&h, s, imp, ErrorKind.Unsafe, names.SENDABLE)
+            return self.fail(&h, imp, ErrorKind.Unsafe, names.SENDABLE)
         }
         imp.head = target(&h, s, place, row.name, s.file(at.which).tree.number(at.part, at.decl.b + 2))?
         if place.module == STD { return Ok(()) }
         if imp.of == NONE {
-            if !covers(h, s, s.file(at.which), at, imp.head) { return self.fail(&h, s, imp, ErrorKind.Covers, NONE) }
+            if !covers(h, s, s.file(at.which), at, imp.head) { return self.fail(&h, imp, ErrorKind.Covers, NONE) }
             return self.check_own(&h, s, imp, end, place.module)
         }
         self.check_of_trait(&h, s, s.file(at.which), at, imp, end, is_unsafe)
@@ -305,7 +305,7 @@ impl Coherence {
         for member in imp.id + 1..end {
             let m = h.decls.rows[checked member.to_usize()]
             if (m.name == names.COPY_METHOD || m.name == names.DROP_METHOD) && has_self(h, s, member) {
-                return self.fail_at(&h, s, imp, ErrorKind.Word, m.name, member, root_of(h, s, member), NONE)
+                return self.fail_at(&h, imp, ErrorKind.Word, m.name, member, root_of(h, s, member), NONE)
             }
         }
         if impls.is_row(imp.head) {
@@ -314,7 +314,7 @@ impl Coherence {
             for member in imp.id + 1..end {
                 let m = h.decls.rows[checked member.to_usize()]
                 if m.kind == NodeKind.Fn && has_self(h, s, member) != is_enum && is_like(s.file(of.which), of, m.name) {
-                    return self.fail_at(&h, s, imp, if is_enum { ErrorKind.LikeVariant } else { ErrorKind.LikeField }, m.name, member, root_of(h, s, member), NONE)
+                    return self.fail_at(&h, imp, if is_enum { ErrorKind.LikeVariant } else { ErrorKind.LikeField }, m.name, member, root_of(h, s, member), NONE)
                 }
             }
         }
@@ -326,7 +326,7 @@ impl Coherence {
                 let other = h.decls.rows[checked h.impls.row(link).to_usize()]
                 let of = h.decls.module(other)
                 if of == module || (of != STD && other.flags & m.flags & decls.PUB != 0) {
-                    return self.fail_at(&h, s, imp, ErrorKind.TwoBlocks, m.name, member, root_of(h, s, member), NONE)
+                    return self.fail_at(&h, imp, ErrorKind.TwoBlocks, m.name, member, root_of(h, s, member), NONE)
                 }
                 link = h.impls.next(link)
             }
@@ -337,16 +337,16 @@ impl Coherence {
     fn check_of_trait(inout self, inout h: Heads, s: Sources, file: File, at: Spot, imp: Impl, end: u32, is_unsafe: bool) -> Result[(), Fail] {
         let of_module = h.decls.module(h.decls.rows[checked imp.of.to_usize()])
         let is_foreign = !impls.is_row(imp.head) || h.decls.module(h.decls.rows[checked imp.head.to_usize()]) == STD
-        if of_module == STD && is_foreign { return self.fail(&h, s, imp, ErrorKind.Orphan, NONE) }
+        if of_module == STD && is_foreign { return self.fail(&h, imp, ErrorKind.Orphan, NONE) }
         let lang = h.lang(s, imp.of).0
-        if lang == names.COPY || lang == names.SIMD_ELEM { return self.fail(&h, s, imp, ErrorKind.BuiltIn, NONE) }
+        if lang == names.COPY || lang == names.SIMD_ELEM { return self.fail(&h, imp, ErrorKind.BuiltIn, NONE) }
         let is_marker = lang == names.SENDABLE || lang == names.SYNC
-        if is_unsafe != is_marker { return self.fail(&h, s, imp, if is_marker { ErrorKind.Marker } else { ErrorKind.Unsafe }, names.SENDABLE) }
-        if !covers(h, s, file, at, imp.head) { return self.fail(&h, s, imp, if is_marker { ErrorKind.MarkerCovers } else { ErrorKind.Covers }, NONE) }
+        if is_unsafe != is_marker { return self.fail(&h, imp, if is_marker { ErrorKind.Marker } else { ErrorKind.Unsafe }, names.SENDABLE) }
+        if !covers(h, s, file, at, imp.head) { return self.fail(&h, imp, if is_marker { ErrorKind.MarkerCovers } else { ErrorKind.Covers }, NONE) }
         let (generics, count) = file.tree.generics(at.part, at.decl)
         for g in 0..count {
             let node = file.tree.number(at.part, generics + g)
-            if file.tree.node(at.part, node).kind == NodeKind.AssocBound { return self.fail_at(&h, s, imp, ErrorKind.AssocBound, NONE, imp.id, node, NONE) }
+            if file.tree.node(at.part, node).kind == NodeKind.AssocBound { return self.fail_at(&h, imp, ErrorKind.AssocBound, NONE, imp.id, node, NONE) }
         }
         for kind in [ErrorKind.Place, ErrorKind.UnsafeMethod, ErrorKind.Requires][..] {
             if kind == ErrorKind.Requires && (of_module != STD || lang == names.INDEX) { continue }
@@ -361,10 +361,10 @@ impl Coherence {
                     ErrorKind.UnsafeMethod => flags & tree.UNSAFE != 0,
                     _ => condition != NONE,
                 }
-                if is_wrong { return self.fail_at(&h, s, imp, kind, m.name, member, if kind == ErrorKind.Requires { condition } else { root_of(h, s, member) }, NONE) }
+                if is_wrong { return self.fail_at(&h, imp, kind, m.name, member, if kind == ErrorKind.Requires { condition } else { root_of(h, s, member) }, NONE) }
             }
         }
-        if h.impls.of_trait(imp.of, imp.head) != NONE { return self.fail(&h, s, imp, ErrorKind.Conflict, NONE) }
+        if h.impls.of_trait(imp.of, imp.head) != NONE { return self.fail(&h, imp, ErrorKind.Conflict, NONE) }
         self.check_members(&h, s, imp, end, lang == names.DROP)
     }
 
@@ -377,32 +377,32 @@ impl Coherence {
             if m.kind != NodeKind.AssocType { continue }
             let wanted = h.impls.member(imp.of, m.name)
             if wanted == NONE || h.decls.rows[checked wanted.to_usize()].kind != NodeKind.AssocType {
-                return self.fail_at(&h, s, imp, ErrorKind.NoAssoc, m.name, member, root_of(h, s, member), NONE)
+                return self.fail_at(&h, imp, ErrorKind.NoAssoc, m.name, member, root_of(h, s, member), NONE)
             }
             let _ = found.insert(wanted)
         }
         for wanted in imp.of + 1..last {
             let m = h.decls.rows[checked wanted.to_usize()]
-            if m.kind == NodeKind.AssocType && !found.contains(wanted) { return self.fail(&h, s, imp, ErrorKind.MissingAssoc, m.name) }
+            if m.kind == NodeKind.AssocType && !found.contains(wanted) { return self.fail(&h, imp, ErrorKind.MissingAssoc, m.name) }
         }
         for member in imp.id + 1..end {
             let m = h.decls.rows[checked member.to_usize()]
             if m.kind != NodeKind.Fn { continue }
             let root = root_of(h, s, member)
-            if m.flags & decls.PUB != 0 { return self.fail_at(&h, s, imp, ErrorKind.Pub, NONE, member, root, NONE) }
+            if m.flags & decls.PUB != 0 { return self.fail_at(&h, imp, ErrorKind.Pub, NONE, member, root, NONE) }
             let wanted = h.method_of(imp.of, m.name)
-            if wanted == NONE { return self.fail_at(&h, s, imp, ErrorKind.NoMember, m.name, member, root, NONE) }
+            if wanted == NONE { return self.fail_at(&h, imp, ErrorKind.NoMember, m.name, member, root, NONE) }
             let _ = found.insert(wanted)
             let (ours, theirs) = (h.spot(s, member), h.spot(s, wanted))
             let (from, count) = s.file(ours.which).tree.inside(ours.part, ours.decl)
             let (their_from, their_count) = s.file(theirs.which).tree.inside(theirs.part, theirs.decl)
-            if count > their_count && is_drop && takes_io(h, s.file(ours.which), ours, member) { return self.fail_at(&h, s, imp, ErrorKind.DropIo, m.name, member, root, NONE) }
-            if count != their_count { return self.fail_at(&h, s, imp, ErrorKind.Count, m.name, member, root, wanted) }
+            if count > their_count && is_drop && takes_io(h, s.file(ours.which), ours, member) { return self.fail_at(&h, imp, ErrorKind.DropIo, m.name, member, root, NONE) }
+            if count != their_count { return self.fail_at(&h, imp, ErrorKind.Count, m.name, member, root, wanted) }
             for p in 0..count {
                 let (node, their_node) = (s.file(ours.which).tree.number(ours.part, from + p), s.file(theirs.which).tree.number(theirs.part, their_from + p))
                 let (param, their_param) = (s.file(ours.which).tree.node(ours.part, node), s.file(theirs.which).tree.node(theirs.part, their_node))
                 if convention(param.kind) != convention(their_param.kind) {
-                    return self.fail_at(&h, s, imp, ErrorKind.Convention, m.name, member, node, convention(their_param.kind))
+                    return self.fail_at(&h, imp, ErrorKind.Convention, m.name, member, node, convention(their_param.kind))
                 }
             }
         }
@@ -410,7 +410,7 @@ impl Coherence {
             let m = h.decls.rows[checked wanted.to_usize()]
             if m.kind != NodeKind.Fn || found.contains(wanted) { continue }
             let theirs = h.spot(s, wanted)
-            if s.file(theirs.which).tree.number(theirs.part, theirs.decl.b + 3) == NONE { return self.fail(&h, s, imp, ErrorKind.MissingMethod, m.name) }
+            if s.file(theirs.which).tree.number(theirs.part, theirs.decl.b + 3) == NONE { return self.fail(&h, imp, ErrorKind.MissingMethod, m.name) }
         }
         Ok(())
     }

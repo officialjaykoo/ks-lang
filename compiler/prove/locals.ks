@@ -140,10 +140,6 @@ pub fn array_len(p: Program, ty: u32) -> i128 {
     p.checked_program.heads.pool.int_bits(p.checked_program.heads.pool.item(pool)).wrapping_to_i128()
 }
 
-pub fn is_index(step: Step) -> bool {
-    step == Step.Index || step == Step.CheckedIndex || step == Step.SureIndex
-}
-
 impl Locals {
     pub fn new() -> Locals {
         Locals(marks: List.new(), types: List.new(), constants: List.new(), ways: List.new(), numbers: List.new(), kinds: List.new(), promises: List.new(), requires: List.new(), given: List.new(), lent: List.new(), captured: List.new(), changes: List.new(), steps: List.new(), writes: List.new(), values: List.new(), places: List.new())
@@ -192,7 +188,7 @@ impl Locals {
                 if of.step != Step.Deref || of.before == 0 { way.whole = NONE }
                 way.has_stopped = true
             }
-            if is_index(of.step) { way.has_index = true }
+            if form.is_index(of.step) { way.has_index = true }
             self.ways.push(move way)
         }
         for i in 0..u.functions.count {
@@ -459,7 +455,7 @@ impl Locals {
         var (way, is_field) = (0u32, true)
         for i in first..end {
             let of = self.steps[i]
-            if is_index(of.step) { has_index = true }
+            if form.is_index(of.step) { has_index = true }
             if of.step != Step.Field { is_field = false }
             if is_field { way = t.step(way, of.number) }
         }
@@ -496,7 +492,7 @@ impl Locals {
     fn may_overlap(self, first: usize, end: usize) -> bool {
         let (a, b) = (self.steps[checked first..end], self.steps[checked end..])
         for (x, y) in a.iter().zip(b.iter()) {
-            if is_index(x.step) && is_index(y.step) { continue }
+            if form.is_index(x.step) && form.is_index(y.step) { continue }
             if x.step == y.step && x.number == y.number { continue }
             return x.step != Step.Field || y.step != Step.Field
         }

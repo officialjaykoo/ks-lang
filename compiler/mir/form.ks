@@ -5,7 +5,6 @@
 // An instruction is a number of its operation and up to three operands. An operand has 4 bytes: a place to copy or to move, a place that
 // a call may change, or a constant. The type of a value is that of the place it goes to.
 
-use parse.tree.NONE
 
 // Behind each kind is what `a`, `b` and `c` are. The first one of all that make a value is the place it goes to. `[x, n, ys]` is
 // the place in `extra` of `x`, the number of `ys`, and the `ys`.
@@ -142,6 +141,10 @@ pub enum Step {
     Variant, // number
     // From a pointer to what it points at.
     Deref,
+}
+
+pub fn is_index(step: Step) -> bool {
+    step == Step.Index || step == Step.CheckedIndex || step == Step.SureIndex
 }
 
 @derive(Copy)

@@ -24,7 +24,6 @@ use mir.summaries.Summaries
 use prove.nests.Nest
 use prove.promises.Promises
 use prove.prover.Prover
-use parse.tree.NONE
 
 pub type Finisher {
     draft: Draft,

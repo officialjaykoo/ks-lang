@@ -14,17 +14,13 @@ use check.heads.Fail
 use check.heads.Heads
 use check.heads.Sources
 use check.hir
-use check.hir.Body
 use check.hir.Op
 use check.mistakes
 use check.mistakes.BodyError
 use check.mistakes.Wrong
 use check.numbers
-use check.raw
-use check.same
 use check.types
 use check.types.Kind
-use parse.files.File
 use parse.files.float_at
 use parse.files.int_at
 use parse.files.text_at
@@ -80,7 +76,7 @@ pub fn run(inout h: Heads, s: Sources, number: u32, root: u32, ty: u32, inout fa
 impl Machine {
     fn start(inout self, inout h: Heads, s: Sources, number: u32, root: u32, ty: u32) -> Result[u32, Fail] {
         let frame = self.enter(&h, s, number, 0)?
-        self.grow(&h, s, number, 0)?
+        self.grow(&h, number, 0)?
         // Rust counts no step for a block that is no expression.
         let is_block = h.body(number).node(root).op == Op.Block
         let flow = if is_block { self.block(&h, s, frame, root)? } else { self.expr(&h, s, frame, root)? }
@@ -221,7 +217,7 @@ impl Machine {
     }
 
     // Room for all locals of a function.
-    fn grow(inout self, inout h: Heads, s: Sources, number: u32, base: usize) -> Result[(), Fail] {
+    fn grow(inout self, inout h: Heads, number: u32, base: usize) -> Result[(), Fail] {
         let end = base + self.offsets[checked self.layouts.get(number).unwrap_or(0) + h.body(number).locals.len()]
         if end > 1usize << 27usize { return Err(Fail.Open) }
         while self.memory.len() < end { self.memory.push(0) }
@@ -557,7 +553,7 @@ impl Machine {
                 if flow != Flow.Next { return Ok(flow) }
                 let other = h.body(frame.body).number(node.b + 1)
                 let then = h.body(frame.body).number(node.b)
-                if self.pop() != 0 { return self.branch(&h, s, frame, then, node.ty, other != NONE) }
+                if self.pop() != 0 { return self.branch(&h, s, frame, then, other != NONE) }
                 if other != NONE { return self.expr(&h, s, frame, other) }
             }
             Op.Match => {
@@ -608,7 +604,7 @@ impl Machine {
                 return self.call(&h, s, frame, callee.ty, node.b, node.ty, at)
             }
             _ => {
-                if same.is_binary(node.op) { return self.binary(&h, s, frame, node) }
+                if hir.is_binary(node.op) { return self.binary(&h, s, frame, node) }
                 return self.text(h, frame, mistakes.RUNTIME_ONLY, at)
             }
         }
@@ -616,7 +612,7 @@ impl Machine {
     }
 
     // The value of an `if` without `else` is `()`, whatever its block has.
-    fn branch(inout self, inout h: Heads, s: Sources, frame: Frame, id: u32, ty: u32, has_value: bool) -> Result[Flow, Fail] {
+    fn branch(inout self, inout h: Heads, s: Sources, frame: Frame, id: u32, has_value: bool) -> Result[Flow, Fail] {
         let height = self.memory.len()
         let flow = self.block(&h, s, frame, id)?
         if flow == Flow.Next && !has_value { self.memory.truncate(height) }
@@ -754,7 +750,7 @@ impl Machine {
             return self.wrong(e)
         }
         let inner = self.enter(&h, s, number, start)?
-        self.grow(&h, s, number, start)?
+        self.grow(&h, number, start)?
         self.calls += 1
         let r = self.block(&h, s, inner, h.body(number).root())
         self.calls -= 1

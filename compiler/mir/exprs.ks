@@ -180,7 +180,7 @@ impl Lowering {
             }
             hir.Op.SortColumns => self.sort_columns(p, f, b, node, id),
             hir.Op.Return => {
-                if node.a != NONE { self.to_result(p, f, b, node.a) } else { self.set_result(p, self.unit(p), id) }
+                if node.a != NONE { self.to_result(p, f, b, node.a) } else { self.set_result(self.unit(p), id) }
                 self.clean(p, f, b, 0, self.at_result(), id)
                 self.end(Op.Return, 0, NONE, NONE, NONE, id)
                 NONE

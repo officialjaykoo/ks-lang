@@ -14,7 +14,6 @@ use base.names
 use base.names.Names
 use check.coherence.Coherence
 use check.decls
-use check.decls.STD
 use check.heads.Fail
 use check.heads.Heads
 use check.heads.Place

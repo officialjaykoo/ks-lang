@@ -11,7 +11,6 @@
 
 use base.names
 use check
-use check.abilities.Answer
 use check.access
 use check.access.Accesses
 use check.access.Act
@@ -32,7 +31,6 @@ use check.places
 use check.types
 use check.types.Kind
 use parse.tree
-use parse.tree.NodeKind
 use parse.tree.NONE
 
 // Not on all ways that lead here.

@@ -68,7 +68,7 @@ impl Prover {
             var at = m.place(u, i).path
             while at != 0 {
                 let of = m.path(u, at)
-                if locals.is_index(of.step) { let _ = self.l.mark(of.number, IS_USED) }
+                if form.is_index(of.step) { let _ = self.l.mark(of.number, IS_USED) }
                 at = of.before
             }
         }
@@ -225,7 +225,7 @@ impl Prover {
                     var at = place.path
                     while at != 0 {
                         let of = m.path(u, at)
-                        if locals.is_index(of.step) {
+                        if form.is_index(of.step) {
                             if of.number == whole { own += 1 }
                             if of.number != whole || own > 1 { self.read(base, of.number) }
                         }

@@ -5,7 +5,6 @@
 // a new local, and a write goes there first. The index is checked once, for the first field that is not `()`.
 
 use base.names
-use check.hir
 use check.hir.Body
 use check.hir.Node
 use check.types
@@ -24,10 +23,6 @@ use parse.tree.NONE
 // The fields of an element of a list with columns.
 fn fields_in(p: Program, list: u32) -> Slice[u32] {
     p.known.fields(p.checked_program.heads.pool.list(p.checked_program.heads.pool.item(list))[checked 0])
-}
-
-fn is_index(step: Step) -> bool {
-    step == Step.Index || step == Step.CheckedIndex || step == Step.SureIndex
 }
 
 // The number of the field whose access checks the index.
@@ -61,7 +56,7 @@ fn type_behind(p: Program, paths: Slice[Path], path: u32, ty: u32) -> u32 {
 // Whether a path from a value of type `ty` ends at an element with columns, as a whole.
 pub fn is_whole(p: Program, paths: Slice[Path], path: u32, ty: u32) -> bool {
     let of = paths[checked path.to_usize()]
-    if !is_index(of.step) { return false }
+    if !form.is_index(of.step) { return false }
     let list = type_behind(p, paths, of.before, ty)
     list != NONE && p.has(list, known.HAS_COLUMNS)
 }

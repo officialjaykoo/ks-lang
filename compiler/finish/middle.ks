@@ -563,7 +563,7 @@ impl Middle {
                 continue
             }
             let (t, k) = places[checked i]
-            self.add(p, &workers, t, k, body, inners[checked i], marks)
+            self.add(&workers, t, k, body, inners[checked i], marks)
         }
         self.start_heads(workers)
         self.lower_drops(p, &workers, marks)
@@ -631,7 +631,7 @@ impl Middle {
     }
 
     // A group that a worker made. If it is the same as before, it is the one from before.
-    fn add(inout self, p: Program, inout workers: List[Worker], t: u32, k: u32, body: u32, inners: u32, marks: List[u8]) {
+    fn add(inout self, inout workers: List[Worker], t: u32, k: u32, body: u32, inners: u32, marks: List[u8]) {
         var group = workers[checked t.to_usize()].groups[checked k.to_usize()].1
         self.lowered += group.count.to_usize()
         let old = if self.goes_on && group.count > 0 && group.open == 0 { self.last.summaries.unit_of(workers[checked t.to_usize()].units[checked group.first.to_usize()].item) } else { NONE }

@@ -10,7 +10,6 @@ use check.abilities.Answer
 use check.bounds
 use check.callables
 use check.callables.ClosureInfo
-use check.calls
 use check.calls.Callee
 use check.calls.Given
 use check.Checker
@@ -28,7 +27,6 @@ use check.mistakes
 use check.mistakes.BodyError
 use check.mistakes.Wrong
 use check.moves
-use check.places
 use check.types
 use check.types.Kind
 use parse.files.File
@@ -302,7 +300,7 @@ impl Checker {
         var names_of = List[u32].new()
         for i in 0..captures {
             let capture = self.node(f, f.tree.number(self.part, node.b + 3 + i))
-            let (made, flags) = self.explicit_capture(&h, s, f, capture, is_frozen)?
+            let (made, flags) = self.explicit_capture(&h, s, capture, is_frozen)?
             names_of.push(capture.a)
             self.waiting.push(made)
             self.waiting.push(flags)
@@ -414,7 +412,7 @@ impl Checker {
     }
 
     // `&x` or `move x` in front of the parameters.
-    pub fn explicit_capture(inout self, inout h: Heads, s: Sources, f: File, capture: tree.Node, is_frozen: bool) -> Result[(u32, u32), Fail] {
+    pub fn explicit_capture(inout self, inout h: Heads, s: Sources, capture: tree.Node, is_frozen: bool) -> Result[(u32, u32), Fail] {
         let local = match self.use_local(capture.a) {
             Some(local) => local,
             None => return Err(self.wrong_name(Wrong.CapturesUndefined, capture, capture.a)),

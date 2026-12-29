@@ -8,7 +8,7 @@ use check.decls.STD
 use check.heads.Heads
 use check.heads.Sources
 use check.impls
-use check.mistakes.BodyError
+use check.methods
 use check.types
 use check.types.Kind
 use parse.tree.NodeKind
@@ -164,14 +164,8 @@ fn push_names(h: Heads, s: Sources, module: u32, head: u32, ty: u32, on_value: b
             while link != NONE && h.impls.row(link) != id { link = h.impls.next(link) }
             if link == NONE { continue }
         }
-        if has_self(h, s, id) == on_value { known.push(name.to_string()) }
+        if methods.has_self(h, s, id) == on_value { known.push(name.to_string()) }
     }
-}
-
-fn has_self(h: Heads, s: Sources, row: u32) -> bool {
-    let at = h.spot(s, row)
-    let (from, count) = s.file(at.which).tree.inside(at.part, at.decl)
-    count > 0 && decls.is_self(s.file(at.which).tree.node(at.part, s.file(at.which).tree.number(at.part, from)).kind)
 }
 
 pub fn push_head(h: Heads, head: u32, all: Names, inout text: String) {

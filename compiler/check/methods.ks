@@ -32,8 +32,8 @@ use check.lookup.Method
 use check.mistakes.BodyError
 use check.mistakes.Wrong
 use check.moves
-use check.operators
 use check.places
+use check.similar
 use check.types
 use check.types.Kind
 use parse.files.File
@@ -535,7 +535,7 @@ impl Checker {
             self.check_method(&h, s, f, c, method, ty)?
             if method.of == NONE && h.impls.first_of_traits(c.name) != NONE { return Err(Fail.Open) }
         }
-        if item.kind == Kind.Array && (c.name == names.LEN || c.name == names.IS_EMPTY) && c.count == 0 && c.types == 0 { return self.array_len(&h, s, f, c, made, before) }
+        if item.kind == Kind.Array && (c.name == names.LEN || c.name == names.IS_EMPTY) && c.count == 0 && c.types == 0 { return self.array_len(&h, f, c, made, before) }
         var e = BodyError.new(Wrong.UnknownMethod, node.first, node.last)
         e.name = c.name
         e.ty = ty
@@ -548,10 +548,10 @@ impl Checker {
         let iter = h.decls.std_item(names.ITER_TRAIT)
         if is_iter_method(c.name) {
             // An impl whose bounds do not hold.
-            let head = head_of(h, ty)
+            let head = similar.head_of(h, ty)
             if head != NONE && (h.impls.of_trait(iter, head) != NONE || h.impls.is_open(iter, head)) { return Err(Fail.Open) }
             if self.has_iter(h, item) { e.kind = Wrong.NotIterator }
-        } else if (head_of(h, ty) != NONE || types.is_param(item.kind)) && bounds.implements(&h, s, iter, ty)? {
+        } else if (similar.head_of(h, ty) != NONE || types.is_param(item.kind)) && bounds.implements(&h, s, iter, ty)? {
             e.number = 1
         }
         Err(self.fail(e))
@@ -740,7 +740,7 @@ impl Checker {
             let has = h.any_bound(s, ty, fn(bound: u32) -> bool => bound == of)
             return Ok(if has { Some(Method(row: h.method_of(of, name), of: of, imp: NONE, own: NONE)) } else { None })
         }
-        let head = head_of(h, ty)
+        let head = similar.head_of(h, ty)
         if head == NONE { return Ok(None) }
         if h.impls.is_open(of, head) { return Err(Fail.Open) }
         let found = lookup.of_trait(h, s, of, ty, name)
@@ -750,7 +750,7 @@ impl Checker {
     }
 
     // `a.len()` or `a.is_empty()` of an array: known, unless `a` has code to run.
-    fn array_len(inout self, inout h: Heads, s: Sources, f: File, c: Written, made: u32, before: Counts) -> Result[u32, Fail] {
+    fn array_len(inout self, inout h: Heads, f: File, c: Written, made: u32, before: Counts) -> Result[u32, Fail] {
         let node = self.node(f, c.id)
         let item = h.pool.item(self.ty(made))
         var root = self.node(f, c.base)
@@ -771,17 +771,12 @@ impl Checker {
     }
 }
 
-fn head_of(h: Heads, ty: u32) -> u32 {
-    let item = h.pool.item(ty)
-    impls.head_of(item, if item.kind == Kind.Tuple { h.pool.list(item).len() } else { 0 })
-}
-
-// The id of a `FnItem` for the method of a type.
 // Whether `.copy()` of such a type is the value itself: it is `Copy`, and no type of std with a `copy` of its own.
 pub fn needs_no_call(h: Heads, item: types.Item, is_copy: bool) -> bool {
     is_copy && (types.is_param(item.kind) || item.kind == Kind.Tuple || item.kind == Kind.Array || (item.kind == Kind.Declared && h.decls.module(h.decls.rows[checked item.a.to_usize()]) != STD))
 }
 
+// The id of a `FnItem` for the method of a type.
 pub fn method_item(inout h: Heads, method: Method, ty: u32, name: u32) -> u32 {
     if method.of != NONE {
         h.pool.start()
@@ -802,7 +797,8 @@ fn push_own(inout h: Heads, method: Method) {
     for i in 0..h.pool.list(h.pool.item(method.own)).len() { h.pool.push(h.pool.list(h.pool.item(method.own))[checked i]) }
 }
 
-fn has_self(h: Heads, s: Sources, row: u32) -> bool {
+// Whether the function has a `self`.
+pub fn has_self(h: Heads, s: Sources, row: u32) -> bool {
     let at = h.spot(s, row)
     let (from, count) = s.file(at.which).tree.inside(at.part, at.decl)
     count > 0 && decls.is_self(s.file(at.which).tree.node(at.part, s.file(at.which).tree.number(at.part, from)).kind)

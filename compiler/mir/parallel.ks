@@ -341,7 +341,7 @@ impl Lowering {
         self.jump(test, root)
         self.begin(behind)
         if of.ty != NONE { self.push(Op.Use, 0, out, form.COPY | sum, NONE, root) }
-        self.set_result(p, self.unit(p), root)
+        self.set_result(self.unit(p), root)
         self.end(Op.Return, 0, NONE, NONE, NONE, root)
         2 + l.count + (if of.ty != NONE { 2 } else { 0 })
     }
@@ -467,7 +467,7 @@ impl Lowering {
             self.jump(behind, of.node)
             self.begin(behind)
         }
-        self.set_result(p, self.unit(p), of.node)
+        self.set_result(self.unit(p), of.node)
         self.end(Op.Return, 0, NONE, NONE, NONE, of.node)
         2
     }

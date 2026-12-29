@@ -11,7 +11,6 @@ use check.heads.Sources
 use check.hir.Op
 use check.lookup
 use check.methods.Written
-use check.mistakes
 use check.mistakes.BodyError
 use check.mistakes.Wrong
 use check.types
@@ -150,7 +149,7 @@ impl Checker {
         var types_of = List[u32].new()
         var lends = false
         for (i, ty) in sig.iter().enumerate() {
-            if ty == NONE { types_of.push(types.UNIT) } else if i > 0 && is_lent(h, ty) { types_of.push(h.pool.item(ty).a) } else { types_of.push(ty) }
+            if ty == NONE { types_of.push(types.UNIT) } else if i > 0 && types.is_place(h.pool.item(ty).kind) { types_of.push(h.pool.item(ty).a) } else { types_of.push(ty) }
             if i > 0 && lent_part(h, types_of[checked i]) != NONE { lends = true }
         }
         let has_result = sig[checked 0] != NONE
@@ -238,15 +237,10 @@ fn fn_type(inout h: Heads, types_of: List[u32]) -> u32 {
     h.pool.end(Kind.FnType, 0)
 }
 
-fn is_lent(h: Heads, ty: u32) -> bool {
-    let kind = h.pool.item(ty).kind
-    types.is_place(kind) || kind == Kind.Lent
-}
-
 // The type of a part that stays in its container, or `NONE`.
 fn lent_part(h: Heads, ty: u32) -> u32 {
     let item = h.pool.item(ty)
-    if is_lent(h, ty) { return item.a }
+    if types.is_place(h.pool.item(ty).kind) { return item.a }
     if item.kind != Kind.Tuple { return NONE }
     for part in h.pool.list(item) {
         let found = lent_part(h, part)

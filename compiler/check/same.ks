@@ -200,7 +200,7 @@ impl Checker {
             Op.Cast => self.is_literal(h, node.a),
             Op.WrappingCast => self.is_literal(h, node.a),
             Op.TruncatedCast => self.is_literal(h, node.a),
-            _ => is_binary(node.op) && self.is_literal(h, node.a) && self.is_literal(h, node.b),
+            _ => hir.is_binary(node.op) && self.is_literal(h, node.a) && self.is_literal(h, node.b),
         }
     }
 
@@ -229,7 +229,7 @@ impl Checker {
             _ => {}
         }
         if node.op == Op.Cast || node.op == Op.WrappingCast || node.op == Op.TruncatedCast { return numbers.cast(self.value(h, f, node.a)?, self.ty(node.a), node.ty) }
-        if !is_binary(node.op) { return None }
+        if !hir.is_binary(node.op) { return None }
         let a = self.value(h, f, node.a)?
         if node.op == Op.And && a == 0 { return Some(0) }
         if node.op == Op.Or && a != 0 { return Some(1) }
@@ -239,7 +239,7 @@ impl Checker {
 
     // `cond` was false when a condition in `rest`, the `else` of its `if`, is tested. So the same condition there is false too,
     // unless one in between may change it.
-    pub fn check_conditions(inout self, h: Heads, s: Sources, f: File, cond: u32, rest: u32) -> Result[(), Fail] {
+    pub fn check_conditions(inout self, h: Heads, f: File, cond: u32, rest: u32) -> Result[(), Fail] {
         if self.op(rest) != Op.If || !self.is_same(h, f, cond, cond) { return Ok(()) }
         var at = rest
         while at != NONE && self.op(at) == Op.If {
@@ -273,7 +273,7 @@ impl Checker {
             Op.Cast => self.is_constant(node.a),
             Op.WrappingCast => self.is_constant(node.a),
             Op.TruncatedCast => self.is_constant(node.a),
-            _ => !is_binary(node.op) || (self.is_constant(node.a) && self.is_constant(node.b)),
+            _ => !hir.is_binary(node.op) || (self.is_constant(node.a) && self.is_constant(node.b)),
         }
     }
 
@@ -317,7 +317,7 @@ impl Checker {
                 true
             }
             _ => {
-                if is_binary(a.op) { return self.is_same(h, f, a.a, b.a) && self.is_same(h, f, a.b, b.b) }
+                if hir.is_binary(a.op) { return self.is_same(h, f, a.a, b.a) && self.is_same(h, f, a.b, b.b) }
                 self.is_place(left) && self.is_place(right) && self.is_same_place(h, f, left, right)
             }
         }
@@ -357,28 +357,4 @@ impl Checker {
 
 fn is_scalar(kind: Kind) -> bool {
     kind == Kind.SmallInt || kind == Kind.BigInt || kind == Kind.Float || kind == Kind.StrValue
-}
-
-pub fn is_binary(op: Op) -> bool {
-    match op {
-        Op.Add => true,
-        Op.Sub => true,
-        Op.Mul => true,
-        Op.Div => true,
-        Op.Rem => true,
-        Op.BitAnd => true,
-        Op.BitOr => true,
-        Op.BitXor => true,
-        Op.Shl => true,
-        Op.Shr => true,
-        Op.EqualTo => true,
-        Op.NotEqual => true,
-        Op.Less => true,
-        Op.LessEq => true,
-        Op.Greater => true,
-        Op.GreaterEq => true,
-        Op.And => true,
-        Op.Or => true,
-        _ => false,
-    }
 }

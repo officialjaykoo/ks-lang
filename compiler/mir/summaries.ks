@@ -813,7 +813,7 @@ impl Walk {
     }
 
     // A closure that something else runs gets a pointer to what it took, and may use the group of a function around it.
-    fn runs(inout self, p: Program, l: Lists, u: Unit, s: Summaries, closure: u32, unit: u32) {
+    fn runs(inout self, p: Program, l: Lists, u: Unit, closure: u32, unit: u32) {
         self.marks |= ACTS
         self.read(l, u, closure)
         if unit == NONE { return }
@@ -877,7 +877,7 @@ impl Walk {
                 let unit = s.unit_of(l.function(u, l.number(u, ins.c + 3)))
                 if form.kind_of(ins.b) == form.INOUT { self.written(p, l, u, form.number_of(ins.b)) }
                 self.read(l, u, ins.b)
-                self.runs(p, l, u, s, l.number(u, ins.c + 4), unit)
+                self.runs(p, l, u, l.number(u, ins.c + 4), unit)
                 self.calls(unit)
                 if unit != NONE && l.number(u, ins.c + 1) == form.LOOKS && looks_at_shared(p, l, u, s.head(unit, 1).1, ins.b) { self.f.shared.push(unit) }
                 if l.number(u, ins.c + 2) != NONE { self.calls(s.unit_of(l.function(u, l.number(u, ins.c + 2)))) }
@@ -890,7 +890,7 @@ impl Walk {
                     self.read(l, u, ins.b)
                     if unit != NONE && form.kind_of(ins.b) != form.CONST && is_group(p, l.ty(u, l.place(u, form.number_of(ins.b)).ty)) { self.link(unit, NONE, WAITS, NONE, STARTS) }
                 }
-                self.runs(p, l, u, s, l.number(u, ins.c + 2), unit)
+                self.runs(p, l, u, l.number(u, ins.c + 2), unit)
                 self.calls(unit)
                 self.stands_for(STARTED, unit)
                 // The one that ends last drops a result that nobody wants.

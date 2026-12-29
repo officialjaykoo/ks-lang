@@ -2,7 +2,6 @@
 
 use check.decls
 use check.abilities.Answer
-use check.abilities.is_value
 use check.heads.Fail
 use check.heads.Heads
 use check.heads.Place

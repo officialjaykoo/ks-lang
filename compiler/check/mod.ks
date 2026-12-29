@@ -8,6 +8,7 @@
 use base.names
 use base.names.Names
 use check.abilities.Answer
+use check.addresses
 use check.calls
 use check.calls.MarkedArg
 use check.casts
@@ -48,6 +49,7 @@ use check.requires
 use check.loan_calls
 use check.loans.Loans
 use check.moves
+use check.operators
 use check.moves.Moves
 use check.parallel
 use check.same

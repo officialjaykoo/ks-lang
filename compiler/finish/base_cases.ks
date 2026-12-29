@@ -99,7 +99,7 @@ impl BaseCases {
         var (test_count, base_count) = (0usize, 0usize)
         var (has_work, found) = (false, false)
         loop {
-            if !self.recursive[checked at.to_usize()] || self.tests.iter().any(fn(of) => of == at) || !only_reads(p, m, u, units, sums, at) { break }
+            if !self.recursive[checked at.to_usize()] || self.tests.iter().any(fn(of) => of == at) || !only_reads(p, m, u, sums, at) { break }
             tests += cost(m, u, units, sums, at)
             if tests > MAX_TESTS { break }
             self.tests.push(at)
@@ -250,7 +250,7 @@ fn cost(m: Lists, u: Unit, units: List[Unit], sums: Summaries, number: u32) -> u
 }
 
 // Whether to run the block twice is the same as to run it once, and it ends with a test or goes on to one.
-fn only_reads(p: Program, m: Lists, u: Unit, units: List[Unit], sums: Summaries, number: u32) -> bool {
+fn only_reads(p: Program, m: Lists, u: Unit, sums: Summaries, number: u32) -> bool {
     let block = m.block(u, number)
     for i in block.first..block.end {
         let ins = m.instruction(u, i)
@@ -285,7 +285,7 @@ fn is_far(p: Program, m: Lists, u: Unit, place: u32) -> bool {
     var at = of.path
     while m.path(u, at).step != Step.Start {
         let step = m.path(u, at).step
-        if step == Step.Index || step == Step.CheckedIndex || step == Step.SureIndex || step == Step.Deref { return true }
+        if form.is_index(step) || step == Step.Deref { return true }
         at = m.path(u, at).before
     }
     false

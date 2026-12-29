@@ -7,7 +7,6 @@
 
 use base.names
 use check
-use check.Bodies
 use check.BodyState
 use check.Checker
 use check.decls
@@ -21,14 +20,13 @@ use check.heads.Heads
 use check.heads.Place
 use check.heads.Sources
 use check.heads.State
+use check.hir
 use check.hir.Body
 use check.hir.Op
 use check.instances
 use check.machine
 use check.mistakes.BodyError
 use check.mistakes.Wrong
-use check.raw
-use check.same
 use check.substs.Subst
 use check.types
 use check.types.Kind
@@ -592,7 +590,7 @@ fn is_arithmetic(body: Body, id: u32) -> bool {
         Op.Cast => is_arithmetic(body, node.a),
         Op.WrappingCast => is_arithmetic(body, node.a),
         Op.TruncatedCast => is_arithmetic(body, node.a),
-        _ => same.is_binary(node.op) && is_arithmetic(body, node.a) && is_arithmetic(body, node.b),
+        _ => hir.is_binary(node.op) && is_arithmetic(body, node.a) && is_arithmetic(body, node.b),
     }
 }
 

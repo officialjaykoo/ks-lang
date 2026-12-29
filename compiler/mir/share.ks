@@ -8,6 +8,7 @@
 // unit shares its code.
 
 use base.names
+use check.abilities.is_view
 use check.hir
 use check.hir.Body
 use check.exprs
@@ -260,10 +261,6 @@ fn is_alike(p: Program, a: u32, b: u32) -> bool {
 
 fn drops_alike(p: Program, a: Slice[u32], b: Slice[u32]) -> bool {
     a.len() == b.len() && a.iter().zip(b.iter()).all(fn(of) => p.has(of.0, known.DROPS) == p.has(of.1, known.DROPS))
-}
-
-fn is_view(kind: Kind) -> bool {
-    kind == Kind.Slice || kind == Kind.SliceMut
 }
 
 // The kinds that lowering looks at.

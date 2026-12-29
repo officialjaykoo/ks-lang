@@ -18,7 +18,6 @@ use parse.parser.Parser
 use parse.syntax_errors
 use parse.tree
 use parse.tree.INNER
-use parse.tree.NONE
 use parse.tree.PIECE
 use parse.tree.Part
 use parse.tree.Tree

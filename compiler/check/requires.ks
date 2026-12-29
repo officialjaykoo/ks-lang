@@ -21,7 +21,6 @@ use check.loops
 use check.mistakes.BodyError
 use check.mistakes.Wrong
 use check.types
-use check.types.Kind
 use parse.files.File
 use parse.tree
 use parse.tree.NodeKind

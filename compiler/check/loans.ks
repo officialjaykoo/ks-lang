@@ -295,12 +295,12 @@ fn has_view(a: Accesses, path: u32, from: u32) -> bool {
     false
 }
 
-fn is_element(step: Step) -> bool {
+pub fn is_element(step: Step) -> bool {
     step == Step.Any || step == Step.Own || step == Step.Current || step == Step.NotCurrent
 }
 
 // Whether two steps from the same place can lead to the same storage.
-fn may_be_same(a: access.Path, b: access.Path) -> bool {
+pub fn may_be_same(a: access.Path, b: access.Path) -> bool {
     if is_element(a.step) && is_element(b.step) {
         let is_other = (a.step == Step.Current && b.step == Step.NotCurrent) || (a.step == Step.NotCurrent && b.step == Step.Current)
         return !is_other || a.number != b.number
@@ -749,7 +749,7 @@ impl Loans {
                 let capture = a.captures[checked k.to_usize()]
                 let is_it = if capture.is_own { a.path(root).step == Step.Local && self.copied_from(body, capture) == a.path(root).number } else { a.path(capture.path).root == root }
                 if !is_it || !is_in_way(a, t.place, t.weak, Loan(path: root, kind: CAPTURE, by: closure)) { continue }
-                return self.fail_at(body, a, Wrong.ChangesCaptured, NONE, root, 0, at)
+                return self.fail_at(Wrong.ChangesCaptured, NONE, root, 0, at)
             }
         }
         true
@@ -824,11 +824,11 @@ impl Loans {
     }
 
     // An error at a node. `user` and `source` are roots of paths, or `NONE`; who they are is found when it is reported.
-    pub fn fail_at(inout self, body: Body, a: Accesses, kind: Wrong, user: u32, source: u32, number: u32, at: u32) -> bool {
-        self.fail_from(body, a, kind, user, source, number, at, at)
+    pub fn fail_at(inout self, kind: Wrong, user: u32, source: u32, number: u32, at: u32) -> bool {
+        self.fail_from(kind, user, source, number, at, at)
     }
 
-    pub fn fail_from(inout self, body: Body, a: Accesses, kind: Wrong, user: u32, source: u32, number: u32, from: u32, to: u32) -> bool {
+    pub fn fail_from(inout self, kind: Wrong, user: u32, source: u32, number: u32, from: u32, to: u32) -> bool {
         // Their tokens are looked up when it is reported.
         var e = BodyError.new(kind, if from == access.WHOLE { NONE } else { from }, to)
         e.name = user
@@ -854,20 +854,20 @@ impl Loans {
     }
 
     // Whether all loans are good, or else an error for the use of `user`, the start of a path or `NONE`.
-    pub fn is_good(inout self, body: Body, a: Accesses, user: u32, held: Slice[Held], at: u32) -> bool {
+    pub fn is_good(inout self, a: Accesses, user: u32, held: Slice[Held], at: u32) -> bool {
         let end = self.first_end(a, held)
         if end == NONE { return true }
         let of = self.ends[checked end.to_usize()]
-        self.fail_at(body, a, Wrong.StaleView, user, of.source, of.how, at)
+        self.fail_at(Wrong.StaleView, user, of.source, of.how, at)
     }
 
     // The value in `root` is dropped, and its `drop` looks through the views in it.
     pub fn is_drop_good(inout self, h: Heads, s: Sources, body: Body, a: Accesses, root: u32, at: u32) -> bool {
-        if a.path(root).step == Step.Local && runs_tasks(h, s, self.type_of(body, a, a.path(root).number)) { return self.is_task_good(body, a, root, at) }
+        if a.path(root).step == Step.Local && runs_tasks(h, s, self.type_of(body, a, a.path(root).number)) { return self.is_task_good(a, root, at) }
         let end = self.first_end(a, self.loans_of(a, root)[..])
         if end == NONE { return true }
         let of = self.ends[checked end.to_usize()]
-        self.fail_at(body, a, Wrong.DropsStale, root, of.source, of.how, at)
+        self.fail_at(Wrong.DropsStale, root, of.source, of.how, at)
     }
 
     // The first local or value that holds a lock in a body that runs now, but for the local `unlocked`: the start of its path or `NONE`,
@@ -899,11 +899,11 @@ impl Loans {
     }
 
     // Nothing that the running tasks of the scope in `root` can see may have changed since they started.
-    fn is_task_good(inout self, body: Body, a: Accesses, root: u32, at: u32) -> bool {
+    fn is_task_good(inout self, a: Accesses, root: u32, at: u32) -> bool {
         let end = self.first_end(a, self.loans_of(a, root)[..])
         if end == NONE { return true }
         let of = self.ends[checked end.to_usize()]
-        self.fail_at(body, a, Wrong.TaskSees, NONE, of.source, of.how, if of.at != NONE { of.at } else { at })
+        self.fail_at(Wrong.TaskSees, NONE, of.source, of.how, if of.at != NONE { of.at } else { at })
     }
 
     // Unlike a closure that is called later, a running task must not see that what it captured changes. What it has a copy of may
@@ -920,11 +920,11 @@ impl Loans {
     }
 
     // A view that leaves the function may only borrow from what stays. `out` is where it is left, or `NONE`.
-    fn may_leave(inout self, body: Body, a: Accesses, out: u32, held: Slice[Held], at: u32) -> bool {
+    fn may_leave(inout self, a: Accesses, out: u32, held: Slice[Held], at: u32) -> bool {
         let end = self.first_end(a, held)
         if end == NONE { return true }
         let of = self.ends[checked end.to_usize()]
-        self.fail_at(body, a, if of.how == mistakes.DROPPED { Wrong.LeavesView } else { Wrong.StaleView }, out, of.source, of.how, at)
+        self.fail_at(if of.how == mistakes.DROPPED { Wrong.LeavesView } else { Wrong.StaleView }, out, of.source, of.how, at)
     }
 
     // ---- reading ----
@@ -994,10 +994,10 @@ impl Loans {
                     let end = self.first_end(a, self.val(e.a)[..])
                     if end == NONE { true } else {
                         let of = self.ends[checked end.to_usize()]
-                        self.fail_at(body, a, Wrong.StaleLoop, NONE, of.source, of.how, e.at)
+                        self.fail_at(Wrong.StaleLoop, NONE, of.source, of.how, e.at)
                     }
                 }
-                Act.Drop => !v.drop_looks(&h, s, e.c) || self.is_good(body, a, NONE, self.val(e.a)[..], e.at),
+                Act.Drop => !v.drop_looks(&h, s, e.c) || self.is_good(a, NONE, self.val(e.a)[..], e.at),
                 Act.Registered => {
                     at = e.a.to_usize()
                     true
@@ -1052,8 +1052,8 @@ impl Loans {
         var out = List[Held].new()
         if is_read || a.is_through_view(e.a) || self.alias(a, root) == Alias.Held || self.alias(a, root) == Alias.Inside {
             let held = self.loans_of(a, root)
-            if runs_tasks(h, s, e.c) && !self.is_task_good(body, a, root, e.at) { return false }
-            if !self.is_good(body, a, if a.path(root).step == Step.Local { root } else { NONE }, held[..], e.at) { return false }
+            if runs_tasks(h, s, e.c) && !self.is_task_good(a, root, e.at) { return false }
+            if !self.is_good(a, if a.path(root).step == Step.Local { root } else { NONE }, held[..], e.at) { return false }
             if is_read {
                 out = move held
                 if e.act == Act.Read && v.is_exclusive(&h, s, e.c) {
@@ -1174,7 +1174,7 @@ impl Loans {
         var result = List[Held].new()
         if e.a != NONE && v.holds_view(&h, s, e.c) {
             result = self.val(e.a)
-            if !self.may_leave(body, a, NONE, result[..], e.at) { return false }
+            if !self.may_leave(a, NONE, result[..], e.at) { return false }
         }
         let i = self.frames.len() - 1
         let of = self.frames[checked i].closure
@@ -1182,7 +1182,7 @@ impl Loans {
         for local in first..first + (if of == NONE { body.params } else { a.closures[checked of.to_usize()].params }) {
             if runs_tasks(h, s, body.locals[checked local.to_usize()].ty) {
                 let root = a.local(local)
-                if !self.is_task_good(body, a, root, e.at) { return false }
+                if !self.is_task_good(a, root, e.at) { return false }
             }
         }
         if self.frames[checked i].closure == NONE {
@@ -1191,7 +1191,7 @@ impl Loans {
                 if of.flags & hir.IS_INOUT == 0 && v.behind(&h, s, of.ty).is_empty() { continue }
                 if local.to_usize() >= a.starts.len() || a.starts[checked local.to_usize()] == NONE { continue }
                 let root = a.starts[checked local.to_usize()]
-                if !self.may_leave(body, a, root, self.loans_of(a, root)[..], e.at) { return false }
+                if !self.may_leave(a, root, self.loans_of(a, root)[..], e.at) { return false }
             }
         } else {
             let closure = self.frames[checked i].closure
@@ -1280,7 +1280,7 @@ impl Loans {
                 continue
             }
             let root = a.path(capture.path).root
-            if a.path(root).step == Step.Local && !self.is_good(body, a, root, self.loans_of(a, root)[..], e.at) { return false }
+            if a.path(root).step == Step.Local && !self.is_good(a, root, self.loans_of(a, root)[..], e.at) { return false }
             let loan = self.loan(root, CAPTURE | (if capture.changes { CHANGES } else if h.is_copy(s, body.locals[checked capture.local.to_usize()].ty) == Answer.Yes { TO_COPY } else { 0 }), number)
             renew(&held, loan)
         }
@@ -1368,11 +1368,11 @@ impl Loans {
     }
 
     // Whether a closure that is passed on keeps no view of a parameter.
-    pub fn may_pass(inout self, body: Body, inout a: Accesses, closure: u32, at: u32) -> bool {
+    pub fn may_pass(inout self, inout a: Accesses, closure: u32, at: u32) -> bool {
         match self.closures[checked self.known(closure)].kept {
             Some(kept) => {
                 let (param, into) = (a.local(kept.0), a.local(kept.1))
-                self.fail_at(body, a, Wrong.KeepsParam, param, into, 0, at)
+                self.fail_at(Wrong.KeepsParam, param, into, 0, at)
             }
             None => true,
         }
@@ -1386,18 +1386,18 @@ impl Loans {
         if number == NONE || node.op != Op.Closure { return true }
         let known = self.known(number)
         if known >= self.closures.len() { return true }
-        if self.closures[known].lends { return self.fail_at(body, a, if to_thread { Wrong.ThreadLends } else { Wrong.BoxLends }, NONE, NONE, 0, e.at) }
+        if self.closures[known].lends { return self.fail_at(if to_thread { Wrong.ThreadLends } else { Wrong.BoxLends }, NONE, NONE, 0, e.at) }
         let of = a.closures[checked number.to_usize()]
         var has_str = false
         for i in of.param - of.count..of.param { has_str |= v.holds_view(&h, s, body.locals[checked i.to_usize()].ty) }
         if !has_str { return true }
         let held = self.val(e.a)
-        if !self.is_good(body, a, NONE, held[..], e.at) { return false }
+        if !self.is_good(a, NONE, held[..], e.at) { return false }
         var first = NONE
         for h in held { if first == NONE || is_path_before(a, self.of(h.loan).path, self.of(first).path) { first = h.loan } }
         if first == NONE && !self.closures[checked known].keeps_views { return true }
         let source = if first == NONE { NONE } else { a.path(self.of(first).path).root }
-        self.fail_at(body, a, if to_thread { Wrong.ThreadBorrowsStr } else { Wrong.BoxBorrowsStr }, NONE, source, 0, e.at)
+        self.fail_at(if to_thread { Wrong.ThreadBorrowsStr } else { Wrong.BoxBorrowsStr }, NONE, source, 0, e.at)
     }
 
     // Runs a closure once. The views in its result are added to `result`.
@@ -1430,7 +1430,7 @@ impl Loans {
     fn inside(inout self, inout h: Heads, s: Sources, body: Body, inout a: Accesses, inout v: Views, e: access.Entry) -> bool {
         let of = a.insides[checked e.a.to_usize()]
         let held = self.val(of.val)
-        if !self.is_good(body, a, NONE, held[..], e.at) || !self.is_good(body, a, NONE, self.val(of.closure)[..], e.at) { return false }
+        if !self.is_good(a, NONE, held[..], e.at) || !self.is_good(a, NONE, self.val(of.closure)[..], e.at) { return false }
         var number = NONE
         for (i, c) in a.closures.iter().enumerate() { if c.node == of.node && number == NONE { number = i.wrapping_to_u32() } }
         if number == NONE { return true }
@@ -1445,7 +1445,7 @@ impl Loans {
         var places = List[u32].new()
         for t in targets { if !t.weak { places.push(t.place) } }
         for t in self.targets(h, body, &a, of.place).into_iter() { if !t.weak { places.push(t.place) } }
-        if !self.may_pass(body, &a, number, e.at) { return false }
+        if !self.may_pass(&a, number, e.at) { return false }
         self.running.push(Running(param: param, changes: changes, places: move places, held: held.copy()))
         var params = List[ForParam].new()
         params.push(ForParam(alias: Alias.Inside, to: move to, held: move held))
@@ -1472,7 +1472,7 @@ impl Loans {
             if !changes && !self.running[checked i].changes { continue }
             for place in self.running[checked i].places.copy().into_iter() {
                 if targets.iter().any(fn(t) => !t.weak && is_in_way(a, t.place, false, Loan(path: place, kind: SHARED, by: 0))) {
-                    return self.fail_at(body, a, Wrong.InPlace, NONE, a.path(place).root, 0, at)
+                    return self.fail_at(Wrong.InPlace, NONE, a.path(place).root, 0, at)
                 }
             }
         }

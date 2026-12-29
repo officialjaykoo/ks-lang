@@ -4,7 +4,6 @@
 //     copies.lacking(&heads, sources, module, ty) // for the fix of an error about a type that is not `Copy`
 
 use base.names
-use check.abilities
 use check.abilities.Answer
 use check.bounds
 use check.decls
@@ -15,7 +14,6 @@ use check.heads.Fail
 use check.heads.Heads
 use check.heads.Place
 use check.heads.Sources
-use check.heads.State
 use check.types
 use check.types.Kind
 use parse.tree

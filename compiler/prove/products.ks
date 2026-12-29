@@ -4,7 +4,6 @@
 // all the time may stand for each other in it: `Terms.roots` has them, and is empty if there are no products to follow.
 
 use check.exprs
-use mir.form
 use mir.form.Lists
 use mir.form.Op
 use mir.form.Unit

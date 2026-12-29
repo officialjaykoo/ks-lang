@@ -5,7 +5,6 @@ use base.names
 use check.hir
 use check.hir.Body
 use check.hir.Node
-use check.types
 use check.types.Kind
 use mir.cleanups.What
 use mir.form
@@ -110,7 +109,7 @@ impl Lowering {
             return NONE
         }
         let behind = self.new_block()
-        let to = self.target(p, node.ty, is_result, id)
+        let to = self.target(p, node.ty, is_result)
         let at = self.made.extra.len().wrapping_to_u32()
         self.made.extra.push(behind)
         let _ = self.take_waiting(base)
@@ -123,7 +122,7 @@ impl Lowering {
     fn run(inout self, p: Program, op: Op, value: u32, how: Option[(u32, u32)], closure: u32, of: u32, ty: u32, id: u32) -> u32 {
         if self.has_ended { return NONE }
         let behind = self.new_block()
-        let to = self.target(p, ty, false, id)
+        let to = self.target(p, ty, false)
         let function = self.function_number(of)
         let at = self.made.extra.len().wrapping_to_u32()
         self.made.extra.push(behind)

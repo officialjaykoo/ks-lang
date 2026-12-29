@@ -52,7 +52,7 @@ impl Lowering {
         if callee != NONE { self.check_required(p, b, p.checked_program.bodies.bodies[checked callee.to_usize()], list, item, base, id) }
         let of = self.function_number(item)
         let behind = self.new_block()
-        let to = self.target(p, ty, is_result, id)
+        let to = self.target(p, ty, is_result)
         let at = self.made.extra.len().wrapping_to_u32()
         self.made.extra.push(behind)
         let _ = self.take_waiting(base)
@@ -62,7 +62,7 @@ impl Lowering {
     }
 
     // Where the value of a call goes, or `NONE` if it is `()`.
-    pub fn target(inout self, p: Program, ty: u32, is_result: bool, node: u32) -> u32 {
+    pub fn target(inout self, p: Program, ty: u32, is_result: bool) -> u32 {
         if ty == types.UNIT { return NONE }
         if is_result { self.whole(form.RESULT) } else { self.temp(p, ty) }
     }
@@ -131,7 +131,7 @@ impl Lowering {
             return NONE
         }
         let behind = self.new_block()
-        let to = self.target(p, node.ty, false, id)
+        let to = self.target(p, node.ty, false)
         let at = self.made.extra.len().wrapping_to_u32()
         self.made.extra.push(behind)
         let given = p.checked_program.heads.pool.list(p.checked_program.heads.pool.item(b.number(node.b)))

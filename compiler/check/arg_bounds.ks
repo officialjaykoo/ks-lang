@@ -59,9 +59,9 @@ impl Heads {
         false
     }
 
-    // Whether a type is a parameter with a bound for this trait of std.
-    pub fn has_bound(self, s: Sources, ty: u32, lang: u32) -> bool {
-        self.any_bound(s, ty, fn(row: u32) -> bool => self.lang(s, row).0 == lang)
+    // Whether a type is a parameter with the bound `SimdElem`.
+    pub fn has_bound(self, s: Sources, ty: u32) -> bool {
+        self.any_bound(s, ty, fn(row: u32) -> bool => self.lang(s, row).0 == names.SIMD_ELEM)
     }
 
     // Whether the arguments of a type fulfil the bounds of its declaration, or of an impl for it.
@@ -154,7 +154,7 @@ impl Heads {
         let arg = bounds.arg_of(self, ty, owner.to_usize())
         if arg == NONE { return Err(Fail.Open) }
         let there = Place(row: at.row, module: module, part: at.part, is_shown: at.is_shown, is_form: false)
-        let found = self.member(s, s.file(of.which), there, id, arg, bound.a)?
+        let found = self.member(s, there, id, arg, bound.a)?
         let equals = s.file(of.which).tree.number(of.part, bound.b + 1)
         if equals != NONE {
             let quiet = Place(row: row, module: module, part: of.part, is_shown: false, is_form: false)
@@ -197,7 +197,7 @@ impl Heads {
     fn first_element(inout self, s: Sources, ty: u32) -> u32 {
         if !self.has_param(ty) { return ty }
         let item = self.pool.item(ty)
-        if item.kind == Kind.Param { return if self.has_bound(s, ty, names.SIMD_ELEM) { types.I64 } else { ty } }
+        if item.kind == Kind.Param { return if self.has_bound(s, ty) { types.I64 } else { ty } }
         if item.kind != Kind.Declared && item.kind != Kind.Tuple { return ty }
         let base = self.parts.len()
         for i in 0..self.pool.list(item).len() {

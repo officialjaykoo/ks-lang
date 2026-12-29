@@ -2,6 +2,7 @@
 // `stmts.ks`.
 
 use base.names
+use parse.lexer
 use parse.lexer.TokenKind
 use parse.parser.Parser
 use parse.syntax_errors
@@ -86,8 +87,6 @@ fn is_callable(kind: NodeKind) -> bool {
         _ => false,
     }
 }
-
-fn is_small_letter(b: u8) -> bool { b >= 97u8 && b <= 122u8 }
 
 impl Parser {
     pub fn parse_expr(inout self) -> Result[u32, ParseError] {
@@ -470,11 +469,11 @@ impl Parser {
                 // A number or another value: the name of a constant has no small letters.
                 if !self.at(TokenKind.Dot) { return true }
                 let bytes = self.names.name(self.value_at(name)).as_bytes()
-                return bytes.len() > 1 && !bytes.iter().any(fn(b) => is_small_letter(b))
+                return bytes.len() > 1 && !bytes.iter().any(fn(b) => lexer.is_lower(b))
             }
         }
         let b = self.names.name(self.value_at(at)).as_bytes()[checked 0]
-        (is_small_letter(b) || b == 95u8) && !names.is_primitive(self.value_at(at))
+        (lexer.is_lower(b) || b == 95u8) && !names.is_primitive(self.value_at(at))
     }
 
     // The token of the name of a type that starts at token `first`: behind its module, if it has one.

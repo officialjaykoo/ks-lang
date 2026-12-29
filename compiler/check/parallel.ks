@@ -12,7 +12,6 @@ use check.access
 use check.access.Accesses
 use check.access.Step
 use check.bounds
-use check.calls.Given
 use check.calls.Mark
 use check.Checker
 use check.columns
@@ -26,8 +25,8 @@ use check.heads.Sources
 use check.hir
 use check.hir.Body
 use check.hir.Op
-use check.iter_index
 use check.iter_index.IterIndex
+use check.loans
 use check.loans.Logged
 use check.loops
 use check.loops.Virtual
@@ -108,18 +107,6 @@ fn steps_of(a: Accesses, place: u32) -> List[access.Path] {
     steps
 }
 
-fn is_element(step: Step) -> bool {
-    step == Step.Any || step == Step.Own || step == Step.Current || step == Step.NotCurrent
-}
-
-fn may_be_same(x: access.Path, y: access.Path) -> bool {
-    if is_element(x.step) && is_element(y.step) {
-        let is_other = (x.step == Step.Current && y.step == Step.NotCurrent) || (x.step == Step.NotCurrent && y.step == Step.Current)
-        return !is_other || x.number != y.number
-    }
-    x.step == y.step && x.number == y.number
-}
-
 fn is_only_deref(steps: Slice[access.Path]) -> bool {
     steps.len() == 1 && has_deref(steps)
 }
@@ -131,7 +118,7 @@ fn may_race(a: Accesses, x: u32, y: u32) -> bool {
     for i in 0..common {
         let (m, n) = (p[checked i], q[checked i])
         if m.step == Step.Own && n.step == Step.Own && m.number == n.number { return false }
-        if may_be_same(m, n) { continue }
+        if loans.may_be_same(m, n) { continue }
         // A view at the end stands for all that the views in the value point at.
         return (is_only_deref(p[checked i..]) && has_deref(q[checked i..])) || (is_only_deref(q[checked i..]) && has_deref(p[checked i..]))
     }
@@ -162,7 +149,7 @@ impl Checker {
         self.free_names(f, node.a, &bound, &free)
         free.sort_by_key(fn(id) => h.tables.names.name(id).to_string())
         var captures = List[u32].new()
-        for id in free { captures.push(self.captured(h, node, id, d, name)?) }
+        for id in free { captures.push(self.captured(node, id, d, name)?) }
         if d.kind == hir.ELEMENTS && self.op(d.list) != Op.Local { return Err(self.wrong(Wrong.ParBind, node)) }
         var list = NONE
         if d.kind == hir.ELEMENTS { for (i, id) in free.iter().enumerate() { if id == d.name { list = i.wrapping_to_u32() } } }
@@ -258,7 +245,7 @@ impl Checker {
             Some(local) => local,
             None => return Err(self.wrong_name(Wrong.Undefined, base, base.a)),
         }
-        let list = self.local_of_loop(h, local, base)?
+        let list = self.local_of_loop(local, base)?
         if self.body.locals[checked local.to_usize()].flags & hir.IS_VAR == 0 { return Err(self.wrong_name(Wrong.ParPartsFixed, base, base.a)) }
         let item = h.pool.item(self.ty(list))
         let of = if item.kind == Kind.SliceMut || item.kind == Kind.Array { item.a } else if item.kind == Kind.Declared && item.a == self.std.list { h.pool.list(item)[checked 0] } else { NONE }
@@ -298,7 +285,7 @@ impl Checker {
     }
 
     // The place of a local that the loop uses, or an error if there is none.
-    fn local_of_loop(inout self, h: Heads, local: u32, at: tree.Node) -> Result[u32, Fail] {
+    fn local_of_loop(inout self, local: u32, at: tree.Node) -> Result[u32, Fail] {
         let state = self.states[checked local.to_usize()]
         if state & check.BROKEN != 0 { return Err(Fail.Reported) }
         let of = self.body.locals[checked local.to_usize()]
@@ -306,12 +293,12 @@ impl Checker {
         Ok(self.add(Op.Local, local, 0, of.ty, at))
     }
 
-    fn captured(inout self, h: Heads, node: tree.Node, name: u32, d: Domain, variable: u32) -> Result[u32, Fail] {
+    fn captured(inout self, node: tree.Node, name: u32, d: Domain, variable: u32) -> Result[u32, Fail] {
         let local = match self.use_local(name) {
             Some(local) => local,
             None => return Err(Fail.Open),
         }
-        let place = self.local_of_loop(h, local, node)?
+        let place = self.local_of_loop(local, node)?
         if (d.kind == hir.CHUNKS || d.kind == hir.OFFSETS) && d.name == name { return Err(self.wrong_names(Wrong.ParPartsUsed, node, name, variable)) }
         Ok(place)
     }
@@ -487,7 +474,7 @@ impl Checker {
         let log = self.loans.log.copy()
         for w in log {
             if !w.is_write || !may_race(self.flow.made, w.place, w.place) { continue }
-            let kind = if !steps_of(self.flow.made, w.place).iter().any(fn(step) => is_element(step.step)) { Wrong.ParEvery } else if index != names.NO_NAME { Wrong.ParOwn } else { Wrong.ParNoIndex }
+            let kind = if !steps_of(self.flow.made, w.place).iter().any(fn(step) => loans.is_element(step.step)) { Wrong.ParEvery } else if index != names.NO_NAME { Wrong.ParOwn } else { Wrong.ParNoIndex }
             return Err(self.race(kind, w, w, index))
         }
         for w in log {

@@ -11,7 +11,6 @@ use check.heads.Heads
 use check.heads.Sources
 use check.hir
 use check.hir.Op
-use check.impls
 use check.mistakes
 use check.mistakes.BodyError
 use check.mistakes.Wrong

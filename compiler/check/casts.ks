@@ -16,7 +16,6 @@ use check.mistakes.Wrong
 use check.types
 use parse.files.File
 use parse.tree
-use parse.tree.NodeKind
 use parse.tree.NONE
 
 // The prefixes in the order of their names.

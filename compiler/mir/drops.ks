@@ -139,7 +139,7 @@ impl Lowering {
             self.begin(behind)
         }
         if p.kind(ty) == Kind.Array { self.drop_elements(p, ty, value) } else if p.known.variants_of(ty).is_empty() { self.drop_fields(p, value, p.known.fields(ty)) } else { self.drop_variants(p, ty, value) }
-        self.set_result(p, self.unit(p), NONE)
+        self.set_result(self.unit(p), NONE)
         self.end(Op.Return, 0, NONE, NONE, NONE, NONE)
         self.sealer.order_blocks(self.made)
         self.sealer.seal(self.made, ty, NONE, NONE, 1, &to)

@@ -8,17 +8,13 @@ use base.errors.Code
 use base.names
 use check
 use check.abilities.Answer
-use check.calls
 use check.calls.Callee
 use check.Checker
-use check.closures
-use check.decls.STD
 use check.heads.Fail
 use check.heads.Heads
 use check.heads.Sources
 use check.hir
 use check.hir.Op
-use check.instances
 use check.loops
 use check.loops.Virtual
 use check.methods.Counts
@@ -27,7 +23,6 @@ use check.mistakes
 use check.mistakes.BodyError
 use check.mistakes.Wrong
 use check.types
-use check.types.Kind
 use parse.files.File
 use parse.tree
 use parse.tree.NodeKind
@@ -327,7 +322,7 @@ impl Checker {
         for i in 0..captures {
             let capture = self.node(f, f.tree.number(self.part, closure.b + 3 + i))
             for k in 0..i { if self.node(f, f.tree.number(self.part, closure.b + 3 + k)).a == capture.a { return Err(self.wrong_name(Wrong.TwiceCaptured, capture, capture.a)) } }
-            let (made, flags) = self.explicit_capture(&h, s, f, capture, false)?
+            let (made, flags) = self.explicit_capture(&h, s, capture, false)?
             if flags & hir.IS_INOUT != 0 { of.changes.push(self.body.node(made).a) } else { self.waiting.push(made) }
         }
         // They get their names behind all of them.
