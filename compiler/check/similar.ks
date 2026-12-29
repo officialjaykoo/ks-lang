@@ -94,8 +94,8 @@ fn push_quoted(known: Slice[String], between: Str, inout hint: String) {
     }
 }
 
-// The hint for `name`, which `on` does not have. It has `known`.
-pub fn push_hint(name: Str, on: Str, inout known: List[String], inout hint: String) {
+// The one of `known` that `name` probably means, as a hint, or nothing. It sorts `known`. `ksc doc` uses it too.
+pub fn push_suggestion(name: Str, on: Str, inout known: List[String], inout hint: String) {
     known.sort()
     var i = 1usize
     while i < known.len() { if known[checked i] == known[checked i - 1] { let _ = known.remove(i) } else { i += 1 } }
@@ -134,7 +134,15 @@ pub fn push_hint(name: Str, on: Str, inout known: List[String], inout hint: Stri
         hint.push_str("did you mean ")
         push_quoted(close[..], " or ", &hint)
         hint.push('?')
-    } else if known.is_empty() {
+    }
+}
+
+// The hint for `name`, which `on` does not have. It has `known`.
+pub fn push_hint(name: Str, on: Str, inout known: List[String], inout hint: String) {
+    let before = hint.byte_len()
+    push_suggestion(name, on, &known, &hint)
+    if hint.byte_len() > before { return }
+    if known.is_empty() {
         hint.write_format(f"`{on}` has no methods")
     } else {
         hint.write_format(f"`{on}` has: ")

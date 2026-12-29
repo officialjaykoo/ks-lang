@@ -487,7 +487,7 @@ impl Checker {
         self.varies = !h.is_alone(s, self.body.row)
         self.lacks_stmt = false
         self.left_out.clear()
-        self.is_instance = self.varies && (self.is_again || !h.has_type_params(s, self.body.row))
+        self.is_instance = self.varies && (self.is_again || !h.has_type_params(s, self.body.row) || h.has_elements(s, self.body.row))
         match self.head_types(&h, s) {
             Ok(_) => {}
             Err(_) => {

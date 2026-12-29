@@ -733,7 +733,7 @@ impl Decls {
         if is_module { self.fail_use(ErrorKind.NoStdItem, id, item, path) } else { self.fail_use(ErrorKind.NoStdModule, id, item, path[..2]) }
     }
 
-    fn is_std_module(self, name: u32) -> bool {
+    pub fn is_std_module(self, name: u32) -> bool {
         for f in self.files {
             if f.module != STD { return false }
             if f.std_name == name { return true }

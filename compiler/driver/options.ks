@@ -3,7 +3,7 @@
 use code.whole.Overflow
 
 @derive(Copy, Eq)
-pub enum Command { Build, Run, Test, Check }
+pub enum Command { Build, Run, Test, Check, Fix }
 
 pub type Options {
     pub command: Command,
@@ -15,6 +15,9 @@ pub type Options {
     pub emits_llvm: bool,
     pub raw: String,
     pub is_json: bool,
+    // Of `fix`: only shows what it would change, and takes fixes that may be wrong too.
+    pub is_dry: bool,
+    pub takes_unsure: bool,
     // The checks that are left.
     pub lists_unproven: bool,
     // Without the sorts that use AVX2.
@@ -78,10 +81,10 @@ fn short_value(args: List[String], inout at: usize, flag: Str) -> Option[String]
 // The options behind the command, or what is wrong.
 pub fn read(command: Command, args: List[String]) -> Result[Options, String] {
     var made = Options(
-        command: command, file: String.new(), exe: String.new(), libs: List.new(), dirs: List.new(), emits_llvm: false, raw: String.new(), is_json: false, lists_unproven: false, sorts_plainly: false,
+        command: command, file: String.new(), exe: String.new(), libs: List.new(), dirs: List.new(), emits_llvm: false, raw: String.new(), is_json: false, is_dry: false, takes_unsure: false, lists_unproven: false, sorts_plainly: false,
         counts: command == Command.Test, overflow: if command == Command.Test { Overflow.Stop } else { Overflow.Wrap }, cpu: String.new(), args: List.new(),
     )
-    let builds = command != Command.Check
+    let builds = command != Command.Check && command != Command.Fix
     var i = 2usize
     while i < args.len() {
         let arg = args[i].as_str()
@@ -96,7 +99,7 @@ pub fn read(command: Command, args: List[String]) -> Result[Options, String] {
             }
             if value.as_str() != "human" && value.as_str() != "json" { return Err(f"unknown --error-format `{value}` (expected `human` or `json`)".to_string()) }
             made.is_json = value.as_str() == "json"
-        } else if arg.starts_with("-L") {
+        } else if command == Command.Fix && arg == "--dry-run" { made.is_dry = true } else if command == Command.Fix && arg == "--maybe-incorrect" { made.takes_unsure = true } else if command != Command.Fix && arg.starts_with("-L") {
             match short_value(args, &i, "-L") {
                 Some(text) => made.dirs.push(move text),
                 None => return Err("`-L` needs a directory".to_string()),

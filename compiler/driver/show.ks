@@ -28,6 +28,7 @@ comptime let RED: Str = "31"
 pub type Shown {
     pub path: String,
     pub src: Option[String],
+    pub is_std: bool,
     pub report: Report,
 }
 

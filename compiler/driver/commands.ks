@@ -45,44 +45,32 @@ fn say(io: BlockingIo, errors: List[Shown], is_json: bool) {
 // An error about the whole program.
 fn placeless(path: Str, code: Code, message: Str, move hint: Option[String]) -> List[Shown] {
     var made = List[Shown].new()
-    made.push(Shown(path: path.to_string(), src: None, report: Report.new(code, message, move hint, Span(start: 0, end: 0))))
+    made.push(Shown(path: path.to_string(), src: None, is_std: false, report: Report.new(code, message, move hint, Span(start: 0, end: 0))))
     made
 }
 
 fn shown(s: Sources, module: usize, report: Report) -> Shown {
     if module >= IN_STD {
         let file = module - IN_STD
-        return Shown(path: f"std/{std_files.name(file, target.IS_WINDOWS)}.ks".to_string(), src: Some(s.file(file).src.copy()), report: report.copy())
+        return Shown(path: f"std/{std_files.name(file, target.IS_WINDOWS)}.ks".to_string(), src: Some(s.file(file).src.copy()), is_std: true, report: report.copy())
     }
-    Shown(path: s.program.modules[checked module].path.copy(), src: Some(s.program.modules[checked module].file.src.copy()), report: report.copy())
+    Shown(path: s.program.modules[checked module].path.copy(), src: Some(s.program.modules[checked module].file.src.copy()), is_std: false, report: report.copy())
 }
 
-fn check_all(io: BlockingIo, o: Options) -> Result[Checked, String] {
-    let src = match io.read_file(o.file.as_str()) {
-        Ok(text) => text,
-        Err(of) => {
-            let why = match of {
-                IoError.NotFound => "there is no such file",
-                IoError.InvalidUtf8 => "it is not UTF-8",
-                _ => "the system does not allow it",
-            }
-            say(io, placeless(o.file.as_str(), Code.E0020, f"reading {o.file}: {why}".to_string().as_str(), None), o.is_json)
-            return Err(String.new())
-        }
-    }
+// Checks a program, where `changed` has other texts for some of its files. Without errors it gives the program.
+fn check_with(io: BlockingIo, o: Options, changed: Map[String, String], inout errors: List[Shown]) -> Option[Checked] {
     let own = OwnFiles.load()
     var all = Names.new()
     let std = std_files.parsed(target.IS_WINDOWS, &all, fn(name: Str) -> String => own.find(f"std/{name}".to_string().as_str()).unwrap())
-    let s = Sources(std: std, program: loader.load(io, o.file.as_str(), move src, &all))
+    var before = loader.Program(modules: List.new(), errors: List.new())
+    let s = Sources(std: std, program: loader.load_again(io, o.file.as_str(), changed, &before, &all).0)
     if !s.program.errors.is_empty() {
-        var errors = List[Shown].new()
         for of in s.program.errors {
             var text = String.new()
             for module in s.program.modules { if module.path == of.path { text = module.file.src.copy() } }
-            errors.push(Shown(path: of.path.copy(), src: Some(text), report: of.report.copy()))
+            errors.push(Shown(path: of.path.copy(), src: Some(text), is_std: false, report: of.report.copy()))
         }
-        say(io, errors, o.is_json)
-        return Err(String.new())
+        return None
     }
     var checked_program = program.check_program(s, all)
     hidden.add(&checked_program.heads, &checked_program.bodies, s)
@@ -93,12 +81,47 @@ fn check_all(io: BlockingIo, o: Options) -> Result[Checked, String] {
     middle.keeps_meant = o.lists_unproven
     let reports = middle.run(&p, s, all)
     if !reports.is_empty() {
-        var errors = List[Shown].new()
         for of in reports { errors.push(shown(s, of.0, of.1)) }
-        say(io, errors, o.is_json)
-        return Err(String.new())
+        return None
     }
-    Ok(Checked(p: p, middle: middle, s: s, all: all))
+    Some(Checked(p: p, middle: middle, s: s, all: all))
+}
+
+fn read_and_check(io: BlockingIo, o: Options, changed: Map[String, String], inout errors: List[Shown]) -> Option[Checked] {
+    if changed.has_key(o.file) { return check_with(io, o, changed, &errors) }
+    match io.read_file(o.file.as_str()) {
+        Ok(text) => {
+            var with_root = changed.copy()
+            let _ = with_root.insert(o.file.copy(), move text)
+            check_with(io, o, with_root, &errors)
+        }
+        Err(of) => {
+            let why = match of {
+                IoError.NotFound => "there is no such file",
+                IoError.InvalidUtf8 => "it is not UTF-8",
+                _ => "the system does not allow it",
+            }
+            errors = placeless(o.file.as_str(), Code.E0020, f"reading {o.file}: {why}".to_string().as_str(), None)
+            None
+        }
+    }
+}
+
+pub fn errors_of(io: BlockingIo, o: Options, changed: Map[String, String]) -> List[Shown] {
+    var errors = List[Shown].new()
+    let _ = read_and_check(io, o, changed, &errors)
+    errors
+}
+
+fn check_all(io: BlockingIo, o: Options) -> Result[Checked, String] {
+    var errors = List[Shown].new()
+    match read_and_check(io, o, Map.new(), &errors) {
+        Some(found) => Ok(found),
+        None => {
+            say(io, errors, o.is_json)
+            Err(String.new())
+        }
+    }
 }
 
 fn kind_name(of: What) -> Str {

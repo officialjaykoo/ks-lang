@@ -22,6 +22,7 @@ use check.heads.Fail
 use check.heads.Heads
 use check.heads.Place
 use check.heads.Sources
+use check.heads.Spot
 use check.hir
 use check.instances
 use check.mistakes
@@ -83,9 +84,25 @@ impl Heads {
             let generic = s.file(at.which).tree.node(at.part, s.file(at.which).tree.number(at.part, from + g))
             if generic.kind == kind { return true }
             if kind != NodeKind.ComptimeGeneric || generic.kind != NodeKind.Generic { continue }
-            if self.any_of(s, at, module, generic.b, fn(of: u32) -> bool => self.lang(s, of).0 == names.SIMD_ELEM) { return true }
+            if self.is_element(s, at, module, generic) { return true }
         }
         false
+    }
+
+    fn is_element(self, s: Sources, at: Spot, module: u32, generic: tree.Node) -> bool {
+        self.any_of(s, at, module, generic.b, fn(of: u32) -> bool => self.lang(s, of).0 == names.SIMD_ELEM)
+    }
+
+    // Whether one of them is a type with `SimdElem`, for which `i64` stands first.
+    pub fn has_elements(self, s: Sources, row: u32) -> bool {
+        let at = self.spot(s, row)
+        let (from, count) = s.file(at.which).tree.generics(at.part, at.decl)
+        for g in 0..count {
+            let generic = s.file(at.which).tree.node(at.part, s.file(at.which).tree.number(at.part, from + g))
+            if generic.kind == NodeKind.Generic && self.is_element(s, at, self.decls.module(self.decls.rows[checked row.to_usize()]), generic) { return true }
+        }
+        let owner = self.decls.rows[checked row.to_usize()].owner
+        owner != NONE && self.decls.rows[checked owner.to_usize()].kind != NodeKind.Trait && self.has_elements(s, owner)
     }
 
     // The types for a parameter that is an element of a `Simd`: those with all its bounds. None for another parameter.

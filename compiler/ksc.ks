@@ -3,6 +3,8 @@
 use code.llvm
 use code.target
 use driver.commands
+use driver.doc
+use driver.fix
 use driver.options
 use driver.options.USAGE
 use driver.options.Command
@@ -13,7 +15,7 @@ fn main() {
     let io = BlockingIo.new()
     let args = io.args()
     let name = if args.len() > 1 { args[1].as_str() } else { "help" }
-    let result = if name == "build" { start(io, Command.Build, args) } else if name == "run" { start(io, Command.Run, args) } else if name == "test" { start(io, Command.Test, args) } else if name == "check" { start(io, Command.Check, args) } else if name == "version" || name == "--version" || name == "-V" {
+    let result = if name == "build" { start(io, Command.Build, args) } else if name == "run" { start(io, Command.Run, args) } else if name == "test" { start(io, Command.Test, args) } else if name == "check" { start(io, Command.Check, args) } else if name == "fix" { start(io, Command.Fix, args) } else if name == "explain" { doc.explain(io, args) } else if name == "doc" { doc.doc(io, args) } else if name == "version" || name == "--version" || name == "-V" {
         io.println(f"ksc {commands.VERSION} (LLVM {llvm.version()}, host {target.TRIPLE})".to_string().as_str())
         Ok(())
     } else if name == "help" || name == "--help" || name == "-h" {
@@ -36,5 +38,6 @@ fn start(io: BlockingIo, command: Command, args: List[String]) -> Result[(), Str
         Command.Run => commands.run(io, of),
         Command.Test => commands.test(io, of),
         Command.Check => commands.check(io, of),
+        Command.Fix => fix.fix(io, of),
     }
 }
