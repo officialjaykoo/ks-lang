@@ -104,6 +104,17 @@ impl Instances {
         true
     }
 
+    // Takes away those from `first` on. The number of each body gets less by `bodies`.
+    pub fn take_from(inout self, first: usize, bodies: u32) -> Instances {
+        var made = Instances.new()
+        for it in self.list[checked first..] {
+            let _ = self.places.remove(it.item)
+            made.add(it.item, it.row, if it.number == NONE || it.number < bodies { NONE } else { it.number - bodies })
+        }
+        self.list.truncate(first)
+        made
+    }
+
     pub fn new() -> Instances {
         Instances(list: List.new(), places: Map.new(), endless: Set.new(), grows: false, shown: Set.new())
     }

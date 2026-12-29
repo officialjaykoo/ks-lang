@@ -10,6 +10,10 @@
     python bench/mir/run.py errors      the errors that need MIR (E0046, E0048, E0058 to E0060), and the text for each check that is left
     python bench/mir/run.py bench NAME… seconds of the programs in `BENCHES` with the functions of KS and with those of Rust, on one thread
     python bench/mir/run.py base NAME…  the same, and what the base cases of recursions are worth, in MIR and as a pass of LLVM
+    python bench/mir/run.py edits       changes programs one step after the other, and compares all that comes out with what a check from the start gives: the
+                                        cases of `edit_cases.py`, other small programs, and `new.ks` with all of `compiler/`
+    python bench/mir/run.py threads     what 6 threads give against what 1 gives, to the byte: units, summaries, proofs and errors, also after edits. A second program
+                                        starts the threads also for a few functions
     python bench/mir/run.py alter       damages each proof of the programs `prove_*.ks` in many ways, and counts what the check of proofs finds
     python bench/mir/run.py time        milliseconds on one thread to lower those functions of `new.ks` with all of `compiler/` that KS can
                                         lower, and how often KS asks for memory. Then what is not in that: the questions about the program before, the functions
@@ -17,9 +21,11 @@
 
 Inputs and helpers are those of `bench/sema/run.py`, and all output goes to `bench/parser/build`. `new.ks`, `mir_text.ks` and
 `rust/src/main.rs` say what the sides write. What KS cannot lower yet is *open*, with a reason. A function that KS has and Rust does not is
-one that nothing uses. The summaries of functions are compared with what the passes of Rust know; `mir-summaries.txt` has what differs. `same_unit.ks` compares each function that shares its code with the one that KS makes for it alone.
+one that nothing uses. The summaries of functions are compared with what the passes of Rust know; `mir-summaries.txt` has what differs. `compiler/mir/same_unit.ks` compares each function that shares its code with the one that KS makes for it alone.
 """
+import glob
 import os
+import random
 import re
 import subprocess
 import sys
@@ -44,7 +50,7 @@ def sema():
 
 def build(counts=False):
     os.makedirs(parser.OUT, exist_ok=True)
-    more = [os.path.join(HERE, p) for p in ('new.ks', 'alter.ks', 'mir_text.ks', 'same_unit.ks')] + [os.path.join(parser.HERE, 'lex', 'inputs.ks'), os.path.join(HERE, '..', 'sema', 'type_text.ks')]
+    more = [os.path.join(HERE, p) for p in ('new.ks', 'alter.ks', 'mir_text.ks')] + [os.path.join(parser.HERE, 'lex', 'inputs.ks'), os.path.join(HERE, '..', 'sema', 'type_text.ks')]
     folder = parser.gather('mir-new', os.path.join(parser.ROOT, 'compiler'), more)
     bench = os.path.join(parser.ROOT, 'bench')
     with ThreadPoolExecutor() as pool:
@@ -325,6 +331,60 @@ def time():
     print('requests for memory in each round: ' + ', '.join(line.split('\t')[1] for line in counts[:7]))
 
 
+def edits(count=30):
+    from edit_cases import texts
+    build()
+    s = sema()
+    r = random.Random(1)
+    small, large, calls, numbers = [], [], [], []
+    for name, made in texts():
+        at = f'bench/mir/programs/edit_{name}.ks'
+        small += [(at, made[0])] + [(f'{at}|{at}', text) for text in made[1:] + made[-2::-1]]
+    for path, text in r.sample(sorted(parser.read_all(parser.files('bench/mir/programs/*.ks')).items()), count):
+        small.append((path, text))
+        for _ in range(5):
+            new = s.edited(r, text)
+            small += [(f'{path}|{path}', new), (f'{path}|{path}', text)] if r.random() < 0.6 else [(f'{path}|{path}', new)]
+            text = text if small[-1][1] == text else new
+    root = 'bench/parser/build/mir-new/new.ks'
+    files = sorted(p.replace('\\', '/') for p in glob.glob('bench/parser/build/mir-new/*/*.ks'))
+    large.append((root, parser.read(root)))
+    calls.append((root, parser.read(root)))
+    numbers.append((root, parser.read(root)))
+    for _ in range(12):
+        path = r.choice(files)
+        text = parser.read(path)
+        large += [(f'{root}|{path}', s.edited(r, text)), (f'{root}|{path}', text)]
+        # What a person does most: one line more in a body.
+        places = [at.end() for at in re.finditer(r'^    (?:pub )?fn [^\n]*\{\n', text, re.M)]
+        if places:
+            at = r.choice(places)
+            for to, more in ((calls, 'List[i64].filled(2, 1).len()'), (numbers, '3usize + 4')):
+                to += [(f'{root}|{path}', text[:at] + f'        let more = {more}\n        assert(more < 9)\n' + text[at:]), (f'{root}|{path}', text)]
+    wrong = 0
+    for name, inputs in (('small', small), ('large', large), ('a line with a new call', calls), ('a line with numbers', numbers)):
+        with open(path := os.path.join(parser.OUT, f'mir-edits-{name.replace(" ", "-")}.pack'), 'w', encoding='utf-8', newline='') as f:
+            f.write(''.join(f'{at}\0{text}\0' for at, text in inputs))
+        done = subprocess.run([parser.exe('mir-ks'), 'edits', path], capture_output=True, encoding='utf-8')
+        out = done.stdout
+        with open(os.path.join(parser.OUT, f'mir-edits-{name.replace(" ", "-")}.txt'), 'w', encoding='utf-8') as f:
+            f.write(out)
+        rows = [line for line in out.splitlines() if line.startswith(('same', 'different'))]
+        found = Counter(line.split(':')[0] for line in out.splitlines() if line.startswith(('same', 'different', 'a wrong')))
+        numbers = [tuple(map(int, re.search(r'(\d+) of (\d+) lowered, (\d+) proven', line).groups())) for line in rows]
+        times = [[float(t) for t in re.findall(r'([\d.]+) ms', line)] for line in rows]
+        again, new = [sum(t[:3]) for t in times], [sum(t[3:]) for t in times]
+        print(f'{name}: ' + ', '.join(f'{n} {what}' for what, n in found.items()) + f'; median and most: {median(n[0] for n in numbers):,.0f} and {max(n[0] for n in numbers):,} lowered, {median(n[2] for n in numbers):,.0f} and '
+              f'{max(n[2] for n in numbers):,} proven, of {max(n[1] for n in numbers):,}; {median(again):.2f} and {max(again):.2f} ms, from the start {median(new):.2f} ms')
+        print('  medians of check, program, rest, and these from the start: ' + ', '.join(f'{median(t[i] for t in times):.2f}' for i in range(5)) + ' ms')
+        if done.returncode:
+            print(f'  ended with {done.returncode}: {done.stderr[-500:]}')
+        for line in [line for line in out.splitlines() if line.startswith(('different', '  '))][:12]:
+            print(line[:600])
+        wrong += found['different'] + (done.returncode != 0)
+    sys.exit(1 if wrong else 0)
+
+
 def alter():
     build()
     pack = parser.pack_file('mir', parser.read_all(parser.files('bench/mir/programs/prove_*.ks')))
@@ -335,6 +395,43 @@ def alter():
         out.write('\n'.join(line for line in lines if line.startswith('not caught')))
 
 
+def threads(count=30):
+    build()
+    folder = os.path.join(parser.OUT, 'mir-new')
+    path = os.path.join(folder, 'finish', 'middle.ks')
+    text = parser.read(path)
+    for name in ('FEWEST', 'STEP'):
+        text, n = re.subn(rf'(comptime let {name}: usize = )[\d_]+', r'\g<1>1', text)
+        assert n == 1
+    root = os.path.relpath(os.path.join(folder, 'new.ks'), parser.ROOT).replace('\\', '/')
+    large = parser.pack_file('mir-threads-large', {root: parser.read(root)})
+    with open(path, 'w', encoding='utf-8', newline='') as f:
+        f.write(text)
+    parser.build_ks('mir-rounds', os.path.join(folder, 'new.ks'), False)
+    r = random.Random(1)
+    own = parser.read_all(parser.files('bench/mir/programs/*.ks'))
+    wrong_ones = sorted(p for p in own if '/wrong' in p)
+    names = r.sample(sorted(own.keys() - set(wrong_ones)), count) + r.sample(wrong_ones, min(count, len(wrong_ones)))
+    small = parser.pack_file('mir-threads-small', {name: own[name] for name in names})
+    edited = [os.path.join(parser.OUT, f'mir-edits-{name}.pack') for name in ('small', 'a-line-with-a-new-call')]
+    wrong = 0
+    for exe, command, pack in (('mir-rounds', 'peel', small), ('mir-rounds', 'errors', small), ('mir-rounds', 'edits', edited[0]), ('mir-ks', 'peel', large), ('mir-ks', 'edits', edited[1])):
+        out = []
+        for n in (1, 6):
+            done = subprocess.run([parser.exe(exe), command, pack], capture_output=True, encoding='utf-8', env=os.environ | {'KS_THREADS': str(n)})
+            if done.returncode:
+                sys.exit(f'{exe} {command} with {n} threads ended with {done.returncode}: {done.stdout[-300:]} {done.stderr[-500:]}')
+            out.append(re.sub(r'[\d.]+ ms', '', done.stdout).splitlines())
+        one, six = out
+        different = [(a, b) for a, b in zip(one, six) if a != b]
+        bad = len(different) + abs(len(one) - len(six)) + sum(line.startswith('different') for line in six)
+        wrong += bad
+        print(f'{exe} {command} {os.path.basename(pack)}: {len(one):,} lines, {bad:,} different', flush=True)
+        for a, b in different[:4]:
+            print(f'  1: {a[:300]}\n  6: {b[:300]}')
+    sys.exit(1 if wrong else 0)
+
+
 def show(c):
     return (f'{c["programs"]:,} programs, {c["fn"]:,} functions the same way, {c["open"]:,} open, {c["none"]:,} unknown; {c["goals"]:,} accesses and the like, '
             f'{c["goal"]:,} with another answer; {c["order"]:,} in another order, {c["wrong"]:,} wrong; {c["answers"]:,} answers in summaries, {c["less"]:,} say less than Rust knows and {c["more"]:,} more; '
@@ -343,7 +440,7 @@ def show(c):
 
 
 if __name__ == '__main__':
-    commands = {'compare': compare, 'programs': programs, 'errors': errors, 'alter': alter, 'time': time}
+    commands = {'compare': compare, 'programs': programs, 'errors': errors, 'alter': alter, 'edits': edits, 'threads': threads, 'time': time}
     if len(sys.argv) > 2 and sys.argv[1] in ('bench', 'base') and all(n in BENCHES for n in sys.argv[2:]):
         bench(sys.argv[2:], ways=BASE_WAYS if sys.argv[1] == 'base' else WAYS)
         sys.exit()

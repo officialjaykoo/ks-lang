@@ -1,8 +1,7 @@
 // The MIR of a program: which functions it has, and what all of them read while they are made.
 //
 //     let p = Program.of(checked, sources)
-//     var made = Made.new()
-//     made.lower(p, sources, &lowering)
+//     middle.run(&p, sources, names)          // see `finish/middle.ks`
 
 use base.names
 use check.decls
@@ -21,8 +20,6 @@ use mir.form.Unit
 use mir.known
 use mir.known.Known
 use mir.known.Taken
-use mir.lower.Lowering
-use mir.share.Sharing
 use parse.tree.NodeKind
 use parse.tree.NONE
 
@@ -268,86 +265,49 @@ pub type Open {
     pub node: u32,
 }
 
+// The units of a program, in the order of `Program.works`, and then those that drop. `finish/middle.ks` makes them.
 pub type Made {
-    pub lists: Lists,
+    // The lists of each thread. A unit stays where it was made.
+    pub stores: List[Lists],
     pub units: List[Unit],
+    // By unit: the number of its lists in `stores`.
+    pub at: List[u32],
     pub open: List[Open],
-    // Of the units, how many share the code of another one.
-    pub shared: usize,
-    sharing: Sharing,
 }
 
 impl Made {
     pub fn new() -> Made {
-        Made(lists: Lists.new(), units: List.new(), open: List.new(), shared: 0, sharing: Sharing.new())
+        Made(stores: List.new(), units: List.new(), at: List.new(), open: List.new())
     }
 
-    // Empty again, for another program. The memory stays.
-    pub fn clear(inout self) {
-        self.lists.clear()
-        self.units.clear()
-        self.open.clear()
-        self.shared = 0
+    // The lists of a unit.
+    pub fn lists(self, unit: usize) -> let Lists {
+        self.stores[checked self.at[checked unit].to_usize()]
     }
+}
 
-    // The functions that drop a value of a type, for each type that something here drops, also these functions, std and what ends a task.
-    pub fn lower_drops(inout self, p: Program, inout l: Lowering) {
-        var is_there = List[bool].filled(p.known.marks.len(), false)
-        var next = 0usize
-        while next < self.units.len() {
-            let unit = self.units[checked next]
-            next += 1
-            for number in 0..unit.ins.count {
-                let ins = self.lists.instruction(unit, number)
-                let ty = self.dropped_by(unit, ins)
-                if ty == NONE || !p.has(ty, known.DROPS) || is_there[checked ty.to_usize()] || !drops.has_function(p.kind(ty)) { continue }
-                is_there[checked ty.to_usize()] = true
-                self.units.push(l.lower_drop(p, ty, &self.lists))
-            }
-        }
-    }
-
-    // The type of which the instruction can end a value, or `NONE`.
-    fn dropped_by(self, unit: Unit, ins: form.Ins) -> u32 {
-        match ins.op {
-            Op.Drop => self.lists.ty(unit, self.lists.place(unit, ins.a).ty),
-            Op.DropIf => self.lists.ty(unit, self.lists.place(unit, ins.a).ty),
-            Op.CallBuiltin => if ins.b == names.PTR_DROP_IN_PLACE || ins.b == names.MEM_DROP_IN_PLACE { self.lists.ty(unit, self.lists.number(unit, ins.c + 1)) } else { NONE },
+// Says of which types the unit can end a value: the type, or `NONE` and then the function whose result nobody may want.
+pub fn find_dropped(p: Program, m: Lists, unit: Unit, inout to: List[u32]) {
+    for number in 0..unit.ins.count {
+        let ins = m.instruction(unit, number)
+        let ty = match ins.op {
+            Op.Drop => m.ty(unit, m.place(unit, ins.a).ty),
+            Op.DropIf => m.ty(unit, m.place(unit, ins.a).ty),
+            Op.CallBuiltin => if ins.b == names.PTR_DROP_IN_PLACE || ins.b == names.MEM_DROP_IN_PLACE { m.ty(unit, m.number(unit, ins.c + 1)) } else { NONE },
             // The closure in the box.
-            Op.Box => if form.kind_of(ins.b) == form.CONST { NONE } else { self.lists.ty(unit, self.lists.place(unit, form.number_of(ins.b)).ty) },
+            Op.Box => if form.kind_of(ins.b) == form.CONST { NONE } else { m.ty(unit, m.place(unit, form.number_of(ins.b)).ty) },
             Op.Spawn => {
-                // The result of the closure, if nobody wants it.
-                let item = self.lists.function(unit, self.lists.number(unit, ins.c + 1))
-                for u in self.units { if u.item == item && u.body != NONE { return self.lists.ty(u, self.lists.local(u, form.RESULT).ty) } }
+                to.push(NONE)
+                to.push(m.function(unit, m.number(unit, ins.c + 1)))
                 NONE
             }
             _ => NONE,
         }
+        if ty != NONE && has_drop(p, ty) { to.push(ty) }
     }
+}
 
-    // Instances share their code if `shares`; without it, each one is made by itself, which is only for tests.
-    pub fn lower(inout self, p: Program, s: Sources, inout l: Lowering, shares: bool) {
-        l.start_program(p)
-        self.sharing.start_program(p)
-        var next = 0usize
-        while next < p.works.len() {
-            // A function and all that is in it.
-            let first = next
-            while next < p.works.len() && p.works[checked next].body == p.works[checked first].body { next += 1 }
-            if shares && self.sharing.share(p, p.works[checked first..next], &self.lists, &self.units) {
-                self.shared += next - first
-                continue
-            }
-            let (unit, open) = (self.units.len(), self.open.len())
-            for work in p.works[checked first..next] {
-                match l.lower(p, s, work, &self.lists) {
-                    Some(made) => self.units.push(move made),
-                    None => {
-                        self.open.push(Open(work: work, node: l.open.unwrap()))
-                    }
-                }
-            }
-            if self.open.len() == open { self.sharing.add(p, p.works[checked first].body, unit) }
-        }
-    }
+// Whether there is a unit that drops a value of the type.
+pub fn has_drop(p: Program, ty: u32) -> bool {
+    p.has(ty, known.DROPS) && drops.has_function(p.kind(ty))
 }

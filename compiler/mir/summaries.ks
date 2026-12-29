@@ -1,8 +1,10 @@
 // What a caller may know about a function without its body: what it does to its parameters, whether it waits, whether it does more than read, and
 // whether it can come back to its caller.
 //
-//     let all = Summaries.of(p, made.lists, made.units, &walk)
-//     all.does(unit, 0, CHANGES_LENGTH)
+//     walk.start_program(p)
+//     walk.add(p, lists, unit, all, number)            // for each unit
+//     all.settle(p, &walk)
+//     all.does(number, 0, CHANGES_LENGTH)
 //
 // Each mark says that a function *may* do something. A first walk over each unit finds what it does itself, and writes a link for each thing
 // that depends on a function it calls. Then the marks go along the links, callees first, until nothing changes. No body is read twice.
@@ -53,12 +55,16 @@ pub type Summary {
     // Its first parameter in `Summaries.params`, and how many there are.
     first: u32,
     count: u32,
+    // The type of its result.
+    pub result: u32,
 }
 
 pub type Summaries {
     // By unit, and behind them for the three below.
     pub all: List[Summary],
     params: List[u8],
+    // Of each parameter its type and the flags of its local. So nobody needs the code of a unit that it calls.
+    heads: List[(u32, u32)],
     // The units of functions, and those that drop a type.
     functions: Map[u32, u32],
     drops: Map[u32, u32],
@@ -119,13 +125,108 @@ type Root {
     is_plain: bool,
 }
 
-// What the walk over a unit finds. The lists of all units lie behind each other.
-pub type Walk {
+// What the walk found in each unit. The lists of all units lie behind each other. The numbers of units in it are the only thing that another
+// change of the program can make wrong, so `take` can use it again.
+pub type Found {
     links: List[Link],
     // Units, and those behind them.
     calls: List[u32],
     // Which function is one of those behind the units.
     others: List[(u32, u32)],
+    // The lists in the parameters.
+    pub own: List[Own],
+    // The unit, its parameter, and the callee that gets all of it, with the number there: if that one trades, so do the lists in `met_lists` of
+    // the type with itself.
+    asks: List[(u32, u32, u32, u32)],
+    // The closures that look at what others may look at too.
+    pub shared: List[u32],
+    marks: List[u8],
+    params: List[u8],
+    // Where those of each unit end.
+    ends: List[Ends],
+}
+
+@derive(Copy)
+type Ends {
+    links: usize,
+    calls: usize,
+    others: usize,
+    own: usize,
+    asks: usize,
+    shared: usize,
+    params: usize,
+}
+
+comptime let AT_START: Ends = Ends(links: 0, calls: 0, others: 0, own: 0, asks: 0, shared: 0, params: 0)
+
+impl Found {
+    pub fn new() -> Found {
+        Found(links: List.new(), calls: List.new(), others: List.new(), own: List.new(), asks: List.new(), shared: List.new(), marks: List.new(), params: List.new(), ends: List.new())
+    }
+
+    pub fn clear(inout self) {
+        self.links.clear()
+        self.calls.clear()
+        self.others.clear()
+        self.own.clear()
+        self.asks.clear()
+        self.shared.clear()
+        self.marks.clear()
+        self.params.clear()
+        self.ends.clear()
+    }
+
+    // Of how many units there is something.
+    pub fn len(self) -> usize {
+        self.ends.len()
+    }
+
+    fn here(self) -> Ends {
+        Ends(links: self.links.len(), calls: self.calls.len(), others: self.others.len(), own: self.own.len(), asks: self.asks.len(), shared: self.shared.len(), params: self.params.len())
+    }
+
+    fn start_of(self, at: usize) -> Ends {
+        if at == 0 { AT_START } else { self.ends[checked at - 1] }
+    }
+
+    pub fn own_of(self, at: usize) -> Slice[Own] {
+        self.own[checked self.start_of(at).own..self.ends[checked at].own]
+    }
+
+    // Puts what `from` has at `at` behind all others. `now` has the numbers that the units there have now, with those behind them, if they are others.
+    pub fn take(inout self, from: Found, at: usize, now: Slice[u32]) {
+        let (first, end) = (from.start_of(at), from.ends[checked at])
+        let number = fn(unit: u32) -> u32 { if now.is_empty() || unit == NONE { unit } else { now[checked unit.to_usize()] } }
+        for of in from.links[checked first.links..end.links] { self.links.push(Link(unit: number(of.unit), param: of.param, from: of.from, mine: of.mine, to: of.to)) }
+        for of in from.calls[checked first.calls..end.calls] { self.calls.push(number(of)) }
+        for of in from.others[checked first.others..end.others] { self.others.push((of.0, number(of.1))) }
+        self.own.extend_from_slice(from.own[checked first.own..end.own])
+        for of in from.asks[checked first.asks..end.asks] { self.asks.push((number(of.0), of.1, number(of.2), of.3)) }
+        for of in from.shared[checked first.shared..end.shared] { self.shared.push(number(of)) }
+        self.marks.push(from.marks[checked at])
+        self.params.extend_from_slice(from.params[checked first.params..end.params])
+        self.ends.push(self.here())
+    }
+
+    // The units that this one asks for something.
+    pub fn asked(self, at: usize, inout to: List[u32]) {
+        to.clear()
+        let (first, end) = (self.start_of(at), self.ends[checked at])
+        for of in self.links[checked first.links..end.links] { to.push(of.unit) }
+        to.extend_from_slice(self.calls[checked first.calls..end.calls])
+    }
+
+    // For each of `count` units, whether C may call it.
+    pub fn outside(self, count: usize) -> List[bool] {
+        var all = List[bool].filled(count, false)
+        for of in self.others { if of.0 == OUTSIDE { all[checked of.1.to_usize()] = true } }
+        all
+    }
+}
+
+// The walk over one unit after the other.
+pub type Walk {
+    pub f: Found,
     marks: u8,
     params: List[u8],
     // The names for places in this unit: the local and the place.
@@ -141,15 +242,10 @@ pub type Walk {
     // The answer is a part of `met_lists`: the places of these fields among those that are lists.
     met: Map[u64, (u32, u32)],
     met_lists: List[u32],
-    // The lists in the parameters of all units, where those of each parameter of this unit start, and where those of each unit end.
-    pub own: List[Own],
+    // Where the lists of each parameter of this unit start in `f.own`.
     own_first: List[u32],
-    pub own_ends: List[u32],
-    // The unit, its parameter, and the callee that gets all of it, with the number there: if that one trades, so do the lists in `met_lists` of
-    // the type with itself.
-    asks: List[(u32, u32, u32, u32)],
-    // The closures that look at what others may look at too.
-    pub shared: List[u32],
+    // What `settle` changed there: the place, and what it was before.
+    traded: List[(usize, u8)],
     // For each type the number of the last search that came to it, and the number of searches.
     seen: List[u32],
     searches: u32,
@@ -157,43 +253,106 @@ pub type Walk {
 }
 
 impl Summaries {
-    // `w` keeps what `mir.alias` asks for.
-    pub fn of(p: Program, l: Lists, units: List[Unit], inout w: Walk) -> Summaries {
-        var s = Summaries(all: List.with_capacity(units.len() + 3), params: List.new(), functions: Map.new(), drops: Map.new())
-        for (i, u) in units.iter().enumerate() {
-            let _ = if u.body == NONE { s.drops.insert(u.item, i.wrapping_to_u32()) } else { s.functions.insert(u.item, i.wrapping_to_u32()) }
+    // First `add_head` for each unit and `end_heads`, then a walk over each unit, which only reads this, and then `settle`.
+    pub fn start(count: usize) -> Summaries {
+        Summaries(all: List.with_capacity(count + 3), params: List.new(), heads: List.new(), functions: Map.new(), drops: Map.new())
+    }
+
+    pub fn add_head(inout self, l: Lists, u: Unit) {
+        let number = self.all.len().wrapping_to_u32()
+        let _ = if u.body == NONE { self.drops.insert(u.item, number) } else { self.functions.insert(u.item, number) }
+        self.all.push(Summary(marks: 0, group: NONE, first: self.params.len().wrapping_to_u32(), count: u.params, result: l.ty(u, l.local(u, form.RESULT).ty)))
+        for i in 0..u.params {
+            let of = l.local(u, i + 1)
+            self.params.push(0)
+            self.heads.push((l.ty(u, of.ty), of.flags))
         }
-        w.clear()
-        // Where the links and calls of each unit end.
-        var ends = List[(usize, usize)].with_capacity(units.len() + 3)
-        for (i, u) in units.iter().enumerate() {
-            w.unit(p, l, units, s, i.wrapping_to_u32())
-            s.all.push(Summary(marks: w.marks, group: NONE, first: s.params.len().wrapping_to_u32(), count: u.params))
-            for of in w.params { s.params.push(of) }
-            ends.push((w.links.len(), w.calls.len()))
-            w.own_ends.push(w.own.len().wrapping_to_u32())
+    }
+
+    pub fn end_heads(inout self) {
+        for _ in 0..3 { self.all.push(Summary(marks: 0, group: NONE, first: 0, count: 0, result: NONE)) }
+    }
+
+    pub fn unit_count(self) -> usize {
+        self.all.len() - 3
+    }
+
+    // The type of its result.
+    pub fn result(self, unit: u32) -> u32 {
+        self.all[checked unit.to_usize()].result
+    }
+
+    pub fn param_count(self, unit: u32) -> u32 {
+        self.all[checked unit.to_usize()].count
+    }
+
+    // The type of a parameter, and the flags of its local.
+    pub fn head(self, unit: u32, param: u32) -> (u32, u32) {
+        let of = self.all[checked unit.to_usize()]
+        assert(param < of.count)
+        self.heads[checked (of.first + param).to_usize()]
+    }
+
+    pub fn clear(inout self) {
+        self.all.clear()
+        self.params.clear()
+        self.heads.clear()
+        self.functions.clear()
+        self.drops.clear()
+    }
+
+    // Whether a unit gets and gives the same as one of the program before.
+    pub fn has_same_head(self, unit: u32, before: Summaries, old: u32) -> bool {
+        let (a, b) = (self.all[checked unit.to_usize()], before.all[checked old.to_usize()])
+        if a.count != b.count || a.result != b.result { return false }
+        for i in 0..a.count { if self.heads[checked (a.first + i).to_usize()] != before.heads[checked (b.first + i).to_usize()] { return false } }
+        true
+    }
+
+    // Whether a unit says the same to its callers as one of the program before.
+    pub fn says_same(self, unit: u32, before: Summaries, old: u32) -> bool {
+        let (a, b) = (self.all[checked unit.to_usize()], before.all[checked old.to_usize()])
+        if a.marks != b.marks || !self.has_same_head(unit, before, old) { return false }
+        for i in 0..a.count { if self.params[checked (a.first + i).to_usize()] != before.params[checked (b.first + i).to_usize()] { return false } }
+        true
+    }
+
+    // Finds what each unit does with all that it calls. `w.f` has what the walk found in them, in their order.
+    pub fn settle(inout self, p: Program, inout w: Walk) {
+        let count = self.unit_count()
+        assert(w.f.len() == count)
+        var at = 0usize
+        for i in 0..count {
+            self.all[checked i].marks = w.f.marks[checked i]
+            for _ in 0..self.all[checked i].count {
+                self.params[checked at] = w.f.params[checked at]
+                at += 1
+            }
         }
+        // Where the calls of each unit end, and those of what is behind them.
+        var calls = w.f.calls.copy()
+        var ends = List[usize].with_capacity(count + 3)
+        for of in w.f.ends { ends.push(of.calls) }
         for number in 0..3u32 {
-            for of in w.others { if of.0 == number { w.calls.push(of.1) } }
-            s.all.push(Summary(marks: 0, group: NONE, first: 0, count: 0))
-            ends.push((w.links.len(), w.calls.len()))
+            for of in w.f.others { if of.0 == number { calls.push(of.1) } }
+            ends.push(calls.len())
         }
-        let order = s.find_groups(w.calls, ends)
+        let order = self.find_groups(calls, ends)
         // One round is enough, but for functions that call each other, and for closures that are not called where they are made.
         var goes_on = true
         while goes_on {
             goes_on = false
             for unit in order {
-                let at = unit.to_usize()
-                let first = if at == 0 { 0usize } else { ends[checked at - 1].0 }
-                for link in w.links[checked first..ends[checked at].0] {
-                    let marks = link.given(s)
-                    if marks != 0 && s.add(unit, link.mine, marks) { goes_on = true }
+                let i = unit.to_usize()
+                if i >= count { continue }
+                for link in w.f.links[checked w.f.start_of(i).links..w.f.ends[checked i].links] {
+                    let marks = link.given(self)
+                    if marks != 0 && self.add(unit, link.mine, marks) { goes_on = true }
                 }
             }
         }
-        for (unit, param, callee, number) in w.asks.copy().into_iter() { if s.does(callee, number, TRADES) { w.trade_twice(p, l, units, unit, param) } }
-        s
+        w.traded.clear()
+        for (unit, param, callee, number) in w.f.asks.copy().into_iter() { if self.does(callee, number, TRADES) { w.trade_twice(p, self, unit, param) } }
     }
 
     // The number of the unit of a function, or `NONE` if it is one of another language.
@@ -238,7 +397,7 @@ impl Summaries {
 
     // The parts of the graph in which each one reaches all others, numbered in the order in which they are done, which is callees first
     // (Tarjan). Gives the units in that order.
-    fn find_groups(inout self, calls: List[u32], ends: List[(usize, usize)]) -> List[u32] {
+    fn find_groups(inout self, calls: List[u32], ends: List[usize]) -> List[u32] {
         let count = self.all.len()
         var order = List[u32].with_capacity(count)
         // When each one was first met, plus 1, and the earliest one that it reaches of those that have no group yet.
@@ -250,7 +409,7 @@ impl Summaries {
         var (time, group) = (0u32, 0u32)
         for start in 0..count {
             if met[checked start] != 0 { continue }
-            open.push((start.wrapping_to_u32(), if start == 0 { 0 } else { ends[checked start - 1].1 }))
+            open.push((start.wrapping_to_u32(), if start == 0 { 0 } else { ends[checked start - 1] }))
             while !open.is_empty() {
                 let last = open.len() - 1
                 let (unit, next) = open[checked last]
@@ -261,11 +420,11 @@ impl Summaries {
                     low[checked at] = time
                     stack.push(unit)
                 }
-                if next < ends[checked at].1 {
+                if next < ends[checked at] {
                     open[checked last].1 = next + 1
                     let to = calls[checked next].to_usize()
                     if met[checked to] == 0 {
-                        open.push((to.wrapping_to_u32(), if to == 0 { 0 } else { ends[checked to - 1].1 }))
+                        open.push((to.wrapping_to_u32(), if to == 0 { 0 } else { ends[checked to - 1] }))
                     } else if self.all[checked to].group == NONE && met[checked to] < low[checked at] { low[checked at] = met[checked to] }
                     continue
                 }
@@ -288,20 +447,20 @@ impl Summaries {
     }
 
     // What the summary of a unit does not say though the unit does it, if those of all others are right.
-    pub fn wrong(self, p: Program, l: Lists, units: List[Unit], number: u32, inout w: Walk) -> Option[Str] {
-        w.clear()
-        w.unit(p, l, units, self, number)
+    pub fn wrong(self, p: Program, l: Lists, u: Unit, number: u32, inout w: Walk) -> Option[Str] {
+        w.f.clear()
+        w.unit(p, l, u, self, number)
         let of = self.all[checked number.to_usize()]
         if w.marks & !of.marks != 0 { return Some("a summary leaves out what the function does") }
         for (i, marks) in w.params.iter().enumerate() {
             if marks & !self.params[checked of.first.to_usize() + i] != 0 { return Some("a summary leaves out what happens to a parameter") }
         }
-        for link in w.links {
+        for link in w.f.links {
             if link.given(self) & !self.marks_of(number, link.mine) != 0 { return Some("a summary leaves out what a callee does") }
         }
-        for callee in w.calls { if self.all[checked callee.to_usize()].group > of.group { return Some("a function calls one of a higher group") } }
-        for (from, to) in w.others.iter() {
-            if self.all[checked to.to_usize()].group > self.all[checked units.len() + from.to_usize()].group { return Some("a function that others may call is in a higher group") }
+        for callee in w.f.calls { if self.all[checked callee.to_usize()].group > of.group { return Some("a function calls one of a higher group") } }
+        for (from, to) in w.f.others.iter() {
+            if self.all[checked to.to_usize()].group > self.all[checked self.unit_count() + from.to_usize()].group { return Some("a function that others may call is in a higher group") }
         }
         None
     }
@@ -312,6 +471,15 @@ fn is_number(ty: u32) -> bool {
 }
 
 impl Walk {
+    // Before there is a program.
+    pub fn empty() -> Walk {
+        Walk(f: Found.new(), marks: 0, params: List.new(), lent: List.new(), captured: List.new(), lists: List.new(), reached: Map.new(), met: Map.new(), met_lists: List.new(), own_first: List.new(), traded: List.new(), seen: List.new(), searches: 0, effects: Map.new())
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.effects.is_empty()
+    }
+
     pub fn new(p: Program) -> Walk {
         var effects = Map[u32, Effect].new()
         for (name, at) in p.checked_program.heads.tables.raws.iter() { let _ = effects.insert(name, raw.effect(at)) }
@@ -319,27 +487,40 @@ impl Walk {
         for name in [names.PTR_READ_AT, names.PTR_OFFSET_USIZE, names.SQRT, names.COLD_PATH, names.ASSERT, names.PTR_OF, names.NULL, names.FROM_ADDR, names.IS_NULL, names.ADDR, names.CAST, names.READ, names.OFFSET][..] {
             let _ = effects.insert(name, Effect.Reads)
         }
-        Walk(links: List.new(), calls: List.new(), others: List.new(), marks: 0, params: List.new(), lent: List.new(), captured: List.new(), lists: List.new(), reached: Map.new(), met: Map.new(), met_lists: List.new(), own: List.new(), own_first: List.new(), own_ends: List.new(), asks: List.new(), shared: List.new(), seen: List[u32].filled(p.checked_program.heads.pool.len(), 0), searches: 0, effects: move effects)
+        var made = Walk.empty()
+        made.effects = effects
+        made.start_program(p)
+        made
     }
 
-    fn clear(inout self) {
-        self.links.clear()
-        self.calls.clear()
-        self.others.clear()
-        self.own.clear()
-        self.own_ends.clear()
-        self.asks.clear()
-        self.shared.clear()
+    // For another program, or a changed one. The memory stays.
+    pub fn start_program(inout self, p: Program) {
+        self.f.clear()
+        self.reached.clear()
+        self.met.clear()
+        self.met_lists.clear()
+        self.traded.clear()
+        while self.seen.len() < p.checked_program.heads.pool.len() { self.seen.push(0) }
     }
 
-    // Whether C may call the unit.
-    pub fn is_outside(self, unit: u32) -> bool {
-        self.others.iter().any(fn(of) => of.0 == OUTSIDE && of.1 == unit)
+    pub fn add(inout self, p: Program, l: Lists, u: Unit, s: Summaries, number: u32) {
+        self.unit(p, l, u, s, number)
+        self.f.marks.push(self.marks)
+        self.f.params.extend_from_slice(self.params[..])
+        let here = self.f.here()
+        self.f.ends.push(move here)
+    }
+
+    // What the walk found is again as it was before `settle`, for the next change of the program.
+    pub fn forget_trades(inout self) {
+        while !self.traded.is_empty() {
+            let (at, moves) = self.traded.pop().unwrap()
+            self.f.own[checked at].moves = moves
+        }
     }
 
     // Puts the links and calls of a unit behind those of others, and its own marks in `marks` and `params`.
-    fn unit(inout self, p: Program, l: Lists, units: List[Unit], s: Summaries, number: u32) {
-        let u = units[checked number.to_usize()]
+    fn unit(inout self, p: Program, l: Lists, u: Unit, s: Summaries, number: u32) {
         self.marks = 0
         self.params.clear()
         self.lent.clear()
@@ -349,9 +530,9 @@ impl Walk {
         for i in 0..u.params {
             let ty = l.ty(u, l.local(u, i + 1).ty)
             let of = lists_in(p, ty)
-            self.own_first.push(self.own.len().wrapping_to_u32())
-            if of.0 && of.1.is_empty() { self.own.push(Own(param: i, field: NONE, ty: ty, moves: 0)) }
-            for field in of.1 { self.own.push(Own(param: i, field: field, ty: p.known.fields(ty)[checked field.to_usize()], moves: 0)) }
+            self.own_first.push(self.f.own.len().wrapping_to_u32())
+            if of.0 && of.1.is_empty() { self.f.own.push(Own(param: i, field: NONE, ty: ty, moves: 0)) }
+            for field in of.1 { self.f.own.push(Own(param: i, field: field, ty: p.known.fields(ty)[checked field.to_usize()], moves: 0)) }
             self.params.push(if of.0 { 0 } else { TRADES })
             self.lists.push(move of)
         }
@@ -361,7 +542,7 @@ impl Walk {
             if of.kind == ConstKind.Function && p.kind(l.ty(u, of.ty)) == Kind.CFnType { self.stands_for(OUTSIDE, s.unit_of(l.function(u, of.low.wrapping_to_u32()))) }
         }
         if p.exports.iter().any(fn(item) => item == u.item) && u.body != NONE { self.stands_for(OUTSIDE, number) }
-        for i in 0..u.ins.count { self.instruction(p, l, u, units, s, number, l.instruction(u, i)) }
+        for i in 0..u.ins.count { self.instruction(p, l, u, s, number, l.instruction(u, i)) }
     }
 
     // Names for places, and pointers that only a `par for` gets.
@@ -385,11 +566,11 @@ impl Walk {
     }
 
     fn stands_for(inout self, other: u32, unit: u32) {
-        if unit != NONE { self.others.push((other, unit)) }
+        if unit != NONE { self.f.others.push((other, unit)) }
     }
 
     fn link(inout self, unit: u32, param: u32, from: u8, mine: u32, to: u8) {
-        self.links.push(Link(unit: unit, param: param, from: from, mine: mine, to: to))
+        self.f.links.push(Link(unit: unit, param: param, from: from, mine: mine, to: to))
     }
 
     fn mark(inout self, param: u32, marks: u8) {
@@ -482,16 +663,19 @@ impl Walk {
     }
 
     fn note_at(inout self, at: usize, moves: u8) {
-        self.own[checked at].moves = self.own[checked at].moves | moves
+        self.f.own[checked at].moves = self.f.own[checked at].moves | moves
     }
 
     // A callee that gets all of the parameter exchanges lists in it.
-    fn trade_twice(inout self, p: Program, l: Lists, units: List[Unit], unit: u32, param: u32) {
-        let u = units[checked unit.to_usize()]
-        let met = self.meets(p, NONE, l.ty(u, l.local(u, param + 1).ty))
-        var first = if unit == 0 { 0usize } else { self.own_ends[checked unit.to_usize() - 1].to_usize() }
-        while self.own[checked first].param != param { first += 1 }
-        for i in met.0..met.0 + met.1 { self.note_at(first + self.met_lists[checked i.to_usize()].to_usize(), LEAVES | ENTERS) }
+    fn trade_twice(inout self, p: Program, s: Summaries, unit: u32, param: u32) {
+        let met = self.meets(p, NONE, s.head(unit, param).0)
+        var first = self.f.start_of(unit.to_usize()).own
+        while self.f.own[checked first].param != param { first += 1 }
+        for i in met.0..met.0 + met.1 {
+            let at = first + self.met_lists[checked i.to_usize()].to_usize()
+            self.traded.push((at, self.f.own[checked at].moves))
+            self.note_at(at, LEAVES | ENTERS)
+        }
     }
 
     fn read(inout self, l: Lists, u: Unit, value: u32) {
@@ -503,7 +687,7 @@ impl Walk {
     }
 
     // A call of `unit`, or of one that nothing is known about if that is `NONE`, with the arguments `[n, values]` at `at`.
-    fn arguments(inout self, p: Program, l: Lists, u: Unit, units: List[Unit], number: u32, unit: u32, at: u32, to: u32) {
+    fn arguments(inout self, p: Program, l: Lists, u: Unit, s: Summaries, number: u32, unit: u32, at: u32, to: u32) {
         let values = l.list(u, at)
         for (i, value) in values.iter().enumerate() {
             if form.kind_of(value) == form.CONST { continue }
@@ -517,7 +701,7 @@ impl Walk {
             if form.kind_of(value) == form.MOVE { self.moved(l, u, place, LEAVES) }
             // One that is not taken is passed as a pointer to it.
             if unit == NONE || !p.has(l.ty(u, l.place(u, place).ty), known.IS_AGGREGATE) { continue }
-            if l.local(units[checked unit.to_usize()], param + 1).flags & form.IS_MOVE == 0 { self.written_by(p, l, u, place, unit, param, false) }
+            if s.head(unit, param).1 & form.IS_MOVE == 0 { self.written_by(p, l, u, place, unit, param, false) }
         }
     }
 
@@ -537,7 +721,7 @@ impl Walk {
                 continue
             }
             // The type itself is a list, or it is only about one of its fields.
-            let list = self.own[checked (self.own_first[checked param.to_usize()] + (if which == NONE { 0 } else { which })).to_usize()].ty
+            let list = self.f.own[checked (self.own_first[checked param.to_usize()] + (if which == NONE { 0 } else { which })).to_usize()].ty
             if self.reaches(p, other, list) {
                 self.mark(param, TRADES)
                 return self.note(param, which, LEAVES | ENTERS)
@@ -549,7 +733,7 @@ impl Walk {
         if met.1 == 0 { return }
         if unit == NONE { return self.trade(param, met) }
         self.link(unit, i.wrapping_to_u32(), TRADES, param, TRADES)
-        self.asks.push((number, param, unit, i.wrapping_to_u32()))
+        self.f.asks.push((number, param, unit, i.wrapping_to_u32()))
     }
 
     // Some of the lists in the fields of the parameter are exchanged: a part of `met_lists`.
@@ -599,20 +783,20 @@ impl Walk {
 
     // The function may call the unit.
     fn calls(inout self, unit: u32) {
-        if unit != NONE { self.calls.push(unit) }
+        if unit != NONE { self.f.calls.push(unit) }
     }
 
     // A value of the type ends.
-    fn dropped(inout self, p: Program, s: Summaries, units: usize, ty: u32) {
+    fn dropped(inout self, p: Program, s: Summaries, ty: u32) {
         if !p.has(ty, known.DROPS) { return }
         if !drops.has_function(p.kind(ty)) {
             // A closure in a box.
             self.marks |= ACTS
-            return self.calls.push(units.wrapping_to_u32() + BOXED)
+            return self.f.calls.push(s.unit_count().wrapping_to_u32() + BOXED)
         }
         let unit = s.drop_of(ty)
         if unit == NONE { self.marks |= ACTS } else {
-            self.calls.push(unit)
+            self.f.calls.push(unit)
             // A `drop` that waits is an error, so nothing asks for that here.
             self.link(unit, NONE, ACTS, NONE, ACTS)
         }
@@ -627,8 +811,8 @@ impl Walk {
         if form.kind_of(closure) != form.CONST { self.written_by(p, l, u, form.number_of(closure), unit, 0, false) }
     }
 
-    fn instruction(inout self, p: Program, l: Lists, u: Unit, units: List[Unit], s: Summaries, number: u32, ins: Ins) {
-        let base = units.len().wrapping_to_u32()
+    fn instruction(inout self, p: Program, l: Lists, u: Unit, s: Summaries, number: u32, ins: Ins) {
+        let base = s.unit_count().wrapping_to_u32()
         match ins.op {
             Op.Lend => return self.moved(l, u, ins.b, LEAVES | ENTERS),
             Op.Goto => return,
@@ -644,40 +828,40 @@ impl Walk {
                 if p.kind(l.ty(u, l.place(u, ins.a).ty)) != Kind.Array { self.marks |= ACTS } else { self.lanes_written(p, l, u, ins.a) }
                 return
             }
-            Op.Drop => return self.ends(p, l, u, s, units.len(), number, ins.a),
-            Op.DropIf => return self.ends(p, l, u, s, units.len(), number, ins.a),
+            Op.Drop => return self.ends(p, l, u, s, number, ins.a),
+            Op.DropIf => return self.ends(p, l, u, s, number, ins.a),
             Op.Call => {
                 let unit = s.unit_of(l.function(u, ins.b))
-                self.arguments(p, l, u, units, number, unit, ins.c + 1, ins.a)
+                self.arguments(p, l, u, s, number, unit, ins.c + 1, ins.a)
                 if unit == NONE {
                     self.marks |= ACTS
-                    self.calls.push(base + OUTSIDE)
+                    self.f.calls.push(base + OUTSIDE)
                 } else {
-                    self.calls.push(unit)
+                    self.f.calls.push(unit)
                     self.link(unit, NONE, WAITS | STARTS | ACTS, NONE, WAITS | STARTS | ACTS)
                 }
             }
             Op.CallBuiltin => {
-                self.arguments(p, l, u, units, number, NONE, ins.c + 3, ins.a)
+                self.arguments(p, l, u, s, number, NONE, ins.c + 3, ins.a)
                 match self.effects.get(ins.b).unwrap_or(Effect.Acts) {
                     Effect.Reads => {}
                     Effect.Acts => { self.marks |= ACTS }
                     Effect.Drops => {
                         self.marks |= ACTS
-                        self.dropped(p, s, units.len(), l.ty(u, l.number(u, ins.c + 1)))
+                        self.dropped(p, s, l.ty(u, l.number(u, ins.c + 1)))
                     }
                     Effect.Runs => {
                         self.marks |= ACTS
-                        self.calls.push(base + STARTED)
+                        self.f.calls.push(base + STARTED)
                     }
                     Effect.Waits => { self.marks |= ACTS | WAITS }
                 }
             }
             Op.CallBoxed => {
                 self.read(l, u, ins.b)
-                self.arguments(p, l, u, units, number, NONE, ins.c + 1, ins.a)
+                self.arguments(p, l, u, s, number, NONE, ins.c + 1, ins.a)
                 self.marks |= ACTS
-                self.calls.push(base + BOXED)
+                self.f.calls.push(base + BOXED)
             }
             Op.Inside => {
                 let unit = s.unit_of(l.function(u, l.number(u, ins.c + 3)))
@@ -685,7 +869,7 @@ impl Walk {
                 self.read(l, u, ins.b)
                 self.runs(p, l, u, s, l.number(u, ins.c + 4), unit)
                 self.calls(unit)
-                if unit != NONE && l.number(u, ins.c + 1) == form.LOOKS && looks_at_shared(p, l, u, units[checked unit.to_usize()], ins.b) { self.shared.push(unit) }
+                if unit != NONE && l.number(u, ins.c + 1) == form.LOOKS && looks_at_shared(p, l, u, s.head(unit, 1).1, ins.b) { self.f.shared.push(unit) }
                 if l.number(u, ins.c + 2) != NONE { self.calls(s.unit_of(l.function(u, l.number(u, ins.c + 2)))) }
             }
             Op.Spawn => {
@@ -701,9 +885,8 @@ impl Walk {
                 self.stands_for(STARTED, unit)
                 // The one that ends last drops a result that nobody wants.
                 if unit != NONE {
-                    let of = units[checked unit.to_usize()]
-                    let result = l.ty(of, l.local(of, form.RESULT).ty)
-                    self.dropped(p, s, units.len(), result)
+                    let result = s.all[checked unit.to_usize()].result
+                    self.dropped(p, s, result)
                     self.stands_for(STARTED, s.drop_of(result))
                 }
             }
@@ -712,7 +895,7 @@ impl Walk {
                 for of in [l.function(u, ins.b), if l.number(u, ins.c + 1) == NONE { NONE } else { l.function(u, l.number(u, ins.c + 1)) }][..] {
                     let unit = if of == NONE { NONE } else { s.unit_of(of) }
                     if unit == NONE { continue }
-                    self.calls.push(unit)
+                    self.f.calls.push(unit)
                     self.stands_for(STARTED, unit)
                     self.link(unit, NONE, STARTS, NONE, STARTS)
                 }
@@ -779,19 +962,19 @@ impl Walk {
     }
 
     // The value in the place ends.
-    fn ends(inout self, p: Program, l: Lists, u: Unit, s: Summaries, units: usize, number: u32, place: u32) {
+    fn ends(inout self, p: Program, l: Lists, u: Unit, s: Summaries, number: u32, place: u32) {
         self.written(p, l, u, place)
         let ty = l.ty(u, l.place(u, place).ty)
-        self.dropped(p, s, units, ty)
+        self.dropped(p, s, ty)
         // The end of a group waits, if there may be something to wait for.
         if is_group(p, ty) { self.link(number, NONE, STARTS, NONE, WAITS) }
     }
 }
 
 // Whether a closure gets the value of an `Rc` or `Arc` to look at. A view of an element is the only way to it.
-fn looks_at_shared(p: Program, l: Lists, u: Unit, closure: Unit, value: u32) -> bool {
+fn looks_at_shared(p: Program, l: Lists, u: Unit, flags: u32, value: u32) -> bool {
     let item = p.checked_program.heads.pool.item(l.ty(u, l.place(u, form.number_of(value)).ty))
-    l.local(closure, 2).flags & form.IS_INOUT == 0 && !(item.kind == Kind.Declared && item.a == p.checked_program.heads.decls.std_item(names.MUT_ELEM))
+    flags & form.IS_INOUT == 0 && !(item.kind == Kind.Declared && item.a == p.checked_program.heads.decls.std_item(names.MUT_ELEM))
 }
 
 // What a function of the compiler does, by its name.

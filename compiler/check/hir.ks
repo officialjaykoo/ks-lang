@@ -220,11 +220,13 @@ pub type Body {
     pub marked: List[MarkedArg],
     // The body is right, and nothing else came out of its check.
     pub is_settled: bool,
+    // For `finish/middle.ks`: which of its groups this body is, or `NONE` if it was checked since then.
+    pub made: u32,
 }
 
 impl Body {
     pub fn new(row: u32) -> Body {
-        Body(row: row, result: 0, params: 0, nodes: List.new(), extra: List.new(), locals: List.new(), facts: List.new(), terms: List.new(), paths: List.new(), kernels: List.new(), asked: List.new(), wanted: List.new(), marked: List.new(), is_settled: false)
+        Body(row: row, result: 0, params: 0, nodes: List.new(), extra: List.new(), locals: List.new(), facts: List.new(), terms: List.new(), paths: List.new(), kernels: List.new(), asked: List.new(), wanted: List.new(), marked: List.new(), is_settled: false, made: NONE)
     }
 
     // Empty, for another function. The memory stays.
@@ -243,6 +245,7 @@ impl Body {
         self.wanted.clear()
         self.marked.clear()
         self.is_settled = false
+        self.made = NONE
     }
 
     // What is in it, in no more memory than that needs. What is left has its memory for the next one.

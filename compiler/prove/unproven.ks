@@ -888,14 +888,23 @@ fn condition_at(m: Lists, u: Unit, at: u32) -> u32 {
 }
 
 // The errors, in the order of the program. Instances of a generic function have the same ones.
-pub fn reports(move found: List[Missing]) -> List[(usize, Report)] {
-    var all = found
-    all.retain(fn(of) => !of.is_meant)
-    all.sort_by_key(fn(of) => (of.module, of.span.start, of.span.end))
+pub fn reports(found: List[Missing]) -> List[(usize, Report)] {
+    reports_of(found, fn(_) => true)
+}
+
+// Only of those for which `counts`.
+pub fn reports_of(found: List[Missing], counts: fn(Missing) -> bool) -> List[(usize, Report)] {
+    var all = List[usize].new()
+    for (i, of) in found.iter().enumerate() { if !of.is_meant && counts(of) { all.push(i) } }
+    all.sort_by_key(fn(i) => (found[checked i].module, found[checked i].span.start, found[checked i].span.end))
     var made = List[(usize, Report)].new()
-    for i in 0..all.len() {
-        if i > 0 && all[i].module == all[checked i - 1].module && all[i].span == all[checked i - 1].span && all[i].missing == all[checked i - 1].missing { continue }
-        made.push((all[i].module, report(all[i])))
+    for k in 0..all.len() {
+        let i = all[k]
+        if k > 0 {
+            let before = all[checked k - 1]
+            if found[checked i].module == found[checked before].module && found[checked i].span == found[checked before].span && found[checked i].missing == found[checked before].missing { continue }
+        }
+        made.push((found[checked i].module, report(found[checked i])))
     }
     made
 }

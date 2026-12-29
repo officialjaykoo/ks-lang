@@ -64,7 +64,9 @@ type Start {
 }
 
 pub type Passed {
-    // By unit: the last one in `starts` plus 1, and whether it has something to prove or starts one that does.
+    // The first of the units that are proven together.
+    first: u32,
+    // By unit from that on: the last one in `starts` plus 1, and whether it has something to prove or starts one that does.
     last: List[u32],
     pub is_wanted: List[bool],
     starts: List[Start],
@@ -76,7 +78,7 @@ pub type Passed {
 
 impl Passed {
     pub fn new() -> Passed {
-        Passed(last: List.new(), is_wanted: List.new(), starts: List.new(), facts: List.new(), parts: List.new(), steps: List.new(), constants: List.new())
+        Passed(first: 0, last: List.new(), is_wanted: List.new(), starts: List.new(), facts: List.new(), parts: List.new(), steps: List.new(), constants: List.new())
     }
 }
 
@@ -148,8 +150,9 @@ fn reference(m: Lists, u: Unit, pointer: u32) -> u32 {
 }
 
 impl Prover {
-    // Before the units of a program are proven, in their order.
-    pub fn start_program(inout self, p: Program, m: Lists, units: List[Unit], s: Summaries) {
+    // Before `count` units from `first` on are proven, in their order: all of a program, or a function with all that is in it.
+    pub fn start_units(inout self, p: Program, m: Lists, units: List[Unit], first: usize, count: usize, s: Summaries) {
+        self.passed.first = first.wrapping_to_u32()
         self.passed.starts.clear()
         self.passed.facts.clear()
         self.passed.parts.clear()
@@ -157,14 +160,14 @@ impl Prover {
         self.passed.constants.clear()
         self.passed.last.clear()
         self.passed.is_wanted.clear()
-        for _ in units {
+        for _ in 0..count {
             self.passed.last.push(0)
             self.passed.is_wanted.push(false)
         }
-        var i = units.len()
+        var i = count
         while i > 0 {
             i -= 1
-            let u = units[i]
+            let u = units[checked first + i]
             // Nobody passes anything to the others.
             if u.inner == NONE { continue }
             self.passed.is_wanted[checked i] = may_have_goals(p, m, u) || self.starts_wanted(p, m, u, s)
@@ -179,13 +182,13 @@ impl Prover {
     // The unit that the instruction starts, if it needs to know what holds there, or `NONE`.
     pub fn wanted_start(self, p: Program, m: Lists, u: Unit, s: Summaries, ins: Ins) -> u32 {
         let unit = started(p, m, u, s, ins)
-        if unit != NONE && self.passed.is_wanted[checked unit.to_usize()] { unit } else { NONE }
+        if unit != NONE && unit >= self.passed.first && (unit - self.passed.first).to_usize() < self.passed.is_wanted.len() && self.passed.is_wanted[checked (unit - self.passed.first).to_usize()] { unit } else { NONE }
     }
 
     // The parameters that are the same number wherever the unit is started, for `Locals.start`.
     pub fn find_given_constants(inout self, unit: u32) {
         self.l.given.clear()
-        var at = self.passed.last[checked unit.to_usize()]
+        var at = self.passed.last[checked (unit - self.passed.first).to_usize()]
         var is_first = true
         while at != 0 {
             let of = self.passed.starts[checked at.to_usize() - 1]
@@ -202,7 +205,7 @@ impl Prover {
     pub fn find_given(inout self, p: Program, m: Lists, u: Unit, s: Summaries, unit: u32) {
         self.given.clear()
         self.ways.clear()
-        var at = self.passed.last[checked unit.to_usize()]
+        var at = self.passed.last[checked (unit - self.passed.first).to_usize()]
         while at != 0 {
             let of = self.passed.starts[checked at.to_usize() - 1]
             at = of.before
@@ -383,8 +386,8 @@ impl Prover {
             }
             self.store.load(before, &self.now)
         }
-        self.passed.starts.push(Start(before: self.passed.last[checked unit.to_usize()], runs: runs, facts: form.range_of(first_fact, self.passed.facts.len()), constants: form.range_of(first_constant, self.passed.constants.len())))
-        self.passed.last[checked unit.to_usize()] = self.passed.starts.len().wrapping_to_u32()
+        self.passed.starts.push(Start(before: self.passed.last[checked (unit - self.passed.first).to_usize()], runs: runs, facts: form.range_of(first_fact, self.passed.facts.len()), constants: form.range_of(first_constant, self.passed.constants.len())))
+        self.passed.last[checked (unit - self.passed.first).to_usize()] = self.passed.starts.len().wrapping_to_u32()
     }
 
     fn pack(inout self, first_local: u32, of: state.Known) {

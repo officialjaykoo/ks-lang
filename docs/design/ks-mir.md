@@ -248,6 +248,21 @@ What it cannot see, because both sides share it: what an instruction does to the
 
 **Time:** 89.5 ms for 7,601 functions on one thread, 3.11 x Rust; with the check 103.4 ms (15% more). 70% of it is `solve`, spread over all blocks.
 
+**After job 21:** `finish/middle.ks` does all that is between sema and codegen, and after an edit only what the edit can reach. `bench/mir/run.py edits` holds MIR, summaries, facts, proofs, errors and finished units after 464 edits against those from the start: all are the same bytes. An edit of the compiler itself (8,991 units), one thread, medians of 24:
+
+| Edit | Lowered | Proven | Time | From the start |
+|---|---|---|---|---|
+| A line with numbers in a function | 1 | 2 | 17.4 ms | 393 ms |
+| A line with a new call, for which sema checks all heads again | 305 | 6 | 31.4 ms | 370 ms |
+
+How it is built:
+- A function and what is in it are one group. `Body.made` says which group a body was made to, so sema decides what is new and no text is compared.
+- What a unit asked for is compared, not where the edit was: heads of other units, whether they come back to it, answers about types, each `requires`. If the new MIR is the same as the old one, the rest stays.
+- Which marks follow from the walks, and `Aliases`, are found from the start each time. That, with `Program.of`, is most of the 17 ms.
+- The lists only grow. Once they are twice as long as after the last whole run, all is made from the start again: one slow edit now and then.
+- A unit whose tables would have a type or function twice does not share code, or sharing would show in the bytes.
+- `edit_cases.py` has the edits made by hand. Each of eight rules for what may stay was broken once, and a case showed it.
+
 **After job 20:** `finish/base_cases.ks` puts the base case of a recursion where the function calls itself, as the last step (`Finisher.peel`). `bench/mir/run.py base NAME…` measures it with and without the pass of LLVM. x-times Rust, one thread, one run:
 
 | | KS and the pass | KS alone | the pass alone | neither |

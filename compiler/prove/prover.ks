@@ -1,7 +1,7 @@
 // The prover: what is known at each point of a function, and which accesses that shows to be in bounds.
 //
 //     var f = Prover.new()
-//     f.start_program(p, m, units, summaries)
+//     f.start_units(p, m, units, first, count, summaries)
 //     f.prove_unit(p, s, m, units, i, summaries, promises) // in the order of the units
 //     for goal in f.goals { … }
 //
@@ -187,15 +187,16 @@ pub type Prover {
     pub asked: usize,
     pub is_needed: List[bool],
     pub wrongs: List[(Wrong, u32)],
-    // For `unproven.ks`: goals without a proof have their state.
+    // For `unproven.ks`: goals without a proof have their state, and those that the program checks only with the second one.
     pub keeps_states: bool,
+    pub keeps_meant: bool,
 }
 
 impl Prover {
     pub fn new() -> Prover {
         Prover(
             t: Terms.new(), why: Proofs.new(), l: Locals.new(), r: Looks.new(), o: Loops.new(), n: Nests.new(), now: State.new(), store: Store.new(), live: Live(slots: List.new(), bits: List.new(), at: 0), goals: List.new(), proofs: List.new(), first: 0, given: List.new(), passed: Passed.new(), work: 0, values: List.new(), spots: List.new(), indices: List.new(), largest: List.new(), has_largest: List.new(),
-            numbers: List.new(), number_of: List.new(), stamp: 0, edges: List.new(), least: List.new(), starts: List.new(), outs: List.new(), todo: List.new(), at_entry: List.new(), came: List.new(), again: List.new(), ways: List.new(), said: List.new(), agreed: List.new(), merged: List.new(), sets: List.new(), links: List.new(), inside: List.new(), next: List.new(), sums: List.new(), q: Search.new(), learned: List.new(), learned_at: List.new(), ways_in: List.new(), is_checking: false, checked_block: 0, asked: 0, is_needed: List.new(), wrongs: List.new(), keeps_states: false,
+            numbers: List.new(), number_of: List.new(), stamp: 0, edges: List.new(), least: List.new(), starts: List.new(), outs: List.new(), todo: List.new(), at_entry: List.new(), came: List.new(), again: List.new(), ways: List.new(), said: List.new(), agreed: List.new(), merged: List.new(), sets: List.new(), links: List.new(), inside: List.new(), next: List.new(), sums: List.new(), q: Search.new(), learned: List.new(), learned_at: List.new(), ways_in: List.new(), is_checking: false, checked_block: 0, asked: 0, is_needed: List.new(), wrongs: List.new(), keeps_states: false, keeps_meant: false,
         )
     }
 

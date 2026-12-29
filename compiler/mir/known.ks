@@ -47,6 +47,16 @@ pub type Known {
 }
 
 impl Known {
+    pub fn new() -> Known {
+        Known(marks: List.new(), first: List.new(), parts: List.new(), first_variant: List.new(), variants: List.new(), own_drops: List.new(), lanes: List.new())
+    }
+
+    // Whether a type is as it was in the program before, where it had the same id.
+    pub fn says_same(self, before: Known, ty: u32) -> bool {
+        self.marks[checked ty.to_usize()] == before.marks[checked ty.to_usize()] && self.own_drops[checked ty.to_usize()] == before.own_drops[checked ty.to_usize()] && self.fields(ty) == before.fields(ty) &&
+            self.variants_of(ty) == before.variants_of(ty)
+    }
+
     // The type of a value in each lane of a `vector for`. That of a `bool` is no `Mask`, which would say what was compared.
     pub fn lanes_of(self, ty: u32, count: u32) -> u32 {
         for of in self.lanes { if of.0 == ty && of.1 == count { return of.2 } }
@@ -194,6 +204,8 @@ fn answer_marks(inout h: Heads, s: Sources) -> List[u8] {
                 let _ = columns_of(&h, s, ty)
             }
         }
+        // After a change, nobody asked for the heads of what is only in bodies from before.
+        if item.kind == Kind.Declared { let _ = h.ask_row(s, item.a) }
         if item.kind == Kind.Declared && h.impls.of_trait(h.decls.std_item(names.DROP), item.a) != NONE { marks |= OWN_DROP }
         match if item.kind == Kind.FnItem { Answer.No } else { h.needs_drop(s, ty) } {
             Answer.Yes => { marks |= DROPS }

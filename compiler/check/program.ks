@@ -17,6 +17,7 @@ use check.decls
 use check.edits.Rows
 use check.heads.Heads
 use check.heads.Sources
+use check.hidden
 use check.reports
 use check.requires
 use check.signatures
@@ -30,6 +31,8 @@ pub type Checked {
     pub reports: List[(usize, Report)],
     // How many bodies are those of the check before.
     pub taken: usize,
+    // Whether each type has the id that it had in the check before.
+    pub keeps_types: bool,
 }
 
 // More ids than this for types that may be gone, and all is checked from the start.
@@ -54,6 +57,8 @@ pub fn check_again(move last: Checked, move before: Program, taken: List[u32], s
     match Rows.changed_bodies(old.heads.decls, before, s, taken, all) {
         Some(changed) => if check_bodies(&old, changed[..], s) {
             old.taken = old.bodies.bodies.len() - changed.len()
+            old.keeps_types = true
+            hidden.take_back(&old.heads, &old.bodies)
             return old
         },
         None => {}
@@ -109,6 +114,7 @@ fn run(move heads: Heads, s: Sources, all: Names, move before: Option[Before]) -
     let of_methods = signatures.check(&h, s, of_impls)
     copies.check(&h, s)
     h.check(s, all)
+    let keeps_types = before.is_some()
     var of_heads = of_impls.reports(h, s, all)
     of_methods.push_reports(h, s, all, &of_heads)
     match before {
@@ -125,5 +131,5 @@ fn run(move heads: Heads, s: Sources, all: Names, move before: Option[Before]) -
     reports.push_reports(&of_bodies, of_impls, h, s, all, &in_bodies)
     let found = h.reports(s, all, move of_heads, move in_bodies)
     let taken = h.kept.taken
-    Checked(heads: h, bodies: of_bodies, reports: found, taken: taken)
+    Checked(heads: h, bodies: of_bodies, reports: found, taken: taken, keeps_types: keeps_types)
 }

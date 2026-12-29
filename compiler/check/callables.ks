@@ -183,6 +183,8 @@ impl Heads {
         }
         let item = self.pool.item(ty)
         let row = self.closures.places[checked item.a.to_usize()].0
+        // One of a text before a change.
+        if row == NONE { return None }
         let own = self.own_item(s, row)
         let generic = self.with_args_of(Kind.Closure, item.a, own)
         let of = self.closures.infos.get(generic)?.copy()

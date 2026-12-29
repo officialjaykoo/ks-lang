@@ -464,7 +464,7 @@ impl Prover {
 
     fn add_goal(inout self, kind: GoalKind, at: u32, number: u32, is_proven: bool, is_checked: bool, before: usize) {
         if !is_proven { self.proofs.truncate(before) }
-        let state = if is_proven || !self.keeps_states { NONE } else { self.store.save(self.now) }
+        let state = if is_proven || !self.keeps_states || (is_checked && !self.keeps_meant) { NONE } else { self.store.save(self.now) }
         self.goals.push(Goal(kind: kind, ins: at, number: number, is_proven: is_proven, is_checked: is_checked, first: before.wrapping_to_u32(), count: (self.proofs.len() - before).wrapping_to_u32(), state: state))
     }
 

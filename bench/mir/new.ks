@@ -7,6 +7,8 @@
 //     new errors PACK   the errors of each program that need MIR: `== PATH`, then `error MODULE START END CODE`, the message and the hint with
 //                       tabs, in their order. In a program without other errors in front of that the same with `access` for each check that is
 //                       left, also those that are meant, with `meant` or `not`
+//     new edits PACK    checks programs again after changes, as `new edits` of `bench/sema` does, and says for each one if all is as from the start: MIR,
+//                       summaries, proofs, memory, finished units and errors. Then how many units were lowered and proven, and the microseconds
 //     new time FILE     seven times: milliseconds to lower this program, and how often that asks for memory. Then how many
 //                       functions these are, how many are open and not in the time, and how many instructions they have, and then the
 //                       milliseconds that the prover takes for each, and its number of goals
@@ -21,6 +23,8 @@ use check.heads.Sources
 use check.decls
 use check.hidden
 use check.program
+use check.program.Checked
+use std.time.Instant
 use check.BodyState
 use inputs.read_files
 use mir.alias
@@ -28,23 +32,19 @@ use mir.alias.Aliases
 use mir.form.Op
 use mir.form.Unit
 use mir.known
-use mir.lower.Lowering
 use mir.program.InnerKind
 use mir.program.Made
 use mir.program.Program
-use mir.program.Work
+use mir.same_unit
 use mir.summaries
 use mir.summaries.Summaries
 use mir.summaries.Walk
 use mir.verify
 use mir_text
-use same_unit
-use finish.finish.Finisher
 use finish.frames.Frames
+use finish.middle.Middle
 use finish.waits
-use prove.errors
 use prove.promises.Promises
-use prove.prover.Goal
 use prove.prover.Prover
 use prove.unproven
 use parse.loader
@@ -79,9 +79,9 @@ fn push_summary(p: Program, s: Summaries, facts: Aliases, made: Made, unit: u32,
     if s.does(unit, NONE, summaries.ACTS) { buf.push('a') }
     let u = made.units[checked unit.to_usize()]
     for i in 0..u.ins.count {
-        let ins = made.lists.instruction(u, i)
+        let ins = made.lists(unit.to_usize()).instruction(u, i)
         if ins.op != Op.Call && ins.op != Op.Spawn { continue }
-        let callee = s.unit_of(made.lists.function(u, if ins.op == Op.Call { ins.b } else { made.lists.number(u, ins.c + 1) }))
+        let callee = s.unit_of(made.lists(unit.to_usize()).function(u, if ins.op == Op.Call { ins.b } else { made.lists(unit.to_usize()).number(u, ins.c + 1) }))
         if callee != NONE && s.comes_back(unit, callee) {
             buf.push('r')
             break
@@ -106,76 +106,52 @@ fn push_summary(p: Program, s: Summaries, facts: Aliases, made: Made, unit: u32,
     buf.push('\n')
 }
 
-fn push_program(inout reader: Reader, move p: Program, s: Sources, inout l: Lowering, inout made: Made, inout alone: Made, inout known: Map[String, String], inout prover: Prover, peels: bool, inout buf: String) {
-    made.clear()
-    made.lower(p, s, &l, true)
-    made.lower_drops(p, &l)
-    // Each instance by itself has to be the same.
-    alone.clear()
-    alone.lower(p, s, &l, false)
-    alone.lower_drops(p, &l)
-    let is_same = alone.units.len() == made.units.len() && alone.open.len() == made.open.len()
-    if !is_same { buf.write_format(f"wrong all\t{alone.units.len()} units and {alone.open.len()} open alone, and {made.units.len()} and {made.open.len()} together\n") }
-    buf.write_format(f"shared {made.shared} {made.units.len()} {made.lists.ins.len()} {alone.lists.ins.len()}\n")
-    var wrongs = List[String].new()
-    for u in made.units { wrongs.push(verify.check(p, made.lists, u).unwrap_or("").to_string()) }
-    var walk = Walk.new(p)
-    let summaries = Summaries.of(p, made.lists, made.units, &walk)
-    let facts = Aliases.of(p, made.lists, made.units, summaries, walk)
-    for i in 0..made.units.len() {
-        if !wrongs[checked i].is_empty() { continue }
-        match summaries.wrong(p, made.lists, made.units, i.wrapping_to_u32(), &walk) {
-            Some(wrong) => { wrongs[checked i] = wrong.to_string() }
+// What `alone` made of the same program, each instance by itself, has to be the same.
+fn compare_alone(middle: Middle, alone: Middle, inout wrongs: List[String], inout buf: String) {
+    var counts = (0usize, 0usize)
+    for of in middle.made.stores { counts.0 += of.ins.len() }
+    for of in alone.made.stores { counts.1 += of.ins.len() }
+    buf.write_format(f"shared {middle.shared} {middle.made.units.len()} {counts.0} {counts.1}\n")
+    if alone.made.units.len() != middle.made.units.len() || alone.made.open.len() != middle.made.open.len() {
+        return buf.write_format(f"wrong all\t{alone.made.units.len()} units and {alone.made.open.len()} open alone, and {middle.made.units.len()} and {middle.made.open.len()} together\n")
+    }
+    for (i, u) in middle.made.units.iter().enumerate() {
+        match same_unit.difference(middle.made.lists(i), u, alone.made.lists(i), alone.made.units[checked i]) {
+            Some(wrong) => { wrongs.set(checked i, f"not as by itself: {wrong}".to_string()) }
             None => {}
         }
     }
-    // What the prover finds, and where that of each unit ends.
-    let promises = Promises.of(p, s, reader.all)
-    var goals = List[Goal].new()
-    var ends = List[usize].new()
-    var finisher = Finisher.new(p, made.units)
-    var frames = Frames.new()
-    var waits = List[String].new()
-    // The units in front of code generation, with how many copies of loops and kept regions each has.
-    var finished = List[(Unit, usize, usize)].new()
-    prover.start_program(p, made.lists, made.units, summaries)
-    for i in 0..made.units.len() {
-        if wrongs[checked i].is_empty() {
-            prover.prove_unit(p, s, made.lists, made.units, i.wrapping_to_u32(), summaries, promises)
-            for of in prover.goals { goals.push(move of) }
-            prover.check_unit(p, made.lists, made.units[i], summaries)
-            match prover.wrongs.iter().next() {
-                Some((what, block)) => { wrongs.set(checked i, f"the check of proofs: {what} in block {block}".to_string()) }
+}
+
+// What is wrong in each unit, in what is known about it, or in the finished one.
+fn wrongs_of(p: Program, middle: Middle, inout walk: Walk) -> List[String] {
+    var all = List[String].new()
+    walk.start_program(p)
+    for (i, u) in middle.made.units.iter().enumerate() {
+        var wrong = verify.check(p, middle.made.lists(i), u).unwrap_or("").to_string()
+        if wrong.is_empty() { wrong = middle.summaries.wrong(p, middle.made.lists(i), u, i.wrapping_to_u32(), &walk).unwrap_or("").to_string() }
+        if wrong.is_empty() {
+            match verify.check(p, middle.lists_of(i), middle.done[checked i].last) {
+                Some(of) => { wrong = f"finished: {of}".to_string() }
                 None => {}
             }
-            let last = finisher.finish(p, s, &made.lists, made.units, i.wrapping_to_u32(), summaries, promises, &prover)
-            if wrongs[checked i].is_empty() {
-                match prover.wrongs.iter().next() {
-                    Some((what, block)) => { wrongs.set(checked i, f"the check of proofs in a copy of a loop: {what} in block {block}".to_string()) }
-                    None => {}
-                }
-                match verify.check(p, made.lists, last) {
-                    Some(wrong) => { wrongs.set(checked i, f"finished: {wrong}".to_string()) }
-                    None => {}
-                }
-            }
-            let peeled = if wrongs[checked i].is_empty() { finisher.peel(p, s, &made.lists, last, made.units, i.wrapping_to_u32(), summaries) } else { last }
-            match verify.check(p, made.lists, peeled) {
-                Some(wrong) => { if wrongs[checked i].is_empty() { wrongs.set(checked i, f"with its base case: {wrong}".to_string()) } }
-                None => {}
-            }
-            if finisher.peeled != 0 { buf.write_format(f"peeled {i}\t{finisher.peeled}\n") }
-            finished.push((if peels { peeled } else { last }, finisher.copied, finisher.kept))
-        } else {
-            finished.push((made.units[i], 0, 0))
         }
-        ends.push(goals.len())
+        all.push(move wrong)
+    }
+    for of in middle.wrongs { all.set(checked of.0.to_usize(), of.1.copy()) }
+    all
+}
+
+fn push_program(inout reader: Reader, inout rest: Program, s: Sources, middle: Middle, wrongs: List[String], inout frames: Frames, inout known: Map[String, String], inout buf: String) {
+    var waits = List[String].new()
+    for i in 0..middle.made.units.len() {
         var text = String.new()
-        frames.find(p, made.lists, finished[checked i].0, summaries)
-        if !frames.points.is_empty() { push_waits(frames, finished[checked i].0, &text) }
+        if wrongs[checked i].is_empty() {
+            frames.find(rest, middle.lists_of(i), middle.done[checked i].last, middle.summaries)
+            if !frames.points.is_empty() { push_waits(frames, middle.done[checked i].last, &text) }
+        }
         waits.push(move text)
     }
-    var rest = p
     swap(&reader.heads, &rest.checked_program.heads)
     reader.start_program()
     for (i, m) in s.program.modules.iter().enumerate() { let _ = reader.modules.insert(m.name.copy(), i.wrapping_to_u32() + 1) }
@@ -187,16 +163,7 @@ fn push_program(inout reader: Reader, move p: Program, s: Sources, inout l: Lowe
     // Each instance of a function has its own.
     reader.owners.clear()
     for of in rest.inners { if of.kind == InnerKind.Closure { let _ = reader.owners.insert(of.ty, of.item) } }
-    for (i, u) in made.units.iter().enumerate() {
-        match if is_same { same_unit.difference(made.lists, u, alone.lists, alone.units[checked i]) } else { None } {
-            Some(wrong) => {
-                buf.push_str("wrong ")
-                push_name(reader, rest, u, &buf)
-                buf.write_format(f"\tnot as by itself: {wrong}\n")
-                continue
-            }
-            None => {}
-        }
+    for (i, u) in middle.made.units.iter().enumerate() {
         if !wrongs[checked i].is_empty() {
             buf.push_str("wrong ")
             push_name(reader, rest, u, &buf)
@@ -205,23 +172,24 @@ fn push_program(inout reader: Reader, move p: Program, s: Sources, inout l: Lowe
         }
         var name = String.new()
         push_name(reader, rest, u, &name)
-        push_summary(rest, summaries, facts, made, i.wrapping_to_u32(), name.as_str(), &buf)
-        let found = goals[checked (if i == 0 { 0 } else { ends[checked i - 1] })..ends[checked i]]
+        push_summary(rest, middle.summaries, middle.facts, middle.made, i.wrapping_to_u32(), name.as_str(), &buf)
+        let found = middle.goals_of(i)
         var text = String.new()
         if u.body == NONE {
             let no_body = Body.new(NONE)
-            mir_text.push(reader, rest, s.file(0), tree.Part(token: 0, nodes: 0, node_count: 0, extra: 0, extra_count: 0, inner: 0, members: 0, close: 0), 0, no_body, made.lists, u, &text)
+            mir_text.push(reader, rest, s.file(0), tree.Part(token: 0, nodes: 0, node_count: 0, extra: 0, extra_count: 0, inner: 0, members: 0, close: 0), 0, no_body, middle.made.lists(i), u, &text)
         } else {
             let at = reader.heads.spot(s, rest.checked_program.bodies.bodies[checked u.body.to_usize()].row)
-            mir_text.push_goals(reader, s.file(at.which), at.part, type_text.start_of(s, at.which), rest.nodes_of(u.body, u.inner), made.lists, u, name.as_str(), found, &buf)
-            mir_text.push(reader, rest, s.file(at.which), at.part, type_text.start_of(s, at.which), rest.nodes_of(u.body, u.inner), made.lists, u, &text)
+            mir_text.push_goals(reader, s.file(at.which), at.part, type_text.start_of(s, at.which), rest.nodes_of(u.body, u.inner), middle.made.lists(i), u, name.as_str(), found, &buf)
+            mir_text.push(reader, rest, s.file(at.which), at.part, type_text.start_of(s, at.which), rest.nodes_of(u.body, u.inner), middle.made.lists(i), u, &text)
         }
-        let (last, copied, kept) = finished[checked i]
-        if u.body != NONE && last.ins.first != u.ins.first {
+        let done = middle.done[checked i]
+        if u.body != NONE && done.is_new {
             let at = reader.heads.spot(s, rest.checked_program.bodies.bodies[checked u.body.to_usize()].row)
-            buf.write_format(f"last {name}\t{copied}\t{kept}\n")
-            mir_text.push(reader, rest, s.file(at.which), at.part, type_text.start_of(s, at.which), rest.nodes_of(u.body, u.inner), made.lists, last, &buf)
+            buf.write_format(f"last {name}\t{done.copied}\t{done.kept}\n")
+            mir_text.push(reader, rest, s.file(at.which), at.part, type_text.start_of(s, at.which), rest.nodes_of(u.body, u.inner), middle.lists_of(i), done.last, &buf)
         }
+        if done.peeled != 0 { buf.write_format(f"peeled {i}\t{done.peeled}\n") }
         if !waits[checked i].is_empty() { buf.write_format(f"waits {name}\t{waits[checked i]}\n") }
         let is_same = match known.get(name.as_str()) {
             Some(before) => before == text,
@@ -234,7 +202,7 @@ fn push_program(inout reader: Reader, move p: Program, s: Sources, inout l: Lowe
         buf.write_format(f"fn {name}\n{text}")
         let _ = known.insert(move name, move text)
     }
-    for of in made.open {
+    for of in middle.made.open {
         buf.push_str("open ")
         mir_text.push_name(reader, rest, of.work.item, &buf)
         buf.write_format(f"\tnode {of.node}\n")
@@ -267,38 +235,119 @@ fn show_errors(io: Io, path: Str) {
     var all = Names.new()
     let std = load_std(io, &all)
     var s = Sources(std: std, program: loader.Program(modules: List.new(), errors: List.new()))
-    var l = Lowering.new()
-    var made = Made.new()
-    var prover = Prover.new()
+    var middle = Middle.new()
+    middle.keeps_meant = true
     var buf = String.new()
     for input in read_files(io, path).unwrap().into_iter() {
         s.program = loader.load(io, input.0.as_str(), input.1.copy(), &all)
         if !s.program.errors.is_empty() { continue }
-        var checked_program = program.check_program(s, all)
-        var others = List[(usize, Report)].new()
-        swap(&others, &checked_program.reports)
-        hidden.add(&checked_program.heads, &checked_program.bodies, s)
-        let p = Program.of(move checked_program, s)
+        var p = program_of(program.check_program(s, all), s)
+        let reports = middle.run(&p, s, all)
         buf.clear()
         buf.write_format(f"== {input.0}\n")
-        var reports = List[(usize, Report)].new()
-        if others.is_empty() || errors.has_whole_types(p) {
-            made.clear()
-            made.lower(p, s, &l, true)
-            made.lower_drops(p, &l)
-            var walk = Walk.new(p)
-            let summaries = Summaries.of(p, made.lists, made.units, &walk)
-            let found = errors.find(p, s, all, made, summaries, &prover)
-            if others.is_empty() {
-                for of in found { push_report(if of.is_meant { "access meant" } else { "access not" }, (of.module, unproven.report(of)), &buf) }
-                reports = unproven.reports(move found)
-                // Only then, as in Rust: a function without its checks is not looked at further.
-                if reports.is_empty() { reports = waits.find(p, s, all, made, summaries) }
-            } else { reports = errors.in_rest(p, s, all, made, summaries, move found, move others) }
-        } else { reports = move others }
+        if p.checked_program.reports.is_empty() { for of in middle.missing { push_report(if of.is_meant { "access meant" } else { "access not" }, (of.module, unproven.report(of)), &buf) } }
         for of in reports { push_report("error", of, &buf) }
         io.print(buf.as_str())
     }
+}
+
+fn program_of(move checked_program: Checked, s: Sources) -> Program {
+    var made = checked_program
+    hidden.add(&made.heads, &made.bodies, s)
+    Program.of(move made, s)
+}
+
+fn ms(from: Instant, to: Instant) -> f64 {
+    to.since(from).as_nanos().to_f64() / 1000000.0
+}
+
+// All that comes out for a program, as text.
+fn push_all(inout reader: Reader, inout all: Names, inout p: Program, s: Sources, middle: Middle, reports: List[(usize, Report)], inout buf: String) {
+    for of in reports { push_report("error", of, &buf) }
+    if !p.checked_program.reports.is_empty() { return }
+    var known = Map[String, String].new()
+    var frames = Frames.new()
+    var wrongs = List[String].new()
+    for _ in middle.made.units { wrongs.push(String.new()) }
+    for of in middle.wrongs { wrongs.set(checked of.0.to_usize(), of.1.copy()) }
+    swap(&reader.all, &all)
+    push_program(&reader, &p, s, middle, wrongs, &frames, &known, &buf)
+    swap(&reader.all, &all)
+}
+
+fn show_edits(io: Io, path: Str) {
+    var all = Names.new()
+    let std = load_std(io, &all)
+    var s = Sources(std: std, program: loader.Program(modules: List.new(), errors: List.new()))
+    var reader = Reader.new(Heads.new(decls.enter(s.std, s.program)), Names.new())
+    var last = Option[Checked].None
+    var (middle, fresh) = (Middle.new(), Middle.new())
+    for input in read_files(io, path).unwrap().into_iter() {
+        let start = match input.0.find("|") {
+            None => {
+                s.program = loader.load(io, input.0.as_str(), input.1.copy(), &all)
+                last = None
+                if !s.program.errors.is_empty() { continue }
+                var p = program_of(program.check_program(s, all), s)
+                let _ = middle.run(&p, s, all)
+                last = Some(middle.take_back(move p))
+                continue
+            }
+            Some(at) => at,
+        }
+        var changed = Map[String, String].new()
+        let _ = changed.insert(input.0.as_str()[checked start + 1..].to_string(), input.1.copy())
+        var before = loader.Program(modules: List.new(), errors: List.new())
+        swap(&before, &s.program)
+        let (next, taken) = loader.load_again(io, input.0.as_str()[checked ..start], changed, &before, &all)
+        s.program = next
+        if !s.program.errors.is_empty() {
+            loader.give_back(&before, &s.program, taken)
+            swap(&before, &s.program)
+            io.println("a wrong file")
+            continue
+        }
+        var old = Option[Checked].None
+        swap(&old, &last)
+        let t0 = io.now()
+        let checked_again = match old {
+            Some(checked_before) => program.check_again(move checked_before, move before, taken, s, all),
+            None => program.check_program(s, all),
+        }
+        let t1 = io.now()
+        var p = program_of(move checked_again, s)
+        let t2 = io.now()
+        let reports = middle.run(&p, s, all)
+        let t3 = io.now()
+        let checked_fresh = program.check_program(s, all)
+        let t4 = io.now()
+        var q = program_of(move checked_fresh, s)
+        let others = fresh.run(&q, s, all)
+        let t5 = io.now()
+        var (a, b) = (String.new(), String.new())
+        push_all(&reader, &all, &p, s, middle, reports, &a)
+        push_all(&reader, &all, &q, s, fresh, others, &b)
+        let times = f"check {ms(t0, t1)} ms, program {ms(t1, t2)} ms, rest {ms(t2, t3)} ms, check from the start {ms(t3, t4)} ms, rest from the start {ms(t4, t5)} ms".to_string()
+        let word = if a == b { "same" } else { "different" }
+        io.println(f"{word}: {reports.len()} errors, {middle.lowered} of {middle.made.units.len()} lowered, {middle.proven} proven; {times}; {input.0}")
+        if a != b {
+            var rest = b.split("\n")
+            for line in a.split("\n") {
+                let other = rest.next().unwrap_or("nothing")
+                if line == other { continue }
+                var at = 0usize
+                while at < line.byte_len() && at < other.byte_len() && line.as_bytes()[checked at] == other.as_bytes()[checked at] { at += 1 }
+                at = if at > 200 { at - 200 } else { 0 }
+                io.println(f"  again: {part_of(line, at)}\n  fresh: {part_of(other, at)}")
+                break
+            }
+        }
+        last = Some(middle.take_back(move p))
+    }
+}
+
+fn part_of(line: Str, at: usize) -> Str {
+    line[checked (if at < line.byte_len() { at } else { line.byte_len() })..(if line.byte_len() > at + 400 { at + 400 } else { line.byte_len() })]
 }
 
 fn time(io: Io, path: Str) {
@@ -309,75 +358,58 @@ fn time(io: Io, path: Str) {
     assert(s.program.errors.is_empty())
     var checked_program = program.check_program(s, all)
     assert(checked_program.reports.is_empty())
-    hidden.add(&checked_program.heads, &checked_program.bodies, s)
     let first = io.now()
-    var p = Program.of(move checked_program, s)
-    let before = io.now().since(first).as_nanos().to_f64() / 1000000.0
-    var l = Lowering.new()
-    var made = Made.new()
-    made.lower(p, s, &l, true)
-    let open = made.open.len()
-    // Rust lowers only these too.
-    var works = List[Work].new()
-    var next = 0usize
-    for work in p.works {
-        if next == made.units.len() || made.units[next].item != work.item { continue }
-        next += 1
-        works.push(move work)
-    }
-    p.works = move works
-    for _ in 0..7 {
-        made.clear()
-        let count = alloc_count()
-        let start = io.now()
-        made.lower(p, s, &l, true)
-        let end = io.now()
-        io.println(f"{end.since(start).as_nanos().to_f64() / 1000000.0}\t{alloc_count() - count}")
-    }
-    let units = made.units.len()
+    var p = program_of(move checked_program, s)
+    let before = ms(first, io.now())
+    var middle = Middle.new()
     var best = (1.0e9, 1.0e9)
     for _ in 0..7 {
-        made.clear()
-        made.lower(p, s, &l, true)
+        let count = alloc_count()
         let start = io.now()
-        made.lower_drops(p, &l)
-        let middle = io.now()
-        var walk = Walk.new(p)
-        let all = Summaries.of(p, made.lists, made.units, &walk)
-        let facts = Aliases.of(p, made.lists, made.units, all, walk)
-        let end = io.now()
-        assert(facts.param_ends.len() == made.units.len())
-        assert(all.all.len() == made.units.len() + 3)
-        let (drops, last) = (middle.since(start).as_nanos().to_f64() / 1000000.0, end.since(middle).as_nanos().to_f64() / 1000000.0)
-        if drops < best.0 { best.0 = drops }
-        if last < best.1 { best.1 = last }
+        middle.lower(&p, s)
+        let lowered = io.now()
+        middle.sum_up(p)
+        let summed = io.now()
+        middle.prove(p, s, all)
+        let proven = io.now()
+        io.println(f"{ms(start, lowered)}\t{alloc_count() - count}\t{ms(lowered, summed)}\t{ms(summed, proven)}")
+        if ms(lowered, summed) < best.0 { best.0 = ms(lowered, summed) }
+        if ms(summed, proven) < best.1 { best.1 = ms(summed, proven) }
     }
-    io.println(f"{units} functions, {open} open, {made.lists.ins.len()} instructions, {made.shared} functions share their code")
-    var walk = Walk.new(p)
-    let all_summaries = Summaries.of(p, made.lists, made.units, &walk)
+    let units = middle.made.units.len()
+    var ins = 0u32
+    for u in middle.made.units { ins += u.ins.count }
+    io.println(f"{units} functions, {middle.made.open.len()} open, {ins} instructions, {middle.shared} functions share their code")
     let promises = Promises.of(p, s, all)
     var prover = Prover.new()
-    var least = List[f64].filled(made.units.len(), 1.0e9)
-    var least_check = List[f64].filled(made.units.len(), 1.0e9)
-    var goals = List[usize].filled(made.units.len(), 0)
-    for _ in 0..7 {
-        prover.start_program(p, made.lists, made.units, all_summaries)
-        for i in 0..made.units.len() {
-            let start = io.now()
-            prover.prove_unit(p, s, made.lists, made.units, i.wrapping_to_u32(), all_summaries, promises)
-            let took = io.now().since(start).as_nanos().to_f64() / 1000000.0
-            if took < least[checked i] { least.set(checked i, took) }
-            let again = io.now()
-            prover.check_unit(p, made.lists, made.units[i], all_summaries)
-            let checked_in = io.now().since(again).as_nanos().to_f64() / 1000000.0
-            assert(prover.wrongs.is_empty())
-            if checked_in < least_check[checked i] { least_check.set(checked i, checked_in) }
-            goals.set(checked i, prover.goals.len())
+    var least = List[f64].filled(units, 1.0e9)
+    var least_check = List[f64].filled(units, 1.0e9)
+    var goals = List[usize].filled(units, 0)
+    if par_num_threads() == 1 {
+        for _ in 0..7 {
+            for i in 0..units {
+                // A function comes in front of what is in it.
+                if middle.made.units[checked i].inner == NONE {
+                    var count = 1usize
+                    while i + count < units && middle.made.units[checked i + count].inner != NONE { count += 1 }
+                    prover.start_units(p, middle.made.lists(i), middle.made.units, i, count, middle.summaries)
+                }
+                let start = io.now()
+                prover.prove_unit(p, s, middle.made.lists(i), middle.made.units, i.wrapping_to_u32(), middle.summaries, promises)
+                let took = ms(start, io.now())
+                if took < least[checked i] { least.set(checked i, took) }
+                let again = io.now()
+                prover.check_unit(p, middle.made.lists(i), middle.made.units[checked i], middle.summaries)
+                let checked_in = ms(again, io.now())
+                assert(prover.wrongs.is_empty())
+                if checked_in < least_check[checked i] { least_check.set(checked i, checked_in) }
+                goals.set(checked i, prover.goals.len())
+            }
         }
     }
-    io.println(f"not in this: {before} ms for what is asked about the program before, {best.0} ms for {made.units.len() - units} functions that drop, {best.1} ms for the summaries")
+    io.println(f"not in this: {before} ms for what is asked about the program before, {best.0} ms for the summaries, {best.1} ms for all with proofs")
     io.println(f"the check asked for {prover.asked / 7} proofs")
-    for i in 0..made.units.len() { io.println(f"{least[checked i]}\t{goals[checked i]}\t{least_check[checked i]}") }
+    for i in 0..units { io.println(f"{least[checked i]}\t{goals[checked i]}\t{least_check[checked i]}") }
 }
 
 // All functions of the programs with their proofs, damaged one after the other.
@@ -385,28 +417,23 @@ fn alter(io: Io, pack: Str) {
     var all = Names.new()
     let std = load_std(io, &all)
     var s = Sources(std: std, program: loader.Program(modules: List.new(), errors: List.new()))
-    var l = Lowering.new()
-    var made = Made.new()
+    var middle = Middle.new()
     var prover = Prover.new()
     var found = Alter.new()
     for input in read_files(io, pack).unwrap().into_iter() {
         s.program = loader.load(io, input.0.as_str(), input.1.copy(), &all)
-        var checked_program = program.check_program(s, all)
-        assert(checked_program.reports.is_empty())
-        hidden.add(&checked_program.heads, &checked_program.bodies, s)
-        let p = Program.of(move checked_program, s)
-        made.clear()
-        made.lower(p, s, &l, true)
-        var walk = Walk.new(p)
-        let summaries = Summaries.of(p, made.lists, made.units, &walk)
+        var p = program_of(program.check_program(s, all), s)
+        assert(p.checked_program.reports.is_empty())
+        middle.lower(&p, s)
+        middle.sum_up(p)
         let promises = Promises.of(p, s, all)
-        prover.start_program(p, made.lists, made.units, summaries)
-        for (i, u) in made.units.iter().enumerate() {
-            prover.prove_unit(p, s, made.lists, made.units, i.wrapping_to_u32(), summaries, promises)
+        prover.start_units(p, middle.made.stores[checked 0], middle.made.units, 0, middle.made.units.len(), middle.summaries)
+        for (i, u) in middle.made.units.iter().enumerate() {
+            prover.prove_unit(p, s, middle.made.lists(i), middle.made.units, i.wrapping_to_u32(), middle.summaries, promises)
             // Not those of std.
             if u.body == NONE || p.checked_program.heads.decls.module(p.checked_program.heads.decls.rows[checked p.checked_program.bodies.bodies[checked u.body.to_usize()].row.to_usize()]) == decls.STD { continue }
             let name = f"{input.0} {i}".to_string()
-            found.unit(&prover, p, made.lists, u, summaries, name.as_str())
+            found.unit(&prover, p, middle.made.lists(i), u, middle.summaries, name.as_str())
         }
     }
     var buf = String.new()
@@ -421,6 +448,7 @@ fn main() {
     assert(args.len() == 3)
     if args[1].as_str() == "time" { return time(io, args[2].as_str()) }
     if args[1].as_str() == "errors" { return show_errors(io, args[2].as_str()) }
+    if args[1].as_str() == "edits" { return show_edits(io, args[2].as_str()) }
     if args[1].as_str() == "alter" { return alter(io, args[2].as_str()) }
     // `peel` also gives the base cases of recursions, which Rust leaves to a pass of LLVM. `lower` only checks these units.
     assert(args[1].as_str() == "lower" || args[1].as_str() == "peel")
@@ -428,24 +456,30 @@ fn main() {
     let std = load_std(io, &all)
     var s = Sources(std: std, program: loader.Program(modules: List.new(), errors: List.new()))
     var reader = Reader.new(Heads.new(decls.enter(s.std, s.program)), Names.new())
-    var l = Lowering.new()
-    var (made, alone) = (Made.new(), Made.new())
+    var (middle, alone) = (Middle.new(), Middle.new())
+    middle.peels = args[1].as_str() == "peel"
+    alone.shares = false
     var known = Map[String, String].new()
-    var prover = Prover.new()
+    var walk = Walk.empty()
+    var frames = Frames.new()
     var buf = String.new()
     for input in read_files(io, args[2].as_str()).unwrap().into_iter() {
         buf.clear()
         s.program = loader.load(io, input.0.as_str(), input.1.copy(), &all)
         if !s.program.errors.is_empty() { continue }
-        var checked_program = program.check_program(s, all)
+        let checked_program = program.check_program(s, all)
         if !checked_program.reports.is_empty() { continue }
-        hidden.add(&checked_program.heads, &checked_program.bodies, s)
         buf.write_format(f"== {input.0}\n")
         // Then it is not known whether the program is right.
         if checked_program.bodies.states.iter().any(fn(state) => state == BodyState.Open) { buf.push_str("unchecked\n") }
-        let p = Program.of(move checked_program, s)
+        var p = program_of(move checked_program, s)
+        let _ = middle.run(&p, s, all)
+        alone.lower(&p, s)
+        if walk.is_empty() { walk = Walk.new(p) }
+        var wrongs = wrongs_of(p, middle, &walk)
+        compare_alone(middle, alone, &wrongs, &buf)
         swap(&reader.all, &all)
-        push_program(&reader, move p, s, &l, &made, &alone, &known, &prover, args[1].as_str() == "peel", &buf)
+        push_program(&reader, &p, s, middle, wrongs, &frames, &known, &buf)
         swap(&reader.all, &all)
         io.print(buf.as_str())
     }

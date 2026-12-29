@@ -46,19 +46,30 @@ pub type Regions {
     todo: List[u32],
 }
 
+// The functions that make a region and empty one, or `NONE`.
+pub fn region_calls(p: Program) -> (u32, u32) {
+    let ty = p.checked_program.heads.decls.std_item(names.REGION)
+    if ty == NONE { return (NONE, NONE) }
+    let (make, reset) = (p.checked_program.heads.method_of(ty, names.REGION_NEW), p.checked_program.heads.method_of(ty, names.REGION_RESET))
+    var found = (NONE, NONE)
+    for work in p.works {
+        if work.inner != NONE { continue }
+        let row = p.checked_program.heads.pool.item(work.item).a
+        if row == make { found.0 = work.item }
+        if row == reset { found.1 = work.item }
+    }
+    found
+}
+
 impl Regions {
-    pub fn new(p: Program, units: List[Unit]) -> Regions {
-        var all = Regions(new: NONE, reset: NONE, kept: 0, loops: List.new(), states: List.new(), skipped: List.new(), entries: List.new(), exits: List.new(), met: List.new(), low: List.new(), stack: List.new(), open: List.new(), todo: List.new())
-        let ty = p.checked_program.heads.decls.std_item(names.REGION)
-        if ty == NONE { return all }
-        let (make, reset) = (p.checked_program.heads.method_of(ty, names.REGION_NEW), p.checked_program.heads.method_of(ty, names.REGION_RESET))
-        for u in units {
-            if u.body == NONE || u.item & form.INNER != 0 || p.kind(u.item) != Kind.FnItem { continue }
-            let row = p.checked_program.heads.pool.item(u.item).a
-            if row == make { all.new = u.item }
-            if row == reset { all.reset = u.item }
-        }
-        all
+    pub fn new() -> Regions {
+        Regions(new: NONE, reset: NONE, kept: 0, loops: List.new(), states: List.new(), skipped: List.new(), entries: List.new(), exits: List.new(), met: List.new(), low: List.new(), stack: List.new(), open: List.new(), todo: List.new())
+    }
+
+    // For another program. `calls` is what `region_calls` says of it.
+    pub fn start_program(inout self, calls: (u32, u32)) {
+        self.new = calls.0
+        self.reset = calls.1
     }
 
     // Whether the unit makes a region.

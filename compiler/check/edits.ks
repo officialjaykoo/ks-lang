@@ -446,6 +446,19 @@ impl Heads {
         !self.errors.is_empty() || !self.early.faults.is_empty() || !self.unsure.is_empty() || !self.decls.broken.is_empty() || !self.with_view.is_empty() || !self.lent.is_empty()
     }
 
+    // Keeps these bodies and their instances for `take_instance`, where all rows are as they were.
+    pub fn keep_hidden(inout self, move bodies: List[Body], move instances: Instances) {
+        var kept = Kept.new()
+        let count = self.decls.rows.len()
+        kept.bodies = bodies
+        kept.instances = instances
+        kept.now = List[u32].with_capacity(count)
+        for id in 0..count.wrapping_to_u32() { kept.now.push(id) }
+        kept.is_right = List[bool].filled(count, true)
+        kept.names_method = List[bool].filled(count, false)
+        self.kept = kept
+    }
+
     // How much there is that a check can leave behind, beside a body.
     pub fn trace(self, c: Checker) -> usize {
         c.errors.len() + self.errors.len() + self.code.errors.len() + self.code.bodies.len() + self.code.instances.endless.len() + self.early.faults.len() +

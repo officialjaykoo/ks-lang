@@ -1,8 +1,7 @@
 // What code generation may tell LLVM about memory: which parameters nothing else reaches, which are never written, and which lists in
 // parameters keep their elements apart from each other for the whole function.
 //
-//     let summaries = Summaries.of(p, made.lists, made.units, &walk)
-//     let facts = Aliases.of(p, made.lists, made.units, summaries, walk)
+//     facts.find(p, summaries, walk.f)                 // after `Summaries.settle`
 //
 // A wrong answer here breaks no rule that the check of proofs knows: the program only does something else once it is optimized. So a fact stands
 // only where all of these hold, and nothing is guessed from what a function is for.
@@ -18,14 +17,12 @@
 use base.names
 use check.types.Kind
 use mir.form
-use mir.form.Lists
-use mir.form.Unit
 use mir.known
 use mir.program.Program
 use mir.summaries
 use mir.summaries.Own
 use mir.summaries.Summaries
-use mir.summaries.Walk
+use mir.summaries.Found
 use parse.tree.NONE
 
 pub comptime let NO_ALIAS: u8 = 1
@@ -41,38 +38,41 @@ pub type Aliases {
 }
 
 impl Aliases {
-    // `w` is what `Summaries.of` left there.
-    pub fn of(p: Program, l: Lists, units: List[Unit], s: Summaries, w: Walk) -> Aliases {
-        var all = Aliases(params: List.new(), param_ends: List.new(), apart: List.new(), apart_ends: List.new())
+    pub fn new() -> Aliases {
+        Aliases(params: List.new(), param_ends: List.new(), apart: List.new(), apart_ends: List.new())
+    }
+
+    // `w` is what `Summaries.settle` left there.
+    pub fn find(inout self, p: Program, s: Summaries, w: Found) {
+        self.params.clear()
+        self.param_ends.clear()
+        self.apart.clear()
+        self.apart_ends.clear()
         var cells = List[u8].filled(p.checked_program.heads.pool.len(), 0)
-        var closed = List[bool].filled(units.len(), false)
+        var closed = List[bool].filled(s.unit_count(), false)
         for unit in w.shared { closed[checked unit.to_usize()] = true }
-        var first = 0usize
-        for (i, u) in units.iter().enumerate() {
+        let outside = w.outside(s.unit_count())
+        for i in 0..s.unit_count() {
             let number = i.wrapping_to_u32()
-            let is_outside = w.is_outside(number)
+            let is_outside = outside[checked i]
             var changes_lent = false
-            for k in 0..u.params {
-                let of = l.local(u, k + 1)
-                if is_lent(of.flags) && p.has(l.ty(u, of.ty), known.IS_AGGREGATE) && s.does(number, k, summaries.WRITES) { changes_lent = true }
+            for k in 0..s.param_count(number) {
+                let (ty, flags) = s.head(number, k)
+                if is_lent(flags) && p.has(ty, known.IS_AGGREGATE) && s.does(number, k, summaries.WRITES) { changes_lent = true }
             }
-            for k in 0..u.params {
-                let of = l.local(u, k + 1)
-                let ty = l.ty(u, of.ty)
+            for k in 0..s.param_count(number) {
+                let (ty, flags) = s.head(number, k)
                 // The value that a closure looks at is behind what it took.
-                let is_known = !is_outside && (k != 1 || !closed[checked i]) && (of.flags & form.IS_INOUT != 0 || p.has(ty, known.IS_AGGREGATE))
+                let is_known = !is_outside && (k != 1 || !closed[checked i]) && (flags & form.IS_INOUT != 0 || p.has(ty, known.IS_AGGREGATE))
                 var facts = 0u8
-                if is_known && !(changes_lent && is_lent(of.flags)) && !p.has(ty, known.MAY_ALIAS) { facts |= NO_ALIAS }
-                if is_known && is_lent(of.flags) && !s.does(number, k, summaries.WRITES) && !has_cell(p, ty, &cells) { facts |= READ_ONLY }
-                all.params.push(facts)
+                if is_known && !(changes_lent && is_lent(flags)) && !p.has(ty, known.MAY_ALIAS) { facts |= NO_ALIAS }
+                if is_known && is_lent(flags) && !s.does(number, k, summaries.WRITES) && !has_cell(p, ty, &cells) { facts |= READ_ONLY }
+                self.params.push(facts)
             }
-            all.param_ends.push(all.params.len().wrapping_to_u32())
-            let end = w.own_ends[checked i].to_usize()
-            if !is_outside && !closed[checked i] { all.keep_apart(p, w.own[checked first..end]) }
-            all.apart_ends.push(all.apart.len().wrapping_to_u32())
-            first = end
+            self.param_ends.push(self.params.len().wrapping_to_u32())
+            if !is_outside && !closed[checked i] { self.keep_apart(p, w.own_of(i)) }
+            self.apart_ends.push(self.apart.len().wrapping_to_u32())
         }
-        all
     }
 
     fn keep_apart(inout self, p: Program, lists: Slice[Own]) {

@@ -157,6 +157,8 @@ pub type Bodies {
     pub instances: Instances,
     // The arguments with `checked` of all bodies.
     pub marked: List[MarkedArg],
+    // How many instances and bodies there were before `hidden.add`.
+    pub own: Option[(usize, usize)],
 }
 
 impl Bodies {
@@ -171,7 +173,7 @@ impl Bodies {
     pub fn new(count: usize) -> Bodies {
         Bodies(
             errors: List.new(), states: List[BodyState].filled(count, BodyState.Unchecked), numbers: List[u32].filled(count, NONE), bodies: List.new(),
-            about: Set.new(), missing: List.new(), wanted: List.new(), instances: Instances.new(), marked: List.new(),
+            about: Set.new(), missing: List.new(), wanted: List.new(), instances: Instances.new(), marked: List.new(), own: None,
         )
     }
 }

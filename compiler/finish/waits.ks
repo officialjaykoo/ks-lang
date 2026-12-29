@@ -87,7 +87,7 @@ pub fn find(p: Program, s: Sources, all: Names, made: Made, sums: Summaries) -> 
     for unit in 0..count { waits_somewhere = waits_somewhere || sums.does(unit, NONE, summaries.WAITS) }
     if !waits_somewhere { return found }
     var f = Finder(edges: List.new(), ends: List.new(), edge_ends: List.new(), end_ends: List.new(), blocks: List[bool].filled(made.units.len(), false), boxed: List.new())
-    for unit in 0..count { f.unit(p, made.lists, made.units, sums, unit) }
+    for unit in 0..count { f.unit(p, made.lists(unit.to_usize()), made.units, sums, unit) }
     f.follow_blocks(p, made, sums)
     f.wrong_ways(p, s, all, made, sums, &found)
     f.wrong_calls(p, s, all, made, sums, &found)
@@ -226,7 +226,7 @@ impl Finder {
         if !blocks { return false }
         // Another task runs the closure of one that does not wait, and drops its result, like any other function.
         if of.task != NONE { return sums.does(of.task, NONE, summaries.WAITS) }
-        may_be_left(p, made.lists, made.units[checked unit.to_usize()], of.ins)
+        may_be_left(p, made.lists(unit.to_usize()), made.units[checked unit.to_usize()], of.ins)
     }
 
     // What a unit that waits calls is its own matter.
@@ -260,16 +260,16 @@ impl Finder {
                     Way.Loop => "the body of a `par for`",
                     Way.Join => "the `reduce` of a `par for`",
                 }
-                if !what.is_empty() { not_direct(place_of(p, s, all, made.lists, u, of.ins), what, &found) }
+                if !what.is_empty() { not_direct(place_of(p, s, all, made.lists(i), u, of.ins), what, &found) }
             }
             for k in 0..u.ins.count {
-                let ins = made.lists.instruction(u, k)
-                if ins.op == Op.Box && waits(sums, sums.unit_of(closure_in(made.lists, u, ins))) { not_direct(place_of(p, s, all, made.lists, u, k), "a `Box[fn]`", &found) }
+                let ins = made.lists(i).instruction(u, k)
+                if ins.op == Op.Box && waits(sums, sums.unit_of(closure_in(made.lists(i), u, ins))) { not_direct(place_of(p, s, all, made.lists(i), u, k), "a `Box[fn]`", &found) }
             }
             for k in 0..u.consts.count {
-                let of = made.lists.constant(u, k)
-                if of.kind != ConstKind.Function || p.kind(made.lists.ty(u, of.ty)) != Kind.CFnType || !waits(sums, sums.unit_of(made.lists.function(u, of.low.wrapping_to_u32()))) { continue }
-                for n in 0..u.ins.count { if uses(made.lists, u, made.lists.instruction(u, n), form.CONST | k) { not_direct(place_of(p, s, all, made.lists, u, n), "a C function pointer", &found) } }
+                let of = made.lists(i).constant(u, k)
+                if of.kind != ConstKind.Function || p.kind(made.lists(i).ty(u, of.ty)) != Kind.CFnType || !waits(sums, sums.unit_of(made.lists(i).function(u, of.low.wrapping_to_u32()))) { continue }
+                for n in 0..u.ins.count { if uses(made.lists(i), u, made.lists(i).instruction(u, n), form.CONST | k) { not_direct(place_of(p, s, all, made.lists(i), u, n), "a C function pointer", &found) } }
             }
             if u.body == NONE || u.inner != NONE || !sums.does(unit, NONE, summaries.WAITS) { continue }
             let row = row_of(p, u)
@@ -287,7 +287,7 @@ impl Finder {
                 if of.way == Way.Started || !self.blocks[checked of.to.to_usize()] || sums.does(of.to, NONE, summaries.WAITS) { continue }
                 let name = quoted(name_of(p, all, made.units[checked of.to.to_usize()].item), "this call")
                 let message = f"{name} blocks the thread, in a function that may wait for an `Io` without one".to_string()
-                push(place_of(p, s, all, made.lists, u, of.ins), Code.E0060, message.as_str(), WITH_IO, &found)
+                push(place_of(p, s, all, made.lists(i), u, of.ins), Code.E0060, message.as_str(), WITH_IO, &found)
             }
         }
     }
@@ -299,9 +299,9 @@ impl Finder {
             let is_waiting = sums.does(unit, NONE, summaries.WAITS)
             for of in self.ends_of(unit) {
                 if (of.task == NONE && !is_waiting) || !self.end_blocks(p, made, sums, unit, of) { continue }
-                let what = if of.task != NONE { "the end of this task".to_string() } else { ended(p, all, made.lists, u, of.ins) }
+                let what = if of.task != NONE { "the end of this task".to_string() } else { ended(p, all, made.lists(i), u, of.ins) }
                 let message = f"{what} may wait for a thread, and it blocks this one, in a function that may wait for an `Io` without one".to_string()
-                push(place_of(p, s, all, made.lists, u, of.ins), Code.E0060, message.as_str(), if of.task != NONE { IN_TASK } else { BEFORE_END }, &found)
+                push(place_of(p, s, all, made.lists(i), u, of.ins), Code.E0060, message.as_str(), if of.task != NONE { IN_TASK } else { BEFORE_END }, &found)
             }
         }
     }
@@ -347,7 +347,7 @@ impl Finder {
                 if is_open[checked to.to_usize()] {
                     let name = quoted(name_of(p, all, made.units[checked to.to_usize()].item), "this function")
                     let message = f"{name} calls itself and may wait for an `Io`".to_string()
-                    push(place_of(p, s, all, made.lists, made.units[checked unit.to_usize()], ins), Code.E0058, message.as_str(), NO_RECURSION, &found)
+                    push(place_of(p, s, all, made.lists(unit.to_usize()), made.units[checked unit.to_usize()], ins), Code.E0058, message.as_str(), NO_RECURSION, &found)
                 } else if !is_met[checked to.to_usize()] { next = to }
             }
         }
@@ -357,7 +357,7 @@ impl Finder {
     fn push_calls(self, p: Program, s: Sources, all: Names, made: Made, sums: Summaries, unit: u32, inout to: List[(u32, u32)]) {
         var own = List[(u32, u32, u32)].new()
         for of in self.edges_of(unit) {
-            if of.way == Way.Direct && sums.does(of.to, NONE, summaries.WAITS) { own.push((place_of(p, s, all, made.lists, made.units[checked unit.to_usize()], of.ins).1.start, of.ins, of.to)) }
+            if of.way == Way.Direct && sums.does(of.to, NONE, summaries.WAITS) { own.push((place_of(p, s, all, made.lists(unit.to_usize()), made.units[checked unit.to_usize()], of.ins).1.start, of.ins, of.to)) }
         }
         own.sort_by_key(fn(of) => of.0)
         for of in own.iter() { to.push((of.1, of.2)) }
@@ -476,20 +476,20 @@ fn locks_at_ends(p: Program, s: Sources, all: Names, made: Made, sums: Summaries
     var seen = List[u32].new()
     for (i, u) in made.units.iter().enumerate() {
         if !sums.does(i.wrapping_to_u32(), NONE, summaries.WAITS) || u.body == NONE { continue }
-        frames.find(p, made.lists, u, sums)
+        frames.find(p, made.lists(i), u, sums)
         for of in frames.points {
             if !of.ends_group { continue }
             var lock = NONE
             for local in frames.live[checked of.first.to_usize()..(of.first + of.count).to_usize()] {
                 seen.clear()
-                if lock == NONE && holds_guard(p, made.lists.ty(u, made.lists.local(u, local).ty), &seen) { lock = local }
+                if lock == NONE && holds_guard(p, made.lists(i).ty(u, made.lists(i).local(u, local).ty), &seen) { lock = local }
             }
             if lock == NONE { continue }
-            let from = made.lists.local(u, lock).from
+            let from = made.lists(i).local(u, lock).from
             let name = if from == NONE { names.NO_NAME } else { p.nodes_of(u.body, u.inner).locals[checked from.to_usize()].name }
             let by = if name == names.NO_NAME { String.new() } else { f" by `{all.name(name)}`".to_string() }
             let message = f"a `Mutex` or `RwLock` may still be locked{by} at the end of a `task_group` whose tasks may wait".to_string()
-            push(place_of(p, s, all, made.lists, u, of.ins), Code.E0043, message.as_str(), END_LOCK, &found)
+            push(place_of(p, s, all, made.lists(i), u, of.ins), Code.E0043, message.as_str(), END_LOCK, &found)
             break
         }
     }

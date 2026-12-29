@@ -4,7 +4,8 @@
 // one always stands for the same type of the other, for which lowering would do the same: see `is_alike`. So no form with type
 // parameters is needed, and no list of what its MIR depends on. It shares all units of a body or none.
 //
-// Two types of the first one can stand for one type of the other. So two entries in the table of a unit can be the same type.
+// Two types of the first one can stand for one type of the other. If a unit has both, it does not share, so nobody can see in the MIR whether a
+// unit shares its code.
 
 use base.names
 use check.hir
@@ -42,6 +43,11 @@ pub type Sharing {
     // By the id of a type or function of the first instance that of the other, or `NONE`; and the ids that have one.
     other: List[u32],
     paired: List[u32],
+}
+
+fn has_twice(all: Slice[u32]) -> bool {
+    for i in 0..all.len() { if all[checked i + 1..].iter().any(fn(id) => id == all[i]) { return true } }
+    false
 }
 
 impl Sharing {
@@ -100,6 +106,8 @@ impl Sharing {
                 if function == NONE { is_whole = false }
                 to.functions.push(function)
             }
+            // Then its tables are as if it was made by itself.
+            is_whole = is_whole && !has_twice(to.types[checked first_type..]) && !has_twice(to.functions[checked first_function..])
             if !is_whole {
                 to.types.truncate(types)
                 to.functions.truncate(functions)
