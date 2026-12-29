@@ -21,22 +21,25 @@ comptime let KINDS: Array[Str, 9] = [
 pub type Alter {
     made: Array[i64, 9],
     caught: Array[i64, 9],
+    // Not found because it is true all the same: the check got steps for it that hold.
+    follows: Array[i64, 9],
     pub text: String,
 }
 
 impl Alter {
     pub fn new() -> Alter {
-        Alter(made: Array.filled(0), caught: Array.filled(0), text: String.new())
+        Alter(made: Array.filled(0), caught: Array.filled(0), follows: Array.filled(0), text: String.new())
     }
 
     pub fn show(self, inout buf: String) {
-        for i in 0..KINDS.len() { buf.write_format(f"{KINDS[i]}\t{self.made[checked i]}\t{self.caught[checked i]}\n") }
+        for i in 0..KINDS.len() { buf.write_format(f"{KINDS[i]}\t{self.made[checked i]}\t{self.caught[checked i]}\t{self.follows[checked i]}\n") }
     }
 
     fn look(inout self, inout f: Prover, p: Program, m: Lists, u: Unit, s: Summaries, kind: usize, name: Str, number: usize) {
+        let asked = f.asked
         f.check_unit(p, m, u, s)
         self.made[checked kind] += 1
-        if f.wrongs.is_empty() { self.text.write_format(f"not caught\t{name}\t{KINDS[checked kind]}\t{number}\n") } else { self.caught[checked kind] += 1 }
+        if f.wrongs.is_empty() && f.asked > asked { self.follows[checked kind] += 1 } else if f.wrongs.is_empty() { self.text.write_format(f"not caught\t{name}\t{KINDS[checked kind]}\t{number}\n") } else { self.caught[checked kind] += 1 }
     }
 
     // Nothing is damaged any more. Otherwise all that comes next would be found, whatever it is.

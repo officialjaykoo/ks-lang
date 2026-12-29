@@ -107,7 +107,7 @@ Left are, in this order: lower, `seal`, drops, constants of kernels; then summar
 
 **Large functions.** The work grows with blocks times facts. Four things keep it small: only locals that an index can depend on are followed (as in Rust); a dead local leaves the state at the end of the block; blocks are taken in reverse postorder with one bit each for "again"; and a function without goals is not looked at. Functions of the compiler have up to 3,514 blocks and 1,275 locals, and the largest one is a test of every job of the prover.
 
-**Checking proofs** is a file of its own that shares only the terms and the effect of one instruction with the search. It walks each block once and never searches: what was derived where ways meet was written down with its steps. In Rust the check costs a third of the rest, and here it may cost no more than that.
+**Checking proofs** is a file of its own that shares only the terms and the effect of one instruction with the search. It walks each block once and does not search: what was derived where ways meet was written down with its steps. Only if the last round of `solve` made those steps out of date does it ask the search for new ones, which it checks like all others: 3 times in the 7,600 functions of `new.ks`. In Rust the check costs a third of the rest, and here it may cost no more than that.
 
 **Rejected: ABCD.** It walks a graph over an extended SSA form for one check at a time. That is less work, but it finds other proofs: facts under a flag, products and sums of three numbers have no place in its graph. It is an idea for after the freeze. Its question "only what a check needs" is in the set of locals that are followed.
 
@@ -238,13 +238,15 @@ To know before jobs 12 and 13:
 
 **After job 15:** 11,634 of 24,011 goals in 3,075 programs, none missing and none more. Left are 1,602 for job 16 and 4 for job 17.
 
-**After job 16:** 13,726 of 24,776 goals in 3,084 programs, none missing and none more; 4 are left for job 17. The check of proofs accepts all of them.
+**After job 16:** 13,624 of 24,639 goals in 3,079 programs, none missing and none more; 4 are left for job 17. The check of proofs accepts all of them. (The programs with random errors are others whenever a file in `bench/` changes, so the totals move a little.)
 
 How it is compared: `Cx::level` turns off the rules of later jobs in the Rust prover, which reads the functions of KS. `LEVEL` in `bench/mir/rust/src/main.rs` is the last job that is done: raise it with each. `run.py compare` writes `missing` (KS should have it), `early` and `extra` (KS must not have it) to `mir.txt`, and what a later job has to find to `mir-later.txt`. Level 17 also has `state_machine`, without which 4 goals in `json.ks` are lost: job 17 or `seal` has to bring it. In `bench/mir/programs/prove_*.ks` the name of a function says what the prover has to find: `yes_` all, `no_` nothing, `half_` half. `later_` becomes `yes_` in its job.
 
-**The check of proofs** is `compiler/prove/check_proofs.ks`. `run.py compare` runs it over every proof. `run.py alter` damages finished proofs of `prove_*.ks`, one place at a time: all 13,006 were found (a wrong bound, a step left out or taken twice, a step or a fact from another place, the proof of another goal, a reason of another rule). Of 16 rules of the search that were broken on purpose it found all 16.
+**The check of proofs** is `compiler/prove/check_proofs.ks`. `run.py compare` runs it over every proof. `run.py alter` damages finished proofs of `prove_*.ks`, one place at a time: a wrong bound, a step left out or taken twice, a step or a fact from another place, the proof of another goal, a reason of another rule. Of 13,293 it found 12,934; in the other 359 the changed fact is true too, and the check got steps for it. None was missed. Of 16 rules of the search that were broken on purpose it found all 16.
 
 What it cannot see, because both sides share it: what an instruction does to the facts, what a goal has to say (`about`, `compared_fact`, the bounds of slices), what is given to a kernel or closure (`entry.ks`), summaries and promises of std, and which numbers are constant. Only the comparison with Rust and the small programs find a mistake there.
+
+**Time:** 89.5 ms for 7,601 functions on one thread, 3.11 x Rust; with the check 103.4 ms (15% more). 70% of it is `solve`, spread over all blocks.
 
 To know before jobs 17 to 20:
 - A `Check` that is proven stays in the code. Its goal, of the kind `Check`, says that it goes away: Rust turns it into a `Goto` and solves again, KS solves once. Job 17 or `seal` has to remove it.

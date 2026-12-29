@@ -335,8 +335,9 @@ impl Prover {
         let last = m.instruction(u, of.end - 1)
         let count = form.target_count(extra, last)
         if count == 0 { return }
-        let behind = self.store.save(self.now)
         let splits = (last.op == Op.Switch || last.op == Op.Check) && self.is_followed(m, u, last.a)
+        // With one way, it is needed only if nothing goes away.
+        var behind = if count > 1 { self.store.save(self.now) } else { NONE }
         for i in 0..count {
             let to = form.target(extra, last, i)
             if i > 0 { self.store.load(behind, &self.now) }
@@ -347,6 +348,9 @@ impl Prover {
             if splits || !self.now.is_live(self.t, self.live) {
                 self.now.keep_live(&self.t, &self.why, self.live)
                 out = self.store.save(self.now)
+            } else if behind == NONE {
+                behind = self.store.save(self.now)
+                out = behind
             }
             self.outs[checked (self.starts[checked block.to_usize()] + i).to_usize()] = out
         }

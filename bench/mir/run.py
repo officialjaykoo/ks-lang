@@ -171,18 +171,21 @@ def time():
     a, b = (min(float(line.split('\t')[0]) for line in lines[:7]) for lines in (ks, of_rust))
     print(f'KS {a:.2f} ms ({ks[7]}), Rust {b:.2f} ms ({of_rust[7]}): {b / a:.2f} x Rust')
     print(ks[8])
+    print(ks[9])
     # The prover: only functions of which both decide the same goals.
     units = [line.split('\t')[0][5:] for line in open(text, encoding='utf-8') if line.startswith('does ')]
-    of_ks = {name: line.split('\t') for name, line in zip(units, ks[9:], strict=True)}
+    of_ks = {name: line.split('\t') for name, line in zip(units, ks[10:], strict=True)}
     of_rust = {name: float(ms) for name, ms in (line.rsplit('\t', 1) for line in of_rust[8:])}
     later = {line.split('\t')[1] for line in rust('compare', pack, text).splitlines() if line.split('\t')[0].startswith(('later', 'missing', 'early', 'extra', 'alone'))}
-    of_ks = {name: (float(ms), int(goals)) for name, (ms, goals) in of_ks.items() if name in of_rust}
+    of_ks = {name: (float(ms), int(goals), float(check)) for name, (ms, goals, check) in of_ks.items() if name in of_rust}
     both = [name for name in of_ks if name not in later]
     a, b = sum(of_ks[n][0] for n in both), sum(of_rust[n] for n in both)
     print(f'prover: KS {a:.2f} ms, Rust {b:.2f} ms: {b / a:.2f} x Rust, for {len(both):,} functions with {sum(of_ks[n][1] for n in both):,} goals')
+    c = sum(of_ks[n][2] for n in both)
+    print(f'with the check of proofs: KS {a + c:.2f} ms, {b / (a + c):.2f} x Rust without its own; the check is {c / a:.0%} of the rest')
     rest = [n for n in of_ks if n in later]
     print(f'left out: {len(rest)} functions with goals of later jobs, KS {sum(of_ks[n][0] for n in rest):.2f} ms, Rust without these jobs {sum(of_rust[n] for n in rest):.2f} ms; {len(units) - len(of_ks)} that Rust does not have')
-    print('longest: ' + ', '.join(f'{n} {of_ks[n][0]:.2f} and {of_rust[n]:.2f}' for n in sorted(both, key=lambda n: -of_ks[n][0])[:6]))
+    print('longest: ' + ', '.join(f'{n} {of_ks[n][0]:.2f} and {of_rust[n]:.2f}' for n in sorted(both, key=lambda n: -of_ks[n][0])[:12]))
     print('requests for memory in each round: ' + ', '.join(line.split('\t')[1] for line in counts[:7]))
 
 
@@ -190,8 +193,8 @@ def alter():
     build()
     pack = parser.pack_file('mir', parser.read_all(parser.files('bench/mir/programs/prove_*.ks')))
     lines = open(parser.dump('mir-ks', pack, 'alter'), encoding='utf-8').read().splitlines()
-    for kind, made, caught in (line.split('\t') for line in lines if not line.startswith('not caught')):
-        print(f'{kind}: {int(caught):,} of {int(made):,} found')
+    for kind, made, caught, follows in (line.split('\t') for line in lines if not line.startswith('not caught')):
+        print(f'{kind}: {int(caught):,} of {int(made):,} found, {int(follows):,} are true all the same')
     with open(os.path.join(parser.OUT, 'mir-alter.txt'), 'w', encoding='utf-8') as out:
         out.write('\n'.join(line for line in lines if line.startswith('not caught')))
 

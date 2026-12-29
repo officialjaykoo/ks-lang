@@ -234,6 +234,7 @@ fn time(io: Io, path: Str) {
     let promises = Promises.of(p, s, all)
     var prover = Prover.new()
     var least = List[f64].filled(made.units.len(), 1.0e9)
+    var least_check = List[f64].filled(made.units.len(), 1.0e9)
     var goals = List[usize].filled(made.units.len(), 0)
     for _ in 0..7 {
         prover.start_program(p, made.lists, made.units, all_summaries)
@@ -242,11 +243,17 @@ fn time(io: Io, path: Str) {
             prover.prove_unit(p, s, made.lists, made.units, i.wrapping_to_u32(), all_summaries, promises)
             let took = io.now().since(start).as_nanos().to_f64() / 1000000.0
             if took < least[checked i] { least.set(checked i, took) }
+            let again = io.now()
+            prover.check_unit(p, made.lists, made.units[i], all_summaries)
+            let checked_in = io.now().since(again).as_nanos().to_f64() / 1000000.0
+            assert(prover.wrongs.is_empty())
+            if checked_in < least_check[checked i] { least_check.set(checked i, checked_in) }
             goals.set(checked i, prover.goals.len())
         }
     }
     io.println(f"not in this: {before} ms for what is asked about the program before, {best.0} ms for {made.units.len() - units} functions that drop, {best.1} ms for the summaries")
-    for i in 0..made.units.len() { io.println(f"{least[checked i]}\t{goals[checked i]}") }
+    io.println(f"the check asked for {prover.asked / 7} proofs")
+    for i in 0..made.units.len() { io.println(f"{least[checked i]}\t{goals[checked i]}\t{least_check[checked i]}") }
 }
 
 // All functions of the programs with their proofs, damaged one after the other.

@@ -439,6 +439,13 @@ impl State {
     pub fn forget(inout self, inout t: Terms, inout why: Proofs, change: Change) {
         // Most locals are in no fact.
         if self.locals & terms.bit_of(change.local) == 0 { return }
+        self.forget_one(&t, &why, change)
+        self.count(t)
+    }
+
+    // The same, but `locals` may have more in it than is there.
+    fn forget_one(inout self, inout t: Terms, inout why: Proofs, change: Change) {
+        let bit = terms.bit_of(change.local)
         self.same.retain(fn(of) => !change.affects(t, of.term) && !change.affects_number(t, of.a) && !change.affects_number(t, of.b))
         self.open.retain(fn(of) => !change.affects(t, of.term) && !change.affects_number(t, of.a) && !change.affects_number(t, of.b))
         self.when.retain(fn(of) => !change.is_flag(of.flag))
@@ -446,27 +453,34 @@ impl State {
         if change.how == How.Whole { self.learn_products(&t, &why, change.local) }
         self.gone.clear()
         for of in self.facts {
-            if t.locals_of(of.sum) & terms.bit_of(change.local) == 0 { continue }
+            if t.locals_of(of.sum) & bit == 0 { continue }
             for part in t.parts_of(of.sum) { if change.affects(t, part.term) { add_term(t, part.term, &self.gone) } }
         }
-        for i in 0..self.gone.len() { self.take_away(&t, &why, self.gone[checked i]) }
-        self.when.retain(fn(of) => !change.affects_sum(t, of.sum))
-        self.count(t)
+        for i in 0..self.gone.len() { self.take_away(&t, &why, self.gone[checked i], bit) }
+        self.when.retain(fn(of) => t.locals_of(of.sum) & bit == 0 || !change.affects_sum(t, of.sum))
     }
 
-    fn take_away(inout self, inout t: Terms, inout why: Proofs, term: u32) {
+    // `bit` is that of a local in the term: most facts are not about it.
+    fn take_away(inout self, inout t: Terms, inout why: Proofs, term: u32, bit: u64) {
         self.above.clear()
         self.below.clear()
-        for of in self.facts {
-            let factor = t.factor(of.sum, term)
-            if factor > 0 { self.above.push(move of) } else if factor < 0 { self.below.push(move of) }
+        var kept = 0usize
+        for i in 0..self.facts.len() {
+            let of = self.facts[checked i]
+            let factor = if t.locals_of(of.sum) & bit == 0 { 0i64 } else { t.factor(of.sum, term) }
+            if factor == 0 {
+                if kept != i { self.facts[checked kept] = of }
+                kept += 1
+                continue
+            }
+            if !t.is_simple(of.sum) { self.others -= 1 }
+            if factor > 0 { self.above.push(move of) } else { self.below.push(move of) }
         }
-        self.facts.retain(fn(of) => t.factor(of.sum, term) == 0)
-        self.others = 0
-        for of in self.facts { if !t.is_simple(of.sum) { self.others += 1 } }
+        self.facts.truncate(kept)
         if !t.is_signed(term) { self.below.push(Known(sum: t.bound(term, -1, 0).sum, reason: proofs.NON_NEGATIVE, max: 0)) }
         self.between.clear()
         for of in self.when {
+            if t.locals_of(of.sum) & bit == 0 { continue }
             let factor = t.factor(of.sum, term)
             if factor == 0 { continue }
             let says = why.of(of.reason).why == Why.Says
@@ -565,7 +579,7 @@ impl State {
         for of in self.facts { add_dead(t, live, of.sum, &dead) }
         for of in self.when { add_dead(t, live, of.sum, &dead) }
         if dead.is_empty() { return self.count(t) }
-        for local in dead { self.forget(&t, &why, Change(how: How.Whole, local: local, way: 0)) }
+        for local in dead { self.forget_one(&t, &why, Change(how: How.Whole, local: local, way: 0)) }
         self.count(t)
     }
 

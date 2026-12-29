@@ -5,7 +5,7 @@
 //     prover.check_unit(p, m, u, summaries)
 //     for wrong in prover.wrongs { … }
 //
-// It does not search. From the start of each block it goes on through the instructions, and at each way out it looks at every fact that the next
+// It does not search, but for one case in `check_ways`. From the start of each block it goes on through the instructions, and at each way out it looks at every fact that the next
 // block starts with: it has to be known there, or be one of those that `enter` found with steps. If that is true for all blocks, it is true
 // whenever the program runs. Only blocks that lead to a proof are looked at.
 //
@@ -174,7 +174,20 @@ impl Prover {
             for k in range.0..range.0 + range.1 {
                 let of = self.learned[checked k.to_usize()]
                 if of.way != way { continue }
-                if self.is_shown(p, of.fact, of.reason) { self.learn(of.fact, of.reason) } else { self.note_wrong(Wrong.Start) }
+                if self.is_shown(p, of.fact, of.reason) { self.learn(of.fact, of.reason) }
+            }
+            if says(self.t, self.now, self.store, claimed) { continue }
+            // The last round of `solve` may have made the state of a block before this one better, so that the steps are about something that is
+            // gone. The search is asked for others, which `check_found` looks at like all of them.
+            for k in 0..self.store.facts_of(claimed).len() {
+                let of = self.store.facts_of(claimed)[checked k]
+                let fact = Fact(sum: of.sum, max: of.max)
+                if self.now.has(self.t, fact) { continue }
+                let first = self.why.found.len()
+                if !self.prove(p, fact) { break }
+                self.asked += 1
+                let reason = self.why.reason(Why.Sum, 0, first)
+                self.learn(fact, reason)
             }
             if !says(self.t, self.now, self.store, claimed) { self.note_wrong(Wrong.Start) }
         }

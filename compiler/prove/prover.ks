@@ -178,6 +178,8 @@ pub type Prover {
     // For `check_proofs.ks`.
     pub is_checking: bool,
     pub checked_block: u32,
+    // How often the check had to ask the search for new steps.
+    pub asked: usize,
     pub is_needed: List[bool],
     pub wrongs: List[(Wrong, u32)],
 }
@@ -186,7 +188,7 @@ impl Prover {
     pub fn new() -> Prover {
         Prover(
             t: Terms.new(), why: Proofs.new(), l: Locals.new(), r: Looks.new(), o: Loops.new(), now: State.new(), store: Store.new(), live: Live(slots: List.new(), bits: List.new(), at: 0), goals: List.new(), proofs: List.new(), first: 0, given: List.new(), passed: Passed.new(), work: 0, values: List.new(), spots: List.new(), indices: List.new(), largest: List.new(), has_largest: List.new(),
-            numbers: List.new(), number_of: List.new(), stamp: 0, edges: List.new(), least: List.new(), starts: List.new(), outs: List.new(), todo: List.new(), at_entry: List.new(), came: List.new(), again: List.new(), ways: List.new(), said: List.new(), agreed: List.new(), merged: List.new(), sets: List.new(), links: List.new(), inside: List.new(), next: List.new(), sums: List.new(), q: Search.new(), learned: List.new(), learned_at: List.new(), ways_in: List.new(), is_checking: false, checked_block: 0, is_needed: List.new(), wrongs: List.new(),
+            numbers: List.new(), number_of: List.new(), stamp: 0, edges: List.new(), least: List.new(), starts: List.new(), outs: List.new(), todo: List.new(), at_entry: List.new(), came: List.new(), again: List.new(), ways: List.new(), said: List.new(), agreed: List.new(), merged: List.new(), sets: List.new(), links: List.new(), inside: List.new(), next: List.new(), sums: List.new(), q: Search.new(), learned: List.new(), learned_at: List.new(), ways_in: List.new(), is_checking: false, checked_block: 0, asked: 0, is_needed: List.new(), wrongs: List.new(),
         )
     }
 
