@@ -3,7 +3,8 @@
 //     new lower PACK    the MIR of each program: `== PATH`, then for each function `fn NAME` with the lines of `mir_text.ks`, `open NAME`
 //                       with a tab and the reason, `goals NAME` with what the prover finds, or `same NAME` if it is as in the last program that has it. `unchecked` if sema leaves something open
 //     new time FILE     seven times: milliseconds to lower this program, and how often that asks for memory. Then how many
-//                       functions these are, how many are open and not in the time, and how many instructions they have
+//                       functions these are, how many are open and not in the time, and how many instructions they have, and then the
+//                       milliseconds that the prover takes for each, and its number of goals
 
 use base.names
 use base.names.Names
@@ -221,7 +222,22 @@ fn time(io: Io, path: Str) {
         if last < best.1 { best.1 = last }
     }
     io.println(f"{units} functions, {open} open, {made.lists.ins.len()} instructions, {made.shared} functions share their code")
+    let all_summaries = Summaries.of(p, made.lists, made.units)
+    let promises = Promises.of(p, s, all)
+    var prover = Prover.new()
+    var least = List[f64].filled(made.units.len(), 1.0e9)
+    var goals = List[usize].filled(made.units.len(), 0)
+    for _ in 0..7 {
+        for (i, u) in made.units.iter().enumerate() {
+            let start = io.now()
+            prover.prove_unit(p, s, made.lists, u, all_summaries, promises)
+            let took = io.now().since(start).as_nanos().to_f64() / 1000000.0
+            if took < least[checked i] { least.set(checked i, took) }
+            goals.set(checked i, prover.goals.len())
+        }
+    }
     io.println(f"not in this: {before} ms for what is asked about the program before, {best.0} ms for {made.units.len() - units} functions that drop, {best.1} ms for the summaries")
+    for i in 0..made.units.len() { io.println(f"{least[checked i]}\t{goals[checked i]}") }
 }
 
 fn main() {

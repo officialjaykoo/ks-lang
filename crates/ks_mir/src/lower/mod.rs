@@ -274,6 +274,20 @@ pub fn time_to_lower(hir: &HirModule, functions: &[usize]) -> std::time::Duratio
     time
 }
 
+/// The least of seven times that the prover needs for each function, on one thread. For `bench/mir`, like `proven_bodies`.
+pub fn time_to_prove(hir: &HirModule, made: Made<'_>, level: u8) -> Result<Vec<std::time::Duration>, MirLowerError> {
+    let (bodies, _) = lower_bodies(hir, made, level)?;
+    let kept = lengths::kept(bodies.iter(), Cx::new(hir));
+    let cx = Cx { kept: Some(&kept), level, ..Cx::new(hir) };
+    let once = |body: &MirBody| {
+        let mut body = body.clone();
+        let start = std::time::Instant::now();
+        bounds::drop_checks(&mut body, cx);
+        start.elapsed()
+    };
+    Ok(bodies.iter().map(|body| (0..7).map(|_| once(body)).min().unwrap_or_default()).collect())
+}
+
 /// Lowers one function. The rest needs all of them.
 fn lower_fn(hir: &HirModule, cx: Cx<'_>, fn_id: usize, made: Made<'_>) -> Result<(MirBody, Notes), MirLowerError> {
     if let Some(mut body) = made(fn_id) {

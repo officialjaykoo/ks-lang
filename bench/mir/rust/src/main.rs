@@ -3,7 +3,8 @@
 //!     mir-rust compare PACK TEXT      puts the functions of KS in the place of those of Rust, runs the Rust prover on both, and writes what is
 //!                                     not the same
 //!     mir-rust build PACK TEXT DIR    makes a program out of each of them, with the functions of KS
-//!     mir-rust time FILE              milliseconds of seven times the Rust lowering of all functions, on one thread
+//!     mir-rust time FILE              milliseconds of seven times the Rust lowering of all functions, on one thread, and then of the prover
+//!                                     for the body of KS of each function
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write;
@@ -491,14 +492,20 @@ fn main() {
     let read = |i: usize| std::fs::read_to_string(&args[i]).expect("a file");
     match (args.get(1).map(String::as_str), args.len()) {
         (Some("time"), 4) => {
-            let (hir, modules, _) = checked(&args[2], &read(2)).expect("a right program");
-            let (names, text) = (names_of(&hir, &modules), read(3).replace("\r\n", "\n"));
+            let (mut hir, modules, _) = checked(&args[2], &read(2)).expect("a right program");
+            let (mut names, text) = (names_of(&hir, &modules), read(3).replace("\r\n", "\n"));
             let of = &parts_of(&text)[args[2].as_str()];
             let functions: Vec<usize> = of.functions.keys().filter_map(|n| names.functions.get(*n).copied()).collect();
             for _ in 0..7 {
                 println!("{}", ks_mir::lower::time_to_lower(&hir, &functions).as_secs_f64() * 1e3);
             }
             println!("{} functions", functions.len());
+            call_drops(&mut hir, &mut names, of);
+            let made = read_all(&hir, &names, of, &mut String::new());
+            let times = ks_mir::lower::time_to_prove(&hir, &|id| made.get(&id).cloned(), LEVEL).expect("bodies");
+            for (name, id) in names.functions.iter().filter(|(_, id)| made.contains_key(id)) {
+                println!("{name}\t{}", times[*id].as_secs_f64() * 1e3);
+            }
         }
         (Some(command @ ("compare" | "build")), 4 | 5) => {
             let (pack, text) = (read(2), read(3).replace("\r\n", "\n"));

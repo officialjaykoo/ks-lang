@@ -1,6 +1,6 @@
 # Design of MIR and the prover in `compiler/`
 
-A new design, not a port of `crates/ks_mir` (16,600 lines). What must be the same as in Rust: which programs the prover accepts, its errors, and what the program does. The form of MIR, the order of the passes and the numbers of blocks may differ. Jobs 1 to 11 are built, in `compiler/mir/`; the rest is a plan. It reads the typed code in `compiler/check/hir.ks`; `docs/design/ks-sema.md` says how that is made.
+A new design, not a port of `crates/ks_mir` (16,600 lines). What must be the same as in Rust: which programs the prover accepts, its errors, and what the program does. The form of MIR, the order of the passes and the numbers of blocks may differ. Jobs 1 to 13 are built, in `compiler/mir/` and `compiler/prove/`; the rest is a plan. It reads the typed code in `compiler/check/hir.ks`; `docs/design/ks-sema.md` says how that is made.
 
 ## Measured first
 
@@ -175,7 +175,7 @@ The MIR itself is not compared: it is meant to be different. For each job: 1 for
 
 ## Jobs, about the size of those of sema
 
-Each ends with `python bench/mir/run.py compare`. Lines behind a dash are what is new. **Done: 1 to 8.**
+Each ends with `python bench/mir/run.py compare`. Lines behind a dash are what is new. **Done: 1 to 13.**
 
 1. Frame - lists of a unit, their text, the verifier for blocks and places; the Rust side writes the lines of comparison 1. Answers about types in one pass. One set of buffers.
 2. Lower 1 - numbers, variables, operators, calls, `if`, loops, `return`; `seal`; the order of locals.
@@ -231,6 +231,18 @@ To know before jobs 12 and 13:
 - "Does more than read" has no counterpart in Rust, so nothing has compared it yet. The first user of it (base cases) has to.
 - Whether a function blocks its thread (E0060) needs the drops that really happen, and is left to job 19. `noalias`, `readonly` and the lists that stay apart in one function are left to job 17.
 - `__copies_bits` stays a call. Codegen needs its answer, which sema of KS has not yet.
+
+**After job 13:** of 23,415 goals in 3,035 programs, KS proves 10,365, the same ones as the Rust prover with the rules of jobs 12 and 13 on the same functions: none missing, none more. Rust proves 2,546 others with later rules: 710 in job 14, 223 in job 15, 1,609 in job 16 and 4 in job 17. (Counted before the last changes to the small programs.)
+
+How it is compared: `Cx::level` turns off the rules of later jobs in the Rust prover, which reads the functions of KS. `LEVEL` in `bench/mir/rust/src/main.rs` is the last job that is done: raise it with each. `run.py compare` writes `missing` (KS should have it), `early` and `extra` (KS must not have it) to `mir.txt`, and what a later job has to find to `mir-later.txt`. Level 17 also has `state_machine`, without which 4 goals in `json.ks` are lost: job 17 or `seal` has to bring it. In `bench/mir/programs/prove_*.ks` the name of a function says what the prover has to find: `yes_` all, `no_` nothing, `half_` half. `later_` becomes `yes_` in its job.
+
+To know before jobs 14 to 16:
+- A comparison in front of a `Check` always counts for pairs, also when the check itself is proven. Rust forgot that, and a checked call after a search did not compile (fixed in job 12).
+- `Lanes` says only that a small constant start does not get larger than the result. The rest is job 14. Nothing yet needs what `Select` and `AtMost` say: when these rules were broken on purpose, no program showed it. Jobs 14 and 16, which use them, have to do that again.
+- The same is true of two more places: what is forgotten at a `Lend`, and what `next_value` leaves out because the number has another name.
+- `a <= 2 * x + 1` is known after `x = a / 2`, but adding a fact more than once needs the search of job 15.
+- A state stays in `Store` until its function is done, so a second walk of job 14 adds to the memory of the largest functions.
+- The function of a closure stands behind `Inside`, `ParFor` or `Spawn`. What its captures are at that place is not given to it before job 16.
 
 ## Questions for J
 
