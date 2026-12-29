@@ -4,6 +4,7 @@
 //! Looks at bodies without copies of loops (`versioning`): those copies drop a check only if a
 //! guard passes, which is not a proof. What is missing is written with the names of the program.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use ks_sema::{HirModule, LangItem, LenEffect, Ty};
@@ -76,6 +77,11 @@ fn is_trivial(text: &str) -> bool {
     parts(small).iter().all(|p| large.iter().position(|q| p == q).map(|at| large.swap_remove(at)).is_some())
 }
 
+/// It only says that adding a little to a number does not wrap.
+fn is_far(fact: &Fact) -> bool {
+    matches!(fact.terms.as_slice(), [(_, factor)] if *factor > 0) && fact.max > i128::from(i64::MAX)
+}
+
 /// Writes values as the program does.
 struct Names<'a> {
     hir: &'a HirModule,
@@ -107,6 +113,7 @@ impl<'a> Names<'a> {
         // Names with `__` are the compiler's own.
         if let Some(name) = &self.body.locals[id.0 as usize].name
             && !name.starts_with("__")
+            && name != "_"
         {
             return name.clone();
         }
@@ -152,9 +159,10 @@ impl<'a> Names<'a> {
                     Some(on) if self.hir.len_effects.get(f) == Some(&LenEffect::View) => {
                         if self.hir.functions[*f].name.ends_with("as_bytes") { format!("{on}.as_bytes()") } else { on }
                     }
-                    _ => match self.hir.functions[*f].name.as_str() {
-                        name if name.contains("__") => NO_NAME.into(),
-                        name => format!("{name}(..)"),
+                    // The name in the program: that of a function in another module has more in front.
+                    _ => match self.hir.origins.functions.iter().find(|(_, id)| *id == f) {
+                        Some(((_, name, args), _)) if args.is_empty() && !name.contains("__") => format!("{name}(..)"),
+                        _ => NO_NAME.into(),
                     },
                 }
             }
@@ -282,15 +290,21 @@ impl<'a> Names<'a> {
 
     /// What `state` says that could help to prove `goals`: how large its numbers may be, and how
     /// small the ones that they are compared with.
-    fn known(&self, goals: &[Option<Fact>], state: &State) -> Vec<String> {
+    fn known(&self, prover: &Facts<'_>, goals: &[Option<Fact>], state: &State) -> Vec<String> {
         let wanted: Vec<&(Term, i64)> = goals.iter().flatten().flat_map(|g| &g.terms).collect();
         let helps = |f: &Fact| f.terms.iter().any(|(t, a)| wanted.iter().any(|(u, b)| t == u && a.signum() == b.signum()));
+        // What a value without a name says about two others, such as the result of a call that a variable gets, is told about these.
+        let mut state = state.clone();
+        let unnamed: BTreeSet<LocalId> = (state.facts().flat_map(|(f, _)| f.terms.iter().flat_map(|(t, _)| t.roots()).collect::<Vec<_>>()))
+            .filter(|id| !wanted.iter().any(|(t, _)| t.roots().contains(id)) && self.local(*id, 0).contains(NO_NAME))
+            .collect();
+        unnamed.into_iter().for_each(|id| prover.forget_local(id, &mut state));
         let mut facts: Vec<Fact> = state.facts().map(|(f, _)| f).filter(helps).collect();
         // Those that connect two of the numbers, then the short ones.
         let others = |f: &Fact| f.terms.iter().filter(|(t, _)| !wanted.iter().any(|(u, _)| t == u)).count();
         facts.sort_by_key(|f| (others(f), std::cmp::Reverse(f.terms.len())));
         let mut out: Vec<String> = Vec::new();
-        for text in facts.iter().filter(|f| f.terms.len() <= MAX_SHOWN_TERMS).filter_map(|f| self.fact(f)) {
+        for text in facts.iter().filter(|f| f.terms.len() <= MAX_SHOWN_TERMS && !is_far(f)).filter_map(|f| self.fact(f)) {
             if out.len() == MAX_SHOWN {
                 break;
             }
@@ -507,7 +521,7 @@ fn find(
         // A length that is not followed is a number that nothing is known about.
         let is_followed = goal.is_some() && measured.is_none_or(|p| facts.place_len(p).is_some());
         let note = (!is_followed).then(|| why_not(&facts, measured, &numbers)).or_else(|| limit(state));
-        let known = names.known(&[goal], state);
+        let known = names.known(&facts, &[goal], state);
         let rewrite = names.rewrite(&numbers, &|op, most| is_at_most(op, most, state));
         out.push(UnprovenAccess { fn_id: body.fn_id, span: s.span, kind: "call", missing, note, known, rewrite, is_meant: check.is_meant });
     });
@@ -520,7 +534,7 @@ fn find(
         let here: Option<Vec<String>> = missing.iter().map(|goal| names.fact(goal.as_ref()?)).collect();
         let text = here.map_or_else(|| requires.text.clone(), |all| all.join(" and "));
         let note = if missing.iter().any(Option::is_none) { Some("the callee requires it of something that is not followed") } else { limit(state) };
-        let known = names.known(&missing, state);
+        let known = names.known(&facts, &missing, state);
         out.push(UnprovenAccess { fn_id: body.fn_id, span, kind: "requires", missing: text, note, known, rewrite: None, is_meant: false });
     });
     let mut add = |span: Span, kind: &'static str, missing: String, note: Option<&'static str>, known: Vec<String>, rewrite: Option<String>, index: Option<LocalId>| {
@@ -547,7 +561,7 @@ fn find(
             Some(s) => s.span,
             None => block.terminator.as_ref().expect("an index in it").span,
         };
-        add(span, "index", format!("{} < {len}", names.local(index, 0)), note, names.known(&[goal], state), names.rewrite(&[&index_op], &|op, most| is_at_most(op, most, state)), Some(index));
+        add(span, "index", format!("{} < {len}", names.local(index, 0)), note, names.known(&facts, &[goal], state), names.rewrite(&[&index_op], &|op, most| is_at_most(op, most, state)), Some(index));
     });
 
     for_each_range(body, &facts, &mut |(b, at), goals, state| {
@@ -590,7 +604,7 @@ fn find(
         if !missing.is_empty() {
             // Only the end of a range is compared with a length.
             let rewrite = if missing.iter().any(|m| m.contains("len()")) { names.rewrite(&numbers, &|op, most| is_at_most(op, most, state)) } else { None };
-            add(s.span, kind, missing.join(" and "), note.or_else(|| limit(state)), names.known(&goals, state), rewrite, None);
+            add(s.span, kind, missing.join(" and "), note.or_else(|| limit(state)), names.known(&facts, &goals, state), rewrite, None);
         }
     });
 
@@ -614,7 +628,7 @@ fn find(
         let goals: Vec<Option<Fact>> = goals.into_iter().map(Some).collect();
         let text = names.operand(by, 0);
         let text = if text.contains(' ') { format!("({text})") } else { text };
-        add(s.span, "divide", format!("{text} != 0"), note, names.known(&goals, state), names.zero_sum(by), None);
+        add(s.span, "divide", format!("{text} != 0"), note, names.known(&facts, &goals, state), names.zero_sum(by), None);
     });
 
     Some(facts.known())

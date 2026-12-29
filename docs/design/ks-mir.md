@@ -248,6 +248,13 @@ What it cannot see, because both sides share it: what an instruction does to the
 
 **Time:** 89.5 ms for 7,601 functions on one thread, 3.11 x Rust; with the check 103.4 ms (15% more). 70% of it is `solve`, spread over all blocks.
 
+**After job 18:** `run.py errors` compares E0046 and E0048 with their places, order and hints, also in programs with other errors, and each access that says `checked`: 10,309 accesses and 17,316 errors in 9,266 programs.
+
+How it is built:
+- `prove/unproven.ks` writes what is missing and what is known. A goal keeps the number of the state in which it failed, only if `keeps_states`. Facts about values without a name are first carried over to those with one.
+- `prove/errors.ks` puts them in the order of the program. With other errors, only functions count that reach none of them.
+- Left: a generic function or one with a closure that only a wrong function calls has no instance in KS, so it has no E0046 yet. Rust also looks for moved values in a function with an error in its types, KS does not (from sema). The number in `fn#N` differs.
+
 **After job 17:** of 24,853 goals in 3,106 programs, KS proves 13,718: none missing, none more, and the 4 of `json.ks` are found. The check of proofs accepts all of them, also in the copies of loops.
 
 How it is built:

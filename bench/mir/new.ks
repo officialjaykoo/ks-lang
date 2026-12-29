@@ -4,11 +4,15 @@
 //                       with a tab and the reason, `goals NAME` with what the prover finds, or `same NAME` if it is as in the last program that has it. `last NAME` in front of that, with how many loops have a copy and how many regions stay, is
 //                       the function as code generation gets it, if that is another one. `unchecked` if sema leaves something open
 //     new alter PACK    damages each proof in many ways, and says how many of these the check of proofs finds: see `alter.ks`
+//     new errors PACK   the errors of each program that need MIR: `== PATH`, then `error MODULE START END CODE`, the message and the hint with
+//                       tabs, in their order. In a program without other errors in front of that the same with `access` for each check that is
+//                       left, also those that are meant, with `meant` or `not`
 //     new time FILE     seven times: milliseconds to lower this program, and how often that asks for memory. Then how many
 //                       functions these are, how many are open and not in the time, and how many instructions they have, and then the
 //                       milliseconds that the prover takes for each, and its number of goals
 
 use alter.Alter
+use base.errors.Report
 use base.names
 use base.names.Names
 use check.hir.Body
@@ -36,9 +40,11 @@ use mir.verify
 use mir_text
 use same_unit
 use finish.finish.Finisher
+use prove.errors
 use prove.promises.Promises
 use prove.prover.Goal
 use prove.prover.Prover
+use prove.unproven
 use parse.loader
 use parse.std_files
 use parse.std_files.StdFile
@@ -221,6 +227,51 @@ fn push_program(inout reader: Reader, move p: Program, s: Sources, inout l: Lowe
     swap(&reader.heads, &rest.checked_program.heads)
 }
 
+fn push_report(word: Str, of: (usize, Report), inout buf: String) {
+    buf.write_format(f"{word} {of.0} {of.1.span.start} {of.1.span.end} {of.1.code}\t{of.1.message}\t")
+    match of.1.hint {
+        Some(hint) => buf.push_str(hint.as_str()),
+        None => {}
+    }
+    buf.push('\n')
+}
+
+fn show_errors(io: Io, path: Str) {
+    var all = Names.new()
+    let std = load_std(io, &all)
+    var s = Sources(std: std, program: loader.Program(modules: List.new(), errors: List.new()))
+    var l = Lowering.new()
+    var made = Made.new()
+    var prover = Prover.new()
+    var buf = String.new()
+    for input in read_files(io, path).unwrap().into_iter() {
+        s.program = loader.load(io, input.0.as_str(), input.1.copy(), &all)
+        if !s.program.errors.is_empty() { continue }
+        var checked_program = program.check_program(s, all)
+        var others = List[(usize, Report)].new()
+        swap(&others, &checked_program.reports)
+        hidden.add(&checked_program.heads, &checked_program.bodies, s)
+        let p = Program.of(move checked_program, s)
+        buf.clear()
+        buf.write_format(f"== {input.0}\n")
+        var reports = List[(usize, Report)].new()
+        if others.is_empty() || errors.has_whole_types(p) {
+            made.clear()
+            made.lower(p, s, &l, true)
+            made.lower_drops(p, &l)
+            var walk = Walk.new(p)
+            let summaries = Summaries.of(p, made.lists, made.units, &walk)
+            let found = errors.find(p, s, all, made, summaries, &prover)
+            if others.is_empty() {
+                for of in found { push_report(if of.is_meant { "access meant" } else { "access not" }, (of.module, unproven.report(of)), &buf) }
+                reports = unproven.reports(move found)
+            } else { reports = errors.in_rest(p, s, all, made, summaries, move found, move others) }
+        } else { reports = move others }
+        for of in reports { push_report("error", of, &buf) }
+        io.print(buf.as_str())
+    }
+}
+
 fn time(io: Io, path: Str) {
     var all = Names.new()
     let std = load_std(io, &all)
@@ -340,6 +391,7 @@ fn main() {
     let args = io.args()
     assert(args.len() == 3)
     if args[1].as_str() == "time" { return time(io, args[2].as_str()) }
+    if args[1].as_str() == "errors" { return show_errors(io, args[2].as_str()) }
     if args[1].as_str() == "alter" { return alter(io, args[2].as_str()) }
     assert(args[1].as_str() == "lower")
     var all = Names.new()
