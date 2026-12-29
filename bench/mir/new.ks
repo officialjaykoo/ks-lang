@@ -106,7 +106,7 @@ fn push_summary(p: Program, s: Summaries, facts: Aliases, made: Made, unit: u32,
     buf.push('\n')
 }
 
-fn push_program(inout reader: Reader, move p: Program, s: Sources, inout l: Lowering, inout made: Made, inout alone: Made, inout known: Map[String, String], inout prover: Prover, inout buf: String) {
+fn push_program(inout reader: Reader, move p: Program, s: Sources, inout l: Lowering, inout made: Made, inout alone: Made, inout known: Map[String, String], inout prover: Prover, peels: bool, inout buf: String) {
     made.clear()
     made.lower(p, s, &l, true)
     made.lower_drops(p, &l)
@@ -159,7 +159,13 @@ fn push_program(inout reader: Reader, move p: Program, s: Sources, inout l: Lowe
                     None => {}
                 }
             }
-            finished.push((last, finisher.copied, finisher.kept))
+            let peeled = if wrongs[checked i].is_empty() { finisher.peel(p, s, &made.lists, last, made.units, i.wrapping_to_u32(), summaries) } else { last }
+            match verify.check(p, made.lists, peeled) {
+                Some(wrong) => { if wrongs[checked i].is_empty() { wrongs.set(checked i, f"with its base case: {wrong}".to_string()) } }
+                None => {}
+            }
+            if finisher.peeled != 0 { buf.write_format(f"peeled {i}\t{finisher.peeled}\n") }
+            finished.push((if peels { peeled } else { last }, finisher.copied, finisher.kept))
         } else {
             finished.push((made.units[i], 0, 0))
         }
@@ -416,7 +422,8 @@ fn main() {
     if args[1].as_str() == "time" { return time(io, args[2].as_str()) }
     if args[1].as_str() == "errors" { return show_errors(io, args[2].as_str()) }
     if args[1].as_str() == "alter" { return alter(io, args[2].as_str()) }
-    assert(args[1].as_str() == "lower")
+    // `peel` also gives the base cases of recursions, which Rust leaves to a pass of LLVM. `lower` only checks these units.
+    assert(args[1].as_str() == "lower" || args[1].as_str() == "peel")
     var all = Names.new()
     let std = load_std(io, &all)
     var s = Sources(std: std, program: loader.Program(modules: List.new(), errors: List.new()))
@@ -438,7 +445,7 @@ fn main() {
         if checked_program.bodies.states.iter().any(fn(state) => state == BodyState.Open) { buf.push_str("unchecked\n") }
         let p = Program.of(move checked_program, s)
         swap(&reader.all, &all)
-        push_program(&reader, move p, s, &l, &made, &alone, &known, &prover, &buf)
+        push_program(&reader, move p, s, &l, &made, &alone, &known, &prover, args[1].as_str() == "peel", &buf)
         swap(&reader.all, &all)
         io.print(buf.as_str())
     }

@@ -84,7 +84,7 @@ Out of the typed code in one walk, in the order in which the program runs. What 
 | `drops` | 194 | merged into the walk over drops | Which drops can run, for E0060. The iterator of a `for` is empty after its `None`. |
 | `suspend` | 602 | kept | E0058 to E0060, and what lives across a wait. Whether a function waits is a summary. |
 | `in_place` | 664 | with codegen, for each instance | Large values are made where they end up. It needs sizes. Two wrong uses of shared memory were found by generated programs (`387b473`): their rules move over with their tests. It can use the liveness of `suspend`. |
-| `base_cases.cpp` | 213 | in MIR, job 20 | See below. |
+| `base_cases.cpp` | 213 | stays, and most of it in MIR too (job 20) | See below. |
 | `verify` | 483 | kept | Blocks, places and types only in the tests of the compiler; proofs always, because SPEC §7.1 promises it. |
 
 Left are, in this order: lower, `seal`, drops, constants of kernels; then summaries; then prove, check the proofs, copy loops, regions, waits, base cases.
@@ -119,7 +119,7 @@ It belongs in MIR: there it works for every backend, and it needs no C++. The pr
 - Limits for the function, the tests, the base case and all copies. They count instructions after `-O3` there, so the numbers have to be found again.
 - The call that is left is not inlined again.
 
-`base_cases.cpp` stays until job 20 has the same gains in the same run: binary-trees, and the other shapes of trees, which had 1.15 to 1.28x. If a shape loses, the pass stays, and the job says so.
+`base_cases.cpp` stays: job 20 has the same gains or more with other shapes, but not with binary-trees. See "After job 20".
 
 ## Checking again after an edit
 
@@ -248,6 +248,23 @@ What it cannot see, because both sides share it: what an instruction does to the
 
 **Time:** 89.5 ms for 7,601 functions on one thread, 3.11 x Rust; with the check 103.4 ms (15% more). 70% of it is `solve`, spread over all blocks.
 
+**After job 20:** `finish/base_cases.ks` puts the base case of a recursion where the function calls itself, as the last step (`Finisher.peel`). `bench/mir/run.py base NAME…` measures it with and without the pass of LLVM. x-times Rust, one thread, one run:
+
+| | KS and the pass | KS alone | the pass alone | neither |
+|---|---|---|---|---|
+| binary-trees | 1.017 | 0.955 | 1.002 | 0.740 |
+| tree-sum (noisy) | 0.929 | 0.950 | 0.924 | 1.013 |
+| tree-depth (noisy) | 1.233 | 1.395 | 0.981 | 0.852 |
+| tree-collect (noisy) | 1.254 | 1.177 | 0.985 | 1.025 |
+| tree-four (noisy) | 1.012 | 0.819 | 0.969 | 0.821 |
+| fib | 1.032 | 0.990 | 0.998 | 1.016 |
+
+- So the pass stays (`KSC_NO_BASE_CASES=1` leaves it out, only to measure). Alone, KS loses with binary-trees and tree-four.
+- The reason: LLVM turns `1 + f(a) + f(b)` into a loop with a sum, but not once a base case is in it. With one, binary-trees was at 0.907. The pass comes after that loop is made, MIR before. So KS leaves functions alone whose result is only added up. A backend without LLVM would have to make that loop first.
+- KS gains where the pass does nothing: a test that only looks at a parameter which is a struct, as `id.is_valid()`, is work enough here, and not for the pass.
+- `fib` is left alone. Its machine code is the same with and without the step, and still one build was 1.18 times as fast as another: that is only where the code lies.
+- The copy is not proven again: it runs after all checks are decided, and `verify` looks at its form. `run.py compare` holds the units without base cases against Rust.
+
 **After job 19:** the errors of waits (E0058, E0059, E0060, and E0043 where a value ends) are the same in all 9,282 programs of `run.py errors`: which, in which order, with which text. `run.py compare` holds each place where a function waits against Rust, with the values that have to survive it: 377 functions with 565 places.
 
 How it is built:
@@ -274,6 +291,9 @@ How it is built:
 - `run.py programs` runs each program with the functions of KS, of KS without facts about memory (`KSC_NO_ALIAS_FACTS`), and of Rust. `run.py bench NAME` measures KS against Rust functions through the same codegen.
 
 To know before jobs 21 to 23:
+- Codegen takes the unit that `Finisher.peel` gives. It has to give LLVM no `noalias` for the locals of a copied base case that it does not give for the parameters of the call.
+- `ksc check` does not show the errors of waits, only `build` does. The driver in KS can show them in both.
+- `bench/mir/run.py compare` cuts its group "race errors" out of all programs under `bench`, so its counts move when a file is added there.
 - The columns of an `@soa` list in a field are not told apart, as no program could show a mistake yet. `imgproc` may gain from it once codegen is there.
 - Rust copies a loop in `check_loans__Loans__find_kept` and KS does not: there the checks are in blocks that leave the loop, so a copy gains nothing.
 - Rules of `Lanes` that can be broken without a program showing it: an upper bound that is one too small, what is learned when the loop is over, and the signed check of the start.

@@ -9,6 +9,7 @@
                                         Rust code generation, and compares what they print. Those of KS are made with and without the facts of `alias.ks`
     python bench/mir/run.py errors      the errors that need MIR (E0046, E0048, E0058 to E0060), and the text for each check that is left
     python bench/mir/run.py bench NAME… seconds of the programs in `BENCHES` with the functions of KS and with those of Rust, on one thread
+    python bench/mir/run.py base NAME…  the same, and what the base cases of recursions are worth, in MIR and as a pass of LLVM
     python bench/mir/run.py alter       damages each proof of the programs `prove_*.ks` in many ways, and counts what the check of proofs finds
     python bench/mir/run.py time        milliseconds on one thread to lower those functions of `new.ks` with all of `compiler/` that KS can
                                         lower, and how often KS asks for memory. Then what is not in that: the questions about the program before, the functions
@@ -196,7 +197,7 @@ def programs():
     # Those with `wrong_` have errors.
     texts = {path: text for path, text in parser.read_all(parser.files('bench/mir/programs/*.ks')).items() if '/wrong_' not in path}
     pack = parser.pack_file('mir', texts)
-    text = parser.dump('mir-ks', pack, 'lower')
+    text = parser.dump('mir-ks', pack, 'peel')
     folder = os.path.join(parser.OUT, 'mir-programs')
     # Once more without what LLVM hears about memory: a program that then does something else relies on a wrong fact.
     untold = os.path.join(parser.OUT, 'mir-programs-untold')
@@ -238,37 +239,61 @@ BENCHES = {
     'spectral-norm': ('bench/spectral-norm/ks/spectral-norm.ks', ['5500', '1']),
     'graph-bfs': ('bench/graph-bfs/ks/graph-bfs.ks', ['1500000', '10']),
     'json': ('bench/json/ks/json.ks', ['bench/json/input_500k.json', '10']),
+    'binary-trees': ('bench/binary-trees/ks/binary-trees.ks', ['20']),
+    # Recursions of other shapes.
+    'fib': ('bench/mir/speed/trees.ks', ['fib', '42', '1']),
+    'hanoi': ('bench/mir/speed/trees.ks', ['hanoi', '28', '1']),
+    'tree-build': ('bench/mir/speed/trees.ks', ['build', '1000000', '40']),
+    'tree-sum': ('bench/mir/speed/trees.ks', ['sum', '1000000', '60']),
+    'tree-depth': ('bench/mir/speed/trees.ks', ['depth', '1000000', '60']),
+    'tree-collect': ('bench/mir/speed/trees.ks', ['collect', '1000000', '60']),
+    'tree-four': ('bench/mir/speed/trees.ks', ['four', '10', '30']),
+    'tree-term': ('bench/mir/speed/trees.ks', ['term', '20', '60']),
 }
 
 
-def bench(names, rounds=7):
+# Functions of KS and those of Rust. `base` also shows what the base cases of recursions are worth: of KS without the pass of LLVM, of that
+# pass alone, and none.
+WAYS = {'KS': 'peel', 'Rust': None}
+BASE_WAYS = {**WAYS, 'KS without the pass': 'peel', 'KS with only the pass': 'lower', 'KS with neither': 'lower'}
+
+
+def bench(names, rounds=7, ways=WAYS):
     build()
-    texts = parser.read_all([BENCHES[n][0] for n in names])
-    pack = parser.pack_file('mir-bench', texts)
-    text = parser.dump('mir-ks', pack, 'lower')
-    folders = [os.path.join(parser.OUT, f) for f in ('mir-bench-ks', 'mir-bench-rust')]
-    for folder in folders:
+    pack = parser.pack_file('mir-bench', parser.read_all(sorted({BENCHES[n][0] for n in names})))
+    texts = {}
+    for mode in {mode for mode in ways.values() if mode}:
+        texts[mode] = os.path.join(parser.OUT, f'mir-bench-{mode}.dump')
+        os.replace(parser.dump('mir-ks', pack, mode), texts[mode])
+
+    def make(way):
+        folder = os.path.join(parser.OUT, 'mir-bench-' + way.lower().replace(' ', '-'))
         os.makedirs(folder, exist_ok=True)
-    for line in (rust('build', pack, text, folders[0]) + rust('plain', pack, folders[1])).splitlines():
-        if 'wrong' in line or 'open' in line:
-            sys.exit(line)
+        env = {'KSC_NO_BASE_CASES': '1'} if way.endswith(('without the pass', 'neither')) else None
+        for line in (rust('build', pack, texts[ways[way]], folder, env=env) if ways[way] else rust('plain', pack, folder)).splitlines():
+            if 'wrong' in line or 'open' in line:
+                sys.exit(line)
+        return folder
+
+    with ThreadPoolExecutor(3) as pool:
+        folders = dict(zip(ways, pool.map(make, ways)))
     env = {**os.environ, 'KS_THREADS': '1'}
     for name in names:
         path, args = BENCHES[name]
-        exes = [os.path.join(f, path.replace('/', '-').replace('.', '-') + '.exe') for f in folders]
-        times, outputs = ([], []), set()
+        exe = path.replace('/', '-').replace('.', '-') + '.exe'
+        times, outputs = {way: [] for way in ways}, set()
         for i in range(rounds + 1):
-            for k in (0, 1) if i % 2 else (1, 0):
+            for way in list(ways) if i % 2 else reversed(list(ways)):
                 start = perf_counter()
-                done = subprocess.run([exes[k], *args], capture_output=True, env=env, check=True)
+                done = subprocess.run([os.path.join(folders[way], exe), *args], capture_output=True, env=env, check=True)
                 # The first round only warms up.
                 if i:
-                    times[k].append(perf_counter() - start)
+                    times[way].append(perf_counter() - start)
                 outputs.add(done.stdout)
-        a, b = (median(t) for t in times)
-        spread = [stdev(t) / mean(t) for t in times]
-        print(f'{name}: KS {a:.3f} s, Rust {b:.3f} s: {b / a:.3f} x Rust; best {min(times[0]):.3f} and {min(times[1]):.3f}; sigma {spread[0]:.1%} and {spread[1]:.1%}'
-              + (', noisy' if max(spread) > 0.05 else '') + ('' if len(outputs) == 1 else ', ANOTHER OUTPUT'), flush=True)
+        of_rust = median(times['Rust'])
+        spread = {way: stdev(t) / mean(t) for way, t in times.items()}
+        print(f'{name}: ' + '; '.join(f'{way} {median(t):.3f} s (best {min(t):.3f}, sigma {spread[way]:.1%})' + ('' if way == 'Rust' else f' {of_rust / median(t):.3f} x Rust') for way, t in times.items())
+              + (', noisy' if max(spread.values()) > 0.05 else '') + ('' if len(outputs) == 1 else ', ANOTHER OUTPUT'), flush=True)
 
 
 def time():
@@ -319,8 +344,8 @@ def show(c):
 
 if __name__ == '__main__':
     commands = {'compare': compare, 'programs': programs, 'errors': errors, 'alter': alter, 'time': time}
-    if len(sys.argv) > 2 and sys.argv[1] == 'bench' and all(n in BENCHES for n in sys.argv[2:]):
-        bench(sys.argv[2:])
+    if len(sys.argv) > 2 and sys.argv[1] in ('bench', 'base') and all(n in BENCHES for n in sys.argv[2:]):
+        bench(sys.argv[2:], ways=BASE_WAYS if sys.argv[1] == 'base' else WAYS)
         sys.exit()
     if len(sys.argv) != 2 or sys.argv[1] not in commands:
         sys.exit(__doc__)

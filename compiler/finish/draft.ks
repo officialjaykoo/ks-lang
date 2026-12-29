@@ -265,10 +265,67 @@ impl Draft {
             }
             let path = self.sure_path(place.path, before + count - 1 - number)
             let new = form.kind_of(operand) | self.typed_place(place.local, path, place.ty)
-            if slot >= IN_EXTRA { self.m.extra[checked (slot - IN_EXTRA).to_usize()] = new } else if slot == 0 { self.m.ins[checked at.to_usize()].a = new } else if slot == 1 { self.m.ins[checked at.to_usize()].b = new } else { self.m.ins[checked at.to_usize()].c = new }
-            return
+            return self.write_slot(at, slot, new)
         }
         assert(false)
+    }
+
+    // The place of a whole local.
+    pub fn whole_place(inout self, local: u32) -> u32 {
+        let ty = self.m.locals[checked local.to_usize()].ty
+        self.typed_place(local, 0, ty)
+    }
+
+    // A new block that only copies or moves a place to another one and goes on.
+    pub fn move_block(inout self, from: u32, to: u32, next: u32, moves: bool) -> u32 {
+        let block = self.new_block()
+        self.push(Op.Use, to, (if moves { form.MOVE } else { form.COPY }) | from, NONE)
+        self.end(Op.Goto, next, NONE, NONE)
+        block
+    }
+
+    // Gives a copied block locals of its own. `locals` has the new one for each of the unit so far, and `flags` says what a new one is.
+    pub fn rename_locals(inout self, block: u32, inout locals: List[u32], flags: fn(Local, u32) -> u32) {
+        let of = self.m.blocks[checked block.to_usize()]
+        for at in of.first..of.end {
+            let ins = self.m.ins[checked at.to_usize()]
+            if ins.op == Op.Goto || ins.op == Op.Return || ins.op == Op.Stop || ins.op == Op.Unreachable { continue }
+            let u = self.unit()
+            slots_of(self.m, u, ins, &self.slots)
+            for i in 0..self.slots.len() {
+                let slot = self.slots[checked i]
+                let operand = read_slot(self.m, ins, slot)
+                let place = self.m.places[checked form.number_of(operand).to_usize()]
+                let local = self.renamed(place.local, &locals, flags)
+                let path = self.renamed_path(place.path, &locals, flags)
+                self.write_slot(at, slot, form.kind_of(operand) | self.typed_place(local, path, place.ty))
+            }
+            if ins.op == Op.Lend {
+                let local = self.renamed(ins.a, &locals, flags)
+                self.m.ins[checked at.to_usize()].a = local
+            }
+        }
+    }
+
+    fn renamed(inout self, local: u32, inout locals: List[u32], flags: fn(Local, u32) -> u32) -> u32 {
+        if locals[checked local.to_usize()] == NONE {
+            locals.set(checked local.to_usize(), self.m.locals.len().wrapping_to_u32())
+            let of = self.m.locals[checked local.to_usize()]
+            self.m.locals.push(Local(ty: of.ty, flags: flags(of, local), from: NONE))
+        }
+        locals[checked local.to_usize()]
+    }
+
+    fn renamed_path(inout self, path: u32, inout locals: List[u32], flags: fn(Local, u32) -> u32) -> u32 {
+        let of = self.m.paths[checked path.to_usize()]
+        if of.step == Step.Start { return path }
+        let before = self.renamed_path(of.before, &locals, flags)
+        let number = if is_index(of.step) { self.renamed(of.number, &locals, flags) } else { of.number }
+        self.path(before, of.step, number)
+    }
+
+    fn write_slot(inout self, at: u32, slot: u32, new: u32) {
+        if slot >= IN_EXTRA { self.m.extra[checked (slot - IN_EXTRA).to_usize()] = new } else if slot == 0 { self.m.ins[checked at.to_usize()].a = new } else if slot == 1 { self.m.ins[checked at.to_usize()].b = new } else { self.m.ins[checked at.to_usize()].c = new }
     }
 
     // The path where the index with so many others behind it is sure.

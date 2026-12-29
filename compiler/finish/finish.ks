@@ -1,5 +1,5 @@
 // The last changes to a unit in front of code generation: checks that a proof makes needless go away, nests of loops get a copy without checks,
-// and a loop keeps the memory of its regions.
+// a loop keeps the memory of its regions, and a recursion does its base case where it calls.
 //
 //     prover.prove_unit(p, s, made.lists, made.units, i, summaries, promises)
 //     prover.check_unit(p, made.lists, made.units[i], summaries)
@@ -9,6 +9,7 @@
 // same unit.
 
 use check.heads.Sources
+use finish.base_cases.BaseCases
 use finish.copies.Copies
 use finish.draft.Draft
 use finish.marks
@@ -28,17 +29,30 @@ pub type Finisher {
     sealer: Sealer,
     copies: Copies,
     regions: Regions,
+    bases: BaseCases,
     // Of the last unit: how many nests have a copy, and how many regions stay in a loop.
     pub copied: usize,
     pub kept: usize,
+    // At how many calls the base case stands.
+    pub peeled: usize,
 }
 
 impl Finisher {
     pub fn new(p: Program, units: List[Unit]) -> Finisher {
-        Finisher(draft: Draft.new(), sealer: Sealer.new(), copies: Copies.new(), regions: Regions.new(p, units), copied: 0, kept: 0)
+        Finisher(draft: Draft.new(), sealer: Sealer.new(), copies: Copies.new(), regions: Regions.new(p, units), bases: BaseCases.new(), copied: 0, kept: 0, peeled: 0)
     }
 
     // `prover` has just proven and checked the unit. If the copies are proven too, what the check says about them is in `prover.wrongs`.
+    // The last step: the unit that `finish` gave, with its base case where it calls itself.
+    pub fn peel(inout self, p: Program, src: Sources, inout m: Lists, last: Unit, units: List[Unit], number: u32, s: Summaries) -> Unit {
+        self.peeled = 0
+        if !self.bases.plan(p, src, m, last, units, number, s) { return last }
+        self.draft.start(m, last)
+        self.bases.write(p, last, &self.draft)
+        self.peeled = self.bases.calls.len()
+        self.draft.seal(&self.sealer, &m)
+    }
+
     pub fn finish(inout self, p: Program, src: Sources, inout m: Lists, units: List[Unit], number: u32, s: Summaries, all: Promises, inout prover: Prover) -> Unit {
         let u = units[checked number.to_usize()]
         self.copied = 0
