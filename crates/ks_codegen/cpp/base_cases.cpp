@@ -24,6 +24,12 @@
 #include "llvm/Transforms/Utils/Cloning.h"
 #include "llvm/Transforms/Utils/Local.h"
 
+#ifdef KS_DEEP_STACK
+// The compiler in KS calls LLVM on threads of its own, and some passes of LLVM are recursive. So all its threads get 64 MiB, as in Rust: this is
+// where the linker reads it.
+asm(".section .drectve,\"yn\"\n.ascii \" -stack 67108864\"\n.text\n");
+#endif
+
 using namespace llvm;
 
 namespace {

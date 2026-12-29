@@ -10,6 +10,7 @@
 use base.names
 use check.types
 use code.calls
+use code.links
 use code.text
 use code.text.I1
 use code.text.I32
@@ -176,7 +177,8 @@ impl Writer {
         self.entry.push_str("  ]\nnever:\n  unreachable\nfirst:\n")
         let head = w.head(unit)
         let more = if head.is_cold { " cold noinline" } else if head.is_never_inline { " noinline" } else { "" }
-        self.text.out.write_format(f"define private i1 @p{unit}(ptr %a{FRAME}, ptr %a{TASK}) nounwind{more} #0 {{\nentry:\n{self.entry}{copies}  br label %b0\n{self.body}{self.tail}}}\n\n")
+        let waiting = self.waiting(w, unit)
+        self.text.out.write_format(f"define {links.linkage(w, unit)} i1 {waiting}(ptr %a{FRAME}, ptr %a{TASK}) nounwind{more} #0 {{\nentry:\n{self.entry}{copies}  br label %b0\n{self.body}{self.tail}}}\n\n")
         self.blocking_function(w, unit)
     }
 
@@ -192,20 +194,20 @@ impl Writer {
         self.start()
         let head = w.head(unit)
         let result = w.result(unit)
-        let word = if head.gives_memory { text.VOID } else { self.result_word(w, result) }
-        var line = String.new()
-        if head.gives_memory { line.write_format(f"ptr noalias %a{writer.RESULT_MEMORY}, ") }
+        let word = self.word_given(w, unit)
         self.body.write_format(f"  store i32 0, ptr %frame, align {w.plan(unit).align}\n")
         let frame = text.value(ValueKind.Param, FRAME)
         for (i, at) in w.plan(unit).params.iter().enumerate() {
             let number = i.wrapping_to_u32()
             let its = if is_pointer(w, unit, number + 1) { PTR } else { self.text.word(w, w.param(unit, number).0) }
             let param = text.value(ValueKind.Param, number)
-            line.write_format(f"{its} {param}, ")
             let place = self.behind(frame, at)
             self.store(its, param, place, shape(w, unit, number + 1).1)
         }
-        self.body.write_format(f"  call void @f{w.own(names.BLOCK_ON)}(i64 ptrtoint (ptr @p{unit} to i64), i64 %number{self.own_caller(w, names.BLOCK_ON)})\n")
+        let name = self.named(w, w.own(names.BLOCK_ON))
+        let more = self.own_caller(w, names.BLOCK_ON)
+        let waiting = self.waiting(w, unit)
+        self.body.write_format(f"  call void {name}(i64 ptrtoint (ptr {waiting} to i64), i64 %number{more})\n")
         if w.plan(unit).result == NONE || word == text.VOID && !head.gives_memory { self.body.push_str("  ret void\n") } else {
             let from = self.behind(frame, w.plan(unit).result)
             if head.gives_memory {
@@ -217,7 +219,9 @@ impl Writer {
             }
         }
         let body = self.body.replaced("%frame", f"{frame}".to_string().as_str())
-        self.text.out.write_format(f"define private {word} @f{unit}({calls.without_comma(line)}) nounwind #0 {{\nentry:\n  {frame} = alloca [{w.plan(unit).size} x i8], align {w.plan(unit).align}\n  %number = ptrtoint ptr {frame} to i64\n{body}}}\n\n")
+        let name = self.named(w, unit)
+        let params = self.parameters(w, unit)
+        self.text.out.write_format(f"define {links.linkage(w, unit)} {word} {name}({params}) nounwind #0 {{\nentry:\n  {frame} = alloca [{w.plan(unit).size} x i8], align {w.plan(unit).align}\n  %number = ptrtoint ptr {frame} to i64\n{body}}}\n\n")
     }
 
     // Writes an instruction where the function may wait. Says if it was one.
@@ -252,7 +256,8 @@ impl Writer {
             self.body.write_format(f"  store i32 0, ptr {self.callee}, align 8\n")
             self.go(run)
             self.begin(run)
-            let is_done = self.call(I1, f"@p{callee}".to_string().as_str(), f"ptr {self.callee}, ptr %a{TASK}".to_string().as_str())
+            let waiting = self.waiting(w, callee)
+            let is_done = self.call(I1, f"{waiting}".to_string().as_str(), f"ptr {self.callee}, ptr %a{TASK}".to_string().as_str())
             self.branch(is_done, done, waits)
         }
         self.begin(waits)

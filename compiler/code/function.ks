@@ -13,12 +13,14 @@ use code.calls
 use code.lanes
 use code.layouts
 use code.stops
+use code.links
 use code.text
 use code.text.I32
 use code.text.I64
 use code.text.PTR
 use code.text.Value
 use code.text.ValueKind
+use code.text.Word
 use code.threads
 use code.values
 use code.waits
@@ -59,9 +61,9 @@ impl Writer {
         self.find_scopes(w)
         let head = w.head(unit)
         let result = w.result(unit)
-        let word = if head.gives_memory { text.VOID } else { self.result_word(w, result) }
-        var line = f"define private {word} @f{unit}(".to_string()
-        if head.gives_memory { line.write_format(f"ptr noalias %a{RESULT_MEMORY}, ") }
+        let word = self.word_given(w, unit)
+        let name = self.named(w, unit)
+        var line = f"define {links.linkage(w, unit)} {word} {name}({self.parameters(w, unit)}) nounwind".to_string()
         // The memory of each local. The result comes first, and then the parameters.
         for local in 0..self.u.locals.count {
             let of = w.lists(unit).local(self.u, local)
@@ -71,7 +73,6 @@ impl Writer {
                 let param = text.value(ValueKind.Param, local - 1)
                 let is_pointer = of.flags & form.IS_INOUT != 0 || w.p.has(ty, known.IS_AGGREGATE)
                 let its = if is_pointer { PTR } else { self.text.word(w, ty) }
-                line.write_format(f"{its} {fact_words(w, unit, local - 1)}{param}, ")
                 self.homes.push(Home(at: if is_pointer { param } else { slot }, is_lent: false))
                 if !is_pointer {
                     let align = w.layouts.align(ty)
@@ -89,19 +90,16 @@ impl Writer {
             let its = if is_lent { PTR } else { self.text.word(w, ty) }
             self.entry.write_format(f"  {slot} = alloca {its}, align {if is_lent { 8u32 } else { w.layouts.align(ty) }}\n")
         }
-        if head.has_caller { line.write_format(f"ptr %a{CALLER}, ") }
         for local in 0..self.u.locals.count {
             let host = self.in_place.hosts[checked local.to_usize()]
             if host != NONE { self.put_inside(w, local, host) }
         }
         for block in 0..self.u.blocks.count { self.write_block(w, block) }
         self.write_return(w)
-        if line.ends_with(", ") { line.truncate(line.byte_len() - 2) }
-        line.push_str(") nounwind")
-        if head.is_cold { line.push_str(" cold noinline") } else if head.is_never_inline { line.push_str(" noinline") }
+        if head.is_cold { line.push_str(" cold noinline") } else if head.is_never_inline || w.modules.stays[checked unit.to_usize()] { line.push_str(" noinline") }
         if head.is_always_inline { line.push_str(" alwaysinline") }
         self.text.out.write_format(f"{line} #0 {{\nentry:\n{self.entry}  br label %b0\n{self.body}{self.tail}}}\n\n")
-        if head.is_export { self.export(w, unit) }
+        if head.is_export && w.modules.module_of[checked unit.to_usize()] == self.module { self.export(w, unit) }
     }
 
     // One for all ways that lead there: LLVM then sees each number of the result by itself, and what comes behind a call can follow from it.
@@ -115,11 +113,31 @@ impl Writer {
         self.body.write_format(f"  ret {word} {value}\n")
     }
 
+    pub fn word_given(inout self, w: Whole, unit: u32) -> Word {
+        if w.head(unit).gives_memory { text.VOID } else { self.result_word(w, w.result(unit)) }
+    }
+
+    // The types of the parameters, their names, and what is known of them. The memory for the result comes first, and the place of the caller last.
+    pub fn parameters(inout self, w: Whole, unit: u32) -> String {
+        var line = String.new()
+        if w.head(unit).gives_memory { line.write_format(f", ptr noalias %a{RESULT_MEMORY}") }
+        let waits = waits.does_wait(w, unit)
+        for number in 0..w.unit(unit).params {
+            let (ty, flags) = w.param(unit, number)
+            let word = if flags & form.IS_INOUT != 0 || w.p.has(ty, known.IS_AGGREGATE) { PTR } else { self.text.word(w, ty) }
+            let facts = if waits { "" } else { fact_words(w, unit, number) }
+            line.write_format(f", {word} {facts}%a{number}")
+        }
+        if w.head(unit).has_caller { line.write_format(f", ptr %a{CALLER}") }
+        if line.is_empty() { line } else { line.as_str()[checked 2..].to_string() }
+    }
+
     // C calls the function by another name.
     fn export(inout self, w: Whole, unit: u32) {
         let row = w.head(unit).row
         let name = w.name_in(row, names.EXPORT)
-        self.text.globals.write_format(f"@\"{name}\" = alias ptr, ptr @f{unit}\n")
+        let name = self.named(w, unit)
+        self.text.globals.write_format(f"@\"{name}\" = alias ptr, ptr {name}\n")
     }
 
     // The address of a local in the one that has its memory.
@@ -311,7 +329,10 @@ impl Writer {
             return
         }
         let unit = w.middle.summaries.drop_of(ty)
-        if unit != NONE { self.body.write_format(f"  call void @f{unit}(ptr {at})\n") }
+        if unit != NONE {
+            let name = self.named(w, unit)
+            self.body.write_format(f"  call void {name}(ptr {at})\n")
+        }
     }
 
     fn write_use(inout self, w: Whole, ins: Ins) {

@@ -56,6 +56,8 @@ pub comptime let CALLER: u32 = 0xFFFF_FFFF
 
 pub type Writer {
     pub text: Text,
+    // The number of its module.
+    pub module: u32,
     // What it writes now.
     pub unit: u32,
     pub u: Unit,
@@ -89,7 +91,7 @@ impl Writer {
         let range = form.Range(first: 0, count: 0)
         let none = Unit(item: 0, body: NONE, inner: NONE, params: 0, ins: range, blocks: range, locals: range, places: range, paths: range, consts: range, extra: range, preds: range, types: range, functions: range)
         Writer(
-            text: Text.new(), unit: 0, u: none, node: NONE, block: 0, homes: List.new(), in_place: InPlace.new(), is_relaxed: false, scopes: List.new(), headers: List.new(), mark: String.new(), waits: false, points: List.new(), callee: text.POISON, registers: 0, labels: 0, temps: 0, entry: String.new(), body: String.new(),
+            text: Text.new(), module: 0, unit: 0, u: none, node: NONE, block: 0, homes: List.new(), in_place: InPlace.new(), is_relaxed: false, scopes: List.new(), headers: List.new(), mark: String.new(), waits: false, points: List.new(), callee: text.POISON, registers: 0, labels: 0, temps: 0, entry: String.new(), body: String.new(),
             tail: String.new(), steps: List.new(), open: List.new(),
         )
     }

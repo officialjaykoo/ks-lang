@@ -86,7 +86,7 @@ impl Writer {
             ConstKind.Function => {
                 if w.item(ty).kind != Kind.CFnType { return Some(text.POISON) }
                 let unit = w.middle.summaries.unit_of(w.lists(self.unit).function(self.u, of.low.wrapping_to_u32()))
-                if unit != NONE { Some(text.value(ValueKind.Function, unit)) } else { None }
+                if unit != NONE { Some(self.named(w, unit)) } else { None }
             }
             ConstKind.Make => None,
         }

@@ -419,6 +419,11 @@ impl Middle {
         self.goals[checked of.store.to_usize()][checked of.goals.first.to_usize()..(of.goals.first + of.goals.count).to_usize()]
     }
 
+    // The units that a unit names. Numbers behind the last unit stand for something else.
+    pub fn calls_of(self, unit: u32, inout to: List[u32]) {
+        self.walk.f.asked(unit.to_usize(), &to)
+    }
+
     // The lists of a finished unit.
     pub fn lists_of(self, unit: usize) -> let Lists {
         if self.done[checked unit].is_new { return self.finished[checked self.done[checked unit].store.to_usize()] }

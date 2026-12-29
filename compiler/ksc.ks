@@ -6,11 +6,11 @@ use check.heads.Sources
 use check.hidden
 use check.program
 use code.llvm
-use code.llvm.Machine
 use code.target
 use code.whole.Options
 use code.whole.Whole
-use driver.module
+use driver.objects
+use driver.objects.Wanted
 use driver.system_windows
 use finish.middle.Middle
 use mir.program.Program
@@ -84,7 +84,7 @@ fn fail(io: Io, why: Str) -> i32 {
     1
 }
 
-fn build(io: Io, me: Str, command: Command) -> i32 {
+fn build(io: BlockingIo, me: Str, command: Command) -> i32 {
     let src = match io.read_file(command.file.as_str()) {
         Ok(text) => text,
         Err(_) => return fail(io, f"cannot read `{command.file}`".to_string().as_str()),
@@ -112,33 +112,38 @@ fn build(io: Io, me: Str, command: Command) -> i32 {
     }
     let (cpu, features) = llvm.host()
     let has_avx2 = target.has(features.as_str(), "avx2")
-    let whole = Whole.of(move p, move middle, move s, move all, Options(cpu: cpu, features: features, has_avx2: has_avx2))
-    var open = List[String].new()
-    let text = module.whole_text(whole, &open)
-    if !command.raw.is_empty() { io.write_file(command.raw.as_str(), text.as_str()).unwrap() }
-    if !open.is_empty() {
-        for of in open { io.eprintln(f"no code yet for {of}".to_string().as_str()) }
-        return 3
-    }
-    llvm.start(false)
-    let machine = match Machine.of(whole.options.cpu.as_str(), whole.options.features.as_str()) {
+    // For tests: another size of a module, for each program.
+    let module_size = system_windows.variable("KSC_SPLIT").unwrap_or("0".to_string()).try_parse_usize().unwrap_or(0).wrapping_to_u32()
+    let whole = Whole.of(move p, move middle, move s, move all, Options(cpu: cpu, features: features, has_avx2: has_avx2, module_size: module_size))
+    let made = match objects.make(io, whole, Wanted(exe: command.exe.copy(), raw: command.raw.copy(), ir: command.ir.copy())) {
         Ok(made) => made,
         Err(why) => return fail(io, why.as_str()),
     }
-    let object = f"{command.exe}.o".to_string()
-    let shows = !command.ir.is_empty()
-    match machine.make_object(text.as_str(), "default<O3>,ks-base-cases,lto<O3>", object.as_str(), true, shows) {
-        Ok(ir) => { if shows { io.write_file(command.ir.as_str(), ir.as_str()).unwrap() } }
-        Err(why) => return fail(io, f"LLVM: {why}".to_string().as_str()),
+    if !made.open.is_empty() {
+        for of in made.open { io.eprintln(f"no code yet for {of}".to_string().as_str()) }
+        return 3
     }
     var parts = List[String].new()
-    parts.push(object.copy())
+    // The names of many objects can be longer than a command line.
+    let list = f"{command.exe}.objects".to_string()
+    if made.paths.len() > 1 {
+        var lines = String.new()
+        for path in made.paths {
+            let name = path.replaced("\\", "/")
+            lines.write_format(f"\"{name}\"\n")
+        }
+        io.write_file(list.as_str(), lines.as_str()).unwrap()
+        parts.push(f"@{list}".to_string())
+    } else { for path in made.paths { parts.push(path.copy()) } }
     for dir in command.dirs { parts.push(f"-L{dir}".to_string()) }
     for lib in command.libs { parts.push(f"-l{lib}".to_string()) }
     for word in ["-lsynchronization", "-lws2_32", "-Wl,--no-insert-timestamp", "-o"][..] { parts.push(word.to_string()) }
     parts.push(command.exe.copy())
     let linker = system_windows.variable("KS_CC").unwrap_or("clang".to_string())
-    match system_windows.run(linker.as_str(), parts) {
+    let code = system_windows.run(linker.as_str(), parts)
+    objects.remove(made)
+    system_windows.remove(list.as_str())
+    match code {
         Some(code) => if code != 0 { fail(io, "the linker failed") } else { 0 },
         None => fail(io, f"cannot run `{linker}`".to_string().as_str()),
     }

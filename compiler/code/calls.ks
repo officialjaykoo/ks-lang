@@ -35,7 +35,8 @@ impl Writer {
         let unit = w.own(name)
         let more = self.own_caller(w, name)
         let word = self.result_word(w, w.result(unit))
-        self.call(word, f"@f{unit}".to_string().as_str(), f"{args}{if args.is_empty() && !more.is_empty() { more.as_str()[checked 2..] } else { more.as_str() }}".to_string().as_str())
+        let name = self.named(w, unit)
+        self.call(word, f"{name}".to_string().as_str(), f"{args}{if args.is_empty() && !more.is_empty() { more.as_str()[checked 2..] } else { more.as_str() }}".to_string().as_str())
     }
 
     // The last argument for it, if it wants to know who calls it.
@@ -82,7 +83,8 @@ impl Writer {
         }
         if head.has_caller { args.write_format(f"ptr {self.stop_place(w)}, ") }
         let word = if head.gives_memory { text.VOID } else { self.result_word(w, result) }
-        let made = self.call(word, f"@f{unit}".to_string().as_str(), without_comma(args))
+        let name = self.named(w, unit)
+        let made = self.call(word, f"{name}".to_string().as_str(), without_comma(args))
         self.take_result(w, ins.a, result, head.gives_memory, made)
         self.jump(self.number(w, ins.c))
     }
@@ -183,7 +185,8 @@ impl Writer {
                 var args = f"ptr {place}".to_string()
                 if w.head(of).has_caller { args.write_format(f", ptr {self.stop_place(w)}") }
                 let word = self.result_word(w, w.result(of))
-                let made = self.call(word, f"@f{of}".to_string().as_str(), args.as_str())
+                let name = self.named(w, of)
+                let made = self.call(word, f"{name}".to_string().as_str(), args.as_str())
                 if how == form.GETS {
                     let yes = self.new_label()
                     self.branch(made, yes, none)
@@ -220,7 +223,8 @@ impl Writer {
             args.write_format(f"{self.text.word(w, inner)} {value}, ")
         }
         let word = if gives_memory { text.VOID } else { self.result_word(w, result) }
-        let made = self.call(word, f"@f{unit}".to_string().as_str(), without_comma(args))
+        let name = self.named(w, unit)
+        let made = self.call(word, f"{name}".to_string().as_str(), without_comma(args))
         if how == form.GETS {
             if !gives_memory && word != text.VOID { self.store_result(w, result, made, target) }
             self.store_variant(w, to, 0, whole)
@@ -241,19 +245,22 @@ impl Writer {
         let place = self.stop_place(w)
         let env = self.call(PTR, "@__ks_alloc", f"i64 {w.layouts.size(ty)}, i64 {if align > 16 { align } else { 16 }}, ptr {place}".to_string().as_str())
         self.store_operand(w, env, ins.b)
-        if !self.text.box_drops.iter().any(fn(other) => other == ty) { self.text.box_drops.push(ty) }
-        let a = self.insert(text.BOXED, text.POISON, PTR, text.value(ValueKind.Function, unit), 0)
-        let b = self.insert(text.BOXED, a, PTR, text.value(ValueKind.BoxDrop, ty), 1)
+        var drop = 0usize
+        while drop < self.text.box_drops.len() && self.text.box_drops[drop] != ty { drop += 1 }
+        if drop == self.text.box_drops.len() { self.text.box_drops.push(ty) }
+        let function = self.named(w, unit)
+        let a = self.insert(text.BOXED, text.POISON, PTR, function, 0)
+        let b = self.insert(text.BOXED, a, PTR, text.value(ValueKind.BoxDrop, drop.wrapping_to_u32()), 1)
         self.insert(text.BOXED, b, PTR, env, 2)
     }
 
     // The function that drops the captures of a closure in a box, and the box.
-    pub fn drop_box(inout self, w: Whole, ty: u32) {
+    pub fn drop_box(inout self, w: Whole, number: usize, ty: u32) {
         self.start()
         let env = text.value(ValueKind.Param, 0)
         self.drop_at(w, ty, env)
         let align = w.layouts.align(ty)
-        self.text.out.write_format(f"define private void @d{ty}(ptr {env}) nounwind #0 {{\n{self.body}  call void @__ks_dealloc(ptr {env}, i64 {w.layouts.size(ty)}, i64 {if align > 16 { align } else { 16 }})\n  ret void\n}}\n\n")
+        self.text.out.write_format(f"define private void @d{number}(ptr {env}) nounwind #0 {{\n{self.body}  call void @__ks_dealloc(ptr {env}, i64 {w.layouts.size(ty)}, i64 {if align > 16 { align } else { 16 }})\n  ret void\n}}\n\n")
     }
 }
 

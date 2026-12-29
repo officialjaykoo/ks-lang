@@ -5,6 +5,7 @@
                                                  bench/mir/programs; without one it is all of these
     python bench/code/run.py speed [NAME...]     seconds of the benchmarks of bench/mir/run.py, made by both, in turns on the first fast core with one
                                                  thread; `ROUNDS=10` for more rounds, and `PAUSE=15` to cool in front of each
+    python bench/code/run.py itself              the KS compiler builds itself, and the result does it again: the same bytes?
 """
 import concurrent.futures
 import ctypes
@@ -122,7 +123,7 @@ def make_passes():
     if os.path.exists(library) and os.path.getmtime(library) > max(map(os.path.getmtime, sources)):
         return
     ask = lambda what: subprocess.run(["llvm-config", what], capture_output=True, text=True, check=True).stdout.split()
-    flags = ["-O2", "-std=c++17", *ask("--cppflags")] + (["-fno-rtti"] if ask("--has-rtti") == ["NO"] else [])
+    flags = ["-O2", "-std=c++17", "-DKS_DEEP_STACK", *ask("--cppflags")] + (["-fno-rtti"] if ask("--has-rtti") == ["NO"] else [])
     objects = [os.path.join(BUILD, os.path.basename(s) + ".o") for s in sources]
     for source, made in zip(sources, objects):
         subprocess.run(["g++", "-c", source, "-o", made, *flags], check=True)
@@ -139,7 +140,23 @@ def build():
     return code == 0
 
 
+def itself():
+    ENV["KSC_CACHE"] = "0"
+    made = [os.path.join(BUILD, f"ksc-ks{n}.exe") for n in (2, 3)]
+    for compiler, exe in zip([KS] + made, made):
+        start = time.perf_counter()
+        code, out, err = call([compiler, "build", os.path.join(ROOT, "compiler", "ksc.ks"), "-o", exe] + LLVM, 600)
+        print(f"{os.path.basename(exe)}: exit {code}, {time.perf_counter() - start:.1f} s {(out + err).decode('utf-8', 'replace')[:1500]}")
+        if code != 0:
+            return False
+    first, second = (open(p, "rb").read() for p in made)
+    print("the same" if first == second else "DIFFERENT")
+    return first == second
+
+
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["itself"]:
+        sys.exit(0 if itself() else 1)
     if sys.argv[1:2] == ["build"]:
         sys.exit(0 if build() else 1)
     if sys.argv[1:2] == ["programs"]:

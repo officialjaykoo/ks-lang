@@ -31,12 +31,12 @@ Nothing else may ask which system or CPU it is. After self-hosting come Linux, m
 - `code/function.ks`: one unit: locals, places, instructions, ends of blocks. `in_place.ks`: which locals can lie where their value ends up.
 - `code/builtins.ks`, `code/lanes.ks`, `code/atomics.ks`, `code/threads.ks`, `code/waits.ks`: what only the compiler knows.
 - `code/runtime.ks`: the entry point, stops, and what is not in std.
-- `code/parts.ks`: modules. `code/llvm.ks`: the C API.
-- `driver/ksc.ks`: `main` and the commands.
+- `code/modules.ks`: which module each function is in. `code/links.ks`: the names of functions in a module. `code/llvm.ks`: the C API.
+- `driver/objects.ks`: the object files, made by several threads or kept from the last build. `ksc.ks`: `main` and the commands.
 
 A drop is a unit of its own already, so codegen only calls it.
 
-**Modules and threads** as in Rust: a program of up to 70,000 instructions is one module; else a function has one module, with a symbol from its name, small ones are copied into each module that calls them, and where a module ends depends only on names and sizes near that place. Threads take the largest module that is left. LLVM needs a stack of 64 MB, so these threads are made by `system.ks` and not by `par for`.
+**Modules and threads** as in Rust: a program of up to 70,000 instructions is one module; else a function has one module, with a symbol from its name, small ones are copied into each module that calls them, and where a module ends depends only on names and sizes near that place. Threads take the largest module that is left. LLVM needs a stack of 64 MB: the linker gives that to all threads of the compiler (`KS_DEEP_STACK` in `base_cases.cpp`).
 
 **After an edit** `Middle` keeps units. The text of a module is written again (a few ms), and its hash says if the object of the last build can be used. To keep the text of each unit is possible later: it names others only by symbols.
 
@@ -46,7 +46,7 @@ A drop is a unit of its own already, so codegen only calls it.
 
 - No `noalias` for a local of a copied base case, nor for any other local: only parameters and the result pointer get it, and lists that `alias.ks` holds apart. The copy of a base case gets no more than the call would have got.
 - Loops whose two indices meet have a compare in MIR (`finish/meets.ks`). Codegen adds nothing.
-- `ks-base-cases` (C++) stays in Rust. KS does its base cases in MIR; the last job measures if the C++ pass is still worth it, and then the shim has it.
+- Both compilers use `ks-base-cases` (C++). The one in MIR (`finish/base_cases.ks`) made binary-trees 0.95x and tree-four 0.91x as fast, so it is off.
 - `__copies_bits` is answered from `Program.known`.
 - `ksc check` in KS shows the errors of waits too. Rust gets the same.
 - One place of code in a cache line or another moves a result by 2%. A loss below 3% is looked at only with the hot loop side by side; if the instructions are the same, it is written down as that.
@@ -83,3 +83,10 @@ After that: `-g`, `--why-slow`, `--pgo`, `ksc fix`, `ksc doc`, `ksc explain`; th
 
 ## Notes
 
+- Functions (1): all `Return`s go to one block. With several `ret`, LLVM joined whole values there, and loops over iterators stayed as they were (k-nucleotide 0.92x).
+- Lists (1): `scopes.ks` says which lists of a function stay apart (struct-buffers 0.67x without). `@cold` of a method is a flag of its node and not an attribute of the function (binary-trees 0.70x without).
+- `par for` (2): what a kernel captures and is a constant is written into it as one (`constants.ks`; matmul 0.86x without).
+- Lanes (3): `@multiversion` is a normal function now. It only matters for a CPU below AVX2, so it waits for `--target-cpu`. A table lookup without `pshufb` has no code yet.
+- Modules (5): the text of a module has numbers of its own, so its hash is all that the key of a kept object needs. The compiler itself: 62 modules, 13.7 s against 17.0 s in Rust; 1.5 s if nothing changed (Rust 3.7 s); about 3 s after a change in one function. `KSC_SPLIT=300` makes many small modules, for tests.
+- Waiting (8): the frames are laid out for the whole program before any text, so a function that waits can be in any module.
+- Not done: `in_place.ks` is empty. In Rust it is worth 1.3% of k-nucleotide.

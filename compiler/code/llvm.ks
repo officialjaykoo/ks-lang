@@ -27,6 +27,7 @@ extern "C" fn LLVMDisposeModule(module: *u8) -> ()
 extern "C" fn LLVMPrintModuleToString(module: *u8) -> *u8
 // `crates/ks_codegen/cpp`: the passes of LLVM and `ks-base-cases`, which C cannot add to them.
 extern "C" fn ks_run_passes(module: *u8, passes: *u8, machine: *u8, profile: *u8, trains: bool, stale: *u32) -> *u8
+extern "C" fn LLVMGetVersion(major: *u32, minor: *u32, patch: *u32) -> ()
 extern "C" fn LLVMTargetMachineEmitToFile(machine: *u8, module: *u8, path: *u8, kind: i32, error: **u8) -> i32
 
 // `LLVMCodeGenLevelAggressive`, `LLVMRelocPIC`, `LLVMCodeModelDefault`, `LLVMObjectFile` and `LLVMReturnStatusAction`.
@@ -70,6 +71,13 @@ fn take(text: *u8) -> String {
 pub fn host() -> (String, String) {
     // SAFETY: they need nothing.
     unsafe { (take(LLVMGetHostCPUName()), take(LLVMGetHostCPUFeatures())) }
+}
+
+pub fn version() -> String {
+    let (a, b, c) = (List[u32].filled(1, 0), List[u32].filled(1, 0), List[u32].filled(1, 0))
+    // SAFETY: each has room for one number.
+    unsafe { LLVMGetVersion(a.as_ptr(), b.as_ptr(), c.as_ptr()) }
+    f"{a[checked 0]}.{b[checked 0]}.{c[checked 0]}".to_string()
 }
 
 // Where C writes a pointer.

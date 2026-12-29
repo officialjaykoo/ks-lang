@@ -7,6 +7,26 @@ extern "C" fn getenv(name: *u8) -> *u8
 extern "C" fn _spawnvp(mode: i32, program: *u8, args: **u8) -> isize
 extern "C" fn _exit(code: i32) -> ()
 extern "C" fn fflush(file: *u8) -> i32
+extern "C" fn _getpid() -> i32
+extern "C" fn _mkdir(path: *u8) -> i32
+extern "C" fn _utime(path: *u8, times: *u8) -> i32
+extern "C" fn DeleteFileA(path: *u8) -> i32
+extern "C" fn MoveFileExA(from: *u8, to: *u8, flags: u32) -> i32
+extern "C" fn GetModuleFileNameA(module: *u8, path: *u8, size: u32) -> u32
+extern "C" fn FindFirstFileA(pattern: *u8, found: *u8) -> *u8
+extern "C" fn FindNextFileA(search: *u8, found: *u8) -> i32
+extern "C" fn FindClose(search: *u8) -> i32
+
+pub type FileInfo {
+    pub name: String,
+    pub size: u64,
+    pub written: u64,
+}
+
+// `MOVEFILE_REPLACE_EXISTING`, `FILE_ATTRIBUTE_DIRECTORY`, and the size of a `WIN32_FIND_DATAA`.
+comptime let REPLACES: u32 = 1
+comptime let IS_FOLDER: u32 = 16
+comptime let FOUND: usize = 320
 
 // The variable of the environment, or nothing if it is not there.
 pub fn variable(name: Str) -> Option[String] {
@@ -55,6 +75,66 @@ pub fn run(program: Str, args: List[String]) -> Option[i32] {
         let code = _spawnvp(0, name.as_ptr(), all.as_ptr())
         if code == -1 { None } else { Some(code.wrapping_to_i32()) }
     }
+}
+
+pub fn process() -> i32 {
+    unsafe { _getpid() }
+}
+
+// The file of this program.
+pub fn own_path() -> String {
+    var made = List[u8].filled(4096, 0)
+    // SAFETY: the list has room for so many bytes, and its last one stays 0.
+    unsafe {
+        let _ = GetModuleFileNameA(Ptr[u8].null(), made.as_ptr(), 4095)
+        cstr_to_string(made.as_ptr())
+    }
+}
+
+// The next four do nothing if the system does not let them.
+
+pub fn make_folder(path: Str) {
+    let text = CString.from_str(path)
+    unsafe { let _ = _mkdir(text.as_ptr()) }
+}
+
+// The file was used now.
+pub fn touch(path: Str) {
+    let text = CString.from_str(path)
+    unsafe { let _ = _utime(text.as_ptr(), Ptr[u8].null()) }
+}
+
+pub fn remove(path: Str) {
+    let text = CString.from_str(path)
+    unsafe { let _ = DeleteFileA(text.as_ptr()) }
+}
+
+// Also over another file. Says if it did.
+pub fn rename(from: Str, to: Str) -> bool {
+    let (one, two) = (CString.from_str(from), CString.from_str(to))
+    unsafe { MoveFileExA(one.as_ptr(), two.as_ptr(), REPLACES) != 0 }
+}
+
+pub fn files_in(folder: Str) -> List[FileInfo] {
+    var made = List[FileInfo].new()
+    let pattern = CString.from_str(f"{folder}\\*".to_string().as_str())
+    let found = List[u32].filled(FOUND / 4, 0)
+    // SAFETY: the system writes no more than such a record, whose name ends with a 0, and the search is closed once.
+    unsafe {
+        let data = found.as_ptr().cast[u8]()
+        let search = FindFirstFileA(pattern.as_ptr(), data)
+        if search.addr() == 0xFFFF_FFFF_FFFF_FFFF { return made }
+        loop {
+            if found[checked 0] & IS_FOLDER == 0 {
+                let written = found[checked 6].to_u64() << 32 | found[checked 5].to_u64()
+                let size = found[checked 7].to_u64() << 32 | found[checked 8].to_u64()
+                made.push(FileInfo(name: cstr_to_string(data.offset(44)), size: size, written: written))
+            }
+            if FindNextFileA(search, data) == 0 { break }
+        }
+        let _ = FindClose(search)
+    }
+    made
 }
 
 // Ends the compiler at once, without freeing what the system frees anyway.

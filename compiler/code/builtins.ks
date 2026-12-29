@@ -422,7 +422,7 @@ impl Writer {
             let len = self.call(I64, "@strlen", f"ptr {at}".to_string().as_str())
             self.view(at, len)
         } else if name == "__io_stdin_buf" {
-            self.text.declare_global("@__ks_stdin = private global [65664 x i8] zeroinitializer, align 64")
+            self.text.variable("__ks_stdin", text.STDIN)
             let made = self.register()
             self.body.write_format(f"  {made} = ptrtoint ptr @__ks_stdin to i64\n")
             made
@@ -446,7 +446,7 @@ impl Writer {
             self.body.write_format(f"  call void @__ks_thread_join(i64 {handle})\n")
             text.POISON
         } else if name == "__sched_state" {
-            self.text.declare_global("@__ks_sched_state = private global [1024 x i64] zeroinitializer, align 64")
+            self.text.variable("__ks_sched_state", text.SCHEDULER)
             let made = self.register()
             self.body.write_format(f"  {made} = ptrtoint ptr @__ks_sched_state to i64\n")
             made

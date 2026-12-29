@@ -586,6 +586,12 @@ pub comptime let STATE: Str = "@__ks_argc = private global i32 0
 @__ks_hash_seed = private global i64 3257665815644502181
 "
 
+// The same in a module that does not start the program.
+pub comptime let STATE_ELSEWHERE: Str = "@__ks_argc = external hidden global i32
+@__ks_argv = external hidden global ptr
+@__ks_hash_seed = external hidden global i64
+"
+
 // Its start, which calls `__ks_main`.
 pub comptime let MAIN: Str = "define i32 @main(i32 %0, ptr %1) #0 {
 entry:

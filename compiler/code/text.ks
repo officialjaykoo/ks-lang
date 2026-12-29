@@ -9,6 +9,7 @@
 use check.types
 use check.types.Kind
 use code.layouts
+use code.links
 use code.runtime.DECLARED
 use code.target
 use code.threads.Later
@@ -129,7 +130,9 @@ impl Show for Value {
             ValueKind.Null => buf.push_str("null"),
             ValueKind.Zero => buf.push_str("zeroinitializer"),
             ValueKind.Poison => buf.push_str("poison"),
-            ValueKind.Function => buf.write_format(f"@f{self.low}"),
+            ValueKind.Function => {
+                if self.high == links.OWN { buf.write_format(f"@f{self.low}") } else if self.high == links.SHARED { buf.write_format(f"@g{self.low:016x}") } else if self.high == links.OWN_WAITING { buf.write_format(f"@p{self.low}") } else { buf.write_format(f"@w{self.low:016x}") }
+            }
             ValueKind.Constant => buf.write_format(f"@c{self.low}"),
             ValueKind.Text => buf.write_format(f"{{ ptr @s{self.low}, i64 {self.high} }}"),
             ValueKind.Str => buf.write_format(f"@s{self.low}"),
@@ -169,7 +172,18 @@ pub type Text {
     pub box_drops: List[u32],
     // The functions that the system and the scheduler call.
     pub later: List[Later],
+    // The units that this module writes, and their numbers in it: see `links.ks`.
+    pub units: List[u32],
+    pub needed: Set[u32],
+    pub numbers: Map[u32, u32],
+    // Whether the variables of the runtime are in another module, and whether this one has them for others.
+    pub is_part: bool,
+    pub has_all: bool,
 }
+
+// The variables of the runtime.
+pub comptime let STDIN: Str = "[65664 x i8]"
+pub comptime let SCHEDULER: Str = "[1024 x i64]"
 
 // The metadata that each module has.
 pub comptime let LIKELY: u32 = 0
@@ -179,7 +193,7 @@ impl Text {
     pub fn new() -> Text {
         var made = Text(
             out: String.new(), globals: String.new(), definitions: String.new(), words: List.new(), word_count: WORD_COUNT, vectors: Map.new(), others: Map.new(), texts: Map.new(), constants: Map.new(),
-            declared: Set.new(), declarations: String.new(), metadata: String.new(), metadata_count: 0, known_metadata: Map.new(), box_drops: List.new(), later: List.new(),
+            declared: Set.new(), declarations: String.new(), metadata: String.new(), metadata_count: 0, known_metadata: Map.new(), box_drops: List.new(), later: List.new(), units: List.new(), needed: Set.new(), numbers: Map.new(), is_part: false, has_all: false,
         )
         for line in DECLARED.split("\n") { if !line.is_empty() { made.declare(line) } }
         let _ = made.node("!\"branch_weights\", i32 2000, i32 1")
@@ -234,6 +248,18 @@ impl Text {
         if self.declared.contains(line.to_string()) { return }
         let _ = self.declared.insert(line.to_string())
         self.globals.write_format(f"{line}\n")
+    }
+
+    // A variable of the runtime. A program has it once, in the module with its start.
+    pub fn variable(inout self, name: Str, body: Str) {
+        if self.has_all { return }
+        let line = if self.is_part { f"@{name} = external hidden global {body}".to_string() } else { f"@{name} = private global {body} zeroinitializer, align 64".to_string() }
+        self.declare_global(line.as_str())
+    }
+
+    // The same for the other modules.
+    pub fn define_variable(inout self, name: Str, body: Str) {
+        self.globals.write_format(f"@{name} = hidden global {body} zeroinitializer, align 64\n")
     }
 
     // The number of the text that ends with a 0, for C.

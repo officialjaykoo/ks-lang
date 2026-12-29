@@ -118,7 +118,7 @@ pub fn is_place(kind: Kind) -> bool {
 }
 
 // For the hash. Those from `Declared` on have a list.
-fn number(kind: Kind) -> u32 {
+pub fn number(kind: Kind) -> u32 {
     match kind {
         Kind.Fixed => 0,
         Kind.Slice => 1,
