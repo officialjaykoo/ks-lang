@@ -3,11 +3,17 @@
     python bench/code/run.py build               the KS compiler, built by the Rust one: bench/code/build/ksc-ks.exe
     python bench/code/run.py programs [NAME...]  the same output, exit code and text of a stop? NAME is a file or a part of the name of one of
                                                  bench/mir/programs; without one it is all of these
+    python bench/code/run.py speed [NAME...]     seconds of the benchmarks of bench/mir/run.py, made by both, in turns on the first fast core with one
+                                                 thread; `ROUNDS=10` for more rounds, and `PAUSE=15` to cool in front of each
 """
 import concurrent.futures
+import ctypes
 import os
+import runpy
+import statistics
 import subprocess
 import sys
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -16,7 +22,7 @@ RUST = os.path.join(ROOT, "target", "release", "ksc.exe")
 KS = os.environ.get("KSC_KS", os.path.join(BUILD, "ksc-ks.exe"))
 PROGRAMS = os.path.join(ROOT, "bench", "mir", "programs")
 ENV = dict(os.environ, KS_STD=os.path.join(ROOT, "crates", "ks_sema", "src", "std").replace("\\", "/"), NO_COLOR="1")
-LLVM = ["-L", "C:/msys64/mingw64/lib", "-l", "LLVM-23"]
+LLVM = ["-L", BUILD.replace("\\", "/"), "-l", "ks_passes", "-L", "C:/msys64/mingw64/lib", "-l", "LLVM-23", "-l", "stdc++"]
 
 
 def call(command, seconds=120):
@@ -64,8 +70,70 @@ def programs(names):
     return set(counts) <= {"same", "rust"}
 
 
+def speed(names):
+    benches = runpy.run_path(os.path.join(ROOT, "bench", "mir", "run.py"))["BENCHES"]
+    names = names or list(benches)
+    folder = os.path.join(BUILD, "speed")
+    os.makedirs(folder, exist_ok=True)
+
+    def make(job):
+        path, which = job
+        exe = os.path.join(folder, f"{os.path.splitext(os.path.basename(path))[0]}-{which}.exe")
+        if os.path.exists(exe):
+            os.remove(exe)
+        code, out, err = call([RUST if which == "rust" else KS, "build", os.path.join(ROOT, path), "-o", exe], 600)
+        return "" if os.path.exists(exe) else f"{path} {which}: exit {code} {(out + err).decode('utf-8', 'replace')[:600]}"
+
+    with concurrent.futures.ThreadPoolExecutor(4) as pool:
+        wrong = [t for t in pool.map(make, [(p, w) for p in sorted({benches[n][0] for n in names}) for w in ("rust", "ks")]) if t]
+    if wrong:
+        print("\n".join(wrong))
+        return False
+    kernel = ctypes.windll.kernel32
+    kernel.GetCurrentProcess.restype = ctypes.c_void_p
+    kernel.SetProcessAffinityMask(ctypes.c_void_p(kernel.GetCurrentProcess()), ctypes.c_size_t(3))
+    env = dict(ENV, KS_THREADS="1")
+    for name in names:
+        time.sleep(float(os.environ.get("PAUSE", "0")))
+        path, args = benches[name]
+        times, outputs = {"rust": [], "ks": []}, {}
+        for i in range(int(os.environ.get("ROUNDS", "3")) + 1):
+            for which in ("rust", "ks") if i % 2 else ("ks", "rust"):
+                command = [os.path.join(folder, f"{os.path.splitext(os.path.basename(path))[0]}-{which}.exe"), *args]
+                start = time.perf_counter()
+                done = subprocess.run(command, capture_output=True, env=env, cwd=ROOT)
+                seconds = time.perf_counter() - start
+                outputs[which] = (done.returncode, done.stdout)
+                # The first round only warms up.
+                if i:
+                    times[which].append(seconds)
+        rust, ks = statistics.median(times["rust"]), statistics.median(times["ks"])
+        noise = max(statistics.stdev(t) / statistics.mean(t) for t in times.values())
+        print(f"{name}: {rust / ks:.3f} x Rust, best {min(times['rust']) / min(times['ks']):.3f}; KS {ks:.3f} s, Rust {rust:.3f} s, sigma {noise:.1%}"
+              + ("" if outputs["rust"] == outputs["ks"] else ", ANOTHER OUTPUT"), flush=True)
+    return True
+
+
+def make_passes():
+    """The two files in C++ that the compiler needs, as a library."""
+    folder = os.path.join(ROOT, "crates", "ks_codegen", "cpp")
+    sources = [os.path.join(folder, n) for n in ("pgo.cpp", "base_cases.cpp")]
+    library = os.path.join(BUILD, "libks_passes.a")
+    if os.path.exists(library) and os.path.getmtime(library) > max(map(os.path.getmtime, sources)):
+        return
+    ask = lambda what: subprocess.run(["llvm-config", what], capture_output=True, text=True, check=True).stdout.split()
+    flags = ["-O2", "-std=c++17", *ask("--cppflags")] + (["-fno-rtti"] if ask("--has-rtti") == ["NO"] else [])
+    objects = [os.path.join(BUILD, os.path.basename(s) + ".o") for s in sources]
+    for source, made in zip(sources, objects):
+        subprocess.run(["g++", "-c", source, "-o", made, *flags], check=True)
+    if os.path.exists(library):
+        os.remove(library)
+    subprocess.run(["ar", "rcs", library, *objects], check=True)
+
+
 def build():
     os.makedirs(BUILD, exist_ok=True)
+    make_passes()
     code, out, err = call([RUST, "build", os.path.join(ROOT, "compiler", "ksc.ks"), "-o", KS] + LLVM, 600)
     print((out + err).decode("utf-8", "replace"), end="")
     return code == 0
@@ -76,4 +144,6 @@ if __name__ == "__main__":
         sys.exit(0 if build() else 1)
     if sys.argv[1:2] == ["programs"]:
         sys.exit(0 if programs(sys.argv[2:]) else 1)
+    if sys.argv[1:2] == ["speed"]:
+        sys.exit(0 if speed(sys.argv[2:]) else 1)
     sys.exit(__doc__)

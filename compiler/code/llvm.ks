@@ -25,14 +25,8 @@ extern "C" fn LLVMParseIRInContext(context: *u8, buffer: *u8, module: **u8, erro
 extern "C" fn LLVMVerifyModule(module: *u8, action: i32, error: **u8) -> i32
 extern "C" fn LLVMDisposeModule(module: *u8) -> ()
 extern "C" fn LLVMPrintModuleToString(module: *u8) -> *u8
-extern "C" fn LLVMCreatePassBuilderOptions() -> *u8
-extern "C" fn LLVMPassBuilderOptionsSetLoopVectorization(options: *u8, on: i32) -> ()
-extern "C" fn LLVMPassBuilderOptionsSetSLPVectorization(options: *u8, on: i32) -> ()
-extern "C" fn LLVMPassBuilderOptionsSetLoopUnrolling(options: *u8, on: i32) -> ()
-extern "C" fn LLVMPassBuilderOptionsSetLoopInterleaving(options: *u8, on: i32) -> ()
-extern "C" fn LLVMDisposePassBuilderOptions(options: *u8) -> ()
-extern "C" fn LLVMRunPasses(module: *u8, passes: *u8, machine: *u8, options: *u8) -> *u8
-extern "C" fn LLVMGetErrorMessage(error: *u8) -> *u8
+// `crates/ks_codegen/cpp`: the passes of LLVM and `ks-base-cases`, which C cannot add to them.
+extern "C" fn ks_run_passes(module: *u8, passes: *u8, machine: *u8, profile: *u8, trains: bool, stale: *u32) -> *u8
 extern "C" fn LLVMTargetMachineEmitToFile(machine: *u8, module: *u8, path: *u8, kind: i32, error: **u8) -> i32
 
 // `LLVMCodeGenLevelAggressive`, `LLVMRelocPIC`, `LLVMCodeModelDefault`, `LLVMObjectFile` and `LLVMReturnStatusAction`.
@@ -113,14 +107,8 @@ impl Machine {
             if LLVMParseIRInContext(context, buffer, made.as_ptr(), error.as_ptr()) != 0 { return Err(take(error[checked 0])) }
             let module = made[checked 0]
             if checks && LLVMVerifyModule(module, RETURN_STATUS, error.as_ptr()) != 0 { return Err(take(error[checked 0])) }
-            let options = LLVMCreatePassBuilderOptions()
-            LLVMPassBuilderOptionsSetLoopVectorization(options, 1)
-            LLVMPassBuilderOptionsSetSLPVectorization(options, 1)
-            LLVMPassBuilderOptionsSetLoopUnrolling(options, 1)
-            LLVMPassBuilderOptionsSetLoopInterleaving(options, 1)
-            let wrong = LLVMRunPasses(module, passes_text.as_ptr(), self.machine, options)
-            LLVMDisposePassBuilderOptions(options)
-            if !wrong.is_null() { return Err(cstr_to_string(LLVMGetErrorMessage(wrong))) }
+            let wrong = ks_run_passes(module, passes_text.as_ptr(), self.machine, Ptr[u8].null(), false, Ptr[u32].null())
+            if !wrong.is_null() { return Err(take(wrong)) }
             // Writing the object changes the module.
             let shown = if shows { take(LLVMPrintModuleToString(module)) } else { String.new() }
             let failed = LLVMTargetMachineEmitToFile(self.machine, module, path_text.as_ptr(), OBJECT_FILE, error.as_ptr())

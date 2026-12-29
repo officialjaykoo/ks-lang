@@ -5,6 +5,7 @@
 use base.names
 use base.names.Names
 use check.decls.STD
+use check.exprs.is_number
 use check.heads.Sources
 use check.types
 use check.types.Item
@@ -23,6 +24,7 @@ use mir.known
 use mir.program.Program
 use prove.unproven
 use parse.files
+use parse.tree
 use parse.tree.NodeKind
 use parse.tree.NONE
 
@@ -176,10 +178,27 @@ impl Whole {
         if is_function && self.p.checked_program.heads.decls.module(self.p.checked_program.heads.decls.rows[checked row.to_usize()]) == ROOT && self.p.checked_program.heads.decls.rows[checked row.to_usize()].owner == NONE && self.p.checked_program.heads.decls.rows[checked row.to_usize()].name == names.MAIN { self.main = number }
         Head(
             row: row, is_export: is_export, gives_memory: !is_export && self.layouts.is_returned_in_memory(self.p, result), has_caller: false,
-            is_cold: is_function && self.p.checked_program.heads.has_attribute(self.s, row, names.COLD),
-            is_never_inline: is_function && self.p.checked_program.heads.has_attribute(self.s, row, names.NOINLINE),
+            is_cold: is_function && self.is_cold(row),
+            is_never_inline: is_function && (self.p.checked_program.heads.has_attribute(self.s, row, names.NOINLINE) || self.compares_much(u.item, row)),
             is_always_inline: u.body == NONE && self.drop_steps(u.item) <= stops.FEW_STEPS,
         )
+    }
+
+    // `@cold` of a method is only a flag of it.
+    fn is_cold(self, row: u32) -> bool {
+        let at = self.p.checked_program.heads.spot(self.s, row)
+        at.decl.kind == NodeKind.Fn && self.s.file(at.which).tree.number(at.part, at.decl.b) & tree.COLD != 0
+    }
+
+    // Whether it compares the fields of an enum, for `eq` by `@derive`, and they are more than four numbers. With so much code in it `eq` would no
+    // longer be inlined, not even for a variant without fields.
+    fn compares_much(self, item: u32, row: u32) -> bool {
+        let of = self.p.checked_program.heads.decls.rows[checked row.to_usize()]
+        if of.owner == NONE || of.owner != self.p.checked_program.heads.decls.std_item(names.EQ) { return false }
+        let args = self.p.checked_program.heads.pool.list(self.item(item))
+        if args.len() != 2 || !self.is_enum(args[checked 0]) { return false }
+        let fields = self.p.known.fields(args[checked 0])
+        fields.len() > 4 || !fields.iter().all(fn(ty) => is_number(ty) || ty == types.BOOL || ty == types.CHAR)
     }
 
     // About how many calls and branches it takes to drop a value, if all of them stand in one function. Rust writes few of them out at each place.

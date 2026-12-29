@@ -100,8 +100,8 @@ fn build(io: Io, me: Str, command: Command) -> i32 {
     hidden.add(&checked_program.heads, &checked_program.bodies, s)
     var p = Program.of(move checked_program, s)
     var middle = Middle.new()
-    // The base cases are of the pass in LLVM, or of these: see ks-codegen.md.
-    middle.peels = true
+    // The pass `ks-base-cases` does them: `finish/base_cases.ks` made binary-trees 5% slower, and a tree of four 9%.
+    middle.peels = false
     let reports = middle.run(&p, s, all)
     if !reports.is_empty() {
         for of in reports {
@@ -127,7 +127,7 @@ fn build(io: Io, me: Str, command: Command) -> i32 {
     }
     let object = f"{command.exe}.o".to_string()
     let shows = !command.ir.is_empty()
-    match machine.make_object(text.as_str(), "default<O3>,lto<O3>", object.as_str(), true, shows) {
+    match machine.make_object(text.as_str(), "default<O3>,ks-base-cases,lto<O3>", object.as_str(), true, shows) {
         Ok(ir) => { if shows { io.write_file(command.ir.as_str(), ir.as_str()).unwrap() } }
         Err(why) => return fail(io, f"LLVM: {why}".to_string().as_str()),
     }
@@ -135,7 +135,7 @@ fn build(io: Io, me: Str, command: Command) -> i32 {
     parts.push(object.copy())
     for dir in command.dirs { parts.push(f"-L{dir}".to_string()) }
     for lib in command.libs { parts.push(f"-l{lib}".to_string()) }
-    for word in ["-lsynchronization", "-lws2_32", "-o"][..] { parts.push(word.to_string()) }
+    for word in ["-lsynchronization", "-lws2_32", "-Wl,--no-insert-timestamp", "-o"][..] { parts.push(word.to_string()) }
     parts.push(command.exe.copy())
     let linker = system_windows.variable("KS_CC").unwrap_or("clang".to_string())
     match system_windows.run(linker.as_str(), parts) {
