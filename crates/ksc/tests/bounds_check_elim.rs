@@ -808,7 +808,7 @@ fn main() {
     let names = defined_fn_names(&opt_ir);
     for name in &names {
         // `print` to a console is not in a cold block.
-        if ["__ks_flush_before_trap", "__ks_print"].contains(name) {
+        if ["__ks_flush_before_trap", "__io_print", "__io_println", "__io_put"].contains(name) {
             continue;
         }
         let fn_ir = extract_fn_ir(&opt_ir, name);
