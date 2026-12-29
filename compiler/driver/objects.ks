@@ -7,12 +7,17 @@
 
 use base.sha256
 use code.llvm
+use code.llvm.Job
 use code.llvm.Machine
 use code.whole.Whole
 use driver.module
+use driver.profile.Profile
 use driver.system_windows
+use driver.time_report.Work
+use driver.time_report.sum
 use std.sync.AtomicUsize
 use std.sync.Ordering
+use std.time.Duration
 
 // The most bytes in the folder after a build. `KSC_CACHE_LIMIT` sets another limit.
 comptime let LIMIT: u64 = 256 * 1024 * 1024
@@ -22,13 +27,16 @@ comptime let HASH: usize = 64
 // The passes for a whole program, and for one of several modules, as in Rust: what is to win between functions is in one module.
 comptime let PASSES_OF_WHOLE: Str = "default<O3>,ks-base-cases,lto<O3>"
 comptime let PASSES_OF_PART: Str = "default<O3>,ks-base-cases"
+comptime let PASSES_OF_COUNTING: Str = "default<O3>"
 
 pub type Wanted {
     // The objects are files next to it.
     pub exe: String,
-    // Where to write the text before and after LLVM, or nothing. With several modules the number of each stands behind the name.
+    // Where to write the text before and after LLVM, or nothing. With several modules the one before has the number of each behind its name.
     pub raw: String,
     pub ir: String,
+    pub profile: Profile,
+    pub reports_time: bool,
 }
 
 type Worker {
@@ -37,12 +45,20 @@ type Worker {
     kept: usize,
     // The bytes that the folder got.
     added: usize,
+    stale: usize,
+    work: Work,
+    // What LLVM made of the modules, if it is shown.
+    texts: List[(u32, String)],
 }
 
 pub type Objects {
     pub paths: List[String],
     // How many were there from another build.
     pub kept: usize,
+    // How many functions are not the same as in the profile.
+    pub stale: usize,
+    pub threads: usize,
+    pub work: Work,
     // What has no code yet.
     pub open: List[String],
 }
@@ -139,21 +155,31 @@ pub fn object_path(exe: Str, number: u32) -> String {
 
 fn make_one(io: BlockingIo, w: Whole, wanted: Wanted, number: u32, store: Str, id: Str, machine: Machine, inout worker: Worker) {
     let is_split = w.modules.modules.len() > 1
+    let start = io.now()
     let text = module.module_text(w, number, &worker.open)
+    let written = io.now()
+    if wanted.reports_time { worker.work.count(text.as_str()) }
     if !wanted.raw.is_empty() { let _ = io.write_file(numbered(wanted.raw.as_str(), number, is_split).as_str(), text.as_str()) }
     if !worker.open.is_empty() { return }
     let object = object_path(wanted.exe.as_str(), number)
     let shows = !wanted.ir.is_empty()
     let keeps = !store.is_empty() && !shows
-    let key = if keeps { sha256.hex(f"{id} {sha256.hex(text.as_bytes())}".to_string().as_bytes()) } else { String.new() }
+    let key = if keeps { sha256.hex(f"{id} {wanted.profile.id} {sha256.hex(text.as_bytes())}".to_string().as_bytes()) } else { String.new() }
     let path = f"{store}\\{key}".to_string()
     if keeps && take(io, path.as_str(), key.as_str(), object.as_str()) {
         worker.kept += 1
         return
     }
-    match machine.make_object(text.as_str(), if is_split { PASSES_OF_PART } else { PASSES_OF_WHOLE }, object.as_str(), true, shows) {
-        Ok(ir) => {
-            if shows { let _ = io.write_file(numbered(wanted.ir.as_str(), number, is_split).as_str(), ir.as_str()) }
+    // The passes for a whole program are of no use for counting.
+    let passes = if wanted.profile.trains { PASSES_OF_COUNTING } else if is_split { PASSES_OF_PART } else { PASSES_OF_WHOLE }
+    let before = io.now()
+    match machine.make_object(io, text.as_str(), Job(passes: passes, profile: wanted.profile.path.copy(), trains: wanted.profile.trains, shows: shows), object.as_str()) {
+        Ok(made) => {
+            worker.stale += made.stale
+            let all = io.now().since(before)
+            let rest = Duration.from_nanos(all.as_nanos().wrapping_sub(sum(made.reading, made.passes).as_nanos()))
+            worker.work.add(Work(text: sum(written.since(start), made.reading), passes: made.passes, object: rest, functions: List.new()))
+            if shows { worker.texts.push((number, made.text.copy())) }
             if keeps { worker.added += keep(io, path.as_str(), key.as_str(), object.as_str()) }
         }
         Err(why) => { worker.error = f"LLVM: {why}".to_string() }
@@ -197,13 +223,14 @@ pub fn make(io: BlockingIo, w: Whole, wanted: Wanted) -> Result[Objects, String]
     }
     var workers = List[Worker].new()
     let threads = if count < par_num_threads() { count } else { par_num_threads() }
-    for _ in 0..threads { workers.push(Worker(error: String.new(), open: List.new(), kept: 0, added: 0)) }
+    for _ in 0..threads { workers.push(Worker(error: String.new(), open: List.new(), kept: 0, added: 0, stale: 0, work: Work.new(), texts: List.new())) }
     let next = AtomicUsize.new(0)
     if threads == 1 { work(io, w, wanted, order, next, store.as_str(), id.as_str(), &workers[checked 0]) } else {
         par for(grain: 1) chunk in workers.chunks_mut(1) { work(io, w, wanted, order, next, store.as_str(), id.as_str(), &chunk[checked 0]) }
     }
-    var made = Objects(paths: List.new(), kept: 0, open: List.new())
+    var made = Objects(paths: List.new(), kept: 0, stale: 0, threads: threads, work: Work.new(), open: List.new())
     var added = 0usize
+    var texts = List[(u32, String)].new()
     for number in 0..count { made.paths.push(object_path(wanted.exe.as_str(), number.wrapping_to_u32())) }
     for worker in workers {
         if !worker.error.is_empty() {
@@ -212,7 +239,19 @@ pub fn make(io: BlockingIo, w: Whole, wanted: Wanted) -> Result[Objects, String]
         }
         made.kept += worker.kept
         added += worker.added
+        made.stale += worker.stale
+        made.work.add(worker.work)
+        for of in worker.texts { texts.push((of.0, of.1.copy())) }
         for of in worker.open { made.open.push(of.copy()) }
+    }
+    if !wanted.ir.is_empty() {
+        texts.sort_by_key(fn(of) => of.0)
+        var all = String.new()
+        for of in texts { all.push_str(of.1.as_str()) }
+        if io.write_file(wanted.ir.as_str(), all.as_str()).is_err() {
+            remove(made)
+            return Err(f"cannot write `{wanted.ir}`".to_string())
+        }
     }
     if added > 0 { trim(store.as_str()) }
     Ok(made)

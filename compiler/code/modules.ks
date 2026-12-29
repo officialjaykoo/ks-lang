@@ -65,6 +65,9 @@ type Planner {
     owned: List[bool],
 }
 
+// Splits no program.
+pub comptime let WHOLE: u32 = 0xFFFF_FFFF
+
 // `size` is that of a module, or 0 to choose by the size of the program.
 pub fn plan(w: Whole, size: u32) -> Modules {
     let count = w.unit_count()
@@ -83,7 +86,7 @@ pub fn plan(w: Whole, size: u32) -> Modules {
     made.symbols = List[u64].filled(count, 0)
     made.module_of = List[u32].filled(count, NONE)
     made.stays = of.stays(all)
-    if size == 0 && all <= ONE_MODULE {
+    if size == WHOLE || (size == 0 && all <= ONE_MODULE) {
         var units = List[u32].new()
         for unit in 0..count { if of.owned[checked unit] { units.push(unit.wrapping_to_u32()) } }
         for unit in units { made.module_of[checked unit.to_usize()] = 0 }

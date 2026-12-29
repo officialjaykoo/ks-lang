@@ -4,6 +4,8 @@ use base.names
 use check.attributes
 use check.decls.STD
 use code.whole.Whole
+use driver.options.Options
+use driver.options.Pgo
 use driver.system_windows
 
 pub fn without_ending(path: Str) -> Str {
@@ -23,9 +25,15 @@ fn libraries(w: Whole) -> List[String] {
     made
 }
 
-pub fn link(io: BlockingIo, w: Whole, objects: List[String], dirs: List[String], libs: List[String], keeps_debug: bool, exe: Str) -> Result[(), String] {
+// The C compiler that links.
+pub fn driver() -> String {
+    system_windows.variable("KS_CC").unwrap_or("clang".to_string())
+}
+
+pub fn link(io: BlockingIo, w: Whole, objects: List[String], o: Options, exe: Str) -> Result[(), String] {
     var words = List[String].new()
-    if keeps_debug { words.push("-g".to_string()) }
+    if o.pgo == Pgo.Train { words.push("-fprofile-generate".to_string()) }
+    if o.debug != 0 { words.push("-g".to_string()) }
     // The names of many objects can be longer than a command line.
     let list = f"{exe}.objects".to_string()
     if objects.len() > 1 {
@@ -37,14 +45,14 @@ pub fn link(io: BlockingIo, w: Whole, objects: List[String], dirs: List[String],
         if io.write_file(list.as_str(), lines.as_str()).is_err() { return Err(f"cannot write `{list}`".to_string()) }
         words.push(f"@{list}".to_string())
     } else { for path in objects { words.push(path.copy()) } }
-    for dir in dirs { words.push(f"-L{dir}".to_string()) }
+    for dir in o.dirs { words.push(f"-L{dir}".to_string()) }
     var all = libraries(w)
-    for lib in libs { if !all.iter().any(fn(other) => other == lib) { all.push(lib.copy()) } }
+    for lib in o.libs { if !all.iter().any(fn(other) => other == lib) { all.push(lib.copy()) } }
     for lib in all { words.push(f"-l{lib}".to_string()) }
     for word in system_windows.LINKED[..] { words.push(word.to_string()) }
     words.push("-o".to_string())
     words.push(exe.to_string())
-    let linker = system_windows.variable("KS_CC").unwrap_or("clang".to_string())
+    let linker = driver()
     let code = system_windows.run(linker.as_str(), words)
     if objects.len() > 1 { system_windows.remove(list.as_str()) }
     match code {

@@ -7,6 +7,7 @@
 use code.target
 use std.ffi.CString
 use std.ffi.cstr_to_string
+use std.time.Duration
 
 extern "C" fn LLVMParseCommandLineOptions(count: i32, args: **u8, about: *u8) -> ()
 extern "C" fn LLVMGetHostCPUName() -> *u8
@@ -23,6 +24,7 @@ extern "C" fn LLVMDisposeModule(module: *u8) -> ()
 extern "C" fn LLVMPrintModuleToString(module: *u8) -> *u8
 // `crates/ks_codegen/cpp`: the passes of LLVM and `ks-base-cases`, which C cannot add to them.
 extern "C" fn ks_run_passes(module: *u8, passes: *u8, machine: *u8, profile: *u8, trains: bool, stale: *u32) -> *u8
+extern "C" fn ks_merge_profiles(files: **u8, count: usize, out: *u8, bad: **u8) -> *u8
 extern "C" fn LLVMGetVersion(major: *u32, minor: *u32, patch: *u32) -> ()
 extern "C" fn LLVMTargetMachineEmitToFile(machine: *u8, module: *u8, path: *u8, kind: i32, error: **u8) -> i32
 
@@ -80,6 +82,39 @@ fn empty() -> List[*u8] {
     made
 }
 
+// Merges what several runs counted into the file `to`. Gives what went wrong, or nothing, and which files it could not read.
+pub fn merge_profiles(files: List[String], to: Str) -> (String, String) {
+    var texts = List[CString].new()
+    for file in files { texts.push(CString.from_str(file.as_str())) }
+    var all = List[*u8].new()
+    for text in texts { all.push(text.as_ptr()) }
+    let (out, bad) = (CString.from_str(to), empty())
+    // SAFETY: all texts live until the call is done.
+    unsafe {
+        let wrong = take(ks_merge_profiles(all.as_ptr(), all.len(), out.as_ptr(), bad.as_ptr()))
+        (wrong, take(bad[checked 0]))
+    }
+}
+
+// What to make of a module.
+pub type Job {
+    pub passes: Str,
+    // The file with the counts, or nothing. If the program counts, the one that it will write.
+    pub profile: String,
+    pub trains: bool,
+    // Gives the module as it is after the passes.
+    pub shows: bool,
+}
+
+pub type Object {
+    pub text: String,
+    // How many functions are not the same as in the profile.
+    pub stale: usize,
+    // How long LLVM read the text, and its passes took. The rest is the object file.
+    pub reading: Duration,
+    pub passes: Duration,
+}
+
 pub type Machine {
     machine: *u8,
 }
@@ -96,26 +131,31 @@ impl Machine {
         }
     }
 
-    // Runs the passes on a module and writes its object file. With `shows` it gives the module as it is after the passes. `checks` is for tests:
-    // a text with a mistake can end LLVM without a word.
-    pub fn make_object(self, text: Str, passes: Str, path: Str, checks: bool, shows: bool) -> Result[String, String] {
-        let (name, passes_text, path_text) = (CString.from_str("ks"), CString.from_str(passes), CString.from_str(path))
+    // Runs the passes on a module and writes its object file. LLVM checks the text first: one with a mistake
+    // can end it without a word.
+    pub fn make_object(self, io: BlockingIo, text: Str, job: Job, path: Str) -> Result[Object, String] {
+        let (name, passes_text, path_text) = (CString.from_str("ks"), CString.from_str(job.passes), CString.from_str(path))
+        let (profile, stale) = (CString.from_str(job.profile.as_str()), List[u32].filled(1, 0))
         let (made, error) = (empty(), empty())
         // SAFETY: all lives until the calls are done. The parser takes the buffer, and the module is in the context.
         unsafe {
+            let start = io.now()
             let context = LLVMContextCreate()
             let buffer = LLVMCreateMemoryBufferWithMemoryRangeCopy(text.as_ptr(), text.byte_len(), name.as_ptr())
             if LLVMParseIRInContext(context, buffer, made.as_ptr(), error.as_ptr()) != 0 { return Err(take(error[checked 0])) }
             let module = made[checked 0]
-            if checks && LLVMVerifyModule(module, RETURN_STATUS, error.as_ptr()) != 0 { return Err(take(error[checked 0])) }
-            let wrong = ks_run_passes(module, passes_text.as_ptr(), self.machine, Ptr[u8].null(), false, Ptr[u32].null())
+            if LLVMVerifyModule(module, RETURN_STATUS, error.as_ptr()) != 0 { return Err(take(error[checked 0])) }
+            let read = io.now()
+            let from = if job.profile.is_empty() { Ptr[u8].null() } else { profile.as_ptr() }
+            let wrong = ks_run_passes(module, passes_text.as_ptr(), self.machine, from, job.trains, stale.as_ptr())
             if !wrong.is_null() { return Err(take(wrong)) }
+            let done = io.now()
             // Writing the object changes the module.
-            let shown = if shows { take(LLVMPrintModuleToString(module)) } else { String.new() }
+            let shown = if job.shows { take(LLVMPrintModuleToString(module)) } else { String.new() }
             let failed = LLVMTargetMachineEmitToFile(self.machine, module, path_text.as_ptr(), OBJECT_FILE, error.as_ptr())
             LLVMDisposeModule(module)
             LLVMContextDispose(context)
-            if failed != 0 { Err(take(error[checked 0])) } else { Ok(shown) }
+            if failed != 0 { Err(take(error[checked 0])) } else { Ok(Object(text: shown, stale: stale[checked 0].to_usize(), reading: read.since(start), passes: done.since(read))) }
         }
     }
 }

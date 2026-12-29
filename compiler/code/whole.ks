@@ -56,7 +56,7 @@ pub type Target {
     pub can: Abilities,
     // The CPU is the one that the compiler runs on.
     pub is_host: bool,
-    // How large a module is, or 0 for the usual size, and one module for a program that is not large.
+    // How large a module is, or 0 for the usual size, and one module for a program that is not large. `modules.WHOLE` splits none.
     pub module_size: u32,
     pub overflow: Overflow,
     // Whether the program counts what it allocates and frees.

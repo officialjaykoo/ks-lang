@@ -8,6 +8,7 @@ extern "C" fn _spawnvp(mode: i32, program: *u8, args: **u8) -> isize
 extern "C" fn _exit(code: i32) -> ()
 extern "C" fn fflush(file: *u8) -> i32
 extern "C" fn _getpid() -> i32
+extern "C" fn _fullpath(made: *u8, path: *u8, size: usize) -> *u8
 extern "C" fn _setmode(file: i32, mode: i32) -> i32
 extern "C" fn _open(path: *u8, flags: i32, mode: i32) -> i32
 extern "C" fn _dup(file: i32) -> i32
@@ -146,6 +147,14 @@ pub fn own_path() -> String {
         let _ = GetModuleFileNameA(Ptr[u8].null(), made.as_ptr(), 4095)
         cstr_to_string(made.as_ptr())
     }
+}
+
+// The path from the root on, or the same one if the system does not know.
+pub fn full_path(path: Str) -> String {
+    let text = CString.from_str(path)
+    var made = List[u8].filled(4096, 0)
+    // SAFETY: the list has room for so many bytes, and its last one stays 0.
+    unsafe { if _fullpath(made.as_ptr(), text.as_ptr(), 4095).is_null() { path.to_string() } else { cstr_to_string(made.as_ptr()) } }
 }
 
 // With the last `\` or `/`.

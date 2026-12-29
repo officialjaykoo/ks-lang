@@ -4,11 +4,14 @@ use base.errors.Code
 use base.errors.Report
 use base.errors.Span
 use base.names.Names
+use base.sha256
 use check.heads.Sources
 use check.hidden
 use check.program
 use code.llvm
+use code.modules
 use code.target
+use code.whole.Overflow
 use code.whole.Target
 use code.whole.Whole
 use driver.links
@@ -16,10 +19,14 @@ use driver.objects
 use driver.objects.Wanted
 use driver.options.Command
 use driver.options.Options
+use driver.options.Pgo
 use driver.own_files.OwnFiles
+use driver.profile.Profile
 use driver.show
 use driver.show.Shown
 use driver.system_windows
+use driver.time_report
+use driver.time_report.Times
 use finish.middle.Middle
 use finish.waits.IN_STD
 use mir.program.Program
@@ -27,6 +34,7 @@ use parse.loader
 use parse.std_files
 use parse.tree.NONE
 use prove.unproven.What
+use std.time.Duration
 
 pub comptime let VERSION: Str = "0.0.1"
 
@@ -36,6 +44,7 @@ type Checked {
     middle: Middle,
     s: Sources,
     all: Names,
+    times: Times,
 }
 
 fn say(io: BlockingIo, errors: List[Shown], is_json: bool) {
@@ -59,6 +68,7 @@ fn shown(s: Sources, module: usize, report: Report) -> Shown {
 
 // Checks a program, where `changed` has other texts for some of its files. Without errors it gives the program.
 fn check_with(io: BlockingIo, o: Options, changed: Map[String, String], inout errors: List[Shown]) -> Option[Checked] {
+    let start = io.now()
     let own = OwnFiles.load()
     var all = Names.new()
     let std = std_files.parsed(target.IS_WINDOWS, &all, fn(name: Str) -> String => own.find(f"std/{name}".to_string().as_str()).unwrap())
@@ -72,9 +82,12 @@ fn check_with(io: BlockingIo, o: Options, changed: Map[String, String], inout er
         }
         return None
     }
+    let loaded = io.now()
     var checked_program = program.check_program(s, all)
+    let checked_at = io.now()
     hidden.add(&checked_program.heads, &checked_program.bodies, s)
     var p = Program.of(move checked_program, s)
+    let instances = io.now()
     var middle = Middle.new()
     // The pass `ks-base-cases` does them: `finish/base_cases.ks` made binary-trees 5% slower, and a tree of four 9%.
     middle.peels = false
@@ -84,7 +97,9 @@ fn check_with(io: BlockingIo, o: Options, changed: Map[String, String], inout er
         for of in reports { errors.push(shown(s, of.0, of.1)) }
         return None
     }
-    Some(Checked(p: p, middle: middle, s: s, all: all))
+    let none = Duration.from_nanos(0)
+    let times = Times(loading: loaded.since(start), checking: checked_at.since(loaded), instances: instances.since(checked_at), proofs: io.now().since(instances), linking: none, total: none, objects: none, threads: 1, modules: 1, kept: 0)
+    Some(Checked(p: p, middle: middle, s: s, all: all, times: times))
 }
 
 fn read_and_check(io: BlockingIo, o: Options, changed: Map[String, String], inout errors: List[Shown]) -> Option[Checked] {
@@ -196,31 +211,64 @@ type Compared {
     cases: usize,
 }
 
+// What stands for the program and the options that change its code, for `--pgo`.
+fn source_of(o: Options, s: Sources, target: Target) -> String {
+    var text = f"{o.debug} {target.cpu} {target.features} {o.counts} {o.sorts_plainly} {o.overflow == Overflow.Stop} {o.overflow == Overflow.StopInStd}".to_string()
+    for module in s.program.modules { text.write_format(f"\n{module.file.src.byte_len()} {module.file.src}") }
+    sha256.hex(text.as_bytes())
+}
+
 // Makes the program.
 fn compile(io: BlockingIo, o: Options, exe: Str) -> Result[List[Compared], String] {
     let (cpu, features) = target_of(o)?
     let can = target.abilities(cpu.as_str(), features.as_str())
+    let start = io.now()
     let found = check_all(io, o)?
-    // For tests: another size of a module, for each program.
-    let module_size = system_windows.variable("KSC_SPLIT").unwrap_or("0".to_string()).try_parse_usize().unwrap_or(0).wrapping_to_u32()
+    var times = found.times
+    // For tests: another size of a module, for each program, or one module with 0.
+    let module_size = match system_windows.variable("KSC_SPLIT") {
+        Some(size) => match size.try_parse_usize() {
+            Some(0) => modules.WHOLE,
+            Some(number) => number.wrapping_to_u32(),
+            None => 0,
+        },
+        None => 0,
+    }
     let tests = o.command == Command.Test
-    let whole = Whole.of(move found.p, move found.middle, move found.s, move found.all, Target(cpu: cpu, features: features, can: can, is_host: o.cpu.is_empty() || o.cpu.as_str() == "native", module_size: module_size, overflow: o.overflow, counts: o.counts, copies: system_windows.variable("KSC_NO_IN_PLACE").is_some(), sorts_plainly: o.sorts_plainly, is_named: o.emits_llvm || o.debug != 0, debug: o.debug, tests: tests))
+    let whole = Whole.of(move found.p, move found.middle, move found.s, move found.all, Target(cpu: cpu, features: features, can: can, is_host: o.cpu.is_empty() || o.cpu.as_str() == "native", module_size: module_size, overflow: o.overflow, counts: o.counts, copies: system_windows.variable("KSC_NO_IN_PLACE").is_some(), sorts_plainly: o.sorts_plainly, is_named: o.emits_llvm || o.debug != 0 || o.reports_time, debug: o.debug, tests: tests))
     if !tests && whole.main == NONE && o.libs.is_empty() {
         let hint = "a program starts at `fn main()`; `ksc check` and `ksc test` need none".to_string()
         say(io, placeless(o.file.as_str(), Code.E0004, f"undefined function `main` in {o.file}".to_string().as_str(), Some(hint)), o.is_json)
         return Err(String.new())
     }
     let ir = if o.emits_llvm { f"{links.without_ending(exe)}.ll".to_string() } else { String.new() }
-    let made = objects.make(io, whole, Wanted(exe: exe.to_string(), raw: o.raw.copy(), ir: ir))?
+    let profile = if o.pgo == Pgo.Off { Profile.off() } else { Profile.of(io, exe, o.pgo == Pgo.Train, source_of(o, whole.s, whole.options))? }
+    for warning in profile.warnings { io.eprintln(f"warning: {warning}".to_string().as_str()) }
+    let (is_warned, trains) = (!profile.warnings.is_empty(), profile.trains)
+    let before = io.now()
+    let wanted = Wanted(exe: exe.to_string(), raw: o.raw.copy(), ir: ir, profile: profile, reports_time: o.reports_time)
+    let made = objects.make(io, whole, wanted)?
+    times.objects = io.now().since(before)
+    if made.stale > 0 && !is_warned { io.eprintln(f"warning: {made.stale} functions do not match the profile and are optimized without it. Build with `--pgo=train` and run it again".to_string().as_str()) }
     if !made.open.is_empty() {
         objects.remove(made)
         var text = "no code yet for".to_string()
         for of in made.open { text.write_format(f"\n  {of}") }
         return Err(text)
     }
-    let linked = links.link(io, whole, made.paths, o.dirs, o.libs, o.debug != 0, exe)
+    if trains { wanted.profile.start(io)? }
+    let to_link = io.now()
+    let linked = links.link(io, whole, made.paths, o, exe)
     objects.remove(made)
     linked?
+    if o.reports_time {
+        times.linking = io.now().since(to_link)
+        times.total = io.now().since(start)
+        times.threads = made.threads
+        times.modules = made.paths.len()
+        times.kept = made.kept
+        io.eprint(time_report.text(o.file.as_str(), times, made.work).as_str())
+    }
     var compared = List[Compared].new()
     for of in whole.checks { compared.push(Compared(fast: of.fast_name.copy(), plain: of.plain_name.copy(), cases: of.cases.len())) }
     Ok(compared)
