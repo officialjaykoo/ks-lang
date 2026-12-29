@@ -17,6 +17,7 @@ use parse.files
 use parse.files.File
 use parse.tree.NONE
 use parse.tree.Part
+use prove.prover.Goal
 use type_text.Reader
 
 // The name of a function: `kernel PATH of NAME` and `join PATH of NAME` for a `par for`, whose numbers are those of the kernels that it is in and
@@ -42,6 +43,25 @@ fn push_path(p: Program, inner: u32, inout buf: String) {
     var number = 0u32
     for i in 0..of.number { if p.inner(inner - 2 * (of.number - i)).node != NONE { number += 1 } }
     buf.write_format(f"{number}")
+}
+
+// Where a node of the body is in the source.
+fn span_of(reader: Reader, file: File, part: Part, start: u64, b: Body, id: u32) -> (u64, u64) {
+    let node = if id == NONE { hir.Node(op: hir.Op.Unit, a: 0, b: 0, ty: 0, first: NONE, last: NONE) } else { b.node(id) }
+    // The methods of tuples and what drops a value are written nowhere.
+    if node.first == NONE { return (0, 0) }
+    let at = file.span(part, node.first, node.last, reader.all)
+    (start + at.start.to_u64(), start + at.end.to_u64())
+}
+
+// `goals NAME`, and for each goal of the prover where it is, what it is, which index of the instruction, and whether it is proven.
+pub fn push_goals(reader: Reader, file: File, part: Part, start: u64, b: Body, l: Lists, u: Unit, name: Str, all: Slice[Goal], inout buf: String) {
+    buf.write_format(f"goals {name}")
+    for of in all {
+        let span = span_of(reader, file, part, start, b, l.instruction(u, of.ins).node)
+        buf.write_format(f"\t{span.0} {span.1} {of.kind} {of.number} {if of.is_proven { 1 } else { 0 }}")
+    }
+    buf.push('\n')
 }
 
 pub fn push(reader: Reader, p: Program, file: File, part: Part, start: u64, b: Body, l: Lists, u: Unit, inout buf: String) {
@@ -85,12 +105,7 @@ pub fn push(reader: Reader, p: Program, file: File, part: Part, start: u64, b: B
             let ins = l.instruction(u, k)
             buf.write_format(f"\t{ins.op} {ins.flags} {ins.a} ")
             if ins.op == Op.CallBuiltin || ins.op == Op.Simd { buf.push_str(reader.all.name(ins.b)) } else { buf.write_format(f"{ins.b}") }
-            let node = if ins.node == NONE { hir.Node(op: hir.Op.Unit, a: 0, b: 0, ty: 0, first: NONE, last: NONE) } else { b.node(ins.node) }
-            // The methods of tuples and what drops a value are written nowhere.
-            let span = if node.first == NONE { (0u64, 0u64) } else {
-                let at = file.span(part, node.first, node.last, reader.all)
-                (start + at.start.to_u64(), start + at.end.to_u64())
-            }
+            let span = span_of(reader, file, part, start, b, ins.node)
             buf.write_format(f" {ins.c} {span.0} {span.1}")
         }
     }

@@ -72,7 +72,8 @@ impl<'a> Facts<'a> {
         let live = self.live(body, cfg);
         let merged = self.merged(body, cfg, &live);
         let mut out: Vec<Vec<(usize, Arc<State>)>> = vec![Vec::new(); body.blocks.len()];
-        let steps = self.steps(body, cfg);
+        let level = self.locals.cx.level;
+        let steps = if level >= 14 { self.steps(body, cfg) } else { vec![Vec::new(); body.blocks.len()] };
         let rings = self.rings(body, cfg, &steps);
         // Every cycle has a block that is entered from one that comes later, or from itself.
         let mut place = vec![0; body.blocks.len()];
@@ -132,7 +133,7 @@ impl<'a> Facts<'a> {
         // What was dropped to get here may follow from what is left. All of that holds, so anything
         // that it says about the next block does too.
         let mut again = vec![false; body.blocks.len()];
-        for &b in &cfg.order {
+        for &b in cfg.order.iter().filter(|_| level >= 14) {
             let Some(state) = &mut at_entry[b] else { continue };
             // The blocks before it mostly still say the same.
             let is_new = b != 0 && cfg.preds[b].iter().any(|&p| again[p]);

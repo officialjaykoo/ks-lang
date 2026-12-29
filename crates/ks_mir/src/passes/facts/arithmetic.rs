@@ -353,7 +353,7 @@ impl<'a> Facts<'a> {
                 follow(lhs, v, v, state);
                 follow(rhs, v, v, state);
             }
-            Rvalue::AtMost { terms, max } => {
+            Rvalue::AtMost { terms, max } if self.locals.cx.level >= 13 => {
                 let Some(yes) = self.sum_at_most(terms, *max) else { return };
                 let no = Fact::new(yes.terms.iter().map(|(t, factor)| (t.clone(), -factor)), -yes.max - 1);
                 learn(true, yes, Because::Flag(Vec::new()), state);

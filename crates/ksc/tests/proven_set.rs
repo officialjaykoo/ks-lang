@@ -25,6 +25,19 @@ const CASES: &[(&str, &str)] = &[
     ("par_for_end", "assert(a <= xs.len())\n NOISE\n let z = par for j in 0..a reduce(+: 0) { xs[j] }\n s = s + z\n NOISE"),
 ];
 
+/// A check before a call that is always true goes, and the call then has to prove the same without it.
+#[test]
+fn a_checked_call_after_a_search_compiles() {
+    let file = std::env::temp_dir().join(format!("ks_search_{}.ks", std::process::id()));
+    let code = "fn add(x: i64, inout all: List[i64]) {\n var (low, high) = (0usize, all.len())\n while low < high {\n let middle = low + (high - low) / 2\n \
+                if all[checked middle] < x { low = middle + 1 } else { high = middle }\n }\n all.insert(checked low, x)\n}\n\
+                fn main() {\n var all = List[i64].new()\n for x in [5, 1, 9][..] { add(x, &all) }\n assert(all[checked 0] == 1 && all[checked 2] == 9)\n}\n";
+    std::fs::write(&file, code).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_ksc")).args(["run", file.to_str().unwrap()]).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let _ = std::fs::remove_file(&file);
+}
+
 /// Loops, products and comparisons with the numbers of the case, `copies` times.
 fn noise(copies: usize, next: &mut usize) -> String {
     let mut out = String::new();

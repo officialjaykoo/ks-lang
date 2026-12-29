@@ -114,7 +114,7 @@ impl<'a> Facts<'a> {
                 self.flags[f.0 as usize] = true;
             }
         }
-        let groups = self.find_repeats(body);
+        let groups = if self.locals.cx.level >= 13 { self.find_repeats(body) } else { Vec::new() };
         let mut changed = true;
         while changed {
             changed = false;
@@ -228,7 +228,8 @@ impl<'a> Facts<'a> {
                 }
                 match rv {
                     Rvalue::BinaryOp { op, lhs, rhs, .. } if is_comparison(*op) => {
-                        if self.flags[dst.local.0 as usize] {
+                        // A check before a call may be gone, and the call still needs what it said.
+                        if self.flags[dst.local.0 as usize] || body.call_checks.contains_key(&dst.local) {
                             compared.push((terms(lhs), terms(rhs)));
                         }
                     }

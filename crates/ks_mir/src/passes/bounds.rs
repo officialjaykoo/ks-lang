@@ -418,6 +418,9 @@ impl Prover<'_> {
     /// Steps that add up to `goal`. Takes one term after the other, and uses a fact that has it.
     /// With `latest`, products first, and then the locals from the last to the first.
     fn search(&self, goal: &Fact, latest: bool, fuel: usize) -> Option<Vec<Step>> {
+        if self.facts.locals.cx.level < 15 {
+            return (goal.terms.is_empty() && goal.max >= 0).then(Vec::new);
+        }
         // The passes ask for the same sums again and again.
         let key = (goal.terms.clone(), goal.max);
         if let Some(steps) = self.facts.found.borrow().get(&key).filter(|steps| steps.iter().all(|s| holds(s, self.facts, self.state))) {
@@ -822,8 +825,10 @@ pub(super) fn has_goals(body: &MirBody, cx: Cx<'_>) -> bool {
 /// Drops the checks that facts prove, and records the proofs. Returns the calls that lack what
 /// their callee requires.
 pub fn drop_checks<'a>(body: &mut MirBody, cx: Cx<'a>) -> Vec<Unproven<'a>> {
-    drop_call_checks(body, cx);
-    let has_calls = has_required(body, cx);
+    if cx.level >= 16 {
+        drop_call_checks(body, cx);
+    }
+    let has_calls = cx.level >= 16 && has_required(body, cx);
     let has_ranges = has_range(body, |why| why.is_none());
     let has_divisors = has_divisor(body, false);
     if !has_calls && !has_ranges && !has_divisors && !has_index(body, |e| matches!(e, PlaceElem::Index(_))) {
@@ -834,7 +839,7 @@ pub fn drop_checks<'a>(body: &mut MirBody, cx: Cx<'a>) -> Vec<Unproven<'a>> {
     // One entry for each checked index that can run, in the order of `for_each_index`.
     let mut proofs = Vec::new();
     {
-        let views = views(body, &cfg, &facts);
+        let views = if cx.level > 16 { views(body, &cfg, &facts) } else { Vec::new() };
         for_each_index(body, &facts, &|_| true, &mut |at, place, i, state| {
             if !matches!(place.projection[i], PlaceElem::Index(_)) {
                 return;

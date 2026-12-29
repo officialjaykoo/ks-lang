@@ -2,6 +2,9 @@
 
     python bench/mir/run.py compare     lowers all right programs in KS, puts the functions into the MIR of Rust, and runs the Rust prover
                                         on both: each access, division and `requires` has to be proven, checked or missing on both sides
+                                        Then the prover of KS on each function against that of Rust on the same one, with only what the jobs of
+                                        ks-mir.md that are done have (`LEVEL` in main.rs). *Missing* is what KS should prove, *early* and *extra* what Rust proves only
+                                        with more or not at all, and *later* waits for a job. `mir-later.txt` has those
     python bench/mir/run.py programs    makes the programs of `programs/` with the functions of KS and with those of Rust, by way of the
                                         Rust code generation, and compares what they print
     python bench/mir/run.py time        milliseconds on one thread to lower those functions of `new.ks` with all of `compiler/` that KS can
@@ -67,7 +70,7 @@ def inputs_of():
 def compare():
     build()
     failures, reasons, total, shared = 0, Counter(), Counter(), [0] * 4
-    with open(os.path.join(parser.OUT, 'mir.txt'), 'w', encoding='utf-8') as log, open(os.path.join(parser.OUT, 'mir-summaries.txt'), 'w', encoding='utf-8') as differ:
+    with open(os.path.join(parser.OUT, 'mir.txt'), 'w', encoding='utf-8') as log, open(os.path.join(parser.OUT, 'mir-summaries.txt'), 'w', encoding='utf-8') as differ, open(os.path.join(parser.OUT, 'mir-later.txt'), 'w', encoding='utf-8') as proofs:
         for name, texts in inputs_of().items():
             pack = parser.pack_file('mir', texts)
             text = parser.dump('mir-ks', pack, 'lower')
@@ -93,6 +96,16 @@ def compare():
                     count['goals'] += int(what)
                 elif kind == 'facts':
                     count['answers'] += int(what)
+                elif kind == 'prover':
+                    done, all_of = what.split()
+                    # In these programs, what the prover has to find is in functions with `yes_`, and what it must not find in ones with `no_`.
+                    if path.startswith('bench/mir/programs/prove_') and ('::yes_' in of and done != all_of or '::no_' in of and done != '0'):
+                        failures += 1
+                        print(f'{path}\tprover\t{of}: {done} of {all_of} proven', file=log)
+                    count['proven'] += int(done)
+                    count['to prove'] += int(all_of)
+                elif kind.startswith('later-'):
+                    print(f'{path}\t{line}', file=proofs)
                 elif kind in ('less', 'more'):
                     print(f'{path}\t{line}', file=differ)
                 elif kind == 'open':
@@ -101,8 +114,12 @@ def compare():
                     failures += 1
                     print(f'{path}\t{line}', file=log)
             total += count
+            late = ', '.join(f'{count[k]:,} in job {k[6:]}' for k in sorted(count) if k.startswith('later-'))
+            print(f'{name}, prover: {count["proven"]:,} of {count["to prove"]:,} proven, later: {late or "none"}; ' + ', '.join(f'{count[k]:,} {k}' for k in ('missing', 'early', 'extra')) + f', {sum(n for k, n in count.items() if k.startswith("alone")):,} alone')
             print(f'{name}: {show(count)}', flush=True)
     print(f'all: {show(total)}')
+    late = ', '.join(f'{total[k]:,} in job {k[6:]}' for k in sorted(total) if k.startswith('later-'))
+    print(f'all, prover: {total["proven"]:,} of {total["to prove"]:,} proven, later: {late}; ' + ', '.join(f'{total[k]:,} {k}' for k in ('missing', 'early', 'extra')))
     print('open: ' + ', '.join(f'{n:,} {why}' for why, n in reasons.most_common()))
     print(f'{shared[0]:,} of {shared[1]:,} functions share the code of another instance: {shared[2]:,} instructions, and {shared[3]:,} without that')
     if failures:

@@ -316,6 +316,16 @@ impl Lists {
     }
 
     // The numbers of a list `[n, numbers]`.
+    // The `number`th block that goes on to `of`.
+    pub fn pred(self, u: Unit, of: Block, number: u32) -> u32 {
+        self.preds[checked (u.preds.first + of.preds + number).to_usize()]
+    }
+
+    // All lists of the unit, for `target`.
+    pub fn extra_of(self, u: Unit) -> Slice[u32] {
+        self.extra[checked u.extra.first.to_usize()..u.extra.first.to_usize() + u.extra.count.to_usize()]
+    }
+
     pub fn list(self, u: Unit, at: u32) -> Slice[u32] {
         let first = u.extra.at(at)
         let count = self.extra[checked first].to_usize()

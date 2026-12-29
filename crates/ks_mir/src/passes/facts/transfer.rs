@@ -98,7 +98,9 @@ impl<'a> Facts<'a> {
         {
             state.learn(goal, Source::Index(BasicBlockId(block as u32)));
         }
-        let next = self.next_value(block, s, state);
+        // What needs arithmetic, see `Cx::level`.
+        let has_arithmetic = self.locals.cx.level >= 13;
+        let next = if has_arithmetic { self.next_value(block, s, state) } else { Vec::new() };
         self.locals.statement_changes(s, &mut |c| self.forget(&c, state));
         for (fact, source) in next {
             state.learn(fact, source);
@@ -135,6 +137,7 @@ impl<'a> Facts<'a> {
                 Rvalue::ContainerLen(p) => {
                     container(p.local, &p.projection).and_then(|c| self.len(c)).map(|t| (Some(t), 0))
                 }
+                Rvalue::Select { .. } | Rvalue::BinaryOp { .. } | Rvalue::UnaryOp { .. } | Rvalue::Cast { .. } if !has_arithmetic => None,
                 // If the condition is known, it is one of the two.
                 Rvalue::Select { cond, on_true, on_false } => {
                     let never = |value: bool| whole_local(cond).is_some_and(|flag| self.never(flag, value, state));
@@ -248,7 +251,7 @@ impl<'a> Facts<'a> {
 
     /// Learns what sums and differences are now that something shows that they did not wrap.
     fn settle(&self, block: usize, state: &mut State) {
-        if state.open.is_empty() {
+        if state.open.is_empty() || self.locals.cx.level < 13 {
             return;
         }
         for (x, open) in state.open.clone() {
@@ -321,7 +324,7 @@ impl<'a> Facts<'a> {
             {
                 self.learn_equal(&(Some(x), 0), &(Some(len), 0), block, &mut state);
             }
-            if let Some((d, op, lhs, rhs)) = self.bit_op(t)
+            if let Some((d, op, lhs, rhs)) = self.bit_op(t).filter(|_| self.locals.cx.level >= 13)
                 && let Some(x) = self.local(d.local)
                 && [lhs, rhs].iter().all(|op| whole_local(op) != Some(d.local))
             {

@@ -33,7 +33,7 @@ pub comptime let CONST: u32 = 42
 pub comptime let LAST_RESERVED: u32 = 49
 
 // And names that the parser looks for, and from `std` on the type checker.
-comptime let KNOWN: Array[Str, 361] = [
+comptime let KNOWN: Array[Str, 363] = [
     "_", "str", "mut", "Sendable", "Sync",
     "bool", "char", "i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize", "f32", "f64",
     "checked", "requires", "width", "grain", "reduce", "min", "max", "fast_math", "relaxed",
@@ -77,6 +77,7 @@ comptime let KNOWN: Array[Str, 361] = [
     "__task_park", "__block_on", "__group_new", "__group_wait", "__par_for", "__par_reduce", "__jobs_new", "__task_new", "__task_start",
     "__cell_new", "__cell_done", "__cell_give",
     "__ptr_alloc", "__ptr_realloc", "__ptr_dealloc", "__ptr_drop_in_place", "__ptr_copy_nonoverlapping", "__mem_alloc", "__mem_dealloc", "owns_memory", "__mem_drop_in_place",
+    "__slice_from_parts", "__slice_mut_from_parts",
 ]
 
 // The methods that turn one number into another, behind them: each of these for `char` and the types from `i8` to `f64`.
@@ -88,8 +89,8 @@ pub comptime let TOL: u32 = 381
 // Std declares this C function on Windows only.
 pub comptime let ERRNO: u32 = 382
 pub comptime let POOL_SET_THREADS: u32 = 383
-pub comptime let FIRST_CAST: u32 = 411
-pub comptime let LAST_CAST: u32 = 470
+pub comptime let FIRST_CAST: u32 = 413
+pub comptime let LAST_CAST: u32 = 472
 pub comptime let UNDERSCORE: u32 = 50
 pub comptime let STR: u32 = 51
 pub comptime let MUT: u32 = 52
@@ -405,6 +406,8 @@ pub comptime let MEM_ALLOC: u32 = 407
 pub comptime let MEM_DEALLOC: u32 = 408
 pub comptime let OWNS_MEMORY: u32 = 409
 pub comptime let MEM_DROP_IN_PLACE: u32 = 410
+pub comptime let SLICE_FROM_PARTS: u32 = 411
+pub comptime let SLICE_MUT_FROM_PARTS: u32 = 412
 pub comptime let CHARS: u32 = 318
 pub comptime let LINES: u32 = 319
 pub comptime let SPLIT: u32 = 320
@@ -663,7 +666,7 @@ fn test_names() {
     assert(names.name(PUSH_STR) == "push_str" && names.name(HASH_METHOD) == "hash" && names.name(VARIANT_OF) == "__variant_of")
     assert(names.name(TO_STRING) == "to_string" && names.name(LINE_END) == "__line_end" && names.name(FMT_PAD) == "__fmt_pad_in_place" && names.name(SPLIT) == "Split")
     assert(names.name(RC) == "Rc" && names.name(PUSH_HANDLE) == "__push_handle" && names.name(REGION_RESET) == "__reset" && names.name(CHUNKS_MUT) == "chunks_mut" && names.name(COLLECT_ARGS) == "__collect_args" && names.name(GET_MUT) == "get_mut" && names.name(SPAWN) == "spawn" && names.name(ALLOC) == "alloc")
-    assert(names.name(SPLAT) == "splat" && names.name(TO_BITMASK) == "to_bitmask" && names.name(SORT_BY_KEY) == "sort_by_key" && names.name(SOA_GATHER_COL) == "__soa_gather_col" && names.name(USES_CANCEL) == "__uses_cancel" && names.name(PAR_FOR) == "__par_for" && names.name(CELL_GIVE) == "__cell_give" && names.name(MEM_DEALLOC) == "__mem_dealloc" && names.name(OWNS_MEMORY) == "owns_memory" && names.name(MEM_DROP_IN_PLACE) == "__mem_drop_in_place")
+    assert(names.name(SPLAT) == "splat" && names.name(TO_BITMASK) == "to_bitmask" && names.name(SORT_BY_KEY) == "sort_by_key" && names.name(SOA_GATHER_COL) == "__soa_gather_col" && names.name(USES_CANCEL) == "__uses_cancel" && names.name(PAR_FOR) == "__par_for" && names.name(CELL_GIVE) == "__cell_give" && names.name(MEM_DEALLOC) == "__mem_dealloc" && names.name(OWNS_MEMORY) == "owns_memory" && names.name(MEM_DROP_IN_PLACE) == "__mem_drop_in_place" && names.name(SLICE_FROM_PARTS) == "__slice_from_parts" && names.name(SLICE_MUT_FROM_PARTS) == "__slice_mut_from_parts")
     let text = "a abcdefghijklmnop abcdefghijklmnopq abcdefghijklmnopr abcdefghijklmnopqrstuvwxyz0123456789_ABCDEFG a"
     var at = 0usize
     var ids = List[u32].new()

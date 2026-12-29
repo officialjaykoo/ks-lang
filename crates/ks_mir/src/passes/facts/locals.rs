@@ -75,7 +75,7 @@ impl Change {
 /// What does not depend on the point in the body: which locals can be followed, and what a
 /// statement changes.
 pub struct Locals<'a> {
-    pub(super) cx: Cx<'a>,
+    pub(in crate::passes) cx: Cx<'a>,
     /// `usize` or `u64`.
     is_usize: Vec<bool>,
     /// The smallest and the largest number in the local, if it is one that can be followed.

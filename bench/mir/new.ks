@@ -1,7 +1,7 @@
 // The KS side of `run.py`, which puts this next to the sources of `compiler/`.
 //
 //     new lower PACK    the MIR of each program: `== PATH`, then for each function `fn NAME` with the lines of `mir_text.ks`, `open NAME`
-//                       with a tab and the reason, or `same NAME` if it is as in the last program that has it. `unchecked` if sema leaves something open
+//                       with a tab and the reason, `goals NAME` with what the prover finds, or `same NAME` if it is as in the last program that has it. `unchecked` if sema leaves something open
 //     new time FILE     seven times: milliseconds to lower this program, and how often that asks for memory. Then how many
 //                       functions these are, how many are open and not in the time, and how many instructions they have
 
@@ -28,6 +28,9 @@ use mir.summaries.Walk
 use mir.verify
 use mir_text
 use same_unit
+use prove.promises.Promises
+use prove.prover.Goal
+use prove.prover.Prover
 use parse.loader
 use parse.std_files
 use parse.std_files.StdFile
@@ -76,7 +79,7 @@ fn push_summary(s: Summaries, made: Made, unit: u32, name: Str, inout buf: Strin
     buf.push('\n')
 }
 
-fn push_program(inout reader: Reader, move p: Program, s: Sources, inout l: Lowering, inout made: Made, inout alone: Made, inout known: Map[String, String], inout buf: String) {
+fn push_program(inout reader: Reader, move p: Program, s: Sources, inout l: Lowering, inout made: Made, inout alone: Made, inout known: Map[String, String], inout prover: Prover, inout buf: String) {
     made.clear()
     made.lower(p, s, &l, true)
     made.lower_drops(p, &l)
@@ -97,6 +100,17 @@ let is_same = alone.units.len() == made.units.len() && alone.open.len() == made.
             Some(wrong) => { wrongs[checked i] = wrong.to_string() }
             None => {}
         }
+    }
+    // What the prover finds, and where that of each unit ends.
+    let promises = Promises.of(p, s, reader.all)
+    var goals = List[Goal].new()
+    var ends = List[usize].new()
+    for (i, u) in made.units.iter().enumerate() {
+        if wrongs[checked i].is_empty() {
+            prover.prove_unit(p, s, made.lists, u, summaries, promises)
+            for of in prover.goals { goals.push(move of) }
+        }
+        ends.push(goals.len())
     }
     var rest = p
     swap(&reader.heads, &rest.checked_program.heads)
@@ -129,12 +143,14 @@ let is_same = alone.units.len() == made.units.len() && alone.open.len() == made.
         var name = String.new()
         push_name(reader, rest, u, &name)
         push_summary(summaries, made, i.wrapping_to_u32(), name.as_str(), &buf)
+        let found = goals[checked (if i == 0 { 0 } else { ends[checked i - 1] })..ends[checked i]]
         var text = String.new()
         if u.body == NONE {
             let no_body = Body.new(NONE)
             mir_text.push(reader, rest, s.file(0), tree.Part(token: 0, nodes: 0, node_count: 0, extra: 0, extra_count: 0, inner: 0, members: 0, close: 0), 0, no_body, made.lists, u, &text)
         } else {
             let at = reader.heads.spot(s, rest.checked_program.bodies.bodies[checked u.body.to_usize()].row)
+            mir_text.push_goals(reader, s.file(at.which), at.part, type_text.start_of(s, at.which), rest.nodes_of(u.body, u.inner), made.lists, u, name.as_str(), found, &buf)
             mir_text.push(reader, rest, s.file(at.which), at.part, type_text.start_of(s, at.which), rest.nodes_of(u.body, u.inner), made.lists, u, &text)
         }
         let is_same = match known.get(name.as_str()) {
@@ -221,6 +237,7 @@ fn main() {
     var l = Lowering.new()
     var (made, alone) = (Made.new(), Made.new())
     var known = Map[String, String].new()
+    var prover = Prover.new()
     var buf = String.new()
     for input in read_files(io, args[2].as_str()).unwrap().into_iter() {
         buf.clear()
@@ -234,7 +251,7 @@ fn main() {
         if checked_program.bodies.states.iter().any(fn(state) => state == BodyState.Open) { buf.push_str("unchecked\n") }
         let p = Program.of(move checked_program, s)
         swap(&reader.all, &all)
-        push_program(&reader, move p, s, &l, &made, &alone, &known, &buf)
+        push_program(&reader, move p, s, &l, &made, &alone, &known, &prover, &buf)
         swap(&reader.all, &all)
         io.print(buf.as_str())
     }

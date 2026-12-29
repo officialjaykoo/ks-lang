@@ -1,0 +1,327 @@
+// Follows the facts through the blocks of a function until nothing changes, and proves what they say.
+
+use mir.form
+use mir.form.Ins
+use mir.form.Lists
+use mir.form.Op
+use mir.form.Step
+use mir.form.Unit
+use mir.program.Program
+use mir.summaries.Summaries
+use check.heads.Sources
+use parse.tree.NONE
+use prove.locals
+use prove.places
+use prove.promises.Promises
+use prove.proofs
+use prove.proofs.Why
+use prove.prover.Goal
+use prove.prover.GoalKind
+use prove.prover.Prover
+use prove.state
+use prove.terms
+use prove.terms.Fact
+use prove.used
+
+// Where ways meet, only sums of so many terms are looked for.
+comptime let MAX_MERGED_TERMS: usize = 3
+
+// Whether the function has anything to prove.
+fn has_goals(l: locals.Locals, m: Lists, u: Unit) -> bool {
+    for i in 0..u.paths.count {
+        let step = m.path(u, i).step
+        if step == Step.Index || step == Step.CheckedIndex { return true }
+    }
+    for i in 0..u.ins.count {
+        let ins = m.instruction(u, i)
+        if ((ins.op == Op.Slice || ins.op == Op.Load || ins.op == Op.Store) && ins.flags & form.IS_SURE == 0) || used.divisor(l, m, u, ins) != NONE { return true }
+    }
+    false
+}
+
+impl Prover {
+    // Finds the goals of a function, and which of them hold.
+    pub fn prove_unit(inout self, p: Program, src: Sources, m: Lists, u: Unit, s: Summaries, all: Promises) {
+        self.clear()
+        self.l.start(p, src, m, u, all, &self.t)
+        if !has_goals(self.l, m, u) { return }
+        self.find_used(m, u)
+        self.find_indices(p, m, u)
+        self.find_live(m, u)
+        if !self.solve(p, m, u, s) {
+            // Nothing is known anywhere.
+            self.now.clear()
+            let nothing = self.store.save(self.now)
+            for b in 0..u.blocks.count.to_usize() { self.at_entry[checked b] = nothing }
+        }
+        for b in 0..u.blocks.count { self.look_for_goals(p, m, u, s, b) }
+    }
+
+    // For a block where ways meet, the numbers that got their value on these, in `merged`.
+    fn find_merged(inout self, m: Lists, u: Unit, block: u32) {
+        self.merged.clear()
+        let of = m.block(u, block)
+        if of.pred_count < 2 { return }
+        self.look_at(u, block)
+        for k in 0..of.pred_count {
+            let before = m.block(u, m.pred(u, of, k))
+            for i in before.first..before.end {
+                let ins = m.instruction(u, i)
+                let to = places.result(ins)
+                if to == NONE || form.is_call(ins.op) || m.place(u, to).path != 0 { continue }
+                let local = m.place(u, to).local
+                if !self.l.has(local, locals.VARIES) || !self.live.has(local) { continue }
+                let term = self.local_term(local)
+                if term == NONE || self.merged.iter().any(fn(x) => x == term) { continue }
+                if self.t.is_signed(term) {
+                    let is_zero = self.t.term(terms.IS_ZERO, local, 0)
+                    self.merged.push(is_zero)
+                }
+                self.merged.push(term)
+            }
+        }
+    }
+
+    // Where the states in `ways` meet, only what all of them say stays. If one says something about a number in `merged` that follows from
+    // the facts of another, the other learns it.
+    fn agree(inout self, p: Program) {
+        self.said.clear()
+        for k in 0..self.ways.len() {
+            let facts = self.store.facts_of(self.ways[checked k])
+            for of in facts {
+                if self.t.parts_of(of.sum).len() > MAX_MERGED_TERMS { continue }
+                var is_about = false
+                for part in self.t.parts_of(of.sum) { for term in self.merged { if part.term == term { is_about = true } } }
+                if !is_about { continue }
+                var is_everywhere = true
+                for way in self.ways {
+                    if !state.find(self.t, self.store.facts_of(way), of.sum).1 {
+                        is_everywhere = false
+                        break
+                    }
+                }
+                if is_everywhere { continue }
+                var (low, high) = (0usize, self.said.len())
+                while low < high {
+                    let middle = low + (high - low) / 2
+                    if self.t.compare(self.said[checked middle].sum, of.sum) < 0 { low = middle + 1 } else { high = middle }
+                }
+                if low < self.said.len() && self.said[checked low].sum == of.sum {
+                    if of.max > self.said[checked low].max { self.said[checked low].max = of.max }
+                } else {
+                    self.said.insert(checked low, Fact(sum: of.sum, max: of.max))
+                }
+            }
+        }
+        if self.said.is_empty() { return }
+        for k in 0..self.ways.len() {
+            self.store.load(self.ways[checked k], &self.now)
+            self.agreed.clear()
+            // The simple ones are all looked for, so that no other fact takes the place of one.
+            var others = 0usize
+            for i in 0..self.said.len() {
+                let of = self.said[checked i]
+                if state.find(self.t, self.now.facts[..], of.sum).1 { continue }
+                if !self.t.is_simple(of.sum) {
+                    others += 1
+                    if others > state.MAX_SUMS { continue }
+                }
+                self.look_weaker(p, of)
+            }
+            if self.agreed.is_empty() { continue }
+            for i in 0..self.agreed.len() {
+                let (fact, reason) = self.agreed[checked i]
+                self.learn(fact, reason)
+            }
+            self.ways[checked k] = self.store.save(self.now)
+        }
+    }
+
+    // Often it is only known to be less, or not more. The weakest first: most fail there. An upper bound is mostly there to show that a sum
+    // with it does not wrap. The last one that holds goes to `agreed`.
+    fn look_weaker(inout self, p: Program, of: Fact) {
+        let parts = self.t.parts_of(of.sum)
+        let is_bound = parts.len() == 1 && parts[checked 0].factor == 1 && !self.t.is_signed(parts[checked 0].term)
+        var found: Option[(Fact, u32)] = None
+        for max in [9223372036854775807i128, 0, -1, of.max][..] {
+            if max < of.max || (max == 9223372036854775807i128 && max != of.max && !is_bound) { continue }
+            let goal = Fact(sum: of.sum, max: max)
+            let first = self.why.found.len()
+            if !self.prove(p, goal) { break }
+            let reason = self.why.reason(Why.Sum, 0, first)
+            found = Some((goal, reason))
+        }
+        match found {
+            Some(new) => self.agreed.push(move new),
+            None => {}
+        }
+    }
+
+    // What holds at the start of the block, in `now`. The states at the end of the ways to it are in `outs`.
+    fn enter(inout self, p: Program, m: Lists, u: Unit, block: u32, is_start: bool) {
+        if block == 0 { return self.now.clear() }
+        self.ways.clear()
+        let of = m.block(u, block)
+        let extra = m.extra_of(u)
+        for k in 0..of.pred_count {
+            let before = m.pred(u, of, k)
+            let last = m.instruction(u, m.block(u, before).end - 1)
+            for i in 0..form.target_count(extra, last) {
+                if form.target(extra, last, i) != block { continue }
+                let out = self.outs[checked (self.starts[checked before.to_usize()] + i).to_usize()]
+                if out != NONE && (self.ways.is_empty() || self.ways[checked self.ways.len() - 1] != out) { self.ways.push(out) }
+            }
+        }
+        if self.ways.len() > 1 && !is_start {
+            self.find_merged(m, u, block)
+            if !self.merged.is_empty() { self.agree(p) }
+        }
+        if self.ways.len() == 1 { self.store.load(self.ways[checked 0], &self.now) } else { self.now.join(self.t, self.store, self.ways) }
+    }
+
+    // Finds `at_entry`. False if that takes too much work.
+    fn solve(inout self, p: Program, m: Lists, u: Unit, s: Summaries) -> bool {
+        self.starts.clear()
+        self.outs.clear()
+        self.todo.clear()
+        self.at_entry.clear()
+        let extra = m.extra_of(u)
+        for b in 0..u.blocks.count {
+            self.starts.push(self.outs.len().wrapping_to_u32())
+            for _ in 0..form.target_count(extra, m.instruction(u, m.block(u, b).end - 1)) { self.outs.push(NONE) }
+            self.todo.push(b == 0)
+            self.at_entry.push(NONE)
+        }
+        // The first one that is left, so that a loop is done before the blocks after it.
+        var b = 0u32
+        while b < u.blocks.count {
+            if !self.todo[checked b.to_usize()] {
+                b += 1
+                continue
+            }
+            if self.work == 0 { return false }
+            self.todo[checked b.to_usize()] = false
+            // Every circle has a block that is entered from one that comes later, or from itself.
+            let of = m.block(u, b)
+            var is_start = false
+            for k in 0..of.pred_count { if m.pred(u, of, k) >= b { is_start = true } }
+            self.enter(p, m, u, b, is_start)
+            let old = self.at_entry[checked b.to_usize()]
+            if old != NONE {
+                let new = self.store.save(self.now)
+                if !self.now.shrink(self.t, self.store, old, new, is_start) {
+                    b += 1
+                    continue
+                }
+            }
+            let entry = self.store.save(self.now)
+            self.at_entry[checked b.to_usize()] = entry
+            self.leave(p, m, u, s, b)
+            // A block before this one may be left again.
+            var next = b + 1
+            for i in 0..form.target_count(extra, m.instruction(u, of.end - 1)) {
+                let to = form.target(extra, m.instruction(u, of.end - 1), i)
+                self.todo[checked to.to_usize()] = true
+                if to < next { next = to }
+            }
+            b = next
+        }
+        self.work != 0
+    }
+
+    // From `now` at the start of a block to the states on the ways out of it.
+    fn leave(inout self, p: Program, m: Lists, u: Unit, s: Summaries, block: u32) {
+        let of = m.block(u, block)
+        for i in of.first..of.end {
+            self.spend(self.now.size())
+            self.step(p, m, u, s, block, m.instruction(u, i))
+        }
+        let extra = m.extra_of(u)
+        let last = m.instruction(u, of.end - 1)
+        let count = form.target_count(extra, last)
+        if count == 0 { return }
+        let behind = self.store.save(self.now)
+        let splits = (last.op == Op.Switch || last.op == Op.Check) && self.is_followed(m, u, last.a)
+        for i in 0..count {
+            let to = form.target(extra, last, i)
+            if i > 0 { self.store.load(behind, &self.now) }
+            if splits { self.take(m, u, block, last.a, i == 0) }
+            // Before states meet: each of them may know the same thing through another local.
+            self.look_at(u, to)
+            var out = behind
+            if splits || !self.now.is_live(self.t, self.live) {
+                self.now.keep_live(&self.t, &self.why, self.live)
+                out = self.store.save(self.now)
+            }
+            self.outs[checked (self.starts[checked block.to_usize()] + i).to_usize()] = out
+        }
+    }
+
+    // Whether the condition is a local that says something.
+    fn is_followed(self, m: Lists, u: Unit, operand: u32) -> bool {
+        let local = places.whole(m, u, operand)
+        local != NONE && !self.l.has(local, locals.IS_SHARED)
+    }
+
+    fn look_for_goals(inout self, p: Program, m: Lists, u: Unit, s: Summaries, block: u32) {
+        let of = m.block(u, block)
+        // Nothing behind the last goal matters.
+        var end = of.first
+        for i in of.first..of.end { if self.has_goal(m, u, m.instruction(u, i)) { end = i + 1 } }
+        if end == of.first { return }
+        let entry = self.at_entry[checked block.to_usize()]
+        // It never runs.
+        if entry == NONE { return }
+        self.store.load(entry, &self.now)
+        for i in of.first..end {
+            let ins = m.instruction(u, i)
+            self.goals_of(p, m, u, block, i, ins)
+            if i + 1 < end { self.step(p, m, u, s, block, ins) }
+        }
+    }
+
+    fn has_goal(inout self, m: Lists, u: Unit, ins: Ins) -> bool {
+        if ((ins.op == Op.Slice || ins.op == Op.Load || ins.op == Op.Store) && ins.flags & form.IS_SURE == 0) || used.divisor(self.l, m, u, ins) != NONE { return true }
+        places.of(m, u, ins, &self.l.places)
+        for place in self.l.places { if !self.indices_of(place).is_empty() { return true } }
+        false
+    }
+
+    fn goals_of(inout self, p: Program, m: Lists, u: Unit, block: u32, at: u32, ins: Ins) {
+        let is_checked = ins.flags & form.CHECKED != 0
+        let is_range = ins.op == Op.Slice && !self.is_view(p, m, u, ins)
+        if (is_range || ins.op == Op.Load || ins.op == Op.Store) && ins.flags & form.IS_SURE == 0 {
+            let (first, second) = self.range_goals(p, m, u, ins)
+            let is_proven = self.follows(p, first) && (!is_range || self.follows(p, second))
+            self.goals.push(Goal(kind: if is_range { GoalKind.Range } else { GoalKind.Lanes }, ins: at, number: 0, is_proven: is_proven, is_checked: is_checked))
+        }
+        let by = used.divisor(self.l, m, u, ins)
+        if by != NONE {
+            let (above, other) = self.divisor_goals(m, u, by)
+            let is_proven = self.follows(p, above) || self.follows(p, other)
+            self.goals.push(Goal(kind: GoalKind.Divisor, ins: at, number: 0, is_proven: is_proven, is_checked: is_checked))
+        }
+        places.of(m, u, ins, &self.l.places)
+        var number = 0u32
+        for k in 0..self.l.places.len() {
+            let place = self.l.places[checked k]
+            for i in 0..self.indices_of(place).len() {
+                let index = self.indices_of(place)[checked i]
+                if index.step != Step.SureIndex {
+                    let is_proven = index.is_followed && self.follows(p, Some(index.fact))
+                    self.goals.push(Goal(kind: GoalKind.Index, ins: at, number: number, is_proven: is_proven, is_checked: index.step == Step.CheckedIndex))
+                }
+                number += 1
+            }
+            // The left side is checked before the right side is read.
+            if k == 0 && places.is_binary(ins.op) && form.kind_of(ins.b) != form.CONST { self.passed(m, u, block, place) }
+        }
+    }
+
+    fn follows(inout self, p: Program, goal: Option[Fact]) -> bool {
+        match goal {
+            Some(fact) => self.holds(p, fact),
+            None => false,
+        }
+    }
+}

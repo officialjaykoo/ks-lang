@@ -112,13 +112,15 @@ struct Notes {
 pub type Made<'a> = &'a (dyn Fn(usize) -> Option<MirBody> + Sync);
 
 /// The bodies of all functions.
-fn lower_bodies(hir: &HirModule, made: Made<'_>) -> Result<(Vec<MirBody>, Vec<Notes>), MirLowerError> {
+fn lower_bodies(hir: &HirModule, made: Made<'_>, level: u8) -> Result<(Vec<MirBody>, Vec<Notes>), MirLowerError> {
     let lowered = {
         let cx = Cx::new(hir);
         parallel::map(hir.functions.len(), GRAIN, |f| lower_fn(hir, cx, f, made)).into_iter().collect::<Result<Vec<_>, _>>()?
     };
     let (mut bodies, notes): (Vec<_>, Vec<_>) = lowered.into_iter().unzip();
-    par::spread_constant_captures(&mut bodies);
+    if level >= 16 {
+        par::spread_constant_captures(&mut bodies);
+    }
     Ok((bodies, notes))
 }
 
@@ -128,7 +130,7 @@ pub fn lower_module(hir: &HirModule) -> Result<MirModule, MirError> {
 
 /// The same with the bodies of `made`, where there is one. For `bench/mir`, until the KS compiler has its own code generation.
 pub fn lower_module_with(hir: &HirModule, made: Made<'_>) -> Result<MirModule, MirError> {
-    let (mut bodies, notes) = lower_bodies(hir, made)?;
+    let (mut bodies, notes) = lower_bodies(hir, made, u8::MAX)?;
     let kept = lengths::kept(bodies.iter(), Cx::new(hir));
     let cx = Cx { kept: Some(&kept), ..Cx::new(hir) };
     let unproven = par::visit_in_order(&mut bodies, cx, &|body| {
@@ -250,11 +252,11 @@ pub fn lower_and_verify(hir: &HirModule) -> Result<MirModule, MirError> {
     Ok(mir)
 }
 
-/// All bodies as they are when the prover is done, before loops are copied. For `bench/mir`, like `lower_module_with`.
-pub fn proven_bodies(hir: &HirModule, made: Made<'_>) -> Result<Vec<MirBody>, MirLowerError> {
-    let (mut bodies, _) = lower_bodies(hir, made)?;
+/// All bodies as they are when the prover is done, before loops are copied. For `bench/mir`, like `lower_module_with`; see `Cx::level`.
+pub fn proven_bodies(hir: &HirModule, made: Made<'_>, level: u8) -> Result<Vec<MirBody>, MirLowerError> {
+    let (mut bodies, _) = lower_bodies(hir, made, level)?;
     let kept = lengths::kept(bodies.iter(), Cx::new(hir));
-    let cx = Cx { kept: Some(&kept), ..Cx::new(hir) };
+    let cx = Cx { kept: Some(&kept), level, ..Cx::new(hir) };
     par::visit_in_order(&mut bodies, cx, &|body| {
         bounds::drop_checks(body, cx);
         Ok::<_, MirLowerError>(())
@@ -292,7 +294,7 @@ fn lower_fn(hir: &HirModule, cx: Cx<'_>, fn_id: usize, made: Made<'_>) -> Result
 /// The accesses that need a runtime check, before loops are copied to get rid of some, and the
 /// calls that miss something. Without `std`, only those of the program.
 pub fn unproven_accesses(hir: &HirModule, std: bool) -> Result<Vec<UnprovenAccess>, MirLowerError> {
-    let (mut bodies, _) = lower_bodies(hir, &|_| None)?;
+    let (mut bodies, _) = lower_bodies(hir, &|_| None, u8::MAX)?;
     let kept = lengths::kept(bodies.iter(), Cx::new(hir));
     let cx = Cx { kept: Some(&kept), ..Cx::new(hir) };
     let out = par::visit_in_order(&mut bodies, cx, &|body| {
@@ -311,7 +313,7 @@ pub fn unproven_accesses(hir: &HirModule, std: bool) -> Result<Vec<UnprovenAcces
 /// those, as nothing is known about what they do.
 pub fn unproven_in_rest(rest: &Rest, errors: &[ModuleError]) -> Vec<ModuleError> {
     let hir = &rest.hir;
-    let Ok((bodies, _)) = lower_bodies(hir, &|_| None) else { return Vec::new() };
+    let Ok((bodies, _)) = lower_bodies(hir, &|_| None, u8::MAX) else { return Vec::new() };
     let mut callers = vec![Vec::new(); hir.functions.len()];
     for body in &bodies {
         for block in &body.blocks {
