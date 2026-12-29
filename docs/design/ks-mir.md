@@ -348,4 +348,4 @@ To know before jobs 17 to 20:
 1. **Decided: yes.** KS must accept all that Rust accepts, and give the same errors in the set of `proven_set.rs`. Where KS proves more only because its MIR has fewer blocks, that is written down for each program and allowed, if the check of proofs passes. SPEC §7.1 already says that anything beyond the set can depend on the code around it.
 2. *Proposal, used until J says otherwise:* the limits `MAX_WORK`, `MAX_FACTS` and the fuel stay the same numbers, but a program that comes to `MAX_WORK` in only one of the two is no difference. The largest function so far needs 1.3% of it.
 3. **Decided: yes, and done** (`4f7a2e9`). `exclusive_lists` in the Rust compiler reads each body once; the verifier does the same instead of calling it again.
-4. *Proposal, open until the codegen stage:* the allocator, the slow way of a mutex and printing become KS code in std, if the benchmarks do not get slower.
+4. **Decided: yes** (2026-12-29). The allocator, the slow way of a mutex and printing become KS code in std. Where a benchmark gets slower with it, that part stays: `docs/design/ks-codegen.md`.
