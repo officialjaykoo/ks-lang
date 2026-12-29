@@ -147,3 +147,20 @@ fn internals_are_no_names_of_a_program() {
         assert!(found.contains("__net_close") && !found.contains("add the line"), "{found}");
     }
 }
+
+#[test]
+#[cfg(windows)]
+fn paths_and_arguments_are_utf8() {
+    let main = "use other.two\nfn main() {\n    let io = BlockingIo.new()\n    let args = env.args()\n    let path = args[checked 1].as_str()\n    \
+                let ok = io.write_file(path, \"안녕\").is_ok()\n    let back = io.read_file(path).unwrap()\n    \
+                io.println(f\"{ok} {back} {two()} {args.len()}\")\n}\n";
+    let made = program("이름", &[("시작.ks", main), ("other.ks", "pub fn two() -> i64 { 2 }\n")]);
+    let exe = made.with_file_name("결과.exe");
+    let out = Command::new(env!("CARGO_BIN_EXE_ksc")).arg("build").arg(&made).arg("-o").arg(&exe).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    // This name is in no code page of Windows.
+    let file = made.with_file_name("나é🦀.txt");
+    let out = Command::new(&exe).arg(&file).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "true 안녕 2 2\n");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "안녕");
+}

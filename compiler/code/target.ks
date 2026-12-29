@@ -14,6 +14,22 @@ pub comptime let MOST_COPIED: u32 = 64
 pub comptime let MOST_RETURNED: u32 = 16
 pub comptime let MOST_RETURNED_NUMBERS: u32 = 4
 
+// What the program says to the system: its texts for the system are UTF-8, whatever Windows has set. Without it a path or an argument that is not
+// ASCII is another one for `fopen`, `getenv` and `main`. It is a table of resources with one entry, a manifest, in the format of PE files. The
+// linker puts it next to those of other objects.
+pub comptime let MANIFEST: Str = "module asm \".section .rsrc,\\22dr\\22\"
+module asm \".p2align 3\"
+module asm \".long 0, 0, 0, 0x10000, 24, 0x80000018\"
+module asm \".long 0, 0, 0, 0x10000, 1, 0x80000030\"
+module asm \".long 0, 0, 0, 0x10000, 1033, 72\"
+module asm \".rva .Lks_manifest\"
+module asm \".long .Lks_manifest_end - .Lks_manifest, 0, 0\"
+module asm \".Lks_manifest:\"
+module asm \".ascii \\22<assembly xmlns='urn:schemas-microsoft-com:asm.v1' manifestVersion='1.0'><application xmlns='urn:schemas-microsoft-com:asm.v3'><windowsSettings><activeCodePage xmlns='http://schemas.microsoft.com/SMI/2019/WindowsSettings'>UTF-8</activeCodePage></windowsSettings></application></assembly>\\22\"
+module asm \".Lks_manifest_end:\"
+module asm \".p2align 3\"
+"
+
 // Whether the features of a CPU have one of them.
 pub fn has(features: Str, name: Str) -> bool {
     var from = 0usize

@@ -34,6 +34,22 @@ impl<'ctx> TestFailure<'ctx> {
     }
 }
 
+/// What the program says to Windows: its texts for the system are UTF-8, whatever Windows has set. Without it a path or an argument that is
+/// not ASCII is another one for `fopen`, `getenv` and `main`. It is a table of resources with one entry, a manifest, in the format of PE
+/// files. The linker puts it next to those of other objects.
+const MANIFEST: &str = r#".section .rsrc,"dr"
+.p2align 3
+.long 0, 0, 0, 0x10000, 24, 0x80000018
+.long 0, 0, 0, 0x10000, 1, 0x80000030
+.long 0, 0, 0, 0x10000, 1033, 72
+.rva .Lks_manifest
+.long .Lks_manifest_end - .Lks_manifest, 0, 0
+.Lks_manifest:
+.ascii "<assembly xmlns='urn:schemas-microsoft-com:asm.v1' manifestVersion='1.0'><application xmlns='urn:schemas-microsoft-com:asm.v3'><windowsSettings><activeCodePage xmlns='http://schemas.microsoft.com/SMI/2019/WindowsSettings'>UTF-8</activeCodePage></windowsSettings></application></assembly>"
+.Lks_manifest_end:
+.p2align 3
+"#;
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn emit_entry_point<'ctx>(
     ctx: &'ctx Context,
@@ -51,6 +67,9 @@ pub(super) fn emit_entry_point<'ctx>(
 ) -> Result<(), CodegenError> {
     let i32_t = ctx.i32_type();
     let ptr_t = ctx.ptr_type(AddressSpace::default());
+    if cfg!(windows) {
+        module.set_inline_assembly(MANIFEST);
+    }
 
     if let Some(failure) = test_failure {
         let c_main = module.add_function(

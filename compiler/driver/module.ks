@@ -1,6 +1,7 @@
 // Writes the units of a program as the text of modules.
 
 use code.runtime
+use code.target
 use code.text
 use code.whole.Whole
 use code.writer.Writer
@@ -57,6 +58,7 @@ pub fn module_text(w: Whole, number: u32, inout open: List[String]) -> String {
         for of in [("__ks_stdin", text.STDIN), ("__ks_sched_state", text.SCHEDULER)][..] { writer.text.define_variable(of.0, of.1) }
     }
     before.write_format(f"attributes #0 = {{ \"target-cpu\"=\"{w.options.cpu}\" \"target-features\"=\"{w.options.features}\" }}\n")
+    if is_main { before.push_str(target.MANIFEST) }
     let made = writer.text.whole(before.as_str())
     if w.options.is_named { with_names(w, writer, made) } else { made }
 }
