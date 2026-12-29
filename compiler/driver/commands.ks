@@ -10,6 +10,7 @@ use check.hidden
 use check.program
 use code.debug
 use code.llvm
+use code.mir_text
 use code.modules
 use code.target
 use code.whole.Overflow
@@ -30,11 +31,11 @@ use driver.time_report
 use driver.time_report.Times
 use driver.why_slow
 use finish.middle.Middle
-use finish.waits.IN_STD
 use mir.program.Program
 use parse.loader
 use parse.std_files
 use parse.tree.NONE
+use prove.unproven.IN_STD
 use prove.unproven.What
 use std.time.Duration
 
@@ -94,6 +95,7 @@ fn check_with(io: BlockingIo, o: Options, changed: Map[String, String], inout er
     // The pass `ks-base-cases` does them: `finish/base_cases.ks` made binary-trees 5% slower, and a tree of four 9%.
     middle.peels = false
     middle.keeps_meant = o.lists_unproven
+    middle.keeps_std = o.lists_std
     let reports = middle.run(&p, s, all)
     if !reports.is_empty() {
         for of in reports { errors.push(shown(s, of.0, of.1)) }
@@ -152,12 +154,20 @@ fn kind_name(of: What) -> Str {
     }
 }
 
+type Listed {
+    path: String,
+    line: usize,
+    column: usize,
+    text: String,
+}
+
 // The accesses that need a check when the program runs. Those with `checked` in the program are only counted.
 fn list_unproven(io: BlockingIo, o: Options, of: Checked) {
-    var (lines, meant) = (List[(usize, u32, String)].new(), List[(usize, u32, String)].new())
+    var (lines, known, meant) = (List[Listed].new(), Set[String].new(), Set[String].new())
     for one in of.middle.missing {
-        let src = of.s.program.modules[checked one.module].file.src.as_str()
-        let path = of.s.program.modules[checked one.module].path.replaced("\\", "/")
+        let is_std = one.module >= IN_STD
+        let src = if is_std { of.s.file(one.module - IN_STD).src.as_str() } else { of.s.program.modules[checked one.module].file.src.as_str() }
+        let path = if is_std { f"std/{std_files.name(one.module - IN_STD, target.IS_WINDOWS)}.ks".to_string() } else { of.s.program.modules[checked one.module].path.replaced("\\", "/") }
         let (line, column) = show.line_and_column(src, one.span.start)
         var text = String.new()
         if o.is_json {
@@ -173,17 +183,14 @@ fn list_unproven(io: BlockingIo, o: Options, of: Checked) {
             if !one.note.is_empty() { text.write_format(f"  ({one.note})") }
         }
         // Instances of a generic function have the same ones.
-        let list = if one.is_meant { 1 } else { 0 }
-        let is_new = if list == 1 { !meant.iter().any(fn(other) => other.2 == text) } else { !lines.iter().any(fn(other) => other.2 == text) }
-        if !is_new { continue }
-        if list == 1 { meant.push((one.module, one.span.start, text)) } else { lines.push((one.module, one.span.start, text)) }
+        if one.is_meant { let _ = meant.insert(move text) } else if known.insert(text.copy()) { lines.push(Listed(path: path, line: line, column: column, text: text)) }
     }
-    lines.sort_by_key(fn(line) => (line.0, line.1))
+    lines.sort_by(fn(a, b) => if a.path != b.path { a.path < b.path } else if a.line != b.line { a.line < b.line } else if a.column != b.column { a.column < b.column } else { a.text < b.text })
     var all = String.new()
-    for line in lines { all.write_format(f"{line.2}\n") }
+    for line in lines { all.write_format(f"{line.text}\n") }
     if !o.is_json {
         all.write_format(f"runtime checks left: {lines.len()}")
-        if !meant.is_empty() { all.write_format(f", and {meant.len()} with `checked`") }
+        if meant.len() > 0 { all.write_format(f", and {meant.len()} with `checked`") }
         all.push('\n')
     }
     io.print(all.as_str())
@@ -192,6 +199,11 @@ fn list_unproven(io: BlockingIo, o: Options, of: Checked) {
 pub fn check(io: BlockingIo, o: Options) -> Result[(), String] {
     let found = check_all(io, o)?
     if o.lists_unproven { list_unproven(io, o, found) }
+    if !o.emits_mir { return Ok(()) }
+    let (cpu, features) = target_of(o)?
+    let can = target.abilities(cpu.as_str(), features.as_str())
+    let whole = Whole.of(move found.p, move found.middle, move found.s, move found.all, Target(cpu: cpu, features: features, can: can, is_host: true, module_size: modules.WHOLE, overflow: o.overflow, counts: false, copies: false, sorts_plainly: false, is_named: true, debug: 0, tests: false))
+    io.print(mir_text.text(whole).as_str())
     Ok(())
 }
 

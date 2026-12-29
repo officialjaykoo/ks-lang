@@ -126,6 +126,8 @@ pub type Middle {
     pub wrongs: List[(u32, String)],
     // Only to list what is not proven, also where the program says `checked`. Then it is no error, but for what a function requires.
     pub keeps_meant: bool,
+    // The same for std.
+    pub keeps_std: bool,
     // Without it no instance shares its code with another one. Only for tests.
     pub shares: bool,
     // Without it the base cases of recursions are left to LLVM.
@@ -166,6 +168,7 @@ type Worker {
     walk: Walk,
     walked: List[u32],
     peels: bool,
+    keeps_std: bool,
     prover: Prover,
     finisher: Finisher,
     words: Words,
@@ -227,7 +230,7 @@ impl Worker {
         prover.keeps_states = true
         Worker(
             lists: Lists.new(), dropped: List.new(), lowering: Lowering.new(), sharing: Sharing.new(), units: List.new(), open: List.new(), groups: List.new(), shared: 0, walk: Walk.new(p), walked: List.new(),
-            peels: true, prover: prover, finisher: Finisher.new(), words: Words.new(), finished: Lists.new(), goals: List.new(), done: List.new(), missing: List.new(), wrongs: List.new(),
+            peels: true, keeps_std: false, prover: prover, finisher: Finisher.new(), words: Words.new(), finished: Lists.new(), goals: List.new(), done: List.new(), missing: List.new(), wrongs: List.new(),
         )
     }
 
@@ -267,7 +270,7 @@ impl Worker {
             let goals = form.range_of(first, self.goals.len())
             let missing = self.missing.len()
             // Std keeps its checks.
-            if u.body != NONE && errors.module_of(p, u.body) != STD { self.words.find(&self.prover, p, s, all, made.lists(at), u, unit, &self.missing) }
+            if u.body != NONE && (errors.module_of(p, u.body) != STD || self.keeps_std) { self.words.find(&self.prover, p, s, all, made.lists(at), u, unit, &self.missing) }
             self.prover.check_unit(p, made.lists(at), u, sums)
             var is_right = self.note_wrongs(unit, "")
             let finished = self.finisher.finish(p, s, made.lists(at), &self.finished, made.units, unit, sums, promises, &self.prover)
@@ -382,7 +385,7 @@ fn names_changed(m: Lists, u: Unit, marks: List[u8]) -> bool {
 impl Middle {
     pub fn new() -> Middle {
         Middle(
-            made: Made.new(), summaries: Summaries.start(0), facts: Aliases.new(), done: List.new(), finished: List.new(), goals: List.new(), dropped: List.new(), missing: List.new(), wrongs: List.new(), keeps_meant: false, shares: true, peels: true,
+            made: Made.new(), summaries: Summaries.start(0), facts: Aliases.new(), done: List.new(), finished: List.new(), goals: List.new(), dropped: List.new(), missing: List.new(), wrongs: List.new(), keeps_meant: false, keeps_std: false, shares: true, peels: true,
             lowered: 0, proven: 0, shared: 0, groups: List.new(), from: List.new(), now: List.new(), walk: Walk.empty(), promises: Promises.empty(), asking: Set.new(), is_whole: false, last: Last.new(), goes_on: false, has_known: false,
             size: 0, workers: List.new(),
         )
@@ -420,7 +423,7 @@ impl Middle {
             let span = if module == STD { Span(start: 0, end: 0) } else { p.checked_program.heads.span(s, row, NONE, all) }
             return List.filled(1, (if module == STD { 0usize } else { (module - 1).to_usize() }, Report.hinted(Code.E0006, text.as_str(), "this is a mistake of the compiler, not of the program", span)))
         }
-        let found = if self.keeps_meant { unproven.reports_of(self.missing, fn(of) => of.what == What.Requires) } else { unproven.reports(self.missing) }
+        let found = if self.keeps_meant { unproven.reports_of(self.missing, fn(of) => of.what == What.Requires && of.module < unproven.IN_STD) } else { unproven.reports(self.missing) }
         // Only then: a function without its checks is not looked at further.
         if found.is_empty() { waits.find(p, s, all, self.made, self.summaries) } else { found }
     }
@@ -829,6 +832,7 @@ impl Middle {
             swap(&workers[i].goals, &self.goals[checked i])
             workers[i].done.clear()
             workers[i].prover.keeps_meant = self.keeps_meant
+            workers[i].keeps_std = self.keeps_std
             workers[i].peels = self.peels
         }
         prove_all(&workers, tasks.threads(), p, s, all, self.made, self.groups, self.summaries, self.promises, regions.region_calls(p), tasks)

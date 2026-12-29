@@ -14,6 +14,7 @@ use base.errors.Report
 use base.errors.Span
 use base.names.Names
 use check.decls
+use check.decls.STD
 use check.exprs
 use check.heads.Sources
 use check.hir.Body
@@ -53,6 +54,9 @@ use prove.terms
 use prove.terms.Fact
 use prove.used
 
+// Behind this, `Missing.module` is a file of std.
+pub comptime let IN_STD: usize = 0xF000_0000
+
 // An expression that is longer than this many steps is cut off.
 comptime let MAX_DEPTH: u32 = 6
 // How many facts a message shows, and how many numbers one of them may be about.
@@ -75,7 +79,7 @@ pub type Missing {
     // Where it is: the function of the program, and the unit.
     pub row: u32,
     pub unit: u32,
-    // Without std.
+    // Without std. A file of that has `IN_STD` in front.
     pub module: usize,
     pub span: Span,
     // What no facts prove.
@@ -656,7 +660,7 @@ impl Words {
             let from = if goal.kind == GoalKind.Check { m.instruction(u, condition_at(m, u, goal.ins)).node } else { ins.node }
             let node = p.nodes_of(u.body, u.inner).node(from)
             let span = s.file(at.which).span(at.part, node.first, node.last, all)
-            var made = Missing(what: What.Index, row: row, unit: unit, module: (module - 1).to_usize(), span: span, missing: String.new(), note: String.new(), known: List.new(), rewrite: String.new(), is_meant: goal.is_checked)
+            var made = Missing(what: What.Index, row: row, unit: unit, module: if module == STD { IN_STD + at.which } else { (module - 1).to_usize() }, span: span, missing: String.new(), note: String.new(), known: List.new(), rewrite: String.new(), is_meant: goal.is_checked)
             match goal.kind {
                 GoalKind.Index => self.index(&prover, p, s, all, m, u, goal, &made),
                 GoalKind.Range => self.range(&prover, p, s, all, m, u, ins, &made),

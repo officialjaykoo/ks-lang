@@ -79,20 +79,22 @@ The shortest way to a compiler that builds itself comes first. It needs no `Io` 
 9. `ksc test`, `@reference`, `--count-allocs`, `--check-overflow`, `--target-cpu`.
 10. The full suite, all benchmarks.
 
-After that: `-g`, `--why-slow`, `--pgo`, `ksc fix`, `ksc doc`, `ksc explain`; then the other systems.
+All commands and options of Rust are there, but for `smoke` and `KSC_CHECK_PROOFS`. After that: the other systems.
 
 ## Notes
 
 - Functions (1): all `Return`s go to one block. With several `ret`, LLVM joined whole values there, and loops over iterators stayed as they were (k-nucleotide 0.92x).
 - Lists (1): `scopes.ks` says which lists of a function stay apart (struct-buffers 0.67x without). `@cold` of a method is a flag of its node and not an attribute of the function (binary-trees 0.70x without).
 - `par for` (2): what a kernel captures and is a constant is written into it as one (`constants.ks`; matmul 0.86x without).
+- `-g`, `--why-slow`: `code/debug.ks` notes from which byte of the text on another line is meant, and puts the places in when the function is done. `code/remarks.ks` reads the module of LLVM into plain lists, and `driver/why_slow.ks` finds what to say in them.
+- A function of C is declared with its types: with others LLVM does not know what `memcpy` or `sqrt` does.
 - Lanes (3): `@multiversion` has its versions in `code/versions.ks`.
 - Modules (5): the text of a module has numbers of its own, so its hash is all that the key of a kept object needs. The compiler itself: 62 modules, 13.7 s against 17.0 s in Rust; 1.5 s if nothing changed (Rust 3.7 s); about 3 s after a change in one function. `KSC_SPLIT=300` makes many small modules, for tests.
-- Driver (4): errors look as in Rust, with colors, lines of the source and `--error-format=json`. The place of three errors about waits is the block or body, not the whole item as in Rust. `ksc check` in Rust shows errors about waits now too. Not in KS yet: `-g`, `--time-report`, `--why-slow`, `--pgo`, `--emit-mir`, `--unproven=all`, `fix`, `doc`, `explain`.
+- Driver (4): errors look as in Rust, with colors, lines of the source and `--error-format=json`. The place of three errors about waits is the block or body, not the whole item as in Rust. `ksc check` in Rust shows errors about waits now too. `--emit-mir` shows the MIR of KS in the way of Rust's, so its details are other ones.
 - Waiting (8): the frames are laid out for the whole program before any text, so a function that waits can be in any module.
 - Test and flags (9): `code/tests.ks` writes the runner of `ksc test`. With `--emit-llvm`, functions have names that say what they are (`List__push__u8`).
-- What the checker or lowering leaves undecided is now an error, "this compiler cannot check `X` yet", so no wrong program passes by it. Known right programs that it refuses: `Array[i64, N + 1]` in a method of a trait, `P[Slice[T]]` inside generic types.
+- What the checker or lowering leaves undecided is now an error, "this compiler cannot check `X` yet", so no wrong program passes by it.
 - Tests of ksc with this compiler: put `ksc-ks.exe` in place of `target/debug/ksc.exe` and run the test files that are built. What fails then needs a flag or command above, or looks for names of the Rust compiler in the IR.
 - `in_place.ks`: the same method as in Rust, without the look at flags of drops. `KSC_NO_IN_PLACE=1` turns it off, to compare.
 - Std instead of the runtime (7): `core/io.ks`, `core/locks.ks` and `core/alloc.ks`, with the parts of a system in `*_windows.ks` and `*_other.ks`; only Windows is tested. Nothing had to stay as it was: old against new, 5 rounds, binary-trees 0.999x, struct-buffers 1.001x, k-nucleotide 1.003x, json 0.988x (best 0.995x), graph-bfs 0.983x (best 0.994x), all within noise. The typed raw functions still get the alignment of a buffer in code generation, and call `__alloc`, `__realloc` and `__dealloc`. All programs have these, so `hidden.ks` adds them first. SPEC and DESIGN still say `__ks_alloc` for what is now `__alloc`.
-- End (10): `run.py itself` gives the same bytes. The full suite, with the Rust compiler: 665 tests, one of them had to learn a new name. `ROUNDS=10 PAUSE=15 run.py speed`, code of KS against that of the Rust compiler, one thread: geomean of the 28 benchmarks 1.002x, with the same output in all. Below by more than the noise: tree-sum 0.953x, tree-build 0.978x, tree-term 0.990x, fannkuch-redux 0.995x. par-sort-sorted has 0.975x with sigma 3.0% (best 1.009x). The cause of tree-sum is open: it had 1.027x before the last jobs.
+- End (10): `run.py itself` gives the same bytes. The full suite, with the Rust compiler: 665 tests, one of them had to learn a new name. `ROUNDS=10 PAUSE=15 run.py speed`, code of KS against that of the Rust compiler, one thread: geomean of the 28 benchmarks 1.002x, with the same output in all. Below by more than the noise: tree-sum 0.953x, tree-build 0.978x, tree-term 0.990x, fannkuch-redux 0.995x. par-sort-sorted has 0.975x with sigma 3.0% (best 1.009x). The cause of tree-sum was the one `ret` for all: a function whose value has only one place where it is made returns it there now (0.991x).

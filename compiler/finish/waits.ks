@@ -33,6 +33,7 @@ use mir.summaries
 use mir.summaries.Summaries
 use parse.tree.NodeKind
 use parse.tree.NONE
+use prove.unproven.IN_STD
 
 // How a call or the like leads to what another unit does.
 @derive(Copy, Eq)
@@ -111,9 +112,6 @@ fn in_order(move found: List[(usize, Report)]) -> List[(usize, Report)] {
     }
     kept
 }
-
-// The first file of std as a module in a report.
-pub comptime let IN_STD: usize = 0xF000_0000
 
 fn module_of(p: Program, row: u32) -> usize {
     let module = p.checked_program.heads.decls.module(p.checked_program.heads.decls.rows[checked row.to_usize()])

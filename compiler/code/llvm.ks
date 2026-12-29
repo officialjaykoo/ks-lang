@@ -27,9 +27,9 @@ extern "C" fn LLVMPrintModuleToString(module: *u8) -> *u8
 // `crates/ks_codegen/cpp`: the passes of LLVM and `ks-base-cases`, which C cannot add to them.
 extern "C" fn ks_run_passes(module: *u8, passes: *u8, machine: *u8, profile: *u8, trains: bool, stale: *u32) -> *u8
 extern "C" fn ks_merge_profiles(files: **u8, count: usize, out: *u8, bad: **u8) -> *u8
-// The remarks of the passes: see `remarks.cpp`.
-extern "C" fn ks_keep_remarks(context: *u8) -> *u8
-extern "C" fn ks_take_remarks(context: *u8, kept: *u8) -> *u8
+extern "C" fn LLVMContextSetDiagnosticHandler(context: *u8, handler: extern "C" fn(*u8, *u8) -> (), to: *u8) -> ()
+extern "C" fn LLVMGetDiagInfoDescription(info: *u8) -> *u8
+extern "C" fn LLVMGetDiagInfoSeverity(info: *u8) -> i32
 extern "C" fn LLVMGetVersion(major: *u32, minor: *u32, patch: *u32) -> ()
 extern "C" fn LLVMTargetMachineEmitToFile(machine: *u8, module: *u8, path: *u8, kind: i32, error: **u8) -> i32
 
@@ -39,6 +39,8 @@ comptime let POSITION_INDEPENDENT: i32 = 2
 comptime let DEFAULT_MODEL: i32 = 0
 comptime let OBJECT_FILE: i32 = 1
 comptime let RETURN_STATUS: i32 = 2
+// `LLVMDSRemark`.
+comptime let REMARK: i32 = 2
 
 // The same limits as in Rust: `set_llvm_tuning_flags`.
 comptime let LIMITS: Array[Str, 3] = ["ksc", "-slp-phi-vectorization-budget=8", "-unroll-threshold=350"]
@@ -68,6 +70,20 @@ fn take(text: *u8) -> String {
         let made = cstr_to_string(text)
         if !text.is_null() { LLVMDisposeMessage(text) }
         made
+    }
+}
+
+// LLVM calls it for all that it has to say. Keeps the remarks in the `String` at `to`, a line for each.
+fn keep(info: *u8, to: *u8) {
+    // SAFETY: `make_object` gives LLVM the address of a `String` that lives until the passes are done, and LLVM calls this in the same thread.
+    unsafe {
+        if LLVMGetDiagInfoSeverity(info) != REMARK { return }
+        let text = take(LLVMGetDiagInfoDescription(info)).replaced("\n", " ")
+        let kept = to.cast[String]()
+        // It is out of its place while it grows.
+        var all = kept.read()
+        all.write_format(f"{text}\n")
+        kept.write(move all)
     }
 }
 
@@ -159,14 +175,15 @@ impl Machine {
             if LLVMVerifyModule(module, RETURN_STATUS, error.as_ptr()) != 0 { return Err(take(error[checked 0])) }
             let looks = !job.looks_at.is_empty()
             let first = if looks { Some(Module.of(module, job.looks_at)) } else { None }
-            let kept = if looks { ks_keep_remarks(context) } else { Ptr[u8].null() }
+            var said = String.new()
+            if looks { LLVMContextSetDiagnosticHandler(context, keep, ptr_of(&said).cast[u8]()) }
             let read = io.now()
             let from = if job.profile.is_empty() { Ptr[u8].null() } else { profile.as_ptr() }
             let wrong = ks_run_passes(module, passes_text.as_ptr(), self.machine, from, job.trains, stale.as_ptr())
             if !wrong.is_null() { return Err(take(wrong)) }
             let done = io.now()
             let remarks = match first {
-                Some(before) => Some(Remarks(before: before, after: Module.of(module, job.looks_at), said: take(ks_take_remarks(context, kept)))),
+                Some(before) => Some(Remarks(before: before, after: Module.of(module, job.looks_at), said: said.copy())),
                 None => None,
             }
             // Writing the object changes the module.

@@ -116,9 +116,9 @@ def speed(names):
 
 
 def make_passes():
-    """The files in C++ that the compiler needs, as a library."""
+    """The two files in C++ that the compiler needs, as a library."""
     folder = os.path.join(ROOT, "crates", "ks_codegen", "cpp")
-    sources = [os.path.join(folder, n) for n in ("pgo.cpp", "base_cases.cpp", "remarks.cpp")]
+    sources = [os.path.join(folder, n) for n in ("pgo.cpp", "base_cases.cpp")]
     library = os.path.join(BUILD, "libks_passes.a")
     if os.path.exists(library) and os.path.getmtime(library) > max(map(os.path.getmtime, sources)):
         return

@@ -111,7 +111,7 @@ impl Writer {
     }
 
     // The text of a literal in the code of the unit.
-    fn source_text(self, w: Whole, node: u32) -> String {
+    pub fn source_text(self, w: Whole, node: u32) -> String {
         let at = w.p.checked_program.heads.spot(w.s, w.head(self.unit).row)
         files.text_at(w.s.file(at.which), at.part, w.p.nodes_of(self.u.body, self.u.inner).node(node).last).to_string()
     }
