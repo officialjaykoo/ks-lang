@@ -46,6 +46,7 @@ use parse.std_files.StdFile
 use parse.tree
 use parse.tree.NodeKind
 use tree_text
+use type_text
 use type_text.Reader
 use check.types
 use check.types.Kind
@@ -417,34 +418,8 @@ fn push_text(inout reader: Reader, s: Sources, body: hir.Body, what: Listed, ino
         buf.push('\n')
         return
     }
-    hir_text.push(reader, s.file(at.which), at.part, start_of(s, at.which), body, &buf)
+    hir_text.push(reader, s.file(at.which), at.part, type_text.start_of(s, at.which), body, &buf)
     buf.push('\n')
-}
-
-// Rust counts the places in std from this number on at its first file, with a line break between two.
-fn start_of(s: Sources, which: usize) -> u64 {
-    if which >= s.std.len() { return 0 }
-    var start = 1usize << 40usize
-    for i in 0..which { start += s.std[checked i].file.src.byte_len() + 1 }
-    start.to_u64()
-}
-
-// The names of the closures, as `Reader` has them.
-fn name_closures(inout reader: Reader, s: Sources) {
-    for i in 0..reader.heads.closures.places.len() {
-        let (row, id) = reader.heads.closures.places[checked i]
-        // It was in an earlier text of the program.
-        if !reader.heads.closures.is_there(i.wrapping_to_u32()) {
-            reader.closures.push(String.new())
-            continue
-        }
-        let at = reader.heads.spot(s, row)
-        let node = s.file(at.which).tree.node(at.part, id)
-        let start = start_of(s, at.which) + s.file(at.which).span(at.part, node.first, node.last, reader.all).start.to_u64()
-        let module = reader.heads.decls.module(reader.heads.decls.rows[checked row.to_usize()]).to_usize()
-        let name = if module == 0 { "std" } else { s.program.modules[checked module - 1].name.as_str() }
-        reader.closures.push(f"{name}@{start}".to_string())
-    }
 }
 
 // The numbers of the bodies of all instances, by their names.
@@ -561,7 +536,7 @@ fn lists_back(io: Io, what: Listed, pack: Str, list: Str) {
                 if reader.heads.decls.rows[checked id.to_usize()].kind == NodeKind.Type && reader.heads.has_attribute(sources, id, names.SOA) { let _ = reader.columns.insert(id) }
             }
         }
-        name_closures(&reader, sources)
+        type_text.name_closures(&reader, sources)
         instances = instances_of(reader, of_bodies)
         methods = methods_of(&reader.heads, sources, reader.all)
         push_methods_of_traits(&reader, sources, &methods)
@@ -574,7 +549,7 @@ fn push_checked(inout reader: Reader, inout made: Checked, s: Sources, inout buf
     for r in made.reports { push_error(s.program.modules[checked r.0].path.as_str(), r.1, &buf) }
     swap(&reader.heads, &made.heads)
     reader.start_program()
-    name_closures(&reader, s)
+    type_text.name_closures(&reader, s)
     var count = 0usize
     for id in 0..reader.heads.decls.rows.len().wrapping_to_u32() {
         let number = made.bodies.numbers[checked id.to_usize()]

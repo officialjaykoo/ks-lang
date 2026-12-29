@@ -1,0 +1,319 @@
+//! The Rust side of `bench/mir/run.py`. TEXT is what `new.ks` writes about the programs in PACK.
+//!
+//!     mir-rust compare PACK TEXT      puts the functions of KS in the place of those of Rust, runs the Rust prover on both, and writes what is
+//!                                     not the same
+//!     mir-rust build PACK TEXT DIR    makes a program out of each of them, with the functions of KS
+//!     mir-rust time FILE              milliseconds of seven times the Rust lowering of all functions, on one thread
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fmt::Write;
+use std::path::{Path, PathBuf};
+
+#[path = "../../../../crates/ksc/src/link.rs"]
+#[allow(dead_code)]
+mod link;
+mod reader;
+#[path = "../../../sema/rust/src/types.rs"]
+mod types;
+
+use ks_mir::*;
+use ks_sema::HirModule;
+use reader::Names;
+
+/// What KS says about one program.
+#[derive(Default)]
+struct Texts<'t> {
+    functions: HashMap<&'t str, &'t str>,
+    open: Vec<(&'t str, &'t str)>,
+    wrong: Vec<&'t str>,
+    is_unchecked: bool,
+}
+
+fn parts_of(text: &str) -> HashMap<&str, Texts<'_>> {
+    let mut all: HashMap<&str, Texts> = HashMap::new();
+    let mut last: HashMap<&str, &str> = HashMap::new();
+    let mut program = "";
+    let mut rest = text;
+    while let Some((line, behind)) = rest.split_once('\n') {
+        rest = behind;
+        if let Some(path) = line.strip_prefix("== ") {
+            program = path;
+            all.insert(path, Texts::default());
+            continue;
+        }
+        let of = all.get_mut(program).expect("a program first");
+        if let Some(name) = line.strip_prefix("fn ") {
+            // Up to the next line that starts with none of the words of a function.
+            let is_inside = |l: &str| ["types", "functions", "locals", "paths", "places", "constants", "extra", "block"].contains(&l.split(['\t', '\n']).next().unwrap());
+            let mut end = 0;
+            while is_inside(&rest[end..]) {
+                end += rest[end..].find('\n').expect("a whole line") + 1;
+            }
+            last.insert(name, &rest[..end]);
+            of.functions.insert(name, &rest[..end]);
+            rest = &rest[end..];
+        } else if let Some(name) = line.strip_prefix("same ") {
+            of.functions.insert(name, last[name]);
+        } else if let Some(line) = line.strip_prefix("open ") {
+            of.open.push(line.split_once('\t').expect("a reason"));
+        } else if line == "unchecked" {
+            of.is_unchecked = true;
+        } else {
+            of.wrong.push(line);
+        }
+    }
+    assert!(rest.is_empty(), "the text of KS has no end");
+    all
+}
+
+fn checked(path: &str, src: &str) -> Option<(HirModule, Vec<String>, Vec<(String, String)>)> {
+    let texts = HashMap::from([(PathBuf::from(path), src.to_string())]);
+    let loaded = ks_sema::load_program_with_overrides(Path::new(path), &texts).ok()?;
+    let (modules, sources) = ks_sema::into_source_modules(loaded);
+    let hir = ks_sema::check_modules(&modules).ok()?;
+    Some((hir, modules.into_iter().map(|m| m.name).collect(), sources))
+}
+
+fn names_of(hir: &HirModule, modules: &[String]) -> Names {
+    let modules: Vec<&str> = modules.iter().map(String::as_str).collect();
+    let types = types::Types::of(hir, &modules).by_place();
+    let mut names = Names { functions: HashMap::new(), types: HashMap::new(), doubles: HashSet::new() };
+    for id in hir.origins.functions.values().filter(|id| **id < hir.functions.len()) {
+        if names.functions.insert(types.function(*id), *id).is_some() {
+            names.doubles.insert(types.function(*id));
+        }
+    }
+    for (text, ty) in types.by_text() {
+        if names.types.insert(text.clone(), ty).is_some() {
+            names.doubles.insert(text);
+        }
+    }
+    // A program can use one of these only where the HIR of Rust has no type.
+    let plain = [Ty::Unit, Ty::Bool, Ty::Char, Ty::Str, Ty::I8, Ty::I16, Ty::I32, Ty::I64, Ty::U8, Ty::U16, Ty::U32, Ty::U64, Ty::Usize, Ty::F32, Ty::F64];
+    plain.into_iter().for_each(|t| drop(names.types.entry(types.text(&t)).or_insert(t)));
+    names
+}
+
+/// An access, a division or a call that needs something: where it is, what it is, and which of its kind there.
+type Goal = (usize, usize, &'static str, usize);
+
+/// Whether each goal of a body is proven, checked when it runs, or missing.
+fn goals(body: &MirBody) -> BTreeMap<Goal, &'static str> {
+    let mut all: BTreeMap<Goal, &'static str> = BTreeMap::new();
+    let mut add = |span: ks_syntax::Span, kind, number, state| {
+        // A place can be in several blocks: the worst counts.
+        let of = all.entry((span.start, span.end, kind, number)).or_insert(state);
+        if state != "proven" {
+            *of = state;
+        }
+    };
+    let state = |is_proven: bool, is_checked: bool| if is_proven { "proven" } else if is_checked { "checked" } else { "missing" };
+    let reached = reached(body);
+    for (b, block) in body.blocks.iter().enumerate().filter(|(b, _)| reached.contains(b)) {
+        let mut place = |span: ks_syntax::Span, p: &Place, number: &mut usize| {
+            for e in &p.projection {
+                match e {
+                    PlaceElem::Index(i) => add(span, "index", *number, state(false, body.checked_indices.contains(i))),
+                    PlaceElem::IndexUnchecked(..) => add(span, "index", *number, "proven"),
+                    _ => continue,
+                }
+                *number += 1;
+            }
+        };
+        for s in &block.statements {
+            let mut number = 0;
+            s.kind.each_place(&mut |p| place(s.span, p, &mut number));
+        }
+        if let Some(t) = &block.terminator {
+            let mut number = 0;
+            t.kind.each_place(&mut |p| place(t.span, p, &mut number));
+        }
+        for s in &block.statements {
+            let is_checked = body.checked_ranges.contains(&s.span);
+            match &s.kind {
+                StatementKind::Assign(_, Rvalue::BinaryOp { op: ks_syntax::BinOp::Div | ks_syntax::BinOp::Rem, nonzero, rhs, .. }) if rhs.ty().is_int() => {
+                    add(s.span, "divide", 0, state(nonzero.is_some(), is_checked));
+                }
+                StatementKind::Assign(_, Rvalue::Slice { unchecked, .. }) => add(s.span, "slice", 0, state(unchecked.is_some(), is_checked)),
+                _ => {}
+            }
+        }
+        let Some(t) = &block.terminator else { continue };
+        if let TerminatorKind::SwitchInt { discr: Operand::Copy(p), .. } = &t.kind
+            && let Some(check) = body.call_checks.get(&p.local)
+        {
+            add(t.span, "requires", check.requires * 100 + check.fact, state(false, true));
+        }
+        if let TerminatorKind::Call { .. } = &t.kind {
+            let proofs = body.calls.iter().find(|(at, _)| at.0 as usize == b).map_or(0, |(_, all)| all.len());
+            if proofs > 0 {
+                add(t.span, "proofs", proofs, "proven");
+            }
+        }
+    }
+    all
+}
+
+fn reached(body: &MirBody) -> HashSet<usize> {
+    let mut all = HashSet::from([0]);
+    let mut todo = vec![0];
+    while let Some(b) = todo.pop() {
+        let mut to = |t: BasicBlockId| {
+            if all.insert(t.0 as usize) {
+                todo.push(t.0 as usize);
+            }
+        };
+        match body.blocks[b].terminator.as_ref().map(|t| &t.kind) {
+            Some(TerminatorKind::Goto { target } | TerminatorKind::Drop { target, .. }) => to(*target),
+            Some(TerminatorKind::SwitchInt { targets, otherwise, .. }) => {
+                targets.iter().for_each(|t| to(t.1));
+                to(*otherwise);
+            }
+            Some(TerminatorKind::Call { target: Some(target), .. }) => to(*target),
+            _ => {}
+        }
+    }
+    all
+}
+
+/// The first local of KS that Rust does not have at that place in its order. Rust can have others in between.
+fn wrong_order(ks: &MirBody, rust: &MirBody) -> Option<String> {
+    let mut rest = rust.locals.iter().enumerate();
+    for (i, l) in ks.locals.iter().enumerate() {
+        let is_same = |of: &LocalDecl| {
+            // Rust keeps the pointer of a held place in a local of its own.
+            let is_held = matches!(&of.ty, Ty::CapturePtr { ty, .. } if l.is_param_ptr && l.name.is_none() && **ty == l.ty);
+            (of.ty == l.ty || is_held) && (l.name.is_none() || l.name == of.name || i == 0)
+        };
+        if !rest.any(|(_, of)| is_same(of)) {
+            return Some(format!("local {i} {}: {:?}", l.name.as_deref().unwrap_or("-"), l.ty));
+        }
+    }
+    None
+}
+
+fn read_all(hir: &HirModule, names: &Names, of: &Texts, out: &mut String) -> HashMap<usize, MirBody> {
+    let mut made = HashMap::new();
+    for (name, text) in &of.functions {
+        // Rust drops what nothing uses.
+        let Some(id) = names.functions.get(*name) else { continue };
+        match reader::read(hir, names, *id, text) {
+            Ok(body) => drop(made.insert(*id, body)),
+            // The names are only for this comparison.
+            Err(why) if why.starts_with("two closures") => writeln!(out, "open\t{name}\t{why}").expect("a string takes all"),
+            Err(why) => writeln!(out, "wrong\t{name}\t{why}").expect("a string takes all"),
+        }
+    }
+    made
+}
+
+fn compare(path: &str, src: &str, texts: &HashMap<&str, Texts>) -> String {
+    let mut out = format!("== {path}\n");
+    let (hir, of) = match (checked(path, src), texts.get(path)) {
+        (None, None) => return String::new(),
+        (Some(hir), Some(of)) => (hir, of),
+        (None, Some(of)) if of.is_unchecked => return out + "open\t-\tan error that sema leaves open\n",
+        (None, Some(_)) => return out + "wrong\t-\tan error in Rust and none in KS\n",
+        (Some(_), None) => return out + "wrong\t-\tan error in KS and none in Rust\n",
+    };
+    let (hir, modules, _) = hir;
+    let names = names_of(&hir, &modules);
+    for line in &of.wrong {
+        writeln!(out, "wrong\t{line}").expect("a string takes all");
+    }
+    let made = read_all(&hir, &names, of, &mut out);
+    let known: HashSet<&str> = of.functions.keys().copied().chain(of.open.iter().map(|o| o.0)).collect();
+    // Sema does not reach what the code for threads and drops calls in std.
+    for (name, _) in names.functions.iter().filter(|(n, id)| !known.contains(n.as_str()) && hir.functions[**id].mod_idx.is_some()) {
+        writeln!(out, "none\t{name}").expect("a string takes all");
+    }
+    for (name, why) in of.open.iter().filter(|o| names.functions.contains_key(o.0)) {
+        writeln!(out, "open\t{name}\t{why}").expect("a string takes all");
+    }
+    let plain = lower_module_bodies(&hir, &|_| None);
+    let ours = lower_module_bodies(&hir, &|id| made.get(&id).cloned());
+    let (plain, ours) = match (plain, ours) {
+        (Ok(a), Ok(b)) => (a, b),
+        (a, b) => return out + &format!("wrong\t-\t{:?} {:?}\n", a.err(), b.err()),
+    };
+    let by_id: HashMap<usize, &String> = names.functions.iter().map(|(name, id)| (*id, name)).collect();
+    for id in made.keys() {
+        let name = by_id[id];
+        if let Some(why) = wrong_order(&made[id], &plain[*id]) {
+            writeln!(out, "order\t{name}\t{why}").expect("a string takes all");
+        }
+        let (a, b) = (goals(&ours[*id]), goals(&plain[*id]));
+        writeln!(out, "fn\t{name}\t{}", b.len()).expect("a string takes all");
+        for goal in a.keys().chain(b.keys()).collect::<std::collections::BTreeSet<_>>() {
+            let (x, y) = (a.get(goal).unwrap_or(&"none"), b.get(goal).unwrap_or(&"none"));
+            if x != y {
+                writeln!(out, "goal\t{name}\t{} {} at {}..{}: {x}, and in Rust {y}", goal.2, goal.3, goal.0, goal.1).expect("a string takes all");
+            }
+        }
+    }
+    out
+}
+
+fn lower_module_bodies(hir: &HirModule, made: ks_mir::lower::Made<'_>) -> Result<Vec<MirBody>, String> {
+    let run = || ks_mir::lower::proven_bodies(hir, made).map_err(|e| e.to_string());
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).unwrap_or_else(|_| Err("the Rust prover stopped".into()))
+}
+
+/// Makes `DIR/NAME.exe`. Gives how many functions come from KS and which of the program itself do not, or what is wrong.
+fn build(path: &str, src: &str, of: &Texts, folder: &Path) -> Result<String, String> {
+    let (hir, modules, sources) = checked(path, src).ok_or("an error in Rust")?;
+    let names = names_of(&hir, &modules);
+    let mut out = String::new();
+    let made = read_all(&hir, &names, of, &mut out);
+    if !out.is_empty() {
+        return Err(out);
+    }
+    let of_program = |id: &usize| hir.functions[*id].mod_idx.is_some();
+    let all = names.functions.values().filter(|id| of_program(id)).count();
+    let mut counts = format!("{} of {all} functions, and {} of std", made.keys().filter(|id| of_program(id)).count(), made.keys().filter(|id| !of_program(id)).count());
+    for (name, why) in of.open.iter().filter(|o| names.functions.get(o.0).is_some_and(of_program)) {
+        write!(counts, "; open: {} ({why})", name.split_once("::").map_or(*name, |n| n.1)).expect("a string takes all");
+    }
+    let mir = ks_mir::lower::lower_module_with(&hir, &|id| made.get(&id).cloned()).map_err(|e| format!("{e:?}"))?;
+    ks_mir::verify_module(&mir).map_err(|all| all.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("\n"))?;
+    let name = path.replace(['/', '.'], "-");
+    let (obj, exe) = (folder.join(format!("{name}.o")), folder.join(format!("{name}.exe")));
+    let output = ks_codegen::emit_module(
+        &mir, "main", &obj, false, false, false, true, false, ks_codegen::DebugInfoLevel::None, ks_codegen::WhySlowMode::OFF, ks_codegen::TargetCpu::Native, &sources,
+        ks_codegen::OverflowMode::Wrap, &ks_codegen::Pgo::Off,
+    ).map_err(|e| e.to_string())?;
+    link::link(&output.objects, &exe, &link::LinkOpts { libs: mir.link_libs.clone(), ..Default::default() })?;
+    Ok(counts)
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let read = |i: usize| std::fs::read_to_string(&args[i]).expect("a file");
+    match (args.get(1).map(String::as_str), args.len()) {
+        (Some("time"), 4) => {
+            let (hir, modules, _) = checked(&args[2], &read(2)).expect("a right program");
+            let (names, text) = (names_of(&hir, &modules), read(3).replace("\r\n", "\n"));
+            let of = &parts_of(&text)[args[2].as_str()];
+            let functions: Vec<usize> = of.functions.keys().filter_map(|n| names.functions.get(*n).copied()).collect();
+            for _ in 0..7 {
+                println!("{}", ks_mir::lower::time_to_lower(&hir, &functions).as_secs_f64() * 1e3);
+            }
+            println!("{} functions", functions.len());
+        }
+        (Some(command @ ("compare" | "build")), 4 | 5) => {
+            let (pack, text) = (read(2), read(3).replace("\r\n", "\n"));
+            let fields: Vec<&str> = pack.split('\0').collect();
+            let programs: Vec<(&str, &str)> = fields.chunks_exact(2).map(|p| (p[0], p[1])).collect();
+            let texts = parts_of(&text);
+            if command == "compare" {
+                ks_sema::parallel::map(programs.len(), 1, |i| compare(programs[i].0, programs[i].1, &texts)).iter().for_each(|t| print!("{t}"));
+                return;
+            }
+            for (path, src) in programs {
+                let made = texts.get(path).ok_or("an error in KS".to_string()).and_then(|of| build(path, src, of, Path::new(&args[4])));
+                println!("{path}\t{}", made.unwrap_or_else(|why| format!("wrong: {}", why.replace('\n', "; "))));
+            }
+        }
+        _ => panic!("mir-rust compare PACK TEXT, build PACK TEXT DIR or time FILE TEXT"),
+    }
+}

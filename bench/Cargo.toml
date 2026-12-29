@@ -46,6 +46,7 @@ members = [
     "tasks/rust",
     "parser/rust",
     "sema/rust",
+    "mir/rust",
 ]
 
 [profile.release]

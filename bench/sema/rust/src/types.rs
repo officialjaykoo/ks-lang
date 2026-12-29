@@ -104,6 +104,12 @@ impl<'a> Types<'a> {
         self
     }
 
+    /// Each type by its text. For `bench/mir`.
+    #[allow(dead_code)]
+    pub fn by_text(&self) -> Vec<(String, Ty)> {
+        self.seen.iter().map(|t| (self.text(t), t.clone())).collect()
+    }
+
     /// The function `id` with its arguments: `module::name`, `module::Type__method`, or `of module::Trait.method TYPE`.
     pub fn function(&self, id: usize) -> String {
         let listed = |args: &[Ty]| if args.is_empty() { String::new() } else { format!("[{}]", self.all(args).join(", ")) };

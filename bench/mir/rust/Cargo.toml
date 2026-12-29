@@ -1,0 +1,10 @@
+[package]
+name = "mir-rust"
+version = "0.0.1"
+edition = "2024"
+
+[dependencies]
+ks_codegen = { path = "../../../crates/ks_codegen" }
+ks_mir = { path = "../../../crates/ks_mir" }
+ks_sema = { path = "../../../crates/ks_sema" }
+ks_syntax = { path = "../../../crates/ks_syntax" }

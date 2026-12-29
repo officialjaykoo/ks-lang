@@ -1,0 +1,90 @@
+// What lowering asks about types, answered for all types of a program before the threads start: they only read it, and make no types.
+
+use base.names
+use check.abilities.Answer
+use check.heads.Heads
+use check.heads.Sources
+use check.types
+use check.types.Kind
+use check.views
+
+// Something happens when a value goes away.
+pub comptime let DROPS: u8 = 1
+// A type parameter is in it: only a form has values of it.
+pub comptime let HAS_PARAM: u8 = 2
+// A list with an array for each field of its elements.
+pub comptime let HAS_COLUMNS: u8 = 4
+// It is passed by a pointer.
+pub comptime let IS_AGGREGATE: u8 = 8
+// Its elements have an index.
+pub comptime let HAS_ELEMENTS: u8 = 16
+// No answer: a wrong type, which no right body has.
+pub comptime let IS_UNKNOWN: u8 = 32
+
+// For each id of the pool.
+pub type Known {
+    pub marks: List[u8],
+    // Where the types of its fields start in `parts`: of a `type`, a tuple, or all variants of an `enum`. One more at the end.
+    pub first: List[u32],
+    pub parts: List[u32],
+}
+
+impl Known {
+    pub fn has(self, ty: u32, mark: u8) -> bool {
+        self.marks[checked ty.to_usize()] & mark != 0
+    }
+
+    pub fn fields(self, ty: u32) -> Slice[u32] {
+        self.parts[checked self.first[checked ty.to_usize()].to_usize()..self.first[checked ty.to_usize() + 1].to_usize()]
+    }
+}
+
+pub fn answer_all(inout h: Heads, s: Sources) -> Known {
+    var known = Known(marks: answer_marks(&h, s), first: List.new(), parts: List.new())
+    // The fields of a type that has a drop answer were made for that.
+    for ty in 0..known.marks.len().wrapping_to_u32() {
+        known.first.push(known.parts.len().wrapping_to_u32())
+        let item = h.pool.item(ty)
+        if known.has(ty, HAS_PARAM | IS_UNKNOWN) || h.is_value_id(ty) { continue }
+        if item.kind == Kind.Tuple { for part in h.pool.list(item) { known.parts.push(part) } }
+        if item.kind != Kind.Declared { continue }
+        for i in 0..h.of(item.a).len() {
+            let field = h.of(item.a)[checked i]
+            match h.replaced(s, field, ty) {
+                Some(made) => known.parts.push(made),
+                None => { known.marks[checked ty.to_usize()] |= IS_UNKNOWN }
+            }
+        }
+    }
+    known.first.push(known.parts.len().wrapping_to_u32())
+    known
+}
+
+fn answer_marks(inout h: Heads, s: Sources) -> List[u8] {
+    var all = List[u8].with_capacity(h.pool.len())
+    let list = h.decls.std_item(names.LIST)
+    // An answer can make types.
+    while all.len() < h.pool.len() {
+        let ty = all.len().wrapping_to_u32()
+        let item = h.pool.item(ty)
+        if h.has_param(ty) || h.is_value_id(ty) || item.kind == Kind.Param || item.kind == Kind.Member {
+            all.push(if h.has_param(ty) { HAS_PARAM } else { 0 })
+            continue
+        }
+        var marks = 0u8
+        if views.is_aggregate(item.kind) { marks |= IS_AGGREGATE }
+        if item.kind == Kind.Array || item.kind == Kind.Slice || item.kind == Kind.SliceMut { marks |= HAS_ELEMENTS }
+        if item.kind == Kind.Declared && item.a == list {
+            marks |= HAS_ELEMENTS
+            let of = h.pool.item(h.pool.list(item)[checked 0])
+            if of.kind == Kind.Declared && h.has_attribute(s, of.a, names.SOA) { marks |= HAS_COLUMNS }
+        }
+        match if item.kind == Kind.FnItem { Answer.No } else { h.needs_drop(s, ty) } {
+            Answer.Yes => { marks |= DROPS }
+            Answer.No => {}
+            _ => { marks |= IS_UNKNOWN }
+        }
+        all.push(marks)
+    }
+    all
+}

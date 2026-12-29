@@ -1,0 +1,132 @@
+// The KS side of `run.py`, which puts this next to the sources of `compiler/`.
+//
+//     new lower PACK    the MIR of each program: `== PATH`, then for each function `fn NAME` with the lines of `mir_text.ks`, `open NAME`
+//                       with a tab and the reason, or `same NAME` if it is as in the last program that has it. `unchecked` if sema leaves something open
+//     new time FILE     seven times: milliseconds to lower this program, and how often that asks for memory. Then how many
+//                       functions are lowered and open, and how many instructions they have
+
+use base.names
+use base.names.Names
+use check.heads.Heads
+use check.heads.Sources
+use check.decls
+use check.program
+use check.BodyState
+use inputs.read_files
+use mir.lower.Lowering
+use mir.program.Made
+use mir.program.Program
+use mir.verify
+use mir_text
+use parse.loader
+use parse.std_files
+use parse.std_files.StdFile
+use parse.tree.NodeKind
+use type_text
+use type_text.Reader
+
+// From the folder in which `run.py` starts this.
+comptime let STD: Str = "crates/ks_sema/src/std"
+
+fn load_std(io: Io, inout all: Names) -> List[StdFile] {
+    std_files.load(io, STD, true, &all)
+}
+
+fn push_program(inout reader: Reader, move p: Program, s: Sources, inout l: Lowering, inout made: Made, inout known: Map[String, String], inout buf: String) {
+    made.clear()
+    made.lower(p, s, &l)
+    var rest = p
+    swap(&reader.heads, &rest.checked_program.heads)
+    reader.start_program()
+    for (i, m) in s.program.modules.iter().enumerate() { let _ = reader.modules.insert(m.name.copy(), i.wrapping_to_u32() + 1) }
+    reader.columns.clear()
+    for id in 0..reader.heads.decls.rows.len().wrapping_to_u32() {
+        if reader.heads.decls.rows[checked id.to_usize()].kind == NodeKind.Type && reader.heads.has_attribute(s, id, names.SOA) { let _ = reader.columns.insert(id) }
+    }
+    type_text.name_closures(&reader, s)
+    for u in made.units {
+        match verify.check(made.lists, u) {
+            Some(wrong) => {
+                buf.push_str("wrong ")
+                reader.push_function(u.item, &buf)
+                buf.write_format(f"\t{wrong}\n")
+                continue
+            }
+            None => {}
+        }
+        var name = String.new()
+        reader.push_function(u.item, &name)
+        let at = reader.heads.spot(s, rest.checked_program.bodies.bodies[checked u.body.to_usize()].row)
+        var text = String.new()
+        mir_text.push(reader, s.file(at.which), at.part, type_text.start_of(s, at.which), rest.checked_program.bodies.bodies[checked u.body.to_usize()], made.lists, u, &text)
+        let is_same = match known.get(name.as_str()) {
+            Some(before) => before == text,
+            None => false,
+        }
+        if is_same {
+            buf.write_format(f"same {name}\n")
+            continue
+        }
+        buf.write_format(f"fn {name}\n{text}")
+        let _ = known.insert(move name, move text)
+    }
+    for of in made.open {
+        buf.push_str("open ")
+        reader.push_function(of.item, &buf)
+        buf.write_format(f"\t{of.why}\n")
+    }
+    swap(&reader.heads, &rest.checked_program.heads)
+}
+
+fn time(io: Io, path: Str) {
+    var all = Names.new()
+    let std = load_std(io, &all)
+    let text = io.read_file(path).unwrap()
+    let s = Sources(std: std, program: loader.load(io, path, move text, &all))
+    assert(s.program.errors.is_empty())
+    let checked_program = program.check_program(s, all)
+    assert(checked_program.reports.is_empty())
+    let p = Program.of(move checked_program, s)
+    var l = Lowering.new()
+    var made = Made.new()
+    for _ in 0..7 {
+        made.clear()
+        let count = alloc_count()
+        let start = io.now()
+        made.lower(p, s, &l)
+        let end = io.now()
+        io.println(f"{end.since(start).as_nanos().to_f64() / 1000000.0}\t{alloc_count() - count}")
+    }
+    io.println(f"{made.units.len()} functions, {made.open.len()} open, {made.lists.ins.len()} instructions")
+}
+
+fn main() {
+    let io = BlockingIo.new()
+    let args = io.args()
+    assert(args.len() == 3)
+    if args[1].as_str() == "time" { return time(io, args[2].as_str()) }
+    assert(args[1].as_str() == "lower")
+    var all = Names.new()
+    let std = load_std(io, &all)
+    var s = Sources(std: std, program: loader.Program(modules: List.new(), errors: List.new()))
+    var reader = Reader.new(Heads.new(decls.enter(s.std, s.program)), Names.new())
+    var l = Lowering.new()
+    var made = Made.new()
+    var known = Map[String, String].new()
+    var buf = String.new()
+    for input in read_files(io, args[2].as_str()).unwrap().into_iter() {
+        buf.clear()
+        s.program = loader.load(io, input.0.as_str(), input.1.copy(), &all)
+        if !s.program.errors.is_empty() { continue }
+        let checked_program = program.check_program(s, all)
+        if !checked_program.reports.is_empty() { continue }
+        buf.write_format(f"== {input.0}\n")
+        // Then it is not known whether the program is right.
+        if checked_program.bodies.states.iter().any(fn(state) => state == BodyState.Open) { buf.push_str("unchecked\n") }
+        let p = Program.of(move checked_program, s)
+        swap(&reader.all, &all)
+        push_program(&reader, move p, s, &l, &made, &known, &buf)
+        swap(&reader.all, &all)
+        io.print(buf.as_str())
+    }
+}

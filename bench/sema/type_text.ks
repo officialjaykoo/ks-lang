@@ -4,6 +4,7 @@ use check.decls
 use base.names
 use check.heads
 use check.heads.Heads
+use check.heads.Sources
 use base.names.Names
 use parse.tree
 use parse.tree.NodeKind
@@ -398,4 +399,30 @@ fn word_of(kind: Kind) -> usize {
     var at = 0usize
     while KINDS[checked at] != kind { at += 1 }
     at
+}
+
+// Rust counts the places in std from this number on at its first file, with a line break between two.
+pub fn start_of(s: Sources, which: usize) -> u64 {
+    if which >= s.std.len() { return 0 }
+    var start = 1usize << 40usize
+    for i in 0..which { start += s.std[checked i].file.src.byte_len() + 1 }
+    start.to_u64()
+}
+
+// The names of the closures, as `Reader` has them.
+pub fn name_closures(inout reader: Reader, s: Sources) {
+    for i in 0..reader.heads.closures.places.len() {
+        let (row, id) = reader.heads.closures.places[checked i]
+        // It was in an earlier text of the program.
+        if !reader.heads.closures.is_there(i.wrapping_to_u32()) {
+            reader.closures.push(String.new())
+            continue
+        }
+        let at = reader.heads.spot(s, row)
+        let node = s.file(at.which).tree.node(at.part, id)
+        let start = start_of(s, at.which) + s.file(at.which).span(at.part, node.first, node.last, reader.all).start.to_u64()
+        let module = reader.heads.decls.module(reader.heads.decls.rows[checked row.to_usize()]).to_usize()
+        let name = if module == 0 { "std" } else { s.program.modules[checked module - 1].name.as_str() }
+        reader.closures.push(f"{name}@{start}".to_string())
+    }
 }

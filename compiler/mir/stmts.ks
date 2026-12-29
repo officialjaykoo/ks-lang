@@ -1,0 +1,199 @@
+// Lowering of a whole function, of statements and of loops.
+
+use check.hir
+use check.hir.Body
+use check.hir.Node
+use check.types
+use mir.form
+use mir.form.Op
+use mir.form.Step
+use mir.known
+use mir.lower.Around
+use mir.lower.Later
+use mir.lower.Lowering
+use mir.program.Program
+use parse.files.File
+use parse.tree.NONE
+
+impl Lowering {
+    pub fn function(inout self, p: Program, f: File, b: Body) {
+        let root = b.root()
+        self.block_to_result(p, f, b, root)
+        if self.has_ended { return }
+        if b.result == types.UNIT || b.result == types.NEVER { self.set_result(p, self.unit(p), root) }
+        self.end(Op.Return, 0, NONE, NONE, NONE, root)
+    }
+
+    pub fn set_result(inout self, p: Program, value: u32, node: u32) {
+        let to = self.whole(form.RESULT)
+        self.push(Op.Use, 0, to, value, NONE, node)
+    }
+
+    // Writes the value of an expression to the result. A large one is made there: an `if` or a call would else have a place of its own,
+    // and LLVM keeps the copy out of it.
+    pub fn to_result(inout self, p: Program, f: File, b: Body, id: u32) {
+        let node = b.node(id)
+        if p.has(b.result, known.IS_AGGREGATE) && node.ty == b.result {
+            match node.op {
+                hir.Op.Block => return self.block_to_result(p, f, b, id),
+                hir.Op.If => if b.number(node.b + 1) != NONE {
+                    let _ = self.branches(p, f, b, id, true)
+                    return
+                },
+                hir.Op.Call => { self.is_result = true }
+                _ => {}
+            }
+        }
+        let is_call = self.is_result
+        let value = self.expr(p, f, b, id)
+        self.is_result = false
+        if !is_call && !self.has_ended { self.set_result(p, value, id) }
+    }
+
+    fn block_to_result(inout self, p: Program, f: File, b: Body, id: u32) {
+        let at = b.node(id).a
+        self.stmts(p, f, b, at)
+        if !self.has_ended && b.number(at) != NONE { self.to_result(p, f, b, b.number(at)) }
+    }
+
+    fn stmts(inout self, p: Program, f: File, b: Body, at: u32) {
+        for stmt in b.list(at + 1) { if !self.has_ended { self.stmt(p, f, b, stmt) } }
+    }
+
+    // The value of a block, which is `()` if it says none.
+    pub fn block_value(inout self, p: Program, f: File, b: Body, id: u32) -> u32 {
+        let at = b.node(id).a
+        self.stmts(p, f, b, at)
+        if self.has_ended { return NONE }
+        if b.number(at) == NONE { self.unit(p) } else { self.expr(p, f, b, b.number(at)) }
+    }
+
+    fn stmt(inout self, p: Program, f: File, b: Body, id: u32) {
+        let node = b.node(id)
+        match node.op {
+            hir.Op.Let => self.set_local(p, f, b, node),
+            hir.Op.Lend => {
+                let place = self.place_of(p, f, b, node.b)
+                self.push(Op.Lend, 0, self.number_of(node.a), place, NONE, node.b)
+            }
+            hir.Op.HoldLen => {}
+            hir.Op.HoldElements => {}
+            hir.Op.HoldOthers => {}
+            hir.Op.For => self.for_loop(p, f, b, node),
+            hir.Op.While => self.while_loop(p, f, b, node),
+            hir.Op.Loop => self.endless_loop(p, f, b, id),
+            hir.Op.Defer => self.fail(Later.Defers, id),
+            hir.Op.ErrDefer => self.fail(Later.Defers, id),
+            _ => if hir.is_assign(node.op) { self.assign(p, f, b, node) } else { let _ = self.expr(p, f, b, id) },
+        }
+    }
+
+    fn set_local(inout self, p: Program, f: File, b: Body, node: Node) {
+        let value = self.expr(p, f, b, node.b)
+        if self.has_ended { return }
+        if b.locals[checked node.a.to_usize()].flags & hir.IS_LENT == 0 {
+            let to = self.local_place(node.a)
+            return self.push(Op.Use, 0, to, value, NONE, node.b)
+        }
+        // The value says where the place is.
+        if !types.is_place(p.kind(b.node(node.b).ty)) { return self.fail(Later.Unknown, node.b) }
+        let pointer = self.stored(p, value, node.b)
+        let place = self.part_of(p, pointer, Step.Deref, 0, b.locals[checked node.a.to_usize()].ty)
+        self.push(Op.Lend, 0, self.number_of(node.a), place, NONE, node.b)
+    }
+
+    fn assign(inout self, p: Program, f: File, b: Body, node: Node) {
+        var value = self.expr(p, f, b, node.b)
+        if self.has_ended { return }
+        value = self.hold(p, b, value, bare(b, node.b), self.may_write(node.a), false)
+        let to = self.place_of(p, f, b, node.a)
+        if self.has_ended { return }
+        if node.op == hir.Op.Assign {
+            if p.has(b.node(node.a).ty, known.DROPS) { return self.fail(Later.Drops, node.a) }
+            return self.push(Op.Use, 0, to, value, NONE, node.a)
+        }
+        let op = match node.op {
+            hir.Op.AddAssign => Op.Add,
+            hir.Op.SubAssign => Op.Sub,
+            hir.Op.MulAssign => Op.Mul,
+            hir.Op.DivAssign => Op.Div,
+            hir.Op.RemAssign => Op.Rem,
+            hir.Op.BitAndAssign => Op.BitAnd,
+            hir.Op.BitOrAssign => Op.BitOr,
+            hir.Op.BitXorAssign => Op.BitXor,
+            hir.Op.ShlAssign => Op.Shl,
+            _ => Op.Shr,
+        }
+        self.push(op, check_flag(b, node.b), to, form.COPY | to, value, node.a)
+    }
+
+    fn while_loop(inout self, p: Program, f: File, b: Body, node: Node) {
+        let (test, inside, behind) = (self.new_block(), self.new_block(), self.new_block())
+        self.jump(test, node.a)
+        self.begin(test)
+        let value = self.expr(p, f, b, node.a)
+        self.end(Op.Switch, 0, value, inside, behind, node.a)
+        self.begin(inside)
+        self.around.push(Around(behind: behind, next: test))
+        let _ = self.block_value(p, f, b, node.b)
+        let _ = self.around.pop()
+        self.jump(test, node.a)
+        self.begin(behind)
+    }
+
+    fn endless_loop(inout self, p: Program, f: File, b: Body, id: u32) {
+        let node = b.node(id)
+        let (inside, behind) = (self.new_block(), self.new_block())
+        self.jump(inside, id)
+        self.begin(inside)
+        self.around.push(Around(behind: behind, next: inside))
+        let _ = self.block_value(p, f, b, node.a)
+        let _ = self.around.pop()
+        self.jump(inside, id)
+        self.begin(behind)
+        if node.b == 0 { self.end(Op.Unreachable, 0, NONE, NONE, NONE, id) }
+    }
+
+    fn for_loop(inout self, p: Program, f: File, b: Body, node: Node) {
+        let (local, first, last) = (b.number(node.b), b.number(node.b + 1), b.number(node.b + 2))
+        let ty = b.locals[checked local.to_usize()].ty
+        var start = self.expr(p, f, b, first)
+        if self.has_ended { return }
+        start = self.hold(p, b, start, first, self.may_write(last), false)
+        let end = self.expr(p, f, b, last)
+        if self.has_ended { return }
+        let from = self.temp(p, ty, first)
+        let to = self.temp(p, ty, last)
+        self.push(Op.Use, 0, from, start, NONE, first)
+        self.push(Op.Use, 0, to, end, NONE, last)
+        // It counts in a variable of the program, which the program cannot change.
+        let count = self.local_place(local)
+        self.push(Op.Use, 0, count, form.COPY | from, NONE, first)
+        let (test, inside, step, behind) = (self.new_block(), self.new_block(), self.new_block(), self.new_block())
+        self.jump(test, first)
+        self.begin(test)
+        let goes_on = self.temp(p, types.BOOL, first)
+        self.push(Op.Less, 0, goes_on, form.COPY | count, form.COPY | to, first)
+        self.end(Op.Switch, 0, form.COPY | goes_on, inside, behind, first)
+        self.begin(inside)
+        self.around.push(Around(behind: behind, next: step))
+        let _ = self.block_value(p, f, b, node.a)
+        let _ = self.around.pop()
+        self.jump(step, first)
+        self.begin(step)
+        let one = self.number(p, 1, ty)
+        self.push(Op.Add, 0, count, form.COPY | count, one, first)
+        self.jump(test, first)
+        self.begin(behind)
+    }
+}
+
+// Without `checked` in front.
+pub fn bare(b: Body, id: u32) -> u32 {
+    let node = b.node(id)
+    if node.op == hir.Op.Checked { node.a } else { id }
+}
+
+pub fn check_flag(b: Body, id: u32) -> u8 {
+    if id != NONE && b.node(id).op == hir.Op.Checked { form.CHECKED } else { 0 }
+}

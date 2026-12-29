@@ -1,0 +1,156 @@
+"""The MIR of `compiler/` (KS) against `crates/ks_mir` (Rust).
+
+    python bench/mir/run.py compare     lowers all right programs in KS, puts the functions into the MIR of Rust, and runs the Rust prover
+                                        on both: each access, division and `requires` has to be proven, checked or missing on both sides
+    python bench/mir/run.py programs    makes the programs of `programs/` with the functions of KS and with those of Rust, by way of the
+                                        Rust code generation, and compares what they print
+    python bench/mir/run.py time        milliseconds on one thread to lower those functions of `new.ks` with all of `compiler/` that KS can
+                                        lower, and how often KS asks for memory
+
+Inputs and helpers are those of `bench/sema/run.py`, and all output goes to `bench/parser/build`. `new.ks`, `mir_text.ks` and
+`rust/src/main.rs` say what the sides write. What KS cannot lower yet is *open*, with a reason. A function that KS has and Rust does not is
+one that nothing uses.
+"""
+import os
+import re
+import subprocess
+import sys
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(os.path.dirname(HERE), 'parser'))
+import run as parser  # noqa: E402
+
+
+def sema():
+    """`bench/sema/run.py`, which has the same name as this file."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location('sema_run', os.path.join(HERE, '..', 'sema', 'run.py'))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def build(counts=False):
+    os.makedirs(parser.OUT, exist_ok=True)
+    more = [os.path.join(HERE, p) for p in ('new.ks', 'mir_text.ks')] + [os.path.join(parser.HERE, 'lex', 'inputs.ks'), os.path.join(HERE, '..', 'sema', 'type_text.ks')]
+    folder = parser.gather('mir-new', os.path.join(parser.ROOT, 'compiler'), more)
+    bench = os.path.join(parser.ROOT, 'bench')
+    with ThreadPoolExecutor() as pool:
+        ks = pool.submit(parser.build_ks, 'mir-ks', os.path.join(folder, 'new.ks'), counts)
+        parser.run(['cargo', 'build', '--release', '-p', 'mir-rust'], cwd=bench)
+        ks.result()
+    os.chdir(parser.ROOT)
+
+
+def rust(*args):
+    exe = os.path.join(parser.ROOT, 'bench', 'target', 'release', 'mir-rust.exe')
+    done = subprocess.run([exe, *args], capture_output=True, encoding='utf-8')
+    if done.returncode != 0:
+        sys.exit(f'mir-rust {args[0]} ended with {done.returncode}: {done.stderr[-2000:]}')
+    return done.stdout
+
+
+def inputs_of():
+    """The files of the repository, and a part of the generated programs of the jobs of sema about code."""
+    s = sema()
+    inputs = parser.compare_inputs(0)
+    inputs['generated modules'] = parser.read_all([os.path.join(parser.OUT, 'generated', '50000', 'ks', 'main.ks')])
+    for name, make in {'bodies': s.hir_programs, 'calls': s.call_programs, 'places': s.place_programs, 'loops': s.loop_programs}.items():
+        inputs[name] = dict(list(make().items())[::4])
+    inputs['own'] = parser.read_all(parser.files('bench/mir/programs/*.ks'))
+    return inputs
+
+
+def compare():
+    build()
+    failures, reasons, total = 0, Counter(), Counter()
+    with open(os.path.join(parser.OUT, 'mir.txt'), 'w', encoding='utf-8') as log:
+        for name, texts in inputs_of().items():
+            pack = parser.pack_file('mir', texts)
+            text = parser.dump('mir-ks', pack, 'lower')
+            count, path = Counter(), ''
+            # The functions of std are the same in each program.
+            seen = set()
+            for line in rust('compare', pack, text).splitlines():
+                kind, _, rest = line.partition('\t')
+                if line.startswith('== '):
+                    path = line[3:]
+                    count['programs'] += 1
+                    continue
+                of, _, what = rest.partition('\t')
+                if of.startswith('std::') and (kind, rest) in seen:
+                    continue
+                seen.add((kind, rest))
+                count[kind] += 1
+                if kind == 'fn':
+                    count['goals'] += int(what)
+                elif kind == 'open':
+                    reasons[what] += 1
+                else:
+                    failures += 1
+                    print(f'{path}\t{line}', file=log)
+            total += count
+            print(f'{name}: {show(count)}', flush=True)
+    print(f'all: {show(total)}')
+    print('open: ' + ', '.join(f'{n:,} {why}' for why, n in reasons.most_common()))
+    if failures:
+        sys.exit(f'{failures:,} lines in {log.name}')
+
+
+def programs():
+    build()
+    texts = parser.read_all(parser.files('bench/mir/programs/*.ks'))
+    pack = parser.pack_file('mir', texts)
+    text = parser.dump('mir-ks', pack, 'lower')
+    folder = os.path.join(parser.OUT, 'mir-programs')
+    os.makedirs(folder, exist_ok=True)
+    made = dict(line.split('\t', 1) for line in rust('build', pack, text, folder).splitlines())
+
+    def output(exe):
+        done = subprocess.run([exe], capture_output=True, encoding='utf-8', timeout=60)
+        # A stop says where: the path is that of the compiler that was started.
+        return done.returncode, done.stdout, done.stderr
+
+    def one(path):
+        name = path.replace('/', '-').replace('.', '-')
+        plain = os.path.join(folder, name + '-rust.exe')
+        parser.run([parser.KSC, 'build', path, '-o', plain])
+        if made[path].startswith('wrong'):
+            return made[path]
+        ks, of_rust = output(os.path.join(folder, name + '.exe')), output(plain)
+        return None if ks == of_rust else f'KS {ks}\n  RUST {of_rust}'
+
+    with ThreadPoolExecutor(4) as pool:
+        found = dict(zip(texts, pool.map(one, texts)))
+    for path, wrong in found.items():
+        print(f'{os.path.basename(path)}: {made[path] if wrong is None else wrong}')
+    wrong = sum(w is not None for w in found.values())
+    print(f'{len(found) - wrong} of {len(found)} programs do the same')
+    sys.exit(1 if wrong else 0)
+
+
+def time():
+    build(True)
+    path = 'bench/parser/build/mir-new/new.ks'
+    pack = parser.pack_file('mir-time', parser.read_all([path]))
+    text = parser.dump('mir-ks', pack, 'lower')
+    ks = subprocess.run([parser.exe('mir-ks'), 'time', path], capture_output=True, encoding='utf-8', check=True).stdout.splitlines()
+    counts = subprocess.run([parser.exe('mir-ks-count'), 'time', path], capture_output=True, encoding='utf-8', check=True).stdout.splitlines()
+    of_rust = rust('time', path, text).splitlines()
+    a, b = (min(float(line.split('\t')[0]) for line in lines[:7]) for lines in (ks, of_rust))
+    print(f'KS {a:.2f} ms ({ks[7]}), Rust {b:.2f} ms ({of_rust[7]}): {b / a:.2f} x Rust')
+    print('requests for memory in each round: ' + ', '.join(line.split('\t')[1] for line in counts[:7]))
+
+
+def show(c):
+    return (f'{c["programs"]:,} programs, {c["fn"]:,} functions the same way, {c["open"]:,} open, {c["none"]:,} unknown; {c["goals"]:,} accesses and the like, '
+            f'{c["goal"]:,} with another answer; {c["order"]:,} in another order, {c["wrong"]:,} wrong')
+
+
+if __name__ == '__main__':
+    commands = {'compare': compare, 'programs': programs, 'time': time}
+    if len(sys.argv) != 2 or sys.argv[1] not in commands:
+        sys.exit(__doc__)
+    commands[sys.argv[1]]()
