@@ -33,13 +33,18 @@ pub fn name(number: usize, is_windows: bool) -> String {
     String.new()
 }
 
-// Reads std in `folder`, without the files for the other platform. An error in std stops the compiler.
+// Std in `folder`.
 pub fn load(io: Io, folder: Str, is_windows: bool, inout names: Names) -> List[StdFile] {
+    parsed(is_windows, &names, fn(name: Str) -> String => io.read_file(f"{folder}/{name}".to_string().as_str()).unwrap())
+}
+
+// Std without the files for the other platform; `text` gives each one, as `sync/locks.ks`. An error in std stops the compiler.
+pub fn parsed(is_windows: bool, inout names: Names, text: fn(Str) -> String) -> List[StdFile] {
     let other = if is_windows { "_other" } else { "_windows" }
     var all = List[StdFile].with_capacity(FILES[..].len())
     for name in FILES[..] {
         if name.ends_with(other) { continue }
-        let src = io.read_file(f"{folder}/{name}.ks".to_string().as_str()).unwrap()
+        let src = text(f"{name}.ks".to_string().as_str())
         let file = files.parse_file(move src, &names)
         assert(file.errors.is_empty())
         // The name ends at the `/`.

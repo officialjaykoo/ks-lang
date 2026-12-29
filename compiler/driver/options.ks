@@ -37,7 +37,6 @@ pub comptime let USAGE: Str = "usage:
 
 environment:
   KS_CC   C compiler driver used to link (default: clang)
-  KS_STD  folder of the standard library (default: `std` next to ksc)
 "
 
 // What only the compiler in Rust can do yet.

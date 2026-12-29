@@ -51,7 +51,7 @@ A drop is a unit of its own already, so codegen only calls it.
 - `ksc check` in KS shows the errors of waits too. Rust gets the same.
 - One place of code in a cache line or another moves a result by 2%. A loss below 3% is looked at only with the hot loop side by side; if the instructions are the same, it is written down as that.
 - Std stays small. Files, processes and paths of the compiler are in `driver/system_windows.ks` on top of C, since a new API in std would be a decision for J.
-- Std is read from the folder in `KS_STD`, or `std` next to the compiler. Rust has it in the executable; KS has no way to include a file.
+- Std, `docs/errors` and `docs/guide` are in the executable: `run.py build` puts them in `libks_files.a`, and `driver/own_files.ks` finds them there. After a change of std the compiler has to be linked again.
 
 ## Allocator, locks and printing
 

@@ -16,6 +16,7 @@ use driver.objects
 use driver.objects.Wanted
 use driver.options.Command
 use driver.options.Options
+use driver.own_files.OwnFiles
 use driver.show
 use driver.show.Shown
 use driver.system_windows
@@ -35,14 +36,6 @@ type Checked {
     middle: Middle,
     s: Sources,
     all: Names,
-}
-
-fn std_folder() -> String {
-    match system_windows.variable("KS_STD") {
-        Some(folder) => return folder,
-        None => {}
-    }
-    f"{system_windows.folder_of(system_windows.own_path().as_str())}std".to_string()
 }
 
 fn say(io: BlockingIo, errors: List[Shown], is_json: bool) {
@@ -77,8 +70,9 @@ fn check_all(io: BlockingIo, o: Options) -> Result[Checked, String] {
             return Err(String.new())
         }
     }
+    let own = OwnFiles.load()
     var all = Names.new()
-    let std = std_files.load(io, std_folder().as_str(), target.IS_WINDOWS, &all)
+    let std = std_files.parsed(target.IS_WINDOWS, &all, fn(name: Str) -> String => own.find(f"std/{name}".to_string().as_str()).unwrap())
     let s = Sources(std: std, program: loader.load(io, o.file.as_str(), move src, &all))
     if !s.program.errors.is_empty() {
         var errors = List[Shown].new()

@@ -22,8 +22,8 @@ BUILD = os.path.join(HERE, "build")
 RUST = os.path.join(ROOT, "target", "release", "ksc.exe")
 KS = os.environ.get("KSC_KS", os.path.join(BUILD, "ksc-ks.exe"))
 PROGRAMS = os.path.join(ROOT, "bench", "mir", "programs")
-ENV = dict(os.environ, KS_STD=os.path.join(ROOT, "crates", "ks_sema", "src", "std").replace("\\", "/"), NO_COLOR="1")
-LLVM = ["-L", BUILD.replace("\\", "/"), "-l", "ks_passes", "-L", "C:/msys64/mingw64/lib", "-l", "LLVM-23", "-l", "stdc++"]
+ENV = dict(os.environ, NO_COLOR="1")
+LLVM = ["-L", BUILD.replace("\\", "/"), "-l", "ks_files", "-l", "ks_passes", "-L", "C:/msys64/mingw64/lib", "-l", "LLVM-23", "-l", "stdc++"]
 
 
 def call(command, seconds=120):
@@ -132,9 +132,34 @@ def make_passes():
     subprocess.run(["ar", "rcs", library, *objects], check=True)
 
 
+def make_files():
+    """The files that `compiler/driver/own_files.ks` finds in the executable, as a library."""
+    folders = [("std", "crates/ks_sema/src/std", ".ks"), ("errors", "docs/errors", ".md"), ("guide", "docs/guide", ".md")]
+    whole = b""
+    for name, folder, ending in folders:
+        paths = [os.path.join(at, n) for at, _, names in os.walk(os.path.join(ROOT, folder)) for n in names if n.endswith(ending) and n != "README.md"]
+        for path in sorted(paths):
+            text = open(path, "rb").read()
+            inside = os.path.relpath(path, os.path.join(ROOT, folder)).replace("\\", "/")
+            whole += f"{name}/{inside} {len(text)}\n".encode() + text
+    packed, library = os.path.join(BUILD, "files.txt"), os.path.join(BUILD, "libks_files.a")
+    if os.path.exists(library) and os.path.exists(packed) and open(packed, "rb").read() == whole:
+        return
+    with open(packed, "wb") as f:
+        f.write(whole)
+    source = os.path.join(BUILD, "files.c")
+    with open(source, "w") as f:
+        f.write('static const char files[] = {\n#embed "files.txt"\n, 0};\nconst char *ks_files(void) { return files; }\n')
+    subprocess.run(["gcc", "-c", source, "-o", source + ".o"], check=True)
+    if os.path.exists(library):
+        os.remove(library)
+    subprocess.run(["ar", "rcs", library, source + ".o"], check=True)
+
+
 def build():
     os.makedirs(BUILD, exist_ok=True)
     make_passes()
+    make_files()
     code, out, err = call([RUST, "build", os.path.join(ROOT, "compiler", "ksc.ks"), "-o", KS] + LLVM, 600)
     print((out + err).decode("utf-8", "replace"), end="")
     return code == 0
