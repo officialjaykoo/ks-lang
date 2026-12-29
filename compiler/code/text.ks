@@ -63,6 +63,8 @@ pub enum ValueKind {
     Function, Constant, Text,
     // The address of a text that ends with a 0.
     Str,
+    // The same number in each lane, with the type of a lane.
+    Each, EachFloat,
     // The variables of the runtime.
     HashSeed, ArgCount, Args,
     // A function of C, with its name. Only `values.ks` can write it.
@@ -98,6 +100,11 @@ pub fn flag(is_true: bool) -> Value {
     int(if is_true { 1 } else { 0 })
 }
 
+// In each lane. A number has at most 64 bits there.
+pub fn each(one: Word, value: Value) -> Value {
+    Value(kind: if value.kind == ValueKind.Float { ValueKind.EachFloat } else { ValueKind.Each }, low: value.low, high: one.number.to_u64())
+}
+
 // The number that has these bits in an integer of `bits`.
 pub fn from_bits(all: u128, bits: u32) -> Value {
     let free = (128 - bits).to_u128()
@@ -125,6 +132,8 @@ impl Show for Value {
             ValueKind.Constant => buf.write_format(f"@c{self.low}"),
             ValueKind.Text => buf.write_format(f"{{ ptr @s{self.low}, i64 {self.high} }}"),
             ValueKind.Str => buf.write_format(f"@s{self.low}"),
+            ValueKind.Each => buf.write_format(f"splat ({Word(number: self.high.wrapping_to_u32())} {self.low.wrapping_to_i64()})"),
+            ValueKind.EachFloat => buf.write_format(f"splat ({Word(number: self.high.wrapping_to_u32())} 0x{self.low:016X})"),
             ValueKind.HashSeed => buf.push_str("@__ks_hash_seed"),
             ValueKind.ArgCount => buf.push_str("@__ks_argc"),
             ValueKind.Args => buf.push_str("@__ks_argv"),
@@ -260,6 +269,17 @@ impl Text {
         let made = self.define(f"<{lanes} x {of}>".to_string().as_str())
         let _ = self.vectors.insert((of.number, lanes), made.number)
         made
+    }
+
+    // How many lanes a type has, and 0 for one without.
+    pub fn lanes_of(self, word: Word) -> u32 {
+        for (key, number) in self.vectors.iter() { if number == word.number { return key.1 } }
+        0
+    }
+
+    // An integer with this many bits.
+    pub fn bits(inout self, count: u32) -> Word {
+        if count == 1 { I1 } else if count == 8 { I8 } else if count == 16 { I16 } else if count == 32 { I32 } else if count == 64 { I64 } else { self.same(f"i{count}".to_string().as_str()) }
     }
 
     // The type with this text.

@@ -294,25 +294,8 @@ impl Writer {
         let word = self.text.word(w, ty)
         let is_float = writer.is_float(ty)
         let is_signed = writer.is_signed(ty)
-        let name = match ins.op {
-            Op.Add => if is_float { "fadd" } else { "add" },
-            Op.Sub => if is_float { "fsub" } else { "sub" },
-            Op.Mul => if is_float { "fmul" } else { "mul" },
-            Op.Div => if is_float { "fdiv" } else if is_signed { "sdiv" } else { "udiv" },
-            Op.Rem => if is_float { "frem" } else if is_signed { "srem" } else { "urem" },
-            Op.BitAnd => "and",
-            Op.BitOr => "or",
-            Op.BitXor => "xor",
-            Op.Shl => "shl",
-            Op.Shr => if is_signed { "ashr" } else { "lshr" },
-            Op.EqualTo => if is_float { "fcmp oeq" } else { "icmp eq" },
-            Op.NotEqual => if is_float { "fcmp une" } else { "icmp ne" },
-            Op.Less => if is_float { "fcmp olt" } else if is_signed { "icmp slt" } else { "icmp ult" },
-            Op.LessEq => if is_float { "fcmp ole" } else if is_signed { "icmp sle" } else { "icmp ule" },
-            Op.Greater => if is_float { "fcmp ogt" } else if is_signed { "icmp sgt" } else { "icmp ugt" },
-            _ => if is_float { "fcmp oge" } else if is_signed { "icmp sge" } else { "icmp uge" },
-        }
-        if is_float && self.is_relaxed {
+        let name = instruction(ins.op, ty)
+        if is_float && self.is_relaxed && !name.starts_with("fcmp") {
             let made = self.register()
             self.body.write_format(f"  {made} = {name} reassoc contract {word} {a}, {b}\n")
             return made
@@ -423,6 +406,30 @@ impl Writer {
         var bits = 0u128
         for i in 0..4u32 { bits |= self.number(w, at + i).to_u128() << (32 * i).to_u128() }
         text.from_bits(bits, 128)
+    }
+}
+
+// The instruction of LLVM for an operator with numbers of a type.
+pub fn instruction(op: Op, ty: u32) -> Str {
+    let is_float = writer.is_float(ty)
+    let is_signed = writer.is_signed(ty)
+    match op {
+        Op.Add => if is_float { "fadd" } else { "add" },
+        Op.Sub => if is_float { "fsub" } else { "sub" },
+        Op.Mul => if is_float { "fmul" } else { "mul" },
+        Op.Div => if is_float { "fdiv" } else if is_signed { "sdiv" } else { "udiv" },
+        Op.Rem => if is_float { "frem" } else if is_signed { "srem" } else { "urem" },
+        Op.BitAnd => "and",
+        Op.BitOr => "or",
+        Op.BitXor => "xor",
+        Op.Shl => "shl",
+        Op.Shr => if is_signed { "ashr" } else { "lshr" },
+        Op.EqualTo => if is_float { "fcmp oeq" } else { "icmp eq" },
+        Op.NotEqual => if is_float { "fcmp une" } else { "icmp ne" },
+        Op.Less => if is_float { "fcmp olt" } else if is_signed { "icmp slt" } else { "icmp ult" },
+        Op.LessEq => if is_float { "fcmp ole" } else if is_signed { "icmp sle" } else { "icmp ule" },
+        Op.Greater => if is_float { "fcmp ogt" } else if is_signed { "icmp sgt" } else { "icmp ugt" },
+        _ => if is_float { "fcmp oge" } else if is_signed { "icmp sge" } else { "icmp uge" },
     }
 }
 

@@ -143,6 +143,7 @@ impl Writer {
     }
 
     fn builtin(inout self, w: Whole, ins: Ins, name: Str, ty: u32, first: u32) -> Value {
+        if name.ends_with("u32x8") { return self.eight(w, ins, name, first) }
         if name.starts_with("__atomic") || name.starts_with("__mutex") || name.starts_with("__futex") || name.starts_with("__rwlock") { return self.atomic(w, name, ty, first, if ins.a == NONE { NONE } else { self.type_at(w, ins.a) }) }
         if name == "sqrt" {
             let value = self.argument(w, first, 0)
@@ -387,8 +388,7 @@ impl Writer {
         } else if name == "__ty_sort_kind" {
             text.count(raw.sort_kind(ty))
         } else if name == "__sort_dispatch_enabled" {
-            // The sorts with lanes are of job 3.
-            text.flag(false)
+            text.flag(true)
         } else if name == "__sort_key_encode" {
             self.sort_key(w, ty, first)
         } else if name == "__simd_match_u8x16" {

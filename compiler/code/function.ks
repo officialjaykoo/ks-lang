@@ -266,7 +266,7 @@ impl Writer {
                 self.begin(no)
             }
             Op.Gone => {}
-            Op.Store => self.unwritten("lanes"),
+            Op.Store => self.store_lanes(w, ins),
             _ => {
                 let value = self.compute(w, ins)
                 let ty = self.type_at(w, ins.a)
@@ -275,10 +275,6 @@ impl Writer {
                 self.store_type(w, ty, value, at)
             }
         }
-    }
-
-    pub fn unwritten(inout self, what: Str) {
-        self.leave_open(what)
     }
 
     fn write_drop(inout self, w: Whole, place: u32) {

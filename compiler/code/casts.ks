@@ -29,18 +29,13 @@ impl Writer {
     pub fn converted(inout self, w: Whole, from: u32, to: u32, value: Value, is_any: bool) -> Value {
         let (a, b) = (self.text.word(w, from), self.text.word(w, to))
         if a == b { return value }
-        if writer.is_float(from) && writer.is_float(to) { return self.convert(if to == types.F64 { "fpext" } else { "fptrunc" }, a, value, b) }
-        if writer.is_float(to) { return self.convert(if writer.is_signed(from) { "sitofp" } else { "uitofp" }, a, value, b) }
-        if writer.is_float(from) {
-            let name = if writer.is_signed(to) { "fptosi" } else { "fptoui" }
-            if !is_any { return self.convert(name, a, value, b) }
+        let name = instruction(w, from, to)
+        if is_any && writer.is_float(from) && !writer.is_float(to) {
             let function = f"@llvm.{name}.sat.{b}.{short(a)}".to_string()
             self.text.declare(f"declare {b} {function}({a})".to_string().as_str())
             return self.call(b, function.as_str(), f"{a} {value}".to_string().as_str())
         }
-        let (small, large) = (w.layouts.size(from), w.layouts.size(to))
-        if from == types.BOOL || small < large { return self.convert(if writer.is_signed(from) { "sext" } else { "zext" }, a, value, b) }
-        self.convert("trunc", a, value, b)
+        self.convert(name, a, value, b)
     }
 
     // An `Option` of the number, if the type can have it.
@@ -123,6 +118,15 @@ impl Writer {
     }
 }
 
+// The instruction of LLVM from one type to another one. The words of the types are not the same.
+pub fn instruction(w: Whole, from: u32, to: u32) -> Str {
+    if writer.is_float(from) && writer.is_float(to) { return if to == types.F64 { "fpext" } else { "fptrunc" } }
+    if writer.is_float(to) { return if writer.is_signed(from) { "sitofp" } else { "uitofp" } }
+    if writer.is_float(from) { return if writer.is_signed(to) { "fptosi" } else { "fptoui" } }
+    if to == types.BOOL || (from != types.BOOL && w.layouts.size(from) > w.layouts.size(to)) { return "trunc" }
+    if writer.is_signed(from) { "sext" } else { "zext" }
+}
+
 fn short(word: Word) -> Str {
     if word == FLOAT { "f32" } else { "f64" }
 }
@@ -131,7 +135,7 @@ fn end_of_f32(is_negative: bool) -> Value {
     Value(kind: ValueKind.Float, low: if is_negative { F32_END | 0x8000_0000_0000_0000 } else { F32_END }, high: 0)
 }
 
-fn infinite(is_negative: bool) -> Value {
+pub fn infinite(is_negative: bool) -> Value {
     Value(kind: ValueKind.Float, low: if is_negative { 0xFFF0_0000_0000_0000 } else { 0x7FF0_0000_0000_0000 }, high: 0)
 }
 
