@@ -15,7 +15,6 @@ use mir.form.Op
 use mir.form.Step
 use mir.form.Unit
 use mir.known
-use mir.lower.Later
 use mir.lower.Lowering
 use mir.program.Program
 use parse.tree.NONE
@@ -262,6 +261,8 @@ impl Lowering {
         match ins.op {
             Op.Drop => return self.note(number, ins.a, Happens.Ends),
             Op.Gone => return self.note(number, ins.a, Happens.Goes),
+            // It changes elements, and the list is there before.
+            Op.Store => return,
             Op.Use => self.note_move(p, number, ins.b),
             Op.Filled => self.note_move(p, number, ins.b),
             Op.Box => self.note_move(p, number, ins.b),
@@ -423,7 +424,7 @@ impl Lowering {
             let part = self.drops.part(of, i)
             if part != NONE && self.drops.is_gone(part) {
                 // Then a flag for a part is needed, which the check of moves rules out.
-                if self.drops.is_here(part) { self.fail(Later.Unknown, ins.node) }
+                if self.drops.is_here(part) { self.fail(ins.node) }
                 continue
             }
             let at = self.part_of(p, place, Step.Field, i, ty)

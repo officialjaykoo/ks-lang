@@ -7,16 +7,25 @@ use check.types
 use check.types.Kind
 use mir.cleanups.OnError
 use mir.cleanups.What
+use mir.exprs.binary_of
 use mir.form
 use mir.form.Op
 use mir.form.Step
 use mir.known
 use mir.lower.Around
-use mir.lower.Later
 use mir.lower.Lowering
 use mir.program.Program
 use parse.files.File
 use parse.tree.NONE
+
+// The blocks of a loop that counts.
+@derive(Copy)
+pub type Count {
+    place: u32,
+    test: u32,
+    step: u32,
+    behind: u32,
+}
 
 impl Lowering {
     pub fn function(inout self, p: Program, f: File, b: Body) {
@@ -90,7 +99,7 @@ impl Lowering {
         self.leave_with(p, f, b, base, value, if b.number(at) == NONE { id } else { b.number(at) })
     }
 
-    fn stmt(inout self, p: Program, f: File, b: Body, id: u32) {
+    pub fn stmt(inout self, p: Program, f: File, b: Body, id: u32) {
         let node = b.node(id)
         match node.op {
             hir.Op.Let => {
@@ -134,7 +143,7 @@ impl Lowering {
         }
         // The value says where the place is. It is a plain pointer for an element that owns something, in a loop over a slice.
         let kind = p.kind(b.node(node.b).ty)
-        if !types.is_place(kind) && kind != Kind.Ptr { return self.fail(Later.Unknown, node.b) }
+        if !types.is_place(kind) && kind != Kind.Ptr { return self.fail(node.b) }
         let pointer = self.stored(p, value, node.b)
         let place = self.part_of(p, pointer, Step.Deref, 0, b.locals[checked node.a.to_usize()].ty)
         self.push(Op.Lend, 0, self.number_of(node.a), place, NONE, node.b)
@@ -151,19 +160,7 @@ impl Lowering {
             if p.has(b.node(node.a).ty, known.DROPS) { self.push(Op.Drop, 0, to, NONE, NONE, node.a) }
             return self.push(Op.Use, 0, to, value, NONE, node.a)
         }
-        let op = match node.op {
-            hir.Op.AddAssign => Op.Add,
-            hir.Op.SubAssign => Op.Sub,
-            hir.Op.MulAssign => Op.Mul,
-            hir.Op.DivAssign => Op.Div,
-            hir.Op.RemAssign => Op.Rem,
-            hir.Op.BitAndAssign => Op.BitAnd,
-            hir.Op.BitOrAssign => Op.BitOr,
-            hir.Op.BitXorAssign => Op.BitXor,
-            hir.Op.ShlAssign => Op.Shl,
-            _ => Op.Shr,
-        }
-        self.push(op, check_flag(b, node.b), to, form.COPY | to, value, node.a)
+        self.push(binary_of(hir.binary_in(node.op)), check_flag(b, node.b), to, form.COPY | to, value, node.a)
     }
 
     fn while_loop(inout self, p: Program, f: File, b: Body, node: Node) {
@@ -210,23 +207,33 @@ impl Lowering {
         self.push(Op.Use, 0, to, end, NONE, last)
         // It counts in a variable of the program, which the program cannot change.
         let count = self.local_place(p, local)
-        self.push(Op.Use, 0, count, form.COPY | from, NONE, first)
+        let of = self.start_count(p, count, form.COPY | from, form.COPY | to, first)
+        let _ = self.block_value(p, f, b, node.a)
+        self.end_count(p, of, ty, 1, first)
+    }
+
+    // A loop that counts in a place from `start` to `end`, up to `end_count`.
+    pub fn start_count(inout self, p: Program, count: u32, start: u32, end: u32, node: u32) -> Count {
+        self.push(Op.Use, 0, count, start, NONE, node)
         let (test, inside, step, behind) = (self.new_block(), self.new_block(), self.new_block(), self.new_block())
-        self.jump(test, first)
+        self.jump(test, node)
         self.begin(test)
         let goes_on = self.temp(p, types.BOOL)
-        self.push(Op.Less, 0, goes_on, form.COPY | count, form.COPY | to, first)
-        self.end(Op.Switch, 0, form.COPY | goes_on, inside, behind, first)
+        self.push(Op.Less, 0, goes_on, form.COPY | count, end, node)
+        self.end(Op.Switch, 0, form.COPY | goes_on, inside, behind, node)
         self.begin(inside)
         self.around.push(Around(behind: behind, next: step, base: self.cleanups.len()))
-        let _ = self.block_value(p, f, b, node.a)
+        Count(place: count, test: test, step: step, behind: behind)
+    }
+
+    pub fn end_count(inout self, p: Program, of: Count, ty: u32, by: u32, node: u32) {
         let _ = self.around.pop()
-        self.jump(step, first)
-        self.begin(step)
-        let one = self.number(p, 1, ty)
-        self.push(Op.Add, 0, count, form.COPY | count, one, first)
-        self.jump(test, first)
-        self.begin(behind)
+        self.jump(of.step, node)
+        self.begin(of.step)
+        let step = self.number(p, by.to_u64(), ty)
+        self.push(Op.Add, 0, of.place, form.COPY | of.place, step, node)
+        self.jump(of.test, node)
+        self.begin(of.behind)
     }
 }
 

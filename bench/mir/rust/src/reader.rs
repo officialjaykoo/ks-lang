@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 
 use ks_mir::*;
-use ks_sema::{HirModule, LangItem, RcAccessKind};
+use ks_sema::{HirModule, LangItem, RcAccessKind, SimdOp};
 use ks_syntax::{BinOp, ParamConv, Span, UnaryOp};
 
 /// The names of a program.
@@ -31,6 +31,8 @@ const CHECKED: u32 = 2;
 const COLD_TRUE: u32 = 4;
 const COLD_FALSE: u32 = 8;
 const IS_SURE: u32 = 16;
+const SAME_INDEX: u32 = 32;
+const WRAPS: u32 = 64;
 const IS_PARAM: u32 = 1;
 const IS_INOUT: u32 = 2;
 const IS_MOVE: u32 = 4;
@@ -62,6 +64,7 @@ struct Reader<'a> {
     checked_indices: HashSet<LocalId>,
     checked_ranges: HashSet<Span>,
     call_checks: HashMap<LocalId, CallCheck>,
+    wraps: HashSet<LocalId>,
 }
 
 type Res<T> = Result<T, String>;
@@ -169,7 +172,7 @@ pub fn read(hir: &HirModule, names: &Names, fn_id: usize, text: &str) -> Res<Mir
     }
     let mut r = Reader {
         hir, fn_id, names, types, functions, locals, places, constants: Vec::new(), extra: Vec::new(), blocks: Vec::new(), now: 0, checked_indices,
-        checked_ranges: HashSet::new(), call_checks: HashMap::new(),
+        checked_ranges: HashSet::new(), call_checks: HashMap::new(), wraps: HashSet::new(),
     };
     for field in fields(lines.next(), "constants")? {
         let mut tokens = tokens(field);
@@ -192,7 +195,7 @@ pub fn read(hir: &HirModule, names: &Names, fn_id: usize, text: &str) -> Res<Mir
     }
     Ok(MirBody {
         fn_id, name: f.name.clone(), params, locals: r.locals, blocks: r.blocks, checked_indices: r.checked_indices, checked_ranges: r.checked_ranges,
-        call_checks: r.call_checks, ..MirBody::default()
+        call_checks: r.call_checks, wraps: r.wraps, ..MirBody::default()
     })
 }
 
@@ -333,7 +336,8 @@ impl Reader<'_> {
             let builtin = builtin(self.hir, self.fn_id, b, &types)?;
             return self.call(block, MirCallee::Builtin(builtin), a, c, c + 3, relaxed, span);
         }
-        let b = number::<u32>(b)?;
+        // That of a `Simd` is a name.
+        let (name, b) = (b, if op == "Simd" { 0 } else { number::<u32>(b)? });
         let end = match op {
             "Goto" => Some(TerminatorKind::Goto { target: self.block(a)? }),
             "Return" => Some(TerminatorKind::Return),
@@ -461,6 +465,22 @@ impl Reader<'_> {
             return Ok(());
         }
         let to = at(&self.places, a)?.clone();
+        if op == "Store" {
+            if flags & CHECKED != 0 {
+                self.checked_ranges.insert(span);
+            }
+            let Ty::Simd { elem, len } = self.operand(b)?.ty().clone() else { return Err("a store of no lanes".into()) };
+            let unchecked = if flags & SAME_INDEX != 0 { Some(Why::SameIndex) } else { (flags & IS_SURE != 0).then_some(Why::Unsafe) };
+            let kind = StatementKind::SimdStore { vec: self.operand(b)?, dst: to, idx: self.operand(c)?, unchecked, align: simd_elem_align(&elem), elem: *elem, len };
+            self.blocks[block].statements.push(Statement { kind, span });
+            return Ok(());
+        }
+        if op == "Lanes" {
+            return self.lanes(block, to, self.operand(b)?, c, relaxed, span);
+        }
+        if flags & WRAPS != 0 {
+            self.wraps.insert(to.local);
+        }
         if op == "Drop" || op == "DropIf" {
             self.locals[to.local.0 as usize].needs_drop |= to.projection.is_empty();
             self.now = self.blocks.len();
@@ -574,6 +594,23 @@ impl Reader<'_> {
                 let Ty::Closure(closure_id) = *env.ty() else { return Err(format!("a box with {:?}", env.ty())) };
                 Rvalue::BoxClosure { closure_id, env }
             }
+            "Simd" => {
+                let args = self.operands(c)?;
+                let lanes = self.list(c + 1 + args.len() as u32)?;
+                Rvalue::SimdOp { op: simd_op(name, &lanes)?, args, relaxed }
+            }
+            "Load" => {
+                if flags & CHECKED != 0 {
+                    self.checked_ranges.insert(span);
+                }
+                let Ty::Simd { elem, len } = to.ty.clone() else { return Err("a load of no lanes".into()) };
+                let src = match self.operand(b)? {
+                    Operand::Copy(p) if !matches!(p.ty, Ty::Slice(_) | Ty::SliceMut(_)) => MirSliceBase::Place(p),
+                    of => MirSliceBase::Operand(of),
+                };
+                Rvalue::SimdLoad { src, idx: self.operand(c)?, unchecked: (flags & IS_SURE != 0).then_some(Why::Unsafe), align: simd_elem_align(&elem), elem: *elem, len }
+            }
+            "Select" => Rvalue::Select { cond: self.operand(b)?, on_true: self.operand(*at(&self.extra, c)?)?, on_false: self.operand(*at(&self.extra, c + 1)?)? },
             "Len" => Rvalue::ContainerLen(at(&self.places, b)?.clone()),
             "Tag" => Rvalue::Discriminant(at(&self.places, b)?.clone()),
             "Address" => Rvalue::Ref { place: at(&self.places, b)?.clone(), mutable: matches!(to.ty, Ty::CapturePtr { mutable: true, .. }) },
@@ -589,6 +626,28 @@ impl Reader<'_> {
             self.checked_ranges.insert(span);
         }
         self.blocks[block].statements.push(Statement { kind: StatementKind::Assign(to, value), span });
+        Ok(())
+    }
+
+    /// `start + (max(end - start, 0) & !(count - 1))`, as Rust has it in front of a loop over lanes.
+    fn lanes(&mut self, block: usize, to: Place, start: Operand, c: u32, relaxed: bool, span: Span) -> Res<()> {
+        let (end, count) = (self.operand(*at(&self.extra, c)?)?, i128::from(*at(&self.extra, c + 1)?));
+        let ty = to.ty.clone();
+        let number = |n: i128| Operand::Const(if ty.is_unsigned_int() { MirConst::UInt { val: n as u64 as u128, ty: ty.clone() } } else { MirConst::Int { val: n, ty: ty.clone() } });
+        let mut make = |ty: &Ty, value: Rvalue| {
+            let temp = LocalId(self.locals.len() as u32);
+            self.locals.push(LocalDecl { ty: ty.clone(), name: Some(TAG.into()), mutable: true, conv: None, is_param_ptr: false, needs_drop: false, span });
+            let place = Place::from_local(temp, ty.clone());
+            self.blocks[block].statements.push(Statement { kind: StatementKind::Assign(place.clone(), value), span });
+            (temp, Operand::Copy(place))
+        };
+        let two = |op, lhs, rhs| Rvalue::BinaryOp { op, lhs, rhs, relaxed, nonzero: None };
+        let (_, runs) = make(&Ty::Bool, two(BinOp::Lt, start.clone(), end.clone()));
+        let (len, all) = make(&ty, two(BinOp::Sub, end, start.clone()));
+        let (_, all) = make(&ty, Rvalue::Select { cond: runs, on_true: all, on_false: number(0) });
+        let (_, whole) = make(&ty, two(BinOp::BitAnd, all, number(-count)));
+        self.wraps.insert(len);
+        self.blocks[block].statements.push(Statement { kind: StatementKind::Assign(to, two(BinOp::Add, start, whole)), span });
         Ok(())
     }
 
@@ -696,4 +755,39 @@ fn builtin(hir: &HirModule, fn_id: usize, name: &str, types: &[Ty]) -> Res<Built
 fn has_fields(of: &MirConst) -> bool {
     let MirConst::Aggregate { kind, parts, .. } = of else { return false };
     matches!(kind, AggregateKind::Enum { .. }) && !parts.is_empty() || parts.iter().any(has_fields)
+}
+
+/// The operation with the name that the program has for it.
+fn simd_op(name: &str, lanes: &[u32]) -> Res<SimdOp> {
+    let lane = || lanes.first().map(|n| *n as usize).ok_or(format!("`{name}` of no lane"));
+    Ok(match name {
+        "get" => SimdOp::Get(lane()?),
+        "set" => SimdOp::Set(lane()?),
+        "shuffle" => SimdOp::Shuffle(lanes.iter().map(|n| *n as usize).collect()),
+        "splat" => SimdOp::Splat,
+        "from" => SimdOp::From,
+        "min" => SimdOp::Min,
+        "max" => SimdOp::Max,
+        "min_fast" => SimdOp::MinFast,
+        "max_fast" => SimdOp::MaxFast,
+        "abs" => SimdOp::Abs,
+        "sqrt" => SimdOp::Sqrt,
+        "approx_recip_sqrt" => SimdOp::ApproxRecipSqrt,
+        "approx_recip" => SimdOp::ApproxRecip,
+        "mul_add" => SimdOp::MulAdd,
+        "floor" => SimdOp::Floor,
+        "ceil" => SimdOp::Ceil,
+        "round" => SimdOp::Round,
+        "sum" => SimdOp::Sum,
+        "product" => SimdOp::Product,
+        "reduce_min" => SimdOp::ReduceMin,
+        "reduce_max" => SimdOp::ReduceMax,
+        "table_lookup_16" => SimdOp::TableLookup,
+        "table_lookup_16_fast" => SimdOp::TableLookupFast,
+        "any" => SimdOp::MaskAny,
+        "all" => SimdOp::MaskAll,
+        "select" => SimdOp::MaskSelect,
+        "to_bitmask" => SimdOp::MaskToBitmask,
+        _ => return Err(format!("unknown operation `{name}` of lanes")),
+    })
 }

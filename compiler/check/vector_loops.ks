@@ -122,8 +122,11 @@ type VectorLoop {
     numbers: Map[u32, u64],
 }
 
+// The types that a lane can have.
+pub comptime let LANE_TYPES: Array[u32, 10] = [types.F64, types.F32, types.I64, types.I32, types.U64, types.U32, types.U8, types.USIZE, types.ISIZE, types.BOOL]
+
 fn is_lane(ty: u32) -> bool {
-    ty == types.F64 || ty == types.F32 || ty == types.I64 || ty == types.I32 || ty == types.U64 || ty == types.U32 || ty == types.U8 || ty == types.USIZE || ty == types.ISIZE || ty == types.BOOL
+    LANE_TYPES[..].iter().any(fn(of) => of == ty)
 }
 
 impl VectorLoop {

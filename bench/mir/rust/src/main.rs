@@ -112,6 +112,13 @@ fn names_of(hir: &HirModule, modules: &[String]) -> Names {
     // A program can use one of these only where the HIR of Rust has no type.
     let plain = [Ty::Unit, Ty::Bool, Ty::Char, Ty::Str, Ty::I8, Ty::I16, Ty::I32, Ty::I64, Ty::U8, Ty::U16, Ty::U32, Ty::U64, Ty::Usize, Ty::F32, Ty::F64];
     plain.into_iter().for_each(|t| drop(names.types.entry(types.text(&t)).or_insert(t)));
+    // Those of a `vector for` are in no HIR.
+    for elem in [Ty::F64, Ty::F32, Ty::I64, Ty::I32, Ty::U64, Ty::U32, Ty::U8, Ty::Usize, Ty::Isize, Ty::Bool] {
+        for len in [2, 4, 8, 16] {
+            let ty = Ty::Simd { elem: Box::new(elem.clone()), len };
+            names.types.entry(types.text(&ty)).or_insert(ty);
+        }
+    }
     names
 }
 

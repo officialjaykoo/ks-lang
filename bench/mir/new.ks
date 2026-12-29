@@ -112,7 +112,7 @@ let is_same = alone.units.len() == made.units.len() && alone.open.len() == made.
     for of in made.open {
         buf.push_str("open ")
         mir_text.push_name(reader, rest, of.work.item, &buf)
-        buf.write_format(f"\t{of.why}\n")
+        buf.write_format(f"\tnode {of.node}\n")
     }
     swap(&reader.heads, &rest.checked_program.heads)
 }

@@ -23,6 +23,13 @@ pub enum Op {
     Len, // place, place of a list, slice or array
     Tag, // place, place of an `enum`: the number of its variant
     AtMost, // place, [n, values], [the `i128` in 4 parts, n factors in 4 parts each]: whether the sum of `factor * value` is at most that
+    // The lanes of a `Simd` or `Mask`.
+    Simd, // place, name of the function or method, [n, values, m, numbers of lanes]
+    Load, // place, list, slice or array, index of the first lane
+    Store, // place of a list, slice or array, value, index of the first lane
+    Select, // place, `bool` or one for each lane, [value if it is true, value if it is not]
+    // Of a loop that goes `n` rounds at a time: where the last of these ends. That is `start` if `end` is not behind it.
+    Lanes, // place, start, [end, n]
     Address, // place, place: a pointer to the second one
     Box, // place, closure: on the heap
     Lend, // local, place: until it is lent again, the local is another name for it
@@ -75,6 +82,10 @@ pub comptime let COLD_FALSE: u8 = 8
 
 // The compiler made the range, and it is right.
 pub comptime let IS_SURE: u8 = 16
+// The `Load` right in front of it had the same place and index.
+pub comptime let SAME_INDEX: u8 = 32
+// The compiler made the sum, and it is right that it wraps around.
+pub comptime let WRAPS: u8 = 64
 
 // How `Inside` gets there: `with_ref` and `with_mut`; those of a `Pool` and `get_mut`, which give nothing if the value is gone or another one
 // has it too; and `make_mut`, which makes a copy then.

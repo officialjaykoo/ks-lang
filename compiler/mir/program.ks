@@ -21,7 +21,6 @@ use mir.form.Unit
 use mir.known
 use mir.known.Known
 use mir.known.Taken
-use mir.lower.Later
 use mir.lower.Lowering
 use mir.share.Sharing
 use parse.tree.NodeKind
@@ -82,14 +81,14 @@ impl Program {
     // The program is right.
     pub fn of(move checked_program: Checked, s: Sources) -> Program {
         var c = checked_program
-        var finder = Finder(works: List.new(), inners: List.new(), closures: Map.new(), pointers: Map.new(), taken: Taken(first: Map.new(), parts: List.new()))
+        var finder = Finder(works: List.new(), inners: List.new(), closures: Map.new(), pointers: Map.new(), taken: Taken(first: Map.new(), parts: List.new()), widths: List.new())
         var bodies = Map[u32, u32].new()
         for (item, body) in functions_of(&c, s).into_iter() {
             let _ = bodies.insert(item, body)
             finder.function(&c.heads, c.bodies.bodies[checked body.to_usize()], item, body)
         }
         let cancels = finder.works.iter().any(fn(work) => uses_cancel(c.bodies.bodies[checked work.body.to_usize()]))
-        let known = known.answer_all(&c.heads, s, finder.taken)
+        let known = known.answer_all(&c.heads, s, finder.taken, finder.widths[..])
         Program(checked_program: c, known: known, works: move finder.works, bodies: move bodies, inners: move finder.inners, closures: move finder.closures, pointers: move finder.pointers, cancels: cancels)
     }
 
@@ -143,6 +142,8 @@ type Finder {
     closures: Map[u32, u32],
     pointers: Map[u64, u32],
     taken: Taken,
+    // The numbers of lanes that a `vector for` has.
+    widths: List[u32],
 }
 
 impl Finder {
@@ -175,6 +176,10 @@ impl Finder {
         }
         for id in 0..b.nodes.len().wrapping_to_u32() {
             let node = b.node(id)
+            if node.op == hir.Op.VectorFor {
+                let width = b.number(node.b + 3)
+                if !self.widths.iter().any(fn(w) => w == width) { self.widths.push(width) }
+            }
             if node.op != hir.Op.ParFor { continue }
             let at = (kernels + 2 * node.a).to_usize()
             // For a function that joins two values, a part says if it has one.
@@ -252,11 +257,10 @@ fn item_of(inout h: Heads, s: Sources, row: u32) -> u32 {
     h.pool.end(Kind.FnItem, method)
 }
 
-// A function that a later job lowers.
+// A function without MIR, and the node for which there is none.
 @derive(Copy)
 pub type Open {
     pub work: Work,
-    pub why: Later,
     pub node: u32,
 }
 
@@ -318,8 +322,7 @@ impl Made {
                 match l.lower(p, s, work, &self.lists) {
                     Some(made) => self.units.push(move made),
                     None => {
-                        let (why, node) = l.open.unwrap()
-                        self.open.push(Open(work: work, why: why, node: node))
+                        self.open.push(Open(work: work, node: l.open.unwrap()))
                     }
                 }
             }

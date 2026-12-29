@@ -15,7 +15,6 @@ use mir.form.Op
 use mir.form.Step
 use mir.known
 use mir.lower.Around
-use mir.lower.Later
 use mir.lower.Lowering
 use mir.program.Inner
 use mir.program.Program
@@ -241,7 +240,7 @@ impl Lowering {
     }
 
     fn no_stride(inout self, id: u32) -> u32 {
-        self.fail(Later.Unknown, id)
+        self.fail(id)
         NONE
     }
 

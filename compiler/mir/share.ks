@@ -150,7 +150,8 @@ impl Sharing {
                 if !self.pair(p, x.a, y.a) { return false }
                 continue
             }
-            if x.a != y.a { return false }
+            // What it does depends on the types of its variables, and it is rarely in more than one instance.
+            if x.op == hir.Op.VectorFor || x.a != y.a { return false }
             if x.op == hir.Op.CallBuiltin {
                 let (left, right) = (a.number(x.b), b.number(y.b))
                 if left == right && p.checked_program.heads.pool.list(p.checked_program.heads.pool.item(left)).is_empty() { continue }
@@ -242,6 +243,8 @@ fn is_alike(p: Program, a: u32, b: u32) -> bool {
     if x.kind == y.kind && (x.kind == Kind.Tuple || (x.kind == Kind.Declared && x.a == y.a)) && !drops_alike(p, p.known.fields(a), p.known.fields(b)) { return false }
     // An element with columns is read and written field by field.
     if p.has(a, known.HAS_COLUMNS) && !columns.are_alike(p, a, b) { return false }
+    // `Simd.load` takes a view as a value, and all others as a place.
+    if is_view(x.kind) != is_view(y.kind) { return false }
     // A function that gives one can have an `errdefer`.
     let result = p.checked_program.heads.decls.std_item(names.RESULT)
     (x.kind == Kind.Declared && x.a == result) == (y.kind == Kind.Declared && y.a == result)
@@ -249,6 +252,10 @@ fn is_alike(p: Program, a: u32, b: u32) -> bool {
 
 fn drops_alike(p: Program, a: Slice[u32], b: Slice[u32]) -> bool {
     a.len() == b.len() && a.iter().zip(b.iter()).all(fn(of) => p.has(of.0, known.DROPS) == p.has(of.1, known.DROPS))
+}
+
+fn is_view(kind: Kind) -> bool {
+    kind == Kind.Slice || kind == Kind.SliceMut
 }
 
 // The kinds that lowering looks at.

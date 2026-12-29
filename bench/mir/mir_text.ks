@@ -84,7 +84,7 @@ pub fn push(reader: Reader, p: Program, file: File, part: Part, start: u64, b: B
         for k in block.first..block.end {
             let ins = l.instruction(u, k)
             buf.write_format(f"\t{ins.op} {ins.flags} {ins.a} ")
-            if ins.op == Op.CallBuiltin { buf.push_str(reader.all.name(ins.b)) } else { buf.write_format(f"{ins.b}") }
+            if ins.op == Op.CallBuiltin || ins.op == Op.Simd { buf.push_str(reader.all.name(ins.b)) } else { buf.write_format(f"{ins.b}") }
             let node = if ins.node == NONE { hir.Node(op: hir.Op.Unit, a: 0, b: 0, ty: 0, first: NONE, last: NONE) } else { b.node(ins.node) }
             // The methods of tuples and what drops a value are written nowhere.
             let span = if node.first == NONE { (0u64, 0u64) } else {

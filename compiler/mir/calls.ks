@@ -13,7 +13,6 @@ use mir.form.ConstKind
 use mir.form.Op
 use mir.form.Step
 use mir.known
-use mir.lower.Later
 use mir.lower.Lowering
 use mir.program.Program
 use mir.stmts.bare
@@ -41,7 +40,7 @@ impl Lowering {
         let is_extern = p.checked_program.heads.decls.rows[checked row.to_usize()].kind == NodeKind.ExternFn
         let callee = if is_extern { NONE } else { p.body_of(item) }
         if callee == NONE && !is_extern {
-            self.fail(Later.Unknown, id)
+            self.fail(id)
             return NONE
         }
         let base = self.waiting.len()
@@ -230,7 +229,7 @@ impl Lowering {
     fn required_number(inout self, p: Program, of: Body, term: Term, base: usize, id: u32) -> u32 {
         let value = self.waiting[checked base + term.param.to_usize()]
         if form.kind_of(value) == form.CONST {
-            if term.kind == hir.IS_LEN || !of.path(term).is_empty() { self.fail(Later.Unknown, id) }
+            if term.kind == hir.IS_LEN || !of.path(term).is_empty() { self.fail(id) }
             return value
         }
         var place = form.number_of(value)

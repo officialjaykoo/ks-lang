@@ -355,6 +355,22 @@ pub fn is_assign(op: Op) -> bool {
 }
 
 // Whether it is an operator with two sides.
+// The operator in an assignment that has one.
+pub fn binary_in(op: Op) -> Op {
+    match op {
+        Op.AddAssign => Op.Add,
+        Op.SubAssign => Op.Sub,
+        Op.MulAssign => Op.Mul,
+        Op.DivAssign => Op.Div,
+        Op.RemAssign => Op.Rem,
+        Op.BitAndAssign => Op.BitAnd,
+        Op.BitOrAssign => Op.BitOr,
+        Op.BitXorAssign => Op.BitXor,
+        Op.ShlAssign => Op.Shl,
+        _ => Op.Shr,
+    }
+}
+
 pub fn is_binary(op: Op) -> bool {
     match op {
         Op.Add => true,

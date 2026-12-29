@@ -15,7 +15,6 @@ use mir.form.ConstKind
 use mir.form.Op
 use mir.form.Step
 use mir.known
-use mir.lower.Later
 use mir.lower.Lowering
 use mir.program.Program
 use mir.stmts.bare
@@ -86,7 +85,7 @@ impl Lowering {
     fn element(inout self, p: Program, f: File, b: Body, node: Node, id: u32) -> u32 {
         let of = b.node(node.a).ty
         if !p.has(of, known.HAS_ELEMENTS) {
-            self.fail(Later.Unknown, id)
+            self.fail(id)
             return NONE
         }
         if p.has(of, known.HAS_COLUMNS) { self.has_columns = true }
@@ -174,6 +173,11 @@ impl Lowering {
             hir.Op.Inside => self.inside(p, f, b, node, id),
             hir.Op.Spawn => self.spawn(p, f, b, node, id),
             hir.Op.ParFor => self.par_for(p, f, b, node, id),
+            hir.Op.Lanes => self.lanes(p, f, b, node, id),
+            hir.Op.VectorFor => {
+                self.vector_for(p, f, b, node, id)
+                self.unit(p)
+            }
             hir.Op.SortColumns => self.sort_columns(p, f, b, node, id),
             hir.Op.Return => {
                 if node.a != NONE { self.to_result(p, f, b, node.a) } else { self.set_result(p, self.unit(p), id) }
@@ -204,7 +208,7 @@ impl Lowering {
                     hir.Op.TruncatedCast => Op.TruncatedCast,
                     hir.Op.TryCast => Op.TryCast,
                     _ => {
-                        self.fail(later(node.op), id)
+                        self.fail(id)
                         return NONE
                     }
                 }
@@ -338,7 +342,7 @@ impl Lowering {
     }
 
     // `operands` is a list of nodes. Puts their values behind `waiting`, evaluated in the order of the nodes, as the program has them.
-    fn operands(inout self, p: Program, f: File, b: Body, list: u32) {
+    pub fn operands(inout self, p: Program, f: File, b: Body, list: u32) {
         let nodes = b.list(list)
         let base = self.waiting.len()
         for _ in 0..nodes.len() { self.waiting.push(NONE) }
@@ -513,7 +517,7 @@ fn is_number(op: hir.Op) -> bool {
     op == hir.Op.Int || op == hir.Op.Bool || op == hir.Op.Char || op == hir.Op.Value
 }
 
-fn binary_of(op: hir.Op) -> Op {
+pub fn binary_of(op: hir.Op) -> Op {
     match op {
         hir.Op.Add => Op.Add,
         hir.Op.Sub => Op.Sub,
@@ -541,13 +545,4 @@ fn known_condition(p: Program, b: Body, id: u32) -> Option[bool] {
     if node.op == hir.Op.CallBuiltin && node.a == names.CANCELS { return Some(p.cancels) }
     if node.op != hir.Op.And { return None }
     if known_condition(p, b, node.a)? { known_condition(p, b, node.b) } else { Some(false) }
-}
-
-// What a later job lowers.
-fn later(op: hir.Op) -> Later {
-    match op {
-        hir.Op.VectorFor => Later.Lanes,
-        hir.Op.Lanes => Later.Lanes,
-        _ => Later.Unknown,
-    }
 }

@@ -30,6 +30,7 @@ use mir.form.Unit
 use mir.calls
 use mir.closures
 use mir.columns
+use mir.lanes
 use mir.parallel
 use mir.cleanups
 use mir.cleanups.Cleanup
@@ -49,15 +50,6 @@ use mir.program.Work
 use mir.seal.Sealer
 use parse.tree
 use parse.tree.NONE
-
-// What a function needs that is not built yet.
-@derive(Copy, Eq, Show)
-pub enum Later {
-    // `Simd` and `vector for`.
-    Lanes,
-    // A mistake of the compiler.
-    Unknown,
-}
 
 // The birth of a local of an inner closure.
 comptime let HIDDEN: u32 = 0xFFFF_FFFE
@@ -119,8 +111,8 @@ pub type Lowering {
     sequence: List[u32],
     calls: List[u32],
     counters: List[(u32, u32)],
-    // Why there is no MIR yet, and at which node.
-    pub open: Option[(Later, u32)],
+    // The node for which there is no MIR: a mistake of the compiler.
+    pub open: Option[u32],
     paths: Numbers,
     places: Numbers,
     types: Numbers,
@@ -143,7 +135,7 @@ impl Lowering {
         self.effects_of = (NONE, NONE)
     }
 
-    // One function. Without the unit it is open: a later job does what `open` says.
+    // One function. Without the unit, `open` says at which node something was wrong.
     pub fn lower(inout self, p: Program, s: Sources, work: Work, inout to: Lists) -> Option[Unit] {
         self.clear()
         let row = p.nodes(work.body, NONE).row
@@ -371,9 +363,9 @@ impl Lowering {
         low
     }
 
-    // The program is right, but this is not built yet.
-    pub fn fail(inout self, why: Later, node: u32) {
-        if self.open.is_none() { self.open = Some((why, node)) }
+    // Sema should not have let this through.
+    pub fn fail(inout self, node: u32) {
+        if self.open.is_none() { self.open = Some(node) }
         self.has_ended = true
     }
 
@@ -429,7 +421,7 @@ impl Lowering {
         let (number, is_new) = self.types.number(ty.to_u64())
         if is_new { self.made.types.push(ty) }
         // Sema leaves none of them.
-        if p.has(ty, known.HAS_PARAM | known.IS_UNKNOWN) { self.fail(Later.Unknown, 0) }
+        if p.has(ty, known.HAS_PARAM | known.IS_UNKNOWN) { self.fail(0) }
         number
     }
 

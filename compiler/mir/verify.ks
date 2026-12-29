@@ -126,6 +126,9 @@ fn operands(names: Slice[bool], l: Lists, u: Unit, ins: form.Ins) -> Option[Str]
             let (start, end) = (l.number(u, ins.c), l.number(u, ins.c + 1))
             is_value(names, u, ins.b) && (start == NONE || is_value(names, u, start)) && (end == NONE || is_value(names, u, end))
         }
+        Op.Simd => is_list(names, l, u, ins.c, false) && ins.c + 1 + l.number(u, ins.c) + l.number(u, ins.c + 1 + l.number(u, ins.c)) < u.extra.count,
+        Op.Select => is_value(names, u, ins.b) && is_value(names, u, l.number(u, ins.c)) && is_value(names, u, l.number(u, ins.c + 1)),
+        Op.Lanes => is_value(names, u, ins.b) && is_value(names, u, l.number(u, ins.c)) && l.number(u, ins.c + 1) > 0,
         Op.Len => is_place(names, ins.b),
         Op.Tag => is_place(names, ins.b),
         Op.Address => is_place(names, ins.b),

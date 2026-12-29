@@ -5,6 +5,7 @@ use check.abilities.Answer
 use check.heads.Heads
 use check.heads.Sources
 use check.types
+use check.vector_loops.LANE_TYPES
 use check.types.Kind
 use check.views
 use parse.tree.NodeKind
@@ -37,9 +38,17 @@ pub type Known {
     pub variants: List[(u32, u32)],
     // The `FnItem` of the `drop` of its own, or `NONE`.
     pub own_drops: List[u32],
+    // Of each type that a lane can have, and number of lanes that a `vector for` has: the `Simd`.
+    pub lanes: List[(u32, u32, u32)],
 }
 
 impl Known {
+    // The type of a value in each lane of a `vector for`. That of a `bool` is no `Mask`, which would say what was compared.
+    pub fn lanes_of(self, ty: u32, count: u32) -> u32 {
+        for of in self.lanes { if of.0 == ty && of.1 == count { return of.2 } }
+        types.ERROR
+    }
+
     pub fn has(self, ty: u32, mark: u8) -> bool {
         self.marks[checked ty.to_usize()] & mark != 0
     }
@@ -61,8 +70,13 @@ pub type Taken {
     pub parts: List[u32],
 }
 
-pub fn answer_all(inout h: Heads, s: Sources, closures: Taken) -> Known {
-    var known = Known(marks: answer_marks(&h, s), first: List.new(), parts: List.new(), first_variant: List.new(), variants: List.new(), own_drops: List.new())
+pub fn answer_all(inout h: Heads, s: Sources, closures: Taken, widths: Slice[u32]) -> Known {
+    var lanes = List[(u32, u32, u32)].new()
+    for width in widths {
+        let count = h.pool.int(types.USIZE, width.to_u128())
+        for i in 0..LANE_TYPES.len() { lanes.push((LANE_TYPES[i], width, h.pool.sized(Kind.Simd, LANE_TYPES[i], count))) }
+    }
+    var known = Known(marks: answer_marks(&h, s), first: List.new(), parts: List.new(), first_variant: List.new(), variants: List.new(), own_drops: List.new(), lanes: move lanes)
     let drop = h.method_of(h.decls.std_item(names.DROP), names.DROP_METHOD)
     // The fields of a type that has a drop answer were made for that.
     for ty in 0..known.marks.len().wrapping_to_u32() {
