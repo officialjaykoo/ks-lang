@@ -270,6 +270,14 @@ impl Prover {
     // The steps are in `why.found` or `why.steps`.
     fn adds_up(inout self, p: Program, is_found: bool, first: usize, count: usize, goal: Fact) -> bool {
         var parts = List[Part].new()
+        swap(&parts, &self.t.few_parts)
+        parts.clear()
+        let is_right = self.adds_up_in(p, is_found, first, count, goal, &parts)
+        swap(&parts, &self.t.few_parts)
+        is_right
+    }
+
+    fn adds_up_in(inout self, p: Program, is_found: bool, first: usize, count: usize, goal: Fact, inout parts: List[Part]) -> bool {
         var max = 0i128
         for i in first..first + count {
             let step = if is_found { self.why.found[checked i] } else { self.why.steps[checked i] }

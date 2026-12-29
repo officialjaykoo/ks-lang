@@ -759,6 +759,17 @@ fn main() {
                 println!("{name}\t{}", times[*id].as_secs_f64() * 1e3);
             }
         }
+        (Some("stage"), 4) => {
+            let (hir, ..) = checked(&args[2], &read(2)).expect("a right program");
+            ks_sema::parallel::MOST.store(args[3].parse().expect("a number"), std::sync::atomic::Ordering::Relaxed);
+            for _ in 0..7 {
+                let start = std::time::Instant::now();
+                let mir = ks_mir::lower_module(&hir).expect("a right program");
+                let made = start.elapsed();
+                ks_mir::verify::verify_module(&mir).expect("right MIR");
+                println!("{}\t{}", made.as_secs_f64() * 1e3, start.elapsed().as_secs_f64() * 1e3);
+            }
+        }
         (Some("errors"), 3) => {
             let pack = read(2);
             let programs: Vec<&str> = pack.split('\0').collect();
@@ -784,6 +795,6 @@ fn main() {
                 println!("{path}\t{}", made.unwrap_or_else(|why| format!("wrong: {}", why.replace('\n', "; "))));
             }
         }
-        _ => panic!("mir-rust compare PACK TEXT, build PACK TEXT DIR or time FILE TEXT"),
+        _ => panic!("mir-rust compare PACK TEXT, build PACK TEXT DIR, time FILE TEXT or stage FILE THREADS"),
     }
 }

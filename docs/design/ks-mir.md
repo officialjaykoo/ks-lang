@@ -248,6 +248,18 @@ What it cannot see, because both sides share it: what an instruction does to the
 
 **Time:** 89.5 ms for 7,601 functions on one thread, 3.11 x Rust; with the check 103.4 ms (15% more). 70% of it is `solve`, spread over all blocks.
 
+**After job 22:** 1 and 6 threads give the same bytes: units, summaries, proofs, errors, also after edits (`run.py threads`, which has a second program that starts the threads for a few functions too). `run.py race` counts all that KS needs between sema and codegen, with its check of proofs, against `lower_and_verify` of Rust. Medians of 21, one run:
+
+| Program | Threads | KS | Rust | x-times Rust | Without the verifier of Rust |
+|---|---|---|---|---|---|
+| generated, 50,000 lines | 1 | 158 ms (noisy) | 1,261 ms | 7.97 | 5.88 |
+| | 6 | 72 ms (noisy) | 665 ms | 9.20 | 6.66 |
+| `new.ks` with `compiler/` | 1 | 261 ms | 3,768 ms | 14.44 | 8.63 |
+| | 6 | 106 ms (noisy) | 1,665 ms | 15.70 | 9.50 |
+
+- 6 threads are 2.2 and 2.5 times as fast as 1. Six programs with one thread each, side by side, do 3.6 times the work of one on this laptop (2 fast and 4 slow cores), so more is not there. The proofs come to 3.0, lowering to 2.7. The rest is what one thread does: drop functions, types, and the marks of the summaries, about 25 of 106 ms.
+- Memory: lowering, types and summaries keep the rule but for new types and lists of fields. In the proofs fewer than one of two functions asks for memory, mostly those with copies of loops.
+
 **After job 21:** `finish/middle.ks` does all that is between sema and codegen, and after an edit only what the edit can reach. `bench/mir/run.py edits` holds MIR, summaries, facts, proofs, errors and finished units after 464 edits against those from the start: all are the same bytes. An edit of the compiler itself (8,991 units), one thread, medians of 24:
 
 | Edit | Lowered | Proven | Time | From the start |

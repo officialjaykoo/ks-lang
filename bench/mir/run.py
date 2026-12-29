@@ -15,6 +15,8 @@
     python bench/mir/run.py threads     what 6 threads give against what 1 gives, to the byte: units, summaries, proofs and errors, also after edits. A second program
                                         starts the threads also for a few functions
     python bench/mir/run.py alter       damages each proof of the programs `prove_*.ks` in many ways, and counts what the check of proofs finds
+    python bench/mir/run.py race        milliseconds for all between the check of a program and code generation, with 1 and 6 threads, each side in turns. KS also
+                                        checks its proofs and finds the errors, which is in its time. Rust is `lower_and_verify`
     python bench/mir/run.py time        milliseconds on one thread to lower those functions of `new.ks` with all of `compiler/` that KS can
                                         lower, and how often KS asks for memory. Then what is not in that: the questions about the program before, the functions
                                         that drop, and the summaries
@@ -395,6 +397,32 @@ def alter():
         out.write('\n'.join(line for line in lines if line.startswith('not caught')))
 
 
+PARTS = ('drop functions', 'types', 'lowering', 'summaries', 'proofs and copies', 'errors and waits')
+
+
+def race(turns=3):
+    build(True)
+    for path in ('bench/parser/build/generated/50000/ks/main.ks', 'bench/parser/build/mir-new/new.ks'):
+        times = {(side, n): [] for n in (1, 6) for side in ('Rust', 'KS')}
+        # In turns, so that all of them have the same machine.
+        for _ in range(turns):
+            for side, n in times:
+                out = rust('stage', path, str(n)) if side == 'Rust' else subprocess.run([parser.exe('mir-ks'), 'stage', path], capture_output=True, encoding='utf-8', check=True, env=os.environ | {'KS_THREADS': str(n)}).stdout
+                times[side, n] += [list(map(float, line.split())) for line in out.splitlines()]
+        middles = {key: [median(column) for column in zip(*rows)] for key, rows in times.items()}
+        print(path)
+        for n in (1, 6):
+            a, b = middles['KS', n], middles['Rust', n]
+            noise = {side: stdev(row[-1] for row in times[side, n]) / mean(row[-1] for row in times[side, n]) for side in ('KS', 'Rust')}
+            print(f'  {n} threads: KS {a[-1]:.1f} ms (sigma {noise["KS"]:.0%}), Rust {b[-1]:.1f} ms (sigma {noise["Rust"]:.0%}), {b[-1] / a[-1]:.2f} x Rust; {b[0]:.1f} ms without its verifier, {b[0] / a[-1]:.2f} x Rust')
+        for i, what in enumerate(PARTS):
+            one, six = middles['KS', 1][2 * i], middles['KS', 6][2 * i]
+            print(f'  {what}: {one:.1f} and {six:.1f} ms, {one / max(six, 1e-9):.2f} times as fast')
+        for n in (1, 6):
+            out = subprocess.run([parser.exe('mir-ks-count'), 'stage', path], capture_output=True, encoding='utf-8', check=True, env=os.environ | {'KS_THREADS': str(n)}).stdout.splitlines()[-1].split()
+            print(f'  requests for memory with {n} threads: ' + ', '.join(f'{what} {int(out[2 * i + 1]):,}' for i, what in enumerate(PARTS)))
+
+
 def threads(count=30):
     build()
     folder = os.path.join(parser.OUT, 'mir-new')
@@ -440,7 +468,7 @@ def show(c):
 
 
 if __name__ == '__main__':
-    commands = {'compare': compare, 'programs': programs, 'errors': errors, 'alter': alter, 'edits': edits, 'threads': threads, 'time': time}
+    commands = {'compare': compare, 'programs': programs, 'errors': errors, 'alter': alter, 'edits': edits, 'threads': threads, 'race': race, 'time': time}
     if len(sys.argv) > 2 and sys.argv[1] in ('bench', 'base') and all(n in BENCHES for n in sys.argv[2:]):
         bench(sys.argv[2:], ways=BASE_WAYS if sys.argv[1] == 'base' else WAYS)
         sys.exit()

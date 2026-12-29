@@ -44,6 +44,8 @@ pub fn times(inout t: Terms, now: State, fact: Fact, by: u32) -> Option[Fact] {
         if !t.is_value(term) || !is_natural(&t, now, t.local(term)) { return None }
     }
     var made = List[terms.Part].new()
+    swap(&made, &t.few_parts)
+    made.clear()
     for i in 0..t.parts_of(fact.sum).len() {
         let part = t.parts_of(fact.sum)[checked i]
         made.push(terms.Part(term: t.product(t.local(part.term), by), factor: part.factor))
@@ -51,6 +53,7 @@ pub fn times(inout t: Terms, now: State, fact: Fact, by: u32) -> Option[Fact] {
     let own = t.value(by)
     t.start()
     for part in made { t.add(part.term, part.factor) }
+    swap(&made, &t.few_parts)
     if fact.max != 0 { t.add(own, -fact.max.wrapping_to_i64()) }
     Some(Fact(sum: t.end(), max: 0))
 }
@@ -59,12 +62,24 @@ impl State {
     // Learns what the facts about the local say about its products, before it is forgotten.
     pub fn learn_products(inout self, inout t: Terms, inout why: Proofs, local: u32) {
         if !t.has_products() { return }
-        var others = List[u32].new()
+        var (others, about, maybe) = (List[u32].new(), List[state.Known].new(), List[state.When].new())
+        swap(&others, &self.factors)
+        swap(&about, &self.about)
+        swap(&maybe, &self.maybe)
+        others.clear()
+        about.clear()
+        maybe.clear()
+        self.learn_about(&t, &why, local, &others, &about, &maybe)
+        swap(&others, &self.factors)
+        swap(&about, &self.about)
+        swap(&maybe, &self.maybe)
+    }
+
+    fn learn_about(inout self, inout t: Terms, inout why: Proofs, local: u32, inout others: List[u32], inout about: List[state.Known], inout maybe: List[state.When]) {
         for of in self.facts { add_other(t, of.sum, local, &others) }
         for of in self.when { add_other(t, of.sum, local, &others) }
         if others.is_empty() { return }
         let value = t.value(local)
-        var about = List[state.Known].new()
         for of in self.facts {
             if about.len() == state.MAX_SUMS { break }
             if t.parts_of(of.sum).len() <= 2 && t.factor(of.sum, value) != 0 { about.push(move of) }
@@ -85,7 +100,6 @@ impl State {
                 }
             }
         }
-        var maybe = List[state.When].new()
         for of in self.when {
             if maybe.len() == state.MAX_SUMS { break }
             if t.parts_of(of.sum).len() <= 2 && t.factor(of.sum, value) != 0 { maybe.push(move of) }

@@ -229,6 +229,9 @@ pub type Walk {
     pub f: Found,
     marks: u8,
     params: List[u8],
+    // What `roots` finds, and the names on the way there.
+    roots: List[Root],
+    used: List[bool],
     // The names for places in this unit: the local and the place.
     lent: List[(u32, u32)],
     // Whether a local is only the pointer that a `par for` gets, and to which place.
@@ -473,7 +476,7 @@ fn is_number(ty: u32) -> bool {
 impl Walk {
     // Before there is a program.
     pub fn empty() -> Walk {
-        Walk(f: Found.new(), marks: 0, params: List.new(), lent: List.new(), captured: List.new(), lists: List.new(), reached: Map.new(), met: Map.new(), met_lists: List.new(), own_first: List.new(), traded: List.new(), seen: List.new(), searches: 0, effects: Map.new())
+        Walk(f: Found.new(), marks: 0, params: List.new(), roots: List.new(), used: List.new(), lent: List.new(), captured: List.new(), lists: List.new(), reached: Map.new(), met: Map.new(), met_lists: List.new(), own_first: List.new(), traded: List.new(), seen: List.new(), searches: 0, effects: Map.new())
     }
 
     pub fn is_empty(self) -> bool {
@@ -578,33 +581,36 @@ impl Walk {
     }
 
     // All that a place is a part of, through each name for another one at most once.
-    fn roots(self, p: Program, l: Lists, u: Unit, place: u32) -> List[Root] {
-        var found = List[Root].new()
+    fn find_roots(inout self, p: Program, l: Lists, u: Unit, place: u32) {
+        self.roots.clear()
         let at = l.place(u, place)
         // A whole variable that is no parameter: nothing that a caller sees.
-        if at.path == 0 && at.local > u.params && l.local(u, at.local).flags & form.IS_LENT == 0 { return found }
-        var used = List[bool].filled(self.lent.len(), false)
-        self.add_roots(p, l, u, place, Root(param: NONE, is_far: false, is_element: false, is_plain: is_number(l.ty(u, l.place(u, place).ty))), &used, &found)
-        found
+        if at.path == 0 && at.local > u.params && l.local(u, at.local).flags & form.IS_LENT == 0 { return }
+        self.used.clear()
+        for _ in self.lent { self.used.push(false) }
+        self.add_roots(p, l, u, place, Root(param: NONE, is_far: false, is_element: false, is_plain: is_number(l.ty(u, l.place(u, place).ty))))
     }
 
-    fn add_roots(self, p: Program, l: Lists, u: Unit, place: u32, behind: Root, inout used: List[bool], inout found: List[Root]) {
+    fn add_roots(inout self, p: Program, l: Lists, u: Unit, place: u32, behind: Root) {
         let at = l.place(u, place)
         var of = behind
         let _ = follow(p, l, u, at.path, l.ty(u, l.local(u, at.local).ty), &of)
         if at.local > 0 && at.local <= u.params { of.param = at.local - 1 }
-        if l.local(u, at.local).flags & form.IS_LENT == 0 { return found.push(move of) }
+        if l.local(u, at.local).flags & form.IS_LENT == 0 { return self.roots.push(move of) }
         for i in 0..self.lent.len() {
-            if self.lent[i].0 != at.local || used[checked i] { continue }
-            used[checked i] = true
-            self.add_roots(p, l, u, self.lent[i].1, of, &used, &found)
-            used[checked i] = false
+            if self.lent[checked i].0 != at.local || self.used[checked i] { continue }
+            self.used[checked i] = true
+            let from = self.lent[checked i].1
+            self.add_roots(p, l, u, from, of)
+            self.used[checked i] = false
         }
     }
 
     // The place gets a new value.
     fn written(inout self, p: Program, l: Lists, u: Unit, place: u32) {
-        for of in self.roots(p, l, u, place).into_iter() {
+        self.find_roots(p, l, u, place)
+        for i in 0..self.roots.len() {
+            let of = self.roots[checked i]
             if of.is_far { self.marks |= ACTS }
             if of.param == NONE { continue }
             if !of.is_far { self.mark(of.param, WRITES) }
@@ -615,7 +621,9 @@ impl Walk {
     // The same if the function `unit` writes its parameter `param`, which is this place. A length changes only if `has_lengths`.
     fn written_by(inout self, p: Program, l: Lists, u: Unit, place: u32, unit: u32, param: u32, has_lengths: bool) {
         let is_plain = is_number(l.ty(u, l.place(u, place).ty))
-        for of in self.roots(p, l, u, place).into_iter() {
+        self.find_roots(p, l, u, place)
+        for i in 0..self.roots.len() {
+            let of = self.roots[checked i]
             if of.is_far { self.link(unit, param, WRITES, NONE, ACTS) }
             if of.param == NONE { continue }
             if !of.is_far { self.link(unit, param, WRITES, of.param, WRITES) }
@@ -627,7 +635,9 @@ impl Walk {
 
     // A pointer to the place goes somewhere.
     fn pointed_at(inout self, p: Program, l: Lists, u: Unit, place: u32) {
-        for of in self.roots(p, l, u, place).into_iter() {
+        self.find_roots(p, l, u, place)
+        for i in 0..self.roots.len() {
+            let of = self.roots[checked i]
             if of.param == NONE { continue }
             if !of.is_far { self.mark(of.param, WRITES) }
             if !of.is_element { self.mark(of.param, CHANGES_LENGTH) }
@@ -946,7 +956,11 @@ impl Walk {
 
     // Something in the place is written, but no length.
     fn lanes_written(inout self, p: Program, l: Lists, u: Unit, place: u32) {
-        for of in self.roots(p, l, u, place).into_iter() { if of.is_far { self.marks |= ACTS } else if of.param != NONE { self.mark(of.param, WRITES) } }
+        self.find_roots(p, l, u, place)
+        for i in 0..self.roots.len() {
+            let of = self.roots[checked i]
+            if of.is_far { self.marks |= ACTS } else if of.param != NONE { self.mark(of.param, WRITES) }
+        }
     }
 
     fn capture(inout self, p: Program, l: Lists, u: Unit, value: u32) {

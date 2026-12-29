@@ -442,11 +442,50 @@ fn alter(io: Io, pack: Str) {
     io.print(found.text.as_str())
 }
 
+// All that is between the check of a program and code generation, in milliseconds, and how often each part asks for memory.
+fn stage(io: Io, path: Str) {
+    var all = Names.new()
+    let std = load_std(io, &all)
+    let text = io.read_file(path).unwrap()
+    let s = Sources(std: std, program: loader.load(io, path, move text, &all))
+    assert(s.program.errors.is_empty())
+    for _ in 0..7 {
+        var made = program.check_program(s, all)
+        assert(made.reports.is_empty())
+        var middle = Middle.new()
+        var frames = Frames.new()
+        var times = [io.now(), io.now(), io.now(), io.now(), io.now(), io.now(), io.now()]
+        var counts = [alloc_count(), 0usize, 0usize, 0usize, 0usize, 0usize, 0usize]
+        times[0] = io.now()
+        hidden.add(&made.heads, &made.bodies, s)
+        times[1] = io.now()
+        counts[1] = alloc_count()
+        var p = Program.of(move made, s)
+        times[2] = io.now()
+        counts[2] = alloc_count()
+        middle.lower(&p, s)
+        times[3] = io.now()
+        counts[3] = alloc_count()
+        middle.sum_up(p)
+        times[4] = io.now()
+        counts[4] = alloc_count()
+        middle.prove(p, s, all)
+        times[5] = io.now()
+        counts[5] = alloc_count()
+        assert(middle.reports(p, s, all).is_empty())
+        for i in 0..middle.made.units.len() { if middle.summaries.does(i.wrapping_to_u32(), NONE, summaries.WAITS) { frames.find(p, middle.lists_of(i), middle.done[checked i].last, middle.summaries) } }
+        times[6] = io.now()
+        counts[6] = alloc_count()
+        for i in 0..6 { io.print(f"{ms(times[i], times[i + 1])}\t{counts[i + 1] - counts[i]}\t") }
+        io.println(f"{ms(times[0], times[6])}")
+    }
+}
 fn main() {
     let io = BlockingIo.new()
     let args = io.args()
     assert(args.len() == 3)
     if args[1].as_str() == "time" { return time(io, args[2].as_str()) }
+    if args[1].as_str() == "stage" { return stage(io, args[2].as_str()) }
     if args[1].as_str() == "errors" { return show_errors(io, args[2].as_str()) }
     if args[1].as_str() == "edits" { return show_edits(io, args[2].as_str()) }
     if args[1].as_str() == "alter" { return alter(io, args[2].as_str()) }

@@ -164,6 +164,10 @@ pub type State {
     between: List[Between],
     places: List[usize],
     keys: List[(u32, u32)],
+    // For `learn_products`.
+    pub factors: List[u32],
+    pub about: List[Known],
+    pub maybe: List[When],
 }
 
 @derive(Copy)
@@ -319,7 +323,7 @@ fn cancel(inout t: Terms, a: Known, factor_a: i64, b: Known, factor_b: i64) -> O
 
 impl State {
     pub fn new() -> State {
-        State(facts: List.new(), when: List.new(), known: List.new(), open: List.new(), same: List.new(), others: 0, locals: 0, gone: List.new(), above: List.new(), below: List.new(), between: List.new(), places: List.new(), keys: List.new())
+        State(facts: List.new(), when: List.new(), known: List.new(), open: List.new(), same: List.new(), others: 0, locals: 0, gone: List.new(), above: List.new(), below: List.new(), between: List.new(), places: List.new(), keys: List.new(), factors: List.new(), about: List.new(), maybe: List.new())
     }
 
     pub fn clear(inout self) {
@@ -576,10 +580,12 @@ impl State {
         self.open.retain(fn(of) => live.has(t.local(of.term)) && live.has_number(t, of.a) && live.has_number(t, of.b))
         self.same.retain(fn(of) => live.has(t.local(of.term)) && live.has_number(t, of.a) && live.has_number(t, of.b))
         var dead = List[u32].new()
+        swap(&dead, &t.few)
+        dead.clear()
         for of in self.facts { add_dead(t, live, of.sum, &dead) }
         for of in self.when { add_dead(t, live, of.sum, &dead) }
-        if dead.is_empty() { return self.count(t) }
         for local in dead { self.forget_one(&t, &why, Change(how: How.Whole, local: local, way: 0)) }
+        swap(&dead, &t.few)
         self.count(t)
     }
 

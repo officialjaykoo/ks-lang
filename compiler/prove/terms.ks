@@ -82,6 +82,9 @@ pub type Terms {
     // For each local, the one that stands for it in a product, and whether its type is signed. Empty if there are no products to follow.
     roots: List[u32],
     signed: List[bool],
+    // For whoever needs a few numbers or parts for a moment: swap it out, clear it, and swap it back.
+    pub few: List[u32],
+    pub few_parts: List[Part],
 }
 
 // Many locals share a bit. So if it is not there, the local is not, and else one has to look.
@@ -99,7 +102,7 @@ pub fn just(term: u32) -> Number {
 
 impl Terms {
     pub fn new() -> Terms {
-        var t = Terms(keys: Numbers.new(), ways: Numbers.new(), depths: List.new(), sums: List.new(), parts: List.new(), slots: List[u32].filled(256, 0), now: List.new(), roots: List.new(), signed: List.new())
+        var t = Terms(keys: Numbers.new(), ways: Numbers.new(), depths: List.new(), sums: List.new(), parts: List.new(), slots: List[u32].filled(256, 0), now: List.new(), roots: List.new(), signed: List.new(), few: List.new(), few_parts: List.new())
         t.clear()
         t
     }

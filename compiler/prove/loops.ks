@@ -326,10 +326,13 @@ impl Prover {
 
     // Both what the term stands for, and the term itself: a loop may know either.
     fn find_origins(inout self, u: Unit, term: u32, is_left: bool) {
-        var now = List[u32].new()
+        var (now, next) = (List[u32].new(), List[u32].new())
+        if is_left { swap(&now, &self.o.left) } else { swap(&now, &self.o.right) }
+        swap(&next, &self.t.few)
+        now.clear()
         now.push(term)
         for _ in 0..MAX_ORIGINS {
-            var next = List[u32].new()
+            next.clear()
             for of in now {
                 let local = if self.t.is_value(of) { self.t.local(of) } else { NONE }
                 if local == NONE || self.l.has(local, VARIES) || local <= u.params || self.o.origins[checked local.to_usize()].count == NONE {
@@ -340,10 +343,11 @@ impl Prover {
                 if from.first != NONE { next.push(from.first) }
                 if from.second != NONE { next.push(from.second) }
             }
-            now = move next
+            swap(&now, &next)
         }
         now.push(term)
-        if is_left { self.o.left = move now } else { self.o.right = move now }
+        swap(&next, &self.t.few)
+        if is_left { swap(&now, &self.o.left) } else { swap(&now, &self.o.right) }
     }
 
     fn varies(self, term: u32) -> bool {
