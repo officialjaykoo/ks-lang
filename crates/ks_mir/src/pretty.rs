@@ -102,6 +102,7 @@ impl fmt::Display for Why {
             Why::Proof(i) => write!(f, "proof {i}"),
             Why::SameIndex => f.write_str("same index"),
             Why::Unsafe => f.write_str("unsafe"),
+            Why::Positive => f.write_str("positive"),
         }
     }
 }

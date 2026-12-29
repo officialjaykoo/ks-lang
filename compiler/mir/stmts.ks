@@ -176,7 +176,7 @@ impl Lowering {
         self.around.push(Around(behind: behind, next: test, base: self.cleanups.len()))
         let _ = self.block_value(p, f, b, node.b)
         let _ = self.around.pop()
-        self.jump(test, node.a)
+        self.end(Op.Goto, form.GOES_BACK, test, NONE, NONE, node.a)
         self.begin(behind)
     }
 
@@ -188,7 +188,7 @@ impl Lowering {
         self.around.push(Around(behind: behind, next: inside, base: self.cleanups.len()))
         let _ = self.block_value(p, f, b, node.a)
         let _ = self.around.pop()
-        self.jump(inside, id)
+        self.end(Op.Goto, form.GOES_BACK, inside, NONE, NONE, id)
         self.begin(behind)
         if node.b == 0 { self.end(Op.Unreachable, 0, NONE, NONE, NONE, id) }
     }

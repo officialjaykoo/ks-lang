@@ -135,6 +135,9 @@ pub fn lower_module_with(hir: &HirModule, made: Made<'_>) -> Result<MirModule, M
     let cx = Cx { kept: Some(&kept), ..Cx::new(hir) };
     let unproven = par::visit_in_order(&mut bodies, cx, &|body| {
         let mut unproven = Vec::new();
+        if body.is_finished {
+            return Ok(unproven);
+        }
         // Std keeps its runtime checks.
         if hir.functions[body.fn_id].mod_idx.is_some() {
             crate::passes::unproven::unproven_accesses(hir, cx, body, &mut unproven);
@@ -233,6 +236,10 @@ pub struct CallerFacts {
     pub waits: Vec<bool>,
     /// The function calls one that can come back to it.
     pub comes_back: Vec<bool>,
+    /// `noalias` and `readonly` of each parameter, the lists that stay apart, and the locals of the parameters.
+    pub params: Vec<Vec<(bool, bool)>>,
+    pub lists: Vec<Vec<ExclusiveList>>,
+    pub locals: Vec<Vec<LocalId>>,
 }
 
 pub fn caller_facts(hir: &HirModule, bodies: Vec<MirBody>) -> CallerFacts {
@@ -240,7 +247,10 @@ pub fn caller_facts(hir: &HirModule, bodies: Vec<MirBody>) -> CallerFacts {
     let comes_back = regions::comes_back(&bodies, hir);
     let mir = module_of(hir, bodies);
     let has_lists = mir.functions.iter().map(|f| alias::params_with_lists(f, hir.tables())).collect();
-    CallerFacts { has_lists, kept, written: alias::written_params(&mir.functions, hir.tables()), waits: suspend::waiting(&mir), trades: mir.trades, comes_back }
+    let params = mir.functions.iter().map(|f| f.params.iter().map(|p| (p.noalias, p.readonly)).collect()).collect();
+    let lists = mir.functions.iter().map(|f| f.body.exclusive_lists.clone()).collect();
+    let locals = mir.functions.iter().map(|f| f.body.params.clone()).collect();
+    CallerFacts { params, lists, locals, has_lists, kept, written: alias::written_params(&mir.functions, hir.tables()), waits: suspend::waiting(&mir), trades: mir.trades, comes_back }
 }
 
 /// `lower_module` and `verify_module`; the error lists what the verifier found.
@@ -295,7 +305,9 @@ pub fn time_to_prove(hir: &HirModule, made: Made<'_>, level: u8) -> Result<Vec<s
 /// Lowers one function. The rest needs all of them.
 fn lower_fn(hir: &HirModule, cx: Cx<'_>, fn_id: usize, made: Made<'_>) -> Result<(MirBody, Notes), MirLowerError> {
     if let Some(mut body) = made(fn_id) {
-        crate::passes::run_passes(&mut body, cx);
+        if !body.is_finished {
+            crate::passes::run_passes(&mut body, cx);
+        }
         return Ok((body, Notes { loops: Vec::new(), regions: Vec::new() }));
     }
     let f = &hir.functions[fn_id];
@@ -510,6 +522,7 @@ impl<'a> MirBuilder<'a> {
             locals: self.locals,
             blocks: self.blocks,
             exclusive_lists: Vec::new(),
+            is_finished: false,
             proofs: Vec::new(),
             calls: Vec::new(),
             known: None,

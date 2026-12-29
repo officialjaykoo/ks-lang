@@ -226,7 +226,7 @@ pub fn visit_in_order<T: Send, E: Send>(
     }
     assert_eq!(waves.iter().map(Vec::len).sum::<usize>(), bodies.len(), "no kernel starts itself");
     // Kernels that have something to prove, or start one that does.
-    let mut wanted: Vec<bool> = parallel::map(bodies.len(), GRAIN, |f| has_goals(&bodies[f], cx));
+    let mut wanted: Vec<bool> = parallel::map(bodies.len(), GRAIN, |f| !bodies[f].is_finished && has_goals(&bodies[f], cx));
     for &f in waves.iter().rev().flatten() {
         wanted[f] |= inside[f].iter().any(|&k| wanted[k]);
     }

@@ -43,6 +43,7 @@ use mir.matches.Group
 use mir.matches.Row
 use mir.matches.Test
 use mir.stmts
+use mir.jumps
 use mir.known
 use mir.program.InnerKind
 use mir.program.Program
@@ -166,6 +167,8 @@ impl Lowering {
         }
         if self.open.is_some() { return None }
         if self.has_columns { self.split_elements(p) }
+        self.sealer.find_ends(self.made)
+        let _ = jumps.shorten(p, &self.made, self.sealer.ends)
         self.sealer.order_blocks(self.made)
         if self.has_drops {
             self.decide_drops(p)

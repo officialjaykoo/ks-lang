@@ -41,7 +41,7 @@ impl Prover {
             self.passed_operand(p, m, u, block, ins.b)
             if places.is_binary(ins.op) { self.passed_operand(p, m, u, block, ins.c) }
         }
-        if ins.op == Op.Address { self.passed(p, m, u, block, ins.b) }
+        if ins.op == Op.Address || ins.op == Op.Lend { self.passed(p, m, u, block, ins.b) }
         if form.is_call(ins.op) {
             // Those of a function are read before it runs.
             if ins.op == Op.Call && s.unit_of(m.function(u, ins.b)) != NONE { for operand in m.list(u, places.arguments(ins)) { self.passed_operand(p, m, u, block, operand) } }

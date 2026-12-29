@@ -321,7 +321,7 @@ impl Lowering {
         self.begin(inside)
         self.around.push(Around(behind: behind, next: step, base: self.cleanups.len()))
         if !is_range {
-            let index = self.temp(p, types.USIZE)
+            let index = self.whole(self.local(p, types.USIZE, form.IS_VAR, l.count))
             self.set_number(l.count, self.place(index).local)
             self.push(Op.Cast, 0, index, form.COPY | count, NONE, root)
             if l.kind != hir.ELEMENTS { self.take_part(p, l, index, root) }

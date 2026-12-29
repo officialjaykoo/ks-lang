@@ -139,7 +139,7 @@ impl Prover {
             var has_passed = false
             while goal < self.goals.len() && self.goals[goal].ins == i && self.goals[goal].kind != GoalKind.Check {
                 let of_now = self.goals[goal]
-                if of_now.is_proven { self.check_one(p, m, u, block, i, goal, &has_passed) }
+                if of_now.is_proven || (of_now.kind == GoalKind.Index && !self.n.all.is_empty()) { self.check_one(p, m, u, s, block, i, goal, &has_passed) }
                 goal += 1
             }
             if i + 1 < of.end { self.step(p, m, u, s, block, ins) }
@@ -205,7 +205,7 @@ impl Prover {
         if !self.is_shown(p, proof.fact, proof.reason) { self.note_wrong(Wrong.Steps) }
     }
 
-    fn check_one(inout self, p: Program, m: Lists, u: Unit, block: u32, at: u32, goal: usize, inout has_passed: bool) {
+    fn check_one(inout self, p: Program, m: Lists, u: Unit, s: Summaries, block: u32, at: u32, goal: usize, inout has_passed: bool) {
         let ins = m.instruction(u, at)
         let of = self.goals[checked goal]
         match of.kind {
@@ -241,7 +241,8 @@ impl Prover {
                     let count = self.indices_of(place).len().wrapping_to_u32()
                     if of.number < number + count {
                         let index = self.indices_of(place)[checked (of.number - number).to_usize()]
-                        return self.check_goal_of(p, goal, 0, if index.is_followed && index.step != Step.SureIndex { Some(index.fact) } else { None })
+                        self.learn_largest(p, m, u, s, index.local, at)
+                        return if of.is_proven { self.check_goal_of(p, goal, 0, if index.is_followed && index.step != Step.SureIndex { Some(index.fact) } else { None }) }
                     }
                     number += count
                     // The left side is checked before the right side is read.

@@ -61,6 +61,7 @@ impl Prover {
     // What accesses need, and what decides a branch. Then what these come from and are compared with.
     pub fn find_used(inout self, p: Program, m: Lists, u: Unit) {
         self.links.clear()
+        for i in 0..self.n.largest.len() { let _ = self.l.mark(self.n.largest[i].1, IS_USED) }
         if !self.given.is_empty() || (u.inner == NONE && u.body != NONE && required_body(p, u.item) != NONE) { for i in 1..u.params + 1 { let _ = self.l.mark(i, IS_USED) } }
         // The steps that a place in the function has.
         for i in 0..u.places.count {
@@ -247,6 +248,8 @@ impl Prover {
                 self.keep(base, name)
                 self.keep(base, m.place(u, place).local)
             }
+            // Proofs in a nest need these anywhere in it.
+            for k in 0..self.n.largest.len() { self.keep(base, self.n.largest[k].1) }
             // Nothing reads what a copy in a product stands for.
             if self.t.has_products() { for i in 0..u.locals.count { if self.t.root(i) != i { self.keep(base, self.t.root(i)) } } }
         }

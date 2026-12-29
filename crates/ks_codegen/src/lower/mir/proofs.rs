@@ -155,7 +155,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         match why? {
             Why::Proof(id) => Some(format!("proof {id}: out of bounds")),
             Why::SameIndex => Some("same index: out of bounds".into()),
-            Why::Unsafe => None,
+            Why::Unsafe | Why::Positive => None,
         }
     }
 

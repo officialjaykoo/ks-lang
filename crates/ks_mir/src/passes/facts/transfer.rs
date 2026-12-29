@@ -74,6 +74,11 @@ impl<'a> Facts<'a> {
         state.learn(at_most(y, x, 0), source);
     }
 
+    /// Forgets the local. What it says about two others stays.
+    pub fn forget_local(&self, id: LocalId, state: &mut State) {
+        state.forget(&Change::Local(id), &self.roots);
+    }
+
     fn forget(&self, change: &Change, state: &mut State) {
         let (Change::Local(id) | Change::Field(Container { local: id, .. }) | Change::Scalars(id)) = change;
         if self.tracked[id.0 as usize] {
@@ -87,6 +92,10 @@ impl<'a> Facts<'a> {
             for p in checked_places(rv).into_iter().chain([dst]) {
                 self.passed(block, p, state);
             }
+        }
+        // The address is computed here, and that checks the indices.
+        if let StatementKind::BindBorrow { place, .. } = s {
+            self.passed(block, place, state);
         }
         for goal in range_goals(s, self).into_iter().flatten().flatten().filter(|g| !g.terms.is_empty()) {
             state.learn(goal, Source::Index(BasicBlockId(block as u32)));

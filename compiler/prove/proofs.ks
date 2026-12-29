@@ -31,6 +31,8 @@ pub enum Why {
     Requires,
     // It holds about the parameters of a kernel or closure wherever that is started or made.
     Outside,
+    // The index never gets smaller as the loops of its nest go on, and this is its last value: see `nests.ks`.
+    Nest,
     // Added up from the steps, before something in them changed.
     Sum,
 }

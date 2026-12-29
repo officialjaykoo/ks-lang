@@ -32,6 +32,7 @@ const COLD_TRUE: u32 = 4;
 const COLD_FALSE: u32 = 8;
 const IS_SURE: u32 = 16;
 const SAME_INDEX: u32 = 32;
+const IS_POSITIVE: u32 = 32;
 const WRAPS: u32 = 64;
 const IS_PARAM: u32 = 1;
 const IS_INOUT: u32 = 2;
@@ -86,7 +87,8 @@ fn at<T>(all: &[T], number: u32) -> Res<&T> {
     all.get(number as usize).ok_or_else(|| format!("no number {number} in a list of {}", all.len()))
 }
 
-pub fn read(hir: &HirModule, names: &Names, fn_id: usize, text: &str) -> Res<MirBody> {
+/// `is_finished`: checks are gone because of proofs too, and not only where lowering makes the same access again.
+pub fn read(hir: &HirModule, names: &Names, fn_id: usize, is_finished: bool, text: &str) -> Res<MirBody> {
     let f = &hir.functions[fn_id];
     let mut lines = text.lines();
     let types = fields(lines.next(), "types")?.iter().map(|t| match *t {
@@ -162,7 +164,7 @@ pub fn read(hir: &HirModule, names: &Names, fn_id: usize, text: &str) -> Res<Mir
             if step == "CheckedIndex" {
                 checked_indices.insert(LocalId(of));
             }
-            place.projection.push(if step == "SureIndex" { PlaceElem::IndexUnchecked(LocalId(of), if was_column { Why::SameIndex } else { Why::Unsafe }) } else { elem });
+            place.projection.push(if step == "SureIndex" { PlaceElem::IndexUnchecked(LocalId(of), if was_column && !is_finished { Why::SameIndex } else { Why::Unsafe }) } else { elem });
             place.ty = ty;
         }
         if !names.is_same(hir, &place.ty, at(&types, ty)?) {
@@ -501,7 +503,8 @@ impl Reader<'_> {
             self.blocks[block].terminator = Some(Terminator { kind, span });
             return Ok(());
         }
-        let binary = |op| -> Res<Rvalue> { Ok(Rvalue::BinaryOp { op, lhs: self.operand(b)?, rhs: self.operand(c)?, relaxed, nonzero: None }) };
+        let nonzero = (flags & IS_SURE != 0).then_some(if flags & IS_POSITIVE != 0 { Why::Positive } else { Why::Unsafe });
+        let binary = |op| -> Res<Rvalue> { Ok(Rvalue::BinaryOp { op, lhs: self.operand(b)?, rhs: self.operand(c)?, relaxed, nonzero }) };
         let unary = |op| -> Res<Rvalue> { Ok(Rvalue::UnaryOp { op, operand: self.operand(b)?, relaxed }) };
         let cast = |kind| -> Res<Rvalue> { Ok(Rvalue::Cast { kind, operand: self.operand(b)?, to: to.ty.clone() }) };
         let value = match op {

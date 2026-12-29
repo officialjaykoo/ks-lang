@@ -1084,6 +1084,9 @@ fn wrong(
 /// in `functions` that rely on it.
 pub fn check(body: &MirBody, functions: &[MirFn], cx: Cx<'_>, around: &mut Around) -> Vec<(BasicBlockId, String)> {
     let mut errors = check_same_index(body, cx);
+    if body.is_finished {
+        return errors;
+    }
     let has_calls = has_required(body, cx);
     let has_ranges = has_range(body, |why| matches!(why, Some(Why::Proof(_))));
     let relies = |k: usize| !functions[k].body.given.is_empty();

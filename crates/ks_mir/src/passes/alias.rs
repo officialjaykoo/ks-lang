@@ -246,7 +246,7 @@ pub fn list_elems_reach(list: &Ty, part: &Ty, tables: TyTables<'_>) -> bool {
 }
 
 /// The lists in parameters that the checker has proven exclusive.
-fn list_candidates(f: &MirFn, tables: TyTables<'_>) -> Vec<ExclusiveList> {
+pub fn list_candidates(f: &MirFn, tables: TyTables<'_>) -> Vec<ExclusiveList> {
     if f.is_c_abi || f.export_name.is_some() || f.has_shared_ref_param {
         return Vec::new();
     }

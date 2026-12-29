@@ -34,6 +34,8 @@ use prove.locals
 use prove.locals.Locals
 use prove.loops
 use prove.loops.Loops
+use prove.nests
+use prove.nests.Nests
 use prove.products
 use prove.proofs
 use prove.proofs.Proofs
@@ -85,6 +87,8 @@ pub type Goal {
     // In `Prover.proofs`.
     pub first: u32,
     pub count: u32,
+    // What was known there, in `Prover.store`, if nothing proves it and `keeps_states`. Otherwise `NONE`.
+    pub state: u32,
 }
 
 // A fact that a goal needs, and the reason with the steps that add up to it.
@@ -126,6 +130,7 @@ pub type Prover {
     pub l: Locals,
     pub r: Looks,
     pub o: Loops,
+    pub n: Nests,
     pub now: State,
     pub store: Store,
     pub live: Live,
@@ -182,13 +187,15 @@ pub type Prover {
     pub asked: usize,
     pub is_needed: List[bool],
     pub wrongs: List[(Wrong, u32)],
+    // For `unproven.ks`: goals without a proof have their state.
+    pub keeps_states: bool,
 }
 
 impl Prover {
     pub fn new() -> Prover {
         Prover(
-            t: Terms.new(), why: Proofs.new(), l: Locals.new(), r: Looks.new(), o: Loops.new(), now: State.new(), store: Store.new(), live: Live(slots: List.new(), bits: List.new(), at: 0), goals: List.new(), proofs: List.new(), first: 0, given: List.new(), passed: Passed.new(), work: 0, values: List.new(), spots: List.new(), indices: List.new(), largest: List.new(), has_largest: List.new(),
-            numbers: List.new(), number_of: List.new(), stamp: 0, edges: List.new(), least: List.new(), starts: List.new(), outs: List.new(), todo: List.new(), at_entry: List.new(), came: List.new(), again: List.new(), ways: List.new(), said: List.new(), agreed: List.new(), merged: List.new(), sets: List.new(), links: List.new(), inside: List.new(), next: List.new(), sums: List.new(), q: Search.new(), learned: List.new(), learned_at: List.new(), ways_in: List.new(), is_checking: false, checked_block: 0, asked: 0, is_needed: List.new(), wrongs: List.new(),
+            t: Terms.new(), why: Proofs.new(), l: Locals.new(), r: Looks.new(), o: Loops.new(), n: Nests.new(), now: State.new(), store: Store.new(), live: Live(slots: List.new(), bits: List.new(), at: 0), goals: List.new(), proofs: List.new(), first: 0, given: List.new(), passed: Passed.new(), work: 0, values: List.new(), spots: List.new(), indices: List.new(), largest: List.new(), has_largest: List.new(),
+            numbers: List.new(), number_of: List.new(), stamp: 0, edges: List.new(), least: List.new(), starts: List.new(), outs: List.new(), todo: List.new(), at_entry: List.new(), came: List.new(), again: List.new(), ways: List.new(), said: List.new(), agreed: List.new(), merged: List.new(), sets: List.new(), links: List.new(), inside: List.new(), next: List.new(), sums: List.new(), q: Search.new(), learned: List.new(), learned_at: List.new(), ways_in: List.new(), is_checking: false, checked_block: 0, asked: 0, is_needed: List.new(), wrongs: List.new(), keeps_states: false,
         )
     }
 

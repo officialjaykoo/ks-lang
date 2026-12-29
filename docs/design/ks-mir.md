@@ -248,6 +248,21 @@ What it cannot see, because both sides share it: what an instruction does to the
 
 **Time:** 89.5 ms for 7,601 functions on one thread, 3.11 x Rust; with the check 103.4 ms (15% more). 70% of it is `solve`, spread over all blocks.
 
+**After job 17:** of 24,853 goals in 3,106 programs, KS proves 13,718: none missing, none more, and the 4 of `json.ks` are found. The check of proofs accepts all of them, also in the copies of loops.
+
+How it is built:
+- `compiler/finish/` turns a proven unit into the one for codegen: `marks` takes checks away, only for proofs that were accepted; `copies` makes the copies of loops; the copy is sealed, proven and checked again; `regions` comes last. A unit without a change is given back as it is.
+- A copy of a loop rests on the condition in front of it (`Copies.guard`). Nothing proves that this condition is enough, as in Rust.
+- An index of an array with a deep proof keeps its compare, as LLVM needs it to count the turns of a loop.
+- `seal` keeps an empty block where several ways back to the start of a loop meet (`GOES_BACK`). Without it, facts cannot agree there.
+- `mir/alias.ks` says what may be `noalias` and `readonly` and which lists stay apart. `run.py compare` holds each answer against Rust. None is only in KS. Only in Rust are `readonly` for a `ThreadScope` whose closures start threads, and the columns of an `@soa` list in a field.
+- `run.py programs` runs each program with the functions of KS, of KS without facts about memory (`KSC_NO_ALIAS_FACTS`), and of Rust. `run.py bench NAME` measures KS against Rust functions through the same codegen.
+
+To know before jobs 21 to 23:
+- The columns of an `@soa` list in a field are not told apart, as no program could show a mistake yet. `imgproc` may gain from it once codegen is there.
+- Rust copies a loop in `check_loans__Loans__find_kept` and KS does not: there the checks are in blocks that leave the loop, so a copy gains nothing.
+- Rules of `Lanes` that can be broken without a program showing it: an upper bound that is one too small, what is learned when the loop is over, and the signed check of the start.
+
 To know before jobs 17 to 20:
 - A `Check` that is proven stays in the code. Its goal, of the kind `Check`, says that it goes away: Rust turns it into a `Goto` and solves again, KS solves once. Job 17 or `seal` has to remove it.
 - A fact that is checked right before a call is no goal of the call, also when that check is proven.

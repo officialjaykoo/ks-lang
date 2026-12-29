@@ -1,7 +1,8 @@
 // The KS side of `run.py`, which puts this next to the sources of `compiler/`.
 //
 //     new lower PACK    the MIR of each program: `== PATH`, then for each function `fn NAME` with the lines of `mir_text.ks`, `open NAME`
-//                       with a tab and the reason, `goals NAME` with what the prover finds, or `same NAME` if it is as in the last program that has it. `unchecked` if sema leaves something open
+//                       with a tab and the reason, `goals NAME` with what the prover finds, or `same NAME` if it is as in the last program that has it. `last NAME` in front of that, with how many loops have a copy and how many regions stay, is
+//                       the function as code generation gets it, if that is another one. `unchecked` if sema leaves something open
 //     new alter PACK    damages each proof in many ways, and says how many of these the check of proofs finds: see `alter.ks`
 //     new time FILE     seven times: milliseconds to lower this program, and how often that asks for memory. Then how many
 //                       functions these are, how many are open and not in the time, and how many instructions they have, and then the
@@ -18,8 +19,11 @@ use check.hidden
 use check.program
 use check.BodyState
 use inputs.read_files
+use mir.alias
+use mir.alias.Aliases
 use mir.form.Op
 use mir.form.Unit
+use mir.known
 use mir.lower.Lowering
 use mir.program.InnerKind
 use mir.program.Made
@@ -31,6 +35,7 @@ use mir.summaries.Walk
 use mir.verify
 use mir_text
 use same_unit
+use finish.finish.Finisher
 use prove.promises.Promises
 use prove.prover.Goal
 use prove.prover.Prover
@@ -57,8 +62,9 @@ fn push_name(reader: Reader, p: Program, u: Unit, inout buf: String) {
     reader.push_text(u.item, &buf)
 }
 
-// `does NAME`, the letters of what it does itself, `r` if one that it calls can come back to it, and for each parameter a number of its marks.
-fn push_summary(s: Summaries, made: Made, unit: u32, name: Str, inout buf: String) {
+// `does NAME`, the letters of what it does itself, `r` if one that it calls can come back to it, and for each parameter a number of its marks. Then what
+// LLVM hears: a number for each parameter, and the lists that stay apart, `PARAMETER`, `PARAMETER.FIELD` or `PARAMETER:COLUMN`.
+fn push_summary(p: Program, s: Summaries, facts: Aliases, made: Made, unit: u32, name: Str, inout buf: String) {
     buf.write_format(f"does {name}\t")
     if s.does(unit, NONE, summaries.WAITS) { buf.push('w') }
     if s.does(unit, NONE, summaries.STARTS) { buf.push('s') }
@@ -79,6 +85,16 @@ fn push_summary(s: Summaries, made: Made, unit: u32, name: Str, inout buf: Strin
         for mark in [summaries.CHANGES_LENGTH, summaries.WRITES, summaries.TRADES][..] { if s.does(unit, i, mark) { marks += mark.to_i64() } }
         buf.write_format(f"{marks}")
     }
+    buf.push('\t')
+    let at = unit.to_usize()
+    let first = if at == 0 { (0u32, 0u32) } else { (facts.param_ends[checked at - 1], facts.apart_ends[checked at - 1]) }
+    for of in facts.params[checked first.0.to_usize()..facts.param_ends[checked at].to_usize()] { buf.write_format(f"{of}") }
+    buf.push('\t')
+    for of in facts.apart[checked first.1.to_usize()..facts.apart_ends[checked at].to_usize()] {
+        if of.field != NONE { buf.write_format(f"{of.param}.{of.field} ") } else if p.has(of.ty, known.HAS_COLUMNS) {
+            for i in 0..alias.columns(p, of.ty) { buf.write_format(f"{of.param}:{i} ") }
+        } else { buf.write_format(f"{of.param} ") }
+    }
     buf.push('\n')
 }
 
@@ -90,13 +106,14 @@ fn push_program(inout reader: Reader, move p: Program, s: Sources, inout l: Lowe
     alone.clear()
     alone.lower(p, s, &l, false)
     alone.lower_drops(p, &l)
-let is_same = alone.units.len() == made.units.len() && alone.open.len() == made.open.len()
+    let is_same = alone.units.len() == made.units.len() && alone.open.len() == made.open.len()
     if !is_same { buf.write_format(f"wrong all\t{alone.units.len()} units and {alone.open.len()} open alone, and {made.units.len()} and {made.open.len()} together\n") }
     buf.write_format(f"shared {made.shared} {made.units.len()} {made.lists.ins.len()} {alone.lists.ins.len()}\n")
     var wrongs = List[String].new()
     for u in made.units { wrongs.push(verify.check(p, made.lists, u).unwrap_or("").to_string()) }
-    let summaries = Summaries.of(p, made.lists, made.units)
     var walk = Walk.new(p)
+    let summaries = Summaries.of(p, made.lists, made.units, &walk)
+    let facts = Aliases.of(p, made.lists, made.units, summaries, walk)
     for i in 0..made.units.len() {
         if !wrongs[checked i].is_empty() { continue }
         match summaries.wrong(p, made.lists, made.units, i.wrapping_to_u32(), &walk) {
@@ -108,6 +125,9 @@ let is_same = alone.units.len() == made.units.len() && alone.open.len() == made.
     let promises = Promises.of(p, s, reader.all)
     var goals = List[Goal].new()
     var ends = List[usize].new()
+    var finisher = Finisher.new(p, made.units)
+    // The units in front of code generation, with how many copies of loops and kept regions each has.
+    var finished = List[(Unit, usize, usize)].new()
     prover.start_program(p, made.lists, made.units, summaries)
     for i in 0..made.units.len() {
         if wrongs[checked i].is_empty() {
@@ -118,6 +138,20 @@ let is_same = alone.units.len() == made.units.len() && alone.open.len() == made.
                 Some((what, block)) => { wrongs.set(checked i, f"the check of proofs: {what} in block {block}".to_string()) }
                 None => {}
             }
+            let last = finisher.finish(p, s, &made.lists, made.units, i.wrapping_to_u32(), summaries, promises, &prover)
+            if wrongs[checked i].is_empty() {
+                match prover.wrongs.iter().next() {
+                    Some((what, block)) => { wrongs.set(checked i, f"the check of proofs in a copy of a loop: {what} in block {block}".to_string()) }
+                    None => {}
+                }
+                match verify.check(p, made.lists, last) {
+                    Some(wrong) => { wrongs.set(checked i, f"finished: {wrong}".to_string()) }
+                    None => {}
+                }
+            }
+            finished.push((last, finisher.copied, finisher.kept))
+        } else {
+            finished.push((made.units[i], 0, 0))
         }
         ends.push(goals.len())
     }
@@ -151,7 +185,7 @@ let is_same = alone.units.len() == made.units.len() && alone.open.len() == made.
         }
         var name = String.new()
         push_name(reader, rest, u, &name)
-        push_summary(summaries, made, i.wrapping_to_u32(), name.as_str(), &buf)
+        push_summary(rest, summaries, facts, made, i.wrapping_to_u32(), name.as_str(), &buf)
         let found = goals[checked (if i == 0 { 0 } else { ends[checked i - 1] })..ends[checked i]]
         var text = String.new()
         if u.body == NONE {
@@ -161,6 +195,12 @@ let is_same = alone.units.len() == made.units.len() && alone.open.len() == made.
             let at = reader.heads.spot(s, rest.checked_program.bodies.bodies[checked u.body.to_usize()].row)
             mir_text.push_goals(reader, s.file(at.which), at.part, type_text.start_of(s, at.which), rest.nodes_of(u.body, u.inner), made.lists, u, name.as_str(), found, &buf)
             mir_text.push(reader, rest, s.file(at.which), at.part, type_text.start_of(s, at.which), rest.nodes_of(u.body, u.inner), made.lists, u, &text)
+        }
+        let (last, copied, kept) = finished[checked i]
+        if u.body != NONE && last.ins.first != u.ins.first {
+            let at = reader.heads.spot(s, rest.checked_program.bodies.bodies[checked u.body.to_usize()].row)
+            buf.write_format(f"last {name}\t{copied}\t{kept}\n")
+            mir_text.push(reader, rest, s.file(at.which), at.part, type_text.start_of(s, at.which), rest.nodes_of(u.body, u.inner), made.lists, last, &buf)
         }
         let is_same = match known.get(name.as_str()) {
             Some(before) => before == text,
@@ -222,15 +262,19 @@ fn time(io: Io, path: Str) {
         let start = io.now()
         made.lower_drops(p, &l)
         let middle = io.now()
-        let all = Summaries.of(p, made.lists, made.units)
+        var walk = Walk.new(p)
+        let all = Summaries.of(p, made.lists, made.units, &walk)
+        let facts = Aliases.of(p, made.lists, made.units, all, walk)
         let end = io.now()
+        assert(facts.param_ends.len() == made.units.len())
         assert(all.all.len() == made.units.len() + 3)
         let (drops, last) = (middle.since(start).as_nanos().to_f64() / 1000000.0, end.since(middle).as_nanos().to_f64() / 1000000.0)
         if drops < best.0 { best.0 = drops }
         if last < best.1 { best.1 = last }
     }
     io.println(f"{units} functions, {open} open, {made.lists.ins.len()} instructions, {made.shared} functions share their code")
-    let all_summaries = Summaries.of(p, made.lists, made.units)
+    var walk = Walk.new(p)
+    let all_summaries = Summaries.of(p, made.lists, made.units, &walk)
     let promises = Promises.of(p, s, all)
     var prover = Prover.new()
     var least = List[f64].filled(made.units.len(), 1.0e9)
@@ -273,7 +317,8 @@ fn alter(io: Io, pack: Str) {
         let p = Program.of(move checked_program, s)
         made.clear()
         made.lower(p, s, &l, true)
-        let summaries = Summaries.of(p, made.lists, made.units)
+        var walk = Walk.new(p)
+        let summaries = Summaries.of(p, made.lists, made.units, &walk)
         let promises = Promises.of(p, s, all)
         prover.start_program(p, made.lists, made.units, summaries)
         for (i, u) in made.units.iter().enumerate() {

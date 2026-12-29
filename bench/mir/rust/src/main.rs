@@ -3,6 +3,7 @@
 //!     mir-rust compare PACK TEXT      puts the functions of KS in the place of those of Rust, runs the Rust prover on both, and writes what is
 //!                                     not the same
 //!     mir-rust build PACK TEXT DIR    makes a program out of each of them, with the functions of KS
+//!     mir-rust plain PACK DIR         the same programs with the functions of Rust
 //!     mir-rust time FILE              milliseconds of seven times the Rust lowering of all functions, on one thread, and then of the prover
 //!                                     for the body of KS of each function
 
@@ -25,9 +26,12 @@ use reader::Names;
 #[derive(Default)]
 struct Texts<'t> {
     functions: HashMap<&'t str, &'t str>,
+    /// As code generation gets them, if that is something else: how many loops have a copy, how many regions stay in a loop, and the text.
+    finished: HashMap<&'t str, (usize, usize, &'t str)>,
     open: Vec<(&'t str, &'t str)>,
     /// The summary of each function: what it does itself, and what it does to each parameter.
-    does: Vec<(&'t str, &'t str, &'t str)>,
+    /// Then what LLVM hears about its parameters and the lists in them.
+    does: Vec<(&'t str, &'t str, &'t str, &'t str, &'t str)>,
     wrong: Vec<&'t str>,
     /// What the prover of KS says about each goal of a function.
     goals: Vec<(&'t str, BTreeMap<Goal, bool>)>,
@@ -47,22 +51,29 @@ fn parts_of(text: &str) -> HashMap<&str, Texts<'_>> {
             continue;
         }
         let of = all.get_mut(program).expect("a program first");
-        if let Some(name) = line.strip_prefix("fn ") {
+        if line.starts_with("fn ") || line.starts_with("last ") {
             // Up to the next line that starts with none of the words of a function.
             let is_inside = |l: &str| ["types", "functions", "locals", "paths", "places", "constants", "extra", "block"].contains(&l.split(['\t', '\n']).next().unwrap());
             let mut end = 0;
             while is_inside(&rest[end..]) {
                 end += rest[end..].find('\n').expect("a whole line") + 1;
             }
-            last.insert(name, &rest[..end]);
-            of.functions.insert(name, &rest[..end]);
+            if let Some(name) = line.strip_prefix("fn ") {
+                last.insert(name, &rest[..end]);
+                of.functions.insert(name, &rest[..end]);
+            } else {
+                let mut parts = line[5..].split('\t');
+                let name = parts.next().expect("a name");
+                let mut number = || parts.next().and_then(|n| n.parse::<usize>().ok()).expect("a number");
+                of.finished.insert(name, (number(), number(), &rest[..end]));
+            }
             rest = &rest[end..];
         } else if let Some(name) = line.strip_prefix("same ") {
             of.functions.insert(name, last[name]);
         } else if let Some(line) = line.strip_prefix("does ") {
             let mut parts = line.split('\t');
-            let mut part = || parts.next().expect("three parts");
-            of.does.push((part(), part(), part()));
+            let mut part = || parts.next().expect("five parts");
+            of.does.push((part(), part(), part(), part(), part()));
         } else if let Some(line) = line.strip_prefix("goals ") {
             let mut parts = line.split('\t');
             let name = parts.next().expect("a name");
@@ -94,6 +105,41 @@ fn checked(path: &str, src: &str) -> Option<(HirModule, Vec<String>, Vec<(String
     let (modules, sources) = ks_sema::into_source_modules(loaded);
     let hir = ks_sema::check_modules(&modules).ok()?;
     Some((hir, modules.into_iter().map(|m| m.name).collect(), sources))
+}
+
+/// The errors that need MIR, as `new.ks` writes them.
+fn errors_of(path: &str, src: &str) -> String {
+    let texts = HashMap::from([(PathBuf::from(path), src.to_string())]);
+    let Ok(loaded) = ks_sema::load_program_with_overrides(Path::new(path), &texts) else { return String::new() };
+    let (modules, _) = ks_sema::into_source_modules(loaded);
+    let mut out = format!("== {path}\n");
+    let mut show = |word: &str, e: &ks_sema::ModuleError| {
+        let module = e.mod_idx.map_or(-1, |m| m as i64);
+        writeln!(out, "{word} {module} {} {} {}\t{}\t{}", e.span.start, e.span.end, e.code, e.message, e.hint.as_deref().unwrap_or_default()).expect("a string takes all");
+    };
+    let errors = match ks_sema::check_modules(&modules) {
+        Ok(hir) => {
+            let list = ks_mir::unproven_accesses(&hir, false).expect("MIR");
+            for of in &list {
+                let plain = ks_mir::UnprovenAccess { is_meant: false, ..of.clone() };
+                show(if of.is_meant { "access meant" } else { "access not" }, &ks_mir::unproven_errors(&hir, &[plain], true)[0]);
+            }
+            match lower_module(&hir) {
+                Err(ks_mir::MirError::Program(errors)) => errors,
+                _ => Vec::new(),
+            }
+        }
+        Err(failure) => {
+            let mut errors = failure.errors;
+            if let Some(rest) = failure.rest {
+                errors.extend(ks_mir::unproven_in_rest(&rest, &errors));
+                ks_sema::sort_errors(&mut errors);
+            }
+            errors
+        }
+    };
+    errors.iter().for_each(|e| show("error", e));
+    out
 }
 
 fn names_of(hir: &HirModule, modules: &[String]) -> Names {
@@ -132,7 +178,7 @@ fn names_of(hir: &HirModule, modules: &[String]) -> Names {
         names.types.entry(text).or_insert(ty);
     }
     // A program can use one of these only where the HIR of Rust has no type.
-    let plain = [Ty::Unit, Ty::Bool, Ty::Char, Ty::Str, Ty::I8, Ty::I16, Ty::I32, Ty::I64, Ty::U8, Ty::U16, Ty::U32, Ty::U64, Ty::Usize, Ty::F32, Ty::F64];
+    let plain = [Ty::Unit, Ty::Bool, Ty::Char, Ty::Str, Ty::I8, Ty::I16, Ty::I32, Ty::I64, Ty::U8, Ty::U16, Ty::U32, Ty::U64, Ty::U128, Ty::Usize, Ty::F32, Ty::F64];
     plain.into_iter().for_each(|t| drop(names.types.entry(types.text(&t)).or_insert(t)));
     // Those of a `vector for` are in no HIR.
     for elem in [Ty::F64, Ty::F32, Ty::I64, Ty::I32, Ty::U64, Ty::U32, Ty::U8, Ty::Usize, Ty::Isize, Ty::Bool] {
@@ -263,7 +309,7 @@ fn proven(hir: &HirModule, body: &MirBody, calls: &[ks_syntax::Span]) -> BTreeMa
 /// What the KS prover says, against the Rust one on the same bodies: with what the jobs up to LEVEL have, that has to be the same. `later N` is a
 /// goal that only a later job proves, `early` one that KS has before that, `more` one that Rust does not prove at all, and `missing` one
 /// that KS should have.
-const LEVEL: u8 = 16;
+const LEVEL: u8 = 17;
 
 fn compare_provers(hir: &HirModule, names: &Names, of: &Texts, made: &HashMap<usize, MirBody>, full: &ks_mir::lower::Proven, out: &mut String) -> Result<(), String> {
     let at = |level: u8| lower_module_bodies(hir, &|id| made.get(&id).cloned(), level);
@@ -357,13 +403,15 @@ fn call_drops(hir: &mut HirModule, names: &mut Names, of: &Texts) -> HashMap<ks_
     all
 }
 
-fn read_all(hir: &HirModule, names: &Names, of: &Texts, out: &mut String) -> HashMap<usize, MirBody> {
+/// `is_finished`: as code generation gets them.
+fn read_all(hir: &HirModule, names: &Names, of: &Texts, is_finished: bool, out: &mut String) -> HashMap<usize, MirBody> {
     let mut made = HashMap::new();
     for (name, text) in &of.functions {
+        let text = of.finished.get(name).filter(|_| is_finished).map_or(text, |f| &f.2);
         // Rust drops what nothing uses, and has no functions that drop a value.
         let Some(id) = names.functions.get(*name) else { continue };
-        match reader::read(hir, names, *id, text) {
-            Ok(body) => drop(made.insert(*id, body)),
+        match reader::read(hir, names, *id, is_finished, text) {
+            Ok(body) => drop(made.insert(*id, MirBody { is_finished, ..body })),
             // The names are only for this comparison.
             Err(why) if why.starts_with("two closures") => writeln!(out, "open\t{name}\t{why}").expect("a string takes all"),
             Err(why) => writeln!(out, "wrong\t{name}\t{why}").expect("a string takes all"),
@@ -386,7 +434,8 @@ fn compare(path: &str, src: &str, texts: &HashMap<&str, Texts>) -> String {
     for line in &of.wrong {
         writeln!(out, "wrong\t{line}").expect("a string takes all");
     }
-    let made = read_all(&hir, &names, of, &mut out);
+    let made = read_all(&hir, &names, of, false, &mut out);
+    compare_finished(&hir, &names, of, &mut out);
     let known: HashSet<&str> = of.functions.keys().copied().chain(of.open.iter().map(|o| o.0)).collect();
     // Sema does not reach what the code for threads and drops calls in std.
     for (name, _) in names.functions.iter().filter(|(n, id)| !known.contains(n.as_str()) && hir.functions[**id].mod_idx.is_some()) {
@@ -425,6 +474,96 @@ fn compare(path: &str, src: &str, texts: &HashMap<&str, Texts>) -> String {
     out
 }
 
+/// What codegen gets from each: `copies` and `regions` where loops have other copies or keep other regions, and `left` where a check is
+/// in one and not in the other, `deep` if that is one that Rust keeps in code generation.
+fn compare_finished(hir: &HirModule, names: &Names, of: &Texts, out: &mut String) {
+    let rust = match lower_module(hir) {
+        Ok(mir) => mir,
+        Err(why) => return writeln!(out, "wrong\t-\t{why:?}").expect("a string takes all"),
+    };
+    let reset = hir.region_fns.map(|f| f.1);
+    for (id, body) in read_all(hir, names, of, true, out) {
+        let name = names.functions.iter().find(|(name, of)| **of == id && !names.doubles.contains(*name)).map_or("?", |n| n.0);
+        let (copies, kept, _) = of.finished.get(name).copied().unwrap_or_default();
+        let theirs = &rust.functions[id].body;
+        let resets = |b: &MirBody| reached(b).into_iter().filter(|i| matches!(b.blocks[*i].terminator.as_ref().map(|t| &t.kind), Some(TerminatorKind::Call { callee: MirCallee::Fn(f), .. }) if Some(*f) == reset)).count();
+        writeln!(out, "finished\t{name}\t{copies} {kept}").expect("a string takes all");
+        if copies != theirs.nests.len() {
+            writeln!(out, "copies\t{name}\t{copies}, and in Rust {}", theirs.nests.len()).expect("a string takes all");
+        }
+        if resets(&body) != resets(theirs) {
+            writeln!(out, "regions\t{name}\t{} resets, and in Rust {}", resets(&body), resets(theirs)).expect("a string takes all");
+        }
+        let (a, b) = (left(&body), left(theirs));
+        for goal in a.keys().chain(b.keys()).collect::<std::collections::BTreeSet<_>>() {
+            let (x, y) = (a.get(goal).copied().unwrap_or_default(), b.get(goal).copied().unwrap_or_default());
+            // A check of the code that only one of the two has is no difference in what is proven.
+            if x == y || x == [false; 4] || y == [false; 4] || is_kept(x, y) {
+                continue;
+            }
+            writeln!(out, "left\t{name}\t{} {} at {}..{}: {}, and in Rust {}", goal.2, goal.3, goal.0, goal.1, state(x), state(y)).expect("a string takes all");
+        }
+    }
+}
+
+/// Rust marks an index into an array as proven, and code generation compares it all the same if LLVM may need that. KS leaves it as it is.
+fn is_kept(ks: [bool; 4], rust: [bool; 4]) -> bool {
+    rust[3] && ks[2] == rust[2]
+}
+
+fn state(of: [bool; 4]) -> String {
+    ["checked", "sure", "above zero", "deep"].iter().zip(of).filter(|(_, is)| *is).map(|(n, _)| *n).collect::<Vec<_>>().join(" and ")
+}
+
+/// For each access: whether some copy of it is checked, some is not, some is a division by what is above zero, and some has a deep proof.
+fn left(body: &MirBody) -> BTreeMap<Goal, [bool; 4]> {
+    let mut all: BTreeMap<Goal, [bool; 4]> = BTreeMap::new();
+    let mut add = |span: ks_syntax::Span, kind, number, why: Option<Why>| {
+        let of = all.entry((span.start, span.end, kind, number)).or_default();
+        match why {
+            None => of[0] = true,
+            Some(Why::Positive) => of[2] = true,
+            Some(Why::Proof(id)) if kind == "divide" && body.proofs[id].is_positive() => of[2] = true,
+            Some(Why::Proof(id)) if kind == "index" && body.proofs[id].is_deep() => of[3] = true,
+            _ => of[1] = true,
+        }
+    };
+    for b in reached(body) {
+        let mut place = |span: ks_syntax::Span, p: &Place, number: &mut usize| {
+            for e in &p.projection {
+                match e {
+                    PlaceElem::Index(_) => add(span, "index", *number, None),
+                    PlaceElem::IndexUnchecked(_, why) => add(span, "index", *number, Some(*why)),
+                    _ => continue,
+                }
+                *number += 1;
+            }
+        };
+        for s in &body.blocks[b].statements {
+            let mut number = 0;
+            s.kind.each_place(&mut |p| place(s.span, p, &mut number));
+        }
+        if let Some(t) = &body.blocks[b].terminator {
+            let mut number = 0;
+            t.kind.each_place(&mut |p| place(t.span, p, &mut number));
+        }
+        for s in &body.blocks[b].statements {
+            match &s.kind {
+                StatementKind::Assign(_, Rvalue::BinaryOp { op: ks_syntax::BinOp::Div | ks_syntax::BinOp::Rem, nonzero, rhs, .. }) if rhs.ty().is_int() && !matches!(rhs, Operand::Const(_)) => add(s.span, "divide", 0, *nonzero),
+                StatementKind::Assign(_, Rvalue::Slice { unchecked, .. }) => add(s.span, "slice", 0, *unchecked),
+                StatementKind::Assign(_, Rvalue::SimdLoad { unchecked, .. }) | StatementKind::SimdStore { unchecked, .. } => add(s.span, "lanes", 0, *unchecked),
+                _ => {}
+            }
+        }
+        if let Some(TerminatorKind::SwitchInt { discr: Operand::Copy(p), .. }) = body.blocks[b].terminator.as_ref().map(|t| &t.kind)
+            && let Some(check) = body.call_checks.get(&p.local)
+        {
+            add(body.blocks[b].terminator.as_ref().expect("a branch").span, "check", check.requires * 100 + check.fact, None);
+        }
+    }
+    all
+}
+
 /// Where a summary of KS says less than Rust knows: `less`, and where it says more: `more`.
 fn compare_summaries(hir: &HirModule, names: &Names, of: &Texts, bodies: Vec<MirBody>, out: &mut String) {
     let params: Vec<Vec<bool>> = bodies.iter().map(|b| b.params.iter().map(|p| {
@@ -433,7 +572,7 @@ fn compare_summaries(hir: &HirModule, names: &Names, of: &Texts, bodies: Vec<Mir
     }).collect()).collect();
     let taken: Vec<Vec<bool>> = bodies.iter().map(|b| b.params.iter().map(|p| b.locals[p.0 as usize].conv == Some(ks_syntax::ParamConv::Sink)).collect()).collect();
     let facts = ks_mir::lower::caller_facts(hir, bodies);
-    for (name, own, marks) in &of.does {
+    for (name, own, marks, params_of, apart) in &of.does {
         let Some(&id) = names.functions.get(*name) else { continue };
         let mut say = |what: &str, ks: bool, rust: bool| {
             if ks != rust {
@@ -453,7 +592,49 @@ fn compare_summaries(hir: &HirModule, names: &Names, of: &Texts, bodies: Vec<Mir
                 say(&format!("trades {i}"), mark & 4 != 0, facts.trades[id][i]);
             }
         }
+        for (i, (mark, (noalias, readonly))) in params_of.bytes().map(|b| b - b'0').zip(&facts.params[id]).enumerate() {
+            say_alias(out, name, &format!("noalias {i}"), mark & 1 != 0, *noalias);
+            say_alias(out, name, &format!("readonly {i}"), mark & 2 != 0, *readonly);
+        }
+        let (ks, rust) = (lists_of(apart), facts.lists[id].iter().map(|l| root_text(&facts.locals[id], l)).collect::<HashSet<_>>());
+        for root in ks.union(&rust) {
+            say_alias(out, name, &format!("apart {root}"), ks.contains(root), rust.contains(root));
+        }
         writeln!(out, "facts\t{name}\t{}", 2 + marks.len() * 3).expect("a string takes all");
+    }
+}
+
+fn say_alias(out: &mut String, name: &str, what: &str, ks: bool, rust: bool) {
+    if ks || rust {
+        writeln!(out, "{}\t{name}\t{what}", if ks == rust { "told" } else if ks { "alias" } else { "untold" }).expect("a string takes all");
+    }
+}
+
+/// `PARAMETER`, `PARAMETER.FIELD` or `PARAMETER:COLUMN`, as KS writes the lists that stay apart.
+fn root_text(params: &[LocalId], list: &ExclusiveList) -> String {
+    let param = params.iter().position(|p| *p == list.root.local).expect("a parameter");
+    match list.root.part {
+        ListPart::Whole => format!("{param}"),
+        ListPart::Field(f) => format!("{param}.{f}"),
+        ListPart::SoaField(f) => format!("{param}:{f}"),
+    }
+}
+
+fn lists_of(text: &str) -> HashSet<String> {
+    text.split_whitespace().map(String::from).collect()
+}
+
+/// Puts what KS says about memory in place of what Rust found on the same bodies. The verifier then looks for what is too much.
+fn tell_alias(hir: &HirModule, names: &Names, of: &Texts, made: &HashMap<usize, MirBody>, mir: &mut MirModule) {
+    for (name, _, _, params, apart) in &of.does {
+        let Some(id) = names.functions.get(*name).filter(|id| made.contains_key(id)) else { continue };
+        let f = &mut mir.functions[*id];
+        for (p, mark) in f.params.iter_mut().zip(params.bytes()) {
+            (p.noalias, p.readonly) = ((mark - b'0') & 1 != 0, (mark - b'0') & 2 != 0);
+        }
+        let kept = lists_of(apart);
+        let (locals, all) = (f.body.params.clone(), ks_mir::passes::alias::list_candidates(f, hir.tables()));
+        f.body.exclusive_lists = all.into_iter().filter(|l| kept.contains(&root_text(&locals, l))).collect();
     }
 }
 
@@ -468,12 +649,17 @@ fn lower_module_bodies(hir: &HirModule, made: ks_mir::lower::Made<'_>, level: u8
 }
 
 /// Makes `DIR/NAME.exe`. Gives how many functions come from KS and which of the program itself do not, or what is wrong.
-fn build(path: &str, src: &str, of: &Texts, folder: &Path) -> Result<String, String> {
+/// Without `of` with the functions of Rust.
+fn build(path: &str, src: &str, of: Option<&Texts>, folder: &Path) -> Result<String, String> {
     let (mut hir, modules, sources) = checked(path, src).ok_or("an error in Rust")?;
+    let Some(of) = of else {
+        let mir = lower_module(&hir).map_err(|e| format!("{e:?}"))?;
+        return emit(&mir, path, folder, &sources).map(|()| "plain".into());
+    };
     let mut names = names_of(&hir, &modules);
     let drops = call_drops(&mut hir, &mut names, of);
     let mut out = String::new();
-    let mut made = read_all(&hir, &names, of, &mut out);
+    let mut made = read_all(&hir, &names, of, true, &mut out);
     for kind in made.values_mut().flat_map(|b| &mut b.blocks).filter_map(|b| b.terminator.as_mut()).map(|t| &mut t.kind) {
         if let TerminatorKind::Drop { place, target } = kind
             // The code generation waits at the end of a group.
@@ -492,16 +678,21 @@ fn build(path: &str, src: &str, of: &Texts, folder: &Path) -> Result<String, Str
     for (name, why) in of.open.iter().filter(|o| names.functions.get(o.0).is_some_and(of_program)) {
         write!(counts, "; open: {} ({why})", name.split_once("::").map_or(*name, |n| n.1)).expect("a string takes all");
     }
-    let mir = ks_mir::lower::lower_module_with(&hir, &|id| made.get(&id).cloned()).map_err(|e| format!("{e:?}"))?;
+    let mut mir = ks_mir::lower::lower_module_with(&hir, &|id| made.get(&id).cloned()).map_err(|e| format!("{e:?}"))?;
+    tell_alias(&hir, &names, of, &made, &mut mir);
     ks_mir::verify_module(&mir).map_err(|all| all.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("\n"))?;
+    emit(&mir, path, folder, &sources)?;
+    Ok(counts)
+}
+
+fn emit(mir: &MirModule, path: &str, folder: &Path, sources: &[(String, String)]) -> Result<(), String> {
     let name = path.replace(['/', '.'], "-");
     let (obj, exe) = (folder.join(format!("{name}.o")), folder.join(format!("{name}.exe")));
     let output = ks_codegen::emit_module(
-        &mir, "main", &obj, false, false, false, true, false, ks_codegen::DebugInfoLevel::None, ks_codegen::WhySlowMode::OFF, ks_codegen::TargetCpu::Native, &sources,
+        mir, "main", &obj, false, false, false, true, false, ks_codegen::DebugInfoLevel::None, ks_codegen::WhySlowMode::OFF, ks_codegen::TargetCpu::Native, sources,
         ks_codegen::OverflowMode::Wrap, &ks_codegen::Pgo::Off,
     ).map_err(|e| e.to_string())?;
-    link::link(&output.objects, &exe, &link::LinkOpts { libs: mir.link_libs.clone(), ..Default::default() })?;
-    Ok(counts)
+    link::link(&output.objects, &exe, &link::LinkOpts { libs: mir.link_libs.clone(), ..Default::default() })
 }
 
 fn main() {
@@ -518,10 +709,21 @@ fn main() {
             }
             println!("{} functions", functions.len());
             call_drops(&mut hir, &mut names, of);
-            let made = read_all(&hir, &names, of, &mut String::new());
+            let made = read_all(&hir, &names, of, false, &mut String::new());
             let times = ks_mir::lower::time_to_prove(&hir, &|id| made.get(&id).cloned(), LEVEL).expect("bodies");
             for (name, id) in names.functions.iter().filter(|(_, id)| made.contains_key(id)) {
                 println!("{name}\t{}", times[*id].as_secs_f64() * 1e3);
+            }
+        }
+        (Some("errors"), 3) => {
+            let pack = read(2);
+            let programs: Vec<&str> = pack.split('\0').collect();
+            let programs: Vec<&[&str]> = programs.chunks_exact(2).collect();
+            ks_sema::parallel::map(programs.len(), 1, |i| errors_of(programs[i][0], programs[i][1])).iter().for_each(|t| print!("{t}"));
+        }
+        (Some("plain"), 4) => {
+            for p in read(2).split('\0').collect::<Vec<_>>().chunks_exact(2) {
+                println!("{}\t{}", p[0], build(p[0], p[1], None, Path::new(&args[3])).unwrap_or_else(|why| format!("wrong: {why}")));
             }
         }
         (Some(command @ ("compare" | "build")), 4 | 5) => {
@@ -534,7 +736,7 @@ fn main() {
                 return;
             }
             for (path, src) in programs {
-                let made = texts.get(path).ok_or("an error in KS".to_string()).and_then(|of| build(path, src, of, Path::new(&args[4])));
+                let made = texts.get(path).ok_or("an error in KS".to_string()).and_then(|of| build(path, src, Some(of), Path::new(&args[4])));
                 println!("{path}\t{}", made.unwrap_or_else(|why| format!("wrong: {}", why.replace('\n', "; "))));
             }
         }

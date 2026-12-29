@@ -6,6 +6,7 @@ use mir.form.Lists
 use mir.form.Op
 use mir.form.Unit
 use parse.tree.NONE
+use prove.locals
 
 // The place that gets the value of the instruction, or `NONE`.
 pub fn result(ins: Ins) -> u32 {
@@ -156,4 +157,36 @@ pub fn of(m: Lists, u: Unit, ins: Ins, inout to: List[u32]) {
         }
     }
     if ins.a != NONE { to.push(ins.a) }
+}
+
+pub fn index_count(m: Lists, u: Unit, path: u32) -> u32 {
+    var (at, count) = (path, 0u32)
+    while at != 0 {
+        let of = m.path(u, at)
+        if locals.is_index(of.step) { count += 1 }
+        at = of.before
+    }
+    count
+}
+
+// The local of the `number`th index in the places of an instruction, and the path that ends with that.
+pub fn with_index(m: Lists, u: Unit, at: u32, number: u32) -> (u32, u32) {
+    var all = List[u32].new()
+    of(m, u, m.instruction(u, at), &all)
+    var before = 0u32
+    for number_of in all {
+        let place = m.place(u, number_of)
+        let count = index_count(m, u, place.path)
+        if number >= before + count {
+            before += count
+            continue
+        }
+        var (path, behind) = (place.path, before + count - 1 - number)
+        while behind > 0 || !locals.is_index(m.path(u, path).step) {
+            if locals.is_index(m.path(u, path).step) { behind -= 1 }
+            path = m.path(u, path).before
+        }
+        return (place.local, path)
+    }
+    assert(false)
 }

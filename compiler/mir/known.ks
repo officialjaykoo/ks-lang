@@ -145,7 +145,8 @@ fn may_alias(h: Heads, s: Sources, known: Known, ty: u32, inout answers: List[u8
     // For a type that has itself in it, which only one that owns its memory can.
     answers[checked at] = 1
     let item = h.pool.item(ty)
-    var found = ty == types.STR || types.has_type(item.kind) || item.kind == Kind.CFnType || item.kind == Kind.BoxedFn
+    let has_lanes = item.kind == Kind.Simd || item.kind == Kind.Mask
+    var found = ty == types.STR || (types.has_type(item.kind) && !has_lanes) || item.kind == Kind.CFnType || item.kind == Kind.BoxedFn
     if item.kind == Kind.Array { found = may_alias(h, s, known, item.a, &answers) }
     if item.kind == Kind.Declared {
         if h.has_flag(s, item.a, names.OWNS_MEMORY) { return false }

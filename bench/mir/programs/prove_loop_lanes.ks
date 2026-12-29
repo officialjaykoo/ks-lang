@@ -61,6 +61,29 @@ fn yes_late(xs: Slice[i64], n: usize) -> List[i64] {
     out
 }
 
+// It runs at least once, so the main loop ends at `n` or before it.
+fn half_one_more_some(xs: Slice[i64], n: usize) -> List[i64] {
+    var out = List[i64].filled(n, 0)
+    if n == 0 || n > xs.len() + 1 { return out }
+    vector for(width: 4) i in 0..n { out[checked i] = xs[checked i] }
+    out
+}
+
+fn half_before_one(xs: Slice[i64]) -> List[i64] {
+    var out = List[i64].filled(xs.len(), 0)
+    if xs.len() < 3 { return out }
+    vector for(width: 4) i in 2..xs.len() { out[checked i] = xs[checked i - 3] }
+    out
+}
+
+// It never runs.
+fn yes_over(xs: Slice[i64], n: usize) -> List[i64] {
+    var out = List[i64].filled(9, 0)
+    if n > 5 { return out }
+    vector for(width: 4) i in 5..n { out[checked i] = xs[checked i - 5] }
+    out
+}
+
 fn hard_masked(xs: Slice[i64], ys: Slice[i64]) -> List[i64] {
     var out = List[i64].filled(xs.len(), 0)
     vector for(width: 4) i in 0..xs.len() {
@@ -91,6 +114,10 @@ fn main() {
     show(io, "g", g)
     show(io, "k", k)
     show(io, "l", l)
+    let (m, n) = (half_one_more_some(xs[..], 19), yes_over(xs[..], 4))
+    show(io, "m", m)
+    show(io, "n", n)
+    show(io, "o", half_before_one(xs[checked 0..2]))
     let h = half_minus_more(xs[..], 4)
     show(io, "h", h)
 }

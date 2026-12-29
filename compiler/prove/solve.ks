@@ -56,11 +56,20 @@ fn has_goals(l: locals.Locals, m: Lists, u: Unit) -> bool {
 impl Prover {
     // Finds the goals of a function, and which of them hold.
     pub fn prove_unit(inout self, p: Program, src: Sources, m: Lists, units: List[Unit], number: u32, s: Summaries, all: Promises) {
-        let u = units[checked number.to_usize()]
+        self.n.clear()
+        self.prove_one(p, src, m, units, units[checked number.to_usize()], number, s, all, false)
+    }
+
+    // The same for that unit with copies of its loops, which are in `n`. What it starts is not looked at again.
+    pub fn prove_copy(inout self, p: Program, src: Sources, m: Lists, units: List[Unit], u: Unit, number: u32, s: Summaries, all: Promises) {
+        self.prove_one(p, src, m, units, u, number, s, all, true)
+    }
+
+    fn prove_one(inout self, p: Program, src: Sources, m: Lists, units: List[Unit], u: Unit, number: u32, s: Summaries, all: Promises, is_copy: bool) {
         self.clear()
         self.find_given_constants(number)
         self.l.start(p, src, m, u, all, &self.t)
-        let starts = self.starts_wanted(p, m, u, s)
+        let starts = !is_copy && self.starts_wanted(p, m, u, s)
         if !starts && !has_goals(self.l, m, u) { return }
         self.find_given(p, m, u, s, number)
         self.find_used(p, m, u)
@@ -376,7 +385,7 @@ impl Prover {
         for i in of.first..end {
             let ins = m.instruction(u, i)
             if i == condition { self.check_goal(p, m, u, of.end - 1, ins) }
-            self.goals_of(p, m, u, block, i, ins)
+            self.goals_of(p, m, u, s, block, i, ins)
             if i + 1 < end { self.step(p, m, u, s, block, ins) }
         }
     }
@@ -389,7 +398,7 @@ impl Prover {
         false
     }
 
-    fn goals_of(inout self, p: Program, m: Lists, u: Unit, block: u32, at: u32, ins: Ins) {
+    fn goals_of(inout self, p: Program, m: Lists, u: Unit, s: Summaries, block: u32, at: u32, ins: Ins) {
         let is_checked = ins.flags & form.CHECKED != 0
         let is_range = ins.op == Op.Slice && !self.is_view(p, m, u, ins)
         if (is_range || ins.op == Op.Load || ins.op == Op.Store) && ins.flags & form.IS_SURE == 0 {
@@ -412,6 +421,7 @@ impl Prover {
             for i in 0..self.indices_of(place).len() {
                 let index = self.indices_of(place)[checked i]
                 if index.step != Step.SureIndex {
+                    self.learn_largest(p, m, u, s, index.local, at)
                     let before = self.proofs.len()
                     let is_proven = index.is_followed && self.follows(p, Some(index.fact))
                     self.add_goal(GoalKind.Index, at, number, is_proven, index.step == Step.CheckedIndex, before)
@@ -454,7 +464,8 @@ impl Prover {
 
     fn add_goal(inout self, kind: GoalKind, at: u32, number: u32, is_proven: bool, is_checked: bool, before: usize) {
         if !is_proven { self.proofs.truncate(before) }
-        self.goals.push(Goal(kind: kind, ins: at, number: number, is_proven: is_proven, is_checked: is_checked, first: before.wrapping_to_u32(), count: (self.proofs.len() - before).wrapping_to_u32()))
+        let state = if is_proven || !self.keeps_states { NONE } else { self.store.save(self.now) }
+        self.goals.push(Goal(kind: kind, ins: at, number: number, is_proven: is_proven, is_checked: is_checked, first: before.wrapping_to_u32(), count: (self.proofs.len() - before).wrapping_to_u32(), state: state))
     }
 
     fn keep_proof(inout self, fact: Fact, first: usize, is_proven: bool) {

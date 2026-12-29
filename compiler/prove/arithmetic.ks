@@ -458,7 +458,7 @@ impl Prover {
 }
 
 // A number in 4 parts.
-fn large(m: Lists, u: Unit, at: u32) -> i128 {
+pub fn large(m: Lists, u: Unit, at: u32) -> i128 {
     var found = 0u128
     for i in 0..4u32 { found |= m.number(u, at + i).to_u128() << (32 * i).to_u128() }
     found.wrapping_to_i128()

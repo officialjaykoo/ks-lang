@@ -6,7 +6,9 @@
                                         ks-mir.md that are done have (`LEVEL` in main.rs). *Missing* is what KS should prove, *early* and *extra* what Rust proves only
                                         with more or not at all, and *later* waits for a job. `mir-later.txt` has those
     python bench/mir/run.py programs    makes the programs of `programs/` with the functions of KS and with those of Rust, by way of the
-                                        Rust code generation, and compares what they print
+                                        Rust code generation, and compares what they print. Those of KS are made with and without the facts of `alias.ks`
+    python bench/mir/run.py errors      the errors that need MIR (E0046, E0048, E0058 to E0060), and the text for each check that is left
+    python bench/mir/run.py bench NAME… seconds of the programs in `BENCHES` with the functions of KS and with those of Rust, on one thread
     python bench/mir/run.py alter       damages each proof of the programs `prove_*.ks` in many ways, and counts what the check of proofs finds
     python bench/mir/run.py time        milliseconds on one thread to lower those functions of `new.ks` with all of `compiler/` that KS can
                                         lower, and how often KS asks for memory. Then what is not in that: the questions about the program before, the functions
@@ -22,6 +24,8 @@ import subprocess
 import sys
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from statistics import mean, median, stdev
+from time import perf_counter
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), 'parser'))
@@ -49,9 +53,9 @@ def build(counts=False):
     os.chdir(parser.ROOT)
 
 
-def rust(*args):
+def rust(*args, env=None):
     exe = os.path.join(parser.ROOT, 'bench', 'target', 'release', 'mir-rust.exe')
-    done = subprocess.run([exe, *args], capture_output=True, encoding='utf-8')
+    done = subprocess.run([exe, *args], capture_output=True, encoding='utf-8', env={**os.environ, **(env or {})})
     if done.returncode != 0:
         sys.exit(f'mir-rust {args[0]} ended with {done.returncode}: {done.stderr[-2000:]}')
     return done.stdout
@@ -71,7 +75,7 @@ def inputs_of():
 def compare():
     build()
     failures, reasons, total, shared = 0, Counter(), Counter(), [0] * 4
-    with open(os.path.join(parser.OUT, 'mir.txt'), 'w', encoding='utf-8') as log, open(os.path.join(parser.OUT, 'mir-summaries.txt'), 'w', encoding='utf-8') as differ, open(os.path.join(parser.OUT, 'mir-later.txt'), 'w', encoding='utf-8') as proofs:
+    with open(os.path.join(parser.OUT, 'mir.txt'), 'w', encoding='utf-8') as log, open(os.path.join(parser.OUT, 'mir-summaries.txt'), 'w', encoding='utf-8') as differ, open(os.path.join(parser.OUT, 'mir-later.txt'), 'w', encoding='utf-8') as proofs, open(os.path.join(parser.OUT, 'mir-alias.txt'), 'w', encoding='utf-8') as memory, open(os.path.join(parser.OUT, 'mir-finished.txt'), 'w', encoding='utf-8') as finished:
         for name, texts in inputs_of().items():
             pack = parser.pack_file('mir', texts)
             text = parser.dump('mir-ks', pack, 'lower')
@@ -107,6 +111,16 @@ def compare():
                     count['to prove'] += int(all_of)
                 elif kind.startswith('later-'):
                     print(f'{path}\t{line}', file=proofs)
+                elif kind == 'told':
+                    pass
+                elif kind == 'finished':
+                    copies, kept = what.split()
+                    count['copied'] += int(copies)
+                    count['kept'] += int(kept)
+                elif kind in ('left', 'copies', 'regions'):
+                    print(f'{path}\t{line}', file=finished)
+                elif kind in ('alias', 'untold'):
+                    print(f'{path}\t{line}', file=memory)
                 elif kind in ('less', 'more'):
                     print(f'{path}\t{line}', file=differ)
                 elif kind == 'open':
@@ -127,6 +141,41 @@ def compare():
         sys.exit(f'{failures:,} lines in {log.name}')
 
 
+def errors():
+    """Those that need MIR, with places, order and hints, and what is said about checks that are left."""
+    build()
+    inputs = inputs_of()
+
+    def both(name):
+        pack = parser.pack_file(f'mir-errors-{name.replace(" ", "-")}', inputs[name])
+        with ThreadPoolExecutor(2) as pool:
+            ks = pool.submit(subprocess.run, [parser.exe('mir-ks'), 'errors', pack], capture_output=True, encoding='utf-8')
+            of_rust = rust('errors', pack)
+            done = ks.result()
+        if done.returncode:
+            sys.exit(f'{name}: {done.stdout[-300:]} {done.stderr[-500:]}')
+        return [{path: rest.splitlines() for path, _, rest in (part.partition('\n') for part in text.split('== ')[1:])} for text in (done.stdout, of_rust)]
+
+    total = Counter()
+    with ThreadPoolExecutor(3) as pool, open(os.path.join(parser.OUT, 'mir-errors.txt'), 'w', encoding='utf-8') as log:
+        for name, (a, b) in zip(inputs, pool.map(both, inputs)):
+            count = Counter(programs=len(b))
+            for path in b.keys() | a.keys():
+                x, y = a.get(path, ['no program']), b.get(path, ['no program'])
+                # Instances of a function can come in another order.
+                x, y = ([sorted({line for line in of if line.startswith('access')}), [line for line in of if not line.startswith('access')]] for of in (x, y))
+                count['accesses'] += len(y[0])
+                count['errors'] += len(y[1])
+                count['differ'] += x != y
+                for i in (0, 1):
+                    if x[i] != y[i]:
+                        print(f'{path}\n' + '\n'.join([f'  KS   {line}' for line in x[i] if i or line not in y[i]] + [f'  RUST {line}' for line in y[i] if i or line not in x[i]]), file=log)
+            total += count
+            print(f'{name}: {count["programs"]:,} programs, {count["accesses"]:,} unproven accesses and {count["errors"]:,} errors; {count["differ"]:,} programs differ', flush=True)
+    print(f'all: {total["programs"]:,} programs, {total["accesses"]:,} unproven accesses and {total["errors"]:,} errors; {total["differ"]:,} programs differ')
+    sys.exit(1 if total['differ'] else 0)
+
+
 def programs():
     build()
     # Those with `wrong_` have errors.
@@ -134,8 +183,14 @@ def programs():
     pack = parser.pack_file('mir', texts)
     text = parser.dump('mir-ks', pack, 'lower')
     folder = os.path.join(parser.OUT, 'mir-programs')
+    # Once more without what LLVM hears about memory: a program that then does something else relies on a wrong fact.
+    untold = os.path.join(parser.OUT, 'mir-programs-untold')
     os.makedirs(folder, exist_ok=True)
-    made = dict(line.split('\t', 1) for line in rust('build', pack, text, folder).splitlines())
+    os.makedirs(untold, exist_ok=True)
+    with ThreadPoolExecutor(2) as pool:
+        other = pool.submit(rust, 'build', pack, text, untold, env={'KSC_NO_ALIAS_FACTS': '1'})
+        made = dict(line.split('\t', 1) for line in rust('build', pack, text, folder).splitlines())
+        other.result()
 
     def output(exe):
         done = subprocess.run([exe], capture_output=True, encoding='utf-8', timeout=60)
@@ -148,8 +203,8 @@ def programs():
         parser.run([parser.KSC, 'build', path, '-o', plain])
         if made[path].startswith('wrong'):
             return made[path]
-        ks, of_rust = output(os.path.join(folder, name + '.exe')), output(plain)
-        return None if ks == of_rust else f'KS {ks}\n  RUST {of_rust}'
+        ks, without, of_rust = output(os.path.join(folder, name + '.exe')), output(os.path.join(untold, name + '.exe')), output(plain)
+        return None if ks == of_rust == without else f'KS {ks}\n  WITHOUT FACTS {without}\n  RUST {of_rust}'
 
     with ThreadPoolExecutor(4) as pool:
         found = dict(zip(texts, pool.map(one, texts)))
@@ -158,6 +213,47 @@ def programs():
     wrong = sum(w is not None for w in found.values())
     print(f'{len(found) - wrong} of {len(found)} programs do the same')
     sys.exit(1 if wrong else 0)
+
+
+# The file, and what it gets: the sizes of docs/BENCH.md.
+BENCHES = {
+    'aliasing-kernel': ('bench/aliasing-kernel/ks/aliasing-kernel.ks', ['125']),
+    'struct-buffers': ('bench/struct-buffers/ks/struct-buffers.ks', ['16384', '900', '1']),
+    'matmul': ('bench/matmul/ks/matmul.ks', ['2048']),
+    'spectral-norm': ('bench/spectral-norm/ks/spectral-norm.ks', ['5500', '1']),
+    'graph-bfs': ('bench/graph-bfs/ks/graph-bfs.ks', ['1500000', '10']),
+    'json': ('bench/json/ks/json.ks', ['bench/json/input_500k.json', '10']),
+}
+
+
+def bench(names, rounds=7):
+    build()
+    texts = parser.read_all([BENCHES[n][0] for n in names])
+    pack = parser.pack_file('mir-bench', texts)
+    text = parser.dump('mir-ks', pack, 'lower')
+    folders = [os.path.join(parser.OUT, f) for f in ('mir-bench-ks', 'mir-bench-rust')]
+    for folder in folders:
+        os.makedirs(folder, exist_ok=True)
+    for line in (rust('build', pack, text, folders[0]) + rust('plain', pack, folders[1])).splitlines():
+        if 'wrong' in line or 'open' in line:
+            sys.exit(line)
+    env = {**os.environ, 'KS_THREADS': '1'}
+    for name in names:
+        path, args = BENCHES[name]
+        exes = [os.path.join(f, path.replace('/', '-').replace('.', '-') + '.exe') for f in folders]
+        times, outputs = ([], []), set()
+        for i in range(rounds + 1):
+            for k in (0, 1) if i % 2 else (1, 0):
+                start = perf_counter()
+                done = subprocess.run([exes[k], *args], capture_output=True, env=env, check=True)
+                # The first round only warms up.
+                if i:
+                    times[k].append(perf_counter() - start)
+                outputs.add(done.stdout)
+        a, b = (median(t) for t in times)
+        spread = [stdev(t) / mean(t) for t in times]
+        print(f'{name}: KS {a:.3f} s, Rust {b:.3f} s: {b / a:.3f} x Rust; best {min(times[0]):.3f} and {min(times[1]):.3f}; sigma {spread[0]:.1%} and {spread[1]:.1%}'
+              + (', noisy' if max(spread) > 0.05 else '') + ('' if len(outputs) == 1 else ', ANOTHER OUTPUT'), flush=True)
 
 
 def time():
@@ -201,11 +297,16 @@ def alter():
 
 def show(c):
     return (f'{c["programs"]:,} programs, {c["fn"]:,} functions the same way, {c["open"]:,} open, {c["none"]:,} unknown; {c["goals"]:,} accesses and the like, '
-            f'{c["goal"]:,} with another answer; {c["order"]:,} in another order, {c["wrong"]:,} wrong; {c["answers"]:,} answers in summaries, {c["less"]:,} say less than Rust knows and {c["more"]:,} more')
+            f'{c["goal"]:,} with another answer; {c["order"]:,} in another order, {c["wrong"]:,} wrong; {c["answers"]:,} answers in summaries, {c["less"]:,} say less than Rust knows and {c["more"]:,} more; '
+            f'{c["told"]:,} facts about memory in both, {c["untold"]:,} only in Rust and {c["alias"]:,} only in KS; '
+            f'{c["copied"]:,} loops have a copy and {c["kept"]:,} regions stay, {c["copies"]:,} and {c["regions"]:,} functions with others in Rust, {c["left"]:,} accesses with another check')
 
 
 if __name__ == '__main__':
-    commands = {'compare': compare, 'programs': programs, 'alter': alter, 'time': time}
+    commands = {'compare': compare, 'programs': programs, 'errors': errors, 'alter': alter, 'time': time}
+    if len(sys.argv) > 2 and sys.argv[1] == 'bench' and all(n in BENCHES for n in sys.argv[2:]):
+        bench(sys.argv[2:])
+        sys.exit()
     if len(sys.argv) != 2 or sys.argv[1] not in commands:
         sys.exit(__doc__)
     commands[sys.argv[1]]()

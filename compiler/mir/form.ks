@@ -80,12 +80,17 @@ pub comptime let CHECKED: u8 = 2
 pub comptime let COLD_TRUE: u8 = 4
 pub comptime let COLD_FALSE: u8 = 8
 
-// The compiler made the range, and it is right.
+// The compiler made the range, or `finish.marks` has a proof that it is right or that the divisor is not 0.
 pub comptime let IS_SURE: u8 = 16
 // The `Load` right in front of it had the same place and index.
 pub comptime let SAME_INDEX: u8 = 32
+// Of a division: the divisor is above 0.
+pub comptime let IS_POSITIVE: u8 = 32
 // The compiler made the sum, and it is right that it wraps around.
 pub comptime let WRAPS: u8 = 64
+// Of a `Goto`: it is the end of the body of a loop, and goes back to its start. If several ways meet there, its block stays, though it may only
+// jump: the prover lets them agree on what holds before they go around, and LLVM wants one way back too.
+pub comptime let GOES_BACK: u8 = 128
 
 // How `Inside` gets there: `with_ref` and `with_mut`; those of a `Pool` and `get_mut`, which give nothing if the value is gone or another one
 // has it too; and `make_mut`, which makes a copy then.

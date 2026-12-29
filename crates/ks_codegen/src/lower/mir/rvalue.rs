@@ -239,7 +239,10 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                             self.claiming(claim, |l| l.emit_divisor_check(ri.into()))?;
                             self.check_proofs(*nonzero, 1, Frame { mir, locals: mir_locals, borrow_ptr_slots, fn_val })?;
                         }
-                        let is_positive = matches!(nonzero, Some(Why::Proof(id)) if mir.proofs[*id].is_positive());
+                        let is_positive = match nonzero {
+                            Some(Why::Proof(id)) => mir.proofs[*id].is_positive(),
+                            why => *why == Some(Why::Positive),
+                        };
                         if !unsigned && !is_positive {
                             by = self.emit_safe_divisor(ri.into())?;
                         }
