@@ -28,11 +28,14 @@ use prove.locals
 use prove.locals.Locals
 use prove.loops
 use prove.loops.Loops
+use prove.products
 use prove.proofs
 use prove.proofs.Proofs
 use prove.promises.DEQUE_LEN
 use prove.repeats
 use prove.repeats.Looks
+use prove.search
+use prove.search.Search
 use prove.solve
 use prove.state.Live
 use prove.state.State
@@ -47,6 +50,9 @@ use prove.used
 
 // What one function may cost, about one for each fact that is looked at. With more, nothing is known.
 pub comptime let MAX_WORK: usize = 4000000
+// How many facts are tried for one goal, and where products have to be followed: a row starts at one, and ends at another.
+comptime let FUEL: usize = 200
+comptime let PRODUCT_FUEL: usize = 2000
 
 @derive(Copy, Eq, Show)
 pub enum GoalKind {
@@ -138,13 +144,16 @@ pub type Prover {
     pub links: List[u32],
     pub inside: List[u32],
     pub next: List[(Fact, u32)],
+    // For `products.ks`: what may hold about products at the start of a loop.
+    pub sums: List[(u32, Fact)],
+    pub q: Search,
 }
 
 impl Prover {
     pub fn new() -> Prover {
         Prover(
             t: Terms.new(), why: Proofs.new(), l: Locals.new(), r: Looks.new(), o: Loops.new(), now: State.new(), store: Store.new(), live: Live(slots: List.new(), bits: List.new(), at: 0), goals: List.new(), work: 0, values: List.new(), spots: List.new(), indices: List.new(), largest: List.new(), has_largest: List.new(),
-            numbers: List.new(), number_of: List.new(), stamp: 0, edges: List.new(), least: List.new(), starts: List.new(), outs: List.new(), todo: List.new(), at_entry: List.new(), came: List.new(), again: List.new(), ways: List.new(), said: List.new(), agreed: List.new(), merged: List.new(), sets: List.new(), links: List.new(), inside: List.new(), next: List.new(),
+            numbers: List.new(), number_of: List.new(), stamp: 0, edges: List.new(), least: List.new(), starts: List.new(), outs: List.new(), todo: List.new(), at_entry: List.new(), came: List.new(), again: List.new(), ways: List.new(), said: List.new(), agreed: List.new(), merged: List.new(), sets: List.new(), links: List.new(), inside: List.new(), next: List.new(), sums: List.new(), q: Search.new(),
         )
     }
 
@@ -154,6 +163,7 @@ impl Prover {
         self.now.clear()
         self.store.clear()
         self.goals.clear()
+        self.q.clear()
         self.values.clear()
         self.spots.clear()
         self.indices.clear()
@@ -255,7 +265,7 @@ impl Prover {
     }
 
     // The largest value that a term can have. No list takes more than half of the address space.
-    fn largest_of(inout self, p: Program, term: u32) -> i128 {
+    pub fn largest_of(inout self, p: Program, term: u32) -> i128 {
         while self.largest.len() < self.t.count() {
             self.largest.push(0)
             self.has_largest.push(false)
@@ -312,8 +322,35 @@ impl Prover {
     // Whether the facts of now add up to the goal. The steps are behind each other in `why.found`, which is as before if they do not.
     pub fn prove(inout self, p: Program, goal: Fact) -> bool {
         if goal.sum == terms.NOTHING { return goal.max >= 0 }
-        if !self.t.is_simple(goal.sum) { return false }
-        self.chain(p, goal) || self.sign(p, goal)
+        if self.t.is_simple(goal.sum) {
+            if self.chain(p, goal) || self.sign(p, goal) { return true }
+            // Nothing else can lead there.
+            if !self.t.has_products() && self.now.others == 0 { return false }
+        }
+        self.search(p, goal, false, FUEL)
+    }
+
+    // The same with all that the prover may try.
+    pub fn prove_all(inout self, p: Program, goal: Fact) -> bool {
+        self.prove_with(p, goal, PRODUCT_FUEL)
+    }
+
+    // For whether a sum wraps, which is asked for every sum.
+    pub fn prove_fits(inout self, p: Program, goal: Fact) -> bool {
+        self.prove_with(p, goal, FUEL)
+    }
+
+    fn prove_with(inout self, p: Program, goal: Fact, fuel: usize) -> bool {
+        if goal.sum == terms.NOTHING { return goal.max >= 0 }
+        if self.prove(p, goal) { return true }
+        // Temporary values come late, and lead to a product that the others are compared with.
+        if self.t.has_products() { return self.search(p, goal, true, fuel) }
+        if self.now.others == 0 { return false }
+        // `h + i` with `i < h` is below `2 * h`, which `h` alone does not lead to: `i` has to go first.
+        for i in 0..self.now.facts.len() {
+            for part in self.t.parts_of(self.now.facts[checked i].sum) { if part.factor > 1 || part.factor < -1 { return self.search(p, goal, true, FUEL) } }
+        }
+        false
     }
 
     // That a signed number is not zero, by its sign.

@@ -25,6 +25,8 @@ pub enum Why {
     Index,
     // The number is above zero, or below it, as the steps show, so it is not zero.
     Sign,
+    // The step, multiplied with the local whose number is in place of the block.
+    Times,
     // Added up from the steps, before something in them changed.
     Sum,
 }

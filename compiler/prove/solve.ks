@@ -15,6 +15,7 @@ use prove.places
 use prove.promises.Promises
 use prove.proofs
 use prove.proofs.Why
+use prove.prover
 use prove.prover.Goal
 use prove.prover.GoalKind
 use prove.prover.Prover
@@ -54,13 +55,21 @@ impl Prover {
         if !has_goals(self.l, m, u) { return }
         self.find_used(m, u)
         self.find_indices(p, m, u)
-        self.find_live(m, u)
         self.find_loops(p, m, u, s)
+        self.find_roots(p, m, u)
+        self.find_live(m, u)
         if !self.solve(p, m, u, s) {
-            // Nothing is known anywhere.
-            self.now.clear()
-            let nothing = self.store.save(self.now)
-            for b in 0..u.blocks.count.to_usize() { self.at_entry[checked b] = nothing }
+            // Without products it may be possible.
+            self.t.clear_roots()
+            self.sums.clear()
+            self.work = prover.MAX_WORK
+            self.find_live(m, u)
+            if !self.solve(p, m, u, s) {
+                // Nothing is known anywhere.
+                self.now.clear()
+                let nothing = self.store.save(self.now)
+                for b in 0..u.blocks.count.to_usize() { self.at_entry[checked b] = nothing }
+            }
         }
         for b in 0..u.blocks.count { self.look_for_goals(p, m, u, s, b) }
     }
@@ -185,6 +194,12 @@ impl Prover {
             for k in 0..self.ways.len() {
                 self.store.load(self.ways[checked k], &self.now)
                 if self.learn_pairs() { self.ways[checked k] = self.store.save(self.now) }
+            }
+        }
+        if self.sums.iter().any(fn(of) => of.0 == block) {
+            for k in 0..self.ways.len() {
+                self.store.load(self.ways[checked k], &self.now)
+                if self.learn_sums(p, block) { self.ways[checked k] = self.store.save(self.now) }
             }
         }
         if self.ways.len() > 1 && !is_start {
@@ -361,7 +376,12 @@ impl Prover {
 
     fn follows(inout self, p: Program, goal: Option[Fact]) -> bool {
         match goal {
-            Some(fact) => self.holds(p, fact),
+            Some(fact) => {
+                let first = self.why.found.len()
+                let is_proven = self.prove_all(p, fact)
+                self.why.found.truncate(first)
+                is_proven
+            }
             None => false,
         }
     }

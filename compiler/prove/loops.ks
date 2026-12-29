@@ -147,7 +147,7 @@ impl Prover {
         if steps == 1 { self.o.strides.push(Stride(header: header, counter: counter, split: split, start: ins.b, end: end, width: width)) }
     }
 
-    fn is_number(inout self, m: Lists, u: Unit, operand: u32, value: u32) -> bool {
+    pub fn is_number(inout self, m: Lists, u: Unit, operand: u32, value: u32) -> bool {
         match self.number(m, u, operand) {
             Some(of) => of.term == NONE && of.value == value.to_i128(),
             None => false,
@@ -155,7 +155,7 @@ impl Prover {
     }
 
     // The length of the list that a call makes longer or shorter, or `NONE`, and whether it gets longer.
-    fn resizes(inout self, p: Program, m: Lists, u: Unit, ins: Ins) -> (u32, bool) {
+    pub fn resizes(inout self, p: Program, m: Lists, u: Unit, ins: Ins) -> (u32, bool) {
         if ins.op != Op.Call { return (NONE, false) }
         let effect = self.l.promises[checked ins.b.to_usize()].effect
         if effect != Effect.Push && effect != Effect.Remove && effect != Effect.Pop { return (NONE, false) }

@@ -7,6 +7,7 @@ use mir.form
 use mir.form.Op
 use mir.form.Range
 use parse.tree.NONE
+use prove.products
 use prove.proofs
 use prove.proofs.Proofs
 use prove.proofs.Step
@@ -85,8 +86,8 @@ pub type Change {
 
 impl Change {
     pub fn affects(self, t: Terms, term: u32) -> bool {
+        if self.how == How.Whole { return t.is_about(term, self.local) }
         if t.local(term) != self.local { return false }
-        if self.how == How.Whole { return true }
         let kind = t.kind(term)
         if kind != terms.LEN && kind != terms.FIELD { return false }
         if self.how == How.Numbers { return kind == terms.FIELD }
@@ -122,7 +123,7 @@ impl Live {
     }
 
     fn has_sum(self, t: Terms, sum: u32) -> bool {
-        for part in t.parts_of(sum) { if !self.has(t.local(part.term)) { return false } }
+        for part in t.parts_of(sum) { if !self.has(t.local(part.term)) || (t.kind(part.term) == terms.PRODUCT && !self.has(t.second(part.term))) { return false } }
         true
     }
 
@@ -383,6 +384,12 @@ impl State {
         if is_there { self.when[checked at] = new } else { self.when.insert(checked at, move new) }
     }
 
+    // The same as `wants` for a fact under a flag.
+    pub fn wants_when(self, t: Terms, flag: u32, fact: Fact) -> bool {
+        let (at, is_there) = find_when(t, self.when[..], flag, fact.sum)
+        if is_there { fact.max < self.when[checked at].max } else { self.when.len() < MAX_WHEN }
+    }
+
     fn note_flag(inout self, flag: u32) {
         self.locals |= terms.bit_of(flag / 2)
     }
@@ -436,6 +443,7 @@ impl State {
         self.open.retain(fn(of) => !change.affects(t, of.term) && !change.affects_number(t, of.a) && !change.affects_number(t, of.b))
         self.when.retain(fn(of) => !change.is_flag(of.flag))
         self.known.retain(fn(of) => !change.is_flag(of))
+        if change.how == How.Whole { self.learn_products(&t, &why, change.local) }
         self.gone.clear()
         for of in self.facts {
             if t.locals_of(of.sum) & terms.bit_of(change.local) == 0 { continue }
@@ -476,12 +484,15 @@ impl State {
             let new = self.between[checked i]
             self.keep_between(t, &why, new)
         }
-        // With many facts, only sums about two others.
-        let is_few = self.above.len() * self.below.len() <= MAX_SUMS
+        // With many facts, only sums about two others. What says how long a list is after two loops has three terms, so there are more of
+        // those with products.
+        let pairs = self.above.len() * self.below.len()
+        let is_few = pairs <= MAX_SUMS
         for i in 0..self.above.len() {
             for k in 0..self.below.len() {
                 let (a, b) = (self.above[checked i], self.below[checked k])
-                if !is_few && t.parts_of(a.sum).len() + t.parts_of(b.sum).len() > 4 { continue }
+                let most = if pairs <= 8 * MAX_SUMS && (starts_with_product(t, a.sum) || starts_with_product(t, b.sum)) { 6usize } else { 4 }
+                if !is_few && t.parts_of(a.sum).len() + t.parts_of(b.sum).len() > most { continue }
                 match cancel(&t, a, t.factor(a.sum, term), b, t.factor(b.sum, term)) {
                     Some(found) => {
                         if !self.wants(t, found.0) { continue }
@@ -721,12 +732,21 @@ pub fn add_term(t: Terms, term: u32, inout all: List[u32]) {
 
 fn add_dead(t: Terms, live: Live, sum: u32, inout all: List[u32]) {
     for part in t.parts_of(sum) {
-        let local = t.local(part.term)
-        if live.has(local) { continue }
-        var at = 0usize
-        while at < all.len() && all[at] < local { at += 1 }
-        if at == all.len() || all[checked at] != local { all.insert(checked at, local) }
+        add_local(live, t.local(part.term), &all)
+        if t.kind(part.term) == terms.PRODUCT { add_local(live, t.second(part.term), &all) }
     }
+}
+
+fn add_local(live: Live, local: u32, inout all: List[u32]) {
+    if live.has(local) { return }
+    var at = 0usize
+    while at < all.len() && all[at] < local { at += 1 }
+    if at == all.len() || all[checked at] != local { all.insert(checked at, local) }
+}
+
+fn starts_with_product(t: Terms, sum: u32) -> bool {
+    let parts = t.parts_of(sum)
+    !parts.is_empty() && t.kind(parts[checked 0].term) == terms.PRODUCT
 }
 
 fn add_key(t: Terms, flag: u32, sum: u32, inout all: List[(u32, u32)]) {

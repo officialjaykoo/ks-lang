@@ -91,8 +91,8 @@ pub type Locals {
     pub changes: List[Change],
     steps: List[PathStep],
     // For `find_constants`: how often each local is written, and the operand that it gets.
-    writes: List[u32],
-    values: List[u32],
+    pub writes: List[u32],
+    pub values: List[u32],
     pub places: List[u32],
 }
 

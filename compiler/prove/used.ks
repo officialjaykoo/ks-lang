@@ -240,6 +240,8 @@ impl Prover {
                 self.keep(base, name)
                 self.keep(base, m.place(u, place).local)
             }
+            // Nothing reads what a copy in a product stands for.
+            if self.t.has_products() { for i in 0..u.locals.count { if self.t.root(i) != i { self.keep(base, self.t.root(i)) } } }
         }
         var goes_on = true
         while goes_on {

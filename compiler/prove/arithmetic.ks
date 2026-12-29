@@ -13,6 +13,7 @@ use prove.places
 use prove.proofs
 use prove.proofs.Why
 use prove.prover.Prover
+use prove.products.MAX_STEP
 use prove.state
 use prove.state.Open
 use prove.terms
@@ -58,7 +59,8 @@ impl Prover {
             if a.term != NONE { self.t.add(a.term, 1) }
             if b.term != NONE { self.t.add(b.term, 1) }
             let goal = Fact(sum: self.t.end(), max: largest - a.value - b.value)
-            return self.prove(p, goal)
+            // The start of a row is a product, and may take both searches to see that the row fits.
+            return if self.t.parts_of(goal.sum).len() < 2 { self.prove(p, goal) } else { self.prove_fits(p, goal) }
         }
         // `a + b <= 0`, without what is in both.
         let (left, right) = (self.t.at_most(a, terms.plain(0), 0), self.t.at_most(b, terms.plain(0), 0))
@@ -95,6 +97,9 @@ impl Prover {
         self.moved(x, by, minus, is_exact, reason)
         // Another name of `x` has a new value too.
         self.keep_unchanged(x)
+        if !is_exact || minus || !self.t.has_products() || self.t.is_signed(x) || !self.t.is_value(x) || by.term != NONE || by.value < 1 || by.value > MAX_STEP { return }
+        let local = self.t.local(x)
+        if self.l.changes.iter().all(fn(change) => change.how == state.How.Whole && change.local == local) { self.move_products(x, by.value.wrapping_to_i64(), reason) }
     }
 
     // The instruction, which makes a number, gave `x` its value.
@@ -176,13 +181,20 @@ impl Prover {
             let fact = self.t.at_most(y, terms.just(x), 0)
             self.learn(fact, reason)
         }
+        // It is a factor only if this is known about it alone.
+        let is_natural = is_exact && from_low == 0 && self.t.is_signed(x) && self.t.has_products()
         // No other number has the same bits.
-        if y.term == NONE || y.value != 0 || !is_wide { return }
-        let goal = self.t.not_zero(y.term)
-        if self.prove(p, goal) {
-            let shown = self.why.reason(Why.Computed, block, first)
-            let fact = self.t.not_zero(x)
-            self.learn(fact, shown)
+        if y.term != NONE && y.value == 0 && is_wide {
+            let goal = self.t.not_zero(y.term)
+            if self.prove(p, goal) {
+                let shown = self.why.reason(Why.Computed, block, first)
+                let fact = self.t.not_zero(x)
+                self.learn(fact, shown)
+            }
+        }
+        if is_natural {
+            let fact = self.t.bound(x, -1, 0)
+            self.learn(fact, reason)
         }
     }
 
@@ -278,7 +290,9 @@ impl Prover {
             match (a, by) {
                 (Some(a), Some(by)) => self.multiplied(p, x, a, factor(op, by), largest, block),
                 _ => match (a, b) {
-                    (Some(a), Some(b)) => { if op == Op.Mul && a.term == NONE { self.multiplied(p, x, b, factor(op, a.value), largest, block) } }
+                    (Some(a), Some(b)) => {
+                        if op == Op.Mul && a.term == NONE { self.multiplied(p, x, b, factor(op, a.value), largest, block) } else if op == Op.Mul { self.product_of(p, x, a, b, largest, block) }
+                    }
                     _ => {}
                 },
             }
@@ -296,6 +310,18 @@ impl Prover {
                     self.learn_computed(upper, block)
                     self.learn_computed(lower, block)
                 }
+                if op == Op.Div && self.t.has_products() && self.t.is_value(x) {
+                    match b {
+                        Some(b) => {
+                            if b.term != NONE && b.value == 0 && self.t.kind(b.term) == terms.VALUE {
+                                let product = self.t.product(self.t.local(x), self.t.local(b.term))
+                                let fact = self.t.at_most(terms.just(product), a, 0)
+                                self.learn_computed(fact, block)
+                            }
+                        }
+                        None => {}
+                    }
+                }
                 let fact = self.t.at_most(this, a, 0)
                 self.learn_computed(fact, block)
             }
@@ -311,6 +337,20 @@ impl Prover {
             }
             None => {}
         }
+    }
+
+    // `x = a * b`. The product is never less than what is left of it.
+    fn product_of(inout self, p: Program, x: u32, a: Number, b: Number, largest: i128, block: u32) {
+        if !self.t.has_products() || largest != 18446744073709551615 || a.value != 0 || b.value != 0 || self.t.kind(a.term) != terms.VALUE || self.t.kind(b.term) != terms.VALUE { return }
+        let product = self.t.product(self.t.local(a.term), self.t.local(b.term))
+        let upper = self.t.at_most(terms.just(x), terms.just(product), 0)
+        self.learn_computed(upper, block)
+        let fits = self.t.bound(product, 1, largest)
+        let first = self.why.found.len()
+        if !self.prove_fits(p, fits) { return }
+        let reason = self.why.reason(Why.Computed, block, first)
+        let lower = self.t.at_most(terms.just(product), terms.just(x), 0)
+        self.learn(lower, reason)
     }
 
     // `x = a * times`

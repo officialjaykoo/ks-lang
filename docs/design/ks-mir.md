@@ -175,7 +175,7 @@ The MIR itself is not compared: it is meant to be different. For each job: 1 for
 
 ## Jobs, about the size of those of sema
 
-Each ends with `python bench/mir/run.py compare`. Lines behind a dash are what is new. **Done: 1 to 14.**
+Each ends with `python bench/mir/run.py compare`. Lines behind a dash are what is new. **Done: 1 to 15.**
 
 1. Frame - lists of a unit, their text, the verifier for blocks and places; the Rust side writes the lines of comparison 1. Answers about types in one pass. One set of buffers.
 2. Lower 1 - numbers, variables, operators, calls, `if`, loops, `return`; `seal`; the order of locals.
@@ -235,6 +235,8 @@ To know before jobs 12 and 13:
 **After job 13:** of 23,415 goals in 3,035 programs, KS proves 10,365, the same ones as the Rust prover with the rules of jobs 12 and 13 on the same functions: none missing, none more. Rust proves 2,546 others with later rules: 710 in job 14, 223 in job 15, 1,609 in job 16 and 4 in job 17. (Counted before the last changes to the small programs.)
 
 **After job 14:** of 23,768 goals in 3,068 programs, KS proves 11,205, again none missing and none more. Of the others Rust proves 232 in job 15, 1,602 in job 16 and 4 in job 17.
+
+**After job 15:** 11,634 of 24,011 goals in 3,075 programs, none missing and none more. Left are 1,602 for job 16 and 4 for job 17.
 
 How it is compared: `Cx::level` turns off the rules of later jobs in the Rust prover, which reads the functions of KS. `LEVEL` in `bench/mir/rust/src/main.rs` is the last job that is done: raise it with each. `run.py compare` writes `missing` (KS should have it), `early` and `extra` (KS must not have it) to `mir.txt`, and what a later job has to find to `mir-later.txt`. Level 17 also has `state_machine`, without which 4 goals in `json.ks` are lost: job 17 or `seal` has to bring it. In `bench/mir/programs/prove_*.ks` the name of a function says what the prover has to find: `yes_` all, `no_` nothing, `half_` half. `later_` becomes `yes_` in its job.
 

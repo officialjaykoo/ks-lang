@@ -248,7 +248,7 @@ fn proven(body: &MirBody) -> BTreeMap<Goal, bool> {
 /// What the KS prover says, against the Rust one on the same bodies: with what the jobs up to LEVEL have, that has to be the same. `later N` is a
 /// goal that only a later job proves, `early` one that KS has before that, `more` one that Rust does not prove at all, and `missing` one
 /// that KS should have.
-const LEVEL: u8 = 14;
+const LEVEL: u8 = 15;
 
 fn compare_provers(hir: &HirModule, names: &Names, of: &Texts, made: &HashMap<usize, MirBody>, full: &[MirBody], out: &mut String) -> Result<(), String> {
     let at = |level: u8| lower_module_bodies(hir, &|id| made.get(&id).cloned(), level);

@@ -43,7 +43,7 @@ fn half_divided(a: Array[i64, 5], i: usize) -> i64 {
     if half < 3 { a[checked i] + a[checked half] } else { 0 }
 }
 
-fn later_divided(a: Array[i64, 6], i: usize) -> i64 {
+fn yes_divided(a: Array[i64, 6], i: usize) -> i64 {
     let half = i / 2
     if half < 3 { a[checked i] + a[checked half] } else { 0 }
 }
@@ -107,7 +107,7 @@ fn main() {
     let xs = List[i64].filled(9, 3)
     let (a, b): (Array[i64, 5], Array[i64, 6]) = (Array.filled(1), Array.filled(2))
     let (c, d): (Array[i64, 4], Array[i64, 16]) = (Array.filled(4), Array.filled(5))
-    io.println(f"{half_step(xs, 0, 0)} {half_signed_next(xs, 5)} {half_cut(xs, 5)} {yes_cut_less(xs, 5)} {half_cut_signed(xs, 5)} {half_divided(a, 4)} {later_divided(b, 5)}")
+    io.println(f"{half_step(xs, 0, 0)} {half_signed_next(xs, 5)} {half_cut(xs, 5)} {yes_cut_less(xs, 5)} {half_cut_signed(xs, 5)} {half_divided(a, 4)} {yes_divided(b, 5)}")
     io.println(f"{half_signed_rest(c, 7, 4)} {half_twice(xs, 4)} {half_shifted(xs, 1)} {half_sum_and_difference(xs, 5, 2)} {half_other_operator(xs, 2, 3)} {half_other_operand(xs, 2, 3, 4)}")
     io.println(f"{half_other_type(xs, 5)} {unsettled(xs, xs, 2, 4)} {half_negative_mask(d, 9)} {no_shift[8](e, 0)} {yes_shift[7](g, 255)}")
 }

@@ -12,7 +12,9 @@
 use mir.form.Numbers
 use parse.tree.NONE
 
-// The kinds, in their order. 0 is kept for products.
+// The kinds, in their order.
+// Two locals multiplied, without overflow: the smaller one, and the other one in place of a way.
+pub comptime let PRODUCT: u64 = 0
 // The value of a local with an unsigned type of up to 64 bits.
 pub comptime let VALUE: u64 = 1
 // How long a list or view is that is in a local, or in a field of one.
@@ -77,6 +79,9 @@ pub type Terms {
     slots: List[u32],
     // The sum that is made now.
     now: List[Part],
+    // For each local, the one that stands for it in a product, and whether its type is signed. Empty if there are no products to follow.
+    roots: List[u32],
+    signed: List[bool],
 }
 
 // Many locals share a bit. So if it is not there, the local is not, and else one has to look.
@@ -94,13 +99,14 @@ pub fn just(term: u32) -> Number {
 
 impl Terms {
     pub fn new() -> Terms {
-        var t = Terms(keys: Numbers.new(), ways: Numbers.new(), depths: List.new(), sums: List.new(), parts: List.new(), slots: List[u32].filled(256, 0), now: List.new())
+        var t = Terms(keys: Numbers.new(), ways: Numbers.new(), depths: List.new(), sums: List.new(), parts: List.new(), slots: List[u32].filled(256, 0), now: List.new(), roots: List.new(), signed: List.new())
         t.clear()
         t
     }
 
     // For another function. The memory stays.
     pub fn clear(inout self) {
+        self.clear_roots()
         self.keys.clear()
         self.ways.clear()
         self.depths.clear()
@@ -124,6 +130,58 @@ impl Terms {
 
     pub fn term(inout self, kind: u64, local: u32, way: u32) -> u32 {
         self.keys.number(kind << 61u64 | local.to_u64() << 32u64 | way.to_u64()).0
+    }
+
+    pub fn clear_roots(inout self) {
+        self.roots.clear()
+        self.signed.clear()
+    }
+
+    pub fn push_root(inout self, local: u32, is_signed: bool) {
+        self.roots.push(local)
+        self.signed.push(is_signed)
+    }
+
+    pub fn has_products(self) -> bool {
+        !self.roots.is_empty()
+    }
+
+    pub fn root(self, local: u32) -> u32 {
+        if local.to_usize() < self.roots.len() { self.roots[local.to_usize()] } else { local }
+    }
+
+    pub fn is_signed_local(self, local: u32) -> bool {
+        local.to_usize() < self.signed.len() && self.signed[local.to_usize()]
+    }
+
+    // The value of a factor.
+    pub fn value(inout self, local: u32) -> u32 {
+        let kind = if self.is_signed_local(local) { SIGNED } else { VALUE }
+        self.term(kind, local, 0)
+    }
+
+    pub fn product(inout self, a: u32, b: u32) -> u32 {
+        let (x, y) = (self.root(a), self.root(b))
+        self.term(PRODUCT, if x < y { x } else { y }, if x < y { y } else { x })
+    }
+
+    // The larger local of a product.
+    pub fn second(self, term: u32) -> u32 {
+        self.way(term)
+    }
+
+    // What a product multiplies the local with, or `NONE` if it does not.
+    pub fn other_factor(self, term: u32, local: u32) -> u32 {
+        if self.local(term) == local { self.second(term) } else if self.second(term) == local { self.local(term) } else { NONE }
+    }
+
+    pub fn is_factor(self, term: u32, local: u32) -> bool {
+        self.local(term) == local || self.second(term) == local
+    }
+
+    // Whether the term says something about the local.
+    pub fn is_about(self, term: u32, local: u32) -> bool {
+        self.local(term) == local || (self.kind(term) == PRODUCT && self.second(term) == local)
     }
 
     pub fn kind(self, term: u32) -> u64 {
@@ -188,7 +246,7 @@ impl Terms {
     pub fn compare_terms(self, a: u32, b: u32) -> i32 {
         if a == b { return 0 }
         let (x, y) = (self.keys.key(a), self.keys.key(b))
-        if x >> 32u64 != y >> 32u64 { return if x < y { -1 } else { 1 } }
+        if x >> 32u64 != y >> 32u64 || x >> 61u64 == PRODUCT { return if x < y { -1 } else { 1 } }
         self.compare_ways(x.wrapping_to_u32(), y.wrapping_to_u32())
     }
 
@@ -283,13 +341,13 @@ impl Terms {
         let count = self.now.len()
         if count == 0 || count > 2 { return marks }
         let first = self.now[checked 0].factor
-        let is_simple = (first == 1 || first == -1) && (count == 1 || first + self.now[checked 1].factor == 0)
+        let is_simple = (first == 1 || first == -1) && !self.now.iter().any(fn(part) => self.kind(part.term) == PRODUCT) && (count == 1 || first + self.now[checked 1].factor == 0)
         if is_simple { marks | IS_SIMPLE } else { marks }
     }
 
     fn locals_of_now(self) -> u64 {
         var bits = 0u64
-        for part in self.now { bits |= bit_of(self.local(part.term)) }
+        for part in self.now { bits |= bit_of(self.local(part.term)) | (if self.kind(part.term) == PRODUCT { bit_of(self.second(part.term)) } else { 0 }) }
         bits
     }
 
@@ -330,7 +388,7 @@ impl Terms {
 
     // Whether the first term is the other one, or a product with that as a factor.
     pub fn is_in(self, term: u32, of: u32) -> bool {
-        term == of
+        term == of || (self.kind(term) == PRODUCT && self.kind(of) == VALUE && self.is_factor(term, self.local(of)))
     }
 
     // 0 if the term is not in it.
