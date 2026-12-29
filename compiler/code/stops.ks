@@ -191,6 +191,15 @@ impl Stops {
             if of.owner == NONE || w.p.checked_program.heads.decls.rows[checked of.owner.to_usize()].kind == NodeKind.Impl { return f"the standard library, in `{w.all.name(of.name)}`".to_string() }
             return f"the standard library, in `{w.all.name(w.p.checked_program.heads.decls.rows[checked of.owner.to_usize()].name)}.{w.all.name(of.name)}`".to_string()
         }
+        let (path, line, column) = self.position(w, unit, node)
+        f"{path}:{line}:{column}".to_string()
+    }
+
+    // The path, the line and the column of a node in a function that somebody wrote, or without one of its head. Std is one place.
+    pub fn position(self, w: Whole, unit: u32, node: u32) -> (String, usize, usize) {
+        let u = w.unit(unit)
+        let row = w.head(unit).row
+        if w.is_in_std(row) { return ("<prelude>".to_string(), 1, 1) }
         let at = w.p.checked_program.heads.spot(w.s, row)
         let module = at.which - w.s.std.len()
         let (first, last) = if node == NONE { (at.decl.first, at.decl.last) } else { (w.p.nodes_of(u.body, u.inner).node(node).first, w.p.nodes_of(u.body, u.inner).node(node).last) }
@@ -201,7 +210,7 @@ impl Stops {
             let half = (low + high) / 2
             if self.lines[checked half] <= start { low = half } else { high = half }
         }
-        f"{w.s.program.modules[checked module].path}:{low - self.files[checked module].to_usize() + 1}:{start - self.lines[checked low] + 1}".to_string()
+        (w.s.program.modules[checked module].path.copy(), low - self.files[checked module].to_usize() + 1, (start - self.lines[checked low] + 1).to_usize())
     }
 
     // Why an `assert` fails, with what is in it, as a format of C.

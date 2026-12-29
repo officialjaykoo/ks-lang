@@ -204,7 +204,7 @@ fn compile(io: BlockingIo, o: Options, exe: Str) -> Result[List[Compared], Strin
     // For tests: another size of a module, for each program.
     let module_size = system_windows.variable("KSC_SPLIT").unwrap_or("0".to_string()).try_parse_usize().unwrap_or(0).wrapping_to_u32()
     let tests = o.command == Command.Test
-    let whole = Whole.of(move found.p, move found.middle, move found.s, move found.all, Target(cpu: cpu, features: features, can: can, is_host: o.cpu.is_empty() || o.cpu.as_str() == "native", module_size: module_size, overflow: o.overflow, counts: o.counts, copies: system_windows.variable("KSC_NO_IN_PLACE").is_some(), sorts_plainly: o.sorts_plainly, is_named: o.emits_llvm, tests: tests))
+    let whole = Whole.of(move found.p, move found.middle, move found.s, move found.all, Target(cpu: cpu, features: features, can: can, is_host: o.cpu.is_empty() || o.cpu.as_str() == "native", module_size: module_size, overflow: o.overflow, counts: o.counts, copies: system_windows.variable("KSC_NO_IN_PLACE").is_some(), sorts_plainly: o.sorts_plainly, is_named: o.emits_llvm || o.debug != 0, debug: o.debug, tests: tests))
     if !tests && whole.main == NONE && o.libs.is_empty() {
         let hint = "a program starts at `fn main()`; `ksc check` and `ksc test` need none".to_string()
         say(io, placeless(o.file.as_str(), Code.E0004, f"undefined function `main` in {o.file}".to_string().as_str(), Some(hint)), o.is_json)
@@ -218,7 +218,7 @@ fn compile(io: BlockingIo, o: Options, exe: Str) -> Result[List[Compared], Strin
         for of in made.open { text.write_format(f"\n  {of}") }
         return Err(text)
     }
-    let linked = links.link(io, whole, made.paths, o.dirs, o.libs, exe)
+    let linked = links.link(io, whole, made.paths, o.dirs, o.libs, o.debug != 0, exe)
     objects.remove(made)
     linked?
     var compared = List[Compared].new()

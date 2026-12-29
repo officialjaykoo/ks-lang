@@ -23,8 +23,9 @@ fn libraries(w: Whole) -> List[String] {
     made
 }
 
-pub fn link(io: BlockingIo, w: Whole, objects: List[String], dirs: List[String], libs: List[String], exe: Str) -> Result[(), String] {
+pub fn link(io: BlockingIo, w: Whole, objects: List[String], dirs: List[String], libs: List[String], keeps_debug: bool, exe: Str) -> Result[(), String] {
     var words = List[String].new()
+    if keeps_debug { words.push("-g".to_string()) }
     // The names of many objects can be longer than a command line.
     let list = f"{exe}.objects".to_string()
     if objects.len() > 1 {

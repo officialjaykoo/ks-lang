@@ -1,5 +1,6 @@
 // The command line.
 
+use code.debug
 use code.whole.Overflow
 
 @derive(Copy, Eq)
@@ -23,6 +24,8 @@ pub type Options {
     // Without the sorts that use AVX2.
     pub sorts_plainly: bool,
     pub counts: bool,
+    // `debug.LINES` or `debug.ALL`, or 0.
+    pub debug: u32,
     pub overflow: Overflow,
     // The CPU, or nothing for this one.
     pub cpu: String,
@@ -43,7 +46,7 @@ environment:
 "
 
 // What only the compiler in Rust can do yet.
-comptime let NOT_YET: Array[Str, 7] = ["-g", "-g1", "--time-report", "--why-slow", "--pgo", "--emit-mir", "--unproven"]
+comptime let NOT_YET: Array[Str, 5] = ["--time-report", "--why-slow", "--pgo", "--emit-mir", "--unproven"]
 
 // The value of a flag that is written `--flag value` or `--flag=value`.
 fn value_of(args: List[String], inout at: usize, flag: Str) -> Option[String] {
@@ -82,7 +85,7 @@ fn short_value(args: List[String], inout at: usize, flag: Str) -> Option[String]
 pub fn read(command: Command, args: List[String]) -> Result[Options, String] {
     var made = Options(
         command: command, file: String.new(), exe: String.new(), libs: List.new(), dirs: List.new(), emits_llvm: false, raw: String.new(), is_json: false, is_dry: false, takes_unsure: false, lists_unproven: false, sorts_plainly: false,
-        counts: command == Command.Test, overflow: if command == Command.Test { Overflow.Stop } else { Overflow.Wrap }, cpu: String.new(), args: List.new(),
+        debug: 0, counts: command == Command.Test, overflow: if command == Command.Test { Overflow.Stop } else { Overflow.Wrap }, cpu: String.new(), args: List.new(),
     )
     let builds = command != Command.Check && command != Command.Fix
     var i = 2usize
@@ -116,7 +119,7 @@ pub fn read(command: Command, args: List[String]) -> Result[Options, String] {
             }
         } else if command == Command.Build && arg == "--emit-llvm" { made.emits_llvm = true } else if command == Command.Build && has_name(arg, "--raw") {
             made.raw = value_of(args, &i, "--raw").unwrap_or(String.new())
-        } else if arg == "--mir" && builds {} else if arg == "--count-allocs" && builds && command != Command.Test { made.counts = true } else if builds && has_name(arg, "--check-overflow") {
+        } else if builds && arg == "-g" { made.debug = debug.ALL } else if builds && arg == "-g1" { made.debug = debug.LINES } else if arg == "--mir" && builds {} else if arg == "--count-allocs" && builds && command != Command.Test { made.counts = true } else if builds && has_name(arg, "--check-overflow") {
             made.overflow = if arg == "--check-overflow" { Overflow.Stop } else if arg == "--check-overflow=all" { Overflow.StopInStd } else if arg == "--check-overflow=off" { Overflow.Wrap } else {
                 return Err(f"unknown flag `{arg}`: `--check-overflow`, `--check-overflow=all` or `--check-overflow=off`".to_string())
             }

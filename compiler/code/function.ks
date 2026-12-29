@@ -10,6 +10,7 @@ use check.types.Kind
 use code.atomics
 use code.builtins
 use code.calls
+use code.debug
 use code.in_place.Host
 use code.lanes
 use code.layouts
@@ -67,6 +68,7 @@ impl Writer {
         self.u = w.unit(unit)
         self.in_place.find(w, unit)
         self.find_scopes(w)
+        self.begin_debug(w)
         let head = w.head(unit)
         let result = w.result(unit)
         let word = self.word_given(w, unit)
@@ -106,6 +108,7 @@ impl Writer {
             let host = self.in_place.hosts[checked local.to_usize()]
             if host.local != NONE { self.put_inside(w, local, host) }
         }
+        self.declare_variables(w)
         for block in 0..self.u.blocks.count { self.write_block(w, block) }
         if self.shares_return(w) {
             self.body.push_str("ret:\n")
@@ -113,7 +116,8 @@ impl Writer {
         }
         if head.is_cold { line.push_str(" cold noinline") } else if (self.version != 0 && self.u.inner == NONE) || head.is_never_inline || w.modules.stays[checked unit.to_usize()] { line.push_str(" noinline") }
         if head.is_always_inline { line.push_str(" alwaysinline") }
-        self.text.out.write_format(f"{line} #{self.group()} {{\nentry:\n{self.entry}  br label %b0\n{self.body}{self.tail}}}\n\n")
+        line.write_format(f" #{self.group()}{self.end_debug()}")
+        self.text.out.write_format(f"{line} {{\nentry:\n{self.entry}  br label %b0\n{self.body}{self.tail}}}\n\n")
         if head.is_export && w.modules.module_of[checked unit.to_usize()] == self.module { self.export(w, unit) }
     }
 
@@ -186,6 +190,7 @@ impl Writer {
         for i in block.first..block.end {
             let ins = w.lists(self.unit).instruction(self.u, i)
             self.node = ins.node
+            self.mark_debug(w)
             self.is_relaxed = ins.flags & form.RELAXED != 0
             if self.waits && self.write_point(w, ins, i) { continue }
             if form.is_end(ins.op) { self.write_end(w, ins) } else { self.write(w, ins) }

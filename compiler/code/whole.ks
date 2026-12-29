@@ -15,6 +15,7 @@ use code.layouts
 use code.layouts.Layouts
 use code.modules
 use code.modules.Modules
+use code.shown_names
 use code.stops
 use code.versions
 use code.waits
@@ -62,6 +63,8 @@ pub type Target {
     pub counts: bool,
     // Each value has memory of its own, to look for mistakes of `in_place.ks`.
     pub copies: bool,
+    // What it says of its lines and variables: see `debug.ks`.
+    pub debug: u32,
     // Without the sorts of std for AVX2.
     pub sorts_plainly: bool,
     // The functions get their names, for people who read the text of LLVM.

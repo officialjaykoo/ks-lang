@@ -145,6 +145,7 @@ impl Writer {
         self.in_place.clear(self.u.locals.count)
         self.waits = true
         self.find_scopes(w)
+        self.begin_debug(w)
         // The numbers of the instructions, with that of the point.
         self.points.clear()
         for (i, point) in w.plan(unit).frames.points.iter().enumerate() { self.points.push((point.ins, i.wrapping_to_u32())) }
@@ -171,6 +172,7 @@ impl Writer {
             self.homes.push(Home(at: slot, is_lent: its.flags & form.IS_LENT != 0))
         }
         self.callee = self.in_frame(w.plan(unit).callee)
+        self.declare_variables(w)
         for block in 0..self.u.blocks.count { self.write_block(w, block) }
         self.waits = false
         self.entry.write_format(f"  %state = load i32, ptr %a{FRAME}, align 8\n  switch i32 %state, label %never [\n    i32 0, label %first\n")
@@ -179,7 +181,8 @@ impl Writer {
         let head = w.head(unit)
         let more = if head.is_cold { " cold noinline" } else if head.is_never_inline { " noinline" } else { "" }
         let waiting = self.waiting(w, unit)
-        self.text.out.write_format(f"define {links.linkage(w, unit)} i1 {waiting}(ptr %a{FRAME}, ptr %a{TASK}) nounwind{more} #0 {{\nentry:\n{self.entry}{copies}  br label %b0\n{self.body}{self.tail}}}\n\n")
+        let place = self.end_debug()
+        self.text.out.write_format(f"define {links.linkage(w, unit)} i1 {waiting}(ptr %a{FRAME}, ptr %a{TASK}) nounwind{more} #0{place} {{\nentry:\n{self.entry}{copies}  br label %b0\n{self.body}{self.tail}}}\n\n")
         self.blocking_function(w, unit)
     }
 
