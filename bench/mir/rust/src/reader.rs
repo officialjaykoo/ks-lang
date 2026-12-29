@@ -26,6 +26,9 @@ const IS_MOVE: u32 = 4;
 const IS_VAR: u32 = 8;
 const IS_LENT: u32 = 16;
 
+/// The name of the locals that only this reader makes.
+pub const TAG: &str = "__tag";
+
 #[derive(Clone)]
 enum Callee {
     Fn(usize),
@@ -129,7 +132,11 @@ pub fn read(hir: &HirModule, names: &Names, fn_id: usize, text: &str) -> Res<Mir
         }
         let mut place = Place::from_local(LocalId(local), at(&locals, local)?.ty.clone());
         for (_, step, of) in steps.into_iter().rev() {
-            let (elem, ty) = step_to(hir, &place.ty, step, of)?;
+            let variant = match place.projection.last() {
+                Some(PlaceElem::Downcast(variant)) => Some(*variant),
+                _ => None,
+            };
+            let (elem, ty) = step_to(hir, &place.ty, variant, step, of)?;
             if step == "CheckedIndex" {
                 checked_indices.insert(LocalId(of));
             }
@@ -169,10 +176,15 @@ pub fn read(hir: &HirModule, names: &Names, fn_id: usize, text: &str) -> Res<Mir
     })
 }
 
-fn step_to(hir: &HirModule, ty: &Ty, step: &str, of: u32) -> Res<(PlaceElem, Ty)> {
+fn step_to(hir: &HirModule, ty: &Ty, variant: Option<usize>, step: &str, of: u32) -> Res<(PlaceElem, Ty)> {
     let wrong = || format!("a step `{step} {of}` from {ty:?}");
     Ok(match (step, ty) {
         ("Field", Ty::Struct(id)) => (PlaceElem::Field(of as usize), at(&hir.structs[*id].fields, of)?.1.clone()),
+        ("Variant", Ty::Enum(_)) if variant.is_none() => (PlaceElem::Downcast(of as usize), ty.clone()),
+        ("Field", Ty::Enum(id)) => {
+            let of_variant = hir.enums[*id].variants.get(variant.ok_or("a field of no variant")?).ok_or("no such variant")?;
+            (PlaceElem::Field(of as usize), at(&of_variant.fields, of)?.1.clone())
+        }
         ("Field", Ty::Tuple(parts)) => (PlaceElem::TupleIndex(of as usize), at(parts, of)?.clone()),
         ("Index" | "CheckedIndex", Ty::Array { elem: t, .. } | Ty::Slice(t) | Ty::SliceMut(t)) => (PlaceElem::Index(LocalId(of)), (**t).clone()),
         ("Index" | "CheckedIndex", Ty::Struct(id)) if hir.structs[*id].lang == Some(LangItem::List) && hir.structs[*id].soa_elem.is_none() => {
@@ -314,6 +326,35 @@ impl Reader<'_> {
                 let (yes, no) = (self.block(b)?, self.block(c)?);
                 let cold = [(COLD_TRUE, yes), (COLD_FALSE, no)].into_iter().filter(|(flag, _)| flags & flag != 0).map(|(_, to)| to).collect();
                 Some(TerminatorKind::SwitchInt { discr: self.operand(a)?, targets: vec![(1, yes)], otherwise: no, cold_targets: cold })
+            }
+            "Choose" => {
+                let place = at(&self.places, a)?.clone();
+                let count = *at(&self.extra, c)?;
+                let targets = (0..count).map(|i| self.block(*at(&self.extra, c + 1 + i)?)).collect::<Res<Vec<_>>>()?;
+                let cold: Vec<_> = targets.iter().enumerate().filter(|(i, _)| self.extra.get(c as usize + 1 + count as usize + i) == Some(&1)).map(|(_, to)| *to).collect();
+                let mut values = Vec::new();
+                for i in 0..count - 1 {
+                    let half = |k| at(&self.extra, c + 1 + 2 * count + 2 * i + k).copied();
+                    let value = (u64::from(half(0)?) | u64::from(half(1)?) << 32) as i64;
+                    let bits = match &place.ty {
+                        Ty::Enum(_) | Ty::Char => value as u128,
+                        ty => match ty.int_bits().ok_or("a choice by something that is no number")? {
+                            128 => value as i128 as u128,
+                            bits => value as u128 & ((1 << bits) - 1),
+                        },
+                    };
+                    values.push((bits, targets[i as usize]));
+                }
+                let discr = if let Ty::Enum(_) = place.ty {
+                    let tag = LocalId(self.locals.len() as u32);
+                    self.locals.push(LocalDecl { ty: Ty::I32, name: Some(TAG.into()), mutable: true, conv: None, is_param_ptr: false, needs_drop: false, span });
+                    let to = Place::from_local(tag, Ty::I32);
+                    self.blocks[block].statements.push(Statement { kind: StatementKind::Assign(to.clone(), Rvalue::Discriminant(place)), span });
+                    to
+                } else {
+                    place
+                };
+                Some(TerminatorKind::SwitchInt { discr: Operand::Copy(discr), targets: values, otherwise: targets[count as usize - 1], cold_targets: cold })
             }
             "Check" => {
                 let callee = self.function(*at(&self.extra, c)?)?;

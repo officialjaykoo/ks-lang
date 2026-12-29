@@ -28,6 +28,10 @@ use mir.form.Step
 use mir.form.Unit
 use mir.calls
 use mir.exprs
+use mir.matches
+use mir.matches.Group
+use mir.matches.Row
+use mir.matches.Test
 use mir.stmts
 use mir.known
 use mir.program.Program
@@ -38,8 +42,6 @@ use parse.tree.NONE
 // What a function needs that is not built yet.
 @derive(Copy, Eq, Show)
 pub enum Later {
-    // `match`, patterns and `?`.
-    Matches,
     // A value or variable that has to be dropped.
     Drops,
     // `defer` and `errdefer`.
@@ -78,6 +80,13 @@ pub type Lowering {
     pub effects: List[u8],
     // The operands of calls and literals that are not written yet.
     pub waiting: List[u32],
+    // The operands of literals that are written in another order: node, and its place in the list.
+    pub order: List[(u32, u32)],
+    // What a `match` has to find out: see `matches`.
+    pub tests: List[Test],
+    pub rows: List[Row],
+    pub groups: List[Group],
+    pub values: Numbers,
     // The local of each one of the typed code, and that of each `CallPlace`, in the order of the nodes. The locals from `first_temp` on
     // hold a value for a moment.
     numbers: List[u32],
@@ -98,7 +107,7 @@ impl Lowering {
     pub fn new() -> Lowering {
         Lowering(
             made: Lists.new(), part: tree.Part(token: 0, nodes: 0, node_count: 0, extra: 0, extra_count: 0, inner: 0, members: 0, close: 0), block: 0, has_ended: false, is_result: false, is_relaxed: false, around: List.new(), effects: List.new(),
-            waiting: List.new(), numbers: List.new(), held: List.new(), first_temp: 0, births: List.new(), open: None, paths: Numbers.new(), places: Numbers.new(), types: Numbers.new(), functions: Numbers.new(), sealer: Sealer.new(),
+            waiting: List.new(), order: List.new(), tests: List.new(), rows: List.new(), groups: List.new(), values: Numbers.new(), numbers: List.new(), held: List.new(), first_temp: 0, births: List.new(), open: None, paths: Numbers.new(), places: Numbers.new(), types: Numbers.new(), functions: Numbers.new(), sealer: Sealer.new(),
         )
     }
 
@@ -120,6 +129,11 @@ impl Lowering {
         self.functions.clear()
         self.around.clear()
         self.waiting.clear()
+        self.order.clear()
+        self.tests.clear()
+        self.rows.clear()
+        self.groups.clear()
+        self.values.clear()
         self.has_ended = false
         self.is_result = false
         self.is_relaxed = p.checked_program.heads.has_attribute(s, b.row, names.FAST_MATH)
@@ -302,7 +316,7 @@ impl Lowering {
     }
 
     fn path(inout self, before: u32, step: Step, number: u32) -> u32 {
-        let kind = match step { Step.Start => 0u64, Step.Field => 1u64, Step.Index => 2u64, Step.CheckedIndex => 3u64, Step.Deref => 4u64 }
+        let kind = match step { Step.Start => 0u64, Step.Field => 1u64, Step.Index => 2u64, Step.CheckedIndex => 3u64, Step.Deref => 4u64, Step.Variant => 5u64 }
         assert(before < 0x1000_0000)
         let (path, is_new) = self.paths.number(before.to_u64() << 35u64 | kind << 32u64 | number.to_u64())
         if is_new { self.made.paths.push(Path(before: before, step: step, number: number)) }
@@ -398,7 +412,7 @@ impl Lowering {
         let of = self.place(place)
         var at = self.made.paths[checked of.path.to_usize()]
         while at.step != Step.Start {
-            if at.step != Step.Field { return false }
+            if at.step != Step.Field && at.step != Step.Variant { return false }
             at = self.made.paths[checked at.before.to_usize()]
         }
         let local = self.made.locals[checked of.local.to_usize()]

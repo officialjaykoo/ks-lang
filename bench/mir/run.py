@@ -57,7 +57,7 @@ def inputs_of():
     s = sema()
     inputs = parser.compare_inputs(0)
     inputs['generated modules'] = parser.read_all([os.path.join(parser.OUT, 'generated', '50000', 'ks', 'main.ks')])
-    for name, make in {'bodies': s.hir_programs, 'calls': s.call_programs, 'places': s.place_programs, 'loops': s.loop_programs}.items():
+    for name, make in {'bodies': s.hir_programs, 'calls': s.call_programs, 'places': s.place_programs, 'loops': s.loop_programs, 'matches': s.match_programs}.items():
         inputs[name] = dict(list(make().items())[::4])
     inputs['own'] = parser.read_all(parser.files('bench/mir/programs/*.ks'))
     return inputs

@@ -3,7 +3,7 @@
 //     new lower PACK    the MIR of each program: `== PATH`, then for each function `fn NAME` with the lines of `mir_text.ks`, `open NAME`
 //                       with a tab and the reason, or `same NAME` if it is as in the last program that has it. `unchecked` if sema leaves something open
 //     new time FILE     seven times: milliseconds to lower this program, and how often that asks for memory. Then how many
-//                       functions are lowered and open, and how many instructions they have
+//                       functions these are, how many are open and not in the time, and how many instructions they have
 
 use base.names
 use base.names.Names
@@ -86,9 +86,14 @@ fn time(io: Io, path: Str) {
     assert(s.program.errors.is_empty())
     let checked_program = program.check_program(s, all)
     assert(checked_program.reports.is_empty())
-    let p = Program.of(move checked_program, s)
+    var p = Program.of(move checked_program, s)
     var l = Lowering.new()
     var made = Made.new()
+    made.lower(p, s, &l)
+    let open = made.open.len()
+    // Rust lowers only these too.
+    p.functions.clear()
+    for u in made.units { p.functions.push((u.item, u.body)) }
     for _ in 0..7 {
         made.clear()
         let count = alloc_count()
@@ -97,7 +102,7 @@ fn time(io: Io, path: Str) {
         let end = io.now()
         io.println(f"{end.since(start).as_nanos().to_f64() / 1000000.0}\t{alloc_count() - count}")
     }
-    io.println(f"{made.units.len()} functions, {made.open.len()} open, {made.lists.ins.len()} instructions")
+    io.println(f"{made.units.len()} functions, {open} open, {made.lists.ins.len()} instructions")
 }
 
 fn main() {

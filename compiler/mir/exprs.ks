@@ -132,6 +132,8 @@ impl Lowering {
                 value
             }
             hir.Op.If => self.branches(p, f, b, id, false),
+            hir.Op.Match => self.choose(p, f, b, id, false),
+            hir.Op.Try => self.try_value(p, f, b, node, id),
             hir.Op.And => self.and_or(p, f, b, node, id),
             hir.Op.Or => self.and_or(p, f, b, node, id),
             hir.Op.Make => self.literal_of(p, f, b, Op.Make, node, id),
@@ -259,7 +261,7 @@ impl Lowering {
     }
 
     // One way of an `if`, and whether it goes on behind it.
-    fn way(inout self, p: Program, f: File, b: Body, id: u32, to: u32, to_result: bool, behind: u32, node: u32) -> bool {
+    pub fn way(inout self, p: Program, f: File, b: Body, id: u32, to: u32, to_result: bool, behind: u32, node: u32) -> bool {
         if to_result { self.to_result(p, f, b, id) } else {
             let value = self.expr(p, f, b, id)
             if to != NONE { self.push(Op.Use, 0, to, value, NONE, node) }
@@ -269,7 +271,7 @@ impl Lowering {
         comes
     }
 
-    fn is_cold(self, id: u32) -> bool {
+    pub fn is_cold(self, id: u32) -> bool {
         self.effects[checked id.to_usize()] & IS_COLD != 0
     }
 
@@ -278,22 +280,29 @@ impl Lowering {
         let nodes = b.list(list)
         let base = self.waiting.len()
         for _ in 0..nodes.len() { self.waiting.push(NONE) }
-        var before = 0u32
         var last_write = 0u32
-        for node in nodes { if self.may_write(node) && node > last_write { last_write = node } }
+        var is_sorted = true
+        for (i, node) in nodes.iter().enumerate() {
+            if self.may_write(node) && node > last_write { last_write = node }
+            if i > 0 && nodes[checked i - 1] > node { is_sorted = false }
+        }
+        // Almost always they are in order.
+        let start = self.order.len()
+        if !is_sorted {
+            for (i, node) in nodes.iter().enumerate() { self.order.push((node, i.wrapping_to_u32())) }
+            let written = self.order.as_slice_mut()
+            var last = written[checked start..]
+            last.sort_unstable()
+        }
         for turn in 0..nodes.len() {
-            // Almost always it is the next one.
-            var next = turn
-            if nodes[turn] < before || !nodes[checked turn..].iter().all(fn(node) => node >= nodes[turn]) || !nodes[checked ..turn].iter().all(fn(node) => node <= nodes[turn]) {
-                next = place_in_order(nodes, turn)
-            }
+            let next = if is_sorted { turn } else { self.order[checked start + turn].1.to_usize() }
             let id = nodes[checked next]
-            before = id
             let value = self.expr(p, f, b, id)
-            if self.has_ended { return }
+            if self.has_ended { break }
             let held = self.hold(p, b, value, bare(b, id), id < last_write, false)
             self.waiting[checked base + next] = held
         }
+        self.order.truncate(start)
     }
 
     fn literal_of(inout self, p: Program, f: File, b: Body, op: Op, node: Node, id: u32) -> u32 {
@@ -367,15 +376,6 @@ impl Lowering {
         let list = self.take_waiting(base)
         self.constant(p, ConstKind.Make, node.ty, list.to_u64(), if node.op == hir.Op.Variant { node.b.to_u64() } else { 0 })
     }
-}
-
-// The `turn`th of the nodes, if they are in order.
-fn place_in_order(nodes: Slice[u32], turn: usize) -> usize {
-    for i in 0..nodes.len() {
-        let id = nodes[i]
-        if nodes.iter().filter(fn(other) => other < id).count() == turn { return i }
-    }
-    turn
 }
 
 // How many numbers and the like are in a literal with nothing else in it, or 0.
@@ -462,8 +462,6 @@ fn binary_of(op: hir.Op) -> Op {
 // What a later job lowers.
 fn later(op: hir.Op) -> Later {
     match op {
-        hir.Op.Match => Later.Matches,
-        hir.Op.Try => Later.Matches,
         hir.Op.Closure => Later.Closures,
         hir.Op.BoxClosure => Later.Closures,
         hir.Op.CallValue => Later.Closures,

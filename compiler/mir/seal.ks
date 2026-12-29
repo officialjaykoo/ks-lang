@@ -77,7 +77,7 @@ impl Sealer {
             let (block, next) = self.open[checked last]
             let end = from.ins[checked from.blocks[checked block.to_usize()].end.to_usize() - 1]
             // The last way first: so the one for `true` comes right behind the switch.
-            let count = form.target_count(end.op)
+            let count = form.target_count(from.extra[..], end)
             if next == count {
                 self.order.push(block)
                 self.open.truncate(last)
@@ -124,9 +124,9 @@ impl Sealer {
         let made = move_all(from.extra, &to.extra)
         for i in ins..to.ins.len() {
             let at = to.ins[i]
-            if at.op != Op.Call && at.op != Op.CallBuiltin { continue }
             let place = (made.first + at.c).to_usize()
-            to.extra[checked place] = self.new_number(to.extra[checked place])
+            if at.op == Op.Choose { for k in 0..to.extra[checked place].to_usize() { to.extra[checked place + 1 + k] = self.new_number(to.extra[checked place + 1 + k]) } }
+            if at.op == Op.Call || at.op == Op.CallBuiltin { to.extra[checked place] = self.new_number(to.extra[checked place]) }
         }
         made
     }
@@ -172,7 +172,7 @@ fn write_preds(first: usize, ins: usize, extra: usize, inout to: Lists) {
     let start = to.preds.len()
     for block in 0..count {
         let end = to.ins[checked ins + to.blocks[checked first + block].end.to_usize() - 1]
-        for i in 0..form.target_count(end.op) { to.blocks[checked first + form.target(to.extra[checked extra..], end, i).to_usize()].pred_count += 1 }
+        for i in 0..form.target_count(to.extra[checked extra..], end) { to.blocks[checked first + form.target(to.extra[checked extra..], end, i).to_usize()].pred_count += 1 }
     }
     var sum = 0u32
     for block in 0..count {
@@ -183,7 +183,7 @@ fn write_preds(first: usize, ins: usize, extra: usize, inout to: Lists) {
     for i in 0..count {
         let block = count - 1 - i
         let end = to.ins[checked ins + to.blocks[checked first + block].end.to_usize() - 1]
-        for k in 0..form.target_count(end.op) {
+        for k in 0..form.target_count(to.extra[checked extra..], end) {
             let at = first + form.target(to.extra[checked extra..], end, k).to_usize()
             let place = to.blocks[checked at].preds - 1
             to.blocks[checked at].preds = place

@@ -49,7 +49,7 @@ pub fn check(l: Lists, u: Unit) -> Option[Str] {
         }
         let last = l.instruction(u, block.end - 1)
         let extra = l.extra[checked u.extra.first.to_usize()..(u.extra.first + u.extra.count).to_usize()]
-        for i in 0..form.target_count(last.op) {
+        for i in 0..form.target_count(extra, last) {
             let to = form.target(extra, last, i)
             if to >= u.blocks.count { return Some("a jump to no block") }
             if !has_pred(l, u, to, number) { return Some("a block does not know from where it is reached") }
@@ -123,6 +123,7 @@ fn operands(l: Lists, u: Unit, ins: form.Ins) -> Option[Str] {
         Op.Unreachable => true,
         Op.Stop => ins.a == NONE || (is_value(u, ins.a) && form.kind_of(ins.a) == form.CONST),
         Op.Switch => is_bool(l, u, ins.a),
+        Op.Choose => ins.a < u.places.count && l.number(u, ins.c) > 0 && ins.c + 4 * l.number(u, ins.c) - 2 < u.extra.count,
         Op.Check => is_bool(l, u, ins.a) && l.number(u, ins.c) < u.functions.count,
         Op.Call => ins.b < u.functions.count && is_list(l, u, ins.c + 1, true),
         Op.CallBuiltin => is_list(l, u, ins.c + 2, true),

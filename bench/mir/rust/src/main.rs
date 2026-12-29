@@ -179,7 +179,7 @@ fn reached(body: &MirBody) -> HashSet<usize> {
 /// The first local of KS that Rust does not have at that place in its order. Rust can have others in between.
 fn wrong_order(ks: &MirBody, rust: &MirBody) -> Option<String> {
     let mut rest = rust.locals.iter().enumerate();
-    for (i, l) in ks.locals.iter().enumerate() {
+    for (i, l) in ks.locals.iter().enumerate().filter(|(_, l)| l.name.as_deref() != Some(reader::TAG)) {
         let is_same = |of: &LocalDecl| {
             // Rust keeps the pointer of a held place in a local of its own.
             let is_held = matches!(&of.ty, Ty::CapturePtr { ty, .. } if l.is_param_ptr && l.name.is_none() && **ty == l.ty);

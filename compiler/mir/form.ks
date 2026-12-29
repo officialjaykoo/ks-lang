@@ -28,6 +28,8 @@ pub enum Op {
     // The last one of a block, and only that, is one of these.
     Goto, // block
     Switch, // `bool`, block if it is true, block if it is not
+    // By what is in a place: a number, a character or the variant of an `enum`.
+    Choose, // place, NONE, [n, blocks, 1 for each one that is taken rarely, two halves of an `i64` for each but the last]. The last is for all other values
     // What a call `requires` is checked in front of it: the program stops if the value is false.
     Check, // `bool`, block, [function, number of the fact, 1 if the program says `checked`]
     Call, // place or NONE, function, [block behind it, n, arguments]
@@ -90,6 +92,8 @@ pub enum Step {
     Index, // local
     // The program says `checked` in front of it.
     CheckedIndex, // local
+    // To the parts of a variant of an `enum`, which only a `Field` behind it names.
+    Variant, // number
     // From a pointer to what it points at.
     Deref,
 }
@@ -278,6 +282,7 @@ pub fn is_end(op: Op) -> bool {
     match op {
         Op.Goto => true,
         Op.Switch => true,
+        Op.Choose => true,
         Op.Check => true,
         Op.Call => true,
         Op.CallBuiltin => true,
@@ -289,8 +294,9 @@ pub fn is_end(op: Op) -> bool {
 }
 
 // How many blocks the end of a block can go on to, and which one the `number`th is. `extra` starts where the unit does.
-pub fn target_count(op: Op) -> u32 {
-    match op {
+pub fn target_count(extra: Slice[u32], ins: Ins) -> u32 {
+    match ins.op {
+        Op.Choose => extra[checked ins.c.to_usize()],
         Op.Goto => 1,
         Op.Check => 1,
         Op.Call => 1,
@@ -305,6 +311,7 @@ pub fn target(extra: Slice[u32], ins: Ins, number: u32) -> u32 {
         Op.Goto => ins.a,
         Op.Check => ins.b,
         Op.Switch => if number == 0 { ins.b } else { ins.c },
+        Op.Choose => extra[checked (ins.c + 1 + number).to_usize()],
         _ => extra[checked ins.c.to_usize()],
     }
 }

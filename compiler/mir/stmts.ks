@@ -40,6 +40,10 @@ impl Lowering {
                     let _ = self.branches(p, f, b, id, true)
                     return
                 },
+                hir.Op.Match => {
+                    let _ = self.choose(p, f, b, id, true)
+                    return
+                }
                 hir.Op.Call => { self.is_result = true }
                 _ => {}
             }
