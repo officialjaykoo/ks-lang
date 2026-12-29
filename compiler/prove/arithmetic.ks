@@ -118,14 +118,9 @@ impl Prover {
             return
         }
         if ins.op == Op.Lanes {
-            // `start` plus a multiple of the lanes that is not below zero. A small start cannot wrap. Job 14 has the rest.
-            match self.number(m, u, ins.b) {
-                Some(start) => {
-                    if start.term != NONE || self.t.is_signed(x) || start.value >= m.number(u, ins.c + 1).to_i128() { return }
-                    let fact = self.t.at_most(start, terms.just(x), 0)
-                    self.learn_computed(fact, block)
-                }
-                None => {}
+            match (self.number(m, u, ins.b), self.number(m, u, m.number(u, ins.c))) {
+                (Some(start), Some(end)) => self.last_lanes(p, x, start, end, m.number(u, ins.c + 1), block),
+                _ => {}
             }
             return
         }
@@ -189,6 +184,28 @@ impl Prover {
             let fact = self.t.not_zero(x)
             self.learn(fact, shown)
         }
+    }
+
+    // `x` is `start` plus a multiple of `n`, which is not below zero, and `x` is not after `end` unless `start` is.
+    fn last_lanes(inout self, p: Program, x: u32, start: Number, end: Number, n: u32, block: u32) {
+        // Only for a start that is a number. In front of a loop with another one, nobody needs it.
+        if start.term != NONE { return }
+        let first = self.why.found.len()
+        let (runs, is_over) = (self.t.at_most(start, end, -1), self.t.at_most(end, start, 0))
+        let this = terms.just(x)
+        let lower = self.t.at_most(start, this, 0)
+        if self.prove(p, runs) {
+            let reason = self.why.reason(Why.Computed, block, first)
+            let upper = self.t.at_most(this, end, 0)
+            self.learn(upper, reason)
+            return self.learn(lower, reason)
+        }
+        if self.prove(p, is_over) {
+            let reason = self.why.reason(Why.Computed, block, first)
+            return self.learn_equal(this, start, reason)
+        }
+        // A small one cannot wrap, whatever the rest is.
+        if !self.t.is_signed(x) && start.value < n.to_i128() { self.learn_computed(lower, block) }
     }
 
     fn learn_computed(inout self, fact: Fact, block: u32) {

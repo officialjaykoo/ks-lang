@@ -328,6 +328,11 @@ impl Terms {
         self.sums[checked sum.to_usize()].locals
     }
 
+    // Whether the first term is the other one, or a product with that as a factor.
+    pub fn is_in(self, term: u32, of: u32) -> bool {
+        term == of
+    }
+
     // 0 if the term is not in it.
     pub fn factor(self, sum: u32, term: u32) -> i64 {
         for part in self.parts_of(sum) { if part.term == term { return part.factor } }

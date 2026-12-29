@@ -26,6 +26,8 @@ use prove.calls
 use prove.conditions
 use prove.locals
 use prove.locals.Locals
+use prove.loops
+use prove.loops.Loops
 use prove.proofs
 use prove.proofs.Proofs
 use prove.promises.DEQUE_LEN
@@ -98,6 +100,7 @@ pub type Prover {
     pub why: Proofs,
     pub l: Locals,
     pub r: Looks,
+    pub o: Loops,
     pub now: State,
     pub store: Store,
     pub live: Live,
@@ -123,6 +126,9 @@ pub type Prover {
     pub outs: List[u32],
     pub todo: List[bool],
     pub at_entry: List[u32],
+    // What `enter` found the last time, and whether the second walk left the block again.
+    pub came: List[u32],
+    pub again: List[bool],
     pub ways: List[u32],
     pub said: List[Fact],
     pub agreed: List[(Fact, u32)],
@@ -137,8 +143,8 @@ pub type Prover {
 impl Prover {
     pub fn new() -> Prover {
         Prover(
-            t: Terms.new(), why: Proofs.new(), l: Locals.new(), r: Looks.new(), now: State.new(), store: Store.new(), live: Live(slots: List.new(), bits: List.new(), at: 0), goals: List.new(), work: 0, values: List.new(), spots: List.new(), indices: List.new(), largest: List.new(), has_largest: List.new(),
-            numbers: List.new(), number_of: List.new(), stamp: 0, edges: List.new(), least: List.new(), starts: List.new(), outs: List.new(), todo: List.new(), at_entry: List.new(), ways: List.new(), said: List.new(), agreed: List.new(), merged: List.new(), sets: List.new(), links: List.new(), inside: List.new(), next: List.new(),
+            t: Terms.new(), why: Proofs.new(), l: Locals.new(), r: Looks.new(), o: Loops.new(), now: State.new(), store: Store.new(), live: Live(slots: List.new(), bits: List.new(), at: 0), goals: List.new(), work: 0, values: List.new(), spots: List.new(), indices: List.new(), largest: List.new(), has_largest: List.new(),
+            numbers: List.new(), number_of: List.new(), stamp: 0, edges: List.new(), least: List.new(), starts: List.new(), outs: List.new(), todo: List.new(), at_entry: List.new(), came: List.new(), again: List.new(), ways: List.new(), said: List.new(), agreed: List.new(), merged: List.new(), sets: List.new(), links: List.new(), inside: List.new(), next: List.new(),
         )
     }
 

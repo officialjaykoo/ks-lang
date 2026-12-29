@@ -74,7 +74,10 @@ impl Prover {
         }
         if !places.is_comparison(ins.op) { return }
         match (self.number(m, u, ins.b), self.number(m, u, ins.c)) {
-            (Some(a), Some(b)) => self.compared(p, local, ins.op, a, b),
+            (Some(a), Some(b)) => {
+                self.compared(p, local, ins.op, a, b)
+                if ins.op == Op.Less && !self.o.strides.is_empty() { self.in_stride(m, u, block, local, ins, a, b) }
+            }
             _ => {}
         }
     }
@@ -113,6 +116,29 @@ impl Prover {
                 let fact = self.t.not_zero(term)
                 self.say(local, !is_same, fact)
             }
+        }
+    }
+
+    // The condition of the main loop of a `vector for` says more.
+    fn in_stride(inout self, m: Lists, u: Unit, block: u32, local: u32, ins: Ins, a: Number, b: Number) {
+        for i in 0..self.o.strides.len() {
+            let of = self.o.strides[checked i]
+            if of.header != block || places.whole(m, u, ins.b) != of.counter || places.whole(m, u, ins.c) != of.split { continue }
+            match self.number(m, u, of.end) {
+                Some(end) => {
+                    let inside = self.t.at_most(a, end, -of.width.to_i128())
+                    self.say(local, true, inside)
+                }
+                None => {}
+            }
+            match self.number(m, u, of.start) {
+                Some(start) => {
+                    let behind = self.t.at_most(start, b, 0)
+                    self.say(local, false, behind)
+                }
+                None => {}
+            }
+            return
         }
     }
 

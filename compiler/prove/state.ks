@@ -388,7 +388,7 @@ impl State {
     }
 
     // The bits of the locals and the number of facts that are not simple, after something went away.
-    fn count(inout self, t: Terms) {
+    pub fn count(inout self, t: Terms) {
         self.locals = 0
         self.others = 0
         for of in self.facts {
@@ -677,6 +677,29 @@ impl State {
         self.count(t)
         is_weaker || self.facts.len() != from.facts_of(old).len() || self.when.len() != from.when_of(old).len() || self.known.len() != from.known_of(old).len() || self.open.len() != from.open_of(old).len() || self.same.len() != from.same_of(old).len()
     }
+}
+
+// Whether the state `a` says everything that `b` does.
+pub fn implies(t: Terms, from: Store, a: u32, b: u32) -> bool {
+    if a == b { return true }
+    let facts = from.facts_of(a)
+    var at = 0usize
+    for of in from.facts_of(b) {
+        while at < facts.len() && t.compare(facts[at].sum, of.sum) < 0 { at += 1 }
+        if at == facts.len() || facts[checked at].sum != of.sum || facts[checked at].max > of.max { return false }
+    }
+    let known = from.known_of(a)
+    if !from.known_of(b).iter().all(fn(flag) => has_flag(known, flag)) { return false }
+    if !from.open_of(b).iter().all(fn(of) => from.open_of(a).iter().any(fn(x) => is_same_open(x, of))) { return false }
+    if !from.same_of(b).iter().all(fn(of) => from.same_of(a).iter().any(fn(x) => is_same(x, of))) { return false }
+    for of in from.when_of(b) {
+        if has_flag(known, of.flag ^ 1) { continue }
+        let (in_when, is_said) = find_when(t, from.when_of(a), of.flag, of.sum)
+        if is_said && from.when_of(a)[checked in_when].max <= of.max { continue }
+        let (in_facts, is_there) = find(t, facts, of.sum)
+        if !is_there || facts[checked in_facts].max > of.max { return false }
+    }
+    true
 }
 
 // What is left of the bound `max` if only `now` holds.

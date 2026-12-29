@@ -26,6 +26,13 @@ use prove.used
 // Where ways meet, only sums of so many terms are looked for.
 comptime let MAX_MERGED_TERMS: usize = 3
 
+// Every circle has a block that is entered from one that comes later, or from itself.
+fn is_start(m: Lists, u: Unit, block: u32) -> bool {
+    let of = m.block(u, block)
+    for k in 0..of.pred_count { if m.pred(u, of, k) >= block { return true } }
+    false
+}
+
 // Whether the function has anything to prove.
 fn has_goals(l: locals.Locals, m: Lists, u: Unit) -> bool {
     for i in 0..u.paths.count {
@@ -48,6 +55,7 @@ impl Prover {
         self.find_used(m, u)
         self.find_indices(p, m, u)
         self.find_live(m, u)
+        self.find_loops(p, m, u, s)
         if !self.solve(p, m, u, s) {
             // Nothing is known anywhere.
             self.now.clear()
@@ -172,6 +180,13 @@ impl Prover {
                 if out != NONE && (self.ways.is_empty() || self.ways[checked self.ways.len() - 1] != out) { self.ways.push(out) }
             }
         }
+        if is_start && !self.o.pairs.is_empty() {
+            self.look_at(u, block)
+            for k in 0..self.ways.len() {
+                self.store.load(self.ways[checked k], &self.now)
+                if self.learn_pairs() { self.ways[checked k] = self.store.save(self.now) }
+            }
+        }
         if self.ways.len() > 1 && !is_start {
             self.find_merged(m, u, block)
             if !self.merged.is_empty() { self.agree(p) }
@@ -185,12 +200,16 @@ impl Prover {
         self.outs.clear()
         self.todo.clear()
         self.at_entry.clear()
+        self.came.clear()
+        self.again.clear()
         let extra = m.extra_of(u)
         for b in 0..u.blocks.count {
             self.starts.push(self.outs.len().wrapping_to_u32())
             for _ in 0..form.target_count(extra, m.instruction(u, m.block(u, b).end - 1)) { self.outs.push(NONE) }
             self.todo.push(b == 0)
             self.at_entry.push(NONE)
+            self.came.push(NONE)
+            self.again.push(false)
         }
         // The first one that is left, so that a loop is done before the blocks after it.
         var b = 0u32
@@ -201,20 +220,23 @@ impl Prover {
             }
             if self.work == 0 { return false }
             self.todo[checked b.to_usize()] = false
-            // Every circle has a block that is entered from one that comes later, or from itself.
             let of = m.block(u, b)
-            var is_start = false
-            for k in 0..of.pred_count { if m.pred(u, of, k) >= b { is_start = true } }
+            let is_start = is_start(m, u, b)
             self.enter(p, m, u, b, is_start)
+            let new = self.store.save(self.now)
+            self.came[checked b.to_usize()] = new
+            var entry = new
             let old = self.at_entry[checked b.to_usize()]
             if old != NONE {
-                let new = self.store.save(self.now)
                 if !self.now.shrink(self.t, self.store, old, new, is_start) {
                     b += 1
                     continue
                 }
+                entry = self.store.save(self.now)
+            } else if is_start {
+                self.find_steps(p, m, u, b)
+                if self.loosen() { entry = self.store.save(self.now) }
             }
-            let entry = self.store.save(self.now)
             self.at_entry[checked b.to_usize()] = entry
             self.leave(p, m, u, s, b)
             // A block before this one may be left again.
@@ -225,6 +247,25 @@ impl Prover {
                 if to < next { next = to }
             }
             b = next
+        }
+        // What was dropped to get here may follow from what is left. All of that holds, so anything that it says about the next block does too.
+        for b in 0..u.blocks.count {
+            let old = self.at_entry[checked b.to_usize()]
+            if old == NONE { continue }
+            // The blocks before it mostly still say the same.
+            var is_new = false
+            let of = m.block(u, b)
+            if b != 0 { for k in 0..of.pred_count { if self.again[checked m.pred(u, of, k).to_usize()] { is_new = true } } }
+            var new = self.came[checked b.to_usize()]
+            if is_new {
+                self.enter(p, m, u, b, is_start(m, u, b))
+                new = self.store.save(self.now)
+            }
+            if state.implies(self.t, self.store, old, new) { continue }
+            self.at_entry[checked b.to_usize()] = new
+            self.store.load(new, &self.now)
+            self.leave(p, m, u, s, b)
+            self.again[checked b.to_usize()] = true
         }
         self.work != 0
     }
