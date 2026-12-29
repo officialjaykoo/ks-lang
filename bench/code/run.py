@@ -4,7 +4,8 @@
     python bench/code/run.py programs [NAME...]  the same output, exit code and text of a stop? NAME is a file or a part of the name of one of
                                                  bench/mir/programs; without one it is all of these
     python bench/code/run.py speed [NAME...]     seconds of the benchmarks of bench/mir/run.py, made by both, in turns on the first fast core with one
-                                                 thread; `ROUNDS=10` for more rounds, and `PAUSE=15` to cool in front of each
+                                                 thread; `ROUNDS=10` for more rounds, and `PAUSE=15` to cool in front of each.
+                                                 `THREADS=6` runs those that can on so many threads, on all cores
     python bench/code/run.py itself              the KS compiler builds itself, and the result does it again: the same bytes?
 """
 import concurrent.futures
@@ -73,6 +74,14 @@ def programs(names):
 
 def speed(names):
     benches = runpy.run_path(os.path.join(ROOT, "bench", "mir", "run.py"))["BENCHES"]
+    threads = os.environ.get("THREADS", "1")
+    if threads != "1":
+        # Those with `ParallelMode` in `bench/run.ps1`: some take the number of threads as the last argument.
+        for name in ("struct-buffers", "spectral-norm", "spectral-norm-simd", "mandelbrot", "thread-contention", "arc-contention", "channel", "float-reduce"):
+            path, args = benches[name]
+            benches[name] = (path, (["6000000"] if name == "channel" else args[:-1]) + [threads])
+        alone = ("nbody", "k-nucleotide", "fasta", "json", "particles", "matmul-packed", "graph-bfs-dir", "fib", "hanoi", "tree-")
+        names = names or [n for n in benches if not n.startswith(alone)]
     names = names or list(benches)
     folder = os.path.join(BUILD, "speed")
     os.makedirs(folder, exist_ok=True)
@@ -90,10 +99,11 @@ def speed(names):
     if wrong:
         print("\n".join(wrong))
         return False
-    kernel = ctypes.windll.kernel32
-    kernel.GetCurrentProcess.restype = ctypes.c_void_p
-    kernel.SetProcessAffinityMask(ctypes.c_void_p(kernel.GetCurrentProcess()), ctypes.c_size_t(3))
-    env = dict(ENV, KS_THREADS="1")
+    if threads == "1":
+        kernel = ctypes.windll.kernel32
+        kernel.GetCurrentProcess.restype = ctypes.c_void_p
+        kernel.SetProcessAffinityMask(ctypes.c_void_p(kernel.GetCurrentProcess()), ctypes.c_size_t(3))
+    env = dict(ENV, KS_THREADS=threads)
     for name in names:
         time.sleep(float(os.environ.get("PAUSE", "0")))
         path, args = benches[name]
