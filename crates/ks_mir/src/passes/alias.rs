@@ -281,6 +281,12 @@ fn list_candidates(f: &MirFn, tables: TyTables<'_>) -> Vec<ExclusiveList> {
     out
 }
 
+/// For each parameter: it has lists that `Trades` says something about.
+pub fn params_with_lists(f: &MirFn, tables: TyTables<'_>) -> Vec<bool> {
+    let lists = list_candidates(f, tables);
+    f.body.params.iter().map(|p| lists.iter().any(|l| l.root.local == *p)).collect()
+}
+
 /// What the body does with the buffer of one list.
 #[derive(Clone, Copy, Default)]
 struct Moves {

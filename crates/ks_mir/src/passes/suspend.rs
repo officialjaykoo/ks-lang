@@ -284,6 +284,11 @@ fn name_of(mir: &MirModule, f: usize) -> Option<String> {
     }
 }
 
+/// For each function: it may wait.
+pub fn waiting(mir: &MirModule) -> Vec<bool> {
+    Calls::new(mir).waiting()
+}
+
 /// Finds the functions that may wait. `group_end` is the function that waits for the tasks of a
 /// group, if the program has one.
 pub fn suspends(mir: &MirModule, group_end: Option<usize>) -> Result<Suspends, Vec<ModuleError>> {

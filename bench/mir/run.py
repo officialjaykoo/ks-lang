@@ -5,11 +5,12 @@
     python bench/mir/run.py programs    makes the programs of `programs/` with the functions of KS and with those of Rust, by way of the
                                         Rust code generation, and compares what they print
     python bench/mir/run.py time        milliseconds on one thread to lower those functions of `new.ks` with all of `compiler/` that KS can
-                                        lower, and how often KS asks for memory
+                                        lower, and how often KS asks for memory. Then what is not in that: the questions about the program before, the functions
+                                        that drop, and the summaries
 
 Inputs and helpers are those of `bench/sema/run.py`, and all output goes to `bench/parser/build`. `new.ks`, `mir_text.ks` and
 `rust/src/main.rs` say what the sides write. What KS cannot lower yet is *open*, with a reason. A function that KS has and Rust does not is
-one that nothing uses. `same_unit.ks` compares each function that shares its code with the one that KS makes for it alone.
+one that nothing uses. The summaries of functions are compared with what the passes of Rust know; `mir-summaries.txt` has what differs. `same_unit.ks` compares each function that shares its code with the one that KS makes for it alone.
 """
 import os
 import re
@@ -66,7 +67,7 @@ def inputs_of():
 def compare():
     build()
     failures, reasons, total, shared = 0, Counter(), Counter(), [0] * 4
-    with open(os.path.join(parser.OUT, 'mir.txt'), 'w', encoding='utf-8') as log:
+    with open(os.path.join(parser.OUT, 'mir.txt'), 'w', encoding='utf-8') as log, open(os.path.join(parser.OUT, 'mir-summaries.txt'), 'w', encoding='utf-8') as differ:
         for name, texts in inputs_of().items():
             pack = parser.pack_file('mir', texts)
             text = parser.dump('mir-ks', pack, 'lower')
@@ -90,6 +91,10 @@ def compare():
                 count[kind] += 1
                 if kind == 'fn':
                     count['goals'] += int(what)
+                elif kind == 'facts':
+                    count['answers'] += int(what)
+                elif kind in ('less', 'more'):
+                    print(f'{path}\t{line}', file=differ)
                 elif kind == 'open':
                     reasons[what] += 1
                 else:
@@ -146,12 +151,13 @@ def time():
     of_rust = rust('time', path, text).splitlines()
     a, b = (min(float(line.split('\t')[0]) for line in lines[:7]) for lines in (ks, of_rust))
     print(f'KS {a:.2f} ms ({ks[7]}), Rust {b:.2f} ms ({of_rust[7]}): {b / a:.2f} x Rust')
+    print(ks[8])
     print('requests for memory in each round: ' + ', '.join(line.split('\t')[1] for line in counts[:7]))
 
 
 def show(c):
     return (f'{c["programs"]:,} programs, {c["fn"]:,} functions the same way, {c["open"]:,} open, {c["none"]:,} unknown; {c["goals"]:,} accesses and the like, '
-            f'{c["goal"]:,} with another answer; {c["order"]:,} in another order, {c["wrong"]:,} wrong')
+            f'{c["goal"]:,} with another answer; {c["order"]:,} in another order, {c["wrong"]:,} wrong; {c["answers"]:,} answers in summaries, {c["less"]:,} say less than Rust knows and {c["more"]:,} more')
 
 
 if __name__ == '__main__':

@@ -15,12 +15,16 @@ use check.hidden
 use check.program
 use check.BodyState
 use inputs.read_files
+use mir.form.Op
 use mir.form.Unit
 use mir.lower.Lowering
 use mir.program.InnerKind
 use mir.program.Made
 use mir.program.Program
 use mir.program.Work
+use mir.summaries
+use mir.summaries.Summaries
+use mir.summaries.Walk
 use mir.verify
 use mir_text
 use same_unit
@@ -47,6 +51,31 @@ fn push_name(reader: Reader, p: Program, u: Unit, inout buf: String) {
     reader.push_text(u.item, &buf)
 }
 
+// `does NAME`, the letters of what it does itself, `r` if one that it calls can come back to it, and for each parameter a number of its marks.
+fn push_summary(s: Summaries, made: Made, unit: u32, name: Str, inout buf: String) {
+    buf.write_format(f"does {name}\t")
+    if s.does(unit, NONE, summaries.WAITS) { buf.push('w') }
+    if s.does(unit, NONE, summaries.STARTS) { buf.push('s') }
+    if s.does(unit, NONE, summaries.ACTS) { buf.push('a') }
+    let u = made.units[checked unit.to_usize()]
+    for i in 0..u.ins.count {
+        let ins = made.lists.instruction(u, i)
+        if ins.op != Op.Call && ins.op != Op.Spawn { continue }
+        let callee = s.unit_of(made.lists.function(u, if ins.op == Op.Call { ins.b } else { made.lists.number(u, ins.c + 1) }))
+        if callee != NONE && s.comes_back(unit, callee) {
+            buf.push('r')
+            break
+        }
+    }
+    buf.push('\t')
+    for i in 0..u.params {
+        var marks = 0
+        for mark in [summaries.CHANGES_LENGTH, summaries.WRITES, summaries.TRADES][..] { if s.does(unit, i, mark) { marks += mark.to_i64() } }
+        buf.write_format(f"{marks}")
+    }
+    buf.push('\n')
+}
+
 fn push_program(inout reader: Reader, move p: Program, s: Sources, inout l: Lowering, inout made: Made, inout alone: Made, inout known: Map[String, String], inout buf: String) {
     made.clear()
     made.lower(p, s, &l, true)
@@ -60,6 +89,15 @@ let is_same = alone.units.len() == made.units.len() && alone.open.len() == made.
     buf.write_format(f"shared {made.shared} {made.units.len()} {made.lists.ins.len()} {alone.lists.ins.len()}\n")
     var wrongs = List[String].new()
     for u in made.units { wrongs.push(verify.check(p, made.lists, u).unwrap_or("").to_string()) }
+    let summaries = Summaries.of(p, made.lists, made.units)
+    var walk = Walk.new(p)
+    for i in 0..made.units.len() {
+        if !wrongs[checked i].is_empty() { continue }
+        match summaries.wrong(p, made.lists, made.units, i.wrapping_to_u32(), &walk) {
+            Some(wrong) => { wrongs[checked i] = wrong.to_string() }
+            None => {}
+        }
+    }
     var rest = p
     swap(&reader.heads, &rest.checked_program.heads)
     reader.start_program()
@@ -90,6 +128,7 @@ let is_same = alone.units.len() == made.units.len() && alone.open.len() == made.
         }
         var name = String.new()
         push_name(reader, rest, u, &name)
+        push_summary(summaries, made, i.wrapping_to_u32(), name.as_str(), &buf)
         var text = String.new()
         if u.body == NONE {
             let no_body = Body.new(NONE)
@@ -126,7 +165,9 @@ fn time(io: Io, path: Str) {
     var checked_program = program.check_program(s, all)
     assert(checked_program.reports.is_empty())
     hidden.add(&checked_program.heads, &checked_program.bodies, s)
+    let first = io.now()
     var p = Program.of(move checked_program, s)
+    let before = io.now().since(first).as_nanos().to_f64() / 1000000.0
     var l = Lowering.new()
     var made = Made.new()
     made.lower(p, s, &l, true)
@@ -148,7 +189,23 @@ fn time(io: Io, path: Str) {
         let end = io.now()
         io.println(f"{end.since(start).as_nanos().to_f64() / 1000000.0}\t{alloc_count() - count}")
     }
-    io.println(f"{made.units.len()} functions, {open} open, {made.lists.ins.len()} instructions, {made.shared} functions share their code")
+    let units = made.units.len()
+    var best = (1.0e9, 1.0e9)
+    for _ in 0..7 {
+        made.clear()
+        made.lower(p, s, &l, true)
+        let start = io.now()
+        made.lower_drops(p, &l)
+        let middle = io.now()
+        let all = Summaries.of(p, made.lists, made.units)
+        let end = io.now()
+        assert(all.all.len() == made.units.len() + 3)
+        let (drops, last) = (middle.since(start).as_nanos().to_f64() / 1000000.0, end.since(middle).as_nanos().to_f64() / 1000000.0)
+        if drops < best.0 { best.0 = drops }
+        if last < best.1 { best.1 = last }
+    }
+    io.println(f"{units} functions, {open} open, {made.lists.ins.len()} instructions, {made.shared} functions share their code")
+    io.println(f"not in this: {before} ms for what is asked about the program before, {best.0} ms for {made.units.len() - units} functions that drop, {best.1} ms for the summaries")
 }
 
 fn main() {

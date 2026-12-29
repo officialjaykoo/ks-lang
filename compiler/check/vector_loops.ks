@@ -20,6 +20,10 @@ use parse.files.File
 use parse.tree
 use parse.tree.NONE
 
+// The numbers of lanes that a loop can have, and the one of a loop that does not say it. No other place knows them, but for the text of the error.
+comptime let WIDTHS: Array[u128, 4] = [2, 4, 8, 16]
+comptime let USUAL_WIDTH: u128 = 4
+
 // What is wrong, as the number of a text below.
 comptime let WIDTH: u32 = 0
 comptime let BOUND: u32 = 1
@@ -142,8 +146,8 @@ impl VectorLoop {
 impl Checker {
     pub fn vector_for(inout self, inout h: Heads, s: Sources, f: File, node: tree.Node) -> Result[u32, Fail] {
         let at = f.tree.number(self.part, node.b + 3)
-        let width = if at == NONE { 4u128 } else { self.int_lit(f, at).value }
-        if width != 2 && width != 4 && width != 8 && width != 16 { return Err(self.no_lanes(WIDTH, node, names.NO_NAME, h.pool.int(types.U128, width))) }
+        let width = if at == NONE { USUAL_WIDTH } else { self.int_lit(f, at).value }
+        if !WIDTHS[..].iter().any(fn(known) => known == width) { return Err(self.no_lanes(WIDTH, node, names.NO_NAME, h.pool.int(types.U128, width))) }
         let name = f.tree.number(self.part, node.b)
         self.check_variable(node, name)?
         let (from, to) = (f.tree.number(self.part, node.b + 1), f.tree.number(self.part, node.b + 2))

@@ -151,6 +151,13 @@ pub fn lower_module_with(hir: &HirModule, made: Made<'_>) -> Result<MirModule, M
         return Err(MirError::Program(errors));
     }
     regions::keep_memory(&mut bodies, notes.iter().map(|n| n.regions.as_slice()), hir);
+    let mut mir = module_of(hir, bodies);
+    mir.suspends = suspend::suspends(&mir, hir.task_fns.map(|t| t.group_wait)).map_err(MirError::Program)?;
+    Ok(mir)
+}
+
+/// The module with these bodies, without what is known about waits.
+fn module_of(hir: &HirModule, bodies: Vec<MirBody>) -> MirModule {
     let mut functions = Vec::with_capacity(hir.functions.len());
     for ((fn_id, f), mut body) in hir.functions.iter().enumerate().zip(bodies) {
         crate::passes::switches::merge_switches(&mut body);
@@ -189,7 +196,7 @@ pub fn lower_module_with(hir: &HirModule, made: Made<'_>) -> Result<MirModule, M
     for (f, lists) in functions.iter_mut().zip(lists) {
         f.body.exclusive_lists = lists;
     }
-    let mut mir = MirModule {
+    MirModule {
         functions,
         structs: hir.structs.clone(),
         enums: hir.enums.clone(),
@@ -209,9 +216,29 @@ pub fn lower_module_with(hir: &HirModule, made: Made<'_>) -> Result<MirModule, M
         task_fns: hir.task_fns,
         job_fns: hir.job_fns,
         cell_fns: hir.cell_fns,
-    };
-    mir.suspends = suspend::suspends(&mir, hir.task_fns.map(|t| t.group_wait)).map_err(MirError::Program)?;
-    Ok(mir)
+    }
+}
+
+/// What the passes find out about each function for its callers. For `bench/mir`.
+pub struct CallerFacts {
+    /// See `lengths::kept`.
+    pub kept: std::collections::HashSet<(usize, usize)>,
+    /// See `alias::written_params`.
+    pub written: Vec<Vec<bool>>,
+    pub trades: alias::Trades,
+    /// Whether `trades` says something about the parameter: it has lists that nothing else reaches.
+    pub has_lists: Vec<Vec<bool>>,
+    pub waits: Vec<bool>,
+    /// The function calls one that can come back to it.
+    pub comes_back: Vec<bool>,
+}
+
+pub fn caller_facts(hir: &HirModule, bodies: Vec<MirBody>) -> CallerFacts {
+    let kept = lengths::kept(bodies.iter(), Cx::new(hir));
+    let comes_back = regions::comes_back(&bodies, hir);
+    let mir = module_of(hir, bodies);
+    let has_lists = mir.functions.iter().map(|f| alias::params_with_lists(f, hir.tables())).collect();
+    CallerFacts { has_lists, kept, written: alias::written_params(&mir.functions, hir.tables()), waits: suspend::waiting(&mir), trades: mir.trades, comes_back }
 }
 
 /// `lower_module` and `verify_module`; the error lists what the verifier found.

@@ -75,6 +75,8 @@ pub type Program {
     pub pointers: Map[u64, u32],
     // Whether something in the program can be canceled.
     pub cancels: bool,
+    // The functions that C knows by a name.
+    pub exports: List[u32],
 }
 
 impl Program {
@@ -83,13 +85,15 @@ impl Program {
         var c = checked_program
         var finder = Finder(works: List.new(), inners: List.new(), closures: Map.new(), pointers: Map.new(), taken: Taken(first: Map.new(), parts: List.new()), widths: List.new())
         var bodies = Map[u32, u32].new()
+        var exports = List[u32].new()
         for (item, body) in functions_of(&c, s).into_iter() {
             let _ = bodies.insert(item, body)
+            if c.heads.has_attribute(s, c.heads.pool.item(item).a, names.EXPORT) { exports.push(item) }
             finder.function(&c.heads, c.bodies.bodies[checked body.to_usize()], item, body)
         }
         let cancels = finder.works.iter().any(fn(work) => uses_cancel(c.bodies.bodies[checked work.body.to_usize()]))
         let known = known.answer_all(&c.heads, s, finder.taken, finder.widths[..])
-        Program(checked_program: c, known: known, works: move finder.works, bodies: move bodies, inners: move finder.inners, closures: move finder.closures, pointers: move finder.pointers, cancels: cancels)
+        Program(checked_program: c, known: known, works: move finder.works, bodies: move bodies, inners: move finder.inners, closures: move finder.closures, pointers: move finder.pointers, cancels: cancels, exports: move exports)
     }
 
     pub fn has(self, ty: u32, mark: u8) -> bool {
@@ -286,7 +290,7 @@ impl Made {
         self.shared = 0
     }
 
-    // The functions that drop a value of a type, for each type that something here drops, also these functions.
+    // The functions that drop a value of a type, for each type that something here drops, also these functions, std and what ends a task.
     pub fn lower_drops(inout self, p: Program, inout l: Lowering) {
         var is_there = List[bool].filled(p.known.marks.len(), false)
         var next = 0usize
@@ -295,12 +299,29 @@ impl Made {
             next += 1
             for number in 0..unit.ins.count {
                 let ins = self.lists.instruction(unit, number)
-                if ins.op != Op.Drop && ins.op != Op.DropIf { continue }
-                let ty = self.lists.ty(unit, self.lists.place(unit, ins.a).ty)
-                if is_there[checked ty.to_usize()] || !drops.has_function(p.kind(ty)) { continue }
+                let ty = self.dropped_by(unit, ins)
+                if ty == NONE || !p.has(ty, known.DROPS) || is_there[checked ty.to_usize()] || !drops.has_function(p.kind(ty)) { continue }
                 is_there[checked ty.to_usize()] = true
                 self.units.push(l.lower_drop(p, ty, &self.lists))
             }
+        }
+    }
+
+    // The type of which the instruction can end a value, or `NONE`.
+    fn dropped_by(self, unit: Unit, ins: form.Ins) -> u32 {
+        match ins.op {
+            Op.Drop => self.lists.ty(unit, self.lists.place(unit, ins.a).ty),
+            Op.DropIf => self.lists.ty(unit, self.lists.place(unit, ins.a).ty),
+            Op.CallBuiltin => if ins.b == names.PTR_DROP_IN_PLACE || ins.b == names.MEM_DROP_IN_PLACE { self.lists.ty(unit, self.lists.number(unit, ins.c + 1)) } else { NONE },
+            // The closure in the box.
+            Op.Box => if form.kind_of(ins.b) == form.CONST { NONE } else { self.lists.ty(unit, self.lists.place(unit, form.number_of(ins.b)).ty) },
+            Op.Spawn => {
+                // The result of the closure, if nobody wants it.
+                let item = self.lists.function(unit, self.lists.number(unit, ins.c + 1))
+                for u in self.units { if u.item == item && u.body != NONE { return self.lists.ty(u, self.lists.local(u, form.RESULT).ty) } }
+                NONE
+            }
+            _ => NONE,
         }
     }
 

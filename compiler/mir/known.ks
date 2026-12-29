@@ -27,6 +27,10 @@ pub comptime let IS_UNKNOWN: u8 = 32
 // The type has a `drop` of its own.
 pub comptime let OWN_DROP: u8 = 64
 
+// A value of it can lead to memory that others have too: by a pointer, a view or a cell. One that owns its memory cannot, whatever its elements are.
+// Lowering does not ask for it.
+pub comptime let MAY_ALIAS: u8 = 128
+
 // For each id of the pool.
 pub type Known {
     pub marks: List[u8],
@@ -51,6 +55,12 @@ impl Known {
 
     pub fn has(self, ty: u32, mark: u8) -> bool {
         self.marks[checked ty.to_usize()] & mark != 0
+    }
+
+    // Whether it is a list or a view, or a `Deque`.
+    pub fn has_length(self, h: Heads, ty: u32) -> bool {
+        let item = h.pool.item(ty)
+        if self.has(ty, HAS_ELEMENTS) { item.kind != Kind.Array } else { item.kind == Kind.Declared && item.a == h.decls.std_item(names.DEQUE) }
     }
 
     pub fn fields(self, ty: u32) -> Slice[u32] {
@@ -121,7 +131,29 @@ pub fn answer_all(inout h: Heads, s: Sources, closures: Taken, widths: Slice[u32
     }
     known.first.push(known.parts.len().wrapping_to_u32())
     known.first_variant.push(known.variants.len().wrapping_to_u32())
+    // For each type 1 if it does not, and 2 if it does.
+    var aliases = List[u8].filled(known.marks.len(), 0)
+    for ty in 0..known.marks.len().wrapping_to_u32() {
+        if !known.has(ty, HAS_PARAM | IS_UNKNOWN) && !h.is_value_id(ty) && may_alias(h, s, known, ty, &aliases) { known.marks[checked ty.to_usize()] |= MAY_ALIAS }
+    }
     known
+}
+
+fn may_alias(h: Heads, s: Sources, known: Known, ty: u32, inout answers: List[u8]) -> bool {
+    let at = ty.to_usize()
+    if answers[checked at] != 0 { return answers[checked at] == 2 }
+    // For a type that has itself in it, which only one that owns its memory can.
+    answers[checked at] = 1
+    let item = h.pool.item(ty)
+    var found = ty == types.STR || types.has_type(item.kind) || item.kind == Kind.CFnType || item.kind == Kind.BoxedFn
+    if item.kind == Kind.Array { found = may_alias(h, s, known, item.a, &answers) }
+    if item.kind == Kind.Declared {
+        if h.has_flag(s, item.a, names.OWNS_MEMORY) { return false }
+        found = item.a == h.decls.std_item(names.UNSAFE_CELL) || h.has_flag(s, item.a, names.REGION_REF)
+    }
+    if item.kind == Kind.Declared || item.kind == Kind.Tuple || item.kind == Kind.Closure { for part in known.fields(ty) { found = may_alias(h, s, known, part, &answers) || found } }
+    if found { answers[checked at] = 2 }
+    found
 }
 
 // The types of the fields of a list with columns: a pointer for each field of its elements, its length and its capacity.

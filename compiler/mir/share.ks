@@ -230,7 +230,7 @@ pub fn part(p: Program, ty: u32, step: Step, variant: u32, number: u32) -> Optio
 
 // Whether lowering does the same for two types, but for what a node says, which is the same.
 fn is_alike(p: Program, a: u32, b: u32) -> bool {
-    if p.known.marks[checked a.to_usize()] != p.known.marks[checked b.to_usize()] || kind_of(a) != kind_of(b) { return false }
+    if (p.known.marks[checked a.to_usize()] ^ p.known.marks[checked b.to_usize()]) & !known.MAY_ALIAS != 0 || kind_of(a) != kind_of(b) { return false }
     let (x, y) = (p.checked_program.heads.pool.item(a), p.checked_program.heads.pool.item(b))
     if is_seen(x.kind) || is_seen(y.kind) {
         if x.kind != y.kind { return false }

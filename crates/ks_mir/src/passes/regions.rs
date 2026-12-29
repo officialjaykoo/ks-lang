@@ -56,6 +56,14 @@ pub fn keep_memory<'a>(bodies: &mut [MirBody], regions: impl IntoIterator<Item =
     }
 }
 
+/// For each function: it calls one that can come back to it.
+pub fn comes_back(bodies: &[MirBody], hir: &HirModule) -> Vec<bool> {
+    let calls = Calls::new(bodies, hir);
+    let is_direct = |c: &&Callee| matches!(c, Callee::Fn(_));
+    // Closures and threads are no direct calls, but what they run is a `Fn` too.
+    (0..bodies.len()).map(|f| calls.next[f].iter().filter(is_direct).any(|c| calls.reach(&[*c], f))).collect()
+}
+
 /// What to change for one region in one loop.
 struct Plan {
     region: LocalId,

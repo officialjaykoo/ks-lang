@@ -25,6 +25,8 @@ use reader::Names;
 struct Texts<'t> {
     functions: HashMap<&'t str, &'t str>,
     open: Vec<(&'t str, &'t str)>,
+    /// The summary of each function: what it does itself, and what it does to each parameter.
+    does: Vec<(&'t str, &'t str, &'t str)>,
     wrong: Vec<&'t str>,
     is_unchecked: bool,
 }
@@ -54,6 +56,10 @@ fn parts_of(text: &str) -> HashMap<&str, Texts<'_>> {
             rest = &rest[end..];
         } else if let Some(name) = line.strip_prefix("same ") {
             of.functions.insert(name, last[name]);
+        } else if let Some(line) = line.strip_prefix("does ") {
+            let mut parts = line.split('\t');
+            let mut part = || parts.next().expect("three parts");
+            of.does.push((part(), part(), part()));
         } else if let Some(line) = line.strip_prefix("open ") {
             of.open.push(line.split_once('\t').expect("a reason"));
         } else if line == "unchecked" {
@@ -302,7 +308,40 @@ fn compare(path: &str, src: &str, texts: &HashMap<&str, Texts>) -> String {
             }
         }
     }
+    compare_summaries(&hir, &names, of, plain, &mut out);
     out
+}
+
+/// Where a summary of KS says less than Rust knows: `less`, and where it says more: `more`.
+fn compare_summaries(hir: &HirModule, names: &Names, of: &Texts, bodies: Vec<MirBody>, out: &mut String) {
+    let params: Vec<Vec<bool>> = bodies.iter().map(|b| b.params.iter().map(|p| {
+        let of = &b.locals[p.0 as usize];
+        of.conv == Some(ks_syntax::ParamConv::Inout) && !of.ty.is_int()
+    }).collect()).collect();
+    let taken: Vec<Vec<bool>> = bodies.iter().map(|b| b.params.iter().map(|p| b.locals[p.0 as usize].conv == Some(ks_syntax::ParamConv::Sink)).collect()).collect();
+    let facts = ks_mir::lower::caller_facts(hir, bodies);
+    for (name, own, marks) in &of.does {
+        let Some(&id) = names.functions.get(*name) else { continue };
+        let mut say = |what: &str, ks: bool, rust: bool| {
+            if ks != rust {
+                writeln!(out, "{}\t{name}\t{what}", if ks { "less" } else { "more" }).expect("a string takes all");
+            }
+        };
+        say("waits", own.contains('w'), facts.waits[id]);
+        say("comes back", own.contains('r'), facts.comes_back[id]);
+        for (i, mark) in marks.bytes().map(|b| b - b'0').enumerate() {
+            if params[id].get(i) == Some(&true) {
+                say(&format!("lengths of {i}"), mark & 1 != 0, !facts.kept.contains(&(id, i)));
+            }
+            let how = if taken[id].get(i) == Some(&true) { " of a `move`" } else { "" };
+            say(&format!("writes {i}{how}"), mark & 2 != 0, facts.written[id][i]);
+            // Of all others, no caller asks for it.
+            if facts.has_lists[id][i] {
+                say(&format!("trades {i}"), mark & 4 != 0, facts.trades[id][i]);
+            }
+        }
+        writeln!(out, "facts\t{name}\t{}", 2 + marks.len() * 3).expect("a string takes all");
+    }
 }
 
 fn has_loop(body: &MirBody, name: &str) -> bool {
@@ -324,6 +363,8 @@ fn build(path: &str, src: &str, of: &Texts, folder: &Path) -> Result<String, Str
     let mut made = read_all(&hir, &names, of, &mut out);
     for kind in made.values_mut().flat_map(|b| &mut b.blocks).filter_map(|b| b.terminator.as_mut()).map(|t| &mut t.kind) {
         if let TerminatorKind::Drop { place, target } = kind
+            // The code generation waits at the end of a group.
+            && !matches!(place.ty, Ty::Struct(s) if hir.structs[s].lang == Some(ks_sema::LangItem::TaskGroup))
             && let Some(id) = drops.get(&place.ty)
         {
             *kind = TerminatorKind::Call { callee: MirCallee::Fn(*id), args: vec![MirArg::Inout(place.clone())], destination: None, target: Some(*target), relaxed: false };

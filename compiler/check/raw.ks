@@ -56,6 +56,39 @@ comptime let RAW: Array[(Str, Str), 116] = [
     ("__call_c", "izzzzzzzzz"), ("__sched_state", "z"), ("__io_print", "ns"), ("__io_println", "ns"),
 ]
 
+// What a call of one of them does beside giving a value.
+@derive(Copy, Eq)
+pub enum Effect {
+    // It reads memory at most.
+    Reads,
+    // Something else, but it runs no code of the program.
+    Acts,
+    // It runs what drops a value of the type.
+    Drops,
+    // It runs what a thread or a task is there for.
+    Runs,
+    Waits,
+}
+
+comptime let READING: Array[Str, 60] = [
+    "__mem_read", "__mem_size_of", "__mem_align_of", "__mem_read_u64_unaligned", "__ptr_read", "__ptr_read_unaligned", "__ptr_offset", "__ptr_prefetch",
+    "__place_at", "__lend", "__str_raw_ptr", "__str_from_raw", "__str_ptr", "__str_len", "__str_from_parts", "__slice_from_raw", "__slice_mut_from_raw",
+    "__slice_raw_ptr", "__slice_mut_raw_ptr", "__slice_from_parts", "__slice_mut_from_parts", "__slice_ptr", "__slice_len", "__slice_mut_ptr", "__slice_mut_len",
+    "__ty_is_copy", "__copies_bits", "__is_zero_bits", "__ty_is_interior", "__ty_sort_kind", "__sort_key_encode", "__sort_dispatch_enabled", "__bit_and_u64",
+    "__bit_or_u64", "__bit_xor_u64", "__bit_shl_u64", "__bit_shr_u64", "__wrapping_mul_u64", "__wrapping_add_u64", "__folded_mul_u64", "__bit_and_u8",
+    "__bit_or_u8", "__bit_shl_u8", "__bit_shr_u8", "__bit_and_bool", "__bit_or_bool", "__bool_to_u8", "__ctz_u32", "__ctz_u64", "__clz_u64", "__popcnt_u32",
+    "__simd_match_u8x16", "__simd_has_avx2", "__simd_load_u32x8", "__simd_permute_u32x8", "__abort", "__sync_addr_of", "__cancels", "__uses_cancel", "__mem_forget",
+]
+
+// Of the one at this place in `RAW`.
+pub fn effect(at: u32) -> Effect {
+    let name = RAW[checked at.to_usize()].0
+    if name == "__ptr_drop_in_place" || name == "__mem_drop_in_place" { return Effect.Drops }
+    if name == "__task_run" || name == "__call_c" { return Effect.Runs }
+    if name == "__task_park" { return Effect.Waits }
+    if READING[..].iter().any(fn(known) => known == name) { Effect.Reads } else { Effect.Acts }
+}
+
 // Only `__ty_sort_kind` has it.
 comptime let SORT_KIND: Str = "i"
 // The types that sorts of std are made for, in the order of their numbers from 1 on.

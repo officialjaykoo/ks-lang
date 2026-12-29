@@ -1,6 +1,6 @@
 # Design of MIR and the prover in `compiler/`
 
-A new design, not a port of `crates/ks_mir` (16,600 lines). What must be the same as in Rust: which programs the prover accepts, its errors, and what the program does. The form of MIR, the order of the passes and the numbers of blocks may differ. Jobs 1 to 8 are built, in `compiler/mir/`; the rest is a plan. It reads the typed code in `compiler/check/hir.ks`; `docs/design/ks-sema.md` says how that is made.
+A new design, not a port of `crates/ks_mir` (16,600 lines). What must be the same as in Rust: which programs the prover accepts, its errors, and what the program does. The form of MIR, the order of the passes and the numbers of blocks may differ. Jobs 1 to 11 are built, in `compiler/mir/`; the rest is a plan. It reads the typed code in `compiler/check/hir.ks`; `docs/design/ks-sema.md` says how that is made.
 
 ## Measured first
 
@@ -89,7 +89,7 @@ Out of the typed code in one walk, in the order in which the program runs. What 
 
 Left are, in this order: lower, `seal`, drops, constants of kernels; then summaries; then prove, check the proofs, copy loops, regions, waits, base cases.
 
-**Summaries** are what others may know about a function: which lengths it keeps, which parameters it writes, whether it moves buffers of lists between its parameters, whether it waits, whether it only reads, how large it is, whom it calls. A first walk writes for each function what it does itself and which parameters it hands on. Then the program is read once, callees first; functions that call each other are repeated until nothing changes. Each one is a few words, so nobody reads the body of another. Rust reads all bodies again in each round and compares each place with each list in the parameters: that is the 3.1 s above.
+**Summaries** (`mir/summaries.ks`) are what others may know about a function without its body. Each mark says that it *may* do something, so nothing known is all marks, and more marks are never wrong. For each parameter: a list in it changes its length; its own memory is written; the elements of a list in it go to another list. For the function: it waits; it starts something that waits; it does more than read. `group` is its number in the graph of calls, callees first: a callee can come back to its caller only if both have the same one. The size is the number of instructions of the unit. A walk over each unit writes what it does itself, and a link for each thing that depends on a callee; marks go along the links, callees first, until nothing changes, so no body is read twice. Closures in boxes, functions that C can call, and what threads and tasks run are three nodes of their own in the graph. `Summaries.wrong` checks one unit against the marks of all others. It uses the same walk, so it finds a mark that is lost on the way, not a mistake in the walk itself; that is what the comparison with Rust is for.
 
 ## The prover
 
@@ -210,7 +210,9 @@ Each ends with `python bench/mir/run.py compare`. Lines behind a dash are what i
 - *Drops* (job 6). A mistake is a double free or a leak, which small programs do not show. The programs count their drops.
 - *Shared memory of values*, when codegen takes `in_place` over.
 
-**After job 8:** in 2,813 programs, 117,326 functions are lowered in the same way as in Rust and 1,768 are open: 1,263 because of columns (job 9), 505 because of lanes (job 10). For the 22,705 accesses, divisions and calls with `requires` in them the answer is the same as in Rust, so there is no case for question 1 yet. In 13 functions a local without a use, or one that is made in a branch, has another place in the order; no proof changed.
+**After job 11:** in 3,015 programs, all 124,766 functions are lowered in the same way as in Rust; none is open. For the 28,048 accesses, divisions and calls with `requires` in them the answer is the same as in Rust, so there is no case for question 1 yet. In 25 functions a local without a use, or one that is made in a branch, has another place in the order; no proof changed.
+
+Of 850,789 answers in summaries, 420 say less than Rust knows. KS never says less about lengths or waits. Most of the 420 are "comes back" of functions that start tasks or wait: KS follows what the scheduler runs, Rust does not. 2,843 say more, nearly all because Rust counts the `Drop` of a parameter that has moved away, or the constants that a kernel puts into its own parameters, as writes.
 
 How it is built, where that is not said above:
 - `Drop` is an instruction and not the end of a block. A walk behind lowering leaves it out or makes it a `DropIf` with a flag. Flags stand behind all other locals, so they do not change the order of terms. There is one function for each type that something drops.
@@ -218,11 +220,16 @@ How it is built, where that is not said above:
 - A builtin has its name, two places for types, and its arguments. `Tag` is the number of a variant.
 - `check/hidden.ks` adds the functions that only the compiler calls: `drop` of the types of std, what starts threads and loops, `__reset` of a region. A stage behind sema calls it once. A check alone does not.
 
-To know before jobs 9 to 11:
-- A call of a method of an `@soa` list has a `FnItem` but no body, and lowering says `Columns` there. The bodies that job 9 makes must be units with a number that `Program.body_of` finds, and `hidden.ks` has to reach what they call.
-- A summary (job 11) belongs to an instance and not to shared code: callees differ.
+- `mir/columns.ks` splits lists of an `@soa` type into their columns, in a pass behind lowering. The list methods work on each column in turn.
+- `Lanes` is one instruction in front of the main loop of a `vector for`. The numbers of lanes come only from the typed code. Which ones a loop can have stands in `WIDTHS` in `check/vector_loops.ks`, so AVX-512 needs no change in MIR. A body with a `vector for` never shares its code.
+
+To know before jobs 12 and 13:
+- A summary belongs to an instance and not to its code: two that share it call different functions. The same is true of facts that come from summaries.
 - `lower_drops` and everything else that goes through all code has to go through the units, as several have the same instructions.
 - Units that share code must be in the lists of one thread. So job 22 gives all bodies of a function to the same thread.
+- A summary says that a length may change, not how. What std promises, such as that `Deque.reserve` keeps the length, belongs to job 12.
+- "Does more than read" has no counterpart in Rust, so nothing has compared it yet. The first user of it (base cases) has to.
+- Whether a function blocks its thread (E0060) needs the drops that really happen, and is left to job 19. `noalias`, `readonly` and the lists that stay apart in one function are left to job 17.
 - `__copies_bits` stays a call. Codegen needs its answer, which sema of KS has not yet.
 
 ## Questions for J
