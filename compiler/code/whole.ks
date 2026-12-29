@@ -34,13 +34,26 @@ use parse.tree.NONE
 // The number of the module that has `main`.
 comptime let ROOT: u32 = 1
 
-pub type Options {
+// What a program does when a number is too large for its type.
+@derive(Copy, Eq)
+pub enum Overflow {
+    Wrap,
+    // It stops, but not in std.
+    Stop,
+    StopInStd,
+}
+
+// What the program is made for.
+pub type Target {
     // The texts of LLVM for the CPU and what it can do.
     pub cpu: String,
     pub features: String,
     pub has_avx2: bool,
     // How large a module is, or 0 for the usual size, and one module for a program that is not large.
     pub module_size: u32,
+    pub overflow: Overflow,
+    // Whether the program counts what it allocates, and stops at its end if something is left.
+    pub counts: bool,
 }
 
 // What a call has to know of a function.
@@ -65,7 +78,7 @@ pub type Whole {
     pub s: Sources,
     pub all: Names,
     pub layouts: Layouts,
-    pub options: Options,
+    pub options: Target,
     pub heads: List[Head],
     pub stops: Stops,
     // Those that wait.
@@ -83,7 +96,7 @@ pub type Whole {
 }
 
 impl Whole {
-    pub fn of(move p: Program, move middle: Middle, move s: Sources, move all: Names, move options: Options) -> Whole {
+    pub fn of(move p: Program, move middle: Middle, move s: Sources, move all: Names, move options: Target) -> Whole {
         let layouts = Layouts.of(p, s)
         var whole = Whole(p: p, middle: middle, s: s, all: all, layouts: layouts, options: options, heads: List.new(), stops: Stops.new(), plans: List.new(), plan_of: List.new(), own_units: Map.new(), captured: Map.new(), modules: Modules.empty(), main: NONE)
         for i in 0..whole.unit_count() {

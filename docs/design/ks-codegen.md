@@ -88,5 +88,6 @@ After that: `-g`, `--why-slow`, `--pgo`, `ksc fix`, `ksc doc`, `ksc explain`; th
 - `par for` (2): what a kernel captures and is a constant is written into it as one (`constants.ks`; matmul 0.86x without).
 - Lanes (3): `@multiversion` is a normal function now. It only matters for a CPU below AVX2, so it waits for `--target-cpu`. A table lookup without `pshufb` has no code yet.
 - Modules (5): the text of a module has numbers of its own, so its hash is all that the key of a kept object needs. The compiler itself: 62 modules, 13.7 s against 17.0 s in Rust; 1.5 s if nothing changed (Rust 3.7 s); about 3 s after a change in one function. `KSC_SPLIT=300` makes many small modules, for tests.
+- Driver (4): errors look as in Rust, with colors, lines of the source and `--error-format=json`. The place of three errors about waits is the block or body, not the whole item as in Rust. `ksc check` in Rust shows errors about waits now too. Not in KS yet: `-g`, `--time-report`, `--why-slow`, `--pgo`, `--emit-mir`, `--no-sort-dispatch`, `fix`, `doc`, `explain`.
 - Waiting (8): the frames are laid out for the whole program before any text, so a function that waits can be in any module.
 - Not done: `in_place.ks` is empty. In Rust it is worth 1.3% of k-nucleotide.

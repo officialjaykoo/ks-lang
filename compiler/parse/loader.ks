@@ -63,11 +63,11 @@ type Known {
     before: Map[String, u32],
 }
 
-// Where the name of a file starts in its path.
+// Where the name of a file starts in its path. Windows has two characters for it.
 fn name_at(path: Str) -> usize {
     var at = 0usize
     for (i, b) in path.as_bytes().iter().enumerate() {
-        if b == 47u8 { at = i + 1 }
+        if b == 47u8 || b == 92u8 { at = i + 1 }
     }
     at
 }

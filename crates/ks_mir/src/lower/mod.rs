@@ -332,6 +332,22 @@ fn lower_fn(hir: &HirModule, cx: Cx<'_>, fn_id: usize, made: Made<'_>) -> Result
 /// The accesses that need a runtime check, before loops are copied to get rid of some, and the
 /// calls that miss something. Without `std`, only those of the program.
 pub fn unproven_accesses(hir: &HirModule, std: bool) -> Result<Vec<UnprovenAccess>, MirLowerError> {
+    let (list, bodies) = prove_all(hir, std)?;
+    // The compiler ends soon after this, and freeing them one by one takes a while.
+    std::mem::forget(bodies);
+    Ok(list)
+}
+
+/// All that `ksc check` needs: these accesses, and the errors about waits, which count if no access is one.
+pub fn check(hir: &HirModule, std: bool) -> Result<(Vec<UnprovenAccess>, Vec<ModuleError>), MirLowerError> {
+    let (list, bodies) = prove_all(hir, std)?;
+    let mir = module_of(hir, bodies);
+    let waits = suspend::suspends(&mir, hir, hir.task_fns.map(|t| t.group_wait)).err().unwrap_or_default();
+    std::mem::forget(mir);
+    Ok((list, waits))
+}
+
+fn prove_all(hir: &HirModule, std: bool) -> Result<(Vec<UnprovenAccess>, Vec<MirBody>), MirLowerError> {
     let (mut bodies, _) = lower_bodies(hir, &|_| None, u8::MAX)?;
     let kept = lengths::kept(bodies.iter(), Cx::new(hir));
     let cx = Cx { kept: Some(&kept), ..Cx::new(hir) };
@@ -342,9 +358,7 @@ pub fn unproven_accesses(hir: &HirModule, std: bool) -> Result<Vec<UnprovenAcces
         }
         Ok::<_, MirLowerError>(out)
     })?;
-    // The compiler ends soon after this, and freeing them one by one takes a while.
-    std::mem::forget(bodies);
-    Ok(out.concat())
+    Ok((out.concat(), bodies))
 }
 
 /// The errors of the prover for a program with `errors`: only for functions that reach none of

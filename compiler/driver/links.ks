@@ -1,0 +1,53 @@
+// Links the objects to a program.
+
+use base.names
+use check.attributes
+use check.decls.STD
+use code.whole.Whole
+use driver.system_windows
+
+pub fn without_ending(path: Str) -> Str {
+    var end = path.byte_len()
+    for (i, byte) in path.as_bytes().iter().enumerate() { if byte == 46 { end = i } else if byte == 47 || byte == 92 { end = path.byte_len() } }
+    path[checked ..end]
+}
+
+// The libraries that `@link` names.
+fn libraries(w: Whole) -> List[String] {
+    var made = List[String].new()
+    for (row, of) in w.p.checked_program.heads.decls.rows.iter().enumerate() {
+        if w.p.checked_program.heads.decls.module(of) == STD || !w.p.checked_program.heads.has_attribute(w.s, row.wrapping_to_u32(), names.LINK) { continue }
+        let name = w.name_in(row.wrapping_to_u32(), names.LINK)
+        if !made.iter().any(fn(other) => other == name) { made.push(move name) }
+    }
+    made
+}
+
+pub fn link(io: BlockingIo, w: Whole, objects: List[String], dirs: List[String], libs: List[String], exe: Str) -> Result[(), String] {
+    var words = List[String].new()
+    // The names of many objects can be longer than a command line.
+    let list = f"{exe}.objects".to_string()
+    if objects.len() > 1 {
+        var lines = String.new()
+        for path in objects {
+            let name = path.replaced("\\", "/")
+            lines.write_format(f"\"{name}\"\n")
+        }
+        if io.write_file(list.as_str(), lines.as_str()).is_err() { return Err(f"cannot write `{list}`".to_string()) }
+        words.push(f"@{list}".to_string())
+    } else { for path in objects { words.push(path.copy()) } }
+    for dir in dirs { words.push(f"-L{dir}".to_string()) }
+    var all = libraries(w)
+    for lib in libs { if !all.iter().any(fn(other) => other == lib) { all.push(lib.copy()) } }
+    for lib in all { words.push(f"-l{lib}".to_string()) }
+    for word in ["-lsynchronization", "-lws2_32", "-Wl,--no-insert-timestamp", "-o"][..] { words.push(word.to_string()) }
+    words.push(exe.to_string())
+    let linker = system_windows.variable("KS_CC").unwrap_or("clang".to_string())
+    let code = system_windows.run(linker.as_str(), words)
+    if objects.len() > 1 { system_windows.remove(list.as_str()) }
+    match code {
+        Some(0) => Ok(()),
+        Some(_) => Err(f"linking with `{linker}` failed".to_string()),
+        None => Err(f"cannot run `{linker}`".to_string()),
+    }
+}

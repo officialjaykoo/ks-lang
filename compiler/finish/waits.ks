@@ -100,7 +100,7 @@ pub fn find(p: Program, s: Sources, all: Names, made: Made, sums: Summaries) -> 
 // An error inside of std says little next to those in the program.
 fn in_order(move found: List[(usize, Report)]) -> List[(usize, Report)] {
     var all = found
-    if all.iter().any(fn(of) => of.0 != IN_STD) { all.retain(fn(of) => of.0 != IN_STD) }
+    if all.iter().any(fn(of) => of.0 < IN_STD) { all.retain(fn(of) => of.0 < IN_STD) }
     all.sort_by_key(fn(of) => (of.0, of.1.span.start, of.1.span.end))
     var kept = List[(usize, Report)].with_capacity(all.len())
     var last = (NONE.to_usize(), 0u32, 0u32)
@@ -112,12 +112,12 @@ fn in_order(move found: List[(usize, Report)]) -> List[(usize, Report)] {
     kept
 }
 
-// The number of std as a module in a report.
-pub comptime let IN_STD: usize = 0xFFFF_FFFE
+// The first file of std as a module in a report.
+pub comptime let IN_STD: usize = 0xF000_0000
 
 fn module_of(p: Program, row: u32) -> usize {
     let module = p.checked_program.heads.decls.module(p.checked_program.heads.decls.rows[checked row.to_usize()])
-    if module == STD { IN_STD } else { (module - 1).to_usize() }
+    if module == STD { IN_STD + p.checked_program.heads.decls.rows[checked row.to_usize()].file.to_usize() } else { (module - 1).to_usize() }
 }
 
 fn row_of(p: Program, u: Unit) -> u32 {

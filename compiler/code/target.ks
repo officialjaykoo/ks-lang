@@ -3,6 +3,9 @@
 pub comptime let TRIPLE: Str = "x86_64-w64-windows-gnu"
 pub comptime let DATA_LAYOUT: Str = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 
+// The other CPUs that `--target-cpu` knows.
+pub comptime let CPUS: Array[Str, 4] = ["x86-64", "x86-64-v2", "x86-64-v3", "x86-64-v4"]
+
 // The bytes of a cache line.
 pub comptime let CACHE_LINE: u32 = 64
 // The largest vector that a copy of an `enum` uses.

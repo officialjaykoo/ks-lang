@@ -13,6 +13,7 @@ use mir.form.Step
 use mir.known
 use mir.lower.Lowering
 use mir.lower.TAKEN
+use mir.lower.TAKEN_ITSELF
 use mir.program.Inner
 use mir.program.Program
 use parse.files.File
@@ -62,7 +63,8 @@ impl Lowering {
                 let own = self.local(p, b.locals[checked (first + i).to_usize()].ty, form.IS_VAR, first + i)
                 self.set_number(first + i, own)
             } else {
-                self.set_number(first + i, TAKEN | i)
+                let itself = if b.locals[checked (first + i).to_usize()].flags & (hir.IS_MOVE | hir.IS_COPIED) != 0 { TAKEN_ITSELF } else { 0u32 }
+                self.set_number(first + i, TAKEN | itself | i)
             }
         }
         self.make_locals(p, b, start + params, behind, b.number(node.b + 4 + count), of.node)

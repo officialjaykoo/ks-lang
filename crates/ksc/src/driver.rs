@@ -644,9 +644,12 @@ pub(crate) fn check_cmd(args: &[String]) -> Result<(), String> {
                 }
             }
             // Only MIR can tell if accesses are in bounds, and calls have what their callees require.
-            let list = ks_mir::unproven_accesses(&hir, unproven == Some(true))
+            let (list, waits) = ks_mir::check(&hir, unproven == Some(true))
                 .map_err(|e| emit_mir_error(error_format, &file_sources, e.into()))?;
-            let errors = ks_mir::unproven_errors(&hir, &list, unproven.is_none());
+            let mut errors = ks_mir::unproven_errors(&hir, &list, unproven.is_none());
+            if errors.is_empty() {
+                errors = waits;
+            }
             if !errors.is_empty() {
                 return Err(emit_module_errors(error_format, &file_sources, &errors));
             }

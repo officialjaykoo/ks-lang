@@ -9,6 +9,7 @@ extern "C" fn _exit(code: i32) -> ()
 extern "C" fn fflush(file: *u8) -> i32
 extern "C" fn _getpid() -> i32
 extern "C" fn _mkdir(path: *u8) -> i32
+extern "C" fn _rmdir(path: *u8) -> i32
 extern "C" fn _utime(path: *u8, times: *u8) -> i32
 extern "C" fn DeleteFileA(path: *u8) -> i32
 extern "C" fn MoveFileExA(from: *u8, to: *u8, flags: u32) -> i32
@@ -91,11 +92,23 @@ pub fn own_path() -> String {
     }
 }
 
-// The next four do nothing if the system does not let them.
+// With the last `\` or `/`.
+pub fn folder_of(path: Str) -> String {
+    var end = 0usize
+    for (i, byte) in path.as_bytes().iter().enumerate() { if byte == 47 || byte == 92 { end = i + 1 } }
+    path[checked ..end].to_string()
+}
+
+// The next five do nothing if the system does not let them.
 
 pub fn make_folder(path: Str) {
     let text = CString.from_str(path)
     unsafe { let _ = _mkdir(text.as_ptr()) }
+}
+
+pub fn remove_folder(path: Str) {
+    let text = CString.from_str(path)
+    unsafe { let _ = _rmdir(text.as_ptr()) }
 }
 
 // The file was used now.

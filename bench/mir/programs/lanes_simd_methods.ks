@@ -28,6 +28,7 @@ fn main() {
     lanes(a.abs().sqrt())
     lanes(a.floor() - a.ceil())
     lanes(a.round())
+    lanes((b.abs().approx_recip_sqrt() * b.abs().sqrt() * Simd[f64, 4].splat(8.0)).round())
     lanes(a.mul_add(b, a))
     lanes(a.shuffle(3, 0, 0, 2))
     lanes(a.set(2, 7.0))

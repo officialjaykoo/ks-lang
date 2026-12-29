@@ -21,6 +21,18 @@ pub type StdFile {
     pub file: File,
 }
 
+// The name of a file in the list that `load` gives.
+pub fn name(number: usize, is_windows: bool) -> String {
+    let other = if is_windows { "_other" } else { "_windows" }
+    var at = 0usize
+    for name in FILES[..] {
+        if name.ends_with(other) { continue }
+        if at == number { return name.to_string() }
+        at += 1
+    }
+    String.new()
+}
+
 // Reads std in `folder`, without the files for the other platform. An error in std stops the compiler.
 pub fn load(io: Io, folder: Str, is_windows: bool, inout names: Names) -> List[StdFile] {
     let other = if is_windows { "_other" } else { "_windows" }

@@ -56,6 +56,8 @@ use parse.tree.NONE
 comptime let HIDDEN: u32 = 0xFFFF_FFFE
 // In `Lowering.numbers`: what a closure took, and the number of the field with it.
 pub comptime let TAKEN: u32 = 0x8000_0000
+// It took the value, which can be a pointer itself, and not where it is.
+pub comptime let TAKEN_ITSELF: u32 = 0x4000_0000
 
 // Where `break` and `continue` go.
 @derive(Copy)
@@ -470,9 +472,9 @@ impl Lowering {
     pub fn local_place(inout self, p: Program, local: u32) -> u32 {
         let number = self.numbers[checked local.to_usize()]
         if number & TAKEN == 0 { return self.whole(number) }
-        let field = self.taken_field(p, number & !TAKEN)
-        let ty = self.type_of(field)
-        if types.is_place(p.kind(ty)) { self.part_of(p, field, Step.Deref, 0, p.checked_program.heads.pool.item(ty).a) } else { field }
+        let field = self.taken_field(p, number & !(TAKEN | TAKEN_ITSELF))
+        if number & TAKEN_ITSELF != 0 { return field }
+        self.part_of(p, field, Step.Deref, 0, p.checked_program.heads.pool.item(self.type_of(field)).a)
     }
 
     // What the closure that is made took as this number.
