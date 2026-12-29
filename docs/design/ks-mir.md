@@ -1,6 +1,6 @@
 # Design of MIR and the prover in `compiler/`
 
-A new design, not a port of `crates/ks_mir` (16,600 lines). What must be the same as in Rust: which programs the prover accepts, its errors, and what the program does. The form of MIR, the order of the passes and the numbers of blocks may differ. Jobs 1 to 4 are built, in `compiler/mir/`; what they do not have yet is a plan. It reads the typed code in `compiler/check/hir.ks`; `docs/design/ks-sema.md` says how that is made.
+A new design, not a port of `crates/ks_mir` (16,600 lines). What must be the same as in Rust: which programs the prover accepts, its errors, and what the program does. The form of MIR, the order of the passes and the numbers of blocks may differ. Jobs 1 to 8 are built, in `compiler/mir/`; the rest is a plan. It reads the typed code in `compiler/check/hir.ks`; `docs/design/ks-sema.md` says how that is made.
 
 ## Measured first
 
@@ -17,7 +17,7 @@ With throwaway changes in a copy of the Rust compiler at `ccae44c`. "52,000 line
 
 ## Form
 
-**A unit** is one `hir.Body` with its closures and `par for` kernels: these are functions of their own in MIR, but they are made, proven, kept and thrown away together, because the prover brings facts from the outer body into the inner ones.
+**A unit** is one function. The closures and `par for` kernels of a `hir.Body` are units of their own right behind that of the body (`Program.works`), but all of them are made, proven, kept and thrown away together, because the prover brings facts from the outer body into the inner ones. The number of a closure as a function is its type; that of a kernel, or of the function that joins two parts of a loop, is `INNER` and its place in `Program.inners`.
 
 **Lists of a function**, flat and `@soa`, with ids of 4 bytes:
 - `Ins`: op, flags (`@fast_math`, `checked`, a cold side), three operands `a` `b` `c`, and the node of the typed code it comes from. It has no type: that is the one of its target. The node gives the place for errors, stops and debug info, so there is no span. What does not fit is in `extra`. An assignment is the op of its value with the target in `a`: there is no pair of statement and value.
@@ -32,21 +32,21 @@ It is not SSA. LLVM makes SSA out of locals better than we would, and the prover
 
 **Types are numbers in a table of the function**, not ids of the pool: `types[7]` is `List[T]`. The same goes for the functions it calls. So an instance is (code, table of types, table of callees), and code is shared without a copy.
 
-## One MIR for each form
+## One MIR for many instances
 
-Sema checks a generic body once and notes what its form depends on (`Question`). MIR goes on with the same list. It is made for a form, with type parameters in it. What only depends on size or drop is not asked at all: `Drop` of a `T` stays an instruction, which is nothing for `i64`. New questions, noted in the same way:
-- Is it an `@soa` type? Is it `()`, whose accesses have no check?
-- For the prover: the range of an integer, and the most elements that a list of it can have. Without an answer it takes the weakest one (no range, `u64::MAX`), which is right for all.
+The first instance of a function is lowered. Another one shares its code (`share.ks`) if both have the same typed code, node by node, and each type of the first one always stands for the same type of the other, for which lowering does the same: whether it has something to drop and in which parts, whether it is passed by pointer, whether it is a number, `bool` or `()`, how a function takes its arguments. Then only the tables of types and functions are new. It tries the last four bodies of the function that were lowered. All units of a body are shared or none; one with a `par for` never is.
 
-**If the form leaves a goal open, each of its instances is proven by itself.** So a form can only save work: what it proves holds for all, and nothing that Rust accepts can get lost. Functions with `comptime` values have a body for each value in sema already, and their branches on constants are decided while they are lowered.
+This is not the first plan, which was a MIR for the form of a body with type parameters in it. That needs an answer for types with parameters to each question that lowering asks, and a question that is forgotten makes instances wrong. Two instances have only known types, so the facts that lowering reads are compared as they are. It also works for `Copy` types, for which sema has no form. Rejected as before: one MIR with the types put in at the end in all cases, as in rustc, because then an open goal in a form would be an error in programs that Rust accepts.
 
-Rejected: a MIR for each instance, as in Rust, for twice the work; and one MIR with the types put in at the end in all cases, as rustc does, because then an open goal in a form would be an error in programs that Rust accepts.
+For all inputs, 27,616 of 180,378 functions share their code: 2.23 million instructions, and 3.01 million without it. In the compiler 2,196 of 5,742.
+
+**For the prover** the instances that share code are not the same yet: the range of an integer and the most elements of a list depend on the type. It can take over what it proved only for one with the same answers there, and else proves it again. So sharing can only save work. Two entries in the table of an instance can be the same type: compare the types, never their numbers in the table.
 
 ## What sema leaves open
 
 | What | Made by | How |
 |---|---|---|
-| Drops at exits and assignments | MIR | The typed code has the moves, but not the drops. Lowering writes a `Drop` for each variable at each exit. A walk over the finished blocks then finds what may still be there: all, nothing, some parts, or "on some ways", and only the last one gets a flag. This is rustc's drop elaboration. A value of which only a *part* is there on some ways cannot occur: `moves.ks` makes that an error. Sema stays as it is, and its bodies can be taken over without a second list. |
+| Drops at exits and assignments (done) | MIR | The typed code has the moves, but not the drops. Lowering writes a `Drop` for each variable at each exit. A walk over the finished blocks then finds what may still be there: all, nothing, some parts, or "on some ways", and only the last one gets a flag. This is rustc's drop elaboration. A value of which only a *part* is there on some ways cannot occur: `moves.ks` makes that an error. Sema stays as it is, and its bodies can be taken over without a second list. |
 | Drop code of a type, `__ptr_drop_in_place` | MIR | One function for each type with something to drop, like any other in MIR. So the checks for waiting (E0060) and aliasing see what a drop does without a special case. Small ones have a mark that they are to be inlined, with the limits of `drop.rs`: written out everywhere, they doubled with each level of types. |
 | Methods of `@soa` lists | MIR (`columns.ks`) | Built from the list of columns: grow once, then one read, write or move for each column. In source this would need a loop over fields, which the language does not have. Rust makes 1,300 lines of typed code for it. |
 | `SortColumns` | MIR | The loop for the keys, and the calls of the functions that sema has already picked. The sorts themselves are normal bodies of std. |
@@ -175,7 +175,7 @@ The MIR itself is not compared: it is meant to be different. For each job: 1 for
 
 ## Jobs, about the size of those of sema
 
-Each ends with `python bench/mir/run.py compare`. Lines behind a dash are what is new. **Done: 1 to 4.**
+Each ends with `python bench/mir/run.py compare`. Lines behind a dash are what is new. **Done: 1 to 8.**
 
 1. Frame - lists of a unit, their text, the verifier for blocks and places; the Rust side writes the lines of comparison 1. Answers about types in one pass. One set of buffers.
 2. Lower 1 - numbers, variables, operators, calls, `if`, loops, `return`; `seal`; the order of locals.
@@ -184,7 +184,7 @@ Each ends with `python bench/mir/run.py compare`. Lines behind a dash are what i
 5. Lower 3 - `match` as one switch, patterns, `?`, jumps between states.
 6. Drops - the walk that finds what is left, flags, `defer`, the function for each type.
 7. Closures, `Inside`, threads, tasks, kernels with their loop and constants.
-8. Forms - one MIR for many instances; builtins; all bodies of std.
+8. One MIR for many instances; builtins; all bodies of std.
 9. `@soa` - fields, methods from columns, `SortColumns`.
 10. `Simd` and `vector for`.
 11. Summaries, from callee to caller.
@@ -206,14 +206,24 @@ Each ends with `python bench/mir/run.py compare`. Lines behind a dash are what i
 **The riskiest parts**
 - *The order of terms* (jobs 2, 12, 15). If KS evaluates one temporary earlier than Rust, a product may be lost, and nothing says why. The probe above is the way to find it: the same program with other orders.
 - *Fewer blocks than in Rust* give the prover fewer places where ways meet, so it can know more, or stop a loop at another fact. See question 1.
-- *Forms* (job 8). A question that is not asked makes an instance wrong without a message. In the comparison, each instance is also made by itself, and both must be equal once the types are put in.
+- *Shared code* (job 8). A difference between two types that `is_alike` does not ask for makes an instance wrong without a message. In the comparison, each instance is also made by itself, and both must be equal once the types are put in. This found one: the parts of a value that are left when another one has moved.
 - *Drops* (job 6). A mistake is a double free or a leak, which small programs do not show. The programs count their drops.
 - *Shared memory of values*, when codegen takes `in_place` over.
 
-**Found in jobs 1 to 4:** in 2,332 programs KS lowers 54,627 functions and leaves 30,429 open, by reason: 12,486 drops, 8,755 builtins, 5,375 `match`, 1,143 functions that the compiler makes, the rest closures, columns, lanes, threads and `defer`. For the 7,870 accesses, divisions and calls with `requires` in them the answer is the same as in Rust, so there is no case for question 1 yet. To know before jobs 5 to 8:
-- What a type needs (drop, columns, parts) is found for all types of the pool before anything is lowered. Job 8 needs it for types with parameters in them too.
-- A function without drops is open today if one value in it needs a drop. So job 6 is the first to test the order of locals in functions where Rust adds drop flags.
-- Two closures of one function in several instances have the same name in the text, and 1,719 functions are not compared because of it. Job 7 has to give them different ones.
+**After job 8:** in 2,813 programs, 117,326 functions are lowered in the same way as in Rust and 1,768 are open: 1,263 because of columns (job 9), 505 because of lanes (job 10). For the 22,705 accesses, divisions and calls with `requires` in them the answer is the same as in Rust, so there is no case for question 1 yet. In 13 functions a local without a use, or one that is made in a branch, has another place in the order; no proof changed.
+
+How it is built, where that is not said above:
+- `Drop` is an instruction and not the end of a block. A walk behind lowering leaves it out or makes it a `DropIf` with a flag. Flags stand behind all other locals, so they do not change the order of terms. There is one function for each type that something drops.
+- `ParFor`, `Spawn` and `Inside` are one instruction each. The function that starts a thread is left to codegen, and constant captures of kernels to the prover.
+- A builtin has its name, two places for types, and its arguments. `Tag` is the number of a variant.
+- `check/hidden.ks` adds the functions that only the compiler calls: `drop` of the types of std, what starts threads and loops, `__reset` of a region. A stage behind sema calls it once. A check alone does not.
+
+To know before jobs 9 to 11:
+- A call of a method of an `@soa` list has a `FnItem` but no body, and lowering says `Columns` there. The bodies that job 9 makes must be units with a number that `Program.body_of` finds, and `hidden.ks` has to reach what they call.
+- A summary (job 11) belongs to an instance and not to shared code: callees differ.
+- `lower_drops` and everything else that goes through all code has to go through the units, as several have the same instructions.
+- Units that share code must be in the lists of one thread. So job 22 gives all bodies of a function to the same thread.
+- `__copies_bits` stays a call. Codegen needs its answer, which sema of KS has not yet.
 
 ## Questions for J
 

@@ -58,7 +58,7 @@ fn parts_of(text: &str) -> HashMap<&str, Texts<'_>> {
             of.open.push(line.split_once('\t').expect("a reason"));
         } else if line == "unchecked" {
             of.is_unchecked = true;
-        } else {
+        } else if !line.starts_with("shared ") {
             of.wrong.push(line);
         }
     }

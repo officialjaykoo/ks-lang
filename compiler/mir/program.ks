@@ -23,6 +23,7 @@ use mir.known.Known
 use mir.known.Taken
 use mir.lower.Later
 use mir.lower.Lowering
+use mir.share.Sharing
 use parse.tree.NodeKind
 use parse.tree.NONE
 
@@ -263,11 +264,14 @@ pub type Made {
     pub lists: Lists,
     pub units: List[Unit],
     pub open: List[Open],
+    // Of the units, how many share the code of another one.
+    pub shared: usize,
+    sharing: Sharing,
 }
 
 impl Made {
     pub fn new() -> Made {
-        Made(lists: Lists.new(), units: List.new(), open: List.new())
+        Made(lists: Lists.new(), units: List.new(), open: List.new(), shared: 0, sharing: Sharing.new())
     }
 
     // Empty again, for another program. The memory stays.
@@ -275,40 +279,51 @@ impl Made {
         self.lists.clear()
         self.units.clear()
         self.open.clear()
+        self.shared = 0
     }
 
     // The functions that drop a value of a type, for each type that something here drops, also these functions.
     pub fn lower_drops(inout self, p: Program, inout l: Lowering) {
         var is_there = List[bool].filled(p.known.marks.len(), false)
         var next = 0usize
-        while next < self.lists.ins.len() {
-            let ins = self.lists.ins[checked next]
+        while next < self.units.len() {
+            let unit = self.units[checked next]
             next += 1
-            if ins.op != Op.Drop && ins.op != Op.DropIf { continue }
-            // Which unit it is in, by halves.
-            var (low, high) = (0usize, self.units.len())
-            while low + 1 < high {
-                let middle = low + (high - low) / 2
-                if self.units[checked middle].ins.first.to_usize() < next { low = middle } else { high = middle }
+            for number in 0..unit.ins.count {
+                let ins = self.lists.instruction(unit, number)
+                if ins.op != Op.Drop && ins.op != Op.DropIf { continue }
+                let ty = self.lists.ty(unit, self.lists.place(unit, ins.a).ty)
+                if is_there[checked ty.to_usize()] || !drops.has_function(p.kind(ty)) { continue }
+                is_there[checked ty.to_usize()] = true
+                self.units.push(l.lower_drop(p, ty, &self.lists))
             }
-            let unit = self.units[checked low]
-            let ty = self.lists.ty(unit, self.lists.place(unit, ins.a).ty)
-            if is_there[checked ty.to_usize()] || !drops.has_function(p.kind(ty)) { continue }
-            is_there[checked ty.to_usize()] = true
-            self.units.push(l.lower_drop(p, ty, &self.lists))
         }
     }
 
-    pub fn lower(inout self, p: Program, s: Sources, inout l: Lowering) {
+    // Instances share their code if `shares`; without it, each one is made by itself, which is only for tests.
+    pub fn lower(inout self, p: Program, s: Sources, inout l: Lowering, shares: bool) {
         l.start_program(p)
-        for work in p.works {
-            match l.lower(p, s, work, &self.lists) {
-                Some(unit) => self.units.push(move unit),
-                None => {
-                    let (why, node) = l.open.unwrap()
-                    self.open.push(Open(work: work, why: why, node: node))
+        self.sharing.start_program(p)
+        var next = 0usize
+        while next < p.works.len() {
+            // A function and all that is in it.
+            let first = next
+            while next < p.works.len() && p.works[checked next].body == p.works[checked first].body { next += 1 }
+            if shares && self.sharing.share(p, p.works[checked first..next], &self.lists, &self.units) {
+                self.shared += next - first
+                continue
+            }
+            let (unit, open) = (self.units.len(), self.open.len())
+            for work in p.works[checked first..next] {
+                match l.lower(p, s, work, &self.lists) {
+                    Some(made) => self.units.push(move made),
+                    None => {
+                        let (why, node) = l.open.unwrap()
+                        self.open.push(Open(work: work, why: why, node: node))
+                    }
                 }
             }
+            if self.open.len() == open { self.sharing.add(p, p.works[checked first].body, unit) }
         }
     }
 }

@@ -23,6 +23,7 @@ use mir.program.Program
 use mir.program.Work
 use mir.verify
 use mir_text
+use same_unit
 use parse.loader
 use parse.std_files
 use parse.std_files.StdFile
@@ -46,10 +47,17 @@ fn push_name(reader: Reader, p: Program, u: Unit, inout buf: String) {
     reader.push_text(u.item, &buf)
 }
 
-fn push_program(inout reader: Reader, move p: Program, s: Sources, inout l: Lowering, inout made: Made, inout known: Map[String, String], inout buf: String) {
+fn push_program(inout reader: Reader, move p: Program, s: Sources, inout l: Lowering, inout made: Made, inout alone: Made, inout known: Map[String, String], inout buf: String) {
     made.clear()
-    made.lower(p, s, &l)
+    made.lower(p, s, &l, true)
     made.lower_drops(p, &l)
+    // Each instance by itself has to be the same.
+    alone.clear()
+    alone.lower(p, s, &l, false)
+    alone.lower_drops(p, &l)
+let is_same = alone.units.len() == made.units.len() && alone.open.len() == made.open.len()
+    if !is_same { buf.write_format(f"wrong all\t{alone.units.len()} units and {alone.open.len()} open alone, and {made.units.len()} and {made.open.len()} together\n") }
+    buf.write_format(f"shared {made.shared} {made.units.len()} {made.lists.ins.len()} {alone.lists.ins.len()}\n")
     var rest = p
     swap(&reader.heads, &rest.checked_program.heads)
     reader.start_program()
@@ -62,7 +70,16 @@ fn push_program(inout reader: Reader, move p: Program, s: Sources, inout l: Lowe
     // Each instance of a function has its own.
     reader.owners.clear()
     for of in rest.inners { if of.kind == InnerKind.Closure { let _ = reader.owners.insert(of.ty, of.item) } }
-    for u in made.units {
+    for (i, u) in made.units.iter().enumerate() {
+        match if is_same { same_unit.difference(made.lists, u, alone.lists, alone.units[checked i]) } else { None } {
+            Some(wrong) => {
+                buf.push_str("wrong ")
+                push_name(reader, rest, u, &buf)
+                buf.write_format(f"\tnot as by itself: {wrong}\n")
+                continue
+            }
+            None => {}
+        }
         match verify.check(made.lists, u) {
             Some(wrong) => {
                 buf.push_str("wrong ")
@@ -113,7 +130,7 @@ fn time(io: Io, path: Str) {
     var p = Program.of(move checked_program, s)
     var l = Lowering.new()
     var made = Made.new()
-    made.lower(p, s, &l)
+    made.lower(p, s, &l, true)
     let open = made.open.len()
     // Rust lowers only these too.
     var works = List[Work].new()
@@ -128,11 +145,11 @@ fn time(io: Io, path: Str) {
         made.clear()
         let count = alloc_count()
         let start = io.now()
-        made.lower(p, s, &l)
+        made.lower(p, s, &l, true)
         let end = io.now()
         io.println(f"{end.since(start).as_nanos().to_f64() / 1000000.0}\t{alloc_count() - count}")
     }
-    io.println(f"{made.units.len()} functions, {open} open, {made.lists.ins.len()} instructions")
+    io.println(f"{made.units.len()} functions, {open} open, {made.lists.ins.len()} instructions, {made.shared} functions share their code")
 }
 
 fn main() {
@@ -146,7 +163,7 @@ fn main() {
     var s = Sources(std: std, program: loader.Program(modules: List.new(), errors: List.new()))
     var reader = Reader.new(Heads.new(decls.enter(s.std, s.program)), Names.new())
     var l = Lowering.new()
-    var made = Made.new()
+    var (made, alone) = (Made.new(), Made.new())
     var known = Map[String, String].new()
     var buf = String.new()
     for input in read_files(io, args[2].as_str()).unwrap().into_iter() {
@@ -161,7 +178,7 @@ fn main() {
         if checked_program.bodies.states.iter().any(fn(state) => state == BodyState.Open) { buf.push_str("unchecked\n") }
         let p = Program.of(move checked_program, s)
         swap(&reader.all, &all)
-        push_program(&reader, move p, s, &l, &made, &known, &buf)
+        push_program(&reader, move p, s, &l, &made, &alone, &known, &buf)
         swap(&reader.all, &all)
         io.print(buf.as_str())
     }

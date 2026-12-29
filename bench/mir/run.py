@@ -9,7 +9,7 @@
 
 Inputs and helpers are those of `bench/sema/run.py`, and all output goes to `bench/parser/build`. `new.ks`, `mir_text.ks` and
 `rust/src/main.rs` say what the sides write. What KS cannot lower yet is *open*, with a reason. A function that KS has and Rust does not is
-one that nothing uses.
+one that nothing uses. `same_unit.ks` compares each function that shares its code with the one that KS makes for it alone.
 """
 import os
 import re
@@ -34,7 +34,7 @@ def sema():
 
 def build(counts=False):
     os.makedirs(parser.OUT, exist_ok=True)
-    more = [os.path.join(HERE, p) for p in ('new.ks', 'mir_text.ks')] + [os.path.join(parser.HERE, 'lex', 'inputs.ks'), os.path.join(HERE, '..', 'sema', 'type_text.ks')]
+    more = [os.path.join(HERE, p) for p in ('new.ks', 'mir_text.ks', 'same_unit.ks')] + [os.path.join(parser.HERE, 'lex', 'inputs.ks'), os.path.join(HERE, '..', 'sema', 'type_text.ks')]
     folder = parser.gather('mir-new', os.path.join(parser.ROOT, 'compiler'), more)
     bench = os.path.join(parser.ROOT, 'bench')
     with ThreadPoolExecutor() as pool:
@@ -65,11 +65,15 @@ def inputs_of():
 
 def compare():
     build()
-    failures, reasons, total = 0, Counter(), Counter()
+    failures, reasons, total, shared = 0, Counter(), Counter(), [0] * 4
     with open(os.path.join(parser.OUT, 'mir.txt'), 'w', encoding='utf-8') as log:
         for name, texts in inputs_of().items():
             pack = parser.pack_file('mir', texts)
             text = parser.dump('mir-ks', pack, 'lower')
+            with open(text, encoding='utf-8') as lines:
+                for line in lines:
+                    if line.startswith('shared '):
+                        shared = [a + int(b) for a, b in zip(shared, line.split()[1:])]
             count, path = Counter(), ''
             # The functions of std are the same in each program.
             seen = set()
@@ -95,6 +99,7 @@ def compare():
             print(f'{name}: {show(count)}', flush=True)
     print(f'all: {show(total)}')
     print('open: ' + ', '.join(f'{n:,} {why}' for why, n in reasons.most_common()))
+    print(f'{shared[0]:,} of {shared[1]:,} functions share the code of another instance: {shared[2]:,} instructions, and {shared[3]:,} without that')
     if failures:
         sys.exit(f'{failures:,} lines in {log.name}')
 
