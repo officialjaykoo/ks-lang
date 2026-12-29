@@ -176,6 +176,14 @@ pub fn split_elements(body: &mut MirBody, tables: TyTables<'_>) {
         if let Some(t) = &mut bb.terminator {
             let span = t.span;
             t.kind.for_each_operand(&mut |op| split.operand(op, span));
+            // An element ends as a whole, for a `drop` of its own.
+            if let TerminatorKind::Drop { place, .. } = &mut t.kind {
+                let mut whole = Operand::Move(place.clone());
+                split.operand(&mut whole, span);
+                if let Operand::Move(whole) = whole {
+                    *place = whole;
+                }
+            }
         }
         bb.statements = std::mem::take(&mut split.out);
     }

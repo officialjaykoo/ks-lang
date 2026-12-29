@@ -16,6 +16,7 @@ use check.abilities.Answer
 use check.BodyState
 use check.Checker
 use check.closures
+use check.column_bodies
 use check.decls.STD
 use check.derived
 use check.exprs
@@ -296,8 +297,13 @@ fn keep(inout h: Heads, move made: Option[Body]) -> u32 {
 pub fn make(inout c: Checker, inout h: Heads, s: Sources, item: u32, row: u32, by: Subst) -> u32 {
     let is_std = h.decls.module(h.decls.rows[checked row.to_usize()]) == STD
     // The methods for lists with columns are made from the fields.
-    if is_std && by.this != NONE && c.has_columns(h, s, by.this) { return NONE }
-    if is_std && by.this == NONE && c.is_of_columns(h, s, row, item) { return NONE }
+    if is_std && by.this != NONE && c.has_columns(h, s, by.this) { return keep(&h, column_bodies.make(&c, &h, s, row, by.this)) }
+    if is_std && by.this == NONE && c.is_of_columns(h, s, row, item) {
+        h.pool.start()
+        h.pool.push(h.pool.list(h.pool.item(item))[checked 0])
+        let list = h.pool.end(Kind.Declared, h.decls.std_item(names.LIST))
+        return keep(&h, column_bodies.make(&c, &h, s, row, list))
+    }
     let generic = h.code.numbers[checked row.to_usize()]
     let has_values = !is_std && h.has_values(s, row)
     let shows_first = !is_std && generic == NONE && h.code.states[checked row.to_usize()] == BodyState.Wrong && h.fn_params(s, row) > 0 && h.code.instances.shown.insert(row)

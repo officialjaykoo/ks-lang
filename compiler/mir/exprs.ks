@@ -85,10 +85,11 @@ impl Lowering {
 
     fn element(inout self, p: Program, f: File, b: Body, node: Node, id: u32) -> u32 {
         let of = b.node(node.a).ty
-        if !p.has(of, known.HAS_ELEMENTS) || p.has(of, known.HAS_COLUMNS) {
-            self.fail(Later.Columns, id)
+        if !p.has(of, known.HAS_ELEMENTS) {
+            self.fail(Later.Unknown, id)
             return NONE
         }
+        if p.has(of, known.HAS_COLUMNS) { self.has_columns = true }
         var base = self.place_of(p, f, b, node.a)
         if self.has_ended { return NONE }
         if self.may_write(node.b) { base = self.hold_indices(p, base, id) }
@@ -173,6 +174,7 @@ impl Lowering {
             hir.Op.Inside => self.inside(p, f, b, node, id),
             hir.Op.Spawn => self.spawn(p, f, b, node, id),
             hir.Op.ParFor => self.par_for(p, f, b, node, id),
+            hir.Op.SortColumns => self.sort_columns(p, f, b, node, id),
             hir.Op.Return => {
                 if node.a != NONE { self.to_result(p, f, b, node.a) } else { self.set_result(p, self.unit(p), id) }
                 self.clean(p, f, b, 0, self.at_result(), id)
@@ -546,7 +548,6 @@ fn later(op: hir.Op) -> Later {
     match op {
         hir.Op.VectorFor => Later.Lanes,
         hir.Op.Lanes => Later.Lanes,
-        hir.Op.SortColumns => Later.Columns,
         _ => Later.Unknown,
     }
 }

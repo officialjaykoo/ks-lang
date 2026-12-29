@@ -450,3 +450,58 @@ fn main() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn elements_end_and_are_copied_as_a_whole() {
+    let dir = std::env::temp_dir().join(format!("ks_soa_whole_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (file, exe) = (dir.join("whole.ks"), dir.join("whole.exe"));
+    let src = r#"
+extern "C" fn putchar(c: i32) -> i32
+fn put(c: i64) { unsafe { let _ = putchar(c.wrapping_to_i32()) } }
+type W { n: i64 }
+impl Drop for W { fn drop(inout self) { put(65 + self.n) } }
+@soa type P { a: W, k: i64 }
+impl Copyable for P { fn copy(self) -> P { P(a: W(n: self.a.n + 1), k: self.k * 2) } }
+@soa type Q { a: i64, b: (i64, bool) }
+impl Drop for Q { fn drop(inout self) { put(97 + self.a) } }
+@soa type R { row: List[P], n: i64 }
+fn own_copy() {
+    var ps = List[P].new()
+    for i in 0..3 { ps.push(P(a: W(n: i), k: i)) }
+    let qs = ps.copy()
+    put(48 + qs[checked 2].k)
+}
+fn own_drop() {
+    var qs = List[Q].new()
+    for i in 0..5 { qs.push(Q(a: i, b: (i, true))) }
+    qs[checked 1] = Q(a: 9, b: (1, false))
+    qs.set(checked 2, Q(a: 10, b: (1, false)))
+    put(32)
+    qs.truncate(3)
+    put(32)
+}
+fn inner_list() {
+    var rs = List[R].new()
+    rs.push(R(row: List.new(), n: 0))
+    rs[checked 0].row.push(P(a: W(n: 1), k: 1))
+    rs[checked 0].row[checked 0] = P(a: W(n: 2), k: 2)
+    put(32)
+}
+fn main() {
+    own_copy()
+    put(10)
+    own_drop()
+    put(10)
+    inner_list()
+    put(10)
+}
+"#;
+    std::fs::write(&file, src).unwrap();
+    let ksc = |args: &[&std::ffi::OsStr]| Command::new(env!("CARGO_BIN_EXE_ksc")).args(args).output().unwrap();
+    let built = ksc(&["build".as_ref(), file.as_os_str(), "-o".as_ref(), exe.as_os_str()]);
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let out = String::from_utf8(Command::new(&exe).output().unwrap().stdout).unwrap().replace('\r', "");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(out, "4BCDABC\nbc de ajk\nB C\n");
+}

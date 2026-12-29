@@ -81,8 +81,9 @@ pub enum Op {
     Lend, // local, place: the local is another name for it
     // Until the block ends, nothing may change this of the list or slice in a place: its length, its elements, or all of these but
     // the one at the index in a local.
-    HoldLen, HoldElements, // place
-    HoldOthers, // place, local
+    HoldLen, // place
+    // In a loop over a list with columns, the local behind that one is the variable for the element. A `HoldElements` elsewhere has 0 there.
+    HoldElements, HoldOthers, // place, local
     Assign, AddAssign, SubAssign, MulAssign, DivAssign, RemAssign, // place, value
     BitAndAssign, BitOrAssign, BitXorAssign, ShlAssign, ShrAssign,
     For, // `Block`, [local, start, end]

@@ -82,6 +82,31 @@ fn unit_block(stmts: Vec<HirStmt>) -> HirBlock {
 }
 
 impl<'a> MonoContext<'a> {
+    /// The value that the arrays of the list `list` have at `idx`, as one element. Reading it takes it out of the list.
+    fn read_element(&self, list: &HirPlace, elem_sid: usize, idx: &HirExpr, span: Span) -> HirExpr {
+        let read = |(fi, (_, fty)): (usize, &(String, Ty))| {
+            let col = field_expr(list.clone(), fi, Ty::Ptr(Box::new(fty.clone())), span);
+            builtin_call(Builtin::PtrReadAt(fty.clone()), vec![HirArg::Value(col), HirArg::Value(idx.clone())], fty.clone(), span)
+        };
+        let fields = self.structs[elem_sid].fields.iter().enumerate().map(read).collect();
+        HirExpr { kind: HirExprKind::StructLit { struct_id: elem_sid, fields, order: Vec::new() }, ty: Ty::Struct(elem_sid), span }
+    }
+
+    /// Ends the element at `idx`: its own `drop` runs, if it has one, and those of its fields.
+    fn drop_element(&self, list: &HirPlace, elem_sid: usize, idx: &HirExpr, span: Span) -> Vec<HirStmt> {
+        if self.ty_has_own_drop(&Ty::Struct(elem_sid)) {
+            // It gets the element as a whole, which only a value has. The value goes away with the statement.
+            return vec![HirStmt::Expr(self.read_element(list, elem_sid, idx, span))];
+        }
+        let fields = self.structs[elem_sid].fields.iter().enumerate();
+        let ends = fields.filter(|(_, (_, fty))| self.ty_needs_drop(fty)).map(|(fi, (_, fty))| {
+            let col = field_expr(list.clone(), fi, Ty::Ptr(Box::new(fty.clone())), span);
+            let args = vec![HirArg::Value(col), HirArg::Value(idx.clone())];
+            HirStmt::Expr(builtin_call(Builtin::PtrDropInPlace(fty.clone()), args, Ty::Unit, span))
+        });
+        ends.collect()
+    }
+
     pub(super) fn no_soa_method(&self, elem_sid: usize, name: &str, span: Span) -> SemaError {
         let elem = Ty::Struct(elem_sid).display(&self.structs, &self.enums);
         let mut e = err(format!("`@soa` `List[{elem}]` does not support `.{name}()` here"), span);
@@ -864,20 +889,9 @@ impl<'a> MonoContext<'a> {
                 ];
                 let sp = local_place(0, list_ty.clone(), span);
                 let vp = local_place(2, elem_ty.clone(), span);
-                let mut stmts = Vec::new();
+                let mut stmts = self.drop_element(&sp, elem_sid, &local_expr(1, Ty::Usize, span), span);
                 for (fi, (_, fty)) in elem_fields.iter().enumerate() {
                     let pty = Ty::Ptr(Box::new(fty.clone()));
-                    if self.ty_needs_drop(fty) {
-                        stmts.push(HirStmt::Expr(builtin_call(
-                            Builtin::PtrDropInPlace(fty.clone()),
-                            vec![
-                                HirArg::Value(field_expr(sp.clone(), fi, pty.clone(), span)),
-                                HirArg::Value(local_expr(1, Ty::Usize, span)),
-                            ],
-                            Ty::Unit,
-                            span,
-                        )));
-                    }
                     stmts.push(HirStmt::Expr(builtin_call(
                         Builtin::PtrWriteAt(fty.clone()),
                         vec![
@@ -1120,21 +1134,7 @@ impl<'a> MonoContext<'a> {
                     ty: Ty::Unit,
                     span,
                 })];
-                let mut drop_stmts = Vec::new();
-                for (fi, (_, fty)) in elem_fields.iter().enumerate() {
-                    if self.ty_needs_drop(fty) {
-                        let pty = Ty::Ptr(Box::new(fty.clone()));
-                        drop_stmts.push(HirStmt::Expr(builtin_call(
-                            Builtin::PtrDropInPlace(fty.clone()),
-                            vec![
-                                HirArg::Value(field_expr(sp.clone(), fi, pty, span)),
-                                HirArg::Value(local_expr(2, Ty::Usize, span)),
-                            ],
-                            Ty::Unit,
-                            span,
-                        )));
-                    }
-                }
+                let drop_stmts = self.drop_element(&sp, elem_sid, &local_expr(2, Ty::Usize, span), span);
                 if !drop_stmts.is_empty() {
                     stmts.push(HirStmt::For {
                         var_local: 2,
@@ -1311,21 +1311,7 @@ impl<'a> MonoContext<'a> {
                     },
                 ];
                 let sp = local_place(0, list_ty.clone(), span);
-                let mut drop_elem_stmts = Vec::new();
-                for (fi, (_, fty)) in elem_fields.iter().enumerate() {
-                    if self.ty_needs_drop(fty) {
-                        let pty = Ty::Ptr(Box::new(fty.clone()));
-                        drop_elem_stmts.push(HirStmt::Expr(builtin_call(
-                            Builtin::PtrDropInPlace(fty.clone()),
-                            vec![
-                                HirArg::Value(field_expr(sp.clone(), fi, pty, span)),
-                                HirArg::Value(local_expr(1, Ty::Usize, span)),
-                            ],
-                            Ty::Unit,
-                            span,
-                        )));
-                    }
-                }
+                let drop_elem_stmts = self.drop_element(&sp, elem_sid, &local_expr(1, Ty::Usize, span), span);
                 let mut free_stmts = Vec::with_capacity(k + 1);
                 if !drop_elem_stmts.is_empty() {
                     free_stmts.push(HirStmt::For {
@@ -1384,7 +1370,8 @@ impl<'a> MonoContext<'a> {
                 }
             }
             (LangItem::Copyable, "copy") => {
-                // Only valid if all fields are Copy or Copyable
+                // Without a `copy` that the program writes for the element, that of each field is used.
+                let is_written = self.has_written_copy(&elem_ty);
                 let with_cap_id = self
                     .instantiate_soa_list_method(list_sid, elem_sid, "with_capacity", span)?
                     .unwrap()
@@ -1432,7 +1419,26 @@ impl<'a> MonoContext<'a> {
                     },
                 }];
                 let mut copy_stmts = Vec::new();
-                for (fi, (_, fty)) in elem_fields.iter().enumerate() {
+                if is_written {
+                    let key = self.lang_key(item);
+                    let (copy_id, _) = self.instantiate_trait_method(&key, &elem_ty, "copy", Vec::new(), span)?.expect("checked above");
+                    let (push_id, _) = self.instantiate_soa_list_method(list_sid, elem_sid, "push", span)?.expect("lists have `push`");
+                    let tmp_id = locals.len();
+                    // Only a view of the bits in the list, so it must not be dropped.
+                    locals.push(HirLocal { name: "c_tmp".into(), ty: elem_ty.clone(), mutable: false, is_param_ptr: false, needs_drop: false });
+                    let call = |id: usize, args: Vec<HirArg>, ty: Ty| HirExpr { kind: HirExprKind::Call { callee: HirCallee::Fn(id), args }, ty, span };
+                    let copied = call(copy_id, vec![HirArg::Value(local_expr(tmp_id, elem_ty.clone(), span))], elem_ty.clone());
+                    copy_stmts.push(HirStmt::For {
+                        var_local: 2,
+                        start: usize_lit(0, span),
+                        end: field_expr(sp.clone(), len_fi, Ty::Usize, span),
+                        body: unit_block(vec![
+                            HirStmt::Let { local_id: tmp_id, value: self.read_element(&sp, elem_sid, &local_expr(2, Ty::Usize, span), span) },
+                            HirStmt::Expr(call(push_id, vec![HirArg::Inout(dp.clone()), HirArg::Value(copied)], Ty::Unit)),
+                        ]),
+                    });
+                }
+                for (fi, (_, fty)) in elem_fields.iter().enumerate().filter(|_| !is_written) {
                     let pty = Ty::Ptr(Box::new(fty.clone()));
                     if self.copies_bits(fty) {
                         copy_stmts.push(HirStmt::Expr(builtin_call(

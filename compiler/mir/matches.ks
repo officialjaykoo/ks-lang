@@ -52,8 +52,16 @@ impl Lowering {
     // A `match`. Its value goes to the result of the function if `to_result`.
     pub fn choose(inout self, p: Program, f: File, b: Body, id: u32, to_result: bool) -> u32 {
         let node = b.node(id)
-        let place = self.place_of(p, f, b, node.a)
+        var place = self.place_of(p, f, b, node.a)
         if self.has_ended { return NONE }
+        if self.is_element(p, place) {
+            // Its fields lie apart, so patterns look at a copy of its bits.
+            for i in 0..b.number(node.b) {
+                if b.node(b.number(node.b + 1 + 2 * i)).op != hir.Op.PartsPattern { continue }
+                place = form.number_of(self.read_now(p, form.COPY | place, id))
+                break
+            }
+        }
         let behind = self.new_block()
         let to = if node.ty != types.UNIT && !to_result { self.temp(p, node.ty) } else { NONE }
         let (tests, rows) = (self.tests.len(), self.rows.len())

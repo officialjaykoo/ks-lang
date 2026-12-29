@@ -1022,6 +1022,13 @@ impl Seen {
     fn is_inside(&self) -> bool {
         self.container.projection.iter().any(|e| Part::of(e).is_none())
     }
+
+    /// True if `place` is in an element of the list. A write there leaves the list itself as it is.
+    fn is_around(&self, place: &Place) -> bool {
+        let around = &self.container;
+        let plain = Seen::new(place.local, &place.projection, self.index.clone(), 1).container;
+        around.local == plain.local && plain.projection.len() > around.projection.len() && plain.projection.starts_with(&around.projection)
+    }
 }
 
 /// True if `step`, which is not from a nest guard, holds at a point with `state`.
@@ -1194,7 +1201,7 @@ fn check_same_index(body: &MirBody, cx: Cx<'_>) -> Vec<(BasicBlockId, String)> {
                 && !dst.ty.is_int()
                 && !matches!(dst.ty, Ty::F64 | Ty::F32 | Ty::Bool | Ty::Char)
             {
-                seen.retain(|s| !s.is_inside());
+                seen.retain(|s| !s.is_inside() || s.is_around(dst));
             }
         }
         if let Some(t) = &block.terminator {

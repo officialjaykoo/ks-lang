@@ -90,6 +90,13 @@ pub fn answer_all(inout h: Heads, s: Sources, closures: Taken) -> Known {
             h.pool.push(ty)
             known.own_drops[checked ty.to_usize()] = h.pool.end(Kind.FnItem, drop)
         }
+        if known.has(ty, HAS_COLUMNS) {
+            match columns_of(&h, s, ty) {
+                Some(columns) => known.parts.extend_from_slice(columns[..]),
+                None => { known.marks[checked ty.to_usize()] |= IS_UNKNOWN }
+            }
+            continue
+        }
         for i in 0..h.of(item.a).len() {
             let field = h.of(item.a)[checked i]
             match h.replaced(s, field, ty) {
@@ -101,6 +108,20 @@ pub fn answer_all(inout h: Heads, s: Sources, closures: Taken) -> Known {
     known.first.push(known.parts.len().wrapping_to_u32())
     known.first_variant.push(known.variants.len().wrapping_to_u32())
     known
+}
+
+// The types of the fields of a list with columns: a pointer for each field of its elements, its length and its capacity.
+fn columns_of(inout h: Heads, s: Sources, list: u32) -> Option[List[u32]] {
+    let of = h.pool.list(h.pool.item(list))[checked 0]
+    var all = List[u32].new()
+    for i in 0..h.of(h.pool.item(of).a).len() {
+        match h.field(s, of, i) {
+            Ok(field) => all.push(h.pool.of_type(Kind.Ptr, field)),
+            Err(_) => return None,
+        }
+    }
+    for _ in 0..2 { all.push(types.USIZE) }
+    Some(all)
 }
 
 fn answer_marks(inout h: Heads, s: Sources) -> List[u8] {
@@ -120,7 +141,11 @@ fn answer_marks(inout h: Heads, s: Sources) -> List[u8] {
         if item.kind == Kind.Declared && item.a == list {
             marks |= HAS_ELEMENTS
             let of = h.pool.item(h.pool.list(item)[checked 0])
-            if of.kind == Kind.Declared && h.has_attribute(s, of.a, names.SOA) { marks |= HAS_COLUMNS }
+            if of.kind == Kind.Declared && h.has_attribute(s, of.a, names.SOA) {
+                marks |= HAS_COLUMNS
+                // They get their marks later here.
+                let _ = columns_of(&h, s, ty)
+            }
         }
         if item.kind == Kind.Declared && h.impls.of_trait(h.decls.std_item(names.DROP), item.a) != NONE { marks |= OWN_DROP }
         match if item.kind == Kind.FnItem { Answer.No } else { h.needs_drop(s, ty) } {

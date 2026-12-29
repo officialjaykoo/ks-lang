@@ -255,7 +255,7 @@ impl Checker {
         let local = self.add_local(f.tree.number(self.part, names_of.from), given, if is_name { hir.IS_LENT } else { 0 })
         if is_virtual || h.is_copy(s, of) != Answer.Yes { self.states[checked local.to_usize()] |= check.BORROWED }
         let base = self.waiting.len()
-        self.waiting.push(self.add(if kind == columns.LENDS { Op.HoldOthers } else if is_virtual { Op.HoldElements } else { Op.HoldLen }, list, if kind == columns.LENDS { index } else { 0 }, types.UNIT, at))
+        self.waiting.push(self.add(if kind == columns.LENDS { Op.HoldOthers } else if is_virtual { Op.HoldElements } else { Op.HoldLen }, list, if is_virtual { index } else { 0 }, types.UNIT, at))
         if is_virtual {
             self.states[checked local.to_usize()] |= check.VIRTUAL
             self.virtuals.push(Virtual(local: local, list: list, index: index, kind: kind))

@@ -58,6 +58,8 @@ fn push_program(inout reader: Reader, move p: Program, s: Sources, inout l: Lowe
 let is_same = alone.units.len() == made.units.len() && alone.open.len() == made.open.len()
     if !is_same { buf.write_format(f"wrong all\t{alone.units.len()} units and {alone.open.len()} open alone, and {made.units.len()} and {made.open.len()} together\n") }
     buf.write_format(f"shared {made.shared} {made.units.len()} {made.lists.ins.len()} {alone.lists.ins.len()}\n")
+    var wrongs = List[String].new()
+    for u in made.units { wrongs.push(verify.check(p, made.lists, u).unwrap_or("").to_string()) }
     var rest = p
     swap(&reader.heads, &rest.checked_program.heads)
     reader.start_program()
@@ -80,14 +82,11 @@ let is_same = alone.units.len() == made.units.len() && alone.open.len() == made.
             }
             None => {}
         }
-        match verify.check(made.lists, u) {
-            Some(wrong) => {
-                buf.push_str("wrong ")
-                push_name(reader, rest, u, &buf)
-                buf.write_format(f"\t{wrong}\n")
-                continue
-            }
-            None => {}
+        if !wrongs[checked i].is_empty() {
+            buf.push_str("wrong ")
+            push_name(reader, rest, u, &buf)
+            buf.write_format(f"\t{wrongs[checked i]}\n")
+            continue
         }
         var name = String.new()
         push_name(reader, rest, u, &name)

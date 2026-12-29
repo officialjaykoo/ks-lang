@@ -41,8 +41,7 @@ impl Lowering {
         let is_extern = p.checked_program.heads.decls.rows[checked row.to_usize()].kind == NodeKind.ExternFn
         let callee = if is_extern { NONE } else { p.body_of(item) }
         if callee == NONE && !is_extern {
-            // Only those of lists with columns have no body.
-            self.fail(Later.Columns, id)
+            self.fail(Later.Unknown, id)
             return NONE
         }
         let base = self.waiting.len()

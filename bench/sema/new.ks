@@ -393,8 +393,8 @@ fn push_body(inout reader: Reader, s: Sources, of_bodies: Bodies, methods: Map[S
     let name = line[checked line.find(" ").unwrap() + 1..end]
     if !line.starts_with("fn ") {
         let number = instances.get(name).unwrap_or(tree.NONE)
-        // Its body is made from the fields.
-        if number == tree.NONE && name.starts_with("std::__soa_List__") && instances.has_key(name) { return buf.push_str("(columns)\n") }
+        // Its body is made from the fields, in Rust with other nodes. The comparison of MIR looks at these.
+        if name.starts_with("std::__soa_List__") && instances.has_key(name) { return buf.push_str("(columns)\n") }
         if number == tree.NONE { return buf.push_str(if instances.has_key(name) { "reached\topen\n" } else { "open\n" }) }
         push_text(&reader, s, of_bodies.bodies[checked number.to_usize()], what, &buf)
         return

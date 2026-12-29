@@ -44,6 +44,8 @@ fn go() {
     for (k, v) in m.iter() { sum += k * v.n }
     show(sum)
     say("end")
+    for i in 0..3 { let _ = m.remove(i) }
+    let _ = m.remove(4)
     m.clear()
     show(m.len().wrapping_to_i64())
 }

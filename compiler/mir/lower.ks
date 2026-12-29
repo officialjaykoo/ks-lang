@@ -29,6 +29,7 @@ use mir.form.Step
 use mir.form.Unit
 use mir.calls
 use mir.closures
+use mir.columns
 use mir.parallel
 use mir.cleanups
 use mir.cleanups.Cleanup
@@ -52,8 +53,6 @@ use parse.tree.NONE
 // What a function needs that is not built yet.
 @derive(Copy, Eq, Show)
 pub enum Later {
-    // An `@soa` list.
-    Columns,
     // `Simd` and `vector for`.
     Lanes,
     // A mistake of the compiler.
@@ -90,6 +89,9 @@ pub type Lowering {
     pub gives_result: bool,
     // There is a `Drop` or `Gone`.
     has_drops: bool,
+    // There is an element of a list with columns: see `columns`.
+    pub has_columns: bool,
+    pub split: List[Ins],
     pub drops: Drops,
     // What evaluating a node can do: see `effects`. Of which body and which kernel in it.
     pub effects: List[u8],
@@ -129,7 +131,7 @@ pub type Lowering {
 impl Lowering {
     pub fn new() -> Lowering {
         Lowering(
-            made: Lists.new(), part: tree.Part(token: 0, nodes: 0, node_count: 0, extra: 0, extra_count: 0, inner: 0, members: 0, close: 0), block: 0, has_ended: false, is_result: false, is_relaxed: false, around: List.new(), cleanups: List.new(), gives_result: false, has_drops: false, drops: Drops.new(), effects: List.new(), effects_of: (NONE, NONE), relaxed: List.new(), kernels: NONE, calls: List.new(), counters: List.new(),
+            made: Lists.new(), part: tree.Part(token: 0, nodes: 0, node_count: 0, extra: 0, extra_count: 0, inner: 0, members: 0, close: 0), block: 0, has_ended: false, is_result: false, is_relaxed: false, around: List.new(), cleanups: List.new(), gives_result: false, has_drops: false, has_columns: false, split: List.new(), drops: Drops.new(), effects: List.new(), effects_of: (NONE, NONE), relaxed: List.new(), kernels: NONE, calls: List.new(), counters: List.new(),
             waiting: List.new(), order: List.new(), tests: List.new(), rows: List.new(), groups: List.new(), values: Numbers.new(), numbers: List.new(), held: List.new(), first_temp: 0, births: List.new(), sequence: List.new(), open: None, paths: Numbers.new(), places: Numbers.new(), types: Numbers.new(), functions: Numbers.new(), sealer: Sealer.new(),
         )
     }
@@ -171,6 +173,7 @@ impl Lowering {
             }
         }
         if self.open.is_some() { return None }
+        if self.has_columns { self.split_elements(p) }
         self.sealer.order_blocks(self.made)
         if self.has_drops {
             self.decide_drops(p)
@@ -198,6 +201,7 @@ impl Lowering {
         self.around.clear()
         self.cleanups.clear()
         self.has_drops = false
+        self.has_columns = false
         self.waiting.clear()
         self.order.clear()
         self.tests.clear()
@@ -280,6 +284,8 @@ impl Lowering {
                 hir.Op.Let => self.born(node.a, id, first, behind),
                 hir.Op.Lend => self.born(node.a, id, first, behind),
                 hir.Op.Bind => self.born(node.a, id, first, behind),
+                hir.Op.HoldElements => if node.b != 0 { self.born(node.b + 1, id, first, behind) },
+                hir.Op.HoldOthers => self.born(node.b + 1, id, first, behind),
                 // It is there from the end of the range on.
                 hir.Op.For => self.counters.push((b.number(node.b), b.number(node.b + 2) + 1)),
                 hir.Op.VectorFor => self.counters.push((b.number(node.b), b.number(node.b + 2) + 1)),
@@ -480,7 +486,7 @@ impl Lowering {
         self.part_of(p, own, Step.Field, number, p.known.fields(self.type_of(own))[checked number.to_usize()])
     }
 
-    fn place_at(inout self, local: u32, path: u32, ty: u32) -> u32 {
+    pub fn place_at(inout self, local: u32, path: u32, ty: u32) -> u32 {
         let (number, is_new) = self.places.number(local.to_u64() << 32u64 | path.to_u64())
         if is_new { self.made.places.push(Place(local: local, path: path, ty: ty)) }
         number
@@ -494,7 +500,7 @@ impl Lowering {
         if path.step == Step.Deref { self.place_at(of.local, path.before, of.ty) } else { NONE }
     }
 
-    fn path(inout self, before: u32, step: Step, number: u32) -> u32 {
+    pub fn path(inout self, before: u32, step: Step, number: u32) -> u32 {
         let kind = match step { Step.Start => 0u64, Step.Field => 1u64, Step.Index => 2u64, Step.CheckedIndex => 3u64, Step.Deref => 4u64, Step.Variant => 5u64, Step.SureIndex => 6u64 }
         assert(before < 0x1000_0000)
         let (path, is_new) = self.paths.number(before.to_u64() << 35u64 | kind << 32u64 | number.to_u64())
@@ -544,12 +550,15 @@ impl Lowering {
         if self.is_settled(place) { return value }
         if !by_pointer { return self.read_now(p, value, node) }
         if form.kind_of(value) == form.MOVE || !effects.is_place(b.node(node).op) { return value }
+        // A whole element of a list with columns has no address.
+        if self.is_element(p, place) && !p.has(self.type_of(place), known.DROPS) { return self.read_now(p, value, node) }
         form.COPY | self.hold_place(p, place, node, true)
     }
 
     // The same for something that is used as a place: the addresses of elements are computed, and their indices checked, now.
     pub fn hold_place(inout self, p: Program, place: u32, node: u32, later: bool) -> u32 {
         if !later || self.has_ended || !self.has_index(self.place(place).path) { return place }
+        if self.is_element(p, place) { return self.hold_indices(p, place, node) }
         self.lent(p, place, node)
     }
 

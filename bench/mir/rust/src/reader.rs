@@ -143,16 +143,23 @@ pub fn read(hir: &HirModule, names: &Names, fn_id: usize, text: &str) -> Res<Mir
             path = *at(&paths, path.0)?;
         }
         let mut place = Place::from_local(LocalId(local), at(&locals, local)?.ty.clone());
+        let mut was_column = false;
         for (_, step, of) in steps.into_iter().rev() {
             let variant = match place.projection.last() {
                 Some(PlaceElem::Downcast(variant)) => Some(*variant),
                 _ => None,
             };
-            let (elem, ty) = step_to(hir, &place.ty, variant, step, of)?;
+            // An element of a list with columns has its fields in arrays of their own.
+            let in_columns = |ty: &Ty| matches!(ty, Ty::Struct(id) if hir.structs[*id].soa_elem.is_some());
+            let (mut elem, ty) = step_to(hir, &place.ty, variant, step, of)?;
+            if step == "Field" && was_column {
+                elem = PlaceElem::SoaField(of as usize);
+            }
+            was_column = step.ends_with("Index") && in_columns(&place.ty);
             if step == "CheckedIndex" {
                 checked_indices.insert(LocalId(of));
             }
-            place.projection.push(if step == "SureIndex" { PlaceElem::IndexUnchecked(LocalId(of), Why::Unsafe) } else { elem });
+            place.projection.push(if step == "SureIndex" { PlaceElem::IndexUnchecked(LocalId(of), if was_column { Why::SameIndex } else { Why::Unsafe }) } else { elem });
             place.ty = ty;
         }
         if !names.is_same(hir, &place.ty, at(&types, ty)?) {
@@ -205,7 +212,7 @@ fn step_to(hir: &HirModule, ty: &Ty, variant: Option<usize>, step: &str, of: u32
         }
         ("Field", Ty::Tuple(parts)) => (PlaceElem::TupleIndex(of as usize), at(parts, of)?.clone()),
         ("Index" | "CheckedIndex" | "SureIndex", Ty::Array { elem: t, .. } | Ty::Slice(t) | Ty::SliceMut(t)) => (PlaceElem::Index(LocalId(of)), (**t).clone()),
-        ("Index" | "CheckedIndex" | "SureIndex", Ty::Struct(id)) if hir.structs[*id].lang == Some(LangItem::List) && hir.structs[*id].soa_elem.is_none() => {
+        ("Index" | "CheckedIndex" | "SureIndex", Ty::Struct(id)) if hir.structs[*id].lang == Some(LangItem::List) => {
             (PlaceElem::Index(LocalId(of)), hir.origins.structs[*id].2[0].clone())
         }
         ("Deref", Ty::CapturePtr { ty, .. } | Ty::Ptr(ty)) => (PlaceElem::DerefCapture, (**ty).clone()),

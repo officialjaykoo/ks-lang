@@ -1,16 +1,18 @@
 // Whether a unit is one: its blocks, places and operands. This finds mistakes of the compiler, never of a program.
 
 use check.types
+use mir.columns
 use mir.form
 use mir.form.ConstKind
 use mir.form.Lists
 use mir.form.Op
 use mir.form.Step
 use mir.form.Unit
+use mir.program.Program
 use parse.tree.NONE
 
 // What is wrong first, or nothing.
-pub fn check(l: Lists, u: Unit) -> Option[Str] {
+pub fn check(p: Program, l: Lists, u: Unit) -> Option[Str] {
     if u.blocks.count == 0 || u.locals.count <= u.params { return Some("no block, or no locals") }
     for number in 0..u.locals.count {
         let is_param = l.local(u, number).flags & form.IS_PARAM != 0
@@ -24,10 +26,14 @@ pub fn check(l: Lists, u: Unit) -> Option[Str] {
             if path.number >= u.locals.count || l.ty(u, l.local(u, path.number).ty) != types.USIZE { return Some("an index that is no local of type `usize`") }
         }
     }
+    // Which of the places an instruction can name: an element with columns has none, only its fields do.
+    var names = List[bool].new()
     for number in 0..u.places.count {
         let place = l.place(u, number)
         if place.local >= u.locals.count || place.path >= u.paths.count || place.ty >= u.types.count { return Some("a place of nothing") }
         if place.path == 0 && place.ty != l.local(u, place.local).ty { return Some("a local with two types") }
+        let paths = l.paths[checked u.paths.first.to_usize()..(u.paths.first + u.paths.count).to_usize()]
+        names.push(!columns.is_whole(p, paths, place.path, l.ty(u, l.local(u, place.local).ty)))
     }
     for number in 0..u.consts.count {
         let of = l.constant(u, number)
@@ -42,7 +48,7 @@ pub fn check(l: Lists, u: Unit) -> Option[Str] {
         for i in block.first..block.end {
             let ins = l.instruction(u, i)
             if form.is_end(ins.op) != (i + 1 == block.end) { return Some("an end that is not the last instruction of its block") }
-            match operands(l, u, ins) {
+            match operands(names[..], l, u, ins) {
                 Some(wrong) => return Some(wrong),
                 None => {}
             }
@@ -88,57 +94,62 @@ fn wrong_loop(l: Lists, u: Unit, number: u32) -> Option[Str] {
     if from_inside || block.in_loop != number { None } else { Some("a loop that does not go around") }
 }
 
-fn is_operand(u: Unit, operand: u32) -> bool {
-    form.number_of(operand) < (if form.kind_of(operand) == form.CONST { u.consts.count } else { u.places.count })
+fn is_place(names: Slice[bool], number: u32) -> bool {
+    number.to_usize() < names.len() && names[checked number.to_usize()]
 }
 
-fn is_value(u: Unit, operand: u32) -> bool {
-    is_operand(u, operand) && form.kind_of(operand) != form.INOUT
+fn is_operand(names: Slice[bool], u: Unit, operand: u32) -> bool {
+    let number = form.number_of(operand)
+    if form.kind_of(operand) == form.CONST { number < u.consts.count } else { is_place(names, number) }
 }
 
-fn is_list(l: Lists, u: Unit, at: u32, for_call: bool) -> bool {
+fn is_value(names: Slice[bool], u: Unit, operand: u32) -> bool {
+    is_operand(names, u, operand) && form.kind_of(operand) != form.INOUT
+}
+
+fn is_list(names: Slice[bool], l: Lists, u: Unit, at: u32, for_call: bool) -> bool {
     if at >= u.extra.count || at + l.number(u, at) >= u.extra.count { return false }
-    for operand in l.list(u, at) { if !is_operand(u, operand) || (!for_call && !is_value(u, operand)) { return false } }
+    for operand in l.list(u, at) { if !is_operand(names, u, operand) || (!for_call && !is_value(names, u, operand)) { return false } }
     true
 }
 
-fn operands(l: Lists, u: Unit, ins: form.Ins) -> Option[Str] {
+fn operands(names: Slice[bool], l: Lists, u: Unit, ins: form.Ins) -> Option[Str] {
     let has_target = !form.is_end(ins.op) || (form.is_call(ins.op) && ins.a != NONE)
-    if has_target && ins.a >= (if ins.op == Op.Lend { u.locals.count } else { u.places.count }) { return Some("a value that goes nowhere") }
+    if has_target && !(if ins.op == Op.Lend { ins.a < u.locals.count } else { is_place(names, ins.a) }) { return Some("a value that goes nowhere") }
     let is_right = match ins.op {
-        Op.Make => is_list(l, u, ins.b, false),
-        Op.Array => is_list(l, u, ins.b, false),
-        Op.Tuple => is_list(l, u, ins.b, false),
-        Op.Variant => is_list(l, u, ins.b, false),
-        Op.AtMost => is_list(l, u, ins.b, false) && ins.c + 4 + 4 * l.number(u, ins.b) <= u.extra.count,
+        Op.Make => is_list(names, l, u, ins.b, false),
+        Op.Array => is_list(names, l, u, ins.b, false),
+        Op.Tuple => is_list(names, l, u, ins.b, false),
+        Op.Variant => is_list(names, l, u, ins.b, false),
+        Op.AtMost => is_list(names, l, u, ins.b, false) && ins.c + 4 + 4 * l.number(u, ins.b) <= u.extra.count,
         Op.Slice => {
             let (start, end) = (l.number(u, ins.c), l.number(u, ins.c + 1))
-            is_value(u, ins.b) && (start == NONE || is_value(u, start)) && (end == NONE || is_value(u, end))
+            is_value(names, u, ins.b) && (start == NONE || is_value(names, u, start)) && (end == NONE || is_value(names, u, end))
         }
-        Op.Len => ins.b < u.places.count,
-        Op.Tag => ins.b < u.places.count,
-        Op.Address => ins.b < u.places.count,
-        Op.Lend => ins.b < u.places.count && l.local(u, ins.a).flags & form.IS_LENT != 0,
+        Op.Len => is_place(names, ins.b),
+        Op.Tag => is_place(names, ins.b),
+        Op.Address => is_place(names, ins.b),
+        Op.Lend => is_place(names, ins.b) && l.local(u, ins.a).flags & form.IS_LENT != 0,
         Op.Drop => true,
-        Op.DropIf => is_bool(l, u, ins.b),
+        Op.DropIf => is_bool(names, l, u, ins.b),
         Op.Gone => false,
         Op.Goto => true,
         Op.Return => true,
         Op.Unreachable => true,
-        Op.Stop => ins.a == NONE || (is_value(u, ins.a) && form.kind_of(ins.a) == form.CONST),
-        Op.Switch => is_bool(l, u, ins.a),
-        Op.Choose => ins.a < u.places.count && l.number(u, ins.c) > 0 && ins.c + 4 * l.number(u, ins.c) - 2 < u.extra.count,
-        Op.Check => is_bool(l, u, ins.a) && l.number(u, ins.c) < u.functions.count,
-        Op.Call => ins.b < u.functions.count && is_list(l, u, ins.c + 1, true),
-        Op.CallBuiltin => is_type(l, u, ins.c + 1) && is_type(l, u, ins.c + 2) && is_list(l, u, ins.c + 3, true),
-        Op.CallBoxed => is_value(u, ins.b) && is_list(l, u, ins.c + 1, true),
-        Op.Inside => is_operand(u, ins.b) && is_function(l, u, ins.c + 2, true) && is_function(l, u, ins.c + 3, false) && is_value(u, l.number(u, ins.c + 4)),
-        Op.Spawn => (ins.b == NONE || is_operand(u, ins.b)) && is_function(l, u, ins.c + 1, false) && is_value(u, l.number(u, ins.c + 2)),
+        Op.Stop => ins.a == NONE || (is_value(names, u, ins.a) && form.kind_of(ins.a) == form.CONST),
+        Op.Switch => is_bool(names, l, u, ins.a),
+        Op.Choose => is_place(names, ins.a) && l.number(u, ins.c) > 0 && ins.c + 4 * l.number(u, ins.c) - 2 < u.extra.count,
+        Op.Check => is_bool(names, l, u, ins.a) && l.number(u, ins.c) < u.functions.count,
+        Op.Call => ins.b < u.functions.count && is_list(names, l, u, ins.c + 1, true),
+        Op.CallBuiltin => is_type(l, u, ins.c + 1) && is_type(l, u, ins.c + 2) && is_list(names, l, u, ins.c + 3, true),
+        Op.CallBoxed => is_value(names, u, ins.b) && is_list(names, l, u, ins.c + 1, true),
+        Op.Inside => is_operand(names, u, ins.b) && is_function(l, u, ins.c + 2, true) && is_function(l, u, ins.c + 3, false) && is_value(names, u, l.number(u, ins.c + 4)),
+        Op.Spawn => (ins.b == NONE || is_operand(names, u, ins.b)) && is_function(l, u, ins.c + 1, false) && is_value(names, u, l.number(u, ins.c + 2)),
         Op.ParFor => {
             let (grain, first) = (l.number(u, ins.c + 4), l.number(u, ins.c + 5))
-            ins.b < u.functions.count && is_function(l, u, ins.c + 1, true) && is_value(u, l.number(u, ins.c + 2)) && is_value(u, l.number(u, ins.c + 3)) && (grain == NONE || is_value(u, grain)) && (first == NONE || is_value(u, first)) && is_list(l, u, ins.c + 6, false)
+            ins.b < u.functions.count && is_function(l, u, ins.c + 1, true) && is_value(names, u, l.number(u, ins.c + 2)) && is_value(names, u, l.number(u, ins.c + 3)) && (grain == NONE || is_value(names, u, grain)) && (first == NONE || is_value(names, u, first)) && is_list(names, l, u, ins.c + 6, false)
         }
-        _ => is_value(u, ins.b) && (!has_two(ins.op) || is_value(u, ins.c)),
+        _ => is_value(names, u, ins.b) && (!has_two(ins.op) || is_value(names, u, ins.c)),
     }
     if is_right { None } else { Some("an instruction with a wrong operand") }
 }
@@ -152,8 +163,8 @@ fn is_function(l: Lists, u: Unit, at: u32, or_none: bool) -> bool {
     number < u.functions.count || (or_none && number == NONE)
 }
 
-fn is_bool(l: Lists, u: Unit, operand: u32) -> bool {
-    if !is_value(u, operand) { return false }
+fn is_bool(names: Slice[bool], l: Lists, u: Unit, operand: u32) -> bool {
+    if !is_value(names, u, operand) { return false }
     let number = form.number_of(operand)
     l.ty(u, if form.kind_of(operand) == form.CONST { l.constant(u, number).ty } else { l.place(u, number).ty }) == types.BOOL
 }

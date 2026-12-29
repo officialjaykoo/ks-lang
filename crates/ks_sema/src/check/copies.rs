@@ -119,14 +119,16 @@ impl MonoContext<'_> {
 
     /// True if `.copy()` of a `ty` does no more than copy the bits. A `Copyable` that a person wrote may.
     pub(super) fn copies_bits(&self, ty: &Ty) -> bool {
+        self.owns_nothing(ty) && !self.all_parts(ty).iter().any(|t| self.has_written_copy(t))
+    }
+
+    /// True if a person wrote the `Copyable` of `ty` itself.
+    pub(super) fn has_written_copy(&self, ty: &Ty) -> bool {
         let key = self.lang_key(LangItem::Copyable);
-        let is_written = |t: &Ty| {
-            self.of_program(t).is_some_and(|(owner, name, _)| {
-                !self.declared_copies.get(&(*owner, name.clone())).is_some_and(|d| d.derives_copyable)
-                    && TargetKey::from_ty(t, self).is_some_and(|tk| self.impls.has_trait(&key, &tk))
-            })
-        };
-        self.owns_nothing(ty) && !self.all_parts(ty).iter().any(is_written)
+        self.of_program(ty).is_some_and(|(owner, name, _)| {
+            !self.declared_copies.get(&(*owner, name.clone())).is_some_and(|d| d.derives_copyable)
+                && TargetKey::from_ty(ty, self).is_some_and(|tk| self.impls.has_trait(&key, &tk))
+        })
     }
 
     /// Adds `@derive(Copy)` to the types in `ty` that lack it, if that makes `ty` be `Copy`.

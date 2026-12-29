@@ -12,6 +12,7 @@ use check.hir.Body
 use check.exprs
 use check.types
 use check.types.Kind
+use mir.columns
 use mir.form
 use mir.form.Lists
 use mir.form.Step
@@ -165,7 +166,13 @@ impl Sharing {
             } else if x.op == hir.Op.Try {
                 if p.known.fields(a.node(x.a).ty).len() != p.known.fields(b.node(y.a).ty).len() { return false }
             } else if x.op == hir.Op.SortColumns {
-                return false
+                // The functions that it calls stand in `extra`.
+                let (left, right) = (columns.functions_of(a, x), columns.functions_of(b, y))
+                if left.len() != right.len() { return false }
+                for (of, by) in left.iter().zip(right.iter()) {
+                    if !self.pair(p, of, by) { return false }
+                    if of != by { differ += 1 }
+                }
             }
         }
         for (x, y) in a.extra.iter().zip(b.extra.iter()) {
@@ -203,7 +210,7 @@ fn parts(p: Program, l: Lists, u: Unit, path: u32, a: u32, b: u32) -> Option[(u3
     Some((part(p, before.0, of.step, variant, of.number)?, part(p, before.1, of.step, variant, of.number)?))
 }
 
-fn part(p: Program, ty: u32, step: Step, variant: u32, number: u32) -> Option[u32] {
+pub fn part(p: Program, ty: u32, step: Step, variant: u32, number: u32) -> Option[u32] {
     if step == Step.Field {
         var at = number
         if variant != NONE {
@@ -233,6 +240,8 @@ fn is_alike(p: Program, a: u32, b: u32) -> bool {
     }
     // If a part of a value has moved, the others are dropped, and no node has their types.
     if x.kind == y.kind && (x.kind == Kind.Tuple || (x.kind == Kind.Declared && x.a == y.a)) && !drops_alike(p, p.known.fields(a), p.known.fields(b)) { return false }
+    // An element with columns is read and written field by field.
+    if p.has(a, known.HAS_COLUMNS) && !columns.are_alike(p, a, b) { return false }
     // A function that gives one can have an `errdefer`.
     let result = p.checked_program.heads.decls.std_item(names.RESULT)
     (x.kind == Kind.Declared && x.a == result) == (y.kind == Kind.Declared && y.a == result)
