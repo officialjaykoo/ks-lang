@@ -258,7 +258,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
     }
 
     /// Gets or emits a cached `__ks_drop_env_<sid>(ptr)` function that drops the
-    /// closure environment in place and frees it via `__ks_dealloc`.
+    /// closure environment in place and frees it via `__dealloc`.
     pub(super) fn get_or_emit_env_drop_fn(
         &mut self,
         env_struct_id: usize,
@@ -286,13 +286,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         self.emit_drop_in_place(env_ptr, &env_ty)?;
         let env_sz = self.ty_size_i64(&env_ty);
         let align = i64_t.const_int(self.ty_align(&env_ty).max(16), false);
-        self.builder
-            .build_call(
-                self.alloc_fns.dealloc,
-                &[env_ptr.into(), env_sz.into(), align.into()],
-                "",
-            )
-            .map_err(b_err)?;
+        self.call_std_fn(self.memory_fns().dealloc, &[env_ptr.into(), env_sz.into(), align.into()])?;
         self.builder.build_return(None).map_err(b_err)?;
 
         if let Some(bb) = saved_bb {

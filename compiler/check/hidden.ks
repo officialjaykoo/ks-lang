@@ -44,6 +44,10 @@ fn add_all(inout c: Checker, inout h: Heads, s: Sources) {
     // What bodies have values of, in the order in which they come. The pool also has types of which nothing is left after a change.
     var types = Types(all: List.new(), is_there: List.new())
     var has = Has(waits: false, jobs: false, cells: false, scopes: false, regions: false)
+    // All programs have them.
+    let first = h.code.instances.list.len()
+    reach_own(&c, &h, s, names.MEMORY_ALLOC, names.MEMORY_DEALLOC + 1)
+    let _ = instances.make_all(&c, &h, s, first)
     // Each of them can need others.
     while ty < types.all.len() || body < h.code.bodies.len() {
         let next = h.code.instances.list.len()

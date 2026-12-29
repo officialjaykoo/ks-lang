@@ -19,7 +19,7 @@ pub fn module_text(w: Whole, number: u32, inout open: List[String]) -> String {
     writer.text.has_all = is_split && is_main
     for unit in w.modules.modules[checked number.to_usize()].units.iter() { writer.text.need(unit) }
     let (counts, tests) = (w.options.counts, w.options.tests)
-    var before = runtime.functions(counts, tests)
+    var before = runtime.functions(tests)
     if is_main && tests {
         writer.write_tests(w, &before)
         before.push_str(runtime.start(true).as_str())

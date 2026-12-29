@@ -12,7 +12,7 @@ use inkwell::AddressSpace;
 use super::{b_err, types, BuiltinArgs, Lowerer};
 use crate::CodegenError;
 
-pub(super) use self::alloc::{elems_align, emit_allocator_fns, AllocFns};
+pub(super) use self::alloc::{elems_align, Counts};
 pub(super) use self::sync::{emit_sync_fns, SyncFns};
 
 /// The `stdout` of C: the result of a function in UCRT, and a variable elsewhere.

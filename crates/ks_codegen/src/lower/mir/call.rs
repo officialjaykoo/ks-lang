@@ -248,11 +248,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 }
                 Builtin::AllocCount | Builtin::DeallocCount => {
                     let i64_t = self.ctx.i64_type();
-                    let global = if matches!(b, Builtin::AllocCount) {
-                        self.alloc_fns.alloc_calls
-                    } else {
-                        self.alloc_fns.dealloc_calls
-                    };
+                    let global = self.counts.as_ref().map(|c| if matches!(b, Builtin::AllocCount) { c.allocs } else { c.deallocs });
                     let val: BasicValueEnum<'ctx> = if let Some(g) = global {
                         let inst = self
                             .builder

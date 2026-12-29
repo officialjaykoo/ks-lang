@@ -14,7 +14,7 @@ pub use ir::*;
 pub use ks_sema::{
     Builtin, CastKind, CellFns, HirClosure as MirClosure, HirEnum as MirEnum, HirExternFn as MirExternFn,
     HirMultiversion as MirMultiversion, HirRefTy as MirRefTy, HirRefVal as MirRefVal,
-    HirReferenceCheck as MirReferenceCheck, HirStruct as MirStruct, HirVariant as MirVariant, JobFns, LangItem, MvTarget,
+    HirReferenceCheck as MirReferenceCheck, HirStruct as MirStruct, HirVariant as MirVariant, JobFns, LangItem, MemoryFns, MvTarget,
     RcAccessKind, SimdOp, TaskFns, Ty, TyTables,
 };
 pub use lower::{lower_and_verify, lower_module, check, unproven_accesses, unproven_errors, unproven_in_rest, MirError, MirLowerError};

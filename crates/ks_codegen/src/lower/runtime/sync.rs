@@ -265,9 +265,8 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 .build_load(ptr_t, rp_gep, "res.p")
                 .map_err(b_err)?
                 .into_pointer_value();
-            self.builder
-                .build_call(self.free, &[arg.into()], "")
-                .map_err(b_err)?;
+            let i64_t = self.ctx.i64_type();
+            self.call_std_fn(self.memory_fns().dealloc, &[arg.into(), i64_t.const_int(24, false).into(), i64_t.const_int(8, false).into()])?;
 
             if super::types::ty_uses_sret(rt, self.layouts) {
                 self.builder
@@ -297,13 +296,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             .ctx
             .i64_type()
             .const_int(self.ty_align(&env_ty).max(16), false);
-        self.builder
-            .build_call(
-                self.alloc_fns.dealloc,
-                &[env_ptr.into(), env_size.into(), env_align.into()],
-                "",
-            )
-            .map_err(b_err)?;
+        self.call_std_fn(self.memory_fns().dealloc, &[env_ptr.into(), env_size.into(), env_align.into()])?;
 
         if let Some(cell) = cell {
             // The handle waits for the end of the thread, so it takes care of the cell and the result.

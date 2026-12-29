@@ -65,7 +65,10 @@ impl Writer {
         let result = w.result(unit)
         let word = self.word_given(w, unit)
         let name = self.named(w, unit)
-        var line = f"define {links.linkage(w, unit)} {word} {name}({self.parameters(w, unit)}) nounwind".to_string()
+        // The result of `__alloc` and of those that it calls is new memory.
+        let is_new = head.row != NONE && w.is_in_std(head.row) && w.unit(unit).inner == NONE && w.all.name(w.p.checked_program.heads.decls.rows[checked head.row.to_usize()].name).starts_with("__alloc")
+        let attribute = if is_new { "noalias " } else { "" }
+        var line = f"define {links.linkage(w, unit)} {attribute}{word} {name}({self.parameters(w, unit)}) nounwind".to_string()
         // The memory of each local. The result comes first, and then the parameters.
         for local in 0..self.u.locals.count {
             let of = w.lists(unit).local(self.u, local)

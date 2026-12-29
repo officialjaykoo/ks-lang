@@ -492,6 +492,9 @@ fn check_program(
     let mut struct_drops: Vec<Option<usize>> = Vec::new();
     let mut enum_drops: Vec<Option<usize>> = Vec::new();
     let drop_trait_key = mono.lang_key(LangItem::Drop);
+    if let Err(e) = mono.need_memory_fns() {
+        mono.record(0, e);
+    }
 
     loop {
         // The errors are in `mono`.
@@ -614,6 +617,7 @@ fn check_program(
         enum_drops,
         job_fns: mono.job_fns,
         cell_fns: mono.cell_fns,
+        memory_fns: mono.memory_fns,
         cancels: mono.cancels,
         reference_checks,
         multiversion_fns: mono.multiversion_fns,

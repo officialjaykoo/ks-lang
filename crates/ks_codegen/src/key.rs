@@ -89,7 +89,7 @@ pub(crate) fn key(build: &Build<'_>, machine: &(String, String), compiler: &Id, 
     // `len_fns`, `len_effects`, `bit_ops`, `requires` and `trades` are for the prover and its check, and `link_libs` for the linker.
     let MirModule {
         functions, structs: _, enums: _, closures: _, struct_drops: _, enum_drops: _, extern_fns, link_libs: _, reference_checks: _,
-        multiversion_fns: _, len_fns: _, len_effects: _, bit_ops: _, requires: _, trades: _, suspends: _, task_fns, job_fns, cell_fns,
+        multiversion_fns: _, len_fns: _, len_effects: _, bit_ops: _, requires: _, trades: _, suspends: _, task_fns, job_fns, cell_fns, memory_fns,
     } = mir;
     extern_fns.key(&mut k);
     // Every module declares those that C code of the program calls.
@@ -107,6 +107,10 @@ pub(crate) fn key(build: &Build<'_>, machine: &(String, String), compiler: &Id, 
     k.end();
     if let Some(CellFns { new, done, give }) = *cell_fns {
         [new, done, give].into_iter().for_each(|f| k.function(f));
+    }
+    k.end();
+    if let Some(MemoryFns { alloc, alloc_zeroed, realloc, dealloc }) = *memory_fns {
+        [alloc, alloc_zeroed, realloc, dealloc].into_iter().for_each(|f| k.function(f));
     }
     k.end();
     if is_entry {

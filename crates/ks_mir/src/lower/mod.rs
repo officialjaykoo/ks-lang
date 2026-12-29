@@ -223,6 +223,7 @@ fn module_of(hir: &HirModule, bodies: Vec<MirBody>) -> MirModule {
         task_fns: hir.task_fns,
         job_fns: hir.job_fns,
         cell_fns: hir.cell_fns,
+        memory_fns: hir.memory_fns,
     }
 }
 

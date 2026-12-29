@@ -29,8 +29,8 @@ fn count_matches(haystack: &str, needle: &str) -> usize {
 
 fn assert_zero_alloc_or_copy(ir: &str, fn_name: &str, allow_exit_free: bool) {
     let body = extract_ir_fn(ir, fn_name);
-    let mallocs = count_matches(&body, "@malloc(") + count_matches(&body, "@__ks_alloc(");
-    let frees = count_matches(&body, "@free(") + count_matches(&body, "@__ks_dealloc(");
+    let mallocs = count_matches(&body, "@malloc(") + count_matches(&body, "@__alloc(") + count_matches(&body, "@__alloc_aligned(");
+    let frees = count_matches(&body, "@free(") + count_matches(&body, "@__dealloc(") + count_matches(&body, "@__dealloc_aligned(");
     let memcpys = count_matches(&body, "@llvm.memcpy.");
     let grows = count_matches(&body, "List__grow");
     let copies = count_matches(&body, "__copy__");
@@ -61,7 +61,8 @@ fn assert_zero_alloc_or_copy(ir: &str, fn_name: &str, allow_exit_free: bool) {
 
 fn assert_exactly_one_copy(ir: &str, fn_name: &str) {
     let body = extract_ir_fn(ir, fn_name);
-    let mallocs = count_matches(&body, "@malloc(") + count_matches(&body, "@__ks_alloc(");
+    // A large list takes its memory from `__alloc_aligned` instead.
+    let mallocs = count_matches(&body, "@malloc(") + count_matches(&body, "@__alloc(");
     let grows = count_matches(&body, "List__grow");
     assert_eq!(
         mallocs, 1,

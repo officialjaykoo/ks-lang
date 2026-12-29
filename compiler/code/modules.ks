@@ -214,7 +214,7 @@ impl Planner {
 
     fn uses_of(self, w: Whole, unit: u32, inout asked: List[u32], inout to: List[(u32, u32)]) {
         let u = w.unit(unit)
-        var (starts, loops) = (false, false)
+        var (starts, loops, memory) = (false, false, false)
         for i in 0..u.ins.count {
             let ins = w.lists(unit).instruction(u, i)
             if ins.op == Op.Call {
@@ -227,12 +227,14 @@ impl Planner {
             }
             if ins.op == Op.Spawn { starts = true }
             if ins.op == Op.ParFor { loops = true }
+            if ins.op == Op.Box || ins.op == Op.Spawn || ins.op == Op.ParFor || (ins.op == Op.CallBuiltin && takes_memory(w.all.name(ins.b))) { memory = true }
         }
         w.middle.calls_of(unit, &asked)
         for of in asked { if of.to_usize() < self.sizes.len() && !to.iter().any(fn(other) => other.0 == of) { to.push((of, 1)) } }
         let first = if starts { names.BLOCK_ON } else { names.PAR_FOR }
         let end = if starts { names.CELL_GIVE + 1 } else if loops { names.PAR_FOR + 2 } else { first }
         for name in first..end { match w.own_units.get(name) { Some(of) => add(&to, of, 1), None => {} } }
+        if memory { for name in names.MEMORY_ALLOC..names.MEMORY_DEALLOC + 1 { add(&to, w.own(name), 1) } }
         if starts { match w.own_units.get(names.PUSH_HANDLE) { Some(of) => add(&to, of, 1), None => {} } }
         if waits.does_wait(w, unit) { for name in names.BLOCK_ON..names.BLOCK_ON + 3 { match w.own_units.get(name) { Some(of) => add(&to, of, 1), None => {} } } }
     }
@@ -479,3 +481,6 @@ fn file_of(w: Whole, unit: u32) -> u32 {
     let row = w.row_of(unit)
     if row == NONE { 0 } else { w.p.checked_program.heads.decls.rows[checked row.to_usize()].file }
 }
+
+// Whether it calls one of the functions of std for the memory of the program.
+fn takes_memory(name: Str) -> bool { (name.starts_with("__ptr_") || name.starts_with("__mem_")) && name.contains("alloc") }

@@ -242,8 +242,7 @@ impl Writer {
         let ty = self.type_of(w, ins.b)
         let unit = w.middle.summaries.unit_of(ty)
         let align = w.layouts.align(ty)
-        let place = self.stop_place(w)
-        let env = self.call(PTR, "@__ks_alloc", f"i64 {w.layouts.size(ty)}, i64 {if align > 16 { align } else { 16 }}, ptr {place}".to_string().as_str())
+        let env = self.call_own(w, names.MEMORY_ALLOC, f"i64 {w.layouts.size(ty)}, i64 {if align > 16 { align } else { 16 }}".to_string().as_str())
         self.store_operand(w, env, ins.b)
         var drop = 0usize
         while drop < self.text.box_drops.len() && self.text.box_drops[drop] != ty { drop += 1 }
@@ -260,7 +259,11 @@ impl Writer {
         let env = text.value(ValueKind.Param, 0)
         self.drop_at(w, ty, env)
         let align = w.layouts.align(ty)
-        self.text.out.write_format(f"define private void @d{number}(ptr {env}) nounwind #0 {{\n{self.body}  call void @__ks_dealloc(ptr {env}, i64 {w.layouts.size(ty)}, i64 {if align > 16 { align } else { 16 }})\n  ret void\n}}\n\n")
+        let free = self.named(w, w.own(names.MEMORY_DEALLOC))
+        // No function of the program is around it.
+        let runtime = self.text.text("the runtime")
+        let place = if w.head(w.own(names.MEMORY_DEALLOC)).has_caller { f", ptr @s{runtime}".to_string() } else { String.new() }
+        self.text.out.write_format(f"define private void @d{number}(ptr {env}) nounwind #0 {{\n{self.body}  call void {free}(ptr {env}, i64 {w.layouts.size(ty)}, i64 {if align > 16 { align } else { 16 }}{place})\n  ret void\n}}\n\n")
     }
 }
 

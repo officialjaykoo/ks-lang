@@ -1,6 +1,6 @@
 // Typed Generational Slab Pool — Stage 2, Milestone 9.
 // `Pool[T]` stores same-size objects in a doubling flat slab (SoA metadata + data
-// allocated through `__ks_alloc` starting at 64 slots) with O(1) `insert` / `remove` /
+// allocated through `__alloc` starting at 64 slots) with O(1) `insert` / `remove` /
 // `get` / `with_ref` / `with_mut`, O(1) free-list slot reuse, and 32-bit generation
 // counters on `Handle[T]` so stale handles are always detected safely.
 

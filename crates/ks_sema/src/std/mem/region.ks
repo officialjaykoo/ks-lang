@@ -1,6 +1,6 @@
 // Region (Bump Arena) — Stage 2, Milestone 9 (updated: 512 B geometric chunks).
 // `region r { ... }` creates a scoped bump arena backed by doubling chunks
-// (starting at 512 B, matching bumpalo) allocated through `__ks_alloc`. All chunks
+// (starting at 512 B, matching bumpalo) allocated through `__alloc`. All chunks
 // are freed in bulk when the region block exits, with zero per-object `free` and
 // zero per-object `Drop`. Small chunks with `align <= 16` hit the direct `malloc`
 // fast path (lock-free LFH/tcache) instead of forcing over-aligned 64 KB blocks.

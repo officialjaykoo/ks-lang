@@ -517,50 +517,20 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 let env_ty = Ty::Struct(cls.env_struct_id);
                 let env_size = self.ty_size_i64(&env_ty);
                 let env_align = i64_t.const_int(self.ty_align(&env_ty).max(16), false);
-                let env_ptr = self
-                    .builder
-                    .build_call(
-                        self.alloc_fns.alloc,
-                        &[env_size.into(), env_align.into(), self.stop_place()?.into()],
-                        "env.p",
-                    )
-                    .map_err(b_err)?
-                    .try_as_basic_value()
-                    .basic()
-                    .unwrap()
+                let env_ptr = self.call_std_fn(self.memory_fns().alloc, &[env_size.into(), env_align.into()])?.expect("an address")
                     .into_pointer_value();
                 self.store_operand(env_ptr, env, frame)?;
 
                 let res_size = self.ty_size_i64(ret_ty);
                 let res_align = i64_t.const_int(self.ty_align(ret_ty).max(16), false);
-                let res_ptr = self
-                    .builder
-                    .build_call(
-                        self.alloc_fns.alloc,
-                        &[res_size.into(), res_align.into(), self.stop_place()?.into()],
-                        "res.p",
-                    )
-                    .map_err(b_err)?
-                    .try_as_basic_value()
-                    .basic()
-                    .unwrap()
+                let res_ptr = self.call_std_fn(self.memory_fns().alloc, &[res_size.into(), res_align.into()])?.expect("an address")
                     .into_pointer_value();
 
                 let pkt_ty = self.ctx.struct_type(&[ptr_t.into(), ptr_t.into(), i64_t.into()], false);
                 let pkt_size = pkt_ty
                     .size_of()
                     .unwrap_or_else(|| i64_t.const_int(24, false));
-                let pkt_ptr = self
-                    .builder
-                    .build_call(
-                        self.alloc_fns.alloc,
-                        &[pkt_size.into(), i64_t.const_int(8, false).into(), self.stop_place()?.into()],
-                        "pkt.p",
-                    )
-                    .map_err(b_err)?
-                    .try_as_basic_value()
-                    .basic()
-                    .unwrap()
+                let pkt_ptr = self.call_std_fn(self.memory_fns().alloc, &[pkt_size.into(), i64_t.const_int(8, false).into()])?.expect("an address")
                     .into_pointer_value();
                 let ep_gep = self
                     .builder
@@ -629,17 +599,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 let env_ty = Ty::Struct(cls.env_struct_id);
                 let env_size = self.ty_size_i64(&env_ty);
                 let env_align = i64_t.const_int(self.ty_align(&env_ty).max(16), false);
-                let env_ptr = self
-                    .builder
-                    .build_call(
-                        self.alloc_fns.alloc,
-                        &[env_size.into(), env_align.into(), self.stop_place()?.into()],
-                        "senv.p",
-                    )
-                    .map_err(b_err)?
-                    .try_as_basic_value()
-                    .basic()
-                    .unwrap()
+                let env_ptr = self.call_std_fn(self.memory_fns().alloc, &[env_size.into(), env_align.into()])?.expect("an address")
                     .into_pointer_value();
                 self.store_operand(env_ptr, env, frame)?;
 

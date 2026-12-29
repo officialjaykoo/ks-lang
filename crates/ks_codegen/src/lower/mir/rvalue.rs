@@ -498,17 +498,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     .ctx
                     .i64_type()
                     .const_int(self.ty_align(&env_ty).max(16), false);
-                let env_ptr = self
-                    .builder
-                    .build_call(
-                        self.alloc_fns.alloc,
-                        &[env_sz.into(), align.into(), self.stop_place()?.into()],
-                        "boxfn.env",
-                    )
-                    .map_err(b_err)?
-                    .try_as_basic_value()
-                    .basic()
-                    .unwrap()
+                let env_ptr = self.call_std_fn(self.memory_fns().alloc, &[env_sz.into(), align.into()])?.expect("an address")
                     .into_pointer_value();
                 self.store_operand(env_ptr, env, Frame { mir, locals: mir_locals, borrow_ptr_slots, fn_val })?;
 

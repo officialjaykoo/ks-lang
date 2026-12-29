@@ -577,7 +577,8 @@ impl Writer {
                 let size = count * bits / 8
                 let from = at
                 let place = self.text.text("a case of `@reference`")
-                at = self.call(PTR, "@__ks_alloc", f"i64 {size}, i64 {if size.to_i64() >= LARGE { 64u32 } else { 16 }}, ptr @s{place}".to_string().as_str())
+                let alloc = self.named(w, w.own(names.MEMORY_ALLOC))
+                at = self.call(PTR, f"{alloc}".to_string().as_str(), f"i64 {size}, i64 {if size.to_i64() >= LARGE { 64u32 } else { 16 }}, ptr @s{place}".to_string().as_str())
                 self.body.write_format(f"  call void @llvm.memcpy.p0.p0.i64(ptr {at}, ptr {from}, i64 {size}, i1 false)\n")
             }
         }

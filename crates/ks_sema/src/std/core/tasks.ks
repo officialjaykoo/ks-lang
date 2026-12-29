@@ -58,9 +58,6 @@
 // 2704 1 if there was a job since it slept   2712 how many loops and groups it has open
 // 2752  its jobs, 24 bytes each      101056  its scopes
 
-extern "C" fn malloc(size: usize) -> *u8
-extern "C" fn calloc(count: usize, size: usize) -> *u8
-extern "C" fn free(at: *u8)
 
 @align(64)
 type __TaskLine {

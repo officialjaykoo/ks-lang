@@ -91,7 +91,7 @@ fn test_sizes() {
 }
 
 /// `List.filled` with a value of zero bits and the control bytes of a `Map` take memory that is
-/// already zero (`__ks_alloc_zeroed`). Used blocks come back with other bytes in them.
+/// already zero (`__alloc_zeroed`). Used blocks come back with other bytes in them.
 #[test]
 fn zeroed_buffers() {
     let src = r#"

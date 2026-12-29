@@ -28,7 +28,7 @@ pub comptime let CONFLICT: Str = "match the existing or compiler runtime C ABI s
 
 // The functions of C that the compiler or std declares too: the result and the parameters, as `letter` gives them, and the
 // text. Those with `...` have none. `w` in front is only on Windows, `o` only on others.
-comptime let RUNTIME: Array[(Str, Str, Str), 23] = [
+comptime let RUNTIME: Array[(Str, Str, Str), 20] = [
     ("printf", "", "printf(ptr, ...) -> i32"), ("snprintf", "", "snprintf(ptr, i64, ptr, ...) -> i32"),
     ("clock", "l", "clock() -> i64"), ("time", "lp", "time(*u8) -> i64"), ("strlen", "lp", "strlen(*u8) -> usize"),
     ("fopen", "ppp", "fopen(*u8, *u8) -> *u8"), ("fwrite", "lpllp", "fwrite(*u8, usize, usize, *u8) -> usize"),
@@ -37,8 +37,7 @@ comptime let RUNTIME: Array[(Str, Str, Str), 23] = [
     ("calloc", "pll", "calloc(usize, usize) -> *u8"), ("realloc", "ppl", "realloc(*u8, usize) -> *u8"), ("free", "vp", "free(*u8) -> ()"),
     ("_read", "wiipi", "_read(i32, *u8, u32) -> i32"), ("_write", "wiipi", "_write(i32, *u8, i32) -> i32"),
     ("_setmode", "wiii", "_setmode(i32, i32) -> i32"), ("read", "olipl", "read(i32, *u8, usize) -> isize"),
-    ("write", "olipl", "write(i32, *u8, usize) -> isize"), ("__ks_alloc", "pll", "__ks_alloc(usize, usize) -> *u8"),
-    ("__ks_dealloc", "vpll", "__ks_dealloc(*u8, usize, usize) -> ()"), ("__ks_realloc", "pplll", "__ks_realloc(*u8, usize, usize, usize) -> *u8"),
+    ("write", "olipl", "write(i32, *u8, usize) -> isize"),
 ]
 
 // How C passes a value of a type.

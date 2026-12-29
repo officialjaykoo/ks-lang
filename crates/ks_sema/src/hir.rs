@@ -410,6 +410,8 @@ pub struct HirModule {
     pub job_fns: Option<JobFns>,
     /// Set if a thread or a task has a result.
     pub cell_fns: Option<CellFns>,
+    /// `None` only if std has an error.
+    pub memory_fns: Option<MemoryFns>,
     /// Something in the program cancels tasks: `Builtin::Cancels`.
     pub cancels: bool,
     /// The indices, bounds of ranges and arguments with `checked` in front: the module as in `HirFn::mod_idx`,
@@ -912,6 +914,11 @@ pub enum Builtin {
     MemAllocRaw,
     MemDeallocRaw,
     AllocCount,
+    /// Adds 1 to `AllocCount` or `DeallocCount`, if the program counts.
+    CountAlloc,
+    CountDealloc,
+    /// Stops the program, which could not get so many bytes.
+    OutOfMemory,
     DeallocCount,
     // Prelude-only provenance-preserving pointer intrinsics (Stage 3 M1)
     PtrAlloc(Ty),
@@ -1053,6 +1060,7 @@ impl Builtin {
             | Builtin::AtomicFetchAdd(ty) | Builtin::AtomicFetchSub(ty) | Builtin::AtomicCmpXchg(ty) => vec![ty],
             Builtin::Sqrt | Builtin::Assert | Builtin::ColdPath
             | Builtin::SortDispatchEnabled | Builtin::MemAllocRaw | Builtin::MemDeallocRaw | Builtin::AllocCount
+            | Builtin::CountAlloc | Builtin::CountDealloc | Builtin::OutOfMemory
             | Builtin::DeallocCount | Builtin::StrRawPtr | Builtin::StrFromRaw | Builtin::StrPtr | Builtin::StrLen
             | Builtin::StrFromParts | Builtin::BitAndU64 | Builtin::BitOrU64 | Builtin::BitXorU64 | Builtin::BitShlU64
             | Builtin::BitShrU64 | Builtin::WrappingMulU64 | Builtin::WrappingAddU64 | Builtin::BitAndU8 | Builtin::BitOrU8
@@ -1088,6 +1096,15 @@ pub struct JobFns {
     pub group_new: usize,
     pub task_new: usize,
     pub task_start: usize,
+}
+
+/// The functions of `std/core/alloc.ks` that code generation calls.
+#[derive(Debug, Clone, Copy)]
+pub struct MemoryFns {
+    pub alloc: usize,
+    pub alloc_zeroed: usize,
+    pub realloc: usize,
+    pub dealloc: usize,
 }
 
 /// The functions of `std/core/cells.ks` that code generation calls for the results of tasks and threads.

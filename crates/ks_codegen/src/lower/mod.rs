@@ -30,7 +30,7 @@ use crate::parts::Plan;
 use crate::CodegenError;
 
 use self::layout::Layouts;
-use self::runtime::{AllocFns, SyncFns};
+use self::runtime::SyncFns;
 
 pub(super) fn b_err(e: impl std::fmt::Display) -> CodegenError {
     CodegenError(format!("LLVM IR builder error: {e}"))
@@ -76,13 +76,6 @@ pub fn build_module<'ctx>(
     );
     let strlen = module.add_function("strlen", i64_t.fn_type(&[ptr_t.into()], false), None);
     let fflush = module.add_function("fflush", i32_t.fn_type(&[ptr_t.into()], false), None);
-    let malloc = module.add_function("malloc", ptr_t.fn_type(&[i64_t.into()], false), None);
-    let realloc = module.add_function(
-        "realloc",
-        ptr_t.fn_type(&[ptr_t.into(), i64_t.into()], false),
-        None,
-    );
-    let free = module.add_function("free", ctx.void_type().fn_type(&[ptr_t.into()], false), None);
     let llvm_sqrt_f64 =
         module.add_function("llvm.sqrt.f64", f64_t.fn_type(&[f64_t.into()], false), None);
     let llvm_cttz_i64 = module.add_function(
@@ -157,16 +150,7 @@ pub fn build_module<'ctx>(
     let test_failure = test_mode.then(|| harness::TestFailure::new(ctx, &module));
     let calls = stop::StopCalls { flush: flush_before_trap, trap: llvm_trap, printf, snprintf, strlen, write: os_write };
     let stop_fn = stop::emit_stop_fn(ctx, &module, &builder, &calls, test_failure.as_ref().map(|t| t.current))?;
-    let alloc_fns = runtime::emit_allocator_fns(
-        ctx,
-        &module,
-        &builder,
-        malloc,
-        realloc,
-        free,
-        stop_fn,
-        count_allocs,
-    )?;
+    let counts = count_allocs.then(|| runtime::Counts::new(ctx, &module));
     let sync_fns =
         runtime::emit_sync_fns(ctx, &module, &builder, stop_fn)?;
 
@@ -254,8 +238,7 @@ pub fn build_module<'ctx>(
         printf,
         strlen,
         flush_before_trap,
-        free,
-        alloc_fns,
+        counts,
         sync_fns,
         llvm_sqrt_f64,
         llvm_cttz_i32,
@@ -513,6 +496,11 @@ impl<'ctx> Fns<'_, 'ctx> {
             fn_val.add_attribute(AttributeLoc::Function, ctx.create_enum_attribute(id, 0));
         };
         add("nounwind");
+        // The result of `__alloc` and of those that it calls is new memory.
+        if alias_facts() && f.mod_idx.is_none() && f.name.starts_with("__alloc") {
+            let id = Attribute::get_named_enum_kind_id("noalias");
+            fn_val.add_attribute(AttributeLoc::Return, ctx.create_enum_attribute(id, 0));
+        }
         if f.is_cold {
             add("cold");
         }
@@ -566,8 +554,7 @@ pub(in crate::lower) struct Lowerer<'a, 'ctx> {
     pub(super) printf: FunctionValue<'ctx>,
     pub(super) strlen: FunctionValue<'ctx>,
     pub(super) flush_before_trap: FunctionValue<'ctx>,
-    pub(super) free: FunctionValue<'ctx>,
-    pub(super) alloc_fns: AllocFns<'ctx>,
+    pub(super) counts: Option<runtime::Counts<'ctx>>,
     pub(super) sync_fns: SyncFns<'ctx>,
     pub(super) llvm_sqrt_f64: FunctionValue<'ctx>,
     pub(super) llvm_cttz_i32: FunctionValue<'ctx>,

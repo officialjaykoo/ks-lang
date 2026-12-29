@@ -306,6 +306,7 @@ fn scan(body: &MirBody, called: &mut Vec<usize>, can_have: &mut [bool]) -> bool 
                             b,
                             Builtin::Assert
                                 | Builtin::CompileError
+                                | Builtin::OutOfMemory
                                 | Builtin::MemAlloc(_)
                                 | Builtin::MemRealloc(_)
                                 | Builtin::MemAllocRaw

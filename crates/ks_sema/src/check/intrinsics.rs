@@ -51,6 +51,9 @@ pub(super) fn is_prelude_intrinsic(name: &str) -> bool {
             | "__mem_alloc_raw"
             | "__mem_dealloc_raw"
             | "__alloc_count"
+            | "__count_alloc"
+            | "__count_dealloc"
+            | "__out_of_memory"
             | "__dealloc_count"
             | "__str_ptr"
             | "__str_len"
@@ -482,6 +485,9 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 ],
                 Ty::Unit,
             ),
+            "__count_alloc" => (HirCallee::Builtin(Builtin::CountAlloc), vec![], Ty::Unit),
+            "__count_dealloc" => (HirCallee::Builtin(Builtin::CountDealloc), vec![], Ty::Unit),
+            "__out_of_memory" => (HirCallee::Builtin(Builtin::OutOfMemory), vec![(ParamConv::Let, Ty::Usize)], Ty::Unit),
             "__alloc_count" => (HirCallee::Builtin(Builtin::AllocCount), vec![], Ty::Usize),
             "__dealloc_count" => (HirCallee::Builtin(Builtin::DeallocCount), vec![], Ty::Usize),
             "__str_ptr" => (

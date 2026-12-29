@@ -6,8 +6,8 @@ use parse.files.File
 
 // Without `.ks`, in the order of Rust's `build.rs`. The first name is the module, as `use std.sync` has it. `Io` cannot
 // list a folder, so a new file has to be put here too; `bench/sema/run.py` checks that.
-comptime let FILES: Array[Str, 44] = [
-    "cell", "collections/deque", "core/box", "core/bytes_simd", "core/bytes_string", "core/cancel", "core/cells",
+comptime let FILES: Array[Str, 45] = [
+    "cell", "collections/deque", "core/alloc", "core/box", "core/bytes_simd", "core/bytes_string", "core/cancel", "core/cells",
     "core/core", "core/fmt", "core/io", "core/io_other", "core/io_windows", "core/iter", "core/iter_containers",
     "core/jobs", "core/list", "core/locks", "core/map_set", "core/sort", "core/sort_radix", "core/sort_stable", "core/sort_unstable",
     "core/sort_vq", "core/tasks", "core/tasks_other", "core/tasks_windows", "core/text", "ffi", "io/evented",

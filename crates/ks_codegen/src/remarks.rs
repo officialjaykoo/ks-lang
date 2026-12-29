@@ -1416,9 +1416,12 @@ fn compute_loop_info(
 fn is_allocator_callee(name: &str) -> bool {
     matches!(
         name,
-        "__ks_alloc"
-            | "__ks_alloc_zeroed"
-            | "__ks_realloc"
+        "__alloc"
+            | "__alloc_aligned"
+            | "__alloc_zeroed"
+            | "__alloc_zeroed_aligned"
+            | "__realloc"
+            | "__realloc_aligned"
             | "malloc"
             | "calloc"
             | "realloc"

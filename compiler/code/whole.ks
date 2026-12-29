@@ -97,7 +97,7 @@ pub type Whole {
     pub plans: List[Plan],
     // By unit: its number in `plans`, or `NONE`.
     pub plan_of: List[u32],
-    // The units of the functions of std that the compiler calls: `PUSH_HANDLE`, and those from `BLOCK_ON` to `CELL_GIVE`.
+    // The units of the functions of std that the compiler calls: `PUSH_HANDLE`, and those from `BLOCK_ON` to `CELL_GIVE` and from `MEMORY_ALLOC` to `MEMORY_DEALLOC`.
     pub own_units: Map[u32, u32],
     // The constants that kernels of `par for` capture: see `constants.ks`.
     pub captured: Map[u64, (u32, u32)],
@@ -149,7 +149,8 @@ impl Whole {
 
     // Whether the program can start at the unit, or C can call it.
     pub fn is_start(self, unit: u32) -> bool {
-        unit == self.main || self.head(unit).is_export || self.is_tested(unit)
+        // The runner of `@reference` makes lists.
+        unit == self.main || self.head(unit).is_export || self.is_tested(unit) || (!self.checks.is_empty() && unit == self.own(names.MEMORY_ALLOC))
     }
 
     pub fn is_tested(self, unit: u32) -> bool {
@@ -170,7 +171,7 @@ impl Whole {
             let row = self.head(unit).row
             if row == NONE || !self.is_in_std(row) || self.unit(unit).inner != NONE { continue }
             let name = self.p.checked_program.heads.decls.rows[checked row.to_usize()].name
-            if name == names.PUSH_HANDLE || (name >= names.BLOCK_ON && name <= names.CELL_GIVE) { let _ = self.own_units.insert(name, unit) }
+            if name == names.PUSH_HANDLE || (name >= names.BLOCK_ON && name <= names.CELL_GIVE) || (name >= names.MEMORY_ALLOC && name <= names.MEMORY_DEALLOC) { let _ = self.own_units.insert(name, unit) }
         }
     }
 

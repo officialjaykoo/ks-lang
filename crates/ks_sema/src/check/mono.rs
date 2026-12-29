@@ -203,6 +203,8 @@ pub(super) struct MonoContext<'a> {
     pub(super) job_fns_found: bool,
     /// See `HirModule::cell_fns`.
     pub(super) cell_fns: Option<CellFns>,
+    /// See `HirModule::memory_fns`.
+    pub(super) memory_fns: Option<MemoryFns>,
     /// See `HirModule::cancels`.
     pub(super) cancels: bool,
     /// See `HirModule::checked`.
@@ -411,6 +413,7 @@ impl<'a> MonoContext<'a> {
             job_fns: None,
             job_fns_found: false,
             cell_fns: None,
+            memory_fns: None,
             checked: HashSet::new(),
             marked_args: Vec::new(),
             open_types: 0,
@@ -1219,6 +1222,18 @@ impl<'a> MonoContext<'a> {
             let mut find = |name: &str| self.instantiate_fn(PRELUDE_MOD, name, Vec::new(), span);
             self.cell_fns = Some(CellFns { new: find("__cell_new")?, done: find("__cell_done")?, give: find("__cell_give")? });
         }
+        Ok(())
+    }
+
+    /// Every program has them.
+    pub(super) fn need_memory_fns(&mut self) -> Result<(), SemaError> {
+        let mut find = |name: &str| self.instantiate_fn(PRELUDE_MOD, name, Vec::new(), Span::new(0, 0));
+        self.memory_fns = Some(MemoryFns {
+            alloc: find("__alloc")?,
+            alloc_zeroed: find("__alloc_zeroed")?,
+            realloc: find("__realloc")?,
+            dealloc: find("__dealloc")?,
+        });
         Ok(())
     }
 
@@ -2081,13 +2096,6 @@ fn runtime_extern_sig(name: &str) -> Option<RuntimeExternSig> {
         "write" => Fixed { params: &[I32, Ptr, I64], ret: I64, desc: "write(i32, *u8, usize) -> isize" },
         #[cfg(windows)]
         "_setmode" => Fixed { params: &[I32, I32], ret: I32, desc: "_setmode(i32, i32) -> i32" },
-        "__ks_alloc" => Fixed { params: &[I64, I64], ret: Ptr, desc: "__ks_alloc(usize, usize) -> *u8" },
-        "__ks_dealloc" => Fixed { params: &[Ptr, I64, I64], ret: Void, desc: "__ks_dealloc(*u8, usize, usize) -> ()" },
-        "__ks_realloc" => Fixed {
-            params: &[Ptr, I64, I64, I64],
-            ret: Ptr,
-            desc: "__ks_realloc(*u8, usize, usize, usize) -> *u8",
-        },
         _ => return None,
     })
 }

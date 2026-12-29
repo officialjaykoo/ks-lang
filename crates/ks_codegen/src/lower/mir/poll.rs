@@ -398,7 +398,11 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
         Ok(())
     }
 
-    /// Calls one of `TaskFns` or `JobFns`, which take and return numbers.
+    pub(in crate::lower) fn memory_fns(&self) -> ks_mir::MemoryFns {
+        self.mir.memory_fns.expect("every program has them")
+    }
+
+    /// Calls a function of std that takes and returns numbers or addresses.
     pub(in crate::lower) fn call_std_fn(
         &mut self,
         id: usize,

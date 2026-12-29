@@ -109,6 +109,7 @@ fn uses(mir: &MirModule, f: usize, drops: &mut HashMap<Ty, Vec<usize>>) -> Uses 
     let task_fns = mir.task_fns.map(|t| [t.block_on, t.group_new, t.group_wait]);
     let job_fns = mir.job_fns.map(|j| [j.par_for, j.par_reduce, j.group_new, j.task_new, j.task_start]);
     let cell_fns = mir.cell_fns.map(|c| [c.new, c.done, c.give]);
+    let memory_fns = mir.memory_fns.map(|m| [m.alloc, m.alloc_zeroed, m.realloc, m.dealloc]);
     if waits(f) {
         task_fns.iter().flatten().take(2).for_each(|&g| add(g));
     }
@@ -118,6 +119,7 @@ fn uses(mir: &MirModule, f: usize, drops: &mut HashMap<Ty, Vec<usize>>) -> Uses 
             if let StatementKind::Assign(_, Rvalue::BoxClosure { closure_id, .. }) = &s.kind {
                 add(call_fn(*closure_id));
                 ends(&Ty::Closure(*closure_id), &mut add);
+                memory_fns.iter().flatten().for_each(|&g| add(g));
             }
         }
         let Some(t) = &block.terminator else { continue };
@@ -133,6 +135,10 @@ fn uses(mir: &MirModule, f: usize, drops: &mut HashMap<Ty, Vec<usize>>) -> Uses 
                 match callee {
                     MirCallee::Fn(g) => add(*g),
                     MirCallee::Builtin(Builtin::PtrDropInPlace(ty) | Builtin::MemDropInPlace(ty)) => ends(ty, &mut add),
+                    MirCallee::Builtin(
+                        Builtin::PtrAlloc(_) | Builtin::PtrAllocZeroed(_) | Builtin::PtrRealloc(_) | Builtin::PtrDealloc(_) | Builtin::MemAlloc(_)
+                        | Builtin::MemRealloc(_) | Builtin::MemDealloc(_) | Builtin::MemAllocRaw | Builtin::MemDeallocRaw,
+                    ) => memory_fns.iter().flatten().for_each(|&g| add(g)),
                     MirCallee::Builtin(_) | MirCallee::ExternFn(_) | MirCallee::BoxedFn(_) => {}
                     MirCallee::MutElemAccess { closure_id, .. } | MirCallee::AddrAccess { closure_id, .. } => add(call_fn(*closure_id)),
                     MirCallee::RcAccess { closure_id, kind, .. } => {
@@ -149,6 +155,7 @@ fn uses(mir: &MirModule, f: usize, drops: &mut HashMap<Ty, Vec<usize>>) -> Uses 
                         ends(&Ty::Closure(*closure_id), &mut add);
                         ends(&mir.closures[*closure_id].ret_ty, &mut add);
                         cell_fns.iter().flatten().for_each(|&g| add(g));
+                        memory_fns.iter().flatten().for_each(|&g| add(g));
                         match callee {
                             MirCallee::ScopeSpawn { push_fn_id, .. } => add(*push_fn_id),
                             MirCallee::TaskGroupSpawn { .. } => job_fns.iter().flatten().skip(2).for_each(|&g| add(g)),

@@ -539,7 +539,7 @@ fn main() {
     );
     assert!(
         !ir.contains("atomicrmw"),
-        "normal release IR should not contain `atomicrmw` in __ks_alloc/__ks_dealloc"
+        "normal release IR should not contain `atomicrmw` in __alloc/__dealloc"
     );
 }
 

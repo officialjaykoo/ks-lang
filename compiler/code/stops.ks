@@ -26,7 +26,7 @@ pub comptime let FEW_STEPS: u32 = 32
 comptime let MOST: usize = 120
 
 // Those that may stop, besides `assert`: they get memory.
-comptime let GETTING: Array[Str, 6] = ["__mem_alloc", "__mem_realloc", "__mem_alloc_raw", "__ptr_alloc", "__ptr_alloc_zeroed", "__ptr_realloc"]
+comptime let GETTING: Array[Str, 7] = ["__out_of_memory", "__mem_alloc", "__mem_realloc", "__mem_alloc_raw", "__ptr_alloc", "__ptr_alloc_zeroed", "__ptr_realloc"]
 
 pub type Stops {
     // By unit: if its last parameter is the place of its caller.

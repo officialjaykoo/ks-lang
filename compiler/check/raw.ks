@@ -28,7 +28,7 @@ use parse.tree.NONE
 //     t  `T`      m  `move T`  p  `Ptr[T]`  y  `Ptr[u8]`  v  `Slice[T]`  V  `SliceMut[T]`  a  `Array[u32, 8]`
 //     N  `()` of the one that never returns
 //     x  `(bool, T)`           d  a place with a `T`       l  what an iterator over `T` gives
-comptime let RAW: Array[(Str, Str), 102] = [
+comptime let RAW: Array[(Str, Str), 105] = [
     ("__mem_alloc", "zz"), ("__mem_realloc", "zzzz"), ("__mem_dealloc", "nzz"), ("__mem_read", "tzz"), ("__mem_write", "nzzm"),
     ("__mem_drop_in_place", "nzz"), ("__mem_forget", "nm"), ("__mem_copy_nonoverlapping", "nzzz"), ("__mem_copy", "nzzz"),
     ("__mem_zero", "nzz"), ("__mem_size_of", "z"), ("__mem_align_of", "z"), ("__mem_alloc_raw", "yzz"), ("__mem_dealloc_raw", "nyzz"),
@@ -40,7 +40,7 @@ comptime let RAW: Array[(Str, Str), 102] = [
     ("__slice_raw_ptr", "pv"), ("__slice_mut_raw_ptr", "pV"), ("__slice_from_parts", "vzz"), ("__slice_mut_from_parts", "Vzz"),
     ("__slice_ptr", "zv"), ("__slice_len", "zv"), ("__slice_mut_ptr", "zV"), ("__slice_mut_len", "zV"), ("__ty_is_copy", "b"),
     ("__copies_bits", "b"), ("__is_zero_bits", "bt"), ("__ty_is_interior", "b"), ("__ty_sort_kind", "i"), ("__sort_key_encode", "ut"),
-    ("__sort_dispatch_enabled", "b"), ("__alloc_count", "z"), ("__dealloc_count", "z"), ("__bit_and_u64", "uuu"), ("__bit_or_u64", "uuu"),
+    ("__sort_dispatch_enabled", "b"), ("__alloc_count", "z"), ("__count_alloc", "n"), ("__count_dealloc", "n"), ("__out_of_memory", "nz"), ("__dealloc_count", "z"), ("__bit_and_u64", "uuu"), ("__bit_or_u64", "uuu"),
     ("__bit_xor_u64", "uuu"), ("__bit_shl_u64", "uuu"), ("__bit_shr_u64", "uuu"), ("__wrapping_mul_u64", "uuu"),
     ("__wrapping_add_u64", "uuu"), ("__folded_mul_u64", "uuu"), ("__bit_and_u8", "ccc"), ("__bit_or_u8", "ccc"), ("__bit_shl_u8", "ccc"),
     ("__bit_shr_u8", "ccc"), ("__bit_and_bool", "bbb"), ("__bit_or_bool", "bbb"), ("__bool_to_u8", "cb"), ("__ctz_u32", "ww"),

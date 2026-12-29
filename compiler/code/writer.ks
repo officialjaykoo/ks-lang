@@ -390,10 +390,12 @@ impl Writer {
     }
 
     // Ends the block, and the program.
-    pub fn stop(inout self, w: Whole, reason: Str) {
+    pub fn stop(inout self, w: Whole, reason: Str) { self.stop_with(w, reason, NO_NUMBERS[checked ..0]) }
+
+    pub fn stop_with(inout self, w: Whole, reason: Str, numbers: Slice[Value]) {
         let place = self.stop_place(w)
         let why = self.text.text(reason)
-        push_stop(&self.body, why, place, NO_NUMBERS[checked ..0])
+        push_stop(&self.body, why, place, numbers)
     }
 
     pub fn check_plain(inout self, w: Whole, is_true: Value, reason: Str) {

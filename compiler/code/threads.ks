@@ -54,8 +54,7 @@ impl Writer {
 
     // Memory of the program for a value.
     fn allocate_bytes(inout self, w: Whole, size: u32, align: u32) -> Value {
-        let place = self.stop_place(w)
-        self.call(PTR, "@__ks_alloc", f"i64 {size}, i64 {align}, ptr {place}".to_string().as_str())
+        self.call_own(w, names.MEMORY_ALLOC, f"i64 {size}, i64 {align}".to_string().as_str())
     }
 
     fn allocate_for(inout self, w: Whole, ty: u32) -> Value {
@@ -63,7 +62,7 @@ impl Writer {
     }
 
     fn free_value(inout self, w: Whole, ty: u32, at: Value) {
-        self.body.write_format(f"  call void @__ks_dealloc(ptr {at}, i64 {w.layouts.size(ty)}, i64 {heap_align(w, ty)})\n")
+        let _ = self.call_own(w, names.MEMORY_DEALLOC, f"ptr {at}, i64 {w.layouts.size(ty)}, i64 {heap_align(w, ty)}".to_string().as_str())
     }
 
     pub fn spawn(inout self, w: Whole, ins: Ins) {
@@ -266,7 +265,7 @@ impl Writer {
         let result = self.load(PTR, second, 8)
         let third = self.behind(all, 16)
         let cell = self.load(I64, third, 8)
-        self.body.write_format(f"  call void @__ks_dealloc(ptr {all}, i64 24, i64 8)\n")
+        let _ = self.call_own(w, names.MEMORY_DEALLOC, f"ptr {all}, i64 24, i64 8".to_string().as_str())
         self.call_closure(w, unit, env, result)
         self.free_value(w, ty, env)
         // The handle waits for the end of the thread, so it takes care of the cell and the result.

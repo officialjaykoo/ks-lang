@@ -1,7 +1,5 @@
-// What each program has beside its own code: memory, threads, the line of a stop, and `main` for C. It is IR as text, and only what is
+// What each program has beside its own code and std: threads, the line of a stop, and `main` for C. It is IR as text, and only what is
 // called stays in the program.
-//
-// TODO of job 7 in ks-codegen.md: memory becomes a part of std.
 
 // What it calls of C and Windows.
 pub comptime let DECLARED: Str = "declare i32 @CloseHandle(ptr)
@@ -16,10 +14,6 @@ declare i64 @strlen(ptr)
 declare i64 @time(ptr)
 declare ptr @CreateThread(ptr, i64, ptr, ptr, i32, ptr)
 declare ptr @__acrt_iob_func(i32)
-declare ptr @calloc(i64, i64)
-declare ptr @malloc(i64)
-declare ptr @realloc(ptr, i64)
-declare void @free(ptr)
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 declare void @llvm.memmove.p0.p0.i64(ptr, ptr, i64, i1)
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
@@ -28,7 +22,6 @@ declare void @llvm.x86.sse2.pause()
 "
 
 comptime let FUNCTIONS: Str = "@stop.text = private unnamed_addr constant [17 x i8] c\"%s: stopped: %s\\0A\\00\", align 1
-@stop.memory = private unnamed_addr constant [50 x i8] c\"out of memory: an allocation of %llu bytes failed\\00\", align 1
 @stop.runtime = private unnamed_addr constant [12 x i8] c\"the runtime\\00\", align 1
 @stop.thread = private unnamed_addr constant [22 x i8] c\"cannot start a thread\\00\", align 1
 
@@ -49,289 +42,6 @@ entry:
   %count = trunc i64 %len to i32
   %7 = call i32 @_write(i32 2, ptr %line, i32 %count)
   ret void
-}
-
-define private noalias ptr @__ks_alloc_big(i64 %0, i64 %1, ptr %2) noinline #0 {
-entry:
-  %is_over = icmp ugt i64 %1, 16
-  %room = add i64 %1, 8
-  %room1 = select i1 %is_over, i64 %room, i64 0
-  %total = add i64 %0, %room1
-  %raw = call ptr @malloc(i64 %total)
-  %is_null = icmp eq ptr %raw, null
-  br i1 %is_null, label %oom, label %ok
-
-oom:
-  call void @__ks_stop(ptr @stop.memory, ptr %2, i64 %0, i64 %0, i64 %0)
-  call void @llvm.trap()
-  unreachable
-
-ok:
-  %raw_i = ptrtoint ptr %raw to i64
-  %after = add i64 %raw_i, 8
-  %mask = sub i64 %1, 1
-  %up = add i64 %after, %mask
-  %down = xor i64 %mask, -1
-  %start = and i64 %up, %down
-  %by = sub i64 %start, %raw_i
-  %is_over2 = icmp ugt i64 %1, 16
-  %start_in = select i1 %is_over2, i64 %by, i64 0
-  %p = getelementptr inbounds i8, ptr %raw, i64 %start_in
-  %back = getelementptr inbounds i8, ptr %p, i64 -8
-  store ptr %raw, ptr %back, align 8
-  ret ptr %p
-}
-
-define private noalias ptr @__ks_alloc_zeroed_big(i64 %0, i64 %1, ptr %2) noinline #0 {
-entry:
-  %is_over = icmp ugt i64 %1, 16
-  %room = add i64 %1, 8
-  %room1 = select i1 %is_over, i64 %room, i64 0
-  %total = add i64 %0, %room1
-  %raw = call ptr @calloc(i64 %total, i64 1)
-  %is_null = icmp eq ptr %raw, null
-  br i1 %is_null, label %oom, label %ok
-
-oom:
-  call void @__ks_stop(ptr @stop.memory, ptr %2, i64 %0, i64 %0, i64 %0)
-  call void @llvm.trap()
-  unreachable
-
-ok:
-  %raw_i = ptrtoint ptr %raw to i64
-  %after = add i64 %raw_i, 8
-  %mask = sub i64 %1, 1
-  %up = add i64 %after, %mask
-  %down = xor i64 %mask, -1
-  %start = and i64 %up, %down
-  %by = sub i64 %start, %raw_i
-  %is_over2 = icmp ugt i64 %1, 16
-  %start_in = select i1 %is_over2, i64 %by, i64 0
-  %p = getelementptr inbounds i8, ptr %raw, i64 %start_in
-  %back = getelementptr inbounds i8, ptr %p, i64 -8
-  store ptr %raw, ptr %back, align 8
-  ret ptr %p
-}
-
-define private void @__ks_dealloc_big(ptr %0) noinline #0 {
-entry:
-  %back = getelementptr inbounds i8, ptr %0, i64 -8
-  %raw = load ptr, ptr %back, align 8
-  call void @free(ptr %raw)
-  ret void
-}
-
-define private ptr @__ks_realloc_big(ptr %0, i64 %1, i64 %2, i64 %3, ptr %4) noinline #0 {
-entry:
-  %is_large = icmp uge i64 %1, 4096
-  %below_line = icmp ult i64 %3, 64
-  %raise = and i1 %is_large, %below_line
-  %elems_align = select i1 %raise, i64 64, i64 %3
-  %is_large1 = icmp uge i64 %2, 4096
-  %below_line2 = icmp ult i64 %3, 64
-  %raise3 = and i1 %is_large1, %below_line2
-  %elems_align4 = select i1 %raise3, i64 64, i64 %3
-  %less = icmp ult i64 %1, %2
-  %kept = select i1 %less, i64 %1, i64 %2
-  %old_over = icmp ugt i64 %elems_align, 16
-  br i1 %old_over, label %old_big, label %next
-
-old_big:
-  %back = getelementptr inbounds i8, ptr %0, i64 -8
-  %raw = load ptr, ptr %back, align 8
-  br label %next
-
-next:
-  %raw5 = phi ptr [ %0, %entry ], [ %raw, %old_big ]
-  %shrinks = icmp ult i64 %elems_align4, %elems_align
-  %p_i = ptrtoint ptr %0 to i64
-  %raw_i = ptrtoint ptr %raw5 to i64
-  %was_in = sub i64 %p_i, %raw_i
-  br i1 %shrinks, label %move_down, label %next6
-
-move_down:
-  %raw_i7 = ptrtoint ptr %raw5 to i64
-  %after = add i64 %raw_i7, 8
-  %mask = sub i64 %elems_align4, 1
-  %up = add i64 %after, %mask
-  %down = xor i64 %mask, -1
-  %start = and i64 %up, %down
-  %by = sub i64 %start, %raw_i7
-  %is_over = icmp ugt i64 %elems_align4, 16
-  %start_in = select i1 %is_over, i64 %by, i64 0
-  %down8 = getelementptr inbounds i8, ptr %raw5, i64 %start_in
-  call void @llvm.memmove.p0.p0.i64(ptr align 1 %down8, ptr align 1 %0, i64 %kept, i1 false)
-  br label %next6
-
-next6:
-  %old_in = phi i64 [ %was_in, %next ], [ %start_in, %move_down ]
-  %is_over9 = icmp ugt i64 %elems_align4, 16
-  %room = add i64 %elems_align4, 8
-  %room10 = select i1 %is_over9, i64 %room, i64 0
-  %total = add i64 %2, %room10
-  %new_raw = call ptr @realloc(ptr %raw5, i64 %total)
-  %is_null = icmp eq ptr %new_raw, null
-  br i1 %is_null, label %oom, label %ok
-
-oom:
-  call void @__ks_stop(ptr @stop.memory, ptr %4, i64 %2, i64 %2, i64 %2)
-  call void @llvm.trap()
-  unreachable
-
-ok:
-  %raw_i11 = ptrtoint ptr %new_raw to i64
-  %after12 = add i64 %raw_i11, 8
-  %mask13 = sub i64 %elems_align4, 1
-  %up14 = add i64 %after12, %mask13
-  %down15 = xor i64 %mask13, -1
-  %start16 = and i64 %up14, %down15
-  %by17 = sub i64 %start16, %raw_i11
-  %is_over18 = icmp ugt i64 %elems_align4, 16
-  %start_in19 = select i1 %is_over18, i64 %by17, i64 0
-  %new_p = getelementptr inbounds i8, ptr %new_raw, i64 %start_in19
-  %moved = icmp ne i64 %start_in19, %old_in
-  br i1 %moved, label %move, label %next20
-
-move:
-  %from = getelementptr inbounds i8, ptr %new_raw, i64 %old_in
-  call void @llvm.memmove.p0.p0.i64(ptr align 1 %new_p, ptr align 1 %from, i64 %kept, i1 false)
-  br label %next20
-
-next20:
-  %new_over = icmp ugt i64 %elems_align4, 16
-  br i1 %new_over, label %new_big, label %next21
-
-new_big:
-  %back22 = getelementptr inbounds i8, ptr %new_p, i64 -8
-  store ptr %new_raw, ptr %back22, align 8
-  br label %next21
-
-next21:
-  ret ptr %new_p
-}
-
-define private noalias ptr @__ks_alloc(i64 %0, i64 %1, ptr %2) #0 {
-entry:
-  %is_zero = icmp eq i64 %0, 0
-  br i1 %is_zero, label %zero, label %nonzero
-
-zero:
-  %dangling = inttoptr i64 %1 to ptr
-  ret ptr %dangling
-
-nonzero:
-; allocates
-  %is_over = icmp ugt i64 %1, 16
-  br i1 %is_over, label %aligned_alloc, label %std_alloc
-
-std_alloc:
-  %raw = call ptr @malloc(i64 %0)
-  %is_null = icmp eq ptr %raw, null
-  br i1 %is_null, label %oom, label %ok
-
-aligned_alloc:
-  %big = call ptr @__ks_alloc_big(i64 %0, i64 %1, ptr %2)
-  ret ptr %big
-
-oom:
-  call void @__ks_stop(ptr @stop.memory, ptr %2, i64 %0, i64 %0, i64 %0)
-  call void @llvm.trap()
-  unreachable
-
-ok:
-  ret ptr %raw
-}
-
-define private noalias ptr @__ks_alloc_zeroed(i64 %0, i64 %1, ptr %2) #0 {
-entry:
-  %is_large = icmp uge i64 %0, 65536
-  br i1 %is_large, label %from_calloc, label %fill
-
-fill:
-  %p = call ptr @__ks_alloc(i64 %0, i64 %1, ptr %2)
-  call void @llvm.memset.p0.i64(ptr align 1 %p, i8 0, i64 %0, i1 false)
-  ret ptr %p
-
-from_calloc:
-; allocates
-  %big = call ptr @__ks_alloc_zeroed_big(i64 %0, i64 %1, ptr %2)
-  ret ptr %big
-}
-
-define private void @__ks_dealloc(ptr %0, i64 %1, i64 %2) #0 {
-entry:
-  %nz = icmp ne i64 %1, 0
-  %nn = icmp ne ptr %0, null
-  %should_free = and i1 %nz, %nn
-  br i1 %should_free, label %do_free, label %done
-
-do_free:
-; frees
-  %is_over = icmp ugt i64 %2, 16
-  br i1 %is_over, label %aligned_free, label %std_free
-
-std_free:
-  call void @free(ptr %0)
-  br label %done
-
-aligned_free:
-  call void @__ks_dealloc_big(ptr %0)
-  br label %done
-
-done:
-  ret void
-}
-
-define private ptr @__ks_realloc(ptr %0, i64 %1, i64 %2, i64 %3, ptr %4) #0 {
-entry:
-  %old_z = icmp eq i64 %1, 0
-  br i1 %old_z, label %old_zero, label %check_new
-
-old_zero:
-  %is_large = icmp uge i64 %2, 4096
-  %below_line = icmp ult i64 %3, 64
-  %raise = and i1 %is_large, %below_line
-  %elems_align = select i1 %raise, i64 64, i64 %3
-  %fresh = call ptr @__ks_alloc(i64 %2, i64 %elems_align, ptr %4)
-  ret ptr %fresh
-
-check_new:
-  %new_z = icmp eq i64 %2, 0
-  br i1 %new_z, label %new_zero, label %do_realloc
-
-new_zero:
-  %is_large1 = icmp uge i64 %1, 4096
-  %below_line2 = icmp ult i64 %3, 64
-  %raise3 = and i1 %is_large1, %below_line2
-  %elems_align4 = select i1 %raise3, i64 64, i64 %3
-  call void @__ks_dealloc(ptr %0, i64 %1, i64 %elems_align4)
-  %dangling = inttoptr i64 %3 to ptr
-  ret ptr %dangling
-
-do_realloc:
-  %is_over = icmp ugt i64 %3, 16
-  %falls = icmp ugt i64 %1, %2
-  %most = select i1 %falls, i64 %1, i64 %2
-  %is_large5 = icmp uge i64 %most, 4096
-  %is_big = or i1 %is_over, %is_large5
-  br i1 %is_big, label %aligned_realloc, label %std_realloc
-
-std_realloc:
-  %raw_r = call ptr @realloc(ptr %0, i64 %2)
-  %is_null = icmp eq ptr %raw_r, null
-  br i1 %is_null, label %oom, label %ok
-
-aligned_realloc:
-  %big = call ptr @__ks_realloc_big(ptr %0, i64 %1, i64 %2, i64 %3, ptr %4)
-  ret ptr %big
-
-oom:
-  call void @__ks_stop(ptr @stop.memory, ptr %4, i64 %2, i64 %2, i64 %2)
-  call void @llvm.trap()
-  unreachable
-
-ok:
-  ret ptr %raw_r
 }
 
 define private i64 @__ks_thread_spawn(ptr %0, ptr %1) #0 {
@@ -360,13 +70,9 @@ entry:
 
 "
 
-// `FUNCTIONS` for a program that counts what it allocates, or names the test in which it stops.
-pub fn functions(counts: bool, tests: bool) -> String {
+// `FUNCTIONS`, also for a program that names the test in which it stops.
+pub fn functions(tests: bool) -> String {
     var made = FUNCTIONS.to_string()
-    if counts {
-        made = made.replaced("; allocates\n", "  %counted = atomicrmw add ptr @__ks_alloc_calls, i64 1 monotonic, align 8\n")
-        made = made.replaced("; frees\n", "  %counted = atomicrmw add ptr @__ks_dealloc_calls, i64 1 monotonic, align 8\n")
-    }
     if tests {
         made = made.replaced("i64 %4) cold noinline nounwind memory(inaccessiblemem: readwrite) #0", "i64 %4) cold noinline nounwind #0")
         made = made.replaced("ptr %0, i64 %2, i64 %3, i64 %4)\n", STOP_OF_TEST)

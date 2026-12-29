@@ -50,6 +50,10 @@ impl Writer {
         }
         let word = w.all.name(name)
         if word == "__abort" { return self.stop(w, "aborted") }
+        if word == "__out_of_memory" {
+            let bytes = self.argument(w, first, 0)
+            return self.stop_with(w, "out of memory: an allocation of %llu bytes failed", [bytes][..])
+        }
         let one = self.number(w, ins.c + 1)
         let made = self.builtin(w, ins, word, if one == NONE { NONE } else { w.lists(self.unit).ty(self.u, one) }, first)
         if ins.a != NONE && made.kind != ValueKind.Poison {
@@ -105,25 +109,23 @@ impl Writer {
         self.choose_value(is_large, I64, text.int(64), text.count(align))
     }
 
-    fn allocate(inout self, w: Whole, name: Str, ty: u32, count: Value) -> Value {
+    fn allocate(inout self, w: Whole, name: u32, ty: u32, count: Value) -> Value {
         let bytes = self.bytes(w, count, w.layouts.size(ty))
         let align = self.align_for(bytes, self.align_of(w, ty))
-        let place = self.stop_place(w)
-        self.call(PTR, name, f"i64 {bytes}, i64 {align}, ptr {place}".to_string().as_str())
+        self.call_own(w, name, f"i64 {bytes}, i64 {align}".to_string().as_str())
     }
 
     fn reallocate(inout self, w: Whole, ty: u32, at: Value, old: Value, new: Value) -> Value {
         let size = w.layouts.size(ty)
         let before = self.two("mul", I64, old, text.count(size))
         let bytes = self.bytes(w, new, size)
-        let place = self.stop_place(w)
-        self.call(PTR, "@__ks_realloc", f"ptr {at}, i64 {before}, i64 {bytes}, i64 {self.align_of(w, ty)}, ptr {place}".to_string().as_str())
+        self.call_own(w, names.MEMORY_REALLOC, f"ptr {at}, i64 {before}, i64 {bytes}, i64 {self.align_of(w, ty)}".to_string().as_str())
     }
 
     fn free(inout self, w: Whole, ty: u32, at: Value, count: Value) {
         let bytes = self.two("mul", I64, count, text.count(w.layouts.size(ty)))
         let align = self.align_for(bytes, self.align_of(w, ty))
-        self.body.write_format(f"  call void @__ks_dealloc(ptr {at}, i64 {bytes}, i64 {align})\n")
+        let _ = self.call_own(w, names.MEMORY_DEALLOC, f"ptr {at}, i64 {bytes}, i64 {align}".to_string().as_str())
     }
 
     fn move_elements(inout self, w: Whole, ty: u32, name: Str, from: Value, to: Value, count: Value) {
@@ -159,7 +161,7 @@ impl Writer {
             text.count(w.layouts.align(ty))
         } else if name == "__mem_alloc" {
             let count = self.argument(w, first, 0)
-            let at = self.allocate(w, "@__ks_alloc", ty, count)
+            let at = self.allocate(w, names.MEMORY_ALLOC, ty, count)
             self.address_number(at)
         } else if name == "__mem_realloc" {
             let at = self.pointer(w, first, 0)
@@ -208,12 +210,11 @@ impl Writer {
             let count = self.argument(w, first, 0)
             let bytes = self.bytes(w, count, 1)
             let align = self.argument(w, first, 1)
-            let place = self.stop_place(w)
-            self.call(PTR, "@__ks_alloc", f"i64 {bytes}, i64 {align}, ptr {place}".to_string().as_str())
+            self.call_own(w, names.MEMORY_ALLOC, f"i64 {bytes}, i64 {align}".to_string().as_str())
         } else if name == "__mem_dealloc_raw" {
             let at = self.argument(w, first, 0)
             let (bytes, align) = (self.argument(w, first, 1), self.argument(w, first, 2))
-            self.body.write_format(f"  call void @__ks_dealloc(ptr {at}, i64 {bytes}, i64 {align})\n")
+            let _ = self.call_own(w, names.MEMORY_DEALLOC, f"ptr {at}, i64 {bytes}, i64 {align}".to_string().as_str())
             text.POISON
         } else if name == "__mem_read_u64_unaligned" {
             let (start, offset) = (self.argument(w, first, 0), self.argument(w, first, 1))
@@ -223,10 +224,10 @@ impl Writer {
         } else if name == "__ptr_alloc" {
             // The same with pointers.
             let count = self.argument(w, first, 0)
-            self.allocate(w, "@__ks_alloc", ty, count)
+            self.allocate(w, names.MEMORY_ALLOC, ty, count)
         } else if name == "__ptr_alloc_zeroed" {
             let count = self.argument(w, first, 0)
-            self.allocate(w, "@__ks_alloc_zeroed", ty, count)
+            self.allocate(w, names.MEMORY_ALLOC_ZEROED, ty, count)
         } else if name == "__ptr_realloc" {
             let at = self.argument(w, first, 0)
             let (old, new) = (self.argument(w, first, 1), self.argument(w, first, 2))
@@ -394,6 +395,10 @@ impl Writer {
             self.convert("zext", text.I16, bits, I32)
         } else if name == "__simd_has_avx2" {
             text.flag(w.options.has_avx2)
+        } else if name == "__count_alloc" {
+            self.count(w, "__ks_alloc_calls")
+        } else if name == "__count_dealloc" {
+            self.count(w, "__ks_dealloc_calls")
         } else if name == "__alloc_count" {
             self.counted(w, "__ks_alloc_calls")
         } else if name == "__dealloc_count" {
@@ -465,6 +470,14 @@ impl Writer {
     }
 
     // What `--count-allocs` counts, or 0.
+    fn count(inout self, w: Whole, name: Str) -> Value {
+        if w.options.counts {
+            let before = self.register()
+            self.body.write_format(f"  {before} = atomicrmw add ptr @{name}, i64 1 monotonic, align 8\n")
+        }
+        text.POISON
+    }
+
     fn counted(inout self, w: Whole, name: Str) -> Value {
         if !w.options.counts { return text.int(0) }
         let made = self.register()
