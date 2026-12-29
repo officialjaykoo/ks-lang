@@ -100,10 +100,10 @@ impl Lowering {
             op = Op.CallBoxed
             let value = self.expr(p, f, b, node.a)
             of = self.hold(p, b, value, node.a, b.list(node.b).iter().any(fn(arg) => self.may_write(arg)), false)
-            self.arguments(p, f, b, NONE, node.b, NONE)
+            self.arguments(p, f, b, NONE, node.b, NONE, NONE)
         } else {
             of = self.function_number(ty)
-            self.arguments(p, f, b, node.a, node.b, NONE)
+            self.arguments(p, f, b, node.a, node.b, NONE, NONE)
         }
         if self.has_ended {
             self.waiting.truncate(base)

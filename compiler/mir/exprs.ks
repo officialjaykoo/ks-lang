@@ -1,5 +1,6 @@
 // Lowering of expressions and places. An expression gives an operand, or `NONE` if nothing behind it runs.
 
+use base.names
 use check.hir
 use check.hir.Body
 use check.hir.Node
@@ -250,6 +251,11 @@ impl Lowering {
 
     fn and_or(inout self, p: Program, f: File, b: Body, node: Node, id: u32) -> u32 {
         let is_and = node.op == hir.Op.And
+        match if is_and { known_condition(p, b, node.a) } else { None } {
+            Some(true) => return self.expr(p, f, b, node.b),
+            Some(false) => return self.constant(p, ConstKind.Bool, types.BOOL, 0, 0),
+            None => {}
+        }
         let left = self.expr(p, f, b, node.a)
         if self.has_ended { return NONE }
         let to = self.temp(p, types.BOOL)
@@ -279,6 +285,16 @@ impl Lowering {
     pub fn branches(inout self, p: Program, f: File, b: Body, id: u32, to_result: bool) -> u32 {
         let node = b.node(id)
         let (then, other) = (b.number(node.b), b.number(node.b + 1))
+        match known_condition(p, b, node.a) {
+            Some(holds) => {
+                let way = if holds { then } else { other }
+                if way == NONE { return self.unit(p) }
+                if !to_result { return self.expr(p, f, b, way) }
+                self.to_result(p, f, b, way)
+                return NONE
+            }
+            None => {}
+        }
         let test = self.expr(p, f, b, node.a)
         if self.has_ended { return NONE }
         let (on_true, on_false, behind) = (self.new_block(), self.new_block(), self.new_block())
@@ -514,6 +530,15 @@ fn binary_of(op: hir.Op) -> Op {
         hir.Op.Greater => Op.Greater,
         _ => Op.GreaterEq,
     }
+}
+
+// The value of a condition that depends on whether something in the program can be canceled. What only that needs is left out, so no wait
+// keeps it in its frame.
+fn known_condition(p: Program, b: Body, id: u32) -> Option[bool] {
+    let node = b.node(id)
+    if node.op == hir.Op.CallBuiltin && node.a == names.CANCELS { return Some(p.cancels) }
+    if node.op != hir.Op.And { return None }
+    if known_condition(p, b, node.a)? { known_condition(p, b, node.b) } else { Some(false) }
 }
 
 // What a later job lowers.

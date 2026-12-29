@@ -274,9 +274,8 @@ impl Lowering {
         }
         self.begin(wrong)
         let no = self.constant(p, ConstKind.Bool, types.BOOL, 0, 0)
-        let none = self.type_number(p, p.no_types)
         let at = self.made.extra.len().wrapping_to_u32()
-        for number in [behind, none, 1, no][..] { self.made.extra.push(number) }
+        for number in [behind, NONE, NONE, 1, no][..] { self.made.extra.push(number) }
         self.end(Op.CallBuiltin, 0, NONE, names.ASSERT, at, node)
         self.begin(behind)
     }

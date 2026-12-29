@@ -270,7 +270,7 @@ impl Lowering {
             Op.Tuple => self.note_moves(p, number, ins.b),
             Op.Variant => self.note_moves(p, number, ins.b),
             Op.Call => self.note_moves(p, number, ins.c + 1),
-            Op.CallBuiltin => self.note_moves(p, number, ins.c + 2),
+            Op.CallBuiltin => self.note_moves(p, number, ins.c + 3),
             Op.CallBoxed => self.note_moves(p, number, ins.c + 1),
             Op.Inside => self.note_move(p, number, self.made.extra[checked (ins.c + 4).to_usize()]),
             Op.Spawn => self.note_move(p, number, self.made.extra[checked (ins.c + 2).to_usize()]),

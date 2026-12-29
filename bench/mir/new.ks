@@ -11,6 +11,7 @@ use check.hir.Body
 use check.heads.Heads
 use check.heads.Sources
 use check.decls
+use check.hidden
 use check.program
 use check.BodyState
 use inputs.read_files
@@ -106,8 +107,9 @@ fn time(io: Io, path: Str) {
     let text = io.read_file(path).unwrap()
     let s = Sources(std: std, program: loader.load(io, path, move text, &all))
     assert(s.program.errors.is_empty())
-    let checked_program = program.check_program(s, all)
+    var checked_program = program.check_program(s, all)
     assert(checked_program.reports.is_empty())
+    hidden.add(&checked_program.heads, &checked_program.bodies, s)
     var p = Program.of(move checked_program, s)
     var l = Lowering.new()
     var made = Made.new()
@@ -151,8 +153,9 @@ fn main() {
         buf.clear()
         s.program = loader.load(io, input.0.as_str(), input.1.copy(), &all)
         if !s.program.errors.is_empty() { continue }
-        let checked_program = program.check_program(s, all)
+        var checked_program = program.check_program(s, all)
         if !checked_program.reports.is_empty() { continue }
+        hidden.add(&checked_program.heads, &checked_program.bodies, s)
         buf.write_format(f"== {input.0}\n")
         // Then it is not known whether the program is right.
         if checked_program.bodies.states.iter().any(fn(state) => state == BodyState.Open) { buf.push_str("unchecked\n") }

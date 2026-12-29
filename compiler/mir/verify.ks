@@ -116,6 +116,7 @@ fn operands(l: Lists, u: Unit, ins: form.Ins) -> Option[Str] {
             is_value(u, ins.b) && (start == NONE || is_value(u, start)) && (end == NONE || is_value(u, end))
         }
         Op.Len => ins.b < u.places.count,
+        Op.Tag => ins.b < u.places.count,
         Op.Address => ins.b < u.places.count,
         Op.Lend => ins.b < u.places.count && l.local(u, ins.a).flags & form.IS_LENT != 0,
         Op.Drop => true,
@@ -129,7 +130,7 @@ fn operands(l: Lists, u: Unit, ins: form.Ins) -> Option[Str] {
         Op.Choose => ins.a < u.places.count && l.number(u, ins.c) > 0 && ins.c + 4 * l.number(u, ins.c) - 2 < u.extra.count,
         Op.Check => is_bool(l, u, ins.a) && l.number(u, ins.c) < u.functions.count,
         Op.Call => ins.b < u.functions.count && is_list(l, u, ins.c + 1, true),
-        Op.CallBuiltin => is_list(l, u, ins.c + 2, true),
+        Op.CallBuiltin => is_type(l, u, ins.c + 1) && is_type(l, u, ins.c + 2) && is_list(l, u, ins.c + 3, true),
         Op.CallBoxed => is_value(u, ins.b) && is_list(l, u, ins.c + 1, true),
         Op.Inside => is_operand(u, ins.b) && is_function(l, u, ins.c + 2, true) && is_function(l, u, ins.c + 3, false) && is_value(u, l.number(u, ins.c + 4)),
         Op.Spawn => (ins.b == NONE || is_operand(u, ins.b)) && is_function(l, u, ins.c + 1, false) && is_value(u, l.number(u, ins.c + 2)),
@@ -140,6 +141,10 @@ fn operands(l: Lists, u: Unit, ins: form.Ins) -> Option[Str] {
         _ => is_value(u, ins.b) && (!has_two(ins.op) || is_value(u, ins.c)),
     }
     if is_right { None } else { Some("an instruction with a wrong operand") }
+}
+
+fn is_type(l: Lists, u: Unit, at: u32) -> bool {
+    l.number(u, at) == NONE || l.number(u, at) < u.types.count
 }
 
 fn is_function(l: Lists, u: Unit, at: u32, or_none: bool) -> bool {

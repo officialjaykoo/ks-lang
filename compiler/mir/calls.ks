@@ -9,6 +9,7 @@ use check.hir.Term
 use check.types
 use mir.cleanups.What
 use mir.form
+use mir.form.ConstKind
 use mir.form.Op
 use mir.form.Step
 use mir.known
@@ -20,6 +21,11 @@ use mir.stmts.check_flag
 use parse.files.File
 use parse.tree.NodeKind
 use parse.tree.NONE
+
+// The argument that a function of the compiler takes, or `NONE`. All others are only looked at.
+fn taken_by(name: u32) -> u32 {
+    if name == names.MEM_FORGET { 0 } else if name == names.WRITE { 1 } else if name == names.PTR_WRITE || name == names.MEM_WRITE { 2 } else { NONE }
+}
 
 impl Lowering {
     pub fn call(inout self, p: Program, f: File, b: Body, id: u32) -> u32 {
@@ -35,11 +41,12 @@ impl Lowering {
         let is_extern = p.checked_program.heads.decls.rows[checked row.to_usize()].kind == NodeKind.ExternFn
         let callee = if is_extern { NONE } else { p.body_of(item) }
         if callee == NONE && !is_extern {
-            self.fail(Later.Made, id)
+            // Only those of lists with columns have no body.
+            self.fail(Later.Columns, id)
             return NONE
         }
         let base = self.waiting.len()
-        self.arguments(p, f, b, NONE, list, callee)
+        self.arguments(p, f, b, NONE, list, callee, NONE)
         if self.has_ended {
             self.waiting.truncate(base)
             return NONE
@@ -69,8 +76,8 @@ impl Lowering {
     }
 
     // Puts the arguments of the `[n, nodes]` at `list` behind `waiting`. The function has the body `callee`, if that is not `NONE`. If it is a
-    // closure in the place `on`, that is the first one.
-    pub fn arguments(inout self, p: Program, f: File, b: Body, on: u32, list: u32, callee: u32) {
+    // closure in the place `on`, that is the first one. The argument `sink` is taken.
+    pub fn arguments(inout self, p: Program, f: File, b: Body, on: u32, list: u32, callee: u32, sink: u32) {
         let nodes = b.list(list)
         if on != NONE {
             let place = self.place_of(p, f, b, on)
@@ -95,7 +102,7 @@ impl Lowering {
             }
             let value = self.expr(p, f, b, id)
             if self.has_ended { return }
-            let takes = callee != NONE && p.checked_program.bodies.bodies[checked callee.to_usize()].locals[checked i].flags & hir.IS_MOVE != 0
+            let takes = i.wrapping_to_u32() == sink || callee != NONE && p.checked_program.bodies.bodies[checked callee.to_usize()].locals[checked i].flags & hir.IS_MOVE != 0
             let own = if takes { self.taken(p, value, id, i < exits_until) } else { self.looked_at(p, b, value, id) }
             let held = self.hold(p, b, own, bare(b, id), i < writes_until, !takes && p.has(node.ty, known.IS_AGGREGATE))
             self.waiting.push(held)
@@ -111,12 +118,16 @@ impl Lowering {
             self.end(Op.Stop, 0, why, NONE, NONE, id)
             return NONE
         }
-        if node.a != names.ASSERT && node.a != names.SQRT && node.a != names.COLD_PATH {
-            self.fail(Later.Builtins, id)
-            return NONE
+        if node.a == names.CANCELS { return self.constant(p, ConstKind.Bool, types.BOOL, if p.cancels { 1 } else { 0 }, 0) }
+        if node.a == names.VARIANT_OF {
+            let of = self.place_of(p, f, b, b.list(node.b + 1)[checked 0])
+            if self.has_ended { return NONE }
+            let tag = self.temp(p, types.I32)
+            self.push(Op.Tag, 0, tag, of, NONE, id)
+            return form.COPY | tag
         }
         let base = self.waiting.len()
-        self.arguments(p, f, b, NONE, node.b + 1, NONE)
+        self.arguments(p, f, b, NONE, node.b + 1, NONE, taken_by(node.a))
         if self.has_ended {
             self.waiting.truncate(base)
             return NONE
@@ -125,8 +136,11 @@ impl Lowering {
         let to = self.target(p, node.ty, false, id)
         let at = self.made.extra.len().wrapping_to_u32()
         self.made.extra.push(behind)
-        let of = self.type_number(p, b.number(node.b))
-        self.made.extra.push(of)
+        let given = p.checked_program.heads.pool.list(p.checked_program.heads.pool.item(b.number(node.b)))
+        for i in 0..2usize {
+            let of = if i < given.len() { self.type_number(p, given[i]) } else { NONE }
+            self.made.extra.push(of)
+        }
         let _ = self.take_waiting(base)
         self.end(Op.CallBuiltin, 0, to, node.a, at, id)
         self.begin(behind)

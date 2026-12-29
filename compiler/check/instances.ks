@@ -131,7 +131,7 @@ pub fn check(inout c: Checker, inout h: Heads, s: Sources) {
     values.check_rest(&c, &h, s)
 }
 
-fn make_all(inout c: Checker, inout h: Heads, s: Sources, first: usize) -> usize {
+pub fn make_all(inout c: Checker, inout h: Heads, s: Sources, first: usize) -> usize {
     var (next, wave) = (first, first)
     while next < h.code.instances.list.len() {
         if next == wave {
@@ -178,7 +178,7 @@ fn walk(inout c: Checker, inout h: Heads, s: Sources, at: usize) {
     }
 }
 
-fn reach(inout c: Checker, inout h: Heads, s: Sources, item: u32, asker: u32) {
+pub fn reach(inout c: Checker, inout h: Heads, s: Sources, item: u32, asker: u32) {
     if h.code.instances.places.has_key(item) { return }
     let row = match of_item(&h, s, item) {
         Some(of) => of.0,

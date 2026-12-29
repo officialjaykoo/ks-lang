@@ -120,8 +120,11 @@ impl Checker {
         if want != NONE {
             let kind = h.pool.item(want).kind
             if types.is_place(kind) && !is_control_flow(self.node(f, id).kind) {
-                // An element that an iterator lends is the other one.
-                return if want == self.body.result { self.returned_place(&h, s, f, id, want) } else { Err(Fail.Open) }
+                if want == self.body.result { return self.returned_place(&h, s, f, id, want) }
+                // An element that an iterator of std lends, as in `Some(x)`: the pointer to it goes on.
+                let made = self.expr(&h, s, f, id, NONE)?
+                let lent = self.body.node(made)
+                return if lent.op == Op.Deref && self.ty(lent.a) == want { Ok(lent.a) } else { Err(Fail.Open) }
             }
         }
         let made = self.expr_value(&h, s, f, id, want)?

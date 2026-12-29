@@ -88,7 +88,7 @@ fn names_of(hir: &HirModule, modules: &[String]) -> Names {
     }
     let closures = names.doubles.clone();
     // Two others with one name have a closure that sema looked at twice, and are the same.
-    let mut add = |names: &mut Names, text: &String| {
+    let add = |names: &mut Names, text: &String| {
         if closures.iter().any(|name| text.contains(name)) {
             names.doubles.insert(text.clone());
         }
@@ -283,7 +283,6 @@ fn compare(path: &str, src: &str, texts: &HashMap<&str, Texts>) -> String {
         let name = by_id[id];
         if let Some(why) = wrong_order(&hir, &names, name.starts_with("kernel "), &made[id], &plain[*id]) {
             writeln!(out, "order\t{name}\t{why}").expect("a string takes all");
-            if std::env::var("DBG").is_ok() { use std::io::Write as _; let mut log = std::fs::OpenOptions::new().append(true).create(true).open(std::env::var("DBG").unwrap()).unwrap(); let f = |b: &MirBody| b.locals.iter().map(|l| format!("{}:{:?}", l.name.as_deref().unwrap_or("-"), l.ty)).collect::<Vec<_>>().join(" "); writeln!(log, "{path} {name}\n K {}\n R {}", f(&made[id]), f(&plain[*id])).unwrap(); }
         }
         let (a, b) = (goals(&ours[*id]), goals(&plain[*id]));
         writeln!(out, "fn\t{name}\t{}", b.len()).expect("a string takes all");

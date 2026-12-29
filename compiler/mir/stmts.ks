@@ -132,8 +132,9 @@ impl Lowering {
             let to = self.local_place(p, node.a)
             return self.push(Op.Use, 0, to, self.owned(p, value), NONE, node.b)
         }
-        // The value says where the place is.
-        if !types.is_place(p.kind(b.node(node.b).ty)) { return self.fail(Later.Unknown, node.b) }
+        // The value says where the place is. It is a plain pointer for an element that owns something, in a loop over a slice.
+        let kind = p.kind(b.node(node.b).ty)
+        if !types.is_place(kind) && kind != Kind.Ptr { return self.fail(Later.Unknown, node.b) }
         let pointer = self.stored(p, value, node.b)
         let place = self.part_of(p, pointer, Step.Deref, 0, b.locals[checked node.a.to_usize()].ty)
         self.push(Op.Lend, 0, self.number_of(node.a), place, NONE, node.b)

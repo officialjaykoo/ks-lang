@@ -48,6 +48,7 @@ enum Callee {
 
 struct Reader<'a> {
     hir: &'a HirModule,
+    fn_id: usize,
     names: &'a Names,
     types: Vec<Ty>,
     functions: Vec<Callee>,
@@ -86,8 +87,6 @@ pub fn read(hir: &HirModule, names: &Names, fn_id: usize, text: &str) -> Res<Mir
     let f = &hir.functions[fn_id];
     let mut lines = text.lines();
     let types = fields(lines.next(), "types")?.iter().map(|t| match *t {
-        // What `types` of a builtin without any is.
-        "tuple[]" => Ok(Ty::Tuple(Vec::new())),
         _ if names.doubles.contains(*t) => Err("two closures with one name".into()),
         _ => names.types.get(*t).cloned().ok_or(format!("unknown type `{t}`")),
     }).collect::<Res<Vec<_>>>()?;
@@ -162,7 +161,7 @@ pub fn read(hir: &HirModule, names: &Names, fn_id: usize, text: &str) -> Res<Mir
         places.push(place);
     }
     let mut r = Reader {
-        hir, names, types, functions, locals, places, constants: Vec::new(), extra: Vec::new(), blocks: Vec::new(), now: 0, checked_indices,
+        hir, fn_id, names, types, functions, locals, places, constants: Vec::new(), extra: Vec::new(), blocks: Vec::new(), now: 0, checked_indices,
         checked_ranges: HashSet::new(), call_checks: HashMap::new(),
     };
     for field in fields(lines.next(), "constants")? {
@@ -209,7 +208,7 @@ fn step_to(hir: &HirModule, ty: &Ty, variant: Option<usize>, step: &str, of: u32
         ("Index" | "CheckedIndex" | "SureIndex", Ty::Struct(id)) if hir.structs[*id].lang == Some(LangItem::List) && hir.structs[*id].soa_elem.is_none() => {
             (PlaceElem::Index(LocalId(of)), hir.origins.structs[*id].2[0].clone())
         }
-        ("Deref", Ty::CapturePtr { ty, .. }) => (PlaceElem::DerefCapture, (**ty).clone()),
+        ("Deref", Ty::CapturePtr { ty, .. } | Ty::Ptr(ty)) => (PlaceElem::DerefCapture, (**ty).clone()),
         _ => return Err(wrong()),
     })
 }
@@ -323,13 +322,9 @@ impl Reader<'_> {
         let span = Span::new(number(start)?, number(end)?);
         let relaxed = flags & RELAXED != 0;
         if op == "CallBuiltin" {
-            let builtin = match b {
-                "assert" => Builtin::Assert,
-                "sqrt" => Builtin::Sqrt,
-                "cold_path" => Builtin::ColdPath,
-                _ => return Err(format!("unknown function `{b}` of the compiler")),
-            };
-            return self.call(block, MirCallee::Builtin(builtin), a, c, c + 2, relaxed, span);
+            let types = [1, 2].into_iter().filter_map(|i| self.types.get(*self.extra.get((c + i) as usize)? as usize).cloned()).collect::<Vec<_>>();
+            let builtin = builtin(self.hir, self.fn_id, b, &types)?;
+            return self.call(block, MirCallee::Builtin(builtin), a, c, c + 3, relaxed, span);
         }
         let b = number::<u32>(b)?;
         let end = match op {
@@ -446,7 +441,15 @@ impl Reader<'_> {
             return Err(format!("`{op}` at the end of a block"));
         }
         if op == "Lend" {
-            let kind = StatementKind::BindBorrow { local: LocalId(a), place: at(&self.places, b)?.clone() };
+            let mut place = at(&self.places, b)?.clone();
+            let whole = &self.locals[place.local.0 as usize].ty;
+            // What a raw pointer points at: Rust gives the local the pointer.
+            let kind = if place.projection == [PlaceElem::DerefCapture] && matches!(whole, Ty::Ptr(_)) {
+                place = Place::from_local(place.local, whole.clone());
+                StatementKind::Assign(Place::from_local(LocalId(a), place.ty.clone()), Rvalue::Use(Operand::Copy(place)))
+            } else {
+                StatementKind::BindBorrow { local: LocalId(a), place }
+            };
             self.blocks[block].statements.push(Statement { kind, span });
             return Ok(());
         }
@@ -565,6 +568,7 @@ impl Reader<'_> {
                 Rvalue::BoxClosure { closure_id, env }
             }
             "Len" => Rvalue::ContainerLen(at(&self.places, b)?.clone()),
+            "Tag" => Rvalue::Discriminant(at(&self.places, b)?.clone()),
             "Address" => Rvalue::Ref { place: at(&self.places, b)?.clone(), mutable: matches!(to.ty, Ty::CapturePtr { mutable: true, .. }) },
             "AtMost" => {
                 let large = |i: u32| -> Res<i128> { Ok((0..4).map(|k| at(&self.extra, c + 4 * i + k).map(|n| u128::from(*n) << (32 * k))).sum::<Res<u128>>()? as i128) };
@@ -640,6 +644,45 @@ impl Reader<'_> {
         self.blocks[block].terminator = Some(Terminator { kind, span });
         Ok(())
     }
+}
+
+macro_rules! find {
+    ($name:expr, $of:expr, $($plain:ident)*; $($typed:ident)*) => {
+        $(if $name == stringify!($plain).to_lowercase() { return Ok(Builtin::$plain) })*
+        $(if $name == stringify!($typed).to_lowercase() { return Ok(Builtin::$typed($of?)) })*
+    };
+}
+
+/// The function of the compiler that has a name in KS, with its types.
+fn builtin(hir: &HirModule, fn_id: usize, name: &str, types: &[Ty]) -> Res<Builtin> {
+    let of = || at(types, 0).cloned();
+    let plain = match name {
+        "null" | "from_addr" | "is_null" | "addr" | "read" | "write" | "offset" => format!("ptr{}", name.replace('_', "")),
+        "cast" => return Ok(Builtin::PtrCast(of()?, at(types, 1)?.clone())),
+        "__ptr_write" => "ptrwriteat".into(),
+        "__uses_cancel" => "coldpath".into(),
+        "__ty_is_copy" => return Ok(Builtin::TyIsCopy(of()?, true)),
+        // Whether a program has a `copy` of its own for the type is known to sema of Rust.
+        "__copies_bits" => {
+            let copies = format!("{:?}", Builtin::TyIsCopy(of()?, true));
+            return Ok(Builtin::TyIsCopy(of()?, format!("{:?}", hir.functions[fn_id].body).contains(&copies)));
+        }
+        _ => name.replace('_', ""),
+    };
+    find!(plain, of(),
+        Sqrt Assert ColdPath TaskGroupNew IoPrint IoPrintln SortDispatchEnabled MemAllocRaw MemDeallocRaw AllocCount DeallocCount StrRawPtr StrFromRaw
+        StrPtr StrLen StrFromParts BitAndU64 BitOrU64 BitXorU64 BitShlU64 BitShrU64 WrappingMulU64 WrappingAddU64 BitAndU8 BitOrU8 BitShlU8
+        BitShrU8 BitAndBool BitOrBool BoolToU8 IoArgc IoArgvAt SimdMatchU8x16 CtzU32 CtzU64 ClzU64 PopcntU32 SimdHasAvx2 SimdLoadU32x8
+        SimdStoreU32x8 SimdPermuteU32x8 MemReadU64Unaligned IoStdinBuf IoWriteStderrBytes HashSeed FoldedMulU64 ThreadJoin MutexLock
+        MutexTryLock MutexUnlock FutexWait FutexWakeOne SpinHint ThreadYield FutexWakeAll RwLockNew RwLockRead RwLockWrite RwLockUnlockRead
+        RwLockUnlockWrite RwLockFree AtomicFence TaskPark TaskCurrent TaskRun CallC SchedState ThreadBlocks;
+        MemAlloc MemRealloc MemDealloc MemRead MemWrite MemDropInPlace MemForget MemCopyNonoverlapping MemCopy MemZero MemSizeOf MemAlignOf
+        IsZeroBits TyIsInterior TySortKind SortKeyEncode PtrAlloc PtrPrefetch PtrAllocZeroed PtrRealloc PtrDealloc PtrReadAt PtrWriteAt
+        PtrDropInPlace PtrCopyNonoverlapping PtrCopy PtrOffsetUsize SliceFromRaw SliceMutFromRaw SliceRawPtr SliceMutRawPtr SliceFromParts
+        SliceMutFromParts SlicePtr SliceLen SliceMutPtr SliceMutLen PtrReadUnaligned PtrNull PtrOf PtrFromAddr PtrAddr PtrIsNull PtrRead PtrWrite
+        PtrOffset SyncAddrOf AtomicLoad AtomicStore AtomicSwap AtomicFetchAdd AtomicFetchSub AtomicCmpXchg
+    );
+    Err(format!("unknown function `{name}` of the compiler"))
 }
 
 /// Whether there is a variant with fields in it.

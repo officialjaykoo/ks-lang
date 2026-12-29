@@ -702,7 +702,8 @@ impl Checker {
         }
         let state = h.ask(s, row)
         if state == State.Wrong && h.of(row).is_empty() { return Err(Fail.Reported) }
-        if state != State.Right && state != State.NoViews && state != State.Wrong { return Err(Fail.Open) }
+        // What std needs, it checks itself: a number of lanes, say, is right for each instance.
+        if state != State.Right && state != State.NoViews && state != State.Wrong && (state != State.Needs || h.decls.module(h.decls.rows[checked row.to_usize()]) != STD) { return Err(Fail.Open) }
         let base = self.waiting.len()
         let of = TypeArgs(row: row, skip: 0, name: name, wrong: Wrong.FnTypeArgs, unknown: Wrong.UnknownFnArg, owner: NONE)
         let by = Subst(module: h.decls.module(h.decls.rows[checked row.to_usize()]), row: NONE, of: NONE, of_trait: NONE, this: NONE, imp: NONE, method: row, other: NONE, own: NONE)

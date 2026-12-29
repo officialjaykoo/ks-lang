@@ -52,8 +52,6 @@ use parse.tree.NONE
 // What a function needs that is not built yet.
 @derive(Copy, Eq, Show)
 pub enum Later {
-    // A function that only the compiler knows, or one whose body it makes.
-    Builtins, Made,
     // An `@soa` list.
     Columns,
     // `Simd` and `vector for`.

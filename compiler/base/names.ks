@@ -33,7 +33,7 @@ pub comptime let CONST: u32 = 42
 pub comptime let LAST_RESERVED: u32 = 49
 
 // And names that the parser looks for, and from `std` on the type checker.
-comptime let KNOWN: Array[Str, 335] = [
+comptime let KNOWN: Array[Str, 352] = [
     "_", "str", "mut", "Sendable", "Sync",
     "bool", "char", "i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize", "f32", "f64",
     "checked", "requires", "width", "grain", "reduce", "min", "max", "fast_math", "relaxed",
@@ -73,6 +73,9 @@ comptime let KNOWN: Array[Str, 335] = [
     "as_ptr", "as_slice_mut", "iter_mut", "retain", "insert", "shrink", "first", "last", "sort", "sort_unstable", "sort_by", "sort_unstable_by", "sort_by_key",
     "__soa_iter", "__soa_get", "__soa_first", "__soa_last", "__soa_sort_key_perm", "__soa_reverse_col", "__soa_gather_col",
     "avx2", "avx512", "tol", "_errno", "__pool_set_threads", "__pool_num_threads",
+    "__mem_forget", "__mem_write", "__ptr_write", "__cancels", "__uses_cancel",
+    "__task_park", "__block_on", "__group_new", "__group_wait", "__par_for", "__par_reduce", "__jobs_new", "__task_new", "__task_start",
+    "__cell_new", "__cell_done", "__cell_give",
 ]
 
 // The methods that turn one number into another, behind them: each of these for `char` and the types from `i8` to `f64`.
@@ -84,8 +87,8 @@ pub comptime let TOL: u32 = 381
 // Std declares this C function on Windows only.
 pub comptime let ERRNO: u32 = 382
 pub comptime let POOL_SET_THREADS: u32 = 383
-pub comptime let FIRST_CAST: u32 = 385
-pub comptime let LAST_CAST: u32 = 444
+pub comptime let FIRST_CAST: u32 = 402
+pub comptime let LAST_CAST: u32 = 461
 pub comptime let UNDERSCORE: u32 = 50
 pub comptime let STR: u32 = 51
 pub comptime let MUT: u32 = 52
@@ -376,6 +379,17 @@ pub comptime let SOA_LAST: u32 = 375
 pub comptime let SOA_SORT_KEY_PERM: u32 = 376
 pub comptime let SOA_REVERSE_COL: u32 = 377
 pub comptime let SOA_GATHER_COL: u32 = 378
+pub comptime let MEM_FORGET: u32 = 385
+pub comptime let MEM_WRITE: u32 = 386
+pub comptime let PTR_WRITE: u32 = 387
+pub comptime let CANCELS: u32 = 388
+pub comptime let USES_CANCEL: u32 = 389
+// What a function that waits needs, then a `par for` or task group, then a thread or task with a result: `TASK_PARK` calls none of them.
+pub comptime let TASK_PARK: u32 = 390
+pub comptime let BLOCK_ON: u32 = 391
+pub comptime let PAR_FOR: u32 = 394
+pub comptime let CELL_NEW: u32 = 399
+pub comptime let CELL_GIVE: u32 = 401
 pub comptime let CHARS: u32 = 318
 pub comptime let LINES: u32 = 319
 pub comptime let SPLIT: u32 = 320
@@ -634,7 +648,7 @@ fn test_names() {
     assert(names.name(PUSH_STR) == "push_str" && names.name(HASH_METHOD) == "hash" && names.name(VARIANT_OF) == "__variant_of")
     assert(names.name(TO_STRING) == "to_string" && names.name(LINE_END) == "__line_end" && names.name(FMT_PAD) == "__fmt_pad_in_place" && names.name(SPLIT) == "Split")
     assert(names.name(RC) == "Rc" && names.name(PUSH_HANDLE) == "__push_handle" && names.name(REGION_RESET) == "__reset" && names.name(CHUNKS_MUT) == "chunks_mut" && names.name(COLLECT_ARGS) == "__collect_args" && names.name(GET_MUT) == "get_mut" && names.name(SPAWN) == "spawn" && names.name(ALLOC) == "alloc")
-    assert(names.name(SPLAT) == "splat" && names.name(TO_BITMASK) == "to_bitmask" && names.name(SORT_BY_KEY) == "sort_by_key" && names.name(SOA_GATHER_COL) == "__soa_gather_col")
+    assert(names.name(SPLAT) == "splat" && names.name(TO_BITMASK) == "to_bitmask" && names.name(SORT_BY_KEY) == "sort_by_key" && names.name(SOA_GATHER_COL) == "__soa_gather_col" && names.name(USES_CANCEL) == "__uses_cancel" && names.name(PAR_FOR) == "__par_for" && names.name(CELL_GIVE) == "__cell_give")
     let text = "a abcdefghijklmnop abcdefghijklmnopq abcdefghijklmnopr abcdefghijklmnopqrstuvwxyz0123456789_ABCDEFG a"
     var at = 0usize
     var ids = List[u32].new()

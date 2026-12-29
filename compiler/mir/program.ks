@@ -4,6 +4,7 @@
 //     var made = Made.new()
 //     made.lower(p, sources, &lowering)
 
+use base.names
 use check.decls
 use check.heads.Heads
 use check.heads.Sources
@@ -65,13 +66,15 @@ pub type Program {
     pub known: Known,
     // All functions that are no form, and behind each what is in it, the outer ones first.
     pub works: List[Work],
+    // The number of the body of each function.
+    pub bodies: Map[u32, u32],
     pub inners: List[Inner],
     // By the type of a closure.
     pub closures: Map[u32, u32],
     // By the type and then whether it can be changed there: the pointers that the threads of a `par for` get.
     pub pointers: Map[u64, u32],
-    // The empty tuple: the types of a function of the compiler that has none.
-    pub no_types: u32,
+    // Whether something in the program can be canceled.
+    pub cancels: bool,
 }
 
 impl Program {
@@ -79,11 +82,14 @@ impl Program {
     pub fn of(move checked_program: Checked, s: Sources) -> Program {
         var c = checked_program
         var finder = Finder(works: List.new(), inners: List.new(), closures: Map.new(), pointers: Map.new(), taken: Taken(first: Map.new(), parts: List.new()))
-        for (item, body) in functions_of(&c, s).into_iter() { finder.function(&c.heads, c.bodies.bodies[checked body.to_usize()], item, body) }
-        c.heads.pool.start()
-        let no_types = c.heads.pool.end(Kind.Tuple, 0)
+        var bodies = Map[u32, u32].new()
+        for (item, body) in functions_of(&c, s).into_iter() {
+            let _ = bodies.insert(item, body)
+            finder.function(&c.heads, c.bodies.bodies[checked body.to_usize()], item, body)
+        }
+        let cancels = finder.works.iter().any(fn(work) => uses_cancel(c.bodies.bodies[checked work.body.to_usize()]))
         let known = known.answer_all(&c.heads, s, finder.taken)
-        Program(checked_program: c, known: known, works: move finder.works, inners: move finder.inners, closures: move finder.closures, pointers: move finder.pointers, no_types: no_types)
+        Program(checked_program: c, known: known, works: move finder.works, bodies: move bodies, inners: move finder.inners, closures: move finder.closures, pointers: move finder.pointers, cancels: cancels)
     }
 
     pub fn has(self, ty: u32, mark: u8) -> bool {
@@ -96,12 +102,7 @@ impl Program {
 
     // The number of the body of a function, or `NONE`.
     pub fn body_of(self, item: u32) -> u32 {
-        match self.checked_program.bodies.instances.places.get(item) {
-            Some(at) => return self.checked_program.bodies.instances.list[checked at.to_usize()].number,
-            None => {}
-        }
-        let of = self.checked_program.heads.pool.item(item)
-        if self.checked_program.heads.pool.list(of).is_empty() { self.checked_program.bodies.numbers[checked of.a.to_usize()] } else { NONE }
+        self.bodies.get(item).unwrap_or(NONE)
     }
 
     pub fn pointer(self, ty: u32, changes: bool) -> u32 {
@@ -125,6 +126,10 @@ impl Program {
         let of = self.inner(inner)
         self.nodes(body, if of.kind == InnerKind.Kernel { inner } else { of.kernel })
     }
+}
+
+fn uses_cancel(b: Body) -> bool {
+    b.nodes.iter().any(fn(node) => node.op == hir.Op.CallBuiltin && node.a == names.USES_CANCEL) || b.kernels.iter().any(fn(of) => uses_cancel(of))
 }
 
 fn pointer_key(ty: u32, changes: bool) -> u64 {

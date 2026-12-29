@@ -21,6 +21,7 @@ pub enum Op {
     Filled, // place, value
     Slice, // place, value, [start or NONE, end or NONE]. Of an array it is the place of that
     Len, // place, place of a list, slice or array
+    Tag, // place, place of an `enum`: the number of its variant
     AtMost, // place, [n, values], [the `i128` in 4 parts, n factors in 4 parts each]: whether the sum of `factor * value` is at most that
     Address, // place, place: a pointer to the second one
     Box, // place, closure: on the heap
@@ -40,7 +41,7 @@ pub enum Op {
     Check, // `bool`, block, [function, number of the fact, 1 if the program says `checked`]
     Call, // place or NONE, function, [block behind it, n, arguments]
     // One that only the compiler knows, by its name.
-    CallBuiltin, // place or NONE, name, [block behind it, `Tuple` of its types, n, arguments]
+    CallBuiltin, // place or NONE, name, [block behind it, type or NONE, type or NONE, n, arguments]
     CallBoxed, // place or NONE, value of a box with a closure, [block behind it, n, arguments]
     // Runs a closure on what is in a view, an `Rc`, or at the address that a `Pool` or `RegionBox` has.
     Inside, // place or NONE, value, [block behind it, how, function that it calls first or NONE, closure function, closure]

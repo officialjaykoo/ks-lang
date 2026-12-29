@@ -27,6 +27,7 @@ use check.copies
 use check.decls
 use base.errors.Report
 use hir_text
+use check.hidden
 use check.hir
 use check.program
 use check.program.Checked
@@ -531,6 +532,7 @@ fn lists_back(io: Io, what: Listed, pack: Str, list: Str) {
             copies.check(&reader.heads, sources)
             reader.heads.check(sources, reader.all)
             of_bodies = check.check(&reader.heads, sources, reader.all)
+            if of_bodies.errors.is_empty() && !reader.heads.has_errors() { hidden.add(&reader.heads, &of_bodies, sources) }
             reader.columns.clear()
             for id in 0..reader.heads.decls.rows.len().wrapping_to_u32() {
                 if reader.heads.decls.rows[checked id.to_usize()].kind == NodeKind.Type && reader.heads.has_attribute(sources, id, names.SOA) { let _ = reader.columns.insert(id) }

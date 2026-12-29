@@ -375,6 +375,8 @@ impl Checker {
             Op.CallPlace => if h.pool.item(root.ty).kind == Kind.SliceMut { Ok(()) } else { Err(self.wrong(Wrong.ChangesTemporary, at)) },
             Op.Deref => {
                 let of = self.body.node(root.a)
+                // Storage of std, which `__place_at` names.
+                if of.op == Op.CallBuiltin && h.pool.item(of.ty).kind == Kind.InoutPlace { return Ok(()) }
                 // Elements that an iterator lends.
                 if of.op != Op.Call { return Err(Fail.Open) }
                 if root.b == IS_ELEMENT { return Err(self.wrong(Wrong.ReadOnlyElement, at)) }
