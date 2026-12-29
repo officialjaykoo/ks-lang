@@ -28,7 +28,7 @@ use parse.tree.NONE
 //     t  `T`      m  `move T`  p  `Ptr[T]`  y  `Ptr[u8]`  v  `Slice[T]`  V  `SliceMut[T]`  a  `Array[u32, 8]`
 //     N  `()` of the one that never returns
 //     x  `(bool, T)`           d  a place with a `T`       l  what an iterator over `T` gives
-comptime let RAW: Array[(Str, Str), 116] = [
+comptime let RAW: Array[(Str, Str), 102] = [
     ("__mem_alloc", "zz"), ("__mem_realloc", "zzzz"), ("__mem_dealloc", "nzz"), ("__mem_read", "tzz"), ("__mem_write", "nzzm"),
     ("__mem_drop_in_place", "nzz"), ("__mem_forget", "nm"), ("__mem_copy_nonoverlapping", "nzzz"), ("__mem_copy", "nzzz"),
     ("__mem_zero", "nzz"), ("__mem_size_of", "z"), ("__mem_align_of", "z"), ("__mem_alloc_raw", "yzz"), ("__mem_dealloc_raw", "nyzz"),
@@ -46,14 +46,12 @@ comptime let RAW: Array[(Str, Str), 116] = [
     ("__bit_shr_u8", "ccc"), ("__bit_and_bool", "bbb"), ("__bit_or_bool", "bbb"), ("__bool_to_u8", "cb"), ("__ctz_u32", "ww"),
     ("__ctz_u64", "uu"), ("__clz_u64", "uu"), ("__popcnt_u32", "ww"), ("__simd_match_u8x16", "wyc"), ("__simd_has_avx2", "b"),
     ("__simd_load_u32x8", "az"), ("__simd_store_u32x8", "nza"), ("__simd_permute_u32x8", "aaa"), ("__abort", "Ns"), ("__hash_seed", "u"),
-    ("__io_argc", "z"), ("__io_argv_at", "sz"), ("__io_stdin_buf", "z"), ("__io_write_stderr_bytes", "nzz"), ("__thread_join", "nz"),
-    ("__thread_yield", "n"), ("__thread_blocks", "n"), ("__spin_hint", "n"), ("__mutex_lock", "nz"), ("__mutex_trylock", "bz"),
-    ("__mutex_unlock", "nz"), ("__futex_wait", "nzw"), ("__futex_wake_one", "nz"), ("__futex_wake_all", "nz"), ("__rwlock_new", "z"),
-    ("__rwlock_read", "nz"), ("__rwlock_write", "nz"), ("__rwlock_unlock_read", "nz"), ("__rwlock_unlock_write", "nz"),
-    ("__rwlock_free", "nz"), ("__sync_addr_of", "zt"), ("__atomic_fence", "ni"), ("__atomic_load", "tzi"), ("__atomic_store", "nzti"),
+    ("__io_argc", "z"), ("__io_argv_at", "sz"), ("__io_stdin_buf", "z"), ("__io_stdout", "y"), ("__thread_join", "nz"),
+    ("__thread_yield", "n"), ("__thread_blocks", "n"), ("__spin_hint", "n"),
+    ("__sync_addr_of", "zt"), ("__atomic_fence", "ni"), ("__atomic_load", "tzi"), ("__atomic_store", "nzti"),
     ("__atomic_swap", "tzti"), ("__atomic_fetch_add", "tzti"), ("__atomic_fetch_sub", "tzti"), ("__atomic_cmpxchg", "xzttii"),
     ("__task_park", "n"), ("__task_current", "z"), ("__cancels", "b"), ("__uses_cancel", "n"), ("__task_run", "bzzz"),
-    ("__call_c", "izzzzzzzzz"), ("__sched_state", "z"), ("__io_print", "ns"), ("__io_println", "ns"),
+    ("__call_c", "izzzzzzzzz"), ("__sched_state", "z"),
 ]
 
 // What a call of one of them does beside giving a value.

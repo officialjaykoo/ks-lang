@@ -465,13 +465,12 @@ impl Io for BlockingIo {
     }
 
     fn eprint(self, s: Str) {
-        __io_write_stderr_bytes(__str_ptr(s), __str_len(s))
+        __io_eprint(s)
     }
 
     fn eprintln(self, s: Str) {
-        __io_write_stderr_bytes(__str_ptr(s), __str_len(s))
-        let nl = "\n"
-        __io_write_stderr_bytes(__str_ptr(nl), 1usize)
+        __io_eprint(s)
+        __io_eprint("\n")
     }
 
     fn flush(self) {

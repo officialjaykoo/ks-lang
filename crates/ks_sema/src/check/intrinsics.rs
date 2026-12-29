@@ -89,24 +89,12 @@ pub(super) fn is_prelude_intrinsic(name: &str) -> bool {
             | "__simd_permute_u32x8"
             | "__mem_read_u64_unaligned"
             | "__io_stdin_buf"
-            | "__io_write_stderr_bytes"
+            | "__io_stdout"
             | "__hash_seed"
             | "__folded_mul_u64"
             | "__thread_join"
-            | "__mutex_lock"
-            | "__mutex_trylock"
-            | "__mutex_unlock"
-            | "__futex_wait"
-            | "__futex_wake_one"
             | "__spin_hint"
             | "__thread_yield"
-            | "__futex_wake_all"
-            | "__rwlock_new"
-            | "__rwlock_read"
-            | "__rwlock_write"
-            | "__rwlock_unlock_read"
-            | "__rwlock_unlock_write"
-            | "__rwlock_free"
             | "__sync_addr_of"
             | "__atomic_load"
             | "__atomic_fence"
@@ -123,8 +111,6 @@ pub(super) fn is_prelude_intrinsic(name: &str) -> bool {
             | "__sched_state"
             | "__thread_blocks"
             | "__call_c"
-            | "__io_print"
-            | "__io_println"
     )
 }
 
@@ -679,11 +665,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 Ty::U64,
             ),
             "__io_stdin_buf" => (HirCallee::Builtin(Builtin::IoStdinBuf), vec![], Ty::Usize),
-            "__io_write_stderr_bytes" => (
-                HirCallee::Builtin(Builtin::IoWriteStderrBytes),
-                vec![(ParamConv::Let, Ty::Usize), (ParamConv::Let, Ty::Usize)],
-                Ty::Unit,
-            ),
+            "__io_stdout" => (HirCallee::Builtin(Builtin::IoStdout), vec![], Ty::Ptr(Box::new(Ty::U8))),
             "__hash_seed" => (HirCallee::Builtin(Builtin::HashSeed), vec![], Ty::U64),
             "__folded_mul_u64" => (
                 HirCallee::Builtin(Builtin::FoldedMulU64),
@@ -695,64 +677,8 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 vec![(ParamConv::Let, Ty::Usize)],
                 Ty::Unit,
             ),
-            "__mutex_lock" => (
-                HirCallee::Builtin(Builtin::MutexLock),
-                vec![(ParamConv::Let, Ty::Usize)],
-                Ty::Unit,
-            ),
-            "__mutex_trylock" => (
-                HirCallee::Builtin(Builtin::MutexTryLock),
-                vec![(ParamConv::Let, Ty::Usize)],
-                Ty::Bool,
-            ),
-            "__mutex_unlock" => (
-                HirCallee::Builtin(Builtin::MutexUnlock),
-                vec![(ParamConv::Let, Ty::Usize)],
-                Ty::Unit,
-            ),
-            "__futex_wait" => (
-                HirCallee::Builtin(Builtin::FutexWait),
-                vec![(ParamConv::Let, Ty::Usize), (ParamConv::Let, Ty::U32)],
-                Ty::Unit,
-            ),
-            "__futex_wake_one" => (
-                HirCallee::Builtin(Builtin::FutexWakeOne),
-                vec![(ParamConv::Let, Ty::Usize)],
-                Ty::Unit,
-            ),
-            "__futex_wake_all" => (
-                HirCallee::Builtin(Builtin::FutexWakeAll),
-                vec![(ParamConv::Let, Ty::Usize)],
-                Ty::Unit,
-            ),
             "__spin_hint" => (HirCallee::Builtin(Builtin::SpinHint), vec![], Ty::Unit),
             "__thread_yield" => (HirCallee::Builtin(Builtin::ThreadYield), vec![], Ty::Unit),
-            "__rwlock_new" => (HirCallee::Builtin(Builtin::RwLockNew), vec![], Ty::Usize),
-            "__rwlock_read" => (
-                HirCallee::Builtin(Builtin::RwLockRead),
-                vec![(ParamConv::Let, Ty::Usize)],
-                Ty::Unit,
-            ),
-            "__rwlock_write" => (
-                HirCallee::Builtin(Builtin::RwLockWrite),
-                vec![(ParamConv::Let, Ty::Usize)],
-                Ty::Unit,
-            ),
-            "__rwlock_unlock_read" => (
-                HirCallee::Builtin(Builtin::RwLockUnlockRead),
-                vec![(ParamConv::Let, Ty::Usize)],
-                Ty::Unit,
-            ),
-            "__rwlock_unlock_write" => (
-                HirCallee::Builtin(Builtin::RwLockUnlockWrite),
-                vec![(ParamConv::Let, Ty::Usize)],
-                Ty::Unit,
-            ),
-            "__rwlock_free" => (
-                HirCallee::Builtin(Builtin::RwLockFree),
-                vec![(ParamConv::Let, Ty::Usize)],
-                Ty::Unit,
-            ),
             "__sync_addr_of" => {
                 let t = one_ty(self)?;
                 (

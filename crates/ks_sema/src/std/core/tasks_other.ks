@@ -15,6 +15,12 @@ extern "C" fn clock_gettime(clock: i32, now: *i64) -> i32
 extern "C" fn usleep(micros: u32) -> i32
 extern "C" fn sysconf(name: i32) -> i64
 extern "C" fn getenv(name: *u8) -> *u8
+extern "C" fn syscall(number: i64, at: *u8, does: i64, value: u64, until: *u8) -> i64
+extern "C" fn pthread_rwlock_init(lock: *u8, how: *u8) -> i32
+extern "C" fn pthread_rwlock_rdlock(lock: *u8) -> i32
+extern "C" fn pthread_rwlock_wrlock(lock: *u8) -> i32
+extern "C" fn pthread_rwlock_unlock(lock: *u8) -> i32
+extern "C" fn pthread_rwlock_destroy(lock: *u8) -> i32
 
 fn __at(at: usize) -> *u8 {
     Ptr[u8].from_addr(at)
@@ -35,6 +41,38 @@ fn __thread_sleep(nanos: u64) {
         let _ = unsafe { usleep(part.wrapping_to_u32()) }
         left -= part
     }
+}
+
+/// `futex` of Linux on x86-64, which has another number on ARM. 128 says that no other process has the word.
+fn __futex(at: usize, does: i64, value: u64) {
+    let _ = unsafe { syscall(202i64, __at(at), 128i64 + does, value, __at(0usize)) }
+}
+
+/// Sleeps if the word at `at` is `seen`, until something wakes it. It can also wake up for no reason.
+fn __futex_wait(at: usize, seen: u32) { __futex(at, 0i64, seen.to_u64()) }
+
+fn __futex_wake_one(at: usize) { __futex(at, 1i64, 1u64) }
+
+fn __futex_wake_all(at: usize) { __futex(at, 1i64, 0x7FFF_FFFFu64) }
+
+/// The lock of an `RwLock`, in at least as much memory as a `pthread_rwlock_t` has on any system.
+fn __rwlock_new() -> usize {
+    let lock = unsafe { calloc(1usize, 256usize) }
+    let _ = unsafe { pthread_rwlock_init(lock, __at(0usize)) }
+    lock.addr()
+}
+
+fn __rwlock_read(lock: usize) { let _ = unsafe { pthread_rwlock_rdlock(__at(lock)) } }
+
+fn __rwlock_write(lock: usize) { let _ = unsafe { pthread_rwlock_wrlock(__at(lock)) } }
+
+fn __rwlock_unlock_read(lock: usize) { let _ = unsafe { pthread_rwlock_unlock(__at(lock)) } }
+
+fn __rwlock_unlock_write(lock: usize) { let _ = unsafe { pthread_rwlock_unlock(__at(lock)) } }
+
+fn __rwlock_free(lock: usize) {
+    let _ = unsafe { pthread_rwlock_destroy(__at(lock)) }
+    unsafe { free(__at(lock)) }
 }
 
 /// Sleeps for up to 10 ms if the word at `at` is `seen`: the caller looks again.

@@ -1508,110 +1508,7 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 }
                 Ok(Some(val))
             }
-            Builtin::IoWriteStderrBytes => {
-                let addr = self.eval_builtin_val(args, 0)?.into_int_value();
-                let total_len = self.eval_builtin_val(args, 1)?.into_int_value();
-                let base_ptr = self
-                    .builder
-                    .build_int_to_ptr(addr, ptr_t, "wb.p")
-                    .map_err(b_err)?;
-                let i32_t = self.ctx.i32_type();
-                let stderr = i32_t.const_int(2, false);
-                let fn_val = self.current_fn();
-                let entry_bb = self.builder.get_insert_block().unwrap();
-                let loop_bb = self.ctx.append_basic_block(fn_val, "wb.loop");
-                let done_bb = self.ctx.append_basic_block(fn_val, "wb.done");
-                let has_any = self
-                    .builder
-                    .build_int_compare(IntPredicate::UGT, total_len, i64_t.const_zero(), "wb.any")
-                    .map_err(b_err)?;
-                self.builder
-                    .build_conditional_branch(has_any, loop_bb, done_bb)
-                    .map_err(b_err)?;
-
-                self.builder.position_at_end(loop_bb);
-                let off_phi = self.builder.build_phi(i64_t, "wb.off").map_err(b_err)?;
-                off_phi.add_incoming(&[(&i64_t.const_zero(), entry_bb)]);
-                let off = off_phi.as_basic_value().into_int_value();
-                let rem = self
-                    .builder
-                    .build_int_sub(total_len, off, "wb.rem")
-                    .map_err(b_err)?;
-                let max_chunk = i64_t.const_int(1 << 30, false);
-                let is_big = self
-                    .builder
-                    .build_int_compare(IntPredicate::UGT, rem, max_chunk, "wb.big")
-                    .map_err(b_err)?;
-                let chunk = self
-                    .builder
-                    .build_select(is_big, max_chunk, rem, "wb.chunk")
-                    .map_err(b_err)?
-                    .into_int_value();
-                let cur_ptr = unsafe {
-                    self.builder
-                        .build_in_bounds_gep(self.ctx.i8_type(), base_ptr, &[off], "wb.cp")
-                        .map_err(b_err)?
-                };
-                #[cfg(windows)]
-                let written = {
-                    let chunk_i32 = self
-                        .builder
-                        .build_int_truncate(chunk, i32_t, "wb.c32")
-                        .map_err(b_err)?;
-                    let w32 = self
-                        .builder
-                        .build_call(
-                            self.os_write,
-                            &[stderr.into(), cur_ptr.into(), chunk_i32.into()],
-                            "wb.w",
-                        )
-                        .map_err(b_err)?
-                        .try_as_basic_value()
-                        .basic()
-                        .unwrap()
-                        .into_int_value();
-                    self.builder
-                        .build_int_s_extend(w32, i64_t, "wb.w64")
-                        .map_err(b_err)?
-                };
-                #[cfg(not(windows))]
-                let written = self
-                    .builder
-                    .build_call(
-                        self.os_write,
-                        &[stderr.into(), cur_ptr.into(), chunk.into()],
-                        "wb.w",
-                    )
-                    .map_err(b_err)?
-                    .try_as_basic_value()
-                    .basic()
-                    .unwrap()
-                    .into_int_value();
-
-                let ok = self
-                    .builder
-                    .build_int_compare(IntPredicate::SGT, written, i64_t.const_zero(), "wb.ok")
-                    .map_err(b_err)?;
-                let next_off = self
-                    .builder
-                    .build_int_add(off, written, "wb.next")
-                    .map_err(b_err)?;
-                let more = self
-                    .builder
-                    .build_int_compare(IntPredicate::ULT, next_off, total_len, "wb.more")
-                    .map_err(b_err)?;
-                let cont = self
-                    .builder
-                    .build_and(ok, more, "wb.cont")
-                    .map_err(b_err)?;
-                off_phi.add_incoming(&[(&next_off, loop_bb)]);
-                self.builder
-                    .build_conditional_branch(cont, loop_bb, done_bb)
-                    .map_err(b_err)?;
-
-                self.builder.position_at_end(done_bb);
-                Ok(None)
-            }
+            Builtin::IoStdout => Ok(Some(super::stdout(self.ctx, self.module, self.builder)?.into())),
             Builtin::IoStdinBuf => {
                 let name = "__ks_stdin";
                 let buf = self.module.get_global(name).unwrap_or_else(|| {
@@ -1722,11 +1619,6 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                 Ok(Some(p.into()))
             }
             Builtin::ThreadJoin
-            | Builtin::MutexLock
-            | Builtin::MutexTryLock
-            | Builtin::MutexUnlock
-            | Builtin::FutexWait
-            | Builtin::FutexWakeOne
             | Builtin::SpinHint
             | Builtin::TaskPark
             | Builtin::TaskCurrent
@@ -1736,13 +1628,6 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
             | Builtin::ThreadBlocks
             | Builtin::CallC
             | Builtin::ThreadYield
-            | Builtin::FutexWakeAll
-            | Builtin::RwLockNew
-            | Builtin::RwLockRead
-            | Builtin::RwLockWrite
-            | Builtin::RwLockUnlockRead
-            | Builtin::RwLockUnlockWrite
-            | Builtin::RwLockFree
             | Builtin::SyncAddrOf(_)
             | Builtin::AtomicLoad(_)
             | Builtin::AtomicFence

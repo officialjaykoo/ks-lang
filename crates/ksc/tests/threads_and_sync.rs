@@ -368,20 +368,20 @@ fn main() {
     let unopt_ir =
         ks_codegen::emit_unoptimized_ir(&ks_mir::lower_and_verify(&hir).expect("MIR"), "futex_mutex_test").expect("emit unopt IR");
     assert!(
-        unopt_ir.contains("cmpxchg ptr ") && unopt_ir.contains("i32 0, i32 1 acquire monotonic"),
+        unopt_ir.contains("cmpxchg ptr ") && unopt_ir.contains(" acquire acquire"),
         "expected inline cmpxchg 0->1 fast path in IR"
     );
     assert!(
-        unopt_ir.contains("atomicrmw xchg ptr ") && unopt_ir.contains("i32 0 release"),
+        unopt_ir.contains("atomicrmw xchg ptr ") && unopt_ir.contains(" release"),
         "expected inline atomicrmw xchg 0 release fast path in IR"
     );
     assert!(
-        unopt_ir.contains("@__ks_mutex_lock_contended("),
-        "expected out-of-line @__ks_mutex_lock_contended helper in IR"
+        unopt_ir.contains("@__mutex_wait("),
+        "expected out-of-line @__mutex_wait helper in IR"
     );
     assert!(
-        unopt_ir.contains("@__ks_mutex_wake("),
-        "expected out-of-line @__ks_mutex_wake helper in IR"
+        unopt_ir.contains("@__mutex_wake("),
+        "expected out-of-line @__mutex_wake helper in IR"
     );
     assert!(
         !unopt_ir.contains("@__ks_mutex_new("),

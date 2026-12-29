@@ -6,6 +6,10 @@ extern "C" fn _ftelli64(file: *u8) -> i64
 extern "C" fn _read(file: i32, to: *u8, room: u32) -> i32
 extern "C" fn _filelengthi64(file: i32) -> i64
 extern "C" fn _telli64(file: i32) -> i64
+extern "C" fn _write(file: i32, from: *u8, count: u32) -> i32
+extern "C" fn _isatty(file: i32) -> i32
+extern "C" fn _lock_file(file: *u8)
+extern "C" fn _unlock_file(file: *u8)
 
 fn __io_errno() -> i32 { unsafe { _errno().read() } }
 
@@ -26,3 +30,12 @@ fn __io_stdin_left() -> usize {
     let at = if size > 0 { unsafe { _telli64(0i32) } } else { -1 }
     if at >= 0 && at < size && size < 0x10000000000 { (size - at).wrapping_to_usize() } else { 0usize }
 }
+
+fn __io_write_fd(file: i32, from: *u8, count: usize) -> i64 { unsafe { _write(file, from, count.wrapping_to_u32()) }.to_i64() }
+
+/// Whether standard output is a console.
+fn __io_is_console() -> bool { unsafe { _isatty(1i32) } != 0i32 }
+
+fn __io_lock(file: *u8) { unsafe { _lock_file(file) } }
+
+fn __io_unlock(file: *u8) { unsafe { _unlock_file(file) } }

@@ -54,11 +54,10 @@ comptime let AT_COMPTIME: Array[Str, 16] = [
 comptime let KNOWN_VALUES: Str = "ensure all values used at comptime are compile-time constants and do not perform I/O or heap allocation"
 
 // Functions with other names in Rust than their own.
-comptime let BUILTINS: Array[(Str, Str), 16] = [
+comptime let BUILTINS: Array[(Str, Str), 11] = [
     ("null", "PtrNull"), ("from_addr", "PtrFromAddr"), ("is_null", "PtrIsNull"), ("addr", "PtrAddr"), ("cast", "PtrCast"), ("read", "PtrRead"),
-    ("write", "PtrWrite"), ("offset", "PtrOffset"), ("__ptr_write", "PtrWriteAt"), ("__mutex_trylock", "MutexTryLock"),
-    ("__atomic_cmpxchg", "AtomicCmpXchg"), ("__rwlock_new", "RwLockNew"), ("__rwlock_read", "RwLockRead"), ("__rwlock_write", "RwLockWrite"),
-    ("__rwlock_free", "RwLockFree"), ("__copies_bits", "TyIsCopy"),
+    ("write", "PtrWrite"), ("offset", "PtrOffset"), ("__ptr_write", "PtrWriteAt"),
+    ("__atomic_cmpxchg", "AtomicCmpXchg"), ("__copies_bits", "TyIsCopy"),
 ]
 
 // As Rust names them, from `Add` on.

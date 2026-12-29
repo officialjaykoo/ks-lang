@@ -2062,7 +2062,7 @@ fn f(a: Own[4]) {}
 fn main() {}
 === value_for_type_of_list | E0006 & generic parameter `T` requires a type, found a value
 fn main() { let xs = List[4].new() }
-=== print_of_std | E0025 & __io_print
+=== print_of_std | E0004 & __io_print
 fn main() { __io_print("a") }
 === export_comptime | E0006 & cannot have `inout`, `move`, or `comptime` parameters
 @export("made")

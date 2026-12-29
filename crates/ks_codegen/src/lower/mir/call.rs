@@ -286,22 +286,6 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                     self.emit_stop(&reason, &[])?;
                     Ok(())
                 }
-                Builtin::IoPrint | Builtin::IoPrintln => {
-                    let MirArg::Operand(op) = &args[0] else {
-                        unreachable!();
-                    };
-                    let text = self.lower_mir_operand(op, mir, mir_locals, borrow_ptr_slots, fn_val)?.into_struct_value();
-                    let ptr = self.builder.build_extract_value(text, 0, "print.p").map_err(b_err)?;
-                    let len = self.builder.build_extract_value(text, 1, "print.len").map_err(b_err)?;
-                    let print = if matches!(b, Builtin::IoPrint) { self.print_fns.print } else { self.print_fns.println };
-                    self.builder.build_call(print, &[ptr.into(), len.into()], "").map_err(b_err)?;
-                    if let Some(t) = target {
-                        self.builder
-                            .build_unconditional_branch(mir_bbs[t.0 as usize])
-                            .map_err(b_err)?;
-                    }
-                    Ok(())
-                }
                 Builtin::TaskGroupNew => {
                     let c = self.new_group()?;
                     if let Some(dst) = destination {

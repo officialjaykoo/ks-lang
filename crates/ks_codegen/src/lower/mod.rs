@@ -157,7 +157,6 @@ pub fn build_module<'ctx>(
     let test_failure = test_mode.then(|| harness::TestFailure::new(ctx, &module));
     let calls = stop::StopCalls { flush: flush_before_trap, trap: llvm_trap, printf, snprintf, strlen, write: os_write };
     let stop_fn = stop::emit_stop_fn(ctx, &module, &builder, &calls, test_failure.as_ref().map(|t| t.current))?;
-    let print_fns = runtime::print::emit_print_fns(ctx, &module, &builder)?;
     let alloc_fns = runtime::emit_allocator_fns(
         ctx,
         &module,
@@ -169,7 +168,7 @@ pub fn build_module<'ctx>(
         count_allocs,
     )?;
     let sync_fns =
-        runtime::emit_sync_fns(ctx, &module, &builder, malloc, free, stop_fn)?;
+        runtime::emit_sync_fns(ctx, &module, &builder, stop_fn)?;
 
     // Private globals for CLI arguments
     let g_argc = module.add_global(i32_t, None, "__ks_argc");
@@ -264,11 +263,9 @@ pub fn build_module<'ctx>(
         llvm_ctlz_i64,
         stops: stop::Stops::new(stop_fn, facts),
         overflow,
-        os_write,
         g_argc,
         g_argv,
         g_hash_seed,
-        print_fns,
         in_relaxed: false,
         list_param_alias_md: HashMap::new(),
         all_list_elem_scopes_md: None,
@@ -578,11 +575,9 @@ pub(in crate::lower) struct Lowerer<'a, 'ctx> {
     pub(super) llvm_ctlz_i64: FunctionValue<'ctx>,
     pub(super) stops: stop::Stops<'a, 'ctx>,
     pub(super) overflow: crate::OverflowMode,
-    pub(super) os_write: FunctionValue<'ctx>,
     pub(super) g_argc: GlobalValue<'ctx>,
     pub(super) g_argv: GlobalValue<'ctx>,
     pub(super) g_hash_seed: GlobalValue<'ctx>,
-    pub(super) print_fns: runtime::print::PrintFns<'ctx>,
     pub(super) in_relaxed: bool,
     /// Proven-exclusive `List[T]` parameter / struct-field alias metadata:
     /// `ListRoot -> (alias.scope list, noalias list)`.

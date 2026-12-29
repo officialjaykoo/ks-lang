@@ -654,7 +654,7 @@ fn value_is_reloaded_after_wait() {
     let start = ir[..start].rfind("define ").unwrap();
     let body = &ir[start..start + ir[start..].find("\n}").unwrap()];
     // The last call that takes the lock again belongs to `wait`.
-    let relock = body.rfind("@__ks_mutex_lock_contended").expect("no lock call");
+    let relock = body.rfind("@__mutex_wait").expect("no lock call");
     let after = &body[relock..];
     let compare = after.find("icmp slt i64").expect("no comparison after `wait`");
     assert!(after[..compare].contains("load i64, ptr"), "not reloaded after `wait`:\n{body}");

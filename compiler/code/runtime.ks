@@ -1,20 +1,17 @@
-// What each program has beside its own code: printing, memory, threads, locks, the line of a stop, and `main` for C. It is IR as text, and only what is
+// What each program has beside its own code: memory, threads, the line of a stop, and `main` for C. It is IR as text, and only what is
 // called stays in the program.
 //
-// TODO of job 7 in ks-codegen.md: most of it becomes a part of std.
+// TODO of job 7 in ks-codegen.md: memory becomes a part of std.
 
 // What it calls of C and Windows.
 pub comptime let DECLARED: Str = "declare i32 @CloseHandle(ptr)
 declare i32 @WaitForSingleObject(ptr, i32)
-declare i32 @WaitOnAddress(ptr, ptr, i64, i32)
-declare i32 @_isatty(i32)
 declare i32 @_setmode(i32, i32)
 declare i32 @_write(i32, ptr, i32)
 declare i32 @fflush(ptr)
 declare i32 @printf(ptr, ...)
 declare i32 @snprintf(ptr, i64, ptr, ...)
 declare i64 @clock()
-declare i64 @fwrite(ptr, i64, i64, ptr)
 declare i64 @strlen(ptr)
 declare i64 @time(ptr)
 declare ptr @CreateThread(ptr, i64, ptr, ptr, i32, ptr)
@@ -22,14 +19,6 @@ declare ptr @__acrt_iob_func(i32)
 declare ptr @calloc(i64, i64)
 declare ptr @malloc(i64)
 declare ptr @realloc(ptr, i64)
-declare void @AcquireSRWLockExclusive(ptr)
-declare void @AcquireSRWLockShared(ptr)
-declare void @ReleaseSRWLockExclusive(ptr)
-declare void @ReleaseSRWLockShared(ptr)
-declare void @WakeByAddressAll(ptr)
-declare void @WakeByAddressSingle(ptr)
-declare void @_lock_file(ptr)
-declare void @_unlock_file(ptr)
 declare void @free(ptr)
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 declare void @llvm.memmove.p0.p0.i64(ptr, ptr, i64, i1)
@@ -39,7 +28,6 @@ declare void @llvm.x86.sse2.pause()
 "
 
 comptime let FUNCTIONS: Str = "@stop.text = private unnamed_addr constant [17 x i8] c\"%s: stopped: %s\\0A\\00\", align 1
-@line.end = private unnamed_addr constant [2 x i8] c\"\\0A\\00\", align 1
 @stop.memory = private unnamed_addr constant [50 x i8] c\"out of memory: an allocation of %llu bytes failed\\00\", align 1
 @stop.runtime = private unnamed_addr constant [12 x i8] c\"the runtime\\00\", align 1
 @stop.thread = private unnamed_addr constant [22 x i8] c\"cannot start a thread\\00\", align 1
@@ -60,75 +48,6 @@ entry:
   %len = call i64 @strlen(ptr %line)
   %count = trunc i64 %len to i32
   %7 = call i32 @_write(i32 2, ptr %line, i32 %count)
-  ret void
-}
-
-define private void @__ks_print(ptr %0, i64 %1) noinline nounwind #0 {
-entry:
-  %stdout = call ptr @__acrt_iob_func(i32 1)
-  %tty = call i32 @_isatty(i32 1)
-  %is.tty = icmp ne i32 %tty, 0
-  %fits = icmp ule i64 %1, 4096
-  %direct = and i1 %is.tty, %fits
-  br i1 %direct, label %console, label %stream
-
-console:
-  call void @_lock_file(ptr %stdout)
-  %2 = call i32 @fflush(ptr %stdout)
-  %count = trunc i64 %1 to i32
-  %3 = call i32 @_write(i32 1, ptr %0, i32 %count)
-  call void @_unlock_file(ptr %stdout)
-  ret void
-
-stream:
-  %4 = call i64 @fwrite(ptr %0, i64 1, i64 %1, ptr %stdout)
-  ret void
-}
-
-define private void @__ks_println(ptr %0, i64 %1) noinline nounwind #0 {
-entry:
-  %line = alloca [512 x i8], align 1
-  %is.short = icmp ult i64 %1, 512
-  br i1 %is.short, label %short, label %long
-
-short:
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %line, ptr align 1 %0, i64 %1, i1 false)
-  %end = getelementptr i8, ptr %line, i64 %1
-  store i8 10, ptr %end, align 1
-  %size = add i64 %1, 1
-  call void @__ks_print(ptr %line, i64 %size)
-  ret void
-
-long:
-  %stdout = call ptr @__acrt_iob_func(i32 1)
-  call void @_lock_file(ptr %stdout)
-  %2 = call i64 @fwrite(ptr %0, i64 1, i64 %1, ptr %stdout)
-  %3 = call i64 @fwrite(ptr @line.end, i64 1, i64 1, ptr %stdout)
-  call void @_unlock_file(ptr %stdout)
-  ret void
-}
-
-define private void @__ks_write_error(ptr %0, i64 %1) noinline nounwind #0 {
-entry:
-  %any = icmp ne i64 %1, 0
-  br i1 %any, label %next, label %done
-
-next:
-  %from = phi i64 [ 0, %entry ], [ %to, %next ]
-  %left = sub i64 %1, %from
-  %is.long = icmp ugt i64 %left, 1073741824
-  %part = select i1 %is.long, i64 1073741824, i64 %left
-  %at = getelementptr inbounds i8, ptr %0, i64 %from
-  %count = trunc i64 %part to i32
-  %wrote = call i32 @_write(i32 2, ptr %at, i32 %count)
-  %some = icmp sgt i32 %wrote, 0
-  %long = sext i32 %wrote to i64
-  %to = add i64 %from, %long
-  %is.more = icmp ult i64 %to, %1
-  %again = and i1 %some, %is.more
-  br i1 %again, label %next, label %done
-
-done:
   ret void
 }
 
@@ -439,148 +358,6 @@ entry:
   ret void
 }
 
-define private void @__ks_mutex_lock_contended(ptr %0) cold noinline nounwind #0 {
-entry:
-  %state = alloca i32, align 4
-  %spin = alloca i32, align 4
-  %exp2 = alloca i32, align 4
-  store i32 2, ptr %exp2, align 4
-  store i32 100, ptr %spin, align 4
-  br label %spin1.hdr
-
-spin1.hdr:
-  %st1 = load atomic i32, ptr %0 monotonic, align 4
-  store i32 %st1, ptr %state, align 4
-  %is1 = icmp eq i32 %st1, 1
-  %rem1 = load i32, ptr %spin, align 4
-  %hs1 = icmp ne i32 %rem1, 0
-  %keep1 = and i1 %is1, %hs1
-  br i1 %keep1, label %spin1.body, label %spin1.done
-
-spin1.body:
-  call void @llvm.x86.sse2.pause()
-  %rem1b = load i32, ptr %spin, align 4
-  %next1 = sub i32 %rem1b, 1
-  store i32 %next1, ptr %spin, align 4
-  br label %spin1.hdr
-
-spin1.done:
-  %st0 = load i32, ptr %state, align 4
-  %is0 = icmp eq i32 %st0, 0
-  br i1 %is0, label %try.acq, label %wait.loop
-
-try.acq:
-  %1 = cmpxchg ptr %0, i32 0, i32 1 acquire monotonic, align 4
-  %cx.p = extractvalue { i32, i1 } %1, 0
-  %cx.ok = extractvalue { i32, i1 } %1, 1
-  store i32 %cx.p, ptr %state, align 4
-  br i1 %cx.ok, label %ret, label %wait.loop
-
-wait.loop:
-  %stw = load i32, ptr %state, align 4
-  %ne2 = icmp ne i32 %stw, 2
-  br i1 %ne2, label %do.swap, label %do.wait
-
-do.swap:
-  %2 = atomicrmw xchg ptr %0, i32 2 acquire, align 4
-  %got = icmp eq i32 %2, 0
-  br i1 %got, label %ret, label %do.wait
-
-do.wait:
-  %3 = call i32 @WaitOnAddress(ptr %0, ptr %exp2, i64 4, i32 -1)
-  store i32 100, ptr %spin, align 4
-  br label %spin2.hdr
-
-spin2.hdr:
-  %st2 = load atomic i32, ptr %0 monotonic, align 4
-  store i32 %st2, ptr %state, align 4
-  %is1.2 = icmp eq i32 %st2, 1
-  %rem2 = load i32, ptr %spin, align 4
-  %hs2 = icmp ne i32 %rem2, 0
-  %keep2 = and i1 %is1.2, %hs2
-  br i1 %keep2, label %spin2.body, label %wait.loop
-
-spin2.body:
-  call void @llvm.x86.sse2.pause()
-  %rem2b = load i32, ptr %spin, align 4
-  %next2 = sub i32 %rem2b, 1
-  store i32 %next2, ptr %spin, align 4
-  br label %spin2.hdr
-
-ret:
-  ret void
-}
-
-define private void @__ks_mutex_wake(ptr %0) cold noinline nounwind #0 {
-entry:
-  call void @WakeByAddressSingle(ptr %0)
-  ret void
-}
-
-define private void @__ks_futex_wait(ptr %0, i32 %1) #0 {
-entry:
-  %exp = alloca i32, align 4
-  store i32 %1, ptr %exp, align 4
-  %2 = call i32 @WaitOnAddress(ptr %0, ptr %exp, i64 4, i32 -1)
-  ret void
-}
-
-define private void @__ks_futex_wake_one(i64 %0) #0 {
-entry:
-  %lk.p = inttoptr i64 %0 to ptr
-  call void @WakeByAddressSingle(ptr %lk.p)
-  ret void
-}
-
-define private void @__ks_futex_wake_all(i64 %0) #0 {
-entry:
-  %lk.p = inttoptr i64 %0 to ptr
-  call void @WakeByAddressAll(ptr %lk.p)
-  ret void
-}
-
-define private i64 @__ks_rwlock_new() #0 {
-entry:
-  %lk = call ptr @malloc(i64 8)
-  store i64 0, ptr %lk, align 4
-  %lk.i = ptrtoint ptr %lk to i64
-  ret i64 %lk.i
-}
-
-define private void @__ks_rwlock_read(i64 %0) #0 {
-entry:
-  %lk.p = inttoptr i64 %0 to ptr
-  call void @AcquireSRWLockShared(ptr %lk.p)
-  ret void
-}
-
-define private void @__ks_rwlock_write(i64 %0) #0 {
-entry:
-  %lk.p = inttoptr i64 %0 to ptr
-  call void @AcquireSRWLockExclusive(ptr %lk.p)
-  ret void
-}
-
-define private void @__ks_rwlock_unlock_read(i64 %0) #0 {
-entry:
-  %lk.p = inttoptr i64 %0 to ptr
-  call void @ReleaseSRWLockShared(ptr %lk.p)
-  ret void
-}
-
-define private void @__ks_rwlock_unlock_write(i64 %0) #0 {
-entry:
-  %lk.p = inttoptr i64 %0 to ptr
-  call void @ReleaseSRWLockExclusive(ptr %lk.p)
-  ret void
-}
-
-define private void @__ks_rwlock_free(i64 %0) #0 {
-entry:
-  %lk.p = inttoptr i64 %0 to ptr
-  call void @free(ptr %lk.p)
-  ret void
-}
 "
 
 // `FUNCTIONS` for a program that counts what it allocates, or names the test in which it stops.
@@ -593,6 +370,7 @@ pub fn functions(counts: bool, tests: bool) -> String {
     if tests {
         made = made.replaced("i64 %4) cold noinline nounwind memory(inaccessiblemem: readwrite) #0", "i64 %4) cold noinline nounwind #0")
         made = made.replaced("ptr %0, i64 %2, i64 %3, i64 %4)\n", STOP_OF_TEST)
+        made.push_str("@line.end = private unnamed_addr constant [2 x i8] c\"\\0A\\00\", align 1\n")
         made.push_str("@stop.test = private unnamed_addr constant [30 x i8] c\"test %s ... FAILED at %s: %s\\0A\\00\", align 1\n")
     }
     made

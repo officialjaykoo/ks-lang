@@ -887,8 +887,6 @@ pub enum Builtin {
     Sqrt,
     Assert,
     ColdPath,
-    IoPrint,
-    IoPrintln,
     // Prelude-only raw memory & allocator intrinsics (Stage 2 M1)
     MemAlloc(Ty),
     MemRealloc(Ty),
@@ -984,7 +982,8 @@ pub enum Builtin {
     /// The number of the variant that an enum has. MIR has `Rvalue::Discriminant` for it.
     VariantOf(Ty),
     IoStdinBuf,
-    IoWriteStderrBytes,
+    /// The `stdout` of C.
+    IoStdout,
     // Seeded foldhash intrinsics (Stage 2)
     HashSeed,
     FoldedMulU64,
@@ -1000,22 +999,10 @@ pub enum Builtin {
     PtrOf(Ty),
     // Concurrency & synchronization prelude intrinsics (Stage 2 M6)
     ThreadJoin,
-    MutexLock,
-    MutexTryLock,
-    MutexUnlock,
-    FutexWait,
-    FutexWakeOne,
     /// Tells the CPU that this is a spin loop.
     SpinHint,
     /// Lets the OS run another thread.
     ThreadYield,
-    FutexWakeAll,
-    RwLockNew,
-    RwLockRead,
-    RwLockWrite,
-    RwLockUnlockRead,
-    RwLockUnlockWrite,
-    RwLockFree,
     SyncAddrOf(Ty),
     AtomicLoad(Ty),
     AtomicFence,
@@ -1064,7 +1051,7 @@ impl Builtin {
             | Builtin::PtrIsNull(ty) | Builtin::PtrRead(ty) | Builtin::PtrWrite(ty) | Builtin::PtrOffset(ty) | Builtin::PtrOf(ty)
             | Builtin::SyncAddrOf(ty) | Builtin::AtomicLoad(ty) | Builtin::AtomicStore(ty) | Builtin::AtomicSwap(ty)
             | Builtin::AtomicFetchAdd(ty) | Builtin::AtomicFetchSub(ty) | Builtin::AtomicCmpXchg(ty) => vec![ty],
-            Builtin::Sqrt | Builtin::Assert | Builtin::ColdPath | Builtin::IoPrint | Builtin::IoPrintln
+            Builtin::Sqrt | Builtin::Assert | Builtin::ColdPath
             | Builtin::SortDispatchEnabled | Builtin::MemAllocRaw | Builtin::MemDeallocRaw | Builtin::AllocCount
             | Builtin::DeallocCount | Builtin::StrRawPtr | Builtin::StrFromRaw | Builtin::StrPtr | Builtin::StrLen
             | Builtin::StrFromParts | Builtin::BitAndU64 | Builtin::BitOrU64 | Builtin::BitXorU64 | Builtin::BitShlU64
@@ -1072,11 +1059,11 @@ impl Builtin {
             | Builtin::BitShlU8 | Builtin::BitShrU8 | Builtin::BitAndBool | Builtin::BitOrBool | Builtin::BoolToU8 | Builtin::Abort
             | Builtin::IoArgc | Builtin::IoArgvAt | Builtin::CompileError | Builtin::SimdMatchU8x16
             | Builtin::CtzU32 | Builtin::CtzU64 | Builtin::ClzU64 | Builtin::PopcntU32 | Builtin::SimdHasAvx2 | Builtin::SimdLoadU32x8
-            | Builtin::SimdStoreU32x8 | Builtin::SimdPermuteU32x8 | Builtin::MemReadU64Unaligned | Builtin::IoStdinBuf
-            | Builtin::IoWriteStderrBytes | Builtin::HashSeed | Builtin::FoldedMulU64 | Builtin::ThreadJoin | Builtin::MutexLock
-            | Builtin::MutexTryLock | Builtin::MutexUnlock | Builtin::FutexWait | Builtin::FutexWakeOne | Builtin::SpinHint
-            | Builtin::ThreadYield | Builtin::FutexWakeAll | Builtin::RwLockNew | Builtin::RwLockRead | Builtin::RwLockWrite
-            | Builtin::RwLockUnlockRead | Builtin::RwLockUnlockWrite | Builtin::RwLockFree | Builtin::AtomicFence
+            | Builtin::SimdStoreU32x8 | Builtin::SimdPermuteU32x8 | Builtin::MemReadU64Unaligned | Builtin::IoStdinBuf | Builtin::IoStdout
+            | Builtin::HashSeed | Builtin::FoldedMulU64 | Builtin::ThreadJoin
+            | Builtin::SpinHint
+            | Builtin::ThreadYield
+            | Builtin::AtomicFence
             | Builtin::TaskGroupNew | Builtin::TaskPark | Builtin::TaskCurrent | Builtin::Cancels | Builtin::TaskRun | Builtin::CallC
             | Builtin::SchedState | Builtin::ThreadBlocks => Vec::new(),
         }

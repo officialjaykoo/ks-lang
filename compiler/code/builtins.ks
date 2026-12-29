@@ -143,7 +143,7 @@ impl Writer {
 
     fn builtin(inout self, w: Whole, ins: Ins, name: Str, ty: u32, first: u32) -> Value {
         if name.ends_with("u32x8") { return self.eight(w, ins, name, first) }
-        if name.starts_with("__atomic") || name.starts_with("__mutex") || name.starts_with("__futex") || name.starts_with("__rwlock") { return self.atomic(w, name, ty, first, if ins.a == NONE { NONE } else { self.type_at(w, ins.a) }) }
+        if name.starts_with("__atomic") { return self.atomic(w, name, ty, first, if ins.a == NONE { NONE } else { self.type_at(w, ins.a) }) }
         if name == "sqrt" {
             let value = self.argument(w, first, 0)
             self.text.declare("declare double @llvm.sqrt.f64(double)")
@@ -152,10 +152,6 @@ impl Writer {
             made
         } else if name == "ptr_of" {
             self.address(w, form.number_of(self.number(w, first)))
-        } else if name == "__io_print" {
-            self.print(w, first, "@__ks_print")
-        } else if name == "__io_println" {
-            self.print(w, first, "@__ks_println")
         } else if name == "__mem_size_of" {
             // Memory by the numbers of addresses.
             text.count(w.layouts.size(ty))
@@ -312,13 +308,6 @@ impl Writer {
         }
     }
 
-    fn print(inout self, w: Whole, first: u32, name: Str) -> Value {
-        let value = self.argument(w, first, 0)
-        let (at, len) = (self.extract(VIEW, value, 0), self.extract(VIEW, value, 1))
-        self.body.write_format(f"  call void {name}(ptr {at}, i64 {len})\n")
-        text.POISON
-    }
-
     // Views, bits and what a type is like.
     fn view_builtin(inout self, w: Whole, name: Str, ty: u32, first: u32) -> Value {
         if name == "__str_raw_ptr" || name == "__slice_raw_ptr" || name == "__slice_mut_raw_ptr" {
@@ -426,11 +415,8 @@ impl Writer {
             let made = self.register()
             self.body.write_format(f"  {made} = ptrtoint ptr @__ks_stdin to i64\n")
             made
-        } else if name == "__io_write_stderr_bytes" {
-            let at = self.pointer(w, first, 0)
-            let len = self.argument(w, first, 1)
-            self.body.write_format(f"  call void @__ks_write_error(ptr {at}, i64 {len})\n")
-            text.POISON
+        } else if name == "__io_stdout" {
+            self.call(PTR, "@__acrt_iob_func", "i32 1")
         } else if name == "__sync_addr_of" {
             let at = self.address(w, form.number_of(self.number(w, first)))
             self.address_number(at)

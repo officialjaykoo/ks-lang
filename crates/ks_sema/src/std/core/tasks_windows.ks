@@ -12,6 +12,12 @@ extern "C" fn QueryPerformanceCounter(n: *u64) -> i32
 extern "C" fn QueryPerformanceFrequency(n: *u64) -> i32
 extern "C" fn Sleep(millis: u32)
 extern "C" fn WaitOnAddress(at: *u8, seen: *u8, size: usize, millis: u32) -> i32
+extern "C" fn WakeByAddressSingle(at: *u8)
+extern "C" fn WakeByAddressAll(at: *u8)
+extern "C" fn AcquireSRWLockShared(lock: *u8)
+extern "C" fn AcquireSRWLockExclusive(lock: *u8)
+extern "C" fn ReleaseSRWLockShared(lock: *u8)
+extern "C" fn ReleaseSRWLockExclusive(lock: *u8)
 extern "C" fn GetSystemInfo(info: *u8)
 extern "C" fn GetModuleHandleA(name: *u8) -> *u8
 extern "C" fn GetProcAddress(module: *u8, name: *u8) -> *u8
@@ -46,6 +52,29 @@ fn __thread_sleep(nanos: u64) {
         left -= part
     }
 }
+
+/// Sleeps if the word at `at` is `seen`, until something wakes it. It can also wake up for no reason.
+fn __futex_wait(at: usize, seen: u32) {
+    var word = seen
+    let _ = unsafe { WaitOnAddress(__at(at), ptr_of(&word).cast[u8](), 4usize, !0u32) }
+}
+
+fn __futex_wake_one(at: usize) { unsafe { WakeByAddressSingle(__at(at)) } }
+
+fn __futex_wake_all(at: usize) { unsafe { WakeByAddressAll(__at(at)) } }
+
+/// The lock of an `RwLock`: a word that is 0 at first.
+fn __rwlock_new() -> usize { unsafe { calloc(1usize, 8usize) }.addr() }
+
+fn __rwlock_read(lock: usize) { unsafe { AcquireSRWLockShared(__at(lock)) } }
+
+fn __rwlock_write(lock: usize) { unsafe { AcquireSRWLockExclusive(__at(lock)) } }
+
+fn __rwlock_unlock_read(lock: usize) { unsafe { ReleaseSRWLockShared(__at(lock)) } }
+
+fn __rwlock_unlock_write(lock: usize) { unsafe { ReleaseSRWLockExclusive(__at(lock)) } }
+
+fn __rwlock_free(lock: usize) { unsafe { free(__at(lock)) } }
 
 /// `__futex_wait`, but for about `nanos` at most.
 fn __futex_wait_for(at: usize, seen: u32, nanos: usize) {

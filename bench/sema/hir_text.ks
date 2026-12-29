@@ -42,7 +42,7 @@ fn place_of(kinds: Slice[Op], op: Op) -> usize {
 }
 
 // The names that Rust has for some functions which only the compiler knows.
-comptime let RAW_NAMES: Array[(Str, Str), 19] = [
+comptime let RAW_NAMES: Array[(Str, Str), 12] = [
     ("null", "ptr_null"),
     ("from_addr", "ptr_from_addr"),
     ("is_null", "ptr_is_null"),
@@ -54,14 +54,7 @@ comptime let RAW_NAMES: Array[(Str, Str), 19] = [
     ("__ptr_write", "ptr_write_at"),
     ("__copies_bits", "ty_is_copy"),
     ("__uses_cancel", "cold_path"),
-    ("__mutex_trylock", "mutex_try_lock"),
     ("__atomic_cmpxchg", "atomic_cmp_xchg"),
-    ("__rwlock_new", "rw_lock_new"),
-    ("__rwlock_read", "rw_lock_read"),
-    ("__rwlock_write", "rw_lock_write"),
-    ("__rwlock_unlock_read", "rw_lock_unlock_read"),
-    ("__rwlock_unlock_write", "rw_lock_unlock_write"),
-    ("__rwlock_free", "rw_lock_free"),
 ]
 
 fn raw_name(name: Str) -> Str {

@@ -1,4 +1,4 @@
-// Atomic numbers, and the locks of std that are made of them.
+// Atomic numbers.
 
 use check.types
 use code.text
@@ -23,43 +23,8 @@ impl Writer {
     pub fn atomic(inout self, w: Whole, name: Str, ty: u32, first: u32, pair: u32) -> Value {
         var args = List[Value].new()
         for i in 0..self.number(w, first - 1) { args.push(self.value(w, self.number(w, first + i))) }
-        if name == "__rwlock_new" { return self.call(I64, "@__ks_rwlock_new", "") }
-        if name.starts_with("__rwlock") || name.starts_with("__futex_wake") {
-            self.body.write_format(f"  call void @__ks_{name[checked 2..]}(i64 {args[checked 0]})\n")
-            return text.POISON
-        }
         if name == "__atomic_fence" { return self.by_order(w, name, ty, NONE, args[checked 0], args) }
         let at = self.convert("inttoptr", I64, args[checked 0], PTR)
-        if name == "__futex_wait" {
-            self.body.write_format(f"  call void @__ks_futex_wait(ptr {at}, i32 {args[checked 1]})\n")
-            return text.POISON
-        }
-        if name == "__mutex_unlock" {
-            let old = self.register()
-            self.body.write_format(f"  {old} = atomicrmw xchg ptr {at}, i32 0 release, align 4\n")
-            let has_others = self.two("icmp eq", I32, old, text.int(2))
-            let (wake, behind) = (self.new_label(), self.new_label())
-            self.branch(has_others, wake, behind)
-            self.begin(wake)
-            self.body.write_format(f"  call void @__ks_mutex_wake(ptr {at})\n")
-            self.go(behind)
-            self.begin(behind)
-            return text.POISON
-        }
-        if name == "__mutex_lock" || name == "__mutex_trylock" {
-            let tried = self.register()
-            self.body.write_format(f"  {tried} = cmpxchg ptr {at}, i32 0, i32 1 acquire monotonic, align 4\n")
-            let is_mine = self.register()
-            self.body.write_format(f"  {is_mine} = extractvalue {{ i32, i1 }} {tried}, 1\n")
-            if name == "__mutex_trylock" { return is_mine }
-            let (slow, behind) = (self.new_label(), self.new_label())
-            self.branch(is_mine, behind, slow)
-            self.begin(slow)
-            self.body.write_format(f"  call void @__ks_mutex_lock_contended(ptr {at})\n")
-            self.go(behind)
-            self.begin(behind)
-            return text.POISON
-        }
         let order = args[checked if name == "__atomic_load" { 1 } else if name == "__atomic_cmpxchg" { 3 } else { 2 }]
         args[checked 0] = at
         self.by_order(w, name, ty, pair, order, args)

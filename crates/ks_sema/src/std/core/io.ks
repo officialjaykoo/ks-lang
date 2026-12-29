@@ -61,6 +61,62 @@ fn __io_write_file(path: Str, data: Slice[u8]) -> Result[(), IoError] {
     result
 }
 
+// --- Standard output and error ---
+
+/// The most bytes that a console gets at once: it may not take all of a longer text.
+fn __io_console_size() -> usize { 4096usize }
+
+@noinline
+fn __io_print(text: Str) { __io_put(__str_raw_ptr(text), text.byte_len()) }
+
+/// A line gets its end before it is written if it is short: that is faster than two calls, and a console gets it in one piece.
+@noinline
+fn __io_println(text: Str) {
+    let (from, count) = (__str_raw_ptr(text), text.byte_len())
+    if count < 256usize {
+        var line: Array[u8, 256] = Array.filled(0u8)
+        let to = ptr_of(&line).cast[u8]()
+        __ptr_copy_nonoverlapping[u8](from, to, count)
+        __ptr_write[u8](to, count, 10u8)
+        __io_put(to, count + 1usize)
+        return
+    }
+    // No other thread may write between a line and its end.
+    let out = __io_stdout()
+    __io_lock(out)
+    __io_put(from, count)
+    __io_put(__str_raw_ptr("\n"), 1usize)
+    __io_unlock(out)
+}
+
+fn __io_put(from: *u8, count: usize) {
+    let out = __io_stdout()
+    if count <= __io_console_size() && __io_is_console() {
+        // It has no buffer, and `fwrite` makes two system calls.
+        __io_lock(out)
+        let _ = unsafe { fflush(out) }
+        let _ = __io_write_fd(1i32, from, count)
+        __io_unlock(out)
+        return
+    }
+    let _ = unsafe { fwrite(from, 1usize, count, out) }
+}
+
+@noinline
+fn __io_eprint(text: Str) {
+    var from = __str_raw_ptr(text)
+    var left = text.byte_len()
+    while left > 0usize {
+        let part = if left < 0x40000000usize { left } else { 0x40000000usize }
+        let n = __io_write_fd(2i32, from, part)
+        if n <= 0 {
+            return
+        }
+        from = __ptr_offset[u8](from, n.wrapping_to_usize())
+        left -= n.wrapping_to_usize()
+    }
+}
+
 // --- Standard input ---
 // One buffer for the whole program, in memory that is there from the start: `pos` and `len` (the
 // bytes from `pos` to `len` are not read yet), a lock at byte 64, and the bytes at 128. It is not the

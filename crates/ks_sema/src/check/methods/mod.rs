@@ -328,16 +328,6 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                             Ty::Unit,
                         )
                     }
-                    "__io_print" if self.mod_id == PRELUDE_MOD => (
-                        HirCallee::Builtin(Builtin::IoPrint),
-                        vec![(ParamConv::Let, Ty::Str)],
-                        Ty::Unit,
-                    ),
-                    "__io_println" if self.mod_id == PRELUDE_MOD => (
-                        HirCallee::Builtin(Builtin::IoPrintln),
-                        vec![(ParamConv::Let, Ty::Str)],
-                        Ty::Unit,
-                    ),
                     VARIANT_OF => {
                         let ty = self.subst["Self"].clone();
                         (HirCallee::Builtin(Builtin::VariantOf(ty.clone())), vec![(ParamConv::Let, ty)], Ty::I32)
