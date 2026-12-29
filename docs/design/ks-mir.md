@@ -145,7 +145,7 @@ What stopped sema at 1.7 to 1.9 times with 6 threads was one thread that took ov
 
 So that the form does not change again, this is all that it reads in Rust, and where it is here:
 - for each access why it has no check, whether that proof is *deep* (LLVM does not see it by itself, so for an array the compare stays: LLVM takes from it how often a loop can run) and whether a divisor is positive: two bits;
-- loops where two indices meet (`meeting_loops`): the most rounds;
+- loops where two indices meet (`meeting_loops`): the most rounds. Here that is a compare in the unit (`finish/meets.ks`);
 - `noalias`, `readonly` and lists that stay apart, for each instance;
 - `@fast_math` for each instruction; cold targets of a switch; `noinline`, cold, `@export`, `@multiversion` on functions;
 - which arithmetic may wrap; places for stops and debug info, as nodes; names of locals;
@@ -248,6 +248,15 @@ What it cannot see, because both sides share it: what an instruction does to the
 
 **Time:** 89.5 ms for 7,601 functions on one thread, 3.11 x Rust; with the check 103.4 ms (15% more). 70% of it is `solve`, spread over all blocks.
 
+**After job 23:** `run.py speed` runs all 28 benchmarks with the functions of KS and of Rust through the same codegen: one thread, first fast core, in turns, 15 s of pause in front of each, 10 rounds (30 for `spectral-norm` and `json`). All outputs are the same. x-times Rust:
+
+| 1.00 or more | Below 1.00 |
+|---|---|
+| graph-bfs 1.030, graph-bfs-dir 1.030, fannkuch-simd 1.028, par-sort-duplicates 1.019, matmul 1.009, aliasing-kernel-prefetch 1.008, matmul-packed 1.004, binary-trees 1.003, nbody-simd 1.003, par-sort 1.003, arc-contention 1.002, struct-buffers 1.001, mandelbrot 1.001, particles 1.001 | fannkuch-redux 0.974, fasta-revcomp-simd 0.985, aliasing-kernel 0.991 (noisy), spectral-norm-simd 0.994, par-sort-sorted 0.994, float-reduce 0.994, thread-contention 0.995, json 0.997, channel 0.997, spectral-norm 0.998, nbody 0.998, k-nucleotide 0.998, fasta-revcomp 0.999, par-sort-nearly-sorted 0.999 |
+
+- `fannkuch-redux` was 0.899 in the race: `finish` did not say how often a loop runs whose two indices meet, so LLVM did not unroll it. `finish/meets.ks` writes that as a compare in MIR (`Less`, `Switch`, `Stop`), so codegen needs no rule of its own for it. The 0.974 is from after that, with 20 rounds. The hot loops are now the same instructions, at another place in a cache line: moved to where those of Rust are, they come to 0.993.
+- As in Rust, `var (lo, hi) = (0, k)` and an index that says `checked` are not seen by that rule.
+
 **After job 22:** 1 and 6 threads give the same bytes: units, summaries, proofs, errors, also after edits (`run.py threads`, which has a second program that starts the threads for a few functions too). `run.py race` counts all that KS needs between sema and codegen, with its check of proofs, against `lower_and_verify` of Rust. Medians of 21, one run:
 
 | Program | Threads | KS | Rust | x-times Rust | Without the verifier of Rust |
@@ -323,7 +332,7 @@ To know before jobs 21 to 23:
 - `bench/mir/run.py compare` cuts its group "race errors" out of all programs under `bench`, so its counts move when a file is added there.
 - The columns of an `@soa` list in a field are not told apart, as no program could show a mistake yet. `imgproc` may gain from it once codegen is there.
 - Rust copies a loop in `check_loans__Loans__find_kept` and KS does not: there the checks are in blocks that leave the loop, so a copy gains nothing.
-- Rules of `Lanes` that can be broken without a program showing it: an upper bound that is one too small, what is learned when the loop is over, and the signed check of the start.
+- Rules of `Lanes`: what is learned when the loop is over is guarded by `prove_loop_lanes.ks`, and an upper bound that is two too small by `prove_loop_lanes_start.ks`. One that is one too small says `i <= end - 2` in the main loop, where the stride says `i <= end - n` with `n` of 2 or more, and nothing else reads that place: no program can show it. The check of the sign only holds back a fact that is true, and the way out of the main loop says the same.
 
 To know before jobs 17 to 20:
 - A `Check` that is proven stays in the code. Its goal, of the kind `Check`, says that it goes away: Rust turns it into a `Goto` and solves again, KS solves once. Job 17 or `seal` has to remove it.

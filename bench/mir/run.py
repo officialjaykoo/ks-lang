@@ -9,6 +9,7 @@
                                         Rust code generation, and compares what they print. Those of KS are made with and without the facts of `alias.ks`
     python bench/mir/run.py errors      the errors that need MIR (E0046, E0048, E0058 to E0060), and the text for each check that is left
     python bench/mir/run.py bench NAME… seconds of the programs in `BENCHES` with the functions of KS and with those of Rust, on one thread
+    python bench/mir/run.py speed       the same for all programs of `bench/run.ps1`, pinned, with pauses, 10 rounds each
     python bench/mir/run.py base NAME…  the same, and what the base cases of recursions are worth, in MIR and as a pass of LLVM
     python bench/mir/run.py edits       changes programs one step after the other, and compares all that comes out with what a check from the start gives: the
                                         cases of `edit_cases.py`, other small programs, and `new.ks` with all of `compiler/`
@@ -26,6 +27,7 @@ Inputs and helpers are those of `bench/sema/run.py`, and all output goes to `ben
 one that nothing uses. The summaries of functions are compared with what the passes of Rust know; `mir-summaries.txt` has what differs. `compiler/mir/same_unit.ks` compares each function that shares its code with the one that KS makes for it alone.
 """
 import glob
+import hashlib
 import os
 import random
 import re
@@ -34,7 +36,7 @@ import sys
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from statistics import mean, median, stdev
-from time import perf_counter
+from time import perf_counter, sleep
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), 'parser'))
@@ -248,6 +250,27 @@ BENCHES = {
     'graph-bfs': ('bench/graph-bfs/ks/graph-bfs.ks', ['1500000', '10']),
     'json': ('bench/json/ks/json.ks', ['bench/json/input_500k.json', '10']),
     'binary-trees': ('bench/binary-trees/ks/binary-trees.ks', ['20']),
+    'nbody': ('bench/nbody/ks/nbody.ks', ['50000000']),
+    'nbody-simd': ('bench/nbody/ks/nbody-simd.ks', ['50000000']),
+    'spectral-norm-simd': ('bench/spectral-norm/ks/spectral-norm-simd.ks', ['5500', '1']),
+    'fannkuch-redux': ('bench/fannkuch-redux/ks/fannkuch-redux.ks', ['11']),
+    'fannkuch-simd': ('bench/fannkuch-redux/ks/fannkuch-simd.ks', ['11']),
+    'k-nucleotide': ('bench/k-nucleotide/ks/k-nucleotide.ks', ['bench/k-nucleotide/input_25m.fasta']),
+    'fasta-revcomp': ('bench/fasta-revcomp/ks/fasta-revcomp.ks', ['25000000']),
+    'fasta-revcomp-simd': ('bench/fasta-revcomp/ks/fasta-revcomp-simd.ks', ['25000000']),
+    'mandelbrot': ('bench/mandelbrot/ks/mandelbrot.ks', ['16000', '1']),
+    'matmul-packed': ('bench/matmul/ks/matmul-packed.ks', ['2048']),
+    'par-sort': ('bench/par-sort/ks/par-sort.ks', ['60000000']),
+    'par-sort-sorted': ('bench/par-sort/ks/par-sort-data.ks', ['120000000', 'sorted']),
+    'par-sort-nearly-sorted': ('bench/par-sort/ks/par-sort-data.ks', ['60000000', 'nearly-sorted']),
+    'par-sort-duplicates': ('bench/par-sort/ks/par-sort-data.ks', ['120000000', 'duplicates']),
+    'graph-bfs-dir': ('bench/graph-bfs/ks/graph-bfs-dir.ks', ['1500000', '10']),
+    'aliasing-kernel-prefetch': ('bench/aliasing-kernel/ks/aliasing-kernel-prefetch.ks', ['125']),
+    'thread-contention': ('bench/thread-contention/ks/thread-contention.ks', ['15000000', '1']),
+    'arc-contention': ('bench/arc-contention/ks/arc-contention.ks', ['150000000', '1']),
+    'channel': ('bench/channel/ks/channel.ks', ['60000000', '1']),
+    'float-reduce': ('bench/float-reduce/ks/float-reduce.ks', ['131072', '16000', '1']),
+    'particles': ('bench/particles/ks/particles.ks', ['2000000', '250']),
     # Recursions of other shapes.
     'fib': ('bench/mir/speed/trees.ks', ['fib', '42', '1']),
     'hanoi': ('bench/mir/speed/trees.ks', ['hanoi', '28', '1']),
@@ -266,7 +289,8 @@ WAYS = {'KS': 'peel', 'Rust': None}
 BASE_WAYS = {**WAYS, 'KS without the pass': 'peel', 'KS with only the pass': 'lower', 'KS with neither': 'lower'}
 
 
-def bench(names, rounds=7, ways=WAYS):
+def make_benches(names, ways):
+    """The folder with the programs of each way."""
     build()
     pack = parser.pack_file('mir-bench', parser.read_all(sorted({BENCHES[n][0] for n in names})))
     texts = {}
@@ -284,11 +308,19 @@ def bench(names, rounds=7, ways=WAYS):
         return folder
 
     with ThreadPoolExecutor(3) as pool:
-        folders = dict(zip(ways, pool.map(make, ways)))
+        return dict(zip(ways, pool.map(make, ways)))
+
+
+def exe_of(path):
+    return path.replace('/', '-').replace('.', '-') + '.exe'
+
+
+def bench(names, rounds=7, ways=WAYS):
+    folders = make_benches(names, ways)
     env = {**os.environ, 'KS_THREADS': '1'}
     for name in names:
         path, args = BENCHES[name]
-        exe = path.replace('/', '-').replace('.', '-') + '.exe'
+        exe = exe_of(path)
         times, outputs = {way: [] for way in ways}, set()
         for i in range(rounds + 1):
             for way in list(ways) if i % 2 else reversed(list(ways)):
@@ -397,6 +429,40 @@ def alter():
         out.write('\n'.join(line for line in lines if line.startswith('not caught')))
 
 
+SHAPES = ('fib', 'hanoi', 'tree-build', 'tree-sum', 'tree-depth', 'tree-collect', 'tree-four', 'tree-term')
+
+
+def speed(warm=3, rounds=10, more=(('spectral-norm', 30), ('json', 30)), pause=15):
+    """All benchmarks as in `bench/run.ps1`: on the first fast core, in turns, with a pause to cool in front of each."""
+    import ctypes
+    names = [n for n in BENCHES if n not in SHAPES]
+    counts = {n: dict(more).get(n, rounds) for n in names}
+    folders = make_benches(names, WAYS)
+    print(f'{len(names)} benchmarks, {sum((warm + n) * 2 for n in counts.values())} runs, {sum(counts.values()) * 2} of them measured', flush=True)
+    kernel = ctypes.windll.kernel32
+    kernel.GetCurrentProcess.restype = ctypes.c_void_p
+    assert kernel.SetProcessAffinityMask(ctypes.c_void_p(kernel.GetCurrentProcess()), ctypes.c_size_t(3))
+    env = {**os.environ, 'KS_THREADS': '1'}
+    for name in names:
+        sleep(pause)
+        path, args = BENCHES[name]
+        times, outputs = {way: [] for way in WAYS}, {}
+        for i in range(warm + counts[name]):
+            for way in list(WAYS) if i % 2 else reversed(list(WAYS)):
+                command = [os.path.join(folders[way], exe_of(path)), *args]
+                if i == 0:
+                    outputs[way] = hashlib.sha256(subprocess.run(command, capture_output=True, env=env, check=True).stdout).hexdigest()
+                    continue
+                start = perf_counter()
+                subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env, check=True)
+                if i >= warm:
+                    times[way].append(perf_counter() - start)
+        ks, of_rust = times['KS'], times['Rust']
+        spread = [stdev(t) / mean(t) for t in (ks, of_rust)]
+        print(f'{name}: {median(of_rust) / median(ks):.3f} x Rust, best {min(of_rust) / min(ks):.3f}; KS {median(ks):.3f} s, Rust {median(of_rust):.3f} s, sigma {spread[0]:.1%} and {spread[1]:.1%}, {len(ks)} rounds'
+              + (', noisy' if max(spread) > 0.05 else '') + ('' if len(set(outputs.values())) == 1 else ', ANOTHER OUTPUT'), flush=True)
+
+
 PARTS = ('drop functions', 'types', 'lowering', 'summaries', 'proofs and copies', 'errors and waits')
 
 
@@ -468,7 +534,7 @@ def show(c):
 
 
 if __name__ == '__main__':
-    commands = {'compare': compare, 'programs': programs, 'errors': errors, 'alter': alter, 'edits': edits, 'threads': threads, 'race': race, 'time': time}
+    commands = {'compare': compare, 'programs': programs, 'errors': errors, 'alter': alter, 'edits': edits, 'threads': threads, 'race': race, 'speed': speed, 'time': time}
     if len(sys.argv) > 2 and sys.argv[1] in ('bench', 'base') and all(n in BENCHES for n in sys.argv[2:]):
         bench(sys.argv[2:], ways=BASE_WAYS if sys.argv[1] == 'base' else WAYS)
         sys.exit()

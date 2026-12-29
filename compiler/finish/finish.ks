@@ -14,6 +14,7 @@ use finish.base_cases.BaseCases
 use finish.copies.Copies
 use finish.draft.Draft
 use finish.marks
+use finish.meets
 use finish.regions.Regions
 use mir.form.Lists
 use mir.form.Unit
@@ -63,7 +64,10 @@ impl Finisher {
         if !has_marks && !has_copies && !has_regions { return u }
         self.is_new = true
         self.draft.start(m, u)
-        if has_marks { marks.write(p, m, u, prover, &self.draft) }
+        if has_marks {
+            marks.write(p, m, u, prover, &self.draft)
+            if !has_copies { meets.write(p, m, u, &prover, &self.draft) }
+        }
         if has_copies {
             self.copies.write(m, u, prover, &self.draft)
             self.copied = self.copies.made.len()
@@ -74,7 +78,10 @@ impl Finisher {
             prover.prove_copy(p, src, to, units, copy, number, s, all)
             prover.check_unit(p, to, copy, s)
             self.draft.start(to, copy)
-            if prover.wrongs.is_empty() { marks.write(p, to, copy, prover, &self.draft) }
+            if prover.wrongs.is_empty() {
+                marks.write(p, to, copy, prover, &self.draft)
+                meets.write(p, to, copy, &prover, &self.draft)
+            }
         }
         if has_regions {
             let _ = self.regions.write(p, s, number, &self.draft)
