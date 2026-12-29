@@ -381,6 +381,12 @@ fn main() {}
         assert_eq!(lists.len(), 2);
         assert!(errors_after("trade", &|f| f.body.exclusive_lists = lists.clone()).contains("is not separate"));
         assert_eq!(errors_after("keep", &|f| drop(f.body.exclusive_lists.pop())), "");
+        // The claim that `trade` does not trade, on which its callers rely.
+        let mut mir = lower_src(src);
+        let trade = mir.functions.iter().position(|f| f.name == "trade").expect("present");
+        mir.trades[trade].fill(false);
+        let errors = verify_module(&mir).expect_err("a wrong claim");
+        assert!(errors.iter().any(|e| e.fn_name == "trade" && e.message.contains("may trade its buffer")));
     }
 
     #[test]

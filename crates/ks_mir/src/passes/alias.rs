@@ -1,10 +1,13 @@
 //! Facts about memory that optimizations need: which parameters no other pointer reaches, which
 //! are never written, and which `List` buffers stay apart for the whole function.
 
-use ks_sema::{LangItem, Ty, TyTables};
+use std::collections::HashMap;
+
+use ks_sema::{parallel, LangItem, Ty, TyTables};
 use ks_syntax::ParamConv;
 
 use crate::ir::*;
+use crate::lower::GRAIN;
 use crate::passes::soa::type_after;
 
 /// `(noalias, readonly)` for each parameter.
@@ -292,15 +295,48 @@ struct Moves {
 struct Scan<'a> {
     tables: TyTables<'a>,
     lists: &'a [ExclusiveList],
-    trades: &'a Trades,
     moves: Vec<Moves>,
+    asks: Vec<Ask>,
+    /// The answers of `ty_reaches`: a function often passes the same large struct again and again.
+    reached: HashMap<(usize, Ty), bool>,
+    /// For a struct and a list in it: whether another field can reach that list too.
+    siblings: HashMap<(usize, usize), bool>,
+}
+
+/// The buffer of `list` may be exchanged if function `callee` trades buffers in its parameter `param`.
+struct Ask {
+    list: usize,
+    callee: usize,
+    param: usize,
 }
 
 /// For each function and parameter: the function may move a list buffer between the fields of the
 /// parameter, or between them and anything else.
-type Trades = Vec<Vec<bool>>;
+pub type Trades = Vec<Vec<bool>>;
 
 impl Scan<'_> {
+    /// Whether a value of type `ty` can hold or reach `list`.
+    fn reaches(&mut self, ty: &Ty, list: usize) -> bool {
+        // Those of one type have the same answers.
+        let first = self.lists.iter().position(|l| l.ty == self.lists[list].ty).expect("it is one of them");
+        if let Some(&known) = self.reached.get(&(first, ty.clone())) {
+            return known;
+        }
+        let found = ty_reaches(ty, &self.lists[list].ty, self.tables);
+        self.reached.insert((first, ty.clone()), found);
+        found
+    }
+
+    fn has_sibling(&mut self, sid: usize, list: usize) -> bool {
+        if let Some(&known) = self.siblings.get(&(sid, list)) {
+            return known;
+        }
+        let fields = &self.tables.structs[sid].fields;
+        let found = fields.iter().filter(|(_, t)| self.reaches(t, list)).count() > 1;
+        self.siblings.insert((sid, list), found);
+        found
+    }
+
     /// The lists whose header is `place` or lies in it.
     fn covered(&self, place: &Place) -> Vec<usize> {
         let covers = |l: &ExclusiveList| {
@@ -444,6 +480,11 @@ impl Scan<'_> {
         }
     }
 
+    fn trade(&mut self, list: usize) {
+        self.moves[list].leaves = true;
+        self.moves[list].enters = true;
+    }
+
     fn call(&mut self, callee: &MirCallee, args: &[MirArg], destination: Option<&Place>) {
         self.callee(callee);
         for (i, a) in args.iter().enumerate() {
@@ -457,31 +498,25 @@ impl Scan<'_> {
                 MirArg::Operand(Operand::Copy(_) | Operand::Const(_)) => continue,
             };
             for l in self.covered(place) {
-                let ty = &self.lists[l].ty;
-                let reaches = |t: &Ty| ty_reaches(t, ty, self.tables);
                 // The callee can exchange the buffer with anything of the same type it reaches.
                 let others = args.iter().enumerate().any(|(j, b)| {
                     j != i
                         && match b {
-                            MirArg::Inout(p) => reaches(&p.ty),
-                            MirArg::Operand(Operand::Copy(p) | Operand::Move(p)) => reaches(&p.ty),
+                            MirArg::Inout(p) | MirArg::Operand(Operand::Copy(p) | Operand::Move(p)) => self.reaches(&p.ty, l),
                             MirArg::Operand(Operand::Const(_)) => false,
                         }
                 });
-                let trades = match callee {
-                    MirCallee::Fn(f) => self.trades[*f][i],
-                    _ => true,
-                };
-                let siblings = match (&place.ty, self.lists[l].root.part) {
-                    (Ty::Struct(sid), ListPart::Field(_)) if trades && place.projection.is_empty() => {
-                        let fields = &self.tables.structs[*sid].fields;
-                        fields.iter().filter(|(_, t)| reaches(t)).count() > 1
+                if others || destination.is_some_and(|d| self.reaches(&d.ty, l)) {
+                    self.trade(l);
+                    continue;
+                }
+                // Or with another field, if it gets the whole struct.
+                let (Ty::Struct(sid), ListPart::Field(_)) = (&place.ty, self.lists[l].root.part) else { continue };
+                if place.projection.is_empty() && self.has_sibling(*sid, l) {
+                    match callee {
+                        MirCallee::Fn(f) => self.asks.push(Ask { list: l, callee: *f, param: i }),
+                        _ => self.trade(l),
                     }
-                    _ => false,
-                };
-                if others || siblings || destination.is_some_and(|d| reaches(&d.ty)) {
-                    self.moves[l].leaves = true;
-                    self.moves[l].enters = true;
                 }
             }
         }
@@ -491,8 +526,12 @@ impl Scan<'_> {
     }
 }
 
-fn scan(lists: &[ExclusiveList], body: &MirBody, trades: &Trades, tables: TyTables<'_>) -> Vec<Moves> {
-    let mut scan = Scan { tables, lists, trades, moves: vec![Moves::default(); lists.len()] };
+/// What `body` does with `lists` itself, and what depends on its callees.
+fn scan(lists: &[ExclusiveList], body: &MirBody, tables: TyTables<'_>) -> (Vec<Moves>, Vec<Ask>) {
+    let mut scan = Scan { tables, lists, moves: vec![Moves::default(); lists.len()], asks: Vec::new(), reached: HashMap::new(), siblings: HashMap::new() };
+    if lists.is_empty() {
+        return (scan.moves, scan.asks);
+    }
     for bb in &body.blocks {
         for s in &bb.statements {
             scan.statement(&s.kind);
@@ -512,7 +551,7 @@ fn scan(lists: &[ExclusiveList], body: &MirBody, trades: &Trades, tables: TyTabl
             | None => {}
         }
     }
-    scan.moves
+    (scan.moves, scan.asks)
 }
 
 /// Of `lists`, those whose buffers no other list of the result can reach at any point of the body.
@@ -537,35 +576,64 @@ fn separate(lists: &[ExclusiveList], moves: &[Moves]) -> Vec<ExclusiveList> {
     kept
 }
 
-/// The `exclusive_lists` of every function. A function that passes a whole struct on depends on what
-/// the callee does with it, so this starts from "no function trades buffers" and repeats until
-/// nothing changes.
-pub fn exclusive_lists(fns: &[MirFn], tables: TyTables<'_>) -> Vec<Vec<ExclusiveList>> {
-    let candidates: Vec<Vec<ExclusiveList>> = fns.iter().map(|f| list_candidates(f, tables)).collect();
-    // Without candidates, nothing is known about the parameters of a function.
-    let mut trades: Trades =
-        fns.iter().zip(&candidates).map(|(f, c)| vec![c.is_empty(); f.params.len()]).collect();
-    let mut found = vec![Vec::new(); fns.len()];
-    loop {
-        let mut changed = false;
-        for (f, lists) in candidates.iter().enumerate() {
-            let body = &fns[f].body;
-            if lists.is_empty() {
-                continue;
-            }
-            let moves = scan(lists, body, &trades, tables);
-            for (l, m) in lists.iter().zip(&moves) {
-                let param = body.params.iter().position(|&p| p == l.root.local);
-                let known = &mut trades[f][param.expect("a list root is a parameter")];
-                if (m.leaves || m.enters) && !*known {
-                    *known = true;
-                    changed = true;
-                }
-            }
-            found[f] = separate(lists, &moves);
+/// The number of the parameter with this list.
+fn param_of(body: &MirBody, list: &ExclusiveList) -> usize {
+    body.params.iter().position(|&p| p == list.root.local).expect("a list root is a parameter")
+}
+
+/// The `exclusive_lists` of every function, and which functions trade buffers. A function that passes
+/// a whole struct on depends on what the callee does with it. So each body is read once, and what a
+/// function turns out to do goes to its callers, until nothing changes.
+pub fn exclusive_lists(fns: &[MirFn], tables: TyTables<'_>) -> (Vec<Vec<ExclusiveList>>, Trades) {
+    let mut all = parallel::map(fns.len(), GRAIN, |f| {
+        let lists = list_candidates(&fns[f], tables);
+        let (moves, asks) = scan(&lists, &fns[f].body, tables);
+        (lists, moves, asks)
+    });
+    let mut trades: Trades = fns.iter().map(|f| vec![false; f.params.len()]).collect();
+    let mut askers: HashMap<(usize, usize), Vec<(usize, usize)>> = HashMap::new();
+    let mut new = Vec::new();
+    for (f, (lists, moves, asks)) in all.iter().enumerate() {
+        for a in asks {
+            askers.entry((a.callee, a.param)).or_default().push((f, a.list));
         }
-        if !changed {
-            return found;
+        if lists.is_empty() {
+            // Nothing is known about its parameters.
+            new.extend((0..fns[f].params.len()).map(|p| (f, p)));
+        }
+        new.extend(lists.iter().zip(moves).filter(|(_, m)| m.leaves || m.enters).map(|(l, _)| (f, param_of(&fns[f].body, l))));
+    }
+    while let Some((f, p)) = new.pop() {
+        if std::mem::replace(&mut trades[f][p], true) {
+            continue;
+        }
+        for &(caller, list) in askers.get(&(f, p)).into_iter().flatten() {
+            let (lists, moves, _) = &mut all[caller];
+            (moves[list].leaves, moves[list].enters) = (true, true);
+            new.push((caller, param_of(&fns[caller].body, &lists[list])));
         }
     }
+    (all.iter().map(|(lists, moves, _)| separate(lists, moves)).collect(), trades)
+}
+
+/// What is wrong with the `exclusive_lists` of function `f`, if `trades` is right about all others.
+/// If this finds nothing in any function, then `trades` is right about each of them: no function does
+/// more than it says, whatever way it was found.
+pub fn check_lists(fns: &[MirFn], f: usize, trades: &Trades, tables: TyTables<'_>) -> Vec<String> {
+    let body = &fns[f].body;
+    let lists = list_candidates(&fns[f], tables);
+    if lists.is_empty() {
+        let is_said = body.exclusive_lists.is_empty() && trades[f].iter().all(|t| *t);
+        return if is_said { Vec::new() } else { vec!["nothing is known about the lists in its parameters".into()] };
+    }
+    let (mut moves, asks) = scan(&lists, body, tables);
+    for a in asks.iter().filter(|a| trades[a.callee][a.param]) {
+        (moves[a.list].leaves, moves[a.list].enters) = (true, true);
+    }
+    let moved = lists.iter().zip(&moves).filter(|(l, m)| (m.leaves || m.enters) && !trades[f][param_of(body, l)]);
+    let mut wrong: Vec<String> = moved.map(|(l, _)| format!("list `{:?}` may trade its buffer", l.root)).collect();
+    // Some of the lists that stay apart also stay apart from each other.
+    let apart = separate(&lists, &moves);
+    wrong.extend(body.exclusive_lists.iter().filter(|l| !apart.contains(l)).map(|l| format!("list `{:?}` is not separate", l.root)));
+    wrong
 }

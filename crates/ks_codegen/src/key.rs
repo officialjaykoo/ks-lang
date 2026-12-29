@@ -86,10 +86,10 @@ pub(crate) fn key(build: &Build<'_>, machine: &(String, String), compiler: &Id, 
         source_files.iter().for_each(|(path, _)| path.hash(&mut k));
     }
 
-    // `len_fns`, `len_effects`, `bit_ops` and `requires` are for the prover, and `link_libs` for the linker.
+    // `len_fns`, `len_effects`, `bit_ops`, `requires` and `trades` are for the prover and its check, and `link_libs` for the linker.
     let MirModule {
         functions, structs: _, enums: _, closures: _, struct_drops: _, enum_drops: _, extern_fns, link_libs: _, reference_checks: _,
-        multiversion_fns: _, len_fns: _, len_effects: _, bit_ops: _, requires: _, suspends: _, task_fns, job_fns, cell_fns,
+        multiversion_fns: _, len_fns: _, len_effects: _, bit_ops: _, requires: _, trades: _, suspends: _, task_fns, job_fns, cell_fns,
     } = mir;
     extern_fns.key(&mut k);
     // Every module declares those that C code of the program calls.

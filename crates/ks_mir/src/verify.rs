@@ -58,17 +58,14 @@ pub fn verify_module(module: &MirModule) -> Result<(), Vec<VerifyError>> {
     };
     let kept = lengths::kept(module.functions.iter().map(|f| &f.body), cx);
     let cx = Cx { kept: Some(&kept), ..cx };
-    let lists = alias::exclusive_lists(&module.functions, cx.tables);
     let written = alias::written_params(&module.functions, cx.tables);
     let found = parallel::map(module.functions.len(), GRAIN, |i| {
-        let (f, lists, written) = (&module.functions[i], &lists[i], &written[i]);
+        let (f, written) = (&module.functions[i], &written[i]);
         let mut around = Around::new();
         let mut errors: Vec<VerifyError> = verify_accesses(module, &f.body);
         let unproven = bounds::check(&f.body, &module.functions, cx, &mut around).into_iter().map(|(block, m)| (Some(block), m));
         let params = verify_params(f, written, cx.tables).into_iter().map(|m| (None, m));
-        // Some of the lists that stay apart also stay apart from each other.
-        let joined = f.body.exclusive_lists.iter().filter(|l| !lists.contains(l));
-        let joined = joined.map(|l| (None, format!("list `{:?}` is not separate", l.root)));
+        let joined = alias::check_lists(&module.functions, i, &module.trades, cx.tables).into_iter().map(|m| (None, m));
         errors.extend(unproven.chain(params).chain(joined).map(|(block, message)| VerifyError {
             fn_name: f.name.clone(),
             block,

@@ -48,6 +48,9 @@ pub struct MirModule {
     pub bit_ops: HashMap<usize, BinOp>,
     /// What each function asks of its callers.
     pub requires: HashMap<usize, Vec<HirRequires>>,
+    /// See `alias::exclusive_lists`: for each function and parameter, whether it may exchange the buffers
+    /// of lists in it.
+    pub trades: Vec<Vec<bool>>,
     /// The functions that may wait without blocking their thread.
     pub suspends: Suspends,
     /// See `HirModule::task_fns`.

@@ -177,7 +177,7 @@ pub fn lower_module(hir: &HirModule) -> Result<MirModule, MirError> {
             f.params[p].readonly = readonly;
         }
     }
-    let lists = alias::exclusive_lists(&functions, hir.tables());
+    let (lists, trades) = alias::exclusive_lists(&functions, hir.tables());
     for (f, lists) in functions.iter_mut().zip(lists) {
         f.body.exclusive_lists = lists;
     }
@@ -196,6 +196,7 @@ pub fn lower_module(hir: &HirModule) -> Result<MirModule, MirError> {
         requires: hir.requires.clone(),
         len_effects: hir.len_effects.clone(),
         bit_ops: hir.bit_ops.clone(),
+        trades,
         suspends: Default::default(),
         task_fns: hir.task_fns,
         job_fns: hir.job_fns,
