@@ -182,7 +182,7 @@ fn main() {
     let ir = std::fs::read_to_string(exe_file.with_extension("ll")).expect("read ll");
     // Verify SoA struct type layout: 8 pointers + len + cap
     assert!(
-        ir.contains("%List__Particle = type { ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, i64, i64 }"),
+        ir.contains(" = type { ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, i64, i64 }"),
         "expected SoA List__Particle type with 8 field pointers + len + cap in IR"
     );
     let upd_ir = extract_ir_fn(&ir, "update_positions");

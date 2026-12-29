@@ -112,6 +112,10 @@ pub fn each(one: Word, value: Value) -> Value {
     Value(kind: if value.kind == ValueKind.Float { ValueKind.EachFloat } else { ValueKind.Each }, low: value.low, high: one.number.to_u64())
 }
 
+// Parameters that no function in the source has: the memory for the result, and the place of the caller of one that waits.
+pub comptime let RESULT_MEMORY: u32 = 0xFFFF_FFFE
+pub comptime let CALLER: u32 = 0xFFFF_FFFF
+
 // The number that has these bits in an integer of `bits`.
 pub fn from_bits(all: u128, bits: u32) -> Value {
     let free = (128 - bits).to_u128()
@@ -123,7 +127,7 @@ impl Show for Value {
     fn show(self, inout buf: String) {
         match self.kind {
             ValueKind.Register => buf.write_format(f"%{self.low}"),
-            ValueKind.Param => buf.write_format(f"%a{self.low}"),
+            ValueKind.Param => if self.low == RESULT_MEMORY.to_u64() { buf.push_str("%result") } else if self.low == CALLER.to_u64() { buf.push_str("%caller") } else { buf.write_format(f"%a{self.low}") },
             ValueKind.Local => buf.write_format(f"%l{self.low}"),
             ValueKind.Temp => buf.write_format(f"%m{self.low}"),
             ValueKind.Inside => buf.write_format(f"%h{self.low}"),

@@ -215,7 +215,7 @@ impl Writer {
         if w.plan(unit).result == NONE || word == text.VOID && !head.gives_memory { self.body.push_str("  ret void\n") } else {
             let from = self.behind(frame, w.plan(unit).result)
             if head.gives_memory {
-                self.copy_value(w, result, text.value(ValueKind.Param, writer.RESULT_MEMORY), from)
+                self.copy_value(w, result, text.value(ValueKind.Param, text.RESULT_MEMORY), from)
                 self.body.push_str("  ret void\n")
             } else {
                 let made = self.load_result(w, result, from)

@@ -28,6 +28,12 @@ fn rejects(tag: &str, src: &str, code: &str, message: &str) {
     assert!(!ok && text.contains(code) && text.contains(message), "{tag}: {text}");
 }
 
+/// The name that the code of the exported function `name` has: the compiler in KS gives it an alias.
+fn inner_name<'a>(ir: &'a str, name: &'a str) -> &'a str {
+    let line = ir.lines().find_map(|l| l.strip_prefix(&format!("@{name} = alias ptr, ptr @")));
+    line.unwrap_or(name)
+}
+
 #[test]
 fn a_comptime_array_is_a_table_in_read_only_memory() {
     prints("tables", r##"fn table() -> Array[u32, 256] {
@@ -67,7 +73,7 @@ fn main() {
     let src = "comptime let SQ: Array[i64, 6] = [0, 1, 4, 9, 16, 25]\n@export(\"at\")\npub fn at(i: usize) -> i64 { SQ[checked i] }\nfn main() { }\n";
     let (ok, text, ir) = ksc("ir", &["build", "--emit-llvm", "-o", "t.exe"], src);
     assert!(ok, "{text}");
-    let body = ir.split("@at(").nth(1).and_then(|b| b.split("\n}").next()).unwrap_or_default();
+    let body = ir.split(&format!("@{}(", inner_name(&ir, "at"))).nth(1).and_then(|b| b.split("\n}").next()).unwrap_or_default();
     assert!(body.contains("getelementptr") && !body.contains("store"), "{ir}");
     // Of variants without fields too, alone and in a tuple.
     let src = "@derive(Copy, Eq)\nenum Kind { A, B, C }\nfn kinds() -> Array[Kind, 40] {\n    var t: Array[Kind, 40] = Array.filled(Kind.A)\n    t[2] = Kind.B\n    t[5] = Kind.B\n    t\n}\ncomptime let KINDS: Array[Kind, 40] = kinds()\n\
@@ -77,7 +83,7 @@ fn main() {
         let (n, kind) = NUMBERED[checked k]\n    assert(n == 8 && kind == Kind.A)\n}\n";
     let (ok, text, ir) = ksc("enum_ir", &["build", "--emit-llvm", "-o", "t.exe"], src);
     assert!(ok, "{text}");
-    let body = ir.split("@at(").nth(1).and_then(|b| b.split("\n}").next()).unwrap_or_default();
+    let body = ir.split(&format!("@{}(", inner_name(&ir, "at"))).nth(1).and_then(|b| b.split("\n}").next()).unwrap_or_default();
     assert!(body.contains("icmp") && !body.contains("store") && !body.contains("alloca"), "{ir}");
     let (ok, text, _) = ksc("enum_run", &["run"], src);
     assert!(ok, "{text}");

@@ -734,6 +734,12 @@ fn main() {
     );
 }
 
+/// The name that the code of the exported function `name` has: the compiler in KS gives it an alias.
+fn inner_name<'a>(ir: &'a str, name: &'a str) -> &'a str {
+    let line = ir.lines().find_map(|l| l.strip_prefix(&format!("@{name} = alias ptr, ptr @")));
+    line.unwrap_or(name)
+}
+
 #[test]
 fn stage3_alias_provenance_and_scoped_noalias_ir() {
     let dir = std::env::temp_dir().join(format!("ks_s3_alias_ir_{}", std::process::id()));
@@ -871,7 +877,7 @@ fn main() {
 
     // 3. Exported raw-pointer `ks_raw_axpy`: must NOT carry `noalias` on params and MUST
     //    emit a runtime `vector.memcheck` (proving no static exclusivity was assumed).
-    let raw = extract_fn("@ks_raw_axpy(");
+    let raw = extract_fn(&format!("@{}(", inner_name(&ir, "ks_raw_axpy")));
     assert!(!raw.is_empty(), "expected `@ks_raw_axpy` in IR");
     let raw_sig = raw.lines().next().unwrap();
     assert!(

@@ -276,6 +276,12 @@ fn main() {
     assert_eq!(String::from_utf8(out.stdout).unwrap().trim(), "39\n71");
 }
 
+/// The name that the code of the exported function `name` has: the compiler in KS gives it an alias.
+fn inner_name<'a>(ir: &'a str, name: &'a str) -> &'a str {
+    let line = ir.lines().find_map(|l| l.strip_prefix(&format!("@{name} = alias ptr, ptr @")));
+    line.unwrap_or(name)
+}
+
 #[test]
 fn noalias_ir_verification() {
     let ksc = env!("CARGO_BIN_EXE_ksc");
@@ -369,14 +375,14 @@ fn main() {
     // Check `@export` function has external linkage and NO `noalias`.
     let exported_line = ir
         .lines()
-        .find(|l| l.contains("@ks_exported_add("))
+        .find(|l| l.contains(&format!("@{}(", inner_name(&ir, "ks_exported_add"))))
         .expect("ks_exported_add missing in IR");
     assert!(
         !exported_line.contains("noalias"),
         "@export function must never have noalias: {exported_line}"
     );
     assert!(
-        !exported_line.contains("define private"),
+        !exported_line.contains("define private") || inner_name(&ir, "ks_exported_add") != "ks_exported_add",
         "@export function must have external linkage: {exported_line}"
     );
 

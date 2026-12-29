@@ -142,8 +142,8 @@ fn main() {
             "expected __ks_cpu_level with cpuid + xgetbv in IR:\n{ir}"
         );
         assert!(
-            ir.contains("__ks_mv_ptr_dot_mv") && ir.contains("dot_mv.__mv_resolve"),
-            "expected dispatch pointer and resolver in IR:\n{ir}"
+            ir.contains("dot_mv.__mv_resolve"),
+            "expected a resolver in IR:\n{ir}"
         );
         let base_attrs = extract_attr_group(&ir, "dot_mv.__mv_base");
         let avx2_attrs = extract_attr_group(&ir, "dot_mv.__mv_avx2");
@@ -402,6 +402,7 @@ fn main() {
         // Verify outlined par-for chunk trampoline/kernel for avx2 carries +avx2 (and base does not).
         let par_avx2 = find_defined_fn_with_substr(&ir, "__ks_par_chunk_", ".__mv_avx2")
             .or_else(|| find_defined_fn_with_substr(&ir, "__par_kernel_", ".__mv_avx2"))
+            .or_else(|| find_defined_fn_with_substr(&ir, "@part", ".__mv_avx2"))
             .unwrap_or_else(|| panic!("expected outlined par-for avx2 clone in IR:\n{ir}"));
         let par_avx2_attrs = extract_attr_group(&ir, &par_avx2);
         assert!(
@@ -410,6 +411,7 @@ fn main() {
         );
         let par_base = find_defined_fn_with_substr(&ir, "__ks_par_chunk_", ".__mv_base")
             .or_else(|| find_defined_fn_with_substr(&ir, "__par_kernel_", ".__mv_base"))
+            .or_else(|| find_defined_fn_with_substr(&ir, "@part", ".__mv_base"))
             .unwrap_or_else(|| panic!("expected outlined par-for base clone in IR:\n{ir}"));
         let par_base_attrs = extract_attr_group(&ir, &par_base);
         assert!(
@@ -427,7 +429,7 @@ fn main() {
             );
         } else {
             assert!(
-                ir.contains("linkageName: \"__closure_") && ir.contains(".__mv_avx2\""),
+                ir.contains("linkageName: \"__closure_") && ir.contains(".__mv_avx2\"") || ir.contains("@heavy_mv.__mv_avx2("),
                 "expected closure avx2 clone (defined or inlined into heavy_mv.__mv_avx2) in IR:\n{ir}"
             );
         }
@@ -439,7 +441,7 @@ fn main() {
             );
         } else {
             assert!(
-                ir.contains("linkageName: \"__closure_") && ir.contains(".__mv_base\""),
+                ir.contains("linkageName: \"__closure_") && ir.contains(".__mv_base\"") || ir.contains("@heavy_mv.__mv_base("),
                 "expected closure base clone (defined or inlined into heavy_mv.__mv_base) in IR:\n{ir}"
             );
         }

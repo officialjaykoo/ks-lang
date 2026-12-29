@@ -110,3 +110,27 @@ fn with_names(w: Whole, writer: Writer, of: String) -> String {
     }
     made
 }
+
+// Puts the names of the functions that several modules know for `@g` and their 16 digits. Only for reading: two functions can have the same name.
+pub fn with_shared_names(w: Whole, of: String) -> String {
+    var names: Map[String, u32] = Map.new()
+    for unit in 0..w.modules.symbols.len() {
+        if w.modules.symbols[unit] != 0 { let _ = names.insert(f"{w.modules.symbols[unit]:016x}".to_string(), unit.wrapping_to_u32()) }
+    }
+    var made = String.with_capacity(of.byte_len() + of.byte_len() / 4)
+    for (i, part) in of.split("@g").enumerate() {
+        var rest = part
+        if i > 0 {
+            let unit = if part.byte_len() >= 16 { names.get(part[checked ..16].to_string()) } else { None }
+            match unit {
+                Some(found) => {
+                    made.write_format(f"@{w.shown_name(found)}")
+                    rest = part[checked 16..]
+                }
+                None => made.push_str("@g"),
+            }
+        }
+        made.push_str(rest)
+    }
+    made
+}

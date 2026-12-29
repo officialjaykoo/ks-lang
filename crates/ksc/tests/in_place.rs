@@ -252,9 +252,9 @@ fn main() {
     let start = ir.find("@climb(").expect("`climb`");
     let climb = &ir[start..start + ir[start..].find("\n}").expect("its end")];
     // `all` is the result, from its first `?` on, and what a call takes is not copied first.
-    assert!(climb.contains("@tried(ptr %0,"), "`all` is copied:\n{climb}");
+    assert!(climb.contains("@tried(ptr %0,") || climb.contains("@tried(ptr %result,"), "`all` is copied:\n{climb}");
     let joined = climb.lines().find(|l| l.contains("@join(")).expect("a call of `join`");
-    assert_eq!(joined.matches("ptr %0,").count(), 1, "`all` is copied:\n{joined}");
+    assert_eq!(joined.replace("%result", "%0").matches("ptr %0,").count(), 1, "`all` is copied:\n{joined}");
     assert_eq!(climb.matches("= alloca %").count(), 3, "more than what the three calls return:\n{climb}");
 }
 

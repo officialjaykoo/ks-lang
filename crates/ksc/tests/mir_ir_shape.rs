@@ -392,7 +392,7 @@ fn main() {
 "#,
     );
     let pick = ir_fn(&ir, "pick");
-    assert_eq!(pick.matches("@big(ptr %0,").count(), 4, "not all calls write to the result:\n{pick}");
+    assert_eq!(pick.replace("%result", "%0").matches("@big(ptr %0,").count(), 4, "not all calls write to the result:\n{pick}");
     assert!(!pick.contains("alloca %Big"), "a copy on the way:\n{pick}");
 }
 

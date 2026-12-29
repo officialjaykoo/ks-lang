@@ -257,6 +257,7 @@ pub fn make(io: BlockingIo, w: Whole, wanted: Wanted) -> Result[Objects, String]
         texts.sort_by_key(fn(of) => of.0)
         var all = String.new()
         for of in texts { all.push_str(of.1.as_str()) }
+        if count > 1 { all = module.with_shared_names(w, all) }
         if io.write_file(wanted.ir.as_str(), all.as_str()).is_err() {
             remove(made)
             return Err(f"cannot write `{wanted.ir}`".to_string())

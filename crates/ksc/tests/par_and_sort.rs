@@ -300,7 +300,7 @@ fn main() {
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "100000");
 
-    let chunk = ir.split("\ndefine ").find(|f| f.lines().next().unwrap().contains("@__ks_par_chunk_")).expect("a chunk function");
+    let chunk = ir.split("\ndefine ").find(|f| f.lines().next().unwrap().contains("@__ks_par_chunk_") || f.lines().next().unwrap().contains("@part")).expect("a chunk function");
     let chunk = &chunk[..chunk.find("\n}").unwrap()];
     let (_, in_loop) = chunk.split_once(" = phi ").expect("a loop");
     assert!(in_loop.contains("atomicrmw"), "no atomic operation in the loop:\n{chunk}");

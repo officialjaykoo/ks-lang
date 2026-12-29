@@ -52,8 +52,6 @@ type Leaf {
 }
 
 // The numbers of the parameters that no program writes: the memory for the result, and the place of the caller.
-pub comptime let RESULT_MEMORY: u32 = 0xFFFF_FFFE
-pub comptime let CALLER: u32 = 0xFFFF_FFFF
 
 pub type Writer {
     pub text: Text,
@@ -389,7 +387,7 @@ impl Writer {
 
     // The place in the program that code is written for: in std that of the caller, if it is known.
     pub fn stop_place(inout self, w: Whole) -> Value {
-        if w.head(self.unit).has_caller { return text.value(ValueKind.Param, CALLER) }
+        if w.head(self.unit).has_caller { return text.value(ValueKind.Param, text.CALLER) }
         let place = w.stops.place(w, self.unit, self.node)
         text.value(ValueKind.Str, self.text.text(place.as_str()))
     }

@@ -28,9 +28,7 @@ use code.values
 use code.waits
 use code.whole.Whole
 use code.writer
-use code.writer.CALLER
 use code.writer.Home
-use code.writer.RESULT_MEMORY
 use code.writer.Writer
 use mir.alias
 use mir.form
@@ -96,7 +94,7 @@ impl Writer {
             }
             let is_lent = of.flags & form.IS_LENT != 0
             if local == form.RESULT && head.gives_memory {
-                self.homes.push(Home(at: text.value(ValueKind.Param, RESULT_MEMORY), is_lent: false))
+                self.homes.push(Home(at: text.value(ValueKind.Param, text.RESULT_MEMORY), is_lent: false))
                 continue
             }
             self.homes.push(Home(at: slot, is_lent: is_lent))
@@ -144,7 +142,7 @@ impl Writer {
     // The types of the parameters, their names, and what is known of them. The memory for the result comes first, and the place of the caller last.
     pub fn parameters(inout self, w: Whole, unit: u32) -> String {
         var line = String.new()
-        if w.head(unit).gives_memory { line.write_format(f", ptr noalias %a{RESULT_MEMORY}") }
+        if w.head(unit).gives_memory { line.write_format(f", ptr noalias {text.value(ValueKind.Param, text.RESULT_MEMORY)}") }
         let waits = waits.does_wait(w, unit)
         for number in 0..w.unit(unit).params {
             let (ty, flags) = w.param(unit, number)
@@ -152,7 +150,7 @@ impl Writer {
             let facts = if waits { "" } else { fact_words(w, unit, number) }
             line.write_format(f", {word} {facts}%a{number}")
         }
-        if w.head(unit).has_caller { line.write_format(f", ptr %a{CALLER}") }
+        if w.head(unit).has_caller { line.write_format(f", ptr {text.value(ValueKind.Param, text.CALLER)}") }
         if line.is_empty() { line } else { line.as_str()[checked 2..].to_string() }
     }
 
