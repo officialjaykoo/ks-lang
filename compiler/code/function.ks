@@ -100,16 +100,24 @@ impl Writer {
             if host.local != NONE { self.put_inside(w, local, host) }
         }
         for block in 0..self.u.blocks.count { self.write_block(w, block) }
-        self.write_return(w)
+        if self.shares_return(w) {
+            self.body.push_str("ret:\n")
+            self.write_return(w)
+        }
         if head.is_cold { line.push_str(" cold noinline") } else if head.is_never_inline || w.modules.stays[checked unit.to_usize()] { line.push_str(" noinline") }
         if head.is_always_inline { line.push_str(" alwaysinline") }
         self.text.out.write_format(f"{line} #0 {{\nentry:\n{self.entry}  br label %b0\n{self.body}{self.tail}}}\n\n")
         if head.is_export && w.modules.module_of[checked unit.to_usize()] == self.module { self.export(w, unit) }
     }
 
-    // One for all ways that lead there: LLVM then sees each number of the result by itself, and what comes behind a call can follow from it.
+    // Whether all ways lead to one end. LLVM then sees each number of a result with several by itself, and what comes behind a call can follow
+    // from it. Another result ends where it is made: with one end for all, LLVM puts it behind the loop that it makes of a recursion, and the
+    // short way of the last call then jumps over that loop (`tree-sum` was 5% slower).
+    fn shares_return(self, w: Whole) -> bool {
+        !w.head(self.unit).gives_memory && w.p.has(self.type_of_local(w, form.RESULT), known.IS_AGGREGATE)
+    }
+
     fn write_return(inout self, w: Whole) {
-        self.body.push_str("ret:\n")
         let ty = self.type_of_local(w, form.RESULT)
         let word = self.result_word(w, ty)
         if w.head(self.unit).gives_memory || word == text.VOID { return self.body.push_str("  ret void\n") }
@@ -215,7 +223,7 @@ impl Writer {
                     self.body.push_str("  ret i1 1\n")
                     return
                 }
-                self.body.push_str("  br label %ret\n")
+                if self.shares_return(w) { self.body.push_str("  br label %ret\n") } else { self.write_return(w) }
             }
             Op.Stop => {
                 let why = if ins.a == NONE { "a call that never returns has returned".to_string() } else { self.text_of(w, ins.a) }
