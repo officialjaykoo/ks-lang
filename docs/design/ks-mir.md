@@ -1,0 +1,218 @@
+# Design of MIR and the prover in `compiler/`
+
+A new design, not a port of `crates/ks_mir` (16,600 lines). What must be the same as in Rust: which programs the prover accepts, its errors, and what the program does. The form of MIR, the order of the passes and the numbers of blocks and locals may differ. Nothing of it is built. It reads the typed code in `compiler/check/hir.ks`; `docs/design/ks-sema.md` says how that is made. All names of files under `compiler/mir/` are plans.
+
+## Measured first
+
+With throwaway changes in a copy of the Rust compiler at `ccae44c`. "52,000 lines" is the generated program of the sema race, "the compiler" is `bench/sema/new.ks` with all of `compiler/`.
+
+| Question | Answer | What follows |
+|---|---|---|
+| Does the order of locals decide what is proven? | **Yes.** With the locals compared in three other orders, 2 or 3 of 3,672 right programs lost proofs each time: `examples/imgproc` and one from the tests always, `bench/graph-bfs` once. None gained one. | The numbers of locals are free, but the prover needs an order of its own: see "Order of terms". |
+| How large are the states? | At a block 41 facts at most, in half of the functions no more than 3; the longest fact has 4 terms. The most work was 1.3% of `MAX_WORK`. No function gave up or came to 512 facts. | Short sorted lists, no matrices. The limits are far away and stay as they are. |
+| How many functions need the prover? | 1,732 of 17,845 in 52,000 lines, 1,118 of 5,487 in the compiler. | Ask for goals before anything is set up. |
+| How much MIR is there more than once? | Of the 13,334 functions in 52,000 lines that share their source with another one, 2,776 are different but for types. All statements: 591,000, of which 283,000 are left. In the compiler 279,000 and 204,000. | One MIR for each form, not for each instance. |
+| Where does the time go? | 52,000 lines on one thread: 1,095 to 1,175 ms and 354 to 456 ms for the verifier. Of the first, lowering 315, prover and copies of loops 457, `alias` 84. The compiler: 3.5 to 4.3 s and 3.5 s, of which **3.1 s are `exclusive_lists` alone**. | Facts about the program are found from callee to caller, not by reading all bodies again until nothing changes. |
+| Does the base case work before LLVM? | binary-trees, depth 19, best of 9: 116.4 ms without, 96.4 with the LLVM pass, 96.1 written by hand in the source. `fib` written by hand without a condition takes 1.43 times as long. | It can move to MIR, but only with its conditions. |
+
+## Form
+
+**A unit** is one `hir.Body` with its closures and `par for` kernels: these are functions of their own in MIR, but they are made, proven, kept and thrown away together, because the prover brings facts from the outer body into the inner ones.
+
+**Lists of a function**, flat and `@soa`, with ids of 4 bytes:
+- `Ins`: op, three operands `a` `b` `c`, a type, and the node of the typed code it comes from. The node gives the place for errors, stops and debug info, so there is no span. What does not fit is in `extra`. An assignment is the op of its value with the target in `a`: there is no pair of statement and value.
+- `Place`: a local and a path. A path is (path before it, kind, number), each one there once in a unit. So two places are the same if their ids are, and "is a part of" goes up one list. Rust compares lists of steps in every pass.
+- `Operand`: a place to copy, a place to move, or a constant, told apart by the two highest bits.
+- `Block`: first instruction and one behind the last, which is always the end of the block: jump, switch, call, drop, return, stop. Its targets are in `extra`.
+- `Local`: type, flags and *rank* (see "Order of terms").
+
+It is not SSA. LLVM makes SSA out of locals better than we would, and the prover is about locals: phis would change what it finds.
+
+**Blocks are put in order once.** Lowering writes them as it meets them, in pieces. `seal` then copies the instructions so that each block is one range and the ids are in reverse postorder. It leaves out blocks that nothing reaches and jumps to jumps, and writes predecessors and loops. After that "comes later" is a comparison, and no pass makes a `Cfg` of its own, as in Rust.
+
+**Types are numbers in a table of the function**, not ids of the pool: `types[7]` is `List[T]`. The same goes for the functions it calls. So an instance is (code, table of types, table of callees), and code is shared without a copy.
+
+## One MIR for each form
+
+Sema checks a generic body once and notes what its form depends on (`Question`). MIR goes on with the same list. It is made for a form, with type parameters in it. What only depends on size or drop is not asked at all: `Drop` of a `T` stays an instruction, which is nothing for `i64`. New questions, noted in the same way:
+- Is it an `@soa` type? Is it `()`, whose accesses have no check?
+- For the prover: the range of an integer, and the most elements that a list of it can have. Without an answer it takes the weakest one (no range, `u64::MAX`), which is right for all.
+
+**If the form leaves a goal open, each of its instances is proven by itself.** So a form can only save work: what it proves holds for all, and nothing that Rust accepts can get lost. Functions with `comptime` values have a body for each value in sema already, and their branches on constants are decided while they are lowered.
+
+Rejected: a MIR for each instance, as in Rust, for twice the work; and one MIR with the types put in at the end in all cases, as rustc does, because then an open goal in a form would be an error in programs that Rust accepts.
+
+## What sema leaves open
+
+| What | Made by | How |
+|---|---|---|
+| Drops at exits and assignments | MIR | The typed code has the moves, but not the drops. Lowering writes a `Drop` for each variable at each exit. A walk over the finished blocks then finds what may still be there: all, nothing, some parts, or "on some ways", and only the last one gets a flag. This is rustc's drop elaboration. A value of which only a *part* is there on some ways cannot occur: `moves.ks` makes that an error. Sema stays as it is, and its bodies can be taken over without a second list. |
+| Drop code of a type, `__ptr_drop_in_place` | MIR | One function for each type with something to drop, like any other in MIR. So the checks for waiting (E0060) and aliasing see what a drop does without a special case. Small ones have a mark that they are to be inlined, with the limits of `drop.rs`: written out everywhere, they doubled with each level of types. |
+| Methods of `@soa` lists | MIR (`columns.ks`) | Built from the list of columns: grow once, then one read, write or move for each column. In source this would need a loop over fields, which the language does not have. Rust makes 1,300 lines of typed code for it. |
+| `SortColumns` | MIR | The loop for the keys, and the calls of the functions that sema has already picked. The sorts themselves are normal bodies of std. |
+| Body of a `par for` | MIR | Sema's kernel runs one round. MIR puts the loop from `low` to `high` around it, and the function that takes the captures out of memory. A list of atomics or locks is copied there, as in `push_captures`: otherwise its pointer is loaded in each round. Other lists are not, since that made a sparse matrix product 1.3 times slower. |
+| Start of threads and tasks | MIR | A function that takes the captures, runs the closure, gives away the result with the functions of `cells.ks`. |
+| Frames of functions that wait | Codegen | MIR says where a function waits and what it still needs then. Offsets need sizes. |
+| Channels, `Condvar`, the scheduler | std | They are bodies of std already, on top of atomics and `TaskPark`. |
+| Allocator, slow way of a mutex, printing | Codegen | Rust writes them as LLVM code by hand (3,300 lines). Better as KS in std; question 4. |
+
+## Lowering
+
+Out of the typed code in one walk, in the order in which the program runs. What must not get lost:
+- **Order of evaluation.** An operand that a later one may change is read at once (`order.rs`). Programs were wrong without it (`40b7a43`).
+- **`x[i] = f()`** checks and holds as in Rust, and the left side of an operator is checked before the right side is read. The prover relies on it (`Facts::passed`).
+- **A `match` is one switch** for its first test, however many arms there are. Rust writes one test after the other and joins more than 64 of them at the end (`switches.rs`), because LLVM made slow code of long chains. The prover learns only from a `bool`, so it loses nothing. Tests of nested patterns stay a chain behind the switch.
+- **`vector for`** becomes a loop over lanes and one for the rest here, as in Rust. The six instructions in front of the main loop are one op, `Lanes`, so the prover does not have to recognize them (`facts/loops.rs`, `stride`).
+- Constants are folded, and jumps to jumps left out, while instructions are written. There is no pass for it.
+
+## The passes of Rust
+
+| Rust | Lines | Here | Why it is there, and what must stay |
+|---|---|---|---|
+| `soa` | 182 | in lowering | An element has no address, so each field is an access. Only the first field that is not `()` is checked, and an access to a `()` still checks its index (`4bb5207`). |
+| `state_machine` | 318 | merged into `seal` | `state = C` and then the loop's `match`: jump to the arm. For the JSON parser. With one switch for a `match` this is one look at the target of a jump. |
+| `switches` | 118 | dropped | See above. |
+| `cfg` | 108 | in `seal` | |
+| `par` | 267 | split | A capture that is the same constant at each start is that constant in the kernel, which gives inner loops a known length. A unit has the kernels, so it is a step before proving. The waves of functions are gone. |
+| `lengths` | 84 | summary | A function that gets a list as `inout` keeps its length. |
+| `facts` | 3,000 | prover | |
+| `bounds` | 1,207 | prover, and `proofs.ks` for the check | |
+| `unproven` | 621 | split | The goals are those of the prover: one walk instead of two. Only the words for errors are left. |
+| `versioning` | 517 | kept | A copy of a loop nest without checks behind one check of the largest indices. It matters only for `checked` accesses, as all others are proven. It is never a proof: the copies are made after the errors. |
+| `alias` | 571 | summary, and facts for each instance | `noalias`, `readonly`, lists that stay apart (`struct-buffers`). Must stay: no `noalias` on any `let` parameter if a closure among them changes what it captured, as one call may get it twice (`09ef2ee`); none where a type has a view, a raw pointer or a cell in it. |
+| `regions` | 412 | kept | A `region` in a loop keeps its memory (binary-trees). Not if the loop can come back to this function while the region is closed: each level would hold memory. The question is one bit in the summary. |
+| `drops` | 194 | merged into the walk over drops | Which drops can run, for E0060. The iterator of a `for` is empty after its `None`. |
+| `suspend` | 602 | kept | E0058 to E0060, and what lives across a wait. Whether a function waits is a summary. |
+| `in_place` | 664 | with codegen, for each instance | Large values are made where they end up. It needs sizes. Two wrong uses of shared memory were found by generated programs (`387b473`): their rules move over with their tests. It can use the liveness of `suspend`. |
+| `base_cases.cpp` | 213 | in MIR, job 20 | See below. |
+| `verify` | 483 | kept | Blocks, places and types only in the tests of the compiler; proofs always, because SPEC §7.1 promises it. |
+
+Left are, in this order: lower, `seal`, drops, constants of kernels; then summaries; then prove, check the proofs, copy loops, regions, waits, base cases.
+
+**Summaries** are what others may know about a function: which lengths it keeps, which parameters it writes, whether it moves buffers of lists between its parameters, whether it waits, whether it only reads, how large it is, whom it calls. A first walk writes for each function what it does itself and which parameters it hands on. Then the program is read once, callees first; functions that call each other are repeated until nothing changes. Each one is a few words, so nobody reads the body of another. Rust reads all bodies again in each round and compares each place with each list in the parameters: that is the 3.1 s above.
+
+## The prover
+
+**Its power is frozen.** Same sources of facts, same steps, same limits, same fuel. Only the form is new.
+
+**Terms** are numbers of one key of 8 bytes: kind, rank of the local, and the second local or the path. **Sums** of terms (`a - b`) are there once in a function, as an id with a short list of (term, factor). So a fact is (sum, most, reason), and a state is a list of them, sorted by the terms: the median has 3, so it is searched from the front, and by halves above 16. The bounds are `i128` as in Rust, since factors go up to 2^40 in a goal.
+
+- Two states meet by one walk over both lists. If the lists are the same object, there is nothing to do.
+- All states of a function lie behind each other in one list of the thread. A state is a range in it, a new one is written behind the last, and all are gone at the end of the function. Rust copies trees with an `Arc` for each sum.
+- The reason is an id into a list of steps. Steps are written only once and point to earlier ones; a proof is read out of them only for a goal that needs it. So the 2.9 million steps of work for 52,000 lines make no proofs that nobody reads.
+- Facts under a flag, known flags, open sums and equal expressions are four more lists of the same kind, mostly empty.
+- A bit for each term says which sums have it, so that an assignment to a local that is in no fact costs one test.
+
+**Order of terms.** The search takes one term after the other until its fuel is gone, so the order decides whether a hard goal is found. It is the one of Rust: by kind, then by local, and locals in the order in which Rust makes them: result, parameters, variables of the program, then temporaries as they are evaluated. This is the *rank* of a local. It is given by lowering, and a local that Rust does not have gets the rank behind all others. It is the only thing about numbers that has to be the same, and it also orders the facts in the text of an error.
+
+**Large functions.** The work grows with blocks times facts. Four things keep it small: only locals that an index can depend on are followed (as in Rust); a dead local leaves the state at the end of the block; blocks are taken in reverse postorder with one bit each for "again"; and a function without goals is not looked at. Functions of the compiler have up to 3,514 blocks and 1,275 locals, and the largest one is a test of every job of the prover.
+
+**Checking proofs** is a file of its own that shares only the terms and the effect of one instruction with the search. It walks each block once and never searches, but for what Rust also lets it derive where ways meet. In Rust the check costs a third of the rest, and here it may cost no more than that.
+
+**Rejected: ABCD.** It walks a graph over an extended SSA form for one check at a time. That is less work, but it finds other proofs: facts under a flag, products and sums of three numbers have no place in its graph. It is an idea for after the freeze. Its question "only what a check needs" is in the set of locals that are followed.
+
+## Base case of a recursion
+
+It belongs in MIR: there it works for every backend, and it needs no C++. The probe says that LLVM does the rest. In front of a call of itself, the function does the tests and, if they lead there, the base case. Conditions, from `base_cases.cpp`:
+- The tests have no effect. They may call a function whose summary says "only reads" and "small", as `r.get(id)`: LLVM has inlined these by the time of the pass there, MIR has not.
+- A test reads memory, or the base case writes some. Without that `fib` gets slower.
+- Limits for the function, the tests, the base case and all copies. They count instructions after `-O3` there, so the numbers have to be found again.
+- The call that is left is not inlined again.
+
+`base_cases.cpp` stays until job 20 has the same gains in the same run: binary-trees, and the other shapes of trees, which had 1.15 to 1.28x. If a shape loses, the pass stays, and the job says so.
+
+## Checking again after an edit
+
+A unit is kept with the summaries it asked for, by value. After an edit:
+1. A unit whose typed code was checked again is lowered again. If only its node numbers are new, its MIR is equal and the rest stands.
+2. The summaries of changed units are made again, and from there those of their callers, as far as they change.
+3. A unit is proven again if it is new or if a summary, a `requires` or a type that it asked for is another one. These are the marks of `edits.ks`, plus one for summaries.
+
+So a new body of a function without a new summary proves one function. As in sema, a unit with an error is always done again, and the result must be equal to one from the start, to the byte.
+
+## Threads
+
+What stopped sema at 1.7 to 1.9 times with 6 threads was one thread that took over all bodies, and a copy of the heads for each thread. Here:
+- **Nothing is taken over.** A thread writes units into lists of its own, and they stay there. The program has a table (function, thread, place). Codegen reads them where they are.
+- **Nothing shared is written.** MIR makes no types while threads run. What it asks about types (drop, copy, view, `@soa`, parts) is answered for all types of the program before, in one pass over the pool. The few new types, those of captures and of glue, are made there too. So the heads are only lent, without a copy.
+- **Two rounds:** lower and first summaries; prove and all behind it. In between one thread does the summaries, a few words for each function.
+- Units are handed out by size, largest first, because one function can be a tenth of all work.
+- Errors get sorted by place in the source, as in Rust, so the threads cannot be seen.
+
+**Memory.** Each thread has one set of lists for lowering, states, steps and terms, which are emptied and never freed. A finished unit is copied once into the list of its thread. This is a rule from job 1 on, and `alloc_count` in the race says if it holds: no more allocations than threads times a constant.
+
+## What codegen gets
+
+So that the form does not change again, this is all that it reads in Rust, and where it is here:
+- for each access why it has no check, whether that proof is *deep* (LLVM does not see it by itself, so for an array the compare stays: LLVM takes from it how often a loop can run) and whether a divisor is positive: two bits;
+- loops where two indices meet (`meeting_loops`): the most rounds;
+- `noalias`, `readonly` and lists that stay apart, for each instance;
+- `@fast_math` for each instruction; cold targets of a switch; `noinline`, cold, `@export`, `@multiversion` on functions;
+- which arithmetic may wrap; places for stops and debug info, as nodes; names of locals;
+- where a function waits, with what it still needs, and what something points to;
+- the graph of calls with sizes, for splitting a program into parts;
+- a hash of a unit without ids, for objects that are kept between builds (`key.rs`): made of the lists in one go, as they have no pointers;
+- for `KSC_CHECK_PROOFS`: the facts at each block and the steps, only if asked for.
+
+Layouts, calling convention, `in_place` and frames are codegen's own: they need sizes, and nothing in MIR does.
+
+## Comparing with Rust
+
+1. **What is proven:** for all right programs of `bench/sema` and those in tests with E0046 or E0048, one line for each access, division and call with `requires`: file, place, kind, and *proven*, *checked* or *missing*. No numbers of blocks or locals in it. Rust does 3,672 programs in about 8 seconds, so this can be run in every job. The lines are for each place in the source and not for each instance.
+2. **Errors** as in sema: code, text, hint, place, order.
+3. **What the program does.** There is no codegen in KS yet. So KS writes its MIR as text with all instances put in, and a small reader in `bench/mir` makes a `MirModule` out of it for the Rust codegen. Then real programs run: their output against that of the Rust compiler, and later the 17 benchmarks for speed. An interpreter for MIR would be about as much work, could not measure speed, and could hide a mistake that both share. The reader is thrown away when codegen is in KS.
+4. **Without Rust:** the verifier; `KSC_CHECK_PROOFS` over the same way; after an edit and with 1 and 6 threads the same bytes.
+
+The MIR itself is not compared: it is meant to be different. For each job: 1 for the accesses it can lower, 30 small new programs with their output, and nothing else. The benchmarks run in jobs 17, 20 and 23, the suite at the end.
+
+## What was taken
+
+- **rustc:** drop elaboration with its four kinds, places as a local with a path, generic MIR. Not its dataflow framework: there are four analyses here with different states, and one loop over blocks in reverse postorder is 20 lines.
+- **Zig:** AIR as flat lists with an `extra`; `Liveness` as bits beside the code and not in it. Not its order without blocks: the prover needs places where ways meet.
+- **Cranelift:** rules applied once, when an instruction is made. Not the e-graph: it solves the order of passes that rewrite pure code, which is LLVM's work here; ours look for facts and rarely rewrite. Its author reports 1.13 forms for each value on average and 0.1% faster code from keeping several.
+- **Swift SIL:** a move, a lend and a drop are different instructions, and the verifier knows them. Not ownership on SSA values.
+- **ABCD:** see "The prover".
+
+## Jobs, about the size of those of sema
+
+Each ends with `python bench/mir/run.py compare`. Lines behind a dash are what is new.
+
+1. Frame - lists of a unit, their text, the verifier for blocks and places; the Rust side writes the lines of comparison 1. Answers about types in one pass. One set of buffers.
+2. Lower 1 - numbers, variables, operators, calls, `if`, loops, `return`; `seal`; ranks.
+3. Lower 2 - places, index, ranges, `checked`, literals, order of evaluation.
+4. The way through the Rust codegen; the first programs run.
+5. Lower 3 - `match` as one switch, patterns, `?`, jumps between states.
+6. Drops - the walk that finds what is left, flags, `defer`, the function for each type.
+7. Closures, `Inside`, threads, tasks, kernels with their loop and constants.
+8. Forms - one MIR for many instances; builtins; all bodies of std.
+9. `@soa` - fields, methods from columns, `SortColumns`.
+10. `Simd` and `vector for`.
+11. Summaries, from callee to caller.
+12. Prover 1 - terms, states, conditions, copies, lengths; `chain`; goals. The set in `proven_set.rs` but for loops.
+13. Prover 2 - arithmetic, casts, masks, open sums, facts under a flag.
+14. Prover 3 - loops: pairs, steps, rings, lanes, the second walk.
+15. Prover 4 - products, sums over two loops, the search with its fuel; divisions.
+16. Prover 5 - `requires` and its checks, facts for kernels and closures; the check of proofs.
+17. Copies of loops; `noalias`, lists that stay apart, regions. The benchmarks through the Rust codegen.
+18. Errors E0046 and E0048 with their hints; which of them stay when the program has other errors.
+19. Functions that wait: E0058 to E0060, points and what lives across them.
+20. Base cases, against the LLVM pass.
+21. Checking again after an edit.
+22. Threads.
+23. Race, the slowest parts, and the suite of tests once.
+
+**Batches:** 1 to 4, up to the first program that runs. 5 to 8: all of std without columns and lanes. 9 to 11. 12 and 13; then 14 to 16, as loops and products need the most care. 17 to 20. 21 to 23. Most likely to need two: 8, 14, 15.
+
+**The riskiest parts**
+- *The order of terms* (jobs 2, 12, 15). If KS evaluates one temporary earlier than Rust, a product may be lost, and nothing says why. The probe above is the way to find it: the same program with other orders.
+- *Fewer blocks than in Rust* give the prover fewer places where ways meet, so it can know more, or stop a loop at another fact. See question 1.
+- *Forms* (job 8). A question that is not asked makes an instance wrong without a message. In the comparison, each instance is also made by itself, and both must be equal once the types are put in.
+- *Drops* (job 6). A mistake is a double free or a leak, which small programs do not show. The programs count their drops.
+- *Shared memory of values*, when codegen takes `in_place` over.
+
+## Questions for J
+
+1. *Proposal:* KS must accept all that Rust accepts, and give the same errors in the set of `proven_set.rs`. Where KS proves more only because its MIR has fewer blocks, that is written down for each program and allowed, if the check of proofs passes. SPEC §7.1 already says that anything beyond the set can depend on the code around it. The other way is to copy the blocks of Rust one by one, and with them the drop flags that this design leaves out.
+2. *Proposal:* the limits `MAX_WORK`, `MAX_FACTS` and the fuel stay the same numbers, but a program that comes to `MAX_WORK` in only one of the two is no difference. The largest function so far needs 1.3% of it.
+3. *Proposal:* fix `exclusive_lists` in the Rust compiler now, in a small job of its own. It takes 3.1 s when the KS compiler is built, and the verifier, which takes 3.5 s, calls it once more.
+4. *Proposal for the codegen stage:* the allocator, the slow way of a mutex and printing become KS code in std, if the benchmarks do not get slower.
