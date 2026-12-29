@@ -161,9 +161,10 @@ pub fn object_path(exe: Str, number: u32) -> String {
 fn make_one(io: BlockingIo, w: Whole, wanted: Wanted, number: u32, store: Str, id: Str, machine: Machine, inout worker: Worker) {
     let is_split = w.modules.modules.len() > 1
     let start = io.now()
-    let text = module.module_text(w, number, &worker.open)
+    var shown: Map[String, String] = Map.new()
+    let text = module.module_text(w, number, wanted.reports_time, &worker.open, &shown)
     let written = io.now()
-    if wanted.reports_time { worker.work.count(text.as_str()) }
+    if wanted.reports_time { worker.work.count(text.as_str(), shown) }
     if !wanted.raw.is_empty() { let _ = io.write_file(numbered(wanted.raw.as_str(), number, is_split).as_str(), text.as_str()) }
     if !worker.open.is_empty() { return }
     let object = object_path(wanted.exe.as_str(), number)

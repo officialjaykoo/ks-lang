@@ -28,8 +28,8 @@ impl Work {
         while self.functions.len() > SHOWN { let _ = self.functions.pop() }
     }
 
-    // Counts the instructions in the text of a module: each has a line behind two spaces.
-    pub fn count(inout self, text: Str) {
+    // Counts the instructions in the text of a module: each has a line behind two spaces. `shown` has the names for people.
+    pub fn count(inout self, text: Str, shown: Map[String, String]) {
         var name = String.new()
         var count = 0usize
         for line in text.split("\n") {
@@ -38,7 +38,7 @@ impl Work {
                 let rest = line[checked from..]
                 name = rest[checked ..rest.find("(").unwrap_or(rest.byte_len())].replaced("@", "").replaced("\"", "")
                 count = 0
-            } else if line == "}" { self.functions.push((name.copy(), count)) } else if line.starts_with("  ") && !line.starts_with("   ") { count += 1 }
+            } else if line == "}" { self.functions.push((match shown.get(name.copy()) { Some(of) => of.copy(), None => name.copy() }, count)) } else if line.starts_with("  ") && !line.starts_with("   ") { count += 1 }
         }
     }
 }

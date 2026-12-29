@@ -8,8 +8,8 @@ use code.writer.Writer
 use code.function
 use parse.tree.NONE
 
-// One module. Names what has no code yet.
-pub fn module_text(w: Whole, number: u32, inout open: List[String]) -> String {
+// One module. Names what has no code yet, and in `shown` what its functions are, if somebody `asks` for that.
+pub fn module_text(w: Whole, number: u32, asks: bool, inout open: List[String], inout shown: Map[String, String]) -> String {
     var writer = Writer.new()
     writer.module = number
     writer.debug.level = w.options.debug
@@ -57,6 +57,13 @@ pub fn module_text(w: Whole, number: u32, inout open: List[String]) -> String {
         let row = w.head(of.0).row
         let name = if row == NONE { "drop" } else { w.all.name(w.p.checked_program.heads.decls.rows[checked row.to_usize()].name) }
         open.push(f"{name}: {of.1}".to_string())
+    }
+    if asks {
+        for (unit, number) in writer.text.numbers.iter() { let _ = shown.insert(f"f{number}".to_string(), w.shown_name(unit)) }
+        for unit in w.modules.modules[checked number.to_usize()].units.iter() {
+            let symbol = writer.named(w, unit)
+            let _ = shown.insert(f"{symbol}".to_string().replaced("@", ""), w.shown_name(unit))
+        }
     }
     // The other modules know those of the one with the start.
     before.push_str(runtime.state(if !is_split { "private" } else if is_main { "hidden" } else { "external hidden" }, counts, tests).as_str())
