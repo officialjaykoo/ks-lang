@@ -40,8 +40,11 @@ impl<'a> MirBuilder<'a> {
             } else {
                 self.lower_expr(tail)?
             }
-        } else {
+        } else if to_return {
             None
+        } else {
+            // `None` would say that nothing behind the block runs.
+            Some(Operand::Const(MirConst::Unit))
         };
 
         if !to_return && !self.is_terminated() {

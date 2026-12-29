@@ -219,3 +219,21 @@ fn main() {
 "#;
     assert_eq!(run("bounds", src), (false, String::new()));
 }
+
+/// A block without a value is `()`, so the call that it is an argument of runs.
+#[test]
+fn a_block_without_a_value_is_an_argument() {
+    let (ok, out) = run(
+        "unit_block",
+        r#"fn take(u: (), a: i64) -> i64 { a }
+fn main() {
+    let io = BlockingIo.new()
+    var x = 1
+    let y = take({ x += 1 }, 5)
+    io.println(f"{y} {x}")
+}
+"#,
+    );
+    assert!(ok);
+    assert_eq!(out, "5 2\n");
+}
