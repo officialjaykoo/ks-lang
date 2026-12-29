@@ -1,24 +1,19 @@
 // What each program has beside its own code and std: threads, the line of a stop, and `main` for C. It is IR as text, and only what is
 // called stays in the program.
 
-// What it calls of C and Windows.
-pub comptime let DECLARED: Str = "declare i32 @CloseHandle(ptr)
-declare i32 @WaitForSingleObject(ptr, i32)
-declare i32 @_setmode(i32, i32)
-declare i32 @_write(i32, ptr, i32)
-declare i32 @fflush(ptr)
+use code.target
+
+// What it calls of C. `target.DECLARED` has what it calls of the system.
+pub comptime let DECLARED: Str = "declare i32 @fflush(ptr)
 declare i32 @printf(ptr, ...)
 declare i32 @snprintf(ptr, i64, ptr, ...)
 declare i64 @clock()
 declare i64 @strlen(ptr)
 declare i64 @time(ptr)
-declare ptr @CreateThread(ptr, i64, ptr, ptr, i32, ptr)
-declare ptr @__acrt_iob_func(i32)
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 declare void @llvm.memmove.p0.p0.i64(ptr, ptr, i64, i1)
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 declare void @llvm.trap()
-declare void @llvm.x86.sse2.pause()
 "
 
 comptime let FUNCTIONS: Str = "@stop.text = private unnamed_addr constant [17 x i8] c\"%s: stopped: %s\\0A\\00\", align 1
@@ -39,40 +34,15 @@ entry:
   call void @__ks_flush_before_trap()
   %6 = call i32 (ptr, i64, ptr, ...) @snprintf(ptr %line, i64 1024, ptr @stop.text, ptr %1, ptr %reason)
   %len = call i64 @strlen(ptr %line)
-  %count = trunc i64 %len to i32
-  %7 = call i32 @_write(i32 2, ptr %line, i32 %count)
-  ret void
-}
-
-define private i64 @__ks_thread_spawn(ptr %0, ptr %1) #0 {
-entry:
-  %th = call ptr @CreateThread(ptr null, i64 0, ptr %0, ptr %1, i32 0, ptr null)
-  %th.null = icmp eq ptr %th, null
-  br i1 %th.null, label %fail, label %ok
-
-fail:
-  call void @__ks_stop(ptr @stop.thread, ptr @stop.runtime, i64 0, i64 0, i64 0)
-  call void @llvm.trap()
-  unreachable
-
-ok:
-  %th.i = ptrtoint ptr %th to i64
-  ret i64 %th.i
-}
-
-define private void @__ks_thread_join(i64 %0) #0 {
-entry:
-  %th.p = inttoptr i64 %0 to ptr
-  %1 = call i32 @WaitForSingleObject(ptr %th.p, i32 -1)
-  %2 = call i32 @CloseHandle(ptr %th.p)
+  call void @__ks_write_error(ptr %line, i64 %len)
   ret void
 }
 
 "
 
-// `FUNCTIONS`, also for a program that names the test in which it stops.
+// Its functions, also for a program that names the test in which it stops.
 pub fn functions(tests: bool) -> String {
-    var made = FUNCTIONS.to_string()
+    var made = f"{FUNCTIONS}{target.FUNCTIONS}".to_string()
     if tests {
         made = made.replaced("i64 %4) cold noinline nounwind memory(inaccessiblemem: readwrite) #0", "i64 %4) cold noinline nounwind #0")
         made = made.replaced("ptr %0, i64 %2, i64 %3, i64 %4)\n", STOP_OF_TEST)
@@ -110,13 +80,13 @@ pub fn state(how: Str, counts: bool, tests: bool) -> String {
 
 // Its start, which calls `__ks_main`. For tests that gives the exit code.
 pub fn start(tests: bool) -> String {
-    if tests { MAIN.replaced("  call void @__ks_main()\n  ret i32 0\n", "  %code = call i32 @__ks_main()\n  ret i32 %code\n") } else { MAIN.to_string() }
+    let made = MAIN.replaced("entry:\n", f"entry:\n{target.FIRST_OF_MAIN}".to_string().as_str())
+    if tests { made.replaced("  call void @__ks_main()\n  ret i32 0\n", "  %code = call i32 @__ks_main()\n  ret i32 %code\n") } else { made }
 }
 
+// Behind `entry:` it has `target.FIRST_OF_MAIN`.
 comptime let MAIN: Str = "define i32 @main(i32 %0, ptr %1) #0 {
 entry:
-  %2 = call i32 @_setmode(i32 0, i32 32768)
-  %3 = call i32 @_setmode(i32 1, i32 32768)
   %hs.t = call i64 @time(ptr null)
   %hs.c = call i64 @clock()
   %hs.sp = alloca i64, align 8

@@ -40,7 +40,8 @@ pub fn link(io: BlockingIo, w: Whole, objects: List[String], dirs: List[String],
     var all = libraries(w)
     for lib in libs { if !all.iter().any(fn(other) => other == lib) { all.push(lib.copy()) } }
     for lib in all { words.push(f"-l{lib}".to_string()) }
-    for word in ["-lsynchronization", "-lws2_32", "-Wl,--no-insert-timestamp", "-o"][..] { words.push(word.to_string()) }
+    for word in system_windows.LINKED[..] { words.push(word.to_string()) }
+    words.push("-o".to_string())
     words.push(exe.to_string())
     let linker = system_windows.variable("KS_CC").unwrap_or("clang".to_string())
     let code = system_windows.run(linker.as_str(), words)

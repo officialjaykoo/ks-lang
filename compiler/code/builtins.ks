@@ -9,6 +9,7 @@ use check.types.Kind
 use code.calls.without_comma
 use code.layouts
 use code.stops
+use code.target
 use code.text
 use code.text.I1
 use code.text.I128
@@ -394,7 +395,7 @@ impl Writer {
             self.body.write_format(f"  {bits} = bitcast <16 x i1> {same} to i16\n")
             self.convert("zext", text.I16, bits, I32)
         } else if name == "__simd_has_avx2" {
-            text.flag(w.options.has_avx2)
+            text.flag(w.options.can.has_avx2)
         } else if name == "__count_alloc" {
             self.count(w, "__ks_alloc_calls")
         } else if name == "__count_dealloc" {
@@ -421,16 +422,15 @@ impl Writer {
             self.body.write_format(f"  {made} = ptrtoint ptr @__ks_stdin to i64\n")
             made
         } else if name == "__io_stdout" {
-            self.call(PTR, "@__acrt_iob_func", "i32 1")
+            self.call(PTR, target.STDOUT, target.STDOUT_NUMBER)
         } else if name == "__sync_addr_of" {
             let at = self.address(w, form.number_of(self.number(w, first)))
             self.address_number(at)
         } else if name == "__thread_yield" {
-            self.text.declare("declare i32 @SwitchToThread()")
-            let _ = self.call(I32, "@SwitchToThread", "")
+            let _ = self.call(I32, target.YIELD, "")
             text.POISON
         } else if name == "__spin_hint" {
-            self.body.push_str("  call void @llvm.x86.sse2.pause()\n")
+            self.body.write_format(f"  call void {target.PAUSE}()\n")
             text.POISON
         } else if name == "__thread_join" {
             let handle = self.argument(w, first, 0)

@@ -19,6 +19,7 @@ use code.stops
 use code.waits
 use code.waits.Plan
 use code.stops.Stops
+use code.target.Abilities
 use code.tests
 use code.tests.Check
 use finish.middle.Middle
@@ -50,9 +51,7 @@ pub type Target {
     // The texts of LLVM for the CPU and what it can do.
     pub cpu: String,
     pub features: String,
-    pub has_avx2: bool,
-    // `pshufb`.
-    pub has_ssse3: bool,
+    pub can: Abilities,
     // How large a module is, or 0 for the usual size, and one module for a program that is not large.
     pub module_size: u32,
     pub overflow: Overflow,

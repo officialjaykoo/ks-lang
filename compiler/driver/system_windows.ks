@@ -36,6 +36,29 @@ comptime let FOR_OUTPUT: i32 = 0x8301
 comptime let IS_FOLDER: u32 = 16
 comptime let FOUND: usize = 320
 
+// What the names of programs end with, and what the linker is told beside the objects.
+pub comptime let ENDING: Str = ".exe"
+pub comptime let LINKED: Array[Str, 3] = ["-lsynchronization", "-lws2_32", "-Wl,--no-insert-timestamp"]
+
+// The path of something in a folder.
+pub fn inside(folder: Str, name: Str) -> String {
+    f"{folder}\\{name}".to_string()
+}
+
+pub fn program_in(folder: Str, name: Str) -> String {
+    f"{folder}\\{name}{ENDING}".to_string()
+}
+
+pub fn temporary_folder() -> String {
+    variable("TEMP").unwrap_or(".".to_string())
+}
+
+// Where programs of this user keep what they can make again.
+pub fn cache_folder() -> Option[String] {
+    let found = variable("LOCALAPPDATA")?
+    if found.is_empty() { None } else { Some(found) }
+}
+
 // The variable of the environment, or nothing if it is not there.
 pub fn variable(name: Str) -> Option[String] {
     let text = CString.from_str(name)

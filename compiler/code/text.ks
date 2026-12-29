@@ -10,7 +10,7 @@ use check.types
 use check.types.Kind
 use code.layouts
 use code.links
-use code.runtime.DECLARED
+use code.runtime
 use code.target
 use code.threads.Later
 use code.whole.Whole
@@ -195,7 +195,7 @@ impl Text {
             out: String.new(), globals: String.new(), definitions: String.new(), words: List.new(), word_count: WORD_COUNT, vectors: Map.new(), others: Map.new(), texts: Map.new(), constants: Map.new(),
             declared: Set.new(), declarations: String.new(), metadata: String.new(), metadata_count: 0, known_metadata: Map.new(), box_drops: List.new(), later: List.new(), units: List.new(), needed: Set.new(), numbers: Map.new(), is_part: false, has_all: false,
         )
-        for line in DECLARED.split("\n") { if !line.is_empty() { made.declare(line) } }
+        for lines in [runtime.DECLARED, target.DECLARED][..] { for line in lines.split("\n") { if !line.is_empty() { made.declare(line) } } }
         let _ = made.node("!\"branch_weights\", i32 2000, i32 1")
         let _ = made.node("!\"branch_weights\", i32 1, i32 2000")
         made

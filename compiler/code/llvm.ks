@@ -8,11 +8,6 @@ use code.target
 use std.ffi.CString
 use std.ffi.cstr_to_string
 
-extern "C" fn LLVMInitializeX86TargetInfo() -> ()
-extern "C" fn LLVMInitializeX86Target() -> ()
-extern "C" fn LLVMInitializeX86TargetMC() -> ()
-extern "C" fn LLVMInitializeX86AsmPrinter() -> ()
-extern "C" fn LLVMInitializeX86AsmParser() -> ()
 extern "C" fn LLVMParseCommandLineOptions(count: i32, args: **u8, about: *u8) -> ()
 extern "C" fn LLVMGetHostCPUName() -> *u8
 extern "C" fn LLVMGetHostCPUFeatures() -> *u8
@@ -48,13 +43,9 @@ pub fn start(is_large: bool) {
     if is_large { texts.push(CString.from_str(LIMIT_OF_LARGE)) }
     var args = List[*u8].new()
     for text in texts { args.push(text.as_ptr()) }
+    target.start()
     // SAFETY: C strings, which LLVM reads now.
     unsafe {
-        LLVMInitializeX86TargetInfo()
-        LLVMInitializeX86Target()
-        LLVMInitializeX86TargetMC()
-        LLVMInitializeX86AsmPrinter()
-        LLVMInitializeX86AsmParser()
         LLVMParseCommandLineOptions(args.len().wrapping_to_i32(), args.as_ptr(), Ptr[u8].null())
     }
 }

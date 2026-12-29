@@ -59,7 +59,7 @@ fn placeless(path: Str, code: Code, message: Str, move hint: Option[String]) -> 
 fn shown(s: Sources, module: usize, report: Report) -> Shown {
     if module >= IN_STD {
         let file = module - IN_STD
-        return Shown(path: f"std/{std_files.name(file, true)}.ks".to_string(), src: Some(s.file(file).src.copy()), report: report.copy())
+        return Shown(path: f"std/{std_files.name(file, target.IS_WINDOWS)}.ks".to_string(), src: Some(s.file(file).src.copy()), report: report.copy())
     }
     Shown(path: s.program.modules[checked module].path.copy(), src: Some(s.program.modules[checked module].file.src.copy()), report: report.copy())
 }
@@ -78,7 +78,7 @@ fn check_all(io: BlockingIo, o: Options) -> Result[Checked, String] {
         }
     }
     var all = Names.new()
-    let std = std_files.load(io, std_folder().as_str(), true, &all)
+    let std = std_files.load(io, std_folder().as_str(), target.IS_WINDOWS, &all)
     let s = Sources(std: std, program: loader.load(io, o.file.as_str(), move src, &all))
     if !s.program.errors.is_empty() {
         var errors = List[Shown].new()
@@ -161,17 +161,15 @@ pub fn check(io: BlockingIo, o: Options) -> Result[(), String] {
     Ok(())
 }
 
-// The CPU, its features, and whether it has AVX2 and SSSE3.
-fn target_of(o: Options) -> Result[(String, String, bool, bool), String] {
+// The CPU and its features, as LLVM names them.
+fn target_of(o: Options) -> Result[(String, String), String] {
     if o.cpu.is_empty() || o.cpu.as_str() == "native" {
-        let (cpu, features) = llvm.host()
-        let (has_avx2, has_ssse3) = (target.has(features.as_str(), "avx2"), target.has(features.as_str(), "ssse3"))
-        return Ok((cpu, features, has_avx2, has_ssse3))
+        return Ok(llvm.host())
     }
     if !target.CPUS[..].iter().any(fn(name) => name == o.cpu.as_str()) {
         return Err(f"unknown --target-cpu `{o.cpu}` (expected `native`, `x86-64`, `x86-64-v2`, `x86-64-v3`, or `x86-64-v4`)".to_string())
     }
-    Ok((o.cpu.copy(), String.new(), o.cpu.as_str() == "x86-64-v3" || o.cpu.as_str() == "x86-64-v4", o.cpu.as_str() != "x86-64"))
+    Ok((o.cpu.copy(), String.new()))
 }
 
 // Two functions that `ksc test` compares, and with how many inputs.
@@ -183,12 +181,13 @@ type Compared {
 
 // Makes the program.
 fn compile(io: BlockingIo, o: Options, exe: Str) -> Result[List[Compared], String] {
-    let (cpu, features, has_avx2, has_ssse3) = target_of(o)?
+    let (cpu, features) = target_of(o)?
+    let can = target.abilities(cpu.as_str(), features.as_str())
     let found = check_all(io, o)?
     // For tests: another size of a module, for each program.
     let module_size = system_windows.variable("KSC_SPLIT").unwrap_or("0".to_string()).try_parse_usize().unwrap_or(0).wrapping_to_u32()
     let tests = o.command == Command.Test
-    let whole = Whole.of(move found.p, move found.middle, move found.s, move found.all, Target(cpu: cpu, features: features, has_avx2: has_avx2, has_ssse3: has_ssse3, module_size: module_size, overflow: o.overflow, counts: o.counts, copies: system_windows.variable("KSC_NO_IN_PLACE").is_some(), sorts_plainly: o.sorts_plainly, is_named: o.emits_llvm, tests: tests))
+    let whole = Whole.of(move found.p, move found.middle, move found.s, move found.all, Target(cpu: cpu, features: features, can: can, module_size: module_size, overflow: o.overflow, counts: o.counts, copies: system_windows.variable("KSC_NO_IN_PLACE").is_some(), sorts_plainly: o.sorts_plainly, is_named: o.emits_llvm, tests: tests))
     if !tests && whole.main == NONE && o.libs.is_empty() {
         let hint = "a program starts at `fn main()`; `ksc check` and `ksc test` need none".to_string()
         say(io, placeless(o.file.as_str(), Code.E0004, f"undefined function `main` in {o.file}".to_string().as_str(), Some(hint)), o.is_json)
@@ -211,21 +210,21 @@ fn compile(io: BlockingIo, o: Options, exe: Str) -> Result[List[Compared], Strin
 }
 
 pub fn build(io: BlockingIo, o: Options) -> Result[(), String] {
-    let exe = if o.exe.is_empty() { f"{links.without_ending(o.file.as_str())}.exe".to_string() } else { o.exe.copy() }
+    let exe = if o.exe.is_empty() { f"{links.without_ending(o.file.as_str())}{system_windows.ENDING}".to_string() } else { o.exe.copy() }
     let _ = compile(io, o, exe.as_str())?
     Ok(())
 }
 
 // A folder of its own for a program that is only run once.
 fn own_folder(name: Str) -> String {
-    let user = system_windows.variable("TEMP").unwrap_or(".".to_string())
-    let made = f"{user}\\{name}_{system_windows.process()}".to_string()
+    let own = f"{name}_{system_windows.process()}".to_string()
+    let made = system_windows.inside(system_windows.temporary_folder().as_str(), own.as_str())
     system_windows.make_folder(made.as_str())
     made
 }
 
 fn remove_folder(folder: Str) {
-    for file in system_windows.files_in(folder).into_iter() { system_windows.remove(f"{folder}\\{file.name}".to_string().as_str()) }
+    for file in system_windows.files_in(folder).into_iter() { system_windows.remove(system_windows.inside(folder, file.name.as_str()).as_str()) }
     system_windows.remove_folder(folder)
 }
 
@@ -234,7 +233,7 @@ fn exit_text(code: i32) -> String {
 }
 
 fn run_in(io: BlockingIo, o: Options, folder: Str) -> Result[(), String] {
-    let exe = f"{folder}\\prog.exe".to_string()
+    let exe = system_windows.program_in(folder, "prog")
     let _ = compile(io, o, exe.as_str())?
     match system_windows.run(exe.as_str(), o.args) {
         Some(code) => if code == 0 { Ok(()) } else { Err(f"program exited with {exit_text(code)}".to_string()) },
@@ -279,7 +278,7 @@ fn say_stopped(io: BlockingIo, exe: Str, number: usize, of: Compared) {
 }
 
 fn test_in(io: BlockingIo, o: Options, folder: Str) -> Result[(), String] {
-    let exe = f"{folder}\\tests.exe".to_string()
+    let exe = system_windows.program_in(folder, "tests")
     let compared = compile(io, o, exe.as_str())?
     let code = match system_windows.run(exe.as_str(), List.new()) {
         Some(code) => code,

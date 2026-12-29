@@ -8,6 +8,7 @@ use check.types.Kind
 use code.calls.without_comma
 use code.casts
 use code.layouts
+use code.target
 use code.text
 use code.text.DOUBLE
 use code.text.I1
@@ -152,7 +153,7 @@ impl Writer {
             args.write_format(f"{word} {value}, ")
         }
         self.text.declare(f"declare {result} {name}({without_comma(types_text)})".to_string().as_str())
-        let fast = if self.is_relaxed && !name.starts_with("@llvm.x86") && !name.starts_with("@llvm.s") && !name.starts_with("@llvm.u") && !name.starts_with("@llvm.fpto") { "reassoc contract " } else { "" }
+        let fast = if self.is_relaxed && !name.starts_with(target.OWN) && !name.starts_with("@llvm.s") && !name.starts_with("@llvm.u") && !name.starts_with("@llvm.fpto") { "reassoc contract " } else { "" }
         let made = self.register()
         self.body.write_format(f"  {made} = call {fast}{result} {name}({without_comma(args)})\n")
         made
@@ -439,7 +440,7 @@ impl Writer {
 
     // `1 / sqrt(v)`: the estimate with 12 bits, then one step of third order, which leaves a relative error of about 1.2e-10.
     fn approx_recip_sqrt(inout self, word: Word, value: Value, lanes: u32) -> Value {
-        let x = self.estimate(word, value, lanes, "@llvm.x86.sse.rsqrt.ps")
+        let x = self.estimate(word, value, lanes, target.RECIP_SQRT)
         // `y` is close to 1. The result is `x * (3/8 y^2 - 5/4 y + 15/8)`.
         let vx = self.two("fmul contract", word, value, x)
         let y = self.two("fmul contract", word, vx, x)
@@ -453,7 +454,7 @@ impl Writer {
 
     // `1 / v`: the estimate with an error `e`, then `x * (1 + e + e^2)`, which leaves a relative error of about 5e-11.
     fn approx_recip(inout self, word: Word, value: Value, lanes: u32) -> Value {
-        let x = self.estimate(word, value, lanes, "@llvm.x86.sse.rcp.ps")
+        let x = self.estimate(word, value, lanes, target.RECIP)
         let vx = self.two("fmul contract", word, value, x)
         let e = self.two("fsub contract", word, text.each(DOUBLE, casts.float(1.0)), vx)
         let square = self.two("fmul contract", word, e, e)
@@ -467,8 +468,8 @@ impl Writer {
     fn look_up(inout self, w: Whole, word: Word, table: Value, index: Value, lanes: u32, is_fast: bool) -> Value {
         // With 0x70 added, but at most 0xFF, 0 to 15 keep their lowest bits, and all above have the highest one.
         let at = if is_fast { index } else { self.call_lanes(f"@llvm.uadd.sat.v{lanes}i8".to_string().as_str(), word, word, [index, text.each(I8, text.int(0x70))][..]) }
-        if !w.options.has_ssse3 { return self.look_up_each(word, table, at, lanes) }
-        if lanes == 32 && w.options.has_avx2 { return self.call_lanes("@llvm.x86.avx2.pshuf.b", word, word, [table, at][..]) }
+        if !w.options.can.has_ssse3 { return self.look_up_each(word, table, at, lanes) }
+        if lanes == 32 && w.options.can.has_avx2 { return self.call_lanes(target.LOOK_UP_TWICE, word, word, [table, at][..]) }
         let half = self.text.vector_of(I8, 16)
         var parts = List[Value].new()
         for i in 0..lanes / 16 {
@@ -476,7 +477,7 @@ impl Writer {
             for k in i * 16..i * 16 + 16 { order.push(k) }
             let a = if lanes == 16 { table } else { self.shuffle(word, table, text.POISON, order) }
             let b = if lanes == 16 { at } else { self.shuffle(word, at, text.POISON, order) }
-            parts.push(self.call_lanes("@llvm.x86.ssse3.pshuf.b.128", half, half, [a, b][..]))
+            parts.push(self.call_lanes(target.LOOK_UP, half, half, [a, b][..]))
         }
         if lanes == 16 { return parts[checked 0] }
         var order = List[u32].new()
@@ -507,7 +508,7 @@ impl Writer {
 
     // `__simd_load_u32x8` and its like, for the sorts.
     pub fn eight(inout self, w: Whole, ins: Ins, name: Str, first: u32) -> Value {
-        if !w.options.has_avx2 {
+        if !w.options.can.has_avx2 {
             self.check_plain(w, text.flag(false), "this CPU has no AVX2")
             return text.POISON
         }
@@ -515,7 +516,7 @@ impl Writer {
         if name == "__simd_permute_u32x8" {
             let (from, at) = (self.memory_with(w, self.number(w, first)), self.memory_with(w, self.number(w, first + 1)))
             let (a, b) = (self.load(word, from, 4), self.load(word, at, 4))
-            let made = self.call_lanes("@llvm.x86.avx2.permd", word, word, [a, b][..])
+            let made = self.call_lanes(target.PERMUTE, word, word, [a, b][..])
             return self.give_eight(w, ins, made)
         }
         let number = self.value(w, self.number(w, first))

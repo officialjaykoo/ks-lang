@@ -59,11 +59,9 @@ fn folder() -> Option[String] {
         system_windows.make_folder(made.as_str())
         return Some(made)
     }
-    let user = system_windows.variable("LOCALAPPDATA")?
-    if user.is_empty() { return None }
-    let first = f"{user}\\ksc".to_string()
+    let first = system_windows.inside(system_windows.cache_folder()?.as_str(), "ksc")
     system_windows.make_folder(first.as_str())
-    let all = f"{first}\\parts".to_string()
+    let all = system_windows.inside(first.as_str(), "parts")
     system_windows.make_folder(all.as_str())
     Some(all)
 }
@@ -117,7 +115,7 @@ fn trim(folder: Str) {
     for file in files {
         // Some more, so that not every build has to do this.
         if total <= limit / 4 * 3 { break }
-        system_windows.remove(f"{folder}\\{file.name}".to_string().as_str())
+        system_windows.remove(system_windows.inside(folder, file.name.as_str()).as_str())
         total = total.wrapping_sub(file.size)
     }
 }
