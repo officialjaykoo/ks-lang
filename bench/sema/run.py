@@ -3531,6 +3531,29 @@ def new_item(r):
         f'fn first{n}[T: Copyable](xs: List[T]) -> T {{ xs[checked 0].copy() }}\nfn uses{n}() -> i64 {{ first{n}([1, 2].to_list()) }}\n'])
 
 
+def length_programs():
+    """Heads whose lengths functions compute, and bodies that depend on them."""
+    r = random.Random(27)
+    texts = {}
+    for i in range(300):
+        n = r.choice([2, 3, 3, 3])
+        size = lambda: r.choice(['size()', 'size()', 'deep()', 'LONG', '1 + less()', 'twice(size()) - size()'])
+        full = lambda: f'Array[i64, {size()}]'
+        row = '[' + ', '.join('123'[:n]) + ']'
+        items = [f'fn deep() -> usize {{ {n} }}', f'fn size() -> usize {{ {r.choice(["deep()", str(n), f"if deep() > 1 {{ {n} }} else {{ 1 }}"])} }}', f'fn less() -> usize {{ {n - 1} }}', 'fn twice(n: usize) -> usize { n * 2 }',
+                 f'comptime let LONG: usize = {r.choice(["size()", "less() + 1", str(n)])}', f'type B {{ a: {full()}, n: i64 }}', f'enum E {{ N, A({full()}) }}', 'trait Give {\n    type Item\n    fn give(self) -> Item\n}',
+                 f'impl Give for B {{\n    type Item = {full()}\n    fn give(self) -> {full()} {{ self.a }}\n}}', f'impl B {{\n    fn at(self, a: {full()}) -> i64 {{ a[{n - 1}] + self.a[0] }}\n}}']
+        items += r.sample([
+            f'fn last(a: {full()}) -> i64 {{ a[{n - 1}] }}', f'fn made() -> {full()} {{ {row} }}', f'fn field(b: B) -> i64 {{ b.a[{n - 1}] }}', f'fn payload(e: E) -> i64 {{ match e {{ E.A(a) => a[{n - 1}], E.N => 0 }} }}',
+            f'fn given(b: B) -> i64 {{ b.give()[{n - 1}] }}', f'fn any[T: Copy](a: Array[T, {size()}]) -> T {{ a[{n - 1}] }}', f'fn uses(b: B) -> i64 {{ b.at({row}) + any({row}) }}\nfn any[T: Copy](a: Array[T, {size()}]) -> T {{ a[0] }}',
+            f'fn inside() -> i64 {{\n    let a: {full()} = {row}\n    a[0]\n}}', f'fn listed(xs: List[{full()}]) -> i64 {{ xs[checked 0][{n - 1}] }}', f'fn calls() -> i64 {{ taken({row}) }}\nfn taken(a: {full()}) -> i64 {{ a[0] }}',
+            f'fn value() -> i64 {{ nth[{size()} - 1]({row}) }}\nfn nth[comptime N: usize](a: Array[i64, {n}]) -> i64 {{ a[N] }}', 'fn apart(n: i64) -> i64 { n + 1 }',
+        ], r.randint(3, 6))
+        r.shuffle(items)
+        texts[f'bench/sema/modules/length{i:03}.ks'] = '\n'.join(items) + '\nfn main() {}\n'
+    return texts
+
+
 def edited(r, text):
     """The text of a file after a change like one that a person makes."""
     def place(pattern):
@@ -3630,7 +3653,7 @@ def edits(count):
     os.chdir(parser.ROOT)
     r = random.Random(1)
     groups = [f() for f in (type_programs, impl_programs, bound_programs, generic_programs, instance_programs, closure_programs, early_programs, derive_programs, format_programs,
-                            loan_programs, method_programs, lane_programs, thread_programs, mark_programs, move_programs)]
+                            loan_programs, method_programs, lane_programs, thread_programs, mark_programs, move_programs, length_programs)]
     small, large = [], []
     for i in range(count):
         texts = groups[i % len(groups)]
@@ -3694,6 +3717,7 @@ def inputs_of(mutants):
     inputs['instances'] = instance_programs()
     inputs['closures'] = closure_programs()
     inputs['early'] = early_programs()
+    inputs['lengths'] = length_programs()
     inputs['derives'] = derive_programs()
     inputs['formats'] = format_programs()
     return inputs

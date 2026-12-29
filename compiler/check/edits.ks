@@ -1,8 +1,8 @@
 // What the check of a changed program takes over from the one before.
 //
 // The heads are checked again, in one pass: that is less than a fiftieth of the work. The types keep their ids for that, and a row that
-// is still there gets its new number in them. Then two heads are equal if their tokens, flags and states are, and two constants if the
-// ids of their values are. From what is not equal, `Marks` finds each row and type that depends on it.
+// is still there gets its new number in them. Then two heads are equal if their tokens, flags, states and types are, and two constants if
+// their types and the ids of their values are. From what is not equal, `Marks` finds each row and type that depends on it.
 //
 // The body of a function is taken over if its text is the same and nothing that it asked for has a mark. What it asked for is not
 // written down while it is checked: it is the names in its text, and the types, values and functions in its typed code. Only a body is
@@ -344,11 +344,9 @@ fn trait_name(f: File, part: tree.Part) -> u32 {
 fn is_equal(old: Heads, h: Heads, then: u32, id: u32, same: Same) -> bool {
     let (a, b) = (old.decls.rows[checked then.to_usize()], h.decls.rows[checked id.to_usize()])
     if a.flags != b.flags { return false }
-    // Rust asks for some heads only if something uses them.
-    let (x, y) = (old.state(then), h.state(id))
-    if x != y && x != State.New && y != State.New { return false }
+    // The same tokens are other types if a function that gives a length has another body. A head that only one of the checks asked for can be such a one.
+    if old.state(then) != h.state(id) || old.of(then) != h.of(id) { return false }
     if b.kind != NodeKind.ComptimeLet { return same != Same.Row }
-    if old.of(then) != h.of(id) { return false }
     match old.early.value(then) {
         Some(value) => h.early.value(id).unwrap_or(NONE) == value,
         None => h.early.value(id).is_none(),
