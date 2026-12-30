@@ -9,7 +9,12 @@
 // passed, follow the program until something in them changes (`state.ks`), and meet where ways meet (`solve.ks`). What a goal says follows
 // if facts add up to it.
 //
-// This is the prover of Rust (`crates/ks_mir/src/passes/facts` and `bounds.rs`) in another form: same facts, same steps, same limits.
+// What is always proven, and locked by `tests/proven_set.rs`: `a - b <= c`, where `a` and `b` are numbers, lengths or zero, if it follows by
+// adding up facts of this same kind that hold at the access. They come from conditions, `assert`, `requires`, copies, `+` and `-` of a
+// constant, lengths, ranges and counters of loops, and accesses that have passed. So this has `i < len`, the ends of a slice, and chains such
+// as `i < a`, `a <= b`, `b <= len`. Neither the order of the facts nor unrelated code matters for these. The limits of facts and work are far
+// away from code that people write. Everything else, such as products and sums of several numbers, is looked for with a limited search and may
+// be lost when other code changes.
 
 use base.names
 use check.exprs

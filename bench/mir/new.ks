@@ -7,7 +7,7 @@
 //     new errors PACK   the errors of each program that need MIR: `== PATH`, then `error MODULE START END CODE`, the message and the hint with
 //                       tabs, in their order. In a program without other errors in front of that the same with `access` for each check that is
 //                       left, also those that are meant, with `meant` or `not`
-//     new edits PACK    checks programs again after changes, as `new edits` of `bench/sema` does, and says for each one if all is as from the start: MIR,
+//     new edits PACK    checks programs again after changes and says for each one if all is as from the start: MIR,
 //                       summaries, proofs, memory, finished units and errors. Then how many units were lowered and proven, and the microseconds
 
 use alter.Alter

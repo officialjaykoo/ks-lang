@@ -1,4 +1,4 @@
-// Types and their arguments: `crates/ks_syntax/src/parser/types.rs`.
+// Types and their arguments.
 
 use base.names
 use parse.lexer.TokenKind

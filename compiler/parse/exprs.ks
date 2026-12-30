@@ -1,5 +1,4 @@
-// Expressions and closures: `crates/ks_syntax/src/parser/exprs.rs`. The loops among them are in `loops.ks`, blocks in
-// `stmts.ks`.
+// Expressions and closures. The loops among them are in `loops.ks`, blocks in `stmts.ks`.
 
 use base.names
 use parse.lexer

@@ -7,10 +7,7 @@ Status: 2026-12-31.
 ## What there is
 
 - **The language** is complete for what was planned up to now, and frozen since 2026-12-26: `docs/SPEC.md`. What Rust has and KS does not, and which names of std are planned: `docs/SCOPE.md`.
-- **Two compilers, one std.**
-  - `compiler/` is written in KS. It is the main one: it builds itself to the same bytes, passes the test suite, and is the only one that gets new features. How it is built: `docs/design/ks-compiler.md`.
-  - `crates/` is written in Rust. It is frozen: it makes the first `ksc` on a new machine, and gets only bug fixes.
-  - Std is `crates/ks_sema/src/std`, for both. The Rust compiler builds `compiler/` and std on a new machine, so neither may use what only the KS compiler can do.
+- **The compiler** (`compiler/`) is written in KS and builds itself to the same bytes. A new machine starts with a released one: `docs/design/ks-compiler.md`. Std is in `std/`, the test suite in `tests/`. The first compiler, in Rust, was deleted on 2026-12-31; the last commit with it is `e409c32`.
 - **Systems:** Windows x86-64, Linux x86-64 and Linux on ARM (glibc), with the network and `EventedIo` on all. The compiler makes programs for the system it runs on, and on Linux for either kind of CPU.
 - **Programs** in `examples/`: JSON (the package came from it), images, an HTTP server.
 - **Speed:** all numbers are in `docs/BENCH.md` §6. The full run of 2026-12-26 on Windows: geomean of the 17 problems 1.33x Rust-safe on 1 thread, 1.18x on 6.
@@ -63,7 +60,7 @@ What stands in the way of macOS on `main`. The half for ARM is there: `ARM` in `
 
 J has kept the names of std as they are built (2026-12-30). SPEC §5 does not yet allow the short forms `pow`, `sin`, `cos`, `exp`, `log`, `dir`, `env`, `udp`, `utc` and `stat`: add them to its list?
 
-Proposals for the casing rule (E0065, only in the KS compiler), which SPEC §5 does not say: a value parameter `comptime n: i64` is snake_case and a `comptime` parameter in `[..]` SCREAMING_SNAKE_CASE; `HTTPServer` and `X86_64` are PascalCase; a `_` may stand in front or at the end; not checked are `extern "C"` and `@export` functions, `@c` types with their fields, and the name of the first file.
+Proposals for the casing rule (E0065), which SPEC §5 does not say: a value parameter `comptime n: i64` is snake_case and a `comptime` parameter in `[..]` SCREAMING_SNAKE_CASE; `HTTPServer` and `X86_64` are PascalCase; a `_` may stand in front or at the end; not checked are `extern "C"` and `@export` functions, `@c` types with their fields, and the name of the first file.
 
 Two rules for Linux that SPEC does not have, as they are built (*proposals*): `Output.code` and `io.run` give 128 and the number of the signal for a program that a signal has ended, as a shell does; and `DirEntry.is_dir` is false for a link, so that nothing goes round in circles or deletes what a link leads to.
 
@@ -81,9 +78,7 @@ A possible later addition, no question: a `Task[()]` for `let t = g.start(..)` o
 - On Linux, a program that `io.run` starts does not get a variable that code in C has added with `setenv`. Changed and removed ones are right.
 
 **The compiler and its tools**
-- The Rust compiler, which is frozen, takes `sin`, `exp`, `pow` and the like from mingw-w64 on Windows: 2.5 to 7 times slower than those that the KS compiler takes.
+- A body in std that no program uses is checked by nothing: that was a test of the Rust compiler. Nor does anything check proofs while a program runs.
 - With `clang` as the linker on Windows, `-L` cannot name a folder with characters outside of the code page of the system.
 - On Windows a `ksc` that `run.py` made loads DLLs of MSYS2, so run it inside `scripts/devenv.*`.
-- MSYS2's `llvm-config` omits `-lffi` for static links; `crates/ks_codegen/build.rs` adds it.
-- Tests are linked one after the other on the laptop (`-j 1`): in parallel, `ld` ran out of memory.
 - At 6 threads the ratios of `graph-bfs`, `mandelbrot`, `arc-contention` and `struct-buffers` spread by 6 to 21%, so 10 runs cannot decide a gate of 3% there.

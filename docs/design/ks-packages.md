@@ -2,7 +2,7 @@
 
 How `ks.toml`, `ksc add` and builds of a project folder work. All of [the jobs](#jobs) are built. Decided before (`docs/DECISIONS.md`): packages are GitHub repositories with version tags, `ksc add` fetches them, there is no registry, and one impl for each (trait, type) with the orphan rule by package. The new rules of the language are under [Decided by J](#decided-by-j).
 
-All of it is in `compiler/` only. `compiler/` and std are not packages, so the Rust compiler never meets one. `ksc build file.ks` outside of a project stays as it is.
+All of it is in `compiler/` only. `compiler/` and std are not packages. `ksc build file.ks` outside of a project stays as it is.
 
 ## A project
 

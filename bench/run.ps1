@@ -28,12 +28,10 @@ try {
     Write-Host "CPU: $($cpuInfo.Name) | Cores=$($cpuInfo.NumberOfCores) Logical=$($cpuInfo.NumberOfLogicalProcessors) | Multi-thread count=$Threads | PinMask (1t)=$PinMask | ECoreMask=$eCoreMaskHex ECoreThreads=$ECoreThreads ECoreProblems=$eCoreProblemsStr"
 
     $env:RUSTFLAGS = "-C target-cpu=native"
-    Write-Host "Ensuring release ksc and bench workspace dependencies are built..."
-    cargo build --release -p ksc --quiet
-    if ($LASTEXITCODE -ne 0) { throw "cargo build --release -p ksc failed" }
-    $kscExe = Join-Path $repoRoot "target\release\ksc.exe"
-    & $kscExe version | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "ksc version failed" }
+    Write-Host "Ensuring ksc and bench workspace dependencies are built..."
+    python (Join-Path $repoRoot "bench\code\run.py") build
+    if ($LASTEXITCODE -ne 0) { throw "the build of ksc failed" }
+    $kscExe = Join-Path $repoRoot "bench\code\build\ksc-ks.exe"
 
     cargo build --release --manifest-path (Join-Path $PSScriptRoot "Cargo.toml") --quiet
     if ($LASTEXITCODE -ne 0) { throw "cargo build bench workspace failed" }

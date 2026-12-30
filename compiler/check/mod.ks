@@ -1,5 +1,4 @@
-// The check of bodies: a part of the syntax tree to a `hir.Body`. The rules and errors are those of
-// `crates/ks_sema/src/check`. Its other methods are in the files of this folder.
+// The check of bodies: a part of the syntax tree to a `hir.Body`. Its other methods are in the files of this folder.
 //
 // A statement that fails is left out, and the names that it declares are broken: another statement that uses one fails
 // too, without an error of its own. A block with such a statement fails, so that nothing around it is checked against a

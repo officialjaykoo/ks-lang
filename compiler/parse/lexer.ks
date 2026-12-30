@@ -1,5 +1,4 @@
-// The lexer: the text of one file to `Tokens`, flat lists that own no text. The rules are those of
-// `crates/ks_syntax/src/lexer.rs`: the same tokens, spans and errors.
+// The lexer: the text of one file to `Tokens`, flat lists that own no text.
 //
 // A token is a kind, a start and a value of 4 bytes, with the lists of each apart. The value of a name is its id in
 // `Names`, that of a literal the index in the list of its kind, and that of all others their length. So the end

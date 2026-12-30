@@ -3,8 +3,7 @@
 //     let layouts = Layouts.of(p, sources)
 //
 // Fields stand in the order of the source. Of an `enum`, the variant is either in a tag, which is the smallest integer that fits, with the fields
-// packed behind it; or in values that a field of the largest variant never has (a niche, as in Rust). It has to give the same as
-// `crates/ks_codegen/src/lower/layout.rs`, as both compilers have the same `size_of`.
+// packed behind it; or in values that a field of the largest variant never has (a niche, as in Rust).
 
 use base.names
 use check.attributes

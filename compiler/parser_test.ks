@@ -1,4 +1,4 @@
-// What the comparison with the Rust parser (`bench/parser/run.py file-compare`) does not see.
+// The parser.
 
 use base.names.Names
 use parse.files

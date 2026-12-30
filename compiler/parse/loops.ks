@@ -1,4 +1,4 @@
-// The loops that are expressions, `par for` and `vector for`: `crates/ks_syntax/src/parser/exprs.rs`.
+// The loops that are expressions, `par for` and `vector for`.
 
 use base.names
 use parse.lexer.TokenKind

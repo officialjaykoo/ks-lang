@@ -9,7 +9,7 @@ HTTP: the server runs on logical CPUs 0-3 with 4 threads, the load generator on 
 P-cores with two threads each, then four E-cores).
 """
 
-import argparse, json, os, statistics, subprocess, time
+import argparse, json, os, statistics, subprocess, sys, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 HERE = os.path.join(ROOT, "bench", "tasks")
@@ -42,10 +42,10 @@ HTTP = [("http-1c", 1, 1), ("http-64c", 64, 1), ("http-512c", 512, 1), ("http-64
 def build():
     os.makedirs(BUILD, exist_ok=True)
     env = dict(os.environ, RUSTFLAGS="-C target-cpu=native")
-    subprocess.run(["cargo", "build", "--release", "--quiet", "-p", "ksc"], cwd=ROOT, env=env, check=True)
+    subprocess.run([sys.executable, os.path.join(ROOT, "bench", "code", "run.py"), "build"], check=True)
     subprocess.run(["cargo", "build", "--release", "--quiet", "-p", "tasks-rust", "-p", "http-loadgen"],
                    cwd=os.path.join(ROOT, "bench"), env=env, check=True)
-    ksc = os.path.join(ROOT, "target", "release", "ksc" + EXE)
+    ksc = os.path.join(ROOT, "bench", "code", "build", "ksc-ks" + EXE)
     sources = {n: os.path.join(HERE, "ks", n + ".ks") for n in KS_PROGRAMS}
     sources["http"] = os.path.join(ROOT, "examples", "http", "main.ks")
     for name, source in sources.items():

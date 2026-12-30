@@ -1,8 +1,0 @@
-[package]
-name = "sema-rust"
-version = "0.0.1"
-edition = "2024"
-
-[dependencies]
-ks_sema = { path = "../../../crates/ks_sema" }
-ks_syntax = { path = "../../../crates/ks_syntax" }

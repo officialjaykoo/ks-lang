@@ -1,4 +1,4 @@
-// Types and values of the pool as the text of `rust/src/types.rs`, and back. A text that is none stops the program.
+// Types and values of the pool as text, and back. A text that is none stops the program.
 
 use check.decls
 use base.names

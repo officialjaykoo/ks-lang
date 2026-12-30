@@ -1,6 +1,6 @@
 # MIR and the prover in `compiler/`
 
-What lies between the typed code (`check/hir.ks`, see `ks-sema.md`) and code generation (`ks-codegen.md`): `mir/`, `prove/` and `finish/`. It is a design of its own, not a port of `crates/ks_mir`. Which programs the prover accepts, its errors and what a program does are the same in both compilers; the form of MIR and the order of the passes are not.
+What lies between the typed code (`check/hir.ks`, see `ks-sema.md`) and code generation (`ks-codegen.md`): `mir/`, `prove/` and `finish/`.
 
 The order, in `finish/middle.ks`: lower, `seal`, drops; summaries of all functions; then for each unit verify, prove, check the proofs, finish, and verify again.
 
@@ -109,4 +109,4 @@ Threads take the largest group that is left, write into lists of their own, and 
 
 ## Checks
 
-`bench/mir/run.py` checks MIR and proofs without the Rust compiler: `prove` holds what is proven against the names of the functions, `edits` and `threads` hold the result after an edit and with 6 threads against one from the start and with one thread, and `alter` damages proofs to see if the check finds it. `bench/code/run.py programs` compares what the programs do with the Rust compiler.
+`bench/mir/run.py` checks MIR and proofs: `prove` holds what is proven against the names of the functions, `edits` and `threads` hold the result after an edit and with 6 threads against one from the start and with one thread, and `alter` damages proofs to see if the check finds it. `bench/code/run.py programs` compares what the programs do with the compiler from before.

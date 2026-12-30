@@ -8,7 +8,7 @@
 // and any region-allocated value/view escaping `r` is statically rejected (`E0035`).
 
 // In a loop, the compiler makes the region once and calls `__reset` at the end of each round, so that
-// the next one finds its memory (`ks_mir/src/passes/regions.rs`).
+// the next one finds its memory (`compiler/finish/regions.ks`).
 
 type RegionChunk {
     ptr: *u8,

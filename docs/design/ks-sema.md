@@ -1,6 +1,6 @@
 # The type checker in `compiler/check/`
 
-From the trees of `parse/` to typed code for MIR, with all errors but those of the prover and of waits. It is a design of its own, not a port of `crates/ks_sema`. Which programs are right, the errors, and what the typed code means are the same in both compilers. `ks-compiler.md` has the form of the tree it reads.
+From the trees of `parse/` to typed code for MIR, with all errors but those of the prover and of waits. `ks-compiler.md` has the form of the tree it reads.
 
 ## The files
 
@@ -82,7 +82,3 @@ Not used: vector loops, proofs and parallel loops are decided in our MIR, so MLI
 - **Carbon** (SemIR): flat typed nodes in the order they are checked, types as ids of constants, a generic checked once with a list of what depends on the arguments.
 - **rustc:** an equal result stops the spread of a change. Not its queries for everything.
 - **Hylo:** one store that gives equal types one identity; lending or taking in `match`.
-
-## Comparing with the Rust compiler
-
-`python bench/sema/run.py compare` holds the errors of both against each other: code, text, hint, place, fixes and order, over all .ks files, the programs in tests and docs, and damaged ones. `types`, `heads`, `hir` and `access` do the same for what lies between, `edits` and `threads` compare KS with itself. *Different* must be 0. The top of that script says how areas that KS leaves open count.

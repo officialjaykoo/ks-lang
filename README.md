@@ -40,12 +40,13 @@ python bench/code/run.py build           # bench/code/build/ksc-ks.exe
 
 `ksc doc start` says what to read first, `ksc doc <name>` shows a topic, a type or a method, and `ksc explain <code>` an error.
 
-## The two compilers
+## The compiler
 
 | Folder | |
 |---|---|
-| `compiler/` | The main compiler, in KS. New features go only here |
-| `crates/` | The first compiler, in Rust. Frozen: it makes the first `ksc` on a new machine and gets only bug fixes. Std (`crates/ks_sema/src/std`) and the test suite (`crates/ksc/tests`) are here too, for both |
+| `compiler/` | The compiler, in KS |
+| `std/` | The standard library, which is in `ksc` |
+| `tests/` | The test suite |
 
 ## Documentation
 

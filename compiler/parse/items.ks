@@ -1,5 +1,4 @@
-// Items and members, and how the parser goes on after an error in one: `crates/ks_syntax/src/parser/items.rs` and
-// `mod.rs`.
+// Items and members, and how the parser goes on after an error in one.
 
 use base.names
 use parse.lexer.TokenKind

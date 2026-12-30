@@ -1,6 +1,6 @@
 # Tests
 
-**The suite** is in `crates/ksc/tests`, and runs with the KS compiler. Run only what your change touches.
+**The suite** is in `tests/`. Run only what your change touches.
 
 ```bash
 python bench/code/run.py build                                 # the KS compiler, built by the one from before
@@ -8,7 +8,7 @@ python bench/code/run.py suite tcp projects                    # these files; wi
 ONLY=reads_a_line python bench/code/run.py suite tcp           # only tests with this in their names
 ```
 
-`rustc` builds the tests, and nothing in `crates/` is built. Tests that call the Rust crates directly stay in their files, but `suite` leaves them out and says how many. So does it with `smoke_builds_links_and_runs`, which is about a command of the Rust compiler.
+`rustc` builds the tests. `tests/support/check.rs` gives them the first error that `ksc check` finds.
 
 To try a change of std without a build, set `KSC_STD` to its folder: `ksc` then takes that one, not the one inside of it.
 
@@ -20,11 +20,9 @@ To try a change of std without a build, set `KSC_STD` to its folder: `ksc` then 
 | `python bench/code/run.py programs` | Small programs (`bench/mir/programs`) do the same, built by the KS compiler and by the one from before |
 | `python bench/mir/run.py prove`, then `edits`, `threads`, `alter` | MIR and proofs of the KS compiler: what has to be proven, the same after an edit and with threads, and damaged proofs are found |
 | `ksc test compiler/NAME_test.ks` | Tests of parts of the KS compiler, in KS. `programs_test.ks` has programs that only it gets right |
-| `python scripts/check_proofs.py gen KSC N` | Generated programs that check proofs when they run, with the Rust compiler (`KSC_CHECK_PROOFS`) |
+| `python scripts/check_proofs.py loans KSC N`, `values KSC N` | Generated programs about views and about what values own: right output, and no use of freed memory |
 
 ## What each file covers
-
-Paths in the text are those of the Rust compiler; the rules are the same in both.
 
 - `bench_and_bounds.rs` — `Array.filled`, contextual `for` index inference, `spectral-norm` / `fannkuch-redux` parity, OOB array abort, and `nbody` proven bounds / `nuw`/`nsw` / unroll IR.
 - `bitwise_ops.rs` — Rust-style `& | ^ << >>`, unary `!` on integers and `bool`, compound `%= &= |= ^= <<= >>=`, Rust precedence, masked shift-by-width, `&` call-mark vs binary `&`, and user-type operator traits (`BitXor`, `Add`, ...).
@@ -42,18 +40,18 @@ Paths in the text are those of the Rust compiler; the rules are the same in both
 - `doc_examples.rs` — Extracts and compiles/runs every `ks` code block across all files in `docs/guide/` and `docs/guide/std/`.
 - `guide_reference.rs` — `docs/guide/std/` against the sources of std, `ksc doc` (every public name is found, lookups, suggestions, the start page, the topics that errors name), and the links of the guide.
 - `enums_methods_moves.rs` — `enum`/`match` exhaustiveness (including qualified variants and tuples), `impl`/methods (`self`/`inout self`/`move self`), move checking, and `ksc test`.
-- `error_pages.rs` — Verifies all pages of `docs/errors` and `docs/errors/README.md` match `diag.rs` and that every page's `bad`/`good` examples fail/pass with the exact code.
+- `error_pages.rs` — Verifies all pages of `docs/errors` and `docs/errors/README.md` match `ksc explain --list` and that every page's `bad`/`good` examples fail/pass with the exact code.
 - `fmt_and_derive.rs` — `Show`/`Debug` traits, compile-time `f"..."` format strings (`E0027`), `@derive(...)` (`E0028`), `io.args()`, and the traits of tuples and arrays.
 - `generics_option_result.rs` — Monomorphized generics (`type`, `enum`, `fn`, `impl`), `Option[T]`/`Result[T, E]`, postfix `?`, and tuples.
 - `heap_and_alias.rs` — `Drop`/drop flags/`defer`/`errdefer`, `Box`/`List`/`Bytes`/`String`/`Map`/`Set`/`Slice`, short-circuit `&&`/`||`, zero-copy nested `List` indexing, pointer provenance, and scoped `!alias.scope`/`!noalias` IR.
 - `hidden_copy_audit.rs` — 26-pattern IR audit for zero-copy `iter()`/`with_mut`/`match`/`swap` and exact-once copies, plus loan and `PlacePath` exclusivity safety tests.
 - `light_equivalence.rs` — `@reference(plain_fn[, tol = x])` and `@reference_case(...)` deterministic equivalence testing in `ksc test`.
 - `matmul.rs` — `matmul_add` against the plain loop, around the block sizes and with strides.
-- `mir_stage1.rs` — `ks_mir` Stage 1 (`--emit-mir`, scalars, loops, `inout`, short-circuit `&&`/`||`, `@fast_math`, `cold_path()`).
-- `mir_stage2.rs` — `ks_mir` Stage 2 (aggregates, `match`, `?`, `try_to_*`, slicing, `BindBorrow`, `sret` vs 16 B register returns).
-- `mir_stage3.rs` — `ks_mir` Stage 3 (ownership, moves, partial moves, drop elaboration, `defer`/`errdefer`, alloc counters).
-- `mir_stage4.rs` — `ks_mir` Stage 4 (closures, `Box[fn]`, iterators, `Region`/`Pool`, `Rc`/`Arc`, threads, `Mutex`/`RwLock`).
-- `mir_stage5.rs` — `ks_mir` Stage 5 & 6 (`Simd`/`Mask`, `@soa`, `vector for`, `par for`, `@multiversion`, bounds-check elimination, and 0 `Unlowered` functions across the entire module).
+- `mir_stage1.rs` — MIR: `--emit-mir`, scalars, loops, `inout`, short-circuit `&&`/`||`, `@fast_math`, `cold_path()`.
+- `mir_stage2.rs` — MIR: aggregates, `match`, `?`, `try_to_*`, slicing, `BindBorrow`, `sret` vs 16 B register returns.
+- `mir_stage3.rs` — MIR: ownership, moves, partial moves, drop elaboration, `defer`/`errdefer`, alloc counters.
+- `mir_stage4.rs` — MIR: closures, `Box[fn]`, iterators, `Region`/`Pool`, `Rc`/`Arc`, threads, `Mutex`/`RwLock`.
+- `mir_stage5.rs` — MIR: `Simd`/`Mask`, `@soa`, `vector for`, `par for`, `@multiversion`, bounds-check elimination, and 0 `Unlowered` functions across the entire module.
 - `mir_ir_shape.rs` — optimized-IR shape of MIR lowering: block-level `@fast_math` flags on `vector for`/`sqrt`/SIMD reductions, `defer`/`errdefer` keeping the float mode of their own scope, no switch for small constant matches, and `&&`/`||` still skipping a trapping right side.
 - `modules.rs` — Multi-file `use` loading, `pub` visibility, and missing/private module/item diagnostics (`E0020`/`E0021`).
 - `multiversion.rs` — `@multiversion(avx2, avx512)` CPUID+XGETBV runtime dispatch, `--target-cpu`, `KS_MV_DEBUG`, outlined helper feature propagation, vector/sret/inout ABI forwarding, and recursion.

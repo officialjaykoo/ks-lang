@@ -1,4 +1,4 @@
-// Patterns: `crates/ks_syntax/src/parser/patterns.rs`.
+// Patterns.
 
 use base.names
 use parse.lexer.TokenKind

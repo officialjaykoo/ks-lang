@@ -1,5 +1,4 @@
-// The parser: tokens to a `Tree`. The rules, errors and places are those of `crates/ks_syntax/src/parser`. Its other
-// methods are in the files of this folder.
+// The parser: tokens to a `Tree`. Its other methods are in the files of this folder.
 //
 // A method that parses something gives the id of its node, or an error that it does not record.
 

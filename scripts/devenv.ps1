@@ -6,5 +6,4 @@ if (-not (Test-Path "$ks_mingw\bin\llvm-config.exe")) {
     return
 }
 $env:PATH = "$ks_mingw\bin;$env:PATH"
-$env:LLVM_SYS_231_PREFIX = $ks_mingw
 Write-Host "KS dev env: $(& "$ks_mingw\bin\llvm-config.exe" --version) at $ks_mingw"

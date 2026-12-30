@@ -1,6 +1,6 @@
 # Code generation and the driver in `compiler/`
 
-From the units of `finish/middle.ks` to an executable, and the command `ksc`. What must be the same as in the Rust compiler: what a program prints, how it stops and with which text. The text of the IR may differ.
+From the units of `finish/middle.ks` to an executable, and the command `ksc`.
 
 ## How it talks to LLVM
 
@@ -41,7 +41,7 @@ A drop is a unit of its own already, so codegen only calls it.
 
 **Kept objects.** A module's text has numbers of its own, so a hash of it says if the object of the last build can be used. The folder is `KSC_CACHE` or one of the user; `KSC_CACHE=0` keeps nothing, `KSC_CACHE_LIMIT` sets its size. `--time-report` shows what was kept.
 
-**C++.** Two files that both compilers use, in `crates/ks_codegen/cpp`: `pgo.cpp` for what LLVM's C API lacks, and `base_cases.cpp` with two passes: the base case of a recursion where it is called, and wide masks between blocks.
+**C++.** Two files, here in `compiler/code`: `pgo.cpp` for what LLVM's C API lacks, and `base_cases.cpp` with two passes: the base case of a recursion where it is called, and wide masks between blocks.
 
 ## Rules
 
@@ -62,12 +62,3 @@ A drop is a unit of its own already, so codegen only calls it.
 ## Allocator, locks and printing
 
 They are code of std: `core/alloc.ks`, `core/locks.ks`, `core/io.ks`. For raw functions like `__ptr_alloc`, code generation calls `__alloc`, `__realloc` and `__dealloc` of std, with the size and the alignment of a buffer. All programs have these, so `check/hidden.ks` adds them first.
-
-## What differs from the Rust compiler
-
-- `ksc smoke` and `KSC_CHECK_PROOFS` are only in the Rust one. Hints of `ksc check` are only in this one.
-- `--emit-mir` shows the MIR of KS in the way of Rust's, so its details are other ones.
-- With `--emit-llvm`, functions have names that say what they are (`List__push__u8`).
-- The place of three errors about waits is the block or body, not the whole item.
-
-How fast its programs are against those of the Rust compiler: `docs/BENCH.md` §6.

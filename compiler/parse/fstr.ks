@@ -1,4 +1,4 @@
-// F-strings: `crates/ks_syntax/src/parser/fstr.rs`. The tokens of a placeholder go to the end of `Parser.inner`. In front
+// F-strings. The tokens of a placeholder go to the end of `Parser.inner`. In front
 // of those of each f-string of the file stands a token `Comment` whose value is the token of the f-string in its part,
 // so that `File.span` finds it.
 

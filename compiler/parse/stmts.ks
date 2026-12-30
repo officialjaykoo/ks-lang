@@ -1,5 +1,4 @@
-// Blocks and statements, and how the parser goes on after an error in one: `crates/ks_syntax/src/parser/exprs.rs` and
-// `mod.rs`.
+// Blocks and statements, and how the parser goes on after an error in one.
 
 use base.names
 use parse.lexer.TokenKind

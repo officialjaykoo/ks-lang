@@ -15,25 +15,23 @@ The main compiler of KS-Lang, about 74,000 lines. This page has the overview and
 | `code/` | LLVM IR as text, modules, `target.ks` | `writer.ks`, `function.ks` |
 | `driver/` | Commands, objects that are kept, linking, one file for each system | `start.ks`, `commands.ks`, `system.ks` |
 
-`ksc.ks` starts it on Windows, `ksc_linux.ks` on Linux. Std is not here but in `crates/ks_sema/src/std`, for both compilers; a new file of it also goes into `parse/std_files.ks`.
+`ksc.ks` starts it on Windows, `ksc_linux.ks` on Linux. Std is not here but in `std/`; a new file of it also goes into `parse/std_files.ks`.
 
 ## To build and test it
 
-In the dev environment (`docs/SETUP.md`), with a Rust `ksc` in `target/release` or named by `KSC_RUST`:
+In the dev environment (`docs/SETUP.md`):
 
 | Command | What it does |
 |---|---|
 | `python bench/code/run.py build` | Makes `bench/code/build/ksc-ks[.exe]`. Needed after each change of `compiler/`, std, `docs/errors` or `docs/guide`: they are in the executable |
 | `python bench/code/run.py itself` | It builds itself, the result builds it again: the same bytes? |
-| `python bench/code/run.py programs` | 272 small programs do the same, built by it and by the Rust one |
-| `python bench/code/run.py speed` | The benchmarks, built by it and by the Rust one |
+| `python bench/code/run.py programs` | 272 small programs do the same, built by it and by the one from before |
+| `python bench/code/run.py speed NAME` | The benchmarks, built by it and by the one from before |
 | `ksc-ks test compiler/NAME_test.ks` | The tests written in KS |
 
-The suite in `crates/ksc/tests` with this compiler: `docs/TESTS.md`.
+The suite in `tests/`: `docs/TESTS.md`. `bench/mir/run.py` checks MIR and proofs.
 
-**The Rust compiler has to build `compiler/` and std** on a new machine. So they cannot use a feature that only the KS compiler has. A bug that both have is fixed in both.
-
-**Comparing with Rust.** `bench/parser/run.py` and `bench/sema/run.py` hold the first stages against those in Rust: tokens, trees, types, bodies, access lists, errors, and what is left after an edit. They are for bug fixes: where the KS compiler has a feature that the Rust one lacks, they differ. `bench/mir/run.py` checks MIR and proofs without the Rust compiler.
+**A new machine** has no `ksc` yet, so `build` downloads the released one that `SEED` in `run.py` names. `compiler/` and std cannot use a feature that it lacks, until `SEED` moves to a newer release or a commit in between is added as a step.
 
 ## The tokens and the tree
 
@@ -60,7 +58,7 @@ The suite in `crates/ksc/tests` with this compiler: `docs/TESTS.md`.
 
 - **A file:** `files.parse_file(src, &names)` always gives a `File`: `src`, `tokens`, `inner`, `tree` and `errors`. If a plain string has no closing `"`, the tree is empty and that is the only error. An f-string without it is only left out by the lexer, and the rest is parsed. `parse_tokens` is the same behind the lexer.
 - **Parts:** start at part 0. The next item is `1 + members` parts further, and the parts between are the members. The root is node `node_count - 1`: an `Item`, whose `a` is the declaration, or for a member a `Fn` or `AssocType`. `Tree.root_kind` skips the `Item`, `Tree.node` and `Tree.number` read a part, and `File.owner` gives the impl or trait of a member.
-- **A literal:** a node has no value of it, only its token. The token is `tokens.list[part.token + first]` (`last` for a `TupleField`), or `inner.list[files.inner_index(part, first)]` with the bit `INNER`. Its value is the index into `ints`, `floats`, `chars` or `strs` of the same `Tokens`. The text of a string is `Tokens.str_text`. For an `FStrText`, cut its range out of that and give it to `fstr.unescaped`. `bench/parser/lex/expr_text.ks` has all cases. In patterns and `ConstInt` the value is in the node.
+- **A literal:** a node has no value of it, only its token. The token is `tokens.list[part.token + first]` (`last` for a `TupleField`), or `inner.list[files.inner_index(part, first)]` with the bit `INNER`. Its value is the index into `ints`, `floats`, `chars` or `strs` of the same `Tokens`. The text of a string is `Tokens.str_text`. For an `FStrText`, cut its range out of that and give it to `fstr.unescaped`. In patterns and `ConstInt` the value is in the node.
 - **One part again:** `file.parse_part(which, src, &names)` takes the whole new text.
   - `true`: part `which` has new nodes at the end of the lists. All others keep theirs, and only their `token` and `close` can change. Values of other parts stay valid.
   - `false`: the whole file was parsed again, so throw all values away.

@@ -6,5 +6,4 @@ if [ ! -x "$(cygpath -u "$KS_MINGW")/bin/llvm-config.exe" ]; then
     return 1 2>/dev/null || exit 1
 fi
 export PATH="$(cygpath -u "$KS_MINGW")/bin:$PATH"
-export LLVM_SYS_231_PREFIX="$KS_MINGW"
 echo "KS dev env: $(llvm-config --version) at $KS_MINGW"

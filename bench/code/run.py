@@ -4,8 +4,7 @@
                                                  one takes its place when it has built itself, and then the old one is ksc-ks-before. `KSC_SEED=FILE`:
                                                  with another one. Without any it downloads that of a release, see SEED
     python bench/code/run.py suite [NAME...]     runs these files of tests/ with the KS compiler, two at a time; without a name it is all of
-                                                 them. Tests that call the crates of the Rust compiler are left out, and their number is shown.
-                                                 `ONLY=TEXT`: only tests with this in their names
+                                                 them. `ONLY=TEXT`: only tests with this in their names
     python bench/code/run.py itself              the KS compiler builds itself, and the result does it again: the same bytes?
     python bench/code/run.py programs [NAME...]  the same output, exit code and text of a stop as with ksc-ks-before? NAME is a file or a part of the
                                                  name of one of bench/mir/programs; without one it is all of these
@@ -281,44 +280,8 @@ def build():
                 os.remove(path)
 
 
-# Where the tests call the crates of the Rust compiler.
-CRATES = re.compile(r"\bks_(syntax|sema|mir|codegen)::")
-
-
-# What can have a `"` in it that starts no string, and whole strings.
-QUOTED = re.compile(r"//[^\n]*|/\*.*?\*/|\br(#*)\".*?\"\1|\"(?:\\.|[^\"\\])*\"|'(?:\\[^\n']+|[^\\'\n])'", re.S)
-
-
-def in_string(text):
-    """Whether a string is open at the end: the KS programs in the tests have lines that look like Rust items."""
-    return '"' in QUOTED.sub("", text)
-
-
-def without_crates(text):
-    """A test file without the functions that call the crates or a function that does, and how many tests that are. All others keep their lines."""
-    parts, held = [], ""
-    for part in re.split(r"(?<=\n)(?=(?:///|//!|#!?\[|(?:pub )?(?:fn|const|static|use|struct|enum|impl|type|mod|macro_rules!) ))", text):
-        held += part
-        if in_string(held):
-            continue
-        if any(line.strip() and not line.startswith(("//", "#[", "#!")) for line in held.split("\n")):
-            parts.append(held)
-            held = ""
-    names = [(re.search(r"^(?:pub )?(?:fn|const|static|struct|enum|type) (\w+)", part, re.M) or [None, None])[1] for part in parts]
-    left_out = {i for i, part in enumerate(parts) if CRATES.search(part)}
-    while True:
-        gone = [names[i] for i in left_out if names[i]]
-        uses = re.compile(r"\b(" + "|".join(gone) + r")\b(?=\(|\)|,)") if gone else None
-        more = {i for i, part in enumerate(parts) if i not in left_out and names[i] and uses and uses.search(part)}
-        if not more:
-            break
-        left_out |= more
-    tests = sum("#[test]" in parts[i] for i in left_out)
-    return "".join("\n" * part.count("\n") if i in left_out else part for i, part in enumerate(parts)) + held, tests
-
-
 def suite(names):
-    """`rustc` alone builds the tests, so nothing of the Rust compiler of KS is built."""
+    """`rustc` alone builds the tests."""
     folder = os.path.join(BUILD, "suite")
     os.makedirs(os.path.join(folder, "tmp"), exist_ok=True)
     paths = {}
@@ -336,21 +299,13 @@ def suite(names):
     env.setdefault("RUST_TEST_THREADS", "2")
 
     def run(name):
-        path, exe, left_out = paths[name], os.path.join(folder, name + EXE), 0
-        text = open(path, encoding="utf-8", newline="").read().replace("\r\n", "\n")
-        if CRATES.search(text):
-            text, left_out = without_crates(text)
-            path = os.path.join(folder, name + ".rs")
-            with open(path, "w", encoding="utf-8", newline="\n") as f:
-                f.write(text)
+        path, exe = paths[name], os.path.join(folder, name + EXE)
         code, out, err = call(["rustc", "--test", "--edition=2024", "--cap-lints=allow", "-Cdebuginfo=0", "--crate-name", name, path, "-o", exe], 300, env)
         if code != 0:
             return name, False, (out + err).decode("utf-8", "replace")[:3000]
-        # `smoke` is a command of the Rust compiler only.
-        done = subprocess.run([exe, *filter(None, [os.environ.get("ONLY")]), "--skip", "smoke_builds_links_and_runs"], capture_output=True, env=env, cwd=os.path.dirname(TESTS))
+        done = subprocess.run([exe, *filter(None, [os.environ.get("ONLY")])], capture_output=True, env=env, cwd=os.path.dirname(TESTS))
         text = done.stdout.decode("utf-8", "replace")
         summary = "".join(re.findall(r"test result: (.*?); \d+ ignored", text)) + "".join(re.findall(r"(; finished in .*)", text))
-        summary += f"; {left_out} left out" if left_out else ""
         failed = "" if done.returncode == 0 else "\n" + text.partition("failures:")[2][:6000] + done.stderr.decode("utf-8", "replace")[-1000:]
         return name, done.returncode == 0, summary + failed
 

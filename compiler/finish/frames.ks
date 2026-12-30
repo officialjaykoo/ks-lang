@@ -4,8 +4,10 @@
 //     for point in frames.points { … }
 //
 // A local is in the frame while the function waits if it is read behind the wait before it is written. One that something may point to is
-// *pinned*: it lies in the frame all the time. Whoever calls it with the unit as code generation gets it has the numbers of that unit. The
-// first lines of `crates/ks_mir/src/passes/suspend.rs` say why other tasks change nothing that is known about the locals.
+// *pinned*: it lies in the frame all the time. Whoever calls it with the unit as code generation gets it has the numbers of that unit.
+//
+// While a function waits, other tasks run, and it may go on on another thread. That changes nothing that is known about its locals: a task only
+// gets captures that are `Sendable` or `Sync`, and the owner of what it borrows cannot touch it before the group ends.
 
 use base.names
 use check.raw.Effect

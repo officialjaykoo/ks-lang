@@ -11,9 +11,8 @@ Verified on Windows 11 as a non-admin user. Nothing here needs administrator rig
 | Rust | 1.99.1 stable, `x86_64-pc-windows-gnu` (rustc is built on LLVM 23.1.1) | rustup |
 | LLVM (dev libs, `llvm-config`) | 23.1.8 | MSYS2 MINGW64 `mingw-w64-x86_64-llvm` |
 | clang, lld | 23.1.8 | MSYS2 MINGW64 |
-| gcc / binutils (Rust's GNU linker, and the C++ files in `crates/ks_codegen/cpp`) | gcc 16.2.0 | MSYS2 MINGW64 |
+| gcc / binutils (Rust's GNU linker, and the C++ files in `compiler/code`) | gcc 16.2.0 | MSYS2 MINGW64 |
 | hyperfine | 2.0.0 | winget `sharkdp.hyperfine` |
-| inkwell / llvm-sys | 0.11.0 (`llvm23-1-force-static`) / 231.0.6 | crates.io |
 | Python | 3 | for `bench/*/run.py` and `scripts/` |
 
 ### Why this setup
@@ -63,7 +62,7 @@ Do **not** add `C:\msys64\mingw64\bin` to the permanent PATH. Other toolchains o
 . scripts/devenv.sh         # Git Bash
 ```
 
-The script sets `PATH` (so `llvm-config`, `clang` and `gcc` resolve to MSYS2) and `LLVM_SYS_231_PREFIX=C:\msys64\mingw64`. To use a different MSYS2 location, set `KS_MINGW`.
+The script sets `PATH` (so `llvm-config`, `clang` and `gcc` resolve to MSYS2). To use a different MSYS2 location, set `KS_MINGW`.
 
 ## Linux
 
@@ -75,15 +74,14 @@ wget -q https://apt.llvm.org/llvm.sh && chmod +x llvm.sh && sudo ./llvm.sh 23
 sudo apt-get install -y llvm-23-dev clang-23 lld-23 libpolly-23-dev libffi-dev libzstd-dev zlib1g-dev
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh        # Rust, stable
 
-export LLVM_SYS_231_PREFIX=/usr/lib/llvm-23
 export KS_CC=clang-23
 ```
 
-The two variables are needed in every shell: the first to build the Rust compiler, the second whenever `ksc` links. `scripts/devenv.*` are for Windows only. In WSL, keep the repository in the file system of Linux: builds on `/mnt/c` are slow.
+The variable is needed in every shell, whenever `ksc` links. `scripts/devenv.*` are for Windows only. In WSL, keep the repository in the file system of Linux: builds on `/mnt/c` are slow.
 
 ## Linux on ARM
 
-The packages and variables are the same. On x86-64, `ksc build --target-cpu=armv8-a` makes any program for ARM if `KS_CC` finds the C library for it, as with `clang-23` and the package `gcc-aarch64-linux-gnu`.
+The packages and the variable are the same. On x86-64, `ksc build --target-cpu=armv8-a` makes any program for ARM if `KS_CC` finds the C library for it, as with `clang-23` and the package `gcc-aarch64-linux-gnu`.
 
 ## Building `ksc`
 
@@ -95,7 +93,7 @@ bench/code/build/ksc-ks version
 
 The first time there is no KS compiler that could build it. Then `build` downloads the one of the release that `SEED` in `run.py` names and compares its sha256 with the one written there. `KSC_SEED=/path/to/ksc` is another one, for a machine without a network.
 
-`cargo test -p ksc --test smoke` checks only the toolchain: `ksc smoke`, a command of the Rust compiler, builds a small module through LLVM and runs it. How to run the other tests: `docs/TESTS.md`.
+How to run the tests: `docs/TESTS.md`.
 
 ## The files of a release
 
@@ -122,5 +120,3 @@ python scripts/release_test.py target/release-files/ks-lang-0.0.2-windows-x64.zi
 ## Known quirks
 
 - Windows: a `ksc` that `run.py` made loads DLLs of MSYS2, so run it inside the dev env. Nothing says so if it does not start.
-- Windows: MSYS2's `llvm-config --link-static --system-libs` omits `-lffi`; `crates/ks_codegen/build.rs` adds it.
-- Run tests with `-j 1` on a machine with little memory: `ld` ran out of it when test binaries were linked in parallel.

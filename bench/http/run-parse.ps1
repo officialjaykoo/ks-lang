@@ -9,15 +9,15 @@ $inv = [System.Globalization.CultureInfo]::InvariantCulture
 . (Join-Path $repoRoot "scripts\devenv.ps1") | Out-Null
 
 $env:RUSTFLAGS = "-C target-cpu=native"
-cargo build --release --manifest-path (Join-Path $repoRoot "Cargo.toml") -p ksc --quiet
-if ($LASTEXITCODE -ne 0) { throw "cargo build of ksc failed" }
+python (Join-Path $repoRoot "bench\code\run.py") build
+if ($LASTEXITCODE -ne 0) { throw "the build of ksc failed" }
 cargo build --release --manifest-path (Join-Path $repoRoot "bench\Cargo.toml") -p http-rust-safe --quiet
 if ($LASTEXITCODE -ne 0) { throw "cargo build of the Rust side failed" }
 $buildDir = Join-Path $PSScriptRoot "build"
 New-Item -ItemType Directory -Force $buildDir | Out-Null
 Copy-Item -Force (Join-Path $PSScriptRoot "ks\parse.ks"), (Join-Path $repoRoot "examples\http\http.ks") $buildDir
 $ks = Join-Path $buildDir "http-parse-ks.exe"
-& (Join-Path $repoRoot "target\release\ksc.exe") build (Join-Path $buildDir "parse.ks") -o $ks
+& (Join-Path $repoRoot "bench\code\build\ksc-ks.exe") build (Join-Path $buildDir "parse.ks") -o $ks
 if ($LASTEXITCODE -ne 0) { throw "ksc build failed" }
 $rust = Join-Path $repoRoot "bench\target\release\http-parse-rust-safe.exe"
 

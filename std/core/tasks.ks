@@ -1,6 +1,6 @@
 // The scheduler: for tasks that wait without a thread, and for the jobs of `std/core/jobs.ks`.
 //
-// A task that waits is a frame of fixed size (`ks_mir::passes::suspend`). `__task_run` runs it until it
+// A task that waits is a frame of fixed size (`compiler/finish/frames.ks`). `__task_run` runs it until it
 // is done or has to wait, on any of the workers. After Tokio and Go: each worker has a queue of its
 // own that others steal from, one queue takes what other threads start, and only a few workers look
 // for work at a time. Workers without work sleep in the completion port of the system, so that a
