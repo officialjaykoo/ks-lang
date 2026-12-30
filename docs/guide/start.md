@@ -40,6 +40,29 @@ Some names of std need a line at the top of the file: `use std.sync.Mutex` gives
 
 Not in std: random numbers, dates, JSON and more (`ksc doc missing`).
 
+## Choose first
+
+The method and the layout of the data decide more than all else: each of these was 2x or more faster than the plain way where it fits. `ksc doc NAME` has the code.
+
+| The program | Use | Topic |
+|---|---|---|
+| loops over many structs, few fields | `@soa` | `soa` |
+| sums or products of floats | `@fast_math`, or four `Simd` sums | `fast-sums` |
+| looks for the first match | 32 at once, then `any()` | `first-match` |
+| replaces, counts or finds bytes | `map_bytes`, small tables | `byte-classes` |
+| counts or groups by key | a `List` by index, `Map[Str, V]` | `counting` |
+| asks "is it in there?" often | `Set`, `Map`, not a loop | `maps` |
+| takes from the front | `Deque`, not `remove(0)` | `Deque` |
+| sorts | `sort`, `sort_by_key` before `sort_by` | `sorting` |
+| makes trees, many small nodes | a region | `trees` |
+| searches through a graph | levels, one bit for each node | `graph-search` |
+| multiplies matrices | `matmul_add` | `matrices` |
+| divides by roots, distances | `approx_recip_sqrt` | `inverse-roots` |
+| reads much, writes much | `read_all_bytes`; one `String` | `stdin`, `large-output` |
+| has 100 µs of work or more in a loop | `par for`, `reduce` | `par-for`, `par-reduce` |
+
+In every loop: make a `List` or `String` once in front of it and `clear()` it, and use `with_capacity(n)` if the length is known.
+
 ## The syntax in one program
 
 ```ks

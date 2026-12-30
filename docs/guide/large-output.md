@@ -1,0 +1,44 @@
+# Millions of lines
+
+Collect lines in one `String` and print it in large parts: 3.6x `println`.
+
+`io.println(f"...")` is right for most programs. But each call has a cost of its own, about 40 ns, which counts from a million lines on.
+
+- **Use it** for output of 10 MB and more.
+- **Not** for messages, or if somebody waits for each line.
+- **Measured**, 5,000,000 lines with two numbers to a file: **3.6x** `println`. All of the output in one `String` and one `print` at the end is slower again, **1.6x**, and needs the memory.
+
+```ks
+type Lines { text: String }
+
+impl Lines {
+    fn new() -> Lines { Lines(text: String.with_capacity(70000)) }
+
+    // Call it after each line.
+    fn send_if_full(inout self, io: Io) {
+        if self.text.byte_len() >= 65536 { self.send(io) }
+    }
+
+    fn send(inout self, io: Io) {
+        io.print(self.text.as_str())
+        self.text.clear()
+    }
+}
+
+fn table(io: Io, n: i64) {
+    var out = Lines.new()
+    for i in 0..n {
+        out.text.write_format(f"{i} {i * i}\n")
+        out.send_if_full(io)
+    }
+    out.send(io)
+}
+
+fn main() {
+    table(BlockingIo.new(), 5)
+}
+```
+
+Reading much: `read_all_bytes` and `try_next` ([parsing](parsing.md)) took half the time of `read_line` and `split` for short numbers, which makes a new `String` for each line. `read_line_into(&line)` is nearly as fast and needs no memory for the whole input: [stdin](stdin.md).
+
+<!-- also: bufwriter, bulk, csv, slow-output -->

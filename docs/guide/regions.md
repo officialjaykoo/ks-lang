@@ -33,6 +33,8 @@ fn region_bump_example() {
 }
 ```
 
+A whole tree, and what it saves: [trees](trees.md).
+
 Errors with E0035:
 
 1. Nothing in the region can leave it: not returned, not put in a variable from outside.
