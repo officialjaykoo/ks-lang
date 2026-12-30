@@ -70,8 +70,8 @@ pub type Counts {
     locals: u32,
 }
 
-fn is_iter_method(name: u32) -> bool {
-    name >= names.FIRST_OF_ITER && name <= names.LAST_OF_ITER
+pub fn is_iter_method(name: u32) -> bool {
+    (name >= names.FIRST_OF_ITER && name <= names.LAST_OF_ITER) || (name >= names.POSITION && name <= names.STEP_BY) || name == names.MIN || name == names.MAX
 }
 
 // Whether it is `self` that the method may change, takes, or only looks at.

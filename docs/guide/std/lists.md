@@ -21,6 +21,10 @@ List[T]  // a growable array
     remove(inout self, idx: usize) -> T requires idx < self.len()  // moves the elements after it: O(n)
     swap_remove(inout self, idx: usize) -> T requires idx < self.len()  // the last one takes its place: O(1)
     [T: Clone] extend_from_slice(inout self, other: Slice[T])  // [G] adds copies of all of `other`
+    extend(inout self, move other: List[T])  // [G] moves all elements of `other` to the end; for those of an iterator, a loop with `push`
+    [T: Eq] contains(self, val: T) -> bool  // an element is equal to `val`; numbers many at a time
+    [T: Eq] index_of(self, val: T) -> Option[usize]  // where the first of them is; for a condition, `xs.iter().position(f)`
+    [T: Eq] dedup(inout self)  // of equal elements in a row only the first stays; after a sort, each value once
     retain(inout self, pred: fn(T) -> bool)  // keeps those for which `pred` is true
     truncate(inout self, new_len: usize)  // drops the elements from `new_len` on
     clear(inout self)  // drops all, keeps the memory
@@ -50,6 +54,8 @@ Slice[T], SliceMut[T]  // views of a list or array: to read, to write to
     prefetch(self, i: usize)  // as for `List`
 Slice[T]
     [T = u8] find_byte(self, b: u8) -> Option[usize]  // the index of the first `b`; 32 bytes at a time
+    [T: Eq] contains(self, val: T) -> bool  // as for `List`
+    [T: Eq] index_of(self, val: T) -> Option[usize]  // as for `List`
     is Eq, Ord
 SliceMut[T]
     [T: Copy] copy_from_slice(self, other: Slice[T]) requires other.len() == self.len()  // copies all of `other` here, as in `xs.as_slice_mut()[a..b].copy_from_slice(ys[c..d])`; for a length from data, `assert` that they are equal
@@ -81,4 +87,16 @@ Array[T, N]
 built in: List[T], SliceMut[T] and Array[T, N] in `par for`
     chunks_mut(inout self, size: usize)  // in `par for`: parts of `size` elements, one for each iteration
     split_at_offsets_mut(inout self, offsets: Slice[usize])  // in `par for`: parts `offsets[i]..offsets[i + 1]`
+```
+
+```ks
+@test
+fn test_search() {
+    var xs = List[i64].new()
+    xs.push(3)
+    xs.extend([3, 1, 2][..].iter().collect())
+    assert(xs.contains(2) && xs.index_of(1).unwrap() == 2 && xs[..].index_of(9).is_none())
+    xs.dedup()
+    assert(xs[..] == [3, 1, 2][..])
+}
 ```

@@ -1,4 +1,4 @@
-// What std promises about lengths. A summary says that a call may change the length of a list, and this says to what. It is by the name of a
+// What std promises about lengths, and `min` and `max` about numbers. A summary says that a call may change the length of a list, and this says to what. It is by the name of a
 // method, and only for those of std that no trait asks for, and `clone` of a `String`.
 
 use base.names
@@ -36,6 +36,9 @@ pub enum Effect {
     Keep,
     // The list is empty afterwards.
     Clear,
+    // The result is the smaller of two whole numbers, or the larger.
+    Smaller,
+    Larger,
 }
 
 // Which length the result is.
@@ -146,7 +149,12 @@ fn find(all: Slice[(Str, Effect)], name: Str) -> Effect {
     Effect.Unknown
 }
 
+comptime let INTEGERS: Array[Str, 10] = ["i8", "i16", "i32", "i64", "isize", "u8", "u16", "u32", "u64", "usize"]
+
 fn promise(of: Str, name: Str) -> Option[Promise] {
+    if (name == "min" || name == "max") && INTEGERS[..].iter().any(fn(known) => known == of) {
+        return Some(Promise(effect: if name == "min" { Effect.Smaller } else { Effect.Larger }, measure: Measure.No, is_empty: false, op: Op.Use))
+    }
     if of == "u64" {
         let op = if name == "shl" { Op.Shl } else if name == "shr" { Op.Shr } else if name == "bit_and" { Op.BitAnd } else { Op.Use }
         return if op == Op.Use { None } else { Some(Promise(effect: Effect.Unknown, measure: Measure.No, is_empty: false, op: op)) }

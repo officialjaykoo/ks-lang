@@ -32,6 +32,31 @@ impl[T] SliceIter[T] {
     pub fn rev(move self) -> SliceRevIter[T] {
         SliceRevIter[T](ptr: self.ptr, start: self.idx, end: self.len)
     }
+
+    /// The first element and then every `n`th one. That of any other iterator goes through those between.
+    pub fn step_by(move self, n: usize) -> SliceStepIter[T] {
+        if n == 0usize {
+            __abort("`step_by(0)`")
+        }
+        SliceStepIter[T](iter: self, step: n)
+    }
+}
+
+pub type SliceStepIter[T] {
+    iter: SliceIter[T],
+    step: usize,
+}
+
+impl[T] Iter for SliceStepIter[T] {
+    type Item = __Lent[T]
+    fn next(inout self) -> Option[__Lent[T]] {
+        let (i, len) = (self.iter.idx, self.iter.len)
+        if i >= len {
+            return None
+        }
+        self.iter.idx = if len - i > self.step { i + self.step } else { len }
+        Some(__lend[T](self.iter.ptr, i))
+    }
 }
 
 // Borrowing iterators yield `__Lent[T]`: a `Copy` element itself, any other element in place.
@@ -329,6 +354,120 @@ impl[A: Iter, B: Iter] Iter for ChainAdapter[A, B] {
         }
         self.b.next()
     }
+}
+
+// The next four have no `@lang`: only the compiler in KS knows them.
+
+pub type FilterMapAdapter[I, F, B] {
+    iter: I,
+    f: F,
+}
+
+impl[I: Iter, F, B] Iter for FilterMapAdapter[I, F, B] {
+    type Item = B
+    fn next(inout self) -> Option[B] {
+        loop {
+            match self.iter.next() {
+                Some(x) => {
+                    let made: Option[B] = self.f(x)
+                    if made.is_some() {
+                        return made
+                    }
+                }
+                None => return None,
+            }
+        }
+    }
+}
+
+pub type TakeWhileAdapter[I, F] {
+    iter: I,
+    pred: F,
+    is_over: bool,
+}
+
+impl[I: Iter, F] Iter for TakeWhileAdapter[I, F] {
+    type Item = I.Item
+    fn next(inout self) -> Option[I.Item] {
+        if self.is_over {
+            return None
+        }
+        match self.iter.next() {
+            Some(x) => {
+                if self.pred(x) {
+                    return Some(x)
+                }
+                self.is_over = true
+                None
+            }
+            None => None,
+        }
+    }
+}
+
+pub type StepByAdapter[I] {
+    iter: I,
+    step: usize,
+    // How many it leaves out before the next one.
+    skip: usize,
+}
+
+impl[I: Iter] Iter for StepByAdapter[I] {
+    type Item = I.Item
+    fn next(inout self) -> Option[I.Item] {
+        if self.step == 0usize {
+            __abort("`step_by(0)`")
+        }
+        for _ in 0usize..self.skip {
+            match self.iter.next() {
+                Some(_) => {}
+                None => return None,
+            }
+        }
+        self.skip = self.step - 1usize
+        self.iter.next()
+    }
+}
+
+fn __iter_min[I: Iter, I.Item: Ord](move it: I) -> Option[I.Item] {
+    // In an `Option` also an element that stays in its container can be replaced by another.
+    var best = it.next()
+    for x in it {
+        let is_better = match best {
+            Some(b) => x < b,
+            None => false,
+        }
+        if is_better {
+            best = Some(x)
+        }
+    }
+    best
+}
+
+fn __iter_max[I: Iter, I.Item: Ord](move it: I) -> Option[I.Item] {
+    // In an `Option` also an element that stays in its container can be replaced by another.
+    var best = it.next()
+    for x in it {
+        let is_better = match best {
+            Some(b) => b < x,
+            None => false,
+        }
+        if is_better {
+            best = Some(x)
+        }
+    }
+    best
+}
+
+fn __iter_position[I: Iter, F](move it: I, move pred: F) -> Option[usize] {
+    var i = 0usize
+    for x in it {
+        if pred(x) {
+            return Some(i)
+        }
+        i += 1usize
+    }
+    None
 }
 
 // --- Zero-cost monomorphized iterator consumers ---

@@ -75,7 +75,7 @@ fn shown(sig: &str, ty: &str) -> String {
     };
     let Some((from, to)) = same else { return out };
     // `at: usize` of `usize.try_next` is an index, as it is for `i64`.
-    let out = out.replace("inout at: usize", "inout at: INDEX");
+    let out = out.replace("inout at: usize", "inout at: INDEX").replace("exp: u32", "exp: COUNT");
     let mut words = String::new();
     let mut word = String::new();
     for c in out.chars().chain(['\n']) {
@@ -87,7 +87,7 @@ fn shown(sig: &str, ty: &str) -> String {
             word.clear();
         }
     }
-    words.trim_end().replace("INDEX", "usize")
+    words.trim_end().replace("INDEX", "usize").replace("COUNT", "u32")
 }
 
 /// The public types, functions and traits of the sources of std.
@@ -327,7 +327,10 @@ fn chapter_lists_what_the_compiler_makes() {
     simd.extend(["load_unchecked", "store_unchecked"].map(String::from));
     assert_eq!(doc.built_in["Simd[T, N]"], simd);
     assert_eq!(doc.built_in["Mask[T, N]"], table("similar.rs", "MASK_METHODS"));
-    assert_eq!(doc.built_in["any Iter"], table("methods/iter_dispatch.rs", "ITER_METHODS"));
+    let mut iter = table("methods/iter_dispatch.rs", "ITER_METHODS");
+    // `is_iter_method` of the compiler in KS has these too.
+    iter.extend(["min", "max", "position", "filter_map", "take_while", "step_by"].map(String::from));
+    assert_eq!(doc.built_in["any Iter"], iter);
 
     // `doc_examples` compiles the examples there, so what they call exists.
     let called: BTreeSet<&str> =

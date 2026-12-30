@@ -51,10 +51,10 @@ None of this has a date. The names are plans too.
 | --- | --- |
 | Language | `ensures`, `select { }`, `timeout(d) { }`, `asm { }` in `unsafe`, `@inline`. The words `ensures`, `select` and `timeout` are reserved |
 | Tools | `ksc fmt`, a language server, `ksc doc --json` |
-| `Option`, `Result` | `unwrap_or_else`, `expect`, `map`, `map_err`, `and_then`, `or_else`, `ok_or` |
-| `List` | `new_in(r)`, `extend(other)`, `append(&other)`, `dedup`, `sorted`, `reversed`, `deduped`, `par_sort`, `contains`, `index_of` |
-| `Map` | `entry(k).or_insert(v)`, `values_mut`, `retain` |
-| `String`, `Str` | `insert(i, c)`, `split_whitespace`, `slice_unchecked`, a generic `try_parse[T]` |
-| Iterators | `filter_map`, `take_while`, `skip_while`, `step_by`, `flat_map`, `windows(n)`, `chunks(n)`, `peekable`, `product`, `min`, `max`, `min_by_key`, `max_by_key`, `reduce`, `position`, `for_each`, `last`, `par_iter` |
+| `Option`, `Result` | `expect`, `and_then`, `or_else` |
+| `List` | `new_in(r)`, `sorted`, `reversed`, `deduped`, `par_sort` |
+| `Map` | `values_mut` |
+| `String`, `Str` | `insert(i, c)`, `slice_unchecked`, a generic `try_parse[T]` |
+| Iterators | `skip_while`, `flat_map`, `peekable`, `product`, `min_by_key`, `max_by_key`, `reduce`, `for_each`, `last`, `par_iter` |
 | Tasks | `g.wait_next(io)`, `g.wait_all(io)`, `Task[()]` |
 | `Io` | `File`, `Dir`, `UdpSocket`, `default_io()`, files without blocking the thread |

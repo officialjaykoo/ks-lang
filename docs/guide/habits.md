@@ -31,7 +31,9 @@ What Rust, C++, Python or Go write, and the KS form.
 | `xs.push(p)` for a `type` | `xs.push(move p)`; a value made in the call needs no `move` |
 | everything `Copy` that looks small | a `type` needs `@derive(Copy)` to be copied without `x.clone()` |
 | `let s = xs[i]` for a `String` | use it in place, `xs[i].trim()`, or `xs[i].clone()` |
-| `map[key]`, `*map.entry(k).or_insert(0) += 1` | `map.get(key)`, `map.update(k, 0, fn(v) => v + 1)` |
+| `map[key]`, `*map.entry(k).or_insert(0) += 1` | `map.get(key)`, `map.get_or_insert(k, 0) += 1` |
+| `xs.append(&mut ys)`, `xs.extend(it)` | `xs.extend(move ys)`, a loop with `push` |
+| `xs.windows(2)`, `xs.chunks(n)` | `for i in 1..xs.len()` with `xs[i - 1]`; `xs[checked at..at + n]` in a loop |
 | storing `&T` or `&[T]` in a `type` | store an index, a `Handle`, or the value |
 | changing a captured variable | `fn[&n](x: i64) { n += x }` |
 | global I/O, `BlockingIo.new()` anywhere | pass `io: Io` on from `main` |
@@ -44,8 +46,8 @@ What Rust, C++, Python or Go write, and the KS form.
 | `xs[i]`, and it will panic if wrong | a proof, or `xs[checked i]` ([proofs](proofs.md)) |
 | `a / b` | proof of `b != 0`, or `a / checked b` |
 | `i + 1 < n` as a guard | `n >= 1 && i < n - 1`: `+` wraps |
-| `a - b` of `usize` below 0 is caught | it wraps to a large number; only `ksc test` and `--check-overflow` stop at it |
-| `x.abs()`, `a.min(b)`, `x.pow(2)`, `iter().max()` | `if`, `x * x`, a loop |
+| `a - b` of `usize` below 0 is caught | it wraps to a large number; only `ksc test` and `--check-overflow` stop at it. `a.try_sub(b)` gives `None` |
+| `a.checked_add(b)`, `x.powi(2)`, `x.powf(y)`, `x.ln()`, `x.sqrt()` | `a.try_add(b)`, `x * x`, `x.pow(y)`, `x.log()`, `sqrt(x)` |
 | `f64` sums are vectorized | they are not: [vectorization](vectorization.md) |
 | a `BufWriter`, or one big output `String` | `io.print`: stdout has a buffer |
 | `for line in stdin.lines()` | `read_line_into`, or `read_lines_into` for much input ([large-input](large-input.md)) |

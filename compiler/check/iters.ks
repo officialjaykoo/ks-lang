@@ -46,7 +46,8 @@ impl Checker {
         self.waiting.push(self.consume(&h, s, value)?)
         let count = if c.name == names.FOLD { 2u32 } else if takes_nothing(c.name) { 0u32 } else { 1u32 }
         if c.count != count { return Err(self.wrong_count(Wrong.IterCount, node, c.name, count, c.count)) }
-        if c.name < names.FOLD { return self.adapter(&h, s, f, c, ty, item, base) }
+        let is_least = c.name == names.MIN || c.name == names.MAX
+        if (c.name < names.FOLD && !is_least) || (c.name >= names.FILTER_MAP && c.name <= names.STEP_BY) { return self.adapter(&h, s, f, c, ty, item, base) }
         if c.name == names.COLLECT { return self.collect(&h, s, f, c, ty, item, want, base) }
         if c.name == names.COUNT { return self.iter_fn(&h, s, c.id, names.ITER_COUNT, [ty][..], base, node) }
         if c.name == names.SUM {
@@ -54,10 +55,11 @@ impl Checker {
             if h.has_param(item) && h.pool.item(item).kind != Kind.Param { return Err(Fail.Open) }
             return Err(self.wrong_type(Wrong.NoSum, node, item))
         }
+        if is_least { return self.iter_fn(&h, s, c.id, if c.name == names.MIN { names.ITER_MIN } else { names.ITER_MAX }, [ty][..], base, node) }
         if c.name != names.FOLD {
             let made = self.iter_callable(&h, s, f, f.tree.number(self.part, c.from), [types.BOOL, item][..])?
             self.waiting.push(made)
-            return self.iter_fn(&h, s, c.id, names.ITER_ANY + c.name - names.ANY, [ty, self.ty(made)][..], base, node)
+            return self.iter_fn(&h, s, c.id, if c.name == names.POSITION { names.ITER_POSITION } else { names.ITER_ANY + c.name - names.ANY }, [ty, self.ty(made)][..], base, node)
         }
         let init = self.expr(&h, s, f, self.given(f, f.tree.number(self.part, c.from)).value, want)?
         self.waiting.push(self.consume(&h, s, init)?)
@@ -70,7 +72,7 @@ impl Checker {
     // Those that give another iterator. The first field waits.
     fn adapter(inout self, inout h: Heads, s: Sources, f: File, c: Written, ty: u32, item: u32, base: usize) -> Result[u32, Fail] {
         let node = self.node(f, c.id)
-        let row = h.decls.std_item(c.name - names.FIRST_OF_ITER + names.MAP_ADAPTER)
+        let row = h.decls.std_item(if c.name >= names.FILTER_MAP { c.name - names.FILTER_MAP + names.FILTER_MAP_ADAPTER } else { c.name - names.FIRST_OF_ITER + names.MAP_ADAPTER })
         var args = List[u32].new()
         args.push(ty)
         if c.name == names.ENUMERATE {
@@ -78,7 +80,7 @@ impl Checker {
         } else {
             let arg = f.tree.number(self.part, c.from)
             let at = self.node(f, arg)
-            if c.name == names.TAKE || c.name == names.SKIP {
+            if c.name == names.TAKE || c.name == names.SKIP || c.name == names.STEP_BY {
                 let made = self.expr(&h, s, f, self.given(f, arg).value, types.USIZE)?
                 if self.ty(made) != types.USIZE {
                     var e = BodyError.new(Wrong.IterNumber, at.first, at.last)
@@ -87,6 +89,7 @@ impl Checker {
                     return Err(self.fail(e))
                 }
                 self.waiting.push(made)
+                if c.name == names.STEP_BY { self.waiting.push(self.zero(&h, node)) }
             } else if c.name == names.ZIP || c.name == names.CHAIN {
                 let made = self.expr(&h, s, f, self.given(f, arg).value, NONE)?
                 let other = self.ty(made)
@@ -109,7 +112,7 @@ impl Checker {
                     self.waiting.push(self.add(Op.Bool, 0, 0, types.BOOL, node))
                 }
             } else {
-                let made = self.iter_callable(&h, s, f, arg, [if c.name == names.FILTER { types.BOOL } else { NONE }, item][..])?
+                let made = self.iter_callable(&h, s, f, arg, [if c.name == names.FILTER || c.name == names.TAKE_WHILE { types.BOOL } else { NONE }, item][..])?
                 self.waiting.push(made)
                 args.push(self.ty(made))
                 if c.name == names.MAP_METHOD {
@@ -117,6 +120,15 @@ impl Checker {
                     if sig == NONE { return Err(Fail.Open) }
                     args.push(h.pool.list(h.pool.item(sig))[checked 0])
                 }
+                if c.name == names.FILTER_MAP {
+                    let sig = h.sig_of(s, self.ty(made))
+                    if sig == NONE { return Err(Fail.Open) }
+                    let result = h.pool.list(h.pool.item(sig))[checked 0]
+                    let of = h.pool.item(result)
+                    if of.kind != Kind.Declared || of.a != self.std.option { return Err(self.wrong_type(Wrong.NoOption, at, result)) }
+                    args.push(h.pool.list(of)[checked 0])
+                }
+                if c.name == names.TAKE_WHILE { self.waiting.push(self.add(Op.Bool, 0, 0, types.BOOL, node)) }
             }
         }
         let made = h.with_types(s, self.place(), c.id, row, args[..])?
@@ -228,7 +240,7 @@ impl Checker {
 }
 
 fn takes_nothing(name: u32) -> bool {
-    name == names.ENUMERATE || name == names.SUM || name == names.COUNT || name == names.COLLECT
+    name == names.ENUMERATE || name == names.SUM || name == names.MIN || name == names.MAX || name == names.COUNT || name == names.COLLECT
 }
 
 fn fn_type(inout h: Heads, types_of: List[u32]) -> u32 {

@@ -13,14 +13,14 @@ What has another name here is in [habits](habits.md). A clock is `io.now()`, `me
 A small helper is an ordinary function, and the compiler inlines it:
 
 ```ks
-fn smaller[T: Ord + Copy](a: T, b: T) -> T {
-    if b < a { b } else { a }
+fn clamped[T: Ord + Copy](x: T, low: T, high: T) -> T {
+    if x < low { low } else if high < x { high } else { x }
 }
 
 @test
-fn test_smaller() {
-    assert(smaller(3, 2) == 2)
-    assert(smaller(1.5, 2.5) == 1.5)
+fn test_clamped() {
+    assert(clamped(3, 5, 9) == 5)
+    assert(clamped('x', 'a', 'f') == 'f')
 }
 ```
 

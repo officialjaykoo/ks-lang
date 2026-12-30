@@ -114,7 +114,9 @@ impl Writer {
         for (i, ty) in w.p.checked_program.heads.of(w.item(item).a).iter().enumerate() {
             if i == 0 { result = f"{extended(ty)} {self.result_word(w, ty)}".to_string() } else { params.write_format(f"{self.text.word(w, ty)}{extended(ty)}, ") }
         }
-        self.text.declare(f"declare{result} @{w.all.name(name)}({without_comma(params)})".to_string().as_str())
+        // LLVM still knows what they do then.
+        let from = if w.options.system.platform().imported.contains(f" {w.all.name(name)} ".to_string().as_str()) { " dllimport" } else { "" }
+        self.text.declare(f"declare{from}{result} @{w.all.name(name)}({without_comma(params)})".to_string().as_str())
         name
     }
 

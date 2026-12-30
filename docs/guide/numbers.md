@@ -17,7 +17,9 @@ Nothing converts by itself. The name of the method says what can happen:
 
 `+`, `-` and `*` of integers wrap; in `ksc test` that stops the test, and `wrapping_add` says that it is meant. The smallest number divided by -1 is itself, with remainder 0.
 
-There is no `i64.MAX`, no `b'a'` (write `97u8`), and no `abs`, `min`, `max` or `pow` for single numbers: use `if` and `*`.
+`abs`, `min`, `max` and `pow` are methods: `a.min(b)`. `a.try_add(b)`, `try_sub` and `try_mul` give `None` where the result does not fit. Floats also have `floor`, `ceil`, `round`, `sin`, `cos`, `exp` and `log`, and there is `sqrt(x)`: [`f64`](std/numbers.md).
+
+There is no `i64.MAX`, and no `b'a'` (write `97u8`).
 
 ```ks
 @test
@@ -51,4 +53,4 @@ fn test_conversions() {
 }
 ```
 
-<!-- also: bool, char, cast, as, let, var, overflow, wrapping, conversion, convert, min, max, abs, pow, MIN, MAX, byte-literal, integer, float, popcount, popcnt -->
+<!-- also: checked_add, checked_sub, checked_mul, powi, powf, ln, sqrt, sin, cos, exp, log, floor, ceil, round, bool, char, cast, as, let, var, overflow, wrapping, conversion, convert, min, max, abs, pow, MIN, MAX, byte-literal, integer, float, popcount, popcnt -->

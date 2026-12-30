@@ -272,6 +272,92 @@ impl[T: Clone] List[T] {
     }
 }
 
+impl[T] List[T] {
+    /// Moves all elements of `other` to the end.
+    pub fn extend(inout self, move other: List[T]) {
+        // Then the memory that is there already is enough.
+        if self.cap < other.len && self.len == 0usize {
+            swap(&self, &other)
+            return
+        }
+        self.reserve(other.len)
+        __ptr_copy_nonoverlapping[T](other.ptr, __ptr_offset[T](self.ptr, self.len), other.len)
+        self.len += other.len
+        // They have moved, and only the memory is left to free.
+        other.len = 0usize
+    }
+}
+
+impl[T: Eq] List[T] {
+    /// Whether an element is equal to `val`.
+    pub fn contains(self, val: T) -> bool { __index_of[T](self.ptr, self.len, val) < self.len }
+
+    /// Where the first element is that is equal to `val`.
+    pub fn index_of(self, val: T) -> Option[usize] {
+        let i = __index_of[T](self.ptr, self.len, val)
+        if i < self.len { Some(i) } else { None }
+    }
+
+    /// Of equal elements in a row, only the first stays.
+    pub fn dedup(inout self) {
+        if self.len < 2usize {
+            return
+        }
+        var write = 1usize
+        var read = 1usize
+        while read < self.len {
+            if __place_at[T](self.ptr, read) == __place_at[T](self.ptr, write - 1usize) {
+                __ptr_drop_in_place[T](self.ptr, read)
+            } else {
+                if write != read {
+                    __ptr_write[T](self.ptr, write, __ptr_read[T](self.ptr, read))
+                }
+                write += 1usize
+            }
+            read += 1usize
+        }
+        self.len = write
+    }
+}
+
+impl[T: Eq] Slice[T] {
+    /// Whether an element is equal to `val`.
+    pub fn contains(self, val: T) -> bool { __index_of[T](__slice_raw_ptr[T](self), self.len(), val) < self.len() }
+
+    /// Where the first element is that is equal to `val`.
+    pub fn index_of(self, val: T) -> Option[usize] {
+        let i = __index_of[T](__slice_raw_ptr[T](self), self.len(), val)
+        if i < self.len() { Some(i) } else { None }
+    }
+}
+
+/// The index of the first element equal to `val`, or `len`. Small ones are compared many at a time without a branch, which LLVM
+/// makes vectors of, as Rust's `contains` does.
+fn __index_of[T: Eq](from: *T, len: usize, val: T) -> usize {
+    var i = 0usize
+    let size = __mem_size_of[T]()
+    if __copies_bits[T]() && size <= 8usize {
+        let lanes = if size > 4usize { 8usize } else if size > 1usize { 16usize } else { 32usize }
+        while len - i >= lanes {
+            var found = false
+            for k in 0usize..lanes {
+                found = found | (__place_at[T](from, i + k) == val)
+            }
+            if found {
+                break
+            }
+            i += lanes
+        }
+    }
+    while i < len {
+        if __place_at[T](from, i) == val {
+            return i
+        }
+        i += 1usize
+    }
+    len
+}
+
 impl[T] Index for List[T] {
     type Idx = usize
     type Output = __Lent[T]

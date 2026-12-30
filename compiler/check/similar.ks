@@ -16,7 +16,7 @@ use parse.tree.NodeKind
 use parse.tree.NONE
 
 // Names from other languages, and behind the `=` what they may be called here. The first one that the type has is meant.
-comptime let OTHER_NAMES: Array[Str, 62] = [
+comptime let OTHER_NAMES: Array[Str, 70] = [
     "read_to_end read_bytes=read_all_bytes",
     "read_to_string read_stdin read_input stdin read slurp=read_all",
     "readline getline gets input next_line read_until=read_line",
@@ -43,7 +43,7 @@ comptime let OTHER_NAMES: Array[Str, 62] = [
     "bswap byteswap byte_swap reverse_bytes from_be_bytes to_be to_be_bytes=swap_bytes",
     "read_u64 load_u64 load_le read_le unaligned from_ne_bytes=from_le_bytes",
     "write_u64 store_u64 put_u64 store_le write_le to_ne_bytes as_bytes_le=to_le_bytes",
-    "extend append_all push_all add_all=extend_from_slice push_slice push_str",
+    "append_all push_all add_all concat_all=extend extend_from_slice push_slice push_str",
     "shift popleft=pop_front",
     "unshift appendleft=push_front",
     "pop_last=pop pop_back",
@@ -53,12 +53,12 @@ comptime let OTHER_NAMES: Array[Str, 62] = [
     "has_key has containsKey includes=contains_key contains",
     "put set_item=insert set",
     "delete erase del=remove",
-    "entry get_or_insert setdefault=update",
+    "entry or_insert or_insert_with setdefault=get_or_insert",
     "copy dup=clone",
     "get=value",
-    "index_of indexOf position=find binary_search",
+    "indexOf position find=index_of position find",
     "parse to_int atoi=try_parse_i64 try_parse",
-    "split_whitespace split_ascii_whitespace=split",
+    "split_ascii_whitespace fields words=split_whitespace",
     "strip=trim",
     "lstrip trim_left=trim_start",
     "rstrip trim_right trim_end_matches=trim_end",
@@ -79,6 +79,14 @@ comptime let OTHER_NAMES: Array[Str, 62] = [
     "is_alphanumeric is_alnum isalnum=is_ascii_alphanumeric",
     "is_uppercase is_upper isupper=is_ascii_uppercase",
     "is_lowercase is_lower islower=is_ascii_lowercase",
+    "checked_add saturating_add overflowing_add=try_add",
+    "checked_sub saturating_sub overflowing_sub=try_sub",
+    "checked_mul saturating_mul overflowing_mul=try_mul",
+    "powi powf power=pow",
+    "ln=log",
+    "fabs unsigned_abs=abs",
+    "unique remove_duplicates uniq=dedup",
+    "unwrap_or_default=unwrap_or",
 ]
 
 // The same for the operators that compare a `Simd`.
@@ -245,7 +253,7 @@ pub fn push_method_hint(h: Heads, s: Sources, module: u32, ty: u32, on: Str, nam
     }
     known.clear()
     push_names(h, s, module, head, ty, true, all, &known)
-    if is_iter { for id in names.FIRST_OF_ITER..names.LAST_OF_ITER + 1 { known.push(all.name(id).to_string()) } }
+    if is_iter { for id in 0..names.FIRST_CAST { if methods.is_iter_method(id) { known.push(all.name(id).to_string()) } } }
     push_hint(name, on, &known, &hint)
 }
 

@@ -79,6 +79,7 @@ impl Prover {
             self.computed(p, m, u, block, x, op, all[checked 0], all[checked 1])
             return self.repeated(m, u, block, to, op, all[checked 0], all[checked 1])
         }
+        if effect == Effect.Smaller || effect == Effect.Larger { return self.limited(m, u, to, m.list(u, places.arguments(ins)), effect == Effect.Smaller, block) }
         if len == NONE { return }
         if !is_empty {
             let x = self.local_term(to)
@@ -90,6 +91,23 @@ impl Prover {
         let (empty, filled) = (self.t.bound(len, 1, 0), self.t.bound(len, -1, -1))
         self.now.say(self.t, state.flag_of(to, true), empty, proofs.SAYS)
         self.now.say(self.t, state.flag_of(to, false), filled, proofs.SAYS)
+    }
+
+    // `to = a.min(b)` or `to = a.max(b)`. What `to` was before is not known any more.
+    fn limited(inout self, m: Lists, u: Unit, to: u32, all: Slice[u32], is_smaller: bool, block: u32) {
+        let x = self.local_term(to)
+        if x == NONE { return }
+        let reason = self.why.simple(Why.Assign, block)
+        for operand in all {
+            if places.whole(m, u, operand) == to { continue }
+            match self.number(m, u, operand) {
+                Some(of) => {
+                    let fact = if is_smaller { self.t.at_most(terms.just(x), of, 0) } else { self.t.at_most(of, terms.just(x), 0) }
+                    self.learn(fact, reason)
+                }
+                None => {}
+            }
+        }
     }
 
     fn learn_both(inout self, a: Option[Number], b: Option[Number], block: u32) {

@@ -15,6 +15,8 @@ Map[K, V]  // values by key
     contains_key(self, key: K) -> bool  // `key` is there; takes a `Str` too
     insert(inout self, move key: K, move val: V) -> Option[V]  // [G] sets a value, returns the old one
     update(inout self, move key: K, move default: V, f: fn(V) -> V)  // [G] sets `f(old value)`, or `f(default)` for a new key
+    get_or_insert(inout self, move key: K, move default: V) -> inout V  // [G] the value in place, to change: `m.get_or_insert(k, 0) += 1`, `m.get_or_insert(k, List[i64].new()).push(x)`; a new key gets `default` first
+    retain(inout self, pred: fn(K, V) -> bool)  // keeps those for which `pred` is true
     remove(inout self, key: K) -> Option[V]  // takes the value out
     clear(inout self)  // empties it, keeps the memory
     reserve(inout self, additional: usize)  // [G] makes room for that many more
@@ -32,6 +34,7 @@ Set[T]  // values without order, each once
     capacity(self) -> usize  // slots
     contains(self, val: T) -> bool  // it is there
     insert(inout self, move val: T) -> bool  // [G] `false` if it was there
+    retain(inout self, pred: fn(T) -> bool)  // keeps those for which `pred` is true
     remove(inout self, val: T) -> bool  // `false` if it was not there
     clear(inout self)  // empties it, keeps the memory
     reserve(inout self, additional: usize)  // [G] makes room for that many more

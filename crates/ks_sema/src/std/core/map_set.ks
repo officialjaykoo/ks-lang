@@ -280,6 +280,78 @@ impl[K: Hash + Eq, V] Map[K, V] {
         }
     }
 
+    /// The value of `key`, to change in place. A new key gets `default` first.
+    pub fn get_or_insert(inout self, move key: K, move default: V) -> inout V {
+        let slot = self.slot_for(move key, move default)
+        __place_at[V](self.vals, slot)
+    }
+
+    fn slot_for(inout self, move key: K, move default: V) -> usize {
+        if self.cap == 0usize {
+            self.grow_one()
+        }
+        let h = key.hash()
+        let tag = __map_ctrl_tag(h)
+        let mask = (self.cap - 1usize).to_u64()
+        var pos = __bit_and_u64(h, mask).to_usize()
+        var target = self.cap
+        loop {
+            var m = __simd_match_u8x16(__ptr_offset[u8](self.ctrl, pos), tag)
+            while m != 0u32 {
+                let idx = __bit_and_u64((pos + __ctz_u32(m).to_usize()).to_u64(), mask).to_usize()
+                if __place_at[K](self.keys, idx) == key {
+                    return idx
+                }
+                m = m & (m - 1u32)
+            }
+            if target == self.cap {
+                let deleted = __simd_match_u8x16(__ptr_offset[u8](self.ctrl, pos), 0x7Fu8)
+                if deleted != 0u32 {
+                    target = __bit_and_u64((pos + __ctz_u32(deleted).to_usize()).to_u64(), mask).to_usize()
+                }
+            }
+            if __simd_match_u8x16(__ptr_offset[u8](self.ctrl, pos), 0u8) != 0u32 {
+                break
+            }
+            pos = __bit_and_u64((pos + 16usize).to_u64(), mask).to_usize()
+        }
+        // The slot of a key that was removed counts as used already.
+        if target == self.cap {
+            if (self.used + 1usize) * 8usize > self.cap * 7usize {
+                self.grow_one()
+            }
+            target = self.find_empty_slot(h)
+            self.used += 1usize
+        }
+        self.set_ctrl(target, tag)
+        __ptr_write[K](self.keys, target, move key)
+        __ptr_write[V](self.vals, target, move default)
+        self.len += 1usize
+        target
+    }
+
+    /// Keeps the keys and values for which `pred` is true.
+    pub fn retain(inout self, pred: fn(K, V) -> bool) {
+        var scan = __MapScan.over(self.ctrl, self.cap)
+        loop {
+            let i = scan.next_slot()
+            if i == self.cap {
+                break
+            }
+            if !pred(__place_at[K](self.keys, i), __place_at[V](self.vals, i)) {
+                __ptr_drop_in_place[K](self.keys, i)
+                __ptr_drop_in_place[V](self.vals, i)
+                self.set_ctrl(i, 0x7Fu8)
+                self.len -= 1usize
+            }
+        }
+        // An empty map needs none of the marks that make a search go on.
+        if self.len == 0usize && self.cap > 0usize {
+            __mem_zero[u8](self.ctrl.addr(), self.cap + 16usize)
+            self.used = 0usize
+        }
+    }
+
     pub fn insert(inout self, move key: K, move val: V) -> Option[V] {
         let h = key.hash()
         let tag = __map_ctrl_tag(h)
@@ -553,6 +625,11 @@ impl[T: Hash + Eq] Set[T] {
 
     pub fn reserve(inout self, additional: usize) {
         self.inner.reserve(additional)
+    }
+
+    /// Keeps the elements for which `pred` is true.
+    pub fn retain(inout self, pred: fn(T) -> bool) {
+        self.inner.retain(fn(val, _) => pred(val))
     }
 }
 

@@ -33,7 +33,7 @@ pub comptime let CONST: u32 = 42
 pub comptime let LAST_RESERVED: u32 = 49
 
 // And names that the parser looks for, and from `std` on the type checker.
-comptime let KNOWN: Array[Str, 371] = [
+comptime let KNOWN: Array[Str, 381] = [
     "_", "str", "mut", "Sendable", "Sync",
     "bool", "char", "i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize", "f32", "f64",
     "checked", "requires", "width", "grain", "reduce", "min", "max", "fast_math", "relaxed",
@@ -80,6 +80,7 @@ comptime let KNOWN: Array[Str, 371] = [
     "__slice_from_parts", "__slice_mut_from_parts",
     "ListIntoIter", "MapIntoIter", "__sync_addr_of", "__thread_blocks",
     "__alloc", "__alloc_zeroed", "__realloc", "__dealloc",
+    "position", "filter_map", "take_while", "step_by", "FilterMapAdapter", "TakeWhileAdapter", "StepByAdapter", "__iter_position", "__iter_min", "__iter_max",
 ]
 
 // The methods that turn one number into another, behind them: each of these for `char` and the types from `i8` to `f64`.
@@ -91,8 +92,8 @@ pub comptime let TOL: u32 = 381
 // Std declares this C function on Windows only.
 pub comptime let ERRNO: u32 = 382
 pub comptime let POOL_SET_THREADS: u32 = 383
-pub comptime let FIRST_CAST: u32 = 421
-pub comptime let LAST_CAST: u32 = 480
+pub comptime let FIRST_CAST: u32 = 431
+pub comptime let LAST_CAST: u32 = 490
 pub comptime let UNDERSCORE: u32 = 50
 pub comptime let STR: u32 = 51
 pub comptime let MUT: u32 = 52
@@ -414,6 +415,15 @@ pub comptime let MEMORY_ALLOC: u32 = 417
 pub comptime let MEMORY_ALLOC_ZEROED: u32 = 418
 pub comptime let MEMORY_REALLOC: u32 = 419
 pub comptime let MEMORY_DEALLOC: u32 = 420
+// More methods of every iterator, with what they make or call. `MIN` and `MAX` are two of them.
+pub comptime let POSITION: u32 = 421
+pub comptime let FILTER_MAP: u32 = 422
+pub comptime let TAKE_WHILE: u32 = 423
+pub comptime let STEP_BY: u32 = 424
+pub comptime let FILTER_MAP_ADAPTER: u32 = 425
+pub comptime let ITER_POSITION: u32 = 428
+pub comptime let ITER_MIN: u32 = 429
+pub comptime let ITER_MAX: u32 = 430
 pub comptime let CHARS: u32 = 318
 pub comptime let LINES: u32 = 319
 pub comptime let SPLIT: u32 = 320
@@ -669,6 +679,7 @@ fn test_names() {
     assert(names.name(SOA) == "soa" && names.name(BYTES) == "Bytes" && names.name(AS_SLICE) == "as_slice" && names.name(ITER) == "iter" && names.name(PTR_OFFSET_USIZE) == "__ptr_offset_usize")
     assert(names.name(FIRST_CAST) == "to_char" && names.name(FIRST_CAST + CAST_TYPES) == "wrapping_to_char" && names.name(LAST_CAST) == "try_to_f64")
     assert(names.name(NULL) == "null" && names.name(OFFSET) == "offset" && names.name(MAP_ADAPTER) == "MapAdapter" && names.name(ITER_COLLECT) == "__iter_collect_list")
+    assert(names.name(POSITION) == "position" && names.name(STEP_BY) == "step_by" && names.name(FILTER_MAP_ADAPTER) == "FilterMapAdapter" && names.name(ITER_MAX) == "__iter_max")
     assert(names.name(PUSH_STR) == "push_str" && names.name(HASH_METHOD) == "hash" && names.name(VARIANT_OF) == "__variant_of")
     assert(names.name(TO_STRING) == "to_string" && names.name(LINE_END) == "__line_end" && names.name(FMT_PAD) == "__fmt_pad_in_place" && names.name(SPLIT) == "Split")
     assert(names.name(MEMORY_ALLOC) == "__alloc" && names.name(MEMORY_DEALLOC) == "__dealloc")

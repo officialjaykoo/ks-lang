@@ -99,6 +99,9 @@ const NEED_REAL_TYPES: &[&str] = &[
     "__soa_first", "__soa_get", "__soa_last", "__vq_sort2", "__vq_sort_4_rows", "__vq_sort_in_row",
 ];
 
+/// The same for iterators that only the compiler in KS makes and calls.
+const NEED_REAL_TYPES_IN_KS: &[&str] = &["FilterMapAdapter.next", "TakeWhileAdapter.next", "__iter_position"];
+
 const USES: &str = r#"
 use std.sync.Mutex
 use std.sync.RwLock
@@ -149,7 +152,7 @@ fn main() {}
 fn all_of_std_is_right() {
     let text = crate::std_index::SOURCE;
     let errors = with_much_stack(|| check(new_mono(), parse(text), text));
-    let wrong: Vec<_> = errors.iter().filter(|(f, _)| !NEED_REAL_TYPES.contains(&f.as_str())).map(|(f, e)| format!("{f}: {e}")).collect();
+    let wrong: Vec<_> = errors.iter().filter(|(f, _)| !NEED_REAL_TYPES.contains(&f.as_str()) && !NEED_REAL_TYPES_IN_KS.contains(&f.as_str())).map(|(f, e)| format!("{f}: {e}")).collect();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     let fine: Vec<_> = NEED_REAL_TYPES.iter().filter(|f| !errors.iter().any(|(g, _)| g == *f)).collect();
     assert!(fine.is_empty(), "bounds are enough for {fine:?}: take them out of the list");
@@ -168,11 +171,11 @@ fn all_of_std_is_right() {
 #[test]
 fn the_files_of_the_other_platform_are_right() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/std");
-    let (windows, linux) = (vec!["_windows.ks"], vec!["_posix.ks", "_linux.ks"]);
+    let (windows, linux) = (vec!["_windows.ks"], vec!["_posix.ks", "_linux.ks", "_linux_x86.ks"]);
     let (this, other) = if cfg!(windows) { (windows, linux) } else { (linux, windows) };
     let of = |endings: &[&str]| endings.iter().flat_map(|e| files_of(&root, e)).collect::<Vec<_>>();
     let read = |files: Vec<PathBuf>| files.iter().map(|f| std::fs::read_to_string(f).unwrap()).collect::<Vec<_>>().join("\n");
-    let common = read(files_of(&root, ".ks").into_iter().filter(|p| !this.iter().chain(&other).any(|e| p.to_str().unwrap().ends_with(e))).collect());
+    let common = read(files_of(&root, ".ks").into_iter().filter(|p| !this.iter().chain(&other).chain(&["_linux_arm.ks"]).any(|e| p.to_str().unwrap().ends_with(e))).collect());
     let (this_text, text) = (read(of(&this)), read(of(&other)));
     let (this, module) = (parse(&this_text), parse(&text));
 

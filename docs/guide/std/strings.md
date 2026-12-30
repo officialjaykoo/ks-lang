@@ -29,6 +29,7 @@ Str, String  // text: a view, an owner
     char_indices(self) -> CharIndices  // gives `(usize, char)`: the byte where each character starts, and the character; no `rev()`
     bytes(self) -> SliceIter[u8]  // gives `u8`
     lines(self) -> Lines  // gives `Str`, without line ends
+    split_whitespace(self) -> SplitWhitespace  // gives the words, as `Str`: what is between spaces, tabs and line ends, never an empty one
     split(self, sep: Str) -> Split  // gives `Str`; two separators in a row give an empty one
     is Eq, Ord, Hash, Show, Debug
 Str

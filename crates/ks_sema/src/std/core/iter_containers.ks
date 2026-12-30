@@ -228,7 +228,34 @@ impl Iter for Split {
     }
 }
 
+/// The words of a text: what is between white space.
+pub type SplitWhitespace {
+    bytes: SliceIter[u8],
+}
+
+impl Iter for SplitWhitespace {
+    type Item = Str
+    fn next(inout self) -> Option[Str] {
+        let (from, len) = (self.bytes.ptr, self.bytes.len)
+        var start = self.bytes.idx
+        while start < len && __is_ascii_ws(__ptr_read[u8](from, start)) {
+            start += 1usize
+        }
+        var end = start
+        while end < len && !__is_ascii_ws(__ptr_read[u8](from, end)) {
+            end += 1usize
+        }
+        self.bytes.idx = end
+        if start == end { None } else { Some(__str_from_raw(__ptr_offset[u8](from, start), end - start)) }
+    }
+}
+
 impl Str {
+    /// The words: the parts between spaces, tabs and line ends, none of them empty.
+    pub fn split_whitespace(self) -> SplitWhitespace {
+        SplitWhitespace(bytes: self.bytes())
+    }
+
     pub fn chars(self) -> Chars {
         Chars(ptr: __str_raw_ptr(self), idx: 0usize, len: __str_len(self))
     }
@@ -278,6 +305,11 @@ impl String {
 
     pub fn split(self, sep: Str) -> Split {
         self.as_str().split(sep)
+    }
+
+    /// The words, as for `Str`.
+    pub fn split_whitespace(self) -> SplitWhitespace {
+        self.as_str().split_whitespace()
     }
 
     pub fn iter(self) -> Chars {

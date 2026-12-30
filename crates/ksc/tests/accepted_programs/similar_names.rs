@@ -114,7 +114,7 @@ fn main() { }
 #[test]
 fn a_private_trait_of_std_is_not_suggested() {
     let src = "fn main() {\n    7.foo()\n    7u8.bit()\n}\n";
-    let all = "`i64` has: `debug`, `hash`, `show`, `wrapping_add`, `wrapping_mul`, `wrapping_neg`, `wrapping_sub`\"";
+    let all = "`i64` has: `abs`, `debug`, `hash`, `max`, `min`, `pow`, `show`, `try_add`, `try_mul`, `try_sub`, `wrapping_add`, `wrapping_mul`, `wrapping_neg`, `wrapping_sub`\"";
     assert_hints("private_trait", src, &[("E0004", all), ("E0004", "`u8` has: `bit_and`, `bit_or`, `debug`")]);
 }
 

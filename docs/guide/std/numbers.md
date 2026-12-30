@@ -1,6 +1,6 @@
 # Numbers
 
-Use operators for `+ - * / % & | ^ << >>`. Single numbers have no `abs`, `min`, `max` or `pow`: write `if a < b { a } else { b }`. See [numbers](../numbers.md), [parsing](../parsing.md).
+Use operators for `+ - * / % & | ^ << >>`. See [numbers](../numbers.md), [parsing](../parsing.md).
 
 ```text
 i64, usize
@@ -12,7 +12,14 @@ i8, i16, i32, i64, isize, u8, u16, u32, u64, usize
     wrapping_add(self, rhs: Self) -> Self  // wraps, also where overflow is checked (`ksc test`)
     wrapping_sub(self, rhs: Self) -> Self  // the same for `-`
     wrapping_mul(self, rhs: Self) -> Self  // the same for `*`
+    min(self, other: Self) -> Self  // the smaller one; the compiler knows that it is at most both, so `xs[..a.min(xs.len())]` needs no `checked`
+    max(self, other: Self) -> Self  // the larger one; it is at least both
+    pow(self, exp: u32) -> Self  // `self` times itself, `exp` times in all; it wraps, also in `ksc test`
+    try_add(self, rhs: Self) -> Option[Self]  // `None` where `+` would wrap
+    try_sub(self, rhs: Self) -> Option[Self]  // the same for `-`; for `usize`, `None` below 0
+    try_mul(self, rhs: Self) -> Option[Self]  // the same for `*`
 i8, i16, i32, i64, isize
+    abs(self) -> Self  // without its sign; the smallest number has no positive one and stays as it is
     wrapping_neg(self) -> Self  // the same for unary `-`
 u64
     trailing_zeros(self) -> u32  // zero bits below the lowest one; 64 for 0
@@ -31,6 +38,18 @@ u64, u8, bool
     bit_or(self, rhs: Self) -> Self  // `|`
 i8, i16, i32, i64, isize, u8, u16, u32, u64, usize, bool, char
     is Hash, Show, Debug
+f32, f64
+    min(self, other: Self) -> Self  // the smaller one; a number wins over a NaN
+    max(self, other: Self) -> Self  // the larger one; the same
+    abs(self) -> Self  // without its sign
+    floor(self) -> Self  // down to a whole number
+    ceil(self) -> Self  // up to a whole number
+    round(self) -> Self  // to the nearest whole number; halves away from zero
+    pow(self, exp: Self) -> Self  // `x.pow(0.5)`; `x.pow(2.0)` is as fast as `x * x`
+    exp(self) -> Self  // e to the power of it
+    log(self) -> Self  // the natural logarithm
+    sin(self) -> Self  // of an angle in radians
+    cos(self) -> Self  // of an angle in radians
 i128, u128, f32, f64
     is Show, Debug
 u8, char
@@ -85,6 +104,19 @@ fn test_numbers() {
     if alloc_count() == 0 {
         cold_path()
     }
+}
+
+@test
+fn test_math() {
+    assert((-3).abs() == 3 && 3.min(2) == 2 && 3.max(2) == 3 && 2.pow(10) == 1024)
+    assert((-2.5).round() == -3.0 && 2.5.floor() == 2.0 && 2.1.ceil() == 3.0 && 9.0.pow(0.5) == 3.0)
+    assert((0.0).cos() == 1.0 && (0.0).exp() == 1.0 && (1.0).log() == 0.0 && (3.0.sin() - 0.14112).abs() < 1e-5)
+}
+
+@test
+fn test_overflow() {
+    assert(200u8.try_add(100u8).is_none() && 200u8.try_add(50u8).unwrap() == 250u8)
+    assert(2usize.try_sub(3).is_none() && 9223372036854775807.try_mul(2).is_none())
 }
 
 @test

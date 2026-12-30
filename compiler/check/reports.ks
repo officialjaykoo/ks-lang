@@ -1302,6 +1302,7 @@ pub fn report(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Name
         }
         Wrong.ChainItem => text.write_format(f"`Iter.chain` item type mismatch: expected `{ty}`, found `{ty2}`"),
         Wrong.NoSum => text.write_format(f"`Iter.sum` is not supported for item type `{ty}`"),
+        Wrong.NoOption => text.write_format(f"the function that `filter_map` gets has to return an `Option`, not `{ty}`"),
         Wrong.CollectArgs => text.push_str("`collect` expects 1 target collection type argument"),
         Wrong.CollectUnknown => text.push_str("cannot infer target collection type for `.collect()`; specify e.g. `.collect[List[i64]]()` or annotate the binding"),
         Wrong.CollectLent => {

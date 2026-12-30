@@ -660,6 +660,30 @@ impl[T] Option[T] {
         swap(&self, &old)
         old
     }
+
+    /// The value, or what `f` returns: it only runs for `None`.
+    pub fn unwrap_or_else(move self, f: fn() -> T) -> T {
+        match self {
+            Some(v) => v,
+            None => f(),
+        }
+    }
+
+    /// `Some(f(v))` for `Some(v)`.
+    pub fn map[B](move self, f: fn(T) -> B) -> Option[B] {
+        match self {
+            Some(v) => Some(f(v)),
+            None => None,
+        }
+    }
+
+    /// `Ok(v)` for `Some(v)`, and `Err(err)` for `None`.
+    pub fn ok_or[E](move self, move err: E) -> Result[T, E] {
+        match self {
+            Some(v) => Ok(v),
+            None => Err(err),
+        }
+    }
 }
 
 impl[T, E] Result[T, E] {
@@ -690,6 +714,30 @@ impl[T, E] Result[T, E] {
         match self {
             Ok(v) => v,
             Err(_) => default,
+        }
+    }
+
+    /// The value, or `f(e)` for `Err(e)`.
+    pub fn unwrap_or_else(move self, f: fn(E) -> T) -> T {
+        match self {
+            Ok(v) => v,
+            Err(e) => f(e),
+        }
+    }
+
+    /// `Ok(f(v))` for `Ok(v)`.
+    pub fn map[B](move self, f: fn(T) -> B) -> Result[B, E] {
+        match self {
+            Ok(v) => Ok(f(v)),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// `Err(f(e))` for `Err(e)`: another error, for a function whose `?` needs that.
+    pub fn map_err[B](move self, f: fn(E) -> B) -> Result[T, B] {
+        match self {
+            Ok(v) => Ok(v),
+            Err(e) => Err(f(e)),
         }
     }
 

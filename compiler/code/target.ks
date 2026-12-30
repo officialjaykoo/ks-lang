@@ -198,6 +198,8 @@ pub type Platform {
     pub functions: Str,
     // What stands beside the code in the module with `main`.
     pub manifest: Str,
+    // Functions of C that a program takes from the library of the system, with a space around each name, though the linker has others for them.
+    pub imported: Str,
 }
 
 comptime let WINDOWS: Platform = Platform(
@@ -267,6 +269,8 @@ module asm \".ascii \\22<assembly xmlns='urn:schemas-microsoft-com:asm.v1' manif
 module asm \".Lks_manifest_end:\"
 module asm \".p2align 3\"
 ",
+    // The linker would take those of mingw-w64, which use the x87 unit: 26 to 69 ns for a call, and the ones of Windows take 5 to 24.
+    imported: " sin cos exp log pow sinf cosf expf logf powf ",
 )
 
 comptime let OF_LINUX: Str = "declare i32 @pthread_create(ptr, ptr, ptr, ptr)
@@ -318,6 +322,7 @@ comptime let LINUX: Platform = Platform(
     first_of_main: "",
     functions: WITH_PTHREADS,
     manifest: "",
+    imported: "",
 )
 
 comptime let LINUX_ARM: Platform = Platform(
@@ -332,6 +337,7 @@ comptime let LINUX_ARM: Platform = Platform(
     first_of_main: "",
     functions: WITH_PTHREADS,
     manifest: "",
+    imported: "",
 )
 
 fn has(features: Str, name: Str) -> bool {

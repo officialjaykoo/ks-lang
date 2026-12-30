@@ -338,6 +338,7 @@ pub enum Wrong {
     NoOtherIter, // `ty`
     ChainItem, // `ty` and `ty2`
     NoSum, // `ty`
+    NoOption, // `ty`
     CollectArgs,
     CollectUnknown,
     CollectLent, // `ty`
