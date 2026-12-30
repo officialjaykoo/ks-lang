@@ -35,6 +35,8 @@ jobs:
           echo "deb http://apt.llvm.org/focal/ llvm-toolchain-focal-23 main" > /etc/apt/sources.list.d/llvm.list
           apt-get update
           apt-get install -y llvm-23-dev clang-23 lld-23 libpolly-23-dev
+          # The folder belongs to another user than the one in the container, and this git does not take it from `-c`.
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - uses: actions/checkout@v4
       # Only for the first KS compiler, from old commits: `run.py build` does it.
       - uses: dtolnay/rust-toolchain@stable
@@ -110,8 +112,8 @@ jobs:
 
   test-linux:
     needs: [linux-x64, linux-arm64]
-    # One of the two may have failed.
-    if: ${{ !cancelled() }}
+    # If only ARM has failed, the others still run.
+    if: ${{ !cancelled() && needs.linux-x64.result == 'success' }}
     strategy:
       fail-fast: false
       matrix:
