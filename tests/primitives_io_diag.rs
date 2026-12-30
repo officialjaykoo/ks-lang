@@ -1,6 +1,9 @@
 use std::io::Write;
 use std::process::{Command, Stdio};
 
+#[path = "support/check.rs"]
+mod support;
+
 #[test]
 fn ksc_test_primitives_casts_index_and_blocking_io() {
     let tmp = std::env::temp_dir().join("ks_stage1_m9_test");
@@ -440,7 +443,7 @@ fn main() {
 fn diagnostics_show_error_codes_hints_and_ksc_explain() {
     // 1. Sema error carries stable code E0022 for non-indexable struct
     let src = "type Foo { x: i64 }\nfn main() { let f = Foo(x: 1)\n let _ = f[0] }\n";
-    let err = ks_sema::check_module(&ks_syntax::parse(src).unwrap())
+    let err = support::check(src)
         .expect_err("should reject indexing Foo");
     assert_eq!(err.code, "E0022");
     assert!(err.hint.is_some());

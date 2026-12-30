@@ -4,6 +4,9 @@
 use std::path::PathBuf;
 use std::process::Command;
 
+#[path = "support/check.rs"]
+mod support;
+
 fn compile_binary(tag: &str, src: &str, extra_args: &[&str]) -> PathBuf {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("ks_rev_hu_{tag}"));
     std::fs::create_dir_all(&dir).unwrap();
@@ -60,8 +63,7 @@ fn run_expect_abort(tag: &str, src: &str) {
 }
 
 fn expect_compile_err(tag: &str, src: &str, needle: &str) {
-    let ast = ks_syntax::parse(src).unwrap_or_else(|e| panic!("parse {tag}: {e:?}"));
-    let err = ks_sema::check_module(&ast)
+    let err = support::check(src)
         .expect_err(&format!("expected compile error for `{tag}`, but sema succeeded"));
     assert!(
         err.message.contains(needle) || err.code == needle,

@@ -4,6 +4,9 @@
 use std::path::PathBuf;
 use std::process::Command;
 
+#[path = "support/check.rs"]
+mod support;
+
 fn run_ok(tag: &str, src: &str, extra_args: &[&str]) {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("ks_rev_ci_{tag}"));
     std::fs::create_dir_all(&dir).unwrap();
@@ -377,8 +380,7 @@ fn main() {
 "#),
     ];
     for (name, main) in bad {
-        let ast = ks_syntax::parse(&format!("{FOO}{main}")).expect("parse");
-        let err = ks_sema::check_module(&ast)
+        let err = support::check(&format!("{FOO}{main}"))
             .expect_err(&format!("`{name}` must be rejected"));
         // Loops hold a view of the list, which the closure ends.
         let looped = name.contains("loop") || name.contains("sort key");
@@ -413,8 +415,7 @@ fn main() {
 "#),
     ];
     for (name, code, main) in bad_uncaptured {
-        let ast = ks_syntax::parse(&format!("{FOO}{main}")).expect("parse");
-        let err = ks_sema::check_module(&ast)
+        let err = support::check(&format!("{FOO}{main}"))
             .expect_err(&format!("`{name}` must be rejected with {code}"));
         assert_eq!(err.code, code, "{name}: {}", err.message);
     }
@@ -492,8 +493,7 @@ fn main() {
 "#),
     ];
     for (name, main) in ok {
-        let ast = ks_syntax::parse(&format!("{FOO}{main}")).expect("parse");
-        if let Err(e) = ks_sema::check_module(&ast) {
+        if let Err(e) = support::check(&format!("{FOO}{main}")) {
             panic!("`{name}` must compile, got {}: {}", e.code, e.message);
         }
     }

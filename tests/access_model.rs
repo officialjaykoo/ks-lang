@@ -1,6 +1,9 @@
 //! The access and loan model (SPEC §6): every rejected program has
 //! an accepted twin that does the same thing safely.
 
+#[path = "support/check.rs"]
+mod support;
+
 const PRELUDE: &str = r#"
 use std.mem.Pool
 use std.rc.Rc
@@ -22,10 +25,8 @@ fn call(f: fn(i64) -> i64) -> i64 { f(1) }
 "#;
 
 fn check(src: &str) -> Result<(), (String, String)> {
-    let ast = ks_syntax::parse(&format!("{PRELUDE}{src}")).unwrap_or_else(|e| panic!("{e:?}\n{src}"));
-    ks_sema::check_module(&ast)
-        .map(|_| ())
-        .map_err(|e| (e.code.to_string(), e.message))
+    support::check(&format!("{PRELUDE}{src}"))
+        .map_err(|e| (e.code, e.message))
 }
 
 struct Pair {

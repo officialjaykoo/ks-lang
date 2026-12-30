@@ -1,5 +1,8 @@
 use std::process::Command;
 
+#[path = "support/check.rs"]
+mod support;
+
 #[test]
 fn ksc_test_generics_option_result_try_and_tuples() {
     let tmp = std::env::temp_dir().join("ks_stage1_generics_test");
@@ -192,7 +195,7 @@ fn bad_opt(x: Option[i64]) -> i64 {
     x?
 }
 "#;
-    let err = ks_sema::check_module(&ks_syntax::parse(src).unwrap())
+    let err = support::check(src)
         .expect_err("should reject `?` on Option in i64 function");
     assert!(
         err.message.contains("Option"),
@@ -206,7 +209,7 @@ fn bad_res(x: Result[i64, i64]) -> Result[i64, bool] {
     Ok(v)
 }
 "#;
-    let err2 = ks_sema::check_module(&ks_syntax::parse(err_mismatch).unwrap())
+    let err2 = support::check(err_mismatch)
         .expect_err("should reject `?` with mismatched Result error type");
     assert!(
         err2.message.contains("error type mismatch"),

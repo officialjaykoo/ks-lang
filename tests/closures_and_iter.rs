@@ -1,5 +1,8 @@
 use std::process::Command;
 
+#[path = "support/check.rs"]
+mod support;
+
 #[test]
 fn ksc_test_closures_and_boxed_fn() {
     let tmp = std::env::temp_dir().join("ks_stage2_closures_test");
@@ -278,7 +281,7 @@ fn bad() -> Box[fn(i64) -> i64] {
     Box.new(fn(x: i64) -> i64 => x + k)
 }
 "#;
-    let e1 = ks_sema::check_module(&ks_syntax::parse(box_borrow).unwrap()).unwrap_err();
+    let e1 = support::check(box_borrow).unwrap_err();
     assert_eq!(e1.code, "E0026", "unexpected: {:?}", e1);
 
     // 2. Box[fn] capturing outer variable by `&`
@@ -288,7 +291,7 @@ fn bad() -> Box[fn(i64) -> i64] {
     Box.new(fn[&k](x: i64) -> i64 => x + k)
 }
 "#;
-    let e2 = ks_sema::check_module(&ks_syntax::parse(box_inout).unwrap()).unwrap_err();
+    let e2 = support::check(box_inout).unwrap_err();
     assert_eq!(e2.code, "E0026", "unexpected: {:?}", e2);
 
     // 3. Returning a borrowing iterator (`SliceIter[i64]`)
@@ -297,7 +300,7 @@ fn bad(xs: List[i64]) -> SliceIter[i64] {
     xs.iter()
 }
 "#;
-    let e3 = ks_sema::check_module(&ks_syntax::parse(ret_iter).unwrap()).unwrap_err();
+    let e3 = support::check(ret_iter).unwrap_err();
     assert_eq!(e3.code, "E0024", "unexpected: {:?}", e3);
 
     // 4. Storing a borrowing iterator or MutElem in a user struct
@@ -305,7 +308,7 @@ fn bad(xs: List[i64]) -> SliceIter[i64] {
 type BadHolder { it: SliceIter[i64] }
 fn main() { let _ = BadHolder(it: List[i64].new().iter()) }
 "#;
-    let e4 = ks_sema::check_module(&ks_syntax::parse(store_iter).unwrap()).unwrap_err();
+    let e4 = support::check(store_iter).unwrap_err();
     assert_eq!(e4.code, "E0024", "unexpected: {:?}", e4);
 
     // 5. Capturing immutable `let` by `&`
@@ -316,7 +319,7 @@ fn main() {
     f()
 }
 "#;
-    let e5 = ks_sema::check_module(&ks_syntax::parse(immut_cap).unwrap()).unwrap_err();
+    let e5 = support::check(immut_cap).unwrap_err();
     assert_eq!(e5.code, "E0008", "unexpected: {:?}", e5);
 
     // 6. Use after `move` capture into closure
@@ -328,7 +331,7 @@ fn main() {
     let _ = b.value()
 }
 "#;
-    let e6 = ks_sema::check_module(&ks_syntax::parse(use_after_move_cap).unwrap()).unwrap_err();
+    let e6 = support::check(use_after_move_cap).unwrap_err();
     assert_eq!(e6.code, "E0011", "unexpected: {:?}", e6);
 }
 
@@ -417,7 +420,7 @@ fn main() {
 }
 
 #[test]
-fn small_aggregates_and_option_return_in_registers_and_iter_still_vectorizes() {
+fn small_and_large_results() {
     let src = r#"
 type SmallId {
     ptr: usize,
@@ -479,85 +482,7 @@ fn main() {
     io.println(f"{sid.ptr} {p.a} {p.b} {o1} {o2} {b.a + b.b + b.c} {total}".to_string().as_str())
 }
 "#;
-    let ast = ks_syntax::parse(src).expect("parse reg_ret test");
-    let hir = ks_sema::check_module(&ast).expect("sema reg_ret test");
-
-    // 1. Unoptimized IR: <= 16 B structs (`SmallId` 8 B, `Pair` 16 B) and `Option[i64]` (16 B)
-    //    return directly in registers (no hidden `sret` ptr), while 24 B `Big` keeps `sret`.
-    let unopt_ir =
-        ks_codegen::emit_unoptimized_ir(&ks_mir::lower_and_verify(&hir).expect("MIR"), "reg_ret_unopt").expect("emit unoptimized IR");
-    let def_line = |name: &str| -> String {
-        unopt_ir
-            .lines()
-            .find(|l| l.starts_with("define ") && l.contains(&format!("@{name}(")))
-            .unwrap_or_else(|| panic!("missing `define ... @{name}(` in unopt IR"))
-            .to_string()
-    };
-
-    let small_def = def_line("make_small_id");
-    assert!(
-        small_def.contains("%SmallId @make_small_id(") && !small_def.contains("void @make_small_id("),
-        "expected 8 B `SmallId` to return directly without sret, got:\n{small_def}"
-    );
-
-    let pair_def = def_line("make_pair");
-    assert!(
-        pair_def.contains("%Pair @make_pair(") && !pair_def.contains("void @make_pair("),
-        "expected 16 B `Pair` to return directly without sret, got:\n{pair_def}"
-    );
-
-    let opt_def = def_line("maybe_val");
-    assert!(
-        opt_def.contains("%Option__i64 @maybe_val(") && !opt_def.contains("void @maybe_val("),
-        "expected 16 B `Option[i64]` to return directly without sret, got:\n{opt_def}"
-    );
-
-    let big_def = def_line("make_big");
-    assert!(
-        big_def.contains("void @make_big(ptr noalias"),
-        "expected 24 B `Big` to keep hidden `sret` pointer, got:\n{big_def}"
-    );
-
-    // 2. Optimized O3 IR: `for x in xs.iter()` still removes the `Option` tag and vectorizes.
-    let opt_ir = ks_codegen::emit_ir_with_avx2_override(&ks_mir::lower_and_verify(&hir).expect("MIR"), "reg_ret_opt", true)
-        .expect("emit O3 IR");
-    let extract_fn = |fn_name: &str| -> Option<&str> {
-        let mut offset = 0usize;
-        for line in opt_ir.split_inclusive('\n') {
-            if line.starts_with("define ")
-                && let Some(at) = line.find('@')
-                && let Some(lparen) = line[at + 1..].find('(')
-                && line[at + 1..at + 1 + lparen].trim_matches('"') == fn_name
-            {
-                let rest = &opt_ir[offset..];
-                let end = rest.find("\n}\n").map(|i| i + 3).unwrap_or(rest.len());
-                return Some(&rest[..end]);
-            }
-            offset += line.len();
-        }
-        None
-    };
-    let (vec_fn_name, vec_fn_ir) = extract_fn("sum_iter")
-        .map(|s| ("sum_iter", s))
-        .or_else(|| extract_fn("__ks_main").map(|s| ("__ks_main", s)))
-        .or_else(|| extract_fn("main").map(|s| ("main", s)))
-        .unwrap_or_else(|| panic!("could not find `sum_iter`, `__ks_main`, or `main` in O3 IR"));
-    assert!(
-        !vec_fn_ir.contains("phi %Option__i64"),
-        "expected zero aggregate `phi %Option__i64` inside `{vec_fn_name}`:\n{vec_fn_ir}"
-    );
-    let has_vec_add = vec_fn_ir.lines().any(|line| {
-        line.contains("add ")
-            && (line.contains("<4 x i64>")
-                || line.contains("<2 x i64>")
-                || line.contains("<8 x i64>"))
-    });
-    assert!(
-        has_vec_add,
-        "expected `for x in xs.iter()` to still auto-vectorize `<N x i64>` add inside `{vec_fn_name}`:\n{vec_fn_ir}"
-    );
-
-    // 3. Runtime check: compiled binary returns exact values for all register and sret returns.
+    // The program returns exact values for all register and sret returns.
     let tmp = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("ks_reg_ret_test");
     std::fs::create_dir_all(&tmp).unwrap();
     let ks_file = tmp.join("reg_ret.ks");

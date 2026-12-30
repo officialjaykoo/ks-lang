@@ -9,16 +9,12 @@ fn ksc(folder: &Path, args: &[&str]) -> (bool, String) {
     (out.status.success(), text.replace("\r\n", "\n"))
 }
 
-/// An empty folder, or nothing if this compiler has no projects.
-fn folder(name: &str) -> Option<PathBuf> {
+/// An empty folder.
+fn folder(name: &str) -> PathBuf {
     let made = std::env::temp_dir().join(format!("ks_projects_{name}"));
     let _ = std::fs::remove_dir_all(&made);
     std::fs::create_dir_all(&made).unwrap();
-    if ksc(&made, &["help"]).1.contains("ksc new") {
-        return Some(made);
-    }
-    eprintln!("skipped: this ksc has no projects");
-    None
+    made
 }
 
 fn write(folder: &Path, name: &str, text: &str) {
@@ -40,7 +36,7 @@ fn wrong(folder: &Path, args: &[&str], why: &str) {
 
 #[test]
 fn a_new_program() {
-    let Some(tmp) = folder("program") else { return };
+    let tmp = folder("program");
     right(&tmp, &["new", "app"]);
     let app = tmp.join("app");
     assert_eq!(right(&app, &["run"]), "Hello\n");
@@ -63,7 +59,7 @@ fn a_new_program() {
 
 #[test]
 fn a_new_library() {
-    let Some(tmp) = folder("library") else { return };
+    let tmp = folder("library");
     right(&tmp, &["new", "shapes", "--lib"]);
     let lib = tmp.join("shapes");
     assert!(right(&lib, &["test"]).contains("1 passed"));
@@ -74,7 +70,7 @@ fn a_new_library() {
 
 #[test]
 fn all_files_are_looked_at() {
-    let Some(tmp) = folder("files") else { return };
+    let tmp = folder("files");
     write(&tmp, "ks.toml", "[package]\nname = \"app\"\n");
     write(&tmp, "src/main.ks", "use lib\n\nfn main() {\n    let io = BlockingIo.new()\n    io.println(f\"{lib.one()}\")\n}\n\n@test\nfn own() { assert(lib.one() == 1) }\n");
     write(&tmp, "src/lib.ks", "use deep.used\n\npub fn one() -> i64 { used.one() }\n");
@@ -102,7 +98,7 @@ fn all_files_are_looked_at() {
 
 #[test]
 fn what_is_wrong_with_a_project() {
-    let Some(tmp) = folder("wrong") else { return };
+    let tmp = folder("wrong");
     wrong(&tmp, &["build"], "no `ks.toml` is in this folder or above it");
     write(&tmp, "ks.toml", "[package]\nname = \"app\"\nnmae = \"x\"\n");
     wrong(&tmp, &["check"], "ks.toml:3: unknown key `nmae`");
@@ -119,7 +115,7 @@ fn what_is_wrong_with_a_project() {
 
 #[test]
 fn folders_for_the_linker() {
-    let Some(tmp) = folder("link") else { return };
+    let tmp = folder("link");
     write(&tmp, "ks.toml", "[package]\nname = \"app\"\n\n[link]\ndirs = [\"own_libs\"]\n");
     write(&tmp, "src/main.ks", "@link(\"ks_three\")\nextern \"C\" fn three() -> i32\n\nfn main() {\n    let io = BlockingIo.new()\n    // SAFETY: it takes nothing.\n    io.println(f\"{unsafe { three() }}\")\n}\n");
     wrong(&tmp, &["build"], "linking");
@@ -135,7 +131,7 @@ fn folders_for_the_linker() {
 /// `KSC_STD`: a compiler takes a newer std than its own, and shows what is wrong in it.
 #[test]
 fn std_from_a_folder() {
-    let Some(tmp) = folder("std") else { return };
+    let tmp = folder("std");
     let std = Path::new(env!("CARGO_MANIFEST_DIR")).join("std");
     let mine = tmp.join("std");
     for entry in std::fs::read_dir(&std).unwrap().map(|e| e.unwrap().path()) {

@@ -1,4 +1,4 @@
-//! Right programs that the compiler in Rust refuses, each with the nearest wrong ones. With that compiler these tests do nothing.
+//! Right programs, each with the nearest wrong ones.
 
 use std::process::Command;
 
@@ -6,10 +6,6 @@ use std::process::Command;
 /// program prints, with `,` between lines, or `passes` for one with a `@test`, which also stops at an overflow. A wrong program without a `main` gets an empty one.
 fn check_cases(shared: &str, cases: &str) {
     let ksc = env!("CARGO_BIN_EXE_ksc");
-    if !String::from_utf8_lossy(&Command::new(ksc).arg("help").output().unwrap().stdout).contains("ksc new") {
-        eprintln!("skipped: this is the compiler in Rust");
-        return;
-    }
     let mut bad = String::new();
     for case in cases.split("=== ").skip(1) {
         let (head, text) = case.split_once('\n').unwrap();

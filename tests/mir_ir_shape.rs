@@ -432,7 +432,7 @@ fn main() {{
     assert!(!ir.contains("i32 30, label"), "a jump by variant:\n{ir}");
 }
 
-/// A function that calls itself does its base case where it calls: `ks_codegen/cpp/base_cases.cpp`.
+/// A function that calls itself does its base case where it calls: `compiler/code/base_cases.cpp`.
 #[test]
 fn base_cases_of_a_recursion_need_no_call() {
     let ir = build_ir(

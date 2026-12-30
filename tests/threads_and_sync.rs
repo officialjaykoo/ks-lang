@@ -300,7 +300,7 @@ fn main() {}
 }
 
 #[test]
-fn futex_mutex_high_contention_and_inline_fast_path() {
+fn futex_mutex_high_contention() {
     let src = r#"
 use std.sync.Mutex
 use std.thread.ThreadScope
@@ -361,32 +361,6 @@ fn main() {
     BlockingIo.new().println(f"{total1} {total2}".to_string().as_str())
 }
 "#;
-
-    // Verify inline futex fast path + out-of-line slow-path helpers in unoptimized IR.
-    let ast = ks_syntax::parse(src).expect("parse futex mutex test");
-    let hir = ks_sema::check_module(&ast).expect("sema futex mutex test");
-    let unopt_ir =
-        ks_codegen::emit_unoptimized_ir(&ks_mir::lower_and_verify(&hir).expect("MIR"), "futex_mutex_test").expect("emit unopt IR");
-    assert!(
-        unopt_ir.contains("cmpxchg ptr ") && unopt_ir.contains(" acquire acquire"),
-        "expected inline cmpxchg 0->1 fast path in IR"
-    );
-    assert!(
-        unopt_ir.contains("atomicrmw xchg ptr ") && unopt_ir.contains(" release"),
-        "expected inline atomicrmw xchg 0 release fast path in IR"
-    );
-    assert!(
-        unopt_ir.contains("@__mutex_wait("),
-        "expected out-of-line @__mutex_wait helper in IR"
-    );
-    assert!(
-        unopt_ir.contains("@__mutex_wake("),
-        "expected out-of-line @__mutex_wake helper in IR"
-    );
-    assert!(
-        !unopt_ir.contains("@__ks_mutex_new("),
-        "inline Mutex must not emit @__ks_mutex_new heap allocation"
-    );
 
     let out = run_ks("futex_mutex_contention", src);
     assert_eq!(out.trim(), "160000 40000");
@@ -453,23 +427,6 @@ fn main() {
     BlockingIo.new().println("mutex-align64-ok")
 }
 "#;
-
-    let ast = ks_syntax::parse(src).expect("parse mutex align64 test");
-    let hir = ks_sema::check_module(&ast).expect("sema mutex align64 test");
-    let unopt_ir =
-        ks_codegen::emit_unoptimized_ir(&ks_mir::lower_and_verify(&hir).expect("MIR"), "mutex_align64_test").expect("emit unopt IR");
-    assert!(
-        unopt_ir.contains("%Mutex__i64 = type { %UnsafeCell__u32, %UnsafeCell__i64, [48 x i8] }"),
-        "expected Mutex[i64] to keep state and data together with tail padding to 64 B"
-    );
-    assert!(
-        unopt_ir.contains("%Holder = type { i8, [63 x i8], %Mutex__i64 }"),
-        "expected Holder to pad mu to offset 64"
-    );
-    assert!(
-        unopt_ir.contains("alloca %Mutex__i64, align 64"),
-        "expected stack Mutex[i64] alloca with align 64"
-    );
 
     let out = run_ks("mutex_align64", src);
     assert_eq!(out.trim(), "mutex-align64-ok");

@@ -2,9 +2,11 @@
 
 use std::process::Command;
 
-fn check(src: &str) -> Result<(), (&'static str, String)> {
-    let ast = ks_syntax::parse(src).map_err(|e| (e.code, e.message))?;
-    ks_sema::check_module(&ast).map(|_| ()).map_err(|e| (e.code, e.message))
+#[path = "support/check.rs"]
+mod support;
+
+fn check(src: &str) -> Result<(), (String, String)> {
+    support::check(src).map_err(|e| (e.code, e.message))
 }
 
 #[test]

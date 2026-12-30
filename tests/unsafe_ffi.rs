@@ -1,6 +1,9 @@
 use std::path::PathBuf;
 use std::process::Command;
 
+#[path = "support/check.rs"]
+mod support;
+
 fn run_ks_with_args(name: &str, src: &str, extra_args: &[&str]) -> String {
     let ksc = env!("CARGO_BIN_EXE_ksc");
     let dir = std::env::temp_dir().join(format!("ks_s2_ffi_{name}_{}", std::process::id()));
@@ -642,6 +645,5 @@ extern "C" fn my_c_sym(x: i32) -> i32
 extern "C" fn my_c_sym(x: i32) -> i32
 fn main() {}
 "#;
-    let ast = ks_syntax::parse(ok_src).expect("parse ok extern decls");
-    ks_sema::check_module(&ast).expect("identical duplicate and runtime-matching extern should pass");
+    support::check(ok_src).expect("identical duplicate and runtime-matching extern should pass");
 }

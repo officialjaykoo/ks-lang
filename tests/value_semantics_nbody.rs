@@ -1,6 +1,9 @@
 use std::path::PathBuf;
 use std::process::Command;
 
+#[path = "support/check.rs"]
+mod support;
+
 #[test]
 fn sema_rejects_mutating_immutable_let() {
     let src = "\
@@ -9,8 +12,7 @@ fn main() {
     x = 2
 }
 ";
-    let ast = ks_syntax::parse(src).expect("should parse");
-    let err = ks_sema::check_module(&ast).expect_err("should reject mutating `let`");
+    let err = support::check(src).expect_err("should reject mutating `let`");
     assert!(
         err.message.contains("immutable"),
         "unexpected error: {}",
@@ -29,8 +31,7 @@ fn main() {
     inc(a)
 }
 ";
-    let ast = ks_syntax::parse(src).expect("should parse");
-    let err = ks_sema::check_module(&ast).expect_err("should require `&` at call site");
+    let err = support::check(src).expect_err("should require `&` at call site");
     assert!(
         err.message.contains("&"),
         "unexpected error: {}",
@@ -50,8 +51,7 @@ fn main() {
     add_both(&x, &x)
 }
 ";
-    let ast = ks_syntax::parse(src).expect("should parse");
-    let err = ks_sema::check_module(&ast).expect_err("should reject overlapping inout");
+    let err = support::check(src).expect_err("should reject overlapping inout");
     assert!(
         err.message.contains("exclusivity"),
         "unexpected error: {}",

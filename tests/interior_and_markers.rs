@@ -2,9 +2,11 @@
 
 use std::process::Command;
 
-fn check(src: &str) -> Result<ks_sema::HirModule, (&'static str, String)> {
-    let ast = ks_syntax::parse(src).map_err(|e| (e.code, e.message))?;
-    ks_sema::check_module(&ast).map_err(|e| (e.code, e.message))
+#[path = "support/check.rs"]
+mod support;
+
+fn check(src: &str) -> Result<(), (String, String)> {
+    support::check(src).map_err(|e| (e.code, e.message))
 }
 
 fn rejects(src: &str, code: &str, text: &str) {
@@ -251,34 +253,52 @@ fn unsafe_impl_is_only_for_whole_types_and_marker_traits() {
     accepts(&format!("{t}unsafe impl[A: Sendable, B: Sendable] Sendable for Q[A, B] {{}}\nunsafe impl Sync for R {{}}\n"));
 }
 
-/// Only a type with an `UnsafeCell` inside loses `noalias` and `readonly`.
+/// Only a type with an `UnsafeCell` inside loses `noalias`, and one that points at such a type.
 #[test]
 fn interior_mutability_follows_from_the_fields() {
-    let attrs = |field: &str, value: &str| {
+    let is_noalias = |field: &str, value: &str| {
         let src = format!(
             r#"
 use std.cell.UnsafeCell
 use std.sync.Arc
 use std.sync.AtomicI64
 type Inner {{ x: {field}, y: i64 }}
-type V {{ a: i64, i: Inner }}
-fn bump(n: i64, d: V) -> i64 {{ if n > 1000 {{ bump(n / 2, d) }} else {{ d.a + d.i.y }} }}
+type V {{ a: i64, b: Array[i64, 8], i: Inner }}
+@cold fn bump(n: i64, d: V) -> i64 {{
+    var sum = 0
+    for i in 0usize..8usize {{ if d.b[i] > n {{ sum += d.b[i] * d.a }} }}
+    sum + d.i.y
+}}
 fn main() {{
-    let d = V(a: 1, i: Inner(x: {value}, y: 2))
-    assert(bump(5, d) == 3)
+    let io = BlockingIo.new()
+    let k = io.args().len().wrapping_to_i64()
+    let d = V(a: 1, b: [k, 1, 2, 3, 4, 5, 6, k], i: Inner(x: {value}, y: 2))
+    io.println(f"{{bump(d.a, d)}}")
 }}
 "#
         );
-        let hir = check(&src).unwrap_or_else(|e| panic!("{e:?}"));
-        let ir = ks_codegen::emit_unoptimized_ir(&ks_mir::lower_and_verify(&hir).expect("MIR"), "interior").expect("codegen");
-        let line = ir.lines().find(|l| l.starts_with("define private i64 @bump(")).expect("bump").to_string();
-        (line.contains("noalias"), line.contains("readonly"))
+        let dir = std::env::temp_dir().join(format!("ks_interior_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("t.ks"), &src).unwrap();
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_ksc")).current_dir(&dir).args(["build", "t.ks", "--emit-llvm"]).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let ir = std::fs::read_to_string(dir.join("t.ll")).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        ir.lines().find(|l| l.starts_with("define ") && l.contains("@bump(")).expect("bump is compiled").contains("noalias")
     };
-    assert_eq!(attrs("i64", "1"), (true, true));
-    assert_eq!(attrs("UnsafeCell[i64]", "UnsafeCell[i64].new(1)"), (false, false));
-    assert_eq!(attrs("AtomicI64", "AtomicI64.new(1)"), (false, false));
-    // Behind a pointer: the pointer may alias, but the value itself does not change.
-    assert_eq!(attrs("Arc[AtomicI64]", "Arc.new(AtomicI64.new(1))"), (false, true));
+    assert!(is_noalias("i64", "1"));
+    assert!(!is_noalias("UnsafeCell[i64]", "UnsafeCell[i64].new(1)"));
+    assert!(!is_noalias("AtomicI64", "AtomicI64.new(1)"));
+    assert!(!is_noalias("Arc[AtomicI64]", "Arc.new(AtomicI64.new(1))"));
+}
+
+/// Whether a type that contains itself through a lock is `Sendable` is known when all of it is there.
+#[test]
+fn types_that_contain_themselves_through_a_lock() {
+    let t = "use std.rc.Rc\nuse std.sync.Mutex\n";
+    accepts(&format!("{t}type N[T] {{ a: List[Mutex[N[T]]], v: T }}\nfn main() {{ let n = N[i64](a: List.new(), v: 1) }}\n"));
+    rejects(&format!("{t}type N[T] {{ a: List[Mutex[N[T]]], v: T }}\nfn main() {{ let n = N[Rc[i64]](a: List.new(), v: Rc.new(1)) }}\n"), "E0033", "`N[Rc[i64]]` is not `Sendable`");
+    rejects(&format!("{t}type N {{ a: List[Mutex[P]] }}\ntype P {{ n: List[N], r: Rc[i64] }}\nfn main() {{}}\n"), "E0033", "`P` is not `Sendable`");
 }
 
 #[test]

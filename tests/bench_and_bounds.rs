@@ -238,7 +238,7 @@ fn main() {
     );
 }
 
-/// A loop-carried value fits one 256-bit register (`set_llvm_tuning_flags` in `ks_codegen`).
+/// A loop-carried value fits one 256-bit register (the options for LLVM in `compiler/code/llvm.ks`).
 fn assert_no_wide_f64_phi(ir: &str) {
     for line in ir.lines() {
         assert!(

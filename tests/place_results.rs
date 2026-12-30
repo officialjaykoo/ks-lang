@@ -2,6 +2,9 @@
 
 use std::process::Command;
 
+#[path = "support/check.rs"]
+mod support;
+
 /// Builds and runs `src`; returns its output and the optimized LLVM IR.
 fn run(tag: &str, src: &str) -> (String, String) {
     let dir = std::env::temp_dir().join(format!("ks_places_{tag}_{}", std::process::id()));
@@ -606,10 +609,7 @@ fn main() { let k = K }"##),
     ];
     for (code, body) in cases {
         let src = format!("{TYPES}{body}\n");
-        let result = match ks_syntax::parse(&src) {
-            Err(e) => Err((e.code, e.message)),
-            Ok(ast) => ks_sema::check_module(&ast).map(|_| ()).map_err(|e| (e.code, e.message)),
-        };
+        let result = support::check(&src).map_err(|e| (e.code, e.message));
         match result {
             Ok(()) => panic!("accepted:\n{body}"),
             Err((got, msg)) => assert_eq!(got, code, "{msg}\n{body}"),

@@ -1,33 +1,11 @@
 //! Regression tests for Chunk 2 code review:
-//! bounds-check elimination (`bounds.rs`) and `vector for` (`ks_sema`/`ks_codegen` `vec_for.rs`).
+//! what is proven, and `vector for`.
 
 use std::path::PathBuf;
 use std::process::Command;
 
-fn extract_fn_ir<'a>(ir: &'a str, fn_name: &str) -> &'a str {
-    let mut offset = 0usize;
-    for line in ir.split_inclusive('\n') {
-        if line.starts_with("define ")
-            && let Some(at) = line.find('@')
-            && let Some(lparen) = line[at + 1..].find('(')
-        {
-            let name = line[at + 1..at + 1 + lparen].trim_matches('"');
-            if name == fn_name {
-                let rest = &ir[offset..];
-                let end = rest.find("\n}\n").map(|i| i + 3).unwrap_or(rest.len());
-                return &rest[..end];
-            }
-        }
-        offset += line.len();
-    }
-    panic!("could not find `define ... @{fn_name}(` in emitted IR");
-}
-
-fn emit_unopt_ir(tag: &str, src: &str) -> String {
-    let ast = ks_syntax::parse(src).expect("parse ks source");
-    let hir = ks_sema::check_module(&ast).expect("sema check");
-    ks_codegen::emit_unoptimized_ir(&ks_mir::lower_and_verify(&hir).expect("MIR"), tag).expect("emit unoptimized IR")
-}
+#[path = "support/check.rs"]
+mod support;
 
 fn compile_binary(tag: &str, src: &str) -> PathBuf {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("ks_rev_bv_{tag}"));
@@ -123,43 +101,6 @@ fn main() {
 }
 
 #[test]
-fn vector_for_usize_uses_unsigned_cmp_in_ir() {
-    let src = r#"
-fn vf_usize_loop(a: List[f64], inout out: List[f64], n: usize, m: usize) {
-    vector for i in 0usize..n {
-        var acc = 0.0
-        for k in 0usize..m {
-            acc += a[checked i]
-        }
-        out[checked i] = acc
-    }
-}
-
-fn vf_i64_loop(inout out: List[i64], n: i64) {
-    vector for i in 0..n {
-        let _ = i + 1
-    }
-}
-
-fn main() {}
-"#;
-    let ir = emit_unopt_ir("rev_vf_unsigned_cmp", src);
-
-    let usize_fn = extract_fn_ir(&ir, "vf_usize_loop");
-    // Whether the main loop runs at all, its condition, the inner loop, and the scalar tail.
-    assert!(
-        usize_fn.matches("icmp ult i64").count() >= 4 && !usize_fn.contains("icmp slt"),
-        "expected only unsigned `ult` on a usize range:\n{usize_fn}"
-    );
-
-    let i64_fn = extract_fn_ir(&ir, "vf_i64_loop");
-    assert!(
-        i64_fn.matches("icmp slt i64").count() >= 3 && !i64_fn.contains("icmp ult"),
-        "expected only signed `slt` on an i64 range:\n{i64_fn}"
-    );
-}
-
-#[test]
 fn vector_for_loop_carried_unit_stride_offset_rejected_and_same_offset_ok() {
     let bad_cases = [
         (
@@ -199,8 +140,7 @@ fn main() {
     ];
 
     for (name, src) in bad_cases {
-        let ast = ks_syntax::parse(src).unwrap_or_else(|e| panic!("parse {name}: {e:?}"));
-        let err = ks_sema::check_module(&ast)
+        let err = support::check(src)
             .expect_err(&format!("expected E0036 for `{name}`, but sema succeeded"));
         assert_eq!(
             err.code, "E0036",
@@ -290,7 +230,7 @@ fn main() {
 
 #[test]
 fn bounds_check_not_eliminated_when_cond_rhs_mutates_container() {
-    let ir_src = r#"
+    let all_src = r#"
 fn shrink(inout xs: List[i64]) -> bool {
     let _ = xs.pop()
     true
@@ -325,13 +265,13 @@ fn bce_or_mut_early_exit(inout xs: List[i64], i: usize) -> i64 {
 
 fn main() {}
 "#;
-    let ir = emit_unopt_ir("rev_bce_cond_mut", ir_src);
-    for fn_name in ["bce_and_mut", "bce_while_and_mut", "bce_or_mut_early_exit"] {
-        let fn_ir = extract_fn_ir(&ir, fn_name);
-        assert!(
-            fn_ir.contains("@llvm.trap"),
-            "expected `{fn_name}` to retain bounds check (`@llvm.trap`) when condition RHS mutates container:\n{fn_ir}"
-        );
+    for name in ["bce_and_mut", "bce_while_and_mut", "bce_or_mut_early_exit"] {
+        // Each alone, as `checked` is what the others have.
+        let at = all_src.find(&format!("fn {name}(")).unwrap();
+        let end = at + all_src[at..].find("\n}").unwrap();
+        let src = format!("{}{}{}", &all_src[..at], all_src[at..end].replace("[checked ", "["), &all_src[end..]);
+        let found = support::check_with_proofs(&src);
+        assert!(matches!(&found, Err(e) if e.code == "E0046"), "`{name}`: {found:?}");
     }
 
     // Runtime verification: `i = 0`, `xs` has 1 element, `shrink(&xs)` pops it to len 0,

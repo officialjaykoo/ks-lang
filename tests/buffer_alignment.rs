@@ -1,7 +1,7 @@
 use std::process::Command;
 
 /// A buffer of 4096 bytes or more starts at a cache line, also after it grew or shrank across that
-/// size (`elems_align` in `ks_codegen`), and keeps its elements.
+/// size, and keeps its elements.
 #[test]
 fn large_buffers_start_at_a_cache_line() {
     let src = r#"

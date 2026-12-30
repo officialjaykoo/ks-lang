@@ -4,12 +4,6 @@
 use std::path::PathBuf;
 use std::process::Command;
 
-/// The iterator methods and what the prover knows are only in the compiler in KS.
-fn is_ks_compiler() -> bool {
-    let out = Command::new(env!("CARGO_BIN_EXE_ksc")).arg("help").output().unwrap();
-    String::from_utf8_lossy(&out.stdout).contains("ksc new")
-}
-
 fn folder(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("ks_std_{name}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -62,9 +56,6 @@ fn numbers() {
 
 #[test]
 fn min_and_max_are_proofs() {
-    if !is_ks_compiler() {
-        return;
-    }
     let right = "fn f(xs: List[i64], a: usize, b: i64) -> i64 {
  var at = a
  at = at.min(xs.len())
@@ -156,9 +147,6 @@ fn w(s: Str, n: i64) -> W { W(s: s.to_string(), n: n) }
 
 #[test]
 fn iterators() {
-    if !is_ks_compiler() {
-        return;
-    }
     passes("iterators", r##"
 use std.collections.SortedMap
 @test fn iters() {

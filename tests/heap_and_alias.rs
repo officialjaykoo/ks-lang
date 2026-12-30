@@ -1,5 +1,8 @@
 use std::process::Command;
 
+#[path = "support/check.rs"]
+mod support;
+
 #[test]
 fn ksc_run_drop_order_drop_flags_defer_and_errdefer() {
     let tmp = std::env::temp_dir().join("ks_stage2_drop_defer_test");
@@ -352,7 +355,7 @@ fn main() {
     let _ = a.value()
 }
 "#;
-    let err1 = ks_sema::check_module(&ks_syntax::parse(src1).unwrap()).unwrap_err();
+    let err1 = support::check(src1).unwrap_err();
     assert_eq!(err1.code, "E0011", "unexpected: {:?}", err1);
 
     let src2 = r#"
@@ -364,7 +367,7 @@ fn f(cond: bool) {
     let _ = a.len()
 }
 "#;
-    let err2 = ks_sema::check_module(&ks_syntax::parse(src2).unwrap()).unwrap_err();
+    let err2 = support::check(src2).unwrap_err();
     assert_eq!(err2.code, "E0011", "unexpected: {:?}", err2);
 }
 
@@ -380,7 +383,7 @@ fn main() {
     r.drop()
 }
 "#;
-    let err1 = ks_sema::check_module(&ks_syntax::parse(src1).unwrap()).unwrap_err();
+    let err1 = support::check(src1).unwrap_err();
     assert_eq!(err1.code, "E0025", "unexpected: {:?}", err1);
 
     let src2 = r#"
@@ -392,7 +395,7 @@ impl Drop for Res {
     fn drop(inout self) {}
 }
 "#;
-    let err2 = ks_sema::check_module(&ks_syntax::parse(src2).unwrap()).unwrap_err();
+    let err2 = support::check(src2).unwrap_err();
     assert_eq!(err2.code, "E0017", "unexpected: {:?}", err2);
 
     // Calling .clone() on a Drop type that does not implement Clone
@@ -406,7 +409,7 @@ fn main() {
     let _ = a.clone()
 }
 "#;
-    let err3 = ks_sema::check_module(&ks_syntax::parse(src3).unwrap()).unwrap_err();
+    let err3 = support::check(src3).unwrap_err();
     assert_eq!(err3.code, "E0015", "unexpected: {:?}", err3);
 }
 
@@ -445,8 +448,7 @@ fn bad() -> Person {
 "#,
     ];
     for (idx, src) in cases.iter().enumerate() {
-        let ast = ks_syntax::parse(src).expect("parse");
-        let err = ks_sema::check_module(&ast)
+        let err = support::check(src)
             .expect_err(&format!("case {idx} should reject second-class escape"));
         assert_eq!(err.code, "E0024", "case {idx} unexpected: {:?}", err);
     }
@@ -457,7 +459,7 @@ fn bad(s: Slice[i64]) {
     s[0usize] = 42
 }
 "#;
-    let err = ks_sema::check_module(&ks_syntax::parse(ro_src).unwrap()).unwrap_err();
+    let err = support::check(ro_src).unwrap_err();
     assert!(
         err.message.contains("read-only"),
         "unexpected error: {:?}",
@@ -473,7 +475,7 @@ fn bad() -> i64 {
     0
 }
 "#;
-    let e1 = ks_sema::check_module(&ks_syntax::parse(bad_defer_ret).unwrap()).unwrap_err();
+    let e1 = support::check(bad_defer_ret).unwrap_err();
     assert_eq!(e1.code, "E0023", "unexpected: {:?}", e1);
 
     let bad_errdefer = r#"
@@ -482,7 +484,7 @@ fn bad() -> i64 {
     0
 }
 "#;
-    let e2 = ks_sema::check_module(&ks_syntax::parse(bad_errdefer).unwrap()).unwrap_err();
+    let e2 = support::check(bad_errdefer).unwrap_err();
     assert_eq!(e2.code, "E0023", "unexpected: {:?}", e2);
 
     let bad_intrinsic = r#"
@@ -490,7 +492,7 @@ fn main() {
     let _ = __mem_alloc[i64](1usize)
 }
 "#;
-    let e3 = ks_sema::check_module(&ks_syntax::parse(bad_intrinsic).unwrap()).unwrap_err();
+    let e3 = support::check(bad_intrinsic).unwrap_err();
     assert_eq!(e3.code, "E0025", "unexpected: {:?}", e3);
 }
 

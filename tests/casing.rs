@@ -1,4 +1,4 @@
-//! The casing of names is a rule only of the KS compiler (E0065): with the Rust one these tests do nothing.
+//! The casing of names (E0065).
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -7,12 +7,12 @@ fn ksc(args: &[&str], dir: &Path) -> Output {
     Command::new(env!("CARGO_BIN_EXE_ksc")).args(args).current_dir(dir).output().unwrap()
 }
 
-/// A new folder, or nothing with the Rust compiler.
-fn folder(name: &str) -> Option<PathBuf> {
+/// A new folder.
+fn folder(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("ks_casing_{name}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    String::from_utf8_lossy(&ksc(&["help"], &dir).stdout).contains("ksc new").then_some(dir)
+    dir
 }
 
 /// What `ksc check` says about names, one line each.
@@ -26,13 +26,13 @@ fn names(dir: &Path) -> Vec<String> {
     found.into_iter().map(|f| f.1).collect()
 }
 
-fn fixed(name: &str, before: &str, args: &[&str]) -> Option<String> {
-    let dir = folder(name)?;
+fn fixed(name: &str, before: &str, args: &[&str]) -> String {
+    let dir = folder(name);
     std::fs::write(dir.join("t.ks"), before).unwrap();
     ksc(&[&["fix", "t.ks"], args].concat(), &dir);
     let text = std::fs::read_to_string(dir.join("t.ks")).unwrap();
     let _ = std::fs::remove_dir_all(&dir);
-    Some(text)
+    text
 }
 
 const WRONG: &str = r##"type point { X: i64, pub yPos: i64 }
@@ -59,7 +59,7 @@ fn main() {
 
 #[test]
 fn every_kind_of_name() {
-    let Some(dir) = folder("kinds") else { return };
+    let dir = folder("kinds");
     std::fs::write(dir.join("t.ks"), WRONG).unwrap();
     let found = names(&dir);
     let wanted = [
@@ -84,7 +84,7 @@ fn every_kind_of_name() {
 
 #[test]
 fn names_that_are_right_or_not_chosen() {
-    let Some(dir) = folder("right") else { return };
+    let dir = folder("right");
     let text = r##"@c
 type c_thing { Aa: i32 }
 extern "C" fn GetTickCount(Unused: i32) -> u32
@@ -123,19 +123,19 @@ fn renamed_only_where_it_is_safe() {
         "pub fn getIt() -> i64 { 1 }\n",
         "@derive(Show)\nenum Kind { red_one }\nfn main() { let k = Kind.red_one }\n",
     ].iter().enumerate() {
-        let Some(after) = fixed(&format!("unsafe{i}"), text, &[]) else { return };
+        let after = fixed(&format!("unsafe{i}"), text, &[]);
         assert_eq!(&after, text);
     }
-    assert_eq!(fixed("library", "pub fn getIt() -> i64 { 1 }\n", &["--maybe-incorrect"]).unwrap(), "pub fn get_it() -> i64 { 1 }\n");
+    assert_eq!(fixed("library", "pub fn getIt() -> i64 { 1 }\n", &["--maybe-incorrect"]), "pub fn get_it() -> i64 { 1 }\n");
     // The same name in two functions is two names, and in an f-string it is one too.
     let two = "fn f() -> i64 {\n    let Ab = 1\n    Ab\n}\nfn main() {\n    let ab = f()\n    BlockingIo.new().println(f\"{ab}\")\n}\nfn g(Ab: i64) -> String { f\"Ab {Ab + 1}\".to_string() }\n";
-    let after = fixed("two", two, &[]).unwrap();
+    let after = fixed("two", two, &[]);
     assert_eq!(after, two.replace("let Ab = 1\n    Ab", "let ab = 1\n    ab").replace("g(Ab", "g(ab").replace("{Ab + 1}", "{ab + 1}"));
 }
 
 #[test]
 fn renamed_in_all_modules() {
-    let Some(dir) = folder("modules") else { return };
+    let dir = folder("modules");
     std::fs::write(dir.join("t.ks"), "use shapes\nuse shapes.myArea\n\nfn main() {\n    let a = myArea(shapes.square(side: 3))\n    BlockingIo.new().println(f\"{a}\")\n}\n").unwrap();
     std::fs::write(dir.join("shapes.ks"), "pub type square { pub side: i64 }\n\npub fn myArea(s: square) -> i64 { s.side * s.side }\n").unwrap();
     assert_eq!(names(&dir).len(), 2);

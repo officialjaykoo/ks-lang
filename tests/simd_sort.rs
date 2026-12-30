@@ -42,15 +42,18 @@ fn main() {
     BlockingIo.new().println(f"{a.len() + b.len()}")
 }
 "#;
-    let ast = ks_syntax::parse(src).expect("parse");
-    let hir = ks_sema::check_module(&ast).expect("sema check_module");
-    let ir = |avx2: bool| {
-        ks_codegen::emit_ir_with_avx2_override(&ks_mir::lower_and_verify(&hir).expect("MIR"), "sort_gate", avx2).expect("ir")
+    let dir = std::env::temp_dir().join(format!("ks_sort_gate_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("t.ks"), src).unwrap();
+    let ir = |cpu: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_ksc")).current_dir(&dir).args(["build", "t.ks", "--emit-llvm", &format!("--target-cpu={cpu}")]).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        std::fs::read_to_string(dir.join("t.ll")).unwrap()
     };
-    let without = ir(false);
-    // The vector code is there, for any CPU, but `__simd_has_avx2()` is false.
+    let (without, with) = (ir("x86-64"), ir("x86-64-v3"));
+    let _ = std::fs::remove_dir_all(&dir);
+    // Without AVX2 no such instruction may be left, or the program would stop on an old CPU.
     assert!(!without.contains("llvm.x86.avx2"));
-    let with = ir(true);
     assert!(with.contains("llvm.x86.avx2.permd"));
 }
 

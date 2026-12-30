@@ -1,6 +1,9 @@
 use std::path::PathBuf;
 use std::process::Command;
 
+#[path = "support/check.rs"]
+mod support;
+
 fn run_ks(name: &str, src: &str) -> String {
     let ksc = env!("CARGO_BIN_EXE_ksc");
     let dir = std::env::temp_dir().join(format!("ks_s2_par_{name}_{}", std::process::id()));
@@ -1174,8 +1177,7 @@ fn step(inout c: Count) { c.n += 1 }
 fn check_races(cases: &[(&str, &str, &str)]) {
     let check = |body: &str| {
         let src = format!("{RACE_PRELUDE}fn main() {{\n{body}\n}}\n");
-        let ast = ks_syntax::parse(&src).unwrap_or_else(|e| panic!("{e:?}\n{src}"));
-        ks_sema::check_module(&ast).map(|_| ()).map_err(|e| (e.code.to_string(), e.message))
+        support::check(&src).map_err(|e| (e.code, e.message))
     };
     let mut wrong = Vec::new();
     for (what, reject, accept) in cases {

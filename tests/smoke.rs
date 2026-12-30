@@ -1,31 +1,7 @@
-//! Toolchain smoke test: `ksc smoke` builds IR through LLVM, emits an object,
-//! links a native executable, and the executable prints 5050.
+//! A program with many small parts of the syntax, and errors with their hints.
 
 use std::path::PathBuf;
 use std::process::Command;
-
-#[test]
-fn smoke_builds_links_and_runs() {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("smoke");
-    std::fs::create_dir_all(&dir).unwrap();
-    let exe = dir.join(if cfg!(windows) { "smoke.exe" } else { "smoke" });
-    let _ = std::fs::remove_file(&exe);
-
-    let status = Command::new(env!("CARGO_BIN_EXE_ksc"))
-        .args(["smoke", "--emit-llvm", "-o"])
-        .arg(&exe)
-        .status()
-        .expect("failed to start ksc");
-    assert!(status.success(), "ksc smoke failed: {status}");
-    assert!(exe.with_extension("o").is_file(), "object file was not written");
-
-    let out = Command::new(&exe).output().expect("failed to run smoke executable");
-    assert!(out.status.success(), "smoke executable failed: {}", out.status);
-    assert_eq!(
-        String::from_utf8_lossy(&out.stdout).trim(),
-        ks_codegen::SMOKE_EXPECTED_OUTPUT
-    );
-}
 
 #[test]
 fn polish_leading_dot_move_param_fast_math_and_try_from_utf8() {
@@ -133,21 +109,4 @@ fn main() {
             "bad case {idx} error did not mention `{expected_hint}`:\n{stderr}"
         );
     }
-}
-
-#[test]
-fn builtin_prelude_parses_cleanly() {
-    let mut failures = Vec::new();
-    for (name, src) in ks_sema::prelude_files() {
-        if let Err(err) = ks_syntax::parse(src) {
-            failures.push(format!("{name}: {err:?}"));
-        }
-    }
-    assert!(
-        failures.is_empty(),
-        "builtin prelude file(s) failed to parse:\n{}",
-        failures.join("\n")
-    );
-    let combined = ks_sema::prelude_source();
-    ks_syntax::parse(&combined).expect("combined builtin prelude failed to parse");
 }

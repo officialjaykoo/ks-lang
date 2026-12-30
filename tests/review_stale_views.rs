@@ -1,6 +1,9 @@
 //! Views used after the value they borrow from changed (E0041), and in-place accesses
 //! (`get_mut`, `with_mut`, ...) whose closure can change the container itself (E0040, E0041).
 
+#[path = "support/check.rs"]
+mod support;
+
 const PRELUDE: &str = r#"
 use std.mem.Pool
 use std.rc.Rc
@@ -16,10 +19,8 @@ fn eat(move xs: List[i64]) {}
 "#;
 
 fn check(src: &str) -> Result<(), (String, String)> {
-    let ast = ks_syntax::parse(&format!("{PRELUDE}{src}")).unwrap_or_else(|e| panic!("{e:?}\n{src}"));
-    ks_sema::check_module(&ast)
-        .map(|_| ())
-        .map_err(|e| (e.code.to_string(), e.message))
+    support::check(&format!("{PRELUDE}{src}"))
+        .map_err(|e| (e.code, e.message))
 }
 
 /// Each case is the body of `main`.
@@ -155,6 +156,6 @@ fn a_drop_in_a_block_without_a_result_is_reported_at_its_variable() {
     let src = format!(
         "{PRELUDE}type Watch {{ on: Str }}\nimpl Drop for Watch {{ fn drop(inout self) {{}} }}\nfn main() {{\nvar t = \"a\".to_string()\nif t.is_empty() {{\nlet w = Watch(on: t.as_str())\nt = \"b\".to_string()\n}}\n}}"
     );
-    let e = ks_sema::check_module(&ks_syntax::parse(&src).unwrap()).map(|_| ()).unwrap_err();
-    assert_eq!((e.code.to_string().as_str(), &src[e.span.start as usize..e.span.end as usize]), ("E0041", "Watch(on: t.as_str())"));
+    let e = support::check(&src).unwrap_err();
+    assert_eq!((e.code.as_str(), &src[e.span.clone()]), ("E0041", "Watch(on: t.as_str())"));
 }

@@ -1,5 +1,5 @@
 //! Values of enums keep what is in them wherever their variant is stored: in a tag, or in values that a
-//! field never has. The sizes are in the unit tests of `ks_codegen/src/lower/layout.rs`.
+//! field never has.
 
 use std::process::Command;
 
@@ -289,4 +289,112 @@ fn main() {
 "#);
     let expected = "-10 -20 -30 -40 -50 -70 true true true false 2 2\n-60 -11 -21 -31 -41 -51 -71 true true true false 2 2\n-61 -12 -22 -32 -42 -52 -72 true true true false 2 2\n-62 6654 1 1\n-2 -1 ";
     check("shares", &src, expected);
+}
+
+/// Also of those whose variant stands in values that a field never has.
+#[test]
+fn sizes_are_the_ones_of_rust() {
+    use std::rc::Rc;
+    use std::sync::Arc;
+    #[allow(dead_code)]
+    mod rust {
+        pub enum Small { A, B(u8), C(u16) }
+        pub enum Gaps { A(u8, u32, u16), B(u64) }
+        pub enum Words { A(u32, u64, u8), B(u64, u64), C }
+        pub enum Tree { Leaf(i64), Node(Box<Tree>, Box<Tree>), Named(String, Box<Tree>) }
+        pub enum Many { Num(f64), Text(String), Pair(u32, u32), Flag(bool), Nothing }
+        pub enum Two { A(String, u64), B(u64), C(u32) }
+        pub struct Holds { pub on: bool, pub many: Many }
+        pub enum Outer { One(Many), Other(u32), None }
+        pub enum Wide { A(u128, u8), B }
+        pub enum Alone { Only(u32, u8) }
+    }
+    let src = r#"use std.cell.UnsafeCell
+use std.rc.Rc
+use std.sync.Arc
+enum Small { A, B(u8), C(u16) }
+enum Gaps { A(u8, u32, u16), B(u64) }
+enum Words { A(u32, u64, u8), B(u64, u64), C }
+enum Tree { Leaf(i64), Node(Box[Tree], Box[Tree]), Named(String, Box[Tree]) }
+enum Many { Num(f64), Text(String), Pair(u32, u32), Flag(bool), Nothing }
+enum Two { A(String, u64), B(u64), C(u32) }
+type Holds { on: bool, many: Many }
+enum Outer { One(Many), Other(u32), None }
+enum Wide { A(u128, u8), B }
+enum Alone { Only(u32, u8) }
+fn size[T]() -> usize { unsafe { Ptr[T].from_addr(4096).offset(1).addr() - 4096 } }
+fn main() {
+    let io = BlockingIo.new()
+    io.println(f"Small {size[Small]()}")
+    io.println(f"Gaps {size[Gaps]()}")
+    io.println(f"Words {size[Words]()}")
+    io.println(f"Tree {size[Tree]()}")
+    io.println(f"Many {size[Many]()}")
+    io.println(f"Two {size[Two]()}")
+    io.println(f"Outer {size[Outer]()}")
+    io.println(f"Wide {size[Wide]()}")
+    io.println(f"Alone {size[Alone]()}")
+    io.println(f"Option[Holds] {size[Option[Holds]]()}")
+    io.println(f"Option[Many] {size[Option[Many]]()}")
+    io.println(f"Option[Outer] {size[Option[Outer]]()}")
+    io.println(f"Option[u8] {size[Option[u8]]()}")
+    io.println(f"Option[u32] {size[Option[u32]]()}")
+    io.println(f"Option[u64] {size[Option[u64]]()}")
+    io.println(f"Option[f64] {size[Option[f64]]()}")
+    io.println(f"Option[bool] {size[Option[bool]]()}")
+    io.println(f"Option[char] {size[Option[char]]()}")
+    io.println(f"Option[Str] {size[Option[Str]]()}")
+    io.println(f"Option[Option[bool]] {size[Option[Option[bool]]]()}")
+    io.println(f"Option[Option[u32]] {size[Option[Option[u32]]]()}")
+    io.println(f"Option[Box[i64]] {size[Option[Box[i64]]]()}")
+    io.println(f"Option[Rc[i64]] {size[Option[Rc[i64]]]()}")
+    io.println(f"Option[Arc[i64]] {size[Option[Arc[i64]]]()}")
+    io.println(f"Option[UnsafeCell[bool]] {size[Option[UnsafeCell[bool]]]()}")
+    io.println(f"Option[String] {size[Option[String]]()}")
+    io.println(f"Option[List[i64]] {size[Option[List[i64]]]()}")
+    io.println(f"Option[(u32, String)] {size[Option[(u32, String)]]()}")
+    io.println(f"Option[Option[String]] {size[Option[Option[String]]]()}")
+    io.println(f"Result[u32, String] {size[Result[u32, String]]()}")
+    io.println(f"Result[String, String] {size[Result[String, String]]()}")
+    io.println(f"Result[bool, char] {size[Result[bool, char]]()}")
+    io.println(f"Result[Box[i64], i64] {size[Result[Box[i64], i64]]()}")
+}
+"#;
+    let rust = [
+        ("Small", size_of::<rust::Small>()),
+        ("Gaps", size_of::<rust::Gaps>()),
+        ("Words", size_of::<rust::Words>()),
+        ("Tree", size_of::<rust::Tree>()),
+        ("Many", size_of::<rust::Many>()),
+        ("Two", size_of::<rust::Two>()),
+        ("Outer", size_of::<rust::Outer>()),
+        ("Wide", size_of::<rust::Wide>()),
+        ("Alone", size_of::<rust::Alone>()),
+        ("Option[Holds]", size_of::<Option<rust::Holds>>()),
+        ("Option[Many]", size_of::<Option<rust::Many>>()),
+        ("Option[Outer]", size_of::<Option<rust::Outer>>()),
+        ("Option[u8]", size_of::<Option<u8>>()),
+        ("Option[u32]", size_of::<Option<u32>>()),
+        ("Option[u64]", size_of::<Option<u64>>()),
+        ("Option[f64]", size_of::<Option<f64>>()),
+        ("Option[bool]", size_of::<Option<bool>>()),
+        ("Option[char]", size_of::<Option<char>>()),
+        ("Option[Str]", size_of::<Option<&str>>()),
+        ("Option[Option[bool]]", size_of::<Option<Option<bool>>>()),
+        ("Option[Option[u32]]", size_of::<Option<Option<u32>>>()),
+        ("Option[Box[i64]]", size_of::<Option<Box<i64>>>()),
+        ("Option[Rc[i64]]", size_of::<Option<Rc<i64>>>()),
+        ("Option[Arc[i64]]", size_of::<Option<Arc<i64>>>()),
+        ("Option[UnsafeCell[bool]]", size_of::<Option<std::cell::UnsafeCell<bool>>>()),
+        ("Option[String]", size_of::<Option<String>>()),
+        ("Option[List[i64]]", size_of::<Option<Vec<i64>>>()),
+        ("Option[(u32, String)]", size_of::<Option<(u32, String)>>()),
+        ("Option[Option[String]]", size_of::<Option<Option<String>>>()),
+        ("Result[u32, String]", size_of::<Result<u32, String>>()),
+        ("Result[String, String]", size_of::<Result<String, String>>()),
+        ("Result[bool, char]", size_of::<Result<bool, char>>()),
+        ("Result[Box[i64], i64]", size_of::<Result<Box<i64>, i64>>()),
+    ];
+    let wanted: String = rust.iter().map(|(name, size)| format!("{name} {size}\n")).collect();
+    assert_eq!(run("sizes", src, &[]), wanted);
 }

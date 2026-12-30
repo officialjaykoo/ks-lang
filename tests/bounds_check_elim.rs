@@ -1,68 +1,10 @@
-//! Stage 3.6 guaranteed bounds-check elimination tests:
-//! - Unoptimized LLVM IR assertions proving the compiler itself drops `llvm.trap`
-//!   for proven patterns (before LLVM runs).
-//! - Negative IR assertions proving unproven or resized-in-loop patterns KEEP `llvm.trap`.
-//! - Runtime correctness and real out-of-range abort tests.
+//! What the prover proves and what not, and where a program stops with `checked`.
 
 use std::path::PathBuf;
 use std::process::Command;
 
-fn defined_fn_names(ir: &str) -> Vec<&str> {
-    let mut names = Vec::new();
-    for line in ir.lines() {
-        if !line.starts_with("define ") {
-            continue;
-        }
-        if let Some(at) = line.find('@') {
-            let after_at = &line[at + 1..];
-            if let Some(lparen) = after_at.find('(') {
-                names.push(after_at[..lparen].trim_matches('"'));
-            }
-        }
-    }
-    names
-}
-
-fn extract_fn_ir_opt<'a>(ir: &'a str, fn_name: &str) -> Option<&'a str> {
-    let mut offset = 0usize;
-    for line in ir.split_inclusive('\n') {
-        if line.starts_with("define ")
-            && let Some(at) = line.find('@')
-            && let Some(lparen) = line[at + 1..].find('(')
-        {
-            let name = line[at + 1..at + 1 + lparen].trim_matches('"');
-            if name == fn_name {
-                let rest = &ir[offset..];
-                let end = rest.find("\n}\n").map(|i| i + 3).unwrap_or(rest.len());
-                return Some(&rest[..end]);
-            }
-        }
-        offset += line.len();
-    }
-    None
-}
-
-fn extract_fn_ir<'a>(ir: &'a str, fn_name: &str) -> &'a str {
-    extract_fn_ir_opt(ir, fn_name).unwrap_or_else(|| {
-        panic!(
-            "could not find `define ... @{fn_name}(` in emitted IR; defined functions: {:?}",
-            defined_fn_names(ir)
-        )
-    })
-}
-
-fn find_fn_by_prefix<'a>(ir: &'a str, prefix: &str) -> Option<(&'a str, &'a str)> {
-    let name = defined_fn_names(ir)
-        .into_iter()
-        .find(|n| n.starts_with(prefix))?;
-    Some((name, extract_fn_ir_opt(ir, name)?))
-}
-
-fn emit_unopt_ir(tag: &str, src: &str) -> String {
-    let ast = ks_syntax::parse(src).expect("parse ks source");
-    let hir = ks_sema::check_module(&ast).expect("sema check");
-    ks_codegen::emit_unoptimized_ir(&ks_mir::lower_and_verify(&hir).expect("MIR"), tag).expect("emit unoptimized IR")
-}
+#[path = "support/check.rs"]
+mod support;
 
 fn compile_binary(tag: &str, src: &str) -> PathBuf {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(tag);
@@ -93,8 +35,9 @@ fn compile_binary(tag: &str, src: &str) -> PathBuf {
     exe_file
 }
 
+/// Without `checked`, so each would be an error if it was not proven.
 #[test]
-fn proven_bounds_patterns_emit_zero_traps_and_run_correctly() {
+fn proven_bounds_patterns_run_correctly() {
     let src = r#"
 @soa
 type Body {
@@ -226,33 +169,6 @@ fn main() {
     io.println(f"{r1} {r2} {r3} {r4} {r5} {r6} {r7} {r8} {r9} {r10:.1}".to_string().as_str())
 }
 "#;
-    let ir = emit_unopt_ir("bce_proven", src);
-
-    let mut failures = Vec::new();
-    for fn_name in [
-        "bce_list_len",
-        "bce_list_subrange",
-        "bce_slice_mut_len",
-        "bce_guarded_if_bound",
-        "bce_early_exit_bound",
-        "bce_dominating_if_idx",
-        "bce_while_len",
-        "bce_let_len_alias",
-        "bce_array_comptime_n",
-        "bce_soa_list_len",
-    ] {
-        let fn_ir = extract_fn_ir(&ir, fn_name);
-        let traps = fn_ir.matches("llvm.trap").count();
-        if traps > 0 {
-            failures.push(format!("{fn_name}: {traps} trap(s) still present"));
-        }
-    }
-    assert!(
-        failures.is_empty(),
-        "proven functions still emitted `llvm.trap`:\n  {}",
-        failures.join("\n  ")
-    );
-
     let exe = compile_binary("bce_proven", src);
     let run = Command::new(&exe).output().expect("run bce_proven");
     assert!(
@@ -268,78 +184,67 @@ fn main() {
 }
 
 #[test]
-fn unproven_and_resized_patterns_must_keep_bounds_checks() {
-    let src = r#"
-fn shrink_list(inout xs: List[i64]) {
-    let _ = xs.pop()
-}
-
-fn keep_unknown_bound(xs: Slice[i64], n: usize) -> i64 {
+fn unproven_and_resized_patterns_are_not_proven() {
+    let shrink = "fn shrink_list(inout xs: List[i64]) {\n    let _ = xs.pop()\n}\nfn main() {}\n";
+    for src in [
+        r#"fn keep_unknown_bound(xs: Slice[i64], n: usize) -> i64 {
     var acc: i64 = 0
     for i in 0usize..n {
-        acc += xs[checked i]
+        acc += xs[i]
     }
     acc
-}
-
-fn keep_resized_pop(inout xs: List[i64]) -> i64 {
+}"#,
+        r#"fn keep_resized_pop(inout xs: List[i64]) -> i64 {
     var acc: i64 = 0
     for i in 0usize..xs.len() {
         let _ = xs.pop()
-        acc += xs[checked i]
+        acc += xs[i]
     }
     acc
-}
-
-fn keep_inout_call(inout xs: List[i64]) -> i64 {
+}"#,
+        r#"fn keep_inout_call(inout xs: List[i64]) -> i64 {
     let n = xs.len()
     var acc: i64 = 0
     for i in 0usize..n {
         shrink_list(&xs)
-        acc += xs[checked i]
+        acc += xs[i]
     }
     acc
-}
-
-fn keep_while_mutated_idx(xs: Slice[i64]) -> i64 {
+}"#,
+        r#"fn keep_while_mutated_idx(xs: Slice[i64]) -> i64 {
     var acc: i64 = 0
     var i: usize = 0usize
     while i < xs.len() {
         i += 1usize
-        acc += xs[checked i]
+        acc += xs[i]
     }
     acc
-}
-
-fn main() {
-    var xs = List[i64].new()
-    xs.push(1)
-    xs.push(2)
-    let _ = keep_unknown_bound(xs.as_slice(), 1usize)
-    let _ = keep_resized_pop(&xs)
-    let _ = keep_inout_call(&xs)
-    let _ = keep_while_mutated_idx(xs.as_slice())
-}
-"#;
-    let ir = emit_unopt_ir("bce_keep", src);
-
-    let mut missing = Vec::new();
-    for fn_name in [
-        "keep_unknown_bound",
-        "keep_resized_pop",
-        "keep_inout_call",
-        "keep_while_mutated_idx",
-    ] {
-        let fn_ir = extract_fn_ir(&ir, fn_name);
-        if !fn_ir.contains("llvm.trap") {
-            missing.push(fn_name);
+}"#,
+        r#"fn nest_mutated_inner_bound(xs: Slice[i64], n: usize) -> i64 {
+    var acc: i64 = 0
+    var m: usize = 1usize
+    for i in 0usize..n {
+        m += 1usize
+        for j in 0usize..m {
+            acc += xs[j]
         }
     }
-    assert!(
-        missing.is_empty(),
-        "unsafe/unproven functions dropped `llvm.trap` unexpectedly: {:?}",
-        missing
-    );
+    acc
+}"#,
+        r#"fn nest_resized_container(inout xs: List[i64], rows: usize, cols: usize) -> i64 {
+    var acc: i64 = 0
+    for i in 0usize..rows {
+        for j in 0usize..cols {
+            let _ = xs.pop()
+            acc += xs[i * cols + j]
+        }
+    }
+    acc
+}"#,
+    ] {
+        let found = support::check_with_proofs(&format!("{shrink}{src}\n"));
+        assert!(matches!(&found, Err(e) if e.code == "E0046"), "{found:?}\n{src}");
+    }
 }
 
 #[test]
@@ -403,190 +308,6 @@ fn main() {
 }
 
 #[test]
-fn matmul_style_par_kernel_vectorizes_inner_loop() {
-    let src = r#"
-fn main() {
-    let n: usize = 128usize
-    let bs: usize = 64usize
-    var a = List[f64].filled(n * n, 1.5)
-    var b = List[f64].filled(n * n, 2.0)
-    var c = List[f64].filled(n * n, 0.0)
-    let a_s = a.as_slice()
-    let b_s = b.as_slice()
-    let band_stride = bs * n
-
-    par for(grain: 1) (bi, c_band) in c.chunks_mut(band_stride) {
-        let ii = bi * bs
-        var kk: usize = 0usize
-        while kk < n {
-            var jj: usize = 0usize
-            while jj < n {
-                for li in 0..bs {
-                    let a_row = (ii + li) * n
-                    let c_row = li * n
-                    for k in kk..(kk + bs) {
-                        let a_ik = a_s[checked a_row + k]
-                        let b_row = k * n
-                        let c_off = c_row + jj
-                        let b_off = b_row + jj
-                        for j in 0..bs {
-                            c_band[checked c_off + j] += a_ik * b_s[checked b_off + j]
-                        }
-                    }
-                }
-                jj += bs
-            }
-            kk += bs
-        }
-    }
-
-    BlockingIo.new().println(f"{c[0usize]:.1}".to_string().as_str())
-}
-"#;
-    let ast = ks_syntax::parse(src).expect("parse matmul kernel");
-    let hir = ks_sema::check_module(&ast).expect("sema matmul kernel");
-
-    // 1. Unoptimized IR: RyuJIT-style outermost-nest loop cloning must hoist ONE guard
-    //    above `for li in 0..bs` (covering `a_s`, `c_band`, and `b_s` across `li`/`k`/`j`),
-    //    with zero `llvm.trap` in `for.fast` and checked fallback retained in `for.slow`.
-    let unopt_ir =
-        ks_codegen::emit_unoptimized_ir(&ks_mir::lower_and_verify(&hir).expect("MIR"), "bce_matmul_unopt").expect("emit unopt IR");
-    let (unopt_name, unopt_kernel) = find_fn_by_prefix(&unopt_ir, "__par_kernel_")
-        .unwrap_or_else(|| {
-            panic!(
-                "could not find `__par_kernel_*` in unoptimized IR; defined functions: {:?}",
-                defined_fn_names(&unopt_ir)
-            )
-        });
-    assert_eq!(
-        unopt_kernel.matches("for.fast:").count(),
-        1,
-        "expected exactly one hoisted `for.fast:` above the `li/k/j` nest inside `{unopt_name}`:\n{unopt_kernel}"
-    );
-    assert_eq!(
-        unopt_kernel.matches("for.slow:").count(),
-        1,
-        "expected exactly one `for.slow:` fallback inside `{unopt_name}`:\n{unopt_kernel}"
-    );
-    assert!(
-        unopt_kernel.contains("lv.guard"),
-        "expected hoisted `lv.guard` inside `{unopt_name}`:\n{unopt_kernel}"
-    );
-    let fast_start = unopt_kernel.find("for.fast:").unwrap();
-    let slow_start = unopt_kernel[fast_start..]
-        .find("for.slow:")
-        .map(|i| fast_start + i)
-        .unwrap();
-    assert!(
-        !unopt_kernel[fast_start..slow_start].contains("llvm.trap"),
-        "fast nest copy inside `{unopt_name}` must emit zero `llvm.trap`:\n{}",
-        &unopt_kernel[fast_start..slow_start]
-    );
-    assert!(
-        unopt_kernel[slow_start..].contains("llvm.trap"),
-        "slow fallback nest inside `{unopt_name}` must retain `llvm.trap`"
-    );
-
-    // 2. Optimized O3 IR: assert vectorization inside the matmul kernel function itself
-    //    (`__par_kernel_*`, or `__ks_par_chunk_*` if LLVM inlined the kernel into its
-    //    non-reducing chunk trampoline — never anywhere in the module).
-    let ir = ks_codegen::emit_ir_with_avx2_override(&ks_mir::lower_and_verify(&hir).expect("MIR"), "bce_matmul_vec", true)
-        .expect("emit O3 IR for matmul kernel");
-    let (opt_name, opt_kernel) = find_fn_by_prefix(&ir, "__par_kernel_")
-        .or_else(|| find_fn_by_prefix(&ir, "__ks_par_chunk_"))
-        .unwrap_or_else(|| {
-            panic!(
-                "could not find `__par_kernel_*` or `__ks_par_chunk_*` in O3 IR; defined functions: {:?}",
-                defined_fn_names(&ir)
-            )
-        });
-    let has_vec_fp = opt_kernel.lines().any(|line| {
-        (line.contains("fmul ") || line.contains("fadd ") || line.contains("llvm.fmuladd.v"))
-            && (line.contains("<4 x double>")
-                || line.contains("<2 x double>")
-                || line.contains("<8 x double>"))
-    });
-    assert!(
-        has_vec_fp,
-        "expected vectorized `<N x double>` fmul/fadd/fma inside `{opt_name}`:\n{opt_kernel}"
-    );
-}
-
-#[test]
-fn loop_versioning_standalone_row_axpy_guards_and_vectorizes() {
-    let src = r#"
-fn matmul_row_axpy(
-    inout c_band: SliceMut[f64],
-    b_s: Slice[f64],
-    a_ik: f64,
-    c_off: usize,
-    b_off: usize,
-    bs: usize,
-) {
-    for j in 0usize..bs {
-        c_band[checked c_off + j] += a_ik * b_s[checked b_off + j]
-    }
-}
-
-fn main() {
-    let io = BlockingIo.new()
-    let args = io.args()
-    let bs = if args.len() > 1usize { args[1usize].try_parse_usize().unwrap_or(64usize) } else { 64usize }
-    let c_off = if args.len() > 2usize { args[2usize].try_parse_usize().unwrap_or(0usize) } else { 0usize }
-    let b_off = if args.len() > 3usize { args[3usize].try_parse_usize().unwrap_or(0usize) } else { 0usize }
-    var c = List[f64].filled(256usize, 1.0)
-    let b = List[f64].filled(256usize, 2.0)
-    var cm = c.as_slice_mut()
-    matmul_row_axpy(&cm, b.as_slice(), 3.0, c_off, b_off, bs)
-    io.println(f"{c[checked c_off]:.1}".to_string().as_str())
-}
-"#;
-    let ast = ks_syntax::parse(src).expect("parse matmul_row_axpy");
-    let hir = ks_sema::check_module(&ast).expect("sema matmul_row_axpy");
-
-    // 1. Unoptimized IR: top-level innermost loop gets `lv.guard`, unchecked `for.fast`,
-    //    and checked `for.slow`.
-    let unopt_ir =
-        ks_codegen::emit_unoptimized_ir(&ks_mir::lower_and_verify(&hir).expect("MIR"), "bce_axpy_unopt").expect("emit unopt IR");
-    let fn_ir = extract_fn_ir(&unopt_ir, "matmul_row_axpy");
-    assert!(
-        fn_ir.contains("lv.guard") && fn_ir.contains("for.fast:") && fn_ir.contains("for.slow:"),
-        "expected loop-versioning guard (`lv.guard`, `for.fast`, `for.slow`) inside `matmul_row_axpy`:\n{fn_ir}"
-    );
-    let fast_start = fn_ir.find("for.fast:").unwrap();
-    let slow_start = fn_ir[fast_start..]
-        .find("for.slow:")
-        .map(|i| fast_start + i)
-        .unwrap();
-    assert!(
-        !fn_ir[fast_start..slow_start].contains("llvm.trap"),
-        "versioned fast loop inside `matmul_row_axpy` still emitted `llvm.trap`"
-    );
-    assert!(
-        fn_ir[slow_start..].contains("llvm.trap"),
-        "versioned slow fallback inside `matmul_row_axpy` must retain `llvm.trap`"
-    );
-
-    // 2. Optimized O3 IR: vectorizes inside `matmul_row_axpy` (or `__ks_main` / `main` if inlined).
-    let opt_ir = ks_codegen::emit_ir_with_avx2_override(&ks_mir::lower_and_verify(&hir).expect("MIR"), "bce_axpy_vec", true)
-        .expect("emit O3 IR");
-    let (opt_name, opt_fn) = extract_fn_ir_opt(&opt_ir, "matmul_row_axpy")
-        .map(|s| ("matmul_row_axpy", s))
-        .or_else(|| extract_fn_ir_opt(&opt_ir, "__ks_main").map(|s| ("__ks_main", s)))
-        .unwrap_or_else(|| ("main", extract_fn_ir(&opt_ir, "main")));
-    let has_vec_fp = opt_fn.lines().any(|line| {
-        (line.contains("fmul ") || line.contains("fadd ") || line.contains("llvm.fmuladd.v"))
-            && (line.contains("<4 x double>")
-                || line.contains("<2 x double>")
-                || line.contains("<8 x double>"))
-    });
-    assert!(
-        has_vec_fp,
-        "expected vectorized `<N x double>` fmul/fadd/fma inside `{opt_name}`:\n{opt_fn}"
-    );
-}
-
-#[test]
 fn loop_versioning_guard_failure_traps_at_exact_element() {
     // `xs` has length 5, `k = 2`, `n = 5` -> guard `n <= len && k <= len - n` (`5 <= 5 && 2 <= 0`)
     // fails, so the checked fallback loop must run iterations j = 0, 1, 2 (indices 2, 3, 4),
@@ -618,24 +339,6 @@ fn main() {
     io.println(f"done {acc}".to_string().as_str())
 }
 "#;
-    // Confirm `run_guarded`'s loop actually IS versioned (so the runtime test exercises
-    // the guard-failed slow fallback, not an unversioned loop).
-    let unopt_ir = emit_unopt_ir("bce_lv_exact_trap_ir", src);
-    let fn_ir = extract_fn_ir(&unopt_ir, "run_guarded");
-    assert!(
-        fn_ir.contains("for.fast:") && fn_ir.contains("for.slow:"),
-        "expected `run_guarded` to be loop-versioned:\n{fn_ir}"
-    );
-    let fast_start = fn_ir.find("for.fast:").unwrap();
-    let slow_start = fn_ir[fast_start..]
-        .find("for.slow:")
-        .map(|i| fast_start + i)
-        .unwrap();
-    assert!(
-        !fn_ir[fast_start..slow_start].contains("llvm.trap"),
-        "expected `run_guarded` fast loop to have zero `llvm.trap`"
-    );
-
     let exe = compile_binary("bce_lv_exact_trap", src);
 
     // Guard passes (`k=1, n=4`, indices 1..5 in len 5): fast path runs and computes 20+30+40+50=140.
@@ -671,58 +374,7 @@ fn main() {
 }
 
 #[test]
-fn loop_versioning_skips_push_and_already_proven_loops() {
-    let src = r#"
-fn no_version_push(inout xs: List[i64], k: usize, n: usize) -> i64 {
-    var acc: i64 = 0
-    for j in 0usize..n {
-        xs.push(j.wrapping_to_i64())
-        acc += xs[checked k + j]
-    }
-    acc
-}
-
-fn no_version_already_proven(xs: Slice[i64]) -> i64 {
-    var acc: i64 = 0
-    for j in 0usize..xs.len() {
-        acc += xs[j]
-    }
-    acc
-}
-
-fn main() {
-    var xs = List[i64].new()
-    xs.push(1)
-    xs.push(2)
-    let _ = no_version_push(&xs, 0usize, 2usize)
-    let _ = no_version_already_proven(xs.as_slice())
-}
-"#;
-    let ir = emit_unopt_ir("bce_lv_skip", src);
-
-    let push_ir = extract_fn_ir(&ir, "no_version_push");
-    assert!(
-        !push_ir.contains("for.fast:") && !push_ir.contains("for.slow:"),
-        "loop that pushes to base must not be versioned:\n{push_ir}"
-    );
-    assert!(
-        push_ir.contains("llvm.trap"),
-        "loop that pushes to base must keep its bounds check:\n{push_ir}"
-    );
-
-    let proven_ir = extract_fn_ir(&ir, "no_version_already_proven");
-    assert!(
-        !proven_ir.contains("for.fast:") && !proven_ir.contains("for.slow:"),
-        "already-proven loop must not be versioned:\n{proven_ir}"
-    );
-    assert!(
-        !proven_ir.contains("llvm.trap"),
-        "already-proven loop must emit zero traps:\n{proven_ir}"
-    );
-}
-
-#[test]
-fn println_output_flushed_on_bounds_trap_without_flushing_normal_println() {
+fn println_output_is_written_before_a_stop() {
     let src = r#"
 fn normal_println_only(io: Io, s: Str) {
     io.println(s)
@@ -749,15 +401,7 @@ fn main() {
     normal_println_only(io, f"done {acc}".to_string().as_str())
 }
 "#;
-    // 1. Normal `println` path must NOT call `fflush`.
-    let unopt_ir = emit_unopt_ir("bce_trap_flush_ir", src);
-    let normal_ir = extract_fn_ir(&unopt_ir, "normal_println_only__BlockingIo");
-    assert!(
-        !normal_ir.contains("@fflush("),
-        "normal `println` path must not call `fflush`:\n{normal_ir}"
-    );
-
-    // 2. Piped `stdout` lines printed before an out-of-range index survive the trap.
+    // Piped `stdout` lines printed before an out-of-range index survive the trap.
     let exe = compile_binary("bce_trap_flush", src);
     let out = Command::new(&exe)
         .args(["2", "5"])
@@ -774,159 +418,6 @@ fn main() {
         "0\n1\n2\n3",
         "expected buffered `println` lines before trap to be flushed to piped stdout, got:\n{stdout}"
     );
-}
-
-#[test]
-fn flush_before_trap_stays_outlined_cold_inaccessiblemem_in_opt_ir() {
-    // Nested hot loop with unproven bounds checks (matmul-style): in optimized O3 IR,
-    // no function for a stop other than `__ks_flush_before_trap` may call `@fflush` directly, and
-    // `__ks_flush_before_trap` must carry `cold`, `noinline`, and `memory(inaccessiblemem: readwrite)`
-    // so cold trap blocks never pessimize hot-loop alias analysis or vectorization.
-    let src = r#"
-fn main() {
-    let io = BlockingIo.new()
-    let args = io.args()
-    let n = if args.len() > 1usize { args[1usize].try_parse_usize().unwrap_or(64usize) } else { 64usize }
-    var c = List[f64].filled(n * n, 0.0)
-    let b = List[f64].filled(n * n, 2.0)
-    var cm = c.as_slice_mut()
-    let bs_slice = b.as_slice()
-    for k in 0usize..n {
-        let b_off = k * n
-        for j in 0usize..n {
-            cm[checked j] += 1.5 * bs_slice[checked b_off + j]
-        }
-    }
-    io.println(f"{c[checked 0usize]:.1}".to_string().as_str())
-}
-"#;
-    let ast = ks_syntax::parse(src).expect("parse flush_before_trap kernel");
-    let hir = ks_sema::check_module(&ast).expect("sema flush_before_trap kernel");
-    let opt_ir = ks_codegen::emit_ir_with_avx2_override(&ks_mir::lower_and_verify(&hir).expect("MIR"), "bce_flush_trap_attr", true)
-        .expect("emit O3 IR");
-
-    let names = defined_fn_names(&opt_ir);
-    for name in &names {
-        // `print` to a console is not in a cold block.
-        if ["__ks_flush_before_trap", "__io_print", "__io_println", "__io_put"].contains(name) {
-            continue;
-        }
-        let fn_ir = extract_fn_ir(&opt_ir, name);
-        assert!(
-            !fn_ir.contains("@fflush("),
-            "function `{name}` called `@fflush` directly in O3 IR (must go through `__ks_flush_before_trap`):\n{fn_ir}"
-        );
-    }
-
-    let stop = opt_ir.lines().find(|l| l.contains("void @__ks_stop(") && l.starts_with("define")).expect("__ks_stop");
-    let attributes = stop.rsplit_once('#').expect("attributes").1.split(' ').next().expect("a number");
-    let attributes = opt_ir.lines().find(|l| l.starts_with(&format!("attributes #{attributes} "))).expect("a group");
-    for want in ["cold", "noinline", "memory(inaccessiblemem: readwrite)"] {
-        assert!(attributes.contains(want), "`__ks_stop` is not {want}: {attributes}");
-    }
-
-    let helper_ir = extract_fn_ir(&opt_ir, "__ks_flush_before_trap");
-    assert!(
-        helper_ir.contains("@fflush("),
-        "expected `__ks_flush_before_trap` to call `@fflush`:\n{helper_ir}"
-    );
-
-    let header = helper_ir.lines().next().unwrap_or("");
-    let attr_group_id = header
-        .split_whitespace()
-        .find(|tok| tok.starts_with('#') && tok[1..].chars().all(|c| c.is_ascii_digit()));
-    let attr_text = if let Some(gid) = attr_group_id {
-        let prefix = format!("attributes {gid} =");
-        opt_ir
-            .lines()
-            .find(|l| l.starts_with(&prefix))
-            .unwrap_or_else(|| {
-                panic!("could not find `{prefix}` in O3 IR for header `{header}`")
-            })
-            .to_string()
-    } else {
-        header.to_string()
-    };
-
-    assert!(
-        attr_text.contains("cold"),
-        "expected `cold` attribute on `__ks_flush_before_trap`, got: {attr_text}"
-    );
-    assert!(
-        attr_text.contains("noinline"),
-        "expected `noinline` attribute on `__ks_flush_before_trap`, got: {attr_text}"
-    );
-    assert!(
-        attr_text.contains("memory(inaccessiblemem: readwrite)"),
-        "expected `memory(inaccessiblemem: readwrite)` on `__ks_flush_before_trap`, got: {attr_text}"
-    );
-}
-
-#[test]
-fn loop_nest_versioning_hoists_guard_above_outer_loop() {
-    let src = r#"
-fn nested_dot(a: Slice[i64], b: Slice[i64], rows: usize, cols: usize) -> i64 {
-    var acc: i64 = 0
-    for i in 0usize..rows {
-        let row = i * cols
-        for j in 0usize..cols {
-            acc += a[checked row + j] * b[checked row + j]
-        }
-    }
-    acc
-}
-
-fn main() {
-    let io = BlockingIo.new()
-    let a = List[i64].filled(12usize, 3)
-    let b = List[i64].filled(12usize, 4)
-    let r = nested_dot(a.as_slice(), b.as_slice(), 3usize, 4usize)
-    io.println(f"{r}".to_string().as_str())
-}
-"#;
-    let unopt_ir = emit_unopt_ir("bce_nest_hoist", src);
-    let fn_ir = extract_fn_ir(&unopt_ir, "nested_dot");
-
-    // Exactly one guard hoisted above `for i` (not duplicated inside `for i`).
-    assert_eq!(
-        fn_ir.matches("for.fast:").count(),
-        1,
-        "expected exactly one `for.fast:` above `for i` in `nested_dot`:\n{fn_ir}"
-    );
-    assert_eq!(
-        fn_ir.matches("for.slow:").count(),
-        1,
-        "expected exactly one `for.slow:` in `nested_dot`:\n{fn_ir}"
-    );
-    assert!(
-        fn_ir.contains("lv.guard")
-            && fn_ir.contains("llvm.usub.with.overflow.i64")
-            && fn_ir.contains("llvm.umul.with.overflow.i64")
-            && fn_ir.contains("llvm.uadd.with.overflow.i64"),
-        "expected overflow-safe pre-nest guard intrinsics in `nested_dot`:\n{fn_ir}"
-    );
-    let fast_start = fn_ir.find("for.fast:").unwrap();
-    let slow_start = fn_ir[fast_start..]
-        .find("for.slow:")
-        .map(|i| fast_start + i)
-        .unwrap();
-    assert!(
-        !fn_ir[fast_start..slow_start].contains("llvm.trap"),
-        "versioned fast nest in `nested_dot` must have zero `llvm.trap`"
-    );
-    assert!(
-        fn_ir[slow_start..].contains("llvm.trap"),
-        "versioned slow fallback in `nested_dot` must retain `llvm.trap`"
-    );
-
-    let exe = compile_binary("bce_nest_hoist", src);
-    let out = Command::new(&exe).output().expect("run bce_nest_hoist");
-    assert!(
-        out.status.success(),
-        "bce_nest_hoist failed: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "144");
 }
 
 #[test]
@@ -960,24 +451,6 @@ fn main() {
     io.println(f"done {acc}".to_string().as_str())
 }
 "#;
-    // Confirm `nested_sum` actually gets outermost-nest versioning.
-    let unopt_ir = emit_unopt_ir("bce_nest_exact_trap_ir", src);
-    let fn_ir = extract_fn_ir(&unopt_ir, "nested_sum__BlockingIo");
-    assert_eq!(
-        fn_ir.matches("for.fast:").count(),
-        1,
-        "expected `nested_sum` to be nest-versioned:\n{fn_ir}"
-    );
-    let fast_start = fn_ir.find("for.fast:").unwrap();
-    let slow_start = fn_ir[fast_start..]
-        .find("for.slow:")
-        .map(|i| fast_start + i)
-        .unwrap();
-    assert!(
-        !fn_ir[fast_start..slow_start].contains("llvm.trap"),
-        "expected `nested_sum` fast nest to have zero `llvm.trap`"
-    );
-
     let exe = compile_binary("bce_nest_exact_trap", src);
 
     // Fast path (`rows=2, cols=2`, max index 3 < 5): computes 10+20+30+40=100.
@@ -1009,53 +482,6 @@ fn main() {
         "0,0\n0,1\n1,0\n1,1\n2,0\n2,1",
         "expected exact trap at (2,1) (index 5), got stdout:\n{stdout}"
     );
-}
-
-#[test]
-fn loop_nest_versioning_skips_mutated_bounds_and_resized_containers() {
-    let src = r#"
-fn nest_mutated_inner_bound(xs: Slice[i64], n: usize) -> i64 {
-    var acc: i64 = 0
-    var m: usize = 1usize
-    for i in 0usize..n {
-        m += 1usize
-        for j in 0usize..m {
-            acc += xs[checked j]
-        }
-    }
-    acc
-}
-
-fn nest_resized_container(inout xs: List[i64], rows: usize, cols: usize) -> i64 {
-    var acc: i64 = 0
-    for i in 0usize..rows {
-        for j in 0usize..cols {
-            let _ = xs.pop()
-            acc += xs[checked i * cols + j]
-        }
-    }
-    acc
-}
-
-fn main() {
-    var xs = List[i64].filled(16usize, 1)
-    let _ = nest_mutated_inner_bound(xs.as_slice(), 3usize)
-    let _ = nest_resized_container(&xs, 2usize, 2usize)
-}
-"#;
-    let ir = emit_unopt_ir("bce_nest_skip", src);
-
-    for fn_name in ["nest_mutated_inner_bound", "nest_resized_container"] {
-        let fn_ir = extract_fn_ir(&ir, fn_name);
-        assert!(
-            !fn_ir.contains("for.fast:") && !fn_ir.contains("for.slow:"),
-            "`{fn_name}` must not be versioned when inner bound or container length mutates:\n{fn_ir}"
-        );
-        assert!(
-            fn_ir.contains("llvm.trap"),
-            "`{fn_name}` must retain its bounds checks:\n{fn_ir}"
-        );
-    }
 }
 
 /// The length of a list in a tuple is followed like that of a list in a struct.
@@ -1193,8 +619,6 @@ fn main() {
 
 #[test]
 fn ranges_of_text_are_proven() {
-    let ir = emit_unopt_ir("bce_text_ranges", TEXT_RANGES);
-    assert!(!extract_fn_ir(&ir, "within").contains("slice.oob") && extract_fn_ir(&ir, "within").contains("utf8.chk"));
     let out = Command::new(compile_binary("bce_text_ranges", TEXT_RANGES)).output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
 }

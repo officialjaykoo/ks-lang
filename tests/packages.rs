@@ -10,16 +10,12 @@ fn ksc(folder: &Path, args: &[&str]) -> (bool, String) {
     (out.status.success(), text.replace("\r\n", "\n"))
 }
 
-/// An empty folder, or nothing if this compiler has no projects.
-fn folder(name: &str) -> Option<PathBuf> {
+/// An empty folder.
+fn folder(name: &str) -> PathBuf {
     let made = std::env::temp_dir().join(format!("ks_packages_{name}"));
     let _ = std::fs::remove_dir_all(&made);
     std::fs::create_dir_all(&made).unwrap();
-    if ksc(&made, &["help"]).1.contains("ksc new") {
-        return Some(made);
-    }
-    eprintln!("skipped: this ksc has no projects");
-    None
+    made
 }
 
 fn write(folder: &Path, name: &str, text: &str) {
@@ -55,7 +51,7 @@ const PRINT: &str = "    let io = BlockingIo.new()\n";
 
 #[test]
 fn modules_of_a_package() {
-    let Some(tmp) = folder("modules") else { return };
+    let tmp = folder("modules");
     package(&tmp, "json", &[]);
     write(&tmp, "json/src/lib.ks", "use value\n\npub fn parse(x: i64) -> value.Json { value.Json(x: x) }\n");
     // `lib` is the same module as the package itself, and the file has a test that is not the program's.
@@ -86,7 +82,7 @@ fn modules_of_a_package() {
 
 #[test]
 fn a_dependency_of_a_dependency() {
-    let Some(tmp) = folder("inner") else { return };
+    let tmp = folder("inner");
     package(&tmp, "base", &[]);
     write(&tmp, "base/src/lib.ks", "pub type Point { pub x: i64 }\n\nimpl Point { pub fn double(self) -> i64 { self.x * 2 } }\n\npub trait Area { fn area(self) -> i64 }\n\nimpl Area for Point { fn area(self) -> i64 { self.x * 100 } }\n");
     package(&tmp, "shapes", &["base"]);
@@ -110,7 +106,7 @@ fn a_dependency_of_a_dependency() {
 
 #[test]
 fn what_is_wrong_with_dependencies() {
-    let Some(tmp) = folder("wrong") else { return };
+    let tmp = folder("wrong");
     let app = tmp.join("app");
     package(&tmp, "app", &["json"]);
     write(&app, "src/main.ks", "fn main() {}\n");
@@ -143,7 +139,7 @@ fn what_is_wrong_with_dependencies() {
 
 #[test]
 fn a_folder_that_is_internal() {
-    let Some(tmp) = folder("internal") else { return };
+    let tmp = folder("internal");
     package(&tmp, "json", &[]);
     write(&tmp, "json/src/lib.ks", "use internal.deep.scan\n\npub fn one() -> scan.One { scan.one() }\n");
     write(&tmp, "json/src/internal/deep/scan.ks", "pub type One { pub x: i64 }\n\npub fn one() -> One { One(x: 1) }\n");
@@ -162,7 +158,7 @@ fn a_folder_that_is_internal() {
 
 #[test]
 fn methods_of_packages_that_do_not_know_each_other() {
-    let Some(tmp) = folder("methods") else { return };
+    let tmp = folder("methods");
     for (name, number) in [("one", 1), ("two", 2)] {
         package(&tmp, name, &[]);
         write(&tmp, &format!("{name}/src/lib.ks"), &format!("pub trait Tell {{ fn tell(self) -> i64 }}\n\nimpl Tell for i64 {{ fn tell(self) -> i64 {{ self * 10 + {number} }} }}\n\nimpl String {{ pub fn shout(self) -> i64 {{ {number} }} }}\n\npub fn all(x: i64) -> i64 {{ x.tell() * 10 + \"a\".to_string().shout() }}\n\npub fn told[T: Tell](x: T) -> i64 {{ x.tell() }}\n"));
@@ -190,7 +186,7 @@ fn methods_of_packages_that_do_not_know_each_other() {
 
 #[test]
 fn a_foreign_type_and_its_new_methods() {
-    let Some(tmp) = folder("types") else { return };
+    let tmp = folder("types");
     package(&tmp, "shapes", &[]);
     write(&tmp, "shapes/src/lib.ks", "pub type Box2 { pub x: i64 }\n\nimpl Box2 {\n    pub fn area(self) -> i64 { 1 }\n    pub fn width(self) -> i64 { 2 }\n    pub fn height(self) -> i64 { 3 }\n    fn hidden(self) -> i64 { 4 }\n}\n");
     package(&tmp, "app", &["shapes"]);
@@ -204,7 +200,7 @@ fn a_foreign_type_and_its_new_methods() {
 
 #[test]
 fn associated_types_of_two_packages() {
-    let Some(tmp) = folder("assoc") else { return };
+    let tmp = folder("assoc");
     package(&tmp, "base", &[]);
     write(&tmp, "base/src/lib.ks", "pub trait Maker {\n    type Out\n    fn make(self) -> Self.Out\n}\n\npub fn made[T: Maker](x: T) -> T.Out { x.make() }\n");
     package(&tmp, "app", &["base"]);
@@ -216,7 +212,7 @@ fn associated_types_of_two_packages() {
 
 #[test]
 fn the_orphan_rule() {
-    let Some(tmp) = folder("orphan") else { return };
+    let tmp = folder("orphan");
     package(&tmp, "one", &[]);
     write(&tmp, "one/src/lib.ks", "pub trait Tell { fn tell(self) -> i64 }\n\npub type P { pub x: i64 }\n");
     package(&tmp, "app", &["one"]);
@@ -231,7 +227,7 @@ fn the_orphan_rule() {
 
 #[test]
 fn functions_of_c() {
-    let Some(tmp) = folder("c") else { return };
+    let tmp = folder("c");
     package(&tmp, "one", &[]);
     write(&tmp, "one/src/lib.ks", "@c\npub type Handle { x: i32 }\n\nextern \"C\" fn labs(x: i64) -> i64\nextern \"C\" fn getenv(name: *Handle) -> *Handle\nextern \"C\" fn ks_small(x: i8) -> i32\n\n// SAFETY: it only looks at the number.\npub fn size(x: i64) -> i64 { unsafe { labs(x) } }\n\n@export(\"ks_same\")\npub fn a() -> i32 { 1 }\n");
     package(&tmp, "app", &["one"]);
@@ -254,7 +250,7 @@ fn functions_of_c() {
 
 #[test]
 fn fix_leaves_other_packages_alone() {
-    let Some(tmp) = folder("fix") else { return };
+    let tmp = folder("fix");
     package(&tmp, "json", &[]);
     let text = "pub fn f() -> i64\n{\n    1\n}\n";
     write(&tmp, "json/src/lib.ks", text);

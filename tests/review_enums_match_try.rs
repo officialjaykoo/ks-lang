@@ -4,9 +4,11 @@
 use std::path::PathBuf;
 use std::process::Command;
 
+#[path = "support/check.rs"]
+mod support;
+
 fn expect_compile_err(tag: &str, src: &str, needle: &str) {
-    let ast = ks_syntax::parse(src).unwrap_or_else(|e| panic!("parse {tag}: {e:?}"));
-    let err = ks_sema::check_module(&ast)
+    let err = support::check(src)
         .expect_err(&format!("expected compile error for `{tag}`, but sema succeeded"));
     assert!(
         err.message.contains(needle) || err.code == needle,

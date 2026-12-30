@@ -1,6 +1,9 @@
 //! A closure that is passed to another function may not store a view of its parameters in anything
 //! it captured (E0026). In return, calling a closure parameter leaves no borrow in it.
 
+#[path = "support/check.rs"]
+mod support;
+
 const PRELUDE: &str = r#"
 use std.mem.Pool
 use std.rc.Rc
@@ -67,8 +70,7 @@ fn nested(kh: fn(String)) {
 
 fn check(src: &str) -> Result<(), (String, String)> {
     let src = format!("{PRELUDE}{src}");
-    let ast = ks_syntax::parse(&src).unwrap_or_else(|e| panic!("{e:?}\n{src}"));
-    ks_sema::check_module(&ast).map(|_| ()).map_err(|e| (e.code.to_string(), e.message))
+    support::check(&src).map_err(|e| (e.code, e.message))
 }
 
 fn check_main(body: &str) -> Result<(), (String, String)> {

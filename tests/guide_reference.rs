@@ -311,26 +311,37 @@ fn std_heading(ty: &str) -> bool {
     ty.starts_with("trait ") || ["TcpListener", "TcpStream", "UdpSocket", "FileStat", "DirEntry", "Output", "ThreadScope", "TaskGroup"].contains(&ty)
 }
 
-/// The strings of `const NAME: &[&str] = &[...]` in the compiler.
-fn table(file: &str, name: &str) -> BTreeSet<String> {
-    let text = read(root().join("crates/ks_sema/src/check").join(file));
-    let start = text.find(&format!("const {name}: ")).unwrap_or_else(|| panic!("no `{name}` in {file}"));
-    let list = text[start..].split_once("= &[").unwrap().1.split_once("];").unwrap().0;
+/// The strings of `comptime let NAME: Array[Str, N] = [...]` in the compiler.
+fn table(name: &str) -> BTreeSet<String> {
+    let text = read(root().join("compiler/check/lane_reports.ks"));
+    let start = text.find(&format!("comptime let {name}: ")).unwrap_or_else(|| panic!("no `{name}`"));
+    let list = text[start..].split_once("= [").unwrap().1.split_once(']').unwrap().0;
     list.split('"').skip(1).step_by(2).map(String::from).collect()
+}
+
+/// The names that `is_iter_method` takes: those with the numbers from one constant of `names.ks` to another, and three more.
+fn iter_methods() -> BTreeSet<String> {
+    let text = read(root().join("compiler/base/names.ks"));
+    let numbers: Vec<(&str, u32)> = text
+        .lines()
+        .filter_map(|l| l.strip_prefix("pub comptime let ")?.split_once(": u32 = "))
+        .filter_map(|(name, number)| Some((name, number.parse().ok()?)))
+        .collect();
+    let of = |name: &str| numbers.iter().find(|(n, _)| *n == name).unwrap_or_else(|| panic!("no `{name}`")).1;
+    let parts = [of("FIRST_OF_ITER")..=of("LAST_OF_ITER"), of("POSITION")..=of("STEP_BY")];
+    let named = numbers.iter().filter(|(name, n)| !name.contains("_OF_ITER") && parts.iter().any(|p| p.contains(n)));
+    named.map(|(name, _)| name.trim_end_matches("_METHOD").to_lowercase()).chain(["find", "min", "max"].map(String::from)).collect()
 }
 
 #[test]
 fn chapter_lists_what_the_compiler_makes() {
     let doc = chapter();
-    let mut simd = table("similar.rs", "SIMD_METHODS");
-    simd.extend(table("similar.rs", "SIMD_FUNCTIONS"));
+    let mut simd = table("METHODS");
+    simd.extend(table("FUNCTIONS"));
     simd.extend(["load_unchecked", "store_unchecked"].map(String::from));
     assert_eq!(doc.built_in["Simd[T, N]"], simd);
-    assert_eq!(doc.built_in["Mask[T, N]"], table("similar.rs", "MASK_METHODS"));
-    let mut iter = table("methods/iter_dispatch.rs", "ITER_METHODS");
-    // `is_iter_method` of the compiler in KS has these too.
-    iter.extend(["min", "max", "position", "filter_map", "take_while", "step_by"].map(String::from));
-    assert_eq!(doc.built_in["any Iter"], iter);
+    assert_eq!(doc.built_in["Mask[T, N]"], table("OF_MASKS"));
+    assert_eq!(doc.built_in["any Iter"], iter_methods());
 
     // `doc_examples` compiles the examples there, so what they call exists.
     let called: BTreeSet<&str> =
@@ -487,9 +498,11 @@ fn every_link_leads_to_a_piece() {
 #[test]
 fn errors_name_topics() {
     let topics: BTreeSet<String> = pieces("docs/guide").into_iter().map(|(name, _)| name).collect();
-    for (code, topic) in ks_syntax::ERROR_TOPICS {
-        assert!(ks_syntax::lookup_error(code).is_some(), "{code}");
-        assert!(topics.contains(*topic), "{code} names `ksc doc {topic}`, which does not exist");
+    let text = read(root().join("compiler/driver/show.ks"));
+    let pairs: Vec<_> = text.split("(Code.").skip(1).filter_map(|p| p.split_once(", \"")).map(|(code, rest)| (code, rest.split('"').next().unwrap())).collect();
+    assert!(pairs.len() > 10);
+    for (code, topic) in pairs {
+        assert!(topics.contains(topic), "{code} names `ksc doc {topic}`, which does not exist");
     }
 
     let file = std::env::temp_dir().join(format!("ks_error_topics_{}.ks", std::process::id()));

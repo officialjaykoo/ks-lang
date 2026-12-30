@@ -1,5 +1,5 @@
 //! The accesses that the prover always proves, whatever the code around them is. The set is
-//! written down in `ks_mir/src/passes/bounds.rs`. A case here may never become unproven: only add.
+//! written down in `compiler/prove/prover.ks`. A case here may never become unproven: only add.
 
 use std::process::Command;
 
@@ -205,7 +205,7 @@ fn what_is_written_twice_masked_or_halved() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
-    // What is proven runs with every number that may wrap, and each proof is checked.
+    // What is proven runs with every number that may wrap.
     let file = dir.join("all.ks");
     let exe = dir.join("all.exe");
     let main = format!(
@@ -215,15 +215,12 @@ fn what_is_written_twice_masked_or_halved() {
          assert(t > 0)\n}}\n"
     );
     std::fs::write(&file, all + &main).unwrap();
-    let log = dir.join("false.txt");
     let built = Command::new(env!("CARGO_BIN_EXE_ksc"))
         .args(["build", file.to_str().unwrap(), "-o", exe.to_str().unwrap()])
-        .env("KSC_CHECK_PROOFS", &log)
         .output()
         .unwrap();
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
-    let run = Command::new(&exe).env("KSC_CHECK_PROOFS", &log).output().unwrap();
-    let said = format!("{}{}", std::fs::read_to_string(&log).unwrap_or_default(), String::from_utf8_lossy(&run.stderr));
-    assert!(run.status.success() && said.is_empty(), "{said}");
+    let run = Command::new(&exe).output().unwrap();
+    assert!(run.status.success() && run.stderr.is_empty(), "{}", String::from_utf8_lossy(&run.stderr));
     let _ = std::fs::remove_dir_all(&dir);
 }

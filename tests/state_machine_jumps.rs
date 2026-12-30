@@ -250,8 +250,8 @@ fn main() {{
     };
     assert_eq!(largest("ints"), 150);
     assert!(largest("enums") >= 149, "{}", largest("enums"));
-    // The compiler in Rust leaves this one to LLVM, and the one in KS makes one switch of each `match`.
-    assert!([1, 20].contains(&largest("few")), "{}", largest("few"));
+    // One switch of each `match`.
+    assert_eq!(largest("few"), 20);
 
     let run = Command::new(ksc_bin()).args(["run", ks.to_str().unwrap()]).output().unwrap();
     let ops = [0i64, 7, 63, 64, 65, 149];

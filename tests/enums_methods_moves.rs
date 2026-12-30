@@ -1,5 +1,8 @@
 use std::process::Command;
 
+#[path = "support/check.rs"]
+mod support;
+
 #[test]
 fn sema_rejects_non_exhaustive_enum_match() {
     let src = "\
@@ -15,8 +18,7 @@ fn area(s: Shape) -> f64 {
     }
 }
 ";
-    let ast = ks_syntax::parse(src).expect("parse");
-    let err = ks_sema::check_module(&ast).expect_err("should reject missing Rect");
+    let err = support::check(src).expect_err("should reject missing Rect");
     assert!(
         err.message.contains("non-exhaustive") && err.message.contains("Rect"),
         "unexpected error: {}",
@@ -35,8 +37,7 @@ fn main() {
     assert(x + b.v == 84)
 }
 ";
-    let ast = ks_syntax::parse(src).expect("parse");
-    let err = ks_sema::check_module(&ast).expect_err("should reject use after move");
+    let err = support::check(src).expect_err("should reject use after move");
     assert!(
         err.message.contains("moved"),
         "unexpected error: {}",
@@ -57,8 +58,7 @@ fn main() {
     assert(x + t.id == 14)
 }
 ";
-    let ast = ks_syntax::parse(src).expect("parse");
-    let err = ks_sema::check_module(&ast).expect_err("should reject use after sink self");
+    let err = support::check(src).expect_err("should reject use after sink self");
     assert!(
         err.message.contains("moved"),
         "unexpected error: {}",
@@ -78,8 +78,7 @@ fn main() {
     c.inc()
 }
 ";
-    let ast = ks_syntax::parse(src).expect("parse");
-    let err = ks_sema::check_module(&ast).expect_err("should reject inout self on let");
+    let err = support::check(src).expect_err("should reject inout self on let");
     assert!(
         err.message.contains("immutable"),
         "unexpected error: {}",
@@ -217,7 +216,7 @@ fn main() {
     let _c = Circle(r: 5)
 }
 ";
-    let err = ks_sema::check_module(&ks_syntax::parse(expr_src).unwrap())
+    let err = support::check(expr_src)
         .expect_err("should reject unqualified Circle");
     assert!(
         err.message.contains("Shape.Circle"),
@@ -234,7 +233,7 @@ fn f(s: Shape) -> i64 {
     }
 }
 ";
-    let err = ks_sema::check_module(&ks_syntax::parse(pat_src).unwrap())
+    let err = support::check(pat_src)
         .expect_err("should reject unqualified pattern Circle");
     assert!(
         err.message.contains("Shape.Circle"),

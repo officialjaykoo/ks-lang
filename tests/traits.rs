@@ -1,5 +1,8 @@
 use std::process::Command;
 
+#[path = "support/check.rs"]
+mod support;
+
 #[test]
 fn ksc_test_traits_default_methods_assoc_types_bounds_and_operators() {
     let tmp = std::env::temp_dir().join("ks_stage1_traits_test");
@@ -191,7 +194,7 @@ fn main() {
     let _m = max_val(Plain(x: 1), Plain(x: 2))
 }
 "#;
-    let err = ks_sema::check_module(&ks_syntax::parse(src).unwrap())
+    let err = support::check(src)
         .expect_err("should reject Plain not implementing Ord");
     assert!(
         err.message.contains("does not implement trait `Ord`"),
@@ -207,7 +210,7 @@ trait Show { fn show(self) -> Str }
 type Foo { x: i64 }
 impl Show for Foo {}
 "#;
-    let err1 = ks_sema::check_module(&ks_syntax::parse(missing_method).unwrap())
+    let err1 = support::check(missing_method)
         .expect_err("should reject missing required method");
     assert!(
         err1.message.contains("missing required method `show`"),
@@ -225,7 +228,7 @@ impl Iter for EmptyIter {
     fn next(inout self) -> Option[i64] { None }
 }
 "#;
-    let err2 = ks_sema::check_module(&ks_syntax::parse(missing_assoc).unwrap())
+    let err2 = support::check(missing_assoc)
         .expect_err("should reject missing associated type");
     assert!(
         err2.message.contains("missing associated type `Item`"),
@@ -242,7 +245,7 @@ type Item { x: i64 }
 impl Tag for Item { fn tag(self) -> i64 { 1 } }
 impl Tag for Item { fn tag(self) -> i64 { 2 } }
 "#;
-    let err1 = ks_sema::check_module(&ks_syntax::parse(dup_impl).unwrap())
+    let err1 = support::check(dup_impl)
         .expect_err("should reject conflicting impls");
     assert!(
         err1.message.contains("conflicting implementations"),
@@ -255,7 +258,7 @@ impl Add for i64 {
     fn add(self, rhs: Self) -> Self { self + rhs }
 }
 "#;
-    let err2 = ks_sema::check_module(&ks_syntax::parse(orphan).unwrap())
+    let err2 = support::check(orphan)
         .expect_err("should reject orphan impl Add for i64");
     assert!(
         err2.message.contains("orphan rule violation"),
