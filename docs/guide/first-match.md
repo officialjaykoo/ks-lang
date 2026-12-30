@@ -67,4 +67,4 @@ fn test_first() {
 
 `to_bitmask()` has the first lane in its lowest bit, so `trailing_zeros()` is the first that is true. All of them, one after the other: `while bits != 0 { ...; bits = bits & (bits - 1) }`.
 
-<!-- also: search, position, memchr, mismatch, early-exit -->
+<!-- also: search, position, mismatch, early-exit -->
