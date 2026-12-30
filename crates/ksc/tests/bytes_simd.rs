@@ -99,7 +99,8 @@ fn byte_functions_match_a_loop() {
     let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
     let src = dir.join("bytes_simd.ks");
     std::fs::write(&src, SRC).unwrap();
-    for cpu in ["native", "x86-64"] {
+    let oldest = if cfg!(target_arch = "x86_64") { "x86-64" } else { "armv8-a" };
+    for cpu in ["native", oldest] {
         let exe = dir.join(format!("bytes_simd_{cpu}{}", std::env::consts::EXE_SUFFIX));
         let out = Command::new(env!("CARGO_BIN_EXE_ksc"))
             .args(["build", src.to_str().unwrap(), "-o", exe.to_str().unwrap(), &format!("--target-cpu={cpu}")])

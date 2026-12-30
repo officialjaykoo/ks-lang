@@ -5,35 +5,18 @@ use code.target.SystemKind
 use driver.system.FileInfo
 use driver.system.System
 use driver.system_posix
+use driver.system_posix.Places
+use driver.system_posix.STACK_SIZE
 use std.ffi.CString
 use std.ffi.cstr_to_string
 
 extern "C" fn readlink(path: *u8, made: *u8, size: usize) -> isize
-extern "C" fn opendir(path: *u8) -> *u8
-extern "C" fn readdir(folder: *u8) -> *u8
-extern "C" fn closedir(folder: *u8) -> i32
-extern "C" fn stat(path: *u8, made: *u8) -> i32
-extern "C" fn setrlimit(what: i32, limit: *u64) -> i32
-extern "C" fn getrlimit(what: i32, limit: *u64) -> i32
 extern "C" fn pthread_attr_init(attr: *u8) -> i32
 extern "C" fn pthread_attr_setstacksize(attr: *u8, size: usize) -> i32
 extern "C" fn pthread_setattr_default_np(attr: *u8) -> i32
 
-// `RLIMIT_STACK`.
-comptime let STACK: i32 = 3
-// Some passes of LLVM are recursive, and so is the compiler. On Windows the linker is told the same: see `base_cases.cpp`.
-comptime let STACK_SIZE: u64 = 67108864
-// Where the name is in a `dirent`, the size of a `stat`, and where that has the mode, the size of the file, and when it was written. On ARM a
-// `stat` has 128 bytes, and only the mode is at another place.
-comptime let NAME: isize = 19
-comptime let STAT: usize = 144
-comptime let MODE: isize = 6
-comptime let MODE_ON_ARM: isize = 4
-comptime let SIZE: usize = 6
-comptime let WRITTEN: usize = 11
-// `S_IFMT` and `S_IFREG`.
-comptime let KIND: u32 = 0xF000
-comptime let IS_FILE: u32 = 0x8000
+comptime let ON_X86: Places = Places(name: 19, mode: 6, size: 6, written: 11)
+comptime let ON_ARM: Places = Places(name: 19, mode: 4, size: 6, written: 11)
 
 pub type Linux {
     pub tag: u8,
@@ -49,15 +32,10 @@ impl System for Linux {
 
     // A large stack for this thread, which the system lets grow up to the limit, and for those that come.
     fn start(self) {
-        let limit = List[u64].filled(2, 0)
+        system_posix.raise_stack()
         let attr = List[u64].filled(16, 0)
-        // SAFETY: a limit has two numbers, and there is more room than a `pthread_attr_t` needs.
+        // SAFETY: there is more room than a `pthread_attr_t` needs.
         unsafe {
-            if getrlimit(STACK, limit.as_ptr()) == 0 && limit[checked 0] < STACK_SIZE {
-                let most = limit[checked 1]
-                limit.as_ptr().write(if most < STACK_SIZE { most } else { STACK_SIZE })
-                let _ = setrlimit(STACK, limit.as_ptr())
-            }
             let at = attr.as_ptr().cast[u8]()
             let _ = pthread_attr_init(at)
             let _ = pthread_attr_setstacksize(at, STACK_SIZE.wrapping_to_usize())
@@ -106,26 +84,7 @@ impl System for Linux {
     fn full_path(self, path: Str) -> String { system_posix.full_path(path) }
 
     fn files_in(self, folder: Str) -> List[FileInfo] {
-        var made = List[FileInfo].new()
-        let path = CString.from_str(folder)
-        let found = List[u64].filled(STAT / 8, 0)
-        let at = if self.kind() == SystemKind.LinuxArm { MODE_ON_ARM } else { MODE }
-        // SAFETY: the system writes no more than such a record, a name ends with a 0, and the folder is closed once.
-        unsafe {
-            let search = opendir(path.as_ptr())
-            if search.is_null() { return made }
-            loop {
-                let entry = readdir(search)
-                if entry.is_null() { break }
-                let name = cstr_to_string(entry.offset(NAME))
-                let whole = CString.from_str(system_posix.inside(folder, name.as_str()).as_str())
-                if stat(whole.as_ptr(), found.as_ptr().cast[u8]()) != 0 { continue }
-                let mode = found.as_ptr().cast[u32]().offset(at).read()
-                if mode & KIND == IS_FILE { made.push(FileInfo(name: name, size: found[checked SIZE], written: found[checked WRITTEN])) }
-            }
-            let _ = closedir(search)
-        }
-        made
+        system_posix.files_in(folder, if self.kind() == SystemKind.LinuxArm { ON_ARM } else { ON_X86 })
     }
 
     fn make_folder(self, path: Str) { system_posix.make_folder(path) }

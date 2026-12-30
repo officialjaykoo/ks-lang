@@ -31,6 +31,8 @@ comptime let GETTING: Array[Str, 7] = ["__out_of_memory", "__mem_alloc", "__mem_
 pub type Stops {
     // By unit: if its last parameter is the place of its caller.
     pub has_caller: List[bool],
+    // By unit: if a pointer to it goes to C.
+    pub is_for_c: List[bool],
     // Where the blocks of each unit start in `hot`. One more at the end.
     first: List[u32],
     hot: List[bool],
@@ -41,7 +43,7 @@ pub type Stops {
 
 impl Stops {
     pub fn new() -> Stops {
-        Stops(has_caller: List.new(), first: List.new(), hot: List.new(), lines: List.new(), files: List.new())
+        Stops(has_caller: List.new(), is_for_c: List[bool].new(), first: List.new(), hot: List.new(), lines: List.new(), files: List.new())
     }
 
     pub fn of(w: Whole) -> Stops {
@@ -141,6 +143,7 @@ impl Stops {
             let head = w.head(number)
             can_have[checked number.to_usize()] = u.body != NONE && u.inner == NONE && !head.is_export && !waits.does_wait(w, number) && w.is_in_std(head.row)
         }
+        self.is_for_c = List[bool].filled(count, false)
         for item in w.p.known.own_drops {
             let unit = if item == NONE { NONE } else { w.middle.summaries.unit_of(item) }
             if unit != NONE { can_have[checked unit.to_usize()] = false }
@@ -154,7 +157,9 @@ impl Stops {
                 let constant = w.lists(number).constant(u, i)
                 if constant.kind != ConstKind.Function || w.p.kind(w.lists(number).ty(u, constant.ty)) != Kind.CFnType { continue }
                 let unit = w.middle.summaries.unit_of(w.lists(number).function(u, constant.low.wrapping_to_u32()))
-                if unit != NONE { can_have[checked unit.to_usize()] = false }
+                if unit == NONE { continue }
+                can_have[checked unit.to_usize()] = false
+                self.is_for_c[checked unit.to_usize()] = true
             }
             for b in 0..u.blocks.count {
                 let end = w.lists(number).instruction(u, w.lists(number).block(u, b).end - 1)

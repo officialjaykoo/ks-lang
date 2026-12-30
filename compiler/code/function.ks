@@ -73,9 +73,10 @@ impl Writer {
         let name = if self.version == 0 { self.named(w, unit) } else { text.version(self.text.number_of(unit), self.version) }
         // The result of `__alloc` and of those that it calls is new memory.
         let is_new = head.row != NONE && w.is_in_std(head.row) && w.unit(unit).inner == NONE && w.all.name(w.p.checked_program.heads.decls.rows[checked head.row.to_usize()].name).starts_with("__alloc")
-        let attribute = if is_new { "noalias " } else { "" }
+        let is_for_c = head.is_export || w.stops.is_for_c[checked unit.to_usize()]
+        let attribute = if is_new { " noalias" } else if is_for_c { calls.extended(result) } else { "" }
         let linkage = if self.version == 0 { links.linkage(w, unit) } else { "private" }
-        var line = f"define {linkage} {attribute}{word} {name}({self.parameters(w, unit)}) nounwind".to_string()
+        var line = f"define {linkage}{attribute} {word} {name}({self.parameters(w, unit)}) nounwind".to_string()
         // The memory of each local. The result comes first, and then the parameters.
         for local in 0..self.u.locals.count {
             let of = w.lists(unit).local(self.u, local)

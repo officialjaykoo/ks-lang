@@ -1,10 +1,14 @@
 // What depends on the CPU that a program is made for, `Cpu`, and on its system, `Platform`. Nothing else in `code` asks for either.
 
+comptime let APPLE: Str = "apple-m1"
+
 // The other CPUs that `--target-cpu` knows, as LLVM names them, with their features, and whether they are for ARM.
-pub comptime let CPUS: Array[(Str, Str, Str, bool), 5] = [
+pub comptime let CPUS: Array[(Str, Str, Str, bool), 6] = [
     ("x86-64", "x86-64", "", false), ("x86-64-v2", "x86-64-v2", "", false), ("x86-64-v3", "x86-64-v3", "", false), ("x86-64-v4", "x86-64-v4", "", false),
     // All 64-bit ARM CPUs have this much, with NEON.
     ("armv8-a", "generic", "+neon", true),
+    // The first Mac with ARM. This one says the system too, so that another one can make programs for macOS.
+    (APPLE, APPLE, "", true),
 ]
 
 // What a CPU can do that this compiler asks for.
@@ -157,7 +161,7 @@ pub comptime let MOST_RETURNED_NUMBERS: u32 = 4
 
 // The system that a program is made for, with the kind of its CPU. `driver/system.ks` says which one the compiler runs on.
 @derive(Copy, Eq)
-pub enum SystemKind { Windows, Linux, LinuxArm }
+pub enum SystemKind { Windows, Linux, LinuxArm, MacArm }
 
 impl SystemKind {
     pub fn platform(self) -> Platform {
@@ -165,13 +169,16 @@ impl SystemKind {
             SystemKind.Windows => WINDOWS,
             SystemKind.Linux => LINUX,
             SystemKind.LinuxArm => LINUX_ARM,
+            SystemKind.MacArm => MAC_ARM,
         }
     }
 
-    // The same system on the other kind of CPU, if programs can be made for it.
-    pub fn on(self, is_arm: bool) -> Option[SystemKind] {
+    // The system for one of `CPUS`: this one on that kind of CPU, if programs can be made for it.
+    pub fn on(self, cpu: Str, is_arm: bool) -> Option[SystemKind] {
+        if cpu == APPLE { return Some(SystemKind.MacArm) }
         match self {
             SystemKind.Windows => if is_arm { None } else { Some(self) },
+            SystemKind.MacArm => if is_arm { Some(self) } else { None },
             _ => Some(if is_arm { SystemKind.LinuxArm } else { SystemKind.Linux }),
         }
     }
@@ -190,6 +197,8 @@ pub type Platform {
     // The function that gives `stdout` of C, and its argument. Without an argument it is a variable.
     pub stdout: Str,
     pub stdout_number: Str,
+    // Whether C looks for the arguments behind `...` in another place than for others: see `VARIADIC`.
+    pub parts_variadic: bool,
     // The function that lets another thread run.
     pub gives_way: Str,
     // The first lines of `main`.
@@ -215,6 +224,7 @@ declare ptr @__acrt_iob_func(i32)
 ",
     stdout: "@__acrt_iob_func",
     stdout_number: "i32 1",
+    parts_variadic: false,
     gives_way: "@SwitchToThread",
     // What it reads and prints stays as it is, without another end for each line.
     first_of_main: "  %2 = call i32 @_setmode(i32 0, i32 32768)
@@ -314,6 +324,7 @@ comptime let LINUX: Platform = Platform(
     declared: OF_LINUX,
     stdout: "@stdout",
     stdout_number: "",
+    parts_variadic: false,
     gives_way: "@sched_yield",
     first_of_main: "",
     functions: WITH_PTHREADS,
@@ -328,11 +339,80 @@ comptime let LINUX_ARM: Platform = Platform(
     declared: OF_LINUX,
     stdout: "@stdout",
     stdout_number: "",
+    parts_variadic: false,
     gives_way: "@sched_yield",
     first_of_main: "",
     functions: WITH_PTHREADS,
     manifest: "",
 )
+
+// With the stack for a new thread that the main one may have, as glibc does it. By itself it would have 512 KiB. `__thread_attr` of std is the same.
+comptime let MAC_ARM: Platform = Platform(
+    cpu: ARM,
+    system: "macos_arm",
+    // The oldest version with `os_sync_wait_on_address`.
+    triple: "arm64-apple-macosx14.4.0",
+    data_layout: "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32",
+    declared: "declare i32 @getrlimit(i32, ptr)
+declare i32 @pthread_attr_init(ptr)
+declare i32 @pthread_attr_setstacksize(ptr, i64)
+declare i32 @pthread_create(ptr, ptr, ptr, ptr)
+declare i32 @pthread_join(i64, ptr)
+declare i32 @sched_yield()
+declare i64 @write(i32, ptr, i64)
+",
+    stdout: "@__stdoutp",
+    stdout_number: "",
+    parts_variadic: true,
+    gives_way: "@sched_yield",
+    first_of_main: "",
+    functions: "define private i64 @__ks_thread_spawn(ptr %0, ptr %1) #0 {
+entry:
+  %tid = alloca i64, align 8
+  %limit = alloca [2 x i64], align 8
+  %attr = alloca [8 x i64], align 8
+  %got = call i32 @getrlimit(i32 3, ptr %limit)
+  %soft = load i64, ptr %limit, align 8
+  %is.large = icmp ugt i64 %soft, 67108864
+  %most = select i1 %is.large, i64 67108864, i64 %soft
+  %is.small = icmp ult i64 %most, 1048576
+  %least = select i1 %is.small, i64 1048576, i64 %most
+  %size = and i64 %least, -65536
+  %made = call i32 @pthread_attr_init(ptr %attr)
+  %set = call i32 @pthread_attr_setstacksize(ptr %attr, i64 %size)
+  %rc = call i32 @pthread_create(ptr %tid, ptr %attr, ptr %0, ptr %1)
+  %bad = icmp ne i32 %rc, 0
+  br i1 %bad, label %fail, label %ok
+
+fail:
+  call void @__ks_stop(ptr @stop.thread, ptr @stop.runtime, i64 0, i64 0, i64 0)
+  call void @llvm.trap()
+  unreachable
+
+ok:
+  %tid.v = load i64, ptr %tid, align 8
+  ret i64 %tid.v
+}
+
+define private void @__ks_thread_join(i64 %0) #0 {
+entry:
+  %1 = call i32 @pthread_join(i64 %0, ptr null)
+  ret void
+}
+
+define private void @__ks_write_error(ptr %0, i64 %1) #0 {
+entry:
+  %2 = call i64 @write(i32 2, ptr %0, i64 %1)
+  ret void
+}
+
+",
+    manifest: "",
+)
+
+// The functions of C with `...` that a program may declare with the arguments that it gives them, and how many stand in front of that. Others
+// in `check/c_calls.ks` cannot be declared so.
+pub comptime let VARIADIC: Array[(Str, u32), 4] = [("fcntl", 2), ("ioctl", 2), ("open", 2), ("openat", 3)]
 
 fn has(features: Str, name: Str) -> bool {
     var from = 0usize

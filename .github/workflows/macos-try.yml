@@ -1,0 +1,68 @@
+name: macOS try
+on:
+  push:
+    branches: [macos-ci]
+jobs:
+  make:
+    runs-on: ubuntu-latest
+    env: { LLVM_SYS_231_PREFIX: /usr/lib/llvm-23, KS_CC: clang-23 }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with: { path: "target\n~/.cargo/registry", key: "x64-${{ hashFiles('crates/**/*.rs', 'crates/**/*.cpp', 'Cargo.lock') }}" }
+      - run: |
+          wget -qO llvm.sh https://apt.llvm.org/llvm.sh
+          chmod +x llvm.sh
+          sudo ./llvm.sh 23
+          sudo apt-get install -y llvm-23-dev clang-23 lld-23 libpolly-23-dev libffi-dev libzstd-dev zlib1g-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --release -p ksc
+      - run: python3 bench/code/run.py build && python3 bench/code/run.py mac
+      - run: python3 tmp_mac/programs.py bench/code/build/ksc-ks expected.json
+      - uses: actions/upload-artifact@v4
+        with: { name: made, path: "bench/code/build/ksc-ks-mac.a\nexpected.json" }
+  mac:
+    needs: make
+    runs-on: macos-15
+    timeout-minutes: 90
+    env: { LLVM_SYS_231_PREFIX: /opt/homebrew/opt/llvm, KS_CC: /opt/homebrew/opt/llvm/bin/clang, LIBRARY_PATH: /opt/homebrew/lib, NO_COLOR: "1" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: made, path: made }
+      - name: Tools
+        run: |
+          sw_vers; uname -a; sysctl -n machdep.cpu.brand_string hw.ncpu hw.pagesize hw.cachelinesize; ulimit -a
+          brew install llvm zstd
+          $LLVM_SYS_231_PREFIX/bin/llvm-config --version --shared-mode --libs --system-libs --link-static || true
+          ls -la $LLVM_SYS_231_PREFIX/lib/libLLVM*; otool -D $LLVM_SYS_231_PREFIX/lib/libLLVM.dylib
+          clang --version; xcrun --show-sdk-version
+          mkdir -p bench/code/build; mv made/ksc-ks-mac.a bench/code/build/
+      - name: Constants
+        if: ${{ !cancelled() }}
+        run: clang -fsyntax-only tmp_mac/constants.c
+      - name: Build
+        if: ${{ !cancelled() }}
+        run: python3 bench/code/run.py build; ls -la bench/code/build; otool -L bench/code/build/ksc-ks; codesign -dv bench/code/build/ksc-ks; bench/code/build/ksc-ks --version
+      - name: Small programs
+        if: ${{ !cancelled() }}
+        run: python3 tmp_mac/small.py
+      - name: Itself
+        if: ${{ !cancelled() }}
+        run: python3 bench/code/run.py itself
+      - name: Programs
+        if: ${{ !cancelled() }}
+        run: python3 tmp_mac/programs.py bench/code/build/ksc-ks found.json made/expected.json
+      - uses: dtolnay/rust-toolchain@stable
+        if: ${{ !cancelled() }}
+      - name: Tests
+        if: ${{ !cancelled() }}
+        run: |
+          cargo test -p ksc --no-run 2>&1 | tail -30
+          cat bench/code/build/ksc-ks > target/debug/ksc
+          codesign -v target/debug/ksc
+          cargo test -p ksc --no-fail-fast --test tasks_that_wait --test tcp --test simd_type --test bytes_simd --test unsafe_ffi --test threads_and_sync --test condvar_and_channels --test review_runtime_abi
+          cmp bench/code/build/ksc-ks target/debug/ksc
+      - name: Crash reports
+        if: ${{ !cancelled() }}
+        run: ls ~/Library/Logs/DiagnosticReports 2>/dev/null | head; for f in $(ls ~/Library/Logs/DiagnosticReports/*.ips 2>/dev/null | head -4); do head -c 6000 "$f"; echo; done

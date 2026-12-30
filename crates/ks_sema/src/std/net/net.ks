@@ -72,7 +72,7 @@ impl SocketAddr {
     /// The first 8 bytes of a `sockaddr_in`; the other 8 are zero.
     fn to_raw(self) -> u64 {
         let port = self.port.to_u64()
-        2u64 | ((port >> 8u64) << 16u64) | ((port & 255u64) << 24u64) | (self.ip.to_u64() << 32u64)
+        __net_family() | ((port >> 8u64) << 16u64) | ((port & 255u64) << 24u64) | (self.ip.to_u64() << 32u64)
     }
 
     fn from_raw(raw: u64) -> SocketAddr {

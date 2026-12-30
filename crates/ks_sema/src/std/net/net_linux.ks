@@ -26,6 +26,9 @@ fn __net_would_wait(code: i32) -> bool { code == 11i32 }
 /// `EINPROGRESS`: the system goes on with a `connect`.
 fn __net_goes_on(code: i32) -> bool { code == 115i32 }
 
+/// The first 16 bits of a `sockaddr_in`: `AF_INET`.
+fn __net_family() -> u64 { 2u64 }
+
 /// `SOCK_CLOEXEC`, and `SOCK_NONBLOCK` for `evented`.
 fn __net_kind(evented: bool) -> i32 { if evented { 0x80800i32 } else { 0x80000i32 } }
 
@@ -38,6 +41,11 @@ fn __net_take(listener: usize, evented: bool) -> i32 {
 
 /// `O_NONBLOCK`.
 fn __net_no_wait() -> i32 { 0x800i32 }
+
+/// Nothing: each call says by itself that it does not wait.
+fn __net_share(socket: usize) {}
+
+fn __net_is_shared(socket: usize) -> bool { false }
 
 /// `MSG_NOSIGNAL`, and `MSG_DONTWAIT`.
 fn __net_send_flags(evented: bool) -> i32 { if evented { 0x4040i32 } else { 0x4000i32 } }

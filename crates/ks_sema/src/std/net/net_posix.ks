@@ -1,4 +1,4 @@
-// The blocking socket calls of `BlockingIo` on every system but Windows. `net_linux.ks` has the numbers.
+// The blocking socket calls of `BlockingIo` on every system but Windows. `net_linux.ks` and `net_macos.ks` have the numbers.
 //
 // A socket of an evented `Io` never blocks. Here that means: wait with `poll`, and call again.
 
@@ -53,7 +53,7 @@ fn __net_again(socket: usize, evented: bool, what: usize, limit: i32) -> Result[
     if code == 4i32 {
         return Ok(())
     }
-    if !evented || !__net_would_wait(code) {
+    if !__net_would_wait(code) || (!evented && !__net_is_shared(socket)) {
         return Err(__net_error_of(code))
     }
     let millis = if limit == 0i32 { 0usize } else { __net_limit(socket, limit) }
@@ -109,7 +109,7 @@ fn __net_connect(addr: SocketAddr) -> Result[TcpStream, IoError] {
 
 fn __net_read(stream: TcpStream, buf: SliceMut[u8]) -> Result[usize, IoError] {
     loop {
-        let n = unsafe { recv(stream.socket.wrapping_to_i32(), buf.as_ptr(), buf.len(), 0i32) }
+        let n = unsafe { recv(stream.socket.wrapping_to_i32(), buf.as_ptr(), __io_most(buf.len()), 0i32) }
         if n >= 0isize {
             return Ok(n.wrapping_to_usize())
         }
@@ -119,7 +119,7 @@ fn __net_read(stream: TcpStream, buf: SliceMut[u8]) -> Result[usize, IoError] {
 
 fn __net_write(stream: TcpStream, data: Slice[u8]) -> Result[usize, IoError] {
     loop {
-        let n = unsafe { send(stream.socket.wrapping_to_i32(), data.as_ptr(), data.len(), __net_send_flags(false)) }
+        let n = unsafe { send(stream.socket.wrapping_to_i32(), data.as_ptr(), __io_most(data.len()), __net_send_flags(false)) }
         if n >= 0isize {
             return Ok(n.wrapping_to_usize())
         }

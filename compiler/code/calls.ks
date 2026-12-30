@@ -6,6 +6,7 @@
 use base.names
 use check.types
 use check.types.Kind
+use code.target
 use code.text
 use code.text.I64
 use code.text.PTR
@@ -28,6 +29,15 @@ pub comptime let TASK_NEW: u32 = names.BLOCK_ON + 6
 pub comptime let TASK_START: u32 = names.BLOCK_ON + 7
 pub comptime let CELL_NEW: u32 = names.BLOCK_ON + 8
 pub comptime let CELL_DONE: u32 = names.BLOCK_ON + 9
+
+// All parameters of a function of C stand in front of a `...`.
+comptime let ALL: u32 = 0xFFFF_FFFF
+
+// What LLVM has to know of a small number that goes to C or comes from there: who gives it fills 32 bits, and Clang relies on it.
+pub fn extended(ty: u32) -> Str {
+    if ty == types.I8 || ty == types.I16 { return " signext" }
+    if ty == types.U8 || ty == types.U16 || ty == types.BOOL { " zeroext" } else { "" }
+}
 
 impl Writer {
     // One of these functions, with the text of its arguments.
@@ -104,25 +114,37 @@ impl Writer {
     // The name of a function of C, which the module declares then. LLVM only knows what it does if its types are right.
     pub fn declare_extern(inout self, w: Whole, item: u32) -> u32 {
         let name = w.p.checked_program.heads.decls.rows[checked w.item(item).a.to_usize()].name
-        var (result, params) = ("void".to_string(), String.new())
+        let named = self.named_params(w, w.all.name(name))
+        var (result, params) = (" void".to_string(), String.new())
         for (i, ty) in w.p.checked_program.heads.of(w.item(item).a).iter().enumerate() {
-            if i == 0 { result = f"{self.result_word(w, ty)}".to_string() } else { params.write_format(f"{self.text.word(w, ty)}, ") }
+            if i == 0 { result = f"{extended(ty)} {self.result_word(w, ty)}".to_string() } else if i.wrapping_to_u32() <= named { params.write_format(f"{self.text.word(w, ty)}{extended(ty)}, ") }
         }
-        self.text.declare(f"declare {result} @{w.all.name(name)}({without_comma(params)})".to_string().as_str())
+        if named != ALL { params.push_str("..., ") }
+        self.text.declare(f"declare{result} @{w.all.name(name)}({without_comma(params)})".to_string().as_str())
         name
+    }
+
+    // How many parameters of a function of C stand in front of its `...`, where that matters.
+    fn named_params(self, w: Whole, name: Str) -> u32 {
+        if w.options.system.platform().parts_variadic { for of in target.VARIADIC[..] { if of.0 == name { return of.1 } } }
+        ALL
     }
 
     fn call_extern(inout self, w: Whole, ins: Ins, item: u32) {
         let name = self.declare_extern(w, item)
-        var args = String.new()
+        let named = self.named_params(w, w.all.name(name))
+        var (args, front) = (String.new(), String.new())
         for i in 0..self.number(w, ins.c + 1) {
             let operand = self.number(w, ins.c + 2 + i)
             let ty = self.type_of(w, operand)
             if w.p.has(ty, known.IS_AGGREGATE) { return self.leave_open("a value with fields for C") }
+            if i < named { front.write_format(f"{self.text.word(w, ty)}, ") }
             let value = self.value(w, operand)
             args.write_format(f"{self.text.word(w, ty)} {value}, ")
         }
-        self.finish_c_call(w, ins, f"@{w.all.name(name)}".to_string().as_str(), args)
+        // With `...` LLVM wants the type of the function.
+        let of = if named == ALL { String.new() } else { f"({front}...) ".to_string() }
+        self.finish_c_call(w, ins, f"{of}@{w.all.name(name)}".to_string().as_str(), args)
     }
 
     fn finish_c_call(inout self, w: Whole, ins: Ins, name: Str, args: String) {
@@ -161,7 +183,8 @@ impl Writer {
                 }
             } else {
                 let value = self.value(w, operand)
-                args.write_format(f"{self.text.word(w, ty)} {value}, ")
+                let way = if is_c { extended(ty) } else { "" }
+                args.write_format(f"{self.text.word(w, ty)}{way} {value}, ")
             }
         }
         let word = if gives_memory { text.VOID } else { self.result_word(w, result) }

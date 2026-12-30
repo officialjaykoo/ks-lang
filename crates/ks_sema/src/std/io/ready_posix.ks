@@ -1,6 +1,6 @@
 // The network for `EventedIo` on every system but Windows, whose waits leave the thread to other tasks. After
 // Tokio and Go: a call is tried first, and only if it would block, the task waits until the port of the
-// scheduler (`std/core/tasks_linux.ks`) says that the socket is ready, and tries again. So nothing is under
+// scheduler (`std/core/tasks_linux.ks`, `tasks_macos.ks`) says that the socket is ready, and tries again. So nothing is under
 // way while a task waits: it can give up at once, after a timeout or if it is canceled.
 //
 // Each socket has a cell, which stays for the next socket with the same number. So an event that comes
@@ -187,7 +187,10 @@ fn __ready_must_wait() -> Result[bool, IoError] {
 
 fn __evented_read(stream: TcpStream, buf: SliceMut[u8]) -> Result[usize, IoError] {
     if __cancels() { __evented_check()? }
-    if !stream.evented { __ready_join_late(stream.socket)? }
+    if !stream.evented {
+        __ready_join_late(stream.socket)?
+        __net_share(stream.socket)
+    }
     let cell = __ready_cell(stream.socket)
     var when = 0usize
     loop {
@@ -195,7 +198,7 @@ fn __evented_read(stream: TcpStream, buf: SliceMut[u8]) -> Result[usize, IoError
         // The last read took all there was, so another one would find nothing.
         let is_empty = stream.evented && __atomic_load[usize](cell + 40usize, 0i32) == seen.wrapping_add(1usize) && __atomic_load[u32](cell + 4usize, 0i32) == 0u32
         if !is_empty {
-            let n = unsafe { recv(stream.socket.wrapping_to_i32(), buf.as_ptr(), buf.len(), __net_receive_flags(true)) }
+            let n = unsafe { recv(stream.socket.wrapping_to_i32(), buf.as_ptr(), __io_most(buf.len()), __net_receive_flags(true)) }
             if n >= 0isize {
                 if n > 0isize && n.wrapping_to_usize() < buf.len() {
                     __atomic_store[usize](cell + 40usize, seen.wrapping_add(1usize), 0i32)
@@ -211,12 +214,15 @@ fn __evented_read(stream: TcpStream, buf: SliceMut[u8]) -> Result[usize, IoError
 
 fn __evented_write(stream: TcpStream, data: Slice[u8]) -> Result[usize, IoError] {
     if __cancels() { __evented_check()? }
-    if !stream.evented { __ready_join_late(stream.socket)? }
+    if !stream.evented {
+        __ready_join_late(stream.socket)?
+        __net_share(stream.socket)
+    }
     let cell = __ready_cell(stream.socket)
     var when = 0usize
     loop {
         let seen = __atomic_load[usize](cell + 32usize, 1i32)
-        let n = unsafe { send(stream.socket.wrapping_to_i32(), data.as_ptr(), data.len(), __net_send_flags(true)) }
+        let n = unsafe { send(stream.socket.wrapping_to_i32(), data.as_ptr(), __io_most(data.len()), __net_send_flags(true)) }
         if n >= 0isize {
             return Ok(n.wrapping_to_usize())
         }

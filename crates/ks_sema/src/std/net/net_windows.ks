@@ -1,5 +1,8 @@
 // The blocking socket calls of `BlockingIo`: Winsock.
 
+/// The first 16 bits of a `sockaddr_in`: `AF_INET`.
+fn __net_family() -> u64 { 2u64 }
+
 extern "C" fn WSAStartup(version: u16, data: *u8) -> i32
 extern "C" fn WSAGetLastError() -> i32
 extern "C" fn WSASocketW(family: i32, kind: i32, protocol: i32, info: *u8, group: u32, flags: u32) -> usize

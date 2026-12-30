@@ -3,6 +3,7 @@
 use base.names
 use check.attributes
 use check.decls.STD
+use code.target.SystemKind
 use code.whole.Whole
 use driver.options.Options
 use driver.options.Pgo
@@ -58,7 +59,12 @@ pub fn link[S: System + Sync](os: S, io: BlockingIo, w: Whole, objects: List[Str
     let code = os.run(linker.as_str(), words)
     if objects.len() > 1 { os.remove(list.as_str()) }
     match code {
-        Some(0) => Ok(()),
+        Some(0) => {
+            // On macOS the lines and variables stay in the objects, which are gone after this.
+            let is_mac = os.kind() == SystemKind.MacArm && w.options.system == SystemKind.MacArm
+            if is_mac && o.debug != 0 && os.run("dsymutil", List[String].filled(1, exe.to_string())).unwrap_or(1) != 0 { return Err("`dsymutil` failed, which `-g` needs on macOS".to_string()) }
+            Ok(())
+        },
         Some(_) => Err(f"linking with `{linker}` failed".to_string()),
         None => Err(f"cannot run `{linker}`".to_string()),
     }

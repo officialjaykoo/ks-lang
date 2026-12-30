@@ -176,33 +176,14 @@ fn main() {
     assert_eq!(out.trim(), "-3\n7\n19\n42\n100");
 }
 
-#[test]
-fn c_struct_and_static_lib_export_roundtrip() {
+/// The output of a program that is linked with a library made of `c_src`.
+fn run_with_c(name: &str, c_src: &str, ks_src: &str) -> String {
     let ksc = env!("CARGO_BIN_EXE_ksc");
     let cc = std::env::var("KS_CC").unwrap_or_else(|_| "clang".to_string());
-    let dir = std::env::temp_dir().join(format!("ks_s2_ffi_clib_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("ks_s2_ffi_{name}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
 
-    // 1. Write a small C library that takes a `@c` struct pointer AND calls a KS `@export` fn.
-    let c_src = r#"
-#include <stdint.h>
-
-typedef struct {
-    int64_t x;
-    int64_t y;
-} CPoint;
-
-extern int64_t ks_scale_sum(const CPoint* p, int64_t factor);
-
-int64_t c_dot(const CPoint* a, const CPoint* b) {
-    return a->x * b->x + a->y * b->y;
-}
-
-int64_t c_call_ks(const CPoint* p, int64_t factor) {
-    return ks_scale_sum(p, factor) + 1;
-}
-"#;
     let c_path = dir.join("helper.c");
     let obj_path = dir.join("helper.o");
     let lib_path = dir.join("libhelper.a");
@@ -226,6 +207,51 @@ int64_t c_call_ks(const CPoint* p, int64_t factor) {
         .expect("run ar rcs");
     assert!(st_ar.success(), "ar rcs libhelper.a failed");
 
+    let ks_path = dir.join("main.ks");
+    std::fs::write(&ks_path, ks_src).unwrap();
+
+    let out = Command::new(ksc)
+        .args([
+            "run",
+            ks_path.to_str().unwrap(),
+            "-L",
+            dir.to_str().unwrap(),
+            "-l",
+            "helper",
+        ])
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        out.status.success(),
+        "{name} failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout).unwrap().trim().to_string()
+}
+
+/// A C library that takes a pointer to a `@c` struct, and calls an `@export` function.
+#[test]
+fn c_struct_and_static_lib_export_roundtrip() {
+    let c_src = r#"
+#include <stdint.h>
+
+typedef struct {
+    int64_t x;
+    int64_t y;
+} CPoint;
+
+extern int64_t ks_scale_sum(const CPoint* p, int64_t factor);
+
+int64_t c_dot(const CPoint* a, const CPoint* b) {
+    return a->x * b->x + a->y * b->y;
+}
+
+int64_t c_call_ks(const CPoint* p, int64_t factor) {
+    return ks_scale_sum(p, factor) + 1;
+}
+"#;
     let ks_src = r#"
 @c
 type CPoint {
@@ -252,28 +278,65 @@ fn main() {
     io.println(f"{cb}".to_string().as_str())
 }
 "#;
-    let ks_path = dir.join("main.ks");
-    std::fs::write(&ks_path, ks_src).unwrap();
+    assert_eq!(run_with_c("clib", c_src, ks_src), "39\n71");
+}
 
-    let out = Command::new(ksc)
-        .args([
-            "run",
-            ks_path.to_str().unwrap(),
-            "-L",
-            dir.to_str().unwrap(),
-            "-l",
-            "helper",
-        ])
-        .output()
-        .unwrap();
-    let _ = std::fs::remove_dir_all(&dir);
-    assert!(
-        out.status.success(),
-        "static lib FFI test failed:\nstdout: {}\nstderr: {}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    assert_eq!(String::from_utf8(out.stdout).unwrap().trim(), "39\n71");
+/// Numbers of 8 and 16 bits fill 32 bits in registers, and on macOS those that have no register lie close together.
+#[test]
+fn small_numbers_across_c() {
+    let c_src = r#"
+#include <stdbool.h>
+#include <stdint.h>
+
+int c_wide(int8_t a, uint8_t b, int16_t c, uint16_t d) { return a + 2 * b + 3 * c + 4 * d; }
+int8_t c_sum(int8_t a, int8_t b) { return (int8_t)(a + b); }
+bool c_not(bool a) { return !a; }
+
+int64_t c_many(int64_t a, int64_t b, int64_t c, int64_t d, int64_t e, int64_t f, int64_t g, int64_t h,
+               int8_t i, int16_t j, bool k, int32_t l, uint8_t m, double n) {
+    return a + b + c + d + e + f + g + h + i * 10 + j * 100 + k * 1000 + l * 10000 + m * 100000 + (int64_t)n;
+}
+
+extern int8_t ks_less(int8_t a);
+extern bool ks_is_odd(uint16_t a);
+
+int c_back(int a, int8_t (*f)(int8_t)) { return ks_less((int8_t)a) * 1000 + f((int8_t)a) * 10 + ks_is_odd((uint16_t)a); }
+"#;
+    let ks_src = r#"
+extern "C" fn c_wide(a: i8, b: u8, c: i16, d: u16) -> i32
+extern "C" fn c_sum(a: i8, b: i8) -> i8
+extern "C" fn c_not(a: bool) -> bool
+extern "C" fn c_many(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, h: i64, i: i8, j: i16, k: bool, l: i32, m: u8, n: f64) -> i64
+extern "C" fn c_back(a: i32, f: extern "C" fn(i8) -> i8) -> i32
+
+@export("ks_less")
+fn less(a: i8) -> i8 { a.wrapping_sub(100i8) }
+
+@export("ks_is_odd")
+fn is_odd(a: u16) -> bool { a & 1u16 == 1u16 }
+
+fn more(a: i8) -> i8 { a.wrapping_add(100i8) }
+
+// The bits above the small number are not its sign, or zeros.
+fn wide(n: i64) -> i32 {
+    unsafe { c_wide(n.wrapping_to_i8(), n.wrapping_to_u8(), n.wrapping_to_i16(), n.wrapping_to_u16()) }
+}
+
+fn many(n: i64) -> i64 {
+    unsafe { c_many(1, 2, 3, 4, 5, 6, 7, 8, n.wrapping_to_i8(), n.wrapping_to_i16(), n > 5, n.wrapping_to_i32(), n.wrapping_to_u8(), 0.5) }
+}
+
+fn main() {
+    let io = BlockingIo.new()
+    let n = 0x7654_3210_FEDC_FFFE + io.args().len().wrapping_to_i64() - 1
+    let small = unsafe { c_sum(n.wrapping_to_i8(), 100i8) }
+    let turned = unsafe { c_not(n > 5) }
+    let back = unsafe { c_back(-100, more) }
+    io.println(f"{wide(n)} {small} {turned} {back} {many(n & 0xFFFF)}")
+}
+"#;
+    // -2 + 2 * 254 - 3 * 2 + 4 * 65534; 56 for `-100 - 100` in 8 bits, and 0 for `-100 + 100`.
+    assert_eq!(run_with_c("small", c_src, ks_src), format!("{} 98 false 56000 {}", 262636, 36 - 20 - 200 + 1000 + 655340000 + 25400000));
 }
 
 /// The name that the code of the exported function `name` has: the compiler in KS gives it an alias.

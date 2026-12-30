@@ -44,6 +44,9 @@ fn __cpus() -> usize {
     if n < 1i64 { 1usize } else { n.wrapping_to_usize() }
 }
 
+/// How a new thread is made: glibc gives it the stack that the main one may have.
+fn __thread_attr(attr: *u8) -> *u8 { __at(0usize) }
+
 // A port: 0 the `epoll`, 8 the `eventfd`, 16 the `timerfd`, 24 1 as soon as there is a socket, 64 a lock, 72 and
 // 80 how many messages were sent and taken, 128 a ring of them, each a key and what it is about. There are never
 // more messages than threads that sleep, plus one for each thread that waits for a frame.

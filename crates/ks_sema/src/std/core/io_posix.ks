@@ -1,4 +1,4 @@
-// What `std/core/io.ks` needs of the C library on every system but Windows. `io_linux.ks` has the rest.
+// What `std/core/io.ks` needs of the C library on every system but Windows. `io_linux.ks` and `io_macos.ks` have the rest.
 
 extern "C" fn fseeko(file: *u8, by: i64, from: i32) -> i32
 extern "C" fn ftello(file: *u8) -> i64
@@ -17,7 +17,7 @@ fn __io_file_size(file: *u8) -> i64 {
     if unsafe { fseeko(file, 0, 0i32) } == 0i32 { size } else { 0 }
 }
 
-fn __io_read_fd(file: i32, to: *u8, room: usize) -> i64 { unsafe { read(file, to, room) }.to_i64() }
+fn __io_read_fd(file: i32, to: *u8, room: usize) -> i64 { unsafe { read(file, to, __io_most(room)) }.to_i64() }
 
 /// How many bytes a file as standard input has left. 0 if it is no file: `lseek` fails for a pipe.
 fn __io_stdin_left() -> usize {
@@ -30,7 +30,7 @@ fn __io_stdin_left() -> usize {
     if at < size && size < 0x10000000000 { (size - at).wrapping_to_usize() } else { 0usize }
 }
 
-fn __io_write_fd(file: i32, from: *u8, count: usize) -> i64 { unsafe { write(file, from, count) }.to_i64() }
+fn __io_write_fd(file: i32, from: *u8, count: usize) -> i64 { unsafe { write(file, from, __io_most(count)) }.to_i64() }
 
 /// The buffer of `stdout` is right for a terminal too.
 fn __io_is_console() -> bool { false }

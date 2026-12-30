@@ -3,6 +3,7 @@
     python bench/code/run.py build               the KS compiler, built by the Rust one: bench/code/build/ksc-ks.exe, or ksc-ks on Linux
                                                  (on ARM the Rust one makes no programs: there it links what `arm` made)
     python3 bench/code/run.py arm                on Linux x86-64: the KS compiler makes itself for ARM, bench/code/build/ksc-ks-arm.o, without its libraries
+    python3 bench/code/run.py mac                the same for macOS on Apple silicon, as a library: ksc-ks-mac.a
     python bench/code/run.py programs [NAME...]  the same output, exit code and text of a stop? NAME is a file or a part of the name of one of
                                                  bench/mir/programs; without one it is all of these
     python bench/code/run.py speed [NAME...]     seconds of the benchmarks of bench/mir/run.py, made by both, in turns on the first fast core with one
@@ -25,16 +26,20 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 BUILD = os.path.join(HERE, "build")
 WINDOWS = os.name == "nt"
 EXE = ".exe" if WINDOWS else ""
-ON_ARM = platform.machine() == "aarch64"
+MAC = sys.platform == "darwin"
+ON_ARM = platform.machine() in ("aarch64", "arm64")
 FOR_ARM = os.path.join(BUILD, "ksc-ks-arm.o")
+FOR_MAC = os.path.join(BUILD, "ksc-ks-mac.a")
 RUST = os.environ.get("KSC_RUST", os.path.join(ROOT, "target", "release", "ksc" + EXE))
 KS = os.environ.get("KSC_KS", os.path.join(BUILD, "ksc-ks" + EXE))
-SOURCE = os.path.join(ROOT, "compiler", "ksc.ks" if WINDOWS else "ksc_linux.ks")
+SOURCE = os.path.join(ROOT, "compiler", "ksc.ks" if WINDOWS else "ksc_macos.ks" if MAC else "ksc_linux.ks")
 PROGRAMS = os.path.join(ROOT, "bench", "mir", "programs")
+# Where Homebrew puts LLVM.
+LLVM = os.environ.get("LLVM_SYS_231_PREFIX", "/opt/homebrew/opt/llvm")
 if not WINDOWS:
-    os.environ.setdefault("KS_CC", "clang-23")
+    os.environ.setdefault("KS_CC", LLVM + "/bin/clang" if MAC else "clang-23")
 ENV = dict(os.environ, NO_COLOR="1")
-CONFIG = "llvm-config" if WINDOWS else "llvm-config-23"
+CONFIG = "llvm-config" if WINDOWS else LLVM + "/bin/llvm-config" if MAC else "llvm-config-23"
 # GCC knows `#embed` only since version 15.
 CC, CXX = ("gcc", "g++") if WINDOWS else (os.environ["KS_CC"], os.environ["KS_CC"])
 
@@ -45,7 +50,7 @@ def ask(what):
 
 def llvm():
     folder = "C:/msys64/mingw64/lib" if WINDOWS else ask("--libdir")[0]
-    return ["-L", BUILD.replace("\\", "/"), "-l", "ks_files", "-l", "ks_passes", "-L", folder, "-l", "LLVM-23", "-l", "stdc++"]
+    return ["-L", BUILD.replace("\\", "/"), "-l", "ks_files", "-l", "ks_passes", "-L", folder, "-l", "LLVM" if MAC else "LLVM-23", "-l", "c++" if MAC else "stdc++"]
 
 
 def call(command, seconds=120):
@@ -195,7 +200,7 @@ def build():
     os.makedirs(BUILD, exist_ok=True)
     make_passes()
     make_files()
-    first = [CC, FOR_ARM, "-o", KS, "-lpthread", "-lm"] if ON_ARM else [RUST, "build", SOURCE, "-o", KS]
+    first = [CC, FOR_MAC, "-o", KS, "-mmacosx-version-min=14.4"] if MAC else [CC, FOR_ARM, "-o", KS, "-lpthread", "-lm"] if ON_ARM else [RUST, "build", SOURCE, "-o", KS]
     code, out, err = call(first + llvm(), 600)
     print((out + err).decode("utf-8", "replace"), end="")
     return code == 0
@@ -213,9 +218,27 @@ def for_arm():
     return code == 0
 
 
+def for_mac():
+    """Collects the objects. Nothing here can join them, and the linker of the Mac takes them from a library too."""
+    joins = os.path.join(BUILD, "collect.sh")
+    with open(joins, "w", newline="\n") as f:
+        f.write('#!/bin/sh\nfor a; do shift; case "$a" in @*|*.o) set -- "$@" "$a" ;; esac; done\n'
+                f'rm -f {FOR_MAC}\nexec {ask("--bindir")[0]}/llvm-ar rcs {FOR_MAC} "$@"\n')
+    os.chmod(joins, 0o755)
+    ENV["KS_CC"] = joins
+    code, out, err = call([KS, "build", SOURCE.replace("_linux", "_macos"), "--target-cpu=apple-m1", "-o", FOR_MAC], 600)
+    print((out + err).decode("utf-8", "replace"), end="")
+    return code == 0
+
+
 def itself():
     ENV["KSC_CACHE"] = "0"
     made = [os.path.join(BUILD, f"ksc-ks{n}{EXE}") for n in (2, 3)]
+    if MAC:
+        # The signature that the linker makes has the name of the file.
+        made = [os.path.join(BUILD, n, "ksc-ks") for n in ("second", "third")]
+        for path in made:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
     for compiler, exe in zip([KS] + made, made):
         start = time.perf_counter()
         code, out, err = call([compiler, "build", SOURCE, "-o", exe] + llvm(), 600)
@@ -234,6 +257,8 @@ if __name__ == "__main__":
         sys.exit(0 if build() else 1)
     if sys.argv[1:2] == ["arm"]:
         sys.exit(0 if for_arm() else 1)
+    if sys.argv[1:2] == ["mac"]:
+        sys.exit(0 if for_mac() else 1)
     if sys.argv[1:2] == ["programs"]:
         sys.exit(0 if programs(sys.argv[2:]) else 1)
     if sys.argv[1:2] == ["speed"]:

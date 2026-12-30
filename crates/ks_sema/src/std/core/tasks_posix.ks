@@ -1,5 +1,5 @@
-// What `std/core/tasks.ks` needs of every system but Windows: threads and their storage. `tasks_linux.ks` has
-// the clock and what a thread sleeps on.
+// What `std/core/tasks.ks` needs of every system but Windows: threads and their storage. `tasks_linux.ks`
+// and `tasks_macos.ks` have the clock and what a thread sleeps on.
 
 extern "C" fn pthread_create(id: *u64, attr: *u8, start: extern "C" fn(*u8) -> *u8, arg: *u8) -> i32
 extern "C" fn pthread_detach(id: u64) -> i32
@@ -71,7 +71,8 @@ fn __worker_main(arg: *u8) -> *u8 {
 
 fn __worker_start(w: usize) {
     var id = 0u64
-    if unsafe { pthread_create(ptr_of(&id), __at(0usize), __worker_main, __at(w)) } != 0i32 {
+    var attr: Array[u64, 8] = Array.filled(0u64)
+    if unsafe { pthread_create(ptr_of(&id), __thread_attr(ptr_of(&attr).cast[u8]()), __worker_main, __at(w)) } != 0i32 {
         __abort("a thread for tasks could not start")
     }
     let _ = unsafe { pthread_detach(id) }

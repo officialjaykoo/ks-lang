@@ -67,7 +67,7 @@ fn placeless(path: Str, code: Code, message: Str, move hint: Option[String]) -> 
 
 // The system and the kind of CPU that the program is for. `target_of` gives the error if there are no programs for them.
 fn made_for[S: System + Sync](os: S, o: Options) -> SystemKind {
-    for of in target.CPUS[..] { if of.0 == o.cpu.as_str() { return os.kind().on(of.3).unwrap_or(os.kind()) } }
+    for of in target.CPUS[..] { if of.0 == o.cpu.as_str() { return os.kind().on(of.0, of.3).unwrap_or(os.kind()) } }
     os.kind()
 }
 
@@ -226,10 +226,10 @@ fn target_of[S: System + Sync](os: S, o: Options) -> Result[(String, String), St
     }
     for of in target.CPUS[..] {
         if of.0 != o.cpu.as_str() { continue }
-        if os.kind().on(of.3).is_none() { return Err(f"`--target-cpu={o.cpu}`: there are no programs for this system on ARM yet".to_string()) }
+        if os.kind().on(of.0, of.3).is_none() { return Err(f"`--target-cpu={o.cpu}`: there are no programs for this system on such a CPU".to_string()) }
         return Ok((of.1.to_string(), of.2.to_string()))
     }
-    Err(f"unknown --target-cpu `{o.cpu}` (expected `native`, `x86-64`, `x86-64-v2`, `x86-64-v3`, `x86-64-v4`, or `armv8-a`)".to_string())
+    Err(f"unknown --target-cpu `{o.cpu}` (expected `native`, `x86-64`, `x86-64-v2`, `x86-64-v3`, `x86-64-v4`, `armv8-a`, or `apple-m1`)".to_string())
 }
 
 // Two functions that `ksc test` compares, and with how many inputs.
