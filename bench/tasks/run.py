@@ -61,19 +61,21 @@ def timed(exe, args, threads):
     program = subprocess.Popen([exe, *args], env=environment(threads), stdout=subprocess.PIPE)
     if threads == 1:
         # Both have more threads than the one that they compute on, so they get one CPU.
-        pin(program._handle if os.name == "nt" else 0, 0x4)
+        pin(program, 0x4)
     out = program.communicate()[0]
     if program.returncode:
         raise RuntimeError(f"{exe} failed")
     return (time.perf_counter() - begin) * 1000, out.split()
 
 
-def pin(pid_handle, mask):
-    if os.name == "nt":
+def pin(process, mask):
+    if os.name != "nt":
+        os.sched_setaffinity(process.pid, {i for i in range(64) if mask >> i & 1})
+    else:
         import ctypes
         set_mask = ctypes.WinDLL("kernel32").SetProcessAffinityMask
         set_mask.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
-        if not set_mask(int(pid_handle), mask):
+        if not set_mask(int(process._handle), mask):
             raise OSError("SetProcessAffinityMask failed")
 
 
@@ -81,11 +83,11 @@ def http(exe, connections, pipeline):
     # No number of workers: the KS server uses tasks.
     server = subprocess.Popen([exe, "0"], env=environment(4), stdout=subprocess.PIPE, text=True)
     try:
-        pin(server._handle if os.name == "nt" else 0, 0x0F)
+        pin(server, 0x0F)
         port = server.stdout.readline().rsplit(":", 1)[1].strip()
         load = subprocess.Popen([os.path.join(RUST, "http-loadgen" + EXE), port, "/plaintext", str(connections),
                                  str(pipeline), "500", "2000"], stdout=subprocess.PIPE, text=True)
-        pin(load._handle if os.name == "nt" else 0, 0xF0)
+        pin(load, 0xF0)
         out = load.communicate()[0]
         if load.returncode or server.poll() is not None:
             raise RuntimeError(f"HTTP run failed with {exe}")

@@ -5,7 +5,7 @@
 ```text
 BlockingIo  // the real input and output
     new() -> BlockingIo  // only in `main` and `@test`
-IocpIo  // waits for the network, the clock and other tasks without a thread (Windows)
+IocpIo  // waits for the network, the clock and other tasks without a thread
     new() -> IocpIo  // only in `main` and `@test`
     is Io
 trait Io  // stdin, stdout, files, TCP: the methods of `io`

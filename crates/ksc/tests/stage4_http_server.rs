@@ -1,9 +1,6 @@
 //! `examples/http/main.ks` and its Rust counterpart `bench/http/rust_safe` answer the same requests
 //! with the same bytes, and the KS server allocates nothing per request. The KS server has two forms:
 //! threads, and with no number of workers a task for each connection.
-//!
-//! Windows only: `BlockingIo` has no sockets elsewhere yet.
-#![cfg(windows)]
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpStream};
@@ -63,7 +60,7 @@ fn rust_exe() -> &'static Path {
         run(Command::new(env!("CARGO"))
             .args(["build", "--quiet", "-p", "http-rust-safe", "--target-dir", "target"])
             .current_dir(&bench));
-        bench.join("target/debug/http-rust-safe.exe")
+        bench.join("target/debug").join(if cfg!(windows) { "http-rust-safe.exe" } else { "http-rust-safe" })
     })
 }
 

@@ -161,7 +161,6 @@ fn a_cancel_that_meets_the_end_of_a_wait_loses_nothing() {
     runs_blocking("cancel_races", 6, &[0, 2], "ok\n");
 }
 
-#[cfg(windows)]
 #[test]
 fn a_canceled_read_ends_after_the_system_is_done_with_its_buffer() {
     runs("cancel_sockets", 8, "ends 1111\nraces 150\naccepts 20\n");
@@ -178,20 +177,17 @@ fn a_group_outlives_a_move_to_another_worker() {
     runs("moving_groups", 6, "8000\n");
 }
 
-#[cfg(windows)]
 #[test]
 fn a_hundred_connections_echo() {
     runs("echo", 10, "errors 0 echoed 150000\nsum 7425000\n");
 }
 
-#[cfg(windows)]
 #[test]
 fn reads_time_out_and_refusals_are_told() {
     runs("timeouts", 1, "timeouts 20\nrefused\n");
 }
 
 /// Whichever `Io` set the limit, and not once it is off again.
-#[cfg(windows)]
 #[test]
 fn a_limit_of_blocking_io_holds_for_tasks() {
     runs("mixed_timeouts", 1, "read timed out on time\nwrite timed out on time\nread 1\n");

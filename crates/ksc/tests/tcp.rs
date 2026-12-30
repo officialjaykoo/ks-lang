@@ -45,7 +45,6 @@ fn main() {
 }
 
 /// The program's own `accept`, `send` and `recv` stay apart from the functions of the system library.
-#[cfg(windows)]
 #[test]
 fn echo_over_loopback() {
     let out = run_ks(
@@ -115,7 +114,6 @@ fn main() {
     assert_eq!(out, "23003 2 8 6\n");
 }
 
-#[cfg(windows)]
 #[test]
 fn errors_and_drops() {
     let out = run_ks(
@@ -158,7 +156,6 @@ fn main() {
     assert_eq!(out, "in use\nrefused\n");
 }
 
-#[cfg(windows)]
 #[test]
 fn timeouts_and_shutdown() {
     let out = run_ks(

@@ -149,7 +149,6 @@ fn internals_are_no_names_of_a_program() {
 }
 
 #[test]
-#[cfg(windows)]
 fn paths_and_arguments_are_utf8() {
     let main = "use other.two\nfn main() {\n    let io = BlockingIo.new()\n    let args = env.args()\n    let path = args[checked 1].as_str()\n    \
                 let ok = io.write_file(path, \"안녕\").is_ok()\n    let back = io.read_file(path).unwrap()\n    \

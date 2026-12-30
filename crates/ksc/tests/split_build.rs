@@ -163,7 +163,6 @@ fn a_split_program_does_the_same() {
 }
 
 /// A function that waits and those it waits for share a frame, so they are in one part.
-#[cfg(windows)]
 #[test]
 fn a_split_program_waits() {
     for name in ["results", "frames", "channels"] {

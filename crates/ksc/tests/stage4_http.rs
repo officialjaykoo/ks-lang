@@ -309,7 +309,6 @@ fn header_limit() {
 
 /// One connection, the way a server will use the parser: the same buffer and header list for every
 /// request, requests that arrive in pieces and several at once, and a close at the end.
-#[cfg(windows)]
 #[test]
 fn requests_over_a_loopback_connection() {
     let main = r#"
