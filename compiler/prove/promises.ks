@@ -159,7 +159,7 @@ fn promise(of: Str, name: Str) -> Option[Promise] {
         let op = if name == "shl" { Op.Shl } else if name == "shr" { Op.Shr } else if name == "bit_and" { Op.BitAnd } else { Op.Use }
         return if op == Op.Use { None } else { Some(Promise(effect: Effect.Unknown, measure: Measure.No, is_empty: false, op: op)) }
     }
-    let measure = if of == "List" || of == "Slice" || of == "SliceMut" || of == "Str" { Measure.Whole } else if of == "Bytes" || of == "String" { Measure.Inner } else if of == "Deque" { Measure.Count } else { Measure.No }
+    let measure = if of == "List" || of == "Slice" || of == "SliceMut" || of == "Str" { Measure.Whole } else if of == "Bytes" || of == "String" || of == "Table" { Measure.Inner } else if of == "Deque" { Measure.Count } else { Measure.No }
     if measure == Measure.No { return None }
     let is_text = of == "Str" || of == "String"
     var effect = if is_text { find(OF_TEXT[..], name) } else if of == "Deque" { find(OF_DEQUE[..], name) } else { find(OF_LIST[..], name) }

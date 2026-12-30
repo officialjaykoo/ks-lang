@@ -5,6 +5,7 @@ See [traits](../traits.md), [derive](../derive.md), [unsafe](../unsafe.md).
 ```text
 trait Clone: clone(self) -> Self  // has `x.clone()`: every `Copy` type, and a `type` or `enum` with `@derive(Clone)`
 trait Copy  // `let b = a` copies, and `a` stays usable. A `type` or `enum` is `Copy` with `@derive(Copy)`, if all its fields are; there is no `impl` for it. A variable for a `move` parameter still needs `move a` or `a.clone()`, unless it is a number, `bool`, `char` or `Simd`
+trait Id: index(self) -> usize  // the index of a `Table`: a `type` with one unsigned number and `@derive(Id)`; there is no `impl` for it. `use std.collections.Id` to name it in a bound
 trait Eq: eq(self, rhs: Self) -> bool  // == !=
 trait Ord: lt(self, rhs: Self) -> bool  // < <= > >=
 trait Hash: hash(self) -> u64  // can be a key

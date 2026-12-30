@@ -3,6 +3,7 @@
 use base.names
 use check.abilities.Answer
 use check.Checker
+use check.derived
 use check.heads.Fail
 use check.heads.Heads
 use check.heads.Sources
@@ -97,6 +98,7 @@ impl Checker {
             NodeKind.Index => {
                 let made = self.part_of_base(&h, s, f, node.a)?
                 if self.is_deque(h, self.ty(made)) { return self.deque_element(&h, s, f, node, made) }
+                if self.is_table(h, self.ty(made)) { return self.table_element(&h, s, f, node, made) }
                 var base = self.kept(&h, s, made)?
                 let item = h.pool.item(self.ty(base))
                 // An element of `Bytes` is one of the list in it.
@@ -130,6 +132,59 @@ impl Checker {
     fn is_deque(self, h: Heads, ty: u32) -> bool {
         let item = h.pool.item(ty)
         item.kind == Kind.Declared && item.a == self.std.deque
+    }
+
+    fn is_table(self, h: Heads, ty: u32) -> bool {
+        let item = h.pool.item(ty)
+        item.kind == Kind.Declared && item.a == self.std.table
+    }
+
+    // The list in a `Table`, whose elements and ranges are those of the table.
+    fn list_of_table(inout self, inout h: Heads, s: Sources, made: u32) -> Result[u32, Fail] {
+        let base = self.kept(&h, s, made)?
+        let node = self.body.node(base)
+        let list = h.field(s, node.ty, 0)?
+        Ok(self.add(Op.Field, base, 0, list, tree.Node(kind: NodeKind.Field, first: node.first, last: node.last, a: 0, b: 0)))
+    }
+
+    fn table_element(inout self, inout h: Heads, s: Sources, f: File, node: tree.Node, made: u32) -> Result[u32, Fail] {
+        let id = h.pool.list(h.pool.item(self.ty(made)))[checked 0]
+        let list = self.list_of_table(&h, s, made)?
+        let index = self.id_position(&h, s, f, node.b, id, 0)?
+        let of = self.element(h, list)
+        Ok(self.add(Op.Index, list, index, of, node))
+    }
+
+    // The `usize` in an id of the type `want`, which says where something is. `checked` is around the number then.
+    fn id_position(inout self, inout h: Heads, s: Sources, f: File, id: u32, want: u32, number: u32) -> Result[u32, Fail] {
+        let written = self.node(f, id)
+        let made = self.expr(&h, s, f, if written.kind == NodeKind.Checked { written.a } else { id }, want)?
+        let node = self.body.node(made)
+        if node.ty != want {
+            var e = BodyError.new(Wrong.IdType, written.first, written.last)
+            e.ty = want
+            e.ty2 = node.ty
+            e.number = number
+            return Err(self.fail(e))
+        }
+        let index = self.id_number(&h, s, made, tree.Node(kind: NodeKind.Field, first: node.first, last: node.last, a: 0, b: 0))?
+        if written.kind != NodeKind.Checked { return Ok(index) }
+        Ok(self.add(Op.Checked, index, 0, types.USIZE, tree.Node(kind: NodeKind.Checked, first: node.first, last: node.last, a: 0, b: 0)))
+    }
+
+    // The number in an id, as a `usize`.
+    pub fn id_number(inout self, inout h: Heads, s: Sources, made: u32, at: tree.Node) -> Result[u32, Fail] {
+        let ty = self.ty(made)
+        if types.is_param(h.pool.item(ty).kind) {
+            // Each instance is checked again, with the field.
+            h.ask_later(Question.Prints, ty)
+            return Ok(self.add(Op.Cast, made, 0, types.USIZE, at))
+        }
+        let of = if h.fields_of(s, ty)? == 1 { h.field(s, ty, 0)? } else { types.ERROR }
+        // The error is at the `@derive`.
+        if !derived.is_id_field(of) { return Err(Fail.Open) }
+        let number = self.add(Op.Field, made, 0, of, at)
+        Ok(if of == types.USIZE { number } else { self.add(Op.Cast, number, 0, types.USIZE, at) })
     }
 
     // A new value, kept for a method that changes it.
@@ -189,6 +244,7 @@ impl Checker {
         if base.kind == NodeKind.Name && names.is_primitive(base.a) && self.find_local(base.a).is_none() { return Err(self.wrong_name(Wrong.BuiltInArgs, node, base.a)) }
         let made = self.first_check(&h, s, f, node.a, NONE)?
         let ty = self.ty(made)
+        if self.is_table(h, ty) { return self.table_element(&h, s, f, node, made) }
         let of = self.element(h, made)
         let item = h.pool.item(ty)
         let is_list = item.kind == Kind.Declared && item.a == self.std.list
@@ -214,7 +270,13 @@ impl Checker {
 
     // `x[a..b]`
     pub fn slice(inout self, inout h: Heads, s: Sources, f: File, node: tree.Node) -> Result[u32, Fail] {
-        let made = self.first_check(&h, s, f, node.a, NONE)?
+        var made = self.first_check(&h, s, f, node.a, NONE)?
+        // What the bounds are.
+        var id = NONE
+        if self.is_table(h, self.ty(made)) {
+            id = h.pool.list(h.pool.item(self.ty(made)))[checked 0]
+            made = self.list_of_table(&h, s, made)?
+        }
         let ty = self.ty(made)
         let item = h.pool.item(ty)
         var (base, of) = (made, ty)
@@ -233,8 +295,8 @@ impl Checker {
         }
         var bounds = (NONE, NONE)
         let (first, last) = (f.tree.number(self.part, node.b), f.tree.number(self.part, node.b + 1))
-        if first != NONE { bounds.0 = self.position(&h, s, f, first, Wrong.BoundType, 0)? }
-        if last != NONE { bounds.1 = self.position(&h, s, f, last, Wrong.BoundType, 1)? }
+        if first != NONE { bounds.0 = if id == NONE { self.position(&h, s, f, first, Wrong.BoundType, 0)? } else { self.id_position(&h, s, f, first, id, 1)? } }
+        if last != NONE { bounds.1 = if id == NONE { self.position(&h, s, f, last, Wrong.BoundType, 1)? } else { self.id_position(&h, s, f, last, id, 2)? } }
         let start = self.push_extra(bounds.0)
         self.body.extra.push(bounds.1)
         Ok(self.add(Op.Slice, base, start, of, node))

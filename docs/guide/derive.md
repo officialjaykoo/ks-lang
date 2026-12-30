@@ -2,7 +2,7 @@
 
 Equality, order, hash, copy and formatting for your types.
 
-`@derive` can write `Eq`, `Ord`, `Hash`, `Show`, `Debug`, `Clone` and `Copy`. Type parameters get the bounds they need.
+`@derive` can write `Eq`, `Ord`, `Hash`, `Show`, `Debug`, `Clone` and `Copy`, and for a `type` with one unsigned number `Id`, which makes it the index of a `Table`: [ids](ids.md). Type parameters get the bounds they need.
 
 Without `Copy`, `let b = a` moves `a`, also for a type of plain numbers. `@derive(Copy)` lets it copy; all fields have to be `Copy` (E0063). It includes `Clone`, which gives `a.clone()` to a type that owns something. The text of `Debug` can change in a later version: do not parse it.
 

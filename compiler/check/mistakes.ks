@@ -68,6 +68,8 @@ pub enum Wrong {
     IndexType, // `ty`
     NoSlice, // `ty`
     BoundType, // `ty`; `number` is 0 for the start and 1 for the end
+    IdType, // `ty` is wanted and `ty2` found; `number` is 0 for an index, 1 for the start and 2 for the end of a range
+    IdField, // `ty`
     // Assignments.
     AssignsItself,
     AssignType, // as `Mismatch`

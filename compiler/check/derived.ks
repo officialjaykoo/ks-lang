@@ -16,6 +16,7 @@ use check.attributes
 use check.BodyState
 use check.Checker
 use check.decls.STD
+use check.exprs
 use check.exprs.is_lanes
 use check.lane_reports
 use check.heads
@@ -39,6 +40,11 @@ use parse.tree
 use parse.tree.NodeKind
 use parse.tree.NONE
 
+// Whether a number of this type can be in an id.
+pub fn is_id_field(ty: u32) -> bool {
+    ty == types.U8 || ty == types.U16 || ty == types.U32 || ty == types.U64 || ty == types.USIZE
+}
+
 fn string_type(inout h: Heads, row: u32) -> u32 {
     h.pool.start()
     h.pool.end(Kind.Declared, row)
@@ -47,13 +53,13 @@ fn string_type(inout h: Heads, row: u32) -> u32 {
 // What `hash` starts with.
 comptime let HASH: u64 = 0xCBF2_9CE4_8422_2325
 
-// The number of a trait, from `Eq` to `Clone`, whose method `item` a type has by `@derive` or as a tuple. Else `NONE`.
+// The number of a trait of `names.DERIVED` whose method `item` a type has by `@derive` or as a tuple. Else `NONE`.
 fn trait_of(inout h: Heads, s: Sources, item: u32) -> u32 {
     let method = h.pool.item(item)
     let row = h.decls.rows[checked method.a.to_usize()]
     if row.kind != NodeKind.Fn || row.owner == NONE || h.decls.module(row) != STD || h.decls.rows[checked row.owner.to_usize()].kind != NodeKind.Trait { return NONE }
     let lang = h.std_trait(row.owner)
-    if lang < names.EQ || lang > names.CLONE { return NONE }
+    if !names.is_derived(lang) { return NONE }
     let ty = h.pool.list(method)[checked 0]
     let kind = h.pool.item(ty).kind
     if kind != Kind.Declared && kind != Kind.Tuple { return NONE }
@@ -67,8 +73,15 @@ pub fn is_made(inout h: Heads, s: Sources, item: u32) -> bool {
     trait_of(&h, s, item) != NONE
 }
 
+// Whether it is `__id_from[I]` of std, whose body depends on the field of `I`.
+pub fn is_id_from(h: Heads, item: u32) -> bool {
+    let row = h.decls.rows[checked h.pool.item(item).a.to_usize()]
+    row.name == names.ID_FROM && h.decls.module(row) == STD
+}
+
 pub fn make(inout c: Checker, inout h: Heads, s: Sources, item: u32) -> Option[Body] {
-    let lang = trait_of(&h, s, item)
+    let is_new = is_id_from(h, item)
+    let lang = if is_new { names.ID } else { trait_of(&h, s, item) }
     let ty = h.pool.list(h.pool.item(item))[checked 0]
     // The `eq` of the fields alone has a second argument.
     let is_whole = h.pool.list(h.pool.item(item)).len() == 1
@@ -78,7 +91,7 @@ pub fn make(inout c: Checker, inout h: Heads, s: Sources, item: u32) -> Option[B
     let spot = h.spot(s, row)
     c.start(h, row, spot.which, spot.part)
     let at = if id == NONE { tree.Node(kind: NodeKind.Unit, first: NONE, last: NONE, a: 0, b: 0) } else { s.file(spot.which).tree.node(spot.part, id) }
-    let made = c.derived_body(&h, s, id, ty, lang, is_whole, at)
+    let made = if lang == names.ID { c.id_body(&h, s, ty, is_new, at) } else { c.derived_body(&h, s, id, ty, lang, is_whole, at) }
     match made {
         Ok(_) => {}
         Err(Fail.Open) => { c.is_open = true }
@@ -254,6 +267,33 @@ impl Checker {
             NONE
         }
         let _ = self.end_block(base, tail, self.body.result, at)
+        Ok(())
+    }
+
+    // The method `index` of an id, or `__id_from`, which makes the id `ty` of a number.
+    fn id_body(inout self, inout h: Heads, s: Sources, ty: u32, is_new: bool, at: tree.Node) -> Result[(), Fail] {
+        let is_type = h.decls.rows[checked h.pool.item(ty).a.to_usize()].kind == NodeKind.Type
+        let field = if is_type && h.fields_of(s, ty)? == 1 { h.field(s, ty, 0)? } else { types.ERROR }
+        if !is_id_field(field) {
+            var e = BodyError.new(Wrong.IdField, at.first, at.last)
+            e.ty = ty
+            return Err(self.fail(e))
+        }
+        let of = if is_new { types.USIZE } else { ty }
+        let _ = self.add_local(names.NO_NAME, of, 0)
+        self.body.params = 1
+        self.body.result = if is_new { ty } else { types.USIZE }
+        let given = self.whole(of, 0, at)
+        var made = NONE
+        if is_new {
+            let base = self.waiting.len()
+            self.waiting.push(if field == types.USIZE { given } else { self.add(Op.WrappingCast, given, 0, field, at) })
+            made = self.add(Op.Make, self.end_list(base), 0, ty, at)
+        } else {
+            made = self.id_number(&h, s, given, at)?
+        }
+        let base = self.waiting.len()
+        let _ = self.end_block(base, made, self.body.result, at)
         Ok(())
     }
 

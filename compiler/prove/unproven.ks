@@ -398,7 +398,7 @@ impl Words {
                 let ty = behind(p, type_after(p, m, u, local, steps[..i]))
                 if i == 0 && takes { text.push_str(all.name(p.nodes_of(u.body, u.inner).locals[checked (self.captures + number).to_usize()].name)) } else if p.kind(ty) != Kind.Declared || (i > 0 && steps[checked i - 1].0 == Step.Variant) {
                     text.write_format(f".{number}")
-                } else if is_std(p, ty, names.BYTES) || is_std(p, ty, names.STRING) {
+                } else if is_std(p, ty, names.BYTES) || is_std(p, ty, names.STRING) || is_std(p, ty, names.TABLE) {
                     // Std keeps these to itself.
                     continue
                 } else {

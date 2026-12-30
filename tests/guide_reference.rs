@@ -103,6 +103,8 @@ fn from_std() -> Entries {
         let text = read(file);
         // The `impl`, `trait` or `enum` the line is in, the bounds of the `impl`, and if all in it is public.
         let mut inside: Option<(String, String, bool)> = None;
+        // The types with bounds of their own, whose `impl` only says them again.
+        let mut bound: Vec<(String, String)> = Vec::new();
         for line in text.lines() {
             if line == "}" {
                 inside = None;
@@ -126,7 +128,10 @@ fn from_std() -> Entries {
                             }
                         }
                         Some(_) => {}
-                        None if !one_line => inside = Some((target.into(), bounds(generics), false)),
+                        None if !one_line => {
+                            let says = if bound.contains(&(target.into(), generics.into())) { String::new() } else { bounds(generics) };
+                            inside = Some((target.into(), says, false));
+                        }
                         None => {}
                     }
                 } else if let Some(name) = code.strip_prefix("pub trait ") {
@@ -139,7 +144,15 @@ fn from_std() -> Entries {
                     let name = format!("enum {}", name.trim_end_matches(['{', ' ']));
                     inside = Some((name, String::new(), true));
                 } else if let Some(name) = code.strip_prefix("pub type ") {
-                    out.insert((name.trim_end_matches(['{', ' ']).into(), String::new()));
+                    let mut name = name.trim_end_matches(['{', ' ']).to_string();
+                    if name.contains(": ") {
+                        let (first, generics) = name.split_at(name.find('[').unwrap());
+                        let params: Vec<&str> = generics.trim_matches(['[', ']']).split(", ").map(|p| p.split(':').next().unwrap()).collect();
+                        let without = format!("{first}[{}]", params.join(", "));
+                        bound.push((without.clone(), generics.into()));
+                        name = without;
+                    }
+                    out.insert((name, String::new()));
                 } else if let Some(sig) = code.strip_prefix("pub ").filter(|c| c.contains("fn "))
                     && !sig.contains("fn __")
                 {

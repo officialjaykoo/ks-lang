@@ -33,7 +33,7 @@ pub comptime let CONST: u32 = 42
 pub comptime let LAST_RESERVED: u32 = 49
 
 // And names that the parser looks for, and from `std` on the type checker.
-comptime let KNOWN: Array[Str, 381] = [
+comptime let KNOWN: Array[Str, 384] = [
     "_", "str", "mut", "Sendable", "Sync",
     "bool", "char", "i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize", "f32", "f64",
     "checked", "requires", "width", "grain", "reduce", "min", "max", "fast_math", "relaxed",
@@ -81,6 +81,7 @@ comptime let KNOWN: Array[Str, 381] = [
     "ListIntoIter", "MapIntoIter", "__sync_addr_of", "__thread_blocks",
     "__alloc", "__alloc_zeroed", "__realloc", "__dealloc",
     "position", "filter_map", "take_while", "step_by", "FilterMapAdapter", "TakeWhileAdapter", "StepByAdapter", "__iter_position", "__iter_min", "__iter_max",
+    "Id", "Table", "__id_from",
 ]
 
 // The methods that turn one number into another, behind them: each of these for `char` and the types from `i8` to `f64`.
@@ -92,8 +93,8 @@ pub comptime let TOL: u32 = 381
 // Std declares this C function on Windows only.
 pub comptime let ERRNO: u32 = 382
 pub comptime let POOL_SET_THREADS: u32 = 383
-pub comptime let FIRST_CAST: u32 = 431
-pub comptime let LAST_CAST: u32 = 490
+pub comptime let FIRST_CAST: u32 = 434
+pub comptime let LAST_CAST: u32 = 493
 pub comptime let UNDERSCORE: u32 = 50
 pub comptime let STR: u32 = 51
 pub comptime let MUT: u32 = 52
@@ -154,7 +155,7 @@ pub comptime let MUTEX_GUARD: u32 = 123
 pub comptime let READ_GUARD: u32 = 124
 pub comptime let WRITE_GUARD: u32 = 125
 pub comptime let SECOND_CLASS: u32 = 126
-// From `Eq` to `Copy` are the traits of `@derive`.
+// From `Eq` to `Copy` are the traits of `@derive`, and `Id`.
 pub comptime let EQ: u32 = 127
 pub comptime let ORD: u32 = 128
 pub comptime let HASH: u32 = 129
@@ -424,6 +425,9 @@ pub comptime let FILTER_MAP_ADAPTER: u32 = 425
 pub comptime let ITER_POSITION: u32 = 428
 pub comptime let ITER_MIN: u32 = 429
 pub comptime let ITER_MAX: u32 = 430
+pub comptime let ID: u32 = 431
+pub comptime let TABLE: u32 = 432
+pub comptime let ID_FROM: u32 = 433
 pub comptime let CHARS: u32 = 318
 pub comptime let LINES: u32 = 319
 pub comptime let SPLIT: u32 = 320
@@ -434,6 +438,13 @@ pub fn is_reserved(id: u32) -> bool {
 }
 
 // Whether this is a type like `i64`, whose name starts with a small letter.
+// The traits of `@derive` that give a type an impl. `Copy` gives it that of `Clone`.
+pub comptime let DERIVED: Array[u32, 7] = [EQ, ORD, HASH, SHOW, DEBUG, CLONE, ID]
+
+pub fn is_derived(id: u32) -> bool {
+    (id >= EQ && id <= CLONE) || id == ID
+}
+
 pub fn is_primitive(id: u32) -> bool {
     id >= BOOL && id <= F64
 }
@@ -678,6 +689,7 @@ fn test_names() {
     assert(names.name(OPTION) == "Option" && names.name(LIST) == "List" && names.name(ABORT) == "abort" && names.name(ARGS) == "args")
     assert(names.name(SOA) == "soa" && names.name(BYTES) == "Bytes" && names.name(AS_SLICE) == "as_slice" && names.name(ITER) == "iter" && names.name(PTR_OFFSET_USIZE) == "__ptr_offset_usize")
     assert(names.name(FIRST_CAST) == "to_char" && names.name(FIRST_CAST + CAST_TYPES) == "wrapping_to_char" && names.name(LAST_CAST) == "try_to_f64")
+    assert(names.name(ID) == "Id" && names.name(TABLE) == "Table" && names.name(ID_FROM) == "__id_from")
     assert(names.name(NULL) == "null" && names.name(OFFSET) == "offset" && names.name(MAP_ADAPTER) == "MapAdapter" && names.name(ITER_COLLECT) == "__iter_collect_list")
     assert(names.name(POSITION) == "position" && names.name(STEP_BY) == "step_by" && names.name(FILTER_MAP_ADAPTER) == "FilterMapAdapter" && names.name(ITER_MAX) == "__iter_max")
     assert(names.name(PUSH_STR) == "push_str" && names.name(HASH_METHOD) == "hash" && names.name(VARIANT_OF) == "__variant_of")

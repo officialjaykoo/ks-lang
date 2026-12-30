@@ -128,6 +128,7 @@ pub type StdRows {
     pub list: u32,
     pub bytes: u32,
     pub deque: u32,
+    pub table: u32,
     // The trait `Index`.
     pub index: u32,
 }
@@ -465,7 +466,7 @@ impl Checker {
             standing: (NONE, NONE),
             std: StdRows(
                 option: h.decls.std_item(names.OPTION), result: h.decls.std_item(names.RESULT), string: h.decls.std_item(names.STRING),
-                list: h.decls.std_item(names.LIST), bytes: h.decls.std_item(names.BYTES), deque: h.decls.std_item(names.DEQUE),
+                list: h.decls.std_item(names.LIST), bytes: h.decls.std_item(names.BYTES), deque: h.decls.std_item(names.DEQUE), table: h.decls.std_item(names.TABLE),
                 index: h.decls.std_item(names.INDEX),
             ),
         )

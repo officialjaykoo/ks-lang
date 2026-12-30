@@ -675,6 +675,15 @@ pub fn report(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Name
             text.push_str(if e.number == 0 { "slice start" } else { "slice end" })
             text.write_format(f" index must be `usize`, found `{ty}`")
         },
+        Wrong.IdType => {
+            text.push_str(["index", "slice start", "slice end"][checked e.number.to_usize()])
+            text.write_format(f" type mismatch: expected `{ty}`, found `{ty2}`")
+            hint.write_format(f"the index of a `Table[{ty}, ..]` is a `{ty}`, which `push` and `ids` give")
+        }
+        Wrong.IdField => {
+            code = Code.E0028
+            text.write_format(f"`{ty}` cannot be an `Id`: it needs to be a `type` with one field, a `u8`, `u16`, `u32`, `u64` or `usize`")
+        }
         Wrong.AssignsItself => {
             code = Code.E0054
             text.push_str("this assigns a value to itself")

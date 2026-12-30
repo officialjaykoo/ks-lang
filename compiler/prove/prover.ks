@@ -304,7 +304,7 @@ impl Prover {
             term = self.len_term(place.local, way)
         } else if p.kind(ty) == Kind.Declared {
             let of = p.checked_program.heads.pool.item(ty).a
-            if of == p.checked_program.heads.decls.std_item(names.BYTES) || of == p.checked_program.heads.decls.std_item(names.STRING) {
+            if of == p.checked_program.heads.decls.std_item(names.BYTES) || of == p.checked_program.heads.decls.std_item(names.TABLE) || of == p.checked_program.heads.decls.std_item(names.STRING) {
                 // The list in it.
                 way = self.t.step(way, 0)
                 term = self.len_term(place.local, way)

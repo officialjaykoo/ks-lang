@@ -67,7 +67,7 @@ pub comptime let OF_STD: u32 = 2
 // It is not seen.
 pub comptime let FAR: u32 = 3
 
-comptime let DERIVED: Str = "supported `@derive` traits on `type`/`enum` are `Eq`, `Ord`, `Hash`, `Show`, `Debug`, `Clone`"
+comptime let DERIVED: Str = "supported `@derive` traits on `type`/`enum` are `Eq`, `Ord`, `Hash`, `Show`, `Debug`, `Clone`, and `Id` on a `type` with one unsigned number"
 
 // What a `use` line brings in.
 @derive(Copy, Eq, Show)
@@ -292,7 +292,7 @@ impl Decls {
                     var found = if count == 0 { Some((ErrorKind.DerivesNothing, names.NO_NAME)) } else { None }
                     for k in 0..count {
                         let name = attributes.argument(m.file, part, attr, k)
-                        let is_known = name >= names.EQ && name <= names.COPY
+                        let is_known = names.is_derived(name) || name == names.COPY
                         if is_known && (decl.kind == NodeKind.Type || decl.kind == NodeKind.Enum) { continue }
                         found = Some((if is_known { ErrorKind.DerivesNoType } else { ErrorKind.DerivesUnknown }, name))
                         break
@@ -310,7 +310,8 @@ impl Decls {
     fn fail_derive(inout self, file: File, i: usize, first: usize, node: u32, kind: ErrorKind, name: u32) {
         // The message names the traits.
         var is_hidden = self.broken.contains(name)
-        for n in names.EQ..names.COPY + 1 { if self.broken.contains(n) { is_hidden = true } }
+        for n in names.DERIVED[..] { if self.broken.contains(n) { is_hidden = true } }
+        if self.broken.contains(names.COPY) { is_hidden = true }
         if !is_hidden || kind == ErrorKind.DerivesNoType {
             let row = (first + i).wrapping_to_u32()
             self.errors.push(DeclError(kind: kind, row: row, other: NONE, name: name, at: row, node: node))
@@ -847,7 +848,7 @@ impl Decls {
             }
             ErrorKind.DerivesUnknown => {
                 code = Code.E0028
-                text.write_format(f"unknown `@derive` trait `{name}` (supported: `Eq`, `Ord`, `Hash`, `Show`, `Debug`, `Clone`, `Copy`)")
+                text.write_format(f"unknown `@derive` trait `{name}` (supported: `Eq`, `Ord`, `Hash`, `Show`, `Debug`, `Clone`, `Copy`, `Id`)")
                 hint.push_str(if e.name == names.COPYABLE { "in KS-Lang this is `Clone`" } else { DERIVED })
             }
             ErrorKind.DerivesNoType => {

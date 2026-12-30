@@ -482,7 +482,7 @@ impl Heads {
                     State.Open => {
                         let _ = self.unsure.insert(row.name)
                         // Its impls may be wrong, and then nothing is said about bounds.
-                        if is_type(row.kind) { for name in names.EQ..names.CLONE + 1 { if self.derives(s, id, name) { self.all_declared = false } } }
+                        if is_type(row.kind) { for name in names.DERIVED[..] { if self.derives(s, id, name) { self.all_declared = false } } }
                     }
                     _ => {}
                 }
@@ -517,7 +517,7 @@ impl Heads {
             if !is_type(row.kind) || row.flags & decls.WRONG != 0 || !self.is_alone(s, id) { continue }
             let state = if self.is_whole(id) { self.state(id) } else { State.Open }
             if state != State.Wrong && state != State.Open { continue }
-            for name in names.EQ..names.CLONE + 1 {
+            for name in names.DERIVED[..] {
                 if !self.derives(s, id, name) && (name != names.CLONE || !self.derives(s, id, names.COPY)) { continue }
                 let of = self.decls.item(STD, name)
                 for member in of..of + 1 + self.spot(s, of).part.members {

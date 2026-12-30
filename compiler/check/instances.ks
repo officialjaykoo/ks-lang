@@ -280,11 +280,13 @@ pub fn body_of(inout c: Checker, inout h: Heads, s: Sources, item: u32) -> u32 {
 }
 
 fn new_body(inout c: Checker, inout h: Heads, s: Sources, item: u32) -> u32 {
-    match of_item(&h, s, item) {
-        Some(of) => return make(&c, &h, s, item, of.0, of.1),
-        None => {}
+    if !derived.is_id_from(h, item) {
+        match of_item(&h, s, item) {
+            Some(of) => return make(&c, &h, s, item, of.0, of.1),
+            None => {}
+        }
+        if !derived.is_made(&h, s, item) { return NONE }
     }
-    if !derived.is_made(&h, s, item) { return NONE }
     let (errors, of_heads) = (c.errors.len(), h.errors.len())
     let made = derived.make(&c, &h, s, item)
     // They were found in the check of the type.

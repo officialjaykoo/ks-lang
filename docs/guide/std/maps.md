@@ -1,10 +1,10 @@
-# `Map`, `Set`, `SortedMap`, `SortedSet`, `PriorityQueue` and `Deque`
+# `Map`, `Set`, `SortedMap`, `SortedSet`, `PriorityQueue`, `Deque` and `Table`
 
 The keys of a `Map` and the elements of a `Set` are `Hash + Eq`. The order in them is not fixed. With `String` keys, `get`, `contains_key`, `remove` and `contains` also take a `Str`.
 
 The hash of a key has a seed that changes with every run, so nobody can prepare keys that all fall into the same slots. With integer keys that your own program makes, `Map[TrustedKey[u64], V]` and `Set[TrustedKey[u64]]` leave the seed out; a lookup then takes about 2 to 7 % less time. Do not use it for keys from outside (a request, a file, a user): someone who picks the keys can make each operation as slow as a search through the whole map.
 
-`SortedMap` and `SortedSet` keep their keys in order (`Ord`: numbers, strings, tuples of these). Each operation takes O(log n) steps, so take them for the smallest and largest key, a range, or all in order, and `Map` for the rest. `PriorityQueue` only knows its smallest value, and that is faster than a `SortedSet`. For the largest first, put in the negative number or a type with its own `Ord`. These three and `Deque` are in `std.collections`: `use std.collections.SortedMap`.
+`SortedMap` and `SortedSet` keep their keys in order (`Ord`: numbers, strings, tuples of these). Each operation takes O(log n) steps, so take them for the smallest and largest key, a range, or all in order, and `Map` for the rest. `PriorityQueue` only knows its smallest value, and that is faster than a `SortedSet`. For the largest first, put in the negative number or a type with its own `Ord`. These three, `Deque` and `Table` are in `std.collections`: `use std.collections.SortedMap`.
 
 ```text
 Map[K, V]  // values by key
@@ -128,6 +128,20 @@ Deque[T]  // a list with two ends
     reserve(inout self, additional: usize)  // [G] makes room for that many more
     iter(self) -> DequeIter[T]  // gives `lent T`
     is Clone, Show, Debug, Index
+Table[I, T]  // a list whose index is an id, `t[checked id]`. `I` is a type with `@derive(Id)`
+    new() -> Table[I, T]  // empty
+    with_capacity(cap: usize) -> Table[I, T]  // [A] room for that many
+    push(inout self, move val: T) -> I  // [G] adds an element and returns its id
+    len(self) -> usize  // the number of elements
+    is_empty(self) -> bool  // `len() == 0`
+    get(self, id: I) -> Option[lent T]  // `None` out of range
+    ids(self) -> TableIds[I]  // the ids of all elements
+    iter(self) -> SliceIter[T]  // gives `lent T`
+    as_slice(self) -> Slice[T]  // all elements, with plain numbers
+    as_slice_mut(inout self) -> SliceMut[T]  // the same, to change them
+    truncate(inout self, len: usize)  // drops the elements behind the first `len`
+    clear(inout self)  // empties it, keeps the memory
+    is Clone, Debug
 ```
 
 ```ks

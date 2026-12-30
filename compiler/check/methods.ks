@@ -611,7 +611,7 @@ impl Checker {
     fn has_iter(self, h: Heads, item: types.Item) -> bool {
         if item.kind == Kind.Slice || item.kind == Kind.SliceMut { return true }
         if item.kind != Kind.Declared { return false }
-        if item.a == self.std.list || item.a == self.std.deque || item.a == self.std.bytes || item.a == self.std.string { return true }
+        if item.a == self.std.list || item.a == self.std.deque || item.a == self.std.table || item.a == self.std.bytes || item.a == self.std.string { return true }
         item.a == h.decls.std_item(names.MAP) || item.a == h.decls.std_item(names.SET)
     }
 

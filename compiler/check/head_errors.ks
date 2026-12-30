@@ -688,6 +688,8 @@ fn push_trait_hint(lang: u32, inout hint: String) {
         hint.push_str("a `type` or `enum` is `Copy` with `@derive(Copy)`, if all its parts are; pass a `Copy` value, or let the function take it by `move`")
     } else if lang == names.SIMD_ELEM {
         hint.push_str("only `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `f32` and `f64` are `SimdElem`")
+    } else if lang == names.ID {
+        hint.push_str("a `type` with one field, a `u8`, `u16`, `u32`, `u64` or `usize`, is an `Id` with `@derive(Id)`")
     }
 }
 

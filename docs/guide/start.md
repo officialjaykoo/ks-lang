@@ -24,7 +24,7 @@ This page is all you need to begin. Look up the rest when you need it.
 Each name works with `ksc doc`.
 
 - Fast input and output: `stdin`, `parsing`, `output`, `files`, `args`, `formatting`
-- Containers: `List`, `Map`, `Set`, `Deque`, `String`, `Str`, `Bytes`, `Array`, `Slice`, `tuples`, `sorting`
+- Containers: `List`, `Map`, `Set`, `Deque`, `Table`, `String`, `Str`, `Bytes`, `Array`, `Slice`, `tuples`, `sorting`
 - Functions as values, chains of `map` and `filter`: `closures`, `iterators`
 - Types: `structs`, `enums`, `match`, `methods`, `generics`, `traits`, `operators`, `derive`
 - Errors and cleaning up: `errors`, `Option`, `Result`, `drop`
@@ -56,6 +56,7 @@ The method and the layout of the data decide more than all else: each of these w
 | asks "is it in there?" often | `Set`, `Map`, not a loop | `maps` |
 | looks up in tables of 30 MB and more | `prefetch` some keys ahead | `large-tables` |
 | takes from the front | `Deque`, not `remove(0)` | `Deque` |
+| finds data by its number in a list | `Table[RowId, Row]`: a wrong kind of number is an error, same speed | `ids` |
 | sorts | `sort`; for long lists `sort_by_key` | `sorting` |
 | makes trees, many small nodes | a region | `trees` |
 | searches through a graph | levels, one bit for each node | `graph-search` |

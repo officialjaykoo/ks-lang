@@ -21,6 +21,7 @@ Goal: what Rust can do for real programs, with KS's own rules.
 | Generics, trait bounds, associated types | `fn f[T: Ord](x: T)`, a copy for each type |
 | Operator overloading | Operator traits of std |
 | `Box`, `Vec`, `VecDeque`, `String`, `HashMap`, `HashSet` | `Box`, `List`, `Deque`, `String` and `Str`, `Map`, `Set` |
+| `IndexVec` (the crate `index_vec`; rustc has its own) | `Table[I, T]`, whose index is a type with `@derive(Id)` |
 | `BTreeMap`, `BTreeSet`, `BinaryHeap` | `SortedMap`, `SortedSet`, `PriorityQueue`, which gives the smallest first |
 | `Drop` | `Drop`, and `defer`, `errdefer` |
 | `&[T]`, `&mut [T]` | `Slice[T]`, `SliceMut[T]` |
@@ -36,7 +37,7 @@ Goal: what Rust can do for real programs, with KS's own rules.
 | `std::fs`, `Path`, `Command`, `env` | `File`, `Path` for plain text, `Command`, and methods of `Io` |
 | `SystemTime`, crates `chrono` and `rand` | `DateTime` in UTC, `Random` |
 | `const fn`, const generics | `comptime` |
-| `#[derive]` | `@derive(Copy, Clone, Eq, Ord, Hash, Show, Debug)` |
+| `#[derive]` | `@derive(Copy, Clone, Eq, Ord, Hash, Show, Debug, Id)` |
 | `format!`, `Display`, `Debug` | `f"..."`, `Show`, `Debug` |
 | `#[test]`, doc comments | `@test`, `///` |
 | `std::simd`, `is_x86_feature_detected!` | `vector for`, `Simd[T, N]`, `Mask[T, N]`, `@multiversion(avx2, avx512)` |

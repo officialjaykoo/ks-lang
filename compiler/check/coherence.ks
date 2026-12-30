@@ -235,7 +235,7 @@ impl Coherence {
                     name = names.CLONE
                 }
                 // The rest of a wrong one is not there.
-                if name < names.EQ || name > names.CLONE { break }
+                if !names.is_derived(name) { break }
                 let imp = Impl(id: id, node: node, of: h.decls.item(STD, name), head: id)
                 if twin != NONE {
                     if h.impls.of_trait(imp.of, twin) == NONE {
@@ -341,7 +341,7 @@ impl Coherence {
         let is_foreign = !impls.is_row(imp.head) || h.decls.distance(module, h.decls.module(h.decls.rows[checked imp.head.to_usize()])) != decls.OWN
         if is_foreign && h.decls.distance(module, of_module) != decls.OWN { return self.fail(&h, imp, ErrorKind.Orphan, NONE) }
         let lang = h.lang(s, imp.of).0
-        if lang == names.COPY || lang == names.SIMD_ELEM { return self.fail(&h, imp, ErrorKind.BuiltIn, NONE) }
+        if lang == names.COPY || lang == names.SIMD_ELEM || lang == names.ID { return self.fail(&h, imp, ErrorKind.BuiltIn, NONE) }
         let is_marker = lang == names.SENDABLE || lang == names.SYNC
         if is_unsafe != is_marker { return self.fail(&h, imp, if is_marker { ErrorKind.Marker } else { ErrorKind.Unsafe }, names.SENDABLE) }
         if !covers(h, s, file, at, imp.head) { return self.fail(&h, imp, if is_marker { ErrorKind.MarkerCovers } else { ErrorKind.Covers }, NONE) }
@@ -588,7 +588,7 @@ fn report(h: Heads, e: ImplError, s: Sources, all: Names) -> Report {
         }
         ErrorKind.BuiltIn => {
             text.write_format(f"`{trait_name}` cannot be implemented: the compiler knows which types have it")
-            hint.push_str("remove the `impl`; use the trait only as a bound, as in `[T: Copy]`")
+            hint.push_str(if trait_name == "Id" { "remove the `impl`, and write `@derive(Id)` in front of the type" } else { "remove the `impl`; use the trait only as a bound, as in `[T: Copy]`" })
         }
         ErrorKind.Marker => {
             code = Code.E0031
