@@ -319,7 +319,7 @@ def suite(names):
     if unknown:
         print("no such test file: " + " ".join(unknown))
         return False
-    env = dict(ENV, CARGO_BIN_EXE_ksc=KS, CARGO_MANIFEST_DIR=os.path.dirname(TESTS), CARGO_TARGET_TMPDIR=os.path.join(folder, "tmp"))
+    env = dict(ENV, CARGO_BIN_EXE_ksc=KS, CARGO_MANIFEST_DIR=os.path.dirname(TESTS), CARGO_TARGET_TMPDIR=os.path.join(folder, "tmp"), CARGO=shutil.which("cargo") or "cargo")
     env.setdefault("RUST_TEST_THREADS", "2")
 
     def run(name):

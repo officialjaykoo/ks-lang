@@ -166,7 +166,7 @@ Sigma is KS/Rust-safe; above 5% a row is marked noisy. Bold: below 1.0×, or mor
 
 **Tasks and HTTP on Windows (`bench/tasks/run.py`, 11 rounds, 6 threads unless said otherwise), x-times Rayon or Tokio:** scaling 1.13× (1t), 1.08× (2t), 1.09× (4t), 1.11×; fork-join 1.05× (1t, noisy), 7.50× (noisy); mixed 1.12×; channel-many 5.29× (noisy); channel-pairs 6.15×; tasks-start 6.81×; tasks-sleep 2.26×; tasks-nap 2.30× (noisy); arc-shared 1.59× (noisy); arc-own 1.13× (1t), 1.14× (noisy). HTTP, requests per second: **1 connection 0.88×** (noisy), 64 connections 1.53× (noisy), 512 connections 2.81× (noisy), 64 with a pipeline of 16 1.16× (noisy). The p99 latency with 64 connections is worse than Tokio's: 1966 against 705 µs.
 
-With 1 connection KS stays at about 61,000 requests per second and Tokio varies between 64,000 and 70,000. The cause was not found.
+**1 connection, cause found (2026-12-31): 0.89× before and 0.95× to 0.97× after.** A worker without work looks for some for a few microseconds before it sleeps. With one connection the next request always comes later than that, and the search only delayed the sleep. Now a worker whose last 64 searches found nothing makes them short, but for one in 64. In the last run (11 rounds): 1 connection 0.95×, 64 connections 1.36× (noisy), 512 connections 2.36× (noisy), 64 with a pipeline of 16 1.10×. Against the same server before the change: 1 connection 1.11×, 64 1.04×, 512 1.16× (noisy). *Ruled out:* the time limits of the streams (0.90× without them), and a longer search (0.83×). On Linux it was not measured.
 
 ### HTTP on Linux
 

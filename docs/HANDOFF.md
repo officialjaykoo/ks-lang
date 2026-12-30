@@ -26,7 +26,7 @@ x-times Rust-safe if nothing else is said. Causes and what was ruled out: `docs/
 | `thread-contention`, 6 threads; on 4 E-cores | 0.962x, noisy; 0.960x |
 | `par-sort` on 4 E-cores | 0.997x, within the noise |
 | `channel`, 1 thread | 0.993x |
-| HTTP on Windows, 1 connection | 0.88x Tokio, noisy |
+| HTTP on Windows, 1 connection | 0.95x Tokio |
 | HTTP on Linux, 512 connections | 0.93x Tokio, cause known |
 
 ## What comes next

@@ -60,6 +60,7 @@
 // 2560 its jobs: how many were taken by others                       2624  how many were put in
 // 2688 the scope of the job that it runs     2696  how many scopes of loops it has open
 // 2704 1 if there was a job since it slept   2712 how many loops and groups it has open
+// 2720 how often in a row it looked for a task and found none
 // 2752  its jobs, 24 bytes each      101056  its scopes
 
 
@@ -673,7 +674,11 @@ fn __worker_find(s: usize, w: usize, done: usize) -> usize {
                 looks = true
             }
             if looks {
-                for round in 0u32..8u32 {
+                // Where one side of a conversation waits for the other, nothing comes in that short time, and the
+                // search only makes the worker sleep later. Then it is short, but for one in 64.
+                let misses = __word(w + 2720usize)
+                let first = if misses < 64usize || misses % 64usize == 0usize { 0u32 } else { 7u32 }
+                for round in first..8u32 {
                     t = __worker_steal(s, w, round == 7u32)
                     if t != 0usize || __worker_called(s, done) {
                         break
@@ -688,6 +693,7 @@ fn __worker_find(s: usize, w: usize, done: usize) -> usize {
                     }
                     __channel_pause(round)
                 }
+                __set_word(w + 2720usize, if t != 0usize { 0usize } else { misses + 1usize })
             }
         }
         if looks {
