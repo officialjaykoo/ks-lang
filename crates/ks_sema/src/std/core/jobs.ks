@@ -2,7 +2,8 @@
 //
 // A loop is split in two as long as others may take the second half, after Rayon and "Lazy Binary
 // Splitting" (Tzannes et al.): the halves lie on the stack of the thread that splits, and each worker
-// has a deque of them (Chase and Lev). The workers are those of `std/core/tasks.ks`. The thread that starts
+// has a deque of them (Chase and Lev). A part of a loop without `reduce` that runs is split again as soon
+// as a thread has no work, down to a 16th of it. The workers are those of `std/core/tasks.ks`. The thread that starts
 // a loop is one of them until the loop ends.
 //
 // A thread that waits for a loop or a group may only help with jobs inside it: the code around the wait
@@ -199,14 +200,26 @@ fn __jobs_help(s: usize, w: usize, done: usize, within: usize) {
     while __atomic_load[u32](done, 1i32) == 0u32 {
         let job = __job_find(s, w, within)
         if job.kind != 0usize {
+            if step > 1u32 {
+                let _ = __atomic_fetch_sub[u32](s + 640usize, 1u32, 0i32)
+            }
             __job_run(s, w, job)
             step = 0u32
-        } else if step < 64u32 {
+            continue
+        }
+        if step == 1u32 {
+            // Those that work split their parts for this thread too.
+            let _ = __atomic_fetch_add[u32](s + 640usize, 1u32, 0i32)
+        }
+        if step < 64u32 {
             __channel_pause(1u32)
             step += 1u32
         } else {
             __thread_yield()
         }
+    }
+    if step > 1u32 {
+        let _ = __atomic_fetch_sub[u32](s + 640usize, 1u32, 0i32)
     }
 }
 
@@ -280,13 +293,25 @@ fn __par_for(start: usize, end: usize, grain: usize, code: usize, env: usize) {
     let _ = __call_c(code, start, end, env, 0usize, 0usize, 0usize, 0usize, 0usize)
 }
 
-fn __par_split(s: usize, w: usize, start: usize, end: usize, least: usize, budget: i64, code: usize, env: usize) {
+fn __par_split(s: usize, w: usize, start: usize, end: usize, smallest: usize, budget: i64, code: usize, env: usize) {
     var lo = start
+    var least = smallest
     var splits = budget
+    var is_split = true
     while end.wrapping_sub(lo) > least {
         if splits <= 0i64 {
+            if is_split {
+                // What is left runs in pieces, with a look at the others after each: one iteration can take as long as a thousand others.
+                is_split = false
+                let piece = end.wrapping_sub(lo) / 16usize
+                if piece > least {
+                    least = piece
+                }
+            }
             if __atomic_load[u32](s + 640usize, 0i32) == 0u32 {
-                break
+                let _ = __call_c(code, lo, lo.wrapping_add(least), env, 0usize, 0usize, 0usize, 0usize, 0usize)
+                lo = lo.wrapping_add(least)
+                continue
             }
             splits = __word(s + 16usize).wrapping_to_i64()
         }

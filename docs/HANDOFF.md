@@ -2,7 +2,7 @@
 
 The one page about where KS-Lang stands. It is overwritten when that changes and does not grow: what was done, and why, is in the messages of the commits.
 
-Status: 2026-12-30.
+Status: 2026-12-31.
 
 ## What there is
 
@@ -21,8 +21,7 @@ x-times Rust-safe if nothing else is said. Causes and what was ruled out: `docs/
 
 | Where | Now |
 |---|---|
-| `struct-buffers`, 6 threads | 0.718x, a regression of the scheduler in KS; cause not found |
-| `mandelbrot`, 6 threads | 0.823x, noisy |
+| `mandelbrot`, 6 threads | 0.96x |
 | `arc-contention`, 6 threads; on 4 E-cores | 0.931x, noisy; 0.981x, noisy |
 | `thread-contention`, 6 threads; on 4 E-cores | 0.962x, noisy; 0.960x |
 | `par-sort` on 4 E-cores | 0.997x, within the noise |
