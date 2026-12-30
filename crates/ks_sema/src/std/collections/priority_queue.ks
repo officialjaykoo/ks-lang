@@ -92,15 +92,31 @@ impl[T: Ord] PriorityQueue[T] {
                 break
             }
             var least = from
+            if from + 3usize < n && __ty_is_copy[T]() && __mem_size_of[T]() <= 8usize {
+                // The four are read once, and what is less goes on in a register: nothing waits for a second read of the same value.
+                let (x, y) = (__ptr_read[T](p, from), __ptr_read[T](p, from + 1usize))
+                let (z, w) = (__ptr_read[T](p, from + 2usize), __ptr_read[T](p, from + 3usize))
+                let (second, fourth) = (y < x, w < z)
+                let a = if second { y } else { x }
+                let b = if fourth { w } else { z }
+                let is_right = b < a
+                let left = from + second.to_u8().to_usize()
+                let right = from + 2usize + fourth.to_u8().to_usize()
+                __ptr_write[T](p, i, if is_right { b } else { a })
+                i = if is_right { right } else { left }
+                continue
+            }
             if from + 3usize < n {
-                let a = if __place_at[T](p, from + 1usize) < __place_at[T](p, from) { from + 1usize } else { from }
-                let b = if __place_at[T](p, from + 3usize) < __place_at[T](p, from + 2usize) { from + 3usize } else { from + 2usize }
-                least = if __place_at[T](p, b) < __place_at[T](p, a) { b } else { a }
+                let a = from + (__place_at[T](p, from + 1usize) < __place_at[T](p, from)).to_u8().to_usize()
+                let b = from + 2usize + (__place_at[T](p, from + 3usize) < __place_at[T](p, from + 2usize)).to_u8().to_usize()
+                least = a + (b - a) * (__place_at[T](p, b) < __place_at[T](p, a)).to_u8().to_usize()
             } else {
-                for k in from + 1usize..n {
-                    if __place_at[T](p, k) < __place_at[T](p, least) {
-                        least = k
-                    }
+                // Not a loop: that would become one for vectors, for two rounds at most.
+                if from + 1usize < n {
+                    least = from + (__place_at[T](p, from + 1usize) < __place_at[T](p, from)).to_u8().to_usize()
+                }
+                if from + 2usize < n && __place_at[T](p, from + 2usize) < __place_at[T](p, least) {
+                    least = from + 2usize
                 }
             }
             __ptr_copy_nonoverlapping[T](__ptr_offset[T](p, least), __ptr_offset[T](p, i), 1usize)
