@@ -253,7 +253,8 @@ impl Heads {
     fn count_params(self, file: File, at: Spot, row: u32) -> (u32, u32) {
         let (from, count) = file.tree.inside(at.part, at.decl)
         var hidden = 0u32
-        for p in 0..count { if self.is_io(file, at.part, file.tree.node(at.part, file.tree.number(at.part, from + p)), row) { hidden += 1 } }
+        // Inside of the head of an impl are type arguments, and no parameters.
+        for p in 0..if at.decl.kind == NodeKind.Impl { 0u32 } else { count } { if self.is_io(file, at.part, file.tree.node(at.part, file.tree.number(at.part, from + p)), row) { hidden += 1 } }
         (self.param_count(file, at.part, at.decl), hidden)
     }
 

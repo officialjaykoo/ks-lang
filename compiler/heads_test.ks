@@ -86,3 +86,22 @@ fn copies_and_drops() {
     // All of them were made with `All`.
     assert(heads.pool.len() == count)
 }
+
+// With so many rows, what is known of each is noted first. An impl has type arguments where a function has parameters.
+@test
+fn many_rows() {
+    var all = Names.new()
+    var many = "pub type E { a: i64 }\n".to_string()
+    for i in 0..1000 { many.write_format(f"fn g{i}(x: i64) -> i64 {{ x }}\n") }
+    var modules = List[loader.Module].new()
+    modules.push(loader.Module(name: "far".to_string(), path: "far.ks".to_string(), file: files.parse_file(move many, &all), uses: List.new()))
+    // The name `last` has a number above that of all nodes in its file.
+    let text = "type P[T] { a: T }\nimpl P[last.E] { fn go(self) {} }\n"
+    modules.push(loader.Module(name: "m".to_string(), path: "m.ks".to_string(), file: files.parse_file(text.to_string(), &all), uses: List.new()))
+    let program = Program(modules: modules, errors: List.new())
+    let sources = Sources(std: List.new(), program: program)
+    var heads = Heads.new(decls.enter(List.new(), sources.program))
+    heads.start(sources, all)
+    // `E` and all functions of the first file, and `P` in front of the impl.
+    assert(heads.own_params(sources, 1002) == (0, 0))
+}
