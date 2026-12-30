@@ -249,7 +249,7 @@ impl Checker {
     }
 
     // `.as_str()` of a `String`, or `.as_slice()` of a `List` or `Bytes`.
-    fn view(inout self, inout h: Heads, s: Sources, made: u32, row: u32, of: u32, range: tree.Node) -> Result[u32, Fail] {
+    pub fn view(inout self, inout h: Heads, s: Sources, made: u32, row: u32, of: u32, range: tree.Node) -> Result[u32, Fail] {
         let node = self.body.node(made)
         let at = tree.Node(kind: NodeKind.Call, first: node.first, last: node.last, a: 0, b: 0)
         if self.has_columns(h, s, node.ty) {

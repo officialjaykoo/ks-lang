@@ -1,3 +1,5 @@
+// Programs that this compiler gets right, and the one of Rust does not: it rejects them, or makes slow code.
+
 // Masks with more lanes than a vector has bytes, which go from block to block: `ks-wide-masks` in `crates/ks_codegen/cpp/base_cases.cpp`.
 
 fn mix(x: i64) -> i64 { (x * 2654435761) >> 7 }
@@ -105,4 +107,28 @@ fn wide_masks_go_from_block_to_block() {
         slow_i16_32(xs[..], ys[..], &b, &q, flips)
         assert(a[..] == b[..] && p[..] == q[..])
     }
+}
+
+fn next(inout n: usize) -> usize {
+    n += 1
+    n - 1
+}
+
+@test
+fn loops_go_through_a_list_behind_a_checked_index() {
+    var rows = List[List[i64]].new()
+    var pairs = List[List[(i64, String)]].new()
+    for i in 0..3 {
+        rows.push(List.filled(4, i))
+        var one = List[(i64, String)].new()
+        one.push((i, "ab".to_string()))
+        pairs.push(move one)
+    }
+    var (n, sum) = (1usize, 0)
+    // The index is read once.
+    for r in rows[checked next(&n)] { sum += r }
+    assert(sum == 4 && n == 2)
+    for r in rows[checked n % 3] { sum += r }
+    for (k, text) in pairs[checked n] { sum += k * text.byte_len().wrapping_to_i64() }
+    assert(sum == 16)
 }

@@ -187,6 +187,14 @@ impl Checker {
         let made = self.expr(&h, s, f, value, NONE)?
         let ty = self.ty(made)
         if self.is_place(made) && self.is_list(h, ty) {
+            if self.has_made_index(made) && !self.has_columns(h, s, ty) {
+                let of = h.pool.of_type(Kind.Slice, h.pool.list(h.pool.item(ty))[checked 0])
+                let base = self.view(&h, s, made, self.std.list, of, at)?
+                let bounds = self.push_extra(NONE)
+                self.body.extra.push(NONE)
+                let whole = self.add(Op.Slice, base, bounds, of, at)
+                return self.for_view(&h, s, f, node, at, names_of, whole)
+            }
             if !self.is_from_call(made) {
                 if !names_of.is_tuple { return self.for_place(&h, s, f, node, at, names_of, made, true, columns.READS) }
             } else if !self.has_columns(h, s, ty) || h.is_copy(s, h.pool.list(h.pool.item(ty))[checked 0]) == Answer.Yes {
@@ -204,6 +212,21 @@ impl Checker {
     fn is_list(self, h: Heads, ty: u32) -> bool {
         let item = h.pool.item(ty)
         item.kind == Kind.Declared && item.a == self.std.list
+    }
+
+    // Whether a place goes through an index that is more than a variable or a number, as in `rows[checked i]`. The loop reads it once, as in
+    // `rows[checked i][..]`: it would be another number for the prover in each round.
+    fn has_made_index(self, id: u32) -> bool {
+        if self.is_from_call(id) { return false }
+        var node = self.body.node(id)
+        while node.op == Op.Field || node.op == Op.Index || node.op == Op.Deref {
+            if node.op == Op.Index {
+                let index = self.body.node(node.b).op
+                if index != Op.Local && index != Op.Value { return true }
+            }
+            node = self.body.node(node.a)
+        }
+        false
     }
 
     // Whether a place starts at what a call returned.
