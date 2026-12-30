@@ -40,7 +40,7 @@ FOR_ARM = os.path.join(BUILD, "ksc-ks-arm.o")
 # From nothing to a compiler that can build this folder: the Rust compiler builds the first commit, which is the last one that it has to be able to
 # build, and the compiler of each commit builds the next one. The last one takes std from a folder (`KSC_STD`). If `compiler/` or std uses something
 # that the last one here does not know, add the commit that brought it.
-STEPS = ("727c688fb1ad9cb7c9a3d145665ad7c372f19680",)
+STEPS = ("727c688fb1ad9cb7c9a3d145665ad7c372f19680", "c2f71cf6321c12ce9f20b77d143c22fff6478d3f")
 BEFORE = os.environ.get("KSC_BEFORE", os.path.join(BUILD, "ksc-ks-before" + EXE))
 STD = os.path.join(ROOT, "crates", "ks_sema", "src", "std")
 KS = os.environ.get("KSC_KS", os.path.join(BUILD, "ksc-ks" + EXE))
@@ -272,12 +272,23 @@ def build():
 CRATES = re.compile(r"\bks_(syntax|sema|mir|codegen)::")
 
 
+# What can have a `"` in it that starts no string, and whole strings.
+QUOTED = re.compile(r"//[^\n]*|/\*.*?\*/|\br(#*)\".*?\"\1|\"(?:\\.|[^\"\\])*\"|'(?:\\[^\n']+|[^\\'\n])'", re.S)
+
+
+def in_string(text):
+    """Whether a string is open at the end: the KS programs in the tests have lines that look like Rust items."""
+    return '"' in QUOTED.sub("", text)
+
+
 def without_crates(text):
     """A test file without the functions that call the crates or a function that does, and how many tests that are. All others keep their lines."""
     parts, held = [], ""
     for part in re.split(r"(?<=\n)(?=(?:///|//!|#!?\[|(?:pub )?(?:fn|const|static|use|struct|enum|impl|type|mod|macro_rules!) ))", text):
         held += part
-        if any(line.strip() and not line.startswith(("//", "#[", "#!")) for line in part.split("\n")):
+        if in_string(held):
+            continue
+        if any(line.strip() and not line.startswith(("//", "#[", "#!")) for line in held.split("\n")):
             parts.append(held)
             held = ""
     names = [(re.search(r"^(?:pub )?(?:fn|const|static|struct|enum|type) (\w+)", part, re.M) or [None, None])[1] for part in parts]
@@ -325,7 +336,7 @@ def suite(names):
         # `smoke` is a command of the Rust compiler only.
         done = subprocess.run([exe, *filter(None, [os.environ.get("ONLY")]), "--skip", "smoke_builds_links_and_runs"], capture_output=True, env=env, cwd=os.path.dirname(TESTS))
         text = done.stdout.decode("utf-8", "replace")
-        summary = "".join(re.findall(r"test result: (.*?); \d+ ignored", text)) + "".join(re.findall(r"; (finished in .*)", text))
+        summary = "".join(re.findall(r"test result: (.*?); \d+ ignored", text)) + "".join(re.findall(r"(; finished in .*)", text))
         summary += f"; {left_out} left out" if left_out else ""
         failed = "" if done.returncode == 0 else "\n" + text.partition("failures:")[2][:6000] + done.stderr.decode("utf-8", "replace")[-1000:]
         return name, done.returncode == 0, summary + failed

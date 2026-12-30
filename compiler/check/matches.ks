@@ -90,7 +90,22 @@ impl Checker {
         for id in self.waiting[checked base..] { self.body.extra.push(id) }
         self.waiting.truncate(base)
         self.check_covered(&h, s, node, ty, arms)?
+        if ty == types.BOOL && count == 2 {
+            let (first, second) = (self.body.node(self.body.number(arms + 1)), self.op(self.body.number(arms + 3)))
+            if first.op == Op.BoolPattern && (second == Op.BoolPattern || second == Op.AnyPattern) { return Ok(self.if_of(value, first.a != 0, arms, result, node)) }
+        }
         Ok(self.add(Op.Match, value, arms, result, node))
+    }
+
+    // A `match` on a `bool` is an `if`: `vector for` and the prover know only that. `is_yes` is whether the first arm is the one for `true`.
+    fn if_of(inout self, value: u32, is_yes: bool, arms: u32, ty: u32, node: tree.Node) -> u32 {
+        let (first, second) = (self.body.number(arms + 2), self.body.number(arms + 4))
+        let (yes, no) = if is_yes { (first, second) } else { (second, first) }
+        let of = self.body.node(yes)
+        let block = self.end_block(self.waiting.len(), yes, of.ty, tree.Node(kind: NodeKind.ValueBlock, first: of.first, last: of.last, a: 0, b: 0))
+        let start = self.push_extra(block)
+        self.body.extra.push(no)
+        self.add(Op.If, value, start, ty, node)
     }
 
     // The parts of the value belong to the patterns that wait from `base` on, each with the expression of its arm. `false` if one has an
@@ -139,8 +154,20 @@ impl Checker {
     // Checks the arms, whose patterns and expressions wait then. Gives the type of all of it.
     fn arms(inout self, inout h: Heads, s: Sources, f: File, node: tree.Node, ty: u32, want: u32, state: u32) -> Result[u32, Fail] {
         var (result, failed) = (want, false)
-        for i in 0..f.tree.number(self.part, node.b) {
+        let count = f.tree.number(self.part, node.b)
+        for i in 0..count {
             let arm = self.node(f, f.tree.number(self.part, node.b + 1 + i))
+            // The first arm that has a type says which one the arms in front of it need.
+            if result == NONE && self.is_untyped(f, arm.b) {
+                for k in i + 1..count {
+                    let other = self.node(f, f.tree.number(self.part, node.b + 1 + k))
+                    if self.is_untyped(f, other.b) { continue }
+                    let found = self.value_type(&h, s, f, other.b, Some((other.a, ty)))?
+                    if found == NONE { continue }
+                    if self.can_be(h, f, arm.b, found) { result = found }
+                    break
+                }
+            }
             let names_from = self.waiting.len()
             let twice = self.name_twice(f, arm.a, names_from)
             self.waiting.truncate(names_from)
@@ -218,7 +245,7 @@ impl Checker {
     }
 
     // The pattern `id` for a value of type `ty`. `state` is that of the variables whose types are not `Copy`.
-    fn pattern(inout self, inout h: Heads, s: Sources, f: File, id: u32, ty: u32, state: u32) -> Result[u32, Fail] {
+    pub fn pattern(inout self, inout h: Heads, s: Sources, f: File, id: u32, ty: u32, state: u32) -> Result[u32, Fail] {
         let node = self.node(f, id)
         match node.kind {
             NodeKind.AnyPattern => Ok(self.add(Op.AnyPattern, 0, 0, ty, node)),

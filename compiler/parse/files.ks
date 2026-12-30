@@ -119,7 +119,7 @@ impl File {
     }
 
     // The token of the text in front that a token is in or is, and whether it is in an f-string.
-    fn outer(self, part: Part, token: u32) -> (u32, bool) {
+    pub fn outer(self, part: Part, token: u32) -> (u32, bool) {
         if token & (INNER | PIECE) == PIECE { return self.outer(part, self.tree.node(part, token & (PIECE - 1)).first) }
         if token & INNER == 0 { return (token, false) }
         var head = inner_index(part, token)

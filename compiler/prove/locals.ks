@@ -270,8 +270,6 @@ impl Locals {
                 let place = m.place(u, ins.b)
                 self.lent.push((ins.a, ins.b))
                 if self.ways[checked place.path.to_usize()].whole == NONE { let _ = self.mark(ins.a, IS_FAR) }
-                // Another pointer can lead there too.
-                if goes_through_pointer(p, m, u, place.path, self.types[checked place.local.to_usize()]) { let _ = self.mark(ins.a, IS_SHARED) }
             }
             if ins.op != Op.Address { continue }
             let (to, place) = (m.place(u, ins.a), m.place(u, ins.b))
@@ -526,16 +524,6 @@ impl Locals {
 }
 
 // Whether the path, which starts at a value of the type, goes through a raw pointer.
-fn goes_through_pointer(p: Program, m: Lists, u: Unit, path: u32, ty: u32) -> bool {
-    var at = path
-    while at != 0 {
-        let of = m.path(u, at)
-        if of.step == Step.Deref && p.kind(type_behind(p, m, u, of.before, ty)) == Kind.Ptr { return true }
-        at = of.before
-    }
-    false
-}
-
 // The type behind a path that starts at a value of type `ty`.
 pub fn type_behind(p: Program, m: Lists, u: Unit, path: u32, ty: u32) -> u32 {
     let of = m.path(u, path)

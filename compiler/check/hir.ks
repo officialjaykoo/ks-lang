@@ -131,6 +131,11 @@ pub comptime let IS_CAPTURED: u32 = 16
 pub comptime let IS_COPIED: u32 = 32
 // A closure that runs once, as a thread, took it. It is not `IS_CAPTURED` but like a variable of the closure, which it may give away, or else drops.
 pub comptime let IS_GIVEN: u32 = 64
+// In a `vector for`: a number that is the same in all lanes, or one more in each lane than in the one before it. An index can be made of it.
+pub comptime let IS_SAME: u32 = 128
+pub comptime let IS_STRIDE: u32 = 256
+// Such a one is `i - offset`, which may be below 0 in a lane that is out.
+pub comptime let IS_BELOW: u32 = 512
 
 @derive(Copy)
 pub type Local {

@@ -99,16 +99,36 @@ impl Checker {
 
     // The type of an expression, or `ERROR` if it has an error, which nobody hears of. Nothing else is left of the check.
     pub fn type_of(inout self, inout h: Heads, s: Sources, f: File, id: u32) -> Result[u32, Fail] {
+        Ok(self.look_at(&h, s, f, id, None)?.0)
+    }
+
+    // The same, but `NONE` with an error or if control never gets behind it. `arm` is a pattern and the type of what it is for, if the
+    // expression belongs to an arm.
+    pub fn value_type(inout self, inout h: Heads, s: Sources, f: File, id: u32, arm: Option[(u32, u32)]) -> Result[u32, Fail] {
+        let (ty, ends) = self.look_at(&h, s, f, id, arm)?
+        Ok(if ends || ty == types.ERROR { NONE } else { ty })
+    }
+
+    fn look_at(inout self, inout h: Heads, s: Sources, f: File, id: u32, arm: Option[(u32, u32)]) -> Result[(u32, bool), Fail] {
         let (at, flags, is_open, count) = (self.counts(), self.flags, self.is_open, h.error_count())
         let pending = self.pending
         self.flags |= check.IN_PEEK
         self.is_open = false
         let used_broken = self.uses_broken
         let point = self.point(h)
-        let r = self.expr(&h, s, f, id, NONE)
-        let ty = match r {
-            Ok(made) => self.ty(made),
-            Err(_) => types.ERROR,
+        let scope = self.scope()
+        let found = match arm {
+            Some(of) => self.pattern(&h, s, f, of.0, of.1, 0),
+            None => Ok(NONE),
+        }
+        let r = match found {
+            Ok(_) => self.expr(&h, s, f, id, NONE),
+            Err(e) => Err(e),
+        }
+        self.leave(scope)
+        let (ty, ends) = match r {
+            Ok(made) => (self.ty(made), self.ends[checked made.to_usize()]),
+            Err(_) => (types.ERROR, false),
         }
         // What is said about this type later is about the variable that failed too.
         let uses_broken = self.uses_broken || used_broken
@@ -121,7 +141,7 @@ impl Checker {
         self.pending = pending
         h.end_errors(count, self.body.row, 0, 0, false)
         self.back_to(at)
-        if was_open { Err(Fail.Open) } else { Ok(ty) }
+        if was_open { Err(Fail.Open) } else { Ok((ty, ends)) }
     }
 
     pub fn method_call(inout self, inout h: Heads, s: Sources, f: File, id: u32, node: tree.Node, want: u32) -> Result[u32, Fail] {

@@ -50,6 +50,8 @@ type Lanes {
     // `NONE` if all lanes are in.
     mask: u32,
     after: List[After],
+    // Locals with another number in the loop over the rest.
+    rest: List[(u32, u32)],
 }
 
 impl Lanes {
@@ -79,7 +81,7 @@ impl Lanes {
     // `i`, `i + offset`, `offset + i` or `i - offset`. Sema lets no other index be another one in each lane.
     fn is_stride(self, b: Body, index: u32) -> bool {
         let node = b.node(bare(b, index))
-        if node.op == hir.Op.Local { return node.a == self.variable }
+        if node.op == hir.Op.Local { return node.a == self.variable || b.locals[checked node.a.to_usize()].flags & hir.IS_STRIDE != 0 }
         let is_variable = fn(id: u32) -> bool => b.node(bare(b, id)).op == hir.Op.Local && b.node(bare(b, id)).a == self.variable
         if node.op == hir.Op.Sub { return is_variable(node.a) }
         node.op == hir.Op.Add && (is_variable(node.a) || is_variable(node.b))
@@ -189,7 +191,7 @@ impl Lowering {
         self.made.extra.push(count)
         let split = self.made_by(p, Op.Lanes, 0, start, at, ty, id)
 
-        var v = Lanes(variable: variable, count: count, values: List[u32].filled(b.locals.len(), NONE), counters: List.new(), mask: NONE, after: List.new())
+        var v = Lanes(variable: variable, count: count, values: List[u32].filled(b.locals.len(), NONE), counters: List.new(), mask: NONE, after: List.new(), rest: List.new())
         let index = self.local_place(p, variable)
         let whole = self.start_count(p, index, start, split, id)
         let all = self.splat(p, v, form.COPY | index, ty, id)
@@ -202,6 +204,7 @@ impl Lowering {
         v.values[checked variable.to_usize()] = values
         let _ = self.lane_block(p, f, b, node.a, &v)
         self.end_count(p, whole, ty, count, id)
+        for (local, number) in v.rest { self.set_number(local, number) }
 
         let rest = self.start_count(p, index, split, end, id)
         let _ = self.block_value(p, f, b, node.a)
@@ -226,7 +229,18 @@ impl Lowering {
         let node = b.node(id)
         match node.op {
             hir.Op.Let => {
+                let of = b.locals[checked node.a.to_usize()]
+                let flags = of.flags
                 if v.is_counter(node.a) { return self.stmt(p, f, b, id) }
+                // An index reads this one, of the first lane, and all else the lanes. The loop over the rest has its own, so each gets one value.
+                if flags & (hir.IS_SAME | hir.IS_STRIDE) != 0 {
+                    v.rest.push((node.a, self.number_of(node.a)))
+                    let own = self.local(p, of.ty, 0, node.a)
+                    self.set_number(node.a, own)
+                    let from = self.made.ins.len()
+                    self.stmt(p, f, b, id)
+                    self.wraps_from(from)
+                }
                 let value = self.lane_value(p, f, b, node.b, &v)
                 let to = self.temp(p, v.of(p, b.node(node.b).ty))
                 self.set(to, value, node.b)
@@ -346,7 +360,9 @@ impl Lowering {
         let node = b.node(id)
         if node.op == hir.Op.Unit { return NONE }
         if v.is_same(b, id) {
+            let from = self.made.ins.len()
             let value = self.expr(p, f, b, id)
+            self.wraps_from(from)
             return self.splat(p, v, value, node.ty, id)
         }
         match node.op {
@@ -474,8 +490,10 @@ impl Lowering {
         let done = if is_safe { NONE } else { self.if_any(p, v.mask, id) }
         let (place, index) = self.stride(p, f, b, node)
         // Of a lane that is out, the index of `xs[i - 1]` may be below 0.
-        let is_below = b.node(bare(b, node.b)).op == hir.Op.Sub
-        if is_below { self.wraps() }
+        let of = b.node(bare(b, node.b))
+        let is_name = of.op == hir.Op.Local && b.locals[checked of.a.to_usize()].flags & hir.IS_BELOW != 0
+        let is_below = of.op == hir.Op.Sub || is_name
+        if of.op == hir.Op.Sub { self.wraps() }
         let first = self.made_by(p, Op.TruncatedCast, 0, index, NONE, types.USIZE, id)
         // If the list has elements for all lanes, one load reads them. What those that are out get is of no use to anybody.
         let len = self.made_by(p, Op.Len, 0, place, NONE, types.USIZE, id)
@@ -535,6 +553,14 @@ impl Lowering {
     fn wraps(inout self) {
         let last = self.made.ins.len() - 1
         self.made.ins[checked last].flags |= form.WRAPS
+    }
+
+    // The same for all instructions from `from` on: a number that is the same in all lanes is computed even if no lane is in.
+    fn wraps_from(inout self, from: usize) {
+        for i in from..self.made.ins.len() {
+            let op = self.made.ins[i].op
+            if op == Op.Add || op == Op.Sub || op == Op.Mul || op == Op.Neg { self.made.ins[i].flags |= form.WRAPS }
+        }
     }
 
     // Goes on in a block that runs if a lane is in. Gives the one behind it.

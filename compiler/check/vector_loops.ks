@@ -6,6 +6,7 @@
 
 use base.names
 use check.Checker
+use check.exprs
 use check.heads.Fail
 use check.heads.Heads
 use check.heads.Sources
@@ -122,6 +123,9 @@ type VectorLoop {
     collects: bool,
     // The values of the numbers in the body, by their nodes.
     numbers: Map[u32, u64],
+    // The value of each variable with `IS_SAME`, and of each with `IS_STRIDE`.
+    same: Map[u32, u32],
+    strides: Map[u32, u32],
 }
 
 // The types that a lane can have.
@@ -133,7 +137,15 @@ fn is_lane(ty: u32) -> bool {
 
 impl VectorLoop {
     fn varies(self, local: u32) -> bool {
-        local >= self.first && !self.uniform.contains(local)
+        local >= self.first && !self.uniform.contains(local) && !self.same.contains_key(local)
+    }
+
+    // What a variable is a name for, or `NONE` if it is no index.
+    fn named(self, local: u32) -> u32 {
+        match self.same.get(local) {
+            Some(value) => value,
+            None => self.strides.get(local).unwrap_or(NONE),
+        }
     }
 
     fn has_written(self, root: u32) -> bool {
@@ -159,7 +171,7 @@ impl Checker {
         let body = self.loop_body(&h, s, f, node.a)?.0
         self.leave(scope)
         self.check_place_results(h, nodes, self.node(f, node.a))?
-        var v = VectorLoop(first: first, uniform: List.new(), written: List.new(), collects: true, numbers: Map.new())
+        var v = VectorLoop(first: first, uniform: List.new(), written: List.new(), collects: true, numbers: Map.new(), same: Map.new(), strides: Map.new())
         for i in nodes..self.body.nodes.len() {
             let node = self.body.nodes[i]
             if (node.op != Op.Int && node.op != Op.Value) || (node.ty != types.USIZE && node.ty != types.I64) { continue }
@@ -246,7 +258,9 @@ impl Checker {
                 // A table that is known before the program runs.
                 if self.local_name(node.a) == names.NO_NAME && !is_lane(ty) { return self.vector_error(OTHER, node.b, NONE, types.ERROR) }
                 if !is_lane(ty) { return self.vector_error(LOCAL, node.b, node.a, ty) }
-                self.vector_node(h, &v, node.b, is_divergent)
+                self.vector_node(h, &v, node.b, is_divergent)?
+                if v.collects && (!is_divergent || self.can_run(node.b)) { self.note_index(&v, node) }
+                Ok(())
             }
             Op.For => {
                 let (local, start, end) = (self.body.number(node.b), self.body.number(node.b + 1), self.body.number(node.b + 2))
@@ -306,6 +320,50 @@ impl Checker {
         }
     }
 
+    // A name for an index, or for a part of one, is as good as what it stands for.
+    fn note_index(inout self, inout v: VectorLoop, node: hir.Node) {
+        let of = self.body.locals[checked node.a.to_usize()]
+        if of.flags & hir.IS_VAR != 0 || !exprs.is_int(of.ty) { return }
+        match self.pattern(v, node.b) {
+            Pattern.Uniform => {
+                let _ = v.same.insert(node.a, node.b)
+                self.body.locals[checked node.a.to_usize()].flags |= hir.IS_SAME
+            }
+            Pattern.Unit(offset) => {
+                let _ = v.strides.insert(node.a, node.b)
+                self.body.locals[checked node.a.to_usize()].flags |= hir.IS_STRIDE | (if offset.is_minus { hir.IS_BELOW } else { 0 })
+            }
+            Pattern.Unsupported => {}
+        }
+    }
+
+    // Whether a number can be computed even if no lane is in: nothing in it reads memory or can stop the program.
+    fn can_run(self, id: u32) -> bool {
+        let node = self.body.node(self.bare(id))
+        if hir.is_binary(node.op) { return node.op != Op.Div && node.op != Op.Rem && self.can_run(node.a) && self.can_run(node.b) }
+        match node.op {
+            Op.Local => true,
+            Op.Int => true,
+            Op.Value => true,
+            Op.Neg => self.can_run(node.a),
+            Op.Cast => self.can_run(node.a),
+            Op.WrappingCast => self.can_run(node.a),
+            _ => false,
+        }
+    }
+
+    // What a node stands for: that of the variable, if it is a name for an index.
+    fn source(self, v: VectorLoop, id: u32) -> u32 {
+        var at = self.bare(id)
+        while self.op(at) == Op.Local {
+            let local = self.body.node(at).a
+            let value = v.named(local)
+            if value == NONE { return at }
+            at = self.bare(value)
+        }
+        at
+    }
+
     fn vector_cast(inout self, h: Heads, inout v: VectorLoop, id: u32, is_divergent: bool) -> Result[(), Fail] {
         let node = self.body.node(id)
         if !is_lane(node.ty) || !is_lane(self.ty(node.a)) { return self.vector_error(CASTS, id, NONE, types.ERROR) }
@@ -329,7 +387,7 @@ impl Checker {
         self.check_container(v, to.a, to.b)?
         let index = self.bare(to.b)
         let offset = match self.pattern(v, index) {
-            Pattern.Unit(offset) => if self.op(index) == Op.Sub { Option[Offset].None } else { Some(offset) },
+            Pattern.Unit(offset) => if self.op(self.source(v, index)) == Op.Sub { Option[Offset].None } else { Some(offset) },
             _ => None,
         }
         let offset = match offset {
@@ -397,8 +455,8 @@ impl Checker {
 
     fn pattern(self, v: VectorLoop, index: u32) -> Pattern {
         if !self.uses(v, index, NONE) { return Pattern.Uniform }
-        let node = self.body.node(index)
-        let is_variable = fn(id: u32) -> bool => self.op(self.bare(id)) == Op.Local && self.body.node(self.bare(id)).a == v.first
+        let node = self.body.node(self.source(v, index))
+        let is_variable = fn(id: u32) -> bool => self.op(self.source(v, id)) == Op.Local && self.body.node(self.source(v, id)).a == v.first
         if is_variable(index) { return Pattern.Unit(Offset(node: NONE, is_minus: false, is_known: true)) }
         if node.op != Op.Add && node.op != Op.Sub { return Pattern.Unsupported }
         if is_variable(node.a) && !self.uses(v, node.b, NONE) { return Pattern.Unit(self.offset(v, node.b, node.op == Op.Sub)) }
@@ -406,18 +464,19 @@ impl Checker {
     }
 
     fn offset(self, v: VectorLoop, node: u32, is_minus: bool) -> Offset {
-        if v.numbers.get(self.bare(node)).unwrap_or(1) == 0 { return Offset(node: NONE, is_minus: false, is_known: true) }
+        if v.numbers.get(self.source(v, node)).unwrap_or(1) == 0 { return Offset(node: NONE, is_minus: false, is_known: true) }
         Offset(node: node, is_minus: is_minus, is_known: self.is_plain_offset(v, node))
     }
 
     // Whether it is the same whenever it runs: it has only numbers and variables from outside of the loop, and operators.
     fn is_plain_offset(self, v: VectorLoop, id: u32) -> bool {
-        let node = self.body.node(self.bare(id))
+        let at = self.source(v, id)
+        let node = self.body.node(at)
         if hir.is_binary(node.op) { return self.is_plain_offset(v, node.a) && self.is_plain_offset(v, node.b) }
         match node.op {
             Op.Local => node.a < v.first,
-            Op.Int => v.numbers.contains_key(self.bare(id)),
-            Op.Value => v.numbers.contains_key(self.bare(id)),
+            Op.Int => v.numbers.contains_key(at),
+            Op.Value => v.numbers.contains_key(at),
             Op.Neg => self.is_plain_offset(v, node.a),
             Op.Not => self.is_plain_offset(v, node.a),
             Op.Cast => self.is_plain_offset(v, node.a),
@@ -434,8 +493,9 @@ impl Checker {
     }
 
     fn is_same_value(self, v: VectorLoop, a: u32, b: u32) -> bool {
-        let (l, r) = (self.body.node(self.bare(a)), self.body.node(self.bare(b)))
-        match (v.numbers.get(self.bare(a)), v.numbers.get(self.bare(b))) {
+        let (first, second) = (self.source(v, a), self.source(v, b))
+        let (l, r) = (self.body.node(first), self.body.node(second))
+        match (v.numbers.get(first), v.numbers.get(second)) {
             (Some(x), Some(y)) => return x == y,
             _ => {}
         }
@@ -450,7 +510,10 @@ impl Checker {
         let node = self.body.node(id)
         if hir.is_binary(node.op) || hir.is_assign(node.op) { return self.uses(v, node.a, only) || self.uses(v, node.b, only) }
         match node.op {
-            Op.Local => if only == NONE { v.varies(node.a) } else { node.a == only },
+            Op.Local => {
+                if only == NONE { return v.varies(node.a) }
+                node.a == only || self.uses(v, v.named(node.a), only)
+            }
             Op.Int => false,
             Op.Float => false,
             Op.Str => false,

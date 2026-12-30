@@ -18,7 +18,7 @@ use prove.terms.Terms
 
 // How many facts are kept at one point, and how many of them may be about something else than two numbers.
 pub comptime let MAX_FACTS: usize = 512
-comptime let MAX_OTHERS: usize = 64
+comptime let MAX_OTHERS: usize = 128
 // How many depend on a `bool`, but for those that the condition says itself.
 comptime let MAX_WHEN: usize = 256
 // More sums than this are not worth it when a variable changes.

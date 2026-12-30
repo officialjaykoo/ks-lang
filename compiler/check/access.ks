@@ -23,6 +23,7 @@ use check.heads.Heads
 use check.heads.Sources
 use check.hir
 use check.hir.Body
+use check.hir.Node
 use check.hir.Op
 use check.instances
 use check.iter_index.IterIndex
@@ -463,7 +464,8 @@ impl Builder {
         let first = body.locals.len()
         let node = body.node(id)
         // A block that keeps it in a local, to use the place again.
-        if node.op == Op.Block { return body.node(body.list(node.a + 1)[checked 0]).a }
+        let holder = kept_in(body, node)
+        if holder != NONE { return body.node(holder).a }
         for (i, known) in self.made.hidden.iter().enumerate() { if known == id { return (first + i).wrapping_to_u32() } }
         self.made.hidden.push(id)
         (first + self.made.hidden.len() - 1).wrapping_to_u32()
@@ -544,7 +546,8 @@ impl Builder {
     // Runs a call whose result a hidden local keeps.
     fn keep(inout self, inout h: Heads, s: Sources, body: Body, id: u32) -> u32 {
         let local = self.kept(body, id)
-        let call = if body.node(id).op == Op.Block { body.node(body.list(body.node(id).a + 1)[checked 0]).b } else { id }
+        let holder = kept_in(body, body.node(id))
+        let call = if holder == NONE { id } else { body.node(holder).b }
         let val = self.expr(&h, s, body, call)
         self.push(Act.End, local, NONE, 0, call)
         self.push(Act.Bind, local, val, 0, NONE)
@@ -1397,4 +1400,14 @@ pub fn is_place(body: Body, id: u32) -> bool {
         Op.Field => is_place(body, node.a),
         _ => false,
     }
+}
+
+// The `Let` in a block that the compiler made to keep the result of a call, or `NONE`: one that is written, as `unsafe { p.read() }`, is
+// like any other value.
+fn kept_in(body: Body, node: Node) -> u32 {
+    if node.op != Op.Block { return NONE }
+    let stmts = body.list(node.a + 1)
+    if stmts.is_empty() { return NONE }
+    let first = body.node(stmts[0])
+    if first.op == Op.Let && body.locals[checked first.a.to_usize()].name == names.NO_NAME { stmts[0] } else { NONE }
 }

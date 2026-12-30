@@ -405,8 +405,8 @@ impl Parser {
     fn parse_name_with_brackets(inout self, start: usize, name: u32) -> Result[u32, ParseError] {
         let from = self.waiting.len()
         let is_upper = self.is_upper(start)
-        // `xs[i]` is an index if no `(` comes behind it, whatever is in it.
-        if is_upper || self.behind_brackets() == TokenKind.LParen {
+        // `xs[i]` is an index if no `(` comes behind it, whatever is in it. `checked` marks one too.
+        if is_upper || (self.behind_brackets() == TokenKind.LParen && !self.has_checked_index()) {
             let saved = self.here()
             self.bump()
             match self.parse_type_args() {
@@ -429,6 +429,12 @@ impl Parser {
         self.tree.extra.push(count)
         self.take_list(from)
         Ok(self.add(NodeKind.TypeName, start, end, name, at))
+    }
+
+    // Whether `checked` stands in front of an index behind the `[` that is next.
+    fn has_checked_index(self) -> bool {
+        let at = self.pos + 1
+        self.kind_at(at) == TokenKind.Ident && self.value_at(at) == names.CHECKED && !ends_checked(self.kind_at(at + 1))
     }
 
     // What comes behind the `]` of the `[` that is next.
@@ -641,7 +647,7 @@ impl Parser {
         if self.at(TokenKind.LBracket) {
             let behind = self.behind_brackets()
             let can_be_type = behind == TokenKind.Dot && self.kind_of(base) == NodeKind.Name && self.is_upper(name_at)
-            if can_be_type || behind == TokenKind.LParen {
+            if can_be_type || (behind == TokenKind.LParen && !self.has_checked_index()) {
                 let saved = self.here()
                 self.bump()
                 let is_right = self.parse_type_args().is_ok()

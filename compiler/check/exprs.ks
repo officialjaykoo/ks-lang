@@ -374,7 +374,8 @@ impl Checker {
             NodeKind.Not => self.int_hint(f, node.a),
             NodeKind.Checked => self.int_hint(f, node.a),
             _ => {
-                if operator(node.kind) == 18 { return NONE }
+                // A comparison has another type than its numbers.
+                if operator(node.kind) >= 10 { return NONE }
                 let left = self.int_hint(f, node.a)
                 if left != NONE || node.kind == NodeKind.Shl || node.kind == NodeKind.Shr { left } else { self.int_hint(f, node.b) }
             }
@@ -479,7 +480,7 @@ impl Checker {
     // The same where the condition is not known: it is the node `c`.
     fn branches(inout self, inout h: Heads, s: Sources, f: File, node: tree.Node, c: u32, want: u32) -> Result[u32, Fail] {
         let (block, other) = (f.tree.number(self.part, node.b), f.tree.number(self.part, node.b + 1))
-        let r = self.block(&h, s, f, block, want)
+        let r = self.block(&h, s, f, block, if want == NONE && other != NONE { self.type_from(&h, s, f, block, other)? } else { want })
         if r.is_err() {
             // The other branch has its own errors, unless the first one ends the check.
             if self.flags & check.IN_PEEK == 0 && self.pending.is_none() && other != NONE { self.look_for_errors(&h, s, f, other, want, want != NONE) }
@@ -507,6 +508,43 @@ impl Checker {
         let start = self.push_extra(then)
         self.body.extra.push(made)
         Ok(self.add(Op.If, c, start, if then_ends { other_ty } else { ty }, node))
+    }
+
+    // Whether nothing in an expression says which type it has: numbers without one, and `None`.
+    pub fn is_untyped(self, f: File, id: u32) -> bool {
+        self.can_have(f, id, fn(at) => self.is_none(f, at) || self.fits_numbers(f, at, types.I64) || self.fits_numbers(f, at, types.F64))
+    }
+
+    // Whether one that is untyped can be a `ty`.
+    pub fn can_be(self, h: Heads, f: File, id: u32, ty: u32) -> bool {
+        let item = h.pool.item(ty)
+        let is_option = item.kind == Kind.Declared && item.a == self.std.option
+        self.can_have(f, id, fn(at) => if self.is_none(f, at) { is_option } else { self.fits_numbers(f, at, ty) })
+    }
+
+    fn is_none(self, f: File, id: u32) -> bool {
+        let node = self.node(f, id)
+        node.kind == NodeKind.Name && node.a == names.NONE_VARIANT
+    }
+
+    // Whether `fits` holds for all that the value of an expression can be.
+    fn can_have(self, f: File, id: u32, fits: fn(u32) -> bool) -> bool {
+        let node = self.node(f, id)
+        match node.kind {
+            NodeKind.ValueBlock => self.can_have(f, f.tree.number(self.part, node.a + node.b - 1), fits),
+            NodeKind.If => {
+                let other = f.tree.number(self.part, node.b + 1)
+                other != NONE && self.can_have(f, f.tree.number(self.part, node.b), fits) && self.can_have(f, other, fits)
+            }
+            _ => fits(id),
+        }
+    }
+
+    // The type that branch `id` needs because the branch `other` has it, or `NONE`.
+    fn type_from(inout self, inout h: Heads, s: Sources, f: File, id: u32, other: u32) -> Result[u32, Fail] {
+        if !self.is_untyped(f, id) || self.is_untyped(f, other) { return Ok(NONE) }
+        let ty = self.value_type(&h, s, f, other, None)?
+        Ok(if ty != NONE && self.can_be(h, f, id, ty) { ty } else { NONE })
     }
 
     fn returned(inout self, inout h: Heads, s: Sources, f: File, node: tree.Node) -> Result[u32, Fail] {

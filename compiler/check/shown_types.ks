@@ -136,6 +136,7 @@ impl Heads {
         let of = self.decls.rows[checked from.to_usize()]
         let name = self.decls.rows[checked row.to_usize()].name
         for id in [from, of.owner][..] {
+            if id == NONE { continue }
             let at = self.spot(s, id)
             let (generics, count) = s.file(at.which).tree.generics(at.part, at.decl)
             for g in 0..count { if s.file(at.which).tree.node(at.part, s.file(at.which).tree.number(at.part, generics + g)).a == name { return false } }

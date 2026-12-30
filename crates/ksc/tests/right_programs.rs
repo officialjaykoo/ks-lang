@@ -3,7 +3,7 @@
 use std::process::Command;
 
 /// `=== name | wanted`, then the program behind what all share. What is wanted is an error (`E0011 & part of the message`), or what the
-/// program prints, with `,` between lines. A wrong program without a `main` gets an empty one.
+/// program prints, with `,` between lines, or `passes` for one with a `@test`, which also stops at an overflow. A wrong program without a `main` gets an empty one.
 fn check_cases(shared: &str, cases: &str) {
     let ksc = env!("CARGO_BIN_EXE_ksc");
     if !String::from_utf8_lossy(&Command::new(ksc).arg("help").output().unwrap().stdout).contains("ksc new") {
@@ -20,13 +20,13 @@ fn check_cases(shared: &str, cases: &str) {
         let end = if text.contains("fn main()") { "" } else { "fn main() {}\n" };
         std::fs::write(dir.join("t.ks"), format!("{shared}{text}{end}")).unwrap();
         let is_wrong = want.starts_with("E00");
-        let out = Command::new(ksc).current_dir(&dir).args([if is_wrong { "check" } else { "run" }, "--error-format=json", "t.ks"]).output().unwrap();
+        let out = Command::new(ksc).current_dir(&dir).args([if is_wrong { "check" } else if want == "passes" { "test" } else { "run" }, "--error-format=json", "t.ks"]).output().unwrap();
         let _ = std::fs::remove_dir_all(&dir);
         let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
         let is_right = if is_wrong {
             !out.status.success() && want.split(" & ").all(|part| stdout.contains(part) || stderr.contains(part))
         } else {
-            out.status.success() && stdout.lines().collect::<Vec<_>>().join(",") == want
+            out.status.success() && (want == "passes" || stdout.lines().collect::<Vec<_>>().join(",") == want)
         };
         if !is_right {
             bad += &format!("`{name}` wants {want}:\n{stdout}{stderr}\n");
@@ -392,6 +392,243 @@ type W { s: String }
 impl Clone for W { fn clone(self) -> W { W(s: String.new()) } }
 fn f(w: W) -> u8 requires w.s.byte_len() >= 1 { let v = w.clone()
  v.s.as_bytes()[0] }
+"##,
+    );
+}
+
+/// What `compiler/reshape.ks` found: another shape of a right program is right too.
+#[test]
+fn other_shapes() {
+    check_cases(
+        r##""##,
+        r##"
+=== right | right
+type P { x: i64 }
+type S { xs: List[String], n: i64 }
+
+fn read_x(p: *P) -> i64 { unsafe { p.read() }.x }
+
+fn first(c: bool, n: usize) -> usize {
+    let a = if c { 5 } else { n }
+    let b = match n { 1 => 7, 2 => return 9, _ => n }
+    let d = match c { true => 1, false => { let k = n
+        k + 1 } }
+    let e = if n == 3 { return 4 } else if c { 2 } else { n }
+    a + b + d + e
+}
+
+fn maybe(c: bool, n: usize) -> Option[usize] {
+    let a = if c { None } else { Some(n) }
+    let b = match n { 1 => None, _ => Some(n + 1) }
+    let d = match a { None => 0, Some(x) => x }
+    if d == 100 { a } else { b }
+}
+
+fn lengths(made: List[(usize, List[String])]) -> usize {
+    var sum = 0usize
+    for (k, xs) in made {
+        for x in xs { sum += x.byte_len() * k }
+        for i in 0..xs.len() { sum += xs[i].byte_len() }
+    }
+    sum
+}
+
+fn parts(made: List[(usize, S)], inout seen: List[String]) {
+    for (_, s) in made { for x in s.xs { seen.push(x.clone()) } }
+}
+
+fn twice(x: i64) -> i64 { x * 2 }
+fn table(i: usize) -> i64 {
+    let all = [twice, twice]
+    all[checked (i + 0)](4)
+}
+
+fn list(xs: Slice[Str]) -> List[String] {
+    var made = List[String].new()
+    for x in xs { made.push(x.to_string()) }
+    made
+}
+
+fn plain(xs: Slice[f64], idx: Slice[usize], inout out: List[f64], base: usize, n: usize) {
+    let top = xs.len()
+    assert(top >= 8 && n <= top - 8 && base < top && n <= top - base && n <= out.len() && idx.len() >= 2)
+    let two = idx.len().min(2)
+    vector for i in 0..n {
+        var s = 0.0
+        for j in 0..two { s += xs[i + j] }
+        out[i] = s + xs[base + i] + xs[i + base] + xs[base]
+    }
+}
+
+fn named(xs: Slice[f64], idx: Slice[usize], inout out: List[f64], base: usize, n: usize) {
+    let top = xs.len()
+    assert(top >= 8 && n <= top - 8 && base < top && n <= top - base && n <= out.len() && idx.len() >= 2)
+    let two = idx.len().min(2)
+    vector for i in 0..n {
+        var s = 0.0
+        let from = base
+        let to = two
+        let at = from + i
+        for j in 0..to {
+            let p = i + j
+            s += xs[p]
+        }
+        let zero = 0usize
+        out[i + zero] = s + xs[at] + xs[i + from] + xs[from]
+    }
+}
+
+fn picks(xs: Slice[i64], inout out: List[i64]) {
+    let n = xs.len()
+    assert(out.len() == n)
+    vector for i in 0..n {
+        let k = i.wrapping_to_i64() * 3
+        let q = i + 0
+        let v = match xs[q] > 2 { true => k, false => 0 - k }
+        var w = 1
+        match v < 0 { false => { w = 2 }, _ => { w = v } }
+        out[i] = w + k
+    }
+}
+
+fn main() {
+    let p = P(x: 11)
+    assert(read_x(ptr_of(&p)) == 11)
+    assert(first(true, 8) == 5 + 8 + 1 + 2 && first(false, 8) == 8 + 8 + 9 + 8 && first(true, 1) == 5 + 7 + 1 + 2)
+    assert(first(false, 2) == 9 && first(false, 3) == 4)
+    assert(maybe(true, 1).is_none() && maybe(false, 100).unwrap() == 100 && maybe(false, 3).unwrap() == 4)
+    var made = List[(usize, List[String])].new()
+    made.push((2, list(["ab", "c"][..])))
+    made.push((1, list(["xyz"][..])))
+    assert(lengths(made) == 6 + 3 + 3 + 3)
+    var some = List[(usize, S)].new()
+    some.push((1, S(xs: list(["q"][..]), n: 1)))
+    var seen = List[String].new()
+    parts(some, &seen)
+    assert(seen.len() == 1)
+    assert(table(0) == 8 && table(1) == 8)
+    assert(4611686018427387904 == 2.pow(62) && 1i32 == 1)
+    var xs = List[f64].new()
+    for i in 0..40 { xs.push(i.to_f64() * 1.5) }
+    for n in 0usize..24 {
+        var a = List[f64].filled(24, 0.0)
+        var b = List[f64].filled(24, 0.0)
+        plain(xs[..], [1usize, 2][..], &a, 5, n)
+        named(xs[..], [1usize, 2][..], &b, 5, n)
+        for i in 0..24 { assert(a[i] == b[i]) }
+    }
+    let ys: Array[i64, 11] = [1, 2, 3, 4, 5, 0, 7, 8, 1, 9, 2]
+    var out = List[i64].filled(11, 0)
+    picks(ys[..], &out)
+    for i in 0..11 {
+        let k = i.wrapping_to_i64() * 3
+        let v = if ys[i] > 2 { k } else { 0 - k }
+        assert(out[i] == (if v < 0 { v } else { 2 }) + k)
+    }
+    BlockingIo.new().println("right")
+}
+=== names_for_offsets | passes
+fn plain(xs: Slice[i64], inout out: List[i64]) {
+    let n = xs.len()
+    assert(out.len() == n)
+    vector for i in 0..n {
+        var r = xs[i]
+        if i > 0 { r += xs[checked i - 1] }
+        if i + 1 < n { r += 100 * xs[checked i + 1] }
+        if xs[i] > 2 { r += 10000 * xs[checked 0] }
+        if i > 2 { r = r * 3 + xs[checked i - 3] }
+        out[i] = r
+    }
+    vector for i in 1..n { out[i] = out[i] + xs[i - 1] }
+}
+
+fn named(xs: Slice[i64], inout out: List[i64]) {
+    let n = xs.len()
+    assert(out.len() == n)
+    vector for i in 0..n {
+        var r = xs[i]
+        if i > 0 {
+            let before = i - 1
+            r += xs[checked before]
+        }
+        if i + 1 < n {
+            let next = i + 1
+            r += 100 * xs[checked next]
+        }
+        if xs[i] > 2 {
+            let zero = 0usize
+            r += 10000 * xs[checked zero]
+        }
+        if i > 2 {
+            let three = 3usize
+            let p = i - three
+            let q = p
+            r = r * 3 + xs[checked q]
+        }
+        out[i] = r
+    }
+    vector for i in 1..n { let p = i - 1
+        out[i] = out[i] + xs[p] }
+}
+
+@test
+fn test_all() {
+    for n in 0usize..30 {
+        var xs = List[i64].new()
+        for i in 0..n { xs.push((i.wrapping_to_i64() * 7) % 5) }
+        var (a, b) = (List[i64].filled(n, 0), List[i64].filled(n, 0))
+        plain(xs[..], &a)
+        named(xs[..], &b)
+        for i in 0..n { assert(a[checked i] == b[checked i]) }
+    }
+}
+=== no_lane_is_in | passes
+fn go(xs: List[usize], inout out: List[usize], b: usize) {
+    vector for i in 0..xs.len() {
+        var r = xs[i]
+        if b > 0 { r = r + (b - 1) }
+        if b > 0 {
+            let k = b - 1
+            r = r + xs[checked k]
+        }
+        out[checked i] = r
+    }
+}
+@test
+fn t() { var o = List[usize].filled(9, 0)
+    go(List[usize].filled(9, 1), &o, 0)
+    assert(o[checked 3] == 1) }
+=== index_twice | E0036 & unit-stride or uniform
+fn f(xs: List[f64], inout out: List[f64], n: usize) { vector for i in 0..n { let k = i * 2
+ out[checked i] = xs[checked k] } }
+=== other_offset | E0036 & different unit-stride
+fn f(inout out: List[f64], n: usize) { vector for i in 0..n { let p = i + 1
+ out[checked p] = out[checked i] } }
+=== one_element | E0036 & read at uniform index
+fn f(inout out: List[f64], n: usize, b: usize) { vector for i in 0..n { let q = b
+ out[checked i] = out[checked q] } }
+=== inner_index | E0036 & inner loop variable
+fn f(inout out: List[f64], n: usize) { vector for i in 0..n { for j in 0usize..2 { let p = i + j
+ out[checked p] = 1.0 } } }
+=== inner_bounds | E0036 & must be uniform
+fn f(inout out: List[f64], n: usize) { vector for i in 0..n { let k = i
+ for j in 0..k { }
+ out[checked i] = 1.0 } }
+=== it_changes | E0036 & unit-stride or uniform
+fn f(xs: List[f64], inout out: List[f64], n: usize) { vector for i in 0..n { var k = 1usize
+ k += 1
+ out[checked i] = xs[checked k] } }
+=== only_nothing | E0014
+fn f(c: bool) { let _ = if c { None } else { None } }
+=== text_or_number | E0006 & branch mismatch
+fn f(c: bool) { let _ = if c { 5 } else { "x" } }
+=== too_large | E0053
+fn f(c: bool, n: u8) -> u8 { let a = if c { 300 } else { n }
+ a }
+=== part_is_empty | E0046
+fn f(made: List[(usize, List[i64])]) { for (k, xs) in made { let _ = xs[k] } }
+=== part_changes | E0008
+fn f(made: List[(usize, List[i64])]) { for (k, xs) in made { xs.clear() } }
 "##,
     );
 }
