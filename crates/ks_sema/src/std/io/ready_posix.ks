@@ -9,6 +9,7 @@
 //  8  the tasks that wait to read, and 16 to write: a list of nodes in their frames
 // 24  how often it became ready to read, and 32 to write
 // 40  that number plus 1 when a read found less than it had room for: until the next event there is no more
+// 48  after how many milliseconds a read gives up, and 56 a write, or 0
 //
 // A node: 0 the next one, 8 the task, 16 1 as soon as an event has taken it out of the list.
 
@@ -45,6 +46,8 @@ fn __ready_join(socket: usize) -> Result[(), IoError] {
     }
     __atomic_store[u32](cell + 4usize, 0u32, 0i32)
     __atomic_store[usize](cell + 40usize, 0usize, 0i32)
+    __atomic_store[usize](cell + 48usize, 0usize, 0i32)
+    __atomic_store[usize](cell + 56usize, 0usize, 0i32)
     if __port_watch(__word(__sched() + 24usize), socket, cell) == 0i32 { Ok(()) } else { Err(IoError.Failed) }
 }
 
@@ -152,12 +155,22 @@ fn __ready_wait_until(cell: usize, side: usize, at: usize, when: usize) -> Resul
     Ok(())
 }
 
-/// When a call has to end that starts to wait now, or 0. `limit` is the socket option that says it.
-fn __ready_deadline(socket: usize, limit: i32) -> usize {
-    if __atomic_load[usize](__sched_state() + 496usize, 0i32) == 0usize {
-        return 0usize
+/// Notes the limit of a stream, whose cell has it at 48 or 56, so that no wait has to ask the system.
+fn __ready_set_limit(socket: usize, at: usize, millis: u32) {
+    let cell = __ready_cell(socket)
+    if cell != 0usize {
+        __atomic_store[usize](cell + at, millis.to_usize(), 0i32)
     }
-    let millis = __net_limit(socket, limit)
+}
+
+/// When a call has to end that starts to wait now, or 0. The limit is in the cell at `at`; for a stream of
+/// `BlockingIo` the system knows it as the option `limit`.
+fn __ready_deadline(stream: TcpStream, cell: usize, at: usize, limit: i32) -> usize {
+    let millis = if stream.evented {
+        __atomic_load[usize](cell + at, 0i32)
+    } else if __atomic_load[usize](__sched_state() + 496usize, 0i32) == 0usize {
+        0usize
+    } else { __net_limit(stream.socket, limit) }
     if millis == 0usize { 0usize } else { __clock() + millis * 1000000usize }
 }
 
@@ -191,7 +204,7 @@ fn __evented_read(stream: TcpStream, buf: SliceMut[u8]) -> Result[usize, IoError
             }
             if !__ready_must_wait()? { continue }
         }
-        if when == 0usize { when = __ready_deadline(stream.socket, __net_read_limit()) }
+        if when == 0usize { when = __ready_deadline(stream, cell, 48usize, __net_read_limit()) }
         __ready_wait(cell, 8usize, seen, when)?
     }
 }
@@ -208,7 +221,7 @@ fn __evented_write(stream: TcpStream, data: Slice[u8]) -> Result[usize, IoError]
             return Ok(n.wrapping_to_usize())
         }
         if !__ready_must_wait()? { continue }
-        if when == 0usize { when = __ready_deadline(stream.socket, __net_write_limit()) }
+        if when == 0usize { when = __ready_deadline(stream, cell, 56usize, __net_write_limit()) }
         __ready_wait(cell, 16usize, seen, when)?
     }
 }

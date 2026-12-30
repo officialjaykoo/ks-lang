@@ -183,6 +183,11 @@ fn a_hundred_connections_echo() {
 }
 
 #[test]
+fn long_tasks_do_not_keep_others_from_the_network() {
+    runs_with("busy_tasks", &text("busy_tasks"), 5, &[4], "at once\n");
+}
+
+#[test]
 fn reads_time_out_and_refusals_are_told() {
     runs("timeouts", 1, "timeouts 20\nrefused\n");
 }

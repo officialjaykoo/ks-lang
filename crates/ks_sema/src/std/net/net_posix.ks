@@ -132,10 +132,13 @@ fn __net_set_nodelay(stream: TcpStream, on: bool) -> Result[(), IoError] {
     __net_check(unsafe { setsockopt(stream.socket.wrapping_to_i32(), 6i32, 1i32, ptr_of(&raw).cast[u8](), 4u32) })
 }
 
-/// The system keeps the limit, but only for calls that block. `EventedIo` asks for it before a wait once
-/// this has noted that there is one, whichever `Io` set it. That does not start the scheduler.
-fn __net_set_timeout(stream: TcpStream, name: i32, millis: u32) -> Result[(), IoError] {
-    if millis != 0u32 {
+/// The system keeps the limit, but only for calls that block. `EventedIo` looks in the cell of the stream, at
+/// `at`, or asks the system for a stream of `BlockingIo` once this has noted that there is a limit. That does
+/// not start the scheduler.
+fn __net_set_timeout(stream: TcpStream, name: i32, at: usize, millis: u32) -> Result[(), IoError] {
+    if stream.evented {
+        __ready_set_limit(stream.socket, at, millis)
+    } else if millis != 0u32 {
         __atomic_store[usize](__sched_state() + 496usize, 1usize, 0i32)
     }
     var time: Array[i64, 2] = [(millis / 1000u32).to_i64(), (millis % 1000u32).to_i64() * 1000i64]
@@ -143,11 +146,11 @@ fn __net_set_timeout(stream: TcpStream, name: i32, millis: u32) -> Result[(), Io
 }
 
 fn __net_set_read_timeout(stream: TcpStream, millis: u32) -> Result[(), IoError] {
-    __net_set_timeout(stream, __net_read_limit(), millis)
+    __net_set_timeout(stream, __net_read_limit(), 48usize, millis)
 }
 
 fn __net_set_write_timeout(stream: TcpStream, millis: u32) -> Result[(), IoError] {
-    __net_set_timeout(stream, __net_write_limit(), millis)
+    __net_set_timeout(stream, __net_write_limit(), 56usize, millis)
 }
 
 fn __net_shutdown_write(stream: TcpStream) -> Result[(), IoError] {
