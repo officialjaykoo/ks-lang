@@ -31,7 +31,7 @@ x-times Rust-safe if nothing else is said. Causes and what was ruled out: `docs/
 
 ## What comes next
 
-**Release 0.0.2** is out for Windows (2026-12-31). `release.yml` makes and tests the archives for Linux on Ubuntu 20.04. They are from a later commit than the tag: std for Linux came after it.
+**Release 0.0.2** is out for Windows, Linux x64 and Linux ARM64 (2026-12-31). The files for Linux are from commit `fb143bf`, which is later than the tag: std for Linux came after it. `release.yml` makes and tests them.
 
 **macOS** is put off (J, 2026-12-30). The code for it is on the branch `macos-ci`, and no program of KS has run on a Mac yet.
 

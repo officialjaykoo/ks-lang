@@ -26,7 +26,7 @@ ksc run hello.ks
 ksc build hello.ks
 ```
 
-For Linux there is no file yet: build it yourself.
+On Linux with glibc 2.31 or newer (Ubuntu 20.04), take the file for x64 or arm64 from [the same page](https://github.com/officialjaykoo/ks-lang/releases/tag/v0.0.2). It needs a C compiler to link programs: `sudo apt install gcc libc6-dev`.
 
 ## Build it yourself
 
