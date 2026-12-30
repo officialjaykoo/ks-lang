@@ -37,7 +37,7 @@ fn chain(n: i64) -> Option[Box[Node]] {
     for i in 0..n { head = Some(Box.new(Node(w: w(i), next: move head))) }
     move head
 }
-fn first(move c: Option[Box[Node]]) -> i64 { match c { Some(b) => b.get().w.n, None => -1 } }
+fn first(move c: Option[Box[Node]]) -> i64 { match c { Some(b) => b.value().w.n, None => -1 } }
 fn boxed() {
     let b = Box.new(w(10))
     let v = b.into_inner()

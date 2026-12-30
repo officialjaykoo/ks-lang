@@ -13,7 +13,7 @@ fn client[I: Io, B: Io](io: I, b: B, addr: SocketAddr, what: i64) -> Result[(), 
     let s = io.tcp_connect(addr)?
     var data = List[u8].filled(1048576usize, 0u8)
     if what == 1 {
-        b.tcp_set_write_timeout(s, 40u32)?
+        b.tcp_set_write_timeout(s, Duration.from_millis(40u64))?
         for i in 0..200 {
             let start = io.now()
             match io.tcp_write(s, data.as_slice()) {
@@ -31,9 +31,9 @@ fn client[I: Io, B: Io](io: I, b: B, addr: SocketAddr, what: i64) -> Result[(), 
         io.println("write never waited")
         return Ok(())
     }
-    b.tcp_set_read_timeout(s, 40u32)?
+    b.tcp_set_read_timeout(s, Duration.from_millis(40u64))?
     if what == 2 {
-        b.tcp_set_read_timeout(s, 0u32)?
+        b.tcp_set_read_timeout(s, Duration.from_secs(0u64))?
     }
     let start = io.now()
     match io.tcp_read(s, data.as_slice_mut()) {

@@ -393,7 +393,7 @@ SMALL
         }
         assert(m.len() == 2000usize && m.clone().len() == 2000usize)
         for i in 0u64..4000u64 {
-            assert(m.has_key(TrustedKey.new(key(p, i))) == (i >= 1000u64 && i < 3000u64))
+            assert(m.contains_key(TrustedKey.new(key(p, i))) == (i >= 1000u64 && i < 3000u64))
         }
         for (k, v) in m.iter() {
             assert(k.get() == key(p, v))

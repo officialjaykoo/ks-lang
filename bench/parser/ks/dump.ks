@@ -57,7 +57,7 @@ fn field[A: Debug](name: Str, a: A, inout buf: String) {
 // `{:?}` of a `Box` has no `Box(..)` in Rust.
 fn boxed(e: Option[Box[Expr]], inout buf: String) {
     match e {
-        Some(e) => one("Some", e.get(), &buf),
+        Some(e) => one("Some", e.value(), &buf),
         None => buf.push_str("None"),
     }
 }
@@ -178,7 +178,7 @@ impl Debug for Block {
 impl Debug for ParReduce {
     fn debug(self, inout buf: String) {
         first("ParReduce", "op", self.op, &buf)
-        field("init", self.init.get(), &buf)
+        field("init", self.init.value(), &buf)
         field("span", self.span, &buf)
         close(&buf)
     }
@@ -216,16 +216,16 @@ impl Debug for TypeExprKind {
                 close(&buf)
             }
             TypeExprKind.Tuple(types) => one("Tuple", types, &buf),
-            TypeExprKind.Ptr(inner) => one("Ptr", inner.get(), &buf),
+            TypeExprKind.Ptr(inner) => one("Ptr", inner.value(), &buf),
             TypeExprKind.Fn(params, ret, marks) => {
                 first("Fn", "params", params, &buf)
-                field("ret", ret.get(), &buf)
+                field("ret", ret.value(), &buf)
                 field("marks", marks, &buf)
                 close(&buf)
             }
             TypeExprKind.CFn(params, ret) => {
                 first("CFn", "params", params, &buf)
-                field("ret", ret.get(), &buf)
+                field("ret", ret.value(), &buf)
                 close(&buf)
             }
         }
@@ -357,7 +357,7 @@ impl Debug for ParReduceOp {
             ParReduceOp.Mul => buf.push_str("Mul"),
             ParReduceOp.Min => buf.push_str("Min"),
             ParReduceOp.Max => buf.push_str("Max"),
-            ParReduceOp.Custom(e) => one("Custom", e.get(), &buf),
+            ParReduceOp.Custom(e) => one("Custom", e.value(), &buf),
         }
     }
 }
@@ -366,11 +366,11 @@ impl Debug for ParIter {
     fn debug(self, inout buf: String) {
         match self {
             ParIter.Range(start, end) => {
-                first("Range", "start", start.get(), &buf)
-                field("end", end.get(), &buf)
+                first("Range", "start", start.value(), &buf)
+                field("end", end.value(), &buf)
                 close(&buf)
             }
-            ParIter.Slice(e) => one("Slice", e.get(), &buf),
+            ParIter.Slice(e) => one("Slice", e.value(), &buf),
         }
     }
 }
@@ -392,12 +392,12 @@ impl Debug for ExprKind {
                 field("type_args", type_args, &buf)
                 close(&buf)
             }
-            ExprKind.Move(e) => one("Move", e.get(), &buf),
-            ExprKind.Try(e) => one("Try", e.get(), &buf),
+            ExprKind.Move(e) => one("Move", e.value(), &buf),
+            ExprKind.Try(e) => one("Try", e.value(), &buf),
             ExprKind.ArrayLit(elems) => one("ArrayLit", elems, &buf),
             ExprKind.TupleLit(elems) => one("TupleLit", elems, &buf),
             ExprKind.TupleIndex(base, index) => {
-                first("TupleIndex", "base", base.get(), &buf)
+                first("TupleIndex", "base", base.value(), &buf)
                 field("index", index, &buf)
                 close(&buf)
             }
@@ -408,25 +408,25 @@ impl Debug for ExprKind {
                 close(&buf)
             }
             ExprKind.Field(base, field_name) => {
-                first("Field", "base", base.get(), &buf)
+                first("Field", "base", base.value(), &buf)
                 field("field", field_name, &buf)
                 close(&buf)
             }
             ExprKind.MethodCall(base, method, type_args, args) => {
-                first("MethodCall", "base", base.get(), &buf)
+                first("MethodCall", "base", base.value(), &buf)
                 field("method", method, &buf)
                 field("type_args", type_args, &buf)
                 field("args", args, &buf)
                 close(&buf)
             }
             ExprKind.Index(base, index) => {
-                first("Index", "base", base.get(), &buf)
-                field("index", index.get(), &buf)
+                first("Index", "base", base.value(), &buf)
+                field("index", index.value(), &buf)
                 close(&buf)
             }
-            ExprKind.Checked(e) => one("Checked", e.get(), &buf),
+            ExprKind.Checked(e) => one("Checked", e.value(), &buf),
             ExprKind.Slice(base, start, end) => {
-                first("Slice", "base", base.get(), &buf)
+                first("Slice", "base", base.value(), &buf)
                 boxed_field("start", start, &buf)
                 boxed_field("end", end, &buf)
                 close(&buf)
@@ -438,29 +438,29 @@ impl Debug for ExprKind {
                 close(&buf)
             }
             ExprKind.CallValue(callee, args) => {
-                first("CallValue", "callee", callee.get(), &buf)
+                first("CallValue", "callee", callee.value(), &buf)
                 field("args", args, &buf)
                 close(&buf)
             }
             ExprKind.Unary(op, expr) => {
                 first("Unary", "op", op, &buf)
-                field("expr", expr.get(), &buf)
+                field("expr", expr.value(), &buf)
                 close(&buf)
             }
             ExprKind.Binary(op, lhs, rhs) => {
                 first("Binary", "op", op, &buf)
-                field("lhs", lhs.get(), &buf)
-                field("rhs", rhs.get(), &buf)
+                field("lhs", lhs.value(), &buf)
+                field("rhs", rhs.value(), &buf)
                 close(&buf)
             }
             ExprKind.If(cond, then_block, else_branch) => {
-                first("If", "cond", cond.get(), &buf)
+                first("If", "cond", cond.value(), &buf)
                 field("then_block", then_block, &buf)
                 boxed_field("else_branch", else_branch, &buf)
                 close(&buf)
             }
             ExprKind.Match(scrutinee, arms) => {
-                first("Match", "scrutinee", scrutinee.get(), &buf)
+                first("Match", "scrutinee", scrutinee.value(), &buf)
                 field("arms", arms, &buf)
                 close(&buf)
             }
@@ -468,7 +468,7 @@ impl Debug for ExprKind {
                 first("Closure", "captures", captures, &buf)
                 field("params", params, &buf)
                 field("ret_ty", ret_ty, &buf)
-                field("body", body.get(), &buf)
+                field("body", body.value(), &buf)
                 close(&buf)
             }
             ExprKind.Block(b) => one("Block", b, &buf),
@@ -487,8 +487,8 @@ impl Debug for ExprKind {
             }
             ExprKind.VectorFor(variable, start, end, width, body) => {
                 first("VectorFor", "var", variable, &buf)
-                field("start", start.get(), &buf)
-                field("end", end.get(), &buf)
+                field("start", start.value(), &buf)
+                field("end", end.value(), &buf)
                 field("width", width, &buf)
                 field("body", body, &buf)
                 close(&buf)

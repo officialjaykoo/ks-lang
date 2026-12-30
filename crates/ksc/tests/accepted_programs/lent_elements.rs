@@ -232,11 +232,11 @@ fn main() {
     region g {
         let rb = g.alloc(5)
         let n = alloc_count()
-        io.print(b.get().as_str())
+        io.print(b.value().as_str())
         io.print(r.get().as_str())
         io.print(a.get().as_str())
         io.print(p.get(h).unwrap().as_str())
-        io.println(f"{rb.get()}")
+        io.println(f"{rb.value()}")
         io.println(f"{alloc_count() - n}")
     }
 }
@@ -272,7 +272,7 @@ fn main() {
 === get_own3 | E0011
 fn main() {
     let b = Box.new("1".to_string())
-    let s = b.get()
+    let s = b.value()
 }
 === get_own4 | E0011
 fn f(xs: List[String]) -> String { xs.first().unwrap() }
@@ -396,7 +396,7 @@ fn main() {
     region g {
         var b = g.alloc(Q(a: [1, 2, 3, 4], k: 1))
         var c = b
-        let s = b.get().a[0..2]
+        let s = b.value().a[0..2]
         c.set(Q(a: [5, 2, 3, 4], k: 1))
         io.println(f"{s[0]}")
     }
@@ -1025,7 +1025,7 @@ fn main() {
     let io = BlockingIo.new()
     var m = Map[String, i64].new()
     var set = Set[String].new()
-    assert(m.get("a").is_none() && !m.has_key("a") && m.remove("a").is_none())
+    assert(m.get("a").is_none() && !m.contains_key("a") && m.remove("a").is_none())
     for i in 0..500 {
         let _ = m.insert(f"key {i}".to_string(), i)
         let _ = set.insert(f"key {i}".to_string())
@@ -1034,12 +1034,12 @@ fn main() {
     let owned = "key 5".to_string()
     let n = alloc_count()
     assert(m.get(line.as_str()[checked 4..10]).unwrap() == 77)
-    assert(m.has_key(line.as_str()[checked 11..18]) && !m.has_key(line.as_str()[checked 19..26]))
-    assert(m.get(owned).unwrap() == 5 && m.has_key(owned) && m.get("").is_none())
+    assert(m.contains_key(line.as_str()[checked 11..18]) && !m.contains_key(line.as_str()[checked 19..26]))
+    assert(m.get(owned).unwrap() == 5 && m.contains_key(owned) && m.get("").is_none())
     assert(set.contains("key 1") && !set.contains("key"))
     for i in 0..200 {
         let s = line.as_str()[checked 4..10]
-        assert(m.has_key(s) == (i == 0))
+        assert(m.contains_key(s) == (i == 0))
         assert(m.remove(s).is_some() == (i == 0))
         assert(set.remove(s) == (i == 0))
     }
@@ -1047,7 +1047,7 @@ fn main() {
     assert(m.len() == 499usize && set.len() == 499usize)
     for i in 0..500 {
         let k = f"key {i}".to_string()
-        assert(m.has_key(k.as_str()) == (i != 77))
+        assert(m.contains_key(k.as_str()) == (i != 77))
         assert(m.remove(k.as_str()).is_some() == (i != 77))
     }
     assert(m.is_empty())

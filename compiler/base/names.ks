@@ -53,7 +53,7 @@ comptime let KNOWN: Array[Str, 371] = [
     "__slice_raw_ptr", "__slice_mut_raw_ptr", "__slice_len", "__slice_mut_len", "__ptr_read_at", "__ptr_offset_usize",
     "add", "sub", "mul", "div", "rem", "bitand", "bitor", "bitxor", "not", "shl", "shr", "neg", "eq", "lt", "index", "value", "swap_remove", "filled", "new", "BlockingIo", "EventedIo", "from_utf8", "env",
     "is_empty", "capacity", "reserve", "push", "pop", "set", "swap", "truncate", "clear", "with_capacity",
-    "get", "has_key", "remove", "contains", "get_str", "has_key_str", "remove_str", "contains_str", "Map", "Set",
+    "get", "contains_key", "remove", "contains", "get_str", "contains_key_str", "remove_str", "contains_str", "Map", "Set",
     "with_ref", "with_mut", "get_mut", "make_mut", "start", "spawn", "alloc", "alloc_id", "alloc_slice", "Region",
     "write_format", "eprint", "eprintln", "show", "debug", "wait", "cancel", "is_done", "read_with", "byte_len",
     "map", "filter", "enumerate", "zip", "take", "skip", "chain", "fold", "sum", "count", "any", "all", "find", "collect",
@@ -236,7 +236,7 @@ pub comptime let WITH_CAPACITY: u32 = 218
 // Four methods of maps and sets, and what they are called with a `Str` for a key that is a `String`.
 pub comptime let GET: u32 = 219
 pub comptime let CLEAR: u32 = 217
-pub comptime let HAS_KEY: u32 = 220
+pub comptime let CONTAINS_KEY: u32 = 220
 pub comptime let REMOVE: u32 = 221
 pub comptime let CONTAINS: u32 = 222
 pub comptime let GET_STR: u32 = 223

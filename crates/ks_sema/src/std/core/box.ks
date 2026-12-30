@@ -33,12 +33,6 @@ impl[T] Box[T] {
     }
 }
 
-impl[T] Box[T] {
-    pub fn get(self) -> __Lent[T] {
-        __lend[T](self.ptr, 0usize)
-    }
-}
-
 impl[T] Drop for Box[T] {
     fn drop(inout self) {
         if !self.ptr.is_null() {

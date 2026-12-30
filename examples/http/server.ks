@@ -13,6 +13,7 @@ use std.thread.ThreadScope
 use std.thread.thread_scope
 use std.net.TcpListener
 use std.net.TcpStream
+use std.time.Duration
 use http
 
 /// What a handler wrote.
@@ -67,7 +68,7 @@ impl Router {
 /// Bytes that a request can have, head and body together, and the most a handler can reply.
 pub fn buffer_len() -> usize { 16384usize }
 fn max_headers() -> usize { 64usize }
-fn timeout_millis() -> u32 { 10000u32 }
+fn time_limit() -> Duration { Duration.from_secs(10u64) }
 
 /// Serves connections from `listener` with `workers` threads. Returns when no worker can accept
 /// connections any more.
@@ -135,8 +136,8 @@ fn serve_connection(
     inout out: Bytes,
 ) -> Result[(), IoError] {
     io.tcp_set_nodelay(stream, true)?
-    io.tcp_set_read_timeout(stream, timeout_millis())?
-    io.tcp_set_write_timeout(stream, timeout_millis())?
+    io.tcp_set_read_timeout(stream, time_limit())?
+    io.tcp_set_write_timeout(stream, time_limit())?
     // The bytes that are not used yet are `buf[start..have]`.
     var start = 0usize
     var have = 0usize

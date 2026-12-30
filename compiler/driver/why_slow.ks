@@ -418,7 +418,7 @@ impl Finder {
                 for i in of.blocks[checked number].first..of.blocks[checked number].end {
                     let (at, bytes) = (of.seen[checked i].at, of.seen[checked i].bytes)
                     let line = f"{at.file}:{at.line}".to_string()
-                    if bytes == 0 || !self.is_shown(m, at) || !copies.has_key(line) || whole.contains(line) { continue }
+                    if bytes == 0 || !self.is_shown(m, at) || !copies.contains_key(line) || whole.contains(line) { continue }
                     let (sum, first) = sums.get(line).unwrap_or((0u64, at))
                     let _ = sums.insert(move line, (sum.wrapping_add(bytes), if at.column < first.column { at } else { first }))
                 }

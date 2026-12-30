@@ -41,7 +41,7 @@ fn go(k: i64) {
         for i in 0..3 {
             var c = r.alloc(i)
             c.with_mut(fn(inout v) { v += b.with_ref(fn(p) => p.x) })
-            sum += c.get()
+            sum += c.value()
         }
         show(sum)
     }

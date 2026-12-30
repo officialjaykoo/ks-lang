@@ -597,7 +597,7 @@ impl Checker {
         if row == NONE {
             // It may be one that only std can call.
             if self.module == STD { return self.raw_call(&h, s, f, id, named, from, count) }
-            if h.tables.raws.has_key(name) { return Err(self.pointer_error(raw.NOT_FOR_PROGRAMS, node, name, 0)) }
+            if h.tables.raws.contains_key(name) { return Err(self.pointer_error(raw.NOT_FOR_PROGRAMS, node, name, 0)) }
             return Err(self.wrong_name(Wrong.UndefinedFn, node, name))
         }
         self.call_fn(&h, s, f, id, row, named, from, count, want)

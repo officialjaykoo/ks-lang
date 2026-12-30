@@ -43,7 +43,7 @@ fn find_unknown(made: Made, summaries: Summaries, p: Program) -> List[bool] {
                 if ins.op != Op.Call { continue }
                 let item = made.lists(i).function(u, ins.b)
                 let callee = summaries.unit_of(item)
-                if if callee == NONE { p.bodies.has_key(item) } else { unknown[checked callee.to_usize()] } {
+                if if callee == NONE { p.bodies.contains_key(item) } else { unknown[checked callee.to_usize()] } {
                     unknown.set(checked i, true)
                     has_changed = true
                     break

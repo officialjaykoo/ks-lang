@@ -52,7 +52,7 @@ fn main() {
     xs.filled(1usize, 2)
     let a = "abc".length()
     var m = Map[i64, i64].new()
-    m.contains_key(1)
+    m.has_key(1)
     helper_sun(1)
     let q = List[i64].filed(3, 1)
     let r = i64.foo("1")
@@ -73,7 +73,7 @@ fn main() {
         ("E0004", "`List[i64]` has: "),
         ("E0004", "`List.filled(..)`"),
         ("E0004", "in KS-Lang this is `byte_len`"),
-        ("E0004", "in KS-Lang this is `has_key`"),
+        ("E0004", "in KS-Lang this is `contains_key`"),
         ("E0004", "did you mean `helper_sum`?"),
         ("E0004", "did you mean `filled`?"),
         ("E0004", "`i64` has: `try_next`, `try_parse`"),
@@ -84,6 +84,13 @@ fn main() {
         ("E0004", "did you mean `sum`?"),
     ];
     assert_hints("names", src, &want);
+}
+
+#[test]
+fn the_content_of_a_box_is_its_value() {
+    let want = [("E0004", "in KS-Lang this is `value`")];
+    assert_hints("box_get", "fn main() {\n    let b = Box.new(1)\n    let x = b.get()\n}\n", &want);
+    assert_hints("region_box_get", "fn main() {\n    region r {\n        let c = r.alloc(1)\n        let y = c.get()\n    }\n}\n", &want);
 }
 
 #[test]

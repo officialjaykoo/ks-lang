@@ -199,7 +199,7 @@ fn bring(from: Heads, inout to: Heads, inout ids: List[u32], common: u32, id: u3
         to.pool.end(item.kind, a)
     }
     ids[checked at] = made
-    if item.kind == Kind.Closure && !to.closures.infos.has_key(made) {
+    if item.kind == Kind.Closure && !to.closures.infos.contains_key(made) {
         match from.closures.infos.get(id) {
             Some(info) => {
                 let (sig, taken, borrowed) = (bring(from, &to, &ids, common, info.sig), bring(from, &to, &ids, common, info.taken), bring(from, &to, &ids, common, info.borrowed))

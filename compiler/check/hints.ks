@@ -43,7 +43,7 @@ comptime let KNOWN: Array[(Str, Str, Does), 36] = [
     ("List", "new", Does.New), ("String", "new", Does.New), ("Bytes", "new", Does.New), ("List", "with_capacity", Does.New), ("String", "with_capacity", Does.New), ("Bytes", "with_capacity", Does.New),
     ("List", "push", Does.Grows), ("List", "extend_from_slice", Does.Grows), ("String", "push_str", Does.Grows), ("String", "push", Does.Grows), ("Bytes", "push", Does.Grows),
     ("List", "insert", Does.InsertsAt), ("List", "remove", Does.RemovesAt), ("List", "len", Does.Len), ("Slice", "len", Does.Len),
-    ("Map", "get", Does.Gets), ("Map", "has_key", Does.Gets), ("Map", "get_str", Does.Gets), ("Map", "has_key_str", Does.Gets), ("Map", "remove", Does.Looks), ("Set", "contains", Does.Looks), ("Set", "remove", Does.Looks), ("Map", "insert", Does.Puts),
+    ("Map", "get", Does.Gets), ("Map", "contains_key", Does.Gets), ("Map", "get_str", Does.Gets), ("Map", "contains_key_str", Does.Gets), ("Map", "remove", Does.Looks), ("Set", "contains", Does.Looks), ("Set", "remove", Does.Looks), ("Map", "insert", Does.Puts),
     ("Str", "to_string", Does.Copies), ("String", "to_string", Does.Copies), ("Clone", "clone", Does.Copies), ("String", "from_str", Does.Copies), ("String", "as_str", Does.Views),
     ("Io", "print", Does.Prints), ("Io", "println", Does.Prints), ("Io", "eprint", Does.Prints), ("Io", "eprintln", Does.Prints),
     ("Io", "read_line", Does.ReadsLine), ("BlockingIo", "read_line", Does.ReadsLine), ("List", "sort_by", Does.Sorts), ("SliceMut", "sort_by", Does.Sorts),

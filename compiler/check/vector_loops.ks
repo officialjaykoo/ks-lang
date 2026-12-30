@@ -416,8 +416,8 @@ impl Checker {
         if hir.is_binary(node.op) { return self.is_plain_offset(v, node.a) && self.is_plain_offset(v, node.b) }
         match node.op {
             Op.Local => node.a < v.first,
-            Op.Int => v.numbers.has_key(self.bare(id)),
-            Op.Value => v.numbers.has_key(self.bare(id)),
+            Op.Int => v.numbers.contains_key(self.bare(id)),
+            Op.Value => v.numbers.contains_key(self.bare(id)),
             Op.Neg => self.is_plain_offset(v, node.a),
             Op.Not => self.is_plain_offset(v, node.a),
             Op.Cast => self.is_plain_offset(v, node.a),

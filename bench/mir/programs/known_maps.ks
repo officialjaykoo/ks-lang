@@ -16,7 +16,7 @@ fn all(xs: List[i64]) {
 
 type Index { by: Map[i64, List[i64]], order: List[i64] }
 fn add(inout x: Index, k: i64, v: i64) {
-    if !x.by.has_key(k) { let _ = x.by.insert(k, List[i64].new())
+    if !x.by.contains_key(k) { let _ = x.by.insert(k, List[i64].new())
         x.order.push(k) }
     match x.by.remove(k) { Some(old) => { var xs = move old
             xs.push(v)

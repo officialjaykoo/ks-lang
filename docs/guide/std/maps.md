@@ -1,6 +1,6 @@
 # `Map`, `Set` and `Deque`
 
-The keys of a `Map` and the elements of a `Set` are `Hash + Eq`. The order in them is not fixed. With `String` keys, `get`, `has_key`, `remove` and `contains` also take a `Str`.
+The keys of a `Map` and the elements of a `Set` are `Hash + Eq`. The order in them is not fixed. With `String` keys, `get`, `contains_key`, `remove` and `contains` also take a `Str`.
 
 The hash of a key has a seed that changes with every run, so nobody can prepare keys that all fall into the same slots. With integer keys that your own program makes, `Map[TrustedKey[u64], V]` and `Set[TrustedKey[u64]]` leave the seed out; a lookup then takes about 2 to 7 % less time. Do not use it for keys from outside (a request, a file, a user): someone who picks the keys can make each operation as slow as a search through the whole map.
 
@@ -12,7 +12,7 @@ Map[K, V]  // values by key
     is_empty(self) -> bool  // `len() == 0`
     capacity(self) -> usize  // slots; it grows before all are used
     get(self, key: K) -> Option[lent V]  // the value of `key`; a `Str` works for a `String` key
-    has_key(self, key: K) -> bool  // `key` is there; takes a `Str` too
+    contains_key(self, key: K) -> bool  // `key` is there; takes a `Str` too
     insert(inout self, move key: K, move val: V) -> Option[V]  // [G] sets a value, returns the old one
     update(inout self, move key: K, move default: V, f: fn(V) -> V)  // [G] sets `f(old value)`, or `f(default)` for a new key
     remove(inout self, key: K) -> Option[V]  // takes the value out

@@ -239,9 +239,3 @@ impl[T] RegionBox[T] {
         self.value_mut() = move val
     }
 }
-
-impl[T] RegionBox[T] {
-    pub fn get(self) -> __Lent[T] {
-        __lend[T](self.ptr, 0usize)
-    }
-}

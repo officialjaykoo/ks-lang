@@ -61,8 +61,8 @@ fn term(level: i64, seed: i64) -> Term {
 fn eval(t: Term) -> i64 {
     match t {
         Term.Number(n) => n,
-        Term.Add(a, b) => eval(a.get()).wrapping_add(eval(b.get())),
-        Term.Mul(a, b) => eval(a.get()).wrapping_mul(eval(b.get())) % 1000003,
+        Term.Add(a, b) => eval(a.value()).wrapping_add(eval(b.value())),
+        Term.Mul(a, b) => eval(a.value()).wrapping_mul(eval(b.value())) % 1000003,
     }
 }
 

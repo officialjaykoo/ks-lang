@@ -738,7 +738,7 @@ impl Heads {
             let fields = if node.kind == NodeKind.Variant { s.file(at.which).tree.number(at.part, node.b) } else { 1 }
             if !is_pub && made.private == NONE { made.private = i }
             let key = row.to_u64() << 32u64 | node.a.to_u64()
-            if !self.member_names.has_key(key) { let _ = self.member_names.insert(key, of.start + i) }
+            if !self.member_names.contains_key(key) { let _ = self.member_names.insert(key, of.start + i) }
             self.members.push(Member(name: node.a, number: i, first: first, count: fields, is_pub: is_pub))
             first += fields
         }

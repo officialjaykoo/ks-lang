@@ -190,7 +190,7 @@ fn walk(inout c: Checker, inout h: Heads, s: Sources, at: usize) {
 }
 
 pub fn reach(inout c: Checker, inout h: Heads, s: Sources, item: u32, asker: u32) {
-    if h.code.instances.places.has_key(item) { return }
+    if h.code.instances.places.contains_key(item) { return }
     let row = match of_item(&h, s, item) {
         Some(of) => of.0,
         None => if derived.is_made(&h, s, item) { h.pool.item(item).a } else { return },

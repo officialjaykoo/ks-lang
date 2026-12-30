@@ -2536,7 +2536,7 @@ METHODS_OF = {
     'usize': [('', 'List[i64]', 'len', []), ('', 'Slice[i64]', 'len', []), ('', 'Array[i64, 4]', 'len', []), ('', 'String', 'byte_len', []), ('', 'Str', 'byte_len', []), ('', 'Deque[String]', 'len', []), ('', 'List[Col]', 'len', []),
               ('', 'Acc', 'below', ['checked usize', ' usize']), ('', 'Acc', 'below', [' usize', ' usize']), ('', 'SliceMut[i64]', 'len', [])],
     'bool': [('', 'List[i64]', 'is_empty', []), ('', 'Str', 'starts_with', [' Str']), ('&', 'Acc', 'put', [' Vec2']), ('', 'Option[i64]', 'is_some', []), ('', 'Vec2', 'eq', [' Vec2']), ('', 'Array[i64, 4]', 'is_empty', []),
-             ('', 'Map[String, i64]', 'has_key', [' Str']), ('', 'Map[String, i64]', 'has_key', [' String']), ('', '(i64, bool)', 'eq', [' (i64, bool)'])],
+             ('', 'Map[String, i64]', 'contains_key', [' Str']), ('', 'Map[String, i64]', 'contains_key', [' String']), ('', '(i64, bool)', 'eq', [' (i64, bool)'])],
     '()': [('&', 'Acc', 'more', [' i64']), ('&', 'Vec2', 'scale', [' i64']), ('&', 'i64', 'scale', [' i64']), ('&', 'List[i64]', 'push', ['move i64']), ('&', 'String', 'push_str', [' Str']), ('&', 'Bag[i64]', 'set', [' i64']),
            ('&', 'Bag[u8]', 'scale', [' i64']), ('&', 'acts.Door', 'widen', [' i64']), ('&', 'acts.Door', 'open', [' i64']), ('&', 'List[Vec2]', 'clear', []), ('&', 'SliceMut[i64]', 'swap', [' usize', ' usize']), ('&', 'SliceMut[Vec2]', 'sort', []), ('&', 'Deque[i64]', 'push_back', ['move i64'])],
     'String': [('move', 'Acc', 'take', []), ('', 'Str', 'to_string', []), ('', 'String', 'clone', []), ('', 'i64', 'to_string', []), ('', 'Vec2', 'show', []), ('move', 'acts.Door', 'named', []), ('move', 'Plain', 'copy', [])],

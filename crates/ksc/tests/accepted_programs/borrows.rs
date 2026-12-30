@@ -445,7 +445,7 @@ fn mk() -> List[N] { var l = List[N].new()
  l.push(N(b: Box.new(7)))
  l }
 fn main() { let x = mk()[checked 0]
- BlockingIo.new().println(f"{x.b.get()}") }
+ BlockingIo.new().println(f"{x.b.value()}") }
 === t_nested | bb,a
 fn mk() -> List[List[String]] { var l = List[List[String]].new()
  var r = List[String].new()

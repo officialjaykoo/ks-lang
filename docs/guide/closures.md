@@ -15,7 +15,7 @@ fn apply(f: fn(i64) -> i64, x: i64) -> i64 {
 
 fn make_offset(delta: i64) -> Box[fn(i64) -> i64] {
     let d = Box.new(delta)
-    Box.new(fn[move d](x: i64) -> i64 => x + d.get())
+    Box.new(fn[move d](x: i64) -> i64 => x + d.value())
 }
 
 @test

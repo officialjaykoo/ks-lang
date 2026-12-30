@@ -443,7 +443,7 @@ fn keys() {
     let k = (1, "b".to_string())
     let n = alloc_count()
     assert(m.get(k).unwrap() == 3)
-    assert(m.has_key(k) && k == k.clone())
+    assert(m.contains_key(k) && k == k.clone())
     assert(alloc_count() == n + 1)
     var s = Set[(i64, i64)].new()
     assert(s.insert((1, 2)) && s.insert((2, 1)) && !s.insert((1, 2)))

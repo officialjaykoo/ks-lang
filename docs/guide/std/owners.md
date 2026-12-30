@@ -7,7 +7,6 @@ Box[T]  // one value on the heap
     new(move val: T) -> Box[T]  // [A] one value on the heap
     value(self) -> let T  // the value in place, to read
     value_mut(inout self) -> inout T  // the value in place: `b.value_mut() += 1`
-    get(self) -> lent T  // the value
     set(inout self, move val: T)  // replaces it
     into_inner(move self) -> T  // takes it out
     is Clone, Show, Debug
@@ -49,7 +48,6 @@ Region  // memory that is freed at once
 RegionBox[T]  // a value in a region
     value(self) -> let T  // the value in place, to read
     value_mut(inout self) -> inout T  // the value in place
-    get(self) -> lent T  // the value
     set(inout self, move val: T)  // replaces it
     as_ptr(self) -> *T  // for `unsafe` code
 RegionId[T]  // a small handle of a value in a region

@@ -396,11 +396,12 @@ pub trait Io {
     fn tcp_write(self, stream: TcpStream, data: Slice[u8]) -> Result[usize, IoError]
     /// With `on`, small writes go out at once instead of waiting for the last one to arrive.
     fn tcp_set_nodelay(self, stream: TcpStream, on: bool) -> Result[(), IoError]
-    /// A `tcp_read` that has waited for `millis` fails with `TimedOut`. 0, as at the start: no limit.
+    /// A `tcp_read` that has waited for `limit` fails with `TimedOut`. Zero, as at the start: no limit. The limit
+    /// is rounded up to whole milliseconds, and one of more than 24 days ends after 24 days.
     /// After a timeout, or if the task was canceled, the only safe thing to do with a stream is to close it.
-    fn tcp_set_read_timeout(self, stream: TcpStream, millis: u32) -> Result[(), IoError]
+    fn tcp_set_read_timeout(self, stream: TcpStream, limit: Duration) -> Result[(), IoError]
     /// The same for a `tcp_write` that waits because the other side does not read.
-    fn tcp_set_write_timeout(self, stream: TcpStream, millis: u32) -> Result[(), IoError]
+    fn tcp_set_write_timeout(self, stream: TcpStream, limit: Duration) -> Result[(), IoError]
     /// Tells the other side that no more data comes. Reading still works.
     fn tcp_shutdown_write(self, stream: TcpStream) -> Result[(), IoError]
     fn tcp_close(self, move stream: TcpStream) -> Result[(), IoError]
@@ -588,11 +589,11 @@ impl Io for BlockingIo {
 
     fn tcp_set_nodelay(self, stream: TcpStream, on: bool) -> Result[(), IoError] { __net_set_nodelay(stream, on) }
 
-    fn tcp_set_read_timeout(self, stream: TcpStream, millis: u32) -> Result[(), IoError] {
-        __net_set_read_timeout(stream, millis)
+    fn tcp_set_read_timeout(self, stream: TcpStream, limit: Duration) -> Result[(), IoError] {
+        __net_set_read_timeout(stream, __net_millis(limit))
     }
-    fn tcp_set_write_timeout(self, stream: TcpStream, millis: u32) -> Result[(), IoError] {
-        __net_set_write_timeout(stream, millis)
+    fn tcp_set_write_timeout(self, stream: TcpStream, limit: Duration) -> Result[(), IoError] {
+        __net_set_write_timeout(stream, __net_millis(limit))
     }
     fn tcp_shutdown_write(self, stream: TcpStream) -> Result[(), IoError] {
         __net_shutdown_write(stream)

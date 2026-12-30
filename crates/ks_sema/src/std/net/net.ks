@@ -2,6 +2,14 @@
 // because all but the shortest of them wait. The types here own the sockets; `net_windows.ks`
 // (`net_posix.ks` elsewhere) talks to the system.
 
+/// A limit in milliseconds for the system, rounded up, so that none but zero turns into 0, which is no limit.
+/// `poll` takes 31 bits, and more would be no limit there: then it is the longest that fits, 24 days.
+fn __net_millis(limit: Duration) -> u32 {
+    let nanos = limit.as_nanos()
+    let millis = if nanos == 0u64 { 0u64 } else { (nanos - 1u64) / 1000000u64 + 1u64 }
+    if millis > 0x7FFF_FFFFu64 { 0x7FFF_FFFFu32 } else { millis.wrapping_to_u32() }
+}
+
 /// An IPv4 address and a port.
 pub type SocketAddr {
     // The first byte of the address is the lowest one, as in the `sockaddr_in` of the C API.

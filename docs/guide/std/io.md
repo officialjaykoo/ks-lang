@@ -38,8 +38,8 @@ trait Io  // stdin, stdout, files, TCP: the methods of `io`
     tcp_write(self, stream: TcpStream, data: Slice[u8]) -> Result[usize, IoError]  // writes a first part, returns its length
     tcp_write_all(self, stream: TcpStream, data: Slice[u8]) -> Result[(), IoError]  // writes all
     tcp_set_nodelay(self, stream: TcpStream, on: bool) -> Result[(), IoError]  // sends small writes at once
-    tcp_set_read_timeout(self, stream: TcpStream, millis: u32) -> Result[(), IoError]  // `TimedOut` after that; 0: no limit
-    tcp_set_write_timeout(self, stream: TcpStream, millis: u32) -> Result[(), IoError]  // the same for writes
+    tcp_set_read_timeout(self, stream: TcpStream, limit: Duration) -> Result[(), IoError]  // `TimedOut` after that; zero: no limit; rounded up to milliseconds, at most 24 days
+    tcp_set_write_timeout(self, stream: TcpStream, limit: Duration) -> Result[(), IoError]  // the same for writes
     tcp_shutdown_write(self, stream: TcpStream) -> Result[(), IoError]  // says that no more data comes
     tcp_close(self, move stream: TcpStream) -> Result[(), IoError]  // closes and reports errors; a drop closes too
 Duration  // a length of time

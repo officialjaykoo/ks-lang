@@ -176,7 +176,7 @@ impl[K: Hash + Eq, V] Map[K, V] {
         self.rehash(__map_next_pow2(target))
     }
 
-    pub fn has_key(self, key: K) -> bool {
+    pub fn contains_key(self, key: K) -> bool {
         if self.len == 0usize {
             return false
         }
@@ -414,7 +414,7 @@ impl[K: Hash + Eq, V] Map[K, V] {
     }
 }
 
-// `get`, `has_key` and `remove` on a `Map[String, V]` take a `Str` as well, and `contains` and
+// `get`, `contains_key` and `remove` on a `Map[String, V]` take a `Str` as well, and `contains` and
 // `remove` on a `Set[String]`: the compiler then calls these. Only for `K = String`.
 impl[K, V] Map[K, V] {
     /// The slot of `key`, or `cap` if there is none.
@@ -450,7 +450,7 @@ impl[K, V] Map[K, V] {
         if idx == self.cap { None } else { Some(__lend[V](self.vals, idx)) }
     }
 
-    fn has_key_str(self, key: Str) -> bool {
+    fn contains_key_str(self, key: Str) -> bool {
         self.find_str(key) != self.cap
     }
 
@@ -544,7 +544,7 @@ impl[T: Hash + Eq] Set[T] {
     }
 
     pub fn contains(self, val: T) -> bool {
-        self.inner.has_key(val)
+        self.inner.contains_key(val)
     }
 
     pub fn clear(inout self) {
@@ -558,7 +558,7 @@ impl[T: Hash + Eq] Set[T] {
 
 impl[T] Set[T] {
     fn contains_str(self, val: Str) -> bool {
-        self.inner.has_key_str(val)
+        self.inner.contains_key_str(val)
     }
 
     fn remove_str(inout self, val: Str) -> bool {

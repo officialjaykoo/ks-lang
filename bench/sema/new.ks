@@ -394,8 +394,8 @@ fn push_body(inout reader: Reader, s: Sources, of_bodies: Bodies, methods: Map[S
     if !line.starts_with("fn ") {
         let number = instances.get(name).unwrap_or(tree.NONE)
         // Its body is made from the fields, in Rust with other nodes. The comparison of MIR looks at these.
-        if name.starts_with("std::__soa_List__") && instances.has_key(name) { return buf.push_str("(columns)\n") }
-        if number == tree.NONE { return buf.push_str(if instances.has_key(name) { "reached\topen\n" } else { "open\n" }) }
+        if name.starts_with("std::__soa_List__") && instances.contains_key(name) { return buf.push_str("(columns)\n") }
+        if number == tree.NONE { return buf.push_str(if instances.contains_key(name) { "reached\topen\n" } else { "open\n" }) }
         push_text(&reader, s, of_bodies.bodies[checked number.to_usize()], what, &buf)
         return
     }
@@ -456,9 +456,9 @@ fn methods_of(inout h: Heads, s: Sources, all: Names) -> Map[String, u32] {
         name.write_format(f"{all.name(owner.name)}__{all.name(row.name)}")
         // One without a trait has it before those of traits. Two impls can have it for different traits: then it names none.
         let of_trait = h.trait_of(s, row.owner) != tree.NONE
-        if of_trait && inherent.has_key(name.as_str()) { continue }
+        if of_trait && inherent.contains_key(name.as_str()) { continue }
         if !of_trait { let _ = inherent.insert(name.clone(), 0) }
-        let id = if of_trait && found.has_key(name.as_str()) { tree.NONE } else { i.wrapping_to_u32() }
+        let id = if of_trait && found.contains_key(name.as_str()) { tree.NONE } else { i.wrapping_to_u32() }
         let _ = found.insert(move name, id)
     }
     found

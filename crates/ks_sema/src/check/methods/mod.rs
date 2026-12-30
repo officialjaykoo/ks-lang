@@ -1511,7 +1511,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
     fn str_lookup(&mut self, recv_ty: &Ty, target_args: &[Ty], method: &str, args: &[CallArg]) -> Option<&'static str> {
         let by_str = match (self.std_item(recv_ty)?, method) {
             (LangItem::Map, "get") => "get_str",
-            (LangItem::Map, "has_key") => "has_key_str",
+            (LangItem::Map, "contains_key") => "contains_key_str",
             (LangItem::Map | LangItem::Set, "remove") => "remove_str",
             (LangItem::Set, "contains") => "contains_str",
             _ => return None,

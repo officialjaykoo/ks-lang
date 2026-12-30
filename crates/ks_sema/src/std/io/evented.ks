@@ -51,8 +51,8 @@ impl Io for EventedIo {
     fn tcp_read(self, stream: TcpStream, buf: SliceMut[u8]) -> Result[usize, IoError] { __evented_read(stream, buf) }
     fn tcp_write(self, stream: TcpStream, data: Slice[u8]) -> Result[usize, IoError] { __evented_write(stream, data) }
     fn tcp_set_nodelay(self, stream: TcpStream, on: bool) -> Result[(), IoError] { __net_set_nodelay(stream, on) }
-    fn tcp_set_read_timeout(self, stream: TcpStream, millis: u32) -> Result[(), IoError] { __net_set_read_timeout(stream, millis) }
-    fn tcp_set_write_timeout(self, stream: TcpStream, millis: u32) -> Result[(), IoError] { __net_set_write_timeout(stream, millis) }
+    fn tcp_set_read_timeout(self, stream: TcpStream, limit: Duration) -> Result[(), IoError] { __net_set_read_timeout(stream, __net_millis(limit)) }
+    fn tcp_set_write_timeout(self, stream: TcpStream, limit: Duration) -> Result[(), IoError] { __net_set_write_timeout(stream, __net_millis(limit)) }
     fn tcp_shutdown_write(self, stream: TcpStream) -> Result[(), IoError] { __net_shutdown_write(stream) }
     fn tcp_close(self, move stream: TcpStream) -> Result[(), IoError] {
         let socket = stream.socket

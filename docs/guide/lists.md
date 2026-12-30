@@ -30,8 +30,8 @@ fn test_box_list_and_slices() {
     var b = Box.new(10)
     let b2 = b.clone()
     b.set(25)
-    assert(b.get() == 25)
-    assert(b2.get() == 10)
+    assert(b.value() == 25)
+    assert(b2.value() == 10)
 
     var xs = List[i64].new()
     xs.push(1)

@@ -80,7 +80,7 @@ impl Impls {
 
     // Of two for the same trait and type, the first one stays.
     pub fn add_impl(inout self, of: u32, head: u32, row: u32) {
-        if !self.of_traits.has_key(key(of, head)) { let _ = self.of_traits.insert(key(of, head), row) }
+        if !self.of_traits.contains_key(key(of, head)) { let _ = self.of_traits.insert(key(of, head), row) }
     }
 
     pub fn add_open(inout self, of: u32, head: u32) {

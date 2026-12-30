@@ -111,7 +111,7 @@ fn check_with[S: System + Sync](os: S, io: BlockingIo, o: Options, changed: Map[
 }
 
 fn read_and_check[S: System + Sync](os: S, io: BlockingIo, o: Options, changed: Map[String, String], inout errors: List[Shown]) -> Option[Checked] {
-    if changed.has_key(o.file) { return check_with(os, io, o, changed, &errors) }
+    if changed.contains_key(o.file) { return check_with(os, io, o, changed, &errors) }
     match io.read_file(o.file.as_str()) {
         Ok(text) => {
             var with_root = changed.clone()

@@ -94,7 +94,7 @@ impl Closures {
             let (row, node) = self.places[i]
             if row == NONE || !is_right[checked row.to_usize()] { continue }
             let key = row.to_u64() << 32u64 | node.to_u64()
-            if !self.ids.has_key(key) { let _ = self.ids.insert(key, i.wrapping_to_u32()) }
+            if !self.ids.contains_key(key) { let _ = self.ids.insert(key, i.wrapping_to_u32()) }
         }
         if marks.is_empty() { return }
         var kept = Map[u32, ClosureInfo].with_capacity(self.infos.len())

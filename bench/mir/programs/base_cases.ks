@@ -126,7 +126,7 @@ fn grow(inout next: i64, depth: i64) -> Tree {
 fn total(t: Tree) -> i64 {
     match t {
         Tree.Leaf(n) => n,
-        Tree.Fork(a, b) => total(a.get()) * 2 + total(b.get()),
+        Tree.Fork(a, b) => total(a.value()) * 2 + total(b.value()),
     }
 }
 fn search(xs: List[i64], of: i64, lo: usize, hi: usize) -> i64 {

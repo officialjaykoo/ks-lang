@@ -218,7 +218,7 @@ impl Heads {
             let number = all.list[checked asker.to_usize()].number
             for i in 0..self.body(number).nodes.len() {
                 let node = self.body(number).nodes[checked i]
-                if (node.op != Op.Call && node.op != Op.Function) || self.early.bodies.has_key(node.a) || self.has_param(node.a) { continue }
+                if (node.op != Op.Call && node.op != Op.Function) || self.early.bodies.contains_key(node.a) || self.has_param(node.a) { continue }
                 let row = self.pool.item(node.a).a
                 let depth = instances.depth_of_all(&self, s, node.a)
                 if !all.follow(node.a, row, asker, depth, self.decls.module(self.decls.rows[checked row.to_usize()]) == STD) {

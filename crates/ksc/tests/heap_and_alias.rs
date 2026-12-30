@@ -291,9 +291,9 @@ fn test_map_and_set() {
         assert(prev.is_none())
     }
     assert(m.len() == 100usize)
-    assert(m.has_key(50))
+    assert(m.contains_key(50))
     assert(m.get(50).unwrap() == 500)
-    assert(!m.has_key(999))
+    assert(!m.contains_key(999))
 
     // Overwrite returns old value
     assert(m.insert(50, 5050).unwrap() == 500)
@@ -301,7 +301,7 @@ fn test_map_and_set() {
 
     // Remove & tombstone reuse
     assert(m.remove(50).unwrap() == 5050)
-    assert(!m.has_key(50))
+    assert(!m.contains_key(50))
     assert(m.len() == 99usize)
     assert(m.insert(50, 777).is_none())
     assert(m.get(50).unwrap() == 777)

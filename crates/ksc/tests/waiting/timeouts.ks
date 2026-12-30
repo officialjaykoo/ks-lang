@@ -6,7 +6,7 @@ use std.net.SocketAddr
 use std.sync.AtomicI64
 fn quiet(io: Io, addr: SocketAddr) -> Result[u64, IoError] {
     let s = io.tcp_connect(addr)?
-    io.tcp_set_read_timeout(s, 40u32)?
+    io.tcp_set_read_timeout(s, Duration.from_millis(40u64))?
     var back = List[u8].filled(64usize, 0u8)
     let start = io.now()
     match io.tcp_read(s, back.as_slice_mut()) {

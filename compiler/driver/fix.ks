@@ -129,7 +129,7 @@ pub fn fix[S: System + Sync](os: S, io: BlockingIo, o: Options) -> Result[(), St
         for of in files {
             match edited(of.src.as_str(), of.edits) {
                 Some(text) => {
-                    if !before.has_key(of.path) { let _ = before.insert(of.path.clone(), of.src.clone()) }
+                    if !before.contains_key(of.path) { let _ = before.insert(of.path.clone(), of.src.clone()) }
                     let _ = now.insert(of.path.clone(), move text)
                     is_changed = true
                 }

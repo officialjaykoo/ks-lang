@@ -208,7 +208,7 @@ The words at the front or back of a function name fix its cost and behaviour:
 | `into_` | consumes `self` (`move`) and converts | `into_bytes()` |
 | `from_` | constructs from another value | `from_bytes(b)` |
 | `new`, `with_` | constructors | `new()`, `with_capacity(n)` |
-| `is_`, `has_` | returns `bool` | `is_empty()`, `has_key(k)` |
+| `is_` | returns `bool` | `is_empty()` |
 | `try_` | may fail; returns `Option` or `Result` | `try_parse(s)`, `try_from_utf8(b)` |
 | `_unchecked` | skips checks; only inside `unsafe` | `get_unchecked(i)` |
 | `par_` | runs on multiple cores | `par_sort()` |

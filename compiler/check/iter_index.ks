@@ -125,7 +125,7 @@ impl IterIndex {
         let node = body.node(id)
         match node.op {
             Op.Int => true,
-            Op.Value => self.values.has_key(id),
+            Op.Value => self.values.contains_key(id),
             Op.Local => {
                 let value = self.lets[checked node.a.to_usize()]
                 if value != NONE { self.is_fixed(body, value) } else { self.is_outer(body, node) }
