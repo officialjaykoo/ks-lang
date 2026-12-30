@@ -51,7 +51,7 @@ Rows marked *parity* are listed so that we never lose them, not because they bea
 
 | Area | Decision | Reason |
 |---|---|---|
-| Language of the compiler | KS (`compiler/`). The first compiler, in Rust (`crates/`), is frozen and makes the first `ksc` on a new machine. | Decided 2026-12-27. The KS one is also faster (`docs/BENCH.md` §6). |
+| Language of the compiler | KS (`compiler/`). A released one makes the first `ksc` on a new machine. The first compiler, in Rust, was deleted on 2026-12-31. | Decided 2026-12-27. The KS one is also faster (`docs/BENCH.md` §6). |
 | Backend | LLVM only. No Cranelift. | Same speed ceiling as Rust. Cranelift capped peak speed in marmot. |
 | LLVM | 23.1. The KS compiler writes IR as text and calls a dozen functions of the C API; the Rust one uses `inkwell` 0.11. | rustc 1.99 uses LLVM 23.1, so the comparison is like for like. See §6. |
 | Syntax | Own design, follows no language. No semicolons, braces, expression-based, LL(1). See SPEC. | No compatibility constraints; regular to write and to check. |
@@ -98,7 +98,7 @@ There are two compilers with the same stages. New work goes into the one in KS.
 | `docs/design/ks-mir.md` | MIR, prover, what comes behind them |
 | `docs/design/ks-codegen.md` | LLVM IR, modules, driver, systems |
 
-**The Rust compiler** (`crates/`): `ks_syntax` (parser, errors), `ks_sema` (types, and std in `src/std`), `ks_mir` (MIR and prover), `ks_codegen` (LLVM through `inkwell`, and two passes in C++ that both compilers use, `cpp/`), `ksc` (the command, and the test suite for both).
+**The first compiler**, in Rust, is history: `git show e409c32:crates` is the last commit with it.
 
 ## 6. Toolchain choices
 
@@ -106,7 +106,6 @@ There are two compilers with the same stages. New work goes into the one in KS.
 - **Windows: `x86_64-pc-windows-gnu` with MSYS2 MINGW64.** No admin rights or MSVC Build Tools are needed. Rust's GNU target links msvcrt, and so does MINGW64, so the C runtime is the same. KS and Rust benchmarks link the same one, which keeps the comparison fair.
 - **Linux: LLVM of apt.llvm.org and glibc.**
 - **The network on Linux: `epoll`, not `io_uring`.** The default seccomp profile of Docker blocks `io_uring`, and its fastest mode (`IORING_SETUP_SINGLE_ISSUER`) wants one thread to submit, while here any worker does. Sockets are registered edge-triggered, as in Tokio's `mio`, so an event wakes one of the threads that wait in the same `epoll`.
-- **Rust compiler:** `inkwell` over raw `llvm-sys` for typed builders, and static LLVM.
 
 ## 7. Carried over from marmot
 

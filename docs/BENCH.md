@@ -19,7 +19,7 @@ This suite is KS-Lang's use case: the language exists to win here. §1 to §5 ar
 - **Record.** Each run writes a CSV row: date, commit, problem, input size, ks/rust-best/rust-safe times (median), x-times Rust, plus compile times and stripped binary sizes. Kept in `bench/results/`.
 - **Cores.** The dev laptop is an i3-1315U with 2 P-cores and 4 E-cores. Runs with one thread are pinned to one P-core, those with more use all cores, and `-4tE` rows are pinned to the 4 E-cores. AC power, power plan "Best performance" (since 2026-12-20; before that "Balanced", so compare only ratios from the same run across that date).
 - **Never silent.** A report lists every benchmark with its ratio, and names each one below 1.0x and each regression of more than 3%.
-- **Which compiler.** `bench/run.ps1`, `bench/tasks/run.py` and `bench/http/run.ps1` build the KS programs with the Rust compiler (`target/release/ksc`). `python bench/code/run.py speed` compares the code of the KS compiler with that of the Rust compiler; its ratios say nothing about Rust programs.
+- **Which compiler.** `bench/run.ps1`, `bench/tasks/run.py` and `bench/http/run.ps1` build the KS programs with `bench/code/build/ksc-ks`. `python bench/code/run.py speed` compares the code of the KS compiler with that of the one before; its ratios say nothing about Rust programs. Until 2026-12-31 the first compiler, in Rust, built them, and "the Rust compiler" in a result below is that one.
 
 A problem is a folder of `bench/` with `rust_safe/`, `rust_best/`, `ks/` and the expected output.
 
@@ -50,7 +50,7 @@ A problem is a folder of `bench/` with `rust_safe/`, `rust_best/`, `ks/` and the
 
 Benchmarks Game programs and reference outputs: https://benchmarksgame-team.pages.debian.net/benchmarksgame/
 
-**Beside the problems.** These use another method or other input than the problem of the same name, so they count for no gate: `spectral-norm-simd`, `fannkuch-simd`, `fasta-revcomp-simd`, `matmul-packed`, `graph-bfs-dir`, `aliasing-kernel-prefetch`, `par-sort-sorted`, `par-sort-nearly-sorted` and `par-sort-duplicates` in `bench/run.ps1`; the HTTP server and parser (`bench/http`, results in `bench/results/http.csv`); tasks against Rayon and Tokio (`bench/tasks`); the parser of ksc in KS against the one in Rust (`bench/parser`).
+**Beside the problems.** These use another method or other input than the problem of the same name, so they count for no gate: `spectral-norm-simd`, `fannkuch-simd`, `fasta-revcomp-simd`, `matmul-packed`, `graph-bfs-dir`, `aliasing-kernel-prefetch`, `par-sort-sorted`, `par-sort-nearly-sorted` and `par-sort-duplicates` in `bench/run.ps1`; the HTTP server and parser (`bench/http`, results in `bench/results/http.csv`); tasks against Rayon and Tokio (`bench/tasks`); the parser of ksc in KS against the one of the first compiler, in Rust (history: both that parser and `bench/parser` are deleted).
 
 ### Problem 8 (`matmul`) and Problem 12 (`aliasing-kernel`, formerly Problem 8)
 
@@ -192,7 +192,7 @@ All workers of KS may sleep in the one `epoll`. So single events wake more worke
 
 Both together would need a watcher with a timer. Not built.
 
-### The KS compiler against the Rust compiler
+### The KS compiler against the Rust compiler (history)
 
 Time of programs built by the Rust compiler / time of the same programs built by the KS compiler (`bench/code/run.py speed`, 10 rounds, Windows, `724d861` and `ed3a952`). This is not a comparison with Rust programs.
 
@@ -203,8 +203,8 @@ How long the compilers themselves take, x-times the Rust one, on the same input:
 
 | Part | Speed |
 | --- | --- |
-| Lexer and parser, whole files (`bench/parser/run.py file-race`) | 5.7x to 10.0x; 4.6x to 8.8x with mimalloc in Rust |
-| Type check, 1 thread (`bench/sema/run.py race`) | 8.1x (52,000 generated lines), 10.1x (`compiler/`) |
+| Lexer and parser, whole files (history: `bench/parser/run.py file-race`) | 5.7x to 10.0x; 4.6x to 8.8x with mimalloc in Rust |
+| Type check, 1 thread (history: `bench/sema/run.py race`) | 8.1x (52,000 generated lines), 10.1x (`compiler/`) |
 | MIR and prover, 1 thread (the tool that measured it is gone) | 8.0x and 14.4x; without the verifier of Rust 5.9x and 8.6x |
 | Whole build of `compiler/`, all threads | 13.7 s against 17.0 s; 1.5 s against 3.7 s if nothing changed |
 
