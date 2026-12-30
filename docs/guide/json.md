@@ -6,8 +6,10 @@ It is not in std. In a project, `ksc add github.com/officialjaykoo/ks-json` gets
 
 ```toml
 [dependencies]
-json = "github.com/officialjaykoo/ks-json@0.2.0"
+json = "github.com/officialjaykoo/ks-json@0.1.0"
 ```
+
+`try_u64`, `try_map` and `Kind.BigInt` are on `main` and not in 0.1.0 yet, which reads whole numbers above the largest `i64` as `Kind.Float`.
 
 Reading gives a `Doc`, a view of the text. A `Node` is the place of a value in it. Each `try_` method gives a `json.Error` with the place in the text if the value is something else:
 

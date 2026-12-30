@@ -53,7 +53,7 @@ A project can use other packages, from GitHub or from a folder:
 name = "app"
 
 [dependencies]
-json = "github.com/officialjaykoo/ks-json@0.2.0"
+json = "github.com/officialjaykoo/ks-json@0.1.0"
 shapes = "../shapes"
 ```
 
