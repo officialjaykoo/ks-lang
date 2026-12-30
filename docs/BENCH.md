@@ -1,6 +1,6 @@
 # KS-Lang Benchmark Suite
 
-Status: v1, 2026-12-18 (renumbered by measurement order, added problems 13–14, schedule, iterator parity, compile-time & binary-size rules). This suite is KS-Lang's use case: the language exists to win here. Every stage gate in `docs/ROADMAP.md` is measured with this file.
+This suite is KS-Lang's use case: the language exists to win here. §1 to §5 are the rules, which only J changes; §6 has the latest numbers, §7 the ways to more speed that are left.
 
 ## 1. How we measure
 
@@ -15,8 +15,13 @@ Status: v1, 2026-12-18 (renumbered by measurement order, added problems 13–14,
   - KS-Lang: release mode with the same CPU target.
 - **Same algorithm & idiomatic parity.** The KS-Lang version may use language features (regions, `par for`, `@soa`) but not a different algorithm. Thread count is the same for all builds. If the `Rust-safe` version uses iterator chains, the KS-Lang version uses iterators too (same algorithm, idiomatic code).
 - **Output check.** Each run's output must match the reference output byte for byte, or the result doesn't count.
-- **Compile time and binary size.** Every run also records **release compile time** and **stripped release binary size** for both languages. A stripped KS-Lang binary size over **2× `Rust-safe`** is a warning: note the likely cause in `docs/HANDOFF.md`; it never blocks.
+- **Compile time and binary size.** Every run also records **release compile time** and **stripped release binary size** for both languages. A stripped KS-Lang binary size over **2× `Rust-safe`** is a warning: note the likely cause in §6; it never blocks.
 - **Record.** Each run writes a CSV row: date, commit, problem, input size, ks/rust-best/rust-safe times (median), x-times Rust, plus compile times and stripped binary sizes. Kept in `bench/results/`.
+- **Cores.** The dev laptop is an i3-1315U with 2 P-cores and 4 E-cores. Runs with one thread are pinned to one P-core, those with more use all cores, and `-4tE` rows are pinned to the 4 E-cores. AC power, power plan "Best performance" (since 2026-12-20; before that "Balanced", so compare only ratios from the same run across that date).
+- **Never silent.** A report lists every benchmark with its ratio, and names each one below 1.0x and each regression of more than 3%.
+- **Which compiler.** `bench/run.ps1`, `bench/tasks/run.py` and `bench/http/run.ps1` build the KS programs with the Rust compiler (`target/release/ksc`). `python bench/code/run.py speed` compares the code of the KS compiler with that of the Rust compiler; its ratios say nothing about Rust programs.
+
+A problem is a folder of `bench/` with `rust_safe/`, `rust_best/`, `ks/` and the expected output.
 
 ## 2. Problems
 
@@ -76,7 +81,7 @@ Benchmarks Game programs and reference outputs: https://benchmarksgame-team.page
 | 3 | 1–17 (general + edge) | Verdict at 1t: general problems geomean `>= 0.95x` Rust-safe; edge problems each `>= 1.1x` and geomean `>= 1.2x`; none below `0.90x` |
 | 4–5 | 1–17 | No problem gets slower than its stage 3 result by more than 3% |
 
-Bench gates are targets, not blockers: a missed gate never stops development. Record the result and likely cause in `docs/HANDOFF.md` and continue. Rules and problems cannot be changed to make numbers look better; changing this file needs J's approval and an entry in `docs/DECISIONS.md`.
+Bench gates are targets, not blockers: a missed gate never stops development. Record the result and likely cause in §6 and continue. Rules and problems cannot be changed to make numbers look better; changing this file needs J's approval and an entry in `docs/DECISIONS.md`.
 
 ## 5. Inputs
 
@@ -96,13 +101,15 @@ Use the Benchmarks Game input sizes where they exist (`n-body`: `50000000`, `spe
 - **Problem 17 (`float-reduce`):** `131072 16000` (`131,072`-element `f64` dot product + sum of squares over `16,000` iterations, `16,384`-element chunks, explicit `<threads>` CLI arg verified via `workers=<N>` on stderr, normalized output rounded to 9 decimal places / `< 1e-9` relative tolerance; ~1.98–2.00 s for idiomatic `Rust-safe` 1t, ~0.43 s for `Rust-best` 1t [100% safe manual 8-way accumulators + `f64::mul_add`], ~0.44 s for KS `@fast_math` 1t).
 - **Problem 18 (`channel`):** 1t `60,000,000` messages (one thread fills all `1024` slots, then drains them); 6t `6,000,000` messages (`3` producers, `3` consumers, equal shares; every consumer sums, the total is printed). Two sizes (`run.ps1` `BenchArgMT`) because a message costs `Rust-safe` over ten times more at 6t than at 1t, so no single size keeps both in 1–3 s. No Stage 3 result exists, so the Stage 4–5 gate does not cover it.
 
-## 6. Latest numbers and the Stage 4 gate
+## 6. Latest numbers
 
-**Full run of 2026-12-26 (`e4ccc4c`, `bench/results/results.csv`):** the first one since the Stage 3 verdict. 29 problems, 51 configurations, 1,859 runs (1,430 measured, 10 of each command), on AC power with Best performance. All outputs matched. Every ratio is x-times Rust from the same run.
+### The suite against Rust
+
+**Full run of 2026-12-26 on Windows (`e4ccc4c`, `bench/results/results.csv`), programs built by the Rust compiler.** 29 problems, 51 configurations, 1,859 runs (1,430 measured, 10 of each command), on AC power with Best performance. All outputs matched. Every ratio is x-times Rust from the same run.
 
 - **1t:** all-17 geomean **1.33×** Rust-safe (Stage 3: 1.22×), general **1.15×** (1.03×), edge **1.63×** (1.55×). None of the 17 is below 1.0×. Edge problems below 1.1×: `mandelbrot`, `aliasing-kernel`, as in Stage 3.
 - **6t:** geomean **1.18×** (1.16×). Below 1.0×: `mandelbrot`, `thread-contention`, `arc-contention`, `struct-buffers`.
-- **Gate (no problem more than 3% below its Stage 3 ratio): missed.** At 1t by `struct-buffers` and `particles`, at 6t by `struct-buffers`, `graph-bfs`, `arc-contention` and `mandelbrot`. Only `struct-buffers` at 6t is shown to be a regression of KS; see below.
+- **Gate of stage 4 (no problem more than 3% below its Stage 3 ratio): missed.** At 1t by `struct-buffers` and `particles`, at 6t by `struct-buffers`, `graph-bfs`, `arc-contention` and `mandelbrot`. Only `struct-buffers` at 6t is shown to be a regression of KS; see below.
 
 Sigma is KS/Rust-safe; above 5% a row is marked noisy. Bold: below 1.0×, or more than 3% below Stage 3. Rows without a number do not count for the gate, and neither do 1b, 4b and 18.
 
@@ -146,7 +153,11 @@ Sigma is KS/Rust-safe; above 5% a row is marked noisy. Bold: below 1.0×, or mor
 
 **The misses,** checked with programs that the Stage 3 compiler and three later ones made from the sources of their time, in turns with Rust-safe (diagnostic runs, not in the CSV):
 
-- **`struct-buffers` 6t is a regression.** Stage 3 program 0.945×, before the scheduler in KS (`b6d3409~1`) 0.897×, `2423b53` 0.785×, now 0.780× (21 rounds, sigma 6 to 12%). The hot loop is the same, and the CPU time rises from 5.1 to 6.3 s. It starts with `b6d3409`, the scheduler in KS, but not because loops cost more to open or to share out: with cells that fit into the cache (1024) that scheduler is faster than the C pool and 3.0× Rust-safe. Only with more cells than the 10 MB of L3 hold does each cell take 12 to 15% longer. Why is not known; what was ruled out stands in `docs/history/stage4.md`.
+- **`struct-buffers` 6t is a regression.** Stage 3 program 0.945×, before the scheduler in KS (`b6d3409~1`) 0.897×, `2423b53` 0.785×, now 0.780× (21 rounds, sigma 6 to 12%). The hot loop is the same, and the CPU time rises from 5.1 to 6.3 s. It starts with `b6d3409`, the scheduler in KS, but not because loops cost more to open or to share out: with cells that fit into the cache (1024) that scheduler is faster than the C pool and 3.0× Rust-safe. Only with more cells than the 10 MB of L3 hold does each cell take 12 to 15% longer. Why is not known.
+  - *Size of the data,* with the same total work, x-times Rust-safe (C pool, then the scheduler in KS): 1024 cells 2.64x, 2.97x; 4096 cells 1.63x, 1.63x; 8192 cells 1.16x, 0.77x; 16384 cells 0.93x, 0.79x; 32768 cells 0.92x, 0.85x. A cell has 1.2 KB.
+  - *Ruled out:* the machine code of the loop body is the same; workers are busy for as long; a cell runs as often on the same core as in the loop before. A median loop has more parts (238, was 187), but a build that made only 155 was no faster.
+  - *Left:* the time of a loop has two modes, about 0.85 and 2.35 ms, for the C pool too, and today's build is in the slow one more often.
+  - *To try next:* hardware counters (L3 misses, reads of memory) of both builds, and the C pool linked to today's compiler.
 - **`struct-buffers` and `particles` 1t:** the Stage 3 programs give the same as today's (1.391× and 1.395×; 1.832× and 1.840×), and against Rust-best the ratios did not move. The loop of `particles` is the same machine code. So Rust-safe moved relative to both KS and Rust-best, not KS; the likely reason is the change of the power plan.
 - **`graph-bfs` 6t:** the Stage 3 program does not repeat its 1.759× either; it gives 1.094×, and today's 1.034×, with sigma 10 to 13%. The Stage 3 number was an outlier. A loss of up to about 5% since then cannot be ruled out.
 - **`arc-contention` 6t:** the same for all five compilers (0.873× to 0.884×), so no regression, but KS is slower than Rust-safe. The loops differ by one load of a captured pointer; the likely cause is where the counter, which all threads write, lies in memory. Not proven. On 4 E-cores a shorter run (50 million operations) gave 0.71× for today's program and 0.68× for the Stage 3 one, steadier (sigma 2 to 5%) and worse than the 0.981× of the table.
@@ -154,9 +165,51 @@ Sigma is KS/Rust-safe; above 5% a row is marked noisy. Bold: below 1.0×, or mor
 
 **Below 1.0× elsewhere:** `thread-contention` 6t and 4 E-cores (it was 0.789× at 6t in Stage 3; noisy), `par-sort` on 4 E-cores (within the noise), `channel` 1t (0.993×, small but outside of the noise).
 
-**Tasks and HTTP (`bench/tasks/run.py`, 11 rounds, 6 threads unless said otherwise), x-times Rayon or Tokio:** scaling 1.13× (1t), 1.08× (2t), 1.09× (4t), 1.11×; fork-join 1.05× (1t, noisy), 7.50× (noisy); mixed 1.12×; channel-many 5.29× (noisy); channel-pairs 6.15×; tasks-start 6.81×; tasks-sleep 2.26×; tasks-nap 2.30× (noisy); arc-shared 1.59× (noisy); arc-own 1.13× (1t), 1.14× (noisy). HTTP, requests per second: **1 connection 0.88×** (noisy), 64 connections 1.53× (noisy), 512 connections 2.81× (noisy), 64 with a pipeline of 16 1.16× (noisy). The p99 latency with 64 connections is worse than Tokio's: 1966 against 705 µs.
+**Tasks and HTTP on Windows (`bench/tasks/run.py`, 11 rounds, 6 threads unless said otherwise), x-times Rayon or Tokio:** scaling 1.13× (1t), 1.08× (2t), 1.09× (4t), 1.11×; fork-join 1.05× (1t, noisy), 7.50× (noisy); mixed 1.12×; channel-many 5.29× (noisy); channel-pairs 6.15×; tasks-start 6.81×; tasks-sleep 2.26×; tasks-nap 2.30× (noisy); arc-shared 1.59× (noisy); arc-own 1.13× (1t), 1.14× (noisy). HTTP, requests per second: **1 connection 0.88×** (noisy), 64 connections 1.53× (noisy), 512 connections 2.81× (noisy), 64 with a pipeline of 16 1.16× (noisy). The p99 latency with 64 connections is worse than Tokio's: 1966 against 705 µs.
 
-**Parser of ksc in KS against the one in Rust (`bench/parser/run.py race`, 10 runs, sigma up to 3.6%), all phases:** std **0.86×**, bench and examples **0.88×**, 50,000 lines **0.83×**, files with errors **0.90×**. The lexer is at 1.01× to 1.08×, the parser at **0.77× to 0.81×**, freeing at **0.78× to 0.91×**. Against Rust with mimalloc all phases are at **0.71× to 0.77×**. KS needs 11 to 32% more memory for about the same number of allocations, so the layout of enums is the likely cause.
+With 1 connection KS stays at about 61,000 requests per second and Tokio varies between 64,000 and 70,000. The cause was not found.
+
+### HTTP on Linux
+
+**2026-12-30 (`e1a33c6`), in WSL on the same laptop, KS built by the Rust compiler, 11 rounds in turns, x-times Tokio in requests per second:** 1 connection 1.03x, 64 connections 1.33x, **512 connections 0.93x**, 64 with a pipeline of 16 1.11x.
+
+**Why 512 connections are slower.** Cycles for each request, from counters:
+
+| | KS | Tokio |
+| --- | --- | --- |
+| Sleeping and waking | about 1,520 (`epoll_wait` 1,320, `eventfd` 204) | about 710 (`futex` 694) |
+| Looking for events | 905 | 569 |
+| Limit of a wait (`getsockopt`), gone since `e1a33c6` | 773 | none |
+
+All workers of KS may sleep in the one `epoll`. So single events wake more workers, and each finds little to do: about 21 events for each wait against 67, and 16,000 sleeps in 2 seconds against 1,900. What was tried, x-times Tokio with 512 connections, against the state of the same run without it:
+
+| Change | 512 connections | Why it was not kept |
+| --- | --- | --- |
+| Up to 128 or 256 events at once | no gain | |
+| One worker in the `epoll`, which does not hand it over | 0.988x (0.942x) | tasks that compute for long keep all others from the network |
+| The same, and it always hands over | 0.987x (0.944x) | 1 connection falls to 0.49x |
+| Two workers in the `epoll` | 0.913x (0.927x) | |
+| A worker that looks for work asks the system once, not four times | 0.949x (0.928x) | 1 connection 1.004x (1.032x) |
+
+Both together would need a watcher with a timer. Not built.
+
+### The KS compiler against the Rust compiler
+
+Time of programs built by the Rust compiler / time of the same programs built by the KS compiler (`bench/code/run.py speed`, 10 rounds, Windows, `724d861` and `ed3a952`). This is not a comparison with Rust programs.
+
+- **1 thread:** geomean of 28 benchmarks 1.002x. Below by more than the noise: tree-build **0.978x**, tree-term **0.990x**, tree-sum **0.991x** (0.953x in that run, better since `41eb621`), fannkuch-redux **0.995x**. par-sort-sorted 0.975x is noisy.
+- **6 threads,** one run: geomean of 19 benchmarks 1.007x. Below, all noisy but the last three: par-sort **0.927x**, binary-trees **0.957x**, struct-buffers **0.961x**, channel **0.972x**, par-sort-duplicates **0.989x**, fannkuch-simd **0.990x**, graph-bfs **0.991x**.
+
+How long the compilers themselves take, x-times the Rust one, on the same input:
+
+| Part | Speed |
+| --- | --- |
+| Lexer and parser, whole files (`bench/parser/run.py file-race`) | 5.7x to 10.0x; 4.6x to 8.8x with mimalloc in Rust |
+| Type check, 1 thread (`bench/sema/run.py race`) | 8.1x (52,000 generated lines), 10.1x (`compiler/`) |
+| MIR and prover, 1 thread (`bench/mir/run.py race`) | 8.0x and 14.4x; without the verifier of Rust 5.9x and 8.6x |
+| Whole build of `compiler/`, all threads | 13.7 s against 17.0 s; 1.5 s against 3.7 s if nothing changed |
+
+### Earlier verdicts
 
 **Stage 3 verdict (`183c44b`, `bench/results/results.csv`, `75ca61e`, Balanced power):**
 - **1t:** all-17 geomean **1.22×**, general **1.03×**, edge **1.55×**; edge below 1.1×: `mandelbrot`, `aliasing-kernel`; floor miss: `nbody` only (**0.890×**).
@@ -167,3 +220,21 @@ Sigma is KS/Rust-safe; above 5% a row is marked noisy. Bold: below 1.0×, or mor
 - Official problem 1 `nbody` stays scalar and judged vs `Rust-safe` (floor gap to be fixed in the compiler, asm comparison first).
 - New edge problem `nbody-simd` (`bench/nbody/ks/nbody-simd.ks`): safe `Simd[f64, 4]`, exact `sqrt`, `@fast_math` on `advance`; gate vs `Rust-safe`, `Rust-best` as reference (`Rust-best` uses `f32` rsqrt + Newton, no FMA). Reuses `nbody`'s Rust programs, inputs, and `expected.txt` via the `run.ps1` `KsFile` field; not part of the closed Stage 3 verdict.
 - **Run at `4114878`, 1t, Best performance:** `nbody` **0.927×** `Rust-safe` (**0.875×** `Rust-best`); `nbody-simd` **1.211×** `Rust-safe`, **1.149×** `Rust-best`.
+
+## 7. Ways to more speed
+
+The fastest known program for each problem, from research of 2026-12-20, and what KS has of its method. A technique that needs intrinsics or `unsafe` enters KS through the compiler or std, written in KS, and the program of the problem keeps the algorithm of `Rust-safe`. Programs that use another method stand beside the problem (`-simd`, `-packed`, `-dir`, `-prefetch`).
+
+**In KS already:** the estimate of `1/sqrt` with a refinement (`approx_recip_sqrt`: `nbody-simd`), a packed matrix product after [BLIS](https://www.cs.utexas.edu/~flame/pubs/sc13.pdf) (`matmul_add`), text scanning with SIMD after [simdjson](https://arxiv.org/abs/1902.08318), a vectorized quicksort after [vqsort](https://arxiv.org/abs/2205.05982) for AVX2, byte shuffles (`fannkuch-simd`), the estimate of `1/x` (`spectral-norm-simd`), integer keys without a seed (`TrustedKey`), direction-optimizing BFS after [GAP](https://arxiv.org/abs/1508.03619) (`graph-bfs-dir`), bytes reversed and translated with SIMD (`fasta-revcomp-simd`).
+
+**Left:**
+
+| Problem | Idea | Note |
+| --- | --- | --- |
+| 14 `Arc` | [Biased reference counting](https://core.ac.uk/download/186334775.pdf): the thread that owns an object counts without atomics | More than 2x faster counting in the thesis; helps programs more than this problem |
+| 13 `Mutex` | 1 byte and a short spin, as [parking_lot](https://docs.rs/crate/parking_lot/latest/source/README.md) | Counts only with several threads |
+| 7 mandelbrot | The best known program is only 1.07x of ours; the loss at 6 threads is around the parallel loop (§6) | |
+| 11 graph BFS | 0.29x of a `Rust-best` that goes through the same levels | |
+| 4 k-nucleotide | 0.87x `Rust-best`: layout of the table | |
+| 10 binary-trees | 0.74x `Rust-best` | |
+| 9 sort | NEON | Needed for ARM |

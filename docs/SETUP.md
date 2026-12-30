@@ -1,23 +1,26 @@
 # Development Setup
 
-Verified on 2026-12-17 on Windows 11 (x86-64), as a non-admin user. Nothing here needs administrator rights.
+A new machine needs Rust and LLVM 23: Rust builds the first `ksc`, which builds the main one, in KS. After that, only LLVM and a C compiler are used. Two systems work: [Windows](#windows) and [Linux](#linux), both on x86-64. [Building `ksc`](#building-ksc) is the same on both.
+
+## Windows
+
+Verified on Windows 11 as a non-admin user. Nothing here needs administrator rights.
 
 | Tool | Version | Source |
 |---|---|---|
 | Rust | 1.99.1 stable, `x86_64-pc-windows-gnu` (rustc is built on LLVM 23.1.1) | rustup |
 | LLVM (dev libs, `llvm-config`) | 23.1.8 | MSYS2 MINGW64 `mingw-w64-x86_64-llvm` |
 | clang, lld | 23.1.8 | MSYS2 MINGW64 |
-| gcc / binutils (Rust's GNU linker, and the C++ shim `crates/ks_codegen/cpp/pgo.cpp`) | gcc 16.2.0 | MSYS2 MINGW64 |
+| gcc / binutils (Rust's GNU linker, and the C++ files in `crates/ks_codegen/cpp`) | gcc 16.2.0 | MSYS2 MINGW64 |
 | hyperfine | 2.0.0 | winget `sharkdp.hyperfine` |
 | inkwell / llvm-sys | 0.11.0 (`llvm23-1-force-static`) / 231.0.6 | crates.io |
+| Python | 3 | for `bench/*/run.py` and `scripts/` |
 
-## Why this setup
+### Why this setup
 
 - Rust's `x86_64-pc-windows-gnu` target links **msvcrt**. MSYS2's **MINGW64** environment is also msvcrt plus libstdc++, so the static LLVM libraries link into `ksc` without CRT mismatches. Do not use UCRT64 or CLANG64 with this Rust target.
 - The official LLVM Windows installer ships no `llvm-config` or static libraries. The MSVC route would need Visual Studio Build Tools, which needs admin rights.
 - KS-Lang and Rust benchmark binaries all link the same MinGW CRT, so the comparison is fair.
-
-## Steps
 
 ### 1. Rust
 
@@ -41,7 +44,7 @@ C:\msys64\usr\bin\bash.exe -lc "pacman -S --needed --noconfirm mingw-w64-x86_64-
 
 Check: `C:\msys64\mingw64\bin\llvm-config.exe --version` prints `23.1.8`. Static libraries such as `C:\msys64\mingw64\lib\libLLVMCore.a` are present.
 
-### 3. hyperfine
+### 3. hyperfine, only for `bench/run.ps1`
 
 ```powershell
 winget install --id sharkdp.hyperfine -e --scope user
@@ -62,21 +65,49 @@ Do **not** add `C:\msys64\mingw64\bin` to the permanent PATH. Other toolchains o
 
 The script sets `PATH` (so `llvm-config`, `clang` and `gcc` resolve to MSYS2) and `LLVM_SYS_231_PREFIX=C:\msys64\mingw64`. To use a different MSYS2 location, set `KS_MINGW`.
 
-### 5. Build and smoke test
+## Linux
 
-```powershell
-cargo build
-cargo test -p ksc --test smoke
-.\target\debug\ksc.exe version     # ksc 0.0.1 (LLVM 23.1.8, host x86_64-w64-windows-gnu)
-.\target\debug\ksc.exe smoke -o hello.exe --emit-llvm
-.\hello.exe                         # 5050
+Verified on Ubuntu, in CI (`.github/workflows/ci.yml`) and in WSL. It needs root for the packages.
+
+```bash
+sudo apt-get install -y wget lsb-release software-properties-common gnupg python3
+wget -q https://apt.llvm.org/llvm.sh && chmod +x llvm.sh && sudo ./llvm.sh 23
+sudo apt-get install -y llvm-23-dev clang-23 lld-23 libpolly-23-dev libffi-dev libzstd-dev zlib1g-dev
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh        # Rust, stable
+
+export LLVM_SYS_231_PREFIX=/usr/lib/llvm-23
+export KS_CC=clang-23
 ```
 
-`ksc smoke` builds a small module through LLVM: `sum_to(100)` as a loop, plus `main` calling `printf`. It verifies the module, runs `default<O3>` for the host CPU, writes `hello.o`, and links `hello.exe` with `clang`. Set `KS_CC` to use another driver. With `--emit-llvm` it also writes `hello.ll`; after O3 the loop is folded to the constant `5050`.
+The two variables are needed in every shell: the first to build the Rust compiler, the second whenever `ksc` links. `scripts/devenv.*` are for Windows only. In WSL, keep the repository in the file system of Linux: builds on `/mnt/c` are slow.
+
+## Building `ksc`
+
+```bash
+cargo build --release -p ksc              # the Rust one: target/release/ksc
+python bench/code/run.py build            # the KS one: bench/code/build/ksc-ks (python3 on Linux)
+python bench/code/run.py itself           # it builds itself, twice: "the same"
+bench/code/build/ksc-ks version
+```
+
+`KSC_RUST` names another Rust `ksc` for the second step, as `target/debug/ksc`. The first build of the Rust one compiles llvm-sys and links static LLVM, which takes about a minute.
+
+`cargo test -p ksc --test smoke` checks only the toolchain: `ksc smoke`, a command of the Rust compiler, builds a small module through LLVM and runs it. How to run the other tests: `docs/TESTS.md`.
+
+## Variables
+
+| Variable | What it does |
+|---|---|
+| `KS_CC` | The C compiler that links (default `clang`) |
+| `KSC_CACHE`, `KSC_CACHE_LIMIT` | The folder for objects of large programs, `0` for none; its most bytes |
+| `KSC_SPLIT` | How large a module may be, to test programs in many modules |
+| `KS_MINGW` | Another place of MSYS2 for `scripts/devenv.*` |
+| `KS_THREADS` | In programs: threads of the scheduler |
+| `KS_MV_DEBUG` | In programs: prints which version of a `@multiversion` function runs |
+| `KS_RANDOM_SCHEDULE` | In programs: runs tasks in a random order, for tests |
 
 ## Known quirks
 
-- MSYS2's `llvm-config --link-static --system-libs` omits `-lffi`. `crates/ks_codegen/build.rs` adds it for `windows-gnu`.
-- `ksc.exe` still loads a few MSYS2 runtime DLLs (`libstdc++-6`, `libffi-8`, `libz-1`, `libzstd`, `libwinpthread-1`), so run it inside the dev env. A fully static `ksc` is a later task.
-- The first build compiles llvm-sys and links static LLVM, which takes about a minute; incremental builds take about 20 s.
-- Run the full integration test suite with `cargo test -p ksc --no-fail-fast -j 1`; parallel linking of test binaries ran `ld` out of memory on the laptop.
+- Windows: `ksc` loads DLLs of MSYS2, so run it inside the dev env. Nothing says so if it does not start.
+- Windows: MSYS2's `llvm-config --link-static --system-libs` omits `-lffi`; `crates/ks_codegen/build.rs` adds it.
+- Run tests with `-j 1` on a machine with little memory: `ld` ran out of it when test binaries were linked in parallel.

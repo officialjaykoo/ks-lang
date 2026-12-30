@@ -1,4 +1,4 @@
-//! The access and loan model (`docs/design/stage4.3.md`, section 1): every rejected program has
+//! The access and loan model (SPEC §6): every rejected program has
 //! an accepted twin that does the same thing safely.
 
 const PRELUDE: &str = r#"

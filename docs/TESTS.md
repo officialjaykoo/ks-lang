@@ -1,7 +1,37 @@
-# Test Suite Map (`crates/ksc/tests`)
+# Tests
 
-Run only the tests related to your change: `cargo test -p ksc --test <name>`.
-Run the full suite sequentially because parallel linking of test binaries ran `ld` out of memory on the laptop: `cargo test -p ksc --no-fail-fast -j 1`.
+**The suite** is in `crates/ksc/tests`. It starts `target/debug/ksc`, so it can test either compiler. Run only what your change touches.
+
+```bash
+cargo test -p ksc --test tcp                                   # one file, with the Rust compiler
+cargo test -p ksc --no-fail-fast -j 1                          # all; -j 1: linking in parallel ran out of memory
+```
+
+**With the KS compiler,** after `python bench/code/run.py build`:
+
+```bash
+cargo test -p ksc --no-run -j 1                                # builds the tests and the Rust ksc
+cat bench/code/build/ksc-ks > target/debug/ksc                 # ksc-ks.exe and ksc.exe on Windows
+cargo test -p ksc --test tcp
+cmp bench/code/build/ksc-ks target/debug/ksc                   # was it the KS one until the end?
+```
+
+Write into the same file, as `cat` does: if it is another file, cargo puts its own back. `smoke_builds_links_and_runs` is about a command of the Rust compiler only: `-- --skip smoke_builds_links_and_runs`. CI runs the suite with both on Linux.
+
+**Other checks**
+
+| Command | What it checks |
+| --- | --- |
+| `python bench/code/run.py itself` | The KS compiler builds itself to the same bytes |
+| `python bench/code/run.py programs` | Small programs (`bench/mir/programs`) do the same, built by both compilers |
+| `ksc test compiler/NAME_test.ks` | Tests of parts of the KS compiler, in KS. `programs_test.ks` has programs that only it gets right |
+| `python bench/parser/run.py file-compare`, `python bench/sema/run.py compare` | Parser and type checker of both say the same |
+| `python scripts/check_proofs.py gen KSC N` | Generated programs that check proofs when they run, with the Rust compiler (`KSC_CHECK_PROOFS`) |
+| `cargo test -p ks_syntax -p ks_sema -p ks_mir -p ks_codegen` | Unit tests of the Rust crates |
+
+## What each file covers
+
+Paths in the text are those of the Rust compiler; the rules are the same in both.
 
 - `bench_and_bounds.rs` — `Array.filled`, contextual `for` index inference, `spectral-norm` / `fannkuch-redux` parity, OOB array abort, and `nbody` proven bounds / `nuw`/`nsw` / unroll IR.
 - `bitwise_ops.rs` — Rust-style `& | ^ << >>`, unary `!` on integers and `bool`, compound `%= &= |= ^= <<= >>=`, Rust precedence, masked shift-by-width, `&` call-mark vs binary `&`, and user-type operator traits (`BitXor`, `Add`, ...).
@@ -10,6 +40,7 @@ Run the full suite sequentially because parallel linking of test binaries ran `l
 - `bytes_simd.rs` — `reverse`, `map_bytes`, `reverse_map_bytes` and `find_byte` against a loop, for all short lengths and unaligned starts.
 - `closure_kept_views.rs` — a closure that is passed to a function may not keep a view of its parameters (E0026).
 - `closures_and_iter.rs` — Closures (`let`/`&`/`move` captures), `Box[fn(..)]`, `Iter` adapters/consumers, container iterators, escape rejections (`E0024`/`E0026`), and LLVM IR inlining.
+- `comparisons.rs` — `==` of text and of enums for each length and variant, no read outside of the text, and that simple ones are no calls.
 - `cold_attr.rs` — `@cold` attribute and `cold_path()` branch-weight lowering and IR checks.
 - `comptime.rs` — `comptime` HIR interpreter, `comptime let`/`comptime { ... }`, `[comptime N: usize]` generics, parameter specialization IR, and purity/limit rejections (`E0029`/`E0030`).
 - `condvar_and_channels.rs` — `Condvar` (`notify_one`/`notify_all`/`wait`) and bounded/unbounded MPMC channels (`channel[T](cap)`, `Sender[T]`, `Receiver[T]`, `send`/`recv`/`try_recv`/`close`, owned `String` transfer across threads).
@@ -47,15 +78,17 @@ Run the full suite sequentially because parallel linking of test binaries ran `l
 - `lang_items.rs` — Known types are matched by language item id, not by name: user types named like std types compile to the same IR, no crate after sema compares a type name (source scan), and unknown, misplaced, std-only and duplicate attributes are rejected (E0002) with a suggestion.
 - `settled_rules.rs` — Rules that cannot change later without breaking programs: values moved in loops, types that contain themselves (E0061), arguments for a type or a call without parameters (`i64[Str]`, `x.copy[Str]()`), the types in a trait and methods of an `impl` with another signature (E0016), names of a program before those of std, one declaration for a name, reserved words, associated types that stand for themselves (E0016), bounds like `I.Item = i64` of types, a type in place of a comptime value (E0029), names of arguments, methods of bounds, `Copy` only with `@derive(Copy)` (E0063) and wrong parts of such a type, declarations that nothing could reach, `break` outside of a loop (E0062), the place of a `{`, `pub` fields, `match` on the errors of std, and the text of floats and of `Debug`.
 - `std_privacy.rs` — User code cannot construct, read or write std fields or call private std methods and functions (E0021, E0004, E0005); private std names stay free for user code; `Set.into_iter()` and `String.into_iter()` run and free everything.
+- `enum_layout.rs` — values of enums keep what is in them wherever their variant is stored: in a tag, or in values that a field never has.
 - `early_exit_drops.rs` — Operands already moved into an unfinished call, literal or assignment are dropped once when a later operand exits with `?`, `return`, `break` or `continue`; a moved lock guard unlocks; the dropped operand may not use an ended view (E0041).
 - `evaluation_order.rs` — Left-to-right evaluation: operands, arguments, tuple/array/struct literals, `inout` elements, indices, slice and range bounds, f-strings, block values read before drops and `defer`, assignments, operator assignment evaluating its index once, moves; the same result at compile time; bounds checks before later arguments.
 - `captured_moves.rs` — Moving captured values out of thread and task bodies (each value dropped once), rejection in any other closure, and functions that end in an endless `loop`.
 - `guard_places.rs` — `value`/`value_mut` on `RwLock` guards, `Box` and `RegionBox`: nested places, replaced values dropped once, rejected misuse; MPMC channels (unbounded, 1 and 3 slots) deliver or drop each value once; threads asleep on a full or empty channel wake for a value, a free slot and a close; unbounded channels across block borders and with a racing close.
 - `nested_patterns.rs` — patterns inside variants, tuples and structs (also `@soa` elements and comptime): binding, exhaustiveness with the missing pattern, each part dropped once, rejected misuse.
-- `accepted_programs.rs` — Correct programs that were once rejected, next to unsafe ones: loops and matches over fields, indexed temporaries, literal `Str` in `Box[fn]`, `fs[i](x)`, copies after `[move x]`, `io: Io` and E0042, addresses across threads (E0033/E0034), hex of negative integers. Also elements taken out of temporaries without a copy, and generic bodies checked against their bounds. Parts of a value are never copied silently, and borrowing iterators lend their elements (allocation counts).
+- `accepted_programs/` — Correct programs that were once rejected, next to unsafe ones: loops and matches over fields, indexed temporaries, literal `Str` in `Box[fn]`, `fs[i](x)`, copies after `[move x]`, `io: Io` and E0042, addresses across threads (E0033/E0034), hex of negative integers. Also elements taken out of temporaries without a copy, and generic bodies checked against their bounds. Parts of a value are never copied silently, and borrowing iterators lend their elements (allocation counts).
 - `usability.rs` — runtime index into `comptime let` tables, type arguments of methods inferred, fields moved out of tuples, `Option.take`/`replace`, `Deque[T]`, lines ending in an operator, `println(f"...")` without allocations.
 - `never_type.rs` — `Never` functions and `assert(false)` where a value is expected; functions whose end can be reached and other uses of `Never` are rejected.
 - `place_results.rs` — Functions that return a place (`-> let T`, `-> inout T`): reading, assigning, `&`, nested and generic calls, single evaluation, drops, closures, loops and `par for`; every rejected body and use; writes through a read-only `Slice[T]` in a field or `&` argument; IR check that `g.value()` is loaded again after `Condvar.wait`.
+- `in_place.rs` — large values are made where they end up, and what a program does stays the same: drops, `defer`, and which values are apart.
 - `interior_and_markers.rs` — `UnsafeCell`, `Sendable`/`Sync` as traits and `unsafe impl`: a user-written lock and cell run on several threads, a type with a raw pointer needs an impl (E0033), impl bounds are checked, misplaced impls (E0016, E0031), and declarations that reuse a built-in type name (E0007).
 - `access_model.rs` — The access and loan model: call arguments, views that outlive their source, views stored in containers, closures, returned views, drops that use a view, owned file contents, exclusive (`SliceMut`) views, in-place accesses that reach their container (E0040), one lock per captured value, `clear`, moves inside one call, and values used by running tasks (E0033). Each rejected program has an accepted twin.
 - `review_stale_views.rs` — Views used after their source changed (E0041) across branches, loops, `defer`, and closures; `get_mut`/`with_mut`/`with_ref` closures that can change their container (E0040).
@@ -79,12 +112,12 @@ Run the full suite sequentially because parallel linking of test binaries ran `l
 - `soa.rs` — `@soa` `List[T]` struct-of-arrays layout, per-field `!alias.scope`/`!noalias` IR, gather/scatter and virtual iterator projections, and `E0037` rejections.
 - `split_build.rs` — large programs in parts (`KSC_SPLIT`), and kept objects of parts that did not change (`KSC_CACHE`).
 - `stage4_http.rs` — the HTTP/1.1 request parser of `examples/http`: split at every byte, malformed requests, no allocation, and over a socket.
-- `stage4_http_server.rs` — Windows only: `examples/http` and `bench/http/rust_safe` answer with the same bytes, with threads and with tasks, and allocate nothing per request.
+- `stage4_http_server.rs` — `examples/http` and `bench/http/rust_safe` answer with the same bytes, with threads and with tasks, and allocate nothing per request.
 - `stage4_imgproc.rs` — Stage 4.2 PPM (`P6`) image processing CLI (`examples/imgproc`), float literal suffixes (`f32`/`f64`), `BlockingIo.read_file_bytes`/`write_file_bytes`, `@soa` `Pixel`, `@fast_math` color filters, and 2D `vector for` `blur`/`sobel` SIMD IR.
 - `stage4_json.rs` — Stage 4.1 RFC 8259 flat-arena Tape JSON parser (`examples/json`), zero-copy string slices, UTF-16 surrogate unescaping, nesting depth limits, and direct state-machine jump IR.
 - `state_machine_jumps.rs` — MIR `state_machine` pass threading constant-state `loop { match state { ... } }` transitions directly to target arm blocks (zero central-switch back-edges).
 - `std_modules.rs` — `use std.x`: which names a file has, missing and wrong lines, `ksc fix`, private names of std.
-- `tasks_that_wait.rs` — `EventedIo` and tasks that wait: frames, timers, results, channels, sockets, canceling (SPEC §9.3; `cancel_*` also with `BlockingIo`), and the errors E0043 and E0058 to E0060. The programs are in `tests/waiting`, and run with random schedules and several numbers of threads
+- `tasks_that_wait.rs` — `EventedIo` and tasks that wait: frames, timers, results, channels, sockets, canceling (SPEC §9.3; `cancel_*` also with `BlockingIo`), and the errors E0043 and E0058 to E0060. The programs are in `tests/waiting`, and run with random schedules and several numbers of threads. `busy_tasks.ks`: tasks that compute for long do not keep others from the network.
 - `tcp.rs` — `SocketAddr`, and TCP through `Io` on the loopback address: echo, errors, drops, timeouts, shutdown.
 - `text.rs` — numbers to and from text, and comparing, searching and replacing text, against Rust.
 - `threads_and_sync.rs` — `thread_spawn`, `thread_scope`, `Sendable`/`Sync` (`E0033`), `Mutex`/`RwLock` (changed in place with `value_mut`), and `Atomic*` operations.

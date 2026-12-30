@@ -2,8 +2,8 @@
 
     python bench/mir/run.py compare     lowers all right programs in KS, puts the functions into the MIR of Rust, and runs the Rust prover
                                         on both: each access, division and `requires` has to be proven, checked or missing on both sides
-                                        Then the prover of KS on each function against that of Rust on the same one, with only what the jobs of
-                                        ks-mir.md that are done have (`LEVEL` in main.rs). *Missing* is what KS should prove, *early* and *extra* what Rust proves only
+                                        Then the prover of KS on each function against that of Rust on the same one, with the rules up to
+                                        `LEVEL` in main.rs (the end of ks-mir.md). *Missing* is what KS should prove, *early* and *extra* what Rust proves only
                                         with more or not at all, and *later* waits for a job. `mir-later.txt` has those
     python bench/mir/run.py programs    makes the programs of `programs/` with the functions of KS and with those of Rust, by way of the
                                         Rust code generation, and compares what they print. Those of KS are made with and without the facts of `alias.ks`

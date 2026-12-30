@@ -1,55 +1,95 @@
-# Handoff
+# Current state and what is left
 
-Each session overwrites "Current state", "Stage plan", "Open questions for J", and "Known issues", replaces the single latest session entry below, and adds the full entry to the top of the current stage's history file (see `docs/HISTORY.md`, currently `docs/history/stage4.md`). `HANDOFF.md` must not grow over time.
+The one page about where KS-Lang stands. It is overwritten when that changes and does not grow: what was done, and why, is in the messages of the commits.
 
-## Current state (2026-12-26, after the full suite and the full benchmark run)
+Status: 2026-12-30.
 
-- **Stages 0 to 4.5 are done:** three real programs in `examples` (JSON, images, an HTTP server) and async with `EventedIo`. `docs/ROADMAP.md` has the commits, `docs/history/stage4.md` the log.
-- **Language freeze — COMPLETE (2026-12-26):** rules that would break programs if they changed later (parts 1 and 1b: SPEC §2, §3, §10; `settled_rules.rs`), `Copy` only with `@derive(Copy)` (SPEC §4, E0063), canceling tasks (part 2: SPEC §9.3, `std/core/cancel.ks`, `tasks_that_wait.rs`). The docs are up to date with it.
-- **Full suite (`6d01fce`):** 597 passed, 0 failed, 0 ignored in 100 suites, no warnings. Soundness: `check_proofs.py alias` no difference, `gen` 200 programs no false proof, `loans` 200 programs, one stop that was a mistake of the generator (`e4ccc4c` fixes it; that seed and 100 new programs are clean).
-- **Benchmarks (`e4ccc4c`, all numbers in `docs/BENCH.md` §6):** all 17 at 1 thread 1.33x Rust-safe (Stage 3: 1.22x), at 6 threads 1.18x (1.16x). None of the 17 is below 1.0x at 1 thread. Below 1.0x of Rust-safe: `struct-buffers` 6t 0.718x, `mandelbrot` 6t 0.823x, `arc-contention` 6t 0.931x and 4 E-cores 0.981x, `thread-contention` 6t 0.962x and 4 E-cores 0.960x, `par-sort` 4 E-cores 0.997x, `channel` 1t 0.993x; HTTP with 1 connection 0.88x Tokio; the parser in KS 0.83x to 0.90x of the one in Rust.
-- **Stage 4 gate (no problem more than 3% below Stage 3): missed.** 1t: `struct-buffers` -6.6%, `particles` -4.5%. 6t: `graph-bfs` -41.7%, `struct-buffers` -32.2%, `arc-contention` -16.8%, `mandelbrot` -4.4%. Programs built by the Stage 3 compiler give the same as today's in all of these within the noise, except `struct-buffers` 6t: that one is a regression of KS, which starts with the scheduler in KS (`b6d3409`).
-- **The language freeze is complete (2026-12-26, decided by J).** `Deque[T]` keeps its name.
-- **Next up:** the list under "After the freeze"; not started. `struct-buffers` at 6 threads was looked into and not fixed, see "Known issues".
-- **Toolchain:** Rust 1.99.1 `x86_64-pc-windows-gnu`, LLVM/clang/lld 23.1.8 from MSYS2 MINGW64 at `C:\msys64`, inkwell 0.11 (`llvm23-1-force-static`), hyperfine 2.0.0. Run full verification with `.\scripts\verify.ps1` (or `.\scripts\verify.ps1 -Bench`); uses `-j 1` because parallel linking ran `ld` out of memory on the laptop.
+## What there is
 
-## Stage plan
+- **The language** is complete for what was planned up to now, and frozen since 2026-12-26: `docs/SPEC.md`. What Rust has and KS does not, and which names of std are planned: `docs/SCOPE.md`.
+- **Two compilers, one std.**
+  - `compiler/` is written in KS. It is the main one: it builds itself to the same bytes, passes the test suite, and is the only one that gets new features. How it is built: `docs/design/ks-compiler.md`.
+  - `crates/` is written in Rust. It is frozen: it makes the first `ksc` on a new machine, and gets only bug fixes.
+  - Std is `crates/ks_sema/src/std`, for both. The Rust compiler builds `compiler/` and std on a new machine, so neither may use what only the KS compiler can do.
+- **Systems:** Windows x86-64 and Linux x86-64 (glibc), with the network and `EventedIo` on both. The compiler makes programs only for the system it runs on.
+- **Programs** in `examples/`: JSON, images, an HTTP server.
+- **Speed:** all numbers are in `docs/BENCH.md` §6. The full run of 2026-12-26 on Windows: geomean of the 17 problems 1.33x Rust-safe on 1 thread, 1.18x on 6.
 
-- **Stages 0–3** — **CLOSED** (Stage 3 at `183c44b`).
-- **Stage 4 — Three real programs + async:** **4.0** tooling, SIMD, dispatch; **4.1** JSON; **4.2** images; **4.3** memory rules and usability; **4.4** HTTP server; **4.5** async — all **DONE**. The full suite that ends the **language freeze** is green.
-- **After the freeze, in this order:** enum layout and copies, then race the KS parser against the Rust one again; reuse fuzzer; string utilities; `ksc doc --json`; extension of the built-in prover; the std that the compiler needs; flat fast parser and self-hosting (Stage 6).
-- **Stage 5 — Platforms:** Windows x64 and Linux x64 first; includes 9b NEON multiversioning and NEON SIMD sort on ARM. Its place in the order above is not decided.
+## What is slower than Rust
+
+x-times Rust-safe if nothing else is said. Causes and what was ruled out: `docs/BENCH.md` §6.
+
+| Where | Now |
+|---|---|
+| `struct-buffers`, 6 threads | 0.718x, a regression of the scheduler in KS; cause not found |
+| `mandelbrot`, 6 threads | 0.823x, noisy |
+| `arc-contention`, 6 threads; on 4 E-cores | 0.931x, noisy; 0.981x, noisy |
+| `thread-contention`, 6 threads; on 4 E-cores | 0.962x, noisy; 0.960x |
+| `par-sort` on 4 E-cores | 0.997x, within the noise |
+| `channel`, 1 thread | 0.993x |
+| HTTP on Windows, 1 connection | 0.88x Tokio, noisy |
+| HTTP on Linux, 512 connections | 0.93x Tokio, cause known |
+
+## What comes next
+
+In this order:
+
+1. Linux on ARM.
+2. macOS on Apple silicon.
+3. Prebuilt `ksc` files, so that a new machine needs no Rust.
+
+What stands in the way, from reading the code. Nothing of it was tried.
+
+**Both ARM systems**
+- `compiler/code/target.ks` is for x86-64 only: it starts LLVM's X86 backend, and has the names of CPUs, the features behind `@multiversion`, `cpuid`, intrinsics (`rsqrt`, `rcp`, `pshufb`, `permd`, `pause`), and one triple and data layout for each system. These need a second set, chosen by the CPU.
+- The intrinsics have to get a form for ARM where they are used: `code/lanes.ks`, `code/builtins.ks`.
+- `@multiversion` and `--target-cpu` know only names of x86. Which ones ARM gets is a question for J.
+- The vectorized sorts and `matmul_add` ask for AVX2 (`__simd_has_avx2`). Without it, sorts take the scalar way, which is right but slower. There is no version for NEON.
+- What a function returns in registers and how C passes values has to be checked against the ABI of ARM.
+- The Rust compiler has the same limits, so the first `ksc` for ARM has to be made on x86-64 for ARM, or the Rust one has to learn it too.
+
+**Linux on ARM**
+- `std/core/tasks_linux.ks`: a record of `epoll` has 12 bytes on x86-64 and 16 on ARM, and `futex` is system call 202 only on x86-64.
+- `compiler/driver/system_linux.ks`: the layout of `stat` is another one.
+
+**macOS**
+- `std/core/tasks_linux.ks`, `std/net/net_linux.ks` and `std/core/io_linux.ks` need a counterpart: there is `kqueue` in place of `epoll`, `eventfd` and `timerfd`, no `futex`, no `accept4`, and another name for `errno`.
+- `sockaddr` begins with its length, and the numbers of errors and socket options differ. `std/net/net_posix.ks` has those of Linux.
+- `std/io/ready_posix.ks` and `compiler/driver/system_posix.ks` call `fcntl` as a function with three fixed parameters. It is variadic, which on Apple silicon is another way to pass the third. KS cannot declare variadic functions.
+- `stdout` of C has another name (`__stdoutp`), and the path of the running program comes from a function of its own.
+
+**Prebuilt files**
+- On Windows `ksc` needs DLLs of MSYS2 (LLVM, `libstdc++`, `libffi`, `zlib`, `zstd`, `winpthread`), on Linux those of LLVM 23.
+- `ksc` calls a C compiler to link (`KS_CC`), so a machine without `clang` can check programs but not build them.
+
+**Without a date:** the tools and names listed as planned in `docs/SCOPE.md`, an enum layout with fewer copies, an extension of the prover, NEON sorts, AVX-512 (postponed), and the ways to more speed in `docs/BENCH.md` §7.
 
 ## Open questions for J
 
-1. *Proposal* in SPEC, built and never confirmed: printing an f-string longer than 1024 bytes writes it in parts (SPEC §10). Only the size is open, and it can change later.
-2. SPEC §7.10 says that language features never allocate on their own, but the scheduler takes the blocks for tasks and groups from `malloc` (§9). Should §7.10 name that as an exception?
-3. Does the 3% gate of stages 4 and 5 count at 1 thread only, as the Stage 3 verdict did, or at 6 threads too? `docs/BENCH.md` does not say. *Proposal:* the verdict is taken at 1 thread; 6 threads are reported, and a drop there is looked into only if an interleaved A/B confirms it.
+1. *Proposal* in SPEC §10, built and never confirmed: printing an f-string longer than 1024 bytes writes it in parts. Only the size is open.
+2. Does the 3% gate of stages 4 and 5 count at 1 thread only, as the Stage 3 verdict did, or at 6 threads too? `docs/BENCH.md` does not say. *Proposal:* the verdict is taken at 1 thread; 6 threads are reported, and a drop there is looked into only if an interleaved A/B confirms it.
+3. *Proposal:* `requires` accepts `s.byte_len()` of a `Str` or `String`. The prover could use it as it is. Both compilers reject it (E0047), although the help of E0046 can suggest to "let this function require it".
+4. SPEC §5 says that a feature has one name, and §4 that there is no `Clone`. Std has `clone()` and `copy()` on `Rc` and `Arc`, which do the same, and `clone()` on `Sender` and `Receiver`. Which one is right, SPEC or std?
+5. SPEC §5 says that what allocates has no noun as its name. `io.args()` and `env.args()` give a new `List[String]`, and are two names for one thing. An exception, or another name?
+6. SPEC §5 allows nine abbreviations. Std also has `iter`, `args`, `recv`, `addr`, `rev`, `div`, `rem`, `sqrt` and others. A longer list, or other names?
 
-4. *Proposal:* `requires` accepts `s.byte_len()` of a `Str` or `String` parameter. The prover could use it as it is; it is an error now because the language is frozen, although the help of E0046 suggests to "let this function require it".
-
-Possible later addition, no question: a `Task[()]` for `let t = g.start(..)` of a closure without a result, which returns `()` now.
+A possible later addition, no question: a `Task[()]` for `let t = g.start(..)` of a closure without a result, which returns `()` now.
 
 ## Known issues
 
-- `ksc.exe` loads MSYS2 DLLs (`libstdc++-6`, `libffi-8`, `libz-1`, `libzstd`, `libwinpthread-1`), so run inside `scripts/devenv.*`.
-- MSYS2 `llvm-config` omits `-lffi` for static links; `crates/ks_codegen/build.rs` adds it.
-- User PATH has Android NDK clang and WinLibs UCRT gcc; always use `scripts/devenv.*`.
-- Parallel linking of `ksc` integration tests ran `ld` out of memory on the laptop; use `cargo test --workspace -j 1` or `cargo test -p ksc --no-fail-fast -j 1`.
+**The language and std**
 - With `T: SimdElem + Q`, a call of a method of `Q` is ambiguous (E0006) if another trait of the program has the same method for that number type.
-- A field moved before a `break` in a `for` or `while` is still rejected (E0011) if the field is not moved on every way out; in a `loop` it is accepted.
+- A field moved before a `break` in a `for` or `while` is rejected (E0011) if the field is not moved on every way out; in a `loop` it is accepted.
 - A `break` of a loop inside of a `defer` is rejected (E0023), although it is safe.
+- A closure in a `Box[fn]` that blocks the thread when it is called gives no E0060, and an error about a wait in a generic function of std has its place in std.
 - `BlockingIo` cannot interrupt a network call that has begun: a canceled task goes on until the other side answers.
 - In a program that cancels, a thread that waits for a task with `BlockingIo` does not help with other tasks of the group. That can be slower than without a cancel; not measured.
 - Nobody can cancel a group from inside one of its tasks, and a body that waits for its tasks one after the other sees an error only when it gets to that task. `g.wait_next(io)` is planned for that.
-- The network and `EventedIo` exist only on Windows. On Linux the methods for TCP return `Unsupported`.
-- The scheduler takes blocks for tasks and groups from `malloc`, uses them again and never gives them back (`std/core/tasks.ks`, SPEC §9); `alloc_count` does not count them.
-- `struct-buffers` at 6 threads is about 0.78x Rust-safe, with the C pool before `b6d3409` about 0.92x. The work itself is slower there, by 12 to 15% for each cell, and only if the data is larger than the L3 cache. The cause is not found. Next to try: hardware counters (L3 misses, memory reads) of both builds, and the C pool linked to today's compiler.
-- At 6 threads the ratios of `graph-bfs`, `mandelbrot`, `arc-contention` and `struct-buffers` spread by 6 to 21%, so a 3% gate cannot be decided from 10 runs there.
+- The prover forgets the length of a `String` at `push`, `push_str` and `truncate`, and knows nothing of the results of `find`, `trim` and `char_indices` or of the length of `s.copy()`. Nor does it follow an `i64` in a tuple.
 
-## Session log
-
-### 2026-12-27: No error in a file of the program has a place in std
-- Such an error is at its use now, and an assertion in debug builds keeps it so. Only the related tests ran, no full suite and no benchmark. Full log in `docs/history/stage4.md`. The other sessions on the KS compiler (Stage 6) have no entry, only their commits and `docs/design/`.
-
-Older session entries are archived by stage in `docs/history/` (indexed in `docs/HISTORY.md`).
+**The compiler and its tools**
+- `bench/mir/rust`, the helper that compares MIR with the Rust compiler, does not compile since `3b26516`. So most commands of `bench/mir/run.py` do not work. `bench/code/run.py` does not need it, but for the list of benchmarks in that script.
+- On Windows `ksc` loads DLLs of MSYS2, so run it inside `scripts/devenv.*`.
+- MSYS2's `llvm-config` omits `-lffi` for static links; `crates/ks_codegen/build.rs` adds it.
+- Tests are linked one after the other on the laptop (`-j 1`): in parallel, `ld` ran out of memory.
+- At 6 threads the ratios of `graph-bfs`, `mandelbrot`, `arc-contention` and `struct-buffers` spread by 6 to 21%, so 10 runs cannot decide a gate of 3% there.

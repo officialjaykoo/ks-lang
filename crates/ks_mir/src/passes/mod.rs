@@ -46,8 +46,7 @@ pub struct Cx<'a> {
     pub bit_ops: &'a HashMap<usize, BinOp>,
     /// See `lengths::kept`. `None` before all functions are there.
     pub kept: Option<&'a HashSet<(usize, usize)>>,
-    /// How much the prover may do: what the jobs up to this one of `docs/design/ks-mir.md` have. For `bench/mir`, until the KS prover has
-    /// all of it.
+    /// How much the prover may do, for `bench/mir`: the levels are at the end of `docs/design/ks-mir.md`.
     pub level: u8,
 }
 
