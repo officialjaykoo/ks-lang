@@ -1,9 +1,10 @@
 // What std promises about lengths. A summary says that a call may change the length of a list, and this says to what. It is by the name of a
-// method, and only for those of std that no trait asks for.
+// method, and only for those of std that no trait asks for, and `clone` of a `String`.
 
 use base.names
 use base.names.Names
 use check.decls
+use check.types.Kind
 use check.heads.Sources
 use mir.form.Op
 use mir.program.Program
@@ -21,6 +22,12 @@ pub enum Effect {
     Filled,
     // The list gets one more element.
     Push,
+    // The text gets a character: one to four bytes.
+    PushChar,
+    // It gets as many bytes as the second argument has.
+    PushText,
+    // It gets as short as the second argument says, or stays as it is.
+    Truncate,
     // The list, which is not empty, gets one element less.
     Remove,
     // The list gets one element less, if it has any.
@@ -61,18 +68,28 @@ pub comptime let NO_PROMISE: Promise = Promise(effect: Effect.Unknown, measure: 
 pub type Promises {
     // By the row of the method.
     all: Map[u32, Promise],
+    // The method of the trait `Clone`.
+    clone: u32,
+}
+
+// Whether the list may get longer or shorter by this, and whether it is longer.
+pub fn resizes(effect: Effect) -> (bool, bool) {
+    let is_longer = effect == Effect.Push || effect == Effect.PushChar || effect == Effect.PushText
+    (is_longer || effect == Effect.Remove || effect == Effect.Pop || effect == Effect.Truncate, is_longer)
 }
 
 impl Promises {
     pub fn empty() -> Promises {
-        Promises(all: Map.new())
+        Promises(all: Map.new(), clone: NONE)
     }
 
     // All of std: one for all programs would do, but the numbers of the rows are those of the program.
     pub fn of(p: Program, s: Sources, all: Names) -> Promises {
-        var made = Promises(all: Map.new())
+        var made = Promises(all: Map.new(), clone: NONE)
+        let of_clone = p.checked_program.heads.decls.std_item(names.CLONE)
         for (id, row) in p.checked_program.heads.decls.rows.iter().enumerate() {
             if row.kind != NodeKind.Fn || row.owner == NONE || p.checked_program.heads.decls.module(row) != decls.STD { continue }
+            if row.owner == of_clone && all.name(row.name) == "clone" { made.clone = id.wrapping_to_u32() }
             let owner = p.checked_program.heads.decls.rows[checked row.owner.to_usize()]
             if owner.kind != NodeKind.Impl { continue }
             let at = p.checked_program.heads.spot(s, row.owner)
@@ -86,8 +103,14 @@ impl Promises {
         made
     }
 
-    pub fn get(self, row: u32) -> Promise {
-        self.all.get(row).unwrap_or(NO_PROMISE)
+    // For a function with its types.
+    pub fn get(self, p: Program, id: u32) -> Promise {
+        let item = p.checked_program.heads.pool.item(id)
+        if item.a == self.clone {
+            let of = p.checked_program.heads.pool.item(p.checked_program.heads.pool.list(item)[checked 0])
+            return if of.kind == Kind.Declared && of.a == p.checked_program.heads.decls.std_item(names.STRING) { Promise(effect: Effect.View, measure: Measure.No, is_empty: false, op: Op.Use) } else { NO_PROMISE }
+        }
+        self.all.get(item.a).unwrap_or(NO_PROMISE)
     }
 }
 
@@ -102,10 +125,11 @@ comptime let OF_LIST: Array[(Str, Effect), 19] = [
     ("clear", Effect.Clear),
 ]
 
-// About the bytes. `push` adds up to four.
-comptime let OF_TEXT: Array[(Str, Effect), 7] = [
+// About the bytes.
+comptime let OF_TEXT: Array[(Str, Effect), 10] = [
     ("as_str", Effect.View), ("as_bytes", Effect.View), ("to_string", Effect.View), ("from_str", Effect.View),
     ("new", Effect.Empty), ("with_capacity", Effect.Empty),
+    ("push", Effect.PushChar), ("push_str", Effect.PushText), ("truncate", Effect.Truncate),
     ("clear", Effect.Clear),
 ]
 

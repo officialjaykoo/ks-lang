@@ -92,7 +92,7 @@ impl Prover {
         // It may be anything, and not only smaller or larger.
         if self.t.is_signed(x) && !is_exact { return }
         let reason = self.why.reason(Why.Computed, block, first)
-        self.moved(x, by, minus, is_exact, reason)
+        self.moved(x, by, 0, minus, is_exact, reason)
         // Another name of `x` has a new value too.
         self.keep_unchanged(x)
         if !is_exact || minus || !self.t.has_products() || self.t.is_signed(x) || !self.t.is_value(x) || by.term != NONE || by.value < 1 || by.value > MAX_STEP { return }

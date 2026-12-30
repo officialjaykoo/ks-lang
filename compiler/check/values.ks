@@ -106,7 +106,7 @@ impl Heads {
     }
 
     // The types for a parameter that is an element of a `Simd`: those with all its bounds. None for another parameter.
-    fn elements(inout self, s: Sources, param: u32) -> Result[List[u32], Fail] {
+    pub fn elements(inout self, s: Sources, param: u32) -> Result[List[u32], Fail] {
         var found = List[u32].new()
         if !self.has_bound(s, param) { return Ok(found) }
         var rows = List[u32].new()

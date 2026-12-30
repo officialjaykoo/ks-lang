@@ -69,14 +69,13 @@ A possible later addition, no question: a `Task[()]` for `let t = g.start(..)` o
 ## Known issues
 
 **The language and std**
-- With `T: SimdElem + Q`, a call of a method of `Q` is ambiguous (E0006) if another trait of the program has the same method for that number type.
-- A field moved before a `break` in a `for` or `while` is rejected (E0011) if the field is not moved on every way out; in a `loop` it is accepted.
-- A `break` of a loop inside of a `defer` is rejected (E0023), although it is safe.
+- With `T: SimdElem + Hash`, `x.hash()` calls the `hash` of a trait of the program if the number type has one, and not that of the bound; with `T: Hash` it is that of the bound. So for each trait of std.
+- With `T: SimdElem + Q`, where only one number type has `Q` and that type has the same method from another trait too, only a parameter `x: T` finds the method of `Q`. An element or a `let` is still ambiguous (E0006).
 - A closure in a `Box[fn]` that blocks the thread when it is called gives no E0060, and an error about a wait in a generic function of std has its place in std.
 - `BlockingIo` cannot interrupt a network call that has begun: a canceled task goes on until the other side answers.
 - In a program that cancels, a thread that waits for a task with `BlockingIo` does not help with other tasks of the group. That can be slower than without a cancel; not measured.
 - Nobody can cancel a group from inside one of its tasks, and a body that waits for its tasks one after the other sees an error only when it gets to that task. `g.wait_next(io)` is planned for that.
-- The prover forgets the length of a `String` at `push`, `push_str` and `truncate`, and knows nothing of the results of `find`, `trim` and `char_indices` or of the length of `s.clone()`. Nor does it follow an `i64` in a tuple.
+- The prover knows nothing of the results of `find`, `trim` and `char_indices` of a text. Nor does it follow an `i64` in a tuple.
 
 **The compiler and its tools**
 - On Windows a `ksc` that `run.py` made loads DLLs of MSYS2, so run it inside `scripts/devenv.*`.

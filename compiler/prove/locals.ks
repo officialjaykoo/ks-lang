@@ -195,7 +195,7 @@ impl Locals {
             let id = m.function(u, i)
             // Not one that is inside of another one.
             let is_item = id & form.INNER == 0 && p.kind(id) == Kind.FnItem
-            self.promises.push(if is_item { all.get(p.checked_program.heads.pool.item(id).a) } else { promises.NO_PROMISE })
+            self.promises.push(if is_item { all.get(p, id) } else { promises.NO_PROMISE })
             self.requires.push(if is_item { required_body(p, id) } else { NONE })
         }
         self.read_constants(p, s, m, u)

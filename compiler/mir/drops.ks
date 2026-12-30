@@ -2,8 +2,8 @@
 //
 // Lowering writes a drop for each value at each way out of where it lives. This walk follows over all ways which values are still there.
 // So a drop goes away, stays, is split into the parts that are left, or, if the value is there only on some of the ways, asks a `bool`
-// that is kept for this value. The check of moves makes sure that a part of a value is gone on all ways or on none, so only whole values
-// need one. (rustc does the same, and calls it drop elaboration.)
+// that is kept for this value. A part gets one of its own if it may be gone alone, which the check of moves allows only behind a `break`
+// of a `for` or `while`. It is false if the whole value is gone. (rustc does the same, and calls it drop elaboration.)
 
 use check.types
 use check.types.Kind
@@ -343,18 +343,39 @@ impl Lowering {
             self.drops.start_block(i)
             for k in self.drops.starts[checked i]..self.drops.starts[checked i + 1] {
                 let e = self.drops.events[checked k.to_usize()]
-                if e.what == Happens.Ends && self.drops.is_here(e.of) {
-                    if self.drops.is_gone(e.of) && self.drops.all[checked e.of.to_usize()].flag == NONE {
-                        // It stands behind all locals that Rust has too.
-                        let flag = self.new_flag(p)
-                        self.drops.all[checked e.of.to_usize()].flag = flag
-                        any = true
-                    }
-                }
+                if e.what == Happens.Ends && self.drops.is_here(e.of) && self.flag_parts(p, e.of) { any = true }
                 self.drops.follow(e)
             }
         }
         any
+    }
+
+    // For a value that may be there where it is dropped, and for its parts.
+    fn flag_parts(inout self, p: Program, of: u32) -> bool {
+        var any = false
+        if self.drops.is_gone(of) && self.drops.all[checked of.to_usize()].flag == NONE {
+            // It stands behind all locals that Rust has too.
+            let flag = self.new_flag(p)
+            self.drops.all[checked of.to_usize()].flag = flag
+            any = true
+        }
+        var part = self.drops.all[checked of.to_usize()].parts
+        while part != NONE {
+            if self.drops.is_here(part) && self.flag_parts(p, part) { any = true }
+            part = self.drops.all[checked part.to_usize()].next
+        }
+        any
+    }
+
+    // The value came, or is gone, and its parts with it.
+    fn set_flags(inout self, of: u32, value: u32, node: u32) {
+        let flag = self.drops.all[checked of.to_usize()].flag
+        if flag != NONE { self.drops.ins.push(Ins(op: Op.Use, flags: 0, a: flag, b: value, c: NONE, node: node)) }
+        var part = self.drops.all[checked of.to_usize()].parts
+        while part != NONE {
+            self.set_flags(part, value, node)
+            part = self.drops.all[checked part.to_usize()].next
+        }
     }
 
     // The instructions again, block for block, with what is decided.
@@ -392,9 +413,8 @@ impl Lowering {
                         let of = self.drops.all[checked e.of.to_usize()]
                         self.write_drop(p, ins, e.of, ins.a, if self.drops.is_gone(e.of) { of.flag } else { NONE })
                     }
-                    let flag = self.drops.all[checked e.of.to_usize()].flag
                     // Nothing can come between a call and what it says here in front of it.
-                    if flag != NONE { self.drops.ins.push(Ins(op: Op.Use, flags: 0, a: flag, b: if e.what == Happens.Comes { yes } else { no }, c: NONE, node: ins.node)) }
+                    if has_flags { self.set_flags(e.of, if e.what == Happens.Comes { yes } else { no }, ins.node) }
                     self.drops.follow(e)
                 }
                 if is_end { self.drops.ins.push(move ins) }
@@ -410,7 +430,7 @@ impl Lowering {
         for i in 0..self.drops.all.len() {
             let of = self.drops.all[i]
             if of.flag == NONE { continue }
-            let is_here = of.before == NONE && self.made.locals[checked self.place(of.place).local.to_usize()].flags & form.IS_PARAM != 0
+            let is_here = self.made.locals[checked self.place(of.place).local.to_usize()].flags & form.IS_PARAM != 0
             self.drops.ins.push(Ins(op: Op.Use, flags: 0, a: of.flag, b: if is_here { yes } else { no }, c: NONE, node: node))
         }
     }
@@ -422,13 +442,15 @@ impl Lowering {
             let ty = p.known.fields(self.type_of(place))[checked i.to_usize()]
             if !p.has(ty, known.DROPS) { continue }
             let part = self.drops.part(of, i)
-            if part != NONE && self.drops.is_gone(part) {
-                // Then a flag for a part is needed, which the check of moves rules out.
-                if self.drops.is_here(part) { self.fail(ins.node) }
+            if part != NONE && !self.drops.is_here(part) { continue }
+            let at = self.part_of(p, place, Step.Field, i, ty)
+            if part == NONE {
+                self.write_one(ins, at, flag)
                 continue
             }
-            let at = self.part_of(p, place, Step.Field, i, ty)
-            if part != NONE { self.write_drop(p, ins, part, at, flag) } else { self.write_one(ins, at, flag) }
+            // Its own flag says too whether the whole value is there.
+            let own = if self.drops.is_gone(part) { self.drops.all[checked part.to_usize()].flag } else { flag }
+            self.write_drop(p, ins, part, at, own)
         }
     }
 

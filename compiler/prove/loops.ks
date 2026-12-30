@@ -13,7 +13,7 @@ use parse.tree.NONE
 use prove.locals
 use prove.locals.VARIES
 use prove.places
-use prove.promises.Effect
+use prove.promises
 use prove.proofs
 use prove.proofs.Why
 use prove.prover.Prover
@@ -157,12 +157,12 @@ impl Prover {
     // The length of the list that a call makes longer or shorter, or `NONE`, and whether it gets longer.
     pub fn resizes(inout self, p: Program, m: Lists, u: Unit, ins: Ins) -> (u32, bool) {
         if ins.op != Op.Call { return (NONE, false) }
-        let effect = self.l.promises[checked ins.b.to_usize()].effect
-        if effect != Effect.Push && effect != Effect.Remove && effect != Effect.Pop { return (NONE, false) }
+        let (resizes, is_longer) = promises.resizes(self.l.promises[checked ins.b.to_usize()].effect)
+        if !resizes { return (NONE, false) }
         let all = m.list(u, places.arguments(ins))
         if all.is_empty() || form.kind_of(all[checked 0]) != form.INOUT { return (NONE, false) }
         match self.place_len(p, m, u, form.number_of(all[checked 0])) {
-            Some(len) => (len.term, effect == Effect.Push),
+            Some(len) => (len.term, is_longer),
             None => (NONE, false),
         }
     }

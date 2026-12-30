@@ -1136,13 +1136,6 @@ fn main() {
  if n == 3 { take(move p.a)
  break } }
  BlockingIo.new().println(p.b.as_str()) }
-=== field_in_for | E0011 & only some of the places
-type P { a: String, b: String }
-fn take(move s: String) { }
-fn main() {
- let p = P(a: "a".to_string(), b: "b".to_string())
- for i in 0..3 { if i == 1 { take(move p.a)
- break } } }
 === field_continue | E0011
 type P { a: String, b: String }
 fn take(move s: String) { }

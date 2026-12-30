@@ -450,6 +450,35 @@ impl Checker {
         NONE
     }
 
+    // The same for a `T: SimdElem + Q`, whose body is checked with each type that `T` can be and never with `T` itself. `method` is the
+    // first of several that the type has. The value has to be a `T` and not only the same type: another one is still that type where the
+    // body is checked with the next `T`, and then nothing chooses for it. With only one type for `T`, just a parameter `x: T` is sure.
+    fn trait_of_element(inout self, inout h: Heads, s: Sources, made: u32, ty: u32, name: u32, method: Method) -> Result[u32, Fail] {
+        if self.module == STD || !bounds.is_simd_elem(ty) { return Ok(NONE) }
+        let distance = h.decls.distance(self.module, h.decls.module(h.decls.rows[checked method.of.to_usize()]))
+        let own = h.own_item(s, self.body.row)
+        var found = NONE
+        for i in 0..h.pool.list(h.pool.item(own)).len() {
+            let param = h.pool.list(h.pool.item(own))[checked i]
+            if !h.has_bound(s, param) || h.here(s, param)? != ty { continue }
+            let node = self.body.node(made)
+            let is_written = node.op == Op.Local && node.a < self.body.params && h.of(self.body.row).len() == self.body.params.to_usize() + 1 && h.of(self.body.row)[checked node.a.to_usize() + 1] == param
+            if !is_written && h.elements(s, param)?.len() < 2 { continue }
+            var rows = List[u32].new()
+            let _ = h.any_bound(s, param, fn[&rows](row: u32) -> bool {
+                rows.push(row)
+                false
+            })
+            for row in rows[..].iter() {
+                if row == found || h.method_of(row, name) == NONE || h.decls.distance(self.module, h.decls.module(h.decls.rows[checked row.to_usize()])) != distance { continue }
+                // Two bounds have it, or those of two parameters that are the same type here.
+                if found != NONE { return Ok(NONE) }
+                found = row
+            }
+        }
+        Ok(found)
+    }
+
     // A call of a method on the value `made`, which was made after `before`.
     pub fn on_value(inout self, inout h: Heads, s: Sources, f: File, c: Written, made: u32, before: Counts, want: u32) -> Result[u32, Fail] {
         let ty = self.ty(made)
@@ -477,9 +506,21 @@ impl Checker {
                 None => {}
             }
         }
-        let found = match if given == NONE { Option[Method].None } else { lookup.of_trait(h, s, given, ty, c.name) } {
+        var found = match if given == NONE { Option[Method].None } else { lookup.of_trait(h, s, given, ty, c.name) } {
             Some(method) => Found.One(method),
             None => lookup.find(h, s, self.module, ty, c.name)?,
+        }
+        match found {
+            Found.Several(first) => {
+                let of = self.trait_of_element(&h, s, made, ty, c.name, first)?
+                if of != NONE {
+                    match lookup.of_trait(h, s, of, ty, c.name) {
+                        Some(method) => { found = Found.One(method) }
+                        None => {}
+                    }
+                }
+            }
+            _ => {}
         }
         var method = match found {
             Found.One(method) => method,

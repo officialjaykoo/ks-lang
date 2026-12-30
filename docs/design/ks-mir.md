@@ -43,7 +43,7 @@ Out of the typed code in one walk, in the order in which the program runs (`lowe
 - Constants are folded and jumps to jumps left out while instructions are written.
 - `check/hidden.ks` adds the functions that only the compiler calls: drops of the types of std, what starts threads and loops, the allocator.
 
-**Drops** (`drops.ks`, `cleanups.ks`). The typed code has the moves, but not the drops. Lowering writes a `Drop` for each variable at each exit. A walk over the finished blocks finds what may still be there: all, nothing, some parts, or "on some ways", and only the last one gets a flag. This is rustc's drop elaboration. A value of which a part is there only on some ways cannot occur: `check/moves.ks` makes that an error. Flags stand behind all other locals, so they do not change the order of terms. Each type with something to drop has one function for it, a unit like any other.
+**Drops** (`drops.ks`, `cleanups.ks`). The typed code has the moves, but not the drops. Lowering writes a `Drop` for each variable at each exit. A walk over the finished blocks finds what may still be there: all, nothing, some parts, or "on some ways", and only the last one gets a flag. This is rustc's drop elaboration. A part gets a flag of its own only if it moved before a `break` of a `for` or `while`; otherwise `check/moves.ks` makes a part that is there only on some ways an error. Flags stand behind all other locals, so they do not change the order of terms. Each type with something to drop has one function for it, a unit like any other.
 
 ## Summaries
 

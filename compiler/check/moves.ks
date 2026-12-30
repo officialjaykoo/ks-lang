@@ -2,7 +2,7 @@
 //
 // It reads the access list of a body that has no other error, once from the front to the end, and holds only what has moved: most
 // bodies move little, and one that moves nothing is not read. Where ways meet, a value has moved if it has on one of them; a part of
-// a value has to have moved on all of them or on none, as only whole variables get a flag that says at run time whether to drop them.
+// a value has to have moved on all of them or on none. Behind a `for` or `while` it can be either, as a `break` may follow the move.
 // A loop is read again if it moves something from outside. A place that a moved value cannot come from has no entry in the list, so
 // moves out of borrowed values are errors of the check of the body: `cannot_move` below.
 //
@@ -75,7 +75,9 @@ type Frame {
     block: u32,
     // At the start of an iteration.
     entry: List[Moved],
-    // Where it was left first, for the parts of values.
+    // It has a condition or a range, so not every way out is a `break`.
+    can_end: bool,
+    // Where a `loop` was left first, for the parts of values.
     left: Option[List[Moved]],
     breaks: Option[List[Moved]],
     next: Option[List[Moved]],
@@ -298,7 +300,7 @@ impl Moves {
             let (left, parts) = (self.left.len(), self.parts.len())
             self.now = entry.clone()
             self.gone = false
-            self.frames.push(Frame(block: if e.b == access.OF_FOR { e.at } else { NONE }, entry: entry.clone(), left: if e.b != 0 { Some(entry.clone()) } else { None }, breaks: None, next: None))
+            self.frames.push(Frame(block: if e.b == access.OF_FOR { e.at } else { NONE }, entry: entry.clone(), can_end: e.b != 0, left: None, breaks: None, next: None))
             var is_right = self.run(a, body, first, e.a.to_usize() - 1)
             if is_right && !self.gone { is_right = self.go_on(a, loop_block(body, e.at)) }
             let frame = self.frames.pop().unwrap()
@@ -327,7 +329,8 @@ impl Moves {
                 None => NONE,
             }
         }
-        if self.frames[checked at].left.is_none() { self.frames[checked at].left = Some(self.now.clone()) }
+        // It ends without the move too, so what is behind it does not know. The value gets a flag for the part: see `mir/drops.ks`.
+        if !self.frames[checked at].can_end && self.frames[checked at].left.is_none() { self.frames[checked at].left = Some(self.now.clone()) }
         self.frames[checked at].breaks = met(self.frames[checked at].breaks, self.now)
         if local == NONE { return true }
         self.wrong_parts(a, if is_condition { mistakes.IN_LOOP } else { mistakes.LEAVING }, local, e.at)

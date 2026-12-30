@@ -264,6 +264,8 @@ pub type Checker {
     pub declared: List[Declared],
     // Of each loop around: whether a `break` leaves it.
     pub loops: List[bool],
+    // How many of them are around the `defer` that is looked at.
+    pub before_defer: usize,
     pub virtuals: List[Virtual],
     // The closure on an element of a list with columns that is checked as a part of the body.
     pub in_place: Option[InPlace],
@@ -424,6 +426,7 @@ impl Checker {
             waiting: List.new(),
             declared: List.new(),
             loops: List.new(),
+            before_defer: 0,
             virtuals: List.new(),
             in_place: None,
             matches: List.new(),

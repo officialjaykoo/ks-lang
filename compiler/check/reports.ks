@@ -178,7 +178,8 @@ comptime let SHARES: Str = "use the value through the closure or through the arg
 comptime let OF_CLOSURES: Str = "capture outer variables with `move` for escaping `Box[fn(..)]` closures, or add parameter type annotations"
 comptime let FOR_C: Str = "use C-ABI-compatible types (`*T`, primitives, `@c` structs by `*S`, `extern \"C\" fn(...)`), and pass `Str`/`Bytes`/`Slice` via `.as_ptr()` and `.len()`"
 comptime let MARKERS: Array[Str, 2] = ["Sendable", "Sync"]
-comptime let IN_DEFER: Str = "keep `defer`/`errdefer` blocks free of `return`, `?`, `break`, and `continue`"
+comptime let IN_DEFER: Str = "keep `defer`/`errdefer` blocks free of `return` and `?`"
+comptime let LEAVES_DEFER: Str = "the block has to run to its end: only a loop that is in it too can be left"
 comptime let ONLY_OPTIONS: Str = "use `?` only on `Option`/`Result` inside a function returning a matching `Option`/`Result`"
 comptime let NEEDS_NUMBER: Str = "use a numeric type or implement the corresponding operator trait"
 comptime let ON_COLUMNS: Str = "`@soa` is supported on non-`@c`, non-empty `type` structs; `@soa` `List[T]` stores one array per field and does not support contiguous slice/pointer views"
@@ -728,12 +729,12 @@ pub fn report(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Name
         Wrong.BreakInDefer => {
             code = Code.E0023
             text.push_str("`break` is not allowed inside `defer` or `errdefer`")
-            hint.push_str(IN_DEFER)
+            hint.push_str(LEAVES_DEFER)
         }
         Wrong.ContinueInDefer => {
             code = Code.E0023
             text.push_str("`continue` is not allowed inside `defer` or `errdefer`")
-            hint.push_str(IN_DEFER)
+            hint.push_str(LEAVES_DEFER)
         }
         Wrong.ErrDeferResult => {
             code = Code.E0023

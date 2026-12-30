@@ -87,7 +87,8 @@ impl Checker {
         }
         let is_outside = self.loops.len() <= around
         if is_break && is_outside && self.flags & check.IN_PAR != 0 { return Err(self.wrong(Wrong.ParBreak, node)) }
-        if self.flags & check.IN_DEFER != 0 { return Err(self.wrong(if is_break { Wrong.BreakInDefer } else { Wrong.ContinueInDefer }, node)) }
+        // A loop in the block of the `defer` is its own.
+        if self.flags & check.IN_DEFER != 0 && self.loops.len() <= self.before_defer { return Err(self.wrong(if is_break { Wrong.BreakInDefer } else { Wrong.ContinueInDefer }, node)) }
         if is_outside && self.flags & check.IN_PAR == 0 {
             var e = BodyError.new(if is_break { Wrong.NoLoopToBreak } else { Wrong.NoLoopToContinue }, node.first, node.last)
             e.number = if self.in_place.is_some() || self.flags & check.IN_CLOSURE != 0 { 1 } else { 0 }
@@ -487,10 +488,12 @@ impl Checker {
     pub fn deferred(inout self, inout h: Heads, s: Sources, f: File, node: tree.Node) -> Result[u32, Fail] {
         let is_defer = node.kind == NodeKind.Defer
         if !is_defer && !self.returns(h, self.std.result) { return Err(self.wrong(Wrong.ErrDeferResult, node)) }
-        let before = self.flags
+        let (before, around) = (self.flags, self.before_defer)
         self.flags |= check.IN_DEFER
+        self.before_defer = self.loops.len()
         let r = self.block(&h, s, f, node.a, types.UNIT)
         self.flags = before
+        self.before_defer = around
         let made = r?
         self.check_tail_used(&h, s, f, node.a, made)?
         // `?` is not allowed in there, so a wait must be able to end. Nothing waits without an `Io`.

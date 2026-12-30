@@ -53,7 +53,7 @@ impl Prover {
         self.l.find_changes(p, m, u, s, ins, &self.t)
         let effect = if ins.op == Op.Call { self.l.promises[checked ins.b.to_usize()].effect } else { Effect.Unknown }
         self.next.clear()
-        if effect == Effect.Push || effect == Effect.Remove || effect == Effect.Pop { self.resized(p, m, u, block, ins, effect) }
+        if promises.resizes(effect).0 { self.resized(p, m, u, block, ins, effect) }
         self.forget_changes()
         self.learn_next()
         if effect != Effect.Unknown { self.set_lengths(p, m, u, block, ins, effect) }
@@ -124,8 +124,8 @@ impl Prover {
         }
     }
 
-    // What holds after a list got one element more or less, in `next`. No list has as many elements as there are numbers, and what gets
-    // removed was there.
+    // What holds after a list got longer or shorter, in `next`. No list has as many elements as there are numbers, and what gets removed was
+    // there.
     fn resized(inout self, p: Program, m: Lists, u: Unit, block: u32, ins: Ins, effect: Effect) {
         let first = m.list(u, places.arguments(ins))[checked 0]
         if form.kind_of(first) != form.INOUT { return }
@@ -134,6 +134,10 @@ impl Prover {
             None => return,
         }
         if len == NONE { return }
+        if effect == Effect.PushChar || effect == Effect.PushText || effect == Effect.Truncate {
+            self.resized_text(p, m, u, block, ins, effect, len)
+            return self.keep_unchanged(len)
+        }
         var is_exact = true
         var reason = 0u32
         let steps = self.why.found.len()
@@ -142,10 +146,54 @@ impl Prover {
             is_exact = self.prove(p, filled)
         }
         if effect == Effect.Pop && is_exact { reason = self.why.reason(Why.Computed, block, steps) } else { reason = self.why.simple(Why.Assign, block) }
-        self.moved(len, terms.plain(1), effect != Effect.Push, is_exact, reason)
+        self.moved(len, terms.plain(1), 0, effect != Effect.Push, is_exact, reason)
         // An empty list stays empty, and none gets longer.
         if !is_exact { for of in self.now.facts { if self.t.factor(of.sum, len) > 0 { self.next.push((Fact(sum: of.sum, max: of.max), reason)) } } }
         self.keep_unchanged(len)
+    }
+
+    // The same for the bytes of a `String`.
+    fn resized_text(inout self, p: Program, m: Lists, u: Unit, block: u32, ins: Ins, effect: Effect, len: u32) {
+        let reason = self.why.simple(Why.Assign, block)
+        if effect == Effect.PushChar { return self.moved(len, terms.plain(1), 3, false, true, reason) }
+        let second = m.list(u, places.arguments(ins))[checked 1]
+        if effect == Effect.PushText {
+            var is_known = false
+            match self.operand_len(p, m, u, second) {
+                Some(more) => {
+                    self.moved(len, more, 0, false, true, reason)
+                    is_known = more.term == NONE
+                }
+                None => {}
+            }
+            // It is at least as long as before, which a loop can keep.
+            if !is_known { self.moved(len, terms.plain(0), 0, true, false, reason) }
+            return
+        }
+        let most = self.number(m, u, second)
+        match most {
+            Some(most) => {
+                let first = self.why.found.len()
+                // Nothing is cut off.
+                let fits = self.t.at_most(terms.just(len), most, 0)
+                if self.prove(p, fits) {
+                    let known = self.why.reason(Why.Computed, block, first)
+                    return self.moved(len, terms.plain(0), 0, false, true, known)
+                }
+                self.why.found.truncate(first)
+                let cuts = self.t.at_most(most, terms.just(len), 0)
+                if self.prove(p, cuts) {
+                    let known = self.why.reason(Why.Computed, block, first)
+                    self.next.push((cuts, known))
+                } else {
+                    self.why.found.truncate(first)
+                }
+                self.next.push((fits, reason))
+            }
+            None => {}
+        }
+        // It is at most as long as before.
+        self.moved(len, terms.plain(0), 0, false, false, reason)
     }
 
     // Leaves out what is about anything else that changes.
@@ -162,9 +210,9 @@ impl Prover {
         self.next.truncate(kept)
     }
 
-    // The term got the value that it had plus `by`, or minus that, and nothing else changed: puts what holds now behind `next`. If it is not
+    // The term got the value that it had plus `by` and up to `more`, or minus `by`, and nothing else changed: puts what holds now behind `next`. If it is not
     // exact the result may have wrapped, and is then smaller, or larger for a minus.
-    pub fn moved(inout self, term: u32, by: Number, minus: bool, is_exact: bool, reason: u32) {
+    pub fn moved(inout self, term: u32, by: Number, more: i128, minus: bool, is_exact: bool, reason: u32) {
         let sign = if minus { -1i64 } else { 1 }
         for i in 0..self.now.facts.len() + 1 {
             var of = Fact(sum: 0, max: 0)
@@ -181,7 +229,7 @@ impl Prover {
             self.t.start()
             self.t.add_sum(of.sum, 1)
             if by.term != NONE { self.t.add(by.term, -factor * sign) }
-            self.next.push((Fact(sum: self.t.end(), max: of.max + (factor * sign).to_i128() * by.value), reason))
+            self.next.push((Fact(sum: self.t.end(), max: of.max + (factor * sign).to_i128() * by.value + (if factor > 0 { factor.to_i128() * more } else { 0 })), reason))
         }
     }
 }
