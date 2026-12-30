@@ -376,6 +376,46 @@ fn main() { let a = f(true) }
     );
 }
 
+/// `x.hash()` for a `T: SimdElem + Hash` is that of `Hash`, also if a trait of the program has one, and only for a value that is a `T`.
+#[test]
+fn a_bound_of_std_next_to_simd_elem() {
+    check_cases(
+        r##"
+=== e_hash | true true true 77 77
+trait Mine {
+    fn hash(self) -> u64
+}
+impl Mine for i64 {
+    fn hash(self) -> u64 { 77 }
+}
+impl Mine for i32 {
+    fn hash(self) -> u64 { 78 }
+}
+
+fn by_bound[T: Hash](x: T) -> u64 { x.hash() }
+fn elem[T: SimdElem + Hash](x: T) -> u64 { x.hash() }
+fn of_let[T: SimdElem + Hash](x: T) -> u64 {
+    let y = x
+    y.hash()
+}
+fn of_list[T: SimdElem + Hash](xs: List[T]) -> u64 {
+    var s = 0u64
+    for x in xs { s = s.wrapping_add(x.hash()) }
+    s.wrapping_add(xs[checked 0].hash())
+}
+fn other[T: SimdElem + Hash](x: T, y: i64) -> u64 { y.hash() }
+fn main() {
+    let i = 5
+    var xs = List[i64].new()
+    xs.push(i)
+    let h = by_bound(i)
+    let io = BlockingIo.new()
+    io.println(f"{h != 77 && elem(i) == h && elem(25u8) == by_bound(25u8)} {of_let(i) == h} {of_list(xs) == h.wrapping_add(h)} {other(i, 3)} {other(25u8, 3)}")
+}
+"##,
+    );
+}
+
 /// Functions with comptime parameters are checked without a use.
 #[test]
 fn comptime_functions_are_checked_without_a_use() {

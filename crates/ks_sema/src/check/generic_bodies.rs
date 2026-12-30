@@ -102,6 +102,8 @@ struct GenericBody {
     bounds: Vec<String>,
     /// The associated types of an impl without type parameters. What is wrong there is not about the bounds.
     apart: Vec<Span>,
+    /// The numbers of the type parameters with `SimdElem`, and the traits of their bounds.
+    elems: Vec<(usize, Vec<super::bound_calls::TraitKey>)>,
 }
 
 enum BodyKind {
@@ -115,6 +117,20 @@ enum BodyKind {
     Signature { trait_key: (usize, String), method: usize, this: Arg, args: Option<Vec<Arg>> },
     /// The fields of a type or enum that nothing uses.
     Type { name: String, args: Vec<Arg> },
+}
+
+impl BodyKind {
+    /// The type for the type parameter with this number, counted from those of the impl on.
+    fn known(&self, i: usize) -> Option<Ty> {
+        let arg = match self {
+            BodyKind::Fn { args, .. } => args.get(i),
+            BodyKind::Method { outer, args, .. } => outer.iter().chain(args).nth(i),
+            // Behind `Self`.
+            BodyKind::Default { args, .. } => args.get(i.checked_sub(1)?),
+            _ => None,
+        };
+        if let Arg::Known(ty) = arg? { Some(ty.clone()) } else { None }
+    }
 }
 
 struct Builder<'b, 'a> {
@@ -430,7 +446,14 @@ impl Builder<'_, '_> {
             std::iter::once(own).chain(g.assoc.iter().map(of_assoc)).collect::<Vec<_>>()
         };
         let bounds = generics.iter().copied().flatten().filter(|g| !g.is_comptime).flat_map(shown).collect();
-        self.stubs.bodies.push(GenericBody { mod_id, tries, span, bounds, apart: Vec::new() });
+        let mut elems = Vec::new();
+        for (i, g) in generics.iter().copied().flatten().enumerate() {
+            if !g.is_comptime && self.has_bound(mod_id, g, LangItem::SimdElem).unwrap_or(false) {
+                let traits = g.bounds.iter().filter_map(|b| self.mono.resolve_trait_target(mod_id, None, b, g.span).ok());
+                elems.push((i, traits.collect()));
+            }
+        }
+        self.stubs.bodies.push(GenericBody { mod_id, tries, span, bounds, apart: Vec::new(), elems });
     }
 
     /// What to check a body with for each of `generics`, or `None` if a comptime parameter has a type
@@ -768,8 +791,10 @@ fn try_body<'a>(mono: &mut MonoContext<'a>, modules: &[(usize, &'a Module)], bod
     // A function that this one calls is checked with it. Its errors are for its own turn.
     let known = mono.failed_bodies.clone();
     mono.bound_calls.body = Some((body.mod_id, span));
+    mono.bound_calls.elems = body.elems.iter().filter_map(|(i, traits)| Some((kind.known(*i)?, traits.clone()))).collect();
     let _ = super::comptime_eval::drain_worklist(mono);
     mono.bound_calls.body = None;
+    mono.bound_calls.elems.clear();
     if has_failed {
         mono.errors.clear();
         return Vec::new();

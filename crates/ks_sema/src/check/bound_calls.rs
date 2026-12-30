@@ -5,6 +5,9 @@
 //! field with a function or another trait could win. The check with stand-ins (`generic_bodies`) sees
 //! only the bounds. So it notes the trait of each such call, and a copy notes what it called. If they
 //! differ, which is rare, the program is checked again with the traits given.
+//!
+//! A `T: SimdElem` has no stand-in: its body is checked once with each type. There a value is a `T` if its type
+//! is that of `T` each time and `T` was more than one type.
 
 use std::collections::HashMap;
 
@@ -19,7 +22,10 @@ use super::FnChecker;
 
 /// The module, the place and the name of the method.
 type Call = (usize, usize, usize, String);
-type TraitKey = (usize, String);
+pub(super) type TraitKey = (usize, String);
+
+/// The type for a `T: SimdElem` in one check of a body, and the traits of its bounds.
+pub(super) type Elem = (Ty, Vec<TraitKey>);
 
 #[derive(Default)]
 pub(super) struct BoundCalls {
@@ -33,6 +39,10 @@ pub(super) struct BoundCalls {
     of_copies: HashMap<Call, Vec<Option<TraitKey>>>,
     /// The generic body that is checked with stand-ins for its own type parameters.
     pub(super) body: Option<(usize, Span)>,
+    /// Those of that body with `SimdElem`, with only the traits that matter for the method in `of_elems`.
+    pub(super) elems: Vec<Elem>,
+    /// Each check of a call in such a body: the type before the dot, and `elems`.
+    of_elems: HashMap<Call, Vec<(Ty, Vec<Elem>)>>,
 }
 
 pub(super) struct Inside {
@@ -51,7 +61,9 @@ impl BoundCalls {
         let is_wrong = |(call, of): &(&Call, &TraitKey)| {
             self.of_copies.get(*call).is_some_and(|found| found.iter().any(|f| f.as_ref() != Some(*of)))
         };
-        self.of_bounds.iter().filter(is_wrong).map(|(call, of)| (call.clone(), of.clone())).collect()
+        let of_elems: HashMap<Call, TraitKey> =
+            self.of_elems.iter().filter_map(|(call, checks)| Some((call.clone(), trait_of_elem(checks)?))).collect();
+        self.of_bounds.iter().chain(&of_elems).filter(is_wrong).map(|(call, of)| (call.clone(), of.clone())).collect()
     }
 
     /// Goes to another call and returns the one before.
@@ -67,6 +79,17 @@ impl BoundCalls {
     pub(super) fn is_open(&self, (module, body): (usize, Span)) -> bool {
         self.of_copies.keys().any(|(m, start, end, _)| *m == module && body.start <= *start && *end <= body.end)
     }
+}
+
+/// The trait of the only bound with the method, if the value is a `T` in all these checks.
+fn trait_of_elem(checks: &[(Ty, Vec<Elem>)]) -> Option<TraitKey> {
+    let (first, elems) = checks.first()?;
+    let is_elem = |k: &usize| {
+        checks.iter().all(|(ty, elems)| elems[*k].0 == *ty) && checks.iter().any(|(ty, _)| ty != first)
+    };
+    let mut traits: Vec<&TraitKey> = (0..elems.len()).filter(is_elem).flat_map(|k| &elems[k].1).collect();
+    traits.dedup();
+    if let [of] = traits[..] { Some(of.clone()) } else { None }
 }
 
 impl MonoContext<'_> {
@@ -102,6 +125,12 @@ impl FnChecker<'_, '_> {
         if own_body {
             if let Some(of) = one.filter(|_| self.mono.is_stand_in(recv_ty)) {
                 self.mono.bound_calls.of_bounds.entry(call).or_insert(of);
+            } else if self.mono.bound_calls.elems.iter().any(|(ty, _)| ty == recv_ty) || self.mono.bound_calls.of_elems.contains_key(&call) {
+                let mut elems = self.mono.bound_calls.elems.clone();
+                for (_, traits) in &mut elems {
+                    traits.retain(|of| self.mono.trait_defs[of].1.methods.iter().any(|m| m.name == method));
+                }
+                self.mono.bound_calls.of_elems.entry(call).or_default().push((recv_ty.clone(), elems));
             }
             return;
         }

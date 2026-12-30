@@ -236,7 +236,7 @@ impl Writer {
             Op.Neg => {
                 let value = self.value(w, ins.b)
                 let word = self.text.word(w, ty)
-                if !writer.is_float(ty) && self.stops_overflow { return self.checked_operator(w, Op.Sub, word, ty, text.int(0), value) }
+                if !writer.is_float(ty) && self.stops_overflow && ins.flags & form.WRAPS == 0 { return self.checked_operator(w, Op.Sub, word, ty, text.int(0), value) }
                 if !writer.is_float(ty) { return self.two("sub", word, text.int(0), value) }
                 let made = self.register()
                 self.body.write_format(f"  {made} = fneg {writer.fast(self.is_relaxed)}{word} {value}\n")

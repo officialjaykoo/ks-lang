@@ -17,6 +17,7 @@ extern "C" fn MoveFileExW(from: *u16, to: *u16, flags: u32) -> i32
 extern "C" fn FindFirstFileW(pattern: *u16, found: *u8) -> usize
 extern "C" fn FindNextFileW(search: usize, found: *u8) -> i32
 extern "C" fn FindClose(search: usize) -> i32
+extern "C" fn GetCommandLineW() -> *u16
 extern "C" fn GetEnvironmentVariableW(name: *u16, to: *u16, room: u32) -> u32
 extern "C" fn GetSystemTimePreciseAsFileTime(time: *u64)
 extern "C" fn SystemFunction036(to: *u8, count: u32) -> u8
@@ -182,6 +183,53 @@ fn __read_dir(path: Str) -> Result[List[DirEntry], IoError] {
     let _ = unsafe { FindClose(search) }
     if is_done { Ok(all) } else { Err(IoError.Failed) }
 }
+
+/// The arguments of this program. The C library has them only in the code page of the system, which lacks most characters, so this takes the
+/// line apart by the rules of that library: a `"` starts and ends a part in which spaces belong to the argument, and there `""` is one `"`.
+/// Only in front of a `"` a `\` is special: two of them are one, and `\"` is a `"` of the argument. The name of the program knows no `\"`.
+fn __collect_args() -> List[String] {
+    let line = unsafe { GetCommandLineW() }
+    var out = List[String].new()
+    var one = List[u16].new()
+    var at = 0usize
+    loop {
+        let is_program = out.is_empty()
+        while !is_program && __is_wide_space(__ptr_read[u16](line, at)) { at += 1usize }
+        if !is_program && __ptr_read[u16](line, at) == 0u16 { return out }
+        one.clear()
+        var is_quoted = false
+        loop {
+            let c = __ptr_read[u16](line, at)
+            if c == 0u16 || (!is_quoted && __is_wide_space(c)) { break }
+            at += 1usize
+            if c == 34u16 {
+                if is_quoted && !is_program && __ptr_read[u16](line, at) == 34u16 {
+                    one.push(c)
+                    at += 1usize
+                } else {
+                    is_quoted = !is_quoted
+                }
+            } else if c == 92u16 && !is_program {
+                var count = 1usize
+                while __ptr_read[u16](line, at) == 92u16 {
+                    count += 1usize
+                    at += 1usize
+                }
+                let is_special = __ptr_read[u16](line, at) == 34u16
+                for _ in 0usize..(if is_special { count / 2usize } else { count }) { one.push(c) }
+                if is_special && count % 2usize == 1usize {
+                    one.push(34u16)
+                    at += 1usize
+                }
+            } else {
+                one.push(c)
+            }
+        }
+        out.push(__text_of_wide(one.ptr, one.len))
+    }
+}
+
+fn __is_wide_space(c: u16) -> bool { c == 32u16 || c == 9u16 }
 
 fn __env_var(name: Str) -> Option[String] {
     let key = match __wide(name) {

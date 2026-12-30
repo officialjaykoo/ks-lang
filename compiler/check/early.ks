@@ -92,14 +92,14 @@ impl Heads {
         self.early.bodies.iter().any(fn(e) => self.pool.item(e.0).a == row)
     }
 
-    fn set_aside(inout self) -> Aside {
+    pub fn set_aside(inout self) -> Aside {
         let before = Aside(by: self.by, notes: self.notes, needs: self.needs, is_loose: self.is_loose)
         self.notes = false
         self.needs = State.Right
         before
     }
 
-    fn set_back(inout self, before: Aside) {
+    pub fn set_back(inout self, before: Aside) {
         self.by = before.by
         self.notes = before.notes
         self.needs = before.needs

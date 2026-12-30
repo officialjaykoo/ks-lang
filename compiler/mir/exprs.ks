@@ -213,7 +213,9 @@ impl Lowering {
                     }
                 }
                 let value = self.expr(p, f, b, node.a)
-                self.made_by(p, op, 0, value, NONE, node.ty, id)
+                // In `-128i8` the number behind the sign is one too large, and only with it the value fits.
+                let flags = if node.op == hir.Op.Neg && b.node(node.a).op == hir.Op.Int { form.WRAPS } else { 0u8 }
+                self.made_by(p, op, flags, value, NONE, node.ty, id)
             }
         }
     }

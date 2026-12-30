@@ -90,6 +90,32 @@ fn __rename(from: Str, to: Str) -> Result[(), IoError] {
 
 fn __read_dir(path: Str) -> Result[List[DirEntry], IoError] { Err(IoError.Unsupported) }
 
+// If `raw` is not UTF-8, with U+FFFD for each byte that is not ASCII.
+@cold fn __io_arg(raw: Str) -> String {
+    let n = __str_len(raw)
+    let p = __str_raw_ptr(raw)
+    if __is_utf8_valid(p.addr(), n) {
+        return String.from_str(raw)
+    }
+    var out = String.new()
+    for i in 0usize..n {
+        let b = __ptr_read[u8](p, i)
+        out.push(if b < 0x80u8 { b.to_char() } else { 0xFFFDu32.try_to_char().unwrap() })
+    }
+    out
+}
+
+fn __collect_args() -> List[String] {
+    let n = __io_argc()
+    var out = List[String].with_capacity(n)
+    var i: usize = 0usize
+    while i < n {
+        out.push(__io_arg(__io_argv_at(i)))
+        i += 1usize
+    }
+    out
+}
+
 fn __env_var(name: Str) -> Option[String] {
     let key = CString.from_str(name)
     let found = unsafe { getenv(key.as_ptr()) }

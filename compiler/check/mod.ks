@@ -18,6 +18,7 @@ use check.decls
 use check.decls.STD
 use check.access.Builder
 use check.derived
+use check.elements.Site
 use check.rounds.Crew
 use check.exprs
 use check.heads
@@ -159,6 +160,12 @@ pub type Bodies {
     pub instances: Instances,
     // The arguments with `checked` of all bodies.
     pub marked: List[MarkedArg],
+    // For functions with `T: SimdElem + Q`, see `elements.ks`: the trait of each call on a `T`, by row and node; the rows that are done; and
+    // while one of these is checked, its row and the calls in it.
+    pub chosen: Map[u64, u32],
+    pub are_chosen: Set[u32],
+    pub sites_of: u32,
+    pub sites: List[Site],
     // How many instances and bodies there were before `hidden.add`.
     pub own: Option[(usize, usize)],
 }
@@ -175,7 +182,8 @@ impl Bodies {
     pub fn new(count: usize) -> Bodies {
         Bodies(
             errors: List.new(), states: List[BodyState].filled(count, BodyState.Unchecked), numbers: List[u32].filled(count, NONE), bodies: List.new(),
-            about: Set.new(), missing: List.new(), wanted: List.new(), instances: Instances.new(), marked: List.new(), own: None,
+            about: Set.new(), missing: List.new(), wanted: List.new(), instances: Instances.new(), marked: List.new(),
+            chosen: Map.new(), are_chosen: Set.new(), sites_of: NONE, sites: List.new(), own: None,
         )
     }
 }

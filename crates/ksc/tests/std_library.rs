@@ -601,6 +601,16 @@ fn main() {
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let out = Command::new(dir.join("t.exe")).output().unwrap();
     assert_eq!((out.status.code(), out.stdout.as_slice()), (Some(7), "the end".as_bytes()));
+    // The arguments of a program, also those that the code page of the system lacks.
+    std::fs::write(dir.join("a.ks"), "fn main() {\n    let io = BlockingIo.new()\n    for a in io.args().iter().skip(1) { io.print(f\"<{a}>\") }\n}\n").unwrap();
+    let built = Command::new(env!("CARGO_BIN_EXE_ksc")).args(["build", "a.ks", "-o", "a.exe"]).current_dir(&dir).output().unwrap();
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let args = ["", "a b", "\"", "a\\", "a b\\", "\\\"x", "한글 é 😀", "\\\\", "a\\\\\"b c\\\\", "*.ks", "x\"\"y"];
+    let out = Command::new(dir.join("a.exe")).args(args).output().unwrap();
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), args.map(|a| format!("<{a}>")).concat());
+    use std::os::windows::process::CommandExt;
+    let out = Command::new(dir.join("a.exe")).raw_arg("  \"a\"\"b\" c\"d e\"f \t\"open end").output().unwrap();
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), "<a\"b><cd ef><open end>");
 }
 
 #[test]
@@ -681,6 +691,32 @@ fn test_names() {
     let found = io.resolve_host("localhost", 80).unwrap()
     assert(found.len() == 1 && found[checked 0] == SocketAddr.v4(127, 0, 0, 1, 80))
     assert(io.resolve_host("no-such-name.invalid", 80).is_err())
+}
+"##);
+}
+
+/// The smallest number of each type is written with a sign in front of one that does not fit, and `ksc test` looks for overflow.
+#[test]
+fn the_smallest_numbers() {
+    passes("smallest", r##"
+comptime let LOW: i32 = -2147483648
+
+fn f8(x: i8) -> bool { x == -128 }
+
+@test
+fn test_a() {
+    let a = -128i8
+    let b: i16 = -32768
+    let c = -9223372036854775808
+    let d: i64 = -(9223372036854775808)
+    assert(a.to_i64() == 0 - 128 && b.to_i64() == 0 - 32768 && c < 0 && c == d && f8(a) && LOW < 0)
+    assert(-128i8 < -127i8 && -2147483648i32 < 0)
+}
+
+@test
+fn test_b() {
+    let v = Simd[i8, 16].splat(-128i8)
+    assert(v.reduce_min() == -128i8)
 }
 "##);
 }

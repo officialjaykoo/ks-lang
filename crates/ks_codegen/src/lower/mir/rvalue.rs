@@ -164,7 +164,11 @@ impl<'a, 'ctx> Lowerer<'a, 'ctx> {
                                     .map_err(b_err)?;
                                 self.apply_relaxed_fmf(fv);
                                 fv.into()
-                            } else if self.checks_overflow() {
+                            // In `-128i8` the number behind the sign is one too large, and only with it the value fits. That of `i64` is
+                            // already the smallest one here.
+                            } else if self.checks_overflow()
+                                && !matches!(operand, Operand::Const(MirConst::Int { val, .. }) if *val > 0 || *val == i64::MIN.into())
+                            {
                                 let v = v.into_int_value();
                                 self.emit_checked_op(BinOp::Sub, v.get_type().const_zero(), v, ty.is_signed_int())?.into()
                             } else {

@@ -328,11 +328,30 @@ impl Checker {
 
     // Checks a function for itself.
     fn check_with_samples(inout self, inout h: Heads, s: Sources, row: u32) {
-        let own = h.own_item(s, row)
-        // Of each argument: what it can be, and whether the body has to be right with all of that.
-        var choices = List[(List[u32], bool)].new()
+        let choices = match self.choices(&h, s, row) {
+            Some(choices) => choices,
+            None => {
+                h.code.states[checked row.to_usize()] = BodyState.Open
+                return
+            }
+        }
         var sets = 1usize
         var groups = 1usize
+        for choice in choices { if choice.1 { groups *= choice.0.len() } else if sets < MOST_SETS { sets *= choice.0.len() } }
+        if sets > MOST_SETS { sets = MOST_SETS }
+        var state = BodyState.Right
+        for group in 0..groups {
+            let found = self.check_group(&h, s, row, choices[..], group, sets)
+            if found == BodyState.Running { return }
+            if found == BodyState.Open || state == BodyState.Right { state = found }
+        }
+        h.code.states[checked row.to_usize()] = state
+    }
+
+    // What each argument of a function can be, and whether the body has to be right with all of that. `None` if one can be nothing.
+    pub fn choices(self, inout h: Heads, s: Sources, row: u32) -> Option[List[(List[u32], bool)]] {
+        let own = h.own_item(s, row)
+        var choices = List[(List[u32], bool)].new()
         for i in 0..h.pool.list(h.pool.item(own)).len() {
             let arg = h.pool.list(h.pool.item(own))[checked i]
             var choice = List[u32].new()
@@ -345,30 +364,16 @@ impl Checker {
                         if !is_element { choice.push(arg) }
                     } else {
                         let used = h.first_use(s, row, arg, i)
-                        if used == types.ERROR {
-                            h.code.states[checked row.to_usize()] = BodyState.Open
-                            return
-                        }
+                        if used == types.ERROR { return None }
                         if used != NONE { choice.push(used) } else { choice = h.samples(ty) }
                     }
                 }
                 Err(_) => {}
             }
-            if choice.is_empty() {
-                h.code.states[checked row.to_usize()] = BodyState.Open
-                return
-            }
-            if is_element { groups *= choice.len() } else if sets < MOST_SETS { sets *= choice.len() }
+            if choice.is_empty() { return None }
             choices.push((move choice, is_element))
         }
-        if sets > MOST_SETS { sets = MOST_SETS }
-        var state = BodyState.Right
-        for group in 0..groups {
-            let found = self.check_group(&h, s, row, choices[..], group, sets)
-            if found == BodyState.Running { return }
-            if found == BodyState.Open || state == BodyState.Right { state = found }
-        }
-        h.code.states[checked row.to_usize()] = state
+        Some(choices)
     }
 
     // Checks it with one choice for each element of a `Simd`, and all sets of values. `Running` if no such function can be made.

@@ -269,6 +269,13 @@ type W[T: SimdElem + Q] { x: T }
 impl[T: SimdElem + Q] W[T] { fn on(self) -> i64 { self.x.go() } }
 fn main() { let io = BlockingIo.new()
  io.println(f"{f([1.0f32][..], 2.0f32)} {f([1i32][..], 2i32)} {g(1.0f32)} {g(1i32)} {one(1.0f64)} {W(x: 1.0f32).on()} {W(x: 1i32).on()}") }
+=== let_and_two | 3 1 4 3 4
+fn a_let[T: SimdElem + Q](x: T) -> i64 { let y = x
+ y.go() }
+fn two[T: SimdElem + Q, U: SimdElem + R](x: T, y: U) -> i64 { let (a, b) = (x, y)
+ a.go() * 10 + b.go() }
+fn main() { let io = BlockingIo.new()
+ io.println(f"{a_let(1i32)} {a_let(1.0f32)} {two(1i32, 1i32) % 10} {two(1i32, 1.0f32) / 10} {two(1.0f32, 1i32) % 10}") }
 === another_value | E0006 & ambiguous
 fn f[T: SimdElem + Q](x: T, y: f32) -> i64 { x.go() + y.go() }
 fn main() { let _ = f(1.0f32, 1.0f32) }
@@ -286,9 +293,9 @@ fn main() { let _ = f(1.0) }
 === both_bounds | E0006 & ambiguous
 fn f[T: SimdElem + Q + R](x: T) -> i64 { x.go() }
 fn main() { let _ = f(1.0f32) }
-=== other_parameter | E0006 & ambiguous
+=== other_parameter | 1
 fn f[T: SimdElem + Q, U: SimdElem + R](x: T, y: U) -> i64 { x.go() }
-fn main() { let _ = f(1.0f32, 1.0f32) }
+fn main() { BlockingIo.new().println(f"{f(1.0f32, 1.0f32)}") }
 === bound_without_it | E0006 & ambiguous
 trait Z { fn z(self) -> i64 }
 impl Z for f32 { fn z(self) -> i64 { 1 } }
