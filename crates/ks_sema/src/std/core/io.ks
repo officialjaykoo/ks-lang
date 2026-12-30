@@ -231,7 +231,8 @@ fn __io_read_some(to: SliceMut[u8]) -> Result[usize, IoError] {
 /// Fills `block` with whole lines. The start of a line behind them goes back into the buffer.
 fn __io_read_lines(inout block: List[u8]) -> Result[bool, IoError] {
     block.clear()
-    if block.cap < __io_stdin_size() { block.reserve(8usize * __io_stdin_size()) }
+    // 64 bytes more: a program may put some behind the block, to load words over its end, and that must not make it grow each time.
+    if block.cap < __io_stdin_size() { block.reserve(8usize * __io_stdin_size() + 64usize) }
     let input = __io_stdin_lock()
     let bytes = __io_stdin_bytes(input)
     let pos = __ptr_read[usize](input, 0usize)
@@ -250,8 +251,8 @@ fn __io_read_lines(inout block: List[u8]) -> Result[bool, IoError] {
         seen = block.len
         // What is behind it must fit in the buffer.
         if end > 0usize && seen - end <= __io_stdin_size() { break }
-        if seen == block.cap { block.reserve(block.cap) }
-        match __io_stdin_read(__ptr_offset[u8](block.ptr, seen), block.cap - seen) {
+        if seen + 64usize >= block.cap { block.reserve(block.cap) }
+        match __io_stdin_read(__ptr_offset[u8](block.ptr, seen), block.cap - seen - 64usize) {
             Ok(0usize) => {
                 end = seen
                 found = Ok(seen > 0usize)

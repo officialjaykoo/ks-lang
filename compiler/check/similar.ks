@@ -15,7 +15,7 @@ use parse.tree.NodeKind
 use parse.tree.NONE
 
 // Names from other languages, and behind the `=` what they may be called here. The first one that the type has is meant.
-comptime let OTHER_NAMES: Array[Str, 58] = [
+comptime let OTHER_NAMES: Array[Str, 59] = [
     "read_to_end read_bytes=read_all_bytes",
     "read_to_string read_stdin read_input stdin read slurp=read_all",
     "readline getline gets input next_line read_until=read_line",
@@ -38,6 +38,7 @@ comptime let OTHER_NAMES: Array[Str, 58] = [
     "clz lzcnt nlz=leading_zeros",
     "ctz tzcnt=trailing_zeros",
     "count_ones count_true count_set num_true=count_ones to_bitmask",
+    "bswap byteswap byte_swap reverse_bytes from_be_bytes to_be to_be_bytes=swap_bytes",
     "read_u64 load_u64 load_le read_le unaligned from_ne_bytes=from_le_bytes",
     "extend append_all push_all add_all=extend_from_slice push_slice push_str",
     "shift popleft=pop_front",

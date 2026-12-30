@@ -5,7 +5,7 @@ Use operators for `+ - * / % & | ^ << >>`. Single numbers have no `abs`, `min`, 
 ```text
 i64, usize
     try_parse(s: Slice[u8]) -> Option[Self]  // all of `s` is one number, with spaces around it or not
-    try_next(s: Slice[u8], inout at: usize) -> Option[Self]  // skips spaces and line ends, reads a number, moves `at` behind it
+    try_next(s: Slice[u8], inout at: usize) -> Option[Self]  // skips spaces and line ends, reads a number, moves `at` behind it; the fastest way for many numbers
 f64
     try_parse(s: Slice[u8]) -> Option[Self]  // all of `s` is one number, with spaces around it or not: `-12`, `.5`, `1.25e-3`, `inf`, `nan`; the nearest `f64`, infinite if it is too large
 i8, i16, i32, i64, isize, u8, u16, u32, u64, usize
@@ -18,6 +18,7 @@ u64
     trailing_zeros(self) -> u32  // zero bits below the lowest one; 64 for 0
     leading_zeros(self) -> u32  // zero bits above the highest one; 64 for 0
     from_le_bytes(s: Slice[u8], at: usize) -> Self requires at + 8 <= s.len()  // `s[at..at + 8]` as one number, the first byte lowest
+    swap_bytes(self) -> Self  // the bytes in the other order, as for numbers with the highest byte first; one instruction (`bswap`)
     leading_digits(self) -> (Self, usize)  // for 8 bytes of text: the number its first digits make, and how many there are
     count_ones(self) -> u32  // the number of one bits; one instruction (`popcnt`)
     bit_xor(self, rhs: Self) -> Self  // `^`

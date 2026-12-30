@@ -64,7 +64,8 @@ fn main() {
 
 - `io: I` with `I: Io + Sync` is what a `par for` can share. No lock of your own is needed, and none may be held during a read (E0043).
 - Each worker has its own results, put together at the end. Which worker gets which block is not known, so this is for sums, counts, largest values and the like. For results in the order of the input use one thread, or `read_all_bytes` and [par-chunks](par-chunks.md).
-- Numbers are read from each block with `try_next`: [parsing](parsing.md). A number never goes over the end of a block.
+- Numbers are read from each block with `i64.try_next` or `usize.try_next`, the fastest way: [parsing](parsing.md) has a program for one thread. A number never goes over the end of a block.
+- To load 8 or 32 bytes at once near the end, put up to 64 bytes behind the block: `block.push_slice(zeros[..])` with `let zeros: Array[u8, 64] = Array.filled(0)`. There is room for them, so the block does not grow, and the next call removes them.
 - A line longer than the block makes it grow. If all of the input is one line, this is `read_all_bytes`.
 - For bytes without lines: `io.read(buf)` gives the next bytes and returns how many, 0 at the end. What belongs together can be cut in two there.
 

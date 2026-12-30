@@ -201,6 +201,13 @@ impl u64 {
     /// The number of zero bits above the highest one; 64 for 0.
     pub fn leading_zeros(self) -> u32 { __clz_u64(self).wrapping_to_u32() }
 
+    /// The 8 bytes in the other order. LLVM makes `bswap` of it.
+    pub fn swap_bytes(self) -> u64 {
+        let ones = ((self & 0x00ff00ff00ff00ffu64) << 8u64) | ((self >> 8u64) & 0x00ff00ff00ff00ffu64)
+        let twos = ((ones & 0x0000ffff0000ffffu64) << 16u64) | ((ones >> 16u64) & 0x0000ffff0000ffffu64)
+        (twos << 32u64) | (twos >> 32u64)
+    }
+
     /// The number of one bits. LLVM makes `popcnt` of it.
     pub fn count_ones(self) -> u32 {
         let pairs = self - ((self >> 1u64) & 0x5555555555555555u64)

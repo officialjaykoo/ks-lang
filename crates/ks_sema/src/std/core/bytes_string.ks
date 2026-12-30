@@ -390,6 +390,39 @@ fn __scan_u64_long(p: *u8, start: usize, n: usize, first: u64) -> Option[(u64, u
     Some((value, i))
 }
 
+/// The number of 1 to 19 digits at `at`, and the index behind it. That is `at` if it is another one, or the text ends soon: then
+/// `__scan_u64` or `__scan_i64` has to look.
+/// 8 digits at once: the processor cannot guess how many the next number has, and a loop over them costs more than this for all but
+/// numbers that are equally long and have up to 4 digits.
+fn __scan_fast(p: *u8, at: usize, n: usize) -> (u64, usize) {
+    if n < 32usize || at > n - 32usize {
+        return (0u64, at)
+    }
+    let (first, count) = __mem_read_u64_unaligned(p.addr(), at).leading_digits()
+    if count < 6usize {
+        return (first, at + count)
+    }
+    // Many lists have numbers of 6 to 10 digits, so there is no branch between 7 and 8. The second word counts if the first one is full.
+    let pow10: Array[u64, 8] = [1u64, 10u64, 100u64, 1000u64, 10000u64, 100000u64, 1000000u64, 10000000u64]
+    let (second, more) = __mem_read_u64_unaligned(p.addr(), at + 8usize).leading_digits()
+    if count & more != 8usize {
+        let masks: Array[u64, 2] = [0u64, 18446744073709551615u64]
+        let all = masks[(count >> 3usize) & 1usize]
+        let behind = more.to_u64() & ((count & 8usize) - (count >> 3usize)).to_u64()
+        return (first * pow10[(behind & 7u64).to_usize()] + (second & all), at + count + behind.to_usize())
+    }
+    var value = first * 100000000u64 + second
+    for i in at + 16usize..at + 19usize {
+        let digit = __ptr_read[u8](p, i).wrapping_sub(48u8)
+        if digit > 9u8 {
+            return (value, i)
+        }
+        value = value * 10u64 + digit.to_u64()
+    }
+    // With one more digit it may not fit.
+    if __ptr_read[u8](p, at + 19usize).wrapping_sub(48u8) > 9u8 { (value, at + 19usize) } else { (0u64, at) }
+}
+
 /// `__scan_u64` after an optional sign.
 fn __scan_i64(p: *u8, from: usize, n: usize) -> Option[(i64, usize)] {
     let sign = if from < n { __ptr_read[u8](p, from) } else { 0u8 }
@@ -583,6 +616,21 @@ impl i64 {
     pub fn try_next(s: Slice[u8], inout at: usize) -> Option[i64] {
         let (p, n) = (__slice_raw_ptr[u8](s), s.len())
         at = __skip_ascii_ws(p, at, n)
+        if at < n && __ptr_read[u8](p, at) == 45u8 {
+            // So that this stays a branch: without one, every number would wait for its first byte.
+            cold_path()
+            let (size, behind) = __scan_fast(p, at + 1usize, n)
+            if behind != at + 1usize && size <= 9223372036854775807u64 {
+                at = behind
+                return Some(0i64 - size.wrapping_to_i64())
+            }
+        } else {
+            let (size, behind) = __scan_fast(p, at, n)
+            if behind != at && size <= 9223372036854775807u64 {
+                at = behind
+                return Some(size.wrapping_to_i64())
+            }
+        }
         let (value, end) = __scan_i64(p, at, n)?
         at = end
         Some(value)
@@ -602,6 +650,11 @@ impl usize {
     pub fn try_next(s: Slice[u8], inout at: usize) -> Option[usize] {
         let (p, n) = (__slice_raw_ptr[u8](s), s.len())
         at = __skip_ascii_ws(p, at, n)
+        let (value, behind) = __scan_fast(p, at, n)
+        if behind != at {
+            at = behind
+            return Some(value.to_usize())
+        }
         let (value, end) = __scan_u64(p, __skip_plus(p, at, n), n)?
         at = end
         Some(value.to_usize())
