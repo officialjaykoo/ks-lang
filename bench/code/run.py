@@ -4,7 +4,7 @@
     python bench/code/run.py programs [NAME...]  the same output, exit code and text of a stop? NAME is a file or a part of the name of one of
                                                  bench/mir/programs; without one it is all of these
     python bench/code/run.py speed [NAME...]     seconds of the benchmarks of bench/mir/run.py, made by both, in turns on the first fast core with one
-                                                 thread; `ROUNDS=10` for more rounds, and `PAUSE=15` to cool in front of each.
+                                                 thread, and in each round the same output and exit code? `ROUNDS=10` for more rounds, and `PAUSE=15` to cool in front of each.
                                                  `THREADS=6` runs those that can on so many threads, on all cores
     python bench/code/run.py itself              the KS compiler builds itself, and the result does it again: the same bytes?
 """
@@ -123,25 +123,27 @@ def speed(names):
         else:
             os.sched_setaffinity(0, {0, 1})
     env = dict(ENV, KS_THREADS=threads)
+    same = True
     for name in names:
         time.sleep(float(os.environ.get("PAUSE", "0")))
         path, args = benches[name]
-        times, outputs = {"rust": [], "ks": []}, {}
+        times, outputs = {"rust": [], "ks": []}, set()
         for i in range(int(os.environ.get("ROUNDS", "3")) + 1):
             for which in ("rust", "ks") if i % 2 else ("ks", "rust"):
                 command = [os.path.join(folder, f"{os.path.splitext(os.path.basename(path))[0]}-{which}{EXE}"), *args]
                 start = time.perf_counter()
                 done = subprocess.run(command, capture_output=True, env=env, cwd=ROOT)
                 seconds = time.perf_counter() - start
-                outputs[which] = (done.returncode, done.stdout)
+                outputs.add((done.returncode, done.stdout))
                 # The first round only warms up.
                 if i:
                     times[which].append(seconds)
         rust, ks = statistics.median(times["rust"]), statistics.median(times["ks"])
         noise = max(statistics.stdev(t) / statistics.mean(t) for t in times.values())
         print(f"{name}: {rust / ks:.3f} x Rust, best {min(times['rust']) / min(times['ks']):.3f}; KS {ks:.3f} s, Rust {rust:.3f} s, sigma {noise:.1%}"
-              + ("" if outputs["rust"] == outputs["ks"] else ", ANOTHER OUTPUT"), flush=True)
-    return True
+              + ("" if len(outputs) == 1 else ", ANOTHER OUTPUT"), flush=True)
+        same = same and len(outputs) == 1
+    return same
 
 
 def make_passes():

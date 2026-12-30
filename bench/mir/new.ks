@@ -39,7 +39,6 @@ use mir.same_unit
 use mir.summaries
 use mir.summaries.Summaries
 use mir.summaries.Walk
-use mir.verify
 use mir_text
 use finish.frames.Frames
 use finish.middle.Middle
@@ -128,15 +127,7 @@ fn wrongs_of(p: Program, middle: Middle, inout walk: Walk) -> List[String] {
     var all = List[String].new()
     walk.start_program(p)
     for (i, u) in middle.made.units.iter().enumerate() {
-        var wrong = verify.check(p, middle.made.lists(i), u).unwrap_or("").to_string()
-        if wrong.is_empty() { wrong = middle.summaries.wrong(p, middle.made.lists(i), u, i.wrapping_to_u32(), &walk).unwrap_or("").to_string() }
-        if wrong.is_empty() {
-            match verify.check(p, middle.lists_of(i), middle.done[checked i].last) {
-                Some(of) => { wrong = f"finished: {of}".to_string() }
-                None => {}
-            }
-        }
-        all.push(move wrong)
+        all.push(middle.summaries.wrong(p, middle.made.lists(i), u, i.wrapping_to_u32(), &walk).unwrap_or("").to_string())
     }
     for of in middle.wrongs { all.set(checked of.0.to_usize(), of.1.copy()) }
     all

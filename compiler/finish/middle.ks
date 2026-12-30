@@ -48,6 +48,7 @@ use mir.share.Sharing
 use mir.summaries.Found
 use mir.summaries.Summaries
 use mir.summaries.Walk
+use mir.verify
 use parse.tree.NONE
 use prove.errors
 use prove.promises.Promises
@@ -122,7 +123,7 @@ pub type Middle {
     dropped: List[List[u32]],
     // What nothing proves, in the order of the units.
     pub missing: List[Missing],
-    // A proof that the check does not follow is a mistake of the compiler.
+    // A unit that is none, or a proof that the check does not follow: a mistake of the compiler.
     pub wrongs: List[(u32, String)],
     // Only to list what is not proven, also where the program says `checked`. Then it is no error, but for what a function requires.
     pub keeps_meant: bool,
@@ -264,6 +265,15 @@ impl Worker {
         self.prover.start_units(p, made.lists(at), made.units, group.first.to_usize(), group.count.to_usize(), sums)
         for unit in group.first..group.first + group.count {
             let u = made.units[checked unit.to_usize()]
+            match verify.check(p, made.lists(at), u) {
+                Some(wrong) => {
+                    // Whoever goes on with it could stop anywhere.
+                    self.wrongs.push((unit, wrong.to_string()))
+                    self.done.push((unit, Done(last: u, store: 0, is_new: false, copied: 0, kept: 0, peeled: 0, goals: form.range_of(0, 0), is_wrong: true)))
+                    continue
+                }
+                None => {}
+            }
             self.prover.prove_unit(p, s, made.lists(at), made.units, unit, sums, promises)
             let first = self.goals.len()
             for of in self.prover.goals { self.goals.push(move of) }
@@ -276,6 +286,13 @@ impl Worker {
             let finished = self.finisher.finish(p, s, made.lists(at), &self.finished, made.units, unit, sums, promises, &self.prover)
             if is_right { is_right = self.note_wrongs(unit, " in a copy of a loop") }
             let last = if is_right && self.peels { self.finisher.peel(p, s, made.lists(at), &self.finished, finished, made.units, unit, sums) } else { finished }
+            match if self.finisher.is_new { verify.check(p, self.finished, last) } else { None } {
+                Some(wrong) => {
+                    self.wrongs.push((unit, f"finished: {wrong}".to_string()))
+                    is_right = false
+                }
+                None => {}
+            }
             let is_wrong = !is_right || self.missing[checked missing..].iter().any(fn(of) => !of.is_meant)
             self.done.push((unit, Done(last: last, store: 0, is_new: self.finisher.is_new, copied: self.finisher.copied.wrapping_to_u32(), kept: self.finisher.kept.wrapping_to_u32(), peeled: if self.peels { self.finisher.peeled.wrapping_to_u32() } else { 0 }, goals: goals, is_wrong: is_wrong)))
         }
@@ -421,6 +438,16 @@ impl Middle {
             let name = all.name(p.checked_program.heads.decls.rows[checked row.to_usize()].name)
             let text = f"this compiler cannot translate `{name}` yet".to_string()
             let span = if module == STD { Span(start: 0, end: 0) } else { p.checked_program.heads.span(s, row, NONE, all) }
+            return List.filled(1, (if module == STD { 0usize } else { (module - 1).to_usize() }, Report.hinted(Code.E0006, text.as_str(), "this is a mistake of the compiler, not of the program", span)))
+        }
+        for of in self.wrongs {
+            let body = self.made.units[checked of.0.to_usize()].body
+            let module = if body == NONE { STD } else { errors.module_of(p, body) }
+            let (name, span) = if body == NONE { ("a drop".to_string(), Span(start: 0, end: 0)) } else {
+                let row = p.checked_program.bodies.bodies[checked body.to_usize()].row
+                (f"`{all.name(p.checked_program.heads.decls.rows[checked row.to_usize()].name)}`".to_string(), if module == STD { Span(start: 0, end: 0) } else { p.checked_program.heads.span(s, row, NONE, all) })
+            }
+            let text = f"the MIR of {name} is wrong: {of.1}".to_string()
             return List.filled(1, (if module == STD { 0usize } else { (module - 1).to_usize() }, Report.hinted(Code.E0006, text.as_str(), "this is a mistake of the compiler, not of the program", span)))
         }
         let found = if self.keeps_meant { unproven.reports_of(self.missing, fn(of) => of.what == What.Requires && of.module < unproven.IN_STD) } else { unproven.reports(self.missing) }
