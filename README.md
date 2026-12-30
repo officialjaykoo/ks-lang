@@ -13,24 +13,20 @@ fn main() {
 }
 ```
 
-**Status (2026-12-30):** the language is complete for what was planned so far and frozen. The compiler is written in KS and builds itself. It runs on Windows and Linux on x86-64, and on Linux on ARM. macOS on Apple silicon comes next: [docs/HANDOFF.md](docs/HANDOFF.md).
+**Status (2026-12-30):** the language is complete for what was planned so far and frozen. The compiler is written in KS and builds itself. It runs on Windows and Linux on x86-64, and on Linux on ARM. What comes next: [docs/HANDOFF.md](docs/HANDOFF.md).
 
 **Speed:** in the last full run (2026-12-26, Windows, one laptop), the geometric mean of the 17 problems was 1.33x safe Rust on one thread and 1.18x on six. Four of the problems are slower than Rust on six threads. All numbers, also against the fastest known Rust programs: [docs/BENCH.md](docs/BENCH.md).
 
 ## Install
 
-Version 0.0.1 is not published yet. Its files need no Rust and no LLVM. Unpack the one for your system and put its folder on `PATH`, then:
+On Windows 10 or newer, unpack [ks-lang-0.0.1-windows-x64.zip](https://github.com/officialjaykoo/ks-lang/releases/tag/v0.0.1) and put its folder on `PATH`. Nothing else is needed:
 
 ```
 ksc run hello.ks
 ksc build hello.ks
 ```
 
-| File | Needs |
-|---|---|
-| `ks-lang-0.0.1-windows-x64.zip` | Windows 10 or newer |
-| `ks-lang-0.0.1-linux-x64.tar.gz` | glibc 2.31 or newer, and `clang` or `gcc`, which links the programs |
-| `ks-lang-0.0.1-linux-arm64.tar.gz` | The same |
+For Linux there is no file yet: build it yourself.
 
 ## Build it yourself
 

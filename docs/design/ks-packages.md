@@ -1,6 +1,6 @@
 # Packages and projects
 
-How `ks.toml`, `ksc add` and builds of a project folder work. Jobs 1 to 3 of [the jobs](#jobs) are built: projects, folders as dependencies, and fetching. Decided before (`docs/DECISIONS.md`): packages are GitHub repositories with version tags, `ksc add` fetches them, there is no registry, and one impl for each (trait, type) with the orphan rule by package. The new rules of the language are under [Decided by J](#decided-by-j).
+How `ks.toml`, `ksc add` and builds of a project folder work. All of [the jobs](#jobs) are built. Decided before (`docs/DECISIONS.md`): packages are GitHub repositories with version tags, `ksc add` fetches them, there is no registry, and one impl for each (trait, type) with the orphan rule by package. The new rules of the language are under [Decided by J](#decided-by-j).
 
 All of it is in `compiler/` only. `compiler/` and std are not packages, so the Rust compiler never meets one. `ksc build file.ks` outside of a project stays as it is.
 
@@ -140,7 +140,7 @@ A package is source, not a compiled library. All packages of a program go into o
 | 3 | **Fetching.** `ksc add`, versions, `ks.lock`, the cache | Selection and lock file without git. The rest with git repositories in a temporary folder, no network: moved tag, changed file, CRLF |
 | 4 | **JSON as the first package**, from `examples/json`, in a repository of its own, and a page in `docs/guide` | Its own tests; a small program that uses it over the network, by hand |
 
-2 comes before 3, as it has all the risk, and folders are enough to test it. The tests of job 3 tell git itself to look elsewhere for `https://github.com/`, with its setting `insteadOf`; `ksc` has no variable for it. Each job builds the compiler with itself. Jobs 2 and 3 have to run on Windows once.
+2 comes before 3, as it has all the risk, and folders are enough to test it. The tests of job 3 tell git itself to look elsewhere for `https://github.com/`, with its setting `insteadOf`; `ksc` has no variable for it. Each job builds the compiler with itself.
 
 ## Left out
 

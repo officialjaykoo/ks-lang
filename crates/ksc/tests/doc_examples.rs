@@ -73,8 +73,9 @@ fn all_guide_examples_compile_and_pass() {
         let stem = format!("{}{}", if in_std { "std_" } else { "" }, md_path.file_stem().unwrap().to_str().unwrap());
         let md = std::fs::read_to_string(md_path).unwrap();
         let blocks = extract_ks_blocks(&md);
+        // `json` is a package, which a test without a network cannot fetch.
         assert!(
-            in_std || !blocks.is_empty(),
+            in_std || stem == "json" || !blocks.is_empty(),
             "guide file {} has no runnable ```ks examples",
             md_path.display()
         );

@@ -53,13 +53,13 @@ A project can use other packages, from GitHub or from a folder:
 name = "app"
 
 [dependencies]
-json = "github.com/officialjaykoo/ks-json@1.2.0"
+json = "github.com/officialjaykoo/ks-json@0.1.0"
 shapes = "../shapes"
 ```
 
 `ksc add github.com/OWNER/NAME` writes such a line with the newest version, and `ksc add github.com/OWNER/NAME@1.2.0` with that one. A version is a git tag `v1.2.0`, and `ksc` uses the installed `git` to get it. After an edit by hand, run `ksc add` alone. It also writes `ks.lock`, which says exactly what was fetched: commit it, and every machine builds the same. A build never takes a newer version by itself.
 
-`1.2.0` means at least 1.2.0 and below 2. If several packages need `json`, all get the highest version that one of them asks for. To publish a package, push its folder with `ks.toml` and `src/lib.ks` as a repository, and a tag.
+A version `1.2.0` means at least 1.2.0 and below 2. If several packages need `json`, all get the highest version that one of them asks for. To publish a package, push its folder with `ks.toml` and `src/lib.ks` as a repository, and a tag.
 
 Then `use shapes` is `../shapes/src/lib.ks`, and `use shapes.round.Circle` is `Circle` in `../shapes/src/round.ks`. Only what is `pub` can be used, and nothing from a folder `internal`. A method that another package gives to a type of std is not there for you: only its own types and traits bring methods.
 

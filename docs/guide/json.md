@@ -1,0 +1,54 @@
+# JSON
+
+Reading and writing JSON, with a package.
+
+It is not in std. In a project, `ksc add github.com/officialjaykoo/ks-json` gets it; that needs `git` ([modules](modules.md)).
+
+```toml
+[dependencies]
+json = "github.com/officialjaykoo/ks-json@0.1.0"
+```
+
+Reading gives a `Doc`, a view of the text. A `Node` is the place of a value in it. Each `try_` method gives a `json.Error` with the place in the text if the value is something else:
+
+```text
+use json
+
+fn sum_of_scores(text: Str) -> Result[i64, json.Error] {
+    let doc = json.try_parse(text)?
+    var all = doc.try_array(doc.try_get(doc.root(), "scores")?)?
+    var sum = 0
+    loop {
+        match all.next(doc) {
+            Some(score) => { sum += doc.try_i64(score)? }
+            None => break
+        }
+    }
+    Ok(sum)
+}
+```
+
+| To | Use |
+|---|---|
+| read a text, or bytes | `json.try_parse(text)`, `json.try_parse_bytes(bytes)` |
+| find a member that has to be there, or may be missing | `doc.try_get(node, "id")`, `doc.get(node, "id")` |
+| read a value | `try_i64`, `try_f64`, `try_bool`, `try_str`, `doc.is_null(node)`, `doc.kind(node)` |
+| go through an array or an object | `try_array`, `try_object`, then `next(doc)`; `doc.key(node)` is the name of a member |
+| show an error as `line:column: text` | `why.to_message(text)` |
+
+`json.Writer` writes:
+
+```text
+var out = json.Writer.new()
+out.begin_object()
+out.key("name")
+out.push_str("Ann")
+out.key("scores")
+out.begin_array()
+out.push_i64(7)
+out.end_array()
+out.end_object()
+let made = out.into_string()     // {"name":"Ann","scores":[7]}
+```
+
+<!-- also: serde, parse json, stringify, dumps, loads, Doc, Writer -->

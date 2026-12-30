@@ -12,7 +12,7 @@ Status: 2026-12-30.
   - `crates/` is written in Rust. It is frozen: it makes the first `ksc` on a new machine, and gets only bug fixes.
   - Std is `crates/ks_sema/src/std`, for both. The Rust compiler builds `compiler/` and std on a new machine, so neither may use what only the KS compiler can do.
 - **Systems:** Windows x86-64, Linux x86-64 and Linux on ARM (glibc), with the network and `EventedIo` on all. The compiler makes programs for the system it runs on, and on Linux for either kind of CPU.
-- **Programs** in `examples/`: JSON, images, an HTTP server.
+- **Programs** in `examples/`: JSON (the package came from it), images, an HTTP server.
 - **Speed:** all numbers are in `docs/BENCH.md` §6. The full run of 2026-12-26 on Windows: geomean of the 17 problems 1.33x Rust-safe on 1 thread, 1.18x on 6.
 
 ## What is slower than Rust
@@ -32,11 +32,11 @@ x-times Rust-safe if nothing else is said. Causes and what was ruled out: `docs/
 
 ## What comes next
 
-In this order:
+**The Linux archives** of release 0.0.1, which has only the one for Windows. `release.yml` makes and tests them on Ubuntu 20.04; J looks at the result and decides. Later releases are built and tested on the laptop.
 
-1. macOS on Apple silicon.
-2. Release 0.0.1. The workflow `release.yml` makes the archives and tests them; J decides when they are published.
-3. Packages: `docs/design/ks-packages.md`. Projects, folders as dependencies and `ksc add` are built (jobs 1 to 3); next is JSON as the first package (job 4).
+**macOS** is put off (J, 2026-12-30). The code for it is on the branch `macos-ci`, and no program of KS has run on a Mac yet.
+
+**Packages** are built: `docs/design/ks-packages.md`. The first one is https://github.com/officialjaykoo/ks-json.
 
 **Linux on ARM** runs on a real CPU in CI, the job `test-linux-arm`. What is not there:
 - Any number for its speed.
@@ -44,7 +44,7 @@ In this order:
 - `Mask.to_bitmask` and the look at a group of `Map` take several instructions there, as NEON has no `movemask`. Four bits for each lane (`shrn`) would be enough to find the first match.
 - `--pgo` was not tried.
 
-What stands in the way of macOS, from reading the code. The half for ARM is there: `ARM` in `compiler/code/target.ks`. A `Platform` for macOS takes it as it is.
+What stands in the way of macOS on `main`. The half for ARM is there: `ARM` in `compiler/code/target.ks`. A `Platform` for macOS takes it as it is.
 
 **macOS**
 - `std/core/tasks_linux.ks`, `std/net/net_linux.ks` and `std/core/io_linux.ks` need a counterpart: there is `kqueue` in place of `epoll`, `eventfd` and `timerfd`, no `futex`, no `accept4`, and another name for `errno`.

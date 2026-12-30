@@ -1,5 +1,7 @@
 // RFC 8259 JSON Parser (Stage 4.1)
 //
+// An example, and a test of the compiler. Programs use the package that came from it: `ksc doc json`.
+//
 // Combines all three Stage 4.1 pillars:
 //   1. SIMD UTF-8 validation (`Str.try_from_utf8` -> 32B ASCII + 16B Keiser-Lemire)
 //   2. 32-byte SIMD scans of strings, white space and digits (`Str.find_quote`, `Str.skip_ascii_ws`)
