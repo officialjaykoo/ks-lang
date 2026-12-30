@@ -7,6 +7,8 @@ use std.ffi.CString
 use std.ffi.cstr_to_string
 
 extern "C" fn getenv(name: *u8) -> *u8
+extern "C" fn _putenv(text: *u8) -> i32
+extern "C" fn GetFileAttributesA(path: *u8) -> u32
 extern "C" fn _spawnvp(mode: i32, program: *u8, args: **u8) -> isize
 extern "C" fn _exit(code: i32) -> ()
 extern "C" fn fflush(file: *u8) -> i32
@@ -35,6 +37,27 @@ comptime let IS_FOLDER: u32 = 16
 // `FILE_ATTRIBUTE_REPARSE_POINT`.
 comptime let IS_LINK: u32 = 1024
 comptime let FOUND: usize = 320
+
+// What a program prints goes into a file, and its errors too with `takes_errors`.
+fn run_into_file(os: Windows, program: Str, args: List[String], path: Str, takes_errors: bool) -> Option[i32] {
+    let name = CString.from_str(path)
+    // SAFETY: the two numbers of the C runtime for printing get back what they had.
+    unsafe {
+        let file = _open(name.as_ptr(), FOR_OUTPUT, 384)
+        if file < 0 { return None }
+        let _ = fflush(Ptr[u8].null())
+        let (out, errors) = (_dup(1), _dup(2))
+        let _ = _dup2(file, 1)
+        if takes_errors { let _ = _dup2(file, 2) }
+        let code = os.run(program, args)
+        let _ = _dup2(out, 1)
+        let _ = _dup2(errors, 2)
+        let _ = _close(out)
+        let _ = _close(errors)
+        let _ = _close(file)
+        code
+    }
+}
 
 // An argument as the C runtime of the other program reads it again.
 fn quoted(arg: Str) -> String {
@@ -139,24 +162,28 @@ impl System for Windows {
         }
     }
 
-    fn run_into(self, program: Str, args: List[String], path: Str) -> Option[i32] {
-        let name = CString.from_str(path)
-        // SAFETY: the two numbers of the C runtime for printing get back what they had.
-        unsafe {
-            let file = _open(name.as_ptr(), FOR_OUTPUT, 384)
-            if file < 0 { return None }
-            let _ = fflush(Ptr[u8].null())
-            let (out, errors) = (_dup(1), _dup(2))
-            let _ = _dup2(file, 1)
-            let _ = _dup2(file, 2)
-            let code = self.run(program, args)
-            let _ = _dup2(out, 1)
-            let _ = _dup2(errors, 2)
-            let _ = _close(out)
-            let _ = _close(errors)
-            let _ = _close(file)
-            code
+    fn run_into(self, program: Str, args: List[String], path: Str) -> Option[i32] { run_into_file(self, program, args, path, true) }
+
+    fn run_for_output(self, program: Str, args: List[String], path: Str) -> Option[i32] { run_into_file(self, program, args, path, false) }
+
+    fn find_program(self, name: Str) -> Option[String] {
+        let all = self.variable("PATH")?
+        for part in all.split(";") {
+            let folder = part.replaced("\"", "")
+            // Only from a drive or a server on.
+            if !folder.contains(":") && !folder.starts_with("\\\\") { continue }
+            let path = self.program_in(folder.as_str(), name)
+            let text = CString.from_str(path.as_str())
+            // Without a file it has all bits.
+            if unsafe { GetFileAttributesA(text.as_ptr()) } & IS_FOLDER == 0 { return Some(path) }
         }
+        None
+    }
+
+    // The C runtime keeps the variables for `getenv` and those of the system the same.
+    fn unset(self, name: Str) {
+        let text = CString.from_str(f"{name}=".to_string().as_str())
+        unsafe { let _ = _putenv(text.as_ptr()) }
     }
 
     fn process(self) -> i32 {

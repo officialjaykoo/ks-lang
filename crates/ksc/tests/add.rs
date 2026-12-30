@@ -1,0 +1,315 @@
+//! `ksc add`, `ks.lock` and the cache, with git repositories in a temporary folder and no network: git itself is told to look there for
+//! `https://github.com/`. Only the compiler in KS has them, so with the one in Rust these tests do nothing.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+struct Place {
+    folder: PathBuf,
+}
+
+/// An empty folder, or nothing if this compiler has no packages.
+fn place(name: &str) -> Option<Place> {
+    let folder = std::env::temp_dir().join(format!("ks_add_{name}"));
+    if folder.exists() {
+        remove(&folder);
+    }
+    std::fs::create_dir_all(folder.join("cache")).unwrap();
+    let made = Place { folder };
+    // With settings that change the ends of lines, run a program after each checkout, and make the tests fail if any of it is used.
+    let here = made.folder.to_string_lossy().replace('\\', "/");
+    let config = format!("[user]\nname = t\nemail = t@example.com\n[core]\nautocrlf = true\nhooksPath = \"{here}/hooks\"\n[url \"{here}/hub/\"]\ninsteadOf = https://github.com/\n[url \"{here}/hub/a/\"]\ninsteadOf = https://github.com/A/\n[uploadpack]\nallowAnySHA1InWant = true\n");
+    write(&made.folder, "gitconfig", &config);
+    write(&made.folder, "hooks/post-checkout", "#!/bin/sh\necho hook > \"$(dirname \"$0\")/ran\"\n");
+    #[cfg(unix)]
+    std::fs::set_permissions(made.folder.join("hooks/post-checkout"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    if made.ksc("", &["help"]).1.contains("ksc add") {
+        return Some(made);
+    }
+    eprintln!("skipped: this ksc has no packages");
+    None
+}
+
+/// Also the objects of git, which cannot be written.
+fn remove(folder: &Path) {
+    for entry in std::fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            remove(&path);
+            continue;
+        }
+        let mut rights = std::fs::metadata(&path).unwrap().permissions();
+        #[allow(clippy::permissions_set_readonly_false)]
+        rights.set_readonly(false);
+        std::fs::set_permissions(&path, rights).unwrap();
+        std::fs::remove_file(&path).unwrap();
+    }
+    std::fs::remove_dir(folder).unwrap();
+}
+
+fn write(folder: &Path, name: &str, text: &str) {
+    let path = folder.join(name);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, text).unwrap();
+}
+
+impl Place {
+    fn command(&self, program: &str, folder: &str) -> Command {
+        let mut made = Command::new(program);
+        made.current_dir(self.folder.join(folder)).env("NO_COLOR", "1");
+        made.env("GIT_CONFIG_GLOBAL", self.folder.join("gitconfig")).env("GIT_CONFIG_NOSYSTEM", "1").env("GIT_TERMINAL_PROMPT", "0");
+        made.env("XDG_CACHE_HOME", self.folder.join("cache")).env("LOCALAPPDATA", self.folder.join("cache"));
+        made
+    }
+
+    fn git(&self, folder: &str, args: &[&str]) -> String {
+        let out = self.command("git", folder).args(["-c", "core.autocrlf=false", "-c", "core.hooksPath=none"]).args(args).output().unwrap();
+        assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    }
+
+    fn ksc(&self, folder: &str, args: &[&str]) -> (bool, String) {
+        let out = self.command(env!("CARGO_BIN_EXE_ksc"), folder).args(args).output().unwrap();
+        let text = String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+        (out.status.success(), text.replace("\r\n", "\n"))
+    }
+
+    fn right(&self, args: &[&str]) -> String {
+        let (is_right, text) = self.ksc("app", args);
+        assert!(is_right, "ksc {args:?}: {text}");
+        text
+    }
+
+    fn wrong(&self, args: &[&str], why: &str) {
+        let (is_right, text) = self.ksc("app", args);
+        assert!(!is_right && text.contains(why), "ksc {args:?}: {text}");
+    }
+
+    /// A version of the package `a/NAME`, whose `it()` gives a number, with these lines under `[dependencies]`.
+    fn publish(&self, name: &str, version: &str, number: i64, needs: &str) {
+        let folder = format!("hub/a/{name}");
+        if !self.folder.join(&folder).exists() {
+            std::fs::create_dir_all(self.folder.join(&folder)).unwrap();
+            self.git(&folder, &["init", "-q"]);
+        }
+        self.write(&format!("{folder}/ks.toml"), &format!("[package]\nname = \"{name}\"\n\n[dependencies]\n{needs}"));
+        self.write(&format!("{folder}/src/lib.ks"), &format!("pub fn it() -> i64 {{ {number} }}\n"));
+        self.commit(&folder, version);
+    }
+
+    fn commit(&self, folder: &str, version: &str) {
+        self.git(folder, &["add", "."]);
+        self.git(folder, &["commit", "-q", "--allow-empty", "-m", "x"]);
+        self.git(folder, &["tag", &format!("v{version}")]);
+    }
+
+    /// The program that is built, which prints the number of each of these packages.
+    fn app(&self, needs: &str, uses: &[&str]) {
+        self.write("app/ks.toml", &format!("[package]\nname = \"app\"\n{needs}"));
+        let (mut head, mut body) = (String::new(), String::new());
+        for name in uses {
+            head += &format!("use {name}\n");
+            body += &format!("    io.println(f\"{{{name}.it()}}\")\n");
+        }
+        self.write("app/src/main.ks", &format!("{head}\nfn main() {{\n    let io = BlockingIo.new()\n{body}}}\n"));
+    }
+
+    fn write(&self, name: &str, text: &str) {
+        write(&self.folder, name, text);
+    }
+
+    fn read(&self, name: &str) -> String {
+        std::fs::read_to_string(self.folder.join(name)).unwrap()
+    }
+
+    /// Where a commit of `a/NAME` is in the cache.
+    fn cached(&self, name: &str, tag: &str) -> String {
+        format!("cache/ksc/packages/github.com/a/{name}/{}", self.git(&format!("hub/a/{name}"), &["rev-parse", &format!("{tag}^{{commit}}")]))
+    }
+}
+
+#[test]
+fn adds_and_changes() {
+    let Some(p) = place("adds") else { return };
+    p.publish("json", "1.2.0", 12, "");
+    p.publish("json", "1.10.0", 110, "");
+    p.publish("json", "2.0.0-beta.1", 200, "");
+    p.app("", &["json"]);
+    p.wrong(&["check"], "cannot find module `json`");
+    // The newest that is no pre-release.
+    let text = p.right(&["add", "github.com/a/json"]);
+    assert!(text.contains("fetching github.com/a/json 1.10.0") && text.contains("added json = \"github.com/a/json@1.10.0\""), "{text}");
+    assert_eq!(p.read("app/ks.toml"), "[package]\nname = \"app\"\n\n[dependencies]\njson = \"github.com/a/json@1.10.0\"\n");
+    assert_eq!(p.right(&["run"]), "110\n");
+    let lock = p.read("app/ks.lock");
+    assert!(lock.starts_with("github.com/a/json 1.10.0 ") && lock.lines().count() == 1, "{lock}");
+    // Another version keeps the name that the line has, and an older one is no error.
+    let own = p.read("app/ks.toml").replace("json =", "j =").replace("0\"\n", "0\" # mine\n");
+    p.write("app/ks.toml", &own);
+    p.right(&["add", "https://github.com/A/json.git@v1.2.0"]);
+    assert!(p.read("app/ks.toml").ends_with("j = \"github.com/A/json@1.2.0\" # mine\n"), "{}", p.read("app/ks.toml"));
+    p.wrong(&["run"], "cannot find module `json`");
+    // From a folder inside of the project, and a pre-release by its name.
+    let (is_right, text) = p.ksc("app/src", &["add", "github.com/a/json@2.0.0-beta.1"]);
+    assert!(is_right, "{text}");
+    assert!(p.read("app/ks.lock").starts_with("github.com/a/json 2.0.0-beta.1 "));
+    // After an edit by hand.
+    p.app("[dependencies]\njson = \"github.com/a/json@1.2.0\"\n", &["json"]);
+    p.wrong(&["run"], "has no line for `github.com/a/json 1.2.0`: run `ksc add`");
+    p.right(&["add"]);
+    assert_eq!(p.right(&["run"]), "12\n");
+    p.app("[dependencies]\n", &[]);
+    p.right(&["add"]);
+    assert!(!p.folder.join("app/ks.lock").exists());
+
+    let before = p.read("app/ks.toml");
+    for (args, why) in [
+        (&["add", "github.com/a/json@1.3.0"][..], "has no tag `v1.3.0`"),
+        (&["add", "github.com/a/json@1.3"], "`1.3` is no version"),
+        (&["add", "github.com/a/none"], "git cannot read the versions of `github.com/a/none`"),
+        (&["add", "github.com/a/--upload-pack=x"], "is no repository"),
+        (&["add", "../json"], "A folder is a line under `[dependencies]`"),
+        (&["add", "--all"], "unknown flag"),
+        (&["add", "a", "b"], "unexpected extra input"),
+    ] {
+        p.wrong(args, why);
+    }
+    assert_eq!(p.read("app/ks.toml"), before);
+    assert!(!p.folder.join("app/ks.lock").exists());
+    assert!(!p.folder.join("hooks/ran").exists());
+}
+
+#[test]
+fn versions_of_a_program() {
+    let Some(p) = place("versions") else { return };
+    let need = |name: &str, version: &str| format!("{name} = \"github.com/a/{name}@{version}\"\n");
+    for (version, number) in [("1.0.0", 100), ("1.1.0", 110), ("1.2.0", 120), ("2.0.0", 200)] {
+        p.publish("base", version, number, "");
+    }
+    p.publish("one", "1.0.0", 1, &need("base", "1.1.0"));
+    p.publish("two", "1.0.0", 2, &need("base", "2.0.0"));
+    p.app(&format!("[dependencies]\n{}{}", need("base", "1.0.0"), need("one", "1.0.0")), &["base", "one"]);
+    p.right(&["add"]);
+    // The highest that is asked for, and not the newest. The other one has a line too.
+    assert_eq!(p.right(&["run"]), "110\n1\n");
+    let lock = p.read("app/ks.lock");
+    assert_eq!(lock.lines().map(|line| line.split(' ').nth(1).unwrap()).collect::<Vec<_>>(), ["1.0.0", "1.1.0", "1.0.0"]);
+    let text = p.right(&["add", "github.com/a/base@1.0.0"]);
+    assert!(text.contains("note: 1.1.0 is used"), "{text}");
+    // A build needs neither the repositories nor the network, and never writes the file.
+    std::fs::rename(p.folder.join("hub"), p.folder.join("away")).unwrap();
+    assert_eq!(p.right(&["run"]), "110\n1\n");
+    p.right(&["check"]);
+    assert_eq!(p.read("app/ks.lock"), lock);
+    std::fs::rename(p.folder.join("away"), p.folder.join("hub")).unwrap();
+    // On a new machine it fetches the same.
+    remove(&p.folder.join("cache"));
+    std::fs::create_dir(p.folder.join("cache")).unwrap();
+    let text = p.right(&["run"]);
+    assert!(text.contains("110\n1\n") && text.contains("fetching github.com/a/one 1.0.0"), "{text}");
+    // A line too many.
+    p.app(&format!("[dependencies]\n{}", need("base", "1.0.0")), &["base"]);
+    p.wrong(&["run"], "which nothing needs: run `ksc add`");
+    p.right(&["add"]);
+    assert_eq!(p.right(&["run"]), "100\n");
+    // Two that do not fit.
+    let before = p.read("app/ks.toml");
+    p.wrong(&["add", "github.com/a/two"], "`app` needs github.com/a/base 1.0.0, and `two` needs 2.0.0: a program can only have one of them");
+    assert_eq!(p.read("app/ks.toml"), before);
+    // A folder that needs a repository. The lock file is that of the project.
+    p.write("near/ks.toml", &format!("[package]\nname = \"near\"\n\n[dependencies]\n{}", need("base", "1.2.0")));
+    p.write("near/src/lib.ks", "use base\n\npub fn it() -> i64 { base.it() }\n");
+    p.app(&format!("[dependencies]\n{}near = \"../near\"\n", need("base", "1.0.0")), &["base", "near"]);
+    p.right(&["add"]);
+    assert_eq!(p.right(&["run"]), "120\n120\n");
+    // One from a repository cannot need a folder.
+    p.publish("bad", "1.0.0", 1, "near = \"../near\"\n");
+    p.wrong(&["add", "github.com/a/bad"], "`github.com/a/bad 1.0.0` needs the folder `../near`");
+}
+
+#[test]
+fn what_was_changed_is_found() {
+    let Some(p) = place("changed") else { return };
+    p.publish("json", "1.0.0", 1, "");
+    p.app("[dependencies]\njson = \"github.com/a/json@1.0.0\"\n", &["json"]);
+    p.right(&["add"]);
+    assert_eq!(p.right(&["run"]), "1\n");
+    // In the cache: a file with other text, and one that was not there.
+    let folder = p.cached("json", "v1.0.0");
+    let text = p.read(&format!("{folder}/src/lib.ks"));
+    p.write(&format!("{folder}/src/lib.ks"), "pub fn it() -> i64 { 2 }\n");
+    p.wrong(&["run"], "are not as they were fetched: delete the folder");
+    p.wrong(&["add"], "are not as they were fetched");
+    p.write(&format!("{folder}/src/lib.ks"), &text);
+    p.write(&format!("{folder}/src/more.ks"), "");
+    p.wrong(&["run"], "are not as they were fetched");
+    remove(&p.folder.join(&folder));
+    assert!(p.right(&["run"]).contains("1\n"));
+    // In the lock file.
+    let lock = p.read("app/ks.lock");
+    p.write("app/ks.lock", &format!("{}{}\n", &lock[..lock.len() - 65], "0".repeat(64)));
+    p.wrong(&["run"], "do not have the hash in `ks.lock`");
+    p.write("app/ks.lock", "<<<<<<< HEAD\n");
+    p.wrong(&["run"], "ks.lock:1: this line is wrong");
+    p.write("app/ks.lock", &lock);
+    // A tag that was moved: who has the line builds what was there.
+    p.write("hub/a/json/src/lib.ks", "pub fn it() -> i64 { 3 }\n");
+    p.git("hub/a/json", &["commit", "-q", "-a", "-m", "x"]);
+    p.git("hub/a/json", &["tag", "-f", "v1.0.0"]);
+    remove(&p.folder.join("cache"));
+    std::fs::create_dir(p.folder.join("cache")).unwrap();
+    assert!(p.right(&["run"]).contains("1\n"));
+    p.wrong(&["add"], "the tag `v1.0.0` of `github.com/a/json` was moved");
+    std::fs::remove_file(p.folder.join("app/ks.lock")).unwrap();
+    p.right(&["add"]);
+    assert_eq!(p.right(&["run"]), "3\n");
+}
+
+#[test]
+fn the_bytes_of_the_commit() {
+    let Some(p) = place("bytes") else { return };
+    p.publish("json", "0.1.0", 1, "");
+    // A repository that wants other ends of lines, and text put in.
+    p.write("hub/a/json/.gitattributes", "* text eol=crlf ident\n");
+    let text = "// $Id$\npub fn it() -> i64 { 2 }\n";
+    p.write("hub/a/json/src/lib.ks", text);
+    p.write("hub/a/json/README.md", "x\n");
+    p.git("hub/a/json", &["add", "."]);
+    p.git("hub/a/json", &["commit", "-q", "-m", "x"]);
+    // A tag with a text of its own.
+    p.git("hub/a/json", &["tag", "-a", "v0.2.0", "-m", "x"]);
+    p.app("", &["json"]);
+    // As if a hook of git had started it: the index of that repository stays as it is.
+    let index = std::fs::read(p.folder.join("hub/a/json/.git/index")).unwrap();
+    let mut command = p.command(env!("CARGO_BIN_EXE_ksc"), "app");
+    command.env("GIT_DIR", p.folder.join("hub/a/json/.git")).env("GIT_INDEX_FILE", p.folder.join("hub/a/json/.git/index"));
+    let out = command.args(["add", "github.com/a/json"]).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(std::fs::read(p.folder.join("hub/a/json/.git/index")).unwrap(), index);
+    let folder = p.cached("json", "v0.2.0");
+    assert_eq!(p.read(&format!("{folder}/src/lib.ks")), text);
+    // Only what the hash is over.
+    assert!(!p.folder.join(&folder).join("README.md").exists());
+    assert_eq!(p.right(&["run"]), "2\n");
+    assert!(!p.folder.join("hooks/ran").exists());
+
+    // Not a package, and a file that no `use` can name.
+    p.write("hub/a/other/README.md", "x\n");
+    p.git("hub/a/other", &["init", "-q"]);
+    p.commit("hub/a/other", "1.0.0");
+    p.wrong(&["add", "github.com/a/other"], "is no package of KS");
+    p.write("hub/a/json/src/a-b.ks", "");
+    p.commit("hub/a/json", "0.3.0");
+    p.wrong(&["add", "github.com/a/json"], "has a name that no `use` can have");
+    let left: Vec<_> = std::fs::read_dir(p.folder.join("cache/ksc/packages/github.com/a/json")).unwrap().map(|entry| entry.unwrap().file_name().into_string().unwrap()).filter(|name| name.contains(".new")).collect();
+    assert!(left.is_empty(), "{left:?}");
+    // The name is taken.
+    p.app("[dependencies]\njson = \"../json\"\n", &[]);
+    p.write("json/ks.toml", "[package]\nname = \"json\"\n");
+    p.write("json/src/lib.ks", "");
+    p.wrong(&["add", "github.com/a/json@0.2.0"], "`json` is already another dependency");
+    // Without git.
+    let mut command = p.command(env!("CARGO_BIN_EXE_ksc"), "app");
+    let out = command.env("PATH", "").args(["add", "github.com/a/json"]).output().unwrap();
+    assert!(String::from_utf8_lossy(&out.stderr).contains("needs `git`"));
+}

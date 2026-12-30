@@ -119,6 +119,7 @@ Paths in the text are those of the Rust compiler; the rules are the same in both
 - `state_machine_jumps.rs` — MIR `state_machine` pass threading constant-state `loop { match state { ... } }` transitions directly to target arm blocks (zero central-switch back-edges).
 - `std_modules.rs` — `use std.x`: which names a file has, missing and wrong lines, `ksc fix`, private names of std.
 - `tasks_that_wait.rs` — `EventedIo` and tasks that wait: frames, timers, results, channels, sockets, canceling (SPEC §9.3; `cancel_*` also with `BlockingIo`), and the errors E0043 and E0058 to E0060. The programs are in `tests/waiting`, and run with random schedules and several numbers of threads. `busy_tasks.ks`: tasks that compute for long do not keep others from the network.
+- `add.rs` — `ksc add`, `ks.lock` and the cache, with git repositories in a temporary folder: versions, moved tags, changed files, ends of lines, hooks. Needs `git`, no network. Only the KS compiler has them.
 - `packages.rs` — Several packages in one program: `use`, `internal`, which methods a call sees, the orphan rule, functions of C, circles, `ksc fix`. Only the KS compiler has them, as with `projects.rs`.
 - `projects.rs` — `ks.toml`, `ksc new`, and commands without a file. Only the KS compiler has them: with the Rust one these tests do nothing. The reader of `ks.toml`: `compiler/projects_test.ks`.
 - `tcp.rs` — `SocketAddr`, and TCP through `Io` on the loopback address: echo, errors, drops, timeouts, shutdown.

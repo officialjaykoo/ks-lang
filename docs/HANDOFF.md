@@ -36,7 +36,7 @@ In this order:
 
 1. macOS on Apple silicon.
 2. Prebuilt `ksc` files, so that a new machine needs no Rust.
-3. Packages: `docs/design/ks-packages.md`. Projects and folders as dependencies are built (jobs 1 and 2); next is fetching with `ksc add` (job 3). None of it has run on Windows yet: `projects.rs` and `packages.rs` with the KS compiler.
+3. Packages: `docs/design/ks-packages.md`. Projects, folders as dependencies and `ksc add` are built (jobs 1 to 3); next is JSON as the first package (job 4). None of it has run on Windows yet: `projects.rs`, `packages.rs` and `add.rs` with the KS compiler.
 
 **Linux on ARM** was tested only in an emulator on x86-64, which may not show a missing barrier. The first run on a real CPU is the job `test-linux-arm` in CI. What is not there:
 - Any number for its speed.

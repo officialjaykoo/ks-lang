@@ -27,6 +27,8 @@ pub trait System {
 
     // The variable of the environment, or nothing if it is not there.
     fn variable(self, name: Str) -> Option[String]
+    // Takes it away, also for the programs that are started from now on. No other thread may run.
+    fn unset(self, name: Str)
     // The number of this process, and the file of its program.
     fn process(self) -> i32
     fn own_path(self) -> String
@@ -35,6 +37,10 @@ pub trait System {
     fn run(self, program: Str, args: List[String]) -> Option[i32]
     // The same, with all that it prints in a file.
     fn run_into(self, program: Str, args: List[String], path: Str) -> Option[i32]
+    // The same, but its errors are shown and are not in the file.
+    fn run_for_output(self, program: Str, args: List[String], path: Str) -> Option[i32]
+    // Where a program is, by the folders in `PATH`. A search by the system may look into this folder first, which can be a foreign one.
+    fn find_program(self, name: Str) -> Option[String]
     // How the system names an exit code that is not 0.
     fn exit_text(self, code: i32) -> String
 

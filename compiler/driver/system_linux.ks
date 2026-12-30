@@ -96,6 +96,8 @@ impl System for Linux {
 
     fn variable(self, name: Str) -> Option[String] { system_posix.variable(name) }
 
+    fn unset(self, name: Str) { system_posix.unset(name) }
+
     fn process(self) -> i32 { system_posix.process() }
 
     fn own_path(self) -> String {
@@ -108,9 +110,13 @@ impl System for Linux {
         }
     }
 
-    fn run(self, program: Str, args: List[String]) -> Option[i32] { system_posix.run(program, args, "") }
+    fn run(self, program: Str, args: List[String]) -> Option[i32] { system_posix.run(program, args, "", false) }
 
-    fn run_into(self, program: Str, args: List[String], path: Str) -> Option[i32] { system_posix.run(program, args, path) }
+    fn run_into(self, program: Str, args: List[String], path: Str) -> Option[i32] { system_posix.run(program, args, path, true) }
+
+    fn run_for_output(self, program: Str, args: List[String], path: Str) -> Option[i32] { system_posix.run(program, args, path, false) }
+
+    fn find_program(self, name: Str) -> Option[String] { system_posix.find_program(name) }
 
     fn exit_text(self, code: i32) -> String { system_posix.exit_text(code) }
 

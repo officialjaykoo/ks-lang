@@ -3,13 +3,18 @@
 //     project.enter(os, io, &options)?       // for a command without a file: that of the project around this folder
 //     project.enter_file(os, io, &options)?  // for one with a file: only the dependencies
 //     project.make(os, io, args)?            // `ksc new`
+//     project.add(os, io, own, args)?        // `ksc add`
 
+use driver.fetch
+use driver.lock
 use driver.manifest
 use driver.manifest.Manifest
 use driver.options.Command
 use driver.options.Options
 use driver.packages
 use driver.system.System
+use driver.versions
+use driver.versions.Source
 use parse.loader.Extra
 
 pub comptime let FILE: Str = "ks.toml"
@@ -49,7 +54,7 @@ pub fn read(io: BlockingIo, own: Str, folder: Str) -> Result[Option[Project], St
 }
 
 // The modules in a folder of `src` and in those inside of it. `name` is that of the folder in `use` lines, with a `.` at the end.
-fn add_modules[S: System + Sync](os: S, folder: Str, name: Str, inout all: List[Extra]) -> Result[(), String] {
+pub fn add_modules[S: System + Sync](os: S, folder: Str, name: Str, inout all: List[Extra]) -> Result[(), String] {
     for file in os.files_in(folder).into_iter() {
         let path = f"{folder}/{file.name}".to_string()
         let stem = match file.name.strip_suffix(".ks") {
@@ -87,7 +92,8 @@ pub fn enter[S: System + Sync](os: S, io: BlockingIo, own: Str, inout o: Options
     let (has_main, has_lib) = (is_there("main.ks"), is_there("lib.ks"))
     let name = found.manifest.name.clone()
     if !has_main && !has_lib { return Err(f"the package `{name}` needs a `{src}/main.ks` for a program, or a `{src}/lib.ks` for a library".to_string()) }
-    o.packages = packages.find(os, io, own, found.clone(), f"{src}/".to_string().as_str())?
+    var store = fetch.open(io, own, f"{found.folder}{lock.FILE}".to_string().as_str(), false)?
+    o.packages = packages.find(os, io, own, found.clone(), f"{src}/".to_string().as_str(), &store)?
     // `main` is only a start in the first module.
     let first = if has_main { "main" } else { "lib" }
     o.file = f"{src}/{first}.ks".to_string()
@@ -115,7 +121,10 @@ pub fn enter_file[S: System + Sync](os: S, io: BlockingIo, own: Str, inout o: Op
     for (i, byte) in o.file.as_bytes().iter().enumerate() { if byte == 47 || byte == 92 { end = i + 1 } }
     let folder = o.file.as_str()[checked ..end].to_string()
     match find(os, io, own, folder.as_str())? {
-        Some(found) => { o.packages = packages.find(os, io, own, move found, folder.as_str())? }
+        Some(found) => {
+            var store = fetch.open(io, own, f"{found.folder}{lock.FILE}".to_string().as_str(), false)?
+            o.packages = packages.find(os, io, own, move found, folder.as_str(), &store)?
+        }
         None => {}
     }
     Ok(())
@@ -157,5 +166,89 @@ pub fn make[S: System + Sync](os: S, io: BlockingIo, args: List[String]) -> Resu
     }
     let next = if is_lib { "test" } else { "run" }
     io.eprintln(f"made the package `{name}`; in its folder, use `ksc {next}`")
+    Ok(())
+}
+
+// Over the old one in one step, so that no half of a file is ever there.
+fn write_whole[S: System + Sync](os: S, io: BlockingIo, path: Str, text: Str) -> Result[(), String] {
+    let own = f"{path}.{os.process()}.new".to_string()
+    if io.write_file(own.as_str(), text).is_ok() && os.rename(own.as_str(), path) { return Ok(()) }
+    os.remove(own.as_str())
+    Err(f"cannot write `{path}`".to_string())
+}
+
+// `ksc add [REPO[@VERSION]]`
+pub fn add[S: System + Sync](os: S, io: BlockingIo, own: Str, args: List[String]) -> Result[(), String] {
+    var wanted = String.new()
+    for (i, arg) in args.iter().enumerate() {
+        if i < 2 { continue }
+        if arg.starts_with("-") { return Err(f"unknown flag `{arg}`".to_string()) }
+        if !wanted.is_empty() { return Err(f"unexpected extra input `{arg}`".to_string()) }
+        wanted = arg.clone()
+    }
+    var root = match find(os, io, own, "")? {
+        Some(found) => found,
+        None => return Err(f"no `{FILE}` is in this folder or above it: `ksc new NAME` makes one".to_string()),
+    }
+    let (path, lock_path) = (f"{root.folder}{FILE}".to_string(), f"{root.folder}{lock.FILE}".to_string())
+    var store = fetch.open(io, own, lock_path.as_str(), true)?
+    var text = String.new()
+    var said = String.new()
+    var asked: Option[Source] = None
+    if !wanted.is_empty() {
+        // Also as a browser has it.
+        let short = wanted.strip_prefix("https://").unwrap_or(wanted.as_str())
+        let (first, version) = short.split_once("@").unwrap_or((short, ""))
+        let front = first.strip_suffix("/").unwrap_or(move first)
+        let repo = front.strip_suffix(".git").unwrap_or(move front)
+        if !versions.is_source(repo) { return Err(f"`{wanted}` is no repository: it is `github.com/OWNER/NAME`. A folder is a line under `[dependencies]` in `{path}`, as `shapes = \"../shapes\"`".to_string()) }
+        if !versions.is_repo(repo) { return Err(f"`{repo}` is no repository: it is `github.com/OWNER/NAME`".to_string()) }
+        let number = version.strip_prefix("v").unwrap_or(version.clone())
+        let of = if version.is_empty() { Source(repo: repo.to_string(), version: store.newest(os, io, repo)?) } else { versions.source(f"{repo}@{number}".to_string().as_str())? }
+        let found = store.take(os, io, of)?
+        // The name that it has here, or else its own.
+        var name = found.manifest.name.clone()
+        for d in root.manifest.dependencies {
+            let is_same = match d.source {
+                Some(source) => source.key() == of.key(),
+                None => false,
+            }
+            if is_same {
+                name = d.name.clone()
+                break
+            }
+            if d.name == name { return Err(f"`{name}` is already another dependency: write a line for `{of.repo}@{of.version.text()}` with a name of your own into `{path}`, and run `ksc add`".to_string()) }
+        }
+        let from = f"{of.repo}@{of.version.text()}".to_string()
+        let before = match io.read_file(path.as_str()) {
+            Ok(before) => before,
+            Err(_) => return Err(f"cannot read `{path}`".to_string()),
+        }
+        text = match manifest.with_dependency(before.as_str(), name.as_str(), from.as_str()) {
+            Ok(text) => text,
+            Err(of) => return Err(f"{path}:{of.line}: {of.text}".to_string()),
+        }
+        root.manifest = match manifest.read(text.as_str(), own) {
+            Ok(found) => found,
+            Err(of) => return Err(f"{path}:{of.line}: {of.text}".to_string()),
+        }
+        said = f"{name} = \"{from}\"".to_string()
+        asked = Some(of)
+    }
+    // All is right before anything is written.
+    let _ = packages.find(os, io, own, root.clone(), f"{root.folder}src/".to_string().as_str(), &store)?
+    let locked = store.lock_text()
+    if locked.is_empty() { os.remove(lock_path.as_str()) } else { write_whole(os, io, lock_path.as_str(), locked.as_str())? }
+    if !text.is_empty() { write_whole(os, io, path.as_str(), text.as_str())? }
+    match asked {
+        Some(of) => {
+            io.eprintln(f"added {said}")
+            match store.used(of) {
+                Some(used) => if used.line.of.version != of.version { io.eprintln(f"note: {used.line.of.version.text()} is used, as another package needs it") },
+                None => {}
+            }
+        }
+        None => {}
+    }
     Ok(())
 }

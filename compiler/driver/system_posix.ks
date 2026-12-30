@@ -4,6 +4,8 @@ use std.ffi.CString
 use std.ffi.cstr_to_string
 
 extern "C" fn getenv(name: *u8) -> *u8
+extern "C" fn unsetenv(name: *u8) -> i32
+extern "C" fn access(path: *u8, mode: i32) -> i32
 extern "C" fn _exit(code: i32) -> ()
 extern "C" fn fflush(file: *u8) -> i32
 extern "C" fn getpid() -> i32
@@ -27,6 +29,8 @@ extern "C" fn rename(from: *u8, to: *u8) -> i32
 // `F_SETFD` and `FD_CLOEXEC`.
 comptime let SET_FLAGS: i32 = 2
 comptime let ENDS_AT_START: i32 = 1
+// `X_OK`.
+comptime let CAN_RUN: i32 = 1
 // The rights of a new file, 600 in octal, and of a new folder, 777.
 comptime let OWN: u32 = 384
 comptime let ALL: u32 = 511
@@ -38,6 +42,22 @@ pub fn variable(name: Str) -> Option[String] {
         let found = getenv(text.as_ptr())
         if found.is_null() { None } else { Some(cstr_to_string(found)) }
     }
+}
+
+pub fn unset(name: Str) {
+    let text = CString.from_str(name)
+    unsafe { let _ = unsetenv(text.as_ptr()) }
+}
+
+pub fn find_program(name: Str) -> Option[String] {
+    let all = variable("PATH")?
+    for folder in all.split(":") {
+        if !folder.starts_with("/") { continue }
+        let path = inside(folder, name)
+        let text = CString.from_str(path.as_str())
+        if unsafe { access(text.as_ptr(), CAN_RUN) } == 0 { return Some(path) }
+    }
+    None
 }
 
 pub fn process() -> i32 {
@@ -60,9 +80,9 @@ pub fn temporary_folder() -> String {
     if found.is_empty() { "/tmp".to_string() } else { found }
 }
 
-// Runs a program, and gives its exit code, or the number of the signal that ended it below 0. All that it prints goes to the file `path`, if
-// that is not empty.
-pub fn run(program: Str, args: List[String], path: Str) -> Option[i32] {
+// Runs a program, and gives its exit code, or the number of the signal that ended it below 0. What it prints goes to the file `path`, if
+// that is not empty, and its errors too with `takes_errors`.
+pub fn run(program: Str, args: List[String], path: Str, takes_errors: bool) -> Option[i32] {
     let (name, file) = (CString.from_str(program), CString.from_str(path))
     var texts = List[CString].with_capacity(args.len())
     for arg in args { texts.push(CString.from_str(arg.as_str())) }
@@ -85,7 +105,7 @@ pub fn run(program: Str, args: List[String], path: Str) -> Option[i32] {
             if !path.is_empty() {
                 let out = creat(file.as_ptr(), OWN)
                 let _ = dup2(out, 1)
-                let _ = dup2(out, 2)
+                if takes_errors { let _ = dup2(out, 2) }
                 let _ = close(out)
             }
             let _ = execvp(name.as_ptr(), all.as_ptr())

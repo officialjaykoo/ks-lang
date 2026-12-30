@@ -135,8 +135,8 @@ fn what_is_wrong_with_dependencies() {
     package(&tmp, "json", &["app"]);
     wrong(&app, &["check"], &["`app` -> `json` -> `app`"]);
 
-    write(&app, "ks.toml", "[package]\nname = \"app\"\n[dependencies]\njson = \"github.com/a/json@1.0.0\"\n");
-    wrong(&app, &["check"], &["ks.toml:4: ", "cannot fetch packages yet"]);
+    write(&app, "ks.toml", "[package]\nname = \"app\"\n[dependencies]\njson = \"github.com/a/json\"\n");
+    wrong(&app, &["check"], &["ks.toml:4: ", "`github.com/a/json` needs a version"]);
     write(&app, "ks.toml", "[package]\nname = \"app\"\n[dependencies]\nstd = \"../json\"\n");
     wrong(&app, &["check"], &["ks.toml:4: `std` cannot be the name of a package"]);
 }

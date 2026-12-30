@@ -58,6 +58,7 @@ pub type Options {
 
 pub comptime let USAGE: Str = "usage:
   ksc new <name> [--lib]                                              make a folder with a new package. Inside of it, `build`, `run`, `test`, `check` and `fix` need no file: they take the nearest `ks.toml`
+  ksc add [github.com/<owner>/<name>[@<version>]]                      add a package to `ks.toml`, without a version the newest one, and write `ks.lock`; alone, make `ks.lock` fit a `ks.toml` that you changed
   ksc build <file.ks> [-o <exe>] [-L <dir>] [-l <lib>] [-g|-g1] [--target-cpu=<native|x86-64|x86-64-v2|x86-64-v3|x86-64-v4|armv8-a>] [--emit-llvm] [--count-allocs] [--time-report] [--check-overflow[=all]] [--why-slow[=all,verbose]] [--why-slow-json <path>] [--pgo=train|use] [--error-format=human|json]  compile a .ks file to a native executable
                                                                       with a profile: build with `--pgo=train`, run the program on typical input, build with `--pgo=use`
   ksc run <file.ks> [-L <dir>] [-l <lib>] [-g|-g1] [--target-cpu=<...>] [--count-allocs] [--time-report] [--check-overflow[=all]] [--why-slow[=all,verbose]] [--why-slow-json <path>] [--error-format=human|json] [-- args...]                                                    compile and run a .ks file

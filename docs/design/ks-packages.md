@@ -1,6 +1,6 @@
 # Packages and projects
 
-How `ks.toml`, `ksc add` and builds of a project folder work. Jobs 1 and 2 of [the jobs](#jobs) are built: projects, and folders as dependencies. Fetching is not. Decided before (`docs/DECISIONS.md`): packages are GitHub repositories with version tags, `ksc add` fetches them, there is no registry, and one impl for each (trait, type) with the orphan rule by package. The new rules of the language are under [Decided by J](#decided-by-j).
+How `ks.toml`, `ksc add` and builds of a project folder work. Jobs 1 to 3 of [the jobs](#jobs) are built: projects, folders as dependencies, and fetching. Decided before (`docs/DECISIONS.md`): packages are GitHub repositories with version tags, `ksc add` fetches them, there is no registry, and one impl for each (trait, type) with the orphan rule by package. The new rules of the language are under [Decided by J](#decided-by-j).
 
 All of it is in `compiler/` only. `compiler/` and std are not packages, so the Rust compiler never meets one. `ksc build file.ks` outside of a project stays as it is.
 
@@ -57,32 +57,35 @@ There is no `remove`, `update`, `publish` or workspace: an edit and `ksc add`, `
 
 **One version of a package in a program.** If one part asks for 1.x and another for 2.x, that is an error that names both ways to it. Two versions would be two different types `json.Value`, two libraries in C with the same symbols, and more code. All of 0.x counts as one line, as in Go: Cargo's rule (0.6 and 0.7 do not fit) would stop too many programs while everything is young. If a 0.x broke something, the type checker says where.
 
+`ksc add` and a build do the same walk (`Store.need_all` in `driver/fetch.ks`), so a build sees any edit of a `ks.toml` that the lock file does not have.
+
 A package is known by its repository in lower case, as GitHub does not tell `A/B` from `a/b`. Packages that depend on each other in a circle are an error.
 
 ## The lock file
 
-One line for each package, sorted, no TOML. It is made to be compared and merged:
+One line for each version that some package of the program asks for, sorted, no TOML. So a version can have a line and not be used, as a higher one is: what it needs counts too, as in Go, and a build has to find the same. It is made to be compared and merged:
 
 ```
 github.com/officialjaykoo/ks-json 1.2.0 631bc8eb8f9a1b899e6e95c88b2284be15656cde 9f86d081884c7d65...
 ```
 
-- **The commit** says what to fetch, so a moved tag changes nothing for those who have the line. If `ksc add` sees that the tag of a locked version is at another commit, it is an error.
+- **The commit** says what to fetch, so a moved tag changes nothing for those who have the line. If `ksc add` sees that the tag of a locked version is at another commit, it is an error. Whoever wants the new one deletes the line.
 - **The hash** is SHA-256 over a list with one line, `HASH  PATH`, for `ks.toml` and each `.ks` file under `src`, sorted by path. That is the way of Go's `go.sum`. Zig also hashes only the files that belong to the package. The commit alone is SHA-1, and git checks it only when it fetches.
 - **Builds never change the file.** `build` and the others check that it fits all `ks.toml` files, fetch what is missing by its commit, and else say `run ksc add`. So a build on another machine is the same or fails.
 - **The first `ksc add` trusts what GitHub gives.** Only from then on is a change found. Go has a public log for that first time, which is a server to run.
 
-The list of hashes stays beside the fetched files. Each build hashes the files of packages that it reads and compares them with the list, and the list with `ks.lock`. So a changed file in the cache is found at once, a file that is not in the list does not exist, and nothing has to walk through folders.
+Each build makes the hash of each package again from its files and compares it with `ks.lock`, so a changed file in the cache, one that is missing and one too many are found at once. This took 8 ms for a package of 1.6 MB (cloud machine, median of 7). `COMMIT.hash` next to the folder has the hash from the time of the fetch: without it, `ksc add` would write that of a changed file into a new lock file.
 
 ## Fetching
 
 **With the installed `git`.** Std has no TLS, and archives over HTTPS would need that, `zip` or `tar`, and a way to log in. Git has all of it, and private repositories work. Without git, only `ksc add` and a first build fail, with an error that says so.
 
 - **Versions:** `git ls-remote --tags URL`.
-- **Code:** one bare repository for each package, `git fetch --depth 1` of the tag or commit, then a checkout with `--work-tree` into the folder of the version. So no `.git` has to be removed again, which is hard on Windows.
+- **Code:** one bare repository for each package, `git fetch --depth 1` of the commit, then a checkout with `--work-tree` into the folder of the commit, of `ks.toml` and `src` only: nothing is there that the hash does not cover. So no `.git` has to be removed again, which is hard on Windows.
 - **Place:** `System.cache_folder()`, in `ksc/packages/github.com/OWNER/REPO/COMMIT`. A fetch goes to another name first and is then renamed, as kept objects do. The folder can be deleted at any time.
-- **The same bytes everywhere.** Git on Windows changes line ends, and a `.gitattributes` can do so on any system. The file `info/attributes` of the bare repository wins over both: `* -text -ident -filter -working-tree-encoding`. With `--template=`, `core.symlinks=false` and an empty `core.hooksPath` there are no foreign hooks, filters or links. Tried on Linux with git 2.43 against a repository that sets `eol=crlf` and `ident`: the bytes were those of the commit.
+- **The same bytes everywhere.** Git on Windows changes line ends, and a `.gitattributes` can do so on any system. The file `info/attributes` of the bare repository wins over both: `* -text -ident -filter -working-tree-encoding`. With `--template=`, `core.symlinks=false` and a `core.hooksPath` that does not exist there are no foreign hooks, filters or links. Tried on Linux with git 2.43 against a repository that sets `eol=crlf` and `ident`: the bytes were those of the commit.
 - **Names are checked** before git gets them: the host is `github.com`, owner and repository have only letters, digits, `.`, `-` and `_`, do not start with `-` or `.`, and a version is three numbers with an optional pre-release.
+- **From a hook of git:** git sets `GIT_DIR`, `GIT_INDEX_FILE` and others for its hooks, and with these a checkout would write into the index of the user. `ksc` takes them away first.
 - **Which git:** `ksc` looks it up in `PATH` itself. On Windows a search by name can find a `git.exe` in the current folder first.
 
 **No code of a package runs at build time**: no build scripts, no hooks. `comptime` is safe, as it has no input or output. What a package may need later, such as C files to compile, should be data in `ks.toml`.
@@ -120,13 +123,13 @@ A package is source, not a compiled library. All packages of a program go into o
 - **Speed of programs:** the same as if all were one program, as it is one. Generic code, inlining and proofs cross packages with no work.
 - **Time to build:** each build checks all packages from source. `ksc check` of `compiler/` (74,000 lines) takes 0.3 s on a cloud machine with 4 cores, so nothing has to be kept between builds yet.
 - **Kept objects** need no change. Their key is the text of the LLVM module, so a new version of a package makes only the modules again whose code changes.
-- **Where it is:** `driver/packages.ks` finds the packages of a program. `Module` in `parse/loader.ks` has the number of its package, and names of modules are looked up by package. `Decls.distance` says how far two modules are from each other (own package, needed, std, not seen); `check/lookup.ks` ranks by it, and `coherence.ks` has the orphan rule with it. In a generic body the bounds decide.
+- **Where it is:** `driver/packages.ks` finds the packages of a program, `driver/fetch.ks` has git and the cache, `driver/versions.ks` and `driver/lock.ks` what their names say, and `add` in `driver/project.ks` the command. `Module` in `parse/loader.ks` has the number of its package, and names of modules are looked up by package. `Decls.distance` says how far two modules are from each other (own package, needed, std, not seen); `check/lookup.ks` ranks by it, and `coherence.ks` has the orphan rule with it. In a generic body the bounds decide.
 - **Names in errors:** a direct dependency is called as in the `ks.toml` of the project, another one as in its own, with a number behind it if the name is taken. Names in the program for LLVM do not depend on it.
 - **A folder is one package,** whatever the way to it is, but links in the file system are not followed.
 
 **C libraries.** `@link("sqlite3")` stands next to the `extern "C"` functions and already comes with the source, so `ks.toml` has no second list. Only the folders to look in are a matter of the machine: `-L`, or `[link] dirs` of the project that is built. A dependency with that table is accepted, but its folders are not used. If linking fails, the error names the packages with a `@link`. Compiling C files is not in the first version.
 
-**What std lacks: nothing that holds this up.** `base/sha256.ks` is there, and `System` can start programs, rename, and make folders. Missing are the folders in a folder, a search in `PATH`, and output of a program without its errors mixed in. They go into `compiler/driver/system_*.ks`, as each new name in std is a decision of its own. The TOML reader is a small file in `driver/`. `File` and `Dir` in std stay planned, but nothing here waits for them.
+**What std lacks: nothing that holds this up.** `base/sha256.ks` is there, and `System` can start programs, rename, and make folders. What was missing (folders in a folder, a search in `PATH`, output of a program without its errors) is in `compiler/driver/system_*.ks`, as each new name in std is a decision of its own. The TOML reader is a small file in `driver/`. `File` and `Dir` in std stay planned, but nothing here waits for them.
 
 ## Jobs
 
@@ -137,7 +140,7 @@ A package is source, not a compiled library. All packages of a program go into o
 | 3 | **Fetching.** `ksc add`, versions, `ks.lock`, the cache | Selection and lock file without git. The rest with git repositories in a temporary folder, no network: moved tag, changed file, CRLF |
 | 4 | **JSON as the first package**, from `examples/json`, in a repository of its own, and a page in `docs/guide` | Its own tests; a small program that uses it over the network, by hand |
 
-2 comes before 3, as it has all the risk, and folders are enough to test it. Job 3 needs a way for tests to name another place than `github.com`; it is a variable for tests, not a feature. Each job builds the compiler with itself. Jobs 2 and 3 have to run on Windows once.
+2 comes before 3, as it has all the risk, and folders are enough to test it. The tests of job 3 tell git itself to look elsewhere for `https://github.com/`, with its setting `insteadOf`; `ksc` has no variable for it. Each job builds the compiler with itself. Jobs 2 and 3 have to run on Windows once.
 
 ## Left out
 

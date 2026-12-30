@@ -7,13 +7,26 @@ use base.names.Names
 use driver.toml
 use driver.toml.Entry
 use driver.toml.Wrong
+use driver.versions
+use driver.versions.Source
 
-@derive(Clone)
 pub type Dependency {
     pub name: String,
-    // A folder.
+    // As it is written: a folder, or a repository with a version.
     pub from: String,
+    // Of a repository.
+    pub source: Option[Source],
     pub line: usize,
+}
+
+impl Clone for Dependency {
+    fn clone(self) -> Dependency {
+        let source = match self.source {
+            Some(of) => Some(of.clone()),
+            None => None,
+        }
+        Dependency(name: self.name.clone(), from: self.from.clone(), source: source, line: self.line)
+    }
 }
 
 @derive(Clone)
@@ -77,9 +90,15 @@ pub fn read(text: Str, own: Str) -> Result[Manifest, Wrong] {
             } else if table.name.as_str() == "dependencies" {
                 let from = only(entry)?
                 if !is_name(entry.key.as_str()) { return wrong(entry.line, not_a_name(entry.key.as_str())) }
-                if from.starts_with("github.com/") { return wrong(entry.line, "this version of ksc cannot fetch packages yet: a dependency is a folder, as `../shapes`".to_string()) }
-                if from.is_empty() { return wrong(entry.line, f"`{entry.key}` needs a folder, as `../shapes`".to_string()) }
-                made.dependencies.push(Dependency(name: entry.key.clone(), from: from, line: entry.line))
+                if from.is_empty() { return wrong(entry.line, f"`{entry.key}` needs a repository, as `github.com/OWNER/NAME@1.2.0`, or a folder, as `../shapes`".to_string()) }
+                var source: Option[Source] = None
+                if versions.is_source(from.as_str()) {
+                    match versions.source(from.as_str()) {
+                        Ok(found) => { source = Some(found) }
+                        Err(why) => return wrong(entry.line, move why),
+                    }
+                }
+                made.dependencies.push(Dependency(name: entry.key.clone(), from: from, source: source, line: entry.line))
             } else {
                 let place = if table.name.is_empty() { "in front of the first table".to_string() } else { f"in `[{table.name}]`".to_string() }
                 return wrong(entry.line, f"unknown key `{entry.key}` {place}".to_string())
@@ -88,4 +107,41 @@ pub fn read(text: Str, own: Str) -> Result[Manifest, Wrong] {
     }
     if made.name.is_empty() { return wrong(last, "`[package]` needs a `name`".to_string()) }
     Ok(made)
+}
+
+// The text of a `ks.toml` with this dependency, as a new line or in the one that has the name. All else stays as it is.
+pub fn with_dependency(text: Str, name: Str, from: Str) -> Result[String, Wrong] {
+    let end = if text.contains("\r\n") { "\r\n" } else { "\n" }
+    let new = f"{name} = \"{from}\"".to_string()
+    // The line that the new one comes behind.
+    var after = 0usize
+    for table in toml.read(text)?.into_iter() {
+        if table.name.as_str() != "dependencies" { continue }
+        after = table.line
+        for entry in table.entries {
+            if entry.key.as_str() == name { return Ok(with_line(text, entry.line, fn(old: Str) => old.replaced(only_value(entry).as_str(), from))) }
+            after = entry.line
+        }
+    }
+    if after > 0 { return Ok(with_line(text, after, fn(old: Str) => f"{old}{end}{new}".to_string())) }
+    let gap = if text.is_empty() || text.ends_with("\n") { "" } else { end }
+    Ok(f"{text}{gap}{end}[dependencies]{end}{new}{end}".to_string())
+}
+
+fn only_value(entry: Entry) -> String { entry.values[checked 0].clone() }
+
+// With another text for one line, the first being 1.
+fn with_line(text: Str, number: usize, change: fn(Str) -> String) -> String {
+    var made = String.new()
+    for (i, line) in text.split("\n").enumerate() {
+        if i > 0 { made.push('\n') }
+        if i + 1 != number {
+            made.push_str(line)
+            continue
+        }
+        let own = line.strip_suffix("\r").unwrap_or(line.clone())
+        made.push_str(change(own).as_str())
+        if own.byte_len() < line.byte_len() { made.push('\r') }
+    }
+    made
 }
