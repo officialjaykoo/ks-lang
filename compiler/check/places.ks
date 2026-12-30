@@ -97,7 +97,13 @@ impl Checker {
             NodeKind.Index => {
                 let made = self.part_of_base(&h, s, f, node.a)?
                 if self.is_deque(h, self.ty(made)) { return self.deque_element(&h, s, f, node, made) }
-                let base = self.kept(&h, s, made)?
+                var base = self.kept(&h, s, made)?
+                let item = h.pool.item(self.ty(base))
+                // An element of `Bytes` is one of the list in it.
+                if item.kind == Kind.Declared && item.a == self.std.bytes {
+                    let list = h.field(s, self.ty(base), 0)?
+                    base = self.add(Op.Field, base, 0, list, self.node(f, node.a))
+                }
                 let of = self.element(h, base)
                 if of == NONE { return Err(self.no_index(node, self.ty(base), 0)) }
                 self.element_at(&h, s, f, base, of, node)

@@ -553,6 +553,13 @@ impl Checker {
                     e.ty = want
                     e.ty2 = ty
                     if written.kind == NodeKind.ValueBlock { e.node = f.tree.number(self.part, written.a + written.b - 1) }
+                    if written.kind == NodeKind.Block && written.b > 0 {
+                        let last = self.node(f, f.tree.number(self.part, written.a + written.b - 1))
+                        if last.kind == NodeKind.While {
+                            let condition = self.node(f, last.a)
+                            if condition.kind == NodeKind.Bool && condition.a == 1 { e.number = 1 }
+                        }
+                    }
                     self.pending = Some(e)
                     false
                 } else {

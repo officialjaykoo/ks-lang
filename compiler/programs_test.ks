@@ -173,3 +173,19 @@ fn numbers_in_front_take_the_type_of_a_call() {
     let m = 2 + (n - 2).copy()
     assert(m == 5i64)
 }
+
+@test
+fn bytes_are_written_by_index() {
+    var b = Bytes.filled(10, 1)
+    b[3] = 4
+    for i in 0..b.len() { b[i] += i.wrapping_to_u8() }
+    assert(b[3] == 7 && b[9] == 10)
+    let k = b[0].to_usize() + 1
+    b[checked k] = 9
+    assert(b.as_slice() == [1u8, 2, 9, 7, 5, 6, 7, 8, 9, 10][..])
+    if k < b.len() { b[k] ^= 1 }
+    assert(b[2] == 8)
+    var both = (Bytes.filled(2, 0), 5)
+    both.0[1] = 3
+    assert(both.0[1] == 3)
+}

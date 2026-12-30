@@ -75,7 +75,7 @@ Bytes  // a growable list of bytes
     push_slice(inout self, s: Slice[u8])  // [G] adds bytes
     pop(inout self) -> Option[u8]  // takes the last one
     get(self, idx: usize) -> Option[u8]  // `None` out of range
-    set(inout self, idx: usize, b: u8) requires idx < self.len()  // changes a byte
+    set(inout self, idx: usize, b: u8) requires idx < self.len()  // like `b[idx] = byte`
     reverse(inout self)  // the last byte first
     map_bytes(inout self, table: Array[u8, 256])  // `table[b]` in place of each byte `b`
     reverse_map_bytes(inout self, table: Array[u8, 256])  // both in one pass

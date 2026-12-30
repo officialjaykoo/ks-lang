@@ -214,6 +214,10 @@ pub fn report(e: ParseError, tokens: Tokens, src: Str, all: Names) -> Report {
     if e.kind == ErrorKind.Token && e.want == TokenKind.LBrace && first >= 2 && tokens.list[checked first].kind == TokenKind.Eq && tokens.list[checked first - 2].kind == TokenKind.Type {
         return Report.hinted(Code.E0002, "there are no type aliases: `type` makes a new type with fields", "write the whole type where it is used, as in `x: Simd[f32, 8]`. A number in it can have a name: `comptime let N: usize = 8`", span)
     }
+    if e.kind == ErrorKind.Token && e.want == TokenKind.LBrace && first >= 1 && tokens.list[checked first].kind == TokenKind.Fn && tokens.list[checked first - 1].kind == TokenKind.Comptime {
+        let r = Report.hinted(Code.E0002, "there is no `comptime fn`", "write a plain `fn`: any function without effects also runs at compile time", span)
+        return r.replacing_at(Span(start: tokens.list[checked first - 1].start, end: span.start), "remove `comptime`", "")
+    }
     match e.kind {
         ErrorKind.Token => Report.plain(f"expected {symbol(e.want)}, found `{found}`".to_string(), span),
         ErrorKind.Type => Report.plain(f"expected type, found `{found}`".to_string(), span),
@@ -264,7 +268,12 @@ pub fn report(e: ParseError, tokens: Tokens, src: Str, all: Names) -> Report {
             }
         }
         ErrorKind.LineEndOfStmt => line_end("", "a statement", found.as_str(), span),
-        ErrorKind.LineEndOfArm => line_end(" or a `,`", "a match arm", found.as_str(), span),
+        ErrorKind.LineEndOfArm => if assigns(tokens.list[checked first].kind) {
+            Report.hinted(
+                Code.E0050, f"expected a new line or a `,` after a match arm, found `{found}`".to_string().as_str(),
+                "an assignment is a statement, so the arm needs braces: `Some(x) => { a += x }`", span,
+            )
+        } else { line_end(" or a `,`", "a match arm", found.as_str(), span) }
         ErrorKind.LineEndOfField => line_end(" or a `,`", "a field", found.as_str(), span),
         ErrorKind.LineEndOfVariant => line_end(" or a `,`", "a variant", found.as_str(), span),
         ErrorKind.LineEndOfAssocType => line_end("", "an associated type", found.as_str(), span),
@@ -484,6 +493,23 @@ fn goes_on(kind: TokenKind) -> bool {
         TokenKind.Percent => true,
         TokenKind.AndAnd => true,
         TokenKind.EqEq => true,
+        _ => false,
+    }
+}
+
+fn assigns(kind: TokenKind) -> bool {
+    match kind {
+        TokenKind.Eq => true,
+        TokenKind.PlusEq => true,
+        TokenKind.MinusEq => true,
+        TokenKind.StarEq => true,
+        TokenKind.SlashEq => true,
+        TokenKind.PercentEq => true,
+        TokenKind.AmpEq => true,
+        TokenKind.PipeEq => true,
+        TokenKind.CaretEq => true,
+        TokenKind.ShlEq => true,
+        TokenKind.ShrEq => true,
         _ => false,
     }
 }

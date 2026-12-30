@@ -527,6 +527,7 @@ pub fn report(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Name
         Wrong.NoReturnValue => text.push_str("missing return value"),
         Wrong.FnReturns => {
             text.write_format(f"function `{name}` returns `{ty2}`, expected `{ty}`")
+            if e.number == 1 { return Report.hinted(code, text.as_str(), "write `loop` instead of `while true`: a `while` can end, whatever its condition is, and then there is no value here", span) }
             if place_hint(text.as_str()).is_some() || !names_closure(text.as_str()) {
                 let made = Report.new(code, text.as_str(), place_hint(text.as_str()), span)
                 return if e.node == NONE { made } else { with_text_hint(move made, e, e.ty, e.ty2, h, s, all) }
@@ -857,7 +858,7 @@ pub fn report(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Name
         Wrong.NoCast => {
             code = Code.E0022
             text.write_format(f"cannot call `.{name}()` on `{ty}`")
-            hint.push_str(NEEDS_NUMBER)
+            hint.push_str(if e.ty == types.BOOL { "write `if b { 1 } else { 0 }`" } else { NEEDS_NUMBER })
         }
         Wrong.CastToChar => {
             code = Code.E0022

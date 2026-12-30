@@ -1,5 +1,6 @@
 // Tests of `check/hints.ks`: each rule where it helps, and next to it where it would not.
 
+use base.errors.Report
 use base.names.Names
 use check.heads.Sources
 use check.hints
@@ -163,4 +164,38 @@ fn others_do_the_same() {
     let made = found(io, text)
     io.eprintln(f"{made}")
     assert(made.is_empty())
+}
+
+fn push_hint(e: Report, inout text: String) {
+    match e.hint {
+        Some(hint) => text.push_str(hint.as_str())
+        None => {}
+    }
+}
+
+fn push_hints(errors: Slice[Report], inout text: String) {
+    for e in errors { push_hint(e, &text) }
+}
+
+// What other languages allow: the hint of the error says what to write here.
+@test
+fn errors_name_the_fix() {
+    let io = BlockingIo.new()
+    let wrong = [
+        ("fn f(b: bool) -> usize { b.to_usize() }\n", "write `if b { 1 } else { 0 }`"),
+        ("fn f(n: i64) -> i64 { while true { if n > 1 { return n } } }\n", "write `loop` instead of `while true`"),
+        ("comptime fn f() -> i64 { 1 }\n", "write a plain `fn`"),
+        ("fn f(o: Option[i64]) -> i64 {\n    var a = 0\n    match o {\n        Some(x) => a += x\n        None => {}\n    }\n    a\n}\n", "the arm needs braces"),
+    ]
+    for (text, want) in wrong[..] {
+        let (all, s) = read(io, text)
+        var hints_of = String.new()
+        push_hints(s.program.modules[checked 0].file.errors[..], &hints_of)
+        if hints_of.is_empty() {
+            let checked_program = program.check_program(s, all)
+            for of in checked_program.reports.iter() { push_hint(of.1, &hints_of) }
+        }
+        io.eprintln(f"{hints_of}")
+        assert(hints_of.contains(want))
+    }
 }
