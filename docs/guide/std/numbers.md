@@ -19,6 +19,7 @@ u64
     leading_zeros(self) -> u32  // zero bits above the highest one; 64 for 0
     from_le_bytes(s: Slice[u8], at: usize) -> Self requires at + 8 <= s.len()  // `s[at..at + 8]` as one number, the first byte lowest
     swap_bytes(self) -> Self  // the bytes in the other order, as for numbers with the highest byte first; one instruction (`bswap`)
+    to_le_bytes(self, out: SliceMut[u8], at: usize) requires at + 8 <= out.len()  // writes the 8 bytes to `out[at..at + 8]`, the lowest first; one store. Unlike in Rust it returns nothing
     leading_digits(self) -> (Self, usize)  // for 8 bytes of text: the number its first digits make, and how many there are
     count_ones(self) -> u32  // the number of one bits; one instruction (`popcnt`)
     bit_xor(self, rhs: Self) -> Self  // `^`

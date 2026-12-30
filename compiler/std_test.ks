@@ -92,3 +92,26 @@ fn numbers_from_text() {
         }
     }
 }
+
+@test
+fn words_and_parts_of_a_buffer() {
+    var b = Bytes.filled(24, 0)
+    0x0807060504030201u64.to_le_bytes(b.as_slice_mut(), 3)
+    for i in 0..8 { assert(b[i + 3] == (i + 1).wrapping_to_u8()) }
+    assert(b[2] == 0 && b[11] == 0)
+    assert(u64.from_le_bytes(b.as_slice(), 3) == 0x0807060504030201)
+    // Both directions, with an overlap and without.
+    for from in 0usize..12 {
+        for to in 0usize..12 {
+            for count in 0usize..12 {
+                var xs = List[i32].new()
+                for i in 0i32..24 { xs.push(i) }
+                xs.as_slice_mut().copy_within(checked from, checked to, count)
+                for i in 0..xs.len() {
+                    let want = if i >= to && i - to < count { from + (i - to) } else { i }
+                    assert(xs[i].wrapping_to_usize() == want)
+                }
+            }
+        }
+    }
+}

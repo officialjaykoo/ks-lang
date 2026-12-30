@@ -53,6 +53,7 @@ Slice[T]
     is Eq, Ord
 SliceMut[T]
     [T: Copy] copy_from_slice(self, other: Slice[T]) requires other.len() == self.len()  // copies all of `other` here, as in `xs.as_slice_mut()[a..b].copy_from_slice(ys[c..d])`; for a length from data, `assert` that they are equal
+    [T: Copy] copy_within(self, from: usize, to: usize, count: usize) requires from + count <= self.len() && to + count <= self.len()  // copies `count` elements to another place in the same view, also if the two overlap: `bytes.as_slice_mut().copy_within(from, to, n)`; `copy_within(checked from, checked to, n)` if they come from data
     [T: Copy] fill(self, val: T)  // sets all elements to `val`
     as_slice(self) -> Slice[T]  // to read only
     swap(inout self, i: usize, j: usize) requires i < self.len() && j < self.len()  // swaps two elements; needs a `var`, as the sorts do

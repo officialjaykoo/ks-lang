@@ -772,6 +772,12 @@ impl[T: Copy] SliceMut[T] {
         __ptr_copy_nonoverlapping[T](__slice_raw_ptr[T](other), __slice_mut_raw_ptr[T](self), __slice_mut_len[T](self))
     }
 
+    /// Copies the `count` elements from `from` on to where `to` is. The two parts may overlap.
+    pub fn copy_within(self, from: usize, to: usize, count: usize) requires from + count <= self.len() && to + count <= self.len() {
+        let p = __slice_mut_raw_ptr[T](self)
+        __ptr_copy[T](__ptr_offset[T](p, from), __ptr_offset[T](p, to), count)
+    }
+
     /// Sets all elements to `val`.
     pub fn fill(self, val: T) {
         let n = __slice_mut_len[T](self)

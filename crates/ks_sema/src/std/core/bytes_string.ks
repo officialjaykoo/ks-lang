@@ -581,6 +581,11 @@ impl u64 {
         __mem_read_u64_unaligned(__slice_ptr[u8](s), at)
     }
 
+    /// Writes its 8 bytes to `out` from `at` on, the lowest byte first: the opposite of `from_le_bytes`. LLVM makes one store of it.
+    pub fn to_le_bytes(self, out: SliceMut[u8], at: usize) requires at + 8 <= out.len() {
+        __put_word(__slice_mut_raw_ptr[u8](out), at, self)
+    }
+
     /// For 8 bytes of text from `from_le_bytes`: the number that the digits at the start are, and how
     /// many there are, 0 to 8.
     pub fn leading_digits(self) -> (u64, usize) {
