@@ -86,7 +86,7 @@ fn check_with[S: System + Sync](os: S, io: BlockingIo, o: Options, changed: Map[
     var all = Names.new()
     let std = std_files.parsed(made_for(os, o).platform().system, &all, fn(name: Str) -> String => own.find(f"std/{name}".to_string().as_str()).unwrap())
     var before = loader.Program(modules: List.new(), errors: List.new())
-    let s = Sources(std: std, program: loader.load_again(io, o.file.as_str(), changed, &before, &all).0)
+    let s = Sources(std: std, program: loader.load_with(io, o.file.as_str(), o.others, changed, &before, &all).0)
     if !s.program.errors.is_empty() {
         for of in s.program.errors {
             var text = String.new()
@@ -214,7 +214,7 @@ pub fn check[S: System + Sync](os: S, io: BlockingIo, o: Options) -> Result[(), 
     if !o.emits_mir { return Ok(()) }
     let (cpu, features) = target_of(os, o)?
     let can = made_for(os, o).platform().cpu.abilities(cpu.as_str(), features.as_str())
-    let whole = Whole.of(move found.p, move found.middle, move found.s, move found.all, Target(system: made_for(os, o), cpu: cpu, features: features, can: can, is_host: true, module_size: modules.WHOLE, overflow: o.overflow, counts: false, copies: false, sorts_plainly: false, is_named: true, debug: 0, tests: false))
+    let whole = Whole.of(move found.p, move found.middle, move found.s, move found.all, Target(system: made_for(os, o), cpu: cpu, features: features, can: can, is_host: true, module_size: modules.WHOLE, overflow: o.overflow, counts: false, copies: false, sorts_plainly: false, is_named: true, debug: 0, tests: false, tests_all: false))
     io.print(mir_text.text(whole).as_str())
     Ok(())
 }
@@ -266,7 +266,7 @@ fn compile[S: System + Sync](os: S, io: BlockingIo, o: Options, exe: Str) -> Res
         None => 0,
     } }
     let tests = o.command == Command.Test
-    let whole = Whole.of(move found.p, move found.middle, move found.s, move found.all, Target(system: made_for(os, o), cpu: cpu, features: features, can: can, is_host: o.cpu.is_empty() || o.cpu.as_str() == "native", module_size: module_size, overflow: o.overflow, counts: o.counts, copies: os.variable("KSC_NO_IN_PLACE").is_some(), sorts_plainly: o.sorts_plainly, is_named: o.emits_llvm || level != 0, debug: level, tests: tests))
+    let whole = Whole.of(move found.p, move found.middle, move found.s, move found.all, Target(system: made_for(os, o), cpu: cpu, features: features, can: can, is_host: o.cpu.is_empty() || o.cpu.as_str() == "native", module_size: module_size, overflow: o.overflow, counts: o.counts, copies: os.variable("KSC_NO_IN_PLACE").is_some(), sorts_plainly: o.sorts_plainly, is_named: o.emits_llvm || level != 0, debug: level, tests: tests, tests_all: o.tests_all))
     if !tests && whole.main == NONE && o.libs.is_empty() {
         let hint = "a program starts at `fn main()`; `ksc check` and `ksc test` need none".to_string()
         say(io, placeless(o.file.as_str(), Code.E0004, f"undefined function `main` in {o.file}".to_string().as_str(), Some(hint)), o.is_json)

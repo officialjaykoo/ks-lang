@@ -1,6 +1,6 @@
 # Packages and projects
 
-*Proposal*, nothing of it is built. It says how `ks.toml`, `ksc add` and builds of a project folder would work. Decided before (`docs/DECISIONS.md`): packages are GitHub repositories with version tags, `ksc add` fetches them, there is no registry, and one impl for each (trait, type) with the orphan rule by package. What needs a new rule of the language is under [Questions for J](#questions-for-j).
+How `ks.toml`, `ksc add` and builds of a project folder work. Job 1 of [the jobs](#jobs) is built: projects without dependencies. The rest is not. Decided before (`docs/DECISIONS.md`): packages are GitHub repositories with version tags, `ksc add` fetches them, there is no registry, and one impl for each (trait, type) with the orphan rule by package. The new rules of the language are under [Decided by J](#decided-by-j).
 
 All of it is in `compiler/` only. `compiler/` and std are not packages, so the Rust compiler never meets one. `ksc build file.ks` outside of a project stays as it is.
 
@@ -31,7 +31,7 @@ dirs = ["lib"]         # optional: like `-L`, seen from this folder
 - **No version of its own.** The git tag `v1.2.0` is the version. A second one in the file could only be wrong.
 - **The name of a dependency** is the word on the left. It is a KS name (snake_case, no keyword, not `std`).
 - **A folder as a dependency** is allowed only in the project that is built. A fetched package that has one is an error, as the folder is not there.
-- **The file is TOML**, but `ksc` reads only this much of it: tables with one name, strings, lists of strings, comments. All else, also an unknown key, is an error with its line. A key that is passed over in silence would be a wrong build.
+- **The file is TOML**, but `ksc` reads only this much of it: tables with one name, strings, lists of strings, comments. All else, also an unknown key, is an error with its line (`driver/toml.ks`, `driver/manifest.ks`). A key that is passed over in silence would be a wrong build.
 
 | Command | What it does |
 |---|---|
@@ -41,6 +41,8 @@ dirs = ["lib"]         # optional: like `-L`, seen from this folder
 | `ksc build`, `run` | `src/main.ks` to `build/NAME`. All options stay |
 | `ksc test` | The tests of all files in `src`, also of those that nothing uses. Not those of dependencies |
 | `ksc check`, `fix` | All files in `src`. `fix` never writes into a dependency |
+
+A file in `src` with a name that no `use` can have, and two files for one module (`a.ks` and `a/mod.ks`), are errors, so that no file is passed over.
 
 Without a file, a command takes the nearest `ks.toml` in this folder or above it. With a file it works as now, and the nearest `ks.toml` above that file only adds its dependencies. That is enough for `examples/`.
 
@@ -142,11 +144,11 @@ A package is source, not a compiled library. All packages of a program go into o
 - **Copying dependencies into the project:** the cache and the commit are enough. If a repository is deleted, the cache still has it, but a new machine does not.
 - **Files for one system only** (`_windows`, `_linux`): only std has them. A program cannot do this today either, and a package that binds an API of the system will want it. Not solved here.
 
-## Questions for J
+## Decided by J
 
-Each needs a rule that SPEC does not have. The design above assumes the recommended answer.
+On 2026-12-30, each a new rule that goes into SPEC when it is built (job 2):
 
-1. **`use json.value.Json`: may the first name be a dependency?** Recommended: yes, and an error if a file or folder in `src` has that name too. The other way is a mark such as `use pkg.json...`, which is longer in every line and only avoids that error.
-2. **How does a package hide a `pub` item that its own modules share?** Recommended: the folder `internal`. The other way is a third level such as `pub(package)`. It is finer, as it also works for one field or method, but it is new syntax and a choice at every item.
-3. **May a call see only the methods of its own package, its direct dependencies and std?** Recommended: yes, with methods on foreign types private to their package. Without it, adding a package can break another one. Programs without packages do not change.
-4. **May two packages declare the same C function with different pointer types?** Recommended: yes, if the C ABI is the same. In one package E0038 stays as it is.
+1. **The first name of a `use` line may be a dependency:** `use json.value.Json`. A file or folder in `src` with that name too is an error.
+2. **The folder `internal` hides modules** from other packages. There is no `pub(package)`.
+3. **A call sees only the methods of its own package, its direct dependencies and std.** Methods on foreign types are private to their package.
+4. **Two packages may declare the same C function with different pointer types** if the C ABI is the same. In one package E0038 stays as it is.

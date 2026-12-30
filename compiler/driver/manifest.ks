@@ -1,0 +1,75 @@
+// What a `ks.toml` says.
+//
+//     let found = manifest.read(text, "0.1.0")?      // for this version of ksc
+
+use base.names
+use base.names.Names
+use driver.toml
+use driver.toml.Entry
+use driver.toml.Wrong
+
+pub type Manifest {
+    pub name: String,
+    // Folders with libraries of C, as they are written.
+    pub dirs: List[String],
+}
+
+fn wrong[T](line: usize, move text: String) -> Result[T, Wrong] { Err(Wrong(line: line, text: text)) }
+
+// The three numbers of a version.
+pub fn version(text: Str) -> Option[(usize, usize, usize)] {
+    var numbers = List[usize].with_capacity(3)
+    for part in text.split(".") {
+        let is_number = !part.is_empty() && part.bytes().all(fn(byte) => byte >= 48 && byte <= 57)
+        if !is_number || (part.byte_len() > 1 && part.starts_with("0")) { return None }
+        numbers.push(part.try_parse_usize()?)
+    }
+    if numbers.len() == 3 { Some((numbers[0], numbers[1], numbers[2])) } else { None }
+}
+
+// Whether a package can have the name: a word in lower case.
+pub fn is_name(text: Str) -> bool {
+    if text.is_empty() || text == "std" { return false }
+    let first = text.as_bytes()[checked 0]
+    if !(first >= 97 && first <= 122 && text.bytes().all(fn(byte) => (byte >= 97 && byte <= 122) || (byte >= 48 && byte <= 57) || byte == 95)) { return false }
+    var all = Names.new()
+    let (id, _) = all.intern(text.as_bytes(), 0)
+    id > names.LAST_RESERVED
+}
+
+pub fn not_a_name(text: Str) -> String { f"`{text}` cannot be the name of a package: use letters in lower case, digits and `_`, with a letter first".to_string() }
+
+fn only(entry: Entry) -> Result[String, Wrong] {
+    if entry.is_list || entry.values.len() != 1 { return wrong(entry.line, f"`{entry.key}` is one string".to_string()) }
+    Ok(entry.values[checked 0].clone())
+}
+
+// What a `ks.toml` says. `own` is the version of this compiler.
+pub fn read(text: Str, own: Str) -> Result[Manifest, Wrong] {
+    var made = Manifest(name: String.new(), dirs: List.new())
+    var last = 1usize
+    for table in toml.read(text)?.into_iter() {
+        if table.name.as_str() == "package" { last = table.line }
+        if !["", "package", "dependencies", "link"][..].iter().any(fn(known) => known == table.name.as_str()) { return wrong(table.line, f"unknown table `[{table.name}]`".to_string()) }
+        for entry in table.entries {
+            if table.name.as_str() == "package" && entry.key.as_str() == "name" {
+                made.name = only(entry)?
+                if !is_name(made.name.as_str()) { return wrong(entry.line, not_a_name(made.name.as_str())) }
+            } else if table.name.as_str() == "package" && entry.key.as_str() == "ksc" {
+                let least = only(entry)?
+                match version(least.as_str()) {
+                    Some(numbers) => if version(own).unwrap() < numbers { return wrong(entry.line, f"this package needs ksc {least} or later, and this is ksc {own}".to_string()) },
+                    None => return wrong(entry.line, f"`{least}` is no version: it has three numbers, as `0.1.0`".to_string()),
+                }
+            } else if table.name.as_str() == "link" && entry.key.as_str() == "dirs" {
+                if !entry.is_list { return wrong(entry.line, "`dirs` is a list of strings".to_string()) }
+                made.dirs = entry.values.clone()
+            } else if table.name.as_str() == "dependencies" { return wrong(entry.line, "this version of ksc has no dependencies yet".to_string()) } else {
+                let place = if table.name.is_empty() { "in front of the first table".to_string() } else { f"in `[{table.name}]`".to_string() }
+                return wrong(entry.line, f"unknown key `{entry.key}` {place}".to_string())
+            }
+        }
+    }
+    if made.name.is_empty() { return wrong(last, "`[package]` needs a `name`".to_string()) }
+    Ok(made)
+}

@@ -32,6 +32,8 @@ comptime let REPLACES: u32 = 1
 // `_O_WRONLY | _O_CREAT | _O_TRUNC | _O_BINARY`.
 comptime let FOR_OUTPUT: i32 = 0x8301
 comptime let IS_FOLDER: u32 = 16
+// `FILE_ATTRIBUTE_REPARSE_POINT`.
+comptime let IS_LINK: u32 = 1024
 comptime let FOUND: usize = 320
 
 // An argument as the C runtime of the other program reads it again.
@@ -49,6 +51,30 @@ fn quoted(arg: Str) -> String {
     }
     for _ in 0..slashes * 2 { made.push('\\') }
     made.push('"')
+    made
+}
+
+// What is in a folder: the files with 0 for `wanted`, or with `IS_FOLDER` the folders that are no links to others.
+fn entries(folder: Str, wanted: u32) -> List[FileInfo] {
+    var made = List[FileInfo].new()
+    let pattern = CString.from_str(f"{folder}\\*".to_string().as_str())
+    let found = List[u32].filled(FOUND / 4, 0)
+    // SAFETY: the system writes no more than such a record, whose name ends with a 0, and the search is closed once.
+    unsafe {
+        let data = found.as_ptr().cast[u8]()
+        let search = FindFirstFileA(pattern.as_ptr(), data)
+        if search.addr() == 0xFFFF_FFFF_FFFF_FFFF { return made }
+        loop {
+            let flags = found[checked 0]
+            if flags & IS_FOLDER == wanted && (wanted == 0 || flags & IS_LINK == 0) {
+                let written = found[checked 6].to_u64() << 32 | found[checked 5].to_u64()
+                let size = found[checked 7].to_u64() << 32 | found[checked 8].to_u64()
+                made.push(FileInfo(name: cstr_to_string(data.offset(44)), size: size, written: written))
+            }
+            if FindNextFileA(search, data) == 0 { break }
+        }
+        let _ = FindClose(search)
+    }
     made
 }
 
@@ -183,25 +209,11 @@ impl System for Windows {
         unsafe { MoveFileExA(one.as_ptr(), two.as_ptr(), REPLACES) != 0 }
     }
 
-    fn files_in(self, folder: Str) -> List[FileInfo] {
-        var made = List[FileInfo].new()
-        let pattern = CString.from_str(f"{folder}\\*".to_string().as_str())
-        let found = List[u32].filled(FOUND / 4, 0)
-        // SAFETY: the system writes no more than such a record, whose name ends with a 0, and the search is closed once.
-        unsafe {
-            let data = found.as_ptr().cast[u8]()
-            let search = FindFirstFileA(pattern.as_ptr(), data)
-            if search.addr() == 0xFFFF_FFFF_FFFF_FFFF { return made }
-            loop {
-                if found[checked 0] & IS_FOLDER == 0 {
-                    let written = found[checked 6].to_u64() << 32 | found[checked 5].to_u64()
-                    let size = found[checked 7].to_u64() << 32 | found[checked 8].to_u64()
-                    made.push(FileInfo(name: cstr_to_string(data.offset(44)), size: size, written: written))
-                }
-                if FindNextFileA(search, data) == 0 { break }
-            }
-            let _ = FindClose(search)
-        }
+    fn files_in(self, folder: Str) -> List[FileInfo] { entries(folder, 0) }
+
+    fn folders_in(self, folder: Str) -> List[String] {
+        var made = List[String].new()
+        for of in entries(folder, IS_FOLDER).into_iter() { if of.name.as_str() != "." && of.name.as_str() != ".." { made.push(of.name.clone()) } }
         made
     }
 

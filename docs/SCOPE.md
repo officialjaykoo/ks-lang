@@ -38,7 +38,7 @@ Goal: what Rust can do for real programs, with KS's own rules.
 | `#[test]`, doc comments | `@test`, `///` |
 | `std::simd`, `is_x86_feature_detected!` | `vector for`, `Simd[T, N]`, `Mask[T, N]`, `@multiversion(avx2, avx512)` |
 | `#[repr]`, alignment | `@c`, `@align(n)`, `@soa` |
-| Cargo, clippy, rustdoc | `ksc build`, `run`, `test`, `check` (with hints for faster code), `fix`, `doc`, `explain` |
+| Cargo, clippy, rustdoc | `ksc new`, `build`, `run`, `test`, `check` (with hints for faster code), `fix`, `doc`, `explain` |
 | Profile-guided optimization | `ksc build --pgo=train`, `--pgo=use` |
 
 **Left out on purpose:** lifetimes, macros, inheritance, exceptions, null, GC, implicit conversions, borrow checks at run time, WASM, embedded, `no_std`, a central registry of packages.
@@ -50,7 +50,7 @@ None of this has a date. The names are plans too.
 | Area | Planned |
 | --- | --- |
 | Language | `ensures`, `select { }`, `timeout(d) { }`, `asm { }` in `unsafe`, `@inline`. The words `ensures`, `select` and `timeout` are reserved |
-| Tools | Packages: `ksc add` and `ks.toml`, GitHub repositories with version tags. JSON becomes one. `ksc fmt`, a language server, `ksc doc --json` |
+| Tools | Dependencies in `ks.toml` and `ksc add`: GitHub repositories with version tags. JSON becomes a package. `ksc fmt`, a language server, `ksc doc --json` |
 | `Option`, `Result` | `unwrap_or_else`, `expect`, `map`, `map_err`, `and_then`, `or_else`, `ok_or` |
 | `List` | `new_in(r)`, `extend(other)`, `append(&other)`, `dedup`, `sorted`, `reversed`, `deduped`, `par_sort`, `contains`, `index_of` |
 | `Map` | `entry(k).or_insert(v)`, `values_mut`, `retain` |

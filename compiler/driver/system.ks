@@ -48,6 +48,8 @@ pub trait System {
     fn full_path(self, path: Str) -> String
     // The files in a folder, without other folders.
     fn files_in(self, folder: Str) -> List[FileInfo]
+    // The names of the folders in a folder, without links to others.
+    fn folders_in(self, folder: Str) -> List[String]
 
     // These do nothing if the system does not let them.
     fn make_folder(self, path: Str)

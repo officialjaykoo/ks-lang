@@ -13,6 +13,7 @@ extern "C" fn opendir(path: *u8) -> *u8
 extern "C" fn readdir(folder: *u8) -> *u8
 extern "C" fn closedir(folder: *u8) -> i32
 extern "C" fn stat(path: *u8, made: *u8) -> i32
+extern "C" fn lstat(path: *u8, made: *u8) -> i32
 extern "C" fn setrlimit(what: i32, limit: *u64) -> i32
 extern "C" fn getrlimit(what: i32, limit: *u64) -> i32
 extern "C" fn pthread_attr_init(attr: *u8) -> i32
@@ -31,9 +32,35 @@ comptime let MODE: isize = 6
 comptime let MODE_ON_ARM: isize = 4
 comptime let SIZE: usize = 6
 comptime let WRITTEN: usize = 11
-// `S_IFMT` and `S_IFREG`.
+// `S_IFMT`, `S_IFREG` and `S_IFDIR`.
 comptime let KIND: u32 = 0xF000
 comptime let IS_FILE: u32 = 0x8000
+comptime let IS_FOLDER: u32 = 0x4000
+
+// What is of one kind in a folder. A link counts as what it leads to if that is a file, and never as a folder: that could be one around it.
+fn entries(folder: Str, wanted: u32) -> List[FileInfo] {
+    var made = List[FileInfo].new()
+    let path = CString.from_str(folder)
+    let found = List[u64].filled(STAT / 8, 0)
+    let at = if llvm.is_on_arm() { MODE_ON_ARM } else { MODE }
+    // SAFETY: the system writes no more than such a record, a name ends with a 0, and the folder is closed once.
+    unsafe {
+        let search = opendir(path.as_ptr())
+        if search.is_null() { return made }
+        loop {
+            let entry = readdir(search)
+            if entry.is_null() { break }
+            let name = cstr_to_string(entry.offset(NAME))
+            let whole = CString.from_str(system_posix.inside(folder, name.as_str()).as_str())
+            let to = found.as_ptr().cast[u8]()
+            if (if wanted == IS_FOLDER { lstat(whole.as_ptr(), to) } else { stat(whole.as_ptr(), to) }) != 0 { continue }
+            let mode = found.as_ptr().cast[u32]().offset(at).read()
+            if mode & KIND == wanted { made.push(FileInfo(name: name, size: found[checked SIZE], written: found[checked WRITTEN])) }
+        }
+        let _ = closedir(search)
+    }
+    made
+}
 
 pub type Linux {
     pub tag: u8,
@@ -105,26 +132,11 @@ impl System for Linux {
 
     fn full_path(self, path: Str) -> String { system_posix.full_path(path) }
 
-    fn files_in(self, folder: Str) -> List[FileInfo] {
-        var made = List[FileInfo].new()
-        let path = CString.from_str(folder)
-        let found = List[u64].filled(STAT / 8, 0)
-        let at = if self.kind() == SystemKind.LinuxArm { MODE_ON_ARM } else { MODE }
-        // SAFETY: the system writes no more than such a record, a name ends with a 0, and the folder is closed once.
-        unsafe {
-            let search = opendir(path.as_ptr())
-            if search.is_null() { return made }
-            loop {
-                let entry = readdir(search)
-                if entry.is_null() { break }
-                let name = cstr_to_string(entry.offset(NAME))
-                let whole = CString.from_str(system_posix.inside(folder, name.as_str()).as_str())
-                if stat(whole.as_ptr(), found.as_ptr().cast[u8]()) != 0 { continue }
-                let mode = found.as_ptr().cast[u32]().offset(at).read()
-                if mode & KIND == IS_FILE { made.push(FileInfo(name: name, size: found[checked SIZE], written: found[checked WRITTEN])) }
-            }
-            let _ = closedir(search)
-        }
+    fn files_in(self, folder: Str) -> List[FileInfo] { entries(folder, IS_FILE) }
+
+    fn folders_in(self, folder: Str) -> List[String] {
+        var made = List[String].new()
+        for of in entries(folder, IS_FOLDER).into_iter() { if of.name.as_str() != "." && of.name.as_str() != ".." { made.push(of.name.clone()) } }
         made
     }
 

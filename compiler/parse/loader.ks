@@ -9,6 +9,7 @@
 use base.errors
 use base.errors.Code
 use base.errors.Report
+use base.errors.Span
 use base.names.Names
 use base.names.STD
 use parse.files
@@ -16,6 +17,13 @@ use parse.files.File
 use parse.tree
 use parse.tree.NodeKind
 use std.collections.Deque
+
+// A module that is loaded even if no `use` names it: its name, as `a.b`, and its file.
+@derive(Clone)
+pub type Extra {
+    pub name: String,
+    pub path: String,
+}
 
 // What the names of a `use` line found: a module by its number in `Program.modules`, or `tree.NONE` for a line that
 // names std, or nothing.
@@ -72,22 +80,30 @@ fn name_at(path: Str) -> usize {
     at
 }
 
+// The text of the file, or its number in the program before.
+fn find_text(io: Io, known: Known, file: String) -> Option[(String, u32)] {
+    match known.changed.get(file) {
+        Some(src) => return Some((src.clone(), tree.NONE)),
+        None => {}
+    }
+    match known.before.get(file) {
+        Some(number) => return Some((String.new(), number)),
+        None => {}
+    }
+    match io.read_file(file.as_str()) {
+        Ok(src) => Some((src, tree.NONE)),
+        Err(_) => None,
+    }
+}
+
 // The file of the module at `path`, which has no ending, and its text.
 fn find_file(io: Io, known: Known, folder: Str, path: Str) -> Option[(String, String, u32)] {
     let ends = ["", "/mod"]
     for end in ends[..] {
         let file = f"{folder}{path}{end}.ks".to_string()
-        match known.changed.get(file) {
-            Some(src) => return Some((file, src.clone(), tree.NONE)),
+        match find_text(io, known, file) {
+            Some(found) => return Some((file, found.0, found.1)),
             None => {}
-        }
-        match known.before.get(file) {
-            Some(number) => return Some((file, String.new(), number)),
-            None => {}
-        }
-        match io.read_file(file.as_str()) {
-            Ok(src) => return Some((file, src, tree.NONE)),
-            Err(_) => {}
         }
     }
     None
@@ -121,6 +137,11 @@ pub fn load(io: Io, root: Str, move src: String, inout names: Names) -> Program 
 // The program after changes: `changed` has the new texts by path, and all other files of `before` are as they were. These move from there
 // to the new program. Also gives the number in `before` of each module whose file is such a one, or else `tree.NONE`.
 pub fn load_again(io: Io, root: Str, changed: Map[String, String], inout before: Program, inout names: Names) -> (Program, List[u32]) {
+    load_with(io, root, List.new(), changed, &before, &names)
+}
+
+// The same with more modules, which come right behind the root.
+pub fn load_with(io: Io, root: Str, others: List[Extra], changed: Map[String, String], inout before: Program, inout names: Names) -> (Program, List[u32]) {
     var known_files = Known(changed: changed.clone(), before: Map.new())
     for (i, m) in before.modules.iter().enumerate() { let _ = known_files.before.insert(m.path.clone(), i.wrapping_to_u32()) }
     var taken = List[u32].new()
@@ -142,6 +163,17 @@ pub fn load_again(io: Io, root: Str, changed: Map[String, String], inout before:
     })
     var modules = List[Module].new()
     var errors = List[LoadError].new()
+    for other in others {
+        let (src, old) = match find_text(io, known_files, other.path) {
+            Some(found) => found,
+            None => {
+                errors.push(LoadError(path: other.path.clone(), report: Report.new(Code.E0020, f"cannot read {other.path}".to_string().as_str(), None, Span(start: 0, end: 0))))
+                continue
+            }
+        }
+        let _ = known.insert(other.name.clone(), known.len().wrapping_to_u32())
+        waiting.push_back(Found(name: other.name.clone(), path: other.path.clone(), src: src, old: old))
+    }
     loop {
         var next = match waiting.pop_front() {
             Some(next) => next,

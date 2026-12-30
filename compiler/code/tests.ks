@@ -8,6 +8,7 @@
 // inputs.
 
 use base.names
+use check.decls.STD
 use check.references.Reference
 use check.types
 use check.types.Kind
@@ -236,7 +237,9 @@ pub fn functions(w: Whole) -> List[u32] {
     for unit in 0..w.unit_count().wrapping_to_u32() {
         let u = w.unit(unit)
         let row = w.head(unit).row
-        if u.body == NONE || u.inner != NONE || row == NONE || w.p.checked_program.heads.decls.module(w.p.checked_program.heads.decls.rows[checked row.to_usize()]) != ROOT { continue }
+        if u.body == NONE || u.inner != NONE || row == NONE { continue }
+        let module = w.p.checked_program.heads.decls.module(w.p.checked_program.heads.decls.rows[checked row.to_usize()])
+        if module == STD || (module != ROOT && !w.options.tests_all) { continue }
         if u.item & form.INNER == 0 && w.p.checked_program.heads.has_attribute(w.s, row, names.TEST) { made.push((row, unit)) }
     }
     made.sort()
@@ -261,6 +264,13 @@ pub fn find(w: Whole) -> List[Check] {
 
 fn name_of(w: Whole, row: u32) -> String {
     w.all.name(w.p.checked_program.heads.decls.rows[checked row.to_usize()].name).to_string()
+}
+
+// With the module in front of it, if that is not the first one.
+fn name_with_module(w: Whole, row: u32) -> String {
+    let module = w.p.checked_program.heads.decls.module(w.p.checked_program.heads.decls.rows[checked row.to_usize()])
+    if module == ROOT { return name_of(w, row) }
+    f"{w.s.program.modules[checked module.to_usize() - 1].name}.{name_of(w, row)}".to_string()
 }
 
 // The unit of a function that is not generic.
@@ -453,7 +463,7 @@ impl Writer {
             all.push_str("tests:\n")
         }
         for unit in w.tests {
-            let name = name_of(w, w.head(unit).row)
+            let name = name_with_module(w, w.head(unit).row)
             let function = self.named(w, unit)
             let line = self.text.text(f"test {name} ... ok\n".to_string().as_str())
             all.write_format(f"  store ptr @s{self.text.text(name.as_str())}, ptr @__ks_test_name, align 8\n  call void {function}()\n  call i32 (ptr, ...) @printf(ptr @s{line})\n")

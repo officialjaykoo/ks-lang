@@ -36,6 +36,7 @@ In this order:
 
 1. macOS on Apple silicon.
 2. Prebuilt `ksc` files, so that a new machine needs no Rust.
+3. Packages: `docs/design/ks-packages.md`. Projects with `ks.toml` are built (job 1); next are several packages in one program (job 2).
 
 **Linux on ARM** was tested only in an emulator on x86-64, which may not show a missing barrier. The first run on a real CPU is the job `test-linux-arm` in CI. What is not there:
 - Any number for its speed.

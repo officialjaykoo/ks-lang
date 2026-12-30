@@ -3,6 +3,7 @@
 use code.debug
 use code.whole.Overflow
 use driver.why_slow.Mode
+use parse.loader.Extra
 
 @derive(Copy, Eq)
 pub enum Command { Build, Run, Test, Check, Fix }
@@ -12,7 +13,11 @@ pub enum Pgo { Off, Train, Use }
 
 pub type Options {
     pub command: Command,
+    // Empty if the command line has none: `project.enter` finds it then.
     pub file: String,
+    // Of a project: the modules to look at even if no `use` names them, and whether to run the tests of all modules, not only of the first.
+    pub others: List[Extra],
+    pub tests_all: bool,
     pub exe: String,
     pub libs: List[String],
     pub dirs: List[String],
@@ -49,6 +54,7 @@ pub type Options {
 }
 
 pub comptime let USAGE: Str = "usage:
+  ksc new <name> [--lib]                                              make a folder with a new package. Inside of it, `build`, `run`, `test`, `check` and `fix` need no file: they take the nearest `ks.toml`
   ksc build <file.ks> [-o <exe>] [-L <dir>] [-l <lib>] [-g|-g1] [--target-cpu=<native|x86-64|x86-64-v2|x86-64-v3|x86-64-v4|armv8-a>] [--emit-llvm] [--count-allocs] [--time-report] [--check-overflow[=all]] [--why-slow[=all,verbose]] [--why-slow-json <path>] [--pgo=train|use] [--error-format=human|json]  compile a .ks file to a native executable
                                                                       with a profile: build with `--pgo=train`, run the program on typical input, build with `--pgo=use`
   ksc run <file.ks> [-L <dir>] [-l <lib>] [-g|-g1] [--target-cpu=<...>] [--count-allocs] [--time-report] [--check-overflow[=all]] [--why-slow[=all,verbose]] [--why-slow-json <path>] [--error-format=human|json] [-- args...]                                                    compile and run a .ks file
@@ -100,7 +106,7 @@ fn short_value(args: List[String], inout at: usize, flag: Str) -> Option[String]
 // The options behind the command, or what is wrong.
 pub fn read(command: Command, args: List[String]) -> Result[Options, String] {
     var made = Options(
-        command: command, file: String.new(), exe: String.new(), libs: List.new(), dirs: List.new(), emits_llvm: false, raw: String.new(), is_json: false, is_dry: false, takes_unsure: false, lists_unproven: false, lists_std: false, emits_mir: false, sorts_plainly: false,
+        command: command, file: String.new(), others: List.new(), tests_all: false, exe: String.new(), libs: List.new(), dirs: List.new(), emits_llvm: false, raw: String.new(), is_json: false, is_dry: false, takes_unsure: false, lists_unproven: false, lists_std: false, emits_mir: false, sorts_plainly: false,
         debug: 0, pgo: Pgo.Off, reports_time: false, shows_hints: command == Command.Check, why_slow: Mode(is_on: false, has_std: false, is_verbose: false), why_slow_file: String.new(), counts: command == Command.Test, overflow: if command == Command.Test { Overflow.Stop } else { Overflow.Wrap }, cpu: String.new(), args: List.new(),
     )
     let builds = command != Command.Check && command != Command.Fix
@@ -171,6 +177,5 @@ pub fn read(command: Command, args: List[String]) -> Result[Options, String] {
         } else if made.file.is_empty() { made.file = arg.to_string() } else { return Err(f"unexpected extra input `{arg}`".to_string()) }
         i += 1
     }
-    if made.file.is_empty() { return Err("missing input `.ks` file".to_string()) }
     Ok(made)
 }

@@ -7,13 +7,14 @@ use driver.fix
 use driver.options
 use driver.options.USAGE
 use driver.options.Command
+use driver.project
 use driver.system.System
 
 pub fn main_on[S: System + Sync](os: S, io: BlockingIo) {
     os.start()
     let args = io.args()
     let name = if args.len() > 1 { args[1].as_str() } else { "help" }
-    let result = if name == "build" { start(os, io, Command.Build, args) } else if name == "run" { start(os, io, Command.Run, args) } else if name == "test" { start(os, io, Command.Test, args) } else if name == "check" { start(os, io, Command.Check, args) } else if name == "fix" { start(os, io, Command.Fix, args) } else if name == "explain" { doc.explain(io, args) } else if name == "doc" { doc.doc(io, os.kind().platform().system, args) } else if name == "version" || name == "--version" || name == "-V" {
+    let result = if name == "build" { start(os, io, Command.Build, args) } else if name == "run" { start(os, io, Command.Run, args) } else if name == "test" { start(os, io, Command.Test, args) } else if name == "check" { start(os, io, Command.Check, args) } else if name == "fix" { start(os, io, Command.Fix, args) } else if name == "new" { project.make(os, io, args) } else if name == "explain" { doc.explain(io, args) } else if name == "doc" { doc.doc(io, os.kind().platform().system, args) } else if name == "version" || name == "--version" || name == "-V" {
         io.println(f"ksc {commands.VERSION} (LLVM {llvm.version()}, host {os.kind().platform().triple})")
         Ok(())
     } else if name == "help" || name == "--help" || name == "-h" {
@@ -30,7 +31,8 @@ pub fn main_on[S: System + Sync](os: S, io: BlockingIo) {
 }
 
 fn start[S: System + Sync](os: S, io: BlockingIo, command: Command, args: List[String]) -> Result[(), String] {
-    let of = options.read(command, args)?
+    var of = options.read(command, args)?
+    if of.file.is_empty() { project.enter(os, io, commands.VERSION, &of)? }
     match command {
         Command.Build => commands.build(os, io, of),
         Command.Run => commands.run(os, io, of),

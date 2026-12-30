@@ -73,6 +73,8 @@ pub type Target {
     pub is_named: bool,
     // Whether it runs the tests, and not `main`.
     pub tests: bool,
+    // Those of all modules, not only of the first.
+    pub tests_all: bool,
 }
 
 // What a call has to know of a function.
