@@ -967,6 +967,14 @@ impl Builder {
         }
         match node.op {
             Op.Checked => self.expr(&h, s, body, node.a),
+            Op.Value => {
+                // The length of an array that may have moved away.
+                if node.b != 0 {
+                    let of = self.path(h, body, node.b - 1)
+                    self.push(Act.Read, of, NONE, types.UNIT, node.b - 1)
+                }
+                NONE
+            }
             Op.Move => {
                 if body.node(node.a).op != Op.Local { self.indices(&h, s, body, node.a) }
                 let path = self.path(h, body, node.a)

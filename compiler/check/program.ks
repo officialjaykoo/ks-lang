@@ -111,11 +111,11 @@ fn check_body(inout h: Heads, s: Sources, row: u32) -> bool {
     is_right
 }
 
-// What is not decided is never right. Without another error it is one that this compiler cannot check, which is a mistake of it.
+// What is not decided is never right, nor is a body with an error that nobody recorded. Without another error it is one that this compiler cannot check, which is a mistake of it.
 fn push_open(h: Heads, of_bodies: Bodies, s: Sources, all: Names, inout found: List[(usize, Report)]) {
     var rows = List[u32].new()
     for (i, row) in h.decls.rows.iter().enumerate() {
-        if h.decls.module(row) != STD && (row.flags & decls.OPEN != 0 || of_bodies.states[checked i] == BodyState.Open) { rows.push(i.wrapping_to_u32()) }
+        if h.decls.module(row) != STD && (row.flags & decls.OPEN != 0 || of_bodies.states[checked i] == BodyState.Open || of_bodies.states[checked i] == BodyState.Wrong) { rows.push(i.wrapping_to_u32()) }
     }
     for of in of_bodies.instances.list { if of.number == NONE && !h.has_param(of.item) { rows.push(of.row) } }
     for row in rows {

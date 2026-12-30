@@ -246,6 +246,23 @@ fn names_param(file: File, at: Spot, number: u32) -> bool {
     false
 }
 
+fn is_of_trait(h: Heads, arg: MarkedArg) -> bool {
+    let owner = h.decls.rows[checked arg.callee.to_usize()].owner
+    owner != NONE && h.decls.rows[checked owner.to_usize()].kind == NodeKind.Trait
+}
+
+// Whether a method with the name of this one of a trait requires something of the argument in an impl, or there is no impl yet.
+fn is_implemented(h: Heads, found: check.Bodies, arg: MarkedArg) -> bool {
+    let method = h.decls.rows[checked arg.callee.to_usize()]
+    var is_there = false
+    for (i, row) in h.decls.rows.iter().enumerate() {
+        if row.kind != NodeKind.Fn || row.name != method.name || row.owner == NONE || h.decls.rows[checked row.owner.to_usize()].kind != NodeKind.Impl { continue }
+        if found.about.contains(i.to_u64() << 32u64 | arg.number.to_u64()) { return true }
+        is_there = true
+    }
+    !is_there
+}
+
 // Every `checked` in front of an argument has to be in front of one that its function requires something of. Where that is not known,
 // the body stays open.
 pub fn check_marked(marked: List[MarkedArg], h: Heads, s: Sources, inout found: check.Bodies) {
@@ -258,7 +275,9 @@ pub fn check_marked(marked: List[MarkedArg], h: Heads, s: Sources, inout found: 
         if state == check.BodyState.Wrong { continue }
         // Those of std are checked with the types of a use, and maybe later.
         if asks && is_std && names_param(s.file(at.which), at, arg.number) { continue }
-        if state == check.BodyState.Open || (asks && !is_std && state == check.BodyState.Unchecked) || (state == check.BodyState.Unchecked && !is_std && at.decl.kind == NodeKind.Fn) {
+        let of_trait = at.decl.kind == NodeKind.Fn && is_of_trait(h, arg)
+        if of_trait && is_implemented(h, found, arg) { continue }
+        if of_trait {} else if state == check.BodyState.Open || (asks && !is_std && state == check.BodyState.Unchecked) || (state == check.BodyState.Unchecked && !is_std && at.decl.kind == NodeKind.Fn) {
             found.states[checked arg.row.to_usize()] = check.BodyState.Open
             found.numbers[checked arg.row.to_usize()] = NONE
             continue

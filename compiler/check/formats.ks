@@ -138,7 +138,7 @@ impl Checker {
         let root = self.start_of(place)
         let writable = self.check_writable(h, f, place, c.base, at)
         let is_wrong = writable.is_err()
-        if root.op != Op.Local { return if is_wrong { Err(Fail.Open) } else { Ok(()) } }
+        if root.op != Op.Local { return writable }
         let local = self.body.locals[checked root.a.to_usize()]
         if !is_wrong { self.check_in_place(place, at)? }
         if !is_wrong && (local.flags & hir.IS_VAR != 0 || self.check_captured(h, place, at)?) { return Ok(()) }

@@ -41,6 +41,8 @@ fn has_trait(inout h: Heads, s: Sources, of: u32, ty: u32, inout seen: List[u64]
     if lang == names.SIMD_ELEM { return Ok(is_simd_elem(ty)) }
     if (lang == names.SHOW || lang == names.DEBUG) && item.kind == Kind.Tuple { return all_have(&h, s, of, ty, &seen) }
     if ty >= types.BOOL && ty <= types.F64 && built_in_has(lang, ty) { return Ok(true) }
+    // A lent element is read where it is, so it has the traits that only read.
+    if types.is_place(item.kind) && (lang == names.SHOW || lang == names.DEBUG || lang == names.EQ || lang == names.ORD) { return has_trait(&h, s, of, item.a, &seen) }
     if lang == names.SENDABLE || lang == names.SYNC { return has_marker(&h, s, of, lang, ty, &seen) }
     if is_seen(of, ty, &seen) { return Ok(true) }
     Ok(impl_applies(&h, s, of, ty, &seen)?.unwrap_or(false))

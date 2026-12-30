@@ -91,6 +91,8 @@ pub fn int_named(name: u32) -> u32 {
     if is_int(ty) { ty } else { NONE }
 }
 
+comptime let SHL_METHOD: u32 = names.SHL - names.ADD + names.ADD_METHOD
+
 impl Checker {
     pub fn int_lit(self, f: File, token: u32) -> IntLit {
         files.int_at(f, self.part, token)
@@ -129,6 +131,8 @@ impl Checker {
         }
         let made = self.expr_value(&h, s, f, id, want)?
         if self.ends_here(made) { return Ok(self.never_as(&h, made, if want == NONE { types.UNIT } else { want })) }
+        // The same value; it only promises less.
+        if want != NONE && drops_marks(h, self.ty(made), want) { self.body.nodes[checked made.to_usize()].ty = want }
         let node = self.body.node(made)
         if node.op != Op.Call && node.op != Op.CallValue && node.op != Op.Try && node.op != Op.CallBuiltin { return Ok(made) }
         // A function that returns a place.
@@ -233,7 +237,19 @@ impl Checker {
             NodeKind.Call => self.call(&h, s, f, id, node, want),
             NodeKind.CallValue => self.call_value(&h, s, f, node),
             NodeKind.Closure => self.closure(&h, s, f, id, want),
-            NodeKind.MethodCall => self.method_call(&h, s, f, id, node, want),
+            NodeKind.MethodCall => {
+                let made = self.method_call(&h, s, f, id, node, want)?
+                let name = f.tree.number(self.part, node.b)
+                if (name == SHL_METHOD || name == SHL_METHOD + 1) && self.op(made) == Op.Call {
+                    let args = self.body.list(self.body.node(made).b)
+                    if args.len() == 2 {
+                        let (of, by) = (args[0], args[1])
+                        let written = self.given(f, f.tree.number(self.part, node.b + 3 + f.tree.number(self.part, node.b + 1))).value
+                        self.check_shift(&h, f, self.ty(of), self.node(f, written), by)?
+                    }
+                }
+                Ok(made)
+            }
             NodeKind.Move => {
                 let made = self.expr(&h, s, f, node.a, want)?
                 if !self.is_place(made) { return Ok(made) }
@@ -526,6 +542,13 @@ fn is_control_flow(kind: NodeKind) -> bool {
         NodeKind.Continue => true,
         _ => false,
     }
+}
+
+// Whether a value of the type is one of the type `want` too: a `Box[fn]` that promises more, as `Box[fn() + Sync]` does for `Box[fn()]`.
+fn drops_marks(h: Heads, ty: u32, want: u32) -> bool {
+    let (has, wanted) = (h.pool.item(ty), h.pool.item(want))
+    if ty == want || has.kind != Kind.BoxedFn || wanted.kind != Kind.BoxedFn || wanted.a & !has.a != 0 { return false }
+    h.pool.list(has)[..] == h.pool.list(wanted)[..]
 }
 
 fn has_operator_traits(kind: Kind, ty: u32) -> bool {

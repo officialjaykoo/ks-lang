@@ -311,7 +311,10 @@ impl Checker {
             e.other = parts.len().wrapping_to_u32()
             return Err(self.fail(e))
         }
-        Ok(self.add(Op.Field, base, number.wrapping_to_u32(), parts[checked number.wrapping_to_usize()], node))
+        let of = parts[checked number.wrapping_to_usize()]
+        let made = self.add(Op.Field, base, number.wrapping_to_u32(), of, node)
+        // One that points at an element that an iterator lends is the element.
+        Ok(if types.is_place(h.pool.item(of).kind) { self.add(Op.Deref, made, 0, h.pool.item(of).a, node) } else { made })
     }
 
     // `x.0`, also of a value.
@@ -383,6 +386,7 @@ impl Checker {
                 // Storage of std, which `__place_at` names.
                 if of.op == Op.CallBuiltin && h.pool.item(of.ty).kind == Kind.InoutPlace { return Ok(()) }
                 // Elements that an iterator lends.
+                if (of.op == Op.Local || of.op == Op.Field) && h.pool.item(of.ty).kind == Kind.LetPlace { return Err(self.wrong(Wrong.ReadOnlyLent, at)) }
                 if of.op != Op.Call { return Err(Fail.Open) }
                 if root.b == IS_ELEMENT { return Err(self.wrong(Wrong.ReadOnlyElement, at)) }
                 if h.pool.item(of.ty).kind == Kind.InoutPlace { return Ok(()) }

@@ -275,6 +275,7 @@ pub enum Wrong {
     CopyArgs,
     NoCopyMethod, // `ty`; `number` is a fix for `Heads`, or `NONE`
     ReadOnlyElement,
+    ReadOnlyLent,
     TakesColumn,
     // Operators that call a method: `ty` lacks the trait `name`.
     NoOperator, // `number` as above
@@ -548,6 +549,7 @@ pub fn may_follow(kind: Wrong) -> bool {
         Wrong.ImmutableReceiver => false,
         Wrong.NoCopyMethod => false,
         Wrong.ReadOnlyElement => false,
+        Wrong.ReadOnlyLent => false,
         Wrong.TakesColumn => false,
         Wrong.NoOperator => false,
         Wrong.NoUnary => false,

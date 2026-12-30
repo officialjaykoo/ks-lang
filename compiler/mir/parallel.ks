@@ -74,11 +74,19 @@ impl Lowering {
             // The program stops there too.
             let at = b.number(l.captures + l.list)
             let list = self.place_of(p, f, b, at)
-            let len = self.temp(p, types.USIZE)
-            self.push(Op.Len, 0, len, list, NONE, id)
-            var count = form.COPY | len
+            let of = p.checked_program.heads.pool.item(b.node(at).ty)
+            var count = NONE
+            if of.kind == Kind.Array {
+                // The prover has to know it.
+                count = self.number(p, p.checked_program.heads.pool.int_bits(p.checked_program.heads.pool.item(of.b)).wrapping_to_u64(), types.USIZE)
+            } else {
+                let len = self.temp(p, types.USIZE)
+                self.push(Op.Len, 0, len, list, NONE, id)
+                count = form.COPY | len
+            }
             if l.kind != hir.ELEMENTS {
                 let size = self.place_of(p, f, b, b.number(l.captures + l.list + 1))
+                let len = form.number_of(count)
                 count = if l.kind == hir.CHUNKS { self.count_chunks(p, len, size, at) } else { self.check_offsets(p, len, size, at) }
             }
             start = self.number(p, 0, types.I64)

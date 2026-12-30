@@ -102,6 +102,7 @@ impl Checker {
         let (at, flags, is_open, count) = (self.counts(), self.flags, self.is_open, h.error_count())
         let pending = self.pending
         self.flags |= check.IN_PEEK
+        self.is_open = false
         let used_broken = self.uses_broken
         let point = self.point(h)
         let r = self.expr(&h, s, f, id, NONE)
@@ -113,10 +114,8 @@ impl Checker {
         let uses_broken = self.uses_broken || used_broken
         let _ = self.settle(&h, point, r, self.node(f, id))
         self.uses_broken = uses_broken
-        let was_open = match r {
-            Err(Fail.Open) => true,
-            _ => false,
-        }
+        // Also by a statement in it, whose error is not here.
+        let was_open = r.is_err() && self.is_open
         self.flags = flags
         self.is_open = is_open
         self.pending = pending
@@ -536,7 +535,7 @@ impl Checker {
             self.check_method(&h, s, f, c, method, ty)?
             if method.of == NONE && h.impls.first_of_traits(c.name) != NONE { return Err(Fail.Open) }
         }
-        if item.kind == Kind.Array && (c.name == names.LEN || c.name == names.IS_EMPTY) && c.count == 0 && c.types == 0 { return self.array_len(&h, f, c, made, before) }
+        if item.kind == Kind.Array && (c.name == names.LEN || c.name == names.IS_EMPTY) && c.count == 0 && c.types == 0 { return self.array_len(&h, s, f, c, made, before) }
         var e = BodyError.new(Wrong.UnknownMethod, node.first, node.last)
         e.name = c.name
         e.ty = ty
@@ -550,7 +549,11 @@ impl Checker {
         if is_iter_method(c.name) {
             // An impl whose bounds do not hold.
             let head = similar.head_of(h, ty)
-            if head != NONE && (h.impls.of_trait(iter, head) != NONE || h.impls.is_open(iter, head)) { return Err(Fail.Open) }
+            if head != NONE && (h.impls.of_trait(iter, head) != NONE || h.impls.is_open(iter, head)) {
+                let imp = h.impls.of_trait(iter, head)
+                if imp != NONE && !heads.is_type(h.decls.rows[checked imp.to_usize()].kind) { h.check_args(s, self.place(), c.id, imp, ty)? }
+                return Err(Fail.Open)
+            }
             if self.has_iter(h, item) { e.kind = Wrong.NotIterator }
         } else if (similar.head_of(h, ty) != NONE || types.is_param(item.kind)) && bounds.implements(&h, s, iter, ty)? {
             e.number = 1
@@ -751,7 +754,7 @@ impl Checker {
     }
 
     // `a.len()` or `a.is_empty()` of an array: known, unless `a` has code to run.
-    fn array_len(inout self, inout h: Heads, f: File, c: Written, made: u32, before: Counts) -> Result[u32, Fail] {
+    fn array_len(inout self, inout h: Heads, s: Sources, f: File, c: Written, made: u32, before: Counts) -> Result[u32, Fail] {
         let node = self.node(f, c.id)
         let item = h.pool.item(self.ty(made))
         var root = self.node(f, c.base)
@@ -767,8 +770,10 @@ impl Checker {
         let length = h.pool.item(item.b)
         if length.kind != Kind.SmallInt && length.kind != Kind.BigInt { return Err(Fail.Open) }
         let is_zero = h.pool.int_bits(length) == 0
-        self.back_to(before)
-        Ok(if c.name == names.LEN { self.add(Op.Value, item.b, 0, types.USIZE, node) } else { self.add(Op.Bool, if is_zero { 1 } else { 0 }, 0, types.BOOL, node) })
+        // The check of moves looks at one that can move.
+        let can_move = c.name == names.LEN && h.is_copy(s, self.ty(made)) != Answer.Yes && self.is_place(made)
+        if !can_move { self.back_to(before) }
+        Ok(if c.name == names.LEN { self.add(Op.Value, item.b, if can_move { made + 1 } else { 0 }, types.USIZE, node) } else { self.add(Op.Bool, if is_zero { 1 } else { 0 }, 0, types.BOOL, node) })
     }
 }
 

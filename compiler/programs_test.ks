@@ -189,3 +189,33 @@ fn bytes_are_written_by_index() {
     both.0[1] = 3
     assert(both.0[1] == 3)
 }
+
+type Cells { all: List[i64] }
+
+impl At for Cells { fn at(self, i: usize) -> i64 requires i < self.all.len() { self.all[i] } }
+
+trait At { fn at(self, i: usize) -> i64 }
+
+fn first_of[T: At](x: T) -> i64 { x.at(checked 0) }
+
+fn call(f: Box[fn(i64) -> i64], x: i64) -> i64 { f(x) }
+
+@test
+fn programs_the_bootstrap_compiler_takes() {
+    let words = ["a".to_string(), "bc".to_string()]
+    var of_list = List[String].new()
+    for w in words[..] { of_list.push(w.copy()) }
+    par for (i, w) in words { assert(w.byte_len() == i + 1) }
+    // Parts of a tuple that an iterator lends.
+    assert(words[..].iter().enumerate().filter(fn(p) => p.0 == 1 && p.1.byte_len() == 2).count() == 1)
+    var m = Map[String, String].new()
+    let _ = m.insert("k".to_string(), "v".to_string())
+    assert(m.iter().filter(fn(p) => p.0.as_str() == "k" && p.1 == p.1).count() == 1)
+    // A function that promises more than it has to.
+    let more: Box[fn(i64) -> i64 + Sendable + Sync] = Box.new(fn(x: i64) -> i64 => x + 1)
+    assert(call(more, 1) == 2)
+    var all = List[i64].new()
+    all.push(5)
+    assert(first_of(Cells(all: all)) == 5)
+    assert(f"{of_list.get(1)} {of_list.get(2)}".to_string().as_str() == "Some(bc) None")
+}

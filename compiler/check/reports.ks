@@ -1147,7 +1147,8 @@ pub fn report(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Name
                 return moved_report(e, text.as_str(), "use it in place, copy it with `.copy()`, or take it out with `.pop_front()` or `.pop_back()`", h, s, all, span)
             }
             text.push_str("cannot move out of borrowed place: ")
-            if e.other == 0 { text.write_format(f"`{ty}` is not `Copy`, and this view only borrows it") } else { text.write_format(f"`{name}` returns `{ty2}`, and `{ty}` is not `Copy`") }
+            let of = if e.name == names.NO_NAME { "?" } else { name }
+            if e.other == 0 { text.write_format(f"`{ty}` is not `Copy`, and this view only borrows it") } else { text.write_format(f"`{of}` returns `{ty2}`, and `{ty}` is not `Copy`") }
             return moved_report(e, text.as_str(), "use the place directly, or copy it with `.copy()`", h, s, all, span)
         }
         Wrong.MovesIndexed => text.push_str("cannot move out of indexed or captured place; call `.copy()`"),
@@ -1416,6 +1417,11 @@ pub fn report(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Name
             let of_program = item.kind == Kind.Declared && h.decls.module(h.decls.rows[checked item.a.to_usize()]) != decls.STD
             hint.push_str(if of_program { "add `@derive(Copyable)` to the type, or write an `impl Copyable`" } else { "add `impl Trait for Type { ... }` for this type" })
             return h.with_copy_fix(Report.hinted(Code.E0015, text.as_str(), hint.as_str(), span), e.number, s, all)
+        }
+        Wrong.ReadOnlyLent => {
+            code = Code.E0008
+            text.push_str("cannot mutate an element that an iterator lends: it only reads the element")
+            hint.push_str("write to the container by its index or key, or change a `.copy()` in a `var`")
         }
         Wrong.ReadOnlyElement => {
             code = Code.E0008

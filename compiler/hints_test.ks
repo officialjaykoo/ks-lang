@@ -184,6 +184,8 @@ fn errors_name_the_fix() {
     let wrong = [
         ("fn f(b: bool) -> usize { b.to_usize() }\n", "write `if b { 1 } else { 0 }`"),
         ("fn f(n: i64) -> i64 { while true { if n > 1 { return n } } }\n", "write `loop` instead of `while true`"),
+        ("fn f(m: Map[String, String]) -> usize { m.iter().filter(fn(p) => { p.0.push_str(\"x\")\n true }).count() }\n", "write to the container by its index or key"),
+        ("fn f(move a: Array[String, 2]) -> usize {\n    let b = a\n    a.len()\n}\n", "copy"),
         ("comptime fn f() -> i64 { 1 }\n", "write a plain `fn`"),
         ("fn f(o: Option[i64]) -> i64 {\n    var a = 0\n    match o {\n        Some(x) => a += x\n        None => {}\n    }\n    a\n}\n", "the arm needs braces"),
     ]

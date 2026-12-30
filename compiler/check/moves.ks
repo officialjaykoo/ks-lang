@@ -653,7 +653,7 @@ impl Checker {
             if e.other == 2 {
                 e.ty2 = self.ty(of.a)
                 let call = self.body.node(of.a)
-                if call.op == Op.Call { e.name = h.decls.rows[checked h.pool.item(call.a).a.to_usize()].name } else { return Err(Fail.Open) }
+                if call.op == Op.Try { e.name = names.NO_NAME } else if call.op == Op.Call { e.name = h.decls.rows[checked h.pool.item(call.a).a.to_usize()].name } else { return Err(Fail.Open) }
             }
             return Ok(self.fail(e))
         }
