@@ -4,46 +4,68 @@ use code.target.SystemKind
 use driver.system.FileInfo
 use driver.system.System
 use std.ffi.CString
-use std.ffi.cstr_to_string
+use std.io.Command
+use std.io.Path
 
-extern "C" fn getenv(name: *u8) -> *u8
 extern "C" fn _putenv(text: *u8) -> i32
-extern "C" fn GetFileAttributesA(path: *u8) -> u32
-extern "C" fn _spawnvp(mode: i32, program: *u8, args: **u8) -> isize
 extern "C" fn _exit(code: i32) -> ()
 extern "C" fn fflush(file: *u8) -> i32
 extern "C" fn _getpid() -> i32
-extern "C" fn _fullpath(made: *u8, path: *u8, size: usize) -> *u8
+extern "C" fn _wfullpath(made: *u16, path: *u16, size: usize) -> *u16
 extern "C" fn _setmode(file: i32, mode: i32) -> i32
-extern "C" fn _open(path: *u8, flags: i32, mode: i32) -> i32
+extern "C" fn _wopen(path: *u16, flags: i32, mode: i32) -> i32
 extern "C" fn _dup(file: i32) -> i32
 extern "C" fn _dup2(from: i32, to: i32) -> i32
 extern "C" fn _close(file: i32) -> i32
-extern "C" fn _mkdir(path: *u8) -> i32
-extern "C" fn _rmdir(path: *u8) -> i32
-extern "C" fn _utime(path: *u8, times: *u8) -> i32
-extern "C" fn DeleteFileA(path: *u8) -> i32
-extern "C" fn MoveFileExA(from: *u8, to: *u8, flags: u32) -> i32
-extern "C" fn GetModuleFileNameA(module: *u8, path: *u8, size: u32) -> u32
-extern "C" fn FindFirstFileA(pattern: *u8, found: *u8) -> *u8
-extern "C" fn FindNextFileA(search: *u8, found: *u8) -> i32
-extern "C" fn FindClose(search: *u8) -> i32
+extern "C" fn _wutime(path: *u16, times: *u8) -> i32
+extern "C" fn GetModuleFileNameW(module: *u8, path: *u16, size: u32) -> u32
+extern "C" fn FindFirstFileW(pattern: *u16, found: *u8) -> usize
+extern "C" fn FindNextFileW(search: usize, found: *u8) -> i32
+extern "C" fn FindClose(search: usize) -> i32
+extern "C" fn WideCharToMultiByte(code_page: u32, flags: u32, from: *u16, count: i32, to: *u8, room: i32, other: *u8, used: *i32) -> i32
 
-// `MOVEFILE_REPLACE_EXISTING`, `FILE_ATTRIBUTE_DIRECTORY`, and the size of a `WIN32_FIND_DATAA`.
-comptime let REPLACES: u32 = 1
 // `_O_WRONLY | _O_CREAT | _O_TRUNC | _O_BINARY`.
 comptime let FOR_OUTPUT: i32 = 0x8301
+// `FILE_ATTRIBUTE_DIRECTORY` and `FILE_ATTRIBUTE_REPARSE_POINT`, the size of a `WIN32_FIND_DATAW`, and the most units of a path.
 comptime let IS_FOLDER: u32 = 16
-// `FILE_ATTRIBUTE_REPARSE_POINT`.
 comptime let IS_LINK: u32 = 1024
-comptime let FOUND: usize = 320
+comptime let FOUND: usize = 592
+comptime let LONGEST: usize = 32768
 
-// What a program prints goes into a file, and its errors too with `takes_errors`.
+// What the functions with a `w` or `W` take: UTF-16 with a 0 at its end.
+fn wide(text: Str) -> List[u16] {
+    var made = List[u16].with_capacity(text.byte_len() + 1)
+    for c in text.chars() {
+        let n = c.to_u32()
+        if n < 0x1_0000 {
+            made.push(n.wrapping_to_u16())
+        } else {
+            made.push((0xD7C0 + (n >> 10)).wrapping_to_u16())
+            made.push((0xDC00 + (n & 1023)).wrapping_to_u16())
+        }
+    }
+    made.push(0)
+    made
+}
+
+// The text of the units in front of a 0, of which there is one.
+fn text_of(units: *u16) -> String {
+    // SAFETY: with -1 it reads up to the 0. The first call gives the size, and the second writes no more.
+    unsafe {
+        let size = WideCharToMultiByte(65001, 0, units, -1, Ptr[u8].null(), 0, Ptr[u8].null(), Ptr[i32].null())
+        var made = List[u8].filled(size.wrapping_to_usize(), 0)
+        let _ = WideCharToMultiByte(65001, 0, units, -1, made.as_ptr(), size, Ptr[u8].null(), Ptr[i32].null())
+        let _ = made.pop()
+        String.try_from_utf8(Bytes.from_slice(made[..])).unwrap_or(String.new())
+    }
+}
+
+// What a program prints goes into a file, and its errors too with `takes_errors`. It gets the numbers 1 and 2 of the C library as its own.
 fn run_into_file(os: Windows, program: Str, args: List[String], path: Str, takes_errors: bool) -> Option[i32] {
-    let name = CString.from_str(path)
+    let name = wide(path)
     // SAFETY: the two numbers of the C runtime for printing get back what they had.
     unsafe {
-        let file = _open(name.as_ptr(), FOR_OUTPUT, 384)
+        let file = _wopen(name.as_ptr(), FOR_OUTPUT, 384)
         if file < 0 { return None }
         let _ = fflush(Ptr[u8].null())
         let (out, errors) = (_dup(1), _dup(2))
@@ -59,42 +81,25 @@ fn run_into_file(os: Windows, program: Str, args: List[String], path: Str, takes
     }
 }
 
-// An argument as the C runtime of the other program reads it again.
-fn quoted(arg: Str) -> String {
-    var made = "\"".to_string()
-    var slashes = 0usize
-    for c in arg.chars() {
-        if c == '\\' {
-            slashes += 1
-            continue
-        }
-        for _ in 0..if c == '"' { slashes * 2 + 1 } else { slashes } { made.push('\\') }
-        slashes = 0
-        made.push(c)
-    }
-    for _ in 0..slashes * 2 { made.push('\\') }
-    made.push('"')
-    made
-}
-
-// What is in a folder: the files with 0 for `wanted`, or with `IS_FOLDER` the folders that are no links to others.
+// What is in a folder: the files with 0 for `wanted`, or with `IS_FOLDER` the folders that are no links to others. `io.read_dir` says nothing of
+// links, and the size and time of a file would be one more call for each.
 fn entries(folder: Str, wanted: u32) -> List[FileInfo] {
     var made = List[FileInfo].new()
-    let pattern = CString.from_str(f"{folder}\\*".to_string().as_str())
+    let pattern = wide(f"{folder}\\*".to_string().as_str())
     let found = List[u32].filled(FOUND / 4, 0)
     // SAFETY: the system writes no more than such a record, whose name ends with a 0, and the search is closed once.
     unsafe {
         let data = found.as_ptr().cast[u8]()
-        let search = FindFirstFileA(pattern.as_ptr(), data)
-        if search.addr() == 0xFFFF_FFFF_FFFF_FFFF { return made }
+        let search = FindFirstFileW(pattern.as_ptr(), data)
+        if search == 0xFFFF_FFFF_FFFF_FFFF { return made }
         loop {
             let flags = found[checked 0]
             if flags & IS_FOLDER == wanted && (wanted == 0 || flags & IS_LINK == 0) {
                 let written = found[checked 6].to_u64() << 32 | found[checked 5].to_u64()
                 let size = found[checked 7].to_u64() << 32 | found[checked 8].to_u64()
-                made.push(FileInfo(name: cstr_to_string(data.offset(44)), size: size, written: written))
+                made.push(FileInfo(name: text_of(data.offset(44).cast[u16]()), size: size, written: written))
             }
-            if FindNextFileA(search, data) == 0 { break }
+            if FindNextFileW(search, data) == 0 { break }
         }
         let _ = FindClose(search)
     }
@@ -102,7 +107,7 @@ fn entries(folder: Str, wanted: u32) -> List[FileInfo] {
 }
 
 pub type Windows {
-    pub tag: u8,
+    pub io: BlockingIo,
 }
 
 impl System for Windows {
@@ -117,10 +122,8 @@ impl System for Windows {
     // `lib`, next to a released `ksc`.
     fn own_libraries(self) -> Option[String] {
         let path = self.own_path()
-        var end = 0usize
-        for (i, byte) in path.as_bytes().iter().enumerate() { if byte == 92 { end = i } }
-        let folder = f"{path.as_str()[checked ..end]}\\lib".to_string()
-        if entries(folder.as_str(), 0).iter().any(fn(file) => file.name.as_str() == "crt2.o") { Some(folder) } else { None }
+        let folder = self.inside(Path.parent(path.as_str())?, "lib")
+        if self.io.exists(self.inside(folder.as_str(), "crt2.o").as_str()) { Some(folder) } else { None }
     }
 
     fn exit_text(self, code: i32) -> String {
@@ -144,33 +147,12 @@ impl System for Windows {
         if found.is_empty() { None } else { Some(found) }
     }
 
-    fn variable(self, name: Str) -> Option[String] {
-        let text = CString.from_str(name)
-        // SAFETY: C strings, copied before anything can change them.
-        unsafe {
-            let found = getenv(text.as_ptr())
-            if found.is_null() { None } else { Some(cstr_to_string(found)) }
-        }
-    }
+    fn variable(self, name: Str) -> Option[String] { self.io.env_var(name) }
 
     fn run(self, program: Str, args: List[String]) -> Option[i32] {
-        let name = CString.from_str(program)
-        var texts = List[CString].new()
-        let first = quoted(program)
-        texts.push(CString.from_str(first.as_str()))
-        for arg in args {
-            let text = quoted(arg.as_str())
-            texts.push(CString.from_str(text.as_str()))
-        }
-        var all = List[*u8].with_capacity(texts.len())
-        for text in texts { all.push(text.as_ptr()) }
-        // SAFETY: the list ends with a null, and all texts live until the program is done.
-        unsafe {
-            all.push(Ptr[u8].null())
-            let _ = fflush(Ptr[u8].null())
-            let code = _spawnvp(0, name.as_ptr(), all.as_ptr())
-            if code == -1 { None } else { Some(code.wrapping_to_i32()) }
-        }
+        var command = Command.new(program)
+        for arg in args { command.add_arg(arg.as_str()) }
+        self.io.run(command).ok()
     }
 
     fn run_into(self, program: Str, args: List[String], path: Str) -> Option[i32] { run_into_file(self, program, args, path, true) }
@@ -184,14 +166,15 @@ impl System for Windows {
             // Only from a drive or a server on.
             if !folder.contains(":") && !folder.starts_with("\\\\") { continue }
             let path = self.program_in(folder.as_str(), name)
-            let text = CString.from_str(path.as_str())
-            // Without a file it has all bits.
-            if unsafe { GetFileAttributesA(text.as_ptr()) } & IS_FOLDER == 0 { return Some(path) }
+            match self.io.stat(path.as_str()) {
+                Ok(of) => if !of.is_dir { return Some(path) },
+                Err(_) => {}
+            }
         }
         None
     }
 
-    // The C runtime keeps the variables for `getenv` and those of the system the same.
+    // This also takes it away from those of the system, which `variable` reads and other programs get.
     fn unset(self, name: Str) {
         let text = CString.from_str(f"{name}=".to_string().as_str())
         unsafe { let _ = _putenv(text.as_ptr()) }
@@ -207,45 +190,33 @@ impl System for Windows {
     }
 
     fn own_path(self) -> String {
-        var made = List[u8].filled(4096, 0)
-        // SAFETY: the list has room for so many bytes, and its last one stays 0.
+        let made = List[u16].filled(LONGEST, 0)
+        // SAFETY: the list has room for so many units, and its last one stays 0.
         unsafe {
-            let _ = GetModuleFileNameA(Ptr[u8].null(), made.as_ptr(), 4095)
-            cstr_to_string(made.as_ptr())
+            let _ = GetModuleFileNameW(Ptr[u8].null(), made.as_ptr(), LONGEST.wrapping_to_u32() - 1)
         }
+        text_of(made.as_ptr())
     }
 
     fn full_path(self, path: Str) -> String {
-        let text = CString.from_str(path)
-        var made = List[u8].filled(4096, 0)
-        // SAFETY: the list has room for so many bytes, and its last one stays 0.
-        unsafe { if _fullpath(made.as_ptr(), text.as_ptr(), 4095).is_null() { path.to_string() } else { cstr_to_string(made.as_ptr()) } }
+        let text = wide(path)
+        let made = List[u16].filled(LONGEST, 0)
+        // SAFETY: the list has room for so many units, and its last one stays 0.
+        if unsafe { _wfullpath(made.as_ptr(), text.as_ptr(), LONGEST - 1) }.is_null() { path.to_string() } else { text_of(made.as_ptr()) }
     }
 
-    fn make_folder(self, path: Str) {
-        let text = CString.from_str(path)
-        unsafe { let _ = _mkdir(text.as_ptr()) }
-    }
+    fn make_folder(self, path: Str) { let _ = self.io.create_dir(path) }
 
-    fn remove_folder(self, path: Str) {
-        let text = CString.from_str(path)
-        unsafe { let _ = _rmdir(text.as_ptr()) }
-    }
+    fn remove_folder(self, path: Str) { let _ = self.io.remove_dir(path) }
 
     fn touch(self, path: Str) {
-        let text = CString.from_str(path)
-        unsafe { let _ = _utime(text.as_ptr(), Ptr[u8].null()) }
+        let text = wide(path)
+        unsafe { let _ = _wutime(text.as_ptr(), Ptr[u8].null()) }
     }
 
-    fn remove(self, path: Str) {
-        let text = CString.from_str(path)
-        unsafe { let _ = DeleteFileA(text.as_ptr()) }
-    }
+    fn remove(self, path: Str) { let _ = self.io.remove_file(path) }
 
-    fn rename(self, from: Str, to: Str) -> bool {
-        let (one, two) = (CString.from_str(from), CString.from_str(to))
-        unsafe { MoveFileExA(one.as_ptr(), two.as_ptr(), REPLACES) != 0 }
-    }
+    fn rename(self, from: Str, to: Str) -> bool { self.io.rename(from, to).is_ok() }
 
     fn files_in(self, folder: Str) -> List[FileInfo] { entries(folder, 0) }
 

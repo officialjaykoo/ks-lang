@@ -174,7 +174,7 @@ fn conversion(name: Str) -> Option[(Str, Str, String)] {
     let at = name.find("to_")?
     let (kind, to) = (name[checked ..at], name[checked at + 3..])
     let is_float = to == "f32" || to == "f64"
-    if !NUMBERS[..].iter().any(fn(number) => number == to) { return None }
+    if !NUMBERS[..].contains(to) { return None }
     if kind == "" { return Some(("to_i64", "i64", to.to_string())) }
     if is_float { return None }
     if kind == "try_" { return Some(("try_to_u8", "u8", to.to_string())) }
@@ -555,7 +555,7 @@ impl Docs {
     fn look_up_method(self, ty: Str, name: Str, inout printed: Printed) -> Result[String, String] {
         let found = self.method(ty, name)
         if found.is_empty() {
-            let is_number = NUMBERS[..].iter().any(fn(number) => number == ty)
+            let is_number = NUMBERS[..].contains(ty)
             let line = if is_number { self.conversion_line(name) } else { self.char_conversion(ty, name) }
             if !line.is_empty() { return Ok(line) }
             var (known, others) = (List[String].new(), List[String].new())
@@ -663,7 +663,7 @@ impl Docs {
         var abouts = List[usize].new()
         for entry in self.entries {
             if !entry.is_of(ty) { continue }
-            if !abouts.iter().any(fn(other) => other == entry.about) { abouts.push(entry.about) }
+            if !abouts.contains(entry.about) { abouts.push(entry.about) }
             if note.is_empty() { note = entry.note.clone() }
             if entry.is_trait() || entry.head.starts_with("enum ") { heads.push_str(with_note(entry.head.as_str(), entry.note.as_str()).as_str()) }
             if entry.is_trait() && entry.head.contains(": ") { continue }
@@ -673,7 +673,7 @@ impl Docs {
         if has_marks(lines.as_str()) { printed.marks = true }
         var made = f"{heads}{self.use_line(ty)}{lines}".to_string()
         for about in abouts {
-            if printed.abouts.iter().any(fn(other) => other == about) { continue }
+            if printed.abouts.contains(about) { continue }
             printed.abouts.push(about)
             if !self.abouts[checked about].is_empty() { made.write_format(f"\n{self.abouts[checked about]}\n") }
         }
@@ -732,7 +732,7 @@ pub fn doc(io: BlockingIo, system: Str, args: List[String]) -> Result[(), String
     var (found, errors) = (List[String].new(), List[String].new())
     for name in wanted {
         match docs.look_up(name.as_str(), &printed) {
-            Ok(text) => if !found.iter().any(fn(other) => other == text) { found.push(move text) },
+            Ok(text) => if !found.contains(text) { found.push(move text) },
             Err(why) => errors.push(move why),
         }
     }

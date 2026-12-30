@@ -359,7 +359,7 @@ impl Writer {
         var value = self.pick_fast(is_less, word, text.each(one, worst), all)
         // Swaps inside of 16 bytes are cheap.
         let wide = 16u32 / checked w.layouts.size(w.item(ty).a)
-        let near = if wide < lanes { wide } else { lanes }
+        let near = wide.min(lanes)
         var step = 1u32
         var order = List[u32].with_capacity(lanes.to_usize())
         while step < near {

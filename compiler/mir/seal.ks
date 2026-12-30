@@ -104,7 +104,7 @@ impl Sealer {
             var at = number.wrapping_to_u32()
             // An empty loop goes around for ever.
             var steps = 0usize
-            while steps < from.blocks.len() && only_jumps(from, at) && !self.kept.iter().any(fn(of) => of == at) {
+            while steps < from.blocks.len() && only_jumps(from, at) && !self.kept.contains(at) {
                 at = from.ins[checked from.blocks[checked at.to_usize()].first.to_usize()].a
                 steps += 1
             }

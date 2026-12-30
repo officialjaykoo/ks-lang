@@ -47,7 +47,7 @@ pub type Sharing {
 }
 
 fn has_twice(all: Slice[u32]) -> bool {
-    for i in 0..all.len() { if all[checked i + 1..].iter().any(fn(id) => id == all[i]) { return true } }
+    for i in 0..all.len() { if all[checked i + 1..].contains(all[i]) { return true } }
     false
 }
 

@@ -349,7 +349,7 @@ impl Checker {
         let root = self.start_of(place)
         if root.op != Op.Local { return Ok(()) }
         let is_right = match self.in_place {
-            Some(of) => root.a >= of.first || of.changes.iter().any(fn(id) => id == root.a),
+            Some(of) => root.a >= of.first || of.changes.contains(root.a),
             None => true,
         }
         if is_right { Ok(()) } else { Err(self.wrong_name(Wrong.ReadOnlyCapture, at, self.body.locals[checked root.a.to_usize()].name)) }

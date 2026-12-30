@@ -108,7 +108,7 @@ pub fn plan(inout w: Whole, unit: u32) {
         pinned.push(if is_pinned && !(is_param && is_pointer(w, unit, local)) { put(&size, &align, its, by) } else { NONE })
         // A parameter that is a pointer is read from its own place each time.
         let stays = local == form.RESULT || is_pinned || (is_param && is_pointer(w, unit, local))
-        kept.push(if !stays && frames.live.iter().any(fn(other) => other == local) { put(&size, &align, its, by) } else { NONE })
+        kept.push(if !stays && frames.live.contains(local) { put(&size, &align, its, by) } else { NONE })
     }
     var values = List[(u32, u32, u32)].new()
     var (area, area_align) = (0u32, 1u32)

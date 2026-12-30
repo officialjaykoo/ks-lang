@@ -116,7 +116,7 @@ impl Stops {
             for call in mine { if has_loop[checked call.1.to_usize()] { others.push(w.lists(number).block(u, call.0).in_loop) } }
             for b in 0..u.blocks.count {
                 let loop_of = w.lists(number).block(u, b).in_loop
-                if loop_of == NONE || others.iter().any(fn(other) => other == loop_of) { continue }
+                if loop_of == NONE || others.contains(loop_of) { continue }
                 self.hot[checked (self.first[checked number.to_usize()] + b).to_usize()] = true
                 for call in mine { if call.0 == b { todo.push(call.1) } }
             }

@@ -169,17 +169,11 @@ impl Line {
 }
 
 fn blanks(count: usize) -> String {
-    repeated(" ", count)
+    " ".to_string().repeated(count)
 }
 
 fn dashes(count: usize) -> String {
-    repeated("─", count)
-}
-
-fn repeated(text: Str, count: usize) -> String {
-    var made = String.new()
-    for _ in 0..count { made.push_str(text) }
-    made
+    "─".to_string().repeated(count)
 }
 
 fn side(room: usize, inout to: String) {
@@ -314,7 +308,7 @@ pub fn all(errors: List[Shown], is_json: bool) -> String {
         match of.src {
             Some(src) => {
                 // A topic is named once.
-                let is_named = named.iter().any(fn(other) => topic_of(of.report.code) == other)
+                let is_named = named.contains(topic_of(of.report.code))
                 let topic = if is_named { String.new() } else { topic_of(of.report.code) }
                 if !topic.is_empty() { named.push(topic.clone()) }
                 human(of, src.as_str(), topic.as_str(), &made)

@@ -237,7 +237,7 @@ impl Prover {
                 let local = m.place(u, ins.a).local
                 if places.whole(m, u, ins.b) != local || !self.is_number(m, u, ins.c, 1) { continue }
                 let term = self.local_term(local)
-                if term == NONE || self.t.is_signed(term) || self.inside.iter().any(fn(x) => x == local) { continue }
+                if term == NONE || self.t.is_signed(term) || self.inside.contains(local) { continue }
                 self.inside.push(local)
             }
         }

@@ -114,7 +114,7 @@ fn is_only_deref(steps: Slice[access.Path]) -> bool {
 // Whether two iterations can reach the same storage, one in each of the ways.
 fn may_race(a: Accesses, x: u32, y: u32) -> bool {
     let (p, q) = (steps_of(a, x), steps_of(a, y))
-    let common = if p.len() < q.len() { p.len() } else { q.len() }
+    let common = p.len().min(q.len())
     for i in 0..common {
         let (m, n) = (p[checked i], q[checked i])
         if m.step == Step.Own && n.step == Step.Own && m.number == n.number { return false }

@@ -471,7 +471,7 @@ impl Words {
         for of in prover.now.facts {
             for part in prover.t.parts_of(of.sum) {
                 let local = prover.t.local(part.term)
-                if wanted.iter().any(fn(b) => prover.t.local(b.term) == local) || unnamed.iter().any(fn(x) => x == local) { continue }
+                if wanted.iter().any(fn(b) => prover.t.local(b.term) == local) || unnamed.contains(local) { continue }
                 if self.local(p, s, all, m, u, local, 0).contains(NO_NAME) { unnamed.push(local) }
             }
         }
@@ -493,7 +493,7 @@ impl Words {
             // A bound as large as this only says that adding a little to the number does not wrap.
             if parts.len() > MAX_SHOWN_TERMS || (parts.len() == 1 && parts[checked 0].factor > 0 && of.max > 9223372036854775807) { continue }
             match self.fact(prover, p, s, all, m, u, of) {
-                Some(text) => { if !is_trivial(text.as_str()) && !found.iter().any(fn(old) => old == text) { found.push(move text) } }
+                Some(text) => { if !is_trivial(text.as_str()) && !found.contains(text) { found.push(move text) } }
                 None => {}
             }
         }

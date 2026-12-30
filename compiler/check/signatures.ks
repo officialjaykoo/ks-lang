@@ -197,7 +197,7 @@ impl Signatures {
             place: Place(row: wanted, module: of_module, part: there.part, is_shown: false, is_form: true),
             by: Subst(module: of_module, row: NONE, of: NONE, of_trait: of, this: this, imp: id, method: wanted, other: member, own: NONE),
         )
-        let both = if written < their_written { written } else { their_written }
+        let both = written.min(their_written)
         for i in 0..both {
             let e = self.compare_demands(&h, s, ours, theirs, i, whole)?
             if e.is_some() { return Ok(e) }
@@ -348,7 +348,7 @@ fn read_bounds(inout h: Heads, s: Sources, side: Side, from: u32, count: u32) ->
     for i in 0..count {
         let name = s.file(side.at.which).tree.number(side.at.part, from + i)
         let row = h.find_trait(s, side.place, NONE, name, names.NO_NAME)?
-        if !found.iter().any(fn(other) => other == row) { found.push(row) }
+        if !found.contains(row) { found.push(row) }
     }
     found.sort()
     Ok(found)

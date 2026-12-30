@@ -166,7 +166,7 @@ impl Whole {
     }
 
     pub fn is_tested(self, unit: u32) -> bool {
-        self.tests.iter().any(fn(other) => other == unit) || self.checks.iter().any(fn(check) => check.fast == unit || check.plain == unit)
+        self.tests.contains(unit) || self.checks.iter().any(fn(check) => check.fast == unit || check.plain == unit)
     }
 
     // Whether the unit stops if a number is too large for its type.
@@ -342,11 +342,11 @@ impl Whole {
             i += 1
             if of.kind == Kind.Declared && is_so(self, of.a) { return true }
             if of.kind == Kind.Array {
-                if !todo.iter().any(fn(other) => other == of.a) { todo.push(of.a) }
+                if !todo.contains(of.a) { todo.push(of.a) }
                 continue
             }
             if of.kind != Kind.Declared && of.kind != Kind.Tuple && of.kind != Kind.Closure { continue }
-            for field in self.p.known.fields(todo[i - 1]) { if !todo.iter().any(fn(other) => other == field) { todo.push(field) } }
+            for field in self.p.known.fields(todo[i - 1]) { if !todo.contains(field) { todo.push(field) } }
         }
         false
     }

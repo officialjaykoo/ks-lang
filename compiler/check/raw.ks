@@ -84,7 +84,7 @@ pub fn effect(at: u32) -> Effect {
     if name == "__ptr_drop_in_place" || name == "__mem_drop_in_place" { return Effect.Drops }
     if name == "__task_run" || name == "__call_c" { return Effect.Runs }
     if name == "__task_park" { return Effect.Waits }
-    if READING[..].iter().any(fn(known) => known == name) { Effect.Reads } else { Effect.Acts }
+    if READING[..].contains(name) { Effect.Reads } else { Effect.Acts }
 }
 
 // Only `__ty_sort_kind` has it.

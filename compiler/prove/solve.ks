@@ -112,7 +112,7 @@ impl Prover {
                 let local = m.place(u, to).local
                 if !self.l.has(local, locals.VARIES) || !self.live.has(local) { continue }
                 let term = self.local_term(local)
-                if term == NONE || self.merged.iter().any(fn(x) => x == term) { continue }
+                if term == NONE || self.merged.contains(term) { continue }
                 if self.t.is_signed(term) {
                     let is_zero = self.t.term(terms.IS_ZERO, local, 0)
                     self.merged.push(is_zero)

@@ -231,7 +231,7 @@ impl Views {
                 // Some lists of std have the address of their elements only as a number, so just the argument says what they are.
                 if h.is_std(ty) {
                     push_args(h, ty, &parts)
-                    if parts.iter().any(fn(part) => part == elem) { return true }
+                    if parts.contains(elem) { return true }
                 }
                 push_fields(&h, s, ty, &parts)
             }

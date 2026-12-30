@@ -109,7 +109,7 @@ pub fn push_reports(inout of_bodies: Bodies, of_impls: Coherence, h: Heads, s: S
             if key == last { continue }
             last = key
             if name != names.NO_NAME {
-                if seen.iter().any(fn(n) => n == name) { continue }
+                if seen.contains(name) { continue }
                 seen.push(name)
             }
             reports.push(((h.decls.module(h.decls.rows[checked row.to_usize()]) - 1).to_usize(), made))
@@ -307,7 +307,7 @@ fn push_close_functions(h: Heads, module: u32, name: Str, all: Names, inout hint
         let known = all.name(row.name)
         if known.starts_with("__") { continue }
         let d = errors.name_distance(name, known)
-        if d > (if known.byte_len() > name.byte_len() { known.byte_len() } else { name.byte_len() }) / 3 || d > best { continue }
+        if d > known.byte_len().max(name.byte_len()) / 3 || d > best { continue }
         if d < best { close.clear() }
         best = d
         close.push(move known)

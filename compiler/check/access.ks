@@ -999,7 +999,7 @@ impl Builder {
             Op.Make => self.owned(&h, s, body, body.list(node.a), node.ty),
             Op.Variant => {
                 let val = self.owned(&h, s, body, body.list(node.a), node.ty)
-                if self.successes.iter().any(fn(known) => known == id) { self.push(Act.Succeeds, 0, 0, 0, NONE) }
+                if self.successes.contains(id) { self.push(Act.Succeeds, 0, 0, 0, NONE) }
                 val
             }
             Op.Array => self.owned(&h, s, body, body.list(node.a), node.ty),

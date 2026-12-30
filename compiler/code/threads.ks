@@ -51,7 +51,7 @@ pub type Later {
 impl Writer {
     fn later(inout self, kind: LaterKind, a: u32, b: u32) {
         let made = Later(kind: kind, a: a, b: b, version: self.version)
-        if !self.text.later.iter().any(fn(other) => other == made) { self.text.later.push(move made) }
+        if !self.text.later.contains(made) { self.text.later.push(move made) }
     }
 
     // Memory of the program for a value.

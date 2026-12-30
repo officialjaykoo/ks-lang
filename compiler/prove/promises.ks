@@ -152,7 +152,7 @@ fn find(all: Slice[(Str, Effect)], name: Str) -> Effect {
 comptime let INTEGERS: Array[Str, 10] = ["i8", "i16", "i32", "i64", "isize", "u8", "u16", "u32", "u64", "usize"]
 
 fn promise(of: Str, name: Str) -> Option[Promise] {
-    if (name == "min" || name == "max") && INTEGERS[..].iter().any(fn(known) => known == of) {
+    if (name == "min" || name == "max") && INTEGERS[..].contains(of) {
         return Some(Promise(effect: if name == "min" { Effect.Smaller } else { Effect.Larger }, measure: Measure.No, is_empty: false, op: Op.Use))
     }
     if of == "u64" {

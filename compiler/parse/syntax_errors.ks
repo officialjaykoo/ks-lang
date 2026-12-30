@@ -4,7 +4,6 @@
 use base.errors.Applicability
 use base.errors.Code
 use base.errors.edit_distance
-use base.errors.larger
 use base.errors.one_edit
 use base.errors.Report
 use base.errors.Span
@@ -465,7 +464,7 @@ fn unknown_attribute(what: Str, name: Str, known: Slice[Str], span: Span) -> Rep
         if i > 0 { list.push_str(", ") }
         list.write_format(f"`@{k}`")
         let d = edit_distance(name, k)
-        if d > (larger(k.byte_len(), name.byte_len()) + 2) / 3 { continue }
+        if d > (k.byte_len().max(name.byte_len()) + 2) / 3 { continue }
         let is_closer = match close {
             Some((best, best_k)) => (d, k) < (best, best_k),
             None => true,

@@ -50,7 +50,7 @@ fn has_trait(inout h: Heads, s: Sources, of: u32, ty: u32, inout seen: List[u64]
 
 fn is_seen(of: u32, ty: u32, inout seen: List[u64]) -> bool {
     let key = of.to_u64() << 32u64 | ty.to_u64()
-    for known in seen { if known == key { return true } }
+    if seen.contains(key) { return true }
     seen.push(key)
     false
 }

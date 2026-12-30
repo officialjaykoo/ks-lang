@@ -30,7 +30,7 @@ fn check_names[S: System + Sync](os: S, of: Project, src: Str) -> Result[(), Str
     for d in of.manifest.dependencies {
         let file = f"{d.name}.ks".to_string()
         let is_file = files.iter().any(fn(other) => other.name == file)
-        if !is_file && !folders.iter().any(fn(other) => other == d.name) { continue }
+        if !is_file && !folders.contains(d.name) { continue }
         let other = if is_file { file } else { d.name.clone() }
         return Err(f"{of.folder}{project.FILE}:{d.line}: `{d.name}` is a dependency, and also `{src}{other}`: change one of the names".to_string())
     }
@@ -86,7 +86,7 @@ fn sources[S: System + Sync](os: S, io: BlockingIo, own: Str, root: Project) -> 
             }
             let to = folder_of(of.folder.as_str(), d.from.as_str())
             let id = whole(os, to.as_str())
-            if wholes.iter().any(fn(other) => other == id) { continue }
+            if wholes.contains(id) { continue }
             wholes.push(move id)
             projects.push(read(io, own, of.folder.as_str(), d, to.as_str())?)
         }

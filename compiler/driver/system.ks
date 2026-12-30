@@ -1,7 +1,7 @@
-// What the compiler needs of the system it runs on, and std does not have: other programs, the variables around it, folders, and how to end.
+// What the compiler needs of the system it runs on: other programs, the variables around it, folders, and how to end.
 //
-// Each system has a file with a type that has this trait, and a file next to `ksc.ks` that starts the compiler with it. A new API in std would be a
-// decision of its own, so these files call C.
+// Each system has a file with a type that has this trait, and a file next to `ksc.ks` that starts the compiler with it. On Windows std has much of it.
+// On Linux std cannot start programs or list folders yet, so there these files call C.
 
 use code.target.SystemKind
 

@@ -20,7 +20,7 @@ fn libraries(w: Whole) -> List[String] {
     for (row, of) in w.p.checked_program.heads.decls.rows.iter().enumerate() {
         if w.p.checked_program.heads.decls.module(of) == STD || !w.p.checked_program.heads.has_attribute(w.s, row.wrapping_to_u32(), names.LINK) { continue }
         let name = w.name_in(row.wrapping_to_u32(), names.LINK)
-        if !made.iter().any(fn(other) => other == name) { made.push(move name) }
+        if !made.contains(name) { made.push(move name) }
     }
     made
 }
@@ -32,7 +32,7 @@ fn needing(w: Whole) -> String {
         let module = w.p.checked_program.heads.decls.module(of)
         if module == STD || w.p.checked_program.heads.decls.package(module) == 0 || !w.p.checked_program.heads.has_attribute(w.s, row.wrapping_to_u32(), names.LINK) { continue }
         let text = f"`{w.s.program.packages[checked w.p.checked_program.heads.decls.package(module).to_usize()].name}` needs `{w.name_in(row.wrapping_to_u32(), names.LINK)}`".to_string()
-        if !made.iter().any(fn(other) => other == text) { made.push(move text) }
+        if !made.contains(text) { made.push(move text) }
     }
     if made.is_empty() { return String.new() }
     let all = made.joined(", ")
@@ -73,7 +73,7 @@ pub fn link[S: System + Sync](os: S, io: BlockingIo, w: Whole, objects: List[Str
     } else { for path in objects { words.push(path.clone()) } }
     for dir in o.dirs { words.push(f"-L{dir}".to_string()) }
     var all = libraries(w)
-    for lib in o.libs { if !all.iter().any(fn(other) => other == lib) { all.push(lib.clone()) } }
+    for lib in o.libs { if !all.contains(lib) { all.push(lib.clone()) } }
     for lib in all { words.push(f"-l{lib}".to_string()) }
     if has_own { words.push(f"-L{own}".to_string()) }
     for word in (if has_own { OWN } else { os.linked() }).split(" ") { words.push(word.to_string()) }

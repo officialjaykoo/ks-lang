@@ -216,7 +216,7 @@ impl Loans {
             if result[i].ended != NONE || root.step != Step.Local || a.is_through_view(path) { continue }
             for closure in taken {
                 let of = a.closures[checked closure.to_usize()]
-                if kept.iter().any(fn(id) => id == closure) || root.number < of.param - of.count || root.number >= of.param { continue }
+                if kept.contains(closure) || root.number < of.param - of.count || root.number >= of.param { continue }
                 result[checked i].ended = self.new_end(a, path, mistakes.DROPPED)
             }
         }
@@ -247,7 +247,7 @@ impl Loans {
         while i < todo.len() {
             let root = todo[i]
             i += 1
-            if seen.iter().any(fn(known) => known == root) { continue }
+            if seen.contains(root) { continue }
             seen.push(root)
             for held in self.loans_of(a, root).into_iter() {
                 if held.ended != NONE { continue }

@@ -155,7 +155,7 @@ pub fn push_suggestion(name: Str, on: Str, inout known: List[String], inout hint
     var best = !0usize
     for k in known {
         let d = errors.name_distance(name, k.as_str())
-        if d > (if k.byte_len() > name.byte_len() { k.byte_len() } else { name.byte_len() }) / 3 || d > best { continue }
+        if d > k.byte_len().max(name.byte_len()) / 3 || d > best { continue }
         if d < best { close.clear() }
         best = d
         close.push(k.clone())

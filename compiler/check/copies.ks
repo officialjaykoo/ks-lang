@@ -135,14 +135,9 @@ pub fn lacking(inout h: Heads, s: Sources, module: u32, ty: u32) -> Result[List[
             if h.impls.of_trait(clone, part.a) != NONE { return Ok(List.new()) }
         }
         if h.decls.module(row) != module { return Ok(List.new()) }
-        if !has(rows, part.a) { rows.push(part.a) }
+        if !rows.contains(part.a) { rows.push(part.a) }
     }
     Ok(rows)
-}
-
-fn has(list: List[u32], number: u32) -> bool {
-    for one in list { if one == number { return true } }
-    false
 }
 
 fn owns_nothing(inout h: Heads, s: Sources, ty: u32) -> Result[bool, Fail] {
@@ -155,7 +150,7 @@ fn owns_nothing(inout h: Heads, s: Sources, ty: u32) -> Result[bool, Fail] {
 
 // `ty` and all types of values in it, each once.
 fn push_parts(inout h: Heads, s: Sources, ty: u32, inout all: List[u32]) -> Result[(), Fail] {
-    if has(all, ty) { return Ok(()) }
+    if all.contains(ty) { return Ok(()) }
     var next = all.len()
     all.push(ty)
     while next < all.len() {
@@ -163,17 +158,17 @@ fn push_parts(inout h: Heads, s: Sources, ty: u32, inout all: List[u32]) -> Resu
         next += 1
         let item = h.pool.item(of)
         match item.kind {
-            Kind.Array => { if !has(all, item.a) { all.push(item.a) } }
+            Kind.Array => { if !all.contains(item.a) { all.push(item.a) } }
             Kind.Tuple => {
                 for i in 0..h.pool.list(item).len() {
                     let part = h.pool.list(item)[checked i]
-                    if !has(all, part) { all.push(part) }
+                    if !all.contains(part) { all.push(part) }
                 }
             }
             Kind.Declared => {
                 for i in 0..h.fields_of(s, of)? {
                     let part = h.field(s, of, i)?
-                    if !has(all, part) { all.push(part) }
+                    if !all.contains(part) { all.push(part) }
                 }
             }
             _ => {}

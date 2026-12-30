@@ -291,7 +291,7 @@ pub fn find_when(t: Terms, when: Slice[When], flag: u32, sum: u32) -> (usize, bo
 }
 
 pub fn has_flag(known: Slice[u32], flag: u32) -> bool {
-    known.iter().any(fn(of) => of == flag)
+    known.contains(flag)
 }
 
 pub fn is_same_open(a: Open, b: Open) -> bool {

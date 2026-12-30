@@ -80,7 +80,7 @@ fn gives_io(inout h: Heads, s: Sources, ty: u32, inout seen: List[u32]) -> bool 
     if item.kind == Kind.Array || item.kind == Kind.Slice || item.kind == Kind.SliceMut { return gives_io(&h, s, item.a, &seen) }
     if !is_declared && item.kind != Kind.Tuple { return false }
     if is_declared {
-        for known in seen { if known == ty { return false } }
+        if seen.contains(ty) { return false }
         seen.push(ty)
     }
     if is_declared && !h.is_std(ty) {

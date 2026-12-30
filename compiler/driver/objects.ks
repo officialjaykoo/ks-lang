@@ -230,7 +230,7 @@ pub fn make[S: System + Sync](os: S, io: BlockingIo, w: Whole, wanted: Wanted) -
             None => {}
         }
     }
-    let threads = if count < par_num_threads() { count } else { par_num_threads() }
+    let threads = count.min(par_num_threads())
     var workers = List[Worker].with_capacity(threads)
     for _ in 0..threads { workers.push(Worker(error: String.new(), open: List.new(), kept: 0, added: 0, stale: 0, work: Work.new(), texts: List.new(), remarks: None)) }
     let next = AtomicUsize.new(0)

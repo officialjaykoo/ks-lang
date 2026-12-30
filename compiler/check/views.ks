@@ -103,7 +103,7 @@ pub fn lang_of(h: Heads, s: Sources, ty: u32) -> u32 {
 }
 
 pub fn has(inout seen: List[u32], ty: u32) -> bool {
-    if seen.iter().any(fn(known) => known == ty) { return true }
+    if seen.contains(ty) { return true }
     seen.push(ty)
     false
 }

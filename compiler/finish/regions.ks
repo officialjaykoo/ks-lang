@@ -87,7 +87,7 @@ impl Regions {
         for b in 0..d.m.blocks.len().wrapping_to_u32() {
             for i in 0..d.m.blocks[checked b.to_usize()].end - d.m.blocks[checked b.to_usize()].first {
                 let place = made_at(p, d, (d.m.blocks[checked b.to_usize()].first + i).to_usize())
-                if place != NONE && !all.iter().any(fn(of) => of == place) { all.push(place) }
+                if place != NONE && !all.contains(place) { all.push(place) }
             }
         }
         for place in all {

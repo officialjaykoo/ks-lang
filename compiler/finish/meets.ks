@@ -137,7 +137,7 @@ fn is_on_way(m: Lists, u: Unit, by: u32, to: u32, header: u32) -> bool {
             let from = m.pred(u, of, k)
             if from == by { continue }
             if from == header { return false }
-            if !seen.iter().any(fn(b) => b == from) { seen.push(from) }
+            if !seen.contains(from) { seen.push(from) }
         }
     }
     true

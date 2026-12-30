@@ -384,7 +384,7 @@ fn uses(m: Lists, u: Unit, ins: Ins, value: u32) -> bool {
         Op.Variant => ins.b,
         _ => return (ins.op == Op.Use || ins.op == Op.Filled) && ins.b == value,
     }
-    m.list(u, list).iter().any(fn(of) => of == value)
+    m.list(u, list).contains(value)
 }
 
 // How a message names the value that ends.
@@ -459,7 +459,7 @@ fn none_of(p: Program, ty: u32) -> u32 {
 fn holds_guard(p: Program, ty: u32, inout seen: List[u32]) -> bool {
     let item = p.checked_program.heads.pool.item(ty)
     if item.kind != Kind.Declared && item.kind != Kind.Tuple && item.kind != Kind.Closure { return false }
-    if seen.iter().any(fn(of) => of == ty) { return false }
+    if seen.contains(ty) { return false }
     seen.push(ty)
     if item.kind == Kind.Declared {
         for name in [names.MUTEX_GUARD, names.READ_GUARD, names.WRITE_GUARD][..] { if item.a == p.checked_program.heads.decls.std_item(name) { return true } }

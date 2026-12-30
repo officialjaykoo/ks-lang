@@ -191,7 +191,7 @@ impl Checker {
     }
 
     fn free_name(self, name: u32, bound: List[u32], inout free: List[u32]) {
-        if self.find_local(name).is_none() || bound.iter().any(fn(n) => n == name) || free.iter().any(fn(n) => n == name) { return }
+        if self.find_local(name).is_none() || bound.contains(name) || free.contains(name) { return }
         free.push(name)
     }
 
@@ -310,7 +310,7 @@ impl Checker {
         for i in 0..params { bound.push(self.node(f, f.tree.number(self.part, node.b + 3 + captures + i)).a) }
         self.free_names(f, node.a, &bound, &free)
         for name in free {
-            if names_of.iter().any(fn(n) => n == name) { continue }
+            if names_of.contains(name) { continue }
             let (made, flags) = self.implicit_capture(&h, s, node, name)?
             names_of.push(name)
             self.waiting.push(made)
@@ -615,7 +615,7 @@ impl Checker {
 
     // `value` for a parameter with the `FnType` `sig`, in which `NONE` stands for what is not known yet.
     pub fn callable_arg(inout self, inout h: Heads, s: Sources, f: File, value: u32, sig: Slice[u32]) -> Result[u32, Fail] {
-        let has_params = !sig[checked 1..].iter().any(fn(ty) => ty == NONE)
+        let has_params = !sig[checked 1..].contains(NONE)
         if !has_params { return self.expr(&h, s, f, value, NONE) }
         h.pool.start()
         for ty in sig { h.pool.push(if ty == NONE { types.ERROR } else { ty }) }

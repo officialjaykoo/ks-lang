@@ -73,7 +73,7 @@ pub fn read(text: Str, own: Str) -> Result[Manifest, Wrong] {
     var last = 1usize
     for table in toml.read(text)?.into_iter() {
         if table.name.as_str() == "package" { last = table.line }
-        if !["", "package", "dependencies", "link"][..].iter().any(fn(known) => known == table.name.as_str()) { return wrong(table.line, f"unknown table `[{table.name}]`".to_string()) }
+        if !["", "package", "dependencies", "link"][..].contains(table.name.as_str()) { return wrong(table.line, f"unknown table `[{table.name}]`".to_string()) }
         for entry in table.entries {
             if table.name.as_str() == "package" && entry.key.as_str() == "name" {
                 made.name = only(entry)?

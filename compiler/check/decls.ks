@@ -159,7 +159,7 @@ impl Seen {
     fn add(inout self, name: u32) -> bool {
         if name == names.UNDERSCORE { return true }
         if self.few.len() < 16 {
-            for known in self.few { if known == name { return false } }
+            if self.few.contains(name) { return false }
             self.few.push(name)
             return true
         }

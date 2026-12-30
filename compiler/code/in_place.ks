@@ -363,7 +363,7 @@ impl InPlace {
 }
 
 fn points_in(w: Whole, ty: u32, inout seen: List[u32]) -> bool {
-    if seen.iter().any(fn(of) => of == ty) { return false }
+    if seen.contains(ty) { return false }
     seen.push(ty)
     let of = w.item(ty)
     match of.kind {

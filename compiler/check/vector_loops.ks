@@ -128,12 +128,12 @@ type VectorLoop {
 pub comptime let LANE_TYPES: Array[u32, 10] = [types.F64, types.F32, types.I64, types.I32, types.U64, types.U32, types.U8, types.USIZE, types.ISIZE, types.BOOL]
 
 fn is_lane(ty: u32) -> bool {
-    LANE_TYPES[..].iter().any(fn(of) => of == ty)
+    LANE_TYPES[..].contains(ty)
 }
 
 impl VectorLoop {
     fn varies(self, local: u32) -> bool {
-        local >= self.first && !self.uniform.iter().any(fn(l) => l == local)
+        local >= self.first && !self.uniform.contains(local)
     }
 
     fn has_written(self, root: u32) -> bool {
@@ -145,7 +145,7 @@ impl Checker {
     pub fn vector_for(inout self, inout h: Heads, s: Sources, f: File, node: tree.Node) -> Result[u32, Fail] {
         let at = f.tree.number(self.part, node.b + 3)
         let width = if at == NONE { USUAL_WIDTH } else { self.int_lit(f, at).value }
-        if !WIDTHS[..].iter().any(fn(known) => known == width) { return Err(self.no_lanes(WIDTH, node, names.NO_NAME, h.pool.int(types.U128, width))) }
+        if !WIDTHS[..].contains(width) { return Err(self.no_lanes(WIDTH, node, names.NO_NAME, h.pool.int(types.U128, width))) }
         let name = f.tree.number(self.part, node.b)
         self.check_variable(node, name)?
         let (from, to) = (f.tree.number(self.part, node.b + 1), f.tree.number(self.part, node.b + 2))

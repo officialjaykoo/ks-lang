@@ -89,10 +89,6 @@ pub fn one_edit(span: Span, label: Str, replacement: Str) -> List[TextEdit] {
     edits
 }
 
-pub fn larger(a: usize, b: usize) -> usize { if a > b { a } else { b } }
-
-fn smaller(a: usize, b: usize) -> usize { if a < b { a } else { b } }
-
 // Edits that turn `a` into `b`; swapping two neighbours is one edit.
 pub fn edit_distance(a_text: Str, b_text: Str) -> usize {
     let (a, b) = (a_text.as_bytes(), b_text.as_bytes())
@@ -106,9 +102,9 @@ pub fn edit_distance(a_text: Str, b_text: Str) -> usize {
                 continue
             }
             let replace = d[checked at - width - 1] + (if a[checked i - 1] != b[checked j - 1] { 1 } else { 0 })
-            var best = smaller(smaller(replace, d[checked at - width] + 1), d[checked at - 1] + 1)
+            var best = replace.min(d[checked at - width] + 1).min(d[checked at - 1] + 1)
             if i > 1 && j > 1 && a[checked i - 1] == b[checked j - 2] && a[checked i - 2] == b[checked j - 1] {
-                best = smaller(best, d[checked at - 2 * width - 2] + 1)
+                best = best.min(d[checked at - 2 * width - 2] + 1)
             }
             d[checked at] = best
         }

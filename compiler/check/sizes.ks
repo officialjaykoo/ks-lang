@@ -284,11 +284,11 @@ impl Heads {
         if item.kind == Kind.Array { return self.contains_in(s, item.a, but, others, &seen) }
         if item.kind != Kind.Tuple && item.kind != Kind.Declared { return false }
         if item.kind == Kind.Declared {
-            for known in seen { if known == ty { return false } }
+            if seen.contains(ty) { return false }
             seen.push(ty)
         }
         let is_type = item.kind == Kind.Declared && self.decls.rows[checked item.a.to_usize()].kind == NodeKind.Type
-        if is_type && (self.size_of(ty) == Size.Broken || (ty != but && others.iter().any(fn(other) => other == ty))) { return true }
+        if is_type && (self.size_of(ty) == Size.Broken || (ty != but && others.contains(ty))) { return true }
         if item.kind == Kind.Tuple || is_type {
             for i in 0..self.pool.list(item).len() {
                 let part = self.pool.list(item)[checked i]
@@ -372,7 +372,8 @@ impl Heads {
 
     // Where in `path` the types start that contain each other, if it leads to some. Then it ends with the last one.
     fn find_cycle(inout self, s: Sources, ty: u32, inout path: List[u32]) -> Option[usize] {
-        for (i, open) in path.iter().enumerate() { if open == ty { return Some(i) } }
+        let start = path.index_of(ty)
+        if start.is_some() { return start }
         if self.size_of(ty) != Size.Made { return None }
         self.set_size(ty, Size.Right)
         path.push(ty)

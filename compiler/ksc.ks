@@ -4,5 +4,6 @@ use driver.start
 use driver.system_windows.Windows
 
 fn main() {
-    start.main_on(Windows(tag: 0), BlockingIo.new())
+    let io = BlockingIo.new()
+    start.main_on(Windows(io: io), io)
 }

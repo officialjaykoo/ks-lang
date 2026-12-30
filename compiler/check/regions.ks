@@ -62,7 +62,7 @@ impl Holds {
         if (self.bits | to.bits) & ANY != 0 { return self.bits != 0 && to.bits != 0 }
         if self.bits & (VIEW | VIEW_MUT | PTR) != 0 && to.bits & (VIEW | PTR) != 0 { return true }
         if self.bits & (VIEW_MUT | PTR) != 0 && to.bits & VIEW_MUT != 0 { return true }
-        for ty in to.of { if self.of.iter().any(fn(known) => known == ty) { return true } }
+        for ty in to.of { if self.of.contains(ty) { return true } }
         false
     }
 }
@@ -434,7 +434,7 @@ fn closures_in(inout h: Heads, s: Sources, body: Body, a: Accesses, ty: u32, ino
             views.parts_of(&h, s, ty, &todo)
             continue
         }
-        for (i, closure) in a.closures.iter().enumerate() { if body.node(closure.node).ty == ty && !out.iter().any(fn(id) => id == i.wrapping_to_u32()) { out.push(i.wrapping_to_u32()) } }
+        for (i, closure) in a.closures.iter().enumerate() { if body.node(closure.node).ty == ty && !out.contains(i.wrapping_to_u32()) { out.push(i.wrapping_to_u32()) } }
     }
 }
 

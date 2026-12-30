@@ -394,7 +394,7 @@ impl Planner {
         for unit in units {
             size += self.sizes[checked unit.to_usize()]
             for of in copies[checked unit.to_usize()].iter() {
-                if known[checked of.to_usize()] == module || seen.iter().any(fn(other) => other == of) { continue }
+                if known[checked of.to_usize()] == module || seen.contains(of) { continue }
                 seen.push(of)
                 size += self.sizes[checked of.to_usize()]
             }

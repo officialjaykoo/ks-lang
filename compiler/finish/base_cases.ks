@@ -99,7 +99,7 @@ impl BaseCases {
         var (test_count, base_count) = (0usize, 0usize)
         var (has_work, found) = (false, false)
         loop {
-            if !self.recursive[checked at.to_usize()] || self.tests.iter().any(fn(of) => of == at) || !only_reads(p, m, u, sums, at) { break }
+            if !self.recursive[checked at.to_usize()] || self.tests.contains(at) || !only_reads(p, m, u, sums, at) { break }
             tests += cost(m, u, units, sums, at)
             if tests > MAX_TESTS { break }
             self.tests.push(at)
@@ -112,7 +112,7 @@ impl BaseCases {
                 if self.recursive[checked to.to_usize()] {
                     if to != next { ways += 1 }
                     next = to
-                } else if !self.base.iter().any(fn(of) => of == to) { self.base.push(to) }
+                } else if !self.base.contains(to) { self.base.push(to) }
             }
             if ways != 1 { break }
             // All that may run where no call follows.
@@ -128,12 +128,12 @@ impl BaseCases {
                 if last.op != Op.Stop && last.op != Op.Unreachable { has_work = has_work || writes_memory(p, m, u, sums, of) }
                 for k in 0..form.target_count(m.extra_of(u), last) {
                     let to = form.target(m.extra_of(u), last, k)
-                    if !self.base.iter().any(fn(of) => of == to) { self.base.push(to) }
+                    if !self.base.contains(to) { self.base.push(to) }
                 }
                 i += 1
             }
             if all > MAX_BASE { break }
-            if returns && has_work && !self.tests.iter().any(fn(of) => of == next) {
+            if returns && has_work && !self.tests.contains(next) {
                 found = true
                 self.rest = next
                 size = all

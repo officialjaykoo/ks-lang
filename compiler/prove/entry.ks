@@ -459,7 +459,7 @@ impl Prover {
         self.now.count(self.t)
         // Without these there is more room for what the other one may need.
         let read = self.locals_in(m, u, ins)
-        for i in 0..u.locals.count { if self.l.has(i, IS_UNNAMED) && self.l.has(i, IS_REPEATED) && !read.iter().any(fn(x) => x == i) { self.now.forget(&self.t, &self.why, Change(how: How.Whole, local: i, way: 0)) } }
+        for i in 0..u.locals.count { if self.l.has(i, IS_UNNAMED) && self.l.has(i, IS_REPEATED) && !read.contains(i) { self.now.forget(&self.t, &self.why, Change(how: How.Whole, local: i, way: 0)) } }
         let first = u.locals.count
         if self.t.has_products() { for i in 0..of.locals.count { self.t.push_root(first + i, exprs.is_signed(m.ty(of, m.local(of, i).ty))) } }
         if ins.op == Op.ParFor { self.enter_kernel(p, m, u, of, block, ins) } else { self.enter_closure(p, m, u, block, ins) }

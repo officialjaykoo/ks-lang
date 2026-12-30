@@ -91,14 +91,12 @@ fn is_same(old: List[String], new: List[String], at: usize) -> bool {
     }
 }
 
-fn smaller(a: usize, b: usize) -> usize { if a < b { a } else { b } }
-
 fn difference(path: Str, old_text: Str, new_text: Str) -> String {
     var made = f"--- a/{path}\n+++ b/{path}\n".to_string()
     var (old, new) = (List[String].new(), List[String].new())
     for text in old_text.lines() { old.push(text.to_string()) }
     for text in new_text.lines() { new.push(text.to_string()) }
-    let most = if old.len() > new.len() { old.len() } else { new.len() }
+    let most = old.len().max(new.len())
     var i = 0usize
     while i < most {
         if is_same(old, new, i) {
@@ -107,7 +105,7 @@ fn difference(path: Str, old_text: Str, new_text: Str) -> String {
         }
         let start = i
         while i < most && !is_same(old, new, i) { i += 1 }
-        let (gone, come) = (smaller(old.len(), i), smaller(new.len(), i))
+        let (gone, come) = (old.len().min(i), new.len().min(i))
         made.write_format(f"@@ -{start + 1},{if gone > start { gone - start } else { 0 }} +{start + 1},{if come > start { come - start } else { 0 }} @@\n")
         for k in start..gone { made.write_format(f"-{old[checked k]}\n") }
         for k in start..come { made.write_format(f"+{new[checked k]}\n") }

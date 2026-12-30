@@ -792,7 +792,7 @@ impl Checker {
             if of.skip == 0 && of.owner == NONE {
                 for i in 0..c.count {
                     let pattern = h.of(of.row)[checked i.to_usize() + 1]
-                    if h.pool.item(pattern).kind != Kind.FnType || !found.iter().any(fn(ty) => ty == NONE) { continue }
+                    if h.pool.item(pattern).kind != Kind.FnType || !found.contains(NONE) { continue }
                     let flags = self.flags
                     self.flags |= check.IN_PEEK
                     let made = self.passed_fn(&h, s, f, f.tree.number(self.part, c.from + i), of.row, pattern, by, found)

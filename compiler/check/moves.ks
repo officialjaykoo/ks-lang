@@ -394,7 +394,7 @@ impl Moves {
     fn is_broken(self, a: Accesses, root: u32) -> bool {
         if self.broken.is_empty() || a.path(root).step != Step.Local { return false }
         let local = a.path(root).number
-        self.broken.iter().any(fn(known) => known == local)
+        self.broken.contains(local)
     }
 
     // The block of a `defer` uses something that moved behind it. Before it, that would be an error where it stands.
@@ -487,14 +487,11 @@ fn find(list: Slice[Moved], path: u32) -> Option[Moved] {
 // The first variable that lacks other parts in one of them than in the other, or `NONE`.
 fn other_parts(a: Accesses, x: Slice[Moved], y: Slice[Moved]) -> u32 {
     var found = NONE
-    for m in x { if a.path(m.path).depth > 0 && find(y, m.path).is_none() { found = first(found, a.path(a.path(m.path).root).number) } }
-    for m in y { if a.path(m.path).depth > 0 && find(x, m.path).is_none() { found = first(found, a.path(a.path(m.path).root).number) } }
+    for m in x { if a.path(m.path).depth > 0 && find(y, m.path).is_none() { found = found.min(a.path(a.path(m.path).root).number) } }
+    for m in y { if a.path(m.path).depth > 0 && find(x, m.path).is_none() { found = found.min(a.path(a.path(m.path).root).number) } }
     found
 }
 
-fn first(x: u32, y: u32) -> u32 {
-    if x < y { x } else { y }
-}
 
 // Two ways meet.
 fn join(inout into: List[Moved], other: Slice[Moved]) {
@@ -572,7 +569,7 @@ impl Checker {
         }
         for (i, e) in found.iter().enumerate() {
             let local = self.flow.made.path(self.flow.made.path(e.path).root).number
-            if self.left_out.iter().any(fn(known) => known == local) { continue }
+            if self.left_out.contains(local) { continue }
             // One place in a `defer` or a loop can be reached twice.
             if found[checked ..i].iter().any(fn(known) => known.node == e.node && known.kind == e.kind && known.path == e.path) { continue }
             // The place itself, without a `move` in front, or what an index in it is taken of.

@@ -640,7 +640,7 @@ impl Loans {
         let root = a.path(a.path(place).root)
         if root.step != Step.Local || root.number >= self.logs { return }
         let new = Logged(place: place, is_write: is_write, at: self.at)
-        if !self.log.iter().any(fn(known) => known == new) { self.log.push(new.clone()) }
+        if !self.log.contains(new) { self.log.push(new.clone()) }
     }
 
     pub fn note_all(inout self, h: Heads, body: Body, inout a: Accesses, path: u32, is_write: bool) {
@@ -1232,12 +1232,12 @@ impl Loans {
         let item = h.pool.item(ty)
         if item.kind == Kind.Closure {
             for known in self.closures {
-                if body.node(a.closures[checked known.number.to_usize()].node).ty == ty && !out.iter().any(fn(id) => id == known.number) { out.push(known.number) }
+                if body.node(a.closures[checked known.number.to_usize()].node).ty == ty && !out.contains(known.number) { out.push(known.number) }
             }
             return
         }
         if item.kind != Kind.Array && item.kind != Kind.Tuple && item.kind != Kind.Declared { return }
-        if seen.iter().any(fn(id) => id == ty) { return }
+        if seen.contains(ty) { return }
         seen.push(ty)
         var parts = List[u32].new()
         views.parts_of(&h, s, ty, &parts)

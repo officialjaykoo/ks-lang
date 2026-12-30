@@ -179,7 +179,7 @@ impl Finder {
             let node = b.node(id)
             if node.op == hir.Op.VectorFor {
                 let width = b.number(node.b + 3)
-                if !self.widths.iter().any(fn(w) => w == width) { self.widths.push(width) }
+                if !self.widths.contains(width) { self.widths.push(width) }
             }
             if node.op != hir.Op.ParFor { continue }
             let at = (kernels + 2 * node.a).to_usize()

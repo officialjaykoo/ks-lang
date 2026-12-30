@@ -395,7 +395,7 @@ impl Finder {
             for i in block.first..block.end {
                 let (callee, at, bytes) = (of.seen[checked i].callee.as_str(), of.seen[checked i].at, of.seen[checked i].bytes)
                 if callee.is_empty() || !self.is_shown(m, at) { continue }
-                let gets_memory = GETS_MEMORY[..].iter().any(fn(name) => name == callee)
+                let gets_memory = GETS_MEMORY[..].contains(callee)
                 if gets_memory { self.add(m, at, "alloc-in-loop", "ks-alloc", f"heap allocation (`{callee}`) inside loop".to_string(), "hoist the allocation out of the loop or reuse a buffer: `ksc doc allocations`") }
                 if bytes > LARGE {
                     let _ = whole.insert(f"{at.file}:{at.line}".to_string())
@@ -555,7 +555,7 @@ pub fn find(w: Whole, of: Remarks, mode: Mode) -> List[Finding] {
     for function in of.after.functions { finder.add_left(of.after, function, copies, defined) }
     finder.found.sort_by(fn(a, b) => is_before(a, b))
     var names = List[String].new()
-    for one in finder.found { if !names.iter().any(fn(name) => name == one.function) { names.push(one.function.clone()) } }
+    for one in finder.found { if !names.contains(one.function) { names.push(one.function.clone()) } }
     var made = List[Finding].new()
     for name in names { for one in finder.found { if one.function == name { made.push(Finding(file: one.file.clone(), line: one.line, column: one.column, function: name.clone(), kind: one.kind.clone(), pass: one.pass.clone(), reason: one.reason.clone(), hint: one.hint.clone())) } } }
     made

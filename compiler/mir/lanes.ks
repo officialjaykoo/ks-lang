@@ -58,7 +58,7 @@ impl Lanes {
     }
 
     fn is_counter(self, local: u32) -> bool {
-        self.counters.iter().any(fn(l) => l == local)
+        self.counters.contains(local)
     }
 
     // Whether it has the same value in all lanes, and can run even if none of them is in.
@@ -602,7 +602,7 @@ fn is_counted(b: Body, block: u32, i: usize) -> bool {
         if !steps { assigned(b, stmt, &changed) }
     }
     if b.number(inside) != NONE { assigned(b, b.number(inside), &changed) }
-    !changed.iter().any(fn(l) => l == first.a) && !block_reads(b, block, i.wrapping_to_u32() + 2, first.a)
+    !changed.contains(first.a) && !block_reads(b, block, i.wrapping_to_u32() + 2, first.a)
 }
 
 // Whether it cannot stop the program, run for ever or read memory, whatever its variables are.
@@ -645,7 +645,7 @@ fn assigned(b: Body, id: u32, inout to: List[u32]) {
     let node = b.node(id)
     if hir.is_assign(node.op) {
         let target = b.node(node.a)
-        if target.op == hir.Op.Local && !to.iter().any(fn(l) => l == target.a) { to.push(target.a) }
+        if target.op == hir.Op.Local && !to.contains(target.a) { to.push(target.a) }
         return assigned(b, node.b, &to)
     }
     if hir.is_binary(node.op) {

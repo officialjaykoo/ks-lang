@@ -532,7 +532,7 @@ impl Finder {
         for i in 0..body.nodes.len() {
             let node = body.nodes[i]
             if node.op == Op.Inout && root(body, node.a) == root(body, from) && root(body, from) != NONE {
-                for k in 0..body.nodes.len() { if body.nodes[k].op == Op.Call && args(body, k.wrapping_to_u32()).iter().any(fn(id) => id == i.wrapping_to_u32()) && range(body, k.wrapping_to_u32()).has(call.at) { return } }
+                for k in 0..body.nodes.len() { if body.nodes[k].op == Op.Call && args(body, k.wrapping_to_u32()).contains(i.wrapping_to_u32()) && range(body, k.wrapping_to_u32()).has(call.at) { return } }
             }
         }
         let written = text(f, place, all, body, from)

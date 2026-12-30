@@ -128,14 +128,6 @@ fn plus(a: u32, b: u32) -> u32 {
     if sum < a { 0xFFFF_FFFF } else { sum }
 }
 
-fn largest(a: u32, b: u32) -> u32 {
-    if a > b { a } else { b }
-}
-
-fn least(a: u32, b: u32) -> u32 {
-    if a < b { a } else { b }
-}
-
 // Puts the parts into the bytes from `start` on, but for `without`, and gives the end. The next one is always the one with the least padding, and of
 // those the one with the largest alignment.
 fn pack(parts: Slice[Part], start: u32, without: usize, inout offsets: List[u32]) -> u32 {
@@ -249,8 +241,8 @@ impl Layouts {
         let first = p.known.first[checked ty.to_usize()].to_usize()
         for (i, part) in p.known.fields(ty).iter().enumerate() {
             let of = self.layout(p, s, part)
-            made.align = largest(made.align, of.align)
-            made.natural = largest(made.natural, of.natural)
+            made.align = made.align.max(of.align)
+            made.natural = made.natural.max(of.natural)
             made.scalars = plus(made.scalars, of.scalars)
             let at = align_up(made.size, of.align)
             self.offsets[checked first + i] = at
@@ -265,8 +257,8 @@ impl Layouts {
         var align = 1u32
         for field in p.known.fields(ty) {
             let of = self.layout(p, s, field)
-            parts.push(Part(size: of.size, align: largest(of.align, of.natural)))
-            align = largest(align, largest(of.align, of.natural))
+            parts.push(Part(size: of.size, align: of.align.max(of.natural)))
+            align = align.max(of.align.max(of.natural))
         }
         var best = self.best(p, ty, parts[..], align)
         if align < 8 && best.pieces.len() > MOST_SMALL { best = self.best(p, ty, parts[..], 8) }
@@ -297,10 +289,10 @@ impl Layouts {
         var at = List[u32].new()
         for of in variants {
             let first = of.0.to_usize()
-            end = largest(end, pack(parts[checked first..first + of.1.to_usize()], size, NO_FIELD, &at))
+            end = end.max(pack(parts[checked first..first + of.1.to_usize()], size, NO_FIELD, &at))
             for (i, offset) in at.iter().enumerate() { offsets[checked first + i] = offset }
         }
-        let align = largest(least_align, size)
+        let align = least_align.max(size)
         var made = Try(size: align_up(end, align), align: align, tag: Tag(kind: TagKind.None, at: 0, size: 0, is_ptr: false, main: 0, low: 0, high: 0, first: 0), niche: None, offsets: move offsets, pieces: List.new())
         if is_one {
             match self.best_niche(p, ty, 0, made.offsets[..]) {
@@ -461,23 +453,23 @@ impl Layouts {
         if made.tag.kind != TagKind.None { leaves.push(Piece(at: made.tag.at, size: made.tag.size, is_ptr: made.tag.is_ptr)) }
         for (i, part) in p.known.fields(ty).iter().enumerate() { self.find_leaves(p, part, made.offsets[checked i], &leaves) }
         // A load is as aligned as the `enum`.
-        let most = least(made.align, target.MOST_COPIED)
+        let most = made.align.min(target.MOST_COPIED)
         var all = List[Piece].new()
         for leaf in leaves {
-            let size = least(leaf.size, most)
+            let size = leaf.size.min(most)
             for i in 0..leaf.size / checked size { all.push(Piece(at: leaf.at + i * size, size: size, is_ptr: leaf.is_ptr)) }
         }
         all.sort_by(fn(a, b) => if a.at != b.at { a.at < b.at } else if a.size != b.size { a.size < b.size } else { !a.is_ptr && b.is_ptr })
         var sorted = List[Piece].new()
         for leaf in all { if sorted.is_empty() || sorted[checked sorted.len() - 1] != leaf { sorted.push(move leaf) } }
         let tag_end = if made.tag.kind == TagKind.Number { made.tag.size } else { 0 }
-        let chunk = largest(8, most)
+        let chunk = most.max(8)
         var i = 0usize
         while i < sorted.len() {
             let at = sorted[i].at - sorted[i].at % checked chunk
             var end = i
             while end < sorted.len() && sorted[end].at < at + chunk { end += 1 }
-            if chunk > 8 && at > 0 { made.pieces.push(Piece(at: at, size: chunk, is_ptr: false)) } else { join(sorted[checked i..end], at, chunk, tag_end, least(made.align, 4), &made.pieces) }
+            if chunk > 8 && at > 0 { made.pieces.push(Piece(at: at, size: chunk, is_ptr: false)) } else { join(sorted[checked i..end], at, chunk, tag_end, made.align.min(4), &made.pieces) }
             i = end
         }
     }
@@ -511,7 +503,7 @@ impl Layouts {
             self.find_leaves(p, h.a, at, &to)
             return
         }
-        let most = if h.kind == Kind.Array { 8u32 } else { least(of.align, target.MOST_COPIED) }
+        let most = if h.kind == Kind.Array { 8u32 } else { of.align.min(target.MOST_COPIED) }
         var from = at
         while from < at + of.size {
             var piece = 64u32
@@ -574,7 +566,7 @@ fn view() -> Layout {
 }
 
 fn lanes(size: u32) -> Layout {
-    plain(size, least(size, 64))
+    plain(size, size.min(64))
 }
 
 // Of `bool`, `char`, the integers with and without a sign, `f32` and `f64`.
