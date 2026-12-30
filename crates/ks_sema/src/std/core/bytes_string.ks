@@ -15,6 +15,10 @@ impl Bytes {
         Bytes(data: List[u8].with_capacity(cap))
     }
 
+    pub fn filled(len: usize, val: u8) -> Bytes {
+        Bytes(data: List[u8].filled(len, val))
+    }
+
     pub fn from_slice(s: Slice[u8]) -> Bytes {
         let n = s.len()
         var out = Bytes.with_capacity(n)

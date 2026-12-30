@@ -211,6 +211,9 @@ pub fn report(e: ParseError, tokens: Tokens, src: Str, all: Names) -> Report {
     let span = tokens.span(first, last, all)
     var found = String.new()
     push_token(tokens, first, src, all, &found)
+    if e.kind == ErrorKind.Token && e.want == TokenKind.LBrace && first >= 2 && tokens.list[checked first].kind == TokenKind.Eq && tokens.list[checked first - 2].kind == TokenKind.Type {
+        return Report.hinted(Code.E0002, "there are no type aliases: `type` makes a new type with fields", "write the whole type where it is used, as in `x: Simd[f32, 8]`. A number in it can have a name: `comptime let N: usize = 8`", span)
+    }
     match e.kind {
         ErrorKind.Token => Report.plain(f"expected {symbol(e.want)}, found `{found}`".to_string(), span),
         ErrorKind.Type => Report.plain(f"expected type, found `{found}`".to_string(), span),

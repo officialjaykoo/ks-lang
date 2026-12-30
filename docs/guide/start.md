@@ -38,6 +38,8 @@ Each name works with `ksc doc`.
 
 Some names of std need a line at the top of the file: `use std.sync.Mutex` gives `Mutex`, `use std.sync` gives `sync.Mutex`. `ksc doc NAME` shows the line, the error of a missing one names it, and `ksc fix` adds it.
 
+There are no type aliases: `type` always makes a new type with fields.
+
 Not in std: random numbers, dates, JSON and more (`ksc doc missing`).
 
 ## Choose first
@@ -52,6 +54,7 @@ The method and the layout of the data decide more than all else: each of these w
 | replaces, counts or finds bytes | `map_bytes`, small tables | `byte-classes` |
 | counts or groups by key | a `List` by index, `Map[Str, V]` | `counting` |
 | asks "is it in there?" often | `Set`, `Map`, not a loop | `maps` |
+| looks up in tables of 30 MB and more | `prefetch` some keys ahead | `large-tables` |
 | takes from the front | `Deque`, not `remove(0)` | `Deque` |
 | sorts | `sort`; for long lists `sort_by_key` | `sorting` |
 | makes trees, many small nodes | a region | `trees` |

@@ -16,6 +16,7 @@ i8, i16, i32, i64, isize
     wrapping_neg(self) -> Self  // the same for unary `-`
 u64
     trailing_zeros(self) -> u32  // zero bits below the lowest one; 64 for 0
+    leading_zeros(self) -> u32  // zero bits above the highest one; 64 for 0
     from_le_bytes(s: Slice[u8], at: usize) -> Self requires at + 8 <= s.len()  // `s[at..at + 8]` as one number, the first byte lowest
     leading_digits(self) -> (Self, usize)  // for 8 bytes of text: the number its first digits make, and how many there are
     count_ones(self) -> u32  // the number of one bits; one instruction (`popcnt`)

@@ -198,6 +198,9 @@ impl u64 {
         __ctz_u64(self).wrapping_to_u32()
     }
 
+    /// The number of zero bits above the highest one; 64 for 0.
+    pub fn leading_zeros(self) -> u32 { __clz_u64(self).wrapping_to_u32() }
+
     /// The number of one bits. LLVM makes `popcnt` of it.
     pub fn count_ones(self) -> u32 {
         let pairs = self - ((self >> 1u64) & 0x5555555555555555u64)
@@ -760,6 +763,17 @@ impl[T: Copy] SliceMut[T] {
     /// Copies all of `other` over the elements of this view.
     pub fn copy_from_slice(self, other: Slice[T]) requires other.len() == self.len() {
         __ptr_copy_nonoverlapping[T](__slice_raw_ptr[T](other), __slice_mut_raw_ptr[T](self), __slice_mut_len[T](self))
+    }
+
+    /// Sets all elements to `val`.
+    pub fn fill(self, val: T) {
+        let n = __slice_mut_len[T](self)
+        let p = __slice_mut_raw_ptr[T](self)
+        var i = 0usize
+        while i < n {
+            __ptr_write[T](p, i, val)
+            i += 1usize
+        }
     }
 }
 

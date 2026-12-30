@@ -52,7 +52,8 @@ Slice[T]
     [T = u8] find_byte(self, b: u8) -> Option[usize]  // the index of the first `b`; 32 bytes at a time
     is Eq, Ord
 SliceMut[T]
-    [T: Copy] copy_from_slice(self, other: Slice[T]) requires other.len() == self.len()  // copies all of `other` here; for a length from data, `assert` that they are equal
+    [T: Copy] copy_from_slice(self, other: Slice[T]) requires other.len() == self.len()  // copies all of `other` here, as in `xs.as_slice_mut()[a..b].copy_from_slice(ys[c..d])`; for a length from data, `assert` that they are equal
+    [T: Copy] fill(self, val: T)  // sets all elements to `val`
     as_slice(self) -> Slice[T]  // to read only
     swap(inout self, i: usize, j: usize) requires i < self.len() && j < self.len()  // swaps two elements; needs a `var`, as the sorts do
     split_at_mut(self, mid: usize) -> (SliceMut[T], SliceMut[T]) requires mid <= self.len()  // two parts to write to at once

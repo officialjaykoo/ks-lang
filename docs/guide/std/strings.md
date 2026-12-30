@@ -66,6 +66,7 @@ built in: String
 Bytes  // a growable list of bytes
     new() -> Bytes  // empty
     with_capacity(cap: usize) -> Bytes  // [A] empty, with room for `cap`
+    filled(len: usize, val: u8) -> Bytes  // [A] `len` times `val`
     from_slice(s: Slice[u8]) -> Bytes  // [A] a copy
     len(self) -> usize  // the number of bytes
     is_empty(self) -> bool  // `len() == 0`

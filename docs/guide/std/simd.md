@@ -34,7 +34,7 @@ built in: Simd[T, N]  // a vector of `N` numbers
 built in: Mask[T, N]  // a `bool` for each lane of a `Simd`
     any(self) -> bool  // at least one lane is true
     all(self) -> bool  // all are
-    to_bitmask(self) -> u64  // bit `k` is lane `k`
+    to_bitmask(self) -> u64  // bit `k` is lane `k`; `.count_ones()` of it is how many lanes are true, `.trailing_zeros()` the first
     select(self, a: Simd[T, N], b: Simd[T, N]) -> Simd[T, N]  // `a` where true, else `b`
 ```
 
