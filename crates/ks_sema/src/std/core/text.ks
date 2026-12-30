@@ -324,35 +324,43 @@ fn __put_word(p: *u8, at: usize, word: u64) {
     __ptr_copy_nonoverlapping[u8](unsafe { ptr_of(&from).cast[u8]() }, __ptr_offset[u8](p, at), 8usize)
 }
 
+/// Up to 8 digits in few instructions and without a branch that depends on the number: a program often waits for the memory that the
+/// numbers come from, and the processor goes on with the next ones meanwhile only as far as its window reaches.
 fn __fmt_decimal(v: u64, is_negative: bool, inout buf: String) {
+    if v >= 100000000u64 || buf.buf.cap - buf.buf.len < 25usize {
+        __fmt_long(v, is_negative, &buf)
+        return
+    }
+    let p = buf.buf.ptr
+    __ptr_write[u8](p, buf.buf.len, 45u8)
+    let at = buf.buf.len + is_negative.to_u8().to_usize()
+    let digits = __digits_word(v)
+    // The last digit counts also if it is 0.
+    let zeros = __ctz_u64(digits | 1u64 << 56u64) & 56u64
+    __put_word(p, at, (digits | 0x3030303030303030u64) >> zeros)
+    buf.buf.len = at + 8usize - (zeros >> 3u64).to_usize()
+}
+
+/// The same for all numbers, and where there is little room.
+@noinline
+fn __fmt_long(v: u64, is_negative: bool, inout buf: String) {
     // Words of 8 digits, without a branch for the number of digits. There has to be room for all of a word.
-    if buf.buf.cap - buf.buf.len >= 25usize {
+    if v >= 100000000u64 && buf.buf.cap - buf.buf.len >= 25usize {
         let p = buf.buf.ptr
-        var at = buf.buf.len
-        if is_negative {
-            __ptr_write[u8](p, at, 45u8)
-            at += 1usize
-        }
-        if v < 10u64 {
-            __ptr_write[u8](p, at, 48u8 + v.wrapping_to_u8())
-            buf.buf.len = at + 1usize
-            return
-        }
-        // What the words behind the first one hold.
-        let below = if v < 100000000u64 { 1u64 } else if v < 10000000000000000u64 { 100000000u64 } else { 10000000000000000u64 }
-        let first = __digits_word(if below == 1u64 { v } else if below == 100000000u64 { v / 100000000u64 } else { v / 10000000000000000u64 })
+        __ptr_write[u8](p, buf.buf.len, 45u8)
+        var at = buf.buf.len + is_negative.to_u8().to_usize()
+        let is_longest = v >= 10000000000000000u64
+        let high = v / 100000000u64
+        let first = __digits_word(if is_longest { v / 10000000000000000u64 } else { high })
         let zeros = __ctz_u64(first) & 56u64
         __put_word(p, at, (first | 0x3030303030303030u64) >> zeros)
         at += 8usize - (zeros >> 3u64).to_usize()
-        if below > 100000000u64 {
-            __put_word(p, at, __digits_word(v / 100000000u64 % 100000000u64) | 0x3030303030303030u64)
+        if is_longest {
+            __put_word(p, at, __digits_word(high % 100000000u64) | 0x3030303030303030u64)
             at += 8usize
         }
-        if below > 1u64 {
-            __put_word(p, at, __digits_word(v % 100000000u64) | 0x3030303030303030u64)
-            at += 8usize
-        }
-        buf.buf.len = at
+        __put_word(p, at, __digits_word(v % 100000000u64) | 0x3030303030303030u64)
+        buf.buf.len = at + 8usize
         return
     }
     let len = __decimal_len(v)

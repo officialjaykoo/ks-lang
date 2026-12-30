@@ -44,6 +44,10 @@ fn numbers_as_text() {
                 n.write_format(f"{y}")
                 var m = String.new()
                 m.write_format(f"{y}")
+                // Any room between these two.
+                var some = String.with_capacity(24 + d.to_usize())
+                some.write_format(f"{y}{x}")
+                if some.as_str() != f"{m}{x}".to_string().as_str() { bad += 1 }
                 if n.as_str() != m.as_str() || (y >= 0 && n.as_str() != by_hand.as_str()) || (y < 0 && n.as_str().try_parse_i64().unwrap() != y) { bad += 1 }
             }
         }
