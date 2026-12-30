@@ -22,8 +22,8 @@ fn results_when_asked() {
     std.push(StdFile(module: names.CORE, file: files.parse_file(core.to_string(), &all)))
     let text = "type P[T] { x: Both[T, i64], y: Both[T, i64] }\nfn f(p: P[u8]) -> bool { true }\nfn g(n: Gone) {}\nfn h[T](p: P[T], n: Gone) {}\ntype Both[A, B] { a: A, b: B }\n"
     var modules = List[loader.Module].new()
-    modules.push(loader.Module(name: "m".to_string(), path: "m.ks".to_string(), file: files.parse_file(text.to_string(), &all), uses: List.new()))
-    let program = Program(modules: modules, errors: List.new())
+    modules.push(loader.Module(name: "m".to_string(), package: 0, path: "m.ks".to_string(), file: files.parse_file(text.to_string(), &all), uses: List.new()))
+    let program = Program(modules: modules, packages: List.new(), errors: List.new())
     let found = decls.enter(std, program)
     let sources = Sources(std: std, program: program)
     var heads = Heads.new(move found)
@@ -67,8 +67,8 @@ fn copies_and_drops() {
     std.push(StdFile(module: names.CORE, file: files.parse_file("pub type Cell[T] { a: T }\n".to_string(), &all)))
     let text = "type P { a: i64 }\n@derive(Copy)\ntype Q[T] { a: T }\ntype All {\n    a: (i64, Str)\n    b: P\n    c: Q[i64]\n    d: Q[P]\n    e: (i64, P)\n    f: Cell[P]\n    g: Array[P, 2]\n    h: *P\n}\n"
     var modules = List[loader.Module].new()
-    modules.push(loader.Module(name: "m".to_string(), path: "m.ks".to_string(), file: files.parse_file(text.to_string(), &all), uses: List.new()))
-    let program = Program(modules: modules, errors: List.new())
+    modules.push(loader.Module(name: "m".to_string(), package: 0, path: "m.ks".to_string(), file: files.parse_file(text.to_string(), &all), uses: List.new()))
+    let program = Program(modules: modules, packages: List.new(), errors: List.new())
     let found = decls.enter(std, program)
     let sources = Sources(std: std, program: program)
     var heads = Heads.new(move found)
@@ -94,11 +94,11 @@ fn many_rows() {
     var many = "pub type E { a: i64 }\n".to_string()
     for i in 0..1000 { many.write_format(f"fn g{i}(x: i64) -> i64 {{ x }}\n") }
     var modules = List[loader.Module].new()
-    modules.push(loader.Module(name: "far".to_string(), path: "far.ks".to_string(), file: files.parse_file(move many, &all), uses: List.new()))
+    modules.push(loader.Module(name: "far".to_string(), package: 0, path: "far.ks".to_string(), file: files.parse_file(move many, &all), uses: List.new()))
     // The name `last` has a number above that of all nodes in its file.
     let text = "type P[T] { a: T }\nimpl P[last.E] { fn go(self) {} }\n"
-    modules.push(loader.Module(name: "m".to_string(), path: "m.ks".to_string(), file: files.parse_file(text.to_string(), &all), uses: List.new()))
-    let program = Program(modules: modules, errors: List.new())
+    modules.push(loader.Module(name: "m".to_string(), package: 0, path: "m.ks".to_string(), file: files.parse_file(text.to_string(), &all), uses: List.new()))
+    let program = Program(modules: modules, packages: List.new(), errors: List.new())
     let sources = Sources(std: List.new(), program: program)
     var heads = Heads.new(decls.enter(List.new(), sources.program))
     heads.start(sources, all)

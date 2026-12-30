@@ -11,6 +11,7 @@ use check.heads.Heads
 use check.heads.Place
 use check.heads.Sources
 use check.heads.State
+use check.impls
 use check.types
 use check.types.Kind
 use parse.tree.NONE
@@ -52,6 +53,13 @@ fn letter(ty: u32) -> Str {
     if ty == types.I64 || ty == types.U64 || ty == types.ISIZE || ty == types.USIZE { "l" } else { "p" }
 }
 
+// Small numbers fill 32 bits by their sign: see `calls.extended`.
+fn is_same_for_c(a: Slice[u32], b: Slice[u32]) -> bool {
+    if a.len() != b.len() { return false }
+    for (x, y) in a.iter().zip(b.iter()) { if letter(x) != letter(y) || (x != y && (letter(x) == "c" || letter(x) == "s")) { return false } }
+    true
+}
+
 impl Heads {
     fn is_c_type(self, ty: u32) -> bool {
         let kind = self.pool.item(ty).kind
@@ -76,7 +84,8 @@ impl Heads {
         Ok(())
     }
 
-    // Whether a C function has the types with which it was declared before, by the program or by the compiler.
+    // Whether a C function has the types with which it was declared before: exactly those in the same package, and what C sees as the same
+    // in another one or in the compiler.
     pub fn check_c_name(inout self, s: Sources, all: Names, id: u32) -> State {
         let row = self.decls.rows[checked id.to_usize()]
         let at = Place(row: id, module: self.decls.module(row), part: self.spot(s, id).part, is_shown: true, is_form: false)
@@ -93,14 +102,32 @@ impl Heads {
             let _ = self.fail(s, at, ErrorKind.CRuntime, NONE, row.name, NONE, i.wrapping_to_u32())
             return State.Wrong
         }
-        match self.c_names.get(row.name) {
+        for package in [self.decls.package(at.module), NONE][..] {
+            match self.c_names.get(impls.key(package, row.name)) {
+                Some(first) => {
+                    if self.of(first) == self.of(id) || (package == NONE && is_same_for_c(self.of(first), self.of(id))) { continue }
+                    let _ = self.fail(s, at, ErrorKind.CNames, NONE, row.name, first, types.ERROR)
+                    return State.Wrong
+                }
+                None => { let _ = self.c_names.insert(impls.key(package, row.name), id) }
+            }
+        }
+        State.Right
+    }
+
+    // Whether no other function has the same name for C.
+    pub fn check_export(inout self, s: Sources, all: Names, id: u32) -> State {
+        if !self.has_attribute(s, id, names.EXPORT) { return State.Right }
+        let name = self.export_name(s, id, all)
+        match self.exports.get(name) {
             Some(first) => {
-                if self.of(first) == self.of(id) { return State.Right }
-                let _ = self.fail(s, at, ErrorKind.CNames, NONE, row.name, first, types.ERROR)
+                let row = self.decls.rows[checked id.to_usize()]
+                let at = Place(row: id, module: self.decls.module(row), part: self.spot(s, id).part, is_shown: true, is_form: false)
+                let _ = self.fail(s, at, ErrorKind.TwoExports, NONE, row.name, first, types.ERROR)
                 State.Wrong
             }
             None => {
-                let _ = self.c_names.insert(row.name, id)
+                let _ = self.exports.insert(move name, id)
                 State.Right
             }
         }

@@ -25,6 +25,20 @@ fn libraries(w: Whole) -> List[String] {
     made
 }
 
+// For an error: the packages that need a library, except the one that is built.
+fn needing(w: Whole) -> String {
+    var made = List[String].new()
+    for (row, of) in w.p.checked_program.heads.decls.rows.iter().enumerate() {
+        let module = w.p.checked_program.heads.decls.module(of)
+        if module == STD || w.p.checked_program.heads.decls.package(module) == 0 || !w.p.checked_program.heads.has_attribute(w.s, row.wrapping_to_u32(), names.LINK) { continue }
+        let text = f"`{w.s.program.packages[checked w.p.checked_program.heads.decls.package(module).to_usize()].name}` needs `{w.name_in(row.wrapping_to_u32(), names.LINK)}`".to_string()
+        if !made.iter().any(fn(other) => other == text) { made.push(move text) }
+    }
+    if made.is_empty() { return String.new() }
+    let all = made.joined(", ")
+    f"; libraries for other packages: {all}".to_string()
+}
+
 // The C compiler that links.
 pub fn driver[S: System + Sync](os: S) -> String {
     os.variable("KS_CC").unwrap_or("clang".to_string())
@@ -59,7 +73,7 @@ pub fn link[S: System + Sync](os: S, io: BlockingIo, w: Whole, objects: List[Str
     if objects.len() > 1 { os.remove(list.as_str()) }
     match code {
         Some(0) => Ok(()),
-        Some(_) => Err(f"linking with `{linker}` failed".to_string()),
+        Some(_) => Err(f"linking with `{linker}` failed{needing(w)}".to_string()),
         None => Err(f"cannot run `{linker}`".to_string()),
     }
 }

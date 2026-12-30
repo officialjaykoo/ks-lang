@@ -178,8 +178,10 @@ pub type Heads {
     pub all_declared: bool,
     // Only of the module that is run.
     pub references: List[Reference],
-    // The first declaration of each C function.
-    pub c_names: Map[u32, u32],
+    // The first declaration of each C function, by `impls.key` of a package and the name, and with `NONE` that of all packages.
+    pub c_names: Map[u64, u32],
+    // The functions with `@export`, by their name for C.
+    pub exports: Map[String, u32],
     // By row, where each of them is in `members`, which has them in the order of the declaration.
     member_lists: Map[u32, Members],
     members: List[Member],
@@ -291,6 +293,7 @@ impl Heads {
             is_loose: false,
             is_wrong_head: false,
             c_names: Map.new(),
+            exports: Map.new(),
             references: List.new(),
             second_class: List.new(),
             sizes: List.new(),
@@ -345,6 +348,7 @@ impl Heads {
             is_loose: self.is_loose,
             is_wrong_head: self.is_wrong_head,
             c_names: self.c_names.clone(),
+            exports: self.exports.clone(),
             references: List.new(),
             second_class: self.second_class.clone(),
             sizes: self.sizes.clone(),
@@ -418,7 +422,7 @@ impl Heads {
             let is_checked = row.owner == NONE && (is_type(row.kind) || row.kind == NodeKind.Fn || row.kind == NodeKind.ExternFn)
             if is_checked && self.is_whole(id) && self.is_alone(s, id) {
                 let state = self.ask(s, id)
-                match if row.kind == NodeKind.ExternFn && state == State.Right { self.check_c_name(s, all, id) } else { state } {
+                match if row.kind == NodeKind.ExternFn && state == State.Right { self.check_c_name(s, all, id) } else if row.kind == NodeKind.Fn && state == State.Right { self.check_export(s, all, id) } else { state } {
                     State.Wrong => self.decls.break_name(id),
                     State.Open => {
                         let _ = self.unsure.insert(row.name)

@@ -8,8 +8,18 @@ use driver.toml
 use driver.toml.Entry
 use driver.toml.Wrong
 
+@derive(Clone)
+pub type Dependency {
+    pub name: String,
+    // A folder.
+    pub from: String,
+    pub line: usize,
+}
+
+@derive(Clone)
 pub type Manifest {
     pub name: String,
+    pub dependencies: List[Dependency],
     // Folders with libraries of C, as they are written.
     pub dirs: List[String],
 }
@@ -46,7 +56,7 @@ fn only(entry: Entry) -> Result[String, Wrong] {
 
 // What a `ks.toml` says. `own` is the version of this compiler.
 pub fn read(text: Str, own: Str) -> Result[Manifest, Wrong] {
-    var made = Manifest(name: String.new(), dirs: List.new())
+    var made = Manifest(name: String.new(), dependencies: List.new(), dirs: List.new())
     var last = 1usize
     for table in toml.read(text)?.into_iter() {
         if table.name.as_str() == "package" { last = table.line }
@@ -64,7 +74,13 @@ pub fn read(text: Str, own: Str) -> Result[Manifest, Wrong] {
             } else if table.name.as_str() == "link" && entry.key.as_str() == "dirs" {
                 if !entry.is_list { return wrong(entry.line, "`dirs` is a list of strings".to_string()) }
                 made.dirs = entry.values.clone()
-            } else if table.name.as_str() == "dependencies" { return wrong(entry.line, "this version of ksc has no dependencies yet".to_string()) } else {
+            } else if table.name.as_str() == "dependencies" {
+                let from = only(entry)?
+                if !is_name(entry.key.as_str()) { return wrong(entry.line, not_a_name(entry.key.as_str())) }
+                if from.starts_with("github.com/") { return wrong(entry.line, "this version of ksc cannot fetch packages yet: a dependency is a folder, as `../shapes`".to_string()) }
+                if from.is_empty() { return wrong(entry.line, f"`{entry.key}` needs a folder, as `../shapes`".to_string()) }
+                made.dependencies.push(Dependency(name: entry.key.clone(), from: from, line: entry.line))
+            } else {
                 let place = if table.name.is_empty() { "in front of the first table".to_string() } else { f"in `[{table.name}]`".to_string() }
                 return wrong(entry.line, f"unknown key `{entry.key}` {place}".to_string())
             }

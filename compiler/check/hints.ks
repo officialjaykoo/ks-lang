@@ -141,7 +141,8 @@ pub fn find(h: Heads, of: Bodies, s: Sources, all: Names) -> List[Hint] {
     }
     for body in of.bodies {
         let row = h.decls.rows[checked body.row.to_usize()]
-        if h.decls.module(row) == STD || of.numbers[checked body.row.to_usize()] == NONE { continue }
+        // Nor for the files of other packages.
+        if h.decls.module(row) == STD || h.decls.package(h.decls.module(row)) != 0 || of.numbers[checked body.row.to_usize()] == NONE { continue }
         let at = h.spot(s, body.row)
         let place = Place(module: at.which - s.std.len(), part: at.part)
         w.loops.clear()

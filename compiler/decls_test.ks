@@ -31,10 +31,10 @@ fn rows_and_targets() {
     uses.push(loader.UseTarget(module: 1, is_whole: false))
     uses.push(loader.UseTarget(module: 1, is_whole: true))
     for _ in 0..3usize { uses.push(loader.UseTarget(module: NONE, is_whole: false)) }
-    modules.push(loader.Module(name: "m".to_string(), path: "m.ks".to_string(), file: files.parse_file(root.to_string(), &all), uses: uses))
+    modules.push(loader.Module(name: "m".to_string(), package: 0, path: "m.ks".to_string(), file: files.parse_file(root.to_string(), &all), uses: uses))
     let other = files.parse_file("extern \"C\" fn f()\npub extern \"C\" fn f()\n".to_string(), &all)
-    modules.push(loader.Module(name: "a".to_string(), path: "a.ks".to_string(), file: other, uses: List.new()))
-    let program = Program(modules: modules, errors: List.new())
+    modules.push(loader.Module(name: "a".to_string(), package: 0, path: "a.ks".to_string(), file: other, uses: List.new()))
+    let program = Program(modules: modules, packages: List.new(), errors: List.new())
     let found = enter(std, program)
 
     // Std is in front: `List`, the impl, two members, `c`, `Arc`, `Hidden`, `c`.
@@ -60,7 +60,7 @@ fn rows_and_targets() {
     }
 
     // The same rows for std in every program.
-    let none = Program(modules: List.new(), errors: List.new())
+    let none = Program(modules: List.new(), packages: List.new(), errors: List.new())
     let alone = enter(std, none)
     assert(alone.rows.len() == 8)
     for i in 0..8usize { assert(alone.rows[checked i].name == found.rows[checked i].name && alone.rows[checked i].file == found.rows[checked i].file) }
@@ -71,7 +71,7 @@ fn rows_and_targets() {
 fn all_of_std() {
     var all = Names.new()
     let std = std_files.load(BlockingIo.new(), "crates/ks_sema/src/std", "windows", &all)
-    let none = Program(modules: List.new(), errors: List.new())
+    let none = Program(modules: List.new(), packages: List.new(), errors: List.new())
     let found = enter(std, none)
     let (list, _) = all.intern("List ".as_bytes(), 0)
     assert(found.std_name(found.std_item(list)) == names.CORE)

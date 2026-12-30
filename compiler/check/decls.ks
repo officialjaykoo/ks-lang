@@ -13,6 +13,7 @@ use base.errors.Span
 use base.names
 use base.names.Names
 use check.attributes
+use check.impls
 use parse.files.File
 use parse.loader
 use parse.loader.Program
@@ -58,6 +59,13 @@ pub type FileRows {
 
 // All of std is one module: its files need no `use` for each other, and no two have the same public name.
 pub comptime let STD: u32 = 0
+
+// How far the package of a module is from that of a call, which looks for methods in this order: see `Decls.distance`.
+pub comptime let OWN: u32 = 0
+pub comptime let NEEDED: u32 = 1
+pub comptime let OF_STD: u32 = 2
+// It is not seen.
+pub comptime let FAR: u32 = 3
 
 comptime let DERIVED: Str = "supported `@derive` traits on `type`/`enum` are `Eq`, `Ord`, `Hash`, `Show`, `Debug`, `Clone`"
 
@@ -166,6 +174,10 @@ impl Seen {
 pub type Decls {
     pub rows: List[Row],
     pub files: List[FileRows],
+    // For each module of the program, the number of its package.
+    packages: List[u32],
+    // `impls.key` of two packages, where the first one has the second in its `ks.toml`.
+    needs: Set[u64],
     // For each `use` line, in order.
     pub uses: List[Target],
     // The first row of each name in each module, or `NONE`; a power of two, at most half of them full.
@@ -215,6 +227,8 @@ pub fn enter(std: List[StdFile], program: Program) -> Decls {
     var all = Decls(
         rows: List[Row].with_capacity(parts),
         files: List[FileRows].with_capacity(std.len() + program.modules.len()),
+        packages: List.new(),
+        needs: Set.new(),
         uses: List.new(),
         slots: List[u32].filled(size, NONE),
         again: List.new(),
@@ -223,6 +237,8 @@ pub fn enter(std: List[StdFile], program: Program) -> Decls {
         broken: Set.new(),
         seen: Seen(few: List.new(), many: Set.new()),
     )
+    for m in program.modules { all.packages.push(m.package) }
+    for i in 0..program.packages.len() { for other in program.packages[i].dependencies[..] { let _ = all.needs.insert(impls.key(i.wrapping_to_u32(), other.package)) } }
     for f in std { all.enter_file(f.file, STD, f.module) }
     let std_uses = all.uses.len()
     all.check_derives(program)
@@ -234,6 +250,19 @@ pub fn enter(std: List[StdFile], program: Program) -> Decls {
 impl Decls {
     pub fn module(self, row: Row) -> u32 {
         self.files[checked row.file.to_usize()].module
+    }
+
+    // The number of the package of a module that is not of std: 0 for the one that is built.
+    pub fn package(self, module: u32) -> u32 {
+        self.packages[checked (module - 1).to_usize()]
+    }
+
+    // From a call in the module `from` to something in `to`: `OWN`, `NEEDED`, `OF_STD` or `FAR`.
+    pub fn distance(self, from: u32, to: u32) -> u32 {
+        if to == STD { return if from == STD { OWN } else { OF_STD } }
+        if from == STD { return FAR }
+        let (a, b) = (self.package(from), self.package(to))
+        if a == b { OWN } else if self.needs.contains(impls.key(a, b)) { NEEDED } else { FAR }
     }
 
     // The number of its part in its file.

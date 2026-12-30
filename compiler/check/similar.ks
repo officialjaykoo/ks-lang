@@ -8,6 +8,7 @@ use check.decls.STD
 use check.heads.Heads
 use check.heads.Sources
 use check.impls
+use check.lookup
 use check.methods
 use check.types
 use check.types.Kind
@@ -178,9 +179,10 @@ fn push_names(h: Heads, s: Sources, module: u32, head: u32, ty: u32, on_value: b
             } else if h.impls.of_trait(row.owner, head) == NONE && !impls.is_of_tuples(h.std_trait(row.owner), head) {
                 continue
             }
+            if head != NONE && h.decls.distance(module, h.decls.module(owner)) == decls.FAR { continue }
             if h.std_trait(row.owner) == names.DROP || (h.decls.module(owner) == STD && module != STD && owner.flags & decls.PUB == 0) { continue }
         } else {
-            if head == NONE || (h.decls.module(row) != module && row.flags & decls.PUB == 0) { continue }
+            if head == NONE || (h.decls.module(row) != module && row.flags & decls.PUB == 0) || !lookup.is_seen(h, module, h.decls.module(row), head) { continue }
             var link = h.impls.first(head, row.name)
             while link != NONE && h.impls.row(link) != id { link = h.impls.next(link) }
             if link == NONE { continue }
@@ -267,26 +269,24 @@ pub fn push_function_hint(h: Heads, s: Sources, module: u32, head: u32, name: St
     push_hint(name, on.as_str(), &known, &hint)
 }
 
-// The names of the traits that have a method for the type: those of the program, or else those of std.
+// The names of the traits that have a method for the type: those of the package, else of those that it needs, else of std.
 pub fn traits_with(h: Heads, s: Sources, module: u32, ty: u32, name: u32, all: Names) -> List[String] {
     let is_param = h.pool.item(ty).kind == Kind.Param || h.pool.item(ty).kind == Kind.Member
     let head = if is_param { NONE } else { head_of(h, ty) }
-    var (rows, is_std) = (List[u32].new(), true)
+    var (rows, nearest) = (List[u32].new(), decls.FAR)
     var link = h.impls.first_of_traits(name)
     while link != NONE {
         let row = h.decls.rows[checked h.impls.row(link).to_usize()]
         link = h.impls.next(link)
         let owner = h.decls.rows[checked row.owner.to_usize()]
-        let of_std = h.decls.module(owner) == STD
-        if row.kind != NodeKind.Fn || (of_std && module != STD && owner.flags & decls.PUB == 0) || (!of_std && module == STD) { continue }
+        var distance = h.decls.distance(module, h.decls.module(owner))
+        if is_param && module != STD && distance == decls.FAR { distance = decls.NEEDED }
+        if row.kind != NodeKind.Fn || (distance == decls.OF_STD && owner.flags & decls.PUB == 0) || distance == decls.FAR || distance > nearest { continue }
         if is_param {
             if !h.any_bound(s, ty, fn(bound) => bound == row.owner) { continue }
         } else if h.impls.of_trait(row.owner, head) == NONE && !impls.is_of_tuples(h.std_trait(row.owner), head) { continue }
-        if of_std && !is_std { continue }
-        if is_std && !of_std {
-            rows.clear()
-            is_std = false
-        }
+        if distance < nearest { rows.clear() }
+        nearest = distance
         rows.push(row.owner)
     }
     // By module and name.

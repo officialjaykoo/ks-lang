@@ -50,7 +50,7 @@ None of this has a date. The names are plans too.
 | Area | Planned |
 | --- | --- |
 | Language | `ensures`, `select { }`, `timeout(d) { }`, `asm { }` in `unsafe`, `@inline`. The words `ensures`, `select` and `timeout` are reserved |
-| Tools | Dependencies in `ks.toml` and `ksc add`: GitHub repositories with version tags. JSON becomes a package. `ksc fmt`, a language server, `ksc doc --json` |
+| Tools | `ksc add`: GitHub repositories with version tags as dependencies, next to the folders that `ks.toml` takes now. JSON becomes a package. `ksc fmt`, a language server, `ksc doc --json` |
 | `Option`, `Result` | `unwrap_or_else`, `expect`, `map`, `map_err`, `and_then`, `or_else`, `ok_or` |
 | `List` | `new_in(r)`, `extend(other)`, `append(&other)`, `dedup`, `sorted`, `reversed`, `deduped`, `par_sort`, `contains`, `index_of` |
 | `Map` | `entry(k).or_insert(v)`, `values_mut`, `retain` |

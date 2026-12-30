@@ -1,40 +1,51 @@
 // A project: a folder with `ks.toml` and its files in `src`. `docs/design/ks-packages.md` says what it is.
 //
 //     project.enter(os, io, &options)?       // for a command without a file: that of the project around this folder
+//     project.enter_file(os, io, &options)?  // for one with a file: only the dependencies
 //     project.make(os, io, args)?            // `ksc new`
 
 use driver.manifest
 use driver.manifest.Manifest
 use driver.options.Command
 use driver.options.Options
+use driver.packages
 use driver.system.System
 use parse.loader.Extra
 
-comptime let FILE: Str = "ks.toml"
+pub comptime let FILE: Str = "ks.toml"
 
-type Project {
+@derive(Clone)
+pub type Project {
     // The way there from this folder: empty, or with a `/` at the end.
-    folder: String,
-    manifest: Manifest,
+    pub folder: String,
+    pub manifest: Manifest,
 }
 
-// The project of the nearest `ks.toml` in this folder or above it.
-fn find[S: System + Sync](os: S, io: BlockingIo, own: Str) -> Result[Option[Project], String] {
-    let here = os.full_path(".")
+// The project of the nearest `ks.toml` in a folder or above it. The name of the folder is empty for this one, or has a `/` at the end.
+fn find[S: System + Sync](os: S, io: BlockingIo, own: Str, from: Str) -> Result[Option[Project], String] {
+    let here = os.full_path(if from.is_empty() { "." } else { from })
     let depth = here.as_str().bytes().filter(fn(byte) => byte == 47 || byte == 92).count()
-    var folder = String.new()
+    var folder = from.to_string()
     for _ in 0..depth + 1 {
-        let path = f"{folder}{FILE}".to_string()
-        match io.read_file(path.as_str()) {
-            Ok(text) => return match manifest.read(text.as_str(), own) {
-                Ok(found) => Ok(Some(Project(folder: folder, manifest: found))),
-                Err(of) => Err(f"{path}:{of.line}: {of.text}".to_string()),
-            },
-            Err(IoError.NotFound) => folder.push_str("../"),
-            Err(_) => return Err(f"cannot read `{path}`".to_string()),
+        match read(io, own, folder.as_str())? {
+            Some(found) => return Ok(Some(found)),
+            None => folder.push_str("../"),
         }
     }
     Ok(None)
+}
+
+// The project in a folder, if it is one.
+pub fn read(io: BlockingIo, own: Str, folder: Str) -> Result[Option[Project], String] {
+    let path = f"{folder}{FILE}".to_string()
+    match io.read_file(path.as_str()) {
+        Ok(text) => match manifest.read(text.as_str(), own) {
+            Ok(found) => Ok(Some(Project(folder: folder.to_string(), manifest: found))),
+            Err(of) => Err(f"{path}:{of.line}: {of.text}".to_string()),
+        },
+        Err(IoError.NotFound) => Ok(None),
+        Err(_) => Err(f"cannot read `{path}`".to_string()),
+    }
 }
 
 // The modules in a folder of `src` and in those inside of it. `name` is that of the folder in `use` lines, with a `.` at the end.
@@ -63,11 +74,11 @@ fn is_in_name(byte: u8) -> bool {
     (byte >= 48 && byte <= 57) || (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122) || byte == 95
 }
 
-fn is_absolute(path: Str) -> bool { path.starts_with("/") || path.starts_with("\\") || path.contains(":") }
+pub fn is_absolute(path: Str) -> bool { path.starts_with("/") || path.starts_with("\\") || path.contains(":") }
 
 // Gives a command without a file those of the project.
 pub fn enter[S: System + Sync](os: S, io: BlockingIo, own: Str, inout o: Options) -> Result[(), String] {
-    let found = match find(os, io, own)? {
+    let found = match find(os, io, own, "")? {
         Some(found) => found,
         None => return Err(f"missing input `.ks` file, and no `{FILE}` is in this folder or above it".to_string()),
     }
@@ -76,6 +87,7 @@ pub fn enter[S: System + Sync](os: S, io: BlockingIo, own: Str, inout o: Options
     let (has_main, has_lib) = (is_there("main.ks"), is_there("lib.ks"))
     let name = found.manifest.name.clone()
     if !has_main && !has_lib { return Err(f"the package `{name}` needs a `{src}/main.ks` for a program, or a `{src}/lib.ks` for a library".to_string()) }
+    o.packages = packages.find(os, io, own, found.clone(), f"{src}/".to_string().as_str())?
     // `main` is only a start in the first module.
     let first = if has_main { "main" } else { "lib" }
     o.file = f"{src}/{first}.ks".to_string()
@@ -94,6 +106,18 @@ pub fn enter[S: System + Sync](os: S, io: BlockingIo, own: Str, inout o: Options
         o.tests_all = true
     }
     for dir in found.manifest.dirs { o.dirs.push(if is_absolute(dir.as_str()) { dir.clone() } else { f"{found.folder}{dir}".to_string() }) }
+    Ok(())
+}
+
+// Gives a command with a file the dependencies of the project around that file.
+pub fn enter_file[S: System + Sync](os: S, io: BlockingIo, own: Str, inout o: Options) -> Result[(), String] {
+    var end = 0usize
+    for (i, byte) in o.file.as_bytes().iter().enumerate() { if byte == 47 || byte == 92 { end = i + 1 } }
+    let folder = o.file.as_str()[checked ..end].to_string()
+    match find(os, io, own, folder.as_str())? {
+        Some(found) => { o.packages = packages.find(os, io, own, move found, folder.as_str())? }
+        None => {}
+    }
     Ok(())
 }
 

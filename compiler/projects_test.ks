@@ -48,7 +48,9 @@ fn says_what_is_wrong_and_where() {
         ("[link]\n\n[package]\n", "3: `[package]` needs a `name`"),
         ("[package]\nname = \"app\"\nksc = \"0.10.0\"\n", "3: this package needs ksc 0.10.0 or later, and this is ksc 0.2.0"),
         ("[package]\nname = \"app\"\nksc = \"1\"\n", "3: `1` is no version: it has three numbers, as `0.1.0`"),
-        ("[package]\nname = \"app\"\n[dependencies]\njson = \"x\"\n", "4: this version of ksc has no dependencies yet"),
+        ("[package]\nname = \"app\"\n[dependencies]\njson = \"github.com/a/json@1.0.0\"\n", "4: this version of ksc cannot fetch packages yet: a dependency is a folder, as `../shapes`"),
+        ("[package]\nname = \"app\"\n[dependencies]\nJson = \"../json\"\n", "4: `Json` cannot be the name of a package: use letters in lower case, digits and `_`, with a letter first"),
+        ("[package]\nname = \"app\"\n[dependencies]\njson = \"\"\n", "4: `json` needs a folder, as `../shapes`"),
     ][..] {
         let found = wrong_in(of.0)
         if found.as_str() != of.1 { BlockingIo.new().println(f"{of.0}\n{found}\nand not\n{of.1}") }

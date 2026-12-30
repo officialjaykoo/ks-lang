@@ -55,16 +55,16 @@ fn picked(of: Shown, takes_unsure: bool) -> Option[Fix] {
 }
 
 // Takes a fix for each error that has one, in the order of the errors, except where it overlaps one before it. Gives how many, and the files.
-fn collect(errors: List[Shown], takes_unsure: bool) -> (usize, List[Changed]) {
+fn collect(errors: List[Shown], o: Options) -> (usize, List[Changed]) {
     var (count, files) = (0usize, List[Changed].new())
     for of in errors {
-        // An error in std has no file to change.
-        if of.is_std { continue }
+        // An error in std or in another package has no file to change.
+        if of.is_std || o.packages.iter().skip(1).any(fn(other) => of.path.starts_with(other.folder.as_str())) { continue }
         let src = match of.src {
             Some(src) => src.clone(),
             None => continue,
         }
-        let fix = match picked(of, takes_unsure) {
+        let fix = match picked(of, o.takes_unsure) {
             Some(fix) => fix,
             None => continue,
         }
@@ -124,7 +124,7 @@ pub fn fix[S: System + Sync](os: S, io: BlockingIo, o: Options) -> Result[(), St
         errors = commands.errors_of(os, io, o, now)
         if round == rounds { break }
         round += 1
-        let (count, files) = collect(errors, o.takes_unsure)
+        let (count, files) = collect(errors, o)
         var is_changed = false
         for of in files {
             match edited(of.src.as_str(), of.edits) {

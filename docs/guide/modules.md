@@ -42,4 +42,20 @@ fn test_modules() {
 }
 ```
 
-<!-- also: use, pub, import, module, package -->
+## Projects
+
+`ksc new app` makes a folder with `ks.toml` and `src/main.ks`, and `ksc new shapes --lib` one with `src/lib.ks`. In such a folder `ksc build`, `run`, `test`, `check` and `fix` need no file. The program is `build/app`.
+
+A project can use other packages, which are folders for now:
+
+```toml
+[package]
+name = "app"
+
+[dependencies]
+shapes = "../shapes"
+```
+
+Then `use shapes` is `../shapes/src/lib.ks`, and `use shapes.round.Circle` is `Circle` in `../shapes/src/round.ks`. Only what is `pub` can be used, and nothing from a folder `internal`. A method that another package gives to a type of std is not there for you: only its own types and traits bring methods.
+
+<!-- also: use, pub, import, module, package, project, ks.toml, dependency, internal -->

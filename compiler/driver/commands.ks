@@ -85,8 +85,8 @@ fn check_with[S: System + Sync](os: S, io: BlockingIo, o: Options, changed: Map[
     let own = OwnFiles.load()
     var all = Names.new()
     let std = std_files.parsed(made_for(os, o).platform().system, &all, fn(name: Str) -> String => own.find(f"std/{name}".to_string().as_str()).unwrap())
-    var before = loader.Program(modules: List.new(), errors: List.new())
-    let s = Sources(std: std, program: loader.load_with(io, o.file.as_str(), o.others, changed, &before, &all).0)
+    var before = loader.Program(modules: List.new(), packages: List.new(), errors: List.new())
+    let s = Sources(std: std, program: loader.load_with(io, o.file.as_str(), o.packages, o.others, changed, &before, &all).0)
     if !s.program.errors.is_empty() {
         for of in s.program.errors {
             var text = String.new()

@@ -1,0 +1,267 @@
+//! Several packages in one program, with folders as dependencies. Only the compiler in KS has them, so with the one in Rust these tests do
+//! nothing.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn ksc(folder: &Path, args: &[&str]) -> (bool, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_ksc")).args(args).current_dir(folder).env("NO_COLOR", "1").output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+    (out.status.success(), text.replace("\r\n", "\n"))
+}
+
+/// An empty folder, or nothing if this compiler has no projects.
+fn folder(name: &str) -> Option<PathBuf> {
+    let made = std::env::temp_dir().join(format!("ks_packages_{name}"));
+    let _ = std::fs::remove_dir_all(&made);
+    std::fs::create_dir_all(&made).unwrap();
+    if ksc(&made, &["help"]).1.contains("ksc new") {
+        return Some(made);
+    }
+    eprintln!("skipped: this ksc has no projects");
+    None
+}
+
+fn write(folder: &Path, name: &str, text: &str) {
+    let path = folder.join(name);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, text).unwrap();
+}
+
+/// The `ks.toml` of a package that needs others, each in a folder with its name next to it.
+fn package(folder: &Path, name: &str, needs: &[&str]) {
+    let mut text = format!("[package]\nname = \"{name}\"\n\n[dependencies]\n");
+    for other in needs {
+        text += &format!("{other} = \"../{other}\"\n");
+    }
+    write(folder, &format!("{name}/ks.toml"), &text);
+}
+
+fn right(folder: &Path, args: &[&str]) -> String {
+    let (is_right, text) = ksc(folder, args);
+    assert!(is_right, "ksc {args:?}: {text}");
+    text
+}
+
+fn wrong(folder: &Path, args: &[&str], why: &[&str]) {
+    let (is_right, text) = ksc(folder, args);
+    assert!(!is_right, "ksc {args:?}: {text}");
+    for part in why {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+}
+
+const PRINT: &str = "    let io = BlockingIo.new()\n";
+
+#[test]
+fn modules_of_a_package() {
+    let Some(tmp) = folder("modules") else { return };
+    package(&tmp, "json", &[]);
+    write(&tmp, "json/src/lib.ks", "use value\n\npub fn parse(x: i64) -> value.Json { value.Json(x: x) }\n");
+    // `lib` is the same module as the package itself, and the file has a test that is not the program's.
+    write(&tmp, "json/src/value.ks", "use lib\n\npub type Json { pub x: i64 }\n\nimpl Json { pub fn again(self) -> Json { lib.parse(self.x + 1) } }\n\n@test\nfn own() { assert(false) }\n");
+    write(&tmp, "json/src/deep/mod.ks", "pub fn one() -> i64 { 1 }\n");
+    package(&tmp, "app", &["json"]);
+    // The program has a module `value` too.
+    write(&tmp, "app/src/value.ks", "pub fn two() -> i64 { 2 }\n");
+    let main = format!("use json\nuse json.parse\nuse json.value.Json\nuse json.deep\nuse value\n\nfn main() {{\n{PRINT}    let a: Json = parse(3)\n    let b = json.parse(a.again().x)\n    io.println(f\"{{b.x}} {{deep.one()}} {{value.two()}}\")\n}}\n\n@test\nfn is_right() {{ assert(json.parse(1).again().x == 2) }}\n");
+    write(&tmp, "app/src/main.ks", &main);
+    let app = tmp.join("app");
+    assert_eq!(right(&app, &["run"]), "4 1 2\n");
+    // Also with the file, from another folder.
+    assert_eq!(right(&tmp, &["run", "app/src/main.ks"]), "4 1 2\n");
+    assert!(right(&app, &["test"]).contains(" 1 passed"));
+    right(&app, &["check"]);
+    wrong(&tmp.join("json"), &["test"], &["value.own"]);
+
+    // Types in errors have the package in front of them.
+    write(&app, "src/main.ks", "use json\n\nfn main() { let x: i64 = json.parse(1) }\n");
+    wrong(&app, &["check"], &["json.value.Json"]);
+    write(&app, "src/main.ks", "use json.nope.x\n\nfn main() {}\n");
+    wrong(&app, &["check"], &["E0020", "cannot find module `json.nope.x`"]);
+    std::fs::remove_file(tmp.join("json/src/lib.ks")).unwrap();
+    write(&app, "src/main.ks", "use json\n\nfn main() {}\n");
+    wrong(&app, &["check"], &["E0020", "the package has no `../json/src/lib.ks`"]);
+}
+
+#[test]
+fn a_dependency_of_a_dependency() {
+    let Some(tmp) = folder("inner") else { return };
+    package(&tmp, "base", &[]);
+    write(&tmp, "base/src/lib.ks", "pub type Point { pub x: i64 }\n\nimpl Point { pub fn double(self) -> i64 { self.x * 2 } }\n\npub trait Area { fn area(self) -> i64 }\n\nimpl Area for Point { fn area(self) -> i64 { self.x * 100 } }\n");
+    package(&tmp, "shapes", &["base"]);
+    write(&tmp, "shapes/src/lib.ks", "use base\nuse base.Area\n\npub fn make() -> base.Point { base.Point(x: 4) }\n\npub fn area(p: base.Point) -> i64 { p.area() }\n");
+    package(&tmp, "app", &["shapes"]);
+    let app = tmp.join("app");
+    // The type is not named, but its own methods are there.
+    write(&app, "src/main.ks", &format!("use shapes\n\nfn main() {{\n{PRINT}    let p = shapes.make()\n    io.println(f\"{{p.double()}} {{shapes.area(p)}}\")\n}}\n"));
+    assert_eq!(right(&app, &["run"]), "8 400\n");
+    // The package itself has no name here, and a method of its traits is not seen.
+    write(&app, "src/main.ks", "use base\n\nfn main() {}\n");
+    wrong(&app, &["check"], &["E0020", "cannot find module `base`"]);
+    write(&app, "src/main.ks", "use shapes\n\nfn main() { let _ = shapes.make().area() }\n");
+    wrong(&app, &["check"], &["E0004", "unknown method `.area()`"]);
+
+    // It is the same package if the program names it too, whatever the way to its folder is, and also under another name.
+    write(&app, "ks.toml", "[package]\nname = \"app\"\n[dependencies]\nshapes = \"../shapes\"\nground = \"./../app/../base/\"\n");
+    write(&app, "src/main.ks", &format!("use shapes\nuse ground\n\nfn main() {{\n{PRINT}    let p: ground.Point = shapes.make()\n    io.println(f\"{{p.area()}}\")\n}}\n"));
+    assert_eq!(right(&app, &["run"]), "400\n");
+}
+
+#[test]
+fn what_is_wrong_with_dependencies() {
+    let Some(tmp) = folder("wrong") else { return };
+    let app = tmp.join("app");
+    package(&tmp, "app", &["json"]);
+    write(&app, "src/main.ks", "fn main() {}\n");
+    wrong(&app, &["check"], &["ks.toml:5: the folder `../json` of `json` has no `ks.toml`"]);
+    package(&tmp, "json", &[]);
+    write(&tmp, "json/src/lib.ks", "pub fn one() -> i64 { 1 }\n");
+    right(&app, &["check"]);
+
+    // A name that is both.
+    write(&app, "src/json.ks", "");
+    wrong(&app, &["build"], &["ks.toml:5: `json` is a dependency, and also `src/json.ks`"]);
+    std::fs::remove_file(app.join("src/json.ks")).unwrap();
+    write(&app, "src/json/a.ks", "");
+    wrong(&app, &["build"], &["`json` is a dependency, and also `src/json`"]);
+    std::fs::remove_dir_all(app.join("src/json")).unwrap();
+
+    // Circles.
+    package(&tmp, "json", &["text"]);
+    package(&tmp, "text", &["json"]);
+    write(&tmp, "text/src/lib.ks", "");
+    wrong(&app, &["check"], &["packages need each other in a circle: `json` -> `text` -> `json`"]);
+    package(&tmp, "json", &["app"]);
+    wrong(&app, &["check"], &["`app` -> `json` -> `app`"]);
+
+    write(&app, "ks.toml", "[package]\nname = \"app\"\n[dependencies]\njson = \"github.com/a/json@1.0.0\"\n");
+    wrong(&app, &["check"], &["ks.toml:4: ", "cannot fetch packages yet"]);
+    write(&app, "ks.toml", "[package]\nname = \"app\"\n[dependencies]\nstd = \"../json\"\n");
+    wrong(&app, &["check"], &["ks.toml:4: `std` cannot be the name of a package"]);
+}
+
+#[test]
+fn a_folder_that_is_internal() {
+    let Some(tmp) = folder("internal") else { return };
+    package(&tmp, "json", &[]);
+    write(&tmp, "json/src/lib.ks", "use internal.deep.scan\n\npub fn one() -> scan.One { scan.one() }\n");
+    write(&tmp, "json/src/internal/deep/scan.ks", "pub type One { pub x: i64 }\n\npub fn one() -> One { One(x: 1) }\n");
+    write(&tmp, "json/src/internal/mod.ks", "pub fn two() -> i64 { 2 }\n");
+    package(&tmp, "app", &["json"]);
+    let app = tmp.join("app");
+    // Its own folder with this name is no matter, and neither is a value of such a type.
+    write(&app, "src/internal/own.ks", "pub fn three() -> i64 { 3 }\n");
+    write(&app, "src/main.ks", &format!("use json\nuse internal.own\n\nfn main() {{\n{PRINT}    io.println(f\"{{json.one().x}} {{own.three()}}\")\n}}\n"));
+    assert_eq!(right(&app, &["run"]), "1 3\n");
+    for line in ["json.internal.deep.scan", "json.internal.deep.scan.one", "json.internal", "json.internal.two"] {
+        write(&app, "src/main.ks", &format!("use {line}\n\nfn main() {{}}\n"));
+        wrong(&app, &["check"], &["E0021", "is in a folder `internal`: only the package `json` can use it"]);
+    }
+}
+
+#[test]
+fn methods_of_packages_that_do_not_know_each_other() {
+    let Some(tmp) = folder("methods") else { return };
+    for (name, number) in [("one", 1), ("two", 2)] {
+        package(&tmp, name, &[]);
+        write(&tmp, &format!("{name}/src/lib.ks"), &format!("pub trait Tell {{ fn tell(self) -> i64 }}\n\nimpl Tell for i64 {{ fn tell(self) -> i64 {{ self * 10 + {number} }} }}\n\nimpl String {{ pub fn shout(self) -> i64 {{ {number} }} }}\n\npub fn all(x: i64) -> i64 {{ x.tell() * 10 + \"a\".to_string().shout() }}\n\npub fn told[T: Tell](x: T) -> i64 {{ x.tell() }}\n"));
+    }
+    package(&tmp, "app", &["one", "two"]);
+    let app = tmp.join("app");
+    // Each sees its own, also those of a foreign type, and the program its own first.
+    let text = format!("use one\nuse two\n\nimpl String {{ pub fn shout(self) -> i64 {{ 3 }} }}\n\nfn main() {{\n{PRINT}    let own = \"a\".to_string().shout()\n    io.println(f\"{{one.all(5)}} {{two.all(5)}} {{one.told(6)}} {{two.told(6)}} {{own}}\")\n}}\n");
+    write(&app, "src/main.ks", &text);
+    assert_eq!(right(&app, &["run"]), "511 522 61 62 3\n");
+
+    // Both are needed, so only a call here is ambiguous.
+    write(&app, "src/main.ks", "use one\nuse two\n\nfn main() { let _ = 5i64.tell() }\n");
+    wrong(&app, &["check"], &["E0006", "ambiguous trait method `tell`"]);
+    write(&app, "src/main.ks", "use one\nuse two\n\ntrait Mine { fn tell(self) -> i64 }\nimpl Mine for i64 { fn tell(self) -> i64 { 7 } }\n\nfn main() { assert(5i64.tell() == 7) }\n");
+    right(&app, &["run"]);
+    // A method that another package gave to a type of std.
+    write(&app, "src/main.ks", "use one\n\nfn main() { let _ = \"a\".to_string().shout() }\n");
+    wrong(&app, &["check"], &["E0004", "unknown method `.shout()`"]);
+    // Two of the same package are as they were.
+    write(&app, "src/main.ks", "use other\n\nimpl String { pub fn shout(self) -> i64 { 3 } }\n\nfn main() {}\n");
+    write(&app, "src/other.ks", "impl String { pub fn shout(self) -> i64 { 4 } }\n");
+    wrong(&app, &["check"], &["E0007", "duplicate method `shout`"]);
+}
+
+#[test]
+fn a_foreign_type_and_its_new_methods() {
+    let Some(tmp) = folder("types") else { return };
+    package(&tmp, "shapes", &[]);
+    write(&tmp, "shapes/src/lib.ks", "pub type Box2 { pub x: i64 }\n\nimpl Box2 {\n    pub fn area(self) -> i64 { 1 }\n    pub fn width(self) -> i64 { 2 }\n    pub fn height(self) -> i64 { 3 }\n    fn hidden(self) -> i64 { 4 }\n}\n");
+    package(&tmp, "app", &["shapes"]);
+    let app = tmp.join("app");
+    // What the program itself says comes before what the package has, or gets later: a method and a trait.
+    write(&app, "src/main.ks", &format!("use shapes.Box2\n\nimpl Box2 {{ pub fn area(self) -> i64 {{ 10 }} }}\n\ntrait Wide {{ fn width(self) -> i64 }}\n\nimpl Wide for Box2 {{ fn width(self) -> i64 {{ 20 }} }}\n\nfn main() {{\n{PRINT}    let b = Box2(x: 1)\n    io.println(f\"{{b.area()}} {{b.width()}} {{b.height()}}\")\n}}\n"));
+    assert_eq!(right(&app, &["run"]), "10 20 3\n");
+    write(&app, "src/main.ks", "use shapes.Box2\n\nfn main() { let _ = Box2(x: 1).hidden() }\n");
+    wrong(&app, &["check"], &["E0021", "method `hidden` on `Box2` in module `shapes` is private"]);
+}
+
+#[test]
+fn associated_types_of_two_packages() {
+    let Some(tmp) = folder("assoc") else { return };
+    package(&tmp, "base", &[]);
+    write(&tmp, "base/src/lib.ks", "pub trait Maker {\n    type Out\n    fn make(self) -> Self.Out\n}\n\npub fn made[T: Maker](x: T) -> T.Out { x.make() }\n");
+    package(&tmp, "app", &["base"]);
+    let app = tmp.join("app");
+    // The program's own trait has an `Out` for the type too.
+    write(&app, "src/main.ks", &format!("use base\nuse base.Maker\n\ntype P {{ x: i64 }}\n\nimpl Maker for P {{\n    type Out = i64\n    fn make(self) -> i64 {{ self.x }}\n}}\n\ntrait Other {{ type Out }}\n\nimpl Other for P {{ type Out = bool }}\n\nfn main() {{\n{PRINT}    let y: i64 = base.made(P(x: 5))\n    io.println(f\"{{y}}\")\n}}\n"));
+    assert_eq!(right(&app, &["run"]), "5\n");
+}
+
+#[test]
+fn the_orphan_rule() {
+    let Some(tmp) = folder("orphan") else { return };
+    package(&tmp, "one", &[]);
+    write(&tmp, "one/src/lib.ks", "pub trait Tell { fn tell(self) -> i64 }\n\npub type P { pub x: i64 }\n");
+    package(&tmp, "app", &["one"]);
+    let app = tmp.join("app");
+    for text in ["impl Tell for f64 { fn tell(self) -> i64 { 1 } }", "impl Tell for P { fn tell(self) -> i64 { 1 } }", "impl Clone for P { fn clone(self) -> P { P(x: 1) } }"] {
+        write(&app, "src/main.ks", &format!("use one.Tell\nuse one.P\n\n{text}\n\nfn main() {{}}\n"));
+        wrong(&app, &["check"], &["E0018"]);
+    }
+    write(&app, "src/main.ks", "use one.Tell\nuse one.P\n\ntype Q { x: i64 }\n\nimpl Tell for Q { fn tell(self) -> i64 { self.x } }\n\ntrait Own { fn own(self) -> i64 }\n\nimpl Own for P { fn own(self) -> i64 { self.x } }\n\nfn main() { assert(Q(x: 1).tell() + P(x: 2).own() == 3) }\n");
+    right(&app, &["run"]);
+}
+
+#[test]
+fn functions_of_c() {
+    let Some(tmp) = folder("c") else { return };
+    package(&tmp, "one", &[]);
+    write(&tmp, "one/src/lib.ks", "@c\npub type Handle { x: i32 }\n\nextern \"C\" fn labs(x: i64) -> i64\nextern \"C\" fn getenv(name: *Handle) -> *Handle\nextern \"C\" fn ks_small(x: i8) -> i32\n\n// SAFETY: it only looks at the number.\npub fn size(x: i64) -> i64 { unsafe { labs(x) } }\n\n@export(\"ks_same\")\npub fn a() -> i32 { 1 }\n");
+    package(&tmp, "app", &["one"]);
+    let app = tmp.join("app");
+    write(&app, "src/main.ks", &format!("use one\n\nextern \"C\" fn getenv(name: *u8) -> *u8\nextern \"C\" fn labs(x: i64) -> i64\n\nfn main() {{\n{PRINT}    // SAFETY: the text ends with a 0.\n    let is_there = unsafe {{ !getenv(\"PATH\\0\".as_ptr()).is_null() }}\n    io.println(f\"{{one.size(-3)}} {{is_there}}\")\n}}\n"));
+    assert_eq!(right(&app, &["run"]), "3 true\n");
+    // Not the same for C.
+    write(&app, "src/main.ks", "use one\n\nextern \"C\" fn labs(x: i32) -> i64\n\nfn main() {}\n");
+    wrong(&app, &["check"], &["E0038", "labs"]);
+    write(&app, "src/main.ks", "use one\n\nextern \"C\" fn ks_small(x: u8) -> i32\n\nfn main() {}\n");
+    wrong(&app, &["check"], &["E0038", "ks_small"]);
+    // In one package they have to be equal, also if another one comes first.
+    write(&app, "src/main.ks", "use one\nuse other\n\nextern \"C\" fn getenv(name: *u8) -> *u8\n\nfn main() {}\n");
+    write(&app, "src/other.ks", "extern \"C\" fn getenv(name: *i8) -> *i8\n");
+    wrong(&app, &["check"], &["E0038", "getenv"]);
+
+    write(&app, "src/main.ks", "use one\n\n@export(\"ks_same\")\npub fn b() -> i32 { 2 }\n\nfn main() {}\n");
+    wrong(&app, &["check"], &["E0007", "duplicate `@export(\"ks_same\")`: `b` in module `main` has it too"]);
+}
+
+#[test]
+fn fix_leaves_other_packages_alone() {
+    let Some(tmp) = folder("fix") else { return };
+    package(&tmp, "json", &[]);
+    let text = "pub fn f() -> i64\n{\n    1\n}\n";
+    write(&tmp, "json/src/lib.ks", text);
+    package(&tmp, "app", &["json"]);
+    let app = tmp.join("app");
+    write(&app, "src/main.ks", "use json\n\nfn main()\n{\n}\n");
+    wrong(&app, &["fix"], &["../json/src/lib.ks"]);
+    assert_eq!(std::fs::read_to_string(tmp.join("json/src/lib.ks")).unwrap(), text);
+    assert!(std::fs::read_to_string(app.join("src/main.ks")).unwrap().contains("fn main() {"));
+}

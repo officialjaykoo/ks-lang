@@ -5,6 +5,7 @@ use check.c_calls
 use check.abilities.is_view
 use check.attributes.argument
 use check.bounds
+use check.decls
 use check.decls.STD
 use check.head_errors.ErrorKind
 use check.heads.Fail
@@ -252,13 +253,14 @@ impl Heads {
         Ok(NONE)
     }
 
-    // The associated type of a known type, from the impl that gives it, or `NONE`. Traits of the program come first, and std
-    // knows only its own. Of several, it is that of the first impl.
+    // The associated type of a known type, from the impl that gives it, or `NONE`. Traits of the package come first, then
+    // those of packages that it needs, of std, and of others, as a head of another package can mean them. Std knows only its own. Of several, it
+    // is that of the first impl.
     pub fn assoc_type_of(inout self, s: Sources, at: Place, id: u32, of: u32, name: u32) -> Result[u32, Fail] {
         let (module, is_form) = (at.module, at.is_form)
         let item = self.pool.item(of)
         let head = impls.head_of(item, if item.kind == Kind.Tuple { self.pool.list(item).len() } else { 0 })
-        var (found, is_std) = (NONE, true)
+        var (found, nearest) = (NONE, decls.FAR)
         var link = if head == NONE { NONE } else { self.impls.first_of_traits(name) }
         while link != NONE {
             let row = self.decls.rows[checked self.impls.row(link).to_usize()]
@@ -266,10 +268,10 @@ impl Heads {
             if row.kind != NodeKind.AssocType { continue }
             let imp = self.impls.of_trait(row.owner, head)
             if imp == NONE { continue }
-            let of_std = self.decls.module(row) == STD
-            if (module == STD && !of_std) || (found != NONE && (of_std && !is_std || (of_std == is_std && imp > found))) { continue }
+            let distance = self.decls.distance(module, self.decls.module(row))
+            if (module == STD && distance == decls.FAR) || (found != NONE && (distance > nearest || (distance == nearest && imp > found))) { continue }
             found = imp
-            is_std = of_std
+            nearest = distance
         }
         if found == NONE { return Ok(NONE) }
         let member = self.assoc_of(found, name)

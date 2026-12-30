@@ -262,7 +262,7 @@ fn types_back(io: Io, list: Str) {
     let text = io.read_file(list).unwrap()
     var all = Names.new()
     let std = load_std(io, &all)
-    let program = loader.Program(modules: List.new(), errors: List.new())
+    let program = loader.Program(modules: List.new(), packages: List.new(), errors: List.new())
     var reader = Reader.new(Heads.new(decls.enter(std, program)), move all)
     var ids = List[u32].new()
     var buf = String.new()
@@ -492,7 +492,7 @@ fn lists_back(io: Io, what: Listed, pack: Str, list: Str) {
     for input in read_files(io, pack).unwrap().into_iter() { let _ = texts.insert(input.0.clone(), input.1.clone()) }
     var all = Names.new()
     let std = load_std(io, &all)
-    let none = loader.Program(modules: List.new(), errors: List.new())
+    let none = loader.Program(modules: List.new(), packages: List.new(), errors: List.new())
     var reader = Reader.new(Heads.new(decls.enter(std, none)), move all)
     var sources = Sources(std: std, program: none)
     var methods = Map[String, u32].new()
@@ -580,7 +580,7 @@ fn push_checked(inout reader: Reader, inout made: Checked, s: Sources, inout buf
 fn check_edits(io: Io, inputs: List[(String, String)]) {
     var all = Names.new()
     let std = load_std(io, &all)
-    let none = loader.Program(modules: List.new(), errors: List.new())
+    let none = loader.Program(modules: List.new(), packages: List.new(), errors: List.new())
     var reader = Reader.new(Heads.new(decls.enter(std, none)), Names.new())
     var sources = Sources(std: std, program: none)
     var last = Option[Checked].None
@@ -597,7 +597,7 @@ fn check_edits(io: Io, inputs: List[(String, String)]) {
         }
         var changed = Map[String, String].new()
         let _ = changed.insert(input.0.as_str()[checked start + 1..].to_string(), input.1.clone())
-        var before = loader.Program(modules: List.new(), errors: List.new())
+        var before = loader.Program(modules: List.new(), packages: List.new(), errors: List.new())
         swap(&before, &sources.program)
         let t0 = io.now()
         let (next, taken) = loader.load_again(io, input.0.as_str()[checked ..start], changed, &before, &all)
@@ -653,7 +653,7 @@ fn time_std(io: Io) {
     let start = io.now()
     let std = load_std(io, &all)
     let read = io.now()
-    let program = loader.Program(modules: List.new(), errors: List.new())
+    let program = loader.Program(modules: List.new(), packages: List.new(), errors: List.new())
     let found = decls.enter(std, program)
     let end = io.now()
     io.println(f"{std.len()} files, {found.rows.len()} rows; read {read.since(start).as_nanos() / 1000} us, enter {end.since(read).as_nanos() / 1000} us")
@@ -698,7 +698,7 @@ fn main() {
     var all = Names.new()
     let std = load_std(io, &all)
     var buf = String.new()
-    var sources = Sources(std: std, program: loader.Program(modules: List.new(), errors: List.new()))
+    var sources = Sources(std: std, program: loader.Program(modules: List.new(), packages: List.new(), errors: List.new()))
     var reader = Reader.new(Heads.new(decls.enter(sources.std, sources.program)), Names.new())
     for input in inputs {
         buf.clear()

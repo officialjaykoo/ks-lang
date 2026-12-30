@@ -94,6 +94,8 @@ pub enum ErrorKind {
     ExportMarks,
     // The C function `name` is known with other types: from the row `other`, or as `RUNTIME[ty]`.
     CNames,
+    // `other` is the function that has the name for C before it.
+    TwoExports,
     CRuntime,
 }
 
@@ -585,6 +587,12 @@ impl Heads {
                 code = Code.E0038
                 self.push_conflict(e, s, all, &text)
                 hint.push_str(c_calls.CONFLICT)
+            }
+            ErrorKind.TwoExports => {
+                code = Code.E0007
+                let module = s.program.modules[checked self.decls.module(self.decls.rows[checked e.other.to_usize()]).to_usize() - 1].name.as_str()
+                text.write_format(f"duplicate `@export(\"{self.export_name(s, e.row, all)}\")`: `{all.name(self.decls.rows[checked e.other.to_usize()].name)}` in module `{module}` has it too")
+                hint.push_str("a program has each name for C once: change one of them")
             }
             ErrorKind.CRuntime => {
                 code = Code.E0038

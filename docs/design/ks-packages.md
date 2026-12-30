@@ -1,6 +1,6 @@
 # Packages and projects
 
-How `ks.toml`, `ksc add` and builds of a project folder work. Job 1 of [the jobs](#jobs) is built: projects without dependencies. The rest is not. Decided before (`docs/DECISIONS.md`): packages are GitHub repositories with version tags, `ksc add` fetches them, there is no registry, and one impl for each (trait, type) with the orphan rule by package. The new rules of the language are under [Decided by J](#decided-by-j).
+How `ks.toml`, `ksc add` and builds of a project folder work. Jobs 1 and 2 of [the jobs](#jobs) are built: projects, and folders as dependencies. Fetching is not. Decided before (`docs/DECISIONS.md`): packages are GitHub repositories with version tags, `ksc add` fetches them, there is no registry, and one impl for each (trait, type) with the orphan rule by package. The new rules of the language are under [Decided by J](#decided-by-j).
 
 All of it is in `compiler/` only. `compiler/` and std are not packages, so the Rust compiler never meets one. `ksc build file.ks` outside of a project stays as it is.
 
@@ -99,17 +99,17 @@ The list of hashes stays beside the fetched files. Each build hashes the files o
 
 ## One package must not break another
 
-Tried with the compiler of today, where two modules stand for two packages that do not know each other:
+What two modules of one package get, and what two packages get:
 
-| Two packages have | Today | Needed |
+| Both have | Modules | Packages |
 |---|---|---|
 | Traits with the same method, both for `i64` | E0006, even inside the package that only knows its own | A call sees the traits of its package, of its direct dependencies and of std |
 | `impl String { pub fn shout }` | E0007 | Such a method on a foreign type is seen only in its own package |
-| An impl of a foreign trait for a foreign type | Accepted, only std counts as foreign | E0018, by package, as decided |
+| An impl of a foreign trait for a foreign type | Accepted, only std counts as foreign | E0018 |
 | `extern "C"` for one C function with other types | E0038 | Between packages only what the C ABI sees has to agree, so `*u8` and `*Handle` do |
-| `@export` of the same name | An error of LLVM | An error of `ksc` with both places. It cannot be allowed |
+| `@export` of the same name | E0007 | E0007, with the module of the other one. It cannot be allowed |
 
-With several candidates the order is: own package, direct dependencies, std. Two direct dependencies with the same method on one type stay ambiguous, but only at a call that is made. The public methods of a type from the package that declares it are always seen, also if that package is no direct dependency.
+With several candidates the order is: own package, direct dependencies, std, and in each of them the methods of the type before those of traits. So a new method in a dependency changes no call, as with std. Two direct dependencies with the same method on one type stay ambiguous, but only at a call that is made. The public methods of a type from the package that declares it are always seen, also if that package is no direct dependency.
 
 By the orphan rule only the package of the trait or that of the type can have the impl. As there are no circles, only one of them can know the other, so two packages can never both have it.
 
@@ -120,7 +120,9 @@ A package is source, not a compiled library. All packages of a program go into o
 - **Speed of programs:** the same as if all were one program, as it is one. Generic code, inlining and proofs cross packages with no work.
 - **Time to build:** each build checks all packages from source. `ksc check` of `compiler/` (74,000 lines) takes 0.3 s on a cloud machine with 4 cores, so nothing has to be kept between builds yet.
 - **Kept objects** need no change. Their key is the text of the LLVM module, so a new version of a package makes only the modules again whose code changes.
-- **Changes:** `Module` in `parse/loader.ks` gets the number of its package, and names of modules are looked up by package. `lookup.find` and `lookup.own` rank by package where they rank by module, and `coherence.ks` compares packages where it now asks for `STD`. In a generic body the bounds decide already.
+- **Where it is:** `driver/packages.ks` finds the packages of a program. `Module` in `parse/loader.ks` has the number of its package, and names of modules are looked up by package. `Decls.distance` says how far two modules are from each other (own package, needed, std, not seen); `check/lookup.ks` ranks by it, and `coherence.ks` has the orphan rule with it. In a generic body the bounds decide.
+- **Names in errors:** a direct dependency is called as in the `ks.toml` of the project, another one as in its own, with a number behind it if the name is taken. Names in the program for LLVM do not depend on it.
+- **A folder is one package,** whatever the way to it is, but links in the file system are not followed.
 
 **C libraries.** `@link("sqlite3")` stands next to the `extern "C"` functions and already comes with the source, so `ks.toml` has no second list. Only the folders to look in are a matter of the machine: `-L`, or `[link] dirs` of the project that is built. A dependency with that table is accepted, but its folders are not used. If linking fails, the error names the packages with a `@link`. Compiling C files is not in the first version.
 
@@ -146,7 +148,7 @@ A package is source, not a compiled library. All packages of a program go into o
 
 ## Decided by J
 
-On 2026-12-30, each a new rule that goes into SPEC when it is built (job 2):
+On 2026-12-30; the rules are in SPEC §2:
 
 1. **The first name of a `use` line may be a dependency:** `use json.value.Json`. A file or folder in `src` with that name too is an error.
 2. **The folder `internal` hides modules** from other packages. There is no `pub(package)`.

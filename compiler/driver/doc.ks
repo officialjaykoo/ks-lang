@@ -291,7 +291,7 @@ impl Docs {
     fn load(own: OwnFiles, system: Str) -> Docs {
         var all = Names.new()
         let std = std_files.parsed(system, &all, fn(name: Str) -> String => own.find(f"std/{name}".to_string().as_str()).unwrap())
-        var docs = Docs(topics: List.new(), entries: List.new(), abouts: List.new(), examples: List.new(), decls: decls.enter(std, Program(modules: List.new(), errors: List.new())), all: all, paths: Map.new(), pages: List.new())
+        var docs = Docs(topics: List.new(), entries: List.new(), abouts: List.new(), examples: List.new(), decls: decls.enter(std, Program(modules: List.new(), packages: List.new(), errors: List.new())), all: all, paths: Map.new(), pages: List.new())
         for file in own.files { if file.name.starts_with("errors/") { docs.pages.push(file.name.clone()) } }
         for file in own.files {
             let name = match file.name.strip_prefix("guide/") {

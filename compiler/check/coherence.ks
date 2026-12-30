@@ -325,7 +325,8 @@ impl Coherence {
             while link != NONE {
                 let other = h.decls.rows[checked h.impls.row(link).to_usize()]
                 let of = h.decls.module(other)
-                if of == module || (of != STD && other.flags & m.flags & decls.PUB != 0) {
+                // For a foreign type, each package has its own.
+                if of == module || (h.decls.distance(module, of) == decls.OWN && other.flags & m.flags & decls.PUB != 0) {
                     return self.fail_at(&h, imp, ErrorKind.TwoBlocks, m.name, member, root_of(h, s, member), NONE)
                 }
                 link = h.impls.next(link)
@@ -336,8 +337,9 @@ impl Coherence {
 
     fn check_of_trait(inout self, inout h: Heads, s: Sources, file: File, at: Spot, imp: Impl, end: u32, is_unsafe: bool) -> Result[(), Fail] {
         let of_module = h.decls.module(h.decls.rows[checked imp.of.to_usize()])
-        let is_foreign = !impls.is_row(imp.head) || h.decls.module(h.decls.rows[checked imp.head.to_usize()]) == STD
-        if of_module == STD && is_foreign { return self.fail(&h, imp, ErrorKind.Orphan, NONE) }
+        let module = h.decls.module(h.decls.rows[checked imp.id.to_usize()])
+        let is_foreign = !impls.is_row(imp.head) || h.decls.distance(module, h.decls.module(h.decls.rows[checked imp.head.to_usize()])) != decls.OWN
+        if is_foreign && h.decls.distance(module, of_module) != decls.OWN { return self.fail(&h, imp, ErrorKind.Orphan, NONE) }
         let lang = h.lang(s, imp.of).0
         if lang == names.COPY || lang == names.SIMD_ELEM { return self.fail(&h, imp, ErrorKind.BuiltIn, NONE) }
         let is_marker = lang == names.SENDABLE || lang == names.SYNC

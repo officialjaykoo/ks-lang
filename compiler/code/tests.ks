@@ -239,7 +239,7 @@ pub fn functions(w: Whole) -> List[u32] {
         let row = w.head(unit).row
         if u.body == NONE || u.inner != NONE || row == NONE { continue }
         let module = w.p.checked_program.heads.decls.module(w.p.checked_program.heads.decls.rows[checked row.to_usize()])
-        if module == STD || (module != ROOT && !w.options.tests_all) { continue }
+        if module == STD || (module != ROOT && (!w.options.tests_all || w.p.checked_program.heads.decls.package(module) != 0)) { continue }
         if u.item & form.INNER == 0 && w.p.checked_program.heads.has_attribute(w.s, row, names.TEST) { made.push((row, unit)) }
     }
     made.sort()

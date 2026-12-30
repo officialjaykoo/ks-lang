@@ -219,7 +219,7 @@ fn push_report(word: Str, of: (usize, Report), inout buf: String) {
 fn show_errors(io: Io, path: Str) {
     var all = Names.new()
     let std = load_std(io, &all)
-    var s = Sources(std: std, program: loader.Program(modules: List.new(), errors: List.new()))
+    var s = Sources(std: std, program: loader.Program(modules: List.new(), packages: List.new(), errors: List.new()))
     var middle = Middle.new()
     middle.keeps_meant = true
     var buf = String.new()
@@ -263,7 +263,7 @@ fn push_all(inout reader: Reader, inout all: Names, inout p: Program, s: Sources
 fn show_edits(io: Io, path: Str) {
     var all = Names.new()
     let std = load_std(io, &all)
-    var s = Sources(std: std, program: loader.Program(modules: List.new(), errors: List.new()))
+    var s = Sources(std: std, program: loader.Program(modules: List.new(), packages: List.new(), errors: List.new()))
     var reader = Reader.new(Heads.new(decls.enter(s.std, s.program)), Names.new())
     var last = Option[Checked].None
     var (middle, fresh) = (Middle.new(), Middle.new())
@@ -282,7 +282,7 @@ fn show_edits(io: Io, path: Str) {
         }
         var changed = Map[String, String].new()
         let _ = changed.insert(input.0.as_str()[checked start + 1..].to_string(), input.1.clone())
-        var before = loader.Program(modules: List.new(), errors: List.new())
+        var before = loader.Program(modules: List.new(), packages: List.new(), errors: List.new())
         swap(&before, &s.program)
         let (next, taken) = loader.load_again(io, input.0.as_str()[checked ..start], changed, &before, &all)
         s.program = next
@@ -339,7 +339,7 @@ fn part_of(line: Str, at: usize) -> Str {
 fn alter(io: Io, pack: Str) {
     var all = Names.new()
     let std = load_std(io, &all)
-    var s = Sources(std: std, program: loader.Program(modules: List.new(), errors: List.new()))
+    var s = Sources(std: std, program: loader.Program(modules: List.new(), packages: List.new(), errors: List.new()))
     var middle = Middle.new()
     var prover = Prover.new()
     var found = Alter.new()
@@ -376,7 +376,7 @@ fn main() {
     assert(args[1].as_str() == "lower" || args[1].as_str() == "peel")
     var all = Names.new()
     let std = load_std(io, &all)
-    var s = Sources(std: std, program: loader.Program(modules: List.new(), errors: List.new()))
+    var s = Sources(std: std, program: loader.Program(modules: List.new(), packages: List.new(), errors: List.new()))
     var reader = Reader.new(Heads.new(decls.enter(s.std, s.program)), Names.new())
     var (middle, alone) = (Middle.new(), Middle.new())
     middle.peels = args[1].as_str() == "peel"

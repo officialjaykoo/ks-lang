@@ -32,7 +32,7 @@ pub fn main_on[S: System + Sync](os: S, io: BlockingIo) {
 
 fn start[S: System + Sync](os: S, io: BlockingIo, command: Command, args: List[String]) -> Result[(), String] {
     var of = options.read(command, args)?
-    if of.file.is_empty() { project.enter(os, io, commands.VERSION, &of)? }
+    if of.file.is_empty() { project.enter(os, io, commands.VERSION, &of)? } else { project.enter_file(os, io, commands.VERSION, &of)? }
     match command {
         Command.Build => commands.build(os, io, of),
         Command.Run => commands.run(os, io, of),
