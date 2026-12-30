@@ -47,7 +47,7 @@ Paths in the text are those of the Rust compiler; the rules are the same in both
 - `condvar_and_channels.rs` — `Condvar` (`notify_one`/`notify_all`/`wait`) and bounded/unbounded MPMC channels (`channel[T](cap)`, `Sender[T]`, `Receiver[T]`, `send`/`recv`/`try_recv`/`close`, owned `String` transfer across threads).
 - `debug_info.rs` — `-g` / `-g1` DWARF/CodeView debug info metadata, line tables, and local variable declarations (including `Simd`/`Mask` vector types).
 - `diag_json.rs` — `--error-format=json` machine-readable diagnostics and structured fix suggestions.
-- `doc_examples.rs` — Extracts and compiles/runs every `ks` code block across all files in `docs/guide/` and `docs/guide/std/`.
+- `doc_examples.rs` — Extracts and compiles/runs every `ks` code block across all files in `docs/guide/` and `docs/guide/std/`. With the Rust compiler it fails: the guide shows iterator methods that only the KS compiler has.
 - `guide_reference.rs` — `docs/guide/std/` against the sources of std, `ksc doc` (every public name is found, lookups, suggestions, the start page, the topics that errors name), and the links of the guide.
 - `enums_methods_moves.rs` — `enum`/`match` exhaustiveness (including qualified variants and tuples), `impl`/methods (`self`/`inout self`/`move self`), move checking, and `ksc test`.
 - `error_pages.rs` — Verifies all pages of `docs/errors` and `docs/errors/README.md` match `diag.rs` and that every page's `bad`/`good` examples fail/pass with the exact code.
@@ -118,7 +118,7 @@ Paths in the text are those of the Rust compiler; the rules are the same in both
 - `stage4_imgproc.rs` — Stage 4.2 PPM (`P6`) image processing CLI (`examples/imgproc`), float literal suffixes (`f32`/`f64`), `BlockingIo.read_file_bytes`/`write_file_bytes`, `@soa` `Pixel`, `@fast_math` color filters, and 2D `vector for` `blur`/`sobel` SIMD IR.
 - `stage4_json.rs` — Stage 4.1 RFC 8259 flat-arena Tape JSON parser (`examples/json`), zero-copy string slices, UTF-16 surrogate unescaping, nesting depth limits, and direct state-machine jump IR.
 - `state_machine_jumps.rs` — MIR `state_machine` pass threading constant-state `loop { match state { ... } }` transitions directly to target arm blocks (zero central-switch back-edges).
-- `std_library.rs` — What std has for programs without a package, each part at its limits: math and `try_add` for numbers, `min` and `max` as proofs, `Option`, `Result`, `List`, `Map`, iterators.
+- `std_library.rs` — What std has for programs without a package, each part at its limits: math and `try_add` for numbers, `min` and `max` as proofs, `Option`, `Result`, `List`, `Map`, iterators, the sorted collections against a sorted list, dates, random numbers; on Windows also files, folders, other programs, UDP and host names.
 - `std_modules.rs` — `use std.x`: which names a file has, missing and wrong lines, `ksc fix`, private names of std.
 - `tasks_that_wait.rs` — `EventedIo` and tasks that wait: frames, timers, results, channels, sockets, canceling (SPEC §9.3; `cancel_*` also with `BlockingIo`), and the errors E0043 and E0058 to E0060. The programs are in `tests/waiting`, and run with random schedules and several numbers of threads. `busy_tasks.ks`: tasks that compute for long do not keep others from the network.
 - `add.rs` — `ksc add`, `ks.lock` and the cache, with git repositories in a temporary folder: versions, moved tags, changed files, ends of lines, hooks. Needs `git`, no network. Only the KS compiler has them.

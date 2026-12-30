@@ -21,6 +21,7 @@ Goal: what Rust can do for real programs, with KS's own rules.
 | Generics, trait bounds, associated types | `fn f[T: Ord](x: T)`, a copy for each type |
 | Operator overloading | Operator traits of std |
 | `Box`, `Vec`, `VecDeque`, `String`, `HashMap`, `HashSet` | `Box`, `List`, `Deque`, `String` and `Str`, `Map`, `Set` |
+| `BTreeMap`, `BTreeSet`, `BinaryHeap` | `SortedMap`, `SortedSet`, `PriorityQueue`, which gives the smallest first |
 | `Drop` | `Drop`, and `defer`, `errdefer` |
 | `&[T]`, `&mut [T]` | `Slice[T]`, `SliceMut[T]` |
 | `Rc`, `Arc`, `RefCell` | `Rc`, `Arc` with copy-on-write; no `RefCell`: use `Pool`, `Mutex` or atomics |
@@ -31,7 +32,9 @@ Goal: what Rust can do for real programs, with KS's own rules.
 | Threads, `Send`, `Sync`, locks, channels | `thread_spawn`, `thread_scope`, `Sendable`, `Sync`, `Mutex`, `RwLock`, `Condvar`, `Atomic*`, `channel` |
 | `rayon` | `par for`, `task_group` |
 | `async`, Tokio | `io: Io`, `task_group`, `Task[T]`, canceling, `EventedIo` (SPEC §9) |
-| `std::net` | `TcpListener`, `TcpStream`, `SocketAddr` through `Io` |
+| `std::net` | `TcpListener`, `TcpStream`, `UdpSocket`, `SocketAddr` through `Io`, IPv4 only |
+| `std::fs`, `Path`, `Command`, `env` | `File`, `Path` for plain text, `Command`, and methods of `Io` |
+| `SystemTime`, crates `chrono` and `rand` | `DateTime` in UTC, `Random` |
 | `const fn`, const generics | `comptime` |
 | `#[derive]` | `@derive(Copy, Clone, Eq, Ord, Hash, Show, Debug)` |
 | `format!`, `Display`, `Debug` | `f"..."`, `Show`, `Debug` |
@@ -57,4 +60,4 @@ None of this has a date. The names are plans too.
 | `String`, `Str` | `insert(i, c)`, `slice_unchecked`, a generic `try_parse[T]` |
 | Iterators | `skip_while`, `flat_map`, `peekable`, `product`, `min_by_key`, `max_by_key`, `reduce`, `for_each`, `last`, `par_iter` |
 | Tasks | `g.wait_next(io)`, `g.wait_all(io)`, `Task[()]` |
-| `Io` | `File`, `Dir`, `UdpSocket`, `default_io()`, files without blocking the thread |
+| `Io` | `default_io()`, files without blocking the thread, IPv6. On Linux also `io.stat`, `io.read_dir`, `io.run`, `io.run_output` and UDP with `EventedIo`, which give `Unsupported` there |

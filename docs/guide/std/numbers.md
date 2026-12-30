@@ -59,6 +59,16 @@ u8, char
     is_ascii_alphanumeric(self) -> bool  // a letter or a digit of ASCII, so not `_`
     is_ascii_uppercase(self) -> bool  // `A` to `Z`
     is_ascii_lowercase(self) -> bool  // `a` to `z`
+Random  // random numbers, the same for the same seed. Not for keys: those are from `io.fill_random`
+    new(seed: u64) -> Random  // `Random.new(io.random_seed())` for others in each run
+    next_u64(inout self) -> u64  // any number
+    next_f64(inout self) -> f64  // from 0 on, below 1
+    next_bool(inout self) -> bool  // true or false
+    next_below(inout self, n: u64) -> u64 requires n != 0  // from 0 on, below `n`
+    next_between(inout self, low: i64, high: i64) -> i64  // from `low` on, below `high`
+    next_index(inout self, len: usize) -> usize requires len != 0  // an index in a list of this length: `xs[checked r.next_index(xs.len())]`
+    shuffle[T](inout self, all: SliceMut[T])  // puts the elements in a random order
+    is Clone
 bool  // true or false
     to_u8(self) -> u8  // 0 or 1
 built in: bool
@@ -155,5 +165,22 @@ fn half(comptime n: i64) -> i64 {
 @test
 fn test_comptime() {
     assert(half(8) == 4)
+}
+```
+
+```ks
+use std.random.Random
+
+@test
+fn test_dice() {
+    var r = Random.new(42)
+    for _ in 0..100 {
+        let n = r.next_between(1, 7)
+        assert(n >= 1 && n <= 6)
+    }
+    var cards = List[i64].new()
+    for i in 0..52 { cards.push(i) }
+    r.shuffle[i64](cards.as_slice_mut())
+    assert(cards.iter().sum() == 1326 && cards[checked r.next_index(52)] < 52)
 }
 ```

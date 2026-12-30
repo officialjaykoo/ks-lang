@@ -68,7 +68,7 @@ fn a_use_gives_the_module_or_the_name_and_nothing_else() {
     let found = errors("only_module", "use std.time\nfn main() { let d = Duration.from_millis(5u64) }\n");
     assert!(found.contains("add the line `use std.time.Duration` at the top of the file, or write `time.Duration`"), "{found}");
     let found = errors("wrong_module", "use std.time\nfn main() {\n    let a = time.Mutex[i64].new(1)\n    let b = time.List[i64].new()\n    let c = time.now()\n}\n");
-    for hint in ["it is `std.sync.Mutex`", "`List` is always there", "`std.time` has `Duration`, `Instant`"] {
+    for hint in ["it is `std.sync.Mutex`", "`List` is always there", "`std.time` has `DateTime`, `Duration`, `Instant`"] {
         assert!(found.contains(hint), "no {hint} in:\n{found}");
     }
 }

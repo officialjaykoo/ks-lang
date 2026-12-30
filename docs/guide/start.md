@@ -40,7 +40,7 @@ Some names of std need a line at the top of the file: `use std.sync.Mutex` gives
 
 There are no type aliases: `type` always makes a new type with fields.
 
-Not in std: random numbers, dates and more (`ksc doc missing`). JSON is a package: `json`.
+Not in std: regular expressions, time zones and more (`ksc doc missing`). JSON is a package: `json`.
 
 ## Choose first
 

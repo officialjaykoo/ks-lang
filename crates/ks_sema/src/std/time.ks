@@ -1,4 +1,4 @@
-// Lengths of time, points in time, and the timers of tasks.
+// Lengths of time, points in time, dates, and the timers of tasks.
 
 /// A length of time.
 pub type Duration {
@@ -45,6 +45,185 @@ impl Instant {
         Duration(nanos: if self.nanos > earlier.nanos { self.nanos - earlier.nanos } else { 0u64 })
     }
 }
+
+// ---- dates ----
+
+/// A date and a time of day, always in UTC, from `io.utc_now()`. For how long something takes, use `Instant`: this clock can be set.
+pub type DateTime {
+    // Since the start of 1970, without leap seconds. `nanos` counts from there on, so it is below 1,000,000,000.
+    secs: i64,
+    nanos: u32,
+}
+
+/// The day a number of days after 1970-01-01, after Howard Hinnant's `civil_from_days`. A year begins with March here, so the leap day is its last.
+fn __date_of(days: i64) -> (i64, i64, i64) {
+    let z = days + 719468
+    let era = (if z >= 0 { z } else { z - 146096 }) / 146097
+    let day_of_era = z - era * 146097
+    let year_of_era = (day_of_era - day_of_era / 1460 + day_of_era / 36524 - day_of_era / 146096) / 365
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100)
+    let m = (5 * day_of_year + 2) / 153
+    let month = if m < 10 { m + 3 } else { m - 9 }
+    (year_of_era + era * 400 + (if month <= 2 { 1 } else { 0 }), month, day_of_year - (153 * m + 2) / 5 + 1)
+}
+
+/// The other way: `days_from_civil`.
+fn __days_to(year: i64, month: i64, day: i64) -> i64 {
+    let y = if month <= 2 { year - 1 } else { year }
+    let era = (if y >= 0 { y } else { y - 399 }) / 400
+    let year_of_era = y - era * 400
+    let day_of_year = (153 * (if month > 2 { month - 3 } else { month + 9 }) + 2) / 5 + day - 1
+    era * 146097 + year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year - 719468
+}
+
+/// The number that these digits are, or -1.
+fn __digits(text: Slice[u8], from: usize, count: usize) -> i64 {
+    var n = 0
+    for i in from..from + count {
+        if i >= text.len() || text[i] < 48u8 || text[i] > 57u8 { return -1 }
+        n = n * 10 + (text[i] - 48u8).to_i64()
+    }
+    n
+}
+
+fn __put_digits(inout buf: String, n: i64, count: usize) {
+    var by = 1
+    for _ in 1usize..count { by *= 10 }
+    var left = n
+    while by > 0 {
+        buf.push((48u8 + (left / by % 10).wrapping_to_u8()).to_char())
+        left %= by
+        by /= 10
+    }
+}
+
+impl DateTime {
+    /// `None` if there is no such day or time. A year has four digits.
+    pub fn try_new(year: i64, month: i64, day: i64, hour: i64, minute: i64, second: i64) -> Option[DateTime] {
+        if year < 0 || year > 9999 || month < 1 || month > 12 || day < 1 || day > 31 { return None }
+        if hour < 0 || hour > 23 || minute < 0 || minute > 59 || second < 0 || second > 59 { return None }
+        let days = __days_to(year, month, day)
+        // The 30th of February is in March.
+        if __date_of(days).2 != day { return None }
+        Some(DateTime(secs: days * 86400 + hour * 3600 + minute * 60 + second, nanos: 0u32))
+    }
+
+    /// Reads RFC 3339: `2026-12-30T08:15:00Z`, also with parts of a second and with `+09:00` instead of `Z`. Only `2026-12-30` is the start of that day.
+    pub fn try_parse(s: Str) -> Option[DateTime] {
+        let t = s.as_bytes()
+        let n = t.len()
+        if n < 10usize || t[4usize] != 45u8 || t[7usize] != 45u8 { return None }
+        let (year, month, day) = (__digits(t, 0usize, 4usize), __digits(t, 5usize, 2usize), __digits(t, 8usize, 2usize))
+        if n == 10usize { return DateTime.try_new(year, month, day, 0, 0, 0) }
+        if n < 20usize || (t[10usize] != 84u8 && t[10usize] != 116u8 && t[10usize] != 32u8) || t[13usize] != 58u8 || t[16usize] != 58u8 { return None }
+        var made = DateTime.try_new(year, month, day, __digits(t, 11usize, 2usize), __digits(t, 14usize, 2usize), __digits(t, 17usize, 2usize))?
+        var at = 19usize
+        if t[at] == 46u8 {
+            at += 1usize
+            let start = at
+            var by = 100000000u32
+            while at < n && t[at] >= 48u8 && t[at] <= 57u8 {
+                made.nanos += (t[at] - 48u8).to_u32() * by
+                by /= 10u32
+                at += 1usize
+            }
+            if at == start { return None }
+        }
+        if at + 1usize == n && (t[at] == 90u8 || t[at] == 122u8) { return Some(made) }
+        if at + 6usize != n || t[at + 3usize] != 58u8 || (t[at] != 43u8 && t[at] != 45u8) { return None }
+        let (hours, minutes) = (__digits(t, at + 1usize, 2usize), __digits(t, at + 4usize, 2usize))
+        if hours < 0 || hours > 23 || minutes < 0 || minutes > 59 { return None }
+        let ahead = hours * 3600 + minutes * 60
+        made.secs += if t[at] == 43u8 { -ahead } else { ahead }
+        Some(made)
+    }
+
+    /// The second that is so many after the start of 1970, or before it.
+    pub fn from_unix_secs(secs: i64) -> DateTime { DateTime(secs: secs, nanos: 0u32) }
+
+    pub fn unix_secs(self) -> i64 { self.secs }
+
+    fn days(self) -> i64 { (if self.secs >= 0 { self.secs } else { self.secs - 86399 }) / 86400 }
+
+    fn second_of_day(self) -> i64 { self.secs - self.days() * 86400 }
+
+    pub fn year(self) -> i64 { __date_of(self.days()).0 }
+
+    /// From 1 on.
+    pub fn month(self) -> i64 { __date_of(self.days()).1 }
+
+    /// From 1 on.
+    pub fn day(self) -> i64 { __date_of(self.days()).2 }
+
+    pub fn hour(self) -> i64 { self.second_of_day() / 3600 }
+
+    pub fn minute(self) -> i64 { self.second_of_day() / 60 % 60 }
+
+    pub fn second(self) -> i64 { self.second_of_day() % 60 }
+
+    /// What is left behind the second.
+    pub fn nanosecond(self) -> i64 { self.nanos.to_i64() }
+
+    /// From 1 for Monday to 7 for Sunday.
+    pub fn weekday(self) -> i64 {
+        let day = (self.days() + 3) % 7
+        (if day < 0 { day + 7 } else { day }) + 1
+    }
+
+    /// The time from `earlier` to this one, or 0 if it is not earlier.
+    pub fn since(self, earlier: DateTime) -> Duration {
+        if self <= earlier { return Duration(nanos: 0u64) }
+        let secs = self.secs.wrapping_sub(earlier.secs).wrapping_to_u64()
+        // More than that is no `Duration`.
+        if secs > 18446744072u64 { return Duration(nanos: !0u64) }
+        Duration(nanos: (secs * 1000000000u64).wrapping_add(self.nanos.to_u64()).wrapping_sub(earlier.nanos.to_u64()))
+    }
+
+    pub fn plus(self, time: Duration) -> DateTime {
+        let nanos = self.nanos + (time.nanos % 1000000000u64).wrapping_to_u32()
+        let secs = self.secs.wrapping_add((time.nanos / 1000000000u64).wrapping_to_i64())
+        if nanos >= 1000000000u32 { DateTime(secs: secs + 1, nanos: nanos - 1000000000u32) } else { DateTime(secs: secs, nanos: nanos) }
+    }
+
+    pub fn minus(self, time: Duration) -> DateTime {
+        let less = (time.nanos % 1000000000u64).wrapping_to_u32()
+        let secs = self.secs.wrapping_sub((time.nanos / 1000000000u64).wrapping_to_i64())
+        if self.nanos >= less { DateTime(secs: secs, nanos: self.nanos - less) } else { DateTime(secs: secs - 1, nanos: self.nanos + (1000000000u32 - less)) }
+    }
+}
+
+impl Eq for DateTime {
+    fn eq(self, rhs: DateTime) -> bool { self.secs == rhs.secs && self.nanos == rhs.nanos }
+}
+
+impl Ord for DateTime {
+    fn lt(self, rhs: DateTime) -> bool { self.secs < rhs.secs || (self.secs == rhs.secs && self.nanos < rhs.nanos) }
+}
+
+impl Clone for DateTime {
+    fn clone(self) -> DateTime { DateTime(secs: self.secs, nanos: self.nanos) }
+}
+
+// `2026-12-30T08:15:00Z`, without the parts of a second.
+impl Show for DateTime {
+    fn show(self, inout buf: String) {
+        let (year, month, day) = __date_of(self.days())
+        if year < 0 || year > 9999 { year.show(&buf) } else { __put_digits(&buf, year, 4usize) }
+        buf.push('-')
+        __put_digits(&buf, month, 2usize)
+        buf.push('-')
+        __put_digits(&buf, day, 2usize)
+        buf.push('T')
+        __put_digits(&buf, self.hour(), 2usize)
+        buf.push(':')
+        __put_digits(&buf, self.minute(), 2usize)
+        buf.push(':')
+        __put_digits(&buf, self.second(), 2usize)
+        buf.push('Z')
+    }
+}
+
+// ---- the clock ----
 
 /// What the clock shows after `time`, or the latest time it can.
 fn __clock_after(time: Duration) -> usize {

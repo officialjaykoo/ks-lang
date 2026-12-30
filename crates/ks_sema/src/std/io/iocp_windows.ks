@@ -10,6 +10,8 @@ extern "C" fn SetFileCompletionNotificationModes(file: usize, flags: u8) -> i32
 extern "C" fn CancelIoEx(file: usize, op: *u8) -> i32
 extern "C" fn WSARecv(socket: usize, bufs: *u8, count: u32, n: *u32, flags: *u32, op: *u8, done: *u8) -> i32
 extern "C" fn WSASend(socket: usize, bufs: *u8, count: u32, n: *u32, flags: u32, op: *u8, done: *u8) -> i32
+extern "C" fn WSASendTo(socket: usize, bufs: *u8, count: u32, n: *u32, flags: u32, to: *u8, to_len: i32, op: *u8, done: *u8) -> i32
+extern "C" fn WSARecvFrom(socket: usize, bufs: *u8, count: u32, n: *u32, flags: *u32, from: *u8, from_len: *i32, op: *u8, done: *u8) -> i32
 extern "C" fn WSAGetOverlappedResult(socket: usize, op: *u8, n: *u32, wait: i32, flags: *u32) -> i32
 extern "C" fn WSAIoctl(socket: usize, code: u32, in_buf: *u8, in_len: u32, out: *u8, out_len: u32, n: *u32, op: *u8, done: *u8) -> i32
 extern "C" fn getsockopt(socket: usize, level: i32, name: i32, val: *u8, len: *i32) -> i32
@@ -199,4 +201,42 @@ fn __evented_listen(addr: SocketAddr, backlog: u32) -> Result[TcpListener, IoErr
     __iocp_join(listener.socket)?
     listener.evented = true
     Ok(listener)
+}
+
+// ---- UDP ----
+
+fn __evented_bind(addr: SocketAddr) -> Result[UdpSocket, IoError] {
+    var made = __net_bind(addr)?
+    __iocp_join(made.socket)?
+    made.evented = true
+    Ok(made)
+}
+
+fn __evented_send_to(socket: UdpSocket, data: Slice[u8], to: SocketAddr) -> Result[usize, IoError] {
+    if __cancels() { __evented_check()? }
+    if !socket.evented { __iocp_join_late(socket.socket) }
+    var raw: Array[u64, 2] = [to.to_raw(), 0u64]
+    var op = __iocp_op(__task_current())
+    var part: Array[usize, 2] = [__net_len(data.len()).wrapping_to_usize(), data.as_ptr().addr()]
+    let (at, null) = (ptr_of(&op).addr(), Ptr[u8].null())
+    let status = unsafe { WSASendTo(socket.socket, ptr_of(&part).cast[u8](), 1u32, Ptr[u32].null(), 0u32, ptr_of(&raw).cast[u8](), 16i32, __at(at), null) }
+    __iocp_wait(socket.socket, at, status, 0x1005i32)
+}
+
+fn __evented_receive_from(socket: UdpSocket, buf: SliceMut[u8]) -> Result[(usize, SocketAddr), IoError] {
+    if __cancels() { __evented_check()? }
+    if !socket.evented { __iocp_join_late(socket.socket) }
+    // The system writes the address and its length when the message comes.
+    var raw: Array[u64, 2] = [0u64, 0u64]
+    var len = 16i32
+    var op = __iocp_op(__task_current())
+    var part: Array[usize, 2] = [__net_len(buf.len()).wrapping_to_usize(), buf.as_ptr().addr()]
+    var flags = 0u32
+    let (at, null) = (ptr_of(&op).addr(), Ptr[u8].null())
+    let status = unsafe { WSARecvFrom(socket.socket, ptr_of(&part).cast[u8](), 1u32, Ptr[u32].null(), ptr_of(&flags), ptr_of(&raw).cast[u8](), ptr_of(&len), __at(at), null) }
+    // A message that is longer than `buf`: at once, or as the result of the wait (`STATUS_BUFFER_OVERFLOW`).
+    if status != 0i32 && unsafe { WSAGetLastError() } == 10040i32 { return Ok((buf.len(), SocketAddr.from_raw(raw[0]))) }
+    let got = __iocp_wait(socket.socket, at, status, 0x1006i32)
+    if __word(at) & 0xFFFF_FFFFusize == 0x8000_0005usize { return Ok((buf.len(), SocketAddr.from_raw(raw[0]))) }
+    Ok((got?, SocketAddr.from_raw(raw[0])))
 }

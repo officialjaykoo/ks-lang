@@ -36,6 +36,8 @@ What Rust, C++, Python or Go write, and the KS form.
 | `xs.windows(2)`, `xs.chunks(n)` | `for i in 1..xs.len()` with `xs[i - 1]`; `xs[checked at..at + n]` in a loop |
 | storing `&T` or `&[T]` in a `type` | store an index, a `Handle`, or the value |
 | changing a captured variable | `fn[&n](x: i64) { n += x }` |
+| `fs::create_dir_all`, `env::var`, `process::exit`, `process::Command` | `io.create_dirs(p)`, `io.env_var(n)`, `io.exit(c)`, `io.run(c)` ([`Io`](std/io.md)) |
+| `rand::random()`, `SystemTime::now()` | `Random.new(io.random_seed())`, `io.utc_now()` |
 | global I/O, `BlockingIo.new()` anywhere | pass `io: Io` on from `main` |
 | ignoring a result | `let _ = map.insert(k, v)`; a `Result` or value that is not used is an error |
 

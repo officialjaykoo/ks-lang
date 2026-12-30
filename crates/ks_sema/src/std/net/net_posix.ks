@@ -167,3 +167,71 @@ fn __net_local_addr(listener: TcpListener) -> Result[SocketAddr, IoError] {
 fn __net_close(socket: usize) -> Result[(), IoError] {
     __net_check(unsafe { close(socket.wrapping_to_i32()) })
 }
+
+// ---- UDP and names ----
+
+extern "C" fn recvfrom(socket: i32, buf: *u8, len: usize, flags: i32, from: *u8, from_len: *u32) -> isize
+extern "C" fn sendto(socket: i32, buf: *u8, len: usize, flags: i32, to: *u8, to_len: u32) -> isize
+extern "C" fn getaddrinfo(name: *u8, service: *u8, hints: *u8, found: **u8) -> i32
+extern "C" fn freeaddrinfo(found: *u8)
+
+fn __net_bind(addr: SocketAddr) -> Result[UdpSocket, IoError] {
+    let socket = __net_open_udp()
+    if socket < 0i32 { return Err(__net_error()) }
+    let made = UdpSocket(socket: socket.wrapping_to_usize(), evented: false)
+    var raw: Array[u64, 2] = [addr.to_raw(), 0u64]
+    __net_check(unsafe { bind(socket, ptr_of(&raw).cast[u8](), 16u32) })?
+    Ok(made)
+}
+
+fn __net_send_to(socket: UdpSocket, data: Slice[u8], to: SocketAddr) -> Result[usize, IoError] {
+    var raw: Array[u64, 2] = [to.to_raw(), 0u64]
+    loop {
+        let n = unsafe { sendto(socket.socket.wrapping_to_i32(), data.as_ptr(), data.len(), __net_send_flags(false), ptr_of(&raw).cast[u8](), 16u32) }
+        if n >= 0isize { return Ok(n.wrapping_to_usize()) }
+        __net_again(socket.socket, false, 4usize, 0i32)?
+    }
+}
+
+fn __net_receive_from(socket: UdpSocket, buf: SliceMut[u8]) -> Result[(usize, SocketAddr), IoError] {
+    var raw: Array[u64, 2] = [0u64, 0u64]
+    loop {
+        var len = 16u32
+        let n = unsafe { recvfrom(socket.socket.wrapping_to_i32(), buf.as_ptr(), buf.len(), 0i32, ptr_of(&raw).cast[u8](), ptr_of(&len)) }
+        if n >= 0isize { return Ok((n.wrapping_to_usize(), SocketAddr.from_raw(raw[0]))) }
+        __net_again(socket.socket, false, 1usize, 0i32)?
+    }
+}
+
+fn __net_name_of(socket: usize) -> Result[SocketAddr, IoError] {
+    var raw: Array[u64, 2] = [0u64, 0u64]
+    var len = 16u32
+    __net_check(unsafe { getsockname(socket.wrapping_to_i32(), ptr_of(&raw).cast[u8](), ptr_of(&len)) })?
+    Ok(SocketAddr.from_raw(raw[0]))
+}
+
+fn __net_set_receive_timeout(socket: UdpSocket, millis: u32) -> Result[(), IoError] {
+    var time: Array[i64, 2] = [(millis / 1000u32).to_i64(), (millis % 1000u32).to_i64() * 1000i64]
+    __net_check(unsafe { setsockopt(socket.socket.wrapping_to_i32(), __net_level(), __net_read_limit(), ptr_of(&time).cast[u8](), 16u32) })
+}
+
+fn __net_resolve(host: Str, port: u16) -> Result[List[SocketAddr], IoError] {
+    let name = __path_c(host)?
+    // An `addrinfo` that asks for IPv4 and TCP, so that each address comes once.
+    var hints: Array[u64, 6] = [2u64 << 32u64, 1u64 | (6u64 << 32u64), 0u64, 0u64, 0u64, 0u64]
+    var found = Ptr[u8].null()
+    let code = unsafe { getaddrinfo(name.as_ptr(), Ptr[u8].null(), ptr_of(&hints).cast[u8](), ptr_of(&found)) }
+    // `EAI_NONAME` and `EAI_NODATA`.
+    if code == -2i32 || code == -5i32 { return Err(IoError.NotFound) }
+    if code != 0i32 { return Err(IoError.Failed) }
+    var all = List[SocketAddr].new()
+    var at = found
+    while !at.is_null() {
+        // Word 3 is the `sockaddr_in`, and 5 the next one.
+        let addr = SocketAddr.from_raw(__ptr_read[u64](Ptr[u64].from_addr(__word(at.addr() + 24usize)), 0usize))
+        all.push(SocketAddr(ip: addr.ip, port: port))
+        at = Ptr[u8].from_addr(__word(at.addr() + 40usize))
+    }
+    unsafe { freeaddrinfo(found) }
+    Ok(all)
+}

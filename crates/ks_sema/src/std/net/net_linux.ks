@@ -32,6 +32,8 @@ fn __net_kind(evented: bool) -> i32 { if evented { 0x80800i32 } else { 0x80000i3
 /// A new socket. Child processes do not inherit it.
 fn __net_open(evented: bool) -> i32 { unsafe { socket(2i32, 1i32 + __net_kind(evented), 6i32) } }
 
+fn __net_open_udp() -> i32 { unsafe { socket(2i32, 2i32 + __net_kind(false), 17i32) } }
+
 fn __net_take(listener: usize, evented: bool) -> i32 {
     unsafe { accept4(listener.wrapping_to_i32(), Ptr[u8].null(), Ptr[u32].null(), __net_kind(evented)) }
 }

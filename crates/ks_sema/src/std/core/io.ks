@@ -1,6 +1,5 @@
 // The files and the standard input of `BlockingIo`, through C streams.
 
-extern "C" fn fopen(path: *u8, mode: *u8) -> *u8
 extern "C" fn fread(buf: *u8, size: usize, count: usize, file: *u8) -> usize
 extern "C" fn fwrite(buf: *u8, size: usize, count: usize, file: *u8) -> usize
 extern "C" fn ferror(file: *u8) -> i32
@@ -17,20 +16,8 @@ fn __io_error() -> IoError {
     }
 }
 
-fn __io_open(path: Str, mode: Str) -> Result[*u8, IoError] {
-    let (name, how) = (CString.from_str(path), CString.from_str(mode))
-    // C would open what is before the NUL.
-    for b in path.as_bytes() {
-        if b == 0u8 {
-            return Err(IoError.Failed)
-        }
-    }
-    let file = unsafe { fopen(name.as_ptr(), how.as_ptr()) }
-    if file.is_null() { Err(__io_error()) } else { Ok(file) }
-}
-
 fn __io_read_file(path: Str) -> Result[List[u8], IoError] {
-    let file = __io_open(path, "rb")?
+    let file = __io_fopen(path, "rb")?
     // One byte more shows the end of the file. What has no size, like a pipe, is read until it ends.
     // Some systems report the largest number for a directory.
     let size = __io_file_size(file)
@@ -50,7 +37,7 @@ fn __io_read_file(path: Str) -> Result[List[u8], IoError] {
 }
 
 fn __io_write_file(path: Str, data: Slice[u8]) -> Result[(), IoError] {
-    let file = __io_open(path, "wb")?
+    let file = __io_fopen(path, "wb")?
     let n = data.len()
     let written = unsafe { fwrite(__slice_raw_ptr[u8](data), 1usize, n, file) }
     let result: Result[(), IoError] = if written < n { Err(__io_error()) } else { Ok(()) }

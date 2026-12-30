@@ -308,7 +308,7 @@ fn chapter_lists_all_of_std() {
 
 /// Traits, and types like `TcpStream` that have no methods.
 fn std_heading(ty: &str) -> bool {
-    ty.starts_with("trait ") || ["TcpListener", "TcpStream", "ThreadScope", "TaskGroup"].contains(&ty)
+    ty.starts_with("trait ") || ["TcpListener", "TcpStream", "UdpSocket", "FileStat", "DirEntry", "Output", "ThreadScope", "TaskGroup"].contains(&ty)
 }
 
 /// The strings of `const NAME: &[&str] = &[...]` in the compiler.

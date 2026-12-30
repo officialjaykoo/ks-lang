@@ -371,3 +371,316 @@ fn test_every_value_is_dropped_once() {
 }
 "##);
 }
+
+#[test]
+fn dates_and_random_numbers() {
+    passes("dates", r##"
+use std.random.Random
+use std.time.DateTime
+use std.time.Duration
+
+@test
+fn test_dates() {
+    let t = DateTime.try_new(2026, 12, 30, 8, 15, 7).unwrap()
+    assert(t.unix_secs() == 1798618507 && t.weekday() == 3)
+    assert(f"{t}".to_string().as_str() == "2026-12-30T08:15:07Z")
+    assert(t.year() == 2026 && t.month() == 12 && t.day() == 30 && t.hour() == 8 && t.minute() == 15 && t.second() == 7)
+    assert(DateTime.try_parse("2026-12-30T17:15:07+09:00").unwrap() == t && DateTime.try_parse("2026-12-30 08:15:07z").unwrap() == t)
+    let exact = DateTime.try_parse("2026-12-30T08:15:07.25Z").unwrap()
+    assert(exact.nanosecond() == 250000000 && exact.since(t) == Duration.from_millis(250u64) && t.since(exact) == Duration.from_nanos(0u64))
+    assert(t.plus(Duration.from_millis(1750u64)).minus(Duration.from_millis(1500u64)) == exact && t < exact)
+    for bad in ["", "2026-13-01", "2026-02-29", "2026-1-01", "2026-12-30T08:15Z", "2026-12-30T08:15:07", "2026-12-30T08:15:07.Z", "2026-12-30T24:00:00Z", "2026-12-30T08:15:07+9:00", "2026-12-30T08:15:07Zx", "2026-12-3é"][..].iter() {
+        assert(DateTime.try_parse(bad).is_none())
+    }
+    assert(DateTime.try_new(2024, 2, 29, 0, 0, 0).is_some() && DateTime.try_new(1900, 2, 29, 0, 0, 0).is_none() && DateTime.try_new(2000, 2, 29, 0, 0, 0).is_some())
+    let old = DateTime.from_unix_secs(-1)
+    assert(f"{old}".to_string().as_str() == "1969-12-31T23:59:59Z" && old.weekday() == 3 && DateTime.from_unix_secs(0).weekday() == 4)
+    // Each day of 400 years, and the one before it.
+    var day = DateTime.try_parse("1800-01-01").unwrap()
+    for i in 0..146097 {
+        let same = DateTime.try_new(day.year(), day.month(), day.day(), 0, 0, 0).unwrap()
+        assert(same == day)
+        let next = day.plus(Duration.from_secs(86400u64))
+        assert(next.day() == day.day() + 1 || (next.day() == 1 && next.month() == day.month() % 12 + 1))
+        assert(next.weekday() == day.weekday() % 7 + 1)
+        day = next
+    }
+    assert(day.year() == 2200 && day.day() == 1)
+    let now = BlockingIo.new().utc_now()
+    assert(now.year() >= 2026 && now.year() < 2100)
+}
+
+@test
+fn test_random() {
+    var r = Random.new(0u64)
+    // The numbers of `Xoshiro256PlusPlus::seed_from_u64(0)` in Rust.
+    assert(r.next_u64() == 5987356902031041503u64 && r.next_u64() == 7051070477665621255u64)
+    var counts: Array[i64, 6] = Array.filled(0)
+    for _ in 0..60000 { counts[checked r.next_index(6)] += 1 }
+    for n in counts[..].iter() { assert(n > 9500 && n < 10500) }
+    var sum = 0.0
+    for _ in 0..10000 {
+        let x = r.next_f64()
+        assert(x >= 0.0 && x < 1.0)
+        sum += x
+        let k = r.next_between(-3, 4)
+        assert(k >= -3 && k < 4)
+    }
+    assert(sum > 4800.0 && sum < 5200.0 && r.next_between(5, 5) == 5 && r.next_below(1u64) == 0u64)
+    var all = List[String].new()
+    for i in 0..50 { all.push(f"{i}".to_string()) }
+    r.shuffle(all.as_slice_mut())
+    assert(all[checked 0].as_str() != "0" || all[checked 1].as_str() != "1")
+    var seen = Set[String].new()
+    for x in all.iter() { assert(seen.insert(x.clone())) }
+    assert(seen.len() == 50)
+    let io = BlockingIo.new()
+    assert(io.random_seed() != io.random_seed())
+    var key = List[u8].filled(32, 0)
+    io.fill_random(key.as_slice_mut())
+    assert(key[..].iter().any(fn(b) => b != 0u8))
+}
+"##);
+}
+
+#[test]
+#[cfg(windows)]
+fn files_and_folders() {
+    passes("files", r##"
+use std.io.Command
+use std.io.DirEntry
+use std.io.File
+use std.time.Duration
+use std.io.Path
+
+@test
+fn test_paths() {
+    assert(Path.file_name("a/b.tar.gz") == "b.tar.gz" && Path.stem("a/b.tar.gz") == "b.tar" && Path.extension("a/b.tar.gz") == "gz")
+    assert(Path.file_name("a/b/") == "b" && Path.parent("a/b/").unwrap() == "a" && Path.parent("b").is_none() && Path.parent("/").is_none())
+    assert(Path.parent("/a").unwrap() == "/" && Path.file_name("/") == "" && Path.file_name("") == "")
+    assert(Path.extension(".gitignore") == "" && Path.stem(".gitignore") == ".gitignore" && Path.extension("a.") == "" && Path.extension("..") == "")
+    assert(Path.joined("", "a").as_str() == "a" && Path.joined("a/", "b").as_str() == "a/b" && Path.joined("a", "").as_str() == "a")
+    assert(Path.joined("a", "/b").as_str() == "/b" && Path.file_name(Path.joined("a", "ü.txt").as_str()) == "ü.txt")
+}
+
+@test
+fn test_files() {
+    let io = BlockingIo.new()
+    let dir = f"ks_files_{io.random_seed()}".to_string()
+    assert(!io.exists(dir.as_str()))
+    let deep = Path.joined(Path.joined(dir.as_str(), "one").as_str(), "zwei ü")
+    match io.create_dir(deep.as_str()) { Err(IoError.NotFound) => {}, _ => assert(false) }
+    io.create_dirs(deep.as_str()).unwrap()
+    io.create_dirs(deep.as_str()).unwrap()
+    match io.create_dir(deep.as_str()) { Err(IoError.AlreadyExists) => {}, _ => assert(false) }
+
+    let path = Path.joined(deep.as_str(), "датa.txt")
+    let start = io.utc_now()
+    {
+        var file = io.create_file(path.as_str()).unwrap()
+        file.write_all("hello ".as_bytes()).unwrap()
+        assert(file.write("world".as_bytes()).unwrap() == 5)
+        assert(file.write_at("J".as_bytes(), 0u64).unwrap() == 1)
+        var buf = List[u8].filled(4, 0)
+        assert(file.read_at(buf.as_slice_mut(), 6u64).unwrap() == 4 && buf[..] == "worl".as_bytes())
+        assert(file.read(buf.as_slice_mut()).unwrap() == 0)
+    }
+    assert(io.read_file(path.as_str()).unwrap().as_str() == "Jello world")
+    {
+        var more = io.append_file(path.as_str()).unwrap()
+        more.write_all("!".as_bytes()).unwrap()
+        more.write_all("?".as_bytes()).unwrap()
+        let change = io.edit_file(path.as_str()).unwrap()
+        assert(change.write_at("H".as_bytes(), 0u64).unwrap() == 1)
+        let stat = change.stat().unwrap()
+        assert(stat.size == 13u64 && !stat.is_dir)
+    }
+    var file = io.open_file(path.as_str()).unwrap()
+    var all = Bytes.new()
+    var part = List[u8].filled(5, 0)
+    var pieces = 0
+    loop {
+        let n = file.read(part.as_slice_mut()).unwrap()
+        if n == 0 { break }
+        all.push_slice(part[checked ..n])
+        pieces += 1
+    }
+    assert(all.as_slice() == "Hello world!?".as_bytes() && pieces == 3)
+    let stat = io.stat(path.as_str()).unwrap()
+    assert(stat.size == 13u64 && !stat.is_dir && io.stat(deep.as_str()).unwrap().is_dir)
+    // The clock of the file system is a little behind.
+    assert(stat.modified.plus(Duration.from_secs(5u64)) > start && stat.modified.minus(Duration.from_secs(60u64)) < start)
+
+    io.write_file(Path.joined(deep.as_str(), "b").as_str(), "old").unwrap()
+    let moved = Path.joined(deep.as_str(), "b")
+    match io.remove_dir(deep.as_str()) { Err(_) => {}, Ok(_) => assert(false) }
+    var names = List[String].new()
+    for entry in io.read_dir(deep.as_str()).unwrap().iter() {
+        assert(!entry.is_dir)
+        names.push(entry.name.clone())
+    }
+    names.sort()
+    assert(names.len() == 2 && names[checked 0].as_str() == "b" && names[checked 1].as_str() == "датa.txt")
+    drop_file(move file)
+    io.rename(path.as_str(), moved.as_str()).unwrap()
+    assert(!io.exists(path.as_str()) && io.read_file(moved.as_str()).unwrap().as_str() == "Hello world!?")
+    match io.open_file(path.as_str()) { Err(IoError.NotFound) => {}, _ => assert(false) }
+    match io.remove_file("a\0b") { Err(IoError.Failed) => {}, _ => assert(false) }
+    io.remove_file(moved.as_str()).unwrap()
+    io.remove_dir(deep.as_str()).unwrap()
+    let above = io.read_dir(dir.as_str()).unwrap()
+    assert(above.len() == 1 && above[checked 0].is_dir && above[checked 0].name.as_str() == "one")
+    io.remove_dir(Path.joined(dir.as_str(), "one").as_str()).unwrap()
+    io.remove_dir(dir.as_str()).unwrap()
+    assert(io.read_dir(dir.as_str()).is_err())
+}
+
+fn drop_file(move file: File) {}
+"##);
+}
+
+#[test]
+#[cfg(windows)]
+fn other_programs() {
+    passes("commands", r##"
+use std.io.Command
+
+fn text(b: Bytes) -> String { String.try_from_utf8(b.clone()).unwrap() }
+
+@test
+fn test_commands() {
+    let io = BlockingIo.new()
+    var c = Command.new("cmd")
+    c.add_arg("/c")
+    c.add_arg("echo %KS_ONE%-%KS_TWO%& echo oops 1>&2& exit 3")
+    c.set_env("KS_ONE", "first")
+    c.set_env("ks_one", "x y")
+    c.set_env("KS_TWO", "2")
+    let got = io.run_output(c).unwrap()
+
+    assert(got.code == 3 && text(got.out).starts_with("x y-2") && text(got.err).starts_with("oops"))
+
+    var same = Command.new("cmd.exe")
+    same.add_arg("/c")
+    same.add_arg("cd")
+    same.set_dir("C:\\Windows")
+    let there = io.run_output(same).unwrap()
+    assert(text(there.out).trim() == "C:\\Windows")
+
+    var quiet = Command.new("C:\\Windows\\System32\\cmd")
+    quiet.add_arg("/c")
+    quiet.add_arg("exit 260")
+    assert(io.run(quiet).unwrap() == 260)
+    assert(io.run(Command.new("there-is-no-such-program")).is_err() && io.run(Command.new("./cmd")).is_err())
+
+    // As many bytes on both at once as no pipe holds.
+    var much = Command.new("powershell")
+    much.add_arg("-NoProfile")
+    much.add_arg("-Command")
+    much.add_arg("[Console]::Out.Write('a' * 300000); [Console]::Error.Write('b' * 300000); [Console]::Out.Write('\"q\" \\')")
+    let both = io.run_output(much).unwrap()
+    assert(both.out.len() == 300005 && both.err.len() == 300000 && text(both.out).ends_with("a\"q\" \\"))
+
+    assert(io.env_var("PATH").unwrap().byte_len() > 0 && io.env_var("KS_NOT_THERE").is_none() && io.env_var("").is_none())
+}
+"##);
+    let dir = folder("exit");
+    std::fs::write(dir.join("t.ks"), r##"
+fn fail(io: Io) -> i64 {
+    io.print("the end")
+    io.exit(7)
+}
+
+fn main() {
+    let io = BlockingIo.new()
+    defer { io.println("not here") }
+    if io.args().len() == 1 { let _ = fail(io) }
+}
+"##).unwrap();
+    let built = Command::new(env!("CARGO_BIN_EXE_ksc")).args(["build", "t.ks", "-o", "t.exe"]).current_dir(&dir).output().unwrap();
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let out = Command::new(dir.join("t.exe")).output().unwrap();
+    assert_eq!((out.status.code(), out.stdout.as_slice()), (Some(7), "the end".as_bytes()));
+}
+
+#[test]
+#[cfg(windows)]
+fn messages_and_host_names() {
+    passes("udp", r##"
+use std.io.EventedIo
+use std.net.SocketAddr
+use std.time.Duration
+
+fn talk(io: Io) {
+    let here = SocketAddr.v4(127, 0, 0, 1, 0)
+    let a = io.udp_bind(here).unwrap()
+    let b = io.udp_bind(here).unwrap()
+    let (at_a, at_b) = (io.udp_local_addr(a).unwrap(), io.udp_local_addr(b).unwrap())
+    var buf = List[u8].filled(8, 0)
+    assert(io.udp_send(a, "hello".as_bytes(), at_b).unwrap() == 5)
+    let (n, from) = io.udp_receive(b, buf.as_slice_mut()).unwrap()
+    assert(n == 5 && from == at_a && buf[checked ..5] == "hello".as_bytes())
+    // One without content, and one that is too long.
+    assert(io.udp_send(b, "".as_bytes(), from).unwrap() == 0)
+    assert(io.udp_receive(a, buf.as_slice_mut()).unwrap().0 == 0)
+    assert(io.udp_send(b, "0123456789".as_bytes(), from).unwrap() == 10)
+    assert(io.udp_receive(a, buf.as_slice_mut()).unwrap().0 == 8 && buf[..] == "01234567".as_bytes())
+    // To nobody, which must not break the next wait.
+    io.udp_set_receive_timeout(a, Some(Duration.from_millis(50u64))).unwrap()
+    let _ = io.udp_send(a, "x".as_bytes(), SocketAddr.v4(127, 0, 0, 1, 9))
+    match io.udp_receive(a, buf.as_slice_mut()) { Err(IoError.TimedOut) => {}, _ => assert(false) }
+}
+
+@test
+fn test_udp() {
+    talk(BlockingIo.new())
+    talk(EventedIo.new())
+}
+
+@test
+fn test_udp_tasks() {
+    let io = EventedIo.new()
+    let a = io.udp_bind(SocketAddr.v4(127, 0, 0, 1, 0)).unwrap()
+    let b = io.udp_bind(SocketAddr.v4(127, 0, 0, 1, 0)).unwrap()
+    let to = io.udp_local_addr(a).unwrap()
+    task_group g {
+        let t = g.start(fn() -> i64 {
+            var buf = List[u8].filled(4, 0)
+            var sum = 0
+            for _ in 0..100 {
+                let (n, from) = io.udp_receive(a, buf.as_slice_mut()).unwrap()
+                assert(n == 1)
+                sum += buf[checked 0].to_i64()
+                let _ = io.udp_send(a, buf[checked ..1], from).unwrap()
+            }
+            // Longer than the buffer, after a wait.
+            assert(io.udp_receive(a, buf.as_slice_mut()).unwrap().0 == 4)
+            sum
+        })
+        var back = List[u8].filled(4, 0)
+        for i in 0..100 {
+            let _ = io.udp_send(b, [i.wrapping_to_u8()][..], to).unwrap()
+            assert(io.udp_receive(b, back.as_slice_mut()).unwrap().0 == 1)
+        }
+        io.sleep(Duration.from_millis(20u64)).unwrap()
+        let _ = io.udp_send(b, "123456".as_bytes(), to).unwrap()
+        assert(t.wait(io) == 4950)
+        let late = g.start(fn() -> bool {
+            var buf = List[u8].filled(4, 0)
+            match io.udp_receive(a, buf.as_slice_mut()) { Err(IoError.Canceled) => true, _ => false }
+        })
+        io.sleep(Duration.from_millis(20u64)).unwrap()
+        late.cancel()
+        assert(late.wait(io))
+    }
+}
+
+@test
+fn test_names() {
+    let io = BlockingIo.new()
+    let found = io.resolve_host("localhost", 80).unwrap()
+    assert(found.len() == 1 && found[checked 0] == SocketAddr.v4(127, 0, 0, 1, 80))
+    assert(io.resolve_host("no-such-name.invalid", 80).is_err())
+}
+"##);
+}

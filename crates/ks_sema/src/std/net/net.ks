@@ -122,3 +122,15 @@ impl Drop for TcpStream {
         let _ = __net_close(self.socket)
     }
 }
+
+/// A socket for single messages, without a connection. Made by `io.udp_bind`; closed when it is dropped.
+pub type UdpSocket {
+    socket: usize,
+    evented: bool,
+}
+
+impl Drop for UdpSocket {
+    fn drop(inout self) {
+        let _ = __net_close(self.socket)
+    }
+}

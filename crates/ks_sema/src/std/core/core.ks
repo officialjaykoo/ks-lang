@@ -320,6 +320,8 @@ impl Hash for bool {
     InvalidUtf8,
     // The task that waited was canceled. What it waited for has not happened.
     Canceled,
+    // There is a file or folder with this name.
+    AlreadyExists,
 }
 
 /// What a program does with the world around it, and how it waits. A program may have an `Io` of its own.
@@ -418,7 +420,67 @@ pub trait Io {
         }
         Ok(())
     }
+
+    // What follows is the same for each `Io` that does not say something else, and blocks the thread.
+
+    /// Opens a file to read it in pieces.
+    fn open_file(self, path: Str) -> Result[File, IoError] { __file_open(path, 0u32) }
+    /// Makes a file, or empties the one that is there, to write and read it.
+    fn create_file(self, path: Str) -> Result[File, IoError] { __file_open(path, 1u32) }
+    /// Opens a file that is there, to read it and to change parts of it.
+    fn edit_file(self, path: Str) -> Result[File, IoError] { __file_open(path, 2u32) }
+    /// Opens or makes a file whose `write` adds to its end.
+    fn append_file(self, path: Str) -> Result[File, IoError] { __file_open(path, 3u32) }
+    fn exists(self, path: Str) -> bool { __exists(path) }
+    fn stat(self, path: Str) -> Result[FileStat, IoError] { __stat(path) }
+    /// `Err(AlreadyExists)` if there is something with this name.
+    fn create_dir(self, path: Str) -> Result[(), IoError] { __make_dir(path) }
+    /// The same with all folders above it that are missing. It is no error if it is there.
+    fn create_dirs(self, path: Str) -> Result[(), IoError] { __make_dirs(path) }
+    /// What is in a folder, but not what is in the folders in it. The order is that of the system.
+    fn read_dir(self, path: Str) -> Result[List[DirEntry], IoError] { __read_dir(path) }
+    /// Removes an empty folder.
+    fn remove_dir(self, path: Str) -> Result[(), IoError] { __remove_dir(path) }
+    fn remove_file(self, path: Str) -> Result[(), IoError] { __remove_file(path) }
+    /// Gives a file or folder another name or place on the same drive. A file with the name `to` is replaced.
+    fn rename(self, from: Str, to: Str) -> Result[(), IoError] { __rename(from, to) }
+
+    /// Runs a program with the input and output of this one, waits for its end, and returns its exit code.
+    fn run(self, command: Command) -> Result[i32, IoError] { __command_run(command) }
+    /// The same with an empty input, and returns what it wrote.
+    fn run_output(self, command: Command) -> Result[Output, IoError] { __command_output(command) }
+    /// `None` if there is no such variable.
+    fn env_var(self, name: Str) -> Option[String] { __env_var(name) }
+    /// Ends the program at once with this exit code. What `print` kept back is written, but nothing is dropped, and no `defer` runs.
+    fn exit(self, code: i32) -> Never {
+        unsafe { exit(code) }
+        __abort("the program goes on after its end")
+    }
+
+    fn utc_now(self) -> DateTime { __utc_now() }
+    /// A seed for `Random.new` that is another one each time.
+    fn random_seed(self) -> u64 {
+        var seed = 0u64
+        __fill_random(ptr_of(&seed).cast[u8](), 8usize)
+        seed
+    }
+    /// Fills `buf` with random bytes that nobody can guess, as for keys.
+    fn fill_random(self, buf: SliceMut[u8]) { __fill_random(buf.as_ptr(), buf.len()) }
+
+    /// The IPv4 addresses of a name like `localhost`, each with `port`.
+    fn resolve_host(self, host: Str, port: u16) -> Result[List[SocketAddr], IoError] { __net_resolve(host, port) }
+    /// A socket that receives what comes to `addr`, and sends from there. With port 0 the system chooses one.
+    fn udp_bind(self, addr: SocketAddr) -> Result[UdpSocket, IoError] { __net_bind(addr) }
+    fn udp_local_addr(self, socket: UdpSocket) -> Result[SocketAddr, IoError] { __net_name_of(socket.socket) }
+    /// Sends one message. It may get lost, also without an error.
+    fn udp_send(self, socket: UdpSocket, data: Slice[u8], to: SocketAddr) -> Result[usize, IoError] { __net_send_to(socket, data, to) }
+    /// Waits for the next message and returns its length and who sent it. What does not fit in `buf` is lost.
+    fn udp_receive(self, socket: UdpSocket, buf: SliceMut[u8]) -> Result[(usize, SocketAddr), IoError] { __net_receive_from(socket, buf) }
+    /// The same as `tcp_set_read_timeout`, for `udp_receive`.
+    fn udp_set_receive_timeout(self, socket: UdpSocket, limit: Option[Duration]) -> Result[(), IoError] { __net_set_receive_timeout(socket, __net_millis(limit)?) }
 }
+
+extern "C" fn exit(code: i32)
 
 // What comes from outside is a `String` only if it is UTF-8.
 fn __io_string(move buf: List[u8]) -> Result[String, IoError] {

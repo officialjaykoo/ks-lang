@@ -125,6 +125,8 @@ KS-Lang shares no code with marmot.
 | Swift | Non-escaping closures by default (SE-0103), with explicit `Box[fn(..)]` for escaping closures |
 | hashbrown / SwissTable | 1-byte control metadata per slot (`0x00` empty, `0x7F` tombstone, `0x80 \| h2` full with top-7-bit hash tag) and 7/8 max load factor for `Map[K, V]` and `Set[T]` |
 | Rust `BTreeMap`, `BinaryHeap` | `SortedMap`, `SortedSet`: a B-tree with up to 11 keys in a node, values in all nodes, links to the parent, the same rules to split, borrow and merge. `PriorityQueue`: the gap goes to the end first and the value up from there; with four children instead of two |
+| Rust `rand` (`SmallRng`), Lemire, Hinnant | `Random`: xoshiro256++, its seed made by splitmix64; numbers below `n` by one wide multiplication, which divides only in rare cases. `DateTime`: the days since 1970 from a date and back without a loop or a table |
+| Rust `Command`, BatBadBut (CVE-2024-24576) | On Windows the quotes of arguments, a list of the handles that a program inherits, a second thread for its errors, and no search in the current folder. `.bat` and `.cmd` are refused, as `cmd` reads arguments in its own way |
 | LLVM | `noalias`, scoped alias metadata, `!range`, `llvm.assume`; fast-math flags; `llvm.loop.vectorize.*` metadata and optimization remarks to detect vectorization failure; function multiversioning via `target-features` |
 | Hylo (Val) | Mutable value semantics; parameter conventions `let` / `inout` / `move`; the law of exclusivity; projections (statement-scoped subscripts) instead of storable references; static trait conformances without inheritance or default vtables |
 | Zig | `comptime` parameters and blocks replacing most macros; no hidden allocation or control flow; explicit allocator choice |

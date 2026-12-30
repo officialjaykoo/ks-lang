@@ -54,6 +54,9 @@ impl Io for EventedIo {
     fn tcp_set_read_timeout(self, stream: TcpStream, limit: Option[Duration]) -> Result[(), IoError] { __net_set_read_timeout(stream, __net_millis(limit)?) }
     fn tcp_set_write_timeout(self, stream: TcpStream, limit: Option[Duration]) -> Result[(), IoError] { __net_set_write_timeout(stream, __net_millis(limit)?) }
     fn tcp_shutdown_write(self, stream: TcpStream) -> Result[(), IoError] { __net_shutdown_write(stream) }
+    fn udp_bind(self, addr: SocketAddr) -> Result[UdpSocket, IoError] { __evented_bind(addr) }
+    fn udp_send(self, socket: UdpSocket, data: Slice[u8], to: SocketAddr) -> Result[usize, IoError] { __evented_send_to(socket, data, to) }
+    fn udp_receive(self, socket: UdpSocket, buf: SliceMut[u8]) -> Result[(usize, SocketAddr), IoError] { __evented_receive_from(socket, buf) }
     fn tcp_close(self, move stream: TcpStream) -> Result[(), IoError] {
         let socket = stream.socket
         __mem_forget[TcpStream](move stream)

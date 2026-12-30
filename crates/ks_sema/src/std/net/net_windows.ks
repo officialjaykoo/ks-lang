@@ -13,6 +13,10 @@ extern "C" fn setsockopt(socket: usize, level: i32, name: i32, val: *u8, len: i3
 extern "C" fn shutdown(socket: usize, how: i32) -> i32
 extern "C" fn getsockname(socket: usize, addr: *u8, addr_len: *i32) -> i32
 extern "C" fn closesocket(socket: usize) -> i32
+extern "C" fn recvfrom(socket: usize, buf: *u8, len: i32, flags: i32, from: *u8, from_len: *i32) -> i32
+extern "C" fn sendto(socket: usize, buf: *u8, len: i32, flags: i32, to: *u8, to_len: i32) -> i32
+extern "C" fn GetAddrInfoW(name: *u16, service: *u16, hints: *u8, found: **u8) -> i32
+extern "C" fn FreeAddrInfoW(found: *u8)
 
 /// What went wrong in the last call of this thread.
 @cold
@@ -38,15 +42,21 @@ fn __net_check(status: i32) -> Result[(), IoError] {
     if status == 0i32 { Ok(()) } else { Err(__net_error()) }
 }
 
-fn __net_socket() -> Result[usize, IoError] {
+fn __net_socket() -> Result[usize, IoError] { __net_socket_of(1i32, 6i32) }
+
+fn __net_start() {
+    var data: Array[u64, 64] = Array.filled(0u64)
+    let _ = unsafe { WSAStartup(0x0202u16, ptr_of(&data).cast[u8]()) }
+}
+
+fn __net_socket_of(kind: i32, protocol: i32) -> Result[usize, IoError] {
     // Overlapped, so that an evented `Io` can use it too, and not inherited by child processes.
     let null = Ptr[u8].null()
-    var socket = unsafe { WSASocketW(2i32, 1i32, 6i32, null, 0u32, 0x81u32) }
+    var socket = unsafe { WSASocketW(2i32, kind, protocol, null, 0u32, 0x81u32) }
     if socket == !0usize && unsafe { WSAGetLastError() } == 10093i32 {
         // The first socket of the process: Winsock is not started yet.
-        var data: Array[u64, 64] = Array.filled(0u64)
-        let _ = unsafe { WSAStartup(0x0202u16, ptr_of(&data).cast[u8]()) }
-        socket = unsafe { WSASocketW(2i32, 1i32, 6i32, null, 0u32, 0x81u32) }
+        __net_start()
+        socket = unsafe { WSASocketW(2i32, kind, protocol, null, 0u32, 0x81u32) }
     }
     if socket == !0usize { Err(__net_error()) } else { Ok(socket) }
 }
@@ -128,4 +138,69 @@ fn __net_local_addr(listener: TcpListener) -> Result[SocketAddr, IoError] {
 
 fn __net_close(socket: usize) -> Result[(), IoError] {
     __net_check(unsafe { closesocket(socket) })
+}
+
+// ---- UDP and names ----
+
+fn __net_bind(addr: SocketAddr) -> Result[UdpSocket, IoError] {
+    let made = UdpSocket(socket: __net_socket_of(2i32, 17i32)?, evented: false)
+    // `SIO_UDP_CONNRESET` off: else a message to somebody who is not there would make the next wait for a message fail.
+    var (off, n) = (0u32, 0u32)
+    let null = Ptr[u8].null()
+    __net_check(unsafe { WSAIoctl(made.socket, 0x9800_000Cu32, ptr_of(&off).cast[u8](), 4u32, null, 0u32, ptr_of(&n), null, null) })?
+    var raw: Array[u64, 2] = [addr.to_raw(), 0u64]
+    __net_check(unsafe { bind(made.socket, ptr_of(&raw).cast[u8](), 16i32) })?
+    Ok(made)
+}
+
+fn __net_send_to(socket: UdpSocket, data: Slice[u8], to: SocketAddr) -> Result[usize, IoError] {
+    var raw: Array[u64, 2] = [to.to_raw(), 0u64]
+    __net_count(unsafe { sendto(socket.socket, data.as_ptr(), __net_len(data.len()), 0i32, ptr_of(&raw).cast[u8](), 16i32) })
+}
+
+fn __net_receive_from(socket: UdpSocket, buf: SliceMut[u8]) -> Result[(usize, SocketAddr), IoError] {
+    var raw: Array[u64, 2] = [0u64, 0u64]
+    var len = 16i32
+    let n = unsafe { recvfrom(socket.socket, buf.as_ptr(), __net_len(buf.len()), 0i32, ptr_of(&raw).cast[u8](), ptr_of(&len)) }
+    // 10040: the message was longer. What fits is there, as on other systems.
+    if n < 0i32 && unsafe { WSAGetLastError() } != 10040i32 { return Err(__net_error()) }
+    Ok((if n < 0i32 { buf.len() } else { n.wrapping_to_usize() }, SocketAddr.from_raw(raw[0])))
+}
+
+fn __net_name_of(socket: usize) -> Result[SocketAddr, IoError] {
+    var raw: Array[u64, 2] = [0u64, 0u64]
+    var len = 16i32
+    __net_check(unsafe { getsockname(socket, ptr_of(&raw).cast[u8](), ptr_of(&len)) })?
+    Ok(SocketAddr.from_raw(raw[0]))
+}
+
+fn __net_set_receive_timeout(socket: UdpSocket, millis: u32) -> Result[(), IoError] {
+    if millis != 0u32 { __atomic_store[usize](__sched_state() + 496usize, 1usize, 0i32) }
+    var raw = millis
+    __net_check(unsafe { setsockopt(socket.socket, 0xFFFFi32, 0x1006i32, ptr_of(&raw).cast[u8](), 4i32) })
+}
+
+fn __net_resolve(host: Str, port: u16) -> Result[List[SocketAddr], IoError] {
+    let name = __wide(host)?
+    // An `ADDRINFOW` that asks for IPv4 and TCP, so that each address comes once.
+    var hints: Array[u64, 6] = [2u64 << 32u64, 1u64 | (6u64 << 32u64), 0u64, 0u64, 0u64, 0u64]
+    var found = Ptr[u8].null()
+    var code = unsafe { GetAddrInfoW(name.ptr, Ptr[u16].null(), ptr_of(&hints).cast[u8](), ptr_of(&found)) }
+    if code == 10093i32 {
+        __net_start()
+        code = unsafe { GetAddrInfoW(name.ptr, Ptr[u16].null(), ptr_of(&hints).cast[u8](), ptr_of(&found)) }
+    }
+    // There is no such name, or it has no address.
+    if code == 11001i32 || code == 11004i32 { return Err(IoError.NotFound) }
+    if code != 0i32 { return Err(__net_error_of(code)) }
+    var all = List[SocketAddr].new()
+    var at = found
+    while !at.is_null() {
+        // Word 4 is the `sockaddr_in`, and 5 the next one.
+        let addr = SocketAddr.from_raw(__ptr_read[u64](Ptr[u64].from_addr(__word(at.addr() + 32usize)), 0usize))
+        all.push(SocketAddr(ip: addr.ip, port: port))
+        at = Ptr[u8].from_addr(__word(at.addr() + 40usize))
+    }
+    unsafe { FreeAddrInfoW(found) }
+    Ok(all)
 }

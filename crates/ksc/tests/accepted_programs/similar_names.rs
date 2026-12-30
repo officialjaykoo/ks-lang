@@ -66,7 +66,7 @@ fn main() {
 "#;
     let want = [
         ("E0004", "in KS-Lang this is `read_all_bytes`"),
-        ("E0004", "has: `args`"),
+        ("E0004", "has: `append_file`, `args`"),
         ("E0004", "in KS-Lang this is `read_all`"),
         ("E0004", "in KS-Lang this is `push`"),
         ("E0004", "did you mean `push`?"),

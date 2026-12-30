@@ -276,3 +276,11 @@ fn __evented_listen(addr: SocketAddr, backlog: u32) -> Result[TcpListener, IoErr
     __ready_join(listener.socket)?
     Ok(listener)
 }
+
+// ---- UDP: not built yet for tasks ----
+
+fn __evented_bind(addr: SocketAddr) -> Result[UdpSocket, IoError] { Err(IoError.Unsupported) }
+
+fn __evented_send_to(socket: UdpSocket, data: Slice[u8], to: SocketAddr) -> Result[usize, IoError] { Err(IoError.Unsupported) }
+
+fn __evented_receive_from(socket: UdpSocket, buf: SliceMut[u8]) -> Result[(usize, SocketAddr), IoError] { Err(IoError.Unsupported) }

@@ -2,7 +2,7 @@
 
 Things from other languages that KS-Lang and its std do not have.
 
-- In std: random numbers, dates and the time of day, regular expressions, `black_box`.
+- In std: regular expressions, local time and time zones, `black_box`.
 - In the language: names for types (`type V = Simd[f32, 8]`): write the whole type each time. Also macros, guaranteed tail calls, `goto` and labels on loops, inheritance, exceptions, default values for parameters.
 - For `Simd`: a conversion to another element type.
 
@@ -24,4 +24,4 @@ fn test_clamped() {
 }
 ```
 
-<!-- also: random, rand, clock, time, date, regex, memchr, from_le_bytes, black_box, macros, tail-call, type-alias, alias, typedef, itoa, become, goto, label, inheritance, widen -->
+<!-- also: regex, clock, timezone, memchr, from_le_bytes, black_box, macros, tail-call, type-alias, alias, typedef, itoa, become, goto, label, inheritance, widen -->

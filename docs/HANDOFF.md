@@ -62,7 +62,10 @@ What stands in the way of macOS on `main`. The half for ARM is there: `ARM` in `
 
 ## Open questions for J
 
-None.
+Names and rules of std that are *proposals* until J has looked at them:
+- `pow`, `sin`, `cos`, `exp`, `log` (J's list), and `dir`, `env`, `udp`, `utc`, `stat` are not in the list of short forms that SPEC §5 allows.
+- `io.env_var` is a noun like `io.args`, though both ask the system, and `io.utc_now` is one like `io.now`.
+- `get_or_insert` instead of `entry`; `PriorityQueue` gives the smallest first; `Path` is only functions for plain text; the module `std.random`.
 
 A possible later addition, no question: a `Task[()]` for `let t = g.start(..)` of a closure without a result, which returns `()` now.
 
@@ -78,6 +81,8 @@ A possible later addition, no question: a `Task[()]` for `let t = g.start(..)` o
 - The prover knows nothing of the results of `find`, `trim` and `char_indices` of a text. Nor does it follow an `i64` in a tuple.
 
 **The compiler and its tools**
+- The Rust compiler, which is frozen, takes `sin`, `exp`, `pow` and the like from mingw-w64 on Windows: 2.5 to 7 times slower than those that the KS compiler takes.
+- `-128i8` stops as an overflow under `ksc test`.
 - On Windows a `ksc` that `run.py` made loads DLLs of MSYS2, so run it inside `scripts/devenv.*`.
 - MSYS2's `llvm-config` omits `-lffi` for static links; `crates/ks_codegen/build.rs` adds it.
 - Tests are linked one after the other on the laptop (`-j 1`): in parallel, `ld` ran out of memory.
