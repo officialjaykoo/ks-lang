@@ -184,6 +184,11 @@ impl System for Windows {
         unsafe { let _ = _putenv(text.as_ptr()) }
     }
 
+    fn set(self, name: Str, value: Str) {
+        let text = CString.from_str(f"{name}={value}".to_string().as_str())
+        unsafe { let _ = _putenv(text.as_ptr()) }
+    }
+
     fn process(self) -> i32 {
         unsafe { _getpid() }
     }

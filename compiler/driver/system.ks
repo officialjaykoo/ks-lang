@@ -35,6 +35,8 @@ pub trait System {
     fn variable(self, name: Str) -> Option[String]
     // Takes it away, also for the programs that are started from now on. No other thread may run.
     fn unset(self, name: Str)
+    // Sets it, for the same.
+    fn set(self, name: Str, value: Str)
     // The number of this process, and the file of its program.
     fn process(self) -> i32
     fn own_path(self) -> String

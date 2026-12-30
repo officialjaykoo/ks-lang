@@ -78,7 +78,7 @@ Each build makes the hash of each package again from its files and compares it w
 
 ## Fetching
 
-**With the installed `git`.** Std has no TLS, and archives over HTTPS would need that, `zip` or `tar`, and a way to log in. Git has all of it, and private repositories work. Without git, only `ksc add` and a first build fail, with an error that says so.
+**With the installed `git`.** Std has no TLS, and archives over HTTPS would need that, `zip` or `tar`, and a way to log in. Git has all of it, and private repositories work. Without git, only `ksc add` and a first build fail, with an error that says so. Git may not ask for a name or a password, as nobody may be there to answer: a private repository works if git has them stored. A server that does not answer is an error after two minutes.
 
 - **Versions:** `git ls-remote --tags URL`.
 - **Code:** one bare repository for each package, `git fetch --depth 1` of the commit, then a checkout with `--work-tree` into the folder of the commit, of `ks.toml` and `src` only: nothing is there that the hash does not cover. So no `.git` has to be removed again, which is hard on Windows.

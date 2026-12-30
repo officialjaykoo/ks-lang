@@ -104,6 +104,8 @@ impl System for Linux {
 
     fn unset(self, name: Str) { system_posix.unset(name) }
 
+    fn set(self, name: Str, value: Str) { system_posix.set(name, value) }
+
     fn process(self) -> i32 { system_posix.process() }
 
     fn own_path(self) -> String {

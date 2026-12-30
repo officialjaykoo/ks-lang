@@ -16,6 +16,10 @@ use driver.versions
 use driver.versions.Source
 use driver.versions.Version
 use parse.loader.Extra
+use std.sync.AtomicBool
+use std.sync.Ordering
+use std.thread.thread_scope
+use std.time.Duration
 
 // One version, and where its files are.
 @derive(Clone)
@@ -52,6 +56,13 @@ pub type Store {
 
 // They would send git to another repository or index, as they are there if git itself has started this program from a hook.
 comptime let OF_GIT: Array[Str, 10] = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_PREFIX", "GIT_SHALLOW_FILE", "GIT_NAMESPACE", "GIT_LITERAL_PATHSPECS"]
+// It must not ask for a name or a password, neither here nor in a window: nobody may be there to answer. What the user has stored counts.
+comptime let ASKING: Array[Str, 2] = ["GIT_ASKPASS", "SSH_ASKPASS"]
+comptime let QUIET: Array[(Str, Str), 2] = [("GIT_TERMINAL_PROMPT", "0"), ("GCM_INTERACTIVE", "never")]
+// Git gives up if nothing comes for 30 seconds. It waits 5 minutes for the start of a connection, and there is no setting for that: so `ksc`
+// itself ends after a time that is enough for a large package.
+comptime let LIMITS: Array[Str, 6] = ["-c", "core.askPass=", "-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=30"]
+comptime let MOST_SECONDS: u64 = 120
 
 pub fn open(io: BlockingIo, own: Str, path: Str, adds: bool) -> Result[Store, String] {
     let locked = match io.read_file(path) {
@@ -96,16 +107,34 @@ fn texts(of: Slice[Str]) -> List[String] {
 
 impl Store {
     // Finds git, and starts it. What it says about errors goes to the user. With a name, what it prints goes into that file.
-    fn run_git[S: System + Sync](inout self, os: S, args: Slice[Str], into: Str) -> Result[bool, String] {
+    fn run_git[S: System + Sync](inout self, os: S, io: BlockingIo, args: Slice[Str], into: Str) -> Result[bool, String] {
         if self.git.is_empty() {
             self.git = match os.find_program("git") {
                 Some(path) => path,
                 None => return Err("fetching packages needs `git`, and there is none in `PATH`".to_string()),
             }
             for name in OF_GIT[..] { os.unset(name) }
+            for name in ASKING[..] { os.unset(name) }
+            for (name, value) in QUIET[..] { os.set(name, value) }
         }
-        let list = texts(args)
-        let code = if into.is_empty() { os.run(self.git.as_str(), list) } else { os.run_for_output(self.git.as_str(), list, into) }
+        var list = texts(LIMITS[..])
+        for arg in args { list.push(arg.to_string()) }
+        let git = self.git.clone()
+        let is_done = AtomicBool.new(false)
+        var code: Option[i32] = None
+        thread_scope(fn[&code](scope) {
+            scope.spawn(fn() {
+                let start = io.now()
+                while io.now().since(start).as_millis() < MOST_SECONDS * 1000 {
+                    let _ = io.sleep(Duration.from_millis(10))
+                    if is_done.load(Ordering.Acquire) { return }
+                }
+                io.eprintln(f"error: git did not end within {MOST_SECONDS} seconds, so the network or the server does not answer")
+                os.exit(1)
+            })
+            code = if into.is_empty() { os.run(git.as_str(), list) } else { os.run_for_output(git.as_str(), list, into) }
+            is_done.store(true, Ordering.Release)
+        })
         match code {
             Some(code) => Ok(code == 0),
             None => Err(f"cannot start `{self.git}`".to_string()),
@@ -118,10 +147,10 @@ impl Store {
         for (i, one) in self.asked.iter().enumerate() { if one.key == key { return Ok(i) } }
         let file = os.inside(os.temporary_folder().as_str(), f"ksc_tags_{os.process()}".to_string().as_str())
         let url = f"https://{repo}".to_string()
-        let is_right = self.run_git(os, ["ls-remote", "--tags", url.as_str()][..], file.as_str())
+        let is_right = self.run_git(os, io, ["ls-remote", "--tags", url.as_str()][..], file.as_str())
         let text = io.read_file(file.as_str())
         os.remove(file.as_str())
-        if !is_right? { return Err(f"git cannot read the versions of `{repo}`".to_string()) }
+        if !is_right? { return Err(f"git cannot read the versions of `{repo}`: is the name right, and may you read it?".to_string()) }
         let found = match text {
             Ok(text) => text,
             Err(_) => return Err(f"cannot read what git found in `{repo}`".to_string()),
@@ -161,18 +190,18 @@ impl Store {
         let (bare, made) = (f"{place}/git".to_string(), f"{place}/{commit}.{os.process()}.new".to_string())
         let failed = f"git cannot fetch the commit {commit} of `{of.text()}`".to_string()
         // No hooks of a template, and SHA-1 as GitHub has it.
-        if !self.run_git(os, ["-c", "init.defaultObjectFormat=sha1", "init", "--quiet", "--bare", "--template=", bare.as_str()][..], "")? { return Err(failed) }
+        if !self.run_git(os, io, ["-c", "init.defaultObjectFormat=sha1", "init", "--quiet", "--bare", "--template=", bare.as_str()][..], "")? { return Err(failed) }
         // The bytes of the commit on every system. This file wins over the settings of the user and over a `.gitattributes`.
         os.make_folder(f"{bare}/info".to_string().as_str())
         if io.write_file(f"{bare}/info/attributes".to_string().as_str(), "* -text -ident -filter -working-tree-encoding\n").is_err() { return Err(f"cannot write in `{bare}`".to_string()) }
         let (git_dir, url) = (f"--git-dir={bare}".to_string(), f"https://{of.repo}".to_string())
-        if !self.run_git(os, [git_dir.as_str(), "-c", "gc.auto=0", "fetch", "--quiet", "--depth", "1", "--no-tags", "--no-recurse-submodules", url.as_str(), commit][..], "")? { return Err(failed) }
+        if !self.run_git(os, io, [git_dir.as_str(), "-c", "gc.auto=0", "fetch", "--quiet", "--depth", "1", "--no-tags", "--no-recurse-submodules", url.as_str(), commit][..], "")? { return Err(failed) }
         remove_all(os, made.as_str())
         os.make_folder(made.as_str())
         // That of another version.
         os.remove(f"{bare}/index".to_string().as_str())
         let hooks = f"core.hooksPath={bare}/none".to_string()
-        let is_there = self.run_git(os, ["-C", made.as_str(), git_dir.as_str(), "--work-tree=.", "-c", hooks.as_str(), "-c", "core.symlinks=false", "checkout", "--quiet", "--force", commit, "--", project.FILE, "src"][..], "")?
+        let is_there = self.run_git(os, io, ["-C", made.as_str(), git_dir.as_str(), "--work-tree=.", "-c", hooks.as_str(), "-c", "core.symlinks=false", "checkout", "--quiet", "--force", commit, "--", project.FILE, "src"][..], "")?
         let hash = if is_there { hash_of(os, io, f"{made}/".to_string().as_str()) } else { Err(f"`{of.text()}` is no package of KS: it needs a `{project.FILE}` and a folder `src`".to_string()) }
         let end = f"{place}/{commit}".to_string()
         let result: Result[(), String] = match hash {

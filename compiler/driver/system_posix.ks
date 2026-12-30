@@ -5,6 +5,7 @@ use std.ffi.cstr_to_string
 
 extern "C" fn getenv(name: *u8) -> *u8
 extern "C" fn unsetenv(name: *u8) -> i32
+extern "C" fn setenv(name: *u8, value: *u8, replaces: i32) -> i32
 extern "C" fn access(path: *u8, mode: i32) -> i32
 extern "C" fn _exit(code: i32) -> ()
 extern "C" fn fflush(file: *u8) -> i32
@@ -47,6 +48,11 @@ pub fn variable(name: Str) -> Option[String] {
 pub fn unset(name: Str) {
     let text = CString.from_str(name)
     unsafe { let _ = unsetenv(text.as_ptr()) }
+}
+
+pub fn set(name: Str, value: Str) {
+    let (at, text) = (CString.from_str(name), CString.from_str(value))
+    unsafe { let _ = setenv(at.as_ptr(), text.as_ptr(), 1) }
 }
 
 pub fn find_program(name: Str) -> Option[String] {

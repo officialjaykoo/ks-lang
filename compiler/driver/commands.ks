@@ -43,7 +43,7 @@ use prove.unproven.IN_STD
 use prove.unproven.What
 use std.time.Duration
 
-pub comptime let VERSION: Str = "0.0.1"
+pub comptime let VERSION: Str = "0.0.2"
 
 // A program without an error, as far as `check` looks.
 type Checked {
