@@ -20,6 +20,7 @@ use check.abilities.Answer
 use check.abilities.is_view
 use check.arg_bounds
 use check.attributes
+use check.bounds
 use check.c_calls
 use check.decls
 use check.decls.Decls
@@ -156,6 +157,15 @@ pub type Facts {
     pub has_values: bool,
 }
 
+// What is in a `Mutex` or `RwLock`, if a type around that is not whole yet: whether it is `Sendable` is asked later.
+type Waiting {
+    at: Place,
+    by: Option[Subst],
+    id: u32,
+    lang: u32,
+    ty: u32,
+}
+
 // A program with fewer rows does not ask often enough.
 comptime let MANY_ROWS: usize = 1000
 
@@ -226,7 +236,9 @@ pub type Heads {
     pub made_enums: List[u32],
     // The types with arguments that the heads name, also wrong ones, in their order.
     pub named: List[u32],
+    // Until all heads are there.
     pub is_naming: bool,
+    waiting: List[Waiting],
     // See `callables.ks`.
     pub closures: Closures,
     // All bodies while they are checked, and what the checkers of these have in common. See `early.ks`.
@@ -303,6 +315,7 @@ impl Heads {
             made_enums: List.new(),
             named: List.new(),
             is_naming: true,
+            waiting: List.new(),
             closures: Closures.new(),
             code: Bodies.new(count),
             tables: Tables.new(),
@@ -358,6 +371,7 @@ impl Heads {
             made_enums: self.made_enums.clone(),
             named: self.named.clone(),
             is_naming: self.is_naming,
+            waiting: List.new(),
             closures: self.closures.clone(),
             code: self.code.clone(),
             tables: self.tables.copied(),
@@ -386,6 +400,47 @@ impl Heads {
     }
 
     // From here on constants have values.
+    // Whether what is in a `Mutex` or `RwLock` is `Sendable`. A type that contains itself through one is not known yet.
+    pub fn check_locked(inout self, s: Sources, at: Place, id: u32, lang: u32, ty: u32) -> Result[(), Fail] {
+        match bounds.implements(&self, s, self.decls.std_item(names.SENDABLE), ty) {
+            Ok(is_sendable) => if is_sendable { Ok(()) } else { self.lacks(s, at, ErrorKind.NotSendable, id, lang, NONE, ty) },
+            Err(fail) => {
+                if (!self.is_naming && self.open == 0) || fail == Fail.Reported { return Err(fail) }
+                if self.has_param(ty) { self.needs = State.Needs } else if at.is_shown { self.waiting.push(Waiting(at: at, by: self.by, id: id, lang: lang, ty: ty)) }
+                Ok(())
+            }
+        }
+    }
+
+    // Asks that now. In heads it is about the types themselves, and else about one with its arguments.
+    pub fn check_waiting(inout self, s: Sources) -> Result[(), Fail] {
+        if self.waiting.is_empty() { return Ok(()) }
+        var waiting = List[Waiting].new()
+        swap(&waiting, &self.waiting)
+        let (by, is_naming) = (self.by, self.is_naming)
+        self.is_naming = false
+        var all = Ok[(), Fail](())
+        for of in waiting {
+            self.by = of.by
+            let found = self.check_locked(s, of.at, of.id, of.lang, of.ty)
+            if !is_naming {
+                if found.is_err() { all = found }
+                continue
+            }
+            match found {
+                Ok(_) => {}
+                Err(Fail.Reported) => {
+                    self.results[checked of.at.row.to_usize()].state = State.Wrong
+                    self.decls.break_name(of.at.row)
+                }
+                Err(Fail.Open) => self.leave_open(of.at.row),
+            }
+        }
+        self.by = by
+        self.is_naming = is_naming
+        all
+    }
+
     pub fn start(inout self, s: Sources, all: Names) {
         self.tables.fill(self.decls, all)
         self.note_texts(s, all)
@@ -437,6 +492,7 @@ impl Heads {
             // Rust puts the derived impls behind the rest of a module.
             if id + 1 == self.count() || self.decls.rows[checked id.to_usize() + 1].file != row.file { self.check_derived(s, row.file) }
         }
+        let _ = self.check_waiting(s)
         self.check_references(s, all)
         // Last, as in Rust, so that all wrong names are known.
         for id in first..self.count() {

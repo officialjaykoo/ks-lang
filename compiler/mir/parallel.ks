@@ -235,7 +235,12 @@ impl Lowering {
     fn stride_value(inout self, p: Program, f: File, b: Body, l: Loop, of: Body, id: u32) -> u32 {
         let node = of.node(id)
         match node.op {
-            hir.Op.Local => if node.a < l.count { form.COPY | self.place_of(p, f, b, b.number(l.captures + node.a)) } else { self.no_stride(id) },
+            hir.Op.Local => {
+                if node.a < l.count { return form.COPY | self.place_of(p, f, b, b.number(l.captures + node.a)) }
+                // One of the body that never changes.
+                for made in of.nodes { if made.op == hir.Op.Let && made.a == node.a { return self.stride_value(p, f, b, l, of, made.b) } }
+                self.no_stride(id)
+            }
             hir.Op.Field => {
                 let base = self.stride_value(p, f, b, l, of, node.a)
                 if self.has_ended { NONE } else { form.COPY | self.part_of(p, form.number_of(base), Step.Field, node.b, node.ty) }
@@ -243,7 +248,25 @@ impl Lowering {
             hir.Op.Checked => self.stride_value(p, f, b, l, of, node.a),
             hir.Op.Int => self.literal(p, f, of, id),
             hir.Op.Value => self.literal(p, f, of, id),
-            _ => self.no_stride(id),
+            _ => {
+                let op = match node.op {
+                    hir.Op.Cast => Op.WrappingCast,
+                    hir.Op.WrappingCast => Op.WrappingCast,
+                    hir.Op.TruncatedCast => Op.TruncatedCast,
+                    hir.Op.Add => Op.Add,
+                    hir.Op.Mul => Op.Mul,
+                    hir.Op.Div => Op.Div,
+                    hir.Op.Rem => Op.Rem,
+                    _ => return self.no_stride(id),
+                }
+                let left = self.stride_value(p, f, b, l, of, node.a)
+                let right = if node.op == hir.Op.Add || node.op == hir.Op.Mul || node.op == hir.Op.Div || node.op == hir.Op.Rem { self.stride_value(p, f, b, l, of, node.b) } else { NONE }
+                if self.has_ended { return NONE }
+                // Without iterations nothing may fail. With one, it fails there.
+                let to = self.temp(p, node.ty)
+                self.push(op, if op == Op.Add || op == Op.Mul { form.WRAPS } else { 0u8 }, to, left, right, id)
+                form.COPY | to
+            }
         }
     }
 

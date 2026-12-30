@@ -134,6 +134,7 @@ impl Heads {
         let row = self.pool.item(ty).a
         if found { self.forget_fields(row) }
         if self.check_lent_fields(s, types, row)? { found = true }
+        if !found && !self.is_naming && self.open == 0 && self.check_waiting(s).is_err() { found = true }
         if !found { return made }
         self.break_type(ty)
         Err(Fail.Reported)

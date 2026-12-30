@@ -534,8 +534,7 @@ impl Heads {
         let lang = self.lang(s, row).0
         if lang == names.MUTEX || lang == names.RW_LOCK {
             let arg = self.parts[checked base]
-            let is_sendable = bounds.implements(&self, s, self.decls.std_item(names.SENDABLE), arg)?
-            if !is_sendable { self.lacks(s, at, ErrorKind.NotSendable, id, lang, NONE, arg)? }
+            self.check_locked(s, at, id, lang, arg)?
         }
         if module == STD && has_second { self.check_std_fields(s, at, id, row, base)? }
         if module != STD && (has_params || self.is_loose) {

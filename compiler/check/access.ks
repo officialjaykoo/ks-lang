@@ -892,6 +892,13 @@ impl Builder {
     fn call(inout self, inout h: Heads, s: Sources, body: Body, id: u32, callee: u32, on: u32, args: Slice[u32]) -> u32 {
         let node = body.node(id)
         let of = self.callee(&h, s, callee)
+        if self.iter.is_on() && on == NONE && args.len() == 1 && self.is_length(h, of) && is_place(body, args[0]) {
+            // Other iterations may write the elements.
+            self.indices(&h, s, body, args[0])
+            let path = self.path(h, body, args[0])
+            let len = self.made.join(path, Step.Len, 0)
+            return self.access(&h, s, Act.Read, len, node.ty, id)
+        }
         // Functions of std that take an exclusive view by value and return data only read it.
         let only_reads = of.is_std && node.ty != types.UNIT && !self.views.is_exclusive(&h, s, node.ty)
         let depth = self.cleanups.len()
@@ -917,6 +924,12 @@ impl Builder {
         self.made.args.extend_from_slice(made[..])
         let clears = of.is_std && of.row != NONE && h.decls.rows[checked of.row.to_usize()].name == names.CLEAR && h.decls.rows[checked of.row.to_usize()].owner != NONE
         self.finish_call(&h, s, Call(callee: callee, is_std: of.is_std, is_direct: on != NONE, clears: clears, first: first, count: made.len().wrapping_to_u32(), ret: node.ty), id)
+    }
+
+    fn is_length(self, h: Heads, of: Callee) -> bool {
+        if !of.is_std || of.row == NONE { return false }
+        let row = h.decls.rows[checked of.row.to_usize()]
+        row.owner != NONE && (row.name == names.LEN || row.name == names.IS_EMPTY || row.name == names.CAPACITY)
     }
 
     // The function that a call runs.
