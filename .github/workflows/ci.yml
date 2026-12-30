@@ -31,3 +31,18 @@ jobs:
 
       - name: Build and run test suite
         run: cargo test --workspace --no-fail-fast
+
+      # The suite again with the compiler in KS, in the place of the one that cargo built.
+      - name: Build the KS compiler
+        if: ${{ !cancelled() }}
+        env:
+          KSC_RUST: ${{ github.workspace }}/target/debug/ksc
+        run: python3 bench/code/run.py build
+
+      # `ksc smoke` is a command of the Rust compiler only.
+      - name: Run the test suite with the KS compiler
+        if: ${{ !cancelled() }}
+        run: |
+          rm target/debug/ksc
+          cp bench/code/build/ksc-ks target/debug/ksc
+          cargo test -p ksc --no-fail-fast -- --skip smoke_builds_links_and_runs
