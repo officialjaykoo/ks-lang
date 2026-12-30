@@ -531,7 +531,7 @@ fn find(
         if missing.is_empty() {
             return;
         }
-        let here: Option<Vec<String>> = missing.iter().map(|goal| names.fact(goal.as_ref()?)).collect();
+        let here: Option<Vec<String>> = missing.iter().map(|goal| names.fact(goal.as_ref().filter(|g| !g.terms.is_empty())?)).collect();
         let text = here.map_or_else(|| requires.text.clone(), |all| all.join(" and "));
         let note = if missing.iter().any(Option::is_none) { Some("the callee requires it of something that is not followed") } else { limit(state) };
         let known = names.known(&facts, &missing, state);

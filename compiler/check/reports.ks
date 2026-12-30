@@ -184,7 +184,7 @@ comptime let NEEDS_NUMBER: Str = "use a numeric type or implement the correspond
 comptime let ON_COLUMNS: Str = "`@soa` is supported on non-`@c`, non-empty `type` structs; `@soa` `List[T]` stores one array per field and does not support contiguous slice/pointer views"
 comptime let TYPE_ARGS: Str = "specify explicit type arguments in brackets, e.g. `f[i64](...)`"
 comptime let IN_UNSAFE: Str = "wrap the call or raw pointer operation in an `unsafe { ... }` block or mark the enclosing function `unsafe fn`"
-comptime let REQUIRES: Str = "use comparisons joined by `&&`, of `usize` parameters, their `usize` fields, `len()` and numbers, with `+`, `-` and `*` by a number, or `n != 0` for an integer parameter; check anything else in the body"
+comptime let REQUIRES: Str = "use comparisons joined by `&&`, of `usize` parameters, their `usize` fields, `len()`, `byte_len()` and numbers, with `+`, `-` and `*` by a number, or `n != 0` for an integer parameter; check anything else in the body"
 
 comptime let COPY_FIRST: Str = "call `.clone()` before moving, or re-assign the `var` (or moved field) before reusing it"
 comptime let WHOLE_FIRST: Str = "move the whole struct or call `.clone()` on the field instead of moving a field on only some paths"
@@ -1631,7 +1631,7 @@ pub fn report(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Name
                 Wrong.NoProofElement => text.push_str("the compiler cannot prove anything about an element"),
                 Wrong.NoParam => text.push_str("`requires` can only be about parameters"),
                 Wrong.NoNumber => text.push_str("one side of `*` in `requires` must be a number"),
-                Wrong.NoLen => text.push_str("only `len()` of a list or slice can be called in `requires`"),
+                Wrong.NoLen => text.push_str("only `len()` of a list or slice, or `byte_len()` of a text, can be called in `requires`"),
                 Wrong.TooLargeToProve => text.push_str("a number in this condition is too large"),
                 _ => text.push_str("the compiler cannot prove anything about this value"),
             }

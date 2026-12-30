@@ -16,7 +16,7 @@ cargo test -p ksc --test tcp
 cmp bench/code/build/ksc-ks target/debug/ksc                   # was it the KS one until the end?
 ```
 
-Write into the same file, as `cat` does: if it is another file, cargo puts its own back. `smoke_builds_links_and_runs` is about a command of the Rust compiler only: `-- --skip smoke_builds_links_and_runs`. CI runs the suite with both on Linux.
+Write into the same file, as `cat` does: if it is another file, cargo puts its own back. For the same reason cargo then takes the KS one for its own: to get the Rust one back, `touch crates/ksc/src/main.rs` and build. `smoke_builds_links_and_runs` is about a command of the Rust compiler only: `-- --skip smoke_builds_links_and_runs`. CI runs the suite with both on Linux.
 
 **Other checks**
 

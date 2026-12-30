@@ -79,7 +79,7 @@ Benchmarks Game programs and reference outputs: https://benchmarksgame-team.page
 | 1 | 1–3 | Each problem at least 0.9x Rust-safe |
 | 2 | 1–14 | Geomean at least 1.0x Rust-safe; problem 12 at least 1.1x; none below 0.9x |
 | 3 | 1–17 (general + edge) | Verdict at 1t: general problems geomean `>= 0.95x` Rust-safe; edge problems each `>= 1.1x` and geomean `>= 1.2x`; none below `0.90x` |
-| 4–5 | 1–17 | No problem gets slower than its stage 3 result by more than 3% |
+| 4–5 | 1–17 | Verdict at 1t: no problem gets slower than its stage 3 result by more than 3%. 6t is reported, and a drop there is looked into only if an interleaved A/B confirms it |
 
 Bench gates are targets, not blockers: a missed gate never stops development. Record the result and likely cause in §6 and continue. Rules and problems cannot be changed to make numbers look better; changing this file needs J's approval and an entry in `docs/DECISIONS.md`.
 

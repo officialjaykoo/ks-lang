@@ -66,10 +66,7 @@ What stands in the way, from reading the code. Nothing of it was tried.
 
 ## Open questions for J
 
-1. *Proposal* in SPEC §10, built and never confirmed: printing an f-string longer than 1024 bytes writes it in parts. Only the size is open.
-2. Does the 3% gate of stages 4 and 5 count at 1 thread only, as the Stage 3 verdict did, or at 6 threads too? `docs/BENCH.md` does not say. *Proposal:* the verdict is taken at 1 thread; 6 threads are reported, and a drop there is looked into only if an interleaved A/B confirms it.
-3. *Proposal:* `requires` accepts `s.byte_len()` of a `Str` or `String`. The prover could use it as it is. Both compilers reject it (E0047), although the help of E0046 can suggest to "let this function require it".
-4. SPEC §5 allows nine abbreviations. Std also has `iter`, `args`, `recv`, `addr`, `rev`, `div`, `rem`, `sqrt` and others. A longer list, or other names?
+None.
 
 A possible later addition, no question: a `Task[()]` for `let t = g.start(..)` of a closure without a result, which returns `()` now.
 

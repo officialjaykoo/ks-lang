@@ -320,7 +320,8 @@ impl Prover {
             let term = of.terms[checked i.to_usize()]
             let fields = of.path(term)
             var number = terms.plain(0)
-            if term.kind != hir.IS_LEN && fields.is_empty() { number = self.argument(m, u, list, term.param)? } else {
+            let text = if term.kind == hir.IS_LEN && fields.is_empty() && list != NONE { self.text_len(m.list(u, list)[checked term.param.to_usize()]) } else { None }
+            if text.is_some() { number = text? } else if term.kind != hir.IS_LEN && fields.is_empty() { number = self.argument(m, u, list, term.param)? } else {
                 var (local, way) = (term.param + 1, 0u32)
                 if list != NONE {
                     let operand = m.list(u, list)[checked term.param.to_usize()]
@@ -341,6 +342,12 @@ impl Prover {
             sum = self.t.plus(sum, factor, one)
         }
         Some(sum)
+    }
+
+    // The length of a literal text.
+    pub fn text_len(self, operand: u32) -> Option[Number] {
+        let at = form.number_of(operand)
+        if form.kind_of(operand) == form.CONST && self.l.kinds[checked at.to_usize()] == locals.IS_TEXT { Some(terms.plain(self.l.numbers[checked at.to_usize()])) } else { None }
     }
 
     fn argument(inout self, m: Lists, u: Unit, list: u32, param: u32) -> Option[Number] {

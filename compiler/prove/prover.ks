@@ -312,9 +312,8 @@ impl Prover {
     }
 
     pub fn operand_len(inout self, p: Program, m: Lists, u: Unit, operand: u32) -> Option[Number] {
-        let at = form.number_of(operand)
-        if form.kind_of(operand) != form.CONST { return self.place_len(p, m, u, at) }
-        if self.l.kinds[checked at.to_usize()] == locals.IS_TEXT { Some(terms.plain(self.l.numbers[checked at.to_usize()])) } else { None }
+        if form.kind_of(operand) != form.CONST { return self.place_len(p, m, u, form.number_of(operand)) }
+        self.text_len(operand)
     }
 
     // The largest value that a term can have. No list takes more than half of the address space.

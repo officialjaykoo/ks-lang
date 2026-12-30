@@ -404,6 +404,63 @@ fn main() { test(1, 2) }
 fn half(n: usize) -> usize requires n >= 2 { n / 2 }
 fn quarter(n: usize) -> usize requires n >= 3 { half(half(n)) }
 fn main() { let _ = quarter(8) }
+=== the bytes of a text | 1370
+type Line { text: String, at: usize }
+
+fn of_str(s: Str, i: usize) -> u8 requires i < s.byte_len() { s.as_bytes()[i] }
+fn of_string(s: String, i: usize) -> u8 requires i < s.byte_len() { s.as_bytes()[i] }
+fn of_field(l: Line) -> u8 requires l.at < l.text.byte_len() { l.text.as_bytes()[l.at] }
+fn part(s: Str, a: usize, b: usize) -> usize requires a <= b && b <= s.byte_len() { s.as_bytes()[a..b].len() }
+fn first(s: Str) -> u8 requires s.byte_len() > 0 { of_str(s, 0) }
+
+fn main() {
+    let io = BlockingIo.new()
+    let s = "hello".to_string()
+    var sum = 0u64
+    for i in 0..s.byte_len() { sum += of_string(s, i).to_u64() + of_str(s.as_str(), i).to_u64() }
+    let l = Line(text: "abc".to_string(), at: 2)
+    if l.at < l.text.byte_len() { sum += of_field(l).to_u64() }
+    let t = s.as_str()
+    if t.byte_len() >= 3 { sum += part(t, 1, 3).to_u64() + first(t).to_u64() }
+    sum += of_str(t, checked io.args().len()).to_u64()
+    io.println(f"{sum}")
+}
+=== the bytes of a literal text | 101 104 119
+comptime let WORD: Str = "words"
+fn of_str(s: Str, i: usize) -> u8 requires i < s.byte_len() { s.as_bytes()[i] }
+fn main() {
+    let io = BlockingIo.new()
+    let n = io.args().len() - 1
+    let (a, b, c) = (of_str("hello", 1), of_str("hello", checked n), of_str(WORD, checked n))
+    io.println(f"{a} {b} {c}")
+}
+=== a literal text that is too short | E0046 & cannot prove `i < s.byte_len()`
+fn of_str(s: Str, i: usize) -> u8 requires i < s.byte_len() { s.as_bytes()[i] }
+fn main() { let _ = of_str("abc", 3) }
+=== a literal text and a checked index | trap
+fn of_str(s: Str, i: usize) -> u8 requires i < s.byte_len() { s.as_bytes()[i] }
+fn main() { let _ = of_str("abc", checked BlockingIo.new().args().len() + 2) }
+=== one byte behind a text | E0046
+fn beyond(s: Str, i: usize) -> u8 requires i <= s.byte_len() { s.as_bytes()[i] }
+fn main() { let _ = beyond("abc", 1) }
+=== nothing says that the text is that long | E0046 & cannot prove `n < s.byte_len()`
+fn of_string(s: String, i: usize) -> u8 requires i < s.byte_len() { s.as_bytes()[i] }
+fn main() { let _ = of_string("hello".to_string(), 1)
+    let s = "hello".to_string()
+    let n = BlockingIo.new().args().len()
+    let _ = of_string(s, n) }
+=== the text changed before the call | E0046
+fn of_string(s: String, i: usize) -> u8 requires i < s.byte_len() { s.as_bytes()[i] }
+fn get(inout s: String, i: usize) -> u8 {
+    if i >= s.byte_len() { return 0 }
+    s.clear()
+    of_string(s, i)
+}
+fn main() { var s = "hello".to_string()
+    let _ = get(&s, 1) }
+=== characters are counted, so that is no length | E0047
+fn f(s: Str, i: usize) requires i < s.count_chars() {}
+fn main() { f("a", 0) }
 === signed numbers | E0047
 fn f(i: i64) requires i > 0 {}
 fn main() { f(1) }

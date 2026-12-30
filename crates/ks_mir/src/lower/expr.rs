@@ -1337,7 +1337,12 @@ impl<'a> MirBuilder<'a> {
         let mut place = match &args[term.param] {
             MirArg::Operand(op @ Operand::Const(_)) if term.fields.is_empty() && !term.is_len => return Ok(op.clone()),
             MirArg::Operand(Operand::Copy(p) | Operand::Move(p)) | MirArg::Inout(p) => p.clone(),
-            MirArg::Operand(Operand::Const(_)) => return Err(self.unsupported("a check of something in a constant")),
+            // Something in a constant, as the length of a literal text.
+            MirArg::Operand(op @ Operand::Const(_)) => {
+                let whole = Place::from_local(self.new_raw_temp(op.ty().clone(), span), op.ty().clone());
+                self.push_stmt(StatementKind::Assign(whole.clone(), Rvalue::Use(op.clone())), span);
+                whole
+            }
         };
         for f in &term.fields {
             let Ty::Struct(id) = place.ty else {

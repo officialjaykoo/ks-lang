@@ -228,11 +228,13 @@ impl Lowering {
     // The number that a term stands for.
     fn required_number(inout self, p: Program, of: Body, term: Term, base: usize, id: u32) -> u32 {
         let value = self.waiting[checked base + term.param.to_usize()]
-        if form.kind_of(value) == form.CONST {
-            if term.kind == hir.IS_LEN || !of.path(term).is_empty() { self.fail(id) }
-            return value
-        }
         var place = form.number_of(value)
+        if form.kind_of(value) == form.CONST {
+            if term.kind != hir.IS_LEN && of.path(term).is_empty() { return value }
+            // Something in a constant, as the length of a literal text.
+            place = self.temp(p, self.type_of_value(value))
+            self.push(Op.Use, 0, place, value, NONE, id)
+        }
         for field in of.path(term) {
             let ty = p.known.fields(self.type_of(place))[checked field.to_usize()]
             place = self.part_of(p, place, Step.Field, field, ty)

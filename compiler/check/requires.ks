@@ -172,7 +172,8 @@ impl Checker {
                     // The path is the last one.
                     self.body.paths.push(field)
                     self.body.paths[checked term.path.to_usize()] += 1
-                    if h.pool.item(self.ty(list)).a == self.std.bytes { term.kind = hir.IS_LEN }
+                    let of = h.pool.item(self.ty(list)).a
+                    if of == self.std.bytes || of == self.std.string { term.kind = hir.IS_LEN }
                 }
                 var one = Linear.number(0)
                 one.terms.push(move term)
@@ -195,12 +196,13 @@ impl Checker {
         if fits { Ok(sum) } else { Err(self.at_node(Wrong.TooLargeToProve, id)) }
     }
 
-    // Where a type keeps what its method `len` returns, for the `FnItem` of that: `IN_VIEW`, or the number of a field. `NO_LEN` for all
+    // Where a type keeps what its method `len` or `byte_len` returns, for the `FnItem` of that: `IN_VIEW`, or the number of a field. `NO_LEN` for all
     // others.
     fn len_field(self, h: Heads, callee: u32) -> u32 {
         let row = h.pool.item(callee).a
         for head in [impls.SLICE, impls.SLICE_MUT, self.std.list][..] { if row == loops.std_method(h, head, names.LEN) { return IN_VIEW } }
-        if row == loops.std_method(h, self.std.bytes, names.LEN) { return 0 }
+        if row == loops.std_method(h, impls.head_of_fixed(types.STR), names.BYTE_LEN) { return IN_VIEW }
+        if row == loops.std_method(h, self.std.bytes, names.LEN) || row == loops.std_method(h, self.std.string, names.BYTE_LEN) { return 0 }
         // Behind the pointer and the first index.
         if row == loops.std_method(h, self.std.deque, names.LEN) { 2 } else { NO_LEN }
     }

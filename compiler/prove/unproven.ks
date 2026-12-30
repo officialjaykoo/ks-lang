@@ -836,7 +836,7 @@ impl Words {
         var is_named = true
         for fact in goals {
             match fact {
-                Some(known) => match self.fact(prover, p, s, all, m, u, known) {
+                Some(known) => match if known.sum == terms.NOTHING { Option[String].None } else { self.fact(prover, p, s, all, m, u, known) } {
                     Some(text) => {
                         if !made.missing.is_empty() { made.missing.push_str(" and ") }
                         made.missing.push_str(text.as_str())

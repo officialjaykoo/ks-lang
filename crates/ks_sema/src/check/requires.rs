@@ -80,7 +80,7 @@ fn unreadable(message: impl Into<String>, span: Span) -> SemaError {
     let mut e = err(message, span);
     e.code = "E0047";
     e.hint = Some(
-        "use comparisons joined by `&&`, of `usize` parameters, their `usize` fields, `len()` and numbers, \
+        "use comparisons joined by `&&`, of `usize` parameters, their `usize` fields, `len()`, `byte_len()` and numbers, \
          with `+`, `-` and `*` by a number, or `n != 0` for an integer parameter; check anything else in the body"
             .into(),
     );
@@ -216,13 +216,12 @@ impl FnChecker<'_, '_> {
                     _ => None,
                 };
                 match (args.as_slice(), len) {
-                    // The language has no conditions about text here.
-                    ([HirArg::Value(HirExpr { kind: HirExprKind::Place(p), .. }) | HirArg::Inout(p)], Some(len)) if !self.mono.is_text(&p.ty) => {
+                    ([HirArg::Value(HirExpr { kind: HirExprKind::Place(p), .. }) | HirArg::Inout(p)], Some(len)) => {
                         let (mut term, text) = self.param_place(p, len.is_len, params)?;
                         term.fields.extend(len.fields);
-                        Ok((Linear::term(term), format!("{text}.len()")))
+                        Ok((Linear::term(term), format!("{text}.{}()", if self.mono.is_text(&p.ty) { "byte_len" } else { "len" })))
                     }
-                    _ => Err(unreadable("only `len()` of a list or slice can be called in `requires`", e.span)),
+                    _ => Err(unreadable("only `len()` of a list or slice, or `byte_len()` of a text, can be called in `requires`", e.span)),
                 }
             }
             HirExprKind::Binary { op: op @ (BinOp::Add | BinOp::Sub | BinOp::Mul), lhs, rhs } => {

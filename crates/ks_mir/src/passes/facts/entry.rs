@@ -220,6 +220,9 @@ impl<'a> Facts<'a> {
                     return Some(sum.plus(*factor, &Fact::new(t.map(|t| (t, 1)), -number)));
                 }
                 MirArg::Operand(Operand::Copy(p) | Operand::Move(p)) | MirArg::Inout(p) => p,
+                MirArg::Operand(Operand::Const(MirConst::Str(s))) if term.is_len => {
+                    return Some(sum.plus(*factor, &Fact::new([], -(s.len() as i128))));
+                }
                 MirArg::Operand(Operand::Const(_)) => return None,
             };
             let mut place = place.clone();

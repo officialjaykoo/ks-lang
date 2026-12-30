@@ -216,8 +216,11 @@ The words at the front or back of a function name fix its cost and behaviour:
 
 Prohibitions:
 
-- A function that allocates or is O(n) may not have a noun name.
-- Only these abbreviations are allowed: `len`, `min`, `max`, `str`, `buf`, `ptr`, `idx`, `io`, `fmt`. Every other word is spelled out.
+- A function that allocates or is O(n) may not have a noun name. `io.args()`, which makes a new `List[String]`, is an exception.
+- Only these abbreviations are allowed. Every other word is spelled out.
+  - General: `len`, `min`, `max`, `str`, `buf`, `ptr`, `idx`, `io`, `fmt`, `addr`, `alloc`, `args`, `char`, `cstr`, `dealloc`, `deque`, `elem`, `err`, `id`, `iter`, `mut`, `ord`, `recv`, `ref`, `rev`, `val`, `ws` (white space).
+  - Numbers: `abs`, `add`, `approx`, `ceil`, `div`, `matmul`, `mul`, `neg`, `recip`, `rem`, `shl`, `shr`, `sqrt`, `sub`; `eq`, `le`, `lt`, `ne`, `cmp`; `secs`, `millis`, `micros`, `nanos`.
+  - Names from elsewhere: `Arc`, `Rc`, `Condvar`, `Mutex`, `RwLock`, `ascii`, `hexdigit`, `simd`, `soa`, `tcp`, `utf8`.
 - One feature has one name. There are no alias functions.
 - SIMD versions get no separate names; the compiler chooses them.
 
@@ -299,7 +302,7 @@ The default is value semantics. There is no GC and no default reference counting
 
 1. **What needs a proof.** An index (`i < xs.len()`), a range (`a <= b <= len`), the lanes of a `Simd` load or store (all `E0046`), the divisor of an integer division (not zero, `E0048`), and the `requires` of a function that is called (`E0046`). Without a proof the program does not compile. `get(i)` needs none and returns an `Option`.
 2. **`checked`** in front of the index, bound, argument or divisor keeps the check when the program runs, and the program stops if it fails: `xs[checked i]`, `a / checked b`, `f(xs, checked i)`. Anywhere else the word is an error (`E0047`).
-3. **`requires`** after the signature asks the callers for a condition: comparisons joined by `&&`, of `usize` parameters, their `usize` fields, `len()` and numbers, with `+`, `-` and `*` by a number. They are compared as numbers without overflow. For a divisor, `requires n != 0` works for every integer type of up to 64 bits. The body starts with the condition as a fact, and nothing is checked when it runs. All callers have to be known, so `main`, tests, exported functions, functions used as values and methods of std's traits other than `Index` have none (`E0047`).
+3. **`requires`** after the signature asks the callers for a condition: comparisons joined by `&&`, of `usize` parameters, their `usize` fields, `len()`, `byte_len()` of a `Str` or `String`, and numbers, with `+`, `-` and `*` by a number. They are compared as numbers without overflow. For a divisor, `requires n != 0` works for every integer type of up to 64 bits. The body starts with the condition as a fact, and nothing is checked when it runs. All callers have to be known, so `main`, tests, exported functions, functions used as values and methods of std's traits other than `Index` have none (`E0047`).
 4. **What counts as a fact:** conditions of `if` and loops, ranges, `assert`, `requires`, and arithmetic that cannot wrap, followed through each function by itself. What is always proven is written down for both compilers in `crates/ks_mir/src/passes/bounds.rs`, locked by `crates/ksc/tests/proven_set.rs`, and is only added to. Whether anything beyond that set is proven can depend on the code around it.
 5. The prover is part of the compiler and has a fixed work limit. Each proof is checked again by another part of the compiler, in every build.
 
@@ -390,7 +393,7 @@ Strings are always UTF-8 bytes. Length and slicing are in bytes, and character-l
 4. **Slicing.** `s[a..b]` is a byte range. The range needs a proof or `checked` (§7.1), and the program stops if a bound is not on a character boundary. An unchecked `s.slice_unchecked(a..b)`, only inside `unsafe`, is planned.
 5. **Validation.** `String.try_from_utf8(bytes)` uses SIMD validation (simdutf8, Lemire's method). Unvalidated data stays `Bytes`.
 6. **Small strings.** Storing short strings inside the value without a heap allocation (SSO) remains a benchmark-gated candidate (added only if a benchmark proves a win; for comparison: compact_str 24 bytes, Swift 15 bytes).
-7. **Formatting.** `f"x = {x}"` is a non-allocating `Format` value. Allocation happens only when `.to_string()` is called. To write into an existing buffer, use `buf.write_format(f"…")`. `io.print(f"…")`, `io.println(f"…")` and the same with `eprint` and `eprintln` print without allocating: the text is collected on the stack and written at once, or in parts of at most 1024 bytes and whole strings if it is longer (*proposal*: the size). Placeholders there are numbers, `bool`, `char`, `Str`, `String` and tuples of these; any other type is a compile error (`E0027`), because its `show` writes into a `String`. `{x}` of a float is the shortest text that reads back as the same number: `0.1`, `3`, `0.30000000000000004`, with an exponent below 1e-5 and from 1e16 on (`1.5e-6`, `1e16`), and `nan`, `inf`, `-inf`. `{x:?}` of text is quoted, with `\n`, `\t`, `\r`, `\0`, `\\`, the quote as `\"` or `\'`, and every other control character as `\u{1b}`.
+7. **Formatting.** `f"x = {x}"` is a non-allocating `Format` value. Allocation happens only when `.to_string()` is called. To write into an existing buffer, use `buf.write_format(f"…")`. `io.print(f"…")`, `io.println(f"…")` and the same with `eprint` and `eprintln` print without allocating: the text is collected on the stack and written at once, or in parts of at most 1024 bytes and whole strings if it is longer. Placeholders there are numbers, `bool`, `char`, `Str`, `String` and tuples of these; any other type is a compile error (`E0027`), because its `show` writes into a `String`. `{x}` of a float is the shortest text that reads back as the same number: `0.1`, `3`, `0.30000000000000004`, with an exponent below 1e-5 and from 1e16 on (`1.5e-6`, `1e16`), and `nan`, `inf`, `-inf`. `{x:?}` of text is quoted, with `\n`, `\t`, `\r`, `\0`, `\\`, the quote as `\"` or `\'`, and every other control character as `\u{1b}`.
 8. **Conversion names.** A function that returns a new value is a past participle (`s.uppercased()`), and one that changes the string in place is a verb (`s.uppercase()`), the same as the naming rules.
 
 ## 11. Closures
