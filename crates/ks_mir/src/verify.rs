@@ -55,7 +55,6 @@ pub fn verify_module(module: &MirModule) -> Result<(), Vec<VerifyError>> {
         len_effects: &module.len_effects,
         bit_ops: &module.bit_ops,
         kept: None,
-        level: u8::MAX,
     };
     let kept = lengths::kept(module.functions.iter().map(|f| &f.body), cx);
     let cx = Cx { kept: Some(&kept), ..cx };

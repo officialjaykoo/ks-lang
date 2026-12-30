@@ -108,20 +108,16 @@ impl<'a> Facts<'a> {
                 facts.varies[l] |= std::mem::replace(&mut assigned[l], true);
             }
         }
-        if cx.level >= 14 {
-            facts.find_pairs(body);
-            facts.strides = facts.find_strides(body, cfg);
-        }
-        if cx.level >= 15 {
-            facts.find_roots(body, cfg);
-            facts.find_sums(body, cfg);
-        }
+        facts.find_pairs(body);
+        facts.strides = facts.find_strides(body, cfg);
+        facts.find_roots(body, cfg);
+        facts.find_sums(body, cfg);
         if !facts.needs_products(body) {
             facts.roots = Roots::default();
         }
         facts.tracked = (0..body.locals.len()).map(|i| facts.used[i] || facts.flags[i] || !facts.locals.is_scalar[i]).collect();
         // A loop may come back to the first block.
-        if cfg.preds[0].is_empty() && cx.level >= 16 {
+        if cfg.preds[0].is_empty() {
             facts.start = facts.required(body);
             for fact in &body.given {
                 if fact.terms.iter().all(|(t, _)| facts.follows(t)) {

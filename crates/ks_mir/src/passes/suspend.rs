@@ -286,11 +286,6 @@ impl<'a> FnNames<'a> {
     }
 }
 
-/// For each function: it may wait.
-pub fn waiting(mir: &MirModule) -> Vec<bool> {
-    Calls::new(mir).waiting()
-}
-
 /// Finds the functions that may wait. `group_end` is the function that waits for the tasks of a
 /// group, if the program has one.
 pub fn suspends(mir: &MirModule, hir: &HirModule, group_end: Option<usize>) -> Result<Suspends, Vec<ModuleError>> {

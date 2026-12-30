@@ -1,4 +1,4 @@
-// The MIR of a function as text, for `rust/src/reader.rs`, which says no to anything it does not expect. The lists are those of
+// The MIR of a function as text, to compare it. The lists are those of
 // `compiler/mir/form.ks`: a line for each, with tabs in between, and types and functions by name.
 
 use base.names

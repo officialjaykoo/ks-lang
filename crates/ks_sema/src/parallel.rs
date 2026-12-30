@@ -6,18 +6,11 @@ use std::sync::Mutex;
 /// The stack of each thread. Expressions of the program nest, and so do the calls that read them.
 const STACK: usize = 64 << 20;
 
-/// The most threads that `map` uses, for `bench/mir`. 0 for all cores.
-pub static MOST: AtomicUsize = AtomicUsize::new(0);
-
 /// `f(0)`, `f(1)`.. up to `f(n - 1)`, in this order. A thread takes `grain` of them at a time, and
 /// fewer than two of these run without another thread.
 pub fn map<T: Send>(n: usize, grain: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
     let pieces = n.div_ceil(grain);
-    let threads = match MOST.load(Ordering::Relaxed) {
-        0 => std::thread::available_parallelism().map_or(1, usize::from),
-        most => most,
-    }
-    .min(pieces);
+    let threads = std::thread::available_parallelism().map_or(1, usize::from).min(pieces);
     if threads < 2 {
         return (0..n).map(f).collect();
     }

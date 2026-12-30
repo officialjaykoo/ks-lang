@@ -41,7 +41,7 @@ A drop is a unit of its own already, so codegen only calls it.
 
 **Kept objects.** A module's text has numbers of its own, so a hash of it says if the object of the last build can be used. The folder is `KSC_CACHE` or one of the user; `KSC_CACHE=0` keeps nothing, `KSC_CACHE_LIMIT` sets its size. `--time-report` shows what was kept.
 
-**C++.** Two files that both compilers use, in `crates/ks_codegen/cpp`: `pgo.cpp` for what LLVM's C API lacks, and `base_cases.cpp` with two passes: the base case of a recursion where it is called (in the Rust compiler `KSC_NO_BASE_CASES=1` turns it off, to measure), and wide masks between blocks.
+**C++.** Two files that both compilers use, in `crates/ks_codegen/cpp`: `pgo.cpp` for what LLVM's C API lacks, and `base_cases.cpp` with two passes: the base case of a recursion where it is called, and wide masks between blocks.
 
 ## Rules
 

@@ -166,8 +166,6 @@ pub struct MirBody {
     /// Lists whose buffers stay apart: an element access in one never touches the buffer of
     /// another, at any two points of the body. Empty or at least two.
     pub exclusive_lists: Vec<ExclusiveList>,
-    /// Something else has lowered, proven and changed it already, so nothing here does. For `bench/mir`.
-    pub is_finished: bool,
     /// Why the accesses with `Why::Proof` are in bounds.
     pub proofs: Vec<Proof>,
     /// Why the call at the end of a block has what its callee requires, one proof for each fact.

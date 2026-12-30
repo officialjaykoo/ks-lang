@@ -516,12 +516,8 @@ impl Build<'_> {
             .then(|| remarks::RemarkCapture::start(&ctx, &module, self.source_files));
         // The second pipeline finds a little more in small kernels. In a large program it takes a
         // quarter of the time, much of it for loops that it unrolls once more.
-        let mut passes = if part.is_some() { "default<O3>,ks-base-cases" } else { "default<O3>,ks-base-cases,lto<O3>" }.to_string();
-        // With `KSC_NO_BASE_CASES=1` the pass is left out: `bench/mir` measures what it is worth.
-        if std::env::var_os("KSC_NO_BASE_CASES").is_some_and(|v| !v.is_empty()) {
-            passes = passes.replace(",ks-base-cases", "");
-        }
-        let stale = pgo::run_passes(self.pgo, &module, &passes, &tm)?;
+        let passes = if part.is_some() { "default<O3>,ks-base-cases" } else { "default<O3>,ks-base-cases,lto<O3>" };
+        let stale = pgo::run_passes(self.pgo, &module, passes, &tm)?;
         let remarks = match remark_cap {
             Some(cap) => cap.finish(&module, self.why_slow, self.mir, self.source_files),
             None => Vec::new(),

@@ -215,7 +215,7 @@ impl Key<'_> {
         build.facts.key(id, self);
         // The rest is what the prover needs, and `KSC_CHECK_PROOFS`, which keeps no objects.
         let MirBody {
-            fn_id: _, name, params, locals, blocks, exclusive_lists, is_finished: _, proofs, calls: _, known: _, given: _, nests: _, checked_indices: _, wraps, checked_ranges: _,
+            fn_id: _, name, params, locals, blocks, exclusive_lists, proofs, calls: _, known: _, given: _, nests: _, checked_indices: _, wraps, checked_ranges: _,
             call_checks: _,
         } = &f.body;
         name.hash(self);

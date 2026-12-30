@@ -114,7 +114,7 @@ impl<'a> Facts<'a> {
                 self.flags[f.0 as usize] = true;
             }
         }
-        let groups = if self.locals.cx.level >= 13 { self.find_repeats(body) } else { Vec::new() };
+        let groups = self.find_repeats(body);
         let mut changed = true;
         while changed {
             changed = false;

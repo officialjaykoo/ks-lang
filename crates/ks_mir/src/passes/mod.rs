@@ -46,8 +46,6 @@ pub struct Cx<'a> {
     pub bit_ops: &'a HashMap<usize, BinOp>,
     /// See `lengths::kept`. `None` before all functions are there.
     pub kept: Option<&'a HashSet<(usize, usize)>>,
-    /// How much the prover may do, for `bench/mir`: the levels are at the end of `docs/design/ks-mir.md`.
-    pub level: u8,
 }
 
 impl<'a> Cx<'a> {
@@ -60,7 +58,6 @@ impl<'a> Cx<'a> {
             len_effects: &hir.len_effects,
             bit_ops: &hir.bit_ops,
             kept: None,
-            level: u8::MAX,
         }
     }
 }
@@ -70,8 +67,5 @@ pub fn run_passes(body: &mut MirBody, cx: Cx<'_>) {
     if cx.has_soa {
         soa::split_elements(body, cx.tables);
     }
-    // See `level`: the KS compiler does not do this yet.
-    if cx.level > 16 {
-        let _ = state_machine::optimize_state_machines(body);
-    }
+    let _ = state_machine::optimize_state_machines(body);
 }

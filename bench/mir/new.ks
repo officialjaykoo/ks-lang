@@ -9,9 +9,6 @@
 //                       left, also those that are meant, with `meant` or `not`
 //     new edits PACK    checks programs again after changes, as `new edits` of `bench/sema` does, and says for each one if all is as from the start: MIR,
 //                       summaries, proofs, memory, finished units and errors. Then how many units were lowered and proven, and the microseconds
-//     new time FILE     seven times: milliseconds to lower this program, and how often that asks for memory. Then how many
-//                       functions these are, how many are open and not in the time, and how many instructions they have, and then the
-//                       milliseconds that the prover takes for each, and its number of goals
 
 use alter.Alter
 use base.errors.Report
@@ -42,7 +39,6 @@ use mir.summaries.Walk
 use mir_text
 use finish.frames.Frames
 use finish.middle.Middle
-use finish.waits
 use prove.promises.Promises
 use prove.prover.Prover
 use prove.unproven
@@ -212,9 +208,7 @@ fn push_waits(frames: Frames, u: Unit, inout buf: String) {
 }
 
 fn push_report(word: Str, of: (usize, Report), inout buf: String) {
-    // Rust has no number for std.
-    if of.0 == waits.IN_STD { buf.write_format(f"{word} -1") } else { buf.write_format(f"{word} {of.0}") }
-    buf.write_format(f" {of.1.span.start} {of.1.span.end} {of.1.code}\t{of.1.message}\t")
+    buf.write_format(f"{word} {of.0} {of.1.span.start} {of.1.span.end} {of.1.code}\t{of.1.message}\t")
     match of.1.hint {
         Some(hint) => buf.push_str(hint.as_str()),
         None => {}
@@ -341,68 +335,6 @@ fn part_of(line: Str, at: usize) -> Str {
     line[checked (if at < line.byte_len() { at } else { line.byte_len() })..(if line.byte_len() > at + 400 { at + 400 } else { line.byte_len() })]
 }
 
-fn time(io: Io, path: Str) {
-    var all = Names.new()
-    let std = load_std(io, &all)
-    let text = io.read_file(path).unwrap()
-    let s = Sources(std: std, program: loader.load(io, path, move text, &all))
-    assert(s.program.errors.is_empty())
-    var checked_program = program.check_program(s, all)
-    assert(checked_program.reports.is_empty())
-    let first = io.now()
-    var p = program_of(move checked_program, s)
-    let before = ms(first, io.now())
-    var middle = Middle.new()
-    var best = (1.0e9, 1.0e9)
-    for _ in 0..7 {
-        let count = alloc_count()
-        let start = io.now()
-        middle.lower(&p, s)
-        let lowered = io.now()
-        middle.sum_up(p)
-        let summed = io.now()
-        middle.prove(p, s, all)
-        let proven = io.now()
-        io.println(f"{ms(start, lowered)}\t{alloc_count() - count}\t{ms(lowered, summed)}\t{ms(summed, proven)}")
-        if ms(lowered, summed) < best.0 { best.0 = ms(lowered, summed) }
-        if ms(summed, proven) < best.1 { best.1 = ms(summed, proven) }
-    }
-    let units = middle.made.units.len()
-    var ins = 0u32
-    for u in middle.made.units { ins += u.ins.count }
-    io.println(f"{units} functions, {middle.made.open.len()} open, {ins} instructions, {middle.shared} functions share their code")
-    let promises = Promises.of(p, s, all)
-    var prover = Prover.new()
-    var least = List[f64].filled(units, 1.0e9)
-    var least_check = List[f64].filled(units, 1.0e9)
-    var goals = List[usize].filled(units, 0)
-    if par_num_threads() == 1 {
-        for _ in 0..7 {
-            for i in 0..units {
-                // A function comes in front of what is in it.
-                if middle.made.units[checked i].inner == NONE {
-                    var count = 1usize
-                    while i + count < units && middle.made.units[checked i + count].inner != NONE { count += 1 }
-                    prover.start_units(p, middle.made.lists(i), middle.made.units, i, count, middle.summaries)
-                }
-                let start = io.now()
-                prover.prove_unit(p, s, middle.made.lists(i), middle.made.units, i.wrapping_to_u32(), middle.summaries, promises)
-                let took = ms(start, io.now())
-                if took < least[checked i] { least.set(checked i, took) }
-                let again = io.now()
-                prover.check_unit(p, middle.made.lists(i), middle.made.units[checked i], middle.summaries)
-                let checked_in = ms(again, io.now())
-                assert(prover.wrongs.is_empty())
-                if checked_in < least_check[checked i] { least_check.set(checked i, checked_in) }
-                goals.set(checked i, prover.goals.len())
-            }
-        }
-    }
-    io.println(f"not in this: {before} ms for what is asked about the program before, {best.0} ms for the summaries, {best.1} ms for all with proofs")
-    io.println(f"the check asked for {prover.asked / 7} proofs")
-    for i in 0..units { io.println(f"{least[checked i]}\t{goals[checked i]}\t{least_check[checked i]}") }
-}
-
 // All functions of the programs with their proofs, damaged one after the other.
 fn alter(io: Io, pack: Str) {
     var all = Names.new()
@@ -433,54 +365,14 @@ fn alter(io: Io, pack: Str) {
     io.print(found.text.as_str())
 }
 
-// All that is between the check of a program and code generation, in milliseconds, and how often each part asks for memory.
-fn stage(io: Io, path: Str) {
-    var all = Names.new()
-    let std = load_std(io, &all)
-    let text = io.read_file(path).unwrap()
-    let s = Sources(std: std, program: loader.load(io, path, move text, &all))
-    assert(s.program.errors.is_empty())
-    for _ in 0..7 {
-        var made = program.check_program(s, all)
-        assert(made.reports.is_empty())
-        var middle = Middle.new()
-        var frames = Frames.new()
-        var times = [io.now(), io.now(), io.now(), io.now(), io.now(), io.now(), io.now()]
-        var counts = [alloc_count(), 0usize, 0usize, 0usize, 0usize, 0usize, 0usize]
-        times[0] = io.now()
-        hidden.add(&made.heads, &made.bodies, s)
-        times[1] = io.now()
-        counts[1] = alloc_count()
-        var p = Program.of(move made, s)
-        times[2] = io.now()
-        counts[2] = alloc_count()
-        middle.lower(&p, s)
-        times[3] = io.now()
-        counts[3] = alloc_count()
-        middle.sum_up(p)
-        times[4] = io.now()
-        counts[4] = alloc_count()
-        middle.prove(p, s, all)
-        times[5] = io.now()
-        counts[5] = alloc_count()
-        assert(middle.reports(p, s, all).is_empty())
-        for i in 0..middle.made.units.len() { if middle.summaries.does(i.wrapping_to_u32(), NONE, summaries.WAITS) { frames.find(p, middle.lists_of(i), middle.done[checked i].last, middle.summaries) } }
-        times[6] = io.now()
-        counts[6] = alloc_count()
-        for i in 0..6 { io.print(f"{ms(times[i], times[i + 1])}\t{counts[i + 1] - counts[i]}\t") }
-        io.println(f"{ms(times[0], times[6])}")
-    }
-}
 fn main() {
     let io = BlockingIo.new()
     let args = io.args()
     assert(args.len() == 3)
-    if args[1].as_str() == "time" { return time(io, args[2].as_str()) }
-    if args[1].as_str() == "stage" { return stage(io, args[2].as_str()) }
     if args[1].as_str() == "errors" { return show_errors(io, args[2].as_str()) }
     if args[1].as_str() == "edits" { return show_edits(io, args[2].as_str()) }
     if args[1].as_str() == "alter" { return alter(io, args[2].as_str()) }
-    // `peel` also gives the base cases of recursions, which Rust leaves to a pass of LLVM. `lower` only checks these units.
+    // `peel` also gives the base cases of recursions, which code generation leaves to a pass of LLVM. `lower` only checks these units.
     assert(args[1].as_str() == "lower" || args[1].as_str() == "peel")
     var all = Names.new()
     let std = load_std(io, &all)

@@ -206,7 +206,7 @@ How long the compilers themselves take, x-times the Rust one, on the same input:
 | --- | --- |
 | Lexer and parser, whole files (`bench/parser/run.py file-race`) | 5.7x to 10.0x; 4.6x to 8.8x with mimalloc in Rust |
 | Type check, 1 thread (`bench/sema/run.py race`) | 8.1x (52,000 generated lines), 10.1x (`compiler/`) |
-| MIR and prover, 1 thread (`bench/mir/run.py race`) | 8.0x and 14.4x; without the verifier of Rust 5.9x and 8.6x |
+| MIR and prover, 1 thread (the tool that measured it is gone) | 8.0x and 14.4x; without the verifier of Rust 5.9x and 8.6x |
 | Whole build of `compiler/`, all threads | 13.7 s against 17.0 s; 1.5 s against 3.7 s if nothing changed |
 
 ### Earlier verdicts

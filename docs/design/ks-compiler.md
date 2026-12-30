@@ -33,7 +33,7 @@ The suite in `crates/ksc/tests` with this compiler: `docs/TESTS.md`.
 
 **The Rust compiler has to build `compiler/` and std** on a new machine. So they cannot use a feature that only the KS compiler has. A bug that both have is fixed in both.
 
-**Comparing with Rust.** `bench/parser/run.py`, `bench/sema/run.py` and `bench/mir/run.py` hold each stage against the one in Rust: tokens, trees, types, bodies, access lists, errors, proofs, and what is left after an edit. They are for bug fixes: where the KS compiler has a feature that the Rust one lacks, they differ. `bench/mir/rust` does not compile now, see `docs/HANDOFF.md`.
+**Comparing with Rust.** `bench/parser/run.py` and `bench/sema/run.py` hold the first stages against those in Rust: tokens, trees, types, bodies, access lists, errors, and what is left after an edit. They are for bug fixes: where the KS compiler has a feature that the Rust one lacks, they differ. `bench/mir/run.py` checks MIR and proofs without the Rust compiler.
 
 ## The tokens and the tree
 

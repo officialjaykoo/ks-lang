@@ -24,6 +24,7 @@ Write into the same file, as `cat` does: if it is another file, cargo puts its o
 | --- | --- |
 | `python bench/code/run.py itself` | The KS compiler builds itself to the same bytes |
 | `python bench/code/run.py programs` | Small programs (`bench/mir/programs`) do the same, built by both compilers |
+| `python bench/mir/run.py prove`, then `edits`, `threads`, `alter` | MIR and proofs of the KS compiler: what has to be proven, the same after an edit and with threads, and damaged proofs are found |
 | `ksc test compiler/NAME_test.ks` | Tests of parts of the KS compiler, in KS. `programs_test.ks` has programs that only it gets right |
 | `python bench/parser/run.py file-compare`, `python bench/sema/run.py compare` | Parser and type checker of both say the same |
 | `python scripts/check_proofs.py gen KSC N` | Generated programs that check proofs when they run, with the Rust compiler (`KSC_CHECK_PROOFS`) |

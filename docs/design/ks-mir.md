@@ -78,7 +78,7 @@ A walk over each unit writes what it does itself, and a link for each thing that
 - `goals`, `proofs` and `given` belong to the unit that was proven last. Whoever needs them later has to copy them.
 - The units of a function are proven in order, as `Passed` gives a kernel or closure what holds where it starts.
 - Some rules can be broken without any program showing it, as something else also guards them: the pointer and shared captures in `enter_closure` and `drop_changed`, `starts_at_zero`, the `inout` captures of kernels, constants that differ between two starts of one kernel, `keep_unchanged`, the function in `is_checked_before`, and one bound of `Lanes`. Look at them again if what guards them changes.
-- In `bench/mir/programs/prove_*.ks` the name of a function says what the prover has to find: `yes_` all, `no_` nothing, `half_` half. `wrong_*.ks` have errors.
+- In `bench/mir/programs/prove_*.ks` the name of a function says what the prover has to find: `yes_` all, `no_` nothing, `half_` half; `python bench/mir/run.py prove` checks it. `wrong_*.ks` have errors.
 
 **Rejected: ABCD.** It walks a graph over an extended SSA form for one check at a time. That is less work, but it finds other proofs: facts under a flag, products and sums of three numbers have no place in its graph.
 
@@ -107,6 +107,6 @@ Threads take the largest group that is left, write into lists of their own, and 
 - **Cranelift:** rules applied once, when an instruction is made. Not the e-graph: it solves the order of passes that rewrite pure code, which is LLVM's work here.
 - **Swift SIL:** a move, a lend and a drop are different instructions, and the verifier knows them. Not ownership on SSA values.
 
-## Comparing with the Rust compiler
+## Checks
 
-`bench/mir/run.py` holds proofs, errors, summaries, facts about aliases, places of waits and whole programs against Rust, and results after edits and with threads against those from the start. Its helper in Rust does not compile now (`docs/HANDOFF.md`), so today only `bench/code/run.py programs` and the test suite compare. In that helper `LEVEL` turns off later rules of the Rust prover (`Cx::level` in `crates/ks_mir/src/passes`): 12 has terms, states, conditions, copies and lengths; 13 arithmetic, casts, masks and facts under a flag; 14 loops; 15 products, sums over two loops and divisions; 16 `requires`, kernels and closures; 17 copies of loops and `state_machine`.
+`bench/mir/run.py` checks MIR and proofs without the Rust compiler: `prove` holds what is proven against the names of the functions, `edits` and `threads` hold the result after an edit and with 6 threads against one from the start and with one thread, and `alter` damages proofs to see if the check finds it. `bench/code/run.py programs` compares what the programs do with the Rust compiler.

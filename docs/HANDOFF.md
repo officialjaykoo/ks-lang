@@ -83,7 +83,6 @@ A possible later addition, no question: a `Task[()]` for `let t = g.start(..)` o
 - The prover forgets the length of a `String` at `push`, `push_str` and `truncate`, and knows nothing of the results of `find`, `trim` and `char_indices` or of the length of `s.clone()`. Nor does it follow an `i64` in a tuple.
 
 **The compiler and its tools**
-- `bench/mir/rust`, the helper that compares MIR with the Rust compiler, does not compile since `3b26516`. So most commands of `bench/mir/run.py` do not work. `bench/code/run.py` does not need it, but for the list of benchmarks in that script.
 - On Windows `ksc` loads DLLs of MSYS2, so run it inside `scripts/devenv.*`.
 - MSYS2's `llvm-config` omits `-lffi` for static links; `crates/ks_codegen/build.rs` adds it.
 - Tests are linked one after the other on the laptop (`-j 1`): in parallel, `ld` ran out of memory.

@@ -110,36 +110,23 @@ struct Notes {
     regions: Vec<RegionLocals>,
 }
 
-/// Gives the body of a function that something else has lowered already.
-pub type Made<'a> = &'a (dyn Fn(usize) -> Option<MirBody> + Sync);
-
 /// The bodies of all functions.
-fn lower_bodies(hir: &HirModule, made: Made<'_>, level: u8) -> Result<(Vec<MirBody>, Vec<Notes>), MirLowerError> {
+fn lower_bodies(hir: &HirModule) -> Result<(Vec<MirBody>, Vec<Notes>), MirLowerError> {
     let lowered = {
-        let cx = Cx { level, ..Cx::new(hir) };
-        parallel::map(hir.functions.len(), GRAIN, |f| lower_fn(hir, cx, f, made)).into_iter().collect::<Result<Vec<_>, _>>()?
+        let cx = Cx::new(hir);
+        parallel::map(hir.functions.len(), GRAIN, |f| lower_fn(hir, cx, f)).into_iter().collect::<Result<Vec<_>, _>>()?
     };
     let (mut bodies, notes): (Vec<_>, Vec<_>) = lowered.into_iter().unzip();
-    if level >= 16 {
-        par::spread_constant_captures(&mut bodies);
-    }
+    par::spread_constant_captures(&mut bodies);
     Ok((bodies, notes))
 }
 
 pub fn lower_module(hir: &HirModule) -> Result<MirModule, MirError> {
-    lower_module_with(hir, &|_| None)
-}
-
-/// The same with the bodies of `made`, where there is one. For `bench/mir`, until the KS compiler has its own code generation.
-pub fn lower_module_with(hir: &HirModule, made: Made<'_>) -> Result<MirModule, MirError> {
-    let (mut bodies, notes) = lower_bodies(hir, made, u8::MAX)?;
+    let (mut bodies, notes) = lower_bodies(hir)?;
     let kept = lengths::kept(bodies.iter(), Cx::new(hir));
     let cx = Cx { kept: Some(&kept), ..Cx::new(hir) };
     let unproven = par::visit_in_order(&mut bodies, cx, &|body| {
         let mut unproven = Vec::new();
-        if body.is_finished {
-            return Ok(unproven);
-        }
         // Std keeps its runtime checks.
         if hir.functions[body.fn_id].mod_idx.is_some() {
             crate::passes::unproven::unproven_accesses(hir, cx, body, &mut unproven);
@@ -227,41 +214,6 @@ fn module_of(hir: &HirModule, bodies: Vec<MirBody>) -> MirModule {
     }
 }
 
-/// What the passes find out about each function for its callers. For `bench/mir`.
-pub struct CallerFacts {
-    /// See `lengths::kept`.
-    pub kept: std::collections::HashSet<(usize, usize)>,
-    /// See `alias::written_params`.
-    pub written: Vec<Vec<bool>>,
-    pub trades: alias::Trades,
-    /// Whether `trades` says something about the parameter: it has lists that nothing else reaches.
-    pub has_lists: Vec<Vec<bool>>,
-    pub waits: Vec<bool>,
-    /// The function calls one that can come back to it.
-    pub comes_back: Vec<bool>,
-    /// `noalias` and `readonly` of each parameter, the lists that stay apart, and the locals of the parameters.
-    pub params: Vec<Vec<(bool, bool)>>,
-    pub lists: Vec<Vec<ExclusiveList>>,
-    pub locals: Vec<Vec<LocalId>>,
-}
-
-pub fn caller_facts(hir: &HirModule, bodies: Vec<MirBody>) -> CallerFacts {
-    let kept = lengths::kept(bodies.iter(), Cx::new(hir));
-    let comes_back = regions::comes_back(&bodies, hir);
-    let mir = module_of(hir, bodies);
-    let has_lists = mir.functions.iter().map(|f| alias::params_with_lists(f, hir.tables())).collect();
-    let params = mir.functions.iter().map(|f| f.params.iter().map(|p| (p.noalias, p.readonly)).collect()).collect();
-    let lists = mir.functions.iter().map(|f| f.body.exclusive_lists.clone()).collect();
-    let locals = mir.functions.iter().map(|f| f.body.params.clone()).collect();
-    CallerFacts { params, lists, locals, has_lists, kept, written: alias::written_params(&mir.functions, hir.tables()), waits: suspend::waiting(&mir), trades: mir.trades, comes_back }
-}
-
-/// Which functions wait, where, and what lives across that, for these bodies. For `bench/mir`.
-pub fn waits_of(hir: &HirModule, made: Made<'_>) -> Result<suspend::Suspends, MirError> {
-    let (bodies, _) = lower_bodies(hir, made, u8::MAX)?;
-    suspend::suspends(&module_of(hir, bodies), hir, hir.task_fns.map(|t| t.group_wait)).map_err(MirError::Program)
-}
-
 /// `lower_module` and `verify_module`; the error lists what the verifier found.
 pub fn lower_and_verify(hir: &HirModule) -> Result<MirModule, MirError> {
     let mir = lower_module(hir)?;
@@ -271,54 +223,8 @@ pub fn lower_and_verify(hir: &HirModule) -> Result<MirModule, MirError> {
     Ok(mir)
 }
 
-/// The bodies, and for each the calls that miss something.
-pub type Proven = (Vec<MirBody>, Vec<Vec<ks_syntax::Span>>);
-
-/// All bodies as they are when the prover is done, before loops are copied. For `bench/mir`, like `lower_module_with`; see `Cx::level`.
-pub fn proven_bodies(hir: &HirModule, made: Made<'_>, level: u8) -> Result<Proven, MirLowerError> {
-    let (mut bodies, _) = lower_bodies(hir, made, level)?;
-    let kept = lengths::kept(bodies.iter(), Cx::new(hir));
-    let cx = Cx { kept: Some(&kept), level, ..Cx::new(hir) };
-    let found = par::visit_in_order(&mut bodies, cx, &|body| {
-        Ok::<_, MirLowerError>((body.fn_id, bounds::drop_checks(body, cx).into_iter().map(|u| u.span).collect()))
-    })?;
-    let mut unproven = vec![Vec::new(); bodies.len()];
-    found.into_iter().for_each(|(id, spans)| unproven[id] = spans);
-    Ok((bodies, unproven))
-}
-
-/// The time to lower these functions on one thread, without the prover. For `bench/mir`.
-pub fn time_to_lower(hir: &HirModule, functions: &[usize]) -> std::time::Duration {
-    let start = std::time::Instant::now();
-    let cx = Cx::new(hir);
-    let bodies: Vec<_> = functions.iter().map(|f| lower_fn(hir, cx, *f, &|_| None)).collect();
-    let time = start.elapsed();
-    drop(bodies);
-    time
-}
-
-/// The least of seven times that the prover needs for each function, on one thread. For `bench/mir`, like `proven_bodies`.
-pub fn time_to_prove(hir: &HirModule, made: Made<'_>, level: u8) -> Result<Vec<std::time::Duration>, MirLowerError> {
-    let (bodies, _) = lower_bodies(hir, made, level)?;
-    let kept = lengths::kept(bodies.iter(), Cx::new(hir));
-    let cx = Cx { kept: Some(&kept), level, ..Cx::new(hir) };
-    let once = |body: &MirBody| {
-        let mut body = body.clone();
-        let start = std::time::Instant::now();
-        bounds::drop_checks(&mut body, cx);
-        start.elapsed()
-    };
-    Ok(bodies.iter().map(|body| (0..7).map(|_| once(body)).min().unwrap_or_default()).collect())
-}
-
 /// Lowers one function. The rest needs all of them.
-fn lower_fn(hir: &HirModule, cx: Cx<'_>, fn_id: usize, made: Made<'_>) -> Result<(MirBody, Notes), MirLowerError> {
-    if let Some(mut body) = made(fn_id) {
-        if !body.is_finished {
-            crate::passes::run_passes(&mut body, cx);
-        }
-        return Ok((body, Notes { loops: Vec::new(), regions: Vec::new() }));
-    }
+fn lower_fn(hir: &HirModule, cx: Cx<'_>, fn_id: usize) -> Result<(MirBody, Notes), MirLowerError> {
     let f = &hir.functions[fn_id];
     let mut builder = MirBuilder::new(hir, fn_id, f);
     builder.lower_body(f)?;
@@ -349,7 +255,7 @@ pub fn check(hir: &HirModule, std: bool) -> Result<(Vec<UnprovenAccess>, Vec<Mod
 }
 
 fn prove_all(hir: &HirModule, std: bool) -> Result<(Vec<UnprovenAccess>, Vec<MirBody>), MirLowerError> {
-    let (mut bodies, _) = lower_bodies(hir, &|_| None, u8::MAX)?;
+    let (mut bodies, _) = lower_bodies(hir)?;
     let kept = lengths::kept(bodies.iter(), Cx::new(hir));
     let cx = Cx { kept: Some(&kept), ..Cx::new(hir) };
     let out = par::visit_in_order(&mut bodies, cx, &|body| {
@@ -366,7 +272,7 @@ fn prove_all(hir: &HirModule, std: bool) -> Result<(Vec<UnprovenAccess>, Vec<Mir
 /// those, as nothing is known about what they do.
 pub fn unproven_in_rest(rest: &Rest, errors: &[ModuleError]) -> Vec<ModuleError> {
     let hir = &rest.hir;
-    let Ok((bodies, _)) = lower_bodies(hir, &|_| None, u8::MAX) else { return Vec::new() };
+    let Ok((bodies, _)) = lower_bodies(hir) else { return Vec::new() };
     let mut callers = vec![Vec::new(); hir.functions.len()];
     for body in &bodies {
         for block in &body.blocks {
@@ -545,7 +451,6 @@ impl<'a> MirBuilder<'a> {
             locals: self.locals,
             blocks: self.blocks,
             exclusive_lists: Vec::new(),
-            is_finished: false,
             proofs: Vec::new(),
             calls: Vec::new(),
             known: None,
