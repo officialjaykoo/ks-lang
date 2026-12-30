@@ -52,6 +52,8 @@ pub type Loops {
     rings: List[u32],
     // `x - y` may stay below what it is in front of a loop.
     pub pairs: List[(u32, u32)],
+    // Those where both are live at the start of the loop that comes now.
+    live_pairs: List[(u32, u32)],
     seen: form.Numbers,
     origins: List[Origin],
     compared: List[(u32, u32)],
@@ -67,7 +69,7 @@ comptime let MAX_WIDTH: u32 = 1048576
 
 impl Loops {
     pub fn new() -> Loops {
-        Loops(ends: List.new(), strides: List.new(), steps: List.new(), rings: List.new(), pairs: List.new(), seen: form.Numbers.new(), origins: List.new(), compared: List.new(), counters: List.new(), grown: List.new(), left: List.new(), right: List.new())
+        Loops(ends: List.new(), strides: List.new(), steps: List.new(), rings: List.new(), pairs: List.new(), live_pairs: List.new(), seen: form.Numbers.new(), origins: List.new(), compared: List.new(), counters: List.new(), grown: List.new(), left: List.new(), right: List.new())
     }
 
     // Whether the block is in the loop that starts at `header`.
@@ -356,13 +358,19 @@ impl Prover {
         if x != y && self.o.seen.number(x.to_u64() << 32u64 | y.to_u64()).1 { self.o.pairs.push((x, y)) }
     }
 
-    // Learns what the facts about one value say about the pairs. `live` is about the block that comes now. True if anything is new.
-    pub fn learn_pairs(inout self) -> bool {
+    // The pairs for `learn_pairs`. `live` is about the block that comes now. A large function has many ways to a loop, and pairs that end in it.
+    pub fn find_live_pairs(inout self) {
         self.spend(self.o.pairs.len())
+        self.o.live_pairs.clear()
+        for (x, y) in self.o.pairs[..] { if self.live.has(self.t.local(x)) && self.live.has(self.t.local(y)) { self.o.live_pairs.push((x, y)) } }
+    }
+
+    // Learns what the facts about one value say about the pairs. True if anything is new.
+    pub fn learn_pairs(inout self) -> bool {
+        self.spend(self.o.live_pairs.len())
         self.agreed.clear()
-        for i in 0..self.o.pairs.len() {
-            let (x, y) = self.o.pairs[checked i]
-            if !self.live.has(self.t.local(x)) || !self.live.has(self.t.local(y)) { continue }
+        for i in 0..self.o.live_pairs.len() {
+            let (x, y) = self.o.live_pairs[checked i]
             let above = self.t.bound(x, 1, 0).sum
             let upper = match self.now.get(self.t, above) {
                 Some(of) => of,

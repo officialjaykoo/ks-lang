@@ -57,7 +57,9 @@ use prove.proofs.Why
 use prove.used
 
 // What one function may cost, about one for each fact that is looked at. With more, nothing is known.
-pub comptime let MAX_WORK: usize = 4000000
+comptime let MAX_WORK: usize = 4000000
+// And this for each block: the `match` of an interpreter has thousands of them, and what they need grows with their number.
+comptime let WORK_PER_BLOCK: usize = 1000
 // How many facts are tried for one goal, and where products have to be followed: a row starts at one, and ends at another.
 comptime let FUEL: usize = 200
 comptime let PRODUCT_FUEL: usize = 2000
@@ -140,7 +142,7 @@ pub type Prover {
     pub first: u32,
     pub given: List[Fact],
     pub passed: Passed,
-    // What is left of `MAX_WORK`.
+    // What is left of `most_work`.
     pub work: usize,
     // By place: the term of its value plus 2, 1 if it has none, and 0 if nobody asked.
     values: List[u32],
@@ -192,6 +194,10 @@ pub type Prover {
     pub keeps_meant: bool,
 }
 
+pub fn most_work(u: Unit) -> usize {
+    MAX_WORK + u.blocks.count.to_usize() * WORK_PER_BLOCK
+}
+
 impl Prover {
     pub fn new() -> Prover {
         Prover(
@@ -218,7 +224,7 @@ impl Prover {
         self.has_largest.clear()
         self.number_of.clear()
         self.stamp = 0
-        self.work = MAX_WORK
+        self.work = 0
     }
 
     pub fn spend(inout self, work: usize) {

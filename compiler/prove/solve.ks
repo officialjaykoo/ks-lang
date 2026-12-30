@@ -67,6 +67,7 @@ impl Prover {
 
     fn prove_one(inout self, p: Program, src: Sources, m: Lists, units: List[Unit], u: Unit, number: u32, s: Summaries, all: Promises, is_copy: bool) {
         self.clear()
+        self.work = prover.most_work(u)
         self.find_given_constants(number)
         self.l.start(p, src, m, u, all, &self.t)
         let starts = !is_copy && self.starts_wanted(p, m, u, s)
@@ -82,7 +83,7 @@ impl Prover {
             // Without products it may be possible.
             self.t.clear_roots()
             self.sums.clear()
-            self.work = prover.MAX_WORK
+            self.work = prover.most_work(u)
             self.find_live(m, u)
             self.find_start(p, m, u, true)
             if !self.solve(p, m, u, s) {
@@ -219,6 +220,7 @@ impl Prover {
         }
         if is_start && !self.o.pairs.is_empty() {
             self.look_at(u, block)
+            self.find_live_pairs()
             for k in 0..self.ways.len() {
                 self.store.load(self.ways[checked k], &self.now)
                 if !self.learn_pairs() { continue }
@@ -247,6 +249,20 @@ impl Prover {
         for of in self.ways_in { if of.1.to_usize() == way { for new in self.agreed { self.learned.push(Learned(way: of.0, fact: new.0, reason: new.1)) } } }
     }
 
+    // Which block comes after this one, or the number of blocks. All that is left of a loop comes before its start, where the ways of all arms
+    // of a `match` meet: once for each arm would be the square of their number. And a loop is done before the blocks after it. No block
+    // before `first` is left.
+    fn next_block(self, m: Lists, u: Unit, block: u32, inout first: u32) -> u32 {
+        var header = m.block(u, block).in_loop
+        while header != NONE && !self.todo[checked header.to_usize()] { header = m.block(u, header).around }
+        if header != NONE {
+            for b in block + 1..self.o.end(header) + 1 { if self.todo[checked b.to_usize()] && self.o.is_in(m, u, b, header) { return b } }
+            return header
+        }
+        while first < u.blocks.count && !self.todo[checked first.to_usize()] { first += 1 }
+        first
+    }
+
     // Finds `at_entry`. False if that takes too much work.
     fn solve(inout self, p: Program, m: Lists, u: Unit, s: Summaries) -> bool {
         self.starts.clear()
@@ -269,13 +285,8 @@ impl Prover {
             self.came.push(NONE)
             self.again.push(false)
         }
-        // The first one that is left, so that a loop is done before the blocks after it.
-        var b = 0u32
+        var (b, first) = (0u32, 0u32)
         while b < u.blocks.count {
-            if !self.todo[checked b.to_usize()] {
-                b += 1
-                continue
-            }
             if self.work == 0 { return false }
             self.todo[checked b.to_usize()] = false
             let of = m.block(u, b)
@@ -287,7 +298,7 @@ impl Prover {
             let old = self.at_entry[checked b.to_usize()]
             if old != NONE {
                 if !self.now.shrink(self.t, self.store, old, new, is_start) {
-                    b += 1
+                    b = self.next_block(m, u, b, &first)
                     continue
                 }
                 entry = self.store.save(self.now)
@@ -297,14 +308,12 @@ impl Prover {
             }
             self.at_entry[checked b.to_usize()] = entry
             self.leave(p, m, u, s, b)
-            // A block before this one may be left again.
-            var next = b + 1
             for i in 0..form.target_count(extra, m.instruction(u, of.end - 1)) {
                 let to = form.target(extra, m.instruction(u, of.end - 1), i)
                 self.todo[checked to.to_usize()] = true
-                if to < next { next = to }
+                if to < first { first = to }
             }
-            b = next
+            b = self.next_block(m, u, b, &first)
         }
         // What was dropped to get here may follow from what is left. All of that holds, so anything that it says about the next block does too.
         for b in 0..u.blocks.count {
