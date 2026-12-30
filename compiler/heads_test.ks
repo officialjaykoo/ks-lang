@@ -19,7 +19,7 @@ fn results_when_asked() {
     var all = Names.new()
     var std = List[StdFile].new()
     let core = "pub type Pair[A, B] { a: A, b: B }\npub type Other { a: i64 }\n"
-    std.push(StdFile(module: names.CORE, file: files.parse_file(core.to_string(), &all)))
+    std.push(StdFile(module: names.CORE, name: "core".to_string(), file: files.parse_file(core.to_string(), &all)))
     let text = "type P[T] { x: Both[T, i64], y: Both[T, i64] }\nfn f(p: P[u8]) -> bool { true }\nfn g(n: Gone) {}\nfn h[T](p: P[T], n: Gone) {}\ntype Both[A, B] { a: A, b: B }\n"
     var modules = List[loader.Module].new()
     modules.push(loader.Module(name: "m".to_string(), package: 0, path: "m.ks".to_string(), file: files.parse_file(text.to_string(), &all), uses: List.new()))
@@ -64,7 +64,7 @@ fn results_when_asked() {
 fn copies_and_drops() {
     var all = Names.new()
     var std = List[StdFile].new()
-    std.push(StdFile(module: names.CORE, file: files.parse_file("pub type Cell[T] { a: T }\n".to_string(), &all)))
+    std.push(StdFile(module: names.CORE, name: "core".to_string(), file: files.parse_file("pub type Cell[T] { a: T }\n".to_string(), &all)))
     let text = "type P { a: i64 }\n@derive(Copy)\ntype Q[T] { a: T }\ntype All {\n    a: (i64, Str)\n    b: P\n    c: Q[i64]\n    d: Q[P]\n    e: (i64, P)\n    f: Cell[P]\n    g: Array[P, 2]\n    h: *P\n}\n"
     var modules = List[loader.Module].new()
     modules.push(loader.Module(name: "m".to_string(), package: 0, path: "m.ks".to_string(), file: files.parse_file(text.to_string(), &all), uses: List.new()))

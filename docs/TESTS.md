@@ -1,34 +1,26 @@
 # Tests
 
-**The suite** is in `crates/ksc/tests`. It starts `target/debug/ksc`, so it can test either compiler. Run only what your change touches.
+**The suite** is in `crates/ksc/tests`, and runs with the KS compiler. Run only what your change touches.
 
 ```bash
-cargo test -p ksc --test tcp                                   # one file, with the Rust compiler
-cargo test -p ksc --no-fail-fast -j 1                          # all; -j 1: linking in parallel ran out of memory
+python bench/code/run.py build                                 # the KS compiler, built by the one from before
+python bench/code/run.py suite tcp projects                    # these files; without a name all of them
+ONLY=reads_a_line python bench/code/run.py suite tcp           # only tests with this in their names
 ```
 
-**With the KS compiler,** after `python bench/code/run.py build`:
+`rustc` builds the tests, and nothing in `crates/` is built. Tests that call the Rust crates directly stay in their files, but `suite` leaves them out and says how many. So does it with `smoke_builds_links_and_runs`, which is about a command of the Rust compiler.
 
-```bash
-cargo test -p ksc --no-run -j 1                                # builds the tests and the Rust ksc
-cat bench/code/build/ksc-ks > target/debug/ksc                 # ksc-ks.exe and ksc.exe on Windows
-cargo test -p ksc --test tcp
-cmp bench/code/build/ksc-ks target/debug/ksc                   # was it the KS one until the end?
-```
-
-Write into the same file, as `cat` does: if it is another file, cargo puts its own back. For the same reason cargo then takes the KS one for its own: to get the Rust one back, `touch crates/ksc/src/main.rs` and build. `smoke_builds_links_and_runs` is about a command of the Rust compiler only: `-- --skip smoke_builds_links_and_runs`. CI runs the suite with both on Linux.
+To try a change of std without a build, set `KSC_STD` to its folder: `ksc` then takes that one, not the one inside of it.
 
 **Other checks**
 
 | Command | What it checks |
 | --- | --- |
 | `python bench/code/run.py itself` | The KS compiler builds itself to the same bytes |
-| `python bench/code/run.py programs` | Small programs (`bench/mir/programs`) do the same, built by both compilers |
+| `python bench/code/run.py programs` | Small programs (`bench/mir/programs`) do the same, built by the KS compiler and by the one from before |
 | `python bench/mir/run.py prove`, then `edits`, `threads`, `alter` | MIR and proofs of the KS compiler: what has to be proven, the same after an edit and with threads, and damaged proofs are found |
 | `ksc test compiler/NAME_test.ks` | Tests of parts of the KS compiler, in KS. `programs_test.ks` has programs that only it gets right |
-| `python bench/parser/run.py file-compare`, `python bench/sema/run.py compare` | Parser and type checker of both say the same |
 | `python scripts/check_proofs.py gen KSC N` | Generated programs that check proofs when they run, with the Rust compiler (`KSC_CHECK_PROOFS`) |
-| `cargo test -p ks_syntax -p ks_sema -p ks_mir -p ks_codegen` | Unit tests of the Rust crates |
 
 ## What each file covers
 
@@ -47,7 +39,7 @@ Paths in the text are those of the Rust compiler; the rules are the same in both
 - `condvar_and_channels.rs` — `Condvar` (`notify_one`/`notify_all`/`wait`) and bounded/unbounded MPMC channels (`channel[T](cap)`, `Sender[T]`, `Receiver[T]`, `send`/`recv`/`try_recv`/`close`, owned `String` transfer across threads).
 - `debug_info.rs` — `-g` / `-g1` DWARF/CodeView debug info metadata, line tables, and local variable declarations (including `Simd`/`Mask` vector types).
 - `diag_json.rs` — `--error-format=json` machine-readable diagnostics and structured fix suggestions.
-- `doc_examples.rs` — Extracts and compiles/runs every `ks` code block across all files in `docs/guide/` and `docs/guide/std/`. With the Rust compiler it fails: the guide shows iterator methods that only the KS compiler has.
+- `doc_examples.rs` — Extracts and compiles/runs every `ks` code block across all files in `docs/guide/` and `docs/guide/std/`.
 - `guide_reference.rs` — `docs/guide/std/` against the sources of std, `ksc doc` (every public name is found, lookups, suggestions, the start page, the topics that errors name), and the links of the guide.
 - `enums_methods_moves.rs` — `enum`/`match` exhaustiveness (including qualified variants and tuples), `impl`/methods (`self`/`inout self`/`move self`), move checking, and `ksc test`.
 - `error_pages.rs` — Verifies all pages of `docs/errors` and `docs/errors/README.md` match `diag.rs` and that every page's `bad`/`good` examples fail/pass with the exact code.
@@ -124,7 +116,7 @@ Paths in the text are those of the Rust compiler; the rules are the same in both
 - `tasks_that_wait.rs` — `EventedIo` and tasks that wait: frames, timers, results, channels, sockets, canceling (SPEC §9.3; `cancel_*` also with `BlockingIo`), and the errors E0043 and E0058 to E0060. The programs are in `tests/waiting`, and run with random schedules and several numbers of threads. `busy_tasks.ks`: tasks that compute for long do not keep others from the network.
 - `add.rs` — `ksc add`, `ks.lock` and the cache, with git repositories in a temporary folder: versions, moved tags, changed files, ends of lines, hooks. Needs `git`, no network. Only the KS compiler has them.
 - `packages.rs` — Several packages in one program: `use`, `internal`, which methods a call sees, the orphan rule, functions of C, circles, `ksc fix`. Only the KS compiler has them, as with `projects.rs`.
-- `projects.rs` — `ks.toml`, `ksc new`, and commands without a file. Only the KS compiler has them: with the Rust one these tests do nothing. The reader of `ks.toml`: `compiler/projects_test.ks`.
+- `projects.rs` — `ks.toml`, `ksc new`, commands without a file, and std from the folder `KSC_STD`. Only the KS compiler has them: with the Rust one these tests do nothing. The reader of `ks.toml`: `compiler/projects_test.ks`.
 - `tcp.rs` — `SocketAddr`, and TCP through `Io` on the loopback address: echo, errors, drops, timeouts, shutdown.
 - `text.rs` — numbers to and from text, and comparing, searching and replacing text, against Rust.
 - `threads_and_sync.rs` — `thread_spawn`, `thread_scope`, `Sendable`/`Sync` (`E0033`), `Mutex`/`RwLock` (changed in place with `value_mut`), and `Atomic*` operations.

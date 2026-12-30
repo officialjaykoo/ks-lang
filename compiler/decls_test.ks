@@ -20,10 +20,10 @@ fn rows_and_targets() {
     var all = Names.new()
     var std = List[StdFile].new()
     let list = "pub type List { pub len: i64 }\nimpl List {\n    pub fn new() -> List { List(len: 0) }\n    fn grow(self) {}\n}\nextern \"C\" fn c()\n"
-    std.push(StdFile(module: names.CORE, file: files.parse_file(list.to_string(), &all)))
+    std.push(StdFile(module: names.CORE, name: "core".to_string(), file: files.parse_file(list.to_string(), &all)))
     let (sync, _) = all.intern("sync ".as_bytes(), 0)
     let arc = "pub type Arc { pub count: i64 }\ntype Hidden { x: i64 }\nextern \"C\" fn c()\n"
-    std.push(StdFile(module: sync, file: files.parse_file(arc.to_string(), &all)))
+    std.push(StdFile(module: sync, name: "sync".to_string(), file: files.parse_file(arc.to_string(), &all)))
 
     let root = "use a.f\nuse a\nuse std.sync\nuse std.sync.Arc\nuse std.sync.Hidden\ntrait T {\n    type Item\n    fn g(self)\n}\nfn after() {}\n"
     var modules = List[loader.Module].new()

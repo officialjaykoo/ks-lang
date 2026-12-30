@@ -11,6 +11,7 @@ use check.decls
 use check.decls.Decls
 use check.similar
 use driver.own_files.OwnFiles
+use driver.system.System
 use parse.loader.Program
 use parse.std_files
 use parse.tree.NONE
@@ -290,7 +291,7 @@ impl Method {
 impl Docs {
     fn load(own: OwnFiles, system: Str) -> Docs {
         var all = Names.new()
-        let std = std_files.parsed(system, &all, fn(name: Str) -> String => own.find(f"std/{name}".to_string().as_str()).unwrap())
+        let std = std_files.parsed(own.std(), system, &all, fn(name: Str) -> String => own.find(f"std/{name}".to_string().as_str()).unwrap())
         var docs = Docs(topics: List.new(), entries: List.new(), abouts: List.new(), examples: List.new(), decls: decls.enter(std, Program(modules: List.new(), packages: List.new(), errors: List.new())), all: all, paths: Map.new(), pages: List.new())
         for file in own.files { if file.name.starts_with("errors/") { docs.pages.push(file.name.clone()) } }
         for file in own.files {
@@ -703,10 +704,10 @@ fn maker(lines: List[String], start: usize, at: usize, front: Str, ty: Str) -> O
     None
 }
 
-// `system` as `Platform` has it.
-pub fn doc(io: BlockingIo, system: Str, args: List[String]) -> Result[(), String] {
-    let own = OwnFiles.load()
-    var docs = Docs.load(own, system)
+// `ksc doc`.
+pub fn doc[S: System](os: S, io: BlockingIo, args: List[String]) -> Result[(), String] {
+    let own = OwnFiles.with_std(os, io)?
+    var docs = Docs.load(own, os.kind().platform().system)
     if args.len() <= 2 {
         io.print(docs.index().as_str())
         return Ok(())

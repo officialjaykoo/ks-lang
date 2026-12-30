@@ -31,7 +31,7 @@ fn finds_in_order() {
     var all = Names.new()
     var std = List[StdFile].new()
     let core = "pub type Cell[T] { a: T }\nimpl[T] Cell[T] { pub fn get(self) {}\n pub fn set(self) {}\n fn own(self) {} }\npub trait Show { fn show(self)\n fn twice(self) {} }\nimpl[T] Show for Cell[T] { fn show(self) {} }\ntrait Quiet { fn hush(self) }\nimpl[T] Quiet for Cell[T] { fn hush(self) {} }\npub trait Drop { fn drop(inout self) }\n"
-    std.push(StdFile(module: names.CORE, file: files.parse_file(core.to_string(), &all)))
+    std.push(StdFile(module: names.CORE, name: "core".to_string(), file: files.parse_file(core.to_string(), &all)))
     let text = "type P { a: Cell[i64] }\nimpl[T] Cell[T] { fn set(self) {} }\ntrait One { fn one(self)\n fn show(self) }\ntrait Two { fn one(self) }\nimpl One for P { fn one(self) {}\n fn show(self) {} }\nimpl Two for P { fn one(self) {} }\nimpl Show for P { fn show(self) {} }\nimpl[T] Two for Cell[T] { fn one(self) {} }\nfn f[T: Two](a: T) {}\n"
     var modules = List[loader.Module].new()
     modules.push(loader.Module(name: "m".to_string(), package: 0, path: "m.ks".to_string(), file: files.parse_file(text.to_string(), &all), uses: List.new()))

@@ -8,8 +8,9 @@ These rules apply to every coding session (human or agent) in this repository.
 
 ## Which compiler
 - `compiler/` is the main compiler, written in KS. New features go only there.
-- `crates/` is the first one, written in Rust. It is frozen: it is needed to build the first `ksc` on a new machine, and gets only bug fixes. A bug that both have is fixed in both.
-- Both use the std in `crates/ks_sema/src/std`, and the Rust compiler has to build it and `compiler/`. So neither may use what only the KS compiler can do.
+- `compiler/` is built by the last KS compiler (`python bench/code/run.py build`), and everything is tested with the KS compiler only.
+- `crates/` is the first one, written in Rust. It is frozen, and nothing in it is deleted. Commit `727c688` is the last one that it has to build: a machine without a KS compiler starts from there, which `run.py build` does by itself.
+- Std is in `crates/ks_sema/src/std`. It and `compiler/` may use what only the KS compiler can do, once the compiler that builds them can.
 - Backend: LLVM 23.1. Never add Cranelift.
 - What depends on the CPU or the system is in one place: `compiler/code/target.ks`, `compiler/driver/system_*.ks`, and files of std with the ending `_windows`, `_posix` or `_linux`.
 

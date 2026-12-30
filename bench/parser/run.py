@@ -30,6 +30,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 OUT = os.path.join(HERE, 'build')
 KSC = os.path.join(ROOT, 'target', 'release', 'ksc.exe')
+KSC_KS = os.path.join(ROOT, 'bench', 'code', 'build', 'ksc-ks.exe')
 WARMUP = 3
 PIN_MASK = 3
 PIN_MASK_LEX = 1
@@ -48,7 +49,8 @@ def run(args, **more):
 
 
 def build_ks(name, main, counts):
-    run([KSC, 'build', main, '-o', exe(name)])
+    # Only the KS compiler has to be able to build `compiler/`; only the Rust one can count.
+    run([KSC_KS, 'build', main, '-o', exe(name)])
     if counts:
         run([KSC, 'build', main, '--count-allocs', '-o', exe(name + '-count')])
 

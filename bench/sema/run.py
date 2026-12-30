@@ -35,17 +35,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(HERE), 'parser'))
 import run as parser  # noqa: E402
 
 
-def check_std_list():
-    """`compiler/parse/std_files.ks` has the files of std, which a KS program cannot list, in the order of Rust."""
-    folder = os.path.join(parser.ROOT, 'crates', 'ks_sema', 'src', 'std')
-    found = sorted(os.path.relpath(p, folder)[:-3].replace(os.sep, '/') for p in glob.glob(os.path.join(folder, '**', '*.ks'), recursive=True))
-    listed = re.findall(r'"([\w/]+)"', parser.read(os.path.join(parser.ROOT, 'compiler', 'parse', 'std_files.ks')).split('= [')[1].split(']')[0])
-    if sorted(listed) != found:
-        sys.exit(f'compiler/parse/std_files.ks is not the list of std: {sorted(set(listed) ^ set(found))}')
-
-
 def build():
-    check_std_list()
     os.makedirs(parser.OUT, exist_ok=True)
     texts = [os.path.join(parser.HERE, 'lex', p) for p in ['inputs.ks', *parser.TEXTS]]
     folder = parser.gather('sema-new', os.path.join(parser.ROOT, 'compiler'), [os.path.join(HERE, 'new.ks'), os.path.join(HERE, 'type_text.ks'), os.path.join(HERE, 'hir_text.ks'), os.path.join(HERE, 'access_text.ks'), *texts])

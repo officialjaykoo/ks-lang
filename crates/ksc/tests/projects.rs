@@ -131,3 +131,30 @@ fn folders_for_the_linker() {
     assert!(Command::new(ar).args(["rcs", "own_libs/libks_three.a", "three.o"]).current_dir(&tmp).status().unwrap().success());
     assert_eq!(right(&tmp.join("src"), &["run"]), "3\n");
 }
+
+/// `KSC_STD`: a compiler takes a newer std than its own, and shows what is wrong in it.
+#[test]
+fn std_from_a_folder() {
+    let Some(tmp) = folder("std") else { return };
+    let std = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ks_sema/src/std");
+    let mine = tmp.join("std");
+    for entry in std::fs::read_dir(&std).unwrap().map(|e| e.unwrap().path()) {
+        let inside = if entry.is_dir() { std::fs::read_dir(&entry).unwrap().map(|e| e.unwrap().path()).collect() } else { vec![entry] };
+        for path in inside {
+            let to = mine.join(path.strip_prefix(&std).unwrap());
+            std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+            std::fs::copy(&path, to).unwrap();
+        }
+    }
+    write(&mine, "newest.ks", "pub fn brand_new() -> i64 { 7 }\n");
+    write(&tmp, "a.ks", "use std.newest.brand_new\nfn main() { BlockingIo.new().println(f\"{brand_new()}\") }\n");
+    let run = |of: &Path| {
+        let out = Command::new(env!("CARGO_BIN_EXE_ksc")).args(["run", "a.ks"]).current_dir(&tmp).env("KSC_STD", of).output().unwrap();
+        String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr)
+    };
+    assert_eq!(run(&mine), "7\n");
+    wrong(&tmp, &["run", "a.ks"], "std has no module `newest`");
+    assert!(run(&tmp.join("none")).contains("there are no files of std"));
+    write(&mine, "newest.ks", "pub fn (\n");
+    assert!(run(&mine).contains("std/newest.ks:1:8"));
+}

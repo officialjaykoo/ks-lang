@@ -4,20 +4,11 @@ use base.names.Names
 use parse.files
 use parse.files.File
 
-// Without `.ks`, in the order of Rust's `build.rs`. The first name is the module, as `use std.sync` has it. `Io` cannot
-// list a folder, so a new file has to be put here too; `bench/sema/run.py` checks that.
-comptime let FILES: Array[Str, 62] = [
-    "cell", "collections/deque", "collections/priority_queue", "collections/sorted_map", "core/alloc", "core/box", "core/bytes_simd", "core/bytes_string", "core/cancel", "core/cells",
-    "core/core", "core/fmt", "core/io", "core/io_linux", "core/io_posix", "core/io_windows", "core/iter", "core/iter_containers",
-    "core/jobs", "core/list", "core/locks", "core/map_set", "core/numbers", "core/sort", "core/sort_radix", "core/sort_stable", "core/sort_unstable",
-    "core/sort_vq", "core/tasks", "core/tasks_linux", "core/tasks_linux_arm", "core/tasks_linux_x86", "core/tasks_posix", "core/tasks_windows", "core/text", "ffi", "io/command", "io/command_posix", "io/command_windows", "io/evented", "io/files", "io/files_posix", "io/files_windows",
-    "io/iocp_windows", "io/path", "io/ready_posix", "matmul", "mem/pool", "mem/region", "net/net", "net/net_linux", "net/net_posix", "net/net_windows", "random", "rc", "sync/arc",
-    "sync/atomics", "sync/channels", "sync/locks", "task", "thread", "time",
-]
-
 pub type StdFile {
     // The name of its module: `core`, or the `sync` of `use std.sync`.
     pub module: u32,
+    // Its path in std, without `.ks`.
+    pub name: String,
     pub file: File,
 }
 
@@ -28,33 +19,31 @@ fn is_for(name: Str, system: Str) -> bool {
     true
 }
 
-// The name of a file in the list that `load` gives.
-pub fn name(number: usize, system: Str) -> String {
-    var at = 0usize
-    for name in FILES[..] {
-        if !is_for(name, system) { continue }
-        if at == number { return name.to_string() }
-        at += 1
-    }
-    String.new()
-}
-
-// Std in `folder`.
+// Std in `folder`, for tests: only on Windows, as std cannot list a folder on Linux.
 pub fn load(io: Io, folder: Str, system: Str, inout names: Names) -> List[StdFile] {
-    parsed(system, &names, fn(name: Str) -> String => io.read_file(f"{folder}/{name}".to_string().as_str()).unwrap())
+    var paths = List[String].new()
+    for of in io.read_dir(folder).unwrap().into_iter() {
+        if !of.is_dir {
+            if of.name.ends_with(".ks") { paths.push(of.name.clone()) }
+            continue
+        }
+        for inner in io.read_dir(f"{folder}/{of.name}".to_string().as_str()).unwrap().into_iter() { if inner.name.ends_with(".ks") { paths.push(f"{of.name}/{inner.name}".to_string()) } }
+    }
+    parsed(paths, system, &names, fn(path: Str) -> String => io.read_file(f"{folder}/{path}".to_string().as_str()).unwrap())
 }
 
-// Std without the files for other systems; `text` gives each one, as `sync/locks.ks`. An error in std stops the compiler.
-pub fn parsed(system: Str, inout names: Names, text: fn(Str) -> String) -> List[StdFile] {
-    var all = List[StdFile].with_capacity(FILES[..].len())
-    for name in FILES[..] {
-        if !is_for(name, system) { continue }
-        let src = text(f"{name}.ks".to_string().as_str())
-        let file = files.parse_file(move src, &names)
-        assert(file.errors.is_empty())
+// The files of `paths`, as `sync/locks.ks`, without those for other systems; `text` gives each one. The files can have errors.
+pub fn parsed(paths: List[String], system: Str, inout names: Names, text: fn(Str) -> String) -> List[StdFile] {
+    var sorted = List[String].with_capacity(paths.len())
+    for path in paths { sorted.push(path.strip_suffix(".ks").unwrap_or(path.as_str()).to_string()) }
+    sorted.sort()
+    var all = List[StdFile].with_capacity(sorted.len())
+    for name in sorted.into_iter() {
+        if !is_for(name.as_str(), system) { continue }
+        let file = files.parse_file(text(f"{name}.ks".to_string().as_str()), &names)
         // The name ends at the `/`.
         let (module, _) = names.intern(name.as_bytes(), 0)
-        all.push(StdFile(module: module, file: file))
+        all.push(StdFile(module: module, name: move name, file: file))
     }
     all
 }
