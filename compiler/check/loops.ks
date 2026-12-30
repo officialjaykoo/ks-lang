@@ -187,7 +187,8 @@ impl Checker {
         let made = self.expr(&h, s, f, value, NONE)?
         let ty = self.ty(made)
         if self.is_place(made) && self.is_list(h, ty) {
-            if self.has_made_index(made) && !self.has_columns(h, s, ty) {
+            if (self.has_made_index(made) || (names_of.is_tuple && !self.is_from_call(made))) && !self.has_columns(h, s, ty) {
+                // The names for the parts of a tuple are for an element that stays in the list too.
                 let of = h.pool.of_type(Kind.Slice, h.pool.list(h.pool.item(ty))[checked 0])
                 let base = self.view(&h, s, made, self.std.list, of, at)?
                 let bounds = self.push_extra(NONE)

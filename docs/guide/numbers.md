@@ -4,7 +4,7 @@ Number types, literals, and conversion between them.
 
 `let` makes a name that keeps its value, `var` one that can change.
 
-- Integers: `i8`, `i16`, `i32`, `i64`, `i128`, `isize`, `u8`, `u16`, `u32`, `u64`, `u128`, `usize`. A literal takes its type from the context, else it is `i64`.
+- Integers: `i8`, `i16`, `i32`, `i64`, `i128`, `isize`, `u8`, `u16`, `u32`, `u64`, `u128`, `usize`. A literal takes its type from the context, as in `x + 12` and `12 + f(x)`, else it is `i64`.
 - Floats: `f32`, `f64`. A literal is `f64` unless the context or a suffix (`1.5f32`) says otherwise.
 - `bool`, `char` (one Unicode character, 4 bytes), and `()`, the type with one value.
 

@@ -365,14 +365,27 @@ impl Checker {
         }
     }
 
+    // Whether an expression consists of numbers without a type, and each of them can be a `ty`.
+    fn fits_numbers(self, f: File, id: u32, ty: u32) -> bool {
+        let node = self.node(f, id)
+        match node.kind {
+            NodeKind.Int => is_int(ty) && self.int_lit(f, node.last).suffix == names.NO_NAME,
+            NodeKind.Float => is_float(ty) && self.float_lit(f, node.last).suffix == names.NO_NAME,
+            NodeKind.Neg => (is_signed(ty) || is_float(ty)) && self.fits_numbers(f, node.a, ty),
+            NodeKind.Not => is_int(ty) && self.fits_numbers(f, node.a, ty),
+            // A comparison has another type than its numbers.
+            _ => operator(node.kind) < 10 && self.fits_numbers(f, node.a, ty) && self.fits_numbers(f, node.b, ty),
+        }
+    }
+
     fn binary(inout self, inout h: Heads, s: Sources, f: File, id: u32, node: tree.Node, op: usize, want: u32) -> Result[u32, Fail] {
         let is_shift = node.kind == NodeKind.Shl || node.kind == NodeKind.Shr
         var hint = NONE
         if want != NONE && (is_number(want) || (!is_shift && is_lanes(h.pool.item(want).kind))) { hint = want }
         if hint == NONE { hint = self.int_hint(f, node.a) }
         if hint == NONE && !is_shift { hint = self.int_hint(f, node.b) }
-        let l = self.expr(&h, s, f, node.a, hint)?
-        let ty = self.ty(l)
+        var l = self.expr(&h, s, f, node.a, hint)?
+        var ty = self.ty(l)
         let written = self.node(f, node.b)
         if written.kind == NodeKind.Checked && !is_int(ty) { return Err(self.wrong(Wrong.UselessChecked, written)) }
         let r = self.expr(&h, s, f, node.b, if is_shift && is_int(ty) { NONE } else { ty })?
@@ -381,6 +394,11 @@ impl Checker {
             let _ = self.check_shift(&h, f, ty, written, r)?
         }
         if is_lanes(h.pool.item(ty).kind) { return self.lane_binary(&h, BINARY[checked op], op, l, r, node) }
+        if !is_shift && ty != other && self.fits_numbers(f, node.a, other) {
+            // `12 + f(x)`: only now is it known what type the number needs. Without this it would be an error.
+            l = self.expr(&h, s, f, node.a, other)?
+            ty = self.ty(l)
+        }
         if is_shift && is_int(ty) {
             if !is_int(other) { return Err(self.wrong_type(Wrong.ShiftAmount, written, other)) }
         } else if ty != other {

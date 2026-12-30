@@ -491,16 +491,13 @@ pub fn report(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Name
                 // The `String` becomes a `Str`, which copies nothing.
                 return with_text_hint(Report.new(code, text.as_str(), None, span), e, types.STR, other, h, s, all)
             }
-            match number_without_type(s.file(at.which), at.part, e.node, e.ty2) {
+            match int_for_float(s.file(at.which), at.part, e.node, e.ty2) {
                 Some(number) => {
-                    let is_int = number.kind == NodeKind.Int
-                    var suffix = ty2.copy()
-                    if is_int && exprs.is_float(e.ty2) { suffix = if e.ty2 == types.F64 { ".0".to_string() } else { ".0f32".to_string() } }
-                    let as_in = if is_int { f"{literal(s.file(at.which), at.part, number.last)}{suffix}".to_string() } else { "2.0f32".to_string() }
-                    text.write_format(f": a number in front without a type is an `{ty}`")
+                    let suffix = if e.ty2 == types.F64 { ".0" } else { ".0f32" }
+                    text.push_str(": a number without a point is an integer")
                     let end = s.file(at.which).span(at.part, number.first, number.last, all).end
-                    let made = Report.hinted(code, text.as_str(), f"write `{suffix}` behind it: `{as_in}`. A number behind the operator gets the type by itself".to_string().as_str(), span)
-                    return made.replacing_at(Span(start: end, end: end), f"add `{suffix}`".to_string().as_str(), suffix.as_str())
+                    let made = Report.hinted(code, text.as_str(), f"write `{literal(s.file(at.which), at.part, number.last)}{suffix}`".to_string().as_str(), span)
+                    return made.replacing_at(Span(start: end, end: end), f"add `{suffix}`".to_string().as_str(), suffix)
                 }
                 None => {}
             }
@@ -1723,19 +1720,14 @@ fn place_hint(text: Str) -> Option[String] {
 }
 
 // The number of the literal at a token.
-// The first number of an expression that consists of numbers without a type, if a `ty` can be written like that.
-fn number_without_type(file: File, part: tree.Part, id: u32, ty: u32) -> Option[tree.Node] {
-    if id == NONE || !(exprs.is_int(ty) || exprs.is_float(ty)) { return None }
+// The integer without a type that stands where a float is needed, with a `-` or without.
+fn int_for_float(file: File, part: tree.Part, id: u32, ty: u32) -> Option[tree.Node] {
+    if id == NONE || !exprs.is_float(ty) { return None }
     let node = file.tree.node(part, id)
     match node.kind {
         NodeKind.Int => if files.int_at(file, part, node.last).suffix == names.NO_NAME { Some(node) } else { None },
-        NodeKind.Float => if exprs.is_float(ty) && files.float_at(file, part, node.last).suffix == names.NO_NAME { Some(node) } else { None },
-        NodeKind.Neg => if exprs.is_int(ty) && !exprs.is_signed(ty) { None } else { number_without_type(file, part, node.a, ty) },
-        _ => {
-            if exprs.operator(node.kind) >= 18 { return None }
-            let _ = number_without_type(file, part, node.b, ty)?
-            number_without_type(file, part, node.a, ty)
-        }
+        NodeKind.Neg => int_for_float(file, part, node.a, ty),
+        _ => None,
     }
 }
 

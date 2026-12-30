@@ -192,7 +192,7 @@ impl Heads {
         var bounds = List[String].new()
         self.push_bounds(s, id, derived, all, &bounds)
         // `io: Io` is a type parameter too, but few errors are about that.
-        if bounds.iter().all(fn(b) => b.ends_with(": Io`")) { return made }
+        if bounds.iter().all(fn(b) => is_of_io(b.as_str())) { return made }
         var hint = "a generic function may use only what its bounds promise, whatever types it is used with; here ".to_string()
         for (i, bound) in bounds.iter().enumerate() {
             if i > 0 { hint.push_str(", ") }
@@ -289,6 +289,11 @@ impl Heads {
         }
         text.push('`')
     }
+}
+
+// Whether a bound is `Io`, with or without what a `par for` needs to share it.
+fn is_of_io(bound: Str) -> bool {
+    bound.ends_with(": Io`") || bound.ends_with(": Io + Sync`") || bound.ends_with(": Sync + Io`") || bound.ends_with(": Io + Sendable`") || bound.ends_with(": Io + Sendable + Sync`") || bound.ends_with(": Io + Sync + Sendable`")
 }
 
 // Whether the hint says something that the bounds do not.

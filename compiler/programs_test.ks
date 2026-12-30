@@ -131,4 +131,45 @@ fn loops_go_through_a_list_behind_a_checked_index() {
     for r in rows[checked n % 3] { sum += r }
     for (k, text) in pairs[checked n] { sum += k * text.byte_len().wrapping_to_i64() }
     assert(sum == 16)
+    let whole = pairs[checked 1].copy()
+    for (k, text) in whole { sum += k + text.byte_len().wrapping_to_i64() }
+    assert(sum == 19 && whole.len() == 1)
+}
+
+type V { a: u8 }
+
+fn u(n: i64) -> usize { n.wrapping_to_usize() }
+
+@test
+fn numbers_in_front_take_the_type_of_a_call() {
+    let (n, r) = (5, 1.5)
+    let xs = List[i64].filled(5, 1)
+    let a = 12 + u(3)
+    assert(a == 15usize)
+    let b = 12 + 3 * u(2)
+    assert(b == 18usize)
+    let c = -1 + n.wrapping_to_i32()
+    assert(c == 4i32)
+    assert(0 < xs.len() && 5 == xs.len() && !(9 < xs.len()))
+    let d = 2.0 * r.to_f32()
+    assert(d == 3.0f32)
+    let e = -0.5 - r.to_f32()
+    assert(e == -2.0f32)
+    let f = (1 << 3) + u(1)
+    assert(f == 9usize)
+    let g = 200 - V(a: 100).a
+    assert(g == 100u8)
+    let h = 100 / checked u(7)
+    assert(h == 14usize)
+    let i = 7 % checked u(4) + 2 * (3 + u(1))
+    assert(i == 11usize)
+    let j = 0xFF00 ^ (n - 5 + 0x0FF0).wrapping_to_u16()
+    assert(j == 0xF0F0u16)
+    // The type of what is shifted is not that of the amount.
+    let k = 1 << (n * 8).wrapping_to_u32()
+    assert(k == 1099511627776i64)
+    let l = !0 & (n + 2).wrapping_to_u64()
+    assert(l == 7u64)
+    let m = 2 + (n - 2).copy()
+    assert(m == 5i64)
 }
