@@ -69,7 +69,7 @@ def make_ksc():
     run.make_passes([f'-DKS_LLD="{write_stubs()}"'] if run.WINDOWS else [])
     run.make_files()
     libs = ["ks_files", "ks_passes", *(["lldMinGW", "lldCOFF", "lldCommon"] if run.WINDOWS else [])]
-    libs += [n.removeprefix("-l") for n in ask("--libs", *PARTS)]
+    libs += [n[2:] for n in ask("--libs", *PARTS)]
     # The archives themselves, so that the program does not ask for these as shared libraries.
     libs += [":libstdc++.a", ":libzstd.a", ":libz.a"]
     libs += ["psapi", "shell32", "ole32", "uuid", "advapi32", "ws2_32", "ntdll", ":libwinpthread.a"] if run.WINDOWS else ["m", ":libgcc_eh.a"]

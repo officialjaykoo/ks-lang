@@ -8,10 +8,10 @@ permissions:
   contents: read
 
 jobs:
-  # Debian 11 has the oldest glibc (2.31) that LLVM 23 has packages for. A program runs with that one and all newer ones.
+  # Ubuntu 20.04 has the oldest glibc (2.31) that LLVM 23 has packages for. A program runs with that one and all newer ones.
   linux-x64:
     runs-on: ubuntu-latest
-    container: debian:bullseye
+    container: ubuntu:20.04
     env:
       LLVM_SYS_231_PREFIX: /usr/lib/llvm-23
       KS_CC: clang-23
@@ -22,7 +22,7 @@ jobs:
           apt-get update
           apt-get install -y ca-certificates curl git g++ python3 libffi-dev libzstd-dev zlib1g-dev
           curl -sSf https://apt.llvm.org/llvm-snapshot.gpg.key -o /etc/apt/trusted.gpg.d/llvm.asc
-          echo "deb http://apt.llvm.org/bullseye/ llvm-toolchain-bullseye-23 main" > /etc/apt/sources.list.d/llvm.list
+          echo "deb http://apt.llvm.org/focal/ llvm-toolchain-focal-23 main" > /etc/apt/sources.list.d/llvm.list
           apt-get update
           apt-get install -y llvm-23-dev clang-23 libpolly-23-dev
       - uses: actions/checkout@v4
@@ -44,7 +44,7 @@ jobs:
   linux-arm64:
     needs: linux-x64
     runs-on: ubuntu-24.04-arm
-    container: debian:bullseye
+    container: ubuntu:20.04
     env:
       KS_CC: clang-23
     steps:
@@ -101,7 +101,7 @@ jobs:
       fail-fast: false
       matrix:
         cpu: [x64, arm64]
-        image: ["debian:bullseye", "ubuntu:latest"]
+        image: ["ubuntu:20.04", "ubuntu:latest"]
         cc: [gcc, clang]
     runs-on: ${{ matrix.cpu == 'x64' && 'ubuntu-latest' || 'ubuntu-24.04-arm' }}
     container: ${{ matrix.image }}
