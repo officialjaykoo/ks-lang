@@ -68,3 +68,4 @@ Run `ksc explain <code>` from the CLI to view any page, or `ksc explain --list` 
 | [E0062](E0062.md) | `break` or `continue` outside of a loop |
 | [E0063](E0063.md) | Type that cannot be `Copy` |
 | [E0064](E0064.md) | Function that needs itself with larger types |
+| [E0065](E0065.md) | Name in the wrong casing |

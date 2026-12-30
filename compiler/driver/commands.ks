@@ -6,6 +6,7 @@ use base.errors.Span
 use base.names.Names
 use base.sha256
 use check.heads.Sources
+use check.casing
 use check.hidden
 use check.hints
 use check.hints.Hint
@@ -108,8 +109,10 @@ fn check_with[S: System + Sync](os: S, io: BlockingIo, o: Options, changed: Map[
     middle.keeps_meant = o.lists_unproven
     middle.keeps_std = o.lists_std
     let reports = middle.run(&p, s, all)
-    if !reports.is_empty() {
+    let wrong_names = casing.reports(s, all)
+    if !reports.is_empty() || !wrong_names.is_empty() {
         for of in reports { errors.push(shown(os, o, s, of.0, of.1)) }
+        for of in wrong_names { errors.push(shown(os, o, s, of.0, of.1)) }
         return None
     }
     let none = Duration.from_nanos(0)

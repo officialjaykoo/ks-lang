@@ -342,8 +342,9 @@ fn main() {
     let ks_file = dir.join("upper_cmp.ks");
     let exe = dir.join(if cfg!(windows) { "upper_cmp.exe" } else { "upper_cmp" });
     let valid = "\
+comptime let A: i64 = 1
+
 fn main() {
-    let A = 1
     let x = 2
     let y = 5
     let z = 3

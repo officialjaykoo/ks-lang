@@ -82,6 +82,17 @@ fn fix_json(src: Str, fix: Fix, inout to: String) {
         quote(edit.label.as_str(), &to)
         to.push('}')
     }
+    // They say in which file. All others are in the one of the error.
+    for (i, far) in fix.elsewhere.iter().enumerate() {
+        let (span, end) = (far.edit.span, far.column + (far.edit.span.end - far.edit.span.start).to_usize())
+        to.push_str(if i + fix.edits.len() > 0 { ",{\"file\":" } else { "{\"file\":" })
+        quote(far.path.as_str(), &to)
+        to.write_format(f",\"span\":{{\"start\":{span.start},\"end\":{span.end},\"line_start\":{far.line},\"col_start\":{far.column},\"line_end\":{far.line},\"col_end\":{end}}},\"replacement\":")
+        quote(far.edit.replacement.as_str(), &to)
+        to.push_str(",\"label\":")
+        quote(far.edit.label.as_str(), &to)
+        to.push('}')
+    }
     to.push_str("]}")
 }
 

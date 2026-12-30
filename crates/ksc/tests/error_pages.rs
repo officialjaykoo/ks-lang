@@ -2,6 +2,14 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+/// Errors that only the KS compiler has, with their titles.
+const ONLY_KS: [(&str, &str); 1] = [("E0065", "Name in the wrong casing")];
+
+fn is_ks_compiler() -> bool {
+    let out = Command::new(env!("CARGO_BIN_EXE_ksc")).arg("help").output().unwrap();
+    String::from_utf8_lossy(&out.stdout).contains("ksc new")
+}
+
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -129,6 +137,10 @@ fn error_pages_readme_and_files_match_catalog() {
     let readme = std::fs::read_to_string(errors_dir.join("README.md"))
         .expect("read docs/errors/README.md")
         .replace("\r\n", "\n");
+    let readme: String = readme
+        .split_inclusive('\n')
+        .filter(|l| is_ks_compiler() || !ONLY_KS.iter().any(|(code, _)| l.contains(code)))
+        .collect();
     assert_eq!(
         readme, generated,
         "docs/errors/README.md is out of sync with `ksc explain --list --markdown`"
@@ -152,7 +164,9 @@ fn error_pages_readme_and_files_match_catalog() {
     // 3. Exact 1-to-1 match between ERROR_CATALOG and docs/errors/E*.md pages.
     let expected_files: BTreeSet<String> = ks_syntax::ERROR_CATALOG
         .iter()
-        .map(|info| format!("{}.md", info.code))
+        .map(|info| info.code)
+        .chain(ONLY_KS.iter().map(|(code, _)| *code))
+        .map(|code| format!("{code}.md"))
         .collect();
     let actual_files: BTreeSet<String> = std::fs::read_dir(&errors_dir)
         .expect("read docs/errors")
@@ -226,6 +240,33 @@ fn error_page_bad_and_good_examples_match_codes() {
                     "{} good example #{idx} failed to compile with {}: {}",
                     info.code, got_code, msg
                 );
+            }
+        }
+    }
+}
+
+#[test]
+fn pages_of_the_ks_compiler_alone() {
+    if !is_ks_compiler() {
+        return;
+    }
+    let ksc = env!("CARGO_BIN_EXE_ksc");
+    for (code, title) in ONLY_KS {
+        let md = std::fs::read_to_string(repo_root().join(format!("docs/errors/{code}.md"))).unwrap().replace("\r\n", "\n");
+        assert!(md.starts_with(&format!("# {code}: {title}\n")));
+        let shown = Command::new(ksc).args(["explain", code]).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&shown.stdout).replace("\r\n", "\n").trim_end(), md.trim_end());
+        for (tag, is_right) in [("bad", false), ("good", true)] {
+            let blocks = extract_fenced_blocks(&md, tag);
+            assert!(!blocks.is_empty());
+            for (i, text) in blocks.iter().enumerate() {
+                let path = std::env::temp_dir().join(format!("ks_page_{code}_{tag}_{i}_{}.ks", std::process::id()));
+                std::fs::write(&path, text).unwrap();
+                let out = Command::new(ksc).arg("check").arg(&path).output().unwrap();
+                let _ = std::fs::remove_file(&path);
+                let said = String::from_utf8_lossy(&out.stderr).into_owned() + &String::from_utf8_lossy(&out.stdout);
+                assert_eq!(out.status.success(), is_right, "{said}");
+                assert_eq!(said.contains(code), !is_right, "{said}");
             }
         }
     }

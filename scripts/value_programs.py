@@ -32,7 +32,7 @@ impl Eq for D { fn eq(self, rhs: D) -> bool { self.n == rhs.n } }
 impl Ord for D { fn lt(self, rhs: D) -> bool { self.n < rhs.n } }
 fn mix(h: i64, x: i64) -> i64 { h.wrapping_mul(31).wrapping_add(x) }
 fn yes(b: bool) -> i64 { if b { 1 } else { 2 } }
-fn dg_D(x: D) -> i64 {
+fn dg_d(x: D) -> i64 {
     unsafe { fz_use(x.id, x.n) }
     x.n
 }
@@ -994,7 +994,7 @@ class Text:
         if t[0] == 'p':
             return {'i64': '%s', 'i32': '%s.to_i64()', 'u8': '%s.to_i64()', 'bool': 'yes(%s)', 'char': '%s.to_u32().to_i64()'}[t[1]] % at
         if t[0] in 'Ds':
-            return f'dg_D({at})' if t == D else f'dg_s({at}.as_str())'
+            return f'dg_d({at})' if t == D else f'dg_s({at}.as_str())'
         return f'{self.digests.setdefault(t, f"dg{len(self.digests)}")}({at})'
 
     def digest_fn(self, t, name):

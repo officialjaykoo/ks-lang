@@ -612,7 +612,8 @@ pub fn lex_into(src: Str, inout out: Tokens, inout names: Names) {
                 var value = (b - 48u8).to_u64()
                 at = start + 1
                 while at < n && is_digit(bytes[at]) {
-                    value = value * 10 + (bytes[at] - 48u8).to_u64()
+                    // With too many digits it is not used.
+                    value = value.wrapping_mul(10).wrapping_add((bytes[at] - 48u8).to_u64())
                     at += 1
                 }
                 can_end = true

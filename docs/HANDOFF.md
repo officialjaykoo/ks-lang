@@ -64,6 +64,8 @@ What stands in the way of macOS on `main`. The half for ARM is there: `ARM` in `
 
 J has kept the names of std as they are built (2026-12-30). SPEC §5 does not yet allow the short forms `pow`, `sin`, `cos`, `exp`, `log`, `dir`, `env`, `udp`, `utc` and `stat`: add them to its list?
 
+Proposals for the casing rule (E0065, only in the KS compiler), which SPEC §5 does not say: a value parameter `comptime n: i64` is snake_case and a `comptime` parameter in `[..]` SCREAMING_SNAKE_CASE; `HTTPServer` and `X86_64` are PascalCase; a `_` may stand in front or at the end; not checked are `extern "C"` and `@export` functions, `@c` types with their fields, and the name of the first file.
+
 A possible later addition, no question: a `Task[()]` for `let t = g.start(..)` of a closure without a result, which returns `()` now.
 
 ## Known issues

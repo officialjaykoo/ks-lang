@@ -54,8 +54,15 @@ fn picked(of: Shown, takes_unsure: bool) -> Option[Fix] {
     None
 }
 
+// The number of a file, which is added with its text if it is not there.
+fn place_of(path: Str, src: Str, inout files: List[Changed]) -> usize {
+    for (i, known) in files.iter().enumerate() { if known.path.as_str() == path { return i } }
+    files.push(Changed(path: path.to_string(), src: src.to_string(), edits: List.new()))
+    files.len() - 1
+}
+
 // Takes a fix for each error that has one, in the order of the errors, except where it overlaps one before it. Gives how many, and the files.
-fn collect(errors: List[Shown], o: Options) -> (usize, List[Changed]) {
+fn collect(io: BlockingIo, errors: List[Shown], now: Map[String, String], o: Options) -> (usize, List[Changed]) {
     var (count, files) = (0usize, List[Changed].new())
     for of in errors {
         // An error in std or in another package has no file to change.
@@ -69,11 +76,29 @@ fn collect(errors: List[Shown], o: Options) -> (usize, List[Changed]) {
             None => continue,
         }
         if edited(src.as_str(), fix.edits).is_none() { continue }
-        var which = 0usize
-        while which < files.len() && files[which].path != of.path { which += 1 }
-        if which == files.len() { files.push(Changed(path: of.path.clone(), src: src, edits: List.new())) }
-        if fix.edits.iter().any(fn(edit) => files[checked which].edits.iter().any(fn(other) => overlap(edit, other))) { continue }
-        for edit in fix.edits { files[checked which].edits.push(edit.clone()) }
+        // Each edit with the number of its file: all of them, or none.
+        let own = place_of(of.path.as_str(), src.as_str(), &files)
+        var edits = List[(usize, TextEdit)].new()
+        for edit in fix.edits { edits.push((own, edit.clone())) }
+        var is_there = true
+        for far in fix.elsewhere {
+            if !files.iter().any(fn(known) => known.path == far.path) {
+                let text = match now.get(far.path) {
+                    Some(text) => Some(text.clone()),
+                    None => io.read_file(far.path.as_str()).ok(),
+                }
+                match text {
+                    Some(text) => { let _ = place_of(far.path.as_str(), text.as_str(), &files) }
+                    None => {
+                        is_there = false
+                        break
+                    }
+                }
+            }
+            edits.push((place_of(far.path.as_str(), "", &files), far.edit.clone()))
+        }
+        if !is_there || edits.iter().any(fn(edit) => files[checked edit.0].edits.iter().any(fn(other) => overlap(edit.1, other))) { continue }
+        for edit in edits { files[checked edit.0].edits.push(edit.1.clone()) }
         count += 1
     }
     (count, files)
@@ -122,7 +147,7 @@ pub fn fix[S: System + Sync](os: S, io: BlockingIo, o: Options) -> Result[(), St
         errors = commands.errors_of(os, io, o, now)
         if round == rounds { break }
         round += 1
-        let (count, files) = collect(errors, o)
+        let (count, files) = collect(io, errors, now, o)
         var is_changed = false
         for of in files {
             match edited(of.src.as_str(), of.edits) {

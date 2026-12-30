@@ -104,6 +104,7 @@ Paths in the text are those of the Rust compiler; the rules are the same in both
 - `review_runtime_abi.rs` — Pre-MIR review regressions for `Enum`/over-aligned closure `ty_align` ABI parity and `par for reduce` from several threads at once.
 - `review_simd_mv_soa.rs` — Pre-MIR review regressions for `Simd.load`/`store`, x86-64 SSSE3 `table_lookup_16`, `@soa` whole-element reads/`inout` rejection, and `sort_by_key` non-`Copy` key safety.
 - `review_threads_par.rs` — Pre-MIR review regressions for `thread_scope`, `task_group`, `Mutex`/`RwLock` guards, and `par for` capture alignment.
+- `casing.rs` — The casing of names (E0065), only of the KS compiler: every kind of name, names that the program does not choose, and where `ksc fix` renames, also in other modules. The names of std are checked by `ksc test compiler/casing_test.ks`.
 - `right_programs.rs` — Right programs that only the KS compiler takes, each with the nearest wrong ones: a field moved before a `break`, a loop in a `defer`, a method of `Q` for `T: SimdElem + Q`, and the length of a `String`. With the Rust one these tests do nothing.
 - `rust_habits_and_fix.rs` — Coming-from-Rust diagnostics (`E0039`), `String.len()` hint + fix, `ksc fix` auto-rewrites, and `ksc check`.
 - `simd_sort.rs` — SIMD built-ins that only std may use, and the vectorized sorts of numbers against `ipnsort`, with and without AVX2.
