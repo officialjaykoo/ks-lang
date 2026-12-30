@@ -526,8 +526,8 @@ pub fn lex_into(src: Str, inout out: Tokens, inout names: Names) {
     let n = bytes.len()
     // The highest bit of a number of a token has a meaning in the tree.
     assert(n < 0x8000_0000)
-    var depth = 0usize // of `()` and `[]`
-    // The depth at each open `{`. A missing `)` ends with the block it is in.
+    var depth = 0usize // of `()` and `[]` in the innermost `{}`
+    // The depth in front of each open `{`. It holds again behind the `}`, so a missing `)` ends with the block it is in.
     var blocks = List[usize].new()
     var can_end = false // the last token can end a statement
     var at = 0usize
@@ -636,6 +636,7 @@ pub fn lex_into(src: Str, inout out: Tokens, inout names: Names) {
             }
             Class.OpenBlock => {
                 blocks.push(depth)
+                depth = 0
                 out.add(TokenKind.LBrace, start, 1)
                 at += 1
                 can_end = false

@@ -654,3 +654,99 @@ fn f(made: List[(usize, List[i64])]) { for (k, xs) in made { xs.clear() } }
 "##,
     );
 }
+
+/// A newline counts in a block, however many `( )` and `[ ]` are around it, and not behind its `}`.
+#[test]
+fn newlines_in_a_block_in_brackets() {
+    check_cases(
+        r##"fn apply(f: fn(i64) -> i64, n: i64) -> i64 { f(n) }
+fn two(n: i64, f: fn(i64) -> i64, g: fn(i64) -> i64) -> i64 { g(f(n)) }
+"##,
+        r##"
+=== right | -7 7 16 -7 -7 4 -9 -2 -5 4 4
+fn main() {
+    let io = BlockingIo.new()
+    var last = 0
+    let a = apply(fn[&last](x) {
+        last = x
+        -x
+    }, 7)
+    let b = apply(fn(x) {
+        let y = x
+        (y + 1) * 2
+    }, 7)
+    let c = apply(fn(x) {
+        match (x, x > 3) {
+            (7, true) => {
+                let y = x
+                -y
+            }
+            (_, _) => 1,
+        }
+    }, 7)
+    let d = apply(fn(x) {
+        let y = if x > 3 {
+            let z = x
+            -z
+        } else {
+            1
+        }
+        if y > 0 {
+            return 1
+        }
+        y
+    }, 7)
+    let e = apply(fn(x) {
+        let y = [x, 4]
+        [y[1], x][0]
+    }, 7)
+    let f = apply(fn(x) {
+        let v = List[i64].filled(1, x)
+        unsafe {
+            let p = v.as_ptr()
+            p.write(9)
+            -p.read()
+        }
+    }, 7)
+    let g = two(
+        3,
+        fn(x) {
+            let y = x
+            -y
+        },
+        fn(x) => x
+            + 1,
+    )
+    let h = [1, apply(fn(x) {
+        let z = x
+        -z
+    }, 5), 3
+    ]
+    let i = (apply(fn(x) {
+        x
+    }, 4)
+        - apply(fn(x) => x, 1)
+        + 1)
+    let j = (if last > 7 { 3 }
+        else { 4 })
+    io.println(f"{a} {last} {b} {c} {d} {e} {f} {g} {h[1]} {i} {j}")
+}
+=== else_on_its_own_line | E0002 & without an `if` before it
+fn f() -> i64 { apply(fn(x) {
+    if x > 1 { 1 }
+    else { 2 }
+}, 7) }
+=== operator_in_front | E0002 & found `Plus`
+fn f() -> i64 { apply(fn(x) {
+    let y = x
+        + 1
+    y
+}, 7) }
+=== a_missing_bracket | E0002 & expected `)`
+fn f() -> i64 { apply(fn(x) {
+    let y = (x + 1
+    y
+}, 7) }
+"##,
+    );
+}
