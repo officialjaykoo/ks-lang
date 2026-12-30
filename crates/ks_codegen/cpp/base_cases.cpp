@@ -17,7 +17,10 @@
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/SetVector.h"
 #include "llvm/ADT/SmallVector.h"
+#include "llvm/Analysis/TargetTransformInfo.h"
 #include "llvm/IR/CFG.h"
+#include "llvm/IR/IRBuilder.h"
+#include "llvm/IR/InstIterator.h"
 #include "llvm/IR/Instructions.h"
 #include "llvm/IR/IntrinsicInst.h"
 #include "llvm/IR/Module.h"
@@ -207,10 +210,78 @@ struct BaseCases : PassInfoMixin<BaseCases> {
   static bool isRequired() { return true; }
 };
 
+// A `<64 x i1>` that another block uses goes there in 64 registers with one byte each if the processor has no registers for masks: LLVM knows
+// no better type for more lanes than a vector has bytes. 20 instructions became 360. As one byte for each lane it goes there in vectors.
+struct WideMasks : PassInfoMixin<WideMasks> {
+  PreservedAnalyses run(Function &F, FunctionAnalysisManager &FAM) {
+    const TargetTransformInfo &TTI = FAM.getResult<TargetIRAnalysis>(F);
+    uint64_t Most = TTI.getRegisterBitWidth(TargetTransformInfo::RGK_FixedWidthVector).getFixedValue() / 8;
+    auto IsWide = [&](Type *T) {
+      auto *V = dyn_cast<FixedVectorType>(T);
+      return V && V->getElementType()->isIntegerTy(1) && V->getNumElements() > Most && !TTI.isTypeLegal(T);
+    };
+    auto Bytes = [](Type *T) { return FixedVectorType::get(Type::getInt8Ty(T->getContext()), cast<FixedVectorType>(T)->getNumElements()); };
+    auto Mask = [](IRBuilder<> &B, Value *V) { return B.CreateICmpSLT(V, Constant::getNullValue(V->getType())); };
+    bool Changed = false;
+
+    SmallVector<PHINode *> Phis;
+    for (BasicBlock &B : F)
+      for (PHINode &P : B.phis())
+        if (IsWide(P.getType()) && B.getFirstInsertionPt() != B.end())
+          Phis.push_back(&P);
+    for (PHINode *P : Phis) {
+      PHINode *Wide = PHINode::Create(Bytes(P->getType()), P->getNumIncomingValues(), "", P->getIterator());
+      // A block that comes twice must bring the same value.
+      DenseMap<BasicBlock *, Value *> From;
+      for (unsigned I = 0; I < P->getNumIncomingValues(); ++I) {
+        Value *&V = From[P->getIncomingBlock(I)];
+        if (!V) {
+          IRBuilder<> B(P->getIncomingBlock(I)->getTerminator());
+          V = B.CreateSExt(P->getIncomingValue(I), Wide->getType());
+        }
+        Wide->addIncoming(V, P->getIncomingBlock(I));
+      }
+      IRBuilder<> B(P->getParent(), P->getParent()->getFirstInsertionPt());
+      P->replaceAllUsesWith(Mask(B, Wide));
+      P->eraseFromParent();
+      Changed = true;
+    }
+
+    // Comparisons are made again where they are used.
+    SmallVector<Instruction *> Far;
+    for (Instruction &I : instructions(F))
+      if (IsWide(I.getType()) && !isa<CmpInst>(I) && I.isUsedOutsideOfBlock(I.getParent()) && I.getInsertionPointAfterDef())
+        Far.push_back(&I);
+    for (Instruction *I : Far) {
+      IRBuilder<> After(I->getParent(), *I->getInsertionPointAfterDef());
+      Value *Wide = After.CreateSExt(I, Bytes(I->getType()));
+      DenseMap<BasicBlock *, Value *> There;
+      for (Use &U : make_early_inc_range(I->uses())) {
+        auto *User = cast<Instruction>(U.getUser());
+        if (User->getParent() == I->getParent())
+          continue;
+        Value *&V = There[User->getParent()];
+        if (!V) {
+          IRBuilder<> B(User->getParent(), User->getParent()->getFirstInsertionPt());
+          V = Mask(B, Wide);
+        }
+        U.set(V);
+      }
+      Changed = true;
+    }
+    return Changed ? PreservedAnalyses::none() : PreservedAnalyses::all();
+  }
+  static bool isRequired() { return true; }
+};
+
 } // namespace
 
 void addBaseCases(PassBuilder &PB) {
   PB.registerPipelineParsingCallback([&PB](StringRef Name, ModulePassManager &MPM, ArrayRef<PassBuilder::PipelineElement>) {
+    if (Name == "ks-wide-masks") {
+      MPM.addPass(createModuleToFunctionPassAdaptor(WideMasks()));
+      return true;
+    }
     if (Name != "ks-base-cases")
       return false;
     MPM.addPass(BaseCases(PB.buildFunctionSimplificationPipeline(OptimizationLevel::O3, ThinOrFullLTOPhase::None)));

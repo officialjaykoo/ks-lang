@@ -26,8 +26,9 @@ comptime let LIMIT: u64 = 256 * 1024 * 1024
 comptime let HASH: usize = 64
 
 // The passes for a whole program, and for one of several modules, as in Rust: what is to win between functions is in one module.
-comptime let PASSES_OF_WHOLE: Str = "default<O3>,ks-base-cases,lto<O3>"
-comptime let PASSES_OF_PART: Str = "default<O3>,ks-base-cases"
+// `ks-wide-masks` is last: LLVM moves masks from block to block until then.
+comptime let PASSES_OF_WHOLE: Str = "default<O3>,ks-base-cases,lto<O3>,ks-wide-masks"
+comptime let PASSES_OF_PART: Str = "default<O3>,ks-base-cases,ks-wide-masks"
 comptime let PASSES_OF_COUNTING: Str = "default<O3>"
 
 pub type Wanted {
