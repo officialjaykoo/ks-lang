@@ -2,8 +2,7 @@
 
     python bench/code/run.py build               the KS compiler, built by the last good one: bench/code/build/ksc-ks.exe, or ksc-ks on Linux. The new
                                                  one takes its place when it has built itself, and then the old one is ksc-ks-before. `KSC_SEED=FILE`:
-                                                 with another one. Without any it first makes one from old commits with the Rust compiler, see STEPS
-                                                 (on ARM the Rust one makes no programs: there it links what `arm` made)
+                                                 with another one. Without any it downloads that of a release, see SEED
     python bench/code/run.py suite [NAME...]     runs these files of crates/ksc/tests with the KS compiler, two at a time; without a name it is all of
                                                  them. Tests that call the crates of the Rust compiler are left out, and their number is shown.
                                                  `ONLY=TEXT`: only tests with this in their names
@@ -14,12 +13,14 @@
                                                  first fast core with one thread, and in each round the same output and exit code? `ROUNDS=10` for more
                                                  rounds, and `PAUSE=15` to cool in front of each. `THREADS=6` runs those that can on so many threads,
                                                  on all cores
-    python3 bench/code/run.py arm                on Linux x86-64: the KS compiler makes itself for ARM, bench/code/build/ksc-ks-arm.o, without its libraries
 
 `KSC_KS=FILE` and `KSC_BEFORE=FILE` are other compilers for `suite`, `programs` and `speed`.
 """
 import concurrent.futures
 import ctypes
+import hashlib
+import http.client
+import io
 import os
 import platform
 import re
@@ -28,7 +29,10 @@ import shutil
 import statistics
 import subprocess
 import sys
+import tarfile
 import time
+import urllib.request
+import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -36,11 +40,15 @@ BUILD = os.path.join(HERE, "build")
 WINDOWS = os.name == "nt"
 EXE = ".exe" if WINDOWS else ""
 ON_ARM = platform.machine() == "aarch64"
-FOR_ARM = os.path.join(BUILD, "ksc-ks-arm.o")
-# From nothing to a compiler that can build this folder: the Rust compiler builds the first commit, which is the last one that it has to be able to
-# build, and the compiler of each commit builds the next one. The last one takes std from a folder (`KSC_STD`). If `compiler/` or std uses something
-# that the last one here does not know, add the commit that brought it.
-STEPS = ("727c688fb1ad9cb7c9a3d145665ad7c372f19680", "c2f71cf6321c12ce9f20b77d143c22fff6478d3f")
+# The release that builds this folder where no KS compiler is yet, and the sha256 of its files. It has to be able to build `compiler/` with the std
+# of this folder. When these need something newer, name a newer release here.
+SEED = "0.0.2"
+SEEDS = {
+    "windows-x64.zip": "c3434e09a46faee9b07e11d6866a74ff492f2635a4df14a0300286c19201de32",
+    "linux-x64.tar.gz": "1b635e12d5cf6339bc5cd6e980347d1343d693c42aa751ee10441f25999113c9",
+    "linux-arm64.tar.gz": "39a87fd27a1e38aa45e9a2343f5e925828a49709b3f73ec2dc9550a989e45243",
+}
+RELEASES = "https://github.com/officialjaykoo/ks-lang/releases/download"
 BEFORE = os.environ.get("KSC_BEFORE", os.path.join(BUILD, "ksc-ks-before" + EXE))
 STD = os.path.join(ROOT, "crates", "ks_sema", "src", "std")
 KS = os.environ.get("KSC_KS", os.path.join(BUILD, "ksc-ks" + EXE))
@@ -207,32 +215,41 @@ def make_files():
     subprocess.run(["ar", "rcs", library, source + ".o"], check=True)
 
 
-def make_first(result):
-    """A KS compiler without having one: see STEPS."""
-    print("there is no KS compiler yet: the Rust compiler makes one from an old commit, which takes some minutes", flush=True)
-    git = ["git", "-c", f"safe.directory={ROOT}"]
-    env = {k: v for k, v in os.environ.items() if k not in ("KSC_RUST", "KSC_KS", "KSC_SEED", "KSC_STD")}
-    for commit in STEPS:
-        tree = os.path.join(BUILD, "first")
-        shutil.rmtree(tree, ignore_errors=True)
-        os.makedirs(tree)
-        if subprocess.run([*git, "cat-file", "-e", commit + "^{commit}"], cwd=ROOT, capture_output=True).returncode != 0:
-            subprocess.run([*git, "fetch", "--depth", "1", "origin", commit], cwd=ROOT, check=True)
-        subprocess.run([*git, "archive", "-o", tree + ".tar", commit], cwd=ROOT, check=True)
-        shutil.unpack_archive(tree + ".tar", tree, "tar")
-        os.remove(tree + ".tar")
-        if commit == STEPS[0]:
-            subprocess.run(["cargo", "build", "--release", "-p", "ksc"], cwd=tree, check=True)
-        subprocess.run([sys.executable, os.path.join("bench", "code", "run.py"), "build"], cwd=tree, env=env, check=True)
-        shutil.copy2(os.path.join(tree, "bench", "code", "build", "ksc-ks" + EXE), result)
-        env["KSC_SEED"] = result
-        shutil.rmtree(tree, ignore_errors=True)
+def released():
+    """The compiler of the release SEED, downloaded once."""
+    system = "windows-x64.zip" if WINDOWS else "linux-arm64.tar.gz" if ON_ARM else "linux-x64.tar.gz"
+    name = f"ks-lang-{SEED}-{system}"
+    folder = os.path.join(BUILD, "seed")
+    ksc = os.path.join(folder, re.sub(r"\.(zip|tar\.gz)$", "", name), "ksc" + EXE)
+    if os.path.exists(ksc):
+        return ksc
+    url = f"{RELEASES}/v{SEED}/{name}"
+    print(f"there is no KS compiler yet: downloading {url}", flush=True)
+    try:
+        with urllib.request.urlopen(url, timeout=60) as answer:
+            data = answer.read()
+    except (OSError, http.client.HTTPException) as e:
+        sys.exit(f"cannot download it: {e}\nWith `KSC_SEED=FILE`, `build` takes a KS compiler that is already here.")
+    found = hashlib.sha256(data).hexdigest()
+    if found != SEEDS[system]:
+        sys.exit(f"this is not the file that was released, so it is not used:\n  its sha256 is {found}\n  and not       {SEEDS[system]}")
+    # Under another name first, so that nothing is left half done.
+    part = folder + ".part"
+    shutil.rmtree(part, ignore_errors=True)
+    shutil.rmtree(folder, ignore_errors=True)
+    if WINDOWS:
+        zipfile.ZipFile(io.BytesIO(data)).extractall(part)
+    else:
+        tarfile.open(fileobj=io.BytesIO(data)).extractall(part)
+    os.replace(part, folder)
+    return ksc
 
 
 def make(compiler, exe, **more):
     """`compiler/` built by `compiler`, with the std of this folder: it may be newer than the one inside of `compiler`."""
     start = time.perf_counter()
-    code, out, err = call([compiler, "build", SOURCE, "-o", exe] + llvm(), 600, dict(ENV, KSC_STD=STD, **more))
+    # Without `KS_CC`, a released one links on Windows with the `lld` inside of it, which does not know the size of the stack in `base_cases.cpp`.
+    code, out, err = call([compiler, "build", SOURCE, "-o", exe] + llvm(), 600, {"KS_CC": "clang", **ENV, "KSC_STD": STD, **more})
     print(f"{os.path.basename(exe)}: exit {code}, {time.perf_counter() - start:.1f} s {'' if code == 0 else (out + err).decode('utf-8', 'replace')}")
     return code == 0
 
@@ -241,14 +258,11 @@ def build():
     os.makedirs(BUILD, exist_ok=True)
     make_passes()
     make_files()
-    if ON_ARM and os.path.exists(FOR_ARM):
-        code, out, err = call([CC, FOR_ARM, "-o", KS, "-lpthread", "-lm"] + llvm(), 600)
-        print((out + err).decode("utf-8", "replace"), end="")
-        return code == 0
     seed = os.environ.get("KSC_SEED", KS)
     if not os.path.exists(seed):
-        make_first(KS)
-        seed = KS
+        if "KSC_SEED" in os.environ:
+            sys.exit(f"`KSC_SEED`: there is no file {seed}")
+        seed = released()
     # The code of the first is that of the old compiler, so only the second is what comes out from now on.
     first, second = (os.path.join(BUILD, f"ksc-ks-new{n}{EXE}") for n in (1, 2))
     try:
@@ -349,18 +363,6 @@ def suite(names):
     return good
 
 
-def for_arm():
-    """Joins the objects to one instead of linking a program, so that nothing for ARM has to be here."""
-    joins = os.path.join(BUILD, "join.sh")
-    with open(joins, "w", newline="\n") as f:
-        f.write(f'#!/bin/sh\nfor a; do shift; case "$a" in -l*) ;; *) set -- "$@" "$a" ;; esac; done\nexec {CC} -r -nostdlib -fuse-ld=lld "$@"\n')
-    os.chmod(joins, 0o755)
-    ENV["KS_CC"] = joins
-    code, out, err = call([KS, "build", SOURCE, "--target-cpu=armv8-a", "-o", FOR_ARM], 600)
-    print((out + err).decode("utf-8", "replace"), end="")
-    return code == 0
-
-
 def itself():
     made = [os.path.join(BUILD, f"ksc-ks{n}{EXE}") for n in (2, 3)]
     for compiler, exe in zip([KS] + made, made):
@@ -371,7 +373,7 @@ def itself():
     return first == second
 
 
-COMMANDS = {"build": build, "suite": suite, "itself": itself, "programs": programs, "speed": speed, "arm": for_arm}
+COMMANDS = {"build": build, "suite": suite, "itself": itself, "programs": programs, "speed": speed}
 
 if __name__ == "__main__":
     # What a compiler says can have characters that the code page of the terminal lacks.

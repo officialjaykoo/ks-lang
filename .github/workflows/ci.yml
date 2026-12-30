@@ -9,7 +9,6 @@ permissions:
 
 env:
   DEBIAN_FRONTEND: noninteractive
-  LLVM_SYS_231_PREFIX: /usr/lib/llvm-23
   KS_CC: clang-23
 
 jobs:
@@ -26,34 +25,18 @@ jobs:
           sudo -E bash llvm.sh 23
           sudo -E apt-get install -y llvm-23-dev clang-23 lld-23 libpolly-23-dev libffi-dev libzstd-dev zlib1g-dev
 
-      # For the first KS compiler, and `rustc` builds the tests.
+      # `rustc` builds the tests.
       - uses: dtolnay/rust-toolchain@stable
 
       - run: python3 bench/code/run.py build
       - run: python3 bench/code/run.py itself
       - run: python3 bench/code/run.py suite
 
-      # The first compiler for ARM, as an object file that the next job links.
-      - if: ${{ !cancelled() }}
-        run: python3 bench/code/run.py arm
-      - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() }}
-        with:
-          name: ksc-ks-arm
-          path: bench/code/build/ksc-ks-arm.o
-
   test-linux-arm64:
-    needs: test-linux-x64
-    # Also if a test failed on x86-64.
-    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: ksc-ks-arm
-          path: bench/code/build
       - *tools
       - uses: dtolnay/rust-toolchain@stable
       - run: python3 bench/code/run.py build

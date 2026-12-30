@@ -1,6 +1,6 @@
 # Development Setup
 
-A new machine needs LLVM 23, a C compiler, and a first `ksc`: a released one, or Rust makes it from an old commit. Rust is also needed for the tests, which `rustc` builds. Two systems work: [Windows](#windows) and [Linux](#linux), both on x86-64, and Linux also [on ARM](#linux-on-arm). [Building `ksc`](#building-ksc) is the same on both.
+A new machine needs LLVM 23, a C compiler, and a first `ksc`, which `run.py build` downloads from a release. Rust is needed only for the tests, which `rustc` builds. Two systems work: [Windows](#windows) and [Linux](#linux), both on x86-64, and Linux also [on ARM](#linux-on-arm). [Building `ksc`](#building-ksc) is the same on both.
 
 ## Windows
 
@@ -83,14 +83,7 @@ The two variables are needed in every shell: the first to build the Rust compile
 
 ## Linux on ARM
 
-The packages and variables are the same. The Rust compiler makes no programs for ARM, so the first `ksc` comes from Linux on x86-64:
-
-```bash
-python3 bench/code/run.py arm             # on x86-64, after `build`: makes bench/code/build/ksc-ks-arm.o
-python3 bench/code/run.py build           # on ARM, with that file in the same place: links bench/code/build/ksc-ks
-```
-
-From then on it builds itself, as `itself` below shows. On x86-64, `ksc build --target-cpu=armv8-a` makes any program for ARM if `KS_CC` finds the C library for it, as with `clang-23` and the package `gcc-aarch64-linux-gnu`.
+The packages and variables are the same. On x86-64, `ksc build --target-cpu=armv8-a` makes any program for ARM if `KS_CC` finds the C library for it, as with `clang-23` and the package `gcc-aarch64-linux-gnu`.
 
 ## Building `ksc`
 
@@ -100,7 +93,7 @@ python bench/code/run.py itself           # it builds itself, twice: "the same"
 bench/code/build/ksc-ks version
 ```
 
-The first time there is no KS compiler that could build it. With `KSC_SEED=/path/to/ksc` that is the one of a release. Without, the Rust compiler of an old commit makes one, which takes three to five minutes.
+The first time there is no KS compiler that could build it. Then `build` downloads the one of the release that `SEED` in `run.py` names and compares its sha256 with the one written there. `KSC_SEED=/path/to/ksc` is another one, for a machine without a network.
 
 `cargo test -p ksc --test smoke` checks only the toolchain: `ksc smoke`, a command of the Rust compiler, builds a small module through LLVM and runs it. How to run the other tests: `docs/TESTS.md`.
 

@@ -23,7 +23,6 @@ jobs:
     container: ubuntu:20.04
     timeout-minutes: 60
     env:
-      LLVM_SYS_231_PREFIX: /usr/lib/llvm-23
       KS_CC: clang-23
     steps:
       - &tools
@@ -38,14 +37,7 @@ jobs:
           # The folder belongs to another user than the one in the container, and this git does not take it from `-c`.
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - uses: actions/checkout@v4
-      # Only for the first KS compiler, from old commits: `run.py build` does it.
-      - uses: dtolnay/rust-toolchain@stable
       - run: python3 bench/code/run.py build
-      - run: python3 bench/code/run.py arm
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ksc-ks-arm
-          path: bench/code/build/ksc-ks-arm.o
       - run: python3 scripts/release.py
       - uses: actions/upload-artifact@v4
         with:
@@ -54,7 +46,6 @@ jobs:
           compression-level: 0
 
   linux-arm64:
-    needs: linux-x64
     runs-on: ubuntu-24.04-arm
     container: ubuntu:20.04
     timeout-minutes: 60
@@ -63,10 +54,6 @@ jobs:
     steps:
       - *tools
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: ksc-ks-arm
-          path: bench/code/build
       - run: python3 bench/code/run.py build
       - run: python3 scripts/release.py
       - uses: actions/upload-artifact@v4
@@ -92,13 +79,9 @@ jobs:
           msystem: MINGW64
           update: true
           install: mingw-w64-x86_64-llvm mingw-w64-x86_64-clang mingw-w64-x86_64-lld mingw-w64-x86_64-gcc mingw-w64-x86_64-compiler-rt
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: stable-x86_64-pc-windows-gnu
       - name: Build
         env:
           MSYS2: ${{ steps.msys2.outputs.msys2-location }}
-          RUSTUP_TOOLCHAIN: stable-x86_64-pc-windows-gnu
         run: |
           export KS_MINGW="$(cygpath -m "$MSYS2")/mingw64"
           . scripts/devenv.sh
