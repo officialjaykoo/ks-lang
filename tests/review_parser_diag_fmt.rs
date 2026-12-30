@@ -7,7 +7,7 @@ fn ksc_bin() -> &'static str {
 
 fn work_dir(tag: &str) -> PathBuf {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../target/tmp")
+        .join("target/tmp")
         .join(format!("ks_rev_pdf_{tag}"));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();

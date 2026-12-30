@@ -39,10 +39,6 @@ fn extract_ks_blocks(md: &str) -> Vec<DocBlock> {
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
         .to_path_buf()
 }
 

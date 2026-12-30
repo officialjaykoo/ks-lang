@@ -686,7 +686,7 @@ fn line_of(src: Str, at: usize) -> (usize, String) {
 fn main() {
     let io = BlockingIo.new()
     var all = Names.new()
-    var std = std_files.load(io, "crates/ks_sema/src/std", "windows", &all)
+    var std = std_files.load(io, "std", "windows", &all)
     var (only, every, number) = (String.new(), 1usize, 0usize)
     var shows = false
     var counts: Map[String, (i64, i64)] = Map.new()

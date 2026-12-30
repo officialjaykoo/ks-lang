@@ -7,10 +7,6 @@ fn ksc_bin() -> &'static str {
 
 fn json_example_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
         .join("examples")
         .join("json")
         .join("json.ks")
@@ -314,7 +310,7 @@ fn bench_json_parser_accepts_what_serde_json_does() {
     let tmp = std::env::temp_dir().join("ks_test_bench_json");
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).unwrap();
-    let src = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../bench/json/ks/json.ks");
+    let src = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("bench/json/ks/json.ks");
     let exe = tmp.join("json.exe");
     let build = Command::new(ksc_bin()).args(["build", src.to_str().unwrap(), "-o", exe.to_str().unwrap()]).output().unwrap();
     assert!(build.status.success(), "{}", String::from_utf8_lossy(&build.stderr));

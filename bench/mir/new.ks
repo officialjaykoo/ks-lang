@@ -52,7 +52,7 @@ use type_text
 use type_text.Reader
 
 // From the folder in which `run.py` starts this.
-comptime let STD: Str = "crates/ks_sema/src/std"
+comptime let STD: Str = "std"
 
 fn load_std(io: Io, inout all: Names) -> List[StdFile] {
     std_files.load(io, STD, "windows", &all)

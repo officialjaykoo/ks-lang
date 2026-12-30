@@ -35,7 +35,7 @@ fn names_of_std() {
     let io = BlockingIo.new()
     for system in ["windows", "linux"][..] {
         var all = Names.new()
-        let std = std_files.load(io, "crates/ks_sema/src/std", system, &all)
+        let std = std_files.load(io, "std", system, &all)
         let program = loader.Program(modules: List.new(), packages: List.new(), errors: List.new())
         let wrong = casing.of_std(Sources(std: std, program: program), all)
         for text in wrong { io.println(text.as_str()) }

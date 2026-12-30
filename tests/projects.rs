@@ -136,7 +136,7 @@ fn folders_for_the_linker() {
 #[test]
 fn std_from_a_folder() {
     let Some(tmp) = folder("std") else { return };
-    let std = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ks_sema/src/std");
+    let std = Path::new(env!("CARGO_MANIFEST_DIR")).join("std");
     let mine = tmp.join("std");
     for entry in std::fs::read_dir(&std).unwrap().map(|e| e.unwrap().path()) {
         let inside = if entry.is_dir() { std::fs::read_dir(&entry).unwrap().map(|e| e.unwrap().path()).collect() } else { vec![entry] };

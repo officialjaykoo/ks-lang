@@ -1,6 +1,6 @@
 // Programs that this compiler gets right, and the one of Rust does not: it rejects them, or makes slow code.
 
-// Masks with more lanes than a vector has bytes, which go from block to block: `ks-wide-masks` in `crates/ks_codegen/cpp/base_cases.cpp`.
+// Masks with more lanes than a vector has bytes, which go from block to block: `ks-wide-masks` in `compiler/code/base_cases.cpp`.
 
 fn mix(x: i64) -> i64 { (x * 2654435761) >> 7 }
 

@@ -3,7 +3,7 @@
     python bench/code/run.py build               the KS compiler, built by the last good one: bench/code/build/ksc-ks.exe, or ksc-ks on Linux. The new
                                                  one takes its place when it has built itself, and then the old one is ksc-ks-before. `KSC_SEED=FILE`:
                                                  with another one. Without any it downloads that of a release, see SEED
-    python bench/code/run.py suite [NAME...]     runs these files of crates/ksc/tests with the KS compiler, two at a time; without a name it is all of
+    python bench/code/run.py suite [NAME...]     runs these files of tests/ with the KS compiler, two at a time; without a name it is all of
                                                  them. Tests that call the crates of the Rust compiler are left out, and their number is shown.
                                                  `ONLY=TEXT`: only tests with this in their names
     python bench/code/run.py itself              the KS compiler builds itself, and the result does it again: the same bytes?
@@ -50,10 +50,10 @@ SEEDS = {
 }
 RELEASES = "https://github.com/officialjaykoo/ks-lang/releases/download"
 BEFORE = os.environ.get("KSC_BEFORE", os.path.join(BUILD, "ksc-ks-before" + EXE))
-STD = os.path.join(ROOT, "crates", "ks_sema", "src", "std")
+STD = os.path.join(ROOT, "std")
 KS = os.environ.get("KSC_KS", os.path.join(BUILD, "ksc-ks" + EXE))
 SOURCE = os.path.join(ROOT, "compiler", "ksc.ks" if WINDOWS else "ksc_linux.ks")
-TESTS = os.path.join(ROOT, "crates", "ksc", "tests")
+TESTS = os.path.join(ROOT, "tests")
 PROGRAMS = os.path.join(ROOT, "bench", "mir", "programs")
 if not WINDOWS:
     os.environ.setdefault("KS_CC", "clang-23")
@@ -177,8 +177,7 @@ def speed(names):
 
 def make_passes(more=()):
     """The files in C++ that the compiler needs, as a library."""
-    folder = os.path.join(ROOT, "crates", "ks_codegen", "cpp")
-    sources = [os.path.join(folder, n) for n in ("pgo.cpp", "base_cases.cpp")] + [os.path.join(ROOT, "compiler", "driver", "lld.cpp")]
+    sources = [os.path.join(ROOT, "compiler", n) for n in ("code/pgo.cpp", "code/base_cases.cpp", "driver/lld.cpp")]
     library = os.path.join(BUILD, "libks_passes.a")
     if os.path.exists(library) and os.path.getmtime(library) > max(map(os.path.getmtime, sources)):
         return
@@ -193,7 +192,7 @@ def make_passes(more=()):
 
 def make_files():
     """The files that `compiler/driver/own_files.ks` finds in the executable, as a library."""
-    folders = [("std", "crates/ks_sema/src/std", ".ks"), ("errors", "docs/errors", ".md"), ("guide", "docs/guide", ".md")]
+    folders = [("std", "std", ".ks"), ("errors", "docs/errors", ".md"), ("guide", "docs/guide", ".md")]
     whole = b""
     for name, folder, ending in folders:
         paths = [os.path.join(at, n) for at, _, names in os.walk(os.path.join(ROOT, folder)) for n in names if n.endswith(ending) and n != "README.md"]

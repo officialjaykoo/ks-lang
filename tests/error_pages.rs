@@ -12,10 +12,6 @@ fn is_ks_compiler() -> bool {
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
         .to_path_buf()
 }
 

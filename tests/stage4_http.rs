@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn http_example() -> String {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/http/http.ks");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/http/http.ks");
     std::fs::read_to_string(path).expect("read examples/http/http.ks")
 }
 

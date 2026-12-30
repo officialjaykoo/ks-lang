@@ -1,4 +1,4 @@
-// Tests of `driver/toml.ks`, `driver/manifest.ks`, `driver/versions.ks` and `driver/lock.ks`. The commands are in `crates/ksc/tests/projects.rs`, and
+// Tests of `driver/toml.ks`, `driver/manifest.ks`, `driver/versions.ks` and `driver/lock.ks`. The commands are in `tests/projects.rs`, and
 // `ksc add` in `add.rs` there.
 
 use driver.lock

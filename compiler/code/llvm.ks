@@ -25,7 +25,7 @@ extern "C" fn LLVMParseIRInContext(context: *u8, buffer: *u8, module: **u8, erro
 extern "C" fn LLVMVerifyModule(module: *u8, action: i32, error: **u8) -> i32
 extern "C" fn LLVMDisposeModule(module: *u8) -> ()
 extern "C" fn LLVMPrintModuleToString(module: *u8) -> *u8
-// `crates/ks_codegen/cpp`: the passes of LLVM, `ks-base-cases` and `ks-wide-masks`, which C cannot add to them.
+// `pgo.cpp` and `base_cases.cpp`: the passes of LLVM, `ks-base-cases` and `ks-wide-masks`, which C cannot add to them.
 extern "C" fn ks_run_passes(module: *u8, passes: *u8, machine: *u8, profile: *u8, trains: bool, stale: *u32) -> *u8
 // `compiler/driver/lld.cpp`.
 extern "C" fn ks_link(args: **u8, count: usize) -> i32

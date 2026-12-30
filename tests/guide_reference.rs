@@ -11,7 +11,7 @@ use std::process::{Command, Output};
 type Entries = BTreeSet<(String, String)>;
 
 fn root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap().to_path_buf()
+    Path::new(env!("CARGO_MANIFEST_DIR")).to_path_buf()
 }
 
 fn read(path: PathBuf) -> String {
@@ -93,7 +93,7 @@ fn shown(sig: &str, ty: &str) -> String {
 /// The public types, functions and traits of the sources of std.
 fn from_std() -> Entries {
     let mut out = Entries::new();
-    let mut files = vec![root().join("crates/ks_sema/src/std")];
+    let mut files = vec![root().join("std")];
     while let Some(i) = files.iter().position(|p| p.is_dir()) {
         let dir = files.swap_remove(i);
         files.extend(std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()));

@@ -103,10 +103,6 @@ fn main() {
 #[test]
 fn compile_and_run_nbody_matches_reference() {
     let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
         .to_path_buf();
     let nbody_ks = repo_root.join("bench/nbody/ks/nbody.ks");
     let expected_path = repo_root.join("bench/nbody/expected.txt");
