@@ -43,6 +43,7 @@ jobs:
       - name: Run the test suite with the KS compiler
         if: ${{ !cancelled() }}
         run: |
-          rm target/debug/ksc
-          cp bench/code/build/ksc-ks target/debug/ksc
+          # Into the same file: cargo would put its own back in the place of another one.
+          cat bench/code/build/ksc-ks > target/debug/ksc
           cargo test -p ksc --no-fail-fast -- --skip smoke_builds_links_and_runs
+          cmp bench/code/build/ksc-ks target/debug/ksc
