@@ -174,13 +174,13 @@ fn main() {
     assert(io.tcp_read(b, buf.as_slice_mut()).unwrap() == 0usize)
     io.tcp_write_all(b, "late".as_bytes()).unwrap()
     assert(io.tcp_read(a, buf.as_slice_mut()).unwrap() == 4usize)
-    io.tcp_set_read_timeout(a, Duration.from_millis(50u64)).unwrap()
+    io.tcp_set_read_timeout(a, Some(Duration.from_millis(50u64))).unwrap()
     match io.tcp_read(a, buf.as_slice_mut()) {
         Err(IoError.TimedOut) => io.println("read"),
         _ => assert(false),
     }
     // Nobody reads: the buffers of the system fill up.
-    io.tcp_set_write_timeout(b, Duration.from_millis(50u64)).unwrap()
+    io.tcp_set_write_timeout(b, Some(Duration.from_millis(50u64))).unwrap()
     loop {
         match io.tcp_write(b, buf[..]) {
             Ok(_) => {},
@@ -197,7 +197,7 @@ fn main() {
     assert_eq!(out, "read\nwrite\n");
 }
 
-/// A limit shorter than a millisecond is one of a millisecond, the longest one is still a limit, and zero is none.
+/// A limit shorter than a millisecond is one of a millisecond, the longest one is still a limit, `None` is none, and zero is over.
 #[test]
 fn limits_of_any_length() {
     let out = run_ks(
@@ -207,11 +207,11 @@ use std.io.EventedIo
 use std.net.SocketAddr
 use std.net.TcpStream
 use std.time.Duration
-fn reads(io: Io, a: TcpStream, b: TcpStream, limit: Duration) -> Str {
+fn reads(io: Io, a: TcpStream, b: TcpStream, limit: Option[Duration], comes: bool) -> Str {
     var buf = List[u8].filled(8usize, 0u8)
     io.tcp_set_read_timeout(a, limit).unwrap()
     // With a short limit nothing comes, and without one this would never end.
-    if limit.as_nanos() > 1000000u64 || limit.as_nanos() == 0u64 { io.tcp_write_all(b, "x".as_bytes()).unwrap() }
+    if comes { io.tcp_write_all(b, "x".as_bytes()).unwrap() }
     match io.tcp_read(a, buf.as_slice_mut()) {
         Ok(_) => "data",
         Err(IoError.TimedOut) => "timed out",
@@ -222,10 +222,19 @@ fn all(io: Io, out: BlockingIo) {
     let listener = io.tcp_listen(SocketAddr.v4(127u8, 0u8, 0u8, 1u8, 0u16), 1u32).unwrap()
     let a = io.tcp_connect(io.tcp_local_addr(listener).unwrap()).unwrap()
     let b = io.tcp_accept(listener).unwrap()
-    let limits = [Duration.from_nanos(1u64), Duration.from_micros(999u64), Duration.from_nanos(!0u64), Duration.from_secs(5000000u64), Duration.from_secs(0u64)]
-    for limit in limits[..] {
-        out.println(reads(io, a, b, limit))
+    let limits = [(Duration.from_nanos(!0u64), true), (Duration.from_secs(5000000u64), true), (Duration.from_micros(999u64), false), (Duration.from_nanos(1u64), false)]
+    for (limit, comes) in limits[..] { out.println(reads(io, a, b, Some(limit), comes)) }
+    // The short limit stays.
+    let zero = Some(Duration.from_secs(0u64))
+    match (io.tcp_set_read_timeout(a, zero), io.tcp_set_write_timeout(a, zero)) {
+        (Err(IoError.TimedOut), Err(IoError.TimedOut)) => out.println("over"),
+        _ => out.println("no error"),
     }
+    match io.tcp_read(a, List[u8].filled(8usize, 0u8).as_slice_mut()) {
+        Err(IoError.TimedOut) => out.println("timed out"),
+        _ => out.println("no limit"),
+    }
+    out.println(reads(io, a, b, None, true))
 }
 fn main() {
     let io = BlockingIo.new()
@@ -234,6 +243,6 @@ fn main() {
 }
 "#,
     );
-    let one = "timed out\ntimed out\ndata\ndata\ndata\n";
+    let one = "data\ndata\ntimed out\ntimed out\nover\ntimed out\ndata\n";
     assert_eq!(out, format!("{one}{one}"));
 }

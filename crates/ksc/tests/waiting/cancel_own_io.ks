@@ -51,8 +51,8 @@ impl Io for Fast {
     fn tcp_read(self, stream: TcpStream, buf: SliceMut[u8]) -> Result[usize, IoError] { self.inner.tcp_read(stream, buf) }
     fn tcp_write(self, stream: TcpStream, data: Slice[u8]) -> Result[usize, IoError] { self.inner.tcp_write(stream, data) }
     fn tcp_set_nodelay(self, stream: TcpStream, on: bool) -> Result[(), IoError] { self.inner.tcp_set_nodelay(stream, on) }
-    fn tcp_set_read_timeout(self, stream: TcpStream, limit: Duration) -> Result[(), IoError] { self.inner.tcp_set_read_timeout(stream, limit) }
-    fn tcp_set_write_timeout(self, stream: TcpStream, limit: Duration) -> Result[(), IoError] { self.inner.tcp_set_write_timeout(stream, limit) }
+    fn tcp_set_read_timeout(self, stream: TcpStream, limit: Option[Duration]) -> Result[(), IoError] { self.inner.tcp_set_read_timeout(stream, limit) }
+    fn tcp_set_write_timeout(self, stream: TcpStream, limit: Option[Duration]) -> Result[(), IoError] { self.inner.tcp_set_write_timeout(stream, limit) }
     fn tcp_shutdown_write(self, stream: TcpStream) -> Result[(), IoError] { self.inner.tcp_shutdown_write(stream) }
     fn tcp_close(self, move stream: TcpStream) -> Result[(), IoError] { self.inner.tcp_close(move stream) }
     fn tcp_write_all(self, stream: TcpStream, data: Slice[u8]) -> Result[(), IoError] { self.inner.tcp_write_all(stream, data) }

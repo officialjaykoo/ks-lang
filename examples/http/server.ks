@@ -136,8 +136,8 @@ fn serve_connection(
     inout out: Bytes,
 ) -> Result[(), IoError] {
     io.tcp_set_nodelay(stream, true)?
-    io.tcp_set_read_timeout(stream, time_limit())?
-    io.tcp_set_write_timeout(stream, time_limit())?
+    io.tcp_set_read_timeout(stream, Some(time_limit()))?
+    io.tcp_set_write_timeout(stream, Some(time_limit()))?
     // The bytes that are not used yet are `buf[start..have]`.
     var start = 0usize
     var have = 0usize
