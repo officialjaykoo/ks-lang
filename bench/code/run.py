@@ -44,7 +44,7 @@ def ask(what):
 
 
 def llvm():
-    folder = "C:/msys64/mingw64/lib" if WINDOWS else ask("--libdir")[0]
+    folder = ask("--libdir")[0].replace("\\", "/")
     return ["-L", BUILD.replace("\\", "/"), "-l", "ks_files", "-l", "ks_passes", "-L", folder, "-l", "LLVM-23", "-l", "stdc++"]
 
 
@@ -151,14 +151,14 @@ def speed(names):
     return same
 
 
-def make_passes():
-    """The two files in C++ that the compiler needs, as a library."""
+def make_passes(more=()):
+    """The files in C++ that the compiler needs, as a library."""
     folder = os.path.join(ROOT, "crates", "ks_codegen", "cpp")
-    sources = [os.path.join(folder, n) for n in ("pgo.cpp", "base_cases.cpp")]
+    sources = [os.path.join(folder, n) for n in ("pgo.cpp", "base_cases.cpp")] + [os.path.join(ROOT, "compiler", "driver", "lld.cpp")]
     library = os.path.join(BUILD, "libks_passes.a")
     if os.path.exists(library) and os.path.getmtime(library) > max(map(os.path.getmtime, sources)):
         return
-    flags = ["-O2", "-std=c++17", *(["-DKS_DEEP_STACK"] if WINDOWS else ["-fPIC"]), *ask("--cppflags")] + (["-fno-rtti"] if ask("--has-rtti") == ["NO"] else [])
+    flags = ["-O2", "-std=c++17", *(["-DKS_DEEP_STACK"] if WINDOWS else ["-fPIC"]), *more, *ask("--cppflags")] + (["-fno-rtti"] if ask("--has-rtti") == ["NO"] else [])
     objects = [os.path.join(BUILD, os.path.basename(s) + ".o") for s in sources]
     for source, made in zip(sources, objects):
         subprocess.run([CXX, "-c", source, "-o", made, *flags], check=True)

@@ -1,0 +1,135 @@
+# Makes the archives of a release and tests each on a machine without LLVM. Only by hand, and it publishes nothing: the archives stay with the run.
+name: Release files
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # Debian 11 has the oldest glibc (2.31) that LLVM 23 has packages for. A program runs with that one and all newer ones.
+  linux-x64:
+    runs-on: ubuntu-latest
+    container: debian:bullseye
+    env:
+      LLVM_SYS_231_PREFIX: /usr/lib/llvm-23
+      KS_CC: clang-23
+    steps:
+      - &tools
+        name: Install LLVM 23 and what builds the compiler
+        run: |
+          apt-get update
+          apt-get install -y ca-certificates curl git g++ python3 libffi-dev libzstd-dev zlib1g-dev
+          curl -sSf https://apt.llvm.org/llvm-snapshot.gpg.key -o /etc/apt/trusted.gpg.d/llvm.asc
+          echo "deb http://apt.llvm.org/bullseye/ llvm-toolchain-bullseye-23 main" > /etc/apt/sources.list.d/llvm.list
+          apt-get update
+          apt-get install -y llvm-23-dev clang-23 libpolly-23-dev
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --release -p ksc
+      - run: python3 bench/code/run.py build
+      - run: python3 bench/code/run.py arm
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ksc-ks-arm
+          path: bench/code/build/ksc-ks-arm.o
+      - run: python3 scripts/release.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-x64
+          path: target/release-files/*.tar.gz
+          compression-level: 0
+
+  linux-arm64:
+    needs: linux-x64
+    runs-on: ubuntu-24.04-arm
+    container: debian:bullseye
+    env:
+      KS_CC: clang-23
+    steps:
+      - *tools
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ksc-ks-arm
+          path: bench/code/build
+      - run: python3 bench/code/run.py build
+      - run: python3 scripts/release.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-arm64
+          path: target/release-files/*.tar.gz
+          compression-level: 0
+
+  windows-x64:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      PYTHONUTF8: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        id: msys2
+        with:
+          msystem: MINGW64
+          update: true
+          install: mingw-w64-x86_64-llvm mingw-w64-x86_64-clang mingw-w64-x86_64-lld mingw-w64-x86_64-gcc mingw-w64-x86_64-compiler-rt
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable-x86_64-pc-windows-gnu
+      - name: Build
+        env:
+          MSYS2: ${{ steps.msys2.outputs.msys2-location }}
+        run: |
+          export KS_MINGW="$(cygpath -m "$MSYS2")/mingw64"
+          . scripts/devenv.sh
+          cargo +stable-x86_64-pc-windows-gnu build --release -p ksc
+          python bench/code/run.py build
+          python scripts/release.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          path: target/release-files/*.zip
+          compression-level: 0
+
+  test-linux:
+    needs: [linux-x64, linux-arm64]
+    strategy:
+      fail-fast: false
+      matrix:
+        cpu: [x64, arm64]
+        image: ["debian:bullseye", "ubuntu:latest"]
+        cc: [gcc, clang]
+    runs-on: ${{ matrix.cpu == 'x64' && 'ubuntu-latest' || 'ubuntu-24.04-arm' }}
+    container: ${{ matrix.image }}
+    steps:
+      - run: apt-get update && apt-get install -y python3 ${{ matrix.cc }}
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-${{ matrix.cpu }}
+          path: made
+      - run: python3 scripts/release_test.py made/*.tar.gz
+
+  test-windows:
+    needs: windows-x64
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [windows-2022, windows-latest]
+    runs-on: ${{ matrix.system }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      PYTHONUTF8: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-x64
+          path: made
+      - run: python scripts/release_test.py made/*.zip

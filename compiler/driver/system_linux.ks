@@ -74,6 +74,10 @@ impl System for Linux {
     // `-lm` for `fma` and others that LLVM calls.
     fn linked(self) -> Str { "-lpthread -lm" }
 
+    fn linkers(self) -> Str { "clang gcc cc" }
+
+    fn own_libraries(self) -> Option[String] { None }
+
     // A large stack for this thread, which the system lets grow up to the limit, and for those that come.
     fn start(self) {
         let limit = List[u64].filled(2, 0)

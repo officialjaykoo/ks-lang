@@ -39,17 +39,27 @@ fn needing(w: Whole) -> String {
     f"; libraries for other packages: {all}".to_string()
 }
 
-// The C compiler that links.
+// The C compiler that is asked for its profile runtime.
 pub fn driver[S: System + Sync](os: S) -> String {
     os.variable("KS_CC").unwrap_or("clang".to_string())
 }
 
+// What the linker inside of `ksc` gets on Windows, behind the objects: the C library of mingw-w64, and for what the CPU has no instruction the
+// functions of compiler-rt. Clang gives its linker the same, but for the files of GCC.
+comptime let OWN: Str = "-lsynchronization -lws2_32 -lmingw32 -lclang_rt.builtins-x86_64 -lmoldname -lmingwex -lmsvcrt -ladvapi32 -lshell32 -luser32 -lkernel32 --no-insert-timestamp"
+
 pub fn link[S: System + Sync](os: S, io: BlockingIo, w: Whole, objects: List[String], o: Options, exe: Str) -> Result[(), String] {
     var words = List[String].new()
+    let own = if os.variable("KS_CC").is_some() || o.pgo == Pgo.Train || w.options.system != os.kind() { String.new() } else { os.own_libraries().unwrap_or(String.new()) }
+    let has_own = !own.is_empty()
+    if has_own {
+        for word in ["ld", "-m", "i386pep", "-Bdynamic"][..] { words.push(word.to_string()) }
+        words.push(os.inside(own.as_str(), "crt2.o"))
+    }
     // For the other kind of CPU. The C compiler has to know where the libraries for it are.
     if w.options.system != os.kind() { words.push(f"--target={w.options.system.platform().triple}".to_string()) }
     if o.pgo == Pgo.Train { words.push("-fprofile-generate".to_string()) }
-    if o.debug != 0 { words.push("-g".to_string()) }
+    if o.debug != 0 && !has_own { words.push("-g".to_string()) }
     // The names of many objects can be longer than a command line.
     let list = f"{exe}.objects".to_string()
     if objects.len() > 1 {
@@ -65,11 +75,31 @@ pub fn link[S: System + Sync](os: S, io: BlockingIo, w: Whole, objects: List[Str
     var all = libraries(w)
     for lib in o.libs { if !all.iter().any(fn(other) => other == lib) { all.push(lib.clone()) } }
     for lib in all { words.push(f"-l{lib}".to_string()) }
-    for word in os.linked().split(" ") { words.push(word.to_string()) }
+    if has_own { words.push(f"-L{own}".to_string()) }
+    for word in (if has_own { OWN } else { os.linked() }).split(" ") { words.push(word.to_string()) }
     words.push("-o".to_string())
     words.push(exe.to_string())
-    let linker = driver(os)
-    let code = os.run(linker.as_str(), words)
+    var linker = String.new()
+    var code: Option[i32] = None
+    if has_own {
+        linker = os.own_path()
+        code = os.run(linker.as_str(), words)
+    } else {
+        let asked = os.variable("KS_CC")
+        let is_asked = asked.is_some()
+        let all = asked.unwrap_or(os.linkers().to_string())
+        // The first one that is there.
+        for name in all.split(if is_asked { "\n" } else { " " }) {
+            linker = name.to_string()
+            code = os.run(name, words)
+            if code.is_some() { break }
+        }
+        if code.is_none() && !is_asked {
+            if objects.len() > 1 { os.remove(list.as_str()) }
+            let names = os.linkers().replaced(" ", "`, `")
+            return Err(f"no C compiler found, which links the program: install one of `{names}`, or name one with the variable `KS_CC`".to_string())
+        }
+    }
     if objects.len() > 1 { os.remove(list.as_str()) }
     match code {
         Some(0) => Ok(()),

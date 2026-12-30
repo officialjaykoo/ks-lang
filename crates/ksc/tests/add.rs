@@ -308,8 +308,10 @@ fn the_bytes_of_the_commit() {
     p.write("json/ks.toml", "[package]\nname = \"json\"\n");
     p.write("json/src/lib.ks", "");
     p.wrong(&["add", "github.com/a/json@0.2.0"], "`json` is already another dependency");
-    // Without git.
+    // Without git. The other folders stay: on Windows one has the DLLs of `ksc`.
+    let folders = std::env::var_os("PATH").unwrap();
+    let path = std::env::join_paths(std::env::split_paths(&folders).filter(|folder| !folder.join(format!("git{}", std::env::consts::EXE_SUFFIX)).exists())).unwrap();
     let mut command = p.command(env!("CARGO_BIN_EXE_ksc"), "app");
-    let out = command.env("PATH", "").args(["add", "github.com/a/json"]).output().unwrap();
+    let out = command.env("PATH", path).args(["add", "github.com/a/json"]).output().unwrap();
     assert!(String::from_utf8_lossy(&out.stderr).contains("needs `git`"));
 }

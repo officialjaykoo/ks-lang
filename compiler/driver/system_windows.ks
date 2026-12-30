@@ -112,6 +112,17 @@ impl System for Windows {
 
     fn linked(self) -> Str { "-lsynchronization -lws2_32 -Wl,--no-insert-timestamp" }
 
+    fn linkers(self) -> Str { "clang" }
+
+    // `lib`, next to a released `ksc`.
+    fn own_libraries(self) -> Option[String] {
+        let path = self.own_path()
+        var end = 0usize
+        for (i, byte) in path.as_bytes().iter().enumerate() { if byte == 92 { end = i } }
+        let folder = f"{path.as_str()[checked ..end]}\\lib".to_string()
+        if entries(folder.as_str(), 0).iter().any(fn(file) => file.name.as_str() == "crt2.o") { Some(folder) } else { None }
+    }
+
     fn exit_text(self, code: i32) -> String {
         if code < 0 { f"exit code: 0x{code.wrapping_to_u32():08x}".to_string() } else { f"exit code: {code}".to_string() }
     }

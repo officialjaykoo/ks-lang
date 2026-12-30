@@ -17,6 +17,10 @@ pub fn main_on[S: System + Sync](os: S, io: BlockingIo) {
     let result = if name == "build" { start(os, io, Command.Build, args) } else if name == "run" { start(os, io, Command.Run, args) } else if name == "test" { start(os, io, Command.Test, args) } else if name == "check" { start(os, io, Command.Check, args) } else if name == "fix" { start(os, io, Command.Fix, args) } else if name == "new" { project.make(os, io, args) } else if name == "add" { project.add(os, io, commands.VERSION, args) } else if name == "explain" { doc.explain(io, args) } else if name == "doc" { doc.doc(io, os.kind().platform().system, args) } else if name == "version" || name == "--version" || name == "-V" {
         io.println(f"ksc {commands.VERSION} (LLVM {llvm.version()}, host {os.kind().platform().triple})")
         Ok(())
+    } else if name == "ld" {
+        // How `ksc` calls itself on Windows: see `links.ks`.
+        os.exit(llvm.link(args))
+        Ok(())
     } else if name == "help" || name == "--help" || name == "-h" {
         io.println(USAGE.trim_end())
         Ok(())

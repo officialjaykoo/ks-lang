@@ -35,10 +35,10 @@ x-times Rust-safe if nothing else is said. Causes and what was ruled out: `docs/
 In this order:
 
 1. macOS on Apple silicon.
-2. Prebuilt `ksc` files, so that a new machine needs no Rust.
-3. Packages: `docs/design/ks-packages.md`. Projects, folders as dependencies and `ksc add` are built (jobs 1 to 3); next is JSON as the first package (job 4). None of it has run on Windows yet: `projects.rs`, `packages.rs` and `add.rs` with the KS compiler.
+2. Release 0.0.1. The workflow `release.yml` makes the archives and tests them; J decides when they are published.
+3. Packages: `docs/design/ks-packages.md`. Projects, folders as dependencies and `ksc add` are built (jobs 1 to 3); next is JSON as the first package (job 4).
 
-**Linux on ARM** was tested only in an emulator on x86-64, which may not show a missing barrier. The first run on a real CPU is the job `test-linux-arm` in CI. What is not there:
+**Linux on ARM** runs on a real CPU in CI, the job `test-linux-arm`. What is not there:
 - Any number for its speed.
 - The vectorized sorts and `matmul_add` ask for AVX2 (`__simd_has_avx2`). ARM takes the scalar way, which is right but slower.
 - `Mask.to_bitmask` and the look at a group of `Map` take several instructions there, as NEON has no `movemask`. Four bits for each lane (`shrn`) would be enough to find the first match.
@@ -54,8 +54,9 @@ What stands in the way of macOS, from reading the code. The half for ARM is ther
 - `stdout` of C has another name (`__stdoutp`), and the path of the running program comes from a function of its own.
 
 **Prebuilt files**
-- On Windows `ksc` needs DLLs of MSYS2 (LLVM, `libstdc++`, `libffi`, `zlib`, `zstd`, `winpthread`), on Linux those of LLVM 23.
-- `ksc` calls a C compiler to link (`KS_CC`), so a machine without `clang` can check programs but not build them.
+- `--pgo=train` needs clang and its profile runtime, which are not in the archives.
+- On Linux a program needs `clang` or `gcc` to be linked.
+- `ksc.exe` is not signed, so Windows may warn about it.
 
 **Without a date:** the tools and names listed as planned in `docs/SCOPE.md`, an enum layout with fewer copies, an extension of the prover, NEON sorts, AVX-512 (postponed), and the ways to more speed in `docs/BENCH.md` §7.
 
@@ -78,7 +79,7 @@ A possible later addition, no question: a `Task[()]` for `let t = g.start(..)` o
 - The prover forgets the length of a `String` at `push`, `push_str` and `truncate`, and knows nothing of the results of `find`, `trim` and `char_indices` or of the length of `s.clone()`. Nor does it follow an `i64` in a tuple.
 
 **The compiler and its tools**
-- On Windows `ksc` loads DLLs of MSYS2, so run it inside `scripts/devenv.*`.
+- On Windows a `ksc` that `run.py` made loads DLLs of MSYS2, so run it inside `scripts/devenv.*`.
 - MSYS2's `llvm-config` omits `-lffi` for static links; `crates/ks_codegen/build.rs` adds it.
 - Tests are linked one after the other on the laptop (`-j 1`): in parallel, `ld` ran out of memory.
 - At 6 threads the ratios of `graph-bfs`, `mandelbrot`, `arc-contention` and `struct-buffers` spread by 6 to 21%, so 10 runs cannot decide a gate of 3% there.

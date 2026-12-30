@@ -106,7 +106,7 @@ fn find_runtime[S: System + Sync](os: S, io: BlockingIo) -> Result[(), String] {
     let code = os.run_into(cc.as_str(), args, path.as_str())
     let said = io.read_file(path.as_str()).unwrap_or(String.new())
     os.remove(path.as_str())
-    if code.is_none() { return Err(f"cannot run `{cc}`".to_string()) }
+    if code.is_none() { return Err(f"`--pgo=train` needs clang: cannot run `{cc}`".to_string()) }
     // It prints the command that would link, with each argument in quotes.
     var name = "libclang_rt.profile".to_string()
     for word in said.split("\"") {

@@ -105,11 +105,21 @@ bench/code/build/ksc-ks version
 
 `cargo test -p ksc --test smoke` checks only the toolchain: `ksc smoke`, a command of the Rust compiler, builds a small module through LLVM and runs it. How to run the other tests: `docs/TESTS.md`.
 
+## The files of a release
+
+```bash
+python bench/code/run.py build            # first, in the dev environment
+python scripts/release.py                 # target/release-files/ks-lang-VERSION-SYSTEM.zip or .tar.gz
+python scripts/release_test.py target/release-files/ks-lang-0.0.1-windows-x64.zip
+```
+
+`.github/workflows/release.yml` does it for each system and tests the archives on machines without LLVM. It is started by hand and publishes nothing. On Linux it builds on Debian 11, because a program needs at least the glibc of the system that built it.
+
 ## Variables
 
 | Variable | What it does |
 |---|---|
-| `KS_CC` | The C compiler that links (default `clang`) |
+| `KS_CC` | The C compiler that links. Without it: on Windows `lld` inside of a released `ksc`, or else `clang`; on Linux the first of `clang`, `gcc` and `cc` |
 | `KSC_CACHE`, `KSC_CACHE_LIMIT` | The folder for objects of large programs, `0` for none; its most bytes |
 | `KSC_SPLIT` | How large a module may be, to test programs in many modules |
 | `KS_MINGW` | Another place of MSYS2 for `scripts/devenv.*` |
@@ -119,6 +129,6 @@ bench/code/build/ksc-ks version
 
 ## Known quirks
 
-- Windows: `ksc` loads DLLs of MSYS2, so run it inside the dev env. Nothing says so if it does not start.
+- Windows: a `ksc` that `run.py` made loads DLLs of MSYS2, so run it inside the dev env. Nothing says so if it does not start.
 - Windows: MSYS2's `llvm-config --link-static --system-libs` omits `-lffi`; `crates/ks_codegen/build.rs` adds it.
 - Run tests with `-j 1` on a machine with little memory: `ld` ran out of it when test binaries were linked in parallel.

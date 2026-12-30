@@ -27,6 +27,8 @@ extern "C" fn LLVMDisposeModule(module: *u8) -> ()
 extern "C" fn LLVMPrintModuleToString(module: *u8) -> *u8
 // `crates/ks_codegen/cpp`: the passes of LLVM, `ks-base-cases` and `ks-wide-masks`, which C cannot add to them.
 extern "C" fn ks_run_passes(module: *u8, passes: *u8, machine: *u8, profile: *u8, trains: bool, stale: *u32) -> *u8
+// `compiler/driver/lld.cpp`.
+extern "C" fn ks_link(args: **u8, count: usize) -> i32
 extern "C" fn ks_merge_profiles(files: **u8, count: usize, out: *u8, bad: **u8) -> *u8
 extern "C" fn LLVMContextSetDiagnosticHandler(context: *u8, handler: extern "C" fn(*u8, *u8) -> (), to: *u8) -> ()
 extern "C" fn LLVMGetDiagInfoDescription(info: *u8) -> *u8
@@ -113,6 +115,16 @@ fn empty() -> List[*u8] {
     var made = List[*u8].new()
     unsafe { made.push(Ptr[u8].null()) }
     made
+}
+
+// Runs the linker inside of `ksc` with the arguments behind the name of the program, and gives its exit code.
+pub fn link(args: List[String]) -> i32 {
+    var texts = List[CString].with_capacity(args.len())
+    for arg in args { texts.push(CString.from_str(arg.as_str())) }
+    var all = List[*u8].with_capacity(texts.len())
+    for text in texts { all.push(text.as_ptr()) }
+    // SAFETY: all texts live until the call is done, and `args` has the command `ld` as its second.
+    unsafe { ks_link(all.as_ptr().offset(1), all.len() - 1) }
 }
 
 // Merges what several runs counted into the file `to`. Gives what went wrong, or nothing, and which files it could not read.

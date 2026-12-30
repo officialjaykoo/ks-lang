@@ -13,13 +13,28 @@ fn main() {
 }
 ```
 
-**Status (2026-12-30):** the language is complete for what was planned so far and frozen. The compiler is written in KS and builds itself. It runs on Windows and Linux on x86-64, and on Linux on ARM, which was tested only in an emulator so far. macOS on Apple silicon comes next, then prebuilt files: [docs/HANDOFF.md](docs/HANDOFF.md).
+**Status (2026-12-30):** the language is complete for what was planned so far and frozen. The compiler is written in KS and builds itself. It runs on Windows and Linux on x86-64, and on Linux on ARM. macOS on Apple silicon comes next: [docs/HANDOFF.md](docs/HANDOFF.md).
 
 **Speed:** in the last full run (2026-12-26, Windows, one laptop), the geometric mean of the 17 problems was 1.33x safe Rust on one thread and 1.18x on six. Four of the problems are slower than Rust on six threads. All numbers, also against the fastest known Rust programs: [docs/BENCH.md](docs/BENCH.md).
 
-## Start
+## Install
 
-There are no prebuilt files yet. [docs/SETUP.md](docs/SETUP.md) says what to install. Then, in PowerShell on Windows:
+Version 0.0.1 is not published yet. Its files need no Rust and no LLVM. Unpack the one for your system and put its folder on `PATH`, then:
+
+```
+ksc run hello.ks
+ksc build hello.ks
+```
+
+| File | Needs |
+|---|---|
+| `ks-lang-0.0.1-windows-x64.zip` | Windows 10 or newer |
+| `ks-lang-0.0.1-linux-x64.tar.gz` | glibc 2.31 or newer, and `clang` or `gcc`, which links the programs |
+| `ks-lang-0.0.1-linux-arm64.tar.gz` | The same |
+
+## Build it yourself
+
+[docs/SETUP.md](docs/SETUP.md) says what to install. Then, in PowerShell on Windows:
 
 ```powershell
 . .\scripts\devenv.ps1

@@ -19,6 +19,10 @@ pub trait System {
     // What the names of programs end with, and what the linker is told behind the objects, with spaces in between.
     fn ending(self) -> Str
     fn linked(self) -> Str
+    // The C compilers that can link, with spaces in between, from the first to look for.
+    fn linkers(self) -> Str
+    // The folder with the C library for the linker inside of `ksc`. Without one a C compiler links.
+    fn own_libraries(self) -> Option[String]
 
     // Before anything else.
     fn start(self)

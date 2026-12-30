@@ -88,7 +88,7 @@ There are two compilers with the same stages. New work goes into the one in KS.
 - **Why a MIR.** The wins of §3 need facts about the flow of a program (proofs, state machines, frames of functions that wait) that a tree does not have and LLVM IR has lost.
 - **Always verified.** The form of each unit of MIR and each proof are checked again in every build. A mistake found there is an error of the compiler (E0006, "the MIR of `f` is wrong"), never a wrong program. It costs about 1.5% of `ksc check` on one thread and less than 0.1% of a build.
 - **What a program looks like to LLVM** is what §3 lists: `noalias` and alias scopes from `mir/alias.ks` and `code/scopes.ks`, flags of `@fast_math`, lanes of `vector for`, no compare for a proven index.
-- **Linking** is done by a C compiler (`clang`, or `KS_CC`).
+- **Linking** is done by a C compiler (`clang` or `gcc`, or `KS_CC`). A released `ksc` for Windows has `lld` inside and the C library next to it.
 - **Std** is KS code: allocator, locks, printing, scheduler and network too. What depends on a system is in files with the ending `_windows`, `_posix`, `_linux`, `_linux_x86` or `_linux_arm`.
 
 | Where | What it says |
