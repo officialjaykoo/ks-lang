@@ -70,9 +70,9 @@ def make_ksc():
     run.make_files()
     libs = ["ks_files", "ks_passes", *(["lldMinGW", "lldCOFF", "lldCommon"] if run.WINDOWS else [])]
     libs += [n[2:] for n in ask("--libs", *PARTS)]
-    # The archives themselves, so that the program does not ask for these as shared libraries.
+    # The archives themselves, so that the program does not ask for these as shared libraries. Glibc has `dlopen` in `libdl` before 2.34.
     libs += [":libstdc++.a", ":libzstd.a", ":libz.a"]
-    libs += ["psapi", "shell32", "ole32", "uuid", "advapi32", "ws2_32", "ntdll", ":libwinpthread.a"] if run.WINDOWS else ["m", ":libgcc_eh.a"]
+    libs += ["psapi", "shell32", "ole32", "uuid", "advapi32", "ws2_32", "ntdll", ":libwinpthread.a"] if run.WINDOWS else ["m", "dl", ":libgcc_eh.a"]
     exe = os.path.join(FOLDER, "ksc" + run.EXE)
     folders = [run.BUILD, ask("--libdir")[0]]
     command = [dev, "build", run.SOURCE, f"--target-cpu={CPU}", "-o", exe, *(w for d in folders for w in ("-L", d.replace("\\", "/"))), *(w for n in libs for w in ("-l", n))]

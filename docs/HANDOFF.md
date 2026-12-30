@@ -31,13 +31,13 @@ x-times Rust-safe if nothing else is said. Causes and what was ruled out: `docs/
 
 ## What comes next
 
-**The Linux archives** of release 0.0.1, which has only the one for Windows. `release.yml` makes and tests them on Ubuntu 20.04; J looks at the result and decides. Later releases are built and tested on the laptop.
+**Release 0.0.2** is out for Windows (2026-12-31). `release.yml` makes and tests the archives for Linux on Ubuntu 20.04. They are from a later commit than the tag: std for Linux came after it.
 
 **macOS** is put off (J, 2026-12-30). The code for it is on the branch `macos-ci`, and no program of KS has run on a Mac yet.
 
 **Packages** are built: `docs/design/ks-packages.md`. The first one is https://github.com/officialjaykoo/ks-json.
 
-**Linux on ARM** runs on a real CPU in CI, the job `test-linux-arm`. What is not there:
+**Linux on ARM** runs on a real CPU in `ci.yml` and `release.yml`, both started by hand. What is not there:
 - Any number for its speed.
 - The vectorized sorts and `matmul_add` ask for AVX2 (`__simd_has_avx2`). ARM takes the scalar way, which is right but slower.
 - `Mask.to_bitmask` and the look at a group of `Map` take several instructions there, as NEON has no `movemask`. Four bits for each lane (`shrn`) would be enough to find the first match.
@@ -65,6 +65,8 @@ J has kept the names of std as they are built (2026-12-30). SPEC §5 does not ye
 
 Proposals for the casing rule (E0065, only in the KS compiler), which SPEC §5 does not say: a value parameter `comptime n: i64` is snake_case and a `comptime` parameter in `[..]` SCREAMING_SNAKE_CASE; `HTTPServer` and `X86_64` are PascalCase; a `_` may stand in front or at the end; not checked are `extern "C"` and `@export` functions, `@c` types with their fields, and the name of the first file.
 
+Two rules for Linux that SPEC does not have, as they are built (*proposals*): `Output.code` and `io.run` give 128 and the number of the signal for a program that a signal has ended, as a shell does; and `DirEntry.is_dir` is false for a link, so that nothing goes round in circles or deletes what a link leads to.
+
 A possible later addition, no question: a `Task[()]` for `let t = g.start(..)` of a closure without a result, which returns `()` now.
 
 ## Known issues
@@ -75,6 +77,8 @@ A possible later addition, no question: a `Task[()]` for `let t = g.start(..)` o
 - In a program that cancels, a thread that waits for a task with `BlockingIo` does not help with other tasks of the group. That can be slower than without a cancel; not measured.
 - Nobody can cancel a group from inside one of its tasks, and a body that waits for its tasks one after the other sees an error only when it gets to that task. `g.wait_next(io)` is planned for that.
 - The prover knows nothing of the results of `find`, `trim` and `char_indices` of a text. Nor does it follow an `i64` in a tuple.
+
+- On Linux, a program that `io.run` starts does not get a variable that code in C has added with `setenv`. Changed and removed ones are right.
 
 **The compiler and its tools**
 - The Rust compiler, which is frozen, takes `sin`, `exp`, `pow` and the like from mingw-w64 on Windows: 2.5 to 7 times slower than those that the KS compiler takes.

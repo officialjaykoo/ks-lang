@@ -1,6 +1,6 @@
 # Development Setup
 
-A new machine needs Rust and LLVM 23: Rust builds the first `ksc`, which builds the main one, in KS. After that, only LLVM and a C compiler are used. Two systems work: [Windows](#windows) and [Linux](#linux), both on x86-64, and Linux also [on ARM](#linux-on-arm). [Building `ksc`](#building-ksc) is the same on both.
+A new machine needs LLVM 23, a C compiler, and a first `ksc`: a released one, or Rust makes it from an old commit. Rust is also needed for the tests, which `rustc` builds. Two systems work: [Windows](#windows) and [Linux](#linux), both on x86-64, and Linux also [on ARM](#linux-on-arm). [Building `ksc`](#building-ksc) is the same on both.
 
 ## Windows
 
@@ -95,13 +95,12 @@ From then on it builds itself, as `itself` below shows. On x86-64, `ksc build --
 ## Building `ksc`
 
 ```bash
-cargo build --release -p ksc              # the Rust one: target/release/ksc
-python bench/code/run.py build            # the KS one: bench/code/build/ksc-ks (python3 on Linux)
+python bench/code/run.py build            # bench/code/build/ksc-ks (python3 on Linux)
 python bench/code/run.py itself           # it builds itself, twice: "the same"
 bench/code/build/ksc-ks version
 ```
 
-`KSC_RUST` names another Rust `ksc` for the second step, as `target/debug/ksc`. The first build of the Rust one compiles llvm-sys and links static LLVM, which takes about a minute.
+The first time there is no KS compiler that could build it. With `KSC_SEED=/path/to/ksc` that is the one of a release. Without, the Rust compiler of an old commit makes one, which takes three to five minutes.
 
 `cargo test -p ksc --test smoke` checks only the toolchain: `ksc smoke`, a command of the Rust compiler, builds a small module through LLVM and runs it. How to run the other tests: `docs/TESTS.md`.
 
@@ -113,7 +112,7 @@ python scripts/release.py                 # target/release-files/ks-lang-VERSION
 python scripts/release_test.py target/release-files/ks-lang-0.0.2-windows-x64.zip
 ```
 
-`.github/workflows/release.yml` does it for each system and tests the archives on machines without LLVM. It is started by hand and publishes nothing. On Linux it builds on Ubuntu 20.04 (glibc 2.31), because a program needs at least the glibc of the system that built it.
+`.github/workflows/release.yml` does it for Linux on both kinds of CPU, and for Windows if asked to, and tests the archives on machines without LLVM. It is started by hand and publishes nothing. On Linux it builds on Ubuntu 20.04 (glibc 2.31), because a program needs at least the glibc of the system that built it.
 
 ## Variables
 

@@ -1,100 +1,62 @@
+# The test suite on Linux with the KS compiler, on both kinds of CPU. Only by hand: the suite runs on the laptop.
 name: CI
 
 on:
-  push:
-    branches: [main]
-  pull_request:
-    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DEBIAN_FRONTEND: noninteractive
+  LLVM_SYS_231_PREFIX: /usr/lib/llvm-23
+  KS_CC: clang-23
 
 jobs:
   test-linux-x64:
     runs-on: ubuntu-latest
-    env:
-      LLVM_SYS_231_PREFIX: /usr/lib/llvm-23
-      KS_CC: clang-23
-      CARGO_TERM_COLOR: always
-
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install LLVM 23 and build dependencies
+      - &tools
+        name: Install LLVM 23 and what builds the compiler
         run: |
-          sudo apt-get update
-          sudo apt-get install -y wget lsb-release software-properties-common gnupg libffi-dev libzstd-dev zlib1g-dev libpolly-23-dev || true
-          wget -qO llvm.sh https://apt.llvm.org/llvm.sh
-          chmod +x llvm.sh
-          sudo ./llvm.sh 23
-          sudo apt-get install -y llvm-23-dev clang-23 lld-23 libpolly-23-dev libffi-dev libzstd-dev zlib1g-dev
+          curl -sSf https://apt.llvm.org/llvm.sh -o llvm.sh
+          sudo -E bash llvm.sh 23
+          sudo -E apt-get install -y llvm-23-dev clang-23 lld-23 libpolly-23-dev libffi-dev libzstd-dev zlib1g-dev
 
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+      # For the first KS compiler, and `rustc` builds the tests.
+      - uses: dtolnay/rust-toolchain@stable
 
-      - name: Build and run test suite
-        run: cargo test --workspace --no-fail-fast
-
-      # The suite again with the compiler in KS, in the place of the one that cargo built.
-      - name: Build the KS compiler
-        if: ${{ !cancelled() }}
-        env:
-          KSC_RUST: ${{ github.workspace }}/target/debug/ksc
-        run: python3 bench/code/run.py build
-
-      # `ksc smoke` is a command of the Rust compiler only.
-      - name: Run the test suite with the KS compiler
-        if: ${{ !cancelled() }}
-        run: |
-          # Into the same file: cargo would put its own back in the place of another one.
-          cat bench/code/build/ksc-ks > target/debug/ksc
-          cargo test -p ksc --no-fail-fast -- --skip smoke_builds_links_and_runs
-          cmp bench/code/build/ksc-ks target/debug/ksc
+      - run: python3 bench/code/run.py build
+      - run: python3 bench/code/run.py itself
+      - run: python3 bench/code/run.py suite
 
       # The first compiler for ARM, as an object file that the next job links.
-      - name: Make the KS compiler for ARM
-        if: ${{ !cancelled() }}
+      - if: ${{ !cancelled() }}
         run: python3 bench/code/run.py arm
-
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
           name: ksc-ks-arm
           path: bench/code/build/ksc-ks-arm.o
 
-  test-linux-arm:
+  test-linux-arm64:
     needs: test-linux-x64
     # Also if a test failed on x86-64.
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04-arm
-    env:
-      LLVM_SYS_231_PREFIX: /usr/lib/llvm-23
-      KS_CC: clang-23
-      CARGO_TERM_COLOR: always
-
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/download-artifact@v4
         with:
           name: ksc-ks-arm
           path: bench/code/build
-
-      - name: Install LLVM 23 and build dependencies
-        run: |
-          wget -qO llvm.sh https://apt.llvm.org/llvm.sh
-          chmod +x llvm.sh
-          sudo ./llvm.sh 23
-          sudo apt-get install -y llvm-23-dev clang-23 lld-23 libpolly-23-dev libffi-dev libzstd-dev zlib1g-dev
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Link the KS compiler, and let it build itself
-        run: python3 bench/code/run.py build && python3 bench/code/run.py itself
-
-      # What depends on the CPU: waiting, atomic numbers, vectors and calls of C. The Rust compiler is only built because the tests want one.
-      - name: Run tests with the KS compiler
-        if: ${{ !cancelled() }}
-        run: |
-          cargo test -p ksc --no-run
-          cat bench/code/build/ksc-ks > target/debug/ksc
-          cargo test -p ksc --no-fail-fast --test tasks_that_wait --test tcp --test simd_type --test bytes_simd --test unsafe_ffi --test threads_and_sync --test condvar_and_channels --test review_runtime_abi
-          cmp bench/code/build/ksc-ks target/debug/ksc
+      - *tools
+      - uses: dtolnay/rust-toolchain@stable
+      - run: python3 bench/code/run.py build
+      - run: python3 bench/code/run.py itself
+      # What depends on the CPU and the system: waiting, atomic numbers, vectors, calls of C, files, programs and the network.
+      - run: python3 bench/code/run.py suite tasks_that_wait tcp simd_type bytes_simd unsafe_ffi threads_and_sync condvar_and_channels review_runtime_abi std_library

@@ -34,8 +34,7 @@ For Linux there is no file yet: build it yourself.
 
 ```powershell
 . .\scripts\devenv.ps1
-cargo build --release -p ksc             # the first compiler, in Rust
-python bench/code/run.py build           # the main one, in KS: bench/code/build/ksc-ks.exe
+python bench/code/run.py build           # bench/code/build/ksc-ks.exe
 .\bench\code\build\ksc-ks.exe run hello.ks
 ```
 
