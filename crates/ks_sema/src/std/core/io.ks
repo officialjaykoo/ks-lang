@@ -199,6 +199,80 @@ fn __io_read_line(inout line: List[u8]) -> Result[bool, IoError] {
     found
 }
 
+/// The next bytes, at most as many as `to` has room for. What is in the buffer goes first. If there is nothing, a
+/// large `to` is filled by the system itself, and a small one through the buffer, so that not each call is one of the system.
+fn __io_read_some(to: SliceMut[u8]) -> Result[usize, IoError] {
+    let room = to.len()
+    if room == 0usize { return Ok(0usize) }
+    let input = __io_stdin_lock()
+    let bytes = __io_stdin_bytes(input)
+    var pos = __ptr_read[usize](input, 0usize)
+    var len = __ptr_read[usize](input, 1usize)
+    if pos == len {
+        let is_large = room >= __io_stdin_size()
+        let got = if is_large { __io_stdin_read(to.as_ptr(), room) } else { __io_stdin_read(bytes, __io_stdin_size()) }
+        pos = 0usize
+        len = if is_large { 0usize } else { got.unwrap_or(0usize) }
+        if is_large || got.is_err() {
+            __ptr_write[usize](input, 0usize, 0usize)
+            __ptr_write[usize](input, 1usize, 0usize)
+            __io_stdin_unlock(input)
+            return got
+        }
+    }
+    let count = if len - pos < room { len - pos } else { room }
+    __ptr_copy_nonoverlapping[u8](__ptr_offset[u8](bytes, pos), to.as_ptr(), count)
+    __ptr_write[usize](input, 0usize, pos + count)
+    __ptr_write[usize](input, 1usize, len)
+    __io_stdin_unlock(input)
+    Ok(count)
+}
+
+/// Fills `block` with whole lines. The start of a line behind them goes back into the buffer.
+fn __io_read_lines(inout block: List[u8]) -> Result[bool, IoError] {
+    block.clear()
+    if block.cap < __io_stdin_size() { block.reserve(8usize * __io_stdin_size()) }
+    let input = __io_stdin_lock()
+    let bytes = __io_stdin_bytes(input)
+    let pos = __ptr_read[usize](input, 0usize)
+    // All that is there fits.
+    block.extend_from_slice(__slice_from_raw[u8](__ptr_offset[u8](bytes, pos), __ptr_read[usize](input, 1usize) - pos))
+    __ptr_write[usize](input, 0usize, 0usize)
+    __ptr_write[usize](input, 1usize, 0usize)
+    var found: Result[bool, IoError] = Ok(true)
+    // Behind the last line end before `seen`.
+    var end = 0usize
+    var seen = 0usize
+    loop {
+        var at = block.len
+        while at > seen && __ptr_read[u8](block.ptr, at - 1usize) != 10u8 { at -= 1usize }
+        if at > seen { end = at }
+        seen = block.len
+        // What is behind it must fit in the buffer.
+        if end > 0usize && seen - end <= __io_stdin_size() { break }
+        if seen == block.cap { block.reserve(block.cap) }
+        match __io_stdin_read(__ptr_offset[u8](block.ptr, seen), block.cap - seen) {
+            Ok(0usize) => {
+                end = seen
+                found = Ok(seen > 0usize)
+                break
+            }
+            Ok(n) => { block.len += n }
+            Err(e) => {
+                found = Err(e)
+                break
+            }
+        }
+    }
+    if found.is_ok() {
+        __ptr_copy_nonoverlapping[u8](__ptr_offset[u8](block.ptr, end), bytes, seen - end)
+        __ptr_write[usize](input, 1usize, seen - end)
+        block.len = end
+    }
+    __io_stdin_unlock(input)
+    found
+}
+
 /// Everything that is not read yet.
 fn __io_read_all() -> Result[List[u8], IoError] {
     let input = __io_stdin_lock()

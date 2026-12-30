@@ -33,6 +33,8 @@ impl Io for IocpIo {
     }
     fn read_all(self) -> Result[String, IoError] { BlockingIo.new().read_all() }
     fn read_all_bytes(self) -> Result[Bytes, IoError] { BlockingIo.new().read_all_bytes() }
+    fn read(self, buf: SliceMut[u8]) -> Result[usize, IoError] { BlockingIo.new().read(buf) }
+    fn read_lines_into(self, inout block: Bytes) -> Result[bool, IoError] { BlockingIo.new().read_lines_into(&block) }
     fn args(self) -> List[String] { __collect_args() }
 
     fn sleep(self, time: Duration) -> Result[(), IoError] { __task_sleep(__clock_after(time)) }

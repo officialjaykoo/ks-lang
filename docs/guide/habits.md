@@ -48,7 +48,7 @@ What Rust, C++, Python or Go write, and the KS form.
 | `x.abs()`, `a.min(b)`, `x.pow(2)`, `iter().max()` | `if`, `x * x`, a loop |
 | `f64` sums are vectorized | they are not: [vectorization](vectorization.md) |
 | a `BufWriter`, or one big output `String` | `io.print`: stdout has a buffer |
-| `for line in stdin.lines()` | `read_line_into`, or `read_all_bytes` and `try_next` ([stdin](stdin.md)) |
+| `for line in stdin.lines()` | `read_line_into`, or `read_lines_into` for much input ([large-input](large-input.md)) |
 
 ```ks
 @derive(Copyable, Debug)

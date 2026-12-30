@@ -133,7 +133,7 @@ Hash function: per-process seeded foldhash-style 128-bit folded multiply (`__has
 `Clone` does not exist: deep copy is `.copy()` from the `Copyable` trait. (`Copy` = implicit bit copy, for a type of a program only with `@derive(Copy)`; `Copyable` = explicit `.copy()`.)
 
 ### Io
-See SPEC §9. The trait `Io` has output (`print`, `println`, `eprint`, `eprintln`, `write_bytes`, `flush`), stdin (`read_all`, `read_all_bytes`, `read_line`, `read_line_into`, `read_line_bytes_into`), files (`read_file`, `read_file_bytes`, `write_file`, `write_file_bytes`), time (`sleep`, `now`), TCP (`tcp_listen`, `tcp_accept`, `tcp_connect`, `tcp_read`, `tcp_write`, `tcp_write_all`, `tcp_close`, ...), `args` and `check_canceled`. `BlockingIo` and `IocpIo` implement it. Planned: `File`, `Dir`, `UdpSocket`, `default_io()`.
+See SPEC §9. The trait `Io` has output (`print`, `println`, `eprint`, `eprintln`, `write_bytes`, `flush`), stdin (`read_all`, `read_all_bytes`, `read_line`, `read_line_into`, `read_line_bytes_into`, `read_lines_into`, `read`), files (`read_file`, `read_file_bytes`, `write_file`, `write_file_bytes`), time (`sleep`, `now`), TCP (`tcp_listen`, `tcp_accept`, `tcp_connect`, `tcp_read`, `tcp_write`, `tcp_write_all`, `tcp_close`, ...), `args` and `check_canceled`. `BlockingIo` and `IocpIo` implement it. Planned: `File`, `Dir`, `UdpSocket`, `default_io()`.
 
 ### Process and environment
 `env.args()` and `io.args()` return `List[String]`.

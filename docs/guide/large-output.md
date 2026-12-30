@@ -39,6 +39,6 @@ fn main() {
 }
 ```
 
-Reading much: `read_all_bytes` and `try_next` ([parsing](parsing.md)) took half the time of `read_line` and `split` for short numbers, which makes a new `String` for each line. `read_line_into(&line)` is nearly as fast and needs no memory for the whole input: [stdin](stdin.md).
+Reading much: [large-input](large-input.md).
 
 <!-- also: bufwriter, bulk, csv, slow-output -->

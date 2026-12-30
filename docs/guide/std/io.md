@@ -15,6 +15,8 @@ trait Io  // stdin, stdout, files, TCP: the methods of `io`
     flush(self)  // sends what stdout has kept back
     eprint(self, s: Str)  // to stderr, at once; also takes f"..."
     eprintln(self, s: Str)  // the same with a line end
+    read_lines_into(self, inout block: Bytes) -> Result[bool, IoError]  // [G] the next block of whole lines, 512 KB from an empty `Bytes`; `false` at the end; several threads can take turns
+    read(self, buf: SliceMut[u8]) -> Result[usize, IoError]  // the next bytes, up to `buf.len()`, or fewer; 0 at the end
     read_all_bytes(self) -> Result[Bytes, IoError]  // [A] the rest of stdin
     read_all(self) -> Result[String, IoError]  // [A] the same as text; input that is not UTF-8 is lost
     read_line_bytes_into(self, inout line: Bytes) -> Result[bool, IoError]  // [G] the next line, without its end; `false` at the end

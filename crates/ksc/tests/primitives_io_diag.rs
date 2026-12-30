@@ -362,6 +362,80 @@ fn main() {
     assert_eq!(String::from_utf8_lossy(&out.stdout), "ping_from_stdin\n");
 }
 
+/// Every way to read goes on where the last one stopped, also in the middle of a block, and no byte is lost or read twice.
+#[test]
+fn blocks_of_stdin_mix_with_lines() {
+    let tmp = std::env::temp_dir().join("ks_stdin_blocks");
+    std::fs::create_dir_all(&tmp).unwrap();
+    let ks_file = tmp.join("blocks.ks");
+    std::fs::write(
+        &ks_file,
+        r#"
+fn count[I: Io + Sync](io: I, workers: usize) -> (usize, usize) {
+    var parts = List[(usize, usize)].filled(workers, (0usize, 0usize))
+    par for(grain: 1) i in 0..parts.len() {
+        var block = Bytes.new()
+        var (lines, bytes) = (0usize, 0usize)
+        while io.read_lines_into(&block).unwrap() {
+            bytes += block.len()
+            for b in block.as_slice() { if b == 10 { lines += 1 } }
+        }
+        assert(block.is_empty())
+        parts[i] = (lines, bytes)
+    }
+    parts.iter().fold((0usize, 0usize), fn(a, b) => (a.0 + b.0, a.1 + b.1))
+}
+
+fn main() {
+    let io = BlockingIo.new()
+    assert(io.read_line().unwrap().unwrap().as_str() == "first")
+    var few = List[u8].filled(3, 0)
+    assert(io.read(few.as_slice_mut()[..0]).unwrap() == 0)
+    assert(io.read(few.as_slice_mut()).unwrap() == 3)
+    assert(few[..] == "sec".as_bytes())
+    var block = Bytes.with_capacity(65536)
+    assert(io.read_lines_into(&block).unwrap())
+    assert(block.as_slice()[checked ..4] == "ond\n".as_bytes())
+    assert(block.as_slice()[checked block.len() - 1] == 10)
+    let (lines, bytes) = count(io, 4)
+    var before = 0usize
+    for b in block.as_slice() { if b == 10 { before += 1 } }
+    io.println(f"{before + lines} {block.len() + bytes}")
+    assert(io.read(few.as_slice_mut()).unwrap() == 0)
+}
+"#,
+    )
+    .unwrap();
+    let exe = tmp.join("blocks.exe");
+    let built = Command::new(env!("CARGO_BIN_EXE_ksc")).args(["build", ks_file.to_str().unwrap(), "-o", exe.to_str().unwrap()]).output().unwrap();
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+
+    // Short lines, one that is longer than a block, and a last one without its end.
+    let mut rest = "ond\n".to_string();
+    for i in 0..300_000 {
+        rest += &format!("{i}\n");
+        if i == 200_000 {
+            rest += &"x".repeat(1_500_000);
+        }
+    }
+    rest += "last";
+    let input = tmp.join("in.txt");
+    std::fs::write(&input, format!("first\r\nsec{rest}")).unwrap();
+    let want = format!("{} {}\n", rest.matches('\n').count(), rest.len());
+
+    let file = Command::new(&exe).stdin(std::fs::File::open(&input).unwrap()).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&file.stdout), want, "{}", String::from_utf8_lossy(&file.stderr));
+
+    let mut child = Command::new(&exe).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    let mut pipe = child.stdin.take().unwrap();
+    for part in std::fs::read(&input).unwrap().chunks(70_001) {
+        pipe.write_all(part).unwrap();
+    }
+    drop(pipe);
+    let piped = child.wait_with_output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&piped.stdout), want, "{}", String::from_utf8_lossy(&piped.stderr));
+}
+
 #[test]
 fn diagnostics_show_error_codes_hints_and_ksc_explain() {
     // 1. Sema error carries stable code E0022 for non-indexable struct

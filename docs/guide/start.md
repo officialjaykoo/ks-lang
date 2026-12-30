@@ -58,7 +58,8 @@ The method and the layout of the data decide more than all else: each of these w
 | searches through a graph | levels, one bit for each node | `graph-search` |
 | multiplies matrices | `matmul_add` | `matrices` |
 | divides by roots, distances | `approx_recip_sqrt` | `inverse-roots` |
-| reads much, writes much | `read_all_bytes`; one `String` | `stdin`, `large-output` |
+| reads 1 MB or more | `read_lines_into`, all cores | `large-input` |
+| writes many lines | one `String` | `large-output` |
 | has 100 µs of work or more in a loop | `par for`, `reduce` | `par-for`, `par-reduce` |
 
 In every loop: make a `List` or `String` once in front of it and `clear()` it, and use `with_capacity(n)` if the length is known.

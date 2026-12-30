@@ -37,6 +37,8 @@ impl Io for Fast {
     fn read_file_bytes(self, path: Str) -> Result[Bytes, IoError] { self.inner.read_file_bytes(path) }
     fn read_line(self) -> Result[Option[String], IoError] { self.inner.read_line() }
     fn read_line_into(self, inout line: String) -> Result[bool, IoError] { self.inner.read_line_into(&line) }
+    fn read(self, buf: SliceMut[u8]) -> Result[usize, IoError] { self.inner.read(buf) }
+    fn read_lines_into(self, inout block: Bytes) -> Result[bool, IoError] { self.inner.read_lines_into(&block) }
     fn read_line_bytes_into(self, inout line: Bytes) -> Result[bool, IoError] { self.inner.read_line_bytes_into(&line) }
     fn read_all(self) -> Result[String, IoError] { self.inner.read_all() }
     fn read_all_bytes(self) -> Result[Bytes, IoError] { self.inner.read_all_bytes() }

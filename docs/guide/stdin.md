@@ -8,12 +8,14 @@ Fastest first:
 
 | Function | Use it for | Allocates |
 |---|---|---|
-| `io.read_all_bytes()` | whole input; numbers | once |
+| `io.read_lines_into(&block)` | whole lines in blocks, one or all cores: [large-input](large-input.md) | 512 KB once |
+| `io.read(buf)` | bytes in blocks of any size | nothing |
+| `io.read_all_bytes()` | whole input at once, half as fast from about 1 MB on | once |
 | `io.read_all()` | whole input as text | once |
 | `io.read_line_bytes_into(&line)`, `io.read_line_into(&line)` | line by line, input of any size | only when a line is longer than all before |
 | `io.read_line()` | a few lines | **a new `String` for each line** |
 
-- The two `_into` functions replace the contents of a `Bytes` or `String` that you make once.
+- The `_into` functions replace the contents of a `Bytes` or `String` that you make once.
 - A line comes without its end, `\n` or `\r\n`.
 - Text that is not UTF-8 is `Err(IoError.InvalidUtf8)`. The functions with `bytes` in their name do not check, so they are faster.
 - All of them can be mixed: each goes on where the last one stopped.

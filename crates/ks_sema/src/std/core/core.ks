@@ -341,6 +341,14 @@ pub trait Io {
     /// All that is left of the standard input. If it is not UTF-8, it is lost: use `read_all_bytes`.
     fn read_all(self) -> Result[String, IoError]
     fn read_all_bytes(self) -> Result[Bytes, IoError]
+    /// Puts the next bytes of the standard input in `buf` and returns how many: what is there, so it can be less than
+    /// fits. 0 at the end of the input, or if `buf` is empty.
+    fn read(self, buf: SliceMut[u8]) -> Result[usize, IoError]
+    /// Puts the next whole lines, with their ends, in `block`, whose memory is used again: as many as it has room for, or
+    /// 512 KB if that is under 64 KB. It grows only for a longer line. `false` at the end of the input, whose last line may
+    /// have no end. The start of a line behind them stays for the next call, so several threads can take blocks in turns.
+    /// `block` is empty after `false` and after an error.
+    fn read_lines_into(self, inout block: Bytes) -> Result[bool, IoError]
     /// Writes to the same buffer as `print` and `println`.
     fn write_bytes(self, data: Slice[u8])
     fn args(self) -> List[String]
@@ -514,6 +522,16 @@ impl Io for BlockingIo {
 
     fn read_all_bytes(self) -> Result[Bytes, IoError] {
         Ok(Bytes(data: __io_read_all()?))
+    }
+
+    fn read(self, buf: SliceMut[u8]) -> Result[usize, IoError] {
+        __io_read_some(buf)
+    }
+
+    fn read_lines_into(self, inout block: Bytes) -> Result[bool, IoError] {
+        let found = __io_read_lines(&block.data)
+        if found.is_err() { block.clear() }
+        found
     }
 
     fn args(self) -> List[String] {
