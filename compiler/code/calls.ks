@@ -29,6 +29,12 @@ pub comptime let TASK_START: u32 = names.BLOCK_ON + 7
 pub comptime let CELL_NEW: u32 = names.BLOCK_ON + 8
 pub comptime let CELL_DONE: u32 = names.BLOCK_ON + 9
 
+// What LLVM has to know of a small number that goes to C or comes from there: who gives it fills 32 bits, and Clang relies on it.
+pub fn extended(ty: u32) -> Str {
+    if ty == types.I8 || ty == types.I16 { return " signext" }
+    if ty == types.U8 || ty == types.U16 || ty == types.BOOL { " zeroext" } else { "" }
+}
+
 impl Writer {
     // One of these functions, with the text of its arguments.
     pub fn call_own(inout self, w: Whole, name: u32, args: Str) -> Value {
@@ -104,11 +110,11 @@ impl Writer {
     // The name of a function of C, which the module declares then. LLVM only knows what it does if its types are right.
     pub fn declare_extern(inout self, w: Whole, item: u32) -> u32 {
         let name = w.p.checked_program.heads.decls.rows[checked w.item(item).a.to_usize()].name
-        var (result, params) = ("void".to_string(), String.new())
+        var (result, params) = (" void".to_string(), String.new())
         for (i, ty) in w.p.checked_program.heads.of(w.item(item).a).iter().enumerate() {
-            if i == 0 { result = f"{self.result_word(w, ty)}".to_string() } else { params.write_format(f"{self.text.word(w, ty)}, ") }
+            if i == 0 { result = f"{extended(ty)} {self.result_word(w, ty)}".to_string() } else { params.write_format(f"{self.text.word(w, ty)}{extended(ty)}, ") }
         }
-        self.text.declare(f"declare {result} @{w.all.name(name)}({without_comma(params)})".to_string().as_str())
+        self.text.declare(f"declare{result} @{w.all.name(name)}({without_comma(params)})".to_string().as_str())
         name
     }
 
@@ -161,7 +167,8 @@ impl Writer {
                 }
             } else {
                 let value = self.value(w, operand)
-                args.write_format(f"{self.text.word(w, ty)} {value}, ")
+                let way = if is_c { extended(ty) } else { "" }
+                args.write_format(f"{self.text.word(w, ty)}{way} {value}, ")
             }
         }
         let word = if gives_memory { text.VOID } else { self.result_word(w, result) }

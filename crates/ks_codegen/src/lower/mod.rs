@@ -218,7 +218,12 @@ pub fn build_module<'ctx>(
                 types::lower_basic_ty(ctx, &ef.ret_ty, mir, &llvm_types.structs, &llvm_types.enums)
                     .fn_type(&param_tys, false)
             };
-            module.add_function(&ef.name, fn_type, None)
+            let made = module.add_function(&ef.name, fn_type, None);
+            extend(ctx, made, AttributeLoc::Return, &ef.ret_ty);
+            for (i, t) in ef.params.iter().enumerate() {
+                extend(ctx, made, AttributeLoc::Param(i as u32), t);
+            }
+            made
         };
         extern_fn_values.push(fn_val);
     }
@@ -510,6 +515,9 @@ impl<'ctx> Fns<'_, 'ctx> {
         if f.is_cold || f.noinline {
             add("noinline");
         }
+        if f.is_c_abi || f.export_name.is_some() {
+            extend(ctx, fn_val, AttributeLoc::Return, &f.ret_ty);
+        }
         add_param_attrs(ctx, f, fn_val, has_sret);
         fn_val
     }
@@ -617,6 +625,16 @@ pub(super) fn alias_facts() -> bool {
 }
 
 /// `noalias` and `readonly` as MIR says, and `noalias` on the hidden result pointer.
+/// A small number that goes to C or comes from there fills 32 bits: Clang relies on it.
+fn extend<'ctx>(ctx: &'ctx Context, f: FunctionValue<'ctx>, at: AttributeLoc, ty: &Ty) {
+    let name = match ty {
+        Ty::I8 | Ty::I16 => "signext",
+        Ty::U8 | Ty::U16 | Ty::Bool => "zeroext",
+        _ => return,
+    };
+    f.add_attribute(at, ctx.create_enum_attribute(Attribute::get_named_enum_kind_id(name), 0));
+}
+
 pub(super) fn add_param_attrs<'ctx>(
     ctx: &'ctx Context,
     f: &MirFn,
