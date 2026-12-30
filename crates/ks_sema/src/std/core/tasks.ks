@@ -43,10 +43,11 @@
 // 520  what `par_set_threads` set             528  what the system or `KS_THREADS` says
 // 536  what alarms need of the system, or 1 if it has none (__port_alarm); 544 and 552 belong to it
 // 560  the slot for the task in the storage of a thread, plus 1, if the program cancels tasks
+// 568  1 as soon as something was printed to a file or pipe (std/core/io.ks)
 // 576  how many workers have an open loop or group of jobs            640  how many workers have no work
 // 704  how many places for workers are in use
 // 1024 the address of the worker at each of 128 places               2048  1 for each that a thread is
-// 3072 1 as soon as something was printed to a file or pipe (std/core/io.ks)
+// 3072 the lot, up to 7168, and at 768 how many nodes it has (std/core/cells.ks)
 
 // A worker:
 //   0  how many tasks were taken out of its queue        64  how many were put in

@@ -99,14 +99,14 @@ fn __io_put(from: *u8, count: usize) {
         __io_unlock(out)
         return
     }
-    if __atomic_load[u32](__sched_state() + 3072usize, 0i32) == 0u32 { __io_first(out) }
+    if __atomic_load[u32](__sched_state() + 568usize, 0i32) == 0u32 { __io_first(out) }
     let _ = unsafe { fwrite(from, 1usize, count, out) }
 }
 
 /// The first text for a file or pipe. The buffer that a C library begins with can be small.
 @cold
 fn __io_first(out: *u8) {
-    if __atomic_cmpxchg[u32](__sched_state() + 3072usize, 0u32, 1u32, 0i32, 0i32).0 { __io_widen(out) }
+    if __atomic_cmpxchg[u32](__sched_state() + 568usize, 0u32, 1u32, 0i32, 0i32).0 { __io_widen(out) }
 }
 
 @noinline
