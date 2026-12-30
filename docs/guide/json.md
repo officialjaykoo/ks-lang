@@ -6,7 +6,7 @@ It is not in std. In a project, `ksc add github.com/officialjaykoo/ks-json` gets
 
 ```toml
 [dependencies]
-json = "github.com/officialjaykoo/ks-json@0.1.0"
+json = "github.com/officialjaykoo/ks-json@0.2.0"
 ```
 
 Reading gives a `Doc`, a view of the text. A `Node` is the place of a value in it. Each `try_` method gives a `json.Error` with the place in the text if the value is something else:
@@ -32,8 +32,10 @@ fn sum_of_scores(text: Str) -> Result[i64, json.Error] {
 |---|---|
 | read a text, or bytes | `json.try_parse(text)`, `json.try_parse_bytes(bytes)` |
 | find a member that has to be there, or may be missing | `doc.try_get(node, "id")`, `doc.get(node, "id")` |
-| read a value | `try_i64`, `try_f64`, `try_bool`, `try_str`, `doc.is_null(node)`, `doc.kind(node)` |
+| find many members of a large object | `let all = doc.try_map(node)?`, then `all.get("id")`: `get` looks at one name after the other |
+| read a value | `try_i64`, `try_u64`, `try_f64`, `try_bool`, `try_str`, `doc.is_null(node)`, `doc.kind(node)` |
 | go through an array or an object | `try_array`, `try_object`, then `next(doc)`; `doc.key(node)` is the name of a member |
+| notice a whole number that neither `i64` nor `u64` has | `doc.kind(node) == json.Kind.BigInt`; `try_f64` rounds it |
 | show an error as `line:column: text` | `why.to_message(text)` |
 
 `json.Writer` writes:
