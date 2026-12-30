@@ -60,4 +60,4 @@ None of this has a date. The names are plans too.
 | `String`, `Str` | `insert(i, c)`, `slice_unchecked`, a generic `try_parse[T]` |
 | Iterators | `skip_while`, `flat_map`, `peekable`, `product`, `min_by_key`, `max_by_key`, `reduce`, `for_each`, `last`, `par_iter` |
 | Tasks | `g.wait_next(io)`, `g.wait_all(io)`, `Task[()]` |
-| `Io` | `default_io()`, files without blocking the thread, IPv6. On Linux also `io.stat`, `io.read_dir`, `io.run`, `io.run_output` and UDP with `EventedIo`, which give `Unsupported` there |
+| `Io` | `default_io()`, files without blocking the thread, IPv6 |

@@ -47,14 +47,10 @@ fn count_all(io: Io, dir: Str) -> Result[usize, IoError] {
 @test
 fn test_folder() {
     let io = BlockingIo.new()
-    // On Linux, `read_dir` is not there yet.
-    match io.create_dir("ks_guide_dir_tmp") { Ok(_) => {}, Err(_) => {} }
+    io.create_dir("ks_guide_dir_tmp").unwrap()
     io.write_file("ks_guide_dir_tmp/a.txt", "one\ntwo\n").unwrap()
     assert(count_lines(io, "ks_guide_dir_tmp/a.txt").unwrap() == 2)
-    match count_all(io, "ks_guide_dir_tmp") {
-        Ok(n) => assert(n == 2),
-        Err(e) => assert(io.exists("/dev")),
-    }
+    assert(count_all(io, "ks_guide_dir_tmp").unwrap() == 2)
     io.remove_file("ks_guide_dir_tmp/a.txt").unwrap()
     io.remove_dir("ks_guide_dir_tmp").unwrap()
 }

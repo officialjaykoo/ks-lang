@@ -444,7 +444,6 @@ fn test_random() {
 }
 
 #[test]
-#[cfg(windows)]
 fn files_and_folders() {
     passes("files", r##"
 use std.io.Command
@@ -614,7 +613,79 @@ fn main() {
 }
 
 #[test]
-#[cfg(windows)]
+#[cfg(target_os = "linux")]
+fn other_programs_on_linux() {
+    passes("commands", r##"
+use std.io.Command
+
+fn text(b: Bytes) -> String { String.try_from_utf8(b.clone()).unwrap() }
+
+fn shell(line: Str) -> Command {
+    var c = Command.new("sh")
+    c.add_arg("-c")
+    c.add_arg(line)
+    c
+}
+
+@test
+fn test_commands() {
+    let io = BlockingIo.new()
+    var c = shell("echo \"$KS_ONE-$ks_one-${HOME-none}-$1\"; echo oops 1>&2; cat; exit 3")
+    c.add_arg("")
+    c.add_arg("a \"b\" $c \\")
+    c.set_env("KS_ONE", "first")
+    c.set_env("KS_ONE", "x y")
+    c.set_env("ks_one", "2")
+    c.remove_env("HOME")
+    let got = io.run_output(c).unwrap()
+    assert(got.code == 3 && text(got.out).as_str() == "x y-2-none-a \"b\" $c \\\n" && text(got.err).as_str() == "oops\n")
+
+    var there = Command.new("pwd")
+    there.set_dir("/usr")
+    let up = io.run_output(there).unwrap()
+    assert(text(up.out).as_str() == "/usr\n")
+    there.set_dir("/not-there")
+    assert(io.run_output(there).is_err())
+
+    assert(io.run(shell("exit 200")).unwrap() == 200 && io.run(shell("kill -9 $$")).unwrap() == 137)
+    match io.run(Command.new("there-is-no-such-program")) { Err(IoError.NotFound) => {}, _ => assert(false) }
+    match io.run(Command.new("./sh")) { Err(IoError.NotFound) => {}, _ => assert(false) }
+    match io.run(Command.new("/etc/passwd")) { Err(IoError.PermissionDenied) => {}, _ => assert(false) }
+    match io.run(Command.new("")) { Err(IoError.NotFound) => {}, _ => assert(false) }
+
+    // As many bytes on both at once as no pipe holds.
+    let both = io.run_output(shell("head -c 300000 /dev/zero; head -c 300001 /dev/zero 1>&2")).unwrap()
+    assert(both.out.len() == 300000 && both.err.len() == 300001)
+
+    // An open file is not for other programs: 0, 1, 2 and the one that lists them.
+    let file = io.open_file("/etc/passwd").unwrap()
+    let open = io.run_output(shell("ls /proc/self/fd | wc -l")).unwrap()
+    assert(text(open.out).trim() == "4")
+    assert(file.stat().unwrap().size > 0u64)
+
+    assert(io.env_var("PATH").unwrap().byte_len() > 0 && io.env_var("KS_NOT_THERE").is_none() && io.env_var("").is_none())
+}
+
+@test
+fn test_links() {
+    let io = BlockingIo.new()
+    let dir = f"ks_links_{io.random_seed()}".to_string()
+    io.create_dir(dir.as_str()).unwrap()
+    let line = f"cd {dir}; ln -s . loop; ln -s /etc/passwd file; ln -s nowhere none; mkdir real".to_string()
+    assert(io.run(shell(line.as_str())).unwrap() == 0)
+    var found = 0
+    for entry in io.read_dir(dir.as_str()).unwrap().iter() {
+        found += 1
+        assert(entry.is_dir == (entry.name.as_str() == "real"))
+    }
+    assert(found == 4 && io.stat(f"{dir}/loop".to_string().as_str()).unwrap().is_dir)
+    match io.stat(f"{dir}/none".to_string().as_str()) { Err(IoError.NotFound) => {}, _ => assert(false) }
+    assert(io.run(shell(f"rm -r {dir}".to_string().as_str())).unwrap() == 0)
+}
+"##);
+}
+
+#[test]
 fn messages_and_host_names() {
     passes("udp", r##"
 use std.io.EventedIo

@@ -165,12 +165,12 @@ fn __ready_set_limit(socket: usize, at: usize, millis: u32) {
 
 /// When a call has to end that starts to wait now, or 0. The limit is in the cell at `at`; for a stream of
 /// `BlockingIo` the system knows it as the option `limit`.
-fn __ready_deadline(stream: TcpStream, cell: usize, at: usize, limit: i32) -> usize {
-    let millis = if stream.evented {
+fn __ready_deadline(socket: usize, evented: bool, cell: usize, at: usize, limit: i32) -> usize {
+    let millis = if evented {
         __atomic_load[usize](cell + at, 0i32)
     } else if __atomic_load[usize](__sched_state() + 496usize, 0i32) == 0usize {
         0usize
-    } else { __net_limit(stream.socket, limit) }
+    } else { __net_limit(socket, limit) }
     if millis == 0usize { 0usize } else { __clock() + millis * 1000000usize }
 }
 
@@ -204,7 +204,7 @@ fn __evented_read(stream: TcpStream, buf: SliceMut[u8]) -> Result[usize, IoError
             }
             if !__ready_must_wait()? { continue }
         }
-        if when == 0usize { when = __ready_deadline(stream, cell, 48usize, __net_read_limit()) }
+        if when == 0usize { when = __ready_deadline(stream.socket, stream.evented, cell, 48usize, __net_read_limit()) }
         __ready_wait(cell, 8usize, seen, when)?
     }
 }
@@ -221,7 +221,7 @@ fn __evented_write(stream: TcpStream, data: Slice[u8]) -> Result[usize, IoError]
             return Ok(n.wrapping_to_usize())
         }
         if !__ready_must_wait()? { continue }
-        if when == 0usize { when = __ready_deadline(stream, cell, 56usize, __net_write_limit()) }
+        if when == 0usize { when = __ready_deadline(stream.socket, stream.evented, cell, 56usize, __net_write_limit()) }
         __ready_wait(cell, 16usize, seen, when)?
     }
 }
@@ -277,10 +277,41 @@ fn __evented_listen(addr: SocketAddr, backlog: u32) -> Result[TcpListener, IoErr
     Ok(listener)
 }
 
-// ---- UDP: not built yet for tasks ----
+// ---- UDP ----
 
-fn __evented_bind(addr: SocketAddr) -> Result[UdpSocket, IoError] { Err(IoError.Unsupported) }
+fn __evented_bind(addr: SocketAddr) -> Result[UdpSocket, IoError] {
+    let made = __net_bind_as(addr, true)?
+    __ready_join(made.socket)?
+    Ok(made)
+}
 
-fn __evented_send_to(socket: UdpSocket, data: Slice[u8], to: SocketAddr) -> Result[usize, IoError] { Err(IoError.Unsupported) }
+fn __evented_send_to(socket: UdpSocket, data: Slice[u8], to: SocketAddr) -> Result[usize, IoError] {
+    if __cancels() { __evented_check()? }
+    if !socket.evented { __ready_join_late(socket.socket)? }
+    let cell = __ready_cell(socket.socket)
+    var raw: Array[u64, 2] = [to.to_raw(), 0u64]
+    loop {
+        let seen = __atomic_load[usize](cell + 32usize, 1i32)
+        let n = unsafe { sendto(socket.socket.wrapping_to_i32(), data.as_ptr(), data.len(), __net_send_flags(true), ptr_of(&raw).cast[u8](), 16u32) }
+        if n >= 0isize { return Ok(n.wrapping_to_usize()) }
+        if !__ready_must_wait()? { continue }
+        __ready_wait(cell, 16usize, seen, 0usize)?
+    }
+}
 
-fn __evented_receive_from(socket: UdpSocket, buf: SliceMut[u8]) -> Result[(usize, SocketAddr), IoError] { Err(IoError.Unsupported) }
+fn __evented_receive_from(socket: UdpSocket, buf: SliceMut[u8]) -> Result[(usize, SocketAddr), IoError] {
+    if __cancels() { __evented_check()? }
+    if !socket.evented { __ready_join_late(socket.socket)? }
+    let cell = __ready_cell(socket.socket)
+    var raw: Array[u64, 2] = [0u64, 0u64]
+    var when = 0usize
+    loop {
+        let seen = __atomic_load[usize](cell + 24usize, 1i32)
+        var len = 16u32
+        let n = unsafe { recvfrom(socket.socket.wrapping_to_i32(), buf.as_ptr(), buf.len(), __net_receive_flags(true), ptr_of(&raw).cast[u8](), ptr_of(&len)) }
+        if n >= 0isize { return Ok((n.wrapping_to_usize(), SocketAddr.from_raw(raw[0]))) }
+        if !__ready_must_wait()? { continue }
+        if when == 0usize { when = __ready_deadline(socket.socket, socket.evented, cell, 48usize, __net_read_limit()) }
+        __ready_wait(cell, 8usize, seen, when)?
+    }
+}

@@ -28,7 +28,7 @@ impl Command {
 
 /// What a program left behind.
 pub type Output {
-    /// Its exit code. 0 is success.
+    /// Its exit code. 0 is success. On Linux a program that a signal has ended has 128 and the number of that signal.
     pub code: i32,
     /// What it wrote to its standard output.
     pub out: Bytes,

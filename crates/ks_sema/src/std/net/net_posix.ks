@@ -135,22 +135,22 @@ fn __net_set_nodelay(stream: TcpStream, on: bool) -> Result[(), IoError] {
 /// The system keeps the limit, but only for calls that block. `EventedIo` looks in the cell of the stream, at
 /// `at`, or asks the system for a stream of `BlockingIo` once this has noted that there is a limit. That does
 /// not start the scheduler.
-fn __net_set_timeout(stream: TcpStream, name: i32, at: usize, millis: u32) -> Result[(), IoError] {
-    if stream.evented {
-        __ready_set_limit(stream.socket, at, millis)
+fn __net_set_timeout(socket: usize, evented: bool, name: i32, at: usize, millis: u32) -> Result[(), IoError] {
+    if evented {
+        __ready_set_limit(socket, at, millis)
     } else if millis != 0u32 {
         __atomic_store[usize](__sched_state() + 496usize, 1usize, 0i32)
     }
     var time: Array[i64, 2] = [(millis / 1000u32).to_i64(), (millis % 1000u32).to_i64() * 1000i64]
-    __net_check(unsafe { setsockopt(stream.socket.wrapping_to_i32(), __net_level(), name, ptr_of(&time).cast[u8](), 16u32) })
+    __net_check(unsafe { setsockopt(socket.wrapping_to_i32(), __net_level(), name, ptr_of(&time).cast[u8](), 16u32) })
 }
 
 fn __net_set_read_timeout(stream: TcpStream, millis: u32) -> Result[(), IoError] {
-    __net_set_timeout(stream, __net_read_limit(), 48usize, millis)
+    __net_set_timeout(stream.socket, stream.evented, __net_read_limit(), 48usize, millis)
 }
 
 fn __net_set_write_timeout(stream: TcpStream, millis: u32) -> Result[(), IoError] {
-    __net_set_timeout(stream, __net_write_limit(), 56usize, millis)
+    __net_set_timeout(stream.socket, stream.evented, __net_write_limit(), 56usize, millis)
 }
 
 fn __net_shutdown_write(stream: TcpStream) -> Result[(), IoError] {
@@ -175,10 +175,12 @@ extern "C" fn sendto(socket: i32, buf: *u8, len: usize, flags: i32, to: *u8, to_
 extern "C" fn getaddrinfo(name: *u8, service: *u8, hints: *u8, found: **u8) -> i32
 extern "C" fn freeaddrinfo(found: *u8)
 
-fn __net_bind(addr: SocketAddr) -> Result[UdpSocket, IoError] {
-    let socket = __net_open_udp()
+fn __net_bind(addr: SocketAddr) -> Result[UdpSocket, IoError] { __net_bind_as(addr, false) }
+
+fn __net_bind_as(addr: SocketAddr, evented: bool) -> Result[UdpSocket, IoError] {
+    let socket = __net_open_udp(evented)
     if socket < 0i32 { return Err(__net_error()) }
-    let made = UdpSocket(socket: socket.wrapping_to_usize(), evented: false)
+    let made = UdpSocket(socket: socket.wrapping_to_usize(), evented: evented)
     var raw: Array[u64, 2] = [addr.to_raw(), 0u64]
     __net_check(unsafe { bind(socket, ptr_of(&raw).cast[u8](), 16u32) })?
     Ok(made)
@@ -189,7 +191,7 @@ fn __net_send_to(socket: UdpSocket, data: Slice[u8], to: SocketAddr) -> Result[u
     loop {
         let n = unsafe { sendto(socket.socket.wrapping_to_i32(), data.as_ptr(), data.len(), __net_send_flags(false), ptr_of(&raw).cast[u8](), 16u32) }
         if n >= 0isize { return Ok(n.wrapping_to_usize()) }
-        __net_again(socket.socket, false, 4usize, 0i32)?
+        __net_again(socket.socket, socket.evented, 4usize, 0i32)?
     }
 }
 
@@ -199,7 +201,7 @@ fn __net_receive_from(socket: UdpSocket, buf: SliceMut[u8]) -> Result[(usize, So
         var len = 16u32
         let n = unsafe { recvfrom(socket.socket.wrapping_to_i32(), buf.as_ptr(), buf.len(), 0i32, ptr_of(&raw).cast[u8](), ptr_of(&len)) }
         if n >= 0isize { return Ok((n.wrapping_to_usize(), SocketAddr.from_raw(raw[0]))) }
-        __net_again(socket.socket, false, 1usize, 0i32)?
+        __net_again(socket.socket, socket.evented, 1usize, __net_read_limit())?
     }
 }
 
@@ -211,8 +213,7 @@ fn __net_name_of(socket: usize) -> Result[SocketAddr, IoError] {
 }
 
 fn __net_set_receive_timeout(socket: UdpSocket, millis: u32) -> Result[(), IoError] {
-    var time: Array[i64, 2] = [(millis / 1000u32).to_i64(), (millis % 1000u32).to_i64() * 1000i64]
-    __net_check(unsafe { setsockopt(socket.socket.wrapping_to_i32(), __net_level(), __net_read_limit(), ptr_of(&time).cast[u8](), 16u32) })
+    __net_set_timeout(socket.socket, socket.evented, __net_read_limit(), 48usize, millis)
 }
 
 fn __net_resolve(host: Str, port: u16) -> Result[List[SocketAddr], IoError] {

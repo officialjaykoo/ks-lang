@@ -19,7 +19,7 @@ fn is_for(name: Str, system: Str) -> bool {
     true
 }
 
-// Std in `folder`, for tests: only on Windows, as std cannot list a folder on Linux.
+// Std in `folder`, for tests.
 pub fn load(io: Io, folder: Str, system: Str, inout names: Names) -> List[StdFile] {
     var paths = List[String].new()
     for of in io.read_dir(folder).unwrap().into_iter() {

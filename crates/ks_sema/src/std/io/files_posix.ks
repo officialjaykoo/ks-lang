@@ -1,4 +1,4 @@
-// The same as `files_windows.ks` for every system but Windows. Nobody has run it yet: `docs/SCOPE.md` says what is missing.
+// The same as `files_windows.ks` for every system but Windows. `files_linux.ks` has what differs between those.
 
 extern "C" fn fopen(path: *u8, mode: *u8) -> *u8
 extern "C" fn creat(path: *u8, mode: u32) -> i32
@@ -11,7 +11,9 @@ extern "C" fn unlink(path: *u8) -> i32
 extern "C" fn rename(from: *u8, to: *u8) -> i32
 extern "C" fn getentropy(to: *u8, count: usize) -> i32
 extern "C" fn fileno(file: *u8) -> i32
-extern "C" fn dup(file: i32) -> i32
+extern "C" fn opendir(path: *u8) -> *u8
+extern "C" fn readdir(dir: *u8) -> *u8
+extern "C" fn closedir(dir: *u8) -> i32
 
 @cold
 fn __file_error() -> IoError { if __io_errno() == 17i32 { IoError.AlreadyExists } else { __io_error() } }
@@ -34,7 +36,7 @@ fn __io_fopen(path: Str, mode: Str) -> Result[*u8, IoError] {
 /// between systems, and the letters of `fopen` do not.
 fn __file_open(path: Str, how: u32) -> Result[File, IoError] {
     let stream = __io_fopen(path, if how == 0u32 { "rbe" } else if how == 1u32 { "w+be" } else if how == 2u32 { "r+be" } else { "abe" })?
-    let file = unsafe { dup(fileno(stream)) }
+    let file = __file_again(unsafe { fileno(stream) }, 0i32)
     let _ = unsafe { fclose(stream) }
     if file < 0i32 { Err(__file_error()) } else { Ok(File(handle: file.wrapping_to_usize(), pos: if how == 3u32 { !0u64 } else { 0u64 })) }
 }
@@ -56,10 +58,6 @@ fn __file_write(file: usize, from: *u8, count: usize, pos: u64) -> Result[usize,
 }
 
 fn __file_close(file: usize) { let _ = unsafe { close(file.wrapping_to_i32()) } }
-
-fn __file_stat(file: usize) -> Result[FileStat, IoError] { Err(IoError.Unsupported) }
-
-fn __stat(path: Str) -> Result[FileStat, IoError] { Err(IoError.Unsupported) }
 
 fn __exists(path: Str) -> bool {
     match __path_c(path) {
@@ -88,7 +86,43 @@ fn __rename(from: Str, to: Str) -> Result[(), IoError] {
     __file_check(unsafe { rename(old.as_ptr(), new.as_ptr()) })
 }
 
-fn __read_dir(path: Str) -> Result[List[DirEntry], IoError] { Err(IoError.Unsupported) }
+/// The bytes of a C string.
+fn __c_bytes(at: *u8) -> Slice[u8] {
+    var n = 0usize
+    while __ptr_read[u8](at, n) != 0u8 { n += 1usize }
+    __slice_from_raw[u8](at, n)
+}
+
+/// A link is no folder here, whatever it leads to: that could be a folder around it.
+fn __read_dir(path: Str) -> Result[List[DirEntry], IoError] {
+    let name = __path_c(path)?
+    let dir = unsafe { opendir(name.as_ptr()) }
+    if dir.is_null() { return Err(__file_error()) }
+    var all = List[DirEntry].new()
+    loop {
+        // At the end there is no error.
+        __io_set_errno(0i32)
+        let entry = unsafe { readdir(dir) }
+        if entry.is_null() { break }
+        let raw = __c_bytes(__ptr_offset[u8](entry, __entry_name()))
+        // Not the folder itself and the one above.
+        if raw == ".".as_bytes() || raw == "..".as_bytes() { continue }
+        var made = List[u8].with_capacity(raw.len())
+        made.extend_from_slice(raw)
+        let whole = String(buf: move made)
+        let is_dir = match __entry_is_dir(entry) {
+            Some(known) => known,
+            None => match __stat_with(Path.joined(path, whole.as_str()).as_str(), false) {
+                Ok(stat) => stat.is_dir,
+                Err(_) => false,
+            },
+        }
+        all.push(DirEntry(name: __io_arg(whole.as_str()), is_dir: is_dir))
+    }
+    let is_done = __io_errno() == 0i32
+    let _ = unsafe { closedir(dir) }
+    if is_done { Ok(all) } else { Err(IoError.Failed) }
+}
 
 // If `raw` is not UTF-8, with U+FFFD for each byte that is not ASCII.
 @cold fn __io_arg(raw: Str) -> String {

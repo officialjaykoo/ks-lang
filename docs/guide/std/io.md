@@ -75,7 +75,7 @@ File  // an open file, without a buffer: each call is one of the system. Closed 
     write_at(self, data: Slice[u8], pos: u64) -> Result[usize, IoError]  // as `write`, at byte `pos`
     stat(self) -> Result[FileStat, IoError]  // its size and its last change
 FileStat  // from `stat`, with the fields `size: u64`, `is_dir: bool` and `modified: DateTime`
-DirEntry  // from `read_dir`, with the fields `name: String`, without the folder, and `is_dir: bool`
+DirEntry  // from `read_dir`, with the fields `name: String`, without the folder, and `is_dir: bool` (false for a link on Linux)
 Path  // functions for paths, which are plain text; none asks the system
     joined(dir: Str, name: Str) -> String  // [A] `name` in the folder `dir`; `name` alone if it is a whole path
     parent(path: Str) -> Option[Str]  // the folder: `a` for `a/b`; `None` for `b` and `/`
@@ -89,7 +89,7 @@ Command  // a program to run. No shell reads the arguments. Not for `.bat` and `
     set_dir(inout self, dir: Str)  // [A] the folder it starts in
     set_env(inout self, name: Str, val: Str)  // [G] a variable, besides those of this program
     remove_env(inout self, name: Str)  // [G] without this variable
-Output  // from `run_output`, with the fields `code: i32`, and `out: Bytes` and `err: Bytes` for what it wrote to stdout and stderr
+Output  // from `run_output`, with the fields `code: i32` (128 and the number of the signal, if one ended it on Linux), and `out: Bytes` and `err: Bytes` for what it wrote to stdout and stderr
 DateTime  // a date and time in UTC, from `io.utc_now()`
     try_new(year: i64, month: i64, day: i64, hour: i64, minute: i64, second: i64) -> Option[DateTime]  // `None` if there is no such time
     try_parse(s: Str) -> Option[DateTime]  // from "2026-12-30T08:15:00Z", also with parts of a second or "+09:00", or "2026-12-30"

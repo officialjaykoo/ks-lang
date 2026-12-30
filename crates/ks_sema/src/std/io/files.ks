@@ -59,6 +59,7 @@ pub type FileStat {
 pub type DirEntry {
     /// Without the folder.
     pub name: String,
+    /// On Linux false for a link, whatever it leads to. `io.stat` follows it.
     pub is_dir: bool,
 }
 
