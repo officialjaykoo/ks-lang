@@ -4,17 +4,17 @@
 /// An `Io` for programs that wait for many things at once: a task that waits for the network, for
 /// the clock, for a channel or for other tasks leaves its thread to the others. Files, the standard
 /// input and the output still block the thread, for a short time as a rule.
-pub type IocpIo {
+pub type EventedIo {
     _tag: u8,
 }
 
-impl IocpIo {
-    pub fn new() -> IocpIo {
-        IocpIo(_tag: 0u8)
+impl EventedIo {
+    pub fn new() -> EventedIo {
+        EventedIo(_tag: 0u8)
     }
 }
 
-impl Io for IocpIo {
+impl Io for EventedIo {
     fn print(self, s: Str) { BlockingIo.new().print(s) }
     fn println(self, s: Str) { BlockingIo.new().println(s) }
     fn eprint(self, s: Str) { BlockingIo.new().eprint(s) }
@@ -44,12 +44,12 @@ impl Io for IocpIo {
     fn __wait_task(self, cell: usize) { __cell_wait_task(self, cell) }
     fn __patience(self) -> u32 { 2u32 }
 
-    fn tcp_listen(self, addr: SocketAddr, backlog: u32) -> Result[TcpListener, IoError] { __iocp_listen(addr, backlog) }
+    fn tcp_listen(self, addr: SocketAddr, backlog: u32) -> Result[TcpListener, IoError] { __evented_listen(addr, backlog) }
     fn tcp_local_addr(self, listener: TcpListener) -> Result[SocketAddr, IoError] { __net_local_addr(listener) }
-    fn tcp_accept(self, listener: TcpListener) -> Result[TcpStream, IoError] { __iocp_accept(listener) }
-    fn tcp_connect(self, addr: SocketAddr) -> Result[TcpStream, IoError] { __iocp_connect(addr) }
-    fn tcp_read(self, stream: TcpStream, buf: SliceMut[u8]) -> Result[usize, IoError] { __iocp_read(stream, buf) }
-    fn tcp_write(self, stream: TcpStream, data: Slice[u8]) -> Result[usize, IoError] { __iocp_write(stream, data) }
+    fn tcp_accept(self, listener: TcpListener) -> Result[TcpStream, IoError] { __evented_accept(listener) }
+    fn tcp_connect(self, addr: SocketAddr) -> Result[TcpStream, IoError] { __evented_connect(addr) }
+    fn tcp_read(self, stream: TcpStream, buf: SliceMut[u8]) -> Result[usize, IoError] { __evented_read(stream, buf) }
+    fn tcp_write(self, stream: TcpStream, data: Slice[u8]) -> Result[usize, IoError] { __evented_write(stream, data) }
     fn tcp_set_nodelay(self, stream: TcpStream, on: bool) -> Result[(), IoError] { __net_set_nodelay(stream, on) }
     fn tcp_set_read_timeout(self, stream: TcpStream, millis: u32) -> Result[(), IoError] { __net_set_read_timeout(stream, millis) }
     fn tcp_set_write_timeout(self, stream: TcpStream, millis: u32) -> Result[(), IoError] { __net_set_write_timeout(stream, millis) }

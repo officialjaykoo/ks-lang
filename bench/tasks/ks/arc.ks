@@ -1,6 +1,6 @@
 use std.sync.Ordering
 use std.time.Duration
-use std.io.IocpIo
+use std.io.EventedIo
 use std.sync.Arc
 use std.sync.AtomicI64
 // Tasks that clone and drop an `Arc`, with a wait now and then.
@@ -29,7 +29,7 @@ fn run[I: Io + Sync](io: I, is_shared: bool, clones: i64) -> i64 {
 }
 
 fn main() {
-    let io = IocpIo.new()
+    let io = EventedIo.new()
     let args = io.args()
     let sum = run(io, args[checked 1].as_str() == "shared", args[checked 2].try_parse_i64().unwrap())
     io.println(f"{sum}")

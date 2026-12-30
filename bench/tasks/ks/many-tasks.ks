@@ -1,6 +1,6 @@
 use std.sync.Ordering
 use std.time.Duration
-use std.io.IocpIo
+use std.io.EventedIo
 use std.sync.AtomicI64
 use std.task.Task
 // Many tasks.
@@ -35,7 +35,7 @@ fn sleep_all[I: Io + Sync](io: I, n: i64, times: i64, millis: u64) -> i64 {
 }
 
 fn main() {
-    let io = IocpIo.new()
+    let io = EventedIo.new()
     let args = io.args()
     let n = args[checked 2].try_parse_i64().unwrap()
     let kind = args[checked 1].as_str()

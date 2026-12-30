@@ -51,7 +51,7 @@ comptime let KNOWN: Array[Str, 371] = [
     "sqrt", "ptr_of", "cold_path", "compile_error", "par_set_threads", "par_num_threads", "thread_spawn", "args",
     "Bytes", "Deque", "as_str", "as_slice", "Iter", "iter", "next", "into_iter", "len", "__shield_open",
     "__slice_raw_ptr", "__slice_mut_raw_ptr", "__slice_len", "__slice_mut_len", "__ptr_read_at", "__ptr_offset_usize",
-    "add", "sub", "mul", "div", "rem", "bitand", "bitor", "bitxor", "not", "shl", "shr", "neg", "eq", "lt", "index", "value", "swap_remove", "filled", "new", "BlockingIo", "IocpIo", "from_utf8", "env",
+    "add", "sub", "mul", "div", "rem", "bitand", "bitor", "bitxor", "not", "shl", "shr", "neg", "eq", "lt", "index", "value", "swap_remove", "filled", "new", "BlockingIo", "EventedIo", "from_utf8", "env",
     "is_empty", "capacity", "reserve", "push", "pop", "set", "swap", "truncate", "clear", "with_capacity",
     "get", "has_key", "remove", "contains", "get_str", "has_key_str", "remove_str", "contains_str", "Map", "Set",
     "with_ref", "with_mut", "get_mut", "make_mut", "start", "spawn", "alloc", "alloc_id", "alloc_slice", "Region",
@@ -220,7 +220,7 @@ pub comptime let SWAP_REMOVE: u32 = 202
 pub comptime let FILLED: u32 = 203
 pub comptime let NEW: u32 = 204
 pub comptime let BLOCKING_IO: u32 = 205
-pub comptime let IOCP_IO: u32 = 206
+pub comptime let EVENTED_IO: u32 = 206
 pub comptime let FROM_UTF8: u32 = 207
 pub comptime let ENV: u32 = 208
 // With `len`, from `is_empty` to `with_capacity` are the methods that a `List` of a `@soa` type has.

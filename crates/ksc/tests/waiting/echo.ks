@@ -1,5 +1,5 @@
 use std.sync.Ordering
-use std.io.IocpIo
+use std.io.EventedIo
 use std.net.SocketAddr
 use std.net.TcpStream
 use std.sync.AtomicI64
@@ -64,7 +64,7 @@ fn both[I: Io + Sync](io: I) -> Result[u64, IoError] {
     Ok(sum.load(Ordering.Relaxed))
 }
 fn main() {
-    let io = IocpIo.new()
+    let io = EventedIo.new()
     match both(io) {
         Ok(n) => io.println(f"sum {n}"),
         Err(e) => io.println("failed"),

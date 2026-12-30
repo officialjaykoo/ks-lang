@@ -1,4 +1,4 @@
-use std.io.IocpIo
+use std.io.EventedIo
 use std.sync.AtomicI64
 use std.sync.Ordering
 use std.time.Duration
@@ -179,4 +179,4 @@ fn test[I: Io + Sync](io: I) {
     }
 }
 
-fn main() { test(IocpIo.new()) }
+fn main() { test(EventedIo.new()) }

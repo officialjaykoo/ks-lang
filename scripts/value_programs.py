@@ -17,7 +17,7 @@ MOST_STEPS = 60_000
 MOST_WORDS = 60
 NAMES = 'abcdefghij'
 
-HEAD = '''use std.io.IocpIo
+HEAD = '''use std.io.EventedIo
 use std.time.Duration
 extern "C" fn fz_new(n: i64) -> i64
 extern "C" fn fz_use(id: i64, n: i64)
@@ -1192,7 +1192,7 @@ class Text:
         lists = [self.list_fn(t, n, name) for (t, n), name in self.lists.items()]
         roots = ''.join(f'    h = 0\n    root{i}(io, &h)\n    unsafe {{ fz_out(h) }}\n' for i in range(len(self.p.roots)))
         blocks = '(alloc_count() - dealloc_count()).wrapping_to_i64()'
-        main = f'fn main() {{\n    let io = IocpIo.new()\n    let before = {blocks}\n    var h = 0\n{roots}    unsafe {{ fz_end({blocks} - before) }}\n}}\n'
+        main = f'fn main() {{\n    let io = EventedIo.new()\n    let before = {blocks}\n    var h = 0\n{roots}    unsafe {{ fz_end({blocks} - before) }}\n}}\n'
         return '\n'.join([HEAD, *(self.declaration(self.types.decls[n]) for n in self.used), *digests, *lists, *fns, main])
 
 

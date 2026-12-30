@@ -210,7 +210,7 @@ impl Condvar {
         __wake_all(p)
     }
 
-    /// `wait` with `io`: a task that waits with an `IocpIo` leaves its thread to the others. No other lock may
+    /// `wait` with `io`: a task that waits with an `EventedIo` leaves its thread to the others. No other lock may
     /// be held. Only this one can be canceled, and then the lock is held again too.
     pub fn wait_on[T](self, io: Io, inout guard: MutexGuard[T]) -> Result[(), IoError] {
         io.check_canceled()?

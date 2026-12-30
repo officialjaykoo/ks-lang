@@ -1,6 +1,6 @@
 use std.sync.Ordering
 use std.time.Duration
-use std.io.IocpIo
+use std.io.EventedIo
 use std.sync.AtomicI64
 // Tasks with short sleeps of all lengths, among others that keep the workers busy.
 fn work(n: i64) -> i64 {
@@ -30,7 +30,7 @@ fn sleeps[I: Io + Sync](io: I, n: i64) -> (i64, i64) {
 }
 
 fn main() {
-    let io = IocpIo.new()
+    let io = EventedIo.new()
     for n in [1, 3, 40, 400][..] {
         let (ended, early) = sleeps(io, n)
         io.println(f"{ended} {early}")

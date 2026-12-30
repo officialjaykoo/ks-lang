@@ -1,5 +1,5 @@
 // What a function does to its parameters, for its callers.
-use std.io.IocpIo
+use std.io.EventedIo
 use std.time.Duration
 use std.sync.AtomicI64
 use std.sync.Ordering
@@ -21,7 +21,7 @@ fn group[I: Io + Sync](io: I, out: AtomicI64) {
 fn outer[I: Io + Sync](io: I, out: AtomicI64) { group(io, out) }
 fn quiet(out: AtomicI64) { task_group g { for _ in 0..3 { g.start(fn() { let _ = out.fetch_add(100, Ordering.SeqCst) }) } } }
 fn main() {
-    let io = IocpIo.new()
+    let io = EventedIo.new()
     let out = AtomicI64.new(0)
     outer(io, out)
     quiet(out)

@@ -1,4 +1,4 @@
-// The network for `IocpIo`, whose waits leave the thread to other tasks. The system tells the
+// The network for `EventedIo`, whose waits leave the thread to other tasks. The system tells the
 // completion port of the scheduler (`std/core/tasks.ks`) when an operation is done.
 //
 // Each operation lies in the frame of the task that waits for it, together with the buffer for as long
@@ -102,7 +102,7 @@ fn __iocp_wait_until(s: usize, socket: usize, op: usize, when: usize) {
 }
 
 /// An error if the task is canceled: then it begins nothing.
-fn __iocp_check() -> Result[(), IoError] {
+fn __evented_check() -> Result[(), IoError] {
     if __canceled_here() { Err(IoError.Canceled) } else { Ok(()) }
 }
 
@@ -110,8 +110,8 @@ fn __iocp_op(t: usize) -> Array[usize, 7] {
     [0usize, 0usize, 0usize, 0usize, t, 0usize, 0usize]
 }
 
-fn __iocp_read(stream: TcpStream, buf: SliceMut[u8]) -> Result[usize, IoError] {
-    if __cancels() { __iocp_check()? }
+fn __evented_read(stream: TcpStream, buf: SliceMut[u8]) -> Result[usize, IoError] {
+    if __cancels() { __evented_check()? }
     if !stream.evented {
         __iocp_join_late(stream.socket)
     }
@@ -123,8 +123,8 @@ fn __iocp_read(stream: TcpStream, buf: SliceMut[u8]) -> Result[usize, IoError] {
     __iocp_wait(stream.socket, at, status, 0x1006i32)
 }
 
-fn __iocp_write(stream: TcpStream, data: Slice[u8]) -> Result[usize, IoError] {
-    if __cancels() { __iocp_check()? }
+fn __evented_write(stream: TcpStream, data: Slice[u8]) -> Result[usize, IoError] {
+    if __cancels() { __evented_check()? }
     if !stream.evented {
         __iocp_join_late(stream.socket)
     }
@@ -158,8 +158,8 @@ fn __iocp_update(socket: usize, name: i32, other: usize) -> Result[(), IoError] 
     __net_check(unsafe { setsockopt(socket, 0xFFFFi32, name, ptr_of(&val).cast[u8](), len) })
 }
 
-fn __iocp_accept(listener: TcpListener) -> Result[TcpStream, IoError] {
-    if __cancels() { __iocp_check()? }
+fn __evented_accept(listener: TcpListener) -> Result[TcpStream, IoError] {
+    if __cancels() { __evented_check()? }
     if !listener.evented {
         __iocp_join_late(listener.socket)
     }
@@ -177,8 +177,8 @@ fn __iocp_accept(listener: TcpListener) -> Result[TcpStream, IoError] {
     Ok(stream)
 }
 
-fn __iocp_connect(addr: SocketAddr) -> Result[TcpStream, IoError] {
-    if __cancels() { __iocp_check()? }
+fn __evented_connect(addr: SocketAddr) -> Result[TcpStream, IoError] {
+    if __cancels() { __evented_check()? }
     let stream = TcpStream(socket: __net_socket()?, evented: true)
     let call = __iocp_call(__sched_state() + 512usize, stream.socket, [0x4660_DDF3_25A2_07B9u64, 0x3E06_748C_E576_E98Eu64])?
     __iocp_join(stream.socket)?
@@ -194,7 +194,7 @@ fn __iocp_connect(addr: SocketAddr) -> Result[TcpStream, IoError] {
     Ok(stream)
 }
 
-fn __iocp_listen(addr: SocketAddr, backlog: u32) -> Result[TcpListener, IoError] {
+fn __evented_listen(addr: SocketAddr, backlog: u32) -> Result[TcpListener, IoError] {
     var listener = __net_listen(addr, backlog)?
     __iocp_join(listener.socket)?
     listener.evented = true

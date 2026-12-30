@@ -1,7 +1,7 @@
 use std.net.TcpStream
 use std.sync.Ordering
 use std.time.Duration
-use std.io.IocpIo
+use std.io.EventedIo
 use std.net.SocketAddr
 use std.sync.AtomicI64
 fn quiet(io: Io, addr: SocketAddr) -> Result[u64, IoError] {
@@ -48,6 +48,6 @@ fn test[I: Io + Sync](io: I) -> Result[(), IoError] {
     Ok(())
 }
 fn main() {
-    let io = IocpIo.new()
+    let io = EventedIo.new()
     let _ = test(io)
 }

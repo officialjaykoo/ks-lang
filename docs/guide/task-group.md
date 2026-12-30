@@ -48,11 +48,11 @@ fn main() {
 
 ## Tasks that wait
 
-With `IocpIo`, a task that waits for the network, for `io.sleep`, for another task or for the end of a group gives its thread to other tasks, so thousands of them can wait at once. The code is the same as for `BlockingIo`: whatever takes `io: Io` may wait. To share `io` with tasks, ask for `Sync` too.
+With `EventedIo`, a task that waits for the network, for `io.sleep`, for another task or for the end of a group gives its thread to other tasks, so thousands of them can wait at once. The code is the same as for `BlockingIo`: whatever takes `io: Io` may wait. To share `io` with tasks, ask for `Sync` too.
 
 ```ks
 
-use std.io.IocpIo
+use std.io.EventedIo
 use std.time.Duration
 fn nap_all[I: Io + Sync](io: I) {
     task_group g {
@@ -63,7 +63,7 @@ fn nap_all[I: Io + Sync](io: I) {
 }
 
 fn main() {
-    let io = IocpIo.new()
+    let io = EventedIo.new()
     let start = io.now()
     nap_all(io)
     assert(io.now().since(start) < Duration.from_secs(4u64))

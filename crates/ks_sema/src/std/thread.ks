@@ -17,7 +17,7 @@ impl[T] JoinHandle[T] {
         self.__end()
     }
 
-    /// The same with `io`: a task that waits with an `IocpIo` leaves its thread to the others.
+    /// The same with `io`: a task that waits with an `EventedIo` leaves its thread to the others.
     pub fn join_on(move self, io: Io) -> T {
         __cell_wait(io, self.cell)
         self.__end()

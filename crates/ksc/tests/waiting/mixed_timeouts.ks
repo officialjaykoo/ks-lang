@@ -1,9 +1,9 @@
 use std.time.Duration
-use std.io.IocpIo
+use std.io.EventedIo
 use std.net.SocketAddr
 use std.net.TcpListener
 use std.time.Instant
-// The limits are set with `BlockingIo` only, and the waits are those of `IocpIo`.
+// The limits are set with `BlockingIo` only, and the waits are those of `EventedIo`.
 fn on_time[I: Io](io: I, start: Instant) -> bool {
     let n = io.now().since(start).as_millis()
     n >= 39u64 && n < 1000u64
@@ -63,7 +63,7 @@ fn test[I: Io + Sync, B: Io + Sync](io: I, b: B, what: i64) -> Result[(), IoErro
     Ok(())
 }
 fn main() {
-    let io = IocpIo.new()
+    let io = EventedIo.new()
     let b = BlockingIo.new()
     for what in 0..3 {
         let _ = test(io, b, what)

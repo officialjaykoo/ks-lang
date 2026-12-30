@@ -1,4 +1,4 @@
-//! `IocpIo`: functions and tasks that wait without a thread. `tests/waiting` has the programs that run,
+//! `EventedIo`: functions and tasks that wait without a thread. `tests/waiting` has the programs that run,
 //! each with many schedules: `KS_RANDOM_SCHEDULE` moves tasks to other queues and wakes them for nothing.
 
 use std::path::{Path, PathBuf};
@@ -52,7 +52,7 @@ fn runs(name: &str, seeds: usize, expected: &str) {
 
 /// The program with `BlockingIo`. With one thread, tasks that need each other to go on would stop.
 fn runs_blocking(name: &str, seeds: usize, threads: &[usize], expected: &str) {
-    let text = text(name).replace("\r\n", "\n").replace("use std.io.IocpIo\n", "").replace("IocpIo.new()", "BlockingIo.new()");
+    let text = text(name).replace("\r\n", "\n").replace("use std.io.EventedIo\n", "").replace("EventedIo.new()", "BlockingIo.new()");
     runs_with(&format!("{name}_blocking"), &text, seeds, threads, expected);
 }
 
@@ -68,7 +68,7 @@ fn runs_with(name: &str, text: &str, seeds: usize, threads: &[usize], expected: 
 }
 
 /// What the programs of `fails` use of std.
-const USES: &str = "use std.io.IocpIo
+const USES: &str = "use std.io.EventedIo
 use std.rc.Rc
 use std.sync.Condvar
 use std.sync.Mutex
@@ -168,7 +168,7 @@ fn a_canceled_read_ends_after_the_system_is_done_with_its_buffer() {
 
 #[test]
 fn a_task_without_a_result_has_no_handle() {
-    let body = "fn main() {\n    let io = IocpIo.new()\n    task_group g {\n        let t = g.start(fn() { let _ = io.sleep(Duration.from_millis(1u64)) })\n        t.cancel()\n    }\n}\n";
+    let body = "fn main() {\n    let io = EventedIo.new()\n    task_group g {\n        let t = g.start(fn() { let _ = io.sleep(Duration.from_millis(1u64)) })\n        t.cancel()\n    }\n}\n";
     fails("no_handle", body, "E0004", "let the closure that `g.start` gets return a value");
 }
 
@@ -197,39 +197,39 @@ fn a_limit_of_blocking_io_holds_for_tasks() {
 fn what_cannot_wait_is_an_error() {
     fails(
         "recursion",
-        "fn a(io: Io, n: i64) {\n    let _ = io.sleep(Duration.from_millis(1u64))\n    b(io, n)\n}\nfn b(io: Io, n: i64) { if n > 0 { a(io, n - 1) } }\nfn main() { a(IocpIo.new(), 3) }\n",
+        "fn a(io: Io, n: i64) {\n    let _ = io.sleep(Duration.from_millis(1u64))\n    b(io, n)\n}\nfn b(io: Io, n: i64) { if n > 0 { a(io, n - 1) } }\nfn main() { a(EventedIo.new(), 3) }\n",
         "E0058",
         "calls itself and may wait",
     );
     fails(
         "par_for",
-        "fn main() {\n    let io = IocpIo.new()\n    par for i in 0..10 { let _ = io.sleep(Duration.from_millis(1u64)) }\n}\n",
+        "fn main() {\n    let io = EventedIo.new()\n    par for i in 0..10 { let _ = io.sleep(Duration.from_millis(1u64)) }\n}\n",
         "E0059",
         "the body of a `par for`",
     );
     fails(
         "boxed",
-        "fn main() {\n    let f: Box[fn(IocpIo) -> ()] = Box.new(fn(io: IocpIo) { let _ = io.sleep(Duration.from_millis(1u64)) })\n    f(IocpIo.new())\n}\n",
+        "fn main() {\n    let f: Box[fn(EventedIo) -> ()] = Box.new(fn(io: EventedIo) { let _ = io.sleep(Duration.from_millis(1u64)) })\n    f(EventedIo.new())\n}\n",
         "E0059",
         "a `Box[fn]`",
     );
     fails(
         "lock_in_option",
-        "fn main() {\n    let io = IocpIo.new()\n    let mu = Mutex[i64].new(1)\n    let o = mu.try_lock()\n    task_group g { g.start(fn() { let _ = io.sleep(Duration.from_millis(1u64)) }) }\n    io.println(f\"{o.is_some()}\")\n}\n",
+        "fn main() {\n    let io = EventedIo.new()\n    let mu = Mutex[i64].new(1)\n    let o = mu.try_lock()\n    task_group g { g.start(fn() { let _ = io.sleep(Duration.from_millis(1u64)) }) }\n    io.println(f\"{o.is_some()}\")\n}\n",
         "E0043",
         "at the end of a `task_group`",
     );
     fails(
         "not_in_main",
-        "fn f() { let _ = IocpIo.new().sleep(Duration.from_millis(1u64)) }\nfn main() { f() }\n",
+        "fn f() { let _ = EventedIo.new().sleep(Duration.from_millis(1u64)) }\nfn main() { f() }\n",
         "E0042",
-        "`IocpIo.new()` is only allowed in `main`",
+        "`EventedIo.new()` is only allowed in `main`",
     );
 }
 
 #[test]
 fn what_blocks_the_thread_of_tasks_is_an_error() {
-    let with = |body: &str| format!("fn main() {{\n    let io = IocpIo.new()\n    let _ = io.sleep(Duration.from_millis(1u64))\n{body}\n}}\n");
+    let with = |body: &str| format!("fn main() {{\n    let io = EventedIo.new()\n    let _ = io.sleep(Duration.from_millis(1u64))\n{body}\n}}\n");
     fails("recv", &with("    let (tx, rx) = channel[i64](1usize)\n    let _ = rx.recv()"), "E0060", "`Receiver.recv` blocks the thread");
     fails("join", &with("    let h = thread_spawn(fn() { 5 })\n    let _ = h.join()"), "E0060", "`JoinHandle.join` blocks the thread");
     let below = "fn get(rx: Receiver[i64]) -> bool { rx.recv().is_ok() }\n".to_string();
@@ -245,7 +245,7 @@ fn what_blocks_the_thread_of_tasks_is_an_error() {
 #[test]
 fn threads_are_joined_before_the_end_of_their_handles() {
     runs("joined_threads", 6, "5 6 108 7 9 0\n");
-    let start = "fn main() {\n    let io = IocpIo.new()\n    let _ = io.sleep(Duration.from_millis(1u64))\n";
+    let start = "fn main() {\n    let io = EventedIo.new()\n    let _ = io.sleep(Duration.from_millis(1u64))\n";
     let list = "    var hs = List[JoinHandle[i64]].new()\n    hs.push(thread_spawn(fn() { 5 }))\n";
     for (name, body, says) in [
         ("forgotten", "    let h = thread_spawn(fn() { 5 })", "the end of `h`"),

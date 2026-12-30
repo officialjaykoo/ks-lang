@@ -1,7 +1,7 @@
 // Usage: http [port] [workers]. Port 0 lets the system choose. Without `workers` each connection is a
-// task on an `IocpIo`; with it, that many threads serve one connection each.
+// task on an `EventedIo`; with it, that many threads serve one connection each.
 
-use std.io.IocpIo
+use std.io.EventedIo
 use std.net.SocketAddr
 use std.thread.thread_spawn
 use http
@@ -39,7 +39,7 @@ fn main() {
     let line = f"listening on {addr}".to_string()
     io.println(line.as_str())
     io.flush()
-    let tasks = IocpIo.new()
+    let tasks = EventedIo.new()
     if workers > 0usize {
         // It blocks its thread, which `main` may not: that one is for tasks.
         thread_spawn(fn[move io, move listener, move workers]() {

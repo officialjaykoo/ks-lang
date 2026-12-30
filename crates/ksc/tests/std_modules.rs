@@ -116,7 +116,7 @@ fn names_of_the_program_come_first() {
     compiles("module_name", &[("main.ks", module), ("time.ks", other)]);
     let local = "use std.io\nuse std.time\nfn say(io: Io, time: time.Duration) {\n    \
                  let f = fn() -> u64 { time.as_millis() }\n    if f() != time.as_millis() { io.println(\"no\") }\n}\n\
-                 @test\nfn t() { say(io.IocpIo.new(), time.Duration.from_millis(3u64)) }\n";
+                 @test\nfn t() { say(io.EventedIo.new(), time.Duration.from_millis(3u64)) }\n";
     let out = ksc(&["check"], &program("local", &[("main.ks", &local.replace("@test\nfn t()", "fn main()"))]));
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
 }

@@ -1,4 +1,4 @@
-use std.io.IocpIo
+use std.io.EventedIo
 use std.thread.JoinHandle
 use std.thread.thread_spawn
 // Threads that are joined on every way, so that no end of a value has to wait for one.
@@ -31,7 +31,7 @@ fn maybe(io: Io, move h: Option[JoinHandle[i64]]) -> i64 {
 }
 
 fn main() {
-    let io = IocpIo.new()
+    let io = EventedIo.new()
     // A thread of its own may block as it likes.
     thread_spawn(fn() { let h = thread_spawn(fn() { 5 }) }).join_on(io)
     let some = maybe(io, Some(thread_spawn(fn() { 9 })))

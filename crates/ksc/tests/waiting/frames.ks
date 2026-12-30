@@ -1,5 +1,5 @@
 use std.sync.Ordering
-use std.io.IocpIo
+use std.io.EventedIo
 use std.sync.Arc
 use std.sync.AtomicI64
 use std.sync.Mutex
@@ -68,7 +68,7 @@ fn chain(io: Io) -> Result[i64, IoError] {
 }
 
 fn main() {
-    let io = IocpIo.new()
+    let io = EventedIo.new()
     println_all(io)
 }
 

@@ -1,5 +1,5 @@
 // A cancel that meets the end of the wait: a wait has either its result or `Canceled`, and nothing is lost.
-use std.io.IocpIo
+use std.io.EventedIo
 use std.sync.AtomicI64
 use std.sync.Ordering
 use std.sync.Receiver
@@ -130,4 +130,4 @@ fn test[I: Io + Sync](io: I) {
     io.println("ok")
 }
 
-fn main() { test(IocpIo.new()) }
+fn main() { test(EventedIo.new()) }

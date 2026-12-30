@@ -1,4 +1,4 @@
-use std.io.IocpIo
+use std.io.EventedIo
 use std.task.Task
 use std.time.Duration
 fn label(i: i64) -> String { f"task {i}".to_string() }
@@ -52,7 +52,7 @@ fn slow[I: Io + Sync](io: I) -> i64 {
 fn main() {
     let l = alloc_count() - dealloc_count()
     results(BlockingIo.new())
-    results(IocpIo.new())
-    BlockingIo.new().println(f"{fib(BlockingIo.new(), 24)} {slow(BlockingIo.new())} {slow(IocpIo.new())}")
+    results(EventedIo.new())
+    BlockingIo.new().println(f"{fib(BlockingIo.new(), 24)} {slow(BlockingIo.new())} {slow(EventedIo.new())}")
     BlockingIo.new().println(f"{alloc_count() - dealloc_count() - l}")
 }

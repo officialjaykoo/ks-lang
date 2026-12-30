@@ -1,6 +1,6 @@
 // Canceling while the system works on a socket. It may still write to the buffer of a read until it says that it
 // is done, so the read must not end before.
-use std.io.IocpIo
+use std.io.EventedIo
 use std.net.SocketAddr
 use std.net.TcpListener
 use std.net.TcpStream
@@ -136,7 +136,7 @@ fn test[I: Io + Sync](io: I) -> Result[(), IoError] {
 }
 
 fn main() {
-    let io = IocpIo.new()
+    let io = EventedIo.new()
     match test(io) {
         Ok(_) => {}
         Err(_) => io.println("error"),

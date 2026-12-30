@@ -640,7 +640,7 @@ impl[T] Sender[T] {
         __channel_list_send[T](self.shared.__value(), move val)
     }
 
-    /// `send` with `io`: a task that waits with an `IocpIo` leaves its thread to the others.
+    /// `send` with `io`: a task that waits with an `EventedIo` leaves its thread to the others.
     /// Only this one can be canceled.
     pub fn send_on(self, io: Io, move val: T) -> Result[(), SendError] {
         if self.shared.__value().ring.cap > 0usize {
@@ -698,7 +698,7 @@ impl[T] Receiver[T] {
         __channel_list_recv[T](BlockingIo.new(), false, self.shared.__value())
     }
 
-    /// `recv` with `io`: a task that waits with an `IocpIo` leaves its thread to the others.
+    /// `recv` with `io`: a task that waits with an `EventedIo` leaves its thread to the others.
     /// Only this one can be canceled.
     pub fn recv_on(self, io: Io) -> Result[T, RecvError] {
         var at = 0usize

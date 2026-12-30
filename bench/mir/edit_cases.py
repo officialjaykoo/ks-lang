@@ -111,7 +111,7 @@ fn main() {
 }
 """, [('{ n + 1 }', '{ ' + 'n * 3 ^ n / 5 + ' * 40 + 'n }'), ('{ ' + 'n * 3 ^ n / 5 + ' * 40 + 'n }', '{ n + 2 }')]),
     # A function starts to wait, and with it all that call it. Then it calls itself, and waits where it must not.
-    'waits': ("""use std.io.IocpIo
+    'waits': ("""use std.io.EventedIo
 use std.sync.Mutex
 use std.time.Duration
 fn nap(io: Io) { let _ = io.args() }
@@ -124,7 +124,7 @@ fn locked(io: Io, all: Mutex[i64]) -> i64 {
     more(io, 2)
 }
 fn main() {
-    let io = IocpIo.new()
+    let io = EventedIo.new()
     let all = Mutex.new(3)
     let _ = more(io, 1)
     let _ = locked(io, all)
@@ -209,12 +209,12 @@ fn main() { let _ = add(List[i64].filled(1, 1)) }
 """, [('if i < xs.len() { xs[i] } else { 0 }', 'xs[i]'), ('fn add', '\n\nfn add'), ('at(xs, 2) }', 'at(xs, "2") }'), ('{ xs[i] }', '{ xs[i + 1] }'), ('at(xs, "2") }', 'at(xs, 2) }'), ('{ xs[i + 1] }', '{ xs[checked i] }'), ('fn at(', 'fn att('),
          ('fn att(', 'fn at('), ('-> i64 { xs[checked i] }', '-> Missing { xs[checked i] }'), ('-> Missing { xs[checked i] }', '-> i64 { xs[checked i] + xs[checked 0] }')]),
     # What ends a group early: `__uses_cancel` in std.
-    'cancels': ("""use std.io.IocpIo
+    'cancels': ("""use std.io.EventedIo
 use std.time.Duration
 fn nap(io: Io) { let _ = io.sleep(Duration.from_millis(1u64)) }
 fn many[I: Io + Sync](io: I) { task_group g { for _ in 0..2 { g.start(fn() { nap(io) }) } } }
 fn main() {
-    let io = IocpIo.new()
+    let io = EventedIo.new()
     many(io)
 }
 """, [('nap(io) }) } }', 'nap(io) }) }\n    g.cancel_all() }'), ('\n    g.cancel_all() }', ' }'), ('for _ in 0..2', 'for _ in 0..3')]),

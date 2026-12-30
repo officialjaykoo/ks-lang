@@ -1,6 +1,6 @@
 use std.sync.Ordering
 use std.time.Duration
-use std.io.IocpIo
+use std.io.EventedIo
 use std.sync.AtomicI64
 // The body of a group waits between the starts of tasks that never wait, so the function goes on in
 // another worker before the group ends.
@@ -23,4 +23,4 @@ fn all[I: Io + Sync](io: I) {
     }
     io.println(f"{sum.load(Ordering.Relaxed)}")
 }
-fn main() { all(IocpIo.new()) }
+fn main() { all(EventedIo.new()) }

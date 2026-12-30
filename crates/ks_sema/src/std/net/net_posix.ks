@@ -132,7 +132,7 @@ fn __net_set_nodelay(stream: TcpStream, on: bool) -> Result[(), IoError] {
     __net_check(unsafe { setsockopt(stream.socket.wrapping_to_i32(), 6i32, 1i32, ptr_of(&raw).cast[u8](), 4u32) })
 }
 
-/// The system keeps the limit, but only for calls that block. `IocpIo` asks for it before a wait once
+/// The system keeps the limit, but only for calls that block. `EventedIo` asks for it before a wait once
 /// this has noted that there is one, whichever `Io` set it. That does not start the scheduler.
 fn __net_set_timeout(stream: TcpStream, name: i32, millis: u32) -> Result[(), IoError] {
     if millis != 0u32 {

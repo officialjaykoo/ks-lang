@@ -1,4 +1,4 @@
-// The network for `IocpIo` on every system but Windows, whose waits leave the thread to other tasks. After
+// The network for `EventedIo` on every system but Windows, whose waits leave the thread to other tasks. After
 // Tokio and Go: a call is tried first, and only if it would block, the task waits until the port of the
 // scheduler (`std/core/tasks_linux.ks`) says that the socket is ready, and tries again. So nothing is under
 // way while a task waits: it can give up at once, after a timeout or if it is canceled.
@@ -162,7 +162,7 @@ fn __ready_deadline(socket: usize, limit: i32) -> usize {
 }
 
 /// An error if the task is canceled: then it begins nothing.
-fn __iocp_check() -> Result[(), IoError] {
+fn __evented_check() -> Result[(), IoError] {
     if __canceled_here() { Err(IoError.Canceled) } else { Ok(()) }
 }
 
@@ -172,8 +172,8 @@ fn __ready_must_wait() -> Result[bool, IoError] {
     if __net_would_wait(code) { Ok(true) } else if code == 4i32 { Ok(false) } else { Err(__net_error_of(code)) }
 }
 
-fn __iocp_read(stream: TcpStream, buf: SliceMut[u8]) -> Result[usize, IoError] {
-    if __cancels() { __iocp_check()? }
+fn __evented_read(stream: TcpStream, buf: SliceMut[u8]) -> Result[usize, IoError] {
+    if __cancels() { __evented_check()? }
     if !stream.evented { __ready_join_late(stream.socket)? }
     let cell = __ready_cell(stream.socket)
     var when = 0usize
@@ -196,8 +196,8 @@ fn __iocp_read(stream: TcpStream, buf: SliceMut[u8]) -> Result[usize, IoError] {
     }
 }
 
-fn __iocp_write(stream: TcpStream, data: Slice[u8]) -> Result[usize, IoError] {
-    if __cancels() { __iocp_check()? }
+fn __evented_write(stream: TcpStream, data: Slice[u8]) -> Result[usize, IoError] {
+    if __cancels() { __evented_check()? }
     if !stream.evented { __ready_join_late(stream.socket)? }
     let cell = __ready_cell(stream.socket)
     var when = 0usize
@@ -213,8 +213,8 @@ fn __iocp_write(stream: TcpStream, data: Slice[u8]) -> Result[usize, IoError] {
     }
 }
 
-fn __iocp_accept(listener: TcpListener) -> Result[TcpStream, IoError] {
-    if __cancels() { __iocp_check()? }
+fn __evented_accept(listener: TcpListener) -> Result[TcpStream, IoError] {
+    if __cancels() { __evented_check()? }
     if !listener.evented {
         __ready_join_late(listener.socket)?
         // `F_SETFL`: a listener has no other flags.
@@ -234,8 +234,8 @@ fn __iocp_accept(listener: TcpListener) -> Result[TcpStream, IoError] {
     }
 }
 
-fn __iocp_connect(addr: SocketAddr) -> Result[TcpStream, IoError] {
-    if __cancels() { __iocp_check()? }
+fn __evented_connect(addr: SocketAddr) -> Result[TcpStream, IoError] {
+    if __cancels() { __evented_check()? }
     let stream = TcpStream(socket: __net_socket(true)?, evented: true)
     var raw: Array[u64, 2] = [addr.to_raw(), 0u64]
     if unsafe { connect(stream.socket.wrapping_to_i32(), ptr_of(&raw).cast[u8](), 16u32) } != 0i32 {
@@ -258,7 +258,7 @@ fn __iocp_connect(addr: SocketAddr) -> Result[TcpStream, IoError] {
     Ok(stream)
 }
 
-fn __iocp_listen(addr: SocketAddr, backlog: u32) -> Result[TcpListener, IoError] {
+fn __evented_listen(addr: SocketAddr, backlog: u32) -> Result[TcpListener, IoError] {
     let listener = __net_listen_as(addr, backlog, true)?
     __ready_join(listener.socket)?
     Ok(listener)

@@ -1,5 +1,5 @@
 // Every wait here would last for ever, or longer than the test may, if canceling did not end it.
-use std.io.IocpIo
+use std.io.EventedIo
 use std.sync.AtomicI64
 use std.sync.Condvar
 use std.sync.Mutex
@@ -120,4 +120,4 @@ fn keeps[I: Io + Sync](io: I) -> i64 {
 
 fn test[I: Io + Sync](io: I) { io.println(f"{waits(io)} {keeps(io)}") }
 
-fn main() { test(IocpIo.new()) }
+fn main() { test(EventedIo.new()) }

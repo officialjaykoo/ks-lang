@@ -1,12 +1,12 @@
 # Input and output
 
-`Io` is what a function takes, `BlockingIo` or `IocpIo` what `main` makes (tasks that wait: [task-group](../task-group.md)). Which one to use: [stdin](../stdin.md), [output](../output.md).
+`Io` is what a function takes, `BlockingIo` or `EventedIo` what `main` makes (tasks that wait: [task-group](../task-group.md)). Which one to use: [stdin](../stdin.md), [output](../output.md).
 
 ```text
 BlockingIo  // the real input and output
     new() -> BlockingIo  // only in `main` and `@test`
-IocpIo  // waits for the network, the clock and other tasks without a thread
-    new() -> IocpIo  // only in `main` and `@test`
+EventedIo  // waits for the network, the clock and other tasks without a thread
+    new() -> EventedIo  // only in `main` and `@test`
     is Io
 trait Io  // stdin, stdout, files, TCP: the methods of `io`
     print(self, s: Str)  // to stdout; also takes f"..."

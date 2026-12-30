@@ -98,7 +98,7 @@ fn __net_set_nodelay(stream: TcpStream, on: bool) -> Result[(), IoError] {
     __net_set_option(stream, 6i32, 1i32, if on { 1u32 } else { 0u32 })
 }
 
-/// The system keeps the limit, but only for calls that block. `IocpIo` asks for it before a wait once
+/// The system keeps the limit, but only for calls that block. `EventedIo` asks for it before a wait once
 /// this has noted that there is one, whichever `Io` set it. That does not start the scheduler.
 fn __net_set_timeout(stream: TcpStream, name: i32, millis: u32) -> Result[(), IoError] {
     if millis != 0u32 {

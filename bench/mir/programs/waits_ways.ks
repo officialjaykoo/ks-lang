@@ -1,5 +1,5 @@
 // Functions that wait in many places: what they still need has to be there afterwards.
-use std.io.IocpIo
+use std.io.EventedIo
 use std.sync.channel
 use std.thread.JoinHandle
 use std.thread.thread_spawn
@@ -107,7 +107,7 @@ fn joined(io: Io) -> i64 {
     for h in hs.into_iter() { sum += h.join_on(io) }
     sum
 }
-fn received(io: IocpIo) -> i64 {
+fn received(io: EventedIo) -> i64 {
     let (tx, rx) = channel[i64](1usize)
     var sum = 0
     task_group g {
@@ -122,7 +122,7 @@ fn numbers() -> List[i64] {
     xs
 }
 fn main() {
-    let io = IocpIo.new()
+    let io = EventedIo.new()
     line(in_loop(io, numbers()))
     line(across_drops(io, true))
     line(across_drops(io, false))

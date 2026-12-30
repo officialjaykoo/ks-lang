@@ -183,7 +183,7 @@ fn main() {
 - **SIMD vector types:** portable `Simd[T, N]` and `Mask[T, N]` value types (implemented in Stage 4.0 step 8a; see §14).
 - **Strings:** `String` (owned), `Str` (second-class view), `Bytes` (unvalidated data), `Format` (non-allocating format value); see §10.
 - **Function types:** `fn(i32) -> i32`; escaping closures are `Box[fn(i32) -> i32]`; see §11.
-- **Concurrency & Async:** OS-thread sync (`JoinHandle[T]`, `ThreadScope`, `TaskGroup`, `Mutex[T]`, `RwLock[T]`, `Condvar`, `Atomic*`, `Ordering`, and MPMC `Sender[T]` / `Receiver[T]` via `channel[T](cap)`); `Io` (trait), `BlockingIo`, `IocpIo`, `IoError`, `Task[T]`, `Duration`, `Instant`; see §9 and §15.
+- **Concurrency & Async:** OS-thread sync (`JoinHandle[T]`, `ThreadScope`, `TaskGroup`, `Mutex[T]`, `RwLock[T]`, `Condvar`, `Atomic*`, `Ordering`, and MPMC `Sender[T]` / `Receiver[T]` via `channel[T](cap)`); `Io` (trait), `BlockingIo`, `EventedIo`, `IoError`, `Task[T]`, `Duration`, `Instant`; see §9 and §15.
 
 ## 5. Naming rules
 
@@ -319,7 +319,7 @@ What compiles in other languages and is most often a mistake: a value that nobod
 
 I/O is passed in as a parameter, and tasks compile to fixed-size state machines. This avoids function coloring.
 
-1. **No function coloring (suspend-marker rule).** There is no `async fn` or `async` keyword. Only functions that take `io: Io` (directly or through a generic `Io` parameter) may suspend; the compiler uses that parameter as the suspend marker. The same code runs synchronously (`BlockingIo`) or on an event loop (`IocpIo`, and later `UringIo`/`EpollIo`/`KqueueIo`). This is the approach Zig adopted in 2025.
+1. **No function coloring (suspend-marker rule).** There is no `async fn` or `async` keyword. Only functions that take `io: Io` (directly or through a generic `Io` parameter) may suspend; the compiler uses that parameter as the suspend marker. The same code runs synchronously (`BlockingIo`) or on an event loop (`EventedIo`, and later `UringIo`/`EpollIo`/`KqueueIo`). This is the approach Zig adopted in 2025.
 2. **Starting tasks.** Inside a `task_group`, `g.start(f)` means that `f` may run at the same time as the rest. All tasks are awaited at block end. With `BlockingIo` a program may only rely on what also works if each task runs where it is waited for, or at the end of its group.
 3. **State machines.** Each task becomes a frame whose size is fixed at compile time. The frame lies in a block of the scheduler and never moves, so there is no need for Rust's `Pin`. The scheduler takes a block from `malloc` only if no free one of that size is left; it uses the blocks of tasks that are done again and never gives them back. `alloc_count` does not count them.
 4. **Borrowing.** Tasks cannot leave their scope, so they borrow outer variables directly. Unlike Rust, there is no `'static` requirement and so no forced `Arc`. Exclusivity still holds: two tasks cannot mutate the same value at the same time.
@@ -335,7 +335,7 @@ These follow the naming rules (§5): a noun is O(1), and a verb does work. Every
 
 | Category | Names | Meaning |
 |---|---|---|
-| Interface | `Io` | Trait responsible for I/O and running tasks. Functions that do I/O take `io: Io`, which is short for `[I: Io](io: I)`; `Io` is the only trait that can be written as a parameter type. `BlockingIo.new()` and `IocpIo.new()` are allowed only in `main` and `@test` functions, and closures in them (`E0042`). |
+| Interface | `Io` | Trait responsible for I/O and running tasks. Functions that do I/O take `io: Io`, which is short for `[I: Io](io: I)`; `Io` is the only trait that can be written as a parameter type. `BlockingIo.new()` and `EventedIo.new()` are allowed only in `main` and `@test` functions, and closures in them (`E0042`). |
 | Task group | `task_group g { }` | Waits for all tasks at block end |
 | Starting | `g.start(f)` | May run concurrently. Returns a `Task[T]`, or `()` if `f` returns nothing. |
 | Task | `Task[T]`: `t.wait(io)`, `t.cancel()`, `t.is_done()` | Wait for the result, ask it to stop, check whether it is done |
@@ -355,7 +355,7 @@ Each platform has its own `Io` implementation. A `default_io()` that picks the f
 | Type | Platform | Mechanism | Stage |
 |---|---|---|---|
 | `BlockingIo` | all | Plain blocking calls; tasks run on the threads of `par for`, or where they are waited for. Benchmark baseline. | 1 |
-| `IocpIo` | Windows | Completion notification, for sockets, timers, channels, condvars, threads and tasks (first evented backend, chosen first for the Windows dev laptop). Files, stdin and stdout still block the thread. Planned: files too; metadata operations such as rename and delete have no async form and would go to a thread pool. | 4.5 |
+| `EventedIo` | Windows | Completion notification, for sockets, timers, channels, condvars, threads and tasks (first evented backend, chosen first for the Windows dev laptop). Files, stdin and stdout still block the thread. Planned: files too; metadata operations such as rename and delete have no async form and would go to a thread pool. | 4.5 |
 | `UringIo` | Linux | io_uring. Batches system calls to reduce their number. | TBD (no stage yet) |
 | `EpollIo` | Linux | Fallback where io_uring is disabled (some containers) | TBD (no stage yet) |
 | `KqueueIo` | macOS, BSD | kqueue | TBD (no stage yet) |
@@ -428,7 +428,7 @@ Research consulted for the memory rules and performance work. Only the methods a
 The three items originally left open are all decided. Only benchmark-gated candidates remain:
 
 - **Strings:** decided in §10. SSO remains a benchmark-gated candidate.
-- **Async:** direction, `Io` names, and backends decided in §9. Windows IoRing and RIO remain benchmark-gated candidates (evaluated against `IocpIo`).
+- **Async:** direction, `Io` names, and backends decided in §9. Windows IoRing and RIO remain benchmark-gated candidates (evaluated against `EventedIo`).
 - **Closures:** decided in §11. Nothing left.
 - **Allocator:** swappable `__ks_alloc` hooks use the system allocator; mimalloc remains a benchmark-gated candidate.
 - **Stage 1 temporary builtins:** `arg_i64`, `print_f64`, `print_i64`, `print_i64_inline`, and `print_str` were removed in stage 2 (replaced by `io.args()`, `Str.try_parse_*`, `f"..."`, and `BlockingIo`). Only `sqrt(x)` remains as a temporary builtin until `std.math` lands.

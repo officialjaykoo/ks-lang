@@ -323,7 +323,7 @@ impl Checker {
     // `BlockingIo.new()` is where a program gets its `Io`, so only `main`, tests and std may call it.
     fn check_makes_io(inout self, h: Heads, s: Sources, f: File, c: Written, of: u32) -> Result[(), Fail] {
         let name = h.decls.rows[checked of.to_usize()].name
-        if name != names.BLOCKING_IO && name != names.IOCP_IO { return Ok(()) }
+        if name != names.BLOCKING_IO && name != names.EVENTED_IO { return Ok(()) }
         let row = h.decls.rows[checked self.body.row.to_usize()]
         if self.module == STD || self.flags & check.IN_EARLY == 0 && row.owner == NONE && ((row.name == names.MAIN && self.module == 1) || h.has_attribute(s, self.body.row, names.TEST)) {
             self.makes_io = true

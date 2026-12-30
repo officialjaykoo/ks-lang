@@ -1,6 +1,6 @@
 use std.sync.Ordering
 use std.time.Duration
-use std.io.IocpIo
+use std.io.EventedIo
 use std.sync.AtomicU64
 // Tasks that compute for a while, sleep, and compute again.
 // Usage: mixed <tasks> <rounds>
@@ -32,7 +32,7 @@ fn all[I: Io + Sync](io: I, tasks: i64, rounds: i64) -> u64 {
 }
 
 fn main() {
-    let io = IocpIo.new()
+    let io = EventedIo.new()
     let args = io.args()
     let sum = all(io, args[checked 1].try_parse_i64().unwrap(), args[checked 2].try_parse_i64().unwrap())
     io.println(f"{sum}")

@@ -1,5 +1,5 @@
 use std.sync.Ordering
-use std.io.IocpIo
+use std.io.EventedIo
 use std.sync.AtomicI64
 use std.sync.channel
 // Values through channels between tasks.
@@ -51,7 +51,7 @@ fn pairs[I: Io + Sync](io: I, n: i64) -> i64 {
 }
 
 fn main() {
-    let io = IocpIo.new()
+    let io = EventedIo.new()
     let args = io.args()
     let n = args[checked 2].try_parse_i64().unwrap()
     let sum = if args[checked 1].as_str() == "many" { many(io, n) } else { pairs(io, n) }

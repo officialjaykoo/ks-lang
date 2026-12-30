@@ -1,6 +1,6 @@
 // An HTTP/1.1 server, in two forms with the same code for a connection.
 //
-// `serve_tasks` starts a task for each connection. With an `IocpIo` a silent connection costs its
+// `serve_tasks` starts a task for each connection. With an `EventedIo` a silent connection costs its
 // buffers and no thread, so there may be thousands.
 //
 // `serve` has threads: every worker accepts connections from the one listener and serves one at a time.

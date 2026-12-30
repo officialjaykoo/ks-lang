@@ -1,5 +1,5 @@
 use std.sync.Ordering
-use std.io.IocpIo
+use std.io.EventedIo
 use std.sync.AtomicI64
 use std.sync.Condvar
 use std.sync.Mutex
@@ -100,4 +100,4 @@ fn all[I: Io + Sync](io: I) {
     }
     io.println(f"{meet(io)} {joins(io)} {mixed(io)}")
 }
-fn main() { all(IocpIo.new()) }
+fn main() { all(EventedIo.new()) }

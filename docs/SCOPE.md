@@ -35,7 +35,7 @@ Goal: feature parity with Rust for writing real programs, with KS-Lang's own rul
 | Iterators and adapters | `Iter` trait, adapters below (automatic pipeline fusion deferred) | 2 |
 | Threads, `Send`/`Sync`, `Condvar`, channels | `thread_spawn`/`thread_scope`, `Mutex`/`RwLock`/`Atomic*` (Stage 2), `Condvar` + bounded/unbounded MPMC `channel[T](cap)` (`Sender`/`Receiver`, Stage 4); `Sendable`/`Sync` inferred | 2 / 4 |
 | `rayon` | `par for`, `task_group` built in; `par_` methods planned | 2 |
-| async/await, tokio | `io: Io` (suspend marker, no `async` keyword), `task_group`, `Task[T]`, canceling, `IocpIo` on Windows (see SPEC §9); planned: `select`, `timeout`, other platforms | 4.5 |
+| async/await, tokio | `io: Io` (suspend marker, no `async` keyword), `task_group`, `Task[T]`, canceling, `EventedIo` on Windows (see SPEC §9); planned: `select`, `timeout`, other platforms | 4.5 |
 | `std::net` | `TcpListener`, `TcpStream`, `SocketAddr` through `Io`, on Windows so far; planned: UDP | 4.4 |
 | `const fn`, const generics | `comptime` | 2 |
 | Macros (`macro_rules!`, proc macros) | **Not included.** `comptime` and `@` attributes cover the use cases | - |
@@ -76,7 +76,7 @@ Each stage lists what is built (**In**) and what must not be started yet (**Out*
 
 ### Stage 4: three real programs + async (4.0–4.5 done)
 - **4.0 (DONE):** `@cold`/`cold_path()`, `--time-report`, `-g`/`-g1`, `--why-slow`/`--why-slow-json`, `--error-format=json`/`E0039`/`ksc fix`/`ksc check`/VS Code ext, partial field moves out of owned structs, `@reference`/`@reference_case`, `Simd[T, N]`/`Mask[T, N]`, and `@multiversion(avx2, avx512)` + `--target-cpu`. Followed by Pre-4.1 code review, `ks_mir` CFG IR migration, and 5-crate refactor (all **DONE**).
-- **In, in the order it was built (all DONE):** **4.1** JSON parser + SIMD UTF-8 + MIR direct state-machine jumps; **4.2** image processing CLI filters + float literal suffixes + binary file I/O; `Condvar` and MPMC channels; **4.3** design of the memory rules and usability; **4.4** HTTP server on `BlockingIo` + threads, all I/O through `io: Io`; **4.5** async: `IocpIo`, `Task[T]`, one scheduler in KS, the same server with a task for each connection. Between them: a MIR with all that codegen needs, the prover (`requires`, `checked`), audits, faster benchmarks, split builds, PGO, modules of std.
+- **In, in the order it was built (all DONE):** **4.1** JSON parser + SIMD UTF-8 + MIR direct state-machine jumps; **4.2** image processing CLI filters + float literal suffixes + binary file I/O; `Condvar` and MPMC channels; **4.3** design of the memory rules and usability; **4.4** HTTP server on `BlockingIo` + threads, all I/O through `io: Io`; **4.5** async: `EventedIo`, `Task[T]`, one scheduler in KS, the same server with a task for each connection. Between them: a MIR with all that codegen needs, the prover (`requires`, `checked`), audits, faster benchmarks, split builds, PGO, modules of std.
 - **Language freeze:** only what would break programs if it came later; parts 1, 1b, `Copy` and 2 (canceling) are **DONE**. The full test suite ends it.
 - **After the freeze:** the ordered list in `docs/ROADMAP.md`. JSON becomes a package. `ks.toml`, `ksc add`, `ksc fmt` and a language server have no date.
 - Out: central package registry.
@@ -133,7 +133,7 @@ Hash function: per-process seeded foldhash-style 128-bit folded multiply (`__has
 `Clone` does not exist: deep copy is `.copy()` from the `Copyable` trait. (`Copy` = implicit bit copy, for a type of a program only with `@derive(Copy)`; `Copyable` = explicit `.copy()`.)
 
 ### Io
-See SPEC §9. The trait `Io` has output (`print`, `println`, `eprint`, `eprintln`, `write_bytes`, `flush`), stdin (`read_all`, `read_all_bytes`, `read_line`, `read_line_into`, `read_line_bytes_into`, `read_lines_into`, `read`), files (`read_file`, `read_file_bytes`, `write_file`, `write_file_bytes`), time (`sleep`, `now`), TCP (`tcp_listen`, `tcp_accept`, `tcp_connect`, `tcp_read`, `tcp_write`, `tcp_write_all`, `tcp_close`, ...), `args` and `check_canceled`. `BlockingIo` and `IocpIo` implement it. Planned: `File`, `Dir`, `UdpSocket`, `default_io()`.
+See SPEC §9. The trait `Io` has output (`print`, `println`, `eprint`, `eprintln`, `write_bytes`, `flush`), stdin (`read_all`, `read_all_bytes`, `read_line`, `read_line_into`, `read_line_bytes_into`, `read_lines_into`, `read`), files (`read_file`, `read_file_bytes`, `write_file`, `write_file_bytes`), time (`sleep`, `now`), TCP (`tcp_listen`, `tcp_accept`, `tcp_connect`, `tcp_read`, `tcp_write`, `tcp_write_all`, `tcp_close`, ...), `args` and `check_canceled`. `BlockingIo` and `EventedIo` implement it. Planned: `File`, `Dir`, `UdpSocket`, `default_io()`.
 
 ### Process and environment
 `env.args()` and `io.args()` return `List[String]`.

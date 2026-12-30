@@ -4,7 +4,7 @@ Each session overwrites "Current state", "Stage plan", "Open questions for J", a
 
 ## Current state (2026-12-26, after the full suite and the full benchmark run)
 
-- **Stages 0 to 4.5 are done:** three real programs in `examples` (JSON, images, an HTTP server) and async with `IocpIo`. `docs/ROADMAP.md` has the commits, `docs/history/stage4.md` the log.
+- **Stages 0 to 4.5 are done:** three real programs in `examples` (JSON, images, an HTTP server) and async with `EventedIo`. `docs/ROADMAP.md` has the commits, `docs/history/stage4.md` the log.
 - **Language freeze — COMPLETE (2026-12-26):** rules that would break programs if they changed later (parts 1 and 1b: SPEC §2, §3, §10; `settled_rules.rs`), `Copy` only with `@derive(Copy)` (SPEC §4, E0063), canceling tasks (part 2: SPEC §9.3, `std/core/cancel.ks`, `tasks_that_wait.rs`). The docs are up to date with it.
 - **Full suite (`6d01fce`):** 597 passed, 0 failed, 0 ignored in 100 suites, no warnings. Soundness: `check_proofs.py alias` no difference, `gen` 200 programs no false proof, `loans` 200 programs, one stop that was a mistake of the generator (`e4ccc4c` fixes it; that seed and 100 new programs are clean).
 - **Benchmarks (`e4ccc4c`, all numbers in `docs/BENCH.md` §6):** all 17 at 1 thread 1.33x Rust-safe (Stage 3: 1.22x), at 6 threads 1.18x (1.16x). None of the 17 is below 1.0x at 1 thread. Below 1.0x of Rust-safe: `struct-buffers` 6t 0.718x, `mandelbrot` 6t 0.823x, `arc-contention` 6t 0.931x and 4 E-cores 0.981x, `thread-contention` 6t 0.962x and 4 E-cores 0.960x, `par-sort` 4 E-cores 0.997x, `channel` 1t 0.993x; HTTP with 1 connection 0.88x Tokio; the parser in KS 0.83x to 0.90x of the one in Rust.
@@ -42,7 +42,7 @@ Possible later addition, no question: a `Task[()]` for `let t = g.start(..)` of 
 - `BlockingIo` cannot interrupt a network call that has begun: a canceled task goes on until the other side answers.
 - In a program that cancels, a thread that waits for a task with `BlockingIo` does not help with other tasks of the group. That can be slower than without a cancel; not measured.
 - Nobody can cancel a group from inside one of its tasks, and a body that waits for its tasks one after the other sees an error only when it gets to that task. `g.wait_next(io)` is planned for that.
-- The network and `IocpIo` exist only on Windows. On Linux the methods for TCP return `Unsupported`.
+- The network and `EventedIo` exist only on Windows. On Linux the methods for TCP return `Unsupported`.
 - The scheduler takes blocks for tasks and groups from `malloc`, uses them again and never gives them back (`std/core/tasks.ks`, SPEC §9); `alloc_count` does not count them.
 - `struct-buffers` at 6 threads is about 0.78x Rust-safe, with the C pool before `b6d3409` about 0.92x. The work itself is slower there, by 12 to 15% for each cell, and only if the data is larger than the L3 cache. The cause is not found. Next to try: hardware counters (L3 misses, memory reads) of both builds, and the C pool linked to today's compiler.
 - At 6 threads the ratios of `graph-bfs`, `mandelbrot`, `arc-contention` and `struct-buffers` spread by 6 to 21%, so a 3% gate cannot be decided from 10 runs there.
