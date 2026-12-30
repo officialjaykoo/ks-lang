@@ -880,7 +880,7 @@ fn main() {
     let _ = io.tcp_write_all(st, xs.as_slice())
     region r {
         let v = r.alloc(5)
-        io.println(f"{r.bytes_used()} {v.get()}")
+        io.println(f"{r.bytes_used()} {v.value()}")
     }
     thread_scope(fn(s) { let _ = s.spawn(fn() { }) })
     var a = List[u64].filled(3, 1u64)

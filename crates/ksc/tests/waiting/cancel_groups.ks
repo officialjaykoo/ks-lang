@@ -134,6 +134,8 @@ fn loops[I: Io + Sync](io: I) -> i64 {
     var n = 0
     task_group g {
         let t = g.start(fn() -> i64 {
+            // It can be done before the body cancels it.
+            while io.sleep(Duration.from_micros(100u64)).is_ok() {}
             let ok = par for _ in 0..2000 reduce(+: 0) {
                 if io.check_canceled().is_ok() { 1 } else { 0 }
             }

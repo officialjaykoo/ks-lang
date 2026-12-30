@@ -367,8 +367,8 @@ fn scoped_access() {
         Pair {
             name: "region box",
             code: "E0041",
-            reject: "region r {\n    var b = r.alloc(1)\n    let c = b\n    b.with_mut(fn(inout v) { v += c.get() })\n}",
-            accept: "region r {\n    var b = r.alloc(1)\n    let c = r.alloc(2)\n    b.with_mut(fn(inout v) { v += c.get() })\n}",
+            reject: "region r {\n    var b = r.alloc(1)\n    let c = b\n    b.with_mut(fn(inout v) { v += c.value() })\n}",
+            accept: "region r {\n    var b = r.alloc(1)\n    let c = r.alloc(2)\n    b.with_mut(fn(inout v) { v += c.value() })\n}",
         },
         Pair {
             name: "view of shared data after a write",

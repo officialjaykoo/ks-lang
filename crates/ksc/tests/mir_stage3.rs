@@ -16,11 +16,11 @@ type PairBox {
 }
 
 fn read_box(b: Box[i64]) -> i64 {
-    b.get()
+    b.value()
 }
 
 fn take_box(move b: Box[i64]) -> i64 {
-    b.get()
+    b.value()
 }
 
 fn conditional_move(flag: bool) -> i64 {
@@ -37,10 +37,10 @@ fn conditional_move(flag: bool) -> i64 {
 fn partial_move_and_overwrite() -> i64 {
     var p = PairBox(a: Box.new(10), b: Box.new(20))
     let moved_a = p.a
-    let v1 = moved_a.get() + p.b.get()
+    let v1 = moved_a.value() + p.b.value()
     // Overwrite partially moved struct: must drop live `p.b` and skip already-moved `p.a`.
     p = PairBox(a: Box.new(30), b: Box.new(40))
-    let v2 = p.a.get() + p.b.get()
+    let v2 = p.a.value() + p.b.value()
     v1 + v2
 }
 
@@ -70,12 +70,12 @@ fn errdefer_test(fail: bool, inout log: i64) -> Result[i64, i64] {
         log = log * 10 + 2
     }
     let b = may_fail(fail)?
-    Ok(b.get())
+    Ok(b.value())
 }
 
 fn match_move_option(move opt: Option[Box[i64]]) -> i64 {
     match opt {
-        Some(b) => b.get()
+        Some(b) => b.value()
         None => -1
     }
 }
@@ -142,7 +142,7 @@ fn test_mir3_match_move_option() {
     assert(match_move_option(Some(Box.new(88))) == 88)
     assert(match_move_option(None) == -1)
     let rval = match Some(Box.new(44)) {
-        Some(b) => b.get()
+        Some(b) => b.value()
         None => -1
     }
     assert(rval == 44)

@@ -212,7 +212,7 @@ fn main() {
     let list2 = [5, 6, 7]
     for n in list2[..] { line(shown(viewed(n))) }
     let x = boxed(20)
-    line(f"{text(x.get().left)} {text(x.get().right)}".to_string())
+    line(f"{text(x.value().left)} {text(x.value().right)}".to_string())
     line("end".to_string())
 }
 "#;

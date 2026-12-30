@@ -22,7 +22,7 @@ fn triple(x: i64) -> i64 {
 
 fn make_adder(k: i64) -> Box[fn(i64) -> i64] {
     let boxed_k = Box.new(k)
-    Box.new(fn[move boxed_k](x: i64) -> i64 => x + boxed_k.get())
+    Box.new(fn[move boxed_k](x: i64) -> i64 => x + boxed_k.value())
 }
 
 type CallbackHolder {
@@ -58,7 +58,7 @@ fn test_non_escaping_closures_and_captures() {
 
     // Owned `move` capture (heap value dropped when closure drops)
     let b = Box.new(100)
-    let add_b = fn[move b](x: i64) => x + b.get()
+    let add_b = fn[move b](x: i64) => x + b.value()
     assert(add_b(7) == 107)
 }
 
@@ -323,9 +323,9 @@ fn main() {
     let use_after_move_cap = r#"
 fn main() {
     let b = Box.new(5)
-    let f = fn[move b]() => b.get()
+    let f = fn[move b]() => b.value()
     let _ = f()
-    let _ = b.get()
+    let _ = b.value()
 }
 "#;
     let e6 = ks_sema::check_module(&ks_syntax::parse(use_after_move_cap).unwrap()).unwrap_err();

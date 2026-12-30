@@ -165,7 +165,7 @@ fn main() {
     let escaped = region r {
         r.alloc(42)
     }
-    BlockingIo.new().println(f"{escaped.get()}".to_string().as_str())
+    BlockingIo.new().println(f"{escaped.value()}".to_string().as_str())
 }
 "#,
         "E0035",
@@ -313,7 +313,7 @@ fn main() {
         let b = r.alloc(10i64)
         thread_scope(fn(scope) {
             scope.spawn(fn() {
-                let _ = b.get()
+                let _ = b.value()
             })
         })
     }
@@ -331,7 +331,7 @@ fn main() {
     region r {
         let b = r.alloc(10i64)
         let h = thread_spawn(fn[move b]() -> i64 {
-            b.get()
+            b.value()
         })
         let _ = h.join()
     }
@@ -573,7 +573,7 @@ fn main() {
         assert(r.chunk_count() == 3usize)
         assert(alloc_count() - a0 == 4usize)
 
-        s1[checked 0usize] + b1.get() + s2[checked 126usize] + b2.get()
+        s1[checked 0usize] + b1.value() + s2[checked 126usize] + b2.value()
     }
 
     // All 3 chunks + old_chunks List bulk-freed on exit.

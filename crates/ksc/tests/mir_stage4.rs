@@ -26,7 +26,7 @@ fn apply_twice(x: i64, f: fn(i64) -> i64) -> i64 {
 fn make_adder(k: i64) -> Box[fn(i64) -> i64] {
     let owned = Box.new(k)
     Box.new(fn[move owned](x: i64) -> i64 {
-        x + owned.get()
+        x + owned.value()
     })
 }
 

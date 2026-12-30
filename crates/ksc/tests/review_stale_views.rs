@@ -145,7 +145,7 @@ fn accepts_in_place_access_with_unrelated_closures() {
         ("closure changes another value", "var rc = Rc[i64].new(1)\nvar n = 0\nlet f = fn[&n]() { n += 1 }\nlet _ = rc.get_mut(fn(inout v) { f()\nv += 1 })\nrc.make_mut(fn(inout v) { f()\nv += 1 })"),
         ("pool", "var p = Pool[i64].new()\nlet h = p.insert(1)\nvar n = 0\nlet f = fn[&n]() { n += 1 }\nlet _ = p.with_mut(h, fn(inout v) { f()\nv += 1 })"),
         ("guard", "let m = Mutex[i64].new(1)\nvar g = m.lock()\nvar n = 0\nlet f = fn[&n](inout v: i64) { n += 1\nv += 1 }\nf(&g.value_mut())"),
-        ("region allocation inside the access", "region r {\n    var b = r.alloc(1)\n    let f = fn[&r]() -> i64 {\n        let t = r.alloc(2)\n        t.get()\n    }\n    b.with_mut(fn(inout v) { v += f() })\n}"),
+        ("region allocation inside the access", "region r {\n    var b = r.alloc(1)\n    let f = fn[&r]() -> i64 {\n        let t = r.alloc(2)\n        t.value()\n    }\n    b.with_mut(fn(inout v) { v += f() })\n}"),
         ("closure used before the access", "var rc = Rc[i64].new(1)\nlet f = fn[&rc]() { rc = Rc[i64].new(2) }\nf()\nlet _ = rc.get_mut(fn(inout v) { v += 1 })"),
     ]);
 }

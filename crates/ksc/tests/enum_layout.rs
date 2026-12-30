@@ -118,8 +118,8 @@ fn moves_and_drops() {
 fn sum(t: Tree) -> i64 {
     match t {
         Tree.Leaf(n) => n,
-        Tree.Node(a, b) => sum(a.get()) + sum(b.get()),
-        Tree.Named(s, t) => s.byte_len().wrapping_to_i64() * 100 + sum(t.get()),
+        Tree.Node(a, b) => sum(a.value()) + sum(b.value()),
+        Tree.Named(s, t) => s.byte_len().wrapping_to_i64() * 100 + sum(t.value()),
         Tree.Nothing => 0,
     }
 }
@@ -131,7 +131,7 @@ fn eat(move o: Option[Owner]) -> i64 {
         None => -2,
     }
 }
-fn opened(move d: Box[D]) -> i64 { d.get().n }
+fn opened(move d: Box[D]) -> i64 { d.value().n }
 fn middle(move b: Boxes, yes: bool) -> i64 {
     match b {
         Boxes.Three(_, m, _) => if yes { opened(move m) } else { 0 },
@@ -139,7 +139,7 @@ fn middle(move b: Boxes, yes: bool) -> i64 {
         Boxes.No => -1,
     }
 }
-fn half(move o: Option[(Box[D], Box[D])]) -> i64 { match o { Some((a, _)) => a.get().n, None => 0 } }
+fn half(move o: Option[(Box[D], Box[D])]) -> i64 { match o { Some((a, _)) => a.value().n, None => 0 } }
 fn swap(inout o: Option[Box[D]], n: i64) { o = if n < 0 { None } else { Some(Box.new(D(n: n))) } }
 fn main() {
     let io = BlockingIo.new()

@@ -163,14 +163,14 @@ fn double_slice(s: SliceMut[i64]) {
 @test
 fn test_box_and_recursive_enum() {
     var b = Box.new(42)
-    assert(b.get() == 42)
+    assert(b.value() == 42)
     b.set(100)
-    assert(b.get() == 100)
+    assert(b.value() == 100)
 
     let b2 = b.clone()
     b.set(200)
-    assert(b.get() == 200)
-    assert(b2.get() == 100)
+    assert(b.value() == 200)
+    assert(b2.value() == 100)
     assert(b2.into_inner() == 100)
 
     let xs = IntList.Cons(10, Box.new(IntList.Cons(20, Box.new(IntList.Cons(30, Box.new(IntList.Nil))))))
@@ -349,7 +349,7 @@ fn sema_rejects_use_after_move_and_conditional_move() {
 fn main() {
     let a = Box.new(1)
     let b = a
-    let _ = a.get()
+    let _ = a.value()
 }
 "#;
     let err1 = ks_sema::check_module(&ks_syntax::parse(src1).unwrap()).unwrap_err();

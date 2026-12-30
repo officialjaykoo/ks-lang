@@ -331,7 +331,7 @@ fn main() {
             }
             let after = r.alloc(i)
             assert(after.as_ptr().addr() % 8usize == 0usize)
-            assert(small.get() == i && after.get() == i)
+            assert(small.value() == i && after.value() == i)
         }
     }
     assert(alloc_count() - dealloc_count() == l)
