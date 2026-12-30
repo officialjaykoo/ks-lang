@@ -158,7 +158,7 @@ impl Prover {
         let is_given = self.gives_products()
         if !multiplies && !is_given { return }
         // The ones that get their value once, and not in a loop.
-        var once = List[bool].new()
+        var once = List[bool].with_capacity(u.locals.count.to_usize())
         for i in 0..u.locals.count { once.push(i > 0 && i <= u.params && self.l.writes[checked i.to_usize()] == 1) }
         if self.has_only_loops(m, u) {
             for b in 0..u.blocks.count {

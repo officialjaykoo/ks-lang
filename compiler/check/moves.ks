@@ -473,8 +473,7 @@ pub fn is_before(a: Accesses, x: u32, y: u32) -> bool {
 
 // Removes `path` and all parts of it.
 fn remove(a: Accesses, inout list: List[Moved], path: u32) {
-    var i = 0usize
-    while i < list.len() { if is_in(a, list[i].path, path) { let _ = list.remove(i) } else { i += 1 } }
+    list.retain(fn(of) => !is_in(a, of.path, path))
 }
 
 fn find(list: Slice[Moved], path: u32) -> Option[Moved] {

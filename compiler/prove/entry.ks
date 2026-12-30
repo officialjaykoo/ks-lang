@@ -227,7 +227,7 @@ impl Prover {
     }
 
     fn unpacked(inout self, of: PassedFact) -> Fact {
-        var made = List[terms.Part].new()
+        var made = List[terms.Part].with_capacity(of.count.to_usize())
         for i in of.first..of.first + of.count {
             let part = self.passed.parts[checked i.to_usize()]
             var way = part.second
@@ -474,7 +474,7 @@ impl Prover {
 
     // The locals that an instruction names.
     fn locals_in(inout self, m: Lists, u: Unit, ins: Ins) -> List[u32] {
-        var found = List[u32].new()
+        var found = List[u32].with_capacity(self.l.places.len())
         places.of(m, u, ins, &self.l.places)
         for number in self.l.places {
             let place = m.place(u, number)

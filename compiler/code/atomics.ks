@@ -21,7 +21,7 @@ comptime let FENCES: Array[Str, 5] = ["acquire", "acquire", "release", "acq_rel"
 
 impl Writer {
     pub fn atomic(inout self, w: Whole, name: Str, ty: u32, first: u32, pair: u32) -> Value {
-        var args = List[Value].new()
+        var args = List[Value].with_capacity(self.number(w, first - 1).to_usize())
         for i in 0..self.number(w, first - 1) { args.push(self.value(w, self.number(w, first + i))) }
         if name == "__atomic_fence" { return self.by_order(w, name, ty, NONE, args[checked 0], args) }
         let at = self.convert("inttoptr", I64, args[checked 0], PTR)

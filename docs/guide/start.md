@@ -11,7 +11,7 @@ This page is all you need to begin. Look up the rest when you need it.
 | Command | Use it |
 |---|---|
 | `ksc doc stdin List Map.update` | to look up topics, types and methods, several in one call; a method name alone lists the types that have it |
-| `ksc check a.ks` | after each change: finds all errors, makes no program |
+| `ksc check a.ks` | after each change: finds all errors, and says where a faster way is certain (`hint:`) |
 | `ksc explain E0046` | when an error message is not enough |
 | `ksc fix a.ks` | when an error offers a fix: writes it into the file |
 | `ksc test a.ks` | to run the `@test` functions; overflow stops a test |
@@ -53,7 +53,7 @@ The method and the layout of the data decide more than all else: each of these w
 | counts or groups by key | a `List` by index, `Map[Str, V]` | `counting` |
 | asks "is it in there?" often | `Set`, `Map`, not a loop | `maps` |
 | takes from the front | `Deque`, not `remove(0)` | `Deque` |
-| sorts | `sort`, `sort_by_key` before `sort_by` | `sorting` |
+| sorts | `sort`; for long lists `sort_by_key` | `sorting` |
 | makes trees, many small nodes | a region | `trees` |
 | searches through a graph | levels, one bit for each node | `graph-search` |
 | multiplies matrices | `matmul_add` | `matrices` |

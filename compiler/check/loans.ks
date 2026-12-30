@@ -1511,7 +1511,7 @@ impl Loans {
     }
 
     fn moved_to(inout self, inout a: Accesses, loan: u32, to: List[Held]) -> List[u32] {
-        var out = List[u32].new()
+        var out = List[u32].with_capacity(to.len())
         let of = self.of(loan)
         for t in to {
             let place = append(&a, self.of(t.loan).path, of.path, 0, false)

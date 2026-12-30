@@ -54,7 +54,7 @@ pub fn start(is_large: bool, wants_remarks: bool) {
     for text in LIMITS[..] { texts.push(CString.from_str(text)) }
     if is_large { texts.push(CString.from_str(LIMIT_OF_LARGE)) }
     if wants_remarks { for text in REMARKS[..] { texts.push(CString.from_str(text)) } }
-    var args = List[*u8].new()
+    var args = List[*u8].with_capacity(texts.len())
     for text in texts { args.push(text.as_ptr()) }
     target.start()
     // SAFETY: C strings, which LLVM reads now.
@@ -109,9 +109,9 @@ fn empty() -> List[*u8] {
 
 // Merges what several runs counted into the file `to`. Gives what went wrong, or nothing, and which files it could not read.
 pub fn merge_profiles(files: List[String], to: Str) -> (String, String) {
-    var texts = List[CString].new()
+    var texts = List[CString].with_capacity(files.len())
     for file in files { texts.push(CString.from_str(file.as_str())) }
-    var all = List[*u8].new()
+    var all = List[*u8].with_capacity(texts.len())
     for text in texts { all.push(text.as_ptr()) }
     let (out, bad) = (CString.from_str(to), empty())
     // SAFETY: all texts live until the call is done.

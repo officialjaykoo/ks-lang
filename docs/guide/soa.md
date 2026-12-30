@@ -30,7 +30,7 @@ fn total_mass(ps: List[Particle]) -> f64 {
 
 @test
 fn test_particles() {
-    var ps = List[Particle].new()
+    var ps = List[Particle].with_capacity(10)
     for i in 0..10 {
         ps.push(Particle(x: i.to_f64(), y: 0.0, z: 1.0, vx: 2.0, vy: 0.5, vz: 0.0, mass: 1.5, kind: 0))
     }

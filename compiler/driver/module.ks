@@ -91,7 +91,7 @@ fn with_names(w: Whole, writer: Writer, of: String) -> String {
             if (row == NONE || w.is_in_std(row)) != (turn == 1) { continue }
             let name = w.shown_name(unit)
             let is_there = of.contains(f"@{name}(".to_string().as_str()) || of.contains(f"@\"{name}\" ".to_string().as_str())
-            let count = taken.get(name.copy()).unwrap_or(if is_there { 1 } else { 0 })
+            let count = taken.get(name).unwrap_or(if is_there { 1 } else { 0 })
             let _ = taken.insert(name.copy(), count + 1)
             names[checked number.to_usize()] = if count == 0 { name } else { f"{name}.{count}".to_string() }
         }
@@ -121,7 +121,7 @@ pub fn with_shared_names(w: Whole, of: String) -> String {
     for (i, part) in of.split("@g").enumerate() {
         var rest = part
         if i > 0 {
-            let unit = if part.byte_len() >= 16 { names.get(part[checked ..16].to_string()) } else { None }
+            let unit = if part.byte_len() >= 16 { names.get(part[checked ..16]) } else { None }
             match unit {
                 Some(found) => {
                     made.write_format(f"@{w.shown_name(found)}")

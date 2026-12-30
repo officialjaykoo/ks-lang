@@ -76,14 +76,15 @@ impl Loans {
             self.closures_in(&h, s, body, a, arg.ty, &ran)
             for i in known..ran.len() { if !self.may_pass(&a, ran[i], arg.at) { return false } }
         }
+        var params = List[ForParam].new()
         for closure in ran {
+            params.clear()
             var reachable = List[Held].new()
             for arg in args {
                 let _ = loans.put_all(&reachable, self.val(arg.val)[..])
                 if arg.ptr != NONE && arg.conv == Conv.Let && h.pool.item(arg.ty).kind != Kind.Closure { let _ = loans.put_all(&reachable, self.val(arg.ptr)[..]) }
             }
             reachable.retain(fn(held) => self.of(held.loan).kind < loans.CAPTURE)
-            var params = List[ForParam].new()
             let c = a.closures[checked closure.to_usize()]
             for i in 0..c.params {
                 let ty = body.locals[checked (c.param + i).to_usize()].ty

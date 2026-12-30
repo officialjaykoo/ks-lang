@@ -946,7 +946,7 @@ impl Builder {
         for id in parts { order.push(id) }
         order.sort()
         let depth = self.cleanups.len()
-        var vals = List[u32].new()
+        var vals = List[u32].with_capacity(order.len())
         for id in order {
             let val = self.expr(&h, s, body, id)
             self.pend(&h, s, body, val, id)

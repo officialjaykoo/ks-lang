@@ -191,8 +191,9 @@ impl Check {
         // Lists with the same length, and then each input with the usual ones of the others.
         var most = 0usize
         for of in all { if of.len() > most { most = of.len() } }
+        var choice = List[usize].with_capacity(all.len())
         for k in 0..most {
-            var choice = List[usize].new()
+            choice.clear()
             for of in all { choice.push(if of.is_empty() { 0 } else { k % of.len() }) }
             self.add_case(w, all, choice, &seen)
         }
@@ -216,7 +217,7 @@ impl Check {
                     count = of.cases[checked i].to_usize()
                     i += 1
                 }
-                var numbers = List[u128].new()
+                var numbers = List[u128].with_capacity(count)
                 for k in i..i + count {
                     let item = w.item(of.cases[checked k])
                     numbers.push(if writer.is_float(ty) { w.p.checked_program.heads.pool.float_bits(item).to_u128() } else { w.p.checked_program.heads.pool.int_bits(item) })
@@ -245,10 +246,10 @@ pub fn functions(w: Whole) -> List[u32] {
 }
 
 pub fn find(w: Whole) -> List[Check] {
-    var made = List[Check].new()
+    var made = List[Check].with_capacity(w.p.checked_program.heads.references.len())
     for of in w.p.checked_program.heads.references {
         let (fast, plain) = (unit_of_row(w, of.fast), unit_of_row(w, of.plain))
-        var params = List[(u32, bool)].new()
+        var params = List[(u32, bool)].with_capacity(w.unit(fast).params.to_usize())
         for i in 0..w.unit(fast).params { params.push(numbers_of(w, w.param(fast, i).0)) }
         var check = Check(fast: fast, plain: plain, fast_name: name_of(w, of.fast), plain_name: name_of(w, of.plain), tolerance: of.tolerance, params: params, cases: List.new())
         check.make_cases(w)

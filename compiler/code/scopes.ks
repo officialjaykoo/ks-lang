@@ -146,7 +146,7 @@ impl Writer {
                 return
             }
         }
-        var apart = List[bool].new()
+        var apart = List[bool].with_capacity(self.scopes.len())
         for scope in self.scopes {
             var seen = List[u32].filled(w.p.checked_program.heads.pool.len(), 0)
             apart.push(!summaries.leads_to(w.p, writer.element_of(w, scope.ty), list, &seen, 1))

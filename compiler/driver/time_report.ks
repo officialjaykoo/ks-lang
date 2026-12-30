@@ -38,7 +38,7 @@ impl Work {
                 let rest = line[checked from..]
                 name = rest[checked ..rest.find("(").unwrap_or(rest.byte_len())].replaced("@", "").replaced("\"", "")
                 count = 0
-            } else if line == "}" { self.functions.push((match shown.get(name.copy()) { Some(of) => of.copy(), None => name.copy() }, count)) } else if line.starts_with("  ") && !line.starts_with("   ") { count += 1 }
+            } else if line == "}" { self.functions.push((match shown.get(name) { Some(of) => of.copy(), None => name.copy() }, count)) } else if line.starts_with("  ") && !line.starts_with("   ") { count += 1 }
         }
     }
 }

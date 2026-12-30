@@ -7,6 +7,8 @@ use base.names.Names
 use base.sha256
 use check.heads.Sources
 use check.hidden
+use check.hints
+use check.hints.Hint
 use check.program
 use code.debug
 use code.llvm
@@ -48,6 +50,7 @@ type Checked {
     s: Sources,
     all: Names,
     times: Times,
+    hints: List[Hint],
 }
 
 fn say(io: BlockingIo, errors: List[Shown], is_json: bool) {
@@ -87,6 +90,7 @@ fn check_with(io: BlockingIo, o: Options, changed: Map[String, String], inout er
     }
     let loaded = io.now()
     var checked_program = program.check_program(s, all)
+    let found = if o.shows_hints && checked_program.reports.is_empty() { hints.find(checked_program.heads, checked_program.bodies, s, all) } else { List[Hint].new() }
     let checked_at = io.now()
     hidden.add(&checked_program.heads, &checked_program.bodies, s)
     var p = Program.of(move checked_program, s)
@@ -103,7 +107,7 @@ fn check_with(io: BlockingIo, o: Options, changed: Map[String, String], inout er
     }
     let none = Duration.from_nanos(0)
     let times = Times(loading: loaded.since(start), checking: checked_at.since(loaded), instances: instances.since(checked_at), proofs: io.now().since(instances), linking: none, total: none, objects: none, threads: 1, modules: 1, kept: 0)
-    Some(Checked(p: p, middle: middle, s: s, all: all, times: times))
+    Some(Checked(p: p, middle: middle, s: s, all: all, times: times, hints: found))
 }
 
 fn read_and_check(io: BlockingIo, o: Options, changed: Map[String, String], inout errors: List[Shown]) -> Option[Checked] {
@@ -198,6 +202,7 @@ fn list_unproven(io: BlockingIo, o: Options, of: Checked) {
 
 pub fn check(io: BlockingIo, o: Options) -> Result[(), String] {
     let found = check_all(io, o)?
+    io.eprint(show.hints(found.hints, found.s.program, o.is_json).as_str())
     if o.lists_unproven { list_unproven(io, o, found) }
     if !o.emits_mir { return Ok(()) }
     let (cpu, features) = target_of(o)?
@@ -260,7 +265,7 @@ fn compile(io: BlockingIo, o: Options, exe: Str) -> Result[List[Compared], Strin
     }
     let ir = if o.emits_llvm { f"{links.without_ending(exe)}.ll".to_string() } else { String.new() }
     let profile = if o.pgo == Pgo.Off { Profile.off() } else { Profile.of(io, exe, o.pgo == Pgo.Train, source_of(o, whole.s, whole.options))? }
-    for warning in profile.warnings { io.eprintln(f"warning: {warning}".to_string().as_str()) }
+    for warning in profile.warnings { io.eprintln(f"warning: {warning}") }
     let (is_warned, trains) = (!profile.warnings.is_empty(), profile.trains)
     let before = io.now()
     var files = List[String].new()
@@ -268,7 +273,7 @@ fn compile(io: BlockingIo, o: Options, exe: Str) -> Result[List[Compared], Strin
     let wanted = Wanted(exe: exe.to_string(), raw: o.raw.copy(), ir: ir, profile: profile, reports_time: o.reports_time, looks_at: files)
     let made = objects.make(io, whole, wanted)?
     times.objects = io.now().since(before)
-    if made.stale > 0 && !is_warned { io.eprintln(f"warning: {made.stale} functions do not match the profile and are optimized without it. Build with `--pgo=train` and run it again".to_string().as_str()) }
+    if made.stale > 0 && !is_warned { io.eprintln(f"warning: {made.stale} functions do not match the profile and are optimized without it. Build with `--pgo=train` and run it again") }
     if !made.open.is_empty() {
         objects.remove(made)
         var text = "no code yet for".to_string()
@@ -296,7 +301,7 @@ fn compile(io: BlockingIo, o: Options, exe: Str) -> Result[List[Compared], Strin
         }
         None => {}
     }
-    var compared = List[Compared].new()
+    var compared = List[Compared].with_capacity(whole.checks.len())
     for of in whole.checks { compared.push(Compared(fast: of.fast_name.copy(), plain: of.plain_name.copy(), cases: of.cases.len())) }
     Ok(compared)
 }
@@ -377,8 +382,9 @@ fn test_in(io: BlockingIo, o: Options, folder: Str) -> Result[(), String] {
         None => return Err(f"cannot run {exe}".to_string()),
     }
     var is_right = true
+    var args = List[String].with_capacity(2)
     for (i, of) in compared.iter().enumerate() {
-        var args = List[String].new()
+        args.clear()
         args.push("--__ks-ref-all".to_string())
         args.push(f"{i}".to_string())
         let found = system_windows.run(exe.as_str(), args).unwrap_or(1)

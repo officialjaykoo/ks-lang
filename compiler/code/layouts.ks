@@ -140,7 +140,7 @@ fn least(a: u32, b: u32) -> u32 {
 // those the one with the largest alignment.
 fn pack(parts: Slice[Part], start: u32, without: usize, inout offsets: List[u32]) -> u32 {
     offsets.clear()
-    var is_left = List[bool].new()
+    var is_left = List[bool].with_capacity(parts.len())
     for i in 0..parts.len() {
         offsets.push(0)
         is_left.push(i != without)

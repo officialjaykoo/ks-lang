@@ -382,7 +382,7 @@ fn read_demands(inout h: Heads, s: Sources, side: Side, number: u32) -> Result[D
 
 // The names of traits, in the order of Rust: by module, then by name.
 fn push_bounds(h: Heads, bounds: List[u32], all: Names, inout buf: String) {
-    var sorted = List[(u32, Str)].new()
+    var sorted = List[(u32, Str)].with_capacity(bounds.len())
     for row in bounds {
         let r = h.decls.rows[checked row.to_usize()]
         sorted.push((h.decls.module(r), all.name(r.name)))

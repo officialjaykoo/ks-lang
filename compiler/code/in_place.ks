@@ -211,7 +211,7 @@ impl InPlace {
         let u = w.unit(unit)
         self.clear(u.locals.count)
         if w.options.copies { return }
-        var big = List[bool].new()
+        var big = List[bool].with_capacity(u.locals.count.to_usize())
         var has_big = false
         for local in 0..u.locals.count {
             let of = w.lists(unit).local(u, local)
@@ -245,7 +245,7 @@ impl InPlace {
                 if is_end { in_calls.set(checked of.local.to_usize(), true) } else if of.path != 0 && !w.p.has(w.lists(unit).ty(u, of.ty), known.IS_AGGREGATE) { in_parts.set(checked of.local.to_usize(), true) }
             }
         }
-        var fits = List[bool].new()
+        var fits = List[bool].with_capacity(big.len())
         for local in 0..big.len() { fits.push(big[local] && (in_calls[checked local] || !in_parts[checked local])) }
 
         var is_cold = List[bool].filled(u.blocks.count.to_usize(), false)

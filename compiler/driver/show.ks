@@ -5,6 +5,8 @@ use base.errors.Code
 use base.errors.Fix
 use base.errors.Report
 use base.errors.Span
+use check.hints.Hint
+use parse.loader.Program
 
 // More errors than this are only counted for a reader. A program gets them all.
 comptime let MOST: usize = 50
@@ -323,5 +325,32 @@ pub fn all(errors: List[Shown], is_json: bool) -> String {
         made.write_format(f"and {rest} more error{ending}\n")
     }
     made.push_str(placeless.as_str())
+    made
+}
+
+// The hints of `check`: two lines each, without colors. For programs they have the form of an error with the severity `hint`.
+pub fn hints(of: List[Hint], program: Program, is_json: bool) -> String {
+    var made = String.new()
+    for (i, hint) in of.iter().enumerate() {
+        let (path, src) = (program.modules[checked hint.module].path.as_str(), program.modules[checked hint.module].file.src.as_str())
+        if is_json {
+            made.write_format(f"{{\"severity\":\"hint\",\"code\":\"{hint.rule}\",\"message\":")
+            quote(hint.message.as_str(), &made)
+            made.push_str(",\"hint\":")
+            quote(hint.faster.as_str(), &made)
+            made.write_format(f",\"topic\":\"{hint.topic}\",\"file\":")
+            quote(path, &made)
+            made.push_str(",\"span\":")
+            span_json(src, hint.span, &made)
+            made.push_str(",\"fixes\":[]}\n")
+            continue
+        }
+        if i == MOST {
+            made.write_format(f"and {of.len() - MOST} more hints\n")
+            break
+        }
+        let (line, column) = line_and_column(src, hint.span.start)
+        made.write_format(f"hint: {path}:{line}:{column}: {hint.message}\n    faster: {hint.faster}  (`ksc doc {hint.topic}`)\n")
+    }
     made
 }

@@ -388,7 +388,7 @@ impl Docs {
 
     // Or an empty text.
     fn path_of(self, name: Str) -> String {
-        match self.paths.get(name.to_string()) {
+        match self.paths.get(name) {
             Some(path) => path.copy(),
             None => String.new(),
         }
@@ -514,7 +514,7 @@ impl Docs {
 
     // Every name that `ksc doc` knows.
     fn known(self) -> List[String] {
-        var made = List[String].new()
+        var made = List[String].with_capacity(self.topics.len())
         for topic in self.topics {
             made.push(topic.name.copy())
             for word in topic.also { made.push(word.copy()) }

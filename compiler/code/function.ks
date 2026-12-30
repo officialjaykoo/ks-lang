@@ -426,8 +426,8 @@ impl Writer {
         let ty = self.type_at(w, ins.a)
         let to = self.address(w, ins.a)
         let count = self.number(w, ins.b)
-        var reads = List[Read].new()
-        var is_there = List[bool].new()
+        var reads = List[Read].with_capacity(count.to_usize())
+        var is_there = List[bool].with_capacity(count.to_usize())
         var lies_there = false
         for i in 0..count {
             let operand = self.number(w, ins.b + 1 + i)
@@ -458,7 +458,7 @@ impl Writer {
         let to = self.address(w, ins.a)
         let count = self.number(w, ins.b)
         if self.write_table(w, ins, ty, to) { return }
-        var reads = List[Read].new()
+        var reads = List[Read].with_capacity(count.to_usize())
         var lies_there = false
         for i in 0..count { if self.is_in(w, ins.a, self.number(w, ins.b + 1 + i), false) { lies_there = true } }
         for i in 0..count {

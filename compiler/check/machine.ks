@@ -667,7 +667,7 @@ impl Machine {
     // The fields of a literal: they run in the order of their numbers, and are in the order of the list.
     fn make(inout self, inout h: Heads, s: Sources, frame: Frame, list: u32) -> Result[Flow, Fail] {
         let start = self.memory.len()
-        var order = List[(u32, usize)].new()
+        var order = List[(u32, usize)].with_capacity(h.body(frame.body).number(list).to_usize())
         for i in 0..h.body(frame.body).number(list) {
             let part = h.body(frame.body).number(list + 1 + i)
             order.push((part, start))

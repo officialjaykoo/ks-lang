@@ -213,7 +213,7 @@ pub fn make(io: BlockingIo, w: Whole, wanted: Wanted) -> Result[Objects, String]
     let count = w.modules.modules.len()
     llvm.start(count > 1, !wanted.looks_at.is_empty())
     // The largest first, so that no thread has one left at the end.
-    var order = List[u32].new()
+    var order = List[u32].with_capacity(count)
     for number in 0..count { order.push(number.wrapping_to_u32()) }
     order.sort_by_key(fn(number) => (!w.modules.modules[checked number.to_usize()].size, number))
     var (store, id) = (String.new(), String.new())
@@ -229,8 +229,8 @@ pub fn make(io: BlockingIo, w: Whole, wanted: Wanted) -> Result[Objects, String]
             None => {}
         }
     }
-    var workers = List[Worker].new()
     let threads = if count < par_num_threads() { count } else { par_num_threads() }
+    var workers = List[Worker].with_capacity(threads)
     for _ in 0..threads { workers.push(Worker(error: String.new(), open: List.new(), kept: 0, added: 0, stale: 0, work: Work.new(), texts: List.new(), remarks: None)) }
     let next = AtomicUsize.new(0)
     if threads == 1 { work(io, w, wanted, order, next, store.as_str(), id.as_str(), &workers[checked 0]) } else {

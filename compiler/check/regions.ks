@@ -514,7 +514,7 @@ impl Checker {
         g.known = List[u8].filled(g.locals.to_usize(), 0)
         g.read(&h, s, self.body, self.flow.made, &self.flow.views)
         let count = (g.vals + g.locals).to_usize() + self.flow.made.closures.len()
-        var reached = List[List[bool]].new()
+        var reached = List[List[bool]].with_capacity(self.opened.len())
         for of in self.opened { reached.push(g.reach(g.local(of.local), count)) }
         // The value that a block with a region ends with.
         for i in 0..self.flow.made.entries.len() {

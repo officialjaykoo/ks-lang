@@ -393,7 +393,7 @@ fn frame_in_task(w: Whole, unit: u32, ty: u32) -> u32 {
 
 // Where the captures of a kernel are in memory, and the size and alignment of all. One with fields is a pointer.
 fn captures_of(w: Whole, kernel: u32, count: u32) -> (List[u32], u32, u32) {
-    var offsets = List[u32].new()
+    var offsets = List[u32].with_capacity(count.to_usize())
     var (size, align) = (0u32, 8u32)
     for i in 0..count {
         let (ty, flags) = w.param(kernel, i + 2)

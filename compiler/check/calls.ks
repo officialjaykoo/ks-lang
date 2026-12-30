@@ -846,7 +846,7 @@ impl Checker {
 
     // The argument `id` for a parameter with the `FnType` `pattern`, as far as the types in that are found.
     fn passed_fn(inout self, inout h: Heads, s: Sources, f: File, id: u32, row: u32, pattern: u32, by: Subst, found: List[u32]) -> Result[u32, Fail] {
-        var sig = List[u32].new()
+        var sig = List[u32].with_capacity(h.pool.list(h.pool.item(pattern)).len())
         for i in 0..h.pool.list(h.pool.item(pattern)).len() {
             let part = h.pool.list(h.pool.item(pattern))[checked i]
             sig.push(with_found(&h, s, row, part, found, by))

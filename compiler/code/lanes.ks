@@ -236,7 +236,7 @@ impl Writer {
         let count = self.number(w, ins.c)
         // Where the numbers of lanes are.
         let which = ins.c + 1 + count + 1
-        var args = List[Value].new()
+        var args = List[Value].with_capacity(count.to_usize())
         for i in 0..count { args.push(self.value(w, self.number(w, ins.c + 1 + i))) }
         let its = self.type_of(w, self.number(w, ins.c + 1))
         let word = self.text.word(w, its)
@@ -256,7 +256,7 @@ impl Writer {
             return self.put(word, a, one, args[checked 1], self.number(w, which))
         }
         if name == "shuffle" {
-            var order = List[u32].new()
+            var order = List[u32].with_capacity(self.number(w, which - 1).to_usize())
             for i in 0..self.number(w, which - 1) { order.push(self.number(w, which + i)) }
             return self.shuffle(word, a, text.POISON, order)
         }
@@ -361,8 +361,9 @@ impl Writer {
         let wide = 16u32 / checked w.layouts.size(w.item(ty).a)
         let near = if wide < lanes { wide } else { lanes }
         var step = 1u32
+        var order = List[u32].with_capacity(lanes.to_usize())
         while step < near {
-            var order = List[u32].new()
+            order.clear()
             for i in 0..lanes { order.push(i ^ step) }
             let other = self.shuffle(word, value, text.POISON, order)
             value = self.pick_fast(is_less, word, value, other)
@@ -375,7 +376,7 @@ impl Writer {
             at += near
         }
         while parts.len() > 1 {
-            var next = List[Value].new()
+            var next = List[Value].with_capacity(parts.len() / 2)
             for i in 0..parts.len() / 2 { next.push(self.pick_fast(is_less, one, parts[checked 2 * i], parts[checked 2 * i + 1])) }
             parts = next
         }
@@ -405,8 +406,9 @@ impl Writer {
         let narrow = self.convert("fptrunc", word, value, small)
         var parts = List[Value].new()
         var from = 0u32
+        var order = List[u32].with_capacity(4)
         while from < lanes {
-            var order = List[u32].new()
+            order.clear()
             for i in from..from + 4 { order.push(if i < lanes { i } else { ANY }) }
             let part = self.shuffle(small, narrow, text.POISON, order)
             parts.push(self.plain_call(name, four, part))
@@ -415,9 +417,9 @@ impl Writer {
         var size = 4u32
         while parts.len() > 1 {
             let its = self.text.vector_of(text.FLOAT, size)
-            var next = List[Value].new()
+            var next = List[Value].with_capacity(parts.len() / 2)
             for i in 0..parts.len() / 2 {
-                var order = List[u32].new()
+                order.clear()
                 for k in 0..size * 2 { order.push(k) }
                 next.push(self.shuffle(its, parts[checked 2 * i], parts[checked 2 * i + 1], order))
             }
@@ -426,7 +428,7 @@ impl Writer {
         }
         var made = parts[checked 0]
         if lanes < 4 {
-            var order = List[u32].new()
+            var order = List[u32].with_capacity(lanes.to_usize())
             for i in 0..lanes { order.push(i) }
             made = self.shuffle(four, made, text.POISON, order)
         }
@@ -471,16 +473,17 @@ impl Writer {
         if !self.can(w).has_ssse3 { return self.look_up_each(word, table, at, lanes) }
         if lanes == 32 && self.can(w).has_avx2 { return self.call_lanes(target.LOOK_UP_TWICE, word, word, [table, at][..]) }
         let half = self.text.vector_of(I8, 16)
-        var parts = List[Value].new()
+        var parts = List[Value].with_capacity((lanes / 16).to_usize())
+        var order = List[u32].with_capacity(16)
         for i in 0..lanes / 16 {
-            var order = List[u32].new()
+            order.clear()
             for k in i * 16..i * 16 + 16 { order.push(k) }
             let a = if lanes == 16 { table } else { self.shuffle(word, table, text.POISON, order) }
             let b = if lanes == 16 { at } else { self.shuffle(word, at, text.POISON, order) }
             parts.push(self.call_lanes(target.LOOK_UP, half, half, [a, b][..]))
         }
         if lanes == 16 { return parts[checked 0] }
-        var order = List[u32].new()
+        var order = List[u32].with_capacity(32)
         for i in 0..32u32 { order.push(i) }
         self.shuffle(half, parts[checked 0], parts[checked 1], order)
     }

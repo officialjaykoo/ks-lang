@@ -27,6 +27,8 @@ pub type Options {
     pub lists_unproven: bool,
     // Also those of std.
     pub lists_std: bool,
+    // Of `check`: says where a faster way is certain.
+    pub shows_hints: bool,
     // Of `check`: writes the MIR.
     pub emits_mir: bool,
     // Without the sorts that use AVX2.
@@ -51,7 +53,7 @@ pub comptime let USAGE: Str = "usage:
                                                                       with a profile: build with `--pgo=train`, run the program on typical input, build with `--pgo=use`
   ksc run <file.ks> [-L <dir>] [-l <lib>] [-g|-g1] [--target-cpu=<...>] [--count-allocs] [--time-report] [--check-overflow[=all]] [--why-slow[=all,verbose]] [--why-slow-json <path>] [--error-format=human|json] [-- args...]                                                    compile and run a .ks file
   ksc test <file.ks> [-L <dir>] [-l <lib>] [-g|-g1] [--target-cpu=<...>] [--time-report] [--check-overflow=<all|off>] [--error-format=human|json]                                                                                                                                      compile and run all @test functions
-  ksc check <file.ks> [-L <dir>] [--emit-mir] [--unproven[=all]] [--error-format=human|json]                                                                   parse and type-check a .ks file (optionally dump verified MIR, or list the accesses that need a runtime check)
+  ksc check <file.ks> [-L <dir>] [--hints=off] [--emit-mir] [--unproven[=all]] [--error-format=human|json]                                                                   parse and type-check a .ks file (optionally dump verified MIR, or list the accesses that need a runtime check)
   ksc fix <file.ks> [--dry-run] [--maybe-incorrect] [--error-format=human|json]                                                                                apply machine-applicable diagnostic fixes
   ksc explain <code>                                                  explain a compiler error code (e.g. E0011)
   ksc doc [<name>...]                                                 look up a topic, a type, `Type.method`, a function or a method; without a name, list them. `ksc doc start` is what to read first
@@ -99,7 +101,7 @@ fn short_value(args: List[String], inout at: usize, flag: Str) -> Option[String]
 pub fn read(command: Command, args: List[String]) -> Result[Options, String] {
     var made = Options(
         command: command, file: String.new(), exe: String.new(), libs: List.new(), dirs: List.new(), emits_llvm: false, raw: String.new(), is_json: false, is_dry: false, takes_unsure: false, lists_unproven: false, lists_std: false, emits_mir: false, sorts_plainly: false,
-        debug: 0, pgo: Pgo.Off, reports_time: false, why_slow: Mode(is_on: false, has_std: false, is_verbose: false), why_slow_file: String.new(), counts: command == Command.Test, overflow: if command == Command.Test { Overflow.Stop } else { Overflow.Wrap }, cpu: String.new(), args: List.new(),
+        debug: 0, pgo: Pgo.Off, reports_time: false, shows_hints: command == Command.Check, why_slow: Mode(is_on: false, has_std: false, is_verbose: false), why_slow_file: String.new(), counts: command == Command.Test, overflow: if command == Command.Test { Overflow.Stop } else { Overflow.Wrap }, cpu: String.new(), args: List.new(),
     )
     let builds = command != Command.Check && command != Command.Fix
     var i = 2usize
@@ -164,7 +166,7 @@ pub fn read(command: Command, args: List[String]) -> Result[Options, String] {
         } else if command == Command.Check && (arg == "--unproven" || arg == "--unproven=all") {
             made.lists_unproven = true
             made.lists_std = arg == "--unproven=all"
-        } else if command == Command.Check && arg == "--emit-mir" { made.emits_mir = true } else if builds && command != Command.Test && arg == "--no-sort-dispatch" { made.sorts_plainly = true } else if arg.starts_with("-") {
+        } else if command == Command.Check && arg == "--emit-mir" { made.emits_mir = true } else if command == Command.Check && (arg == "--hints" || arg == "--hints=off") { made.shows_hints = arg == "--hints" } else if builds && command != Command.Test && arg == "--no-sort-dispatch" { made.sorts_plainly = true } else if arg.starts_with("-") {
             return Err(f"unknown flag `{arg}`".to_string())
         } else if made.file.is_empty() { made.file = arg.to_string() } else { return Err(f"unexpected extra input `{arg}`".to_string()) }
         i += 1

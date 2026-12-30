@@ -16,7 +16,7 @@ fn main() {
     let args = io.args()
     let name = if args.len() > 1 { args[1].as_str() } else { "help" }
     let result = if name == "build" { start(io, Command.Build, args) } else if name == "run" { start(io, Command.Run, args) } else if name == "test" { start(io, Command.Test, args) } else if name == "check" { start(io, Command.Check, args) } else if name == "fix" { start(io, Command.Fix, args) } else if name == "explain" { doc.explain(io, args) } else if name == "doc" { doc.doc(io, args) } else if name == "version" || name == "--version" || name == "-V" {
-        io.println(f"ksc {commands.VERSION} (LLVM {llvm.version()}, host {target.TRIPLE})".to_string().as_str())
+        io.println(f"ksc {commands.VERSION} (LLVM {llvm.version()}, host {target.TRIPLE})")
         Ok(())
     } else if name == "help" || name == "--help" || name == "-h" {
         io.println(USAGE.trim_end())
@@ -25,7 +25,7 @@ fn main() {
     match result {
         Ok(_) => system_windows.exit(0),
         Err(why) => {
-            if !why.is_empty() { io.eprintln(f"error: {why}".to_string().as_str()) }
+            if !why.is_empty() { io.eprintln(f"error: {why}") }
             system_windows.exit(1)
         }
     }

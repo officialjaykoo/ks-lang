@@ -227,7 +227,7 @@ impl Text {
 
     // The number of a node with this inside.
     pub fn node(inout self, inside: Str) -> u32 {
-        match self.known_metadata.get(inside.to_string()) {
+        match self.known_metadata.get(inside) {
             Some(number) => return number,
             None => {}
         }
@@ -250,7 +250,7 @@ impl Text {
     pub fn declare(inout self, line: Str) {
         let start = line.find("@").unwrap()
         let name = line[checked start..start + line[checked start..].find("(").unwrap()]
-        if self.declared.contains(name.to_string()) { return }
+        if self.declared.contains(name) { return }
         let _ = self.declared.insert(name.to_string())
         self.declarations.push_str(line)
         self.declarations.push('\n')
@@ -258,7 +258,7 @@ impl Text {
 
     // The same for a variable, by its whole line.
     pub fn declare_global(inout self, line: Str) {
-        if self.declared.contains(line.to_string()) { return }
+        if self.declared.contains(line) { return }
         let _ = self.declared.insert(line.to_string())
         self.globals.write_format(f"{line}\n")
     }
@@ -277,7 +277,7 @@ impl Text {
 
     // The number of the text that ends with a 0, for C.
     pub fn text(inout self, of: Str) -> u32 {
-        match self.texts.get(of.to_string()) {
+        match self.texts.get(of) {
             Some(number) => return number,
             None => {}
         }
@@ -293,7 +293,7 @@ impl Text {
 
     // The number of the constant with this type and value.
     pub fn constant(inout self, body: Str) -> u32 {
-        match self.constants.get(body.to_string()) {
+        match self.constants.get(body) {
             Some(number) => return number,
             None => {}
         }
@@ -326,7 +326,7 @@ impl Text {
 
     // The type with this text.
     pub fn same(inout self, body: Str) -> Word {
-        match self.others.get(body.to_string()) {
+        match self.others.get(body) {
             Some(number) => return Word(number: number),
             None => {}
         }

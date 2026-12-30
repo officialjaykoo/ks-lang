@@ -178,7 +178,7 @@ fn add(inout to: List[(u32, u32)], unit: u32, times: u32) {
 
 impl Planner {
     fn sort(inout self, w: Whole) {
-        var order = List[u32].new()
+        var order = List[u32].with_capacity(self.sizes.len())
         for unit in 0..self.sizes.len() { order.push(unit.wrapping_to_u32()) }
         let key = fn(unit: u32) -> (bool, u32, u64, u32) {
             let row = w.row_of(unit)
@@ -405,7 +405,7 @@ impl Planner {
     // The unit that each one stays with.
     fn leaders(self, w: Whole, calls: List[List[(u32, u32)]], size: u32) -> List[u32] {
         let count = self.sizes.len()
-        var callers = List[List[(u32, u32)]].new()
+        var callers = List[List[(u32, u32)]].with_capacity(count)
         for _ in 0..count { callers.push(List.new()) }
         for unit in 0..count { for (of, times) in calls[checked unit].iter() { if of.to_usize() != unit { callers[checked of.to_usize()].push((unit.wrapping_to_u32(), times)) } } }
         var leader = List[u32].new()

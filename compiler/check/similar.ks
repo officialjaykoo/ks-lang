@@ -277,7 +277,7 @@ pub fn traits_with(h: Heads, s: Sources, module: u32, ty: u32, name: u32, all: N
         rows.push(row.owner)
     }
     // By module and name.
-    var found = List[(u32, String)].new()
+    var found = List[(u32, String)].with_capacity(rows.len())
     for id in rows { found.push((h.decls.module(h.decls.rows[checked id.to_usize()]), all.name(h.decls.rows[checked id.to_usize()].name).to_string())) }
     found.sort()
     var traits = List[String].new()

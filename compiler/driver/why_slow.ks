@@ -185,10 +185,7 @@ type Answers {
 
 impl Answers {
     fn add(inout self, move key: String, at: Loc) {
-        match self.all.get(key) {
-            Some(known) => if known != at { let _ = self.all.insert(move key, remarks.NOWHERE) },
-            None => { let _ = self.all.insert(move key, at.copy()) }
-        }
+        self.all.update(move key, at.copy(), fn(known) => if known != at { remarks.NOWHERE } else { known })
     }
 
     fn get(self, key: String) -> Option[Loc] {
@@ -249,7 +246,7 @@ impl Finder {
     }
 
     fn is_apart(self, name: Str) -> bool {
-        self.apart.contains(name.to_string()) || name.starts_with("__ks_") || has_any(name, ["__grow", "__rehash", "__bump_alloc_slow"][..])
+        self.apart.contains(name) || name.starts_with("__ks_") || has_any(name, ["__grow", "__rehash", "__bump_alloc_slow"][..])
     }
 
     // Looks for the call in the lines of the caller.
@@ -364,12 +361,13 @@ impl Finder {
             if sort == Sort.Missed { let _ = missed.insert(f"{file}:{line}".to_string()) }
             if pass == "loop-vectorize" && lower.starts_with("loop not vectorized:") { let _ = explained.insert(f"{file}:{line}:{column}".to_string()) }
             if function.is_empty() { function = self.function_at(m, file.as_str(), line) }
-            found.push((Finding(file: file, line: line, column: column, function: function, kind: "llvm-missed".to_string(), pass: pass.to_string(), reason: reason, hint: String.new()), sort))
+            let is_sum = has_any(lowered(reason.as_str()).as_str(), ["floating-point recurrence", "safe to reorder floating-point"][..])
+            found.push((Finding(file: file, line: line, column: column, function: function, kind: "llvm-missed".to_string(), pass: pass.to_string(), reason: reason, hint: if is_sum { "add in several parts, or use `@fast_math`: `ksc doc fast-sums`".to_string() } else { String.new() }), sort))
         }
         for (of, sort) in found.into_iter() {
             if !self.mode.is_verbose && sort == Sort.Informs && !missed.contains(f"{of.file}:{of.line}".to_string()) { continue }
             let place = f"{of.file}:{of.line}:{of.column}".to_string()
-            if of.pass.as_str() == "loop-vectorize" && lowered(of.reason.as_str()).as_str() == "loop not vectorized" && explained.contains(place.copy()) { continue }
+            if of.pass.as_str() == "loop-vectorize" && lowered(of.reason.as_str()).as_str() == "loop not vectorized" && explained.contains(place) { continue }
             if self.known.insert(f"{place} {of.pass} {without_numbers(of.reason.as_str())}".to_string()) { self.found.push(move of) }
         }
     }
@@ -392,13 +390,13 @@ impl Finder {
             if !in_loop[checked number] { continue }
             if block.is_check && self.is_shown(m, block.check_at) && !self.is_assert(m, block.check_at) {
                 let which = if is_inner[checked number] { "innermost" } else { "outer" }
-                self.add(m, block.check_at, "bounds-check", "ks-bounds", f"bounds check survived inside {which} loop".to_string(), "index is not provably < len; iterate the slice or bound the loop by len")
+                self.add(m, block.check_at, "bounds-check", "ks-bounds", f"bounds check survived inside {which} loop".to_string(), "index is not provably < len; iterate the slice or bound the loop by len: `ksc doc proofs`")
             }
             for i in block.first..block.end {
                 let (callee, at, bytes) = (of.seen[checked i].callee.as_str(), of.seen[checked i].at, of.seen[checked i].bytes)
                 if callee.is_empty() || !self.is_shown(m, at) { continue }
                 let gets_memory = GETS_MEMORY[..].iter().any(fn(name) => name == callee)
-                if gets_memory { self.add(m, at, "alloc-in-loop", "ks-alloc", f"heap allocation (`{callee}`) inside loop".to_string(), "hoist the allocation out of the loop or reuse a buffer") }
+                if gets_memory { self.add(m, at, "alloc-in-loop", "ks-alloc", f"heap allocation (`{callee}`) inside loop".to_string(), "hoist the allocation out of the loop or reuse a buffer: `ksc doc allocations`") }
                 if bytes > LARGE {
                     let _ = whole.insert(f"{at.file}:{at.line}".to_string())
                     self.add(m, at, "copy-in-loop", "ks-copy", f"aggregate copy ({bytes} bytes via memcpy) inside loop".to_string(), COPY_HINT)
@@ -409,7 +407,7 @@ impl Finder {
                     None => continue,
                 }
                 let name = plain_name(callee).to_string()
-                if is_cold || self.cold.contains(name.copy()) || (!self.own.contains(name.copy()) && has_any(callee, ["__grow", "__rehash", "_slow"][..])) { continue }
+                if is_cold || self.cold.contains(name) || (!self.own.contains(name) && has_any(callee, ["__grow", "__rehash", "_slow"][..])) { continue }
                 self.add(m, at, "call-in-loop", "ks-call", f"non-inlined call to `{name}` inside innermost loop".to_string(), "simplify or split the callee so LLVM can inline it, or hoist work out of the loop")
             }
         }
@@ -420,13 +418,13 @@ impl Finder {
                 for i in of.blocks[checked number].first..of.blocks[checked number].end {
                     let (at, bytes) = (of.seen[checked i].at, of.seen[checked i].bytes)
                     let line = f"{at.file}:{at.line}".to_string()
-                    if bytes == 0 || !self.is_shown(m, at) || !copies.has_key(line) || whole.contains(line.copy()) { continue }
-                    let (sum, first) = sums.get(line.copy()).unwrap_or((0u64, at))
+                    if bytes == 0 || !self.is_shown(m, at) || !copies.has_key(line) || whole.contains(line) { continue }
+                    let (sum, first) = sums.get(line).unwrap_or((0u64, at))
                     let _ = sums.insert(move line, (sum.wrapping_add(bytes), if at.column < first.column { at } else { first }))
                 }
             }
             for (line, of_line) in sums.iter() {
-                let most = copies.get(line.to_string()).unwrap_or(0)
+                let most = copies.get(line).unwrap_or(0)
                 if of_line.0 <= LARGE { continue }
                 let bytes = if of_line.0 < most { of_line.0 } else { most }
                 self.add(m, of_line.1, "copy-in-loop", "ks-copy", f"aggregate copy ({bytes} bytes) inside loop".to_string(), COPY_HINT)
@@ -453,7 +451,7 @@ fn loops_of(m: Module, blocks: List[BlockSeen], has_std: bool) -> List[(usize, S
     // The blocks so that each comes behind one that goes to it, the closest one that is on all ways to it, and those that go to it.
     var order = List[usize].new()
     var (place, over) = (List[usize].filled(count, count), List[usize].filled(count, count))
-    var from = List[List[usize]].new()
+    var from = List[List[usize]].with_capacity(count)
     for _ in 0..count { from.push(List.new()) }
     var open = List[(usize, usize)].new()
     var is_seen = List[bool].filled(count, false)
@@ -548,7 +546,7 @@ pub fn find(w: Whole, of: Remarks, mode: Mode) -> List[Finding] {
         for seen in function.seen {
             if seen.bytes <= LARGE { continue }
             let line = f"{seen.at.file}:{seen.at.line}".to_string()
-            let most = copies.get(line.copy()).unwrap_or(0)
+            let most = copies.get(line).unwrap_or(0)
             if seen.bytes > most { let _ = copies.insert(move line, seen.bytes) }
         }
     }

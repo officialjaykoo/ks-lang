@@ -98,7 +98,7 @@ pub fn run(program: Str, args: List[String]) -> Option[i32] {
         let text = quoted(arg.as_str())
         texts.push(CString.from_str(text.as_str()))
     }
-    var all = List[*u8].new()
+    var all = List[*u8].with_capacity(texts.len())
     for text in texts { all.push(text.as_ptr()) }
     // SAFETY: the list ends with a null, and all texts live until the program is done.
     unsafe {

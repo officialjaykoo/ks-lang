@@ -92,7 +92,7 @@ pub fn plan(inout w: Whole, unit: u32) {
         if callee != NONE { plan(&w, callee) }
     }
     var (size, align) = (4u32, 8u32)
-    var params = List[u32].new()
+    var params = List[u32].with_capacity(u.params.to_usize())
     for i in 0..u.params {
         let (its, by) = shape(w, unit, i + 1)
         params.push(put(&size, &align, its, by))

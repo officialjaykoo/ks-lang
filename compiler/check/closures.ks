@@ -306,7 +306,7 @@ impl Checker {
             self.waiting.push(flags)
         }
         var free = List[u32].new()
-        var bound = List[u32].new()
+        var bound = List[u32].with_capacity(params.to_usize())
         for i in 0..params { bound.push(self.node(f, f.tree.number(self.part, node.b + 3 + captures + i)).a) }
         self.free_names(f, node.a, &bound, &free)
         for name in free {
@@ -726,7 +726,7 @@ pub fn written_type(inout h: Heads, ty: u32) -> u32 {
     let item = h.pool.item(ty)
     if types.is_place(item.kind) || item.kind == Kind.Lent { return item.a }
     if item.kind != Kind.Tuple { return ty }
-    var parts = List[u32].new()
+    var parts = List[u32].with_capacity(h.pool.list(item).len())
     for i in 0..h.pool.list(item).len() {
         let part = h.pool.list(item)[checked i]
         parts.push(written_type(&h, part))
