@@ -21,9 +21,9 @@ fn __clock() -> usize {
     (now[0].wrapping_mul(1000000000i64) + now[1]).wrapping_to_usize()
 }
 
-/// `futex` on x86-64, which has another number on ARM. 128 says that no other process has the word.
+/// 128 says that no other process has the word.
 fn __futex(at: usize, does: i64, value: u64, limit: usize) {
-    let _ = unsafe { syscall(202i64, __at(at), 128i64 + does, value, __at(limit)) }
+    let _ = unsafe { syscall(__futex_number(), __at(at), 128i64 + does, value, __at(limit)) }
 }
 
 /// Sleeps if the word at `at` is `seen`, until something wakes it. It can also wake up for no reason.
@@ -64,9 +64,11 @@ fn __port_new() -> usize {
 
 /// Lets the port tell of `events` of a file, as `about`. 0, or what went wrong.
 fn __port_add(port: usize, file: i32, events: u32, about: usize) -> i32 {
-    // On x86-64 the record has 12 bytes, without a gap. On ARM it has 16.
-    var event: Array[u32, 3] = [events, about.wrapping_to_u32(), (about >> 32u32).wrapping_to_u32()]
-    if unsafe { epoll_ctl(__word(port).wrapping_to_i32(), 1i32, file, ptr_of(&event).cast[u8]()) } == 0i32 { 0i32 } else { __io_errno() }
+    var event: Array[u32, 4] = [events, 0u32, 0u32, 0u32]
+    let at = ptr_of(&event).cast[u32]()
+    __ptr_write[u32](at, __event_about(), about.wrapping_to_u32())
+    __ptr_write[u32](at, __event_about() + 1usize, (about >> 32u32).wrapping_to_u32())
+    if unsafe { epoll_ctl(__word(port).wrapping_to_i32(), 1i32, file, at.cast[u8]()) } == 0i32 { 0i32 } else { __io_errno() }
 }
 
 /// Lets the port tell of everything that happens at a socket, to `__ready_event` with `cell`.
@@ -99,16 +101,16 @@ fn __port_wait(port: usize, entries: usize, max: usize, millis: u32) -> usize {
         // Often asked, and there is nothing that could have happened.
         return 0usize
     }
-    var events: Array[u32, 96] = Array.filled(0u32)
+    var events: Array[u32, 128] = Array.filled(0u32)
     let at = ptr_of(&events).addr()
     let limit = if millis == !0u32 { -1i32 } else if millis > 0x7FFF_FFFFu32 { 0x7FFF_FFFFi32 } else { millis.wrapping_to_i32() }
     let n = unsafe { epoll_wait(__word(port).wrapping_to_i32(), __at(at), 32i32, limit) }
     var count = 0usize
     var has_messages = false
     for i in 0usize..(if n < 0i32 { 0usize } else { n.wrapping_to_usize() }) {
-        let event = Ptr[u32].from_addr(at + i * 12usize)
+        let event = Ptr[u32].from_addr(at + i * __event_size())
         let what = __ptr_read[u32](event, 0usize)
-        let about = __ptr_read[u32](event, 1usize).to_usize() | (__ptr_read[u32](event, 2usize).to_usize() << 32u32)
+        let about = __ptr_read[u32](event, __event_about()).to_usize() | (__ptr_read[u32](event, __event_about() + 1usize).to_usize() << 32u32)
         if about == 1usize {
             has_messages = true
         } else if about == 2usize {

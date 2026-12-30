@@ -14,6 +14,7 @@ use std.time.Duration
 extern "C" fn LLVMParseCommandLineOptions(count: i32, args: **u8, about: *u8) -> ()
 extern "C" fn LLVMGetHostCPUName() -> *u8
 extern "C" fn LLVMGetHostCPUFeatures() -> *u8
+extern "C" fn LLVMGetDefaultTargetTriple() -> *u8
 extern "C" fn LLVMDisposeMessage(text: *u8) -> ()
 extern "C" fn LLVMGetTargetFromTriple(triple: *u8, target: **u8, error: **u8) -> i32
 extern "C" fn LLVMCreateTargetMachine(target: *u8, triple: *u8, cpu: *u8, features: *u8, level: i32, reloc: i32, model: i32) -> *u8
@@ -91,6 +92,13 @@ fn keep(info: *u8, to: *u8) {
 pub fn host() -> (String, String) {
     // SAFETY: they need nothing.
     unsafe { (take(LLVMGetHostCPUName()), take(LLVMGetHostCPUFeatures())) }
+}
+
+// Whether this is an ARM CPU: LLVM knows what it was built for.
+pub fn is_on_arm() -> bool {
+    // SAFETY: it needs nothing.
+    let triple = unsafe { take(LLVMGetDefaultTargetTriple()) }
+    triple.starts_with("aarch64") || triple.starts_with("arm64")
 }
 
 pub fn version() -> String {

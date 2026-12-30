@@ -177,7 +177,8 @@ impl Whole {
     }
 
     fn find_versions(inout self) {
-        if self.options.is_host { return }
+        // On ARM there is one version of each function.
+        if self.options.is_host || self.options.system.platform().cpu.is_arm { return }
         for unit in 0..self.unit_count().wrapping_to_u32() {
             let row = self.row_of(unit)
             if row == NONE || self.unit(unit).inner != NONE { continue }

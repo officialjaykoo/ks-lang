@@ -6,11 +6,11 @@ use parse.files.File
 
 // Without `.ks`, in the order of Rust's `build.rs`. The first name is the module, as `use std.sync` has it. `Io` cannot
 // list a folder, so a new file has to be put here too; `bench/sema/run.py` checks that.
-comptime let FILES: Array[Str, 49] = [
+comptime let FILES: Array[Str, 51] = [
     "cell", "collections/deque", "core/alloc", "core/box", "core/bytes_simd", "core/bytes_string", "core/cancel", "core/cells",
     "core/core", "core/fmt", "core/io", "core/io_linux", "core/io_posix", "core/io_windows", "core/iter", "core/iter_containers",
     "core/jobs", "core/list", "core/locks", "core/map_set", "core/sort", "core/sort_radix", "core/sort_stable", "core/sort_unstable",
-    "core/sort_vq", "core/tasks", "core/tasks_linux", "core/tasks_posix", "core/tasks_windows", "core/text", "ffi", "io/evented",
+    "core/sort_vq", "core/tasks", "core/tasks_linux", "core/tasks_linux_arm", "core/tasks_linux_x86", "core/tasks_posix", "core/tasks_windows", "core/text", "ffi", "io/evented",
     "io/iocp_windows", "io/ready_posix", "matmul", "mem/pool", "mem/region", "net/net", "net/net_linux", "net/net_posix", "net/net_windows", "rc", "sync/arc",
     "sync/atomics", "sync/channels", "sync/locks", "task", "thread", "time",
 ]
@@ -21,10 +21,10 @@ pub type StdFile {
     pub file: File,
 }
 
-// Whether a file is for the system `windows`, `linux` or another one. `_posix` is for all but Windows.
+// Whether a file is for a system like `windows_x86` or `linux_arm`. `_linux` is for Linux on every CPU, and `_posix` for all but Windows.
 fn is_for(name: Str, system: Str) -> bool {
-    if name.ends_with("_posix") { return system != "windows" }
-    for other in ["windows", "linux"][..] { if system != other && name.ends_with(f"_{other}".to_string().as_str()) { return false } }
+    if name.ends_with("_posix") { return !system.starts_with("windows") }
+    for other in ["windows", "linux", "linux_x86", "linux_arm"][..] { if name.ends_with(f"_{other}".to_string().as_str()) { return system.starts_with(other) } }
     true
 }
 

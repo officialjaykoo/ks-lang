@@ -4,7 +4,8 @@
 //!
 //! The files say it all: `src/std/core/*.ks` is always in scope, `src/std/time.ks` and
 //! `src/std/net/*.ks` are the modules `std.time` and `std.net`. Files that end with `_windows` or
-//! `_linux` are for that system only, and those with `_posix` for all but Windows.
+//! `_linux` are for that system only, and those with `_posix` for all but Windows. Of those for one CPU
+//! it takes the ones for x86-64: only the KS compiler makes programs for ARM.
 
 use std::collections::HashSet;
 use std::fmt::Write as _;
@@ -22,8 +23,8 @@ fn main() {
     let mut modules = vec!["core".to_string()];
     for path in ks_files(&root) {
         let name = path.strip_prefix(&root).unwrap().with_extension("").to_str().unwrap().replace('\\', "/");
-        let is_for = |of: &str| if of == "posix" { system != "windows" } else { system == of };
-        if ["windows", "linux", "posix"].iter().any(|of| name.ends_with(&format!("_{of}")) && !is_for(of)) {
+        let is_for = |of: &str| if of == "posix" { system != "windows" } else { system == of.trim_end_matches("_x86") };
+        if ["windows", "linux", "posix", "linux_x86", "linux_arm"].iter().any(|of| name.ends_with(&format!("_{of}")) && !is_for(of)) {
             continue;
         }
         let module = name.split('/').next().unwrap().to_string();

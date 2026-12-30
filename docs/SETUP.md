@@ -1,6 +1,6 @@
 # Development Setup
 
-A new machine needs Rust and LLVM 23: Rust builds the first `ksc`, which builds the main one, in KS. After that, only LLVM and a C compiler are used. Two systems work: [Windows](#windows) and [Linux](#linux), both on x86-64. [Building `ksc`](#building-ksc) is the same on both.
+A new machine needs Rust and LLVM 23: Rust builds the first `ksc`, which builds the main one, in KS. After that, only LLVM and a C compiler are used. Two systems work: [Windows](#windows) and [Linux](#linux), both on x86-64, and Linux also [on ARM](#linux-on-arm). [Building `ksc`](#building-ksc) is the same on both.
 
 ## Windows
 
@@ -80,6 +80,17 @@ export KS_CC=clang-23
 ```
 
 The two variables are needed in every shell: the first to build the Rust compiler, the second whenever `ksc` links. `scripts/devenv.*` are for Windows only. In WSL, keep the repository in the file system of Linux: builds on `/mnt/c` are slow.
+
+## Linux on ARM
+
+The packages and variables are the same. The Rust compiler makes no programs for ARM, so the first `ksc` comes from Linux on x86-64:
+
+```bash
+python3 bench/code/run.py arm             # on x86-64, after `build`: makes bench/code/build/ksc-ks-arm.o
+python3 bench/code/run.py build           # on ARM, with that file in the same place: links bench/code/build/ksc-ks
+```
+
+From then on it builds itself, as `itself` below shows. On x86-64, `ksc build --target-cpu=armv8-a` makes any program for ARM if `KS_CC` finds the C library for it, as with `clang-23` and the package `gcc-aarch64-linux-gnu`.
 
 ## Building `ksc`
 

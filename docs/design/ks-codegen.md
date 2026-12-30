@@ -18,11 +18,11 @@ Looked at: Zig wrote its own builder for bitcode to be free of the C++ API and t
 
 ## One place for each CPU and system
 
-- `code/target.ks`: the CPU (names, features, versions for `@multiversion`, intrinsics, `cpuid`, the start of LLVM's backend), and `Platform` with what depends on the system: triple, data layout, `stdout` of C, threads, the manifest of Windows.
+- `code/target.ks`: `Cpu` with what depends on the kind of CPU, x86-64 or ARM (intrinsics, and how they differ), next to it the names, features, versions for `@multiversion`, `cpuid` and the start of LLVM's backends, and `Platform` with what depends on the system and has a `Cpu`: triple, data layout, `stdout` of C, threads, the manifest of Windows.
 - `driver/system.ks`: the trait `System`, with files, folders, other programs, the environment and what the linker is told. `system_windows.ks` and `system_linux.ks` have it, and what all but Windows share is in `system_posix.ks`. Each system also has a small file next to `ksc.ks` that starts the compiler with its type.
-- Std: files with the ending `_windows`, `_posix` (all but Windows) or `_linux`. `parse/std_files.ks` picks them.
+- Std: files with the ending `_windows`, `_posix` (all but Windows) or `_linux`, and `_linux_x86` or `_linux_arm` for one kind of CPU. `parse/std_files.ks` picks them.
 
-Nothing else may ask which system or CPU it is. The compiler makes programs for the system it runs on. What a new system or CPU needs is in `docs/HANDOFF.md`.
+Nothing else may ask which system or CPU it is. The compiler makes programs for the system it runs on, for either kind of CPU. What a new system or CPU needs is in `docs/HANDOFF.md`.
 
 ## Parts
 

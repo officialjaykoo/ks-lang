@@ -1,25 +1,28 @@
-// What depends on the CPU that a program is made for, which is x86-64 now, and `Platform` for what depends on the system. Nothing else in `code`
-// asks for either.
+// What depends on the CPU that a program is made for, `Cpu`, and on its system, `Platform`. Nothing else in `code` asks for either.
 
-// The other CPUs that `--target-cpu` knows.
-pub comptime let CPUS: Array[Str, 4] = ["x86-64", "x86-64-v2", "x86-64-v3", "x86-64-v4"]
+// The other CPUs that `--target-cpu` knows, as LLVM names them, with their features, and whether they are for ARM.
+pub comptime let CPUS: Array[(Str, Str, Str, bool), 5] = [
+    ("x86-64", "x86-64", "", false), ("x86-64-v2", "x86-64-v2", "", false), ("x86-64-v3", "x86-64-v3", "", false), ("x86-64-v4", "x86-64-v4", "", false),
+    // All 64-bit ARM CPUs have this much, with NEON.
+    ("armv8-a", "generic", "+neon", true),
+]
 
 // What a CPU can do that this compiler asks for.
 @derive(Copy)
 pub type Abilities {
     pub has_avx2: bool,
     pub has_avx512: bool,
-    // `pshufb`.
-    pub has_ssse3: bool,
+    // `Cpu.look_up`.
+    pub has_look_up: bool,
 }
 
-// Of one of `CPUS`, or of the features that LLVM names.
-pub fn abilities(cpu: Str, features: Str) -> Abilities {
-    if !CPUS[..].iter().any(fn(name) => name == cpu) { return Abilities(has_avx2: has(features, "avx2"), has_avx512: has(features, "avx512f"), has_ssse3: has(features, "ssse3")) }
-    Abilities(has_avx2: cpu == "x86-64-v3" || cpu == "x86-64-v4", has_avx512: cpu == "x86-64-v4", has_ssse3: cpu != "x86-64")
+// Of an x86 CPU of `CPUS`, or of the features that LLVM names.
+fn x86_abilities(cpu: Str, features: Str) -> Abilities {
+    if cpu != "x86-64" && !cpu.starts_with("x86-64-v") { return Abilities(has_avx2: has(features, "avx2"), has_avx512: has(features, "avx512f"), has_look_up: has(features, "ssse3")) }
+    Abilities(has_avx2: cpu == "x86-64-v3" || cpu == "x86-64-v4", has_avx512: cpu == "x86-64-v4", has_look_up: cpu != "x86-64")
 }
 
-// What `@multiversion` can name, from the least to the most, as LLVM knows it.
+// What `@multiversion` can name on x86, from the least to the most, as LLVM knows it.
 @derive(Copy)
 pub type Version {
     pub name: Str,
@@ -28,8 +31,8 @@ pub type Version {
 }
 
 pub comptime let VERSIONS: Array[Version, 2] = [
-    Version(name: "avx2", features: "+sse4.2,+popcnt,+avx,+avx2,+fma,+bmi,+bmi2,+f16c,+lzcnt,+movbe,+xsave", can: Abilities(has_avx2: true, has_avx512: false, has_ssse3: true)),
-    Version(name: "avx512", features: "+sse4.2,+popcnt,+avx,+avx2,+fma,+bmi,+bmi2,+f16c,+lzcnt,+movbe,+xsave,+avx512f,+avx512bw,+avx512cd,+avx512dq,+avx512vl", can: Abilities(has_avx2: true, has_avx512: true, has_ssse3: true)),
+    Version(name: "avx2", features: "+sse4.2,+popcnt,+avx,+avx2,+fma,+bmi,+bmi2,+f16c,+lzcnt,+movbe,+xsave", can: Abilities(has_avx2: true, has_avx512: false, has_look_up: true)),
+    Version(name: "avx512", features: "+sse4.2,+popcnt,+avx,+avx2,+fma,+bmi,+bmi2,+f16c,+lzcnt,+movbe,+xsave,+avx512f,+avx512bw,+avx512cd,+avx512dq,+avx512vl", can: Abilities(has_avx2: true, has_avx512: true, has_look_up: true)),
 ]
 
 // Asks the CPU, and the system whether it keeps the large registers, once: how many of `VERSIONS` it can run.
@@ -95,16 +98,54 @@ store:
 
 "
 
-// Instructions that LLVM has only for this CPU. All begin with `OWN`: the estimates of `1 / sqrt(x)` and `1 / x` with 12 bits for four
-// lanes, a look up of 16 or 2 times 16 bytes, eight lanes in another order, and a pause while a loop waits.
-pub comptime let OWN: Str = "@llvm.x86"
-pub comptime let RECIP_SQRT: Str = "@llvm.x86.sse.rsqrt.ps"
-pub comptime let RECIP: Str = "@llvm.x86.sse.rcp.ps"
-pub comptime let LOOK_UP: Str = "@llvm.x86.ssse3.pshuf.b.128"
+// What a program needs of its CPU: names of instructions that LLVM has only for one kind of CPU, and how they differ.
+@derive(Copy)
+pub type Cpu {
+    pub is_arm: bool,
+    // The estimates of `1 / sqrt(x)` and `1 / x` for four lanes. With 12 bits they are good enough. One of fewer bits needs a step in between,
+    // which is `x * step(v * x, x)` for the root and `x * step(v, x)` for the other.
+    pub recip_sqrt: Str,
+    pub recip_sqrt_step: Str,
+    pub recip: Str,
+    pub recip_step: Str,
+    // A look up of 16 bytes. An index from 128 on gives 0, and one from 16 on counts as its lowest 4 bits, or it gives 0 too.
+    pub look_up: Str,
+    pub finds_none_from_16: bool,
+    // A pause while a loop waits.
+    pub pause: Str,
+    pub pause_declared: Str,
+}
+
+comptime let X86: Cpu = Cpu(
+    is_arm: false,
+    recip_sqrt: "@llvm.x86.sse.rsqrt.ps", recip_sqrt_step: "", recip: "@llvm.x86.sse.rcp.ps", recip_step: "",
+    look_up: "@llvm.x86.ssse3.pshuf.b.128", finds_none_from_16: false,
+    pause: "call void @llvm.x86.sse2.pause()", pause_declared: "declare void @llvm.x86.sse2.pause()",
+)
+
+// ARM with 64 bits, for every system. The estimates have 8 bits. `isb` waits longer than `yield`, which does nothing on most CPUs; Rust takes it too.
+comptime let ARM: Cpu = Cpu(
+    is_arm: true,
+    recip_sqrt: "@llvm.aarch64.neon.frsqrte.v4f32", recip_sqrt_step: "@llvm.aarch64.neon.frsqrts.v4f32",
+    recip: "@llvm.aarch64.neon.frecpe.v4f32", recip_step: "@llvm.aarch64.neon.frecps.v4f32",
+    look_up: "@llvm.aarch64.neon.tbl1.v16i8", finds_none_from_16: true,
+    pause: "call void @llvm.aarch64.isb(i32 15)", pause_declared: "declare void @llvm.aarch64.isb(i32)",
+)
+
+impl Cpu {
+    pub fn abilities(self, cpu: Str, features: Str) -> Abilities {
+        if self.is_arm { Abilities(has_avx2: false, has_avx512: false, has_look_up: true) } else { x86_abilities(cpu, features) }
+    }
+}
+
+// With AVX2: a look up of two times 16 bytes, and eight lanes in another order.
 pub comptime let LOOK_UP_TWICE: Str = "@llvm.x86.avx2.pshuf.b"
 pub comptime let PERMUTE: Str = "@llvm.x86.avx2.permd"
-pub comptime let PAUSE: Str = "@llvm.x86.sse2.pause"
-pub comptime let PAUSE_DECLARED: Str = "declare void @llvm.x86.sse2.pause()"
+
+// Whether LLVM has a function only for one kind of CPU.
+pub fn is_own(function: Str) -> bool {
+    function.starts_with("@llvm.x86") || function.starts_with("@llvm.aarch64")
+}
 
 // The bytes of a cache line.
 pub comptime let CACHE_LINE: u32 = 64
@@ -114,15 +155,24 @@ pub comptime let MOST_COPIED: u32 = 64
 pub comptime let MOST_RETURNED: u32 = 16
 pub comptime let MOST_RETURNED_NUMBERS: u32 = 4
 
-// The system that a program is made for. `driver/system.ks` says which one that is.
+// The system that a program is made for, with the kind of its CPU. `driver/system.ks` says which one the compiler runs on.
 @derive(Copy, Eq)
-pub enum SystemKind { Windows, Linux }
+pub enum SystemKind { Windows, Linux, LinuxArm }
 
 impl SystemKind {
     pub fn platform(self) -> Platform {
         match self {
             SystemKind.Windows => WINDOWS,
             SystemKind.Linux => LINUX,
+            SystemKind.LinuxArm => LINUX_ARM,
+        }
+    }
+
+    // The same system on the other kind of CPU, if programs can be made for it.
+    pub fn on(self, is_arm: bool) -> Option[SystemKind] {
+        match self {
+            SystemKind.Windows => if is_arm { None } else { Some(self) },
+            _ => Some(if is_arm { SystemKind.LinuxArm } else { SystemKind.Linux }),
         }
     }
 }
@@ -130,6 +180,7 @@ impl SystemKind {
 // What depends on it.
 @derive(Copy)
 pub type Platform {
+    pub cpu: Cpu,
     // Which files of std it takes: see `std_files.ks`.
     pub system: Str,
     pub triple: Str,
@@ -150,7 +201,8 @@ pub type Platform {
 }
 
 comptime let WINDOWS: Platform = Platform(
-    system: "windows",
+    cpu: X86,
+    system: "windows_x86",
     triple: "x86_64-w64-windows-gnu",
     data_layout: "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128",
     declared: "declare i32 @CloseHandle(ptr)
@@ -217,20 +269,13 @@ module asm \".p2align 3\"
 ",
 )
 
-comptime let LINUX: Platform = Platform(
-    system: "linux",
-    triple: "x86_64-pc-linux-gnu",
-    data_layout: "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128",
-    declared: "declare i32 @pthread_create(ptr, ptr, ptr, ptr)
+comptime let OF_LINUX: Str = "declare i32 @pthread_create(ptr, ptr, ptr, ptr)
 declare i32 @pthread_join(i64, ptr)
 declare i32 @sched_yield()
 declare i64 @write(i32, ptr, i64)
-",
-    stdout: "@stdout",
-    stdout_number: "",
-    gives_way: "@sched_yield",
-    first_of_main: "",
-    functions: "define private i64 @__ks_thread_spawn(ptr %0, ptr %1) #0 {
+"
+
+comptime let WITH_PTHREADS: Str = "define private i64 @__ks_thread_spawn(ptr %0, ptr %1) #0 {
 entry:
   %tid = alloca i64, align 8
   %rc = call i32 @pthread_create(ptr %tid, ptr null, ptr %0, ptr %1)
@@ -259,7 +304,33 @@ entry:
   ret void
 }
 
-",
+"
+
+comptime let LINUX: Platform = Platform(
+    cpu: X86,
+    system: "linux_x86",
+    triple: "x86_64-pc-linux-gnu",
+    data_layout: "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128",
+    declared: OF_LINUX,
+    stdout: "@stdout",
+    stdout_number: "",
+    gives_way: "@sched_yield",
+    first_of_main: "",
+    functions: WITH_PTHREADS,
+    manifest: "",
+)
+
+comptime let LINUX_ARM: Platform = Platform(
+    cpu: ARM,
+    system: "linux_arm",
+    triple: "aarch64-unknown-linux-gnu",
+    data_layout: "e-m:e-p270:32:32-p271:32:32-p272:64:64-i8:8:32-i16:16:32-i64:64-i128:128-n32:64-S128-Fn32",
+    declared: OF_LINUX,
+    stdout: "@stdout",
+    stdout_number: "",
+    gives_way: "@sched_yield",
+    first_of_main: "",
+    functions: WITH_PTHREADS,
     manifest: "",
 )
 
@@ -275,12 +346,17 @@ fn has(features: Str, name: Str) -> bool {
     false
 }
 
-// Reads what LLVM can say of this CPU, and prepares it to make code.
+// Prepares LLVM to make code for both kinds of CPU.
 extern "C" fn LLVMInitializeX86TargetInfo() -> ()
 extern "C" fn LLVMInitializeX86Target() -> ()
 extern "C" fn LLVMInitializeX86TargetMC() -> ()
 extern "C" fn LLVMInitializeX86AsmPrinter() -> ()
 extern "C" fn LLVMInitializeX86AsmParser() -> ()
+extern "C" fn LLVMInitializeAArch64TargetInfo() -> ()
+extern "C" fn LLVMInitializeAArch64Target() -> ()
+extern "C" fn LLVMInitializeAArch64TargetMC() -> ()
+extern "C" fn LLVMInitializeAArch64AsmPrinter() -> ()
+extern "C" fn LLVMInitializeAArch64AsmParser() -> ()
 
 pub fn start() {
     // SAFETY: they need nothing.
@@ -290,5 +366,10 @@ pub fn start() {
         LLVMInitializeX86TargetMC()
         LLVMInitializeX86AsmPrinter()
         LLVMInitializeX86AsmParser()
+        LLVMInitializeAArch64TargetInfo()
+        LLVMInitializeAArch64Target()
+        LLVMInitializeAArch64TargetMC()
+        LLVMInitializeAArch64AsmPrinter()
+        LLVMInitializeAArch64AsmParser()
     }
 }

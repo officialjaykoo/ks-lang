@@ -15,6 +15,7 @@ use code.llvm
 use code.mir_text
 use code.modules
 use code.target
+use code.target.SystemKind
 use code.whole.Overflow
 use code.whole.Target
 use code.whole.Whole
@@ -64,10 +65,16 @@ fn placeless(path: Str, code: Code, message: Str, move hint: Option[String]) -> 
     made
 }
 
-fn shown[S: System + Sync](os: S, s: Sources, module: usize, report: Report) -> Shown {
+// The system and the kind of CPU that the program is for. `target_of` gives the error if there are no programs for them.
+fn made_for[S: System + Sync](os: S, o: Options) -> SystemKind {
+    for of in target.CPUS[..] { if of.0 == o.cpu.as_str() { return os.kind().on(of.3).unwrap_or(os.kind()) } }
+    os.kind()
+}
+
+fn shown[S: System + Sync](os: S, o: Options, s: Sources, module: usize, report: Report) -> Shown {
     if module >= IN_STD {
         let file = module - IN_STD
-        return Shown(path: f"std/{std_files.name(file, os.kind().platform().system)}.ks".to_string(), src: Some(s.file(file).src.clone()), is_std: true, report: report.clone())
+        return Shown(path: f"std/{std_files.name(file, made_for(os, o).platform().system)}.ks".to_string(), src: Some(s.file(file).src.clone()), is_std: true, report: report.clone())
     }
     Shown(path: s.program.modules[checked module].path.clone(), src: Some(s.program.modules[checked module].file.src.clone()), is_std: false, report: report.clone())
 }
@@ -77,7 +84,7 @@ fn check_with[S: System + Sync](os: S, io: BlockingIo, o: Options, changed: Map[
     let start = io.now()
     let own = OwnFiles.load()
     var all = Names.new()
-    let std = std_files.parsed(os.kind().platform().system, &all, fn(name: Str) -> String => own.find(f"std/{name}".to_string().as_str()).unwrap())
+    let std = std_files.parsed(made_for(os, o).platform().system, &all, fn(name: Str) -> String => own.find(f"std/{name}".to_string().as_str()).unwrap())
     var before = loader.Program(modules: List.new(), errors: List.new())
     let s = Sources(std: std, program: loader.load_again(io, o.file.as_str(), changed, &before, &all).0)
     if !s.program.errors.is_empty() {
@@ -102,7 +109,7 @@ fn check_with[S: System + Sync](os: S, io: BlockingIo, o: Options, changed: Map[
     middle.keeps_std = o.lists_std
     let reports = middle.run(&p, s, all)
     if !reports.is_empty() {
-        for of in reports { errors.push(shown(os, s, of.0, of.1)) }
+        for of in reports { errors.push(shown(os, o, s, of.0, of.1)) }
         return None
     }
     let none = Duration.from_nanos(0)
@@ -171,7 +178,7 @@ fn list_unproven[S: System + Sync](os: S, io: BlockingIo, o: Options, of: Checke
     for one in of.middle.missing {
         let is_std = one.module >= IN_STD
         let src = if is_std { of.s.file(one.module - IN_STD).src.as_str() } else { of.s.program.modules[checked one.module].file.src.as_str() }
-        let path = if is_std { f"std/{std_files.name(one.module - IN_STD, os.kind().platform().system)}.ks".to_string() } else { of.s.program.modules[checked one.module].path.replaced("\\", "/") }
+        let path = if is_std { f"std/{std_files.name(one.module - IN_STD, made_for(os, o).platform().system)}.ks".to_string() } else { of.s.program.modules[checked one.module].path.replaced("\\", "/") }
         let (line, column) = show.line_and_column(src, one.span.start)
         var text = String.new()
         if o.is_json {
@@ -205,22 +212,24 @@ pub fn check[S: System + Sync](os: S, io: BlockingIo, o: Options) -> Result[(), 
     io.eprint(show.hints(found.hints, found.s.program, o.is_json).as_str())
     if o.lists_unproven { list_unproven(os, io, o, found) }
     if !o.emits_mir { return Ok(()) }
-    let (cpu, features) = target_of(o)?
-    let can = target.abilities(cpu.as_str(), features.as_str())
-    let whole = Whole.of(move found.p, move found.middle, move found.s, move found.all, Target(system: os.kind(), cpu: cpu, features: features, can: can, is_host: true, module_size: modules.WHOLE, overflow: o.overflow, counts: false, copies: false, sorts_plainly: false, is_named: true, debug: 0, tests: false))
+    let (cpu, features) = target_of(os, o)?
+    let can = made_for(os, o).platform().cpu.abilities(cpu.as_str(), features.as_str())
+    let whole = Whole.of(move found.p, move found.middle, move found.s, move found.all, Target(system: made_for(os, o), cpu: cpu, features: features, can: can, is_host: true, module_size: modules.WHOLE, overflow: o.overflow, counts: false, copies: false, sorts_plainly: false, is_named: true, debug: 0, tests: false))
     io.print(mir_text.text(whole).as_str())
     Ok(())
 }
 
 // The CPU and its features, as LLVM names them.
-fn target_of(o: Options) -> Result[(String, String), String] {
+fn target_of[S: System + Sync](os: S, o: Options) -> Result[(String, String), String] {
     if o.cpu.is_empty() || o.cpu.as_str() == "native" {
         return Ok(llvm.host())
     }
-    if !target.CPUS[..].iter().any(fn(name) => name == o.cpu.as_str()) {
-        return Err(f"unknown --target-cpu `{o.cpu}` (expected `native`, `x86-64`, `x86-64-v2`, `x86-64-v3`, or `x86-64-v4`)".to_string())
+    for of in target.CPUS[..] {
+        if of.0 != o.cpu.as_str() { continue }
+        if os.kind().on(of.3).is_none() { return Err(f"`--target-cpu={o.cpu}`: there are no programs for this system on ARM yet".to_string()) }
+        return Ok((of.1.to_string(), of.2.to_string()))
     }
-    Ok((o.cpu.clone(), String.new()))
+    Err(f"unknown --target-cpu `{o.cpu}` (expected `native`, `x86-64`, `x86-64-v2`, `x86-64-v3`, `x86-64-v4`, or `armv8-a`)".to_string())
 }
 
 // Two functions that `ksc test` compares, and with how many inputs.
@@ -239,8 +248,8 @@ fn source_of(o: Options, s: Sources, target: Target) -> String {
 
 // Makes the program.
 fn compile[S: System + Sync](os: S, io: BlockingIo, o: Options, exe: Str) -> Result[List[Compared], String] {
-    let (cpu, features) = target_of(o)?
-    let can = target.abilities(cpu.as_str(), features.as_str())
+    let (cpu, features) = target_of(os, o)?
+    let can = made_for(os, o).platform().cpu.abilities(cpu.as_str(), features.as_str())
     let start = io.now()
     let found = check_all(os, io, o)?
     var times = found.times
@@ -257,7 +266,7 @@ fn compile[S: System + Sync](os: S, io: BlockingIo, o: Options, exe: Str) -> Res
         None => 0,
     } }
     let tests = o.command == Command.Test
-    let whole = Whole.of(move found.p, move found.middle, move found.s, move found.all, Target(system: os.kind(), cpu: cpu, features: features, can: can, is_host: o.cpu.is_empty() || o.cpu.as_str() == "native", module_size: module_size, overflow: o.overflow, counts: o.counts, copies: os.variable("KSC_NO_IN_PLACE").is_some(), sorts_plainly: o.sorts_plainly, is_named: o.emits_llvm || level != 0, debug: level, tests: tests))
+    let whole = Whole.of(move found.p, move found.middle, move found.s, move found.all, Target(system: made_for(os, o), cpu: cpu, features: features, can: can, is_host: o.cpu.is_empty() || o.cpu.as_str() == "native", module_size: module_size, overflow: o.overflow, counts: o.counts, copies: os.variable("KSC_NO_IN_PLACE").is_some(), sorts_plainly: o.sorts_plainly, is_named: o.emits_llvm || level != 0, debug: level, tests: tests))
     if !tests && whole.main == NONE && o.libs.is_empty() {
         let hint = "a program starts at `fn main()`; `ksc check` and `ksc test` need none".to_string()
         say(io, placeless(o.file.as_str(), Code.E0004, f"undefined function `main` in {o.file}".to_string().as_str(), Some(hint)), o.is_json)

@@ -32,6 +32,8 @@ pub fn driver[S: System + Sync](os: S) -> String {
 
 pub fn link[S: System + Sync](os: S, io: BlockingIo, w: Whole, objects: List[String], o: Options, exe: Str) -> Result[(), String] {
     var words = List[String].new()
+    // For the other kind of CPU. The C compiler has to know where the libraries for it are.
+    if w.options.system != os.kind() { words.push(f"--target={w.options.system.platform().triple}".to_string()) }
     if o.pgo == Pgo.Train { words.push("-fprofile-generate".to_string()) }
     if o.debug != 0 { words.push("-g".to_string()) }
     // The names of many objects can be longer than a command line.

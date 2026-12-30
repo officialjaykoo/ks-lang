@@ -62,6 +62,6 @@ fn test_bytes() {
 }
 ```
 
-`table_lookup_16_fast` looks up 16 bytes with one instruction. Give each class a bit; a byte belongs to it if both its entries have that bit. An index from 16 to 127 counts as its lowest 4 bits, and 128 or more gives 0.
+`table_lookup_16_fast` looks up 16 bytes with one instruction on x86. Give each class a bit; a byte belongs to it if both its entries have that bit. An index from 16 to 127 counts as its lowest 4 bits, and 128 or more gives 0.
 
 <!-- also: lookup-table, pshufb, translate, uppercase, tokenizer, scan, ascii -->

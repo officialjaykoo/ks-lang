@@ -1,5 +1,6 @@
-// `System` for Linux on x86-64, with glibc.
+// `System` for Linux on x86-64 and on ARM, with glibc.
 
+use code.llvm
 use code.target.SystemKind
 use driver.system.FileInfo
 use driver.system.System
@@ -22,10 +23,12 @@ extern "C" fn pthread_setattr_default_np(attr: *u8) -> i32
 comptime let STACK: i32 = 3
 // Some passes of LLVM are recursive, and so is the compiler. On Windows the linker is told the same: see `base_cases.cpp`.
 comptime let STACK_SIZE: u64 = 67108864
-// Where the name is in a `dirent`, the size of a `stat`, and where that has the mode, the size of the file, and when it was written.
+// Where the name is in a `dirent`, the size of a `stat`, and where that has the mode, the size of the file, and when it was written. On ARM a
+// `stat` has 128 bytes, and only the mode is at another place.
 comptime let NAME: isize = 19
 comptime let STAT: usize = 144
-comptime let MODE: usize = 6
+comptime let MODE: isize = 6
+comptime let MODE_ON_ARM: isize = 4
 comptime let SIZE: usize = 6
 comptime let WRITTEN: usize = 11
 // `S_IFMT` and `S_IFREG`.
@@ -37,7 +40,7 @@ pub type Linux {
 }
 
 impl System for Linux {
-    fn kind(self) -> SystemKind { SystemKind.Linux }
+    fn kind(self) -> SystemKind { if llvm.is_on_arm() { SystemKind.LinuxArm } else { SystemKind.Linux } }
 
     fn ending(self) -> Str { "" }
 
@@ -106,6 +109,7 @@ impl System for Linux {
         var made = List[FileInfo].new()
         let path = CString.from_str(folder)
         let found = List[u64].filled(STAT / 8, 0)
+        let at = if self.kind() == SystemKind.LinuxArm { MODE_ON_ARM } else { MODE }
         // SAFETY: the system writes no more than such a record, a name ends with a 0, and the folder is closed once.
         unsafe {
             let search = opendir(path.as_ptr())
@@ -116,7 +120,7 @@ impl System for Linux {
                 let name = cstr_to_string(entry.offset(NAME))
                 let whole = CString.from_str(system_posix.inside(folder, name.as_str()).as_str())
                 if stat(whole.as_ptr(), found.as_ptr().cast[u8]()) != 0 { continue }
-                let mode = found.as_ptr().cast[u32]().offset(MODE.wrapping_to_isize()).read()
+                let mode = found.as_ptr().cast[u32]().offset(at).read()
                 if mode & KIND == IS_FILE { made.push(FileInfo(name: name, size: found[checked SIZE], written: found[checked WRITTEN])) }
             }
             let _ = closedir(search)

@@ -108,18 +108,19 @@ fn __job_pop(s: usize, w: usize, within: usize) -> __Job {
             return __no_job()
         }
     }
-    __atomic_store[i64](w + 2624usize, b, 0i32)
+    // A thief that reads this instead of what `__job_push` wrote must see the older jobs too.
+    __atomic_store[i64](w + 2624usize, b, 2i32)
     __atomic_fence(4i32)
     let top = __atomic_load[i64](w + 2560usize, 0i32)
     if top > b {
-        __atomic_store[i64](w + 2624usize, b.wrapping_add(1i64), 0i32)
+        __atomic_store[i64](w + 2624usize, b.wrapping_add(1i64), 2i32)
         return __no_job()
     }
     let job = __job_read(__job_slot(w, b))
     if top == b {
         // The last one: a thief may want it too.
         let ours = __atomic_cmpxchg[i64](w + 2560usize, top, top.wrapping_add(1i64), 4i32, 0i32).0
-        __atomic_store[i64](w + 2624usize, b.wrapping_add(1i64), 0i32)
+        __atomic_store[i64](w + 2624usize, b.wrapping_add(1i64), 2i32)
         if !ours {
             return __no_job()
         }

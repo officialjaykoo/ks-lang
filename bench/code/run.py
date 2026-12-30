@@ -1,6 +1,8 @@
 """Compares the compiler in KS with the one in Rust by what the programs do that they make.
 
     python bench/code/run.py build               the KS compiler, built by the Rust one: bench/code/build/ksc-ks.exe, or ksc-ks on Linux
+                                                 (on ARM the Rust one makes no programs: there it links what `arm` made)
+    python3 bench/code/run.py arm                on Linux x86-64: the KS compiler makes itself for ARM, bench/code/build/ksc-ks-arm.o, without its libraries
     python bench/code/run.py programs [NAME...]  the same output, exit code and text of a stop? NAME is a file or a part of the name of one of
                                                  bench/mir/programs; without one it is all of these
     python bench/code/run.py speed [NAME...]     seconds of the benchmarks of bench/mir/run.py, made by both, in turns on the first fast core with one
@@ -11,6 +13,7 @@
 import concurrent.futures
 import ctypes
 import os
+import platform
 import runpy
 import statistics
 import subprocess
@@ -22,6 +25,8 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 BUILD = os.path.join(HERE, "build")
 WINDOWS = os.name == "nt"
 EXE = ".exe" if WINDOWS else ""
+ON_ARM = platform.machine() == "aarch64"
+FOR_ARM = os.path.join(BUILD, "ksc-ks-arm.o")
 RUST = os.environ.get("KSC_RUST", os.path.join(ROOT, "target", "release", "ksc" + EXE))
 KS = os.environ.get("KSC_KS", os.path.join(BUILD, "ksc-ks" + EXE))
 SOURCE = os.path.join(ROOT, "compiler", "ksc.ks" if WINDOWS else "ksc_linux.ks")
@@ -190,7 +195,20 @@ def build():
     os.makedirs(BUILD, exist_ok=True)
     make_passes()
     make_files()
-    code, out, err = call([RUST, "build", SOURCE, "-o", KS] + llvm(), 600)
+    first = [CC, FOR_ARM, "-o", KS, "-lpthread", "-lm"] if ON_ARM else [RUST, "build", SOURCE, "-o", KS]
+    code, out, err = call(first + llvm(), 600)
+    print((out + err).decode("utf-8", "replace"), end="")
+    return code == 0
+
+
+def for_arm():
+    """Joins the objects to one instead of linking a program, so that nothing for ARM has to be here."""
+    joins = os.path.join(BUILD, "join.sh")
+    with open(joins, "w", newline="\n") as f:
+        f.write(f'#!/bin/sh\nfor a; do shift; case "$a" in -l*) ;; *) set -- "$@" "$a" ;; esac; done\nexec {CC} -r -nostdlib -fuse-ld=lld "$@"\n')
+    os.chmod(joins, 0o755)
+    ENV["KS_CC"] = joins
+    code, out, err = call([KS, "build", SOURCE, "--target-cpu=armv8-a", "-o", FOR_ARM], 600)
     print((out + err).decode("utf-8", "replace"), end="")
     return code == 0
 
@@ -214,6 +232,8 @@ if __name__ == "__main__":
         sys.exit(0 if itself() else 1)
     if sys.argv[1:2] == ["build"]:
         sys.exit(0 if build() else 1)
+    if sys.argv[1:2] == ["arm"]:
+        sys.exit(0 if for_arm() else 1)
     if sys.argv[1:2] == ["programs"]:
         sys.exit(0 if programs(sys.argv[2:]) else 1)
     if sys.argv[1:2] == ["speed"]:

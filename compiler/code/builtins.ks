@@ -436,7 +436,7 @@ impl Writer {
             let _ = self.call(I32, w.options.system.platform().gives_way, "")
             text.POISON
         } else if name == "__spin_hint" {
-            self.body.write_format(f"  call void {target.PAUSE}()\n")
+            self.body.write_format(f"  {w.options.system.platform().cpu.pause}\n")
             text.POISON
         } else if name == "__thread_join" {
             let handle = self.argument(w, first, 0)

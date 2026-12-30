@@ -153,7 +153,7 @@ impl Writer {
             args.write_format(f"{word} {value}, ")
         }
         self.text.declare(f"declare {result} {name}({without_comma(types_text)})".to_string().as_str())
-        let fast = if self.is_relaxed && !name.starts_with(target.OWN) && !name.starts_with("@llvm.s") && !name.starts_with("@llvm.u") && !name.starts_with("@llvm.fpto") { "reassoc contract " } else { "" }
+        let fast = if self.is_relaxed && !target.is_own(name) && !name.starts_with("@llvm.s") && !name.starts_with("@llvm.u") && !name.starts_with("@llvm.fpto") { "reassoc contract " } else { "" }
         let made = self.register()
         self.body.write_format(f"  {made} = call {fast}{result} {name}({without_comma(args)})\n")
         made
@@ -287,8 +287,8 @@ impl Writer {
         }
         if name == "sqrt" || name == "floor" || name == "ceil" || name == "round" { return self.call_lanes(f"@llvm.{name}.{suffix}".to_string().as_str(), word, word, args[..]) }
         if name == "mul_add" { return self.call_lanes(f"@llvm.fma.{suffix}".to_string().as_str(), word, word, args[..]) }
-        if name == "approx_recip_sqrt" { return self.approx_recip_sqrt(word, a, lanes) }
-        if name == "approx_recip" { return self.approx_recip(word, a, lanes) }
+        if name == "approx_recip_sqrt" { return self.approx_recip_sqrt(w, word, a, lanes) }
+        if name == "approx_recip" { return self.approx_recip(w, word, a, lanes) }
         if name == "reduce_min" || name == "reduce_max" {
             if is_float { return self.reduce_pick(w, name == "reduce_min", its, a) }
             return self.call_lanes(f"@llvm.vector.reduce.{sign}{name[checked 7..]}.{suffix}".to_string().as_str(), to, word, args[..])
@@ -399,8 +399,10 @@ impl Writer {
         made
     }
 
-    // The estimate of an instruction for four `f32`, for all lanes.
-    fn estimate(inout self, word: Word, value: Value, lanes: u32, name: Str) -> Value {
+    // An estimate of `1 / sqrt(v)` or `1 / v` with at least 12 bits, made of four `f32` at a time.
+    fn estimate(inout self, w: Whole, word: Word, value: Value, lanes: u32, is_root: bool) -> Value {
+        let cpu = w.options.system.platform().cpu
+        let (name, step) = if is_root { (cpu.recip_sqrt, cpu.recip_sqrt_step) } else { (cpu.recip, cpu.recip_step) }
         let small = self.text.vector_of(text.FLOAT, lanes)
         let four = self.text.vector_of(text.FLOAT, 4)
         let narrow = self.convert("fptrunc", word, value, small)
@@ -411,7 +413,13 @@ impl Writer {
             order.clear()
             for i in from..from + 4 { order.push(if i < lanes { i } else { ANY }) }
             let part = self.shuffle(small, narrow, text.POISON, order)
-            parts.push(self.plain_call(name, four, part))
+            var made = self.plain_call(name, four, part)
+            if !step.is_empty() {
+                let from = if is_root { self.two("fmul contract", four, part, made) } else { part }
+                let better = self.call_lanes(step, four, four, [from, made][..])
+                made = self.two("fmul contract", four, made, better)
+            }
+            parts.push(move made)
             from += 4
         }
         var size = 4u32
@@ -441,8 +449,8 @@ impl Writer {
     }
 
     // `1 / sqrt(v)`: the estimate with 12 bits, then one step of third order, which leaves a relative error of about 1.2e-10.
-    fn approx_recip_sqrt(inout self, word: Word, value: Value, lanes: u32) -> Value {
-        let x = self.estimate(word, value, lanes, target.RECIP_SQRT)
+    fn approx_recip_sqrt(inout self, w: Whole, word: Word, value: Value, lanes: u32) -> Value {
+        let x = self.estimate(w, word, value, lanes, true)
         // `y` is close to 1. The result is `x * (3/8 y^2 - 5/4 y + 15/8)`.
         let vx = self.two("fmul contract", word, value, x)
         let y = self.two("fmul contract", word, vx, x)
@@ -455,8 +463,8 @@ impl Writer {
     }
 
     // `1 / v`: the estimate with an error `e`, then `x * (1 + e + e^2)`, which leaves a relative error of about 5e-11.
-    fn approx_recip(inout self, word: Word, value: Value, lanes: u32) -> Value {
-        let x = self.estimate(word, value, lanes, target.RECIP)
+    fn approx_recip(inout self, w: Whole, word: Word, value: Value, lanes: u32) -> Value {
+        let x = self.estimate(w, word, value, lanes, false)
         let vx = self.two("fmul contract", word, value, x)
         let e = self.two("fsub contract", word, text.each(DOUBLE, casts.float(1.0)), vx)
         let square = self.two("fmul contract", word, e, e)
@@ -465,12 +473,13 @@ impl Writer {
         self.two("fadd contract", word, part, x)
     }
 
-    // For each lane the byte of the table with that index, in its own 16 bytes, and 0 for an index above 15. The fast one is what the CPU does: it
+    // For each lane the byte of the table with that index, in its own 16 bytes, and 0 for an index above 15. The fast one is what x86 does: it
     // looks at the lowest four bits, and gives 0 from 128 on.
     fn look_up(inout self, w: Whole, word: Word, table: Value, index: Value, lanes: u32, is_fast: bool) -> Value {
+        let cpu = w.options.system.platform().cpu
         // With 0x70 added, but at most 0xFF, 0 to 15 keep their lowest bits, and all above have the highest one.
-        let at = if is_fast { index } else { self.call_lanes(f"@llvm.uadd.sat.v{lanes}i8".to_string().as_str(), word, word, [index, text.each(I8, text.int(0x70))][..]) }
-        if !self.can(w).has_ssse3 { return self.look_up_each(word, table, at, lanes) }
+        let at = if cpu.finds_none_from_16 { if is_fast { self.two("and", word, index, text.each(I8, text.int(0x8F))) } else { index } } else if is_fast { index } else { self.call_lanes(f"@llvm.uadd.sat.v{lanes}i8".to_string().as_str(), word, word, [index, text.each(I8, text.int(0x70))][..]) }
+        if !self.can(w).has_look_up { return self.look_up_each(word, table, at, lanes) }
         if lanes == 32 && self.can(w).has_avx2 { return self.call_lanes(target.LOOK_UP_TWICE, word, word, [table, at][..]) }
         let half = self.text.vector_of(I8, 16)
         var parts = List[Value].with_capacity((lanes / 16).to_usize())
@@ -480,7 +489,7 @@ impl Writer {
             for k in i * 16..i * 16 + 16 { order.push(k) }
             let a = if lanes == 16 { table } else { self.shuffle(word, table, text.POISON, order) }
             let b = if lanes == 16 { at } else { self.shuffle(word, at, text.POISON, order) }
-            parts.push(self.call_lanes(target.LOOK_UP, half, half, [a, b][..]))
+            parts.push(self.call_lanes(cpu.look_up, half, half, [a, b][..]))
         }
         if lanes == 16 { return parts[checked 0] }
         var order = List[u32].with_capacity(32)

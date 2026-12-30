@@ -11,7 +11,7 @@ Status: 2026-12-30.
   - `compiler/` is written in KS. It is the main one: it builds itself to the same bytes, passes the test suite, and is the only one that gets new features. How it is built: `docs/design/ks-compiler.md`.
   - `crates/` is written in Rust. It is frozen: it makes the first `ksc` on a new machine, and gets only bug fixes.
   - Std is `crates/ks_sema/src/std`, for both. The Rust compiler builds `compiler/` and std on a new machine, so neither may use what only the KS compiler can do.
-- **Systems:** Windows x86-64 and Linux x86-64 (glibc), with the network and `EventedIo` on both. The compiler makes programs only for the system it runs on.
+- **Systems:** Windows x86-64, Linux x86-64 and Linux on ARM (glibc), with the network and `EventedIo` on all. The compiler makes programs for the system it runs on, and on Linux for either kind of CPU.
 - **Programs** in `examples/`: JSON, images, an HTTP server.
 - **Speed:** all numbers are in `docs/BENCH.md` §6. The full run of 2026-12-26 on Windows: geomean of the 17 problems 1.33x Rust-safe on 1 thread, 1.18x on 6.
 
@@ -34,28 +34,22 @@ x-times Rust-safe if nothing else is said. Causes and what was ruled out: `docs/
 
 In this order:
 
-1. Linux on ARM.
-2. macOS on Apple silicon.
-3. Prebuilt `ksc` files, so that a new machine needs no Rust.
+1. macOS on Apple silicon.
+2. Prebuilt `ksc` files, so that a new machine needs no Rust.
 
-What stands in the way, from reading the code. Nothing of it was tried.
+**Linux on ARM** was tested only in an emulator on x86-64, which may not show a missing barrier. The first run on a real CPU is the job `test-linux-arm` in CI. What is not there:
+- Any number for its speed.
+- The vectorized sorts and `matmul_add` ask for AVX2 (`__simd_has_avx2`). ARM takes the scalar way, which is right but slower.
+- `Mask.to_bitmask` and the look at a group of `Map` take several instructions there, as NEON has no `movemask`. Four bits for each lane (`shrn`) would be enough to find the first match.
+- `--pgo` was not tried.
 
-**Both ARM systems**
-- `compiler/code/target.ks` is for x86-64 only: it starts LLVM's X86 backend, and has the names of CPUs, the features behind `@multiversion`, `cpuid`, intrinsics (`rsqrt`, `rcp`, `pshufb`, `permd`, `pause`), and one triple and data layout for each system. These need a second set, chosen by the CPU.
-- The intrinsics have to get a form for ARM where they are used: `code/lanes.ks`, `code/builtins.ks`.
-- `@multiversion` and `--target-cpu` know only names of x86. Which ones ARM gets is a question for J.
-- The vectorized sorts and `matmul_add` ask for AVX2 (`__simd_has_avx2`). Without it, sorts take the scalar way, which is right but slower. There is no version for NEON.
-- What a function returns in registers and how C passes values has to be checked against the ABI of ARM.
-- The Rust compiler has the same limits, so the first `ksc` for ARM has to be made on x86-64 for ARM, or the Rust one has to learn it too.
-
-**Linux on ARM**
-- `std/core/tasks_linux.ks`: a record of `epoll` has 12 bytes on x86-64 and 16 on ARM, and `futex` is system call 202 only on x86-64.
-- `compiler/driver/system_linux.ks`: the layout of `stat` is another one.
+What stands in the way of macOS, from reading the code. The half for ARM is there: `ARM` in `compiler/code/target.ks`. A `Platform` for macOS takes it as it is.
 
 **macOS**
 - `std/core/tasks_linux.ks`, `std/net/net_linux.ks` and `std/core/io_linux.ks` need a counterpart: there is `kqueue` in place of `epoll`, `eventfd` and `timerfd`, no `futex`, no `accept4`, and another name for `errno`.
 - `sockaddr` begins with its length, and the numbers of errors and socket options differ. `std/net/net_posix.ks` has those of Linux.
 - `std/io/ready_posix.ks` and `compiler/driver/system_posix.ks` call `fcntl` as a function with three fixed parameters. It is variadic, which on Apple silicon is another way to pass the third. KS cannot declare variadic functions.
+- C on Apple silicon wants numbers of 8 and 16 bits extended to 32 by the caller, which on Linux the callee does. Calls and declarations of C need `signext` and `zeroext`.
 - `stdout` of C has another name (`__stdoutp`), and the path of the running program comes from a function of its own.
 
 **Prebuilt files**
