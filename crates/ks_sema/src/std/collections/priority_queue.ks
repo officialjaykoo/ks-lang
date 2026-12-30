@@ -1,9 +1,13 @@
-// A queue that gives the smallest value first: a heap in a `List`, with four children for each value. Compared with two, the heap is half as
-// deep, and the four are next to each other in memory.
+// A queue that gives the smallest value first: a heap in a `List`. A value that is `Copy` has four children. Compared with two, the heap is half
+// as deep, and the four are next to each other in memory. But the way down takes three comparisons for each four, where two times two take two.
+// To compare values with memory of their own, like texts, means to read that too, so these have two children.
 
 pub type PriorityQueue[T] {
     all: List[T],
 }
+
+/// How many children a value has.
+fn __children[T]() -> usize { if __ty_is_copy[T]() { 4usize } else { 2usize } }
 
 impl[T] PriorityQueue[T] {
     pub fn new() -> PriorityQueue[T] { PriorityQueue[T](all: List[T].new()) }
@@ -33,7 +37,7 @@ impl[T: Ord] PriorityQueue[T] {
         var made = PriorityQueue[T](all: move all)
         let n = made.all.len
         if n > 1usize {
-            var i = (n - 2usize) / 4usize + 1usize
+            var i = (n - 2usize) / __children[T]() + 1usize
             while i > 0usize {
                 i -= 1usize
                 let moving = __ptr_read[T](made.all.ptr, i)
@@ -71,7 +75,7 @@ impl[T: Ord] PriorityQueue[T] {
         let p = self.all.ptr
         var i = at
         while i > top {
-            let up = (i - 1usize) / 4usize
+            let up = (i - 1usize) / __children[T]()
             if !(val < __place_at[T](p, up)) {
                 break
             }
@@ -87,11 +91,24 @@ impl[T: Ord] PriorityQueue[T] {
         let (p, n) = (self.all.ptr, self.all.len)
         var i = at
         loop {
-            let from = 4usize * i + 1usize
+            let from = __children[T]() * i + 1usize
             if from >= n {
                 break
             }
             var least = from
+            if !__ty_is_copy[T]() {
+                if n > 4096usize && 4usize * i + 6usize < n {
+                    // The children of both, one of which is next. In a small queue they are in the cache.
+                    __ptr_prefetch[T](p, 4usize * i + 3usize)
+                    __ptr_prefetch[T](p, 4usize * i + 6usize)
+                }
+                if from + 1usize < n {
+                    least = from + (__place_at[T](p, from + 1usize) < __place_at[T](p, from)).to_u8().to_usize()
+                }
+                __ptr_copy_nonoverlapping[T](__ptr_offset[T](p, least), __ptr_offset[T](p, i), 1usize)
+                i = least
+                continue
+            }
             if from + 3usize < n && __ty_is_copy[T]() && __mem_size_of[T]() <= 8usize {
                 // The four are read once, and what is less goes on in a register: nothing waits for a second read of the same value.
                 let (x, y) = (__ptr_read[T](p, from), __ptr_read[T](p, from + 1usize))
