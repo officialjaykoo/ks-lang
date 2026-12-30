@@ -799,3 +799,60 @@ fn f() -> i64 { make(1).cb(true) }
 "##,
     );
 }
+
+/// The types of the fields of a type with its own `Drop` came too late for a table, which stopped the compiler instead of these errors.
+#[test]
+fn errors_next_to_a_channel_that_nobody_made() {
+    check_cases(
+        "",
+        r##"
+=== wrong | E0006 & at least one arm & E0003
+use std.sync.channel
+fn naps(io: Io) -> bool {
+    match io.sleep(Duration.from_secs(1000u64)) {
+    }
+    task_group g {
+        for i in 0..3 {
+            g.start(fn() {
+            })
+            g.start(fn() {
+                match rx0.recv_on(io) {
+                }
+            })
+            g.start(fn() {
+                loop {
+match full.send_on(io, named_1) {
+                        Err(SendError.Canceled) => {
+                        }
+                    }
+                }
+            })
+            g.start(fn() {
+            })
+            g.start(fn() {
+                while io.check_canceled().is_ok() {
+                }
+            })
+            g.start(fn() {
+                task_group inner {
+                    for k in 0..3 {
+                        inner.start(fn() {
+                        })
+                    }
+                }
+            })
+        }
+    }
+}
+fn keeps[I: Io + Sync](io: I) -> i64 {
+    let (tx, rx) = channel[i64](8)
+    task_group g {
+        let t = g.start(fn() -> i64 {
+            match rx.recv_on(io) {
+            }
+        })
+    }
+}
+"##,
+    );
+}

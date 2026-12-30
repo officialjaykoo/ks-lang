@@ -206,7 +206,14 @@ fn answer_marks(inout h: Heads, s: Sources) -> List[u8] {
         }
         // After a change, nobody asked for the heads of what is only in bodies from before.
         if item.kind == Kind.Declared { let _ = h.ask_row(s, item.a) }
-        if item.kind == Kind.Declared && h.impls.of_trait(h.decls.std_item(names.DROP), item.a) != NONE { marks |= OWN_DROP }
+        if item.kind == Kind.Declared && h.impls.of_trait(h.decls.std_item(names.DROP), item.a) != NONE {
+            marks |= OWN_DROP
+            // That is the answer, so nobody has asked for its fields. Their types get their marks later here too.
+            for i in 0..h.of(item.a).len() {
+                let field = h.of(item.a)[checked i]
+                let _ = h.replaced(s, field, ty)
+            }
+        }
         match if item.kind == Kind.FnItem { Answer.No } else { h.needs_drop(s, ty) } {
             Answer.Yes => { marks |= DROPS }
             Answer.No => {}

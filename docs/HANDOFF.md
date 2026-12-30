@@ -77,6 +77,7 @@ A possible later addition, no question: a `Task[()]` for `let t = g.start(..)` o
 - In a program that cancels, a thread that waits for a task with `BlockingIo` does not help with other tasks of the group. That can be slower than without a cancel; not measured.
 - Nobody can cancel a group from inside one of its tasks, and a body that waits for its tasks one after the other sees an error only when it gets to that task. `g.wait_next(io)` is planned for that.
 - The prover knows nothing of the results of `find`, `trim` and `char_indices` of a text. Nor does it follow an `i64` in a tuple.
+- `ksc` does not end for a type that has itself with ever larger arguments behind a raw pointer, as `type A[T] { p: *A[List[T]] }`.
 - On Linux, a program that `io.run` starts does not get a variable that code in C has added with `setenv`. Changed and removed ones are right.
 
 **The compiler and its tools**
