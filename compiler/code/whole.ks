@@ -22,6 +22,7 @@ use code.waits
 use code.waits.Plan
 use code.stops.Stops
 use code.target.Abilities
+use code.target.SystemKind
 use code.tests
 use code.tests.Check
 use finish.middle.Middle
@@ -50,6 +51,7 @@ pub enum Overflow {
 
 // What the program is made for.
 pub type Target {
+    pub system: SystemKind,
     // The texts of LLVM for the CPU and what it can do.
     pub cpu: String,
     pub features: String,

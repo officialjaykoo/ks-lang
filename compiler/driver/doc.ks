@@ -10,7 +10,6 @@ use base.names.Names
 use check.decls
 use check.decls.Decls
 use check.similar
-use code.target
 use driver.own_files.OwnFiles
 use parse.loader.Program
 use parse.std_files
@@ -289,9 +288,9 @@ impl Method {
 }
 
 impl Docs {
-    fn load(own: OwnFiles) -> Docs {
+    fn load(own: OwnFiles, system: Str) -> Docs {
         var all = Names.new()
-        let std = std_files.parsed(target.IS_WINDOWS, &all, fn(name: Str) -> String => own.find(f"std/{name}".to_string().as_str()).unwrap())
+        let std = std_files.parsed(system, &all, fn(name: Str) -> String => own.find(f"std/{name}".to_string().as_str()).unwrap())
         var docs = Docs(topics: List.new(), entries: List.new(), abouts: List.new(), examples: List.new(), decls: decls.enter(std, Program(modules: List.new(), errors: List.new())), all: all, paths: Map.new(), pages: List.new())
         for file in own.files { if file.name.starts_with("errors/") { docs.pages.push(file.name.copy()) } }
         for file in own.files {
@@ -704,9 +703,10 @@ fn maker(lines: List[String], start: usize, at: usize, front: Str, ty: Str) -> O
     None
 }
 
-pub fn doc(io: BlockingIo, args: List[String]) -> Result[(), String] {
+// `system` as `Platform` has it.
+pub fn doc(io: BlockingIo, system: Str, args: List[String]) -> Result[(), String] {
     let own = OwnFiles.load()
-    var docs = Docs.load(own)
+    var docs = Docs.load(own, system)
     if args.len() <= 2 {
         io.print(docs.index().as_str())
         return Ok(())

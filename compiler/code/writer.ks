@@ -11,6 +11,7 @@ use code.layouts
 use code.layouts.TagKind
 use code.scopes.Header
 use code.scopes.Scope
+use code.target.Platform
 use code.text
 use code.text.Text
 use code.text.Value
@@ -91,11 +92,11 @@ pub type Writer {
 }
 
 impl Writer {
-    pub fn new() -> Writer {
+    pub fn new(platform: Platform) -> Writer {
         let range = form.Range(first: 0, count: 0)
         let none = Unit(item: 0, body: NONE, inner: NONE, params: 0, ins: range, blocks: range, locals: range, places: range, paths: range, consts: range, extra: range, preds: range, types: range, functions: range)
         Writer(
-            text: Text.new(), debug: Debug.new(), module: 0, version: 0, unit: 0, u: none, node: NONE, block: 0, homes: List.new(), in_place: InPlace.new(), is_relaxed: false, stops_overflow: false, scopes: List.new(), headers: List.new(), mark: String.new(), waits: false, points: List.new(), callee: text.POISON, registers: 0, labels: 0, temps: 0, entry: String.new(), body: String.new(),
+            text: Text.new(platform), debug: Debug.new(), module: 0, version: 0, unit: 0, u: none, node: NONE, block: 0, homes: List.new(), in_place: InPlace.new(), is_relaxed: false, stops_overflow: false, scopes: List.new(), headers: List.new(), mark: String.new(), waits: false, points: List.new(), callee: text.POISON, registers: 0, labels: 0, temps: 0, entry: String.new(), body: String.new(),
             tail: String.new(), steps: List.new(), open: List.new(),
         )
     }

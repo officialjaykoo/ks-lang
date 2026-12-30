@@ -1,6 +1,6 @@
 // TCP over IPv4. The calls are methods of `Io` (`io.tcp_connect(addr)`, `io.tcp_read(stream, buf)`),
 // because all but the shortest of them wait. The types here own the sockets; `net_windows.ks`
-// (`net_other.ks` elsewhere) talks to the system.
+// (`net_posix.ks` elsewhere) talks to the system.
 
 /// An IPv4 address and a port.
 pub type SocketAddr {
@@ -83,7 +83,7 @@ impl Show for SocketAddr {
 /// A socket that waits for connections. Made by `io.tcp_listen`; closed when it is dropped.
 pub type TcpListener {
     socket: usize,
-    // The completion port of the tasks knows it.
+    // The port of the tasks knows it. On Linux it never blocks then.
     evented: bool,
 }
 

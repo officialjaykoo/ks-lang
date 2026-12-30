@@ -28,7 +28,7 @@ use driver.own_files.OwnFiles
 use driver.profile.Profile
 use driver.show
 use driver.show.Shown
-use driver.system_windows
+use driver.system.System
 use driver.time_report
 use driver.time_report.Times
 use driver.why_slow
@@ -64,20 +64,20 @@ fn placeless(path: Str, code: Code, message: Str, move hint: Option[String]) -> 
     made
 }
 
-fn shown(s: Sources, module: usize, report: Report) -> Shown {
+fn shown[S: System + Sync](os: S, s: Sources, module: usize, report: Report) -> Shown {
     if module >= IN_STD {
         let file = module - IN_STD
-        return Shown(path: f"std/{std_files.name(file, target.IS_WINDOWS)}.ks".to_string(), src: Some(s.file(file).src.copy()), is_std: true, report: report.copy())
+        return Shown(path: f"std/{std_files.name(file, os.kind().platform().system)}.ks".to_string(), src: Some(s.file(file).src.copy()), is_std: true, report: report.copy())
     }
     Shown(path: s.program.modules[checked module].path.copy(), src: Some(s.program.modules[checked module].file.src.copy()), is_std: false, report: report.copy())
 }
 
 // Checks a program, where `changed` has other texts for some of its files. Without errors it gives the program.
-fn check_with(io: BlockingIo, o: Options, changed: Map[String, String], inout errors: List[Shown]) -> Option[Checked] {
+fn check_with[S: System + Sync](os: S, io: BlockingIo, o: Options, changed: Map[String, String], inout errors: List[Shown]) -> Option[Checked] {
     let start = io.now()
     let own = OwnFiles.load()
     var all = Names.new()
-    let std = std_files.parsed(target.IS_WINDOWS, &all, fn(name: Str) -> String => own.find(f"std/{name}".to_string().as_str()).unwrap())
+    let std = std_files.parsed(os.kind().platform().system, &all, fn(name: Str) -> String => own.find(f"std/{name}".to_string().as_str()).unwrap())
     var before = loader.Program(modules: List.new(), errors: List.new())
     let s = Sources(std: std, program: loader.load_again(io, o.file.as_str(), changed, &before, &all).0)
     if !s.program.errors.is_empty() {
@@ -102,7 +102,7 @@ fn check_with(io: BlockingIo, o: Options, changed: Map[String, String], inout er
     middle.keeps_std = o.lists_std
     let reports = middle.run(&p, s, all)
     if !reports.is_empty() {
-        for of in reports { errors.push(shown(s, of.0, of.1)) }
+        for of in reports { errors.push(shown(os, s, of.0, of.1)) }
         return None
     }
     let none = Duration.from_nanos(0)
@@ -110,13 +110,13 @@ fn check_with(io: BlockingIo, o: Options, changed: Map[String, String], inout er
     Some(Checked(p: p, middle: middle, s: s, all: all, times: times, hints: found))
 }
 
-fn read_and_check(io: BlockingIo, o: Options, changed: Map[String, String], inout errors: List[Shown]) -> Option[Checked] {
-    if changed.has_key(o.file) { return check_with(io, o, changed, &errors) }
+fn read_and_check[S: System + Sync](os: S, io: BlockingIo, o: Options, changed: Map[String, String], inout errors: List[Shown]) -> Option[Checked] {
+    if changed.has_key(o.file) { return check_with(os, io, o, changed, &errors) }
     match io.read_file(o.file.as_str()) {
         Ok(text) => {
             var with_root = changed.copy()
             let _ = with_root.insert(o.file.copy(), move text)
-            check_with(io, o, with_root, &errors)
+            check_with(os, io, o, with_root, &errors)
         }
         Err(of) => {
             let why = match of {
@@ -130,15 +130,15 @@ fn read_and_check(io: BlockingIo, o: Options, changed: Map[String, String], inou
     }
 }
 
-pub fn errors_of(io: BlockingIo, o: Options, changed: Map[String, String]) -> List[Shown] {
+pub fn errors_of[S: System + Sync](os: S, io: BlockingIo, o: Options, changed: Map[String, String]) -> List[Shown] {
     var errors = List[Shown].new()
-    let _ = read_and_check(io, o, changed, &errors)
+    let _ = read_and_check(os, io, o, changed, &errors)
     errors
 }
 
-fn check_all(io: BlockingIo, o: Options) -> Result[Checked, String] {
+fn check_all[S: System + Sync](os: S, io: BlockingIo, o: Options) -> Result[Checked, String] {
     var errors = List[Shown].new()
-    match read_and_check(io, o, Map.new(), &errors) {
+    match read_and_check(os, io, o, Map.new(), &errors) {
         Some(found) => Ok(found),
         None => {
             say(io, errors, o.is_json)
@@ -166,12 +166,12 @@ type Listed {
 }
 
 // The accesses that need a check when the program runs. Those with `checked` in the program are only counted.
-fn list_unproven(io: BlockingIo, o: Options, of: Checked) {
+fn list_unproven[S: System + Sync](os: S, io: BlockingIo, o: Options, of: Checked) {
     var (lines, known, meant) = (List[Listed].new(), Set[String].new(), Set[String].new())
     for one in of.middle.missing {
         let is_std = one.module >= IN_STD
         let src = if is_std { of.s.file(one.module - IN_STD).src.as_str() } else { of.s.program.modules[checked one.module].file.src.as_str() }
-        let path = if is_std { f"std/{std_files.name(one.module - IN_STD, target.IS_WINDOWS)}.ks".to_string() } else { of.s.program.modules[checked one.module].path.replaced("\\", "/") }
+        let path = if is_std { f"std/{std_files.name(one.module - IN_STD, os.kind().platform().system)}.ks".to_string() } else { of.s.program.modules[checked one.module].path.replaced("\\", "/") }
         let (line, column) = show.line_and_column(src, one.span.start)
         var text = String.new()
         if o.is_json {
@@ -200,14 +200,14 @@ fn list_unproven(io: BlockingIo, o: Options, of: Checked) {
     io.print(all.as_str())
 }
 
-pub fn check(io: BlockingIo, o: Options) -> Result[(), String] {
-    let found = check_all(io, o)?
+pub fn check[S: System + Sync](os: S, io: BlockingIo, o: Options) -> Result[(), String] {
+    let found = check_all(os, io, o)?
     io.eprint(show.hints(found.hints, found.s.program, o.is_json).as_str())
-    if o.lists_unproven { list_unproven(io, o, found) }
+    if o.lists_unproven { list_unproven(os, io, o, found) }
     if !o.emits_mir { return Ok(()) }
     let (cpu, features) = target_of(o)?
     let can = target.abilities(cpu.as_str(), features.as_str())
-    let whole = Whole.of(move found.p, move found.middle, move found.s, move found.all, Target(cpu: cpu, features: features, can: can, is_host: true, module_size: modules.WHOLE, overflow: o.overflow, counts: false, copies: false, sorts_plainly: false, is_named: true, debug: 0, tests: false))
+    let whole = Whole.of(move found.p, move found.middle, move found.s, move found.all, Target(system: os.kind(), cpu: cpu, features: features, can: can, is_host: true, module_size: modules.WHOLE, overflow: o.overflow, counts: false, copies: false, sorts_plainly: false, is_named: true, debug: 0, tests: false))
     io.print(mir_text.text(whole).as_str())
     Ok(())
 }
@@ -238,17 +238,17 @@ fn source_of(o: Options, s: Sources, target: Target) -> String {
 }
 
 // Makes the program.
-fn compile(io: BlockingIo, o: Options, exe: Str) -> Result[List[Compared], String] {
+fn compile[S: System + Sync](os: S, io: BlockingIo, o: Options, exe: Str) -> Result[List[Compared], String] {
     let (cpu, features) = target_of(o)?
     let can = target.abilities(cpu.as_str(), features.as_str())
     let start = io.now()
-    let found = check_all(io, o)?
+    let found = check_all(os, io, o)?
     var times = found.times
     // For tests: another size of a module, for each program, or one module with 0.
     // The remarks are of one module, and need its lines.
     let looks = o.why_slow.is_on || !o.why_slow_file.is_empty()
     let level = if looks && o.debug == 0 { debug.LINES } else { o.debug }
-    let module_size = if looks { modules.WHOLE } else { match system_windows.variable("KSC_SPLIT") {
+    let module_size = if looks { modules.WHOLE } else { match os.variable("KSC_SPLIT") {
         Some(size) => match size.try_parse_usize() {
             Some(0) => modules.WHOLE,
             Some(number) => number.wrapping_to_u32(),
@@ -257,33 +257,33 @@ fn compile(io: BlockingIo, o: Options, exe: Str) -> Result[List[Compared], Strin
         None => 0,
     } }
     let tests = o.command == Command.Test
-    let whole = Whole.of(move found.p, move found.middle, move found.s, move found.all, Target(cpu: cpu, features: features, can: can, is_host: o.cpu.is_empty() || o.cpu.as_str() == "native", module_size: module_size, overflow: o.overflow, counts: o.counts, copies: system_windows.variable("KSC_NO_IN_PLACE").is_some(), sorts_plainly: o.sorts_plainly, is_named: o.emits_llvm || level != 0, debug: level, tests: tests))
+    let whole = Whole.of(move found.p, move found.middle, move found.s, move found.all, Target(system: os.kind(), cpu: cpu, features: features, can: can, is_host: o.cpu.is_empty() || o.cpu.as_str() == "native", module_size: module_size, overflow: o.overflow, counts: o.counts, copies: os.variable("KSC_NO_IN_PLACE").is_some(), sorts_plainly: o.sorts_plainly, is_named: o.emits_llvm || level != 0, debug: level, tests: tests))
     if !tests && whole.main == NONE && o.libs.is_empty() {
         let hint = "a program starts at `fn main()`; `ksc check` and `ksc test` need none".to_string()
         say(io, placeless(o.file.as_str(), Code.E0004, f"undefined function `main` in {o.file}".to_string().as_str(), Some(hint)), o.is_json)
         return Err(String.new())
     }
     let ir = if o.emits_llvm { f"{links.without_ending(exe)}.ll".to_string() } else { String.new() }
-    let profile = if o.pgo == Pgo.Off { Profile.off() } else { Profile.of(io, exe, o.pgo == Pgo.Train, source_of(o, whole.s, whole.options))? }
+    let profile = if o.pgo == Pgo.Off { Profile.off() } else { Profile.of(os, io, exe, o.pgo == Pgo.Train, source_of(o, whole.s, whole.options))? }
     for warning in profile.warnings { io.eprintln(f"warning: {warning}") }
     let (is_warned, trains) = (!profile.warnings.is_empty(), profile.trains)
     let before = io.now()
     var files = List[String].new()
     if looks { for module in whole.s.program.modules { files.push(why_slow.base_name(module.path.as_str()).to_string()) } }
     let wanted = Wanted(exe: exe.to_string(), raw: o.raw.copy(), ir: ir, profile: profile, reports_time: o.reports_time, looks_at: files)
-    let made = objects.make(io, whole, wanted)?
+    let made = objects.make(os, io, whole, wanted)?
     times.objects = io.now().since(before)
     if made.stale > 0 && !is_warned { io.eprintln(f"warning: {made.stale} functions do not match the profile and are optimized without it. Build with `--pgo=train` and run it again") }
     if !made.open.is_empty() {
-        objects.remove(made)
+        objects.remove(os, made)
         var text = "no code yet for".to_string()
         for of in made.open { text.write_format(f"\n  {of}") }
         return Err(text)
     }
-    if trains { wanted.profile.start(io)? }
+    if trains { wanted.profile.start(os, io)? }
     let to_link = io.now()
-    let linked = links.link(io, whole, made.paths, o, exe)
-    objects.remove(made)
+    let linked = links.link(os, io, whole, made.paths, o, exe)
+    objects.remove(os, made)
     linked?
     if o.reports_time {
         times.linking = io.now().since(to_link)
@@ -306,52 +306,48 @@ fn compile(io: BlockingIo, o: Options, exe: Str) -> Result[List[Compared], Strin
     Ok(compared)
 }
 
-pub fn build(io: BlockingIo, o: Options) -> Result[(), String] {
-    let exe = if o.exe.is_empty() { f"{links.without_ending(o.file.as_str())}{system_windows.ENDING}".to_string() } else { o.exe.copy() }
-    let _ = compile(io, o, exe.as_str())?
+pub fn build[S: System + Sync](os: S, io: BlockingIo, o: Options) -> Result[(), String] {
+    let exe = if o.exe.is_empty() { f"{links.without_ending(o.file.as_str())}{os.ending()}".to_string() } else { o.exe.copy() }
+    let _ = compile(os, io, o, exe.as_str())?
     Ok(())
 }
 
 // A folder of its own for a program that is only run once.
-fn own_folder(name: Str) -> String {
-    let own = f"{name}_{system_windows.process()}".to_string()
-    let made = system_windows.inside(system_windows.temporary_folder().as_str(), own.as_str())
-    system_windows.make_folder(made.as_str())
+fn own_folder[S: System + Sync](os: S, name: Str) -> String {
+    let own = f"{name}_{os.process()}".to_string()
+    let made = os.inside(os.temporary_folder().as_str(), own.as_str())
+    os.make_folder(made.as_str())
     made
 }
 
-fn remove_folder(folder: Str) {
-    for file in system_windows.files_in(folder).into_iter() { system_windows.remove(system_windows.inside(folder, file.name.as_str()).as_str()) }
-    system_windows.remove_folder(folder)
+fn remove_folder[S: System + Sync](os: S, folder: Str) {
+    for file in os.files_in(folder).into_iter() { os.remove(os.inside(folder, file.name.as_str()).as_str()) }
+    os.remove_folder(folder)
 }
 
-fn exit_text(code: i32) -> String {
-    if code < 0 { f"exit code: 0x{code.wrapping_to_u32():08x}".to_string() } else { f"exit code: {code}".to_string() }
-}
-
-fn run_in(io: BlockingIo, o: Options, folder: Str) -> Result[(), String] {
-    let exe = system_windows.program_in(folder, "prog")
-    let _ = compile(io, o, exe.as_str())?
-    match system_windows.run(exe.as_str(), o.args) {
-        Some(code) => if code == 0 { Ok(()) } else { Err(f"program exited with {exit_text(code)}".to_string()) },
+fn run_in[S: System + Sync](os: S, io: BlockingIo, o: Options, folder: Str) -> Result[(), String] {
+    let exe = os.program_in(folder, "prog")
+    let _ = compile(os, io, o, exe.as_str())?
+    match os.run(exe.as_str(), o.args) {
+        Some(code) => if code == 0 { Ok(()) } else { Err(f"program exited with {os.exit_text(code)}".to_string()) },
         None => Err(f"cannot run {exe}".to_string()),
     }
 }
 
-pub fn run(io: BlockingIo, o: Options) -> Result[(), String] {
-    let folder = own_folder("ksc_run")
-    let result = run_in(io, o, folder.as_str())
-    remove_folder(folder.as_str())
+pub fn run[S: System + Sync](os: S, io: BlockingIo, o: Options) -> Result[(), String] {
+    let folder = own_folder(os, "ksc_run")
+    let result = run_in(os, io, o, folder.as_str())
+    remove_folder(os, folder.as_str())
     result
 }
 
 // What one of the two functions gives for a case, or the inputs: the text behind `head` in what the program prints.
-fn output_of(io: BlockingIo, exe: Str, number: usize, case: usize, side: usize, head: Str) -> Option[String] {
+fn output_of[S: System + Sync](os: S, io: BlockingIo, exe: Str, number: usize, case: usize, side: usize, head: Str) -> Option[String] {
     var args = List[String].new()
     args.push("--__ks-ref-case".to_string())
     for of in [number, case, side][..] { args.push(f"{of}".to_string()) }
     let path = f"{exe}.txt".to_string()
-    if system_windows.run_into(exe, args, path.as_str()).unwrap_or(-1) != 0 { return None }
+    if os.run_into(exe, args, path.as_str()).unwrap_or(-1) != 0 { return None }
     let all = io.read_file(path.as_str()).ok()?
     for line in all.lines() {
         match line.strip_prefix(head) {
@@ -363,21 +359,21 @@ fn output_of(io: BlockingIo, exe: Str, number: usize, case: usize, side: usize, 
 }
 
 // Says at which inputs one of the two functions stopped the program.
-fn say_stopped(io: BlockingIo, exe: Str, number: usize, of: Compared) {
+fn say_stopped[S: System + Sync](os: S, io: BlockingIo, exe: Str, number: usize, of: Compared) {
     for case in 0..of.cases {
-        if output_of(io, exe, number, case, 0, "").is_some() { continue }
-        let inputs = output_of(io, exe, number, case, 3, "INPUTS:").unwrap_or(f"case #{case}".to_string())
-        let fast = output_of(io, exe, number, case, 1, "VALUE:").unwrap_or("<aborted>".to_string())
-        let plain = output_of(io, exe, number, case, 2, "VALUE:").unwrap_or("<aborted>".to_string())
+        if output_of(os, io, exe, number, case, 0, "").is_some() { continue }
+        let inputs = output_of(os, io, exe, number, case, 3, "INPUTS:").unwrap_or(f"case #{case}".to_string())
+        let fast = output_of(os, io, exe, number, case, 1, "VALUE:").unwrap_or("<aborted>".to_string())
+        let plain = output_of(os, io, exe, number, case, 2, "VALUE:").unwrap_or("<aborted>".to_string())
         return io.print(f"FAIL @reference: {of.fast} vs {of.plain}\n  inputs: {inputs}\n  {of.fast}: {fast}\n  {of.plain}: {plain}\n")
     }
     io.print(f"FAIL @reference: {of.fast} vs {of.plain} (<aborted>)\n")
 }
 
-fn test_in(io: BlockingIo, o: Options, folder: Str) -> Result[(), String] {
-    let exe = system_windows.program_in(folder, "tests")
-    let compared = compile(io, o, exe.as_str())?
-    let code = match system_windows.run(exe.as_str(), List.new()) {
+fn test_in[S: System + Sync](os: S, io: BlockingIo, o: Options, folder: Str) -> Result[(), String] {
+    let exe = os.program_in(folder, "tests")
+    let compared = compile(os, io, o, exe.as_str())?
+    let code = match os.run(exe.as_str(), List.new()) {
         Some(code) => code,
         None => return Err(f"cannot run {exe}".to_string()),
     }
@@ -387,19 +383,19 @@ fn test_in(io: BlockingIo, o: Options, folder: Str) -> Result[(), String] {
         args.clear()
         args.push("--__ks-ref-all".to_string())
         args.push(f"{i}".to_string())
-        let found = system_windows.run(exe.as_str(), args).unwrap_or(1)
+        let found = os.run(exe.as_str(), args).unwrap_or(1)
         if found == 0 { continue }
         is_right = false
         // With another result the program has said it.
-        if found != 2 { say_stopped(io, exe.as_str(), i, of) }
+        if found != 2 { say_stopped(os, io, exe.as_str(), i, of) }
     }
-    if code != 0 { return Err(f"test suite failed with {exit_text(code)}".to_string()) }
+    if code != 0 { return Err(f"test suite failed with {os.exit_text(code)}".to_string()) }
     if is_right { Ok(()) } else { Err("@reference equivalence check failed".to_string()) }
 }
 
-pub fn test(io: BlockingIo, o: Options) -> Result[(), String] {
-    let folder = own_folder("ksc_test")
-    let result = test_in(io, o, folder.as_str())
-    remove_folder(folder.as_str())
+pub fn test[S: System + Sync](os: S, io: BlockingIo, o: Options) -> Result[(), String] {
+    let folder = own_folder(os, "ksc_test")
+    let result = test_in(os, io, o, folder.as_str())
+    remove_folder(os, folder.as_str())
     result
 }

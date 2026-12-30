@@ -1,7 +1,5 @@
-// What depends on the system and the CPU that a program is made for. Nothing else in `code` asks for it. Now this is Windows on x86-64.
-
-pub comptime let TRIPLE: Str = "x86_64-w64-windows-gnu"
-pub comptime let DATA_LAYOUT: Str = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+// What depends on the CPU that a program is made for, which is x86-64 now, and `Platform` for what depends on the system. Nothing else in `code`
+// asks for either.
 
 // The other CPUs that `--target-cpu` knows.
 pub comptime let CPUS: Array[Str, 4] = ["x86-64", "x86-64-v2", "x86-64-v3", "x86-64-v4"]
@@ -106,6 +104,7 @@ pub comptime let LOOK_UP: Str = "@llvm.x86.ssse3.pshuf.b.128"
 pub comptime let LOOK_UP_TWICE: Str = "@llvm.x86.avx2.pshuf.b"
 pub comptime let PERMUTE: Str = "@llvm.x86.avx2.permd"
 pub comptime let PAUSE: Str = "@llvm.x86.sse2.pause"
+pub comptime let PAUSE_DECLARED: Str = "declare void @llvm.x86.sse2.pause()"
 
 // The bytes of a cache line.
 pub comptime let CACHE_LINE: u32 = 64
@@ -115,32 +114,61 @@ pub comptime let MOST_COPIED: u32 = 64
 pub comptime let MOST_RETURNED: u32 = 16
 pub comptime let MOST_RETURNED_NUMBERS: u32 = 4
 
-// Which files of std it takes.
-pub comptime let IS_WINDOWS: bool = true
+// The system that a program is made for. `driver/system.ks` says which one that is.
+@derive(Copy, Eq)
+pub enum SystemKind { Windows, Linux }
 
-// What the runtime calls of the system.
-pub comptime let DECLARED: Str = "declare i32 @CloseHandle(ptr)
+impl SystemKind {
+    pub fn platform(self) -> Platform {
+        match self {
+            SystemKind.Windows => WINDOWS,
+            SystemKind.Linux => LINUX,
+        }
+    }
+}
+
+// What depends on it.
+@derive(Copy)
+pub type Platform {
+    // Which files of std it takes: see `std_files.ks`.
+    pub system: Str,
+    pub triple: Str,
+    pub data_layout: Str,
+    // What the runtime calls of the system.
+    pub declared: Str,
+    // The function that gives `stdout` of C, and its argument. Without an argument it is a variable.
+    pub stdout: Str,
+    pub stdout_number: Str,
+    // The function that lets another thread run.
+    pub gives_way: Str,
+    // The first lines of `main`.
+    pub first_of_main: Str,
+    // Threads, and how a text comes to the errors without the buffers of C.
+    pub functions: Str,
+    // What stands beside the code in the module with `main`.
+    pub manifest: Str,
+}
+
+comptime let WINDOWS: Platform = Platform(
+    system: "windows",
+    triple: "x86_64-w64-windows-gnu",
+    data_layout: "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128",
+    declared: "declare i32 @CloseHandle(ptr)
 declare i32 @SwitchToThread()
 declare i32 @WaitForSingleObject(ptr, i32)
 declare i32 @_setmode(i32, i32)
 declare i32 @_write(i32, ptr, i32)
 declare ptr @CreateThread(ptr, i64, ptr, ptr, i32, ptr)
 declare ptr @__acrt_iob_func(i32)
-declare void @llvm.x86.sse2.pause()
-"
-
-// The function that gives `stdout` of C and its argument, and the one that lets another thread run.
-pub comptime let STDOUT: Str = "@__acrt_iob_func"
-pub comptime let STDOUT_NUMBER: Str = "i32 1"
-pub comptime let YIELD: Str = "@SwitchToThread"
-
-// The first lines of `main`: what it reads and prints stays as it is, without another end for each line.
-pub comptime let FIRST_OF_MAIN: Str = "  %2 = call i32 @_setmode(i32 0, i32 32768)
+",
+    stdout: "@__acrt_iob_func",
+    stdout_number: "i32 1",
+    gives_way: "@SwitchToThread",
+    // What it reads and prints stays as it is, without another end for each line.
+    first_of_main: "  %2 = call i32 @_setmode(i32 0, i32 32768)
   %3 = call i32 @_setmode(i32 1, i32 32768)
-"
-
-// Threads, and how a text comes to the errors without the buffers of C.
-pub comptime let FUNCTIONS: Str = "define private i64 @__ks_thread_spawn(ptr %0, ptr %1) #0 {
+",
+    functions: "define private i64 @__ks_thread_spawn(ptr %0, ptr %1) #0 {
 entry:
   %th = call ptr @CreateThread(ptr null, i64 0, ptr %0, ptr %1, i32 0, ptr null)
   %th.null = icmp eq ptr %th, null
@@ -171,12 +199,11 @@ entry:
   ret void
 }
 
-"
-
-// What the program says to the system: its texts for the system are UTF-8, whatever Windows has set. Without it a path or an argument that is not
-// ASCII is another one for `fopen`, `getenv` and `main`. It is a table of resources with one entry, a manifest, in the format of PE files. The
-// linker puts it next to those of other objects.
-pub comptime let MANIFEST: Str = "module asm \".section .rsrc,\\22dr\\22\"
+",
+    // What the program says to the system: its texts for the system are UTF-8, whatever Windows has set. Without it a path or an argument that is not
+    // ASCII is another one for `fopen`, `getenv` and `main`. It is a table of resources with one entry, a manifest, in the format of PE files. The
+    // linker puts it next to those of other objects.
+    manifest: "module asm \".section .rsrc,\\22dr\\22\"
 module asm \".p2align 3\"
 module asm \".long 0, 0, 0, 0x10000, 24, 0x80000018\"
 module asm \".long 0, 0, 0, 0x10000, 1, 0x80000030\"
@@ -187,7 +214,54 @@ module asm \".Lks_manifest:\"
 module asm \".ascii \\22<assembly xmlns='urn:schemas-microsoft-com:asm.v1' manifestVersion='1.0'><application xmlns='urn:schemas-microsoft-com:asm.v3'><windowsSettings><activeCodePage xmlns='http://schemas.microsoft.com/SMI/2019/WindowsSettings'>UTF-8</activeCodePage></windowsSettings></application></assembly>\\22\"
 module asm \".Lks_manifest_end:\"
 module asm \".p2align 3\"
-"
+",
+)
+
+comptime let LINUX: Platform = Platform(
+    system: "linux",
+    triple: "x86_64-pc-linux-gnu",
+    data_layout: "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128",
+    declared: "declare i32 @pthread_create(ptr, ptr, ptr, ptr)
+declare i32 @pthread_join(i64, ptr)
+declare i32 @sched_yield()
+declare i64 @write(i32, ptr, i64)
+",
+    stdout: "@stdout",
+    stdout_number: "",
+    gives_way: "@sched_yield",
+    first_of_main: "",
+    functions: "define private i64 @__ks_thread_spawn(ptr %0, ptr %1) #0 {
+entry:
+  %tid = alloca i64, align 8
+  %rc = call i32 @pthread_create(ptr %tid, ptr null, ptr %0, ptr %1)
+  %bad = icmp ne i32 %rc, 0
+  br i1 %bad, label %fail, label %ok
+
+fail:
+  call void @__ks_stop(ptr @stop.thread, ptr @stop.runtime, i64 0, i64 0, i64 0)
+  call void @llvm.trap()
+  unreachable
+
+ok:
+  %tid.v = load i64, ptr %tid, align 8
+  ret i64 %tid.v
+}
+
+define private void @__ks_thread_join(i64 %0) #0 {
+entry:
+  %1 = call i32 @pthread_join(i64 %0, ptr null)
+  ret void
+}
+
+define private void @__ks_write_error(ptr %0, i64 %1) #0 {
+entry:
+  %2 = call i64 @write(i32 2, ptr %0, i64 %1)
+  ret void
+}
+
+",
+    manifest: "",
+)
 
 fn has(features: Str, name: Str) -> bool {
     var from = 0usize

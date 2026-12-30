@@ -1,6 +1,6 @@
 """Compares the compiler in KS with the one in Rust by what the programs do that they make.
 
-    python bench/code/run.py build               the KS compiler, built by the Rust one: bench/code/build/ksc-ks.exe
+    python bench/code/run.py build               the KS compiler, built by the Rust one: bench/code/build/ksc-ks.exe, or ksc-ks on Linux
     python bench/code/run.py programs [NAME...]  the same output, exit code and text of a stop? NAME is a file or a part of the name of one of
                                                  bench/mir/programs; without one it is all of these
     python bench/code/run.py speed [NAME...]     seconds of the benchmarks of bench/mir/run.py, made by both, in turns on the first fast core with one
@@ -20,11 +20,27 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 BUILD = os.path.join(HERE, "build")
-RUST = os.path.join(ROOT, "target", "release", "ksc.exe")
-KS = os.environ.get("KSC_KS", os.path.join(BUILD, "ksc-ks.exe"))
+WINDOWS = os.name == "nt"
+EXE = ".exe" if WINDOWS else ""
+RUST = os.environ.get("KSC_RUST", os.path.join(ROOT, "target", "release", "ksc" + EXE))
+KS = os.environ.get("KSC_KS", os.path.join(BUILD, "ksc-ks" + EXE))
+SOURCE = os.path.join(ROOT, "compiler", "ksc.ks" if WINDOWS else "ksc_linux.ks")
 PROGRAMS = os.path.join(ROOT, "bench", "mir", "programs")
+if not WINDOWS:
+    os.environ.setdefault("KS_CC", "clang-23")
 ENV = dict(os.environ, NO_COLOR="1")
-LLVM = ["-L", BUILD.replace("\\", "/"), "-l", "ks_files", "-l", "ks_passes", "-L", "C:/msys64/mingw64/lib", "-l", "LLVM-23", "-l", "stdc++"]
+CONFIG = "llvm-config" if WINDOWS else "llvm-config-23"
+# GCC knows `#embed` only since version 15.
+CC, CXX = ("gcc", "g++") if WINDOWS else (os.environ["KS_CC"], os.environ["KS_CC"])
+
+
+def ask(what):
+    return subprocess.run([CONFIG, what], capture_output=True, text=True, check=True).stdout.split()
+
+
+def llvm():
+    folder = "C:/msys64/mingw64/lib" if WINDOWS else ask("--libdir")[0]
+    return ["-L", BUILD.replace("\\", "/"), "-l", "ks_files", "-l", "ks_passes", "-L", folder, "-l", "LLVM-23", "-l", "stdc++"]
 
 
 def call(command, seconds=120):
@@ -39,7 +55,7 @@ def one(path):
     name = os.path.splitext(os.path.basename(path))[0]
     results = []
     for which, compiler in ("rust", RUST), ("ks", KS):
-        exe = os.path.join(BUILD, f"{name}-{which}.exe")
+        exe = os.path.join(BUILD, f"{name}-{which}{EXE}")
         if os.path.exists(exe):
             os.remove(exe)
         code, out, err = call([compiler, "build", path, "-o", exe])
@@ -88,7 +104,7 @@ def speed(names):
 
     def make(job):
         path, which = job
-        exe = os.path.join(folder, f"{os.path.splitext(os.path.basename(path))[0]}-{which}.exe")
+        exe = os.path.join(folder, f"{os.path.splitext(os.path.basename(path))[0]}-{which}{EXE}")
         if os.path.exists(exe):
             os.remove(exe)
         code, out, err = call([RUST if which == "rust" else KS, "build", os.path.join(ROOT, path), "-o", exe], 600)
@@ -100,9 +116,12 @@ def speed(names):
         print("\n".join(wrong))
         return False
     if threads == "1":
-        kernel = ctypes.windll.kernel32
-        kernel.GetCurrentProcess.restype = ctypes.c_void_p
-        kernel.SetProcessAffinityMask(ctypes.c_void_p(kernel.GetCurrentProcess()), ctypes.c_size_t(3))
+        if WINDOWS:
+            kernel = ctypes.windll.kernel32
+            kernel.GetCurrentProcess.restype = ctypes.c_void_p
+            kernel.SetProcessAffinityMask(ctypes.c_void_p(kernel.GetCurrentProcess()), ctypes.c_size_t(3))
+        else:
+            os.sched_setaffinity(0, {0, 1})
     env = dict(ENV, KS_THREADS=threads)
     for name in names:
         time.sleep(float(os.environ.get("PAUSE", "0")))
@@ -110,7 +129,7 @@ def speed(names):
         times, outputs = {"rust": [], "ks": []}, {}
         for i in range(int(os.environ.get("ROUNDS", "3")) + 1):
             for which in ("rust", "ks") if i % 2 else ("ks", "rust"):
-                command = [os.path.join(folder, f"{os.path.splitext(os.path.basename(path))[0]}-{which}.exe"), *args]
+                command = [os.path.join(folder, f"{os.path.splitext(os.path.basename(path))[0]}-{which}{EXE}"), *args]
                 start = time.perf_counter()
                 done = subprocess.run(command, capture_output=True, env=env, cwd=ROOT)
                 seconds = time.perf_counter() - start
@@ -132,11 +151,10 @@ def make_passes():
     library = os.path.join(BUILD, "libks_passes.a")
     if os.path.exists(library) and os.path.getmtime(library) > max(map(os.path.getmtime, sources)):
         return
-    ask = lambda what: subprocess.run(["llvm-config", what], capture_output=True, text=True, check=True).stdout.split()
-    flags = ["-O2", "-std=c++17", "-DKS_DEEP_STACK", *ask("--cppflags")] + (["-fno-rtti"] if ask("--has-rtti") == ["NO"] else [])
+    flags = ["-O2", "-std=c++17", *(["-DKS_DEEP_STACK"] if WINDOWS else ["-fPIC"]), *ask("--cppflags")] + (["-fno-rtti"] if ask("--has-rtti") == ["NO"] else [])
     objects = [os.path.join(BUILD, os.path.basename(s) + ".o") for s in sources]
     for source, made in zip(sources, objects):
-        subprocess.run(["g++", "-c", source, "-o", made, *flags], check=True)
+        subprocess.run([CXX, "-c", source, "-o", made, *flags], check=True)
     if os.path.exists(library):
         os.remove(library)
     subprocess.run(["ar", "rcs", library, *objects], check=True)
@@ -160,7 +178,7 @@ def make_files():
     source = os.path.join(BUILD, "files.c")
     with open(source, "w") as f:
         f.write('static const char files[] = {\n#embed "files.txt"\n, 0};\nconst char *ks_files(void) { return files; }\n')
-    subprocess.run(["gcc", "-c", source, "-o", source + ".o"], check=True)
+    subprocess.run([CC, "-c", source, "-o", source + ".o", *([] if WINDOWS else ["-fPIC", "-std=c23"])], check=True)
     if os.path.exists(library):
         os.remove(library)
     subprocess.run(["ar", "rcs", library, source + ".o"], check=True)
@@ -170,17 +188,17 @@ def build():
     os.makedirs(BUILD, exist_ok=True)
     make_passes()
     make_files()
-    code, out, err = call([RUST, "build", os.path.join(ROOT, "compiler", "ksc.ks"), "-o", KS] + LLVM, 600)
+    code, out, err = call([RUST, "build", SOURCE, "-o", KS] + llvm(), 600)
     print((out + err).decode("utf-8", "replace"), end="")
     return code == 0
 
 
 def itself():
     ENV["KSC_CACHE"] = "0"
-    made = [os.path.join(BUILD, f"ksc-ks{n}.exe") for n in (2, 3)]
+    made = [os.path.join(BUILD, f"ksc-ks{n}{EXE}") for n in (2, 3)]
     for compiler, exe in zip([KS] + made, made):
         start = time.perf_counter()
-        code, out, err = call([compiler, "build", os.path.join(ROOT, "compiler", "ksc.ks"), "-o", exe] + LLVM, 600)
+        code, out, err = call([compiler, "build", SOURCE, "-o", exe] + llvm(), 600)
         print(f"{os.path.basename(exe)}: exit {code}, {time.perf_counter() - start:.1f} s {(out + err).decode('utf-8', 'replace')[:1500]}")
         if code != 0:
             return False

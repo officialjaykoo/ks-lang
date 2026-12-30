@@ -1,0 +1,166 @@
+// The blocking socket calls of `BlockingIo` on every system but Windows. `net_linux.ks` has the numbers.
+//
+// A socket of an evented `Io` never blocks. Here that means: wait with `poll`, and call again.
+
+extern "C" fn bind(socket: i32, addr: *u8, addr_len: u32) -> i32
+extern "C" fn listen(socket: i32, backlog: i32) -> i32
+extern "C" fn connect(socket: i32, addr: *u8, addr_len: u32) -> i32
+extern "C" fn recv(socket: i32, buf: *u8, len: usize, flags: i32) -> isize
+extern "C" fn send(socket: i32, buf: *u8, len: usize, flags: i32) -> isize
+extern "C" fn setsockopt(socket: i32, level: i32, name: i32, val: *u8, len: u32) -> i32
+extern "C" fn getsockopt(socket: i32, level: i32, name: i32, val: *u8, len: *u32) -> i32
+extern "C" fn shutdown(socket: i32, how: i32) -> i32
+extern "C" fn getsockname(socket: i32, addr: *u8, addr_len: *u32) -> i32
+extern "C" fn close(file: i32) -> i32
+extern "C" fn poll(files: *u8, count: u64, millis: i32) -> i32
+
+/// What went wrong in the last call of this thread.
+@cold
+fn __net_error() -> IoError { __net_error_of(__io_errno()) }
+
+fn __net_check(status: i32) -> Result[(), IoError] {
+    if status == 0i32 { Ok(()) } else { Err(__net_error()) }
+}
+
+fn __net_socket(evented: bool) -> Result[usize, IoError] {
+    let socket = __net_open(evented)
+    if socket < 0i32 { Err(__net_error()) } else { Ok(socket.wrapping_to_usize()) }
+}
+
+/// Waits up to `millis` until a socket has something to read (1) or room (4). -1: without a limit. False at the end.
+fn __net_poll(socket: usize, what: usize, millis: i32) -> bool {
+    var file = socket | (what << 32u32)
+    loop {
+        let n = unsafe { poll(ptr_of(&file).cast[u8](), 1u64, millis) }
+        if n >= 0i32 || __io_errno() != 4i32 {
+            return n != 0i32
+        }
+    }
+}
+
+/// How many milliseconds a stream has for a call, or 0 without a limit.
+fn __net_limit(socket: usize, name: i32) -> usize {
+    var time: Array[i64, 2] = [0i64, 0i64]
+    var len = 16u32
+    let _ = unsafe { getsockopt(socket.wrapping_to_i32(), __net_level(), name, ptr_of(&time).cast[u8](), ptr_of(&len)) }
+    (time[0].wrapping_mul(1000i64) + (time[1] + 999i64) / 1000i64).wrapping_to_usize()
+}
+
+/// After a call that failed: nothing if it can start again.
+@cold
+fn __net_again(socket: usize, evented: bool, what: usize, limit: i32) -> Result[(), IoError] {
+    let code = __io_errno()
+    if code == 4i32 {
+        return Ok(())
+    }
+    if !evented || !__net_would_wait(code) {
+        return Err(__net_error_of(code))
+    }
+    let millis = if limit == 0i32 { 0usize } else { __net_limit(socket, limit) }
+    if __net_poll(socket, what, if millis == 0usize { -1i32 } else { millis.wrapping_to_i32() }) { Ok(()) } else { Err(IoError.TimedOut) }
+}
+
+/// What came of a `connect` that went on without this thread.
+fn __net_connected(socket: usize) -> Result[(), IoError] {
+    var code = 0i32
+    var len = 4u32
+    __net_check(unsafe { getsockopt(socket.wrapping_to_i32(), __net_level(), __net_last(), ptr_of(&code).cast[u8](), ptr_of(&len)) })?
+    if code == 0i32 { Ok(()) } else { Err(__net_error_of(code)) }
+}
+
+fn __net_listen_as(addr: SocketAddr, backlog: u32, evented: bool) -> Result[TcpListener, IoError] {
+    let listener = TcpListener(socket: __net_socket(evented)?, evented: evented)
+    // Without it a server cannot start again for a minute. Two programs still cannot share a port.
+    var on = 1u32
+    __net_check(unsafe { setsockopt(listener.socket.wrapping_to_i32(), __net_level(), __net_reuse(), ptr_of(&on).cast[u8](), 4u32) })?
+    var raw: Array[u64, 2] = [addr.to_raw(), 0u64]
+    __net_check(unsafe { bind(listener.socket.wrapping_to_i32(), ptr_of(&raw).cast[u8](), 16u32) })?
+    __net_check(unsafe { listen(listener.socket.wrapping_to_i32(), backlog.wrapping_to_i32()) })?
+    Ok(listener)
+}
+
+fn __net_listen(addr: SocketAddr, backlog: u32) -> Result[TcpListener, IoError] { __net_listen_as(addr, backlog, false) }
+
+fn __net_accept(listener: TcpListener) -> Result[TcpStream, IoError] {
+    loop {
+        let socket = __net_take(listener.socket, false)
+        if socket >= 0i32 {
+            return Ok(TcpStream(socket: socket.wrapping_to_usize(), evented: false))
+        }
+        // An evented `Io` may have used it before, so that it does not block any more.
+        __net_again(listener.socket, true, 1usize, 0i32)?
+    }
+}
+
+fn __net_connect(addr: SocketAddr) -> Result[TcpStream, IoError] {
+    let stream = TcpStream(socket: __net_socket(false)?, evented: false)
+    var raw: Array[u64, 2] = [addr.to_raw(), 0u64]
+    if unsafe { connect(stream.socket.wrapping_to_i32(), ptr_of(&raw).cast[u8](), 16u32) } != 0i32 {
+        let code = __io_errno()
+        if code != 4i32 {
+            return Err(__net_error_of(code))
+        }
+        // After a signal the system goes on with it.
+        let _ = __net_poll(stream.socket, 4usize, -1i32)
+        __net_connected(stream.socket)?
+    }
+    Ok(stream)
+}
+
+fn __net_read(stream: TcpStream, buf: SliceMut[u8]) -> Result[usize, IoError] {
+    loop {
+        let n = unsafe { recv(stream.socket.wrapping_to_i32(), buf.as_ptr(), buf.len(), 0i32) }
+        if n >= 0isize {
+            return Ok(n.wrapping_to_usize())
+        }
+        __net_again(stream.socket, stream.evented, 1usize, __net_read_limit())?
+    }
+}
+
+fn __net_write(stream: TcpStream, data: Slice[u8]) -> Result[usize, IoError] {
+    loop {
+        let n = unsafe { send(stream.socket.wrapping_to_i32(), data.as_ptr(), data.len(), __net_send_flags(false)) }
+        if n >= 0isize {
+            return Ok(n.wrapping_to_usize())
+        }
+        __net_again(stream.socket, stream.evented, 4usize, __net_write_limit())?
+    }
+}
+
+fn __net_set_nodelay(stream: TcpStream, on: bool) -> Result[(), IoError] {
+    var raw = if on { 1u32 } else { 0u32 }
+    __net_check(unsafe { setsockopt(stream.socket.wrapping_to_i32(), 6i32, 1i32, ptr_of(&raw).cast[u8](), 4u32) })
+}
+
+/// The system keeps the limit, but only for calls that block. `IocpIo` asks for it before a wait once
+/// this has noted that there is one, whichever `Io` set it. That does not start the scheduler.
+fn __net_set_timeout(stream: TcpStream, name: i32, millis: u32) -> Result[(), IoError] {
+    if millis != 0u32 {
+        __atomic_store[usize](__sched_state() + 496usize, 1usize, 0i32)
+    }
+    var time: Array[i64, 2] = [(millis / 1000u32).to_i64(), (millis % 1000u32).to_i64() * 1000i64]
+    __net_check(unsafe { setsockopt(stream.socket.wrapping_to_i32(), __net_level(), name, ptr_of(&time).cast[u8](), 16u32) })
+}
+
+fn __net_set_read_timeout(stream: TcpStream, millis: u32) -> Result[(), IoError] {
+    __net_set_timeout(stream, __net_read_limit(), millis)
+}
+
+fn __net_set_write_timeout(stream: TcpStream, millis: u32) -> Result[(), IoError] {
+    __net_set_timeout(stream, __net_write_limit(), millis)
+}
+
+fn __net_shutdown_write(stream: TcpStream) -> Result[(), IoError] {
+    __net_check(unsafe { shutdown(stream.socket.wrapping_to_i32(), 1i32) })
+}
+
+fn __net_local_addr(listener: TcpListener) -> Result[SocketAddr, IoError] {
+    var raw: Array[u64, 2] = [0u64, 0u64]
+    var len = 16u32
+    __net_check(unsafe { getsockname(listener.socket.wrapping_to_i32(), ptr_of(&raw).cast[u8](), ptr_of(&len)) })?
+    Ok(SocketAddr.from_raw(raw[0]))
+}
+
+fn __net_close(socket: usize) -> Result[(), IoError] {
+    __net_check(unsafe { close(socket.wrapping_to_i32()) })
+}

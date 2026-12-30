@@ -6,7 +6,7 @@ use check.decls.STD
 use code.whole.Whole
 use driver.options.Options
 use driver.options.Pgo
-use driver.system_windows
+use driver.system.System
 
 pub fn without_ending(path: Str) -> Str {
     var end = path.byte_len()
@@ -26,11 +26,11 @@ fn libraries(w: Whole) -> List[String] {
 }
 
 // The C compiler that links.
-pub fn driver() -> String {
-    system_windows.variable("KS_CC").unwrap_or("clang".to_string())
+pub fn driver[S: System + Sync](os: S) -> String {
+    os.variable("KS_CC").unwrap_or("clang".to_string())
 }
 
-pub fn link(io: BlockingIo, w: Whole, objects: List[String], o: Options, exe: Str) -> Result[(), String] {
+pub fn link[S: System + Sync](os: S, io: BlockingIo, w: Whole, objects: List[String], o: Options, exe: Str) -> Result[(), String] {
     var words = List[String].new()
     if o.pgo == Pgo.Train { words.push("-fprofile-generate".to_string()) }
     if o.debug != 0 { words.push("-g".to_string()) }
@@ -49,12 +49,12 @@ pub fn link(io: BlockingIo, w: Whole, objects: List[String], o: Options, exe: St
     var all = libraries(w)
     for lib in o.libs { if !all.iter().any(fn(other) => other == lib) { all.push(lib.copy()) } }
     for lib in all { words.push(f"-l{lib}".to_string()) }
-    for word in system_windows.LINKED[..] { words.push(word.to_string()) }
+    for word in os.linked().split(" ") { words.push(word.to_string()) }
     words.push("-o".to_string())
     words.push(exe.to_string())
-    let linker = driver()
-    let code = system_windows.run(linker.as_str(), words)
-    if objects.len() > 1 { system_windows.remove(list.as_str()) }
+    let linker = driver(os)
+    let code = os.run(linker.as_str(), words)
+    if objects.len() > 1 { os.remove(list.as_str()) }
     match code {
         Some(0) => Ok(()),
         Some(_) => Err(f"linking with `{linker}` failed".to_string()),

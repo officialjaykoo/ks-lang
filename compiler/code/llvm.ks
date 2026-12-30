@@ -148,8 +148,8 @@ pub type Machine {
 }
 
 impl Machine {
-    pub fn of(cpu: Str, features: Str) -> Result[Machine, String] {
-        let triple = CString.from_str(target.TRIPLE)
+    pub fn of(target_triple: Str, cpu: Str, features: Str) -> Result[Machine, String] {
+        let triple = CString.from_str(target_triple)
         let (cpu_text, features_text) = (CString.from_str(cpu), CString.from_str(features))
         let (found, error) = (empty(), empty())
         // SAFETY: the texts and the lists live until the calls are done.

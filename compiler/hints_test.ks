@@ -13,7 +13,7 @@ use parse.std_files
 // A program in one file, with std.
 fn read(io: Io, text: Str) -> (Names, Sources) {
     var all = Names.new()
-    let std = std_files.parsed(true, &all, fn(name: Str) -> String => io.read_file(f"crates/ks_sema/src/std/{name}".to_string().as_str()).unwrap())
+    let std = std_files.parsed("windows", &all, fn(name: Str) -> String => io.read_file(f"crates/ks_sema/src/std/{name}".to_string().as_str()).unwrap())
     var modules = List[loader.Module].with_capacity(1)
     modules.push(loader.Module(name: "m".to_string(), path: "m.ks".to_string(), file: files.parse_file(text.to_string(), &all), uses: List.new()))
     (all, Sources(std: std, program: Program(modules: modules, errors: List.new())))

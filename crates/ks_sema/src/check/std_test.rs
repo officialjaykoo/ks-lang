@@ -93,7 +93,7 @@ const NEED_REAL_TYPES: &[&str] = &[
     "ChainAdapter.next", "FilterAdapter.next", "MapAdapter.next",
     "Mutex.drop", "Mutex.into_inner", "Mutex.lock", "Mutex.new", "Mutex.try_lock",
     "RwLock.drop", "RwLock.into_inner", "RwLock.new", "RwLock.read", "RwLock.write",
-    "SoaIter.next", "SoaRevIter.next", "TrustedKey.get", "__iter_all", "__iter_any",
+    "SliceMut.fill", "SoaIter.next", "SoaRevIter.next", "TrustedKey.get", "__iter_all", "__iter_any",
     "__iter_collect_list", "__iter_collect_map", "__iter_collect_set", "__iter_collect_string", "__iter_find", "__iter_fold",
     "__iter_sum_f32", "__iter_sum_f64", "__iter_sum_i32", "__iter_sum_i64", "__iter_sum_u64", "__iter_sum_usize",
     "__soa_first", "__soa_get", "__soa_last", "__vq_sort2", "__vq_sort_4_rows", "__vq_sort_in_row",
@@ -135,6 +135,7 @@ fn sorts(inout a: List[i64], inout b: List[f64], inout c: List[i32], inout d: Li
     c.sort_unstable()
     d.sort_unstable()
     e.sort_unstable()
+    a.as_slice_mut().fill(0)
     let _ = ps.iter().map(fn(p) => p.x).sum()
     let _ = ps.iter().rev().next()
     let _ = ps.first()
@@ -163,14 +164,16 @@ fn all_of_std_is_right() {
     assert!(unused.is_empty(), "`USES` does not call {unused:?}");
 }
 
-/// The files of the other platform, in the place of those of this one, with the rest of std.
+/// The files of another system, in the place of those of this one, with the rest of std.
 #[test]
 fn the_files_of_the_other_platform_are_right() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/std");
-    let (this, other) = if cfg!(windows) { ("_windows.ks", "_other.ks") } else { ("_other.ks", "_windows.ks") };
+    let (windows, linux) = (vec!["_windows.ks"], vec!["_posix.ks", "_linux.ks"]);
+    let (this, other) = if cfg!(windows) { (windows, linux) } else { (linux, windows) };
+    let of = |endings: &[&str]| endings.iter().flat_map(|e| files_of(&root, e)).collect::<Vec<_>>();
     let read = |files: Vec<PathBuf>| files.iter().map(|f| std::fs::read_to_string(f).unwrap()).collect::<Vec<_>>().join("\n");
-    let common = read(files_of(&root, ".ks").into_iter().filter(|p| ![this, other].iter().any(|e| p.to_str().unwrap().ends_with(e))).collect());
-    let (this_text, text) = (read(files_of(&root, this)), read(files_of(&root, other)));
+    let common = read(files_of(&root, ".ks").into_iter().filter(|p| !this.iter().chain(&other).any(|e| p.to_str().unwrap().ends_with(e))).collect());
+    let (this_text, text) = (read(of(&this)), read(of(&other)));
     let (this, module) = (parse(&this_text), parse(&text));
 
     // What the shared files take from this platform is there on the other one, with the same signature.

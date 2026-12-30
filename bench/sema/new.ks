@@ -56,7 +56,7 @@ use check.types.Kind
 comptime let STD: Str = "crates/ks_sema/src/std"
 
 fn load_std(io: Io, inout all: Names) -> List[StdFile] {
-    std_files.load(io, STD, io.args()[checked 0].ends_with(".exe"), &all)
+    std_files.load(io, STD, if io.args()[checked 0].ends_with(".exe") { "windows" } else { "linux" }, &all)
 }
 
 fn push_error(path: Str, report: Report, inout buf: String) {

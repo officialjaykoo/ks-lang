@@ -13,7 +13,7 @@ use code.remarks.Remarks
 use code.whole.Whole
 use driver.module
 use driver.profile.Profile
-use driver.system_windows
+use driver.system.System
 use driver.time_report.Work
 use driver.time_report.sum
 use std.sync.AtomicUsize
@@ -69,8 +69,8 @@ pub type Objects {
     pub open: List[String],
 }
 
-fn folder() -> Option[String] {
-    let made = match system_windows.variable("KSC_CACHE") {
+fn folder[S: System + Sync](os: S) -> Option[String] {
+    let made = match os.variable("KSC_CACHE") {
         Some(name) => {
             if name.as_str() == "0" { return None }
             name
@@ -78,13 +78,13 @@ fn folder() -> Option[String] {
         None => String.new(),
     }
     if !made.is_empty() {
-        system_windows.make_folder(made.as_str())
+        os.make_folder(made.as_str())
         return Some(made)
     }
-    let first = system_windows.inside(system_windows.cache_folder()?.as_str(), "ksc")
-    system_windows.make_folder(first.as_str())
-    let all = system_windows.inside(first.as_str(), "parts")
-    system_windows.make_folder(all.as_str())
+    let first = os.inside(os.cache_folder()?.as_str(), "ksc")
+    os.make_folder(first.as_str())
+    let all = os.inside(first.as_str(), "parts")
+    os.make_folder(all.as_str())
     Some(all)
 }
 
@@ -93,7 +93,7 @@ fn checksum(key: Str, object: Slice[u8]) -> String {
 }
 
 // Writes the kept object to `to`, if there is one.
-fn take(io: BlockingIo, path: Str, key: Str, to: Str) -> bool {
+fn take[S: System + Sync](os: S, io: BlockingIo, path: Str, key: Str, to: Str) -> bool {
     let all = match io.read_file_bytes(path) {
         Ok(bytes) => bytes,
         Err(_) => return false,
@@ -103,33 +103,33 @@ fn take(io: BlockingIo, path: Str, key: Str, to: Str) -> bool {
     let object = all.as_slice()[..end]
     let sum = checksum(key, object)
     if sum.as_bytes() != all.as_slice()[end..] { return false }
-    system_windows.touch(path)
+    os.touch(path)
     io.write_file_bytes(to, object).is_ok()
 }
 
 // How many bytes the folder has more.
-fn keep(io: BlockingIo, path: Str, key: Str, from: Str) -> usize {
+fn keep[S: System + Sync](os: S, io: BlockingIo, path: Str, key: Str, from: Str) -> usize {
     var all = match io.read_file_bytes(from) {
         Ok(bytes) => bytes,
         Err(_) => return 0,
     }
     let sum = checksum(key, all.as_slice())
     all.push_slice(sum.as_bytes())
-    let own = f"{path}.{system_windows.process()}.new".to_string()
-    if io.write_file_bytes(own.as_str(), all.as_slice()).is_err() || !system_windows.rename(own.as_str(), path) {
-        system_windows.remove(own.as_str())
+    let own = f"{path}.{os.process()}.new".to_string()
+    if io.write_file_bytes(own.as_str(), all.as_slice()).is_err() || !os.rename(own.as_str(), path) {
+        os.remove(own.as_str())
         return 0
     }
     all.len()
 }
 
 // Removes the oldest files if there are too many bytes, also those of builds that were killed.
-fn trim(folder: Str) {
-    let limit = match system_windows.variable("KSC_CACHE_LIMIT") {
+fn trim[S: System + Sync](os: S, folder: Str) {
+    let limit = match os.variable("KSC_CACHE_LIMIT") {
         Some(text) => text.try_parse_usize().unwrap_or(LIMIT.wrapping_to_usize()).to_u64(),
         None => LIMIT,
     }
-    var files = system_windows.files_in(folder)
+    var files = os.files_in(folder)
     var total = 0u64
     for file in files { total = total.wrapping_add(file.size) }
     if total <= limit { return }
@@ -137,14 +137,14 @@ fn trim(folder: Str) {
     for file in files {
         // Some more, so that not every build has to do this.
         if total <= limit / 4 * 3 { break }
-        system_windows.remove(system_windows.inside(folder, file.name.as_str()).as_str())
+        os.remove(os.inside(folder, file.name.as_str()).as_str())
         total = total.wrapping_sub(file.size)
     }
 }
 
 // What stands for this compiler.
-fn compiler_id(io: BlockingIo) -> Option[String] {
-    let path = system_windows.own_path()
+fn compiler_id[S: System + Sync](os: S, io: BlockingIo) -> Option[String] {
+    let path = os.own_path()
     match io.read_file_bytes(path.as_str()) {
         Ok(bytes) => Some(sha256.hex(bytes.as_slice())),
         Err(_) => None,
@@ -159,7 +159,7 @@ pub fn object_path(exe: Str, number: u32) -> String {
     f"{exe}.{number}.o".to_string()
 }
 
-fn make_one(io: BlockingIo, w: Whole, wanted: Wanted, number: u32, store: Str, id: Str, machine: Machine, inout worker: Worker) {
+fn make_one[S: System + Sync](os: S, io: BlockingIo, w: Whole, wanted: Wanted, number: u32, store: Str, id: Str, machine: Machine, inout worker: Worker) {
     let is_split = w.modules.modules.len() > 1
     let start = io.now()
     var shown: Map[String, String] = Map.new()
@@ -172,8 +172,8 @@ fn make_one(io: BlockingIo, w: Whole, wanted: Wanted, number: u32, store: Str, i
     let shows = !wanted.ir.is_empty()
     let keeps = !store.is_empty() && !shows
     let key = if keeps { sha256.hex(f"{id} {wanted.profile.id} {sha256.hex(text.as_bytes())}".to_string().as_bytes()) } else { String.new() }
-    let path = f"{store}\\{key}".to_string()
-    if keeps && take(io, path.as_str(), key.as_str(), object.as_str()) {
+    let path = os.inside(store, key.as_str())
+    if keeps && take(os, io, path.as_str(), key.as_str(), object.as_str()) {
         worker.kept += 1
         return
     }
@@ -189,14 +189,14 @@ fn make_one(io: BlockingIo, w: Whole, wanted: Wanted, number: u32, store: Str, i
             let rest = Duration.from_nanos(all.as_nanos().wrapping_sub(sum(made.reading, made.passes).as_nanos()))
             worker.work.add(Work(text: sum(written.since(start), made.reading), passes: made.passes, object: rest, functions: List.new()))
             if shows { worker.texts.push((number, made.text.copy())) }
-            if keeps { worker.added += keep(io, path.as_str(), key.as_str(), object.as_str()) }
+            if keeps { worker.added += keep(os, io, path.as_str(), key.as_str(), object.as_str()) }
         }
         Err(why) => { worker.error = f"LLVM: {why}".to_string() }
     }
 }
 
-fn work(io: BlockingIo, w: Whole, wanted: Wanted, order: List[u32], next: AtomicUsize, store: Str, id: Str, inout worker: Worker) {
-    let machine = match Machine.of(w.options.cpu.as_str(), w.options.features.as_str()) {
+fn work[S: System + Sync](os: S, io: BlockingIo, w: Whole, wanted: Wanted, order: List[u32], next: AtomicUsize, store: Str, id: Str, inout worker: Worker) {
+    let machine = match Machine.of(w.options.system.platform().triple, w.options.cpu.as_str(), w.options.features.as_str()) {
         Ok(made) => made,
         Err(why) => {
             worker.error = why
@@ -206,11 +206,11 @@ fn work(io: BlockingIo, w: Whole, wanted: Wanted, order: List[u32], next: Atomic
     while worker.error.is_empty() && worker.open.is_empty() {
         let at = next.fetch_add(1, Ordering.Relaxed)
         if at >= order.len() { break }
-        make_one(io, w, wanted, order[at], store, id, machine, &worker)
+        make_one(os, io, w, wanted, order[at], store, id, machine, &worker)
     }
 }
 
-pub fn make(io: BlockingIo, w: Whole, wanted: Wanted) -> Result[Objects, String] {
+pub fn make[S: System + Sync](os: S, io: BlockingIo, w: Whole, wanted: Wanted) -> Result[Objects, String] {
     let count = w.modules.modules.len()
     llvm.start(count > 1, !wanted.looks_at.is_empty())
     // The largest first, so that no thread has one left at the end.
@@ -219,8 +219,8 @@ pub fn make(io: BlockingIo, w: Whole, wanted: Wanted) -> Result[Objects, String]
     order.sort_by_key(fn(number) => (!w.modules.modules[checked number.to_usize()].size, number))
     var (store, id) = (String.new(), String.new())
     if count > 1 {
-        match folder() {
-            Some(found) => match compiler_id(io) {
+        match folder(os) {
+            Some(found) => match compiler_id(os, io) {
                 Some(own) => {
                     store = found
                     id = f"{own} {llvm.version()}".to_string()
@@ -234,8 +234,8 @@ pub fn make(io: BlockingIo, w: Whole, wanted: Wanted) -> Result[Objects, String]
     var workers = List[Worker].with_capacity(threads)
     for _ in 0..threads { workers.push(Worker(error: String.new(), open: List.new(), kept: 0, added: 0, stale: 0, work: Work.new(), texts: List.new(), remarks: None)) }
     let next = AtomicUsize.new(0)
-    if threads == 1 { work(io, w, wanted, order, next, store.as_str(), id.as_str(), &workers[checked 0]) } else {
-        par for(grain: 1) chunk in workers.chunks_mut(1) { work(io, w, wanted, order, next, store.as_str(), id.as_str(), &chunk[checked 0]) }
+    if threads == 1 { work(os, io, w, wanted, order, next, store.as_str(), id.as_str(), &workers[checked 0]) } else {
+        par for(grain: 1) chunk in workers.chunks_mut(1) { work(os, io, w, wanted, order, next, store.as_str(), id.as_str(), &chunk[checked 0]) }
     }
     var made = Objects(paths: List.new(), kept: 0, stale: 0, threads: threads, work: Work.new(), remarks: None, open: List.new())
     var added = 0usize
@@ -244,7 +244,7 @@ pub fn make(io: BlockingIo, w: Whole, wanted: Wanted) -> Result[Objects, String]
     for number in 0..workers.len() { if workers[number].remarks.is_some() { swap(&made.remarks, &workers[number].remarks) } }
     for worker in workers {
         if !worker.error.is_empty() {
-            remove(made)
+            remove(os, made)
             return Err(worker.error.copy())
         }
         made.kept += worker.kept
@@ -260,14 +260,14 @@ pub fn make(io: BlockingIo, w: Whole, wanted: Wanted) -> Result[Objects, String]
         for of in texts { all.push_str(of.1.as_str()) }
         if count > 1 { all = module.with_shared_names(w, all) }
         if io.write_file(wanted.ir.as_str(), all.as_str()).is_err() {
-            remove(made)
+            remove(os, made)
             return Err(f"cannot write `{wanted.ir}`".to_string())
         }
     }
-    if added > 0 { trim(store.as_str()) }
+    if added > 0 { trim(os, store.as_str()) }
     Ok(made)
 }
 
-pub fn remove(of: Objects) {
-    for path in of.paths { system_windows.remove(path.as_str()) }
+pub fn remove[S: System + Sync](os: S, of: Objects) {
+    for path in of.paths { os.remove(path.as_str()) }
 }

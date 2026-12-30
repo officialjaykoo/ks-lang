@@ -1,9 +1,9 @@
 // What each program has beside its own code and std: threads, the line of a stop, and `main` for C. It is IR as text, and only what is
 // called stays in the program.
 
-use code.target
+use code.target.Platform
 
-// What it calls of C. `target.DECLARED` has what it calls of the system.
+// What it calls of C. `Platform` has what it calls of the system.
 pub comptime let DECLARED: Str = "declare i32 @fflush(ptr)
 declare i32 @printf(ptr, ...)
 declare i32 @snprintf(ptr, i64, ptr, ...)
@@ -41,8 +41,8 @@ entry:
 "
 
 // Its functions, also for a program that names the test in which it stops.
-pub fn functions(tests: bool) -> String {
-    var made = f"{FUNCTIONS}{target.FUNCTIONS}".to_string()
+pub fn functions(platform: Platform, tests: bool) -> String {
+    var made = f"{FUNCTIONS}{platform.functions}".to_string()
     if tests {
         made = made.replaced("i64 %4) cold noinline nounwind memory(inaccessiblemem: readwrite) #0", "i64 %4) cold noinline nounwind #0")
         made = made.replaced("ptr %0, i64 %2, i64 %3, i64 %4)\n", STOP_OF_TEST)
@@ -79,12 +79,12 @@ pub fn state(how: Str, counts: bool, tests: bool) -> String {
 }
 
 // Its start, which calls `__ks_main`. For tests that gives the exit code.
-pub fn start(tests: bool) -> String {
-    let made = MAIN.replaced("entry:\n", f"entry:\n{target.FIRST_OF_MAIN}".to_string().as_str())
+pub fn start(platform: Platform, tests: bool) -> String {
+    let made = MAIN.replaced("entry:\n", f"entry:\n{platform.first_of_main}".to_string().as_str())
     if tests { made.replaced("  call void @__ks_main()\n  ret i32 0\n", "  %code = call i32 @__ks_main()\n  ret i32 %code\n") } else { made }
 }
 
-// Behind `entry:` it has `target.FIRST_OF_MAIN`.
+// Behind `entry:` it has `Platform.first_of_main`.
 comptime let MAIN: Str = "define i32 @main(i32 %0, ptr %1) #0 {
 entry:
   %hs.t = call i64 @time(ptr null)

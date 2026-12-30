@@ -1,8 +1,9 @@
-// The `Io` for tasks that wait without a thread. `std/io/iocp_windows.ks` has its network.
+// The `Io` for tasks that wait without a thread. `std/io/iocp_windows.ks` has its network, and
+// `std/io/ready_posix.ks` on other systems.
 
 /// An `Io` for programs that wait for many things at once: a task that waits for the network, for
 /// the clock, for a channel or for other tasks leaves its thread to the others. Files, the standard
-/// input and the output still block the thread, for a short time as a rule. Only Windows has the network.
+/// input and the output still block the thread, for a short time as a rule.
 pub type IocpIo {
     _tag: u8,
 }

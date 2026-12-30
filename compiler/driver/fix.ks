@@ -7,7 +7,7 @@ use driver.commands
 use driver.options.Options
 use driver.show
 use driver.show.Shown
-use driver.system_windows
+use driver.system.System
 
 comptime let ROUNDS: usize = 50
 
@@ -115,13 +115,13 @@ fn difference(path: Str, old_text: Str, new_text: Str) -> String {
     made
 }
 
-pub fn fix(io: BlockingIo, o: Options) -> Result[(), String] {
-    let rounds = system_windows.variable("KSC_FIX_MAX_ROUNDS").unwrap_or(String.new()).try_parse_usize().unwrap_or(ROUNDS)
+pub fn fix[S: System + Sync](os: S, io: BlockingIo, o: Options) -> Result[(), String] {
+    let rounds = os.variable("KSC_FIX_MAX_ROUNDS").unwrap_or(String.new()).try_parse_usize().unwrap_or(ROUNDS)
     var (before, now) = (Map[String, String].new(), Map[String, String].new())
     var (made, round) = (0usize, 0usize)
     var errors = List[Shown].new()
     loop {
-        errors = commands.errors_of(io, o, now)
+        errors = commands.errors_of(os, io, o, now)
         if round == rounds { break }
         round += 1
         let (count, files) = collect(errors, o.takes_unsure)

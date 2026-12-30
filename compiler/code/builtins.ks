@@ -422,12 +422,18 @@ impl Writer {
             self.body.write_format(f"  {made} = ptrtoint ptr @__ks_stdin to i64\n")
             made
         } else if name == "__io_stdout" {
-            self.call(PTR, target.STDOUT, target.STDOUT_NUMBER)
+            let of = w.options.system.platform()
+            if of.stdout_number.is_empty() {
+                self.text.declare_global(f"{of.stdout} = external global ptr, align 8".to_string().as_str())
+                let made = self.register()
+                self.body.write_format(f"  {made} = load ptr, ptr {of.stdout}, align 8\n")
+                made
+            } else { self.call(PTR, of.stdout, of.stdout_number) }
         } else if name == "__sync_addr_of" {
             let at = self.address(w, form.number_of(self.number(w, first)))
             self.address_number(at)
         } else if name == "__thread_yield" {
-            let _ = self.call(I32, target.YIELD, "")
+            let _ = self.call(I32, w.options.system.platform().gives_way, "")
             text.POISON
         } else if name == "__spin_hint" {
             self.body.write_format(f"  call void {target.PAUSE}()\n")

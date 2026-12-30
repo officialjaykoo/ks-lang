@@ -60,7 +60,7 @@ use type_text.Reader
 comptime let STD: Str = "crates/ks_sema/src/std"
 
 fn load_std(io: Io, inout all: Names) -> List[StdFile] {
-    std_files.load(io, STD, true, &all)
+    std_files.load(io, STD, "windows", &all)
 }
 
 // `drop TYPE` for the one that drops a value.

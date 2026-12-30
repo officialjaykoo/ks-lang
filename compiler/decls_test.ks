@@ -70,7 +70,7 @@ fn rows_and_targets() {
 @test
 fn all_of_std() {
     var all = Names.new()
-    let std = std_files.load(BlockingIo.new(), "crates/ks_sema/src/std", true, &all)
+    let std = std_files.load(BlockingIo.new(), "crates/ks_sema/src/std", "windows", &all)
     let none = Program(modules: List.new(), errors: List.new())
     let found = enter(std, none)
     let (list, _) = all.intern("List ".as_bytes(), 0)

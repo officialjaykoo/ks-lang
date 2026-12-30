@@ -10,7 +10,7 @@ use parse.tree.NONE
 
 // One module. Names what has no code yet, and in `shown` what its functions are, if somebody `asks` for that.
 pub fn module_text(w: Whole, number: u32, asks: bool, inout open: List[String], inout shown: Map[String, String]) -> String {
-    var writer = Writer.new()
+    var writer = Writer.new(w.options.system.platform())
     writer.module = number
     writer.debug.level = w.options.debug
     let is_split = w.modules.modules.len() > 1
@@ -19,15 +19,15 @@ pub fn module_text(w: Whole, number: u32, asks: bool, inout open: List[String], 
     writer.text.has_all = is_split && is_main
     for unit in w.modules.modules[checked number.to_usize()].units.iter() { writer.text.need(unit) }
     let (counts, tests) = (w.options.counts, w.options.tests)
-    var before = runtime.functions(tests)
+    var before = runtime.functions(w.options.system.platform(), tests)
     if is_main && tests {
         writer.write_tests(w, &before)
-        before.push_str(runtime.start(true).as_str())
+        before.push_str(runtime.start(w.options.system.platform(), true).as_str())
     } else if is_main {
         // The name comes first: it can declare the function.
         let main = writer.named(w, w.main)
         before.write_format(f"define private void @__ks_main() #0 {{\n  call void {main}()\n  ret void\n}}\n")
-        before.push_str(runtime.start(false).as_str())
+        before.push_str(runtime.start(w.options.system.platform(), false).as_str())
     }
     // Each can ask for more of all of them.
     var (units, later, versions, drops) = (0usize, 0usize, 0usize, 0usize)
@@ -75,9 +75,9 @@ pub fn module_text(w: Whole, number: u32, asks: bool, inout open: List[String], 
         before.push_str(target.ASK_CPU)
         for (i, of) in target.VERSIONS[..].iter().enumerate() { before.write_format(f"attributes #{i + 1} = {{ \"target-cpu\"=\"{w.options.cpu}\" \"target-features\"=\"{of.features}\" }}\n") }
     }
-    if is_main { before.push_str(target.MANIFEST) }
+    if is_main { before.push_str(w.options.system.platform().manifest) }
     before.push_str(writer.debug.text().as_str())
-    let made = writer.text.whole(before.as_str())
+    let made = writer.text.whole(w.options.system.platform(), before.as_str())
     if w.options.is_named { with_names(w, writer, made) } else { made }
 }
 

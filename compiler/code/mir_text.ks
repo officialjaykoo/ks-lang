@@ -12,7 +12,7 @@ use mir.form.Step
 use parse.tree.NONE
 
 pub fn text(w: Whole) -> String {
-    var writer = Writer.new()
+    var writer = Writer.new(w.options.system.platform())
     var made = String.new()
     for unit in 0..w.unit_count().wrapping_to_u32() {
         writer.unit = unit
