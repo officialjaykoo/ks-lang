@@ -1313,7 +1313,7 @@ fn main() { }
         (
             "ifmerge",
             r#"
-fn f(w: List[i64], k: bool) -> i64 { var t = (w.copy(), 1)
+fn f(w: List[i64], k: bool) -> i64 { var t = (w.clone(), 1)
     let n = t.0.len()
     if k { t = (List.new(), 1) }
     var s = 0
@@ -1335,7 +1335,7 @@ fn main() { }
         (
             "destruct",
             r#"
-fn f(w: List[i64]) -> i64 { var t = (w.copy(), w.copy())
+fn f(w: List[i64]) -> i64 { var t = (w.clone(), w.clone())
     t.1.clear()
     let (a, b) = t
     var s = 0
@@ -1358,7 +1358,7 @@ fn main() { }
         (
             "samelen",
             r#"
-fn f(a: List[i64], b: List[i64]) -> i64 { var t = (a.copy(), b.copy())
+fn f(a: List[i64], b: List[i64]) -> i64 { var t = (a.clone(), b.clone())
     var s = 0
     for i in 0..t.0.len() { s += t.1[i] }
     s }
@@ -1368,8 +1368,8 @@ fn main() { }
         (
             "swaplists",
             r#"
-fn f(a: List[i64], b: List[i64]) -> i64 { let t = (a.copy(), b.copy())
-    let u = (t.1.copy(), t.0.copy())
+fn f(a: List[i64], b: List[i64]) -> i64 { let t = (a.clone(), b.clone())
+    let u = (t.1.clone(), t.0.clone())
     var s = 0
     for i in 0..a.len() { s += u.0[i] }
     s }
@@ -1379,7 +1379,7 @@ fn main() { }
         (
             "matcharm",
             r#"
-fn f(w: List[i64], k: i64) -> i64 { var t = (w.copy(), 1)
+fn f(w: List[i64], k: i64) -> i64 { var t = (w.clone(), 1)
     let n = t.0.len()
     match k { 0 => { t.0.clear() }, _ => { } }
     var s = 0
@@ -1391,7 +1391,7 @@ fn main() { }
         (
             "break",
             r#"
-fn f(w: List[i64], k: i64) -> i64 { var t = (w.copy(), 1)
+fn f(w: List[i64], k: i64) -> i64 { var t = (w.clone(), 1)
     let n = t.0.len()
     loop { t.0 = List.new()
         break }
@@ -1416,7 +1416,7 @@ fn main() { }
             r#"
 fn f(inout v: (i64, List[i64]), w: List[i64]) -> i64 { var s = 0
     for i in 0..v.1.len() { s += v.1[i]
-        v.1 = w.copy() }
+        v.1 = w.clone() }
     s }
 fn main() { }
 "#,
@@ -1426,7 +1426,7 @@ fn main() { }
             r#"
 fn f(inout v: (i64, List[i64]), w: List[i64]) -> i64 { var s = 0
     for i in 0..v.1.len() { s += v.1[i]
-        v = (0, w.copy()) }
+        v = (0, w.clone()) }
     s }
 fn main() { }
 "#,
@@ -1434,7 +1434,7 @@ fn main() { }
         (
             "inner",
             r#"
-fn f(w: List[i64]) -> i64 { var t = ((w.copy(), 1), 1)
+fn f(w: List[i64]) -> i64 { var t = ((w.clone(), 1), 1)
     var s = 0
     for i in 0..t.0.0.len() { s += t.0.0[i]
         t.0 = (List.new(), 2) }

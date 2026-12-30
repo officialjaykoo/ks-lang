@@ -59,7 +59,7 @@ pub type FileRows {
 // All of std is one module: its files need no `use` for each other, and no two have the same public name.
 pub comptime let STD: u32 = 0
 
-comptime let DERIVED: Str = "supported `@derive` traits on `type`/`enum` are `Eq`, `Ord`, `Hash`, `Show`, `Debug`, `Copyable`"
+comptime let DERIVED: Str = "supported `@derive` traits on `type`/`enum` are `Eq`, `Ord`, `Hash`, `Show`, `Debug`, `Clone`"
 
 // What a `use` line brings in.
 @derive(Copy, Eq, Show)
@@ -92,7 +92,7 @@ enum ErrorKind {
     // `main` has a parameter or a result, or a trait a type parameter.
     Main,
     TraitGeneric,
-    // A trait has a method `copy` or `drop`.
+    // A trait has a method `clone` or `drop`.
     Word,
     // `other` is private.
     Private,
@@ -134,7 +134,7 @@ type NameError {
 }
 
 // Names of one list, to find one that is there twice.
-@derive(Copyable)
+@derive(Clone)
 type Seen {
     few: List[u32],
     // All of them, if there are many.
@@ -162,7 +162,7 @@ impl Seen {
     }
 }
 
-@derive(Copyable)
+@derive(Clone)
 pub type Decls {
     pub rows: List[Row],
     pub files: List[FileRows],
@@ -415,7 +415,7 @@ impl Decls {
                 self.uses.push(Target.Nothing)
             }
             if decl.kind == NodeKind.ComptimeBlock { row.name = names.NO_NAME }
-            self.rows.push(row.copy())
+            self.rows.push(row.clone())
             if part.members > 0 {
                 owner = id
                 members = part.members
@@ -452,7 +452,7 @@ impl Decls {
     }
 
     fn fail_attribute(inout self, m: attributes.Mistake, id: u32) {
-        self.mistakes.push(m.copy())
+        self.mistakes.push(m.clone())
         self.fail_at(ErrorKind.Attribute, id, self.mistakes.len().wrapping_to_u32() - 1, self.rows[checked id.to_usize()].name, id, m.node)
     }
 
@@ -489,7 +489,7 @@ impl Decls {
         }
         match attributes.first_mistake(file, part) {
             Some(m) => {
-                self.mistakes.push(m.copy())
+                self.mistakes.push(m.clone())
                 return Some(NameError(kind: ErrorKind.Attribute, part: i, other: self.mistakes.len().wrapping_to_u32() - 1, name: names.NO_NAME, node: m.node))
             }
             None => {}
@@ -818,8 +818,8 @@ impl Decls {
             }
             ErrorKind.DerivesUnknown => {
                 code = Code.E0028
-                text.write_format(f"unknown `@derive` trait `{name}` (supported: `Eq`, `Ord`, `Hash`, `Show`, `Debug`, `Copyable`, `Copy`)")
-                hint.push_str(DERIVED)
+                text.write_format(f"unknown `@derive` trait `{name}` (supported: `Eq`, `Ord`, `Hash`, `Show`, `Debug`, `Clone`, `Copy`)")
+                hint.push_str(if e.name == names.COPYABLE { "in KS-Lang this is `Clone`" } else { DERIVED })
             }
             ErrorKind.DerivesNoType => {
                 code = Code.E0028
@@ -898,7 +898,7 @@ impl Decls {
                 hint.write_format(f"write `type {all.name(e.other)}` in the trait: each `impl` gives it a type")
             }
             ErrorKind.Word => {
-                let of = if e.name == names.COPY_METHOD { "Copyable" } else { "Drop" }
+                let of = if e.name == names.CLONE_METHOD { "Clone" } else { "Drop" }
                 text.write_format(f"duplicate name `{name}`: `x.{name}()` always means the `{name}` of the trait `{of}`")
                 hint.write_format(f"write `impl {of} for ...`, or choose another name")
             }
@@ -965,7 +965,7 @@ fn find_head_error(t: Tree, i: usize, is_root: bool) -> Option[NameError] {
             for k in i + 1..i + 1 + part.members.to_usize() {
                 let method = t.parts[checked k]
                 let of = t.declaration(method)
-                if of.kind != NodeKind.Fn || (of.a != names.COPY_METHOD && of.a != names.DROP_METHOD) { continue }
+                if of.kind != NodeKind.Fn || (of.a != names.CLONE_METHOD && of.a != names.DROP_METHOD) { continue }
                 let (from, count) = t.inside(method, of)
                 if count == 0 || !is_self(t.node(method, t.number(method, from)).kind) { continue }
                 return Some(NameError(kind: ErrorKind.Word, part: k, other: NONE, name: of.a, node: method.node_count - 1))

@@ -18,7 +18,7 @@ fn out_of_range(sign: Str, v: u128, span: Span) -> ParseError {
 
 impl Parser {
     pub fn parse_pattern(inout self) -> Result[Pattern, ParseError] {
-        let tok = self.peek().copy()
+        let tok = self.peek().clone()
         match move tok.kind {
             TokenKind.True => {
                 let _ = self.bump()

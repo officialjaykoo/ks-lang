@@ -106,7 +106,7 @@ pub type Words {
 
 fn side(text: String, adds: bool) -> String {
     let is_sum = adds && !text.contains(" - ") && !text.contains(" / ") && !text.contains(" % ")
-    if text.contains(" ") && !is_sum { f"({text})".to_string() } else { text.copy() }
+    if text.contains(" ") && !is_sum { f"({text})".to_string() } else { text.clone() }
 }
 
 fn symbol(op: Op) -> Str {
@@ -294,7 +294,7 @@ pub fn condition(file: File, part: Part, id: u32, all: Names, fact: u32) -> Stri
     conditions(file, part, id, all, &written)
     var left = fact
     for of in written {
-        if left < of.1 { return of.0.copy() }
+        if left < of.1 { return of.0.clone() }
         left -= of.1
     }
     String.new()
@@ -530,7 +530,7 @@ impl Words {
 
     // What to write instead, if one of the numbers is computed in a way that may wrap, which is why the usual condition does not prove it.
     fn rewrite(self, inout prover: Prover, p: Program, s: Sources, all: Names, m: Lists, u: Unit, numbers: List[u32]) -> String {
-        var look = numbers.copy()
+        var look = numbers.clone()
         for _ in 0..MAX_DEPTH {
             var parts = List[u32].new()
             for operand in look {
@@ -586,7 +586,7 @@ impl Words {
 
     // `2 * h <= len` was compared, which says nothing about `h` if `2 * h` may wrap.
     fn wrapped_double(self, inout prover: Prover, p: Program, s: Sources, all: Names, m: Lists, u: Unit, numbers: List[u32]) -> String {
-        var wanted = numbers.copy()
+        var wanted = numbers.clone()
         for operand in numbers {
             match self.arithmetic(m, u, operand) {
                 Some(ins) => {
@@ -614,7 +614,7 @@ impl Words {
                             if is_at_most(&prover, p, m, u, h, 18446744073709551615i128 / checked by) { continue }
                             let (product, name, len) = (self.operand(p, s, all, m, u, small, 0), self.operand(p, s, all, m, u, h, 0), self.operand(p, s, all, m, u, large, 0))
                             if product.contains(NO_NAME) || name.contains(NO_NAME) || len.contains(NO_NAME) { continue }
-                            let whole_len = if len.contains(" ") { f"({len})".to_string() } else { len.copy() }
+                            let whole_len = if len.contains(" ") { f"({len})".to_string() } else { len.clone() }
                             return f"`{product}` may wrap, so comparing it proves nothing about `{name}`: write `{name} <= {whole_len} / {by}`".to_string()
                         }
                         None => {}
@@ -712,7 +712,7 @@ impl Words {
             let (first, last) = (m.number(u, ins.c), m.number(u, ins.c + 1))
             let len = self.base_length(prover, p, s, all, m, u, base)
             let from = if first == NONE { "0".to_string() } else { self.operand(p, s, all, m, u, first, 0) }
-            let to = if last == NONE { len.copy() } else { self.operand(p, s, all, m, u, last, 0) }
+            let to = if last == NONE { len.clone() } else { self.operand(p, s, all, m, u, last, 0) }
             parts.push((f"{from} <= {to}".to_string(), goals.0))
             parts.push((f"{to} <= {len}".to_string(), goals.1))
             for operand in [first, last][..] { if operand != NONE { numbers.push(operand) } }
@@ -725,7 +725,7 @@ impl Words {
         }
         var asked = List[Option[Fact]].new()
         for (text, goal) in parts.into_iter() {
-            asked.push(goal.copy())
+            asked.push(goal.clone())
             match goal {
                 Some(fact) => { if prover.prove_all(p, fact) { continue } }
                 None => {
@@ -846,7 +846,7 @@ impl Words {
                 None => { is_named = false }
             }
         }
-        if !is_named { made.missing = written[checked which].0.copy() }
+        if !is_named { made.missing = written[checked which].0.clone() }
         made.note = if goals.iter().any(fn(fact) => fact.is_none()) { "the callee requires it of something that is not followed".to_string() } else { limit(prover) }
         made.known = self.known(&prover, p, s, all, m, u, goals)
         true

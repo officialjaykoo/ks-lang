@@ -56,11 +56,11 @@ String
     repeated(self, n: usize) -> String  // [A] `n` times in a row
     iter(self) -> Chars  // like `chars()`
     into_iter(move self) -> ListIntoIter[u8]  // gives the bytes
-    is Copyable
+    is Clone
 built in: format strings  // `f"..."`
     to_string(self) -> String  // [A] `f"{a} {b:.2}".to_string()`
 built in: Str
-    copy(self) -> Str  // the same view; `to_string()` copies the text
+    clone(self) -> Str  // the same view; `to_string()` copies the text
 built in: String
     write_format(inout self, f: Format)  // [G] adds text: `buf.write_format(f"{a}")`
 Bytes  // a growable list of bytes
@@ -86,13 +86,13 @@ Bytes  // a growable list of bytes
     iter(self) -> SliceIter[u8]  // gives `u8`
     iter_mut(inout self) -> SliceMutIter[u8]  // gives `MutElem[u8]`
     into_iter(move self) -> ListIntoIter[u8]  // gives `u8`
-    is Copyable, Eq, Hash, Show, Debug, Index
+    is Clone, Eq, Hash, Show, Debug, Index
 enum Utf8Error: InvalidUtf8  // bytes that are not UTF-8
 CString  // a string for C
     from_str(s: Str) -> CString  // [A] a copy with a zero byte at the end
     as_ptr(self) -> *u8  // for a C function
     byte_len(self) -> usize  // without the zero byte
-    is Copyable
+    is Clone
 functions
     unsafe cstr_to_string(p: *u8) -> String  // [A] a copy of a C string
 ```
@@ -112,7 +112,7 @@ fn test_parts() {
     assert(key == "path" && value == "a=b.ks")
     assert(line.rsplit_once("=").unwrap().1 == "b.ks")
     assert(line.strip_suffix(".ks").unwrap() == "path=a=b")
-    assert(line.strip_prefix("b").is_none() && key.copy() == "path")
+    assert(line.strip_prefix("b").is_none() && key.clone() == "path")
 }
 
 // The byte after the name that `text` starts with.

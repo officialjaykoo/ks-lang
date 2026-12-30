@@ -243,8 +243,8 @@ fn main() {
 }
 
 #[test]
-fn soa_sort_by_key_handles_borrowed_string_key_without_uaf_and_rejects_non_copyable_key() {
-    let bad_non_copyable = r#"
+fn soa_sort_by_key_handles_borrowed_string_key_without_uaf_and_rejects_non_clone_key() {
+    let bad_non_clone = r#"
 type NoCopyKey {
     s: String,
 }
@@ -274,7 +274,7 @@ fn main() {
     items.sort_by_key(fn(it) => it.k)
 }
 "#;
-    check_fails("soa_sort_non_copyable_key", bad_non_copyable, "cannot move out of borrowed place: `NoCopyKey` is not `Copy`");
+    check_fails("soa_sort_non_clone_key", bad_non_clone, "cannot move out of borrowed place: `NoCopyKey` is not `Copy`");
 
     // A borrowed `String` key once caused UAF + double-free. It must be copied, and is dropped once.
     let ok_src = r#"
@@ -289,7 +289,7 @@ fn run_sort() {
     items.push(Item(name: String.from_str("beta"), val: 2))
     items.push(Item(name: String.from_str("alpha"), val: 1))
     let do_sort = fn[&items]() {
-        items.sort_by_key(fn(it) => it.name.copy())
+        items.sort_by_key(fn(it) => it.name.clone())
     }
     do_sort()
     assert(items[checked 0usize].val == 1)
@@ -456,7 +456,7 @@ fn an_soa_list_names_the_methods_that_it_does_not_have() {
         ("reverse", "qs.reverse()", "`@soa` `List[Q]` does not support `.reverse()` here"),
         ("index", "let a = made()[checked 0].y", "so `.index()` cannot lend a whole element"),
         // Its fields could be copied, but `N` does not say that it can be.
-        ("copy", "let a = ns.copy()", "`N` does not implement trait `Copyable`"),
+        ("copy", "let a = ns.clone()", "`N` does not implement trait `Clone`"),
         ("type_args", "qs.push[i64](Q(x: 1.0, y: 1))", "expects 0 type argument(s)"),
         ("captured", "let g = fn() { rs.sort_by_key(fn(q) => q.x) }", "captured it read-only"),
         // The key is made for each element, so this gave the same `String` away more than once.

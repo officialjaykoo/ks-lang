@@ -21,7 +21,7 @@ fn check(m: usize, k: usize, n: usize, gap: usize, inout work: List[f64]) {
     let a = filled(m, a_stride, 1)
     let b = filled(k, b_stride, 2)
     var c = filled(m, c_stride, 3)
-    var plain = c.copy()
+    var plain = c.clone()
     for i in 0usize..m {
         for p in 0usize..k {
             let x = a[checked i * a_stride + p]

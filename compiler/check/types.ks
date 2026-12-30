@@ -166,7 +166,7 @@ pub type Item {
     pub b: u32,
 }
 
-@derive(Copyable)
+@derive(Clone)
 pub type Pool {
     items: List[Item],
     params: List[bool], // of each id: whether a type parameter is in the type

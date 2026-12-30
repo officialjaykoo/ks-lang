@@ -550,7 +550,7 @@ class Gen:
                 + change + [f'{pad}assert(dl({v}) == {g})']
         if k == 6:
             # A closure that keeps what a function gives to it, or a copy.
-            kind, how = r.choice([('Str', f'{v}.push({x}.as_str())'), ('Str', f'keep(&{v}, {x}.as_str())')]) if bad else ('String', f'{v}.push({x}.copy())')
+            kind, how = r.choice([('Str', f'{v}.push({x}.as_str())'), ('Str', f'keep(&{v}, {x}.as_str())')]) if bad else ('String', f'{v}.push({x}.clone())')
             call = r.choice(['give(', 'give_on(', f'give_all(&{o}, '])
             return [f'{pad}var {o} = ms(3usize)', f'{pad}var {v} = List[{kind}].new()', f'{pad}{call}fn[&{v}]({x}: String) {{ {how} }})',
                     f'{pad}for {x} in {v} {{ s = s.wrapping_add(dt({x}{"" if bad else ".as_str()"})) }}']

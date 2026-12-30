@@ -72,7 +72,7 @@ fn f(xs: List[i64], ys: List[i64], a: usize, b: usize, c: usize, i: usize, q: us
     s
 }}
 fn main() {{
-    let n = env.args().len()
+    let n = BlockingIo.new().args().len()
     let xs = List[i64].filled(n, 1)
     let ys = List[i64].filled(n, 1)
     assert(f(xs, ys, n, n, n, n, n, n) >= 0)
@@ -150,7 +150,7 @@ const WRITTEN: &[(&str, &str, Option<&str>)] = &[
     ("changed_after", "var k = i\n if k + 1 < xs.len() { s += xs[k + 1]\n k += 1\n s += xs[k + 1] }", Some("k + 1 < xs.len()")),
     ("changed_on_one_way", "var k = i\n if k + 1 < xs.len() { if h > 2 { k += 1 }\n s += xs[k + 1] }", Some("k + 1 < xs.len()")),
     ("changed_in_loop", "var k = i\n if k + 1 < xs.len() { for r in 0..h { s += xs[k + 1]\n k += 1 } }", Some("k + 1 < xs.len()")),
-    ("changed_list", "var ys = xs.copy()\n if i + 1 < ys.len() { let _ = ys.pop()\n s += ys[i + 1] }", Some("i + 1 < ys.len()")),
+    ("changed_list", "var ys = xs.clone()\n if i + 1 < ys.len() { let _ = ys.pop()\n s += ys[i + 1] }", Some("i + 1 < ys.len()")),
     ("other_sum", "if i + 1 < xs.len() { s += xs[i + 2] }", Some("i + 2 < xs.len()")),
     ("wrapped_part", "if i + 1 < xs.len() { s += xs[i] }", Some("`i + 1` may wrap")),
     ("wrapped_smaller", "if i + 2 < xs.len() { s += xs[i + 1] }", Some("i + 1 < xs.len()")),
@@ -209,7 +209,7 @@ fn what_is_written_twice_masked_or_halved() {
     let file = dir.join("all.ks");
     let exe = dir.join("all.exe");
     let main = format!(
-        "fn main() {{\n let one = env.args().len()\n var near = List[usize].new()\n for k in 0usize..12usize {{ near.push(k * one)\n near.push(0usize - k * one)\n \
+        "fn main() {{\n let one = BlockingIo.new().args().len()\n var near = List[usize].new()\n for k in 0usize..12usize {{ near.push(k * one)\n near.push(0usize - k * one)\n \
          near.push((1usize << 63) + k * one)\n near.push((1usize << 63) - k * one)\n near.push(0usize - (1usize << 62) + k * one) }}\n var t = 0\n \
          for n in 0usize..11usize {{ let xs = List[i64].filled(n * one, 1)\n for i in near {{ for h in near {{ let x = i.wrapping_to_i64()\n{calls} }} }} }}\n \
          assert(t > 0)\n}}\n"

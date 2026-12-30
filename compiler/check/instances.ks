@@ -64,7 +64,7 @@ comptime let MOST_RISES: u32 = 16
 // How many instances of a function one of them may need, whatever their types and values are.
 comptime let MOST_MADE: u32 = 1000
 
-@derive(Copyable)
+@derive(Clone)
 pub type Instances {
     pub list: List[Instance],
     // By `FnItem`, the place in `list`.
@@ -325,7 +325,7 @@ pub fn make(inout c: Checker, inout h: Heads, s: Sources, item: u32, row: u32, b
     if is_std {
         let form = form_of(&c, &h, s, row)
         if form != NONE && fits_form(c, &h, s, form, by) {
-            let made = put_all(&h, s, h.forms.bodies[checked form.to_usize()].copy(), by)
+            let made = put_all(&h, s, h.forms.bodies[checked form.to_usize()].clone(), by)
             if made.is_some() { return keep(&h, move made) }
         }
     }
@@ -362,7 +362,7 @@ fn has_columns_in(c: Checker, inout h: Heads, s: Sources, of: Body, by: Subst) -
 }
 
 // The bodies of std with their own type parameters as the types, for all instances of the same form. Nothing in std promises that there is one.
-@derive(Copyable)
+@derive(Clone)
 pub type Forms {
     pub bodies: List[Body],
     // By row the number of the body, `SEEN_ONCE` for one that had an instance, or `NONE`.
@@ -472,7 +472,7 @@ fn has_view(inout h: Heads, s: Sources, id: u32) -> bool {
 
 // The generic body with the types put in.
 fn put_in(inout h: Heads, s: Sources, number: u32, by: Subst) -> Option[Body] {
-    put_all(&h, s, h.body(number).copy(), by)
+    put_all(&h, s, h.body(number).clone(), by)
 }
 
 fn put_all(inout h: Heads, s: Sources, move of: Body, by: Subst) -> Option[Body] {

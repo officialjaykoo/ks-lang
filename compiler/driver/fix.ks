@@ -19,9 +19,9 @@ type Changed {
 
 // The text after all edits, or nothing if they cannot be made or change nothing.
 fn edited(src: Str, edits: List[TextEdit]) -> Option[String] {
-    var order = edits.copy()
+    var order = edits.clone()
     // Several new lines at one place are in the order of the alphabet.
-    order.sort_by_key(fn(edit) => (edit.span.start, edit.span.end, edit.replacement.copy()))
+    order.sort_by_key(fn(edit) => (edit.span.start, edit.span.end, edit.replacement.clone()))
     var made = String.new()
     var at = 0usize
     for edit in order {
@@ -49,7 +49,7 @@ fn overlap(a: TextEdit, b: TextEdit) -> bool {
 
 fn picked(of: Shown, takes_unsure: bool) -> Option[Fix] {
     for fix in of.report.fixes {
-        if !fix.edits.is_empty() && (takes_unsure || fix.applicability == Applicability.MachineApplicable) { return Some(fix.copy()) }
+        if !fix.edits.is_empty() && (takes_unsure || fix.applicability == Applicability.MachineApplicable) { return Some(fix.clone()) }
     }
     None
 }
@@ -61,7 +61,7 @@ fn collect(errors: List[Shown], takes_unsure: bool) -> (usize, List[Changed]) {
         // An error in std has no file to change.
         if of.is_std { continue }
         let src = match of.src {
-            Some(src) => src.copy(),
+            Some(src) => src.clone(),
             None => continue,
         }
         let fix = match picked(of, takes_unsure) {
@@ -71,9 +71,9 @@ fn collect(errors: List[Shown], takes_unsure: bool) -> (usize, List[Changed]) {
         if edited(src.as_str(), fix.edits).is_none() { continue }
         var which = 0usize
         while which < files.len() && files[which].path != of.path { which += 1 }
-        if which == files.len() { files.push(Changed(path: of.path.copy(), src: src, edits: List.new())) }
+        if which == files.len() { files.push(Changed(path: of.path.clone(), src: src, edits: List.new())) }
         if fix.edits.iter().any(fn(edit) => files[checked which].edits.iter().any(fn(other) => overlap(edit, other))) { continue }
-        for edit in fix.edits { files[checked which].edits.push(edit.copy()) }
+        for edit in fix.edits { files[checked which].edits.push(edit.clone()) }
         count += 1
     }
     (count, files)
@@ -129,8 +129,8 @@ pub fn fix[S: System + Sync](os: S, io: BlockingIo, o: Options) -> Result[(), St
         for of in files {
             match edited(of.src.as_str(), of.edits) {
                 Some(text) => {
-                    if !before.has_key(of.path) { let _ = before.insert(of.path.copy(), of.src.copy()) }
-                    let _ = now.insert(of.path.copy(), move text)
+                    if !before.has_key(of.path) { let _ = before.insert(of.path.clone(), of.src.clone()) }
+                    let _ = now.insert(of.path.clone(), move text)
                     is_changed = true
                 }
                 None => {}
@@ -140,10 +140,10 @@ pub fn fix[S: System + Sync](os: S, io: BlockingIo, o: Options) -> Result[(), St
         made += count
     }
     var paths = List[String].new()
-    for (path, old) in before.iter() { if now.get(path).unwrap() != old { paths.push(path.copy()) } }
+    for (path, old) in before.iter() { if now.get(path).unwrap() != old { paths.push(path.clone()) } }
     paths.sort()
     for path in paths {
-        let text = now.get(path).unwrap().copy()
+        let text = now.get(path).unwrap().clone()
         if o.is_dry { io.print(difference(path.as_str(), before.get(path).unwrap().as_str(), text.as_str()).as_str()) } else if io.write_file(path.as_str(), text.as_str()).is_err() { return Err(f"cannot write {path}".to_string()) }
     }
     if o.is_dry { io.eprintln(f"ksc fix: {made} fix(es) would be applied across {paths.len()} file(s) (dry run)") } else { io.eprintln(f"ksc fix: applied {made} fix(es) to {paths.len()} file(s)") }

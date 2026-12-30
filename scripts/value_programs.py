@@ -27,7 +27,7 @@ extern "C" fn fz_end(blocks: i64)
 type D { id: i64, n: i64 }
 fn mk(n: i64) -> D { unsafe { D(id: fz_new(n), n: n) } }
 impl Drop for D { fn drop(inout self) { unsafe { fz_drop(self.id, self.n) } } }
-impl Copyable for D { fn copy(self) -> D { mk(self.n) } }
+impl Clone for D { fn clone(self) -> D { mk(self.n) } }
 impl Eq for D { fn eq(self, rhs: D) -> bool { self.n == rhs.n } }
 impl Ord for D { fn lt(self, rhs: D) -> bool { self.n < rhs.n } }
 fn mix(h: i64, x: i64) -> i64 { h.wrapping_mul(31).wrapping_add(x) }
@@ -128,7 +128,7 @@ class Types:
         return {'a': t[-1], 's': 3, 'D': 2}.get(t[0], 1)
 
     def has(self, t, trait):
-        """Whether there is `trait` (Eq, Ord, Copyable or Copy) for `t`."""
+        """Whether there is `trait` (Eq, Ord, Clone or Copy) for `t`."""
         k = t[0]
         if k in 'pva':
             return True
@@ -137,10 +137,10 @@ class Types:
         if k == 't':
             return all(self.has(x, trait) for x in t[1])
         if k == 'l':
-            return trait == 'Copyable' and self.has(t[1], trait)
+            return trait == 'Clone' and self.has(t[1], trait)
         if k == 'n':
             d = self.decls[t[1]]
-            return (trait in d.derives or trait == 'Copyable' and 'Copy' in d.derives) and all(self.has(x, trait) for x in t[2])
+            return (trait in d.derives or trait == 'Clone' and 'Copy' in d.derives) and all(self.has(x, trait) for x in t[2])
         return False
 
 
@@ -149,7 +149,7 @@ class Types:
 # Expressions:
 #   lit t value | new t variant args | use t var path how | call t fn args | try t call | bin op a b | dg t var path
 #   cmp op t a b | text op var path literal | ife t cond a b | matche t of var path [[pattern, e]..] | unbox t e | kc closure e
-# `how` a value is used: move, copy (`.copy()`), bits (a `Copy` value), ref (lent to a call) or inout.
+# `how` a value is used: move, copy (`.clone()`), bits (a `Copy` value), ref (lent to a call) or inout.
 # Statements:
 #   let mutable name t e | letn names t e | set var path t e | mix e | if cond a b | for name n body
 #   each name t var path owned body | match t var path [[pattern, body]..] | swap a path b path | ret e | end e | break | continue
@@ -258,11 +258,11 @@ class Gen:
             r.choice(variants).append(('v', 'T'))
         d = Decl(f'{"E" if is_enum else "S"}{i}', params, variants, is_enum)
         fields = [f for v in variants for f in v]
-        for trait in ('Eq', 'Ord', 'Copyable'):
+        for trait in ('Eq', 'Ord', 'Clone'):
             if all(types.has(f, trait) for f in fields) and r.random() < 0.9 and (trait != 'Ord' or 'Eq' in d.derives):
                 d.derives.append(trait)
-        if 'Copyable' in d.derives and not params and all(types.has(f, 'Copy') for f in fields) and r.random() < 0.5:
-            d.derives[d.derives.index('Copyable')] = 'Copy'
+        if 'Clone' in d.derives and not params and all(types.has(f, 'Copy') for f in fields) and r.random() < 0.5:
+            d.derives[d.derives.index('Clone')] = 'Copy'
         types.decls[d.name] = d
 
     # --- places
@@ -354,10 +354,10 @@ class Gen:
         types = self.types
         if types.has(t, 'Copy'):
             return ['use', t, v.name, p, 'copy' if t[0] == 'n' and self.r.random() < 0.2 else 'bits']
-        if self.movable(v, p) and (self.r.random() < 0.8 or not types.has(t, 'Copyable')):
+        if self.movable(v, p) and (self.r.random() < 0.8 or not types.has(t, 'Clone')):
             self.move(v, p)
             return ['use', t, v.name, p, 'move']
-        return ['use', t, v.name, p, 'copy'] if types.has(t, 'Copyable') else None
+        return ['use', t, v.name, p, 'copy'] if types.has(t, 'Clone') else None
 
     def make(self, t, depth):
         """A new value."""
@@ -721,7 +721,7 @@ class Gen:
     def do_copied(self, loop):
         """A copy, a change of one of the two, and a look at both."""
         r, types = self.r, self.types
-        found = self.some_place(lambda t: t[0] in 'nt' and types.has(t, 'Copyable'), self.readable)
+        found = self.some_place(lambda t: t[0] in 'nt' and types.has(t, 'Clone'), self.readable)
         if not found:
             return None
         v, p, t = found
@@ -1074,7 +1074,7 @@ class Text:
             _, t, name, path, how = x
             at = self.place(name, path)
             if how == 'copy' or how == 'bits' and arg and t[0] != 'p':
-                return at + '.copy()'
+                return at + '.clone()'
             return '&' + at if how == 'inout' else 'move ' + at if how == 'move' and arg else at
         if k == 'call':
             f = x[2]

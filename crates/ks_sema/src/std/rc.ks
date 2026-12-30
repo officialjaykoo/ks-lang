@@ -66,15 +66,6 @@ impl[T] Rc[T] {
         self.ptr.addr() == other.ptr.addr()
     }
 
-    pub fn clone(self) -> Rc[T] {
-        let s = __ptr_read[usize](self.ptr, 0usize)
-        if s >= 9223372036854775807usize {
-            __abort("too many references to an `Rc`")
-        }
-        __ptr_write[usize](self.ptr, 0usize, s + 1usize)
-        Rc[T](ptr: self.ptr)
-    }
-
     pub fn downgrade(self) -> RcWeak[T] {
         let w = __ptr_read[usize](self.ptr, 1usize)
         if w >= 9223372036854775807usize {
@@ -95,13 +86,13 @@ impl[T] Rc[T] {
     }
 }
 
-impl[T: Copyable] Rc[T] {
+impl[T: Clone] Rc[T] {
     fn __make_unique(inout self) {
         if __ptr_read[usize](self.ptr, 0usize) == 1usize && __ptr_read[usize](self.ptr, 1usize) == 1usize {
             return
         }
         let v = __ptr_read[T](__rc_val[T](self.ptr), 0usize)
-        let cloned = v.copy()
+        let cloned = v.clone()
         __mem_forget[T](move v)
         let fresh = Rc[T].new(move cloned)
         let old = self.ptr
@@ -112,9 +103,14 @@ impl[T: Copyable] Rc[T] {
     }
 }
 
-impl[T] Copyable for Rc[T] {
-    fn copy(self) -> Rc[T] {
-        self.clone()
+impl[T] Clone for Rc[T] {
+    fn clone(self) -> Rc[T] {
+        let s = __ptr_read[usize](self.ptr, 0usize)
+        if s >= 9223372036854775807usize {
+            __abort("too many references to an `Rc`")
+        }
+        __ptr_write[usize](self.ptr, 0usize, s + 1usize)
+        Rc[T](ptr: self.ptr)
     }
 }
 
@@ -160,17 +156,6 @@ impl[T] RcWeak[T] {
         __ptr_read[usize](self.ptr, 1usize) - 1usize
     }
 
-    pub fn clone(self) -> RcWeak[T] {
-        if !self.ptr.is_null() {
-            let w = __ptr_read[usize](self.ptr, 1usize)
-            if w >= 9223372036854775807usize {
-                __abort("too many weak references to an `Rc`")
-            }
-            __ptr_write[usize](self.ptr, 1usize, w + 1usize)
-        }
-        RcWeak[T](ptr: self.ptr)
-    }
-
     pub fn upgrade(self) -> Option[Rc[T]] {
         if self.ptr.is_null() {
             return None
@@ -187,9 +172,16 @@ impl[T] RcWeak[T] {
     }
 }
 
-impl[T] Copyable for RcWeak[T] {
-    fn copy(self) -> RcWeak[T] {
-        self.clone()
+impl[T] Clone for RcWeak[T] {
+    fn clone(self) -> RcWeak[T] {
+        if !self.ptr.is_null() {
+            let w = __ptr_read[usize](self.ptr, 1usize)
+            if w >= 9223372036854775807usize {
+                __abort("too many weak references to an `Rc`")
+            }
+            __ptr_write[usize](self.ptr, 1usize, w + 1usize)
+        }
+        RcWeak[T](ptr: self.ptr)
     }
 }
 

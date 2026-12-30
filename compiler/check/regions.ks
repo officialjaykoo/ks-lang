@@ -399,7 +399,7 @@ impl Graph {
         var firsts = List[u32].filled(count + 1, 0)
         for e in self.edges { firsts[checked e.from.to_usize() + 1] += 1 }
         for i in 0..count { firsts[checked i + 1] += firsts[checked i] }
-        var next = firsts.copy()
+        var next = firsts.clone()
         var ends = List[u32].filled(self.edges.len(), 0)
         for e in self.edges {
             let at = next[checked e.from.to_usize()]

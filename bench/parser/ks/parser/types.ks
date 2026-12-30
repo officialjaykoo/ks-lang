@@ -118,7 +118,7 @@ impl Parser {
     }
 
     pub fn parse_type_expr(inout self) -> Result[TypeExpr, ParseError] {
-        let tok = self.peek().copy()
+        let tok = self.peek().clone()
         match move tok.kind {
             TokenKind.Amp => Err(self.no_reference()),
             TokenKind.Let => Err(no_place_type(tok.span)),

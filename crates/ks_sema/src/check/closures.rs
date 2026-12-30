@@ -122,7 +122,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     if !self.mono.ty_is_copy(&var_ty) {
                         let e = err(
                             format!(
-                                "cannot move non-Copy captured value `{}` out of enclosing closure; call `.copy()`",
+                                "cannot move non-Copy captured value `{}` out of enclosing closure; call `.clone()`",
                                 cap.name
                             ),
                             cap.span,
@@ -239,7 +239,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 } else {
                     let e = err(
                         format!(
-                            "cannot capture non-Copy value `{name}` from enclosing closure; call `.copy()` or pass it as a parameter"
+                            "cannot capture non-Copy value `{name}` from enclosing closure; call `.clone()` or pass it as a parameter"
                         ),
                         span,
                     );

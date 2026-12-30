@@ -118,7 +118,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                             return Ok(moved_field);
                         }
                         return Err(err(
-                            "cannot move out of indexed or captured place; call `.copy()`",
+                            "cannot move out of indexed or captured place; call `.clone()`",
                             span,
                         ));
                     }
@@ -757,7 +757,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             _ => &call,
         };
         for (mark, value) in marks {
-            // `move` of a value that is no variable leaves only the value, and `x.copy()` of a number is `x`.
+            // `move` of a value that is no variable leaves only the value, and `x.clone()` of a number is `x`.
             let is_marked = |at: Span| value.start <= at.start && at.end <= value.end;
             let found = match &made.kind {
                 HirExprKind::SimdLoad { unchecked: false, idx, .. } | HirExprKind::SimdStore { unchecked: false, idx, .. }

@@ -71,7 +71,7 @@ fn main() {
     w.pm().nm_mut().push_str("cd")
     io.println(w.pr().nm().as_str())
     w.pm().nm_mut() = "new".to_string()
-    let c = w.pr().nm().copy()
+    let c = w.pr().nm().clone()
     io.println(c.as_str())
     w.pm().tt().1 = 80
     io.println(f"{w.p.t.0} {w.p.t.1} {w.pr().t.1}".to_string().as_str())
@@ -131,7 +131,7 @@ fn main() {
     say(BlockingIo.new(), f"{c.n} {c.vs.a}".to_string())
     c.vv().a += 4
     say(BlockingIo.new(), f"{c.n} {c.vs.a}".to_string())
-    match c.oo() { Some(s) => say(BlockingIo.new(), s.copy()), None => {} }
+    match c.oo() { Some(s) => say(BlockingIo.new(), s.clone()), None => {} }
     say(BlockingIo.new(), f"{c.n}".to_string())
     if c.oo().is_some() { say(BlockingIo.new(), f"some {c.n}".to_string()) }
     c.dd() = D(id: 2)

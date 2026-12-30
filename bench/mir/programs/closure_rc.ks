@@ -39,7 +39,7 @@ fn go() {
     let r = a.get_mut(fn(inout t) { t.a = w(5)
         t.a.n })
     show(r.unwrap())
-    let b = a.copy()
+    let b = a.clone()
     let none = a.get_mut(fn(inout t) { t.a = w(6)
         t.a.n })
     say(if none.is_none() { "none" } else { "some" })
@@ -48,7 +48,7 @@ fn go() {
 }
 fn numbers() {
     var a = Rc.new([1, 2, 3])
-    var b = a.copy()
+    var b = a.clone()
     b.make_mut(fn(inout x) { x[1] = 20 })
     show(a.with_ref(fn(x) => x[1]) * 100 + b.with_ref(fn(x) => x[1]))
 }

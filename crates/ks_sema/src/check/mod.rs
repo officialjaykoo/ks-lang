@@ -89,9 +89,9 @@ pub(super) fn err(message: impl Into<String>, span: Span) -> SemaError {
     let message = message.into();
     let (code, mut hint) = classify_sema_error(&message);
     if code == "E0006" && message.contains("[let ") {
-        hint = Some("`let T` is an element that stays in its container; to get a value of your own, take it out with `match` and copy it: `Some(x) => Some(x.copy())`".into());
+        hint = Some("`let T` is an element that stays in its container; to get a value of your own, take it out with `match` and copy it: `Some(x) => Some(x.clone())`".into());
     } else if code == "E0006" && (message.contains("(let ") || message.contains(", let ")) {
-        hint = Some("`let T` is an element that stays in its container; use the parts of the tuple, or make a new tuple with a copy: `(p.0, p.1.copy())`".into());
+        hint = Some("`let T` is an element that stays in its container; use the parts of the tuple, or make a new tuple with a copy: `(p.0, p.1.clone())`".into());
     }
     SemaError {
         code,
@@ -115,10 +115,14 @@ fn classify_sema_error(msg: &str) -> (&'static str, Option<String>) {
         ("E0034", Some("write only to disjoint indices (`out[i]` or `out[i * stride + j]`), use `reduce(+: init)` for reductions, or use `Atomic*`/`Mutex[T]`".into()))
     } else if msg.contains("data-race error:") || msg.contains("not `Sendable`") || msg.contains("not `Sync`") {
         ("E0033", Some("use `move` captures of `Sendable` values for `thread_spawn`, or share via `Mutex[T]`, `RwLock[T]`, or `Atomic*` inside `thread_scope`/`task_group`".into()))
+    } else if msg == "undefined variable `env`" {
+        ("E0003", Some("the arguments of the program are `io.args()`, with `let io = BlockingIo.new()`".into()))
     } else if msg.contains("undefined variable") {
         ("E0003", Some("check the spelling or declare the binding with `let` / `var`".into()))
     } else if msg.contains("undefined function") || msg.contains("unknown method") {
         ("E0004", Some("check the name, receiver type, or `use` imports".into()))
+    } else if msg == "unknown trait `Copyable`" {
+        ("E0005", Some("in KS-Lang this is `Clone`".into()))
     } else if msg.contains("unknown type") || msg.contains("unknown trait") || msg.contains("unknown struct") || msg.contains("unknown enum") {
         ("E0005", Some("import the type/trait with `use` or check its spelling".into()))
     } else if msg.contains("duplicate ") {
@@ -128,21 +132,21 @@ fn classify_sema_error(msg: &str) -> (&'static str, Option<String>) {
     } else if msg.contains("parameter is `inout`") {
         ("E0009", Some("prefix the argument with `&` at the call site".into()))
     } else if msg.contains("parameter is `move`") {
-        ("E0009", Some("prefix the argument with `move` (or pass `x.copy()`)".into()))
+        ("E0009", Some("prefix the argument with `move` (or pass `x.clone()`)".into()))
     } else if msg.contains("unexpected `&`") {
         ("E0009", Some("remove `&` from this argument".into()))
     } else if msg.contains("exclusivity violation") && msg.contains("a closure this call can run") {
-        ("E0040", Some("use the value through the closure or through the argument, not both: drop it from the closure and pass it in as a parameter, copy it first with `.copy()`, or make two separate calls".into()))
+        ("E0040", Some("use the value through the closure or through the argument, not both: drop it from the closure and pass it in as a parameter, copy it first with `.clone()`, or make two separate calls".into()))
     } else if msg.contains(": it borrows from `") || msg.contains("this loop iterates over a view of") {
         ("E0041", Some("make the view again after the change, finish using it before the change, or copy the data out first".into()))
     } else if msg.contains("exclusivity violation") {
-        ("E0010", Some("pass distinct variables or copy one argument first with `.copy()`".into()))
+        ("E0010", Some("pass distinct variables or copy one argument first with `.clone()`".into()))
     } else if msg.contains("implements `Drop`") {
-        ("E0011", Some("types implementing `Drop` cannot be partially moved; move the whole struct or call `.copy()` on the field".into()))
+        ("E0011", Some("types implementing `Drop` cannot be partially moved; move the whole struct or call `.clone()` on the field".into()))
     } else if msg.contains("partially move") {
-        ("E0011", Some("move the whole struct or call `.copy()` on the field instead of moving a field on only some paths".into()))
+        ("E0011", Some("move the whole struct or call `.clone()` on the field instead of moving a field on only some paths".into()))
     } else if msg.contains("use of moved") || msg.contains("use of partially moved") || msg.contains("cannot move out of borrowed") || msg.contains("cannot assign to field of moved") {
-        ("E0011", Some("call `.copy()` before moving, or re-assign the `var` (or moved field) before reusing it".into()))
+        ("E0011", Some("call `.clone()` before moving, or re-assign the `var` (or moved field) before reusing it".into()))
     } else if msg.contains("non-exhaustive `match`") {
         ("E0012", Some("add arms for the missing cases or a catch-all `_ => ...` arm".into()))
     } else if msg.contains("must be qualified as") {
@@ -188,8 +192,10 @@ fn classify_sema_error(msg: &str) -> (&'static str, Option<String>) {
         ("E0026", Some("capture outer variables with `move` for escaping `Box[fn(..)]` closures, or add parameter type annotations".into()))
     } else if msg.contains("format string") || msg.contains("format placeholder") || msg.contains("format specifier") || msg.contains("format precision") || msg.contains("format argument") {
         ("E0027", Some("ensure placeholder types implement `Show` (or `Debug` for `:?`), integer types for `:x`/`:X`/`:b`, and float types for `:.N`".into()))
+    } else if msg.starts_with("unknown `@derive` trait `Copyable`") {
+        ("E0028", Some("in KS-Lang this is `Clone`".into()))
     } else if msg.contains("`@derive`") {
-        ("E0028", Some("supported `@derive` traits on `type`/`enum` are `Eq`, `Ord`, `Hash`, `Show`, `Debug`, `Copyable`".into()))
+        ("E0028", Some("supported `@derive` traits on `type`/`enum` are `Eq`, `Ord`, `Hash`, `Show`, `Debug`, `Clone`".into()))
     } else if msg.contains("comptime evaluation limit exceeded") {
         ("E0030", Some("check for infinite loops or unbounded recursion inside `comptime` code".into()))
     } else if msg.contains("comptime error") || msg.contains("comptime assertion") || msg.contains("compile_error") || msg.contains("comptime parameter") || msg.contains("comptime generic") {

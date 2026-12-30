@@ -81,7 +81,7 @@ impl BaseCases {
     fn find_recursive(inout self, m: Lists, u: Unit) {
         self.recursive.clear()
         for _ in 0..u.blocks.count { self.recursive.push(false) }
-        var todo = self.calls.copy()
+        var todo = self.calls.clone()
         while !todo.is_empty() {
             let at = todo.pop().unwrap()
             if self.recursive[checked at.to_usize()] { continue }

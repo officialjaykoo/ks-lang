@@ -48,7 +48,7 @@ fn main() {
     let (xs, ys) = (List[i64].filled(6, 1), List[i64].filled(6, 2))
     io.println(f"{yes_else(xs, 5)} {yes_same(xs, 5, true)} {no_second_weaker(xs, 5, false)} {no_first_weaker(xs, 5, true)} {yes_least(xs, ys, 5)} {no_most(xs, ys, 5)} {no_one_test(xs, 5, false)}")
     var all = List[List[i64]].new()
-    all.push(xs.copy())
-    all.push(ys.copy())
+    all.push(xs.clone())
+    all.push(ys.clone())
     io.println(f"{named(all, 5)}")
 }

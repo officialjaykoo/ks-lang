@@ -10,34 +10,30 @@ Box[T]  // one value on the heap
     get(self) -> lent T  // the value
     set(inout self, move val: T)  // replaces it
     into_inner(move self) -> T  // takes it out
-    is Copyable, Show, Debug
+    is Clone, Show, Debug
 Rc[T]  // several owners in one thread
     new(move val: T) -> Rc[T]  // [A] a value with several owners in one thread
-    clone(self) -> Rc[T]  // one more owner; `copy()` is the same
     downgrade(self) -> RcWeak[T]  // a pointer that does not keep it alive
     ptr_eq(self, other: Rc[T]) -> bool  // the same allocation
 Arc[T]  // several owners in several threads
     new(move val: T) -> Arc[T]  // [A] a value with several owners in several threads
-    clone(self) -> Arc[T]  // one more owner; `copy()` is the same
     downgrade(self) -> ArcWeak[T]  // a pointer that does not keep it alive
     ptr_eq(self, other: Arc[T]) -> bool  // the same allocation
 Rc[T], Arc[T]
     get(self) -> lent T  // the value, to read
     strong_count(self) -> usize  // owners
     weak_count(self) -> usize  // weak pointers
-    is Copyable
+    is Clone  // `clone()` gives one more owner, or one more weak pointer
 RcWeak[T]  // a pointer that does not keep an `Rc` alive
     new() -> RcWeak[T]  // points to nothing
-    clone(self) -> RcWeak[T]  // one more
     upgrade(self) -> Option[Rc[T]]  // `None` if the value is gone
 ArcWeak[T]  // the same for `Arc`
     new() -> ArcWeak[T]  // points to nothing
-    clone(self) -> ArcWeak[T]  // one more
     upgrade(self) -> Option[Arc[T]]  // `None` if the value is gone
 RcWeak[T], ArcWeak[T]
     strong_count(self) -> usize  // owners
     weak_count(self) -> usize  // weak pointers
-    is Copyable
+    is Clone  // `clone()` gives one more owner, or one more weak pointer
 built in: Rc[T], Arc[T]
     with_ref(self, f: fn(T) -> R) -> R  // reads the value in place
     get_mut(inout self, f: fn(inout T) -> R) -> Option[R]  // changes it if there is no other owner
@@ -45,8 +41,8 @@ built in: Rc[T], Arc[T]
 Region  // memory that is freed at once
     alloc[T](inout self, move val: T) -> RegionBox[T]  // [G] in the region
     alloc_id[T](inout self, move val: T) -> RegionId[T]  // [G] the same, with a handle that values in the region can hold
-    alloc_slice[T: Copyable](inout self, len: usize, fill: T) -> SliceMut[T]  // [G] `len` elements
-    get[T: Copyable](self, id: RegionId[T]) -> T  // a copy
+    alloc_slice[T: Clone](inout self, len: usize, fill: T) -> SliceMut[T]  // [G] `len` elements
+    get[T: Clone](self, id: RegionId[T]) -> T  // a copy
     set[T](inout self, id: RegionId[T], move val: T)  // replaces it
     chunk_count(self) -> usize  // allocations it has made
     bytes_used(self) -> usize  // bytes given out
@@ -59,7 +55,7 @@ RegionBox[T]  // a value in a region
 RegionId[T]  // a small handle of a value in a region
     invalid() -> RegionId[T]  // points to nothing
     is_valid(self) -> bool  // not `invalid()`
-    is Copyable, Eq
+    is Clone, Eq
 Pool[T]  // values with handles
     new() -> Pool[T]  // empty
     with_capacity(cap: usize) -> Pool[T]  // [A] room for that many
@@ -77,7 +73,7 @@ Handle[T]  // a value in a pool
     invalid() -> Handle[T]  // points to nothing
     index(self) -> u32  // its slot
     generation(self) -> u32  // tells it from older handles of the same slot
-    is Copyable, Eq, Hash
+    is Clone, Eq, Hash
 ```
 
 ```ks

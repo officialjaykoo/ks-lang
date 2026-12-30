@@ -53,7 +53,7 @@ comptime let OTHER_NAMES: Array[Str, 61] = [
     "put set_item=insert set",
     "delete erase del=remove",
     "entry get_or_insert setdefault=update",
-    "clone dup=copy",
+    "copy dup=clone",
     "index_of indexOf position=find binary_search",
     "parse to_int atoi=try_parse_i64 try_parse",
     "split_whitespace split_ascii_whitespace=split",
@@ -137,7 +137,7 @@ pub fn push_suggestion(name: Str, on: Str, inout known: List[String], inout hint
         if d > (if k.byte_len() > name.byte_len() { k.byte_len() } else { name.byte_len() }) / 3 || d > best { continue }
         if d < best { close.clear() }
         best = d
-        close.push(k.copy())
+        close.push(k.clone())
     }
     if !close.is_empty() {
         hint.push_str("did you mean ")
@@ -148,6 +148,9 @@ pub fn push_suggestion(name: Str, on: Str, inout known: List[String], inout hint
 
 // The hint for `name`, which `on` does not have. It has `known`.
 pub fn push_hint(name: Str, on: Str, inout known: List[String], inout hint: String) {
+    // The compiler itself gives these a `clone`, so it is not in `known`.
+    let is_built_in = on == "Str" || on.starts_with("Array[") || on.starts_with("(") || (!on.is_empty() && on.as_bytes()[checked 0] >= 97u8)
+    if is_built_in && (name == "copy" || name == "dup") { return hint.push_str("in KS-Lang this is `clone`") }
     let before = hint.byte_len()
     push_suggestion(name, on, &known, &hint)
     if hint.byte_len() > before { return }

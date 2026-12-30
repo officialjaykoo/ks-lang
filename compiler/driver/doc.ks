@@ -292,7 +292,7 @@ impl Docs {
         var all = Names.new()
         let std = std_files.parsed(system, &all, fn(name: Str) -> String => own.find(f"std/{name}".to_string().as_str()).unwrap())
         var docs = Docs(topics: List.new(), entries: List.new(), abouts: List.new(), examples: List.new(), decls: decls.enter(std, Program(modules: List.new(), errors: List.new())), all: all, paths: Map.new(), pages: List.new())
-        for file in own.files { if file.name.starts_with("errors/") { docs.pages.push(file.name.copy()) } }
+        for file in own.files { if file.name.starts_with("errors/") { docs.pages.push(file.name.clone()) } }
         for file in own.files {
             let name = match file.name.strip_prefix("guide/") {
                 Some(name) => name,
@@ -369,8 +369,8 @@ impl Docs {
         var made = String.new()
         for entry in self.entries {
             for ty in entry.types {
-                if ty.as_str() == name { return ty.copy() }
-                if made.is_empty() && ty.lowercased() == small { made = ty.copy() }
+                if ty.as_str() == name { return ty.clone() }
+                if made.is_empty() && ty.lowercased() == small { made = ty.clone() }
             }
         }
         made
@@ -388,7 +388,7 @@ impl Docs {
     // Or an empty text.
     fn path_of(self, name: Str) -> String {
         match self.paths.get(name) {
-            Some(path) => path.copy(),
+            Some(path) => path.clone(),
             None => String.new(),
         }
     }
@@ -405,7 +405,7 @@ impl Docs {
             made.push_str(if traits { "\nTraits:\n" } else { "\nTypes:\n" })
             for entry in self.entries {
                 if entry.types.is_empty() || entry.note.is_empty() || entry.is_trait() != traits { continue }
-                let (first, shown, note) = (entry.types[checked 0].copy(), entry.types.joined(", "), entry.note.copy())
+                let (first, shown, note) = (entry.types[checked 0].clone(), entry.types.joined(", "), entry.note.clone())
                 let path = self.path_of(first.as_str())
                 made.write_format(f"  {shown:<14} {note}")
                 match path.as_str().rsplit_once(".") {
@@ -425,7 +425,7 @@ impl Docs {
     fn own_methods(self, ty: Str, name: Str, inout found: List[Found]) {
         for entry in self.entries {
             if !entry.is_of(ty) { continue }
-            for of in entry.methods { if of.is_named(name) { found.push(Found(owner: ty.to_string(), signature: of.signature.copy(), note: of.note.copy())) } }
+            for of in entry.methods { if of.is_named(name) { found.push(Found(owner: ty.to_string(), signature: of.signature.clone(), note: of.note.clone())) } }
         }
     }
 
@@ -515,11 +515,11 @@ impl Docs {
     fn known(self) -> List[String] {
         var made = List[String].with_capacity(self.topics.len())
         for topic in self.topics {
-            made.push(topic.name.copy())
-            for word in topic.also { made.push(word.copy()) }
+            made.push(topic.name.clone())
+            for word in topic.also { made.push(word.clone()) }
         }
         for entry in self.entries {
-            for ty in entry.types { made.push(ty.copy()) }
+            for ty in entry.types { made.push(ty.clone()) }
             for of in entry.methods { if of.is_method() { made.push(name_of(of.signature.as_str())) } }
         }
         made
@@ -561,7 +561,7 @@ impl Docs {
             var (known, others) = (List[String].new(), List[String].new())
             for entry in self.entries {
                 if entry.is_of(ty) { for of in entry.methods { if of.is_method() { known.push(name_of(of.signature.as_str())) } } }
-                if entry.methods.iter().any(fn(of) => name_of(of.signature.as_str()).as_str() == name) { for other in entry.types { others.push(other.copy()) } }
+                if entry.methods.iter().any(fn(of) => name_of(of.signature.as_str()).as_str() == name) { for other in entry.types { others.push(other.clone()) } }
             }
             var (hint, text) = (String.new(), f"`{ty}` has no `{name}`".to_string())
             similar.push_suggestion(name, ty, &known, &hint)
@@ -624,7 +624,7 @@ impl Docs {
             }
         }
         // `List[i64].push` is `List.push`.
-        var (written, method) = (arg.copy(), String.new())
+        var (written, method) = (arg.clone(), String.new())
         match arg.rsplit_once(".") {
             Some((front, name)) => {
                 written = front.to_string()
@@ -664,7 +664,7 @@ impl Docs {
         for entry in self.entries {
             if !entry.is_of(ty) { continue }
             if !abouts.iter().any(fn(other) => other == entry.about) { abouts.push(entry.about) }
-            if note.is_empty() { note = entry.note.copy() }
+            if note.is_empty() { note = entry.note.clone() }
             if entry.is_trait() || entry.head.starts_with("enum ") { heads.push_str(with_note(entry.head.as_str(), entry.note.as_str()).as_str()) }
             if entry.is_trait() && entry.head.contains(": ") { continue }
             for of in entry.methods { lines.write_format(f"  {with_note(of.signature.as_str(), of.note.as_str())}") }

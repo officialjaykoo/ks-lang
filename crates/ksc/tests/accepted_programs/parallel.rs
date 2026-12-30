@@ -591,7 +591,7 @@ fn main() {
         for i in 0..4 { g.start(fn[move i]() { var l = log.lock()
             l.value_mut().push(i) }) }
     }
-    let order = log.lock().value().copy()
+    let order = log.lock().value().clone()
     if par_num_threads() == 1usize {
         io.println(f"{order[checked 0usize]} {order[checked 1usize]} {order[checked 2usize]} {order[checked 3usize]}")
     }

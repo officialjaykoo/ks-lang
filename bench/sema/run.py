@@ -320,13 +320,13 @@ def size_programs():
     return texts
 
 
-TRAITS = 'Own|Two|Give|Half|Hidden|Nope|shapes.Area|shapes.HiddenArea|shapes.Nope|nope.Area|Area|HiddenArea|Eq|Show|Copyable|Copy|Drop|Index|Sendable|Sync|SimdElem|Add|Iter|sync.Arc|Hash'.split('|')
+TRAITS = 'Own|Two|Give|Half|Hidden|Nope|shapes.Area|shapes.HiddenArea|shapes.Nope|nope.Area|Area|HiddenArea|Eq|Show|Clone|Copy|Drop|Index|Sendable|Sync|SimdElem|Add|Iter|sync.Arc|Hash'.split('|')
 TARGETS = """Local|One[T]|Pair[T, U]|Sized[N]|Choice|i64|Str|Slice[T]|SliceMut[T]|List[T]|Option[T]|Map[K, V]|Nope|shapes.Point|shapes.Hidden|shapes.Nope|nope.Point|Point|Array[T, N]
 One[i64]|One|Pair[U, T]|Pair[T, T]|Slice[i64]|Slice|List|i64[T]|Local[T]|Arc[T]|sync.Arc[T]|bool|Never|Self|Simd[T, N]|Other|Fns""".replace('\n', '|').split('|')
 GENERICS = ['', '', '[T]', '[T]', '[T, U]', '[U, T]', '[K, V]', '[comptime N: usize]', '[T: Eq]', '[T: Nope]', '[T, T.Item: Eq]', '[T, comptime N: usize]']
 METHODS = """fn own(self) -> i64 { 1 }|fn own(inout self) -> i64 { 1 }|fn own(move self) -> i64 { 1 }|fn own() -> i64 { 1 }|fn own(self, a: i64) -> i64 { 1 }|pub fn own(self) -> i64 { 1 }|unsafe fn own(self) -> i64 { 1 }
 fn first(self, a: i64) {}|fn first(self, inout a: i64) {}|fn first(self, move a: i64) {}|fn first(self, comptime a: i64) {}|fn first(inout self, b: i64) {}|fn twice(self) {}|fn third(self) {}|type Item = i64|type Item = Nope|type Other = i64
-fn give(self) -> Item { 1 }|fn give(self) -> i64 { 1 }|fn give(self) -> let i64 { self.a }|fn eq(self, rhs: Self) -> bool { true }|fn eq(self, rhs: Self) -> bool requires true { true }|fn show(self, inout buf: String) {}|fn copy(self) -> Self { self }
+fn give(self) -> Item { 1 }|fn give(self) -> i64 { 1 }|fn give(self) -> let i64 { self.a }|fn eq(self, rhs: Self) -> bool { true }|fn eq(self, rhs: Self) -> bool requires true { true }|fn show(self, inout buf: String) {}|fn clone(self) -> Self { self }
 fn drop(inout self) {}|fn drop(inout self, io: Io) {}|fn drop[I: Io](inout self, io: I) {}|fn drop(self) {}|fn area(self) -> i64 { 1 }|pub fn area(self) -> i64 { 1 }|fn hash(self) -> u64 { 1u64 }|fn add(self, rhs: Self) -> Self { self }
 type Idx = i64|type Output = i64|fn index(self, idx: Idx) -> Output { 1 }|fn index(self, idx: Idx) -> Output requires idx > 0 { 1 }|fn A(b: Local) {}|fn A(self) {}|fn run(self) {}|fn run() {}|fn boxed(self) {}|fn number(self) {}|fn next(inout self) -> Option[Item] { None }""".replace('\n', '|').split('|')
 IMPL_FIXTURE = """use shapes
@@ -359,7 +359,7 @@ type Fns { boxed: Box[fn(i64) -> i64], number: i64 }
 def impl_programs():
     """Impls of each trait for each type, right and wrong ones, with methods of the right and of other traits."""
     r = random.Random(4)
-    fits = {'Own': ['own'], 'Two': ['first', 'twice'], 'Give': ['Item', 'give'], 'Eq': ['eq'], 'Show': ['show'], 'Copyable': ['copy'], 'Drop': ['drop'], 'Index': ['Idx', 'Output', 'index'],
+    fits = {'Own': ['own'], 'Two': ['first', 'twice'], 'Give': ['Item', 'give'], 'Eq': ['eq'], 'Show': ['show'], 'Clone': ['clone'], 'Drop': ['drop'], 'Index': ['Idx', 'Output', 'index'],
             'shapes.Area': ['area'], 'Hash': ['hash'], 'Add': ['add'], 'Iter': ['Item', 'next']}
     name = lambda m: re.search(r'(?:fn|type) (\w+)', m)[1]
     right = {'Local': '', 'Choice': '', 'Fns': '', 'One[T]': '[T]', 'Pair[T, U]': '[T, U]', 'Sized[N]': '[comptime N: usize]', 'Slice[T]': '[T]', 'List[T]': '[T]', 'i64': ''}
@@ -374,7 +374,7 @@ def impl_programs():
         return '\n    '.join([head, *members]) + '\n}'
 
     def type_of(i):
-        derives = r.sample(['Eq', 'Ord', 'Hash', 'Show', 'Debug', 'Copyable', 'Copy', 'Eq'], k=r.randint(1, 3))
+        derives = r.sample(['Eq', 'Ord', 'Hash', 'Show', 'Debug', 'Clone', 'Copy', 'Eq'], k=r.randint(1, 3))
         return f'@derive({", ".join(derives)})\n' + r.choice([f'type Own{i} {{ a: i64 }}', f'type Own{i}[T] {{ a: T }}', f'enum Own{i} {{ A, B }}'])
 
     texts = [[block(of, t)] for of in [None, *TRAITS] for t in TARGETS]
@@ -383,7 +383,7 @@ def impl_programs():
         traits = r.sample(list(fits), k=2) + [None, None] + r.choices(TRAITS, k=1)
         items = [block(r.choice(traits), r.choice(few)) for _ in range(r.randint(2, 6))]
         if r.random() < 0.4:
-            items += [type_of(0), block(r.choice(['Eq', 'Hash', 'Show', 'Copyable', None]), 'Own0')]
+            items += [type_of(0), block(r.choice(['Eq', 'Hash', 'Show', 'Clone', None]), 'Own0')]
         if r.random() < 0.1:
             items.append(r.choice(['type Local { b: i64 }', 'trait Own {}', 'type Sendable {}', 'type Eq { a: i64 }', 'trait Drop {}', 'fn own() {}', 'type drop { a: Nope }',
                                    'type Odd { run: fn(i64) -> i64 }\nimpl Odd {\n    fn run(self) {}\n}']))
@@ -512,12 +512,12 @@ enum Maybe[T: Mark] { One(T), Two }
 type Sorts[T: Ord] { a: T }
 type Prints[T: Show, U: Debug] { a: T, b: U }
 type Keys[T: Hash + Eq] { a: T }
-type Dupes[T: Copyable] { a: T }
+type Dupes[T: Clone] { a: T }
 type Math[T: Add + Neg] { a: T }
 type Bits[T: BitAnd + Not] { a: T }
 type Shifts[T: Shl] { a: T }
 type Drops[T: Drop] { a: T }
-@derive(Copyable, Ord, Eq, Hash, Debug)
+@derive(Clone, Ord, Eq, Hash, Debug)
 type Full[T] { a: T, b: T }
 @derive(Copy)
 type Slim[T] { a: T }
@@ -1223,7 +1223,7 @@ MOVE_FIXTURE = """type Name { text: String, n: i64 }
 type Pair { left: Name, right: String, n: i64 }
 type Shut { name: String }
 impl Drop for Shut { fn drop(inout self) {} }
-@derive(Copyable)
+@derive(Clone)
 type Copied { text: String }
 type Bare { n: i64 }
 enum Kind { Nothing, One(String), Two(Name, String) }
@@ -1876,7 +1876,7 @@ class InRegion:
     def value(self, ty, depth=2):
         r, again = self.r, lambda t=ty: self.value(t, depth - 1)
         known, reg, box, ids = self.of(ty), self.of('Region', True), self.of('RegionBox[i64]'), self.of('RegionId[i64]')
-        copied = f'{known}.copy()' if known and (ty == 'RegionId[i64]' or ty.startswith('List')) else known if ty not in ('Kept', 'Node') else f'move {known}' if known and not self.closed and r.random() < 0.2 else None
+        copied = f'{known}.clone()' if known and (ty == 'RegionId[i64]' or ty.startswith('List')) else known if ty not in ('Kept', 'Node') else f'move {known}' if known and not self.closed and r.random() < 0.2 else None
         if not depth:
             return copied or self.EMPTY[ty]
         kept, ps, cells, some, pair, nested = self.of('Kept'), self.of('List[*i64]'), self.of('SliceMut[i64]', True), self.of('Option[*i64]'), self.of('(*i64, i64)'), self.of('Pair[*i64]')
@@ -1885,7 +1885,7 @@ class InRegion:
                              nested and f'{nested}.a', known and f'first({again()}, {again()})', f'(if is_so() {{ {again()} }} else {{ {again()} }})', some and f'{some}.unwrap()') or self.EMPTY[ty]
         if ty == 'RegionId[i64]':
             node = self.of('Node')
-            return self.pick(copied, copied, *[reg and f'{reg}.alloc_id({again("i64")})'] * 2, reg and f'make(&{reg}, 2)', self.of('List[RegionId[i64]]') and f'{self.of("List[RegionId[i64]]")}[checked 0].copy()', node and f'{node}.next.copy().unwrap()') or self.EMPTY[ty]
+            return self.pick(copied, copied, *[reg and f'{reg}.alloc_id({again("i64")})'] * 2, reg and f'make(&{reg}, 2)', self.of('List[RegionId[i64]]') and f'{self.of("List[RegionId[i64]]")}[checked 0].clone()', node and f'{node}.next.clone().unwrap()') or self.EMPTY[ty]
         if ty == 'i64':
             xs = self.of('Slice[i64]')
             return self.pick('2', copied, box and f'{box}.get()', box and f'{box}.value() + 1', reg and ids and f'{reg}.get({ids})', cells and f'{cells}[checked 1]', xs and f'sum({xs})', reg and f'made(3, &{reg})', kept and f'{kept}.n')
@@ -2082,7 +2082,7 @@ fn fails() -> Result[i64, IoError] { Ok(1) }
             elif kind < 0.42 and 'c' in (item or ''):
                 lines.append(f'c[checked {r.choice(["0", "1"])}] = {value()}')
             elif kind < 0.5:
-                lines.append(r.choice(['let _ = sum.fetch_add(n, Ordering.SeqCst)', 'late = 1', 'late += n', 'put(&late)', 'out.push(1)', 'let g = lock.lock()\nlet _ = g.value().copy()', 'put(&out[checked 0])']))
+                lines.append(r.choice(['let _ = sum.fetch_add(n, Ordering.SeqCst)', 'late = 1', 'late += n', 'put(&late)', 'out.push(1)', 'let g = lock.lock()\nlet _ = g.value().clone()', 'put(&out[checked 0])']))
             elif kind < 0.62:
                 lines.append(r.choice([f'let f = fn() => {value()}\nlet _ = f()', 'let w = pair\nlet _ = w.b', 'let moved = move owned\nlet _ = moved.len()', 'let y = [1, 2, 3]\nlet _ = y[0]', 'let _ = fails()?']))
             elif kind < 0.78:
@@ -2109,7 +2109,7 @@ fn fails() -> Result[i64, IoError] { Ok(1) }
         lines = []
         for i in range(r.randint(1, 4)):
             lines.append(r.choice(['g.start(fn() { let _ = sum.fetch_add(1, Ordering.SeqCst) })', f'let t{i} = g.start(fn[move n]() => n)\nlet _ = t{i}.wait(io)', 'let _ = fails()?', 'if n > 3 { return Ok(2) }', 'g.cancel_all()', 'for i in 0..3 { if i == 2 { break } }',
-                                   'g.start(fn() { let _ = text.byte_len() })', 'text = "b".to_string()', 'let f = fn() -> Result[i64, IoError] { fails() }\nlet _ = f()', 'defer { let _ = sum.fetch_add(1, Ordering.SeqCst) }', 'cancel_shield { let _ = sum.fetch_add(1, Ordering.SeqCst) }', 'let _ = cancel_shield { n + 1 }', 'let _ = env.args().len()']))
+                                   'g.start(fn() { let _ = text.byte_len() })', 'text = "b".to_string()', 'let f = fn() -> Result[i64, IoError] { fails() }\nlet _ = f()', 'defer { let _ = sum.fetch_add(1, Ordering.SeqCst) }', 'cancel_shield { let _ = sum.fetch_add(1, Ordering.SeqCst) }', 'let _ = cancel_shield { n + 1 }', 'let _ = BlockingIo.new().args().len()']))
         body = '\n'.join(lines)
         ret = r.choice(['Result[i64, IoError]'] * 4 + ['Option[i64]'])
         inner = r.choice([f'task_group g {{ {body} }}', f'let got = task_group g {{ {body}\nn }}\nlet _ = got', f'cancel_shield {{ task_group g {{ {body} }} }}'])
@@ -2169,7 +2169,7 @@ fn count[T](xs: List[T]) -> usize { xs.len() }
         return r.choice([lambda: f'{of}.sort_by_key(fn{r.choice(["", "", "[move text]", f"[&{of}]" if "." not in of else "[&both]"])}(x) => {key()})',
                          lambda: f'for e in {of}.iter_mut() {{\n' + '\n'.join(r.choices([f'e.with_mut(fn{r.choice(["", "", "[&ints]", "[move text]"])}(inout x) {{ {change()} }})', f'let _ = e.with_ref(fn(x) => {key()})', 'let _ = e', 'if n > 2 { continue }', f'let _ = {of}.len()', f'{of}.clear()'], k=r.randint(1, 2))) + '\n}',
                          lambda: f'for e in {of} {{ ints.push(e.y) }}', lambda: f'for e in {of} {{ {r.choice(["e.x = k", "let g = fn() => e.x", "let _ = e.x", "eat(e.name)"])} }}',
-                         lambda: f'let _ = {of}.{r.choice(["get(n)", "first()", "iter()", "as_slice()", "len()", "pop()", "swap_remove(0)", "copy()", "sort()", "capacity()", "index(0)", "reverse()"])}',
+                         lambda: f'let _ = {of}.{r.choice(["get(n)", "first()", "iter()", "as_slice()", "len()", "pop()", "swap_remove(0)", "clone()", "sort()", "capacity()", "index(0)", "reverse()"])}',
                          lambda: f'let _ = {of}[checked n].y', lambda: f'let _ = count({of})', lambda: 'let _ = made()[checked n].x'])()
 
     texts = {}
@@ -2458,7 +2458,7 @@ def match_programs():
     return {f'bench/sema/modules/match{i:05}.ks': t for i, t in enumerate(texts)}
 
 
-METHOD_FIXTURE = MATCH_FIXTURE.replace('use parts\n', 'use parts\nuse acts\nuse std.collections.Deque\n') + """@derive(Copy, Copyable, Eq, Ord, Show)
+METHOD_FIXTURE = MATCH_FIXTURE.replace('use parts\n', 'use parts\nuse acts\nuse std.collections.Deque\n') + """@derive(Copy, Clone, Eq, Ord, Show)
 type Vec2 { a: i64, b: i64 }
 impl Add for Vec2 { fn add(self, other: Vec2) -> Vec2 { Vec2(a: self.a + other.a, b: self.b + other.b) } }
 impl Mul for Vec2 { fn mul(self, other: Vec2) -> Vec2 { self } }
@@ -2531,7 +2531,7 @@ METHODS_OF = {
     'i64': [('', 'Acc', 'get', []), ('', 'Acc', 'area', []), ('', 'Vec2', 'twice', []), ('', 'Acc', 'twice', []), ('', 'i64', 'area', []), ('', 'i64', 'twice', []), ('move', 'Acc', 'into', []), ('move', 'Vec2', 'into', []),
             ('', 'Acc', 'place', []), ('&', 'Acc', 'spot', []), ('', 'Acc', 'raw', []), ('', 'Acc', 'mixed', ['&Vec2', 'move String']), ('', 'Bag[i64]', 'value', []), ('', 'Bag[i64]', 'area', []), ('', 'Bag[u8]', 'twice', []),
             ('', 'Step', 'size', []), ('', 'acts.Door', 'width', []), ('', 'acts.Door', 'opened', []), ('', 'Option[i64]', 'unwrap_or', [' i64']), ('', 'i64', 'wrapping_add', [' i64']), ('', 'Bag[Tone]', 'area', []),
-            ('', 'i64', 'copy', []), ('', 'Map[String, i64]', 'len', [])],
+            ('', 'i64', 'clone', []), ('', 'Map[String, i64]', 'len', [])],
     'u8': [('', 'Bag[u8]', 'value', []), ('', 'bool', 'to_u8', [])],
     'usize': [('', 'List[i64]', 'len', []), ('', 'Slice[i64]', 'len', []), ('', 'Array[i64, 4]', 'len', []), ('', 'String', 'byte_len', []), ('', 'Str', 'byte_len', []), ('', 'Deque[String]', 'len', []), ('', 'List[Col]', 'len', []),
               ('', 'Acc', 'below', ['checked usize', ' usize']), ('', 'Acc', 'below', [' usize', ' usize']), ('', 'SliceMut[i64]', 'len', [])],
@@ -2539,10 +2539,10 @@ METHODS_OF = {
              ('', 'Map[String, i64]', 'has_key', [' Str']), ('', 'Map[String, i64]', 'has_key', [' String']), ('', '(i64, bool)', 'eq', [' (i64, bool)'])],
     '()': [('&', 'Acc', 'more', [' i64']), ('&', 'Vec2', 'scale', [' i64']), ('&', 'i64', 'scale', [' i64']), ('&', 'List[i64]', 'push', ['move i64']), ('&', 'String', 'push_str', [' Str']), ('&', 'Bag[i64]', 'set', [' i64']),
            ('&', 'Bag[u8]', 'scale', [' i64']), ('&', 'acts.Door', 'widen', [' i64']), ('&', 'acts.Door', 'open', [' i64']), ('&', 'List[Vec2]', 'clear', []), ('&', 'SliceMut[i64]', 'swap', [' usize', ' usize']), ('&', 'SliceMut[Vec2]', 'sort', []), ('&', 'Deque[i64]', 'push_back', ['move i64'])],
-    'String': [('move', 'Acc', 'take', []), ('', 'Str', 'to_string', []), ('', 'String', 'copy', []), ('', 'i64', 'to_string', []), ('', 'Vec2', 'show', []), ('move', 'acts.Door', 'named', []), ('move', 'Plain', 'copy', [])],
-    'Str': [('', 'String', 'as_str', []), ('', 'Str', 'trim', []), ('', 'Str', 'copy', [])],
-    'Vec2': [('', 'Vec2', 'copy', []), ('', 'Acc', 'vec', [' usize']), ('&', 'Acc', 'vec_in', [' usize']), ('', 'Vec2', 'add', [' Vec2'])],
-    'Option[i64]': [('', 'List[i64]', 'get', [' usize']), ('&', 'List[i64]', 'pop', []), ('', 'Map[String, i64]', 'get', [' Str']), ('', 'Option[i64]', 'copy', [])],
+    'String': [('move', 'Acc', 'take', []), ('', 'Str', 'to_string', []), ('', 'String', 'clone', []), ('', 'i64', 'to_string', []), ('', 'Vec2', 'show', []), ('move', 'acts.Door', 'named', []), ('move', 'Plain', 'copy', [])],
+    'Str': [('', 'String', 'as_str', []), ('', 'Str', 'trim', []), ('', 'Str', 'clone', [])],
+    'Vec2': [('', 'Vec2', 'clone', []), ('', 'Acc', 'vec', [' usize']), ('&', 'Acc', 'vec_in', [' usize']), ('', 'Vec2', 'add', [' Vec2'])],
+    'Option[i64]': [('', 'List[i64]', 'get', [' usize']), ('&', 'List[i64]', 'pop', []), ('', 'Map[String, i64]', 'get', [' Str']), ('', 'Option[i64]', 'clone', [])],
     'Bag[i64]': [('', 'Bag[i64]', 'same', [])],
     'Slice[Vec2]': [('', 'Acc', 'view', [])],
 }
@@ -2638,9 +2638,9 @@ class Methods(Matches):
         if r.random() < self.wrong / 2:
             v = r.choice(self.names(self.r.choice(METHOD_TYPES)) or ['1'])
             return r.choice(['Acc.nw(1)', 'Acc.get()', 'Acc.new()', f'Acc.new({v})', 'Bag.empty()', 'Bag.off(1, 2)', 'Bag[bool].of(1, 2)', 'Bag[String].of("a".to_string(), 1)', 'Step.Man(1)', 'Step.mak(1)', 'acts.Door.hidden()', 'acts.Door.nothing()',
-                             'i64.foo(1)', 'Str.from_utf8([1u8][..])', 'Array.filled(1)', 'Array.filled(1, 2)', f'{v} + {v}', f'-{v}', f'!{v}', f'{v} < {v}', f'{v} == {v}', f'{v}[0]', f'{v}[1u8]', f'{v} & {v}', f'{v}.copy(1)', f'{v}.drop()', f'{v}.copy()',
+                             'i64.foo(1)', 'Str.from_utf8([1u8][..])', 'Array.filled(1)', 'Array.filled(1, 2)', f'{v} + {v}', f'-{v}', f'!{v}', f'{v} < {v}', f'{v} == {v}', f'{v}[0]', f'{v}[1u8]', f'{v} & {v}', f'{v}.copy(1)', f'{v}.drop()', f'{v}.clone()',
                              'List.new()', 'List.nw()', 'Table.index(1)', f'{v}.iter().summ()', f'{v}.map(1)', 'BlockingIo.new()', 'Acc.named(name: "a".to_string(), n: 1)', 'Acc.new[i64](1)', 'names()[0]', 'cols()[1]', 'Shape.area(1)', f'{v} - {v}', '().wait()',
-                             'Acc.new(1).more(2)', 'Vec2(a: 1, b: 2).scale(1)', 'list().push(2)', '3.scale(2)', '"a".len()', f'{v}.len()', f'{v}.len(1)', 'Acc.drop()', 'Vec2.copy()', f'{v}.eq(1)', 'Acc.put(1)', f'{v}.wrapping_to_i64[u8]()', f'{v}.copy().scale(1)', f'Acc.new(1).mixed(&{v}.copy(), String.new())', f'Acc.new(1).mixed(&{v}.at.copy(), String.new())', 'match 1 { 1u8 => 1\n_ => 2 }', 'match 1u8 { -1i8 => 1\n1u8 => 3\n_ => 2 }'])
+                             'Acc.new(1).more(2)', 'Vec2(a: 1, b: 2).scale(1)', 'list().push(2)', '3.scale(2)', '"a".len()', f'{v}.len()', f'{v}.len(1)', 'Acc.drop()', 'Vec2.clone()', f'{v}.eq(1)', 'Acc.put(1)', f'{v}.wrapping_to_i64[u8]()', f'{v}.clone().scale(1)', f'Acc.new(1).mixed(&{v}.clone(), String.new())', f'Acc.new(1).mixed(&{v}.at.clone(), String.new())', 'match 1 { 1u8 => 1\n_ => 2 }', 'match 1u8 { -1i8 => 1\n1u8 => 3\n_ => 2 }'])
         if depth and r.random() < 0.45:
             kinds = ['method'] * 3 * (ty in METHODS_OF) + ['new'] * (ty in OF_TYPES or ty in NEW_VALUES) + ['op'] * 2 * (ty in ('Vec2', 'bool'))
             kind = r.choice(kinds or [''])
@@ -2681,7 +2681,7 @@ class Methods(Matches):
         elif kind < 0.36:
             base = self.place('Acc', 1)
             if base:
-                return r.choice([f'{base}.spot() = {self.value("i64", 1)}', f'{base}.vec_in({self.value("usize", 0)}).a += 1', f'{base}.vec_in(1) += {self.value("Vec2", 0)}'] + [f'{base}.place() = 2', f'{base}.vec(0).a = 1', f'{base}.vec(1).scale(2)', f'{base}.at.copy().scale(2)', f'{base}.at.copy().a = 1', f'{base}.at.copy() = Vec2(a: 1, b: 2)'] * (r.random() < self.wrong * 2))
+                return r.choice([f'{base}.spot() = {self.value("i64", 1)}', f'{base}.vec_in({self.value("usize", 0)}).a += 1', f'{base}.vec_in(1) += {self.value("Vec2", 0)}'] + [f'{base}.place() = 2', f'{base}.vec(0).a = 1', f'{base}.vec(1).scale(2)', f'{base}.at.clone().scale(2)', f'{base}.at.clone().a = 1', f'{base}.at.clone() = Vec2(a: 1, b: 2)'] * (r.random() < self.wrong * 2))
         elif kind < 0.36 + self.wrong / 3:
             # The same condition twice, if nothing in it has an effect.
             text, items, acc = [r.choice(self.names(t) or [other]) for t, other in (('Str', '"ab"'), ('List[i64]', '[1, 2]'), ('Acc', 'Acc.new(1)'))]
@@ -2793,7 +2793,7 @@ class Generics:
 
     def function(self, number):
         r = self.r
-        bounds = ['', '', ': Copy', ': Shape', ': Ord', ': Eq', ': Copy + Shape', ': Copyable', ': Show', ': Copy + Ord', ': Holds', ': Hash + Eq', ': Add', ': Iter']
+        bounds = ['', '', ': Copy', ': Shape', ': Ord', ': Eq', ': Copy + Shape', ': Clone', ': Show', ': Copy + Ord', ': Holds', ': Hash + Eq', ': Add', ': Iter']
         self.params = {'T': r.choice(bounds)}
         if r.random() < 0.35:
             self.params['U'] = r.choice(bounds)
@@ -2831,7 +2831,7 @@ class Generics:
         if r.random() < self.wrong:
             ty = self.ty(1)
         known = [n for n, t, _ in self.locals if t == ty]
-        choices = [f'{n}' for n in known] * 2 + [f'{n}.copy()' for n in known] + [f'move {n}' for n in known[:1] if depth < 2]
+        choices = [f'{n}' for n in known] * 2 + [f'{n}.clone()' for n in known] + [f'move {n}' for n in known[:1] if depth < 2]
         for n, t, _ in self.locals:
             if t in (f'P[{ty}]', f'Q[{ty}]'):
                 choices += [f'{n}.v', f'{n}.val()']
@@ -2897,7 +2897,7 @@ class Generics:
         if kind < 0.6:
             return r.choice([f'{n}.grow({self.value("i64", 1)})', f'{n}.set(3)', f'{n}.push({self.value("T", 1)})', f'{n}.n = 4', f'let _ = {n}.pair({self.value("i64", 1)})', f'let _ = {n}.pair[bool](true)', f'let _ = {n}.foo()'])
         if kind < 0.7:
-            return f'for x in {n}{r.choice(["", "", ".iter()", "[..]"])} {{ let _ = x{r.choice(["", ".area()", ".v", " + 1", ".copy()"])} }}'
+            return f'for x in {n}{r.choice(["", "", ".iter()", "[..]"])} {{ let _ = x{r.choice(["", ".area()", ".v", " + 1", ".clone()"])} }}'
         if kind < 0.8:
             return f'let _ = f{r.randint(0, 3)}({", ".join(self.value(self.ty(1), 1) for _ in range(r.randint(1, 3)))})'
         if kind < 0.9:
@@ -2948,9 +2948,9 @@ fn sum_all[T: Area](xs: List[T]) -> i64 {
     for x in xs { n += sum(x) }
     n
 }
-fn copies[T: Copyable](xs: List[T]) -> List[T] {
+fn copies[T: Clone](xs: List[T]) -> List[T] {
     var ys = List[T].new()
-    for x in xs { ys.push(x.copy()) }
+    for x in xs { ys.push(x.clone()) }
     ys
 }
 fn or_else[T](move x: Option[T], move d: T) -> T {
@@ -3049,7 +3049,7 @@ def closure_programs():
                     lambda: f'(if {v("bool")} {{ {v("i64")} }} else {{ {v("i64")} }})', lambda: f'len_of({v("String")})', lambda: f'h.all[{r.choice(["0", "k", "n0", "1usize"])}]({v("i64")})', lambda: f'later({v("i64")})({v("i64")})'],
             'bool': [lambda: f'{v("i64")} > {v("i64")}', lambda: f'is_big({v("i64")})', lambda: f'!{v("bool")}'],
             'usize': [lambda: f'{v("String")}.byte_len()', lambda: f'{v("usize")} + 1'],
-            'String': [lambda: f'{v("String")}.copy()', lambda: f'{v("Str")}.to_string()'],
+            'String': [lambda: f'{v("String")}.clone()', lambda: f'{v("Str")}.to_string()'],
         }[ty])()
 
     CALLS = ['f', 'g', 'h.f', 'dbl', 'w.f', 'f', 'dbl', 'b']
@@ -3099,7 +3099,7 @@ def closure_programs():
             lambda: f'{r.choice(["v", "p"])}.change({c(["i64"], "i64")})',
             lambda: f'let c{i} = {ns()}{chain()}{end()}', lambda: f'let c{i} = {ns()}{chain()}{end()}', lambda: f'let c{i} = {ns()}{chain()}{end()}',
             lambda: f'let c{i}: {r.choice(["List[i64]", "List[i64]", "Set[i64]", "Array[i64, 2]", "String", "Map[i64, bool]"])} = {ns()}{chain()}.collect()',
-            lambda: f'let c{i}: List[String] = ps.iter().map(fn(p) => {r.choice(["p.s.copy()", "p.s", "p.n", "s.copy()"])}).collect()',
+            lambda: f'let c{i}: List[String] = ps.iter().map(fn(p) => {r.choice(["p.s.clone()", "p.s", "p.n", "s.clone()"])}).collect()',
             lambda: f'let c{i} = ps.iter().filter({c(["P"], "bool")}).map(fn(q) => q.n).sum()',
             lambda: f'for e in {ns()}{chain()} {{ n += e }}',
             lambda: f'let c{i}: Box[fn(i64) -> i64{r.choice(["", "", " + Sendable", " + Sync", " + Sendable + Sync"])}] = Box.new({c(["i64"], "i64")})\n    let d{i} = c{i}(1)',
@@ -3110,7 +3110,7 @@ def closure_programs():
             lambda: f'let c{i} = With(f: {r.choice(["dbl", c(["i64"], "i64", 0.95), "later(1)"])}, n: 1).f(2)',
             lambda: f'let c{i} = {r.choice(["h.f(1)", "(h.f)(1)", "h.all[0](2)", "h.n(1)", "h.f(t)", "w.f(3)", "h.f()", "w.f(1, 2)"])}',
             lambda: f'let c{i} = same({c(["i64"], "i64", 0.95)})',
-            lambda: f'let c{i} = {r.choice(["Some(n)", "Some(s.copy())"])}.map({c(["i64"], None)})',
+            lambda: f'let c{i} = {r.choice(["Some(n)", "Some(s.clone())"])}.map({c(["i64"], None)})',
         ])()
 
     texts = {}
@@ -3245,7 +3245,7 @@ def early_programs():
 def derive_programs():
     """Types with `@derive`, right and wrong ones, and what the methods of these and of tuples are used for."""
     r = random.Random(16)
-    TRAITS = ['Eq', 'Ord', 'Hash', 'Show', 'Debug', 'Copyable', 'Copy']
+    TRAITS = ['Eq', 'Ord', 'Hash', 'Show', 'Debug', 'Clone', 'Copy']
 
     def attribute(is_fit):
         if r.random() < 0.02:
@@ -3275,7 +3275,7 @@ def derive_programs():
 
     def declared(i, known, is_fit):
         params = r.choice([[], [], [], ['T'], ['T', 'U']])
-        head = f'[{", ".join(p + r.choice(["", "", ": Eq", ": Hash", ": Copyable + Show", ": Ord"]) for p in params)}]' if params else ''
+        head = f'[{", ".join(p + r.choice(["", "", ": Eq", ": Hash", ": Clone + Show", ": Ord"]) for p in params)}]' if params else ''
         part = lambda: field(known, params, is_fit)
         if r.random() < 0.5:
             fields = [part() for _ in range(r.randint(0 if r.random() < 0.1 else 1, 4))]
@@ -3293,9 +3293,9 @@ def derive_programs():
         if r.random() < 0.3:
             ty = r.choice([f'({ty}, i64)', f'(bool, {ty}, char)', f'Option[{ty}]', f'({ty}, ({ty}, u8))', f'List[{ty}]'])
         return r.choice([
-            lambda: f'fn u{i}(a: {ty}, b: {ty}) -> bool {{ a {r.choice(["==", "!=", "<", ">=", "=="])} b }}', lambda: f'fn u{i}(a: {ty}) -> u64 {{ a.hash() }}', lambda: f'fn u{i}(a: {ty}) -> {ty} {{ a.copy() }}',
+            lambda: f'fn u{i}(a: {ty}, b: {ty}) -> bool {{ a {r.choice(["==", "!=", "<", ">=", "=="])} b }}', lambda: f'fn u{i}(a: {ty}) -> u64 {{ a.hash() }}', lambda: f'fn u{i}(a: {ty}) -> {ty} {{ a.clone() }}',
             lambda: f'fn u{i}(a: {ty}, inout to: String) {{ a.{r.choice(["show", "debug"])}(&to) }}', lambda: f'fn u{i}(move a: {ty}) {{\n    var m = Map[{ty}, i64].new()\n    let _ = m.insert(move a, 1)\n}}',
-            lambda: f'fn u{i}(a: {ty}) -> bool {{ same(a, a) }}', lambda: f'fn u{i}(a: {ty}) -> {r.choice([ty, ty, "bool"])} {{ a.{r.choice(["eq", "lt", "copy", "show"])}({r.choice(["", "a"])}) }}',
+            lambda: f'fn u{i}(a: {ty}) -> bool {{ same(a, a) }}', lambda: f'fn u{i}(a: {ty}) -> {r.choice([ty, ty, "bool"])} {{ a.{r.choice(["eq", "lt", "clone", "show"])}({r.choice(["", "a"])}) }}',
         ])()
 
     texts = {}
@@ -3350,7 +3350,7 @@ def format_programs():
         others = [
             'p', 'q', 'q.a', 'p.s', 'p.t', 'p.t.0', 'l', 'l[checked i]', 'ts[checked i]', 'ts[checked next(&k)]', 'ts[checked k]', 'ts[checked next(&k)].1', 'o', 'e', 'v', 'pair', 'lent.0', 'lent',
             'long', 'long.3', '()', 'n + 1', 'n > 2', 'n.wrapping_to_u8()', 'twice(n)', 'q.sum()', 's.len()', 's.byte_len()', 'q.at(1)', 'f(n)', 'nope', 'q.nope', 'if b { n } else { m }',
-            'g', 'xs.iter().sum()', 'f\\"{n}\\".to_string()', 'f\\"{n}\\"', '[1, 2]', 'made()', 'made().t', 'move t', 't.copy()',
+            'g', 'xs.iter().sum()', 'f\\"{n}\\".to_string()', 'f\\"{n}\\"', '[1, 2]', 'made()', 'made().t', 'move t', 't.clone()',
         ]
         if depth < 2 and r.random() < 0.12:
             return r.choice([lambda: f'({part()}, {part()})', lambda: f'({part()},)', lambda: f'({part()}, {part()}, {part()})'])()
@@ -3392,7 +3392,7 @@ def format_programs():
 
     def generic(i):
         bound = r.choice(['', ': Show', ': Show', ': Debug', ': Show + Debug', ': Copy + Show'])
-        what = r.choice(['x', 'x', 'x', '(x, 1)', 'xs[checked i]', 'x.copy()'])
+        what = r.choice(['x', 'x', 'x', '(x, 1)', 'xs[checked i]', 'x.clone()'])
         out = r.choice([f'to.write_format(f"a{{{what}{form()}}}{{{what}}}")', f'io.println(f"{{{what}{form()}}} b")', f'use_it(f"{{{what}{form()}}}".to_string().as_str())'])
         uses = ''.join(f'fn h{i}{k}(io: Io, inout to: String, {a}) {{ g{i}(io, &to, {b}, [{b}][..], 0) }}\n' for k, (a, b) in enumerate(r.sample([('a: i64', 'a'), ('a: Str', 'a'), ('a: Q', 'a'), ('a: (i64, bool)', 'a'), ('a: f64', 'a'), ('a: P2', 'a'), ('a: bool', 'a')], r.randint(0, 3))))
         return f'fn g{i}[T{bound}](io: Io, inout to: String, x: T, xs: Slice[T], i: usize) {{\n    {out}\n}}\n{uses}'
@@ -3528,7 +3528,7 @@ def new_item(r):
     return r.choice([
         f'fn extra{n}(x: i64) -> i64 {{ x + {n} }}\n', f'type Extra{n} {{ a: i64, b: String }}\n', f'comptime let EXTRA{n}: i64 = {n}\n', f'// a comment {n}\n\n',
         f'fn wrong{n}() -> i64 {{ "a" }}\n', f'fn lost{n}() {{ nothing{n}() }}\n', f'trait Extra{n} {{ fn it(self) -> i64 }}\n',
-        f'fn first{n}[T: Copyable](xs: List[T]) -> T {{ xs[checked 0].copy() }}\nfn uses{n}() -> i64 {{ first{n}([1, 2].to_list()) }}\n'])
+        f'fn first{n}[T: Clone](xs: List[T]) -> T {{ xs[checked 0].clone() }}\nfn uses{n}() -> i64 {{ first{n}([1, 2].to_list()) }}\n'])
 
 
 def length_programs():
@@ -3594,7 +3594,7 @@ def edited(r, text):
         return re.sub(rf'\b{(name := r.choice(names))}\b', name + 'x', text, count=r.randrange(2)) if names else text
     if what == 9:
         return behind(r'^impl[^\n]*\{\n', f'    pub fn more{r.randrange(9)}(self) -> i64 {{ {r.randrange(9)} }}\n\n')
-    return instead(r'^@derive\([^\n]*\)\n', r.choice(['', '@derive(Copyable)\n', '@derive(Copy, Eq, Show)\n']))
+    return instead(r'^@derive\([^\n]*\)\n', r.choice(['', '@derive(Clone)\n', '@derive(Copy, Eq, Show)\n']))
 
 
 def rounds(count):

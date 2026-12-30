@@ -131,7 +131,7 @@ impl Parser {
     fn literal_text(self, is_negative: bool) -> Option[String] {
         let sign = if is_negative { "-" } else { "" }
         match self.peek().kind {
-            TokenKind.StrLit(s) => if is_negative { None } else { Some(s.copy()) }
+            TokenKind.StrLit(s) => if is_negative { None } else { Some(s.clone()) }
             TokenKind.IntLit(n, _) => Some(f"{sign}{n}".to_string()),
             TokenKind.FloatLit(v, _) => Some(f"{sign}{text.show_f64(v)}".to_string()),
             _ => None,
@@ -378,7 +378,7 @@ impl Parser {
     pub fn parse_extern_fn(inout self) -> Result[ExternFnDef, ParseError] {
         let start = self.expect(TokenKind.Extern, "`extern`")?
         let abi = match self.peek().kind {
-            TokenKind.StrLit(s) => s.copy(),
+            TokenKind.StrLit(s) => s.clone(),
             _ => return Err(ParseError.with_hint(
                 Code.E0002,
                 f"expected ABI string literal (e.g. `\"C\"`), found `{self.peek().kind:?}`".to_string(),

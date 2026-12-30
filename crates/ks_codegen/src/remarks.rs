@@ -1123,7 +1123,7 @@ unsafe fn is_trap_block(mut bb: LLVMBasicBlockRef) -> bool {
 
 /// Returns the innermost `DILocation` filename (basename) of an instruction without walking
 /// `inlinedAt`. Used to determine whether a loop header/latch itself belongs to user code
-/// rather than an inlined stdlib loop (such as `__collect_args` inside `env.args()`).
+/// rather than an inlined stdlib loop (such as `__collect_args` inside `io.args()`).
 unsafe fn inst_innermost_file(val: LLVMValueRef) -> Option<String> {
     if val.is_null() || unsafe { LLVMIsAInstruction(val) }.is_null() {
         return None;

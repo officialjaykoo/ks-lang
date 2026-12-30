@@ -210,7 +210,7 @@ impl Heads {
     fn lacks_assoc(inout self, s: Sources, at: Place, kind: ErrorKind, id: u32, name: u32, rest: AssocError, ty: u32) -> Result[(), Fail] {
         let names_wrong = if kind == ErrorKind.AssocOther { self.names_broken(rest.wanted) || self.names_broken(rest.of) } else { self.decls.is_broken(self.decls.rows[checked rest.wanted.to_usize()].name) }
         if names_wrong { return Err(Fail.Reported) }
-        self.assocs.push(rest.copy())
+        self.assocs.push(rest.clone())
         self.lacks(s, at, kind, id, name, (self.assocs.len() - 1).wrapping_to_u32(), ty)
     }
 

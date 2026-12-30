@@ -316,11 +316,11 @@ impl Whole {
         unproven.condition(self.s.file(at.which), at.part, self.s.file(at.which).tree.number(at.part, at.decl.b + 2), self.all, fact)
     }
 
-    // Whether `.copy()` does no more than copy a value: it has nothing to drop, and nobody wrote a `copy` for a part of it.
+    // Whether `.clone()` does no more than copy a value: it has nothing to drop, and nobody wrote a `clone` for a part of it.
     pub fn copies_bits(self, ty: u32) -> bool {
         if self.p.has(ty, known.DROPS) { return false }
         !self.any_part(ty, fn(whole: Whole, row: u32) -> bool {
-            whole.p.checked_program.heads.impls.of_trait(whole.p.checked_program.heads.decls.std_item(names.COPYABLE), row) != NONE && !whole.p.checked_program.heads.derives(whole.s, row, names.COPYABLE) && !whole.p.checked_program.heads.derives(whole.s, row, names.COPY)
+            whole.p.checked_program.heads.impls.of_trait(whole.p.checked_program.heads.decls.std_item(names.CLONE), row) != NONE && !whole.p.checked_program.heads.derives(whole.s, row, names.CLONE) && !whole.p.checked_program.heads.derives(whole.s, row, names.COPY)
         })
     }
 

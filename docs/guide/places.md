@@ -32,7 +32,7 @@ fn test_places() {
 ```
 
 - The body must end in a place that belongs to a parameter. A local or a new value is an error (E0024).
-- The result lasts for the expression it appears in. `let b = s.body(0usize)` is an error for a type that is not `Copy` (E0011); write `s.body(0usize).copy()`.
+- The result lasts for the expression it appears in. `let b = s.body(0usize)` is an error for a type that is not `Copy` (E0011); write `s.body(0usize).clone()`.
 - The result borrows from the arguments, so `f(&s.body_mut(0usize), s.body(0usize).hits)` is an error (E0041). Read the value first.
 
 <!-- also: getter -->

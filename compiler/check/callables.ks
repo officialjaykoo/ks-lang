@@ -34,7 +34,7 @@ pub comptime let MAKES_IO: u32 = 4
 // It has a copy of a `SliceMut` that is not written in front of its parameters.
 pub comptime let COPIES_WRITER: u32 = 8
 
-@derive(Copyable)
+@derive(Clone)
 pub type Closures {
     // By row and node.
     ids: Map[u64, u32],
@@ -99,7 +99,7 @@ impl Closures {
         if marks.is_empty() { return }
         var kept = Map[u32, ClosureInfo].with_capacity(self.infos.len())
         for (ty, info) in self.infos.iter() {
-            if ty.to_usize() < marks.len() && marks[checked ty.to_usize()] == 0 { let _ = kept.insert(ty, info.copy()) }
+            if ty.to_usize() < marks.len() && marks[checked ty.to_usize()] == 0 { let _ = kept.insert(ty, info.clone()) }
         }
         swap(&kept, &self.infos)
     }
@@ -187,10 +187,10 @@ impl Heads {
         if row == NONE { return None }
         let own = self.own_item(s, row)
         let generic = self.with_args_of(Kind.Closure, item.a, own)
-        let of = self.closures.infos.get(generic)?.copy()
+        let of = self.closures.infos.get(generic)?.clone()
         let by = self.by_item(s, self.with_args_of(Kind.FnItem, row, ty))
         let made = ClosureInfo(sig: self.put(s, of.sig, by).ok()?, taken: self.put(s, of.taken, by).ok()?, borrowed: self.put(s, of.borrowed, by).ok()?, flags: of.flags)
-        let _ = self.closures.infos.insert(ty, made.copy())
+        let _ = self.closures.infos.insert(ty, made.clone())
         Some(made)
     }
 

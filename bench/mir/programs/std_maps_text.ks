@@ -41,7 +41,7 @@ fn count(s: Str) {
 }
 fn lists() {
     var m = Map[i64, List[i64]].new()
-    for i in 0..9 { m.update(i % 3, List.new(), fn(l) { var a = l.copy()
+    for i in 0..9 { m.update(i % 3, List.new(), fn(l) { var a = l.clone()
         a.push(i)
         a }) }
     var sum = 0

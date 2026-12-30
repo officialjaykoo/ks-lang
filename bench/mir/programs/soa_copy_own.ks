@@ -39,11 +39,11 @@ fn some(n: i64) -> List[P] {
     ps
 }
 @soa type C { a: W, k: i64 }
-impl Copyable for C { fn copy(self) -> C { C(a: w(self.a.n + 10), k: self.k * 2) } }
+impl Clone for C { fn clone(self) -> C { C(a: w(self.a.n + 10), k: self.k * 2) } }
 fn main() {
     var cs = List[C].new()
     for i in 0..5 { cs.push(C(a: w(i), k: i)) }
-    let ds = cs.copy()
+    let ds = cs.clone()
     line()
     for d in ds { show(d.k * 100 + d.a.n)
         put(32) }

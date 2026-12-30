@@ -69,7 +69,7 @@ fn value_of(args: List[String], inout at: usize, flag: Str) -> Option[String] {
     let arg = args[checked at].as_str()
     if arg == flag {
         at += 1
-        if at < args.len() { return Some(args[at].copy()) }
+        if at < args.len() { return Some(args[at].clone()) }
         return None
     }
     match arg.strip_prefix(flag) {
@@ -94,7 +94,7 @@ fn short_value(args: List[String], inout at: usize, flag: Str) -> Option[String]
     let arg = args[checked at].as_str()
     if arg != flag { return Some(arg[checked flag.byte_len()..].to_string()) }
     at += 1
-    if at < args.len() { Some(args[at].copy()) } else { None }
+    if at < args.len() { Some(args[at].clone()) } else { None }
 }
 
 // The options behind the command, or what is wrong.
@@ -108,7 +108,7 @@ pub fn read(command: Command, args: List[String]) -> Result[Options, String] {
     while i < args.len() {
         let arg = args[i].as_str()
         if command == Command.Run && (arg == "--" || (!made.file.is_empty() && !arg.starts_with("-"))) {
-            for k in (if arg == "--" { i + 1 } else { i })..args.len() { made.args.push(args[checked k].copy()) }
+            for k in (if arg == "--" { i + 1 } else { i })..args.len() { made.args.push(args[checked k].clone()) }
             break
         }
         if has_name(arg, "--error-format") {

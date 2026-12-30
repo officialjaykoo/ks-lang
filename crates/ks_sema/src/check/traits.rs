@@ -350,7 +350,7 @@ impl<'a> MonoContext<'a> {
         visited: &mut Vec<((usize, String), Ty)>,
     ) -> bool {
         if let Some(item) = self.trait_lang(trait_key) {
-            if item == LangItem::Copyable && self.ty_is_copy(ty) {
+            if item == LangItem::Clone && self.ty_is_copy(ty) {
                 return true;
             }
             if item == LangItem::Copy {
@@ -825,7 +825,7 @@ impl<'a> MonoContext<'a> {
                         span,
                     );
                     e.hint = built_in_hint(self.trait_lang(&trait_key));
-                    if matches!(self.trait_lang(&trait_key), Some(LangItem::Copy | LangItem::Copyable)) {
+                    if matches!(self.trait_lang(&trait_key), Some(LangItem::Copy | LangItem::Clone)) {
                         self.lacks_copy.replace(Some((span, cty.clone())));
                     }
                     return Err(e);
@@ -1023,7 +1023,7 @@ impl<'a> MonoContext<'a> {
     ) -> Result<Option<(usize, bool)>, SemaError> {
         if let Ty::Struct(list_sid) = target_ty
             && let Some(elem_sid) = self.structs[*list_sid].soa_elem
-            && let Some(item @ (LangItem::Drop | LangItem::Copyable)) = self.trait_lang(trait_key)
+            && let Some(item @ (LangItem::Drop | LangItem::Clone)) = self.trait_lang(trait_key)
         {
             if let Some(res) = self.instantiate_soa_list_trait_method(
                 *list_sid,

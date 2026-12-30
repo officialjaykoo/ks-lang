@@ -16,7 +16,7 @@ fn joined(io: Io, words: List[String]) -> String {
             for w in words { all.push_str(w.as_str()) }
             all
         })
-        let _ = g.start(fn() { words[checked 0].copy() })
+        let _ = g.start(fn() { words[checked 0].clone() })
         a.wait(io)
     }
 }

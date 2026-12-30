@@ -147,7 +147,7 @@ impl P {
     fn safe(self) -> i64 { unsafe { self.get() } }
 }
 type G[T] { v: T }
-impl[T: Copyable] G[T] { unsafe fn get(self) -> T { self.v.copy() } }
+impl[T: Clone] G[T] { unsafe fn get(self) -> T { self.v.clone() } }
 fn main() {
     let io = BlockingIo.new()
     let p = unsafe { P.make(1) }
@@ -167,7 +167,7 @@ impl P { unsafe fn get(self) -> i64 { self.n } }
 fn main() { let n = P(n: 1).get() }
 === um_generic | E0031
 type G[T] { v: T }
-impl[T: Copyable] G[T] { unsafe fn get(self) -> T { self.v.copy() } }
+impl[T: Clone] G[T] { unsafe fn get(self) -> T { self.v.clone() } }
 fn main() { let n = G(v: 3).get() }
 === um_std | E0031
 fn main() { let s = Str.from_utf8_unchecked("ok".as_bytes()) }

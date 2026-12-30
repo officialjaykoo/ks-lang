@@ -59,7 +59,7 @@ lang_items! {
     Enum { Option Result IoError }
     Trait {
         Add Sub Mul Div Rem BitAnd BitOr BitXor Shl Shr Neg Not Eq Ord
-        Index Iter Copyable Drop Show Debug
+        Index Iter Clone Drop Show Debug
         Sendable Sync Copy SimdElem
     }
 }

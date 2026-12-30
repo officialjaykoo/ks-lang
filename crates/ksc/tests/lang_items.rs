@@ -36,7 +36,7 @@ fn bump(n: usize, inout c: {name}, d: {name}) -> i64 {{
 fn main() {{
     var c = {name}(a: 1, b: 2, c: 3)
     let d = {name}(a: 4, b: 5, c: 6)
-    assert(bump(env.args().len() * 5000usize, &c, d) != 0)
+    assert(bump(BlockingIo.new().args().len() * 5000usize, &c, d) != 0)
 }}
 "#
         )

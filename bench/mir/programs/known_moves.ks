@@ -28,7 +28,7 @@ fn change(move s: S) -> i64 { var t = move s
     t.a[checked 0] }
 fn main() {
     let s = pass(S(a: list([1][..]), b: list([2, 3][..])))
-    show(eat(s.a.copy()).wrapping_to_i64())
+    show(eat(s.a.clone()).wrapping_to_i64())
     show(change(S(a: list([1][..]), b: list([8][..]))))
     all(split(move s))
 }

@@ -445,7 +445,7 @@ fn a_generic_body_is_wrong_only_for_every_type() {
 fn an_unknown_type_in_a_signature_is_one_error() {
     let src = r#"fn mix(x: Nope) -> usize { 1usize }
 fn main() {
-    let n = env.args().len()
+    let n = BlockingIo.new().args().len()
     var xs = List[i64].filled(n, 1)
     for i in 0..n { let k = mix(3u64) }
     par for c in 0usize..n { let _ = xs[c + 1usize] }

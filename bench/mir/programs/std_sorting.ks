@@ -36,8 +36,8 @@ fn go() {
     var x = 17
     for _ in 0..200 { x = (x * 1103 + 12345) % 10007
         a.push(x) }
-    var b = a.copy()
-    var c = a.copy()
+    var b = a.clone()
+    var c = a.clone()
     a.sort()
     b.sort_by(fn(x, y) => x > y)
     c.sort_by_key(fn(x) => x % 100)

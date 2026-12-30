@@ -174,7 +174,7 @@ fn sum(xs: List[i64]) -> i64 {
     var seen = 0
     let of = fn(i: usize) -> i64 { if i < xs.len() { xs[i] } else { 0 } }
     seen += run(of, 1)
-    var most = xs.copy()
+    var most = xs.clone()
     most.sort_by_key(fn(x) => -x)
     seen + most[checked 0]
 }
@@ -195,7 +195,7 @@ fn add(xs: List[i64]) -> i64 {
 }
 fn main() {
     var xs = List[i64].filled(3, 1)
-    let ys = xs.copy()
+    let ys = xs.clone()
     fill(&xs, ys)
     let _ = add(xs) + before(1)
 }

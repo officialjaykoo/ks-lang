@@ -111,7 +111,7 @@ fn check_part(inout h: Heads, s: Sources, at: Place, which: usize, any: u32, nam
 pub fn lacking(inout h: Heads, s: Sources, module: u32, ty: u32) -> Result[List[u32], Fail] {
     var rows = List[u32].new()
     if !owns_nothing(&h, s, ty)? || bounds.is_exclusive(&h, s, ty)? { return Ok(rows) }
-    let copyable = h.decls.std_item(names.COPYABLE)
+    let clone = h.decls.std_item(names.CLONE)
     var all = List[u32].new()
     push_parts(&h, s, ty, &all)?
     var next = 0usize
@@ -130,9 +130,9 @@ pub fn lacking(inout h: Heads, s: Sources, module: u32, ty: u32) -> Result[List[
         }
         if h.derives(s, part.a, names.COPY) { continue }
         // One that a person wrote would be there twice.
-        if !h.derives(s, part.a, names.COPYABLE) {
-            if h.impls.is_open(copyable, part.a) { return Err(Fail.Open) }
-            if h.impls.of_trait(copyable, part.a) != NONE { return Ok(List.new()) }
+        if !h.derives(s, part.a, names.CLONE) {
+            if h.impls.is_open(clone, part.a) { return Err(Fail.Open) }
+            if h.impls.of_trait(clone, part.a) != NONE { return Ok(List.new()) }
         }
         if h.decls.module(row) != module { return Ok(List.new()) }
         if !has(rows, part.a) { rows.push(part.a) }

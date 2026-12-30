@@ -89,9 +89,9 @@ impl Index for Bytes {
     }
 }
 
-impl Copyable for Bytes {
-    fn copy(self) -> Bytes {
-        Bytes(data: self.data.copy())
+impl Clone for Bytes {
+    fn clone(self) -> Bytes {
+        Bytes(data: self.data.clone())
     }
 }
 
@@ -966,7 +966,7 @@ impl String {
     }
 
     pub fn to_string(self) -> String {
-        self.copy()
+        self.clone()
     }
 
     pub fn count_chars(self) -> usize {
@@ -1058,13 +1058,13 @@ impl String {
     }
 
     pub fn uppercased(self) -> String {
-        var out = self.copy()
+        var out = self.clone()
         out.uppercase()
         out
     }
 
     pub fn lowercased(self) -> String {
-        var out = self.copy()
+        var out = self.clone()
         out.lowercase()
         out
     }
@@ -1081,9 +1081,9 @@ impl String {
     }
 }
 
-impl Copyable for String {
-    fn copy(self) -> String {
-        String(buf: self.buf.copy())
+impl Clone for String {
+    fn clone(self) -> String {
+        String(buf: self.buf.clone())
     }
 }
 

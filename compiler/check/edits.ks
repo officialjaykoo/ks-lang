@@ -175,7 +175,7 @@ impl Rows {
         var rows = Rows(now: List[u32].filled(old.rows.len(), NONE), then: List[u32].filled(new.rows.len(), NONE), same: List[Same].filled(new.rows.len(), Same.Nothing))
         for id in 0..of_std { rows.link(id, id, Same.All) }
         var paths = Map[String, u32].new()
-        for (i, m) in before.modules.iter().enumerate() { let _ = paths.insert(m.path.copy(), i.wrapping_to_u32()) }
+        for (i, m) in before.modules.iter().enumerate() { let _ = paths.insert(m.path.clone(), i.wrapping_to_u32()) }
         for (i, m) in s.program.modules.iter().enumerate() {
             let is_same = taken[checked i] != NONE
             let number = if is_same { taken[checked i] } else { paths.get(m.path).unwrap_or(NONE) }
@@ -411,7 +411,7 @@ impl Heads {
         var from = of_bodies
         swap(&kept.bodies, &from.bodies)
         swap(&kept.instances, &from.instances)
-        kept.now = rows.now.copy()
+        kept.now = rows.now.clone()
         if !marks.is_empty { swap(&kept.marks, &marks.types) }
         self.kept = kept
     }

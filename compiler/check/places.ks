@@ -40,12 +40,12 @@ impl Checker {
         }
     }
 
-    // Whether it is `x.copy()` or a part of it. If `x` is `Copy` that is checked as `x`, but what changes is a new value.
+    // Whether it is `x.clone()` or a part of it. If `x` is `Copy` that is checked as `x`, but what changes is a new value.
     pub fn is_of_copy(self, f: File, id: u32) -> bool {
         self.is_copy_call(f, self.root(f, id))
     }
 
-    // Fails if an expression that is to change is `x.copy()` or a part of it.
+    // Fails if an expression that is to change is `x.clone()` or a part of it.
     pub fn check_not_copied(inout self, f: File, id: u32, at: tree.Node) -> Result[(), Fail] {
         let whole = self.node(f, id)
         if self.is_copy_call(f, whole) { return Err(self.wrong(Wrong.NoPlace, whole)) }
@@ -53,7 +53,7 @@ impl Checker {
     }
 
     fn is_copy_call(self, f: File, node: tree.Node) -> bool {
-        node.kind == NodeKind.MethodCall && f.tree.number(self.part, node.b) == names.COPY_METHOD && f.tree.number(self.part, node.b + 2) == 0
+        node.kind == NodeKind.MethodCall && f.tree.number(self.part, node.b) == names.CLONE_METHOD && f.tree.number(self.part, node.b + 2) == 0
     }
 
     // Whether an expression is a local or a part of one.

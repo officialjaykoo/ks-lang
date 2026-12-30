@@ -177,7 +177,8 @@ fn seen(visited: List[u64], u: u32) -> u64 {
 }
 
 fn main() {
-    let args = env.args()
+    let io = BlockingIo.new()
+    let args = io.args()
     let n = if args.len() > 1usize { args[1usize].try_parse_usize().unwrap_or(50000usize) } else { 50000usize }
     let num_sources = if args.len() > 2usize { args[2usize].try_parse_usize().unwrap_or(8usize) } else { 8usize }
     assert(n > 0usize && n < 4294967296usize)
@@ -272,6 +273,5 @@ fn main() {
         }
     }
 
-    let io = BlockingIo.new()
     io.println(f"visited={total_visited} dist_sum={total_dist_sum} levels={total_levels} checksum={total_weighted}".to_string().as_str())
 }

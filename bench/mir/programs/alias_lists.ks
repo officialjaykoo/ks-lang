@@ -41,7 +41,7 @@ fn stays(inout g: Grid) -> f64 {
 
 fn replaced(inout a: List[f64], inout b: List[f64]) -> f64 {
     let old = a[checked 0]
-    a = b.copy()
+    a = b.clone()
     b[checked 0] = 9.0
     a[checked 0] + b[checked 0] * old
 }

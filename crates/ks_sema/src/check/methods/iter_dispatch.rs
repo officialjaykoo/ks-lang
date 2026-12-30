@@ -728,7 +728,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                     let elem = elem.display(&self.mono.structs, &self.mono.enums);
                     let mut e = err(format!("`.collect()` needs elements it can own, but this iterator only borrows each `{elem}`"), span);
                     e.code = "E0011";
-                    e.hint = Some("copy them first with `.map(fn(x) => x.copy())`, or take them out of the container with `.into_iter()`".into());
+                    e.hint = Some("copy them first with `.map(fn(x) => x.clone())`, or take them out of the container with `.into_iter()`".into());
                     return Err(e);
                 }
                 let Ty::Struct(sid) = target_ty else {

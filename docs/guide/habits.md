@@ -29,8 +29,8 @@ What Rust, C++, Python or Go write, and the KS form.
 |---|---|
 | `f(&mut x)`, `f(x)` to give `x` away | `f(&x)`, `f(move x)`; `f(x)` lends it |
 | `xs.push(p)` for a `type` | `xs.push(move p)`; a value made in the call needs no `move` |
-| `x.clone()`, everything `Copy` that looks small | `x.copy()`; a `type` needs `@derive(Copyable)` for it, and `@derive(Copy)` to be copied without it |
-| `let s = xs[i]` for a `String` | use it in place, `xs[i].trim()`, or `xs[i].copy()` |
+| everything `Copy` that looks small | a `type` needs `@derive(Copy)` to be copied without `x.clone()` |
+| `let s = xs[i]` for a `String` | use it in place, `xs[i].trim()`, or `xs[i].clone()` |
 | `map[key]`, `*map.entry(k).or_insert(0) += 1` | `map.get(key)`, `map.update(k, 0, fn(v) => v + 1)` |
 | storing `&T` or `&[T]` in a `type` | store an index, a `Handle`, or the value |
 | changing a captured variable | `fn[&n](x: i64) { n += x }` |
@@ -51,7 +51,7 @@ What Rust, C++, Python or Go write, and the KS form.
 | `for line in stdin.lines()` | `read_line_into`, or `read_lines_into` for much input ([large-input](large-input.md)) |
 
 ```ks
-@derive(Copyable, Debug)
+@derive(Clone, Debug)
 type Tag { name: String, uses: i64 }
 
 @test
@@ -60,12 +60,12 @@ fn test_habits() {
     let first = Tag(name: "red".to_string(), uses: 1)
     tags.push(move first)
     tags.push(Tag(name: "blue".to_string(), uses: 2))
-    let copy = tags[1usize].copy()
+    let copy = tags[1usize].clone()
     assert(copy.name.byte_len() == 4)
 
     var counts = Map[String, i64].new()
     for t in tags {
-        counts.update(t.name.copy(), 0, fn(n) => n + 1)
+        counts.update(t.name.clone(), 0, fn(n) => n + 1)
     }
     assert(counts.get("red").unwrap() == 1)
 

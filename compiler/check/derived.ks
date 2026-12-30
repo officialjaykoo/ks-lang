@@ -47,13 +47,13 @@ fn string_type(inout h: Heads, row: u32) -> u32 {
 // What `hash` starts with.
 comptime let HASH: u64 = 0xCBF2_9CE4_8422_2325
 
-// The number of a trait, from `Eq` to `Copyable`, whose method `item` a type has by `@derive` or as a tuple. Else `NONE`.
+// The number of a trait, from `Eq` to `Clone`, whose method `item` a type has by `@derive` or as a tuple. Else `NONE`.
 fn trait_of(inout h: Heads, s: Sources, item: u32) -> u32 {
     let method = h.pool.item(item)
     let row = h.decls.rows[checked method.a.to_usize()]
     if row.kind != NodeKind.Fn || row.owner == NONE || h.decls.module(row) != STD || h.decls.rows[checked row.owner.to_usize()].kind != NodeKind.Trait { return NONE }
     let lang = h.std_trait(row.owner)
-    if lang < names.EQ || lang > names.COPYABLE { return NONE }
+    if lang < names.EQ || lang > names.CLONE { return NONE }
     let ty = h.pool.list(method)[checked 0]
     let kind = h.pool.item(ty).kind
     if kind != Kind.Declared && kind != Kind.Tuple { return NONE }
@@ -94,11 +94,11 @@ pub fn make(inout c: Checker, inout h: Heads, s: Sources, item: u32) -> Option[B
     Some(c.body.take())
 }
 
-// The first attribute of a type that derives the trait. `Copy` brings `Copyable` with it, unless that is there too.
+// The first attribute of a type that derives the trait. `Copy` brings `Clone` with it, unless that is there too.
 fn attribute(h: Heads, s: Sources, row: u32, lang: u32) -> u32 {
     let at = h.spot(s, row)
     let root = s.file(at.which).tree.node(at.part, at.part.node_count - 1)
-    let wanted = if lang == names.COPYABLE && !h.derives(s, row, lang) { names.COPY } else { lang }
+    let wanted = if lang == names.CLONE && !h.derives(s, row, lang) { names.COPY } else { lang }
     for a in 0..s.file(at.which).tree.number(at.part, root.b + 1) {
         let id = s.file(at.which).tree.number(at.part, root.b + 2 + a)
         let attr = s.file(at.which).tree.node(at.part, id)
@@ -135,8 +135,8 @@ fn check_type(inout c: Checker, inout h: Heads, s: Sources, id: u32) -> BodyStat
         if attr.a != names.DERIVE { continue }
         for k in 0..s.file(at.which).tree.number(at.part, attr.b) {
             let name = attributes.argument(s.file(at.which), at.part, attr, k)
-            if name == names.COPY && h.derives(s, id, names.COPYABLE) { continue }
-            let state = check_trait(&c, &h, s, id, ty, is_alone, if name == names.COPY { names.COPYABLE } else { name })
+            if name == names.COPY && h.derives(s, id, names.CLONE) { continue }
+            let state = check_trait(&c, &h, s, id, ty, is_alone, if name == names.COPY { names.CLONE } else { name })
             if state == BodyState.Open { return state }
             if state == BodyState.Right { continue }
             found = state
@@ -174,7 +174,7 @@ fn check_trait(inout c: Checker, inout h: Heads, s: Sources, id: u32, ty: u32, i
         }
         if c.is_open { return BodyState.Open }
         // The statement with the error has the name of the type in it, and that is wrong.
-        if h.decls.is_broken(h.decls.rows[checked id.to_usize()].name) && (lang == names.COPYABLE || (lang == names.EQ && h.decls.rows[checked id.to_usize()].kind == NodeKind.Enum)) {
+        if h.decls.is_broken(h.decls.rows[checked id.to_usize()].name) && (lang == names.CLONE || (lang == names.EQ && h.decls.rows[checked id.to_usize()].kind == NodeKind.Enum)) {
             c.errors.truncate(errors)
             h.hide_from(of_heads, id)
             return BodyState.Running
@@ -199,7 +199,7 @@ fn check_trait(inout c: Checker, inout h: Heads, s: Sources, id: u32, ty: u32, i
 }
 
 fn names_one(h: Heads, e: BodyError, is_one: fn(u32) -> bool) -> bool {
-    h.names_one(e, is_one) || (e.kind == Wrong.NoCopyMethod && (is_one(names.COPY_METHOD) || is_one(names.COPYABLE)))
+    h.names_one(e, is_one) || (e.kind == Wrong.NoCopyMethod && (is_one(names.CLONE_METHOD) || is_one(names.CLONE)))
 }
 
 // Whether the type is an `enum` with a variant that has fields: its `eq` has a second part.
@@ -225,7 +225,7 @@ impl Checker {
             self.body.result = types.BOOL
         } else if lang == names.HASH {
             self.body.result = types.U64
-        } else if lang == names.COPYABLE {
+        } else if lang == names.CLONE {
             self.body.result = ty
         } else {
             let text = string_type(&h, self.std.string)
@@ -242,7 +242,7 @@ impl Checker {
             if is_enum { self.enum_less(&h, s, id, ty, at)? } else { self.fields_less(&h, s, id, ty, at)? }
         } else if lang == names.HASH {
             if is_enum { self.over_variants(&h, s, id, ty, lang, at)? } else { self.fields_hash(&h, s, id, ty, at)? }
-        } else if lang == names.COPYABLE {
+        } else if lang == names.CLONE {
             if is_enum { self.over_variants(&h, s, id, ty, lang, at)? } else { self.fields_copied(&h, s, id, ty, at)? }
         } else {
             if is_enum {
@@ -501,7 +501,7 @@ impl Checker {
             let (pattern, first) = self.variant_pattern(&h, s, ty, i, true, at)?
             self.waiting.push(pattern)
             let block = self.waiting.len()
-            if lang == names.COPYABLE {
+            if lang == names.CLONE {
                 for k in 0..of.count {
                     let part = self.bound(first + k, at)
                     let made = self.copied(&h, s, id, part, at)?
@@ -591,7 +591,7 @@ impl Checker {
         Err(self.fail(e))
     }
 
-    // `part.copy()`
+    // `part.clone()`
     fn copied(inout self, inout h: Heads, s: Sources, id: u32, part: u32, at: tree.Node) -> Result[u32, Fail] {
         let ty = self.ty(part)
         let is_copy = match h.is_copy(s, ty) {
@@ -600,7 +600,7 @@ impl Checker {
             _ => false,
         }
         if methods.needs_no_call(h, h.pool.item(ty), is_copy) { return Ok(part) }
-        let made = self.trait_call(&h, s, id, h.decls.std_item(names.COPYABLE), names.COPY_METHOD, ty, [part][..], at)?
+        let made = self.trait_call(&h, s, id, h.decls.std_item(names.CLONE), names.CLONE_METHOD, ty, [part][..], at)?
         if made != NONE { return Ok(made) }
         if is_copy { return Ok(part) }
         var e = BodyError.new(Wrong.NoCopyMethod, at.first, at.last)

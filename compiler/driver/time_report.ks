@@ -23,7 +23,7 @@ impl Work {
         self.text = sum(self.text, other.text)
         self.passes = sum(self.passes, other.passes)
         self.object = sum(self.object, other.object)
-        for of in other.functions { self.functions.push((of.0.copy(), of.1)) }
+        for of in other.functions { self.functions.push((of.0.clone(), of.1)) }
         self.functions.sort_by(fn(a, b) => a.1 > b.1 || (a.1 == b.1 && a.0 < b.0))
         while self.functions.len() > SHOWN { let _ = self.functions.pop() }
     }
@@ -38,7 +38,7 @@ impl Work {
                 let rest = line[checked from..]
                 name = rest[checked ..rest.find("(").unwrap_or(rest.byte_len())].replaced("@", "").replaced("\"", "")
                 count = 0
-            } else if line == "}" { self.functions.push((match shown.get(name) { Some(of) => of.copy(), None => name.copy() }, count)) } else if line.starts_with("  ") && !line.starts_with("   ") { count += 1 }
+            } else if line == "}" { self.functions.push((match shown.get(name) { Some(of) => of.clone(), None => name.clone() }, count)) } else if line.starts_with("  ") && !line.starts_with("   ") { count += 1 }
         }
     }
 }

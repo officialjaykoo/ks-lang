@@ -23,8 +23,8 @@ impl[T] Handle[T] {
     }
 }
 
-impl[T] Copyable for Handle[T] {
-    fn copy(self) -> Handle[T] {
+impl[T] Clone for Handle[T] {
+    fn clone(self) -> Handle[T] {
         Handle[T](idx: self.idx, gen: self.gen)
     }
 }

@@ -1264,7 +1264,7 @@ impl<'a> MonoContext<'a> {
         Ok(Some((fn_id, has_self)))
     }
 
-    /// Synthesizes `Drop.drop` and `Copyable.copy` for `@soa` `List[T]`.
+    /// Synthesizes `Drop.drop` and `Clone.clone` for `@soa` `List[T]`.
     pub(super) fn instantiate_soa_list_trait_method(
         &mut self,
         list_sid: usize,
@@ -1273,8 +1273,8 @@ impl<'a> MonoContext<'a> {
         method_name: &str,
         span: Span,
     ) -> Result<Option<(usize, bool)>, SemaError> {
-        // As for any other list, the elements have to be `Copyable` themselves, and not only their fields.
-        if item == LangItem::Copyable && !self.implements_trait(&self.lang_key(item), &Ty::Struct(elem_sid)) {
+        // As for any other list, the elements have to be `Clone` themselves, and not only their fields.
+        if item == LangItem::Clone && !self.implements_trait(&self.lang_key(item), &Ty::Struct(elem_sid)) {
             return Ok(None);
         }
         let inst_key_name = format!("__soa_List__{}__{method_name}", item.text());
@@ -1369,8 +1369,8 @@ impl<'a> MonoContext<'a> {
                     body: unit_block(body_stmts),
                 }
             }
-            (LangItem::Copyable, "copy") => {
-                // Without a `copy` that the program writes for the element, that of each field is used.
+            (LangItem::Clone, "clone") => {
+                // Without a `clone` that the program writes for the element, that of each field is used.
                 let is_written = self.has_written_copy(&elem_ty);
                 let with_cap_id = self
                     .instantiate_soa_list_method(list_sid, elem_sid, "with_capacity", span)?
@@ -1421,7 +1421,7 @@ impl<'a> MonoContext<'a> {
                 let mut copy_stmts = Vec::new();
                 if is_written {
                     let key = self.lang_key(item);
-                    let (copy_id, _) = self.instantiate_trait_method(&key, &elem_ty, "copy", Vec::new(), span)?.expect("checked above");
+                    let (copy_id, _) = self.instantiate_trait_method(&key, &elem_ty, "clone", Vec::new(), span)?.expect("checked above");
                     let (push_id, _) = self.instantiate_soa_list_method(list_sid, elem_sid, "push", span)?.expect("lists have `push`");
                     let tmp_id = locals.len();
                     // Only a view of the bits in the list, so it must not be dropped.
@@ -1452,18 +1452,18 @@ impl<'a> MonoContext<'a> {
                             span,
                         )));
                     } else {
-                        let copy_trait = self.lang_key(LangItem::Copyable);
+                        let copy_trait = self.lang_key(LangItem::Clone);
                         let Some((cfid, true)) = self.instantiate_trait_method(
                             &copy_trait,
                             fty,
-                            "copy",
+                            "clone",
                             Vec::new(),
                             span,
                         )?
                         else {
                             return Err(err(
                                 format!(
-                                    "cannot copy `@soa` `List[{}]`: field type `{}` does not implement `Copyable`",
+                                    "cannot copy `@soa` `List[{}]`: field type `{}` does not implement `Clone`",
                                     self.structs[elem_sid].name,
                                     fty.display(&self.structs, &self.enums)
                                 ),

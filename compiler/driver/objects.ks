@@ -180,7 +180,7 @@ fn make_one[S: System + Sync](os: S, io: BlockingIo, w: Whole, wanted: Wanted, n
     // The passes for a whole program are of no use for counting.
     let passes = if wanted.profile.trains { PASSES_OF_COUNTING } else if is_split { PASSES_OF_PART } else { PASSES_OF_WHOLE }
     let before = io.now()
-    match machine.make_object(io, text.as_str(), Job(passes: passes, profile: wanted.profile.path.copy(), trains: wanted.profile.trains, shows: shows, looks_at: wanted.looks_at.copy()), object.as_str()) {
+    match machine.make_object(io, text.as_str(), Job(passes: passes, profile: wanted.profile.path.clone(), trains: wanted.profile.trains, shows: shows, looks_at: wanted.looks_at.clone()), object.as_str()) {
         Ok(found) => {
             var made = found
             worker.stale += made.stale
@@ -188,7 +188,7 @@ fn make_one[S: System + Sync](os: S, io: BlockingIo, w: Whole, wanted: Wanted, n
             let all = io.now().since(before)
             let rest = Duration.from_nanos(all.as_nanos().wrapping_sub(sum(made.reading, made.passes).as_nanos()))
             worker.work.add(Work(text: sum(written.since(start), made.reading), passes: made.passes, object: rest, functions: List.new()))
-            if shows { worker.texts.push((number, made.text.copy())) }
+            if shows { worker.texts.push((number, made.text.clone())) }
             if keeps { worker.added += keep(os, io, path.as_str(), key.as_str(), object.as_str()) }
         }
         Err(why) => { worker.error = f"LLVM: {why}".to_string() }
@@ -245,14 +245,14 @@ pub fn make[S: System + Sync](os: S, io: BlockingIo, w: Whole, wanted: Wanted) -
     for worker in workers {
         if !worker.error.is_empty() {
             remove(os, made)
-            return Err(worker.error.copy())
+            return Err(worker.error.clone())
         }
         made.kept += worker.kept
         added += worker.added
         made.stale += worker.stale
         made.work.add(worker.work)
-        for of in worker.texts { texts.push((of.0, of.1.copy())) }
-        for of in worker.open { made.open.push(of.copy()) }
+        for of in worker.texts { texts.push((of.0, of.1.clone())) }
+        for of in worker.open { made.open.push(of.clone()) }
     }
     if !wanted.ir.is_empty() {
         texts.sort_by_key(fn(of) => of.0)

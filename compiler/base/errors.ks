@@ -13,14 +13,14 @@ pub enum Code { E0001, E0002, E0003, E0004, E0005, E0006, E0007, E0008, E0009, E
 @derive(Copy, Eq, Show)
 pub enum Applicability { MachineApplicable, MaybeIncorrect }
 
-@derive(Copyable)
+@derive(Clone)
 pub type TextEdit {
     pub span: Span,
     pub replacement: String,
     pub label: String,
 }
 
-@derive(Copyable)
+@derive(Clone)
 pub type Fix {
     pub label: String,
     pub applicability: Applicability,
@@ -36,13 +36,13 @@ pub type Report {
     pub fixes: List[Fix],
 }
 
-impl Copyable for Report {
-    fn copy(self) -> Report {
+impl Clone for Report {
+    fn clone(self) -> Report {
         let hint = match self.hint {
-            Some(text) => Some(text.copy()),
+            Some(text) => Some(text.clone()),
             None => None,
         }
-        Report(code: self.code, message: self.message.copy(), hint: hint, span: self.span, fixes: self.fixes.copy())
+        Report(code: self.code, message: self.message.clone(), hint: hint, span: self.span, fixes: self.fixes.clone())
     }
 }
 

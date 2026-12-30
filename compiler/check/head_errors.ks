@@ -172,7 +172,7 @@ impl Heads {
             if self.mentions(e, fn(n: u32) -> bool => self.decls.is_broken(n)) { return Err(Fail.Reported) }
             let bound = if kind == ErrorKind.NoTrait || kind == ErrorKind.NoTraitPart { self.decls.rows[checked other.to_usize()].name } else { NONE }
             var fix = NONE
-            if kind == ErrorKind.NotCopy || ((bound == names.COPY || bound == names.COPYABLE) && self.lang(s, other).0 == bound) {
+            if kind == ErrorKind.NotCopy || ((bound == names.COPY || bound == names.CLONE) && self.lang(s, other).0 == bound) {
                 fix = self.copy_fix(s, at.module, ty)?
             }
             self.errors.push(HeadError(from: NONE, to: NONE, kind: kind, row: at.row, node: node, name: name, other: other, ty: ty, fix: fix, is_of_instance: self.by.is_some()))
@@ -359,7 +359,7 @@ impl Heads {
             ErrorKind.UnknownTrait => {
                 code = Code.E0005
                 text.write_format(f"unknown trait `{name}`")
-                hint.push_str("import the type/trait with `use` or check its spelling")
+                hint.push_str(if e.name == names.COPYABLE { "in KS-Lang this is `Clone`" } else { "import the type/trait with `use` or check its spelling" })
             }
             ErrorKind.UnknownModule => {
                 code = Code.E0020
@@ -480,7 +480,7 @@ impl Heads {
                     hint = self.derive_label(e.fix, all)
                     hint.push_str(", or remove `Copy` from the `@derive`")
                 } else {
-                    hint.push_str("remove `Copy` from the `@derive`; `@derive(Copyable)` gives the type a `.copy()`")
+                    hint.push_str("remove `Copy` from the `@derive`; `@derive(Clone)` gives the type a `.clone()`")
                 }
             }
             ErrorKind.PartNotCopy => {

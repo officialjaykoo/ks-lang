@@ -155,7 +155,7 @@ impl File {
     // only its head. Gives false if that was not possible, as after an error or if the part now ends somewhere else, and has
     // parsed the whole file then.
     pub fn parse_part(inout self, which: usize, move src: String, inout names: Names) -> bool {
-        let old = self.tree.parts[checked which].copy()
+        let old = self.tree.parts[checked which].clone()
         let owner = self.owner(which)
         let (start, end) = (old.token.to_usize(), self.end_of(which, owner))
         let tokens = lexer.lex(src.as_str(), &names)

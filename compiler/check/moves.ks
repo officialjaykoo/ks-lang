@@ -172,7 +172,7 @@ impl Moves {
                         let c = a.captures[checked i.to_usize()]
                         if !c.is_own && !self.is_there(a, c.path, c.at) { return false }
                     }
-                    let before = self.now.copy()
+                    let before = self.now.clone()
                     let is_body_right = self.run(a, body, of.start.to_usize(), of.end.to_usize())
                     self.now = before
                     self.gone = false
@@ -188,7 +188,7 @@ impl Moves {
                     at = e.a.to_usize()
                 }
                 Act.Registered => {
-                    let before = self.now.copy()
+                    let before = self.now.clone()
                     let is_block_right = self.run(a, body, at, e.a.to_usize())
                     let local = other_parts(a, before[..], self.now[..])
                     self.now = before
@@ -223,7 +223,7 @@ impl Moves {
                     at = e.a.to_usize()
                 }
                 Act.Stmt => {
-                    let before = self.now.copy()
+                    let before = self.now.clone()
                     if !self.run(a, body, at, e.a.to_usize()) {
                         is_right = false
                         self.now = before
@@ -257,13 +257,13 @@ impl Moves {
     }
 
     fn branch(inout self, a: Accesses, body: Body, e: access.Entry, first: usize) -> bool {
-        let before = self.now.copy()
+        let before = self.now.clone()
         var joined: Option[List[Moved]] = None
         var (at, is_right) = (first, true)
         let op = if e.at == NONE { Op.Unit } else { body.node(e.at).op }
         while a.entries[checked at].act == Act.Arm {
             let arm = a.entries[checked at]
-            self.now = before.copy()
+            self.now = before.clone()
             self.gone = false
             let is_arm_right = self.run(a, body, at + 1, arm.a.to_usize())
             at = arm.a.to_usize()
@@ -293,12 +293,12 @@ impl Moves {
     }
 
     fn loop_of(inout self, a: Accesses, body: Body, e: access.Entry, first: usize) -> bool {
-        var entry = self.now.copy()
+        var entry = self.now.clone()
         loop {
             let (left, parts) = (self.left.len(), self.parts.len())
-            self.now = entry.copy()
+            self.now = entry.clone()
             self.gone = false
-            self.frames.push(Frame(block: if e.b == access.OF_FOR { e.at } else { NONE }, entry: entry.copy(), left: if e.b != 0 { Some(entry.copy()) } else { None }, breaks: None, next: None))
+            self.frames.push(Frame(block: if e.b == access.OF_FOR { e.at } else { NONE }, entry: entry.clone(), left: if e.b != 0 { Some(entry.clone()) } else { None }, breaks: None, next: None))
             var is_right = self.run(a, body, first, e.a.to_usize() - 1)
             if is_right && !self.gone { is_right = self.go_on(a, loop_block(body, e.at)) }
             let frame = self.frames.pop().unwrap()
@@ -327,7 +327,7 @@ impl Moves {
                 None => NONE,
             }
         }
-        if self.frames[checked at].left.is_none() { self.frames[checked at].left = Some(self.now.copy()) }
+        if self.frames[checked at].left.is_none() { self.frames[checked at].left = Some(self.now.clone()) }
         self.frames[checked at].breaks = met(self.frames[checked at].breaks, self.now)
         if local == NONE { return true }
         self.wrong_parts(a, if is_condition { mistakes.IN_LOOP } else { mistakes.LEAVING }, local, e.at)
@@ -382,7 +382,7 @@ impl Moves {
         if self.is_broken(a, of.root) { return false }
         if self.deferred != 0 && of.depth > 0 || !is_plain(a, path) { return self.is_there(a, path, node) }
         // A new value for a variable that lost a part: the old one is dropped as a whole or not at all.
-        if self.deferred != 0 { for m in self.now.copy().into_iter() { if m.path != path && is_in(a, m.path, path) { return self.used_later(a, m) } } }
+        if self.deferred != 0 { for m in self.now.clone().into_iter() { if m.path != path && is_in(a, m.path, path) { return self.used_later(a, m) } } }
         var of_moved = NONE
         for m in self.now { if m.path != path && is_in(a, path, m.path) { of_moved = m.path } }
         of_moved == NONE || self.wrong(a, Found(kind: Wrong.AssignsMoved, node: node, path: path, part: of_moved, flags: 0, number: 0))
@@ -510,11 +510,11 @@ fn join(inout into: List[Moved], other: Slice[Moved]) {
 fn met(known: Option[List[Moved]], other: List[Moved]) -> Option[List[Moved]] {
     match known {
         Some(list) => {
-            var all = list.copy()
+            var all = list.clone()
             join(&all, other[..])
             Some(all)
         }
-        None => Some(other.copy()),
+        None => Some(other.clone()),
     }
 }
 
@@ -683,7 +683,7 @@ impl Checker {
         e.first = last.first
         e.last = last.last
         e.kind = Wrong.MovesPartOfLent
-        e.ty2 = if bounds.implements(&h, s, h.decls.std_item(names.COPYABLE), ty)? { ty } else { types.ERROR }
+        e.ty2 = if bounds.implements(&h, s, h.decls.std_item(names.CLONE), ty)? { ty } else { types.ERROR }
         e.other = if last.op == Op.Index {
             let list = h.pool.item(self.ty(last.a))
             if list.kind == Kind.Declared && list.a == self.std.list { mistakes.OF_LIST } else { mistakes.OF_INDEX }

@@ -135,7 +135,7 @@ impl Copies {
 
     // Writes the copies. `d` has the unit.
     pub fn write(inout self, m: Lists, u: Unit, prover: Prover, inout d: Draft) {
-        for plan in self.plans.copy().into_iter() {
+        for plan in self.plans.clone().into_iter() {
             for b in 0..u.blocks.count.to_usize() { d.inside[checked b] = prover.o.is_in(m, u, b.wrapping_to_u32(), plan.header) }
             let slow = d.copy_blocks(plan.header)
             // All that led to the nest leads to the question now.

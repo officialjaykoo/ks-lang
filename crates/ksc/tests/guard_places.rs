@@ -56,7 +56,7 @@ fn main() {
     b.value_mut().x = b.value().x + 41
     var n = Box.new(Box.new(1))
     n.value_mut().value_mut() += 1
-    io.println(f"{b.value().x} {b.value().xs.len()} {n.value().value()} {n.copy().get().get()}".to_string().as_str())
+    io.println(f"{b.value().x} {b.value().xs.len()} {n.value().value()} {n.clone().get().get()}".to_string().as_str())
     region r {
         var p = r.alloc((1, 2))
         p.value_mut().0 += 10

@@ -86,8 +86,8 @@ impl Eq for HashKey {
     }
 }
 
-impl Copyable for HashKey {
-    fn copy(self) -> HashKey {
+impl Clone for HashKey {
+    fn clone(self) -> HashKey {
         HashKey(id: self.id, h: self.h)
     }
 }
@@ -96,13 +96,13 @@ fn main() {
     var a = Set[HashKey].with_capacity(8usize)
     let k1 = HashKey(id: 1, h: 5u64)
     let k2 = HashKey(id: 2, h: 0u64)
-    assert(a.insert(k1.copy()))
+    assert(a.insert(k1.clone()))
     assert(a.remove(k1))
-    assert(a.insert(k2.copy()))
+    assert(a.insert(k2.clone()))
     assert(a.contains(k2))
 
     var b = Set[HashKey].with_capacity(8usize)
-    assert(b.insert(k2.copy()))
+    assert(b.insert(k2.clone()))
 
     // union(a, b) must NOT duplicate k2
     var u_cnt: usize = 0usize
@@ -333,7 +333,7 @@ fn check(a: Set[String], b: Set[String], both: usize) {
     var seen = Set[String].new()
     for s in a.union(b) {
         assert(a.contains(s) || b.contains(s))
-        assert(seen.insert(s.copy()))
+        assert(seen.insert(s.clone()))
     }
     assert(seen.len() == a.len() + b.len() - both)
 }
@@ -391,7 +391,7 @@ SMALL
         for i in 0u64..1000u64 {
             assert(m.remove(TrustedKey.new(key(p, i))).unwrap_or(1u64) == i)
         }
-        assert(m.len() == 2000usize && m.copy().len() == 2000usize)
+        assert(m.len() == 2000usize && m.clone().len() == 2000usize)
         for i in 0u64..4000u64 {
             assert(m.has_key(TrustedKey.new(key(p, i))) == (i >= 1000u64 && i < 3000u64))
         }

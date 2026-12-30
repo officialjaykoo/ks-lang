@@ -44,7 +44,7 @@ fn dump(io: Io, inputs: List[(String, String)], has_tree: bool) {
             io.print(buf.as_str())
             continue
         }
-        let file = files.parse_file(f.1.copy(), &all)
+        let file = files.parse_file(f.1.clone(), &all)
         dump_tokens(f.0.as_str(), file.tokens, f.1.as_str(), all, &buf)
         let count = file.tree.parts.len()
         var shown = Shown(file: file, part: tree.Part(token: 0, nodes: 0, node_count: 0, extra: 0, extra_count: 0, inner: 0, members: 0, close: 0))
@@ -118,7 +118,7 @@ fn bench(io: Io, inputs: List[(String, String)], rounds: usize) {
             let tokens = lexer.lex(f.1.as_str(), &all)
             let t2 = io.now()
             let a1 = alloc_count()
-            let src = f.1.copy()
+            let src = f.1.clone()
             tokens_count += tokens.list.len()
             let a2 = alloc_count()
             let t3 = io.now()

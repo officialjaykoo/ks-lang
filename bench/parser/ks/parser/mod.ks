@@ -354,7 +354,7 @@ impl Parser {
     }
 
     pub fn bump(inout self) -> Token {
-        let tok = self.peek().copy()
+        let tok = self.peek().clone()
         if self.pos + 1 < self.tokens.len() {
             self.pos += 1
         }
@@ -382,7 +382,7 @@ impl Parser {
     }
 
     pub fn expect(inout self, expected: TokenKind, label: Str) -> Result[Span, ParseError] {
-        let tok = self.peek().copy()
+        let tok = self.peek().clone()
         if tok.kind == expected {
             let _ = self.bump()
             Ok(tok.span)
@@ -409,7 +409,7 @@ impl Parser {
 
     // The name after a `.`, which may also be a word like `select`, as in `mask.select(a, b)`.
     pub fn expect_name(inout self) -> Result[(String, Span), ParseError] {
-        let tok = self.peek().copy()
+        let tok = self.peek().clone()
         match move tok.kind {
             TokenKind.Ident(name) => {
                 let _ = self.bump()

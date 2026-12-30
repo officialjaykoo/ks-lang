@@ -183,7 +183,7 @@ impl Checker {
             if self.is_of_local(f, node.a) || self.root(f, node.a).kind != NodeKind.Name { let _ = self.first_check(&h, s, f, node.a, NONE)? }
             return Err(self.wrong(Wrong.CallsDrop, node))
         }
-        if c.name == names.COPY_METHOD { return self.copy_call(&h, s, f, c, want) }
+        if c.name == names.CLONE_METHOD { return self.copy_call(&h, s, f, c, want) }
         if (c.name == names.WITH_MUT || c.name == names.WITH_REF) && base.kind == NodeKind.Name {
             match self.virtual_of(f, node.a) {
                 Some(of) => if of.kind == columns.LENDS { return self.on_element(&h, s, f, c, of, want) },
@@ -249,7 +249,6 @@ impl Checker {
         let node = self.node(f, c.id)
         if name == names.STR_TYPE && c.name == names.FROM_UTF8 { return Err(self.wrong(Wrong.OldFromUtf8, node)) }
         if name == names.SLICE + 2 && c.name == names.FILLED { return Ok(Some(self.filled(&h, s, f, c, want)?)) }
-        if name == names.ENV && c.name == names.ARGS { return Ok(Some(self.env_args(&h, s, node, c.count)?)) }
         if !names.is_primitive(name) && name != names.STR_TYPE { return Ok(None) }
         let ty = if name == names.STR_TYPE { types.STR } else { name - names.BOOL + types.BOOL }
         let head = impls.head_of_fixed(ty)
@@ -699,7 +698,7 @@ impl Checker {
         self.moved(&h, s, made, moves.AS_ARGUMENT, at)
     }
 
-    // `x.copy()`. A type of the program that is `Copy` needs no call.
+    // `x.clone()`. A type of the program that is `Copy` needs no call.
     fn copy_call(inout self, inout h: Heads, s: Sources, f: File, c: Written, want: u32) -> Result[u32, Fail] {
         let node = self.node(f, c.id)
         if c.count > 0 { return Err(self.wrong(Wrong.CopyArgs, node)) }
@@ -713,8 +712,8 @@ impl Checker {
             _ => false,
         }
         if !needs_no_call(h, item, is_copy) {
-            let copyable = h.decls.std_item(names.COPYABLE)
-            match self.of_trait(&h, s, copyable, ty, c.name)? {
+            let clone = h.decls.std_item(names.CLONE)
+            match self.of_trait(&h, s, clone, ty, c.name)? {
                 Some(method) => {
                     // What it is given is known, so a type argument is one too many.
                     let called = self.call_on(&h, s, f, Written(id: c.id, base: c.base, name: c.name, types_from: 0, types: 0, from: 0, count: 0), method, ty, made, before, NONE)?
@@ -777,7 +776,7 @@ impl Checker {
     }
 }
 
-// Whether `.copy()` of such a type is the value itself: it is `Copy`, and no type of std with a `copy` of its own.
+// Whether `.clone()` of such a type is the value itself: it is `Copy`, and no type of std with a `clone` of its own.
 pub fn needs_no_call(h: Heads, item: types.Item, is_copy: bool) -> bool {
     is_copy && (types.is_param(item.kind) || item.kind == Kind.Tuple || item.kind == Kind.Array || (item.kind == Kind.Declared && h.decls.module(h.decls.rows[checked item.a.to_usize()]) != STD))
 }

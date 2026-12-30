@@ -50,12 +50,12 @@ Sender[T]  // the end of a channel that sends
     send(self, move val: T) -> Result[(), SendError]  // waits if it is full; [G] without a limit
     send_on(self, io: Io, move val: T) -> Result[(), SendError]  // the same; a task leaves its thread to others
     close(inout self)  // ends the channel for all senders
-    clone(self) -> Sender[T]  // one more
+    is Clone  // `clone()` gives one more
 Receiver[T]  // the end of a channel that receives
     recv(self) -> Result[T, RecvError]  // waits; an error when it is closed and empty
     recv_on(self, io: Io) -> Result[T, RecvError]  // the same; a task leaves its thread to others
     try_recv(self) -> Result[T, TryRecvError]  // does not wait
-    clone(self) -> Receiver[T]  // one more
+    is Clone  // `clone()` gives one more
 enum SendError: Disconnected, Canceled  // all receivers are gone, or `send_on` was canceled
 enum RecvError: Disconnected, Canceled  // the channel is closed and empty, or `recv_on` was canceled
 enum TryRecvError: Empty, Disconnected  // nothing there yet, or closed

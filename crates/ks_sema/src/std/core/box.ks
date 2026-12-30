@@ -49,8 +49,8 @@ impl[T] Drop for Box[T] {
     }
 }
 
-impl[T: Copyable] Copyable for Box[T] {
-    fn copy(self) -> Box[T] {
-        Box[T].new(self.value().copy())
+impl[T: Clone] Clone for Box[T] {
+    fn clone(self) -> Box[T] {
+        Box[T].new(self.value().clone())
     }
 }

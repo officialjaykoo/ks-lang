@@ -50,7 +50,7 @@ Paths in the text are those of the Rust compiler; the rules are the same in both
 - `guide_reference.rs` — `docs/guide/std/` against the sources of std, `ksc doc` (every public name is found, lookups, suggestions, the start page, the topics that errors name), and the links of the guide.
 - `enums_methods_moves.rs` — `enum`/`match` exhaustiveness (including qualified variants and tuples), `impl`/methods (`self`/`inout self`/`move self`), move checking, and `ksc test`.
 - `error_pages.rs` — Verifies all pages of `docs/errors` and `docs/errors/README.md` match `diag.rs` and that every page's `bad`/`good` examples fail/pass with the exact code.
-- `fmt_and_derive.rs` — `Show`/`Debug` traits, compile-time `f"..."` format strings (`E0027`), `@derive(...)` (`E0028`), `env.args()` / `io.args()`, and the traits of tuples and arrays.
+- `fmt_and_derive.rs` — `Show`/`Debug` traits, compile-time `f"..."` format strings (`E0027`), `@derive(...)` (`E0028`), `io.args()`, and the traits of tuples and arrays.
 - `generics_option_result.rs` — Monomorphized generics (`type`, `enum`, `fn`, `impl`), `Option[T]`/`Result[T, E]`, postfix `?`, and tuples.
 - `heap_and_alias.rs` — `Drop`/drop flags/`defer`/`errdefer`, `Box`/`List`/`Bytes`/`String`/`Map`/`Set`/`Slice`, short-circuit `&&`/`||`, zero-copy nested `List` indexing, pointer provenance, and scoped `!alias.scope`/`!noalias` IR.
 - `hidden_copy_audit.rs` — 26-pattern IR audit for zero-copy `iter()`/`with_mut`/`match`/`swap` and exact-once copies, plus loan and `PlacePath` exclusivity safety tests.

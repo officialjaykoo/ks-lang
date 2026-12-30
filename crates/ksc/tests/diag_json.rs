@@ -254,7 +254,7 @@ fn main() {
     let human_stderr = String::from_utf8_lossy(&out_human.stderr);
     assert!(
         human_stderr.contains("E0009")
-            && human_stderr.contains("prefix the argument with `move` (or pass `x.copy()`)"),
+            && human_stderr.contains("prefix the argument with `move` (or pass `x.clone()`)"),
         "expected E0009 and existing help text in human output:\n{human_stderr}"
     );
 

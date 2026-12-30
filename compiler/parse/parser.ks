@@ -109,7 +109,7 @@ impl Parser {
     pub fn end_part(inout self) {
         self.part.node_count = index(self.tree.nodes.len()) - self.part.nodes
         self.part.extra_count = index(self.tree.extra.len()) - self.part.extra
-        self.tree.parts.push(self.part.copy())
+        self.tree.parts.push(self.part.clone())
     }
 
     pub fn here(self) -> Saved {

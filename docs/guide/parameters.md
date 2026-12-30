@@ -11,11 +11,11 @@ There are no reference types and no lifetimes. How a parameter is passed is part
 | `move x: T` | `f(move x)` | given away; a value made in the call needs no `move` |
 
 - An `inout` argument may not also be another argument of the same call.
-- `x.copy()` makes a copy to keep. A `var` that was moved can be assigned again.
+- `x.clone()` makes a copy to keep. A `var` that was moved can be assigned again.
 - `Str` and `Slice[T]` can be returned if they come from a parameter that is not `move`.
 
 ```ks
-@derive(Copyable)
+@derive(Clone)
 type Counter { n: i64 }
 
 fn read_count(c: Counter) -> i64 {
@@ -37,7 +37,7 @@ fn test_conventions() {
     assert(read_count(c) == 15)
 
     // Explicit copy keeps `c` alive
-    let copied = consume(c.copy())
+    let copied = consume(c.clone())
     assert(copied == 15)
     assert(c.n == 15)
 
@@ -49,4 +49,4 @@ fn test_conventions() {
 }
 ```
 
-<!-- also: function, functions, inout, borrow, reference, lifetime, clone -->
+<!-- also: function, functions, inout, borrow, reference, lifetime -->

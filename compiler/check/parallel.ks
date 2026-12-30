@@ -100,7 +100,7 @@ fn steps_of(a: Accesses, place: u32) -> List[access.Path] {
     var steps = List[access.Path].new()
     var at = a.path(place)
     while at.depth > 0 {
-        steps.push(at.copy())
+        steps.push(at.clone())
         at = a.path(at.up)
     }
     steps.reverse()
@@ -471,7 +471,7 @@ impl Checker {
 
     // Fails if two iterations can use the same storage and one of them writes it. What none writes is not `IS_VAR` any more.
     fn races(inout self, index: u32, named: u32) -> Result[(), Fail] {
-        let log = self.loans.log.copy()
+        let log = self.loans.log.clone()
         for w in log {
             if !w.is_write || !may_race(self.flow.made, w.place, w.place) { continue }
             let kind = if !steps_of(self.flow.made, w.place).iter().any(fn(step) => loans.is_element(step.step)) { Wrong.ParEvery } else if index != names.NO_NAME { Wrong.ParOwn } else { Wrong.ParNoIndex }
@@ -599,14 +599,5 @@ impl Checker {
         self.put_first(base, block)
         self.body.nodes[checked block.to_usize()].ty = is_ty
         Ok(())
-    }
-
-    // `env.args()`
-    pub fn env_args(inout self, inout h: Heads, s: Sources, node: tree.Node, count: u32) -> Result[u32, Fail] {
-        if count > 0 { return Err(self.wrong(Wrong.EnvArgs, node)) }
-        let row = h.decls.std_own(names.COLLECT_ARGS)
-        if row == NONE || h.ask(s, row) != heads.State.Right { return Err(Fail.Open) }
-        let callee = self.method_with(&h, row, NONE)
-        Ok(self.add(Op.Call, callee, self.push_extra(0), h.of(row)[checked 0], node))
     }
 }

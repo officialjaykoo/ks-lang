@@ -446,7 +446,7 @@ impl Planner {
             leader[checked first.to_usize()] = first
         }
         // What is large with all that follows it stands for itself. Those that lead nothing come first.
-        var sizes = self.sizes.copy()
+        var sizes = self.sizes.clone()
         var followers = List[u32].filled(count, 0)
         for unit in 0..count { if leader[checked unit].to_usize() != unit { followers[checked leader[checked unit].to_usize()] += 1 } }
         var todo = List[u32].new()

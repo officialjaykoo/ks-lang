@@ -44,10 +44,10 @@ pub fn link[S: System + Sync](os: S, io: BlockingIo, w: Whole, objects: List[Str
         }
         if io.write_file(list.as_str(), lines.as_str()).is_err() { return Err(f"cannot write `{list}`".to_string()) }
         words.push(f"@{list}".to_string())
-    } else { for path in objects { words.push(path.copy()) } }
+    } else { for path in objects { words.push(path.clone()) } }
     for dir in o.dirs { words.push(f"-L{dir}".to_string()) }
     var all = libraries(w)
-    for lib in o.libs { if !all.iter().any(fn(other) => other == lib) { all.push(lib.copy()) } }
+    for lib in o.libs { if !all.iter().any(fn(other) => other == lib) { all.push(lib.clone()) } }
     for lib in all { words.push(f"-l{lib}".to_string()) }
     for word in os.linked().split(" ") { words.push(word.to_string()) }
     words.push("-o".to_string())

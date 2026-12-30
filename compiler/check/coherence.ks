@@ -40,7 +40,7 @@ enum ErrorKind {
     Unsafe,
     // The type parameters are not those of the type.
     Covers,
-    // A method `copy` or `drop`, whose name only a trait gives.
+    // A method `clone` or `drop`, whose name only a trait gives.
     Word,
     // A function with the name of a variant, and a method with that of a field that holds a function.
     LikeVariant,
@@ -231,11 +231,11 @@ impl Coherence {
             for k in 0..s.file(at.which).tree.number(at.part, attr.b) {
                 var name = attributes.argument(s.file(at.which), at.part, attr, k)
                 if name == names.COPY {
-                    if h.derives(s, id, names.COPYABLE) { continue }
-                    name = names.COPYABLE
+                    if h.derives(s, id, names.CLONE) { continue }
+                    name = names.CLONE
                 }
                 // The rest of a wrong one is not there.
-                if name < names.EQ || name > names.COPYABLE { break }
+                if name < names.EQ || name > names.CLONE { break }
                 let imp = Impl(id: id, node: node, of: h.decls.item(STD, name), head: id)
                 if twin != NONE {
                     if h.impls.of_trait(imp.of, twin) == NONE {
@@ -304,7 +304,7 @@ impl Coherence {
     fn check_own(inout self, inout h: Heads, s: Sources, imp: Impl, end: u32, module: u32) -> Result[(), Fail] {
         for member in imp.id + 1..end {
             let m = h.decls.rows[checked member.to_usize()]
-            if (m.name == names.COPY_METHOD || m.name == names.DROP_METHOD) && has_self(h, s, member) {
+            if (m.name == names.CLONE_METHOD || m.name == names.DROP_METHOD) && has_self(h, s, member) {
                 return self.fail_at(&h, imp, ErrorKind.Word, m.name, member, root_of(h, s, member), NONE)
             }
         }
@@ -495,7 +495,7 @@ fn has_name(h: Heads, e: ImplError, is_one: fn(u32) -> bool) -> bool {
     match e.kind {
         ErrorKind.TwoMethods => is_broken(e.name) || is_broken(h.decls.rows[checked h.decls.rows[checked e.row.to_usize()].owner.to_usize()].name),
         ErrorKind.Unsafe => is_broken(names.SENDABLE) || is_broken(names.SYNC),
-        ErrorKind.Word => is_broken(e.name) || is_broken(if e.name == names.COPY_METHOD { names.COPYABLE } else { names.DROP }),
+        ErrorKind.Word => is_broken(e.name) || is_broken(if e.name == names.CLONE_METHOD { names.CLONE } else { names.DROP }),
         ErrorKind.AssocBound => false,
         ErrorKind.Pub => false,
         ErrorKind.Place => is_broken(e.name),
@@ -560,7 +560,7 @@ fn report(h: Heads, e: ImplError, s: Sources, all: Names) -> Report {
         }
         ErrorKind.Word => {
             code = Code.E0007
-            let of = if e.name == names.COPY_METHOD { "Copyable" } else { "Drop" }
+            let of = if e.name == names.CLONE_METHOD { "Clone" } else { "Drop" }
             text.write_format(f"duplicate name `{name}`: `x.{name}()` always means the `{name}` of the trait `{of}`")
             hint.write_format(f"write `impl {of} for ...`, or choose another name")
         }

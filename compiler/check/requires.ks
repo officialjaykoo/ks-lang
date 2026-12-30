@@ -103,7 +103,7 @@ impl Checker {
 
     // `x - y + by <= 0`
     fn fact(inout self, id: u32, x: Linear, y: Linear, by: i128) -> Result[(), Fail] {
-        var sum = Linear(terms: x.terms.copy(), number: x.number)
+        var sum = Linear(terms: x.terms.clone(), number: x.number)
         if !self.add_to(&sum, y, -1) { return Err(self.at_node(Wrong.TooLargeToProve, id)) }
         sum.number += by
         if sum.number > MAX_NUMBER || sum.number < -MAX_NUMBER { return Err(self.at_node(Wrong.TooLargeToProve, id)) }

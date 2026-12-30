@@ -100,7 +100,7 @@ fn check_nan_inf_preserved(zero: f64, one: f64) {
 }
 
 fn main() {
-    let n = 1024usize + env.args().len()
+    let n = 1024usize + BlockingIo.new().args().len()
     var a = List[f64].with_capacity(n)
     var b = List[f64].with_capacity(n)
     for i in 0usize..n {
@@ -108,7 +108,7 @@ fn main() {
         a.push(x)
         b.push(x * 0.5 + 1.0)
     }
-    let depth = env.args().len().wrapping_to_i64()
+    let depth = BlockingIo.new().args().len().wrapping_to_i64()
     let s1 = sum_strict(a, depth)
     let s2 = sum_relaxed(a, depth)
     let d1 = dot_strict(a, b, depth)
@@ -118,7 +118,7 @@ fn main() {
     assert(sdiff <= 1.0e-11 * s1)
     assert(ddiff <= 1.0e-11 * d1)
 
-    let z = (env.args().len() - 1usize).to_f64()
+    let z = (BlockingIo.new().args().len() - 1usize).to_f64()
     check_nan_inf_preserved(z, 1.0)
 }
 "#,
@@ -239,12 +239,12 @@ fn sqrt_sum_relaxed(xs: List[f64], depth: i64) -> f64 {
 }
 
 fn main() {
-    let n = 64usize + env.args().len()
+    let n = 64usize + BlockingIo.new().args().len()
     var xs = List[f64].with_capacity(n)
     for i in 0usize..n {
         xs.push((i + 1usize).to_f64())
     }
-    let s = sqrt_sum_relaxed(xs, env.args().len().wrapping_to_i64())
+    let s = sqrt_sum_relaxed(xs, BlockingIo.new().args().len().wrapping_to_i64())
     assert(s > 0.0)
 }
 "#,

@@ -253,7 +253,7 @@ fn add(inout facts: List[Fact], new: Fact) -> bool {
         facts[i].ended = new.ended
         return true
     }
-    if i <= facts.len() { facts.insert(i, new.copy()) }
+    if i <= facts.len() { facts.insert(i, new.clone()) }
     true
 }
 
@@ -270,7 +270,7 @@ fn join(inout into: List[Fact], other: Slice[Fact]) -> bool {
             }
             continue
         }
-        if at <= into.len() { into.insert(at, new.copy()) }
+        if at <= into.len() { into.insert(at, new.clone()) }
         grew = true
     }
     grew
@@ -502,7 +502,7 @@ impl Loans {
 
     // What the parameter `local` of a closure stands for.
     pub fn given_to(self, local: u32) -> List[Held] {
-        for g in self.given { if g.local == local { return g.to.copy() } }
+        for g in self.given { if g.local == local { return g.to.clone() } }
         List.new()
     }
 
@@ -640,7 +640,7 @@ impl Loans {
         let root = a.path(a.path(place).root)
         if root.step != Step.Local || root.number >= self.logs { return }
         let new = Logged(place: place, is_write: is_write, at: self.at)
-        if !self.log.iter().any(fn(known) => known == new) { self.log.push(new.copy()) }
+        if !self.log.iter().any(fn(known) => known == new) { self.log.push(new.clone()) }
     }
 
     pub fn note_all(inout self, h: Heads, body: Body, inout a: Accesses, path: u32, is_write: bool) {
@@ -776,7 +776,7 @@ impl Loans {
             let root = a.path(loan.path).root
             var new = List[Held].new()
             // Without copies of what is there already.
-            for h in shared { if a.path(self.of(h.loan).path).root != root { new.push(h.copy()) } }
+            for h in shared { if a.path(self.of(h.loan).path).root != root { new.push(h.clone()) } }
             self.give_root(a, root, new[..])
         }
     }
@@ -1096,13 +1096,13 @@ impl Loans {
     }
 
     fn branch(inout self, inout h: Heads, s: Sources, body: Body, inout a: Accesses, inout v: Views, first: usize) -> bool {
-        let before = self.now.copy()
+        let before = self.now.clone()
         var after: Option[List[Fact]] = None
         var at = first
         while a.entries[checked at].act == Act.Arm {
             let next = a.entries[checked at].a.to_usize()
             // An arm that does nothing changes nothing.
-            self.now = before.copy()
+            self.now = before.clone()
             self.gone = false
             if !self.run(&h, s, body, &a, &v, at + 1, next) { return false }
             at = next
@@ -1115,7 +1115,7 @@ impl Loans {
 
     fn loop_of(inout self, inout h: Heads, s: Sources, body: Body, inout a: Accesses, inout v: Views, first: usize, last: usize) -> bool {
         loop {
-            var start = self.now.copy()
+            var start = self.now.clone()
             self.loops.push(Exits(breaks: None, next: None))
             let is_right = self.run(&h, s, body, &a, &v, first, last)
             let exits = self.loops.pop().unwrap()
@@ -1289,7 +1289,7 @@ impl Loans {
         let around = self.frames[checked self.frames.len() - 1].closure
         self.closures.push(Known(number: number, made_in: around, keeps_views: false, lends: false, kept: None))
         // Its body on its own, as it may never run.
-        let saved = self.now.copy()
+        let saved = self.now.clone()
         for i in 0..of.params { self.mark(&h, s, body, &a, &v, of.param + i, Step.Behind) }
         let alone = self.alone
         self.alone = number
@@ -1414,7 +1414,7 @@ impl Loans {
             self.given.retain(fn(g) => g.local != local)
             let is_inside = given.alias == Alias.Inside
             self.names[checked local.to_usize()] = if is_name || is_inside { given.alias } else { Alias.No }
-            if (is_name || is_inside) && given.alias != Alias.No { self.given.push(Given(local: local, to: given.to.copy())) }
+            if (is_name || is_inside) && given.alias != Alias.No { self.given.push(Given(local: local, to: given.to.clone())) }
             // One for `inout` is the argument itself, so it holds what that holds.
             let is_arg = is_inout && given.alias == Alias.Exact
             self.forget(local)
@@ -1446,10 +1446,10 @@ impl Loans {
         for t in targets { if !t.weak { places.push(t.place) } }
         for t in self.targets(h, body, &a, of.place).into_iter() { if !t.weak { places.push(t.place) } }
         if !self.may_pass(&a, number, e.at) { return false }
-        self.running.push(Running(param: param, changes: changes, places: move places, held: held.copy()))
+        self.running.push(Running(param: param, changes: changes, places: move places, held: held.clone()))
         var params = List[ForParam].new()
         params.push(ForParam(alias: Alias.Inside, to: move to, held: move held))
-        let skipped = self.now.copy()
+        let skipped = self.now.clone()
         var result = List[Held].new()
         let is_right = self.run_closure(&h, s, body, &a, &v, number, params, &result)
         let _ = self.running.pop()
@@ -1470,7 +1470,7 @@ impl Loans {
         let targets = self.targets(h, body, &a, path)
         for i in from..self.running.len() {
             if !changes && !self.running[checked i].changes { continue }
-            for place in self.running[checked i].places.copy().into_iter() {
+            for place in self.running[checked i].places.clone().into_iter() {
                 if targets.iter().any(fn(t) => !t.weak && is_in_way(a, t.place, false, Loan(path: place, kind: SHARED, by: 0))) {
                     return self.fail_at(Wrong.InPlace, NONE, a.path(place).root, 0, at)
                 }
@@ -1490,7 +1490,7 @@ impl Loans {
         if self.running[last].changes {
             // The place holds what was stored through the parameter.
             var stored = self.loans_of(a, root)
-            let before = self.running[last].held.copy()
+            let before = self.running[last].held.clone()
             stored.retain(fn(held) => a.path(self.of(held.loan).path).root != root && !before.iter().any(fn(b) => b.loan == held.loan))
             for t in to { self.give_root(a, a.path(self.of(t.loan).path).root, stored[..]) }
         }
@@ -1524,7 +1524,7 @@ impl Loans {
     // not call it, or not again. That also holds for a closure that never returns.
     pub fn run_often(inout self, inout h: Heads, s: Sources, body: Body, inout a: Accesses, inout v: Views, closure: u32, params: List[ForParam], inout result: List[Held]) -> bool {
         loop {
-            var start = self.now.copy()
+            var start = self.now.clone()
             if !self.run_closure(&h, s, body, &a, &v, closure, params, &result) { return false }
             let grew = !self.gone && join(&start, self.now[..])
             self.now = move start

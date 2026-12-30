@@ -28,7 +28,7 @@ fn scale_slice(s: SliceMut[i64], factor: i64) {
 @test
 fn test_box_list_and_slices() {
     var b = Box.new(10)
-    let b2 = b.copy()
+    let b2 = b.clone()
     b.set(25)
     assert(b.get() == 25)
     assert(b2.get() == 10)

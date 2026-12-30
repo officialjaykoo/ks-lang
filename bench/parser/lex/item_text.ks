@@ -25,7 +25,7 @@ use tree_text.span_of
 
 // The item that part `which` is or starts. Gives the part behind it and its members.
 pub fn push_item(inout p: Shown, all: Names, which: usize, inout buf: String) -> usize {
-    p.part = p.file.tree.parts[checked which].copy()
+    p.part = p.file.tree.parts[checked which].clone()
     let n = p.file.tree.node(p.part, p.part.node_count - 1)
     assert(n.kind == NodeKind.Item)
     let decl = p.file.tree.node(p.part, n.a)
@@ -74,7 +74,7 @@ pub fn push_item(inout p: Shown, all: Names, which: usize, inout buf: String) ->
         NodeKind.Impl => push_impl(&p, all, which, decl, &buf)
         _ => assert(false)
     }
-    p.part = p.file.tree.parts[checked which].copy()
+    p.part = p.file.tree.parts[checked which].clone()
     if decl.kind != NodeKind.ComptimeLet { buf.push(')') }
     let has_members = decl.kind == NodeKind.Trait || decl.kind == NodeKind.Impl
     buf.push_str(", span: ")
@@ -281,13 +281,13 @@ fn push_enum(p: Shown, all: Names, n: Node, inout buf: String) {
 
 // The root of member `which`, which is shown now.
 fn show_member(inout p: Shown, which: usize) -> Node {
-    p.part = p.file.tree.parts[checked which].copy()
+    p.part = p.file.tree.parts[checked which].clone()
     p.file.tree.node(p.part, p.part.node_count - 1)
 }
 
 // The end of an impl or trait, part `which`: its place goes on to its `}`.
 fn end_members(inout p: Shown, all: Names, which: usize, n: Node, inout buf: String) {
-    p.part = p.file.tree.parts[checked which].copy()
+    p.part = p.file.tree.parts[checked which].clone()
     buf.push_str("], span: ")
     push_span(span_of(p, all, n.first, p.part.close), &buf)
     buf.push_str(" }")

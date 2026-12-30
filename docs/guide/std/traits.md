@@ -3,8 +3,8 @@
 See [traits](../traits.md), [derive](../derive.md), [unsafe](../unsafe.md).
 
 ```text
-trait Copyable: copy(self) -> Self  // has `x.copy()`: every `Copy` type, and a `type` or `enum` with `@derive(Copyable)`
-trait Copy  // `let b = a` copies, and `a` stays usable. A `type` or `enum` is `Copy` with `@derive(Copy)`, if all its fields are; there is no `impl` for it. A variable for a `move` parameter still needs `move a` or `a.copy()`, unless it is a number, `bool`, `char` or `Simd`
+trait Clone: clone(self) -> Self  // has `x.clone()`: every `Copy` type, and a `type` or `enum` with `@derive(Clone)`
+trait Copy  // `let b = a` copies, and `a` stays usable. A `type` or `enum` is `Copy` with `@derive(Copy)`, if all its fields are; there is no `impl` for it. A variable for a `move` parameter still needs `move a` or `a.clone()`, unless it is a number, `bool`, `char` or `Simd`
 trait Eq: eq(self, rhs: Self) -> bool  // == !=
 trait Ord: lt(self, rhs: Self) -> bool  // < <= > >=
 trait Hash: hash(self) -> u64  // can be a key
@@ -41,17 +41,14 @@ built in: *T  // a raw pointer
     read(self) -> T  // `unsafe`
     write(self, move val: T)  // `unsafe`
     offset(self, count: isize) -> *T  // `unsafe`; in elements
-    copy(self) -> *T  // the same address
+    clone(self) -> *T  // the same address
 built in: pointer functions
     ptr_of(inout x: T) -> *T  // the address of a variable
-built in: env  // the arguments of the program
-    args() -> List[String]  // [A] `env.args()`, like `io.args()`
 ```
 
 ```ks
 @test
 fn test_pointers() {
-    assert(env.args().len() > 0)
     var n = 6
     let p = ptr_of(&n)
     unsafe {

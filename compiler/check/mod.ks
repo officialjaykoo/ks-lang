@@ -142,7 +142,7 @@ pub enum BodyState {
 }
 
 // All bodies of a program.
-@derive(Copyable)
+@derive(Clone)
 pub type Bodies {
     pub errors: List[BodyError],
     // By row.
@@ -225,7 +225,7 @@ impl Tables {
     }
 
     pub fn copied(self) -> Tables {
-        Tables(private: self.private.copy(), raws: self.raws.copy(), growing: self.growing.copy(), texts: self.texts.copy(), names: self.names.copied())
+        Tables(private: self.private.clone(), raws: self.raws.clone(), growing: self.growing.clone(), texts: self.texts.clone(), names: self.names.copied())
     }
 
     pub fn fill(inout self, of: decls.Decls, all: Names) {
@@ -339,7 +339,7 @@ pub fn check(inout h: Heads, s: Sources, all: Names) -> Bodies {
     errors.extend_from_slice(h.code.errors[checked count..])
     errors.extend_from_slice(h.code.errors[checked ..count])
     swap(&errors, &h.code.errors)
-    h.early.missing = h.code.missing.copy()
+    h.early.missing = h.code.missing.clone()
     var found = Bodies.new(0)
     swap(&found, &h.code)
     var marked = List[MarkedArg].new()
@@ -420,7 +420,7 @@ impl Checker {
             loans: Loans.new(),
             locals: List[u32].filled(h.tables.private.len(), 0),
             hidden: List.new(),
-            private: h.tables.private.copy(),
+            private: h.tables.private.clone(),
             waiting: List.new(),
             declared: List.new(),
             loops: List.new(),
@@ -429,7 +429,7 @@ impl Checker {
             matches: List.new(),
             rows: List.new(),
             missing: List.new(),
-            growing: h.tables.growing.copy(),
+            growing: h.tables.growing.clone(),
             uses_broken: false,
             skips_branch: false,
             lacks_stmt: false,

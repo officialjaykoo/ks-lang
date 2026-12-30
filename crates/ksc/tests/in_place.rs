@@ -125,9 +125,9 @@ fn plain(n: i64) -> Plain { Plain(a: n, b: n, c: n, d: n, e: n, f: n, g: n, h: n
 @cold
 fn plains(n: i64) -> Plain {
     let p = plain(n)
-    let q = changed(p.copy())
-    let r = changed(p.copy())
-    var s = Plain(a: q.j, b: q.a, c: p.a, d: p.j, e: r.a, f: r.j, g: sums(p.copy(), p.copy()), h: sums(q.copy(), p.copy()), i: 0, j: 0)
+    let q = changed(p.clone())
+    let r = changed(p.clone())
+    var s = Plain(a: q.j, b: q.a, c: p.a, d: p.j, e: r.a, f: r.j, g: sums(p.clone(), p.clone()), h: sums(q.clone(), p.clone()), i: 0, j: 0)
     s = Plain(a: s.b, b: s.a, c: s.d, d: s.c, e: s.f, f: s.e, g: s.h, h: s.g, i: s.j, j: s.i + 1)
     s = changed(changed(move s))
     s
@@ -168,7 +168,7 @@ fn viewed(n: i64) -> Result[Big, String] {
     let two = big(n + 1)
     let both = f"{name}{two.name}{name}".to_string()
     let three = Big(d: D(n: 0), name: both, a: one.a, b: two.b, c: one.c)
-    if n == 7 { return Err(three.name.copy()) }
+    if n == 7 { return Err(three.name.clone()) }
     Ok(if n == 5 { one } else { three })
 }
 
@@ -179,7 +179,7 @@ fn boxed(n: i64) -> Box[Pair] {
     Box.new(Pair(left: l, right: r, n: n))
 }
 
-fn shown(r: Result[Big, String]) -> String { match r { Ok(b) => text(b), Err(e) => e.copy() } }
+fn shown(r: Result[Big, String]) -> String { match r { Ok(b) => text(b), Err(e) => e.clone() } }
 fn shown_o(o: Option[Big]) -> String { match o { Some(b) => text(b), None => "none".to_string() } }
 
 fn main() {
@@ -193,7 +193,7 @@ fn main() {
         let r = guarded(n, &log)
         line(shown(r))
     }
-    for s in log { line(s.copy()) }
+    for s in log { line(s.clone()) }
     line(shown_o(first(maybe(1), 0)))
     line(shown_o(first(maybe(1), 2)))
     line(shown_o(first(maybe(1), 9)))
@@ -338,7 +338,7 @@ fn again(t: TT, n: i64) -> Option[E] {
     Some(if n > 1 { E.One(a) } else { E.Two(b.n, b) })
 }
 @cold
-fn boxed(t: TT) -> Box[TT] { Box.new(t.copy()) }
+fn boxed(t: TT) -> Box[TT] { Box.new(t.clone()) }
 @cold
 fn kept(t: TT) -> Box[fn(i64) -> i64] {
     let own = t
@@ -348,8 +348,8 @@ fn main() {
     let p = turned((make(1), make(3)))
     let e = match again(p.0, 2) { Some(E.One(v)) => sum(v.t), Some(E.Two(n, v)) => n + v.n, _ => -1 }
     var l: List[TT] = List.new()
-    l.push(p.1.copy())
-    l.push(p.0.copy())
+    l.push(p.1.clone())
+    l.push(p.0.clone())
     l.swap(0, 1)
     let three: Array[TT, 3] = Array.filled(p.0)
     let f = kept(p.1)

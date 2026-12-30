@@ -64,7 +64,7 @@ impl Early {
 
     // Without what is only for the errors.
     pub fn for_thread(self) -> Early {
-        Early(values: self.values.copy(), is_ready: self.is_ready, spare: List.new(), bodies: self.bodies.copy(), running: Set.new(), laters: self.laters.copy(), new_laters: List.new(), faults: List.new(), missing: List.new())
+        Early(values: self.values.clone(), is_ready: self.is_ready, spare: List.new(), bodies: self.bodies.clone(), running: Set.new(), laters: self.laters.clone(), new_laters: List.new(), faults: List.new(), missing: List.new())
     }
 
     pub fn new() -> Early {

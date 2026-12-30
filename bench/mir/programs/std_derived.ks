@@ -31,9 +31,9 @@ fn give(n: i64) -> Option[i64] { if n > 0 { Some(n) } else { None } }
 fn make(n: i64) -> Result[W, W] { if n > 0 { Ok(w(n)) } else { Err(w(100 - n)) } }
 fn line() { put(10) }
 
-@derive(Eq, Ord, Hash, Copyable, Show)
+@derive(Eq, Ord, Hash, Clone, Show)
 type Key { name: String, n: i64, kind: K }
-@derive(Eq, Ord, Hash, Copyable, Show)
+@derive(Eq, Ord, Hash, Clone, Show)
 enum K { None, One(i64), Two(a: bool, b: Str) }
 fn key(n: i64) -> Key { Key(name: f"k{n % 3}".to_string(), n: n % 2, kind: if n % 4 == 0 { K.None } else if n % 4 == 1 { K.One(n) } else { K.Two(a: n > 5, b: "z") }) }
 fn go() {
@@ -42,7 +42,7 @@ fn go() {
     all.sort()
     for x in all { say(f"{x}".to_string().as_str()) }
     var m = Map[Key, i64].new()
-    for x in all { let _ = m.insert(x.copy(), x.n) }
+    for x in all { let _ = m.insert(x.clone(), x.n) }
     show(m.len().wrapping_to_i64())
     show(if key(1) == key(1) && key(1) != key(2) && key(1) < key(2) { 1 } else { 0 })
 }

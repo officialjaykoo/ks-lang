@@ -77,7 +77,7 @@ fn later(io: Io, n: i64) -> i64 {
 fn texts(io: Io, name: Str) -> String {
     let a = f"<{name}>".to_string()
     nap(io)
-    let b = a.copy()
+    let b = a.clone()
     nap(io)
     f"{a}{b}".to_string()
 }

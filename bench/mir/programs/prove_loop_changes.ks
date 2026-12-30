@@ -72,7 +72,7 @@ fn no_list_changes(xs: List[i64], inout ys: List[i64]) -> i64 {
     let n = ys.len()
     while i < n {
         sum += ys[checked i]
-        if sum > 100 { ys = xs.copy() }
+        if sum > 100 { ys = xs.clone() }
         i += 1
     }
     sum
@@ -115,6 +115,6 @@ fn no_ring_jumps(xs: List[i64], n: usize) -> i64 {
 fn main() {
     let io = BlockingIo.new()
     let xs = List[i64].filled(6, 3)
-    var (a, b, c) = (xs.copy(), xs.copy(), xs.copy())
+    var (a, b, c) = (xs.clone(), xs.clone(), xs.clone())
     io.println(f"{yes_push(5)} {no_push_sometimes(5)} {no_pop(&a)} {yes_pop(&b)} {no_bound_grows(xs, 6)} {yes_bound_shrinks(xs, 6)} {no_list_changes(xs, &c)} {yes_ring(xs, 20)} {no_ring(xs, 5)} {no_ring_jumps(xs, 9)}")
 }

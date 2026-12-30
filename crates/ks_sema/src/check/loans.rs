@@ -1464,7 +1464,7 @@ impl<'c> LoanCheck<'c, '_, '_> {
                 return Err(Self::error(
                     "E0011",
                     format!("{name} is moved here, but {what} above uses it when its block ends"),
-                    "move a `.copy()` of it, or do what the `defer` does where it is needed",
+                    "move a `.clone()` of it, or do what the `defer` does where it is needed",
                     span,
                 ));
             }
@@ -1906,7 +1906,7 @@ impl<'c> LoanCheck<'c, '_, '_> {
                 return Err(Self::error(
                     "E0033",
                     "data-race error: `thread_spawn` closure cannot return a view of a value it captured with `move`: the value dies with the thread".into(),
-                    "return an owned value (`.copy()`)",
+                    "return an owned value (`.clone()`)",
                     span,
                 ));
             }
@@ -1914,7 +1914,7 @@ impl<'c> LoanCheck<'c, '_, '_> {
             return Err(Self::error(
                 "E0026",
                 "escaping `Box[fn(..)]` closure cannot return a view of a value it captured with `move`".into(),
-                "return an owned value (`.copy()`), or call the closure without boxing it",
+                "return an owned value (`.clone()`), or call the closure without boxing it",
                 span,
             ));
         }

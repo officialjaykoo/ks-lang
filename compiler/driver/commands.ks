@@ -67,9 +67,9 @@ fn placeless(path: Str, code: Code, message: Str, move hint: Option[String]) -> 
 fn shown[S: System + Sync](os: S, s: Sources, module: usize, report: Report) -> Shown {
     if module >= IN_STD {
         let file = module - IN_STD
-        return Shown(path: f"std/{std_files.name(file, os.kind().platform().system)}.ks".to_string(), src: Some(s.file(file).src.copy()), is_std: true, report: report.copy())
+        return Shown(path: f"std/{std_files.name(file, os.kind().platform().system)}.ks".to_string(), src: Some(s.file(file).src.clone()), is_std: true, report: report.clone())
     }
-    Shown(path: s.program.modules[checked module].path.copy(), src: Some(s.program.modules[checked module].file.src.copy()), is_std: false, report: report.copy())
+    Shown(path: s.program.modules[checked module].path.clone(), src: Some(s.program.modules[checked module].file.src.clone()), is_std: false, report: report.clone())
 }
 
 // Checks a program, where `changed` has other texts for some of its files. Without errors it gives the program.
@@ -83,8 +83,8 @@ fn check_with[S: System + Sync](os: S, io: BlockingIo, o: Options, changed: Map[
     if !s.program.errors.is_empty() {
         for of in s.program.errors {
             var text = String.new()
-            for module in s.program.modules { if module.path == of.path { text = module.file.src.copy() } }
-            errors.push(Shown(path: of.path.copy(), src: Some(text), is_std: false, report: of.report.copy()))
+            for module in s.program.modules { if module.path == of.path { text = module.file.src.clone() } }
+            errors.push(Shown(path: of.path.clone(), src: Some(text), is_std: false, report: of.report.clone()))
         }
         return None
     }
@@ -114,8 +114,8 @@ fn read_and_check[S: System + Sync](os: S, io: BlockingIo, o: Options, changed: 
     if changed.has_key(o.file) { return check_with(os, io, o, changed, &errors) }
     match io.read_file(o.file.as_str()) {
         Ok(text) => {
-            var with_root = changed.copy()
-            let _ = with_root.insert(o.file.copy(), move text)
+            var with_root = changed.clone()
+            let _ = with_root.insert(o.file.clone(), move text)
             check_with(os, io, o, with_root, &errors)
         }
         Err(of) => {
@@ -187,7 +187,7 @@ fn list_unproven[S: System + Sync](os: S, io: BlockingIo, o: Options, of: Checke
             if !one.note.is_empty() { text.write_format(f"  ({one.note})") }
         }
         // Instances of a generic function have the same ones.
-        if one.is_meant { let _ = meant.insert(move text) } else if known.insert(text.copy()) { lines.push(Listed(path: path, line: line, column: column, text: text)) }
+        if one.is_meant { let _ = meant.insert(move text) } else if known.insert(text.clone()) { lines.push(Listed(path: path, line: line, column: column, text: text)) }
     }
     lines.sort_by(fn(a, b) => if a.path != b.path { a.path < b.path } else if a.line != b.line { a.line < b.line } else if a.column != b.column { a.column < b.column } else { a.text < b.text })
     var all = String.new()
@@ -220,7 +220,7 @@ fn target_of(o: Options) -> Result[(String, String), String] {
     if !target.CPUS[..].iter().any(fn(name) => name == o.cpu.as_str()) {
         return Err(f"unknown --target-cpu `{o.cpu}` (expected `native`, `x86-64`, `x86-64-v2`, `x86-64-v3`, or `x86-64-v4`)".to_string())
     }
-    Ok((o.cpu.copy(), String.new()))
+    Ok((o.cpu.clone(), String.new()))
 }
 
 // Two functions that `ksc test` compares, and with how many inputs.
@@ -270,7 +270,7 @@ fn compile[S: System + Sync](os: S, io: BlockingIo, o: Options, exe: Str) -> Res
     let before = io.now()
     var files = List[String].new()
     if looks { for module in whole.s.program.modules { files.push(why_slow.base_name(module.path.as_str()).to_string()) } }
-    let wanted = Wanted(exe: exe.to_string(), raw: o.raw.copy(), ir: ir, profile: profile, reports_time: o.reports_time, looks_at: files)
+    let wanted = Wanted(exe: exe.to_string(), raw: o.raw.clone(), ir: ir, profile: profile, reports_time: o.reports_time, looks_at: files)
     let made = objects.make(os, io, whole, wanted)?
     times.objects = io.now().since(before)
     if made.stale > 0 && !is_warned { io.eprintln(f"warning: {made.stale} functions do not match the profile and are optimized without it. Build with `--pgo=train` and run it again") }
@@ -302,12 +302,12 @@ fn compile[S: System + Sync](os: S, io: BlockingIo, o: Options, exe: Str) -> Res
         None => {}
     }
     var compared = List[Compared].with_capacity(whole.checks.len())
-    for of in whole.checks { compared.push(Compared(fast: of.fast_name.copy(), plain: of.plain_name.copy(), cases: of.cases.len())) }
+    for of in whole.checks { compared.push(Compared(fast: of.fast_name.clone(), plain: of.plain_name.clone(), cases: of.cases.len())) }
     Ok(compared)
 }
 
 pub fn build[S: System + Sync](os: S, io: BlockingIo, o: Options) -> Result[(), String] {
-    let exe = if o.exe.is_empty() { f"{links.without_ending(o.file.as_str())}{os.ending()}".to_string() } else { o.exe.copy() }
+    let exe = if o.exe.is_empty() { f"{links.without_ending(o.file.as_str())}{os.ending()}".to_string() } else { o.exe.clone() }
     let _ = compile(os, io, o, exe.as_str())?
     Ok(())
 }

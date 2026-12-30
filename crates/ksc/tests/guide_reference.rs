@@ -400,7 +400,7 @@ fn doc_looks_up_types_methods_and_topics() {
     let update = stdout(&["Map.update"]);
     assert!(update.starts_with("Map: update(inout self, ") && update.contains("[G]"), "{update}");
     assert!(update.contains(", i64].new()\n  count") && update.contains(".update("), "{update}");
-    assert!(stdout(&["List.copy"]).starts_with("List is Copyable: copy(self) -> Self"));
+    assert!(stdout(&["List.clone"]).starts_with("List is Clone: clone(self) -> Self"));
 
     // A name alone: all types that have it.
     let get = stdout(&["get"]);

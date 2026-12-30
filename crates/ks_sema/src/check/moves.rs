@@ -104,7 +104,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         if !self.is_owned_local(local_id) {
             let e = err(
                 format!(
-                    "cannot move out of borrowed value `{}`; call `.copy()` or declare parameter as `move`",
+                    "cannot move out of borrowed value `{}`; call `.clone()` or declare parameter as `move`",
                     self.locals[local_id].name
                 ),
                 span,
@@ -125,7 +125,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
         let mut e = err(format!("use of moved value `{name}`"), span);
         if self.moved_by_loop.contains(&local_id) {
             e = err(format!("use of moved value `{name}`: an earlier iteration of the loop moved it"), span);
-            e.hint = Some(format!("move `{name}.copy()`, or give `{name}` a new value before the next iteration"));
+            e.hint = Some(format!("move `{name}.clone()`, or give `{name}` a new value before the next iteration"));
         }
         // A written `move` takes a `Copy` value too.
         if self.moved_unmarked.contains(&(local_id, Vec::new())) {
@@ -267,7 +267,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             format!("cannot move out of borrowed value `{name}`: the closure captured it and may run more than once"),
             span,
         );
-        e.hint = Some("call `.copy()`, or move it inside a closure given directly to `thread_spawn`, `s.spawn` or `g.start`".into());
+        e.hint = Some("call `.clone()`, or move it inside a closure given directly to `thread_spawn`, `s.spawn` or `g.start`".into());
         Err(e)
     }
 
@@ -298,7 +298,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             } else if explicit_move {
                 let e = err(
                     format!(
-                        "cannot move out of borrowed value `{}`; call `.copy()` or declare parameter as `move`",
+                        "cannot move out of borrowed value `{}`; call `.clone()` or declare parameter as `move`",
                         self.locals[root].name
                     ),
                     span,
@@ -311,7 +311,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
 
     /// Moves a local variable or owned struct field out if its type is non-`Copy`
     /// (move-by-default semantics). A part of something else (`a[i]`, borrowed `p.f`) stays where
-    /// it is: copying it takes a written `.copy()`.
+    /// it is: copying it takes a written `.clone()`.
     pub(super) fn consume_if_non_copy(&mut self, expr: HirExpr) -> Result<HirExpr, SemaError> {
         if let HirExprKind::Place(ref place) = expr.kind
             && !self.mono.ty_is_copy(&expr.ty)
@@ -340,11 +340,11 @@ impl<'a, 'm> FnChecker<'a, 'm> {
     /// The error for a use that needs to own `place`, which belongs to something else.
     fn owned_part_error(&self, place: &HirPlace, span: Span) -> SemaError {
         let ty = place.ty.display(&self.mono.structs, &self.mono.enums);
-        let copy = self.mono.lang_key(LangItem::Copyable);
+        let copy = self.mono.lang_key(LangItem::Clone);
         let copy = if self.mono.implements_trait(&copy, &place.ty) {
-            "copy it with `.copy()`".to_string()
+            "copy it with `.clone()`".to_string()
         } else {
-            format!("implement `Copyable` for `{ty}` and copy it with `.copy()`")
+            format!("implement `Clone` for `{ty}` and copy it with `.clone()`")
         };
         // `check_match` takes "borrowed value" as a sign to try again with an owned scrutinee.
         let (what, take) = match (&place.kind, extract_field_path(place)) {

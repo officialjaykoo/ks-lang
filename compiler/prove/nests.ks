@@ -158,7 +158,7 @@ impl Prover {
                 self.l.find_changes(p, m, u, s, m.instruction(u, i), &self.t)
                 for k in 0..self.l.changes.len() {
                     let change = self.l.changes[k]
-                    self.n.changes.push(change.copy())
+                    self.n.changes.push(change.clone())
                     if change.how != How.Whole { continue }
                     let at = change.local.to_usize()
                     self.n.writes[checked at] = if self.n.writes[checked at] == NONE { i } else { OFTEN }

@@ -279,7 +279,7 @@ use std.sync.AtomicU64
 use std.sync.Ordering
 fn main() {
     // The program has one argument, its name, but the compiler does not know that.
-    let n = 2048usize * env.args().len()
+    let n = 2048usize * BlockingIo.new().args().len()
     var bins = List[AtomicU64].with_capacity(n)
     for _ in 0usize..n { bins.push(AtomicU64.new(0u64)) }
     par for i in 0usize..100000usize {
@@ -745,8 +745,8 @@ fn ref_sort(inout xs: List[i64]) {
 
 fn verify_case(base: List[i64], do_ref: bool) {
     let n = base.len()
-    var a = base.copy()
-    var b = base.copy()
+    var a = base.clone()
+    var b = base.clone()
     a.sort_unstable()
     b.sort()
     var i: usize = 1usize
@@ -760,7 +760,7 @@ fn verify_case(base: List[i64], do_ref: bool) {
         assert(a[k] == b[checked k])
     }
     if do_ref {
-        var r = base.copy()
+        var r = base.clone()
         ref_sort(&r)
         assert(n <= r.len())
         for k in 0..n {
@@ -1109,7 +1109,7 @@ fn main() {
         var sm = srecs.as_slice_mut()
         sm.sort_by_key(fn[&skey_calls](r: StrRec) -> String {
             skey_calls += 1usize
-            r.tag.copy()
+            r.tag.clone()
         })
     }
     assert(skey_calls == 4usize)
@@ -1196,7 +1196,7 @@ fn par_for_reads_of_the_written_list() {
         (
             "a view made before the loop",
             "var xs = list()\nlet s = xs[0usize..64usize]\npar for i in 0usize..63usize { xs[i] = s[i + 1usize] }",
-            "var xs = list()\nlet c = xs.copy()\nlet s = c[0usize..64usize]\npar for i in 0usize..63usize { xs[i] = s[i + 1usize] }",
+            "var xs = list()\nlet c = xs.clone()\nlet s = c[0usize..64usize]\npar for i in 0usize..63usize { xs[i] = s[i + 1usize] }",
         ),
         (
             "a view iterated by the loop",
@@ -1308,7 +1308,7 @@ fn par_for_changes_outside_its_own_elements() {
         (
             "moving a captured value",
             "var xs = list()\npar for i in 0..8 { let y = move xs }",
-            "var xs = list()\npar for i in 0..8 { let y = xs.copy() }",
+            "var xs = list()\npar for i in 0..8 { let y = xs.clone() }",
         ),
         (
             "iter_mut",
@@ -1444,7 +1444,7 @@ fn main() {{
 fn par_for_over_ranges_of_large_numbers() {
     let src = "\
 fn main() {
-    let few = env.args().len() + 2usize
+    let few = BlockingIo.new().args().len() + 2usize
     let large = 18446744073709551615usize - few
     let half = 9223372036854775808usize + few
     var sum = 0

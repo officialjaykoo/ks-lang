@@ -440,7 +440,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                 let t = one_ty(self)?;
                 (HirCallee::Builtin(Builtin::TyIsCopy(t, true)), vec![], Ty::Bool)
             }
-            // `.copy()` of a `T` does no more than copy it.
+            // `.clone()` of a `T` does no more than copy it.
             "__copies_bits" => {
                 let t = one_ty(self)?;
                 let may = self.mono.copies_bits(&t);

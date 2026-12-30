@@ -110,7 +110,7 @@ impl Writer {
                 if at == 0 || self.steps[checked at - 1].step != Step.Field || self.steps[checked at - 1].number != self.scopes[checked i].column { continue }
                 rest -= 1
             }
-            if self.stays_inside(w, self.scopes[checked i].ty, self.scopes[checked i].column, rest) { self.mark = self.scopes[checked i].words.copy() }
+            if self.stays_inside(w, self.scopes[checked i].ty, self.scopes[checked i].column, rest) { self.mark = self.scopes[checked i].words.clone() }
             return
         }
     }
@@ -142,7 +142,7 @@ impl Writer {
         if self.scopes.is_empty() { return }
         for of in self.headers {
             if of.ty == list {
-                self.mark = of.words.copy()
+                self.mark = of.words.clone()
                 return
             }
         }
@@ -155,7 +155,7 @@ impl Writer {
             let node = self.nodes(fn(k) => apart[checked k])
             f", !noalias !{node}".to_string()
         } else { String.new() }
-        self.mark = words.copy()
+        self.mark = words.clone()
         self.headers.push(Header(ty: list, words: move words))
     }
 }

@@ -54,16 +54,16 @@ fn run_ok(tag: &str, src: &str) {
 
 #[test]
 fn conditional_trait_impl_bounds_enforced() {
-    // `List[NoCopy]` must NOT satisfy `T: Copyable` because `NoCopy` does not implement `Copyable`.
+    // `List[NoCopy]` must NOT satisfy `T: Clone` because `NoCopy` does not implement `Clone`.
     expect_compile_err(
-        "list_nocopy_not_copyable",
+        "list_nocopy_not_clone",
         r#"
 type NoCopy {
     xs: List[i64],
 }
 
-fn dup[T: Copyable](x: T) -> T {
-    x.copy()
+fn dup[T: Clone](x: T) -> T {
+    x.clone()
 }
 
 fn main() {
@@ -71,7 +71,7 @@ fn main() {
     let _ = dup(ys)
 }
 "#,
-        "does not implement trait `Copyable`",
+        "does not implement trait `Clone`",
     );
 
     // `Wrap[NoOrd]` must NOT satisfy `T: Ord` when `impl[T: Ord] Ord for Wrap[T]`.

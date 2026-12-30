@@ -76,7 +76,8 @@ fn cell_checksum(c: CellState) -> f64 {
 }
 
 fn main() {
-    let args = env.args()
+    let io = BlockingIo.new()
+    let args = io.args()
     var num_cells: usize = 512usize
     var iters: usize = 100usize
     var threads: usize = 1usize
@@ -100,7 +101,6 @@ fn main() {
     }
     assert(threads >= 1usize)
     par_set_threads(threads)
-    let io = BlockingIo.new()
     let actual_workers = par_num_threads()
     io.eprintln(f"workers={actual_workers}".to_string().as_str())
 

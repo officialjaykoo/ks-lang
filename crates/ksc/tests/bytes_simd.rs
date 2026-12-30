@@ -26,9 +26,9 @@ fn table(rows: usize) -> Array[u8, 256] {
 fn check(n: usize, from: usize, rows: usize) {
     let xs = fill(n + from + 40usize, n * 64usize + from)
     let t = table(rows)
-    var a = xs.copy()
-    var b = xs.copy()
-    var c = xs.copy()
+    var a = xs.clone()
+    var b = xs.clone()
+    var c = xs.clone()
     a.as_slice_mut()[checked from..from + n].reverse()
     b.as_slice_mut()[checked from..from + n].map_bytes(t)
     c.as_slice_mut()[checked from..from + n].reverse_map_bytes(t)

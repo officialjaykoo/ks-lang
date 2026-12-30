@@ -50,7 +50,7 @@ fn expected(n: i64, seed: i64) -> i64 {
     n * seed + n * (n - 1) / 2
 }
 
-@derive(Copyable)
+@derive(Clone)
 type Link {
     next: RegionId[Link],
     val: i64,

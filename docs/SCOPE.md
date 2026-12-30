@@ -13,7 +13,7 @@ Goal: what Rust can do for real programs, with KS's own rules.
 | `if`, `match`, `loop`, `while`, `for` | The same; `match` must be exhaustive, patterns nest |
 | Structs, enums with data | `type`, `enum` |
 | Methods | `impl`; receivers `self`, `inout self`, `move self` |
-| Ownership and moves | Move by default, `.copy()` for a deep copy |
+| Ownership and moves | Move by default, `.clone()` for a deep copy |
 | References and lifetimes | Parameters `let`, `inout`, `move`; views that are tracked, no lifetimes |
 | Borrow checker | One check of accesses and loans in each function (SPEC §6) |
 | Index and division checks | A proof, or `checked` in the source; `requires` on functions (SPEC §7.1) |
@@ -33,7 +33,7 @@ Goal: what Rust can do for real programs, with KS's own rules.
 | `async`, Tokio | `io: Io`, `task_group`, `Task[T]`, canceling, `EventedIo` (SPEC §9) |
 | `std::net` | `TcpListener`, `TcpStream`, `SocketAddr` through `Io` |
 | `const fn`, const generics | `comptime` |
-| `#[derive]` | `@derive(Copy, Copyable, Eq, Ord, Hash, Show, Debug)` |
+| `#[derive]` | `@derive(Copy, Clone, Eq, Ord, Hash, Show, Debug)` |
 | `format!`, `Display`, `Debug` | `f"..."`, `Show`, `Debug` |
 | `#[test]`, doc comments | `@test`, `///` |
 | `std::simd`, `is_x86_feature_detected!` | `vector for`, `Simd[T, N]`, `Mask[T, N]`, `@multiversion(avx2, avx512)` |

@@ -68,8 +68,8 @@ type Tracked {
     copies: *AtomicI64,
 }
 
-impl Copyable for Tracked {
-    fn copy(self) -> Tracked {
+impl Clone for Tracked {
+    fn clone(self) -> Tracked {
         unsafe {
             let _ = self.copies.read()
         }

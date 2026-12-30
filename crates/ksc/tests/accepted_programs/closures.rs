@@ -232,7 +232,7 @@ fn main() {
     let zs = mk()
     let f = Box.new(fn[move zs](i: usize) -> usize => zs.get(i).unwrap().byte_len())
     io.println(f"{f(1usize)}")
-    let g = Box.new(fn[move xs]() -> String => xs[checked 1].copy())
+    let g = Box.new(fn[move xs]() -> String => xs[checked 1].clone())
     io.println(g().as_str())
 }
 "##,
@@ -497,7 +497,7 @@ fn f(inout xs: List[i64], ys: List[i64]) -> i64 {
         h(i)
     }
     let a = g(63usize)
-    xs = ys.copy()
+    xs = ys.clone()
     a + g(63usize)
 }
 fn main() {

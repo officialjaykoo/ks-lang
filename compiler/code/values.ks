@@ -138,7 +138,7 @@ impl Writer {
 
     fn memory_of_parts(inout self, w: Whole, ty: u32, parts: List[Part]) -> Value {
         let of = w.layouts.all[checked ty.to_usize()]
-        var sorted = parts.copy()
+        var sorted = parts.clone()
         sorted.sort_by_key(fn(part) => part.at)
         var (words, values, end) = (String.new(), String.new(), 0u32)
         for part in sorted {
@@ -478,7 +478,7 @@ fn size_of(part: Part) -> u32 {
 
 // The type and the value of a constant, as a global has them.
 fn typed(body: Str, words: String, size: u32, end: u32) -> String {
-    var all = words.copy()
+    var all = words.clone()
     if size > end { all.write_format(f", [{size - end} x i8]") }
     let inside = if all.is_empty() { "" } else { all.as_str()[checked 2..] }
     f"<{{ {inside} }}> {body}".to_string()

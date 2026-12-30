@@ -232,7 +232,7 @@ impl[T] List[T] {
     }
 }
 
-impl[T: Copyable] List[T] {
+impl[T: Clone] List[T] {
     pub fn filled(len: usize, val: T) -> List[T] {
         if len == 0usize {
             return List[T](ptr: Ptr[T].null(), len: 0usize, cap: 0usize)
@@ -244,7 +244,7 @@ impl[T: Copyable] List[T] {
         let p = __ptr_alloc[T](len)
         var i: usize = 0usize
         while i < len {
-            __ptr_write[T](p, i, val.copy())
+            __ptr_write[T](p, i, val.clone())
             i += 1usize
         }
         List[T](ptr: p, len: len, cap: len)
@@ -263,7 +263,7 @@ impl[T: Copyable] List[T] {
         } else {
             var i: usize = 0usize
             while i < n {
-                let cloned = __place_at[T](src, i).copy()
+                let cloned = __place_at[T](src, i).clone()
                 __ptr_write[T](dst, i, move cloned)
                 i += 1usize
             }
@@ -296,12 +296,12 @@ impl[T] Drop for List[T] {
     }
 }
 
-impl[T: Copyable] Copyable for List[T] {
-    fn copy(self) -> List[T] {
+impl[T: Clone] Clone for List[T] {
+    fn clone(self) -> List[T] {
         var out = List[T].with_capacity(self.len)
         var i: usize = 0usize
         while i < self.len {
-            let cloned = __place_at[T](self.ptr, i).copy()
+            let cloned = __place_at[T](self.ptr, i).clone()
             __ptr_write[T](out.ptr, i, move cloned)
             i += 1usize
         }

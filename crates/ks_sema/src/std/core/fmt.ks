@@ -690,13 +690,13 @@ impl[T: Hash, comptime N: usize] Hash for Array[T, N] {
         h
     }
 }
-impl[T: Copyable, comptime N: usize] Copyable for Array[T, N] {
-    fn copy(self) -> Self {
+impl[T: Clone, comptime N: usize] Clone for Array[T, N] {
+    fn clone(self) -> Self {
         // The bytes first, so that there is an array to write the copies to; the old bytes are not dropped.
         var out = __ptr_read[Array[T, N]](__slice_raw_ptr[T](self[..]).cast[Array[T, N]](), 0usize)
         let p = ptr_of(&out).cast[T]()
         for i in 0..N {
-            __ptr_write[T](p, i, self[i].copy())
+            __ptr_write[T](p, i, self[i].clone())
         }
         out
     }

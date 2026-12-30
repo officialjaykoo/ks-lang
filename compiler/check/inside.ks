@@ -88,7 +88,7 @@ impl Checker {
         var method = NONE
         if c.name == names.GET_MUT { method = self.hidden_method(&h, ty, inner, names.IS_UNIQUE)? }
         if c.name == names.MAKE_MUT {
-            if !bounds.implements(&h, s, h.decls.std_item(names.COPYABLE), inner)? {
+            if !bounds.implements(&h, s, h.decls.std_item(names.CLONE), inner)? {
                 var no = BodyError.new(Wrong.NoCopyInside, node.first, node.last)
                 no.other = lang
                 no.ty = inner

@@ -441,7 +441,7 @@ fn base_cases_of_a_recursion_need_no_call() {
 use std.mem.Region
 use std.mem.RegionId
 
-@derive(Copyable)
+@derive(Clone)
 type Node { left: RegionId[Node], right: RegionId[Node] }
 
 fn make(inout r: Region, depth: i64) -> RegionId[Node] {

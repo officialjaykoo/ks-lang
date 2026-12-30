@@ -115,7 +115,7 @@ impl Frames {
 
     // What is read behind the point. The callee writes the result into the frame, and the group is there until all its tasks are done.
     fn note(inout self, p: Program, m: Lists, u: Unit, number: usize) {
-        let kept = self.now.copy()
+        let kept = self.now.clone()
         let ins = m.instruction(u, self.points[checked number].ins)
         if self.points[checked number].ends_group { self.read(m, u, ins.a) } else if ins.a != NONE { self.written(p, m, u, ins.a) }
         let first = self.live.len().wrapping_to_u32()

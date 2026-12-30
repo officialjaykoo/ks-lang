@@ -164,11 +164,11 @@ impl[T] Drop for Deque[T] {
     }
 }
 
-impl[T: Copyable] Copyable for Deque[T] {
-    fn copy(self) -> Deque[T] {
+impl[T: Clone] Clone for Deque[T] {
+    fn clone(self) -> Deque[T] {
         var out = Deque[T].with_capacity(self.len)
         for x in self.iter() {
-            out.push_back(x.copy())
+            out.push_back(x.clone())
         }
         out
     }

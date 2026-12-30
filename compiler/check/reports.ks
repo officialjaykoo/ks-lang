@@ -174,7 +174,7 @@ pub comptime let DROP_WAITS: Str = "do the work that waits in a method like `fn 
 comptime let IN_REGION: Str = "keep region-allocated values and views inside their `region` block, copy out plain values, and use `Pool[T]` for types with `Drop`"
 comptime let FOR_THREADS: Str = "use `move` captures of `Sendable` values for `thread_spawn`, or share via `Mutex[T]`, `RwLock[T]`, or `Atomic*` inside `thread_scope`/`task_group`"
 comptime let OF_PAR: Str = "write only to disjoint indices (`out[i]` or `out[i * stride + j]`), use `reduce(+: init)` for reductions, or use `Atomic*`/`Mutex[T]`"
-comptime let SHARES: Str = "use the value through the closure or through the argument, not both: drop it from the closure and pass it in as a parameter, copy it first with `.copy()`, or make two separate calls"
+comptime let SHARES: Str = "use the value through the closure or through the argument, not both: drop it from the closure and pass it in as a parameter, copy it first with `.clone()`, or make two separate calls"
 comptime let OF_CLOSURES: Str = "capture outer variables with `move` for escaping `Box[fn(..)]` closures, or add parameter type annotations"
 comptime let FOR_C: Str = "use C-ABI-compatible types (`*T`, primitives, `@c` structs by `*S`, `extern \"C\" fn(...)`), and pass `Str`/`Bytes`/`Slice` via `.as_ptr()` and `.len()`"
 comptime let MARKERS: Array[Str, 2] = ["Sendable", "Sync"]
@@ -186,8 +186,8 @@ comptime let TYPE_ARGS: Str = "specify explicit type arguments in brackets, e.g.
 comptime let IN_UNSAFE: Str = "wrap the call or raw pointer operation in an `unsafe { ... }` block or mark the enclosing function `unsafe fn`"
 comptime let REQUIRES: Str = "use comparisons joined by `&&`, of `usize` parameters, their `usize` fields, `len()` and numbers, with `+`, `-` and `*` by a number, or `n != 0` for an integer parameter; check anything else in the body"
 
-comptime let COPY_FIRST: Str = "call `.copy()` before moving, or re-assign the `var` (or moved field) before reusing it"
-comptime let WHOLE_FIRST: Str = "move the whole struct or call `.copy()` on the field instead of moving a field on only some paths"
+comptime let COPY_FIRST: Str = "call `.clone()` before moving, or re-assign the `var` (or moved field) before reusing it"
+comptime let WHOLE_FIRST: Str = "move the whole struct or call `.clone()` on the field instead of moving a field on only some paths"
 // By the `other` of a `MovesPart`.
 comptime let PARTS_ON: Array[Str, 8] = [
     "on only one branch of `if`", "on only some `match` arms", "on the right-hand side of short-circuit `And`",
@@ -464,7 +464,7 @@ pub fn report(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Name
         Wrong.Undefined => {
             code = Code.E0003
             text.write_format(f"undefined variable `{name}`")
-            hint.push_str("check the spelling or declare the binding with `let` / `var`")
+            hint.push_str(if e.name == names.ENV { "the arguments of the program are `io.args()`, with `let io = BlockingIo.new()`" } else { "check the spelling or declare the binding with `let` / `var`" })
         }
         Wrong.Unqualified => {
             code = Code.E0013
@@ -939,7 +939,7 @@ pub fn report(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Name
         }
         Wrong.NeedsMove => {
             let value = value_start(e, h, s, all)
-            return Report.hinted(Code.E0009, "parameter is `move`; call site must mark moved variable with `move`", "prefix the argument with `move` (or pass `x.copy()`)", span)
+            return Report.hinted(Code.E0009, "parameter is `move`; call site must mark moved variable with `move`", "prefix the argument with `move` (or pass `x.clone()`)", span)
                 .replacing_at(value, "insert `move ` before argument", "move ")
         }
         Wrong.UnexpectedInout => {
@@ -1061,7 +1061,6 @@ pub fn report(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Name
         Wrong.ParNoIndex => return par_report(e, name, other, ty.as_str(), ty2.as_str(), h, s, all, span),
         Wrong.ParStrides => return par_report(e, name, other, ty.as_str(), ty2.as_str(), h, s, all, span),
         Wrong.ParReaches => return par_report(e, name, other, ty.as_str(), ty2.as_str(), h, s, all, span),
-        Wrong.EnvArgs => text.push_str("`env.args()` takes no arguments"),
         Wrong.CapturesElement => {
             code = Code.E0026
             text.write_format(f"cannot capture `{name}`: it is an element of an `@soa` list, whose fields are in arrays of their own")
@@ -1087,7 +1086,7 @@ pub fn report(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Name
             text.write_format(f"use of moved value `{name}`")
             if e.other != 0 {
                 text.push_str(": an earlier iteration of the loop moved it")
-                hint.write_format(f"move `{name}.copy()`, or give `{name}` a new value before the next iteration")
+                hint.write_format(f"move `{name}.clone()`, or give `{name}` a new value before the next iteration")
             }
             return moved_report(e, text.as_str(), hint.as_str(), h, s, all, span)
         }
@@ -1114,21 +1113,21 @@ pub fn report(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Name
             code = Code.E0011
             let what = if e.other == 1 { "an `errdefer`" } else { "a `defer`" }
             text.write_format(f"`{name}` is moved here, but {what} above uses it when its block ends")
-            hint.push_str("move a `.copy()` of it, or do what the `defer` does where it is needed")
+            hint.push_str("move a `.clone()` of it, or do what the `defer` does where it is needed")
         }
         Wrong.MovesLent => {
-            text.write_format(f"cannot move out of borrowed value `{name}`; call `.copy()` or declare parameter as `move`")
+            text.write_format(f"cannot move out of borrowed value `{name}`; call `.clone()` or declare parameter as `move`")
             return moved_report(e, text.as_str(), "", h, s, all, span)
         }
         Wrong.MovesFromDrop => {
             code = Code.E0011
             text.write_format(f"cannot move out of field of type `{ty}` because it implements `Drop`")
-            hint.push_str(if e.other == 1 { "put the matched value in a local and only read the parts in the arms" } else { "types implementing `Drop` cannot be partially moved; move the whole struct or call `.copy()` on the field" })
+            hint.push_str(if e.other == 1 { "put the matched value in a local and only read the parts in the arms" } else { "types implementing `Drop` cannot be partially moved; move the whole struct or call `.clone()` on the field" })
         }
         Wrong.MovesCapture => {
             code = Code.E0011
             text.write_format(f"cannot move out of borrowed value `{name}`: the closure captured it and may run more than once")
-            hint.push_str("call `.copy()`, or move it inside a closure given directly to `thread_spawn`, `s.spawn` or `g.start`")
+            hint.push_str("call `.clone()`, or move it inside a closure given directly to `thread_spawn`, `s.spawn` or `g.start`")
         }
         Wrong.MovesPartOfLent => {
             if e.other <= mistakes.OF_INDEX { text.push_str("cannot move an element out by index") }
@@ -1136,35 +1135,35 @@ pub fn report(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Name
             if e.other == mistakes.OF_PLACE { text.push_str("cannot move out of borrowed place") }
             text.write_format(f": `{ty}` is not `Copy`")
             hint.push_str("use it in place, ")
-            if e.ty2 == types.ERROR { hint.write_format(f"implement `Copyable` for `{ty}` and ") }
-            hint.push_str("copy it with `.copy()`")
+            if e.ty2 == types.ERROR { hint.write_format(f"implement `Clone` for `{ty}` and ") }
+            hint.push_str("copy it with `.clone()`")
             if e.other == mistakes.OF_LIST { hint.push_str(", or take it out of the list with `.swap_remove(i)`, `.remove(i)` or `.pop()`") }
             return moved_report(e, text.as_str(), hint.as_str(), h, s, all, span)
         }
         Wrong.MovesPlace => {
             if e.other == 1 {
                 text.write_format(f"cannot move an element out by index: `{ty}` is not `Copy`")
-                return moved_report(e, text.as_str(), "use it in place, copy it with `.copy()`, or take it out with `.pop_front()` or `.pop_back()`", h, s, all, span)
+                return moved_report(e, text.as_str(), "use it in place, copy it with `.clone()`, or take it out with `.pop_front()` or `.pop_back()`", h, s, all, span)
             }
             text.push_str("cannot move out of borrowed place: ")
             let of = if e.name == names.NO_NAME { "?" } else { name }
             if e.other == 0 { text.write_format(f"`{ty}` is not `Copy`, and this view only borrows it") } else { text.write_format(f"`{of}` returns `{ty2}`, and `{ty}` is not `Copy`") }
-            return moved_report(e, text.as_str(), "use the place directly, or copy it with `.copy()`", h, s, all, span)
+            return moved_report(e, text.as_str(), "use the place directly, or copy it with `.clone()`", h, s, all, span)
         }
-        Wrong.MovesIndexed => text.push_str("cannot move out of indexed or captured place; call `.copy()`"),
+        Wrong.MovesIndexed => text.push_str("cannot move out of indexed or captured place; call `.clone()`"),
         Wrong.MovesBorrowed => {
             code = Code.E0011
             text.write_format(f"cannot move out of borrowed capture `{name}`")
             hint.push_str(COPY_FIRST)
         }
         Wrong.MovesCaptured => {
-            text.write_format(f"cannot move non-Copy captured value `{name}` out of enclosing closure; call `.copy()`")
+            text.write_format(f"cannot move non-Copy captured value `{name}` out of enclosing closure; call `.clone()`")
             if e.number != NONE { hint.write_format(f"{h.derive_label(e.number, all)}; or: ") }
             hint.push_str(OF_CLOSURES)
             return h.with_copy_fix(Report.hinted(Code.E0026, text.as_str(), hint.as_str(), span), e.number, s, all)
         }
         Wrong.CapturesCaptured => {
-            text.write_format(f"cannot capture non-Copy value `{name}` from enclosing closure; call `.copy()` or pass it as a parameter")
+            text.write_format(f"cannot capture non-Copy value `{name}` from enclosing closure; call `.clone()` or pass it as a parameter")
             if e.number != NONE { hint.write_format(f"{h.derive_label(e.number, all)}; or: ") }
             hint.push_str(OF_CLOSURES)
             return h.with_copy_fix(Report.hinted(Code.E0026, text.as_str(), hint.as_str(), span), e.number, s, all)
@@ -1307,7 +1306,7 @@ pub fn report(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Name
         Wrong.CollectLent => {
             code = Code.E0011
             text.write_format(f"`.collect()` needs elements it can own, but this iterator only borrows each `{ty}`")
-            hint.push_str("copy them first with `.map(fn(x) => x.copy())`, or take them out of the container with `.into_iter()`")
+            hint.push_str("copy them first with `.map(fn(x) => x.clone())`, or take them out of the container with `.into_iter()`")
         }
         Wrong.CollectNoList => text.push_str("`collect` target must be `List`, `Set`, `Map`, or `String`"),
         Wrong.CollectOther => text.write_format(f"`collect` does not support target type `{name}`"),
@@ -1390,7 +1389,7 @@ pub fn report(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Name
         }
         Wrong.NoCopyInside => {
             code = Code.E0015
-            text.write_format(f"type `{ty}` does not implement trait `Copyable` (required by `{other}.make_mut`)")
+            text.write_format(f"type `{ty}` does not implement trait `Clone` (required by `{other}.make_mut`)")
             hint.push_str("add `impl Trait for Type { ... }` for this type")
         }
         Wrong.MethodCount => text.write_format(f"method `{name}` expects {e.number} arguments, got {e.other}"),
@@ -1409,19 +1408,19 @@ pub fn report(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Name
             text.write_format(f"cannot call mutating method `{other}` on immutable `{name}` (declare with `var`)")
             hint.push_str(if e.number != 0 { "this needs a `SliceMut` that is a `var`: after `var w = v`, `w` writes to the same elements" } else { DECLARE_VAR })
         }
-        Wrong.CopyArgs => text.push_str("`.copy()` takes no arguments"),
+        Wrong.CopyArgs => text.push_str("`.clone()` takes no arguments"),
         Wrong.NoCopyMethod => {
-            text.write_format(f"type `{ty}` does not implement trait `Copyable` (required by `.copy()`)")
+            text.write_format(f"type `{ty}` does not implement trait `Clone` (required by `.clone()`)")
             if e.number != NONE { hint.write_format(f"{h.derive_label(e.number, all)}; or: ") }
             let item = h.pool.item(e.ty)
             let of_program = item.kind == Kind.Declared && h.decls.module(h.decls.rows[checked item.a.to_usize()]) != decls.STD
-            hint.push_str(if of_program { "add `@derive(Copyable)` to the type, or write an `impl Copyable`" } else { "add `impl Trait for Type { ... }` for this type" })
+            hint.push_str(if of_program { "add `@derive(Clone)` to the type, or write an `impl Clone`" } else { "add `impl Trait for Type { ... }` for this type" })
             return h.with_copy_fix(Report.hinted(Code.E0015, text.as_str(), hint.as_str(), span), e.number, s, all)
         }
         Wrong.ReadOnlyLent => {
             code = Code.E0008
             text.push_str("cannot mutate an element that an iterator lends: it only reads the element")
-            hint.push_str("write to the container by its index or key, or change a `.copy()` in a `var`")
+            hint.push_str("write to the container by its index or key, or change a `.clone()` in a `var`")
         }
         Wrong.ReadOnlyElement => {
             code = Code.E0008
@@ -1431,7 +1430,7 @@ pub fn report(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Name
         Wrong.TakesColumn => {
             code = Code.E0011
             text.push_str("cannot move an element out of a temporary `List` by index")
-            hint.push_str("put it in a variable first, then take the element out with a method or copy it with `.copy()`")
+            hint.push_str("put it in a variable first, then take the element out with a method or copy it with `.clone()`")
         }
         Wrong.NoOperator => {
             code = Code.E0022
@@ -1718,10 +1717,10 @@ fn push_missing(missing: Slice[u32], at: usize, all: Names, inout text: String, 
 
 fn place_hint(text: Str) -> Option[String] {
     if text.contains("[let ") {
-        return Some("`let T` is an element that stays in its container; to get a value of your own, take it out with `match` and copy it: `Some(x) => Some(x.copy())`".to_string())
+        return Some("`let T` is an element that stays in its container; to get a value of your own, take it out with `match` and copy it: `Some(x) => Some(x.clone())`".to_string())
     }
     if text.contains("(let ") || text.contains(", let ") {
-        return Some("`let T` is an element that stays in its container; use the parts of the tuple, or make a new tuple with a copy: `(p.0, p.1.copy())`".to_string())
+        return Some("`let T` is an element that stays in its container; use the parts of the tuple, or make a new tuple with a copy: `(p.0, p.1.clone())`".to_string())
     }
     None
 }
@@ -1910,12 +1909,12 @@ fn loan_report(e: BodyError, all: Names, span: Span) -> Report {
         Wrong.BoxLends => {
             code = Code.E0026
             text.push_str("escaping `Box[fn(..)]` closure cannot return a view of a value it captured with `move`")
-            hint = "return an owned value (`.copy()`), or call the closure without boxing it"
+            hint = "return an owned value (`.clone()`), or call the closure without boxing it"
         }
         Wrong.ThreadLends => {
             code = Code.E0033
             text.push_str("data-race error: `thread_spawn` closure cannot return a view of a value it captured with `move`: the value dies with the thread")
-            hint = "return an owned value (`.copy()`)"
+            hint = "return an owned value (`.clone()`)"
         }
         _ => {
             let is_thread = e.kind == Wrong.ThreadBorrowsStr

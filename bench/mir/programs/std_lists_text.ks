@@ -42,7 +42,7 @@ fn go() {
     for x in list { say(x.as_str()) }
     list.retain(fn(x) => x.byte_len() == 3)
     show(list.len().wrapping_to_i64())
-    let copy = list.copy()
+    let copy = list.clone()
     say(copy.joined("-").as_str())
 }
 fn main() {

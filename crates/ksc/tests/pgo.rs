@@ -8,7 +8,7 @@ const TOOLS: &str = r#"
 pub fn small(x: i64) -> i64 { x * 3 % 1009 }
 
 pub fn sorted(xs: List[i64]) -> List[i64] {
-    var ys = xs.copy()
+    var ys = xs.clone()
     ys.sort_by(fn(a, b) => b < a)
     ys
 }

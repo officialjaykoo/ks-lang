@@ -619,12 +619,14 @@ pub fn channel[T](cap: usize) -> (Sender[T], Receiver[T]) {
     (Sender[T](shared: arc1, active: true), Receiver[T](shared: arc2, active: true))
 }
 
-impl[T] Sender[T] {
-    pub fn clone(self) -> Sender[T] {
+impl[T] Clone for Sender[T] {
+    fn clone(self) -> Sender[T] {
         let _ = __atomic_fetch_add[usize](self.shared.__value().ring.senders.get().addr(), 1usize, 0i32)
         Sender[T](shared: self.shared.clone(), active: true)
     }
+}
 
+impl[T] Sender[T] {
     /// Waits while a bounded channel is full.
     pub fn send(self, move val: T) -> Result[(), SendError] {
         if self.shared.__value().ring.cap > 0usize {
@@ -676,12 +678,14 @@ impl[T] Drop for Sender[T] {
     }
 }
 
-impl[T] Receiver[T] {
-    pub fn clone(self) -> Receiver[T] {
+impl[T] Clone for Receiver[T] {
+    fn clone(self) -> Receiver[T] {
         let _ = __atomic_fetch_add[usize](self.shared.__value().ring.receivers.get().addr(), 1usize, 0i32)
         Receiver[T](shared: self.shared.clone(), active: true)
     }
+}
 
+impl[T] Receiver[T] {
     /// Waits while the channel is empty and not closed.
     pub fn recv(self) -> Result[T, RecvError] {
         var at = 0usize

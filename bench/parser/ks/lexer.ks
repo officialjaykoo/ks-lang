@@ -35,10 +35,10 @@ impl Suffix {
     }
 }
 
-impl Copyable for Suffix {
-    fn copy(self) -> Suffix {
+impl Clone for Suffix {
+    fn clone(self) -> Suffix {
         match self.name {
-            Some(name) => Suffix(name: Some(name.copy())),
+            Some(name) => Suffix(name: Some(name.clone())),
             None => Suffix(name: None),
         }
     }
@@ -56,13 +56,13 @@ impl Eq for Suffix {
     }
 }
 
-@derive(Copyable, Debug)
+@derive(Clone, Debug)
 pub type Token {
     pub kind: TokenKind,
     pub span: Span,
 }
 
-@derive(Copyable, Eq, Show)
+@derive(Clone, Eq, Show)
 pub enum TokenKind {
     // Statement-ending newline (SPEC §2)
     Nl,

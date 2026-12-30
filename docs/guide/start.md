@@ -73,7 +73,7 @@ In every loop: make a `List` or `String` once in front of it and `clear()` it, a
 comptime let LIMIT: usize = 1000
 
 // Without `@derive` a type has no copy, no `==` and no printing.
-@derive(Copyable, Eq, Debug)
+@derive(Clone, Eq, Debug)
 type Item { name: String, price: i64 }
 
 enum Shape {
@@ -154,7 +154,7 @@ fn test_all() {
 
     var count = Map[String, i64].new()
     for it in items {
-        count.update(it.name.copy(), 0, fn(n) => n + 1)
+        count.update(it.name.clone(), 0, fn(n) => n + 1)
     }
     assert(count.get("pen").unwrap() == 1)
 
@@ -177,7 +177,7 @@ fn test_all() {
 | `inout x: T` | `f(&x)` | changed in place; `x` is a `var` |
 | `move x: T` | `f(move x)` | given away |
 
-`xs.push(move item)` for any variable that is not a number, `bool`, `char` or `Simd`, also for a `type` of plain numbers; `xs.push(item.copy())` to keep it. `let b = a` moves too, unless the type has `@derive(Copy)`. See `ksc doc Copy`. `Str` and `Slice` are views of a `String` and a `List`, made with `s.as_str()` and `xs[..]`: use them for parameters, but do not store them in a `type`. See `ksc doc parameters`.
+`xs.push(move item)` for any variable that is not a number, `bool`, `char` or `Simd`, also for a `type` of plain numbers; `xs.push(item.clone())` to keep it. `let b = a` moves too, unless the type has `@derive(Copy)`. See `ksc doc Copy`. `Str` and `Slice` are views of a `String` and a `List`, made with `s.as_str()` and `xs[..]`: use them for parameters, but do not store them in a `type`. See `ksc doc parameters`.
 
 Only `main` and tests make a `BlockingIo`; other functions that read or print take `io: Io`.
 

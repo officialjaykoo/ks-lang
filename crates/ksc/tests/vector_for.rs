@@ -99,7 +99,7 @@ fn main() {
         out_c.push(0.0)
     }
 
-    let depth = env.args().len().wrapping_to_i64()
+    let depth = BlockingIo.new().args().len().wrapping_to_i64()
     let _ = axpy_vec(a, b, &out_v, 3.5, depth)
     for i in 0usize..n {
         let expected = a[i] * 3.5 + b[i]
@@ -601,7 +601,7 @@ fn main() {
     assert!(ok && text.contains("in bounds"), "{text}");
     // An active lane past the end, and an index that wraps around, still stop the program.
     for (name, on, by) in [("past", 6, "0usize"), ("wrap", 0, "0usize - 2usize")] {
-        let src = format!("fn main() {{\n    let n = env.args().len()\n    var ys = List[i64].filled(5 * n, 3)\n    var xs = List[i64].filled(8 * n, 0)\n    \
+        let src = format!("fn main() {{\n    let n = BlockingIo.new().args().len()\n    var ys = List[i64].filled(5 * n, 3)\n    var xs = List[i64].filled(8 * n, 0)\n    \
             xs[checked {on}] = 1\n    let by = ({by}) * n\n    var t = List[i64].filled(8, 0)\n    vector for(width: 4) i in 0..8 {{\n        \
             t[i] = if xs[checked i] != 0 {{ ys[checked i + by] }} else {{ 0 }}\n    }}\n    BlockingIo.new().println(f\"end {{t[0]}}\")\n}}\n");
         let (ok, text, _) = build(name, &src);
@@ -705,7 +705,7 @@ fn a_vector_for_rejects_reads_before_the_start_and_of_other_lanes() {
     ] {
         let src = format!(
             "fn f(inout xs: List[i64], inout o: List[i64]) {{\n    let n = xs.len()\n    vector {body}\n}}\n\
-             fn main() {{\n    var a = List[i64].filled(9, 1)\n    var b = a.copy()\n    f(&a, &b)\n}}\n"
+             fn main() {{\n    var a = List[i64].filled(9, 1)\n    var b = a.clone()\n    f(&a, &b)\n}}\n"
         );
         let (ok, text) = ksc(tag, &["build", "--error-format=json"], &src);
         assert!(!ok && text.contains(code) && text.contains(message), "{tag}: {text}");

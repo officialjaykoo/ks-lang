@@ -476,7 +476,7 @@ fn main() { let io = BlockingIo.new()
  var xs = List[String].new()
  xs.push("a".to_string())
  io.println(f"{t(xs.as_slice())[checked 0].byte_len()}")
- let s = t(xs.as_slice())[checked 0].copy()
+ let s = t(xs.as_slice())[checked 0].clone()
  io.println(s.as_str()) }
 === t_deque | E0011
 use std.collections.Deque
@@ -520,7 +520,7 @@ fn main() { let s = mk()[0].as_str()
 type W { s: String }
 impl Index for W { type Idx = usize
  type Output = String
- fn index(self, i: usize) -> String { self.s.copy() } }
+ fn index(self, i: usize) -> String { self.s.clone() } }
 fn mk() -> W { W(s: "k".to_string()) }
 fn main() { let s = mk()[0]
  BlockingIo.new().println(s.as_str()) }
@@ -534,7 +534,7 @@ fn main() { let s = mk()[0]
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
 }
 
-/// Part of another value is used in place. Owning it takes a written `.copy()`.
+/// Part of another value is used in place. Owning it takes a written `.clone()`.
 #[test]
 fn a_part_of_a_value_is_never_copied_silently() {
     check_cases(
@@ -555,7 +555,7 @@ fn main() {
     io.println(f"{xs[0].byte_len()}")
     io.println(f"{xs[0]}")
     io.println(f"{xs[0] == xs[0]}")
-    let s = xs[0].copy()
+    let s = xs[0].clone()
     io.println(f"{s}!")
 }
 === copy_deque_use | a,1,0
@@ -661,7 +661,7 @@ fn main() {
     let t = match o { Some(p) => p.1, None => 0 }
 }
 === copy_soa | E0011
-@derive(Copyable)
+@derive(Clone)
 @soa type P { a: String, b: i64 }
 fn main() {
     var ps = List[P].new()
@@ -669,7 +669,7 @@ fn main() {
     let p = ps[0]
 }
 === copy_soa_loop | E0011
-@derive(Copyable)
+@derive(Clone)
 @soa type P { a: String, b: i64 }
 fn main() {
     var ps = List[P].new()
@@ -690,7 +690,7 @@ fn names() -> List[String] { var l = List[String].new()
     l.push("a".to_string())
     l.push("b".to_string())
     l }
-fn first() -> String { for x in names()[..] { return x.copy() }
+fn first() -> String { for x in names()[..] { return x.clone() }
     "none".to_string() }
 fn main() {
     let io = BlockingIo.new()
@@ -792,7 +792,7 @@ fn main() {
     }
     m.lock().value_mut()[checked 0usize] += 1
     let ten = l.read().value()
-    let text = s.lock().value().copy()
+    let text = s.lock().value().clone()
     io.println(f"{ten}")
     io.println(f"{n + 1}")
     io.println(text.as_str())

@@ -410,7 +410,7 @@ impl Middle {
 
     // Does all, and gives the errors. With an error, nothing here is for code generation.
     pub fn run(inout self, inout p: Program, s: Sources, all: Names) -> List[(usize, Report)] {
-        if !p.checked_program.reports.is_empty() && !errors.has_whole_types(p) { return p.checked_program.reports.copy() }
+        if !p.checked_program.reports.is_empty() && !errors.has_whole_types(p) { return p.checked_program.reports.clone() }
         self.lower(&p, s)
         self.sum_up(p)
         self.prove(p, s, all)
@@ -430,7 +430,7 @@ impl Middle {
     }
 
     pub fn reports(self, p: Program, s: Sources, all: Names) -> List[(usize, Report)] {
-        if !p.checked_program.reports.is_empty() { return errors.in_rest(p, s, all, self.made, self.summaries, self.missing, p.checked_program.reports.copy()) }
+        if !p.checked_program.reports.is_empty() { return errors.in_rest(p, s, all, self.made, self.summaries, self.missing, p.checked_program.reports.clone()) }
         // Without MIR it would be missing in the program.
         for of in self.made.open {
             let row = p.checked_program.bodies.bodies[checked of.work.body.to_usize()].row

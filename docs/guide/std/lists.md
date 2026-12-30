@@ -6,7 +6,7 @@
 List[T]  // a growable array
     new() -> List[T]  // empty
     with_capacity(cap: usize) -> List[T]  // [A] empty, with room for `cap`
-    [T: Copyable] filled(len: usize, val: T) -> List[T]  // [A] `len` copies of `val`
+    [T: Clone] filled(len: usize, val: T) -> List[T]  // [A] `len` copies of `val`
     len(self) -> usize  // the number of elements
     is_empty(self) -> bool  // `len() == 0`
     capacity(self) -> usize  // the elements there is room for
@@ -20,7 +20,7 @@ List[T]  // a growable array
     insert(inout self, idx: usize, move val: T) requires idx <= self.len()  // [G] moves the elements after it: O(n)
     remove(inout self, idx: usize) -> T requires idx < self.len()  // moves the elements after it: O(n)
     swap_remove(inout self, idx: usize) -> T requires idx < self.len()  // the last one takes its place: O(1)
-    [T: Copyable] extend_from_slice(inout self, other: Slice[T])  // [G] adds copies of all of `other`
+    [T: Clone] extend_from_slice(inout self, other: Slice[T])  // [G] adds copies of all of `other`
     retain(inout self, pred: fn(T) -> bool)  // keeps those for which `pred` is true
     truncate(inout self, new_len: usize)  // drops the elements from `new_len` on
     clear(inout self)  // drops all, keeps the memory
@@ -41,7 +41,7 @@ List[T]  // a growable array
     as_slice_mut(inout self) -> SliceMut[T]  // a view to write to
     as_ptr(self) -> *T  // for `unsafe` code
     prefetch(self, i: usize)  // starts to load element `i` into the cache; never stops, whatever `i` is, so it needs no proof. For random access to more memory than the caches hold, some elements ahead; for an array `a`, `a[..].prefetch(i)`
-    is Copyable, Show, Debug, Index
+    is Clone, Show, Debug, Index
 Slice[T], SliceMut[T]  // views of a list or array: to read, to write to
     len(self) -> usize  // the number of elements
     is_empty(self) -> bool  // `len() == 0`
@@ -68,7 +68,7 @@ SliceMut[T]
     sort_unstable_by(inout self, cmp: fn(T, T) -> bool)  // as for `List`
     sort_by_key[K: Ord](inout self, key: fn(T) -> K)  // [A] as for `List`
 built in: Slice[T], SliceMut[T]
-    copy(self) -> Self  // one more view of the same elements; `extend_from_slice` copies elements
+    clone(self) -> Self  // one more view of the same elements; `extend_from_slice` copies elements
 MutElem[T]  // an element from `iter_mut()`
     get(self) -> lent T  // the element
     set(self, move val: T)  // replaces it
@@ -77,7 +77,7 @@ built in: Array[T, N]  // a fixed number of elements
     len(self) -> usize  // `N`; `a[..]` is a `Slice` with its other methods
     is_empty(self) -> bool  // `N == 0`
 Array[T, N]
-    is Copyable, Eq, Ord, Hash, Show, Debug
+    is Clone, Eq, Ord, Hash, Show, Debug
 built in: List[T], SliceMut[T] and Array[T, N] in `par for`
     chunks_mut(inout self, size: usize)  // in `par for`: parts of `size` elements, one for each iteration
     split_at_offsets_mut(inout self, offsets: Slice[usize])  // in `par for`: parts `offsets[i]..offsets[i + 1]`

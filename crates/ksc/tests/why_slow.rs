@@ -111,7 +111,7 @@ fn no_vec_loop(inout xs: List[i64]) -> i64 {
 }
 
 fn main() {
-    let n = 64usize + env.args().len()
+    let n = 64usize + BlockingIo.new().args().len()
     var xs = List[i64].with_capacity(n)
     for i in 0usize..n {
         xs.push(always_inlined(i.wrapping_to_i64()))
@@ -325,7 +325,7 @@ fn check_copy(inout dst: List[BigBuf], src: Slice[BigBuf]) -> i64 {
 }
 
 fn main() {
-    let argc = env.args().len()
+    let argc = BlockingIo.new().args().len()
     let n = 4usize + argc
     var xs = List[i64].with_capacity(16usize)
     for i in 0usize..16usize {
@@ -464,7 +464,7 @@ fn clean_sum(xs: Slice[i64]) -> i64 {
 }
 
 fn main() {
-    let n = 64usize + env.args().len()
+    let n = 64usize + BlockingIo.new().args().len()
     var xs = List[i64].with_capacity(n)
     for i in 0usize..n {
         xs.push(i.wrapping_to_i64())
@@ -547,7 +547,7 @@ fn inlined_std_loop(inout dst: List[i64], n: usize) -> i64 {
 }
 
 fn main() {
-    let n = 4usize + env.args().len()
+    let n = 4usize + BlockingIo.new().args().len()
     var dst = List[i64].with_capacity(16usize)
     for i in 0usize..16usize {
         dst.push(0)
@@ -624,16 +624,16 @@ fn main() {
         "assert(total >= 0) at line 5 must not be reported as bounds-check:\n{json}"
     );
 
-    // Regression: top-level env.args() at line 20 inlines std __collect_args's loop,
+    // Regression: top-level io.args() at line 20 inlines std __collect_args's loop,
     // which is not a user loop and must not trigger alloc-in-loop.
-    let has_env_args_alloc = entries.iter().any(|e| {
+    let has_args_alloc = entries.iter().any(|e| {
         e.contains("\"file\": \"inlined_std.ks\"")
             && e.contains("\"line\": 20,")
             && e.contains("\"kind\": \"alloc-in-loop\"")
     });
     assert!(
-        !has_env_args_alloc,
-        "top-level env.args() at line 20 must not be reported as alloc-in-loop:\n{json}"
+        !has_args_alloc,
+        "top-level io.args() at line 20 must not be reported as alloc-in-loop:\n{json}"
     );
 
     // 2. Both --why-slow and --why-slow-json: prints text report to stderr AND writes JSON.
@@ -818,7 +818,7 @@ fn negated(t: i64, xs: Array[f64, 23]) -> f64 {
 }
 fn main() {
     var xs = List[f64].filled(9, 1.0)
-    let ys = xs.copy()
+    let ys = xs.clone()
     next(xs.as_slice_mut(), ys.as_slice())
     let _ = negated(-1, Array.filled(0.0))
 }
@@ -857,7 +857,7 @@ use std.net.SocketAddr
 use std.thread.thread_scope
 @derive(Copy)
 @soa type P { x: f64, y: i64 }
-@derive(Copyable) type K { a: i64 }
+@derive(Clone) type K { a: i64 }
 fn main() {
     let io = BlockingIo.new()
     let xs = List[u8].filled(40, 65u8)
@@ -1080,7 +1080,7 @@ fn after(inout xs: List[i64], i: usize) -> i64 {
 fn at(xs: List[i64], i: usize) -> i64 requires i + 1 < xs.len() { xs[i] }
 fn main() {
     var xs = List[i64].new()
-    let _ = twice(&xs) + after(&xs, 0) + at(xs, checked env.args().len())
+    let _ = twice(&xs) + after(&xs, 0) + at(xs, checked BlockingIo.new().args().len())
 }
 ";
     let text = check_unproven("removed_twice", src, &["--unproven"]);
@@ -1102,7 +1102,7 @@ fn products_bound_the_index_of_a_grid() {
     // Three lists filled by one nest, and read by row and column.
     let grid = "\
 fn main() {
-    let n = env.args().len() * 8usize
+    let n = BlockingIo.new().args().len() * 8usize
     var a = List[f64].new()
     var b = List[f64].new()
     var c = List[f64].new()
@@ -1141,7 +1141,7 @@ fn products_follow_a_par_for_over_all_tasks() {
     let src = "\
 fn add(a: i64, b: i64) -> i64 { a + b }
 fn main() {
-    let n = env.args().len() + 3usize
+    let n = BlockingIo.new().args().len() + 3usize
     let m = n - 1usize
     var xs = List[i64].new()
     for i in 0..n {
@@ -1186,7 +1186,7 @@ fn twice(inout xs: List[i64]) { fill(&xs, 1)
 fn count(inout p: Pair) { p.n += 1usize
     p.xs[0usize] = 1 }
 fn main() {
-    let n = env.args().len()
+    let n = BlockingIo.new().args().len()
     var xs = List[i64].filled(n, 0)
     par for i in 0..n { xs[i] = 1 }
     twice(&xs)
@@ -1210,7 +1210,7 @@ fn a_deque_keeps_its_length_through_push_and_pop() {
     let src = "\
 use std.collections.Deque
 fn main() {
-    let n = env.args().len()
+    let n = BlockingIo.new().args().len()
     var q = Deque[i64].new()
     for i in 0..n { q.push_back(1) }
     var s: i64 = 0
@@ -1236,7 +1236,7 @@ fn main() {
     let b = s.as_bytes()
     let len = b.len()
     var pos = 0usize
-    var rem = env.args().len()
+    var rem = BlockingIo.new().args().len()
     var sum = 0u8
     while rem > 0usize {
         var i = 0usize
@@ -1421,7 +1421,7 @@ fn unproven_says_when_the_prover_gave_up() {
         format!(
             "fn f(xs: List[i64], {}: usize) -> i64 {{\n    var s = 0\n{order}{reads}    s + xs[p0]\n}}
 fn main() {{
-    let n = env.args().len()
+    let n = BlockingIo.new().args().len()
     let xs = List[i64].filled(n, 1)
     assert(f(xs, {}) >= 0)
 }}

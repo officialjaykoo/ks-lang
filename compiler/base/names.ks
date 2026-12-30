@@ -43,8 +43,8 @@ comptime let KNOWN: Array[Str, 371] = [
     "std", "core", "Slice", "SliceMut", "Array", "Simd", "Mask", "Ptr", "Str", "Never", "f16", "bf16", "f128", "i256", "u256",
     "Some", "None", "Ok", "Err",
     "Io", "Box", "Mutex", "RwLock", "MutexGuard", "RwLockReadGuard", "RwLockWriteGuard", "second_class",
-    "Eq", "Ord", "Hash", "Show", "Debug", "Copyable", "Copy", "Drop",
-    "copy", "drop", "Index", "SimdElem",
+    "Eq", "Ord", "Hash", "Show", "Debug", "Clone", "Copy", "Drop",
+    "clone", "drop", "Index", "SimdElem",
     "Add", "Sub", "Mul", "Div", "Rem", "BitAnd", "BitOr", "BitXor", "Not", "Shl", "Shr", "Neg",
     "UnsafeCell", "MutElem", "SliceMutIter", "MapIterMut", "region_ref", "__Lent",
     "Option", "Result", "String", "List", "abort",
@@ -67,7 +67,7 @@ comptime let KNOWN: Array[Str, 371] = [
     "RegionBox", "RegionId", "Handle", "ThreadScope", "TaskGroup", "Chars", "Lines", "Split",
     "Rc", "Arc", "Pool", "JoinHandle", "Task", "__slot_addr", "__is_unique", "__make_unique", "__push_handle",
     "__new", "__reset",
-    "chunks_mut", "split_at_offsets_mut", "cancel_all", "__task_group_new", "__collect_args",
+    "chunks_mut", "split_at_offsets_mut", "cancel_all", "__task_group_new", "Copyable",
     "splat", "from", "load", "load_unchecked", "store", "store_unchecked", "min_fast", "max_fast", "abs", "approx_recip_sqrt", "approx_recip", "floor",
     "ceil", "round", "mul_add", "product", "reduce_min", "reduce_max", "shuffle", "table_lookup_16", "table_lookup_16_fast", "to_bitmask",
     "as_ptr", "as_slice_mut", "iter_mut", "retain", "insert", "shrink", "first", "last", "sort", "sort_unstable", "sort_by", "sort_unstable_by", "sort_by_key",
@@ -159,10 +159,10 @@ pub comptime let ORD: u32 = 128
 pub comptime let HASH: u32 = 129
 pub comptime let SHOW: u32 = 130
 pub comptime let DEBUG: u32 = 131
-pub comptime let COPYABLE: u32 = 132
+pub comptime let CLONE: u32 = 132
 pub comptime let COPY: u32 = 133
 pub comptime let DROP: u32 = 134
-pub comptime let COPY_METHOD: u32 = 135
+pub comptime let CLONE_METHOD: u32 = 135
 pub comptime let DROP_METHOD: u32 = 136
 pub comptime let INDEX: u32 = 137
 pub comptime let SIMD_ELEM: u32 = 138
@@ -340,7 +340,8 @@ pub comptime let CHUNKS_MUT: u32 = 332
 pub comptime let SPLIT_AT_OFFSETS_MUT: u32 = 333
 pub comptime let CANCEL_ALL: u32 = 334
 pub comptime let TASK_GROUP_NEW: u32 = 335
-pub comptime let COLLECT_ARGS: u32 = 336
+// The name of `Clone` before, for the hint of an error.
+pub comptime let COPYABLE: u32 = 336
 // The functions and methods of `Simd` and `Mask`, from `splat` to `to_bitmask`. Others have the names of other methods.
 pub comptime let SPLAT: u32 = 337
 pub comptime let FROM: u32 = 338
@@ -540,7 +541,7 @@ impl Names {
     }
 
     pub fn copied(self) -> Names {
-        Names(slots: self.slots.copy(), shift: self.shift, keys: self.keys.copy(), places: self.places.copy(), text: self.text.copy())
+        Names(slots: self.slots.clone(), shift: self.shift, keys: self.keys.clone(), places: self.places.clone(), text: self.text.clone())
     }
 
     // The number of ids, with that of no name.
@@ -661,7 +662,7 @@ fn test_names() {
     assert(names.name(NONE_VARIANT) == "None" && names.name(OK) == "Ok" && names.name(ERR) == "Err")
     assert(names.name(IO) == "Io" && names.name(RW_LOCK) == "RwLock" && names.name(READ_GUARD) == "RwLockReadGuard" && names.name(WRITE_GUARD) == "RwLockWriteGuard")
     assert(names.name(SECOND_CLASS) == "second_class" && names.name(EQ) == "Eq" && names.name(COPY) == "Copy" && names.name(DROP) == "Drop")
-    assert(names.name(COPYABLE) == "Copyable" && names.name(COPY_METHOD) == "copy" && names.name(SIMD_ELEM) == "SimdElem")
+    assert(names.name(CLONE) == "Clone" && names.name(CLONE_METHOD) == "clone" && names.name(SIMD_ELEM) == "SimdElem")
     assert(names.name(ORD) == "Ord" && names.name(DEBUG) == "Debug" && names.name(REM) == "Rem" && names.name(NOT) == "Not" && names.name(NEG) == "Neg")
     assert(names.name(UNSAFE_CELL) == "UnsafeCell" && names.name(REGION_REF) == "region_ref" && names.name(LENT) == "__Lent")
     assert(names.name(OPTION) == "Option" && names.name(LIST) == "List" && names.name(ABORT) == "abort" && names.name(ARGS) == "args")
@@ -671,7 +672,7 @@ fn test_names() {
     assert(names.name(PUSH_STR) == "push_str" && names.name(HASH_METHOD) == "hash" && names.name(VARIANT_OF) == "__variant_of")
     assert(names.name(TO_STRING) == "to_string" && names.name(LINE_END) == "__line_end" && names.name(FMT_PAD) == "__fmt_pad_in_place" && names.name(SPLIT) == "Split")
     assert(names.name(MEMORY_ALLOC) == "__alloc" && names.name(MEMORY_DEALLOC) == "__dealloc")
-    assert(names.name(RC) == "Rc" && names.name(PUSH_HANDLE) == "__push_handle" && names.name(REGION_RESET) == "__reset" && names.name(CHUNKS_MUT) == "chunks_mut" && names.name(COLLECT_ARGS) == "__collect_args" && names.name(GET_MUT) == "get_mut" && names.name(SPAWN) == "spawn" && names.name(ALLOC) == "alloc")
+    assert(names.name(RC) == "Rc" && names.name(PUSH_HANDLE) == "__push_handle" && names.name(REGION_RESET) == "__reset" && names.name(CHUNKS_MUT) == "chunks_mut" && names.name(COPYABLE) == "Copyable" && names.name(GET_MUT) == "get_mut" && names.name(SPAWN) == "spawn" && names.name(ALLOC) == "alloc")
     assert(names.name(SPLAT) == "splat" && names.name(TO_BITMASK) == "to_bitmask" && names.name(SORT_BY_KEY) == "sort_by_key" && names.name(SOA_GATHER_COL) == "__soa_gather_col" && names.name(USES_CANCEL) == "__uses_cancel" && names.name(PAR_FOR) == "__par_for" && names.name(CELL_GIVE) == "__cell_give" && names.name(MEM_DEALLOC) == "__mem_dealloc" && names.name(OWNS_MEMORY) == "owns_memory" && names.name(MEM_DROP_IN_PLACE) == "__mem_drop_in_place" && names.name(SLICE_FROM_PARTS) == "__slice_from_parts" && names.name(SLICE_MUT_FROM_PARTS) == "__slice_mut_from_parts" && names.name(LIST_INTO_ITER) == "ListIntoIter" && names.name(THREAD_BLOCKS) == "__thread_blocks")
     let text = "a abcdefghijklmnop abcdefghijklmnopq abcdefghijklmnopr abcdefghijklmnopqrstuvwxyz0123456789_ABCDEFG a"
     var at = 0usize

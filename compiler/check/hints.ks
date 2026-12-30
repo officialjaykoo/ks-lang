@@ -23,7 +23,7 @@ use parse.tree.PIECE
 use parse.tree.Part
 use parse.tree.NONE
 
-@derive(Copyable)
+@derive(Clone)
 pub type Hint {
     // The number of the module.
     pub module: usize,
@@ -44,7 +44,7 @@ comptime let KNOWN: Array[(Str, Str, Does), 36] = [
     ("List", "push", Does.Grows), ("List", "extend_from_slice", Does.Grows), ("String", "push_str", Does.Grows), ("String", "push", Does.Grows), ("Bytes", "push", Does.Grows),
     ("List", "insert", Does.InsertsAt), ("List", "remove", Does.RemovesAt), ("List", "len", Does.Len), ("Slice", "len", Does.Len),
     ("Map", "get", Does.Gets), ("Map", "has_key", Does.Gets), ("Map", "get_str", Does.Gets), ("Map", "has_key_str", Does.Gets), ("Map", "remove", Does.Looks), ("Set", "contains", Does.Looks), ("Set", "remove", Does.Looks), ("Map", "insert", Does.Puts),
-    ("Str", "to_string", Does.Copies), ("String", "to_string", Does.Copies), ("Copyable", "copy", Does.Copies), ("String", "from_str", Does.Copies), ("String", "as_str", Does.Views),
+    ("Str", "to_string", Does.Copies), ("String", "to_string", Does.Copies), ("Clone", "clone", Does.Copies), ("String", "from_str", Does.Copies), ("String", "as_str", Does.Views),
     ("Io", "print", Does.Prints), ("Io", "println", Does.Prints), ("Io", "eprint", Does.Prints), ("Io", "eprintln", Does.Prints),
     ("Io", "read_line", Does.ReadsLine), ("BlockingIo", "read_line", Does.ReadsLine), ("List", "sort_by", Does.Sorts), ("SliceMut", "sort_by", Does.Sorts),
 ]
@@ -187,7 +187,7 @@ impl Finder {
                 _ => {}
             }
         }
-        for call in self.calls.copy().into_iter() { self.check_call(h, body, f, place, all, call) }
+        for call in self.calls.clone().into_iter() { self.check_call(h, body, f, place, all, call) }
         for kernel in body.kernels {
             self.loops.clear()
             let id = kernel.root()
@@ -351,7 +351,7 @@ impl Finder {
         if local == NONE { return }
         let start = self.declared[checked local.to_usize()]
         // The first loop behind it, in the same block, without a use before it.
-        for of in self.loops.copy().into_iter() {
+        for of in self.loops.clone().into_iter() {
             if of.id == NONE || body.node(of.id).op != Op.For { continue }
             let (whole, block) = (range(body, of.id), body.node(of.id).a)
             if whole.first < start.last || self.has_block_between(body, start, whole) { continue }
@@ -486,7 +486,7 @@ impl Finder {
         let given = args(body, call.id)
         if !is_dropped(body, call.id) { return }
         let (map, key, value) = (given[checked 0], self.key_of(h, body, given[checked 1]), range(body, given[checked 2]))
-        for other in self.calls.copy().into_iter() {
+        for other in self.calls.clone().into_iter() {
             if other.does != Does.Gets || root(body, args(body, other.id)[checked 0]) == NONE { continue }
             if !self.is_same(f, place, all, body, args(body, other.id)[checked 0], map) || text(f, place, all, body, self.key_of(h, body, args(body, other.id)[checked 1])) != text(f, place, all, body, key) { continue }
             var whole = call.at

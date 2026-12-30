@@ -333,7 +333,7 @@ impl Summaries {
             }
         }
         // Where the calls of each unit end, and those of what is behind them.
-        var calls = w.f.calls.copy()
+        var calls = w.f.calls.clone()
         var ends = List[usize].with_capacity(count + 3)
         for of in w.f.ends { ends.push(of.calls) }
         for number in 0..3u32 {
@@ -355,7 +355,7 @@ impl Summaries {
             }
         }
         w.traded.clear()
-        for (unit, param, callee, number) in w.f.asks.copy().into_iter() { if self.does(callee, number, TRADES) { w.trade_twice(p, self, unit, param) } }
+        for (unit, param, callee, number) in w.f.asks.clone().into_iter() { if self.does(callee, number, TRADES) { w.trade_twice(p, self, unit, param) } }
     }
 
     // The number of the unit of a function, or `NONE` if it is one of another language.
@@ -967,7 +967,7 @@ impl Walk {
         self.read(l, u, value)
         if form.kind_of(value) == form.CONST { return }
         var place = form.number_of(value)
-        for of in self.captured.copy().into_iter() { if l.place(u, place).path == 0 && of.0 == l.place(u, place).local && of.1 != NONE { place = of.1 } }
+        for of in self.captured.clone().into_iter() { if l.place(u, place).path == 0 && of.0 == l.place(u, place).local && of.1 != NONE { place = of.1 } }
         let ty = l.ty(u, l.place(u, place).ty)
         // One that the loop only reads.
         if p.kind(l.ty(u, l.place(u, form.number_of(value)).ty)) == Kind.LetPlace { return }

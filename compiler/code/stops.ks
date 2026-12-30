@@ -205,7 +205,7 @@ impl Stops {
         let (first, last) = if node == NONE { (at.decl.first, at.decl.last) } else { (w.p.nodes_of(u.body, u.inner).node(node).first, w.p.nodes_of(u.body, u.inner).node(node).last) }
         let start = w.s.file(at.which).span(at.part, first, last, w.all).start
         let (line, column) = self.line_of(module, start)
-        (w.s.program.modules[checked module].path.copy(), line, column)
+        (w.s.program.modules[checked module].path.clone(), line, column)
     }
 
     // The line and the column of a byte of a file, both from 1.

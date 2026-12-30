@@ -70,7 +70,7 @@ fn arguments_of_one_call() {
             name: "`&xs` and a named view of xs",
             code: "E0010",
             reject: "var xs = list()\nlet s = xs[0usize..2usize]\nmix(&xs, s)",
-            accept: "var xs = list()\nlet c = xs.copy()\nlet s = c[0usize..2usize]\nmix(&xs, s)",
+            accept: "var xs = list()\nlet c = xs.clone()\nlet s = c[0usize..2usize]\nmix(&xs, s)",
         },
         Pair {
             name: "a later argument changes what an earlier one views",
@@ -94,7 +94,7 @@ fn arguments_of_one_call() {
             name: "a list extended from itself",
             code: "E0010",
             reject: "var xs = list()\nxs.extend_from_slice(xs.as_slice())",
-            accept: "var xs = list()\nlet c = xs.copy()\nxs.extend_from_slice(c.as_slice())",
+            accept: "var xs = list()\nlet c = xs.clone()\nxs.extend_from_slice(c.as_slice())",
         },
         Pair {
             name: "a list extended from a named view of itself",
@@ -290,7 +290,7 @@ fn exclusive_views() {
             name: "a view and its source",
             code: "E0041",
             reject: "fn mutread(a: SliceMut[i64], b: Slice[i64]) { a[0usize] = b[0usize] }\nfn main() {\nvar xs = list()\nlet m = xs.as_slice_mut()\nmutread(m, xs[0usize..2usize])\n}",
-            accept: "fn mutread(a: SliceMut[i64], b: Slice[i64]) { a[0usize] = b[0usize] }\nfn main() {\nvar xs = list()\nlet c = xs.copy()\nlet m = xs.as_slice_mut()\nmutread(m, c[0usize..2usize])\n}",
+            accept: "fn mutread(a: SliceMut[i64], b: Slice[i64]) { a[0usize] = b[0usize] }\nfn main() {\nvar xs = list()\nlet c = xs.clone()\nlet m = xs.as_slice_mut()\nmutread(m, c[0usize..2usize])\n}",
         },
         Pair {
             name: "a copied region slice",
@@ -428,7 +428,7 @@ fn moves_inside_one_call() {
             name: "view of a moved argument",
             code: "E0011",
             reject: "fn two(move t: String, s: Str) {}\nfn main() {\n    let t = text()\n    two(move t, t.as_str())\n}",
-            accept: "fn two(move t: String, s: Str) {}\nfn main() {\n    let t = text()\n    let c = t.copy()\n    two(move t, c.as_str())\n}",
+            accept: "fn two(move t: String, s: Str) {}\nfn main() {\n    let t = text()\n    let c = t.clone()\n    two(move t, c.as_str())\n}",
         },
         Pair {
             name: "read of a moved argument",

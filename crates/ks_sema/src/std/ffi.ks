@@ -22,9 +22,9 @@ impl CString {
     }
 }
 
-impl Copyable for CString {
-    fn copy(self) -> CString {
-        CString(buf: self.buf.copy())
+impl Clone for CString {
+    fn clone(self) -> CString {
+        CString(buf: self.buf.clone())
     }
 }
 

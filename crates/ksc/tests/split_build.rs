@@ -53,7 +53,7 @@ pub type Noisy { pub name: String, pub log: Arc[Mutex[List[String]]] }
 impl Drop for Noisy {
     fn drop(inout self) {
         var g = self.log.get().lock()
-        g.value_mut().push(self.name.copy())
+        g.value_mut().push(self.name.clone())
     }
 }
 
@@ -70,7 +70,7 @@ pub fn count_words(text: Str) -> Map[String, i64] {
 }
 
 pub fn sorted(xs: List[i64]) -> List[i64] {
-    var ys = xs.copy()
+    var ys = xs.clone()
     ys.sort_by(fn(a, b) => b < a)
     ys
 }
@@ -111,7 +111,7 @@ fn main() {
     let first = shapes.noisy("first", log)
     let counts = shapes.count_words("a b a c b a")
     var keys: List[(String, i64)] = List.new()
-    for (k, v) in counts.iter() { keys.push((k.copy(), v)) }
+    for (k, v) in counts.iter() { keys.push((k.clone(), v)) }
     keys.sort_by_key(fn(p) => p.1)
     for p in keys.iter() { io.println(f"{p.0} {p.1}") }
     io.println(f"{work.total(5000)}")
@@ -121,7 +121,7 @@ fn main() {
     }
     let dropped = {
         let names = log.get().lock()
-        names.value().copy()
+        names.value().clone()
     }
     for name in dropped.iter() { io.println(f"dropped {name}") }
     io.println(f"{first.name}")

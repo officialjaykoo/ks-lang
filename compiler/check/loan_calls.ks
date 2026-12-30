@@ -90,7 +90,7 @@ impl Loans {
                 let ty = body.locals[checked (c.param + i).to_usize()].ty
                 // A scope only holds what its tasks captured, not what the closure itself does.
                 let held = if loans.runs_tasks(h, s, ty) { List[Held].new() } else { self.lent_by(&h, s, &a, &v, args[..], NONE, ty, false, v.is_exclusive(&h, s, ty)) }
-                params.push(ForParam(alias: if reachable.is_empty() { Alias.No } else { Alias.Element }, to: reachable.copy(), held: move held))
+                params.push(ForParam(alias: if reachable.is_empty() { Alias.No } else { Alias.Element }, to: reachable.clone(), held: move held))
             }
             if !self.run_often(&h, s, body, &a, &v, closure, params, &result) { return false }
         }
@@ -166,7 +166,7 @@ impl Loans {
             // What a closure captured may point at something without a name here.
             let path = if arg.lend != NONE { arg.lend } else { arg.place }
             if self.alone != NONE && path != NONE {
-                var kept = stored.copy()
+                var kept = stored.clone()
                 let alone = self.alone
                 kept.retain(fn(held) => self.param_of(a, held.loan, alone) != NONE)
                 self.store_into(&a, path, kept[..])
@@ -273,7 +273,7 @@ impl Loans {
             var (changed, exclusive) = (List[Loan].new(), List[Target].new())
             for held in self.reachable(a, arg.val).into_iter() {
                 let loan = self.of(held.loan)
-                if loan.kind & loans.CHANGES != 0 { changed.push(loan.copy()) }
+                if loan.kind & loans.CHANGES != 0 { changed.push(loan.clone()) }
                 if loan.kind == loans.EXCLUSIVE { exclusive.push(Target(place: loan.path, weak: false, ended: NONE)) }
             }
             // `&g.value_mut()`: a closure that captured `g` still gets to what the hidden local points at.

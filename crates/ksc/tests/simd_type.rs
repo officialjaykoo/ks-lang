@@ -255,8 +255,8 @@ fn apply_v(f: fn(Simd[f64, 4]) -> Simd[f64, 4], x: Simd[f64, 4]) -> Simd[f64, 4]
     f(x)
 }
 
-fn dup_copy[T: Copyable](x: T) -> T {
-    x.copy()
+fn dup_copy[T: Clone](x: T) -> T {
+    x.clone()
 }
 
 @cold
@@ -316,10 +316,10 @@ fn main() {
     assert(res.get(2) == 13.0)
     assert(res.get(3) == 14.0)
 
-    // 6. Copyable trait & generic monomorphization with distinct (T, N)
+    // 6. Clone trait & generic monomorphization with distinct (T, N)
     let vc = dup_copy(v)
     assert(vc.sum() == -2.0)
-    let n = env.args().len()
+    let n = BlockingIo.new().args().len()
     let nf = n.to_f64()
     let d_f64 = double_vec(v + Simd[f64, 4].splat(nf))
     assert(d_f64.sum() == 2.0 * (-2.0 + 4.0 * nf))
@@ -464,7 +464,7 @@ fn u8x32_cmp_mask(a: Simd[u8, 32], b: Simd[u8, 32]) -> u64 {
 }
 
 fn main() {
-    let n = env.args().len()
+    let n = BlockingIo.new().args().len()
     let nf = n.to_f64()
     let fa = Simd[f64, 4].from(nf, nf + 1.0, nf + 2.0, nf + 3.0)
     let fb = Simd[f64, 4].from(nf + 1.0, nf + 2.0, nf + 3.0, nf + 4.0)
@@ -563,7 +563,7 @@ fn load_proven(xs: List[f64], i: usize) -> Simd[f64, 4] {
 }
 
 fn main() {
-    let n = env.args().len()
+    let n = BlockingIo.new().args().len()
     var xs = List[f64].filled(n + 5, 2.0)
     store_at(&xs, n, load_at(xs, n) + load_proven(xs, n))
     assert(xs[checked n + 1] == 4.0)
@@ -781,7 +781,7 @@ fn in_order(xs: Slice[f64]) -> (f64, f64) {
 fn main() {
     let io = BlockingIo.new()
     // Not constants: the compiler must not know them.
-    let one = env.args().len().to_f64()
+    let one = BlockingIo.new().args().len().to_f64()
     let nan = (one - one) / (one - one)
     var xs = List[f64].new()
     xs.push(nan)

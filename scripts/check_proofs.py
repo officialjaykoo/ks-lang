@@ -361,7 +361,7 @@ class Gen:
         if k < 0.63 and env['own'] and not env['fixed']:
             xs = r.choice(env['own'])
             if self.tuple and r.random() < 0.3:
-                return [pad + r.choice(['swap(&p.0, &p.1)', 'p = (List[i64].filled(b % 6usize, 1), ys.copy())', 'p.1 = p.0.copy()', 'shrink(&p.1)', 'halve(&p)'])]
+                return [pad + r.choice(['swap(&p.0, &p.1)', 'p = (List[i64].filled(b % 6usize, 1), ys.clone())', 'p.1 = p.0.clone()', 'shrink(&p.1)', 'halve(&p)'])]
             what = r.choice([f'{xs}.push(1)', f'{xs}.push(1)', f'let _ = {xs}.pop()', f'{xs}.clear()', f'{xs}.truncate({self.num(env, 1)})'])
             return [pad + what]
         if k < 0.67 and not env['loop'] and not env['par']:
@@ -504,7 +504,7 @@ class Gen:
     def text(self):
         head = f'fn {self.name}(inout xs: List[i64], ys: List[i64], tx: Str, a: usize, b: usize, c0: usize, k: i64) -> i64 {{'
         return [(head, None), ('    var c = c0', None), ('    var s = 0', None), ('    var fuel = 60usize', None), ('    var sg = tx.to_string()', None)] \
-            + ([('    var p = (xs.copy(), ys.copy())', None)] if self.tuple else []) \
+            + ([('    var p = (xs.clone(), ys.clone())', None)] if self.tuple else []) \
             + self.lines(self.body, []) + [('    s + sg.byte_len().wrapping_to_i64()', None), ('}', None)]
 
 

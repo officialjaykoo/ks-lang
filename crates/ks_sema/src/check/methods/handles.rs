@@ -117,10 +117,10 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                         (RcAccessKind::GetMut { is_unique_fn, option_enum_id }, Ty::Enum(option_enum_id))
                     }
                     _ => {
-                        let copyable = self.mono.lang_key(LangItem::Copyable);
-                        if !self.mono.implements_trait(&copyable, &inner_ty) {
+                        let clone = self.mono.lang_key(LangItem::Clone);
+                        if !self.mono.implements_trait(&clone, &inner_ty) {
                             let inner = self.show(&inner_ty);
-                            return Err(err(format!("type `{inner}` does not implement trait `Copyable` (required by `{of}.make_mut`)"), span));
+                            return Err(err(format!("type `{inner}` does not implement trait `Clone` (required by `{of}.make_mut`)"), span));
                         }
                         (RcAccessKind::MakeMut { make_unique_fn: self.method_inside(recv_ty, &inner_ty, "__make_unique", span)? }, ret)
                     }

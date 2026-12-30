@@ -64,8 +64,8 @@
     fn drop(inout self)
 }
 
-@lang(Copyable) pub trait Copyable {
-    fn copy(self) -> Self
+@lang(Clone) pub trait Clone {
+    fn clone(self) -> Self
 }
 
 pub trait Hash {

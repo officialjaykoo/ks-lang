@@ -4,7 +4,7 @@
 
 - Your own type works in a `for` if it implements `Iter`: [traits](traits.md) has one.
 - An iterator over something it does not own (`xs.iter()`, `s.lines()`) cannot be stored in a `type` or returned.
-- Elements that own memory are lent, never copied: `xs.iter()` of a `List[String]` shows each `String` to the closure. `collect()` needs its own elements: `.map(fn(x) => x.copy())`.
+- Elements that own memory are lent, never copied: `xs.iter()` of a `List[String]` shows each `String` to the closure. `collect()` needs its own elements: `.map(fn(x) => x.clone())`.
 - `xs.into_iter()` gives the elements away.
 - Without a loop: `var parts = line.split(" ")`, then `parts.next()` is an `Option`.
 
@@ -53,7 +53,7 @@ fn test_lent_elements() {
     names.push("grace".to_string())
 
     assert(names.iter().map(fn(s) => s.byte_len()).sum() == 8usize)
-    let long: List[String] = names.iter().filter(fn(s) => s.byte_len() > 3usize).map(fn(s) => s.copy()).collect()
+    let long: List[String] = names.iter().filter(fn(s) => s.byte_len() > 3usize).map(fn(s) => s.clone()).collect()
     assert(long.len() > 0)
     assert(long[0usize].as_str() == "grace")
 }

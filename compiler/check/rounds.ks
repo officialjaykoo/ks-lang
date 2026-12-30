@@ -58,7 +58,7 @@ impl Crew {
 
     fn made_by(self, worker: usize) -> List[(u32, u32)] {
         match self.workers[checked worker] {
-            Some(w) => w.made.copy(),
+            Some(w) => w.made.clone(),
             None => List.new(),
         }
     }

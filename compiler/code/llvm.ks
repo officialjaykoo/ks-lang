@@ -183,7 +183,7 @@ impl Machine {
             if !wrong.is_null() { return Err(take(wrong)) }
             let done = io.now()
             let remarks = match first {
-                Some(before) => Some(Remarks(before: before, after: Module.of(module, job.looks_at), said: said.copy())),
+                Some(before) => Some(Remarks(before: before, after: Module.of(module, job.looks_at), said: said.clone())),
                 None => None,
             }
             // Writing the object changes the module.

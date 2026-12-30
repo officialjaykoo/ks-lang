@@ -149,7 +149,7 @@ fn test_impl_methods_and_moves() {
     assert(p.sum() == 14)
 
     // Explicit copy keeps p alive
-    let copied_sum = take_point(p.copy())
+    let copied_sum = take_point(p.clone())
     assert(copied_sum == 14)
     assert(p.sum() == 14)
 

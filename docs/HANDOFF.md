@@ -69,9 +69,7 @@ What stands in the way, from reading the code. Nothing of it was tried.
 1. *Proposal* in SPEC §10, built and never confirmed: printing an f-string longer than 1024 bytes writes it in parts. Only the size is open.
 2. Does the 3% gate of stages 4 and 5 count at 1 thread only, as the Stage 3 verdict did, or at 6 threads too? `docs/BENCH.md` does not say. *Proposal:* the verdict is taken at 1 thread; 6 threads are reported, and a drop there is looked into only if an interleaved A/B confirms it.
 3. *Proposal:* `requires` accepts `s.byte_len()` of a `Str` or `String`. The prover could use it as it is. Both compilers reject it (E0047), although the help of E0046 can suggest to "let this function require it".
-4. SPEC §5 says that a feature has one name, and §4 that there is no `Clone`. Std has `clone()` and `copy()` on `Rc` and `Arc`, which do the same, and `clone()` on `Sender` and `Receiver`. Which one is right, SPEC or std?
-5. SPEC §5 says that what allocates has no noun as its name. `io.args()` and `env.args()` give a new `List[String]`, and are two names for one thing. An exception, or another name?
-6. SPEC §5 allows nine abbreviations. Std also has `iter`, `args`, `recv`, `addr`, `rev`, `div`, `rem`, `sqrt` and others. A longer list, or other names?
+4. SPEC §5 allows nine abbreviations. Std also has `iter`, `args`, `recv`, `addr`, `rev`, `div`, `rem`, `sqrt` and others. A longer list, or other names?
 
 A possible later addition, no question: a `Task[()]` for `let t = g.start(..)` of a closure without a result, which returns `()` now.
 
@@ -85,7 +83,7 @@ A possible later addition, no question: a `Task[()]` for `let t = g.start(..)` o
 - `BlockingIo` cannot interrupt a network call that has begun: a canceled task goes on until the other side answers.
 - In a program that cancels, a thread that waits for a task with `BlockingIo` does not help with other tasks of the group. That can be slower than without a cancel; not measured.
 - Nobody can cancel a group from inside one of its tasks, and a body that waits for its tasks one after the other sees an error only when it gets to that task. `g.wait_next(io)` is planned for that.
-- The prover forgets the length of a `String` at `push`, `push_str` and `truncate`, and knows nothing of the results of `find`, `trim` and `char_indices` or of the length of `s.copy()`. Nor does it follow an `i64` in a tuple.
+- The prover forgets the length of a `String` at `push`, `push_str` and `truncate`, and knows nothing of the results of `find`, `trim` and `char_indices` or of the length of `s.clone()`. Nor does it follow an `i64` in a tuple.
 
 **The compiler and its tools**
 - `bench/mir/rust`, the helper that compares MIR with the Rust compiler, does not compile since `3b26516`. So most commands of `bench/mir/run.py` do not work. `bench/code/run.py` does not need it, but for the list of benchmarks in that script.

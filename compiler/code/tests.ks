@@ -42,7 +42,7 @@ pub type Check {
 }
 
 // The numbers of an input: integers as they are, and the bits of an `f64` for the others.
-@derive(Copyable)
+@derive(Clone)
 pub type Input {
     is_list: bool,
     numbers: List[u128],
@@ -159,7 +159,7 @@ impl Check {
     // One of the inputs for each parameter, by their numbers in `all`. Not if there is such a case.
     fn add_case(inout self, w: Whole, all: List[List[Input]], choice: List[usize], inout seen: Set[String]) {
         var case = List[Input].new()
-        for (i, number) in choice.iter().enumerate() { case.push(all[checked i][checked number].copy()) }
+        for (i, number) in choice.iter().enumerate() { case.push(all[checked i][checked number].clone()) }
         if seen.insert(self.show_inputs(w, case)) { self.cases.push(move case) }
     }
 

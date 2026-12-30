@@ -20,7 +20,7 @@ pub comptime let ARRAY: u32 = 0x8000_0022
 // And the number of its parts.
 comptime let TUPLE: u32 = 0x8000_0100
 
-// Up to this number of parts, a tuple has the traits of `@derive` from `Eq` to `Copyable`, if its parts have them.
+// Up to this number of parts, a tuple has the traits of `@derive` from `Eq` to `Clone`, if its parts have them.
 comptime let MOST_PARTS: u32 = 12
 
 // The head of a type, or `NONE` if no impl can be for it.
@@ -55,7 +55,7 @@ type Link {
     next: u32,
 }
 
-@derive(Copyable)
+@derive(Clone)
 pub type Impls {
     // By trait and head: the row of the impl, or of the type if it derives the trait.
     of_traits: Map[u64, u32],

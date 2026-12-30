@@ -54,7 +54,7 @@ fn first_above(xs: Slice[i32], top: i32) -> Option[usize] {
 @test
 fn test_first() {
     let a = List[u8].filled(100, 7u8)
-    var b = a.copy()
+    var b = a.clone()
     assert(common(a[..], b[..]) == 100)
     b[checked 40] = 8u8
     assert(common(a[..], b[..]) == 40 && common(a[..], b[checked ..39]) == 39)

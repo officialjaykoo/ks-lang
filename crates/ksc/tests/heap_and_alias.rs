@@ -167,7 +167,7 @@ fn test_box_and_recursive_enum() {
     b.set(100)
     assert(b.get() == 100)
 
-    let b2 = b.copy()
+    let b2 = b.clone()
     b.set(200)
     assert(b.get() == 200)
     assert(b2.get() == 100)
@@ -193,7 +193,7 @@ fn test_list_and_slices() {
     assert(xs.get(99usize).is_none())
 
     // Deep copy independence
-    var ys = xs.copy()
+    var ys = xs.clone()
     ys.set(checked 0usize, 999)
     assert(xs[0usize] == 0)
     assert(ys[0usize] == 999)
@@ -269,7 +269,7 @@ fn test_string_str_and_bytes() {
     assert(String.from_str("ab").repeated(3usize).as_str() == "ababab")
 
     // Bytes & UTF-8 validation
-    let valid_bytes = s.copy().into_bytes()
+    let valid_bytes = s.clone().into_bytes()
     assert(valid_bytes.len() == 8usize)
     let ok_s = String.try_from_utf8(move valid_bytes)
     assert(ok_s.is_ok())
@@ -312,7 +312,7 @@ fn test_map_and_set() {
     v1.push(1)
     v1.push(2)
     let _ = sm.insert(String.from_str("alpha"), move v1)
-    let sm2 = sm.copy()
+    let sm2 = sm.clone()
     assert(sm2.get(String.from_str("alpha")).unwrap().len() == 2usize)
 
     // Set[String]
@@ -395,7 +395,7 @@ impl Drop for Res {
     let err2 = ks_sema::check_module(&ks_syntax::parse(src2).unwrap()).unwrap_err();
     assert_eq!(err2.code, "E0017", "unexpected: {:?}", err2);
 
-    // Calling .copy() on a Drop type that does not implement Copyable
+    // Calling .clone() on a Drop type that does not implement Clone
     let src3 = r#"
 type NoCopy { id: i64 }
 impl Drop for NoCopy {
@@ -403,7 +403,7 @@ impl Drop for NoCopy {
 }
 fn main() {
     let a = NoCopy(id: 1)
-    let _ = a.copy()
+    let _ = a.clone()
 }
 "#;
     let err3 = ks_sema::check_module(&ks_syntax::parse(src3).unwrap()).unwrap_err();
@@ -673,7 +673,7 @@ fn main() {
     v0.push(7u32)
     rows.push(Row(weight: 100u64, vals: move v0))
 
-    let depth = env.args().len().wrapping_to_i64()
+    let depth = BlockingIo.new().args().len().wrapping_to_i64()
     let total = sum_nested(buckets, rows, depth)
     assert(total == 172u64)
 }
@@ -786,14 +786,14 @@ fn raw_axpy(y: *f64, x: *f64, n: usize, a: f64) {
 }
 
 fn main() {
-    let n = 64usize + env.args().len()
+    let n = 64usize + BlockingIo.new().args().len()
     var y = List[f64].with_capacity(n)
     var x = List[f64].with_capacity(n)
     for i in 0usize..n {
         y.push(i.to_f64())
         x.push(2.0)
     }
-    let depth = env.args().len().wrapping_to_i64()
+    let depth = BlockingIo.new().args().len().wrapping_to_i64()
     let r1 = axpy_lists(&y, x, 3.0, depth)
     var ys = y.as_slice_mut()
     let xs = x.as_slice()
@@ -941,7 +941,7 @@ fn step_cell(inout c: Cell, dt: f64, depth: i64) -> f64 {
 }
 
 fn main() {
-    let n = 32usize + env.args().len()
+    let n = 32usize + BlockingIo.new().args().len()
     var x = List[f64].with_capacity(n)
     var y = List[f64].with_capacity(n)
     var vx = List[f64].with_capacity(n)
@@ -957,7 +957,7 @@ fn main() {
         ay.push(-0.5)
     }
     var cell = Cell(x: move x, y: move y, vx: move vx, vy: move vy, ax: move ax, ay: move ay)
-    let depth = env.args().len().wrapping_to_i64()
+    let depth = BlockingIo.new().args().len().wrapping_to_i64()
     let out = step_cell(&cell, 0.1, depth)
     assert(out > 0.0)
 }

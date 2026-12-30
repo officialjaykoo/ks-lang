@@ -119,26 +119,26 @@ fn ksc_test_derive_structs_and_enums() {
     std::fs::write(
         &ks_file,
         r#"
-@derive(Eq, Ord, Hash, Show, Debug, Copyable)
+@derive(Eq, Ord, Hash, Show, Debug, Clone)
 type User {
     id: i64,
     name: String,
 }
 
-@derive(Eq, Ord, Hash, Show, Debug, Copyable)
+@derive(Eq, Ord, Hash, Show, Debug, Clone)
 type Pair[A, B] {
     first: A,
     second: B,
 }
 
-@derive(Eq, Ord, Hash, Show, Debug, Copyable)
+@derive(Eq, Ord, Hash, Show, Debug, Clone)
 enum Event {
     Quit,
     Click(i64, i64),
     Message(String),
 }
 
-@derive(Eq, Show, Debug, Copyable)
+@derive(Eq, Show, Debug, Clone)
 enum Maybe[T] {
     Empty,
     Full(T),
@@ -147,7 +147,7 @@ enum Maybe[T] {
 @test
 fn test_derive_struct_with_heap_fields() {
     let u1 = User(id: 1, name: String.from_str("Alice"))
-    let u2 = u1.copy()
+    let u2 = u1.clone()
     let u3 = User(id: 2, name: String.from_str("Bob"))
 
     assert(u1 == u2)
@@ -159,17 +159,17 @@ fn test_derive_struct_with_heap_fields() {
 
     // Derived Hash + Eq allows use as Map keys!
     var scores = Map[User, i64].new()
-    let _ = scores.insert(u1.copy(), 100)
-    let _ = scores.insert(u3.copy(), 200)
+    let _ = scores.insert(u1.clone(), 100)
+    let _ = scores.insert(u3.clone(), 200)
     assert(scores.get(u2).unwrap() == 100)
 
     // Derived Ord allows List.sort()!
     var users = List[User].new()
-    users.push(u3.copy())
-    users.push(u1.copy())
+    users.push(u3.clone())
+    users.push(u1.clone())
     users.sort()
-    let first_u = users[0usize].copy()
-    let second_u = users[1usize].copy()
+    let first_u = users[0usize].clone()
+    let second_u = users[1usize].clone()
     assert(first_u.id == 1)
     assert(second_u.id == 2)
 }
@@ -177,7 +177,7 @@ fn test_derive_struct_with_heap_fields() {
 @test
 fn test_derive_generic_struct_and_enum() {
     let p1 = Pair(first: 1, second: String.from_str("a"))
-    let p2 = p1.copy()
+    let p2 = p1.clone()
     assert(p1 == p2)
     assert(f"{p1}".to_string().as_str() == "Pair(first: 1, second: a)")
     assert(f"{p1:?}".to_string().as_str() == "Pair { first: 1, second: \"a\" }")
@@ -185,7 +185,7 @@ fn test_derive_generic_struct_and_enum() {
     let e1 = Event.Quit
     let e2 = Event.Click(10, 20)
     let e3 = Event.Message(String.from_str("hello"))
-    let e3_copy = e3.copy()
+    let e3_copy = e3.clone()
 
     assert(e1 == Event.Quit)
     assert(e1 != e2)
@@ -203,7 +203,7 @@ fn test_derive_generic_struct_and_enum() {
     assert(f"{e3:?}".to_string().as_str() == "Event.Message(\"hello\")")
 
     let m1: Maybe[String] = Maybe.Full(String.from_str("ok"))
-    let m2 = m1.copy()
+    let m2 = m1.clone()
     assert(m1 == m2)
     assert(f"{m1:?}".to_string().as_str() == "Maybe.Full(\"ok\")")
 }
@@ -224,7 +224,7 @@ fn test_derive_generic_struct_and_enum() {
 }
 
 #[test]
-fn ksc_run_env_args_and_io_args() {
+fn ksc_run_args() {
     let tmp = std::env::temp_dir().join("ks_stage2_args_test");
     std::fs::create_dir_all(&tmp).unwrap();
     let ks_file = tmp.join("args.ks");
@@ -233,14 +233,11 @@ fn ksc_run_env_args_and_io_args() {
         r#"
 fn main() {
     let io = BlockingIo.new()
-    let a1 = env.args()
-    let a2 = io.args()
-    assert(a1.len() == a2.len())
+    let a1 = io.args()
     assert(a1.len() == 4usize)
     assert(a1[1usize].as_str() == "hello")
     assert(a1[2usize].as_str() == "world")
     assert(a1[3usize].as_str() == "42")
-    assert(a2[1usize].as_str() == "hello")
     io.println(f"count={a1.len()} first={a1[1usize]}".to_string().as_str())
 }
 "#,
@@ -446,7 +443,7 @@ fn keys() {
     let k = (1, "b".to_string())
     let n = alloc_count()
     assert(m.get(k).unwrap() == 3)
-    assert(m.has_key(k) && k == k.copy())
+    assert(m.has_key(k) && k == k.clone())
     assert(alloc_count() == n + 1)
     var s = Set[(i64, i64)].new()
     assert(s.insert((1, 2)) && s.insert((2, 1)) && !s.insert((1, 2)))
@@ -459,7 +456,7 @@ fn keys() {
     xs.sort()
     assert(f"{xs:?}".to_string().as_str() == "[(1, \"y\"), (1, \"z\"), (2, \"x\")]")
     let names: Array[String, 2] = ["p".to_string(), "q".to_string()]
-    var two = names.copy()
+    var two = names.clone()
     two[0].push('!')
     assert(names < two && names != two && f"{two}".to_string().as_str() == "[p!, q]")
     var ys = List[(i64, i64)].new()
@@ -471,7 +468,7 @@ fn keys() {
     let one = (5,)
     assert(f"{one}".to_string().as_str() == "(5,)")
     let nested = ((1, 2), [3, 4])
-    assert(nested == nested && nested.hash() == nested.copy().hash())
+    assert(nested == nested && nested.hash() == nested.clone().hash())
 }
 "#,
     )

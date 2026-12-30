@@ -11,7 +11,8 @@ fn splitmix64(x_in: u64) -> u64 {
 }
 
 fn main() {
-    let args = env.args()
+    let io = BlockingIo.new()
+    let args = io.args()
     var num_nodes: usize = 50000usize
     var num_sources: usize = 8usize
     if args.len() >= 2usize {
@@ -157,6 +158,5 @@ fn main() {
         }
     }
 
-    let io = BlockingIo.new()
     io.println(f"visited={total_visited} dist_sum={total_dist_sum} levels={total_levels} checksum={total_weighted}".to_string().as_str())
 }

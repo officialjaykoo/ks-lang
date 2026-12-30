@@ -138,7 +138,7 @@ impl Checker {
     fn lane_call(self, h: Heads, f: File, c: Written, ty: u32) -> Result[LaneCall, Fail] {
         if h.has_param(ty) { return Err(Fail.Open) }
         let item = h.pool.item(ty)
-        Ok(LaneCall(c: c.copy(), at: self.node(f, c.id), ty: ty, of: item.a, len: h.pool.int_bits(h.pool.item(item.b)).wrapping_to_u32()))
+        Ok(LaneCall(c: c.clone(), at: self.node(f, c.id), ty: ty, of: item.a, len: h.pool.int_bits(h.pool.item(item.b)).wrapping_to_u32()))
     }
 
     fn lane_error(inout self, call: LaneCall, text: u32, at: tree.Node, found: u32) -> Fail {

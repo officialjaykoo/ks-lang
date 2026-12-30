@@ -83,7 +83,7 @@ fn dot_mv(a: Slice[f64], b: Slice[f64]) -> f64 {
 }
 
 fn main() {
-    let k = env.args().len()
+    let k = BlockingIo.new().args().len()
     var xs = List[f64].new()
     var ys = List[f64].new()
     for i in 0..35 {
@@ -360,7 +360,7 @@ fn heavy_mv(a: List[f64], inout vout: List[f64]) -> f64 {
 }
 
 fn main() {
-    let k = env.args().len()
+    let k = BlockingIo.new().args().len()
     var xs = List[f64].new()
     var vout = List[f64].new()
     for i in 0..64 {
@@ -500,7 +500,7 @@ fn mv_u8x32_mask(a: Simd[u8, 32], b: Simd[u8, 32]) -> Mask[u8, 32] {
 }
 
 fn main() {
-    let k = env.args().len().to_f64()
+    let k = BlockingIo.new().args().len().to_f64()
     let b0 = Big4(a: k + 1.0, b: k + 2.0, c: k + 3.0, d: k + 4.0)
     let b1 = mv_sret_and_agg(b0, 2.0)
     assert(b1.a == (k + 1.0) * 2.0)
@@ -592,7 +592,7 @@ fn mv_outer(n: i64) -> i64 {
 }
 
 fn main() {
-    let n = 9 + env.args().len().wrapping_to_i64()
+    let n = 9 + BlockingIo.new().args().len().wrapping_to_i64()
     let f = mv_fib(n)
     let o = mv_outer(n)
     assert(f == 55)

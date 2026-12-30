@@ -457,7 +457,7 @@ fn methods_of(inout h: Heads, s: Sources, all: Names) -> Map[String, u32] {
         // One without a trait has it before those of traits. Two impls can have it for different traits: then it names none.
         let of_trait = h.trait_of(s, row.owner) != tree.NONE
         if of_trait && inherent.has_key(name.as_str()) { continue }
-        if !of_trait { let _ = inherent.insert(name.copy(), 0) }
+        if !of_trait { let _ = inherent.insert(name.clone(), 0) }
         let id = if of_trait && found.has_key(name.as_str()) { tree.NONE } else { i.wrapping_to_u32() }
         let _ = found.insert(move name, id)
     }
@@ -489,7 +489,7 @@ enum Listed { Heads, Bodies, Accesses }
 
 fn lists_back(io: Io, what: Listed, pack: Str, list: Str) {
     var texts = Map[String, String].new()
-    for input in read_files(io, pack).unwrap().into_iter() { let _ = texts.insert(input.0.copy(), input.1.copy()) }
+    for input in read_files(io, pack).unwrap().into_iter() { let _ = texts.insert(input.0.clone(), input.1.clone()) }
     var all = Names.new()
     let std = load_std(io, &all)
     let none = loader.Program(modules: List.new(), errors: List.new())
@@ -522,12 +522,12 @@ fn lists_back(io: Io, what: Listed, pack: Str, list: Str) {
         buf.clear()
         buf.write_format(f"{line}\n")
         let path = line[checked 3..]
-        sources.program = loader.load(io, path, texts.get(path).unwrap().copy(), &reader.all)
+        sources.program = loader.load(io, path, texts.get(path).unwrap().clone(), &reader.all)
         reader.heads = Heads.new(decls.enter(sources.std, sources.program))
         let of_impls = coherence.check(&reader.heads, sources)
         let _ = signatures.check(&reader.heads, sources, of_impls)
         reader.start_program()
-        for (i, m) in sources.program.modules.iter().enumerate() { let _ = reader.modules.insert(m.name.copy(), i.wrapping_to_u32() + 1) }
+        for (i, m) in sources.program.modules.iter().enumerate() { let _ = reader.modules.insert(m.name.clone(), i.wrapping_to_u32() + 1) }
         if what != Listed.Heads {
             copies.check(&reader.heads, sources)
             reader.heads.check(sources, reader.all)
@@ -587,7 +587,7 @@ fn check_edits(io: Io, inputs: List[(String, String)]) {
     for input in inputs {
         let start = match input.0.find("|") {
             None => {
-                sources.program = loader.load(io, input.0.as_str(), input.1.copy(), &all)
+                sources.program = loader.load(io, input.0.as_str(), input.1.clone(), &all)
                 last = None
                 if sources.program.errors.is_empty() { last = Some(program.check_program(sources, all)) }
                 io.println(f"== {input.0}: {sources.program.errors.len()} errors in the files")
@@ -596,7 +596,7 @@ fn check_edits(io: Io, inputs: List[(String, String)]) {
             Some(at) => at,
         }
         var changed = Map[String, String].new()
-        let _ = changed.insert(input.0.as_str()[checked start + 1..].to_string(), input.1.copy())
+        let _ = changed.insert(input.0.as_str()[checked start + 1..].to_string(), input.1.clone())
         var before = loader.Program(modules: List.new(), errors: List.new())
         swap(&before, &sources.program)
         let t0 = io.now()
@@ -703,7 +703,7 @@ fn main() {
     for input in inputs {
         buf.clear()
         buf.write_format(f"== {input.0}\n")
-        sources.program = loader.load(io, input.0.as_str(), input.1.copy(), &all)
+        sources.program = loader.load(io, input.0.as_str(), input.1.clone(), &all)
         for e in sources.program.errors { push_error(e.path.as_str(), e.report, &buf) }
         if is_whole && sources.program.errors.is_empty() {
             var made = program.check_program(sources, all)

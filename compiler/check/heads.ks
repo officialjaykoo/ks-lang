@@ -314,25 +314,25 @@ impl Heads {
     // A copy for another thread, for the check of bodies. It has no errors yet.
     pub fn for_thread(self) -> Heads {
         Heads(
-            decls: self.decls.copy(),
-            pool: self.pool.copy(),
-            impls: self.impls.copy(),
-            traits: self.traits.copy(),
-            results: self.results.copy(),
-            facts: self.facts.copy(),
-            io_givers: self.io_givers.copy(),
-            lists: self.lists.copy(),
+            decls: self.decls.clone(),
+            pool: self.pool.clone(),
+            impls: self.impls.clone(),
+            traits: self.traits.clone(),
+            results: self.results.clone(),
+            facts: self.facts.clone(),
+            io_givers: self.io_givers.clone(),
+            lists: self.lists.clone(),
             errors: List.new(),
             first_by_bounds: 0,
             all_declared: self.all_declared,
-            member_lists: self.member_lists.copy(),
-            members: self.members.copy(),
-            member_names: self.member_names.copy(),
+            member_lists: self.member_lists.clone(),
+            members: self.members.clone(),
+            member_names: self.member_names.clone(),
             assocs: List.new(),
             fixes: List.new(),
-            unsure: self.unsure.copy(),
-            with_view: self.with_view.copy(),
-            said_lent: self.said_lent.copy(),
+            unsure: self.unsure.clone(),
+            with_view: self.with_view.clone(),
+            said_lent: self.said_lent.clone(),
             any: self.any,
             by: None,
             notes: false,
@@ -344,18 +344,18 @@ impl Heads {
             open_forms: self.open_forms,
             is_loose: self.is_loose,
             is_wrong_head: self.is_wrong_head,
-            c_names: self.c_names.copy(),
+            c_names: self.c_names.clone(),
             references: List.new(),
-            second_class: self.second_class.copy(),
-            sizes: self.sizes.copy(),
-            drops: self.drops.copy(),
-            copies: self.copies.copy(),
-            made_types: self.made_types.copy(),
-            made_enums: self.made_enums.copy(),
-            named: self.named.copy(),
+            second_class: self.second_class.clone(),
+            sizes: self.sizes.clone(),
+            drops: self.drops.clone(),
+            copies: self.copies.clone(),
+            made_types: self.made_types.clone(),
+            made_enums: self.made_enums.clone(),
+            named: self.named.clone(),
             is_naming: self.is_naming,
-            closures: self.closures.copy(),
-            code: self.code.copy(),
+            closures: self.closures.clone(),
+            code: self.code.clone(),
             tables: self.tables.copied(),
             early: self.early.for_thread(),
             deriving: self.deriving,
@@ -423,7 +423,7 @@ impl Heads {
                     State.Open => {
                         let _ = self.unsure.insert(row.name)
                         // Its impls may be wrong, and then nothing is said about bounds.
-                        if is_type(row.kind) { for name in names.EQ..names.COPYABLE + 1 { if self.derives(s, id, name) { self.all_declared = false } } }
+                        if is_type(row.kind) { for name in names.EQ..names.CLONE + 1 { if self.derives(s, id, name) { self.all_declared = false } } }
                     }
                     _ => {}
                 }
@@ -457,8 +457,8 @@ impl Heads {
             if !is_type(row.kind) || row.flags & decls.WRONG != 0 || !self.is_alone(s, id) { continue }
             let state = if self.is_whole(id) { self.state(id) } else { State.Open }
             if state != State.Wrong && state != State.Open { continue }
-            for name in names.EQ..names.COPYABLE + 1 {
-                if !self.derives(s, id, name) && (name != names.COPYABLE || !self.derives(s, id, names.COPY)) { continue }
+            for name in names.EQ..names.CLONE + 1 {
+                if !self.derives(s, id, name) && (name != names.CLONE || !self.derives(s, id, names.COPY)) { continue }
                 let of = self.decls.item(STD, name)
                 for member in of..of + 1 + self.spot(s, of).part.members {
                     let hidden = self.decls.rows[checked member.to_usize()].name
@@ -742,7 +742,7 @@ impl Heads {
             self.members.push(Member(name: node.a, number: i, first: first, count: fields, is_pub: is_pub))
             first += fields
         }
-        let _ = self.member_lists.insert(row, made.copy())
+        let _ = self.member_lists.insert(row, made.clone())
         made
     }
 

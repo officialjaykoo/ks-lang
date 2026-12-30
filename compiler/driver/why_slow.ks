@@ -134,7 +134,7 @@ fn called_and_caller(reason: Str) -> Option[(String, String)] {
     if !reason.starts_with("'") { return None }
     var parts = List[String].new()
     for part in reason.split("'") { parts.push(part.to_string()) }
-    for i in 3..parts.len() { if i % 2 == 1 && parts[checked i - 1].ends_with("into ") { return Some((parts[checked 1].copy(), parts[i].copy())) } }
+    for i in 3..parts.len() { if i % 2 == 1 && parts[checked i - 1].ends_with("into ") { return Some((parts[checked 1].clone(), parts[i].clone())) } }
     None
 }
 
@@ -185,7 +185,7 @@ type Answers {
 
 impl Answers {
     fn add(inout self, move key: String, at: Loc) {
-        self.all.update(move key, at.copy(), fn(known) => if known != at { remarks.NOWHERE } else { known })
+        self.all.update(move key, at.clone(), fn(known) => if known != at { remarks.NOWHERE } else { known })
     }
 
     fn get(self, key: String) -> Option[Loc] {
@@ -221,10 +221,10 @@ impl Finder {
             let head = w.head(unit)
             let name = w.shown_name(unit)
             let is_std = head.row == NONE || w.is_in_std(head.row)
-            if is_std || head.is_cold || head.is_never_inline { let _ = made.apart.insert(name.copy()) }
-            if head.is_cold { let _ = made.cold.insert(name.copy()) }
+            if is_std || head.is_cold || head.is_never_inline { let _ = made.apart.insert(name.clone()) }
+            if head.is_cold { let _ = made.cold.insert(name.clone()) }
             if is_std { continue }
-            let _ = made.own.insert(name.copy())
+            let _ = made.own.insert(name.clone())
             if w.unit(unit).inner != NONE { continue }
             let (file, first, last) = w.stops.range(w, unit)
             made.lines.push(Lines(file: file, first: first.wrapping_to_u32(), last: last.wrapping_to_u32(), name: name))
@@ -241,7 +241,7 @@ impl Finder {
                 least = of.last - of.first
             }
         }
-        if best < self.lines.len() { return self.lines[best].name.copy() }
+        if best < self.lines.len() { return self.lines[best].name.clone() }
         if file == "<prelude>" { "<std>".to_string() } else { "<unknown>".to_string() }
     }
 
@@ -256,7 +256,7 @@ impl Finder {
         names.push(callee.to_string())
         var parts = List[String].new()
         for part in callee.split("__") { if !part.is_empty() { parts.push(part.to_string()) } }
-        for part in parts { names.push(part.copy()) }
+        for part in parts { names.push(part.clone()) }
         for (i, line) in w.s.program.modules[checked file].file.src.lines().enumerate() {
             let number = i.wrapping_to_u32() + 1
             if number < first || number > last || line.trim_start().starts_with("fn ") || line.trim_start().starts_with("pub fn ") { continue }
@@ -280,7 +280,7 @@ impl Finder {
 
     fn add(inout self, m: Module, at: Loc, kind: Str, pass: Str, move reason: String, hint: Str) {
         if !self.known.insert(f"{at_text(at)} {kind} {reason}".to_string()) { return }
-        let file = m.files[checked at.file.to_usize()].copy()
+        let file = m.files[checked at.file.to_usize()].clone()
         let function = self.function_at(m, file.as_str(), at.line)
         self.found.push(Finding(file: file, line: at.line, column: at.column, function: function, kind: kind.to_string(), pass: pass.to_string(), reason: reason, hint: hint.to_string()))
     }
@@ -330,13 +330,13 @@ impl Finder {
                         Some((callee, caller)) => {
                             at = by_call.get(f"{caller} {callee}".to_string())
                             if at.is_none() { at = by_function.get(f"{caller} {inner}".to_string()) }
-                            if at.is_some() { function = caller.copy() } else {
+                            if at.is_some() { function = caller.clone() } else {
                                 for i in 0..self.lines.len() {
                                     if self.lines[i].name != caller { continue }
                                     match self.call_in(w, i, callee.as_str()) {
                                         Some((call_line, call_column)) => {
                                             at = Some(Loc(file: self.lines[i].file.wrapping_to_u32(), line: call_line, column: call_column))
-                                            function = caller.copy()
+                                            function = caller.clone()
                                         }
                                         None => {}
                                     }
@@ -350,7 +350,7 @@ impl Finder {
                 } else { at = by_place.get(inner) }
                 match at {
                     Some(place) => {
-                        file = m.files[checked place.file.to_usize()].copy()
+                        file = m.files[checked place.file.to_usize()].clone()
                         line = place.line
                         column = place.column
                     }
@@ -551,13 +551,13 @@ pub fn find(w: Whole, of: Remarks, mode: Mode) -> List[Finding] {
         }
     }
     var defined = Map[String, bool].new()
-    for function in of.after.functions { let _ = defined.insert(function.name.copy(), function.is_cold) }
+    for function in of.after.functions { let _ = defined.insert(function.name.clone(), function.is_cold) }
     for function in of.after.functions { finder.add_left(of.after, function, copies, defined) }
     finder.found.sort_by(fn(a, b) => is_before(a, b))
     var names = List[String].new()
-    for one in finder.found { if !names.iter().any(fn(name) => name == one.function) { names.push(one.function.copy()) } }
+    for one in finder.found { if !names.iter().any(fn(name) => name == one.function) { names.push(one.function.clone()) } }
     var made = List[Finding].new()
-    for name in names { for one in finder.found { if one.function == name { made.push(Finding(file: one.file.copy(), line: one.line, column: one.column, function: name.copy(), kind: one.kind.copy(), pass: one.pass.copy(), reason: one.reason.copy(), hint: one.hint.copy())) } } }
+    for name in names { for one in finder.found { if one.function == name { made.push(Finding(file: one.file.clone(), line: one.line, column: one.column, function: name.clone(), kind: one.kind.clone(), pass: one.pass.clone(), reason: one.reason.clone(), hint: one.hint.clone())) } } }
     made
 }
 
@@ -568,7 +568,7 @@ pub fn text(path: Str, findings: List[Finding]) -> String {
     for (i, of) in findings.iter().enumerate() {
         if i == 0 || of.function != function {
             made.write_format(f"[{of.function}]\n")
-            function = of.function.copy()
+            function = of.function.clone()
         }
         made.write_format(f"  {of.file}:{of.line}:{of.column}  {of.function}  {of.pass}  {of.reason}")
         if !of.hint.is_empty() { made.write_format(f"  (hint: {of.hint})") }

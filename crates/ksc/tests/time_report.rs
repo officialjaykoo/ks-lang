@@ -95,7 +95,7 @@ fn a_large_program_does_not_become_one_function() {
         }
         src.push_str("    x\n}\n");
     }
-    src.push_str("fn main() {\n    var x = env.args().len().to_u64()\n");
+    src.push_str("fn main() {\n    var x = BlockingIo.new().args().len().to_u64()\n");
     for f in 0..30 {
         writeln!(src, "    x = step{f}(x)").unwrap();
     }

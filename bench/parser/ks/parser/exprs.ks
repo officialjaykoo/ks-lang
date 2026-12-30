@@ -43,7 +43,7 @@ pub fn fixable(code: Code, message: Str, hint: Str, span: Span, fix: Str, at: Sp
 // The name, if `expr` is only one.
 fn ident_name(expr: Expr) -> Option[String] {
     match expr.kind {
-        ExprKind.Ident(name) => Some(name.copy()),
+        ExprKind.Ident(name) => Some(name.clone()),
         _ => None,
     }
 }
@@ -825,7 +825,7 @@ impl Parser {
     }
 
     fn parse_primary(inout self) -> Result[Expr, ParseError] {
-        let tok = self.peek().copy()
+        let tok = self.peek().clone()
         match move tok.kind {
             TokenKind.IntLit(v, suffix) => {
                 let _ = self.bump()

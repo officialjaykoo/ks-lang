@@ -118,7 +118,7 @@ fn texts(inout s: u64, inout out: String) {
         let changed = t.replaced(w.as_str(), "-+-")
         out.write_format(f" {changed}\n")
         // Equal but for one byte.
-        let u = t.copy()
+        let u = t.clone()
         assert(u == t && !(u < t) && u.as_bytes() == t.as_bytes())
         if t.byte_len() > 0usize {
             let k = next(&s).to_usize() % checked t.byte_len()

@@ -1,5 +1,5 @@
-//! AST-level `@derive(...)` expansion for `Eq`, `Ord`, `Hash`, `Show`, `Debug`, and `Copyable`.
-//! `Copy` has no methods: `check/copies.rs` looks for it. It includes `Copyable`.
+//! AST-level `@derive(...)` expansion for `Eq`, `Ord`, `Hash`, `Show`, `Debug`, and `Clone`.
+//! `Copy` has no methods: `check/copies.rs` looks for it. It includes `Clone`.
 //!
 //! Expanding derives at the AST level before semantic analysis ensures that generated
 //! `impl` blocks go through the exact same coherence, orphan-rule, trait-bound,
@@ -12,7 +12,7 @@ use std::collections::HashSet;
 use crate::check::{err, SemaError, OF_STD};
 
 /// What `@derive` writes an `impl` for, also for tuples.
-pub(crate) const SUPPORTED_DERIVES: &[&str] = &["Eq", "Ord", "Hash", "Show", "Debug", "Copyable"];
+pub(crate) const SUPPORTED_DERIVES: &[&str] = &["Eq", "Ord", "Hash", "Show", "Debug", "Clone"];
 
 /// What derived code calls for the number of the variant that a `Self` has. No source can have this name.
 pub(crate) const VARIANT_OF: &str = "std.__variant_of";
@@ -78,15 +78,15 @@ fn expand_derive(item: &Item, attr: &Attr, names: &HashSet<&str>, generated: &mu
         if !SUPPORTED_DERIVES.contains(&trait_name.as_str()) && trait_name != "Copy" {
             return Err(err(
                 format!(
-                    "unknown `@derive` trait `{trait_name}` (supported: `Eq`, `Ord`, `Hash`, `Show`, `Debug`, `Copyable`, `Copy`)"
+                    "unknown `@derive` trait `{trait_name}` (supported: `Eq`, `Ord`, `Hash`, `Show`, `Debug`, `Clone`, `Copy`)"
                 ),
                 attr.span,
             ));
         }
         let is_listed = |name: &str| item.attrs.iter().any(|a| a.name == "derive" && a.args.iter().any(|t| t == name));
         let trait_name = match trait_name.as_str() {
-            "Copy" if is_listed("Copyable") => continue,
-            "Copy" => "Copyable",
+            "Copy" if is_listed("Clone") => continue,
+            "Copy" => "Clone",
             name => name,
         };
         match &item.kind {
@@ -328,7 +328,7 @@ fn derive_for_struct(tdef: &TypeDef, trait_name: &str, names: &HashSet<&str>, sp
         "Hash" => derive_struct_hash(tdef, span),
         "Show" => derive_struct_fmt(tdef, false, span),
         "Debug" => derive_struct_fmt(tdef, true, span),
-        "Copyable" => derive_struct_copyable(tdef, span),
+        "Clone" => derive_struct_clone(tdef, span),
         _ => unreachable!(),
     };
     wrap_impl(impl_gens, Some(trait_name), &tdef.name, target_args, method, span)
@@ -540,7 +540,7 @@ fn derive_struct_fmt(tdef: &TypeDef, debug: bool, span: Span) -> FnDef {
     }
 }
 
-fn derive_struct_copyable(tdef: &TypeDef, span: Span) -> FnDef {
+fn derive_struct_clone(tdef: &TypeDef, span: Span) -> FnDef {
     let fields: Vec<FieldInit> = tdef
         .fields
         .iter()
@@ -549,7 +549,7 @@ fn derive_struct_copyable(tdef: &TypeDef, span: Span) -> FnDef {
             value_at: 0,
             value: e_method(
                 e_field(e_ident("self", span), &f.name, span),
-                "std.copy",
+                "std.clone",
                 Vec::new(),
                 span,
             ),
@@ -566,7 +566,7 @@ fn derive_struct_copyable(tdef: &TypeDef, span: Span) -> FnDef {
         is_unsafe: false,
         is_relaxed: false,
         is_cold: false,
-        name: "copy".into(),
+        name: "clone".into(),
         generics: Vec::new(),
         params: vec![self_param(span)],
         ret_ty: Some(ty_named("Self", span)),
@@ -601,7 +601,7 @@ fn derive_for_enum(edef: &EnumDef, trait_name: &str, names: &HashSet<&str>, span
         "Hash" => derive_enum_hash(edef, span),
         "Show" => derive_enum_fmt(edef, false, span),
         "Debug" => derive_enum_fmt(edef, true, span),
-        "Copyable" => derive_enum_copyable(edef, span),
+        "Clone" => derive_enum_clone(edef, span),
         _ => unreachable!(),
     };
     items.push(wrap_impl(impl_gens, Some(trait_name), &edef.name, target_args, method, span));
@@ -1018,7 +1018,7 @@ fn derive_enum_fmt(edef: &EnumDef, debug: bool, span: Span) -> FnDef {
     }
 }
 
-fn derive_enum_copyable(edef: &EnumDef, span: Span) -> FnDef {
+fn derive_enum_clone(edef: &EnumDef, span: Span) -> FnDef {
     let mut arms = Vec::with_capacity(edef.variants.len());
     for v in &edef.variants {
         let a_names: Vec<String> = (0..v.fields.len()).map(|i| format!("__a{i}")).collect();
@@ -1027,7 +1027,7 @@ fn derive_enum_copyable(edef: &EnumDef, span: Span) -> FnDef {
         } else {
             let args = a_names
                 .iter()
-                .map(|a| arg_val(e_method(e_ident(a, span), "std.copy", Vec::new(), span)))
+                .map(|a| arg_val(e_method(e_ident(a, span), "std.clone", Vec::new(), span)))
                 .collect();
             e_method(e_ident(&edef.name, span), &v.name, args, span)
         };
@@ -1041,7 +1041,7 @@ fn derive_enum_copyable(edef: &EnumDef, span: Span) -> FnDef {
         is_unsafe: false,
         is_relaxed: false,
         is_cold: false,
-        name: "copy".into(),
+        name: "clone".into(),
         generics: Vec::new(),
         params: vec![self_param(span)],
         ret_ty: Some(ty_named("Self", span)),

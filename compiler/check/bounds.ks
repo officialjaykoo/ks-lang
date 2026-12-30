@@ -36,7 +36,7 @@ fn has_trait(inout h: Heads, s: Sources, of: u32, ty: u32, inout seen: List[u64]
     let item = h.pool.item(ty)
     let lang = h.lang(s, of).0
     if item.kind == Kind.Param || item.kind == Kind.Member { return param_has(&h, s, of, lang, ty, &seen) }
-    if lang == names.COPYABLE && is_copy(&h, s, ty)? { return Ok(true) }
+    if lang == names.CLONE && is_copy(&h, s, ty)? { return Ok(true) }
     if lang == names.COPY { return Ok(is_copy(&h, s, ty)? && !is_exclusive(&h, s, ty)?) }
     if lang == names.SIMD_ELEM { return Ok(is_simd_elem(ty)) }
     if (lang == names.SHOW || lang == names.DEBUG) && item.kind == Kind.Tuple { return all_have(&h, s, of, ty, &seen) }
@@ -231,5 +231,5 @@ fn param_has(inout h: Heads, s: Sources, of: u32, lang: u32, ty: u32, inout seen
         for elem in types.I8..types.F64 + 1 { if is_simd_elem(elem) && !has_trait(&h, s, of, elem, &seen)? { return Err(Fail.Open) } }
         return Ok(true)
     }
-    Ok(lang == names.COPYABLE && h.any_bound(s, ty, fn(row: u32) -> bool => h.lang(s, row).0 == names.COPY))
+    Ok(lang == names.CLONE && h.any_bound(s, ty, fn(row: u32) -> bool => h.lang(s, row).0 == names.COPY))
 }

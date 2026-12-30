@@ -50,7 +50,7 @@ impl Profile {
         let folder = f"{os.full_path(exe)}.pgo".to_string()
         // The profile runtime reads `%` as the start of a pattern.
         if folder.contains("%") { return Err(f"the profile cannot be in `{folder}`: the path must be UTF-8 without `%`".to_string()) }
-        var made = Profile(folder: folder, source: source.copy(), trains: trains, path: String.new(), id: String.new(), warnings: List.new())
+        var made = Profile(folder: folder, source: source.clone(), trains: trains, path: String.new(), id: String.new(), warnings: List.new())
         if trains {
             find_runtime(os, io)?
             // Runs share up to 4 files, also at the same time, and add to what is in them.

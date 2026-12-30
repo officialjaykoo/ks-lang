@@ -1208,7 +1208,7 @@ impl Builder {
         let _ = self.expr(&h, s, body, node.a)
         let closure = self.value_arg(&h, s, body, node.b, Conv.Move, false)
         let first = self.made.args.len().wrapping_to_u32()
-        self.made.args.push(closure.copy())
+        self.made.args.push(closure.clone())
         let out = self.finish_call(&h, s, Call(callee: NONE, is_std: false, is_direct: false, clears: false, first: first, count: 1, ret: node.ty), id)
         if is_place(body, node.a) {
             let path = self.path(h, body, node.a)

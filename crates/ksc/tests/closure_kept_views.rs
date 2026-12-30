@@ -130,7 +130,7 @@ fn accepts_closures_that_keep_no_view_of_their_parameters() {
         ("called with a local value in a loop", "assert(sum_loop(fn(x: String) => x.byte_len().to_u64()) == 2u64)"),
         ("argument changes between calls", "var n = 0usize\nchanges(fn[&n](x: String) { n += x.byte_len() })\nassert(n > 0usize)"),
         ("called inside a closure", "var n = 0usize\nnested(fn[&n](x: String) { n += x.byte_len() })\nassert(n > 0usize)"),
-        ("stores a copy", "var o = String.new()\nonce(fn[&o](x: String) { o = x.copy() })\nassert(!o.is_empty())"),
+        ("stores a copy", "var o = String.new()\nonce(fn[&o](x: String) { o = x.clone() })\nassert(!o.is_empty())"),
         ("stores copies in a list", "var o = List[String].new()\ntemp(fn[&o](x: Str) { o.push(x.to_string()) })\nassert(o.len() == 1usize)"),
         ("called where it was made", "var names = List[Str].new()\nlet put = fn[&names](s: Str) { names.push(move s) }\nlet t = text()\nput(t.as_str())\nassert(names.len() == 1usize)"),
         ("result used while the source lives", "var xs = texts()\nif xs.len() > 0usize {\nlet v = pick(xs, fn(x: String) => x.as_str())\nassert(!v.is_empty())\n}"),

@@ -46,7 +46,7 @@ comptime let SELF: u32 = 0
 
 pub fn make(inout c: Checker, inout h: Heads, s: Sources, row: u32, list: u32) -> Option[Body] {
     let name = h.decls.rows[checked row.to_usize()].name
-    if name != names.LEN && name != names.NEW && name != names.DROP_METHOD && name != names.COPY_METHOD && (name < names.IS_EMPTY || name > names.WITH_CAPACITY) { return None }
+    if name != names.LEN && name != names.NEW && name != names.DROP_METHOD && name != names.CLONE_METHOD && (name < names.IS_EMPTY || name > names.WITH_CAPACITY) { return None }
     let l = match columns_of(&h, s, list) {
         Ok(l) => l,
         Err(_) => return None,
@@ -76,11 +76,11 @@ fn columns_of(inout h: Heads, s: Sources, list: u32) -> Result[Columns, Fail] {
 fn has_written_copy(h: Heads, ty: u32) -> bool {
     let item = h.pool.item(ty)
     if item.kind != Kind.Declared || h.decls.module(h.decls.rows[checked item.a.to_usize()]) == STD { return false }
-    let imp = h.impls.of_trait(h.decls.std_item(names.COPYABLE), item.a)
+    let imp = h.impls.of_trait(h.decls.std_item(names.CLONE), item.a)
     imp != NONE && !heads.is_type(h.decls.rows[checked imp.to_usize()].kind)
 }
 
-// Whether `.copy()` does no more than copy the bits.
+// Whether `.clone()` does no more than copy the bits.
 fn copies_bits(inout h: Heads, s: Sources, ty: u32) -> Result[bool, Fail] {
     if h.needs_drop(s, ty) != Answer.No || has_written_copy(h, ty) { return Ok(false) }
     let item = h.pool.item(ty)
@@ -99,7 +99,7 @@ impl Checker {
         // Which of the parameters are an index of an element.
         var indices = 0u32
         if name != names.NEW && name != names.WITH_CAPACITY {
-            let changes = name != names.LEN && name != names.IS_EMPTY && name != names.CAPACITY && name != names.COPY_METHOD
+            let changes = name != names.LEN && name != names.IS_EMPTY && name != names.CAPACITY && name != names.CLONE_METHOD
             let _ = self.add_local(names.NO_NAME, l.list, if changes { hir.IS_INOUT | hir.IS_VAR } else { 0 })
         }
         if name == names.WITH_CAPACITY || name == names.RESERVE || name == names.SET_METHOD || name == names.SWAP || name == names.TRUNCATE {
@@ -115,7 +115,7 @@ impl Checker {
         for i in 1..indices + 1 { self.is_index(i) }
         let base = self.waiting.len()
         var tail = NONE
-        if name == names.NEW || name == names.WITH_CAPACITY || name == names.COPY_METHOD {
+        if name == names.NEW || name == names.WITH_CAPACITY || name == names.CLONE_METHOD {
             self.body.result = l.list
             tail = if name == names.NEW { self.empty_columns(&h, l) } else if name == names.WITH_CAPACITY { self.new_columns(&h, l) } else { self.copied_columns(&h, s, l)? }
         } else if name == names.LEN || name == names.CAPACITY {
@@ -543,15 +543,15 @@ impl Checker {
         Ok(self.add(Op.Move, result, hir.IS_UNMARKED, l.list, NOWHERE))
     }
 
-    // The type has a `copy`, or the list had none.
+    // The type has a `clone`, or the list had none.
     fn copy_of_local(inout self, inout h: Heads, s: Sources, local: u32) -> Result[u32, Fail] {
         let ty = self.body.locals[checked local.to_usize()].ty
-        let of = h.decls.std_item(names.COPYABLE)
-        let method = match lookup.of_trait(h, s, of, ty, names.COPY_METHOD) {
+        let of = h.decls.std_item(names.CLONE)
+        let method = match lookup.of_trait(h, s, of, ty, names.CLONE_METHOD) {
             Some(found) => found,
             None => return Err(Fail.Open),
         }
-        let callee = method_item(&h, Method(row: method.row, of: of, imp: method.imp, own: NONE), ty, names.COPY_METHOD)
+        let callee = method_item(&h, Method(row: method.row, of: of, imp: method.imp, own: NONE), ty, names.CLONE_METHOD)
         let base = self.waiting.len()
         self.waiting.push(self.value_of(local))
         let start = self.end_list(base)

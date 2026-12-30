@@ -3,7 +3,7 @@ use std.mem.RegionId
 // Problem 10: binary-trees (Benchmarks Game).
 // KS-Lang: per-node `Region.alloc_id` bump allocation + `par for`, zero unsafe.
 
-@derive(Copyable)
+@derive(Clone)
 type TreeNode {
     left: RegionId[TreeNode],
     right: RegionId[TreeNode],
@@ -30,7 +30,8 @@ fn check_tree(r: Region, id: RegionId[TreeNode]) -> i64 {
 }
 
 fn main() {
-    let args = env.args()
+    let io = BlockingIo.new()
+    let args = io.args()
     var n: i64 = 10
     if args.len() >= 2usize {
         match args[1usize].try_parse_i64() {
@@ -42,7 +43,6 @@ fn main() {
     let min_depth: i64 = 4
     let max_depth: i64 = if min_depth + 2 > n { min_depth + 2 } else { n }
     let stretch_depth = max_depth + 1
-    let io = BlockingIo.new()
 
     let stretch_check = region r {
         let root = make_tree(&r, stretch_depth)

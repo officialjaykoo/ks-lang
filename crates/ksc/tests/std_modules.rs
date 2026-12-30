@@ -150,7 +150,7 @@ fn internals_are_no_names_of_a_program() {
 
 #[test]
 fn paths_and_arguments_are_utf8() {
-    let main = "use other.two\nfn main() {\n    let io = BlockingIo.new()\n    let args = env.args()\n    let path = args[checked 1].as_str()\n    \
+    let main = "use other.two\nfn main() {\n    let io = BlockingIo.new()\n    let args = io.args()\n    let path = args[checked 1].as_str()\n    \
                 let ok = io.write_file(path, \"안녕\").is_ok()\n    let back = io.read_file(path).unwrap()\n    \
                 io.println(f\"{ok} {back} {two()} {args.len()}\")\n}\n";
     let made = program("이름", &[("시작.ks", main), ("other.ks", "pub fn two() -> i64 { 2 }\n")]);

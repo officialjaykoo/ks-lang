@@ -91,7 +91,7 @@ impl Views {
             is_any = self.collect(&h, s, ty, &elems, &seen) || elems.is_empty()
         }
         let made = self.put_reach(is_any, types.is_place(h.pool.item(ty).kind), elems[..])
-        let _ = self.reaches.of.insert(ty, made.copy())
+        let _ = self.reaches.of.insert(ty, made.clone())
         made
     }
 
@@ -161,7 +161,7 @@ impl Views {
         var elems = List[u32].new()
         let is_any = writes && self.collect_behind(&h, s, ty, &elems)
         let made = self.put_reach(is_any, false, elems[..])
-        let _ = self.reaches.behind.insert(ty, made.copy())
+        let _ = self.reaches.behind.insert(ty, made.clone())
         made
     }
 

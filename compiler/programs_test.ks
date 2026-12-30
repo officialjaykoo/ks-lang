@@ -131,7 +131,7 @@ fn loops_go_through_a_list_behind_a_checked_index() {
     for r in rows[checked n % 3] { sum += r }
     for (k, text) in pairs[checked n] { sum += k * text.byte_len().wrapping_to_i64() }
     assert(sum == 16)
-    let whole = pairs[checked 1].copy()
+    let whole = pairs[checked 1].clone()
     for (k, text) in whole { sum += k + text.byte_len().wrapping_to_i64() }
     assert(sum == 19 && whole.len() == 1)
 }
@@ -170,7 +170,7 @@ fn numbers_in_front_take_the_type_of_a_call() {
     assert(k == 1099511627776i64)
     let l = !0 & (n + 2).wrapping_to_u64()
     assert(l == 7u64)
-    let m = 2 + (n - 2).copy()
+    let m = 2 + (n - 2).clone()
     assert(m == 5i64)
 }
 
@@ -204,7 +204,7 @@ fn call(f: Box[fn(i64) -> i64], x: i64) -> i64 { f(x) }
 fn programs_the_bootstrap_compiler_takes() {
     let words = ["a".to_string(), "bc".to_string()]
     var of_list = List[String].new()
-    for w in words[..] { of_list.push(w.copy()) }
+    for w in words[..] { of_list.push(w.clone()) }
     par for (i, w) in words { assert(w.byte_len() == i + 1) }
     // Parts of a tuple that an iterator lends.
     assert(words[..].iter().enumerate().filter(fn(p) => p.0 == 1 && p.1.byte_len() == 2).count() == 1)

@@ -249,7 +249,7 @@ pub(super) struct MonoContext<'a> {
     pub(super) bound_calls: super::bound_calls::BoundCalls,
     /// What the types of the program say about copies.
     pub(super) declared_copies: HashMap<(usize, String), super::copies::Declared>,
-    /// The type and the place of the last error about a type that is not `Copy` or `Copyable`. Only `record`
+    /// The type and the place of the last error about a type that is not `Copy` or `Clone`. Only `record`
     /// knows the module of the place.
     pub(super) lacks_copy: std::cell::RefCell<Option<(Span, Ty)>>,
     /// Where the type arguments of the innermost open call that has some start, until something reads them.

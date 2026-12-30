@@ -96,8 +96,8 @@ fn is_same_part(a: File, x: Part, b: File, y: Part, names: Names) -> bool {
 fn change_part(inout file: File, which: usize, from: Str, to: Str, inout names: Names) -> bool {
     let (before, behind) = file.src.as_str().split_once(from).unwrap()
     let src = f"{before}{to}{behind}".to_string()
-    let old = file.tree.parts.copy()
-    let is_alone = file.parse_part(which, src.copy(), &names)
+    let old = file.tree.parts.clone()
+    let is_alone = file.parse_part(which, src.clone(), &names)
     let new = files.parse_file(move src, &names)
     assert(file.src.as_str() == new.src.as_str())
     assert(file.tree.parts.len() == new.tree.parts.len() && file.errors.len() == new.errors.len())

@@ -30,7 +30,7 @@ pub fn parse_fstr_parts(inner: Str, span: Span) -> Result[List[FStrPart], ParseE
     // A placeholder may have the char `'\''`.
     let (text, at) = match lexer.unescape_mapped(inner, span.start + 2, true) {
         Ok(mapped) => mapped,
-        Err(e) => return Err(ParseError.plain(Code.E0001, e.message.copy(), e.span))
+        Err(e) => return Err(ParseError.plain(Code.E0001, e.message.clone(), e.span))
     }
     let raw = text.as_str()
     // Source position of the bytes `from..to` of `raw`; the literal starts with `f"`.

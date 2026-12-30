@@ -209,7 +209,7 @@ fn main() {
     var xs = List[i64].new()
     for k in 1..4 { xs.push(k * 2) }
     io.println(f"{xs[checked 1] + xs[checked 1 + 1] + xs[0]}")
-    var r = Ring(buf: xs.copy(), at: 2)
+    var r = Ring(buf: xs.clone(), at: 2)
     io.println(f"{next(&r)}")
     io.println(f"{backwards(xs) - 4}")
     io.println(f"{next(&r)}")
@@ -315,7 +315,7 @@ impl Grid {
 }
 fn at(xs: List[i64], i: usize) -> i64 requires i < xs.len() { xs[i] }
 fn two(xs: List[i64], i: usize) -> i64 requires i + 1 < xs.len() { at(xs, i) + at(xs, i + 1) }
-fn first[T: Copyable](xs: List[T]) -> T requires xs.len() != 0 { xs[0].copy() }
+fn first[T: Clone](xs: List[T]) -> T requires xs.len() != 0 { xs[0].clone() }
 fn main() {
     let io = BlockingIo.new()
     let requires = 5
@@ -486,34 +486,34 @@ fn main() {
 fn at(xs: List[i64], i: usize) -> i64 requires i < xs.len() { xs[i] }
 fn main() {
     let xs = List[i64].filled(1, 1)
-    BlockingIo.new().println(f"{at(xs, checked env.args().len() + 1)}")
+    BlockingIo.new().println(f"{at(xs, checked BlockingIo.new().args().len() + 1)}")
 }
 === std checks what it requires, here a removal | trap
 fn main() {
     var xs = List[i64].filled(1, 1)
-    let _ = xs.remove(checked env.args().len() + 1)
+    let _ = xs.remove(checked BlockingIo.new().args().len() + 1)
 }
 === an insertion past the end | trap
 fn main() {
     var xs = List[i64].filled(1, 1)
-    xs.insert(checked env.args().len() + 2, 1)
+    xs.insert(checked BlockingIo.new().args().len() + 2, 1)
 }
 === a swap whose second index is too large | trap
 fn main() {
     var xs = List[i64].filled(1, 1)
-    xs.swap(0, checked env.args().len() + 1)
+    xs.swap(0, checked BlockingIo.new().args().len() + 1)
 }
 === an element of `Bytes` | trap
 fn main() {
     let b = Bytes.new()
-    BlockingIo.new().println(f"{b[checked env.args().len()]}")
+    BlockingIo.new().println(f"{b[checked BlockingIo.new().args().len()]}")
 }
 === an element of a `@soa` list | trap
 @soa type P { x: f64, y: f64 }
 fn main() {
     var ps = List[P].new()
     ps.push(P(x: 1.0, y: 1.0))
-    ps.set(checked env.args().len() + 1, P(x: 1.0, y: 1.0))
+    ps.set(checked BlockingIo.new().args().len() + 1, P(x: 1.0, y: 1.0))
 }
 === a loop over a part of a `@soa` list that is too long | trap
 @soa type P { x: f64, y: f64 }
@@ -525,12 +525,12 @@ fn sum(ps: List[P], n: usize) -> f64 {
 fn main() {
     var ps = List[P].new()
     ps.push(P(x: 1.0, y: 1.0))
-    BlockingIo.new().println(f"{sum(ps, env.args().len() + 200)}")
+    BlockingIo.new().println(f"{sum(ps, BlockingIo.new().args().len() + 200)}")
 }
 === two parts of a slice | trap
 fn main() {
     var xs = List[i64].filled(1, 1)
-    let (a, b) = xs.as_slice_mut().split_at_mut(checked env.args().len() + 2)
+    let (a, b) = xs.as_slice_mut().split_at_mut(checked BlockingIo.new().args().len() + 2)
 }
 === `checked` on an argument that nothing is required of | E0047
 fn main() {
@@ -542,15 +542,15 @@ fn next(xs: List[i64], i: usize) -> i64 requires i + 1 < xs.len() { xs[i + 1] }
 fn part(xs: List[i64], a: usize, n: usize) -> i64 requires a + 2 * n <= xs.len() && n > 0 { xs[a + n] + n.wrapping_to_i64() }
 fn main() {
     var xs = List[i64].filled(3, 3)
-    let n = env.args().len()
+    let n = BlockingIo.new().args().len()
     BlockingIo.new().println(f"{next(xs, checked n)} {part(xs, checked n, checked n) + 1}")
 }
 === `checked` on a condition with arithmetic that is wrong by one | trap
 fn next(xs: List[i64], i: usize) -> i64 requires i + 1 < xs.len() { xs[i + 1] }
-fn main() { BlockingIo.new().println(f"{next(List[i64].filled(2, 1), checked env.args().len())}") }
+fn main() { BlockingIo.new().println(f"{next(List[i64].filled(2, 1), checked BlockingIo.new().args().len())}") }
 === `checked` on a condition whose sum does not fit in 64 bits | trap
 fn next(xs: List[i64], i: usize) -> i64 requires i + 1 < xs.len() { xs[i] }
-fn main() { BlockingIo.new().println(f"{next(List[i64].filled(2, 1), checked 0usize - env.args().len())}") }
+fn main() { BlockingIo.new().println(f"{next(List[i64].filled(2, 1), checked 0usize - BlockingIo.new().args().len())}") }
 === a function value hides it | E0047
 fn f(i: usize) requires i > 0 {}
 fn main() { let g = f }
@@ -589,13 +589,13 @@ fn main() {
 === `checked` on a load that goes past the end | trap
 fn main() {
     let xs = List[f64].filled(6, 1.0)
-    let v = Simd[f64, 4].load(xs, checked env.args().len() + 2)
+    let v = Simd[f64, 4].load(xs, checked BlockingIo.new().args().len() + 2)
     BlockingIo.new().println(f"{v.sum()}")
 }
 === `checked` on a store with an index that wraps | trap
 fn main() {
     var xs = List[f64].filled(6, 1.0)
-    let far = 18446744073709551615usize - env.args().len()
+    let far = 18446744073709551615usize - BlockingIo.new().args().len()
     Simd[f64, 4].splat(0.0).store(&xs, checked far)
 }
 === `checked` on another method called `load` | E0047
@@ -809,7 +809,7 @@ fn main() {
 }
 === a product that wraps | trap
 fn main() {
-    let n: usize = env.args().len() * 4294967296
+    let n: usize = BlockingIo.new().args().len() * 4294967296
     let xs = List[i64].filled(n * n + 1, 7)
     var s: i64 = 0
     for i in 1..3 { s += xs[checked i * n + 1] }
@@ -817,7 +817,7 @@ fn main() {
 }
 === a grid that is one short | trap
 fn main() {
-    let n = env.args().len() + 3
+    let n = BlockingIo.new().args().len() + 3
     var xs = List[i64].new()
     for i in 0..n {
         for j in 0..n { if i + j != 6 { xs.push(1) } }
@@ -828,7 +828,7 @@ fn main() {
 }
 === the factor changes after the lists are filled | trap
 fn main() {
-    var n = env.args().len() + 3
+    var n = BlockingIo.new().args().len() + 3
     var xs = List[i64].new()
     for i in 0..n { for j in 0..n { xs.push(1) } }
     n += 1
@@ -840,7 +840,7 @@ fn main() {
 fn main() {
     var t: Array[i64, 256] = Array.filled(0)
     t[255] = 9
-    let k: u64 = 0u64 - env.args().len().to_u64()
+    let k: u64 = 0u64 - BlockingIo.new().args().len().to_u64()
     BlockingIo.new().println(f"{t[k.shr(56u64).to_usize()]}")
 }
 === a call that makes the list shorter | trap
@@ -848,7 +848,7 @@ fn less(inout xs: List[i64]) { let _ = xs.pop() }
 fn same(inout xs: List[i64]) { xs[checked 0] = 5
     less(&xs) }
 fn main() {
-    let n = env.args().len() + 3
+    let n = BlockingIo.new().args().len() + 3
     var xs = List[i64].filled(n, 1)
     same(&xs)
     var s: i64 = 0
@@ -859,7 +859,7 @@ fn main() {
 type Two { a: List[i64], b: List[i64] }
 fn same(inout t: Two) { t.a = List[i64].filled(1, 5) }
 fn main() {
-    let n = env.args().len() + 3
+    let n = BlockingIo.new().args().len() + 3
     var t = Two(a: List[i64].filled(n, 1), b: List[i64].new())
     same(&t)
     var s: i64 = 0
@@ -869,7 +869,7 @@ fn main() {
 === a deque that lost one | trap
 use std.collections.Deque
 fn main() {
-    let n = env.args().len() + 3
+    let n = BlockingIo.new().args().len() + 3
     var q = Deque[i64].new()
     for _ in 0..n { q.push_back(1) }
     let _ = q.pop_front()

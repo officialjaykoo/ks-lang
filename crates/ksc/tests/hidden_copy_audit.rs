@@ -33,7 +33,7 @@ fn assert_zero_alloc_or_copy(ir: &str, fn_name: &str, allow_exit_free: bool) {
     let frees = count_matches(&body, "@free(") + count_matches(&body, "@__dealloc(") + count_matches(&body, "@__dealloc_aligned(");
     let memcpys = count_matches(&body, "@llvm.memcpy.");
     let grows = count_matches(&body, "List__grow");
-    let copies = count_matches(&body, "__copy__");
+    let copies = count_matches(&body, "__clone__");
 
     assert_eq!(
         mallocs, 0,
@@ -49,7 +49,7 @@ fn assert_zero_alloc_or_copy(ir: &str, fn_name: &str, allow_exit_free: bool) {
     );
     assert_eq!(
         copies, 0,
-        "`@{fn_name}` unexpectedly calls Copyable.copy (copy={copies}):\n{body}"
+        "`@{fn_name}` unexpectedly calls Clone.clone (copy={copies}):\n{body}"
     );
     if !allow_exit_free {
         assert_eq!(
@@ -75,7 +75,7 @@ fn assert_exactly_one_copy(ir: &str, fn_name: &str) {
 }
 
 /// Stage 3.2 hidden-copy audit IR regression suite:
-/// verifies every zero-copy pattern emits zero `malloc`/`free`/`memcpy`/`List__grow`/`copy`
+/// verifies every zero-copy pattern emits zero `malloc`/`free`/`memcpy`/`List__grow`/`clone`
 /// inside its hot loop, and every required-copy pattern allocates exactly once.
 #[test]
 fn stage3_hidden_copy_audit_ir_regression() {
@@ -92,7 +92,7 @@ fn stage3_hidden_copy_audit_ir_regression() {
     std::fs::write(
         &ks_file,
         r#"
-@derive(Copyable)
+@derive(Clone)
 type Point {
     x: i64,
     y: i64,
@@ -213,7 +213,7 @@ fn pat_for_in_copy_struct(xs: List[Point], depth: i64) -> i64 {
     acc
 }
 
-// 6. for-in over List of non-Copy structs (borrowed projection, works even without Copyable!)
+// 6. for-in over List of non-Copy structs (borrowed projection, works even without Clone!)
 fn pat_for_in_noncopy_struct(xs: List[Row], depth: i64) -> i64 {
     var acc = 0
     for r in xs.iter() {
@@ -494,7 +494,7 @@ fn pat_string_bytes_roundtrip(move s_in: String, n: usize, depth: i64) -> usize 
 
 // 17. Required copies: must happen exactly once (1 malloc, 0 List__grow)
 fn pat_required_explicit_copy(xs: List[i64], depth: i64) -> i64 {
-    let c = xs.copy()
+    let c = xs.clone()
     let acc = c[checked 0usize]
     if depth > 1 {
         return acc + pat_required_explicit_copy(xs, depth - 1) + pat_required_explicit_copy(xs, depth - 2)
@@ -503,7 +503,7 @@ fn pat_required_explicit_copy(xs: List[i64], depth: i64) -> i64 {
 }
 
 fn pat_required_field_owned_copy(p: Pair, depth: i64) -> i64 {
-    let owned = p.a.copy()
+    let owned = p.a.clone()
     let acc = owned[checked 0usize]
     if depth > 1 {
         return acc + pat_required_field_owned_copy(p, depth - 1) + pat_required_field_owned_copy(p, depth - 2)
@@ -512,7 +512,7 @@ fn pat_required_field_owned_copy(p: Pair, depth: i64) -> i64 {
 }
 
 fn main() {
-    let depth = env.args().len().wrapping_to_i64()
+    let depth = BlockingIo.new().args().len().wrapping_to_i64()
 
     var xs = List[i64].new()
     xs.push(1)

@@ -103,7 +103,7 @@ impl Alter {
             let goal = f.goals[checked i]
             if goal.is_proven || goal.kind != GoalKind.Index { continue }
             // Any of them that has its sum: the one of the place itself.
-            for index in f.indices.copy().into_iter() {
+            for index in f.indices.clone().into_iter() {
                 if !index.is_followed { continue }
                 let first = f.why.found.len()
                 f.why.found.push(proofs.step(index.fact, proofs.SAYS))
@@ -125,7 +125,7 @@ impl Alter {
         if !f.goals.iter().any(fn(goal) => goal.is_proven) { return }
         // Which blocks count is known now.
         f.check_unit(p, m, u, s)
-        let is_needed = f.is_needed.copy()
+        let is_needed = f.is_needed.clone()
         for b in 0..f.at_entry.len() {
             let entry = f.at_entry[checked b]
             if entry == NONE || !is_needed[checked b] { continue }

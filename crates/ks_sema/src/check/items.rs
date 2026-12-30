@@ -627,13 +627,13 @@ fn check_blocks(mono: &MonoContext<'_>, mod_id: usize, imp: &ks_syntax::ImplDef,
     Ok(())
 }
 
-/// `x.copy()` and `x.drop()` always mean `Copyable` and `Drop`.
+/// `x.clone()` and `x.drop()` always mean `Clone` and `Drop`.
 fn is_word_method(name: &str) -> bool {
-    matches!(name, "copy" | "drop")
+    matches!(name, "clone" | "drop")
 }
 
 fn no_word_method(name: &str, span: Span) -> Result<(), SemaError> {
-    let of = if name == "copy" { "Copyable" } else { "Drop" };
+    let of = if name == "clone" { "Clone" } else { "Drop" };
     let mut e = err(format!("duplicate name `{name}`: `x.{name}()` always means the `{name}` of the trait `{of}`"), span);
     e.hint = Some(format!("write `impl {of} for ...`, or choose another name"));
     Err(e)

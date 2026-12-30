@@ -44,8 +44,8 @@ impl[T] RegionId[T] {
     }
 }
 
-impl[T] Copyable for RegionId[T] {
-    fn copy(self) -> RegionId[T] {
+impl[T] Clone for RegionId[T] {
+    fn clone(self) -> RegionId[T] {
         RegionId[T](addr: self.addr)
     }
 }
@@ -176,12 +176,12 @@ impl Region {
 
     // A copy, not a place: `id` may belong to another region, whose `set` would change the place
     // behind a view of this one. What a region holds has no `Drop`, so the copy allocates nothing.
-    pub fn get[T: Copyable](self, id: RegionId[T]) -> T {
+    pub fn get[T: Clone](self, id: RegionId[T]) -> T {
         if id.addr == 0usize {
             __abort("this `RegionId` names no value")
         }
         let v = __ptr_read[T](Ptr[T].from_addr(id.addr), 0usize)
-        let cloned = v.copy()
+        let cloned = v.clone()
         __mem_forget[T](move v)
         cloned
     }
@@ -193,7 +193,7 @@ impl Region {
         __ptr_write[T](Ptr[T].from_addr(id.addr), 0usize, move val)
     }
 
-    pub fn alloc_slice[T: Copyable](inout self, len: usize, fill: T) -> SliceMut[T] {
+    pub fn alloc_slice[T: Clone](inout self, len: usize, fill: T) -> SliceMut[T] {
         if len == 0usize {
             return __slice_mut_from_raw[T](Ptr[T].from_addr(__mem_align_of[T]()), 0usize)
         }
@@ -206,7 +206,7 @@ impl Region {
         let p = self.bump_alloc(sz, al).cast[T]()
         var i: usize = 0usize
         while i < len {
-            __ptr_write[T](p, i, fill.copy())
+            __ptr_write[T](p, i, fill.clone())
             i += 1usize
         }
         __slice_mut_from_raw[T](p, len)

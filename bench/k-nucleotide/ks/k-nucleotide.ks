@@ -3,9 +3,9 @@ type FreqEntry {
     count: u32,
 }
 
-impl Copyable for FreqEntry {
-    fn copy(self) -> FreqEntry {
-        FreqEntry(name: self.name.copy(), count: self.count)
+impl Clone for FreqEntry {
+    fn clone(self) -> FreqEntry {
+        FreqEntry(name: self.name.clone(), count: self.count)
     }
 }
 

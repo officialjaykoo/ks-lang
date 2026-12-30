@@ -73,10 +73,10 @@ fn texts_and_maps() {
         own.push_str(w.as_str())
         if own.byte_len() > 3 { kept.push(move own) }
         let n = m.get(w.to_string()).unwrap_or(0)
-        let _ = m.insert(w.copy(), m.get(w).unwrap_or(0) + n)
+        let _ = m.insert(w.clone(), m.get(w).unwrap_or(0) + n)
         match m.get(w) {
-            Some(old) => { let _ = m.insert(w.copy(), old + 1) }
-            None => { let _ = m.insert(w.copy(), 1) }
+            Some(old) => { let _ = m.insert(w.clone(), old + 1) }
+            None => { let _ = m.insert(w.clone(), 1) }
         }
     }
     while let_go(io)? {}
@@ -153,8 +153,8 @@ fn others_do_the_same() {
     var k = 0usize
     while k < xs.len() { if xs[k] > 1 { let _ = xs.remove(k) }
         k += 1 }
-    if m.insert(w.copy(), m.get(w).unwrap_or(0) + 1).is_some() { return }
-    let _ = m.insert(w.copy(), m.get(w).unwrap_or(0) + m.len().wrapping_to_i64())
+    if m.insert(w.clone(), m.get(w).unwrap_or(0) + 1).is_some() { return }
+    let _ = m.insert(w.clone(), m.get(w).unwrap_or(0) + m.len().wrapping_to_i64())
     var s = \"a\".to_string()
     s.push_str(f\"{s}{s}\".to_string().as_str())
     s.push_str(s.to_string().as_str())
@@ -185,7 +185,7 @@ fn errors_name_the_fix() {
         ("fn f(b: bool) -> usize { b.to_usize() }\n", "write `if b { 1 } else { 0 }`"),
         ("fn f(n: i64) -> i64 { while true { if n > 1 { return n } } }\n", "write `loop` instead of `while true`"),
         ("fn f(m: Map[String, String]) -> usize { m.iter().filter(fn(p) => { p.0.push_str(\"x\")\n true }).count() }\n", "write to the container by its index or key"),
-        ("fn f(move a: Array[String, 2]) -> usize {\n    let b = a\n    a.len()\n}\n", "copy"),
+        ("fn f(move a: Array[String, 2]) -> usize {\n    let b = a\n    a.len()\n}\n", "clone"),
         ("comptime fn f() -> i64 { 1 }\n", "write a plain `fn`"),
         ("fn f(o: Option[i64]) -> i64 {\n    var a = 0\n    match o {\n        Some(x) => a += x\n        None => {}\n    }\n    a\n}\n", "the arm needs braces"),
     ]

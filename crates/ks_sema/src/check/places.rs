@@ -65,12 +65,12 @@ fn root_expr(expr: &Expr) -> &Expr {
     root
 }
 
-/// True for `x.copy()`. If `x` is `Copy` it is checked as `x`, but what changes is a new value.
+/// True for `x.clone()`. If `x` is `Copy` it is checked as `x`, but what changes is a new value.
 fn is_copy_call(expr: &Expr) -> bool {
-    matches!(&expr.kind, ExprKind::MethodCall { method, args, .. } if method == "copy" && args.is_empty())
+    matches!(&expr.kind, ExprKind::MethodCall { method, args, .. } if method == "clone" && args.is_empty())
 }
 
-/// Fails if `expr`, which is to change, is `x.copy()` or a part of it.
+/// Fails if `expr`, which is to change, is `x.clone()` or a part of it.
 pub(super) fn check_not_copied(expr: &Expr, span: Span) -> Result<(), SemaError> {
     if is_copy_call(expr) {
         return Err(err("expression is not a mutable place", expr.span));
@@ -198,7 +198,7 @@ impl FnChecker<'_, '_> {
         if self.mono.structs[*sid].soa_elem.is_some() {
             let mut e = err("cannot move an element out of a temporary `List` by index", span);
             e.code = "E0011";
-            e.hint = Some("put it in a variable first, then take the element out with a method or copy it with `.copy()`".into());
+            e.hint = Some("put it in a variable first, then take the element out with a method or copy it with `.clone()`".into());
             return Err(e);
         }
         let expr = |kind| Expr { kind, span };
@@ -385,13 +385,13 @@ impl FnChecker<'_, '_> {
                 format!("cannot move out of borrowed place: `{}` is not `Copy`, and this view only borrows it", self.show(&place.ty)),
                 span,
             );
-            e.hint = Some("use the place directly, or copy it with `.copy()`".into());
+            e.hint = Some("use the place directly, or copy it with `.clone()`".into());
             return Err(self.or_derive_copy(e, &place.ty));
         }
         if local.name == DEQUE_ELEMENT {
             let mut e = err(format!("cannot move an element out by index: `{}` is not `Copy`", self.show(&place.ty)), span);
             e.code = "E0011";
-            e.hint = Some("use it in place, copy it with `.copy()`, or take it out with `.pop_front()` or `.pop_back()`".into());
+            e.hint = Some("use it in place, copy it with `.clone()`, or take it out with `.pop_front()` or `.pop_back()`".into());
             return Err(self.or_derive_copy(e, &place.ty));
         }
         let name = local.name.trim_start_matches(PLACE_LOCAL);
@@ -403,7 +403,7 @@ impl FnChecker<'_, '_> {
             ),
             span,
         );
-        e.hint = Some("use the place directly, or copy it with `.copy()`".into());
+        e.hint = Some("use the place directly, or copy it with `.clone()`".into());
         Err(self.or_derive_copy(e, &place.ty))
     }
 
@@ -417,7 +417,7 @@ impl FnChecker<'_, '_> {
             }
             _ => {
                 let mut err = err(format!("type mismatch: expected `{}`, found `{}`", self.show(want), self.show(&e.ty)), e.span);
-                err.hint = Some("this needs an element that stays in its container; to get a value of your own, use `match` and copy the element: `Some(x) => x.copy()`".into());
+                err.hint = Some("this needs an element that stays in its container; to get a value of your own, use `match` and copy the element: `Some(x) => x.clone()`".into());
                 Err(err)
             }
         }

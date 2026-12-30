@@ -494,14 +494,14 @@ impl[K, V] Drop for Map[K, V] {
     }
 }
 
-impl[K: Hash + Eq + Copyable, V: Copyable] Copyable for Map[K, V] {
-    fn copy(self) -> Map[K, V] {
+impl[K: Hash + Eq + Clone, V: Clone] Clone for Map[K, V] {
+    fn clone(self) -> Map[K, V] {
         var out = Map[K, V].with_capacity(self.len)
         var i: usize = 0usize
         while i < self.cap {
             if __ptr_read[u8](self.ctrl, i) >= 0x80u8 {
-                let kc = __place_at[K](self.keys, i).copy()
-                let vc = __place_at[V](self.vals, i).copy()
+                let kc = __place_at[K](self.keys, i).clone()
+                let vc = __place_at[V](self.vals, i).clone()
                 let _ = out.insert(move kc, move vc)
             }
             i += 1usize
@@ -566,9 +566,9 @@ impl[T] Set[T] {
     }
 }
 
-impl[T: Hash + Eq + Copyable] Copyable for Set[T] {
-    fn copy(self) -> Set[T] {
-        Set[T](inner: self.inner.copy())
+impl[T: Hash + Eq + Clone] Clone for Set[T] {
+    fn clone(self) -> Set[T] {
+        Set[T](inner: self.inner.clone())
     }
 }
 

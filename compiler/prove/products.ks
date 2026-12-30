@@ -261,10 +261,10 @@ impl Prover {
             if len == NONE || !is_longer { continue }
             let end_of_outer = self.end_of_loop(m, u, outer)
             self.find_counters(m, u, outer, end_of_outer)
-            let outside = self.inside.copy()
+            let outside = self.inside.clone()
             let end_of_inner = self.end_of_loop(m, u, inner)
             self.find_counters(m, u, inner, end_of_inner)
-            let inside = self.inside.copy()
+            let inside = self.inside.clone()
             for j in inside {
                 // How often the inner loop runs.
                 for i in m.block(u, inner).first..m.block(u, inner).end {

@@ -136,7 +136,7 @@ true
 9
 2
 c"##);
-    prints("callable_function", r##"fn ap[T: Copyable, R](x: T, f: fn(T) -> R) -> R { f(x) }
+    prints("callable_function", r##"fn ap[T: Clone, R](x: T, f: fn(T) -> R) -> R { f(x) }
 fn main() {
     let io = BlockingIo.new()
     let r = ap(3, fn(v) => v + 1)
@@ -149,7 +149,7 @@ true"##);
     prints("callable_method", r##"type W { n: i64 }
 impl W {
     fn ap[R](self, f: fn(i64) -> R) -> R { f(self.n) }
-    fn ap2[T: Copyable, R](self, x: T, f: fn(T) -> R) -> R { f(x) }
+    fn ap2[T: Clone, R](self, x: T, f: fn(T) -> R) -> R { f(x) }
 }
 fn main() {
     let io = BlockingIo.new()
@@ -252,7 +252,7 @@ fn main() {
     assert(q.len() >= 3)
     io.println(f"{s} {q.len()} {q[0]} {q.front().unwrap()} {q.back().unwrap()} {q.get(99).is_none()}".to_string().as_str())
     q.value_mut(2) = 77
-    let c = q.copy()
+    let c = q.clone()
     io.println(f"{c[checked 2]} {c.capacity()} {q.capacity()}".to_string().as_str())
     var ds: Deque[D] = Deque.with_capacity(2)
     ds.push_back(D(n: 1))

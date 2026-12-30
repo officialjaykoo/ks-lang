@@ -136,7 +136,7 @@ pub enum Wrong {
     MovesLent, // `name`
     MovesFromDrop, // `ty`; `other` is 1 for a pattern
     MovesCapture, // `name`
-    MovesPartOfLent, // `ty`, and `ty2` is that too if it is `Copyable`; `other` is one from `OF_LIST` on
+    MovesPartOfLent, // `ty`, and `ty2` is that too if it is `Clone`; `other` is one from `OF_LIST` on
     MovesPlace, // `other`: 0 for a value without a name, 1 for an element of a `Deque`, 2 for what the function `name` returned
     MovesIndexed,
     // Loans. `name` is what is used and `other` what it borrows from. `number` has what happened to that, and from the bits `USER` and
@@ -217,7 +217,6 @@ pub enum Wrong {
     ParNoIndex,
     ParStrides,
     ParReaches, // `number` is 1 for a write
-    EnvArgs,
     CapturesElement, // `name`
     // Values of types and variants. `other` is the type.
     NoVariant,
@@ -639,7 +638,6 @@ pub fn may_follow(kind: Wrong) -> bool {
         Wrong.ParNoIndex => false,
         Wrong.ParStrides => false,
         Wrong.ParReaches => false,
-        Wrong.EnvArgs => false,
         Wrong.CapturesElement => false,
         Wrong.SpawnAddress => false,
         Wrong.SpawnInner => false,

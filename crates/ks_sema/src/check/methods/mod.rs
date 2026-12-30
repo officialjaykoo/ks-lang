@@ -815,7 +815,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
                             val = self
                                 .try_move_field_place(place, &val.ty, arg.span, true)?
                                 .ok_or_else(|| {
-                                    err("cannot move out of indexed or captured place; call `.copy()`", arg.span)
+                                    err("cannot move out of indexed or captured place; call `.clone()`", arg.span)
                                 })?;
                         }
                     }
@@ -909,32 +909,7 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             ));
         }
 
-        // 0b. `env.args()` -> `List[String]` (consistent with `io.args()` on `BlockingIo`)
-        if let ExprKind::Ident(name) = &base.kind
-            && name == "env"
-            && method == "args"
-            && self.lookup_local("env").is_none()
-            && !self.mono.is_imported_mod(self.mod_id, "env")
-            && !self.mono.comptime_const_vis.contains_key(&(self.mod_id, name.clone()))
-        {
-            if !args.is_empty() {
-                return Err(err("`env.args()` takes no arguments", span));
-            }
-            let fid = self
-                .mono
-                .instantiate_fn(PRELUDE_MOD, "__collect_args", Vec::new(), span)?;
-            let ret_ty = self.mono.fn_sigs[fid].ret_ty.clone();
-            return Ok(HirExpr {
-                kind: HirExprKind::Call {
-                    callee: HirCallee::Fn(fid),
-                    args: Vec::new(),
-                },
-                ty: ret_ty,
-                span,
-            });
-        }
-
-        // 0c. Clear error for renamed `Str.from_utf8` -> `Str.try_from_utf8`
+        // 0b. Clear error for renamed `Str.from_utf8` -> `Str.try_from_utf8`
         if let ExprKind::Ident(name) = &base.kind
             && Ty::from_primitive_name(name) == Some(Ty::Str)
             && method == "from_utf8"
@@ -1095,38 +1070,38 @@ impl<'a, 'm> FnChecker<'a, 'm> {
             ));
         }
 
-        // 5. Explicit `.copy()` via `Copyable` trait or bit-copy for `Copy` types (SPEC §6 item 2)
-        if method == "copy" {
+        // 5. Explicit `.clone()` via `Clone` trait or bit-copy for `Copy` types (SPEC §6 item 2)
+        if method == "clone" {
             if !args.is_empty() {
-                return Err(err("`.copy()` takes no arguments", span));
+                return Err(err("`.clone()` takes no arguments", span));
             }
             let recv_ty = self.peek_expr_type(base)?;
-            let copyable_key = self.mono.lang_key(LangItem::Copyable);
+            let clone_key = self.mono.lang_key(LangItem::Clone);
             let is_plain = matches!(recv_ty, Ty::Tuple(_) | Ty::Array { .. }) || self.mono.is_of_program(&recv_ty);
             if is_plain && self.mono.ty_is_copy(&recv_ty) {
                 return self.check_expr(base, expected);
             }
             if let Some((fid, true)) = self.mono.instantiate_trait_method(
-                &copyable_key,
+                &clone_key,
                 &recv_ty,
-                "copy",
+                "clone",
                 Vec::new(),
                 span,
             )? {
-                return self.check_instance_method(base, &recv_ty, "copy", fid, args, span);
+                return self.check_instance_method(base, &recv_ty, "clone", fid, args, span);
             }
             if self.mono.ty_is_copy(&recv_ty) {
                 return self.check_expr(base, expected);
             }
             let mut e = err(
                 format!(
-                    "type `{}` does not implement trait `Copyable` (required by `.copy()`)",
+                    "type `{}` does not implement trait `Clone` (required by `.clone()`)",
                     recv_ty.display(&self.mono.structs, &self.mono.enums)
                 ),
                 span,
             );
             if self.mono.is_of_program(&recv_ty) {
-                e.hint = Some("add `@derive(Copyable)` to the type, or write an `impl Copyable`".into());
+                e.hint = Some("add `@derive(Clone)` to the type, or write an `impl Clone`".into());
             }
             return Err(self.or_derive_copy(e, &recv_ty));
         }

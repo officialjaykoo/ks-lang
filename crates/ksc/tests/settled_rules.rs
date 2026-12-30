@@ -892,20 +892,20 @@ type A { x: i64 }
 impl A { fn go(self) -> i64 { 1 } }
 impl A { fn go(self) -> i64 { 2 } }
 fn main() { BlockingIo.new().println(f"{A(x: 1).go()}") }
-=== own_copy | E0007 & Copyable
+=== own_copy | E0007 & Clone
 type A { x: i64 }
-impl A { fn copy(self) -> i64 { 1 } }
+impl A { fn clone(self) -> i64 { 1 } }
 fn main() { let a = A(x: 5)
- BlockingIo.new().println(f"{a.copy().x}") }
+ BlockingIo.new().println(f"{a.clone().x}") }
 === own_drop | E0007 & Drop
 type A { x: i64 }
 impl A { fn drop(self) -> i64 { 1 } }
 fn main() { let a = A(x: 5)
  let _ = a }
 === trait_copy | E0007
-trait C { fn copy(self) -> i64 }
-impl C for i64 { fn copy(self) -> i64 { 1 } }
-fn main() { BlockingIo.new().println(f"{5.copy()}") }
+trait C { fn clone(self) -> i64 }
+impl C for i64 { fn clone(self) -> i64 { 1 } }
+fn main() { BlockingIo.new().println(f"{5.clone()}") }
 === variant_and_fn | E0007 & is the variant
 enum E { A(x: i64), B }
 impl E { fn A(x: i64) -> i64 { 1 }
@@ -1189,7 +1189,7 @@ fn main() { let a = P(x: 1)
 type P { x: i64 }
 fn main() { let a = P(x: 1)
  let b = a
- let c = a.copy()
+ let c = a.clone()
  let _ = c.x
  BlockingIo.new().println(f"{a.x} {b.x}") }
 === with_string | E0063 & the field `s`
@@ -1210,13 +1210,13 @@ fn main() {}
 type P { x: i64 }
 impl Drop for P { fn drop(inout self) {} }
 fn main() {}
-=== own_copyable_too | E0017
+=== own_clone_too | E0017
 @derive(Copy)
 type P { x: i64 }
-impl Copyable for P { fn copy(self) -> P { P(x: self.x + 1) } }
+impl Clone for P { fn clone(self) -> P { P(x: self.x + 1) } }
 fn main() {}
 === both_derives | 1
-@derive(Copyable, Copy, Eq)
+@derive(Clone, Copy, Eq)
 type P { x: i64 }
 fn main() { let a = P(x: 1)
  let b = a
@@ -1228,7 +1228,7 @@ type B[T] { v: T }
 fn main() { let a = B(v: 1)
  let b = a
  let s = B(v: "hi".to_string())
- let t = s.copy()
+ let t = s.clone()
  let u = s
  let _ = u.v.as_str()
  BlockingIo.new().println(f"{a.v} {b.v} {t.v}") }
@@ -1313,10 +1313,10 @@ fn main() { var xs = List[P].new()
  BlockingIo.new().println(f"{n}") }
 === hand_written_copy_runs | 11 11
 type P { x: i64 }
-impl Copyable for P { fn copy(self) -> P { P(x: self.x + 10) } }
+impl Clone for P { fn clone(self) -> P { P(x: self.x + 10) } }
 fn main() { var xs = List[P].new()
  xs.push(P(x: 1))
- let ys = xs.copy()
+ let ys = xs.clone()
  var zs = List[P].new()
  zs.extend_from_slice(xs[..])
  BlockingIo.new().println(f"{ys[checked 0].x} {zs[checked 0].x}") }
@@ -1415,14 +1415,14 @@ fn arguments_for_a_call_without_type_parameters() {
     check_cases(r##"
 === cast | E0006 & `to_f64` does not take type arguments
 fn main() { let _ = 1.to_f64[Nope]() }
-=== copy | E0006 & `copy` does not take type arguments
-@derive(Copyable)
+=== clone | E0006 & `clone` does not take type arguments
+@derive(Clone)
 type P { x: i64 }
-fn main() { let _ = P(x: 1).copy[Nope]() }
-=== copy_of_a_number | E0006 & `copy` does not take type arguments
+fn main() { let _ = P(x: 1).clone[Nope]() }
+=== clone_of_a_number | E0006 & `clone` does not take type arguments
 fn main() {
     let x = 1
-    let _ = x.copy[Nope]()
+    let _ = x.clone[Nope]()
 }
 === assert | E0006 & `assert` does not take type arguments
 fn main() { assert[Nope](true) }
@@ -1567,8 +1567,8 @@ impl T for P { type Item = i64
 fn main() {}
 === of_std | E0016 & returns `P`, trait expects `bool`
 type P { x: i64 }
-impl Eq for P { fn eq(self, rhs: P) -> P { rhs.copy() } }
-impl Copyable for P { fn copy(self) -> P { P(x: self.x) } }
+impl Eq for P { fn eq(self, rhs: P) -> P { rhs.clone() } }
+impl Clone for P { fn clone(self) -> P { P(x: self.x) } }
 fn main() {}
 === generic_type | E0016 & returns `Option[U]`, trait expects `Option[Pair[U]]`
 trait T { fn m(self) -> Option[Self] }
@@ -1697,12 +1697,12 @@ trait T {
     fn e() -> Self
 }
 type P[U] { x: U }
-impl[U: Copyable + Show] T for P[U] {
+impl[U: Clone + Show] T for P[U] {
     type Item = U
-    fn a(self, x: U, o: P[U]) -> Option[Item] { Some(o.x.copy()) }
+    fn a(self, x: U, o: P[U]) -> Option[Item] { Some(o.x.clone()) }
     fn b[Y: Ord + Show, comptime M: usize, I: Io](self, x: Y, a: Array[Y, M], io: I) { io.println(f"{x}") }
     fn c(self, a: Array[i64, 2 + 2]) { assert(a[2] == 7) }
-    fn d(self, u: Unit) -> Self.Item { self.x.copy() }
+    fn d(self, u: Unit) -> Self.Item { self.x.clone() }
     fn e() -> P[U] { loop { } }
 }
 fn main() {
@@ -2035,7 +2035,7 @@ fn a_checked_argument_can_be_a_copy() {
     check_cases(
         r##"=== checked_copy | 1
 fn below(i: usize, n: usize) -> usize requires i < n { i }
-fn f(x: usize) -> usize { below(checked x.copy(), 2) }
+fn f(x: usize) -> usize { below(checked x.clone(), 2) }
 fn main() { let io = BlockingIo.new()
     io.println(f"{f(1)}") }
 "##,
@@ -2051,16 +2051,16 @@ fn a_copy_that_changes_is_a_new_value() {
 type V { a: i64 }
 fn bump(inout v: V) { v.a += 1 }
 fn main() { var v = V(a: 1)
-    bump(&v.copy()) }
+    bump(&v.clone()) }
 === field | E0006 & cannot mutate a temporary value; put it in a `var` first
 @derive(Copy)
 type V { a: i64 }
 fn main() { var v = V(a: 1)
-    v.copy().a = 2 }
+    v.clone().a = 2 }
 === returned | E0024 & but this is a new value
 @derive(Copy)
 type V { a: i64 }
-fn f(inout v: V) -> inout V { v.copy() }
+fn f(inout v: V) -> inout V { v.clone() }
 fn main() { var v = V(a: 1)
     f(&v).a = 2 }
 === receiver | 2 1
@@ -2070,7 +2070,7 @@ impl V { fn next(inout self) -> i64 { self.a += 1
     self.a } }
 fn main() { let io = BlockingIo.new()
     var v = V(a: 1)
-    let next = v.copy().next()
+    let next = v.clone().next()
     io.println(f"{next} {v.a}") }
 "##,
     );

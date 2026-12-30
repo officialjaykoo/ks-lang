@@ -316,7 +316,7 @@ pub fn all(errors: List[Shown], is_json: bool) -> String {
                 // A topic is named once.
                 let is_named = named.iter().any(fn(other) => topic_of(of.report.code) == other)
                 let topic = if is_named { String.new() } else { topic_of(of.report.code) }
-                if !topic.is_empty() { named.push(topic.copy()) }
+                if !topic.is_empty() { named.push(topic.clone()) }
                 human(of, src.as_str(), topic.as_str(), &made)
             }
             None => placeless.write_format(f"error: [{of.report.code}] {of.report.message}\n"),

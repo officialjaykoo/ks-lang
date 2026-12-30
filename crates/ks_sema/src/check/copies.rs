@@ -17,8 +17,8 @@ use super::{err, FnChecker, SemaError};
 /// What the `@derive` of a type of the program says about copies.
 pub(super) struct Declared {
     pub(super) is_copy: bool,
-    /// It has no `Copyable` that a person wrote.
-    derives_copyable: bool,
+    /// It has no `Clone` that a person wrote.
+    derives_clone: bool,
     /// Where `Copy` can be written, and the text to write there.
     place: (Span, &'static str),
 }
@@ -32,7 +32,7 @@ pub(super) fn declared(item: &Item) -> Declared {
         Some(a) => (at(a.span.end - 1), ", Copy"),
         None => (at(item.span.start), "@derive(Copy)\n"),
     };
-    Declared { is_copy: has("Copy"), derives_copyable: has("Copy") || has("Copyable"), place }
+    Declared { is_copy: has("Copy"), derives_clone: has("Copy") || has("Clone"), place }
 }
 
 impl FnChecker<'_, '_> {
@@ -117,16 +117,16 @@ impl MonoContext<'_> {
             && args.iter().all(|t| matches!(t, Ty::Comptime(_)) || self.ty_is_copy(t))
     }
 
-    /// True if `.copy()` of a `ty` does no more than copy the bits. A `Copyable` that a person wrote may.
+    /// True if `.clone()` of a `ty` does no more than copy the bits. A `Clone` that a person wrote may.
     pub(super) fn copies_bits(&self, ty: &Ty) -> bool {
         self.owns_nothing(ty) && !self.all_parts(ty).iter().any(|t| self.has_written_copy(t))
     }
 
-    /// True if a person wrote the `Copyable` of `ty` itself.
+    /// True if a person wrote the `Clone` of `ty` itself.
     pub(super) fn has_written_copy(&self, ty: &Ty) -> bool {
-        let key = self.lang_key(LangItem::Copyable);
+        let key = self.lang_key(LangItem::Clone);
         self.of_program(ty).is_some_and(|(owner, name, _)| {
-            !self.declared_copies.get(&(*owner, name.clone())).is_some_and(|d| d.derives_copyable)
+            !self.declared_copies.get(&(*owner, name.clone())).is_some_and(|d| d.derives_clone)
                 && TargetKey::from_ty(ty, self).is_some_and(|tk| self.impls.has_trait(&key, &tk))
         })
     }
@@ -136,7 +136,7 @@ impl MonoContext<'_> {
         if !self.owns_nothing(ty) || self.is_exclusive(ty) {
             return None;
         }
-        let copyable = self.lang_key(LangItem::Copyable);
+        let clone = self.lang_key(LangItem::Clone);
         let mut edits = Vec::new();
         let mut names = Vec::new();
         let mut all = self.all_parts(ty);
@@ -160,9 +160,9 @@ impl MonoContext<'_> {
             if declared.is_copy {
                 continue;
             }
-            // A `Copyable` that a person wrote would be there twice.
-            let has_own = !declared.derives_copyable
-                && TargetKey::from_ty(&part, self).is_some_and(|tk| self.impls.has_trait(&copyable, &tk));
+            // A `Clone` that a person wrote would be there twice.
+            let has_own = !declared.derives_clone
+                && TargetKey::from_ty(&part, self).is_some_and(|tk| self.impls.has_trait(&clone, &tk));
             if *owner != mod_id || has_own {
                 return None;
             }
@@ -242,7 +242,7 @@ impl MonoContext<'_> {
             let fix = self.derive_copy_fix(mod_id, &found);
             let hint = match &fix {
                 Some(fix) => format!("{}, or remove `Copy` from the `@derive`", fix.label),
-                None => "remove `Copy` from the `@derive`; `@derive(Copyable)` gives the type a `.copy()`".into(),
+                None => "remove `Copy` from the `@derive`; `@derive(Clone)` gives the type a `.clone()`".into(),
             };
             let mut e = fails(format!("`{name}` cannot be `Copy`: {part} has the type `{shown}`, which is not"), hint, ty.span);
             e.fixes.extend(fix);

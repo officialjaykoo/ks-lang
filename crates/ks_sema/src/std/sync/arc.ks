@@ -58,14 +58,6 @@ impl[T] Arc[T] {
         self.ptr.addr() == other.ptr.addr()
     }
 
-    pub fn clone(self) -> Arc[T] {
-        let old = __atomic_fetch_add[usize](self.ptr.addr(), 1usize, 0i32)
-        if old > 9223372036854775807usize {
-            __abort("too many references to an `Arc`")
-        }
-        Arc[T](ptr: self.ptr)
-    }
-
     pub fn downgrade(self) -> ArcWeak[T] {
         var cur = __atomic_load[usize](self.ptr.addr() + 8usize, 0i32)
         while true {
@@ -111,13 +103,13 @@ impl[T] Arc[T] {
     }
 }
 
-impl[T: Copyable] Arc[T] {
+impl[T: Clone] Arc[T] {
     fn __make_unique(inout self) {
         if self.__is_unique() {
             return
         }
         let v = __ptr_read[T](__rc_val[T](self.ptr), 0usize)
-        let cloned = v.copy()
+        let cloned = v.clone()
         __mem_forget[T](move v)
         let fresh = Arc[T].new(move cloned)
         let old = self.ptr
@@ -128,9 +120,13 @@ impl[T: Copyable] Arc[T] {
     }
 }
 
-impl[T] Copyable for Arc[T] {
-    fn copy(self) -> Arc[T] {
-        self.clone()
+impl[T] Clone for Arc[T] {
+    fn clone(self) -> Arc[T] {
+        let old = __atomic_fetch_add[usize](self.ptr.addr(), 1usize, 0i32)
+        if old > 9223372036854775807usize {
+            __abort("too many references to an `Arc`")
+        }
+        Arc[T](ptr: self.ptr)
     }
 }
 
@@ -178,16 +174,6 @@ impl[T] ArcWeak[T] {
         w - 1usize
     }
 
-    pub fn clone(self) -> ArcWeak[T] {
-        if !self.ptr.is_null() {
-            let old = __atomic_fetch_add[usize](self.ptr.addr() + 8usize, 1usize, 0i32)
-            if old > 9223372036854775807usize {
-                __abort("too many weak references to an `Arc`")
-            }
-        }
-        ArcWeak[T](ptr: self.ptr)
-    }
-
     pub fn upgrade(self) -> Option[Arc[T]] {
         if self.ptr.is_null() {
             return None
@@ -210,9 +196,15 @@ impl[T] ArcWeak[T] {
     }
 }
 
-impl[T] Copyable for ArcWeak[T] {
-    fn copy(self) -> ArcWeak[T] {
-        self.clone()
+impl[T] Clone for ArcWeak[T] {
+    fn clone(self) -> ArcWeak[T] {
+        if !self.ptr.is_null() {
+            let old = __atomic_fetch_add[usize](self.ptr.addr() + 8usize, 1usize, 0i32)
+            if old > 9223372036854775807usize {
+                __abort("too many weak references to an `Arc`")
+            }
+        }
+        ArcWeak[T](ptr: self.ptr)
     }
 }
 

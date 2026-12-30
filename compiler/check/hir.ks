@@ -195,7 +195,7 @@ pub type Asked {
     pub ty: u32,
 }
 
-@derive(Copyable)
+@derive(Clone)
 pub type Body {
     pub row: u32,
     // The type of the result.
@@ -251,7 +251,7 @@ impl Body {
     pub fn take(inout self) -> Body {
         var kernels = List[Body].new()
         swap(&kernels, &self.kernels)
-        var made = self.copy()
+        var made = self.clone()
         swap(&kernels, &made.kernels)
         let row = self.row
         self.clear(row)

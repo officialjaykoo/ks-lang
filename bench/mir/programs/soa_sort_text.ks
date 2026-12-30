@@ -46,7 +46,7 @@ fn main() {
         ns.push(N(name: t.to_string(), at: i))
         i += 1
     }
-    ns.sort_by_key(fn(x) => x.name.copy())
+    ns.sort_by_key(fn(x) => x.name.clone())
     for x in ns { say(x.name.as_str())
         show(x.at) }
     line()

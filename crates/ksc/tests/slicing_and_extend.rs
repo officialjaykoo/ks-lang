@@ -225,7 +225,7 @@ fn main() {
         sum += v.to_u64()
     }
 
-    // Non-trivial Copyable type with Drop (String): deep copy, no double-free
+    // Non-trivial Clone type with Drop (String): deep copy, no double-free
     var s_src = List[String].new()
     s_src.push(String.from_str("alpha"))
     s_src.push(String.from_str("beta"))

@@ -485,7 +485,7 @@ fn read_rbox_param(b: RegionBox[Pair], depth: i64) -> i64 {
 fn main() {
     var p = Pool[Pair].new()
     let h1 = p.insert(Pair(a: 1, b: 2))
-    let depth = env.args().len().wrapping_to_i64() + 2
+    let depth = BlockingIo.new().args().len().wrapping_to_i64() + 2
     let s1 = update_pool_slot(&p, h1, 5, depth)
 
     let s2 = region r {
@@ -592,7 +592,7 @@ fn region_alloc_id_recursive_tree_and_drop_rejection() {
         r#"
 use std.mem.Region
 use std.mem.RegionId
-@derive(Copyable)
+@derive(Clone)
 type Node {
     left: RegionId[Node],
     right: RegionId[Node],
@@ -671,7 +671,7 @@ fn region_id_self_referential_struct_cycle_guard() {
         r#"
 use std.mem.Region
 use std.mem.RegionId
-@derive(Copyable)
+@derive(Clone)
 type ChainNode {
     next: RegionId[ChainNode],
     val: i64,

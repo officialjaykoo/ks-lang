@@ -384,7 +384,7 @@ impl Lowering {
                 let ins = self.made.ins[checked k.to_usize()]
                 let is_end = form.is_end(ins.op)
                 let is_drop = ins.op == Op.Drop && next < last && self.drops.events[checked next].ins == k
-                if !is_end && !is_drop && ins.op != Op.Gone { self.drops.ins.push(ins.copy()) }
+                if !is_end && !is_drop && ins.op != Op.Gone { self.drops.ins.push(ins.clone()) }
                 while next < last && self.drops.events[checked next].ins == k {
                     let e = self.drops.events[checked next]
                     next += 1

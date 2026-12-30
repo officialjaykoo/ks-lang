@@ -43,12 +43,12 @@ u8, char
 bool  // true or false
     to_u8(self) -> u8  // 0 or 1
 built in: bool
-    copy(self) -> bool  // the same value; `let b = a` copies too
+    clone(self) -> bool  // the same value; `let b = a` copies too
 built in: char  // one Unicode character
     to_u32(self) -> u32  // its number; also to the other types with room for 21 bits, such as `to_i64` and `to_usize`
     wrapping_to_u8(self) -> u8  // keeps the low bits of its number, which is all of it for an ASCII character
     try_to_u8(self) -> Option[u8]  // `None` if its number does not fit
-    copy(self) -> char  // the same value; `let b = a` copies too
+    clone(self) -> char  // the same value; `let b = a` copies too
 built in: numbers  // the number types
     to_i64(self) -> i64  // to a type that has every value of this one, or from integer to float; also for the other types
     try_to_u8(self) -> Option[u8]  // `None` if it does not fit. A fraction is cut off and still fits: `255.9.try_to_u8()` is `Some(255)`
@@ -56,7 +56,7 @@ built in: numbers  // the number types
     truncated_to_i32(self) -> i32  // from a float: toward zero, stops at the limits
     to_char(self) -> char  // from a `u8`
     try_to_char(self) -> Option[char]  // from any integer; `None` if there is no such character
-    copy(self) -> Self  // the same value; `let b = a` copies too
+    clone(self) -> Self  // the same value; `let b = a` copies too
 built in: functions
     sqrt(x: f64) -> f64  // the square root
     assert(ok: bool)  // stops the program if false; it is a proof for what follows
@@ -90,7 +90,7 @@ fn test_numbers() {
 @test
 fn test_char() {
     let c = 'é'
-    assert(c.to_u32() == 233u32 && c.to_u32().try_to_char().unwrap() == c.copy())
+    assert(c.to_u32() == 233u32 && c.to_u32().try_to_char().unwrap() == c.clone())
     assert('a'.wrapping_to_u8() == 97u8 && 97u8.to_char() == 'a')
     assert('A'.try_to_u8().unwrap() == 65u8 && '€'.try_to_u8().is_none())
 }

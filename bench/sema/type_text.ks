@@ -317,7 +317,7 @@ impl Reader {
                 if !self.heads.pool.list(of).is_empty() { self.push_list("", self.heads.pool.list(of), &buf) }
                 return
             }
-            if (row.name == names.COPY_METHOD || row.name == names.DROP_METHOD) && self.has_columns(args[checked 0]) {
+            if (row.name == names.CLONE_METHOD || row.name == names.DROP_METHOD) && self.has_columns(args[checked 0]) {
                 buf.write_format(f"std::__soa_List__{self.all.name(self.heads.decls.rows[checked row.owner.to_usize()].name)}__{self.all.name(row.name)}")
                 return self.push_list("", self.heads.pool.list(self.heads.pool.item(args[checked 0])), &buf)
             }

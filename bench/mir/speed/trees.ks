@@ -2,9 +2,9 @@
 use std.mem.Region
 use std.mem.RegionId
 
-@derive(Copyable)
+@derive(Clone)
 type Node { key: i64, left: RegionId[Node], right: RegionId[Node] }
-@derive(Copyable)
+@derive(Clone)
 type Four { a: RegionId[Four], b: RegionId[Four], c: RegionId[Four], d: RegionId[Four], n: i64 }
 enum Term { Number(i64), Add(Box[Term], Box[Term]), Mul(Box[Term], Box[Term]) }
 
@@ -78,7 +78,8 @@ fn hanoi(inout pegs: Array[i64, 3], n: i64, from: usize, to: usize) {
 fn fib(n: i64) -> i64 { if n < 2 { n } else { fib(n - 1) + fib(n - 2) } }
 
 fn main() {
-    let args = env.args()
+    let io = BlockingIo.new()
+    let args = io.args()
     let what = args[checked 1usize].as_str()
     let n = args[checked 2usize].try_parse_i64().unwrap()
     let rounds = args[checked 3usize].try_parse_i64().unwrap()
@@ -122,6 +123,5 @@ fn main() {
         let t = term(n, 1)
         for _ in 0..rounds { all += eval(t) }
     }
-    let io = BlockingIo.new()
     io.println(f"{what} {all}")
 }

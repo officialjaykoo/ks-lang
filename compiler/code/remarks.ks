@@ -115,7 +115,7 @@ impl Module {
     fn add_file(inout self, name: String) -> u32 {
         let known = self.file(name.as_str())
         if known != NO_FILE { return known }
-        self.files.push(name.copy())
+        self.files.push(name.clone())
         self.files.len().wrapping_to_u32() - 1
     }
 
@@ -209,7 +209,7 @@ impl Module {
 
     // `files` are those of the program.
     pub fn of(module: *u8, files: List[String]) -> Module {
-        var made = Module(files: files.copy(), own: files.len().wrapping_to_u32(), functions: List.new())
+        var made = Module(files: files.clone(), own: files.len().wrapping_to_u32(), functions: List.new())
         let cold = CString.from_str("cold")
         // SAFETY: nobody changes the module now.
         unsafe {

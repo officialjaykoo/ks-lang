@@ -102,7 +102,7 @@ const NEED_REAL_TYPES: &[&str] = &[
 const USES: &str = r#"
 use std.sync.Mutex
 use std.sync.RwLock
-@derive(Copyable, Copy)
+@derive(Clone, Copy)
 @soa type P { x: i64, y: f64 }
 fn iterators(xs: List[i64], text: Str) {
     let _ = xs.iter().map(fn(x) => x + 1).filter(fn(x) => x > 2).chain(xs.iter().map(fn(x) => x)).sum()
@@ -113,7 +113,7 @@ fn iterators(xs: List[i64], text: Str) {
     let _: Set[i64] = xs.iter().map(fn(x) => x).collect()
     let _: Map[i64, i64] = xs.iter().map(fn(x) => (x, x)).collect()
     let _: String = text.chars().collect()
-    let _ = xs.iter().map(fn(x) => x.to_f64()).sum() + xs.copy().into_iter().map(fn(x) => 0.5).sum()
+    let _ = xs.iter().map(fn(x) => x.to_f64()).sum() + xs.clone().into_iter().map(fn(x) => 0.5).sum()
     let _ = xs.iter().map(fn(x) => 1.5f32).sum()
     let _ = xs.iter().map(fn(x) => 1i32).sum()
     let _ = xs.iter().map(fn(x) => 1u64).sum()

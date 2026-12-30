@@ -46,7 +46,7 @@ const OTHER_NAMES: &[(&[&str], &[&str])] = &[
     (&["put", "set_item"], &["insert", "set"]),
     (&["delete", "erase", "del"], &["remove"]),
     (&["entry", "get_or_insert", "setdefault"], &["update"]),
-    (&["clone", "dup"], &["copy"]),
+    (&["copy", "dup"], &["clone"]),
     (&["index_of", "indexOf", "position"], &["find", "binary_search"]),
     (&["parse", "to_int", "atoi"], &["try_parse_i64", "try_parse"]),
     (&["split_whitespace", "split_ascii_whitespace"], &["split"]),
@@ -123,6 +123,11 @@ pub fn name_suggestion(name: &str, on: &str, known: &[&str]) -> Option<String> {
 
 /// The hint for `name`, which `on` does not have. It has `known`.
 pub(super) fn hint(name: &str, on: &str, known: &[&str]) -> String {
+    // The compiler itself gives these a `clone`, so it is not in `known`.
+    let is_built_in = on == "Str" || on.starts_with("Array[") || on.starts_with(|c: char| c == '(' || c.is_ascii_lowercase());
+    if is_built_in && matches!(name, "copy" | "dup") {
+        return "in KS-Lang this is `clone`".into();
+    }
     if let Some(hint) = name_suggestion(name, on, known) {
         return hint;
     }

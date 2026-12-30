@@ -69,7 +69,7 @@ fn main() { let n = add(1, 2) }
 === g_op_ok | 3,true,7
 fn add[T: Add](a: T, b: T) -> T { a + b }
 fn max_val[T: Ord + Copy](a: T, b: T) -> T { if a < b { b } else { a } }
-fn same[T: Eq + Copyable](a: T, b: T) -> bool { let c = a.copy()
+fn same[T: Eq + Clone](a: T, b: T) -> bool { let c = a.clone()
  c == b && a != b == false }
 fn main() { let io = BlockingIo.new()
  io.println(f"{add(1, 2)}")
@@ -79,10 +79,10 @@ fn main() { let io = BlockingIo.new()
 fn m[T: Eq](a: T, b: T) -> bool { a < b }
 fn main() { let n = m(1, 2) }
 === g_copy | E0015
-fn dup[T](x: T) -> T { x.copy() }
+fn dup[T](x: T) -> T { x.clone() }
 fn main() { let n = dup(1) }
 === g_listcopy | E0015
-fn dup[T](x: List[T]) -> List[T] { x.copy() }
+fn dup[T](x: List[T]) -> List[T] { x.clone() }
 fn main() { let n = dup(List[i64].new()) }
 === g_pass | E0015
 fn need[T: Show](x: T) -> i64 { 1 }
@@ -132,7 +132,7 @@ impl A for T1 { fn n(self) -> i64 { 1 } }
 fn main() { BlockingIo.new().println(f"{T1(k: 1).twice()}") }
 === g_fnparam | 9
 fn ap[T, R](x: T, f: fn(T) -> R) -> R { f(x) }
-fn each[T: Copyable](xs: List[T], f: fn(T) -> i64) -> i64 { var s = 0
+fn each[T: Clone](xs: List[T], f: fn(T) -> i64) -> i64 { var s = 0
  for x in xs { s += f(x) }
  xs.iter().map(fn(x: T) -> i64 => f(x)).sum() + s }
 fn main() { let io = BlockingIo.new()
@@ -199,13 +199,13 @@ fn put[K, V](inout m: Map[K, V], k: K, move v: V) { let _ = m.insert(k, move v) 
 fn main() { var m = Map[i64, i64].new()
  put(&m, 1, 2) }
 === g_derive | true,P(a: 1)
-@derive(Show, Debug, Eq, Ord, Hash, Copyable)
+@derive(Show, Debug, Eq, Ord, Hash, Clone)
 type P[T] { a: T }
-@derive(Show, Eq, Copyable)
+@derive(Show, Eq, Clone)
 enum E[T] { A(x: T), B }
 fn main() { let io = BlockingIo.new()
  let p = P(a: 1)
- io.println(f"{p == p.copy()}")
+ io.println(f"{p == p.clone()}")
  io.println(f"{p}".to_string().as_str()) }
 "##,
     );
@@ -462,7 +462,7 @@ fn main() { }
 fn a_wrong_generic_body_has_only_its_own_errors() {
     let dir = std::env::temp_dir().join(format!("ks_wrong_body_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let src = "fn g[T: Show](io: Io, x: T) { let _ = x.copy() + 1.5 }\nfn h(io: Io) { g(io, 1) }\nfn main() { }\n";
+    let src = "fn g[T: Show](io: Io, x: T) { let _ = x.clone() + 1.5 }\nfn h(io: Io) { g(io, 1) }\nfn main() { }\n";
     std::fs::write(dir.join("t.ks"), src).unwrap();
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_ksc")).current_dir(&dir).args(["check", "--error-format=json", "t.ks"]).output().expect("run ksc");
     let _ = std::fs::remove_dir_all(&dir);

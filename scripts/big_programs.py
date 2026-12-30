@@ -54,7 +54,7 @@ def records(r, n):
     step = arith(r, 'x', 2)
     key, limit = r.choice(fields), r.randrange(100, 900)
     change = [f'if self.{f} > {r.randrange(100, 900)} {{ self.{f} -= by }} else {{ self.{f} += {r.randrange(1, 9)} }}' for f in fields]
-    ks = f'''@derive(Copyable)
+    ks = f'''@derive(Clone)
 type Record{n} {{
     name: String,
 {join([f + ': i64,' for f in fields], 4)}

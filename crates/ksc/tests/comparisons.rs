@@ -163,19 +163,19 @@ fn main() {{
 }
 
 const ENUMS: &str = r#"
-@derive(Eq, Ord, Debug, Copyable)
+@derive(Eq, Ord, Debug, Clone)
 enum Plain { A, B, C, D, E }
-@derive(Eq, Ord, Debug, Copyable)
+@derive(Eq, Ord, Debug, Clone)
 enum Only { It(i64) }
-@derive(Eq, Ord, Debug, Copyable)
+@derive(Eq, Ord, Debug, Clone)
 enum Alone { It }
-@derive(Eq, Ord, Debug, Copyable)
+@derive(Eq, Ord, Debug, Clone)
 enum Inner { None1, Text(String), None2, Flag(bool) }
-@derive(Eq, Ord, Debug, Copyable)
+@derive(Eq, Ord, Debug, Clone)
 enum Outer { X, In(Inner), Y, Two(Inner, i64), Plain(Plain), Z }
-@derive(Eq, Ord, Debug, Copyable)
+@derive(Eq, Ord, Debug, Clone)
 enum Full { A(i32), B(Inner), C(char, u8), D }
-@derive(Eq, Ord, Debug, Copyable)
+@derive(Eq, Ord, Debug, Clone)
 enum Of[T] { No, Yes(T), Both(T, T) }
 @derive(Eq)
 enum Tree { Leaf, Node(Sub, i64, Sub) }
@@ -247,8 +247,8 @@ fn main() {{
     let io = BlockingIo.new()
     let t = "text".to_string()
     io.print(f"{{both(Plain.V1, Plain.V2)}} {{both(Plain.V3, Plain.V3)}} {{known(Plain.V7)}} {{known(Plain.V8)}}\n")
-    io.print(f"{{kind(Kind.V7)}} {{kind(Kind.Text(t.copy()))}} {{not_kind(Kind.V80)}} {{not_kind(Kind.Number(1.0))}}\n")
-    io.print(f"{{any(Kind.Text(t.copy()), Kind.Text(t))}} {{any(Kind.Letter('a'), Kind.Letter('b'))}} {{any(Kind.V1, Kind.V1)}}\n")
+    io.print(f"{{kind(Kind.V7)}} {{kind(Kind.Text(t.clone()))}} {{not_kind(Kind.V80)}} {{not_kind(Kind.Number(1.0))}}\n")
+    io.print(f"{{any(Kind.Text(t.clone()), Kind.Text(t))}} {{any(Kind.Letter('a'), Kind.Letter('b'))}} {{any(Kind.V1, Kind.V1)}}\n")
 }}
 "#,
         names = names.join(", ")

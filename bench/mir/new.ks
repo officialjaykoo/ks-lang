@@ -129,7 +129,7 @@ fn wrongs_of(p: Program, middle: Middle, inout walk: Walk) -> List[String] {
     for (i, u) in middle.made.units.iter().enumerate() {
         all.push(middle.summaries.wrong(p, middle.made.lists(i), u, i.wrapping_to_u32(), &walk).unwrap_or("").to_string())
     }
-    for of in middle.wrongs { all.set(checked of.0.to_usize(), of.1.copy()) }
+    for of in middle.wrongs { all.set(checked of.0.to_usize(), of.1.clone()) }
     all
 }
 
@@ -145,7 +145,7 @@ fn push_program(inout reader: Reader, inout rest: Program, s: Sources, middle: M
     }
     swap(&reader.heads, &rest.checked_program.heads)
     reader.start_program()
-    for (i, m) in s.program.modules.iter().enumerate() { let _ = reader.modules.insert(m.name.copy(), i.wrapping_to_u32() + 1) }
+    for (i, m) in s.program.modules.iter().enumerate() { let _ = reader.modules.insert(m.name.clone(), i.wrapping_to_u32() + 1) }
     reader.columns.clear()
     for id in 0..reader.heads.decls.rows.len().wrapping_to_u32() {
         if reader.heads.decls.rows[checked id.to_usize()].kind == NodeKind.Type && reader.heads.has_attribute(s, id, names.SOA) { let _ = reader.columns.insert(id) }
@@ -230,7 +230,7 @@ fn show_errors(io: Io, path: Str) {
     middle.keeps_meant = true
     var buf = String.new()
     for input in read_files(io, path).unwrap().into_iter() {
-        s.program = loader.load(io, input.0.as_str(), input.1.copy(), &all)
+        s.program = loader.load(io, input.0.as_str(), input.1.clone(), &all)
         if !s.program.errors.is_empty() { continue }
         var p = program_of(program.check_program(s, all), s)
         let reports = middle.run(&p, s, all)
@@ -260,7 +260,7 @@ fn push_all(inout reader: Reader, inout all: Names, inout p: Program, s: Sources
     var frames = Frames.new()
     var wrongs = List[String].new()
     for _ in middle.made.units { wrongs.push(String.new()) }
-    for of in middle.wrongs { wrongs.set(checked of.0.to_usize(), of.1.copy()) }
+    for of in middle.wrongs { wrongs.set(checked of.0.to_usize(), of.1.clone()) }
     swap(&reader.all, &all)
     push_program(&reader, &p, s, middle, wrongs, &frames, &known, &buf)
     swap(&reader.all, &all)
@@ -276,7 +276,7 @@ fn show_edits(io: Io, path: Str) {
     for input in read_files(io, path).unwrap().into_iter() {
         let start = match input.0.find("|") {
             None => {
-                s.program = loader.load(io, input.0.as_str(), input.1.copy(), &all)
+                s.program = loader.load(io, input.0.as_str(), input.1.clone(), &all)
                 last = None
                 if !s.program.errors.is_empty() { continue }
                 var p = program_of(program.check_program(s, all), s)
@@ -287,7 +287,7 @@ fn show_edits(io: Io, path: Str) {
             Some(at) => at,
         }
         var changed = Map[String, String].new()
-        let _ = changed.insert(input.0.as_str()[checked start + 1..].to_string(), input.1.copy())
+        let _ = changed.insert(input.0.as_str()[checked start + 1..].to_string(), input.1.clone())
         var before = loader.Program(modules: List.new(), errors: List.new())
         swap(&before, &s.program)
         let (next, taken) = loader.load_again(io, input.0.as_str()[checked ..start], changed, &before, &all)
@@ -412,7 +412,7 @@ fn alter(io: Io, pack: Str) {
     var prover = Prover.new()
     var found = Alter.new()
     for input in read_files(io, pack).unwrap().into_iter() {
-        s.program = loader.load(io, input.0.as_str(), input.1.copy(), &all)
+        s.program = loader.load(io, input.0.as_str(), input.1.clone(), &all)
         var p = program_of(program.check_program(s, all), s)
         assert(p.checked_program.reports.is_empty())
         middle.lower(&p, s)
@@ -495,7 +495,7 @@ fn main() {
     var buf = String.new()
     for input in read_files(io, args[2].as_str()).unwrap().into_iter() {
         buf.clear()
-        s.program = loader.load(io, input.0.as_str(), input.1.copy(), &all)
+        s.program = loader.load(io, input.0.as_str(), input.1.clone(), &all)
         if !s.program.errors.is_empty() { continue }
         let checked_program = program.check_program(s, all)
         if !checked_program.reports.is_empty() { continue }

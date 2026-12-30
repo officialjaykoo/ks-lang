@@ -17,7 +17,7 @@ type Noisy { n: i64 }
 impl Drop for Noisy {
     fn drop(inout self) { line(self.n) }
 }
-@derive(Copyable)
+@derive(Clone)
 type Node { left: RegionId[Node], right: RegionId[Node] }
 fn make(inout r: Region, depth: i64) -> RegionId[Node] {
     if depth == 0 { return r.alloc_id(Node(left: RegionId[Node].invalid(), right: RegionId[Node].invalid())) }

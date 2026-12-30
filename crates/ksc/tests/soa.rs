@@ -52,7 +52,7 @@ type Particle {
 }
 
 @soa
-@derive(Copyable)
+@derive(Clone)
 type NamedItem {
     id: i64,
     label: String,
@@ -109,7 +109,7 @@ fn main() {
     )
 
     // 2. Mutable iteration via `iter_mut().with_mut`
-    let depth = env.args().len().wrapping_to_i64()
+    let depth = BlockingIo.new().args().len().wrapping_to_i64()
     let _ = update_positions(&ps, 2.0, depth)
     for i in 0usize..64usize {
         let f = i.to_f64()
@@ -131,8 +131,8 @@ fn main() {
     }
     assert(sum_x == sum_x2)
 
-    // 4. `copy()`, `swap()`, `set()`, `pop()`, `clear()`
-    var ps2 = ps.copy()
+    // 4. `clone()`, `swap()`, `set()`, `pop()`, `clear()`
+    var ps2 = ps.clone()
     assert(ps2.len() == 64usize)
     ps2.swap(0usize, 1usize)
     assert(ps2[0usize].flags == 1u32)
@@ -153,7 +153,7 @@ fn main() {
     assert(items.len() == 2usize)
     assert(items[0usize].id == 10)
     assert(items[1usize].label.as_str() == "beta")
-    var items_copy = items.copy()
+    var items_copy = items.clone()
     assert(items_copy[checked 0usize].label.as_str() == "alpha")
     let _ = items_copy.pop()
     assert(items_copy.len() == 1usize)
@@ -394,7 +394,7 @@ fn main() {
     rows.push(NamedRow(tag: String.from_str("a"), score: 1.0, orig: 1usize))
     rows.push(NamedRow(tag: String.from_str("b"), score: 3.0, orig: 2usize))
     rows.push(NamedRow(tag: String.from_str("a"), score: 4.0, orig: 3usize))
-    rows.sort_by_key(fn(r) => r.tag.copy())
+    rows.sort_by_key(fn(r) => r.tag.clone())
     assert(rows[0usize].orig == 1usize && rows[1usize].orig == 3usize)
     assert(rows[2usize].orig == 0usize && rows[3usize].orig == 2usize)
     assert(rows[0usize].tag.as_str() == "a" && rows[3usize].tag.as_str() == "b")
@@ -462,14 +462,14 @@ fn put(c: i64) { unsafe { let _ = putchar(c.wrapping_to_i32()) } }
 type W { n: i64 }
 impl Drop for W { fn drop(inout self) { put(65 + self.n) } }
 @soa type P { a: W, k: i64 }
-impl Copyable for P { fn copy(self) -> P { P(a: W(n: self.a.n + 1), k: self.k * 2) } }
+impl Clone for P { fn clone(self) -> P { P(a: W(n: self.a.n + 1), k: self.k * 2) } }
 @soa type Q { a: i64, b: (i64, bool) }
 impl Drop for Q { fn drop(inout self) { put(97 + self.a) } }
 @soa type R { row: List[P], n: i64 }
 fn own_copy() {
     var ps = List[P].new()
     for i in 0..3 { ps.push(P(a: W(n: i), k: i)) }
-    let qs = ps.copy()
+    let qs = ps.clone()
     put(48 + qs[checked 2].k)
 }
 fn own_drop() {

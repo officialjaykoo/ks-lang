@@ -72,7 +72,8 @@ fn run_graph(seed: u64, num_nodes: usize, num_edges: usize, iters: usize) -> f64
 }
 
 fn main() {
-    let args = env.args()
+    let io = BlockingIo.new()
+    let args = io.args()
     var iters: usize = 5usize
     if args.len() >= 2usize {
         match args[1usize].try_parse_usize() {
@@ -98,6 +99,5 @@ fn main() {
     for g in 0usize..num_graphs {
         total += results[g]
     }
-    let io = BlockingIo.new()
     io.println(f"{total:.9}".to_string().as_str())
 }

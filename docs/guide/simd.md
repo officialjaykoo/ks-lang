@@ -80,7 +80,7 @@ fn test_simd_loops() {
     ys[checked 13] = -4
     assert(first_negative(ys[..]).unwrap() == 13)
 
-    var out = ys.copy()
+    var out = ys.clone()
     negate_odd(ys[..], &out)
     assert(out[checked 0] == -3 && out[checked 13] == -4 && out[checked 19] == -3)
 }

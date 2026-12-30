@@ -42,13 +42,13 @@ fn few(i: i64) -> List[i64] { var l = List[i64].new()
     l.push(i)
     l.push(i + 1)
     l }
-@soa @derive(Copyable) type Q { name: String, k: i64, more: List[i64], two: (i64, bool) }
+@soa @derive(Clone) type Q { name: String, k: i64, more: List[i64], two: (i64, bool) }
 fn main() {
     var qs = List[Q].new()
-    let none = qs.copy()
+    let none = qs.clone()
     show(none.len().wrapping_to_i64())
     for i in 0..3 { qs.push(Q(name: "ab".to_string(), k: i, more: few(i), two: (i, i == 1))) }
-    var rs = qs.copy()
+    var rs = qs.clone()
     rs[checked 0].k = 9
     rs[checked 1].name.push_str("cd")
     rs.truncate(2)

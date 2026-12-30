@@ -56,10 +56,10 @@ fn fannkuchredux(n: usize) -> (i64, i64) {
 
     var top_perms = List[Array[u8, 16]].with_capacity(n)
     var current = base
-    top_perms.push(current.copy())
+    top_perms.push(current.clone())
     for _ in 1..n {
         rotate_left(&current, n)
-        top_perms.push(current.copy())
+        top_perms.push(current.clone())
     }
 
     let inner_n = n - 1usize
@@ -67,10 +67,10 @@ fn fannkuchredux(n: usize) -> (i64, i64) {
     var sub_perms = List[Array[u8, 16]].with_capacity(total_tasks)
     for outer_rot in 0..n {
         var outer_perm = top_perms[outer_rot]
-        sub_perms.push(outer_perm.copy())
+        sub_perms.push(outer_perm.clone())
         for _ in 0..inner_n - 1usize {
             rotate_left(&outer_perm, inner_n)
-            sub_perms.push(outer_perm.copy())
+            sub_perms.push(outer_perm.clone())
         }
     }
 

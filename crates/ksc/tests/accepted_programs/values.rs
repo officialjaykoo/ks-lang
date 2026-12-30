@@ -436,7 +436,7 @@ use std.sync.AtomicI64
 use std.sync.Ordering
 type D { n: i64, last: Arc[AtomicI64] }
 impl Drop for D { fn drop(inout self) { self.last.get().store(self.n, Ordering.SeqCst) } }
-fn make(n: i64, last: Arc[AtomicI64]) -> D { D(n: n, last: last.copy()) }
+fn make(n: i64, last: Arc[AtomicI64]) -> D { D(n: n, last: last.clone()) }
 fn main() {
     let io = BlockingIo.new()
     let last = Arc[AtomicI64].new(AtomicI64.new(0))

@@ -23,7 +23,7 @@ Map[K, V]  // values by key
     keys(self) -> MapKeys[K, V]  // gives `lent K`
     values(self) -> MapValues[K, V]  // gives `lent V`
     into_iter(move self) -> MapIntoIter[K, V]  // gives `(K, V)`
-    is Copyable, Show, Debug
+    is Clone, Show, Debug
 Set[T]  // values without order, each once
     new() -> Set[T]  // empty
     with_capacity(cap: usize) -> Set[T]  // [A] room for that many
@@ -40,7 +40,7 @@ Set[T]  // values without order, each once
     difference(self, other: Set[T]) -> DifferenceIter[T]  // gives those only in `self`
     iter(self) -> SetIter[T]  // gives `lent T`
     into_iter(move self) -> SetIntoIter[T]  // gives `T`
-    is Copyable, Show, Debug
+    is Clone, Show, Debug
 TrustedKey[K]  // an integer as a key without the seed: faster, but never for keys from outside
     new(move key: K) -> TrustedKey[K]  // `m.get(TrustedKey.new(7u64))`
     get(self) -> K  // the integer
@@ -63,5 +63,5 @@ Deque[T]  // a list with two ends
     clear(inout self)  // empties it, keeps the memory
     reserve(inout self, additional: usize)  // [G] makes room for that many more
     iter(self) -> DequeIter[T]  // gives `lent T`
-    is Copyable, Show, Debug, Index
+    is Clone, Show, Debug, Index
 ```

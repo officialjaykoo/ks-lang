@@ -36,7 +36,7 @@ fn halvings(xs: Slice[f64], inout out: List[i64]) {
 @test
 fn test_vector_for() {
     let xs = List[f32].filled(11, 6.0)
-    var out = xs.copy()
+    var out = xs.clone()
     clamp_all(xs[..], &out, 2.5)
     assert(out.iter().all(fn(x) => x == 2.5))
 

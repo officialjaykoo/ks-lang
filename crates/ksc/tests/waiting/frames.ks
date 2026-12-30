@@ -11,7 +11,7 @@ type Loud {
 impl Drop for Loud {
     fn drop(inout self) {
         var g = self.log.get().lock()
-        g.value_mut().push(self.name.copy())
+        g.value_mut().push(self.name.clone())
     }
 }
 

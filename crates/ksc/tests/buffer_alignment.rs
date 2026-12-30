@@ -102,7 +102,7 @@ type P {
     c: (i32, bool),
 }
 
-fn check[T: Copyable + Eq](v: T, len: usize) {
+fn check[T: Clone + Eq](v: T, len: usize) {
     var xs = List[T].filled(len, v)
     assert(xs.len() == len && xs.capacity() == len)
     assert(len * 8usize < 4096usize || xs.as_ptr().addr() % 64usize == 0usize)
@@ -111,7 +111,7 @@ fn check[T: Copyable + Eq](v: T, len: usize) {
     }
     // The block grows, shrinks and ends as every other one.
     for _ in 0..3 {
-        xs.push(v.copy())
+        xs.push(v.clone())
     }
     xs.truncate(len / 3usize)
     xs.shrink()

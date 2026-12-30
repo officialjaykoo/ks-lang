@@ -78,7 +78,7 @@ fn find_file(io: Io, known: Known, folder: Str, path: Str) -> Option[(String, St
     for end in ends[..] {
         let file = f"{folder}{path}{end}.ks".to_string()
         match known.changed.get(file) {
-            Some(src) => return Some((file, src.copy(), tree.NONE)),
+            Some(src) => return Some((file, src.clone(), tree.NONE)),
             None => {}
         }
         match known.before.get(file) {
@@ -121,8 +121,8 @@ pub fn load(io: Io, root: Str, move src: String, inout names: Names) -> Program 
 // The program after changes: `changed` has the new texts by path, and all other files of `before` are as they were. These move from there
 // to the new program. Also gives the number in `before` of each module whose file is such a one, or else `tree.NONE`.
 pub fn load_again(io: Io, root: Str, changed: Map[String, String], inout before: Program, inout names: Names) -> (Program, List[u32]) {
-    var known_files = Known(changed: changed.copy(), before: Map.new())
-    for (i, m) in before.modules.iter().enumerate() { let _ = known_files.before.insert(m.path.copy(), i.wrapping_to_u32()) }
+    var known_files = Known(changed: changed.clone(), before: Map.new())
+    for (i, m) in before.modules.iter().enumerate() { let _ = known_files.before.insert(m.path.clone(), i.wrapping_to_u32()) }
     var taken = List[u32].new()
     let at = name_at(root)
     let folder = root[checked ..at]
@@ -137,7 +137,7 @@ pub fn load_again(io: Io, root: Str, changed: Map[String, String], inout before:
     var waiting = Deque[Found].new()
     let root_path = root.to_string()
     waiting.push_back(match known_files.changed.get(root_path) {
-        Some(src) => Found(name: root_name.to_string(), path: root.to_string(), src: src.copy(), old: tree.NONE),
+        Some(src) => Found(name: root_name.to_string(), path: root.to_string(), src: src.clone(), old: tree.NONE),
         None => Found(name: root_name.to_string(), path: root.to_string(), src: String.new(), old: 0),
     })
     var modules = List[Module].new()
@@ -165,19 +165,19 @@ pub fn load_again(io: Io, root: Str, changed: Map[String, String], inout before:
             for i in 0..before.modules[checked next.old.to_usize()].uses.len() {
                 var target = before.modules[checked next.old.to_usize()].uses[checked i]
                 if target.module != tree.NONE {
-                    let name = before.modules[checked target.module.to_usize()].name.copy()
+                    let name = before.modules[checked target.module.to_usize()].name.clone()
                     match known.get(name) {
                         Some(number) => { target.module = number }
                         None => {
-                            let path = before.modules[checked target.module.to_usize()].path.copy()
+                            let path = before.modules[checked target.module.to_usize()].path.clone()
                             let text = known_files.changed.get(path)
                             let old = if text.is_none() { target.module } else { tree.NONE }
                             let src = match text {
-                                Some(src) => src.copy(),
+                                Some(src) => src.clone(),
                                 None => String.new(),
                             }
                             target.module = known.len().wrapping_to_u32()
-                            let _ = known.insert(name.copy(), target.module)
+                            let _ = known.insert(name.clone(), target.module)
                             waiting.push_back(Found(name: name, path: path, src: src, old: old))
                         }
                     }
@@ -208,7 +208,7 @@ pub fn load_again(io: Io, root: Str, changed: Map[String, String], inout before:
                         match find_file(io, known_files, folder, path.as_str()) {
                             Some((found, text, old)) => {
                                 found_at = known.len().wrapping_to_u32()
-                                let _ = known.insert(name.copy(), found_at)
+                                let _ = known.insert(name.clone(), found_at)
                                 waiting.push_back(Found(name: name, path: found, src: text, old: old))
                             }
                             None => {}
@@ -224,7 +224,7 @@ pub fn load_again(io: Io, root: Str, changed: Map[String, String], inout before:
             }
         }
         reports.sort_by_key(fn(r) => r.span.start)
-        for r in reports.into_iter() { errors.push(LoadError(path: next.path.copy(), report: r)) }
+        for r in reports.into_iter() { errors.push(LoadError(path: next.path.clone(), report: r)) }
         modules.push(Module(name: next.name, path: next.path, file: file, uses: uses))
     }
     (Program(modules: modules, errors: errors), taken)

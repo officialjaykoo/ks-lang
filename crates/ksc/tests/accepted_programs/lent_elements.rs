@@ -49,7 +49,7 @@ fn main() {
     xs.push("ccc".to_string())
     for (i, x) in xs.iter().enumerate().take(2usize) { io.println(f"{i}{x}") }
     for (a, b) in xs.iter().zip(xs.iter().skip(1usize)) { io.println(f"{a}-{b}") }
-    let ys: List[String] = xs.iter().map(fn(x) => x.copy()).collect()
+    let ys: List[String] = xs.iter().map(fn(x) => x.clone()).collect()
     io.println(f"{ys.len()}")
 }
 === lent_collect | E0011
@@ -313,7 +313,7 @@ fn main() {
     let io = BlockingIo.new()
     let xs = mk()
     let n = alloc_count()
-    let s = xs.get(1usize).unwrap().copy()
+    let s = xs.get(1usize).unwrap().clone()
     let k = alloc_count() - n
     io.println(s.as_str())
     io.println(f"{k}")
@@ -402,7 +402,7 @@ fn main() {
     }
 }
 === get_region_two | 1
-@derive(Copyable)
+@derive(Clone)
 type Q { a: Array[i64, 4], k: i64 }
 fn main() {
     let io = BlockingIo.new()
@@ -503,7 +503,7 @@ fn mk() -> List[String] {
     xs.push("bb".to_string())
     xs
 }
-fn first_of[T: Copyable](xs: List[T]) -> T { xs.get(0usize).unwrap() }
+fn first_of[T: Clone](xs: List[T]) -> T { xs.get(0usize).unwrap() }
 fn main() { let s = first_of(mk()) }
 === get_nested | 7
 fn main() {
@@ -844,7 +844,7 @@ fn mk() -> List[String] {
     xs.push("bb".to_string())
     xs
 }
-fn app(inout xs: List[String], s: String) { xs.push(s.copy()) }
+fn app(inout xs: List[String], s: String) { xs.push(s.clone()) }
 fn main() {
     var xs = mk()
     app(&xs, xs.get(0usize).unwrap())
@@ -1133,7 +1133,7 @@ type W { l: List[String] }
 impl W { fn get(self) -> let List[String] { self.l } }
 fn main() {
     var w = W(l: List[String].new())
-    for x in w.get() { w.l.push(x.copy()) }
+    for x in w.get() { w.l.push(x.clone()) }
 }
 === lent_for_move | E0011
 type W { l: List[String] }
