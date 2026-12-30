@@ -750,3 +750,52 @@ fn f() -> i64 { apply(fn(x) {
 "##,
     );
 }
+
+/// The new value is dropped once, at the end of the statement, as for a method.
+#[test]
+fn a_function_in_a_field_of_a_new_value() {
+    check_cases(
+        r##"extern "C" fn putchar(c: i32) -> i32
+type N { c: i32 }
+impl Drop for N { fn drop(inout self) { let _ = unsafe { putchar(self.c) } } }
+type W { own: N, cb: Box[fn(i64) -> i64] }
+fn boxed(c: i32) -> Box[fn(i64) -> i64] { let k = N(c: c)
+ Box.new(fn[move k](x: i64) -> i64 { k.c.to_i64() + x }) }
+fn make(c: i32) -> W { W(own: N(c: c), cb: boxed(c + 32)) }
+fn show(a: i64) -> i64 { let _ = unsafe { putchar(46) }
+ a }
+"##,
+        r##"
+=== right | .Aa!DdCcBb!.Dd!DdDd!EeDd!Dd!Dd!Dd!
+fn end() { let _ = unsafe { putchar(33) } }
+fn leaves() -> i64 { if make(68).cb(1) > 0 { return make(69).cb(2) }
+ 0 }
+fn main() {
+ let a = make(65).cb(4) + show(5)
+ assert(a == 106)
+ end()
+ let b = make(66).cb(make(67).cb(make(68).cb(0)))
+ assert(b == 98 + 99 + 100)
+ end()
+ if make(68).cb(4) > 3 { let _ = show(1) }
+ end()
+ for i in 0..2 { let _ = make(68).cb(i) }
+ end()
+ let _ = leaves()
+ end()
+ let c = (if a > 0 { make(68) } else { make(69) }).cb(4)
+ end()
+ let d = W(own: N(c: 68), cb: boxed(100)).cb(1) + Some(1).unwrap()
+ end()
+ let e = (make(68), 1).0.cb(4)
+ end()
+ assert(c + d + e == 104 + 102 + 104) }
+=== a_method_of_that_name | E0007 & the function in the field `cb`
+impl W { fn cb(self, x: i64) -> i64 { x } }
+=== not_a_function | E0004
+fn f() -> i64 { make(1).own(3) }
+=== wrong_type | E0006 & expected `i64`
+fn f() -> i64 { make(1).cb(true) }
+"##,
+    );
+}

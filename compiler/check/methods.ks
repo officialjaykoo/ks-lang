@@ -594,12 +594,11 @@ impl Checker {
     // `x.f(..)` or `x.fs[i](..)` for a field, or `None` if that is no function.
     fn call_field(inout self, inout h: Heads, s: Sources, f: File, c: Written, made: u32) -> Result[Option[u32], Fail] {
         let node = self.node(f, c.id)
-        // Unlike what `make()` returns, a function in a new value cannot be called, but one in a field or an element of it can.
         var whole = self.node(f, c.base)
         while whole.kind == NodeKind.TupleField { whole = self.node(f, whole.a) }
         let is_part = whole.kind == NodeKind.Field || whole.kind == NodeKind.Index
-        if self.op(made) != Op.Deref && !is_part && !(self.is_place(made) && self.is_storage(made)) { return Err(self.wrong(Wrong.NoPlace, whole)) }
-        let base = if is_part && self.is_place(made) { made } else { self.kept(&h, s, made)? }
+        // A new value lives to the end of the statement, as for a method.
+        let base = if self.is_place(made) { made } else if is_part { self.kept(&h, s, made)? } else { self.new_place(made) }
         let place = self.field(&h, s, base, tree.Node(kind: NodeKind.Field, first: node.first, last: node.last, a: c.base, b: c.name))?
         if h.is_callable(s, self.ty(place)) { return self.call_place(&h, s, f, node, c.name, place, c.from, c.count) }
         match self.called_element(&h, s, f, node, place, f.tree.number(self.part, c.types_from))? {

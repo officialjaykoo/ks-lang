@@ -408,7 +408,7 @@ Closures are non-escaping by default. They live on the stack, are inlined, and d
 3. **Default capture.** Outer variables are borrowed read-only. While a closure that borrowed a variable may still be called, only the closure itself may change that variable (`E0040`, `E0041`). References are second-class, so such a closure also cannot be stored as a value or returned.
 4. **Capture list.** Mutation and moves are written with the same marks as call sites: `fn[&count](x) { count += x }` mutates, and `fn[move buf]() { … }` moves ownership. `[move x]` copies a `Copy` value, so `x` stays usable; an exclusive view such as `SliceMut[T]` moves. Exclusivity applies as usual.
 5. **Escaping.** A closure that is stored, returned or passed to another task is built as `Box[fn(i32) -> i32]`. All of its captures must then be `move`; borrowing is a compile error. A captured `Str` may only borrow from literals (`E0026`): not from a variable, and not from a parameter, whose source is unknown.
-   A function value in a container is called in place: `fs[i](x)`, `w.fs[i](x)`.
+   A function value in a container or a field is called in place: `fs[i](x)`, `w.fs[i](x)`, `w.f(x)`. So is one in a new value, which lives to the end of the statement: `make(3).f(x)`.
 6. **Parallelism and async.** Closures passed to a `par for` body or to `g.start(fn() => …)` are non-escaping. They finish within the `task_group` scope, so they may borrow outer variables.
 7. **Reference.** Swift makes closures non-escaping by default and marks escaping ones with `@escaping` ([SE-0103](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0103-make-noescape-default.md)). KS-Lang shows the cost through `Box` instead of a marker.
 
