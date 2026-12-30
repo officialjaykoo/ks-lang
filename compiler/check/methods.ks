@@ -629,13 +629,14 @@ impl Checker {
     // The method of std that looks for a `String` with the `Str` that is given, or `NONE`. Without it the caller had to make a `String`.
     fn by_text(inout self, inout h: Heads, s: Sources, f: File, c: Written, item: types.Item) -> Result[u32, Fail] {
         if c.count != 1 || c.name < names.GET || c.name > names.CONTAINS || item.kind != Kind.Declared { return Ok(NONE) }
-        let (is_map, is_set) = (item.a == h.decls.std_item(names.MAP), item.a == h.decls.std_item(names.SET))
-        if !is_map && !is_set { return Ok(NONE) }
-        if c.name != names.REMOVE && is_set != (c.name == names.CONTAINS) { return Ok(NONE) }
+        if h.decls.module(h.decls.rows[checked item.a.to_usize()]) != STD { return Ok(NONE) }
+        // Maps and sets, also the sorted ones, have such methods.
+        let found = lookup.own(h, STD, item.a, c.name - names.GET + names.GET_STR)
+        if found == NONE { return Ok(NONE) }
         let key = h.pool.item(h.pool.list(item)[checked 0])
         if key.kind != Kind.Declared || key.a != self.std.string { return Ok(NONE) }
         if self.type_of(&h, s, f, self.given(f, f.tree.number(self.part, c.from)).value)? != types.STR { return Ok(NONE) }
-        Ok(lookup.own(h, STD, item.a, c.name - names.GET + names.GET_STR))
+        Ok(found)
     }
 
     // The call of a method that has a `self`.

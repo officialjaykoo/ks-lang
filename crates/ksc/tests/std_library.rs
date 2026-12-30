@@ -160,6 +160,7 @@ fn iterators() {
         return;
     }
     passes("iterators", r##"
+use std.collections.SortedMap
 @test fn iters() {
   let n = [3, 1, 4, 1, 5, 9, 2, 6]
   assert(n[..].iter().min().unwrap() == 1 && n[..].iter().max().unwrap() == 9 && n[..0].iter().max().is_none())
@@ -172,6 +173,201 @@ fn iterators() {
   let ws = ["b", "a", "c"]
   assert(ws[..].iter().min().unwrap() == "a")
   assert("hello".chars().max().unwrap() == 'o' && [2.5, 1.5][..].iter().min().unwrap() == 1.5)
+}
+
+@test
+fn test_part_of_a_new_pair() {
+    var m = SortedMap[String, i64].new()
+    let _ = m.insert("a".to_string(), 1)
+    // With text for a key, nobody has to make a `String`.
+    assert(m.get("a").unwrap() == 1 && m.contains_key("a") && m.remove("b").is_none())
+    assert(m.first().unwrap().0.as_str() == "a" && m.iter().next().unwrap().0.byte_len() == 1)
+}
+"##);
+}
+
+#[test]
+fn sorted_collections() {
+    passes("sorted", r##"
+use std.collections.SortedMap
+use std.rc.Rc
+use std.collections.SortedSet
+use std.collections.PriorityQueue
+
+fn random(inout x: u64) -> u64 {
+    x = x.wrapping_mul(6364136223846793005u64).wrapping_add(1442695040888963407u64)
+    x.shr(33u64)
+}
+
+// The same steps on a map in order and on a list that is sorted, which is right for sure.
+fn compare(keys: u64, steps: usize, seed: u64) requires keys != 0 {
+    var m = SortedMap[u64, u64].new()
+    var all = List[(u64, u64)].new()
+    var x = seed
+    for i in 0usize..steps {
+        let (k, what) = (random(&x) % keys, random(&x) % 10u64)
+        let at = all.iter().filter(fn(p) => p.0 < k).count()
+        let is_there = at < all.len() && all[checked at].0 == k
+        // More are added in the first half, and more are removed in the second.
+        if what < (if i < steps / 2 { 7u64 } else { 3u64 }) {
+            let was = m.insert(k, what)
+            assert(was.is_some() == is_there)
+            if is_there { all[checked at] = (k, what) } else { all.insert(checked at, (k, what)) }
+        } else {
+            let was = m.remove(k)
+            assert(was.is_some() == is_there)
+            if is_there {
+                let old = all.remove(checked at)
+                assert(was.unwrap() == old.1)
+            }
+        }
+        assert(m.len() == all.len())
+        if i % 16 == 0 { same(m, all[..], random(&x) % keys, random(&x) % keys) }
+    }
+    while m.len() > 0 {
+        let is_first = random(&x) % 2u64 == 0u64
+        let want = if is_first { all.remove(checked 0) } else { all.pop().unwrap() }
+        let got = if is_first { m.pop_first() } else { m.pop_last() }
+        assert(got.unwrap() == want)
+    }
+    assert(m.pop_first().is_none() && m.first().is_none() && m.last().is_none() && m.iter().next().is_none())
+}
+
+fn same(m: SortedMap[u64, u64], all: Slice[(u64, u64)], low: u64, high: u64) {
+    var i = 0usize
+    for (k, v) in m.iter() {
+        assert(all[checked i].0 == k && all[checked i].1 == v)
+        i += 1
+    }
+    assert(i == all.len())
+    for (k, v) in m.iter().rev() {
+        i -= 1
+        assert(all[checked i].0 == k && all[checked i].1 == v)
+    }
+    assert(m.get(low).is_some() == all.iter().any(fn(p) => p.0 == low))
+    let want = all.iter().filter(fn(p) => p.0 >= low && p.0 < high).count()
+    assert(m.range(low, high).count() == want)
+    for (k, _) in m.range(low, high) { assert(k >= low && k < high) }
+    let from = all.iter().filter(fn(p) => p.0 >= low).count()
+    assert(m.range_from(low).count() == from)
+}
+
+@test
+fn test_sorted_map() {
+    compare(20u64, 600, 1u64)
+    compare(400u64, 6000, 2u64)
+    compare(100000u64, 3000, 3u64)
+}
+
+@test
+fn test_sorted_map_in_order() {
+    var up = SortedMap[i64, i64].new()
+    var down = SortedMap[i64, i64].new()
+    for i in 0..5000 {
+        up.get_or_insert(i, 0) += i
+        let _ = down.insert(4999 - i, 1)
+    }
+    up.get_or_insert(7, 0) += 1
+    assert(up.get(7).unwrap() == 8 && up.len() == 5000 && down.len() == 5000)
+    var n = 0
+    for (k, _) in down.iter() {
+        assert(k == n)
+        n += 1
+    }
+    for (k, v) in up.iter_mut() { v.set(k * 2) }
+    assert(up.values().sum() == 4999 * 5000 && up.keys().sum() * 2 == 4999 * 5000)
+    for i in 0..5000 { assert(up.remove(i).unwrap() == i * 2) }
+    assert(up.is_empty())
+}
+
+@test
+fn test_sorted_map_owns() {
+    var m = SortedMap[String, List[i64]].new()
+    for i in 0..300 {
+        m.get_or_insert(f"k{i % 100}".to_string(), List[i64].new()).push(i)
+    }
+    assert(m.len() == 100 && m.get("k42".to_string()).unwrap().len() == 3)
+    let (first, _) = m.first().unwrap()
+    let (last, _) = m.last().unwrap()
+    assert(first.as_str() == "k0" && last.as_str() == "k99")
+    let copy = m.clone()
+    assert(m.remove("k5".to_string()).unwrap()[..] == [5, 105, 205][..])
+    m.clear()
+    assert(m.is_empty() && copy.len() == 100)
+    var n = 0
+    for (k, v) in copy.into_iter() {
+        assert(k.starts_with("k") && v.len() == 3)
+        n += 1
+        if n == 50 { break }
+    }
+    var small = SortedMap[i64, String].new()
+    let _ = small.insert(2, "b".to_string())
+    let _ = small.insert(1, "a".to_string())
+    assert(f"{small}".to_string().as_str() == "{1: a, 2: b}")
+}
+
+@test
+fn test_sorted_set() {
+    var s = SortedSet[i64].new()
+    for x in [5, 1, 9, 5, 3][..] { let _ = s.insert(x) }
+    assert(s.len() == 4 && !s.insert(9) && s.contains(3) && s.remove(1) && !s.remove(1))
+    let all: List[i64] = s.range(3, 9).collect()
+    assert(all[..] == [3, 5][..] && s.last().unwrap() == 9 && s.pop_first().unwrap() == 3)
+    let back: List[i64] = s.iter().rev().collect()
+    assert(back[..] == [9, 5][..] && s.range_from(6).count() == 1 && s.into_iter().sum() == 14)
+}
+
+@test
+fn test_priority_queue() {
+    var x = 9u64
+    for n in 0..40 {
+        var q = PriorityQueue[u64].new()
+        var all = List[u64].new()
+        for _ in 0..n * 5 {
+            let v = random(&x) % 50u64
+            q.push(v)
+            all.push(v)
+        }
+        all.sort()
+        var from = PriorityQueue[u64].from_list(q.iter().collect())
+        assert(q.first().is_some() == (n > 0))
+        for v in all.iter() { assert(q.pop_first().unwrap() == v && from.pop_first().unwrap() == v) }
+        assert(q.is_empty() && from.pop_first().is_none())
+    }
+    var words = PriorityQueue[String].from_list("pear fig apple".split(" ").map(fn(w) => w.to_string()).collect())
+    words.push("banana".to_string())
+    assert(words.pop_first().unwrap().as_str() == "apple" && words.len() == 3)
+}
+
+type Counted { of: Rc[i64], key: i64 }
+impl Eq for Counted { fn eq(self, other: Counted) -> bool { self.key == other.key } }
+impl Ord for Counted { fn lt(self, other: Counted) -> bool { self.key < other.key } }
+
+@test
+fn test_every_value_is_dropped_once() {
+    let one = Rc[i64].new(1)
+    for n in [0, 1, 11, 12, 200][..].iter() {
+        var m = SortedMap[Counted, Rc[i64]].new()
+        var q = PriorityQueue[Counted].new()
+        for i in 0..n {
+            let key = i * 7919 % 211
+            let _ = m.insert(Counted(of: one.clone(), key: key), one.clone())
+            let _ = m.insert(Counted(of: one.clone(), key: key), one.clone())
+            q.push(Counted(of: one.clone(), key: key))
+        }
+        assert(one.strong_count() == 1 + 3 * n.wrapping_to_usize())
+        for i in 0..n / 3 {
+            let _ = m.remove(Counted(of: one.clone(), key: i))
+            let _ = q.pop_first()
+        }
+        var left = 0
+        for (k, _) in m.into_iter() {
+            left += k.key
+            if left > 500 { break }
+        }
+        assert(one.strong_count() == 1 + (n - n / 3).wrapping_to_usize())
+    }
+    assert(one.strong_count() == 1)
 }
 "##);
 }

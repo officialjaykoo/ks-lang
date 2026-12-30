@@ -483,7 +483,13 @@ impl Builder {
                     let at = self.made.local(of.a)
                     return self.made.join(at, Step.Deref, 0)
                 }
-                if of.op == Op.Field || of.op == Op.Index || of.op == Op.Deref { return self.contents(h, body, node.a) }
+                // A field of a new value is in no place: `indices` keeps it like the result of a call.
+                if is_place(body, node.a) {
+                    if !types.is_place(h.pool.item(of.ty).kind) { return self.contents(h, body, node.a) }
+                    // What an iterator lent, in a field of `let pair = map.iter().next().unwrap()`.
+                    let at = self.path(h, body, node.a)
+                    return self.made.join(at, Step.Deref, 0)
+                }
                 let local = self.kept(body, node.a)
                 let at = self.made.local(local)
                 self.made.join(at, Step.Deref, 0)

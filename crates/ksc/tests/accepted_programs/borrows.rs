@@ -1012,6 +1012,23 @@ fn main() {
     i += 1usize
     let n = rows[checked i].len()
 }
+=== part_of_lent_pair | E0041
+fn main() {
+    var m = Map[i64, String].new()
+    let _ = m.insert(1, "one".to_string())
+    let first = m.iter().next().unwrap()
+    m.clear()
+    assert(first.1.byte_len() == 3)
+}
+=== part_of_lent_pair_in_time | 3
+fn main() {
+    let io = BlockingIo.new()
+    var m = Map[i64, String].new()
+    let _ = m.insert(1, "one".to_string())
+    let first = m.iter().next().unwrap()
+    io.println(f"{first.1.byte_len()}")
+    m.clear()
+}
 === array_len_moved | E0011
 fn main() {
     let a = ["x".to_string()]

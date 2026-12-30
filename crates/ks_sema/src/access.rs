@@ -366,9 +366,10 @@ impl<'c, 'h> Builder<'c, 'h> {
                 (base, Some(Step::Index(elem)))
             }
             HirPlaceKind::Call { local, .. } => return Path::local(*local),
-            // A place that a call returned: what the hidden local holding the pointer views.
+            // A place that a call returned: what the hidden local holding the pointer views. In a tuple, one
+            // that an iterator lent: `pair.1` of `let pair = map.iter().next().unwrap()`.
             HirPlaceKind::DerefCapture(base)
-                if matches!(base.kind, HirPlaceKind::Call { .. } | HirPlaceKind::Local(_)) =>
+                if matches!(base.kind, HirPlaceKind::Call { .. } | HirPlaceKind::Local(_) | HirPlaceKind::TupleIndex { .. }) =>
             {
                 (base, Some(Step::Deref))
             }
