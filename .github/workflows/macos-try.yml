@@ -35,9 +35,9 @@ jobs:
           sw_vers; uname -a; sysctl -n machdep.cpu.brand_string hw.ncpu hw.pagesize hw.cachelinesize; ulimit -a
           brew install llvm zstd
           $LLVM_SYS_231_PREFIX/bin/llvm-config --version --shared-mode --libs --system-libs --link-static || true
-          ls -la $LLVM_SYS_231_PREFIX/lib/libLLVM*; otool -D $LLVM_SYS_231_PREFIX/lib/libLLVM.dylib
+          ls -la $LLVM_SYS_231_PREFIX/lib/libLLVM*.dylib; otool -D $LLVM_SYS_231_PREFIX/lib/libLLVM.dylib
           clang --version; xcrun --show-sdk-version
-          mkdir -p bench/code/build; mv made/ksc-ks-mac.a bench/code/build/
+          mkdir -p bench/code/build; find made; mv "$(find made -name ksc-ks-mac.a)" bench/code/build/
       - name: Constants
         if: ${{ !cancelled() }}
         run: clang -fsyntax-only tmp_mac/constants.c
