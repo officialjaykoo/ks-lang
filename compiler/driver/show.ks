@@ -6,10 +6,13 @@ use base.errors.Fix
 use base.errors.Report
 use base.errors.Span
 use check.hints.Hint
+use check.hints.LENGTH
 use parse.loader.Program
 
 // More errors than this are only counted for a reader. A program gets them all.
 comptime let MOST: usize = 50
+// The same for hints about a known length, which come behind all others.
+comptime let MOST_LENGTHS: usize = 5
 comptime let TAB: usize = 4
 
 // The topics of `ksc doc` that help with an error.
@@ -331,7 +334,8 @@ pub fn all(errors: List[Shown], is_json: bool) -> String {
 // The hints of `check`: two lines each, without colors. For programs they have the form of an error with the severity `hint`.
 pub fn hints(of: List[Hint], program: Program, is_json: bool) -> String {
     var made = String.new()
-    for (i, hint) in of.iter().enumerate() {
+    var (shown, lengths) = (0usize, 0usize)
+    for hint in of {
         let (path, src) = (program.modules[checked hint.module].path.as_str(), program.modules[checked hint.module].file.src.as_str())
         if is_json {
             made.write_format(f"{{\"severity\":\"hint\",\"code\":\"{hint.rule}\",\"message\":")
@@ -345,12 +349,13 @@ pub fn hints(of: List[Hint], program: Program, is_json: bool) -> String {
             made.push_str(",\"fixes\":[]}\n")
             continue
         }
-        if i == MOST {
-            made.write_format(f"and {of.len() - MOST} more hints\n")
-            break
-        }
+        let is_length = hint.rule.as_str() == LENGTH
+        if is_length { lengths += 1 } else { shown += 1 }
+        if (is_length && lengths > MOST_LENGTHS) || shown > MOST { continue }
         let (line, column) = line_and_column(src, hint.span.start)
         made.write_format(f"hint: {path}:{line}:{column}: {hint.message}\n    faster: {hint.faster}  (`ksc doc {hint.topic}`)\n")
     }
+    if !is_json && shown > MOST { made.write_format(f"and {shown - MOST} more hints\n") }
+    if !is_json && lengths > MOST_LENGTHS { made.write_format(f"and {lengths - MOST_LENGTHS} more lists with a known length\n") }
     made
 }

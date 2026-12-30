@@ -10,6 +10,7 @@ extern "C" fn _write(file: i32, from: *u8, count: u32) -> i32
 extern "C" fn _isatty(file: i32) -> i32
 extern "C" fn _lock_file(file: *u8)
 extern "C" fn _unlock_file(file: *u8)
+extern "C" fn setvbuf(file: *u8, buf: *u8, how: i32, size: usize) -> i32
 
 fn __io_errno() -> i32 { unsafe { _errno().read() } }
 
@@ -35,6 +36,9 @@ fn __io_write_fd(file: i32, from: *u8, count: usize) -> i64 { unsafe { _write(fi
 
 /// Whether standard output is a console.
 fn __io_is_console() -> bool { unsafe { _isatty(1i32) } != 0i32 }
+
+/// 64 KB instead of 4: a system call takes longer than a copy of so much. What is in the old buffer goes out first.
+fn __io_widen(file: *u8) { let _ = unsafe { setvbuf(file, Ptr[u8].null(), 0i32, 65536usize) } }
 
 fn __io_lock(file: *u8) { unsafe { _lock_file(file) } }
 

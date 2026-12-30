@@ -38,6 +38,9 @@ fn __io_write_fd(file: i32, from: *u8, count: usize) -> i64 { unsafe { write(fil
 /// The buffer of `stdout` is right for a terminal too.
 fn __io_is_console() -> bool { false }
 
+/// The buffer is right as it is, and there is no safe time to change it.
+fn __io_widen(file: *u8) {}
+
 fn __io_lock(file: *u8) { unsafe { flockfile(file) } }
 
 fn __io_unlock(file: *u8) { unsafe { funlockfile(file) } }

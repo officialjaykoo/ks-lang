@@ -1,12 +1,12 @@
 # Millions of lines
 
-Collect lines in one `String` and print it in large parts: 3.6x `println`.
+Collect lines in one `String` and print it in large parts: 4x `println`.
 
-`io.println(f"...")` is right for most programs. But each call has a cost of its own, about 40 ns, which counts from a million lines on.
+`io.println(f"...")` is right for most programs. But each call locks the output, so that lines of several threads do not mix. That takes about 30 ns, which counts from a million lines on.
 
 - **Use it** for output of 10 MB and more.
 - **Not** for messages, or if somebody waits for each line.
-- **Measured**, 5,000,000 lines with two numbers to a file: **3.6x** `println`. All of the output in one `String` and one `print` at the end is slower again, **1.6x**, and needs the memory.
+- **Measured**, 5,000,000 lines with two numbers to a file: **4x** `println`. All of the output in one `String` and one `print` at the end is slower again, **1.6x**, and needs the memory.
 
 ```ks
 type Lines { text: String }

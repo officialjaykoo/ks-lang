@@ -16,6 +16,8 @@ A hint is not an error. It says that a faster way is certain, and where: take it
 | `read-line` | `io.read_line()` in a loop that keeps no line | `io.read_line_into(&line)` |
 | `sort-by-number` | `xs.sort_by(fn(a, b) => a < b)` of integers | `xs.sort()` |
 
+`known-length` is right more often than it matters, so those lines come last, and only the first five are shown (all of them in JSON).
+
 No hint does not mean that the program is fast. The method and the layout of the data count most, and no rule sees those: the table "Choose first" in [start](start.md). What is left in the loops after all optimizations: `ksc build --why-slow`.
 
 ```ks

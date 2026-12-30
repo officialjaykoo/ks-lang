@@ -49,6 +49,9 @@ comptime let KNOWN: Array[(Str, Str, Does), 36] = [
     ("Io", "read_line", Does.ReadsLine), ("BlockingIo", "read_line", Does.ReadsLine), ("List", "sort_by", Does.Sorts), ("SliceMut", "sort_by", Does.Sorts),
 ]
 
+// The rule that comes last: it is right more often than it matters.
+pub comptime let LENGTH: Str = "known-length"
+
 // The tokens of something, without those in f-strings.
 @derive(Copy, Eq)
 type Range { first: u32, last: u32 }
@@ -110,6 +113,11 @@ fn root(body: Body, id: u32) -> u32 {
 
 fn args(body: Body, id: u32) -> Slice[u32] { body.list(body.node(id).b) }
 
+// Whether nothing uses what a call gives.
+fn is_dropped(body: Body, id: u32) -> bool {
+    body.nodes.iter().any(fn(node) => node.op == Op.Let && node.b == id && body.locals[checked node.a.to_usize()].name == names.UNDERSCORE)
+}
+
 // The text without spaces around it and marks in front of it.
 fn text(f: File, place: Place, all: Names, body: Body, id: u32) -> Str {
     let at = range(body, bare(body, id))
@@ -139,7 +147,8 @@ pub fn find(h: Heads, of: Bodies, s: Sources, all: Names) -> List[Hint] {
         w.loops.clear()
         w.look(h, body, s.file(at.which), place, all)
     }
-    w.hints.sort_by_key(fn(hint) => (hint.module, hint.span.start))
+    // Many lists have a length that is known, and most are short. The other rules must not get lost between them.
+    w.hints.sort_by_key(fn(hint) => (hint.rule.as_str() == LENGTH, hint.module, hint.span.start))
     w.hints
 }
 
@@ -258,7 +267,7 @@ impl Finder {
         if call.does == Does.RemovesAt {
             self.say(f, place, all, call.at, "front-of-list", f"`{of}.remove(0)` in a loop moves all other elements each time".to_string().as_str(), "a `Deque` and `pop_front()`, or an index that goes up", "Deque")
         } else {
-            self.say(f, place, all, call.at, "front-of-list", f"`{of}.insert(0, ..)` in a loop moves all other elements each time".to_string().as_str(), "a `Deque` and `push_front(..)`, or `push(..)` and one `reverse()` at the end", "Deque")
+            self.say(f, place, all, call.at, "front-of-list", f"`{of}.insert(0, ..)` in a loop moves all other elements each time".to_string().as_str(), "a `Deque` and `push_front(..)`, or, if the loop does not read it, `push(..)` and one `reverse()` at the end", "Deque")
         }
     }
 
@@ -285,13 +294,30 @@ impl Finder {
             if node.op == Op.AddAssign && root(body, node.a) == index { others -= 1 }
         }
         // `i < xs.len()` and `xs.remove(i)`
-        if others != 4 { return }
-        var is_dropped = false
+        if others != 4 || body.node(body.node(around.id).a).op != Op.Less || !is_dropped(body, call.id) { return }
+        // It starts at the first element, looks at all of them, and goes on by one exactly where it removes nothing.
+        // Behind the loop, nothing asks for the index.
+        if self.uses(body, index).iter().any(fn(id) => !around.at.has(range(body, id))) { return }
+        var (is_first, is_either) = (false, false)
         for i in 0..body.nodes.len() {
             let node = body.nodes[i]
-            if node.op == Op.Let && node.b == call.id && body.locals[checked node.a.to_usize()].name == names.UNDERSCORE { is_dropped = true }
+            let at = Range(first: node.first, last: node.last)
+            if node.op == Op.Let && node.a == index {
+                let written = text(f, place, all, body, node.b)
+                is_first = body.node(node.b).op == Op.Int && (written == "0" || written == "0usize")
+            }
+            if hir.is_assign(node.op) && root(body, node.a) == index {
+                if node.op != Op.AddAssign || text(f, place, all, body, node.b) != "1" { return }
+                for k in 0..body.nodes.len() {
+                    let of = body.nodes[k]
+                    if of.op != Op.If || !around.at.has(Range(first: of.first, last: of.last)) || body.number(of.b + 1) == NONE { continue }
+                    let (then, other) = (range(body, body.number(of.b)), range(body, body.number(of.b + 1)))
+                    if (then.has(call.at) && other.has(at)) || (then.has(at) && other.has(call.at)) { is_either = true }
+                }
+            }
+            if around.at.has(at) && (node.op == Op.Break || node.op == Op.Return || node.op == Op.Continue || node.op == Op.Try) { return }
         }
-        if !is_dropped { return }
+        if !is_first || !is_either { return }
         let of = text(f, place, all, body, list)
         self.say(f, place, all, call.at, "remove-in-loop", f"each `{of}.remove(..)` moves all elements behind it".to_string().as_str(), f"`{of}.retain(fn(x) => ..)`, which moves each one once".to_string().as_str(), "List")
     }
@@ -345,7 +371,7 @@ impl Finder {
             let (first, end) = (body.number(body.node(of.id).b + 1), body.number(body.node(of.id).b + 2))
             let until = text(f, place, all, body, end)
             var count = String.new()
-            if self.call_of(h, body, end, Does.Len) && !until.ends_with(")") { count.write_format(f"{until}.len()") } else if body.node(first).op == Op.Int && text(f, place, all, body, first).starts_with("0") { count.push_str(until) } else { count.write_format(f"{until} - {text(f, place, all, body, first)}") }
+            if self.call_of(h, body, end, Does.Len) && !until.ends_with(")") { count.write_format(f"{until}.len()") } else { count.push_str(until) }
             // What the length is made of may come behind the list.
             var is_late = false
             for i in 0..body.nodes.len() {
@@ -354,13 +380,31 @@ impl Finder {
                 let made = self.declared[checked node.a.to_usize()]
                 if made.first != NONE && made.first > start.first { is_late = true }
             }
-            let is_shown = !is_late && body.node(end).ty == types.USIZE && !count.contains("\n") && count.byte_len() <= 60
+            let is_shown = !is_late && self.is_plain(h, body, f, place, all, start, whole, first, end) && body.node(end).ty == types.USIZE && !count.contains("\n") && count.byte_len() <= 60
             if !is_shown { count = "n".to_string() }
-            let more = if is_shown { "" } else { " for the number of rounds" }
+            let more = if is_shown { "" } else { ", where `n` is how often the loop runs, or 0" }
             let name = all.name(body.locals[checked local.to_usize()].name)
-            self.say(f, place, all, call.at, "known-length", f"`{name}` grows step by step to a length that is known here".to_string().as_str(), f"`List.with_capacity({count})`{more}".to_string().as_str(), "allocations")
+            self.say(f, place, all, call.at, LENGTH, f"`{name}` grows step by step to a length that is known here".to_string().as_str(), f"`List.with_capacity({count})`{more}".to_string().as_str(), "allocations")
             return
         }
+    }
+
+    // Whether the end of a range is the length and can stand where the list is made. A range from another start than 0 may be empty with an end
+    // that is smaller, where a difference would wrap. A call may do more than give a number. And what is between the two could change the end, or
+    // return before the loop for one that is too large.
+    fn is_plain(self, h: Heads, body: Body, f: File, place: Place, all: Names, start: Range, whole: Range, first: u32, end: u32) -> bool {
+        let from = body.node(first)
+        let written = text(f, place, all, body, first)
+        if from.op != Op.Value && (from.op != Op.Int || (written != "0" && written != "0usize")) { return false }
+        let to = range(body, end)
+        for i in 0..body.nodes.len() {
+            let node = body.nodes[i]
+            let at = Range(first: node.first, last: node.last)
+            let is_risky = hir.is_assign(node.op) || node.op == Op.Inout || node.op == Op.Block || node.op == Op.Return || node.op == Op.Break || node.op == Op.Continue || node.op == Op.Try || node.op == Op.CallBuiltin || node.op == Op.CallValue
+            if is_risky && at.first > start.last && at.last < whole.first { return false }
+            if to.has(at) && (node.op == Op.CallBuiltin || node.op == Op.CallValue || node.op == Op.Try || node.op == Op.Block || (node.op == Op.Call && !self.call_of(h, body, i.wrapping_to_u32(), Does.Len))) { return false }
+        }
+        true
     }
 
     // Whether a block has the second place in it and not the first one.
@@ -431,6 +475,8 @@ impl Finder {
     fn check_key(inout self, h: Heads, body: Body, f: File, place: Place, all: Names, call: CallSeen) {
         let key = bare(body, args(body, call.id)[checked 1])
         if !self.call_of(h, body, key, Does.Copies) { return }
+        // A view of a key in the map itself is of no use for a call that changes the map.
+        if root(body, args(body, key)[checked 0]) == root(body, args(body, call.id)[checked 0]) { return }
         let from = text(f, place, all, body, args(body, key)[checked 0])
         self.say(f, place, all, range(body, key), "key-copy", "a copy only to look something up", f"give it `{from}`, as a `Str` is enough for a key that is a `String`".to_string().as_str(), "maps")
     }
@@ -438,6 +484,7 @@ impl Finder {
     // `map.insert(key, map.get(key).unwrap_or(0) + 1)`, and the same with a `match` or `if` around two of them.
     fn check_update(inout self, h: Heads, body: Body, f: File, place: Place, all: Names, call: CallSeen) {
         let given = args(body, call.id)
+        if !is_dropped(body, call.id) { return }
         let (map, key, value) = (given[checked 0], self.key_of(h, body, given[checked 1]), range(body, given[checked 2]))
         for other in self.calls.copy().into_iter() {
             if other.does != Does.Gets || root(body, args(body, other.id)[checked 0]) == NONE { continue }
@@ -455,6 +502,9 @@ impl Finder {
                 }
                 if count != 2 { continue }
             }
+            // The function in `update` cannot look at the map.
+            let uses = self.uses(body, root(body, map)).iter().map(fn(id) => if whole.has(range(body, id)) { 1usize } else { 0usize }).sum()
+            if uses != (if whole == call.at { 2usize } else { 3usize }) { return }
             for i in 0..body.nodes.len() {
                 let op = body.nodes[i].op
                 if (op == Op.Try || op == Op.Return || op == Op.Break || op == Op.Continue) && whole.has(Range(first: body.nodes[i].first, last: body.nodes[i].last)) { return }
@@ -476,6 +526,14 @@ impl Finder {
         let of = bare(body, args(body, call.id)[checked 0])
         if !self.call_of(h, body, of, Does.Copies) { return }
         let from = args(body, of)[checked 0]
+        if self.calls.iter().any(fn(other) => other.does == Does.Grows && other.id != call.id && other.at.has(call.at) && root(body, from) != NONE && root(body, args(body, other.id)[checked 0]) == root(body, from)) { return }
+        // The same if it is an argument of a call that changes what the text is in.
+        for i in 0..body.nodes.len() {
+            let node = body.nodes[i]
+            if node.op == Op.Inout && root(body, node.a) == root(body, from) && root(body, from) != NONE {
+                for k in 0..body.nodes.len() { if body.nodes[k].op == Op.Call && args(body, k.wrapping_to_u32()).iter().any(fn(id) => id == i.wrapping_to_u32()) && range(body, k.wrapping_to_u32()).has(call.at) { return } }
+            }
+        }
         let written = text(f, place, all, body, from)
         let way = if body.node(bare(body, from)).ty == types.STR { f"`{written}` is a `Str` already".to_string() } else { f"`{written}.as_str()`".to_string() }
         self.say(f, place, all, call.at, "text-copy", "a copy of a text only to look at it", way.as_str(), "strings")
@@ -488,6 +546,9 @@ impl Finder {
         let value = bare(body, given[checked 1])
         if !self.call_of(h, body, value, Does.Views) { return }
         let made = text(f, place, all, body, args(body, value)[checked 0])
+        // `s.push_str(..)` of a text with `s` in it: that would read and write it at once.
+        let to = root(body, given[checked 0])
+        if call.does == Does.Grows && (to == NONE || made.contains(all.name(body.locals[checked to.to_usize()].name))) { return }
         if !made.starts_with("f\"") || !made.ends_with(".to_string()") { return }
         if call.does == Does.Prints { self.say(f, place, all, range(body, value), "text-copy", "a new `String` only to print it", "give the f-string itself: `println(f\"..\")`", "output") } else { self.say(f, place, all, range(body, value), "text-copy", "a new `String` only to add it to another one", "`write_format(f\"..\")`, which writes it in place", "strings") }
     }

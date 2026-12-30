@@ -9,13 +9,18 @@ use parse.loader
 use parse.loader.Program
 use parse.std_files
 
-// The lines with a hint, as `rule:line`, of a program in a file.
-fn found(io: Io, text: Str) -> String {
+// A program in one file, with std.
+fn read(io: Io, text: Str) -> (Names, Sources) {
     var all = Names.new()
     let std = std_files.parsed(true, &all, fn(name: Str) -> String => io.read_file(f"crates/ks_sema/src/std/{name}".to_string().as_str()).unwrap())
-    var modules = List[loader.Module].new()
+    var modules = List[loader.Module].with_capacity(1)
     modules.push(loader.Module(name: "m".to_string(), path: "m.ks".to_string(), file: files.parse_file(text.to_string(), &all), uses: List.new()))
-    let s = Sources(std: std, program: Program(modules: modules, errors: List.new()))
+    (all, Sources(std: std, program: Program(modules: modules, errors: List.new())))
+}
+
+// The lines with a hint, as `rule:line`.
+fn found(io: Io, text: Str) -> String {
+    let (all, s) = read(io, text)
     let checked_program = program.check_program(s, all)
     for of in checked_program.reports.iter() { io.eprintln(f"{of.1.message}") }
     assert(checked_program.reports.is_empty())
@@ -42,7 +47,8 @@ fn lists() {
     let _ = xs.remove(checked 0)
     var i = 0usize
     while i < xs.len() { if xs[i] > 1 { let _ = xs.remove(i) } else { i += 1 } }
-    while i + 1 < xs.len() { if xs[i] == xs[i + 1] { let _ = xs.remove(i) } else { i += 1 } }
+    var j = 0usize
+    while j + 1 < xs.len() { if xs[j] == xs[j + 1] { let _ = xs.remove(j) } else { j += 1 } }
     xs.sort_by(fn(a, b) => a < b)
     xs.sort_by(fn(a, b) => a > b)
     a.len() + b.len()
@@ -51,7 +57,7 @@ fn lists() {
     let io = BlockingIo.new()
     let made = found(io, text)
     io.eprintln(f"{made}")
-    assert(made.as_str() == "known-length:2 front-of-list:6 front-of-list:7 remove-in-loop:12 sort-by-number:14 ")
+    assert(made.as_str() == "front-of-list:6 front-of-list:7 remove-in-loop:12 sort-by-number:15 known-length:2 ")
 }
 
 @test
@@ -97,4 +103,64 @@ fn all(io: Io) -> Result[List[String], IoError] {
     let made = found(io, text)
     io.eprintln(f"{made}")
     assert(made.as_str() == "new-in-loop:4 text-copy:5 text-copy:6 key-copy:10 map-twice:11 map-twice:13 read-line:22 ")
+}
+
+// What a hint suggests does the same as before: for a range that is empty or the wrong way around, and for lists with nothing to go through.
+fn suggested(io: Io, text: Str) -> String {
+    let (all, s) = read(io, text)
+    let checked_program = program.check_program(s, all)
+    assert(checked_program.reports.is_empty())
+    var made = String.new()
+    for hint in hints.find(checked_program.heads, checked_program.bodies, s, all).into_iter() { made.write_format(f"{hint.faster}|") }
+    made
+}
+
+@test
+fn lengths_never_wrap() {
+    let text = "fn give(n: usize) -> usize { n }
+fn f(a: usize, b: usize, k: i64, ys: List[i64]) -> usize {
+    var one = List[usize].new()
+    for i in a..b { one.push(i) }
+    var two = List[usize].new()
+    for i in 1..b { two.push(i) }
+    var three = List[usize].new()
+    for i in 0..b { three.push(i) }
+    var four = List[i64].new()
+    for i in 0..k { four.push(i) }
+    var five = List[i64].new()
+    for y in ys { five.push(y) }
+    var six = List[usize].new()
+    for i in 0..give(b) { six.push(i) }
+    var seven = List[usize].new()
+    if b > 1000 { return 0 }
+    for i in 0..b { seven.push(i) }
+    one.len() + two.len() + three.len() + four.len() + five.len() + six.len() + seven.len()
+}
+"
+    let io = BlockingIo.new()
+    let made = suggested(io, text)
+    io.eprintln(f"{made}")
+    let n = "`List.with_capacity(n)`, where `n` is how often the loop runs, or 0|"
+    assert(made.as_str() == f"{n}{n}`List.with_capacity(b)`|{n}`List.with_capacity(ys.len())`|{n}{n}".to_string().as_str())
+}
+
+@test
+fn others_do_the_same() {
+    let text = "fn f(inout xs: List[i64], inout m: Map[String, i64], w: String) {
+    var i = 1usize
+    while i < xs.len() { if xs[i] > 1 { let _ = xs.remove(i) } else { i += 1 } }
+    var k = 0usize
+    while k < xs.len() { if xs[k] > 1 { let _ = xs.remove(k) }
+        k += 1 }
+    if m.insert(w.copy(), m.get(w).unwrap_or(0) + 1).is_some() { return }
+    let _ = m.insert(w.copy(), m.get(w).unwrap_or(0) + m.len().wrapping_to_i64())
+    var s = \"a\".to_string()
+    s.push_str(f\"{s}{s}\".to_string().as_str())
+    s.push_str(s.to_string().as_str())
+}
+"
+    let io = BlockingIo.new()
+    let made = found(io, text)
+    io.eprintln(f"{made}")
+    assert(made.is_empty())
 }

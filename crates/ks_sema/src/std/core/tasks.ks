@@ -46,6 +46,7 @@
 // 576  how many workers have an open loop or group of jobs            640  how many workers have no work
 // 704  how many places for workers are in use
 // 1024 the address of the worker at each of 128 places               2048  1 for each that a thread is
+// 3072 1 as soon as something was printed to a file or pipe (std/core/io.ks)
 
 // A worker:
 //   0  how many tasks were taken out of its queue        64  how many were put in
