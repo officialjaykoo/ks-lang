@@ -76,6 +76,8 @@ impl System for Linux {
 
     fn linkers(self) -> Str { "clang gcc cc" }
 
+    fn can_link(self, path: Str) -> bool { true }
+
     fn own_libraries(self) -> Option[String] { None }
 
     // A large stack for this thread, which the system lets grow up to the limit, and for those that come.

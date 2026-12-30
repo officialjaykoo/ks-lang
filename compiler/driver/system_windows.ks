@@ -17,6 +17,7 @@ extern "C" fn _wopen(path: *u16, flags: i32, mode: i32) -> i32
 extern "C" fn _dup(file: i32) -> i32
 extern "C" fn _dup2(from: i32, to: i32) -> i32
 extern "C" fn _close(file: i32) -> i32
+extern "C" fn MoveFileExW(from: *u16, to: *u16, flags: u32) -> i32
 extern "C" fn _wutime(path: *u16, times: *u8) -> i32
 extern "C" fn GetModuleFileNameW(module: *u8, path: *u16, size: u32) -> u32
 extern "C" fn FindFirstFileW(pattern: *u16, found: *u8) -> usize
@@ -119,6 +120,9 @@ impl System for Windows {
 
     fn linkers(self) -> Str { "clang" }
 
+    // `ld` takes paths in the code page of the system.
+    fn can_link(self, path: Str) -> bool { path.as_bytes().iter().all(fn(byte) => byte < 128) }
+
     // `lib`, next to a released `ksc`.
     fn own_libraries(self) -> Option[String] {
         let path = self.own_path()
@@ -216,7 +220,12 @@ impl System for Windows {
 
     fn remove(self, path: Str) { let _ = self.io.remove_file(path) }
 
-    fn rename(self, from: Str, to: Str) -> bool { self.io.rename(from, to).is_ok() }
+    fn rename(self, from: Str, to: Str) -> bool {
+        if self.io.rename(from, to).is_ok() { return true }
+        // To another drive: `MOVEFILE_REPLACE_EXISTING` and `MOVEFILE_COPY_ALLOWED`.
+        let (old, new) = (wide(from), wide(to))
+        unsafe { MoveFileExW(old.as_ptr(), new.as_ptr(), 3) != 0 }
+    }
 
     fn files_in(self, folder: Str) -> List[FileInfo] { entries(folder, 0) }
 

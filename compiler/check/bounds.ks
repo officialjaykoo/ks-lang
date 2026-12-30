@@ -22,13 +22,22 @@ use parse.tree.SYNC_MARK
 pub fn implements(inout h: Heads, s: Sources, of: u32, ty: u32) -> Result[bool, Fail] {
     let key = of.to_u64() << 32u64 | ty.to_u64()
     match h.traits.get(key) {
-        Some(known) => return Ok(known),
+        Some(known) => if known || h.code.stands.is_empty() { return Ok(known) },
         None => {}
     }
     var seen = List[u64].new()
     let found = has_trait(&h, s, of, ty, &seen)?
-    let _ = h.traits.insert(key, found)
-    Ok(found)
+    if h.code.stands.is_empty() {
+        let _ = h.traits.insert(key, found)
+        return Ok(found)
+    }
+    // It stands in for a type that has the trait: see `elements.ks`. Nobody else may hear of that.
+    var stands = found
+    for i in 0..h.code.stands.len() {
+        let (other, real) = h.code.stands[checked i]
+        if !stands && other == ty { stands = has_trait(&h, s, of, real, &seen)? }
+    }
+    Ok(stands)
 }
 
 // `seen` are the pairs that are being asked for. A type that contains itself is taken to have the trait.

@@ -166,6 +166,8 @@ pub type Bodies {
     pub are_chosen: Set[u32],
     pub sites_of: u32,
     pub sites: List[Site],
+    // The types that only stand in for another in this check, each with that one.
+    pub stands: List[(u32, u32)],
     // How many instances and bodies there were before `hidden.add`.
     pub own: Option[(usize, usize)],
 }
@@ -183,7 +185,7 @@ impl Bodies {
         Bodies(
             errors: List.new(), states: List[BodyState].filled(count, BodyState.Unchecked), numbers: List[u32].filled(count, NONE), bodies: List.new(),
             about: Set.new(), missing: List.new(), wanted: List.new(), instances: Instances.new(), marked: List.new(),
-            chosen: Map.new(), are_chosen: Set.new(), sites_of: NONE, sites: List.new(), own: None,
+            chosen: Map.new(), are_chosen: Set.new(), sites_of: NONE, sites: List.new(), stands: List.new(), own: None,
         )
     }
 }

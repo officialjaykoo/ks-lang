@@ -278,14 +278,44 @@ impl Finder {
         }
     }
 
+    // Where an instruction is, and a text for the front of the message. For one in std that is the call in the program which leads there.
+    fn shown_at(self, p: Program, s: Sources, all: Names, made: Made, unit: u32, ins: u32) -> ((usize, Span), String) {
+        let own = place_of(p, s, all, made.lists(unit.to_usize()), made.units[checked unit.to_usize()], ins)
+        if own.0 < IN_STD { return (own, String.new()) }
+        var is_met = List[bool].filled(made.units.len(), false)
+        var todo = List[u32].new()
+        todo.push(unit)
+        var next = 0usize
+        while next < todo.len() {
+            let to = todo[checked next]
+            next += 1
+            for from in 0..made.units.len().wrapping_to_u32() {
+                if is_met[checked from.to_usize()] || made.units[checked from.to_usize()].body == NONE { continue }
+                for of in self.edges_of(from) {
+                    if of.to != to { continue }
+                    let there = place_of(p, s, all, made.lists(from.to_usize()), made.units[checked from.to_usize()], of.ins)
+                    if there.0 < IN_STD {
+                        let name = quoted(name_of(p, all, made.units[checked to.to_usize()].item), "a function of std")
+                        return (there, f"in {name}, ".to_string())
+                    }
+                    is_met.set(checked from.to_usize(), true)
+                    todo.push(from)
+                    break
+                }
+            }
+        }
+        (own, String.new())
+    }
+
     fn wrong_calls(self, p: Program, s: Sources, all: Names, made: Made, sums: Summaries, inout found: List[(usize, Report)]) {
         for (i, u) in made.units.iter().enumerate() {
             if !sums.does(i.wrapping_to_u32(), NONE, summaries.WAITS) || u.body == NONE { continue }
             for of in self.edges_of(i.wrapping_to_u32()) {
                 if of.way == Way.Started || !self.blocks[checked of.to.to_usize()] || sums.does(of.to, NONE, summaries.WAITS) { continue }
                 let name = quoted(name_of(p, all, made.units[checked of.to.to_usize()].item), "this call")
-                let message = f"{name} blocks the thread, in a function that may wait for an `Io` without one".to_string()
-                push(place_of(p, s, all, made.lists(i), u, of.ins), Code.E0060, message.as_str(), WITH_IO, &found)
+                let (at, inside) = self.shown_at(p, s, all, made, i.wrapping_to_u32(), of.ins)
+                let message = f"{inside}{name} blocks the thread, in a function that may wait for an `Io` without one".to_string()
+                push(at, Code.E0060, message.as_str(), WITH_IO, &found)
             }
         }
     }
@@ -298,8 +328,9 @@ impl Finder {
             for of in self.ends_of(unit) {
                 if (of.task == NONE && !is_waiting) || !self.end_blocks(p, made, sums, unit, of) { continue }
                 let what = if of.task != NONE { "the end of this task".to_string() } else { ended(p, all, made.lists(i), u, of.ins) }
-                let message = f"{what} may wait for a thread, and it blocks this one, in a function that may wait for an `Io` without one".to_string()
-                push(place_of(p, s, all, made.lists(i), u, of.ins), Code.E0060, message.as_str(), if of.task != NONE { IN_TASK } else { BEFORE_END }, &found)
+                let (at, inside) = self.shown_at(p, s, all, made, unit, of.ins)
+                let message = f"{inside}{what} may wait for a thread, and it blocks this one, in a function that may wait for an `Io` without one".to_string()
+                push(at, Code.E0060, message.as_str(), if of.task != NONE { IN_TASK } else { BEFORE_END }, &found)
             }
         }
     }

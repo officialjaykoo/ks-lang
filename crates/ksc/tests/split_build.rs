@@ -394,3 +394,14 @@ fn damaged_objects_are_built_again() {
     let left: u64 = p.objects().iter().map(|f| f.metadata().unwrap().len()).sum();
     assert!(left <= 1000, "{left} bytes are left");
 }
+
+#[test]
+fn a_program_can_have_any_path() {
+    // No code page of Windows has all of these characters, and the linker takes paths in one.
+    let dir = temp_dir("paths").join("Ünï 한글 日本 😀");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("main.ks"), "fn main() { BlockingIo.new().println(\"hello\") }\n").unwrap();
+    for split in ["0", "1"] {
+        assert_eq!(build_and_run(&dir, split, &[]).0, "hello\n");
+    }
+}

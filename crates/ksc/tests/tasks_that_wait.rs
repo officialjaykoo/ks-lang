@@ -266,6 +266,9 @@ fn threads_are_joined_before_the_end_of_their_handles() {
     }
     fails("in_list", &format!("{start}{list}}}\n"), "E0060", "the end of `hs`");
     fails("break", &format!("{start}{list}    for h in hs.into_iter() {{\n        let _ = h.join_on(io)\n        break\n    }}\n}}\n"), "E0060", "the end of this value");
+    // The place is in the program, although it happens in std.
+    let kept = "    hs.retain(fn(h) -> bool {\n        let _ = io.sleep(Duration.from_millis(1u64))\n        false\n    })\n    for h in hs.into_iter() { let _ = h.join_on(io) }\n";
+    fails("in_std", &format!("{start}{list}{kept}}}\n"), "E0060", "in `List.retain`, the end of this value");
     fails("below", &format!("fn f() {{ let h = thread_spawn(fn() {{ 5 }}) }}\n{start}    f()\n}}\n"), "E0060", "`f` blocks the thread");
 }
 

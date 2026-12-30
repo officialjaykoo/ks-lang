@@ -504,7 +504,13 @@ impl Checker {
         match found {
             Found.Several(first) => { found = self.of_element(&h, s, c, made, ty, first, true)? }
             Found.One(only) => { if given == NONE { found = self.of_element(&h, s, c, made, ty, only, false)? } }
-            Found.Nothing => {}
+            Found.Nothing => {
+                let real = self.stands_for(&h, s, c, ty)?
+                if real != NONE {
+                    let value = self.add(if real == types.F64 || real == types.F32 { Op.Float } else { Op.Int }, 0, 0, real, node)
+                    return self.on_value(&h, s, f, c, value, before, want)
+                }
+            }
         }
         var method = match found {
             Found.One(method) => method,

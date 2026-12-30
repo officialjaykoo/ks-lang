@@ -2,7 +2,8 @@
 //
 // The body is checked with each type that `T` can be and never with `T` itself, so its values have only the type that is there now, and
 // `y.go()` for a `y: i64` looks the same where `T` is `i64`. When it matters for the first time, the function is checked two more times,
-// with other types for each parameter: a value that has another one then too is a `T`.
+// with other types for each parameter: a value that has another one then too is a `T`. If only one type fits, another number stands in for it in
+// one of the checks. A method that it does not have is called on a value of the right type there.
 
 use base.names
 use check
@@ -58,7 +59,19 @@ impl Heads {
         self.is_loose = false
         var c = self.checker()
         match c.choices(&self, s, row) {
-            Some(choices) => self.compare(&c, s, row, choices),
+            Some(choices) => {
+                var all = choices
+                var stands = List[(u32, u32)].new()
+                for i in 0..all.len() {
+                    if !all[i].1 || all[i].0.len() != 1 { continue }
+                    let real = all[i].0[checked 0]
+                    all[i].0.push(stand_in(real))
+                    stands.push((stand_in(real), real))
+                }
+                swap(&stands, &self.code.stands)
+                self.compare(&c, s, row, all)
+                swap(&stands, &self.code.stands)
+            }
             None => {}
         }
         self.early.spare.push(move c)
@@ -148,20 +161,42 @@ impl Checker {
             if (of == NONE && !is_unclear) || (of == method.of && !are_several) { continue }
             // The two checks only have to get through the body.
             if is_choosing { return Ok(of_trait(h, s, of, ty, c.name, found)) }
-            if h.elements(s, param)?.len() >= 2 {
-                h.choose(s, row)
-                match h.code.chosen.get(key(row, c.id)) {
-                    Some(of) => return Ok(of_trait(h, s, of, ty, c.name, Found.Several(method))),
-                    None => continue,
-                }
+            h.choose(s, row)
+            match h.code.chosen.get(key(row, c.id)) {
+                Some(of) => return Ok(of_trait(h, s, of, ty, c.name, Found.Several(method))),
+                None => {}
             }
-            // With only one type for `T`, just a parameter `x: T` is sure.
+            if h.elements(s, param)?.len() >= 2 { continue }
+            // The check with the other type may not have come this far, but a parameter `x: T` is sure.
             let node = self.body.node(made)
             let is_written = node.op == Op.Local && node.a < self.body.params && h.of(row).len() == self.body.params.to_usize() + 1 && h.of(row)[checked node.a.to_usize() + 1] == param
             return Ok(if is_written { of_trait(h, s, of, ty, c.name, Found.Several(method)) } else { Found.Several(method) })
         }
         Ok(found)
     }
+
+    // While the calls are looked for: the type that `ty` stands in for, where `ty` has no such method. Or `NONE`.
+    pub fn stands_for(self, inout h: Heads, s: Sources, c: Written, ty: u32) -> Result[u32, Fail] {
+        let row = self.body.row
+        if h.code.sites_of != row { return Ok(NONE) }
+        let own = h.own_item(s, row)
+        for n in 0..h.code.stands.len() {
+            let (other, real) = h.code.stands[checked n]
+            if other != ty { continue }
+            for i in 0..h.pool.list(h.pool.item(own)).len() {
+                let param = h.pool.list(h.pool.item(own))[checked i]
+                if !h.has_bound(s, param) || h.here(s, param)? != ty || h.bound_with(s, param, c.name).0 == NONE { continue }
+                h.code.sites.push(Site(node: c.id, name: c.name, ty: ty))
+                return Ok(real)
+            }
+        }
+        Ok(NONE)
+    }
+}
+
+// Another number that can do about the same.
+fn stand_in(ty: u32) -> u32 {
+    if ty == types.F64 { types.F32 } else if ty == types.F32 { types.F64 } else if ty == types.U64 { types.U32 } else if ty == types.U8 || ty == types.U16 || ty == types.U32 { types.U64 } else if ty == types.I64 { types.I32 } else { types.I64 }
 }
 
 fn of_trait(h: Heads, s: Sources, of: u32, ty: u32, name: u32, other: Found) -> Found {

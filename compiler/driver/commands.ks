@@ -257,8 +257,8 @@ fn source_of(o: Options, s: Sources, target: Target) -> String {
     sha256.hex(text.as_bytes())
 }
 
-// Makes the program.
-fn compile[S: System + Sync](os: S, io: BlockingIo, o: Options, exe: Str) -> Result[List[Compared], String] {
+// Makes the program `exe`, but the linker puts it at `linked`, with the objects next to it.
+fn compile[S: System + Sync](os: S, io: BlockingIo, o: Options, exe: Str, linked: Str) -> Result[List[Compared], String] {
     let (cpu, features) = target_of(os, o)?
     let can = made_for(os, o).platform().cpu.abilities(cpu.as_str(), features.as_str())
     let start = io.now()
@@ -290,7 +290,7 @@ fn compile[S: System + Sync](os: S, io: BlockingIo, o: Options, exe: Str) -> Res
     let before = io.now()
     var files = List[String].new()
     if looks { for module in whole.s.program.modules { files.push(why_slow.base_name(module.path.as_str()).to_string()) } }
-    let wanted = Wanted(exe: exe.to_string(), raw: o.raw.clone(), ir: ir, profile: profile, reports_time: o.reports_time, looks_at: files)
+    let wanted = Wanted(exe: linked.to_string(), raw: o.raw.clone(), ir: ir, profile: profile, reports_time: o.reports_time, looks_at: files)
     let made = objects.make(os, io, whole, wanted)?
     times.objects = io.now().since(before)
     if made.stale > 0 && !is_warned { io.eprintln(f"warning: {made.stale} functions do not match the profile and are optimized without it. Build with `--pgo=train` and run it again") }
@@ -302,9 +302,9 @@ fn compile[S: System + Sync](os: S, io: BlockingIo, o: Options, exe: Str) -> Res
     }
     if trains { wanted.profile.start(os, io)? }
     let to_link = io.now()
-    let linked = links.link(os, io, whole, made.paths, o, exe)
+    let result = links.link(os, io, whole, made.paths, o, linked)
     objects.remove(os, made)
-    linked?
+    result?
     if o.reports_time {
         times.linking = io.now().since(to_link)
         times.total = io.now().since(start)
@@ -328,8 +328,17 @@ fn compile[S: System + Sync](os: S, io: BlockingIo, o: Options, exe: Str) -> Res
 
 pub fn build[S: System + Sync](os: S, io: BlockingIo, o: Options) -> Result[(), String] {
     let exe = if o.exe.is_empty() { f"{links.without_ending(o.file.as_str())}{os.ending()}".to_string() } else { o.exe.clone() }
-    let _ = compile(os, io, o, exe.as_str())?
-    Ok(())
+    if os.can_link(exe.as_str()) {
+        let _ = compile(os, io, o, exe.as_str(), exe.as_str())?
+        return Ok(())
+    }
+    let folder = own_folder(os, "ksc_link")
+    let linked = os.program_in(folder.as_str(), "program")
+    let made = compile(os, io, o, exe.as_str(), linked.as_str())
+    let is_there = made.is_err() || os.rename(linked.as_str(), exe.as_str())
+    remove_folder(os, folder.as_str())
+    let _ = made?
+    if is_there { Ok(()) } else { Err(f"cannot write `{exe}`".to_string()) }
 }
 
 // A folder of its own for a program that is only run once.
@@ -347,7 +356,7 @@ fn remove_folder[S: System + Sync](os: S, folder: Str) {
 
 fn run_in[S: System + Sync](os: S, io: BlockingIo, o: Options, folder: Str) -> Result[(), String] {
     let exe = os.program_in(folder, "prog")
-    let _ = compile(os, io, o, exe.as_str())?
+    let _ = compile(os, io, o, exe.as_str(), exe.as_str())?
     match os.run(exe.as_str(), o.args) {
         Some(code) => if code == 0 { Ok(()) } else { Err(f"program exited with {os.exit_text(code)}".to_string()) },
         None => Err(f"cannot run {exe}".to_string()),
@@ -392,7 +401,7 @@ fn say_stopped[S: System + Sync](os: S, io: BlockingIo, exe: Str, number: usize,
 
 fn test_in[S: System + Sync](os: S, io: BlockingIo, o: Options, folder: Str) -> Result[(), String] {
     let exe = os.program_in(folder, "tests")
-    let compared = compile(os, io, o, exe.as_str())?
+    let compared = compile(os, io, o, exe.as_str(), exe.as_str())?
     let code = match os.run(exe.as_str(), List.new()) {
         Some(code) => code,
         None => return Err(f"cannot run {exe}".to_string()),

@@ -70,8 +70,7 @@ A possible later addition, no question: a `Task[()]` for `let t = g.start(..)` o
 ## Known issues
 
 **The language and std**
-- With `T: SimdElem + Q`, where only one number type has `Q` and that type has the same method from another trait too, only a parameter `x: T` finds the method of `Q`. An element or a `let` is ambiguous (E0006). The Rust compiler can take that of another trait there.
-- A closure in a `Box[fn]` that blocks the thread when it is called gives no E0060, and an error about a wait in a generic function of std has its place in std.
+- A closure in a `Box[fn]` that blocks the thread when it is called gives no E0060.
 - `BlockingIo` cannot interrupt a network call that has begun: a canceled task goes on until the other side answers.
 - In a program that cancels, a thread that waits for a task with `BlockingIo` does not help with other tasks of the group. That can be slower than without a cancel; not measured.
 - Nobody can cancel a group from inside one of its tasks, and a body that waits for its tasks one after the other sees an error only when it gets to that task. `g.wait_next(io)` is planned for that.
@@ -79,7 +78,7 @@ A possible later addition, no question: a `Task[()]` for `let t = g.start(..)` o
 
 **The compiler and its tools**
 - The Rust compiler, which is frozen, takes `sin`, `exp`, `pow` and the like from mingw-w64 on Windows: 2.5 to 7 times slower than those that the KS compiler takes.
-- On Windows the linker takes paths in the code page of the system, so `-o` into a folder with other characters fails.
+- With `clang` as the linker on Windows, `-L` cannot name a folder with characters outside of the code page of the system.
 - On Windows a `ksc` that `run.py` made loads DLLs of MSYS2, so run it inside `scripts/devenv.*`.
 - MSYS2's `llvm-config` omits `-lffi` for static links; `crates/ks_codegen/build.rs` adds it.
 - Tests are linked one after the other on the laptop (`-j 1`): in parallel, `ld` ran out of memory.

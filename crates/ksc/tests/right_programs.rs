@@ -290,6 +290,28 @@ fn main() { let _ = f(1.0, 1.0) }
 fn f[T: SimdElem + Q1](x: T) -> i64 { let x = 1.0
  x.no() }
 fn main() { let _ = f(1.0) }
+=== hidden_by_a_let | E0006 & ambiguous
+fn f[T: SimdElem + Q1](x: T) -> i64 { let y = 1.0
+ x.no() + y.no() }
+fn main() { let _ = f(1.0) }
+=== one_type_has_it | 5 560 560 5
+fn a_let[T: SimdElem + Q1](x: T) -> i64 { let y = x
+ y.no() }
+fn elem[T: SimdElem + Q1](xs: Slice[T]) -> i64 { var s = 0
+ for x in xs { s += x.no() }
+ if xs.len() > 0 { s += 10 * xs[0].no() }
+ let z = xs[checked 0] + xs[checked 0]
+ s + 100 * z.no() }
+fn helped[T: SimdElem + Q1](xs: Slice[T]) -> i64 { elem(xs) + xs[checked 0].no() }
+type W[T: SimdElem + Q1] { x: T }
+impl[T: SimdElem + Q1] W[T] { fn on(self) -> i64 { let y = self.x
+ y.no() } }
+fn main() { BlockingIo.new().println(f"{a_let(1.0)} {elem([1.0, 2.0][..])} {helped([1.0][..])} {W(x: 1.0).on()}") }
+=== another_type_without_it | E0015 & f32
+fn g[T: SimdElem + Q1](x: T) -> i64 { let y = x
+ y.no() + h(1.0f32) }
+fn h[T: SimdElem + Q1](x: T) -> i64 { x.no() }
+fn main() { let _ = g(1.0) }
 === both_bounds | E0006 & ambiguous
 fn f[T: SimdElem + Q + R](x: T) -> i64 { x.go() }
 fn main() { let _ = f(1.0f32) }
