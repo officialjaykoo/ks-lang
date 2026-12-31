@@ -714,7 +714,7 @@ pub fn is_size(kind: ErrorKind) -> bool {
     kind == ErrorKind.NoSize || kind == ErrorKind.NoEnd || kind == ErrorKind.Endless
 }
 
-fn is_word_byte(b: u8) -> bool {
+pub fn is_word_byte(b: u8) -> bool {
     b >= 128 || (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || b == 95 || (b >= 97 && b <= 122)
 }
 

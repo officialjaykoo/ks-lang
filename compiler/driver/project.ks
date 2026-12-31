@@ -5,6 +5,7 @@
 //     project.make(os, io, args)?            // `ksc new`
 //     project.add(os, io, own, args)?        // `ksc add`
 
+use driver.doc.is_word
 use driver.fetch
 use driver.lock
 use driver.manifest
@@ -62,7 +63,7 @@ pub fn add_modules[S: System + Sync](os: S, folder: Str, name: Str, inout all: L
             None => continue,
         }
         let module = if stem == "mod" && !name.is_empty() { name[checked ..name.byte_len() - 1].to_string() } else { f"{name}{stem}".to_string() }
-        let is_right = !stem.is_empty() && module.as_str() != "mod" && module.as_str().bytes().all(fn(byte) => is_in_name(byte) || byte == 46) && !stem.contains(".")
+        let is_right = !stem.is_empty() && module.as_str() != "mod" && module.as_str().bytes().all(fn(byte) => is_word(byte) || byte == 46) && !stem.contains(".")
         if !is_right { return Err(f"`{path}` has a name that no `use` can have: use letters, digits and `_`".to_string()) }
         for other in all { if other.name == module { return Err(f"`{other.path}` and `{path}` are both the module `{module}`".to_string()) } }
         all.push(Extra(name: module, path: path))
@@ -73,10 +74,6 @@ pub fn add_modules[S: System + Sync](os: S, folder: Str, name: Str, inout all: L
         add_modules(os, f"{folder}/{inner}".to_string().as_str(), f"{name}{inner}.".to_string().as_str(), &all)?
     }
     Ok(())
-}
-
-fn is_in_name(byte: u8) -> bool {
-    (byte >= 48 && byte <= 57) || (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122) || byte == 95
 }
 
 pub fn is_absolute(path: Str) -> bool { path.starts_with("/") || path.starts_with("\\") || path.contains(":") }

@@ -321,7 +321,7 @@ impl Checker {
         Ok(self.add(Op.Field, base, i.wrapping_to_u32(), of, at))
     }
 
-    fn bool(inout self, value: bool, at: tree.Node) -> u32 {
+    pub fn bool(inout self, value: bool, at: tree.Node) -> u32 {
         self.add(Op.Bool, if value { 1 } else { 0 }, 0, types.BOOL, at)
     }
 

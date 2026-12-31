@@ -209,10 +209,6 @@ impl Checker {
         self.add(Op.Value, id, 0, ty, at)
     }
 
-    fn is_true(inout self, value: bool, at: tree.Node) -> u32 {
-        self.add(Op.Bool, if value { 1 } else { 0 }, 0, types.BOOL, at)
-    }
-
     fn str_node(inout self, inout h: Heads, text: Str, at: tree.Node) -> u32 {
         let id = h.pool.str_value(text)
         self.add(Op.Value, id, 0, types.STR, at)
@@ -297,7 +293,7 @@ impl Checker {
             self.check_integer(ty, format, at)?
             let bits = self.unsigned(value)
             let of = if exprs.int_width(ty) == 128 { types.U128 } else { types.U64 }
-            let args = [self.cast_to(Op.WrappingCast, bits, of, at), self.int_node(&h, of, base_of(format), at), self.is_true(format.flags & tree.UPPER_HEX != 0, at), self.inout_of(buf)]
+            let args = [self.cast_to(Op.WrappingCast, bits, of, at), self.int_node(&h, of, base_of(format), at), self.bool(format.flags & tree.UPPER_HEX != 0, at), self.inout_of(buf)]
             self.push_own_call(&h, if of == types.U128 { names.FMT_U128_BASE } else { names.FMT_U64_BASE }, [NONE][checked ..0], args[..], at)?
         } else if format.flags & tree.HAS_PRECISION != 0 {
             self.check_float(ty, format, at)?
@@ -431,7 +427,7 @@ impl Checker {
         h.pool.start()
         let callee = h.pool.end_row(Kind.FnItem, row)
         let args = self.waiting.len()
-        self.waiting.push(self.is_true(c.name == names.EPRINT || c.name == names.EPRINTLN, node))
+        self.waiting.push(self.bool(c.name == names.EPRINT || c.name == names.EPRINTLN, node))
         let start = self.end_list(args)
         let to = Line(io: io, line: self.kept_as(self.add(Op.Call, callee, start, of, node), hir.IS_VAR, node))
         for i in 0..parts.b {
@@ -446,7 +442,7 @@ impl Checker {
             let at = tree.Node(kind: NodeKind.FStrValue, first: tree.PIECE | id, last: tree.PIECE | id, a: 0, b: 0)
             self.print_value(&h, s, f, to, value, self.format_of(f, piece), at)?
         }
-        let ends = self.is_true(c.name == names.PRINTLN || c.name == names.EPRINTLN, node)
+        let ends = self.bool(c.name == names.PRINTLN || c.name == names.EPRINTLN, node)
         self.line_call(&h, names.LINE_END, to, NONE, [ends][..], node)?
         Ok(self.end_block(base, NONE, types.UNIT, node))
     }
@@ -475,7 +471,7 @@ impl Checker {
         if format.flags & (tree.LOWER_HEX | tree.UPPER_HEX | tree.BINARY) != 0 {
             self.check_integer(ty, format, at)?
             let bits = self.unsigned(value)
-            let args = [self.cast_to(Op.WrappingCast, bits, types.U128, at), self.int_node(&h, types.U128, base_of(format), at), self.is_true(format.flags & tree.UPPER_HEX != 0, at), pad[0], pad[1], pad[2]]
+            let args = [self.cast_to(Op.WrappingCast, bits, types.U128, at), self.int_node(&h, types.U128, base_of(format), at), self.bool(format.flags & tree.UPPER_HEX != 0, at), pad[0], pad[1], pad[2]]
             return self.line_call(&h, names.LINE_BASE, to, NONE, args[..], at)
         }
         if format.flags & tree.HAS_PRECISION != 0 {

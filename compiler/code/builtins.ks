@@ -98,11 +98,6 @@ impl Writer {
         self.two("mul", I64, count, text.count(size))
     }
 
-    fn align_of(self, w: Whole, ty: u32) -> u32 {
-        let align = w.layouts.align(ty)
-        if align > 16 { align } else { 16 }
-    }
-
     // The alignment of memory for so many bytes.
     fn align_for(inout self, bytes: Value, align: u32) -> Value {
         if align >= 64 { return text.count(align) }
@@ -112,7 +107,7 @@ impl Writer {
 
     fn allocate(inout self, w: Whole, name: u32, ty: u32, count: Value) -> Value {
         let bytes = self.bytes(w, count, w.layouts.size(ty))
-        let align = self.align_for(bytes, self.align_of(w, ty))
+        let align = self.align_for(bytes, heap_align(w, ty))
         self.call_own(w, name, f"i64 {bytes}, i64 {align}".to_string().as_str())
     }
 
@@ -120,12 +115,12 @@ impl Writer {
         let size = w.layouts.size(ty)
         let before = self.two("mul", I64, old, text.count(size))
         let bytes = self.bytes(w, new, size)
-        self.call_own(w, names.MEMORY_REALLOC, f"ptr {at}, i64 {before}, i64 {bytes}, i64 {self.align_of(w, ty)}".to_string().as_str())
+        self.call_own(w, names.MEMORY_REALLOC, f"ptr {at}, i64 {before}, i64 {bytes}, i64 {heap_align(w, ty)}".to_string().as_str())
     }
 
     fn free(inout self, w: Whole, ty: u32, at: Value, count: Value) {
         let bytes = self.two("mul", I64, count, text.count(w.layouts.size(ty)))
-        let align = self.align_for(bytes, self.align_of(w, ty))
+        let align = self.align_for(bytes, heap_align(w, ty))
         let _ = self.call_own(w, names.MEMORY_DEALLOC, f"ptr {at}, i64 {bytes}, i64 {align}".to_string().as_str())
     }
 
@@ -552,6 +547,11 @@ impl Writer {
         let made = if writer.is_signed(ty) { self.two("xor", word, value, top) } else { value }
         if bits == 64 { made } else { self.convert("zext", word, made, I64) }
     }
+}
+
+pub fn heap_align(w: Whole, ty: u32) -> u32 {
+    let align = w.layouts.align(ty)
+    if align > 16 { align } else { 16 }
 }
 
 // Those that are one instruction.

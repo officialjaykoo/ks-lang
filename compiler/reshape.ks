@@ -20,6 +20,7 @@ use check.heads.Heads
 use check.heads.Sources
 use check.hir.Body
 use check.hir.Op
+use check.hir.is_assign
 use check.program
 use check.decls.STD
 use check.hidden
@@ -93,23 +94,6 @@ fn root_of(body: Body, id: u32) -> u32 {
             Op.Checked => { at = node.a }
             _ => return NONE,
         }
-    }
-}
-
-fn is_assign(op: Op) -> bool {
-    match op {
-        Op.Assign => true,
-        Op.AddAssign => true,
-        Op.SubAssign => true,
-        Op.MulAssign => true,
-        Op.DivAssign => true,
-        Op.RemAssign => true,
-        Op.BitAndAssign => true,
-        Op.BitOrAssign => true,
-        Op.BitXorAssign => true,
-        Op.ShlAssign => true,
-        Op.ShrAssign => true,
-        _ => false,
     }
 }
 

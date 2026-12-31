@@ -6,6 +6,7 @@
 use base.names
 use check.types
 use check.types.Kind
+use code.builtins.heap_align
 use code.calls
 use code.constants
 use code.calls.without_comma
@@ -378,11 +379,6 @@ impl Writer {
         let number = self.text.number_of(kernel)
         self.close(VOID, f"@part{number}{links.mark_of(self.version)}(i64 %a0, i64 %a1, ptr %a2{more})".to_string().as_str())
     }
-}
-
-fn heap_align(w: Whole, ty: u32) -> u32 {
-    let align = w.layouts.align(ty)
-    if align > 16 { align } else { 16 }
 }
 
 // Where the frame of a task that waits is in its memory.

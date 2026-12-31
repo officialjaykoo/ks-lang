@@ -69,7 +69,7 @@ type Found {
 
 comptime let NUMBERS: Array[Str, 14] = ["i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize", "f32", "f64"]
 
-fn is_word(byte: u8) -> bool {
+pub fn is_word(byte: u8) -> bool {
     (byte >= 48 && byte <= 57) || (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122) || byte == 95
 }
 

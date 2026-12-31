@@ -19,6 +19,7 @@ use base.ids.RowId
 use base.names
 use base.names.Names
 use check.attributes
+use check.head_errors.is_word_byte
 use check.impls
 use parse.files
 use parse.files.File
@@ -1213,9 +1214,5 @@ fn is_called(file: File, part: tree.Part, field: tree.Node, text: Str) -> bool {
     let token = part.token + field.first + (if field.kind == NodeKind.PubFieldDef { 1 } else { 0 })
     let rest = file.src.as_bytes()[checked file.tokens.list[checked token.to_usize()].start.to_usize()..]
     let is_there = rest.len() > text.byte_len() && rest[checked ..text.byte_len()] == text.as_bytes()
-    is_there && !is_name_byte(rest[checked text.byte_len()])
-}
-
-fn is_name_byte(b: u8) -> bool {
-    b >= 128 || (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || b == 95 || (b >= 97 && b <= 122)
+    is_there && !is_word_byte(rest[checked text.byte_len()])
 }
