@@ -34,7 +34,7 @@
 //  16  how many workers there are for jobs     24  the port         32  the seed for random schedules
 //  40  the slot of the worker in the storage of a thread            48  the first place for other threads
 //  64  how many workers look for tasks
-// 128  how many workers sleep, minus how many were woken and do not know it yet
+// 128  how many workers sleep, minus how many were woken and do not know it yet; 132/136 `__jobs_help`/`__jobs_run` sleep flag & wake counter
 // 192  the queue for all: lock, 200 first, 208 last, 216 length
 // 256  the free blocks: lock, 264 one list for each class
 // 448  the timers: lock, 456 the heap, 464 length, 472 capacity, 480 the first deadline, 488 the
@@ -479,6 +479,9 @@ fn __jobs_notify(s: usize) {
     __atomic_fence(4i32)
     if __atomic_load[u32](s + 128usize, 0i32).wrapping_to_i32() > 0i32 {
         let _ = __sched_poke(s, 2usize)
+    }
+    if __atomic_load[u32](s + 132usize, 0i32) != 0u32 {
+        __jobs_wake_now(s)
     }
 }
 

@@ -194,6 +194,53 @@ fn __job_run(s: usize, w: usize, job: __Job) {
     __set_word(w + 2688usize, outer)
 }
 
+/// Wakes any thread sleeping in `__jobs_help` or `__jobs_run`, after a SeqCst operation has already published the state change.
+@cold
+@noinline
+fn __jobs_wake_now(s: usize) {
+    if __atomic_swap[u32](s + 132usize, 0u32, 4i32) != 0u32 {
+        let _ = __atomic_fetch_add[u32](s + 136usize, 1u32, 4i32)
+        __futex_wake_all(s + 136usize)
+    }
+}
+
+/// Wakes any thread sleeping in `__jobs_help` or `__jobs_run`.
+fn __jobs_wake(s: usize) {
+    __atomic_fence(4i32)
+    if __atomic_load[u32](s + 132usize, 0i32) != 0u32 {
+        __jobs_wake_now(s)
+    }
+}
+
+/// Slow path of `__jobs_help`: yields for ~1 ms, then sleeps until `done` is non-zero or a job in `within` is found.
+@cold
+@noinline
+fn __jobs_help_slow(s: usize, w: usize, done: usize, within: usize) -> __Job {
+    let since = __clock()
+    var last = since
+    while __atomic_load[u32](done, 1i32) == 0u32 {
+        let job = __job_find(s, w, within)
+        if job.kind != 0usize {
+            return job
+        }
+        if __clock().wrapping_sub(last) >= 1000000usize {
+            let epoch = __atomic_load[u32](s + 136usize, 0i32)
+            let _ = __atomic_swap[u32](s + 132usize, 1u32, 4i32)
+            if __atomic_load[u32](done, 1i32) == 0u32 {
+                let again = __job_find(s, w, within)
+                if again.kind != 0usize {
+                    return again
+                }
+                __futex_wait(s + 136usize, epoch)
+            }
+            last = __clock()
+        } else {
+            __thread_yield()
+        }
+    }
+    __no_job()
+}
+
 /// Helps with the jobs in `within` until the `u32` at `done` is not 0.
 fn __jobs_help(s: usize, w: usize, done: usize, within: usize) {
     var step = 0u32
@@ -215,7 +262,12 @@ fn __jobs_help(s: usize, w: usize, done: usize, within: usize) {
             __channel_pause(1u32)
             step += 1u32
         } else {
-            __thread_yield()
+            let found = __jobs_help_slow(s, w, done, within)
+            if found.kind != 0usize {
+                let _ = __atomic_fetch_sub[u32](s + 640usize, 1u32, 0i32)
+                __job_run(s, w, found)
+                step = 0u32
+            }
         }
     }
     if step > 1u32 {
@@ -347,6 +399,7 @@ fn __part_run(s: usize, w: usize, at: usize) {
         __word(at + 32usize), __word(at + 40usize),
     )
     __atomic_store[u32](at + 48usize, 1u32, 2i32)
+    __jobs_wake(s)
 }
 
 // `par for` with `reduce`. A part has more: 56 the code that joins two results, 64 where the result
@@ -458,6 +511,7 @@ fn __fold_run(s: usize, w: usize, at: usize) {
     }
     __fold_split(s, w, at)
     __atomic_store[u32](at + 48usize, 1u32, 2i32)
+    __jobs_wake(s)
 }
 
 // Groups of tasks that do not wait. The body of a group may hold a lock that a task takes, so the start
@@ -508,12 +562,24 @@ fn __group_scope(g: usize) -> usize {
     if __atomic_load[u32](g + 24usize, 0i32) == 1u32 { g + 48usize } else { 0usize }
 }
 
+/// Decrements the tasks of a group that are not done, waking any sleeping waiter if done from another thread.
+fn __jobs_dec(s: usize, g: usize, w: usize) {
+    if w != 0usize && w == __word(g + 40usize) {
+        __atomic_store[u32](g + 12usize, __atomic_load[u32](g + 12usize, 0i32).wrapping_sub(1u32), 0i32)
+    } else {
+        let _ = __atomic_fetch_add[u32](g + 8usize, !0u32, 4i32)
+        if __atomic_load[u32](s + 132usize, 0i32) != 0u32 {
+            __jobs_wake_now(s)
+        }
+    }
+}
+
 /// Adds `n` to the tasks of a group that are not done. `w` is the worker that this thread is, or 0.
 fn __jobs_count(g: usize, w: usize, n: u32) {
     if w != 0usize && w == __word(g + 40usize) {
         __atomic_store[u32](g + 12usize, __atomic_load[u32](g + 12usize, 0i32).wrapping_add(n), 0i32)
     } else {
-        let _ = __atomic_fetch_add[u32](g + 8usize, n, 2i32)
+        let _ = __atomic_fetch_add[u32](g + 8usize, n, 4i32)
     }
 }
 
@@ -535,6 +601,7 @@ fn __group_job_start(s: usize, w: usize, g: usize, t: usize) {
         __set_word(t, first)
         let swapped = __atomic_cmpxchg[usize](g, first, t, 2i32, 0i32)
         if swapped.0 {
+            __jobs_wake(s)
             return
         }
         first = swapped.1
@@ -566,7 +633,7 @@ fn __group_job_run(s: usize, w: usize, t: usize) {
     } else {
         __cell_leave(cell)
     }
-    __jobs_count(g, w, !0u32)
+    __jobs_dec(s, g, w)
 }
 
 /// Runs the tasks that no deque took in the order they started, or gives them to the other workers.
@@ -606,6 +673,47 @@ fn __group_hand_out(s: usize, w: usize, g: usize) -> bool {
     any
 }
 
+/// Slow path of `__jobs_run`: yields for ~1 ms, then sleeps until `cell` / `g` is done or work arrives.
+@cold
+@noinline
+fn __jobs_run_slow(s: usize, w: usize, g: usize, cell: usize, scope: usize) -> __Job {
+    var last = __clock()
+    loop {
+        let done = if cell != 0usize {
+            __cell_is_done(cell)
+        } else {
+            __atomic_load[u32](g + 8usize, 1i32).wrapping_add(__atomic_load[u32](g + 12usize, 0i32)) == 0u32
+        }
+        if done || __group_hand_out(s, w, g) {
+            return __no_job()
+        }
+        let job = if scope == 0usize || w == 0usize { __no_job() } else { __job_find(s, w, scope) }
+        if job.kind != 0usize {
+            return job
+        }
+        if __clock().wrapping_sub(last) >= 1000000usize {
+            let epoch = __atomic_load[u32](s + 136usize, 0i32)
+            let _ = __atomic_swap[u32](s + 132usize, 1u32, 4i32)
+            let now_done = if cell != 0usize {
+                __cell_is_done(cell)
+            } else {
+                __atomic_load[u32](g + 8usize, 1i32).wrapping_add(__atomic_load[u32](g + 12usize, 0i32)) == 0u32
+            }
+            if now_done || __group_hand_out(s, w, g) {
+                return __no_job()
+            }
+            let again = if scope == 0usize || w == 0usize { __no_job() } else { __job_find(s, w, scope) }
+            if again.kind != 0usize {
+                return again
+            }
+            __futex_wait(s + 136usize, epoch)
+            last = __clock()
+        } else {
+            __thread_yield()
+        }
+    }
+}
+
 /// Helps with the tasks of a group until a result is in `cell`, or if that is 0, until all are done.
 fn __jobs_run(s: usize, w: usize, g: usize, cell: usize) {
     let scope = __group_scope(g)
@@ -630,7 +738,11 @@ fn __jobs_run(s: usize, w: usize, g: usize, cell: usize) {
             __channel_pause(1u32)
             step += 1u32
         } else {
-            __thread_yield()
+            let found = __jobs_run_slow(s, w, g, cell, scope)
+            if found.kind != 0usize {
+                __job_run(s, w, found)
+            }
+            step = 0u32
         }
     }
 }

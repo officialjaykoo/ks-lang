@@ -290,7 +290,7 @@ fn __cell_help(cell: usize) {
             if ours {
                 __atomic_store[u32](cell + 48usize, 0u32, 0i32)
                 __block_give(s, w, __word(t + 40usize), t)
-                __jobs_count(group, w, !0u32)
+                __jobs_dec(s, group, w)
             }
             return
         }

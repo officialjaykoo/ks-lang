@@ -305,3 +305,12 @@ fn blocking_io_has_no_such_limits() {
     let exe = build("blocking", &src, &[]).expect("builds");
     assert_eq!(output(&exe, 0, 0), "done\n");
 }
+
+#[test]
+fn blocking_io_long_wait_wakes_without_lost_wakeup() {
+    let src = dir("blocking_sleep_wake").join("main.ks");
+    let text = "use std.sync.AtomicI64\nuse std.sync.Ordering\nuse std.time.Duration\nfn main() {\n    let io = BlockingIo.new()\n    var sum = AtomicI64.new(0)\n    task_group g {\n        let _ = g.start(fn() {\n            let _ = io.sleep(Duration.from_millis(20u64))\n            let _ = sum.fetch_add(10, Ordering.Relaxed)\n        })\n        for _ in 0..3 {\n            let _ = g.start(fn() {\n                let _ = io.sleep(Duration.from_millis(2u64))\n                let _ = sum.fetch_add(1, Ordering.Relaxed)\n            })\n        }\n    }\n    io.println(f\"{sum.load(Ordering.Relaxed)}\")\n}\n";
+    std::fs::write(&src, text).expect("the program");
+    let exe = build("blocking_sleep_wake", &src, &[]).expect("builds");
+    assert_eq!(output(&exe, 0, 0), "13\n");
+}
