@@ -282,7 +282,7 @@ pub fn body_of(inout c: Checker, inout h: Heads, s: Sources, item: u32) -> u32 {
 }
 
 fn new_body(inout c: Checker, inout h: Heads, s: Sources, item: u32) -> u32 {
-    if !derived.is_id_from(h, item) {
+    if !derived.is_function(h, item) {
         match of_item(&h, s, item) {
             Some(of) => return make(&c, &h, s, item, of.0, of.1),
             None => {}

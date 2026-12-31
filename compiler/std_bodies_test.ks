@@ -7,7 +7,6 @@ use check.hidden
 use check.program
 use finish.middle.Middle
 use mir.program.Program
-use parse.files
 use parse.loader
 use parse.std_files
 
@@ -15,11 +14,11 @@ use parse.std_files
 fn check_all(io: Io, system: Str) -> (usize, usize) {
     var all = Names.new()
     let std = std_files.load(io, "std", system, &all)
-    var modules = List[loader.Module].with_capacity(1)
-    // The index of a `Table`.
-    let text = "@derive(Id) pub type Row { n: u32 }\nfn main() {}\n"
-    modules.push(loader.Module(name: "m".to_string(), package: 0, path: "m.ks".to_string(), file: files.parse_file(text.to_string(), &all), uses: List.new()))
-    let s = Sources(std: std, program: loader.Program(modules: modules, packages: List.new(), errors: List.new()))
+    // A format that is written and read, and the index of a `Table`.
+    var text = io.read_file("tests/data/words.ks").unwrap()
+    text.push_str("@derive(Id) pub type Row { n: u32 }\nfn main() {}\n")
+    let made = loader.load(io, "tests/data/words.ks", move text, &all)
+    let s = Sources(std: std, program: made)
     var found = program.check_std(s, all)
     let left = found.heads.left_std.clone()
     for of in left {

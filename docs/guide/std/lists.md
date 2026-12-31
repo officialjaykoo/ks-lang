@@ -45,7 +45,7 @@ List[T]  // a growable array
     as_slice_mut(inout self) -> SliceMut[T]  // a view to write to
     as_ptr(self) -> *T  // for `unsafe` code
     prefetch(self, i: usize)  // starts to load element `i` into the cache; never stops, whatever `i` is, so it needs no proof. For random access to more memory than the caches hold, some elements ahead; for an array `a`, `a[..].prefetch(i)`
-    is Clone, Show, Debug, Index
+    is Clone, Show, Debug, Index, Encode, Decode
 Slice[T], SliceMut[T]  // views of a list or array: to read, to write to
     len(self) -> usize  // the number of elements
     is_empty(self) -> bool  // `len() == 0`
@@ -83,7 +83,7 @@ built in: Array[T, N]  // a fixed number of elements
     len(self) -> usize  // `N`; `a[..]` is a `Slice` with its other methods
     is_empty(self) -> bool  // `N == 0`
 Array[T, N]
-    is Clone, Eq, Ord, Hash, Show, Debug
+    is Clone, Eq, Ord, Hash, Show, Debug, Encode, Decode
 built in: List[T], SliceMut[T] and Array[T, N] in `par for`
     chunks_mut(inout self, size: usize)  // in `par for`: parts of `size` elements, one for each iteration
     split_at_offsets_mut(inout self, offsets: Slice[usize])  // in `par for`: parts `offsets[i]..offsets[i + 1]`

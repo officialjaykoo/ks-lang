@@ -104,6 +104,11 @@ pub fn find(file: File, part: Part, name: u32) -> u32 {
     NONE
 }
 
+// The token with the text of `@name("text")` in front of a field, or `NONE`. The node of the field begins with the `@`.
+pub fn outside_name(file: File, part: Part, field: Node) -> u32 {
+    if kind_at(file, part, field.first) == TokenKind.At { field.first + 3 } else { NONE }
+}
+
 // The text that is the first argument of an attribute.
 pub fn first_text(file: File, part: Part, id: u32, all: Names) -> String {
     let token = first_token(file, part, file.tree.node(part, id), 0)

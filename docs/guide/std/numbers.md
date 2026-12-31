@@ -37,7 +37,7 @@ u64, u8, bool
     bit_and(self, rhs: Self) -> Self  // `&`
     bit_or(self, rhs: Self) -> Self  // `|`
 i8, i16, i32, i64, isize, u8, u16, u32, u64, usize, bool, char
-    is Hash, Show, Debug
+    is Hash, Show, Debug, Encode, Decode
 f32, f64
     min(self, other: Self) -> Self  // the smaller one; a number wins over a NaN
     max(self, other: Self) -> Self  // the larger one; the same
@@ -51,7 +51,7 @@ f32, f64
     sin(self) -> Self  // of an angle in radians
     cos(self) -> Self  // of an angle in radians
 i128, u128, f32, f64
-    is Show, Debug
+    is Show, Debug, Encode, Decode
 u8, char
     is_ascii_digit(self) -> bool  // `0` to `9`
     is_ascii_hexdigit(self) -> bool  // `0` to `9`, `a` to `f`, `A` to `F`

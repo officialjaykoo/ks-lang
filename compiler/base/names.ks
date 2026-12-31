@@ -38,7 +38,7 @@ pub comptime let VECTOR: u32 = 47
 pub comptime let SELECT: u32 = 48
 
 // And names that the parser looks for, and from `std` on the type checker.
-comptime let KNOWN: Array[Str, 384] = [
+comptime let KNOWN: Array[Str, 411] = [
     "_", "str", "mut", "Sendable", "Sync",
     "bool", "char", "i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize", "f32", "f64",
     "checked", "requires", "width", "grain", "reduce", "min", "max", "fast_math", "relaxed",
@@ -87,6 +87,8 @@ comptime let KNOWN: Array[Str, 384] = [
     "__alloc", "__alloc_zeroed", "__realloc", "__dealloc",
     "position", "filter_map", "take_while", "step_by", "FilterMapAdapter", "TakeWhileAdapter", "StepByAdapter", "__iter_position", "__iter_min", "__iter_max",
     "Id", "Table", "__id_from",
+    "Encode", "Decode", "encode", "decode", "name", "__encode_list", "__encode_item", "__encode_list_end", "__encode_fields", "__encode_field", "__encode_fields_end", "__encode_variant", "__encode_value", "__encode_variant_end",
+    "__decode_list", "__value_of_list", "__end_of_list", "__decode_fields", "__decode_next", "__decode_which", "__decode_field", "__field_there", "__field_or_none", "__decode_variant", "__decode_values", "__decode_value", "__decode_values_end",
 ]
 
 // The methods that turn one number into another, behind them: each of these for `char` and the types from `i8` to `f64`.
@@ -98,8 +100,8 @@ pub comptime let TOL: u32 = 381
 // Std declares this C function on Windows only.
 pub comptime let ERRNO: u32 = 382
 pub comptime let POOL_SET_THREADS: u32 = 383
-pub comptime let FIRST_CAST: u32 = 434
-pub comptime let LAST_CAST: u32 = 493
+pub comptime let FIRST_CAST: u32 = 461
+pub comptime let LAST_CAST: u32 = 520
 pub comptime let UNDERSCORE: u32 = 50
 pub comptime let STR: u32 = 51
 pub comptime let MUT: u32 = 52
@@ -433,6 +435,34 @@ pub comptime let ITER_MAX: u32 = 430
 pub comptime let ID: u32 = 431
 pub comptime let TABLE: u32 = 432
 pub comptime let ID_FROM: u32 = 433
+// For `@derive(Encode, Decode)`, with the functions of `std/data.ks` that a derived body calls.
+pub comptime let ENCODE: u32 = 434
+pub comptime let DECODE: u32 = 435
+pub comptime let ENCODE_METHOD: u32 = 436
+pub comptime let DECODE_METHOD: u32 = 437
+pub comptime let NAME: u32 = 438
+pub comptime let ENCODE_LIST: u32 = 439
+pub comptime let ENCODE_ITEM: u32 = 440
+pub comptime let ENCODE_LIST_END: u32 = 441
+pub comptime let ENCODE_FIELDS: u32 = 442
+pub comptime let ENCODE_FIELD: u32 = 443
+pub comptime let ENCODE_FIELDS_END: u32 = 444
+pub comptime let ENCODE_VARIANT: u32 = 445
+pub comptime let ENCODE_VALUE: u32 = 446
+pub comptime let ENCODE_VARIANT_END: u32 = 447
+pub comptime let DECODE_LIST: u32 = 448
+pub comptime let VALUE_OF_LIST: u32 = 449
+pub comptime let END_OF_LIST: u32 = 450
+pub comptime let DECODE_FIELDS: u32 = 451
+pub comptime let DECODE_NEXT: u32 = 452
+pub comptime let DECODE_WHICH: u32 = 453
+pub comptime let DECODE_FIELD: u32 = 454
+pub comptime let FIELD_THERE: u32 = 455
+pub comptime let FIELD_OR_NONE: u32 = 456
+pub comptime let DECODE_VARIANT: u32 = 457
+pub comptime let DECODE_VALUES: u32 = 458
+pub comptime let DECODE_VALUE: u32 = 459
+pub comptime let DECODE_VALUES_END: u32 = 460
 pub comptime let CHARS: u32 = 318
 pub comptime let LINES: u32 = 319
 pub comptime let SPLIT: u32 = 320
@@ -444,10 +474,15 @@ pub fn is_reserved(id: u32) -> bool {
 
 // Whether this is a type like `i64`, whose name starts with a small letter.
 // The traits of `@derive` that give a type an impl. `Copy` gives it that of `Clone`.
-pub comptime let DERIVED: Array[u32, 7] = [EQ, ORD, HASH, SHOW, DEBUG, CLONE, ID]
+pub comptime let DERIVED: Array[u32, 9] = [EQ, ORD, HASH, SHOW, DEBUG, CLONE, ID, ENCODE, DECODE]
 
 pub fn is_derived(id: u32) -> bool {
-    (id >= EQ && id <= CLONE) || id == ID
+    (id >= EQ && id <= CLONE) || id == ID || is_data(id)
+}
+
+// The two whose method is for any format.
+pub fn is_data(id: u32) -> bool {
+    id == ENCODE || id == DECODE
 }
 
 pub fn is_primitive(id: u32) -> bool {
@@ -695,7 +730,7 @@ fn test_names() {
     assert(names.name(OPTION) == "Option" && names.name(LIST) == "List" && names.name(ABORT) == "abort" && names.name(ARGS) == "args")
     assert(names.name(SOA) == "soa" && names.name(BYTES) == "Bytes" && names.name(AS_SLICE) == "as_slice" && names.name(ITER) == "iter" && names.name(PTR_OFFSET_USIZE) == "__ptr_offset_usize")
     assert(names.name(FIRST_CAST) == "to_char" && names.name(FIRST_CAST + CAST_TYPES) == "wrapping_to_char" && names.name(LAST_CAST) == "try_to_f64")
-    assert(names.name(ID) == "Id" && names.name(TABLE) == "Table" && names.name(ID_FROM) == "__id_from")
+    assert(names.name(ID) == "Id" && names.name(TABLE) == "Table" && names.name(ID_FROM) == "__id_from" && names.name(ENCODE) == "Encode" && names.name(DECODE_VALUES_END) == "__decode_values_end")
     assert(names.name(NULL) == "null" && names.name(OFFSET) == "offset" && names.name(MAP_ADAPTER) == "MapAdapter" && names.name(ITER_COLLECT) == "__iter_collect_list")
     assert(names.name(POSITION) == "position" && names.name(STEP_BY) == "step_by" && names.name(FILTER_MAP_ADAPTER) == "FilterMapAdapter" && names.name(ITER_MAX) == "__iter_max")
     assert(names.name(PUSH_STR) == "push_str" && names.name(HASH_METHOD) == "hash" && names.name(VARIANT_OF) == "__variant_of")

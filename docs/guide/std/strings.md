@@ -31,7 +31,7 @@ Str, String  // text: a view, an owner
     lines(self) -> Lines  // gives `Str`, without line ends
     split_whitespace(self) -> SplitWhitespace  // gives the words, as `Str`: what is between spaces, tabs and line ends, never an empty one
     split(self, sep: Str) -> Split  // gives `Str`; two separators in a row give an empty one
-    is Eq, Ord, Hash, Show, Debug
+    is Eq, Ord, Hash, Show, Debug, Encode
 Str
     try_from_utf8(s: Slice[u8]) -> Result[Str, Utf8Error]  // a view of bytes as text
     utf8_errors(s: Slice[u8], at: usize) -> u64 requires at >= 3 && at + 32 <= s.len()  // for scanners: bit `k` is set if `s[at + k]` cannot come next in UTF-8; a character that is cut off sets the bit behind it
@@ -57,7 +57,7 @@ String
     repeated(self, n: usize) -> String  // [A] `n` times in a row
     iter(self) -> Chars  // like `chars()`
     into_iter(move self) -> ListIntoIter[u8]  // gives the bytes
-    is Clone
+    is Clone, Decode
 built in: format strings  // `f"..."`
     to_string(self) -> String  // [A] `f"{a} {b:.2}".to_string()`
 built in: Str

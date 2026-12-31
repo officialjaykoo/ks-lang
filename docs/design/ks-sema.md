@@ -13,7 +13,7 @@ From the trees of `parse/` to typed code for MIR, with all errors but those of t
 | `mod.ks`, `exprs.ks`, `stmts.ks`, `calls.ks`, `methods.ks`, `operators.ks`, `places.ks`, `casts.ks`, `loops.ks`, `matches.ks`, `requires.ks` | Bodies |
 | `mistakes.ks`, `similar.ks`, `hints.ks` | What is right but surely not meant (E0049 to E0056), what a misspelled name was meant to be, hints for faster code |
 | `instances.ks`, `std_bodies.ks`, `by_bounds.ks`, `same.ks`, `raw.ks`, `inside.ks` | Generic bodies, their instances (E0064), bodies of std, and all of these for a test |
-| `closures.ks`, `callables.ks`, `iters.ks`, `formats.ks`, `derived.ks` | Closures and function values, adapters, f-strings, derives |
+| `closures.ks`, `callables.ks`, `iters.ks`, `formats.ks`, `derived.ks`, `derived_data.ks` | Closures and function values, adapters, f-strings, derives |
 | `early.ks`, `machine.ks`, `numbers.ks`, `values.ks` | Code at compile time, constants, `comptime` parameters |
 | `access.ks`, `views.ks`, `moves.ks`, `loans.ks`, `loan_calls.ks`, `reach.ks`, `regions.ks` | Moves, loans, regions (below) |
 | `spawn.ks`, `locks.ks`, `addresses.ks`, `parallel.ks`, `iter_index.ks` | Threads, tasks, locks, `par for` |
@@ -46,7 +46,7 @@ It is a tree of its own, not types beside the syntax tree: operators, `for`, f-s
 - **A generic body is checked once,** with its parameters as types that can do what the bounds say. It notes each answer that depends on its parameters. An instance with the same answers takes the body with its types put in; any other, one with a view as argument, is checked again, and so is a function for each function or value that it gets as a parameter. What the language checks only for the types in use (SPEC §6: a copy without `Copy`, `I.Item`, the elements of `Simd`) is a list of *needs* of the body, which each instance checks.
 - **A line that prints a type parameter** has no code of its own, so such an instance is always checked again. A body with `T: SimdElem` is checked with each of the ten types.
 - **Compile-time evaluation** (`machine.ks`) runs the typed code as it is, on a stack of numbers, with fixed limits. A value that is known is a value of the pool, like a type, so equal values have one id. A `comptime n: T` parameter is one more type parameter whose argument is such a value.
-- **Derives** are made as typed code directly, without syntax, for each type that uses them. The impl is a normal row, marked as derived. An error in one is a missing trait of a part, found by asking for the traits of the parts in the order of the attribute.
+- **Derives** are made as typed code directly, without syntax, for each type that uses them. The impl is a normal row, marked as derived. An error in one is a missing trait of a part, found by asking for the traits of the parts in the order of the attribute. The methods of `Encode` and `Decode` have the format as a parameter, so at the attribute only the parts are looked at, and the bodies are made for the formats in use: calls of the functions at the end of `std/data.ks`.
 - **`match`:** the arms are checked once. The first move of a part marks the `match`, and those around it whose parts it is in, as taking the value. Whether the arms cover all values is one walk over the variants; only patterns that look into parts need the matrix of Maranget.
 
 ## Moves and loans

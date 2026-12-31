@@ -71,6 +71,8 @@ pub enum ErrorKind {
     // Attributes: `@` and the name.
     UnknownAttribute,
     UnknownMethodAttribute,
+    UnknownFieldAttribute,
+    FieldName,
     RepeatedAttribute,
     RelaxedAttribute,
     ColdArgs,
@@ -309,6 +311,8 @@ pub fn report(e: ParseError, tokens: Tokens, src: Str, all: Names) -> Report {
             )
         }
         ErrorKind.UnknownAttribute => unknown_attribute("attribute", all.name(tokens.list[checked last].value), ITEM_ATTRIBUTES[..], span),
+        ErrorKind.UnknownFieldAttribute => unknown_attribute("field attribute", all.name(tokens.list[checked last].value), ["name"][..], span),
+        ErrorKind.FieldName => Report.hinted(Code.E0002, "`@name` needs one text", "write the name that the field has outside of the program, as in `@name(\"userName\")`", span),
         ErrorKind.UnknownMethodAttribute =>
             unknown_attribute("method attribute", all.name(tokens.list[checked last].value), METHOD_ATTRIBUTES[..], span),
         ErrorKind.RepeatedAttribute => Report.hinted(

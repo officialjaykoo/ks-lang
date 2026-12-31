@@ -110,6 +110,7 @@ To try a change of std without a build, set `KSC_STD` to its folder: `ksc` then 
 - `stage4_imgproc.rs` — Stage 4.2 PPM (`P6`) image processing CLI (`examples/imgproc`), float literal suffixes (`f32`/`f64`), `BlockingIo.read_file_bytes`/`write_file_bytes`, `@soa` `Pixel`, `@fast_math` color filters, and 2D `vector for` `blur`/`sobel` SIMD IR.
 - `stage4_json.rs` — Stage 4.1 RFC 8259 flat-arena Tape JSON parser (`examples/json`), zero-copy string slices, UTF-16 surrogate unescaping, nesting depth limits, and direct state-machine jump IR.
 - `state_machine_jumps.rs` — MIR `state_machine` pass threading constant-state `loop { match state { ... } }` transitions directly to target arm blocks (zero central-switch back-edges).
+- `derive_data.rs` — `@derive(Encode, Decode)`, `@name` and `std.data`: a small format (`tests/data/words.ks`) for all types of std and all forms of an `enum`, where an error is, no leak after one, and wrong derives and names (`E0028`).
 - `std_bodies.rs` — every body of std is right, for each system, whether a program uses it or not: `compiler/std_bodies_test.ks`.
 - `std_library.rs` — What std has for programs without a package, each part at its limits: math and `try_add` for numbers, `min` and `max` as proofs, `Option`, `Result`, `List`, `Map`, iterators, the sorted collections against a sorted list, dates, random numbers, files, folders, other programs (on each system with its own), UDP and host names.
 - `std_modules.rs` — `use std.x`: which names a file has, missing and wrong lines, `ksc fix`, private names of std.

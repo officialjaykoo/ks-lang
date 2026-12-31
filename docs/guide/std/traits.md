@@ -26,6 +26,8 @@ trait BitOr: bitor(self, rhs: Self) -> Self  // |
 trait BitXor: bitxor(self, rhs: Self) -> Self  // ^
 trait Shl: shl(self, rhs: Self) -> Self  // <<
 trait Shr: shr(self, rhs: Self) -> Self  // >>
+trait Encode: encode[S: Sink](self, inout to: S)  // can be written in any format: `@derive(Encode)`. Of std: numbers, `bool`, `char`, texts, `Option`, `List`, `Map`, `Box`, arrays and tuples
+trait Decode: decode[S: Source](inout from: S) -> Result[Self, S.Error]  // can be read from any format: `@derive(Decode)`. Of std the same, but for `Str`
 trait Sendable  // may move to another thread
 trait Sync  // may be read by several threads
 trait SimdElem  // may be in a `Simd`

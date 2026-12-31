@@ -38,6 +38,7 @@ Goal: what Rust can do for real programs, with KS's own rules.
 | `SystemTime`, crates `chrono` and `rand` | `DateTime` in UTC, `Random` |
 | `const fn`, const generics | `comptime` |
 | `#[derive]` | `@derive(Copy, Clone, Eq, Ord, Hash, Show, Debug, Id)` |
+| `serde`: `Serialize`, `Deserialize`, `rename` | `@derive(Encode, Decode)`, `@name("x")` on a field; formats are packages |
 | `format!`, `Display`, `Debug` | `f"..."`, `Show`, `Debug` |
 | `#[test]`, doc comments | `@test`, `///` |
 | `std::simd`, `is_x86_feature_detected!` | `vector for`, `Simd[T, N]`, `Mask[T, N]`, `@multiversion(avx2, avx512)` |

@@ -20,6 +20,7 @@ use base.names
 use base.names.Names
 use check.attributes
 use check.impls
+use parse.files
 use parse.files.File
 use parse.loader
 use parse.loader.Program
@@ -83,7 +84,7 @@ pub comptime let OF_STD: u32 = 2
 // It is not seen.
 pub comptime let FAR: u32 = 3
 
-comptime let DERIVED: Str = "supported `@derive` traits on `type`/`enum` are `Eq`, `Ord`, `Hash`, `Show`, `Debug`, `Clone`, and `Id` on a `type` with one unsigned number"
+comptime let DERIVED: Str = "supported `@derive` traits on `type`/`enum` are `Eq`, `Ord`, `Hash`, `Show`, `Debug`, `Clone`, `Encode`, `Decode`, and `Id` on a `type` with one unsigned number"
 
 // What a `use` line brings in.
 @derive(Copy, Eq, Show)
@@ -132,6 +133,10 @@ enum ErrorKind {
     DerivesNothing,
     DerivesUnknown,
     DerivesNoType,
+    // `@name` on a field of a type that does not derive what it is for, with a text that is no name, and one that another field has.
+    NameUseless,
+    NameText,
+    NameTwice,
     // `other` is the place in `Decls.mistakes`.
     Attribute,
 }
@@ -319,6 +324,7 @@ impl Decls {
                 }
                 members = part.members
                 let root = m.file.tree.node(part, part.node_count - 1)
+                self.check_names(m.file, i, first)
                 for a in 0..m.file.tree.number(part, root.b + 1) {
                     let id = m.file.tree.number(part, root.b + 2 + a)
                     let attr = m.file.tree.node(part, id)
@@ -340,6 +346,45 @@ impl Decls {
                 }
             }
             first += m.file.tree.parts.len()
+        }
+    }
+
+    // The names outside of the program that `@name` gives to the fields of a type.
+    fn check_names(inout self, file: File, i: usize, first: usize) {
+        let part = file.tree.parts[checked i]
+        let root = file.tree.node(part, part.node_count - 1)
+        let decl = file.tree.declaration(part)
+        if decl.kind != NodeKind.Type { return }
+        let (from, count) = file.tree.inside(part, decl)
+        var is_data = false
+        for a in 0..file.tree.number(part, root.b + 1) {
+            let attr = file.tree.node(part, file.tree.number(part, root.b + 2 + a))
+            if attr.a != names.DERIVE { continue }
+            for k in 0..file.tree.number(part, attr.b) { if names.is_data(attributes.argument(file, part, attr, k)) { is_data = true } }
+        }
+        for f in 0..count {
+            let id = file.tree.number(part, from + f)
+            let node = file.tree.node(part, id)
+            let given = attributes.outside_name(file, part, node)
+            if given == NONE { continue }
+            let text = files.text_at(file, part, given)
+            var found = if !is_data { Some(ErrorKind.NameUseless) } else if !is_outside_name(text) { Some(ErrorKind.NameText) } else { None }
+            for other in 0..count {
+                if other == f || found.is_some() { continue }
+                let of = file.tree.node(part, file.tree.number(part, from + other))
+                let its = attributes.outside_name(file, part, of)
+                // Of two with an attribute, the second is wrong.
+                if its != NONE && other > f { continue }
+                if its != NONE && files.text_at(file, part, its) == text { found = Some(ErrorKind.NameTwice) }
+                if its == NONE && is_called(file, part, of, text) { found = Some(ErrorKind.NameTwice) }
+            }
+            match found {
+                Some(kind) => {
+                    let row = RowId(n: (first + i).wrapping_to_u32())
+                    self.errors.push(DeclError(kind: kind, row: row, other: NONE, name: node.a, at: row, node: id))
+                }
+                None => {}
+            }
         }
     }
 
@@ -884,13 +929,28 @@ impl Decls {
             }
             ErrorKind.DerivesUnknown => {
                 code = Code.E0028
-                text.write_format(f"unknown `@derive` trait `{name}` (supported: `Eq`, `Ord`, `Hash`, `Show`, `Debug`, `Clone`, `Copy`, `Id`)")
+                text.write_format(f"unknown `@derive` trait `{name}` (supported: `Eq`, `Ord`, `Hash`, `Show`, `Debug`, `Clone`, `Copy`, `Encode`, `Decode`, `Id`)")
                 hint.push_str(if e.name == names.COPYABLE { "in KS-Lang this is `Clone`" } else { DERIVED })
             }
             ErrorKind.DerivesNoType => {
                 code = Code.E0028
                 text.push_str("`@derive` is only supported on `type` structs and `enum` definitions")
                 hint.push_str(DERIVED)
+            }
+            ErrorKind.NameUseless => {
+                code = Code.E0028
+                text.write_format(f"`@name` of the field `{name}` does nothing: the type derives neither `Encode` nor `Decode`")
+                hint.push_str("write `@derive(Encode, Decode)` in front of the type, or remove `@name`")
+            }
+            ErrorKind.NameText => {
+                code = Code.E0028
+                text.write_format(f"the name outside of the field `{name}` is empty, or has a `\"`, a `\\` or a control character in it")
+                hint.push_str("every format writes the name as it is; use other characters")
+            }
+            ErrorKind.NameTwice => {
+                code = Code.E0028
+                text.write_format(f"another field has the name that `@name` gives to `{name}`")
+                hint.push_str("give each field another name")
             }
             ErrorKind.UselessPub => {
                 code = Code.E0002
@@ -1137,4 +1197,22 @@ fn span_of(file: File, which: usize, all: Names) -> Span {
     // An impl or trait goes on to its `}`, behind the members.
     let last = if decl.kind == NodeKind.Impl || decl.kind == NodeKind.Trait { part.close } else { node.last }
     file.span(part, node.first, last, all)
+}
+
+// Whether a text can be a name outside of the program: every format writes it as it is.
+fn is_outside_name(text: Str) -> bool {
+    for b in text.as_bytes() { if b < 32 || b == 127 || b == 34 || b == 92 { return false } }
+    !text.is_empty()
+}
+
+// Whether a field without attributes has this name in the source.
+fn is_called(file: File, part: tree.Part, field: tree.Node, text: Str) -> bool {
+    let token = part.token + field.first + (if field.kind == NodeKind.PubFieldDef { 1 } else { 0 })
+    let rest = file.src.as_bytes()[checked file.tokens.list[checked token.to_usize()].start.to_usize()..]
+    let is_there = rest.len() > text.byte_len() && rest[checked ..text.byte_len()] == text.as_bytes()
+    is_there && !is_name_byte(rest[checked text.byte_len()])
+}
+
+fn is_name_byte(b: u8) -> bool {
+    b >= 128 || (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || b == 95 || (b >= 97 && b <= 122)
 }

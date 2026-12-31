@@ -19,6 +19,7 @@ use check.attributes
 use check.BodyState
 use check.Checker
 use check.decls.STD
+use check.derived_data
 use check.exprs
 use check.exprs.is_lanes
 use check.lane_reports
@@ -82,19 +83,28 @@ pub fn is_id_from(h: Heads, item: u32) -> bool {
     row.name == names.ID_FROM && h.decls.module(row) == STD
 }
 
+// Whether it is a function of std whose body depends on its type.
+pub fn is_function(h: Heads, item: u32) -> bool {
+    is_id_from(h, item) || derived_data.is_decode(h, item)
+}
+
 pub fn make(inout c: Checker, inout h: Heads, s: Sources, item: u32) -> Option[Body] {
     let is_new = is_id_from(h, item)
-    let lang = if is_new { names.ID } else { trait_of(&h, s, item) }
+    let lang = if is_new { names.ID } else if derived_data.is_decode(h, item) { names.DECODE } else { trait_of(&h, s, item) }
     let ty = h.pool.list(h.pool.item(item))[checked 0]
     // The `eq` of the fields alone has a second argument.
     let is_whole = h.pool.list(h.pool.item(item)).len() == 1
     let of = h.pool.item(ty)
-    let id = if of.kind == Kind.Tuple { NONE } else { attribute(h, s, of.row(), lang) }
-    let row = if of.kind == Kind.Tuple { h.pool.item(item).row() } else { of.row() }
+    let is_plain = of.kind != Kind.Declared || derived_data.is_decode(h, item)
+    let id = if is_plain { NONE } else { attribute(h, s, of.row(), lang) }
+    let row = if is_plain { h.pool.item(item).row() } else { of.row() }
     let spot = h.spot(s, row)
     c.start(h, row, spot.which, spot.part)
     let at = if id == NONE { tree.Node(kind: NodeKind.Unit, first: NONE, last: NONE, a: 0, b: 0) } else { s.file(spot.which).tree.node(spot.part, id) }
-    let made = if lang == names.ID { c.id_body(&h, s, ty, is_new, at) } else { c.derived_body(&h, s, id, ty, lang, is_whole, at) }
+    let made = if lang == names.ID { c.id_body(&h, s, ty, is_new, at) } else if names.is_data(lang) {
+        // Without a format it is the check at the attribute.
+        if is_whole { c.check_data(&h, s, ty, lang, at) } else { c.data_body(&h, s, item, ty, lang, at) }
+    } else { c.derived_body(&h, s, id, ty, lang, is_whole, at) }
     match made {
         Ok(_) => {}
         Err(Fail.Open) => { c.is_open = true }
@@ -183,7 +193,7 @@ fn check_trait(inout c: Checker, inout h: Heads, s: Sources, id: RowId, ty: u32,
         h.deriving = (NO_ROW, NONE)
         match made {
             Some(body) => {
-                if is_alone { h.code.add_instance(item, member, move body) }
+                if is_alone && !names.is_data(lang) { h.code.add_instance(item, member, move body) }
                 continue
             }
             None => {}
@@ -300,12 +310,12 @@ impl Checker {
         Ok(())
     }
 
-    fn whole(inout self, ty: u32, local: u32, at: tree.Node) -> u32 {
+    pub fn whole(inout self, ty: u32, local: u32, at: tree.Node) -> u32 {
         self.add(Op.Local, local, 0, ty, at)
     }
 
     // Field `i` of a parameter.
-    fn part(inout self, inout h: Heads, s: Sources, ty: u32, local: u32, i: usize, at: tree.Node) -> Result[u32, Fail] {
+    pub fn part(inout self, inout h: Heads, s: Sources, ty: u32, local: u32, i: usize, at: tree.Node) -> Result[u32, Fail] {
         let of = h.field_of_any(s, ty, i)?
         let base = self.whole(ty, local, at)
         Ok(self.add(Op.Field, base, i.wrapping_to_u32(), of, at))
@@ -331,7 +341,7 @@ impl Checker {
     }
 
     // A `match` on a parameter, with the patterns and values that wait from `base` on.
-    fn end_match(inout self, value: u32, base: usize, ty: u32, at: tree.Node) -> u32 {
+    pub fn end_match(inout self, value: u32, base: usize, ty: u32, at: tree.Node) -> u32 {
         let arms = self.push_extra(((self.waiting.len() - base) / 2).wrapping_to_u32())
         for id in self.waiting[checked base..] { self.body.extra.push(id) }
         self.waiting.truncate(base)
@@ -339,7 +349,7 @@ impl Checker {
     }
 
     // The pattern of variant `number`. Its fields have new locals, the first of which it returns, or are left out.
-    fn variant_pattern(inout self, inout h: Heads, s: Sources, ty: u32, number: u32, binds: bool, at: tree.Node) -> Result[(u32, u32), Fail] {
+    pub fn variant_pattern(inout self, inout h: Heads, s: Sources, ty: u32, number: u32, binds: bool, at: tree.Node) -> Result[(u32, u32), Fail] {
         let of = h.member_at(s, h.pool.item(ty).row(), number)
         let first = self.body.locals.len().wrapping_to_u32()
         let base = self.waiting.len()
@@ -484,7 +494,7 @@ impl Checker {
     }
 
     // A local as a value.
-    fn bound(inout self, local: u32, at: tree.Node) -> u32 {
+    pub fn bound(inout self, local: u32, at: tree.Node) -> u32 {
         self.add(Op.Local, local, 0, self.body.locals[checked local.to_usize()].ty, at)
     }
 

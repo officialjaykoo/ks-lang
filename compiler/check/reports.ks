@@ -688,6 +688,15 @@ pub fn report(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Name
             code = Code.E0028
             text.write_format(f"`{ty}` cannot be an `Id`: it needs to be a `type` with one field, a `u8`, `u16`, `u32`, `u64` or `usize`")
         }
+        Wrong.PartOfData => {
+            code = Code.E0028
+            text.write_format(f"`@derive({name})` needs `{name}` for each part, and `{ty}` does not have it")
+            if e.ty == types.STR {
+                hint.push_str("a `Str` only looks at a text that somebody else has; use `String`")
+            } else {
+                hint.write_format(f"a type has it by `@derive({name})` or an `impl {name}`, and a list, map or tuple if all in it have it")
+            }
+        }
         Wrong.AssignsItself => {
             code = Code.E0054
             text.push_str("this assigns a value to itself")

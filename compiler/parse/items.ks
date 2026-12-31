@@ -394,6 +394,7 @@ impl Parser {
         self.skip_newlines()
         while !self.at_end(TokenKind.RBrace) {
             let first = self.pos
+            if self.at(TokenKind.At) { self.parse_field_name()? }
             let kind = if self.eat(TokenKind.Pub) { NodeKind.PubFieldDef } else { NodeKind.FieldDef }
             let field = self.expect_ident()?
             let _ = self.expect(TokenKind.Colon)?
@@ -405,6 +406,23 @@ impl Parser {
         }
         let _ = self.expect(TokenKind.RBrace)?
         Ok(self.finish_def(NodeKind.Type, start, name, generics, from))
+    }
+
+    // `@name("text")` in front of a field, whose node begins with it: see `attributes.outside_name`.
+    fn parse_field_name(inout self) -> Result[(), ParseError] {
+        let start = self.pos
+        self.bump()
+        if self.expect_ident()? != names.NAME { return Err(self.error(ErrorKind.UnknownFieldAttribute, start, start + 1)) }
+        let has_text = self.eat(TokenKind.LParen) && self.eat(TokenKind.StrLit) && self.eat(TokenKind.RParen)
+        if !has_text { return Err(self.error(ErrorKind.FieldName, start, start + 1)) }
+        self.skip_newlines()
+        if self.at(TokenKind.At) && self.kind_at(self.pos + 1) == TokenKind.Ident {
+            let again = self.pos
+            self.bump()
+            let kind = if self.value() == names.NAME { ErrorKind.RepeatedAttribute } else { ErrorKind.UnknownFieldAttribute }
+            return Err(self.error(kind, again, again + 1))
+        }
+        Ok(())
     }
 
     // The node of a type or enum whose generics and members are from `from` on in `waiting`.

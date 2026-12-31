@@ -14,7 +14,7 @@ Option[T]
     ok_or[E](move self, move err: E) -> Result[T, E]  // `Err(err)` for `None`, for a function whose `?` needs a `Result`
     take(inout self) -> Option[T]  // leaves `None`
     replace(inout self, move val: T) -> Option[T]  // puts a value in, returns the old one
-    is Show, Debug
+    is Show, Debug, Encode, Decode
 enum Result[T, E]: Ok(T), Err(E)  // a value or an error
 Result[T, E]
     is_ok(self) -> bool  // `match` gives the value, `?` returns the error

@@ -9,7 +9,7 @@ Box[T]  // one value on the heap
     value_mut(inout self) -> inout T  // the value in place: `b.value_mut() += 1`
     set(inout self, move val: T)  // replaces it
     into_inner(move self) -> T  // takes it out
-    is Clone, Show, Debug
+    is Clone, Show, Debug, Encode, Decode
 Rc[T]  // several owners in one thread
     new(move val: T) -> Rc[T]  // [A] a value with several owners in one thread
     downgrade(self) -> RcWeak[T]  // a pointer that does not keep it alive

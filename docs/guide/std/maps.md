@@ -27,7 +27,7 @@ Map[K, V]  // values by key
     keys(self) -> MapKeys[K, V]  // gives `lent K`
     values(self) -> MapValues[K, V]  // gives `lent V`
     into_iter(move self) -> MapIntoIter[K, V]  // gives `(K, V)`
-    is Clone, Show, Debug
+    is Clone, Show, Debug, Encode, Decode
 Set[T]  // values without order, each once
     new() -> Set[T]  // empty
     with_capacity(cap: usize) -> Set[T]  // [A] room for that many
