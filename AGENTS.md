@@ -44,6 +44,7 @@ These rules apply to every coding session (human or agent) in this repository.
 - The binary is `ksc`, and source files use `.ks`.
 - Std and user-facing names follow the naming rules in SPEC §5.
 - Everything in the repository is in English: code, comments, docs, commit messages. Agents reply to the user in English too.
+- Before you write a small helper, search whether one that does the same exists.
 
 ## Tests and CI
 - Run only the tests that your change touches: `docs/TESTS.md`.
