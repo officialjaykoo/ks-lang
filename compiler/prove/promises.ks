@@ -1,6 +1,7 @@
 // What std promises about lengths, and `min` and `max` about numbers. A summary says that a call may change the length of a list, and this says to what. It is by the name of a
 // method, and only for those of std that no trait asks for, and `clone` of a `String`.
 
+use base.ids.NO_ROW
 use base.names
 use base.names.Names
 use check.decls
@@ -91,9 +92,9 @@ impl Promises {
         var made = Promises(all: Map.new(), clone: NONE)
         let of_clone = p.checked_program.heads.decls.std_item(names.CLONE)
         for (id, row) in p.checked_program.heads.decls.rows.iter().enumerate() {
-            if row.kind != NodeKind.Fn || row.owner == NONE || p.checked_program.heads.decls.module(row) != decls.STD { continue }
+            if row.kind != NodeKind.Fn || row.owner == NO_ROW || p.checked_program.heads.decls.module(row) != decls.STD { continue }
             if row.owner == of_clone && all.name(row.name) == "clone" { made.clone = id.wrapping_to_u32() }
-            let owner = p.checked_program.heads.decls.rows[checked row.owner.to_usize()]
+            let owner = p.checked_program.heads.decls.rows[checked row.owner]
             if owner.kind != NodeKind.Impl { continue }
             let at = p.checked_program.heads.spot(s, row.owner)
             // Its trait.
@@ -111,7 +112,7 @@ impl Promises {
         let item = p.checked_program.heads.pool.item(id)
         if item.a == self.clone {
             let of = p.checked_program.heads.pool.item(p.checked_program.heads.pool.list(item)[checked 0])
-            return if of.kind == Kind.Declared && of.a == p.checked_program.heads.decls.std_item(names.STRING) { Promise(effect: Effect.View, measure: Measure.No, is_empty: false, op: Op.Use) } else { NO_PROMISE }
+            return if of.kind == Kind.Declared && of.row() == p.checked_program.heads.decls.std_item(names.STRING) { Promise(effect: Effect.View, measure: Measure.No, is_empty: false, op: Op.Use) } else { NO_PROMISE }
         }
         self.all.get(item.a).unwrap_or(NO_PROMISE)
     }

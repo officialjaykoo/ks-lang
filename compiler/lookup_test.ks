@@ -1,5 +1,9 @@
 // Tests of `check/lookup.ks`. `ksc test` takes only a file of the folder in which the `use` lines start.
 
+use base.ids
+use base.ids.NO_ROW
+use base.ids.ROOT
+use base.ids.RowId
 use base.names
 use base.names.Names
 use check.coherence
@@ -16,13 +20,12 @@ use check.types.Kind
 use parse.files
 use parse.loader
 use parse.std_files.StdFile
-use parse.tree.NONE
 
-fn row_of(found: Result[Found, Fail]) -> u32 {
+fn row_of(found: Result[Found, Fail]) -> RowId {
     match found {
         Ok(Found.One(method)) => method.row,
         Ok(Found.Several(method)) => method.of,
-        _ => NONE,
+        _ => NO_ROW,
     }
 }
 
@@ -40,30 +43,30 @@ fn finds_in_order() {
     let s = Sources(std: std, program: program)
     var h = Heads.new(move found)
     let _ = coherence.check(&h, s)
-    let row = fn(h: Heads, name: Str, after: u32) -> u32 {
+    let row = fn(h: Heads, name: Str, after: RowId) -> RowId {
         // The first one with this name behind a row.
-        for id in after + 1..h.decls.rows.len().wrapping_to_u32() { if all.name(h.decls.rows[checked id.to_usize()].name) == name { return id } }
-        NONE
+        for id in ids.rows(after.plus(1), h.decls.end()) { if all.name(h.decls.rows[checked id].name) == name { return id } }
+        NO_ROW
     }
-    let p = row(h, "P", 0)
+    let p = row(h, "P", RowId(n: 0))
     assert(h.ask(s, p) == State.Right)
     let cell = h.of(p)[checked 0]
     h.pool.start()
-    let p_type = h.pool.end(Kind.Declared, p)
-    let id = fn(name: Str) -> u32 => h.decls.rows[checked row(h, name, 0).to_usize()].name
+    let p_type = h.pool.end_row(Kind.Declared, p)
+    let id = fn(name: Str) -> u32 => h.decls.rows[checked row(h, name, RowId(n: 0))].name
     let (get, set, own, show, twice, hush, one) = (id("get"), id("set"), id("own"), id("show"), id("twice"), id("hush"), id("one"))
 
     // That of the program, and std only its own.
-    assert(row_of(find(h, s, 1, cell, get)) == row(h, "get", 0) && row_of(find(h, s, 1, cell, set)) == row(h, "set", p))
-    assert(row_of(find(h, s, STD, cell, set)) == row(h, "set", 0) && row_of(find(h, s, STD, cell, one)) == NONE)
+    assert(row_of(find(h, s, ROOT, cell, get)) == row(h, "get", RowId(n: 0)) && row_of(find(h, s, ROOT, cell, set)) == row(h, "set", p))
+    assert(row_of(find(h, s, STD, cell, set)) == row(h, "set", RowId(n: 0)) && row_of(find(h, s, STD, cell, one)) == NO_ROW)
     // A private one is found, for its error, but not a private trait of std.
-    assert(row_of(find(h, s, 1, cell, own)) == row(h, "own", 0) && row_of(find(h, s, 1, cell, hush)) == NONE)
-    assert(row_of(find(h, s, STD, cell, hush)) != NONE && row_of(find(h, s, 1, cell, twice)) == row(h, "twice", 0))
+    assert(row_of(find(h, s, ROOT, cell, own)) == row(h, "own", RowId(n: 0)) && row_of(find(h, s, ROOT, cell, hush)) == NO_ROW)
+    assert(row_of(find(h, s, STD, cell, hush)) != NO_ROW && row_of(find(h, s, ROOT, cell, twice)) == row(h, "twice", RowId(n: 0)))
     // Two traits of the program, and one that comes before that of std.
-    let first = row(h, "One", 0)
-    assert(row_of(find(h, s, 1, p_type, one)) == first && row_of(find(h, s, 1, p_type, show)) == h.method_of(h.impls.of_trait(first, p), show))
+    let first = row(h, "One", RowId(n: 0))
+    assert(row_of(find(h, s, ROOT, p_type, one)) == first && row_of(find(h, s, ROOT, p_type, show)) == h.method_of(h.impls.of_trait(first, p.n), show))
     // A type parameter has only its bounds.
-    let f = row(h, "f", 0)
-    let param = h.pool.pair(Kind.Param, f, 0)
-    assert(row_of(find(h, s, 1, param, one)) == h.method_of(row(h, "Two", 0), one) && row_of(find(h, s, 1, param, show)) == NONE)
+    let f = row(h, "f", RowId(n: 0))
+    let param = h.pool.param(f, 0)
+    assert(row_of(find(h, s, ROOT, param, one)) == h.method_of(row(h, "Two", RowId(n: 0)), one) && row_of(find(h, s, ROOT, param, show)) == NO_ROW)
 }

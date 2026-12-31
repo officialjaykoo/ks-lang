@@ -1,6 +1,7 @@
 // `--why-slow`: what keeps a program from being faster, with the place in the source. Half of it is what the passes of LLVM say, without what is of no
 // use to somebody who writes KS. The other half is what is left in the loops after them: checks, allocations, calls and large copies.
 
+use base.ids.NO_ROW
 use code.remarks
 use code.remarks.BlockSeen
 use code.remarks.FunctionSeen
@@ -220,7 +221,7 @@ impl Finder {
         for unit in 0..w.unit_count().wrapping_to_u32() {
             let head = w.head(unit)
             let name = w.shown_name(unit)
-            let is_std = head.row == NONE || w.is_in_std(head.row)
+            let is_std = head.row == NO_ROW || w.is_in_std(head.row)
             if is_std || head.is_cold || head.is_never_inline { let _ = made.apart.insert(name.clone()) }
             if head.is_cold { let _ = made.cold.insert(name.clone()) }
             if is_std { continue }

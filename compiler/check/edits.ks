@@ -9,6 +9,9 @@
 // taken over that is right and whose check left nothing else behind. What an error says can depend on names anywhere in the
 // program, and what runs at compile time on other bodies, so all these are checked again.
 
+use base.ids
+use base.ids.NO_ROW
+use base.ids.RowId
 use base.names
 use base.names.Names
 use check
@@ -89,19 +92,19 @@ impl Kept {
 
     fn can_take(self, number: u32) -> bool {
         if !self.bodies[checked number.to_usize()].is_settled { return false }
-        let row = self.now[checked self.bodies[checked number.to_usize()].row.to_usize()]
+        let row = self.now[checked self.bodies[checked number.to_usize()].row.index()]
         if row == NONE || !self.is_right[checked row.to_usize()] { return false }
         self.marks.is_empty() || !self.bodies[checked number.to_usize()].has_mark(self.marks, if self.names_method[checked row.to_usize()] { HOT | OWNER } else { HOT })
     }
 
     fn take(inout self, number: u32) -> Body {
         self.taken += 1
-        var body = Body.new(NONE)
+        var body = Body.new(NO_ROW)
         swap(&body, &self.bodies[checked number.to_usize()])
-        let row = self.now[checked body.row.to_usize()]
+        let row = RowId(n: self.now[checked body.row.index()])
         body.move_to(row)
         for i in 0..body.marked.len() {
-            let callee = self.now[checked body.marked[i].callee.to_usize()]
+            let callee = RowId(n: self.now[checked body.marked[i].callee.index()])
             body.marked[i].row = row
             body.marked[i].callee = callee
         }
@@ -171,16 +174,16 @@ type TwoFiles {
 impl Rows {
     // `taken` says which files are the same: see `loader.load_again`. `before` has the others.
     pub fn find(old: Decls, before: Program, new: Decls, s: Sources, taken: List[u32], all: Names) -> Rows {
-        let of_std = new.files[checked s.std.len()].first
+        let of_std = new.first_of_program(s.std.len())
         var rows = Rows(now: List[u32].filled(old.rows.len(), NONE), then: List[u32].filled(new.rows.len(), NONE), same: List[Same].filled(new.rows.len(), Same.Nothing))
-        for id in 0..of_std { rows.link(id, id, Same.All) }
+        for id in 0..of_std.n { rows.link(id, id, Same.All) }
         var paths = Map[String, u32].new()
         for (i, m) in before.modules.iter().enumerate() { let _ = paths.insert(m.path.clone(), i.wrapping_to_u32()) }
         for (i, m) in s.program.modules.iter().enumerate() {
             let is_same = taken[checked i] != NONE
             let number = if is_same { taken[checked i] } else { paths.get(m.path).unwrap_or(NONE) }
             if number == NONE { continue }
-            let (from, to) = (old.files[checked s.std.len() + number.to_usize()].first, new.files[checked s.std.len() + i].first)
+            let (from, to) = (old.files[checked s.file_of_module(number.to_usize())].first.n, new.files[checked s.file_of_module(i)].first.n)
             if is_same {
                 for k in 0..m.file.tree.parts.len().wrapping_to_u32() { rows.link(from + k, to + k, Same.All) }
             } else {
@@ -192,19 +195,19 @@ impl Rows {
     }
 
     // The rows whose bodies have another text, if there is no other change in the program.
-    pub fn changed_bodies(old: Decls, before: Program, s: Sources, taken: List[u32], all: Names) -> Option[List[u32]] {
-        var rows = List[u32].new()
+    pub fn changed_bodies(old: Decls, before: Program, s: Sources, taken: List[u32], all: Names) -> Option[List[RowId]] {
+        var rows = List[RowId].new()
         if before.modules.len() != s.program.modules.len() { return None }
         for (i, m) in s.program.modules.iter().enumerate() {
             if taken[checked i] == i.wrapping_to_u32() { continue }
             if taken[checked i] != NONE || m.path != before.modules[checked i].path || m.file.tree.parts.len() != before.modules[checked i].file.tree.parts.len() { return None }
-            let first = old.files[checked s.std.len() + i].first
+            let first = old.files[checked s.file_of_module(i)].first
             for k in 0..m.file.tree.parts.len() {
                 let (a, b) = (before.modules[checked i].file.tree.parts[checked k], m.file.tree.parts[checked k])
                 if a.members != b.members { return None }
                 let same = compared(before.modules[checked i].file, a, m.file, b, all)
                 if same == Same.Row { return None }
-                if same == Same.Head { rows.push(first + k.wrapping_to_u32()) }
+                if same == Same.Head { rows.push(first.plus(k.wrapping_to_u32())) }
             }
         }
         Some(rows)
@@ -229,13 +232,13 @@ impl Rows {
             i += 1 + (if first == 0 { a.tree.parts[checked i].members.to_usize() } else { 0 })
         }
         for part in parts.iter().rev() {
-            let row = old.rows[checked from.to_usize() + part]
+            let row = old.rows[checked RowId(n: from + part.wrapping_to_u32())]
             next[checked part - first] = firsts.insert(row.name.to_u64() << 4u64 | number_of(row.kind), part.wrapping_to_u32()).unwrap_or(NONE)
         }
         i = new_first
         while i < new_end {
             let members = if new_first == 0 { b.tree.parts[checked i].members.to_usize() } else { 0 }
-            let row = new.rows[checked to.to_usize() + i]
+            let row = new.rows[checked RowId(n: to + i.wrapping_to_u32())]
             var at = firsts.get(row.name.to_u64() << 4u64 | number_of(row.kind)).unwrap_or(NONE)
             var (found, same) = (NONE, Same.Nothing)
             while at != NONE {
@@ -283,26 +286,26 @@ impl Marks {
     }
 
     // The row is not what it was.
-    fn heat(inout self, h: Heads, id: u32) {
+    fn heat(inout self, h: Heads, id: RowId) {
         self.is_empty = false
-        if self.rows[checked id.to_usize()] & HOT != 0 { return }
-        self.rows[checked id.to_usize()] |= HOT
-        let row = h.decls.rows[checked id.to_usize()]
+        if self.rows[checked id.index()] & HOT != 0 { return }
+        self.rows[checked id.index()] |= HOT
+        let row = h.decls.rows[checked id]
         if row.kind != NodeKind.Fn && row.kind != NodeKind.Impl { self.heat_name(row.name, HOT) }
     }
 
     // An impl of a trait, or a member of one, is another one now: so is all with its type. If the program does not declare that, the trait is its own.
-    fn heat_target(inout self, h: Heads, first: u32, name: u32, trait_name: u32) {
+    fn heat_target(inout self, h: Heads, first: RowId, name: u32, trait_name: u32) {
         let is_known = self.heat_named(h, first, name)
         if !is_known && trait_name != names.NO_NAME { let _ = self.heat_named(h, first, trait_name) }
         if !is_known && trait_name == names.NO_NAME { self.heat_name(name, HOT) }
     }
 
-    fn heat_named(inout self, h: Heads, first: u32, name: u32) -> bool {
+    fn heat_named(inout self, h: Heads, first: RowId, name: u32) -> bool {
         self.heat_name(name, HOT)
         var found = false
-        for id in first..h.decls.rows.len().wrapping_to_u32() {
-            let row = h.decls.rows[checked id.to_usize()]
+        for id in ids.rows(first, h.decls.end()) {
+            let row = h.decls.rows[checked id]
             if row.name != name || (!heads.is_type(row.kind) && row.kind != NodeKind.Trait) { continue }
             self.heat(h, id)
             found = true
@@ -311,21 +314,21 @@ impl Marks {
     }
 
     // A row that is new, or that is gone: then it is one of `decls`, and `f` is its old file.
-    fn heat_new(inout self, h: Heads, first: u32, of: Decls, f: File, id: u32) {
-        let row = of.rows[checked id.to_usize()]
-        if row.owner == NONE || row.kind == NodeKind.Use {
+    fn heat_new(inout self, h: Heads, first: RowId, of: Decls, f: File, id: RowId) {
+        let row = of.rows[checked id]
+        if row.owner == NO_ROW || row.kind == NodeKind.Use {
             if row.kind == NodeKind.Impl { self.heat_target(h, first, row.name, trait_name(f, f.tree.parts[checked of.part(id)])) } else { self.heat_name(row.name, HOT) }
             return
         }
-        let owner = of.rows[checked row.owner.to_usize()]
+        let owner = of.rows[checked row.owner]
         let of_trait = if owner.kind == NodeKind.Impl { trait_name(f, f.tree.parts[checked of.part(row.owner)]) } else { owner.name }
         if of_trait != names.NO_NAME || row.name < names.COUNT { return self.heat_target(h, first, owner.name, of_trait) }
         self.heat_name(row.name, METHOD)
         self.heat_name(owner.name, OWNER)
         var is_known = false
-        for other in first..h.decls.rows.len().wrapping_to_u32() {
-            if h.decls.rows[checked other.to_usize()].name != owner.name || !heads.is_type(h.decls.rows[checked other.to_usize()].kind) { continue }
-            self.rows[checked other.to_usize()] |= OWNER
+        for other in ids.rows(first, h.decls.end()) {
+            if h.decls.rows[checked other].name != owner.name || !heads.is_type(h.decls.rows[checked other].kind) { continue }
+            self.rows[checked other.index()] |= OWNER
             is_known = true
         }
         if !is_known { self.heat_name(row.name, HOT) }
@@ -338,8 +341,8 @@ fn trait_name(f: File, part: tree.Part) -> u32 {
 }
 
 // Whether the head of a row says the same as before.
-fn is_equal(old: Heads, h: Heads, then: u32, id: u32, same: Same) -> bool {
-    let (a, b) = (old.decls.rows[checked then.to_usize()], h.decls.rows[checked id.to_usize()])
+fn is_equal(old: Heads, h: Heads, then: RowId, id: RowId, same: Same) -> bool {
+    let (a, b) = (old.decls.rows[checked then], h.decls.rows[checked id])
     if a.flags != b.flags { return false }
     // The same tokens are other types if a function that gives a length has another body. A head that only one of the checks asked for can be such a one.
     if old.state(then) != h.state(id) || old.of(then) != h.of(id) { return false }
@@ -361,51 +364,51 @@ impl Heads {
 
     // Finds what can be taken over of `of_bodies`, once the heads are checked.
     pub fn keep(inout self, s: Sources, old: Heads, move of_bodies: Bodies, before: Program, rows: Rows, all: Names) {
-        let first = self.decls.files[checked s.std.len()].first
-        let count = self.decls.rows.len().wrapping_to_u32()
-        var marks = Marks(names: List[u8].filled(all.len(), 0), rows: List[u8].filled(count.to_usize(), 0), types: List.new(), is_empty: true)
-        for id in first..count {
-            let same = rows.same[checked id.to_usize()]
+        let first = self.decls.first_of_program(s.std.len())
+        let count = self.decls.end()
+        var marks = Marks(names: List[u8].filled(all.len(), 0), rows: List[u8].filled(count.index(), 0), types: List.new(), is_empty: true)
+        for id in ids.rows(first, count) {
+            let same = rows.same[checked id.index()]
             if same == Same.Nothing {
                 let at = self.spot(s, id)
                 marks.heat_new(self, first, self.decls, s.file(at.which), id)
                 continue
             }
-            if is_equal(old, self, rows.then[checked id.to_usize()], id, same) { continue }
+            if is_equal(old, self, RowId(n: rows.then[checked id.index()]), id, same) { continue }
             marks.heat(self, id)
-            let row = self.decls.rows[checked id.to_usize()]
+            let row = self.decls.rows[checked id]
             // A signature or type that an impl of a trait gives is one of the type.
-            let owner = if row.kind == NodeKind.Impl { id } else if row.kind == NodeKind.Use { NONE } else { row.owner }
-            if owner == NONE { continue }
-            let of = self.decls.rows[checked owner.to_usize()]
+            let owner = if row.kind == NodeKind.Impl { id } else if row.kind == NodeKind.Use { NO_ROW } else { row.owner }
+            if owner == NO_ROW { continue }
+            let of = self.decls.rows[checked owner]
             let at = self.spot(s, owner)
             let of_trait = if of.kind == NodeKind.Trait { of.name } else { trait_name(s.file(at.which), at.part) }
             if of_trait != names.NO_NAME || row.kind == NodeKind.Impl { marks.heat_target(self, first, of.name, of_trait) }
         }
-        for id in first..old.decls.rows.len().wrapping_to_u32() {
-            if rows.now[checked id.to_usize()] != NONE { continue }
-            let which = old.decls.rows[checked id.to_usize()].file.to_usize() - s.std.len()
+        for id in ids.rows(first, old.decls.end()) {
+            if rows.now[checked id.index()] != NONE { continue }
+            let which = old.decls.rows[checked id].file.index() - s.std.len()
             marks.heat_new(self, first, old.decls, before.modules[checked which].file, id)
         }
         if !marks.is_empty { self.spread(s, first, &marks) }
         var kept = Kept.new()
-        for id in 0..count {
+        for id in self.decls.rows.ids() {
             var (is_right, names_method) = (true, false)
             if id >= first {
-                let row = self.decls.rows[checked id.to_usize()]
-                is_right = rows.same[checked id.to_usize()] == Same.All && marks.rows[checked id.to_usize()] & HOT == 0 &&
-                    (row.owner == NONE || row.kind == NodeKind.Use || marks.rows[checked row.owner.to_usize()] & HOT == 0)
+                let row = self.decls.rows[checked id]
+                is_right = rows.same[checked id.index()] == Same.All && marks.rows[checked id.index()] & HOT == 0 &&
+                    (row.owner == NO_ROW || row.kind == NodeKind.Use || marks.rows[checked row.owner.index()] & HOT == 0)
                 if is_right && !marks.is_empty && row.kind == NodeKind.Fn {
                     let which = self.decls.part(id)
-                    let end = part_end(s.file(row.file.to_usize()), s.file(row.file.to_usize()).tree.parts[checked which])
-                    names_method = has_mark(s.file(row.file.to_usize()), which, 0, end, marks.names, METHOD)
-                    is_right = !has_mark(s.file(row.file.to_usize()), which, 0, end, marks.names, if names_method { HOT | OWNER } else { HOT })
+                    let end = part_end(s.file(row.file), s.file(row.file).tree.parts[checked which])
+                    names_method = has_mark(s.file(row.file), which, 0, end, marks.names, METHOD)
+                    is_right = !has_mark(s.file(row.file), which, 0, end, marks.names, if names_method { HOT | OWNER } else { HOT })
                 }
             }
             kept.is_right.push(is_right)
             kept.names_method.push(names_method)
-            let then = rows.then[checked id.to_usize()]
-            kept.of_rows.push(if is_right && then != NONE { of_bodies.numbers[checked then.to_usize()] } else { NONE })
+            let then = RowId(n: rows.then[checked id.index()])
+            kept.of_rows.push(if is_right && then != NO_ROW { of_bodies.numbers[checked then] } else { NONE })
         }
         self.closures.keep(kept.is_right, marks.types)
         var from = of_bodies
@@ -417,22 +420,22 @@ impl Heads {
     }
 
     // Marks each row whose head names something hot, until there is no more.
-    fn spread(self, s: Sources, first: u32, inout marks: Marks) {
+    fn spread(self, s: Sources, first: RowId, inout marks: Marks) {
         loop {
             marks.types = self.pool.marks(marks.rows, self.decls, self.closures.places)
             var is_done = true
-            for id in first..self.decls.rows.len().wrapping_to_u32() {
-                if marks.rows[checked id.to_usize()] & HOT != 0 { continue }
-                let row = self.decls.rows[checked id.to_usize()]
+            for id in ids.rows(first, self.decls.end()) {
+                if marks.rows[checked id.index()] & HOT != 0 { continue }
+                let row = self.decls.rows[checked id]
                 let which = self.decls.part(id)
-                let part = s.file(row.file.to_usize()).tree.parts[checked which]
+                let part = s.file(row.file).tree.parts[checked which]
                 var is_hot = false
                 for ty in self.of(id) { if marks.types[checked ty.to_usize()] & HOT != 0 { is_hot = true } }
                 // Whether the value of a constant is another one is known.
-                if !is_hot && row.kind != NodeKind.ComptimeLet { is_hot = has_mark(s.file(row.file.to_usize()), which, 0, head_end(s.file(row.file.to_usize()), part), marks.names, HOT) }
+                if !is_hot && row.kind != NodeKind.ComptimeLet { is_hot = has_mark(s.file(row.file), which, 0, head_end(s.file(row.file), part), marks.names, HOT) }
                 if !is_hot { continue }
                 marks.heat(self, id)
-                if row.kind == NodeKind.Impl { marks.heat_target(self, first, row.name, trait_name(s.file(row.file.to_usize()), part)) }
+                if row.kind == NodeKind.Impl { marks.heat_target(self, first, row.name, trait_name(s.file(row.file), part)) }
                 is_done = false
             }
             if is_done { return }
@@ -450,7 +453,7 @@ impl Heads {
         kept.bodies = bodies
         kept.instances = instances
         kept.now = List[u32].with_capacity(count)
-        for id in 0..count.wrapping_to_u32() { kept.now.push(id) }
+        for id in self.decls.rows.ids() { kept.now.push(id.n) }
         kept.is_right = List[bool].filled(count, true)
         kept.names_method = List[bool].filled(count, false)
         self.kept = kept
@@ -463,9 +466,9 @@ impl Heads {
     }
 
     // Whether the body of the check before is still that of the function.
-    pub fn has_kept(self, id: u32) -> bool {
+    pub fn has_kept(self, id: RowId) -> bool {
         if self.kept.of_rows.is_empty() { return false }
-        let number = self.kept.of_rows[checked id.to_usize()]
+        let number = self.kept.of_rows[checked id.index()]
         number != NONE && self.kept.can_take(number)
     }
 
@@ -481,16 +484,16 @@ impl Heads {
     }
 
     // Takes over the body of a function that is checked for itself, if that is possible.
-    pub fn take_body(inout self, id: u32) -> bool {
-        let body = match if self.has_kept(id) { Some(self.kept.take(self.kept.of_rows[checked id.to_usize()])) } else { self.take_row(id) } {
+    pub fn take_body(inout self, id: RowId) -> bool {
+        let body = match if self.has_kept(id) { Some(self.kept.take(self.kept.of_rows[checked id.index()])) } else { self.take_row(id) } {
             Some(body) => body,
             None => return false,
         }
         check.note_facts(&self, body, id)
         self.code.wanted.extend_from_slice(body.wanted[..])
         self.code.marked.extend_from_slice(body.marked[..])
-        self.code.states[checked id.to_usize()] = BodyState.Right
-        self.code.numbers[checked id.to_usize()] = self.code.bodies.len().wrapping_to_u32()
+        self.code.states[checked id] = BodyState.Right
+        self.code.numbers[checked id] = self.code.bodies.len().wrapping_to_u32()
         self.code.bodies.push(move body)
         true
     }

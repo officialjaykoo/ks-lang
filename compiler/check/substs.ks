@@ -1,5 +1,8 @@
 // Puts types in for the parameters of a type.
 
+use base.ids.ModuleId
+use base.ids.NO_ROW
+use base.ids.RowId
 use check.decls
 use check.abilities.Answer
 use check.heads.Fail
@@ -14,16 +17,16 @@ use parse.tree.NONE
 @derive(Copy)
 pub type Subst {
     // Where the type is written: std does not see the impls of a program.
-    pub module: u32,
+    pub module: ModuleId,
     // The parameters of `row` are the arguments of the type `of`.
-    pub row: u32,
+    pub row: RowId,
     pub of: u32,
     // `Self` of the trait `of_trait` is `this`, whose impl of it is `imp`.
-    pub of_trait: u32,
+    pub of_trait: RowId,
     pub this: u32,
-    pub imp: u32,
+    pub imp: RowId,
     // The parameters of `method` are those of `other`.
-    pub method: u32,
+    pub method: RowId,
     pub other: u32,
     // Or they are in this tuple, if it is not `NONE`.
     pub own: u32,
@@ -38,9 +41,9 @@ impl Heads {
     // The type with the arguments of `of`, a `Declared` or `FnItem`, for the parameters of its row. `None` if that is not known yet.
     pub fn replaced(inout self, s: Sources, ty: u32, of: u32) -> Option[u32] {
         if !self.has_param(ty) { return Some(ty) }
-        let row = self.pool.item(of).a
-        let module = self.decls.module(self.decls.rows[checked row.to_usize()])
-        self.put(s, ty, Subst(module: module, row: row, of: of, of_trait: NONE, this: NONE, imp: NONE, method: NONE, other: NONE, own: NONE)).ok()
+        let row = self.pool.item(of).row()
+        let module = self.decls.module(self.decls.rows[checked row])
+        self.put(s, ty, Subst(module: module, row: row, of: of, of_trait: NO_ROW, this: NONE, imp: NO_ROW, method: NO_ROW, other: NONE, own: NONE)).ok()
     }
 
     // The type with something else for its parameters. An associated type of one is then looked up.
@@ -49,13 +52,13 @@ impl Heads {
         let item = self.pool.item(ty)
         match item.kind {
             Kind.Param => {
-                if by.own != NONE && item.a == by.method {
+                if by.own != NONE && item.row() == by.method {
                     let args = self.pool.list(self.pool.item(by.own))
                     return if item.b.to_usize() < args.len() { Ok(args[checked item.b.to_usize()]) } else { Err(Fail.Open) }
                 }
-                if item.a == by.method { return Ok(self.pool.pair(Kind.Param, by.other, item.b)) }
-                if item.a == by.of_trait && item.b == types.SELF { return Ok(by.this) }
-                if item.a != by.row { return Ok(ty) }
+                if item.row() == by.method { return Ok(self.pool.pair(Kind.Param, by.other, item.b)) }
+                if item.row() == by.of_trait && item.b == types.SELF { return Ok(by.this) }
+                if item.row() != by.row { return Ok(ty) }
                 let of = self.pool.item(by.of)
                 let number = item.b.to_usize()
                 match of.kind {
@@ -69,18 +72,18 @@ impl Heads {
             }
             Kind.Member => {
                 let base = self.pool.item(item.a)
-                if by.imp != NONE && base.kind == Kind.Param && base.a == by.of_trait && base.b == types.SELF {
+                if by.imp != NO_ROW && base.kind == Kind.Param && base.row() == by.of_trait && base.b == types.SELF {
                     let member = self.assoc_of(by.imp, item.b)
-                    if member != NONE { return self.value_of(s, member, true) }
+                    if member != NO_ROW { return self.value_of(s, member, true) }
                 }
                 let of = self.put(s, item.a, by)?
                 let kind = self.pool.item(of).kind
                 if kind == Kind.Param || kind == Kind.Member {
-                    let fixed = if by.imp == NONE { self.fixed_member(s, self.pool.item(of), item.b)? } else { NONE }
+                    let fixed = if by.imp == NO_ROW { self.fixed_member(s, self.pool.item(of), item.b)? } else { NONE }
                     return Ok(if fixed != NONE { fixed } else { self.pool.pair(Kind.Member, of, item.b) })
                 }
-                let row = if by.row != NONE { by.row } else if by.imp != NONE { by.imp } else { by.method }
-                let place = Place(row: row, module: by.module, part: self.spot(s, row).part, is_shown: false, is_form: by.imp != NONE)
+                let row = if by.row != NO_ROW { by.row } else if by.imp != NO_ROW { by.imp } else { by.method }
+                let place = Place(row: row, module: by.module, part: self.spot(s, row).part, is_shown: false, is_form: by.imp != NO_ROW)
                 let found = self.assoc_type_of(s, place, NONE, of, item.b)?
                 if found == NONE { Err(Fail.Open) } else { Ok(found) }
             }
@@ -138,7 +141,7 @@ impl Heads {
         match self.as_length(b) {
             Some(length) => Ok(self.pool.sized(item.kind, a, length)),
             None => {
-                if self.pool.item(item.b).kind == Kind.Param { self.decls.mark(self.pool.item(item.b).a, decls.OPEN) }
+                if self.pool.item(item.b).kind == Kind.Param { self.decls.mark(self.pool.item(item.b).row(), decls.OPEN) }
                 Err(Fail.Open)
             }
         }

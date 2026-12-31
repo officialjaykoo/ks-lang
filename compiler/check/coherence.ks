@@ -12,6 +12,10 @@
 use base.errors.Code
 use base.errors.Report
 use base.errors.Span
+use base.ids
+use base.ids.ModuleId
+use base.ids.NO_ROW
+use base.ids.RowId
 use base.names
 use base.names.Names
 use check.attributes
@@ -71,12 +75,12 @@ enum ErrorKind {
 @derive(Copy)
 type ImplError {
     kind: ErrorKind,
-    // Where it is: a node of the part of this row, or `NONE` for all of it.
-    row: u32,
+    // Where it is: a node of the part of this row, or `NO_ROW` for all of it.
+    row: RowId,
     node: u32,
     name: u32,
-    // The row of the trait or `NONE`, and the head of the type.
-    of: u32,
+    // The row of the trait or `NO_ROW`, and the head of the type.
+    of: RowId,
     head: u32,
     method: u32,
 }
@@ -84,10 +88,10 @@ type ImplError {
 // What an impl is about.
 @derive(Copy)
 type Impl {
-    id: u32,
+    id: RowId,
     // The place of an error about all of it: of a derived one the attribute.
     node: u32,
-    of: u32,
+    of: RowId,
     head: u32,
 }
 
@@ -101,19 +105,19 @@ pub type Coherence {
 
 pub fn check(inout h: Heads, s: Sources) -> Coherence {
     var all = Coherence(errors: List.new(), doubtful: Set.new(), targets: Set.new())
-    for id in 0..h.decls.rows.len().wrapping_to_u32() {
-        let row = h.decls.rows[checked id.to_usize()]
+    for id in h.decls.rows.ids() {
+        let row = h.decls.rows[checked id]
         if row.kind != NodeKind.Trait || row.flags & decls.WRONG != 0 { continue }
-        for member in id + 1..id + 1 + h.spot(s, id).part.members {
-            let m = h.decls.rows[checked member.to_usize()]
+        for member in ids.rows(id.plus(1), id.plus(1).plus(h.spot(s, id).part.members)) {
+            let m = h.decls.rows[checked member]
             h.impls.add_trait_member(id, m.name, member)
         }
     }
-    for i in 0..h.decls.files.len() {
+    for i in h.decls.files.ids() {
         let first = h.decls.files[checked i].first
-        let end = first + s.file(i).tree.parts.len().wrapping_to_u32()
-        for id in first..end { if h.decls.rows[checked id.to_usize()].kind == NodeKind.Impl { all.enter(&h, s, id) } }
-        for id in first..end { if heads.is_type(h.decls.rows[checked id.to_usize()].kind) { all.enter_derived(&h, s, id) } }
+        let end = first.plus(s.file(i).tree.parts.len().wrapping_to_u32())
+        for id in ids.rows(first, end) { if h.decls.rows[checked id].kind == NodeKind.Impl { all.enter(&h, s, id) } }
+        for id in ids.rows(first, end) { if heads.is_type(h.decls.rows[checked id].kind) { all.enter_derived(&h, s, id) } }
     }
     all
 }
@@ -166,13 +170,13 @@ fn name_of(param: Node) -> u32 {
 
 impl Coherence {
     // Enters an impl, if it is right.
-    fn enter(inout self, inout h: Heads, s: Sources, id: u32) {
+    fn enter(inout self, inout h: Heads, s: Sources, id: RowId) {
         let at = h.spot(s, id)
-        let row = h.decls.rows[checked id.to_usize()]
+        let row = h.decls.rows[checked id]
         let module = h.decls.module(row)
         let trait_name = s.file(at.which).tree.number(at.part, at.decl.b + 1)
         let place = Place(row: id, module: module, part: at.part, is_shown: module != STD, is_form: false)
-        var imp = Impl(id: id, node: NONE, of: NONE, head: NONE)
+        var imp = Impl(id: id, node: NONE, of: NO_ROW, head: NONE)
         let found = self.check(&h, s, at, place, &imp)
         let is_open = match found {
             Err(Fail.Open) => true,
@@ -180,8 +184,8 @@ impl Coherence {
         }
         if is_open {
             h.decls.mark(id, decls.OPEN)
-            if imp.of != NONE && imp.head != NONE { h.impls.add_open(imp.of, imp.head) }
-            for member in id..id + 1 + at.part.members { let _ = self.doubtful.insert(h.decls.rows[checked member.to_usize()].name) }
+            if imp.of != NO_ROW && imp.head != NONE { h.impls.add_open(imp.of, imp.head) }
+            for member in ids.rows(id, id.plus(1).plus(at.part.members)) { let _ = self.doubtful.insert(h.decls.rows[checked member].name) }
             let _ = self.doubtful.insert(trait_name)
             if !names.is_primitive(row.name) && row.name != names.STR_TYPE { let _ = self.targets.insert(row.name) }
         }
@@ -191,12 +195,12 @@ impl Coherence {
             if trait_name != names.NO_NAME { h.decls.hide(trait_name) }
         }
         if found.is_ok() && module != STD && !is_open { h.set_self(id, imp.head, h.param_count(s.file(at.which), at.part, at.decl)) }
-        if found.is_ok() && imp.of != NONE { h.impls.add_impl(imp.of, imp.head, id) }
-        for member in id + 1..id + 1 + at.part.members {
-            let m = h.decls.rows[checked member.to_usize()]
+        if found.is_ok() && imp.of != NO_ROW { h.impls.add_impl(imp.of, imp.head, id) }
+        for member in ids.rows(id.plus(1), id.plus(1).plus(at.part.members)) {
+            let m = h.decls.rows[checked member]
             if found.is_ok() {
                 // An associated type means nothing without a trait.
-                if imp.of != NONE || m.kind == NodeKind.Fn { h.impls.add_member(if imp.of == NONE { imp.head } else { id }, m.name, member) }
+                if imp.of != NO_ROW || m.kind == NodeKind.Fn { h.impls.add_member(if imp.of == NO_ROW { imp.head } else { id.n }, m.name, member) }
             } else if m.kind == NodeKind.Fn {
                 h.decls.hide(m.name)
             }
@@ -216,11 +220,11 @@ impl Coherence {
     }
 
     // The impls that the attributes of a type stand for.
-    fn enter_derived(inout self, inout h: Heads, s: Sources, id: u32) {
-        let row = h.decls.rows[checked id.to_usize()]
+    fn enter_derived(inout self, inout h: Heads, s: Sources, id: RowId) {
+        let row = h.decls.rows[checked id]
         // One with the name of another type gives that the same impls again.
-        let twin = if row.flags & decls.WRONG == 0 { NONE } else { h.decls.item(h.decls.module(row), row.name) }
-        if twin == NONE && row.flags & decls.WRONG != 0 { return }
+        let twin = if row.flags & decls.WRONG == 0 { NO_ROW } else { h.decls.item(h.decls.module(row), row.name) }
+        if twin == NO_ROW && row.flags & decls.WRONG != 0 { return }
         let at = h.spot(s, id)
         let root = s.file(at.which).tree.node(at.part, at.part.node_count - 1)
         let count = s.file(at.which).tree.number(at.part, root.b + 1)
@@ -236,26 +240,26 @@ impl Coherence {
                 }
                 // The rest of a wrong one is not there.
                 if !names.is_derived(name) { break }
-                let imp = Impl(id: id, node: node, of: h.decls.item(STD, name), head: id)
-                if twin != NONE {
-                    if h.impls.of_trait(imp.of, twin) == NONE {
+                let imp = Impl(id: id, node: node, of: h.decls.item(STD, name), head: id.n)
+                if twin != NO_ROW {
+                    if h.impls.of_trait(imp.of, twin.n) == NO_ROW {
                         let _ = self.doubtful.insert(row.name)
                         let _ = h.unsure.insert(name)
-                        for member in imp.of + 1..imp.of + 1 + h.spot(s, imp.of).part.members { let _ = h.unsure.insert(h.decls.rows[checked member.to_usize()].name) }
+                        for member in ids.rows(imp.of.plus(1), imp.of.plus(1).plus(h.spot(s, imp.of).part.members)) { let _ = h.unsure.insert(h.decls.rows[checked member].name) }
                         continue
                     }
                     h.decls.hide(name)
-                    for member in imp.of + 1..imp.of + 1 + h.spot(s, imp.of).part.members { h.decls.hide(h.decls.rows[checked member.to_usize()].name) }
+                    for member in ids.rows(imp.of.plus(1), imp.of.plus(1).plus(h.spot(s, imp.of).part.members)) { h.decls.hide(h.decls.rows[checked member].name) }
                     continue
                 }
-                if h.impls.of_trait(imp.of, id) == NONE {
-                    h.impls.add_impl(imp.of, id, id)
+                if h.impls.of_trait(imp.of, id.n) == NO_ROW {
+                    h.impls.add_impl(imp.of, id.n, id)
                     continue
                 }
                 let _ = self.fail(&h, imp, ErrorKind.Conflict, name)
                 h.decls.hide(row.name)
                 h.decls.hide(name)
-                for member in imp.of + 1..imp.of + 1 + h.spot(s, imp.of).part.members { h.decls.hide(h.decls.rows[checked member.to_usize()].name) }
+                for member in ids.rows(imp.of.plus(1), imp.of.plus(1).plus(h.spot(s, imp.of).part.members)) { h.decls.hide(h.decls.rows[checked member].name) }
             }
         }
     }
@@ -265,7 +269,7 @@ impl Coherence {
         self.fail_at(&h, imp, kind, name, imp.id, imp.node, NONE)
     }
 
-    fn fail_at(inout self, inout h: Heads, imp: Impl, kind: ErrorKind, name: u32, row: u32, node: u32, method: u32) -> Result[(), Fail] {
+    fn fail_at(inout self, inout h: Heads, imp: Impl, kind: ErrorKind, name: u32, row: RowId, node: u32, method: u32) -> Result[(), Fail] {
         let e = ImplError(kind: kind, row: row, node: node, name: name, of: imp.of, head: imp.head, method: method)
         if !self.doubtful.is_empty() && has_name(h, e, fn(name: u32) -> bool => self.doubtful.contains(name)) { return Err(Fail.Open) }
         if !has_name(h, e, fn(name: u32) -> bool => h.decls.is_broken(name)) { self.errors.push(move e) }
@@ -273,14 +277,14 @@ impl Coherence {
     }
 
     fn check(inout self, inout h: Heads, s: Sources, at: Spot, place: Place, inout imp: Impl) -> Result[(), Fail] {
-        let end = imp.id + 1 + at.part.members
-        let row = h.decls.rows[checked imp.id.to_usize()]
+        let end = imp.id.plus(1).plus(at.part.members)
+        let row = h.decls.rows[checked imp.id]
         let trait_name = s.file(at.which).tree.number(at.part, at.decl.b + 1)
         let is_unsafe = s.file(at.which).tree.number(at.part, at.decl.b + 3) != 0
         if place.module != STD {
             var seen = Set[u32].new()
-            for member in imp.id + 1..end {
-                let m = h.decls.rows[checked member.to_usize()]
+            for member in ids.rows(imp.id.plus(1), end) {
+                let m = h.decls.rows[checked member]
                 if m.kind != NodeKind.Fn || seen.insert(m.name) { continue }
                 imp.head = NONE
                 return self.fail_at(&h, imp, ErrorKind.TwoMethods, m.name, member, h.spot(s, member).part.node_count - 1, NONE)
@@ -293,7 +297,7 @@ impl Coherence {
         }
         imp.head = target(&h, s, place, row.name, s.file(at.which).tree.number(at.part, at.decl.b + 2))?
         if place.module == STD { return Ok(()) }
-        if imp.of == NONE {
+        if imp.of == NO_ROW {
             if !covers(h, s, s.file(at.which), at, imp.head) { return self.fail(&h, imp, ErrorKind.Covers, NONE) }
             return self.check_own(&h, s, imp, end, place.module)
         }
@@ -301,29 +305,29 @@ impl Coherence {
     }
 
     // The methods of `impl Type` that no call could reach, or that are there twice.
-    fn check_own(inout self, inout h: Heads, s: Sources, imp: Impl, end: u32, module: u32) -> Result[(), Fail] {
-        for member in imp.id + 1..end {
-            let m = h.decls.rows[checked member.to_usize()]
+    fn check_own(inout self, inout h: Heads, s: Sources, imp: Impl, end: RowId, module: ModuleId) -> Result[(), Fail] {
+        for member in ids.rows(imp.id.plus(1), end) {
+            let m = h.decls.rows[checked member]
             if (m.name == names.CLONE_METHOD || m.name == names.DROP_METHOD) && has_self(h, s, member) {
                 return self.fail_at(&h, imp, ErrorKind.Word, m.name, member, root_of(h, s, member), NONE)
             }
         }
         if impls.is_row(imp.head) {
-            let of = h.spot(s, imp.head)
+            let of = h.spot(s, impls.row_of(imp.head))
             let is_enum = of.decl.kind == NodeKind.Enum
-            for member in imp.id + 1..end {
-                let m = h.decls.rows[checked member.to_usize()]
+            for member in ids.rows(imp.id.plus(1), end) {
+                let m = h.decls.rows[checked member]
                 if m.kind == NodeKind.Fn && has_self(h, s, member) != is_enum && is_like(s.file(of.which), of, m.name) {
                     return self.fail_at(&h, imp, if is_enum { ErrorKind.LikeVariant } else { ErrorKind.LikeField }, m.name, member, root_of(h, s, member), NONE)
                 }
             }
         }
-        for member in imp.id + 1..end {
-            let m = h.decls.rows[checked member.to_usize()]
+        for member in ids.rows(imp.id.plus(1), end) {
+            let m = h.decls.rows[checked member]
             if m.kind != NodeKind.Fn { continue }
             var link = h.impls.first(imp.head, m.name)
             while link != NONE {
-                let other = h.decls.rows[checked h.impls.row(link).to_usize()]
+                let other = h.decls.rows[checked h.impls.row(link)]
                 let of = h.decls.module(other)
                 // For a foreign type, each package has its own.
                 if of == module || (h.decls.distance(module, of) == decls.OWN && other.flags & m.flags & decls.PUB != 0) {
@@ -335,10 +339,10 @@ impl Coherence {
         Ok(())
     }
 
-    fn check_of_trait(inout self, inout h: Heads, s: Sources, file: File, at: Spot, imp: Impl, end: u32, is_unsafe: bool) -> Result[(), Fail] {
-        let of_module = h.decls.module(h.decls.rows[checked imp.of.to_usize()])
-        let module = h.decls.module(h.decls.rows[checked imp.id.to_usize()])
-        let is_foreign = !impls.is_row(imp.head) || h.decls.distance(module, h.decls.module(h.decls.rows[checked imp.head.to_usize()])) != decls.OWN
+    fn check_of_trait(inout self, inout h: Heads, s: Sources, file: File, at: Spot, imp: Impl, end: RowId, is_unsafe: bool) -> Result[(), Fail] {
+        let of_module = h.decls.module(h.decls.rows[checked imp.of])
+        let module = h.decls.module(h.decls.rows[checked imp.id])
+        let is_foreign = !impls.is_row(imp.head) || h.decls.distance(module, h.decls.module(h.decls.rows[checked impls.row_of(imp.head)])) != decls.OWN
         if is_foreign && h.decls.distance(module, of_module) != decls.OWN { return self.fail(&h, imp, ErrorKind.Orphan, NONE) }
         let lang = h.lang(s, imp.of).0
         if lang == names.COPY || lang == names.SIMD_ELEM || lang == names.ID { return self.fail(&h, imp, ErrorKind.BuiltIn, NONE) }
@@ -352,8 +356,8 @@ impl Coherence {
         }
         for kind in [ErrorKind.Place, ErrorKind.UnsafeMethod, ErrorKind.Requires][..] {
             if kind == ErrorKind.Requires && (of_module != STD || lang == names.INDEX) { continue }
-            for member in imp.id + 1..end {
-                let m = h.decls.rows[checked member.to_usize()]
+            for member in ids.rows(imp.id.plus(1), end) {
+                let m = h.decls.rows[checked member]
                 if m.kind != NodeKind.Fn { continue }
                 let method = h.spot(s, member)
                 let flags = file.tree.number(method.part, method.decl.b)
@@ -366,40 +370,40 @@ impl Coherence {
                 if is_wrong { return self.fail_at(&h, imp, kind, m.name, member, if kind == ErrorKind.Requires { condition } else { root_of(h, s, member) }, NONE) }
             }
         }
-        if h.impls.of_trait(imp.of, imp.head) != NONE { return self.fail(&h, imp, ErrorKind.Conflict, NONE) }
+        if h.impls.of_trait(imp.of, imp.head) != NO_ROW { return self.fail(&h, imp, ErrorKind.Conflict, NONE) }
         self.check_members(&h, s, imp, end, lang == names.DROP)
     }
 
     // The members against those of the trait.
-    fn check_members(inout self, inout h: Heads, s: Sources, imp: Impl, end: u32, is_drop: bool) -> Result[(), Fail] {
-        let last = imp.of + 1 + h.spot(s, imp.of).part.members
+    fn check_members(inout self, inout h: Heads, s: Sources, imp: Impl, end: RowId, is_drop: bool) -> Result[(), Fail] {
+        let last = imp.of.plus(1).plus(h.spot(s, imp.of).part.members)
         var found = Set[u32].new()
-        for member in imp.id + 1..end {
-            let m = h.decls.rows[checked member.to_usize()]
+        for member in ids.rows(imp.id.plus(1), end) {
+            let m = h.decls.rows[checked member]
             if m.kind != NodeKind.AssocType { continue }
-            let wanted = h.impls.member(imp.of, m.name)
-            if wanted == NONE || h.decls.rows[checked wanted.to_usize()].kind != NodeKind.AssocType {
+            let wanted = h.impls.member(imp.of.n, m.name)
+            if wanted == NO_ROW || h.decls.rows[checked wanted].kind != NodeKind.AssocType {
                 return self.fail_at(&h, imp, ErrorKind.NoAssoc, m.name, member, root_of(h, s, member), NONE)
             }
-            let _ = found.insert(wanted)
+            let _ = found.insert(wanted.n)
         }
-        for wanted in imp.of + 1..last {
-            let m = h.decls.rows[checked wanted.to_usize()]
-            if m.kind == NodeKind.AssocType && !found.contains(wanted) { return self.fail(&h, imp, ErrorKind.MissingAssoc, m.name) }
+        for wanted in ids.rows(imp.of.plus(1), last) {
+            let m = h.decls.rows[checked wanted]
+            if m.kind == NodeKind.AssocType && !found.contains(wanted.n) { return self.fail(&h, imp, ErrorKind.MissingAssoc, m.name) }
         }
-        for member in imp.id + 1..end {
-            let m = h.decls.rows[checked member.to_usize()]
+        for member in ids.rows(imp.id.plus(1), end) {
+            let m = h.decls.rows[checked member]
             if m.kind != NodeKind.Fn { continue }
             let root = root_of(h, s, member)
             if m.flags & decls.PUB != 0 { return self.fail_at(&h, imp, ErrorKind.Pub, NONE, member, root, NONE) }
             let wanted = h.method_of(imp.of, m.name)
-            if wanted == NONE { return self.fail_at(&h, imp, ErrorKind.NoMember, m.name, member, root, NONE) }
-            let _ = found.insert(wanted)
+            if wanted == NO_ROW { return self.fail_at(&h, imp, ErrorKind.NoMember, m.name, member, root, NONE) }
+            let _ = found.insert(wanted.n)
             let (ours, theirs) = (h.spot(s, member), h.spot(s, wanted))
             let (from, count) = s.file(ours.which).tree.inside(ours.part, ours.decl)
             let (their_from, their_count) = s.file(theirs.which).tree.inside(theirs.part, theirs.decl)
             if count > their_count && is_drop && takes_io(h, s.file(ours.which), ours, member) { return self.fail_at(&h, imp, ErrorKind.DropIo, m.name, member, root, NONE) }
-            if count != their_count { return self.fail_at(&h, imp, ErrorKind.Count, m.name, member, root, wanted) }
+            if count != their_count { return self.fail_at(&h, imp, ErrorKind.Count, m.name, member, root, wanted.n) }
             for p in 0..count {
                 let (node, their_node) = (s.file(ours.which).tree.number(ours.part, from + p), s.file(theirs.which).tree.number(theirs.part, their_from + p))
                 let (param, their_param) = (s.file(ours.which).tree.node(ours.part, node), s.file(theirs.which).tree.node(theirs.part, their_node))
@@ -408,9 +412,9 @@ impl Coherence {
                 }
             }
         }
-        for wanted in imp.of + 1..last {
-            let m = h.decls.rows[checked wanted.to_usize()]
-            if m.kind != NodeKind.Fn || found.contains(wanted) { continue }
+        for wanted in ids.rows(imp.of.plus(1), last) {
+            let m = h.decls.rows[checked wanted]
+            if m.kind != NodeKind.Fn || found.contains(wanted.n) { continue }
             let theirs = h.spot(s, wanted)
             if s.file(theirs.which).tree.number(theirs.part, theirs.decl.b + 3) == NONE { return self.fail(&h, imp, ErrorKind.MissingMethod, m.name) }
         }
@@ -421,24 +425,24 @@ impl Coherence {
     pub fn reports(self, h: Heads, s: Sources, all: Names) -> List[(usize, Report)] {
         var reports = List[(usize, Report)].with_capacity(self.errors.len())
         for e in self.errors {
-            let module = h.decls.module(h.decls.rows[checked e.row.to_usize()])
-            reports.push(((module - 1).to_usize(), report(h, e, s, all)))
+            let module = h.decls.module(h.decls.rows[checked e.row])
+            reports.push((module.place(), report(h, e, s, all)))
         }
         reports
     }
 }
 
-fn root_of(h: Heads, s: Sources, id: u32) -> u32 {
+fn root_of(h: Heads, s: Sources, id: RowId) -> u32 {
     h.spot(s, id).part.node_count - 1
 }
 
-fn has_self(h: Heads, s: Sources, id: u32) -> bool {
+fn has_self(h: Heads, s: Sources, id: RowId) -> bool {
     let at = h.spot(s, id)
     at.decl.kind == NodeKind.Fn && is_method(s.file(at.which), at)
 }
 
 // Whether a type parameter of the method has the bound `Io`, also the one that `io: Io` stands for.
-fn takes_io(h: Heads, file: File, at: Spot, id: u32) -> bool {
+fn takes_io(h: Heads, file: File, at: Spot, id: RowId) -> bool {
     let (from, count) = file.tree.inside(at.part, at.decl)
     for p in 0..count { if h.is_io(file, at.part, file.tree.node(at.part, file.tree.number(at.part, from + p)), id) { return true } }
     let (generics, all) = file.tree.generics(at.part, at.decl)
@@ -469,20 +473,20 @@ fn target(inout h: Heads, s: Sources, place: Place, name: u32, qualifier: u32) -
         if names.is_primitive(name) { return Ok(impls.head_of_fixed(types.BOOL + name - names.BOOL)) }
         if name == names.STR_TYPE { return Ok(impls.head_of_fixed(types.STR)) }
     }
-    h.find_target(s, place, name, qualifier)
+    Ok(h.find_target(s, place, name, qualifier)?.n)
 }
 
 // Whether the impl has one type parameter for each of the type, and gives them to it in order.
 fn covers(h: Heads, s: Sources, file: File, at: Spot, head: u32) -> bool {
     let wanted = if impls.is_row(head) {
-        let of = h.spot(s, head)
+        let of = h.spot(s, impls.row_of(head))
         h.param_count(s.file(of.which), of.part, of.decl)
     } else if head == impls.SLICE || head == impls.SLICE_MUT { 1 } else { 0 }
     h.param_count(file, at.part, at.decl) == wanted && names_params(file, at)
 }
 
 fn head_name(h: Heads, head: u32) -> u32 {
-    if impls.is_row(head) { return h.decls.rows[checked head.to_usize()].name }
+    if impls.is_row(head) { return h.decls.rows[checked impls.row_of(head)].name }
     if head == impls.SLICE { return names.SLICE }
     if head == impls.SLICE_MUT { return names.SLICE + 1 }
     let ty = impls.fixed_of(head)
@@ -492,10 +496,10 @@ fn head_name(h: Heads, head: u32) -> u32 {
 // Whether one of the names in the message is one of these. An error that names something wrong comes only from that.
 fn has_name(h: Heads, e: ImplError, is_one: fn(u32) -> bool) -> bool {
     let is_broken = fn(name: u32) -> bool => name != names.NO_NAME && name != NONE && is_one(name)
-    let trait_name = if e.of == NONE { names.NO_NAME } else { h.decls.rows[checked e.of.to_usize()].name }
+    let trait_name = if e.of == NO_ROW { names.NO_NAME } else { h.decls.rows[checked e.of].name }
     let of_type = if e.head == NONE { names.NO_NAME } else { head_name(h, e.head) }
     match e.kind {
-        ErrorKind.TwoMethods => is_broken(e.name) || is_broken(h.decls.rows[checked h.decls.rows[checked e.row.to_usize()].owner.to_usize()].name),
+        ErrorKind.TwoMethods => is_broken(e.name) || is_broken(h.decls.rows[checked h.decls.rows[checked e.row].owner].name),
         ErrorKind.Unsafe => is_broken(names.SENDABLE) || is_broken(names.SYNC),
         ErrorKind.Word => is_broken(e.name) || is_broken(if e.name == names.CLONE_METHOD { names.CLONE } else { names.DROP }),
         ErrorKind.AssocBound => false,
@@ -521,7 +525,7 @@ fn has_name(h: Heads, e: ImplError, is_one: fn(u32) -> bool) -> bool {
 fn push_right(h: Heads, s: Sources, head: u32, trait_name: Str, name: Str, all: Names, inout hint: String) {
     let of = if trait_name.is_empty() { "" } else { " for " }
     if !impls.is_row(head) { return hint.write_format(f"write `impl[T] {trait_name}{of}{name}[T] {{ ... }}`") }
-    let at = h.spot(s, head)
+    let at = h.spot(s, impls.row_of(head))
     let (from, count) = s.file(at.which).tree.generics(at.part, at.decl)
     if count == 0 { return hint.write_format(f"`{name}` has no type parameters: write `impl {trait_name}{of}{name} {{ ... }}`") }
     var (params, args) = (String.new(), String.new())
@@ -540,7 +544,7 @@ fn push_right(h: Heads, s: Sources, head: u32, trait_name: Str, name: Str, all: 
 
 fn report(h: Heads, e: ImplError, s: Sources, all: Names) -> Report {
     let span = h.span(s, e.row, e.node, all)
-    let trait_name = if e.of == NONE { "" } else { all.name(h.decls.rows[checked e.of.to_usize()].name) }
+    let trait_name = if e.of == NO_ROW { "" } else { all.name(h.decls.rows[checked e.of].name) }
     let of_type = if e.head == NONE { "" } else { all.name(head_name(h, e.head)) }
     let name = if e.name == NONE { "" } else { all.name(e.name) }
     let members = "check the trait definition and implement all required methods and associated types"
@@ -549,7 +553,7 @@ fn report(h: Heads, e: ImplError, s: Sources, all: Names) -> Report {
     match e.kind {
         ErrorKind.TwoMethods => {
             code = Code.E0007
-            text.write_format(f"duplicate method `{name}` on `{all.name(h.decls.rows[checked h.decls.rows[checked e.row.to_usize()].owner.to_usize()].name)}`")
+            text.write_format(f"duplicate method `{name}` on `{all.name(h.decls.rows[checked h.decls.rows[checked e.row].owner].name)}`")
             hint.push_str("rename one of the duplicate definitions")
         }
         ErrorKind.Unsafe => {
@@ -648,7 +652,7 @@ fn report(h: Heads, e: ImplError, s: Sources, all: Names) -> Report {
             hint.push_str("do the work that waits in a method like `fn close(move self, io: Io)` and call it; `drop` only gives back what needs no wait")
         }
         ErrorKind.Count => {
-            let (ours, theirs) = (h.spot(s, e.row), h.spot(s, e.method))
+            let (ours, theirs) = (h.spot(s, e.row), h.spot(s, RowId(n: e.method)))
             let (has, wants) = (s.file(ours.which).tree.inside(ours.part, ours.decl).1, s.file(theirs.which).tree.inside(theirs.part, theirs.decl).1)
             text.write_format(f"method `{name}` in `impl {trait_name}` has {has} parameter(s), trait expects {wants}")
             return Report.new(Code.E0006, text.as_str(), None, span)

@@ -2,6 +2,7 @@
 // result may be of each argument that has an element of the right type somewhere. So a `Slice[u8]` that is made of a `List[Row]` and a
 // `String` holds only the string, unless a `Row` has bytes in it.
 
+use base.ids.NO_ROW
 use base.names
 use check.heads.Heads
 use check.heads.Sources
@@ -11,7 +12,6 @@ use check.types.Kind
 use check.views
 use check.views.Views
 use parse.tree.NodeKind
-use parse.tree.NONE
 
 @derive(Copy)
 pub type Reach {
@@ -48,7 +48,7 @@ impl Reaches {
 
 fn is_struct(h: Heads, ty: u32) -> bool {
     let item = h.pool.item(ty)
-    item.kind == Kind.Declared && h.decls.rows[checked item.a.to_usize()].kind == NodeKind.Type
+    item.kind == Kind.Declared && h.decls.rows[checked item.row()].kind == NodeKind.Type
 }
 
 // The arguments of a `type`, which may only be in raw pointers in it.
@@ -309,7 +309,7 @@ impl Views {
             Kind.Array => parts.push(item.a),
             Kind.Tuple => views.parts_of(&h, s, ty, &parts),
             Kind.Declared => {
-                if h.impls.of_trait(h.decls.std_item(names.DROP), item.a) == NONE {
+                if h.impls.of_trait(h.decls.std_item(names.DROP), item.a) == NO_ROW {
                     push_fields(&h, s, ty, &parts)
                 } else {
                     // A region only frees its memory: nothing in it has a `drop`.

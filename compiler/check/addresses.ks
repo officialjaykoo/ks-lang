@@ -156,7 +156,7 @@ impl Checker {
     fn gets_address(inout self, inout h: Heads, s: Sources, known: List[bool], is_call: bool, callee: u32, list: u32, marker: u32) -> Result[bool, Fail] {
         var is_user = true
         if is_call {
-            let row = h.decls.rows[checked h.pool.item(callee).a.to_usize()]
+            let row = h.decls.rows[checked h.pool.item(callee).row()]
             is_user = h.decls.module(row) != STD
             if !is_user && row.name == names.LEN { return Ok(false) }
         }

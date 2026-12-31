@@ -1,5 +1,7 @@
 // The functions of C: the types that they can have, and what is wrong with their declarations.
 
+use base.ids.NO_ROW
+use base.ids.RowId
 use base.names
 use base.names.Names
 use check.attributes
@@ -69,7 +71,7 @@ impl Heads {
 
     fn is_c_struct(self, s: Sources, ty: u32) -> bool {
         let item = self.pool.item(ty)
-        item.kind == Kind.Declared && self.decls.module(self.decls.rows[checked item.a.to_usize()]) != STD && self.has_attribute(s, item.a, names.C)
+        item.kind == Kind.Declared && self.decls.module(self.decls.rows[checked item.row()]) != STD && self.has_attribute(s, item.row(), names.C)
     }
 
     // A type that C has to know, at `place`.
@@ -86,10 +88,10 @@ impl Heads {
 
     // Whether a C function has the types with which it was declared before: exactly those in the same package, and what C sees as the same
     // in another one or in the compiler.
-    pub fn check_c_name(inout self, s: Sources, all: Names, id: u32) -> State {
-        let row = self.decls.rows[checked id.to_usize()]
+    pub fn check_c_name(inout self, s: Sources, all: Names, id: RowId) -> State {
+        let row = self.decls.rows[checked id]
         let at = Place(row: id, module: self.decls.module(row), part: self.spot(s, id).part, is_shown: true, is_form: false)
-        let (is_windows, name) = (self.decls.std_own(names.ERRNO) != NONE, all.name(row.name))
+        let (is_windows, name) = (self.decls.std_own(names.ERRNO) != NO_ROW, all.name(row.name))
         for (i, known) in RUNTIME[..].iter().enumerate() {
             if known.0 != name { continue }
             let is_other = known.1.starts_with(if is_windows { "o" } else { "w" })
@@ -105,41 +107,41 @@ impl Heads {
         for package in [self.decls.package(at.module), NONE][..] {
             match self.c_names.get(impls.key(package, row.name)) {
                 Some(first) => {
-                    if self.of(first) == self.of(id) || (package == NONE && is_same_for_c(self.of(first), self.of(id))) { continue }
+                    if self.of(RowId(n: first)) == self.of(id) || (package == NONE && is_same_for_c(self.of(RowId(n: first)), self.of(id))) { continue }
                     let _ = self.fail(s, at, ErrorKind.CNames, NONE, row.name, first, types.ERROR)
                     return State.Wrong
                 }
-                None => { let _ = self.c_names.insert(impls.key(package, row.name), id) }
+                None => { let _ = self.c_names.insert(impls.key(package, row.name), id.n) }
             }
         }
         State.Right
     }
 
     // Whether no other function has the same name for C.
-    pub fn check_export(inout self, s: Sources, all: Names, id: u32) -> State {
+    pub fn check_export(inout self, s: Sources, all: Names, id: RowId) -> State {
         if !self.has_attribute(s, id, names.EXPORT) { return State.Right }
         let name = self.export_name(s, id, all)
         match self.exports.get(name) {
             Some(first) => {
-                let row = self.decls.rows[checked id.to_usize()]
+                let row = self.decls.rows[checked id]
                 let at = Place(row: id, module: self.decls.module(row), part: self.spot(s, id).part, is_shown: true, is_form: false)
                 let _ = self.fail(s, at, ErrorKind.TwoExports, NONE, row.name, first, types.ERROR)
                 State.Wrong
             }
             None => {
-                let _ = self.exports.insert(move name, id)
+                let _ = self.exports.insert(move name, id.n)
                 State.Right
             }
         }
     }
 
-    pub fn export_name(self, s: Sources, row: u32, all: Names) -> String {
+    pub fn export_name(self, s: Sources, row: RowId, all: Names) -> String {
         let at = self.spot(s, row)
         attributes.first_text(s.file(at.which), at.part, attributes.find(s.file(at.which), at.part, names.EXPORT), all)
     }
 
     pub fn push_c_type(self, e: HeadError, ty: Str, s: Sources, all: Names, inout text: String) {
-        let row = all.name(self.decls.rows[checked e.row.to_usize()].name)
+        let row = all.name(self.decls.rows[checked e.row].name)
         let what = if e.other == EXPORT_PARAM || e.other == CALLBACK_PARAM { "parameter" } else { "return type" }
         var place = String.new()
         if e.other == PARAM { place.write_format(f"extern \"C\" fn `{row}` parameter `{all.name(e.name)}`") }
@@ -164,7 +166,7 @@ impl Heads {
         self.push_c_head(e.row, s, all, &text)
         if e.kind == ErrorKind.CNames {
             text.push_str("`, previously declared as `")
-            self.push_c_head(e.other, s, all, &text)
+            self.push_c_head(RowId(n: e.other), s, all, &text)
         } else {
             let known = RUNTIME[checked e.ty.to_usize()]
             let what = if known.1.is_empty() { "variadic " } else { "" }
@@ -173,14 +175,14 @@ impl Heads {
         text.push('`')
     }
 
-    fn push_c_head(self, row: u32, s: Sources, all: Names, inout text: String) {
+    fn push_c_head(self, row: RowId, s: Sources, all: Names, inout text: String) {
         let of = self.of(row)
         text.push('(')
         for i in 1..of.len() {
             if i > 1 { text.push_str(", ") }
-            self.push_type(of[i], NONE, s, all, &text)
+            self.push_type(of[i], NO_ROW, s, all, &text)
         }
         text.push_str(") -> ")
-        self.push_type(of[checked 0], NONE, s, all, &text)
+        self.push_type(of[checked 0], NO_ROW, s, all, &text)
     }
 }

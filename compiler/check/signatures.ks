@@ -10,6 +10,10 @@
 
 use base.errors.Code
 use base.errors.Report
+use base.ids
+use base.ids.ModuleId
+use base.ids.NO_ROW
+use base.ids.RowId
 use base.names
 use base.names.Names
 use check.coherence.Coherence
@@ -42,8 +46,8 @@ enum ErrorKind {
 type SignatureError {
     kind: ErrorKind,
     // The method, and that of the trait.
-    row: u32,
-    wanted: u32,
+    row: RowId,
+    wanted: RowId,
     // `NONE` for all of the method.
     node: u32,
     // Of the parameter.
@@ -96,23 +100,23 @@ pub type Signatures {
     errors: List[SignatureError],
     demands: List[Demands],
     // The impls and their methods with a constant in the length of an array, which `check` does not know yet.
-    open: List[(u32, u32)],
+    open: List[(RowId, RowId)],
 }
 
 pub fn check(inout h: Heads, s: Sources, of_impls: Coherence) -> Signatures {
     var all = Signatures(errors: List.new(), demands: List.new(), open: List.new())
-    let first = if s.std.len() < h.decls.files.len() { h.decls.files[checked s.std.len()].first } else { h.decls.rows.len().wrapping_to_u32() }
-    for id in first..h.decls.rows.len().wrapping_to_u32() {
-        let row = h.decls.rows[checked id.to_usize()]
+    let first = h.decls.first_of_program(s.std.len())
+    for id in ids.rows(first, h.decls.end()) {
+        let row = h.decls.rows[checked id]
         if row.kind != NodeKind.Impl || row.flags & (decls.WRONG | decls.LEFT_OUT | decls.OPEN) != 0 { continue }
         let of = h.trait_of(s, id)
-        if of != NONE { all.check_impl(&h, s, of_impls, id, of) }
+        if of != NO_ROW { all.check_impl(&h, s, of_impls, id, of) }
     }
     all
 }
 
 // How many type parameters are written, and how many are behind `io: Io`.
-fn param_counts(h: Heads, s: Sources, at: Spot, id: u32) -> (u32, u32) {
+fn param_counts(h: Heads, s: Sources, at: Spot, id: RowId) -> (u32, u32) {
     let (from, count) = s.file(at.which).tree.inside(at.part, at.decl)
     var hidden = 0u32
     for p in 0..count { if h.is_io(s.file(at.which), at.part, s.file(at.which).tree.node(at.part, s.file(at.which).tree.number(at.part, from + p)), id) { hidden += 1 } }
@@ -122,7 +126,7 @@ fn param_counts(h: Heads, s: Sources, at: Spot, id: u32) -> (u32, u32) {
 impl Signatures {
     // Looks again at those that `check` could not read, as constants have values now.
     pub fn check_open(inout self, inout h: Heads, s: Sources, of_impls: Coherence) {
-        var open = List[(u32, u32)].new()
+        var open = List[(RowId, RowId)].new()
         swap(&open, &self.open)
         for (id, member) in open.into_iter() {
             h.decls.unmark(member, decls.OPEN)
@@ -130,14 +134,14 @@ impl Signatures {
         }
     }
 
-    fn check_impl(inout self, inout h: Heads, s: Sources, of_impls: Coherence, id: u32, of: u32) {
-        let end = id + 1 + h.spot(s, id).part.members
+    fn check_impl(inout self, inout h: Heads, s: Sources, of_impls: Coherence, id: RowId, of: RowId) {
+        let end = id.plus(1).plus(h.spot(s, id).part.members)
         var readable: Result[u32, Fail] = Ok(0)
-        for member in id + 1..end {
-            if readable.is_ok() && h.decls.rows[checked member.to_usize()].kind == NodeKind.AssocType { readable = h.value_of(s, member, true) }
+        for member in ids.rows(id.plus(1), end) {
+            if readable.is_ok() && h.decls.rows[checked member].kind == NodeKind.AssocType { readable = h.value_of(s, member, true) }
         }
-        for member in id + 1..end {
-            if h.decls.rows[checked member.to_usize()].kind != NodeKind.Fn { continue }
+        for member in ids.rows(id.plus(1), end) {
+            if h.decls.rows[checked member].kind != NodeKind.Fn { continue }
             match readable {
                 Ok(_) => self.check_method(&h, s, of_impls, id, of, member),
                 Err(Fail.Open) => self.leave_open(&h, id, member),
@@ -146,9 +150,9 @@ impl Signatures {
         }
     }
 
-    fn check_method(inout self, inout h: Heads, s: Sources, of_impls: Coherence, id: u32, of: u32, member: u32) {
-        let wanted = h.method_of(of, h.decls.rows[checked member.to_usize()].name)
-        if wanted == NONE { return }
+    fn check_method(inout self, inout h: Heads, s: Sources, of_impls: Coherence, id: RowId, of: RowId, member: RowId) {
+        let wanted = h.method_of(of, h.decls.rows[checked member].name)
+        if wanted == NO_ROW { return }
         match self.compare(&h, s, id, of, member, wanted) {
             Ok(None) => {}
             Ok(Some(e)) => self.record(&h, of_impls, e),
@@ -157,7 +161,7 @@ impl Signatures {
         }
     }
 
-    fn leave_open(inout self, inout h: Heads, id: u32, member: u32) {
+    fn leave_open(inout self, inout h: Heads, id: RowId, member: RowId) {
         h.decls.mark(member, decls.OPEN)
         self.open.push((id, member))
     }
@@ -172,16 +176,16 @@ impl Signatures {
 
     // Whether one of the names in the message is one of these. Those in types are not looked at.
     fn has_name(self, h: Heads, e: SignatureError, is_one: fn(u32) -> bool) -> bool {
-        if is_one(h.decls.rows[checked e.row.to_usize()].name) || (e.name != NONE && is_one(e.name)) { return true }
-        let of = h.decls.rows[checked e.wanted.to_usize()].owner
+        if is_one(h.decls.rows[checked e.row].name) || (e.name != NONE && is_one(e.name)) { return true }
+        let of = h.decls.rows[checked e.wanted].owner
         let has_trait = e.kind != ErrorKind.Param && e.kind != ErrorKind.Place
-        if has_trait && is_one(h.decls.rows[checked of.to_usize()].name) { return true }
+        if has_trait && is_one(h.decls.rows[checked of].name) { return true }
         if e.kind != ErrorKind.Demands { return false }
         has_trait_name(h, self.demands[checked e.has.to_usize()], is_one) || has_trait_name(h, self.demands[checked e.wants.to_usize()], is_one)
     }
 
     // The first difference.
-    fn compare(inout self, inout h: Heads, s: Sources, id: u32, of: u32, member: u32, wanted: u32) -> Result[Option[SignatureError], Fail] {
+    fn compare(inout self, inout h: Heads, s: Sources, id: RowId, of: RowId, member: RowId, wanted: RowId) -> Result[Option[SignatureError], Fail] {
         let (here, there) = (h.spot(s, member), h.spot(s, wanted))
         let (written, hidden) = param_counts(h, s, here, member)
         let (their_written, their_hidden) = param_counts(h, s, there, wanted)
@@ -189,13 +193,13 @@ impl Signatures {
         if written + hidden != their_written + their_hidden && written != their_written { return Ok(Some(whole)) }
 
         let this = h.of(id)[checked 0]
-        let (module, of_module) = (h.decls.module(h.decls.rows[checked member.to_usize()]), h.decls.module(h.decls.rows[checked wanted.to_usize()]))
-        let none = Subst(module: module, row: NONE, of: NONE, of_trait: NONE, this: NONE, imp: NONE, method: NONE, other: NONE, own: NONE)
+        let (module, of_module) = (h.decls.module(h.decls.rows[checked member]), h.decls.module(h.decls.rows[checked wanted]))
+        let none = Subst(module: module, row: NO_ROW, of: NONE, of_trait: NO_ROW, this: NONE, imp: NO_ROW, method: NO_ROW, other: NONE, own: NONE)
         let ours = Side(at: here, place: Place(row: member, module: module, part: here.part, is_shown: false, is_form: true), by: none)
         let theirs = Side(
             at: there,
             place: Place(row: wanted, module: of_module, part: there.part, is_shown: false, is_form: true),
-            by: Subst(module: of_module, row: NONE, of: NONE, of_trait: of, this: this, imp: id, method: wanted, other: member, own: NONE),
+            by: Subst(module: of_module, row: NO_ROW, of: NONE, of_trait: of, this: this, imp: id, method: wanted, other: member.n, own: NONE),
         )
         let both = written.min(their_written)
         for i in 0..both {
@@ -269,16 +273,16 @@ impl Signatures {
     // The errors as they are shown, each with its module.
     pub fn push_reports(self, h: Heads, s: Sources, all: Names, inout reports: List[(usize, Report)]) {
         for e in self.errors {
-            let module = h.decls.module(h.decls.rows[checked e.row.to_usize()])
-            reports.push(((module - 1).to_usize(), self.report(h, e, s, all)))
+            let module = h.decls.module(h.decls.rows[checked e.row])
+            reports.push((module.place(), self.report(h, e, s, all)))
         }
     }
 
     fn report(self, h: Heads, e: SignatureError, s: Sources, all: Names) -> Report {
         let root = h.spot(s, e.row).part.node_count - 1
         let span = h.span(s, e.row, if e.node == NONE { root } else { e.node }, all)
-        let method = all.name(h.decls.rows[checked e.row.to_usize()].name)
-        let of = all.name(h.decls.rows[checked h.decls.rows[checked e.wanted.to_usize()].owner.to_usize()].name)
+        let method = all.name(h.decls.rows[checked e.row].name)
+        let of = all.name(h.decls.rows[checked h.decls.rows[checked e.wanted].owner].name)
         let name = if e.name == NONE { "" } else { all.name(e.name) }
         var (text, wants) = (String.new(), String.new())
         match e.kind {
@@ -315,9 +319,9 @@ impl Signatures {
 }
 
 fn has_trait_name(h: Heads, d: Demands, is_one: fn(u32) -> bool) -> bool {
-    for bound in d.bounds { if is_one(h.decls.rows[checked bound.to_usize()].name) { return true } }
+    for bound in d.bounds { if is_one(h.decls.rows[checked RowId(n: bound)].name) { return true } }
     for a in d.assoc {
-        for bound in a.bounds { if is_one(h.decls.rows[checked bound.to_usize()].name) { return true } }
+        for bound in a.bounds { if is_one(h.decls.rows[checked RowId(n: bound)].name) { return true } }
     }
     false
 }
@@ -325,7 +329,7 @@ fn has_trait_name(h: Heads, d: Demands, is_one: fn(u32) -> bool) -> bool {
 // The form of a type in one of the methods, as the impl sees it.
 fn read(inout h: Heads, s: Sources, side: Side, node: u32) -> Result[u32, Fail] {
     let ty = h.resolve(s, s.file(side.at.which), side.place, node)?
-    let as_impl = if side.by.method == NONE { ty } else { h.put(s, ty, side.by)? }
+    let as_impl = if side.by.method == NO_ROW { ty } else { h.put(s, ty, side.by)? }
     h.summed(s, as_impl)
 }
 
@@ -333,7 +337,7 @@ fn read(inout h: Heads, s: Sources, side: Side, node: u32) -> Result[u32, Fail] 
 fn read_param(inout h: Heads, s: Sources, side: Side, param: Node, inout next: u32) -> Result[u32, Fail] {
     if !h.is_io(s.file(side.at.which), side.at.part, param, side.place.row) { return read(&h, s, side, param.b) }
     next += 1
-    Ok(h.pool.pair(types.Kind.Param, if side.by.method == NONE { side.place.row } else { side.by.other }, next - 1))
+    Ok(h.pool.pair(types.Kind.Param, if side.by.method == NO_ROW { side.place.row.n } else { side.by.other }, next - 1))
 }
 
 fn read_result(inout h: Heads, s: Sources, side: Side, node: u32) -> Result[u32, Fail] {
@@ -348,7 +352,7 @@ fn read_bounds(inout h: Heads, s: Sources, side: Side, from: u32, count: u32) ->
     for i in 0..count {
         let name = s.file(side.at.which).tree.number(side.at.part, from + i)
         let row = h.find_trait(s, side.place, NONE, name, names.NO_NAME)?
-        if !found.contains(row) { found.push(row) }
+        if !found.contains(row.n) { found.push(row.n) }
     }
     found.sort()
     Ok(found)
@@ -358,7 +362,7 @@ fn read_demands(inout h: Heads, s: Sources, side: Side, number: u32) -> Result[D
     var found = Demands(value: types.ERROR, bounds: List.new(), assoc: List.new())
     let id = h.generic(s.file(side.at.which), side.at, number)
     if id == NONE {
-        found.bounds.push(h.decls.std_item(names.IO))
+        found.bounds.push(h.decls.std_item(names.IO).n)
         return Ok(found)
     }
     let generic = s.file(side.at.which).tree.node(side.at.part, id)
@@ -382,9 +386,9 @@ fn read_demands(inout h: Heads, s: Sources, side: Side, number: u32) -> Result[D
 
 // The names of traits, in the order of Rust: by module, then by name.
 fn push_bounds(h: Heads, bounds: List[u32], all: Names, inout buf: String) {
-    var sorted = List[(u32, Str)].with_capacity(bounds.len())
+    var sorted = List[(ModuleId, Str)].with_capacity(bounds.len())
     for row in bounds {
-        let r = h.decls.rows[checked row.to_usize()]
+        let r = h.decls.rows[checked RowId(n: row)]
         sorted.push((h.decls.module(r), all.name(r.name)))
     }
     sorted.sort()
@@ -394,7 +398,7 @@ fn push_bounds(h: Heads, bounds: List[u32], all: Names, inout buf: String) {
     }
 }
 
-fn push_demands(h: Heads, s: Sources, d: Demands, name: Str, from: u32, all: Names, inout buf: String) {
+fn push_demands(h: Heads, s: Sources, d: Demands, name: Str, from: RowId, all: Names, inout buf: String) {
     if d.value != types.ERROR {
         buf.write_format(f"comptime {name}: ")
         return h.push_type(d.value, from, s, all, &buf)
@@ -413,7 +417,7 @@ fn push_demands(h: Heads, s: Sources, d: Demands, name: Str, from: u32, all: Nam
     }
 }
 
-fn push_assoc(h: Heads, s: Sources, a: AssocDemand, from: u32, all: Names, inout buf: String) {
+fn push_assoc(h: Heads, s: Sources, a: AssocDemand, from: RowId, all: Names, inout buf: String) {
     if a.equals != types.ERROR {
         buf.push_str(" = ")
         return h.push_type(a.equals, from, s, all, &buf)

@@ -12,6 +12,8 @@
 use base.errors.Code
 use base.errors.Report
 use base.errors.Span
+use base.ids.NO_ROW
+use base.ids.RowId
 use base.names.Names
 use check.decls
 use check.decls.STD
@@ -77,7 +79,7 @@ pub enum What { Call, Requires, Index, Slice, Simd, Divide }
 pub type Missing {
     pub what: What,
     // Where it is: the function of the program, and the unit.
-    pub row: u32,
+    pub row: RowId,
     pub unit: u32,
     // Without std. A file of that has `IN_STD` in front.
     pub module: usize,
@@ -167,7 +169,7 @@ fn number_in(p: Program, m: Lists, u: Unit, operand: u32) -> Option[i128] {
 
 fn is_std(p: Program, ty: u32, name: u32) -> bool {
     let item = p.checked_program.heads.pool.item(ty)
-    item.kind == Kind.Declared && item.a == p.checked_program.heads.decls.std_item(name)
+    item.kind == Kind.Declared && item.row() == p.checked_program.heads.decls.std_item(name)
 }
 
 // How the length of a value of the type is written.
@@ -176,7 +178,7 @@ fn len_name(p: Program, ty: u32) -> Str {
 }
 
 // The name of a field of a `type`.
-fn field_name(p: Program, s: Sources, all: Names, row: u32, number: u32) -> Str {
+fn field_name(p: Program, s: Sources, all: Names, row: RowId, number: u32) -> Str {
     let at = p.checked_program.heads.spot(s, row)
     let first = s.file(at.which).tree.inside(at.part, at.decl).0
     all.name(s.file(at.which).tree.node(at.part, s.file(at.which).tree.number(at.part, first + number)).a)
@@ -361,9 +363,9 @@ impl Words {
         let callee = m.function(u, ins.b)
         if callee & form.INNER != 0 || p.kind(callee) != Kind.FnItem { return NO_NAME.to_string() }
         let item = p.checked_program.heads.pool.item(callee)
-        let row = p.checked_program.heads.decls.rows[checked item.a.to_usize()]
+        let row = p.checked_program.heads.decls.rows[checked item.row()]
         let given = m.list(u, ins.c + 1)
-        if row.owner != NONE && !given.is_empty() {
+        if row.owner != NO_ROW && !given.is_empty() {
             let promise = self.promises[checked ins.b.to_usize()]
             let on = self.operand(p, s, all, m, u, given[checked 0], depth + 1)
             if promise.measure != Measure.No && !promise.is_empty { return f"{on}.{len_name(p, type_in(m, u, given[checked 0]))}".to_string() }
@@ -371,7 +373,7 @@ impl Words {
             if promise.effect == Effect.View { return if all.name(row.name) == "as_bytes" { f"{on}.as_bytes()".to_string() } else { on } }
         }
         let name = all.name(row.name)
-        if row.owner != NONE || !p.checked_program.heads.pool.list(item).is_empty() || name.contains("__") { NO_NAME.to_string() } else { f"{name}(..)".to_string() }
+        if row.owner != NO_ROW || !p.checked_program.heads.pool.list(item).is_empty() || name.contains("__") { NO_NAME.to_string() } else { f"{name}(..)".to_string() }
     }
 
     fn operand(self, p: Program, s: Sources, all: Names, m: Lists, u: Unit, operand: u32, depth: u32) -> String {
@@ -402,7 +404,7 @@ impl Words {
                     // Std keeps these to itself.
                     continue
                 } else {
-                    text.write_format(f".{field_name(p, s, all, p.checked_program.heads.pool.item(ty).a, number)}")
+                    text.write_format(f".{field_name(p, s, all, p.checked_program.heads.pool.item(ty).row(), number)}")
                     if is_std(p, ty, names.DEQUE) { text.push_str("()") }
                 }
             } else if form.is_index(step) { text.write_format(f"[{self.local(p, s, all, m, u, number, depth + 1)}]") }
@@ -648,7 +650,7 @@ impl Words {
         if !prover.goals.iter().any(fn(of) => of.state != NONE) { return }
         self.start(prover, p, m, u)
         let row = p.checked_program.bodies.bodies[checked u.body.to_usize()].row
-        let module = p.checked_program.heads.decls.module(p.checked_program.heads.decls.rows[checked row.to_usize()])
+        let module = p.checked_program.heads.decls.module(p.checked_program.heads.decls.rows[checked row])
         let at = p.checked_program.heads.spot(s, row)
         let first = found.len()
         for i in 0..prover.goals.len() {
@@ -660,7 +662,7 @@ impl Words {
             let from = if goal.kind == GoalKind.Check { m.instruction(u, condition_at(m, u, goal.ins)).node } else { ins.node }
             let node = p.nodes_of(u.body, u.inner).node(from)
             let span = s.file(at.which).span(at.part, node.first, node.last, all)
-            var made = Missing(what: What.Index, row: row, unit: unit, module: if module == STD { IN_STD + at.which } else { (module - 1).to_usize() }, span: span, missing: String.new(), note: String.new(), known: List.new(), rewrite: String.new(), is_meant: goal.is_checked)
+            var made = Missing(what: What.Index, row: row, unit: unit, module: if module == STD { IN_STD + at.which.index() } else { module.place() }, span: span, missing: String.new(), note: String.new(), known: List.new(), rewrite: String.new(), is_meant: goal.is_checked)
             match goal.kind {
                 GoalKind.Index => self.index(&prover, p, s, all, m, u, goal, &made),
                 GoalKind.Range => self.range(&prover, p, s, all, m, u, ins, &made),

@@ -3,6 +3,7 @@
 // The writer only marks from which byte of its text on another line is meant. When a function is done, each of its instructions gets the place that
 // it has. All of std is one place, `<prelude>`.
 
+use base.ids.NO_ROW
 use base.names
 use check.types
 use check.types.Kind
@@ -225,7 +226,7 @@ impl Writer {
         let of = w.item(ty)
         let bytes = w.layouts.size(ty)
         var shown = String.new()
-        w.p.checked_program.heads.push_type(ty, NONE, w.s, w.all, &shown)
+        w.p.checked_program.heads.push_type(ty, NO_ROW, w.s, w.all, &shown)
         let name = escaped(shown.as_str())
         if ty < types.FIXED_COUNT && ty != types.STR {
             if ty == types.UNIT || ty == types.NEVER { return self.basic("unit", 8, "unsigned") }

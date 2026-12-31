@@ -16,6 +16,8 @@
 // the loan check, goes into lists beside `kinds`, one entry for each id, by whoever finds it out. The answers need the
 // fields, which are part of the shape of a declaration.
 
+use base.ids.NO_ROW
+use base.ids.RowId
 use base.names
 use check.decls.Decls
 use parse.tree.NONE
@@ -166,6 +168,13 @@ pub type Item {
     pub b: u32,
 }
 
+impl Item {
+    // The declaration of a `Declared` or `FnItem`.
+    pub fn row(self) -> RowId {
+        RowId(n: self.a)
+    }
+}
+
 @derive(Clone)
 pub type Pool {
     items: List[Item],
@@ -309,6 +318,16 @@ impl Pool {
         self.extra.push(part)
     }
 
+    // The type parameter with this number of a declaration.
+    pub fn param(inout self, row: RowId, number: u32) -> u32 {
+        self.pair(Kind.Param, row.n, number)
+    }
+
+    // The same as `end` for an item of a declaration.
+    pub fn end_row(inout self, kind: Kind, row: RowId) -> u32 {
+        self.end(kind, row.n)
+    }
+
     // Ends the list, and gives the item of this kind with it. `a` is 0 where the kind has none.
     pub fn end(inout self, kind: Kind, a: u32) -> u32 {
         let start = self.open
@@ -400,7 +419,7 @@ impl Pool {
     }
 
     // By id the marks of what is in a type or value: those of its rows, and of the rows that these are members of.
-    pub fn marks(self, of_rows: List[u8], of: Decls, closures: List[(u32, u32)]) -> List[u8] {
+    pub fn marks(self, of_rows: List[u8], of: Decls, closures: List[(RowId, u32)]) -> List[u8] {
         var all = List[u8].with_capacity(self.len())
         for id in 0..self.len() {
             let item = self.items[checked id]
@@ -418,13 +437,13 @@ impl Pool {
                 Kind.Sum => {}
                 Kind.Closure => {
                     let row = closures[checked item.a.to_usize()].0
-                    found = if row == NONE { 255 } else { of_rows[checked row.to_usize()] }
+                    found = if row == NO_ROW { 255 } else { of_rows[checked row.index()] }
                 }
                 _ => {
                     if item.kind == Kind.Declared || item.kind == Kind.FnItem || item.kind == Kind.Param || item.kind == Kind.Later {
                         found = of_rows[checked item.a.to_usize()]
-                        let owner = of.rows[checked item.a.to_usize()].owner
-                        if owner != NONE && item.kind != Kind.Declared { found |= of_rows[checked owner.to_usize()] }
+                        let owner = of.rows[checked item.row()].owner
+                        if owner != NO_ROW && item.kind != Kind.Declared { found |= of_rows[checked owner.index()] }
                     } else {
                         found = all[checked item.a.to_usize()]
                         if item.kind == Kind.Array || item.kind == Kind.Simd || item.kind == Kind.Mask { found |= all[checked item.b.to_usize()] }

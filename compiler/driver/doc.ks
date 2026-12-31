@@ -5,6 +5,7 @@
 // methods; those below it are the methods.
 
 use base.errors.Code
+use base.ids.NO_ROW
 use base.names
 use base.names.Names
 use check.decls
@@ -378,9 +379,10 @@ impl Docs {
     }
 
     fn find_paths(inout self) {
-        for (id, row) in self.decls.rows.iter().enumerate() {
-            if row.owner != NONE || row.name == NONE || self.decls.std_item(row.name) != id.wrapping_to_u32() { continue }
-            let module = self.decls.std_name(id.wrapping_to_u32())
+        for id in self.decls.rows.ids() {
+            let row = self.decls.rows[checked id]
+            if row.owner != NO_ROW || row.name == NONE || self.decls.std_item(row.name) != id { continue }
+            let module = self.decls.std_name(id)
             let name = self.all.name(row.name)
             if module != names.CORE { let _ = self.paths.insert(name.to_string(), f"std.{self.all.name(module)}.{name}".to_string()) }
         }

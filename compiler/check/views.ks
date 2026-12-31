@@ -99,7 +99,7 @@ pub fn is_fat_view(kind: Kind, ty: u32) -> bool {
 // The name in the `@lang` of a type of std, or `NO_NAME`.
 pub fn lang_of(h: Heads, s: Sources, ty: u32) -> u32 {
     let item = h.pool.item(ty)
-    if item.kind == Kind.Declared { h.lang(s, item.a).0 } else { names.NO_NAME }
+    if item.kind == Kind.Declared { h.lang(s, item.row()).0 } else { names.NO_NAME }
 }
 
 pub fn has(inout seen: List[u32], ty: u32) -> bool {
@@ -113,7 +113,7 @@ pub fn parts_of(inout h: Heads, s: Sources, ty: u32, inout parts: List[u32]) {
     let item = h.pool.item(ty)
     if item.kind == Kind.Array { return parts.push(item.a) }
     if item.kind != Kind.Tuple && item.kind != Kind.Declared { return }
-    if item.kind == Kind.Tuple || h.decls.rows[checked item.a.to_usize()].kind == NodeKind.Type {
+    if item.kind == Kind.Tuple || h.decls.rows[checked item.row()].kind == NodeKind.Type {
         for part in h.pool.list(item) { if !h.is_value_id(part) { parts.push(part) } }
     }
     if item.kind == Kind.Tuple { return }
@@ -140,7 +140,7 @@ fn holds(inout h: Heads, s: Sources, ty: u32, strs: bool, inout seen: List[u32])
         Kind.Param => return h.callable_of(s, ty) != NONE,
         Kind.Array => {}
         Kind.Tuple => {}
-        Kind.Declared => if has(&seen, ty) { return false } else if h.lang(s, item.a).1 { return true },
+        Kind.Declared => if has(&seen, ty) { return false } else if h.lang(s, item.row()).1 { return true },
         _ => return false,
     }
     var parts = List[u32].new()
@@ -163,7 +163,7 @@ fn writes(inout h: Heads, s: Sources, ty: u32, inout seen: List[u32]) -> bool {
         Kind.Tuple => {}
         Kind.Declared => {
             if has(&seen, ty) { return false }
-            let lang = h.lang(s, item.a).0
+            let lang = h.lang(s, item.row()).0
             if lang == names.MUT_ELEM || lang == names.SLICE_MUT_ITER || lang == names.MAP_ITER_MUT || lang == names.REGION_BOX { return true }
         }
         _ => return false,

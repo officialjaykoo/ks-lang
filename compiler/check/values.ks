@@ -10,6 +10,10 @@
 // The argument for a `T: SimdElem` is a type, but the body is checked with each of the ten types that a `Simd` can hold, and has to be
 // right with all of them: what the methods of `Simd` take depends on the type.
 
+use base.ids
+use base.ids.ModuleId
+use base.ids.NO_ROW
+use base.ids.RowId
 use base.names
 use check
 use check.BodyState
@@ -45,12 +49,12 @@ comptime let MOST_SETS: usize = 200
 
 impl Heads {
     // How many parameters of a function are `comptime n: T`.
-    pub fn value_params(self, s: Sources, row: u32) -> u32 {
+    pub fn value_params(self, s: Sources, row: RowId) -> u32 {
         match self.facts_of(row) {
             Some(facts) => return facts.value_params,
             None => {}
         }
-        if self.decls.rows[checked row.to_usize()].kind != NodeKind.Fn { return 0 }
+        if self.decls.rows[checked row].kind != NodeKind.Fn { return 0 }
         let at = self.spot(s, row)
         let (from, count) = s.file(at.which).tree.inside(at.part, at.decl)
         var found = 0u32
@@ -59,27 +63,27 @@ impl Heads {
     }
 
     // Whether one of the arguments of a function, or of the impl around it, is a value or an element of a `Simd`.
-    pub fn has_values(self, s: Sources, row: u32) -> bool {
+    pub fn has_values(self, s: Sources, row: RowId) -> bool {
         match self.facts_of(row) {
             Some(facts) => return facts.has_values,
             None => {}
         }
         if self.value_params(s, row) > 0 || self.has_generic(s, row, NodeKind.ComptimeGeneric) { return true }
-        let owner = self.decls.rows[checked row.to_usize()].owner
-        owner != NONE && self.has_generic(s, owner, NodeKind.ComptimeGeneric)
+        let owner = self.decls.rows[checked row].owner
+        owner != NO_ROW && self.has_generic(s, owner, NodeKind.ComptimeGeneric)
     }
 
     // Whether one of them is a type, also that of an `io: Io` or a function.
-    pub fn has_type_params(self, s: Sources, row: u32) -> bool {
+    pub fn has_type_params(self, s: Sources, row: RowId) -> bool {
         if self.own_params(s, row).1 + self.fn_params(s, row) > 0 || self.has_generic(s, row, NodeKind.Generic) { return true }
-        let owner = self.decls.rows[checked row.to_usize()].owner
-        owner != NONE && (self.decls.rows[checked owner.to_usize()].kind == NodeKind.Trait || self.has_generic(s, owner, NodeKind.Generic))
+        let owner = self.decls.rows[checked row].owner
+        owner != NO_ROW && (self.decls.rows[checked owner].kind == NodeKind.Trait || self.has_generic(s, owner, NodeKind.Generic))
     }
 
-    fn has_generic(self, s: Sources, row: u32, kind: NodeKind) -> bool {
+    fn has_generic(self, s: Sources, row: RowId, kind: NodeKind) -> bool {
         let at = self.spot(s, row)
         let (from, count) = s.file(at.which).tree.generics(at.part, at.decl)
-        let module = self.decls.module(self.decls.rows[checked row.to_usize()])
+        let module = self.decls.module(self.decls.rows[checked row])
         for g in 0..count {
             let generic = s.file(at.which).tree.node(at.part, s.file(at.which).tree.number(at.part, from + g))
             if generic.kind == kind { return true }
@@ -89,29 +93,29 @@ impl Heads {
         false
     }
 
-    fn is_element(self, s: Sources, at: Spot, module: u32, generic: tree.Node) -> bool {
-        self.any_of(s, at, module, generic.b, fn(of: u32) -> bool => self.lang(s, of).0 == names.SIMD_ELEM)
+    fn is_element(self, s: Sources, at: Spot, module: ModuleId, generic: tree.Node) -> bool {
+        self.any_of(s, at, module, generic.b, fn(of: RowId) -> bool => self.lang(s, of).0 == names.SIMD_ELEM)
     }
 
     // Whether one of them is a type with `SimdElem`, for which `i64` stands first.
-    pub fn has_elements(self, s: Sources, row: u32) -> bool {
+    pub fn has_elements(self, s: Sources, row: RowId) -> bool {
         let at = self.spot(s, row)
         let (from, count) = s.file(at.which).tree.generics(at.part, at.decl)
         for g in 0..count {
             let generic = s.file(at.which).tree.node(at.part, s.file(at.which).tree.number(at.part, from + g))
-            if generic.kind == NodeKind.Generic && self.is_element(s, at, self.decls.module(self.decls.rows[checked row.to_usize()]), generic) { return true }
+            if generic.kind == NodeKind.Generic && self.is_element(s, at, self.decls.module(self.decls.rows[checked row]), generic) { return true }
         }
-        let owner = self.decls.rows[checked row.to_usize()].owner
-        owner != NONE && self.decls.rows[checked owner.to_usize()].kind != NodeKind.Trait && self.has_elements(s, owner)
+        let owner = self.decls.rows[checked row].owner
+        owner != NO_ROW && self.decls.rows[checked owner].kind != NodeKind.Trait && self.has_elements(s, owner)
     }
 
     // The types for a parameter that is an element of a `Simd`: those with all its bounds. None for another parameter.
     pub fn elements(inout self, s: Sources, param: u32) -> Result[List[u32], Fail] {
         var found = List[u32].new()
         if !self.has_bound(s, param) { return Ok(found) }
-        var rows = List[u32].new()
-        let _ = self.any_bound(s, param, fn[&rows](row: u32) -> bool {
-            rows.push(row)
+        var rows = List[RowId].new()
+        let _ = self.any_bound(s, param, fn[&rows](row: RowId) -> bool {
+            rows.push(move row)
             false
         })
         for elem in ELEMENTS[..] {
@@ -125,22 +129,22 @@ impl Heads {
     // The type of the values for a type parameter, or `NONE` if its arguments are types.
     pub fn type_of_values(inout self, s: Sources, param: types.Item) -> Result[u32, Fail] {
         if param.kind != Kind.Param || param.b == types.SELF { return Ok(NONE) }
-        let at = self.spot(s, param.a)
+        let at = self.spot(s, param.row())
         let id = self.generic(s.file(at.which), at, param.b)
         if id != NONE {
             let generic = s.file(at.which).tree.node(at.part, id)
             if generic.kind != NodeKind.ComptimeGeneric { return Ok(NONE) }
             if generic.b == NONE { return Ok(types.USIZE) }
-            let quiet = Place(row: param.a, module: self.decls.module(self.decls.rows[checked param.a.to_usize()]), part: at.part, is_shown: false, is_form: false)
+            let quiet = Place(row: param.row(), module: self.decls.module(self.decls.rows[checked param.row()]), part: at.part, is_shown: false, is_form: false)
             return self.resolve(s, s.file(at.which), quiet, generic.b)
         }
-        let (written, hidden) = self.own_params(s, param.a)
+        let (written, hidden) = self.own_params(s, param.row())
         if param.b < written + hidden { return Ok(NONE) }
         let (from, count) = s.file(at.which).tree.inside(at.part, at.decl)
         var next = written + hidden
         for p in 0..count {
             if s.file(at.which).tree.node(at.part, s.file(at.which).tree.number(at.part, from + p)).kind != NodeKind.ComptimeParam { continue }
-            if next == param.b { return if p.to_usize() + 1 < self.of(param.a).len() { Ok(self.of(param.a)[checked p.to_usize() + 1]) } else { Err(Fail.Open) } }
+            if next == param.b { return if p.to_usize() + 1 < self.of(param.row()).len() { Ok(self.of(param.row())[checked p.to_usize() + 1]) } else { Err(Fail.Open) } }
             next += 1
         }
         Ok(NONE)
@@ -200,14 +204,14 @@ impl Heads {
 
     // `ERROR` if the first such type is wrong, about which its declaration has an error.
     // The arguments of the first use of a function, or of the type of its impl: for a parameter `at` of its own item.
-    fn first_use(inout self, s: Sources, row: u32, own: u32, at: usize) -> u32 {
+    fn first_use(inout self, s: Sources, row: RowId, own: u32, at: usize) -> u32 {
         for it in self.code.instances.list {
             if it.row != row || self.has_param(it.item) { continue }
             let args = self.pool.list(self.pool.item(it.item))
             return if at < args.len() { args[at] } else { NONE }
         }
-        let owner = self.decls.rows[checked row.to_usize()].owner
-        if owner == NONE || self.pool.item(own).a != owner || self.of(owner).is_empty() { return NONE }
+        let owner = self.decls.rows[checked row].owner
+        if owner == NO_ROW || self.pool.item(own).row() != owner || self.of(owner).is_empty() { return NONE }
         let target = self.pool.item(self.of(owner)[checked 0])
         if target.kind != Kind.Declared { return NONE }
         for i in 0..self.pool.list(target).len() {
@@ -264,12 +268,12 @@ impl Checker {
 
     // Notes a use of a function whose body is checked with its values, also in a body that is wrong.
     pub fn note_use(self, inout h: Heads, s: Sources, callee: u32) {
-        let row = h.pool.item(callee).a
-        if h.decls.module(h.decls.rows[checked row.to_usize()]) != STD && !h.has_param(callee) && (h.has_values(s, row) || h.fn_params(s, row) > 0) { h.code.wanted.push(callee) }
+        let row = h.pool.item(callee).row()
+        if h.decls.module(h.decls.rows[checked row]) != STD && !h.has_param(callee) && (h.has_values(s, row) || h.fn_params(s, row) > 0) { h.code.wanted.push(callee) }
     }
 
     // The arguments of a call for `comptime n: T`, behind those of the tuple `own`. `by` is what stands for the parameters around it.
-    pub fn value_args(inout self, inout h: Heads, s: Sources, f: File, node: tree.Node, name: u32, row: u32, skip: u32, own: u32, by: Subst, from: u32, count: u32) -> Result[u32, Fail] {
+    pub fn value_args(inout self, inout h: Heads, s: Sources, f: File, node: tree.Node, name: u32, row: RowId, skip: u32, own: u32, by: Subst, from: u32, count: u32) -> Result[u32, Fail] {
         if h.value_params(s, row) == 0 { return Ok(own) }
         let at = h.spot(s, row)
         let (first, params) = s.file(at.which).tree.inside(at.part, at.decl)
@@ -301,12 +305,12 @@ impl Checker {
     }
 
     // The body of a function for one use with values. If all its arguments are values, the first use that fails says why.
-    pub fn body_for(inout self, inout h: Heads, s: Sources, row: u32, by: Subst, is_shown: bool) -> Option[hir.Body] {
-        let had = h.code.states[checked row.to_usize()]
+    pub fn body_for(inout self, inout h: Heads, s: Sources, row: RowId, by: Subst, is_shown: bool) -> Option[hir.Body] {
+        let had = h.code.states[checked row]
         let is_first = had == BodyState.Unchecked || had == BodyState.Right
         let made = self.again(&h, s, row, by, is_shown || (is_first && !h.has_type_params(s, row)), had == BodyState.Unchecked && !is_shown)
         if is_first && !h.has_type_params(s, row) {
-            h.code.states[checked row.to_usize()] = if made.is_some() { BodyState.Right } else if self.is_open { BodyState.Open } else { BodyState.Wrong }
+            h.code.states[checked row] = if made.is_some() { BodyState.Right } else if self.is_open { BodyState.Open } else { BodyState.Wrong }
             match made { Some(body) => check.note_facts(&h, body, row), None => {} }
         }
         made
@@ -327,11 +331,11 @@ impl Checker {
     }
 
     // Checks a function for itself.
-    fn check_with_samples(inout self, inout h: Heads, s: Sources, row: u32) {
+    fn check_with_samples(inout self, inout h: Heads, s: Sources, row: RowId) {
         let choices = match self.choices(&h, s, row) {
             Some(choices) => choices,
             None => {
-                h.code.states[checked row.to_usize()] = BodyState.Open
+                h.code.states[checked row] = BodyState.Open
                 return
             }
         }
@@ -345,11 +349,11 @@ impl Checker {
             if found == BodyState.Running { return }
             if found == BodyState.Open || state == BodyState.Right { state = found }
         }
-        h.code.states[checked row.to_usize()] = state
+        h.code.states[checked row] = state
     }
 
     // What each argument of a function can be, and whether the body has to be right with all of that. `None` if one can be nothing.
-    pub fn choices(self, inout h: Heads, s: Sources, row: u32) -> Option[List[(List[u32], bool)]] {
+    pub fn choices(self, inout h: Heads, s: Sources, row: RowId) -> Option[List[(List[u32], bool)]] {
         let own = h.own_item(s, row)
         var choices = List[(List[u32], bool)].new()
         for i in 0..h.pool.list(h.pool.item(own)).len() {
@@ -377,7 +381,7 @@ impl Checker {
     }
 
     // Checks it with one choice for each element of a `Simd`, and all sets of values. `Running` if no such function can be made.
-    fn check_group(inout self, inout h: Heads, s: Sources, row: u32, choices: Slice[(List[u32], bool)], group: usize, sets: usize) -> BodyState {
+    fn check_group(inout self, inout h: Heads, s: Sources, row: RowId, choices: Slice[(List[u32], bool)], group: usize, sets: usize) -> BodyState {
         let (errors, of_heads) = (self.errors.len(), h.errors.len())
         // Those of the first set.
         var first = (List[BodyError].new(), List[HeadError].new())
@@ -393,7 +397,7 @@ impl Checker {
             }
             h.pool.start()
             for arg in args[..].iter().rev() { h.pool.push(arg) }
-            let item = h.pool.end(Kind.FnItem, row)
+            let item = h.pool.end_row(Kind.FnItem, row)
             let by = match instances.of_item(&h, s, item) {
                 Some(of) => of.1,
                 None => return BodyState.Running,
@@ -420,8 +424,8 @@ impl Checker {
 
 // Checks the bodies that no use has checked, behind all uses.
 pub fn check_rest(inout c: Checker, inout h: Heads, s: Sources) {
-    for id in h.decls.files[checked s.std.len()].first..h.decls.rows.len().wrapping_to_u32() {
-        if h.decls.rows[checked id.to_usize()].kind != NodeKind.Fn || h.code.states[checked id.to_usize()] != BodyState.Unchecked || !h.has_values(s, id) { continue }
+    for id in ids.rows(h.decls.first_of_program(s.std.len()), h.decls.end()) {
+        if h.decls.rows[checked id].kind != NodeKind.Fn || h.code.states[checked id] != BodyState.Unchecked || !h.has_values(s, id) { continue }
         if !check.is_checked(&h, s, id) || h.has_attribute(s, id, names.TEST) { continue }
         let at = h.spot(s, id)
         if s.file(at.which).tree.number(at.part, at.decl.b + 3) != NONE { c.check_with_samples(&h, s, id) }

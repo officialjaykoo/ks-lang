@@ -7,6 +7,8 @@
 // The type of a closure is its place in the program, with the arguments for the type parameters around it. What Rust has as a type of
 // its own for each instance is then one of these with other arguments, and the types in it are put in when something asks for them.
 
+use base.ids.NO_ROW
+use base.ids.RowId
 use check.arg_bounds
 use check.heads.Heads
 use check.heads.Sources
@@ -38,7 +40,7 @@ pub comptime let COPIES_WRITER: u32 = 8
 pub type Closures {
     // By row and node.
     ids: Map[u64, u32],
-    pub places: List[(u32, u32)],
+    pub places: List[(RowId, u32)],
     // By type.
     pub infos: Map[u32, ClosureInfo],
 }
@@ -49,8 +51,8 @@ impl Closures {
     }
 
     // The number of the closure at a node of the body of `row`.
-    pub fn id(inout self, row: u32, node: u32) -> u32 {
-        let key = row.to_u64() << 32u64 | node.to_u64()
+    pub fn id(inout self, row: RowId, node: u32) -> u32 {
+        let key = row.with(node)
         match self.ids.get(key) {
             Some(id) => return id,
             None => {}
@@ -64,16 +66,16 @@ impl Closures {
     // Whether it is in the program, and not only in what was there before a change.
     pub fn is_there(self, id: u32) -> bool {
         let (row, node) = self.places[checked id.to_usize()]
-        row != NONE && self.ids.get(row.to_u64() << 32u64 | node.to_u64()).unwrap_or(NONE) == id
+        row != NO_ROW && self.ids.get(row.with(node)).unwrap_or(NONE) == id
     }
 
     // The body of the row is checked again, so its closures are others.
-    pub fn forget(inout self, row: u32) {
+    pub fn forget(inout self, row: RowId) {
         for i in 0..self.places.len() {
             let (of, node) = self.places[i]
             if of != row { continue }
-            let _ = self.ids.remove(row.to_u64() << 32u64 | node.to_u64())
-            self.places[i] = (NONE, node)
+            let _ = self.ids.remove(row.with(node))
+            self.places[i] = (NO_ROW, node)
         }
     }
 
@@ -82,7 +84,7 @@ impl Closures {
         for i in 0..self.places.len() {
             let (row, node) = self.places[i]
             // One of an earlier text may have had the same place.
-            if !self.is_there(i.wrapping_to_u32()) { self.places[i] = (NONE, node) } else { self.places[i] = (rows[checked row.to_usize()], node) }
+            if !self.is_there(i.wrapping_to_u32()) { self.places[i] = (NO_ROW, node) } else { self.places[i] = (RowId(n: rows[checked row.index()]), node) }
         }
         self.ids.clear()
     }
@@ -92,8 +94,8 @@ impl Closures {
     pub fn keep(inout self, is_right: List[bool], marks: List[u8]) {
         for i in 0..self.places.len() {
             let (row, node) = self.places[i]
-            if row == NONE || !is_right[checked row.to_usize()] { continue }
-            let key = row.to_u64() << 32u64 | node.to_u64()
+            if row == NO_ROW || !is_right[checked row.index()] { continue }
+            let key = row.with(node)
             if !self.ids.contains_key(key) { let _ = self.ids.insert(key, i.wrapping_to_u32()) }
         }
         if marks.is_empty() { return }
@@ -107,12 +109,12 @@ impl Closures {
 
 impl Heads {
     // How many parameters of a function take functions.
-    pub fn fn_params(self, s: Sources, row: u32) -> u32 {
+    pub fn fn_params(self, s: Sources, row: RowId) -> u32 {
         match self.facts_of(row) {
             Some(facts) => return facts.fn_params,
             None => {}
         }
-        if self.decls.rows[checked row.to_usize()].kind != NodeKind.Fn { return 0 }
+        if self.decls.rows[checked row].kind != NodeKind.Fn { return 0 }
         let at = self.spot(s, row)
         let (from, count) = s.file(at.which).tree.inside(at.part, at.decl)
         var found = 0u32
@@ -123,47 +125,47 @@ impl Heads {
     // The `FnType` that is written for a type parameter that stands for a function, or `NONE` for all others.
     pub fn callable_of(self, s: Sources, ty: u32) -> u32 {
         let item = self.pool.item(ty)
-        if item.kind != Kind.Param || item.b == types.SELF || self.decls.rows[checked item.a.to_usize()].kind != NodeKind.Fn { return NONE }
-        let (written, hidden) = self.own_params(s, item.a)
+        if item.kind != Kind.Param || item.b == types.SELF || self.decls.rows[checked item.row()].kind != NodeKind.Fn { return NONE }
+        let (written, hidden) = self.own_params(s, item.row())
         if item.b < written + hidden { return NONE }
-        let at = self.spot(s, item.a)
+        let at = self.spot(s, item.row())
         let (from, count) = s.file(at.which).tree.inside(at.part, at.decl)
         var next = written + hidden
         for p in 0..count {
             if !arg_bounds.takes_fn(s.file(at.which), at.part, s.file(at.which).tree.number(at.part, from + p)) { continue }
-            if next == item.b { return if p.to_usize() + 1 < self.of(item.a).len() { self.of(item.a)[checked p.to_usize() + 1] } else { NONE } }
+            if next == item.b { return if p.to_usize() + 1 < self.of(item.row()).len() { self.of(item.row())[checked p.to_usize() + 1] } else { NONE } }
             next += 1
         }
         NONE
     }
 
     // The function `row` as an item, with its own parameters and those around it as arguments.
-    pub fn own_item(inout self, s: Sources, row: u32) -> u32 {
-        let owner = self.decls.rows[checked row.to_usize()].owner
+    pub fn own_item(inout self, s: Sources, row: RowId) -> u32 {
+        let owner = self.decls.rows[checked row].owner
         var args = List[u32].new()
-        if owner != NONE && self.decls.rows[checked owner.to_usize()].kind == NodeKind.Trait {
-            args.push(self.pool.pair(Kind.Param, owner, types.SELF))
-        } else if owner != NONE {
-            for i in 0..self.own_params(s, owner).0 { args.push(self.pool.pair(Kind.Param, owner, i)) }
+        if owner != NO_ROW && self.decls.rows[checked owner].kind == NodeKind.Trait {
+            args.push(self.pool.param(owner, types.SELF))
+        } else if owner != NO_ROW {
+            for i in 0..self.own_params(s, owner).0 { args.push(self.pool.param(owner, i)) }
         }
         let (written, hidden) = self.own_params(s, row)
-        for i in 0..written + hidden + self.value_params(s, row) + self.fn_params(s, row) { args.push(self.pool.pair(Kind.Param, row, i)) }
+        for i in 0..written + hidden + self.value_params(s, row) + self.fn_params(s, row) { args.push(self.pool.param(row, i)) }
         self.pool.start()
         for arg in args { self.pool.push(arg) }
-        self.pool.end(Kind.FnItem, row)
+        self.pool.end_row(Kind.FnItem, row)
     }
 
     // What stands for the parameters in the function of such an item, as it is written.
     pub fn by_item(inout self, s: Sources, id: u32) -> Subst {
         let item = self.pool.item(id)
-        let row = self.decls.rows[checked item.a.to_usize()]
+        let row = self.decls.rows[checked item.row()]
         let module = self.decls.module(row)
-        if row.owner == NONE { return Subst(module: module, row: item.a, of: id, of_trait: NONE, this: NONE, imp: NONE, method: NONE, other: NONE, own: NONE) }
-        let is_trait = self.decls.rows[checked row.owner.to_usize()].kind == NodeKind.Trait
+        if row.owner == NO_ROW { return Subst(module: module, row: item.row(), of: id, of_trait: NO_ROW, this: NONE, imp: NO_ROW, method: NO_ROW, other: NONE, own: NONE) }
+        let is_trait = self.decls.rows[checked row.owner].kind == NodeKind.Trait
         let own = self.args_from(id, if is_trait { 1 } else { self.own_params(s, row.owner).0.to_usize() })
-        let method = if own == NONE { NONE } else { item.a }
-        if !is_trait { return Subst(module: module, row: row.owner, of: id, of_trait: NONE, this: NONE, imp: NONE, method: method, other: NONE, own: own) }
-        Subst(module: module, row: row.owner, of: id, of_trait: row.owner, this: self.pool.list(item)[checked 0], imp: NONE, method: method, other: NONE, own: own)
+        let method = if own == NONE { NO_ROW } else { item.row() }
+        if !is_trait { return Subst(module: module, row: row.owner, of: id, of_trait: NO_ROW, this: NONE, imp: NO_ROW, method: method, other: NONE, own: own) }
+        Subst(module: module, row: row.owner, of: id, of_trait: row.owner, this: self.pool.list(item)[checked 0], imp: NO_ROW, method: method, other: NONE, own: own)
     }
 
     // The arguments of an item from `first` on, as a tuple, or `NONE` if there are none.
@@ -184,11 +186,11 @@ impl Heads {
         let item = self.pool.item(ty)
         let row = self.closures.places[checked item.a.to_usize()].0
         // One of a text before a change.
-        if row == NONE { return None }
+        if row == NO_ROW { return None }
         let own = self.own_item(s, row)
         let generic = self.with_args_of(Kind.Closure, item.a, own)
         let of = self.closures.infos.get(generic)?.clone()
-        let by = self.by_item(s, self.with_args_of(Kind.FnItem, row, ty))
+        let by = self.by_item(s, self.with_args_of(Kind.FnItem, row.n, ty))
         let made = ClosureInfo(sig: self.put(s, of.sig, by).ok()?, taken: self.put(s, of.taken, by).ok()?, borrowed: self.put(s, of.borrowed, by).ok()?, flags: of.flags)
         let _ = self.closures.infos.insert(ty, made.clone())
         Some(made)
@@ -213,7 +215,7 @@ impl Heads {
             },
             Kind.FnItem => {
                 self.pool.start()
-                for i in 0..self.of(item.a).len() { self.pool.push(self.of(item.a)[checked i]) }
+                for i in 0..self.of(item.row()).len() { self.pool.push(self.of(item.row())[checked i]) }
                 self.pool.end(Kind.FnType, 0)
             }
             Kind.Param => {
@@ -239,8 +241,8 @@ impl Heads {
                 None => false,
             }
         }
-        if item.kind != Kind.FnItem || self.decls.rows[checked item.a.to_usize()].kind != NodeKind.Fn { return false }
-        let at = self.spot(s, item.a)
+        if item.kind != Kind.FnItem || self.decls.rows[checked item.row()].kind != NodeKind.Fn { return false }
+        let at = self.spot(s, item.row())
         let (from, count) = s.file(at.which).tree.inside(at.part, at.decl)
         for p in 0..count { if s.file(at.which).tree.node(at.part, s.file(at.which).tree.number(at.part, from + p)).kind == NodeKind.InoutParam { return true } }
         false

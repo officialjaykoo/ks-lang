@@ -139,7 +139,7 @@ impl Checker {
         let ty = self.body.locals[checked local.to_usize()].ty
         if exprs.is_number(ty) || ty == types.BOOL { return Ok(local) }
         let item = h.pool.item(ty)
-        if item.kind != Kind.Tuple && !types.is_param(item.kind) && (item.kind != Kind.Declared || h.decls.rows[checked item.a.to_usize()].kind != NodeKind.Type) { return Ok(NONE) }
+        if item.kind != Kind.Tuple && !types.is_param(item.kind) && (item.kind != Kind.Declared || h.decls.rows[checked item.row()].kind != NodeKind.Type) { return Ok(NONE) }
         Ok(if self.needs_drop(&h, s, ty)? { NONE } else { local })
     }
 
@@ -185,7 +185,7 @@ impl Checker {
             let of = h.decls.std_item(if at < 9 { names.ADD + at.wrapping_to_u32() - 1 } else { names.SHL + at.wrapping_to_u32() - 9 })
             var e = BodyError.new(Wrong.NoCompound, node.first, node.last)
             e.ty = ty
-            e.name = h.decls.rows[checked of.to_usize()].name
+            e.name = h.decls.rows[checked of].name
             return Err(self.fail(e))
         }
         self.waiting.push(self.add(ASSIGNS[checked at], place, value, types.UNIT, node))

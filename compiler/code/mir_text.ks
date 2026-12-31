@@ -1,5 +1,6 @@
 // `ksc check --emit-mir`: the finished MIR of all functions, for people.
 
+use base.ids.NO_ROW
 use base.names
 use check.types
 use code.whole.Whole
@@ -24,7 +25,7 @@ pub fn text(w: Whole) -> String {
 }
 
 fn push_ty(w: Whole, ty: u32, inout to: String) {
-    w.p.checked_program.heads.push_type(ty, NONE, w.s, w.all, &to)
+    w.p.checked_program.heads.push_type(ty, NO_ROW, w.s, w.all, &to)
 }
 
 // Between the two values of an operation, or nothing.
@@ -63,7 +64,7 @@ fn cast_word(op: Op) -> Str {
 impl Writer {
     fn push_unit(self, w: Whole, inout to: String) {
         let head = w.head(self.unit)
-        if head.row != NONE && w.p.checked_program.heads.has_attribute(w.s, head.row, names.FAST_MATH) { to.push_str("@fast_math\n") }
+        if head.row != NO_ROW && w.p.checked_program.heads.has_attribute(w.s, head.row, names.FAST_MATH) { to.push_str("@fast_math\n") }
         if head.is_cold { to.push_str("@cold\n") }
         to.write_format(f"fn {w.shown_name(self.unit)}(")
         for i in 0..self.u.params {
@@ -186,7 +187,7 @@ impl Writer {
     fn push_function(self, w: Whole, number: u32, inout to: String) {
         let item = w.lists(self.unit).function(self.u, number)
         let unit = w.middle.summaries.unit_of(item)
-        if unit != NONE { to.push_str(w.shown_name(unit).as_str()) } else if item & form.INNER == 0 { to.write_format(f"extern {w.all.name(w.p.checked_program.heads.decls.rows[checked w.item(item).a.to_usize()].name)}") } else { to.push_str("<fn>") }
+        if unit != NONE { to.push_str(w.shown_name(unit).as_str()) } else if item & form.INNER == 0 { to.write_format(f"extern {w.all.name(w.p.checked_program.heads.decls.rows[checked w.item(item).row()].name)}") } else { to.push_str("<fn>") }
     }
 
     fn push_ins(self, w: Whole, ins: Ins, inout to: String) {

@@ -51,7 +51,7 @@ impl Checker {
         // A method of the program with this name comes first.
         let is_method = match lookup.find(h, s, self.module, from, name)? {
             Found.Nothing => false,
-            Found.One(method) => h.decls.module(h.decls.rows[checked method.row.to_usize()]) != STD || from == types.BOOL,
+            Found.One(method) => h.decls.module(h.decls.rows[checked method.row]) != STD || from == types.BOOL,
             Found.Several(_) => true,
         }
         if is_method { return self.on_value(&h, s, f, c, made, before, want) }

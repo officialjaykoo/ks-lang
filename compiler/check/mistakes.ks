@@ -1,5 +1,7 @@
 // What is wrong in a body: a kind with places, names and types. `reports.ks` makes the text at the end.
 
+use base.ids.NO_ROW
+use base.ids.RowId
 use base.names
 use check.types
 use parse.tree.NONE
@@ -383,7 +385,7 @@ pub comptime let ARGUMENT: u32 = 2
 pub type BodyError {
     pub kind: Wrong,
     // The function, and the first and last token of the place, counted from its part.
-    pub row: u32,
+    pub row: RowId,
     pub first: u32,
     pub last: u32,
     pub name: u32,
@@ -407,7 +409,7 @@ pub type BodyError {
 impl BodyError {
     pub fn new(kind: Wrong, first: u32, last: u32) -> BodyError {
         BodyError(
-            kind: kind, row: NONE, first: first, last: last, name: names.NO_NAME, other: names.NO_NAME, ty: types.ERROR, ty2: types.ERROR, number: 0,
+            kind: kind, row: NO_ROW, first: first, last: last, name: names.NO_NAME, other: names.NO_NAME, ty: types.ERROR, ty2: types.ERROR, number: 0,
             node: NONE, range_of: types.ERROR, is_mutable: false, from: first, to: last, is_of_instance: false,
         )
     }

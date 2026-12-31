@@ -5,6 +5,8 @@
 // In a program with other errors, only functions count that reach none of them, as nothing is known about what those do.
 
 use base.errors.Report
+use base.ids.ModuleId
+use base.ids.RowId
 use base.names.Names
 use check.BodyState
 use check.heads
@@ -18,9 +20,9 @@ use parse.tree.NONE
 use prove.unproven
 use prove.unproven.Missing
 
-pub fn module_of(p: Program, body: u32) -> u32 {
+pub fn module_of(p: Program, body: u32) -> ModuleId {
     let row = p.checked_program.bodies.bodies[checked body.to_usize()].row
-    p.checked_program.heads.decls.module(p.checked_program.heads.decls.rows[checked row.to_usize()])
+    p.checked_program.heads.decls.module(p.checked_program.heads.decls.rows[checked row])
 }
 
 // Whether all types are known. Without that nothing is lowered.
@@ -60,19 +62,19 @@ pub fn in_rest(p: Program, s: Sources, all: Names, made: Made, summaries: Summar
     // The functions of the program with an error in them, or in a closure or loop of them.
     var wrong = List[bool].filled(p.checked_program.heads.decls.rows.len(), false)
     for (row, state) in p.checked_program.bodies.states.iter().enumerate() { if state == BodyState.Wrong || state == BodyState.Open { wrong.set(checked row, true) } }
-    for of in p.checked_program.bodies.instances.list { if of.number == NONE { wrong.set(checked of.row.to_usize(), true) } }
-    for of in made.open { wrong.set(checked p.checked_program.bodies.bodies[checked of.work.body.to_usize()].row.to_usize(), true) }
-    for (i, u) in made.units.iter().enumerate() { if unknown[checked i] && u.body != NONE { wrong.set(checked p.checked_program.bodies.bodies[checked u.body.to_usize()].row.to_usize(), true) } }
-    var rows = List[u32].new()
-    for of in found { if !unknown[checked of.unit.to_usize()] && !rows.iter().any(fn(row) => row == of.row) { rows.push(of.row) } }
+    for of in p.checked_program.bodies.instances.list { if of.number == NONE { wrong.set(checked of.row.index(), true) } }
+    for of in made.open { wrong.set(checked p.checked_program.bodies.bodies[checked of.work.body.to_usize()].row.index(), true) }
+    for (i, u) in made.units.iter().enumerate() { if unknown[checked i] && u.body != NONE { wrong.set(checked p.checked_program.bodies.bodies[checked u.body.to_usize()].row.index(), true) } }
+    var rows = List[RowId].new()
+    for of in found { if !unknown[checked of.unit.to_usize()] && !rows.iter().any(fn(row) => row == of.row) { rows.push(of.row.clone()) } }
     for row in rows {
-        if wrong[checked row.to_usize()] { continue }
-        let module = (p.checked_program.heads.decls.module(p.checked_program.heads.decls.rows[checked row.to_usize()]) - 1).to_usize()
+        if wrong[checked row.index()] { continue }
+        let module = p.checked_program.heads.decls.module(p.checked_program.heads.decls.rows[checked row]).place()
         let span = p.checked_program.heads.span(s, row, NONE, all)
-        if others.iter().any(fn(e) => e.0 == module && span.start <= e.1.span.start && e.1.span.end <= span.end) { wrong.set(checked row.to_usize(), true) }
+        if others.iter().any(fn(e) => e.0 == module && span.start <= e.1.span.start && e.1.span.end <= span.end) { wrong.set(checked row.index(), true) }
     }
     var merged = others
-    for of in unproven.reports_of(found, fn(of) => !unknown[checked of.unit.to_usize()] && !wrong[checked of.row.to_usize()]).into_iter() { merged.push(move of) }
+    for of in unproven.reports_of(found, fn(of) => !unknown[checked of.unit.to_usize()] && !wrong[checked of.row.index()]).into_iter() { merged.push(move of) }
     // Sorting is stable, so of two at one place the other one stays.
     merged.sort_by_key(fn(r) => (r.0, r.1.span.start, r.1.span.end))
     var kept = List[(usize, Report)].with_capacity(merged.len())

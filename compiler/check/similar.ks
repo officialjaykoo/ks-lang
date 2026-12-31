@@ -1,6 +1,9 @@
 // What the program may have meant by the name of a method that a type does not have.
 
 use base.errors
+use base.ids.ModuleId
+use base.ids.NO_ROW
+use base.ids.RowId
 use base.names
 use base.names.Names
 use check.decls
@@ -185,17 +188,17 @@ pub fn push_hint(name: Str, on: Str, inout known: List[String], inout hint: Stri
 
 // The names of what `module` can call on a value whose type has this head, or, without `on_value`, on the type.
 // A type parameter `ty` has no head, but bounds.
-fn push_names(h: Heads, s: Sources, module: u32, head: u32, ty: u32, on_value: bool, all: Names, inout known: List[String]) {
-    for id in 0..h.decls.rows.len().wrapping_to_u32() {
-        let row = h.decls.rows[checked id.to_usize()]
-        if row.kind != NodeKind.Fn || row.owner == NONE { continue }
+fn push_names(h: Heads, s: Sources, module: ModuleId, head: u32, ty: u32, on_value: bool, all: Names, inout known: List[String]) {
+    for id in h.decls.rows.ids() {
+        let row = h.decls.rows[checked id]
+        if row.kind != NodeKind.Fn || row.owner == NO_ROW { continue }
         let name = all.name(row.name)
         if name.starts_with("__") { continue }
-        let owner = h.decls.rows[checked row.owner.to_usize()]
+        let owner = h.decls.rows[checked row.owner]
         if owner.kind == NodeKind.Trait {
             if head == NONE {
-                if !h.any_bound(s, ty, fn(bound: u32) -> bool => bound == row.owner) { continue }
-            } else if h.impls.of_trait(row.owner, head) == NONE && !impls.is_of_tuples(h.std_trait(row.owner), head) {
+                if !h.any_bound(s, ty, fn(bound: RowId) -> bool => bound == row.owner) { continue }
+            } else if h.impls.of_trait(row.owner, head) == NO_ROW && !impls.is_of_tuples(h.std_trait(row.owner), head) {
                 continue
             }
             if head != NONE && h.decls.distance(module, h.decls.module(owner)) == decls.FAR { continue }
@@ -212,7 +215,7 @@ fn push_names(h: Heads, s: Sources, module: u32, head: u32, ty: u32, on_value: b
 
 pub fn push_head(h: Heads, head: u32, all: Names, inout text: String) {
     if impls.is_row(head) {
-        text.push_str(all.name(h.decls.rows[checked head.to_usize()].name))
+        text.push_str(all.name(h.decls.rows[checked impls.row_of(head)].name))
     } else if head == impls.SLICE {
         text.push_str("Slice")
     } else if head == impls.SLICE_MUT {
@@ -233,7 +236,7 @@ pub fn head_of(h: Heads, ty: u32) -> u32 {
 }
 
 // For `x.name()`, where `x` has the type `ty`, written `on`. `is_iter` is whether it is an iterator.
-pub fn push_method_hint(h: Heads, s: Sources, module: u32, ty: u32, on: Str, name: Str, is_iter: bool, all: Names, inout hint: String) {
+pub fn push_method_hint(h: Heads, s: Sources, module: ModuleId, ty: u32, on: Str, name: Str, is_iter: bool, all: Names, inout hint: String) {
     let head = head_of(h, ty)
     if ty == types.UNIT && (name == "wait" || name == "cancel" || name == "is_done") {
         hint.push_str("only a task with a result has a `Task`: let the closure that `g.start` gets return a value")
@@ -243,8 +246,8 @@ pub fn push_method_hint(h: Heads, s: Sources, module: u32, ty: u32, on: Str, nam
         hint.push_str("check the name, receiver type, or `use` imports")
         return
     }
-    if (name == "get" || name == "set" || name == "read_with" || name == "with_mut") && impls.is_row(head) && h.decls.module(h.decls.rows[checked head.to_usize()]) == STD {
-        let of = all.name(h.decls.rows[checked head.to_usize()].name)
+    if (name == "get" || name == "set" || name == "read_with" || name == "with_mut") && impls.is_row(head) && h.decls.module(h.decls.rows[checked impls.row_of(head)]) == STD {
+        let of = all.name(h.decls.rows[checked impls.row_of(head)].name)
         if of == "RwLockReadGuard" { hint.push_str("a read guard's value is the place `g.value()`") }
         if of == "MutexGuard" || of == "RwLockWriteGuard" { hint.push_str("a guard's value is a place: read `g.value()`, write `g.value_mut() = v`, change it in place with `g.value_mut().push(v)`") }
         if !hint.is_empty() { return }
@@ -269,7 +272,7 @@ pub fn push_method_hint(h: Heads, s: Sources, module: u32, ty: u32, on: Str, nam
 }
 
 // For `Type.name()`.
-pub fn push_function_hint(h: Heads, s: Sources, module: u32, head: u32, name: Str, all: Names, inout hint: String) {
+pub fn push_function_hint(h: Heads, s: Sources, module: ModuleId, head: u32, name: Str, all: Names, inout hint: String) {
     var known = List[String].new()
     push_names(h, s, module, head, NONE, true, all, &known)
     if is_known(known[..], name) {
@@ -278,8 +281,8 @@ pub fn push_function_hint(h: Heads, s: Sources, module: u32, head: u32, name: St
     }
     known.clear()
     push_names(h, s, module, head, NONE, false, all, &known)
-    if impls.is_row(head) && h.decls.rows[checked head.to_usize()].kind == NodeKind.Enum {
-        let at = h.spot(s, head)
+    if impls.is_row(head) && h.decls.rows[checked impls.row_of(head)].kind == NodeKind.Enum {
+        let at = h.spot(s, impls.row_of(head))
         let (from, count) = s.file(at.which).tree.inside(at.part, at.decl)
         for v in 0..count { known.push(all.name(s.file(at.which).tree.node(at.part, s.file(at.which).tree.number(at.part, from + v)).a).to_string()) }
     }
@@ -289,28 +292,28 @@ pub fn push_function_hint(h: Heads, s: Sources, module: u32, head: u32, name: St
 }
 
 // The names of the traits that have a method for the type: those of the package, else of those that it needs, else of std.
-pub fn traits_with(h: Heads, s: Sources, module: u32, ty: u32, name: u32, all: Names) -> List[String] {
+pub fn traits_with(h: Heads, s: Sources, module: ModuleId, ty: u32, name: u32, all: Names) -> List[String] {
     let is_param = h.pool.item(ty).kind == Kind.Param || h.pool.item(ty).kind == Kind.Member
     let head = if is_param { NONE } else { head_of(h, ty) }
-    var (rows, nearest) = (List[u32].new(), decls.FAR)
+    var (rows, nearest) = (List[RowId].new(), decls.FAR)
     var link = h.impls.first_of_traits(name)
     while link != NONE {
-        let row = h.decls.rows[checked h.impls.row(link).to_usize()]
+        let row = h.decls.rows[checked h.impls.row(link)]
         link = h.impls.next(link)
-        let owner = h.decls.rows[checked row.owner.to_usize()]
+        let owner = h.decls.rows[checked row.owner]
         var distance = h.decls.distance(module, h.decls.module(owner))
         if is_param && module != STD && distance == decls.FAR { distance = decls.NEEDED }
         if row.kind != NodeKind.Fn || (distance == decls.OF_STD && owner.flags & decls.PUB == 0) || distance == decls.FAR || distance > nearest { continue }
         if is_param {
             if !h.any_bound(s, ty, fn(bound) => bound == row.owner) { continue }
-        } else if h.impls.of_trait(row.owner, head) == NONE && !impls.is_of_tuples(h.std_trait(row.owner), head) { continue }
+        } else if h.impls.of_trait(row.owner, head) == NO_ROW && !impls.is_of_tuples(h.std_trait(row.owner), head) { continue }
         if distance < nearest { rows.clear() }
         nearest = distance
-        rows.push(row.owner)
+        rows.push(row.owner.clone())
     }
     // By module and name.
-    var found = List[(u32, String)].with_capacity(rows.len())
-    for id in rows { found.push((h.decls.module(h.decls.rows[checked id.to_usize()]), all.name(h.decls.rows[checked id.to_usize()].name).to_string())) }
+    var found = List[(ModuleId, String)].with_capacity(rows.len())
+    for id in rows { found.push((h.decls.module(h.decls.rows[checked id]), all.name(h.decls.rows[checked id].name).to_string())) }
     found.sort()
     var traits = List[String].new()
     for (_, of) in found.into_iter() { traits.push(move of) }

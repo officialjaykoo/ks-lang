@@ -1,5 +1,8 @@
 // Types as errors show them.
 
+use base.ids.NO_ROW
+use base.ids.ROOT
+use base.ids.RowId
 use base.names
 use base.names.Names
 use check.abilities.is_value
@@ -16,7 +19,7 @@ use parse.tree.NONE
 impl Heads {
     // The type as errors show it. `from` is `NONE`, or the method whose signature has to be another one: then it is as it can
     // be written there.
-    pub fn push_type(self, ty: u32, from: u32, s: Sources, all: Names, inout buf: String) {
+    pub fn push_type(self, ty: u32, from: RowId, s: Sources, all: Names, inout buf: String) {
         let item = self.pool.item(ty)
         match item.kind {
             Kind.Fixed => {
@@ -76,10 +79,10 @@ impl Heads {
                 buf.push(']')
             }
             Kind.Declared => {
-                let row = self.decls.rows[checked item.a.to_usize()]
+                let row = self.decls.rows[checked item.row()]
                 let module = self.decls.module(row)
-                let is_far = if from == NONE { module > 1 } else { module != STD && !self.can_write(s, item.a, from) }
-                if is_far { buf.write_format(f"{s.program.modules[checked module.to_usize() - 1].name}.") }
+                let is_far = if from == NO_ROW { module > ROOT } else { module != STD && !self.can_write(s, item.row(), from) }
+                if is_far { buf.write_format(f"{s.module(module).name}.") }
                 buf.push_str(all.name(row.name))
                 let args = self.pool.list(item)
                 if args.len() > 0 {
@@ -126,17 +129,17 @@ impl Heads {
     // The name of a type parameter: `Io` for that behind `io: Io`.
     pub fn param_name(self, s: Sources, item: types.Item) -> u32 {
         if item.b == types.SELF { return names.SELF_TYPE }
-        let at = self.spot(s, item.a)
+        let at = self.spot(s, item.row())
         let id = self.generic(s.file(at.which), at, item.b)
         if id == NONE { names.IO } else { s.file(at.which).tree.node(at.part, id).a }
     }
 
     // Whether the name of a type alone means it in the module of the method `from`.
-    pub fn can_write(self, s: Sources, row: u32, from: u32) -> bool {
-        let of = self.decls.rows[checked from.to_usize()]
-        let name = self.decls.rows[checked row.to_usize()].name
+    pub fn can_write(self, s: Sources, row: RowId, from: RowId) -> bool {
+        let of = self.decls.rows[checked from]
+        let name = self.decls.rows[checked row].name
         for id in [from, of.owner][..] {
-            if id == NONE { continue }
+            if id == NO_ROW { continue }
             let at = self.spot(s, id)
             let (generics, count) = s.file(at.which).tree.generics(at.part, at.decl)
             for g in 0..count { if s.file(at.which).tree.node(at.part, s.file(at.which).tree.number(at.part, generics + g)).a == name { return false } }
@@ -145,7 +148,7 @@ impl Heads {
     }
 
     // The same for all in a type.
-    pub fn can_write_type(self, s: Sources, ty: u32, from: u32) -> bool {
+    pub fn can_write_type(self, s: Sources, ty: u32, from: RowId) -> bool {
         let item = self.pool.item(ty)
         match item.kind {
             Kind.Fixed => true,
@@ -163,14 +166,14 @@ impl Heads {
             Kind.Mask => self.can_write_type(s, item.a, from) && self.can_write_type(s, item.b, from),
             _ => {
                 if is_value(item.kind) { return false }
-                if item.kind == Kind.Declared && !self.can_write(s, item.a, from) { return false }
+                if item.kind == Kind.Declared && !self.can_write(s, item.row(), from) { return false }
                 for part in self.pool.list(item) { if !self.can_write_type(s, part, from) { return false } }
                 true
             }
         }
     }
 
-    fn push_parts(self, list: Slice[u32], from: u32, s: Sources, all: Names, inout buf: String) {
+    fn push_parts(self, list: Slice[u32], from: RowId, s: Sources, all: Names, inout buf: String) {
         if list.is_empty() { buf.push('_') }
         for part in list {
             buf.push('_')
@@ -178,14 +181,14 @@ impl Heads {
         }
     }
 
-    fn push_types(self, list: Slice[u32], from: u32, s: Sources, all: Names, inout buf: String) {
+    fn push_types(self, list: Slice[u32], from: RowId, s: Sources, all: Names, inout buf: String) {
         for (i, ty) in list.iter().enumerate() {
             if i > 0 { buf.push_str(", ") }
             self.push_type(ty, from, s, all, &buf)
         }
     }
 
-    fn push_built_in(self, name: Str, item: types.Item, from: u32, s: Sources, all: Names, inout buf: String) {
+    fn push_built_in(self, name: Str, item: types.Item, from: RowId, s: Sources, all: Names, inout buf: String) {
         buf.push_str(name)
         buf.push('[')
         self.push_type(item.a, from, s, all, &buf)
@@ -196,7 +199,7 @@ impl Heads {
         buf.push(']')
     }
 
-    fn push_function(self, head: Str, item: types.Item, from: u32, s: Sources, all: Names, inout buf: String) {
+    fn push_function(self, head: Str, item: types.Item, from: RowId, s: Sources, all: Names, inout buf: String) {
         let list = self.pool.list(item)
         buf.push_str(head)
         self.push_types(list[checked 1..], from, s, all, &buf)

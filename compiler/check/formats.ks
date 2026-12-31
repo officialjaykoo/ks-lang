@@ -5,6 +5,7 @@
 // to is found once, before the pieces. A type parameter has no calls of its own in a line that is printed, as those depend on the
 // type: an instance of such a body is always checked again (`Question.Prints`).
 
+use base.ids.NO_ROW
 use base.names
 use check.bounds
 use check.calls.Mark
@@ -114,7 +115,7 @@ impl Checker {
         if c.count == 1 { value = self.node(f, self.given(f, f.tree.number(self.part, c.from)).value) }
         if (is_write || prints) && value.kind == NodeKind.Str { self.check_no_placeholder(&h, s, f, value)? }
         let node = self.node(f, c.id)
-        if is_write && item.kind == Kind.Declared && item.a == self.std.string {
+        if is_write && item.kind == Kind.Declared && item.row() == self.std.string {
             if c.count != 1 { return Err(self.wrong_count(Wrong.FormatCount, node, c.name, 1, c.count)) }
             if value.kind != NodeKind.FStr { return Err(self.wrong(Wrong.FormatArg, self.node(f, f.tree.number(self.part, c.from)))) }
             self.back_to(before)
@@ -200,7 +201,7 @@ impl Checker {
 
     fn string_type(self, inout h: Heads) -> u32 {
         h.pool.start()
-        h.pool.end(Kind.Declared, self.std.string)
+        h.pool.end_row(Kind.Declared, self.std.string)
     }
 
     fn int_node(inout self, inout h: Heads, ty: u32, value: u128, at: tree.Node) -> u32 {
@@ -219,22 +220,22 @@ impl Checker {
 
     // A call of a function or method of `String`, whose type is `of`.
     fn string_call(inout self, inout h: Heads, name: u32, of: u32, args: Slice[u32], ty: u32, at: tree.Node) -> Result[u32, Fail] {
-        let row = lookup.own(h, STD, self.std.string, name)
-        if row == NONE { return Err(Fail.Open) }
+        let row = lookup.own(h, STD, self.std.string.n, name)
+        if row == NO_ROW { return Err(Fail.Open) }
         let base = self.waiting.len()
         for arg in args { self.waiting.push(arg) }
         let start = self.end_list(base)
-        let callee = method_item(&h, Method(row: row, of: NONE, imp: h.decls.rows[checked row.to_usize()].owner, own: NONE), of, name)
+        let callee = method_item(&h, Method(row: row, of: NO_ROW, imp: h.decls.rows[checked row].owner, own: NONE), of, name)
         Ok(self.add(Op.Call, callee, start, ty, at))
     }
 
     // A call of a function of std that programs cannot use, as a statement that waits.
     fn push_own_call(inout self, inout h: Heads, name: u32, type_args: Slice[u32], args: Slice[u32], at: tree.Node) -> Result[(), Fail] {
         let row = h.decls.std_own(name)
-        if row == NONE { return Err(Fail.Open) }
+        if row == NO_ROW { return Err(Fail.Open) }
         h.pool.start()
         for arg in type_args { h.pool.push(arg) }
-        let callee = h.pool.end(Kind.FnItem, row)
+        let callee = h.pool.end_row(Kind.FnItem, row)
         let base = self.waiting.len()
         for arg in args { self.waiting.push(arg) }
         let start = self.end_list(base)
@@ -271,7 +272,7 @@ impl Checker {
             }
             let value = self.expr(&h, s, f, piece.a, NONE)?
             let at = tree.Node(kind: NodeKind.FStrValue, first: tree.PIECE | id, last: tree.PIECE | id, a: 0, b: 0)
-            self.write_value(&h, s, f, buf, value, self.format_of(f, piece), at)?
+            self.write_value(&h, s, f, buf, piece.a, value, self.format_of(f, piece), at)?
         }
         Ok(())
     }
@@ -283,7 +284,7 @@ impl Checker {
         Ok(())
     }
 
-    fn write_value(inout self, inout h: Heads, s: Sources, f: File, buf: u32, value: u32, format: Format, at: tree.Node) -> Result[(), Fail] {
+    fn write_value(inout self, inout h: Heads, s: Sources, f: File, buf: u32, id: u32, value: u32, format: Format, at: tree.Node) -> Result[(), Fail] {
         let ty = self.ty(value)
         let has_width = format.flags & tree.HAS_WIDTH != 0
         var start = NONE
@@ -303,7 +304,7 @@ impl Checker {
             let args = [self.cast_to(Op.Cast, value, types.F64, at), self.int_node(&h, types.I32, format.precision.to_u128(), at), self.inout_of(buf)]
             self.push_own_call(&h, names.FMT_F64, [NONE][checked ..0], args[..], at)?
         } else {
-            self.show(&h, s, f, buf, value, format.flags & tree.DEBUG != 0, at)?
+            self.show(&h, s, f, buf, id, value, format.flags & tree.DEBUG != 0, at)?
         }
         if !has_width { return Ok(()) }
         let from = self.add(Op.Local, start, 0, types.USIZE, at)
@@ -373,8 +374,8 @@ impl Checker {
         self.add(Op.Deref, value, 0, item.a, tree.Node(kind: NodeKind.Name, first: node.first, last: node.last, a: 0, b: 0))
     }
 
-    // Writes a value to `buf` as its type says it, and a tuple part by part.
-    fn show(inout self, inout h: Heads, s: Sources, f: File, buf: u32, written: u32, is_debug: bool, at: tree.Node) -> Result[(), Fail] {
+    // Writes a value to `buf` as its type says it, and a tuple part by part. `id` is its node in the source.
+    fn show(inout self, inout h: Heads, s: Sources, f: File, buf: u32, id: u32, written: u32, is_debug: bool, at: tree.Node) -> Result[(), Fail] {
         let value = self.lent_value(h, written)
         let ty = self.ty(value)
         let item = h.pool.item(ty)
@@ -385,7 +386,7 @@ impl Checker {
             for i in 0..count {
                 if i > 0 { self.push_text_to(&h, buf, ", ", at)? }
                 let of = h.pool.list(item)[checked i]
-                self.show(&h, s, f, buf, self.add(Op.Field, place, i.wrapping_to_u32(), of, at), is_debug, at)?
+                self.show(&h, s, f, buf, id, self.add(Op.Field, place, i.wrapping_to_u32(), of, at), is_debug, at)?
             }
             if count == 1 { self.push_text_to(&h, buf, ",", at)? }
             return self.push_text_to(&h, buf, ")", at)
@@ -393,7 +394,7 @@ impl Checker {
         if types.is_param(item.kind) { h.ask_later(Question.Shows, ty) }
         let of = if is_debug { names.DEBUG } else { names.SHOW }
         let args = [value, self.inout_of(buf)]
-        let made = self.trait_call(&h, s, self.body.row, h.decls.std_item(of), if is_debug { names.DEBUG_METHOD } else { names.SHOW_METHOD }, ty, args[..], at)?
+        let made = self.trait_call(&h, s, id, h.decls.std_item(of), if is_debug { names.DEBUG_METHOD } else { names.SHOW_METHOD }, ty, args[..], at)?
         if made == NONE { return Err(self.no_format(Wrong.NoFormat, ty, of, at)) }
         self.waiting.push(made)
         Ok(())
@@ -425,10 +426,10 @@ impl Checker {
         let base = self.waiting.len()
         let io = if self.is_place(made) { self.settled(made, has_value(f, self.part, parts))? } else { self.kept_as(made, hir.IS_VAR, self.at_of(made)) }
         let row = h.decls.std_own(names.LINE_NEW)
-        if row == NONE || h.ask(s, row) != heads.State.Right { return Err(Fail.Open) }
+        if row == NO_ROW || h.ask(s, row) != heads.State.Right { return Err(Fail.Open) }
         let of = h.of(row)[checked 0]
         h.pool.start()
-        let callee = h.pool.end(Kind.FnItem, row)
+        let callee = h.pool.end_row(Kind.FnItem, row)
         let args = self.waiting.len()
         self.waiting.push(self.is_true(c.name == names.EPRINT || c.name == names.EPRINTLN, node))
         let start = self.end_list(args)
@@ -494,7 +495,7 @@ impl Checker {
             }
             return self.print_text(&h, to, if count == 1 { ",)" } else { ")" }, at)
         }
-        let is_string = item.kind == Kind.Declared && item.a == self.std.string
+        let is_string = item.kind == Kind.Declared && item.row() == self.std.string
         if types.is_param(item.kind) {
             // Each use of the function is checked with its own type.
             h.ask_later(Question.Prints, ty)
@@ -535,7 +536,7 @@ impl Checker {
         let base = self.waiting.len()
         let value = if self.is_place(made) { self.settled(made, true)? } else { self.kept_as(made, hir.IS_VAR, self.at_of(made)) }
         let to = self.settled(buf, false)?
-        self.show(&h, s, f, to, value, c.name == names.DEBUG_METHOD, node)?
+        self.show(&h, s, f, to, c.id, value, c.name == names.DEBUG_METHOD, node)?
         Ok(self.end_block(base, NONE, types.UNIT, node))
     }
 
@@ -584,8 +585,8 @@ impl Checker {
         for name in used {
             if name.to_usize() >= h.tables.private.len() { return Ok(false) }
             if self.find_local(name).is_some() { continue }
-            if self.param_value(&h, s, f, name)?.0 != NONE || h.find_constant(s, place, NONE, name, names.NO_NAME)? != NONE { continue }
-            if is_name || h.find_fn(s, place, NONE, name, names.NO_NAME)? == NONE { return Ok(false) }
+            if self.param_value(&h, s, f, name)?.0 != NONE || h.find_constant(s, place, NONE, name, names.NO_NAME)? != NO_ROW { continue }
+            if is_name || h.find_fn(s, place, NONE, name, names.NO_NAME)? == NO_ROW { return Ok(false) }
         }
         Ok(!used.is_empty())
     }

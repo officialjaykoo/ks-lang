@@ -3,6 +3,7 @@
 // A function of std that may stop gets the place of its caller as its last parameter, so that the line names the code of the program. LLVM drops it
 // where the function is inlined. In a hot loop the line has no numbers: LLVM would keep an index for them, and unroll less.
 
+use base.ids.NO_ROW
 use base.names
 use check.types
 use check.types.Kind
@@ -192,9 +193,9 @@ impl Stops {
         if u.body == NONE { return "the runtime".to_string() }
         let row = w.head(unit).row
         if w.is_in_std(row) {
-            let of = w.p.checked_program.heads.decls.rows[checked row.to_usize()]
-            if of.owner == NONE || w.p.checked_program.heads.decls.rows[checked of.owner.to_usize()].kind == NodeKind.Impl { return f"the standard library, in `{w.all.name(of.name)}`".to_string() }
-            return f"the standard library, in `{w.all.name(w.p.checked_program.heads.decls.rows[checked of.owner.to_usize()].name)}.{w.all.name(of.name)}`".to_string()
+            let of = w.p.checked_program.heads.decls.rows[checked row]
+            if of.owner == NO_ROW || w.p.checked_program.heads.decls.rows[checked of.owner].kind == NodeKind.Impl { return f"the standard library, in `{w.all.name(of.name)}`".to_string() }
+            return f"the standard library, in `{w.all.name(w.p.checked_program.heads.decls.rows[checked of.owner].name)}.{w.all.name(of.name)}`".to_string()
         }
         let (path, line, column) = self.position(w, unit, node)
         f"{path}:{line}:{column}".to_string()
@@ -206,7 +207,7 @@ impl Stops {
         let row = w.head(unit).row
         if w.is_in_std(row) { return ("<prelude>".to_string(), 1, 1) }
         let at = w.p.checked_program.heads.spot(w.s, row)
-        let module = at.which - w.s.std.len()
+        let module = at.which.index() - w.s.std.len()
         let (first, last) = if node == NONE { (at.decl.first, at.decl.last) } else { (w.p.nodes_of(u.body, u.inner).node(node).first, w.p.nodes_of(u.body, u.inner).node(node).last) }
         let start = w.s.file(at.which).span(at.part, first, last, w.all).start
         let (line, column) = self.line_of(module, start)
@@ -228,7 +229,7 @@ impl Stops {
     pub fn range(self, w: Whole, unit: u32) -> (usize, usize, usize) {
         let at = w.p.checked_program.heads.spot(w.s, w.head(unit).row)
         let span = w.s.file(at.which).span(at.part, at.decl.first, at.decl.last, w.all)
-        let module = at.which - w.s.std.len()
+        let module = at.which.index() - w.s.std.len()
         (module, self.line_of(module, span.start).0, self.line_of(module, span.end).0)
     }
 
@@ -236,7 +237,7 @@ impl Stops {
     pub fn assert_reason(self, w: Whole, unit: u32, node: u32) -> String {
         let u = w.unit(unit)
         let row = w.head(unit).row
-        if node == NONE || row == NONE || w.is_in_std(row) { return "assert failed".to_string() }
+        if node == NONE || row == NO_ROW || w.is_in_std(row) { return "assert failed".to_string() }
         let at = w.p.checked_program.heads.spot(w.s, row)
         let of = w.p.nodes_of(u.body, u.inner).node(node)
         let span = w.s.file(at.which).span(at.part, of.first, of.last, w.all)

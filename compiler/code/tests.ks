@@ -7,6 +7,9 @@
 // `--__ks-ref-case NUMBER CASE SIDE` only one: with side 0 both functions, with 1 or 2 only the first or the other one, and with 3 it prints the
 // inputs.
 
+use base.ids.NO_ROW
+use base.ids.ROOT
+use base.ids.RowId
 use base.names
 use check.decls.STD
 use check.references.Reference
@@ -19,7 +22,6 @@ use code.text.PTR
 use code.text.Value
 use code.text.ValueKind
 use code.values.a_float
-use code.whole.ROOT
 use code.whole.Whole
 use code.writer
 use code.writer.Writer
@@ -233,12 +235,12 @@ impl Check {
 
 // The functions with `@test`, in the order of the source.
 pub fn functions(w: Whole) -> List[u32] {
-    var made = List[(u32, u32)].new()
+    var made = List[(RowId, u32)].new()
     for unit in 0..w.unit_count().wrapping_to_u32() {
         let u = w.unit(unit)
         let row = w.head(unit).row
-        if u.body == NONE || u.inner != NONE || row == NONE { continue }
-        let module = w.p.checked_program.heads.decls.module(w.p.checked_program.heads.decls.rows[checked row.to_usize()])
+        if u.body == NONE || u.inner != NONE || row == NO_ROW { continue }
+        let module = w.p.checked_program.heads.decls.module(w.p.checked_program.heads.decls.rows[checked row])
         if module == STD || (module != ROOT && (!w.options.tests_all || w.p.checked_program.heads.decls.package(module) != 0)) { continue }
         if u.item & form.INNER == 0 && w.p.checked_program.heads.has_attribute(w.s, row, names.TEST) { made.push((row, unit)) }
     }
@@ -262,19 +264,19 @@ pub fn find(w: Whole) -> List[Check] {
     made
 }
 
-fn name_of(w: Whole, row: u32) -> String {
-    w.all.name(w.p.checked_program.heads.decls.rows[checked row.to_usize()].name).to_string()
+fn name_of(w: Whole, row: RowId) -> String {
+    w.all.name(w.p.checked_program.heads.decls.rows[checked row].name).to_string()
 }
 
 // With the module in front of it, if that is not the first one.
-fn name_with_module(w: Whole, row: u32) -> String {
-    let module = w.p.checked_program.heads.decls.module(w.p.checked_program.heads.decls.rows[checked row.to_usize()])
+fn name_with_module(w: Whole, row: RowId) -> String {
+    let module = w.p.checked_program.heads.decls.module(w.p.checked_program.heads.decls.rows[checked row])
     if module == ROOT { return name_of(w, row) }
-    f"{w.s.program.modules[checked module.to_usize() - 1].name}.{name_of(w, row)}".to_string()
+    f"{w.s.module(module).name}.{name_of(w, row)}".to_string()
 }
 
 // The unit of a function that is not generic.
-fn unit_of_row(w: Whole, row: u32) -> u32 {
+fn unit_of_row(w: Whole, row: RowId) -> u32 {
     for unit in 0..w.unit_count().wrapping_to_u32() {
         if w.head(unit).row == row && w.unit(unit).body != NONE && w.unit(unit).inner == NONE && w.unit(unit).item & form.INNER == 0 { return unit }
     }

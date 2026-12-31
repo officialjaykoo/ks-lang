@@ -4,6 +4,9 @@
 // uses from outside is a local of its own, which hides the outer one. So a place in it is what it is elsewhere, and an instance gets
 // its types in one go. MIR makes a function of it.
 
+use base.ids.NO_ROW
+use base.ids.ROOT
+use base.ids.RowId
 use base.names
 use check
 use check.abilities.Answer
@@ -504,12 +507,12 @@ impl Checker {
                 self.waiting.push(made)
             }
         } else if item.kind == Kind.FnItem {
-            let at = h.spot(s, item.a)
-            self.args(&h, s, f, node, Callee(name: name, row: item.a, at: Some(at), count: params, only: NONE, types: NONE, skip: 0, closure: NONE), from, count, NONE)?
+            let at = h.spot(s, item.row())
+            self.args(&h, s, f, node, Callee(name: name, row: item.row(), at: Some(at), count: params, only: NONE, types: NONE, skip: 0, closure: NONE), from, count, NONE)?
         } else {
             for i in 0..params.to_usize() + 1 { self.waiting.push(h.pool.list(h.pool.item(sig))[checked i]) }
             let closure = if item.kind == Kind.Closure { ty } else { NONE }
-            self.args(&h, s, f, node, Callee(name: name, row: NONE, at: None, count: params, only: NONE, types: base.wrapping_to_u32(), skip: 0, closure: closure), from, count, NONE)?
+            self.args(&h, s, f, node, Callee(name: name, row: NO_ROW, at: None, count: params, only: NONE, types: base.wrapping_to_u32(), skip: 0, closure: closure), from, count, NONE)?
         }
         let args = if item.kind == Kind.BoxedFn || item.kind == Kind.FnItem { base } else { base + params.to_usize() + 1 }
         let start = self.end_list(args)
@@ -576,20 +579,20 @@ impl Checker {
     }
 
     // The function `row` as a value, or `NONE` if it has type parameters.
-    pub fn fn_value(inout self, inout h: Heads, s: Sources, node: tree.Node, row: u32, want: u32) -> Result[u32, Fail] {
+    pub fn fn_value(inout self, inout h: Heads, s: Sources, node: tree.Node, row: RowId, want: u32) -> Result[u32, Fail] {
         let at = h.spot(s, row)
         if at.decl.kind != NodeKind.Fn { return Ok(NONE) }
         let (written, hidden) = h.own_params(s, row)
         if written + hidden > 0 { return Ok(NONE) }
         if h.has_values(s, row) || h.fn_params(s, row) > 0 { return Err(Fail.Open) }
-        let name = h.decls.rows[checked row.to_usize()].name
-        if (name == names.MAIN && h.decls.module(h.decls.rows[checked row.to_usize()]) == 1) || h.has_attribute(s, row, names.TEST) { return Err(self.wrong_name(Wrong.ProgramStart, node, name)) }
+        let name = h.decls.rows[checked row].name
+        if (name == names.MAIN && h.decls.module(h.decls.rows[checked row]) == ROOT) || h.has_attribute(s, row, names.TEST) { return Err(self.wrong_name(Wrong.ProgramStart, node, name)) }
         if s.file(at.which).tree.number(at.part, at.decl.b + 2) != NONE { return Err(self.wrong_name(Wrong.RequiresValue, node, name)) }
         let state = h.ask(s, row)
         if state == State.Wrong { return Err(Fail.Reported) }
         if state != State.Right { return Err(Fail.Open) }
         h.pool.start()
-        let made = h.pool.end(Kind.FnItem, row)
+        let made = h.pool.end_row(Kind.FnItem, row)
         if want != NONE && h.pool.item(want).kind == Kind.CFnType {
             var fits = h.pool.list(h.pool.item(want)).len() == h.of(row).len()
             let (from, count) = s.file(at.which).tree.inside(at.part, at.decl)

@@ -3,6 +3,11 @@
 //     copies.check(&heads, sources)               // after the signatures, before `heads.check`
 //     copies.lacking(&heads, sources, module, ty) // for the fix of an error about a type that is not `Copy`
 
+use base.ids
+use base.ids.FileId
+use base.ids.ModuleId
+use base.ids.NO_ROW
+use base.ids.RowId
 use base.names
 use check.abilities.Answer
 use check.bounds
@@ -21,9 +26,9 @@ use parse.tree.NodeKind
 use parse.tree.NONE
 
 pub fn check(inout h: Heads, s: Sources) {
-    let first = if s.std.len() < h.decls.files.len() { h.decls.files[checked s.std.len()].first } else { h.decls.rows.len().wrapping_to_u32() }
-    for id in first..h.decls.rows.len().wrapping_to_u32() {
-        let row = h.decls.rows[checked id.to_usize()]
+    let first = h.decls.first_of_program(s.std.len())
+    for id in ids.rows(first, h.decls.end()) {
+        let row = h.decls.rows[checked id]
         if !heads.is_type(row.kind) || row.flags & decls.WRONG != 0 || !h.derives(s, id, names.COPY) { continue }
         match check_type(&h, s, id) {
             Ok(_) => {}
@@ -33,15 +38,15 @@ pub fn check(inout h: Heads, s: Sources) {
     }
 }
 
-fn check_type(inout h: Heads, s: Sources, id: u32) -> Result[(), Fail] {
-    let row = h.decls.rows[checked id.to_usize()]
+fn check_type(inout h: Heads, s: Sources, id: RowId) -> Result[(), Fail] {
+    let row = h.decls.rows[checked id]
     let at = h.spot(s, id)
     let place = Place(row: id, module: h.decls.module(row), part: at.part, is_shown: true, is_form: false)
     let drop = h.decls.std_item(names.DROP)
-    if h.impls.of_trait(drop, id) != NONE {
+    if h.impls.of_trait(drop, id.n) != NO_ROW {
         let _ = h.fail(s, place, ErrorKind.CopyDrops, NONE, row.name, NONE, types.ERROR)?
     }
-    if h.impls.is_open(drop, id) { return Err(Fail.Open) }
+    if h.impls.is_open(drop, id.n) { return Err(Fail.Open) }
     let any = with_any(&h, s, id)
     let (from, count) = s.file(at.which).tree.inside(at.part, at.decl)
     for i in 0..count {
@@ -60,7 +65,7 @@ fn check_type(inout h: Heads, s: Sources, id: u32) -> Result[(), Fail] {
 }
 
 // The type with `i64` and 1 for its parameters, which are `Copy`.
-fn with_any(inout h: Heads, s: Sources, id: u32) -> u32 {
+fn with_any(inout h: Heads, s: Sources, id: RowId) -> u32 {
     let at = h.spot(s, id)
     let (from, count) = s.file(at.which).tree.generics(at.part, at.decl)
     let one = h.pool.int(types.USIZE, 1u128)
@@ -70,11 +75,11 @@ fn with_any(inout h: Heads, s: Sources, id: u32) -> u32 {
         if generic.kind == NodeKind.Generic { h.pool.push(types.I64) }
         if generic.kind == NodeKind.ComptimeGeneric { h.pool.push(one) }
     }
-    h.pool.end(Kind.Declared, id)
+    h.pool.end_row(Kind.Declared, id)
 }
 
 // `name` is that of the field or variant, and `node` its type.
-fn check_part(inout h: Heads, s: Sources, at: Place, which: usize, any: u32, name: u32, node: u32) -> Result[(), Fail] {
+fn check_part(inout h: Heads, s: Sources, at: Place, which: FileId, any: u32, name: u32, node: u32) -> Result[(), Fail] {
     match h.with_args(s, s.file(which), at, node, any) {
         Ok(ty) => {
             let is_copy = match h.is_copy(s, ty) {
@@ -100,7 +105,7 @@ fn check_part(inout h: Heads, s: Sources, at: Place, which: usize, any: u32, nam
             }
             // One that is wrong by its bounds may be right with `i64`.
             if !h.is_alone(s, row) && !heads.is_known(h.ask(s, row)) && h.wrong_for(row) == Fail.Open { return Err(Fail.Open) }
-            if h.decls.module(h.decls.rows[checked row.to_usize()]) == STD || h.derives(s, row, names.COPY) { return Ok(()) }
+            if h.decls.module(h.decls.rows[checked row]) == STD || h.derives(s, row, names.COPY) { return Ok(()) }
             let _ = h.fail(s, at, ErrorKind.PartNotCopy, node, name, of, types.ERROR)?
             Ok(())
         }
@@ -108,7 +113,7 @@ fn check_part(inout h: Heads, s: Sources, at: Place, which: usize, any: u32, nam
 }
 
 // The types of the program, all of `module`, that need `@derive(Copy)` so that `ty` is `Copy`. None if that is not enough.
-pub fn lacking(inout h: Heads, s: Sources, module: u32, ty: u32) -> Result[List[u32], Fail] {
+pub fn lacking(inout h: Heads, s: Sources, module: ModuleId, ty: u32) -> Result[List[u32], Fail] {
     var rows = List[u32].new()
     if !owns_nothing(&h, s, ty)? || bounds.is_exclusive(&h, s, ty)? { return Ok(rows) }
     let clone = h.decls.std_item(names.CLONE)
@@ -119,7 +124,7 @@ pub fn lacking(inout h: Heads, s: Sources, module: u32, ty: u32) -> Result[List[
         let part = h.pool.item(all[checked next])
         next += 1
         if part.kind != Kind.Declared { continue }
-        let row = h.decls.rows[checked part.a.to_usize()]
+        let row = h.decls.rows[checked part.row()]
         if h.decls.module(row) == STD { continue }
         // The type arguments have to be `Copy` too, whether there is a value of them or not.
         for i in 0..h.pool.list(part).len() {
@@ -128,11 +133,11 @@ pub fn lacking(inout h: Heads, s: Sources, module: u32, ty: u32) -> Result[List[
             if !owns_nothing(&h, s, arg)? { return Ok(List.new()) }
             push_parts(&h, s, arg, &all)?
         }
-        if h.derives(s, part.a, names.COPY) { continue }
+        if h.derives(s, part.row(), names.COPY) { continue }
         // One that a person wrote would be there twice.
-        if !h.derives(s, part.a, names.CLONE) {
+        if !h.derives(s, part.row(), names.CLONE) {
             if h.impls.is_open(clone, part.a) { return Err(Fail.Open) }
-            if h.impls.of_trait(clone, part.a) != NONE { return Ok(List.new()) }
+            if h.impls.of_trait(clone, part.a) != NO_ROW { return Ok(List.new()) }
         }
         if h.decls.module(row) != module { return Ok(List.new()) }
         if !rows.contains(part.a) { rows.push(part.a) }

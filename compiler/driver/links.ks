@@ -17,9 +17,10 @@ pub fn without_ending(path: Str) -> Str {
 // The libraries that `@link` names.
 fn libraries(w: Whole) -> List[String] {
     var made = List[String].new()
-    for (row, of) in w.p.checked_program.heads.decls.rows.iter().enumerate() {
-        if w.p.checked_program.heads.decls.module(of) == STD || !w.p.checked_program.heads.has_attribute(w.s, row.wrapping_to_u32(), names.LINK) { continue }
-        let name = w.name_in(row.wrapping_to_u32(), names.LINK)
+    for row in w.p.checked_program.heads.decls.rows.ids() {
+        let of = w.p.checked_program.heads.decls.rows[checked row]
+        if w.p.checked_program.heads.decls.module(of) == STD || !w.p.checked_program.heads.has_attribute(w.s, row, names.LINK) { continue }
+        let name = w.name_in(row, names.LINK)
         if !made.contains(name) { made.push(move name) }
     }
     made
@@ -28,10 +29,11 @@ fn libraries(w: Whole) -> List[String] {
 // For an error: the packages that need a library, except the one that is built.
 fn needing(w: Whole) -> String {
     var made = List[String].new()
-    for (row, of) in w.p.checked_program.heads.decls.rows.iter().enumerate() {
+    for row in w.p.checked_program.heads.decls.rows.ids() {
+        let of = w.p.checked_program.heads.decls.rows[checked row]
         let module = w.p.checked_program.heads.decls.module(of)
-        if module == STD || w.p.checked_program.heads.decls.package(module) == 0 || !w.p.checked_program.heads.has_attribute(w.s, row.wrapping_to_u32(), names.LINK) { continue }
-        let text = f"`{w.s.program.packages[checked w.p.checked_program.heads.decls.package(module).to_usize()].name}` needs `{w.name_in(row.wrapping_to_u32(), names.LINK)}`".to_string()
+        if module == STD || w.p.checked_program.heads.decls.package(module) == 0 || !w.p.checked_program.heads.has_attribute(w.s, row, names.LINK) { continue }
+        let text = f"`{w.s.program.packages[checked w.p.checked_program.heads.decls.package(module).to_usize()].name}` needs `{w.name_in(row, names.LINK)}`".to_string()
         if !made.contains(text) { made.push(move text) }
     }
     if made.is_empty() { return String.new() }

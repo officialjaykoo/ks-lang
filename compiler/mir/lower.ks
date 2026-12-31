@@ -220,7 +220,7 @@ impl Lowering {
     }
 
     pub fn start_result(inout self, p: Program, ty: u32) {
-        self.gives_result = p.kind(ty) == Kind.Declared && p.checked_program.heads.pool.item(ty).a == p.checked_program.heads.decls.std_item(names.RESULT)
+        self.gives_result = p.kind(ty) == Kind.Declared && p.checked_program.heads.pool.item(ty).row() == p.checked_program.heads.decls.std_item(names.RESULT)
         // Rust has `()` for the result `Never`.
         let _ = self.local(p, if ty == types.NEVER { types.UNIT } else { ty }, form.IS_VAR, NONE)
         self.held.clear()

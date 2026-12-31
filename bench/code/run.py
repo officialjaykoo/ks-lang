@@ -2,7 +2,7 @@
 
     python bench/code/run.py build               the KS compiler, built by the last good one: bench/code/build/ksc-ks.exe, or ksc-ks on Linux. The new
                                                  one takes its place when it has built itself, and then the old one is ksc-ks-before. `KSC_SEED=FILE`:
-                                                 with another one. Without any it downloads that of a release, see SEED
+                                                 with another one. Without any it downloads that of a release, see SEED and STEPS
     python bench/code/run.py suite [NAME...]     runs these files of tests/ with the KS compiler, two at a time; without a name it is all of
                                                  them. `ONLY=TEXT`: only tests with this in their names
     python bench/code/run.py itself              the KS compiler builds itself, and the result does it again: the same bytes?
@@ -39,14 +39,19 @@ BUILD = os.path.join(HERE, "build")
 WINDOWS = os.name == "nt"
 EXE = ".exe" if WINDOWS else ""
 ON_ARM = platform.machine() == "aarch64"
-# The release that builds this folder where no KS compiler is yet, and the sha256 of its files. It has to be able to build `compiler/` with the std
-# of this folder. When these need something newer, name a newer release here.
+# The release that is the first compiler where no KS compiler is yet, and the sha256 of its files. With STEPS it has to be able to build `compiler/`
+# with the std of this folder. When these need something newer, name a newer release here, or add a step.
 SEED = "0.0.2"
 SEEDS = {
     "windows-x64.zip": "c3434e09a46faee9b07e11d6866a74ff492f2635a4df14a0300286c19201de32",
     "linux-x64.tar.gz": "1b635e12d5cf6339bc5cd6e980347d1343d693c42aa751ee10441f25999113c9",
     "linux-arm64.tar.gz": "39a87fd27a1e38aa45e9a2343f5e925828a49709b3f73ec2dc9550a989e45243",
 }
+# Commits between that release and this folder: each is built by the one before it, the first one by the release, and the last one builds this folder.
+# A newer SEED makes them needless.
+STEPS = (
+    "3778f9a7086d0551ce920d1bba3373e74fa57a91",  # `Table` and `@derive(Id)`, for `compiler/base/ids.ks`
+)
 RELEASES = "https://github.com/officialjaykoo/ks-lang/releases/download"
 BEFORE = os.environ.get("KSC_BEFORE", os.path.join(BUILD, "ksc-ks-before" + EXE))
 STD = os.path.join(ROOT, "std")
@@ -243,6 +248,31 @@ def released():
     return ksc
 
 
+def stepped():
+    """The compiler of the last one of STEPS, built once."""
+    made = os.path.join(BUILD, "step", STEPS[-1][:12] + EXE) if STEPS else None
+    if made is None or os.path.exists(made):
+        return made or released()
+    compiler = released()
+    git = ["git", "-c", f"safe.directory={ROOT}"]
+    tree = os.path.join(BUILD, "step", "tree")
+    for commit in STEPS:
+        print(f"building the commit {commit[:12]}, which can build this folder" if commit == STEPS[-1] else f"building the commit {commit[:12]}", flush=True)
+        shutil.rmtree(tree, ignore_errors=True)
+        os.makedirs(tree)
+        if subprocess.run([*git, "cat-file", "-e", commit + "^{commit}"], cwd=ROOT, capture_output=True).returncode != 0:
+            subprocess.run([*git, "fetch", "--depth", "1", "origin", commit], cwd=ROOT, check=True)
+        subprocess.run([*git, "archive", "-o", tree + ".tar", commit], cwd=ROOT, check=True)
+        shutil.unpack_archive(tree + ".tar", tree, "tar")
+        os.remove(tree + ".tar")
+        env = {k: v for k, v in os.environ.items() if k not in ("KSC_KS", "KSC_BEFORE", "KSC_STD")}
+        subprocess.run([sys.executable, os.path.join("bench", "code", "run.py"), "build"], cwd=tree, env={**env, "KSC_SEED": compiler}, check=True)
+        compiler = os.path.join(BUILD, "step", commit[:12] + EXE)
+        shutil.copy2(os.path.join(tree, "bench", "code", "build", "ksc-ks" + EXE), compiler)
+    shutil.rmtree(tree, ignore_errors=True)
+    return compiler
+
+
 def make(compiler, exe, **more):
     """`compiler/` built by `compiler`, with the std of this folder: it may be newer than the one inside of `compiler`."""
     start = time.perf_counter()
@@ -260,7 +290,7 @@ def build():
     if not os.path.exists(seed):
         if "KSC_SEED" in os.environ:
             sys.exit(f"`KSC_SEED`: there is no file {seed}")
-        seed = released()
+        seed = stepped()
     # The code of the first is that of the old compiler, so only the second is what comes out from now on.
     first, second = (os.path.join(BUILD, f"ksc-ks-new{n}{EXE}") for n in (1, 2))
     try:

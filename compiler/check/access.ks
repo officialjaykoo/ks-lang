@@ -16,6 +16,8 @@
 // places are compared without a list of steps. A closure is a part of the body around it, and what it has by reference is the
 // variable itself here. A value gets a number only if it can hold a view: no check asks for another one, and most values are none.
 
+use base.ids.NO_ROW
+use base.ids.RowId
 use base.names
 use check.abilities.Answer
 use check.decls.STD
@@ -625,7 +627,7 @@ impl Builder {
         if id == NONE { return }
         let node = body.node(id)
         match node.op {
-            Op.Variant => { if node.b == 0 && h.pool.item(node.ty).a == h.decls.std_item(names.RESULT) { self.successes.push(id) } }
+            Op.Variant => { if node.b == 0 && h.pool.item(node.ty).row() == h.decls.std_item(names.RESULT) { self.successes.push(id) } }
             Op.Block => self.note_successes(h, body, body.number(node.a)),
             Op.Relaxed => self.note_successes(h, body, node.a),
             Op.If => {
@@ -922,33 +924,33 @@ impl Builder {
         self.cleanups.truncate(depth)
         let first = self.made.args.len().wrapping_to_u32()
         self.made.args.extend_from_slice(made[..])
-        let clears = of.is_std && of.row != NONE && h.decls.rows[checked of.row.to_usize()].name == names.CLEAR && h.decls.rows[checked of.row.to_usize()].owner != NONE
+        let clears = of.is_std && of.row != NO_ROW && h.decls.rows[checked of.row].name == names.CLEAR && h.decls.rows[checked of.row].owner != NO_ROW
         self.finish_call(&h, s, Call(callee: callee, is_std: of.is_std, is_direct: on != NONE, clears: clears, first: first, count: made.len().wrapping_to_u32(), ret: node.ty), id)
     }
 
     fn is_length(self, h: Heads, of: Callee) -> bool {
-        if !of.is_std || of.row == NONE { return false }
-        let row = h.decls.rows[checked of.row.to_usize()]
-        row.owner != NONE && (row.name == names.LEN || row.name == names.IS_EMPTY || row.name == names.CAPACITY)
+        if !of.is_std || of.row == NO_ROW { return false }
+        let row = h.decls.rows[checked of.row]
+        row.owner != NO_ROW && (row.name == names.LEN || row.name == names.IS_EMPTY || row.name == names.CAPACITY)
     }
 
     // The function that a call runs.
     fn callee(inout self, inout h: Heads, s: Sources, item: u32) -> Callee {
-        if item == NONE { return Callee(row: NONE, is_std: true) }
-        var row = h.pool.item(item).a
-        let owner = h.decls.rows[checked row.to_usize()].owner
-        if owner != NONE && h.decls.rows[checked owner.to_usize()].kind == NodeKind.Trait {
+        if item == NONE { return Callee(row: NO_ROW, is_std: true) }
+        var row = h.pool.item(item).row()
+        let owner = h.decls.rows[checked row].owner
+        if owner != NO_ROW && h.decls.rows[checked owner].kind == NodeKind.Trait {
             match instances.of_item(&h, s, item) {
                 Some(found) => { row = found.0 }
                 None => {}
             }
         }
-        Callee(row: row, is_std: h.decls.module(h.decls.rows[checked row.to_usize()]) == STD)
+        Callee(row: row, is_std: h.decls.module(h.decls.rows[checked row]) == STD)
     }
 
     // How a function takes its argument number `i`.
-    fn conv_of(self, h: Heads, s: Sources, row: u32, i: usize) -> Conv {
-        if row == NONE || h.decls.rows[checked row.to_usize()].kind != NodeKind.Fn { return Conv.Let }
+    fn conv_of(self, h: Heads, s: Sources, row: RowId, i: usize) -> Conv {
+        if row == NO_ROW || h.decls.rows[checked row].kind != NodeKind.Fn { return Conv.Let }
         let at = h.spot(s, row)
         let (from, count) = s.file(at.which).tree.inside(at.part, at.decl)
         var left = i
@@ -1031,7 +1033,7 @@ impl Builder {
             Op.Lanes => self.lanes(&h, s, body, id),
             Op.Try => self.question(&h, s, body, id),
             Op.Slice => self.slice(&h, s, body, id),
-            Op.Call => self.call(&h, s, body, id, if h.decls.rows[checked h.pool.item(node.a).a.to_usize()].kind == NodeKind.ExternFn { NONE } else { node.a }, NONE, body.list(node.b)),
+            Op.Call => self.call(&h, s, body, id, if h.decls.rows[checked h.pool.item(node.a).row()].kind == NodeKind.ExternFn { NONE } else { node.a }, NONE, body.list(node.b)),
             Op.CallBuiltin => self.built_in(&h, s, body, id),
             Op.CallValue => self.call_value(&h, s, body, id),
             Op.Closure => self.closure(&h, s, body, id),
@@ -1123,7 +1125,7 @@ impl Builder {
         let node = body.node(id)
         let val = self.expr(&h, s, body, node.a)
         let item = h.pool.item(body.node(self.plain(body, node.a)).ty)
-        let ty = if item.a == h.decls.std_item(names.RESULT) { h.pool.list(item)[checked 1] } else { types.UNIT }
+        let ty = if item.row() == h.decls.std_item(names.RESULT) { h.pool.list(item)[checked 1] } else { types.UNIT }
         let start = self.open(Act.Branch, 0)
         let first = self.open(Act.Arm, 0)
         let err = self.derive(&h, s, [val][..], ty)
@@ -1386,7 +1388,7 @@ impl Builder {
 
 @derive(Copy)
 type Callee {
-    row: u32,
+    row: RowId,
     is_std: bool,
 }
 

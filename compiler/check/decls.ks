@@ -10,6 +10,12 @@
 use base.errors.Code
 use base.errors.Report
 use base.errors.Span
+use base.ids
+use base.ids.FileId
+use base.ids.ModuleId
+use base.ids.NO_ROW
+use base.ids.ROOT
+use base.ids.RowId
 use base.names
 use base.names.Names
 use check.attributes
@@ -22,6 +28,7 @@ use parse.tree
 use parse.tree.NodeKind
 use parse.tree.NONE
 use parse.tree.Tree
+use std.collections.Table
 
 // Bits of `Row.flags`.
 pub comptime let PUB: u32 = 1
@@ -40,25 +47,32 @@ pub type Row {
     pub flags: u32,
     // For an impl that of its target, for a `use` line the one it brings in, for a `comptime` block none.
     pub name: u32,
-    pub file: u32,
-    // Of a member: the row of its impl or trait. Of a `use` line: its place in `Decls.uses`. Else `NONE`.
-    pub owner: u32,
-    // The next one with this name in this module, or `NONE`.
-    next: u32,
+    pub file: FileId,
+    // Of a member: the row of its impl or trait. Of a `use` line: its place in `Decls.uses`. Else `NO_ROW`.
+    pub owner: RowId,
+    // The next one with this name in this module, or `NO_ROW`.
+    next: RowId,
+}
+
+impl Row {
+    // Of a `use` line: its place in `Decls.uses`.
+    fn use_line(self) -> usize {
+        self.owner.index()
+    }
 }
 
 // The rows of one file.
 @derive(Copy)
 pub type FileRows {
     // `STD`, or one more than its number in `Program.modules`.
-    pub module: u32,
+    pub module: ModuleId,
     // Its module in std, as `sync`, or no name.
     pub std_name: u32,
-    pub first: u32,
+    pub first: RowId,
 }
 
 // All of std is one module: its files need no `use` for each other, and no two have the same public name.
-pub comptime let STD: u32 = 0
+pub comptime let STD: ModuleId = ModuleId(n: 0)
 
 // How far the package of a module is from that of a call, which looks for methods in this order: see `Decls.distance`.
 pub comptime let OWN: u32 = 0
@@ -74,8 +88,8 @@ comptime let DERIVED: Str = "supported `@derive` traits on `type`/`enum` are `Eq
 pub enum Target {
     // There is an error.
     Nothing,
-    Row(u32),
-    Module(u32),
+    Row(RowId),
+    Module(ModuleId),
     // The module of std with this name.
     StdModule(u32),
 }
@@ -123,11 +137,11 @@ enum ErrorKind {
 @derive(Copy)
 type DeclError {
     kind: ErrorKind,
-    row: u32,
+    row: RowId,
     other: u32,
     // The name it is about, and where: a node of the part of row `at`, or `NONE` for all of `row`.
     name: u32,
-    at: u32,
+    at: RowId,
     node: u32,
 }
 
@@ -172,8 +186,8 @@ impl Seen {
 
 @derive(Clone)
 pub type Decls {
-    pub rows: List[Row],
-    pub files: List[FileRows],
+    pub rows: Table[RowId, Row],
+    pub files: Table[FileId, FileRows],
     // For each module of the program, the number of its package.
     packages: List[u32],
     // `impls.key` of two packages, where the first one has the second in its `ks.toml`.
@@ -181,9 +195,9 @@ pub type Decls {
     // For each `use` line, in order.
     pub uses: List[Target],
     // The first row of each name in each module, or `NONE`; a power of two, at most half of them full.
-    slots: List[u32],
+    slots: List[RowId],
     // Rows whose name was there before, with the last row that has it.
-    again: List[(u32, u32)],
+    again: List[(RowId, RowId)],
     errors: List[DeclError],
     mistakes: List[attributes.Mistake],
     // The names of rows with an error.
@@ -225,12 +239,12 @@ pub fn enter(std: List[StdFile], program: Program) -> Decls {
     var size = 16usize
     while size < parts * 2 { size *= 2 }
     var all = Decls(
-        rows: List[Row].with_capacity(parts),
-        files: List[FileRows].with_capacity(std.len() + program.modules.len()),
+        rows: Table.with_capacity(parts),
+        files: Table.with_capacity(std.len() + program.modules.len()),
         packages: List.new(),
         needs: Set.new(),
         uses: List.new(),
-        slots: List[u32].filled(size, NONE),
+        slots: List[RowId].filled(size, NO_ROW),
         again: List.new(),
         errors: List.new(),
         mistakes: List.new(),
@@ -242,33 +256,46 @@ pub fn enter(std: List[StdFile], program: Program) -> Decls {
     for f in std { all.enter_file(f.file, STD, f.module) }
     let std_uses = all.uses.len()
     all.check_derives(program)
-    for (i, m) in program.modules.iter().enumerate() { all.enter_file(m.file, i.wrapping_to_u32() + 1, names.NO_NAME) }
+    for (i, m) in program.modules.iter().enumerate() { all.enter_file(m.file, ModuleId.of_program(i), names.NO_NAME) }
     all.check_modules(program, std_uses)
     all
 }
 
 impl Decls {
-    pub fn module(self, row: Row) -> u32 {
-        self.files[checked row.file.to_usize()].module
+    pub fn module(self, row: Row) -> ModuleId {
+        self.files[checked row.file].module
     }
 
     // The number of the package of a module that is not of std: 0 for the one that is built.
-    pub fn package(self, module: u32) -> u32 {
-        self.packages[checked (module - 1).to_usize()]
+    pub fn package(self, module: ModuleId) -> u32 {
+        self.packages[checked module.place()]
     }
 
     // From a call in the module `from` to something in `to`: `OWN`, `NEEDED`, `OF_STD` or `FAR`.
-    pub fn distance(self, from: u32, to: u32) -> u32 {
+    pub fn distance(self, from: ModuleId, to: ModuleId) -> u32 {
         if to == STD { return if from == STD { OWN } else { OF_STD } }
         if from == STD { return FAR }
         let (a, b) = (self.package(from), self.package(to))
         if a == b { OWN } else if self.needs.contains(impls.key(a, b)) { NEEDED } else { FAR }
     }
 
+    // Behind the last row.
+    pub fn end(self) -> RowId {
+        RowId(n: self.rows.len().wrapping_to_u32())
+    }
+
+    // The first row that is not of std, or `end`.
+    pub fn first_of_program(self, std_files: usize) -> RowId {
+        match self.files.get(FileId(n: std_files.wrapping_to_u32())) {
+            Some(file) => file.first,
+            None => self.end(),
+        }
+    }
+
     // The number of its part in its file.
-    pub fn part(self, id: u32) -> usize {
-        let row = self.rows[checked id.to_usize()]
-        (id - self.files[checked row.file.to_usize()].first).to_usize()
+    pub fn part(self, id: RowId) -> usize {
+        let row = self.rows[checked id]
+        id.behind(self.files[checked row.file].first)
     }
 
     // The attributes `@derive` of a program, before all else, as in Rust. The rows of its modules are not there yet.
@@ -313,7 +340,7 @@ impl Decls {
         for n in names.DERIVED[..] { if self.broken.contains(n) { is_hidden = true } }
         if self.broken.contains(names.COPY) { is_hidden = true }
         if !is_hidden || kind == ErrorKind.DerivesNoType {
-            let row = (first + i).wrapping_to_u32()
+            let row = RowId(n: (first + i).wrapping_to_u32())
             self.errors.push(DeclError(kind: kind, row: row, other: NONE, name: name, at: row, node: node))
         }
         let part = file.tree.parts[checked i]
@@ -334,49 +361,49 @@ impl Decls {
     }
 
     // The slot of a name in a module: the one that has it, or an empty one.
-    fn slot(self, module: u32, name: u32) -> usize {
+    fn slot(self, module: ModuleId, name: u32) -> usize {
         let mask = self.slots.len() - 1
-        var i = names.mix_all(name.to_u64(), module.to_u64()).wrapping_to_usize() & mask
+        var i = names.mix_all(name.to_u64(), module.n.to_u64()).wrapping_to_usize() & mask
         loop {
             let id = self.slots[checked i]
-            if id == NONE { return i }
-            let row = self.rows[checked id.to_usize()]
+            if id == NO_ROW { return i }
+            let row = self.rows[checked id]
             if row.name == name && self.module(row) == module { return i }
             i = (i + 1) & mask
         }
     }
 
-    // The first row with this name in the module, or `NONE`. `next_same` gives the others. It has `use` lines and rows
+    // The first row with this name in the module, or `NO_ROW`. `next_same` gives the others. It has `use` lines and rows
     // that are wrong too.
-    pub fn first(self, module: u32, name: u32) -> u32 {
+    pub fn first(self, module: ModuleId, name: u32) -> RowId {
         self.slots[checked self.slot(module, name)]
     }
 
-    pub fn next_same(self, id: u32) -> u32 {
-        self.rows[checked id.to_usize()].next
+    pub fn next_same(self, id: RowId) -> RowId {
+        self.rows[checked id].next
     }
 
     // What a `use` line of `module` brings in with this name: the last one, if there are two after an error.
-    pub fn used(self, module: u32, name: u32) -> Target {
+    pub fn used(self, module: ModuleId, name: u32) -> Target {
         var found = Target.Nothing
         var id = self.first(module, name)
-        while id != NONE {
-            let row = self.rows[checked id.to_usize()]
-            if row.kind == NodeKind.Use && self.uses[checked row.owner.to_usize()] != Target.Nothing { found = self.uses[checked row.owner.to_usize()] }
+        while id != NO_ROW {
+            let row = self.rows[checked id]
+            if row.kind == NodeKind.Use && self.uses[checked row.use_line()] != Target.Nothing { found = self.uses[checked row.use_line()] }
             id = row.next
         }
         found
     }
 
-    // The item that `module` declares with this name, or `NONE`.
-    pub fn item(self, module: u32, name: u32) -> u32 {
-        var found = NONE
+    // The item that `module` declares with this name, or `NO_ROW`.
+    pub fn item(self, module: ModuleId, name: u32) -> RowId {
+        var found = NO_ROW
         var id = self.first(module, name)
-        while id != NONE {
-            let row = self.rows[checked id.to_usize()]
+        while id != NO_ROW {
+            let row = self.rows[checked id]
             if row.kind != NodeKind.Use && row.flags & WRONG == 0 {
                 // There are two only after an error, or if a C function is declared again: the last one counts.
-                if found == NONE || space_of(row.kind) <= space_of(self.rows[checked found.to_usize()].kind) { found = id }
+                if found == NO_ROW || space_of(row.kind) <= space_of(self.rows[checked found].kind) { found = id }
             }
             id = row.next
         }
@@ -384,68 +411,68 @@ impl Decls {
     }
 
     // The same for a function, also where a type has the name too.
-    pub fn fn_item(self, module: u32, name: u32) -> u32 {
-        var found = NONE
+    pub fn fn_item(self, module: ModuleId, name: u32) -> RowId {
+        var found = NO_ROW
         var id = self.first(module, name)
-        while id != NONE {
-            let row = self.rows[checked id.to_usize()]
+        while id != NO_ROW {
+            let row = self.rows[checked id]
             if (row.kind == NodeKind.Fn || row.kind == NodeKind.ExternFn) && row.flags & WRONG == 0 { found = id }
             id = row.next
         }
         found
     }
 
-    // The public item of std with this name, or `NONE`.
-    pub fn std_item(self, name: u32) -> u32 {
+    // The public item of std with this name, or `NO_ROW`.
+    pub fn std_item(self, name: u32) -> RowId {
         self.of_std(name, PUB)
     }
 
     // The same for one that programs cannot use.
-    pub fn std_own(self, name: u32) -> u32 {
+    pub fn std_own(self, name: u32) -> RowId {
         self.of_std(name, 0)
     }
 
-    fn of_std(self, name: u32, flags: u32) -> u32 {
+    fn of_std(self, name: u32, flags: u32) -> RowId {
         var id = self.first(STD, name)
-        while id != NONE {
-            let row = self.rows[checked id.to_usize()]
+        while id != NO_ROW {
+            let row = self.rows[checked id]
             if row.kind != NodeKind.Use && row.flags & flags == flags { return id }
             id = row.next
         }
-        NONE
+        NO_ROW
     }
 
-    pub fn std_name(self, id: u32) -> u32 {
-        self.files[checked self.rows[checked id.to_usize()].file.to_usize()].std_name
+    pub fn std_name(self, id: RowId) -> u32 {
+        self.files[checked self.rows[checked id].file].std_name
     }
 
-    fn enter_file(inout self, file: File, module: u32, std_name: u32) {
-        let which = self.files.len().wrapping_to_u32()
-        let first = self.rows.len().wrapping_to_u32()
-        self.files.push(FileRows(module: module, std_name: std_name, first: first))
-        var owner = NONE
+    fn enter_file(inout self, file: File, module: ModuleId, std_name: u32) {
+        let which = FileId(n: self.files.len().wrapping_to_u32())
+        let first = self.end()
+        let _ = self.files.push(FileRows(module: module, std_name: std_name, first: first))
+        var owner = NO_ROW
         var members = 0u32
         for (i, part) in file.tree.parts.iter().enumerate() {
-            let id = self.rows.len().wrapping_to_u32()
+            let id = self.end()
             let root = file.tree.node(part, part.node_count - 1)
             if members > 0 {
                 members -= 1
                 let is_pub = root.kind == NodeKind.Fn && file.tree.number(part, root.b) & tree.PUB != 0
-                self.rows.push(Row(kind: root.kind, flags: if is_pub { PUB } else { 0 }, name: root.a, file: which, owner: owner, next: NONE))
-                let above = self.rows[checked owner.to_usize()]
+                let _ = self.rows.push(Row(kind: root.kind, flags: if is_pub { PUB } else { 0 }, name: root.a, file: which, owner: owner, next: NO_ROW))
+                let above = self.rows[checked owner]
                 if above.kind == NodeKind.Impl && above.flags & WRONG != 0 && root.kind == NodeKind.Fn { let _ = self.broken.insert(root.a) }
                 continue
             }
             let decl = file.tree.node(part, root.a)
             let is_pub = file.tree.number(part, root.b) != 0
-            var row = Row(kind: decl.kind, flags: if is_pub { PUB } else { 0 }, name: decl.a, file: which, owner: NONE, next: NONE)
+            var row = Row(kind: decl.kind, flags: if is_pub { PUB } else { 0 }, name: decl.a, file: which, owner: NO_ROW, next: NO_ROW)
             if decl.kind == NodeKind.Use {
                 row.name = file.tree.number(part, decl.a + decl.b - 1)
-                row.owner = self.uses.len().wrapping_to_u32()
+                row.owner = RowId(n: self.uses.len().wrapping_to_u32())
                 self.uses.push(Target.Nothing)
             }
             if decl.kind == NodeKind.ComptimeBlock { row.name = names.NO_NAME }
-            self.rows.push(row.clone())
+            let _ = self.rows.push(row.clone())
             if part.members > 0 {
                 owner = id
                 members = part.members
@@ -454,14 +481,14 @@ impl Decls {
             if is_checked && is_pub && (decl.kind == NodeKind.Use || !is_named(decl.kind)) {
                 self.fail(ErrorKind.UselessPub, id, NONE)
             }
-            var is_wrong_impl = decl.kind == NodeKind.Impl && self.rows[checked id.to_usize()].flags & WRONG != 0
-            if is_checked && self.rows[checked id.to_usize()].flags & WRONG == 0 {
-                match self.find_name_error(file, i, module == 1) {
+            var is_wrong_impl = decl.kind == NodeKind.Impl && self.rows[checked id].flags & WRONG != 0
+            if is_checked && self.rows[checked id].flags & WRONG == 0 {
+                match self.find_name_error(file, i, module == ROOT) {
                     Some(e) => {
-                        self.fail_at(e.kind, id, e.other, e.name, id + (e.part - i).wrapping_to_u32(), e.node)
+                        self.fail_at(e.kind, id, e.other, e.name, id.plus((e.part - i).wrapping_to_u32()), e.node)
                         is_wrong_impl = decl.kind == NodeKind.Impl
                         // It means the same without its attribute.
-                        if e.kind == ErrorKind.Attribute && decl.kind == NodeKind.Impl { self.rows[checked id.to_usize()].flags ^= WRONG }
+                        if e.kind == ErrorKind.Attribute && decl.kind == NodeKind.Impl { self.rows[checked id].flags ^= WRONG }
                     }
                     None => {}
                 }
@@ -472,7 +499,7 @@ impl Decls {
                 if trait_name != names.NO_NAME { let _ = self.broken.insert(trait_name) }
             }
             if is_named(decl.kind) { self.enter_name(id, row, module, is_checked) }
-            if is_checked && self.rows[checked id.to_usize()].flags & WRONG == 0 {
+            if is_checked && self.rows[checked id].flags & WRONG == 0 {
                 match attributes.late_mistake(file, part) {
                     Some(m) => self.fail_attribute(m, id),
                     None => {}
@@ -481,30 +508,30 @@ impl Decls {
         }
     }
 
-    fn fail_attribute(inout self, m: attributes.Mistake, id: u32) {
+    fn fail_attribute(inout self, m: attributes.Mistake, id: RowId) {
         self.mistakes.push(m.clone())
-        self.fail_at(ErrorKind.Attribute, id, self.mistakes.len().wrapping_to_u32() - 1, self.rows[checked id.to_usize()].name, id, m.node)
+        self.fail_at(ErrorKind.Attribute, id, self.mistakes.len().wrapping_to_u32() - 1, self.rows[checked id].name, id, m.node)
     }
 
-    fn enter_name(inout self, id: u32, row: Row, module: u32, is_checked: bool) {
+    fn enter_name(inout self, id: RowId, row: Row, module: ModuleId, is_checked: bool) {
         let slot = self.slot(module, row.name)
         var other = self.slots[checked slot]
-        if other == NONE {
+        if other == NO_ROW {
             self.slots[checked slot] = id
             return
         }
-        var same = NONE
+        var same = NO_ROW
         loop {
-            let before = self.rows[checked other.to_usize()]
+            let before = self.rows[checked other]
             let is_same = before.flags & WRONG == 0 && row.kind != NodeKind.Use && space_of(before.kind) == space_of(row.kind)
             // C functions can be declared again.
             if is_same && !(before.kind == NodeKind.ExternFn && row.kind == NodeKind.ExternFn) { same = other }
-            if before.next == NONE { break }
+            if before.next == NO_ROW { break }
             other = before.next
         }
-        self.rows[checked other.to_usize()].next = id
+        self.rows[checked other].next = id
         if !is_checked { return }
-        if same != NONE && self.rows[checked id.to_usize()].flags & WRONG == 0 { self.fail(ErrorKind.Duplicate, id, same) }
+        if same != NO_ROW && self.rows[checked id].flags & WRONG == 0 { self.fail(ErrorKind.Duplicate, id, same.n) }
         self.again.push((id, other))
     }
 
@@ -639,20 +666,20 @@ impl Decls {
     }
 
     // An error that makes the row wrong.
-    fn fail(inout self, kind: ErrorKind, id: u32, other: u32) {
-        let name = self.rows[checked id.to_usize()].name
+    fn fail(inout self, kind: ErrorKind, id: RowId, other: u32) {
+        let name = self.rows[checked id].name
         self.fail_at(kind, id, other, name, id, NONE)
     }
 
-    fn fail_at(inout self, kind: ErrorKind, id: u32, other: u32, name: u32, at: u32, node: u32) {
+    fn fail_at(inout self, kind: ErrorKind, id: RowId, other: u32, name: u32, at: RowId, node: u32) {
         self.record_at(kind, id, other, name, at, node)
-        self.rows[checked id.to_usize()].flags |= WRONG
+        self.rows[checked id].flags |= WRONG
         self.break_name(id)
     }
 
     // Marks the name of a declaration that is wrong: later errors that name it are hidden.
-    pub fn break_name(inout self, id: u32) {
-        let row = self.rows[checked id.to_usize()]
+    pub fn break_name(inout self, id: RowId) {
+        let row = self.rows[checked id]
         if is_named(row.kind) { let _ = self.broken.insert(row.name) }
     }
 
@@ -661,25 +688,25 @@ impl Decls {
         let _ = self.broken.insert(name)
     }
 
-    pub fn mark(inout self, id: u32, flags: u32) {
-        self.rows[checked id.to_usize()].flags |= flags
+    pub fn mark(inout self, id: RowId, flags: u32) {
+        self.rows[checked id].flags |= flags
     }
 
-    pub fn unmark(inout self, id: u32, flags: u32) {
-        self.rows[checked id.to_usize()].flags &= !flags
+    pub fn unmark(inout self, id: RowId, flags: u32) {
+        self.rows[checked id].flags &= !flags
     }
 
     pub fn is_broken(self, name: u32) -> bool {
         self.broken.contains(name)
     }
 
-    fn record(inout self, kind: ErrorKind, id: u32, other: u32) {
-        let name = self.rows[checked id.to_usize()].name
+    fn record(inout self, kind: ErrorKind, id: RowId, other: u32) {
+        let name = self.rows[checked id].name
         self.record_at(kind, id, other, name, id, NONE)
     }
 
     // An error that names something wrong comes only from that.
-    fn record_at(inout self, kind: ErrorKind, id: u32, other: u32, name: u32, at: u32, node: u32) {
+    fn record_at(inout self, kind: ErrorKind, id: RowId, other: u32, name: u32, at: RowId, node: u32) {
         if !self.broken.is_empty() {
             let has_name = kind != ErrorKind.UselessPub && kind != ErrorKind.OnlyStd && kind != ErrorKind.Core && kind != ErrorKind.NoStdModule
             if has_name && self.broken.contains(name) { return }
@@ -688,29 +715,29 @@ impl Decls {
     }
 
     // The same, for a message that has the names of `path` too.
-    fn record_path(inout self, kind: ErrorKind, id: u32, other: u32, path: Slice[u32]) {
+    fn record_path(inout self, kind: ErrorKind, id: RowId, other: u32, path: Slice[u32]) {
         for name in path { if self.broken.contains(name) { return } }
         self.record(kind, id, other)
     }
 
     fn check_modules(inout self, program: Program, std_uses: usize) {
-        var again = List[(u32, u32)].new()
+        var again = List[(RowId, RowId)].new()
         swap(&again, &self.again)
         var at = 0usize
         var first_line = std_uses
         let std_count = self.files.len() - program.modules.len()
         for (i, m) in program.modules.iter().enumerate() {
-            let first = self.files[checked std_count + i].first
-            let end = first + m.file.tree.parts.len().wrapping_to_u32()
+            let first = self.files[checked FileId(n: (std_count + i).wrapping_to_u32())].first
+            let end = first.plus(m.file.tree.parts.len().wrapping_to_u32())
             while at < again.len() && again[at].0 < end {
                 self.check_again(again[at].0, again[at].1, m.file, first)
                 at += 1
             }
-            for id in first..end {
-                let row = self.rows[checked id.to_usize()]
+            for id in ids.rows(first, end) {
+                let row = self.rows[checked id]
                 if row.kind != NodeKind.Use { continue }
-                let path = path_of(m.file, (id - first).to_usize())
-                let line = row.owner.to_usize()
+                let path = path_of(m.file, id.behind(first))
+                let line = row.use_line()
                 let found = m.uses[checked line - first_line]
                 let target = if path[checked 0] == names.STD { self.find_std(id, path) } else { self.find(id, found, path) }
                 self.uses[checked line] = target
@@ -720,51 +747,51 @@ impl Decls {
     }
 
     // The name of `id` was there before, in `other`.
-    fn check_again(inout self, id: u32, other: u32, file: File, first: u32) {
-        let (row, before) = (self.rows[checked id.to_usize()], self.rows[checked other.to_usize()])
+    fn check_again(inout self, id: RowId, other: RowId, file: File, first: RowId) {
+        let (row, before) = (self.rows[checked id], self.rows[checked other])
         if row.kind == NodeKind.ExternFn && before.kind == NodeKind.ExternFn { return }
         let is_use = row.kind == NodeKind.Use
         if before.kind == NodeKind.Use {
-            let path = path_of(file, (other - first).to_usize())
-            if !is_use { return self.record_path(ErrorKind.UseAndItem, other, id, path) }
-            let kind = if path == path_of(file, (id - first).to_usize()) { ErrorKind.SameUse } else { ErrorKind.TwoUses }
-            return self.record_path(kind, id, other, path)
+            let path = path_of(file, other.behind(first))
+            if !is_use { return self.record_path(ErrorKind.UseAndItem, other, id.n, path) }
+            let kind = if path == path_of(file, id.behind(first)) { ErrorKind.SameUse } else { ErrorKind.TwoUses }
+            return self.record_path(kind, id, other.n, path)
         }
-        if is_use { return self.record_path(ErrorKind.UseAndItem, id, other, path_of(file, (id - first).to_usize())) }
-        self.record(ErrorKind.TwoItems, id, other)
+        if is_use { return self.record_path(ErrorKind.UseAndItem, id, other.n, path_of(file, id.behind(first))) }
+        self.record(ErrorKind.TwoItems, id, other.n)
     }
 
     // An error of a `use` line about what it names.
-    fn fail_use(inout self, kind: ErrorKind, id: u32, other: u32, path: Slice[u32]) -> Target {
+    fn fail_use(inout self, kind: ErrorKind, id: RowId, other: u32, path: Slice[u32]) -> Target {
         self.record_path(kind, id, other, path)
-        self.rows[checked id.to_usize()].flags |= WRONG
-        let _ = self.broken.insert(self.rows[checked id.to_usize()].name)
+        self.rows[checked id].flags |= WRONG
+        let _ = self.broken.insert(self.rows[checked id].name)
         Target.Nothing
     }
 
-    fn find(inout self, id: u32, found: loader.UseTarget, path: Slice[u32]) -> Target {
-        let module = found.module + 1
+    fn find(inout self, id: RowId, found: loader.UseTarget, path: Slice[u32]) -> Target {
+        let module = ModuleId.of_program(found.module.to_usize())
         if found.is_whole { return Target.Module(module) }
-        let item = self.item(module, self.rows[checked id.to_usize()].name)
-        if item == NONE { return self.fail_use(ErrorKind.NoItem, id, module, path) }
-        let is_visible = self.rows[checked item.to_usize()].flags & PUB != 0 || self.module(self.rows[checked id.to_usize()]) == module
-        if is_visible { Target.Row(item) } else { self.fail_use(ErrorKind.Private, id, item, path) }
+        let item = self.item(module, self.rows[checked id].name)
+        if item == NO_ROW { return self.fail_use(ErrorKind.NoItem, id, module.n, path) }
+        let is_visible = self.rows[checked item].flags & PUB != 0 || self.module(self.rows[checked id]) == module
+        if is_visible { Target.Row(item) } else { self.fail_use(ErrorKind.Private, id, item.n, path) }
     }
 
-    fn find_std(inout self, id: u32, path: Slice[u32]) -> Target {
+    fn find_std(inout self, id: RowId, path: Slice[u32]) -> Target {
         if path.len() < 2 { return self.fail_use(ErrorKind.OnlyStd, id, NONE, path) }
         let module = path[1]
         if module == names.CORE { return self.fail_use(ErrorKind.Core, id, NONE, path[..2]) }
         let item = self.std_item(path[checked path.len() - 1])
         let is_module = self.is_std_module(module)
         if is_module && path.len() == 2 { return Target.StdModule(module) }
-        if is_module && path.len() == 3 && item != NONE && self.std_name(item) == module { return Target.Row(item) }
-        if item != NONE && self.std_name(item) == names.CORE { return self.fail_use(ErrorKind.AlwaysThere, id, item, path[..0]) }
-        if is_module { self.fail_use(ErrorKind.NoStdItem, id, item, path) } else { self.fail_use(ErrorKind.NoStdModule, id, item, path[..2]) }
+        if is_module && path.len() == 3 && item != NO_ROW && self.std_name(item) == module { return Target.Row(item) }
+        if item != NO_ROW && self.std_name(item) == names.CORE { return self.fail_use(ErrorKind.AlwaysThere, id, item.n, path[..0]) }
+        if is_module { self.fail_use(ErrorKind.NoStdItem, id, item.n, path) } else { self.fail_use(ErrorKind.NoStdModule, id, item.n, path[..2]) }
     }
 
     pub fn is_std_module(self, name: u32) -> bool {
-        for f in self.files {
+        for f in self.files.as_slice() {
             if f.module != STD { return false }
             if f.std_name == name { return true }
         }
@@ -776,7 +803,7 @@ impl Decls {
         buf.push_str("std has ")
         var last = names.CORE
         var is_first = true
-        for f in self.files {
+        for f in self.files.as_slice() {
             if f.module != STD { break }
             if f.std_name == last || f.std_name == names.CORE { continue }
             if !is_first { buf.push_str(", ") }
@@ -792,10 +819,10 @@ impl Decls {
         // In the order of Rust, by the names of its kinds.
         for kind in STD_KINDS[..] {
             var found = List[Str].new()
-            for row in self.rows {
-                let f = self.files[checked row.file.to_usize()]
+            for row in self.rows.as_slice() {
+                let f = self.files[checked row.file]
                 if f.module != STD { break }
-                if f.std_name == module && row.kind == kind && row.owner == NONE && row.flags & PUB != 0 { found.push(all.name(row.name)) }
+                if f.std_name == module && row.kind == kind && row.owner == NO_ROW && row.flags & PUB != 0 { found.push(all.name(row.name)) }
             }
             found.sort()
             for name in found {
@@ -811,14 +838,14 @@ impl Decls {
     pub fn reports(self, program: Program, all: Names) -> List[(usize, Report)] {
         var reports = List[(usize, Report)].with_capacity(self.errors.len())
         for e in self.errors {
-            let module = (self.module(self.rows[checked e.row.to_usize()]) - 1).to_usize()
+            let module = self.module(self.rows[checked e.row]).place()
             reports.push((module, self.report(e, program, program.modules[checked module].file, all)))
         }
         reports
     }
 
     fn report(self, e: DeclError, program: Program, file: File, all: Names) -> Report {
-        let row = self.rows[checked e.row.to_usize()]
+        let row = self.rows[checked e.row]
         let name = all.name(e.name)
         let span = if e.node == NONE {
             span_of(file, self.part(e.at), all)
@@ -890,7 +917,7 @@ impl Decls {
                 return Report.hinted(code, text.as_str(), hint.as_str(), span).replacing("remove this line", "")
             }
             ErrorKind.TwoUses => {
-                let first = path_of(file, self.part(e.other))
+                let first = path_of(file, self.part(RowId(n: e.other)))
                 text.write_format(f"duplicate name `{name}`: `use {joined(first, all)}` brings it in too")
                 hint.push_str("keep one of the two lines")
                 if has_module(path[..]) {
@@ -934,14 +961,14 @@ impl Decls {
             }
             ErrorKind.Private => {
                 code = Code.E0021
-                let item = self.rows[checked e.other.to_usize()]
-                let module = program.modules[checked (self.module(item) - 1).to_usize()].name.as_str()
+                let item = self.rows[checked RowId(n: e.other)]
+                let module = program.modules[checked self.module(item).place()].name.as_str()
                 text.write_format(f"{kind_text(item.kind)} `{name}` in module `{module}` is private")
                 hint.push_str("mark the item or method with `pub` in its defining module")
             }
             ErrorKind.NoItem => {
                 code = Code.E0020
-                text.write_format(f"no item `{name}` in module `{program.modules[checked (e.other - 1).to_usize()].name}`")
+                text.write_format(f"no item `{name}` in module `{program.modules[checked ModuleId(n: e.other).place()].name}`")
                 hint.push_str("verify the `.ks` file path and exported item name")
             }
             ErrorKind.OnlyStd => {
@@ -962,14 +989,14 @@ impl Decls {
             ErrorKind.NoStdModule => {
                 code = Code.E0020
                 text.write_format(f"std has no module `{all.name(path[checked 1])}`")
-                if e.other != NONE { return self.elsewhere(text.as_str(), e.other, span, all) }
+                if e.other != NONE { return self.elsewhere(text.as_str(), RowId(n: e.other), span, all) }
                 self.push_std_modules(all, &hint)
                 hint.push_str("; everything else in it needs no `use`")
             }
             ErrorKind.NoStdItem => {
                 code = Code.E0020
                 text.write_format(f"no item `{joined(path[checked 2..], all)}` in module `std.{all.name(path[checked 1])}`")
-                if e.other != NONE { return self.elsewhere(text.as_str(), e.other, span, all) }
+                if e.other != NONE { return self.elsewhere(text.as_str(), RowId(n: e.other), span, all) }
                 self.push_std_names(path[checked 1], all, &hint)
             }
         }
@@ -977,8 +1004,8 @@ impl Decls {
     }
 
     // The name is in another module of std.
-    fn elsewhere(self, text: Str, item: u32, span: Span, all: Names) -> Report {
-        let line = f"use std.{all.name(self.std_name(item))}.{all.name(self.rows[checked item.to_usize()].name)}".to_string()
+    fn elsewhere(self, text: Str, item: RowId, span: Span, all: Names) -> Report {
+        let line = f"use std.{all.name(self.std_name(item))}.{all.name(self.rows[checked item].name)}".to_string()
         let hint = f"write `{line}`".to_string()
         Report.hinted(Code.E0020, text, hint.as_str(), span).replacing(hint.as_str(), line.as_str())
     }

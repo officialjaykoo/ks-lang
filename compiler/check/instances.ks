@@ -11,6 +11,8 @@
 // What an instance can do wrong is what no bound says: a view where none can be, or a function that needs itself with larger types
 // each time (E0064). The last one is also looked for in functions that nothing uses.
 
+use base.ids.NO_ROW
+use base.ids.RowId
 use base.names
 use check.abilities.Answer
 use check.BodyState
@@ -56,7 +58,7 @@ pub type Instance {
     root: u32,
     made: u32,
     // The row of the function whose body it has.
-    pub row: u32,
+    pub row: RowId,
 }
 
 // How often a function may need itself with types that are deeper than all before. With `(T, T)` they double each time.
@@ -78,13 +80,13 @@ pub type Instances {
 }
 
 impl Instances {
-    pub fn add(inout self, item: u32, row: u32, number: u32) {
+    pub fn add(inout self, item: u32, row: RowId, number: u32) {
         let _ = self.places.insert(item, self.list.len().wrapping_to_u32())
         self.list.push(Instance(item: item, number: number, asker: NONE, depth: 0, rises: 0, root: self.list.len().wrapping_to_u32(), made: 0, row: row))
     }
 
     // Adds one that `asker` needs. Gives `false` if it is one of too many of its function: see `grows`.
-    pub fn follow(inout self, item: u32, row: u32, asker: u32, depth: u32, is_std: bool) -> bool {
+    pub fn follow(inout self, item: u32, row: RowId, asker: u32, depth: u32, is_std: bool) -> bool {
         let number = self.list.len().wrapping_to_u32()
         var it = Instance(item: item, number: NONE, asker: asker, depth: depth, rises: 0, root: number, made: 0, row: row)
         var before = asker
@@ -134,7 +136,7 @@ pub fn check(inout c: Checker, inout h: Heads, s: Sources) {
     let whole = h.code.bodies.len()
     for i in 0..whole {
         let row = h.code.bodies[checked i].row
-        if h.decls.module(h.decls.rows[checked row.to_usize()]) == STD || h.is_alone(s, row) || h.code.numbers[checked row.to_usize()] != i.wrapping_to_u32() { continue }
+        if h.decls.module(h.decls.rows[checked row]) == STD || h.is_alone(s, row) || h.code.numbers[checked row] != i.wrapping_to_u32() { continue }
         let item = h.own_item(s, row)
         reach(&c, &h, s, item, NONE)
     }
@@ -170,7 +172,7 @@ fn reach_all(inout c: Checker, inout h: Heads, s: Sources, body: usize, asker: u
 // The same for the generic body of an instance whose arguments have parameters in them.
 fn walk(inout c: Checker, inout h: Heads, s: Sources, at: usize) {
     let it = h.code.instances.list[checked at]
-    let number = h.code.numbers[checked it.row.to_usize()]
+    let number = h.code.numbers[checked it.row]
     if number == NONE { return }
     let by = match of_item(&h, s, it.item) {
         Some(of) => of.1,
@@ -193,14 +195,14 @@ pub fn reach(inout c: Checker, inout h: Heads, s: Sources, item: u32, asker: u32
     if h.code.instances.places.contains_key(item) { return }
     let row = match of_item(&h, s, item) {
         Some(of) => of.0,
-        None => if derived.is_made(&h, s, item) { h.pool.item(item).a } else { return },
+        None => if derived.is_made(&h, s, item) { h.pool.item(item).row() } else { return },
     }
-    let is_std = h.decls.module(h.decls.rows[checked row.to_usize()]) == STD
+    let is_std = h.decls.module(h.decls.rows[checked row]) == STD
     if (is_std && h.has_param(item)) || (!is_std && h.is_alone(s, row)) { return }
     let depth = depth_of_all(&h, s, item)
     if h.code.instances.follow(item, row, asker, depth, is_std) { return }
     let grows = h.code.instances.grows
-    if h.code.instances.endless.insert(row) { c.says_endless(h, s, row, grows) }
+    if h.code.instances.endless.insert(row.n) { c.says_endless(h, s, row, grows) }
 }
 
 // 1 for `List[i64]`, 2 for `List[List[i64]]`.
@@ -244,16 +246,16 @@ pub fn depth_of_all(inout h: Heads, s: Sources, id: u32) -> u32 {
 
 // The function whose body an instance has, and what stands for the parameters in it. `None` if there is no body, or only the compiler
 // knows it.
-pub fn of_item(inout h: Heads, s: Sources, id: u32) -> Option[(u32, Subst)] {
+pub fn of_item(inout h: Heads, s: Sources, id: u32) -> Option[(RowId, Subst)] {
     let item = h.pool.item(id)
-    let row = h.decls.rows[checked item.a.to_usize()]
+    let row = h.decls.rows[checked item.row()]
     if row.kind != NodeKind.Fn { return None }
     let module = h.decls.module(row)
-    if row.owner == NONE { return Some((item.a, Subst(module: module, row: item.a, of: id, of_trait: NONE, this: NONE, imp: NONE, method: NONE, other: NONE, own: NONE))) }
-    if h.decls.rows[checked row.owner.to_usize()].kind != NodeKind.Trait {
+    if row.owner == NO_ROW { return Some((item.row(), Subst(module: module, row: item.row(), of: id, of_trait: NO_ROW, this: NONE, imp: NO_ROW, method: NO_ROW, other: NONE, own: NONE))) }
+    if h.decls.rows[checked row.owner].kind != NodeKind.Trait {
         let own = h.args_from(id, h.own_params(s, row.owner).0.to_usize())
-        let method = if own == NONE { NONE } else { item.a }
-        return Some((item.a, Subst(module: module, row: row.owner, of: id, of_trait: NONE, this: NONE, imp: NONE, method: method, other: NONE, own: own)))
+        let method = if own == NONE { NO_ROW } else { item.row() }
+        return Some((item.row(), Subst(module: module, row: row.owner, of: id, of_trait: NO_ROW, this: NONE, imp: NO_ROW, method: method, other: NONE, own: own)))
     }
     let ty = h.pool.list(item)[checked 0]
     let method = lookup.of_trait(h, s, row.owner, ty, row.name)?
@@ -261,14 +263,14 @@ pub fn of_item(inout h: Heads, s: Sources, id: u32) -> Option[(u32, Subst)] {
     if s.file(at.which).tree.number(at.part, at.decl.b + 3) == NONE { return None }
     let own = h.args_from(id, 1)
     var by = lookup.subst(h, Method(row: method.row, of: method.of, imp: method.imp, own: own), ty)
-    if by.row == NONE { by.row = row.owner }
+    if by.row == NO_ROW { by.row = row.owner }
     Some((method.row, by))
 }
 
 pub fn body_of(inout c: Checker, inout h: Heads, s: Sources, item: u32) -> u32 {
-    let row = h.pool.item(item).a
+    let row = h.pool.item(item).row()
     // Else what is said depends on the uses before this one.
-    let is_plain = h.decls.module(h.decls.rows[checked row.to_usize()]) == STD || (h.code.numbers[checked row.to_usize()] != NONE && !h.has_values(s, row))
+    let is_plain = h.decls.module(h.decls.rows[checked row]) == STD || (h.code.numbers[checked row] != NONE && !h.has_values(s, row))
     if is_plain {
         let kept = h.take_instance(item)
         if kept != NONE { return kept }
@@ -306,21 +308,21 @@ fn keep(inout h: Heads, move made: Option[Body]) -> u32 {
 }
 
 // The body of an instance, or `NONE` if it is open: that of function `row` with the types of `by`.
-pub fn make(inout c: Checker, inout h: Heads, s: Sources, item: u32, row: u32, by: Subst) -> u32 {
-    let is_std = h.decls.module(h.decls.rows[checked row.to_usize()]) == STD
+pub fn make(inout c: Checker, inout h: Heads, s: Sources, item: u32, row: RowId, by: Subst) -> u32 {
+    let is_std = h.decls.module(h.decls.rows[checked row]) == STD
     // The methods for lists with columns are made from the fields.
     if is_std && by.this != NONE && c.has_columns(h, s, by.this) { return keep(&h, column_bodies.make(&c, &h, s, row, by.this)) }
     if is_std && by.this == NONE && c.is_of_columns(h, s, row, item) {
         h.pool.start()
         h.pool.push(h.pool.list(h.pool.item(item))[checked 0])
-        let list = h.pool.end(Kind.Declared, h.decls.std_item(names.LIST))
+        let list = h.pool.end_row(Kind.Declared, h.decls.std_item(names.LIST))
         return keep(&h, column_bodies.make(&c, &h, s, row, list))
     }
-    let generic = h.code.numbers[checked row.to_usize()]
+    let generic = h.code.numbers[checked row]
     let has_values = !is_std && h.has_values(s, row)
-    let shows_first = !is_std && generic == NONE && h.code.states[checked row.to_usize()] == BodyState.Wrong && h.fn_params(s, row) > 0 && h.code.instances.shown.insert(row)
+    let shows_first = !is_std && generic == NONE && h.code.states[checked row] == BodyState.Wrong && h.fn_params(s, row) > 0 && h.code.instances.shown.insert(row.n)
     // Beside a wrong declaration no generic body is checked for itself, so the first use that fails says why.
-    let shows_use = !is_std && generic == NONE && !h.all_declared && h.has_type_params(s, row) && !h.code.instances.shown.contains(row)
+    let shows_use = !is_std && generic == NONE && !h.all_declared && h.has_type_params(s, row) && !h.code.instances.shown.contains(row.n)
     // While constants are made, no generic body is checked yet.
     if !is_std && !has_values && generic == NONE && h.all_declared && !shows_first { return NONE }
     let gets_columns = !is_std && generic != NONE && gets_columns(c, &h, s, generic, by)
@@ -341,14 +343,14 @@ pub fn make(inout c: Checker, inout h: Heads, s: Sources, item: u32, row: u32, b
         let is_shown = shows_first || shows_use || gets_columns || (!is_std && generic != NONE && (has_view(&h, s, item) || h.body(generic).asked.iter().any(fn(asked) => asked.what == Question.Prints || asked.what == Question.Owns)))
         c.again(&h, s, row, by, is_shown, false)
     }
-    if shows_use && made.is_none() && !c.is_open { let _ = h.code.instances.shown.insert(row) }
+    if shows_use && made.is_none() && !c.is_open { let _ = h.code.instances.shown.insert(row.n) }
     c.hand_over(&h)
     keep(&h, move made)
 }
 
 // Whether a list of a type parameter in the body gets columns, so that it is another type with other methods.
 fn gets_columns(c: Checker, inout h: Heads, s: Sources, number: u32, by: Subst) -> bool {
-    var of = Body.new(NONE)
+    var of = Body.new(NO_ROW)
     swap(&of, &h.code.bodies[checked number.to_usize()])
     let gets = has_columns_in(c, &h, s, of, by)
     swap(&of, &h.code.bodies[checked number.to_usize()])
@@ -380,7 +382,7 @@ impl Forms {
 }
 
 fn fits_form(c: Checker, inout h: Heads, s: Sources, form: u32, by: Subst) -> bool {
-    var of = Body.new(NONE)
+    var of = Body.new(NO_ROW)
     swap(&of, &h.forms.bodies[checked form.to_usize()])
     let is_same = has_form_of(&h, s, of, by) && !has_columns_in(c, &h, s, of, by)
     swap(&of, &h.forms.bodies[checked form.to_usize()])
@@ -388,11 +390,11 @@ fn fits_form(c: Checker, inout h: Heads, s: Sources, form: u32, by: Subst) -> bo
 }
 
 // The number of the form of a function of std, or `NONE`. The first instance does without one, as most functions have no other.
-fn form_of(inout c: Checker, inout h: Heads, s: Sources, row: u32) -> u32 {
-    match h.forms.of_rows.get(row) {
+fn form_of(inout c: Checker, inout h: Heads, s: Sources, row: RowId) -> u32 {
+    match h.forms.of_rows.get(row.n) {
         Some(number) => if number != SEEN_ONCE { return number },
         None => {
-            let _ = h.forms.of_rows.insert(row, SEEN_ONCE)
+            let _ = h.forms.of_rows.insert(row.n, SEEN_ONCE)
             return NONE
         }
     }
@@ -409,14 +411,14 @@ fn form_of(inout c: Checker, inout h: Heads, s: Sources, row: u32) -> u32 {
         }
         None => NONE,
     }
-    let _ = h.forms.of_rows.insert(row, number)
+    let _ = h.forms.of_rows.insert(row.n, number)
     number
 }
 
 fn has_columns_now(c: Checker, inout h: Heads, s: Sources, ty: u32, by: Subst) -> bool {
     if !h.has_param(ty) { return false }
     let item = h.pool.item(ty)
-    if item.kind != Kind.Declared || item.a != c.std.list || !types.is_param(h.pool.item(h.pool.list(item)[checked 0]).kind) { return false }
+    if item.kind != Kind.Declared || item.row() != c.std.list || !types.is_param(h.pool.item(h.pool.list(item)[checked 0]).kind) { return false }
     match h.put(s, ty, by) {
         Ok(made) => c.has_columns(h, s, made),
         Err(_) => false,
@@ -424,7 +426,7 @@ fn has_columns_now(c: Checker, inout h: Heads, s: Sources, ty: u32, by: Subst) -
 }
 
 fn has_same_form(inout h: Heads, s: Sources, number: u32, by: Subst) -> bool {
-    var of = Body.new(NONE)
+    var of = Body.new(NO_ROW)
     swap(&of, &h.code.bodies[checked number.to_usize()])
     let is_same = has_form_of(&h, s, of, by)
     swap(&of, &h.code.bodies[checked number.to_usize()])
@@ -549,7 +551,7 @@ impl Heads {
 
 impl Checker {
     // Checks a body with the types of an instance. `is_first` is for one that nobody has checked yet.
-    pub fn again(inout self, inout h: Heads, s: Sources, row: u32, by: Subst, is_shown: bool, is_first: bool) -> Option[Body] {
+    pub fn again(inout self, inout h: Heads, s: Sources, row: RowId, by: Subst, is_shown: bool, is_first: bool) -> Option[Body] {
         let state = h.ask(s, row)
         if state != State.Right && state != State.NoViews && state != State.Needs { return None }
         let (errors, of_heads, marked, missing) = (self.errors.len(), h.errors.len(), self.marked.len(), self.missing.len())
@@ -571,7 +573,7 @@ impl Checker {
     }
 
     // The body with its own type parameters as the types, and what its form depends on.
-    fn form(inout self, inout h: Heads, s: Sources, row: u32) -> Option[Body] {
+    fn form(inout self, inout h: Heads, s: Sources, row: RowId) -> Option[Body] {
         let state = h.ask(s, row)
         if state != State.Right && state != State.NoViews && state != State.Needs { return None }
         var before = (List[Asked].new(), Set[u64].new())
@@ -597,18 +599,18 @@ impl Checker {
     }
 
     // Whether it is a method of a list with columns.
-    fn is_of_columns(self, h: Heads, s: Sources, row: u32, id: u32) -> bool {
-        let owner = h.decls.rows[checked row.to_usize()].owner
+    fn is_of_columns(self, h: Heads, s: Sources, row: RowId, id: u32) -> bool {
+        let owner = h.decls.rows[checked row].owner
         // The head of the impl may not be there yet.
-        if owner == NONE || h.decls.rows[checked owner.to_usize()].name != names.LIST { return false }
+        if owner == NO_ROW || h.decls.rows[checked owner].name != names.LIST { return false }
         let of = h.pool.item(h.pool.list(h.pool.item(id))[checked 0])
-        of.kind == Kind.Declared && h.has_attribute(s, of.a, names.SOA)
+        of.kind == Kind.Declared && h.has_attribute(s, of.row(), names.SOA)
     }
 
-    pub fn says_endless(inout self, h: Heads, s: Sources, row: u32, grows: bool) {
+    pub fn says_endless(inout self, h: Heads, s: Sources, row: RowId, grows: bool) {
         let at = h.spot(s, row)
         var e = BodyError.new(Wrong.Endless, at.decl.first, at.decl.last)
-        e.name = h.decls.rows[checked row.to_usize()].name
+        e.name = h.decls.rows[checked row].name
         e.number = if grows { 0 } else { 1 }
         self.body.row = row
         self.record(e, NONE, NONE)

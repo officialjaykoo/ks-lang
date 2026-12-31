@@ -36,8 +36,8 @@ impl Lowering {
 
     // Calls the function of a `FnItem` with the `[n, nodes]` at `list`.
     pub fn call_item(inout self, p: Program, f: File, b: Body, item: u32, list: u32, ty: u32, is_result: bool, id: u32) -> u32 {
-        let row = p.checked_program.heads.pool.item(item).a
-        let is_extern = p.checked_program.heads.decls.rows[checked row.to_usize()].kind == NodeKind.ExternFn
+        let row = p.checked_program.heads.pool.item(item).row()
+        let is_extern = p.checked_program.heads.decls.rows[checked row].kind == NodeKind.ExternFn
         let callee = if is_extern { NONE } else { p.body_of(item) }
         if callee == NONE && !is_extern {
             self.fail(id)
@@ -149,7 +149,7 @@ impl Lowering {
     // which leaves the check out.
     fn check_required(inout self, p: Program, b: Body, of: Body, list: u32, item: u32, base: usize, id: u32) {
         if of.facts.is_empty() { return }
-        let is_std = p.checked_program.heads.decls.module(p.checked_program.heads.decls.rows[checked of.row.to_usize()]) == decls.STD
+        let is_std = p.checked_program.heads.decls.module(p.checked_program.heads.decls.rows[checked of.row]) == decls.STD
         for i in 0..of.facts.len() {
             let fact = of.facts[i]
             var is_meant = false

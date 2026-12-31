@@ -6,6 +6,7 @@
 // in which each block reaches all others, the outermost one, so `break`, `return` and `?` are ways out of it. The region stays as it is if the
 // loop, while the region is closed, calls something that can come back to this function: each level of the recursion would hold memory.
 
+use base.ids.NO_ROW
 use base.names
 use check.types.Kind
 use finish.draft.Draft
@@ -49,12 +50,12 @@ pub type Regions {
 // The functions that make a region and empty one, or `NONE`.
 pub fn region_calls(p: Program) -> (u32, u32) {
     let ty = p.checked_program.heads.decls.std_item(names.REGION)
-    if ty == NONE { return (NONE, NONE) }
+    if ty == NO_ROW { return (NONE, NONE) }
     let (make, reset) = (p.checked_program.heads.method_of(ty, names.REGION_NEW), p.checked_program.heads.method_of(ty, names.REGION_RESET))
     var found = (NONE, NONE)
     for work in p.works {
         if work.inner != NONE { continue }
-        let row = p.checked_program.heads.pool.item(work.item).a
+        let row = p.checked_program.heads.pool.item(work.item).row()
         if row == make { found.0 = work.item }
         if row == reset { found.1 = work.item }
     }
@@ -286,7 +287,7 @@ fn made_at(p: Program, d: Draft, at: usize) -> u32 {
     if ins.op != Op.Use || form.kind_of(ins.b) != form.MOVE { return NONE }
     let place = d.m.places[checked ins.a.to_usize()]
     let ty = d.m.types[checked place.ty.to_usize()]
-    if place.path != 0 || place.local == form.RESULT || p.kind(ty) != Kind.Declared || p.checked_program.heads.pool.item(ty).a != p.checked_program.heads.decls.std_item(names.REGION) { return NONE }
+    if place.path != 0 || place.local == form.RESULT || p.kind(ty) != Kind.Declared || p.checked_program.heads.pool.item(ty).row() != p.checked_program.heads.decls.std_item(names.REGION) { return NONE }
     ins.a
 }
 

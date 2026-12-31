@@ -2,6 +2,9 @@
 //
 //     let whole = Whole.of(move p, move middle, move sources, move names, options)
 
+use base.ids.NO_ROW
+use base.ids.ROOT
+use base.ids.RowId
 use base.names
 use base.names.Names
 use check.decls.STD
@@ -38,7 +41,6 @@ use parse.tree.NodeKind
 use parse.tree.NONE
 
 // The number of the module that has `main`.
-pub comptime let ROOT: u32 = 1
 
 // What a program does when a number is too large for its type.
 @derive(Copy, Eq)
@@ -80,8 +82,8 @@ pub type Target {
 // What a call has to know of a function.
 @derive(Copy)
 pub type Head {
-    // The row that declares it, or `NONE` for one that the compiler made.
-    pub row: u32,
+    // The row that declares it, or `NO_ROW` for one that the compiler made.
+    pub row: RowId,
     // C knows it by a name.
     pub is_export: bool,
     // It gives its result by memory of the caller: the first parameter.
@@ -173,9 +175,9 @@ impl Whole {
     pub fn stops_overflow(self, unit: u32) -> bool {
         if self.options.overflow == Overflow.Wrap { return false }
         let row = self.head(unit).row
-        if row == NONE { return false }
+        if row == NO_ROW { return false }
         if self.options.overflow == Overflow.Stop { return !self.is_in_std(row) }
-        self.all.name(self.p.checked_program.heads.decls.rows[checked row.to_usize()].name).find("wrapping_").is_none()
+        self.all.name(self.p.checked_program.heads.decls.rows[checked row].name).find("wrapping_").is_none()
     }
 
     fn find_versions(inout self) {
@@ -183,7 +185,7 @@ impl Whole {
         if self.options.is_host || self.options.system.platform().cpu.is_arm { return }
         for unit in 0..self.unit_count().wrapping_to_u32() {
             let row = self.row_of(unit)
-            if row == NONE || self.unit(unit).inner != NONE { continue }
+            if row == NO_ROW || self.unit(unit).inner != NONE { continue }
             let which = versions.of_row(self.p.checked_program.heads, self.s, row, self.options.can)
             if which != 0 { let _ = self.versions.insert(unit, which) }
         }
@@ -193,8 +195,8 @@ impl Whole {
     fn find_own(inout self) {
         for unit in 0..self.unit_count().wrapping_to_u32() {
             let row = self.head(unit).row
-            if row == NONE || !self.is_in_std(row) || self.unit(unit).inner != NONE { continue }
-            let name = self.p.checked_program.heads.decls.rows[checked row.to_usize()].name
+            if row == NO_ROW || !self.is_in_std(row) || self.unit(unit).inner != NONE { continue }
+            let name = self.p.checked_program.heads.decls.rows[checked row].name
             if name == names.PUSH_HANDLE || (name >= names.BLOCK_ON && name <= names.CELL_GIVE) || (name >= names.MEMORY_ALLOC && name <= names.MEMORY_DEALLOC) { let _ = self.own_units.insert(name, unit) }
         }
     }
@@ -220,13 +222,13 @@ impl Whole {
 
     pub fn is_enum(self, ty: u32) -> bool {
         let of = self.item(ty)
-        of.kind == Kind.Declared && self.p.checked_program.heads.decls.rows[checked of.a.to_usize()].kind == NodeKind.Enum
+        of.kind == Kind.Declared && self.p.checked_program.heads.decls.rows[checked of.row()].kind == NodeKind.Enum
     }
 
     // Whether it is the type of std with this name.
     pub fn is_std(self, ty: u32, name: u32) -> bool {
         let of = self.item(ty)
-        of.kind == Kind.Declared && of.a == self.p.checked_program.heads.decls.std_item(name)
+        of.kind == Kind.Declared && of.row() == self.p.checked_program.heads.decls.std_item(name)
     }
 
     pub fn head(self, unit: u32) -> Head {
@@ -246,14 +248,14 @@ impl Whole {
         (self.lists(unit).ty(u, of.ty), of.flags)
     }
 
-    // The declaration that the code of a unit is in, or `NONE`.
-    pub fn row_of(self, unit: u32) -> u32 {
+    // The declaration that the code of a unit is in, or `NO_ROW`.
+    pub fn row_of(self, unit: u32) -> RowId {
         let body = self.unit(unit).body
-        if body == NONE { NONE } else { self.p.checked_program.bodies.bodies[checked body.to_usize()].row }
+        if body == NONE { NO_ROW } else { self.p.checked_program.bodies.bodies[checked body.to_usize()].row }
     }
 
-    pub fn is_in_std(self, row: u32) -> bool {
-        self.p.checked_program.heads.decls.module(self.p.checked_program.heads.decls.rows[checked row.to_usize()]) == STD
+    pub fn is_in_std(self, row: RowId) -> bool {
+        self.p.checked_program.heads.decls.module(self.p.checked_program.heads.decls.rows[checked row]) == STD
     }
 
     fn new_head(inout self, number: u32) -> Head {
@@ -262,7 +264,7 @@ impl Whole {
         let is_function = u.body != NONE && u.inner == NONE
         let is_export = is_function && self.p.checked_program.heads.has_attribute(self.s, row, names.EXPORT)
         let result = self.result(number)
-        if is_function && self.p.checked_program.heads.decls.module(self.p.checked_program.heads.decls.rows[checked row.to_usize()]) == ROOT && self.p.checked_program.heads.decls.rows[checked row.to_usize()].owner == NONE && self.p.checked_program.heads.decls.rows[checked row.to_usize()].name == names.MAIN { self.main = number }
+        if is_function && self.p.checked_program.heads.decls.module(self.p.checked_program.heads.decls.rows[checked row]) == ROOT && self.p.checked_program.heads.decls.rows[checked row].owner == NO_ROW && self.p.checked_program.heads.decls.rows[checked row].name == names.MAIN { self.main = number }
         Head(
             row: row, is_export: is_export, gives_memory: !is_export && self.layouts.is_returned_in_memory(self.p, result), has_caller: false,
             is_cold: is_function && self.is_cold(row),
@@ -272,7 +274,7 @@ impl Whole {
     }
 
     // `@cold` of a method is only a flag of it.
-    fn is_cold(self, row: u32) -> bool {
+    fn is_cold(self, row: RowId) -> bool {
         let at = self.p.checked_program.heads.spot(self.s, row)
         at.decl.kind == NodeKind.Fn && self.s.file(at.which).tree.number(at.part, at.decl.b) & tree.COLD != 0
     }
@@ -281,10 +283,10 @@ impl Whole {
     // longer be inlined, not even for a variant without fields.
     fn compares_much(self, item: u32) -> bool {
         // The method of the trait: the body is that of the type.
-        let row = self.item(item).a
-        if self.item(item).kind != Kind.FnItem || row == NONE { return false }
-        let of = self.p.checked_program.heads.decls.rows[checked row.to_usize()]
-        if of.owner == NONE || of.owner != self.p.checked_program.heads.decls.std_item(names.EQ) { return false }
+        let row = self.item(item).row()
+        if self.item(item).kind != Kind.FnItem || row == NO_ROW { return false }
+        let of = self.p.checked_program.heads.decls.rows[checked row]
+        if of.owner == NO_ROW || of.owner != self.p.checked_program.heads.decls.std_item(names.EQ) { return false }
         let args = self.p.checked_program.heads.pool.list(self.item(item))
         if args.len() != 2 || !self.is_enum(args[checked 0]) { return false }
         let fields = self.p.known.fields(args[checked 0])
@@ -307,14 +309,14 @@ impl Whole {
     }
 
     // The text in the attribute `name` of a declaration.
-    pub fn name_in(self, row: u32, name: u32) -> String {
+    pub fn name_in(self, row: RowId, name: u32) -> String {
         let at = self.p.checked_program.heads.spot(self.s, row)
         files.text_at(self.s.file(at.which), at.part, self.s.file(at.which).tree.node(at.part, self.p.checked_program.heads.attribute(self.s, row, name)).last - 1).to_string()
     }
 
     // The condition with this number that a function requires, as it is written.
     pub fn requirement(self, item: u32, fact: u32) -> String {
-        let row = if self.item(item).kind == Kind.FnItem { self.item(item).a } else { self.row_of(self.middle.summaries.unit_of(item)) }
+        let row = if self.item(item).kind == Kind.FnItem { self.item(item).row() } else { self.row_of(self.middle.summaries.unit_of(item)) }
         let at = self.p.checked_program.heads.spot(self.s, row)
         unproven.condition(self.s.file(at.which), at.part, self.s.file(at.which).tree.number(at.part, at.decl.b + 2), self.all, fact)
     }
@@ -322,25 +324,25 @@ impl Whole {
     // Whether `.clone()` does no more than copy a value: it has nothing to drop, and nobody wrote a `clone` for a part of it.
     pub fn copies_bits(self, ty: u32) -> bool {
         if self.p.has(ty, known.DROPS) { return false }
-        !self.any_part(ty, fn(whole: Whole, row: u32) -> bool {
-            whole.p.checked_program.heads.impls.of_trait(whole.p.checked_program.heads.decls.std_item(names.CLONE), row) != NONE && !whole.p.checked_program.heads.derives(whole.s, row, names.CLONE) && !whole.p.checked_program.heads.derives(whole.s, row, names.COPY)
+        !self.any_part(ty, fn(whole: Whole, row: RowId) -> bool {
+            whole.p.checked_program.heads.impls.of_trait(whole.p.checked_program.heads.decls.std_item(names.CLONE), row.n) != NO_ROW && !whole.p.checked_program.heads.derives(whole.s, row, names.CLONE) && !whole.p.checked_program.heads.derives(whole.s, row, names.COPY)
         })
     }
 
     // Whether others may write a part of a value while it is lent.
     pub fn has_cell(self, ty: u32) -> bool {
-        self.any_part(ty, fn(whole: Whole, row: u32) -> bool => row == whole.p.checked_program.heads.decls.std_item(names.UNSAFE_CELL))
+        self.any_part(ty, fn(whole: Whole, row: RowId) -> bool => row == whole.p.checked_program.heads.decls.std_item(names.UNSAFE_CELL))
     }
 
     // Whether `is_so` holds for the declaration of the type or of a part of it.
-    fn any_part(self, ty: u32, is_so: fn(Whole, u32) -> bool) -> bool {
+    fn any_part(self, ty: u32, is_so: fn(Whole, RowId) -> bool) -> bool {
         var todo = List[u32].new()
         todo.push(ty)
         var i = 0usize
         while i < todo.len() {
             let of = self.item(todo[i])
             i += 1
-            if of.kind == Kind.Declared && is_so(self, of.a) { return true }
+            if of.kind == Kind.Declared && is_so(self, of.row()) { return true }
             if of.kind == Kind.Array {
                 if !todo.contains(of.a) { todo.push(of.a) }
                 continue

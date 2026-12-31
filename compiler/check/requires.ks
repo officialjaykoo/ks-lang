@@ -2,11 +2,13 @@
 //
 // The condition is read as sums over the parameters: `hir.Fact`. The body starts with them, and they are proven at each call.
 
+use base.ids.NO_ROW
 use base.names
 use check
 use check.calls.MarkedArg
 use check.Checker
 use check.decls
+use check.decls.STD
 use check.exprs
 use check.heads.Fail
 use check.heads.Heads
@@ -172,7 +174,7 @@ impl Checker {
                     // The path is the last one.
                     self.body.paths.push(field)
                     self.body.paths[checked term.path.to_usize()] += 1
-                    let of = h.pool.item(self.ty(list)).a
+                    let of = h.pool.item(self.ty(list)).row()
                     if of == self.std.bytes || of == self.std.string { term.kind = hir.IS_LEN }
                 }
                 var one = Linear.number(0)
@@ -199,12 +201,12 @@ impl Checker {
     // Where a type keeps what its method `len` or `byte_len` returns, for the `FnItem` of that: `IN_VIEW`, or the number of a field. `NO_LEN` for all
     // others.
     fn len_field(self, h: Heads, callee: u32) -> u32 {
-        let row = h.pool.item(callee).a
-        for head in [impls.SLICE, impls.SLICE_MUT, self.std.list][..] { if row == loops.std_method(h, head, names.LEN) { return IN_VIEW } }
+        let row = h.pool.item(callee).row()
+        for head in [impls.SLICE, impls.SLICE_MUT, self.std.list.n][..] { if row == loops.std_method(h, head, names.LEN) { return IN_VIEW } }
         if row == loops.std_method(h, impls.head_of_fixed(types.STR), names.BYTE_LEN) { return IN_VIEW }
-        if row == loops.std_method(h, self.std.bytes, names.LEN) || row == loops.std_method(h, self.std.string, names.BYTE_LEN) { return 0 }
+        if row == loops.std_method(h, self.std.bytes.n, names.LEN) || row == loops.std_method(h, self.std.string.n, names.BYTE_LEN) { return 0 }
         // Behind the pointer and the first index.
-        if row == loops.std_method(h, self.std.deque, names.LEN) { 2 } else { NO_LEN }
+        if row == loops.std_method(h, self.std.deque.n, names.LEN) { 2 } else { NO_LEN }
     }
 
     // A parameter, or a field of one.
@@ -249,17 +251,18 @@ fn names_param(file: File, at: Spot, number: u32) -> bool {
 }
 
 fn is_of_trait(h: Heads, arg: MarkedArg) -> bool {
-    let owner = h.decls.rows[checked arg.callee.to_usize()].owner
-    owner != NONE && h.decls.rows[checked owner.to_usize()].kind == NodeKind.Trait
+    let owner = h.decls.rows[checked arg.callee].owner
+    owner != NO_ROW && h.decls.rows[checked owner].kind == NodeKind.Trait
 }
 
 // Whether a method with the name of this one of a trait requires something of the argument in an impl, or there is no impl yet.
 fn is_implemented(h: Heads, found: check.Bodies, arg: MarkedArg) -> bool {
-    let method = h.decls.rows[checked arg.callee.to_usize()]
+    let method = h.decls.rows[checked arg.callee]
     var is_there = false
-    for (i, row) in h.decls.rows.iter().enumerate() {
-        if row.kind != NodeKind.Fn || row.name != method.name || row.owner == NONE || h.decls.rows[checked row.owner.to_usize()].kind != NodeKind.Impl { continue }
-        if found.about.contains(i.to_u64() << 32u64 | arg.number.to_u64()) { return true }
+    for i in h.decls.rows.ids() {
+        let row = h.decls.rows[checked i]
+        if row.kind != NodeKind.Fn || row.name != method.name || row.owner == NO_ROW || h.decls.rows[checked row.owner].kind != NodeKind.Impl { continue }
+        if found.about.contains(i.with(arg.number)) { return true }
         is_there = true
     }
     !is_there
@@ -269,19 +272,19 @@ fn is_implemented(h: Heads, found: check.Bodies, arg: MarkedArg) -> bool {
 // the body stays open.
 pub fn check_marked(marked: List[MarkedArg], h: Heads, s: Sources, inout found: check.Bodies) {
     for arg in marked {
-        let state = found.states[checked arg.callee.to_usize()]
+        let state = found.states[checked arg.callee]
         let at = h.spot(s, arg.callee)
-        let is_std = h.decls.module(h.decls.rows[checked arg.callee.to_usize()]) == 0
+        let is_std = h.decls.module(h.decls.rows[checked arg.callee]) == STD
         let asks = at.decl.kind == NodeKind.Fn && s.file(at.which).tree.number(at.part, at.decl.b + 2) != NONE
-        if asks && found.about.contains(arg.callee.to_u64() << 32u64 | arg.number.to_u64()) { continue }
+        if asks && found.about.contains(arg.callee.with(arg.number)) { continue }
         if state == check.BodyState.Wrong { continue }
         // Those of std are checked with the types of a use, and maybe later.
         if asks && is_std && names_param(s.file(at.which), at, arg.number) { continue }
         let of_trait = at.decl.kind == NodeKind.Fn && is_of_trait(h, arg)
         if of_trait && is_implemented(h, found, arg) { continue }
         if of_trait {} else if state == check.BodyState.Open || (asks && !is_std && state == check.BodyState.Unchecked) || (state == check.BodyState.Unchecked && !is_std && at.decl.kind == NodeKind.Fn) {
-            found.states[checked arg.row.to_usize()] = check.BodyState.Open
-            found.numbers[checked arg.row.to_usize()] = NONE
+            found.states[checked arg.row] = check.BodyState.Open
+            found.numbers[checked arg.row] = NONE
             continue
         }
         var e = BodyError.new(Wrong.UselessForCall, arg.first, arg.last)

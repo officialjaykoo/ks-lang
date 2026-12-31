@@ -5,6 +5,8 @@
 // with other types for each parameter: a value that has another one then too is a `T`. If only one type fits, another number stands in for it in
 // one of the checks. A method that it does not have is called on a value of the right type there.
 
+use base.ids.NO_ROW
+use base.ids.RowId
 use base.names
 use check
 use check.bounds
@@ -31,26 +33,24 @@ pub type Site {
     ty: u32,
 }
 
-fn key(row: u32, node: u32) -> u64 { row.to_u64() << 32 | node.to_u64() }
-
 impl Heads {
-    // The only trait among the bounds of a parameter that has this method; `NONE` with `false` if there is none, and with `true` if several have it.
-    fn bound_with(self, s: Sources, param: u32, name: u32) -> (u32, bool) {
-        var found = NONE
+    // The only trait among the bounds of a parameter that has this method; `NO_ROW` with `false` if there is none, and with `true` if several have it.
+    fn bound_with(self, s: Sources, param: u32, name: u32) -> (RowId, bool) {
+        var found = NO_ROW
         var is_one = true
-        let _ = self.any_bound(s, param, fn[&found, &is_one](row: u32) -> bool {
-            if self.method_of(row, name) != NONE && row != found {
-                if found != NONE { is_one = false }
+        let _ = self.any_bound(s, param, fn[&found, &is_one](row: RowId) -> bool {
+            if self.method_of(row, name) != NO_ROW && row != found {
+                if found != NO_ROW { is_one = false }
                 found = row
             }
             false
         })
-        if is_one { (found, false) } else { (NONE, true) }
+        if is_one { (found, false) } else { (NO_ROW, true) }
     }
 
     // Finds the trait of each call on a value of such a parameter in the function `row`, if a parameter can be two types.
-    fn choose(inout self, s: Sources, row: u32) {
-        if !self.code.are_chosen.insert(row) { return }
+    fn choose(inout self, s: Sources, row: RowId) {
+        if !self.code.are_chosen.insert(row.clone()) { return }
         let before = self.set_aside()
         let around = self.code.sites_of
         var others = List[Site].new()
@@ -80,7 +80,7 @@ impl Heads {
         self.set_back(before)
     }
 
-    fn compare(inout self, inout c: Checker, s: Sources, row: u32, choices: List[(List[u32], bool)]) {
+    fn compare(inout self, inout c: Checker, s: Sources, row: RowId, choices: List[(List[u32], bool)]) {
         // Values are samples, and the body can be wrong with the first ones.
         for set in 0usize..4 {
             var sides = (List[u32].new(), List[u32].new())
@@ -109,11 +109,11 @@ impl Heads {
                     if !choices[i].1 || site.ty == there || sides.0[checked i] != site.ty || sides.1[checked i] != there { continue }
                     let param = self.pool.list(self.pool.item(own))[checked i]
                     let (of, are_several) = self.bound_with(s, param, site.name)
-                    if of == NONE && !are_several { continue }
-                    let at = key(row, site.node)
+                    if of == NO_ROW && !are_several { continue }
+                    let at = row.with(site.node)
                     // `NONE` is for a value of which nobody can say whose method is meant.
-                    let had = self.code.chosen.get(at).unwrap_or(of)
-                    let _ = self.code.chosen.insert(at, if had == of { of } else { NONE })
+                    let had = self.code.chosen.get(at).unwrap_or(of.n)
+                    let _ = self.code.chosen.insert(at, if had == of.n { of.n } else { NONE })
                 }
             }
             if is_first_right && is_other_right { return }
@@ -121,10 +121,10 @@ impl Heads {
     }
 
     // The calls in the body with these arguments, and whether it is right.
-    fn sites_with(inout self, inout c: Checker, s: Sources, row: u32, args: List[u32]) -> (List[Site], bool) {
+    fn sites_with(inout self, inout c: Checker, s: Sources, row: RowId, args: List[u32]) -> (List[Site], bool) {
         self.pool.start()
         for arg in args { self.pool.push(arg) }
-        let item = self.pool.end(Kind.FnItem, row)
+        let item = self.pool.end_row(Kind.FnItem, row)
         let by = match instances.of_item(&self, s, item) {
             Some(of) => of.1,
             None => return (List.new(), true),
@@ -133,7 +133,7 @@ impl Heads {
         self.code.sites.clear()
         let is_right = c.again(&self, s, row, by, false, true).is_some()
         c.is_open = false
-        self.code.sites_of = NONE
+        self.code.sites_of = NO_ROW
         var found = List[Site].new()
         swap(&found, &self.code.sites)
         (found, is_right)
@@ -149,7 +149,7 @@ impl Checker {
         let is_choosing = h.code.sites_of == row
         if is_choosing {
             h.code.sites.push(Site(node: c.id, name: c.name, ty: ty))
-        } else if !are_several && h.decls.module(h.decls.rows[checked (if method.of == NONE { method.row } else { method.of }).to_usize()]) == STD {
+        } else if !are_several && h.decls.module(h.decls.rows[checked (if method.of == NO_ROW { method.row } else { method.of })]) == STD {
             // Then no trait of the program has it, and std has it once.
             return Ok(found)
         }
@@ -158,12 +158,12 @@ impl Checker {
             let param = h.pool.list(h.pool.item(own))[checked i]
             if !h.has_bound(s, param) || h.here(s, param)? != ty { continue }
             let (of, is_unclear) = h.bound_with(s, param, c.name)
-            if (of == NONE && !is_unclear) || (of == method.of && !are_several) { continue }
+            if (of == NO_ROW && !is_unclear) || (of == method.of && !are_several) { continue }
             // The two checks only have to get through the body.
             if is_choosing { return Ok(of_trait(h, s, of, ty, c.name, found)) }
             h.choose(s, row)
-            match h.code.chosen.get(key(row, c.id)) {
-                Some(of) => return Ok(of_trait(h, s, of, ty, c.name, Found.Several(method))),
+            match h.code.chosen.get(row.with(c.id)) {
+                Some(of) => return Ok(of_trait(h, s, RowId(n: of), ty, c.name, Found.Several(method))),
                 None => {}
             }
             if h.elements(s, param)?.len() >= 2 { continue }
@@ -185,7 +185,7 @@ impl Checker {
             if other != ty { continue }
             for i in 0..h.pool.list(h.pool.item(own)).len() {
                 let param = h.pool.list(h.pool.item(own))[checked i]
-                if !h.has_bound(s, param) || h.here(s, param)? != ty || h.bound_with(s, param, c.name).0 == NONE { continue }
+                if !h.has_bound(s, param) || h.here(s, param)? != ty || h.bound_with(s, param, c.name).0 == NO_ROW { continue }
                 h.code.sites.push(Site(node: c.id, name: c.name, ty: ty))
                 return Ok(real)
             }
@@ -199,8 +199,8 @@ fn stand_in(ty: u32) -> u32 {
     if ty == types.F64 { types.F32 } else if ty == types.F32 { types.F64 } else if ty == types.U64 { types.U32 } else if ty == types.U8 || ty == types.U16 || ty == types.U32 { types.U64 } else if ty == types.I64 { types.I32 } else { types.I64 }
 }
 
-fn of_trait(h: Heads, s: Sources, of: u32, ty: u32, name: u32, other: Found) -> Found {
-    if of == NONE { return other }
+fn of_trait(h: Heads, s: Sources, of: RowId, ty: u32, name: u32, other: Found) -> Found {
+    if of == NO_ROW { return other }
     match lookup.of_trait(h, s, of, ty, name) {
         Some(method) => Found.One(method),
         None => other,

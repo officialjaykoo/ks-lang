@@ -4,6 +4,11 @@
 // too, without an error of its own. A block with such a statement fails, so that nothing around it is checked against a
 // type that nobody knows. What waits for a later job fails with `Fail.Open` and makes the body open, and all else goes on.
 
+use base.ids
+use base.ids.FileId
+use base.ids.ModuleId
+use base.ids.NO_ROW
+use base.ids.RowId
 use base.names
 use base.names.Names
 use check.abilities.Answer
@@ -61,6 +66,7 @@ use parse.tree
 use parse.tree.NodeKind
 use parse.tree.NONE
 use parse.tree.Part
+use std.collections.Table
 
 // What is known about a local.
 pub comptime let READ: u32 = 1
@@ -122,15 +128,15 @@ pub type Point {
 // The rows of std that have rules of their own.
 @derive(Copy)
 pub type StdRows {
-    pub option: u32,
-    pub result: u32,
-    pub string: u32,
-    pub list: u32,
-    pub bytes: u32,
-    pub deque: u32,
-    pub table: u32,
+    pub option: RowId,
+    pub result: RowId,
+    pub string: RowId,
+    pub list: RowId,
+    pub bytes: RowId,
+    pub deque: RowId,
+    pub table: RowId,
     // The trait `Index`.
-    pub index: u32,
+    pub index: RowId,
 }
 
 @derive(Copy, Eq, Show)
@@ -147,9 +153,9 @@ pub enum BodyState {
 pub type Bodies {
     pub errors: List[BodyError],
     // By row.
-    pub states: List[BodyState],
+    pub states: Table[RowId, BodyState],
     // The number in `bodies` of each row that is right.
-    pub numbers: List[u32],
+    pub numbers: Table[RowId, u32],
     pub bodies: List[Body],
     // The rows of functions and the numbers of their parameters that `requires` asks something of.
     pub about: Set[u64],
@@ -163,8 +169,8 @@ pub type Bodies {
     // For functions with `T: SimdElem + Q`, see `elements.ks`: the trait of each call on a `T`, by row and node; the rows that are done; and
     // while one of these is checked, its row and the calls in it.
     pub chosen: Map[u64, u32],
-    pub are_chosen: Set[u32],
-    pub sites_of: u32,
+    pub are_chosen: Set[RowId],
+    pub sites_of: RowId,
     pub sites: List[Site],
     // The types that only stand in for another in this check, each with that one.
     pub stands: List[(u32, u32)],
@@ -174,7 +180,7 @@ pub type Bodies {
 
 impl Bodies {
     // The body of an instance that nothing asked for.
-    pub fn add_instance(inout self, item: u32, row: u32, move body: Body) {
+    pub fn add_instance(inout self, item: u32, row: RowId, move body: Body) {
         let number = self.bodies.len().wrapping_to_u32()
         self.bodies.push(move body)
         self.instances.add(item, row, number)
@@ -183,9 +189,9 @@ impl Bodies {
     // Of a program with this number of rows.
     pub fn new(count: usize) -> Bodies {
         Bodies(
-            errors: List.new(), states: List[BodyState].filled(count, BodyState.Unchecked), numbers: List[u32].filled(count, NONE), bodies: List.new(),
+            errors: List.new(), states: Table.from_list(List[BodyState].filled(count, BodyState.Unchecked)), numbers: Table.from_list(List[u32].filled(count, NONE)), bodies: List.new(),
             about: Set.new(), missing: List.new(), wanted: List.new(), instances: Instances.new(), marked: List.new(),
-            chosen: Map.new(), are_chosen: Set.new(), sites_of: NONE, sites: List.new(), stands: List.new(), own: None,
+            chosen: Map.new(), are_chosen: Set.new(), sites_of: NO_ROW, sites: List.new(), stands: List.new(), own: None,
         )
     }
 }
@@ -197,7 +203,7 @@ pub type Tables {
     // The functions that only std can call: see `raw.ks`.
     pub raws: Map[u32, u32],
     // The rows of the `enum`s of std that a later std may add variants to.
-    growing: Set[u32],
+    growing: Set[RowId],
     // The names that the `show` and `debug` of `@derive` write.
     pub texts: Map[u32, String],
     // All of them, for text that is parsed while bodies are checked.
@@ -208,8 +214,8 @@ impl Heads {
     // Keeps the names of the types that derive `Show` or `Debug`, and of what is in them.
     pub fn note_texts(inout self, s: Sources, all: Names) {
         if !self.tables.texts.is_empty() { return }
-        for id in 0..self.decls.rows.len().wrapping_to_u32() {
-            let row = self.decls.rows[checked id.to_usize()]
+        for id in self.decls.rows.ids() {
+            let row = self.decls.rows[checked id]
             if !heads.is_type(row.kind) || (!self.derives(s, id, names.SHOW) && !self.derives(s, id, names.DEBUG)) { continue }
             let _ = self.tables.texts.insert(row.name, all.name(row.name).to_string())
             let at = self.spot(s, id)
@@ -243,9 +249,9 @@ impl Tables {
         for id in 0..all.len() { self.private.push(all.name(id.wrapping_to_u32()).starts_with("_")) }
         self.raws = raw.table(all)
         self.names = all.copied()
-        for id in 0..of.rows.len().wrapping_to_u32() {
-            let row = of.rows[checked id.to_usize()]
-            if of.module(row) == STD && row.kind == NodeKind.Enum && all.name(row.name).ends_with("Error") { let _ = self.growing.insert(id) }
+        for id in of.rows.ids() {
+            let row = of.rows[checked id]
+            if of.module(row) == STD && row.kind == NodeKind.Enum && all.name(row.name).ends_with("Error") { let _ = self.growing.insert(move id) }
         }
     }
 }
@@ -254,8 +260,8 @@ pub type Checker {
     pub body: Body,
     // Of each node: whether nothing behind it runs.
     pub ends: List[bool],
-    pub which: usize,
-    pub module: u32,
+    pub which: FileId,
+    pub module: ModuleId,
     pub part: Part,
     pub flags: u32,
     // Of each local.
@@ -285,7 +291,7 @@ pub type Checker {
     pub rows: List[u32],
     pub missing: List[u32],
     // The rows of the `enum`s of std that a later std may add variants to.
-    pub growing: Set[u32],
+    pub growing: Set[RowId],
     // A statement used a name whose declaration failed.
     pub uses_broken: bool,
     // A branch was left out, because its condition is known.
@@ -337,8 +343,8 @@ pub fn check(inout h: Heads, s: Sources, all: Names) -> Bodies {
     h.note_texts(s, all)
     var c = h.checker()
     h.check_ahead(s)
-    for id in h.decls.files[checked s.std.len()].first..h.decls.rows.len().wrapping_to_u32() {
-        if h.decls.rows[checked id.to_usize()].kind == NodeKind.Fn && h.code.states[checked id.to_usize()] == BodyState.Unchecked { check_one(&c, &h, s, id) }
+    for id in ids.rows(h.decls.first_of_program(s.std.len()), h.decls.end()) {
+        if h.decls.rows[checked id].kind == NodeKind.Fn && h.code.states[checked id] == BodyState.Unchecked { check_one(&c, &h, s, id) }
     }
     c.hand_over(&h)
     derived.check_types(&c, &h, s)
@@ -361,7 +367,7 @@ pub fn check(inout h: Heads, s: Sources, all: Names) -> Bodies {
 }
 
 // Checks a function of the program, if Rust does.
-pub fn check_one(inout c: Checker, inout h: Heads, s: Sources, id: u32) {
+pub fn check_one(inout c: Checker, inout h: Heads, s: Sources, id: RowId) {
     // Those are checked with the values.
     if !is_checked(&h, s, id) || h.has_values(s, id) { return }
     // A test with parameters or a result is wrong as a whole.
@@ -370,7 +376,7 @@ pub fn check_one(inout c: Checker, inout h: Heads, s: Sources, id: u32) {
     if s.file(at.which).tree.number(at.part, at.decl.b + 3) == NONE { return }
     if h.take_body(id) { return }
     let (trace, wanted, marked) = (h.trace(c), h.code.wanted.len(), c.marked.len())
-    h.code.states[checked id.to_usize()] = BodyState.Running
+    h.code.states[checked id] = BodyState.Running
     c.start(h, id, at.which, at.part)
     // Something may be checked in between.
     var before = (List[hir.Asked].new(), Set[u64].new())
@@ -384,7 +390,7 @@ pub fn check_one(inout c: Checker, inout h: Heads, s: Sources, id: u32) {
     swap(&before.1, &h.noted)
     note_facts(&h, c.body, id)
     let state = if c.is_open { BodyState.Open } else if is_right { BodyState.Right } else { BodyState.Wrong }
-    h.code.states[checked id.to_usize()] = state
+    h.code.states[checked id] = state
     if state == BodyState.Right {
         c.body.is_settled = h.trace(c) == trace
         c.body.wanted.extend_from_slice(h.code.wanted[checked wanted..])
@@ -392,26 +398,26 @@ pub fn check_one(inout c: Checker, inout h: Heads, s: Sources, id: u32) {
     }
     c.hand_over(&h)
     if state != BodyState.Right { return }
-    h.code.numbers[checked id.to_usize()] = h.code.bodies.len().wrapping_to_u32()
+    h.code.numbers[checked id] = h.code.bodies.len().wrapping_to_u32()
     h.code.bodies.push(c.body.take())
 }
 
 // The parameters that `requires` asks something of.
-pub fn note_facts(inout h: Heads, body: Body, id: u32) {
+pub fn note_facts(inout h: Heads, body: Body, id: RowId) {
     for fact in body.facts {
         for t in body.terms[checked fact.first.to_usize()..fact.first.to_usize() + fact.count.to_usize()] {
-            if t.kind != hir.IS_LEN && body.path(t).is_empty() { let _ = h.code.about.insert(id.to_u64() << 32u64 | t.param.to_u64()) }
+            if t.kind != hir.IS_LEN && body.path(t).is_empty() { let _ = h.code.about.insert(id.with(t.param)) }
         }
     }
 }
 
 // Whether the head of a function is right, as far as its body needs it.
-pub fn is_checked(inout h: Heads, s: Sources, id: u32) -> bool {
+pub fn is_checked(inout h: Heads, s: Sources, id: RowId) -> bool {
     if h.is_alone(s, id) { return h.state(id) == State.Right }
     if !h.all_declared || !h.is_by_bounds(s, id) { return false }
-    let row = h.decls.rows[checked id.to_usize()]
+    let row = h.decls.rows[checked id]
     if row.flags & (decls.WRONG | decls.OPEN) != 0 { return false }
-    let is_of_trait = row.owner != NONE && h.decls.rows[checked row.owner.to_usize()].kind == NodeKind.Trait
+    let is_of_trait = row.owner != NO_ROW && h.decls.rows[checked row.owner].kind == NodeKind.Trait
     // The head of a method of a trait is checked without the types that it has here.
     let state = if is_of_trait { h.ask(s, id) } else { h.state(id) }
     heads.is_known(state)
@@ -420,10 +426,10 @@ pub fn is_checked(inout h: Heads, s: Sources, id: u32) -> bool {
 impl Checker {
     pub fn new(h: Heads) -> Checker {
         Checker(
-            body: Body.new(NONE),
+            body: Body.new(NO_ROW),
             ends: List.new(),
-            which: 0,
-            module: 0,
+            which: FileId(n: 0),
+            module: STD,
             part: Part(token: 0, nodes: 0, node_count: 0, extra: 0, extra_count: 0, inner: 0, members: 0, close: 0),
             flags: 0,
             states: List.new(),
@@ -472,11 +478,11 @@ impl Checker {
         )
     }
 
-    pub fn start(inout self, h: Heads, row: u32, which: usize, part: Part) {
+    pub fn start(inout self, h: Heads, row: RowId, which: FileId, part: Part) {
         self.body.clear(row)
         self.ends.clear()
         self.which = which
-        self.module = h.decls.module(h.decls.rows[checked row.to_usize()])
+        self.module = h.decls.module(h.decls.rows[checked row])
         self.part = part
         self.flags = 0
         self.states.clear()
@@ -599,7 +605,7 @@ impl Checker {
             var ty = h.of(self.body.row)[checked i]
             // One that takes a function has the type of that.
             if i > 0 && h.pool.item(ty).kind == Kind.FnType {
-                ty = h.pool.pair(Kind.Param, self.body.row, next)
+                ty = h.pool.param(self.body.row, next)
                 next += 1
             }
             self.waiting.push(h.here(s, ty)?)
@@ -937,7 +943,7 @@ impl Checker {
         let r = self.consume(&h, s, made)
         if r.is_ok() || want != types.STR { return r }
         let item = h.pool.item(self.ty(made))
-        if item.kind != Kind.Declared || item.a != self.std.string { return r }
+        if item.kind != Kind.Declared || item.row() != self.std.string { return r }
         Err(self.mismatch(h, f, id, want, made, what))
     }
 
@@ -1011,6 +1017,6 @@ impl Checker {
 
     pub fn has_own_drop(self, h: Heads, ty: u32) -> bool {
         let item = h.pool.item(ty)
-        item.kind == Kind.Declared && h.impls.of_trait(h.decls.std_item(names.DROP), item.a) != NONE
+        item.kind == Kind.Declared && h.impls.of_trait(h.decls.std_item(names.DROP), item.a) != NO_ROW
     }
 }

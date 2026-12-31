@@ -435,20 +435,20 @@ impl Middle {
         for of in self.made.open {
             let row = p.checked_program.bodies.bodies[checked of.work.body.to_usize()].row
             let module = errors.module_of(p, of.work.body)
-            let name = all.name(p.checked_program.heads.decls.rows[checked row.to_usize()].name)
+            let name = all.name(p.checked_program.heads.decls.rows[checked row].name)
             let text = f"this compiler cannot translate `{name}` yet".to_string()
             let span = if module == STD { Span(start: 0, end: 0) } else { p.checked_program.heads.span(s, row, NONE, all) }
-            return List.filled(1, (if module == STD { 0usize } else { (module - 1).to_usize() }, Report.hinted(Code.E0006, text.as_str(), "this is a mistake of the compiler, not of the program", span)))
+            return List.filled(1, (if module == STD { 0usize } else { module.place() }, Report.hinted(Code.E0006, text.as_str(), "this is a mistake of the compiler, not of the program", span)))
         }
         for of in self.wrongs {
             let body = self.made.units[checked of.0.to_usize()].body
             let module = if body == NONE { STD } else { errors.module_of(p, body) }
             let (name, span) = if body == NONE { ("a drop".to_string(), Span(start: 0, end: 0)) } else {
                 let row = p.checked_program.bodies.bodies[checked body.to_usize()].row
-                (f"`{all.name(p.checked_program.heads.decls.rows[checked row.to_usize()].name)}`".to_string(), if module == STD { Span(start: 0, end: 0) } else { p.checked_program.heads.span(s, row, NONE, all) })
+                (f"`{all.name(p.checked_program.heads.decls.rows[checked row].name)}`".to_string(), if module == STD { Span(start: 0, end: 0) } else { p.checked_program.heads.span(s, row, NONE, all) })
             }
             let text = f"the MIR of {name} is wrong: {of.1}".to_string()
-            return List.filled(1, (if module == STD { 0usize } else { (module - 1).to_usize() }, Report.hinted(Code.E0006, text.as_str(), "this is a mistake of the compiler, not of the program", span)))
+            return List.filled(1, (if module == STD { 0usize } else { module.place() }, Report.hinted(Code.E0006, text.as_str(), "this is a mistake of the compiler, not of the program", span)))
         }
         let found = if self.keeps_meant { unproven.reports_of(self.missing, fn(of) => of.what == What.Requires && of.module < unproven.IN_STD) } else { unproven.reports(self.missing) }
         // Only then: a function without its checks is not looked at further.
@@ -579,14 +579,14 @@ impl Middle {
             if is_same { continue }
             let size = size_of(p.checked_program.bodies.bodies[checked body])
             let row = p.checked_program.bodies.bodies[checked body].row
-            match of_rows.get(row) {
+            match of_rows.get(row.n) {
                 Some(task) => {
                     tasks.all[checked task.to_usize()].0 += size
                     tasks.next[checked ends[checked task.to_usize()].to_usize()] = i.wrapping_to_u32()
                     ends[checked task.to_usize()] = i.wrapping_to_u32()
                 }
                 None => {
-                    let _ = of_rows.insert(row, tasks.all.len().wrapping_to_u32())
+                    let _ = of_rows.insert(row.n, tasks.all.len().wrapping_to_u32())
                     tasks.all.push((size, i.wrapping_to_u32()))
                     ends.push(i.wrapping_to_u32())
                 }

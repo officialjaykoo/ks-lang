@@ -10,6 +10,9 @@
 //     derived.make(&checker, &heads, sources, item)    // that body, or `None` with an error
 //     derived.check_types(&checker, &heads, sources)   // all of the program
 
+use base.ids
+use base.ids.NO_ROW
+use base.ids.RowId
 use base.names
 use check.abilities.Answer
 use check.attributes
@@ -45,9 +48,9 @@ pub fn is_id_field(ty: u32) -> bool {
     ty == types.U8 || ty == types.U16 || ty == types.U32 || ty == types.U64 || ty == types.USIZE
 }
 
-fn string_type(inout h: Heads, row: u32) -> u32 {
+fn string_type(inout h: Heads, row: RowId) -> u32 {
     h.pool.start()
-    h.pool.end(Kind.Declared, row)
+    h.pool.end_row(Kind.Declared, row)
 }
 
 // What `hash` starts with.
@@ -56,15 +59,15 @@ comptime let HASH: u64 = 0xCBF2_9CE4_8422_2325
 // The number of a trait of `names.DERIVED` whose method `item` a type has by `@derive` or as a tuple. Else `NONE`.
 fn trait_of(inout h: Heads, s: Sources, item: u32) -> u32 {
     let method = h.pool.item(item)
-    let row = h.decls.rows[checked method.a.to_usize()]
-    if row.kind != NodeKind.Fn || row.owner == NONE || h.decls.module(row) != STD || h.decls.rows[checked row.owner.to_usize()].kind != NodeKind.Trait { return NONE }
+    let row = h.decls.rows[checked method.row()]
+    if row.kind != NodeKind.Fn || row.owner == NO_ROW || h.decls.module(row) != STD || h.decls.rows[checked row.owner].kind != NodeKind.Trait { return NONE }
     let lang = h.std_trait(row.owner)
     if !names.is_derived(lang) { return NONE }
     let ty = h.pool.list(method)[checked 0]
     let kind = h.pool.item(ty).kind
     if kind != Kind.Declared && kind != Kind.Tuple { return NONE }
     match lookup.of_trait(h, s, row.owner, ty, row.name) {
-        Some(found) => if found.row == method.a && (found.imp == NONE || heads.is_type(h.decls.rows[checked found.imp.to_usize()].kind)) { lang } else { NONE },
+        Some(found) => if found.row == method.row() && (found.imp == NO_ROW || heads.is_type(h.decls.rows[checked found.imp].kind)) { lang } else { NONE },
         None => NONE,
     }
 }
@@ -75,7 +78,7 @@ pub fn is_made(inout h: Heads, s: Sources, item: u32) -> bool {
 
 // Whether it is `__id_from[I]` of std, whose body depends on the field of `I`.
 pub fn is_id_from(h: Heads, item: u32) -> bool {
-    let row = h.decls.rows[checked h.pool.item(item).a.to_usize()]
+    let row = h.decls.rows[checked h.pool.item(item).row()]
     row.name == names.ID_FROM && h.decls.module(row) == STD
 }
 
@@ -86,8 +89,8 @@ pub fn make(inout c: Checker, inout h: Heads, s: Sources, item: u32) -> Option[B
     // The `eq` of the fields alone has a second argument.
     let is_whole = h.pool.list(h.pool.item(item)).len() == 1
     let of = h.pool.item(ty)
-    let id = if of.kind == Kind.Tuple { NONE } else { attribute(h, s, of.a, lang) }
-    let row = if of.kind == Kind.Tuple { h.pool.item(item).a } else { of.a }
+    let id = if of.kind == Kind.Tuple { NONE } else { attribute(h, s, of.row(), lang) }
+    let row = if of.kind == Kind.Tuple { h.pool.item(item).row() } else { of.row() }
     let spot = h.spot(s, row)
     c.start(h, row, spot.which, spot.part)
     let at = if id == NONE { tree.Node(kind: NodeKind.Unit, first: NONE, last: NONE, a: 0, b: 0) } else { s.file(spot.which).tree.node(spot.part, id) }
@@ -108,7 +111,7 @@ pub fn make(inout c: Checker, inout h: Heads, s: Sources, item: u32) -> Option[B
 }
 
 // The first attribute of a type that derives the trait. `Copy` brings `Clone` with it, unless that is there too.
-fn attribute(h: Heads, s: Sources, row: u32, lang: u32) -> u32 {
+fn attribute(h: Heads, s: Sources, row: RowId, lang: u32) -> u32 {
     let at = h.spot(s, row)
     let root = s.file(at.which).tree.node(at.part, at.part.node_count - 1)
     let wanted = if lang == names.CLONE && !h.derives(s, row, lang) { names.COPY } else { lang }
@@ -123,14 +126,14 @@ fn attribute(h: Heads, s: Sources, row: u32, lang: u32) -> u32 {
 
 // Makes the derived methods of all types of the program. The bodies of types without parameters are the first instances.
 pub fn check_types(inout c: Checker, inout h: Heads, s: Sources) {
-    for id in h.decls.files[checked s.std.len()].first..h.decls.rows.len().wrapping_to_u32() {
-        if !heads.is_type(h.decls.rows[checked id.to_usize()].kind) { continue }
+    for id in ids.rows(h.decls.first_of_program(s.std.len()), h.decls.end()) {
+        if !heads.is_type(h.decls.rows[checked id].kind) { continue }
         let state = check_type(&c, &h, s, id)
-        h.code.states[checked id.to_usize()] = state
+        h.code.states[checked id] = state
     }
 }
 
-fn check_type(inout c: Checker, inout h: Heads, s: Sources, id: u32) -> BodyState {
+fn check_type(inout c: Checker, inout h: Heads, s: Sources, id: RowId) -> BodyState {
     let state = h.state(id)
     if !h.is_whole(id) || state == State.Open { return BodyState.Open }
     let is_alone = h.is_alone(s, id)
@@ -162,22 +165,22 @@ fn check_type(inout c: Checker, inout h: Heads, s: Sources, id: u32) -> BodyStat
 
 // The derived methods of one trait. `Running` if there is an error that is not shown, as the type is wrong. After one that is not
 // shown for another reason, Rust goes on with the next statement, which is not done here.
-fn check_trait(inout c: Checker, inout h: Heads, s: Sources, id: u32, ty: u32, is_alone: bool, lang: u32) -> BodyState {
+fn check_trait(inout c: Checker, inout h: Heads, s: Sources, id: RowId, ty: u32, is_alone: bool, lang: u32) -> BodyState {
     let of = h.decls.std_item(lang)
     // Two impls, or one that is wrong as a whole.
-    if h.impls.of_trait(of, id) != id { return BodyState.Right }
-    var items = List[(u32, u32)].new()
-    for member in of + 1..of + 1 + h.spot(s, of).part.members {
-        let row = h.decls.rows[checked member.to_usize()]
+    if h.impls.of_trait(of, id.n) != id { return BodyState.Right }
+    var items = List[(u32, RowId)].new()
+    for member in ids.rows(of.plus(1), of.plus(1).plus(h.spot(s, of).part.members)) {
+        let row = h.decls.rows[checked member]
         if row.kind != NodeKind.Fn { continue }
         items.push((method_item(&h, Method(row: member, of: of, imp: id, own: NONE), ty, row.name), member))
         if lang == names.EQ && has_fields(&h, s, id) { items.push((same_fields_item(&h, member, ty), member)) }
     }
     for (item, member) in items.into_iter() {
-        h.deriving = if is_alone { (NONE, NONE) } else { (id, lang) }
+        h.deriving = if is_alone { (NO_ROW, NONE) } else { (id, lang) }
         let (errors, of_heads) = (c.errors.len(), h.errors.len())
         let made = make(&c, &h, s, item)
-        h.deriving = (NONE, NONE)
+        h.deriving = (NO_ROW, NONE)
         match made {
             Some(body) => {
                 if is_alone { h.code.add_instance(item, member, move body) }
@@ -187,7 +190,7 @@ fn check_trait(inout c: Checker, inout h: Heads, s: Sources, id: u32, ty: u32, i
         }
         if c.is_open { return BodyState.Open }
         // The statement with the error has the name of the type in it, and that is wrong.
-        if h.decls.is_broken(h.decls.rows[checked id.to_usize()].name) && (lang == names.CLONE || (lang == names.EQ && h.decls.rows[checked id.to_usize()].kind == NodeKind.Enum)) {
+        if h.decls.is_broken(h.decls.rows[checked id].name) && (lang == names.CLONE || (lang == names.EQ && h.decls.rows[checked id].kind == NodeKind.Enum)) {
             c.errors.truncate(errors)
             h.hide_from(of_heads, id)
             return BodyState.Running
@@ -216,17 +219,17 @@ fn names_one(h: Heads, e: BodyError, is_one: fn(u32) -> bool) -> bool {
 }
 
 // Whether the type is an `enum` with a variant that has fields: its `eq` has a second part.
-fn has_fields(inout h: Heads, s: Sources, id: u32) -> bool {
-    if h.decls.rows[checked id.to_usize()].kind != NodeKind.Enum { return false }
+fn has_fields(inout h: Heads, s: Sources, id: RowId) -> bool {
+    if h.decls.rows[checked id].kind != NodeKind.Enum { return false }
     for i in 0..h.member_count(s, id) { if h.member_at(s, id, i).count > 0 { return true } }
     false
 }
 
-fn same_fields_item(inout h: Heads, eq: u32, ty: u32) -> u32 {
+fn same_fields_item(inout h: Heads, eq: RowId, ty: u32) -> u32 {
     h.pool.start()
     h.pool.push(ty)
     h.pool.push(types.UNIT_VALUE)
-    h.pool.end(Kind.FnItem, eq)
+    h.pool.end_row(Kind.FnItem, eq)
 }
 
 impl Checker {
@@ -247,7 +250,7 @@ impl Checker {
         self.body.params = self.body.locals.len().wrapping_to_u32()
         let _ = h.fields_of_any(s, ty)?
         let item = h.pool.item(ty)
-        let is_enum = item.kind == Kind.Declared && h.decls.rows[checked item.a.to_usize()].kind == NodeKind.Enum
+        let is_enum = item.kind == Kind.Declared && h.decls.rows[checked item.row()].kind == NodeKind.Enum
         let base = self.waiting.len()
         let tail = if lang == names.EQ {
             if !is_enum { self.fields_equal(&h, s, id, ty, at)? } else if is_whole { self.enum_equal(&h, s, ty, at)? } else { self.same_fields(&h, s, id, ty, at)? }
@@ -272,7 +275,7 @@ impl Checker {
 
     // The method `index` of an id, or `__id_from`, which makes the id `ty` of a number.
     fn id_body(inout self, inout h: Heads, s: Sources, ty: u32, is_new: bool, at: tree.Node) -> Result[(), Fail] {
-        let is_type = h.decls.rows[checked h.pool.item(ty).a.to_usize()].kind == NodeKind.Type
+        let is_type = h.decls.rows[checked h.pool.item(ty).row()].kind == NodeKind.Type
         let field = if is_type && h.fields_of(s, ty)? == 1 { h.field(s, ty, 0)? } else { types.ERROR }
         if !is_id_field(field) {
             var e = BodyError.new(Wrong.IdField, at.first, at.last)
@@ -337,7 +340,7 @@ impl Checker {
 
     // The pattern of variant `number`. Its fields have new locals, the first of which it returns, or are left out.
     fn variant_pattern(inout self, inout h: Heads, s: Sources, ty: u32, number: u32, binds: bool, at: tree.Node) -> Result[(u32, u32), Fail] {
-        let of = h.member_at(s, h.pool.item(ty).a, number)
+        let of = h.member_at(s, h.pool.item(ty).row(), number)
         let first = self.body.locals.len().wrapping_to_u32()
         let base = self.waiting.len()
         for i in 0..of.count {
@@ -407,7 +410,7 @@ impl Checker {
     // `eq` compares the variants first, as a jump by the variant costs more than most compares, which find two different ones. It is
     // small, so that it is inlined: `kind == Kind.Comma` is then only a compare of the variant. The fields are compared elsewhere.
     fn enum_equal(inout self, inout h: Heads, s: Sources, ty: u32, at: tree.Node) -> Result[u32, Fail] {
-        let row = h.pool.item(ty).a
+        let row = h.pool.item(ty).row()
         let count = h.member_count(s, row)
         var with_fields = 0u32
         for i in 0..count { if h.member_at(s, row, i).count > 0 { with_fields += 1 } }
@@ -448,7 +451,7 @@ impl Checker {
 
     // Whether the fields of two values of the same variant are equal.
     fn same_fields(inout self, inout h: Heads, s: Sources, id: u32, ty: u32, at: tree.Node) -> Result[u32, Fail] {
-        let row = h.pool.item(ty).a
+        let row = h.pool.item(ty).row()
         let count = h.member_count(s, row)
         let value = self.whole(ty, 0, at)
         let base = self.waiting.len()
@@ -496,7 +499,7 @@ impl Checker {
         let (l, r) = (self.bound(2, at), self.bound(3, at))
         let less = self.add(Op.Less, l, r, types.BOOL, at)
         self.return_if(differs, less, at)
-        let row = h.pool.item(ty).a
+        let row = h.pool.item(ty).row()
         let count = h.member_count(s, row)
         let value = self.whole(ty, 0, at)
         let base = self.waiting.len()
@@ -532,7 +535,7 @@ impl Checker {
 
     // A `match` with an arm for each variant that hashes, shows or copies its fields.
     fn over_variants(inout self, inout h: Heads, s: Sources, id: u32, ty: u32, lang: u32, at: tree.Node) -> Result[u32, Fail] {
-        let row = h.pool.item(ty).a
+        let row = h.pool.item(ty).row()
         let result = self.body.result
         let value = self.whole(ty, 0, at)
         let base = self.waiting.len()
@@ -564,7 +567,7 @@ impl Checker {
                 tail = self.bound(sum, at)
             } else {
                 let name = h.tables.text(of.name)
-                var text = if lang == names.DEBUG { f"{h.tables.text(h.decls.rows[checked row.to_usize()].name)}.{name}".to_string() } else { name.to_string() }
+                var text = if lang == names.DEBUG { f"{h.tables.text(h.decls.rows[checked row].name)}.{name}".to_string() } else { name.to_string() }
                 if of.count > 0 { text.push('(') }
                 self.push_text(&h, text.as_str(), at)?
                 for k in 0..of.count {
@@ -603,9 +606,9 @@ impl Checker {
 
     fn combined(inout self, inout h: Heads, a: u32, b: u32, at: tree.Node) -> Result[u32, Fail] {
         let row = h.decls.std_own(names.HASH_COMBINE)
-        if row == NONE { return Err(Fail.Open) }
+        if row == NO_ROW { return Err(Fail.Open) }
         h.pool.start()
-        let callee = h.pool.end(Kind.FnItem, row)
+        let callee = h.pool.end_row(Kind.FnItem, row)
         let base = self.waiting.len()
         self.waiting.push(a)
         self.waiting.push(b)
@@ -662,8 +665,8 @@ impl Checker {
 
     // `buf.push_str(text)`
     fn push_text(inout self, inout h: Heads, text: Str, at: tree.Node) -> Result[(), Fail] {
-        let row = lookup.own(h, STD, self.std.string, names.PUSH_STR)
-        if row == NONE { return Err(Fail.Open) }
+        let row = lookup.own(h, STD, self.std.string.n, names.PUSH_STR)
+        if row == NO_ROW { return Err(Fail.Open) }
         let base = self.waiting.len()
         let buf = self.bound(1, at)
         let ty = self.ty(buf)
@@ -671,7 +674,7 @@ impl Checker {
         let value = h.pool.str_value(text)
         self.waiting.push(self.add(Op.Value, value, 0, types.STR, at))
         let start = self.end_list(base)
-        let callee = method_item(&h, Method(row: row, of: NONE, imp: h.decls.rows[checked row.to_usize()].owner, own: NONE), ty, names.PUSH_STR)
+        let callee = method_item(&h, Method(row: row, of: NO_ROW, imp: h.decls.rows[checked row].owner, own: NONE), ty, names.PUSH_STR)
         self.waiting.push(self.add(Op.Call, callee, start, types.UNIT, at))
         Ok(())
     }
@@ -690,14 +693,14 @@ impl Checker {
         let item = h.pool.item(ty)
         let is_tuple = item.kind == Kind.Tuple
         var text = String.new()
-        if !is_tuple { text.push_str(h.tables.text(h.decls.rows[checked item.a.to_usize()].name)) }
+        if !is_tuple { text.push_str(h.tables.text(h.decls.rows[checked item.row()].name)) }
         let is_debug = lang == names.DEBUG && !is_tuple
         if is_tuple || count > 0 { text.push_str(if is_debug { " { " } else { "(" }) }
         self.push_text(&h, text.as_str(), at)?
         for i in 0..count {
             if i > 0 { self.push_text(&h, ", ", at)? }
             if !is_tuple {
-                let of = h.member_at(s, item.a, i.wrapping_to_u32())
+                let of = h.member_at(s, item.row(), i.wrapping_to_u32())
                 let name = f"{h.tables.text(of.name)}: ".to_string()
                 self.push_text(&h, name.as_str(), at)?
             }

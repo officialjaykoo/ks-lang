@@ -988,7 +988,7 @@ impl Walk {
 // Whether a closure gets the value of an `Rc` or `Arc` to look at. A view of an element is the only way to it.
 fn looks_at_shared(p: Program, l: Lists, u: Unit, flags: u32, value: u32) -> bool {
     let item = p.checked_program.heads.pool.item(l.ty(u, l.place(u, form.number_of(value)).ty))
-    flags & form.IS_INOUT == 0 && !(item.kind == Kind.Declared && item.a == p.checked_program.heads.decls.std_item(names.MUT_ELEM))
+    flags & form.IS_INOUT == 0 && !(item.kind == Kind.Declared && item.row() == p.checked_program.heads.decls.std_item(names.MUT_ELEM))
 }
 
 // What a function of the compiler does, by its name.
@@ -1001,7 +1001,7 @@ pub fn effect_of(p: Program, name: u32) -> Effect {
 
 pub fn is_group(p: Program, ty: u32) -> bool {
     let item = p.checked_program.heads.pool.item(ty)
-    item.kind == Kind.Declared && item.a == p.checked_program.heads.decls.std_item(names.TASK_GROUP)
+    item.kind == Kind.Declared && item.row() == p.checked_program.heads.decls.std_item(names.TASK_GROUP)
 }
 
 // Goes along a path from a value of the type `ty`, and notes in `of` what is on the way. Gives the type behind it.

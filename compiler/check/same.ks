@@ -2,10 +2,12 @@
 // false already, a value compared with itself, a shift by the whole width. And what is known about a value before the program
 // runs.
 
+use base.ids.NO_ROW
 use base.names
 use check
 use check.abilities.Answer
 use check.Checker
+use check.decls.STD
 use check.exprs
 use check.heads.Fail
 use check.heads.Heads
@@ -37,7 +39,7 @@ impl Checker {
         let at = self.node(f, written)
         if self.holds_guard(&h, s, ty)? { return Err(self.wrong_type(Wrong.GuardDropped, at, ty)) }
         let item = h.pool.item(ty)
-        if item.kind == Kind.Declared && item.a == self.std.result { return Err(self.wrong_type(Wrong.UnusedResult, at, ty)) }
+        if item.kind == Kind.Declared && item.row() == self.std.result { return Err(self.wrong_type(Wrong.UnusedResult, at, ty)) }
         if item.kind == Kind.FnItem || item.kind == Kind.Closure || h.callable_of(s, ty) != NONE { return Err(self.wrong(Wrong.UnusedFn, at)) }
         var e = BodyError.new(Wrong.Unused, at.first, at.last)
         e.ty = ty
@@ -78,7 +80,7 @@ impl Checker {
             var e = BodyError.new(if d.hides { Wrong.Hides } else { Wrong.NeverRead }, at.first, at.last)
             e.name = local.name
             let item = h.pool.item(local.ty)
-            if types.is_param(item.kind) || (item.kind == Kind.Declared && h.decls.rows[checked item.a.to_usize()].kind == NodeKind.Type) { e.number = 1 }
+            if types.is_param(item.kind) || (item.kind == Kind.Declared && h.decls.rows[checked item.row()].kind == NodeKind.Type) { e.number = 1 }
             return Err(self.fail(e))
         }
         Ok(())
@@ -110,7 +112,7 @@ impl Checker {
                 }
             }
             Kind.Declared => {
-                if h.lang(s, item.a).1 && self.has_own_drop(h, ty) { return Ok(true) }
+                if h.lang(s, item.row()).1 && self.has_own_drop(h, ty) { return Ok(true) }
                 for i in 0..h.fields_of(s, ty)? {
                     let part = h.field(s, ty, i)?
                     if self.find_guard(&h, s, part, &seen)? { return Ok(true) }
@@ -337,14 +339,14 @@ impl Checker {
 
     // The length of something of std, or a function of std from text to text or a length, or that compares two texts.
     fn is_plain_call(self, h: Heads, call: hir.Node) -> bool {
-        let row = h.decls.rows[checked h.pool.item(call.a).a.to_usize()]
-        if h.decls.module(row) != 0 { return false }
-        if row.owner != NONE && (row.name == names.LEN || row.name == names.IS_EMPTY || row.name == names.CAPACITY) { return true }
+        let row = h.decls.rows[checked h.pool.item(call.a).row()]
+        if h.decls.module(row) != STD { return false }
+        if row.owner != NO_ROW && (row.name == names.LEN || row.name == names.IS_EMPTY || row.name == names.CAPACITY) { return true }
         let args = self.body.list(call.b)
         if call.ty != types.STR && call.ty != types.USIZE && (call.ty != types.BOOL || args.len() != 2) { return false }
         for arg in args {
             let ty = self.ty(arg)
-            if ty != types.STR && h.pool.item(ty).a != self.std.string { return false }
+            if ty != types.STR && h.pool.item(ty).row() != self.std.string { return false }
             if ty != types.STR && h.pool.item(ty).kind != Kind.Declared { return false }
         }
         true

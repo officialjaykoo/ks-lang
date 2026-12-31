@@ -5,6 +5,8 @@
 // A type parameter has the traits of its own bounds and no others, whatever types it is used with, and so has `T.Item`.
 // The answers for a pair of a trait and a type are kept in `heads.traits`: both are numbers, and equal types are one.
 
+use base.ids.NO_ROW
+use base.ids.RowId
 use base.names
 use check.abilities.Answer
 use check.heads
@@ -19,8 +21,8 @@ use parse.tree.NONE
 use parse.tree.SENDABLE_MARK
 use parse.tree.SYNC_MARK
 
-pub fn implements(inout h: Heads, s: Sources, of: u32, ty: u32) -> Result[bool, Fail] {
-    let key = of.to_u64() << 32u64 | ty.to_u64()
+pub fn implements(inout h: Heads, s: Sources, of: RowId, ty: u32) -> Result[bool, Fail] {
+    let key = of.with(ty)
     match h.traits.get(key) {
         Some(known) => if known || h.code.stands.is_empty() { return Ok(known) },
         None => {}
@@ -41,7 +43,7 @@ pub fn implements(inout h: Heads, s: Sources, of: u32, ty: u32) -> Result[bool, 
 }
 
 // `seen` are the pairs that are being asked for. A type that contains itself is taken to have the trait.
-fn has_trait(inout h: Heads, s: Sources, of: u32, ty: u32, inout seen: List[u64]) -> Result[bool, Fail] {
+fn has_trait(inout h: Heads, s: Sources, of: RowId, ty: u32, inout seen: List[u64]) -> Result[bool, Fail] {
     let item = h.pool.item(ty)
     let lang = h.lang(s, of).0
     if item.kind == Kind.Param || item.kind == Kind.Member { return param_has(&h, s, of, lang, ty, &seen) }
@@ -57,14 +59,14 @@ fn has_trait(inout h: Heads, s: Sources, of: u32, ty: u32, inout seen: List[u64]
     Ok(impl_applies(&h, s, of, ty, &seen)?.unwrap_or(false))
 }
 
-fn is_seen(of: u32, ty: u32, inout seen: List[u64]) -> bool {
-    let key = of.to_u64() << 32u64 | ty.to_u64()
+fn is_seen(of: RowId, ty: u32, inout seen: List[u64]) -> bool {
+    let key = of.with(ty)
     if seen.contains(key) { return true }
     seen.push(key)
     false
 }
 
-fn all_have(inout h: Heads, s: Sources, of: u32, ty: u32, inout seen: List[u64]) -> Result[bool, Fail] {
+fn all_have(inout h: Heads, s: Sources, of: RowId, ty: u32, inout seen: List[u64]) -> Result[bool, Fail] {
     for i in 0..h.pool.list(h.pool.item(ty)).len() {
         let part = h.pool.list(h.pool.item(ty))[checked i]
         if !has_trait(&h, s, of, part, &seen)? { return Ok(false) }
@@ -113,14 +115,14 @@ pub fn is_exclusive(inout h: Heads, s: Sources, ty: u32) -> Result[bool, Fail] {
         Kind.Declared => {}
         _ => return Ok(false),
     }
-    if item.kind == Kind.Tuple || h.decls.rows[checked item.a.to_usize()].kind == NodeKind.Enum {
+    if item.kind == Kind.Tuple || h.decls.rows[checked item.row()].kind == NodeKind.Enum {
         for i in 0..h.pool.list(item).len() {
             let part = h.pool.list(item)[checked i]
             if is_exclusive(&h, s, part)? { return Ok(true) }
         }
         return Ok(false)
     }
-    let lang = h.lang(s, item.a).0
+    let lang = h.lang(s, item.row()).0
     if lang == names.MUT_ELEM || lang == names.SLICE_MUT_ITER || lang == names.MAP_ITER_MUT { return Ok(true) }
     for i in 0..h.fields_of(s, ty)? {
         let field = h.field(s, ty, i)?
@@ -146,7 +148,7 @@ pub fn holds_exclusive(inout h: Heads, s: Sources, ty: u32) -> Result[bool, Fail
 }
 
 // `Sendable` or `Sync`: from the `unsafe impl`, or if everything in the type has it.
-fn has_marker(inout h: Heads, s: Sources, of: u32, lang: u32, ty: u32, inout seen: List[u64]) -> Result[bool, Fail] {
+fn has_marker(inout h: Heads, s: Sources, of: RowId, lang: u32, ty: u32, inout seen: List[u64]) -> Result[bool, Fail] {
     let item = h.pool.item(ty)
     match item.kind {
         Kind.Fixed => return Ok(ty != types.STR),
@@ -160,7 +162,7 @@ fn has_marker(inout h: Heads, s: Sources, of: u32, lang: u32, ty: u32, inout see
         Kind.Declared => {}
         _ => return Ok(false),
     }
-    let (name, is_second) = h.lang(s, item.a)
+    let (name, is_second) = h.lang(s, item.row())
     if is_second || (lang == names.SYNC && name == names.UNSAFE_CELL) { return Ok(false) }
     if is_seen(of, ty, &seen) { return Ok(true) }
     match impl_applies(&h, s, of, ty, &seen)? {
@@ -168,7 +170,7 @@ fn has_marker(inout h: Heads, s: Sources, of: u32, lang: u32, ty: u32, inout see
         None => {}
     }
     // The region may be gone, or in use, on the other thread.
-    if h.has_flag(s, item.a, names.REGION_REF) { return Ok(false) }
+    if h.has_flag(s, item.row(), names.REGION_REF) { return Ok(false) }
     check_whole(h, ty)?
     for i in 0..h.fields_of(s, ty)? {
         let field = h.field(s, ty, i)?
@@ -178,13 +180,13 @@ fn has_marker(inout h: Heads, s: Sources, of: u32, lang: u32, ty: u32, inout see
 }
 
 // Whether an `unsafe impl` gives the type the marker, whatever is in it.
-pub fn vouches(inout h: Heads, s: Sources, of: u32, ty: u32) -> Result[bool, Fail] {
+pub fn vouches(inout h: Heads, s: Sources, of: RowId, ty: u32) -> Result[bool, Fail] {
     var seen = List[u64].new()
     Ok(impl_applies(&h, s, of, ty, &seen)?.unwrap_or(false))
 }
 
 // Whether the bounds of the impl for the type hold, or `None` without an impl.
-fn impl_applies(inout h: Heads, s: Sources, of: u32, ty: u32, inout seen: List[u64]) -> Result[Option[bool], Fail] {
+fn impl_applies(inout h: Heads, s: Sources, of: RowId, ty: u32, inout seen: List[u64]) -> Result[Option[bool], Fail] {
     let item = h.pool.item(ty)
     let parts = if item.kind == Kind.Tuple { h.pool.list(item).len() } else { 0 }
     let head = impls.head_of(item, parts)
@@ -198,9 +200,9 @@ fn impl_applies(inout h: Heads, s: Sources, of: u32, ty: u32, inout seen: List[u
         return Ok(Some(all_have(&h, s, of, ty, &seen)?))
     }
     let imp = h.impls.of_trait(of, head)
-    if imp == NONE { return if h.impls.is_open(of, head) { Err(Fail.Open) } else { Ok(None) } }
+    if imp == NO_ROW { return if h.impls.is_open(of, head) { Err(Fail.Open) } else { Ok(None) } }
     // The type itself, if it derives the trait. Then each type parameter has to have the trait too.
-    let is_derived = heads.is_type(h.decls.rows[checked imp.to_usize()].kind)
+    let is_derived = heads.is_type(h.decls.rows[checked imp].kind)
     let at = h.spot(s, imp)
     let (from, count) = s.file(at.which).tree.generics(at.part, at.decl)
     var number = 0usize
@@ -212,8 +214,8 @@ fn impl_applies(inout h: Heads, s: Sources, of: u32, ty: u32, inout seen: List[u
         if generic.kind != NodeKind.Generic { continue }
         if arg == NONE { return Err(Fail.Open) }
         for b in 0..s.file(at.which).tree.number(at.part, generic.b) {
-            let row = h.look_up(h.decls.module(h.decls.rows[checked imp.to_usize()]), s.file(at.which).tree.number(at.part, generic.b + 1 + b), true)
-            if row.0 == NONE || !row.1 || !has_trait(&h, s, row.0, arg, &seen)? { return Ok(Some(false)) }
+            let row = h.look_up(h.decls.module(h.decls.rows[checked imp]), s.file(at.which).tree.number(at.part, generic.b + 1 + b), true)
+            if row.0 == NO_ROW || !row.1 || !has_trait(&h, s, row.0, arg, &seen)? { return Ok(Some(false)) }
         }
         if is_derived {
             let eq = h.decls.std_item(names.EQ)
@@ -233,12 +235,12 @@ pub fn arg_of(h: Heads, ty: u32, number: usize) -> u32 {
     if number == 0 { item.a } else { item.b }
 }
 
-fn param_has(inout h: Heads, s: Sources, of: u32, lang: u32, ty: u32, inout seen: List[u64]) -> Result[bool, Fail] {
-    if h.any_bound(s, ty, fn(row: u32) -> bool => row == of) { return Ok(true) }
-    if h.any_bound(s, ty, fn(row: u32) -> bool => h.lang(s, row).0 == names.SIMD_ELEM) {
+fn param_has(inout h: Heads, s: Sources, of: RowId, lang: u32, ty: u32, inout seen: List[u64]) -> Result[bool, Fail] {
+    if h.any_bound(s, ty, fn(row: RowId) -> bool => row == of) { return Ok(true) }
+    if h.any_bound(s, ty, fn(row: RowId) -> bool => h.lang(s, row).0 == names.SIMD_ELEM) {
         // It is one of ten types. Which of them the other bounds allow is not looked at.
         for elem in types.I8..types.F64 + 1 { if is_simd_elem(elem) && !has_trait(&h, s, of, elem, &seen)? { return Err(Fail.Open) } }
         return Ok(true)
     }
-    Ok(lang == names.CLONE && h.any_bound(s, ty, fn(row: u32) -> bool => h.lang(s, row).0 == names.COPY))
+    Ok(lang == names.CLONE && h.any_bound(s, ty, fn(row: RowId) -> bool => h.lang(s, row).0 == names.COPY))
 }

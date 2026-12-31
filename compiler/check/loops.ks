@@ -1,5 +1,7 @@
 // Loops, what leaves them, `defer`, and `?`.
 
+use base.ids.NO_ROW
+use base.ids.RowId
 use base.names
 use check
 use check.abilities.Answer
@@ -191,7 +193,8 @@ impl Checker {
             if (self.has_made_index(made) || (names_of.is_tuple && !self.is_from_call(made))) && !self.has_columns(h, s, ty) {
                 // The names for the parts of a tuple are for an element that stays in the list too.
                 let of = h.pool.of_type(Kind.Slice, h.pool.list(h.pool.item(ty))[checked 0])
-                let base = self.view(&h, s, made, self.std.list, of, at)?
+                let list = self.std.list
+                let base = self.view(&h, s, made, list, of, at)?
                 let bounds = self.push_extra(NONE)
                 self.body.extra.push(NONE)
                 let whole = self.add(Op.Slice, base, bounds, of, at)
@@ -213,7 +216,7 @@ impl Checker {
 
     fn is_list(self, h: Heads, ty: u32) -> bool {
         let item = h.pool.item(ty)
-        item.kind == Kind.Declared && item.a == self.std.list
+        item.kind == Kind.Declared && item.row() == self.std.list
     }
 
     // Whether a place goes through an index that is more than a variable or a number, as in `rows[checked i]`. The loop reads it once, as in
@@ -259,7 +262,7 @@ impl Checker {
 
     fn is_std_method(self, h: Heads, s: Sources, ty: u32, name: u32) -> Result[bool, Fail] {
         match lookup.find(h, s, self.module, ty, name)? {
-            Found.One(method) => Ok(h.decls.module(h.decls.rows[checked method.row.to_usize()]) == STD),
+            Found.One(method) => Ok(h.decls.module(h.decls.rows[checked method.row]) == STD),
             _ => Ok(false),
         }
     }
@@ -312,7 +315,7 @@ impl Checker {
     // A call of the method that std has for all types with this head, whose only type argument is `of`.
     pub fn std_call(inout self, inout h: Heads, head: u32, name: u32, of: u32, value: u32, ty: u32, at: tree.Node) -> Result[u32, Fail] {
         let method = std_method(h, head, name)
-        if method == NONE { return Err(Fail.Open) }
+        if method == NO_ROW { return Err(Fail.Open) }
         let callee = self.method_with(&h, method, of)
         let base = self.waiting.len()
         self.waiting.push(value)
@@ -321,20 +324,20 @@ impl Checker {
     }
 
     // The function with one type argument, or none if that is `NONE`.
-    pub fn method_with(self, inout h: Heads, method: u32, of: u32) -> u32 {
+    pub fn method_with(self, inout h: Heads, method: RowId, of: u32) -> u32 {
         h.pool.start()
         if of != NONE { h.pool.push(of) }
-        h.pool.end(Kind.FnItem, method)
+        h.pool.end_row(Kind.FnItem, method)
     }
 
     // `.iter()` of a list.
     fn iter_of(inout self, inout h: Heads, s: Sources, list: u32, at: tree.Node) -> Result[u32, Fail] {
         let ty = self.ty(list)
-        let row = std_method(h, self.std.list, names.ITER)
-        if row == NONE { return Err(Fail.Open) }
+        let row = std_method(h, self.std.list.n, names.ITER)
+        if row == NO_ROW { return Err(Fail.Open) }
         var all = List[u32].new()
-        lookup.push_types(&h, s, lookup.Method(row: row, of: NONE, imp: h.decls.rows[checked row.to_usize()].owner, own: NONE), ty, &all)?
-        self.std_call(&h, self.std.list, names.ITER, h.pool.list(h.pool.item(ty))[checked 0], list, all[checked 0], at)
+        lookup.push_types(&h, s, lookup.Method(row: row, of: NO_ROW, imp: h.decls.rows[checked row].owner, own: NONE), ty, &all)?
+        self.std_call(&h, self.std.list.n, names.ITER, h.pool.list(h.pool.item(ty))[checked 0], list, all[checked 0], at)
     }
 
     // A function that only the compiler knows, for one type.
@@ -470,7 +473,7 @@ impl Checker {
         let item = h.pool.item(ty)
         var e = BodyError.new(Wrong.NoIter, at.first, at.last)
         e.ty = ty
-        if ty == types.STR || (item.kind == Kind.Declared && item.a == self.std.string) {
+        if ty == types.STR || (item.kind == Kind.Declared && item.row() == self.std.string) {
             e.number = 1
         } else if item.kind == Kind.Array {
             e.number = 2
@@ -501,9 +504,9 @@ impl Checker {
         self.statement(if is_defer { Op.Defer } else { Op.ErrDefer }, made, 0, node)
     }
 
-    pub fn returns(self, h: Heads, row: u32) -> bool {
+    pub fn returns(self, h: Heads, row: RowId) -> bool {
         let item = h.pool.item(self.body.result)
-        item.kind == Kind.Declared && item.a == row
+        item.kind == Kind.Declared && item.row() == row
     }
 
     // Whether block `id` names a variable around it that holds an `Io`, also in a branch that is left out.
@@ -530,9 +533,9 @@ impl Checker {
         let made = self.expr(&h, s, f, node.a, NONE)?
         let value = self.consume(&h, s, made)?
         let item = h.pool.item(self.ty(value))
-        if item.kind != Kind.Declared || (item.a != self.std.option && item.a != self.std.result) { return Err(self.no_try(h, node, self.ty(value))) }
-        if !self.returns(h, item.a) { return Err(self.wrong(if item.a == self.std.option { Wrong.TryOption } else { Wrong.TryResult }, node)) }
-        if item.a == self.std.result {
+        if item.kind != Kind.Declared || (item.row() != self.std.option && item.row() != self.std.result) { return Err(self.no_try(h, node, self.ty(value))) }
+        if !self.returns(h, item.row()) { return Err(self.wrong(if item.row() == self.std.option { Wrong.TryOption } else { Wrong.TryResult }, node)) }
+        if item.row() == self.std.result {
             let (failure, wanted) = (h.pool.list(item)[checked 1], h.pool.list(h.pool.item(self.body.result))[checked 1])
             if failure != wanted {
                 var e = BodyError.new(Wrong.TryFailure, node.first, node.last)
@@ -547,20 +550,20 @@ impl Checker {
     fn no_try(inout self, h: Heads, node: tree.Node, ty: u32) -> Fail {
         let item = h.pool.item(ty)
         // Of an `enum` only the name.
-        if item.kind != Kind.Declared || h.decls.rows[checked item.a.to_usize()].kind != NodeKind.Enum { return self.wrong_type(Wrong.NoTry, node, ty) }
-        self.wrong_name(Wrong.NoTry, node, h.decls.rows[checked item.a.to_usize()].name)
+        if item.kind != Kind.Declared || h.decls.rows[checked item.row()].kind != NodeKind.Enum { return self.wrong_type(Wrong.NoTry, node, ty) }
+        self.wrong_name(Wrong.NoTry, node, h.decls.rows[checked item.row()].name)
     }
 }
 
-// The method that std has for all types with this head, or `NONE`.
-pub fn std_method(h: Heads, head: u32, name: u32) -> u32 {
+// The method that std has for all types with this head, or `NO_ROW`.
+pub fn std_method(h: Heads, head: u32, name: u32) -> RowId {
     var link = h.impls.first(head, name)
     while link != NONE {
         let row = h.impls.row(link)
-        if h.decls.module(h.decls.rows[checked row.to_usize()]) == STD { return row }
+        if h.decls.module(h.decls.rows[checked row]) == STD { return row }
         link = h.impls.next(link)
     }
-    NONE
+    NO_ROW
 }
 
 // `seen` are the types that are being looked at.

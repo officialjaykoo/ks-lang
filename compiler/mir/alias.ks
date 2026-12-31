@@ -108,7 +108,7 @@ fn has_cell(p: Program, ty: u32, inout answers: List[u8]) -> bool {
     if answers[checked at] != 0 { return answers[checked at] == 2 }
     answers[checked at] = 1
     let item = p.checked_program.heads.pool.item(ty)
-    var found = item.kind == Kind.Declared && item.a == p.checked_program.heads.decls.std_item(names.UNSAFE_CELL)
+    var found = item.kind == Kind.Declared && item.row() == p.checked_program.heads.decls.std_item(names.UNSAFE_CELL)
     if item.kind == Kind.Array { found = has_cell(p, item.a, &answers) }
     if item.kind == Kind.Declared || item.kind == Kind.Tuple || item.kind == Kind.Closure { for part in p.known.fields(ty) { found = has_cell(p, part, &answers) || found } }
     if found { answers[checked at] = 2 }

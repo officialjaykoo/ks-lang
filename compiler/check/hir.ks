@@ -8,6 +8,7 @@
 // A place (`Local`, `Field`, `Index`, `Deref`, `CallPlace`) and a value are the same nodes. A place where a value is needed is read:
 // copied, or only looked at. `Move` takes the value out of it.
 
+use base.ids.RowId
 use check.calls.MarkedArg
 use parse.tree.NONE
 
@@ -202,7 +203,7 @@ pub type Asked {
 
 @derive(Clone)
 pub type Body {
-    pub row: u32,
+    pub row: RowId,
     // The type of the result.
     pub result: u32,
     // The first of `locals` are the parameters.
@@ -229,12 +230,12 @@ pub type Body {
 }
 
 impl Body {
-    pub fn new(row: u32) -> Body {
+    pub fn new(row: RowId) -> Body {
         Body(row: row, result: 0, params: 0, nodes: List.new(), extra: List.new(), locals: List.new(), facts: List.new(), terms: List.new(), paths: List.new(), kernels: List.new(), asked: List.new(), wanted: List.new(), marked: List.new(), is_settled: false, made: NONE)
     }
 
     // Empty, for another function. The memory stays.
-    pub fn clear(inout self, row: u32) {
+    pub fn clear(inout self, row: RowId) {
         self.row = row
         self.result = 0
         self.params = 0
@@ -328,7 +329,7 @@ impl Body {
     }
 
     // Gives it the number that its row has now.
-    pub fn move_to(inout self, row: u32) {
+    pub fn move_to(inout self, row: RowId) {
         self.row = row
         for i in 0..self.kernels.len() { self.kernels[i].move_to(row) }
     }

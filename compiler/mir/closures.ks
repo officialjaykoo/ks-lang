@@ -152,7 +152,7 @@ impl Lowering {
             let place = self.place_of(p, f, b, node.a)
             if self.has_ended { return NONE }
             on = form.INOUT | self.hold_place(p, place, node.a, writes)
-        } else if of.kind == Kind.Declared && of.a == p.checked_program.heads.decls.std_item(names.REGION_BOX) {
+        } else if of.kind == Kind.Declared && of.row() == p.checked_program.heads.decls.std_item(names.REGION_BOX) {
             let place = self.place_of(p, f, b, node.a)
             if self.has_ended { return NONE }
             let address = self.part_of(p, place, Step.Field, 0, p.known.fields(self.type_of(place))[checked 0])
@@ -174,7 +174,7 @@ impl Lowering {
         var on = NONE
         if node.a != NONE {
             let of = p.checked_program.heads.pool.item(b.node(node.a).ty)
-            if of.a == p.checked_program.heads.decls.std_item(names.THREAD_SCOPE) {
+            if of.row() == p.checked_program.heads.decls.std_item(names.THREAD_SCOPE) {
                 let place = self.place_of(p, f, b, node.a)
                 if self.has_ended { return NONE }
                 on = form.INOUT | self.hold_place(p, place, node.a, writes)

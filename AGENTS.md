@@ -10,7 +10,7 @@ These rules apply to every coding session (human or agent) in this repository.
 - `compiler/` is the compiler, written in KS.
 - `compiler/` is built by the last KS compiler (`python bench/code/run.py build`), and everything is tested with the KS compiler only.
 - The release that `SEED` in `bench/code/run.py` names has to be able to build `main`: a machine without a KS compiler starts with it. When `compiler/` or std needs something newer, `SEED` moves to a newer release, or a commit in between is added as a step.
-- Std is in `std/`, and the test suite in `tests/`. Std and `compiler/` may use what `SEED` can.
+- Std is in `std/`, and the test suite in `tests/`. Std and `compiler/` may use what `SEED` can, or the last commit in `STEPS` of the same file.
 - Backend: LLVM 23.1. Never add Cranelift.
 - What depends on the CPU or the system is in one place: `compiler/code/target.ks`, `compiler/driver/system_*.ks`, and files of std with the ending `_windows`, `_posix` or `_linux`.
 

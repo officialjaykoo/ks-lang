@@ -32,7 +32,7 @@ pub fn lock_in(inout h: Heads, s: Sources, ty: u32) -> u32 {
             let lang = views.lang_of(h, s, ty)
             if lang == names.MUTEX_GUARD { return OF_MUTEX }
             if lang == names.READ_GUARD || lang == names.WRITE_GUARD { return OF_RW_LOCK }
-            if h.is_std(ty) || h.decls.rows[checked item.a.to_usize()].kind != NodeKind.Type { return NONE }
+            if h.is_std(ty) || h.decls.rows[checked item.row()].kind != NodeKind.Type { return NONE }
             for i in 0..h.fields_of(s, ty).unwrap_or(0) {
                 let part = h.field(s, ty, i).unwrap_or(ty)
                 let found = if part == ty { NONE } else { lock_in(&h, s, part) }

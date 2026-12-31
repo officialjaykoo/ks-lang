@@ -1,5 +1,7 @@
 // What a type can do: whether it is copied, whether something happens when a value goes away, and whether it only lends.
 
+use base.ids.NO_ROW
+use base.ids.RowId
 use base.names
 use check.heads.Fail
 use check.heads.Heads
@@ -71,23 +73,23 @@ impl Heads {
             // With larger arguments each time: that is an error of its own.
             if seen.len() > MOST_OPEN && self.count_same(seen[..], item.a) > MOST_OPEN { return Ok(false) }
             seen.push(ty)
-            if self.lang(s, item.a).1 { return Ok(true) }
+            if self.lang(s, item.row()).1 { return Ok(true) }
             // For Rust a wrong one has no fields.
-            if self.size_of(ty) == Size.Broken && self.decls.rows[checked item.a.to_usize()].kind == NodeKind.Type { return Ok(false) }
+            if self.size_of(ty) == Size.Broken && self.decls.rows[checked item.row()].kind == NodeKind.Type { return Ok(false) }
         }
-        if item.kind == Kind.Tuple || self.decls.rows[checked item.a.to_usize()].kind == NodeKind.Type {
+        if item.kind == Kind.Tuple || self.decls.rows[checked item.row()].kind == NodeKind.Type {
             for i in 0..self.pool.list(item).len() {
                 let part = self.pool.list(item)[checked i]
                 if !self.is_value_id(part) && self.lends(s, part, &seen)? { return Ok(true) }
             }
         }
         if item.kind == Kind.Tuple { return Ok(false) }
-        let state = self.ask_row(s, item.a)
+        let state = self.ask_row(s, item.row())
         // An open one looks at its fields itself, and says if one is. For Rust a wrong one has none.
         if state == State.Running || (state == State.Wrong && self.pool.list(item).len() == 0) { return Ok(false) }
         if state == State.Wrong || state == State.Open { return Err(Fail.Open) }
-        for i in 0..self.of(item.a).len() {
-            let field = self.of(item.a)[checked i]
+        for i in 0..self.of(item.row()).len() {
+            let field = self.of(item.row())[checked i]
             match self.replaced(s, field, ty) {
                 Some(made) => { if self.lends(s, made, &seen)? { return Ok(true) } }
                 None => return Err(Fail.Open),
@@ -140,15 +142,15 @@ impl Heads {
                 // Its own `Drop`, or that of a type in it.
                 let of = self.decls.std_item(names.DROP)
                 if self.impls.is_open(of, item.a) { return Answer.Unknown }
-                var all = if self.impls.of_trait(of, item.a) != NONE { Answer.Yes } else { Answer.No }
+                var all = if self.impls.of_trait(of, item.a) != NO_ROW { Answer.Yes } else { Answer.No }
                 if all == Answer.No {
-                    let is_there = if self.has_param(ty) { self.size_of(ty) != Size.Making && is_known(self.ask_row(s, item.a)) } else { self.is_made(s, ty) }
+                    let is_there = if self.has_param(ty) { self.size_of(ty) != Size.Making && is_known(self.ask_row(s, item.row())) } else { self.is_made(s, ty) }
                     if !is_there { return Answer.Unknown }
                     // It may contain itself, which is found when all types are there.
                     let size = self.size_of(ty)
                     self.set_size(ty, Size.Making)
-                    for i in 0..self.of(item.a).len() {
-                        let field = self.of(item.a)[checked i]
+                    for i in 0..self.of(item.row()).len() {
+                        let field = self.of(item.row())[checked i]
                         match self.replaced(s, field, ty) {
                             Some(made) => { all = either(all, self.drop_of(s, made)) }
                             None => {}
@@ -177,12 +179,12 @@ impl Heads {
 
     fn param_drop(self, s: Sources, ty: u32) -> Answer {
         // One that stands for a function is that function, as far as the bounds say.
-        let is_copy = self.callable_of(s, ty) != NONE || self.any_bound(s, ty, fn(row: u32) -> bool => self.is_copy_trait(s, row))
+        let is_copy = self.callable_of(s, ty) != NONE || self.any_bound(s, ty, fn(row: RowId) -> bool => self.is_copy_trait(s, row))
         if is_copy { Answer.No } else { Answer.Args }
     }
 
     // `Copy`, or `SimdElem`, which only numbers have.
-    fn is_copy_trait(self, s: Sources, row: u32) -> bool {
+    fn is_copy_trait(self, s: Sources, row: RowId) -> bool {
         let lang = self.lang(s, row).0
         lang == names.COPY || lang == names.SIMD_ELEM
     }
@@ -200,7 +202,7 @@ impl Heads {
         if self.copies[checked i] != Answer.Unknown { return self.copies[checked i] }
         let item = self.pool.item(ty)
         let is_own = item.kind == Kind.Declared && !self.is_std(ty)
-        if is_own && !self.derives(s, item.a, names.COPY) {
+        if is_own && !self.derives(s, item.row(), names.COPY) {
             self.copies[checked i] = Answer.No
             return Answer.No
         }
@@ -219,8 +221,8 @@ impl Heads {
             }
         }
         if item.kind == Kind.Declared {
-            for i in 0..self.of(item.a).len() {
-                let field = self.of(item.a)[checked i]
+            for i in 0..self.of(item.row()).len() {
+                let field = self.of(item.row())[checked i]
                 match self.replaced(s, field, ty) {
                     Some(made) => { found = both(found, self.copy_of(s, made)) }
                     None => {}

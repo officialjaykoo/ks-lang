@@ -1,5 +1,7 @@
 // Operators and `[..]` that call a method: of a trait, or of a type of std.
 
+use base.ids.NO_ROW
+use base.ids.RowId
 use base.names
 use check.calls.MarkedArg
 use check.Checker
@@ -25,7 +27,7 @@ use parse.tree.NONE
 impl Checker {
     // Calls the method that a trait of std has for an operator, or gives `NONE` if the type does not have the trait. `args` are the
     // operands: the first one has the type `ty`.
-    pub fn trait_call(inout self, inout h: Heads, s: Sources, id: u32, of: u32, name: u32, ty: u32, args: Slice[u32], at: tree.Node) -> Result[u32, Fail] {
+    pub fn trait_call(inout self, inout h: Heads, s: Sources, id: u32, of: RowId, name: u32, ty: u32, args: Slice[u32], at: tree.Node) -> Result[u32, Fail] {
         let method = match self.of_trait(&h, s, of, ty, name)? {
             Some(method) => method,
             None => return Ok(NONE),
@@ -225,8 +227,8 @@ impl Checker {
     // A call of a method of std with one argument, which is written somewhere else than in a call.
     fn std_call_with(inout self, inout h: Heads, s: Sources, f: File, name: u32, receiver: u32, ty: u32, arg: u32, node: tree.Node) -> Result[u32, Fail] {
         let row = lookup.own(h, STD, h.pool.item(ty).a, name)
-        if row == NONE { return Err(Fail.Open) }
-        let method = Method(row: row, of: NONE, imp: h.decls.rows[checked row.to_usize()].owner, own: NONE)
+        if row == NO_ROW { return Err(Fail.Open) }
+        let method = Method(row: row, of: NO_ROW, imp: h.decls.rows[checked row].owner, own: NONE)
         let types = self.waiting.len()
         lookup.push_types(&h, s, method, ty, &self.waiting)?
         let (result, of) = (self.waiting[checked types], self.waiting[checked types + 2])

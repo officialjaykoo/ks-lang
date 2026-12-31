@@ -9,6 +9,8 @@
 //
 // What a function calls is only needed for a good plan. If a call is not known here, the module that has it writes a copy: see `Writer.named`.
 
+use base.ids.NO_ROW
+use base.ids.RowId
 use base.names
 use check.types
 use check.types.Kind
@@ -127,15 +129,15 @@ fn name_of(w: Whole, unit: u32) -> u64 {
     let u = w.unit(unit)
     var made = START
     let row = w.row_of(unit)
-    if row != NONE { made = hash_row(w, made, row) }
-    if u.inner != NONE || (row != NONE && u.item & form.INNER != 0) { return hash_text(made, "inner") }
+    if row != NO_ROW { made = hash_row(w, made, row) }
+    if u.inner != NONE || (row != NO_ROW && u.item & form.INNER != 0) { return hash_text(made, "inner") }
     hash_item(w, made, u.item)
 }
 
-fn hash_row(w: Whole, from: u64, row: u32) -> u64 {
-    let of = w.p.checked_program.heads.decls.rows[checked row.to_usize()]
+fn hash_row(w: Whole, from: u64, row: RowId) -> u64 {
+    let of = w.p.checked_program.heads.decls.rows[checked row]
     var made = hash_text(from, w.all.name(of.name))
-    if of.owner != NONE { made = hash_text(made, w.all.name(w.p.checked_program.heads.decls.rows[checked of.owner.to_usize()].name)) }
+    if of.owner != NO_ROW { made = hash_text(made, w.all.name(w.p.checked_program.heads.decls.rows[checked of.owner].name)) }
     made
 }
 
@@ -145,7 +147,7 @@ fn hash_item(w: Whole, from: u64, item: u32) -> u64 {
     var made = hash_text(from, f"{types.number(of.kind)} ".to_string().as_str())
     if of.kind == Kind.Fixed { return hash_number(made, item.to_u64()) }
     if of.kind == Kind.SmallInt { return hash_number(made, of.b.to_u64()) }
-    if of.kind == Kind.Declared || of.kind == Kind.FnItem { made = hash_row(w, made, of.a) }
+    if of.kind == Kind.Declared || of.kind == Kind.FnItem { made = hash_row(w, made, of.row()) }
     if types.has_type(of.kind) { made = hash_item(w, made, of.a) }
     if of.kind == Kind.Array || of.kind == Kind.Simd || of.kind == Kind.Mask { made = hash_item(w, made, of.b) }
     // The place of a closure is only a number here.
@@ -182,7 +184,7 @@ impl Planner {
         for unit in 0..self.sizes.len() { order.push(unit.wrapping_to_u32()) }
         let key = fn(unit: u32) -> (bool, u32, u64, u32) {
             let row = w.row_of(unit)
-            (is_std(w, unit), if row == NONE { 0 } else { row }, self.names[checked unit.to_usize()], unit)
+            (is_std(w, unit), if row == NO_ROW { 0 } else { row.n }, self.names[checked unit.to_usize()], unit)
         }
         order.sort_by_key(key)
         self.rank = List[u32].filled(order.len(), 0)
@@ -472,7 +474,7 @@ impl Planner {
 
 fn is_std(w: Whole, unit: u32) -> bool {
     let row = w.row_of(unit)
-    row == NONE || w.is_in_std(row)
+    row == NO_ROW || w.is_in_std(row)
 }
 
 fn is_closure(w: Whole, unit: u32) -> bool {
@@ -482,7 +484,7 @@ fn is_closure(w: Whole, unit: u32) -> bool {
 
 fn file_of(w: Whole, unit: u32) -> u32 {
     let row = w.row_of(unit)
-    if row == NONE { 0 } else { w.p.checked_program.heads.decls.rows[checked row.to_usize()].file }
+    if row == NO_ROW { 0 } else { w.p.checked_program.heads.decls.rows[checked row].file.n }
 }
 
 // Whether it calls one of the functions of std for the memory of the program.

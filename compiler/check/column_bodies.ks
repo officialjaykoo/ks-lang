@@ -5,6 +5,8 @@
 //
 //     column_bodies.make(&checker, &heads, sources, row, list)    // that of the function `row` of std, or `None` if there is no such method
 
+use base.ids.NO_ROW
+use base.ids.RowId
 use base.names
 use check.abilities.Answer
 use check.Checker
@@ -44,8 +46,8 @@ comptime let NOWHERE: tree.Node = tree.Node(kind: NodeKind.Unit, first: NONE, la
 // The list is always the first parameter.
 comptime let SELF: u32 = 0
 
-pub fn make(inout c: Checker, inout h: Heads, s: Sources, row: u32, list: u32) -> Option[Body] {
-    let name = h.decls.rows[checked row.to_usize()].name
+pub fn make(inout c: Checker, inout h: Heads, s: Sources, row: RowId, list: u32) -> Option[Body] {
+    let name = h.decls.rows[checked row].name
     if name != names.LEN && name != names.NEW && name != names.DROP_METHOD && name != names.CLONE_METHOD && (name < names.IS_EMPTY || name > names.WITH_CAPACITY) { return None }
     let l = match columns_of(&h, s, list) {
         Ok(l) => l,
@@ -62,8 +64,8 @@ pub fn make(inout c: Checker, inout h: Heads, s: Sources, row: u32, list: u32) -
 
 fn columns_of(inout h: Heads, s: Sources, list: u32) -> Result[Columns, Fail] {
     let of = h.pool.list(h.pool.item(list))[checked 0]
-    let row = h.pool.item(of).a
-    var l = Columns(list: list, of: of, fields: List.new(), owns: h.needs_drop(s, of) == Answer.Yes, has_drop: h.impls.of_trait(h.decls.std_item(names.DROP), row) != NONE, fields_own: false)
+    let row = h.pool.item(of).row()
+    var l = Columns(list: list, of: of, fields: List.new(), owns: h.needs_drop(s, of) == Answer.Yes, has_drop: h.impls.of_trait(h.decls.std_item(names.DROP), row.n) != NO_ROW, fields_own: false)
     for i in 0..h.of(row).len() {
         let ty = h.field(s, of, i)?
         l.fields.push((ty, h.pool.of_type(Kind.Ptr, ty)))
@@ -75,9 +77,9 @@ fn columns_of(inout h: Heads, s: Sources, list: u32) -> Result[Columns, Fail] {
 // Whether the program itself says how a value of the type is copied.
 fn has_written_copy(h: Heads, ty: u32) -> bool {
     let item = h.pool.item(ty)
-    if item.kind != Kind.Declared || h.decls.module(h.decls.rows[checked item.a.to_usize()]) == STD { return false }
+    if item.kind != Kind.Declared || h.decls.module(h.decls.rows[checked item.row()]) == STD { return false }
     let imp = h.impls.of_trait(h.decls.std_item(names.CLONE), item.a)
-    imp != NONE && !heads.is_type(h.decls.rows[checked imp.to_usize()].kind)
+    imp != NO_ROW && !heads.is_type(h.decls.rows[checked imp].kind)
 }
 
 // Whether `.clone()` does no more than copy the bits.
@@ -281,7 +283,7 @@ impl Checker {
     }
 
     fn call_with(inout self, inout h: Heads, l: Columns, name: u32, base: usize, ty: u32) -> u32 {
-        let callee = self.method_with(&h, loops.std_method(h, h.decls.std_item(names.LIST), name), l.of)
+        let callee = self.method_with(&h, loops.std_method(h, h.decls.std_item(names.LIST).n, name), l.of)
         let start = self.end_list(base)
         self.add(Op.Call, callee, start, ty, NOWHERE)
     }
@@ -419,7 +421,7 @@ impl Checker {
     fn popped(inout self, inout h: Heads, l: Columns) -> u32 {
         h.pool.start()
         h.pool.push(l.of)
-        let ty = h.pool.end(Kind.Declared, h.decls.std_item(names.OPTION))
+        let ty = h.pool.end_row(Kind.Declared, h.decls.std_item(names.OPTION))
         self.body.result = ty
         let is_empty = self.is_empty(&h, l)
         let none = self.end_list(self.waiting.len())

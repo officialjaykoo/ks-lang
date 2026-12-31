@@ -12,6 +12,8 @@
 use base.errors.Code
 use base.errors.Report
 use base.errors.Span
+use base.ids.NO_ROW
+use base.ids.RowId
 use base.names
 use base.names.Names
 use check.decls.STD
@@ -113,12 +115,12 @@ fn in_order(move found: List[(usize, Report)]) -> List[(usize, Report)] {
     kept
 }
 
-fn module_of(p: Program, row: u32) -> usize {
-    let module = p.checked_program.heads.decls.module(p.checked_program.heads.decls.rows[checked row.to_usize()])
-    if module == STD { IN_STD + p.checked_program.heads.decls.rows[checked row.to_usize()].file.to_usize() } else { (module - 1).to_usize() }
+fn module_of(p: Program, row: RowId) -> usize {
+    let module = p.checked_program.heads.decls.module(p.checked_program.heads.decls.rows[checked row])
+    if module == STD { IN_STD + p.checked_program.heads.decls.rows[checked row].file.index() } else { module.place() }
 }
 
-fn row_of(p: Program, u: Unit) -> u32 {
+fn row_of(p: Program, u: Unit) -> RowId {
     p.checked_program.bodies.bodies[checked u.body.to_usize()].row
 }
 
@@ -133,10 +135,10 @@ fn place_of(p: Program, s: Sources, all: Names, m: Lists, u: Unit, ins: u32) -> 
 // The name of a function, or of a method with its type. Methods of traits and closures have none.
 fn name_of(p: Program, all: Names, item: u32) -> String {
     if item & form.INNER != 0 || p.kind(item) != Kind.FnItem { return String.new() }
-    let row = p.checked_program.heads.decls.rows[checked p.checked_program.heads.pool.item(item).a.to_usize()]
+    let row = p.checked_program.heads.decls.rows[checked p.checked_program.heads.pool.item(item).row()]
     let name = all.name(row.name)
-    if row.owner == NONE { return if name.starts_with("__") { String.new() } else { name.to_string() } }
-    let owner = p.checked_program.heads.decls.rows[checked row.owner.to_usize()]
+    if row.owner == NO_ROW { return if name.starts_with("__") { String.new() } else { name.to_string() } }
+    let owner = p.checked_program.heads.decls.rows[checked row.owner]
     if owner.kind == NodeKind.Trait || name.starts_with("__") { return String.new() }
     f"{all.name(owner.name)}.{name}".to_string()
 }
@@ -177,7 +179,7 @@ impl Finder {
                 }
                 Op.Inside => {
                     let item = p.checked_program.heads.pool.item(m.ty(u, m.place(u, form.number_of(ins.b)).ty))
-                    let way = if item.kind != Kind.Declared { Way.Address } else if item.a == p.checked_program.heads.decls.std_item(names.MUT_ELEM) { Way.View } else { Way.Shared }
+                    let way = if item.kind != Kind.Declared { Way.Address } else if item.row() == p.checked_program.heads.decls.std_item(names.MUT_ELEM) { Way.View } else { Way.Shared }
                     self.edge(i, sums.unit_of(m.function(u, m.number(u, ins.c + 3))), way)
                 }
                 Op.Spawn => {
@@ -463,8 +465,8 @@ fn may_be_left(p: Program, m: Lists, u: Unit, at: u32) -> bool {
 fn gives_all(p: Program, ty: u32) -> bool {
     let item = p.checked_program.heads.pool.item(ty)
     if item.kind != Kind.Declared { return false }
-    let row = p.checked_program.heads.decls.rows[checked item.a.to_usize()]
-    p.checked_program.heads.decls.module(row) == STD && (item.a == p.checked_program.heads.decls.std_item(names.LIST_INTO_ITER) || item.a == p.checked_program.heads.decls.std_item(names.MAP_INTO_ITER))
+    let row = p.checked_program.heads.decls.rows[checked item.row()]
+    p.checked_program.heads.decls.module(row) == STD && (item.row() == p.checked_program.heads.decls.std_item(names.LIST_INTO_ITER) || item.row() == p.checked_program.heads.decls.std_item(names.MAP_INTO_ITER))
 }
 
 // Whether the place gets what a call gives that may change the iterator.
@@ -493,7 +495,7 @@ fn holds_guard(p: Program, ty: u32, inout seen: List[u32]) -> bool {
     if seen.contains(ty) { return false }
     seen.push(ty)
     if item.kind == Kind.Declared {
-        for name in [names.MUTEX_GUARD, names.READ_GUARD, names.WRITE_GUARD][..] { if item.a == p.checked_program.heads.decls.std_item(name) { return true } }
+        for name in [names.MUTEX_GUARD, names.READ_GUARD, names.WRITE_GUARD][..] { if item.row() == p.checked_program.heads.decls.std_item(name) { return true } }
     }
     for part in p.known.fields(ty) { if holds_guard(p, part, &seen) { return true } }
     false

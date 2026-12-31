@@ -4,6 +4,8 @@
 // of that declaration. `put` runs the expression as soon as all of them are known. To compare the signatures of a method and of
 // its trait, two such expressions are the same if they do the same with the same parameters: then each is a `Sum`.
 
+use base.ids.NO_ROW
+use base.ids.RowId
 use base.names
 use base.names.Names
 use check.exprs
@@ -35,24 +37,24 @@ impl Heads {
         self.pool.push(node)
         self.pool.push(if want == NONE { types.UNIT } else { want })
         for arg in args { self.pool.push(arg) }
-        let made = self.pool.end(Kind.Later, at.row)
+        let made = self.pool.end_row(Kind.Later, at.row)
         if self.any == NONE { return Ok(made) }
         // The declaration is read for some arguments.
         let any = self.any
         self.any = NONE
-        let value = self.put(s, made, Subst(module: at.module, row: at.row, of: any, of_trait: NONE, this: NONE, imp: NONE, method: NONE, other: NONE, own: NONE))
+        let value = self.put(s, made, Subst(module: at.module, row: at.row, of: any, of_trait: NO_ROW, this: NONE, imp: NO_ROW, method: NO_ROW, other: NONE, own: NONE))
         self.any = any
         value
     }
 
     // Whether a parameter with a value is named between the first and the last token of a node.
-    fn names_value(inout self, s: Sources, file: File, row: u32, node: Node, start: u32) -> bool {
+    fn names_value(inout self, s: Sources, file: File, row: RowId, node: Node, start: u32) -> bool {
         for i in start + node.first..start + node.last + 1 {
             let token = file.tokens.list[checked i.to_usize()]
             if token.kind != TokenKind.Ident { continue }
             let (of, number) = self.param_of(file, row, token.value)
-            if of == NONE { continue }
-            let param = self.pool.pair(Kind.Param, of, number)
+            if of == NO_ROW { continue }
+            let param = self.pool.param(of, number)
             // That of `comptime n: T` is not known while the signature is read.
             match self.type_of_values(s, self.pool.item(param)) {
                 Ok(ty) => { if ty != NONE { return true } }
@@ -72,7 +74,7 @@ impl Heads {
         let node = self.pool.item(self.pool.list(item)[checked 0]).b
         let want = self.pool.list(item)[checked 1]
         let by = self.args_of_later(s, id)
-        let place = Place(row: item.a, module: by.module, part: self.spot(s, item.a).part, is_shown: true, is_form: false)
+        let place = Place(row: item.row(), module: by.module, part: self.spot(s, item.row()).part, is_shown: true, is_form: false)
         let (before, any) = (self.by, self.any)
         self.by = Some(by)
         self.any = NONE
@@ -111,9 +113,9 @@ impl Heads {
         let item = self.pool.item(ty)
         if types.is_param(item.kind) { return Ok(ty) }
         if item.kind == Kind.Later {
-            let at = self.spot(s, item.a)
+            let at = self.spot(s, item.row())
             let by = self.args_of_later(s, ty)
-            let place = Place(row: item.a, module: by.module, part: at.part, is_shown: false, is_form: false)
+            let place = Place(row: item.row(), module: by.module, part: at.part, is_shown: false, is_form: false)
             return self.sum(s, s.file(at.which), place, self.pool.item(self.pool.list(item)[checked 0]).b, by)
         }
         if types.has_type(item.kind) {
@@ -134,7 +136,7 @@ impl Heads {
         if !self.names_value(s, file, at.row, node, at.part.token) { return Ok(self.evaluate(s, at, id, types.USIZE)?.1) }
         if node.kind == NodeKind.Name {
             let (row, number) = self.param_of(file, at.row, node.a)
-            let param = self.pool.pair(Kind.Param, row, number)
+            let param = self.pool.param(row, number)
             return self.put(s, param, by)
         }
         let op = match sign_of(node.kind) {
@@ -152,7 +154,7 @@ impl Heads {
     // As it is written.
     pub fn push_later(self, s: Sources, ty: u32, all: Names, inout buf: String) {
         let item = self.pool.item(ty)
-        let at = self.spot(s, item.a)
+        let at = self.spot(s, item.row())
         let node = s.file(at.which).tree.node(at.part, self.pool.item(self.pool.list(item)[checked 0]).b)
         let span = s.file(at.which).span(at.part, node.first, node.last, all)
         buf.push_str(s.file(at.which).src.as_str()[checked span.start.to_usize()..span.end.to_usize()])

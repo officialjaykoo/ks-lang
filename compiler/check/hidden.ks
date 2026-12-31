@@ -1,6 +1,8 @@
 // The functions that no body calls but the compiler: `drop` of each type that has one, the start of threads and loops for them, and what
 // `make_mut` and the like call first. A check of a program needs none of them, so they are added only for the stages behind it.
 
+use base.ids.NO_ROW
+use base.ids.RowId
 use base.names
 use check.abilities.Answer
 use check.Bodies
@@ -57,7 +59,7 @@ fn add_all(inout c: Checker, inout h: Heads, s: Sources) {
             if has_own_drop(&h, s, of) {
                 h.pool.start()
                 h.pool.push(of)
-                let item = h.pool.end(Kind.FnItem, drop)
+                let item = h.pool.end_row(Kind.FnItem, drop)
                 instances.reach(&c, &h, s, item, NONE)
             }
             ty += 1
@@ -118,9 +120,9 @@ impl Types {
             }
         }
         if item.kind != Kind.Declared || h.needs_drop(s, ty) != Answer.Yes { return }
-        let _ = h.ask_row(s, item.a)
-        for i in 0..h.of(item.a).len() {
-            let field = h.of(item.a)[checked i]
+        let _ = h.ask_row(s, item.row())
+        for i in 0..h.of(item.row()).len() {
+            let field = h.of(item.row())[checked i]
             match h.replaced(s, field, ty) {
                 Some(made) => self.add(made),
                 None => {}
@@ -129,15 +131,15 @@ impl Types {
     }
 }
 
-// The declaration of the type, or `NONE`.
-fn of_std(h: Heads, ty: u32) -> u32 {
+// The declaration of the type, or `NO_ROW`.
+fn of_std(h: Heads, ty: u32) -> RowId {
     let item = h.pool.item(ty)
-    if item.kind == Kind.Declared { item.a } else { NONE }
+    if item.kind == Kind.Declared { item.row() } else { NO_ROW }
 }
 
 fn has_own_drop(inout h: Heads, s: Sources, ty: u32) -> bool {
     let item = h.pool.item(ty)
-    item.kind == Kind.Declared && !h.has_param(ty) && h.impls.of_trait(h.decls.std_item(names.DROP), item.a) != NONE && h.needs_drop(s, ty) == Answer.Yes
+    item.kind == Kind.Declared && !h.has_param(ty) && h.impls.of_trait(h.decls.std_item(names.DROP), item.a) != NO_ROW && h.needs_drop(s, ty) == Answer.Yes
 }
 
 // Those with the names from `first` up to but not `end`.
@@ -145,15 +147,15 @@ fn reach_own(inout c: Checker, inout h: Heads, s: Sources, first: u32, end: u32)
     for name in first..end {
         let row = h.decls.std_own(name)
         h.pool.start()
-        let item = h.pool.end(Kind.FnItem, row)
+        let item = h.pool.end_row(Kind.FnItem, row)
         instances.reach(&c, &h, s, item, NONE)
     }
 }
 
 fn reach_method(inout c: Checker, inout h: Heads, s: Sources, of: u32, name: u32) {
-    let row = loops.std_method(h, h.decls.std_item(of), name)
+    let row = loops.std_method(h, h.decls.std_item(of).n, name)
     h.pool.start()
-    let item = h.pool.end(Kind.FnItem, row)
+    let item = h.pool.end_row(Kind.FnItem, row)
     instances.reach(&c, &h, s, item, NONE)
 }
 

@@ -109,9 +109,9 @@ impl Writer {
 
     // The name of a function of C, which the module declares then. LLVM only knows what it does if its types are right.
     pub fn declare_extern(inout self, w: Whole, item: u32) -> u32 {
-        let name = w.p.checked_program.heads.decls.rows[checked w.item(item).a.to_usize()].name
+        let name = w.p.checked_program.heads.decls.rows[checked w.item(item).row()].name
         var (result, params) = (" void".to_string(), String.new())
-        for (i, ty) in w.p.checked_program.heads.of(w.item(item).a).iter().enumerate() {
+        for (i, ty) in w.p.checked_program.heads.of(w.item(item).row()).iter().enumerate() {
             if i == 0 { result = f"{extended(ty)} {self.result_word(w, ty)}".to_string() } else { params.write_format(f"{self.text.word(w, ty)}{extended(ty)}, ") }
         }
         // LLVM still knows what they do then.

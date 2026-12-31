@@ -223,7 +223,7 @@ impl Checker {
         let start = self.push_extra(index)
         self.body.extra.push(body)
         self.body.extra.push(callee)
-        let fields = h.of(h.pool.item(self.element_type(h, ty)).a).len()
+        let fields = h.of(h.pool.item(self.element_type(h, ty)).row()).len()
         self.body.extra.push(fields.wrapping_to_u32())
         for i in 0..fields {
             let of = h.field(s, self.element_type(h, ty), i)?

@@ -6,6 +6,8 @@
 //
 // `coherence.ks` fills the tables in the order of Rust, and only with impls that are right.
 
+use base.ids.NO_ROW
+use base.ids.RowId
 use base.names
 use check.types
 use check.types.Item
@@ -45,20 +47,25 @@ pub fn is_row(head: u32) -> bool {
 }
 
 // The id of `bool` to `Str`, for a head that is neither a row nor one of the others.
+// The row of a head for which `is_row` holds.
+pub fn row_of(head: u32) -> RowId {
+    RowId(n: head)
+}
+
 pub fn fixed_of(head: u32) -> u32 {
     head ^ BUILT_IN
 }
 
 @derive(Copy)
 type Link {
-    row: u32,
+    row: RowId,
     next: u32,
 }
 
 @derive(Clone)
 pub type Impls {
     // By trait and head: the row of the impl, or of the type if it derives the trait.
-    of_traits: Map[u64, u32],
+    of_traits: Map[u64, RowId],
     // The same for impls that may be wrong or not.
     open: Set[u64],
     // By the row of a trait or of an impl of one, or by the head of a type for its own impls, and by name: the first in
@@ -79,32 +86,32 @@ impl Impls {
     }
 
     // Of two for the same trait and type, the first one stays.
-    pub fn add_impl(inout self, of: u32, head: u32, row: u32) {
-        if !self.of_traits.contains_key(key(of, head)) { let _ = self.of_traits.insert(key(of, head), row) }
+    pub fn add_impl(inout self, of: RowId, head: u32, row: RowId) {
+        if !self.of_traits.contains_key(key(of.n, head)) { let _ = self.of_traits.insert(key(of.n, head), move row) }
     }
 
-    pub fn add_open(inout self, of: u32, head: u32) {
-        let _ = self.open.insert(key(of, head))
+    pub fn add_open(inout self, of: RowId, head: u32) {
+        let _ = self.open.insert(key(of.n, head))
     }
 
     // Whether there may be an impl that `of_trait` does not find.
-    pub fn is_open(self, of: u32, head: u32) -> bool {
-        !self.open.is_empty() && self.open.contains(key(of, head))
+    pub fn is_open(self, of: RowId, head: u32) -> bool {
+        !self.open.is_empty() && self.open.contains(key(of.n, head))
     }
 
-    // The impl of a trait for a type, or `NONE`. It is the row of the type itself if that derives the trait.
-    pub fn of_trait(self, of: u32, head: u32) -> u32 {
-        self.of_traits.get(key(of, head)).unwrap_or(NONE)
+    // The impl of a trait for a type, or `NO_ROW`. It is the row of the type itself if that derives the trait.
+    pub fn of_trait(self, of: RowId, head: u32) -> RowId {
+        self.of_traits.get(key(of.n, head)).unwrap_or(NO_ROW)
     }
 
-    pub fn add_member(inout self, owner: u32, name: u32, row: u32) {
+    pub fn add_member(inout self, owner: u32, name: u32, row: RowId) {
         let next = self.members.insert(key(owner, name), self.links.len().wrapping_to_u32()).unwrap_or(NONE)
         self.links.push(Link(row: row, next: next))
     }
 
     // Also makes the member known by its name alone.
-    pub fn add_trait_member(inout self, of: u32, name: u32, row: u32) {
-        self.add_member(of, name, row)
+    pub fn add_trait_member(inout self, of: RowId, name: u32, row: RowId) {
+        self.add_member(of.n, name, row)
         let next = self.of_name.insert(name, self.links.len().wrapping_to_u32()).unwrap_or(NONE)
         self.links.push(Link(row: row, next: next))
     }
@@ -119,7 +126,7 @@ impl Impls {
         self.of_name.get(name).unwrap_or(NONE)
     }
 
-    pub fn row(self, link: u32) -> u32 {
+    pub fn row(self, link: u32) -> RowId {
         self.links[checked link.to_usize()].row
     }
 
@@ -127,10 +134,10 @@ impl Impls {
         self.links[checked link.to_usize()].next
     }
 
-    // The member of a trait or of an impl of one, or `NONE`.
-    pub fn member(self, owner: u32, name: u32) -> u32 {
+    // The member of a trait or of an impl of one, or `NO_ROW`.
+    pub fn member(self, owner: u32, name: u32) -> RowId {
         let link = self.first(owner, name)
-        if link == NONE { NONE } else { self.row(link) }
+        if link == NONE { NO_ROW } else { self.row(link) }
     }
 }
 

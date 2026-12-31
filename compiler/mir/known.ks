@@ -1,5 +1,6 @@
 // What lowering asks about types, answered for all types of a program before the threads start: they only read it, and make no types.
 
+use base.ids.NO_ROW
 use base.names
 use check.abilities.Answer
 use check.heads.Heads
@@ -70,7 +71,7 @@ impl Known {
     // Whether it is a list or a view, or a `Deque`.
     pub fn has_length(self, h: Heads, ty: u32) -> bool {
         let item = h.pool.item(ty)
-        if self.has(ty, HAS_ELEMENTS) { item.kind != Kind.Array } else { item.kind == Kind.Declared && item.a == h.decls.std_item(names.DEQUE) }
+        if self.has(ty, HAS_ELEMENTS) { item.kind != Kind.Array } else { item.kind == Kind.Declared && item.row() == h.decls.std_item(names.DEQUE) }
     }
 
     pub fn fields(self, ty: u32) -> Slice[u32] {
@@ -113,16 +114,16 @@ pub fn answer_all(inout h: Heads, s: Sources, closures: Taken, widths: Slice[u32
             }
         }
         if item.kind != Kind.Declared { continue }
-        if h.decls.rows[checked item.a.to_usize()].kind == NodeKind.Enum {
-            for i in 0..h.member_count(s, item.a) {
-                let variant = h.member_at(s, item.a, i)
+        if h.decls.rows[checked item.row()].kind == NodeKind.Enum {
+            for i in 0..h.member_count(s, item.row()) {
+                let variant = h.member_at(s, item.row(), i)
                 known.variants.push((variant.first, variant.count))
             }
         }
         if known.has(ty, OWN_DROP) {
             h.pool.start()
             h.pool.push(ty)
-            known.own_drops[checked ty.to_usize()] = h.pool.end(Kind.FnItem, drop)
+            known.own_drops[checked ty.to_usize()] = h.pool.end_row(Kind.FnItem, drop)
         }
         if known.has(ty, HAS_COLUMNS) {
             match columns_of(&h, s, ty) {
@@ -131,8 +132,8 @@ pub fn answer_all(inout h: Heads, s: Sources, closures: Taken, widths: Slice[u32
             }
             continue
         }
-        for i in 0..h.of(item.a).len() {
-            let field = h.of(item.a)[checked i]
+        for i in 0..h.of(item.row()).len() {
+            let field = h.of(item.row())[checked i]
             match h.replaced(s, field, ty) {
                 Some(made) => known.parts.push(made),
                 None => { known.marks[checked ty.to_usize()] |= IS_UNKNOWN }
@@ -159,8 +160,8 @@ fn may_alias(h: Heads, s: Sources, known: Known, ty: u32, inout answers: List[u8
     var found = ty == types.STR || (types.has_type(item.kind) && !has_lanes) || item.kind == Kind.CFnType || item.kind == Kind.BoxedFn
     if item.kind == Kind.Array { found = may_alias(h, s, known, item.a, &answers) }
     if item.kind == Kind.Declared {
-        if h.has_flag(s, item.a, names.OWNS_MEMORY) { return false }
-        found = item.a == h.decls.std_item(names.UNSAFE_CELL) || h.has_flag(s, item.a, names.REGION_REF)
+        if h.has_flag(s, item.row(), names.OWNS_MEMORY) { return false }
+        found = item.row() == h.decls.std_item(names.UNSAFE_CELL) || h.has_flag(s, item.row(), names.REGION_REF)
     }
     if item.kind == Kind.Declared || item.kind == Kind.Tuple || item.kind == Kind.Closure { for part in known.fields(ty) { found = may_alias(h, s, known, part, &answers) || found } }
     if found { answers[checked at] = 2 }
@@ -171,7 +172,7 @@ fn may_alias(h: Heads, s: Sources, known: Known, ty: u32, inout answers: List[u8
 fn columns_of(inout h: Heads, s: Sources, list: u32) -> Option[List[u32]] {
     let of = h.pool.list(h.pool.item(list))[checked 0]
     var all = List[u32].new()
-    for i in 0..h.of(h.pool.item(of).a).len() {
+    for i in 0..h.of(h.pool.item(of).row()).len() {
         match h.field(s, of, i) {
             Ok(field) => all.push(h.pool.of_type(Kind.Ptr, field)),
             Err(_) => return None,
@@ -195,22 +196,22 @@ fn answer_marks(inout h: Heads, s: Sources) -> List[u8] {
         var marks = 0u8
         if views.is_aggregate(item.kind) { marks |= IS_AGGREGATE }
         if item.kind == Kind.Array || item.kind == Kind.Slice || item.kind == Kind.SliceMut { marks |= HAS_ELEMENTS }
-        if item.kind == Kind.Declared && item.a == list {
+        if item.kind == Kind.Declared && item.row() == list {
             marks |= HAS_ELEMENTS
             let of = h.pool.item(h.pool.list(item)[checked 0])
-            if of.kind == Kind.Declared && h.has_attribute(s, of.a, names.SOA) {
+            if of.kind == Kind.Declared && h.has_attribute(s, of.row(), names.SOA) {
                 marks |= HAS_COLUMNS
                 // They get their marks later here.
                 let _ = columns_of(&h, s, ty)
             }
         }
         // After a change, nobody asked for the heads of what is only in bodies from before.
-        if item.kind == Kind.Declared { let _ = h.ask_row(s, item.a) }
-        if item.kind == Kind.Declared && h.impls.of_trait(h.decls.std_item(names.DROP), item.a) != NONE {
+        if item.kind == Kind.Declared { let _ = h.ask_row(s, item.row()) }
+        if item.kind == Kind.Declared && h.impls.of_trait(h.decls.std_item(names.DROP), item.a) != NO_ROW {
             marks |= OWN_DROP
             // That is the answer, so nobody has asked for its fields. Their types get their marks later here too.
-            for i in 0..h.of(item.a).len() {
-                let field = h.of(item.a)[checked i]
+            for i in 0..h.of(item.row()).len() {
+                let field = h.of(item.row())[checked i]
                 let _ = h.replaced(s, field, ty)
             }
         }

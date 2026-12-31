@@ -18,6 +18,7 @@
 // loan. Reading a value ends the exclusive loans on it, and a change ends all of them. What a closure has by reference is a loan too,
 // which only this closure may change.
 
+use base.ids.NO_ROW
 use base.names
 use check
 use check.access
@@ -818,7 +819,7 @@ impl Loans {
         }
         if node == NONE { return (mistakes.A_HIDDEN, names.NO_NAME) }
         let call = body.node(node)
-        if call.op == Op.Call && h.decls.rows[checked h.pool.item(call.a).a.to_usize()].name != names.VALUE { return (mistakes.A_PLACE, h.decls.rows[checked h.pool.item(call.a).a.to_usize()].name) }
+        if call.op == Op.Call && h.decls.rows[checked h.pool.item(call.a).row()].name != names.VALUE { return (mistakes.A_PLACE, h.decls.rows[checked h.pool.item(call.a).row()].name) }
         let is_element = body.nodes.iter().any(fn(n) => n.op == Op.Deref && n.a == node && n.b == places.IS_ELEMENT)
         (if is_element { mistakes.AN_ELEMENT } else { mistakes.A_PLACE }, names.NO_NAME)
     }
@@ -1592,8 +1593,8 @@ fn writes_capture(h: Heads, body: Body, a: Accesses, of: access.Closure, local: 
 impl Checker {
     // Whether the function is the `drop` of a type of the program.
     fn is_in_drop(self, inout h: Heads, s: Sources) -> bool {
-        let row = h.decls.rows[checked self.body.row.to_usize()]
-        if self.module == STD || row.name != names.DROP_METHOD || row.owner == NONE { return false }
+        let row = h.decls.rows[checked self.body.row]
+        if self.module == STD || row.name != names.DROP_METHOD || row.owner == NO_ROW { return false }
         h.trait_of(s, row.owner) == h.decls.std_item(names.DROP)
     }
 

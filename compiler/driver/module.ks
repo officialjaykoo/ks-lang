@@ -1,12 +1,12 @@
 // Writes the units of a program as the text of modules.
 
+use base.ids.NO_ROW
 use code.runtime
 use code.target
 use code.text
 use code.whole.Whole
 use code.writer.Writer
 use code.function
-use parse.tree.NONE
 
 // One module. Names what has no code yet, and in `shown` what its functions are, if somebody `asks` for that.
 pub fn module_text(w: Whole, number: u32, asks: bool, inout open: List[String], inout shown: Map[String, String]) -> String {
@@ -55,7 +55,7 @@ pub fn module_text(w: Whole, number: u32, asks: bool, inout open: List[String], 
     }
     for of in writer.open {
         let row = w.head(of.0).row
-        let name = if row == NONE { "drop" } else { w.all.name(w.p.checked_program.heads.decls.rows[checked row.to_usize()].name) }
+        let name = if row == NO_ROW { "drop" } else { w.all.name(w.p.checked_program.heads.decls.rows[checked row].name) }
         open.push(f"{name}: {of.1}".to_string())
     }
     if asks {
@@ -88,7 +88,7 @@ fn with_names(w: Whole, writer: Writer, of: String) -> String {
     for turn in 0..2 {
         for (unit, number) in writer.text.numbers.iter() {
             let row = w.head(unit).row
-            if (row == NONE || w.is_in_std(row)) != (turn == 1) { continue }
+            if (row == NO_ROW || w.is_in_std(row)) != (turn == 1) { continue }
             let name = w.shown_name(unit)
             let is_there = of.contains(f"@{name}(".to_string().as_str()) || of.contains(f"@\"{name}\" ".to_string().as_str())
             let count = taken.get(name).unwrap_or(if is_there { 1 } else { 0 })

@@ -4,6 +4,9 @@ use base.errors.Code
 use base.errors.Report
 use base.errors.Span
 use base.errors.TextEdit
+use base.ids.ModuleId
+use base.ids.NO_ROW
+use base.ids.RowId
 use base.names
 use base.names.Names
 use check.attributes
@@ -105,8 +108,8 @@ pub type HeadError {
     pub from: u32,
     pub to: u32,
     pub kind: ErrorKind,
-    // Its part has the node, or it is about all of the row if that is `NONE`.
-    pub row: u32,
+    // Its part has the node, or it is about all of the row if that is `NO_ROW`.
+    pub row: RowId,
     pub node: u32,
     pub name: u32,
     pub other: u32,
@@ -143,13 +146,13 @@ impl Heads {
     }
 
     // Whether there is one of `row` since there were `count`.
-    pub fn has_error(self, count: usize, row: u32) -> bool {
+    pub fn has_error(self, count: usize, row: RowId) -> bool {
         self.errors[checked count..].iter().any(fn(e) => e.row == row)
     }
 
     // The errors of a statement of `row` from `count` on: they end with it, from token `from` to `to`. They go away if it uses
     // something that failed before.
-    pub fn end_errors(inout self, count: usize, row: u32, from: u32, to: u32, is_shown: bool) {
+    pub fn end_errors(inout self, count: usize, row: RowId, from: u32, to: u32, is_shown: bool) {
         for i in count..self.errors.len() {
             if self.errors[i].row != row || self.errors[i].from != NONE { continue }
             self.errors[i].from = if is_shown { from } else { HIDDEN }
@@ -158,12 +161,12 @@ impl Heads {
     }
 
     // Hides the errors at the node since there were `count`: one that the check of the body found there comes first.
-    pub fn hide_errors(inout self, count: usize, row: u32, node: u32) {
+    pub fn hide_errors(inout self, count: usize, row: RowId, node: u32) {
         for i in count..self.errors.len() { if self.errors[i].row == row && self.errors[i].node == node { self.errors[i].from = HIDDEN } }
     }
 
     // Hides all errors of a row since there were `count`.
-    pub fn hide_from(inout self, count: usize, row: u32) {
+    pub fn hide_from(inout self, count: usize, row: RowId) {
         for i in count..self.errors.len() { if self.errors[i].row == row { self.errors[i].from = HIDDEN } }
     }
 
@@ -172,9 +175,9 @@ impl Heads {
             let e = HeadError(from: NONE, to: NONE, kind: kind, row: at.row, node: node, name: name, other: other, ty: ty, fix: NONE, is_of_instance: self.by.is_some())
             if !self.unsure.is_empty() && self.mentions(e, fn(n: u32) -> bool => self.unsure.contains(n)) { return Err(Fail.Open) }
             if self.mentions(e, fn(n: u32) -> bool => self.decls.is_broken(n)) { return Err(Fail.Reported) }
-            let bound = if kind == ErrorKind.NoTrait || kind == ErrorKind.NoTraitPart { self.decls.rows[checked other.to_usize()].name } else { NONE }
+            let bound = if kind == ErrorKind.NoTrait || kind == ErrorKind.NoTraitPart { self.decls.rows[checked RowId(n: other)].name } else { NONE }
             var fix = NONE
-            if kind == ErrorKind.NotCopy || ((bound == names.COPY || bound == names.CLONE) && self.lang(s, other).0 == bound) {
+            if kind == ErrorKind.NotCopy || ((bound == names.COPY || bound == names.CLONE) && self.lang(s, RowId(n: other)).0 == bound) {
                 fix = self.copy_fix(s, at.module, ty)?
             }
             self.errors.push(HeadError(from: NONE, to: NONE, kind: kind, row: at.row, node: node, name: name, other: other, ty: ty, fix: fix, is_of_instance: self.by.is_some()))
@@ -182,8 +185,14 @@ impl Heads {
         Err(Fail.Reported)
     }
 
+    // The same where a row is asked for.
+    pub fn fail_row(inout self, s: Sources, at: Place, kind: ErrorKind, node: u32, name: u32, other: u32, ty: u32) -> Result[RowId, Fail] {
+        let _ = self.fail(s, at, kind, node, name, other, ty)?
+        Ok(NO_ROW)
+    }
+
     // Which types of the program need `@derive(Copy)` so that `ty` is `Copy`, for `with_copy_fix`. `NONE` if that is not enough.
-    pub fn copy_fix(inout self, s: Sources, module: u32, ty: u32) -> Result[u32, Fail] {
+    pub fn copy_fix(inout self, s: Sources, module: ModuleId, ty: u32) -> Result[u32, Fail] {
         let rows = copies.lacking(&self, s, module, ty)?
         if rows.is_empty() { return Ok(NONE) }
         let fix = self.fixes.len().wrapping_to_u32()
@@ -196,14 +205,14 @@ impl Heads {
     fn mentions(self, e: HeadError, is_one: fn(u32) -> bool) -> bool {
         if is_one(e.name) || (e.ty != types.ERROR && e.kind != ErrorKind.Lanes && e.kind != ErrorKind.CRuntime && self.has_name(e.ty, is_one)) { return true }
         match e.kind {
-            ErrorKind.InField => is_one(self.decls.rows[checked e.other.to_usize()].name),
-            ErrorKind.InVariant => is_one(self.decls.rows[checked e.other.to_usize()].name),
-            ErrorKind.NoTrait => is_one(self.decls.rows[checked e.other.to_usize()].name),
-            ErrorKind.NoTraitPart => is_one(self.decls.rows[checked e.other.to_usize()].name),
-            ErrorKind.NoMarker => is_one(self.decls.rows[checked e.other.to_usize()].name),
-            ErrorKind.NotCopy => is_one(self.decls.rows[checked e.row.to_usize()].name),
-            ErrorKind.CType => (e.other == c_calls.PARAM || e.other == c_calls.RESULT || e.other == c_calls.FIELD) && is_one(self.decls.rows[checked e.row.to_usize()].name),
-            ErrorKind.PartNotCopy => is_one(e.other) || is_one(self.decls.rows[checked e.row.to_usize()].name),
+            ErrorKind.InField => is_one(self.decls.rows[checked RowId(n: e.other)].name),
+            ErrorKind.InVariant => is_one(self.decls.rows[checked RowId(n: e.other)].name),
+            ErrorKind.NoTrait => is_one(self.decls.rows[checked RowId(n: e.other)].name),
+            ErrorKind.NoTraitPart => is_one(self.decls.rows[checked RowId(n: e.other)].name),
+            ErrorKind.NoMarker => is_one(self.decls.rows[checked RowId(n: e.other)].name),
+            ErrorKind.NotCopy => is_one(self.decls.rows[checked e.row].name),
+            ErrorKind.CType => (e.other == c_calls.PARAM || e.other == c_calls.RESULT || e.other == c_calls.FIELD) && is_one(self.decls.rows[checked e.row].name),
+            ErrorKind.PartNotCopy => is_one(e.other) || is_one(self.decls.rows[checked e.row].name),
             _ => false,
         }
     }
@@ -234,7 +243,7 @@ impl Heads {
             Kind.Member => self.has_name(item.a, is_one),
             _ => {
                 if is_value(item.kind) { return false }
-                if item.kind == Kind.Declared && is_one(self.decls.rows[checked item.a.to_usize()].name) { return true }
+                if item.kind == Kind.Declared && is_one(self.decls.rows[checked item.row()].name) { return true }
                 if item.kind == Kind.BoxedFn && is_one(names.BOX) { return true }
                 for part in self.pool.list(item) { if self.has_name(part, is_one) { return true } }
                 false
@@ -282,10 +291,10 @@ impl Heads {
                 let at = self.spot(s, e.row)
                 if self.uses_broken(s.file(at.which), at.part, e.from, e.to, all) { continue }
             }
-            let row = self.decls.rows[checked e.row.to_usize()]
+            let row = self.decls.rows[checked e.row]
             let made = self.report(e, s, all)
             if (i + self.first_by_bounds) % count >= self.first_by_bounds && !self.decls.broken.is_empty() && self.says_broken(all, made.message.as_str()) { continue }
-            let module = (self.decls.module(row) - 1).to_usize()
+            let module = self.decls.module(row).place()
             if made.code == Code.E0003 && row.kind != NodeKind.Fn { let _ = outside.insert(module.to_u64() << 32u64 | made.span.start.to_u64()) }
             reports.push((module, self.with_bounds_of(move made, e, s, all)))
         }
@@ -313,16 +322,16 @@ impl Heads {
 
     // Whether it is in a generic head or body: these are only checked if no declaration has an error.
     fn is_of_generic(self, s: Sources, e: HeadError) -> bool {
-        let row = self.decls.rows[checked e.row.to_usize()]
+        let row = self.decls.rows[checked e.row]
         if row.kind == NodeKind.Impl { return false }
         // These are about a use with other types, or `i64` in place of the parameters.
         if (e.is_of_instance && (e.kind == ErrorKind.InField || e.kind == ErrorKind.InVariant)) || is_of_copy(e.kind) { return false }
-        let is_of_trait = row.owner != NONE && self.decls.rows[checked row.owner.to_usize()].kind == NodeKind.Trait
+        let is_of_trait = row.owner != NO_ROW && self.decls.rows[checked row.owner].kind == NodeKind.Trait
         (!is_of_trait || e.from != NONE) && !is_size(e.kind) && self.is_by_bounds(s, e.row)
     }
 
     // Where a node is, or all of a row. An impl or trait goes on to its `}`, behind the members.
-    pub fn span(self, s: Sources, row: u32, id: u32, all: Names) -> Span {
+    pub fn span(self, s: Sources, row: RowId, id: u32, all: Names) -> Span {
         let at = self.spot(s, row)
         let node = if id == NONE { at.decl } else { s.file(at.which).tree.node(at.part, id) }
         let is_open = id == NONE && (at.decl.kind == NodeKind.Impl || at.decl.kind == NodeKind.Trait)
@@ -331,9 +340,9 @@ impl Heads {
 
     // That the type `ty` of `e` lacks a trait, which `of` asks for.
     fn push_lacking(self, s: Sources, all: Names, e: HeadError, ty: Str, of: Str, inout text: String, inout hint: String) {
-        text.write_format(f"type `{ty}` does not implement trait `{all.name(self.decls.rows[checked e.other.to_usize()].name)}` (required by bound on {of})")
+        text.write_format(f"type `{ty}` does not implement trait `{all.name(self.decls.rows[checked RowId(n: e.other)].name)}` (required by bound on {of})")
         var own = String.new()
-        push_trait_hint(self.lang(s, e.other).0, &own)
+        push_trait_hint(self.lang(s, RowId(n: e.other)).0, &own)
         if e.fix != NONE {
             hint.push_str(self.derive_label(e.fix, all).as_str())
             if !own.is_empty() { hint.push_str("; or: ") }
@@ -343,12 +352,12 @@ impl Heads {
 
     fn report(self, e: HeadError, s: Sources, all: Names) -> Report {
         if e.kind == ErrorKind.InValue { return reports.report(self.early.faults[checked e.other.to_usize()], self.early.missing[..], self, s, all) }
-        let row = self.decls.rows[checked e.row.to_usize()]
+        let row = self.decls.rows[checked e.row]
         let span = self.span(s, e.row, e.node, all)
         let name = all.name(e.name)
         let part = if row.kind == NodeKind.Enum { "variant" } else { "field" }
         var (text, hint, ty) = (String.new(), String.new(), String.new())
-        if e.ty != types.ERROR && e.kind != ErrorKind.CRuntime { self.push_type(e.ty, NONE, s, all, &ty) }
+        if e.ty != types.ERROR && e.kind != ErrorKind.CRuntime { self.push_type(e.ty, NO_ROW, s, all, &ty) }
         var code = Code.E0006
         match e.kind {
             ErrorKind.UnknownType => {
@@ -411,9 +420,9 @@ impl Heads {
             }
             ErrorKind.ArgCount => {
                 code = Code.E0014
-                let of = self.decls.rows[checked e.other.to_usize()]
-                let there_file = of.file.to_usize()
-                let there = s.file(there_file).tree.parts[checked self.decls.part(e.other)]
+                let of = self.decls.rows[checked RowId(n: e.other)]
+                let there_file = of.file
+                let there = s.file(there_file).tree.parts[checked self.decls.part(RowId(n: e.other))]
                 text.write_format(f"`{name}` expects {self.param_count(s.file(there_file), there, s.file(there_file).tree.declaration(there))} type argument(s), got {ty}")
                 hint.push_str("specify explicit type arguments in brackets, e.g. `f[i64](...)`")
             }
@@ -422,7 +431,7 @@ impl Heads {
                 let module = all.name(e.other)
                 text.write_format(f"no item `{name}` in module `std.{module}`")
                 let found = self.decls.std_item(e.name)
-                if found == NONE {
+                if found == NO_ROW {
                     self.decls.push_std_names(e.other, all, &hint)
                 } else if self.decls.std_name(found) == names.CORE {
                     // The alias of a module of std is its name.
@@ -433,26 +442,30 @@ impl Heads {
             }
             ErrorKind.NoTraitIn => {
                 code = Code.E0020
-                let module = if e.other == STD { "prelude" } else { s.program.modules[checked e.other.to_usize() - 1].name.as_str() }
+                let id = ModuleId(n: e.other)
+                let module = if id == STD { "prelude" } else { s.module(id).name.as_str() }
                 text.write_format(f"no trait `{name}` in module `{module}`")
                 hint.push_str("verify the `.ks` file path and exported item name")
             }
             ErrorKind.NoTypeIn => {
                 code = Code.E0020
-                let module = if e.other == STD { "prelude" } else { s.program.modules[checked e.other.to_usize() - 1].name.as_str() }
+                let id = ModuleId(n: e.other)
+                let module = if id == STD { "prelude" } else { s.module(id).name.as_str() }
                 text.write_format(f"no type `{name}` in module `{module}`")
                 hint.push_str("verify the `.ks` file path and exported item name")
             }
             ErrorKind.NoFnIn => {
                 code = Code.E0020
-                let module = if e.other == STD { "prelude" } else { s.program.modules[checked e.other.to_usize() - 1].name.as_str() }
+                let id = ModuleId(n: e.other)
+                let module = if id == STD { "prelude" } else { s.module(id).name.as_str() }
                 text.write_format(f"no function `{name}` in module `{module}`")
                 hint.push_str("verify the `.ks` file path and exported item name")
             }
             ErrorKind.Private => {
                 code = Code.E0021
-                let item = self.decls.rows[checked e.other.to_usize()]
-                let module = s.program.modules[checked self.decls.module(item).to_usize() - 1].name.as_str()
+                let item = self.decls.rows[checked RowId(n: e.other)]
+                let id = self.decls.module(item)
+                let module = s.module(id).name.as_str()
                 text.write_format(f"{decls.kind_text(item.kind)} `{name}` in module `{module}` is private")
                 hint.push_str("mark the item or method with `pub` in its defining module")
             }
@@ -499,21 +512,21 @@ impl Heads {
             ErrorKind.AssocNoTrait => {
                 code = Code.E0015
                 let rest = self.assocs[checked e.other.to_usize()]
-                text.write_format(f"type `{ty}` does not implement trait `{all.name(self.decls.rows[checked rest.wanted.to_usize()].name)}` (required by bound on `{name}.{all.name(rest.name)}`)")
-                push_trait_hint(self.lang(s, rest.wanted).0, &hint)
+                text.write_format(f"type `{ty}` does not implement trait `{all.name(self.decls.rows[checked RowId(n: rest.wanted)].name)}` (required by bound on `{name}.{all.name(rest.name)}`)")
+                push_trait_hint(self.lang(s, RowId(n: rest.wanted)).0, &hint)
             }
             ErrorKind.AssocOther => {
                 code = Code.E0015
                 let rest = self.assocs[checked e.other.to_usize()]
                 let item = all.name(rest.name)
                 var (of, wanted) = (String.new(), String.new())
-                self.push_type(rest.of, NONE, s, all, &of)
-                self.push_type(rest.wanted, NONE, s, all, &wanted)
+                self.push_type(rest.of, NO_ROW, s, all, &of)
+                self.push_type(rest.wanted, NO_ROW, s, all, &wanted)
                 text.write_format(f"`{name}.{item}` is `{ty}` for `{of}`, but the bound `{name}.{item} = {wanted}` asks for `{wanted}`")
             }
             ErrorKind.NoMarker => {
                 code = Code.E0033
-                let marker = all.name(self.decls.rows[checked e.other.to_usize()].name)
+                let marker = all.name(self.decls.rows[checked RowId(n: e.other)].name)
                 text.write_format(f"data-race error: `{ty}` is not `{marker}` and cannot be used for `{name}: {marker}`")
                 hint.push_str(RACE_HINT)
             }
@@ -546,19 +559,19 @@ impl Heads {
             ErrorKind.InField => {
                 code = Code.E0024
                 let item = self.pool.item(e.ty)
-                let lang = if item.kind == Kind.Declared { self.lang(s, item.a).0 } else { names.NO_NAME }
-                text.write_format(f"`{ty}` is second-class and cannot be stored in struct `{all.name(self.decls.rows[checked e.other.to_usize()].name)}` field `{name}`")
+                let lang = if item.kind == Kind.Declared { self.lang(s, item.row()).0 } else { names.NO_NAME }
+                text.write_format(f"`{ty}` is second-class and cannot be stored in struct `{all.name(self.decls.rows[checked RowId(n: e.other)].name)}` field `{name}`")
                 if lang >= names.MUTEX_GUARD && lang <= names.WRITE_GUARD {
                     hint.push_str("a guard borrows its lock, and a struct could outlive that lock; store the lock itself (or an `Arc` of it), and call `.lock()`, `.read()` or `.write()` where you need the value")
                 }
             }
             ErrorKind.InVariant => {
                 code = Code.E0024
-                text.write_format(f"`{ty}` is second-class and cannot be stored in enum `{all.name(self.decls.rows[checked e.other.to_usize()].name)}` variant `{name}`")
+                text.write_format(f"`{ty}` is second-class and cannot be stored in enum `{all.name(self.decls.rows[checked RowId(n: e.other)].name)}` variant `{name}`")
             }
             ErrorKind.InResult => {
                 code = Code.E0024
-                let what = if row.owner == NONE { "function" } else { "method" }
+                let what = if row.owner == NO_ROW { "function" } else { "method" }
                 text.write_format(f"`{ty}` is second-class and cannot be returned from {what} `{name}`")
             }
             ErrorKind.TakesFn => {
@@ -590,8 +603,9 @@ impl Heads {
             }
             ErrorKind.TwoExports => {
                 code = Code.E0007
-                let module = s.program.modules[checked self.decls.module(self.decls.rows[checked e.other.to_usize()]).to_usize() - 1].name.as_str()
-                text.write_format(f"duplicate `@export(\"{self.export_name(s, e.row, all)}\")`: `{all.name(self.decls.rows[checked e.other.to_usize()].name)}` in module `{module}` has it too")
+                let id = self.decls.module(self.decls.rows[checked RowId(n: e.other)])
+                let module = s.module(id).name.as_str()
+                text.write_format(f"duplicate `@export(\"{self.export_name(s, e.row, all)}\")`: `{all.name(self.decls.rows[checked RowId(n: e.other)].name)}` in module `{module}` has it too")
                 hint.push_str("a program has each name for C once: change one of them")
             }
             ErrorKind.CRuntime => {
@@ -606,7 +620,7 @@ impl Heads {
             }
             _ => {
                 var other = String.new()
-                self.push_type(e.other, NONE, s, all, &other)
+                self.push_type(e.other, NO_ROW, s, all, &other)
                 text.write_format(f"`{ty}` contains itself")
                 if e.other != e.ty { text.write_format(f" (through `{other}`)") }
                 text.push_str(", so it has no size")
@@ -630,7 +644,7 @@ impl Heads {
         var label = "add `@derive(Copy)` to `".to_string()
         for i in 0..self.fixes[checked fix.to_usize()] {
             if i > 0 { label.push_str("` and `") }
-            label.push_str(all.name(self.decls.rows[checked self.fixes[checked (fix + 1 + i).to_usize()].to_usize()].name))
+            label.push_str(all.name(self.decls.rows[checked RowId(n: self.fixes[checked (fix + 1 + i).to_usize()])].name))
         }
         label.push('`')
         label
@@ -640,7 +654,7 @@ impl Heads {
     fn derive_edits(self, fix: u32, s: Sources, all: Names) -> List[TextEdit] {
         var edits = List[TextEdit].new()
         for i in 0..self.fixes[checked fix.to_usize()] {
-            let id = self.fixes[checked (fix + 1 + i).to_usize()]
+            let id = RowId(n: self.fixes[checked (fix + 1 + i).to_usize()])
             let at = self.spot(s, id)
             let root = s.file(at.which).tree.node(at.part, at.part.node_count - 1)
             var (place, text) = (self.span(s, id, NONE, all).start, "@derive(Copy)\n")
@@ -653,14 +667,14 @@ impl Heads {
                     text = ", Copy"
                 }
             }
-            edits.push(TextEdit(span: Span(start: place, end: place), replacement: text.to_string(), label: f"make `{all.name(self.decls.rows[checked id.to_usize()].name)}` `Copy`".to_string()))
+            edits.push(TextEdit(span: Span(start: place, end: place), replacement: text.to_string(), label: f"make `{all.name(self.decls.rows[checked id].name)}` `Copy`".to_string()))
         }
         edits
     }
 
     fn missing_use(self, e: HeadError, s: Sources, all: Names, span: Span) -> Report {
-        let row = self.decls.rows[checked e.row.to_usize()]
-        let (name, module) = (all.name(e.name), self.decls.std_name(e.other))
+        let row = self.decls.rows[checked e.row]
+        let (name, module) = (all.name(e.name), self.decls.std_name(RowId(n: e.other)))
         let line = f"use std.{all.name(module)}.{name}".to_string()
         var hint = f"add the line `{line}` at the top of the file".to_string()
         match self.decls.used(self.decls.module(row), module) {
@@ -668,7 +682,7 @@ impl Heads {
             _ => {}
         }
         // In front of the first `use` line, or of all.
-        let which = row.file.to_usize()
+        let which = row.file
         var at = 0u32
         for part in s.file(which).tree.parts {
             if s.file(which).tree.root_kind(part) != NodeKind.Use { continue }

@@ -6,7 +6,7 @@ The main compiler of KS-Lang, about 74,000 lines. This page has the overview and
 
 | Folder | What it does | Start with |
 |---|---|---|
-| `base/` | Names as numbers, texts, errors, hashes | `names.ks`, `errors.ks` |
+| `base/` | Names as numbers, texts, errors, hashes, the numbers of rows, files and modules | `names.ks`, `errors.ks`, `ids.ks` |
 | `parse/` | Tokens, the tree, the files of a program and of std | `tree.ks`, `files.ks`, `loader.ks` |
 | `check/` | Declarations, types, bodies, moves, loans, regions, code at compile time, all their errors, hints | `mod.ks`, `heads.ks`, `hir.ks`, `program.ks` |
 | `mir/` | Blocks of instructions, drops, summaries, the verifier | `form.ks`, `lower.ks`, `verify.ks` |
@@ -31,7 +31,7 @@ In the dev environment (`docs/SETUP.md`):
 
 The suite in `tests/`: `docs/TESTS.md`. `bench/mir/run.py` checks MIR and proofs.
 
-**A new machine** has no `ksc` yet, so `build` downloads the released one that `SEED` in `run.py` names. `compiler/` and std cannot use a feature that it lacks, until `SEED` moves to a newer release or a commit in between is added as a step.
+**A new machine** has no `ksc` yet, so `build` downloads the released one that `SEED` in `run.py` names. It builds the commits in `STEPS`, one after the other, and the last of these builds the folder. `compiler/` and std cannot use a feature that this one lacks, until a commit that has it is added to `STEPS`, or `SEED` moves to a newer release, which makes the steps before it needless. The same is so for an old compiler in `bench/code/build/`: if it cannot build the folder any more, delete it.
 
 ## The tokens and the tree
 

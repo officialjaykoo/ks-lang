@@ -618,7 +618,7 @@ impl Checker {
             self.missing.push(number | mistakes.IS_NUMBER)
             return h.pool.list(item)[checked number.to_usize()]
         }
-        self.missing.push(h.member_at(s, item.a, number).name)
+        self.missing.push(h.member_at(s, item.row(), number).name)
         h.field(s, ty, number.to_usize()).unwrap_or(types.ERROR)
     }
 
@@ -653,7 +653,7 @@ impl Checker {
             if e.other == 2 {
                 e.ty2 = self.ty(of.a)
                 let call = self.body.node(of.a)
-                if call.op == Op.Try { e.name = names.NO_NAME } else if call.op == Op.Call { e.name = h.decls.rows[checked h.pool.item(call.a).a.to_usize()].name } else { return Err(Fail.Open) }
+                if call.op == Op.Try { e.name = names.NO_NAME } else if call.op == Op.Call { e.name = h.decls.rows[checked h.pool.item(call.a).row()].name } else { return Err(Fail.Open) }
             }
             return Ok(self.fail(e))
         }
@@ -686,7 +686,7 @@ impl Checker {
         e.ty2 = if bounds.implements(&h, s, h.decls.std_item(names.CLONE), ty)? { ty } else { types.ERROR }
         e.other = if last.op == Op.Index {
             let list = h.pool.item(self.ty(last.a))
-            if list.kind == Kind.Declared && list.a == self.std.list { mistakes.OF_LIST } else { mistakes.OF_INDEX }
+            if list.kind == Kind.Declared && list.row() == self.std.list { mistakes.OF_LIST } else { mistakes.OF_INDEX }
         } else if is_path && !is_lent_capture {
             mistakes.OF_PATH
         } else if last.op == Op.Deref && self.op(last.a) == Op.Local {

@@ -7,6 +7,7 @@
 // A function for AVX2 and one without it do not agree in which registers a large vector is. So in a program with versions vectors go from
 // function to function in memory: see `Layouts.goes_by_pointer`.
 
+use base.ids.RowId
 use base.names
 use check.attributes
 use check.decls.STD
@@ -29,8 +30,8 @@ use parse.tree.NONE
 comptime let BASE: u32 = 1
 
 // The versions that a function gets beside the first one: a bit for each of `target.VERSIONS`. 0 for a function without.
-pub fn of_row(h: Heads, s: Sources, row: u32, can: Abilities) -> u32 {
-    if h.decls.module(h.decls.rows[checked row.to_usize()]) == STD { return 0 }
+pub fn of_row(h: Heads, s: Sources, row: RowId, can: Abilities) -> u32 {
+    if h.decls.module(h.decls.rows[checked row]) == STD { return 0 }
     let id = h.attribute(s, row, names.MULTIVERSION)
     if id == NONE { return 0 }
     let at = h.spot(s, row)
@@ -103,7 +104,7 @@ impl Writer {
     fn say_version(inout self, w: Whole, unit: u32, shown: Value) {
         self.text.declare("declare ptr @getenv(ptr)")
         let key = self.text.text("KS_MV_DEBUG")
-        let line = self.text.text(f"[ks-mv] {w.all.name(w.p.checked_program.heads.decls.rows[checked w.head(unit).row.to_usize()].name)} -> %s\n".to_string().as_str())
+        let line = self.text.text(f"[ks-mv] {w.all.name(w.p.checked_program.heads.decls.rows[checked w.head(unit).row].name)} -> %s\n".to_string().as_str())
         let found = self.call(PTR, "@getenv", f"ptr @s{key}".to_string().as_str())
         let (look, say, behind) = (self.new_label(), self.new_label(), self.new_label())
         let is_there = self.two("icmp ne", PTR, found, text.NULL)

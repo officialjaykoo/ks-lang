@@ -5,6 +5,7 @@
 // the same time: a write must reach an element that only its own iteration has, and all else that can reach the same storage must be of
 // that element too. See `iter_index.ks` for the indexes that say so. What the body never writes is only shared.
 
+use base.ids.NO_ROW
 use base.names
 use check
 use check.abilities.Answer
@@ -215,7 +216,7 @@ impl Checker {
             list = self.consume(&h, s, list)?
             list = self.kept_first(list, at)
         }
-        d.of = if is_view || item.kind == Kind.Array { item.a } else if item.kind == Kind.Declared && item.a == self.std.list { h.pool.list(item)[checked 0] } else { NONE }
+        d.of = if is_view || item.kind == Kind.Array { item.a } else if item.kind == Kind.Declared && item.row() == self.std.list { h.pool.list(item)[checked 0] } else { NONE }
         if d.of == NONE { return Err(self.wrong_type(Wrong.ParOver, at, self.ty(list))) }
         if !bounds.implements(&h, s, h.decls.std_item(names.SYNC), d.of)? { return Err(self.wrong_type(Wrong.ParElement, at, d.of)) }
         d.list = list
@@ -226,7 +227,7 @@ impl Checker {
         let ty = self.type_of(&h, s, f, id)?
         if ty == types.ERROR { return Ok(false) }
         match lookup.find(h, s, self.module, ty, name)? {
-            Found.One(method) => Ok(h.decls.module(h.decls.rows[checked method.row.to_usize()]) != STD),
+            Found.One(method) => Ok(h.decls.module(h.decls.rows[checked method.row]) != STD),
             _ => Ok(false),
         }
     }
@@ -237,7 +238,7 @@ impl Checker {
         if count != 1 { return Err(self.wrong_count(Wrong.ParPartsCount, at, method, 1, count)) }
         let given = self.given(f, f.tree.number(self.part, at.b + 3))
         let arg = self.node(f, given.node)
-        if given.name != names.NO_NAME { return Err(self.named_args(f, id, method, NONE, at.b + 3)) }
+        if given.name != names.NO_NAME { return Err(self.named_args(f, id, method, NO_ROW, at.b + 3)) }
         if given.mark != Mark.Nothing { return Err(self.wrong_name(Wrong.ParPartsMark, arg, method)) }
         let base = self.node(f, at.a)
         if base.kind != NodeKind.Name { return Err(self.wrong_name(Wrong.ParPartsOf, base, method)) }
@@ -248,7 +249,7 @@ impl Checker {
         let list = self.local_of_loop(local, base)?
         if self.body.locals[checked local.to_usize()].flags & hir.IS_VAR == 0 { return Err(self.wrong_name(Wrong.ParPartsFixed, base, base.a)) }
         let item = h.pool.item(self.ty(list))
-        let of = if item.kind == Kind.SliceMut || item.kind == Kind.Array { item.a } else if item.kind == Kind.Declared && item.a == self.std.list { h.pool.list(item)[checked 0] } else { NONE }
+        let of = if item.kind == Kind.SliceMut || item.kind == Kind.Array { item.a } else if item.kind == Kind.Declared && item.row() == self.std.list { h.pool.list(item)[checked 0] } else { NONE }
         if of == NONE {
             var e = BodyError.new(Wrong.ParPartsType, base.first, base.last)
             e.name = method
@@ -266,7 +267,7 @@ impl Checker {
         } else {
             let offsets = h.pool.item(ty)
             let is_of = offsets.a == types.USIZE && (offsets.kind == Kind.Slice || offsets.kind == Kind.SliceMut || offsets.kind == Kind.Array)
-            let is_list = offsets.kind == Kind.Declared && offsets.a == self.std.list && h.pool.list(offsets)[checked 0] == types.USIZE
+            let is_list = offsets.kind == Kind.Declared && offsets.row() == self.std.list && h.pool.list(offsets)[checked 0] == types.USIZE
             if !is_of && !is_list { return Err(self.wrong_type(Wrong.ParOffsets, arg, ty)) }
             if offsets.kind == Kind.Array && self.op(size) != Op.Local { return Err(self.wrong(Wrong.ParOffsetsBind, arg)) }
             // As a slice, so that the check of loans sees what the loop reads.
@@ -507,7 +508,7 @@ impl Checker {
         if self.holds_address(&h, s, place, names.SYNC)? { return Err(self.wrong_name(Wrong.ParAddress, node, of.name)) }
         let is_written = of.flags & hir.IS_VAR != 0
         let item = h.pool.item(of.ty)
-        let is_list = item.kind == Kind.Declared && item.a == self.std.list
+        let is_list = item.kind == Kind.Declared && item.row() == self.std.list
         let part = if item.kind == Kind.Slice || item.kind == Kind.SliceMut || (is_written && item.kind == Kind.Array) { item.a } else if is_written && is_list { h.pool.list(item)[checked 0] } else { of.ty }
         if bounds.implements(&h, s, h.decls.std_item(names.SYNC), part)? { return Ok(()) }
         var e = BodyError.new(Wrong.ParShared, node.first, node.last)
@@ -522,8 +523,8 @@ impl Checker {
     // `task_group g { .. }`: a block whose first statement makes the group. The end of the block waits for its tasks.
     pub fn group_block(inout self, inout h: Heads, s: Sources, f: File, node: tree.Node, want: u32) -> Result[u32, Fail] {
         let row = h.decls.std_item(names.TASK_GROUP)
-        let cancel = if row == NONE { NONE } else { loops.std_method(h, row, names.CANCEL_ALL) }
-        if cancel == NONE || h.ask(s, cancel) != heads.State.Right { return Err(Fail.Open) }
+        let cancel = if row == NO_ROW { NO_ROW } else { loops.std_method(h, row.n, names.CANCEL_ALL) }
+        if cancel == NO_ROW || h.ask(s, cancel) != heads.State.Right { return Err(Fail.Open) }
         let ty = h.with_types(s, self.place(), node.b, row, List[u32].new()[..])?
         let scope = self.scope()
         let group = self.add_local(node.a, ty, 0)
@@ -588,7 +589,7 @@ impl Checker {
     // Opens a shield as the first statement of a block, whose end closes it.
     pub fn shield(inout self, inout h: Heads, s: Sources, block: u32, node: tree.Node) -> Result[(), Fail] {
         let open = h.decls.std_own(names.SHIELD_OPEN)
-        if open == NONE || h.ask(s, open) != heads.State.Right { return Err(Fail.Open) }
+        if open == NO_ROW || h.ask(s, open) != heads.State.Right { return Err(Fail.Open) }
         let ty = h.of(open)[checked 0]
         let local = self.add_local(names.NO_NAME, ty, 0)
         let base = self.waiting.len()

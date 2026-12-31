@@ -8,6 +8,7 @@
 use base.errors.Code
 use base.errors.Report
 use base.errors.Span
+use base.ids.RowId
 use base.names.Names
 use check
 use check.Bodies
@@ -76,9 +77,9 @@ pub fn check_again(move last: Checked, move before: Program, taken: List[u32], s
 
 // Checks the bodies of these functions again where they are, if nothing else can be another one then: the program was right, and they are again and
 // call the same. If this gives `false`, all has to be looked at.
-fn check_bodies(inout old: Checked, changed: Slice[u32], s: Sources) -> bool {
+fn check_bodies(inout old: Checked, changed: Slice[RowId], s: Sources) -> bool {
     if !old.reports.is_empty() || old.heads.has_errors() || old.heads.pool.len() > MOST_TYPES { return false }
-    for row in changed { if old.bodies.numbers[checked row.to_usize()] == NONE || !old.heads.is_alone(s, row) || old.heads.runs_early(row) { return false } }
+    for row in changed { if old.bodies.numbers[checked row] == NONE || !old.heads.is_alone(s, row) || old.heads.runs_early(row) { return false } }
     swap(&old.heads.code, &old.bodies)
     var is_right = true
     for row in changed { if is_right { is_right = check_body(&old.heads, s, row) } }
@@ -86,26 +87,26 @@ fn check_bodies(inout old: Checked, changed: Slice[u32], s: Sources) -> bool {
     is_right
 }
 
-fn check_body(inout h: Heads, s: Sources, row: u32) -> bool {
-    let number = h.code.numbers[checked row.to_usize()].to_usize()
+fn check_body(inout h: Heads, s: Sources, row: RowId) -> bool {
+    let number = h.code.numbers[checked row].to_usize()
     h.closures.forget(row)
-    h.code.states[checked row.to_usize()] = BodyState.Unchecked
+    h.code.states[checked row] = BodyState.Unchecked
     var c = h.checker()
     check.check_one(&c, &h, s, row)
     h.early.spare.push(move c)
     let count = h.code.bodies.len()
-    if h.code.states[checked row.to_usize()] != BodyState.Right || h.code.numbers[checked row.to_usize()].to_usize() + 1 != count { return false }
+    if h.code.states[checked row] != BodyState.Right || h.code.numbers[checked row].to_usize() + 1 != count { return false }
     if !h.code.bodies[checked count - 1].is_settled || !h.code.bodies[checked number].is_settled || h.code.bodies[checked count - 1].called()[..] != h.code.bodies[checked number].called()[..] { return false }
     var marked = List[MarkedArg].new()
     swap(&marked, &h.code.marked)
     let last = h.code.bodies.pop().unwrap()
     h.code.bodies[checked number] = last
-    h.code.numbers[checked row.to_usize()] = number.wrapping_to_u32()
+    h.code.numbers[checked row] = number.wrapping_to_u32()
     var found = Bodies.new(0)
     swap(&found, &h.code)
     let errors = found.errors.len()
     requires.check_marked(marked, h, s, &found)
-    let is_right = found.errors.len() == errors && found.states[checked row.to_usize()] == BodyState.Right
+    let is_right = found.errors.len() == errors && found.states[checked row] == BodyState.Right
     swap(&found, &h.code)
     h.code.wanted.clear()
     is_right
@@ -113,16 +114,17 @@ fn check_body(inout h: Heads, s: Sources, row: u32) -> bool {
 
 // What is not decided is never right, nor is a body with an error that nobody recorded. Without another error it is one that this compiler cannot check, which is a mistake of it.
 fn push_open(h: Heads, of_bodies: Bodies, s: Sources, all: Names, inout found: List[(usize, Report)]) {
-    var rows = List[u32].new()
-    for (i, row) in h.decls.rows.iter().enumerate() {
-        if h.decls.module(row) != STD && (row.flags & decls.OPEN != 0 || of_bodies.states[checked i] == BodyState.Open || of_bodies.states[checked i] == BodyState.Wrong) { rows.push(i.wrapping_to_u32()) }
+    var rows = List[RowId].new()
+    for i in h.decls.rows.ids() {
+        let row = h.decls.rows[checked i]
+        if h.decls.module(row) != STD && (row.flags & decls.OPEN != 0 || of_bodies.states[checked i] == BodyState.Open || of_bodies.states[checked i] == BodyState.Wrong) { rows.push(move i) }
     }
-    for of in of_bodies.instances.list { if of.number == NONE && !h.has_param(of.item) { rows.push(of.row) } }
+    for of in of_bodies.instances.list { if of.number == NONE && !h.has_param(of.item) { rows.push(of.row.clone()) } }
     for row in rows {
-        let of = h.decls.rows[checked row.to_usize()]
+        let of = h.decls.rows[checked row]
         let name = if of.name == NONE { "an `impl`".to_string() } else { f"`{all.name(of.name)}`".to_string() }
         let module = h.decls.module(of)
-        let place = if module == STD { 0usize } else { (module - 1).to_usize() }
+        let place = if module == STD { 0usize } else { module.place() }
         let text = f"this compiler cannot check {name} yet".to_string()
         found.push((place, Report.hinted(Code.E0006, text.as_str(), "this is a mistake of the compiler, not of the program", if module == STD { Span(start: 0, end: 0) } else { h.span(s, row, NONE, all) })))
     }

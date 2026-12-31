@@ -91,7 +91,7 @@ python bench/code/run.py itself           # it builds itself, twice: "the same"
 bench/code/build/ksc-ks version
 ```
 
-The first time there is no KS compiler that could build it. Then `build` downloads the one of the release that `SEED` in `run.py` names and compares its sha256 with the one written there. `KSC_SEED=/path/to/ksc` is another one, for a machine without a network.
+The first time there is no KS compiler that could build it. Then `build` downloads the one of the release that `SEED` in `run.py` names and compares its sha256 with the one written there. That one builds the commits in `STEPS`, which `build` takes from git, and the last of them builds this folder. `KSC_SEED=/path/to/ksc` is another one in place of all that, for a machine without a network.
 
 How to run the tests: `docs/TESTS.md`.
 

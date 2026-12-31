@@ -196,7 +196,7 @@ impl Checker {
             let node = self.body.nodes[i]
             if node.op != Op.Deref || self.op(node.a) != Op.Call { continue }
             let call = self.body.node(node.a)
-            return Err(self.no_lanes(PLACE_RESULT, at, h.decls.rows[checked h.pool.item(call.a).a.to_usize()].name, call.ty))
+            return Err(self.no_lanes(PLACE_RESULT, at, h.decls.rows[checked h.pool.item(call.a).row()].name, call.ty))
         }
         Ok(())
     }

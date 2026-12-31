@@ -1,5 +1,6 @@
 // What the functions of a program are called in the text for people, and the fields in that for debuggers.
 
+use base.ids.NO_ROW
 use check.types
 use check.types.Kind
 use code.whole.Whole
@@ -11,7 +12,7 @@ impl Whole {
     pub fn field_name(self, ty: u32, number: usize) -> String {
         let of = self.item(ty)
         if of.kind != Kind.Declared { return f"_{number}".to_string() }
-        let at = self.p.checked_program.heads.spot(self.s, of.a)
+        let at = self.p.checked_program.heads.spot(self.s, of.row())
         let (from, count) = self.s.file(at.which).tree.inside(at.part, at.decl)
         if number >= count.to_usize() { return f"_{number}".to_string() }
         self.all.name(self.s.file(at.which).tree.node(at.part, self.s.file(at.which).tree.number(at.part, from + number.wrapping_to_u32())).a).to_string()
@@ -33,15 +34,15 @@ impl Whole {
             })
         } else {
             let row = self.head(unit).row
-            let owner = self.p.checked_program.heads.decls.rows[checked row.to_usize()].owner
-            if owner != NONE && !self.p.checked_program.heads.of(owner).is_empty() {
+            let owner = self.p.checked_program.heads.decls.rows[checked row].owner
+            if owner != NO_ROW && !self.p.checked_program.heads.of(owner).is_empty() {
                 let of = self.p.checked_program.heads.of(owner)[checked 0]
                 let item = self.p.checked_program.heads.pool.item(of)
-                push_word(if item.kind == Kind.Declared { self.all.name(self.p.checked_program.heads.decls.rows[checked item.a.to_usize()].name) } else { "" }, &name)
+                push_word(if item.kind == Kind.Declared { self.all.name(self.p.checked_program.heads.decls.rows[checked item.row()].name) } else { "" }, &name)
                 if item.kind != Kind.Declared { push_shown(self, of, &name) }
                 name.push_str("__")
             }
-            name.push_str(self.all.name(self.p.checked_program.heads.decls.rows[checked row.to_usize()].name))
+            name.push_str(self.all.name(self.p.checked_program.heads.decls.rows[checked row].name))
             for ty in self.p.checked_program.heads.pool.list(self.p.checked_program.heads.pool.item(u.item)) { list.push(ty) }
         }
         for ty in list {
@@ -54,7 +55,7 @@ impl Whole {
 
 fn push_shown(w: Whole, ty: u32, inout name: String) {
     var shown = String.new()
-    w.p.checked_program.heads.push_type(ty, NONE, w.s, w.all, &shown)
+    w.p.checked_program.heads.push_type(ty, NO_ROW, w.s, w.all, &shown)
     push_word(shown.as_str(), &name)
 }
 

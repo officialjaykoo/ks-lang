@@ -75,7 +75,7 @@ fn made_for[S: System + Sync](os: S, o: Options) -> SystemKind {
 fn shown[S: System + Sync](os: S, o: Options, s: Sources, module: usize, report: Report) -> Shown {
     if module >= IN_STD {
         let file = module - IN_STD
-        return Shown(path: f"std/{s.std[checked file].name}.ks".to_string(), src: Some(s.file(file).src.clone()), is_std: true, report: report.clone())
+        return Shown(path: f"std/{s.std[checked file].name}.ks".to_string(), src: Some(s.std[checked file].file.src.clone()), is_std: true, report: report.clone())
     }
     Shown(path: s.program.modules[checked module].path.clone(), src: Some(s.program.modules[checked module].file.src.clone()), is_std: false, report: report.clone())
 }
@@ -188,7 +188,7 @@ fn list_unproven[S: System + Sync](os: S, io: BlockingIo, o: Options, of: Checke
     var (lines, known, meant) = (List[Listed].new(), Set[String].new(), Set[String].new())
     for one in of.middle.missing {
         let is_std = one.module >= IN_STD
-        let src = if is_std { of.s.file(one.module - IN_STD).src.as_str() } else { of.s.program.modules[checked one.module].file.src.as_str() }
+        let src = if is_std { of.s.std[checked one.module - IN_STD].file.src.as_str() } else { of.s.program.modules[checked one.module].file.src.as_str() }
         let path = if is_std { f"std/{of.s.std[checked one.module - IN_STD].name}.ks".to_string() } else { of.s.program.modules[checked one.module].path.replaced("\\", "/") }
         let (line, column) = show.line_and_column(src, one.span.start)
         var text = String.new()

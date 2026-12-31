@@ -33,7 +33,7 @@ impl Checker {
             None => return Err(Fail.Open),
         }
         let option = h.pool.item(all[checked 0])
-        if option.kind != Kind.Declared || option.a != self.std.option { return Err(Fail.Open) }
+        if option.kind != Kind.Declared || option.row() != self.std.option { return Err(Fail.Open) }
         Ok((all[checked 0], h.pool.list(option)[checked 0]))
     }
 
@@ -125,7 +125,7 @@ impl Checker {
                     if sig == NONE { return Err(Fail.Open) }
                     let result = h.pool.list(h.pool.item(sig))[checked 0]
                     let of = h.pool.item(result)
-                    if of.kind != Kind.Declared || of.a != self.std.option { return Err(self.wrong_type(Wrong.NoOption, at, result)) }
+                    if of.kind != Kind.Declared || of.row() != self.std.option { return Err(self.wrong_type(Wrong.NoOption, at, result)) }
                     args.push(h.pool.list(of)[checked 0])
                 }
                 if c.name == names.TAKE_WHILE { self.waiting.push(self.add(Op.Bool, 0, 0, types.BOOL, node)) }
@@ -141,7 +141,7 @@ impl Checker {
         let row = h.decls.std_own(name)
         h.pool.start()
         for arg in args { h.pool.push(arg) }
-        let callee = h.pool.end(Kind.FnItem, row)
+        let callee = h.pool.end_row(Kind.FnItem, row)
         h.check_args(s, self.place(), id, row, callee)?
         let _ = h.ask(s, row)
         let of = h.of(row)[checked 0]
@@ -220,9 +220,9 @@ impl Checker {
         let part = lent_part(h, item)
         if part != NONE { return Err(self.wrong_type(Wrong.CollectLent, node, part)) }
         let to = h.pool.item(target)
-        if to.kind != Kind.Declared || h.decls.rows[checked to.a.to_usize()].kind != NodeKind.Type { return Err(self.wrong(Wrong.CollectNoList, node)) }
-        let (is_list, is_set, is_map) = (to.a == self.std.list, to.a == h.decls.std_item(names.SET), to.a == h.decls.std_item(names.MAP))
-        if !is_list && !is_set && !is_map && to.a != self.std.string { return Err(self.wrong_name(Wrong.CollectOther, node, h.decls.rows[checked to.a.to_usize()].name)) }
+        if to.kind != Kind.Declared || h.decls.rows[checked to.row()].kind != NodeKind.Type { return Err(self.wrong(Wrong.CollectNoList, node)) }
+        let (is_list, is_set, is_map) = (to.row() == self.std.list, to.row() == h.decls.std_item(names.SET), to.row() == h.decls.std_item(names.MAP))
+        if !is_list && !is_set && !is_map && to.row() != self.std.string { return Err(self.wrong_name(Wrong.CollectOther, node, h.decls.rows[checked to.row()].name)) }
         var args = List[u32].new()
         args.push(ty)
         for i in 0..h.pool.list(to).len() { args.push(h.pool.list(to)[checked i]) }
@@ -233,7 +233,7 @@ impl Checker {
             let of = h.pool.item(item)
             fits = of.kind == Kind.Tuple && h.pool.list(of) == args[checked 1..]
         }
-        if to.a == self.std.string { fits = item == types.CHAR }
+        if to.row() == self.std.string { fits = item == types.CHAR }
         if !fits { return Err(Fail.Open) }
         self.iter_fn(&h, s, c.id, names.ITER_COLLECT + (if is_list { 0u32 } else if is_set { 1u32 } else if is_map { 2u32 } else { 3u32 }), args[..], base, node)
     }

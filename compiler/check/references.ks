@@ -2,6 +2,10 @@
 // `@reference_case(..)` adds some.
 
 use base.errors.Code
+use base.ids
+use base.ids.NO_ROW
+use base.ids.ROOT
+use base.ids.RowId
 use base.names
 use base.names.Names
 use check.attributes
@@ -23,8 +27,8 @@ use parse.tree.NONE
 
 // One comparison, of the module that is run.
 pub type Reference {
-    pub fast: u32,
-    pub plain: u32,
+    pub fast: RowId,
+    pub plain: RowId,
     pub tolerance: Option[f64],
     // The arguments of each case, one behind the other. For a list or slice first the number of its elements.
     pub cases: List[u32],
@@ -61,19 +65,19 @@ pub comptime let TEXTS: Array[(Code, Str), 11] = [
 impl Heads {
     // Checks the attributes of all functions, when their heads are known.
     pub fn check_references(inout self, s: Sources, all: Names) {
-        let first = if s.std.len() < self.decls.files.len() { self.decls.files[checked s.std.len()].first } else { return }
-        for id in first..self.decls.rows.len().wrapping_to_u32() {
-            let row = self.decls.rows[checked id.to_usize()]
-            if row.kind != NodeKind.Fn || row.owner != NONE || row.flags & decls.WRONG != 0 { continue }
+        let first = if s.std.len() < self.decls.files.len() { self.decls.first_of_program(s.std.len()) } else { return }
+        for id in ids.rows(first, self.decls.end()) {
+            let row = self.decls.rows[checked id]
+            if row.kind != NodeKind.Fn || row.owner != NO_ROW || row.flags & decls.WRONG != 0 { continue }
             let attribute = self.attribute(s, id, names.REFERENCE)
             if attribute == NONE { continue }
             let _ = self.check_reference(s, all, id, attribute)
         }
     }
 
-    fn check_reference(inout self, s: Sources, all: Names, id: u32, attribute: u32) -> Result[(), Fail] {
+    fn check_reference(inout self, s: Sources, all: Names, id: RowId, attribute: u32) -> Result[(), Fail] {
         let at = self.spot(s, id)
-        let row = self.decls.rows[checked id.to_usize()]
+        let row = self.decls.rows[checked id]
         let place = Place(row: id, module: self.decls.module(row), part: at.part, is_shown: true, is_form: false)
         let node = s.file(at.which).tree.node(at.part, attribute)
         let name = attributes.first_name(s.file(at.which), at.part, attribute, all)
@@ -82,7 +86,7 @@ impl Heads {
         e.other = name
         if self.ask(s, id) != State.Right { return Err(Fail.Reported) }
         let plain = self.find_fn(s, place, attribute, name, names.NO_NAME)?
-        if plain == NONE || self.decls.rows[checked plain.to_usize()].kind != NodeKind.Fn { return self.wrong_reference(place, attribute, e, NOT_FOUND) }
+        if plain == NO_ROW || self.decls.rows[checked plain].kind != NodeKind.Fn { return self.wrong_reference(place, attribute, e, NOT_FOUND) }
         let of = self.spot(s, plain)
         let params = s.file(of.which).tree.generics(of.part, of.decl).1 + self.value_params(s, plain) + self.fn_params(s, plain)
         if params > 0 { return self.wrong_reference(place, attribute, e, GENERIC) }
@@ -93,7 +97,7 @@ impl Heads {
         if is_same { for p in 0..count { if kind_of(s, at, p) != kind_of(s, of, p) { is_same = false } } }
         if !is_same {
             // The text needs the rows.
-            e.node = plain
+            e.node = plain.n
             return self.wrong_reference(place, attribute, e, HEADS)
         }
         let tolerance = attributes.tolerance(s.file(at.which), at.part, node)
@@ -111,7 +115,7 @@ impl Heads {
             let case = s.file(at.which).tree.number(at.part, root.b + 2 + a)
             if s.file(at.which).tree.node(at.part, case).a == names.REFERENCE_CASE { self.check_case(s, place, at, case, &made)? }
         }
-        if place.module == 1 { self.references.push(move made) }
+        if place.module == ROOT { self.references.push(move made) }
         Ok(())
     }
 
@@ -120,7 +124,7 @@ impl Heads {
         // The expressions are behind the words of other attributes, which it has none of.
         let count = s.file(at.which).tree.number(at.part, node.b + 1)
         var e = BodyError.new(Wrong.Reference, node.first, node.last)
-        e.name = self.decls.rows[checked made.fast.to_usize()].name
+        e.name = self.decls.rows[checked made.fast].name
         let wanted = self.of(made.fast).len().wrapping_to_u32() - 1
         if count != wanted {
             e.other = wanted
@@ -174,12 +178,12 @@ impl Heads {
     fn is_compared(self, ty: u32, is_param: bool) -> bool {
         if exprs.is_number(ty) { return true }
         let item = self.pool.item(ty)
-        let is_list = item.kind == Kind.Declared && item.a == self.decls.std_item(names.LIST)
+        let is_list = item.kind == Kind.Declared && item.row() == self.decls.std_item(names.LIST)
         (is_list || (item.kind == Kind.Slice && is_param)) && exprs.is_number(self.element_of(ty))
     }
 
     // `(i64, inout f64) -> f64` of a function.
-    pub fn push_signature(self, row: u32, s: Sources, all: Names, inout text: String) {
+    pub fn push_signature(self, row: RowId, s: Sources, all: Names, inout text: String) {
         let at = self.spot(s, row)
         text.push('(')
         for i in 1..self.of(row).len() {
@@ -187,10 +191,10 @@ impl Heads {
             let kind = kind_of(s, at, i - 1)
             if kind == NodeKind.InoutParam { text.push_str("inout ") }
             if kind == NodeKind.MoveParam { text.push_str("move ") }
-            self.push_type(self.of(row)[checked i], NONE, s, all, &text)
+            self.push_type(self.of(row)[checked i], NO_ROW, s, all, &text)
         }
         text.push_str(") -> ")
-        self.push_type(self.of(row)[checked 0], NONE, s, all, &text)
+        self.push_type(self.of(row)[checked 0], NO_ROW, s, all, &text)
     }
 }
 

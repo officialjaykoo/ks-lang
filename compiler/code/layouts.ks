@@ -5,6 +5,7 @@
 // Fields stand in the order of the source. Of an `enum`, the variant is either in a tag, which is the smallest integer that fits, with the fields
 // packed behind it; or in values that a field of the largest variant never has (a niche, as in Rust).
 
+use base.ids.RowId
 use base.names
 use check.attributes
 use check.heads.Sources
@@ -224,7 +225,7 @@ impl Layouts {
             Kind.Simd => lanes(times(self.layout(p, s, h.a).size, length_of(p, h.b))),
             Kind.Mask => lanes(length_of(p, h.b)),
             Kind.Declared => {
-                if p.checked_program.heads.decls.rows[checked h.a.to_usize()].kind == NodeKind.Enum { self.lay_out(p, s, ty) } else { self.of_fields(p, s, ty, declared_align(p, s, h.a)) }
+                if p.checked_program.heads.decls.rows[checked h.row()].kind == NodeKind.Enum { self.lay_out(p, s, ty) } else { self.of_fields(p, s, ty, declared_align(p, s, h.row())) }
             }
             Kind.Tuple => self.of_fields(p, s, ty, 1),
             Kind.Closure => self.of_fields(p, s, ty, 1),
@@ -420,15 +421,15 @@ impl Layouts {
             }
         }
         if h.kind == Kind.Declared {
-            let is_list = h.a == p.checked_program.heads.decls.std_item(names.LIST)
-            if h.a == p.checked_program.heads.decls.std_item(names.UNSAFE_CELL) { return None }
-            if h.a == p.checked_program.heads.decls.std_item(names.BOX) || h.a == p.checked_program.heads.decls.std_item(names.RC) || h.a == p.checked_program.heads.decls.std_item(names.ARC) { return not_null(at) }
+            let is_list = h.row() == p.checked_program.heads.decls.std_item(names.LIST)
+            if h.row() == p.checked_program.heads.decls.std_item(names.UNSAFE_CELL) { return None }
+            if h.row() == p.checked_program.heads.decls.std_item(names.BOX) || h.row() == p.checked_program.heads.decls.std_item(names.RC) || h.row() == p.checked_program.heads.decls.std_item(names.ARC) { return not_null(at) }
             // An empty one has no memory, so its pointer is null. With elements of no size the capacity can be any number. It is the last field of all.
-            if is_list || h.a == p.checked_program.heads.decls.std_item(names.DEQUE) {
+            if is_list || h.row() == p.checked_program.heads.decls.std_item(names.DEQUE) {
                 if p.has(ty, known.HAS_COLUMNS) || !has_size(p, p.checked_program.heads.pool.item(p.known.fields(ty)[checked 0]).a) { return None }
                 return a_count(at + of.size - 8)
             }
-            if h.a == p.checked_program.heads.decls.std_item(names.MAP) { return a_count(at + of.size - 8) }
+            if h.row() == p.checked_program.heads.decls.std_item(names.MAP) { return a_count(at + of.size - 8) }
         }
         var best: Option[Niche] = None
         for (i, part) in p.known.fields(ty).iter().enumerate() {
@@ -542,7 +543,7 @@ pub fn has_size(p: Program, ty: u32) -> bool {
     let h = p.checked_program.heads.pool.item(ty)
     if h.kind == Kind.Array { return length_of(p, h.b) > 0 && has_size(p, h.a) }
     if h.kind != Kind.Declared && h.kind != Kind.Closure && h.kind != Kind.Tuple { return true }
-    if h.kind == Kind.Declared && p.checked_program.heads.decls.rows[checked h.a.to_usize()].kind == NodeKind.Enum { return true }
+    if h.kind == Kind.Declared && p.checked_program.heads.decls.rows[checked h.row()].kind == NodeKind.Enum { return true }
     p.known.fields(ty).iter().any(fn(part) => has_size(p, part))
 }
 
@@ -578,7 +579,7 @@ fn fixed(ty: u32) -> Layout {
     plain(size, size)
 }
 
-fn declared_align(p: Program, s: Sources, row: u32) -> u32 {
+fn declared_align(p: Program, s: Sources, row: RowId) -> u32 {
     let attr = p.checked_program.heads.attribute(s, row, names.ALIGN)
     if attr == NONE { return 1 }
     let at = p.checked_program.heads.spot(s, row)

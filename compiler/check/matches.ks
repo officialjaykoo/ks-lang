@@ -3,6 +3,9 @@
 // A `match` on a variable leaves the value there if no arm moves a part of it away. Rust checks the arms with lent parts first, and
 // once more if one moves. Here the arms are checked once: the first move of a part says that the `match` takes the value.
 
+use base.ids.ModuleId
+use base.ids.NO_ROW
+use base.ids.RowId
 use base.names
 use check
 use check.abilities.Answer
@@ -317,7 +320,7 @@ impl Checker {
         let item = h.pool.item(ty)
         // `T` is like a `type` without fields that has no name.
         if types.is_param(item.kind) { return Err(self.no_pattern_of(h, s, node, ty)) }
-        let kind = if item.kind == Kind.Declared { h.decls.rows[checked item.a.to_usize()].kind } else { NodeKind.Unit }
+        let kind = if item.kind == Kind.Declared { h.decls.rows[checked item.row()].kind } else { NodeKind.Unit }
         if kind == NodeKind.Type { return self.struct_pattern(&h, s, f, id, node, ty, state) }
         if kind != NodeKind.Enum {
             var e = BodyError.new(Wrong.NoEnumValue, node.first, node.last)
@@ -325,7 +328,7 @@ impl Checker {
             e.ty = ty
             return Err(self.fail(e))
         }
-        let of = h.decls.rows[checked item.a.to_usize()]
+        let of = h.decls.rows[checked item.row()]
         let (module, written) = (f.tree.number(self.part, node.b), f.tree.number(self.part, node.b + 1))
         if module != names.NO_NAME && self.module_named(&h, s, id, node, module, of.name)? != h.decls.module(of) {
             return Err(self.wrong_names(Wrong.OtherModule, node, module, of.name))
@@ -333,10 +336,10 @@ impl Checker {
         if written != names.NO_NAME {
             if written != of.name { return Err(self.wrong_names(Wrong.OtherEnum, node, written, of.name)) }
         } else {
-            let is_known = (item.a == self.std.option && (node.a == names.SOME || node.a == names.NONE_VARIANT)) || (item.a == self.std.result && (node.a == names.OK || node.a == names.ERR))
+            let is_known = (item.row() == self.std.option && (node.a == names.SOME || node.a == names.NONE_VARIANT)) || (item.row() == self.std.result && (node.a == names.OK || node.a == names.ERR))
             if !is_known { return Err(self.wrong_names(Wrong.Unqualified, node, node.a, of.name)) }
         }
-        let variant = match h.member_of(s, item.a, node.a) {
+        let variant = match h.member_of(s, item.row(), node.a) {
             Some(variant) => variant,
             None => return Err(self.wrong_names(Wrong.NoVariant, node, node.a, of.name)),
         }
@@ -371,7 +374,7 @@ impl Checker {
     }
 
     // The module that a pattern names in front of the type `name`.
-    fn module_named(inout self, inout h: Heads, s: Sources, id: u32, node: tree.Node, module: u32, name: u32) -> Result[u32, Fail] {
+    fn module_named(inout self, inout h: Heads, s: Sources, id: u32, node: tree.Node, module: u32, name: u32) -> Result[ModuleId, Fail] {
         match h.decls.used(self.module, module) {
             decls.Target.Module(number) => Ok(number),
             decls.Target.StdModule(_) => {
@@ -383,8 +386,8 @@ impl Checker {
     }
 
     fn struct_pattern(inout self, inout h: Heads, s: Sources, f: File, id: u32, node: tree.Node, ty: u32, state: u32) -> Result[u32, Fail] {
-        let row = h.pool.item(ty).a
-        let of = h.decls.rows[checked row.to_usize()]
+        let row = h.pool.item(ty).row()
+        let of = h.decls.rows[checked row]
         let module = f.tree.number(self.part, node.b + 1)
         let is_same = f.tree.number(self.part, node.b) == names.NO_NAME && (module == names.NO_NAME || self.module_named(&h, s, id, node, module, node.a)? == h.decls.module(of))
         if node.a != of.name || !is_same { return Err(self.wrong_names(Wrong.OtherType, node, node.a, of.name)) }
@@ -475,7 +478,7 @@ impl Checker {
     fn check_covered(inout self, inout h: Heads, s: Sources, node: tree.Node, ty: u32, arms: u32) -> Result[(), Fail] {
         let count = self.body.number(arms)
         // Most have arms for variants without a look at their parts.
-        var (seen, named, wild, is_flat, repeats) = (0u128, 0u32, NONE, ty == types.BOOL || self.enum_of(h, ty) != NONE, NONE)
+        var (seen, named, wild, is_flat, repeats) = (0u128, 0u32, NONE, ty == types.BOOL || self.enum_of(h, ty) != NO_ROW, NONE)
         let all = if !is_flat { 0u32 } else if ty == types.BOOL { 2 } else { h.member_count(s, self.enum_of(h, ty)) }
         if all > 128 { is_flat = false }
         for i in 0..count {
@@ -511,9 +514,9 @@ impl Checker {
         Ok(())
     }
 
-    fn enum_of(self, h: Heads, ty: u32) -> u32 {
+    fn enum_of(self, h: Heads, ty: u32) -> RowId {
         let item = h.pool.item(ty)
-        if item.kind == Kind.Declared && h.decls.rows[checked item.a.to_usize()].kind == NodeKind.Enum { item.a } else { NONE }
+        if item.kind == Kind.Declared && h.decls.rows[checked item.row()].kind == NodeKind.Enum { item.row() } else { NO_ROW }
     }
 
     // Std can add variants to this `enum`, so a `match` of a program needs a `_` arm: that is so for every error of std.
@@ -632,8 +635,8 @@ impl Checker {
         self.missing.push(0)
         let row = self.enum_of(h, ty)
         let count = self.body.number(arms)
-        if row != NONE {
-            e.other = h.decls.rows[checked row.to_usize()].name
+        if row != NO_ROW {
+            e.other = h.decls.rows[checked row].name
             for v in 0..h.member_count(s, row) {
                 var is_named = false
                 for i in 0..count {
@@ -681,7 +684,7 @@ impl Checker {
             }
             Op.VariantPattern => {
                 let row = self.enum_of(h, ty)
-                let name = h.decls.rows[checked row.to_usize()].name
+                let name = h.decls.rows[checked row].name
                 let is_known = row == self.std.option || row == self.std.result
                 for v in 0..h.member_count(s, row) {
                     if found { break }
@@ -701,11 +704,11 @@ impl Checker {
             Op.PartsPattern => {
                 let item = h.pool.item(ty)
                 let is_tuple = item.kind == Kind.Tuple
-                let count = if is_tuple { h.pool.list(item).len().wrapping_to_u32() } else { h.member_count(s, item.a) }
+                let count = if is_tuple { h.pool.list(item).len().wrapping_to_u32() } else { h.member_count(s, item.row()) }
                 self.missing.push(if is_tuple { TUPLE } else { STRUCT })
-                if !is_tuple { self.missing.push(h.decls.rows[checked item.a.to_usize()].name) }
+                if !is_tuple { self.missing.push(h.decls.rows[checked item.row()].name) }
                 self.missing.push(count)
-                if !is_tuple { for i in 0..count { self.missing.push(h.member_at(s, item.a, i).name) } }
+                if !is_tuple { for i in 0..count { self.missing.push(h.member_at(s, item.row(), i).name) } }
                 for i in 0..count.to_usize() {
                     let k = count.to_usize() - 1 - i
                     columns.push(if is_tuple { h.pool.list(item)[checked k] } else { h.field(s, ty, k)? })

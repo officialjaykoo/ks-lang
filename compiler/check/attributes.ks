@@ -1,6 +1,7 @@
 // What the attributes of a declaration say, and what is wrong with them.
 
 use base.errors.Code
+use base.ids.RowId
 use base.names
 use base.names.Names
 use check.decls
@@ -19,22 +20,22 @@ use parse.tree.Part
 
 impl Heads {
     // Whether a row was not wrong before its types.
-    pub fn is_whole(self, id: u32) -> bool {
-        self.decls.rows[checked id.to_usize()].flags & decls.WRONG == 0
+    pub fn is_whole(self, id: RowId) -> bool {
+        self.decls.rows[checked id].flags & decls.WRONG == 0
     }
 
-    pub fn has_attribute(self, s: Sources, id: u32, name: u32) -> bool {
+    pub fn has_attribute(self, s: Sources, id: RowId, name: u32) -> bool {
         self.attribute(s, id, name) != NONE
     }
 
     // Its node, or `NONE`.
-    pub fn attribute(self, s: Sources, id: u32, name: u32) -> u32 {
+    pub fn attribute(self, s: Sources, id: RowId, name: u32) -> u32 {
         let at = self.spot(s, id)
         find(s.file(at.which), at.part, name)
     }
 
     // What `@lang` says of a type of std: its name for the compiler, and whether it is second-class.
-    pub fn lang(self, s: Sources, row: u32) -> (u32, bool) {
+    pub fn lang(self, s: Sources, row: RowId) -> (u32, bool) {
         match self.facts_of(row) {
             Some(facts) => return (facts.lang, facts.is_second_class),
             None => {}
@@ -46,12 +47,12 @@ impl Heads {
     }
 
     // The name of a trait of std, which is one that a type can derive or not. `NO_NAME` for those of the program.
-    pub fn std_trait(self, row: u32) -> u32 {
-        let of = self.decls.rows[checked row.to_usize()]
+    pub fn std_trait(self, row: RowId) -> u32 {
+        let of = self.decls.rows[checked row]
         if self.decls.module(of) == STD { of.name } else { names.NO_NAME }
     }
 
-    pub fn has_flag(self, s: Sources, row: u32, name: u32) -> bool {
+    pub fn has_flag(self, s: Sources, row: RowId, name: u32) -> bool {
         let (at, attr) = self.lang_attribute(s, row)
         if attr == NONE { return false }
         let node = s.file(at.which).tree.node(at.part, attr)
@@ -59,9 +60,9 @@ impl Heads {
         false
     }
 
-    fn lang_attribute(self, s: Sources, row: u32) -> (Spot, u32) {
+    fn lang_attribute(self, s: Sources, row: RowId) -> (Spot, u32) {
         let at = self.spot(s, row)
-        if self.decls.module(self.decls.rows[checked row.to_usize()]) != STD { return (at, NONE) }
+        if self.decls.module(self.decls.rows[checked row]) != STD { return (at, NONE) }
         let root = s.file(at.which).tree.node(at.part, at.part.node_count - 1)
         if root.kind != NodeKind.Item { return (at, NONE) }
         for a in 0..s.file(at.which).tree.number(at.part, root.b + 1) {
@@ -72,8 +73,8 @@ impl Heads {
     }
 
     // Whether a type has a trait in its `@derive`.
-    pub fn derives(self, s: Sources, id: u32, name: u32) -> bool {
-        let which = self.decls.rows[checked id.to_usize()].file.to_usize()
+    pub fn derives(self, s: Sources, id: RowId, name: u32) -> bool {
+        let which = self.decls.rows[checked id].file
         let part = s.file(which).tree.parts[checked self.decls.part(id)]
         let root = s.file(which).tree.node(part, part.node_count - 1)
         for a in 0..s.file(which).tree.number(part, root.b + 1) {

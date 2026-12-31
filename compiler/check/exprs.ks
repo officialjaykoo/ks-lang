@@ -1,5 +1,7 @@
 // Expressions: literals, names, operators, `if` and `return`.
 
+use base.ids.FileId
+use base.ids.NO_ROW
 use base.names
 use check
 use check.calls
@@ -319,7 +321,7 @@ impl Checker {
             return Err(self.fail(e))
         }
         let row = h.find_fn(s, self.place(), id, name, names.NO_NAME)?
-        if row != NONE {
+        if row != NO_ROW {
             let made = self.fn_value(&h, s, node, row, want)?
             if made != NONE { return Ok(made) }
         }
@@ -436,7 +438,8 @@ impl Checker {
         if is_lanes(h.pool.item(ty).kind) { return self.lane_binary(&h, made, op, l, r, node) }
         let is_logical = made == Op.And || made == Op.Or
         if !is_logical && has_operator_traits(h.pool.item(ty).kind, ty) { return self.operator_call(&h, s, id, node, op, l, r) }
-        let _ = self.check_compared(h, s.file(self.which), made, l, r, node)?
+        let which = self.which
+        let _ = self.check_compared(h, s.file(which), made, l, r, node)?
         if op < 5 {
             if !is_number(ty) { return Err(self.wrong(Wrong.Arithmetic, node)) }
         } else if op < 8 {
@@ -518,7 +521,7 @@ impl Checker {
     // Whether one that is untyped can be a `ty`.
     pub fn can_be(self, h: Heads, f: File, id: u32, ty: u32) -> bool {
         let item = h.pool.item(ty)
-        let is_option = item.kind == Kind.Declared && item.a == self.std.option
+        let is_option = item.kind == Kind.Declared && item.row() == self.std.option
         self.can_have(f, id, fn(at) => if self.is_none(f, at) { is_option } else { self.fits_numbers(f, at, ty) })
     }
 
@@ -594,10 +597,10 @@ fn has_operator_traits(kind: Kind, ty: u32) -> bool {
 }
 
 // The name of the first `enum` in a file with this variant. Only for names that mean nothing else.
-pub fn variant_owner(h: Heads, s: Sources, which: usize, name: u32) -> u32 {
-    let first = h.decls.files[checked which].first.to_usize()
+pub fn variant_owner(h: Heads, s: Sources, which: FileId, name: u32) -> u32 {
+    let first = h.decls.files[checked which].first
     for i in 0..s.file(which).tree.parts.len() {
-        let row = h.decls.rows[checked first + i]
+        let row = h.decls.rows[checked first.plus(i.wrapping_to_u32())]
         if row.kind != NodeKind.Enum || row.flags & decls.WRONG != 0 { continue }
         let part = s.file(which).tree.parts[checked i]
         let (from, count) = s.file(which).tree.inside(part, s.file(which).tree.declaration(part))

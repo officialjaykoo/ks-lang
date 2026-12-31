@@ -3,6 +3,7 @@
 // Their closure has to be written in the call. Its parameter is a name for something in the `Rc`, `Pool` or view, so `loans.ks` reads
 // its body where it runs, and knows that nothing else in it may get there.
 
+use base.ids.NO_ROW
 use base.names
 use check.bounds
 use check.Checker
@@ -105,9 +106,9 @@ impl Checker {
     // A method of the type `ty` of std that only the compiler calls.
     fn hidden_method(self, inout h: Heads, ty: u32, inner: u32, name: u32) -> Result[u32, Fail] {
         let row = loops.std_method(h, h.pool.item(ty).a, name)
-        if row == NONE { return Err(Fail.Open) }
+        if row == NO_ROW { return Err(Fail.Open) }
         h.pool.start()
         h.pool.push(inner)
-        Ok(h.pool.end(Kind.FnItem, row))
+        Ok(h.pool.end_row(Kind.FnItem, row))
     }
 }

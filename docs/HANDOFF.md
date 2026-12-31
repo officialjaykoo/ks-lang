@@ -78,6 +78,7 @@ A possible later addition, no question: a `Task[()]` for `let t = g.start(..)` o
 - On Linux, a program that `io.run` starts does not get a variable that code in C has added with `setenv`. Changed and removed ones are right.
 
 **The compiler and its tools**
+- A constant can use one of another module only if that module is read first, which the order of the `use` lines decides. Else it is an "undefined variable" (E0003).
 - A body in std that no program uses is checked by nothing: that was a test of the Rust compiler. Nor does anything check proofs while a program runs.
 - With `clang` as the linker on Windows, `-L` cannot name a folder with characters outside of the code page of the system.
 - On Windows a `ksc` that `run.py` made loads DLLs of MSYS2, so run it inside `scripts/devenv.*`.

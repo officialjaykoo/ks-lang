@@ -1,8 +1,11 @@
 // Places: a variable, or a part of another place. And the parts of values that are in no place.
 
+use base.ids.NO_ROW
+use base.ids.RowId
 use base.names
 use check.abilities.Answer
 use check.Checker
+use check.decls.STD
 use check.derived
 use check.heads.Fail
 use check.heads.Heads
@@ -102,7 +105,7 @@ impl Checker {
                 var base = self.kept(&h, s, made)?
                 let item = h.pool.item(self.ty(base))
                 // An element of `Bytes` is one of the list in it.
-                if item.kind == Kind.Declared && item.a == self.std.bytes {
+                if item.kind == Kind.Declared && item.row() == self.std.bytes {
                     let list = h.field(s, self.ty(base), 0)?
                     base = self.add(Op.Field, base, 0, list, self.node(f, node.a))
                 }
@@ -131,12 +134,12 @@ impl Checker {
 
     fn is_deque(self, h: Heads, ty: u32) -> bool {
         let item = h.pool.item(ty)
-        item.kind == Kind.Declared && item.a == self.std.deque
+        item.kind == Kind.Declared && item.row() == self.std.deque
     }
 
     fn is_table(self, h: Heads, ty: u32) -> bool {
         let item = h.pool.item(ty)
-        item.kind == Kind.Declared && item.a == self.std.table
+        item.kind == Kind.Declared && item.row() == self.std.table
     }
 
     // The list in a `Table`, whose elements and ranges are those of the table.
@@ -210,7 +213,7 @@ impl Checker {
     pub fn element(self, h: Heads, base: u32) -> u32 {
         let item = h.pool.item(self.ty(base))
         if item.kind == Kind.Array || item.kind == Kind.Slice || item.kind == Kind.SliceMut { return item.a }
-        if item.kind == Kind.Declared && item.a == self.std.list { h.pool.list(item)[checked 0] } else { NONE }
+        if item.kind == Kind.Declared && item.row() == self.std.list { h.pool.list(item)[checked 0] } else { NONE }
     }
 
     // `number` is 1 where a trait would help.
@@ -247,7 +250,7 @@ impl Checker {
         if self.is_table(h, ty) { return self.table_element(&h, s, f, node, made) }
         let of = self.element(h, made)
         let item = h.pool.item(ty)
-        let is_list = item.kind == Kind.Declared && item.a == self.std.list
+        let is_list = item.kind == Kind.Declared && item.row() == self.std.list
         if of != NONE && (!is_list || self.is_storage(made)) {
             let place = self.kept(&h, s, made)?
             return self.element_at(&h, s, f, place, of, node)
@@ -282,14 +285,14 @@ impl Checker {
         var (base, of) = (made, ty)
         if item.kind == Kind.Array {
             of = h.pool.of_type(Kind.Slice, item.a)
-        } else if item.kind == Kind.Declared && (item.a == self.std.string || item.a == self.std.list || item.a == self.std.bytes) {
-            if item.a == self.std.string {
+        } else if item.kind == Kind.Declared && (item.row() == self.std.string || item.row() == self.std.list || item.row() == self.std.bytes) {
+            if item.row() == self.std.string {
                 of = types.STR
             } else {
-                let part = if item.a == self.std.list { h.pool.list(item)[checked 0] } else { types.U8 }
+                let part = if item.row() == self.std.list { h.pool.list(item)[checked 0] } else { types.U8 }
                 of = h.pool.of_type(Kind.Slice, part)
             }
-            base = self.view(&h, s, made, item.a, of, node)?
+            base = self.view(&h, s, made, item.row(), of, node)?
         } else if item.kind != Kind.Slice && item.kind != Kind.SliceMut && ty != types.STR {
             return Err(self.wrong_type(Wrong.NoSlice, node, ty))
         }
@@ -312,12 +315,12 @@ impl Checker {
         if args.is_empty() { return types.ERROR }
         let ty = self.ty(args[0])
         let item = h.pool.item(ty)
-        let is_view = item.kind == Kind.Declared && (item.a == self.std.list || item.a == self.std.bytes) && h.pool.item(view.a).a == h.impls.member(item.a, names.AS_SLICE)
+        let is_view = item.kind == Kind.Declared && (item.row() == self.std.list || item.row() == self.std.bytes) && h.pool.item(view.a).row() == h.impls.member(item.a, names.AS_SLICE)
         if is_view { ty } else { types.ERROR }
     }
 
     // `.as_str()` of a `String`, or `.as_slice()` of a `List` or `Bytes`.
-    pub fn view(inout self, inout h: Heads, s: Sources, made: u32, row: u32, of: u32, range: tree.Node) -> Result[u32, Fail] {
+    pub fn view(inout self, inout h: Heads, s: Sources, made: u32, row: RowId, of: u32, range: tree.Node) -> Result[u32, Fail] {
         let node = self.body.node(made)
         let at = tree.Node(kind: NodeKind.Call, first: node.first, last: node.last, a: 0, b: 0)
         if self.has_columns(h, s, node.ty) {
@@ -326,29 +329,29 @@ impl Checker {
             e.name = names.AS_SLICE
             return Err(self.fail(e))
         }
-        self.std_call(&h, row, if row == self.std.string { names.AS_STR } else { names.AS_SLICE }, if row == self.std.list { h.pool.item(of).a } else { NONE }, made, of, at)
+        self.std_call(&h, row.n, if row == self.std.string { names.AS_STR } else { names.AS_SLICE }, if row == self.std.list { h.pool.item(of).a } else { NONE }, made, of, at)
     }
 
     pub fn field(inout self, inout h: Heads, s: Sources, base: u32, node: tree.Node) -> Result[u32, Fail] {
         let ty = self.ty(base)
         let item = h.pool.item(ty)
         if types.is_param(item.kind) { return Err(self.no_member(Wrong.NoField, node, ty)) }
-        if item.kind != Kind.Declared || h.decls.rows[checked item.a.to_usize()].kind != NodeKind.Type { return Err(self.no_member(Wrong.NoStruct, node, ty)) }
-        let owner = h.decls.module(h.decls.rows[checked item.a.to_usize()])
-        if owner == 0 && self.module != 0 && h.lang(s, item.a).0 == names.UNSAFE_CELL { return Err(self.wrong_name(Wrong.CellField, node, node.b)) }
-        let field = match h.member_of(s, item.a, node.b) {
+        if item.kind != Kind.Declared || h.decls.rows[checked item.row()].kind != NodeKind.Type { return Err(self.no_member(Wrong.NoStruct, node, ty)) }
+        let owner = h.decls.module(h.decls.rows[checked item.row()])
+        if owner == STD && self.module != STD && h.lang(s, item.row()).0 == names.UNSAFE_CELL { return Err(self.wrong_name(Wrong.CellField, node, node.b)) }
+        let field = match h.member_of(s, item.row(), node.b) {
             Some(field) => field,
             None => return Err(self.no_member(Wrong.NoField, node, ty)),
         }
-        if !field.is_pub && owner != self.module { return Err(self.private_field(item.a, node.b, node)) }
+        if !field.is_pub && owner != self.module { return Err(self.private_field(item.row(), node.b, node)) }
         let of = h.field(s, ty, field.number.to_usize())?
         Ok(self.add(Op.Field, base, field.number, of, node))
     }
 
-    pub fn private_field(inout self, row: u32, name: u32, at: tree.Node) -> Fail {
+    pub fn private_field(inout self, row: RowId, name: u32, at: tree.Node) -> Fail {
         var e = BodyError.new(Wrong.PrivateField, at.first, at.last)
         e.name = name
-        e.number = row
+        e.number = row.n
         self.fail(e)
     }
 
@@ -393,7 +396,7 @@ impl Checker {
             let known = self.named_value(&h, s, f, id, node.b, base.a, node)?
             if known != NONE { return Ok(known) }
             let found = h.find_fn(s, at, id, node.b, base.a)?
-            if found != NONE {
+            if found != NO_ROW {
                 let made = self.fn_value(&h, s, node, found, want)?
                 if made != NONE { return Ok(made) }
             }
@@ -402,13 +405,13 @@ impl Checker {
             Some(named) => {
                 let row = h.find_type_or_none(s, at, node.a, named.name, named.qualifier)?
                 self.check_hides(h, f, base, named, row)?
-                if row != NONE && h.decls.rows[checked row.to_usize()].kind == NodeKind.Enum {
+                if row != NO_ROW && h.decls.rows[checked row].kind == NodeKind.Enum {
                     let variant = match h.member_of(s, row, node.b) {
                         Some(variant) => variant,
                         None => {
                             var e = BodyError.new(Wrong.NoVariant, node.first, node.last)
                             e.name = node.b
-                            e.other = h.decls.rows[checked row.to_usize()].name
+                            e.other = h.decls.rows[checked row].name
                             return Err(self.fail(e))
                         }
                     }
@@ -453,7 +456,7 @@ impl Checker {
                 if root.b == IS_ELEMENT { return Err(self.wrong(Wrong.ReadOnlyElement, at)) }
                 if h.pool.item(of.ty).kind == Kind.InoutPlace { return Ok(()) }
                 var e = BodyError.new(Wrong.ReadOnlyPlace, at.first, at.last)
-                e.name = h.decls.rows[checked h.pool.item(of.a).a.to_usize()].name
+                e.name = h.decls.rows[checked h.pool.item(of.a).row()].name
                 e.ty = of.ty
                 Err(self.fail(e))
             }
@@ -480,9 +483,9 @@ impl Checker {
     // Whether it is a `List` of a `@soa` type, which has no whole elements.
     pub fn has_columns(self, h: Heads, s: Sources, ty: u32) -> bool {
         let item = h.pool.item(ty)
-        if item.kind != Kind.Declared || item.a != self.std.list { return false }
+        if item.kind != Kind.Declared || item.row() != self.std.list { return false }
         let of = h.pool.item(h.pool.list(item)[checked 0])
-        of.kind == Kind.Declared && h.has_attribute(s, of.a, names.SOA)
+        of.kind == Kind.Declared && h.has_attribute(s, of.row(), names.SOA)
     }
 
     // Whether it is an element of a `SliceMut`, or a part of one.

@@ -8,6 +8,8 @@
 //
 // Steps are counted as in Rust, as an error names the place of the step that is one too many.
 
+use base.ids.FileId
+use base.ids.NO_ROW
 use base.names
 use check.exprs
 use check.heads.Fail
@@ -43,7 +45,7 @@ enum Flow { Next, Break, Continue, Return }
 type Frame {
     // The number of its body, for `Heads.body`.
     body: u32,
-    which: usize,
+    which: FileId,
     part: Part,
     // Where its locals start in memory, and in `offsets` where each of them is from there.
     base: usize,
@@ -137,13 +139,13 @@ impl Machine {
             }
             Kind.Declared => {
                 words = 0
-                if h.decls.rows[checked item.a.to_usize()].kind == NodeKind.Type {
+                if h.decls.rows[checked item.row()].kind == NodeKind.Type {
                     for n in 0..h.fields_of(s, ty)? {
                         let of = h.field(s, ty, n)?
                         words += self.width(&h, s, of)?
                     }
                 } else {
-                    for v in 0..h.member_count(s, item.a) {
+                    for v in 0..h.member_count(s, item.row()) {
                         let of = self.payload(&h, s, ty, v)?
                         if of > words { words = of }
                     }
@@ -162,7 +164,7 @@ impl Machine {
     // The words of the values in a variant.
     fn payload(inout self, inout h: Heads, s: Sources, ty: u32, variant: u32) -> Result[usize, Fail] {
         let _ = h.fields_of(s, ty)?
-        let v = h.member_at(s, h.pool.item(ty).a, variant)
+        let v = h.member_at(s, h.pool.item(ty).row(), variant)
         var words = 0usize
         for n in v.first..v.first + v.count {
             let of = h.field(s, ty, n.to_usize())?
@@ -707,7 +709,7 @@ impl Machine {
         if node.op == Op.VariantPattern {
             if self.memory[checked at] != node.b.to_u128() { return Ok(false) }
             let _ = h.fields_of(s, ty)?
-            first = h.member_at(s, h.pool.item(ty).a, node.b).first
+            first = h.member_at(s, h.pool.item(ty).row(), node.b).first
             from += 1
         }
         for i in 0..h.body(frame.body).number(node.a) {
@@ -720,8 +722,8 @@ impl Machine {
     }
 
     fn call(inout self, inout h: Heads, s: Sources, frame: Frame, item: u32, list: u32, ty: u32, at: (u32, u32)) -> Result[Flow, Fail] {
-        let row = h.pool.item(item).a
-        if h.decls.rows[checked row.to_usize()].kind == NodeKind.ExternFn { return self.text(h, frame, mistakes.CALLS_C, at) }
+        let row = h.pool.item(item).row()
+        if h.decls.rows[checked row].kind == NodeKind.ExternFn { return self.text(h, frame, mistakes.CALLS_C, at) }
         if self.calls >= MOST_CALLS { return self.text(h, frame, mistakes.CALLS, at) }
         let of_columns = is_of_columns(h, s, item)
         let number = if of_columns { NONE } else {
@@ -756,7 +758,7 @@ impl Machine {
         self.calls -= 1
         if r.is_err() {
             // A place in another module is no place here.
-            let modules = (h.decls.module(h.decls.rows[checked h.body(frame.body).row.to_usize()]), h.decls.module(h.decls.rows[checked row.to_usize()]))
+            let modules = (h.decls.module(h.decls.rows[checked h.body(frame.body).row]), h.decls.module(h.decls.rows[checked row]))
             match self.fault {
                 Some(e) => {
                     if modules.0 != modules.1 {
@@ -887,8 +889,8 @@ impl Machine {
             }
             Kind.Declared => {
                 var fields = (0u32, h.fields_of(s, ty)?.wrapping_to_u32())
-                if h.decls.rows[checked item.a.to_usize()].kind == NodeKind.Enum {
-                    let v = h.member_at(s, item.a, self.memory[checked at].wrapping_to_u32())
+                if h.decls.rows[checked item.row()].kind == NodeKind.Enum {
+                    let v = h.member_at(s, item.row(), self.memory[checked at].wrapping_to_u32())
                     parts.push(v.number)
                     fields = (v.first, v.count)
                     from += 1
@@ -901,7 +903,7 @@ impl Machine {
             }
             _ => return Err(Fail.Open),
         }
-        let is_type = item.kind == Kind.Declared && h.decls.rows[checked item.a.to_usize()].kind == NodeKind.Type
+        let is_type = item.kind == Kind.Declared && h.decls.rows[checked item.row()].kind == NodeKind.Type
         h.pool.start()
         for part in parts { h.pool.push(part) }
         Ok(match item.kind {
@@ -915,10 +917,10 @@ impl Machine {
 // Whether it is a method of a list of an `@soa` type.
 fn is_of_columns(h: Heads, s: Sources, item: u32) -> bool {
     let of = h.pool.item(item)
-    let owner = h.decls.rows[checked of.a.to_usize()].owner
-    if owner == NONE || h.decls.rows[checked owner.to_usize()].name != names.LIST || h.pool.list(of).is_empty() { return false }
+    let owner = h.decls.rows[checked of.row()].owner
+    if owner == NO_ROW || h.decls.rows[checked owner].name != names.LIST || h.pool.list(of).is_empty() { return false }
     let element = h.pool.item(h.pool.list(of)[checked 0])
-    element.kind == Kind.Declared && h.has_attribute(s, element.a, names.SOA)
+    element.kind == Kind.Declared && h.has_attribute(s, element.row(), names.SOA)
 }
 
 // The number of elements of an array.

@@ -69,15 +69,15 @@ impl Sharing {
         // The kernels of a `par for` have numbers of their own, and few functions have one.
         if !p.nodes(body, NONE).kernels.is_empty() { return }
         let row = p.nodes(body, NONE).row
-        let before = self.last.get(row).unwrap_or(NONE)
-        let _ = self.last.insert(row, self.all.len().wrapping_to_u32())
+        let before = self.last.get(row.n).unwrap_or(NONE)
+        let _ = self.last.insert(row.n, self.all.len().wrapping_to_u32())
         self.all.push(Lowered(body: body, unit: unit.wrapping_to_u32(), before: before))
     }
 
     // Adds the units of a body, one for each of its `works`, if it can share those of another one.
     pub fn share(inout self, p: Program, works: Slice[Work], inout to: Lists, inout units: List[Unit]) -> bool {
         let body = works[checked 0].body
-        var at = self.last.get(p.nodes(body, NONE).row).unwrap_or(NONE)
+        var at = self.last.get(p.nodes(body, NONE).row.n).unwrap_or(NONE)
         for _ in 0..MOST_TRIED {
             if at == NONE { return false }
             let of = self.all[checked at.to_usize()]
@@ -256,7 +256,7 @@ fn is_alike(p: Program, a: u32, b: u32) -> bool {
     if is_view(x.kind) != is_view(y.kind) { return false }
     // A function that gives one can have an `errdefer`.
     let result = p.checked_program.heads.decls.std_item(names.RESULT)
-    (x.kind == Kind.Declared && x.a == result) == (y.kind == Kind.Declared && y.a == result)
+    (x.kind == Kind.Declared && x.row() == result) == (y.kind == Kind.Declared && y.row() == result)
 }
 
 fn drops_alike(p: Program, a: Slice[u32], b: Slice[u32]) -> bool {
@@ -289,8 +289,8 @@ fn is_called_alike(p: Program, a: u32, b: u32) -> bool {
     let (x, y) = (p.body_of(a), p.body_of(b))
     if x != NONE && y != NONE { return takes_alike(p.nodes(x, NONE), p.nodes(y, NONE)) }
     // One without a body is that of another language, or never called.
-    let row = p.checked_program.heads.pool.item(a).a
-    x == y && row == p.checked_program.heads.pool.item(b).a && p.checked_program.heads.decls.rows[checked row.to_usize()].kind == NodeKind.ExternFn
+    let row = p.checked_program.heads.pool.item(a).row()
+    x == y && row == p.checked_program.heads.pool.item(b).row() && p.checked_program.heads.decls.rows[checked row].kind == NodeKind.ExternFn
 }
 
 fn takes_alike(a: Body, b: Body) -> bool {

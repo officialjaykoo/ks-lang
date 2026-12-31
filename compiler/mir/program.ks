@@ -3,6 +3,8 @@
 //     let p = Program.of(checked, sources)
 //     middle.run(&p, sources, names)          // see `finish/middle.ks`
 
+use base.ids.NO_ROW
+use base.ids.RowId
 use base.names
 use check.decls
 use check.heads.Heads
@@ -85,7 +87,7 @@ impl Program {
         var exports = List[u32].new()
         for (item, body) in functions_of(&c, s).into_iter() {
             let _ = bodies.insert(item, body)
-            if c.heads.has_attribute(s, c.heads.pool.item(item).a, names.EXPORT) { exports.push(item) }
+            if c.heads.has_attribute(s, c.heads.pool.item(item).row(), names.EXPORT) { exports.push(item) }
             finder.function(&c.heads, c.bodies.bodies[checked body.to_usize()], item, body)
         }
         let cancels = finder.works.iter().any(fn(work) => uses_cancel(c.bodies.bodies[checked work.body.to_usize()]))
@@ -236,8 +238,8 @@ fn functions_of(inout c: Checked, s: Sources) -> List[(u32, u32)] {
         is_there[checked it.number.to_usize()] = true
         all.push((it.item, it.number))
     }
-    for row in 0..c.bodies.numbers.len().wrapping_to_u32() {
-        let number = c.bodies.numbers[checked row.to_usize()]
+    for row in c.bodies.numbers.ids() {
+        let number = c.bodies.numbers[checked row]
         if number == NONE || is_there[checked number.to_usize()] { continue }
         let item = item_of(&c.heads, s, row)
         if item != NONE && !c.heads.has_param(item) { all.push((item, number)) }
@@ -246,19 +248,19 @@ fn functions_of(inout c: Checked, s: Sources) -> List[(u32, u32)] {
 }
 
 // The function of a row as others call it: a method of a trait is that of the trait, with the type as the argument.
-fn item_of(inout h: Heads, s: Sources, row: u32) -> u32 {
+fn item_of(inout h: Heads, s: Sources, row: RowId) -> u32 {
     // One with type parameters is only there as instances.
     let (written, hidden) = h.own_params(s, row)
     if written + hidden > 0 { return NONE }
-    let of = h.decls.rows[checked row.to_usize()]
-    if of.owner == NONE || h.decls.rows[checked of.owner.to_usize()].kind != NodeKind.Impl { return h.own_item(s, row) }
+    let of = h.decls.rows[checked row]
+    if of.owner == NO_ROW || h.decls.rows[checked of.owner].kind != NodeKind.Impl { return h.own_item(s, row) }
     let of_trait = h.trait_of(s, of.owner)
-    if of_trait == NONE { return h.own_item(s, row) }
+    if of_trait == NO_ROW { return h.own_item(s, row) }
     let method = h.method_of(of_trait, of.name)
-    if method == NONE || h.of(of.owner).is_empty() { return NONE }
+    if method == NO_ROW || h.of(of.owner).is_empty() { return NONE }
     h.pool.start()
     h.pool.push(h.of(of.owner)[checked 0])
-    h.pool.end(Kind.FnItem, method)
+    h.pool.end_row(Kind.FnItem, method)
 }
 
 // A function without MIR, and the node for which there is none.

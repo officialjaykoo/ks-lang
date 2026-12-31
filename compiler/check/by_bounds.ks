@@ -6,6 +6,9 @@
 
 use base.errors.Code
 use base.errors.Report
+use base.ids
+use base.ids.NO_ROW
+use base.ids.RowId
 use base.names
 use base.names.Names
 use check.bounds
@@ -30,8 +33,8 @@ use parse.tree.NONE
 
 impl Heads {
     // Whether a function, `type` or `enum` of the program has type parameters. A parameter that is a function counts as one, and one for a value too if there are samples of its type.
-    pub fn is_by_bounds(self, s: Sources, id: u32) -> bool {
-        let row = self.decls.rows[checked id.to_usize()]
+    pub fn is_by_bounds(self, s: Sources, id: RowId) -> bool {
+        let row = self.decls.rows[checked id]
         if (row.kind != NodeKind.Fn && !heads.is_type(row.kind)) || self.decls.module(row) == STD || self.is_alone(s, id) || !self.has_plain_params(s, id) { return false }
         if row.kind != NodeKind.Fn { return true }
         let at = self.spot(s, id)
@@ -41,9 +44,9 @@ impl Heads {
             if param.kind == NodeKind.ComptimeSelfParam || (param.kind == NodeKind.ComptimeParam && !has_samples(s.file(at.which), at.part, param.b)) { return false }
         }
         // Rust says that no function takes both.
-        if self.value_params(s, id) > 0 && (self.fn_params(s, id) > 0 || (row.owner != NONE && self.is_of_trait(s, id))) { return false }
-        if row.owner == NONE { return true }
-        let owner = self.decls.rows[checked row.owner.to_usize()]
+        if self.value_params(s, id) > 0 && (self.fn_params(s, id) > 0 || (row.owner != NO_ROW && self.is_of_trait(s, id))) { return false }
+        if row.owner == NO_ROW { return true }
+        let owner = self.decls.rows[checked row.owner]
         // Nothing can call it.
         if owner.kind == NodeKind.Impl && self.is_of_trait(s, id) && self.fn_params(s, id) > 0 { return false }
         // The target may have parameters that the impl leaves out.
@@ -51,7 +54,7 @@ impl Heads {
         owner.flags & (decls.WRONG | decls.LEFT_OUT | decls.OPEN) == 0 && self.has_plain_params(s, row.owner)
     }
 
-    pub fn has_plain_params(self, s: Sources, id: u32) -> bool {
+    pub fn has_plain_params(self, s: Sources, id: RowId) -> bool {
         let at = self.spot(s, id)
         let (from, count) = s.file(at.which).tree.generics(at.part, at.decl)
         for g in 0..count {
@@ -84,10 +87,10 @@ impl Heads {
     }
 
     // A head with type parameters. For an impl, those of its methods.
-    pub fn check_by_bounds(inout self, s: Sources, id: u32) {
-        let row = self.decls.rows[checked id.to_usize()]
+    pub fn check_by_bounds(inout self, s: Sources, id: RowId) {
+        let row = self.decls.rows[checked id]
         if row.kind == NodeKind.Impl { return self.check_generic_impl(s, id) }
-        if row.owner != NONE || !self.is_whole(id) || !self.is_by_bounds(s, id) { return }
+        if row.owner != NO_ROW || !self.is_whole(id) || !self.is_by_bounds(s, id) { return }
         let state = self.ask(s, id)
         if !heads.is_type(row.kind) || !heads.is_known(state) { return }
         // One that contains itself.
@@ -100,22 +103,22 @@ impl Heads {
     }
 
     // A type with its own parameters as arguments.
-    pub fn own_type(inout self, s: Sources, id: u32) -> u32 {
+    pub fn own_type(inout self, s: Sources, id: RowId) -> u32 {
         let at = self.spot(s, id)
         let base = self.parts.len()
         for i in 0..self.param_count(s.file(at.which), at.part, at.decl) {
-            let param = self.pool.pair(Kind.Param, id, i)
+            let param = self.pool.param(id, i)
             self.parts.push(param)
         }
-        self.ended(Kind.Declared, id, base)
+        self.ended(Kind.Declared, id.n, base)
     }
 
-    fn check_generic_impl(inout self, s: Sources, id: u32) {
-        let row = self.decls.rows[checked id.to_usize()]
+    fn check_generic_impl(inout self, s: Sources, id: RowId) {
+        let row = self.decls.rows[checked id]
         if row.flags & (decls.WRONG | decls.LEFT_OUT | decls.OPEN) != 0 || self.of(id).is_empty() { return }
         let at = self.spot(s, id)
         let first = self.first_generic(s, id)
-        if first == NONE { return }
+        if first == NO_ROW { return }
         let place = Place(row: id, module: self.decls.module(row), part: at.part, is_shown: true, is_form: false)
         // All methods have the same error then, and Rust shows one.
         match self.check_target(s, place, at) {
@@ -123,19 +126,19 @@ impl Heads {
             Err(Fail.Open) => return self.decls.mark(id, decls.OPEN),
             Err(Fail.Reported) => return self.decls.mark(id, decls.UNFIT),
         }
-        for member in first..id + 1 + at.part.members {
-            let m = self.decls.rows[checked member.to_usize()]
+        for member in ids.rows(first, id.plus(1).plus(at.part.members)) {
+            let m = self.decls.rows[checked member]
             if m.kind != NodeKind.Fn || m.flags & (decls.WRONG | decls.OPEN) != 0 || !self.is_by_bounds(s, member) { continue }
-            if self.are_right(s, id, id + 1 + at.part.members) { let _ = self.ask(s, member) }
+            if self.are_right(s, id, id.plus(1).plus(at.part.members)) { let _ = self.ask(s, member) }
         }
     }
 
-    // The first method of an impl that is checked by its bounds, or `NONE`.
-    pub fn first_generic(self, s: Sources, id: u32) -> u32 {
-        for member in id + 1..id + 1 + self.spot(s, id).part.members {
-            if self.decls.rows[checked member.to_usize()].kind == NodeKind.Fn && self.is_by_bounds(s, member) { return member }
+    // The first method of an impl that is checked by its bounds, or `NO_ROW`.
+    pub fn first_generic(self, s: Sources, id: RowId) -> RowId {
+        for member in ids.rows(id.plus(1), id.plus(1).plus(self.spot(s, id).part.members)) {
+            if self.decls.rows[checked member].kind == NodeKind.Fn && self.is_by_bounds(s, member) { return member }
         }
-        NONE
+        NO_ROW
     }
 
     // The bounds of an impl, and whether they are enough for its type.
@@ -143,8 +146,8 @@ impl Heads {
         self.check_generics(s, s.file(at.which), place, at)?
         let ty = self.of(place.row)[checked 0]
         if self.pool.item(ty).kind != Kind.Declared { return Ok(()) }
-        let _ = self.check_args(s, place, NONE, self.pool.item(ty).a, ty)?
-        let lang = self.lang(s, self.pool.item(ty).a).0
+        let _ = self.check_args(s, place, NONE, self.pool.item(ty).row(), ty)?
+        let lang = self.lang(s, self.pool.item(ty).row()).0
         if lang != names.MUTEX && lang != names.RW_LOCK { return Ok(()) }
         let arg = bounds.arg_of(self, ty, 0)
         let is_sendable = bounds.implements(&self, s, self.decls.std_item(names.SENDABLE), arg)?
@@ -153,12 +156,12 @@ impl Heads {
 
     // Whether the hint of an error in a head is about the bounds. What is wrong with the bounds themselves needs no such hint.
     fn is_about_bounds(self, s: Sources, e: HeadError) -> bool {
-        let row = self.decls.rows[checked e.row.to_usize()]
+        let row = self.decls.rows[checked e.row]
         if derived_trait(e.from, e.to) != names.NO_NAME { return true }
         if e.is_of_instance || is_size(e.kind) || (row.kind != NodeKind.Fn && row.kind != NodeKind.Impl) { return false }
         // Those in bodies say where they end.
         if e.from != NONE { return true }
-        if row.kind == NodeKind.Fn && row.owner != NONE && self.decls.rows[checked row.owner.to_usize()].kind == NodeKind.Trait { return false }
+        if row.kind == NodeKind.Fn && row.owner != NO_ROW && self.decls.rows[checked row.owner].kind == NodeKind.Trait { return false }
         if e.node == NONE { return true }
         let at = self.spot(s, e.row)
         let kind = s.file(at.which).tree.node(at.part, e.node).kind
@@ -167,13 +170,13 @@ impl Heads {
 
     pub fn with_bounds_of(self, move made: Report, e: HeadError, s: Sources, all: Names) -> Report {
         if !self.is_about_bounds(s, e) { return made }
-        let row = if self.decls.rows[checked e.row.to_usize()].kind == NodeKind.Impl { self.first_generic(s, e.row) } else { e.row }
-        if row == NONE { made } else { self.with_bounds(move made, row, derived_trait(e.from, e.to), s, all) }
+        let row = if self.decls.rows[checked e.row].kind == NodeKind.Impl { self.first_generic(s, e.row) } else { e.row }
+        if row == NO_ROW { made } else { self.with_bounds(move made, row, derived_trait(e.from, e.to), s, all) }
     }
 
     // An error in function `id`, with a hint that says what its type parameters can do if it has some. In a method of a type that
     // derives `derived`, all of them have that trait too.
-    pub fn with_bounds(self, move made: Report, id: u32, derived: u32, s: Sources, all: Names) -> Report {
+    pub fn with_bounds(self, move made: Report, id: RowId, derived: u32, s: Sources, all: Names) -> Report {
         if !self.is_by_bounds(s, id) { return made }
         // These do not depend on the types.
         let is_silent = match made.code {
@@ -209,10 +212,10 @@ impl Heads {
     }
 
     // `derived` is the trait of `@derive` that an error is about, or no name.
-    fn push_bounds(self, s: Sources, id: u32, derived: u32, all: Names, inout bounds: List[String]) {
-        let row = self.decls.rows[checked id.to_usize()]
-        if row.owner != NONE {
-            let owner = self.decls.rows[checked row.owner.to_usize()]
+    fn push_bounds(self, s: Sources, id: RowId, derived: u32, all: Names, inout bounds: List[String]) {
+        let row = self.decls.rows[checked id]
+        if row.owner != NO_ROW {
+            let owner = self.decls.rows[checked row.owner]
             if owner.kind == NodeKind.Trait { bounds.push(f"`Self: {all.name(owner.name)}`".to_string()) } else { self.push_generics(s, row.owner, derived, all, &bounds) }
         }
         self.push_generics(s, id, derived, all, &bounds)
@@ -223,7 +226,7 @@ impl Heads {
         }
     }
 
-    fn push_generics(self, s: Sources, id: u32, derived: u32, all: Names, inout bounds: List[String]) {
+    fn push_generics(self, s: Sources, id: RowId, derived: u32, all: Names, inout bounds: List[String]) {
         let at = self.spot(s, id)
         let (from, count) = s.file(at.which).tree.generics(at.part, at.decl)
         for g in 0..count {
@@ -267,7 +270,7 @@ impl Heads {
     fn push_names(self, s: Sources, at: Spot, list: u32, derived: u32, all: Names, inout text: String) {
         var before = ": "
         // A trait of the module with the name of one of std is another one.
-        let is_own = fn(name: u32) -> bool => self.decls.first(self.decls.files[checked at.which].module, name) != NONE
+        let is_own = fn(name: u32) -> bool => self.decls.first(self.decls.files[checked at.which].module, name) != NO_ROW
         var (has_eq, has_derived) = (derived != names.ORD, derived == names.NO_NAME)
         for b in 0..s.file(at.which).tree.number(at.part, list) {
             let name = s.file(at.which).tree.number(at.part, list + 1 + b)

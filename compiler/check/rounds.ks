@@ -11,6 +11,9 @@
 //
 // The number of threads is that of the scheduler: see `KS_THREADS`. With one there are no rounds.
 
+use base.ids
+use base.ids.NO_ROW
+use base.ids.RowId
 use check
 use check.BodyState
 use check.callables.ClosureInfo
@@ -69,8 +72,8 @@ impl Heads {
     pub fn check_ahead(inout self, s: Sources) {
         if par_num_threads() < 2 { return }
         var rows = List[u32].new()
-        for id in self.decls.files[checked s.std.len()].first..self.decls.rows.len().wrapping_to_u32() {
-            if self.decls.rows[checked id.to_usize()].kind == NodeKind.Fn && self.code.states[checked id.to_usize()] == BodyState.Unchecked && !self.has_kept(id) { rows.push(id) }
+        for id in ids.rows(self.decls.first_of_program(s.std.len()), self.decls.end()) {
+            if self.decls.rows[checked id].kind == NodeKind.Fn && self.code.states[checked id] == BodyState.Unchecked && !self.has_kept(id) { rows.push(id.n) }
         }
         if rows.len() < FEWEST { return }
         self.round(s, rows, true)
@@ -84,7 +87,7 @@ impl Heads {
         if self.crew.workers.is_empty() { return }
         var items = List[u32].new()
         for it in self.code.instances.list[checked first..] {
-            if it.number != NONE || self.has_param(it.item) || self.decls.module(self.decls.rows[checked it.row.to_usize()]) != STD { continue }
+            if it.number != NONE || self.has_param(it.item) || self.decls.module(self.decls.rows[checked it.row]) != STD { continue }
             if self.kept_instance(it.item) == NONE { items.push(it.item) }
         }
         if items.len() < FEWEST_MORE { return }
@@ -104,8 +107,8 @@ impl Heads {
     }
 
     // The body of a function or instance that a worker made.
-    pub fn take_row(inout self, id: u32) -> Option[Body] {
-        let (worker, number) = self.crew.rows.get(id)?
+    pub fn take_row(inout self, id: RowId) -> Option[Body] {
+        let (worker, number) = self.crew.rows.get(id.n)?
         self.take_made(worker, number)
     }
 
@@ -118,7 +121,7 @@ impl Heads {
         var w = Option[Worker].None
         swap(&w, &self.crew.workers[checked worker.to_usize()])
         var of = w?
-        var body = Body.new(NONE)
+        var body = Body.new(NO_ROW)
         swap(&body, &of.heads.code.bodies[checked number.to_usize()])
         bring_body(of.heads, &self, &of.out, of.common, &body)
         var laters = List[(u32, u32)].new()
@@ -152,9 +155,9 @@ fn work(inout place: Option[Worker], shared: Heads, s: Sources, tasks: List[u32]
             if i >= tasks.len() { break }
             var number = NONE
             if is_rows {
-                let id = tasks[i]
-                if w.heads.code.states[checked id.to_usize()] == BodyState.Unchecked { check.check_one(&c, &w.heads, s, id) }
-                number = w.heads.code.numbers[checked id.to_usize()]
+                let id = RowId(n: tasks[i])
+                if w.heads.code.states[checked id] == BodyState.Unchecked { check.check_one(&c, &w.heads, s, id) }
+                number = w.heads.code.numbers[checked id]
             } else {
                 let item = bring(shared, &w.heads, &w.into, w.common, tasks[i])
                 number = instances.body_of(&c, &w.heads, s, item)

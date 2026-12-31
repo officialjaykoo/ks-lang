@@ -8,6 +8,7 @@
 //
 // Few functions open a region. Only for these are values followed that hold no view, and only these have a graph.
 
+use base.ids.NO_ROW
 use base.names
 use check.abilities.Answer
 use check.access
@@ -97,14 +98,14 @@ fn collect(inout h: Heads, s: Sources, inout v: Views, ty: u32, inout out: Holds
                 out.bits |= NAMED
                 out.of.push(ty)
             }
-            if h.is_std(ty) && h.decls.rows[checked item.a.to_usize()].kind == NodeKind.Type {
+            if h.is_std(ty) && h.decls.rows[checked item.row()].kind == NodeKind.Type {
                 // The pointers in a type of std name memory of its own, if it is no view.
                 for i in 0..h.pool.list(item).len() {
                     let part = h.pool.list(item)[checked i]
                     if !h.is_value_id(part) { collect(&h, s, &v, part, &out, &seen) }
                 }
-                if lang != names.REGION_ID && h.has_flag(s, item.a, names.REGION_REF) { out.bits |= PTR }
-                if h.lang(s, item.a).1 { out.bits |= VIEW | (if v.is_exclusive(&h, s, ty) { VIEW_MUT } else { 0 }) }
+                if lang != names.REGION_ID && h.has_flag(s, item.row(), names.REGION_REF) { out.bits |= PTR }
+                if h.lang(s, item.row()).1 { out.bits |= VIEW | (if v.is_exclusive(&h, s, ty) { VIEW_MUT } else { 0 }) }
                 return
             }
         }
@@ -181,7 +182,7 @@ fn collect_behind(inout h: Heads, s: Sources, inout v: Views, ty: u32, inout out
         return
     }
     if item.kind != Kind.Declared || views.has(&around, ty) { return }
-    if h.is_std(ty) && h.decls.rows[checked item.a.to_usize()].kind == NodeKind.Type {
+    if h.is_std(ty) && h.decls.rows[checked item.row()].kind == NodeKind.Type {
         for i in 0..h.pool.list(item).len() {
                     let part = h.pool.list(item)[checked i]
             seen.clear()
@@ -442,8 +443,8 @@ impl Checker {
     // `region r { .. }`: a block whose first statement makes the region.
     pub fn region_block(inout self, inout h: Heads, s: Sources, f: File, node: tree.Node, want: u32) -> Result[u32, Fail] {
         let row = h.decls.std_item(names.REGION)
-        let (new, reset) = if row == NONE { (NONE, NONE) } else { (loops.std_method(h, row, names.REGION_NEW), loops.std_method(h, row, names.REGION_RESET)) }
-        if new == NONE || reset == NONE || h.ask(s, new) != heads.State.Right { return Err(Fail.Open) }
+        let (new, reset) = if row == NO_ROW { (NO_ROW, NO_ROW) } else { (loops.std_method(h, row.n, names.REGION_NEW), loops.std_method(h, row.n, names.REGION_RESET)) }
+        if new == NO_ROW || reset == NO_ROW || h.ask(s, new) != heads.State.Right { return Err(Fail.Open) }
         let ty = h.of(new)[checked 0]
         let scope = self.scope()
         let local = self.add_local(node.a, ty, hir.IS_VAR)

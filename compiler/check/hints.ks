@@ -4,6 +4,7 @@
 // are: children know nothing of their parents, and a place in a loop is one between its tokens.
 
 use base.errors.Span
+use base.ids.NO_ROW
 use base.names
 use base.names.Names
 use check.Bodies
@@ -131,20 +132,20 @@ fn text(f: File, place: Place, all: Names, body: Body, id: u32) -> Str {
 // The hints for the program, in the order of the source.
 pub fn find(h: Heads, of: Bodies, s: Sources, all: Names) -> List[Hint] {
     var w = Finder(does: List[Does].with_capacity(h.decls.rows.len()), loops: List.new(), calls: List.new(), leaving: List.new(), declared: List.new(), hints: List.new())
-    for row in h.decls.rows {
+    for row in h.decls.rows.as_slice() {
         var does = Does.Other
-        if h.decls.module(row) == STD && row.owner != NONE {
-            let (owner, name) = (all.name(h.decls.rows[checked row.owner.to_usize()].name), all.name(row.name))
+        if h.decls.module(row) == STD && row.owner != NO_ROW {
+            let (owner, name) = (all.name(h.decls.rows[checked row.owner].name), all.name(row.name))
             for known in KNOWN[..] { if known.1 == name && known.0 == owner { does = known.2 } }
         }
         w.does.push(move does)
     }
     for body in of.bodies {
-        let row = h.decls.rows[checked body.row.to_usize()]
+        let row = h.decls.rows[checked body.row]
         // Nor for the files of other packages.
-        if h.decls.module(row) == STD || h.decls.package(h.decls.module(row)) != 0 || of.numbers[checked body.row.to_usize()] == NONE { continue }
+        if h.decls.module(row) == STD || h.decls.package(h.decls.module(row)) != 0 || of.numbers[checked body.row] == NONE { continue }
         let at = h.spot(s, body.row)
-        let place = Place(module: at.which - s.std.len(), part: at.part)
+        let place = Place(module: at.which.index() - s.std.len(), part: at.part)
         w.loops.clear()
         w.look(h, body, s.file(at.which), place, all)
     }
@@ -368,7 +369,7 @@ impl Finder {
                 if id != NONE && self.call_of(h, body, id, Does.Grows) && root(body, args(body, id)[checked 0]) == local && body.node(bare(body, args(body, id)[checked 0])).op == Op.Local && f.text(place.part, body.node(id).first, body.node(id).last, all).contains(".push(") { pushes += 1 }
             }
             let item = h.pool.item(body.locals[checked local.to_usize()].ty)
-            if !is_known || pushes != 1 || item.a != h.decls.std_item(names.LIST) { continue }
+            if !is_known || pushes != 1 || item.row() != h.decls.std_item(names.LIST) { continue }
             let (first, end) = (body.number(body.node(of.id).b + 1), body.number(body.node(of.id).b + 2))
             let until = text(f, place, all, body, end)
             var count = String.new()

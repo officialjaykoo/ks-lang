@@ -1,6 +1,7 @@
 // The functions `__name` that only std can call, and only the compiler knows: raw memory, atomics and the like.
 
 use base.errors.Code
+use base.ids.NO_ROW
 use base.names
 use base.names.Names
 use check
@@ -154,7 +155,7 @@ impl Checker {
         let result = self.waiting[checked types]
         let node = self.node(f, id)
         let base = self.waiting.len()
-        let callee = Callee(name: named.name, row: NONE, at: None, count: (base - types).wrapping_to_u32() - 1, only: moves, types: types.wrapping_to_u32(), skip: 0, closure: NONE)
+        let callee = Callee(name: named.name, row: NO_ROW, at: None, count: (base - types).wrapping_to_u32() - 1, only: moves, types: types.wrapping_to_u32(), skip: 0, closure: NONE)
         self.args(&h, s, f, node, callee, from, count, NONE)?
         h.pool.start()
         if of != NONE { h.pool.push(of) }
@@ -256,7 +257,7 @@ impl Checker {
         self.waiting.push(param)
         let base = self.waiting.len()
         if first != NONE { self.waiting.push(first) }
-        let callee = Callee(name: c.name, row: NONE, at: None, count: 1, only: if takes { 0 } else { NONE }, types: types.wrapping_to_u32(), skip: 0, closure: NONE)
+        let callee = Callee(name: c.name, row: NO_ROW, at: None, count: 1, only: if takes { 0 } else { NONE }, types: types.wrapping_to_u32(), skip: 0, closure: NONE)
         self.args(&h, s, f, self.node(f, c.id), callee, c.from, c.count, NONE)?
         let made = self.ptr_node(&h, f, c, [of][..], base, ty)
         self.waiting.truncate(types)

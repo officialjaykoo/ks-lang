@@ -5,6 +5,8 @@
 // runs when the check reaches it. Before it runs, all functions that it reaches are checked, with a `Checker` of their own each, so
 // this can happen in the middle of a body.
 
+use base.ids.NO_ROW
+use base.ids.RowId
 use base.names
 use check
 use check.BodyState
@@ -58,8 +60,8 @@ pub type Early {
 
 impl Early {
     // The value of a constant that has one.
-    pub fn value(self, row: u32) -> Option[u32] {
-        self.values.get(row)
+    pub fn value(self, row: RowId) -> Option[u32] {
+        self.values.get(row.n)
     }
 
     // Without what is only for the errors.
@@ -88,8 +90,8 @@ impl Heads {
     }
 
     // Whether the function ran at compile time, or could have.
-    pub fn runs_early(self, row: u32) -> bool {
-        self.early.bodies.iter().any(fn(e) => self.pool.item(e.0).a == row)
+    pub fn runs_early(self, row: RowId) -> bool {
+        self.early.bodies.iter().any(fn(e) => self.pool.item(e.0).row() == row)
     }
 
     pub fn set_aside(inout self) -> Aside {
@@ -107,13 +109,13 @@ impl Heads {
     }
 
     // The value of a constant and its type. `None` if it has none, or not yet.
-    pub fn constant_of(inout self, s: Sources, row: u32) -> Result[Option[(u32, u32)], Fail] {
-        if row == NONE { return Ok(None) }
+    pub fn constant_of(inout self, s: Sources, row: RowId) -> Result[Option[(u32, u32)], Fail] {
+        if row == NO_ROW { return Ok(None) }
         if !self.early.is_ready { return Err(Fail.Open) }
-        let state = if self.decls.module(self.decls.rows[checked row.to_usize()]) == STD { self.ask_row(s, row) } else { self.state(row) }
+        let state = if self.decls.module(self.decls.rows[checked row]) == STD { self.ask_row(s, row) } else { self.state(row) }
         if state == State.Open { return Err(Fail.Open) }
         if state != State.Right && state != State.NoViews { return Ok(None) }
-        match self.early.values.get(row) {
+        match self.early.values.get(row.n) {
             Some(value) => Ok(Some((self.of(row)[checked 0], value))),
             None => Err(Fail.Open),
         }
@@ -134,7 +136,7 @@ impl Heads {
             return Err(self.fault(at, id, e))
         }
         self.parts.push(ty)
-        let _ = self.early.values.insert(at.row, value)
+        let _ = self.early.values.insert(at.row.n, value)
         Ok(0)
     }
 
@@ -149,7 +151,7 @@ impl Heads {
         if !self.unsure.is_empty() && self.names_one(e, fn(n: u32) -> bool => self.unsure.contains(n)) { return Fail.Open }
         if !self.decls.broken.is_empty() && self.names_one(e, fn(n: u32) -> bool => self.decls.is_broken(n)) { return Fail.Reported }
         var made = e
-        if made.row == NONE { made.row = at.row }
+        if made.row == NO_ROW { made.row = at.row }
         self.early.faults.push(move made)
         let number = self.early.faults.len().wrapping_to_u32() - 1
         self.errors.push(HeadError(from: NONE, to: NONE, kind: ErrorKind.InValue, row: at.row, node: id, name: e.name, other: number, ty: types.ERROR, fix: NONE, is_of_instance: self.by.is_some()))
@@ -219,10 +221,10 @@ impl Heads {
             for i in 0..self.body(number).nodes.len() {
                 let node = self.body(number).nodes[checked i]
                 if (node.op != Op.Call && node.op != Op.Function) || self.early.bodies.contains_key(node.a) || self.has_param(node.a) { continue }
-                let row = self.pool.item(node.a).a
+                let row = self.pool.item(node.a).row()
                 let depth = instances.depth_of_all(&self, s, node.a)
-                if !all.follow(node.a, row, asker, depth, self.decls.module(self.decls.rows[checked row.to_usize()]) == STD) {
-                    if self.code.instances.endless.insert(row) {
+                if !all.follow(node.a, row, asker, depth, self.decls.module(self.decls.rows[checked row]) == STD) {
+                    if self.code.instances.endless.insert(row.n) {
                         var c = self.checker()
                         c.says_endless(self, s, row, all.grows)
                         c.hand_over(&self)
@@ -256,14 +258,14 @@ impl Heads {
                 return made
             }
         }
-        let is_std = self.decls.module(self.decls.rows[checked row.to_usize()]) == STD
+        let is_std = self.decls.module(self.decls.rows[checked row]) == STD
         if !self.early.running.insert(item) { return NONE }
         let before = self.set_aside()
         self.by = None
         self.is_loose = false
         var c = self.checker()
-        if !is_std && self.code.states[checked row.to_usize()] == BodyState.Unchecked { check.check_one(&c, &self, s, row) }
-        let made = if !is_std && self.is_alone(s, row) { self.code.numbers[checked row.to_usize()] } else { instances.make(&c, &self, s, item, row, by) }
+        if !is_std && self.code.states[checked row] == BodyState.Unchecked { check.check_one(&c, &self, s, row) }
+        let made = if !is_std && self.is_alone(s, row) { self.code.numbers[checked row] } else { instances.make(&c, &self, s, item, row, by) }
         self.early.spare.push(move c)
         self.set_back(before)
         let _ = self.early.running.remove(item)
@@ -280,8 +282,8 @@ impl Heads {
             Some(of) => of.0,
             None => return Err(if derived.is_made(&self, s, item) { Fail.Reported } else { Fail.Open }),
         }
-        if self.code.instances.endless.contains(row) { return Err(Fail.Reported) }
-        match self.code.states[checked row.to_usize()] {
+        if self.code.instances.endless.contains(row.n) { return Err(Fail.Reported) }
+        match self.code.states[checked row] {
             BodyState.Running => Ok(None),
             BodyState.Wrong => Err(Fail.Reported),
             BodyState.Unchecked => Err(if self.state(row) == State.Wrong && self.is_alone(s, row) { Fail.Reported } else { Fail.Open }),
@@ -333,7 +335,7 @@ impl Heads {
 impl Checker {
     // Checks an expression or block that is written in this place, for itself. The first error ends the check, and is `pending`.
     fn expression(inout self, inout h: Heads, s: Sources, at: Place, id: u32, want: u32) -> Result[u32, Fail] {
-        let which = h.decls.rows[checked at.row.to_usize()].file.to_usize()
+        let which = h.decls.rows[checked at.row].file
         self.start(h, at.row, which, at.part)
         self.flags = check.IN_PEEK | check.IN_EARLY
         self.varies = !h.is_alone(s, at.row)
@@ -404,8 +406,8 @@ impl Checker {
     // What stands for a `comptime` parameter, and its type, or `NONE`.
     pub fn param_value(self, inout h: Heads, s: Sources, f: File, name: u32) -> Result[(u32, u32), Fail] {
         let (row, number) = h.param_of(f, self.body.row, name)
-        if row == NONE { return Ok((NONE, types.ERROR)) }
-        let param = h.pool.pair(Kind.Param, row, number)
+        if row == NO_ROW { return Ok((NONE, types.ERROR)) }
+        let param = h.pool.param(row, number)
         let made = h.here(s, param)?
         if made == param || h.pool.item(made).kind == Kind.Param {
             // It is not known in a body that is checked for all values.
@@ -442,11 +444,11 @@ impl Checker {
         let of = h.pool.item(ty)
         if node.kind == NodeKind.Field {
             if item.kind != Kind.TypeValue { return Ok(unknown) }
-            let field = match h.member_of(s, of.a, node.b) {
+            let field = match h.member_of(s, of.row(), node.b) {
                 Some(field) => field,
                 None => return Ok(unknown),
             }
-            if !field.is_pub && h.decls.module(h.decls.rows[checked of.a.to_usize()]) != self.module { return Err(self.private_field(of.a, node.b, node)) }
+            if !field.is_pub && h.decls.module(h.decls.rows[checked of.row()]) != self.module { return Err(self.private_field(of.row(), node.b, node)) }
             return Ok((h.pool.list(item)[checked field.number.to_usize()], h.field(s, ty, field.number.to_usize())?))
         }
         if node.kind == NodeKind.TupleField {

@@ -425,6 +425,24 @@ fn an_error_in_a_deep_fstring_is_reported() {
     let _ = std::fs::remove_file(&file);
 }
 
+/// The compiler took the number of the function for that of the placeholder, and stopped with an index out of bounds.
+#[test]
+fn a_placeholder_whose_type_lacks_a_bound_is_reported() {
+    let file = std::env::temp_dir().join(format!("ks_fstr_bound_{}.ks", std::process::id()));
+    let written = "impl[T: Show] Show for Wrap[T] {\n    fn show(self, inout buf: String) { buf.write_format(f\"<{self.value}>\") }\n}";
+    for (derive, of) in [("", written), ("@derive(Show)", "")] {
+        for value in ["w", "(1, w)"] {
+            let src = format!("type Hidden {{ n: i64 }}\n{derive}\ntype Wrap[T] {{ value: T }}\n{of}\nfn main() {{\n    let w = Wrap(value: Hidden(n: 1))\n    let s = f\"a {{{value}}}\".to_string()\n}}\n");
+            std::fs::write(&file, &src).unwrap();
+            let out = Command::new(env!("CARGO_BIN_EXE_ksc")).args(["check", "--error-format=json"]).arg(&file).output().expect("run ksc check");
+            let text = String::from_utf8_lossy(&out.stderr);
+            let place = format!("\"start\":{},", src.find(&format!("{value}}}")).unwrap());
+            assert!(out.status.code() == Some(1) && text.contains("type `Hidden` does not implement trait `Show`") && text.contains(&place), "{src}\n{text}");
+        }
+    }
+    let _ = std::fs::remove_file(&file);
+}
+
 /// Tuples and arrays have the traits that all their parts have, and use them without an allocation.
 #[test]
 fn ksc_test_tuples_and_arrays_as_keys() {

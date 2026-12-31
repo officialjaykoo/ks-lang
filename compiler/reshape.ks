@@ -11,6 +11,9 @@
 // into a function, `swap` turns two statements around that share nothing that changes, `match` writes `if` as `match`, `not` turns an `if` around,
 // `flip` writes `b > a` for `a < b`, `block` puts braces around a statement, `loop` writes `while` as `loop` with a `break`.
 
+use base.ids
+use base.ids.FileId
+use base.ids.RowId
 use base.names
 use base.names.Names
 use check.heads.Heads
@@ -67,7 +70,7 @@ type Fact {
 }
 
 type Function {
-    row: u32,
+    row: RowId,
     module: u32,
     part: Part,
     decl: tree.Node,
@@ -203,7 +206,7 @@ type Maker {
     h: Heads,
     s: Sources,
     all: Names,
-    which: usize,
+    which: FileId,
     made: List[Change],
 }
 
@@ -592,7 +595,7 @@ impl Maker {
         self.add("extract", from, move text)
     }
 
-    fn function(inout self, row: u32, body: Body) {
+    fn function(inout self, row: RowId, body: Body) {
         let at = self.h.spot(self.s, row)
         var f = Function(row: row, module: 0, part: at.part, decl: at.decl, nodes: List.new(), facts: List.new())
         for id in 0..at.part.node_count {
@@ -656,17 +659,17 @@ fn changes(move program: Program, move s: Sources, move all: Names, inout made: 
     var checked = program.checked_program
     let bodies = checked.bodies
     let first = s.std.len()
-    var maker = Maker(h: checked.heads, s: s, all: all, which: 0, made: List.new())
-    for row in 0..maker.h.decls.rows.len().wrapping_to_u32() {
-        let of = maker.h.decls.rows[checked row.to_usize()]
-        let number = bodies.numbers[checked row.to_usize()]
+    var maker = Maker(h: checked.heads, s: s, all: all, which: FileId(n: 0), made: List.new())
+    for row in maker.h.decls.rows.ids() {
+        let of = maker.h.decls.rows[checked row]
+        let number = bodies.numbers[checked row]
         if of.kind != NodeKind.Fn || maker.h.decls.module(of) == STD || number == NONE { continue }
-        maker.which = of.file.to_usize()
-        if maker.s.program.modules[checked maker.which - first].package != 0 { continue }
+        maker.which = of.file
+        if maker.s.program.modules[checked maker.which.index() - first].package != 0 { continue }
         maker.function(row, bodies.bodies[checked number.to_usize()])
         var found = List[Change].new()
         swap(&found, &maker.made)
-        for change in found.into_iter() { made.push((maker.which - first, move change)) }
+        for change in found.into_iter() { made.push((maker.which.index() - first, move change)) }
     }
     (maker.s, maker.all)
 }

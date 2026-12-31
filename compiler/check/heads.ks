@@ -13,6 +13,11 @@
 // result is `Open`: maybe wrong, and nothing behind it is looked at. A head with type parameters is checked once, for all types that
 // its bounds allow: see `is_by_bounds`.
 
+use base.ids
+use base.ids.FileId
+use base.ids.ModuleId
+use base.ids.NO_ROW
+use base.ids.RowId
 use base.names
 use check.callables.Closures
 use check.abilities
@@ -55,6 +60,7 @@ use check.types.Pool
 use check.Tables
 use base.names.Names
 use parse.files.File
+use parse.loader.Module
 use parse.loader.Program
 use parse.std_files.StdFile
 use parse.tree
@@ -62,6 +68,7 @@ use parse.tree.Node
 use parse.tree.NodeKind
 use parse.tree.NONE
 use parse.tree.Part
+use std.collections.Table
 
 // All files, in the order of `Decls.files`.
 pub type Sources {
@@ -70,8 +77,19 @@ pub type Sources {
 }
 
 impl Sources {
-    pub fn file(self, which: usize) -> let File {
-        if which < self.std.len() { self.std[which].file } else { self.program.modules[checked which - self.std.len()].file }
+    pub fn file(self, which: FileId) -> let File {
+        let i = which.index()
+        if i < self.std.len() { self.std[i].file } else { self.program.modules[checked i - self.std.len()].file }
+    }
+
+    // The file of `program.modules[checked i]`.
+    pub fn file_of_module(self, i: usize) -> FileId {
+        FileId(n: (self.std.len() + i).wrapping_to_u32())
+    }
+
+    // Not for `STD`, which has many files.
+    pub fn module(self, id: ModuleId) -> let Module {
+        self.program.modules[checked id.place()]
     }
 }
 
@@ -107,8 +125,8 @@ pub enum Fail {
 // Where a type is written.
 @derive(Copy)
 pub type Place {
-    pub row: u32,
-    pub module: u32,
+    pub row: RowId,
+    pub module: ModuleId,
     pub part: Part,
     // Whether errors are recorded.
     pub is_shown: bool,
@@ -119,7 +137,7 @@ pub type Place {
 // A row with its part. `which` is its file, for `Sources.file`.
 @derive(Copy)
 pub type Spot {
-    pub which: usize,
+    pub which: FileId,
     pub part: Part,
     pub decl: Node,
 }
@@ -175,9 +193,9 @@ pub type Heads {
     pub impls: Impls,
     // By the row of a trait and a type: whether the type has it. See `bounds.ks`.
     pub traits: Map[u64, bool],
-    pub results: List[HeadResult],
+    pub results: Table[RowId, HeadResult],
     // By row, if the program is large: see `facts_of`.
-    facts: List[Facts],
+    facts: Table[RowId, Facts],
     // By type, whether a function that gets a value of it can wait: see `locks.ks`.
     pub io_givers: Map[u32, bool],
     pub lists: List[u32],
@@ -246,7 +264,7 @@ pub type Heads {
     pub tables: Tables,
     pub early: Early,
     // The type whose derived methods are checked by its bounds, and the trait: each type parameter has that too.
-    pub deriving: (u32, u32),
+    pub deriving: (RowId, u32),
     // The bodies of the check before: see `edits.ks`.
     pub kept: Kept,
     pub forms: Forms,
@@ -278,8 +296,8 @@ impl Heads {
             pool: Pool.new(),
             impls: Impls.new(),
             traits: Map.new(),
-            results: List[HeadResult].filled(count, HeadResult(state: State.New, start: 0, count: 0)),
-            facts: List.new(),
+            results: Table.from_list(List[HeadResult].filled(count, HeadResult(state: State.New, start: 0, count: 0))),
+            facts: Table.new(),
             io_givers: Map.new(),
             lists: List.new(),
             errors: List.new(),
@@ -320,7 +338,7 @@ impl Heads {
             code: Bodies.new(count),
             tables: Tables.new(),
             early: Early.new(),
-            deriving: (NONE, NONE),
+            deriving: (NO_ROW, NONE),
             kept: Kept.new(),
             forms: Forms.new(),
             crew: Crew.new(),
@@ -383,19 +401,19 @@ impl Heads {
         )
     }
 
-    pub fn state(self, row: u32) -> State {
-        self.results[checked row.to_usize()].state
+    pub fn state(self, row: RowId) -> State {
+        self.results[checked row].state
     }
 
-    pub fn spot(self, s: Sources, id: u32) -> Spot {
-        let which = self.decls.rows[checked id.to_usize()].file.to_usize()
+    pub fn spot(self, s: Sources, id: RowId) -> Spot {
+        let which = self.decls.rows[checked id].file
         let part = s.file(which).tree.parts[checked self.decls.part(id)]
         Spot(which: which, part: part, decl: s.file(which).tree.declaration(part))
     }
 
     // The ids of a result.
-    pub fn of(self, row: u32) -> Slice[u32] {
-        let r = self.results[checked row.to_usize()]
+    pub fn of(self, row: RowId) -> Slice[u32] {
+        let r = self.results[checked row]
         self.lists[checked r.start.to_usize()..r.start.to_usize() + r.count.to_usize()]
     }
 
@@ -430,7 +448,7 @@ impl Heads {
             match found {
                 Ok(_) => {}
                 Err(Fail.Reported) => {
-                    self.results[checked of.at.row.to_usize()].state = State.Wrong
+                    self.results[checked of.at.row].state = State.Wrong
                     self.decls.break_name(of.at.row)
                 }
                 Err(Fail.Open) => self.leave_open(of.at.row),
@@ -446,18 +464,18 @@ impl Heads {
         self.note_texts(s, all)
         self.early.is_ready = true
         self.note_rows(s)
-        for id in 0..self.count() {
-            if self.decls.rows[checked id.to_usize()].kind == NodeKind.ComptimeLet && self.decls.module(self.decls.rows[checked id.to_usize()]) != STD && self.is_whole(id) { let _ = self.ask(s, id) }
+        for id in self.decls.rows.ids() {
+            if self.decls.rows[checked id].kind == NodeKind.ComptimeLet && self.decls.module(self.decls.rows[checked id]) != STD && self.is_whole(id) { let _ = self.ask(s, id) }
         }
     }
 
     // Checks the heads that Rust checks without a use, in its order, after `start`.
     pub fn check(inout self, s: Sources, all: Names) {
-        let first = if s.std.len() < self.decls.files.len() { self.decls.files[checked s.std.len()].first } else { self.count() }
+        let first = self.decls.first_of_program(s.std.len())
         // A constant that is not known can be wrong.
         var has_open = false
-        for id in first..self.count() {
-            let row = self.decls.rows[checked id.to_usize()]
+        for id in ids.rows(first, self.decls.end()) {
+            let row = self.decls.rows[checked id]
             if (row.kind != NodeKind.ComptimeLet && row.kind != NodeKind.ComptimeBlock) || !self.is_whole(id) { continue }
             let state = self.ask(s, id)
             if row.kind == NodeKind.ComptimeBlock { continue }
@@ -465,16 +483,16 @@ impl Heads {
             if state == State.Open { has_open = true }
         }
         self.all_declared = self.decls.broken.is_empty() && !has_open
-        for id in first..self.count() {
-            let row = self.decls.rows[checked id.to_usize()]
-            if row.owner != NONE || (self.is_whole(id) && (!is_type(row.kind) || self.state(id) != State.Open)) { continue }
+        for id in ids.rows(first, self.decls.end()) {
+            let row = self.decls.rows[checked id]
+            if row.owner != NO_ROW || (self.is_whole(id) && (!is_type(row.kind) || self.state(id) != State.Open)) { continue }
             self.all_declared = false
             // Its attribute can be wrong, and then so is each bound with it.
             if row.kind == NodeKind.Trait && row.flags & decls.WRONG == 0 { let _ = self.unsure.insert(row.name) }
         }
-        for id in first..self.count() {
-            let row = self.decls.rows[checked id.to_usize()]
-            let is_checked = row.owner == NONE && (is_type(row.kind) || row.kind == NodeKind.Fn || row.kind == NodeKind.ExternFn)
+        for id in ids.rows(first, self.decls.end()) {
+            let row = self.decls.rows[checked id]
+            let is_checked = row.owner == NO_ROW && (is_type(row.kind) || row.kind == NodeKind.Fn || row.kind == NodeKind.ExternFn)
             if is_checked && self.is_whole(id) && self.is_alone(s, id) {
                 let state = self.ask(s, id)
                 match if row.kind == NodeKind.ExternFn && state == State.Right { self.check_c_name(s, all, id) } else if row.kind == NodeKind.Fn && state == State.Right { self.check_export(s, all, id) } else { state } {
@@ -490,29 +508,29 @@ impl Heads {
             if row.kind == NodeKind.Impl { self.check_impl(s, id) }
             self.check_callable(s, id)
             // Rust puts the derived impls behind the rest of a module.
-            if id + 1 == self.count() || self.decls.rows[checked id.to_usize() + 1].file != row.file { self.check_derived(s, row.file) }
+            if id.plus(1) == self.decls.end() || self.decls.rows[checked id.plus(1)].file != row.file { self.check_derived(s, row.file) }
         }
         let _ = self.check_waiting(s)
         self.check_references(s, all)
         // Last, as in Rust, so that all wrong names are known.
-        for id in first..self.count() {
-            let row = self.decls.rows[checked id.to_usize()]
+        for id in ids.rows(first, self.decls.end()) {
+            let row = self.decls.rows[checked id]
             if row.kind != NodeKind.Trait || row.flags & decls.WRONG != 0 { continue }
-            for member in id + 1..id + 1 + self.spot(s, id).part.members {
-                if self.decls.rows[checked member.to_usize()].kind != NodeKind.Fn { continue }
+            for member in ids.rows(id.plus(1), id.plus(1).plus(self.spot(s, id).part.members)) {
+                if self.decls.rows[checked member].kind != NodeKind.Fn { continue }
                 if !self.is_whole(id) || !self.check_in_trait(s, member) { self.decls.mark(member, decls.OPEN) }
             }
         }
         self.first_by_bounds = self.errors.len()
-        if self.all_declared { for id in first..self.count() { self.check_by_bounds(s, id) } }
+        if self.all_declared { for id in ids.rows(first, self.decls.end()) { self.check_by_bounds(s, id) } }
         self.is_naming = false
     }
 
     // The derived impls of a type that is wrong are wrong too, and hide the names in them.
-    fn check_derived(inout self, s: Sources, file: u32) {
-        let first = self.decls.files[checked file.to_usize()].first
-        for id in first..self.count() {
-            let row = self.decls.rows[checked id.to_usize()]
+    fn check_derived(inout self, s: Sources, file: FileId) {
+        let first = self.decls.files[checked file].first
+        for id in ids.rows(first, self.decls.end()) {
+            let row = self.decls.rows[checked id]
             if row.file != file { return }
             if !is_type(row.kind) || row.flags & decls.WRONG != 0 || !self.is_alone(s, id) { continue }
             let state = if self.is_whole(id) { self.state(id) } else { State.Open }
@@ -520,8 +538,8 @@ impl Heads {
             for name in names.DERIVED[..] {
                 if !self.derives(s, id, name) && (name != names.CLONE || !self.derives(s, id, names.COPY)) { continue }
                 let of = self.decls.item(STD, name)
-                for member in of..of + 1 + self.spot(s, of).part.members {
-                    let hidden = self.decls.rows[checked member.to_usize()].name
+                for member in ids.rows(of, of.plus(1).plus(self.spot(s, of).part.members)) {
+                    let hidden = self.decls.rows[checked member].name
                     if state == State.Wrong { self.decls.hide(hidden) } else { let _ = self.unsure.insert(hidden) }
                 }
             }
@@ -530,9 +548,9 @@ impl Heads {
 
     // Checks the types in the head of a method of a trait, whatever `Self` and its type parameters are. `false` if something
     // is not checked yet. The result is not kept: that of `ask` also says what the arguments of a call have to be.
-    fn check_in_trait(inout self, s: Sources, id: u32) -> bool {
+    fn check_in_trait(inout self, s: Sources, id: RowId) -> bool {
         let at = self.spot(s, id)
-        let place = Place(row: id, module: self.decls.module(self.decls.rows[checked id.to_usize()]), part: at.part, is_shown: true, is_form: false)
+        let place = Place(row: id, module: self.decls.module(self.decls.rows[checked id]), part: at.part, is_shown: true, is_form: false)
         let (errors, base) = (self.errors.len(), self.parts.len())
         self.needs = State.Right
         let made = self.trait_head(s, s.file(at.which), place, at)
@@ -628,8 +646,8 @@ impl Heads {
         for b in 0..count { let _ = self.find_trait(s, at, id, file.tree.number(at.part, generic.b + 1 + b), names.NO_NAME)? }
         for b in 0..count {
             let of = self.find_trait(s, at, id, file.tree.number(at.part, generic.b + 1 + b), names.NO_NAME)?
-            for member in of + 1..of + 1 + self.spot(s, of).part.members {
-                let m = self.decls.rows[checked member.to_usize()]
+            for member in ids.rows(of.plus(1), of.plus(1).plus(self.spot(s, of).part.members)) {
+                let m = self.decls.rows[checked member]
                 if m.kind != NodeKind.AssocType { continue }
                 for g in 0..generics {
                     let node = file.tree.number(at.part, from + g)
@@ -649,37 +667,33 @@ impl Heads {
             var is_known = false
             for b in 0..count {
                 let of = self.find_trait(s, at, id, file.tree.number(at.part, generic.b + 1 + b), names.NO_NAME)?
-                if self.assoc_of(of, bound.a) != NONE { is_known = true }
+                if self.assoc_of(of, bound.a) != NO_ROW { is_known = true }
             }
             if !is_known { return self.fail(s, at, ErrorKind.NoBound, node, bound.a, generic.a, types.ERROR) }
         }
         Ok(0)
     }
 
-    fn count(self) -> u32 {
-        self.decls.rows.len().wrapping_to_u32()
-    }
-
     // The methods of an impl without type parameters.
-    fn check_impl(inout self, s: Sources, id: u32) {
-        let row = self.decls.rows[checked id.to_usize()]
+    fn check_impl(inout self, s: Sources, id: RowId) {
+        let row = self.decls.rows[checked id]
         let at = self.spot(s, id)
         if row.flags & (decls.WRONG | decls.LEFT_OUT) != 0 || s.file(at.which).tree.generics(at.part, at.decl).1 > 0 { return }
         if self.ask(s, id) != State.Right || !self.is_alone(s, id) { return }
         let ty = self.of(id)[checked 0]
         if self.pool.item(ty).kind == Kind.Declared && self.check_size(s, ty).is_err() { return }
-        for member in id + 1..id + 1 + at.part.members {
-            let m = self.decls.rows[checked member.to_usize()]
+        for member in ids.rows(id.plus(1), id.plus(1).plus(at.part.members)) {
+            let m = self.decls.rows[checked member]
             if m.kind != NodeKind.Fn || m.flags & (decls.WRONG | decls.OPEN) != 0 || !self.is_alone(s, member) { continue }
-            if self.are_right(s, id, id + 1 + at.part.members) { let _ = self.ask(s, member) }
+            if self.are_right(s, id, id.plus(1).plus(at.part.members)) { let _ = self.ask(s, member) }
         }
     }
 
     // Whether the associated types of an impl are right: Rust asks for them before each method.
-    pub fn are_right(inout self, s: Sources, id: u32, end: u32) -> bool {
-        if !self.is_of_trait(s, id + 1) { return true }
-        for member in id + 1..end {
-            if self.decls.rows[checked member.to_usize()].kind != NodeKind.AssocType { continue }
+    pub fn are_right(inout self, s: Sources, id: RowId, end: RowId) -> bool {
+        if !self.is_of_trait(s, id.plus(1)) { return true }
+        for member in ids.rows(id.plus(1), end) {
+            if self.decls.rows[checked member].kind != NodeKind.AssocType { continue }
             let state = self.ask(s, member)
             if state == State.Wrong || state == State.Open { return false }
         }
@@ -687,7 +701,7 @@ impl Heads {
     }
 
     // Whether all types are there without a use: there are no parameters, also none for `io: Io`, a function or a value.
-    pub fn is_alone(self, s: Sources, id: u32) -> bool {
+    pub fn is_alone(self, s: Sources, id: RowId) -> bool {
         match self.facts_of(id) {
             Some(facts) => match facts.is_alone {
                 Some(is_alone) => return is_alone,
@@ -698,18 +712,18 @@ impl Heads {
         self.finds_alone(s, id)
     }
 
-    pub fn facts_of(self, id: u32) -> Option[Facts] {
-        if id.to_usize() < self.facts.len() { Some(self.facts[id.to_usize()]) } else { None }
+    pub fn facts_of(self, id: RowId) -> Option[Facts] {
+        self.facts.get(id)
     }
 
     fn note_rows(inout self, s: Sources) {
-        let of_std = if s.std.len() < self.decls.files.len() { self.decls.files[checked s.std.len()].first.to_usize() } else { self.decls.rows.len() }
+        let of_std = self.decls.first_of_program(s.std.len()).index()
         if self.decls.rows.len() - of_std < MANY_ROWS { return }
         var all = List[Facts].with_capacity(self.decls.rows.len())
-        for id in 0..self.count() {
-            let row = self.decls.rows[checked id.to_usize()]
+        for id in self.decls.rows.ids() {
+            let row = self.decls.rows[checked id]
             let owner = if row.kind == NodeKind.Impl { id } else { row.owner }
-            let is_known = owner == NONE || self.decls.rows[checked owner.to_usize()].kind != NodeKind.Impl || !self.of(owner).is_empty()
+            let is_known = owner == NO_ROW || self.decls.rows[checked owner].kind != NodeKind.Impl || !self.of(owner).is_empty()
             let (lang, is_second_class) = self.lang(s, id)
             let is_fn = row.kind == NodeKind.Fn
             all.push(Facts(
@@ -722,16 +736,16 @@ impl Heads {
                 has_values: is_fn && self.has_values(s, id),
             ))
         }
-        self.facts = all
+        self.facts = Table.from_list(move all)
     }
 
-    fn finds_alone(self, s: Sources, id: u32) -> bool {
-        let row = self.decls.rows[checked id.to_usize()]
-        let which = row.file.to_usize()
+    fn finds_alone(self, s: Sources, id: RowId) -> bool {
+        let row = self.decls.rows[checked id]
+        let which = row.file
         let part = s.file(which).tree.parts[checked self.decls.part(id)]
         let decl = s.file(which).tree.declaration(part)
         if s.file(which).tree.generics(part, decl).1 > 0 { return false }
-        if row.owner != NONE && !is_type(row.kind) && row.kind != NodeKind.Use && !self.is_alone(s, row.owner) { return false }
+        if row.owner != NO_ROW && !is_type(row.kind) && row.kind != NodeKind.Use && !self.is_alone(s, row.owner) { return false }
         if row.kind == NodeKind.Impl {
             // The target may have parameters that the impl leaves out.
             return !self.is_open_target(s, id)
@@ -748,28 +762,28 @@ impl Heads {
         true
     }
 
-    fn is_open_target(self, s: Sources, id: u32) -> bool {
+    fn is_open_target(self, s: Sources, id: RowId) -> bool {
         let of = self.of(id)
         if of.len() == 0 { return true }
         let item = self.pool.item(of[0])
         if item.kind != Kind.Declared { return item.kind != Kind.Fixed }
-        let target = self.decls.rows[checked item.a.to_usize()]
-        let which = target.file.to_usize()
-        let part = s.file(which).tree.parts[checked self.decls.part(item.a)]
+        let target = self.decls.rows[checked item.row()]
+        let which = target.file
+        let part = s.file(which).tree.parts[checked self.decls.part(item.row())]
         s.file(which).tree.generics(part, s.file(which).tree.declaration(part)).1 > 0
     }
 
     // `io: Io`, which stands for a type parameter with the bound `Io`, unless the name is something else there.
-    pub fn is_io(self, file: File, part: Part, param: Node, id: u32) -> bool {
+    pub fn is_io(self, file: File, part: Part, param: Node, id: RowId) -> bool {
         if param.kind == NodeKind.ComptimeParam || decls.is_self(param.kind) { return false }
         let ty = file.tree.node(part, param.b)
-        if ty.kind != NodeKind.NameType || ty.a != names.IO || ty.b != names.NO_NAME || self.param_of(file, id, names.IO).0 != NONE { return false }
-        let row = self.decls.rows[checked id.to_usize()]
+        if ty.kind != NodeKind.NameType || ty.a != names.IO || ty.b != names.NO_NAME || self.param_of(file, id, names.IO).0 != NO_ROW { return false }
+        let row = self.decls.rows[checked id]
         let module = self.decls.module(row)
         if module == STD { return true }
         var other = self.decls.first(module, names.IO)
-        while other != NONE {
-            let kind = self.decls.rows[checked other.to_usize()].kind
+        while other != NO_ROW {
+            let kind = self.decls.rows[checked other].kind
             if is_type(kind) || kind == NodeKind.Trait || kind == NodeKind.Use { return false }
             other = self.decls.next_same(other)
         }
@@ -777,13 +791,13 @@ impl Heads {
     }
 
     // Nothing is said about a type and what has it in it.
-    pub fn leave_open(inout self, id: u32) {
-        self.results[checked id.to_usize()].state = State.Open
-        let _ = self.unsure.insert(self.decls.rows[checked id.to_usize()].name)
+    pub fn leave_open(inout self, id: RowId) {
+        self.results[checked id].state = State.Open
+        let _ = self.unsure.insert(self.decls.rows[checked id].name)
     }
 
-    fn members_of(inout self, s: Sources, row: u32) -> Members {
-        match self.member_lists.get(row) {
+    fn members_of(inout self, s: Sources, row: RowId) -> Members {
+        match self.member_lists.get(row.n) {
             Some(known) => return known,
             None => {}
         }
@@ -797,33 +811,33 @@ impl Heads {
             let is_pub = node.kind != NodeKind.FieldDef
             let fields = if node.kind == NodeKind.Variant { s.file(at.which).tree.number(at.part, node.b) } else { 1 }
             if !is_pub && made.private == NONE { made.private = i }
-            let key = row.to_u64() << 32u64 | node.a.to_u64()
+            let key = row.with(node.a)
             if !self.member_names.contains_key(key) { let _ = self.member_names.insert(key, of.start + i) }
             self.members.push(Member(name: node.a, number: i, first: first, count: fields, is_pub: is_pub))
             first += fields
         }
-        let _ = self.member_lists.insert(row, made.clone())
+        let _ = self.member_lists.insert(row.n, made.clone())
         made
     }
 
     // The field of a `type` or the variant of an `enum` with this name.
-    pub fn member_of(inout self, s: Sources, row: u32, name: u32) -> Option[Member] {
+    pub fn member_of(inout self, s: Sources, row: RowId, name: u32) -> Option[Member] {
         let _ = self.members_of(s, row)
-        let at = self.member_names.get(row.to_u64() << 32u64 | name.to_u64())?
+        let at = self.member_names.get(row.with(name))?
         Some(self.members[checked at.to_usize()])
     }
 
     // All of them, in the order of the declaration.
-    pub fn member_at(inout self, s: Sources, row: u32, number: u32) -> Member {
+    pub fn member_at(inout self, s: Sources, row: RowId, number: u32) -> Member {
         self.members[checked (self.members_of(s, row).start + number).to_usize()]
     }
 
-    pub fn member_count(inout self, s: Sources, row: u32) -> u32 {
+    pub fn member_count(inout self, s: Sources, row: RowId) -> u32 {
         self.members_of(s, row).count
     }
 
     // The number of the first private field of a `type`, or `NONE`.
-    pub fn first_private(inout self, s: Sources, row: u32) -> u32 {
+    pub fn first_private(inout self, s: Sources, row: RowId) -> u32 {
         self.members_of(s, row).private
     }
 
@@ -847,32 +861,32 @@ impl Heads {
     }
 
     // The result of a row, made now if it is not there. A type without parameters is checked for its size too.
-    pub fn ask(inout self, s: Sources, id: u32) -> State {
-        let row = self.decls.rows[checked id.to_usize()]
+    pub fn ask(inout self, s: Sources, id: RowId) -> State {
+        let row = self.decls.rows[checked id]
         let is_whole = is_type(row.kind) && self.decls.module(row) != STD && self.open == 0 && !self.is_loose && self.is_alone(s, id)
         if !is_whole { return self.ask_row(s, id) }
         let known = self.state(id)
         if known != State.New && known != State.Right && known != State.Wrong { return known }
         self.pool.start()
-        let ty = self.pool.end(Kind.Declared, id)
+        let ty = self.pool.end_row(Kind.Declared, id)
         if self.size_of(ty) != Size.Unknown { return known }
         let size = state_of(self.check_size(s, ty))
-        if size == State.Open && self.state(id) == State.Right { self.results[checked id.to_usize()].state = State.Open }
+        if size == State.Open && self.state(id) == State.Right { self.results[checked id].state = State.Open }
         self.state(id)
     }
 
-    pub fn ask_row(inout self, s: Sources, id: u32) -> State {
+    pub fn ask_row(inout self, s: Sources, id: RowId) -> State {
         let known = self.state(id)
         if known != State.New { return known }
-        let row = self.decls.rows[checked id.to_usize()]
-        let which = row.file.to_usize()
+        let row = self.decls.rows[checked id]
+        let which = row.file
         let part = s.file(which).tree.parts[checked self.decls.part(id)]
         let decl = s.file(which).tree.declaration(part)
         let module = self.decls.module(row)
-        let is_by_bounds = self.is_by_bounds(s, id) && self.decls.rows[checked (if row.owner == NONE { id } else { row.owner }).to_usize()].kind != NodeKind.Trait
+        let is_by_bounds = self.is_by_bounds(s, id) && self.decls.rows[checked (if row.owner == NO_ROW { id } else { row.owner })].kind != NodeKind.Trait
         let is_shown = module != STD && (row.kind == NodeKind.Impl || row.kind == NodeKind.ComptimeLet || row.kind == NodeKind.ComptimeBlock || is_by_bounds || self.is_alone(s, id))
         let at = Place(row: id, module: module, part: part, is_shown: is_shown, is_form: false)
-        self.results[checked id.to_usize()].state = State.Running
+        self.results[checked id].state = State.Running
         let by = self.by
         self.by = None
         let (base, needs, is_loose) = (self.parts.len(), self.needs, self.is_loose)
@@ -910,20 +924,20 @@ impl Heads {
         for i in base..self.parts.len() { self.lists.push(self.parts[checked i]) }
         let count = self.lists.len() - start
         self.parts.truncate(base)
-        self.results[checked id.to_usize()] = HeadResult(state: state, start: start.wrapping_to_u32(), count: count.wrapping_to_u32())
+        self.results[checked id] = HeadResult(state: state, start: start.wrapping_to_u32(), count: count.wrapping_to_u32())
         state
     }
 
     // Checks the types of the fields again for a type with these arguments: with its parameters, nobody asks if they are `Sendable`.
-    pub fn check_fields_with(inout self, s: Sources, id: u32, ty: u32) -> Result[(), Fail] {
-        self.check_head_with(s, id, Subst(module: self.decls.module(self.decls.rows[checked id.to_usize()]), row: id, of: ty, of_trait: NONE, this: NONE, imp: NONE, method: NONE, other: NONE, own: NONE))
+    pub fn check_fields_with(inout self, s: Sources, id: RowId, ty: u32) -> Result[(), Fail] {
+        self.check_head_with(s, id, Subst(module: self.decls.module(self.decls.rows[checked id]), row: id, of: ty, of_trait: NO_ROW, this: NONE, imp: NO_ROW, method: NO_ROW, other: NONE, own: NONE))
     }
 
     // Checks the head of a function of the program with other types for its parameters, one of which lends something. The bounds do
     // not say that it may not.
-    pub fn check_head_with(inout self, s: Sources, id: u32, by: Subst) -> Result[(), Fail] {
+    pub fn check_head_with(inout self, s: Sources, id: RowId, by: Subst) -> Result[(), Fail] {
         let at = self.spot(s, id)
-        let place = Place(row: id, module: self.decls.module(self.decls.rows[checked id.to_usize()]), part: at.part, is_shown: true, is_form: false)
+        let place = Place(row: id, module: self.decls.module(self.decls.rows[checked id]), part: at.part, is_shown: true, is_form: false)
         let (before, base, needs, is_loose) = (self.by, self.parts.len(), self.needs, self.is_loose)
         self.by = Some(by)
         self.is_loose = false
@@ -969,7 +983,7 @@ impl Heads {
                 self.here(s, of)?
             } else if self.is_io(file, at.part, param, at.row) {
                 hidden += 1
-                self.pool.pair(Kind.Param, at.row, hidden - 1)
+                self.pool.param(at.row, hidden - 1)
             } else {
                 self.resolve(s, file, at, param.b)?
             }
@@ -980,7 +994,7 @@ impl Heads {
         let node = file.tree.node(at.part, result)
         let is_never = node.kind == NodeKind.NameType && node.a == names.NEVER && node.b == names.NO_NAME
         var ty = if is_never { types.NEVER } else { self.resolve(s, file, at, result)? }
-        if at.module != STD && !self.is_of_trait(s, at.row) && !self.is_returnable(s, ty)? { return self.fail(s, at, ErrorKind.InResult, NONE, decl.a, at.row, ty) }
+        if at.module != STD && !self.is_of_trait(s, at.row) && !self.is_returnable(s, ty)? { return self.fail(s, at, ErrorKind.InResult, NONE, decl.a, at.row.n, ty) }
         if self.is_wrong_test(s, at.row, ty) { return self.fail(s, at, ErrorKind.TestHead, NONE, names.NO_NAME, NONE, types.ERROR) }
         let flags = file.tree.number(at.part, decl.b)
         if flags & tree.LET_PLACE != 0 { ty = self.pool.of_type(Kind.LetPlace, ty) }
@@ -990,39 +1004,39 @@ impl Heads {
     }
 
     // Whether it is a `@test` with parameters or a result. Rust does not look at one that takes a function or a value.
-    fn is_wrong_test(self, s: Sources, id: u32, result: u32) -> bool {
+    fn is_wrong_test(self, s: Sources, id: RowId, result: u32) -> bool {
         if !self.has_attribute(s, id, names.TEST) || self.value_params(s, id) > 0 || self.fn_params(s, id) > 0 { return false }
         let at = self.spot(s, id)
         result != types.UNIT || s.file(at.which).tree.inside(at.part, at.decl).1 > 0 || s.file(at.which).tree.generics(at.part, at.decl).1 > 0
     }
 
     // Whether it is a function of a type that takes functions and no `self`.
-    fn takes_fn_without_self(self, s: Sources, id: u32) -> bool {
-        if self.decls.rows[checked id.to_usize()].owner == NONE || self.fn_params(s, id) == 0 || self.is_of_trait(s, id) { return false }
+    fn takes_fn_without_self(self, s: Sources, id: RowId) -> bool {
+        if self.decls.rows[checked id].owner == NO_ROW || self.fn_params(s, id) == 0 || self.is_of_trait(s, id) { return false }
         let at = self.spot(s, id)
         let first = s.file(at.which).tree.inside(at.part, at.decl).0
         !decls.is_self(s.file(at.which).tree.node(at.part, s.file(at.which).tree.number(at.part, first)).kind)
     }
 
     // Whether nothing can call it, as it takes both functions and values.
-    pub fn is_uncallable(self, s: Sources, id: u32) -> bool {
-        self.decls.rows[checked id.to_usize()].kind == NodeKind.Fn && self.value_params(s, id) > 0 && self.fn_params(s, id) > 0 && !self.is_of_trait(s, id)
+    pub fn is_uncallable(self, s: Sources, id: RowId) -> bool {
+        self.decls.rows[checked id].kind == NodeKind.Fn && self.value_params(s, id) > 0 && self.fn_params(s, id) > 0 && !self.is_of_trait(s, id)
     }
 
-    fn check_callable(inout self, s: Sources, id: u32) {
+    fn check_callable(inout self, s: Sources, id: RowId) {
         if !self.is_uncallable(s, id) { return }
-        let row = self.decls.rows[checked id.to_usize()]
+        let row = self.decls.rows[checked id]
         let at = Place(row: id, module: self.decls.module(row), part: self.spot(s, id).part, is_shown: true, is_form: false)
         let _ = self.fail(s, at, if self.takes_fn_without_self(s, id) { ErrorKind.TakesFn } else { ErrorKind.TakesBoth }, NONE, row.name, NONE, types.ERROR)
-        self.results[checked id.to_usize()].state = State.Wrong
+        self.results[checked id].state = State.Wrong
         // A free function keeps its name.
-        if row.owner != NONE { self.decls.mark(id, decls.WRONG) }
+        if row.owner != NO_ROW { self.decls.mark(id, decls.WRONG) }
     }
 
     // Whether it is a member of a trait or of an impl of one.
-    pub fn is_of_trait(self, s: Sources, id: u32) -> bool {
-        let owner = self.decls.rows[checked id.to_usize()].owner
-        if owner == NONE { return false }
+    pub fn is_of_trait(self, s: Sources, id: RowId) -> bool {
+        let owner = self.decls.rows[checked id].owner
+        if owner == NO_ROW { return false }
         let above = self.spot(s, owner)
         above.decl.kind == NodeKind.Trait || (above.decl.kind == NodeKind.Impl && s.file(above.which).tree.number(above.part, above.decl.b + 1) != names.NO_NAME)
     }
@@ -1055,7 +1069,7 @@ impl Heads {
             let ty = self.resolve(s, file, at, field.b)?
             // Whether another type lends is known when all types are there: see `check_lent_fields`.
             if is_view(self.pool.item(ty).kind) {
-                return self.fail(s, at, ErrorKind.InField, id, field.a, at.row, ty)
+                return self.fail(s, at, ErrorKind.InField, id, field.a, at.row.n, ty)
             }
             if is_c { self.check_c_type(s, at, ty, id, field.a, c_calls.FIELD)? }
             self.parts.push(ty)
@@ -1071,7 +1085,7 @@ impl Heads {
             for f in 0..inner.1 {
                 let id = file.tree.number(at.part, inner.0 + f)
                 let ty = self.resolve(s, file, at, file.tree.node(at.part, id).b)?
-                if is_view(self.pool.item(ty).kind) { return self.fail(s, at, ErrorKind.InVariant, id, variant.a, at.row, ty) }
+                if is_view(self.pool.item(ty).kind) { return self.fail(s, at, ErrorKind.InVariant, id, variant.a, at.row.n, ty) }
                 self.parts.push(ty)
             }
         }
@@ -1111,9 +1125,9 @@ impl Heads {
     }
 
     pub fn self_type(inout self, s: Sources, at: Place) -> Result[u32, Fail] {
-        let owner = self.decls.rows[checked at.row.to_usize()].owner
-        if owner == NONE { return Err(Fail.Open) }
-        if self.decls.rows[checked owner.to_usize()].kind == NodeKind.Trait { return Ok(self.pool.pair(Kind.Param, owner, types.SELF)) }
+        let owner = self.decls.rows[checked at.row].owner
+        if owner == NO_ROW { return Err(Fail.Open) }
+        if self.decls.rows[checked owner].kind == NodeKind.Trait { return Ok(self.pool.param(owner, types.SELF)) }
         let state = self.ask(s, owner)
         if !is_known(state) { return Err(Fail.Open) }
         if state == State.NoViews { self.no_views() } else if state == State.Needs { self.needs = State.Needs }
@@ -1123,63 +1137,63 @@ impl Heads {
     }
 
     // The `Self` of an impl of a program, once it is known to cover the type with this head: with the parameters of the impl.
-    pub fn set_self(inout self, id: u32, head: u32, count: u32) {
+    pub fn set_self(inout self, id: RowId, head: u32, count: u32) {
         var ty = if head == impls.SLICE || head == impls.SLICE_MUT { types.ERROR } else { impls.fixed_of(head) }
         if impls.is_row(head) {
             for i in 0..count {
-                let param = self.pool.pair(Kind.Param, id, i)
+                let param = self.pool.param(id, i)
                 self.parts.push(param)
             }
             let base = self.parts.len() - count.to_usize()
             ty = self.ended(Kind.Declared, head, base)
         } else if ty == types.ERROR {
-            let param = self.pool.pair(Kind.Param, id, 0)
+            let param = self.pool.param(id, 0)
             ty = self.pool.of_type(if head == impls.SLICE { Kind.Slice } else { Kind.SliceMut }, param)
         }
-        self.results[checked id.to_usize()] = HeadResult(state: State.Right, start: self.lists.len().wrapping_to_u32(), count: 1)
+        self.results[checked id] = HeadResult(state: State.Right, start: self.lists.len().wrapping_to_u32(), count: 1)
         self.lists.push(ty)
     }
 
-    // The associated type with this name in a trait or an impl of one, or `NONE`.
-    pub fn assoc_of(self, owner: u32, name: u32) -> u32 {
-        var link = self.impls.first(owner, name)
+    // The associated type with this name in a trait or an impl of one, or `NO_ROW`.
+    pub fn assoc_of(self, owner: RowId, name: u32) -> RowId {
+        var link = self.impls.first(owner.n, name)
         while link != NONE {
             let row = self.impls.row(link)
-            if self.decls.rows[checked row.to_usize()].kind == NodeKind.AssocType { return row }
+            if self.decls.rows[checked row].kind == NodeKind.AssocType { return row }
             link = self.impls.next(link)
         }
-        NONE
+        NO_ROW
     }
 
-    // The method with this name in a trait, or `NONE`.
-    pub fn method_of(self, of: u32, name: u32) -> u32 {
-        var link = self.impls.first(of, name)
+    // The method with this name in a trait, or `NO_ROW`.
+    pub fn method_of(self, of: RowId, name: u32) -> RowId {
+        var link = self.impls.first(of.n, name)
         while link != NONE {
             let row = self.impls.row(link)
-            if self.decls.rows[checked row.to_usize()].kind == NodeKind.Fn { return row }
+            if self.decls.rows[checked row].kind == NodeKind.Fn { return row }
             link = self.impls.next(link)
         }
-        NONE
+        NO_ROW
     }
 
-    // The trait of an impl, or `NONE`.
-    pub fn trait_of(inout self, s: Sources, id: u32) -> u32 {
+    // The trait of an impl, or `NO_ROW`.
+    pub fn trait_of(inout self, s: Sources, id: RowId) -> RowId {
         let at = self.spot(s, id)
         let name = s.file(at.which).tree.number(at.part, at.decl.b + 1)
-        if name == names.NO_NAME { return NONE }
-        let place = Place(row: id, module: self.decls.module(self.decls.rows[checked id.to_usize()]), part: at.part, is_shown: false, is_form: true)
-        self.find_trait(s, place, NONE, name, s.file(at.which).tree.number(at.part, at.decl.b)).unwrap_or(NONE)
+        if name == names.NO_NAME { return NO_ROW }
+        let place = Place(row: id, module: self.decls.module(self.decls.rows[checked id]), part: at.part, is_shown: false, is_form: true)
+        self.find_trait(s, place, NONE, name, s.file(at.which).tree.number(at.part, at.decl.b)).unwrap_or(NO_ROW)
     }
 
     // The type that an associated type of an impl is.
-    pub fn value_of(inout self, s: Sources, member: u32, is_form: bool) -> Result[u32, Fail] {
+    pub fn value_of(inout self, s: Sources, member: RowId, is_form: bool) -> Result[u32, Fail] {
         if is_form {
             let at = self.spot(s, member)
             if at.decl.b == NONE { return Err(Fail.Open) }
             // It stands for itself.
             if self.open_forms > MOST_OPEN { return Err(Fail.Reported) }
             self.open_forms += 1
-            let place = Place(row: member, module: self.decls.module(self.decls.rows[checked member.to_usize()]), part: at.part, is_shown: false, is_form: true)
+            let place = Place(row: member, module: self.decls.module(self.decls.rows[checked member]), part: at.part, is_shown: false, is_form: true)
             let found = self.resolve(s, s.file(at.which), place, at.decl.b)
             self.open_forms -= 1
             return found

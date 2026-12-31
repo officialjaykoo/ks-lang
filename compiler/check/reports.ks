@@ -6,6 +6,9 @@ use base.errors.one_edit
 use base.errors.Report
 use base.errors.Span
 use base.errors.TextEdit
+use base.ids.ModuleId
+use base.ids.NO_ROW
+use base.ids.RowId
 use base.names
 use base.names.Names
 use check.Bodies
@@ -13,6 +16,7 @@ use check.BodyState
 use check.by_bounds
 use check.casts
 use check.coherence.Coherence
+use check.decls.STD
 use check.early
 use check.exprs
 use check.formats
@@ -86,7 +90,7 @@ pub fn push_reports(inout of_bodies: Bodies, of_impls: Coherence, h: Heads, s: S
                 None => false,
             }
             if lists_methods || of_impls.may_hide(all, made.message.as_str()) || h.says_unsure(all, made.message.as_str()) {
-                of_bodies.states[checked row.to_usize()] = BodyState.Open
+                of_bodies.states[checked row] = BodyState.Open
                 continue
             }
             if !h.decls.broken.is_empty() {
@@ -112,7 +116,7 @@ pub fn push_reports(inout of_bodies: Bodies, of_impls: Coherence, h: Heads, s: S
                 if seen.contains(name) { continue }
                 seen.push(name)
             }
-            reports.push(((h.decls.module(h.decls.rows[checked row.to_usize()]) - 1).to_usize(), made))
+            reports.push((h.decls.module(h.decls.rows[checked row]).place(), made))
         }
         from = end
     }
@@ -120,7 +124,7 @@ pub fn push_reports(inout of_bodies: Bodies, of_impls: Coherence, h: Heads, s: S
 
 fn is_string(h: Heads, s: Sources, ty: u32) -> bool {
     let item = h.pool.item(ty)
-    item.kind == Kind.Declared && h.lang(s, item.a).0 == names.STRING
+    item.kind == Kind.Declared && h.lang(s, item.row()).0 == names.STRING
 }
 
 // Says how to get from a `String` to a `Str` and back, where one stands for the other.
@@ -146,7 +150,7 @@ fn with_text_hint(move made: Report, e: BodyError, wanted: u32, found: u32, h: H
 
 fn range_report(e: BodyError, text: Str, span: Span, h: Heads, s: Sources, all: Names) -> Report {
     var hint = "a range of a `".to_string()
-    h.push_type(e.range_of, NONE, s, all, &hint)
+    h.push_type(e.range_of, NO_ROW, s, all, &hint)
     hint.push_str("` can only be read; one to write in is `xs.as_slice_mut()[a..b]`")
     if !e.is_mutable { hint.push_str(", where the list is a `var` or an `inout` parameter") }
     let made = Report.hinted(Code.E0006, text, hint.as_str(), span)
@@ -281,7 +285,7 @@ comptime let TO_FSTR: Str = "write `f` and double the other braces"
 
 // `x: .., y: ..` for the values of a variant.
 fn push_value_names(h: Heads, s: Sources, e: BodyError, all: Names, inout hint: String) {
-    let at = h.spot(s, e.number)
+    let at = h.spot(s, RowId(n: e.number))
     let (from, count) = s.file(at.which).tree.inside(at.part, at.decl)
     for v in 0..count {
         let variant = s.file(at.which).tree.node(at.part, s.file(at.which).tree.number(at.part, from + v))
@@ -296,13 +300,13 @@ fn push_value_names(h: Heads, s: Sources, e: BodyError, all: Names, inout hint: 
 }
 
 // The names of functions that `name` is probably a mistake for: those of the module, what `use` lines bring in, and those of std.
-fn push_close_functions(h: Heads, module: u32, name: Str, all: Names, inout hint: String) {
+fn push_close_functions(h: Heads, module: ModuleId, name: Str, all: Names, inout hint: String) {
     var close = List[Str].new()
     var best = !0usize
-    for row in h.decls.rows {
-        let is_std = h.decls.module(row) == 0
-        let is_use = row.kind == NodeKind.Use && h.decls.module(row) == module && is_item(h.decls.uses[checked row.owner.to_usize()])
-        let is_fn = row.kind == NodeKind.Fn && row.owner == NONE && (if is_std { row.flags & decls.PUB != 0 } else { h.decls.module(row) == module })
+    for row in h.decls.rows.as_slice() {
+        let is_std = h.decls.module(row) == STD
+        let is_use = row.kind == NodeKind.Use && h.decls.module(row) == module && is_item(h.decls.uses[checked row.owner.index()])
+        let is_fn = row.kind == NodeKind.Fn && row.owner == NO_ROW && (if is_std { row.flags & decls.PUB != 0 } else { h.decls.module(row) == module })
         if !is_use && !is_fn { continue }
         let known = all.name(row.name)
         if known.starts_with("__") { continue }
@@ -343,7 +347,7 @@ fn named_args(e: BodyError, span: Span, h: Heads, s: Sources, all: Names) -> Rep
     let count = s.file(at.which).tree.number(at.part, counts + 1)
     // Without a row nobody knows what is called.
     let has_params = e.number != NONE
-    let of = h.spot(s, if has_params { e.number } else { e.row })
+    let of = h.spot(s, if has_params { RowId(n: e.number) } else { e.row })
     var (params_from, params) = s.file(of.which).tree.inside(of.part, of.decl)
     if !has_params {
         params = 0
@@ -442,12 +446,12 @@ pub fn report(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Name
     // Not every `other` is a name.
     let (name, other) = (all.name(e.name), if e.other.to_usize() < all.len() { all.name(e.other) } else { "" })
     var (text, hint, ty, ty2) = (String.new(), String.new(), String.new(), String.new())
-    if e.ty != types.ERROR && e.kind != Wrong.TooFar && e.kind != Wrong.EmptyRange { h.push_type(e.ty, NONE, s, all, &ty) }
-    if e.ty2 != types.ERROR && early.has_types(e.kind) { h.push_type(e.ty2, NONE, s, all, &ty2) }
+    if e.ty != types.ERROR && e.kind != Wrong.TooFar && e.kind != Wrong.EmptyRange { h.push_type(e.ty, NO_ROW, s, all, &ty) }
+    if e.ty2 != types.ERROR && early.has_types(e.kind) { h.push_type(e.ty2, NO_ROW, s, all, &ty2) }
     // What a call calls may have no name.
     let called = if e.name == names.NO_NAME { "fn value" } else { name }
     var code = Code.E0006
-    let module = h.decls.module(h.decls.rows[checked e.row.to_usize()])
+    let module = h.decls.module(h.decls.rows[checked e.row])
     match e.kind {
         Wrong.IntSuffix => text.write_format(f"unsupported integer suffix `{name}`"),
         Wrong.FloatSuffix => text.write_format(f"unknown float literal suffix `{name}` (expected `f32` or `f64`)"),
@@ -590,7 +594,7 @@ pub fn report(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Name
         }
         Wrong.TooFar => {
             code = Code.E0055
-            h.push_type(e.ty, NONE, s, all, &ty)
+            h.push_type(e.ty, NO_ROW, s, all, &ty)
             let by = h.pool.int_bits(h.pool.item(e.ty2)).wrapping_to_i128()
             text.write_format(f"a shift by {by} is too far for `{ty}`, which has {e.number} bits")
             hint.write_format(f"only the amount modulo {e.number} would count; shift by 0 to {e.number - 1}, or use a wider type")
@@ -615,13 +619,13 @@ pub fn report(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Name
         Wrong.NoField => text.write_format(f"no field `{name}` on type `{ty}`"),
         Wrong.PrivateField => {
             code = Code.E0021
-            let row = h.decls.rows[checked e.number.to_usize()]
+            let row = h.decls.rows[checked RowId(n: e.number)]
             let (of, module) = (all.name(row.name), h.decls.module(row))
-            if module == 0 {
+            if module == STD {
                 text.write_format(f"field `{name}` of the std type `{of}` is private")
                 hint.write_format(f"create and use `{of}` only through its functions and methods")
             } else {
-                text.write_format(f"field `{name}` of `{of}` in module `{s.program.modules[checked module.to_usize() - 1].name}` is private")
+                text.write_format(f"field `{name}` of `{of}` in module `{s.module(module).name}` is private")
                 hint.write_format(f"write `pub {name}: ...` in the declaration of `{of}`, or use a method of `{of}`")
             }
         }
@@ -888,9 +892,9 @@ pub fn report(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Name
         }
         Wrong.UnknownArg => {
             code = Code.E0014
-            let of = h.spot(s, e.other)
+            let of = h.spot(s, RowId(n: e.other))
             let param = s.file(of.which).tree.node(of.part, h.generic(s.file(of.which), of, e.number)).a
-            text.write_format(f"cannot infer type parameter `{all.name(param)}` for `{all.name(h.decls.rows[checked e.other.to_usize()].name)}")
+            text.write_format(f"cannot infer type parameter `{all.name(param)}` for `{all.name(h.decls.rows[checked RowId(n: e.other)].name)}")
             if e.name != names.NO_NAME { text.write_format(f".{name}") }
             text.push_str("`; specify it explicitly")
             hint.push_str(TYPE_ARGS)
@@ -907,8 +911,10 @@ pub fn report(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Name
         }
         Wrong.CannotMake => {
             code = Code.E0021
-            let row = h.decls.rows[checked e.number.to_usize()]
-            let (of, module) = (all.name(row.name), s.program.modules[checked h.decls.module(row).to_usize() - 1].name.as_str())
+            let row = h.decls.rows[checked RowId(n: e.number)]
+            let of = all.name(row.name)
+            let id = h.decls.module(row)
+            let module = s.module(id).name.as_str()
             text.write_format(f"`{of}` in module `{module}` cannot be created here: its field `{name}` is private")
             hint.write_format(f"call a function of `{module}` that returns a `{of}`, or write `pub` in front of the fields of `{of}`")
         }
@@ -937,7 +943,7 @@ pub fn report(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Name
         Wrong.UndefinedFn => {
             code = Code.E0004
             text.write_format(f"undefined function `{name}`")
-            push_close_functions(h, h.decls.module(h.decls.rows[checked e.row.to_usize()]), name, all, &hint)
+            push_close_functions(h, h.decls.module(h.decls.rows[checked e.row]), name, all, &hint)
             if hint.is_empty() { hint.push_str("check the name, receiver type, or `use` imports") }
         }
         Wrong.NamedArgs => return named_args(e, span, h, s, all),
@@ -992,7 +998,7 @@ pub fn report(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Name
         }
         Wrong.UnknownMethodArg => {
             code = Code.E0014
-            push_unknown(h, s, e, all, if e.node == NONE { "x" } else { all.name(h.decls.rows[checked e.node.to_usize()].name) }, &text)
+            push_unknown(h, s, e, all, if e.node == NONE { "x" } else { all.name(h.decls.rows[checked RowId(n: e.node)].name) }, &text)
             hint.push_str(TYPE_ARGS)
         }
         Wrong.PtrOf => text.push_str("`ptr_of` expects a single `&place` argument (e.g. `ptr_of(&x)`)"),
@@ -1332,18 +1338,18 @@ pub fn report(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Name
         }
         Wrong.UnknownTypeArg => {
             code = Code.E0014
-            let of = h.spot(s, e.other)
+            let of = h.spot(s, RowId(n: e.other))
             let param = s.file(of.which).tree.node(of.part, h.generic(s.file(of.which), of, e.number)).a
-            let owner = all.name(h.decls.rows[checked e.node.to_usize()].name)
+            let owner = all.name(h.decls.rows[checked RowId(n: e.node)].name)
             text.write_format(f"cannot infer type parameter `{all.name(param)}` for `{owner}.{name}`; specify `{owner}[T].{name}(...)`")
             hint.push_str(TYPE_ARGS)
         }
         Wrong.PrivateMethod => {
             code = Code.E0021
-            let owner = h.decls.module(h.decls.rows[checked e.number.to_usize()])
+            let owner = h.decls.module(h.decls.rows[checked RowId(n: e.number)])
             text.write_format(f"method `{name}` on `")
             similar.push_head(h, similar.head_of(h, e.ty), all, &text)
-            let of = if owner == decls.STD { "prelude" } else { s.program.modules[checked owner.to_usize() - 1].name.as_str() }
+            let of = if owner == decls.STD { "prelude" } else { s.module(owner).name.as_str() }
             text.write_format(f"` in module `{of}` is private")
             hint.push_str("mark the item or method with `pub` in its defining module")
         }
@@ -1424,7 +1430,7 @@ pub fn report(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Name
             text.write_format(f"type `{ty}` does not implement trait `Clone` (required by `.clone()`)")
             if e.number != NONE { hint.write_format(f"{h.derive_label(e.number, all)}; or: ") }
             let item = h.pool.item(e.ty)
-            let of_program = item.kind == Kind.Declared && h.decls.module(h.decls.rows[checked item.a.to_usize()]) != decls.STD
+            let of_program = item.kind == Kind.Declared && h.decls.module(h.decls.rows[checked item.row()]) != decls.STD
             hint.push_str(if of_program { "add `@derive(Clone)` to the type, or write an `impl Clone`" } else { "add `impl Trait for Type { ... }` for this type" })
             return h.with_copy_fix(Report.hinted(Code.E0015, text.as_str(), hint.as_str(), span), e.number, s, all)
         }
@@ -1588,7 +1594,7 @@ pub fn report(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Name
                 text.write_format(f"`{name}` has `")
                 h.push_signature(e.row, s, all, &text)
                 text.write_format(f"` but `{all.name(e.other)}` has `")
-                h.push_signature(e.node, s, all, &text)
+                h.push_signature(RowId(n: e.node), s, all, &text)
                 text.push('`')
             }
         }
@@ -1758,7 +1764,7 @@ fn literal(file: File, part: tree.Part, token: u32) -> u128 {
 
 // A type parameter of a function that nothing says. `on` is what stands in front of the `.`.
 fn push_unknown(h: Heads, s: Sources, e: BodyError, all: Names, on: Str, inout text: String) {
-    let of = h.spot(s, e.other)
+    let of = h.spot(s, RowId(n: e.other))
     let id = h.generic(s.file(of.which), of, e.number)
     let param = if id == NONE { "Io" } else { all.name(s.file(of.which).tree.node(of.part, id).a) }
     let name = all.name(e.name)
