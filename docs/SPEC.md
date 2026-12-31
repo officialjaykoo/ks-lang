@@ -1,6 +1,6 @@
 # KS-Lang Specification
 
-The language as it is, 2026-12-30. It is frozen since 2026-12-26; decisions and their reasons are in `docs/DECISIONS.md`. What is not built says *planned*. Names of std are in `docs/guide/std/`.
+The language as it is, 2026-12-31. It is frozen since 2026-12-26; decisions and their reasons are in `docs/DECISIONS.md`. What is not built says *planned*. Names of std are in `docs/guide/std/`.
 
 ## 1. Principles
 
@@ -195,8 +195,15 @@ Names show cost. The names in the examples of this section show the patterns; no
 |---|---|---|
 | Types, traits, enum variants | PascalCase | `HashMap`, `Ord`, `Some` |
 | Functions, variables, fields, modules | snake_case | `read_file`, `max_len` |
-| Constants | SCREAMING_SNAKE | `MAX_THREADS` |
+| Constants, `comptime` parameters in `[..]` | SCREAMING_SNAKE | `MAX_THREADS`, `[comptime N: usize]` |
 | Type parameters | One capital letter | `T`, `K`, `V` |
+
+Another casing is an error (`E0065`). The details:
+
+- A value parameter `comptime n: i64` is a parameter like any other, in snake_case.
+- In PascalCase several capital letters in a row are right (`HTTPServer`), and a `_` may only stand between two digits (`X86_64`). A `_` may stand in front of each name and at its end.
+- A module has the name of its file, also the first one, which `ksc` gets: letters, digits and `_`, no digit in front, and no word of the language. `my-app.ks` is an error.
+- Not checked, as the program does not choose them: `extern "C"` functions with their parameters, `@export` functions, `@c` types with their fields, and methods in an `impl` of a trait, where the trait has the error.
 
 The words at the front or back of a function name fix its cost and behaviour:
 
@@ -220,9 +227,9 @@ Prohibitions:
 
 - A function that allocates or is O(n) may not have a noun name. `io.args()`, which makes a new `List[String]`, is an exception.
 - Only these abbreviations are allowed. Every other word is spelled out.
-  - General: `len`, `min`, `max`, `str`, `buf`, `ptr`, `idx`, `io`, `fmt`, `addr`, `alloc`, `args`, `char`, `cstr`, `dealloc`, `deque`, `elem`, `err`, `id`, `iter`, `mut`, `ord`, `recv`, `ref`, `rev`, `val`, `ws` (white space).
-  - Numbers: `abs`, `add`, `approx`, `ceil`, `div`, `matmul`, `mul`, `neg`, `recip`, `rem`, `shl`, `shr`, `sqrt`, `sub`; `eq`, `le`, `lt`, `ne`, `cmp`; `secs`, `millis`, `micros`, `nanos`.
-  - Names from elsewhere: `Arc`, `Rc`, `Condvar`, `Mutex`, `RwLock`, `ascii`, `hexdigit`, `simd`, `soa`, `tcp`, `utf8`.
+  - General: `len`, `min`, `max`, `str`, `buf`, `ptr`, `idx`, `io`, `fmt`, `addr`, `alloc`, `args`, `char`, `cstr`, `dealloc`, `deque`, `dir`, `elem`, `env`, `err`, `id`, `iter`, `mut`, `ord`, `recv`, `ref`, `rev`, `stat`, `val`, `ws` (white space).
+  - Numbers: `abs`, `add`, `approx`, `ceil`, `cos`, `div`, `exp`, `log`, `matmul`, `mul`, `neg`, `pow`, `recip`, `rem`, `shl`, `shr`, `sin`, `sqrt`, `sub`; `eq`, `le`, `lt`, `ne`, `cmp`; `secs`, `millis`, `micros`, `nanos`.
+  - Names from elsewhere: `Arc`, `Rc`, `Condvar`, `Mutex`, `RwLock`, `ascii`, `hexdigit`, `simd`, `soa`, `tcp`, `udp`, `utc`, `utf8`.
 - One feature has one name. There are no alias functions.
 - SIMD versions get no separate names; the compiler chooses them.
 
@@ -478,6 +485,7 @@ The three items originally left open are all decided. Only benchmark-gated candi
 ### 15.3 Float Literal Suffixes & Binary File I/O
 - Float literals accept optional `_?(f32|f64)` suffixes (`0.0f32`, `0.1_f32`, `1.0e-4f64`) while preserving contextual type inference (defaulting to `f64`) when omitted.
 - `Io` provides binary file I/O: `read_file_bytes(path: Str) -> Result[Bytes, IoError]` and `write_file_bytes(path: Str, data: Slice[u8]) -> Result[(), IoError]`.
+- On Linux, `io.run` and `Output.code` give 128 and the number of the signal for a program that a signal has ended, as a shell does. `DirEntry.is_dir` is false there for a link, so that nothing goes round in circles or deletes what a link leads to.
 
 ### 15.4 `Condvar` and MPMC Channels
 - **`Condvar`:** `@align(64)` sequence-counter futex condition variable (Win32 `WaitOnAddress` / `WakeByAddressSingle` / `WakeByAddressAll` on Windows x64; `SYS_futex` on Linux x64), marked interior-mutable to suppress `noalias`/`readonly`:

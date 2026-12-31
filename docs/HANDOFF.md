@@ -58,11 +58,7 @@ What stands in the way of macOS on `main`. The half for ARM is there: `ARM` in `
 
 ## Open questions for J
 
-J has kept the names of std as they are built (2026-12-30). SPEC §5 does not yet allow the short forms `pow`, `sin`, `cos`, `exp`, `log`, `dir`, `env`, `udp`, `utc` and `stat`: add them to its list?
-
-Proposals for the casing rule (E0065), which SPEC §5 does not say: a value parameter `comptime n: i64` is snake_case and a `comptime` parameter in `[..]` SCREAMING_SNAKE_CASE; `HTTPServer` and `X86_64` are PascalCase; a `_` may stand in front or at the end; not checked are `extern "C"` and `@export` functions, `@c` types with their fields, and the name of the first file.
-
-Two rules for Linux that SPEC does not have, as they are built (*proposals*): `Output.code` and `io.run` give 128 and the number of the signal for a program that a signal has ended, as a shell does; and `DirEntry.is_dir` is false for a link, so that nothing goes round in circles or deletes what a link leads to.
+A `Copy` value of a type is not used as SPEC §4 and §6.1 say, "a use of a `Copy` value copies its bits": a variable with one needs `move x` or `x.clone()` for a `move` parameter (E0009), and after `move x` it counts as moved (E0011). A number needs neither, and `[move x]` of a closure copies both. Should the call copy a `Copy` type as it does a number? No program that is right now would change.
 
 A possible later addition, no question: a `Task[()]` for `let t = g.start(..)` of a closure without a result, which returns `()` now.
 
