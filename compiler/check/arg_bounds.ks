@@ -265,7 +265,45 @@ impl Heads {
         if self.needs == State.Right { self.needs = State.NoViews }
     }
 
-    // With a view as argument: a field of std that is only a parameter then holds it.
+    fn view_in_field(self, ty: u32, base: usize, check_ptr: bool) -> u32 {
+        let item = self.pool.item(ty)
+        match item.kind {
+            Kind.Param => {
+                let arg = self.parts[checked base + item.b.to_usize()]
+                if is_view(self.pool.item(arg).kind) { arg } else { NONE }
+            }
+            Kind.Ptr => {
+                if !check_ptr { return NONE }
+                let inside = self.view_in_field(item.a, base, true)
+                if inside != NONE { return inside }
+                if self.pool.item(item.a).kind == Kind.Fixed {
+                    for i in base..self.parts.len() {
+                        let arg = self.parts[checked i]
+                        if is_view(self.pool.item(arg).kind) { return arg }
+                    }
+                }
+                NONE
+            }
+            Kind.Array => self.view_in_field(item.a, base, check_ptr),
+            Kind.Declared => {
+                for i in 0..self.pool.list(item).len() {
+                    let found = self.view_in_field(self.pool.list(item)[checked i], base, check_ptr)
+                    if found != NONE { return found }
+                }
+                NONE
+            }
+            Kind.Tuple => {
+                for i in 0..self.pool.list(item).len() {
+                    let found = self.view_in_field(self.pool.list(item)[checked i], base, check_ptr)
+                    if found != NONE { return found }
+                }
+                NONE
+            }
+            _ => NONE,
+        }
+    }
+
+    // With a view as argument: a field of std that holds it (directly, via a pointer, or inside another container).
     pub fn check_std_fields(inout self, s: Sources, at: Place, id: u32, row: RowId, base: usize) -> Result[(), Fail] {
         let _ = self.ask(s, row)
         let r = self.decls.rows[checked row]
@@ -273,23 +311,21 @@ impl Heads {
         let part = s.file(which).tree.parts[checked self.decls.part(row)]
         let decl = s.file(which).tree.declaration(part)
         let (from, count) = s.file(which).tree.inside(part, decl)
+        let (lang, is_sc) = self.lang(s, row)
+        let check_ptr = !is_sc && lang != names.MUT_ELEM && lang != names.SLICE_MUT_ITER && lang != names.MAP_ITER_MUT
         var next = 0usize
         for v in 0..count {
             let member = s.file(which).tree.node(part, s.file(which).tree.number(part, from + v))
             let fields = if decl.kind == NodeKind.Enum { s.file(which).tree.inside(part, member).1 } else { 1 }
             for _ in 0..fields {
                 if next >= self.of(row).len() { return Err(Fail.Open) }
-                let item = self.pool.item(self.of(row)[checked next])
+                let field_ty = self.of(row)[checked next]
                 next += 1
-                if item.kind == Kind.Param {
-                    let arg = self.parts[checked base + item.b.to_usize()]
-                    if is_view(self.pool.item(arg).kind) {
-                        // One error for each type is enough.
-                        if at.is_shown && !self.with_view.insert(row.with(arg)) { return Err(Fail.Reported) }
-                        let _ = self.fail(s, at, if decl.kind == NodeKind.Enum { ErrorKind.InVariant } else { ErrorKind.InField }, id, member.a, row.n, arg)?
-                    }
-                } else if item.kind != Kind.Ptr && item.kind != Kind.Fixed {
-                    return Err(Fail.Open)
+                let arg = self.view_in_field(field_ty, base, check_ptr)
+                if arg != NONE {
+                    // One error for each type is enough.
+                    if at.is_shown && !self.with_view.insert(row.with(arg)) { return Err(Fail.Reported) }
+                    let _ = self.fail(s, at, if decl.kind == NodeKind.Enum { ErrorKind.InVariant } else { ErrorKind.InField }, id, member.a, row.n, arg)?
                 }
             }
         }

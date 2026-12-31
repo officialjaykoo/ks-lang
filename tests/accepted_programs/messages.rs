@@ -469,6 +469,10 @@ fn errors_of_std_types_are_at_their_use() {
         ("long", long, vec!["main:2 E0024"]),
         ("once", main("fn f(s: Slice[i64]) {\n    let a = Some(Some(s))\n    let b = Some(s)\n}\n"), vec!["main:2 E0024"]),
         ("field", main("type H {\n    o: Option[Slice[i64]]\n}\n"), vec!["main:2 E0024"]),
+        ("list_slice", main("fn f(s: Slice[i64]) {\n    var xs = List[Slice[i64]].new()\n    xs.push(s)\n}\n"), vec!["main:2 E0024"]),
+        ("box_slice", main("fn f(s: Slice[i64]) {\n    let b = Box.new(s)\n}\n"), vec!["main:2 E0024"]),
+        ("rc_slice", main("use std.rc.Rc\nfn f(s: Slice[i64]) {\n    let r = Rc.new(s)\n}\n"), vec!["main:3 E0024"]),
+        ("table_slice", main("use std.collections.Id\nuse std.collections.Table\n@derive(Copy, Eq, Id)\ntype I { n: u32 }\nfn f(s: Slice[i64]) {\n    var t = Table[I, Slice[i64]].new()\n    let _ = t.push(s)\n}\n"), vec!["main:6 E0024"]),
     ];
     for (name, src, expected) in cases {
         assert_eq!(errors_of(&format!("std_use_{name}"), &[("main.ks", &src)]), expected, "{name}");
