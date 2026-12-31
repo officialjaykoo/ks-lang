@@ -42,7 +42,7 @@ trait doThing { type out_type
 impl doThing for point { type out_type = i64
     fn DoIt(self) -> i64 { self.X + self.yPos } }
 comptime let maxLen: i64 = 4
-fn AddAll[Elem: Copy, comptime n: usize](Xs: Array[Elem, n], F: fn(Elem) -> i64) -> i64 {
+fn AddAll[elem: Copy, comptime n: usize](Xs: Array[elem, n], F: fn(elem) -> i64) -> i64 {
     var Sum = 0
     for Item in Xs[..] { Sum += F(Item) }
     let (A, b) = (Sum, 1)
@@ -66,7 +66,7 @@ fn every_kind_of_name() {
         "type `point` must be in PascalCase: `Point`", "field `X` must be in snake_case: `x`", "field `yPos` must be in snake_case: `y_pos`",
         "variant `red_one` must be in PascalCase: `RedOne`", "trait `doThing` must be in PascalCase: `DoThing`", "type `out_type` must be in PascalCase: `OutType`",
         "method `DoIt` must be in snake_case: `do_it`", "constant `maxLen` must be in SCREAMING_SNAKE_CASE: `MAX_LEN`", "function `AddAll` must be in snake_case: `add_all`",
-        "type parameter `Elem` must be one capital letter: `E`", "constant parameter `n` must be in SCREAMING_SNAKE_CASE: `N`", "parameter `Xs` must be in snake_case: `xs`",
+        "type parameter `elem` must be in PascalCase: `Elem`", "constant parameter `n` must be in SCREAMING_SNAKE_CASE: `N`", "parameter `Xs` must be in snake_case: `xs`",
         "parameter `F` must be in snake_case: `f`", "variable `Sum` must be in snake_case: `sum`", "variable `Item` must be in snake_case: `item`",
         "variable `A` must be in snake_case: `a`", "variable `P` must be in snake_case: `p`", "parameter `V` must be in snake_case: `v`",
         "variable `otherName` must be in snake_case: `other_name`",
@@ -77,7 +77,7 @@ fn every_kind_of_name() {
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     assert!(names(&dir).is_empty());
     let text = std::fs::read_to_string(dir.join("t.ks")).unwrap();
-    assert!(text.contains("fn add_all[E: Copy, comptime N: usize](xs: Array[E, N], f: fn(E) -> i64) -> i64 {"), "{text}");
+    assert!(text.contains("fn add_all[Elem: Copy, comptime N: usize](xs: Array[Elem, N], f: fn(Elem) -> i64) -> i64 {"), "{text}");
     assert_eq!(String::from_utf8_lossy(&ksc(&["run", "t.ks"], &dir).stdout), "5 4\n1\n");
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -93,6 +93,8 @@ fn callBack(x: i32) -> i32 { x }
 type _Hidden { _x: i64, type_: i64 }
 type X86_64 { r8: i64 }
 enum Wire { HTTP, Http2, A1 }
+type Table[Key: Copy, Value, K2] { key: Key, value: Value, more: K2 }
+impl[Key: Copy, Value, K2] Table[Key, Value, K2] { fn both[Other](self, move o: Other) -> (Key, Other) { (self.key, move o) } }
 comptime let _LIMIT_2: i64 = 3
 comptime let N: usize = 2
 fn __own(_: i64, _unused: i64, comptime n: i64) -> i64 { n }
@@ -101,10 +103,10 @@ fn main() { let __x_1 = __own(1, 2, 3) + _LIMIT_2 }
     std::fs::write(dir.join("t.ks"), text).unwrap();
     assert_eq!(names(&dir), Vec::<String>::new());
     // Only an error of its own shows that it is looked for in functions that nothing uses, and what a word of the language gets.
-    std::fs::write(dir.join("t.ks"), "fn Type() {}\nfn a[Key, Kind](k: Key, l: Kind) { let I64 = 1 }\nfn main() {}\n").unwrap();
+    std::fs::write(dir.join("t.ks"), "fn Type() {}\nfn a[key, Two_Words](k: key, l: Two_Words) { let I64 = 1 }\nfn main() {}\n").unwrap();
     let found = names(&dir);
     assert_eq!(found[0], "function `Type` must be in snake_case, and `type` is a word of the language: `type_`");
-    assert_eq!(found[1..3], ["type parameter `Key` must be one capital letter: `K`", "type parameter `Kind` must be one capital letter: `I`"]);
+    assert_eq!(found[1..3], ["type parameter `key` must be in PascalCase: `Key`", "type parameter `Two_Words` must be in PascalCase: `TwoWords`"]);
     assert_eq!(found[3], "variable `I64` must be in snake_case, and `i64` is a word of the language: `i64_`");
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -32,7 +32,7 @@ pub enum Style {
     Pascal,
     Snake,
     Upper,
-    // One capital letter.
+    // One capital letter, for the type parameters of std.
     Letter,
     // Of a name that is not the program's choice.
     Any,
@@ -156,7 +156,7 @@ fn words(name: Str) -> List[Str] {
     made
 }
 
-// The same name in a casing. For `Letter` see `Search.letter`.
+// The same name in a casing.
 pub fn cased(name: Str, style: Style) -> String {
     let bare = inner(name)
     var front = 0usize
@@ -180,13 +180,14 @@ pub fn cased(name: Str, style: Style) -> String {
 // Goes through the declarations of files. Without `takes_all` it keeps only the wrong ones.
 type Walk {
     takes_all: bool,
+    is_std: bool,
     found: List[Decl],
     // By the number of a name, a bit for each `Style` that it is known to have: most names are there many times.
     known: List[u8],
 }
 
 impl Walk {
-    fn new(takes_all: bool, all: Names) -> Walk { Walk(takes_all: takes_all, found: List.new(), known: List[u8].filled(all.len(), 0)) }
+    fn new(takes_all: bool, is_std: bool, all: Names) -> Walk { Walk(takes_all: takes_all, is_std: is_std, found: List.new(), known: List[u8].filled(all.len(), 0)) }
 
     // Whether there is something to say about a name.
     fn is_new(inout self, all: Names, name: u32, style: Style) -> bool {
@@ -263,7 +264,7 @@ impl Walk {
                 NodeKind.InoutParam => self.local(all, at, node, node.a, Style.Snake, What.Parameter),
                 NodeKind.MoveParam => self.local(all, at, node, node.a, Style.Snake, What.Parameter),
                 NodeKind.ComptimeParam => self.local(all, at, node, node.a, Style.Snake, What.Parameter),
-                NodeKind.Generic => self.local(all, at, node, node.a, Style.Letter, What.TypeParameter),
+                NodeKind.Generic => self.local(all, at, node, node.a, if self.is_std { Style.Letter } else { Style.Pascal }, What.TypeParameter),
                 NodeKind.ComptimeGeneric => self.local(all, at, node, node.a, Style.Upper, What.ConstParameter),
                 NodeKind.FieldDef => self.open(all, at, node, field_style, What.Field, false, is_shown),
                 NodeKind.PubFieldDef => self.open(all, at, node, field_style, What.Field, is_pub, is_shown),
@@ -346,16 +347,14 @@ type Search {
     // By module: where its lines start.
     lines: List[List[u32]],
     has_main: bool,
-    // The letters that type parameters got: module, item, the old name and the new one.
-    letters: List[(usize, usize, u32, u8)],
 }
 
 impl Search {
     fn new(s: Sources, all: Names) -> Search {
-        var walk = Walk.new(true, all)
+        var walk = Walk.new(true, false, all)
         var made = Search(
             decls: List.new(), spots: List.new(), is_taken: List[bool].filled(all.len(), false), is_member: List[bool].filled(all.len(), false), ids: Map[String, u32].with_capacity(all.len()),
-            lines: List.new(), has_main: false, letters: List.new(),
+            lines: List.new(), has_main: false,
         )
         for id in 0..all.len() {
             made.spots.push(List.new())
@@ -413,25 +412,6 @@ impl Search {
 
     fn is_in(self, name: u32, module: usize, item: usize) -> bool {
         self.spots[checked name.to_usize()].iter().any(fn(at) => at.module == module && at.item == item)
-    }
-
-    // One capital letter for a type parameter: the first one of its name that nothing else in the item has, or another one.
-    fn letter(inout self, of: Decl, name: Str) -> String {
-        for known in self.letters { if known.0 == of.module && known.1 == of.item && known.2 == of.name { return f"{known.3.to_char()}".to_string() } }
-        var wanted = name.to_string().uppercased()
-        wanted.push_str("TUVWABCDEFGHIJKLMNOPQRSXYZ")
-        for b in wanted.as_bytes() {
-            if !is_upper(b) || self.letters.iter().any(fn(known) => known.0 == of.module && known.1 == of.item && known.3 == b) { continue }
-            let text = f"{b.to_char()}".to_string()
-            let is_used = match self.ids.get(text) {
-                Some(id) => self.is_in(id, of.module, of.item),
-                None => false,
-            }
-            if is_used { continue }
-            self.letters.push((of.module, of.item, of.name, b))
-            return text
-        }
-        "T".to_string()
     }
 
     // Why the new name cannot take the place of the old one everywhere, or nothing.
@@ -496,9 +476,9 @@ impl Search {
             Style.Pascal => "in PascalCase",
             Style.Snake => "in snake_case",
             Style.Upper => "in SCREAMING_SNAKE_CASE",
-            _ => "one capital letter",
+            _ => "right",
         }
-        var new = if of.style == Style.Letter { self.letter(of, name) } else { cased(name, of.style) }
+        var new = cased(name, of.style)
         let is_keyword = match self.ids.get(new) {
             Some(id) => (id > 0 && id <= names.KEYWORD_COUNT) || names.is_reserved(id) || names.is_primitive(id),
             None => false,
@@ -520,7 +500,7 @@ impl Search {
 
 // The modules of a program with wrong names, and what to say. Std has a test of its own.
 pub fn reports(s: Sources, all: Names) -> List[(usize, Report)] {
-    var walk = Walk.new(false, all)
+    var walk = Walk.new(false, false, all)
     for (m, module) in s.program.modules.iter().enumerate() { walk.file(module.file, m, all) }
     var made = module_names(s, all)
     if walk.found.is_empty() { return made }
@@ -588,7 +568,7 @@ fn module_names(s: Sources, all: Names) -> List[(usize, Report)] {
 
 // The wrong names of std, for a test.
 pub fn of_std(s: Sources, all: Names) -> List[String] {
-    var walk = Walk.new(false, all)
+    var walk = Walk.new(false, true, all)
     for (m, of) in s.std.iter().enumerate() { walk.file(of.file, m, all) }
     walk.found.iter().map(fn(of) => f"{of.what.text()} {all.name(of.name)}".to_string()).collect()
 }

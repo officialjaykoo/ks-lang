@@ -196,7 +196,7 @@ Names show cost. The names in the examples of this section show the patterns; no
 | Types, traits, enum variants | PascalCase | `HashMap`, `Ord`, `Some` |
 | Functions, variables, fields, modules | snake_case | `read_file`, `max_len` |
 | Constants, `comptime` parameters in `[..]` | SCREAMING_SNAKE | `MAX_THREADS`, `[comptime N: usize]` |
-| Type parameters | One capital letter | `T`, `K`, `V` |
+| Type parameters | PascalCase; std has one capital letter | `T`, `Key` |
 
 Another casing is an error (`E0065`). The details:
 
