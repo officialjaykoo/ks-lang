@@ -354,6 +354,42 @@ impl State {
         }
     }
 
+    pub fn has_open(self, of: Open) -> bool {
+        self.open.iter().any(fn(x) => is_same_open(x, of))
+    }
+
+    pub fn has_same(self, of: Same) -> bool {
+        self.same.iter().any(fn(x) => is_same(x, of))
+    }
+
+    // Whether the flag has the other value, or the fact holds anyway, or under the flag.
+    pub fn has_when(self, t: Terms, of: When) -> bool {
+        if has_flag(self.known[..], of.flag ^ 1) || self.has(t, Fact(sum: of.sum, max: of.max)) { return true }
+        let (at, is_there) = find_when(t, self.when[..], of.flag, of.sum)
+        is_there && self.when[checked at].max <= of.max
+    }
+
+    // Learns all that the state `other` says.
+    pub fn add(inout self, t: Terms, from: Store, other: u32) {
+        for of in from.facts_of(other) { self.learn(t, Fact(sum: of.sum, max: of.max), of.reason) }
+        for flag in from.known_of(other) { self.know(flag) }
+        for of in from.open_of(other) { if !self.has_open(of) { self.set_open(t, of) } }
+        for of in from.same_of(other) { if !self.has_same(of) { self.set_same(t, of) } }
+        for of in from.when_of(other) { if !self.has_when(t, of) { self.say(t, of.flag, Fact(sum: of.sum, max: of.max), of.reason) } }
+    }
+
+    // Drops all that the state `other` does not say too.
+    pub fn keep_known(inout self, t: Terms, from: Store, other: u32) {
+        var now = State.new()
+        from.load(other, &now)
+        self.facts.retain(fn(of) => now.has(t, Fact(sum: of.sum, max: of.max)))
+        self.known.retain(fn(of) => has_flag(now.known[..], of))
+        self.open.retain(fn(of) => now.has_open(of))
+        self.same.retain(fn(of) => now.has_same(of))
+        self.when.retain(fn(of) => now.has_when(t, of))
+        self.count(t)
+    }
+
     // Whether the fact is new. The others never take the place of the simple ones.
     pub fn wants(self, t: Terms, fact: Fact) -> bool {
         if fact.max >= 0 && t.is_low(fact.sum) { return false }

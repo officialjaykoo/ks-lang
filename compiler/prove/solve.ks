@@ -90,7 +90,10 @@ impl Prover {
                 // Nothing is known anywhere.
                 self.now.clear()
                 let nothing = self.store.save(self.now)
-                for b in 0..u.blocks.count.to_usize() { self.at_entry[checked b] = nothing }
+                for b in 0..u.blocks.count.to_usize() {
+                    self.at_entry[checked b] = nothing
+                    self.before[checked b] = NONE
+                }
             }
         }
         for b in 0..u.blocks.count { self.look_for_goals(p, m, u, s, b) }
@@ -271,6 +274,7 @@ impl Prover {
         self.at_entry.clear()
         self.came.clear()
         self.again.clear()
+        self.before.clear()
         self.learned.clear()
         self.learned_at.clear()
         let extra = m.extra_of(u)
@@ -284,6 +288,7 @@ impl Prover {
             self.at_entry.push(NONE)
             self.came.push(NONE)
             self.again.push(false)
+            self.before.push(NONE)
         }
         var (b, first) = (0u32, 0u32)
         while b < u.blocks.count {
@@ -334,8 +339,12 @@ impl Prover {
                 self.learned_at[checked b.to_usize()] = learned
                 continue
             }
-            self.at_entry[checked b.to_usize()] = new
+            // What was there stays, as the blocks behind this one may need it. And from more facts, `leave` can say less: `take_away` puts only
+            // so many of them together. So the check needs both.
             self.store.load(new, &self.now)
+            self.now.add(self.t, self.store, old)
+            self.before[checked b.to_usize()] = old
+            self.at_entry[checked b.to_usize()] = self.store.save(self.now)
             self.leave(p, m, u, s, b)
             self.again[checked b.to_usize()] = true
         }

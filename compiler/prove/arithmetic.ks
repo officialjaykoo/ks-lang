@@ -380,8 +380,10 @@ impl Prover {
             let plain = if signed { shown } else { self.why.simple(Why.Computed, block) }
             self.learn(always, plain)
         }
-        if is_exact { return self.learn(unwrapped, shown) }
+        if is_exact { self.learn(unwrapped, shown) }
         if signed { return }
+        // Also if it did not wrap: on another way to the next block, or before more was known here, that may not be shown.
+        if is_exact { return self.now.set_open(self.t, open) }
         // The same sum has the same value.
         var same = NONE
         for of in self.now.open { if same == NONE && of.minus == minus && of.a == a && of.b == b { same = of.term } }

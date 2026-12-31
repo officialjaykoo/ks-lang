@@ -5,9 +5,10 @@
 //     prover.check_unit(p, m, u, summaries)
 //     for wrong in prover.wrongs { … }
 //
-// It does not search, but for one case in `check_ways`. From the start of each block it goes on through the instructions, and at each way out it looks at every fact that the next
-// block starts with: it has to be known there, or be one of those that `enter` found with steps. If that is true for all blocks, it is true
-// whenever the program runs. Only blocks that lead to a proof are looked at.
+// It does not search, but for one case in `look_for_steps`. From the start of each block it goes on through the instructions, and at each way
+// out it looks at every fact that the next block starts with: it has to be known there, or be one of those that `enter` found with steps. If
+// that is true for all blocks, it is true whenever the program runs. Only blocks that lead to a proof are looked at. Some are walked twice,
+// the second time from a part of what they start with (`walk_from_before`): what either walk ends with is true.
 //
 // It shares with the search the terms, what one instruction does to the facts, and what an access needs. A mistake in those is not found here.
 // What an instruction says may depend on whether a sum wraps. The search finds that out, and `is_shown` looks at these steps too.
@@ -114,7 +115,7 @@ impl Prover {
         let entry = self.at_entry[checked block.to_usize()]
         if block == 0 {
             self.store.load(self.first, &self.now)
-            if !says(self.t, self.now, self.store, entry) { self.note_wrong(Wrong.Start) }
+            if !says(self.t, self.now, self.now, self.store, entry) { self.note_wrong(Wrong.Start) }
         }
         self.store.load(entry, &self.now)
         let of = m.block(u, block)
@@ -165,29 +166,55 @@ impl Prover {
                 self.note_wrong(Wrong.Start)
                 continue
             }
-            if says(self.t, self.now, self.store, claimed) { continue }
-            // What came in there with steps that hold here.
-            let way = self.starts[checked block.to_usize()] + i
-            let range = self.learned_at[checked to.to_usize()]
-            for k in range.0..range.0 + range.1 {
-                let of = self.learned[checked k.to_usize()]
-                if of.way != way { continue }
-                if self.is_shown(p, of.fact, of.reason) { self.learn(of.fact, of.reason) }
-            }
-            if says(self.t, self.now, self.store, claimed) { continue }
-            // The last round of `solve` may have made the state of a block before this one better, so that the steps are about something that is
-            // gone. The search is asked for others, which `check_found` looks at like all of them.
-            for k in 0..self.store.facts_of(claimed).len() {
-                let of = self.store.facts_of(claimed)[checked k]
-                let fact = Fact(sum: of.sum, max: of.max)
-                if self.now.has(self.t, fact) { continue }
-                let first = self.why.found.len()
-                if !self.prove(p, fact) { break }
-                self.asked += 1
-                let reason = self.why.reason(Why.Sum, 0, first)
-                self.learn(fact, reason)
-            }
-            if !says(self.t, self.now, self.store, claimed) { self.note_wrong(Wrong.Start) }
+            if says(self.t, self.now, self.now, self.store, claimed) { continue }
+            self.also.clear()
+            self.look_for_steps(p, block, i, to, claimed)
+            if says(self.t, self.now, self.now, self.store, claimed) { continue }
+            // The last walk of `solve` gave this block a start with more facts, and the next one was there before that. More facts can say less at
+            // the end, so what the old start says counts too, as far as it follows from the one of now.
+            swap(&self.now, &self.also)
+            if !self.walk_from_before(p, m, u, s, block, i, to, claimed) || !says(self.t, self.now, self.also, self.store, claimed) { self.note_wrong(Wrong.Start) }
+        }
+    }
+
+    // Goes once more through the block to the end of the way `i`, from what its old start says and the one of now too. False if there is none.
+    fn walk_from_before(inout self, p: Program, m: Lists, u: Unit, s: Summaries, block: u32, i: u32, to: u32, claimed: u32) -> bool {
+        let old = self.before[checked block.to_usize()]
+        if old == NONE { return false }
+        self.store.load(old, &self.now)
+        self.now.keep_known(self.t, self.store, self.at_entry[checked block.to_usize()])
+        let of = m.block(u, block)
+        for k in of.first..of.end { self.step(p, m, u, s, block, m.instruction(u, k)) }
+        let last = m.instruction(u, of.end - 1)
+        if last.op == Op.Switch || last.op == Op.Check { self.take(m, u, block, last.a, i == 0) }
+        self.look_at(u, to)
+        if !self.now.is_live(self.t, self.live) { self.now.keep_live(&self.t, &self.why, self.live) }
+        self.look_for_steps(p, block, i, to, claimed)
+        true
+    }
+
+    // Learns what `claimed` says and neither `now` nor `also` does, where there are steps for it.
+    fn look_for_steps(inout self, p: Program, block: u32, i: u32, to: u32, claimed: u32) {
+        // What came in there with steps that hold here.
+        let way = self.starts[checked block.to_usize()] + i
+        let range = self.learned_at[checked to.to_usize()]
+        for k in range.0..range.0 + range.1 {
+            let of = self.learned[checked k.to_usize()]
+            if of.way != way { continue }
+            if self.is_shown(p, of.fact, of.reason) { self.learn(of.fact, of.reason) }
+        }
+        if says(self.t, self.now, self.now, self.store, claimed) { return }
+        // The last walk of `solve` may have made the state of a block before this one better, so that the steps are about something that is
+        // gone. The search is asked for others, which `check_found` looks at like all of them.
+        for k in 0..self.store.facts_of(claimed).len() {
+            let of = self.store.facts_of(claimed)[checked k]
+            let fact = Fact(sum: of.sum, max: of.max)
+            if self.now.has(self.t, fact) || self.also.has(self.t, fact) { continue }
+            let first = self.why.found.len()
+            if !self.prove(p, fact) { continue }
+            self.asked += 1
+            let reason = self.why.reason(Why.Sum, 0, first)
+            self.learn(fact, reason)
         }
     }
 
@@ -326,17 +353,18 @@ fn add_part(inout parts: List[Part], term: u32, factor: i64) {
     parts.push(Part(term: term, factor: factor))
 }
 
-// Whether everything in the state `claimed` is known now.
-fn says(t: Terms, now: State, from: Store, claimed: u32) -> bool {
-    for of in from.facts_of(claimed) { if !now.has(t, Fact(sum: of.sum, max: of.max)) { return false } }
-    for flag in from.known_of(claimed) { if !state.has_flag(now.known[..], flag) { return false } }
-    for of in from.open_of(claimed) { if !now.open.iter().any(fn(x) => state.is_same_open(x, of)) { return false } }
-    for of in from.same_of(claimed) { if !now.same.iter().any(fn(x) => state.is_same(x, of)) { return false } }
-    for of in from.when_of(claimed) {
-        // It has the other value, or it holds anyway.
-        if state.has_flag(now.known[..], of.flag ^ 1) || now.has(t, Fact(sum: of.sum, max: of.max)) { continue }
-        let (at, is_there) = state.find_when(t, now.when[..], of.flag, of.sum)
-        if !is_there || now.when[checked at].max > of.max { return false }
+// Whether everything in the state `claimed` is in one of the two that hold now.
+fn says(t: Terms, now: State, also: State, from: Store, claimed: u32) -> bool {
+    // The program never gets there, as with `if n < n`: then all of it holds.
+    let never = Fact(sum: terms.NOTHING, max: -1)
+    if now.has(t, never) || also.has(t, never) { return true }
+    for of in from.facts_of(claimed) {
+        let fact = Fact(sum: of.sum, max: of.max)
+        if !now.has(t, fact) && !also.has(t, fact) { return false }
     }
+    for flag in from.known_of(claimed) { if !state.has_flag(now.known[..], flag) && !state.has_flag(also.known[..], flag) { return false } }
+    for of in from.open_of(claimed) { if !now.has_open(of) && !also.has_open(of) { return false } }
+    for of in from.same_of(claimed) { if !now.has_same(of) && !also.has_same(of) { return false } }
+    for of in from.when_of(claimed) { if !now.has_when(t, of) && !also.has_when(t, of) { return false } }
     true
 }
