@@ -307,6 +307,16 @@ impl Prover {
                     let upper = self.t.plus(Fact(sum: terms.NOTHING, max: times.to_i128() - 1), -1, lower)
                     self.learn_computed(upper, block)
                     self.learn_computed(lower, block)
+                    if times >= 2 {
+                        let first = self.why.found.len()
+                        if self.prove(p, self.t.at_most(terms.plain(1), a, 0)) {
+                            let reason = self.why.reason(Why.Computed, block, first)
+                            let strictly = self.t.at_most(this, a, -1)
+                            self.learn(strictly, reason)
+                        } else {
+                            self.why.found.truncate(first)
+                        }
+                    }
                 }
                 if op == Op.Div && self.t.has_products() && self.t.is_value(x) {
                     match b {

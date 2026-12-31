@@ -822,6 +822,11 @@ impl[T] Slice[T] {
     }
 }
 
+/// States for the prover that the index in `Some(value)` satisfies `value + extra <= bound`.
+fn __some_within[T](move value: T, extra: usize, bound: usize) -> Option[T] {
+    Some(move value)
+}
+
 impl[T] SliceMut[T] {
     pub fn len(self) -> usize {
         __slice_mut_len[T](self)

@@ -308,6 +308,15 @@ impl Prover {
                 self.add_pair(counter, len)
             }
         }
+        // Counters that grow together in a loop (e.g. `n <= i` when `n += 1` runs at most once per iteration).
+        if self.o.counters.len() <= 16 {
+            for i in 0..self.o.counters.len() {
+                for k in 0..self.o.counters.len() {
+                    if i == k { continue }
+                    self.add_pair(self.o.counters[checked i], self.o.counters[checked k])
+                }
+            }
+        }
     }
 
     fn look_at_call(inout self, p: Program, m: Lists, u: Unit, ins: Ins) {

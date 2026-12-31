@@ -89,6 +89,6 @@ impl[I: Id] Iter for TableIds[I] {
             return None
         }
         self.at += 1usize
-        Some(__id_from[I](self.at - 1usize))
+        __some_within(__id_from[I](self.at - 1usize), 1usize, self.end)
     }
 }

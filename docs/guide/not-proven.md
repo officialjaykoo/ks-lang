@@ -11,7 +11,6 @@ The error message says what is known at that place, and often what to write.
 | `xs[xs.len() - 1]` | the list may be empty | `if xs.len() > 0`, or `xs.last()` |
 | `for c in 0..rows[r].len() { rows[r][c] }` | lengths of elements are not followed | `let row = rows[r][..]`, then `row[c]` |
 | `self.xs[i]` after `i < self.count()` | results of calls are not followed | `i < self.xs.len()` |
-| `s[..i]` with `i` from `s.find(":")` | nor is what `find` says about the length | `s.split_once(":")`, or `s[checked ..i]` |
 | `xs[i]` after `f(&xs)` or `xs.pop()` | the length may have changed | check after it; `push` to a list is fine |
 | `s[0..3]` after `s.push('x')` or `s.push_str(t)` | the length of a `String` is not followed there | compare `s.byte_len()` after it |
 | `ys[i]` for `i < xs.len()` | nothing ties the two | `assert(ys.len() == xs.len())` |

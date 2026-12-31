@@ -295,7 +295,7 @@ impl[T: Eq] List[T] {
     /// Where the first element is that is equal to `val`.
     pub fn index_of(self, val: T) -> Option[usize] {
         let i = __index_of[T](self.ptr, self.len, val)
-        if i < self.len { Some(i) } else { None }
+        if i < self.len { __some_within(i, 1usize, self.len) } else { None }
     }
 
     /// Of equal elements in a row, only the first stays.
@@ -327,7 +327,7 @@ impl[T: Eq] Slice[T] {
     /// Where the first element is that is equal to `val`.
     pub fn index_of(self, val: T) -> Option[usize] {
         let i = __index_of[T](__slice_raw_ptr[T](self), self.len(), val)
-        if i < self.len() { Some(i) } else { None }
+        if i < self.len() { __some_within(i, 1usize, self.len()) } else { None }
     }
 }
 

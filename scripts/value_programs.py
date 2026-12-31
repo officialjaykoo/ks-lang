@@ -17,7 +17,8 @@ MOST_STEPS = 60_000
 MOST_WORDS = 60
 NAMES = 'abcdefghij'
 
-HEAD = '''use std.io.EventedIo
+HEAD = '''use std.collections.Table
+use std.io.EventedIo
 use std.time.Duration
 extern "C" fn fz_new(n: i64) -> i64
 extern "C" fn fz_use(id: i64, n: i64)
@@ -1191,9 +1192,71 @@ class Text:
             digests.append(self.digest_fn(*list(self.digests.items())[len(digests)]))
         lists = [self.list_fn(t, n, name) for (t, n), name in self.lists.items()]
         roots = ''.join(f'    h = 0\n    root{i}(io, &h)\n    unsafe {{ fz_out(h) }}\n' for i in range(len(self.p.roots)))
+        proof_fn, proof_call = self.proof_patterns()
         blocks = '(alloc_count() - dealloc_count()).wrapping_to_i64()'
-        main = f'fn main() {{\n    let io = EventedIo.new()\n    let before = {blocks}\n    var h = 0\n{roots}    unsafe {{ fz_end({blocks} - before) }}\n}}\n'
-        return '\n'.join([HEAD, *(self.declaration(self.types.decls[n]) for n in self.used), *digests, *lists, *fns, main])
+        main = f'fn main() {{\n    let io = EventedIo.new()\n    let before = {blocks}\n    var h = 0\n{roots}{proof_call}    unsafe {{ fz_end({blocks} - before) }}\n}}\n'
+        return '\n'.join([HEAD, *(self.declaration(self.types.decls[n]) for n in self.used), *digests, *lists, *fns, proof_fn, main])
+
+    def proof_patterns(self):
+        """Exercises the 8 prover patterns with seed-derived inputs so KSC_CHECK_PROOFS=1 validates them."""
+        n = (len(self.p.roots) + len(self.p.functions())) % 7 + 2
+        k = n // 2
+        fn_code = f'''@derive(Id, Copy, Eq)
+type FzId {{ n: u32 }}
+type FzBox {{ xs: List[i64] }}
+fn fz_need(xs: Slice[i64], i: usize) -> i64 requires i < xs.len() {{ xs[i] }}
+fn fz_proofs() -> i64 {{
+    var h = 0i64
+    let txt = "ab=cde"
+    match txt.as_bytes().find_byte(61u8) {{ Some(i) => {{ h = mix(h, txt.as_bytes()[i].to_i64()) }}, None => {{}} }}
+    match txt.find("=") {{ Some(i) => {{ h = mix(h, txt[..i].byte_len().wrapping_to_i64() + txt[i + 1..].byte_len().wrapping_to_i64()) }}, None => {{}} }}
+    var a = List[i64].filled({n}usize, 0)
+    var b = List[i64].filled({n}usize, 0)
+    for i in 0usize..a.len() {{ a[i] = i.wrapping_to_i64() * 2 + 1\n b[i] = i.wrapping_to_i64() + 3 }}
+    match a.as_slice().index_of(3) {{ Some(i) => {{ h = mix(h, a.as_slice()[i]) }}, None => {{}} }}
+    if a.len() == b.len() {{
+        for (i, x) in a.iter().enumerate() {{ h = mix(h, x + b[i]) }}
+    }}
+    var lo = 0usize
+    var hi = a.len()
+    while lo < hi {{
+        let mid = lo + (hi - lo) / 2
+        if a[mid] < 5 {{ lo = mid + 1 }} else {{ hi = mid }}
+    }}
+    h = mix(h, lo.wrapping_to_i64())
+    var out = List[i64].filled({n}usize, 0)
+    if out.len() >= a.len() {{
+        var cnt = 0usize
+        for i in 0usize..a.len() {{
+            if a[i] > 1 {{
+                out[cnt] = a[i]
+                cnt += 1
+            }}
+        }}
+        h = mix(h, cnt.wrapping_to_i64())
+    }}
+    let sm = out.as_slice_mut()
+    let slen = sm.len()
+    if {k}usize <= slen {{
+        if {k}usize < slen {{ h = mix(h, fz_need(sm.as_slice(), {k}usize)) }}
+        let (lpart, rpart) = sm.split_at_mut({k}usize)
+        for i in 0usize..{k}usize {{ h = mix(h, lpart[i]) }}
+        for i in 0usize..slen - {k}usize {{ h = mix(h, rpart[i]) }}
+    }}
+    var g = FzBox(xs: List[i64].filled({n}usize, 1))
+    par for i in 0usize..g.xs.len() {{ g.xs[i] = 2 }}
+    h = mix(h, g.xs[checked 0])
+    var tbl = Table[FzId, i64].new()
+    for i in 0usize..{n}usize {{ let _ = tbl.push(i.wrapping_to_i64() + 1) }}
+    for id in tbl.ids() {{
+        h = mix(h, tbl[id])
+        tbl[id] = tbl[id] + 1
+        let _ = tbl.push(0)
+    }}
+    h
+}}
+'''
+        return fn_code, '    let _ = fz_proofs()\n'
 
 
 # --- what the program does

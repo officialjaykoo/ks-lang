@@ -254,7 +254,7 @@ impl[T: __Byte] Slice[T] {
     /// The index of the first `b`.
     pub fn find_byte(self, b: u8) -> Option[usize] {
         let at = __bytes_find(__slice_raw_ptr[T](self).cast[u8](), 0usize, self.len(), b)
-        if at < self.len() { Some(at) } else { None }
+        if at < self.len() { __some_within(at, 1usize, self.len()) } else { None }
     }
 }
 

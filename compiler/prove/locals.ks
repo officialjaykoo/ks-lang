@@ -181,9 +181,9 @@ impl Locals {
                 continue
             }
             var way = self.ways[checked of.before.to_usize()]
-            if of.step == Step.Field {
+            if of.step == Step.Field || (of.step == Step.Variant && of.number == 0) {
                 if way.whole != NONE { way.whole = t.step(way.whole, of.number) }
-                if !way.has_stopped { way.start = t.step(way.start, of.number) }
+                if of.step == Step.Field && !way.has_stopped { way.start = t.step(way.start, of.number) } else if of.step == Step.Variant { way.has_stopped = true }
             } else {
                 if of.step != Step.Deref || of.before == 0 { way.whole = NONE }
                 way.has_stopped = true
@@ -397,8 +397,8 @@ impl Locals {
                     let of = self.captured_place(m.place(u, form.number_of(operand)).local)
                     let place = if of == NONE { form.number_of(operand) } else { of }
                     let ty = m.ty(u, m.place(u, place).ty)
-                    // The loop cannot change the length of what it gets.
-                    if has_len(p, ty) { self.write_inside(p, m, u, &t, place) } else if !is_plain(ty) { self.write_place(m, u, &t, place) }
+                    // The loop cannot change the length of what it gets, including lists in struct fields.
+                    if has_len(p, ty) || p.kind(ty) == Kind.Declared || p.kind(ty) == Kind.Tuple { self.write_inside(p, m, u, &t, place) } else if !is_plain(ty) { self.write_place(m, u, &t, place) }
                 }
             }
             _ => {}
@@ -416,7 +416,7 @@ impl Locals {
         for (i, operand) in m.list(u, places.arguments(ins)).iter().enumerate() {
             if form.kind_of(operand) != form.INOUT { continue }
             let place = form.number_of(operand)
-            let is_kept = (i == 0 && promise.effect == Effect.Keep) || (unit != NONE && !s.does(unit, i.wrapping_to_u32(), summaries.CHANGES_LENGTH))
+            let is_kept = (i == 0 && (promise.effect == Effect.Keep || promise.effect == Effect.Split || promise.bound != promises.Bound.None)) || (unit != NONE && !s.does(unit, i.wrapping_to_u32(), summaries.CHANGES_LENGTH))
             if is_kept { self.write_inside(p, m, u, &t, place) } else { self.write_place(m, u, &t, place) }
         }
     }

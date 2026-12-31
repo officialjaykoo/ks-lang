@@ -16,7 +16,9 @@
 // away from code that people write. Everything else, such as products and sums of several numbers, is looked for with a limited search and may
 // be lost when other code changes.
 
+use base.ids.RowId
 use base.names
+use check.decls
 use check.exprs
 use check.types
 use check.types.Kind
@@ -278,9 +280,12 @@ impl Prover {
         var found = NONE
         if place.path == 0 {
             found = self.local_term(place.local)
-        } else if m.ty(u, place.ty) == types.USIZE {
-            let way = self.l.ways[checked place.path.to_usize()].whole
-            found = self.field_term(place.local, way)
+        } else {
+            let fty = m.ty(u, place.ty)
+            if locals.has_range(fty) && locals.range(fty).0 == 0 {
+                let way = self.l.ways[checked place.path.to_usize()].whole
+                found = self.field_term(place.local, way)
+            }
         }
         self.values[checked number.to_usize()] = if found == NONE { 1 } else { found + 2 }
         found
@@ -315,9 +320,18 @@ impl Prover {
             } else if of == p.checked_program.heads.decls.std_item(names.DEQUE) {
                 way = self.t.step(way, DEQUE_LEN)
                 term = self.field_term(place.local, way)
+            } else if self.is_iter_len(p, of) {
+                term = self.len_term(place.local, way)
             }
         }
         if term == NONE { None } else { Some(terms.just(term)) }
+    }
+
+    fn is_iter_len(self, p: Program, of: RowId) -> bool {
+        let row = p.checked_program.heads.decls.rows[checked of]
+        if p.checked_program.heads.decls.module(row) != decls.STD { return false }
+        let name = p.checked_program.heads.tables.names.name(row.name)
+        name == "SliceIter" || name == "SliceMutIter" || name == "EnumerateAdapter" || name == "TableIds"
     }
 
     pub fn operand_len(inout self, p: Program, m: Lists, u: Unit, operand: u32) -> Option[Number] {

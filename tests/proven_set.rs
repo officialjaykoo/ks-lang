@@ -281,3 +281,161 @@ fn main() {
     assert!(run.status.success() && run.stderr.is_empty(), "{}", String::from_utf8_lossy(&run.stderr));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn eight_prover_patterns_and_nearest_wrong() {
+    let dir = std::env::temp_dir().join(format!("ks_eight_patterns_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let ok_src = r#"
+use std.collections.Table
+
+@derive(Id, Copy, Eq)
+type RowId { n: u32 }
+
+type Boxed { xs: List[i64] }
+
+fn need_lt(xs: Slice[i64], n: usize) -> i64 requires n < xs.len() {
+    xs[n]
+}
+
+fn p1_search(s: Slice[u8], xs: Slice[i64], text: Str, owned: String) -> i64 {
+    var acc = 0i64
+    acc += match s.find_byte(61u8) { Some(i) => s[i].to_i64(), None => 0 }
+    acc += match xs.index_of(7) { Some(i) => xs[i], None => 0 }
+    acc += match text.find("=") {
+        Some(i) => text[..i].byte_len().wrapping_to_i64() + text[i + 1..].byte_len().wrapping_to_i64(),
+        None => 0,
+    }
+    acc += match owned.find("=") {
+        Some(i) => owned.as_str()[..i].byte_len().wrapping_to_i64() + owned.as_str()[i + 1..].byte_len().wrapping_to_i64(),
+        None => 0,
+    }
+    acc
+}
+
+fn p2_enumerate(a: Slice[i64], b: Slice[i64]) -> i64 {
+    if a.len() != b.len() { return 0 }
+    var s = 0
+    for (i, x) in a.iter().enumerate() { s += x * b[i] }
+    s
+}
+
+fn p3_bsearch(xs: Slice[i64], x: i64) -> usize {
+    var lo = 0usize
+    var hi = xs.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if xs[mid] < x { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+fn p4_filter_copy(xs: Slice[i64], inout out: List[i64]) -> usize {
+    if out.len() < xs.len() { return 0 }
+    var n = 0usize
+    for i in 0..xs.len() {
+        if xs[i] > 0 {
+            out[n] = xs[i]
+            n += 1
+        }
+    }
+    n
+}
+
+fn p5_split(o: SliceMut[i64], k: usize) -> i64 {
+    let n = o.len()
+    if k > n { return 0 }
+    let (a, b) = o.split_at_mut(k)
+    var s = 0
+    for i in 0..k { s += a[i] }
+    for i in 0..n - k { s += b[i] }
+    s
+}
+
+fn p6_as_slice(o: SliceMut[i64], n: usize) -> i64 {
+    if n >= o.len() { return 0 }
+    need_lt(o.as_slice(), n)
+}
+
+fn p7_par_field(inout g: Boxed) {
+    par for i in 0..g.xs.len() { g.xs[i] = 2 }
+}
+
+fn p8_table_ids(inout t: Table[RowId, i64]) -> i64 {
+    var s = 0
+    for id in t.ids() {
+        s += t[id]
+        t[id] = s
+        let _ = t.push(s)
+    }
+    s
+}
+
+fn main() {
+    let txt = "ab=cde"
+    let owned = "x=yz".to_string()
+    let xs = [1, 3, 7, 9]
+    assert(p1_search(txt.as_bytes(), xs[..], txt, owned) == 61 + 7 + 5 + 3)
+    assert(p2_enumerate(xs[..], xs[..]) == 1 + 9 + 49 + 81)
+    assert(p3_bsearch(xs[..], 7) == 2)
+    assert(p3_bsearch(xs[..], 100) == 4)
+    var out = List[i64].filled(4, 0)
+    assert(p4_filter_copy(xs[..], &out) == 4)
+    assert(p5_split(out.as_slice_mut(), 2) == 20)
+    assert(p6_as_slice(out.as_slice_mut(), 3) == 9)
+    var g = Boxed(xs: List[i64].filled(8, 0))
+    p7_par_field(&g)
+    assert(g.xs[checked 0] == 2 && g.xs[checked 7] == 2)
+    var t = Table[RowId, i64].new()
+    let _ = t.push(10)
+    let _ = t.push(20)
+    assert(p8_table_ids(&t) == 30)
+    assert(t.len() == 4)
+}
+"#;
+    let ok_file = dir.join("ok.ks");
+    let ok_exe = dir.join("ok.exe");
+    std::fs::write(&ok_file, ok_src).unwrap();
+    let built = Command::new(env!("CARGO_BIN_EXE_ksc"))
+        .args(["build", ok_file.to_str().unwrap(), "-o", ok_exe.to_str().unwrap()])
+        .env("KSC_CHECK_PROOFS", "1")
+        .output()
+        .unwrap();
+    assert!(built.status.success(), "ok.ks failed to build:\n{}", String::from_utf8_lossy(&built.stderr));
+    let run = Command::new(&ok_exe).output().unwrap();
+    assert!(run.status.success() && run.stderr.is_empty(), "ok.exe failed:\n{}", String::from_utf8_lossy(&run.stderr));
+
+    let wrongs: &[(&str, &str)] = &[
+        ("search_mutated", "fn f(inout xs: List[i64]) -> i64 {\n let o = xs.index_of(7)\n xs.clear()\n match o { Some(i) => xs[i], None => 0 }\n}\nfn main() {}"),
+        ("search_other_slice", "fn f(a: Slice[u8], b: Slice[u8]) -> u8 {\n match a.find_byte(61u8) { Some(i) => b[i], None => 0 }\n}\nfn main() {}"),
+        ("search_empty_needle", "fn f(s: Str) -> usize {\n match s.find(\"\") { Some(i) => s[i + 1..].byte_len(), None => 0 }\n}\nfn main() {}"),
+        ("enumerate_shortened", "fn f(a: Slice[i64], inout b: List[i64]) -> i64 {\n if a.len() != b.len() { return 0 }\n var s = 0\n for (i, x) in a.iter().enumerate() { let _ = b.pop()\n s += x * b[i] }\n s\n}\nfn main() {}"),
+        ("bsearch_le", "fn f(xs: Slice[i64], x: i64) -> usize {\n var lo = 0usize\n var hi = xs.len()\n while lo <= hi {\n let mid = lo + (hi - lo) / 2\n if xs[mid] < x { lo = mid + 1 } else { hi = mid }\n }\n lo\n}\nfn main() {}"),
+        ("bsearch_hi_plus1", "fn f(xs: Slice[i64], x: i64) -> usize {\n var lo = 0usize\n var hi = xs.len()\n while lo <= hi {\n let mid = lo + (hi - lo) / 2\n if xs[mid] < x { lo = mid + 1 } else { hi = mid + 1 }\n }\n lo\n}\nfn main() {}"),
+        ("counter_plus2", "fn f(xs: Slice[i64], inout out: List[i64]) {\n if out.len() < xs.len() { return }\n var n = 0usize\n for i in 0..xs.len() { if xs[i] > 0 { out[n] = xs[i]\n n += 2 } }\n}\nfn main() {}"),
+        ("counter_inner_loop", "fn f(xs: Slice[i64], inout out: List[i64]) {\n if out.len() < xs.len() { return }\n var n = 0usize\n for i in 0..xs.len() { for _ in 0..2 { out[n] = xs[i]\n n += 1 } }\n}\nfn main() {}"),
+        ("counter_shortened", "fn f(xs: Slice[i64], inout out: List[i64]) {\n if out.len() < xs.len() { return }\n var n = 0usize\n for i in 0..xs.len() { let _ = out.pop()\n out[n] = xs[i]\n n += 1 }\n}\nfn main() {}"),
+        ("split_k_changed", "fn f(o: SliceMut[i64], k_in: usize) -> i64 {\n var k = k_in\n if k > o.len() { return 0 }\n let (a, _) = o.split_at_mut(k)\n k += 1\n var s = 0\n for i in 0..k { s += a[i] }\n s\n}\nfn main() {}"),
+        ("as_slice_le", "fn need(xs: Slice[i64], n: usize) -> i64 requires n < xs.len() { xs[n] }\nfn f(o: SliceMut[i64], n: usize) -> i64 { if n <= o.len() { need(o.as_slice(), n) } else { 0 } }\nfn main() {}"),
+        ("par_field_oob", "type G { xs: List[i64] }\nfn f(inout g: G) { par for i in 0..g.xs.len() + 1 { g.xs[i] = 2 } }\nfn main() {}"),
+        ("table_other_id", "use std.collections.Table\n@derive(Id, Copy, Eq)\ntype R { n: u32 }\nfn f(a: Table[R, i64], b: Table[R, i64]) -> i64 { var s = 0\n for id in a.ids() { s += b[id] }\n s }\nfn main() {}"),
+        ("table_truncated", "use std.collections.Table\n@derive(Id, Copy, Eq)\ntype R { n: u32 }\nfn f(inout t: Table[R, i64]) -> i64 { var s = 0\n for id in t.ids() { t.truncate(0)\n s += t[id] }\n s }\nfn main() {}"),
+    ];
+    let mut bad = Vec::new();
+    for (name, src) in wrongs {
+        let f = dir.join(format!("wrong_{name}.ks"));
+        std::fs::write(&f, src).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_ksc"))
+            .args(["check", f.to_str().unwrap()])
+            .env("NO_COLOR", "1")
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        if out.status.success() || !err.contains("E0046") {
+            bad.push(format!("{name}: expected E0046, got ok={}\n{err}", out.status.success()));
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}

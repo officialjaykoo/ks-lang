@@ -581,10 +581,12 @@ impl Prover {
             let local = i.wrapping_to_u32() + 3
             let param = m.local(of, local)
             let ty = m.ty(of, param.ty)
-            // The loop cannot change a length outside of it, but anything else that it writes.
-            if param.flags & (form.IS_INOUT | form.IS_MOVE) != 0 && !locals.has_len(p, ty) { continue }
+            let is_mut = param.flags & (form.IS_INOUT | form.IS_MOVE) != 0
+            // The loop cannot change a length outside of it (including lists in struct fields), but anything else that it writes.
+            if is_mut && !locals.has_len(p, ty) && p.kind(ty) != Kind.Declared && p.kind(ty) != Kind.Tuple { continue }
             let x = self.inner_number(m, u, of, local)
             if x != NONE {
+                if is_mut { continue }
                 match self.number(m, u, operand) {
                     Some(y) => {
                         let reason = self.why.simple(Why.Assign, block)
@@ -597,7 +599,7 @@ impl Prover {
             let from = self.captured_from(p, m, u, operand)
             if from == NONE { continue }
             let place = m.place(u, from)
-            self.copy_lengths(p, u.locals.count + local, 0, place.local, self.l.ways[checked place.path.to_usize()].whole, ty, block)
+            self.copy_parts(p, u.locals.count + local, 0, place.local, self.l.ways[checked place.path.to_usize()].whole, ty, block, is_mut)
         }
     }
 

@@ -1,5 +1,6 @@
 // What an instruction does to the facts.
 
+use base.names
 use check.types
 use check.types.Kind
 use mir.form
@@ -236,6 +237,10 @@ impl Prover {
     }
 
     pub fn copy_lengths(inout self, p: Program, to: u32, to_way: u32, from: u32, from_way: u32, ty: u32, block: u32) {
+        self.copy_parts(p, to, to_way, from, from_way, ty, block, false)
+    }
+
+    pub fn copy_parts(inout self, p: Program, to: u32, to_way: u32, from: u32, from_way: u32, ty: u32, block: u32, only_lens: bool) {
         if ty == types.STR || locals.has_len(p, ty) {
             let (x, y) = (self.t.term(terms.LEN, to, to_way), self.t.term(terms.LEN, from, from_way))
             let reason = self.assigned(block)
@@ -248,7 +253,7 @@ impl Prover {
             if self.t.locals_of(of) & terms.bit_of(from) == 0 { continue }
             for part in self.t.parts_of(of) {
                 let kind = self.t.kind(part.term)
-                if (kind == terms.LEN || kind == terms.FIELD) && self.t.local(part.term) == from && self.t.starts_with(self.t.way(part.term), from_way) { state.add_term(self.t, part.term, &self.inside) }
+                if (kind == terms.LEN || (!only_lens && kind == terms.FIELD)) && self.t.local(part.term) == from && self.t.starts_with(self.t.way(part.term), from_way) { state.add_term(self.t, part.term, &self.inside) }
             }
         }
         for i in 0..self.inside.len() {
@@ -274,6 +279,15 @@ impl Prover {
             if from_way != NONE { self.same_lengths(p, to, way, from.local, from_way, m.ty(u, from.ty), block) }
         }
         if ins.op == Op.Tuple || (ins.op == Op.Make && p.kind(m.ty(u, m.place(u, ins.a).ty)) == Kind.Declared) {
+            if ins.op == Op.Make {
+                let made_ty = m.ty(u, m.place(u, ins.a).ty)
+                if p.checked_program.heads.pool.item(made_ty).row() == p.checked_program.heads.decls.std_item(names.ENUMERATE_ADAPTER) {
+                    let args = m.list(u, ins.b)
+                    if !args.is_empty() {
+                        self.learn_both(self.place_len(p, m, u, ins.a), self.operand_len(p, m, u, args[checked 0]), block)
+                    }
+                }
+            }
             for (i, operand) in m.list(u, ins.b).iter().enumerate() {
                 if form.kind_of(operand) == form.CONST {
                     let number = form.number_of(operand)

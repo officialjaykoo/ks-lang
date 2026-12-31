@@ -858,10 +858,10 @@ impl Str {
         let slen = __str_len(self)
         let nlen = __str_len(needle)
         if nlen == 0usize {
-            return Some(0usize)
+            return __some_within(0usize, needle.byte_len(), self.byte_len())
         }
         let at = __bytes_search(__str_raw_ptr(self), 0usize, slen, __str_raw_ptr(needle), nlen)
-        if at < slen { Some(at) } else { None }
+        if at < slen { __some_within(at, needle.byte_len(), self.byte_len()) } else { None }
     }
 
     pub fn contains(self, needle: Str) -> bool {
@@ -1064,7 +1064,10 @@ impl String {
     }
 
     pub fn find(self, needle: Str) -> Option[usize] {
-        self.as_str().find(needle)
+        match self.as_str().find(needle) {
+            Some(i) => __some_within(i, needle.byte_len(), self.byte_len()),
+            None => None,
+        }
     }
 
     pub fn uppercase(inout self) {

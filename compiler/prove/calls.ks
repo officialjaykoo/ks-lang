@@ -1,6 +1,8 @@
 // What a call does to lengths, and what its result says about them.
 
 use base.names
+use check.types
+use check.types.Kind
 use mir.form
 use mir.form.Ins
 use mir.form.Lists
@@ -51,12 +53,14 @@ impl Prover {
         let has_arguments = ins.op == Op.Call || ins.op == Op.CallBuiltin
         let (len, is_empty) = if has_arguments { self.measured(m, u, ins) } else { (NONE, false) }
         self.l.find_changes(p, m, u, s, ins, &self.t)
-        let effect = if ins.op == Op.Call { self.l.promises[checked ins.b.to_usize()].effect } else { Effect.Unknown }
+        let promise = if ins.op == Op.Call { self.l.promises[checked ins.b.to_usize()] } else { promises.NO_PROMISE }
+        let effect = promise.effect
         self.next.clear()
         if promises.resizes(effect).0 { self.resized(p, m, u, block, ins, effect) }
         self.forget_changes()
         self.learn_next()
         if effect != Effect.Unknown { self.set_lengths(p, m, u, block, ins, effect) }
+        if promise.bound != promises.Bound.None { self.set_bound(p, m, u, block, ins, promise) }
         if ins.op == Op.CallBuiltin && (ins.b == names.SLICE_FROM_PARTS || ins.b == names.SLICE_MUT_FROM_PARTS) && ins.a != NONE {
             let count = self.number(m, u, m.list(u, places.arguments(ins))[checked 1])
             let made = self.place_len(p, m, u, ins.a)
@@ -110,7 +114,7 @@ impl Prover {
         }
     }
 
-    fn learn_both(inout self, a: Option[Number], b: Option[Number], block: u32) {
+    pub fn learn_both(inout self, a: Option[Number], b: Option[Number], block: u32) {
         match (a, b) {
             (Some(a), Some(b)) => {
                 let reason = self.why.simple(Why.Assign, block)
@@ -138,8 +142,75 @@ impl Prover {
                 let first = self.operand_len(p, m, u, all[checked 0])
                 self.learn_both(first, Some(terms.plain(0)), block)
             }
+            Effect.Split => {
+                if ins.a == NONE || all.len() < 2 { return }
+                let to = m.place(u, ins.a)
+                let way = self.l.ways[checked to.path.to_usize()].whole
+                if way == NONE || self.l.has(to.local, locals.IS_SHARED) { return }
+                let len = self.operand_len(p, m, u, all[checked 0])
+                let mid = self.number(m, u, all[checked 1])
+                let left = self.t.term(terms.LEN, to.local, self.t.step(way, 0))
+                self.learn_both(Some(terms.just(left)), mid, block)
+                match (len, mid) {
+                    (Some(len), Some(mid)) => {
+                        let right = self.t.term(terms.LEN, to.local, self.t.step(way, 1))
+                        let rlen = self.t.at_most(terms.just(right), len, 0)
+                        let more = self.t.at_most(mid, terms.plain(0), 0)
+                        let sum = self.t.plus(rlen, 1, more)
+                        let back = self.t.plus(Fact(sum: terms.NOTHING, max: 0), -1, sum)
+                        let reason = self.why.simple(Why.Assign, block)
+                        self.learn(back, reason)
+                        self.learn(sum, reason)
+                    }
+                    _ => {}
+                }
+            }
             _ => {}
         }
+    }
+
+    // Learns `v + extra <= self.len()` for the `Some` payload of a std function that states a bound via `__some_within`.
+    fn set_bound(inout self, p: Program, m: Lists, u: Unit, block: u32, ins: Ins, promise: promises.Promise) {
+        if ins.a == NONE { return }
+        let all = m.list(u, places.arguments(ins))
+        if all.is_empty() { return }
+        let len = match self.operand_len(p, m, u, all[checked 0]) {
+            Some(len) => len,
+            None => return,
+        }
+        let extra = if promise.bound == promises.Bound.Const {
+            terms.plain(promise.bound_arg.to_i128())
+        } else {
+            if promise.bound_arg.to_usize() >= all.len() { return }
+            match self.operand_len(p, m, u, all[checked promise.bound_arg.to_usize()]) {
+                Some(e) => e,
+                None => return,
+            }
+        }
+        let to = m.place(u, ins.a)
+        let base_way = self.l.ways[checked to.path.to_usize()].whole
+        if base_way == NONE || self.l.has(to.local, locals.IS_SHARED | locals.IS_FAR) { return }
+        let to_ty = m.ty(u, to.ty)
+        let item = p.checked_program.heads.pool.item(to_ty)
+        if item.kind != Kind.Declared || item.row() != p.checked_program.heads.decls.std_item(names.OPTION) { return }
+        let inner = p.checked_program.heads.pool.list(item)[checked 0]
+        var way = self.t.step(self.t.step(base_way, 0), 0)
+        if inner != types.USIZE {
+            let inner_kind = p.kind(inner)
+            if inner_kind != Kind.Tuple && (inner_kind != Kind.Declared || !p.known.variants_of(inner).is_empty()) { return }
+            way = self.t.step(way, 0)
+        }
+        let v = self.field_term(to.local, way)
+        if v == NONE { return }
+        let reason = self.why.simple(Why.Assign, block)
+        var bound = self.t.at_most(terms.just(v), len, -extra.value)
+        if extra.term != NONE {
+            bound = self.t.plus(bound, 1, self.t.bound(extra.term, 1, 0))
+            // Also `v <= len` directly, since `extra >= 0`.
+            let direct = self.t.at_most(terms.just(v), len, 0)
+            self.learn(direct, reason)
+        }
+        self.learn(bound, reason)
     }
 
     // What holds after a list got longer or shorter, in `next`. No list has as many elements as there are numbers, and what gets removed was
