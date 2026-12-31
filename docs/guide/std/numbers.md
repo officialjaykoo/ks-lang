@@ -7,6 +7,7 @@ i64, u64, usize
     try_parse(s: Slice[u8]) -> Option[Self]  // all of `s` is one number, with spaces around it or not
     try_next(s: Slice[u8], inout at: usize) -> Option[Self]  // skips spaces and line ends, reads a number, moves `at` behind it; the fastest way for many numbers
 f64
+    from_decimal(mantissa: u64, exponent: i64) -> Self  // the nearest `f64` to `mantissa * 10^exponent` (round half to even); `0.0` or infinite outside the range
     try_parse(s: Slice[u8]) -> Option[Self]  // all of `s` is one number, with spaces around it or not: `-12`, `.5`, `1.25e-3`, `inf`, `nan`; the nearest `f64`, infinite if it is too large
 i8, i16, i32, i64, isize, u8, u16, u32, u64, usize
     wrapping_add(self, rhs: Self) -> Self  // wraps, also where overflow is checked (`ksc test`)
