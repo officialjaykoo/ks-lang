@@ -119,6 +119,15 @@ fn __net_len(len: usize) -> i32 {
     if len > 0x7FFF_FFFFusize { 0x7FFF_FFFFi32 } else { len.wrapping_to_i32() }
 }
 
+/// Whether a read would have to wait: nothing is there, not even an end or an error.
+fn __net_is_idle(socket: usize) -> bool {
+    // An `fd_set` is a count and the sockets.
+    var reads: Array[usize, 2] = [1usize, socket]
+    var time: Array[i32, 2] = [0i32, 0i32]
+    let null = Ptr[u8].null()
+    unsafe { select(0i32, ptr_of(&reads).cast[u8](), null, null, ptr_of(&time).cast[i32]()) == 0i32 }
+}
+
 /// The room that one read of a stream hands to the system. At each call Windows locks all of the memory that it could write to, also
 /// what stays empty: 1 GB read with all that is left as the room took 3.9 s, and in pieces of 256 KB 0.6 s. Writes and files, whose
 /// calls use all of it, do not have this cost.

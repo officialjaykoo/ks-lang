@@ -124,6 +124,9 @@ fn __net_connect_within(addr: SocketAddr, millis: u32) -> Result[TcpStream, IoEr
     Ok(stream)
 }
 
+/// Whether a read would have to wait: nothing is there, not even an end or an error.
+fn __net_is_idle(socket: usize) -> bool { !__net_poll(socket, 1usize, 0i32) }
+
 fn __net_read(stream: TcpStream, buf: SliceMut[u8]) -> Result[usize, IoError] {
     loop {
         let n = unsafe { recv(stream.socket.wrapping_to_i32(), buf.as_ptr(), buf.len(), 0i32) }

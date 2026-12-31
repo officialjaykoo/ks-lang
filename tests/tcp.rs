@@ -300,3 +300,53 @@ fn main() {
     let one = "timed out\nover\nwaits\nwaits\nrefused\n";
     assert_eq!(out, format!("{one}{one}"));
 }
+
+#[test]
+fn a_kept_stream_tells_if_it_is_idle() {
+    let out = run_ks(
+        "idle",
+        r#"
+use std.io.EventedIo
+use std.net.SocketAddr
+use std.time.Duration
+fn all[I: Io + Sync](io: I, out: BlockingIo) {
+    let listener = io.tcp_listen(SocketAddr.v4(127, 0, 0, 1, 0), 4).unwrap()
+    let addr = io.tcp_local_addr(listener).unwrap()
+    let a = io.tcp_connect(addr).unwrap()
+    let b = io.tcp_accept(listener).unwrap()
+    var buf = List[u8].filled(8, 0)
+    var seen = List[bool].new()
+    seen.push(io.tcp_is_idle(a))
+    io.tcp_write_all(b, "late".as_bytes()).unwrap()
+    io.sleep(Duration.from_millis(50)).unwrap()
+    // It takes nothing out.
+    seen.push(io.tcp_is_idle(a))
+    seen.push(io.tcp_is_idle(a))
+    assert(io.tcp_read(a, buf.as_slice_mut()).unwrap() == 4)
+    seen.push(io.tcp_is_idle(a))
+    io.tcp_close(move b).unwrap()
+    io.sleep(Duration.from_millis(50)).unwrap()
+    seen.push(io.tcp_is_idle(a))
+    // One that is closed with something unread ends with an error instead.
+    let c = io.tcp_connect(addr).unwrap()
+    {
+        let d = io.tcp_accept(listener).unwrap()
+        io.tcp_write_all(c, "unread".as_bytes()).unwrap()
+        io.sleep(Duration.from_millis(50)).unwrap()
+        seen.push(io.tcp_is_idle(c))
+    }
+    io.sleep(Duration.from_millis(50)).unwrap()
+    seen.push(io.tcp_is_idle(c))
+    for one in seen { out.print(if one { "idle " } else { "no " }) }
+    out.println("")
+}
+fn main() {
+    let io = BlockingIo.new()
+    all(io, io)
+    all(EventedIo.new(), io)
+}
+"#,
+    );
+    let one = "idle no no idle no idle no \n";
+    assert_eq!(out, format!("{one}{one}"));
+}

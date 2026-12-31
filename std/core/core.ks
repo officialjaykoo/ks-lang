@@ -474,6 +474,9 @@ pub trait Io {
         self.check_canceled()?
         __net_connect_within(addr, __net_millis(limit)?)
     }
+    /// Whether the connection is open and has nothing to read. It never waits. For a stream that was kept for later: `false` if the
+    /// other side has closed it, or has sent something that nobody asked for. It can still close right after this.
+    fn tcp_is_idle(self, stream: TcpStream) -> bool { __net_is_idle(stream.socket) }
     /// The IPv4 addresses of a name like `localhost`, each with `port`.
     fn resolve_host(self, host: Str, port: u16) -> Result[List[SocketAddr], IoError] { __net_resolve(host, port) }
     /// A socket that receives what comes to `addr`, and sends from there. With port 0 the system chooses one.
