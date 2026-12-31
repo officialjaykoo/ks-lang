@@ -218,6 +218,15 @@ impl Checker {
         Ok(all)
     }
 
+    // The name outside of the program for variant `i` of an enum.
+    fn variant_name(self, h: Heads, s: Sources, row: RowId, i: u32) -> String {
+        let at = h.spot(s, row)
+        let from = s.file(at.which).tree.inside(at.part, at.decl).0
+        let node = s.file(at.which).tree.node(at.part, s.file(at.which).tree.number(at.part, from + i))
+        let given = attributes.outside_name(s.file(at.which), at.part, node)
+        (if given == NONE { h.tables.names.name(node.a) } else { files.text_at(s.file(at.which), at.part, given) }).to_string()
+    }
+
     // Whether the values of a variant have names.
     fn has_names(self, h: Heads, s: Sources, ty: u32, variant: u32) -> bool {
         let at = h.spot(s, h.pool.item(ty).row())
@@ -290,7 +299,7 @@ impl Checker {
             let call = self.waiting.len()
             self.push_format(SINK, at)
             self.push_size(&h, i.to_usize(), at)
-            self.push_name(&h, h.tables.names.name(of.name).to_string().as_str(), at)
+            self.push_name(&h, self.variant_name(h, s, row, i).as_str(), at)
             self.push_size(&h, count, at)
             let made = self.call_std(&h, names.ENCODE_VARIANT, [format][..], call, types.UNIT, at)?
             self.waiting.push(made)
@@ -464,8 +473,7 @@ impl Checker {
         let count = h.member_count(s, row)
         var all = List[String].new()
         for i in 0..count {
-            let name = h.member_at(s, row, i).name
-            all.push(h.tables.names.name(name).to_string())
+            all.push(self.variant_name(h, s, row, i))
         }
         let base = self.waiting.len()
         self.push_format(SOURCE, at)

@@ -349,12 +349,12 @@ impl Decls {
         }
     }
 
-    // The names outside of the program that `@name` gives to the fields of a type.
+    // The names outside of the program that `@name` gives to the fields of a type or variants of an enum.
     fn check_names(inout self, file: File, i: usize, first: usize) {
         let part = file.tree.parts[checked i]
         let root = file.tree.node(part, part.node_count - 1)
         let decl = file.tree.declaration(part)
-        if decl.kind != NodeKind.Type { return }
+        if decl.kind != NodeKind.Type && decl.kind != NodeKind.Enum { return }
         let (from, count) = file.tree.inside(part, decl)
         var is_data = false
         for a in 0..file.tree.number(part, root.b + 1) {
@@ -939,18 +939,21 @@ impl Decls {
             }
             ErrorKind.NameUseless => {
                 code = Code.E0028
-                text.write_format(f"`@name` of the field `{name}` does nothing: the type derives neither `Encode` nor `Decode`")
+                let what = if row.kind == NodeKind.Enum { "variant" } else { "field" }
+                text.write_format(f"`@name` of the {what} `{name}` does nothing: the type derives neither `Encode` nor `Decode`")
                 hint.push_str("write `@derive(Encode, Decode)` in front of the type, or remove `@name`")
             }
             ErrorKind.NameText => {
                 code = Code.E0028
-                text.write_format(f"the name outside of the field `{name}` is empty, or has a `\"`, a `\\` or a control character in it")
+                let what = if row.kind == NodeKind.Enum { "variant" } else { "field" }
+                text.write_format(f"the name outside of the {what} `{name}` is empty, or has a `\"`, a `\\` or a control character in it")
                 hint.push_str("every format writes the name as it is; use other characters")
             }
             ErrorKind.NameTwice => {
                 code = Code.E0028
-                text.write_format(f"another field has the name that `@name` gives to `{name}`")
-                hint.push_str("give each field another name")
+                let what = if row.kind == NodeKind.Enum { "variant" } else { "field" }
+                text.write_format(f"another {what} has the name that `@name` gives to `{name}`")
+                hint.push_str(if row.kind == NodeKind.Enum { "give each variant another name" } else { "give each field another name" })
             }
             ErrorKind.UselessPub => {
                 code = Code.E0002

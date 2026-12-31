@@ -22,7 +22,7 @@ type User {
 | a field twice, a key of a `Map` twice | an error |
 | a number that does not fit its type | an error |
 
-An error is the one of the format, which knows the place. `@name("userName")` gives a field its name outside of the program. A `Str` can be written and not read, as it only looks at a text: use `String`.
+An error is the one of the format, which knows the place. `@name("userName")` gives a field or an `enum` variant its name outside of the program. A `Str` can be written and not read, as it only looks at a text: use `String`.
 
 What a variant of an `enum` is, with JSON as the example:
 

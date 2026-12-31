@@ -445,6 +445,7 @@ impl Parser {
         self.skip_newlines()
         while !self.at_end(TokenKind.RBrace) {
             let first = self.pos
+            if self.at(TokenKind.At) { self.parse_field_name()? }
             let variant = self.expect_ident()?
             let fields = self.waiting.len()
             if self.eat(TokenKind.LParen) {

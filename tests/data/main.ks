@@ -178,6 +178,30 @@ fn check_containers(io: Io) {
     same(io, written(turned).as_str(), "[ 4 5 6 7 8 9 ]")
 }
 
+@derive(Encode, Decode, Eq)
+enum Wire {
+    @name("empty")
+    Empty,
+    @name("one_val")
+    One(i32),
+    @name("pair-val")
+    Pair(i32, String),
+    @name("box_val")
+    Boxed(w: i32, h: i32),
+}
+
+fn check_variant_names(io: Io) {
+    same(io, written(Wire.Empty).as_str(), "< empty >")
+    same(io, written(Wire.One(7i32)).as_str(), "< one_val 7 >")
+    same(io, written(Wire.Pair(1i32, "a".to_string())).as_str(), "< pair-val [ 1 \"a\" ] >")
+    same(io, written(Wire.Boxed(w: 3i32, h: 4i32)).as_str(), "< box_val ( w 3 h 4 ) >")
+    assert(read[Wire]("< empty >").unwrap() == Wire.Empty)
+    assert(read[Wire]("< one_val 7 >").unwrap() == Wire.One(7i32))
+    assert(read[Wire]("< pair-val [ 1 \"a\" ] >").unwrap() == Wire.Pair(1i32, "a".to_string()))
+    assert(read[Wire]("< box_val ( w 3 h 4 ) >").unwrap() == Wire.Boxed(w: 3i32, h: 4i32))
+    becomes[Wire](io, "< Empty >", "word 2: needs another variant")
+}
+
 fn main() {
     let io = BlockingIo.new()
     check_fields(io)
@@ -186,5 +210,6 @@ fn main() {
     check_enums(io)
     check_std(io)
     check_containers(io)
+    check_variant_names(io)
     io.println("done")
 }

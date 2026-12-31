@@ -60,7 +60,7 @@ What stands in the way of macOS on `main`. The half for ARM is there: `ARM` in `
 
 - **`std.ffi.Library` and `call_address` are a proposal.** They find a C library while the program runs. The package `http` uses the TLS of Windows with them and still builds on Linux, where `https` is an error. Nicer would be two new rules: a value of the type `extern "C" fn(..)` can be called in `unsafe`, and a package can have files for one system (`_windows`, `_posix`), as std has.
 
-Possible later additions, no questions: `@name` on the variants of an `enum`; a `Task[()]` for `let t = g.start(..)` of a closure without a result, which returns `()` now.
+Possible later additions, no questions: a `Task[()]` for `let t = g.start(..)` of a closure without a result, which returns `()` now.
 
 ## Known issues
 

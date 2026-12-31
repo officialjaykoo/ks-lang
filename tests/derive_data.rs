@@ -38,6 +38,10 @@ fn wrong_derives_and_names() {
         ("@derive(Encode)\ntype A { @name(\"x\") @name(\"y\") a: i64 }", "E0002", "duplicate attribute `@name`"),
         ("type A { @nme(\"x\") a: i64 }", "E0002", "unknown field attribute `@nme`"),
         ("type A { @name(x) a: i64 }", "E0002", "`@name` needs one text"),
+        ("enum A { @name(\"x\") X }", "E0028", "`@name` of the variant `X` does nothing"),
+        ("@derive(Encode)\nenum A { @name(\"\") X }", "E0028", "the name outside of the variant `X` is empty"),
+        ("@derive(Encode)\nenum A { @name(\"Y\") X, Y }", "E0028", "another variant has the name that `@name` gives to `X`"),
+        ("@derive(Encode)\nenum A { @name(\"x\") X, @name(\"x\") Y }", "E0028", "another variant has the name that `@name` gives to `Y`"),
     ]
     .iter()
     .enumerate()
