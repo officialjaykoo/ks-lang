@@ -74,6 +74,23 @@ A possible later addition, no question: a `Task[()]` for `let t = g.start(..)` o
 - On Linux, a program that `io.run` starts does not get a variable that code in C has added with `setenv`. Changed and removed ones are right.
 
 **The compiler and its tools**
+- Right code can end in "the MIR of `f` is wrong: the check of proofs: Start in block 14" (`compiler/finish/middle.ks`). It needs all of this; with the outer `while` in a function of its own it builds.
+  ```
+  fn f(io: Io, token: List[u8], given: Array[usize, 4], last: bool) -> usize {
+      if !token.is_empty() {
+          var at = 0usize
+          while at + 9 <= token.len() && token[checked at] == 22 {
+              let end = at + 5 + token[checked at + 4].to_usize()
+              at += 5
+              while at + 4 <= end {
+                  io.print(f" {token[checked at]}")
+                  at += 4 + token[checked at + 1].to_usize()
+              }
+          }
+      }
+      if last { given[2] } else { 0 }
+  }
+  ```
 - A body in std that no program uses is checked by nothing: that was a test of the Rust compiler. Nor does anything check proofs while a program runs.
 - With `clang` as the linker on Windows, `-L` cannot name a folder with characters outside of the code page of the system.
 - On Windows a `ksc` that `run.py` made loads DLLs of MSYS2, so run it inside `scripts/devenv.*`.
