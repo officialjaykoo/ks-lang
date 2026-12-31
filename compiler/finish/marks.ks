@@ -44,11 +44,15 @@ pub fn write(p: Program, m: Lists, u: Unit, prover: Prover, inout d: Draft) {
                 d.m.ins[checked at].flags = d.m.ins[checked at].flags | flags
             }
             GoalKind.Check => {
-                let to = d.m.ins[checked at].b
-                d.m.ins[checked at].op = Op.Goto
-                d.m.ins[checked at].a = to
-                d.m.ins[checked at].b = NONE
-                d.m.ins[checked at].c = NONE
+                if p.check_proofs {
+                    d.m.ins[checked at].flags = d.m.ins[checked at].flags | form.IS_SURE
+                } else {
+                    let to = d.m.ins[checked at].b
+                    d.m.ins[checked at].op = Op.Goto
+                    d.m.ins[checked at].a = to
+                    d.m.ins[checked at].b = NONE
+                    d.m.ins[checked at].c = NONE
+                }
             }
             // Nothing checks it when the program runs.
             GoalKind.Call => {}

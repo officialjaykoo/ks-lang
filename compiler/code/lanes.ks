@@ -116,6 +116,12 @@ impl Writer {
             if self.is_hot(w) { self.check_plain(w, is_right, f"an index is out of bounds for {count} elements".to_string().as_str()) } else {
                 self.check(w, is_right, f"index %llu is out of bounds for {count} elements: the length is %llu".to_string().as_str(), [at, len][..])
             }
+        } else if w.options.check_proofs {
+            let is_inside = self.two("icmp ule", I64, at, len)
+            let rest = self.two("sub", I64, len, at)
+            let is_enough = self.two("icmp uge", I64, rest, text.count(count))
+            let is_right = self.two("and", I1, is_inside, is_enough)
+            self.check(w, is_right, f"proof is wrong: index %llu is out of bounds for {count} elements: the length is %llu".to_string().as_str(), [at, len][..])
         }
         let one = self.lane(w, ty)
         self.element(one, first, at)

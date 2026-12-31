@@ -223,7 +223,7 @@ pub fn make[S: System + Sync](os: S, io: BlockingIo, w: Whole, wanted: Wanted) -
             Some(found) => match compiler_id(os, io) {
                 Some(own) => {
                     store = found
-                    id = f"{own} {llvm.version()}".to_string()
+                    id = if w.options.check_proofs { f"{own} {llvm.version()} check_proofs".to_string() } else { f"{own} {llvm.version()}".to_string() }
                 }
                 None => {}
             },

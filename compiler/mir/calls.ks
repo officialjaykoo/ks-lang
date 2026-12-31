@@ -157,7 +157,7 @@ impl Lowering {
                 let term = of.terms[checked k.to_usize()]
                 if term.kind != hir.IS_LEN && of.path(term).is_empty() && check_flag(b, b.list(list)[checked term.param.to_usize()]) != 0 { is_meant = true }
             }
-            if !is_std && !is_meant { continue }
+            if !is_std && !is_meant && !p.check_proofs { continue }
             let holds = self.condition(p, of, fact, base, id)
             if self.has_ended { return }
             let at = self.made.extra.len().wrapping_to_u32()

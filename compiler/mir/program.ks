@@ -76,6 +76,8 @@ pub type Program {
     pub cancels: bool,
     // The functions that C knows by a name.
     pub exports: List[u32],
+    // Keep runtime checks for proven goals (`KSC_CHECK_PROOFS=1`).
+    pub check_proofs: bool,
 }
 
 impl Program {
@@ -92,7 +94,7 @@ impl Program {
         }
         let cancels = finder.works.iter().any(fn(work) => uses_cancel(c.bodies.bodies[checked work.body.to_usize()]))
         let known = known.answer_all(&c.heads, s, finder.taken, finder.widths[..])
-        Program(checked_program: c, known: known, works: move finder.works, bodies: move bodies, inners: move finder.inners, closures: move finder.closures, pointers: move finder.pointers, cancels: cancels, exports: move exports)
+        Program(checked_program: c, known: known, works: move finder.works, bodies: move bodies, inners: move finder.inners, closures: move finder.closures, pointers: move finder.pointers, cancels: cancels, exports: move exports, check_proofs: false)
     }
 
     pub fn has(self, ty: u32, mark: u8) -> bool {

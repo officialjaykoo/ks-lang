@@ -353,6 +353,13 @@ impl Writer {
         if ins.flags & form.IS_SURE == 0 {
             let is_right = self.two("icmp ne", word, b, text.int(0))
             self.check_plain(w, is_right, "division by zero")
+        } else if w.options.check_proofs {
+            let is_right = self.two("icmp ne", word, b, text.int(0))
+            self.check_plain(w, is_right, "proof is wrong: division by zero")
+            if is_signed && ins.flags & form.IS_POSITIVE != 0 {
+                let is_pos = self.two("icmp sgt", word, b, text.int(0))
+                self.check_plain(w, is_pos, "proof is wrong: divisor is not positive")
+            }
         }
         let is_minus_one = b.kind == ValueKind.Int && b.low == 0xFFFF_FFFF_FFFF_FFFF && b.high == b.low
         if !is_signed || ins.flags & form.IS_POSITIVE != 0 || (b.kind == ValueKind.Int && !is_minus_one) { return self.two(name, word, a, b) }
@@ -384,6 +391,11 @@ impl Writer {
             let is_inside = self.two("icmp ule", I64, end, len)
             let is_right = self.two("and", I1, is_up, is_inside)
             if is_hot { self.check_plain(w, is_right, "a range is out of bounds") } else { self.check(w, is_right, "range %llu..%llu is out of bounds: the length is %llu", [start, end, len][..]) }
+        } else if w.options.check_proofs {
+            let is_up = self.two("icmp ule", I64, start, end)
+            let is_inside = self.two("icmp ule", I64, end, len)
+            let is_right = self.two("and", I1, is_up, is_inside)
+            self.check(w, is_right, "proof is wrong: range %llu..%llu is out of bounds: the length is %llu", [start, end, len][..])
         }
         if ty == types.STR {
             if from != NONE { self.check_character(w, first, len, start, is_hot) }

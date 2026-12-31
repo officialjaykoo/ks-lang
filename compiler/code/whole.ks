@@ -77,6 +77,8 @@ pub type Target {
     pub tests: bool,
     // Those of all modules, not only of the first.
     pub tests_all: bool,
+    // Keep runtime checks for proven goals (`KSC_CHECK_PROOFS=1`).
+    pub check_proofs: bool,
 }
 
 // What a call has to know of a function.

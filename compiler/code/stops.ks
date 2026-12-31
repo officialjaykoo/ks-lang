@@ -282,11 +282,11 @@ fn calls_of(calls: List[(u32, u32)], ends: List[u32], f: usize) -> Slice[(u32, u
 fn may_stop(w: Whole, m: Lists, u: Unit) -> bool {
     for i in 0..u.paths.count {
         let step = m.path(u, i).step
-        if step == Step.Index || step == Step.CheckedIndex { return true }
+        if step == Step.Index || step == Step.CheckedIndex || (w.options.check_proofs && step == Step.SureIndex) { return true }
     }
     for i in 0..u.ins.count {
         let ins = m.instruction(u, i)
-        let is_open = ins.flags & form.IS_SURE == 0
+        let is_open = w.options.check_proofs || ins.flags & form.IS_SURE == 0
         let stops = match ins.op {
             Op.Div => is_open && is_whole_number(w, type_of(m, u, ins.c)),
             Op.Rem => is_open && is_whole_number(w, type_of(m, u, ins.c)),

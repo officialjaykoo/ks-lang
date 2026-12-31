@@ -115,6 +115,7 @@ fn check_with[S: System + Sync](os: S, io: BlockingIo, o: Options, changed: Map[
     }
     hidden.add(&checked_program.heads, &checked_program.bodies, s)
     var p = Program.of(move checked_program, s)
+    p.check_proofs = checks_proofs(os)
     let instances = io.now()
     var middle = Middle.new()
     // The pass `ks-base-cases` does them: `finish/base_cases.ks` made binary-trees 5% slower, and a tree of four 9%.
@@ -163,6 +164,13 @@ pub fn errors_of[S: System + Sync](os: S, io: BlockingIo, o: Options, changed: M
     var errors = List[Shown].new()
     let _ = read_and_check(os, io, o, changed, &errors)
     errors
+}
+
+fn checks_proofs[S: System + Sync](os: S) -> bool {
+    match os.variable("KSC_CHECK_PROOFS") {
+        Some(v) => v.as_str() == "1",
+        None => false,
+    }
 }
 
 fn check_all[S: System + Sync](os: S, io: BlockingIo, o: Options) -> Result[Checked, String] {
@@ -236,7 +244,7 @@ pub fn check[S: System + Sync](os: S, io: BlockingIo, o: Options) -> Result[(), 
     if !o.emits_mir { return Ok(()) }
     let (cpu, features) = target_of(os, o)?
     let can = made_for(os, o).platform().cpu.abilities(cpu.as_str(), features.as_str())
-    let whole = Whole.of(move found.p, move found.middle, move found.s, move found.all, Target(system: made_for(os, o), cpu: cpu, features: features, can: can, is_host: true, module_size: modules.WHOLE, overflow: o.overflow, counts: false, copies: false, sorts_plainly: false, is_named: true, debug: 0, tests: false, tests_all: false))
+    let whole = Whole.of(move found.p, move found.middle, move found.s, move found.all, Target(system: made_for(os, o), cpu: cpu, features: features, can: can, is_host: true, module_size: modules.WHOLE, overflow: o.overflow, counts: false, copies: false, sorts_plainly: false, is_named: true, debug: 0, tests: false, tests_all: false, check_proofs: checks_proofs(os)))
     io.print(mir_text.text(whole).as_str())
     Ok(())
 }
@@ -263,7 +271,7 @@ type Compared {
 
 // What stands for the program and the options that change its code, for `--pgo`.
 fn source_of(o: Options, s: Sources, target: Target) -> String {
-    var text = f"{o.debug} {target.cpu} {target.features} {o.counts} {o.sorts_plainly} {o.overflow == Overflow.Stop} {o.overflow == Overflow.StopInStd}".to_string()
+    var text = f"{o.debug} {target.cpu} {target.features} {o.counts} {o.sorts_plainly} {o.overflow == Overflow.Stop} {o.overflow == Overflow.StopInStd} {target.check_proofs}".to_string()
     for module in s.program.modules { text.write_format(f"\n{module.file.src.byte_len()} {module.file.src}") }
     sha256.hex(text.as_bytes())
 }
@@ -288,7 +296,7 @@ fn compile[S: System + Sync](os: S, io: BlockingIo, o: Options, exe: Str, linked
         None => 0,
     } }
     let tests = o.command == Command.Test
-    let whole = Whole.of(move found.p, move found.middle, move found.s, move found.all, Target(system: made_for(os, o), cpu: cpu, features: features, can: can, is_host: o.cpu.is_empty() || o.cpu.as_str() == "native", module_size: module_size, overflow: o.overflow, counts: o.counts, copies: os.variable("KSC_NO_IN_PLACE").is_some(), sorts_plainly: o.sorts_plainly, is_named: o.emits_llvm || level != 0, debug: level, tests: tests, tests_all: o.tests_all))
+    let whole = Whole.of(move found.p, move found.middle, move found.s, move found.all, Target(system: made_for(os, o), cpu: cpu, features: features, can: can, is_host: o.cpu.is_empty() || o.cpu.as_str() == "native", module_size: module_size, overflow: o.overflow, counts: o.counts, copies: os.variable("KSC_NO_IN_PLACE").is_some(), sorts_plainly: o.sorts_plainly, is_named: o.emits_llvm || level != 0, debug: level, tests: tests, tests_all: o.tests_all, check_proofs: checks_proofs(os)))
     if !tests && whole.main == NONE && o.libs.is_empty() {
         let hint = "a program starts at `fn main()`; `ksc check` and `ksc test` need none".to_string()
         say(io, placeless(o.file.as_str(), Code.E0004, f"undefined function `main` in {o.file}".to_string().as_str(), Some(hint)), o.is_json)

@@ -224,3 +224,60 @@ fn what_is_written_twice_masked_or_halved() {
     assert!(run.status.success() && run.stderr.is_empty(), "{}", String::from_utf8_lossy(&run.stderr));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn ksc_check_proofs_emits_runtime_checks() {
+    let dir = std::env::temp_dir().join(format!("ks_check_proofs_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("main.ks");
+    let exe_plain = dir.join("plain.exe");
+    let exe_chk = dir.join("chk.exe");
+    let src = r#"
+fn need(xs: Slice[i64], i: usize) -> i64 requires i < xs.len() {
+    xs[i]
+}
+fn work(xs: Slice[i64], d: i64) -> i64 {
+    var s = 0
+    for i in 0..xs.len() { s += xs[i] }
+    if xs.len() >= 2 {
+        let p = xs[1..xs.len()]
+        s += need(p, 0)
+    }
+    if d > 0 { s += 100 / d }
+    s
+}
+fn main() {
+    let n = BlockingIo.new().args().len() + 2
+    let a = List[i64].filled(n, 10)
+    assert(work(a.as_slice(), n.wrapping_to_i64() + 2) > 0)
+}
+"#;
+    std::fs::write(&file, src).unwrap();
+
+    let raw_plain = dir.join("plain.raw.ll");
+    let raw_chk = dir.join("chk.raw.ll");
+    let plain = Command::new(env!("CARGO_BIN_EXE_ksc"))
+        .args(["build", file.to_str().unwrap(), "-o", exe_plain.to_str().unwrap(), &format!("--raw={}", raw_plain.display())])
+        .env_remove("KSC_CHECK_PROOFS")
+        .output()
+        .unwrap();
+    assert!(plain.status.success(), "{}", String::from_utf8_lossy(&plain.stderr));
+    let ll_plain = std::fs::read_to_string(&raw_plain).unwrap();
+    assert!(!ll_plain.contains("proof is wrong"), "plain build must not contain proof-check strings");
+
+    let chk = Command::new(env!("CARGO_BIN_EXE_ksc"))
+        .args(["build", file.to_str().unwrap(), "-o", exe_chk.to_str().unwrap(), &format!("--raw={}", raw_chk.display())])
+        .env("KSC_CHECK_PROOFS", "1")
+        .output()
+        .unwrap();
+    assert!(chk.status.success(), "{}", String::from_utf8_lossy(&chk.stderr));
+    let ll_chk = std::fs::read_to_string(&raw_chk).unwrap();
+    assert!(ll_chk.contains("proof is wrong: index"), "missing index proof check in IR");
+    assert!(ll_chk.contains("proof is wrong: range"), "missing range proof check in IR");
+    assert!(ll_chk.contains("proof is wrong: division by zero"), "missing division proof check in IR");
+    assert!(ll_chk.contains("proof is wrong: this call requires"), "missing requires proof check in IR");
+
+    let run = Command::new(&exe_chk).output().unwrap();
+    assert!(run.status.success() && run.stderr.is_empty(), "{}", String::from_utf8_lossy(&run.stderr));
+    let _ = std::fs::remove_dir_all(&dir);
+}

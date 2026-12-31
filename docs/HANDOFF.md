@@ -72,7 +72,6 @@ Possible later additions, no questions: a `Task[()]` for `let t = g.start(..)` o
 - On Linux, a program that `io.run` starts does not get a variable that code in C has added with `setenv`. Changed and removed ones are right.
 
 **The compiler and its tools**
-- Nothing checks proofs while a program runs.
 - With `clang` as the linker on Windows, `-L` cannot name a folder with characters outside of the code page of the system.
 - On Windows a `ksc` that `run.py` made loads DLLs of MSYS2, so run it inside `scripts/devenv.*`.
 - At 6 threads the ratios of `graph-bfs`, `mandelbrot`, `arc-contention` and `struct-buffers` spread by 6 to 21%, so 10 runs cannot decide a gate of 3% there.

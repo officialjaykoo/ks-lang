@@ -493,7 +493,12 @@ impl Writer {
                     bytes = 0
                     let index = self.index(w, step.number)
                     let (first, len) = self.elements(w, ty, at)
-                    if step.step != Step.SureIndex { self.check_index(w, index, len) }
+                    if step.step != Step.SureIndex {
+                        self.check_index(w, index, len)
+                    } else if w.options.check_proofs {
+                        let is_inside = self.two("icmp ult", I64, index, len)
+                        self.check(w, is_inside, "proof is wrong: index %llu is out of bounds: the length is %llu", [index, len][..])
+                    }
                     let is_columns = w.p.has(ty, known.HAS_COLUMNS)
                     list = ty
                     ty = element_of(w, ty)

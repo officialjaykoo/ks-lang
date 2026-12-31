@@ -219,7 +219,8 @@ impl Writer {
             Op.Choose => self.choose(w, ins),
             Op.Check => {
                 let is_true = self.value(w, ins.a)
-                let reason = f"this call requires `{w.requirement(w.lists(self.unit).function(self.u, self.number(w, ins.c)), self.number(w, ins.c + 1))}`".to_string()
+                let prefix = if ins.flags & form.IS_SURE != 0 { "proof is wrong: " } else { "" }
+                let reason = f"{prefix}this call requires `{w.requirement(w.lists(self.unit).function(self.u, self.number(w, ins.c)), self.number(w, ins.c + 1))}`".to_string()
                 self.check_plain(w, is_true, stops.as_format(reason.as_str()).as_str())
                 self.jump(ins.b)
             }
