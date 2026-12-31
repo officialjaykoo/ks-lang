@@ -215,7 +215,8 @@ impl Checker {
         }
         if c.name >= names.FIRST_CAST && c.name <= names.LAST_CAST { return self.cast(&h, s, f, c, node, want) }
         let root = self.root_id(f, node.a)
-        if root != node.a && !self.is_standing(root) && self.node(f, root).kind != NodeKind.Name && !self.is_of_copy(f, node.a) {
+        let rec_kind = self.node(f, node.a).kind
+        if root != node.a && (rec_kind == NodeKind.Field || rec_kind == NodeKind.TupleField) && !self.is_standing(root) && self.node(f, root).kind != NodeKind.Name && self.node(f, root).kind != NodeKind.TypeName && !self.is_of_copy(f, node.a) {
             return self.on_part_of_temp(&h, s, f, c, node, root, want)
         }
         let before = self.counts()
@@ -243,11 +244,15 @@ impl Checker {
                     }
                     self.standing = standing
                     self.leave(scope)
-                    return match r {
-                        Ok(tail) => Ok(self.end_block(base, tail, self.ty(tail), node)),
+                    match r {
+                        Ok(tail) => {
+                            let rty = self.ty(tail)
+                            if rty != types.STR && !h.is_second_class(s, rty)? { return Ok(self.end_block(base, tail, rty, node)) }
+                            self.waiting.truncate(base)
+                        }
                         Err(fail) => {
                             self.waiting.truncate(base)
-                            Err(fail)
+                            return Err(fail)
                         }
                     }
                 }

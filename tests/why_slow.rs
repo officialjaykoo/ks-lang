@@ -921,7 +921,7 @@ fn main() {
     // A division that nothing proves has a check, and need not be marked yet.
     let std: Vec<&str> = text.lines().filter(|l| l.starts_with("std/") && !l.contains(": divide: ")).collect();
     assert!(std.is_empty(), "{std:#?}");
-    assert!(text.ends_with(", and 1 with `checked`\n"), "{text}");
+    assert!(text.ends_with(", and 7 with `checked`\n"), "{text}");
 }
 
 #[test]

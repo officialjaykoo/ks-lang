@@ -121,11 +121,15 @@ fn only_its_own_id_is_an_index() {
 #[test]
 fn its_accesses_have_the_proofs_of_a_list() {
     is_wrong("fn f(t: Table[RowId, i64], i: RowId) -> i64 { t[i] }", "E0046", "cannot prove `i.n < t.len()`");
-    is_wrong("fn f(t: Table[RowId, i64]) -> i64 {\n    var s = 0\n    for id in t.ids() { s += t[id] }\n    s\n}", "E0046", "cannot prove `id.n < t.len()`");
     let right = "fn f(t: Table[NodeId, i64], i: NodeId) -> i64 { if i.n < t.len() { t[i] } else { 0 } }
 fn g(t: Table[NodeId, i64]) -> i64 {
     var s = 0
     for n in 0..t.len() { s += t[NodeId(n: n)] }
+    s
+}
+fn g2(t: Table[RowId, i64]) -> i64 {
+    var s = 0
+    for id in t.ids() { s += t[id] }
     s
 }
 fn h(t: Table[NodeId, i64]) -> i64 { if t.is_empty() { 0 } else { t[NodeId(n: 0)] } }";

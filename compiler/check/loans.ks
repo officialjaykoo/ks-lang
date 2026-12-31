@@ -1306,7 +1306,7 @@ impl Loans {
             if a.path(root).step == Step.Local && !self.is_good(a, root, self.loans_of(a, root)[..], e.at) { return false }
             let is_copy = h.is_copy(s, body.locals[checked capture.local.to_usize()].ty) == Answer.Yes
             for (path, writes) in capture_paths(body, a, made, capture).into_iter() {
-                let loan = self.loan(path, CAPTURE | (if writes { CHANGES } else if is_copy { TO_COPY } else { 0 }), number)
+                let loan = self.loan(path, CAPTURE | (if capture.changes && writes { CHANGES } else if is_copy { TO_COPY } else { 0 }), number)
                 renew(&held, loan)
             }
         }
