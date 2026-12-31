@@ -355,7 +355,24 @@ impl Checker {
         let result = self.waiting[checked base]
         self.body.result = if result == NONE { types.UNIT } else { result }
         let first_node = self.body.nodes.len().wrapping_to_u32()
-        let r = self.owned_value(&h, s, f, node.a, result)
+        let r: Result[u32, Fail] = match self.owned_value(&h, s, f, node.a, result) {
+            Ok(made) => {
+                if result == types.UNIT && self.ty(made) != types.UNIT && !self.ends[checked made.to_usize()] {
+                    match self.check_used(&h, s, f, node.a, made) {
+                        Ok(true) => {
+                            let stmts = self.waiting.len()
+                            self.waiting.push(made)
+                            Ok(self.end_block(stmts, NONE, types.UNIT, self.node(f, node.a)))
+                        }
+                        Ok(false) => Ok(made),
+                        Err(fail) => Err(fail),
+                    }
+                } else {
+                    Ok(made)
+                }
+            }
+            Err(fail) => Err(fail),
+        }
         self.leave(outside.scope)
         self.waiting.truncate(outside.waiting)
         self.body.result = outside.result

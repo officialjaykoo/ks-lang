@@ -815,7 +815,7 @@ impl Checker {
                 if at < h.of(of.row).len() && h.pool.item(h.of(of.row)[checked at]).kind == Kind.FnType {
                     let pattern = h.of(of.row)[checked at]
                     let value = self.passed_fn(&h, s, f, id, of.row, pattern, by, found)?
-                    made = if self.lends_callable(h, s, of.row, at, value) { value } else { self.consume(&h, s, value)? }
+                    made = if self.borrows_callable(h, s, of.row, at) { value } else { self.consume(&h, s, value)? }
                     let ty = self.ty(made)
                     self.unify_fn(&h, s, of.row, pattern, ty, &found)
                     let wanted = with_found(&h, s, of.row, pattern, found, by)
@@ -834,12 +834,8 @@ impl Checker {
         Ok((h.pool.end(Kind.Tuple, 0), peeked))
     }
 
-    // Whether a function that this one only borrows goes on to one that only borrows it too. In a generic body it counts as copied, but
-    // a known closure that owns something cannot be.
-    fn lends_callable(self, h: Heads, s: Sources, row: RowId, number: usize, value: u32) -> bool {
-        if self.op(value) != Op.Local { return false }
-        let local = self.body.nodes[checked value.to_usize()].a
-        if self.states[checked local.to_usize()] & check.BORROWED == 0 || self.body.locals[checked local.to_usize()].flags & hir.IS_CAPTURED != 0 { return false }
+    // Whether the `number`-th parameter of `row` only borrows a function value (not `move`).
+    fn borrows_callable(self, h: Heads, s: Sources, row: RowId, number: usize) -> bool {
         let at = h.spot(s, row)
         if at.decl.kind != NodeKind.Fn { return false }
         let (list, _) = s.file(at.which).tree.inside(at.part, at.decl)

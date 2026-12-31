@@ -750,9 +750,18 @@ impl Loans {
             let of = a.closures[checked closure.to_usize()]
             for k in of.first..of.first + of.count {
                 let capture = a.captures[checked k.to_usize()]
-                let is_it = if capture.is_own { a.path(root).step == Step.Local && self.copied_from(body, capture) == a.path(root).number } else { a.path(capture.path).root == root }
-                if !is_it || !is_in_way(a, t.place, t.weak, Loan(path: root, kind: CAPTURE, by: closure)) { continue }
-                return self.fail_at(Wrong.ChangesCaptured, NONE, root, 0, at)
+                if capture.is_own {
+                    if a.path(root).step == Step.Local && self.copied_from(body, capture) == a.path(root).number && is_in_way(a, t.place, t.weak, Loan(path: root, kind: CAPTURE, by: closure)) {
+                        return self.fail_at(Wrong.ChangesCaptured, NONE, root, 0, at)
+                    }
+                    continue
+                }
+                if a.path(capture.path).root != root { continue }
+                for (path, _) in capture_paths(body, a, of, capture).into_iter() {
+                    if is_in_way(a, t.place, t.weak, Loan(path: path, kind: CAPTURE, by: closure)) {
+                        return self.fail_at(Wrong.ChangesCaptured, NONE, root, 0, at)
+                    }
+                }
             }
         }
         true
@@ -1295,8 +1304,11 @@ impl Loans {
             }
             let root = a.path(capture.path).root
             if a.path(root).step == Step.Local && !self.is_good(a, root, self.loans_of(a, root)[..], e.at) { return false }
-            let loan = self.loan(root, CAPTURE | (if capture.changes { CHANGES } else if h.is_copy(s, body.locals[checked capture.local.to_usize()].ty) == Answer.Yes { TO_COPY } else { 0 }), number)
-            renew(&held, loan)
+            let is_copy = h.is_copy(s, body.locals[checked capture.local.to_usize()].ty) == Answer.Yes
+            for (path, writes) in capture_paths(body, a, made, capture).into_iter() {
+                let loan = self.loan(path, CAPTURE | (if writes { CHANGES } else if is_copy { TO_COPY } else { 0 }), number)
+                renew(&held, loan)
+            }
         }
         self.set_val(e.b, held[..])
         if self.known(number) < self.closures.len() { return true }
@@ -1572,6 +1584,84 @@ fn is_behind(a: Accesses, path: u32, place: u32) -> bool {
         y = a.path(y).up
     }
     true
+}
+
+// The deepest prefix of `path` that starts at `base` and only takes `Step.Field` steps, or `NONE` if `path` is not under `base`.
+fn field_prefix(a: Accesses, base: u32, path: u32) -> u32 {
+    if path == NONE { return NONE }
+    if path == base { return base }
+    let of = a.path(path)
+    if of.root != a.path(base).root || of.depth <= a.path(base).depth { return NONE }
+    let up = field_prefix(a, base, of.up)
+    if up == NONE { return NONE }
+    if up == of.up && of.step == Step.Field { path } else { up }
+}
+
+// The field paths under a borrowed `capture` that `of` (including nested closures) accesses, each paired with whether it writes there.
+// If the closure accesses the whole value (or calls a method on it), or accesses nothing, returns `capture.path` itself.
+fn capture_paths(body: Body, a: Accesses, of: access.Closure, capture: access.Capture) -> List[(u32, bool)] {
+    let base = capture.path
+    var paths = List[(u32, bool)].new()
+    var whole = false
+    var whole_writes = false
+    let record = fn[&paths, &whole, &whole_writes](path: u32, writes: bool) => {
+        let p = field_prefix(a, base, path)
+        if p == NONE { return }
+        if p == base {
+            whole = true
+            whole_writes |= writes
+            return
+        }
+        for i in 0..paths.len() {
+            if paths[i].0 == p {
+                paths[i].1 |= writes
+                return
+            }
+        }
+        paths.push((p, writes))
+    }
+    for i in of.start..of.end {
+        let e = a.entries[checked i.to_usize()]
+        match e.act {
+            Act.Read => record(e.a, false),
+            Act.Borrow => record(e.a, false),
+            Act.Modify => record(e.a, true),
+            Act.Consume => record(e.a, true),
+            Act.Target => record(e.a, true),
+            Act.Store => record(e.a, true),
+            Act.BorrowMut => record(e.a, true),
+            Act.Lend => record(e.a, true),
+            Act.Call => {
+                let call = a.calls[checked e.a.to_usize()]
+                for arg in a.args[checked call.first.to_usize()..(call.first + call.count).to_usize()] {
+                    if arg.place != NONE { record(arg.place, arg.conv == access.Conv.Inout) }
+                    if arg.lend != NONE { record(arg.lend, true) }
+                }
+            }
+            Act.ParFor => {
+                let call = a.calls[checked e.a.to_usize()]
+                for arg in a.args[checked call.first.to_usize()..(call.first + call.count).to_usize()] {
+                    if arg.place != NONE { record(arg.place, arg.conv == access.Conv.Inout) }
+                    if arg.lend != NONE { record(arg.lend, true) }
+                }
+            }
+            Act.Inside => {
+                let on = a.insides[checked e.a.to_usize()]
+                let param = body.number(body.node(on.node).b) + body.list(body.node(on.node).b + 2).len().wrapping_to_u32()
+                record(on.place, body.locals[checked param.to_usize()].flags & hir.IS_INOUT != 0)
+            }
+            _ => {}
+        }
+    }
+    if whole {
+        var out = List[(u32, bool)].new()
+        out.push((base, whole_writes || capture.changes))
+        return out
+    }
+    if paths.is_empty() {
+        paths.push((base, capture.changes))
+    }
+    paths
 }
 
 // Whether a closure may write through the view in the capture `local`.

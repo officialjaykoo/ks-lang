@@ -35,7 +35,7 @@ impl Checker {
         self.node(f, self.root_id(f, id))
     }
 
-    fn root_id(self, f: File, id: u32) -> u32 {
+    pub fn root_id(self, f: File, id: u32) -> u32 {
         var at = id
         loop {
             let node = self.node(f, at)

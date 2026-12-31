@@ -583,3 +583,165 @@ fn main() {
 "#;
     support::check(borrow_forwarding).unwrap();
 }
+
+fn run_case(name: &str, src: &str) -> String {
+    let dir = std::env::temp_dir().join(format!("ks_closures_{}_{}", name, std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("main.ks");
+    std::fs::write(&file, src).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_ksc"))
+        .args(["run", file.to_str().unwrap()])
+        .output()
+        .expect("run ksc");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        out.status.success(),
+        "{name} failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+#[test]
+fn borrowing_fn_param_reuses_owning_closure_and_boxed_fn() {
+    let ok_src = r#"
+fn run(f: fn(i64) -> i64) -> i64 { f(1) }
+fn main() {
+    let o = "abc".to_string()
+    let c = fn[move o](x: i64) -> i64 => x + o.byte_len().wrapping_to_i64()
+    var sum = run(c) + run(c)
+    for _ in 0..3 { sum += run(c) }
+    let o2 = "xy".to_string()
+    let b: Box[fn(i64) -> i64] = Box.new(fn[move o2](x: i64) -> i64 => x + o2.byte_len().wrapping_to_i64())
+    sum += run(b) + run(b)
+    BlockingIo.new().println(f"{sum}")
+}
+"#;
+    assert_eq!(run_case("borrow_owning_fn_ok", ok_src), "26");
+
+    // Nearest wrong: a `move` parameter still consumes the owning closure.
+    let wrong_move = r#"
+fn take(move f: fn(i64) -> i64) -> i64 { f(1) }
+fn main() {
+    let o = "abc".to_string()
+    let c = fn[move o](x: i64) -> i64 => x + o.byte_len().wrapping_to_i64()
+    let _ = take(move c) + take(move c)
+}
+"#;
+    let err = support::check(wrong_move).unwrap_err();
+    assert_eq!(err.code, "E0011", "unexpected: {:?}", err);
+}
+
+#[test]
+fn closure_borrows_only_used_field_paths() {
+    let ok_src = r#"
+type Grid { k: i64, xs: List[i64] }
+fn main() {
+    var g = Grid(k: 2, xs: List.new())
+    let f = fn(x: i64) -> i64 => x * g.k
+    for i in 0..3 { g.xs.push(f(i)) }
+    // Closure calling another closure that mutates a disjoint field.
+    let push_one = fn[&g](v: i64) => { g.xs.push(v) }
+    let both = fn(x: i64) => { push_one(x * g.k) }
+    both(5)
+    BlockingIo.new().println(f"{g.xs[checked 0]} {g.xs[checked 1]} {g.xs[checked 2]} {g.xs[checked 3]}")
+}
+"#;
+    assert_eq!(run_case("closure_field_borrow_ok", ok_src), "0 2 4 10");
+
+    // Nearest wrong 1: mutating the borrowed field `g.k` while `f` is live is E0041.
+    let wrong_same_field = r#"
+type Grid { k: i64, xs: List[i64] }
+fn main() {
+    var g = Grid(k: 2, xs: List.new())
+    let f = fn(x: i64) -> i64 => x * g.k
+    g.k = 3
+    let _ = f(1)
+}
+"#;
+    let e1 = support::check(wrong_same_field).unwrap_err();
+    assert_eq!(e1.code, "E0041", "unexpected: {:?}", e1);
+
+    // Nearest wrong 2: calling a method on `g` borrows all of `g`, so mutating `g.xs` is E0041.
+    let wrong_method = r#"
+type Grid { k: i64, xs: List[i64] }
+impl Grid { fn factor(self) -> i64 { self.k } }
+fn main() {
+    var g = Grid(k: 2, xs: List.new())
+    let f = fn(x: i64) -> i64 => x * g.factor()
+    for i in 0..3 { g.xs.push(f(i)) }
+}
+"#;
+    let e2 = support::check(wrong_method).unwrap_err();
+    assert_eq!(e2.code, "E0041", "unexpected: {:?}", e2);
+}
+
+#[test]
+fn call_field_on_part_of_temporary_with_drop() {
+    let ok_src = r#"
+type Inner { cb: Box[fn(i64) -> i64] }
+type Outer { inner: Inner, label: String }
+fn make(k: i64) -> Outer {
+    Outer(inner: Inner(cb: Box.new(fn[move k](x: i64) -> i64 => x + k)), label: "drop me".to_string())
+}
+fn main() {
+    let v = make(3).inner.cb(4)
+    BlockingIo.new().println(f"{v}")
+}
+"#;
+    assert_eq!(run_case("temp_part_call_field_ok", ok_src), "7");
+
+    // Nearest wrong: mutating a part of a temporary is still rejected.
+    let wrong_mut = r#"
+type Outer { xs: List[i64], label: String }
+fn make() -> Outer { Outer(xs: List.new(), label: "drop me".to_string()) }
+fn main() {
+    make().xs.push(1)
+}
+"#;
+    assert!(support::check(wrong_mut).is_err());
+}
+
+#[test]
+fn unit_closure_drops_ignorable_call_result() {
+    let ok_src = r#"
+fn each(xs: Slice[i64], f: fn(i64)) {
+    for x in xs { f(x) }
+}
+fn main() {
+    var s = Set[i64].new()
+    let a = [1, 2, 2, 3]
+    each(a[..], fn[&s](x) => s.insert(x))
+    BlockingIo.new().println(f"{s.len()}")
+}
+"#;
+    assert_eq!(run_case("unit_closure_drop_ok", ok_src), "3");
+
+    // Nearest wrong 1: pure expression in a `-> ()` closure is E0049.
+    let wrong_pure = r#"
+fn each(xs: Slice[i64], f: fn(i64)) { for x in xs { f(x) } }
+fn main() {
+    let a = [1, 2]
+    each(a[..], fn(x) => x + 1)
+}
+"#;
+    let e1 = support::check(wrong_pure).unwrap_err();
+    assert_eq!(e1.code, "E0049", "unexpected: {:?}", e1);
+
+    // Nearest wrong 2: `Result`-returning call in a `-> ()` closure is E0049.
+    let wrong_result = r#"
+fn each(xs: Slice[i64], f: fn(i64)) { for x in xs { f(x) } }
+fn check_val(inout n: i64, x: i64) -> Result[i64, Str] {
+    n += x
+    Ok(n)
+}
+fn main() {
+    var n = 0
+    let a = [1, 2]
+    each(a[..], fn[&n](x) => check_val(&n, x))
+}
+"#;
+    let e2 = support::check(wrong_result).unwrap_err();
+    assert_eq!(e2.code, "E0049", "unexpected: {:?}", e2);
+}

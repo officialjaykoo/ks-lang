@@ -214,6 +214,46 @@ impl Checker {
             }
         }
         if c.name >= names.FIRST_CAST && c.name <= names.LAST_CAST { return self.cast(&h, s, f, c, node, want) }
+        let root = self.root_id(f, node.a)
+        if root != node.a && !self.is_standing(root) && self.node(f, root).kind != NodeKind.Name && !self.is_of_copy(f, node.a) {
+            return self.on_part_of_temp(&h, s, f, c, node, root, want)
+        }
+        let before = self.counts()
+        let made = self.first_check(&h, s, f, node.a, NONE)?
+        self.on_value(&h, s, f, c, made, before, want)
+    }
+
+    // `make(3).inner.cb(4)`: if `make(3)` is a temporary that needs drop, keep it in a local until the call ends.
+    fn on_part_of_temp(inout self, inout h: Heads, s: Sources, f: File, c: Written, node: tree.Node, root: u32, want: u32) -> Result[u32, Fail] {
+        let saved = self.counts()
+        let made_root = self.first_check(&h, s, f, root, NONE)?
+        if !self.is_place(made_root) {
+            match h.needs_drop(s, self.ty(made_root)) {
+                Answer.No => {}
+                Answer.Unknown => return Err(Fail.Open),
+                _ => {
+                    let (scope, base, standing) = (self.scope(), self.waiting.len(), self.standing)
+                    let local = self.add_local(names.NO_NAME, self.ty(made_root), 0)
+                    self.waiting.push(self.add(Op.Let, local, made_root, types.UNIT, self.node(f, root)))
+                    self.standing = (root, local)
+                    let before = self.counts()
+                    let r = match self.first_check(&h, s, f, node.a, NONE) {
+                        Ok(made) => self.on_value(&h, s, f, c, made, before, want),
+                        Err(fail) => Err(fail),
+                    }
+                    self.standing = standing
+                    self.leave(scope)
+                    return match r {
+                        Ok(tail) => Ok(self.end_block(base, tail, self.ty(tail), node)),
+                        Err(fail) => {
+                            self.waiting.truncate(base)
+                            Err(fail)
+                        }
+                    }
+                }
+            }
+        }
+        self.back_to(saved)
         let before = self.counts()
         let made = self.first_check(&h, s, f, node.a, NONE)?
         self.on_value(&h, s, f, c, made, before, want)
@@ -597,11 +637,8 @@ impl Checker {
     // `x.f(..)` or `x.fs[i](..)` for a field, or `None` if that is no function.
     fn call_field(inout self, inout h: Heads, s: Sources, f: File, c: Written, made: u32) -> Result[Option[u32], Fail] {
         let node = self.node(f, c.id)
-        var whole = self.node(f, c.base)
-        while whole.kind == NodeKind.TupleField { whole = self.node(f, whole.a) }
-        let is_part = whole.kind == NodeKind.Field || whole.kind == NodeKind.Index
         // A new value lives to the end of the statement, as for a method.
-        let base = if self.is_place(made) { made } else if is_part { self.kept(&h, s, made)? } else { self.new_place(made) }
+        let base = if self.is_place(made) { made } else { self.new_place(made) }
         let place = self.field(&h, s, base, tree.Node(kind: NodeKind.Field, first: node.first, last: node.last, a: c.base, b: c.name))?
         if h.is_callable(s, self.ty(place)) { return self.call_place(&h, s, f, node, c.name, place, c.from, c.count) }
         match self.called_element(&h, s, f, node, place, f.tree.number(self.part, c.types_from))? {
