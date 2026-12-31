@@ -271,10 +271,10 @@ def alter():
     build()
     pack = pack_file('mir', read_all('bench/mir/programs/prove_*.ks'))
     lines = open(dump('mir-ks', pack, 'alter'), encoding='utf-8').read().splitlines()
-    for kind, made, caught, follows in (line.split('\t') for line in lines if not line.startswith('not caught')):
+    for kind, made, caught, follows in (line.split('\t') for line in lines if not line.startswith(('not caught', 'never runs'))):
         print(f'{kind}: {int(caught):,} of {int(made):,} found, {int(follows):,} are true all the same')
     with open(os.path.join(OUT, 'mir-alter.txt'), 'w', encoding='utf-8') as out:
-        out.write('\n'.join(line for line in lines if line.startswith('not caught')))
+        out.write('\n'.join(line for line in lines if line.startswith(('not caught', 'never runs'))))
 
 
 def threads(count=30):

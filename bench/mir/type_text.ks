@@ -1,6 +1,8 @@
 // Types and values of the pool as text, and back. A text that is none stops the program.
 
 use check.decls
+use base.ids.ModuleId
+use base.ids.RowId
 use base.names
 use check.heads
 use check.heads.Heads
@@ -81,17 +83,17 @@ impl Reader {
             None => return NONE,
         }
         let module = match self.modules.get(name[checked ..at]) {
-            Some(module) => module,
+            Some(module) => ModuleId(n: module),
             None => if name[checked ..at] == "std" { decls.STD } else { return NONE },
         }
         let (id, end) = self.all.intern(name.as_bytes(), at + 2)
-        if end == name.byte_len() { self.heads.decls.item(module, id) } else { NONE }
+        if end == name.byte_len() { self.heads.decls.item(module, id).n } else { NONE }
     }
 
     // The same for a trait, whose name can be that of a type of the module as well.
     pub fn trait_row(inout self, name: Str) -> u32 {
         let row = self.row(name)
-        if row != NONE && self.heads.decls.rows[checked row.to_usize()].kind == NodeKind.Trait { row } else { NONE }
+        if row != NONE && self.heads.decls.rows[checked RowId(n: row)].kind == NodeKind.Trait { row } else { NONE }
     }
 
     fn id(inout self, name: Str) -> u32 {
@@ -111,9 +113,9 @@ impl Reader {
 
     fn push_name(self, id: u32, inout buf: String) {
         if id >= FIRST_NAME { return buf.push_str(self.names[checked (id - FIRST_NAME).to_usize()].as_str()) }
-        let row = self.heads.decls.rows[checked id.to_usize()]
+        let row = self.heads.decls.rows[checked RowId(n: id)]
         let module = self.heads.decls.module(row)
-        for (name, number) in self.modules.iter() { if number == module { buf.push_str(name.as_str()) } }
+        for (name, number) in self.modules.iter() { if number == module.n { buf.push_str(name.as_str()) } }
         if module == decls.STD { buf.push_str("std") }
         buf.write_format(f"::{self.all.name(row.name)}")
     }
@@ -300,29 +302,29 @@ impl Reader {
     pub fn push_function(self, id: u32, inout buf: String) {
         let item = self.heads.pool.item(id)
         let args = self.heads.pool.list(item)
-        let row = self.heads.decls.rows[checked item.a.to_usize()]
+        let row = self.heads.decls.rows[checked item.row()]
         if row.kind == NodeKind.ExternFn { return buf.write_format(f"extern {self.all.name(row.name)}") }
-        if row.owner == NONE {
+        if row.owner.n == NONE {
             self.push_name(item.a, &buf)
             if !args.is_empty() { self.push_list("", args, &buf) }
             return
         }
-        let owner = self.heads.decls.rows[checked row.owner.to_usize()]
+        let owner = self.heads.decls.rows[checked row.owner]
         if owner.kind == NodeKind.Trait {
             // The part of a derived `eq` that compares the fields.
             if args.len() == 2 && args[checked 1] == types.UNIT_VALUE {
                 let of = self.heads.pool.item(args[checked 0])
-                self.push_type_of_method(self.heads.decls.rows[checked of.a.to_usize()], &buf)
+                self.push_type_of_method(self.heads.decls.rows[checked of.row()], &buf)
                 buf.push_str("____eq.fields")
                 if !self.heads.pool.list(of).is_empty() { self.push_list("", self.heads.pool.list(of), &buf) }
                 return
             }
             if (row.name == names.CLONE_METHOD || row.name == names.DROP_METHOD) && self.has_columns(args[checked 0]) {
-                buf.write_format(f"std::__soa_List__{self.all.name(self.heads.decls.rows[checked row.owner.to_usize()].name)}__{self.all.name(row.name)}")
+                buf.write_format(f"std::__soa_List__{self.all.name(self.heads.decls.rows[checked row.owner].name)}__{self.all.name(row.name)}")
                 return self.push_list("", self.heads.pool.list(self.heads.pool.item(args[checked 0])), &buf)
             }
             buf.push_str("of ")
-            self.push_name(row.owner, &buf)
+            self.push_name(row.owner.n, &buf)
             buf.write_format(f".{self.all.name(row.name)} ")
             self.push_text(args[checked 0], &buf)
             if args.len() > 1 { self.push_list("", args[checked 1..], &buf) }
@@ -340,7 +342,7 @@ impl Reader {
 
     fn has_columns(self, ty: u32) -> bool {
         let item = self.heads.pool.item(ty)
-        if item.kind != Kind.Declared || item.a != self.heads.decls.std_item(names.LIST) { return false }
+        if item.kind != Kind.Declared || item.row() != self.heads.decls.std_item(names.LIST) { return false }
         self.columns.contains(self.heads.pool.item(self.heads.pool.list(item)[checked 0]).a)
     }
 
@@ -348,9 +350,9 @@ impl Reader {
     fn push_type_of_method(self, owner: decls.Row, inout buf: String) {
         let module = self.heads.decls.module(owner)
         for (name, number) in self.modules.iter() {
-            if number != module { continue }
+            if number != module.n { continue }
             buf.write_format(f"{name}::")
-            if module > 1 {
+            if module.n > 1 {
                 for c in name.chars() { buf.push(if c == '.' { '_' } else { c }) }
                 buf.push_str("__")
             }
@@ -432,8 +434,8 @@ pub fn name_closures(inout reader: Reader, s: Sources) {
         }
         let at = reader.heads.spot(s, row)
         let node = s.file(at.which).tree.node(at.part, id)
-        let start = start_of(s, at.which) + s.file(at.which).span(at.part, node.first, node.last, reader.all).start.to_u64()
-        let module = reader.heads.decls.module(reader.heads.decls.rows[checked row.to_usize()]).to_usize()
+        let start = start_of(s, at.which.index()) + s.file(at.which).span(at.part, node.first, node.last, reader.all).start.to_u64()
+        let module = reader.heads.decls.module(reader.heads.decls.rows[checked row]).index()
         let name = if module == 0 { "std" } else { s.program.modules[checked module - 1].name.as_str() }
         reader.closures.push(f"{name}@{start}".to_string())
     }

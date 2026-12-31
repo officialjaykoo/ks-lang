@@ -11,6 +11,8 @@
 //                       summaries, proofs, memory, finished units and errors. Then how many units were lowered and proven, and the microseconds
 
 use alter.Alter
+use base.ids.FileId
+use base.ids.NO_ROW
 use base.errors.Report
 use base.names
 use base.names.Names
@@ -143,8 +145,8 @@ fn push_program(inout reader: Reader, inout rest: Program, s: Sources, middle: M
     reader.start_program()
     for (i, m) in s.program.modules.iter().enumerate() { let _ = reader.modules.insert(m.name.clone(), i.wrapping_to_u32() + 1) }
     reader.columns.clear()
-    for id in 0..reader.heads.decls.rows.len().wrapping_to_u32() {
-        if reader.heads.decls.rows[checked id.to_usize()].kind == NodeKind.Type && reader.heads.has_attribute(s, id, names.SOA) { let _ = reader.columns.insert(id) }
+    for id in reader.heads.decls.rows.ids() {
+        if reader.heads.decls.rows[checked id].kind == NodeKind.Type && reader.heads.has_attribute(s, id, names.SOA) { let _ = reader.columns.insert(id.n) }
     }
     type_text.name_closures(&reader, s)
     // Each instance of a function has its own.
@@ -163,18 +165,18 @@ fn push_program(inout reader: Reader, inout rest: Program, s: Sources, middle: M
         let found = middle.goals_of(i)
         var text = String.new()
         if u.body == NONE {
-            let no_body = Body.new(NONE)
-            mir_text.push(reader, rest, s.file(0), tree.Part(token: 0, nodes: 0, node_count: 0, extra: 0, extra_count: 0, inner: 0, members: 0, close: 0), 0, no_body, middle.made.lists(i), u, &text)
+            let no_body = Body.new(NO_ROW)
+            mir_text.push(reader, rest, s.file(FileId(n: 0)), tree.Part(token: 0, nodes: 0, node_count: 0, extra: 0, extra_count: 0, inner: 0, members: 0, close: 0), 0, no_body, middle.made.lists(i), u, &text)
         } else {
             let at = reader.heads.spot(s, rest.checked_program.bodies.bodies[checked u.body.to_usize()].row)
-            mir_text.push_goals(reader, s.file(at.which), at.part, type_text.start_of(s, at.which), rest.nodes_of(u.body, u.inner), middle.made.lists(i), u, name.as_str(), found, &buf)
-            mir_text.push(reader, rest, s.file(at.which), at.part, type_text.start_of(s, at.which), rest.nodes_of(u.body, u.inner), middle.made.lists(i), u, &text)
+            mir_text.push_goals(reader, s.file(at.which), at.part, type_text.start_of(s, at.which.index()), rest.nodes_of(u.body, u.inner), middle.made.lists(i), u, name.as_str(), found, &buf)
+            mir_text.push(reader, rest, s.file(at.which), at.part, type_text.start_of(s, at.which.index()), rest.nodes_of(u.body, u.inner), middle.made.lists(i), u, &text)
         }
         let done = middle.done[checked i]
         if u.body != NONE && done.is_new {
             let at = reader.heads.spot(s, rest.checked_program.bodies.bodies[checked u.body.to_usize()].row)
             buf.write_format(f"last {name}\t{done.copied}\t{done.kept}\n")
-            mir_text.push(reader, rest, s.file(at.which), at.part, type_text.start_of(s, at.which), rest.nodes_of(u.body, u.inner), middle.lists_of(i), done.last, &buf)
+            mir_text.push(reader, rest, s.file(at.which), at.part, type_text.start_of(s, at.which.index()), rest.nodes_of(u.body, u.inner), middle.lists_of(i), done.last, &buf)
         }
         if done.peeled != 0 { buf.write_format(f"peeled {i}\t{done.peeled}\n") }
         if !waits[checked i].is_empty() { buf.write_format(f"waits {name}\t{waits[checked i]}\n") }
@@ -354,7 +356,7 @@ fn alter(io: Io, pack: Str) {
         for (i, u) in middle.made.units.iter().enumerate() {
             prover.prove_unit(p, s, middle.made.lists(i), middle.made.units, i.wrapping_to_u32(), middle.summaries, promises)
             // Not those of std.
-            if u.body == NONE || p.checked_program.heads.decls.module(p.checked_program.heads.decls.rows[checked p.checked_program.bodies.bodies[checked u.body.to_usize()].row.to_usize()]) == decls.STD { continue }
+            if u.body == NONE || p.checked_program.heads.decls.module(p.checked_program.heads.decls.rows[checked p.checked_program.bodies.bodies[checked u.body.to_usize()].row]) == decls.STD { continue }
             let name = f"{input.0} {i}".to_string()
             found.unit(&prover, p, middle.made.lists(i), u, middle.summaries, name.as_str())
         }

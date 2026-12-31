@@ -10,6 +10,7 @@ use prove.prover.GoalKind
 use prove.prover.Proof
 use prove.prover.Prover
 use prove.state.Known
+use prove.terms
 use prove.terms.Fact
 
 comptime let KINDS: Array[Str, 9] = [
@@ -21,7 +22,7 @@ comptime let KINDS: Array[Str, 9] = [
 pub type Alter {
     made: Array[i64, 9],
     caught: Array[i64, 9],
-    // Not found because it is true all the same: the check got steps for it that hold.
+    // Not found because it is true all the same: the check got steps for it that hold, or the program never gets to that block.
     follows: Array[i64, 9],
     pub text: String,
 }
@@ -35,11 +36,11 @@ impl Alter {
         for i in 0..KINDS.len() { buf.write_format(f"{KINDS[i]}\t{self.made[checked i]}\t{self.caught[checked i]}\t{self.follows[checked i]}\n") }
     }
 
-    fn look(inout self, inout f: Prover, p: Program, m: Lists, u: Unit, s: Summaries, kind: usize, name: Str, number: usize) {
+    fn look(inout self, inout f: Prover, p: Program, m: Lists, u: Unit, s: Summaries, kind: usize, name: Str, number: usize, is_dead: bool) {
         let asked = f.asked
         f.check_unit(p, m, u, s)
         self.made[checked kind] += 1
-        if f.wrongs.is_empty() && f.asked > asked { self.follows[checked kind] += 1 } else if f.wrongs.is_empty() { self.text.write_format(f"not caught\t{name}\t{KINDS[checked kind]}\t{number}\n") } else { self.caught[checked kind] += 1 }
+        if f.wrongs.is_empty() && (f.asked > asked || is_dead) { self.follows[checked kind] += 1 } else if f.wrongs.is_empty() { self.text.write_format(f"not caught\t{name}\t{KINDS[checked kind]}\t{number}\n") } else { self.caught[checked kind] += 1 }
     }
 
     // Nothing is damaged any more. Otherwise all that comes next would be found, whatever it is.
@@ -58,15 +59,15 @@ impl Alter {
             for k in of.first.to_usize()..last {
                 let step = f.why.steps[checked k]
                 f.why.steps[checked k].max = step.max - 1
-                self.look(&f, p, m, u, s, 0, name, i)
+                self.look(&f, p, m, u, s, 0, name, i, false)
                 f.why.steps[checked k].max = step.max
                 f.why.steps[checked k].times = step.times + 1
-                self.look(&f, p, m, u, s, 2, name, i)
+                self.look(&f, p, m, u, s, 2, name, i, false)
                 f.why.steps[checked k].times = step.times
                 // As if it were a rule that holds everywhere.
                 if f.why.of(step.reason).why != proofs.Why.NonNegative && !(f.t.parts_of(step.sum).len() == 1 && f.t.parts_of(step.sum)[checked 0].factor < 0) {
                     f.why.steps[checked k].reason = proofs.NON_NEGATIVE
-                    self.look(&f, p, m, u, s, 8, name, i)
+                    self.look(&f, p, m, u, s, 8, name, i, false)
                     f.why.steps[checked k].reason = step.reason
                 }
                 // The same sum with a stronger bound somewhere else in the function.
@@ -74,21 +75,21 @@ impl Alter {
                 for state in 0..f.store.saved.len().wrapping_to_u32() { for known in f.store.facts_of(state) { if known.sum == step.sum && known.max < best { best = known.max } } }
                 if best < step.max {
                     f.why.steps[checked k].max = best
-                    self.look(&f, p, m, u, s, 3, name, i)
+                    self.look(&f, p, m, u, s, 3, name, i, false)
                     f.why.steps[checked k].max = step.max
                 }
             }
             if of.count > 0 {
                 let left = f.why.steps[checked last - 1]
                 f.why.reasons[checked proof.reason.to_usize()].count = of.count - 1
-                self.look(&f, p, m, u, s, 1, name, i)
+                self.look(&f, p, m, u, s, 1, name, i, false)
                 f.why.reasons[checked proof.reason.to_usize()].count = of.count
                 f.why.steps[checked last - 1] = left
             }
             let other = f.proofs[checked (i + 1) % checked f.proofs.len()]
             if other.fact.sum != proof.fact.sum || other.fact.max != proof.fact.max {
                 f.proofs[checked i] = other
-                self.look(&f, p, m, u, s, 5, name, i)
+                self.look(&f, p, m, u, s, 5, name, i, false)
                 f.proofs[checked i] = proof
             }
             self.is_whole(&f, p, m, u, s)
@@ -113,7 +114,7 @@ impl Alter {
                 f.goals[checked i].is_proven = true
                 f.goals[checked i].first = at.wrapping_to_u32()
                 f.goals[checked i].count = 1
-                self.look(&f, p, m, u, s, 4, name, i)
+                self.look(&f, p, m, u, s, 4, name, i, false)
                 f.goals[checked i] = goal
                 f.proofs.truncate(at)
             }
@@ -129,13 +130,21 @@ impl Alter {
         for b in 0..f.at_entry.len() {
             let entry = f.at_entry[checked b]
             if entry == NONE || !is_needed[checked b] { continue }
+            // Any fact is true at the start of a block that the program never gets to. The check has to follow for it that `0 <= -1`.
+            f.store.load(entry, &f.now)
+            f.now.learn(f.t, Fact(sum: terms.NOTHING, max: -1), proofs.NON_NEGATIVE)
+            f.at_entry[checked b] = f.store.save(f.now)
+            f.check_unit(p, m, u, s)
+            let is_dead = f.wrongs.is_empty()
+            if is_dead { self.text.write_format(f"never runs\t{name}\t{b}\n") }
+            f.at_entry[checked b] = entry
             var here = List[Known].new()
             for of in f.store.facts_of(entry) { here.push(move of) }
             for of in here {
                 f.store.load(entry, &f.now)
                 f.now.learn(f.t, Fact(sum: of.sum, max: of.max - 1), of.reason)
                 f.at_entry[checked b] = f.store.save(f.now)
-                self.look(&f, p, m, u, s, 6, name, b)
+                self.look(&f, p, m, u, s, 6, name, b, is_dead)
             }
             var there = List[Known].new()
             for other in f.at_entry { if other != NONE && other != entry { for of in f.store.facts_of(other) { if there.len() < 12 && !here.iter().any(fn(x) => x.sum == of.sum) && !there.iter().any(fn(x) => x.sum == of.sum) { there.push(move of) } } } }
@@ -143,7 +152,7 @@ impl Alter {
                 f.store.load(entry, &f.now)
                 f.now.learn(f.t, Fact(sum: of.sum, max: of.max), of.reason)
                 f.at_entry[checked b] = f.store.save(f.now)
-                self.look(&f, p, m, u, s, 7, name, b)
+                self.look(&f, p, m, u, s, 7, name, b, is_dead)
             }
             f.at_entry[checked b] = entry
             self.is_whole(&f, p, m, u, s)
