@@ -46,7 +46,7 @@ def build():
     subprocess.run(["cargo", "build", "--release", "--quiet", "-p", "tasks-rust", "-p", "http-loadgen"],
                    cwd=os.path.join(ROOT, "bench"), env=env, check=True)
     ksc = os.path.join(ROOT, "bench", "code", "build", "ksc-ks" + EXE)
-    sources = {n: os.path.join(HERE, "ks", n + ".ks") for n in KS_PROGRAMS}
+    sources = {n: os.path.join(HERE, "ks", n.replace("-", "_") + ".ks") for n in KS_PROGRAMS}
     sources["http"] = os.path.join(ROOT, "examples", "http", "main.ks")
     for name, source in sources.items():
         subprocess.run([ksc, "build", source, "-o", os.path.join(BUILD, name + EXE)], check=True)

@@ -1,4 +1,4 @@
-// Rust-best for `fannkuch-simd`: the method of `ks/fannkuch-simd.ks`, which explains it, with AVX2 intrinsics.
+// Rust-best for `fannkuch-simd`: the method of `ks/fannkuch_simd.ks`, which explains it, with AVX2 intrinsics.
 
 use rayon::prelude::*;
 use std::arch::x86_64::*;

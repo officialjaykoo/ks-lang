@@ -1,5 +1,5 @@
 // Problem 12 with prefetch: the nodes of the edge 16 places ahead start to load while this one is computed.
-// Same work, same order and same result as aliasing-kernel.ks.
+// Same work, same order and same result as aliasing_kernel.ks.
 
 @derive(Copy)
 type Node {

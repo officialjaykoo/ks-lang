@@ -1,6 +1,6 @@
 // graph-bfs edge benchmark: direction-optimizing BFS on one thread, in safe KS-Lang.
 // Method: Beamer, Asanovic, Patterson, "Direction-Optimizing Breadth-First Search", as in `bfs.cc` of the
-// GAP Benchmark Suite (https://arxiv.org/abs/1508.03619). Same graph and output as `graph-bfs.ks`.
+// GAP Benchmark Suite (https://arxiv.org/abs/1508.03619). Same graph and output as `graph_bfs.ks`.
 //
 // - Top-down goes through a queue. A bit for each visited node (188 KB, so in the L2 cache) decides without
 //   a branch whether a node joins it. The offsets and the edges of the nodes ahead are prefetched.

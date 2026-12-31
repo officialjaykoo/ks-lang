@@ -1,5 +1,5 @@
 // fasta + reverse-complement edge benchmark in safe KS-Lang: same input and output as
-// `fasta-revcomp.ks`, with a line of 60 letters as the unit of work.
+// `fasta_revcomp.ks`, with a line of 60 letters as the unit of work.
 //
 // - The generator `s = (s * IA + IC) % IM` jumps ahead: `BLOCK` steps later a seed is the same but for
 //   a constant that is added (`IA` to the power of `BLOCK` is 1 modulo `IM`). So the seeds of one block

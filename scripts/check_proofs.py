@@ -156,15 +156,15 @@ def value_program(job):
 
     def fails(q):
         try:
-            open(path + '-small.ks', 'w', newline='\n', encoding='utf-8').write(q.text())
-            now, order = value_run(ksc, path + '-small', flags, build, q.expected())
+            open(path + '_small.ks', 'w', newline='\n', encoding='utf-8').write(q.text())
+            now, order = value_run(ksc, path + '_small', flags, build, q.expected())
             if kind == 'order':
-                return not now and value_run(ksc, path + '-small', flags, 'whole', q.expected())[1] != order
+                return not now and value_run(ksc, path + '_small', flags, 'whole', q.expected())[1] != order
         except (LookupError, value_programs.TooLong, TypeError):
             return False
         return bool(now) and (now[0] == kind or is_wrong and (now[0] == 'output' or now[0].startswith('stopped')))
     small = value_programs.shrink(p, fails, SHRINK_TRIES)
-    open(path + '-small.ks', 'w', newline='\n', encoding='utf-8').write(small.text() + f'// expected: {" ".join(small.expected().split())}\n')
+    open(path + '_small.ks', 'w', newline='\n', encoding='utf-8').write(small.text() + f'// expected: {" ".join(small.expected().split())}\n')
     return seed, text.count('\n'), problems
 
 
@@ -181,7 +181,7 @@ def values(ksc, count, first):
             lines += n
             if problems:
                 kinds[next(iter(problems.values()))[0]] += 1
-                print(f'{d}/w{seed}-small.ks', *(f'{b}: {kind}: {text}' for b, (kind, text) in problems.items()), sep='\n  ', flush=True)
+                print(f'{d}/w{seed}_small.ks', *(f'{b}: {kind}: {text}' for b, (kind, text) in problems.items()), sep='\n  ', flush=True)
     print(f'{count} programs, {lines} lines; {sum(kinds.values())} with a problem: {dict(kinds.most_common())}')
     if not kinds:
         shutil.rmtree(d)

@@ -1,4 +1,4 @@
-// Rust-best for `graph-bfs-dir`: the method, layout and prefetch of `ks/graph-bfs-dir.ks`, which
+// Rust-best for `graph-bfs-dir`: the method, layout and prefetch of `ks/graph_bfs_dir.ks`, which
 // explains them, without bounds checks. Direction-optimizing BFS after Beamer et al. and `bfs.cc` of the
 // GAP Benchmark Suite (https://arxiv.org/abs/1508.03619).
 //

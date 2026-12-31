@@ -43,7 +43,7 @@ fn main() {
 #[test]
 fn compile_and_run_spectral_norm_matches_reference() {
     let root = repo_root();
-    let src = root.join("bench/spectral-norm/ks/spectral-norm.ks");
+    let src = root.join("bench/spectral-norm/ks/spectral_norm.ks");
     let expected = std::fs::read(root.join("bench/spectral-norm/expected.txt")).unwrap();
     let tmp = std::env::temp_dir().join("ks_stage1_spectral_test");
     std::fs::create_dir_all(&tmp).unwrap();
@@ -53,7 +53,7 @@ fn compile_and_run_spectral_norm_matches_reference() {
         .args(["build", src.to_str().unwrap(), "-o", exe.to_str().unwrap()])
         .status()
         .expect("run ksc build");
-    assert!(status.success(), "ksc build spectral-norm.ks failed");
+    assert!(status.success(), "ksc build spectral_norm.ks failed");
 
     let out = Command::new(&exe).arg("100").output().expect("run spectral");
     assert!(out.status.success());
@@ -70,7 +70,7 @@ fn compile_and_run_spectral_norm_matches_reference() {
 #[test]
 fn fannkuch_simd_matches_reference_for_small_and_large_n() {
     let root = repo_root();
-    let src = root.join("bench/fannkuch-redux/ks/fannkuch-simd.ks");
+    let src = root.join("bench/fannkuch-redux/ks/fannkuch_simd.ks");
     let tmp = std::env::temp_dir().join("ks_fannkuch_simd_test");
     std::fs::create_dir_all(&tmp).unwrap();
     for cpu in ["native", "x86-64"] {
@@ -79,7 +79,7 @@ fn fannkuch_simd_matches_reference_for_small_and_large_n() {
             .args(["build", src.to_str().unwrap(), "-o", exe.to_str().unwrap(), &format!("--target-cpu={cpu}")])
             .status()
             .expect("run ksc");
-        assert!(status.success(), "ksc build fannkuch-simd.ks failed");
+        assert!(status.success(), "ksc build fannkuch_simd.ks failed");
         for (n, checksum, flips) in [(1, 0, 0), (2, -1, 1), (3, 2, 2), (4, 4, 4), (5, 11, 7), (6, 49, 10), (7, 228, 16), (8, 1616, 22)] {
             let out = Command::new(&exe).arg(n.to_string()).output().expect("run fannkuch-simd");
             let text = String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n");
@@ -95,13 +95,13 @@ fn fasta_revcomp_simd_matches_the_plain_program() {
     let tmp = std::env::temp_dir().join("ks_fasta_revcomp_simd_test");
     std::fs::create_dir_all(&tmp).unwrap();
     let build = |name: &str, cpu: &str| {
-        let src = root.join(format!("bench/fasta-revcomp/ks/{name}.ks"));
+        let src = root.join(format!("bench/fasta-revcomp/ks/{}.ks", name.replace('-', "_")));
         let exe = tmp.join(format!("{name}-{cpu}{}", std::env::consts::EXE_SUFFIX));
         let status = Command::new(env!("CARGO_BIN_EXE_ksc"))
             .args(["build", src.to_str().unwrap(), "-o", exe.to_str().unwrap(), &format!("--target-cpu={cpu}")])
             .status()
             .expect("run ksc");
-        assert!(status.success(), "ksc build {name}.ks failed");
+        assert!(status.success(), "ksc build {name} failed");
         exe
     };
     let plain = build("fasta-revcomp", "native");
@@ -124,13 +124,13 @@ fn spectral_norm_simd_matches_the_plain_program() {
     let tmp = std::env::temp_dir().join("ks_spectral_norm_simd_test");
     std::fs::create_dir_all(&tmp).unwrap();
     let build = |name: &str, cpu: &str| {
-        let src = root.join(format!("bench/spectral-norm/ks/{name}.ks"));
+        let src = root.join(format!("bench/spectral-norm/ks/{}.ks", name.replace('-', "_")));
         let exe = tmp.join(format!("{name}-{cpu}{}", std::env::consts::EXE_SUFFIX));
         let status = Command::new(env!("CARGO_BIN_EXE_ksc"))
             .args(["build", src.to_str().unwrap(), "-o", exe.to_str().unwrap(), &format!("--target-cpu={cpu}")])
             .status()
             .expect("run ksc");
-        assert!(status.success(), "ksc build {name}.ks failed");
+        assert!(status.success(), "ksc build {name} failed");
         exe
     };
     let plain = build("spectral-norm", "native");
@@ -154,13 +154,13 @@ fn graph_bfs_dir_matches_the_plain_program() {
     let tmp = std::env::temp_dir().join("ks_graph_bfs_dir_test");
     std::fs::create_dir_all(&tmp).unwrap();
     let build = |name: &str, cpu: &str| {
-        let src = root.join(format!("bench/graph-bfs/ks/{name}.ks"));
+        let src = root.join(format!("bench/graph-bfs/ks/{}.ks", name.replace('-', "_")));
         let exe = tmp.join(format!("{name}-{cpu}{}", std::env::consts::EXE_SUFFIX));
         let status = Command::new(env!("CARGO_BIN_EXE_ksc"))
             .args(["build", src.to_str().unwrap(), "-o", exe.to_str().unwrap(), &format!("--target-cpu={cpu}")])
             .status()
             .expect("run ksc");
-        assert!(status.success(), "ksc build {name}.ks failed");
+        assert!(status.success(), "ksc build {name} failed");
         exe
     };
     let plain = build("graph-bfs", "native");
@@ -177,7 +177,7 @@ fn graph_bfs_dir_matches_the_plain_program() {
 #[test]
 fn compile_and_run_fannkuch_redux_matches_reference() {
     let root = repo_root();
-    let src = root.join("bench/fannkuch-redux/ks/fannkuch-redux.ks");
+    let src = root.join("bench/fannkuch-redux/ks/fannkuch_redux.ks");
     let expected = std::fs::read(root.join("bench/fannkuch-redux/expected.txt")).unwrap();
     let tmp = std::env::temp_dir().join("ks_stage1_fannkuch_test");
     std::fs::create_dir_all(&tmp).unwrap();
@@ -187,7 +187,7 @@ fn compile_and_run_fannkuch_redux_matches_reference() {
         .args(["build", src.to_str().unwrap(), "-o", exe.to_str().unwrap()])
         .status()
         .expect("run ksc build");
-    assert!(status.success(), "ksc build fannkuch-redux.ks failed");
+    assert!(status.success(), "ksc build fannkuch_redux.ks failed");
 
     let out = Command::new(&exe).arg("7").output().expect("run fannkuch");
     assert!(out.status.success());
@@ -361,13 +361,13 @@ fn aliasing_kernel_prefetch_matches_the_plain_program() {
     let tmp = std::env::temp_dir().join("ks_aliasing_prefetch_test");
     std::fs::create_dir_all(&tmp).unwrap();
     let run = |name: &str| {
-        let src = root.join(format!("bench/aliasing-kernel/ks/{name}.ks"));
+        let src = root.join(format!("bench/aliasing-kernel/ks/{}.ks", name.replace('-', "_")));
         let exe = tmp.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
         let status = Command::new(env!("CARGO_BIN_EXE_ksc"))
             .args(["build", src.to_str().unwrap(), "-o", exe.to_str().unwrap()])
             .status()
             .expect("run ksc");
-        assert!(status.success(), "ksc build {name}.ks failed");
+        assert!(status.success(), "ksc build {name} failed");
         let out = Command::new(&exe).arg("3").output().expect("run aliasing-kernel");
         assert!(out.status.success() && !out.stdout.is_empty());
         out.stdout
@@ -383,13 +383,13 @@ fn par_sort_data_sorts_each_kind() {
     let tmp = std::env::temp_dir().join("ks_par_sort_data_test");
     std::fs::create_dir_all(&tmp).unwrap();
     let build = |name: &str| {
-        let src = root.join(format!("bench/par-sort/ks/{name}.ks"));
+        let src = root.join(format!("bench/par-sort/ks/{}.ks", name.replace('-', "_")));
         let exe = tmp.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
         let status = Command::new(env!("CARGO_BIN_EXE_ksc"))
             .args(["build", src.to_str().unwrap(), "-o", exe.to_str().unwrap()])
             .status()
             .expect("run ksc");
-        assert!(status.success(), "ksc build {name}.ks failed");
+        assert!(status.success(), "ksc build {name} failed");
         exe
     };
     let run = |exe: &std::path::Path, args: &[&str]| {

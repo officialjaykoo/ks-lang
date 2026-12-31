@@ -1,4 +1,4 @@
-// `par-sort.ks` with other data: sorted, sorted but for swaps of 1 % of the keys, or 1000 different keys.
+// `par_sort.ks` with other data: sorted, sorted but for swaps of 1 % of the keys, or 1000 different keys.
 // Usage: par-sort-data <n> <random | sorted | nearly-sorted | duplicates>
 // Same algorithm as Rust-safe: 256-bucket top-byte radix histogram + scatter +
 // in-place parallel per-bucket `SliceMut.sort_unstable()` with zero per-bucket copy.

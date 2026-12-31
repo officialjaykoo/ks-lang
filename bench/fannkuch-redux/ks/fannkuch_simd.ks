@@ -1,5 +1,5 @@
 // fannkuch-redux edge benchmark in safe KS-Lang: a permutation is 16 bytes of a vector, and a flip is
-// a table lookup. Same tasks as `fannkuch-redux.ks`, and all permutations in the same order.
+// a table lookup. Same tasks as `fannkuch_redux.ks`, and all permutations in the same order.
 //
 // - As in the C program gcc #6 of the Benchmarks Game, the first element stays in a vector (`first`,
 //   in all lanes): it looks up the next one and gives the lanes of the flip, without a table in memory.

@@ -1,4 +1,4 @@
-// Problem 12 with prefetch (Rust-best): the method of aliasing-kernel-prefetch.ks, unsafe disjoint &mut references + rayon.
+// Problem 12 with prefetch (Rust-best): the method of aliasing_kernel_prefetch.ks, unsafe disjoint &mut references + rayon.
 
 use rayon::prelude::*;
 use std::arch::x86_64::{_MM_HINT_T0, _mm_prefetch};

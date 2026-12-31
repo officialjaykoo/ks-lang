@@ -1,4 +1,4 @@
-// Rust-best for `spectral-norm-simd`: the method of `ks/spectral-norm-simd.ks` with `std::arch`
+// Rust-best for `spectral-norm-simd`: the method of `ks/spectral_norm_simd.ks` with `std::arch`
 // and `unsafe`. The denominators come from additions of `f64`, and eight vectors u / d join into
 // one fraction before the division. The vectors have zeros up to a multiple of 32.
 

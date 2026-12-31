@@ -145,9 +145,37 @@ fn renamed_in_all_modules() {
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     assert!(std::fs::read_to_string(dir.join("t.ks")).unwrap().contains("use shapes.my_area\n\nfn main() {\n    let a = my_area(shapes.Square(side: 3))"));
     assert_eq!(String::from_utf8_lossy(&ksc(&["run", "t.ks"], &dir).stdout), "9\n");
-    // The name of a file is a name too, except that of the first one.
+    // The name of a file is a name too.
     std::fs::write(dir.join("myShapes.ks"), "pub fn f() {}\n").unwrap();
     std::fs::write(dir.join("t.ks"), "use myShapes\nfn main() { myShapes.f() }\n").unwrap();
     assert_eq!(names(&dir), ["module `myShapes` must be in snake_case: `my_shapes`"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The file that is given to `ksc` has a name like every module, for each command that takes a program.
+#[test]
+fn the_name_of_the_first_file() {
+    let dir = folder("first");
+    let text = "fn main() {\n    let Ab = 1\n    BlockingIo.new().println(f\"{Ab}\")\n}\n";
+    for (name, new) in [("my-app", "my_app"), ("myApp", "my_app"), ("2048", "_2048"), ("시작", "main")] {
+        let file = format!("{name}.ks");
+        std::fs::write(dir.join(&file), text.replace("Ab", "ab")).unwrap();
+        for command in ["check", "build", "run", "test"] {
+            let out = ksc(&[command, &file], &dir);
+            let said = String::from_utf8_lossy(&out.stderr);
+            assert!(!out.status.success() && said.contains("E0065") && said.contains(&format!("module `{name}` must be in snake_case: `{new}`")) && said.contains(&format!("rename the file to `{new}.ks`")), "{command} {name}\n{said}");
+        }
+    }
+    // A word of the language is none either.
+    std::fs::write(dir.join("loop.ks"), "fn main() {}\n").unwrap();
+    let said = String::from_utf8_lossy(&ksc(&["check", "loop.ks"], &dir).stderr).into_owned();
+    assert!(said.contains("E0065") && said.contains("rename the file to `loop_.ks`"), "{said}");
+    // `ksc fix` leaves the file where it is, and does the rest.
+    std::fs::write(dir.join("my-app.ks"), text).unwrap();
+    let out = ksc(&["fix", "my-app.ks"], &dir);
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success() && said.contains("applied 1 fix(es)") && said.contains("module `my-app`"), "{said}");
+    std::fs::rename(dir.join("my-app.ks"), dir.join("my_app.ks")).unwrap();
+    assert_eq!(String::from_utf8_lossy(&ksc(&["run", "my_app.ks"], &dir).stdout), "1\n");
     let _ = std::fs::remove_dir_all(&dir);
 }

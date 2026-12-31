@@ -22,9 +22,9 @@ BENCHES = {
     'graph-bfs': (['200000', '16'], 14), 'matmul': (['1024', '1'], 12), 'par-sort': (['10000000'], 12),
     'particles': (['1000000', '60'], 14), 'spectral-norm': (['3000', '1'], 12),
 }
-CHECKED = ['bench/graph-bfs/ks/graph-bfs.ks', 'examples/imgproc/main.ks', 'examples/json/main.ks', 'bench/json/ks/json.ks',
-           'bench/par-sort/ks/par-sort.ks', 'bench/struct-buffers/ks/struct-buffers.ks', 'bench/nbody/ks/nbody.ks',
-           'bench/fasta-revcomp/ks/fasta-revcomp.ks']
+CHECKED = ['bench/graph-bfs/ks/graph_bfs.ks', 'examples/imgproc/main.ks', 'examples/json/main.ks', 'bench/json/ks/json.ks',
+           'bench/par-sort/ks/par_sort.ks', 'bench/struct-buffers/ks/struct_buffers.ks', 'bench/nbody/ks/nbody.ks',
+           'bench/fasta-revcomp/ks/fasta_revcomp.ks']
 
 kernel32 = ctypes.WinDLL('kernel32')
 kernel32.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4

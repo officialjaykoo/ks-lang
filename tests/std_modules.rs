@@ -153,7 +153,7 @@ fn paths_and_arguments_are_utf8() {
     let main = "use other.two\nfn main() {\n    let io = BlockingIo.new()\n    let args = io.args()\n    let path = args[checked 1].as_str()\n    \
                 let ok = io.write_file(path, \"안녕\").is_ok()\n    let back = io.read_file(path).unwrap()\n    \
                 io.println(f\"{ok} {back} {two()} {args.len()}\")\n}\n";
-    let made = program("이름", &[("시작.ks", main), ("other.ks", "pub fn two() -> i64 { 2 }\n")]);
+    let made = program("이름", &[("start.ks", main), ("other.ks", "pub fn two() -> i64 { 2 }\n")]);
     let exe = made.with_file_name("결과.exe");
     let out = Command::new(env!("CARGO_BIN_EXE_ksc")).arg("build").arg(&made).arg("-o").arg(&exe).output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));

@@ -1,4 +1,4 @@
-//! Tokio counterpart of `ks/many-tasks.ks`.
+//! Tokio counterpart of `ks/many_tasks.ks`.
 use std::time::Duration;
 
 async fn start_all(n: i64) -> i64 {

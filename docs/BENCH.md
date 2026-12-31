@@ -217,7 +217,7 @@ How long the compilers themselves take, x-times the Rust one, on the same input:
 
 **`nbody-simd` decision (J, 2026-12-20, option D):**
 - Official problem 1 `nbody` stays scalar and judged vs `Rust-safe` (floor gap to be fixed in the compiler, asm comparison first).
-- New edge problem `nbody-simd` (`bench/nbody/ks/nbody-simd.ks`): safe `Simd[f64, 4]`, exact `sqrt`, `@fast_math` on `advance`; gate vs `Rust-safe`, `Rust-best` as reference (`Rust-best` uses `f32` rsqrt + Newton, no FMA). Reuses `nbody`'s Rust programs, inputs, and `expected.txt` via the `run.ps1` `KsFile` field; not part of the closed Stage 3 verdict.
+- New edge problem `nbody-simd` (`bench/nbody/ks/nbody_simd.ks`): safe `Simd[f64, 4]`, exact `sqrt`, `@fast_math` on `advance`; gate vs `Rust-safe`, `Rust-best` as reference (`Rust-best` uses `f32` rsqrt + Newton, no FMA). Reuses `nbody`'s Rust programs, inputs, and `expected.txt` via the `run.ps1` `KsFile` field; not part of the closed Stage 3 verdict.
 - **Run at `4114878`, 1t, Best performance:** `nbody` **0.927×** `Rust-safe` (**0.875×** `Rust-best`); `nbody-simd` **1.211×** `Rust-safe`, **1.149×** `Rust-best`.
 
 ## 7. Ways to more speed

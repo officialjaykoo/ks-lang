@@ -520,7 +520,7 @@ impl Search {
 pub fn reports(s: Sources, all: Names) -> List[(usize, Report)] {
     var walk = Walk.new(false, all)
     for (m, module) in s.program.modules.iter().enumerate() { walk.file(module.file, m, all) }
-    var made = module_names(s)
+    var made = module_names(s, all)
     if walk.found.is_empty() { return made }
     var search = Search.new(s, all)
     for of in walk.found { made.push((of.module, search.report(of, s, all))) }
@@ -528,11 +528,46 @@ pub fn reports(s: Sources, all: Names) -> List[(usize, Report)] {
     made
 }
 
-// A module has the name of its file, which `ksc fix` leaves as it is. The root is no module that others name.
-fn module_names(s: Sources) -> List[(usize, Report)] {
+// The name that a file has to have, if this one is wrong. A `use` can only name letters, digits and `_`, and no word of the language.
+pub fn file_name(name: Str, all: Names) -> Option[String] {
+    var letters = String.new()
+    var is_right = !name.is_empty() && fits(name, Style.Snake)
+    for (i, b) in name.as_bytes().iter().enumerate() {
+        let is_digit = b >= 48 && b <= 57
+        if i == 0 && is_digit {
+            letters.push('_')
+            is_right = false
+        }
+        if is_digit || is_letter(b) || b == 95 { letters.push(b.to_char()) } else {
+            // Once for a letter of several bytes.
+            if b & 0xC0 != 0x80 { letters.push('_') }
+            is_right = false
+        }
+    }
+    var new = if is_right { name.to_string() } else { cased(letters.as_str(), Style.Snake) }
+    if !is_right && inner(new.as_str()).is_empty() { new = "main".to_string() }
+    for id in 1..all.len().wrapping_to_u32() {
+        if id > names.KEYWORD_COUNT && !names.is_reserved(id) { break }
+        if all.name(id) == new.as_str() {
+            new.push('_')
+            is_right = false
+            break
+        }
+    }
+    if is_right { None } else { Some(new) }
+}
+
+// A module has the name of its file, which `ksc fix` leaves as it is. No `use` line has shown yet that the first file has a name for one.
+fn module_names(s: Sources, all: Names) -> List[(usize, Report)] {
     var made = List[(usize, Report)].new()
     for (m, module) in s.program.modules.iter().enumerate() {
-        if m == 0 { continue }
+        if m == 0 {
+            match file_name(module.name.as_str(), all) {
+                Some(new) => made.push((0, Report.hinted(Code.E0065, f"module `{module.name}` must be in snake_case: `{new}`".to_string().as_str(), f"rename the file to `{new}.ks`, a name that a `use` line can have".to_string().as_str(), Span(start: 0, end: 0)))),
+                None => {}
+            }
+            continue
+        }
         for word in module.name.split(".") {
             if fits(word, Style.Snake) { continue }
             let new = cased(word, Style.Snake)

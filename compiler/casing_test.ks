@@ -31,6 +31,19 @@ fn new_names() {
 }
 
 @test
+fn names_of_files() {
+    let all = Names.new()
+    for name in ["main", "my_app", "x2", "_x", "i64", "type_"][..] { assert(casing.file_name(name, all).is_none()) }
+    for (name, new) in [
+        ("my-app", "my_app"), ("myApp", "my_app"), ("My-App", "my_app"), ("my--app", "my_app"), ("a.b", "a_b"), ("a b", "a_b"), ("2048", "_2048"), ("loop", "loop_"), ("Const", "const_"),
+        ("café", "caf_"), ("시작", "main"), ("", "main"), ("-", "main"),
+    ][..] {
+        assert(casing.file_name(name, all).unwrap().as_str() == new)
+        assert(casing.file_name(new, all).is_none())
+    }
+}
+
+@test
 fn names_of_std() {
     let io = BlockingIo.new()
     for system in ["windows", "linux"][..] {
