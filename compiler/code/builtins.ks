@@ -452,6 +452,13 @@ impl Writer {
             var args = String.new()
             for i in 1..9u32 { args.write_format(f"i64 {self.argument(w, first, i)}, ") }
             self.call(I32, f"{function}".to_string().as_str(), without_comma(args))
+        } else if name == "__call_c_12" {
+            // Its result can be any word. A function that takes less does not see the rest: in the C ABI of all systems here the caller clears
+            // the stack.
+            let function = self.pointer(w, first, 0)
+            var args = String.new()
+            for i in 1..13u32 { args.write_format(f"i64 {self.argument(w, first, i)}, ") }
+            self.call(I64, f"{function}".to_string().as_str(), without_comma(args))
         } else if name == "cold_path" {
             // They only say something to the compiler, or drop nothing.
             text.POISON

@@ -8,6 +8,18 @@ extern "C" fn write(file: i32, from: *u8, count: usize) -> isize
 extern "C" fn flockfile(file: *u8)
 extern "C" fn funlockfile(file: *u8)
 
+extern "C" fn dlopen(name: *u8, how: i32) -> *u8
+extern "C" fn dlsym(library: *u8, name: *u8) -> *u8
+
+/// 0 if there is none.
+fn __library_open(name: Str) -> usize {
+    let name = match __path_c(name) { Ok(name) => name, Err(_) => return 0usize }
+    // `RTLD_NOW`: a library that lacks something is found out here, and not at a call.
+    unsafe { dlopen(name.as_ptr(), 2i32) }.addr()
+}
+
+fn __library_find(library: usize, name: CString) -> usize { unsafe { dlsym(Ptr[u8].from_addr(library), name.as_ptr()) }.addr() }
+
 /// The size of `file`, which is at its start then, or a number that is not above 0 if it has none.
 fn __io_file_size(file: *u8) -> i64 {
     if unsafe { fseeko(file, 0, 2i32) } != 0i32 {

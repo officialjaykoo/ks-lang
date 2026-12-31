@@ -647,3 +647,33 @@ fn main() {}
 "#;
     support::check(ok_src).expect("identical duplicate and runtime-matching extern should pass");
 }
+
+/// A library that is only looked for at run time: one of the system, functions with 1 and with 12 parameters, and what is not there.
+#[test]
+fn a_library_is_found_when_the_program_runs() {
+    let src = r#"
+use std.ffi.Library
+use std.ffi.call_address
+fn digits(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, h: i64, i: i64, j: i64, k: i64, l: i64) -> i64 {
+    var n = 0
+    for x in [a, b, c, d, e, f, g, h, i, j, k, l][..] { n = n * 16 + x }
+    n
+}
+fn main() {
+    let io = BlockingIo.new()
+    unsafe {
+        let math = Library.open("LIBRARY").unwrap()
+        let abs = math.find("abs").unwrap()
+        let minus = (-7i32).to_i64().wrapping_to_usize()
+        assert(call_address(abs, [minus, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]).wrapping_to_i32() == 7)
+        var own: extern "C" fn(i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64) -> i64 = digits
+        assert(call_address(ptr_of(&own).cast[usize]().read(), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]) == 0x1234_5678_9ABC)
+        assert(math.find("no_such_function").is_none())
+        assert(Library.open("no-such-library.xyz").is_none() && Library.open("a\0b").is_none())
+    }
+    io.println("ok")
+}
+"#;
+    let src = src.replace("LIBRARY", if cfg!(windows) { "msvcrt.dll" } else { "libc.so.6" });
+    assert_eq!(run_ks("library", &src).trim(), "ok");
+}

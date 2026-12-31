@@ -12,6 +12,17 @@ extern "C" fn _lock_file(file: *u8)
 extern "C" fn _unlock_file(file: *u8)
 extern "C" fn setvbuf(file: *u8, buf: *u8, how: i32, size: usize) -> i32
 
+extern "C" fn LoadLibraryExW(name: *u16, file: *u8, flags: u32) -> *u8
+
+/// A library of the system, or a file with its whole path. The folder of the program and the current one are not looked at, where anybody may
+/// have put a file with this name. 0 if there is none.
+fn __library_open(name: Str) -> usize {
+    let wide = match __wide(name) { Ok(wide) => wide, Err(_) => return 0usize }
+    unsafe { LoadLibraryExW(wide.as_ptr(), Ptr[u8].null(), 0x800u32) }.addr()
+}
+
+fn __library_find(library: usize, name: CString) -> usize { unsafe { GetProcAddress(Ptr[u8].from_addr(library), name.as_ptr()) }.addr() }
+
 fn __io_errno() -> i32 { unsafe { _errno().read() } }
 
 /// The size of `file`, which is at its start then, or a number that is not above 0 if it has none.

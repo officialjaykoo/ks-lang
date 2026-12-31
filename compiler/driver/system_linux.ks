@@ -72,7 +72,7 @@ impl System for Linux {
     fn ending(self) -> Str { "" }
 
     // `-lm` for `fma` and others that LLVM calls.
-    fn linked(self) -> Str { "-lpthread -lm" }
+    fn linked(self) -> Str { "-lpthread -lm -ldl" }
 
     fn linkers(self) -> Str { "clang gcc cc" }
 

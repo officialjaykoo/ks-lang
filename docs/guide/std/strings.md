@@ -96,6 +96,10 @@ CString  // a string for C
     is Clone
 functions
     unsafe cstr_to_string(p: *u8) -> String  // [A] a copy of a C string
+    unsafe call_address(function: usize, a: Array[usize, 12]) -> usize  // calls a C function at an address with up to 12 numbers or pointers, no floats; it does not see those that it does not take
+Library  // a C library that is looked for when the program runs, for one that is not on every system. It stays loaded
+    unsafe open(name: Str) -> Option[Library]  // [A] by name from where the system has its own, or by its whole path; `None` if it is not there
+    find(self, name: Str) -> Option[usize]  // [A] the address of a function
 ```
 
 ```ks

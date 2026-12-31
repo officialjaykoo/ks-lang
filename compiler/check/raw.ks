@@ -29,7 +29,7 @@ use parse.tree.NONE
 //     t  `T`      m  `move T`  p  `Ptr[T]`  y  `Ptr[u8]`  v  `Slice[T]`  V  `SliceMut[T]`  a  `Array[u32, 8]`
 //     N  `()` of the one that never returns
 //     x  `(bool, T)`           d  a place with a `T`       l  what an iterator over `T` gives
-comptime let RAW: Array[(Str, Str), 105] = [
+comptime let RAW: Array[(Str, Str), 106] = [
     ("__mem_alloc", "zz"), ("__mem_realloc", "zzzz"), ("__mem_dealloc", "nzz"), ("__mem_read", "tzz"), ("__mem_write", "nzzm"),
     ("__mem_drop_in_place", "nzz"), ("__mem_forget", "nm"), ("__mem_copy_nonoverlapping", "nzzz"), ("__mem_copy", "nzzz"),
     ("__mem_zero", "nzz"), ("__mem_size_of", "z"), ("__mem_align_of", "z"), ("__mem_alloc_raw", "yzz"), ("__mem_dealloc_raw", "nyzz"),
@@ -52,7 +52,7 @@ comptime let RAW: Array[(Str, Str), 105] = [
     ("__sync_addr_of", "zt"), ("__atomic_fence", "ni"), ("__atomic_load", "tzi"), ("__atomic_store", "nzti"),
     ("__atomic_swap", "tzti"), ("__atomic_fetch_add", "tzti"), ("__atomic_fetch_sub", "tzti"), ("__atomic_cmpxchg", "xzttii"),
     ("__task_park", "n"), ("__task_current", "z"), ("__cancels", "b"), ("__uses_cancel", "n"), ("__task_run", "bzzz"),
-    ("__call_c", "izzzzzzzzz"), ("__sched_state", "z"),
+    ("__call_c", "izzzzzzzzz"), ("__call_c_12", "zzzzzzzzzzzzzz"), ("__sched_state", "z"),
 ]
 
 // What a call of one of them does beside giving a value.
@@ -83,7 +83,7 @@ comptime let READING: Array[Str, 60] = [
 pub fn effect(at: u32) -> Effect {
     let name = RAW[checked at.to_usize()].0
     if name == "__ptr_drop_in_place" || name == "__mem_drop_in_place" { return Effect.Drops }
-    if name == "__task_run" || name == "__call_c" { return Effect.Runs }
+    if name == "__task_run" || name == "__call_c" || name == "__call_c_12" { return Effect.Runs }
     if name == "__task_park" { return Effect.Waits }
     if READING[..].contains(name) { Effect.Reads } else { Effect.Acts }
 }

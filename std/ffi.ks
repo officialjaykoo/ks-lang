@@ -1,4 +1,4 @@
-// Strings of C.
+// Strings of C, and libraries that are only looked for when the program runs.
 
 @lang(CString) pub type CString {
     buf: Bytes,
@@ -46,4 +46,33 @@ pub unsafe fn cstr_to_string(p: *u8) -> String {
         Ok(s) => s,
         Err(_) => String.new(),
     }
+}
+
+/// A library of C that is looked for when the program runs. For one that is not on every system: `@link` needs it to build the program. It
+/// stays loaded until the program ends.
+@derive(Copy)
+pub type Library {
+    handle: usize,
+}
+
+impl Library {
+    /// Loads a library by its name, as `secur32.dll` or `libz.so.1`, from where the system has its own, or by its whole path. `None` if it is
+    /// not there. It runs what the library does when it is loaded, so it has to be one to trust.
+    pub unsafe fn open(name: Str) -> Option[Library] {
+        let handle = __library_open(name)
+        if handle == 0usize { None } else { Some(Library(handle: handle)) }
+    }
+
+    /// The address of one of its functions, for `call_address`.
+    pub fn find(self, name: Str) -> Option[usize] {
+        let at = __library_find(self.handle, CString.from_str(name))
+        if at == 0usize { None } else { Some(at) }
+    }
+}
+
+/// Calls the C function at an address with up to 12 numbers or pointers; it does not see those that it has no parameter for. The result is a
+/// word whose upper bits mean nothing if the function returns less: `.wrapping_to_i32()`. It has to be a function without floats, and with a
+/// fixed number of parameters.
+pub unsafe fn call_address(function: usize, a: Array[usize, 12]) -> usize {
+    __call_c_12(function, a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9], a[10], a[11])
 }
