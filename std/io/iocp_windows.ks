@@ -41,21 +41,26 @@ fn __iocp_wait(socket: usize, op: usize, status: i32, limit: i32) -> Result[usiz
         if code != 997i32 {
             return Err(__net_error_of(code))
         }
-        let s = __sched_state()
-        if limit != 0i32 && __atomic_load[usize](s + 496usize, 0i32) != 0usize {
-            var millis = 0u32
+        var millis = 0u32
+        if limit != 0i32 && __atomic_load[usize](__sched_state() + 496usize, 0i32) != 0usize {
             var len = 4i32
             let _ = unsafe { getsockopt(socket, 0xFFFFi32, limit, ptr_of(&millis).cast[u8](), ptr_of(&len)) }
-            if millis != 0u32 {
-                __iocp_wait_until(s, socket, op, __clock() + millis.to_usize() * 1000000usize)
-            }
         }
-        while __atomic_load[u32](op + 48usize, 1i32) == 0u32 {
-            if __cancels() && __canceled(__task_current()) {
-                return __iocp_stop(socket, op)
-            }
-            __task_park()
+        return __iocp_wait_millis(socket, op, millis)
+    }
+    __iocp_result(socket, op)
+}
+
+/// Waits for `op`, which is under way, for up to `millis`, or without a limit if that is 0.
+fn __iocp_wait_millis(socket: usize, op: usize, millis: u32) -> Result[usize, IoError] {
+    if millis != 0u32 {
+        __iocp_wait_until(__sched_state(), socket, op, __clock() + millis.to_usize() * 1000000usize)
+    }
+    while __atomic_load[u32](op + 48usize, 1i32) == 0u32 {
+        if __cancels() && __canceled(__task_current()) {
+            return __iocp_stop(socket, op)
         }
+        __task_park()
     }
     __iocp_result(socket, op)
 }
@@ -179,7 +184,8 @@ fn __evented_accept(listener: TcpListener) -> Result[TcpStream, IoError] {
     Ok(stream)
 }
 
-fn __evented_connect(addr: SocketAddr) -> Result[TcpStream, IoError] {
+/// `millis` is the limit, or 0.
+fn __evented_connect(addr: SocketAddr, millis: u32) -> Result[TcpStream, IoError] {
     if __cancels() { __evented_check()? }
     let stream = TcpStream(socket: __net_socket()?, evented: true)
     let call = __iocp_call(__sched_state() + 512usize, stream.socket, [0x4660_DDF3_25A2_07B9u64, 0x3E06_748C_E576_E98Eu64])?
@@ -191,7 +197,11 @@ fn __evented_connect(addr: SocketAddr) -> Result[TcpStream, IoError] {
     var op = __iocp_op(__task_current())
     let at = ptr_of(&op).addr()
     let ok = __call_c(call, stream.socket, ptr_of(&raw).addr(), 16usize, 0usize, 0usize, 0usize, at, 0usize)
-    let _ = __iocp_wait(stream.socket, at, if ok == 0i32 { 1i32 } else { 0i32 }, 0i32)?
+    if ok == 0i32 {
+        let code = unsafe { WSAGetLastError() }
+        if code != 997i32 { return Err(__net_error_of(code)) }
+        let _ = __iocp_wait_millis(stream.socket, at, millis)?
+    }
     __iocp_update(stream.socket, 0x7010i32, 0usize)?
     Ok(stream)
 }

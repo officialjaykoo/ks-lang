@@ -107,6 +107,23 @@ fn __net_connect(addr: SocketAddr) -> Result[TcpStream, IoError] {
     Ok(stream)
 }
 
+/// With a limit, or without one if `millis` is 0.
+fn __net_connect_within(addr: SocketAddr, millis: u32) -> Result[TcpStream, IoError] {
+    if millis == 0u32 { return __net_connect(addr) }
+    // It does not block at first, so that the wait is one of `poll`.
+    let stream = TcpStream(socket: __net_socket(true)?, evented: false)
+    var raw: Array[u64, 2] = [addr.to_raw(), 0u64]
+    if unsafe { connect(stream.socket.wrapping_to_i32(), ptr_of(&raw).cast[u8](), 16u32) } != 0i32 {
+        let code = __io_errno()
+        if !__net_goes_on(code) && code != 4i32 { return Err(__net_error_of(code)) }
+        if !__net_poll(stream.socket, 4usize, millis.wrapping_to_i32()) { return Err(IoError.TimedOut) }
+        __net_connected(stream.socket)?
+    }
+    // `F_SETFL`: a new socket has no other flags.
+    __net_check(unsafe { fcntl(stream.socket.wrapping_to_i32(), 4i32, 0i32) })?
+    Ok(stream)
+}
+
 fn __net_read(stream: TcpStream, buf: SliceMut[u8]) -> Result[usize, IoError] {
     loop {
         let n = unsafe { recv(stream.socket.wrapping_to_i32(), buf.as_ptr(), buf.len(), 0i32) }

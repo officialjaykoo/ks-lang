@@ -247,7 +247,8 @@ fn __evented_accept(listener: TcpListener) -> Result[TcpStream, IoError] {
     }
 }
 
-fn __evented_connect(addr: SocketAddr) -> Result[TcpStream, IoError] {
+/// `millis` is the limit, or 0.
+fn __evented_connect(addr: SocketAddr, millis: u32) -> Result[TcpStream, IoError] {
     if __cancels() { __evented_check()? }
     let stream = TcpStream(socket: __net_socket(true)?, evented: true)
     var raw: Array[u64, 2] = [addr.to_raw(), 0u64]
@@ -261,11 +262,12 @@ fn __evented_connect(addr: SocketAddr) -> Result[TcpStream, IoError] {
     // Not before `connect`: a socket without a connection counts as closed.
     __ready_join(stream.socket)?
     let cell = __ready_cell(stream.socket)
+    let when = if millis == 0u32 { 0usize } else { __clock() + millis.to_usize() * 1000000usize }
     loop {
         let seen = __atomic_load[usize](cell + 32usize, 1i32)
         // An event can also be an old one, of a socket that had this number before.
         if __net_poll(stream.socket, 4usize, 0i32) { break }
-        __ready_wait(cell, 16usize, seen, 0usize)?
+        __ready_wait(cell, 16usize, seen, when)?
     }
     __net_connected(stream.socket)?
     Ok(stream)

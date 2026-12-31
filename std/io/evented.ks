@@ -47,7 +47,8 @@ impl Io for EventedIo {
     fn tcp_listen(self, addr: SocketAddr, backlog: u32) -> Result[TcpListener, IoError] { __evented_listen(addr, backlog) }
     fn tcp_local_addr(self, listener: TcpListener) -> Result[SocketAddr, IoError] { __net_local_addr(listener) }
     fn tcp_accept(self, listener: TcpListener) -> Result[TcpStream, IoError] { __evented_accept(listener) }
-    fn tcp_connect(self, addr: SocketAddr) -> Result[TcpStream, IoError] { __evented_connect(addr) }
+    fn tcp_connect(self, addr: SocketAddr) -> Result[TcpStream, IoError] { __evented_connect(addr, 0u32) }
+    fn tcp_connect_within(self, addr: SocketAddr, limit: Option[Duration]) -> Result[TcpStream, IoError] { __evented_connect(addr, __net_millis(limit)?) }
     fn tcp_read(self, stream: TcpStream, buf: SliceMut[u8]) -> Result[usize, IoError] { __evented_read(stream, buf) }
     fn tcp_write(self, stream: TcpStream, data: Slice[u8]) -> Result[usize, IoError] { __evented_write(stream, data) }
     fn tcp_set_nodelay(self, stream: TcpStream, on: bool) -> Result[(), IoError] { __net_set_nodelay(stream, on) }

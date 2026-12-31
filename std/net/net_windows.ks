@@ -7,6 +7,8 @@ extern "C" fn bind(socket: usize, addr: *u8, addr_len: i32) -> i32
 extern "C" fn listen(socket: usize, backlog: i32) -> i32
 extern "C" fn accept(socket: usize, addr: *u8, addr_len: *i32) -> usize
 extern "C" fn connect(socket: usize, addr: *u8, addr_len: i32) -> i32
+extern "C" fn ioctlsocket(socket: usize, code: u32, val: *u32) -> i32
+extern "C" fn select(count: i32, reads: *u8, writes: *u8, errors: *u8, time: *i32) -> i32
 extern "C" fn recv(socket: usize, buf: *u8, len: i32, flags: i32) -> i32
 extern "C" fn send(socket: usize, buf: *u8, len: i32, flags: i32) -> i32
 extern "C" fn setsockopt(socket: usize, level: i32, name: i32, val: *u8, len: i32) -> i32
@@ -79,6 +81,36 @@ fn __net_connect(addr: SocketAddr) -> Result[TcpStream, IoError] {
     let stream = TcpStream(socket: __net_socket()?, evented: false)
     var raw: Array[u64, 2] = [addr.to_raw(), 0u64]
     __net_check(unsafe { connect(stream.socket, ptr_of(&raw).cast[u8](), 16i32) })?
+    Ok(stream)
+}
+
+/// With a limit, or without one if `millis` is 0.
+fn __net_connect_within(addr: SocketAddr, millis: u32) -> Result[TcpStream, IoError] {
+    if millis == 0u32 { return __net_connect(addr) }
+    let stream = TcpStream(socket: __net_socket()?, evented: false)
+    // `FIONBIO`: only for this call the socket does not block.
+    var on = 1u32
+    __net_check(unsafe { ioctlsocket(stream.socket, 0x8004_667Eu32, ptr_of(&on)) })?
+    var raw: Array[u64, 2] = [addr.to_raw(), 0u64]
+    if unsafe { connect(stream.socket, ptr_of(&raw).cast[u8](), 16i32) } != 0i32 {
+        // `WSAEWOULDBLOCK`: the system goes on with it.
+        let code = unsafe { WSAGetLastError() }
+        if code != 10035i32 { return Err(__net_error_of(code)) }
+        // An `fd_set` is a count and the sockets. The one for errors is told if there is no connection.
+        var writes: Array[usize, 2] = [1usize, stream.socket]
+        var errors: Array[usize, 2] = [1usize, stream.socket]
+        var time: Array[i32, 2] = [(millis / 1000u32).wrapping_to_i32(), (millis % 1000u32 * 1000u32).wrapping_to_i32()]
+        let n = unsafe { select(0i32, Ptr[u8].null(), ptr_of(&writes).cast[u8](), ptr_of(&errors).cast[u8](), ptr_of(&time).cast[i32]()) }
+        if n < 0i32 { return Err(__net_error()) }
+        if n == 0i32 { return Err(IoError.TimedOut) }
+        // `SO_ERROR`.
+        var why = 0i32
+        var len = 4i32
+        __net_check(unsafe { getsockopt(stream.socket, 0xFFFFi32, 0x1007i32, ptr_of(&why).cast[u8](), ptr_of(&len)) })?
+        if why != 0i32 { return Err(__net_error_of(why)) }
+    }
+    on = 0u32
+    __net_check(unsafe { ioctlsocket(stream.socket, 0x8004_667Eu32, ptr_of(&on)) })?
     Ok(stream)
 }
 

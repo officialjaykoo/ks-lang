@@ -59,6 +59,7 @@ trait Io  // the methods of `io`: stdin, stdout, files, other programs, time, th
     tcp_local_addr(self, listener: TcpListener) -> Result[SocketAddr, IoError]  // its address, with the port chosen for port 0
     tcp_accept(self, listener: TcpListener) -> Result[TcpStream, IoError]  // waits for the next connection
     tcp_connect(self, addr: SocketAddr) -> Result[TcpStream, IoError]  // opens a connection
+    tcp_connect_within(self, addr: SocketAddr, limit: Option[Duration]) -> Result[TcpStream, IoError]  // `TimedOut` after that, with no socket left open; `None`: as long as the system tries, which can be minutes
     tcp_read(self, stream: TcpStream, buf: SliceMut[u8]) -> Result[usize, IoError]  // waits, reads up to `buf.len()` bytes; 0 at the end
     tcp_write(self, stream: TcpStream, data: Slice[u8]) -> Result[usize, IoError]  // writes a first part, returns its length
     tcp_write_all(self, stream: TcpStream, data: Slice[u8]) -> Result[(), IoError]  // writes all

@@ -246,3 +246,57 @@ fn main() {
     let one = "data\ndata\ntimed out\ntimed out\nover\ntimed out\ndata\n";
     assert_eq!(out, format!("{one}{one}"));
 }
+
+/// 192.0.2.1 is reserved for examples: nobody answers there. The number of open handles is what the system says of this program.
+#[test]
+fn connecting_has_a_limit() {
+    let out = run_ks(
+        "connect_within",
+        r#"
+use std.io.EventedIo
+use std.net.SocketAddr
+use std.time.Duration
+fn all[I: Io + Sync](io: I, out: BlockingIo) {
+    let nobody = SocketAddr.v4(192, 0, 2, 1, 80)
+    let start = io.now()
+    match io.tcp_connect_within(nobody, Some(Duration.from_millis(100))) {
+        Err(IoError.TimedOut) => out.println("timed out"),
+        _ => out.println("no limit"),
+    }
+    let gone = io.now().since(start).as_millis()
+    assert(gone >= 99 && gone < 2000)
+    match io.tcp_connect_within(nobody, Some(Duration.from_secs(0))) {
+        Err(IoError.TimedOut) => out.println("over"),
+        _ => out.println("no limit"),
+    }
+    // A connection that comes in time waits as any other one, with its own limits, and `None` is `tcp_connect`.
+    let listener = io.tcp_listen(SocketAddr.v4(127, 0, 0, 1, 0), 4).unwrap()
+    let addr = io.tcp_local_addr(listener).unwrap()
+    for limit in [Some(Duration.from_secs(20)), None][..] {
+        let a = io.tcp_connect_within(addr, limit).unwrap()
+        let b = io.tcp_accept(listener).unwrap()
+        var buf = List[u8].filled(8, 0)
+        io.tcp_set_read_timeout(a, Some(Duration.from_millis(50))).unwrap()
+        match io.tcp_read(a, buf.as_slice_mut()) {
+            Err(IoError.TimedOut) => out.println("waits"),
+            _ => out.println("does not wait"),
+        }
+        io.tcp_write_all(b, "x".as_bytes()).unwrap()
+        io.tcp_set_read_timeout(a, None).unwrap()
+        assert(io.tcp_read(a, buf.as_slice_mut()).unwrap() == 1)
+    }
+    match io.tcp_connect_within(SocketAddr.v4(127, 0, 0, 1, 1), Some(Duration.from_secs(20))) {
+        Err(IoError.ConnectionRefused) => out.println("refused"),
+        _ => out.println("other"),
+    }
+}
+fn main() {
+    let io = BlockingIo.new()
+    all(io, io)
+    all(EventedIo.new(), io)
+}
+"#,
+    );
+    let one = "timed out\nover\nwaits\nwaits\nrefused\n";
+    assert_eq!(out, format!("{one}{one}"));
+}

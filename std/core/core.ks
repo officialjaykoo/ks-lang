@@ -467,6 +467,13 @@ pub trait Io {
     /// Fills `buf` with random bytes that nobody can guess, as for keys.
     fn fill_random(self, buf: SliceMut[u8]) { __fill_random(buf.as_ptr(), buf.len()) }
 
+    /// `tcp_connect`, but `TimedOut` if there is no connection after `limit`, and then no socket stays open. `None`: as long as the
+    /// system tries, which can be minutes. The limit is rounded up as in `tcp_set_read_timeout`, and one of zero is over already.
+    /// It is only about connecting: reads and writes have limits of their own.
+    fn tcp_connect_within(self, addr: SocketAddr, limit: Option[Duration]) -> Result[TcpStream, IoError] {
+        self.check_canceled()?
+        __net_connect_within(addr, __net_millis(limit)?)
+    }
     /// The IPv4 addresses of a name like `localhost`, each with `port`.
     fn resolve_host(self, host: Str, port: u16) -> Result[List[SocketAddr], IoError] { __net_resolve(host, port) }
     /// A socket that receives what comes to `addr`, and sends from there. With port 0 the system chooses one.
