@@ -1171,20 +1171,12 @@ fn __scan_digits(p: *u8, from: usize, n: usize, first: u64) -> (u64, usize) {
 }
 
 /// `m * 10^e`, rounded once. `None` where that takes more than what is done here.
-fn __f64_from_decimal(m_in: u64, e_in: i64) -> Option[f64] {
-    var (m, e) = (m_in, e_in)
+fn __f64_from_decimal(m: u64, e: i64) -> Option[f64] {
     if m == 0u64 || e < -344 {
         return Some(0.0)
     }
     if e > 308 {
         return Some(__f64_from_bits(0x7FF0000000000000u64))
-    }
-    if m > 9007199254740992u64 {
-        // Zeros at the end, as in `2.50000000000000000`.
-        while m % 10u64 == 0u64 {
-            m = m / 10u64
-            e += 1
-        }
     }
     if m <= 9007199254740992u64 && e >= -22 && e <= 22 {
         // Both are exact, so the result is rounded once.
@@ -1220,7 +1212,7 @@ fn __f64_from_decimal(m_in: u64, e_in: i64) -> Option[f64] {
     let top_bit = z_hi >> 63u64
     let shift = top_bit + 9u64
     let mant = z_hi >> shift
-    if (mant & 1u64) == 1u64 && (z_hi & ((1u64 << shift) - 1u64)) == 0u64 {
+    if (z_hi << (64u64 - shift)) == 0u64 && (mant & 1u64) == 1u64 {
         return None
     }
     var mant2 = (mant + 1u64) >> 1u64
