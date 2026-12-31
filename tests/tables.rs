@@ -80,6 +80,8 @@ fn main() {
     var small: Table[Byte, u8] = Table.new()
     for _ in 0..255 { let _ = small.push(1) }
     io.println(f"{small.len()}")
+    let made: Table[Byte, u8] = Table.from_list(List[u8].filled(255, 7))
+    io.println(f"{made.len()} {made[checked Byte(n: 254)]}")
     var loud: Table[RowId, Loud] = Table.new()
     let first = loud.push(Loud(n: 65))
     let _ = loud.push(Loud(n: 66))
@@ -87,7 +89,7 @@ fn main() {
 }
 comptime let NONE_THERE: RowId = RowId(n: 9)
 "##);
-    let expected = "1 c!? x 2\n[Row { name: \"a.\", owner: RowId { n: 1 } }, Row { name: \"c!?.\", owner: RowId { n: 0 } }]\n330 4 2 40 true\n5 1 40 false\n5\n255\nACB";
+    let expected = "1 c!? x 2\n[Row { name: \"a.\", owner: RowId { n: 1 } }, Row { name: \"c!?.\", owner: RowId { n: 0 } }]\n330 4 2 40 true\n5 1 40 false\n5\n255\n255 7\nACB";
     assert!(ok && text == expected, "{text}");
 }
 
@@ -96,6 +98,8 @@ fn a_stop_names_the_line_of_the_caller() {
     let (ok, text) = run("stop", "fn main() {\n    let io = BlockingIo.new()\n    var t: Table[RowId, i64] = Table.new()\n    let _ = t.push(1)\n    io.println(f\"{t[checked RowId(n: 7)]}\")\n}\n");
     assert!(!ok && text.contains(".ks:11:") && text.contains("index 7 is out of bounds: the length is 1"), "{text}");
     let (ok, text) = run("full", "@derive(Id) type Byte { n: u8 }\nfn main() {\n    var t: Table[Byte, u8] = Table.new()\n    for _ in 0..256 { let _ = t.push(1) }\n}\n");
+    assert!(!ok && text.contains("a `Table` has no id left"), "{text}");
+    let (ok, text) = run("full_list", "@derive(Id) type Byte { n: u8 }\nfn main() {\n    let t: Table[Byte, u8] = Table.from_list(List[u8].filled(256, 1))\n    assert(t.len() == 256)\n}\n");
     assert!(!ok && text.contains("a `Table` has no id left"), "{text}");
 }
 

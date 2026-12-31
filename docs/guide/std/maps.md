@@ -131,6 +131,7 @@ Deque[T]  // a list with two ends
 Table[I, T]  // a list whose index is an id, `t[checked id]`. `I` is a type with `@derive(Id)`
     new() -> Table[I, T]  // empty
     with_capacity(cap: usize) -> Table[I, T]  // [A] room for that many
+    from_list(move all: List[T]) -> Table[I, T]  // the elements of a list, without new memory
     push(inout self, move val: T) -> I  // [G] adds an element and returns its id
     len(self) -> usize  // the number of elements
     is_empty(self) -> bool  // `len() == 0`

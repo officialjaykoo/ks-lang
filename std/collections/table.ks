@@ -31,6 +31,15 @@ impl[I: Id, T] Table[I, T] {
 
     pub fn with_capacity(cap: usize) -> Table[I, T] { Table[I, T](rows: List[T].with_capacity(cap)) }
 
+    /// The elements of a list, in their order, without new memory.
+    pub fn from_list(move all: List[T]) -> Table[I, T] {
+        if all.len > 0usize {
+            // Fails if the last one has no id.
+            let _ = __id_at[I](all.len - 1usize)
+        }
+        Table[I, T](rows: all)
+    }
+
     /// The id of the new element.
     pub fn push(inout self, move val: T) -> I {
         let id = __id_at[I](self.rows.len)
