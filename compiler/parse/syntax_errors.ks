@@ -266,7 +266,9 @@ pub fn report(e: ParseError, tokens: Tokens, src: Str, all: Names) -> Report {
                 Report.plain(move message, span)
             }
         }
-        ErrorKind.LineEndOfStmt => line_end("", "a statement", found.as_str(), span),
+        ErrorKind.LineEndOfStmt => if first > 0 && tokens.list[checked first].kind == TokenKind.LBrace && tokens.list[checked first - 1].kind == TokenKind.Ident && tokens.list[checked first - 1].value == names.REGION_WORD {
+            Report.hinted(Code.E0002, "a `region` block needs a name", "write `region r { .. }`: `r` is what it allocates with, `r.alloc(x)`", span)
+        } else { line_end("", "a statement", found.as_str(), span) }
         ErrorKind.LineEndOfArm => if assigns(tokens.list[checked first].kind) {
             Report.hinted(
                 Code.E0050, f"expected a new line or a `,` after a match arm, found `{found}`".to_string().as_str(),

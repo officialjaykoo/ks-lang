@@ -106,11 +106,12 @@ impl Parser {
             TokenKind.Comptime => self.parse_marked_block(NodeKind.Comptime),
             TokenKind.CancelShield => self.parse_marked_block(NodeKind.CancelShield),
             TokenKind.TaskGroup => self.parse_named_block(NodeKind.TaskGroup),
-            TokenKind.Region => self.parse_named_block(NodeKind.Region),
             TokenKind.Par => self.parse_par_for(),
             TokenKind.Ident => {
                 if self.value() == names.VECTOR && self.kind_at(start + 1) == TokenKind.For {
                     self.parse_vector_for()
+                } else if self.value() == names.REGION_WORD && self.is_region() {
+                    self.parse_named_block(NodeKind.Region)
                 } else {
                     self.parse_binary(1)
                 }
@@ -144,9 +145,19 @@ impl Parser {
         Ok(self.finish(kind, start, block, 0))
     }
 
+    // Whether `region` here starts a block, and is not a name. Another name never follows one, but for the `reduce(` of a `par for`.
+    fn is_region(self) -> bool {
+        var next = self.pos + 1
+        while self.kind_at(next) == TokenKind.Nl { next += 1 }
+        if self.kind_at(next) != TokenKind.Ident { return false }
+        self.kind_at(next + 1) == TokenKind.LBrace || (next == self.pos + 1 && self.kind_at(next + 1) != TokenKind.LParen)
+    }
+
     fn parse_named_block(inout self, kind: NodeKind) -> Result[u32, ParseError] {
         let start = self.pos
         self.bump()
+        // `region` can end a line, as it can be a name.
+        while self.at(TokenKind.Nl) { self.bump() }
         let name = self.expect_ident()?
         let block = self.parse_block()?
         Ok(self.finish(kind, start, name, block))

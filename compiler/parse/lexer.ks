@@ -17,7 +17,7 @@ use base.text
 pub enum TokenKind {
     Nl, Eof,
     Fn, Let, Var, Type, Enum, Trait, Impl, For, In, While, Loop, Break, Continue, Return, If, Else, Match, Use, Pub, Move, Inout,
-    Comptime, Defer, ErrDefer, Unsafe, Extern, Par, TaskGroup, Region, CancelShield, True, False,
+    Comptime, Defer, ErrDefer, Unsafe, Extern, Par, TaskGroup, CancelShield, True, False,
     FloatLit, IntLit, StrLit, FStrLit, CharLit, Ident,
     Arrow, FatArrow, DotDot, PlusEq, MinusEq, StarEq, SlashEq, PercentEq, AmpEq, PipeEq, CaretEq, ShlEq, ShrEq, Shl, Shr, EqEq,
     BangEq, LtEq, GtEq, AndAnd, OrOr, Plus, Minus, Star, Slash, Percent, Eq, Lt, Gt, Bang, Amp, Pipe, Caret, Dot, Comma, Colon,
@@ -121,17 +121,17 @@ impl Tokens {
 }
 
 // The kind of each id of a keyword, and behind them that of all other names.
-comptime let KEYWORD_KINDS: Array[TokenKind, 34] = [
+comptime let KEYWORD_KINDS: Array[TokenKind, 33] = [
     TokenKind.Ident, TokenKind.Fn, TokenKind.Let, TokenKind.Var, TokenKind.Type, TokenKind.Enum, TokenKind.Trait,
     TokenKind.Impl, TokenKind.For, TokenKind.In, TokenKind.While, TokenKind.Loop, TokenKind.If, TokenKind.Else, TokenKind.Match,
     TokenKind.Use, TokenKind.Pub, TokenKind.Move, TokenKind.Inout, TokenKind.Comptime, TokenKind.Defer, TokenKind.ErrDefer,
-    TokenKind.Unsafe, TokenKind.Extern, TokenKind.Par, TokenKind.TaskGroup, TokenKind.Region, TokenKind.CancelShield,
+    TokenKind.Unsafe, TokenKind.Extern, TokenKind.Par, TokenKind.TaskGroup, TokenKind.CancelShield,
     TokenKind.Break, TokenKind.Continue, TokenKind.Return, TokenKind.True, TokenKind.False, TokenKind.Ident,
 ]
 
 // The id of the name that a kind stands for, or `NO_NAME`.
 pub fn keyword(kind: TokenKind) -> u32 {
-    for id in 1..33usize {
+    for id in 1..32usize {
         if KEYWORD_KINDS[id] == kind { return id.wrapping_to_u32() }
     }
     NO_NAME
@@ -550,7 +550,7 @@ pub fn lex_into(src: Str, inout out: Tokens, inout names: Names) {
                     continue
                 }
                 let is_keyword = id <= KEYWORD_COUNT
-                let which = if is_keyword { id.to_usize() } else { 33usize }
+                let which = if is_keyword { id.to_usize() } else { 32usize }
                 out.add(KEYWORD_KINDS[which], start, if is_keyword { end - start } else { id.to_usize() })
                 can_end = id >= FIRST_ENDING
             }

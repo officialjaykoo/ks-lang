@@ -400,7 +400,7 @@ pub fn f() -> i64 { 2 }
 
 #[test]
 fn reserved_words_are_no_names() {
-    for word in ["self", "Self", "vector", "select", "timeout", "cancel_shield", "ensures"] {
+    for word in ["self", "Self", "task_group", "cancel_shield", "ensures", "async"] {
         let cases = [
             ("function", format!("fn {word}() {{}}\nfn main() {{}}\n")),
             ("local", format!("fn main() {{ let {word} = 1 }}\n")),
@@ -413,11 +413,11 @@ fn reserved_words_are_no_names() {
         }
     }
     check_cases(r##"
-=== parameter | E0002 & `timeout`
-fn f(timeout: i64) {}
+=== parameter | E0002 & `ensures`
+fn f(ensures: i64) {}
 fn main() {}
-=== value | E0002 & `select`
-fn main() { let x = select }
+=== value | E0002 & `yield`
+fn main() { let x = yield }
 === uses_that_stay | 6 12 2
 type A { x: i64 }
 impl A {
@@ -786,6 +786,107 @@ fn sum[I: Iter, I.Item = i64](move it: I) -> i64 { var it = move it
  s }
 fn main() { BlockingIo.new().println(f"{sum(C(n: 2)) + it(C(n: 1))}") }
 fn it[T: It](t: T) -> i64 { t.next() }
+"##);
+}
+
+/// `region`, `vector`, `select` and `timeout` start something only in front of certain words.
+#[test]
+fn words_that_are_names_too() {
+    for word in ["region", "vector", "select", "timeout"] {
+        check_cases(&format!(r##"
+=== {word} | 3 7 1 4
+type Pair {{ {word}: i64 }}
+fn {word}({word}: i64) -> i64 {{ {word} + 1 }}
+fn main() {{
+    let made = Pair({word}: {word}(2))
+    let list = [1, 2, 4]
+    var {word} = 0
+    for x in list[..] {{ {word} += x }}
+    let is_big = {word} > 3
+    if is_big {{ BlockingIo.new().println(f"{{made.{word}}} {{{word}}} {{first(is_big)}} {{last(list)}}") }}
+}}
+fn first({word}: bool) -> i64 {{ if {word} {{ 1 }} else {{ 0 }} }}
+fn last(list: Array[i64, 3]) -> i64 {{
+    var found = 0
+    for {word} in list[..] {{ found = match {word} {{ 4 => {word}, _ => 0 }} }}
+    found
+}}
+"##));
+    }
+    check_cases(r##"
+=== both | 5,6 8,28 11 3 9 1007,8 8 2
+type Job { timeout: i64, region: i64, vector: i64, select: i64 }
+enum Kind { A, B }
+fn timeout(select: i64) -> i64 { select + 1 }
+fn region(region: i64) -> i64 { region * 2 }
+fn select[T: Copy](vector: Slice[T]) -> T requires vector.len() > 0 { vector[0] }
+fn vector() -> bool { true }
+fn heads(region: bool, select: Slice[i64], timeout: i64) -> i64 {
+    var vector = 0
+    if region { vector += 1 }
+    while !region { vector += 100 }
+    for select in select { vector += select }
+    for region in 0..timeout { vector += region }
+    match timeout { 3 => { vector += 1000 }, _ => {} }
+    match region { true => {}, false => {} }
+    vector
+}
+fn main() {
+    let io = BlockingIo.new()
+    let region = 8usize
+    let j = Job(timeout: 1, region: 2, vector: 3, select: 4)
+    let vector = j.vector + j.region + j.timeout + j.select
+    let total = par for i in 0..region reduce(+: 0usize) { i }
+    let timeout = fn(select: i64) => select + vector
+    var xs: Array[i64, 8] = Array.filled(1)
+    vector for i in 0..xs.len() { xs[i] = xs[i] + 1 }
+    region region {
+        let b = region.alloc(5)
+        io.println(f"{b.value()}")
+    }
+    let last = region
+    region
+    r {
+        let b = r.alloc(6)
+        io.println(f"{b.value()} {last}")
+    }
+    var select = region
+    let pair = [1, 2]
+    select += 1
+    vector for i in 0..xs.len() { xs[i] = xs[i] + 1 }
+    io.println(f"{total} {timeout(1)} {xs[7]} {select} {heads(true, pair[..], 3)}")
+    let v = if vector > 3 { region } else { select }
+    let f = fn(region: i64) => region
+    io.println(f"{v} {region} {f(2)}")
+}
+=== modules | 3
+use select.a
+use region
+fn main() { BlockingIo.new().println(f"{a() + region.b()}") }
+--- select.ks
+pub fn a() -> i64 { 1 }
+--- region.ks
+pub fn b() -> i64 { 2 }
+=== region_without_a_name | E0002 & a `region` block needs a name
+fn main() { region { } }
+=== region_not_on_the_line | E0002 & a `{` must be on the line
+fn main() {
+    region r
+    { }
+}
+=== select_block | E0050 & found `LBrace`
+fn main() {
+    let select = 1
+    select { }
+}
+=== timeout_block | E0050 & found `LBrace`
+fn timeout(n: i64) {}
+fn main() { timeout(3) { } }
+=== vector_without_for | E0050 & expected a new line
+fn main() {
+    let vector = 1
+    vector (width: 4) for i in 0..3 {}
+}
 "##);
 }
 

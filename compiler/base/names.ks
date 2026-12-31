@@ -11,26 +11,31 @@ pub comptime let WIDTH: usize = 32
 pub comptime let NO_NAME: u32 = 0
 
 // The keywords have the ids from 1 on, in this order. Those from `break` on can end a statement.
-pub comptime let KEYWORD_COUNT: u32 = 32
-pub comptime let FIRST_ENDING: u32 = 28
-comptime let KEYWORDS: Array[Str, 32] = [
+pub comptime let KEYWORD_COUNT: u32 = 31
+pub comptime let FIRST_ENDING: u32 = 27
+comptime let KEYWORDS: Array[Str, 31] = [
     "fn", "let", "var", "type", "enum", "trait", "impl", "for", "in", "while", "loop", "if", "else", "match", "use", "pub",
-    "move", "inout", "comptime", "defer", "errdefer", "unsafe", "extern", "par", "task_group", "region", "cancel_shield",
+    "move", "inout", "comptime", "defer", "errdefer", "unsafe", "extern", "par", "task_group", "cancel_shield",
     "break", "continue", "return", "true", "false",
 ]
 
 // The names behind them that the program cannot declare, from `self` on. For the lexer they are names: `self` and `Self`
-// name something, `vector` starts a loop, `Mask` has a method `select`, and the others are kept free for later.
-comptime let RESERVED: Array[Str, 17] = [
-    "self", "Self", "vector", "select", "timeout", "ensures", "async", "await", "as", "const", "static", "where", "yield",
-    "try", "mod", "dyn", "macro",
+// name something, and the others are kept free for later.
+comptime let RESERVED: Array[Str, 14] = [
+    "self", "Self", "ensures", "async", "await", "as", "const", "static", "where", "yield", "try", "mod", "dyn", "macro",
 ]
-pub comptime let SELF: u32 = 33
-pub comptime let SELF_TYPE: u32 = 34
-pub comptime let VECTOR: u32 = 35
-pub comptime let SELECT: u32 = 36
-pub comptime let CONST: u32 = 42
-pub comptime let LAST_RESERVED: u32 = 49
+pub comptime let SELF: u32 = 32
+pub comptime let SELF_TYPE: u32 = 33
+pub comptime let CONST: u32 = 38
+pub comptime let LAST_RESERVED: u32 = 45
+
+// Words that start something only in front of certain tokens, and are names everywhere else. What is planned stays possible: in
+// `select { .. }` and `timeout(d) { .. }` a `{` is on the line of the word, and no `{` follows a name but behind `if`, `while`,
+// `match` and `in`. There the word is the name, and such a block needs `( )` around it.
+comptime let WORDS: Array[Str, 4] = ["region", "vector", "select", "timeout"]
+pub comptime let REGION_WORD: u32 = 46
+pub comptime let VECTOR: u32 = 47
+pub comptime let SELECT: u32 = 48
 
 // And names that the parser looks for, and from `std` on the type checker.
 comptime let KNOWN: Array[Str, 384] = [
@@ -546,6 +551,7 @@ impl Names {
         names.keys.push(Key(low: 0, high: !0u64))
         for word in KEYWORDS[..] { let _ = names.intern(word.as_bytes(), 0) }
         for word in RESERVED[..] { let _ = names.intern(word.as_bytes(), 0) }
+        for word in WORDS[..] { let _ = names.intern(word.as_bytes(), 0) }
         for word in KNOWN[..] { let _ = names.intern(word.as_bytes(), 0) }
         for cast in CASTS[..] {
             for ty in BOOL + 1..F64 + 1 {
@@ -670,7 +676,7 @@ impl Names {
 fn test_names() {
     var names = Names.new()
     assert(names.name(1).as_bytes() == "fn".as_bytes() && names.name(FIRST_ENDING) == "break" && names.name(KEYWORD_COUNT) == "false")
-    assert(names.name(SELF) == "self" && names.name(SELF_TYPE) == "Self" && names.name(VECTOR) == "vector")
+    assert(names.name(SELF) == "self" && names.name(SELF_TYPE) == "Self" && names.name(VECTOR) == "vector" && names.name(REGION_WORD) == "region")
     assert(names.name(LAST_RESERVED) == "macro" && names.name(UNDERSCORE) == "_" && names.name(STR) == "str")
     assert(names.name(MUT) == "mut" && names.name(SENDABLE) == "Sendable" && names.name(SYNC) == "Sync")
     assert(names.name(CONST) == "const" && names.name(BOOL) == "bool" && names.name(F64) == "f64")

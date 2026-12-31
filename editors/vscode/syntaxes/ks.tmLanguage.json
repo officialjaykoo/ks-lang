@@ -105,7 +105,7 @@
         },
         {
           "name": "keyword.other.ks",
-          "match": "\\b(fn|let|var|type|enum|trait|impl|use|pub|move|inout|comptime|unsafe|extern|task_group|region)\\b"
+          "match": "\\b(fn|let|var|type|enum|trait|impl|use|pub|move|inout|comptime|unsafe|extern|task_group|region(?=\\s+\\w+\\s*\\{))\\b"
         }
       ]
     },

@@ -53,7 +53,7 @@ None of this has a date. The names are plans too.
 
 | Area | Planned |
 | --- | --- |
-| Language | `ensures`, `select { }`, `timeout(d) { }`, `asm { }` in `unsafe`, `@inline`. The words `ensures`, `select` and `timeout` are reserved |
+| Language | `ensures`, `select { }`, `timeout(d) { }`, `asm { }` in `unsafe`, `@inline`. The word `ensures` is reserved; for `select` and `timeout` see SPEC §9.3 |
 | Tools | `ksc fmt`, a language server, `ksc doc --json` |
 | `Option`, `Result` | `expect`, `and_then`, `or_else` |
 | `List` | `new_in(r)`, `sorted`, `reversed`, `deduped`, `par_sort` |
