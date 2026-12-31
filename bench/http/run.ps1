@@ -29,7 +29,7 @@ if ($LASTEXITCODE -ne 0) { throw "cargo build of the Rust server or the load gen
 $buildDir = Join-Path $PSScriptRoot "build"
 New-Item -ItemType Directory -Force $buildDir | Out-Null
 $ksServer = Join-Path $buildDir "http-ks.exe"
-& (Join-Path $repoRoot "bench\code\build\ksc-ks.exe") build (Join-Path $repoRoot "examples\http\main.ks") -o $ksServer
+& (Join-Path $repoRoot "bench\code\build\ksc.exe") build (Join-Path $repoRoot "examples\http\main.ks") -o $ksServer
 if ($LASTEXITCODE -ne 0) { throw "ksc build of the server failed" }
 $servers = [ordered]@{ ks = $ksServer; rust = Join-Path $repoRoot "bench\target\release\http-rust-safe.exe" }
 $loadgen = Join-Path $repoRoot "bench\target\release\http-loadgen.exe"

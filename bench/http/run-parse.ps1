@@ -17,7 +17,7 @@ $buildDir = Join-Path $PSScriptRoot "build"
 New-Item -ItemType Directory -Force $buildDir | Out-Null
 Copy-Item -Force (Join-Path $PSScriptRoot "ks\parse.ks"), (Join-Path $repoRoot "examples\http\http.ks") $buildDir
 $ks = Join-Path $buildDir "http-parse-ks.exe"
-& (Join-Path $repoRoot "bench\code\build\ksc-ks.exe") build (Join-Path $buildDir "parse.ks") -o $ks
+& (Join-Path $repoRoot "bench\code\build\ksc.exe") build (Join-Path $buildDir "parse.ks") -o $ks
 if ($LASTEXITCODE -ne 0) { throw "ksc build failed" }
 $rust = Join-Path $repoRoot "bench\target\release\http-parse-rust-safe.exe"
 

@@ -1,14 +1,14 @@
 """Builds the KS compiler with the one from before, runs the test suite with it, and compares the two by the programs that they make.
 
-    python bench/code/run.py build               the KS compiler, built by the last good one: bench/code/build/ksc-ks.exe, or ksc-ks on Linux. The new
-                                                 one takes its place when it has built itself, and then the old one is ksc-ks-before. `KSC_SEED=FILE`:
+    python bench/code/run.py build               the KS compiler, built by the last good one: bench/code/build/ksc.exe, or ksc on Linux. The new
+                                                 one takes its place when it has built itself, and then the old one is ksc-before. `KSC_SEED=FILE`:
                                                  with another one. Without any it downloads that of a release, see SEED and STEPS
     python bench/code/run.py suite [NAME...]     runs these files of tests/ with the KS compiler, two at a time; without a name it is all of
                                                  them. `ONLY=TEXT`: only tests with this in their names
     python bench/code/run.py itself              the KS compiler builds itself, and the result does it again: the same bytes?
-    python bench/code/run.py programs [NAME...]  the same output, exit code and text of a stop as with ksc-ks-before? NAME is a file or a part of the
+    python bench/code/run.py programs [NAME...]  the same output, exit code and text of a stop as with ksc-before? NAME is a file or a part of the
                                                  name of one of bench/mir/programs; without one it is all of these
-    python bench/code/run.py speed NAME...       seconds of these benchmarks of bench/mir/run.py, made by ksc-ks-before and by ksc-ks, in turns on the
+    python bench/code/run.py speed NAME...       seconds of these benchmarks of bench/mir/run.py, made by ksc-before and by ksc, in turns on the
                                                  first fast core with one thread, and in each round the same output and exit code? `ROUNDS=10` for more
                                                  rounds, and `PAUSE=15` to cool in front of each. `THREADS=6` runs those that can on so many threads,
                                                  on all cores
@@ -54,9 +54,9 @@ STEPS = (
     "d4e90d556bf10684cef6930e594c778a1b3c6133",  # `Copy` value for `move` (79d5e07) and `select` as a name, for `std/net/net_windows.ks`
 )
 RELEASES = "https://github.com/officialjaykoo/ks-lang/releases/download"
-BEFORE = os.environ.get("KSC_BEFORE", os.path.join(BUILD, "ksc-ks-before" + EXE))
+BEFORE = os.environ.get("KSC_BEFORE", os.path.join(BUILD, "ksc-before" + EXE))
 STD = os.path.join(ROOT, "std")
-KS = os.environ.get("KSC_KS", os.path.join(BUILD, "ksc-ks" + EXE))
+KS = os.environ.get("KSC_KS", os.path.join(BUILD, "ksc" + EXE))
 SOURCE = os.path.join(ROOT, "compiler", "ksc.ks" if WINDOWS else "ksc_linux.ks")
 TESTS = os.path.join(ROOT, "tests")
 PROGRAMS = os.path.join(ROOT, "bench", "mir", "programs")
@@ -269,7 +269,10 @@ def stepped():
         env = {k: v for k, v in os.environ.items() if k not in ("KSC_KS", "KSC_BEFORE", "KSC_STD")}
         subprocess.run([sys.executable, os.path.join("bench", "code", "run.py"), "build"], cwd=tree, env={**env, "KSC_SEED": compiler}, check=True)
         compiler = os.path.join(BUILD, "step", commit[:12] + EXE)
-        shutil.copy2(os.path.join(tree, "bench", "code", "build", "ksc-ks" + EXE), compiler)
+        built = os.path.join(tree, "bench", "code", "build", "ksc" + EXE)
+        if not os.path.exists(built):
+            built = os.path.join(tree, "bench", "code", "build", "ksc-ks" + EXE)
+        shutil.copy2(built, compiler)
     shutil.rmtree(tree, ignore_errors=True)
     return compiler
 
@@ -288,21 +291,24 @@ def build():
     make_passes()
     make_files()
     seed = os.environ.get("KSC_SEED", KS)
+    old_ks = os.path.join(BUILD, "ksc-ks" + EXE)
     if not os.path.exists(seed):
         if "KSC_SEED" in os.environ:
             sys.exit(f"`KSC_SEED`: there is no file {seed}")
-        seed = stepped()
+        seed = old_ks if os.path.exists(old_ks) else stepped()
     # The code of the first is that of the old compiler, so only the second is what comes out from now on.
-    first, second = (os.path.join(BUILD, f"ksc-ks-new{n}{EXE}") for n in (1, 2))
+    first, second = (os.path.join(BUILD, f"ksc-new{n}{EXE}") for n in (1, 2))
     try:
         if not make(seed, first) or not make(first, second):
-            print("ksc-ks is still the old one")
+            print("ksc is still the old one")
             return False
         if os.path.exists(KS):
             if open(KS, "rb").read() == open(second, "rb").read():
                 print("nothing is new")
                 return True
             os.replace(KS, BEFORE)
+        elif os.path.exists(old_ks) and not os.path.exists(BEFORE):
+            shutil.copy2(old_ks, BEFORE)
         os.replace(second, KS)
         return True
     finally:
@@ -349,7 +355,7 @@ def suite(names):
 
 
 def itself():
-    made = [os.path.join(BUILD, f"ksc-ks{n}{EXE}") for n in (2, 3)]
+    made = [os.path.join(BUILD, f"ksc{n}{EXE}") for n in (2, 3)]
     for compiler, exe in zip([KS] + made, made):
         if not make(compiler, exe, KSC_CACHE="0"):
             return False

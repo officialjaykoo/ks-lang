@@ -34,8 +34,8 @@ On Linux with glibc 2.31 or newer (Ubuntu 20.04), take the file for x64 or arm64
 
 ```powershell
 . .\scripts\devenv.ps1
-python bench/code/run.py build           # bench/code/build/ksc-ks.exe
-.\bench\code\build\ksc-ks.exe run hello.ks
+python bench/code/run.py build           # bench/code/build/ksc.exe
+.\bench\code\build\ksc.exe run hello.ks
 ```
 
 `ksc doc start` says what to read first, `ksc doc <name>` shows a topic, a type or a method, and `ksc explain <code>` an error.

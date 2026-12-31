@@ -31,7 +31,7 @@ try {
     Write-Host "Ensuring ksc and bench workspace dependencies are built..."
     python (Join-Path $repoRoot "bench\code\run.py") build
     if ($LASTEXITCODE -ne 0) { throw "the build of ksc failed" }
-    $kscExe = Join-Path $repoRoot "bench\code\build\ksc-ks.exe"
+    $kscExe = Join-Path $repoRoot "bench\code\build\ksc.exe"
 
     cargo build --release --manifest-path (Join-Path $PSScriptRoot "Cargo.toml") --quiet
     if ($LASTEXITCODE -ne 0) { throw "cargo build bench workspace failed" }

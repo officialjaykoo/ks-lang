@@ -86,9 +86,9 @@ The packages and the variable are the same. On x86-64, `ksc build --target-cpu=a
 ## Building `ksc`
 
 ```bash
-python bench/code/run.py build            # bench/code/build/ksc-ks (python3 on Linux)
+python bench/code/run.py build            # bench/code/build/ksc (python3 on Linux)
 python bench/code/run.py itself           # it builds itself, twice: "the same"
-bench/code/build/ksc-ks version
+bench/code/build/ksc version
 ```
 
 The first time there is no KS compiler that could build it. Then `build` downloads the one of the release that `SEED` in `run.py` names and compares its sha256 with the one written there. That one builds the commits in `STEPS`, which `build` takes from git, and the last of them builds this folder. `KSC_SEED=/path/to/ksc` is another one in place of all that, for a machine without a network.

@@ -23,11 +23,11 @@ In the dev environment (`docs/SETUP.md`):
 
 | Command | What it does |
 |---|---|
-| `python bench/code/run.py build` | Makes `bench/code/build/ksc-ks[.exe]`. Needed after each change of `compiler/`, std, `docs/errors` or `docs/guide`: they are in the executable |
+| `python bench/code/run.py build` | Makes `bench/code/build/ksc[.exe]`. Needed after each change of `compiler/`, std, `docs/errors` or `docs/guide`: they are in the executable |
 | `python bench/code/run.py itself` | It builds itself, the result builds it again: the same bytes? |
 | `python bench/code/run.py programs` | 272 small programs do the same, built by it and by the one from before |
 | `python bench/code/run.py speed NAME` | The benchmarks, built by it and by the one from before |
-| `ksc-ks test compiler/NAME_test.ks` | The tests written in KS |
+| `ksc test compiler/NAME_test.ks` | The tests written in KS |
 
 The suite in `tests/`: `docs/TESTS.md`. `bench/mir/run.py` checks MIR and proofs.
 

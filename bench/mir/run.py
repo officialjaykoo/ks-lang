@@ -40,7 +40,7 @@ def run(args):
 
 
 def build_ks(name, main):
-    run([os.path.join(ROOT, 'bench', 'code', 'build', 'ksc-ks' + EXE), 'build', main, '-o', exe(name)])
+    run([os.path.join(ROOT, 'bench', 'code', 'build', 'ksc' + EXE), 'build', main, '-o', exe(name)])
 
 
 def read(path):

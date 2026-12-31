@@ -19,7 +19,7 @@ This suite is KS-Lang's use case: the language exists to win here. §1 to §5 ar
 - **Record.** Each run writes a CSV row: date, commit, problem, input size, ks/rust-best/rust-safe times (median), x-times Rust, plus compile times and stripped binary sizes. Kept in `bench/results/`.
 - **Cores.** The dev laptop is an i3-1315U with 2 P-cores and 4 E-cores. Runs with one thread are pinned to one P-core, those with more use all cores, and `-4tE` rows are pinned to the 4 E-cores. AC power, power plan "Best performance" (since 2026-12-20; before that "Balanced", so compare only ratios from the same run across that date).
 - **Never silent.** A report lists every benchmark with its ratio, and names each one below 1.0x and each regression of more than 3%.
-- **Which compiler.** `bench/run.ps1`, `bench/tasks/run.py` and `bench/http/run.ps1` build the KS programs with `bench/code/build/ksc-ks`. `python bench/code/run.py speed` compares the code of the KS compiler with that of the one before; its ratios say nothing about Rust programs. Until 2026-12-31 the first compiler, in Rust, built them, and "the Rust compiler" in a result below is that one.
+- **Which compiler.** `bench/run.ps1`, `bench/tasks/run.py` and `bench/http/run.ps1` build the KS programs with `bench/code/build/ksc`. `python bench/code/run.py speed` compares the code of the KS compiler with that of the one before; its ratios say nothing about Rust programs. Until 2026-12-31 the first compiler, in Rust, built them, and "the Rust compiler" in a result below is that one.
 
 A problem is a folder of `bench/` with `rust_safe/`, `rust_best/`, `ks/` and the expected output.
 
