@@ -250,9 +250,9 @@ fn __evented_accept(listener: TcpListener) -> Result[TcpStream, IoError] {
 /// `millis` is the limit, or 0.
 fn __evented_connect(addr: SocketAddr, millis: u32) -> Result[TcpStream, IoError] {
     if __cancels() { __evented_check()? }
-    let stream = TcpStream(socket: __net_socket(true)?, evented: true)
-    var raw: Array[u64, 2] = [addr.to_raw(), 0u64]
-    if unsafe { connect(stream.socket.wrapping_to_i32(), ptr_of(&raw).cast[u8](), 16u32) } != 0i32 {
+    let stream = TcpStream(socket: __net_socket(addr, true)?, evented: true)
+    var raw = addr.to_raw()
+    if unsafe { connect(stream.socket.wrapping_to_i32(), ptr_of(&raw).cast[u8](), addr.raw_len().wrapping_to_u32()) } != 0i32 {
         let code = __io_errno()
         // After a signal the system goes on with it too.
         if !__net_goes_on(code) && code != 4i32 {
@@ -291,10 +291,10 @@ fn __evented_send_to(socket: UdpSocket, data: Slice[u8], to: SocketAddr) -> Resu
     if __cancels() { __evented_check()? }
     if !socket.evented { __ready_join_late(socket.socket)? }
     let cell = __ready_cell(socket.socket)
-    var raw: Array[u64, 2] = [to.to_raw(), 0u64]
+    var raw = to.to_raw()
     loop {
         let seen = __atomic_load[usize](cell + 32usize, 1i32)
-        let n = unsafe { sendto(socket.socket.wrapping_to_i32(), data.as_ptr(), data.len(), __net_send_flags(true), ptr_of(&raw).cast[u8](), 16u32) }
+        let n = unsafe { sendto(socket.socket.wrapping_to_i32(), data.as_ptr(), data.len(), __net_send_flags(true), ptr_of(&raw).cast[u8](), to.raw_len().wrapping_to_u32()) }
         if n >= 0isize { return Ok(n.wrapping_to_usize()) }
         if !__ready_must_wait()? { continue }
         __ready_wait(cell, 16usize, seen, 0usize)?
@@ -305,13 +305,13 @@ fn __evented_receive_from(socket: UdpSocket, buf: SliceMut[u8]) -> Result[(usize
     if __cancels() { __evented_check()? }
     if !socket.evented { __ready_join_late(socket.socket)? }
     let cell = __ready_cell(socket.socket)
-    var raw: Array[u64, 2] = [0u64, 0u64]
+    var raw: Array[u64, 4] = [0u64, 0u64, 0u64, 0u64]
     var when = 0usize
     loop {
         let seen = __atomic_load[usize](cell + 24usize, 1i32)
-        var len = 16u32
+        var len = 32u32
         let n = unsafe { recvfrom(socket.socket.wrapping_to_i32(), buf.as_ptr(), buf.len(), __net_receive_flags(true), ptr_of(&raw).cast[u8](), ptr_of(&len)) }
-        if n >= 0isize { return Ok((n.wrapping_to_usize(), SocketAddr.from_raw(raw[0]))) }
+        if n >= 0isize { return Ok((n.wrapping_to_usize(), SocketAddr.from_raw(raw))) }
         if !__ready_must_wait()? { continue }
         if when == 0usize { when = __ready_deadline(socket.socket, socket.evented, cell, 48usize, __net_read_limit()) }
         __ready_wait(cell, 8usize, seen, when)?

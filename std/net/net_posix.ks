@@ -22,8 +22,10 @@ fn __net_check(status: i32) -> Result[(), IoError] {
     if status == 0i32 { Ok(()) } else { Err(__net_error()) }
 }
 
-fn __net_socket(evented: bool) -> Result[usize, IoError] {
-    let socket = __net_open(evented)
+fn __net_family(addr: SocketAddr) -> i32 { if addr.is_v6 { __net_family_v6().wrapping_to_i32() } else { 2i32 } }
+
+fn __net_socket(addr: SocketAddr, evented: bool) -> Result[usize, IoError] {
+    let socket = __net_open(__net_family(addr), evented)
     if socket < 0i32 { Err(__net_error()) } else { Ok(socket.wrapping_to_usize()) }
 }
 
@@ -69,12 +71,12 @@ fn __net_connected(socket: usize) -> Result[(), IoError] {
 }
 
 fn __net_listen_as(addr: SocketAddr, backlog: u32, evented: bool) -> Result[TcpListener, IoError] {
-    let listener = TcpListener(socket: __net_socket(evented)?, evented: evented)
+    let listener = TcpListener(socket: __net_socket(addr, evented)?, evented: evented)
     // Without it a server cannot start again for a minute. Two programs still cannot share a port.
     var on = 1u32
     __net_check(unsafe { setsockopt(listener.socket.wrapping_to_i32(), __net_level(), __net_reuse(), ptr_of(&on).cast[u8](), 4u32) })?
-    var raw: Array[u64, 2] = [addr.to_raw(), 0u64]
-    __net_check(unsafe { bind(listener.socket.wrapping_to_i32(), ptr_of(&raw).cast[u8](), 16u32) })?
+    var raw = addr.to_raw()
+    __net_check(unsafe { bind(listener.socket.wrapping_to_i32(), ptr_of(&raw).cast[u8](), addr.raw_len().wrapping_to_u32()) })?
     __net_check(unsafe { listen(listener.socket.wrapping_to_i32(), backlog.wrapping_to_i32()) })?
     Ok(listener)
 }
@@ -93,9 +95,9 @@ fn __net_accept(listener: TcpListener) -> Result[TcpStream, IoError] {
 }
 
 fn __net_connect(addr: SocketAddr) -> Result[TcpStream, IoError] {
-    let stream = TcpStream(socket: __net_socket(false)?, evented: false)
-    var raw: Array[u64, 2] = [addr.to_raw(), 0u64]
-    if unsafe { connect(stream.socket.wrapping_to_i32(), ptr_of(&raw).cast[u8](), 16u32) } != 0i32 {
+    let stream = TcpStream(socket: __net_socket(addr, false)?, evented: false)
+    var raw = addr.to_raw()
+    if unsafe { connect(stream.socket.wrapping_to_i32(), ptr_of(&raw).cast[u8](), addr.raw_len().wrapping_to_u32()) } != 0i32 {
         let code = __io_errno()
         if code != 4i32 {
             return Err(__net_error_of(code))
@@ -111,9 +113,9 @@ fn __net_connect(addr: SocketAddr) -> Result[TcpStream, IoError] {
 fn __net_connect_within(addr: SocketAddr, millis: u32) -> Result[TcpStream, IoError] {
     if millis == 0u32 { return __net_connect(addr) }
     // It does not block at first, so that the wait is one of `poll`.
-    let stream = TcpStream(socket: __net_socket(true)?, evented: false)
-    var raw: Array[u64, 2] = [addr.to_raw(), 0u64]
-    if unsafe { connect(stream.socket.wrapping_to_i32(), ptr_of(&raw).cast[u8](), 16u32) } != 0i32 {
+    let stream = TcpStream(socket: __net_socket(addr, true)?, evented: false)
+    var raw = addr.to_raw()
+    if unsafe { connect(stream.socket.wrapping_to_i32(), ptr_of(&raw).cast[u8](), addr.raw_len().wrapping_to_u32()) } != 0i32 {
         let code = __io_errno()
         if !__net_goes_on(code) && code != 4i32 { return Err(__net_error_of(code)) }
         if !__net_poll(stream.socket, 4usize, millis.wrapping_to_i32()) { return Err(IoError.TimedOut) }
@@ -178,10 +180,10 @@ fn __net_shutdown_write(stream: TcpStream) -> Result[(), IoError] {
 }
 
 fn __net_local_addr(listener: TcpListener) -> Result[SocketAddr, IoError] {
-    var raw: Array[u64, 2] = [0u64, 0u64]
-    var len = 16u32
+    var raw: Array[u64, 4] = [0u64, 0u64, 0u64, 0u64]
+    var len = 32u32
     __net_check(unsafe { getsockname(listener.socket.wrapping_to_i32(), ptr_of(&raw).cast[u8](), ptr_of(&len)) })?
-    Ok(SocketAddr.from_raw(raw[0]))
+    Ok(SocketAddr.from_raw(raw))
 }
 
 fn __net_close(socket: usize) -> Result[(), IoError] {
@@ -198,38 +200,38 @@ extern "C" fn freeaddrinfo(found: *u8)
 fn __net_bind(addr: SocketAddr) -> Result[UdpSocket, IoError] { __net_bind_as(addr, false) }
 
 fn __net_bind_as(addr: SocketAddr, evented: bool) -> Result[UdpSocket, IoError] {
-    let socket = __net_open_udp(evented)
+    let socket = __net_open_udp(__net_family(addr), evented)
     if socket < 0i32 { return Err(__net_error()) }
     let made = UdpSocket(socket: socket.wrapping_to_usize(), evented: evented)
-    var raw: Array[u64, 2] = [addr.to_raw(), 0u64]
-    __net_check(unsafe { bind(socket, ptr_of(&raw).cast[u8](), 16u32) })?
+    var raw = addr.to_raw()
+    __net_check(unsafe { bind(socket, ptr_of(&raw).cast[u8](), addr.raw_len().wrapping_to_u32()) })?
     Ok(made)
 }
 
 fn __net_send_to(socket: UdpSocket, data: Slice[u8], to: SocketAddr) -> Result[usize, IoError] {
-    var raw: Array[u64, 2] = [to.to_raw(), 0u64]
+    var raw = to.to_raw()
     loop {
-        let n = unsafe { sendto(socket.socket.wrapping_to_i32(), data.as_ptr(), data.len(), __net_send_flags(false), ptr_of(&raw).cast[u8](), 16u32) }
+        let n = unsafe { sendto(socket.socket.wrapping_to_i32(), data.as_ptr(), data.len(), __net_send_flags(false), ptr_of(&raw).cast[u8](), to.raw_len().wrapping_to_u32()) }
         if n >= 0isize { return Ok(n.wrapping_to_usize()) }
         __net_again(socket.socket, socket.evented, 4usize, 0i32)?
     }
 }
 
 fn __net_receive_from(socket: UdpSocket, buf: SliceMut[u8]) -> Result[(usize, SocketAddr), IoError] {
-    var raw: Array[u64, 2] = [0u64, 0u64]
+    var raw: Array[u64, 4] = [0u64, 0u64, 0u64, 0u64]
     loop {
-        var len = 16u32
+        var len = 32u32
         let n = unsafe { recvfrom(socket.socket.wrapping_to_i32(), buf.as_ptr(), buf.len(), 0i32, ptr_of(&raw).cast[u8](), ptr_of(&len)) }
-        if n >= 0isize { return Ok((n.wrapping_to_usize(), SocketAddr.from_raw(raw[0]))) }
+        if n >= 0isize { return Ok((n.wrapping_to_usize(), SocketAddr.from_raw(raw))) }
         __net_again(socket.socket, socket.evented, 1usize, __net_read_limit())?
     }
 }
 
 fn __net_name_of(socket: usize) -> Result[SocketAddr, IoError] {
-    var raw: Array[u64, 2] = [0u64, 0u64]
-    var len = 16u32
+    var raw: Array[u64, 4] = [0u64, 0u64, 0u64, 0u64]
+    var len = 32u32
     __net_check(unsafe { getsockname(socket.wrapping_to_i32(), ptr_of(&raw).cast[u8](), ptr_of(&len)) })?
-    Ok(SocketAddr.from_raw(raw[0]))
+    Ok(SocketAddr.from_raw(raw))
 }
 
 fn __net_set_receive_timeout(socket: UdpSocket, millis: u32) -> Result[(), IoError] {
@@ -238,8 +240,8 @@ fn __net_set_receive_timeout(socket: UdpSocket, millis: u32) -> Result[(), IoErr
 
 fn __net_resolve(host: Str, port: u16) -> Result[List[SocketAddr], IoError] {
     let name = __path_c(host)?
-    // An `addrinfo` that asks for IPv4 and TCP, so that each address comes once.
-    var hints: Array[u64, 6] = [2u64 << 32u64, 1u64 | (6u64 << 32u64), 0u64, 0u64, 0u64, 0u64]
+    // An `addrinfo` that asks for TCP, so that each address comes once.
+    var hints: Array[u64, 6] = [0u64, 1u64 | (6u64 << 32u64), 0u64, 0u64, 0u64, 0u64]
     var found = Ptr[u8].null()
     let code = unsafe { getaddrinfo(name.as_ptr(), Ptr[u8].null(), ptr_of(&hints).cast[u8](), ptr_of(&found)) }
     // `EAI_NONAME` and `EAI_NODATA`.
@@ -248,9 +250,8 @@ fn __net_resolve(host: Str, port: u16) -> Result[List[SocketAddr], IoError] {
     var all = List[SocketAddr].new()
     var at = found
     while !at.is_null() {
-        // Word 3 is the `sockaddr_in`, and 5 the next one.
-        let addr = SocketAddr.from_raw(__ptr_read[u64](Ptr[u64].from_addr(__word(at.addr() + 24usize)), 0usize))
-        all.push(SocketAddr(ip: addr.ip, port: port))
+        // Word 3 is the address, and 5 the next one. The order is that of the system (RFC 6724): first what it can most likely reach.
+        all.push(SocketAddr.__from_system(__word(at.addr() + 24usize)).__with_port(port))
         at = Ptr[u8].from_addr(__word(at.addr() + 40usize))
     }
     unsafe { freeaddrinfo(found) }

@@ -170,15 +170,16 @@ fn __evented_accept(listener: TcpListener) -> Result[TcpStream, IoError] {
     if !listener.evented {
         __iocp_join_late(listener.socket)
     }
-    let stream = TcpStream(socket: __net_socket()?, evented: true)
+    // The new socket has to be of the same kind.
+    let stream = TcpStream(socket: __net_socket(__net_name_of(listener.socket)?)?, evented: true)
     let call = __iocp_call(__sched_state() + 504usize, listener.socket, [0x11CF_CBAC_B536_7DF1u64, 0x92A1_485F_8000_CA95u64])?
     __iocp_join(stream.socket)?
     // Both addresses, which nobody reads, with 16 bytes more each.
-    var addrs: Array[u64, 8] = Array.filled(0u64)
+    var addrs: Array[u64, 12] = Array.filled(0u64)
     var op = __iocp_op(__task_current())
     var n = 0u32
     let at = ptr_of(&op).addr()
-    let ok = __call_c(call, listener.socket, stream.socket, ptr_of(&addrs).addr(), 0usize, 32usize, 32usize, ptr_of(&n).addr(), at)
+    let ok = __call_c(call, listener.socket, stream.socket, ptr_of(&addrs).addr(), 0usize, 48usize, 48usize, ptr_of(&n).addr(), at)
     let _ = __iocp_wait(listener.socket, at, if ok == 0i32 { 1i32 } else { 0i32 }, 0i32)?
     __iocp_update(stream.socket, 0x700Bi32, listener.socket)?
     Ok(stream)
@@ -187,16 +188,16 @@ fn __evented_accept(listener: TcpListener) -> Result[TcpStream, IoError] {
 /// `millis` is the limit, or 0.
 fn __evented_connect(addr: SocketAddr, millis: u32) -> Result[TcpStream, IoError] {
     if __cancels() { __evented_check()? }
-    let stream = TcpStream(socket: __net_socket()?, evented: true)
+    let stream = TcpStream(socket: __net_socket(addr)?, evented: true)
     let call = __iocp_call(__sched_state() + 512usize, stream.socket, [0x4660_DDF3_25A2_07B9u64, 0x3E06_748C_E576_E98Eu64])?
     __iocp_join(stream.socket)?
     // `ConnectEx` wants a socket with an address of its own: any.
-    var own: Array[u64, 2] = [2u64, 0u64]
-    __net_check(unsafe { bind(stream.socket, ptr_of(&own).cast[u8](), 16i32) })?
-    var raw: Array[u64, 2] = [addr.to_raw(), 0u64]
+    var own: Array[u64, 4] = [if addr.is_v6 { __net_family_v6() } else { 2u64 }, 0u64, 0u64, 0u64]
+    __net_check(unsafe { bind(stream.socket, ptr_of(&own).cast[u8](), addr.raw_len()) })?
+    var raw = addr.to_raw()
     var op = __iocp_op(__task_current())
     let at = ptr_of(&op).addr()
-    let ok = __call_c(call, stream.socket, ptr_of(&raw).addr(), 16usize, 0usize, 0usize, 0usize, at, 0usize)
+    let ok = __call_c(call, stream.socket, ptr_of(&raw).addr(), addr.raw_len().wrapping_to_usize(), 0usize, 0usize, 0usize, at, 0usize)
     if ok == 0i32 {
         let code = unsafe { WSAGetLastError() }
         if code != 997i32 { return Err(__net_error_of(code)) }
@@ -225,11 +226,11 @@ fn __evented_bind(addr: SocketAddr) -> Result[UdpSocket, IoError] {
 fn __evented_send_to(socket: UdpSocket, data: Slice[u8], to: SocketAddr) -> Result[usize, IoError] {
     if __cancels() { __evented_check()? }
     if !socket.evented { __iocp_join_late(socket.socket) }
-    var raw: Array[u64, 2] = [to.to_raw(), 0u64]
+    var raw = to.to_raw()
     var op = __iocp_op(__task_current())
     var part: Array[usize, 2] = [__net_len(data.len()).wrapping_to_usize(), data.as_ptr().addr()]
     let (at, null) = (ptr_of(&op).addr(), Ptr[u8].null())
-    let status = unsafe { WSASendTo(socket.socket, ptr_of(&part).cast[u8](), 1u32, Ptr[u32].null(), 0u32, ptr_of(&raw).cast[u8](), 16i32, __at(at), null) }
+    let status = unsafe { WSASendTo(socket.socket, ptr_of(&part).cast[u8](), 1u32, Ptr[u32].null(), 0u32, ptr_of(&raw).cast[u8](), to.raw_len(), __at(at), null) }
     __iocp_wait(socket.socket, at, status, 0x1005i32)
 }
 
@@ -237,16 +238,16 @@ fn __evented_receive_from(socket: UdpSocket, buf: SliceMut[u8]) -> Result[(usize
     if __cancels() { __evented_check()? }
     if !socket.evented { __iocp_join_late(socket.socket) }
     // The system writes the address and its length when the message comes.
-    var raw: Array[u64, 2] = [0u64, 0u64]
-    var len = 16i32
+    var raw: Array[u64, 4] = [0u64, 0u64, 0u64, 0u64]
+    var len = 32i32
     var op = __iocp_op(__task_current())
     var part: Array[usize, 2] = [__net_len(buf.len()).wrapping_to_usize(), buf.as_ptr().addr()]
     var flags = 0u32
     let (at, null) = (ptr_of(&op).addr(), Ptr[u8].null())
     let status = unsafe { WSARecvFrom(socket.socket, ptr_of(&part).cast[u8](), 1u32, Ptr[u32].null(), ptr_of(&flags), ptr_of(&raw).cast[u8](), ptr_of(&len), __at(at), null) }
     // A message that is longer than `buf`: at once, or as the result of the wait (`STATUS_BUFFER_OVERFLOW`).
-    if status != 0i32 && unsafe { WSAGetLastError() } == 10040i32 { return Ok((buf.len(), SocketAddr.from_raw(raw[0]))) }
+    if status != 0i32 && unsafe { WSAGetLastError() } == 10040i32 { return Ok((buf.len(), SocketAddr.from_raw(raw))) }
     let got = __iocp_wait(socket.socket, at, status, 0x1006i32)
-    if __word(at) & 0xFFFF_FFFFusize == 0x8000_0005usize { return Ok((buf.len(), SocketAddr.from_raw(raw[0]))) }
-    Ok((got?, SocketAddr.from_raw(raw[0])))
+    if __word(at) & 0xFFFF_FFFFusize == 0x8000_0005usize { return Ok((buf.len(), SocketAddr.from_raw(raw))) }
+    Ok((got?, SocketAddr.from_raw(raw)))
 }

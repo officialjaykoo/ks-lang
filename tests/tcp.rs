@@ -44,6 +44,64 @@ fn main() {
     assert_eq!(out, "ok\n");
 }
 
+/// IPv6: text, TCP and UDP with both kinds of `Io`.
+#[test]
+fn ipv6() {
+    let out = run_ks(
+        "ipv6",
+        r#"
+use std.net.SocketAddr
+use std.io.EventedIo
+use std.time.Duration
+
+fn talk[I: Io + Sync](io: I, addr: SocketAddr) {
+    let l = io.tcp_listen(addr, 8u32).unwrap()
+    let at = io.tcp_local_addr(l).unwrap()
+    task_group g {
+        g.start(fn() {
+            let c = io.tcp_accept(l).unwrap()
+            let _ = io.tcp_write(c, "hi".as_bytes()).unwrap()
+            let _ = io.tcp_close(move c)
+        })
+        let s = io.tcp_connect_within(at, Some(Duration.from_secs(3u64))).unwrap()
+        var buf = List[u8].filled(8, 0)
+        assert(io.tcp_read(s, buf.as_slice_mut()).unwrap() == 2)
+        let _ = io.tcp_close(move s)
+    }
+    let a = io.udp_bind(addr).unwrap()
+    let b = io.udp_bind(addr).unwrap()
+    let _ = io.udp_send(a, "abc".as_bytes(), io.udp_local_addr(b).unwrap()).unwrap()
+    var buf = List[u8].filled(8, 0)
+    let (n, from) = io.udp_receive(b, buf.as_slice_mut()).unwrap()
+    assert(n == 3 && from == io.udp_local_addr(a).unwrap())
+}
+
+fn main() {
+    let one = SocketAddr.v6([0, 0, 0, 0, 0, 0, 0, 1], 0)
+    assert(one.is_v6() && !SocketAddr.v4(1, 2, 3, 4, 5).is_v6() && one != SocketAddr.v4(0, 0, 0, 0, 0))
+    let cases = [("[::1]:80", "[::1]:80"), ("[::]:0", "[::]:0"), ("[2001:DB8:0:0:1:0:0:1]:443", "[2001:db8::1:0:0:1]:443"),
+                 ("[::ffff:1.2.3.4]:1", "[::ffff:102:304]:1"), ("[1:2:3:4:5:6:7:8]:9", "[1:2:3:4:5:6:7:8]:9"),
+                 ("[fe80::]:1", "[fe80::]:1"), ("[1:0:3:4:5:6:7:8]:1", "[1:0:3:4:5:6:7:8]:1")]
+    for (from, to) in cases[..] {
+        assert(f"{SocketAddr.try_parse(from).unwrap()}".to_string().as_str() == to)
+    }
+    let wrong = ["[::1]", "[::1]:", "::1:80", "[1::2::3]:1", "[1:2:3]:1", "[:1]:1", "[1:]:1", "[12345::]:1", "[1:2:3:4:5:6:7::8]:1",
+                 "[g::]:1", "[1:2:3:4:5:6:7:8:9]:1", "[]:1", "[::1.2.3]:1", "[::1]:65536"]
+    for s in wrong[..] { assert(SocketAddr.try_parse(s).is_none()) }
+    let io = BlockingIo.new()
+    // A machine without IPv6 cannot listen there.
+    if io.tcp_listen(one, 1u32).is_ok() {
+        talk(io, one)
+        talk(EventedIo.new(), one)
+    }
+    talk(EventedIo.new(), SocketAddr.v4(127, 0, 0, 1, 0))
+    io.println("ok")
+}
+"#,
+    );
+    assert_eq!(out, "ok\n");
+}
+
 /// The program's own `accept`, `send` and `recv` stay apart from the functions of the system library.
 #[test]
 fn echo_over_loopback() {

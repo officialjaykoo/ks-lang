@@ -748,7 +748,9 @@ fn test_udp_tasks() {
 fn test_names() {
     let io = BlockingIo.new()
     let found = io.resolve_host("localhost", 80).unwrap()
-    assert(found.len() == 1 && found[checked 0] == SocketAddr.v4(127, 0, 0, 1, 80))
+    // An IPv6 one too, if the system has it.
+    assert(found.len() <= 2 && found.contains(SocketAddr.v4(127, 0, 0, 1, 80)))
+    assert(found.iter().all(fn(a) => a.port() == 80 && (!a.is_v6() || a == SocketAddr.v6([0, 0, 0, 0, 0, 0, 0, 1], 80))))
     assert(io.resolve_host("no-such-name.invalid", 80).is_err())
 }
 "##);

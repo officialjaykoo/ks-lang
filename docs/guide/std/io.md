@@ -49,7 +49,7 @@ trait Io  // the methods of `io`: stdin, stdout, files, other programs, time, th
     utc_now(self) -> DateTime  // the date and time in UTC; to measure, use `now`
     random_seed(self) -> u64  // another one each time, for `Random.new`
     fill_random(self, buf: SliceMut[u8])  // random bytes that nobody can guess, for keys
-    resolve_host(self, host: Str, port: u16) -> Result[List[SocketAddr], IoError]  // [A] the IPv4 addresses of a name, each with `port`; `NotFound`
+    resolve_host(self, host: Str, port: u16) -> Result[List[SocketAddr], IoError]  // [A] the IPv4 and IPv6 addresses of a name, each with `port`, the best one first; it may not answer, so try the next one; `NotFound`
     udp_bind(self, addr: SocketAddr) -> Result[UdpSocket, IoError]  // a socket for messages; port 0 lets the system choose
     udp_local_addr(self, socket: UdpSocket) -> Result[SocketAddr, IoError]  // its address, with the port chosen for port 0
     udp_send(self, socket: UdpSocket, data: Slice[u8], to: SocketAddr) -> Result[usize, IoError]  // sends one message, which can get lost
@@ -122,8 +122,10 @@ Instant  // a point in time, from `io.now()`
     since(self, earlier: Instant) -> Duration  // the time between the two; 0 if `earlier` is later
 SocketAddr  // an address for TCP
     v4(a: u8, b: u8, c: u8, d: u8, port: u16) -> SocketAddr  // an IPv4 address
-    try_parse(s: Str) -> Option[SocketAddr]  // from "127.0.0.1:8080"; no host names
+    v6(groups: Array[u16, 8], port: u16) -> SocketAddr  // an IPv6 address: `v6([0, 0, 0, 0, 0, 0, 0, 1], 80)` is `[::1]:80`
+    try_parse(s: Str) -> Option[SocketAddr]  // from "127.0.0.1:8080" or "[::1]:8080"; no host names
     port(self) -> u16  // its port
+    is_v6(self) -> bool  // an IPv6 address
     is Eq, Show
 TcpListener  // from `tcp_listen`
 UdpSocket  // from `udp_bind`

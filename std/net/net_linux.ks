@@ -26,13 +26,16 @@ fn __net_would_wait(code: i32) -> bool { code == 11i32 }
 /// `EINPROGRESS`: the system goes on with a `connect`.
 fn __net_goes_on(code: i32) -> bool { code == 115i32 }
 
+/// `AF_INET6`.
+fn __net_family_v6() -> u64 { 10u64 }
+
 /// `SOCK_CLOEXEC`, and `SOCK_NONBLOCK` for `evented`.
 fn __net_kind(evented: bool) -> i32 { if evented { 0x80800i32 } else { 0x80000i32 } }
 
 /// A new socket. Child processes do not inherit it.
-fn __net_open(evented: bool) -> i32 { unsafe { socket(2i32, 1i32 + __net_kind(evented), 6i32) } }
+fn __net_open(family: i32, evented: bool) -> i32 { unsafe { socket(family, 1i32 + __net_kind(evented), 6i32) } }
 
-fn __net_open_udp(evented: bool) -> i32 { unsafe { socket(2i32, 2i32 + __net_kind(evented), 17i32) } }
+fn __net_open_udp(family: i32, evented: bool) -> i32 { unsafe { socket(family, 2i32 + __net_kind(evented), 17i32) } }
 
 fn __net_take(listener: usize, evented: bool) -> i32 {
     unsafe { accept4(listener.wrapping_to_i32(), Ptr[u8].null(), Ptr[u32].null(), __net_kind(evented)) }
