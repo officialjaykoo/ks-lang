@@ -13,20 +13,20 @@ fn main() {
 }
 ```
 
-**Status (2026-12-31):** the language is complete for what was planned so far and frozen. The compiler is written in KS and builds itself. It runs on Windows and Linux on x86-64, and on Linux on ARM. What comes next: [docs/HANDOFF.md](docs/HANDOFF.md).
+**Status (2027-01-01):** the language is complete for what was planned so far and frozen. The compiler is written in KS and builds itself. It runs on Windows and Linux on x86-64, and on Linux on ARM. What comes next: [docs/HANDOFF.md](docs/HANDOFF.md).
 
 **Speed:** in the last full run (2026-12-26, Windows, one laptop), the geometric mean of the 17 problems was 1.33x safe Rust on one thread and 1.18x on six. Four of the problems are slower than Rust on six threads. All numbers, also against the fastest known Rust programs: [docs/BENCH.md](docs/BENCH.md).
 
 ## Install
 
-On Windows 10 or newer, unpack [ks-lang-0.0.2-windows-x64.zip](https://github.com/officialjaykoo/ks-lang/releases/tag/v0.0.2) and put its folder on `PATH`. Nothing else is needed:
+On Windows 10 or newer, unpack [ks-lang-0.0.3-windows-x64.zip](https://github.com/officialjaykoo/ks-lang/releases/tag/v0.0.3) and put its folder on `PATH`. Nothing else is needed:
 
 ```
 ksc run hello.ks
 ksc build hello.ks
 ```
 
-On Linux with glibc 2.31 or newer (Ubuntu 20.04), take the file for x64 or arm64 from [the same page](https://github.com/officialjaykoo/ks-lang/releases/tag/v0.0.2). It needs a C compiler to link programs: `sudo apt install gcc libc6-dev`.
+On Linux with glibc 2.31 or newer (Ubuntu 20.04), take the file for x64 or arm64 from [the page of 0.0.2](https://github.com/officialjaykoo/ks-lang/releases/tag/v0.0.2). It needs a C compiler to link programs: `sudo apt install gcc libc6-dev`.
 
 ## Build it yourself
 

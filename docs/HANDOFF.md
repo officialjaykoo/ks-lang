@@ -2,7 +2,7 @@
 
 The one page about where KS-Lang stands. It is overwritten when that changes and does not grow: what was done, and why, is in the messages of the commits.
 
-Status: 2026-12-31.
+Status: 2027-01-01.
 
 ## What there is
 
@@ -28,7 +28,7 @@ x-times Rust-safe if nothing else is said. Causes and what was ruled out: `docs/
 
 ## What comes next
 
-**Release 0.0.2** is out for Windows, Linux x64 and Linux ARM64 (2026-12-31). The files for Linux are from commit `fb143bf`, which is later than the tag: std for Linux came after it. `release.yml` makes and tests them.
+**Release 0.0.3** is out for Windows x64 only (2027-01-01). The Linux files (x64 and ARM64) are still those of **0.0.2** (from commit `fb143bf`, built and tested by `release.yml`).
 
 **macOS** is put off (J, 2026-12-30). The code for it is on the branch `macos-ci`, and no program of KS has run on a Mac yet.
 
@@ -68,10 +68,11 @@ Possible later additions, no questions: a `Task[()]` for `let t = g.start(..)` o
 - `BlockingIo` cannot interrupt a network call that has begun: a canceled task goes on until the other side answers.
 - In a program that cancels, a thread that waits for a task with `BlockingIo` does not help with other tasks of the group. That can be slower than without a cancel; not measured.
 - A body that waits for its tasks one after the other sees an error only when it gets to that task. `g.wait_next(io)` is planned for that.
-- The prover knows nothing of the results of `find`, `trim` and `char_indices` of a text. Nor does it follow an `i64` in a tuple.
+- The prover knows nothing of the results of `trim` and `char_indices` of a text. Nor does it follow an `i64` in a tuple.
 - On Linux, a program that `io.run` starts does not get a variable that code in C has added with `setenv`. Changed and removed ones are right.
 
 **The compiler and its tools**
 - With `clang` as the linker on Windows, `-L` cannot name a folder with characters outside of the code page of the system.
 - On Windows a `ksc` that `run.py` made loads DLLs of MSYS2, so run it inside `scripts/devenv.*`.
+- `channel[Slice[i64]](4)` gives "this compiler cannot check `main` yet" instead of E0024.
 - At 6 threads the ratios of `graph-bfs`, `mandelbrot`, `arc-contention` and `struct-buffers` spread by 6 to 21%, so 10 runs cannot decide a gate of 3% there.

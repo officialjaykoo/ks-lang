@@ -100,7 +100,7 @@ How to run the tests: `docs/TESTS.md`.
 ```bash
 python bench/code/run.py build            # first, in the dev environment
 python scripts/release.py                 # target/release-files/ks-lang-VERSION-SYSTEM.zip or .tar.gz
-python scripts/release_test.py target/release-files/ks-lang-0.0.2-windows-x64.zip
+python scripts/release_test.py target/release-files/ks-lang-0.0.3-windows-x64.zip
 ```
 
 `.github/workflows/release.yml` does it for Linux on both kinds of CPU, and for Windows if asked to, and tests the archives on machines without LLVM. It is started by hand and publishes nothing. On Linux it builds on Ubuntu 20.04 (glibc 2.31), because a program needs at least the glibc of the system that built it.
