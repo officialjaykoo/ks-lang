@@ -103,11 +103,14 @@ fn __net_connect_within(addr: SocketAddr, millis: u32) -> Result[TcpStream, IoEr
         let n = unsafe { select(0i32, Ptr[u8].null(), ptr_of(&writes).cast[u8](), ptr_of(&errors).cast[u8](), ptr_of(&time).cast[i32]()) }
         if n < 0i32 { return Err(__net_error()) }
         if n == 0i32 { return Err(IoError.TimedOut) }
-        // `SO_ERROR`.
-        var why = 0i32
-        var len = 4i32
-        __net_check(unsafe { getsockopt(stream.socket, 0xFFFFi32, 0x1007i32, ptr_of(&why).cast[u8](), ptr_of(&len)) })?
-        if why != 0i32 { return Err(__net_error_of(why)) }
+        // `select` leaves the sockets that something happened to. `SO_ERROR` only says why there is no connection: with one it often
+        // took a tick of the clock of Windows, 15 ms.
+        if errors[0] != 0usize {
+            var why = 0i32
+            var len = 4i32
+            __net_check(unsafe { getsockopt(stream.socket, 0xFFFFi32, 0x1007i32, ptr_of(&why).cast[u8](), ptr_of(&len)) })?
+            return Err(__net_error_of(why))
+        }
     }
     on = 0u32
     __net_check(unsafe { ioctlsocket(stream.socket, 0x8004_667Eu32, ptr_of(&on)) })?

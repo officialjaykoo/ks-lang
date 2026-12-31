@@ -247,7 +247,7 @@ fn main() {
     assert_eq!(out, format!("{one}{one}"));
 }
 
-/// 192.0.2.1 is reserved for examples: nobody answers there. The number of open handles is what the system says of this program.
+/// 192.0.2.1 is reserved for examples: nobody answers there.
 #[test]
 fn connecting_has_a_limit() {
     let out = run_ks(
@@ -264,7 +264,7 @@ fn all[I: Io + Sync](io: I, out: BlockingIo) {
         _ => out.println("no limit"),
     }
     let gone = io.now().since(start).as_millis()
-    assert(gone >= 99 && gone < 2000)
+    if gone < 99 || gone >= 2000 { out.println(f"after {gone} ms") }
     match io.tcp_connect_within(nobody, Some(Duration.from_secs(0))) {
         Err(IoError.TimedOut) => out.println("over"),
         _ => out.println("no limit"),
