@@ -96,8 +96,6 @@ pub type Promises {
     // The method `next` of the trait `Iter`, and bounds by implementing type name.
     iter_next: u32,
     next_bounds: Map[u32, (Bound, u32)],
-    // Rows of std iterator types whose virtual length tracks the underlying container length.
-    pub iter_types: List[RowId],
 }
 
 // Whether the list may get longer or shorter by this, and whether it is longer.
@@ -108,27 +106,16 @@ pub fn resizes(effect: Effect) -> (bool, bool) {
 
 impl Promises {
     pub fn empty() -> Promises {
-        Promises(all: Map.new(), clone: NONE, iter_next: NONE, next_bounds: Map.new(), iter_types: List.new())
-    }
-
-    pub fn is_iter_type(self, row: RowId) -> bool {
-        self.iter_types.contains(row)
+        Promises(all: Map.new(), clone: NONE, iter_next: NONE, next_bounds: Map.new())
     }
 
     // All of std: one for all programs would do, but the numbers of the rows are those of the program.
     pub fn of(p: Program, s: Sources, all: Names) -> Promises {
-        var made = Promises(all: Map.new(), clone: NONE, iter_next: NONE, next_bounds: Map.new(), iter_types: List.new())
+        var made = Promises(all: Map.new(), clone: NONE, iter_next: NONE, next_bounds: Map.new())
         let of_clone = p.checked_program.heads.decls.std_item(names.CLONE)
         let of_iter = p.checked_program.heads.decls.std_item(names.ITER_TRAIT)
         for (id, row) in p.checked_program.heads.decls.rows.iter().enumerate() {
             if p.checked_program.heads.decls.module(row) != decls.STD { continue }
-            if row.kind == NodeKind.Type {
-                let tname = all.name(row.name)
-                if tname == "SliceIter" || tname == "SliceMutIter" || tname == "EnumerateAdapter" || tname == "TableIds" {
-                    made.iter_types.push(RowId(n: id.wrapping_to_u32()))
-                }
-                continue
-            }
             if row.kind != NodeKind.Fn || row.owner == NO_ROW { continue }
             if row.owner == of_clone && all.name(row.name) == "clone" { made.clone = id.wrapping_to_u32() }
             if row.owner == of_iter && all.name(row.name) == "next" { made.iter_next = id.wrapping_to_u32() }
