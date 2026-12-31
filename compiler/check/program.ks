@@ -87,6 +87,13 @@ fn check_bodies(inout old: Checked, changed: Slice[RowId], s: Sources) -> bool {
     is_right
 }
 
+// Checks std itself: a program that uses every function of it. See `std_bodies.ks`.
+pub fn check_std(s: Sources, all: Names) -> Checked {
+    var h = Heads.new(decls.enter(s.std, s.program))
+    h.wants_std = true
+    run(move h, s, all, None)
+}
+
 fn check_body(inout h: Heads, s: Sources, row: RowId) -> bool {
     let number = h.code.numbers[checked row].to_usize()
     h.closures.forget(row)

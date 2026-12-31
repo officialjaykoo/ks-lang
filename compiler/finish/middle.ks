@@ -24,6 +24,7 @@ use base.errors.Report
 use base.errors.Span
 use base.names.Names
 use check.BodyState
+use check.decls.IN_STD
 use check.decls.STD
 use check.heads.Sources
 use check.hir.Body
@@ -450,7 +451,7 @@ impl Middle {
             let text = f"the MIR of {name} is wrong: {of.1}".to_string()
             return List.filled(1, (if module == STD { 0usize } else { module.place() }, Report.hinted(Code.E0006, text.as_str(), "this is a mistake of the compiler, not of the program", span)))
         }
-        let found = if self.keeps_meant { unproven.reports_of(self.missing, fn(of) => of.what == What.Requires && of.module < unproven.IN_STD) } else { unproven.reports(self.missing) }
+        let found = if self.keeps_meant { unproven.reports_of(self.missing, fn(of) => of.what == What.Requires && of.module < IN_STD) } else { unproven.reports(self.missing) }
         // Only then: a function without its checks is not looked at further.
         if found.is_empty() { waits.find(p, s, all, self.made, self.summaries) } else { found }
     }

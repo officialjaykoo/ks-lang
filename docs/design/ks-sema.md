@@ -12,7 +12,7 @@ From the trees of `parse/` to typed code for MIR, with all errors but those of t
 | `impls.ks`, `coherence.ks`, `signatures.ks`, `bounds.ks`, `arg_bounds.ks`, `lookup.ks` | Which impls there are, methods against their trait, bounds, which method a call means |
 | `mod.ks`, `exprs.ks`, `stmts.ks`, `calls.ks`, `methods.ks`, `operators.ks`, `places.ks`, `casts.ks`, `loops.ks`, `matches.ks`, `requires.ks` | Bodies |
 | `mistakes.ks`, `similar.ks`, `hints.ks` | What is right but surely not meant (E0049 to E0056), what a misspelled name was meant to be, hints for faster code |
-| `instances.ks`, `by_bounds.ks`, `same.ks`, `raw.ks`, `inside.ks` | Generic bodies, their instances (E0064), bodies of std |
+| `instances.ks`, `std_bodies.ks`, `by_bounds.ks`, `same.ks`, `raw.ks`, `inside.ks` | Generic bodies, their instances (E0064), bodies of std, and all of these for a test |
 | `closures.ks`, `callables.ks`, `iters.ks`, `formats.ks`, `derived.ks` | Closures and function values, adapters, f-strings, derives |
 | `early.ks`, `machine.ks`, `numbers.ks`, `values.ks` | Code at compile time, constants, `comptime` parameters |
 | `access.ks`, `views.ks`, `moves.ks`, `loans.ks`, `loan_calls.ks`, `reach.ks`, `regions.ks` | Moves, loans, regions (below) |

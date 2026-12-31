@@ -294,7 +294,7 @@ impl Heads {
             let row = self.decls.rows[checked e.row]
             let made = self.report(e, s, all)
             if (i + self.first_by_bounds) % count >= self.first_by_bounds && !self.decls.broken.is_empty() && self.says_broken(all, made.message.as_str()) { continue }
-            let module = self.decls.module(row).place()
+            let module = self.decls.shown_in(e.row)
             if made.code == Code.E0003 && row.kind != NodeKind.Fn { let _ = outside.insert(module.to_u64() << 32u64 | made.span.start.to_u64()) }
             reports.push((module, self.with_bounds_of(move made, e, s, all)))
         }
@@ -329,6 +329,9 @@ impl Heads {
         let is_of_trait = row.owner != NO_ROW && self.decls.rows[checked row.owner].kind == NodeKind.Trait
         (!is_of_trait || e.from != NONE) && !is_size(e.kind) && self.is_by_bounds(s, e.row)
     }
+
+    // Whether a type has itself in it with ever larger arguments.
+    pub fn has_endless(self) -> bool { self.errors.iter().any(fn(e) => e.kind == ErrorKind.Endless) }
 
     // Where a node is, or all of a row. An impl or trait goes on to its `}`, behind the members.
     pub fn span(self, s: Sources, row: RowId, id: u32, all: Names) -> Span {

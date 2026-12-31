@@ -116,7 +116,7 @@ pub fn push_reports(inout of_bodies: Bodies, of_impls: Coherence, h: Heads, s: S
                 if seen.contains(name) { continue }
                 seen.push(name)
             }
-            reports.push((h.decls.module(h.decls.rows[checked row]).place(), made))
+            reports.push((h.decls.shown_in(row), made))
         }
         from = end
     }

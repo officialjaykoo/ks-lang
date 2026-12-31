@@ -11,6 +11,7 @@ use check.heads.Heads
 use check.heads.Sources
 use check.hir
 use check.hir.Op
+use check.loops
 use check.mistakes.BodyError
 use check.mistakes.Wrong
 use check.types
@@ -116,16 +117,53 @@ impl Checker {
                     wrong.kind = Wrong.SpawnInner
                     return Err(self.fail(wrong))
                 }
+                let item = h.pool.item(local.ty)
+                // A task may cancel the group that it is in, which lives until all of them have ended, and nothing else.
+                if is_shared && !is_thread && item.kind == Kind.Declared && h.lang(s, item.row()).0 == names.TASK_GROUP && self.only_cancels(&h, made, first + i.wrapping_to_u32()) { continue }
                 wrong.kind = Wrong.SpawnCaptures
                 // The check of loans only lets constants through.
                 if is_thread && local.ty == types.STR { continue }
-                let item = h.pool.item(local.ty)
                 let is_slice = !is_thread && item.kind == Kind.Slice
                 let has = bounds.implements(&h, s, h.decls.std_item(if is_shared || is_slice { names.SYNC } else { names.SENDABLE }), if is_slice { item.a } else { local.ty })?
                 if !has { return Err(self.fail(wrong)) }
             }
         }
         Ok(())
+    }
+
+    // Whether nothing but `cancel_all` is called on the group in `local`, a variable of the closure `made`, also in the closures inside.
+    fn only_cancels(self, inout h: Heads, made: u32, local: u32) -> bool {
+        let row = h.decls.std_item(names.TASK_GROUP)
+        let cancel = loops.std_method(h, row.n, names.CANCEL_ALL)
+        var groups = List[u32].new()
+        groups.push(local)
+        // A closure stands behind its body, so the inner ones are met first from the end.
+        for back in 0..made + 1 {
+            let node = self.body.node(made - back)
+            if node.op != Op.Closure { continue }
+            let first = self.body.number(node.b)
+            for (k, from) in self.body.list(node.b + 2).iter().enumerate() {
+                let of = self.body.node(from)
+                if of.op == Op.Local && groups.contains(of.a) { groups.push(first + k.wrapping_to_u32()) }
+            }
+        }
+        var (used, allowed) = (0usize, 0usize)
+        for i in 0..made + 1 {
+            let node = self.body.node(i)
+            if node.op == Op.Local && groups.contains(node.a) { used += 1 }
+            if node.op == Op.Closure {
+                for from in self.body.list(node.b + 2) {
+                    let of = self.body.node(from)
+                    if of.op == Op.Local && groups.contains(of.a) { allowed += 1 }
+                }
+            }
+            if node.op != Op.Call || h.pool.item(node.a).row() != cancel { continue }
+            for arg in self.body.list(node.b) {
+                let of = self.body.node(arg)
+                if of.op == Op.Local && groups.contains(of.a) { allowed += 1 }
+            }
+        }
+        used == allowed
     }
 
     // Whether the variable in `from` is one of a block in which the scope `on` is known, so that it dies before the scope ends.

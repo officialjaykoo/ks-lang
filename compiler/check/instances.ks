@@ -340,7 +340,7 @@ pub fn make(inout c: Checker, inout h: Heads, s: Sources, item: u32, row: RowId,
     } else {
         // Without a view, all errors were found in the generic body. If that is wrong and takes a function, they are about that of the
         // first use. What a line can print is known only here.
-        let is_shown = shows_first || shows_use || gets_columns || (!is_std && generic != NONE && (has_view(&h, s, item) || h.body(generic).asked.iter().any(fn(asked) => asked.what == Question.Prints || asked.what == Question.Owns)))
+        let is_shown = (is_std && h.wants_std) || shows_first || shows_use || gets_columns || (!is_std && generic != NONE && (has_view(&h, s, item) || h.body(generic).asked.iter().any(fn(asked) => asked.what == Question.Prints || asked.what == Question.Owns)))
         c.again(&h, s, row, by, is_shown, false)
     }
     if shows_use && made.is_none() && !c.is_open { let _ = h.code.instances.shown.insert(row.n) }

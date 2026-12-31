@@ -796,6 +796,30 @@ fn f() -> i64 { make(1).cb(true) }
     );
 }
 
+/// Std passes the function on to others, which a closure that owns something could not do.
+#[test]
+fn std_gets_a_closure_that_owns_something() {
+    check_cases(
+        "",
+        r##"
+=== sorts | 1 3,3 1
+fn main() {
+    let io = BlockingIo.new()
+    let mark = "abc".to_string()
+    var xs = List[i64].new()
+    xs.push(3)
+    xs.push(1)
+    xs.sort_by(fn[move mark](a, b) => a < b && mark.byte_len() > 0)
+    io.println(f"{xs[checked 0]} {xs[checked 1]}")
+    let sign = -1
+    let key: Box[fn(i64) -> i64] = Box.new(fn[move sign](a: i64) -> i64 => a * sign)
+    xs.sort_by_key(key)
+    io.println(f"{xs[checked 0]} {xs[checked 1]}")
+}
+"##,
+    );
+}
+
 /// The types of the fields of a type with its own `Drop` came too late for a table, which stopped the compiler instead of these errors.
 #[test]
 fn errors_next_to_a_channel_that_nobody_made() {

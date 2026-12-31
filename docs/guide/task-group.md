@@ -100,6 +100,7 @@ fn main() {
 }
 ```
 
+- A task can call `g.cancel_all()` for its own group, or one around it: the first one with a result stops the others. It is canceled too. Nothing else can be done there with a group (E0033).
 - Waits inside `cancel_shield { ... }` go on as if nothing were canceled. A `defer` or `errdefer` that uses an `Io` is shielded by itself.
 - Long work without a wait calls `io.check_canceled()?` now and then.
 - What takes no `io` is not canceled: `recv()`, `send(v)`, `join()`, locks. `t.wait(io)` waits to the end, but cancels the task it waits for if its own is canceled.

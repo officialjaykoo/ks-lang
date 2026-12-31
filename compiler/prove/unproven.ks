@@ -16,6 +16,7 @@ use base.ids.NO_ROW
 use base.ids.RowId
 use base.names.Names
 use check.decls
+use check.decls.IN_STD
 use check.decls.STD
 use check.exprs
 use check.heads.Sources
@@ -55,9 +56,6 @@ use prove.state.MAX_FACTS
 use prove.terms
 use prove.terms.Fact
 use prove.used
-
-// Behind this, `Missing.module` is a file of std.
-pub comptime let IN_STD: usize = 0xF000_0000
 
 // An expression that is longer than this many steps is cut off.
 comptime let MAX_DEPTH: u32 = 6

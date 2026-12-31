@@ -39,7 +39,7 @@ use mir.program.Program
 use parse.loader
 use parse.std_files
 use parse.tree.NONE
-use prove.unproven.IN_STD
+use check.decls.IN_STD
 use prove.unproven.What
 use std.time.Duration
 
@@ -108,6 +108,11 @@ fn check_with[S: System + Sync](os: S, io: BlockingIo, o: Options, changed: Map[
     var checked_program = program.check_program(s, all)
     var found = if o.shows_hints && checked_program.reports.is_empty() { hints.find(checked_program.heads, checked_program.bodies, s, all) } else { List[Hint].new() }
     let checked_at = io.now()
+    // All that comes looks at every type of the program, and such a type leads to ever larger ones.
+    if checked_program.heads.has_endless() {
+        for of in checked_program.reports { errors.push(shown(os, o, s, of.0, of.1)) }
+        return None
+    }
     hidden.add(&checked_program.heads, &checked_program.bodies, s)
     var p = Program.of(move checked_program, s)
     let instances = io.now()

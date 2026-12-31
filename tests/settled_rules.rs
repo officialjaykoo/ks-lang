@@ -214,6 +214,9 @@ fn main() {}
 === variant | E0061 & Box
 enum B { X(i64, B), Y }
 fn main() { let b = B.Y }
+=== larger_behind_a_pointer | E0061 & larger type arguments
+type A[T] { p: *A[List[T]] }
+fn f(a: A[i64]) {}
 === tuple | E0061
 type A { a: (i64, A) }
 fn main() {}

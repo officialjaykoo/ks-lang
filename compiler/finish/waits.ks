@@ -35,7 +35,7 @@ use mir.summaries
 use mir.summaries.Summaries
 use parse.tree.NodeKind
 use parse.tree.NONE
-use prove.unproven.IN_STD
+use check.decls.IN_STD
 
 // How a call or the like leads to what another unit does.
 @derive(Copy, Eq)
@@ -43,6 +43,8 @@ enum Way {
     Direct,
     // A task or thread of its own.
     Started,
+    // One of the closures in a box that this type of box can have.
+    Boxed,
     // Something in between needs the result at once.
     View, Shared, Address, Loop, Join,
 }
@@ -64,6 +66,8 @@ type End {
 }
 
 type Finder {
+    // The closures that some box gets: the type of the box, and the unit that runs it.
+    in_boxes: List[(u32, u32)],
     edges: List[Edge],
     ends: List[End],
     // By unit, where its own end in these two.
@@ -89,7 +93,8 @@ pub fn find(p: Program, s: Sources, all: Names, made: Made, sums: Summaries) -> 
     var waits_somewhere = false
     for unit in 0..count { waits_somewhere = waits_somewhere || sums.does(unit, NONE, summaries.WAITS) }
     if !waits_somewhere { return found }
-    var f = Finder(edges: List.new(), ends: List.new(), edge_ends: List.new(), end_ends: List.new(), blocks: List[bool].filled(made.units.len(), false), boxed: List.new())
+    var f = Finder(in_boxes: List.new(), edges: List.new(), ends: List.new(), edge_ends: List.new(), end_ends: List.new(), blocks: List[bool].filled(made.units.len(), false), boxed: List.new())
+    for unit in 0..count { f.boxes_of(p, made.lists(unit.to_usize()), made.units[checked unit.to_usize()], sums) }
     for unit in 0..count { f.unit(p, made.lists(unit.to_usize()), made.units, sums, unit) }
     f.follow_blocks(p, made, sums)
     f.wrong_ways(p, s, all, made, sums, &found)
@@ -165,6 +170,15 @@ impl Finder {
         if p.has(ty, known.DROPS) { self.ends.push(End(ins: ins, ty: ty, task: task)) }
     }
 
+    fn boxes_of(inout self, p: Program, m: Lists, u: Unit, sums: Summaries) {
+        for i in 0..u.ins.count {
+            let ins = m.instruction(u, i)
+            if ins.op != Op.Box || ins.a == NONE { continue }
+            let of = (m.ty(u, m.place(u, ins.a).ty), sums.unit_of(closure_in(m, u, ins)))
+            if of.1 != NONE && !self.in_boxes.contains(of) { self.in_boxes.push(of) }
+        }
+    }
+
     fn unit(inout self, p: Program, m: Lists, units: List[Unit], sums: Summaries, unit: u32) {
         let u = units[checked unit.to_usize()]
         for i in 0..u.ins.count {
@@ -176,6 +190,14 @@ impl Finder {
                 Op.CallBuiltin => {
                     if ins.b == names.THREAD_BLOCKS { self.blocks.set(checked unit.to_usize(), true) }
                     if summaries.effect_of(p, ins.b) == Effect.Drops { self.ends(p, i, m.ty(u, m.number(u, ins.c + 1)), NONE) }
+                }
+                Op.CallBoxed => {
+                    // Which closure is in it is known only when the program runs. One that is `Sync` can be in a box that does not say so.
+                    let ty = m.ty(u, if form.kind_of(ins.b) == form.CONST { m.constant(u, form.number_of(ins.b)).ty } else { m.place(u, form.number_of(ins.b)).ty })
+                    for k in 0..self.in_boxes.len() {
+                        let of = self.in_boxes[checked k]
+                        if takes_same(p, of.0, ty) { self.edge(i, of.1, Way.Boxed) }
+                    }
                 }
                 Op.Inside => {
                     let item = p.checked_program.heads.pool.item(m.ty(u, m.place(u, form.number_of(ins.b)).ty))
@@ -254,6 +276,7 @@ impl Finder {
                 let what = match of.way {
                     Way.Direct => "",
                     Way.Started => "",
+                    Way.Boxed => "",
                     Way.View => "the closure of `with_mut` or `with_ref`",
                     Way.Shared => "a closure that gets the value of an `Rc` or `Arc`",
                     Way.Address => "a closure that gets the value at an address",
@@ -314,7 +337,7 @@ impl Finder {
             if !sums.does(i.wrapping_to_u32(), NONE, summaries.WAITS) || u.body == NONE { continue }
             for of in self.edges_of(i.wrapping_to_u32()) {
                 if of.way == Way.Started || !self.blocks[checked of.to.to_usize()] || sums.does(of.to, NONE, summaries.WAITS) { continue }
-                let name = quoted(name_of(p, all, made.units[checked of.to.to_usize()].item), "this call")
+                let name = if of.way == Way.Boxed { "a closure that this `Box[fn]` can have".to_string() } else { quoted(name_of(p, all, made.units[checked of.to.to_usize()].item), "this call") }
                 let (at, inside) = self.shown_at(p, s, all, made, i.wrapping_to_u32(), of.ins)
                 let message = f"{inside}{name} blocks the thread, in a function that may wait for an `Io` without one".to_string()
                 push(at, Code.E0060, message.as_str(), WITH_IO, &found)
@@ -393,6 +416,11 @@ impl Finder {
         own.sort_by_key(fn(of) => of.0)
         for of in own.iter() { to.push((of.1, of.2)) }
     }
+}
+
+// Whether two boxes with a closure have the same parameters and result.
+fn takes_same(p: Program, a: u32, b: u32) -> bool {
+    a == b || (p.kind(a) == Kind.BoxedFn && p.kind(b) == Kind.BoxedFn && p.checked_program.heads.pool.list(p.checked_program.heads.pool.item(a)) == p.checked_program.heads.pool.list(p.checked_program.heads.pool.item(b)))
 }
 
 fn waits(sums: Summaries, unit: u32) -> bool {

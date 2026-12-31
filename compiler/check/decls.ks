@@ -73,6 +73,8 @@ pub type FileRows {
 
 // All of std is one module: its files need no `use` for each other, and no two have the same public name.
 pub comptime let STD: ModuleId = ModuleId(n: 0)
+// Where reports are: the place of a module, or behind this a file of std.
+pub comptime let IN_STD: usize = 0xF000_0000
 
 // How far the package of a module is from that of a call, which looks for methods in this order: see `Decls.distance`.
 pub comptime let OWN: u32 = 0
@@ -282,6 +284,13 @@ impl Decls {
     // Behind the last row.
     pub fn end(self) -> RowId {
         RowId(n: self.rows.len().wrapping_to_u32())
+    }
+
+    // Where a report about the row is shown: the place of its module, or for std `IN_STD` and its file.
+    pub fn shown_in(self, id: RowId) -> usize {
+        let row = self.rows[checked id]
+        let module = self.module(row)
+        if module == STD { IN_STD + row.file.index() } else { module.place() }
     }
 
     // The first row that is not of std, or `end`.

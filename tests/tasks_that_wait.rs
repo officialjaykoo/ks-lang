@@ -149,6 +149,16 @@ fn every_wait_with_an_io_ends_if_its_task_is_canceled() {
 }
 
 #[test]
+fn a_task_cancels_its_group() {
+    runs("cancel_from_inside", 6, "7 true true true\n");
+    runs_blocking("cancel_from_inside", 3, &[8], "7 true true true\n");
+    let start = "fn main() {\n    task_group g {\n        g.start(fn() { g.start(fn() { }) })\n    }\n}\n";
+    fails("start_from_inside", start, "E0033", "`g` of type `TaskGroup`");
+    let passed = "use std.task.TaskGroup\nfn stop(g: TaskGroup) { g.cancel_all() }\nfn main() {\n    task_group g {\n        g.start(fn() { stop(g) })\n    }\n}\n";
+    fails("group_from_inside", passed, "E0033", "`g` of type `TaskGroup`");
+}
+
+#[test]
 fn errors_cancel_the_rest_of_a_group_and_cleanup_is_shielded() {
     let expected = "try -6\nreturn -5\nok 6\nbreak 20\nchild -900\nclean true 1131 7\nticks 60 loops 2000\nbody 1 -3\n";
     runs("cancel_groups", 6, expected);
@@ -239,6 +249,8 @@ fn what_blocks_the_thread_of_tasks_is_an_error() {
     fails("join", &with("    let h = thread_spawn(fn() { 5 })\n    let _ = h.join()"), "E0060", "`JoinHandle.join` blocks the thread");
     let below = "fn get(rx: Receiver[i64]) -> bool { rx.recv().is_ok() }\n".to_string();
     fails("below", &(below + &with("    let (tx, rx) = channel[i64](1usize)\n    let _ = get(rx)")), "E0060", "`get` blocks the thread");
+    let boxed = "    let (tx, rx) = channel[i64](1usize)\n    let f: Box[fn() -> bool] = Box.new(fn[move rx]() => rx.recv().is_ok())\n    let _ = f()";
+    fails("boxed", &with(boxed), "E0060", "a closure that this `Box[fn]` can have blocks the thread");
     fails(
         "second_lock",
         &with("    let a = Mutex[i64].new(1)\n    let b = Mutex[i64].new(1)\n    let cv = Condvar.new()\n    let other = a.lock()\n    var guard = b.lock()\n    let _ = cv.wait_on(io, &guard)\n    io.println(f\"{other.value()}\")"),

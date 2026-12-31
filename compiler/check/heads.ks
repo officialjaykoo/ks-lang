@@ -231,6 +231,9 @@ pub type Heads {
     pub by: Option[Subst],
     // What the body that is checked depends on, if it is a generic one: see `instances.ks`.
     pub notes: bool,
+    // The check asks for all functions of std: see `std_bodies.ks`. It leaves those for which it found no arguments.
+    pub wants_std: bool,
+    pub left_std: List[RowId],
     pub asked: List[Asked],
     pub noted: Set[u64],
     // Types that are not whole yet: the arguments of the open ones.
@@ -314,6 +317,8 @@ impl Heads {
             any: NONE,
             by: None,
             notes: false,
+            wants_std: false,
+            left_std: List.new(),
             asked: List.new(),
             noted: Set.new(),
             parts: List.new(),
@@ -370,6 +375,8 @@ impl Heads {
             any: self.any,
             by: None,
             notes: false,
+            wants_std: false,
+            left_std: List.new(),
             asked: List.new(),
             noted: Set.new(),
             parts: List.new(),

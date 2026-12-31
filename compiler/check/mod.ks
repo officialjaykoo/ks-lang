@@ -58,6 +58,7 @@ use check.operators
 use check.moves.Moves
 use check.parallel
 use check.same
+use check.std_bodies
 use check.stmts
 use check.types
 use check.types.Kind
@@ -349,6 +350,7 @@ pub fn check(inout h: Heads, s: Sources, all: Names) -> Bodies {
     c.hand_over(&h)
     derived.check_types(&c, &h, s)
     let count = h.code.errors.len()
+    if h.wants_std { std_bodies.want_all(&c, &h, s) }
     instances.check(&c, &h, s)
     c.hand_over(&h)
     h.crew = Crew.new()

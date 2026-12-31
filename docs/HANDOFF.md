@@ -65,16 +65,15 @@ A possible later addition, no question: a `Task[()]` for `let t = g.start(..)` o
 ## Known issues
 
 **The language and std**
-- A closure in a `Box[fn]` that blocks the thread when it is called gives no E0060.
 - `BlockingIo` cannot interrupt a network call that has begun: a canceled task goes on until the other side answers.
 - In a program that cancels, a thread that waits for a task with `BlockingIo` does not help with other tasks of the group. That can be slower than without a cancel; not measured.
-- Nobody can cancel a group from inside one of its tasks, and a body that waits for its tasks one after the other sees an error only when it gets to that task. `g.wait_next(io)` is planned for that.
+- A body that waits for its tasks one after the other sees an error only when it gets to that task. `g.wait_next(io)` is planned for that.
 - The prover knows nothing of the results of `find`, `trim` and `char_indices` of a text. Nor does it follow an `i64` in a tuple.
-- `ksc` does not end for a type that has itself with ever larger arguments behind a raw pointer, as `type A[T] { p: *A[List[T]] }`.
 - On Linux, a program that `io.run` starts does not get a variable that code in C has added with `setenv`. Changed and removed ones are right.
 
 **The compiler and its tools**
-- A body in std that no program uses is checked by nothing: that was a test of the Rust compiler. Nor does anything check proofs while a program runs.
+- Nothing checks proofs while a program runs.
+- A function that passes a borrowed `fn` parameter on to an adapter such as `map`, called with a `Box[fn]` or a closure that owns something, gets "this compiler cannot check" (E0006) instead of E0011.
 - With `clang` as the linker on Windows, `-L` cannot name a folder with characters outside of the code page of the system.
 - On Windows a `ksc` that `run.py` made loads DLLs of MSYS2, so run it inside `scripts/devenv.*`.
 - At 6 threads the ratios of `graph-bfs`, `mandelbrot`, `arc-contention` and `struct-buffers` spread by 6 to 21%, so 10 runs cannot decide a gate of 3% there.
