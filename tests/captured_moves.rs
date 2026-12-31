@@ -108,13 +108,15 @@ fn main() {
     assert!(!ok && out.contains("E0006"), "{out}");
 }
 
-/// A `move` parameter shows `move` at the call in a closure too, and an element of a list that is
-/// `Copy` can be given to one.
+/// A `move` parameter shows `move` at the call in a closure too, but not for a view or an element of a
+/// list that is `Copy`.
 #[test]
 fn views_and_copies_move_like_outside_of_a_closure() {
     let head = "@derive(Copy)\ntype P { a: i64, b: i64, c: i64 }\nfn put[T](inout xs: List[T], move x: T) { xs.push(move x) }\n";
-    let (ok, out) = ksc("mark", "check", &format!("{head}fn main() {{\nlet s = \"a\"\nlet f = fn() {{ var xs = List[Str].new()\n put(&xs, s) }}\nf()\n}}\n"));
+    let (ok, out) = ksc("mark", "check", &format!("{head}fn main() {{\nlet s = \"a\".to_string()\nlet f = fn() {{ var xs = List[String].new()\n put(&xs, s) }}\nf()\n}}\n"));
     assert!(!ok && out.contains("E0009"), "{out}");
+    let (ok, out) = ksc("copied", "check", &format!("{head}fn main() {{\nlet s = \"a\"\nlet f = fn() {{ var xs = List[Str].new()\n put(&xs, s) }}\nf()\n}}\n"));
+    assert!(ok, "{out}");
     let src = format!(
         "{head}fn main() {{
     var (names, all) = (List[Str].new(), List[P].new())

@@ -2189,6 +2189,475 @@ fn main() { var xs = List[i64].filled(1usize, 1)
     );
 }
 
+/// SPEC §4: a use of a `Copy` value copies it, so a call with a `move` parameter leaves the variable as it is, with `move` or without.
+/// What is called may change its parameter: nothing else sees that.
+#[test]
+fn a_copy_goes_to_a_move_parameter() {
+    check_cases(
+        r#"
+=== values | 8 8 8 1 1 1,6 6 1 1,17 1,true true true true,10 1,8 1 1,10 2,2 2,9 2,10 2,2 2,18 8 3 3,23 23 4,33 6 6,38 7,16 16 1,9 9 1,8,1 1,9 1,true true,17 17 1,8008 1,8 8 1,text text text
+use std.sync.channel
+use std.thread.thread_spawn
+
+// Too big for registers, and `bump` changes what it was given.
+@derive(Copy, Eq, Debug)
+type Big { a: Array[i64, 40], n: i64 }
+
+@derive(Copy)
+type Pair[T] { x: T, y: T }
+
+type Owner { big: Big, name: String }
+
+fn big(n: i64) -> Big { Big(a: Array.filled(n), n: n) }
+
+@cold
+fn bump(move b: Big) -> i64 {
+    b.n += 1
+    for i in 0..40 { b.a[i] += b.n }
+    b.a[0] + b.a[39] + b.n
+}
+
+impl Big { fn eat(move self) -> i64 { self.n += 5
+    self.a[3] = 0
+    self.n } }
+
+fn twice[T: Copy](x: T, f: fn(T) -> i64) -> i64 { f(x) * 1000 + f(x) }
+fn again[T: Copy](move x: T) -> (T, T) { let a = x
+    (id(move x), id(a)) }
+fn id[T](move x: T) -> T { x }
+fn both[T: Copy](move x: T) -> Pair[T] { Pair(x: id(move x), y: id(move x)) }
+fn param(b: Big) -> i64 { bump(b) + bump(move b) + b.n }
+
+fn main() {
+    let io = BlockingIo.new()
+    let b = big(1)
+    io.println(f"{bump(b)} {bump(move b)} {bump(b)} {b.n} {b.a[0]} {b.a[39]}")
+    io.println(f"{b.eat()} {b.eat()} {b.n} {b.a[3]}")
+    io.println(f"{param(b)} {b.a[7]}")
+    let (p, q) = again(b)
+    let r = both(p)
+    io.println(f"{p == b} {q == b} {r.x == b} {r.y == b}")
+    // In a loop, and one branch only.
+    var sum = 0
+    for i in 0..3 { sum += if i == 1 { bump(move b) } else { b.n } }
+    io.println(f"{sum} {b.n}")
+    // A view of it stays right.
+    let v = b.a[..]
+    let k = bump(move b)
+    io.println(f"{k} {v[0]} {v[39]}")
+    // A `var` that changes later does not change the copy.
+    var w = big(2)
+    var list = List[Big].new()
+    list.push(w)
+    w.n = 9
+    list.push(move w)
+    w.n = 10
+    list.push(w)
+    list.push(list[checked 0])
+    list.insert(0, w)
+    for x in list { io.println(f"{x.n} {x.a[5]}") }
+    // Fields, tuples, arrays, enums.
+    let o = Owner(big: big(3), name: "o".to_string())
+    io.println(f"{bump(o.big)} {o.big.eat()} {o.big.n} {o.big.a[3]}")
+    let t = (big(4), 5)
+    io.println(f"{bump(t.0)} {bump(t.0)} {t.0.n}")
+    let xs = [big(5), big(6)]
+    io.println(f"{bump(xs[1])} {xs[1].n} {xs[1].a[0]}")
+    let some = Some(big(7))
+    io.println(f"{bump(some.unwrap())} {some.unwrap().n}")
+    // Closures, a `defer`, threads, a channel, `par for`.
+    let f = fn() => bump(b) + bump(b)
+    io.println(f"{f()} {f()} {b.n}")
+    let g = fn[move b]() => bump(b) + b.n
+    io.println(f"{g()} {g()} {b.a[1]}")
+    if true {
+        defer io.println(f"{b.n} {b.a[0]}")
+        io.println(f"{bump(move b)}")
+    }
+    let h = thread_spawn(fn[move b]() -> i64 { bump(b) + b.n })
+    io.println(f"{h.join()} {b.n}")
+    let (tx, rx) = channel[Big](4)
+    let _ = tx.send(b)
+    let _ = tx.send(move b)
+    io.println(f"{rx.recv().unwrap() == b} {rx.recv().unwrap() == b}")
+    var out: Array[i64, 64] = Array.filled(0)
+    par for i in 0..64 { out[i] = bump(b) + bump(move b) + b.n }
+    io.println(f"{out[0]} {out[63]} {b.n}")
+    let mut_twice = twice(b, bump)
+    io.println(f"{mut_twice} {b.a[0]}")
+    match b { x => { io.println(f"{bump(x)} {bump(move x)} {x.n}") } }
+    let s = "text"
+    io.println(f"{id(s)} {id(move s)} {s}")
+}
+=== with_inout | 
+@derive(Copy)
+type Big { a: Array[i64, 40], n: i64 }
+impl Big {
+    fn add(inout self, move o: Big) { for i in 0..40 { self.a[i] = 7
+        self.a[39 - i] = 7 }
+        self.n = 0
+        for i in 0..40 { self.n += o.a[i] } }
+    fn look(inout self, o: Big) { self.n = 0
+        self.n = o.n }
+}
+type W { b: Big, k: i64 }
+impl W { fn eat(inout self, move o: Big) { self.b.n = 100
+    for i in 0..40 { self.b.a[i] = 9 }
+    self.k = o.n + o.a[3] } }
+fn two(inout a: Big, move b: Big, move c: Big) -> i64 { a.n = 50
+    b.n += 1
+    c.n += 2
+    a.n + b.n + c.n }
+fn main() {
+    var p = Big(a: Array.filled(1), n: 1)
+    p.add(p)
+    assert(p.n == 40 && p.a[0] == 7)
+    p.add(move p)
+    assert(p.n == 280)
+    var w = W(b: Big(a: Array.filled(2), n: 3), k: 0)
+    w.eat(w.b)
+    assert(w.k == 5 && w.b.n == 100)
+    p.n = 1
+    assert(two(&p, p, move p) == 55)
+    assert(p.n == 50)
+}
+=== generics | 60606 60606 60606 606 60606 60606,121212 121212 121212 1212 121212 121212
+trait Bump { fn bump(move self, by: i64) -> i64 }
+@derive(Copy, Eq)
+type Big { a: Array[i64, 40], n: i64 }
+@derive(Copy, Eq)
+type Small { n: i64 }
+impl Bump for Big { fn bump(move self, by: i64) -> i64 { self.n += by
+    for i in 0..40 { self.a[i] += self.n }
+    self.a[0] + self.a[39] } }
+impl Bump for Small { fn bump(move self, by: i64) -> i64 { self.n += by
+    self.n } }
+fn free[T: Bump + Copy](move x: T) -> i64 { x.bump(1) }
+fn moves[T: Bump + Copy](move x: T) -> i64 { free(move x) * 10000 + free(move x) * 100 + x.bump(1) }
+fn plain[T: Bump + Copy](x: T) -> i64 { free(x) * 10000 + x.bump(1) * 100 + free(x) }
+fn loops[T: Bump + Copy](move x: T) -> i64 { var s = 0
+    for _ in 0..3 { s = s * 100 + free(move x) }
+    s }
+fn views[T: Bump + Copy](move x: Array[T, 2]) -> i64 { let v = x[..]
+    let y = keep(move x)
+    free(v[0]) * 100 + free(y[1]) }
+fn keep[T](move x: T) -> T { x }
+type Holder[T] { of: T }
+impl[T: Bump + Copy] Holder[T] { fn go(self) -> i64 { let t = self.of
+    free(t) * 10000 + free(move t) * 100 + free(self.of) } }
+fn main() {
+    let io = BlockingIo.new()
+    let b = Big(a: Array.filled(1), n: 1)
+    let s = Small(n: 11)
+    io.println(f"{moves(b)} {plain(b)} {loops(b)} {views([b, b])} {Holder(of: b).go()} {moves(b)}")
+    io.println(f"{moves(s)} {plain(s)} {loops(s)} {views([s, s])} {Holder(of: s).go()} {moves(s)}")
+}
+=== par_one | 
+@derive(Copy, Eq)
+type P { x: i64, y: i64 }
+type N { s: String }
+type M { n: i64 }
+fn take(move p: P) -> i64 { p.x += 1
+ p.x }
+fn any[T](move x: T) -> T { x }
+fn eatn(move n: N) -> usize { n.s.byte_len() }
+fn main() {
+ var xs = [1, 2, 3, 4]
+ let p = P(x: 1, y: 2)
+ par for i in 0..4 { xs[i] = take(p) }
+ assert(xs[3] == 2 && p.x == 1) }
+=== par_slice | 
+@derive(Copy, Eq)
+type P { x: i64, y: i64 }
+type N { s: String }
+type M { n: i64 }
+fn take(move p: P) -> i64 { p.x += 1
+ p.x }
+fn any[T](move x: T) -> T { x }
+fn eatn(move n: N) -> usize { n.s.byte_len() }
+fn main() {
+ var xs = [1, 2, 3, 4]
+ let p = P(x: 1, y: 2)
+ par for i in 0..4 { xs[i] = take(move p) }
+ assert(xs[3] == 2 && p.x == 1) }
+=== par_elements | 
+@derive(Copy, Eq)
+type P { x: i64, y: i64 }
+type N { s: String }
+type M { n: i64 }
+fn take(move p: P) -> i64 { p.x += 1
+ p.x }
+fn any[T](move x: T) -> T { x }
+fn eatn(move n: N) -> usize { n.s.byte_len() }
+fn main() {
+ var xs = [1, 2, 3, 4]
+ let ps = [P(x: 1, y: 2), P(x: 5, y: 2), P(x: 1, y: 2), P(x: 7, y: 2)]
+ par for (i, p) in ps[..] { xs[i] = take(p) + take(move p) }
+ assert(xs[3] == 16) }
+=== inout_capture | 
+@derive(Copy, Eq)
+type P { x: i64, y: i64 }
+type N { s: String }
+type M { n: i64 }
+fn take(move p: P) -> i64 { p.x += 1
+ p.x }
+fn any[T](move x: T) -> T { x }
+fn eatn(move n: N) -> usize { n.s.byte_len() }
+fn main() {
+ var p = P(x: 1, y: 2)
+ var n = 0
+ let f = fn[&p, &n]() { p.x += take(p)
+ n += take(move p) }
+ f()
+ f()
+ assert(p.x == 7 && n == 12) }
+=== comptime | 
+@derive(Copy, Eq)
+type P { x: i64, y: i64 }
+type N { s: String }
+type M { n: i64 }
+fn take(move p: P) -> i64 { p.x += 1
+ p.x }
+fn any[T](move x: T) -> T { x }
+fn eatn(move n: N) -> usize { n.s.byte_len() }
+comptime let K: i64 = known()
+fn known() -> i64 { let p = P(x: 1, y: 2)
+ take(p) + take(move p) + p.x }
+fn main() {
+ assert(K == 5) }
+=== errdefer | 
+@derive(Copy, Eq)
+type P { x: i64, y: i64 }
+type N { s: String }
+type M { n: i64 }
+fn take(move p: P) -> i64 { p.x += 1
+ p.x }
+fn any[T](move x: T) -> T { x }
+fn eatn(move n: N) -> usize { n.s.byte_len() }
+fn e(p: P) -> Result[i64, i64] { errdefer assert(p.x == 1)
+ let _ = take(move p)
+ Err(p.y) }
+fn main() {
+ assert(e(P(x: 1, y: 2)).is_err()) }
+=== view_of_copy | 
+@derive(Copy, Eq)
+type P { x: i64, y: i64 }
+type N { s: String }
+type M { n: i64 }
+fn take(move p: P) -> i64 { p.x += 1
+ p.x }
+fn any[T](move x: T) -> T { x }
+fn eatn(move n: N) -> usize { n.s.byte_len() }
+fn main() {
+ let p = [1, 2]
+ let v = p[..]
+ let q = any(move p)
+ assert(v[0] + q[0] == 2) }
+=== while | 
+@derive(Copy, Eq)
+type P { x: i64, y: i64 }
+type N { s: String }
+type M { n: i64 }
+fn take(move p: P) -> i64 { p.x += 1
+ p.x }
+fn any[T](move x: T) -> T { x }
+fn eatn(move n: N) -> usize { n.s.byte_len() }
+fn main() {
+ let p = P(x: 1, y: 2)
+ var s = 0
+ while s < 10 { s += take(move p)
+ if s == 4 { continue }
+ if s > 7 { break } }
+ assert(s == 8 && p.x == 1) }
+=== match_opt | 
+@derive(Copy, Eq)
+type P { x: i64, y: i64 }
+type N { s: String }
+type M { n: i64 }
+fn take(move p: P) -> i64 { p.x += 1
+ p.x }
+fn any[T](move x: T) -> T { x }
+fn eatn(move n: N) -> usize { n.s.byte_len() }
+fn main() {
+ let o = Some(P(x: 1, y: 2))
+ match o { Some(p) => { assert(take(p) + take(move p) == 4) }, None => {} }
+ match any(o) { Some(p) => assert(take(p) == 2), None => {} }
+ assert(o.is_some()) }
+=== return | 
+@derive(Copy, Eq)
+type P { x: i64, y: i64 }
+type N { s: String }
+type M { n: i64 }
+fn take(move p: P) -> i64 { p.x += 1
+ p.x }
+fn any[T](move x: T) -> T { x }
+fn eatn(move n: N) -> usize { n.s.byte_len() }
+fn r(p: P) -> P { if p.x == 1 { return move p }
+ p }
+fn main() {
+ let p = P(x: 1, y: 2)
+ assert(r(p) == r(move p) && p.y == 2) }
+=== move_self_std | 
+@derive(Copy, Eq)
+type P { x: i64, y: i64 }
+type N { s: String }
+type M { n: i64 }
+fn take(move p: P) -> i64 { p.x += 1
+ p.x }
+fn any[T](move x: T) -> T { x }
+fn eatn(move n: N) -> usize { n.s.byte_len() }
+fn main() {
+ let o = Some(4)
+ assert(o.unwrap() + o.unwrap_or(1) == 8)
+ let r: Result[i64, i64] = Ok(1)
+ assert(r.is_ok() && r.unwrap() + r.unwrap() == 2) }
+"#,
+    );
+}
+
+/// Nothing changed for what is not `Copy`, or what only one may have.
+#[test]
+fn other_values_still_move() {
+    check_cases(
+        r#"
+=== needs_move | E0009 & parameter is `move`; call site must mark moved variable with `move`
+@derive(Copy, Eq)
+type P { x: i64, y: i64 }
+type N { s: String }
+type M { n: i64 }
+fn take(move p: P) -> i64 { p.x += 1
+ p.x }
+fn any[T](move x: T) -> T { x }
+fn eatn(move n: N) -> usize { n.s.byte_len() }
+fn main() {
+ let n = M(n: 1)
+ let _ = any(n) }
+=== moved | E0011 & use of moved value
+@derive(Copy, Eq)
+type P { x: i64, y: i64 }
+type N { s: String }
+type M { n: i64 }
+fn take(move p: P) -> i64 { p.x += 1
+ p.x }
+fn any[T](move x: T) -> T { x }
+fn eatn(move n: N) -> usize { n.s.byte_len() }
+fn main() {
+ let n = M(n: 1)
+ let _ = any(move n)
+ let _ = n.n }
+=== owner | E0009 & parameter is `move`; call site must mark moved variable with `move`
+@derive(Copy, Eq)
+type P { x: i64, y: i64 }
+type N { s: String }
+type M { n: i64 }
+fn take(move p: P) -> i64 { p.x += 1
+ p.x }
+fn any[T](move x: T) -> T { x }
+fn eatn(move n: N) -> usize { n.s.byte_len() }
+fn main() {
+ let n = N(s: "a".to_string())
+ let _ = eatn(n) }
+=== no_bound | E0009 & parameter is `move`; call site must mark moved variable with `move`
+@derive(Copy, Eq)
+type P { x: i64, y: i64 }
+type N { s: String }
+type M { n: i64 }
+fn take(move p: P) -> i64 { p.x += 1
+ p.x }
+fn any[T](move x: T) -> T { x }
+fn eatn(move n: N) -> usize { n.s.byte_len() }
+fn g[T](move x: T) -> T { any(x) }
+fn main() {
+ let _ = g(1) }
+=== no_bound_moved | E0011 & use of moved value
+@derive(Copy, Eq)
+type P { x: i64, y: i64 }
+type N { s: String }
+type M { n: i64 }
+fn take(move p: P) -> i64 { p.x += 1
+ p.x }
+fn any[T](move x: T) -> T { x }
+fn eatn(move n: N) -> usize { n.s.byte_len() }
+fn g[T](move x: T) -> T { let _ = any(move x)
+ any(move x) }
+fn main() {
+ let _ = g(1) }
+=== option | E0011 & use of moved value
+@derive(Copy, Eq)
+type P { x: i64, y: i64 }
+type N { s: String }
+type M { n: i64 }
+fn take(move p: P) -> i64 { p.x += 1
+ p.x }
+fn any[T](move x: T) -> T { x }
+fn eatn(move n: N) -> usize { n.s.byte_len() }
+fn main() {
+ let n = Some("a".to_string())
+ let _ = any(move n)
+ let _ = any(move n) }
+=== exclusive_moved | E0011 & use of moved value
+@derive(Copy, Eq)
+type P { x: i64, y: i64 }
+type N { s: String }
+type M { n: i64 }
+fn take(move p: P) -> i64 { p.x += 1
+ p.x }
+fn any[T](move x: T) -> T { x }
+fn eatn(move n: N) -> usize { n.s.byte_len() }
+fn w(move s: SliceMut[i64]) { s[checked 0] = 1 }
+fn g(inout xs: List[i64]) { let s = xs.as_slice_mut()
+ w(move s)
+ w(move s) }
+fn main() {
+  }
+=== exclusive | E0009 & parameter is `move`; call site must mark moved variable with `move`
+@derive(Copy, Eq)
+type P { x: i64, y: i64 }
+type N { s: String }
+type M { n: i64 }
+fn take(move p: P) -> i64 { p.x += 1
+ p.x }
+fn any[T](move x: T) -> T { x }
+fn eatn(move n: N) -> usize { n.s.byte_len() }
+fn w(move s: SliceMut[i64]) { s[checked 0] = 1 }
+fn g(inout xs: List[i64]) { let s = xs.as_slice_mut()
+ w(s) }
+fn main() {
+  }
+=== both | E0011 & use of moved value
+@derive(Copy, Eq)
+type P { x: i64, y: i64 }
+type N { s: String }
+type M { n: i64 }
+fn take(move p: P) -> i64 { p.x += 1
+ p.x }
+fn any[T](move x: T) -> T { x }
+fn eatn(move n: N) -> usize { n.s.byte_len() }
+fn main() {
+ let p = P(x: 1, y: 2)
+ let n = List[i64].new()
+ let _ = any(p)
+ let _ = any(move n)
+ let _ = any(p)
+ let _ = any(move n) }
+=== view | E0041 & was moved: it borrows from `n`
+@derive(Copy, Eq)
+type P { x: i64, y: i64 }
+type N { s: String }
+type M { n: i64 }
+fn take(move p: P) -> i64 { p.x += 1
+ p.x }
+fn any[T](move x: T) -> T { x }
+fn eatn(move n: N) -> usize { n.s.byte_len() }
+fn main() {
+ let n = List[i64].new()
+ let v = n[..]
+ let _ = any(move n)
+ assert(v.is_empty()) }
+"#,
+    );
+}
+
 /// These had no place.
 #[test]
 fn errors_in_code_for_lanes_and_at_comptime_have_a_place() {

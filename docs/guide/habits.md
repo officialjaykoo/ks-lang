@@ -28,7 +28,7 @@ What Rust, C++, Python or Go write, and the KS form.
 | Habit | KS |
 |---|---|
 | `f(&mut x)`, `f(x)` to give `x` away | `f(&x)`, `f(move x)`; `f(x)` lends it |
-| `xs.push(p)` for a `type` | `xs.push(move p)`; a value made in the call needs no `move` |
+| `xs.push(p)` for a `type` | `xs.push(move p)`; `xs.push(p)` if it has `@derive(Copy)`, or is made in the call |
 | everything `Copy` that looks small | a `type` needs `@derive(Copy)` to be copied without `x.clone()` |
 | `let s = xs[i]` for a `String` | use it in place, `xs[i].trim()`, or `xs[i].clone()` |
 | `map[key]`, `*map.entry(k).or_insert(0) += 1` | `map.get(key)`, `map.get_or_insert(k, 0) += 1` |

@@ -1612,6 +1612,11 @@ impl Checker {
         }
         self.loans.in_drop = self.is_in_drop(&h, s)
         if !self.loans.check(&h, s, self.body, &self.flow.made, &self.flow.views) {
+            // A view of a variable may be used after the variable moved, if that is a copy.
+            if self.keep(&h, s, 0, NONE) {
+                h.notes = notes
+                return self.check_moves(&h, s) && self.check_loans(&h, s)
+            }
             match self.loans.error {
                 Some(found) => {
                     var e = found

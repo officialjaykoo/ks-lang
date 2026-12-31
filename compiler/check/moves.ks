@@ -6,6 +6,9 @@
 // A loop is read again if it moves something from outside. A place that a moved value cannot come from has no entry in the list, so
 // moves out of borrowed values are errors of the check of the body: `cannot_move` below.
 //
+// A value that is `Copy` moves too, so that a call gets the variable itself and not a copy. If something needs the variable later, that
+// is no error: its moves become copies, and the list is made again.
+//
 // The first error ends the reading. The list is then made once more with its statements marked, and read with what the check of a
 // body does too: a statement with an error is left out, and so is each one that needs the names it declares.
 
@@ -553,11 +556,24 @@ impl Checker {
         if !self.body.nodes.iter().any(fn(node) => node.op == Op.Move) { return true }
         let notes = h.notes
         h.notes = false
-        self.flow.build(&h, s, self.body, false)
-        self.moves.read(self.flow.made, self.body, false)
-        if !self.moves.found.is_empty() {
-            self.flow.build(&h, s, self.body, true)
-            self.moves.read(self.flow.made, self.body, true)
+        loop {
+            self.flow.build(&h, s, self.body, false)
+            self.moves.read(self.flow.made, self.body, false)
+            if !self.moves.found.is_empty() {
+                self.flow.build(&h, s, self.body, true)
+                self.moves.read(self.flow.made, self.body, true)
+            }
+            var paths = self.moves.found.iter().map(fn(e) => e.path).collect[List[u32]]()
+            match self.moves.late {
+                Some(e) => paths.push(e.path),
+                None => {}
+            }
+            var keeps = false
+            for path in paths {
+                let local = self.flow.made.path(self.flow.made.path(path).root).number
+                keeps |= self.keep(&h, s, local, local + 1)
+            }
+            if !keeps { break }
         }
         var found = List[Found].new()
         swap(&found, &self.moves.found)
@@ -595,6 +611,20 @@ impl Checker {
         }
         h.notes = notes
         found.is_empty()
+    }
+
+    // Makes each move of the variables from `first` up to `end` a copy, if the type is `Copy`. `false` if there is none.
+    pub fn keep(inout self, inout h: Heads, s: Sources, first: u32, end: u32) -> bool {
+        var keeps = false
+        for i in 0..self.body.nodes.len() {
+            let node = self.body.nodes[i]
+            if node.op != Op.Move { continue }
+            let of = self.body.node(node.a)
+            if of.op != Op.Local || of.a < first || of.a >= end || !bounds.copies(&h, s, node.ty).unwrap_or(false) { continue }
+            self.body.nodes[i] = of
+            keeps = true
+        }
+        keeps
     }
 
     // Adds the names of the fields on the way to a path to `missing`, behind their number, and gives its type. A part of a tuple is

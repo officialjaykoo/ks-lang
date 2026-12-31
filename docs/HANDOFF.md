@@ -58,8 +58,6 @@ What stands in the way of macOS on `main`. The half for ARM is there: `ARM` in `
 
 ## Open questions for J
 
-A `Copy` value of a type is not used as SPEC §4 and §6.1 say, "a use of a `Copy` value copies its bits": a variable with one needs `move x` or `x.clone()` for a `move` parameter (E0009), and after `move x` it counts as moved (E0011). A number needs neither, and `[move x]` of a closure copies both. Should the call copy a `Copy` type as it does a number? No program that is right now would change.
-
 A possible later addition, no question: a `Task[()]` for `let t = g.start(..)` of a closure without a result, which returns `()` now.
 
 ## Known issues

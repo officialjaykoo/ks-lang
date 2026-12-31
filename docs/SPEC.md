@@ -39,7 +39,7 @@ There are no semicolons. Blocks use braces, and nearly everything is an expressi
 | Variables | `let x = 1` / `var y = 2` | `let` is immutable, `var` is mutable |
 | Functions | `fn add(a: i32, b: i32) -> i32 { a + b }` | The last expression is the return value |
 | Parameter conventions | `fn f(a: T, inout b: T, move c: T)` | read (default) / exclusive mutate / take ownership |
-| Call-site marks | `f(x, &y, move z)` | A mutated argument shows `&`; a moved argument shows `move` |
+| Call-site marks | `f(x, &y, move z)` | A mutated argument shows `&`; a moved argument shows `move`. A `Copy` value is copied for a `move` parameter, so it needs none |
 | Struct | `type Point { x: f32, y: f32 }` | The compiler reorders fields; `@c` fixes C order |
 | Enum | `enum Shape { Circle(r: f32), Rect(w: f32, h: f32) }` | Tagged union carrying data; variants are always qualified (`Shape.Circle(r: 5)`, `Shape.Empty`) except prelude `Some`, `None`, `Ok`, `Err` |
 | Match | `match s { Shape.Circle(r) => ..., Shape.Rect(w, h) => ... }` | A non-exhaustive match is a compile error; a match on an error enum of std (`IoError`, `Utf8Error`, `TryRecvError`, ...) also needs an arm for all others (`_`), as std may add kinds; `Ordering`, `Option` and `Result` stay as they are; user enum variants must be qualified. Patterns nest: `Some((1, Shape.Circle(r)))`. A struct pattern names its fields, `Point(x: 0, y)` (`y` alone binds the field to its own name), and lists all of them or ends with `..`. A pattern that owns the matched value cannot bind parts of a type that implements `Drop` |

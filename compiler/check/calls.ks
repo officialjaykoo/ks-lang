@@ -9,6 +9,7 @@ use base.ids.RowId
 use base.names
 use check
 use check.abilities.Answer
+use check.bounds
 use check.Checker
 use check.decls
 use check.decls.STD
@@ -979,7 +980,7 @@ impl Checker {
                 Some(local) => { if self.states[checked local.to_usize()] & check.BROKEN != 0 { return Err(Fail.Reported) } }
                 None => {}
             }
-            return Err(self.wrong_arg(Wrong.NeedsMove, f, g))
+            if !bounds.copies(&h, s, ty)? { return Err(self.wrong_arg(Wrong.NeedsMove, f, g)) }
         }
         let made = if known != NONE { known } else { self.expr(&h, s, f, g.value, ty)? }
         if self.ty(made) != ty {
@@ -987,7 +988,9 @@ impl Checker {
         }
         if !takes || !self.is_place(made) { return Ok(made) }
         if !is_local { return self.consume(&h, s, made) }
-        if is_plain && g.mark != Mark.Move { return Ok(made) }
+        // Another value that is copied moves too, unless something uses the variable later: see `keep` in `moves.ks`. Nothing looks
+        // for that in std.
+        if g.mark != Mark.Move && (is_plain || self.module == STD) { return Ok(made) }
         self.moved(&h, s, made, moves.AS_ARGUMENT, at)
     }
 

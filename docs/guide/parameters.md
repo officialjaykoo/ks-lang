@@ -11,7 +11,7 @@ There are no reference types and no lifetimes. How a parameter is passed is part
 | `move x: T` | `f(move x)` | given away; a value made in the call needs no `move` |
 
 - An `inout` argument may not also be another argument of the same call.
-- `x.clone()` makes a copy to keep. A `var` that was moved can be assigned again.
+- A `Copy` value needs no `move` and stays usable: `f(x)`. Of any other, `x.clone()` makes a copy to keep. A `var` that was moved can be assigned again.
 - `Str` and `Slice[T]` can be returned if they come from a parameter that is not `move`.
 
 ```ks

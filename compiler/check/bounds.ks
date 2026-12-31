@@ -131,6 +131,15 @@ pub fn is_exclusive(inout h: Heads, s: Sources, ty: u32) -> Result[bool, Fail] {
     Ok(false)
 }
 
+// Whether a use of a variable of the type can leave its value there.
+pub fn copies(inout h: Heads, s: Sources, ty: u32) -> Result[bool, Fail] {
+    match h.is_copy(s, ty) {
+        Answer.Yes => Ok(!holds_exclusive(&h, s, ty)?),
+        Answer.Unknown => Err(Fail.Open),
+        _ => Ok(false),
+    }
+}
+
 // Whether a value of the type is the only one that may change something, so that it cannot be copied into a closure. A closure is one
 // if it took such a value.
 pub fn holds_exclusive(inout h: Heads, s: Sources, ty: u32) -> Result[bool, Fail] {

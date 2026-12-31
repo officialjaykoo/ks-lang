@@ -178,7 +178,7 @@ fn test_all() {
 | `inout x: T` | `f(&x)` | changed in place; `x` is a `var` |
 | `move x: T` | `f(move x)` | given away |
 
-`xs.push(move item)` for any variable that is not a number, `bool`, `char` or `Simd`, also for a `type` of plain numbers; `xs.push(item.clone())` to keep it. `let b = a` moves too, unless the type has `@derive(Copy)`. See `ksc doc Copy`. `Str` and `Slice` are views of a `String` and a `List`, made with `s.as_str()` and `xs[..]`: use them for parameters, but do not store them in a `type`. See `ksc doc parameters`.
+`xs.push(move item)` for a variable; `xs.push(item.clone())` to keep it. `let b = a` moves too. A `Copy` value, such as a number, a `Str` or a `type` with `@derive(Copy)`, is copied instead: `xs.push(item)`. A `type` of plain numbers without it moves. See `ksc doc Copy`. `Str` and `Slice` are views of a `String` and a `List`, made with `s.as_str()` and `xs[..]`: use them for parameters, but do not store them in a `type`. See `ksc doc parameters`.
 
 Only `main` and tests make a `BlockingIo`; other functions that read or print take `io: Io`.
 

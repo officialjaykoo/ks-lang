@@ -434,6 +434,8 @@ impl Checker {
         self.body.nodes[checked made.to_usize()].ty = self.body.result
         let whole = self.body.node(made)
         let _ = self.add(Op.Block, whole.a, 0, whole.ty, node)
+        // What is from outside is there for each iteration.
+        let _ = self.keep(&h, s, 0, self.body.params)
         // Its own check, as other threads run it.
         var values = Map[u32, u128].new()
         for i in 0..self.body.nodes.len() {
