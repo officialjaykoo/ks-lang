@@ -32,7 +32,7 @@ x-times Rust-safe if nothing else is said. Causes and what was ruled out: `docs/
 
 **macOS** is put off (J, 2026-12-30). The code for it is on the branch `macos-ci`, and no program of KS has run on a Mac yet.
 
-**Packages** are built: `docs/design/ks-packages.md`. The first one is https://github.com/officialjaykoo/ks-json. On `main` it implements `Sink` and `Source` of `std.data` (beating `serde_json` on typed read and write), `Tree` editing, indented output and `Stream` (committed locally pending a release with the new std additions).
+**Packages** are built: `docs/design/ks-packages.md`. The first one is https://github.com/officialjaykoo/ks-json. In a local commit (not yet on `main`, pending a release with the new std additions) it implements `Sink` and `Source` of `std.data`, `Tree` editing, indented output and `Stream`.
 
 **Linux on ARM** runs on a real CPU in `ci.yml` and `release.yml`, both started by hand. What is not there:
 - Any number for its speed.
