@@ -118,7 +118,7 @@ fn __evented_read(stream: TcpStream, buf: SliceMut[u8]) -> Result[usize, IoError
         __iocp_join_late(stream.socket)
     }
     var op = __iocp_op(__task_current())
-    var part: Array[usize, 2] = [__net_len(buf.len()).wrapping_to_usize(), buf.as_ptr().addr()]
+    var part: Array[usize, 2] = [__net_room(buf.len()).wrapping_to_usize(), buf.as_ptr().addr()]
     var flags = 0u32
     let at = ptr_of(&op).addr()
     let status = unsafe { WSARecv(stream.socket, ptr_of(&part).cast[u8](), 1u32, Ptr[u32].null(), ptr_of(&flags), __at(at), Ptr[u8].null()) }

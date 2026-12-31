@@ -87,12 +87,19 @@ fn __net_len(len: usize) -> i32 {
     if len > 0x7FFF_FFFFusize { 0x7FFF_FFFFi32 } else { len.wrapping_to_i32() }
 }
 
+/// The room that one read of a stream hands to the system. At each call Windows locks all of the memory that it could write to, also
+/// what stays empty: 1 GB read with all that is left as the room took 3.9 s, and in pieces of 256 KB 0.6 s. Writes and files, whose
+/// calls use all of it, do not have this cost.
+fn __net_room(len: usize) -> i32 {
+    if len > 262144usize { 262144i32 } else { len.wrapping_to_i32() }
+}
+
 fn __net_count(n: i32) -> Result[usize, IoError] {
     if n < 0i32 { Err(__net_error()) } else { Ok(n.wrapping_to_usize()) }
 }
 
 fn __net_read(stream: TcpStream, buf: SliceMut[u8]) -> Result[usize, IoError] {
-    __net_count(unsafe { recv(stream.socket, buf.as_ptr(), __net_len(buf.len()), 0i32) })
+    __net_count(unsafe { recv(stream.socket, buf.as_ptr(), __net_room(buf.len()), 0i32) })
 }
 
 fn __net_write(stream: TcpStream, data: Slice[u8]) -> Result[usize, IoError] {
