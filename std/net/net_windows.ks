@@ -99,10 +99,20 @@ fn __net_connect_within(addr: SocketAddr, millis: u32) -> Result[TcpStream, IoEr
         // An `fd_set` is a count and the sockets. The one for errors is told if there is no connection.
         var writes: Array[usize, 2] = [1usize, stream.socket]
         var errors: Array[usize, 2] = [1usize, stream.socket]
-        var time: Array[i32, 2] = [(millis / 1000u32).wrapping_to_i32(), (millis % 1000u32 * 1000u32).wrapping_to_i32()]
-        let n = unsafe { select(0i32, Ptr[u8].null(), ptr_of(&writes).cast[u8](), ptr_of(&errors).cast[u8](), ptr_of(&time).cast[i32]()) }
-        if n < 0i32 { return Err(__net_error()) }
-        if n == 0i32 { return Err(IoError.TimedOut) }
+        // `select` can say up to 5 ms too early that the time is over.
+        let end = __clock() + millis.to_usize() * 1000000usize
+        var left = millis
+        loop {
+            var time: Array[i32, 2] = [(left / 1000u32).wrapping_to_i32(), (left % 1000u32 * 1000u32).wrapping_to_i32()]
+            let n = unsafe { select(0i32, Ptr[u8].null(), ptr_of(&writes).cast[u8](), ptr_of(&errors).cast[u8](), ptr_of(&time).cast[i32]()) }
+            if n < 0i32 { return Err(__net_error()) }
+            if n > 0i32 { break }
+            let now = __clock()
+            if now >= end { return Err(IoError.TimedOut) }
+            left = ((end - now - 1usize) / 1000000usize + 1usize).wrapping_to_u32()
+            writes = [1usize, stream.socket]
+            errors = [1usize, stream.socket]
+        }
         // `select` leaves the sockets that something happened to. `SO_ERROR` only says why there is no connection: with one it often
         // took a tick of the clock of Windows, 15 ms.
         if errors[0] != 0usize {
