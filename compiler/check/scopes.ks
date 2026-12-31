@@ -21,14 +21,14 @@ use parse.tree.NodeKind
 use parse.tree.NONE
 
 impl Heads {
-    // Fails if the constant is wrong, or if its value is not known.
+    // The constant that a name means, or `NO_ROW`.
     pub fn find_constant(inout self, s: Sources, at: Place, id: u32, name: u32, qualifier: u32) -> Result[RowId, Fail] {
         var found = NO_ROW
         if qualifier != names.NO_NAME {
             let module = self.module_of(s, at, id, name, qualifier)?
             if module == NO_MODULE { return Ok(NO_ROW) }
             found = self.decls.item(module, name)
-            if found == NO_ROW || self.decls.rows[checked found].kind != NodeKind.ComptimeLet || !self.has_value(found) { return Ok(NO_ROW) }
+            if found == NO_ROW || self.decls.rows[checked found].kind != NodeKind.ComptimeLet { return Ok(NO_ROW) }
             if !self.is_visible(at, found) { return self.fail_row(s, at, ErrorKind.Private, id, name, found.n, types.ERROR) }
             return Ok(found)
         }
@@ -40,13 +40,6 @@ impl Heads {
             }
         }
         if found != NO_ROW && self.decls.rows[checked found].kind == NodeKind.ComptimeLet { Ok(found) } else { Ok(NO_ROW) }
-    }
-
-    // Whether a constant is there: one of std always is, and nobody can name another one before its turn.
-    fn has_value(self, row: RowId) -> bool {
-        if self.decls.module(self.decls.rows[checked row]) == STD || !self.early.is_ready { return true }
-        let state = self.state(row)
-        state != State.New && state != State.Running && state != State.Wrong
     }
 
     pub fn is_visible(self, at: Place, row: RowId) -> bool {

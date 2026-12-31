@@ -356,6 +356,7 @@ pub enum Wrong {
     SaysError, // the text `ty2`
     RuntimeOnly, // the function `name`
     RuntimeVar, // `name`
+    ConstantCircle, // `name`; `other` names from `number` on in `missing`, each of which needs the next one
     ConstantType, // `name` has `ty` and not `ty2`
     ParamValue, // `name` needs `ty`, and not `ty2`
     LengthValue, // `name`, or `NO_NAME` for an expression
@@ -657,6 +658,7 @@ pub fn may_follow(kind: Wrong) -> bool {
         Wrong.SaysError => false,
         Wrong.RuntimeOnly => false,
         Wrong.RuntimeVar => false,
+        Wrong.ConstantCircle => false,
         Wrong.ConstantType => false,
         Wrong.ParamValue => false,
         Wrong.LengthValue => false,
@@ -673,6 +675,7 @@ pub fn is_about_values(kind: Wrong) -> bool {
         Wrong.SaysError => true,
         Wrong.RuntimeOnly => true,
         Wrong.RuntimeVar => true,
+        Wrong.ConstantCircle => true,
         Wrong.ConstantType => true,
         Wrong.ParamValue => true,
         Wrong.LengthValue => true,

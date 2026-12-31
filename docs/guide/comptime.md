@@ -2,7 +2,7 @@
 
 `comptime let`, tables, and code that runs in the compiler.
 
-- `comptime let NAME: T = expr` is a constant of the module. It can be the length of an array.
+- `comptime let NAME: T = expr` is a constant of the module. It can be the length of an array. The order does not matter, but constants cannot need each other in a circle (E0029).
 - An array constant is a table in read-only memory: `TABLE[i]` needs a proof or `checked`.
 - `comptime { ... }` runs when the program is compiled. A failed `assert` in it is a compile error.
 - Any function without I/O and heap memory can be called (E0029), up to 1,000,000 steps and 64 nested calls (E0030).

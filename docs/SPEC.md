@@ -49,7 +49,7 @@ There are no semicolons. Blocks use braces, and nearly everything is an expressi
 | Performance loops | `vector for i in 0..n`, `par for i in 0..n` | Compile error if not vectorized / parallelized |
 | Errors | `Result[T, E]`, postfix `?` | No exceptions; panic aborts |
 | Absence | `Option[T]` | No null |
-| Compile time | `comptime n: usize`, `comptime let N = 4`, `comptime { ... }` | Replaces most macros |
+| Compile time | `comptime n: usize`, `comptime let N = 4`, `comptime { ... }` | Replaces most macros. Constants can use each other in any order, also those of other modules, but not in a circle (`E0029`) |
 | Regions | `region r { let t = r.alloc(Tree.new()) }` | Freed in bulk at block end |
 | Low level | `unsafe { ... }`, `unsafe impl`, `*T`, `extern "C" fn` | Raw pointers and FFI only inside `unsafe` |
 | Attributes | `@derive(..)`, `@soa`, `@align(n)`, `@fast_math`, `@cold`, `@multiversion(..)`, `@c`, `@export("name")`, `@link("lib")`, `@test`, `@reference(..)`, `@reference_case(..)` | All directives start with `@`; one that is not known is an error (`E0002`) |

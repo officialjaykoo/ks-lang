@@ -1,7 +1,7 @@
 // What runs at compile time: when, and with which functions. `machine.ks` runs it.
 //
-// The value of each constant is made once, in the order of the program, before the heads and bodies are checked. A constant whose turn
-// has not come is not there yet, as in Rust. Those of std are made when something asks for them. An expression in a type or in a body
+// The value of each constant is made once, before the heads and bodies are checked: in the order of the program, but one that another
+// constant needs is made when that asks for it. Those of std are only made when something asks for them. An expression in a type or in a body
 // runs when the check reaches it. Before it runs, all functions that it reaches are checked, with a `Checker` of their own each, so
 // this can happen in the middle of a body.
 
@@ -43,6 +43,12 @@ pub type Early {
     values: Map[u32, u32],
     // Whether the values of constants are made by now, or are being made.
     pub is_ready: bool,
+    // The constants that are being made, each for the one before it.
+    making: List[RowId],
+    // The functions of the program that are being checked for one, each with the count of `making` then.
+    checking: List[(RowId, usize)],
+    // The errors of those that were made for another one: what asked may be tried again without its own errors.
+    pub held: List[HeadError],
     // Checkers that nobody uses now.
     pub spare: List[Checker],
     // The number of the body of each `FnItem` that an expression reached.
@@ -66,11 +72,11 @@ impl Early {
 
     // Without what is only for the errors.
     pub fn for_thread(self) -> Early {
-        Early(values: self.values.clone(), is_ready: self.is_ready, spare: List.new(), bodies: self.bodies.clone(), running: Set.new(), laters: self.laters.clone(), new_laters: List.new(), faults: List.new(), missing: List.new())
+        Early(values: self.values.clone(), is_ready: self.is_ready, making: List.new(), checking: List.new(), held: List.new(), spare: List.new(), bodies: self.bodies.clone(), running: Set.new(), laters: self.laters.clone(), new_laters: List.new(), faults: List.new(), missing: List.new())
     }
 
     pub fn new() -> Early {
-        Early(values: Map.new(), is_ready: false, spare: List.new(), bodies: Map.new(), running: Set.new(), laters: Map.new(), new_laters: List.new(), faults: List.new(), missing: List.new())
+        Early(values: Map.new(), is_ready: false, making: List.new(), checking: List.new(), held: List.new(), spare: List.new(), bodies: Map.new(), running: Set.new(), laters: Map.new(), new_laters: List.new(), faults: List.new(), missing: List.new())
     }
 }
 
@@ -108,12 +114,24 @@ impl Heads {
         self.is_loose = before.is_loose
     }
 
-    // The value of a constant and its type. `None` if it has none, or not yet.
+    // The value of a constant and its type, made now if it is not there. `None` if it has none.
     pub fn constant_of(inout self, s: Sources, row: RowId) -> Result[Option[(u32, u32)], Fail] {
         if row == NO_ROW { return Ok(None) }
         if !self.early.is_ready { return Err(Fail.Open) }
-        let state = if self.decls.module(self.decls.rows[checked row]) == STD { self.ask_row(s, row) } else { self.state(row) }
+        if self.state(row) == State.Running { return Err(self.needs_itself(s, row)) }
+        let is_std = self.decls.module(self.decls.rows[checked row]) == STD
+        if self.state(row) == State.New {
+            let count = self.errors.len()
+            let before = self.set_aside()
+            self.is_loose = false
+            let _ = self.ask_row(s, row)
+            self.set_back(before)
+            if !is_std { while self.errors.len() > count { self.early.held.push(self.errors.pop().unwrap()) } }
+        }
+        let state = self.state(row)
         if state == State.Open { return Err(Fail.Open) }
+        // Its error is there.
+        if state == State.Wrong && !is_std { return Err(Fail.Reported) }
         if state != State.Right && state != State.NoViews { return Ok(None) }
         match self.early.values.get(row.n) {
             Some(value) => Ok(Some((self.of(row)[checked 0], value))),
@@ -121,8 +139,29 @@ impl Heads {
         }
     }
 
+    // The error for constants that need each other in a circle, at the first of them that was asked for.
+    fn needs_itself(inout self, s: Sources, row: RowId) -> Fail {
+        if self.early.faults.iter().any(fn(e) => e.kind == Wrong.ConstantCircle && e.row == row) { return Fail.Reported }
+        let from = self.early.making.iter().position(fn(of) => of == row).unwrap_or(0)
+        let at = self.spot(s, row)
+        var e = BodyError.new(Wrong.ConstantCircle, at.decl.first, at.decl.last)
+        e.name = self.decls.rows[checked row].name
+        e.number = self.code.missing.len().wrapping_to_u32()
+        for of in self.early.making[checked from..] { self.code.missing.push(self.decls.rows[checked of].name) }
+        e.other = (self.early.making.len() - from).wrapping_to_u32()
+        let id = s.file(at.which).tree.number(at.part, at.decl.b + 1)
+        self.fault(Place(row: row, module: self.decls.module(self.decls.rows[checked row]), part: at.part, is_shown: true, is_form: false), id, e)
+    }
+
     // The type and value of `comptime let NAME: type = value`.
     pub fn constant(inout self, s: Sources, file: File, at: Place, decl: tree.Node) -> Result[u32, Fail] {
+        self.early.making.push(at.row.clone())
+        let made = self.constant_now(s, file, at, decl)
+        let _ = self.early.making.pop()
+        made
+    }
+
+    fn constant_now(inout self, s: Sources, file: File, at: Place, decl: tree.Node) -> Result[u32, Fail] {
         let node = file.tree.number(at.part, decl.b)
         let wanted = if node == NONE { NONE } else { self.resolve(s, file, at, node)? }
         let id = file.tree.number(at.part, decl.b + 1)
@@ -264,7 +303,11 @@ impl Heads {
         self.by = None
         self.is_loose = false
         var c = self.checker()
-        if !is_std && self.code.states[checked row] == BodyState.Unchecked { check.check_one(&c, &self, s, row) }
+        if !is_std && self.code.states[checked row] == BodyState.Unchecked {
+            self.early.checking.push((row, self.early.making.len()))
+            check.check_one(&c, &self, s, row)
+            let _ = self.early.checking.pop()
+        }
         let made = if !is_std && self.is_alone(s, row) { self.code.numbers[checked row] } else { instances.make(&c, &self, s, item, row, by) }
         self.early.spare.push(move c)
         self.set_back(before)
@@ -284,7 +327,13 @@ impl Heads {
         }
         if self.code.instances.endless.contains(row.n) { return Err(Fail.Reported) }
         match self.code.states[checked row] {
-            BodyState.Running => Ok(None),
+            BodyState.Running => {
+                // It names a constant that is made by calling it.
+                let count = self.early.making.len()
+                if !self.early.checking.iter().any(fn(of) => of.0 == row && of.1 < count) { return Ok(None) }
+                let last = self.early.making[checked count - 1]
+                Err(self.needs_itself(s, last))
+            }
             BodyState.Wrong => Err(Fail.Reported),
             BodyState.Unchecked => Err(if self.state(row) == State.Wrong && self.is_alone(s, row) { Fail.Reported } else { Fail.Open }),
             _ => Err(Fail.Open),

@@ -33,7 +33,7 @@ To try a change of std without a build, set `KSC_STD` to its folder: `ksc` then 
 - `closures_and_iter.rs` — Closures (`let`/`&`/`move` captures), `Box[fn(..)]`, `Iter` adapters/consumers, container iterators, escape rejections (`E0024`/`E0026`), and LLVM IR inlining.
 - `comparisons.rs` — `==` of text and of enums for each length and variant, no read outside of the text, and that simple ones are no calls.
 - `cold_attr.rs` — `@cold` attribute and `cold_path()` branch-weight lowering and IR checks.
-- `comptime.rs` — `comptime` HIR interpreter, `comptime let`/`comptime { ... }`, `[comptime N: usize]` generics, parameter specialization IR, and purity/limit rejections (`E0029`/`E0030`).
+- `comptime.rs` — `comptime` HIR interpreter, `comptime let`/`comptime { ... }`, `[comptime N: usize]` generics, parameter specialization IR, purity/limit rejections (`E0029`/`E0030`), and constants in any order and in circles.
 - `condvar_and_channels.rs` — `Condvar` (`notify_one`/`notify_all`/`wait`) and bounded/unbounded MPMC channels (`channel[T](cap)`, `Sender[T]`, `Receiver[T]`, `send`/`recv`/`try_recv`/`close`, owned `String` transfer across threads).
 - `debug_info.rs` — `-g` / `-g1` DWARF/CodeView debug info metadata, line tables, and local variable declarations (including `Simd`/`Mask` vector types).
 - `diag_json.rs` — `--error-format=json` machine-readable diagnostics and structured fix suggestions.

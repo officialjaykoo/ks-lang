@@ -1516,6 +1516,21 @@ pub fn report(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Name
             text.write_format(f"comptime error: runtime variable `{name}` cannot be used at comptime")
             hint.push_str(KNOWN_VALUES)
         }
+        Wrong.ConstantCircle => {
+            code = Code.E0029
+            text.write_format(f"comptime error: constant `{name}` needs its own value")
+            let count = e.other.to_usize()
+            if count > 1 {
+                text.push_str(": ")
+                for i in 0..count {
+                    if i == 5 && count > 8 { text.write_format(f"{count - 6} more -> ") }
+                    if i >= 5 && i + 1 < count && count > 8 { continue }
+                    text.write_format(f"`{all.name(missing[checked e.number.to_usize() + i])}` -> ")
+                }
+                text.write_format(f"`{name}`")
+            }
+            hint.push_str(if count > 1 { "give one of them a value that needs none of the others" } else { "give it a value that does not need it, also not in a function that it calls" })
+        }
         Wrong.ConstantType => {
             code = Code.E0029
             text.write_format(f"comptime error: constant `{name}` has type `{ty}`, expected `{ty2}`")

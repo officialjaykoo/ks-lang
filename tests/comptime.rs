@@ -320,3 +320,68 @@ fn length_of_a_constant_and_places_of_errors() {
     let (is_ok, text) = build("operation.ks", "comptime let SAME = \"a\" == \"b\"\nfn main() {}\n");
     assert!(!is_ok && text.contains("`StrLen` is not allowed"), "{text}");
 }
+
+/// A constant had to stand before the one that uses it, also in another module: there the order of the `use` lines decided.
+#[test]
+fn constants_need_no_order() {
+    let tmp = std::env::temp_dir().join(format!("ksc_constant_order_{}", std::process::id()));
+    std::fs::create_dir_all(&tmp).unwrap();
+    let write = |name: &str, src: &str| std::fs::write(tmp.join(name), src).unwrap();
+    let ksc = |what: &str, name: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_ksc")).arg(what).arg(tmp.join(name)).output().expect("run ksc");
+        (out.status.code(), String::from_utf8_lossy(&out.stderr).into_owned())
+    };
+    let errors = |text: &str| text.matches("Error").count();
+
+    write("alpha.ks", "use beta\nuse zeta.Z\npub comptime let A: i64 = beta.B + Z.wrapping_to_i64()\n");
+    write("beta.ks", "use zeta\npub comptime let B: i64 = twice(zeta.Z / 2) + 1\nfn twice(n: usize) -> i64 { n.wrapping_to_i64() * 2 }\npub fn half() -> i64 { twice(HALF / 2) }\ncomptime let HALF: usize = zeta.Z / 2\n");
+    write("zeta.ks", "pub comptime let Z: usize = 4\n");
+    let uses = ["use zeta\n", "use alpha.A\n", "use beta.half\n"];
+    for (i, order) in [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]].into_iter().enumerate() {
+        let name = format!("order_{i}.ks");
+        write(&name, &format!("{}{}{}comptime let TOP: Array[i64, zeta.Z] = Array.filled(A)\nfn main() {{ assert(TOP[checked 3] == 9 && half() == 2) }}\n", uses[order[0]], uses[order[1]], uses[order[2]]));
+        let (code, text) = ksc("run", &name);
+        assert!(code == Some(0), "{order:?}\n{text}");
+    }
+
+    // In one file: through a table, its length, an index, a method and generic functions.
+    write("one_file.ks", "fn main() { assert(A == 6 && id[i64](U) == 2) }
+fn id[T: Copy](x: T) -> T {
+    let y: Array[T, N] = Array.filled(x)
+    y[checked M - 5]
+}
+comptime { assert(A == 6) }
+comptime let U: i64 = id(T[K])
+comptime let T: Array[i64, N] = [1, 2, 3]
+comptime let K: usize = 1
+comptime let N: usize = LAST.wrapping_to_usize()
+comptime let LAST: i64 = 3
+comptime let A: i64 = P(x: 1).size()
+type P { x: i64 }
+impl P { fn size(self) -> i64 { self.x + M.wrapping_to_i64() } }
+comptime let M: usize = 5
+");
+    let (code, text) = ksc("run", "one_file.ks");
+    assert!(code == Some(0), "{text}");
+
+    // One that is wrong has its own error, once, and those that need it have none.
+    write("wrong.ks", "comptime let A: i64 = id(B)\ncomptime let C: i64 = B\nfn id[T](x: T) -> T { x }\ncomptime let B: i64 = 1 / 0\nfn main() { assert(A == C) }\n");
+    let (code, text) = ksc("check", "wrong.ks");
+    assert!(code == Some(1) && errors(&text) == 1 && text.contains("division by zero") && text.contains("wrong.ks:4:23"), "{text}");
+
+    // A circle: of one, of several, over modules, and through functions.
+    write("one.ks", "use two\npub comptime let A: i64 = two.B\n");
+    write("two.ks", "use one.A\npub comptime let B: i64 = A\n");
+    for (name, src, message, place) in [
+        ("itself.ks", "comptime let S: i64 = S + S\nfn main() {}\n", "constant `S` needs its own value", "itself.ks:1:1"),
+        ("three.ks", "comptime let A: i64 = B + C\ncomptime let B: i64 = C\ncomptime let C: i64 = A\nfn main() { assert(A == B) }\n", "`A` needs its own value: `A` -> `B` -> `C` -> `A`", "three.ks:1:1"),
+        ("modules.ks", "use one.A\nfn main() { assert(A == 1) }\n", "`A` needs its own value: `A` -> `B` -> `A`", "one.ks:2:5"),
+        ("in_fn.ks", "comptime let G: i64 = g(1)\nfn g(x: i64) -> i64 { if x == 0 { G } else { 1 } }\nfn main() {}\n", "constant `G` needs its own value", "in_fn.ks:1:1"),
+        ("behind_fn.ks", "comptime let G: i64 = g(1)\nfn g(x: i64) -> i64 { if x == 0 { H } else { 1 } }\ncomptime let H: i64 = g(1)\nfn main() {}\n", "constant `H` needs its own value", "behind_fn.ks:3:1"),
+    ] {
+        write(name, src);
+        let (code, text) = ksc("check", name);
+        assert!(code == Some(1) && errors(&text) == 1 && text.contains("E0029") && text.contains(message) && text.contains(place), "{name}\n{text}");
+    }
+    let _ = std::fs::remove_dir_all(&tmp);
+}

@@ -467,6 +467,9 @@ impl Heads {
         for id in self.decls.rows.ids() {
             if self.decls.rows[checked id].kind == NodeKind.ComptimeLet && self.decls.module(self.decls.rows[checked id]) != STD && self.is_whole(id) { let _ = self.ask(s, id) }
         }
+        var held = List[HeadError].new()
+        swap(&held, &self.early.held)
+        for e in held.into_iter() { self.errors.push(move e) }
     }
 
     // Checks the heads that Rust checks without a use, in its order, after `start`.
