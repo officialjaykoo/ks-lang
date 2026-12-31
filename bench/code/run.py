@@ -51,6 +51,7 @@ SEEDS = {
 # A newer SEED makes them needless.
 STEPS = (
     "3778f9a7086d0551ce920d1bba3373e74fa57a91",  # `Table` and `@derive(Id)`, for `compiler/base/ids.ks`
+    "d4e90d556bf10684cef6930e594c778a1b3c6133",  # `Copy` value for `move` (79d5e07) and `select` as a name, for `std/net/net_windows.ks`
 )
 RELEASES = "https://github.com/officialjaykoo/ks-lang/releases/download"
 BEFORE = os.environ.get("KSC_BEFORE", os.path.join(BUILD, "ksc-ks-before" + EXE))

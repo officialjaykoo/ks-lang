@@ -524,3 +524,62 @@ fn main() {
         "101 101 112 200 -1 303 4950"
     );
 }
+
+#[test]
+fn borrowed_fn_param_into_adapter_rejects_owning_callable_with_e0011() {
+    let boxed_into_map = r#"
+fn apply(xs: Slice[i64], f: fn(i64) -> i64) -> i64 {
+    var sum = 0
+    for x in xs.iter().map(f) { sum += x }
+    sum
+}
+fn main() {
+    let owned = "hi".to_string()
+    let b: Box[fn(i64) -> i64] = Box.new(fn[move owned](x: i64) -> i64 => x + owned.byte_len().wrapping_to_i64())
+    let a = [1, 2, 3]
+    let _ = apply(a[..], b)
+}
+"#;
+    let e1 = support::check(boxed_into_map).unwrap_err();
+    assert_eq!(e1.code, "E0011", "unexpected: {:?}", e1);
+
+    let owning_closure_into_map = r#"
+fn apply(xs: Slice[i64], f: fn(i64) -> i64) -> i64 {
+    var sum = 0
+    for x in xs.iter().map(f) { sum += x }
+    sum
+}
+fn main() {
+    let owned = "hi".to_string()
+    let f = fn[move owned](x: i64) -> i64 => x + owned.byte_len().wrapping_to_i64()
+    let a = [1, 2, 3]
+    let _ = apply(a[..], f)
+}
+"#;
+    let e2 = support::check(owning_closure_into_map).unwrap_err();
+    assert_eq!(e2.code, "E0011", "unexpected: {:?}", e2);
+
+    let boxed_into_move_param = r#"
+fn take(move g: fn(i64) -> i64) -> i64 { g(1) }
+fn pass(f: fn(i64) -> i64) -> i64 { take(f) }
+fn main() {
+    let owned = "hi".to_string()
+    let b: Box[fn(i64) -> i64] = Box.new(fn[move owned](x: i64) -> i64 => x + owned.byte_len().wrapping_to_i64())
+    let _ = pass(b)
+}
+"#;
+    let e3 = support::check(boxed_into_move_param).unwrap_err();
+    assert_eq!(e3.code, "E0011", "unexpected: {:?}", e3);
+
+    // Passing a borrowed Box[fn] on to a function that also only borrows it remains valid.
+    let borrow_forwarding = r#"
+fn use_it(g: fn(i64) -> i64) -> i64 { g(1) }
+fn pass(f: fn(i64) -> i64) -> i64 { use_it(f) }
+fn main() {
+    let owned = "hi".to_string()
+    let b: Box[fn(i64) -> i64] = Box.new(fn[move owned](x: i64) -> i64 => x + owned.byte_len().wrapping_to_i64())
+    assert(pass(b) == 3)
+}
+"#;
+    support::check(borrow_forwarding).unwrap();
+}

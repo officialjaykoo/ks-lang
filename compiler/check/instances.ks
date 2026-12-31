@@ -333,14 +333,15 @@ pub fn make(inout c: Checker, inout h: Heads, s: Sources, item: u32, row: RowId,
             if made.is_some() { return keep(&h, move made) }
         }
     }
+    let owning_fn = !is_std && generic != NONE && has_owning_fn(&h, s, row, item)
     let made = if has_values {
         c.body_for(&h, s, row, by, shows_use)
-    } else if !is_std && generic != NONE && !gets_columns && !has_view(&h, s, item) && has_same_form(&h, s, generic, by) {
+    } else if !is_std && generic != NONE && !gets_columns && !owning_fn && !has_view(&h, s, item) && has_same_form(&h, s, generic, by) {
         put_in(&h, s, generic, by)
     } else {
         // Without a view, all errors were found in the generic body. If that is wrong and takes a function, they are about that of the
-        // first use. What a line can print is known only here.
-        let is_shown = (is_std && h.wants_std) || shows_first || shows_use || gets_columns || (!is_std && generic != NONE && (has_view(&h, s, item) || h.body(generic).asked.iter().any(fn(asked) => asked.what == Question.Prints || asked.what == Question.Owns)))
+        // first use. What a line can print, or whether a `fn` parameter owns something, is known only here.
+        let is_shown = (is_std && h.wants_std) || shows_first || shows_use || gets_columns || owning_fn || (!is_std && generic != NONE && (has_view(&h, s, item) || h.body(generic).asked.iter().any(fn(asked) => asked.what == Question.Prints || asked.what == Question.Owns)))
         c.again(&h, s, row, by, is_shown, false)
     }
     if shows_use && made.is_none() && !c.is_open { let _ = h.code.instances.shown.insert(row.n) }
@@ -470,6 +471,19 @@ fn has_view(inout h: Heads, s: Sources, id: u32) -> bool {
     for i in 0..h.pool.list(h.pool.item(id)).len() {
         let arg = h.pool.list(h.pool.item(id))[checked i]
         if h.is_second_class(s, arg).unwrap_or(true) { return true }
+    }
+    false
+}
+
+// Whether an instance of a function with `fn` parameters receives a callable that is not `Copy` (such as a `Box[fn]` or an owning
+// closure). The generic body assumed every `fn` parameter is `Copy`, so it has to be checked again and show any E0011 it finds.
+fn has_owning_fn(inout h: Heads, s: Sources, row: RowId, id: u32) -> bool {
+    let count = h.fn_params(s, row).to_usize()
+    let len = h.pool.list(h.pool.item(id)).len()
+    if count == 0 || count > len { return false }
+    for i in len - count..len {
+        let arg = h.pool.list(h.pool.item(id))[checked i]
+        if h.is_copy(s, arg) != Answer.Yes { return true }
     }
     false
 }

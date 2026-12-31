@@ -73,7 +73,6 @@ Possible later additions, no questions: `@name` on the variants of an `enum`; a 
 
 **The compiler and its tools**
 - Nothing checks proofs while a program runs.
-- A function that passes a borrowed `fn` parameter on to an adapter such as `map`, called with a `Box[fn]` or a closure that owns something, gets "this compiler cannot check" (E0006) instead of E0011.
 - With `clang` as the linker on Windows, `-L` cannot name a folder with characters outside of the code page of the system.
 - On Windows a `ksc` that `run.py` made loads DLLs of MSYS2, so run it inside `scripts/devenv.*`.
 - At 6 threads the ratios of `graph-bfs`, `mandelbrot`, `arc-contention` and `struct-buffers` spread by 6 to 21%, so 10 runs cannot decide a gate of 3% there.
