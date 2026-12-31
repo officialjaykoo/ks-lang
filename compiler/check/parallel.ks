@@ -421,7 +421,7 @@ impl Checker {
                 self.waiting.push(self.add(if is_lent { Op.Lend } else { Op.Let }, local, element, types.UNIT, node))
             }
         }
-        let made = self.block(&h, s, f, node.a, result)?
+        let made = self.block(&h, s, f, node.a, if result == NONE { types.UNIT } else { result })?
         if result == NONE { self.check_tail_used(&h, s, f, node.a, made)? } else if self.ty(made) != result {
             let at = self.node(f, node.a)
             var e = BodyError.new(Wrong.ParYields, at.first, at.last)

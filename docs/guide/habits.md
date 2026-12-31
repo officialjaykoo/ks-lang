@@ -39,7 +39,7 @@ What Rust, C++, Python or Go write, and the KS form.
 | `fs::create_dir_all`, `env::var`, `process::exit`, `process::Command` | `io.create_dirs(p)`, `io.env_var(n)`, `io.exit(c)`, `io.run(c)` ([`Io`](std/io.md)) |
 | `rand::random()`, `SystemTime::now()` | `Random.new(io.random_seed())`, `io.utc_now()` |
 | global I/O, `BlockingIo.new()` anywhere | pass `io: Io` on from `main` |
-| ignoring a result | `let _ = map.insert(k, v)`; a `Result` or value that is not used is an error |
+| ignoring a result | `map.insert(k, v)` and other calls that change something need nothing; `let _ = f(x)` for the rest: a `Result` or value that is not used is an error |
 
 ## Safety and speed
 

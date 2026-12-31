@@ -203,6 +203,8 @@ impl Checker {
                 result = self.ty(made)
             } else if self.ty(made) != result {
                 let at = self.node(f, arm.b)
+                // Nobody gets the value.
+                if want == types.UNIT { let _ = self.check_used(&h, s, f, arm.b, made)? }
                 var e = BodyError.new(Wrong.Arms, at.first, at.last)
                 e.ty = result
                 e.ty2 = self.ty(made)
@@ -216,7 +218,13 @@ impl Checker {
     fn arm(inout self, inout h: Heads, s: Sources, f: File, arm: tree.Node, ty: u32, want: u32, state: u32) -> Result[u32, Fail] {
         let pattern = self.pattern(&h, s, f, arm.a, ty, state)?
         let made = self.expr(&h, s, f, arm.b, want)?
-        let value = self.consume(&h, s, made)?
+        var value = self.consume(&h, s, made)?
+        if want == types.UNIT && self.ty(value) != types.UNIT && !self.ends[checked value.to_usize()] && self.may_ignore(&h, s, value)? {
+            let base = self.waiting.len()
+            let at = self.node(f, arm.b)
+            let _ = self.ignore(&h, s, at, value)?
+            value = self.end_block(base, NONE, types.UNIT, at)
+        }
         self.waiting.push(pattern)
         self.waiting.push(value)
         Ok(value)

@@ -45,7 +45,7 @@ fn main() {
                 assert(shared_label.byte_len() == 6usize)
                 var k: i64 = 0
                 while k < 1000 {
-                    let _ = counter.fetch_add(1, Ordering.Relaxed)
+                    counter.fetch_add(1, Ordering.Relaxed)
                     k += 1
                 }
             })

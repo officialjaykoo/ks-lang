@@ -317,7 +317,9 @@ The default is value semantics. There is no GC and no default reference counting
 
 ### 7.2 Mistakes that are errors
 
-What compiles in other languages and is most often a mistake: a value that nobody uses, above all a `Result` (`E0049`; `let _ =` discards on purpose and drops at once), two things on one line (`E0050`), code or a `match` arm that never runs (`E0051`), a variable that nobody reads and that hides another one or is assigned later (`E0052`), a number that does not fit its type (`E0053`), a value assigned to or compared with itself (`E0054`), a constant shift by the width or more (`E0055`), a lock guard that is dropped at once (`E0056`), and `{name}` in a plain string that is printed (`E0057`).
+What compiles in other languages and is most often a mistake: a value that nobody uses, above all a `Result` (`E0049`; `let _ =` discards on purpose and drops at once; below is where that is not needed), two things on one line (`E0050`), code or a `match` arm that never runs (`E0051`), a variable that nobody reads and that hides another one or is assigned later (`E0052`), a number that does not fit its type (`E0053`), a value assigned to or compared with itself (`E0054`), a constant shift by the width or more (`E0055`), a lock guard that is dropped at once (`E0056`), and `{name}` in a plain string that is printed (`E0057`).
+
+The value of a call may be ignored without `let _ =` if the call can change something that its caller still sees: it has an argument for an `inout` parameter, `inout self` too, or it is `swap`, `fetch_add` or `fetch_sub` of an atomic. So `m.insert(k, v)`, `xs.pop()` and `n.fetch_add(1, order)` can stand alone, also as the last line of a function, block or `match` arm that gives `()`. The head of the function decides, not its body. A `Result` in the type, a view, a place and a lock guard are never ignored.
 
 ## 8. Errors, panics, and cleanup
 

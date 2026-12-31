@@ -96,12 +96,12 @@ fn test_threads() {
     let hits = AtomicI64.new(0)
     thread_scope(fn(s: ThreadScope) {
         s.spawn(fn() {
-            let _ = hits.fetch_add(1, Ordering.Relaxed)
+            hits.fetch_add(1, Ordering.Relaxed)
         })
     })
     task_group g {
         g.start(fn() {
-            let _ = hits.fetch_add(1, Ordering.Relaxed)
+            hits.fetch_add(1, Ordering.Relaxed)
         })
     }
     assert(hits.load(Ordering.SeqCst) == 2 && thread_spawn(fn() => 5).join() == 5)

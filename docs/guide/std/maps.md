@@ -152,9 +152,9 @@ use std.collections.SortedMap
 @test
 fn test_in_order() {
     var prices = SortedMap[i64, String].new()
-    let _ = prices.insert(30, "tea".to_string())
-    let _ = prices.insert(10, "water".to_string())
-    let _ = prices.insert(20, "milk".to_string())
+    prices.insert(30, "tea".to_string())
+    prices.insert(10, "water".to_string())
+    prices.insert(20, "milk".to_string())
     let keys: List[i64] = prices.keys().collect()
     assert(keys[..] == [10, 20, 30][..])
     for (price, name) in prices.range(15, 30) { assert(price == 20 && name.as_str() == "milk") }

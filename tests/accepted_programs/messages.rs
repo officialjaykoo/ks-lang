@@ -341,10 +341,10 @@ fn a_statement_that_does_nothing_is_an_error() {
         ("r(1)", &["2 E0049"]),
         ("x == 5", &["2 E0049"]),
         ("x.wrapping_add(4)", &["2 E0049"]),
-        ("xs.pop()\nlet _ = xs.pop()", &["2 E0049"]),
-        ("if x == 1 { xs.pop() }", &["2 E0049"]),
-        ("if x == 1 { xs.pop() } else { xs.pop() }\nx = 2", &["2 E0049"]),
-        ("for i in 0..3 { xs.pop() }\nwhile x < 0 { x + 1 }", &["2 E0049", "3 E0049"]),
+        ("xs.len()\nlet _ = xs.pop()\nxs.pop()", &["2 E0049"]),
+        ("if x == 1 { xs.len() }", &["2 E0049"]),
+        ("if x == 1 { xs.len() } else { xs.len() }\nx = 2", &["2 E0049"]),
+        ("for i in 0..3 { xs.len() }\nwhile x < 0 { x + 1 }", &["2 E0049", "3 E0049"]),
         ("defer r(1)\ndefer { r(2) }", &["2 E0049", "3 E0049"]),
         ("par for i in 0..9usize { i + 1 }", &["2 E0049"]),
         ("r\nfn(a: i64) => a", &["2 E0049", "3 E0049"]),
@@ -416,12 +416,12 @@ fn a_statement_that_does_nothing_is_an_error() {
 fn a_fix_never_hides_a_failure() {
     let dir = std::env::temp_dir().join(format!("ks_discard_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let src = "fn r() -> Result[i64, i64] { Err(1) }\nfn main() {\n    var xs = List[i64].new()\n    xs.pop()\n    1.wrapping_add(2)\n    r()\n}\nfn g() { r()\n assert(true) }\n";
+    let src = "fn size(xs: List[i64]) -> usize { xs.len() }\nfn r() -> Result[i64, i64] { Err(1) }\nfn main() {\n    let xs = List[i64].new()\n    size(xs)\n    1.wrapping_add(2)\n    r()\n}\nfn g() { r()\n assert(true) }\n";
     std::fs::write(dir.join("t.ks"), src).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_ksc")).current_dir(&dir).args(["fix", "t.ks", "--maybe-incorrect"]).output().unwrap();
     let fixed = std::fs::read_to_string(dir.join("t.ks")).unwrap();
     let _ = std::fs::remove_dir_all(&dir);
-    assert_eq!(fixed, src.replace("    xs.pop()", "    let _ = xs.pop()"), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(fixed, src.replace("    size(xs)", "    let _ = size(xs)"), "{}", String::from_utf8_lossy(&out.stderr));
 }
 
 /// What is wrong in one copy of a generic body may be right in another.

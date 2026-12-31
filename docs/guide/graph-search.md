@@ -88,7 +88,7 @@ fn graph(n: usize, edges: Slice[(u32, u32)]) -> Graph {
             start[checked from.to_usize() + 1] = at + 1
         }
     }
-    let _ = start.pop()
+    start.pop()
     Graph(start: move start, to: move to)
 }
 

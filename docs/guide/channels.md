@@ -32,7 +32,7 @@ fn main() {
             loop {
                 match rx.recv() {
                     Ok(v) => {
-                        let _ = total.fetch_add(v, Ordering.Relaxed)
+                        total.fetch_add(v, Ordering.Relaxed)
                     }
                     Err(_) => break,
                 }

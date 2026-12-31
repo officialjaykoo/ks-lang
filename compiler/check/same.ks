@@ -6,6 +6,7 @@ use base.ids.NO_ROW
 use base.names
 use check
 use check.abilities.Answer
+use check.bounds
 use check.Checker
 use check.decls.STD
 use check.exprs
@@ -32,10 +33,11 @@ impl Checker {
         if self.op(id) == Op.Checked { self.body.nodes[checked id.to_usize()].a } else { id }
     }
 
-    // The value of a statement must be used, unless it is `()` or the statement never ends.
-    pub fn check_used(inout self, inout h: Heads, s: Sources, f: File, written: u32, made: u32) -> Result[(), Fail] {
+    // The value of a statement must be used, unless it is `()` or the statement never ends. Whether there is one that may be ignored.
+    pub fn check_used(inout self, inout h: Heads, s: Sources, f: File, written: u32, made: u32) -> Result[bool, Fail] {
         let ty = self.ty(made)
-        if ty == types.UNIT || ty == types.NEVER || self.ends[checked made.to_usize()] { return Ok(()) }
+        if ty == types.UNIT || ty == types.NEVER || self.ends[checked made.to_usize()] { return Ok(false) }
+        if self.may_ignore(&h, s, made)? { return Ok(true) }
         let at = self.node(f, written)
         if self.holds_guard(&h, s, ty)? { return Err(self.wrong_type(Wrong.GuardDropped, at, ty)) }
         let item = h.pool.item(ty)
@@ -53,12 +55,81 @@ impl Checker {
         Err(self.fail(e))
     }
 
-    // The same for the last expression of a block whose value nobody gets.
+    // Whether nobody has to use the value of this call, as it is only something more, like that of `xs.pop()`: the call can change
+    // something that its caller still sees. That is so if it has an argument for an `inout` parameter, which is known from its head
+    // alone, so another body never makes a caller wrong. An atomic changes without `inout`: there it is a method that gets a value.
+    //
+    // A `Result` always has to be used, and what is a view or a guard, for which the call was made.
+    pub fn may_ignore(inout self, inout h: Heads, s: Sources, made: u32) -> Result[bool, Fail] {
+        let node = self.body.node(self.bare(made))
+        if node.op != Op.Call && node.op != Op.CallValue && node.op != Op.Inside { return Ok(false) }
+        // Its types can be others, but the generic body is right.
+        if self.is_again { return Ok(true) }
+        if self.names_result(h, node.ty) || h.is_second_class(s, node.ty)? { return Ok(false) }
+        // `with_mut` and its like: the closure gets an `inout`.
+        if node.op == Op.Inside {
+            if self.body.number(node.b + 1) == names.WITH_REF { return Ok(false) }
+            // The address that a `Pool` gives.
+            let on = if h.pool.item(self.ty(node.a)).kind == Kind.Ptr { self.body.list(self.body.node(node.a).b)[checked 0] } else { node.a }
+            return Ok(self.is_seen(&h, s, on)? || bounds.holds_exclusive(&h, s, self.ty(on))?)
+        }
+        let count = self.body.list(node.b).len()
+        for i in 0..count {
+            let arg = self.body.list(node.b)[checked i]
+            if self.op(arg) == Op.Inout && self.is_seen(&h, s, self.body.nodes[checked arg.to_usize()].a)? { return Ok(true) }
+        }
+        // `fetch_add(x, order)`, and not `load(order)`.
+        if node.op != Op.Call || count < 3 || h.decls.module(h.decls.rows[checked h.pool.item(node.a).row()]) != STD { return Ok(false) }
+        self.is_atomic(&h, s, self.ty(self.body.list(node.b)[checked 0]))
+    }
+
+    // Whether there is a `Result` in the type as it is written: `Option[Result[i64, E]]` too.
+    fn names_result(self, h: Heads, ty: u32) -> bool {
+        let item = h.pool.item(ty)
+        if item.kind == Kind.Array { return self.names_result(h, item.a) }
+        if item.kind != Kind.Tuple && item.kind != Kind.Declared { return false }
+        if item.kind == Kind.Declared && item.row() == self.std.result { return true }
+        h.pool.list(item).iter().any(fn(part) => self.names_result(h, part))
+    }
+
+    // Whether what changes in this place is still there after the call: not in `List[i64].new().pop()`, but in `m.lock().swap(x)`.
+    fn is_seen(self, inout h: Heads, s: Sources, id: u32) -> Result[bool, Fail] {
+        let node = self.body.node(id)
+        match node.op {
+            Op.Local => Ok(true),
+            Op.Call => {
+                for i in 0..self.body.list(node.b).len() {
+                    let arg = self.body.list(node.b)[checked i]
+                    if self.op(arg) == Op.Inout && self.is_seen(&h, s, self.body.nodes[checked arg.to_usize()].a)? { return Ok(true) }
+                }
+                Ok(false)
+            }
+            Op.Field => self.is_seen(&h, s, node.a),
+            Op.Index => self.is_seen(&h, s, node.a),
+            Op.Deref => self.is_seen(&h, s, node.a),
+            // A guard, or a view that writes.
+            Op.CallPlace => Ok(self.holds_guard(&h, s, node.ty)? || bounds.holds_exclusive(&h, s, node.ty)?),
+            _ => Ok(false),
+        }
+    }
+
+    // One of std, with nothing in it but what changes while others read it.
+    fn is_atomic(self, inout h: Heads, s: Sources, ty: u32) -> Result[bool, Fail] {
+        let item = h.pool.item(ty)
+        if item.kind != Kind.Declared || h.decls.module(h.decls.rows[checked item.row()]) != STD || h.fields_of(s, ty)? != 1 { return Ok(false) }
+        let of = h.field(s, ty, 0)?
+        let field = h.pool.item(of)
+        Ok(field.kind == Kind.Declared && h.lang(s, field.row()).0 == names.UNSAFE_CELL)
+    }
+
+    // The same for the last expression of a block whose value nobody gets. `block` has made a statement of one that may be ignored.
     pub fn check_tail_used(inout self, inout h: Heads, s: Sources, f: File, id: u32, made: u32) -> Result[(), Fail] {
         let block = self.node(f, id)
         if block.kind != NodeKind.ValueBlock { return Ok(()) }
         let tail = self.body.number(self.body.node(made).a)
-        self.check_used(&h, s, f, f.tree.number(self.part, block.a + block.b - 1), tail)
+        if tail == NONE { return Ok(()) }
+        let _ = self.check_used(&h, s, f, f.tree.number(self.part, block.a + block.b - 1), tail)?
+        Ok(())
     }
 
     // A variable that hides another one, or that is assigned later, must be read somewhere. Others may stay unread: nothing says

@@ -920,6 +920,11 @@ impl Checker {
             }
             value = r?
             ty = self.ty(value)
+            if want == types.UNIT && ty != types.UNIT && !self.ends[checked value.to_usize()] && self.may_ignore(&h, s, value)? {
+                let _ = self.ignore(&h, s, self.node(f, tail), value)?
+                value = NONE
+                ty = types.UNIT
+            }
         } else if want != NONE {
             // A block that never reaches its end has whatever type is asked for.
             for made in self.waiting[checked base..] { if self.ends[checked made.to_usize()] { ty = want } }

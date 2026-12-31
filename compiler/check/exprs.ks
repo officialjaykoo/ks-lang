@@ -466,7 +466,7 @@ impl Checker {
                     self.body.nodes[checked made.to_usize()].last = node.last
                     return Ok(made)
                 }
-                let made = self.block(&h, s, f, block, want)?
+                let made = self.block(&h, s, f, block, if other == NONE { types.UNIT } else { want })?
                 if other == NONE { let _ = self.check_tail_used(&h, s, f, block, made)? }
                 let inner = self.body.node(made)
                 return Ok(self.add(Op.Block, inner.a, 0, inner.ty, node))
@@ -483,7 +483,7 @@ impl Checker {
     // The same where the condition is not known: it is the node `c`.
     fn branches(inout self, inout h: Heads, s: Sources, f: File, node: tree.Node, c: u32, want: u32) -> Result[u32, Fail] {
         let (block, other) = (f.tree.number(self.part, node.b), f.tree.number(self.part, node.b + 1))
-        let r = self.block(&h, s, f, block, if want == NONE && other != NONE { self.type_from(&h, s, f, block, other)? } else { want })
+        let r = self.block(&h, s, f, block, if other == NONE { types.UNIT } else if want == NONE { self.type_from(&h, s, f, block, other)? } else { want })
         if r.is_err() {
             // The other branch has its own errors, unless the first one ends the check.
             if self.flags & check.IN_PEEK == 0 && self.pending.is_none() && other != NONE { self.look_for_errors(&h, s, f, other, want, want != NONE) }
@@ -567,7 +567,7 @@ impl Checker {
 }
 
 // Those whose parts have the type that is wanted of all.
-fn is_control_flow(kind: NodeKind) -> bool {
+pub fn is_control_flow(kind: NodeKind) -> bool {
     match kind {
         NodeKind.If => true,
         NodeKind.Match => true,

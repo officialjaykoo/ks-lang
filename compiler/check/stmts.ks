@@ -194,10 +194,19 @@ impl Checker {
 
     // An expression whose value nobody gets.
     fn unused(inout self, inout h: Heads, s: Sources, f: File, id: u32) -> Result[u32, Fail] {
-        let made = self.expr(&h, s, f, id, NONE)?
-        let _ = self.check_used(&h, s, f, id, made)?
+        let node = self.node(f, id)
+        // In there, a last value that may be ignored is a statement too.
+        let made = self.expr(&h, s, f, id, if exprs.is_control_flow(node.kind) { types.UNIT } else { NONE })?
+        if self.check_used(&h, s, f, id, made)? { return self.ignore(&h, s, node, made) }
         self.waiting.push(made)
         Ok(made)
+    }
+
+    // The value goes away here.
+    pub fn ignore(inout self, inout h: Heads, s: Sources, node: tree.Node, made: u32) -> Result[u32, Fail] {
+        let value = self.consume(&h, s, made)?
+        let local = self.add_local(names.UNDERSCORE, self.ty(value), 0)
+        self.discard(&h, s, node, local, value)
     }
 
     pub fn check_variable(inout self, node: tree.Node, name: u32) -> Result[(), Fail] {

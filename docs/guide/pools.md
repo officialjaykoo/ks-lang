@@ -17,14 +17,14 @@ fn main() {
     let a = pool.insert(Node(value: 10, next: None))
     let b = pool.insert(Node(value: 20, next: Some(a)))
 
-    let _ = pool.with_mut(b, fn(inout n) {
+    pool.with_mut(b, fn(inout n) {
         n.value = 25
     })
     let v = pool.with_ref(b, fn(n) -> i64 { n.value }).unwrap()
     assert(v == 25)
 
     // Remove `a` and reuse its slot; stale `a` is detected safely.
-    let _ = pool.remove(a)
+    pool.remove(a)
     assert(!pool.is_alive(a))
     assert(pool.with_ref(a, fn(n) -> i64 { n.value }).is_none())
 

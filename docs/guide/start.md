@@ -210,7 +210,7 @@ If the index is data, such as one read from input: `xs[checked i]`, `a / checked
 | `println!("{}", x)`, `"{x}"` | `io.println(f"{x}")` |
 | `map[key]`, `entry` | `map.get(key)`, `map.update(key, 0, fn(v) => v + 1)` |
 | a closure that changes `n` | `fn[&n](x: i64) { n += x }` |
-| a result that is ignored | `let _ = map.insert(k, v)` |
+| a result that is ignored | `map.insert(k, v)`, but `let _ = f(x)` if the call changes nothing or returns a `Result` |
 
 The whole list: `ksc doc habits`.
 

@@ -789,6 +789,308 @@ fn it[T: It](t: T) -> i64 { t.next() }
 "##);
 }
 
+/// The value of a call that changes something for its caller needs no `let _ =`, and goes away at once.
+#[test]
+fn a_value_that_may_be_ignored() {
+    check_cases(r##"
+=== ignored | 5,left 1 2,0 2 20 true 4 6 true
+use std.collections.Deque
+use std.collections.SortedMap
+use std.collections.PriorityQueue
+use std.mem.Pool
+use std.random.Random
+use std.sync.AtomicBool
+use std.sync.AtomicI64
+use std.sync.Mutex
+use std.sync.Ordering
+use std.rc.Rc
+type Loud { n: Rc[i64] }
+type Stack { items: List[Loud] }
+impl Stack { fn take(inout self) -> Option[Loud] { self.items.pop() } }
+trait Source { fn give(inout self) -> i64 }
+impl Source for Stack { fn give(inout self) -> i64 { self.items.len().wrapping_to_i64() } }
+fn give_twice[S: Source](inout s: S) { s.give()
+    s.give() }
+fn cut[T](inout xs: List[T]) { xs.pop() }
+fn last(inout s: Stack, n: Rc[i64], deep: bool) {
+    if deep { s.take() } else { s.items.push(Loud(n: n.clone())) }
+}
+fn choose(inout s: Set[i64], x: Option[i64]) {
+    match x {
+        Some(v) => s.insert(v),
+        None => s.remove(1),
+    }
+}
+fn next(inout n: i64) -> i64 { n += 1
+    n }
+fn main() {
+    let io = BlockingIo.new()
+    var m = Map[String, String].new()
+    m.insert("a".to_string(), "b".to_string())
+    m.insert("a".to_string(), "c".to_string())
+    m.remove("a")
+    let shared = Rc.new(0)
+    var stack = Stack(items: List.new())
+    for i in 0..5 { stack.items.push(Loud(n: shared.clone())) }
+    stack.take()
+    io.println(f"{shared.strong_count()}")
+    if stack.items.len() > 1 { stack.take() }
+    stack.items.remove(checked 0)
+    if stack.items.len() > 9 { stack.take() } else { stack.items.pop() }
+    last(&stack, shared, true)
+    last(&stack, shared, false)
+    io.println(f"left {stack.items.len()} {shared.strong_count()}")
+    cut(&stack.items)
+    give_twice(&stack)
+    var set = Set[i64].new()
+    choose(&set, Some(1))
+    choose(&set, Some(2))
+    choose(&set, None)
+    match set.len() { 1 => set.insert(7), _ => set.insert(8) }
+    let a = AtomicI64.new(1)
+    a.fetch_add(4, Ordering.Relaxed)
+    a.swap(a.load(Ordering.Relaxed) * 2, Ordering.Relaxed)
+    let flag = AtomicBool.new(false)
+    flag.swap(true, Ordering.Relaxed)
+    par for i in 0..10usize { a.fetch_add(1, Ordering.Relaxed) }
+    var n = 0
+    next(&n)
+    defer next(&n)
+    while n < 3 { next(&n) }
+    var q = Deque[i64].new()
+    q.push_back(1)
+    q.pop_front()
+    var sm = SortedMap[i64, String].new()
+    sm.insert(1, "x".to_string())
+    sm.pop_first()
+    var pq = PriorityQueue[i64].new()
+    pq.push(3)
+    pq.pop_first()
+    var pool = Pool[i64].with_capacity(4)
+    let h = pool.insert(5)
+    pool.with_mut(h, fn(inout x) { x += 1 })
+    let got = pool.with_ref(h, fn(x) -> i64 { x }).unwrap()
+    pool.remove(h)
+    let lock = Mutex.new(3)
+    lock.lock().swap(4)
+    var r = Random.new(1)
+    r.next_u64()
+    var jobs = List[Box[fn(i64) -> i64]].new()
+    jobs.push(Box.new(fn(x: i64) -> i64 { x }))
+    jobs.remove(checked 0)
+    var o = Some(3)
+    o.take()
+    region reg { reg.alloc_id(3) }
+    unsafe { next(&n) }
+    io.println(f"{m.len()} {set.len()} {a.load(Ordering.Relaxed)} {flag.load(Ordering.Relaxed)} {n} {got} {o.is_none()}")
+}
+=== ignored_result | E0049 & a failure would be lost
+use std.sync.AtomicI64
+use std.sync.Mutex
+use std.sync.Ordering
+fn fails(inout x: i64) -> Result[i64, i64] { Ok(x) }
+fn bump(a: AtomicI64) -> i64 { a.fetch_add(1, Ordering.Relaxed) }
+fn made() -> List[i64] { List.new() }
+fn main() {
+    var x = 1
+    var xs = List[i64].new()
+    var rs = List[Result[i64, i64]].new()
+    var m = Map[i64, i64].new()
+    let a = AtomicI64.new(1)
+    let lock = Mutex.new(3)
+    fails(&x)
+    BlockingIo.new().println(f"{x} {xs.len()} {rs.len()} {m.len()} {bump(a)} {lock.lock().value()}")
+}
+=== ignored_result_inside | E0049
+use std.sync.AtomicI64
+use std.sync.Mutex
+use std.sync.Ordering
+fn fails(inout x: i64) -> Result[i64, i64] { Ok(x) }
+fn bump(a: AtomicI64) -> i64 { a.fetch_add(1, Ordering.Relaxed) }
+fn made() -> List[i64] { List.new() }
+fn main() {
+    var x = 1
+    var xs = List[i64].new()
+    var rs = List[Result[i64, i64]].new()
+    var m = Map[i64, i64].new()
+    let a = AtomicI64.new(1)
+    let lock = Mutex.new(3)
+    rs.pop()
+    BlockingIo.new().println(f"{x} {xs.len()} {rs.len()} {m.len()} {bump(a)} {lock.lock().value()}")
+}
+=== ignored_exchange | E0049 & a failure would be lost
+use std.sync.AtomicI64
+use std.sync.Mutex
+use std.sync.Ordering
+fn fails(inout x: i64) -> Result[i64, i64] { Ok(x) }
+fn bump(a: AtomicI64) -> i64 { a.fetch_add(1, Ordering.Relaxed) }
+fn made() -> List[i64] { List.new() }
+fn main() {
+    var x = 1
+    var xs = List[i64].new()
+    var rs = List[Result[i64, i64]].new()
+    var m = Map[i64, i64].new()
+    let a = AtomicI64.new(1)
+    let lock = Mutex.new(3)
+    a.compare_exchange(1, 2, Ordering.Relaxed, Ordering.Relaxed)
+    BlockingIo.new().println(f"{x} {xs.len()} {rs.len()} {m.len()} {bump(a)} {lock.lock().value()}")
+}
+=== ignored_result_of_arms | E0049 & a failure would be lost
+use std.sync.AtomicI64
+use std.sync.Mutex
+use std.sync.Ordering
+fn fails(inout x: i64) -> Result[i64, i64] { Ok(x) }
+fn bump(a: AtomicI64) -> i64 { a.fetch_add(1, Ordering.Relaxed) }
+fn made() -> List[i64] { List.new() }
+fn main() {
+    var x = 1
+    var xs = List[i64].new()
+    var rs = List[Result[i64, i64]].new()
+    var m = Map[i64, i64].new()
+    let a = AtomicI64.new(1)
+    let lock = Mutex.new(3)
+    match x { 1 => fails(&x), _ => {} }
+    BlockingIo.new().println(f"{x} {xs.len()} {rs.len()} {m.len()} {bump(a)} {lock.lock().value()}")
+}
+=== ignored_load | E0049
+use std.sync.AtomicI64
+use std.sync.Mutex
+use std.sync.Ordering
+fn fails(inout x: i64) -> Result[i64, i64] { Ok(x) }
+fn bump(a: AtomicI64) -> i64 { a.fetch_add(1, Ordering.Relaxed) }
+fn made() -> List[i64] { List.new() }
+fn main() {
+    var x = 1
+    var xs = List[i64].new()
+    var rs = List[Result[i64, i64]].new()
+    var m = Map[i64, i64].new()
+    let a = AtomicI64.new(1)
+    let lock = Mutex.new(3)
+    a.load(Ordering.Relaxed)
+    BlockingIo.new().println(f"{x} {xs.len()} {rs.len()} {m.len()} {bump(a)} {lock.lock().value()}")
+}
+=== ignored_guard | E0056
+use std.sync.AtomicI64
+use std.sync.Mutex
+use std.sync.Ordering
+fn fails(inout x: i64) -> Result[i64, i64] { Ok(x) }
+fn bump(a: AtomicI64) -> i64 { a.fetch_add(1, Ordering.Relaxed) }
+fn made() -> List[i64] { List.new() }
+fn main() {
+    var x = 1
+    var xs = List[i64].new()
+    var rs = List[Result[i64, i64]].new()
+    var m = Map[i64, i64].new()
+    let a = AtomicI64.new(1)
+    let lock = Mutex.new(3)
+    lock.lock()
+    BlockingIo.new().println(f"{x} {xs.len()} {rs.len()} {m.len()} {bump(a)} {lock.lock().value()}")
+}
+=== ignored_reader | E0049
+use std.sync.AtomicI64
+use std.sync.Mutex
+use std.sync.Ordering
+fn fails(inout x: i64) -> Result[i64, i64] { Ok(x) }
+fn bump(a: AtomicI64) -> i64 { a.fetch_add(1, Ordering.Relaxed) }
+fn made() -> List[i64] { List.new() }
+fn main() {
+    var x = 1
+    var xs = List[i64].new()
+    var rs = List[Result[i64, i64]].new()
+    var m = Map[i64, i64].new()
+    let a = AtomicI64.new(1)
+    let lock = Mutex.new(3)
+    bump(a)
+    BlockingIo.new().println(f"{x} {xs.len()} {rs.len()} {m.len()} {bump(a)} {lock.lock().value()}")
+}
+=== ignored_temporary | E0049
+use std.sync.AtomicI64
+use std.sync.Mutex
+use std.sync.Ordering
+fn fails(inout x: i64) -> Result[i64, i64] { Ok(x) }
+fn bump(a: AtomicI64) -> i64 { a.fetch_add(1, Ordering.Relaxed) }
+fn made() -> List[i64] { List.new() }
+fn main() {
+    var x = 1
+    var xs = List[i64].new()
+    var rs = List[Result[i64, i64]].new()
+    var m = Map[i64, i64].new()
+    let a = AtomicI64.new(1)
+    let lock = Mutex.new(3)
+    made().pop()
+    BlockingIo.new().println(f"{x} {xs.len()} {rs.len()} {m.len()} {bump(a)} {lock.lock().value()}")
+}
+=== ignored_place | E0049
+use std.sync.AtomicI64
+use std.sync.Mutex
+use std.sync.Ordering
+fn fails(inout x: i64) -> Result[i64, i64] { Ok(x) }
+fn bump(a: AtomicI64) -> i64 { a.fetch_add(1, Ordering.Relaxed) }
+fn made() -> List[i64] { List.new() }
+fn main() {
+    var x = 1
+    var xs = List[i64].new()
+    var rs = List[Result[i64, i64]].new()
+    var m = Map[i64, i64].new()
+    let a = AtomicI64.new(1)
+    let lock = Mutex.new(3)
+    m.get_or_insert(1, 2)
+    BlockingIo.new().println(f"{x} {xs.len()} {rs.len()} {m.len()} {bump(a)} {lock.lock().value()}")
+}
+=== ignored_view | E0049
+use std.sync.AtomicI64
+use std.sync.Mutex
+use std.sync.Ordering
+fn fails(inout x: i64) -> Result[i64, i64] { Ok(x) }
+fn bump(a: AtomicI64) -> i64 { a.fetch_add(1, Ordering.Relaxed) }
+fn made() -> List[i64] { List.new() }
+fn main() {
+    var x = 1
+    var xs = List[i64].new()
+    var rs = List[Result[i64, i64]].new()
+    var m = Map[i64, i64].new()
+    let a = AtomicI64.new(1)
+    let lock = Mutex.new(3)
+    xs.as_slice_mut()
+    BlockingIo.new().println(f"{x} {xs.len()} {rs.len()} {m.len()} {bump(a)} {lock.lock().value()}")
+}
+=== ignored_part | E0049
+use std.sync.AtomicI64
+use std.sync.Mutex
+use std.sync.Ordering
+fn fails(inout x: i64) -> Result[i64, i64] { Ok(x) }
+fn bump(a: AtomicI64) -> i64 { a.fetch_add(1, Ordering.Relaxed) }
+fn made() -> List[i64] { List.new() }
+fn main() {
+    var x = 1
+    var xs = List[i64].new()
+    var rs = List[Result[i64, i64]].new()
+    var m = Map[i64, i64].new()
+    let a = AtomicI64.new(1)
+    let lock = Mutex.new(3)
+    xs.pop().is_some()
+    BlockingIo.new().println(f"{x} {xs.len()} {rs.len()} {m.len()} {bump(a)} {lock.lock().value()}")
+}
+=== ignored_tuple | E0049
+use std.sync.AtomicI64
+use std.sync.Mutex
+use std.sync.Ordering
+fn fails(inout x: i64) -> Result[i64, i64] { Ok(x) }
+fn bump(a: AtomicI64) -> i64 { a.fetch_add(1, Ordering.Relaxed) }
+fn made() -> List[i64] { List.new() }
+fn main() {
+    var x = 1
+    var xs = List[i64].new()
+    var rs = List[Result[i64, i64]].new()
+    var m = Map[i64, i64].new()
+    let a = AtomicI64.new(1)
+    let lock = Mutex.new(3)
+    (xs.pop(), 1)
+    BlockingIo.new().println(f"{x} {xs.len()} {rs.len()} {m.len()} {bump(a)} {lock.lock().value()}")
+}
+"##);
+}
+
 /// `region`, `vector`, `select` and `timeout` start something only in front of certain words.
 #[test]
 fn words_that_are_names_too() {
