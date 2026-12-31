@@ -1173,6 +1173,12 @@ fn __scan_digits(p: *u8, from: usize, n: usize, first: u64) -> (u64, usize) {
 /// `m * 10^e`, rounded once. `None` where that takes more than what is done here.
 fn __f64_from_decimal(m_in: u64, e_in: i64) -> Option[f64] {
     var (m, e) = (m_in, e_in)
+    if m == 0u64 || e < -344 {
+        return Some(0.0)
+    }
+    if e > 308 {
+        return Some(__f64_from_bits(0x7FF0000000000000u64))
+    }
     if m > 9007199254740992u64 {
         // Zeros at the end, as in `2.50000000000000000`.
         while m % 10u64 == 0u64 {
@@ -1189,11 +1195,11 @@ fn __f64_from_decimal(m_in: u64, e_in: i64) -> Option[f64] {
         let x = m.wrapping_to_i64().to_f64()
         return Some(if e < 0 { x / powers[(0 - e).wrapping_to_usize() & 31usize] } else { x * powers[e.wrapping_to_usize() & 31usize] })
     }
-    if m == 0u64 || e < -342 {
-        return Some(0.0)
-    }
     if e > 308 {
         return Some(__f64_from_bits(0x7FF0000000000000u64))
+    }
+    if e < -342 {
+        return None
     }
     if e == 0 {
         return Some(m.to_f64())
@@ -1335,6 +1341,28 @@ fn __f64_exact(p: *u8, n: usize, e: i64) -> f64 {
     if size > 320 {
         return __f64_from_bits(0x7FF0000000000000u64)
     }
+    __f64_exact_words(&top, exponent)
+}
+
+@cold
+@noinline
+fn __f64_exact_decimal(m: u64, e: i64) -> f64 {
+    if m == 0u64 || e < -344 {
+        return 0.0
+    }
+    if e > 308 {
+        return __f64_from_bits(0x7FF0000000000000u64)
+    }
+    var top = List[u32].with_capacity(2usize)
+    top.push(m.wrapping_to_u32())
+    let hi = (m >> 32u64).wrapping_to_u32()
+    if hi != 0u32 {
+        top.push(hi)
+    }
+    __f64_exact_words(&top, e)
+}
+
+fn __f64_exact_words(inout top: List[u32], exponent: i64) -> f64 {
     var bottom = List[u32].new()
     bottom.push(1u32)
     if exponent < 0 {
@@ -1409,6 +1437,14 @@ fn __f64_by_name(p: *u8, n: usize) -> Option[f64] {
 }
 
 impl f64 {
+    /// The nearest `f64` to `mantissa * 10^exponent` (round half to even); `0.0` or infinite outside the range.
+    pub fn from_decimal(mantissa: u64, exponent: i64) -> f64 {
+        match __f64_from_decimal(mantissa, exponent) {
+            Some(x) => x,
+            None => __f64_exact_decimal(mantissa, exponent),
+        }
+    }
+
     /// The number of all of `s`, with spaces around it or not: `-12`, `.5`, `1.25e-3`, `inf`, `nan`. The
     /// nearest `f64`; one that is too large is infinite.
     pub fn try_parse(s: Slice[u8]) -> Option[f64] {

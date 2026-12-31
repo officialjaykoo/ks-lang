@@ -106,6 +106,21 @@ fn numbers(inout s: u64, inout out: String) {
         parse(t, &out)
     }
     assert(" 1.5\n".try_parse_f64().unwrap() == 1.5 && "x".to_string().try_parse_f64().is_none())
+    // f64.from_decimal: halfway ties, smallest subnormal, largest f64, overflow, extreme exponents, m = 0
+    let imin = -9223372036854775807 - 1
+    let imax = 9223372036854775807
+    assert(f64.from_decimal(0u64, 0) == 0.0 && f64.from_decimal(0u64, imin) == 0.0 && f64.from_decimal(0u64, imax) == 0.0)
+    assert(f64.from_decimal(1u64, imin) == 0.0 && to_bits(f64.from_decimal(1u64, imax)) == 0x7FF0000000000000u64)
+    assert(to_bits(f64.from_decimal(10000000000000000000u64, imax)) == 0x7FF0000000000000u64 && f64.from_decimal(10000000000000000000u64, imin) == 0.0)
+    assert(to_bits(f64.from_decimal(9007199254740993u64, 0)) == to_bits(9007199254740992.0))
+    assert(to_bits(f64.from_decimal(9007199254740995u64, 0)) == to_bits(9007199254740996.0))
+    assert(to_bits(f64.from_decimal(5u64, -324)) == 1u64)
+    assert(to_bits(f64.from_decimal(10000000000000000000u64, -342)) == 2u64)
+    assert(to_bits(f64.from_decimal(18446744073709551615u64, -343)) == 0u64)
+    assert(to_bits(f64.from_decimal(24703282292062327u64, -340)) == 0u64)
+    assert(to_bits(f64.from_decimal(24703282292062328u64, -340)) == 1u64)
+    assert(to_bits(f64.from_decimal(17976931348623157u64, 292)) == 0x7FEFFFFFFFFFFFFFu64)
+    assert(to_bits(f64.from_decimal(17976931348623159u64, 292)) == 0x7FF0000000000000u64)
 }
 
 fn texts(inout s: u64, inout out: String) {
