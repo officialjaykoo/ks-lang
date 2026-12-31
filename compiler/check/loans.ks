@@ -161,6 +161,8 @@ type Known {
     keeps_views: bool,
     // Its result can be a view of a value of its own.
     lends: bool,
+    // Whoever calls it can get a view from it, as its result or through an `inout` parameter.
+    gives: bool,
     // The parameter whose view it stores, and where.
     kept: Option[(u32, u32)],
 }
@@ -1217,6 +1219,14 @@ impl Loans {
         }
     }
 
+    // Whether a local is one of a closure that is made in `closure`, which has all of its entries.
+    fn is_further_in(self, a: Accesses, closure: u32, local: u32) -> bool {
+        let owner = self.owners[checked local.to_usize()]
+        if owner == NONE || owner == closure { return false }
+        let (of, inner) = (a.closures[checked closure.to_usize()], a.closures[checked owner.to_usize()])
+        inner.start >= of.start && inner.end <= of.end
+    }
+
     fn is_own_local(self, a: Accesses, closure: u32, local: u32) -> bool {
         let of = a.closures[checked closure.to_usize()]
         self.owners[checked local.to_usize()] == closure && !(local >= of.param - of.count && local < of.param)
@@ -1244,6 +1254,9 @@ impl Loans {
         views.parts_of(&h, s, ty, &parts)
         for part in parts { self.closures_of(&h, s, body, a, part, &seen, &out) }
     }
+
+    // Whether whoever calls the closure can get a view from it.
+    pub fn gives_view(self, number: u32) -> bool { self.closures.iter().any(fn(of) => of.number == number && of.gives) }
 
     fn known(self, number: u32) -> usize {
         for (i, of) in self.closures.iter().enumerate() { if of.number == number { return i } }
@@ -1288,7 +1301,7 @@ impl Loans {
         self.set_val(e.b, held[..])
         if self.known(number) < self.closures.len() { return true }
         let around = self.frames[checked self.frames.len() - 1].closure
-        self.closures.push(Known(number: number, made_in: around, keeps_views: false, lends: false, kept: None))
+        self.closures.push(Known(number: number, made_in: around, keeps_views: false, lends: false, gives: false, kept: None))
         // Its body on its own, as it may never run.
         let saved = self.now.clone()
         for i in 0..of.params { self.mark(&h, s, body, &a, &v, of.param + i, Step.Behind) }
@@ -1302,6 +1315,12 @@ impl Loans {
         self.lock_frame = lock_frame
         if !is_right { return false }
         let at = self.known(number)
+        var gives = !result.is_empty()
+        for i in of.param..of.param + of.params {
+            let param = body.locals[checked i.to_usize()]
+            gives |= param.flags & hir.IS_INOUT != 0 && v.holds_view(&h, s, param.ty)
+        }
+        self.closures[checked at].gives = gives
         for r in result {
             let path = self.of(r.loan).path
             let root = a.path(a.path(path).root)
@@ -1358,7 +1377,7 @@ impl Loans {
     fn find_kept(inout self, a: Accesses, closure: u32) {
         let at = self.known(closure)
         for fact in self.now {
-            if fact.holder & VALUE != 0 || self.is_own_local(a, closure, fact.holder) { continue }
+            if fact.holder & VALUE != 0 || self.is_own_local(a, closure, fact.holder) || self.is_further_in(a, closure, fact.holder) { continue }
             let param = self.param_of(a, fact.loan, closure)
             if param == NONE { continue }
             let of = a.closures[checked closure.to_usize()]

@@ -76,6 +76,7 @@ impl Loans {
             self.closures_in(&h, s, body, a, arg.ty, &ran)
             for i in known..ran.len() { if !self.may_pass(&a, ran[i], arg.at) { return false } }
         }
+        let gives = ran.iter().any(fn(closure) => self.gives_view(closure))
         var params = List[ForParam].new()
         for closure in ran {
             params.clear()
@@ -89,7 +90,9 @@ impl Loans {
             for i in 0..c.params {
                 let ty = body.locals[checked (c.param + i).to_usize()].ty
                 // A scope only holds what its tasks captured, not what the closure itself does.
-                let held = if loans.runs_tasks(h, s, ty) { List[Held].new() } else { self.lent_by(&h, s, &a, &v, args[..], NONE, ty, false, v.is_exclusive(&h, s, ty)) }
+                var held = if loans.runs_tasks(h, s, ty) { List[Held].new() } else { self.lent_by(&h, s, &a, &v, args[..], NONE, ty, false, v.is_exclusive(&h, s, ty)) }
+                // A view is no closure. It is one of what a closure captured only if the callee got it from there.
+                if !gives && !v.reach(&h, s, ty).is_any { held.retain(fn(held) => self.of(held.loan).kind < loans.CAPTURE) }
                 params.push(ForParam(alias: if reachable.is_empty() { Alias.No } else { Alias.Element }, to: reachable.clone(), held: move held))
             }
             if !self.run_often(&h, s, body, &a, &v, closure, params, &result) { return false }

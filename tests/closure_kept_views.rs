@@ -45,6 +45,12 @@ fn each(xs: List[String], kh: fn(String)) {
 }
 fn save(inout names: List[Str], s: Str) { names.push(move s) }
 fn same(s: Str) -> Str { s }
+fn both(xs: List[String], s: Str) -> usize { if s.is_empty() { 0usize } else { xs.len() + 1usize } }
+fn change(inout xs: List[String], s: Str) { if !s.is_empty() { xs.clear() } }
+fn gives_back(kh: fn(Str) -> Str) {
+    let r = kh("x")
+    let _ = kh(r)
+}
 fn pick(xs: List[String], kh: fn(String) -> Str) -> Str requires 0usize < xs.len() { kh(xs[0usize]) }
 fn sum_loop(kh: fn(String) -> u64) -> u64 {
     var sum = 0u64
@@ -146,6 +152,18 @@ fn accepts_closures_that_keep_no_view_of_their_parameters() {
         let got = check_main(body);
         assert!(got.is_ok(), "`{name}`: {got:?}");
     }
+}
+
+#[test]
+fn accepts_a_view_parameter_next_to_what_the_closure_captured() {
+    let got = check_main("var n = texts()\ntemp(fn[&n](x: Str) {\nn.clear()\nassert(both(n, x) == 1usize)\nlet more = fn(y: Str) => x.byte_len() + y.byte_len()\nassert(more(\"a\") > 1usize)\n})");
+    assert!(got.is_ok(), "{got:?}");
+    // The callee can give back what it got.
+    let got = check_main("var n = texts()\ngives_back(fn[&n](x: Str) -> Str {\nchange(&n, x)\nn[checked 0].as_str()\n})");
+    assert!(matches!(&got, Err((c, _)) if c == "E0040"), "{got:?}");
+    // A closure in it that keeps the parameter outside.
+    let got = check_main("var o = List[Str].new()\ntemp(fn[&o](x: Str) {\nlet put = fn[&o]() { o.push(x) }\nput()\n})");
+    assert!(matches!(&got, Err((c, _)) if c == "E0026"), "{got:?}");
 }
 
 #[test]
