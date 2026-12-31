@@ -4,7 +4,7 @@ use std::process::Command;
 fn ksc_test_comptime_eval_constants_and_specialization() {
     let tmp = std::env::temp_dir().join("ks_stage2_comptime_test");
     std::fs::create_dir_all(&tmp).unwrap();
-    let ks_file = tmp.join("comptime.ks");
+    let ks_file = tmp.join("constants.ks");
     std::fs::write(
         &ks_file,
         r#"

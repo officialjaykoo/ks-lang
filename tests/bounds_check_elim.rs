@@ -692,7 +692,7 @@ fn looped(inout s: String) -> usize { var n = 0usize
     n }
 "#;
     for (i, case) in cases.split("---").enumerate() {
-        let path = dir.join(format!("{i}.ks"));
+        let path = dir.join(format!("text_{i}.ks"));
         let src = format!("type Part {{ name: String, view: Str, from: usize }}\n@cold\nfn fill(inout s: String) {{ s.truncate(1) }}\n{case}\nfn main() {{ }}\n");
         std::fs::write(&path, src).unwrap();
         let out = Command::new(env!("CARGO_BIN_EXE_ksc")).arg("check").arg(&path).output().unwrap();
@@ -813,7 +813,7 @@ fn main() { }
 "#,
         ),
         (
-            "break",
+            "breaks",
             r#"
 fn f(w: List[i64], k: i64) -> i64 { var t = (w.clone(), 1)
     let n = t.0.len()

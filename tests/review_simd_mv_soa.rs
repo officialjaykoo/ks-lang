@@ -7,7 +7,7 @@ use std::process::Command;
 fn run_ok(tag: &str, src: &str, extra_args: &[&str]) {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("ks_rev_sms_{tag}"));
     std::fs::create_dir_all(&dir).unwrap();
-    let ks_file = dir.join(format!("{tag}.ks"));
+    let ks_file = dir.join(format!("{}.ks", tag.replace('-', "_")));
     let exe_file = dir.join(if cfg!(windows) {
         format!("{tag}.exe")
     } else {

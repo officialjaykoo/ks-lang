@@ -170,6 +170,9 @@ fn the_name_of_the_first_file() {
     std::fs::write(dir.join("loop.ks"), "fn main() {}\n").unwrap();
     let said = String::from_utf8_lossy(&ksc(&["check", "loop.ks"], &dir).stderr).into_owned();
     assert!(said.contains("E0065") && said.contains("rename the file to `loop_.ks`"), "{said}");
+    // The name of this module is that of its folder.
+    std::fs::write(dir.join("mod.ks"), "fn main() {}\n").unwrap();
+    assert!(ksc(&["check", "mod.ks"], &dir).status.success());
     // `ksc fix` leaves the file where it is, and does the rest.
     std::fs::write(dir.join("my-app.ks"), text).unwrap();
     let out = ksc(&["fix", "my-app.ks"], &dir);

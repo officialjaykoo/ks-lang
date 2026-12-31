@@ -562,6 +562,8 @@ fn module_names(s: Sources, all: Names) -> List[(usize, Report)] {
     var made = List[(usize, Report)].new()
     for (m, module) in s.program.modules.iter().enumerate() {
         if m == 0 {
+            // A module that has the name of its folder.
+            if module.name.as_str() == "mod" { continue }
             match file_name(module.name.as_str(), all) {
                 Some(new) => made.push((0, Report.hinted(Code.E0065, f"module `{module.name}` must be in snake_case: `{new}`".to_string().as_str(), f"rename the file to `{new}.ks`, a name that a `use` line can have".to_string().as_str(), Span(start: 0, end: 0)))),
                 None => {}

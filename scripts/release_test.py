@@ -16,7 +16,7 @@ PROGRAMS = {
     io.println(f"hello {40 + 2}")
 }
 """, "hello 42"),
-    "par": ("""fn main() {
+    "threads": ("""fn main() {
     let io = BlockingIo.new()
     let total = par for i in 0..1000000 reduce(+: 0) { i * i % 7 }
     let big = 123456789012345678901234567890i128 / 987654321i128
