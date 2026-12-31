@@ -52,6 +52,8 @@ comptime let KNOWN: Array[(Str, Str, Does), 36] = [
 
 // The rule that comes last: it is right more often than it matters.
 pub comptime let LENGTH: Str = "known-length"
+// The one that is not about speed: see `casing.file_hint`.
+pub comptime let FILE_NAME: Str = "file-name"
 
 // The tokens of something, without those in f-strings.
 @derive(Copy, Eq)

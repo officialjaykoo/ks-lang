@@ -152,33 +152,40 @@ fn renamed_in_all_modules() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The file that is given to `ksc` has a name like every module, for each command that takes a program.
+/// No `use` line names the file that is given to `ksc`: a name that no module could have is only a hint.
 #[test]
 fn the_name_of_the_first_file() {
     let dir = folder("first");
-    let text = "fn main() {\n    let Ab = 1\n    BlockingIo.new().println(f\"{Ab}\")\n}\n";
-    for (name, new) in [("my-app", "my_app"), ("myApp", "my_app"), ("2048", "_2048"), ("시작", "main")] {
+    let text = "fn main() { BlockingIo.new().println(\"1\") }\n@test\nfn a() {}\n";
+    for (name, new) in [("my-app", "my_app"), ("myApp", "my_app"), ("2048", "_2048"), ("시작", "main"), ("loop", "loop_")] {
         let file = format!("{name}.ks");
-        std::fs::write(dir.join(&file), text.replace("Ab", "ab")).unwrap();
+        std::fs::write(dir.join(&file), text).unwrap();
         for command in ["check", "build", "run", "test"] {
             let out = ksc(&[command, &file], &dir);
             let said = String::from_utf8_lossy(&out.stderr);
-            assert!(!out.status.success() && said.contains("E0065") && said.contains(&format!("module `{name}` must be in snake_case: `{new}`")) && said.contains(&format!("rename the file to `{new}.ks`")), "{command} {name}\n{said}");
+            assert!(out.status.success() && !said.contains("E0065"), "{command} {name}\n{said}");
+            let hint = format!("hint: {file}:1:1: no module could have the name of this file, `{name}`\n    better: rename it to `{new}.ks`");
+            assert_eq!(said.contains(&hint), command == "check", "{command} {name}\n{said}");
         }
+        assert!(ksc(&["check", "--hints=off", &file], &dir).stderr.is_empty());
     }
-    // A word of the language is none either.
-    std::fs::write(dir.join("loop.ks"), "fn main() {}\n").unwrap();
-    let said = String::from_utf8_lossy(&ksc(&["check", "loop.ks"], &dir).stderr).into_owned();
-    assert!(said.contains("E0065") && said.contains("rename the file to `loop_.ks`"), "{said}");
-    // The name of this module is that of its folder.
-    std::fs::write(dir.join("mod.ks"), "fn main() {}\n").unwrap();
-    assert!(ksc(&["check", "mod.ks"], &dir).status.success());
-    // `ksc fix` leaves the file where it is, and does the rest.
-    std::fs::write(dir.join("my-app.ks"), text).unwrap();
-    let out = ksc(&["fix", "my-app.ks"], &dir);
-    let said = String::from_utf8_lossy(&out.stderr);
-    assert!(!out.status.success() && said.contains("applied 1 fix(es)") && said.contains("module `my-app`"), "{said}");
-    std::fs::rename(dir.join("my-app.ks"), dir.join("my_app.ks")).unwrap();
-    assert_eq!(String::from_utf8_lossy(&ksc(&["run", "my_app.ks"], &dir).stdout), "1\n");
+    // One that is right, and the name of a folder.
+    for file in ["my_app.ks", "mod.ks"] {
+        std::fs::write(dir.join(file), text).unwrap();
+        let out = ksc(&["check", file], &dir);
+        assert!(out.status.success() && out.stderr.is_empty(), "{file}");
+    }
+    // `ksc fix` leaves the file where it is.
+    std::fs::write(dir.join("my-app.ks"), "fn main() {\n    let Ab = 1\n    BlockingIo.new().println(f\"{Ab}\")\n}\n").unwrap();
+    assert!(ksc(&["fix", "my-app.ks"], &dir).status.success());
+    assert_eq!(String::from_utf8_lossy(&ksc(&["run", "my-app.ks"], &dir).stdout), "1\n");
+    // A `use` line that names it makes it a module like the others.
+    std::fs::write(dir.join("t.ks"), "use other\npub fn f() {}\nfn main() { other.g() }\n").unwrap();
+    std::fs::write(dir.join("other.ks"), "use t\npub fn g() { t.f() }\n").unwrap();
+    assert_eq!(names(&dir), Vec::<String>::new());
+    std::fs::write(dir.join("myT.ks"), "use other\npub fn f() {}\nfn main() { other.g() }\n").unwrap();
+    std::fs::write(dir.join("other.ks"), "use myT\npub fn g() { myT.f() }\n").unwrap();
+    let said = String::from_utf8_lossy(&ksc(&["check", "myT.ks"], &dir).stderr).into_owned();
+    assert!(said.contains("E0065") && said.contains("module `myT` must be in snake_case: `my_t`"), "{said}");
     let _ = std::fs::remove_dir_all(&dir);
 }

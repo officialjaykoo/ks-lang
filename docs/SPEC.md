@@ -202,7 +202,7 @@ Another casing is an error (`E0065`). The details:
 
 - A value parameter `comptime n: i64` is a parameter like any other, in snake_case.
 - In PascalCase several capital letters in a row are right (`HTTPServer`), and a `_` may only stand between two digits (`X86_64`). A `_` may stand in front of each name and at its end.
-- A module has the name of its file, also the first one, which `ksc` gets: letters, digits and `_`, no digit in front, and no word of the language. `my-app.ks` is an error.
+- A module has the name of its file. The first file, which `ksc` gets, may have any name, unless a `use` line names it: for `my-app.ks`, `ksc check` only has a hint with a name that a module can have.
 - Not checked, as the program does not choose them: `extern "C"` functions with their parameters, `@export` functions, `@c` types with their fields, and methods in an `impl` of a trait, where the trait has the error.
 
 The words at the front or back of a function name fix its cost and behaviour:

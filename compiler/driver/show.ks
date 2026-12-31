@@ -6,6 +6,7 @@ use base.errors.Fix
 use base.errors.Report
 use base.errors.Span
 use check.hints.Hint
+use check.hints.FILE_NAME
 use check.hints.LENGTH
 use parse.loader.Program
 
@@ -358,7 +359,8 @@ pub fn hints(of: List[Hint], program: Program, is_json: bool) -> String {
         if is_length { lengths += 1 } else { shown += 1 }
         if (is_length && lengths > MOST_LENGTHS) || shown > MOST { continue }
         let (line, column) = line_and_column(src, hint.span.start)
-        made.write_format(f"hint: {path}:{line}:{column}: {hint.message}\n    faster: {hint.faster}  (`ksc doc {hint.topic}`)\n")
+        let word = if hint.rule.as_str() == FILE_NAME { "better" } else { "faster" }
+        made.write_format(f"hint: {path}:{line}:{column}: {hint.message}\n    {word}: {hint.faster}  (`ksc doc {hint.topic}`)\n")
     }
     if !is_json && shown > MOST { made.write_format(f"and {shown - MOST} more hints\n") }
     if !is_json && lengths > MOST_LENGTHS { made.write_format(f"and {lengths - MOST_LENGTHS} more lists with a known length\n") }

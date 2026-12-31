@@ -106,7 +106,7 @@ fn check_with[S: System + Sync](os: S, io: BlockingIo, o: Options, changed: Map[
     }
     let loaded = io.now()
     var checked_program = program.check_program(s, all)
-    let found = if o.shows_hints && checked_program.reports.is_empty() { hints.find(checked_program.heads, checked_program.bodies, s, all) } else { List[Hint].new() }
+    var found = if o.shows_hints && checked_program.reports.is_empty() { hints.find(checked_program.heads, checked_program.bodies, s, all) } else { List[Hint].new() }
     let checked_at = io.now()
     hidden.add(&checked_program.heads, &checked_program.bodies, s)
     var p = Program.of(move checked_program, s)
@@ -122,6 +122,12 @@ fn check_with[S: System + Sync](os: S, io: BlockingIo, o: Options, changed: Map[
         for of in reports { errors.push(shown(os, o, s, of.0, of.1)) }
         for of in wrong_names { errors.push(shown(os, o, s, of.0, of.1)) }
         return None
+    }
+    if o.shows_hints {
+        match casing.file_hint(s, all) {
+            Some(hint) => found.insert(0, move hint),
+            None => {}
+        }
     }
     let none = Duration.from_nanos(0)
     let times = Times(loading: loaded.since(start), checking: checked_at.since(loaded), instances: instances.since(checked_at), proofs: io.now().since(instances), linking: none, total: none, objects: none, threads: 1, modules: 1, kept: 0)

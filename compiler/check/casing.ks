@@ -15,6 +15,8 @@ use base.names
 use base.names.Names
 use check.attributes
 use check.heads.Sources
+use check.hints.FILE_NAME
+use check.hints.Hint
 use parse.files.File
 use parse.lexer.TokenKind
 use parse.files
@@ -528,7 +530,7 @@ pub fn reports(s: Sources, all: Names) -> List[(usize, Report)] {
     made
 }
 
-// The name that a file has to have, if this one is wrong. A `use` can only name letters, digits and `_`, and no word of the language.
+// A better name for a file that has one no module should have. A `use` can only name letters, digits and `_`, and no word of the language.
 pub fn file_name(name: Str, all: Names) -> Option[String] {
     var letters = String.new()
     var is_right = !name.is_empty() && fits(name, Style.Snake)
@@ -557,19 +559,23 @@ pub fn file_name(name: Str, all: Names) -> Option[String] {
     if is_right { None } else { Some(new) }
 }
 
-// A module has the name of its file, which `ksc fix` leaves as it is. No `use` line has shown yet that the first file has a name for one.
+// A hint for a first file that could not be a module with its name. Nothing names it, so that is no error.
+pub fn file_hint(s: Sources, all: Names) -> Option[Hint] {
+    let name = s.program.modules[checked 0].name.as_str()
+    // A module that has the name of its folder.
+    if name == "mod" { return None }
+    let new = match file_name(name, all) {
+        Some(new) => new,
+        None => return None,
+    }
+    Some(Hint(module: 0, span: Span(start: 0, end: 0), rule: FILE_NAME.to_string(), message: f"no module could have the name of this file, `{name}`".to_string(), faster: f"rename it to `{new}.ks`".to_string(), topic: "modules".to_string()))
+}
+
+// A module has the name of its file, which `ksc fix` leaves as it is. The first file is one if a `use` line names it.
 fn module_names(s: Sources, all: Names) -> List[(usize, Report)] {
     var made = List[(usize, Report)].new()
     for (m, module) in s.program.modules.iter().enumerate() {
-        if m == 0 {
-            // A module that has the name of its folder.
-            if module.name.as_str() == "mod" { continue }
-            match file_name(module.name.as_str(), all) {
-                Some(new) => made.push((0, Report.hinted(Code.E0065, f"module `{module.name}` must be in snake_case: `{new}`".to_string().as_str(), f"rename the file to `{new}.ks`, a name that a `use` line can have".to_string().as_str(), Span(start: 0, end: 0)))),
-                None => {}
-            }
-            continue
-        }
+        if m == 0 && !s.program.modules.iter().any(fn(of) => of.uses.iter().any(fn(at) => at.module == 0)) { continue }
         for word in module.name.split(".") {
             if fits(word, Style.Snake) { continue }
             let new = cased(word, Style.Snake)
