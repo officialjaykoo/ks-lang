@@ -763,8 +763,14 @@ fn f(inout a: List[i64], b: List[i64]) {
     for (i, x) in a.iter_mut().enumerate() { x.set(b[checked i]) }
 }
 fn main() {
-    var a = [1, 2, 3].to_list()
-    let b = [10, 20, 30].to_list()
+    var a = List[i64].new()
+    a.push(1)
+    a.push(2)
+    a.push(3)
+    var b = List[i64].new()
+    b.push(10)
+    b.push(20)
+    b.push(30)
     f(&a, b)
     BlockingIo.new().println(f"{a[checked 0]} {a[checked 1]} {a[checked 2]}")
 }
