@@ -59,7 +59,8 @@ impl Checker {
     // something that its caller still sees. That is so if it has an argument for an `inout` parameter, which is known from its head
     // alone, so another body never makes a caller wrong. An atomic changes without `inout`: there it is a method that gets a value.
     //
-    // A `Result` always has to be used, and what is a view or a guard, for which the call was made.
+    // A `Result` always has to be used, and what is a view or a guard, for which the call was made. So has what a `Pool` says to a
+    // `Handle`: whether its value was still there, and without it nothing changed.
     pub fn may_ignore(inout self, inout h: Heads, s: Sources, made: u32) -> Result[bool, Fail] {
         let node = self.body.node(self.bare(made))
         if node.op != Op.Call && node.op != Op.CallValue && node.op != Op.Inside { return Ok(false) }
@@ -69,11 +70,12 @@ impl Checker {
         // `with_mut` and its like: the closure gets an `inout`.
         if node.op == Op.Inside {
             if self.body.number(node.b + 1) == names.WITH_REF { return Ok(false) }
-            // The address that a `Pool` gives.
-            let on = if h.pool.item(self.ty(node.a)).kind == Kind.Ptr { self.body.list(self.body.node(node.a).b)[checked 0] } else { node.a }
-            return Ok(self.is_seen(&h, s, on)? || bounds.holds_exclusive(&h, s, self.ty(on))?)
+            // The address that a `Pool` gives for a handle.
+            if h.pool.item(self.ty(node.a)).kind == Kind.Ptr { return Ok(false) }
+            return Ok(self.is_seen(&h, s, node.a)? || bounds.holds_exclusive(&h, s, self.ty(node.a))?)
         }
         let count = self.body.list(node.b).len()
+        if node.op == Op.Call && count > 1 && self.is_handle_of(h, s, self.body.list(node.b)[checked 0], self.body.list(node.b)[checked 1]) { return Ok(false) }
         for i in 0..count {
             let arg = self.body.list(node.b)[checked i]
             if self.op(arg) == Op.Inout && self.is_seen(&h, s, self.body.nodes[checked arg.to_usize()].a)? { return Ok(true) }
@@ -81,6 +83,15 @@ impl Checker {
         // `fetch_add(x, order)`, and not `load(order)`.
         if node.op != Op.Call || count < 3 || h.decls.module(h.decls.rows[checked h.pool.item(node.a).row()]) != STD { return Ok(false) }
         self.is_atomic(&h, s, self.ty(self.body.list(node.b)[checked 0]))
+    }
+
+    // Whether these are the first two arguments of a method of `Pool` that has a parameter `Handle[T]`, as `remove` and `set` do. The
+    // `T` tells it from the value for `insert` in a pool of handles.
+    fn is_handle_of(self, h: Heads, s: Sources, first: u32, second: u32) -> bool {
+        let (pool, handle) = (h.pool.item(self.ty(first)), h.pool.item(self.ty(second)))
+        if pool.kind != Kind.Declared || handle.kind != Kind.Declared { return false }
+        if h.lang(s, pool.row()).0 != names.POOL || h.lang(s, handle.row()).0 != names.HANDLE { return false }
+        h.pool.list(pool)[checked 0] == h.pool.list(handle)[checked 0]
     }
 
     // Whether there is a `Result` in the type as it is written: `Option[Result[i64, E]]` too.

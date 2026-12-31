@@ -85,7 +85,7 @@ fn test_owners() {
     assert(a.with_ref(fn(x) => x) == 3)
     var pool = Pool[i64].new()
     let h = pool.insert(4)
-    pool.with_mut(h, fn(inout x) { x += 1 })
+    let _ = pool.with_mut(h, fn(inout x) { x += 1 })
     assert(pool.get(h).unwrap() == 5)
 }
 ```

@@ -797,6 +797,7 @@ fn a_value_that_may_be_ignored() {
 use std.collections.Deque
 use std.collections.SortedMap
 use std.collections.PriorityQueue
+use std.mem.Handle
 use std.mem.Pool
 use std.random.Random
 use std.sync.AtomicBool
@@ -868,9 +869,13 @@ fn main() {
     pq.pop_first()
     var pool = Pool[i64].with_capacity(4)
     let h = pool.insert(5)
-    pool.with_mut(h, fn(inout x) { x += 1 })
+    let _ = pool.with_mut(h, fn(inout x) { x += 1 })
     let got = pool.with_ref(h, fn(x) -> i64 { x }).unwrap()
-    pool.remove(h)
+    let _ = pool.remove(h)
+    var ids = Pool[Handle[i64]].with_capacity(4)
+    ids.insert(h)
+    var by_id = Map[u32, Handle[i64]].new()
+    by_id.insert(1, h)
     let lock = Mutex.new(3)
     lock.lock().swap(4)
     var r = Random.new(1)
@@ -1088,6 +1093,44 @@ fn main() {
     (xs.pop(), 1)
     BlockingIo.new().println(f"{x} {xs.len()} {rs.len()} {m.len()} {bump(a)} {lock.lock().value()}")
 }
+=== pool_remove | E0049 & is not used
+use std.mem.Pool
+fn main() {
+    var pool = Pool[i64].with_capacity(4)
+    let h = pool.insert(5)
+    pool.remove(h)
+    assert(pool.is_alive(h))
+}
+=== pool_set | E0049 & is not used
+use std.mem.Pool
+fn main() {
+    var pool = Pool[i64].with_capacity(4)
+    let h = pool.insert(5)
+    pool.set(h, 6)
+    assert(pool.is_alive(h))
+}
+=== pool_with_mut | E0049 & is not used
+use std.mem.Pool
+fn main() {
+    var pool = Pool[i64].with_capacity(4)
+    let h = pool.insert(5)
+    pool.with_mut(h, fn(inout x) { x += 1 })
+    assert(pool.is_alive(h))
+}
+=== pool_last | E0049 & is not used
+use std.mem.Pool
+fn main() {
+    var pool = Pool[i64].with_capacity(4)
+    let h = pool.insert(5)
+    if pool.is_alive(h) { pool.remove(h) }
+}
+=== pool_generic | E0049 & is not used
+use std.mem.Handle
+use std.mem.Pool
+fn drop_it[T](inout pool: Pool[T], h: Handle[T]) { let n = 1
+    pool.remove(h)
+    assert(n == 1) }
+fn main() {}
 "##);
 }
 
