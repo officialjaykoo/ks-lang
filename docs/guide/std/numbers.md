@@ -3,7 +3,7 @@
 Use operators for `+ - * / % & | ^ << >>`. See [numbers](../numbers.md), [parsing](../parsing.md).
 
 ```text
-i64, usize
+i64, u64, usize
     try_parse(s: Slice[u8]) -> Option[Self]  // all of `s` is one number, with spaces around it or not
     try_next(s: Slice[u8], inout at: usize) -> Option[Self]  // skips spaces and line ends, reads a number, moves `at` behind it; the fastest way for many numbers
 f64

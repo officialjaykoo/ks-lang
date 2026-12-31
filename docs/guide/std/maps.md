@@ -45,7 +45,7 @@ Set[T]  // values without order, each once
     difference(self, other: Set[T]) -> DifferenceIter[T]  // gives those only in `self`
     iter(self) -> SetIter[T]  // gives `lent T`
     into_iter(move self) -> SetIntoIter[T]  // gives `T`
-    is Clone, Show, Debug
+    is Clone, Show, Debug, Encode, Decode
 TrustedKey[K]  // an integer as a key without the seed: faster, but never for keys from outside
     new(move key: K) -> TrustedKey[K]  // `m.get(TrustedKey.new(7u64))`
     get(self) -> K  // the integer
@@ -71,7 +71,7 @@ SortedMap[K, V]  // values by key, in the order of the keys (a B-tree)
     keys(self) -> SortedKeys[K, V]  // gives `lent K` in order
     values(self) -> SortedValues[K, V]  // gives `lent V` in the order of the keys
     into_iter(move self) -> SortedIntoIter[K, V]  // gives `(K, V)` in order
-    is Clone, Show, Debug
+    is Clone, Show, Debug, Encode, Decode
 SortedIter[K, V]  // from `iter()` or `range()` of a `SortedMap`
     rev(move self) -> SortedRevIter[K, V]  // from the last one on
     is Iter
@@ -91,7 +91,7 @@ SortedSet[T]  // values in order, each once
     clear(inout self)  // empties it, and frees the memory
     iter(self) -> SortedSetIter[T]  // gives `lent T` in order
     into_iter(move self) -> SortedSetIntoIter[T]  // gives `T` in order
-    is Clone, Show, Debug
+    is Clone, Show, Debug, Encode, Decode
 SortedSetIter[T]  // from `iter()` or `range()` of a `SortedSet`
     rev(move self) -> SortedSetRevIter[T]  // from the last one on
     is Iter
@@ -108,7 +108,7 @@ PriorityQueue[T]  // gives the smallest value first (a heap)
     first(self) -> Option[lent T]  // the smallest one
     iter(self) -> SliceIter[T]  // gives `lent T`, in no useful order
     clear(inout self)  // empties it, keeps the memory
-    is Clone, Show, Debug
+    is Clone, Show, Debug, Encode, Decode
 Deque[T]  // a list with two ends
     new() -> Deque[T]  // empty
     with_capacity(cap: usize) -> Deque[T]  // [A] room for that many
@@ -127,7 +127,7 @@ Deque[T]  // a list with two ends
     clear(inout self)  // empties it, keeps the memory
     reserve(inout self, additional: usize)  // [G] makes room for that many more
     iter(self) -> DequeIter[T]  // gives `lent T`
-    is Clone, Show, Debug, Index
+    is Clone, Show, Debug, Index, Encode, Decode
 Table[I, T]  // a list whose index is an id, `t[checked id]`. `I` is a type with `@derive(Id)`
     new() -> Table[I, T]  // empty
     with_capacity(cap: usize) -> Table[I, T]  // [A] room for that many
@@ -142,7 +142,7 @@ Table[I, T]  // a list whose index is an id, `t[checked id]`. `I` is a type with
     as_slice_mut(inout self) -> SliceMut[T]  // the same, to change them
     truncate(inout self, len: usize)  // drops the elements behind the first `len`
     clear(inout self)  // empties it, keeps the memory
-    is Clone, Debug
+    is Clone, Debug, Encode, Decode
 ```
 
 ```ks

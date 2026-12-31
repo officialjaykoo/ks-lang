@@ -273,10 +273,19 @@ fn wholes(inout s: u64, inout out: String) {
     for t in edges[..] {
         whole(t, &out)
     }
+    assert("18446744073709551615".to_string().try_parse_u64().unwrap() == 18446744073709551615u64)
+    assert("18446744073709551616".to_string().try_parse_u64().is_none())
+    var pos = 0usize
+    let seq = " 0 42 +18446744073709551615 x".as_bytes()
+    assert(u64.try_next(seq, &pos).unwrap() == 0u64)
+    assert(u64.try_next(seq, &pos).unwrap() == 42u64)
+    assert(u64.try_next(seq, &pos).unwrap() == 18446744073709551615u64)
+    assert(u64.try_next(seq, &pos).is_none())
 }
 
 fn whole(t: Str, inout out: String) {
     match t.try_parse_i64() { Some(v) => out.write_format(f"{v} "), None => out.push_str("none ") }
+    match t.try_parse_u64() { Some(v) => out.write_format(f"{v} "), None => out.push_str("none ") }
     match t.try_parse_usize() { Some(v) => out.write_format(f"{v}\n"), None => out.push_str("none\n") }
 }
 
@@ -347,6 +356,10 @@ fn indices(t: &str, out: &mut String) {
 fn whole(t: &str, out: &mut String) {
     let t = t.trim_matches([' ', '\t', '\r', '\n']);
     match t.parse::<i64>() {
+        Ok(v) => write!(out, "{v} ").unwrap(),
+        Err(_) => out.push_str("none "),
+    }
+    match t.parse::<u64>() {
         Ok(v) => write!(out, "{v} ").unwrap(),
         Err(_) => out.push_str("none "),
     }

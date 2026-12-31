@@ -1,5 +1,10 @@
 // `@derive(Encode, Decode)` and what std gives both, with the format of `words.ks`. Run by `tests/derive_data.rs`.
 
+use std.collections.Deque
+use std.collections.PriorityQueue
+use std.collections.SortedMap
+use std.collections.SortedSet
+use std.collections.Table
 use std.data.decode
 use std.data.Decode
 use std.data.Encode
@@ -147,6 +152,32 @@ fn check_std(io: Io) {
     same(io, written([1u8, 2u8]).as_str(), "[ 1 2 ]")
 }
 
+@derive(Id, Copy, Eq)
+type UserId { n: u8 }
+
+fn check_containers(io: Io) {
+    becomes[Set[u8]](io, "[ 1 ]", "[ 1 ]")
+    becomes[Set[u8]](io, "[ 1 2 1 ]", "word 4: `a value` is there twice")
+    assert(read[Set[u8]]("[ 3 1 2 ]").unwrap().len() == 3)
+    becomes[SortedSet[String]](io, "[ \"b\" \"a\" ]", "[ \"a\" \"b\" ]")
+    becomes[SortedSet[String]](io, "[ \"b\" \"b\" ]", "word 3: `a value` is there twice")
+    becomes[SortedMap[u8, String]](io, "{ 2 \"two\" 1 \"one\" }", "{ 1 \"one\" 2 \"two\" }")
+    becomes[SortedMap[u8, String]](io, "{ 2 \"two\" 2 \"one\" }", "word 5: `a key` is there twice")
+    stays[Deque[String]](io, "[ \"a\" \"b\" ]")
+    stays[Table[UserId, String]](io, "[ \"a\" \"b\" ]")
+    var queue = read[PriorityQueue[u8]]("[ 5 1 3 ]").unwrap()
+    same(io, written(queue).as_str(), "[ 1 5 3 ]")
+    assert(queue.pop_first().unwrap() == 1 && queue.pop_first().unwrap() == 3)
+    // From the middle of its memory on.
+    var turned = Deque[i64].new()
+    for i in 0..6 { turned.push_back(i) }
+    for i in 6..10 {
+        let _ = turned.pop_front()
+        turned.push_back(i)
+    }
+    same(io, written(turned).as_str(), "[ 4 5 6 7 8 9 ]")
+}
+
 fn main() {
     let io = BlockingIo.new()
     check_fields(io)
@@ -154,5 +185,6 @@ fn main() {
     check_order()
     check_enums(io)
     check_std(io)
+    check_containers(io)
     io.println("done")
 }

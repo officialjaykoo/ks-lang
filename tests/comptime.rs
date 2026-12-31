@@ -385,3 +385,48 @@ comptime let M: usize = 5
     }
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn comptime_impl_generic_trait_method() {
+    let tmp = std::env::temp_dir().join(format!("ks_comptime_trait_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+    let src = tmp.join("main.ks");
+    std::fs::write(
+        &src,
+        r#"
+trait Put {
+    fn put[T](inout self, value: T) -> i64
+}
+type Boxed[comptime FLAG: bool] {
+    base: i64,
+}
+impl[comptime FLAG: bool] Boxed[FLAG] {
+    fn step(self) -> i64 { if FLAG { self.base + 10 } else { self.base } }
+}
+impl[comptime FLAG: bool] Put for Boxed[FLAG] {
+    fn put[T](inout self, _value: T) -> i64 {
+        self.step() + (if FLAG { 1 } else { 0 })
+    }
+}
+fn run[P: Put](inout p: P) -> i64 { p.put[i32](7i32) }
+fn main() {
+    var a = Boxed[true](base: 5)
+    var b = Boxed[false](base: 5)
+    assert(run(&a) == 16 && run(&b) == 5)
+}
+"#,
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_ksc"))
+        .args(["run", src.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let _ = std::fs::remove_dir_all(&tmp);
+}

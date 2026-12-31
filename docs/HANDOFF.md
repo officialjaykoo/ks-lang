@@ -32,7 +32,7 @@ x-times Rust-safe if nothing else is said. Causes and what was ruled out: `docs/
 
 **macOS** is put off (J, 2026-12-30). The code for it is on the branch `macos-ci`, and no program of KS has run on a Mac yet.
 
-**Packages** are built: `docs/design/ks-packages.md`. The first one is https://github.com/officialjaykoo/ks-json. Next it implements `Sink` and `Source` of `std.data`, so that `@derive(Encode, Decode)` works with JSON: `docs/guide/data.md`. The goal is to beat `serde_json`; nothing of it is measured yet.
+**Packages** are built: `docs/design/ks-packages.md`. The first one is https://github.com/officialjaykoo/ks-json. On `main` it implements `Sink` and `Source` of `std.data` (beating `serde_json` on typed read and write), `Tree` editing, indented output and `Stream` (committed locally pending a release with the new std additions).
 
 **Linux on ARM** runs on a real CPU in `ci.yml` and `release.yml`, both started by hand. What is not there:
 - Any number for its speed.
@@ -60,7 +60,7 @@ What stands in the way of macOS on `main`. The half for ARM is there: `ARM` in `
 
 - **`std.ffi.Library` and `call_address` are a proposal.** They find a C library while the program runs. The package `http` uses the TLS of Windows with them and still builds on Linux, where `https` is an error. Nicer would be two new rules: a value of the type `extern "C" fn(..)` can be called in `unsafe`, and a package can have files for one system (`_windows`, `_posix`), as std has.
 
-Possible later additions, no questions: `@name` on the variants of an `enum`; `Encode` and `Decode` for `Set`, `SortedMap` and the other containers; `try_parse_u64`; a `Task[()]` for `let t = g.start(..)` of a closure without a result, which returns `()` now.
+Possible later additions, no questions: `@name` on the variants of an `enum`; a `Task[()]` for `let t = g.start(..)` of a closure without a result, which returns `()` now.
 
 ## Known issues
 

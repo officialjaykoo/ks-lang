@@ -630,49 +630,146 @@ fn __shortest_decimal(m: u64, e: i64, is_closer: bool) -> (u64, i64) {
     (digits + is_more.to_u8().to_u64(), k)
 }
 
+/// Writes `e` and the signed exponent (`-325..=308`) to `p[pos..]`, updating `buf.buf.len`.
+fn __fmt_exp(p: *u8, pos: usize, exp: i64, inout buf: String) {
+    __ptr_write[u8](p, pos, 101u8)
+    var at = pos + 1usize
+    var u = exp.wrapping_to_u64()
+    if exp < 0 {
+        __ptr_write[u8](p, at, 45u8)
+        at += 1usize
+        u = (0 - exp).wrapping_to_u64()
+    }
+    if u >= 100u64 {
+        __ptr_write[u8](p, at, 48u8 + (u / 100u64).wrapping_to_u8())
+        __write_pair(p, at + 1usize, u % 100u64)
+        buf.buf.len = at + 3usize
+    } else if u >= 10u64 {
+        __write_pair(p, at, u)
+        buf.buf.len = at + 2usize
+    } else {
+        __ptr_write[u8](p, at, 48u8 + u.wrapping_to_u8())
+        buf.buf.len = at + 1usize
+    }
+}
+
 /// `m * 2^e` as the shortest text that reads back as the same number: `0.1`, `3`, `1e16`, `1.5e-6`.
 fn __fmt_shortest(is_negative: bool, m: u64, e: i64, is_closer: bool, inout buf: String) {
-    if is_negative {
-        buf.push('-')
+    if buf.buf.cap - buf.buf.len < 36usize {
+        buf.buf.reserve(36usize)
     }
+    let p = buf.buf.ptr
+    __ptr_write[u8](p, buf.buf.len, 45u8)
+    let at = buf.buf.len + is_negative.to_u8().to_usize()
     if m == 0u64 {
-        buf.push('0')
+        __ptr_write[u8](p, at, 48u8)
+        buf.buf.len = at + 1usize
         return
     }
     var (digits, k) = __shortest_decimal(m, e, is_closer)
-    while digits % 10u64 == 0u64 {
-        digits = digits / 10u64
-        k += 1
+    if digits % 10u64 == 0u64 {
+        while digits % 100u64 == 0u64 {
+            digits = digits / 100u64
+            k += 2
+        }
+        if digits % 10u64 == 0u64 {
+            digits = digits / 10u64
+            k += 1
+        }
     }
-    let len = __decimal_len(digits)
-    // How many digits are in front of the point.
-    let whole = len.wrapping_to_i64() + k
-    buf.buf.reserve(32usize)
-    if whole < -4 || whole > 16 {
-        let scale = __pow10_u64(len - 1usize)
-        __fmt_decimal(digits / scale, false, &buf)
+    // Up to 8 digits live in one word: inserting `.` or leading zeros takes no division.
+    if digits < 100000000u64 {
+        let w = __digits_word(digits)
+        let zeros = __ctz_u64(w | 1u64 << 56u64) & 56u64
+        let word = (w | 0x3030303030303030u64) >> zeros
+        let len = 8usize - (zeros >> 3u64).to_usize()
+        let whole = len.wrapping_to_i64() + k
+        if k < 0 && whole > 0 {
+            let shift = whole.wrapping_to_u64() << 3u64
+            let mask = (1u64 << shift) - 1u64
+            __put_word(p, at, (word & mask) | (46u64 << shift))
+            __put_word(p, at + whole.wrapping_to_usize() + 1usize, word >> shift)
+            buf.buf.len = at + len + 1usize
+            return
+        }
+        if k >= 0 && whole <= 16 {
+            __put_word(p, at, word)
+            __put_word(p, at + len, 0x3030303030303030u64)
+            __put_word(p, at + len + 8usize, 0x3030303030303030u64)
+            buf.buf.len = at + whole.wrapping_to_usize()
+            return
+        }
+        if whole >= -4 && whole <= 0 {
+            __put_word(p, at, 0x3030303030302E30u64)
+            let lead = (2 - whole).wrapping_to_usize()
+            __put_word(p, at + lead, word)
+            buf.buf.len = at + lead + len
+            return
+        }
+        __ptr_write[u8](p, at, word.wrapping_to_u8())
+        var pos = at + 1usize
         if len > 1usize {
-            buf.push('.')
-            __write_digits(buf.buf.ptr, buf.buf.len, len - 1usize, digits % scale)
-            buf.buf.len += len - 1usize
+            __ptr_write[u8](p, pos, 46u8)
+            __put_word(p, pos + 1usize, word >> 8u64)
+            pos += len
         }
-        buf.push('e')
-        __fmt_i64(whole - 1, &buf)
+        __fmt_exp(p, pos, whole - 1, &buf)
         return
     }
-    if k >= 0 {
-        __fmt_decimal(digits, false, &buf)
-        for _ in 0..k {
-            buf.push('0')
+    // 9 to 17 digits written once at `at + 1`, then placed with `.` or `0.000...` without division.
+    let is_17 = digits >= 10000000000000000u64
+    let high = digits / 100000000u64
+    let top = __digits_word(if is_17 { digits / 10000000000000000u64 } else { high })
+    let zeros = __ctz_u64(top) & 56u64
+    let n0 = 8usize - (zeros >> 3u64).to_usize()
+    __put_word(p, at + 1usize, (top | 0x3030303030303030u64) >> zeros)
+    var len = n0
+    if is_17 {
+        __put_word(p, at + 1usize + len, __digits_word(high % 100000000u64) | 0x3030303030303030u64)
+        len += 8usize
+    }
+    __put_word(p, at + 1usize + len, __digits_word(digits % 100000000u64) | 0x3030303030303030u64)
+    len += 8usize
+    let whole = len.wrapping_to_i64() + k
+    if k < 0 && whole > 0 && whole <= 16 {
+        let w = whole.wrapping_to_usize()
+        var j = 0usize
+        if w >= 8usize {
+            __put_word(p, at, __bytes_word(p, at + 1usize))
+            j = 8usize
         }
+        while j < w {
+            __ptr_write[u8](p, at + j, __ptr_read[u8](p, at + j + 1usize))
+            j += 1usize
+        }
+        __ptr_write[u8](p, at + w, 46u8)
+        buf.buf.len = at + len + 1usize
         return
     }
-    let places = (0 - k).wrapping_to_usize()
-    let scale = if whole > 0 { __pow10_u64(places) } else { 0u64 }
-    __fmt_decimal(if whole > 0 { digits / scale } else { 0u64 }, false, &buf)
-    buf.push('.')
-    __write_digits(buf.buf.ptr, buf.buf.len, places, if whole > 0 { digits % scale } else { digits })
-    buf.buf.len += places
+    if k >= 0 && whole <= 16 {
+        let b0 = __bytes_word(p, at + 1usize)
+        let b1 = __bytes_word(p, at + 9usize)
+        __put_word(p, at, b0)
+        __put_word(p, at + 8usize, b1)
+        __put_word(p, at + len, 0x3030303030303030u64)
+        buf.buf.len = at + whole.wrapping_to_usize()
+        return
+    }
+    if whole >= -4 && whole <= 0 {
+        let b0 = __bytes_word(p, at + 1usize)
+        let b1 = __bytes_word(p, at + 9usize)
+        let b2 = __ptr_read[u8](p, at + 17usize)
+        __put_word(p, at, 0x3030303030302E30u64)
+        let lead = (2 - whole).wrapping_to_usize()
+        __put_word(p, at + lead, b0)
+        __put_word(p, at + lead + 8usize, b1)
+        __ptr_write[u8](p, at + lead + 16usize, b2)
+        buf.buf.len = at + lead + len
+        return
+    }
+    __ptr_write[u8](p, at, __ptr_read[u8](p, at + 1usize))
+    __ptr_write[u8](p, at + 1usize, 46u8)
+    __fmt_exp(p, at + len + 1usize, whole - 1, &buf)
 }
 
 fn __fmt_not_finite(is_nan: bool, is_negative: bool, inout buf: String) {

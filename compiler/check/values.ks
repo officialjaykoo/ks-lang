@@ -205,10 +205,22 @@ impl Heads {
     // `ERROR` if the first such type is wrong, about which its declaration has an error.
     // The arguments of the first use of a function, or of the type of its impl: for a parameter `at` of its own item.
     fn first_use(inout self, s: Sources, row: RowId, own: u32, at: usize) -> u32 {
-        for it in self.code.instances.list {
-            if it.row != row || self.has_param(it.item) { continue }
-            let args = self.pool.list(self.pool.item(it.item))
-            return if at < args.len() { args[at] } else { NONE }
+        let count = self.code.instances.list.len()
+        for k in 0..count {
+            let it_row = self.code.instances.list[checked k].row
+            let it_item = self.code.instances.list[checked k].item
+            if it_row != row || self.has_param(it_item) { continue }
+            if self.pool.item(it_item).row() == row {
+                let args = self.pool.list(self.pool.item(it_item))
+                return if at < args.len() { args[at] } else { NONE }
+            }
+            match instances.of_item(&self, s, it_item) {
+                Some(of) => match self.put(s, own, of.1) {
+                    Ok(value) => if !self.has_param(value) { return value },
+                    Err(_) => {}
+                }
+                None => {}
+            }
         }
         let owner = self.decls.rows[checked row].owner
         if owner == NO_ROW || self.pool.item(own).row() != owner || self.of(owner).is_empty() { return NONE }

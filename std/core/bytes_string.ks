@@ -522,9 +522,9 @@ fn __parse_i64_slow(p: *u8, n: usize) -> Option[i64] {
 }
 
 @noinline
-fn __parse_usize_slow(p: *u8, n: usize) -> Option[usize] {
+fn __parse_u64_slow(p: *u8, n: usize) -> Option[u64] {
     let (value, end) = __scan_u64(p, __skip_plus(p, __skip_ascii_ws(p, 0usize, n), n), n)?
-    if __skip_ascii_ws(p, end, n) == n { Some(value.to_usize()) } else { None }
+    if __skip_ascii_ws(p, end, n) == n { Some(value) } else { None }
 }
 
 fn __skip_plus(p: *u8, at: usize, n: usize) -> usize {
@@ -597,6 +597,31 @@ impl u64 {
     }
 }
 
+/// As for `usize`.
+impl u64 {
+    pub fn try_parse(s: Slice[u8]) -> Option[u64] {
+        let (p, n) = (__slice_raw_ptr[u8](s), s.len())
+        match __whole_u64(p, __skip_plus(p, 0usize, n), n) {
+            Some(value) => Some(value),
+            None => __parse_u64_slow(p, n),
+        }
+    }
+
+    /// See `i64.try_next`.
+    pub fn try_next(s: Slice[u8], inout at: usize) -> Option[u64] {
+        let (p, n) = (__slice_raw_ptr[u8](s), s.len())
+        at = __skip_ascii_ws(p, at, n)
+        let (value, behind) = __scan_fast(p, at, n)
+        if behind != at {
+            at = behind
+            return Some(value)
+        }
+        let (value, end) = __scan_u64(p, __skip_plus(p, at, n), n)?
+        at = end
+        Some(value)
+    }
+}
+
 /// The number of all of `s`, with spaces around it or not, or one of the numbers in it.
 impl i64 {
     pub fn try_parse(s: Slice[u8]) -> Option[i64] {
@@ -644,10 +669,9 @@ impl i64 {
 
 impl usize {
     pub fn try_parse(s: Slice[u8]) -> Option[usize] {
-        let (p, n) = (__slice_raw_ptr[u8](s), s.len())
-        match __whole_u64(p, __skip_plus(p, 0usize, n), n) {
+        match u64.try_parse(s) {
             Some(value) => Some(value.to_usize()),
-            None => __parse_usize_slow(p, n),
+            None => None,
         }
     }
 
@@ -765,6 +789,10 @@ impl Str {
 
     pub fn try_parse_i64(self) -> Option[i64] {
         i64.try_parse(self.as_bytes())
+    }
+
+    pub fn try_parse_u64(self) -> Option[u64] {
+        u64.try_parse(self.as_bytes())
     }
 
     pub fn try_parse_usize(self) -> Option[usize] {
@@ -945,6 +973,10 @@ impl String {
 
     pub fn try_parse_i64(self) -> Option[i64] {
         self.as_str().try_parse_i64()
+    }
+
+    pub fn try_parse_u64(self) -> Option[u64] {
+        self.as_str().try_parse_u64()
     }
 
     pub fn try_parse_usize(self) -> Option[usize] {

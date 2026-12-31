@@ -2,7 +2,7 @@
 
 `@derive(Encode, Decode)`: a value to a format such as JSON, and back.
 
-A package brings a format, and std the four traits in `std.data`: `Encode` and `Decode` for values, `Sink` and `Source` for formats. Numbers, `bool`, `char`, `String`, `Option`, `List`, `Map`, `Box`, arrays and tuples have the first two, and a `type` or `enum` derives them. The compiler makes code for each type and format that you use together; nothing is looked up while the program runs.
+A package brings a format, and std the four traits in `std.data`: `Encode` and `Decode` for values, `Sink` and `Source` for formats. Numbers, `bool`, `char`, `String`, `Option`, `List`, `Map`, `Set`, `SortedMap`, `SortedSet`, `Deque`, `PriorityQueue`, `Table`, `Box`, arrays and tuples have the first two, and a `type` or `enum` derives them. The compiler makes code for each type and format that you use together; nothing is looked up while the program runs.
 
 ```text
 @derive(Encode, Decode)

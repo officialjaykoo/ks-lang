@@ -369,6 +369,120 @@ impl[K: Decode + Hash + Eq, V: Decode] Decode for Map[K, V] {
     }
 }
 
+impl[K: Encode, V: Encode] Encode for SortedMap[K, V] {
+    fn encode[S: Sink](self, inout to: S) {
+        to.begin_map(self.len())
+        for (i, pair) in self.iter().enumerate() {
+            to.put_key(i, pair.0)
+            pair.1.encode(&to)
+        }
+        to.end_map(self.len())
+    }
+}
+impl[K: Decode + Ord, V: Decode] Decode for SortedMap[K, V] {
+    fn decode[S: Source](inout from: S) -> Result[SortedMap[K, V], S.Error] {
+        let count = from.begin_map()?
+        var made = SortedMap[K, V].new()
+        while true {
+            match from.take_key[K](made.len(), count)? {
+                Some(key) => {
+                    let value = decode[V, S](&from)?
+                    if made.insert(move key, move value).is_some() {
+                        return Err(from.fail(Fault.Twice("a key")))
+                    }
+                }
+                None => break,
+            }
+        }
+        Ok(made)
+    }
+}
+
+// The other containers are lists. A value that is there twice is an error for a set, as a key is for a map.
+
+impl[T: Encode] Encode for Set[T] {
+    fn encode[S: Sink](self, inout to: S) {
+        to.begin_list(self.len())
+        var i = 0usize
+        for slot in 0usize..self.inner.cap {
+            if __ptr_read[u8](self.inner.ctrl, slot) >= 0x80u8 {
+                to.begin_item(i)
+                __place_at[T](self.inner.keys, slot).encode(&to)
+                i += 1usize
+            }
+        }
+        to.end_list(self.len())
+    }
+}
+impl[T: Decode + Hash + Eq] Decode for Set[T] {
+    fn decode[S: Source](inout from: S) -> Result[Set[T], S.Error] {
+        let count = from.begin_list()?
+        var made = Set[T].with_capacity(count.min(__MOST_AT_ONCE))
+        while from.next_item(made.len(), count)? {
+            if !made.insert(decode[T, S](&from)?) {
+                return Err(from.fail(Fault.Twice("a value")))
+            }
+        }
+        Ok(made)
+    }
+}
+impl[T: Encode] Encode for SortedSet[T] {
+    fn encode[S: Sink](self, inout to: S) {
+        to.begin_list(self.len())
+        for (i, value) in self.iter().enumerate() {
+            to.begin_item(i)
+            value.encode(&to)
+        }
+        to.end_list(self.len())
+    }
+}
+impl[T: Decode + Ord] Decode for SortedSet[T] {
+    fn decode[S: Source](inout from: S) -> Result[SortedSet[T], S.Error] {
+        let count = from.begin_list()?
+        var made = SortedSet[T].new()
+        while from.next_item(made.len(), count)? {
+            if !made.insert(decode[T, S](&from)?) {
+                return Err(from.fail(Fault.Twice("a value")))
+            }
+        }
+        Ok(made)
+    }
+}
+impl[T: Encode] Encode for Deque[T] {
+    fn encode[S: Sink](self, inout to: S) {
+        to.begin_list(self.len())
+        for i in 0usize..self.len() {
+            to.begin_item(i)
+            self.value(i).encode(&to)
+        }
+        to.end_list(self.len())
+    }
+}
+impl[T: Decode] Decode for Deque[T] {
+    fn decode[S: Source](inout from: S) -> Result[Deque[T], S.Error] {
+        let count = from.begin_list()?
+        var made = Deque[T].with_capacity(count.min(__MOST_AT_ONCE))
+        while from.next_item(made.len(), count)? {
+            made.push_back(decode[T, S](&from)?)
+        }
+        Ok(made)
+    }
+}
+/// In no certain order, only that the first one is the first.
+impl[T: Encode] Encode for PriorityQueue[T] {
+    fn encode[S: Sink](self, inout to: S) { self.all.encode(&to) }
+}
+impl[T: Decode + Ord] Decode for PriorityQueue[T] {
+    fn decode[S: Source](inout from: S) -> Result[PriorityQueue[T], S.Error] { Ok(PriorityQueue[T].from_list(decode[List[T], S](&from)?)) }
+}
+/// Only the values: the place of each is its id.
+impl[I: Id, T: Encode] Encode for Table[I, T] {
+    fn encode[S: Sink](self, inout to: S) { self.rows.encode(&to) }
+}
+impl[I: Id, T: Decode] Decode for Table[I, T] {
+    fn decode[S: Source](inout from: S) -> Result[Table[I, T], S.Error] { Ok(Table[I, T].from_list(decode[List[T], S](&from)?)) }
+}
+
 // What a derived `encode` or `decode` consists of. Tuples have the first of these too.
 
 fn __encode_list[S: Sink](inout to: S, count: usize) { to.begin_list(count) }

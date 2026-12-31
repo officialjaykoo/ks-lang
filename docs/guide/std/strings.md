@@ -11,6 +11,7 @@ Str, String  // text: a view, an owner
     as_ptr(self) -> *u8  // for `unsafe` code
     to_string(self) -> String  // [A] a copy
     try_parse_i64(self) -> Option[i64]  // like `i64.try_parse`
+    try_parse_u64(self) -> Option[u64]  // like `u64.try_parse`
     try_parse_usize(self) -> Option[usize]  // like `usize.try_parse`
     try_parse_f64(self) -> Option[f64]  // like `f64.try_parse`
     trim(self) -> Str  // without white space at both ends
