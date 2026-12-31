@@ -745,3 +745,29 @@ fn main() {
     let e2 = support::check(wrong_result).unwrap_err();
     assert_eq!(e2.code, "E0049", "unexpected: {:?}", e2);
 }
+
+#[test]
+fn iter_mut_enumerate_assign_reports_e0008_and_set_works() {
+    let wrong = r#"
+fn f(inout a: List[i64], b: List[i64]) {
+    for (i, x) in a.iter_mut().enumerate() { x = b[checked i] }
+}
+fn main() {}
+"#;
+    let err = support::check(wrong).unwrap_err();
+    assert_eq!(err.code, "E0008", "unexpected: {:?}", err);
+
+    let ok = r#"
+fn f(inout a: List[i64], b: List[i64]) {
+    if a.len() != b.len() { return }
+    for (i, x) in a.iter_mut().enumerate() { x.set(b[checked i]) }
+}
+fn main() {
+    var a = [1, 2, 3].to_list()
+    let b = [10, 20, 30].to_list()
+    f(&a, b)
+    BlockingIo.new().println(f"{a[checked 0]} {a[checked 1]} {a[checked 2]}")
+}
+"#;
+    assert_eq!(run_case("iter_mut_enumerate_ok", ok), "10 20 30");
+}

@@ -285,8 +285,9 @@ impl Heads {
         let of_value = self.needs
         self.needs = needs
         let ty = value?
-        if !self.stores_nothing(ty) && (of_value == State.Needs || (of_value == State.NoViews && !is_form && self.is_second_class(s, of)?)) { return Err(Fail.Open) }
-        self.put(s, ty, Subst(module: self.decls.module(self.decls.rows[checked found]), row: found, of: of, of_trait: NO_ROW, this: NONE, imp: NO_ROW, method: NO_ROW, other: NONE, own: NONE))
+        let made = self.put(s, ty, Subst(module: self.decls.module(self.decls.rows[checked found]), row: found, of: of, of_trait: NO_ROW, this: NONE, imp: NO_ROW, method: NO_ROW, other: NONE, own: NONE))?
+        if !self.stores_nothing(ty) && (of_value == State.Needs || (of_value == State.NoViews && !is_form && self.has_view_arg(s, made)?)) { return Err(Fail.Open) }
+        Ok(made)
     }
 
     // Whether it is only a parameter, or a tuple of some: then a view for one of them is stored in nothing.
