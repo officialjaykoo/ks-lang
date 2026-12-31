@@ -14,7 +14,7 @@ fn main() {
         for i in 1..9 {
             let v = i
             g.start(fn[move v]() {
-                total.fetch_add(v * v, Ordering.Relaxed)
+                let _ = total.fetch_add(v * v, Ordering.Relaxed)
             })
         }
     }
