@@ -237,19 +237,15 @@ fn main() {
         "expected no !DILocalVariable with -g1:\n{ir_g1}"
     );
 
-    // Optimized IR instructions must be identical once debug metadata is stripped.
-    // Compare both `work` (`@cold`, never inlined) and `main` (external entry point,
-    // which absorbs private `__ks_main` under `-O3`).
+    // Optimized IR instructions for `work` must stay identical once debug metadata is stripped.
+    // `main` installs `__ks_trace_init()` under `-g1` for crash/stop call paths.
     assert_eq!(
         extract_stripped_fn_body(&ir_none, "work", "no-debug"),
         extract_stripped_fn_body(&ir_g1, "work", "-g1"),
         "optimized IR for `work` changed under -g1"
     );
-    assert_eq!(
-        extract_stripped_fn_body(&ir_none, "main", "no-debug"),
-        extract_stripped_fn_body(&ir_g1, "main", "-g1"),
-        "optimized IR for `main` changed under -g1"
-    );
+    assert!(!ir_none.contains("__ks_trace_init"), "no-debug build must not call __ks_trace_init");
+    assert!(ir_g1.contains("__ks_trace_init"), "-g1 build should install __ks_trace_init");
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -289,5 +285,38 @@ fn debug_info_g1_leaves_at_f_in_string_constants_alone() {
     let run = Command::new(&exe).output().expect("run atf");
     assert!(run.status.success());
     assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "mail @f0 @f1");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn call_path_on_stop_and_crash_with_g1() {
+    let dir = std::env::temp_dir().join(format!("ks_call_path_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let ksc = env!("CARGO_BIN_EXE_ksc");
+
+    // 1. Stop inside inlined functions under -g1 prints full caller chain.
+    let stop_ks = dir.join("stop_chain.ks");
+    std::fs::write(&stop_ks, "fn inner(x: i64) -> i64 {\n    assert(x > 0)\n    x\n}\nfn middle(x: i64) -> i64 {\n    inner(x - 10)\n}\nfn outer(x: i64) -> i64 {\n    middle(x)\n}\nfn main() {\n    let _ = outer(5)\n}\n").unwrap();
+    let out = Command::new(ksc).args(["run", "-g1", stop_ks.to_str().unwrap()]).output().expect("run -g1 stop");
+    assert!(!out.status.success(), "expected stop to fail");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("assert failed"), "missing stop reason: {stderr}");
+    assert!(stderr.contains("call path:") && stderr.contains("inner") && stderr.contains("middle") && stderr.contains("outer") && stderr.contains("main"), "missing inlined call path: {stderr}");
+
+    // 2. Without -g, no call path is printed.
+    let out_no_g = Command::new(ksc).args(["run", stop_ks.to_str().unwrap()]).output().expect("run no-g stop");
+    assert!(!out_no_g.status.success());
+    let stderr_no_g = String::from_utf8_lossy(&out_no_g.stderr);
+    assert!(stderr_no_g.contains("assert failed") && !stderr_no_g.contains("call path:"), "unexpected call path without -g: {stderr_no_g}");
+
+    // 3. Crash (access violation / SIGSEGV) under -g1 prints crash header and call path.
+    let crash_ks = dir.join("crash_chain.ks");
+    std::fs::write(&crash_ks, "fn crash_inner(p: *i64) {\n    unsafe { p.write(42) }\n}\nfn crash_outer(p: *i64) {\n    crash_inner(p)\n}\nfn main() {\n    let n = BlockingIo.new().args().len()\n    let p: *i64 = unsafe { Ptr[i64].from_addr(n * 8usize) }\n    crash_outer(p)\n}\n").unwrap();
+    let out_c = Command::new(ksc).args(["run", "-g1", crash_ks.to_str().unwrap()]).output().expect("run -g1 crash");
+    assert!(!out_c.status.success(), "expected crash to fail");
+    let stderr_c = String::from_utf8_lossy(&out_c.stderr);
+    assert!(stderr_c.contains("crash:") && stderr_c.contains("call path:") && stderr_c.contains("crash_inner") && stderr_c.contains("crash_outer"), "missing crash call path: {stderr_c}");
+
     let _ = std::fs::remove_dir_all(&dir);
 }
