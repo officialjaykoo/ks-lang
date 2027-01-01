@@ -7,10 +7,10 @@
 
 use base.ids.RowId
 use base.names
-use check.attributes
-use check.heads.Sources
-use check.check_types
-use check.check_types.Kind
+use check.decl.attributes
+use check.decl.heads.Sources
+use check.ty.check_types
+use check.ty.check_types.Kind
 use code.target
 use mir.known
 use mir.lower_program.Program

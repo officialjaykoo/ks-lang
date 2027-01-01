@@ -5,9 +5,9 @@
 // a new local, and a write goes there first. The index is checked once, for the first field that is not `()`.
 
 use base.names
-use check.hir.Body
-use check.hir.Node
-use check.check_types
+use check.body.hir.Body
+use check.body.hir.Node
+use check.ty.check_types
 use mir.mir_types
 use mir.mir_types.Ins
 use mir.mir_types.Op

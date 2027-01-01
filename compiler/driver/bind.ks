@@ -6,10 +6,10 @@
 
 use base.names
 use base.names.Names
-use check.casing
-use check.heads.Sources
+use check.decl.casing
+use check.decl.heads.Sources
 use check.check_program
-use check.check_types.Kind
+use check.ty.check_types.Kind
 use code.layouts.Layouts
 use driver.c_build
 use driver.options

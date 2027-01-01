@@ -1,10 +1,10 @@
 // What does not depend on the point in a function: which locals can be followed, which numbers never change, and what an instruction changes.
 
 use base.names
-use check.check_exprs
-use check.heads.Sources
-use check.check_types
-use check.check_types.Kind
+use check.body.check_exprs
+use check.decl.heads.Sources
+use check.ty.check_types
+use check.ty.check_types.Kind
 use mir.mir_types
 use mir.mir_types.Const
 use mir.mir_types.ConstKind

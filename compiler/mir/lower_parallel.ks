@@ -4,11 +4,11 @@
 // the captures, and for a `reduce` the first value and the place of the result.
 
 use base.names
-use check.hir
-use check.hir.Body
-use check.hir.Node
-use check.check_types
-use check.check_types.Kind
+use check.body.hir
+use check.body.hir.Body
+use check.body.hir.Node
+use check.ty.check_types
+use check.ty.check_types.Kind
 use mir.mir_types
 use mir.mir_types.ConstKind
 use mir.mir_types.Op

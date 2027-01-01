@@ -1,6 +1,6 @@
 // Whether a unit is one: its blocks, places and operands. This finds mistakes of the compiler, never of a program.
 
-use check.check_types
+use check.ty.check_types
 use mir.lower_columns
 use mir.mir_types
 use mir.mir_types.ConstKind

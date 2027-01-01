@@ -8,12 +8,12 @@
 // unit shares its code.
 
 use base.names
-use check.abilities.is_view
-use check.hir
-use check.hir.Body
-use check.check_exprs
-use check.check_types
-use check.check_types.Kind
+use check.ty.abilities.is_view
+use check.body.hir
+use check.body.hir.Body
+use check.body.check_exprs
+use check.ty.check_types
+use check.ty.check_types.Kind
 use mir.lower_columns
 use mir.mir_types
 use mir.mir_types.Lists

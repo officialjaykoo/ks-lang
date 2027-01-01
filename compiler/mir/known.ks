@@ -2,13 +2,13 @@
 
 use base.ids.NO_ROW
 use base.names
-use check.abilities.Answer
-use check.heads.Heads
-use check.heads.Sources
-use check.check_types
-use check.vector_loops.LANE_TYPES
-use check.check_types.Kind
-use check.views
+use check.ty.abilities.Answer
+use check.decl.heads.Heads
+use check.decl.heads.Sources
+use check.ty.check_types
+use check.body.vector_loops.LANE_TYPES
+use check.ty.check_types.Kind
+use check.ty.views
 use parse.tree.NodeKind
 use parse.tree.NONE
 

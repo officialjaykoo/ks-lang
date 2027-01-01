@@ -8,8 +8,8 @@ use mir.mir_types.Step
 use mir.mir_types.Unit
 use mir.lower_program.Program
 use mir.summaries.Summaries
-use check.heads.Sources
-use check.hir.Body
+use check.decl.heads.Sources
+use check.body.hir.Body
 use parse.tree.NONE
 use prove.check_proofs.Learned
 use prove.entry.condition_of

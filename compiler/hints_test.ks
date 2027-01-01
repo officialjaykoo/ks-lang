@@ -2,8 +2,8 @@
 
 use base.errors.Report
 use base.names.Names
-use check.heads.Sources
-use check.hints
+use check.decl.heads.Sources
+use check.diag.hints
 use check.check_program
 use parse.files
 use parse.loader

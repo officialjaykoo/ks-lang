@@ -4,10 +4,10 @@
 // behind it as ask for the same one. Those with the same answer go on together with what they ask next. So a value is looked at once on
 // each way, and each arm is made once. The arms are made in the order of the program, for the order of the locals.
 
-use check.hir
-use check.hir.Body
-use check.hir.Node
-use check.check_types
+use check.body.hir
+use check.body.hir.Body
+use check.body.hir.Node
+use check.ty.check_types
 use mir.cleanups.OnError
 use mir.cleanups.What
 use mir.lower_exprs.is_rooted

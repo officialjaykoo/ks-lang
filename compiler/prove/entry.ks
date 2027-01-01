@@ -3,10 +3,10 @@
 // The units of a program are proven in their order, in which one that is inside of another comes behind it. What one says about the parameters of
 // another waits in `Passed`, in a form that needs no terms.
 
-use check.check_exprs
-use check.hir
-use check.check_types
-use check.check_types.Kind
+use check.body.check_exprs
+use check.body.hir
+use check.ty.check_types
+use check.ty.check_types.Kind
 use mir.mir_types
 use mir.mir_types.ConstKind
 use mir.mir_types.Ins

@@ -23,11 +23,11 @@ use base.errors.Code
 use base.errors.Report
 use base.errors.Span
 use base.names.Names
-use check.check_bodies.BodyState
-use check.decls.IN_STD
-use check.decls.STD
-use check.heads.Sources
-use check.hir.Body
+use check.body.check_bodies.BodyState
+use check.decl.decls.IN_STD
+use check.decl.decls.STD
+use check.decl.heads.Sources
+use check.body.hir.Body
 use check.check_program.Checked
 use finish.finish.Finisher
 use finish.reuse_regions

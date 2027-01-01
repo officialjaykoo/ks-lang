@@ -1,6 +1,6 @@
 // Atomic numbers.
 
-use check.check_types
+use check.ty.check_types
 use code.emit_llvm_text
 use code.emit_llvm_text.I32
 use code.emit_llvm_text.I64

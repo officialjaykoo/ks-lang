@@ -2,9 +2,9 @@
 
 use base.ids.RowId
 use base.names
-use check.check_types
-use check.check_types.Item
-use check.check_types.Kind
+use check.ty.check_types
+use check.ty.check_types.Item
+use check.ty.check_types.Kind
 use code.c_abi
 use code.emit_casts
 use code.layouts

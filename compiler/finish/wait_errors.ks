@@ -16,10 +16,10 @@ use base.ids.NO_ROW
 use base.ids.RowId
 use base.names
 use base.names.Names
-use check.decls.STD
-use check.heads.Sources
-use check.raw.Effect
-use check.check_types.Kind
+use check.decl.decls.STD
+use check.decl.heads.Sources
+use check.body.raw.Effect
+use check.ty.check_types.Kind
 use finish.frames.Frames
 use mir.drops
 use mir.mir_types
@@ -35,7 +35,7 @@ use mir.summaries
 use mir.summaries.Summaries
 use parse.tree.NodeKind
 use parse.tree.NONE
-use check.decls.IN_STD
+use check.decl.decls.IN_STD
 
 // How a call or the like leads to what another unit does.
 @derive(Copy, Eq)

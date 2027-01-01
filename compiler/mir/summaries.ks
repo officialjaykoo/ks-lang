@@ -14,11 +14,11 @@
 // A summary belongs to an instance and not to its code: two that share it call different functions.
 
 use base.names
-use check.check_exprs
-use check.raw
-use check.raw.Effect
-use check.check_types
-use check.check_types.Kind
+use check.body.check_exprs
+use check.body.raw
+use check.body.raw.Effect
+use check.ty.check_types
+use check.ty.check_types.Kind
 use mir.drops
 use mir.mir_types
 use mir.mir_types.ConstKind

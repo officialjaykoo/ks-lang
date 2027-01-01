@@ -6,9 +6,9 @@
 use base.ids.NO_ROW
 use base.ids.RowId
 use base.names
-use check.decls.STD
-use check.check_types
-use check.check_types.Kind
+use check.decl.decls.STD
+use check.ty.check_types
+use check.ty.check_types.Kind
 use code.whole.Whole
 use parse.files
 use parse.tree.NodeKind

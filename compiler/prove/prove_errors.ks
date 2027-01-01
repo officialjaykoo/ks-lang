@@ -8,10 +8,10 @@ use base.errors.Report
 use base.ids.ModuleId
 use base.ids.RowId
 use base.names.Names
-use check.check_bodies.BodyState
-use check.heads
-use check.heads.Sources
-use check.sizes.Size
+use check.body.check_bodies.BodyState
+use check.decl.heads
+use check.decl.heads.Sources
+use check.ty.sizes.Size
 use mir.mir_types.Op
 use mir.lower_program.Made
 use mir.lower_program.Program

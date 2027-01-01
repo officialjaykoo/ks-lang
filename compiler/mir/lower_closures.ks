@@ -2,10 +2,10 @@
 // its first parameter is the closure, and what it took are the fields of that.
 
 use base.names
-use check.hir
-use check.hir.Body
-use check.hir.Node
-use check.check_types.Kind
+use check.body.hir
+use check.body.hir.Body
+use check.body.hir.Node
+use check.ty.check_types.Kind
 use mir.cleanups.What
 use mir.mir_types
 use mir.mir_types.Op

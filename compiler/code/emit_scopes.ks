@@ -5,7 +5,7 @@
 //     self.mark_place(whole, place)                 // the next load or store is of this place
 //     self.mark_header(whole, list)                 // or of the pointer or the length in a list of this type
 
-use check.check_types.Kind
+use check.ty.check_types.Kind
 use code.whole.Whole
 use code.writer
 use code.writer.Writer

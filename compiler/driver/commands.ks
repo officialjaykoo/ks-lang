@@ -5,11 +5,11 @@ use base.errors.Report
 use base.errors.Span
 use base.names.Names
 use base.sha256
-use check.heads.Sources
-use check.casing
-use check.hidden
-use check.hints
-use check.hints.Hint
+use check.decl.heads.Sources
+use check.decl.casing
+use check.body.hidden
+use check.diag.hints
+use check.diag.hints.Hint
 use check.check_program
 use code.debug
 use code.llvm
@@ -44,7 +44,7 @@ use mir.lower_program.Program
 use parse.loader
 use parse.std_files
 use parse.tree.NONE
-use check.decls.IN_STD
+use check.decl.decls.IN_STD
 use prove.unproven.What
 use std.time.Duration
 

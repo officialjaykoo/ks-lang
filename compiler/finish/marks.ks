@@ -6,7 +6,7 @@ use finish.draft.Draft
 use mir.mir_types
 use mir.mir_types.Op
 use parse.tree.NONE
-use check.check_types.Kind
+use check.ty.check_types.Kind
 use mir.mir_types.Lists
 use mir.mir_types.Unit
 use mir.lower_program.Program

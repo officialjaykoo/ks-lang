@@ -1,8 +1,8 @@
 // Which locals an index may depend on, and which are alive. Facts about others are not kept.
 
 use base.names
-use check.check_exprs
-use check.check_types
+use check.body.check_exprs
+use check.ty.check_types
 use mir.mir_types
 use mir.mir_types.Ins
 use mir.mir_types.Lists

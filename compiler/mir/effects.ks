@@ -1,10 +1,10 @@
 // What evaluating an expression can do to those beside it, for all nodes of a body at once.
 
 use base.names
-use check.hir
-use check.hir.Body
-use check.hir.Node
-use check.hir.Op
+use check.body.hir
+use check.body.hir.Body
+use check.body.hir.Node
+use check.body.hir.Op
 use parse.tree.NONE
 
 // Another operand could read what it writes. Set unless it surely writes nothing.

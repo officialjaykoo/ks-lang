@@ -4,8 +4,8 @@
 // these. Its text has three parts: the start with the memory, the blocks in their order, and behind them the blocks in which the program stops.
 
 use base.names
-use check.check_types
-use check.check_types.Kind
+use check.ty.check_types
+use check.ty.check_types.Kind
 use code.debug.Debug
 use code.in_place.InPlace
 use code.layouts

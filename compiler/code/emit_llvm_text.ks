@@ -7,8 +7,8 @@
 // that are made for it. What has no short text, as a constant with fields, gets memory of its own in the module, with a number.
 
 use base.names
-use check.check_types
-use check.check_types.Kind
+use check.ty.check_types
+use check.ty.check_types.Kind
 use code.layouts
 use code.emit_links
 use code.runtime

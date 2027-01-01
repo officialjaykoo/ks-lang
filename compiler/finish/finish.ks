@@ -9,7 +9,7 @@
 // All errors are found before. The unit stays as it is; the changed one goes to `others`, and then `is_new` is true. Without a change it is the
 // same unit.
 
-use check.heads.Sources
+use check.decl.heads.Sources
 use finish.base_cases.BaseCases
 use finish.loop_copies.Copies
 use finish.draft.Draft

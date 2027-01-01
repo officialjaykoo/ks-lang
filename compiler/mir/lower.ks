@@ -7,11 +7,11 @@
 // The locals are made in the order in which Rust makes them, also those that only hold a value for a moment: see `form.Local`.
 
 use base.names
-use check.hir
-use check.hir.Body
-use check.heads.Sources
-use check.check_types
-use check.check_types.Kind
+use check.body.hir
+use check.body.hir.Body
+use check.decl.heads.Sources
+use check.ty.check_types
+use check.ty.check_types.Kind
 use mir.effects
 use mir.effects.WRITES
 use mir.mir_types

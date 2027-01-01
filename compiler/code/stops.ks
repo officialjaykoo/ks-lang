@@ -5,8 +5,8 @@
 
 use base.ids.NO_ROW
 use base.names
-use check.check_types
-use check.check_types.Kind
+use check.ty.check_types
+use check.ty.check_types.Kind
 use code.emit_waits
 use code.whole.Overflow
 use code.whole.Whole

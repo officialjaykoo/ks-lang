@@ -1,9 +1,9 @@
 // Checks every body of std, for each system: see `check/std_bodies.ks`.
 
 use base.names.Names
-use check.decls.IN_STD
-use check.heads.Sources
-use check.hidden
+use check.decl.decls.IN_STD
+use check.decl.heads.Sources
+use check.body.hidden
 use check.check_program
 use finish.compile_pipeline.Middle
 use mir.lower_program.Program

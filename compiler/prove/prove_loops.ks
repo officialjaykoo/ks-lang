@@ -1,7 +1,7 @@
 // What a loop does to numbers: the steps that it takes, the main loop of a `vector for`, and what may stay smaller than something else in
 // every round.
 
-use check.check_types
+use check.ty.check_types
 use mir.mir_types
 use mir.mir_types.Ins
 use mir.mir_types.Lists

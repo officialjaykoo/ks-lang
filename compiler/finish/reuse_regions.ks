@@ -8,7 +8,7 @@
 
 use base.ids.NO_ROW
 use base.names
-use check.check_types.Kind
+use check.ty.check_types.Kind
 use finish.draft.Draft
 use mir.drops
 use mir.mir_types

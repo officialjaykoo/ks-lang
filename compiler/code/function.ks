@@ -7,8 +7,8 @@
 use base.ids.NO_ROW
 use base.ids.RowId
 use base.names
-use check.check_types
-use check.check_types.Kind
+use check.ty.check_types
+use check.ty.check_types.Kind
 use code.atomics
 use code.builtins
 use code.c_abi

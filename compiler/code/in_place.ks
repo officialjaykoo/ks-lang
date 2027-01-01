@@ -7,8 +7,8 @@
 // In the same way, an argument that the caller does not need after the call is passed where it is.
 
 use base.names
-use check.check_types
-use check.check_types.Kind
+use check.ty.check_types
+use check.ty.check_types.Kind
 use code.whole.Whole
 use code.writer
 use mir.mir_types

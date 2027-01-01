@@ -7,7 +7,7 @@ use mir.mir_types.Lists
 use mir.mir_types.Op
 use mir.mir_types.Unit
 use mir.lower_program.Program
-use check.check_types
+use check.ty.check_types
 use parse.tree.NONE
 use prove.locals
 use prove.prove_places

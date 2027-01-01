@@ -11,10 +11,10 @@ use base.ids.NO_ROW
 use base.ids.ROOT
 use base.ids.RowId
 use base.names
-use check.decls.STD
-use check.references.Reference
-use check.check_types
-use check.check_types.Kind
+use check.decl.decls.STD
+use check.body.references.Reference
+use check.ty.check_types
+use check.ty.check_types.Kind
 use code.builtins.LARGE
 use code.emit_llvm_text
 use code.emit_llvm_text.I64

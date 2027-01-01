@@ -10,8 +10,8 @@
 // gets captures that are `Sendable` or `Sync`, and the owner of what it borrows cannot touch it before the group ends.
 
 use base.names
-use check.raw.Effect
-use check.check_types.Kind
+use check.body.raw.Effect
+use check.ty.check_types.Kind
 use mir.mir_types
 use mir.mir_types.Ins
 use mir.mir_types.Lists

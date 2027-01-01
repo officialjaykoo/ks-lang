@@ -10,12 +10,12 @@
 // The number of lanes is that of the typed code. Nothing here has a number of its own.
 
 use base.names
-use check.check_exprs
-use check.hir
-use check.hir.Body
-use check.hir.Node
-use check.check_types
-use check.check_types.Kind
+use check.body.check_exprs
+use check.body.hir
+use check.body.hir.Body
+use check.body.hir.Node
+use check.ty.check_types
+use check.ty.check_types.Kind
 use mir.effects
 use mir.lower_exprs.binary_of
 use mir.mir_types

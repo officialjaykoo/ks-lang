@@ -1,8 +1,8 @@
 // What an instruction does to the facts.
 
 use base.names
-use check.check_types
-use check.check_types.Kind
+use check.ty.check_types
+use check.ty.check_types.Kind
 use mir.mir_types
 use mir.mir_types.ConstKind
 use mir.mir_types.Ins

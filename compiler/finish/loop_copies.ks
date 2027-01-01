@@ -6,7 +6,7 @@
 // index that is left has `checked`, or is in std. Nothing is taken away here: the unit with the copies is
 // proven and checked again, and `marks` takes away what that shows. What it has to believe is that `guard` computes the largest values.
 
-use check.check_types
+use check.ty.check_types
 use finish.draft.Draft
 use mir.mir_types
 use mir.mir_types.Lists

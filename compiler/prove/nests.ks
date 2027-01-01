@@ -7,7 +7,7 @@
 // the fact that `learn_largest` adds. The search and the check of proofs both read it off the instructions of the nest that they look at, so a
 // copy that is not what it should be proves nothing.
 
-use check.check_types
+use check.ty.check_types
 use mir.mir_types
 use mir.mir_types.Lists
 use mir.mir_types.Op

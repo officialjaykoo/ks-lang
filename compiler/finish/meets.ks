@@ -10,8 +10,8 @@
 // `n`, and in round `r` it is `r < hi - r` with that first `hi`. LLVM cannot count such a loop. So a compare with that number stands in front of each round. It never fails, LLVM takes from it how
 // often the loop runs at most, and it is gone once the loop is unrolled.
 
-use check.check_types
-use check.check_types.Kind
+use check.ty.check_types
+use check.ty.check_types.Kind
 use finish.draft.Draft
 use mir.mir_types
 use mir.mir_types.Lists

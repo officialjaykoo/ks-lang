@@ -7,11 +7,11 @@ use base.ids.ROOT
 use base.ids.RowId
 use base.names
 use base.names.Names
-use check.decls.enter
-use check.decls.is_named
-use check.decls.PUB
-use check.decls.STD
-use check.decls.Target
+use check.decl.decls.enter
+use check.decl.decls.is_named
+use check.decl.decls.PUB
+use check.decl.decls.STD
+use check.decl.decls.Target
 use parse.files
 use parse.loader
 use parse.loader.Program

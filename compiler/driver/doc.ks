@@ -8,9 +8,9 @@ use base.errors.Code
 use base.ids.NO_ROW
 use base.names
 use base.names.Names
-use check.decls
-use check.decls.Decls
-use check.similar
+use check.decl.decls
+use check.decl.decls.Decls
+use check.diag.similar
 use driver.own_files.OwnFiles
 use driver.system.System
 use parse.loader.Program

@@ -9,11 +9,11 @@
 
 use base.ids.RowId
 use base.names
-use check.attributes
-use check.decls.STD
-use check.heads.Heads
-use check.heads.Sources
-use check.check_types
+use check.decl.attributes
+use check.decl.decls.STD
+use check.decl.heads.Heads
+use check.decl.heads.Sources
+use check.ty.check_types
 use code.emit_links
 use code.target
 use code.target.Abilities

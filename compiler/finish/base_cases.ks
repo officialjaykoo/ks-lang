@@ -15,9 +15,9 @@
 // This comes last, when all checks are decided. What was proven for all parameters of the function also holds for those of the call.
 
 use base.names
-use check.heads.Sources
-use check.raw.Effect
-use check.check_types.Kind
+use check.decl.heads.Sources
+use check.body.raw.Effect
+use check.ty.check_types.Kind
 use finish.draft.Draft
 use mir.mir_types
 use mir.mir_types.Ins

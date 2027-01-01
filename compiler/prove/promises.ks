@@ -5,9 +5,9 @@ use base.ids.NO_ROW
 use base.ids.RowId
 use base.names
 use base.names.Names
-use check.decls
-use check.check_types.Kind
-use check.heads.Sources
+use check.decl.decls
+use check.ty.check_types.Kind
+use check.decl.heads.Sources
 use mir.mir_types.Op
 use mir.lower_program.Program
 use parse.files.File

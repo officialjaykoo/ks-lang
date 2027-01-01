@@ -1,11 +1,11 @@
 // The functions that only the compiler knows: raw memory, views, bits, printing and what a type is like. See `check.raw`.
 
 use base.names
-use check.decls
-use check.hir
-use check.raw
-use check.check_types
-use check.check_types.Kind
+use check.decl.decls
+use check.body.hir
+use check.body.raw
+use check.ty.check_types
+use check.ty.check_types.Kind
 use code.emit_calls.without_comma
 use code.layouts
 use code.stops

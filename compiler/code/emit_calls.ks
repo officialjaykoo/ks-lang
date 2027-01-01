@@ -4,8 +4,8 @@
 // the place of the caller, if it may stop the program.
 
 use base.names
-use check.check_types
-use check.check_types.Kind
+use check.ty.check_types
+use check.ty.check_types.Kind
 use code.c_abi
 use code.c_abi.AbiPass
 use code.target.SystemKind

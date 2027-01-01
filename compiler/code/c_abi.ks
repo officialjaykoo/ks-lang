@@ -2,8 +2,8 @@
 // are passed and returned in LLVM IR for `extern "C" fn`, C function pointers, callbacks, and `@export`.
 
 use base.names
-use check.check_types
-use check.check_types.Kind
+use check.ty.check_types
+use check.ty.check_types.Kind
 use code.target.SystemKind
 use code.whole.Whole
 use mir.known

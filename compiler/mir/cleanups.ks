@@ -3,8 +3,8 @@
 // Lowering keeps them on a stack, and whatever leaves writes all from the top to where it goes. It does not ask whether a value is still
 // there: `drops` finds that out for the whole function.
 
-use check.hir
-use check.hir.Body
+use check.body.hir
+use check.body.hir.Body
 use mir.drops
 use mir.effects.EXITS
 use mir.mir_types

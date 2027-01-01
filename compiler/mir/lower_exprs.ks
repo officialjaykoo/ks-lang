@@ -1,11 +1,11 @@
 // Lowering of expressions and places. An expression gives an operand, or `NONE` if nothing behind it runs.
 
 use base.names
-use check.hir
-use check.hir.Body
-use check.hir.Node
-use check.check_types
-use check.check_types.Kind
+use check.body.hir
+use check.body.hir.Body
+use check.body.hir.Node
+use check.ty.check_types
+use check.ty.check_types.Kind
 use mir.cleanups.OnError
 use mir.cleanups.What
 use mir.effects

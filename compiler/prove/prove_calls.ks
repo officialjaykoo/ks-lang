@@ -1,8 +1,8 @@
 // What a call does to lengths, and what its result says about them.
 
 use base.names
-use check.check_types
-use check.check_types.Kind
+use check.ty.check_types
+use check.ty.check_types.Kind
 use mir.mir_types
 use mir.mir_types.Ins
 use mir.mir_types.Lists

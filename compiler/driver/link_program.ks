@@ -1,8 +1,8 @@
 // Links the objects to a program.
 
 use base.names
-use check.attributes
-use check.decls.STD
+use check.decl.attributes
+use check.decl.decls.STD
 use code.target.SystemKind
 use code.whole.Whole
 use driver.options.LibKind

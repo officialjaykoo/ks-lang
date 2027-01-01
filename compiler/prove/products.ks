@@ -3,7 +3,7 @@
 // `i < n` also says `i * m + m <= n * m`, and a row of a table needs that. A product is a term with two locals. Only locals that hold the same
 // all the time may stand for each other in it: `Terms.roots` has them, and is empty if there are no products to follow.
 
-use check.check_exprs
+use check.body.check_exprs
 use mir.mir_types.Lists
 use mir.mir_types.Op
 use mir.mir_types.Unit

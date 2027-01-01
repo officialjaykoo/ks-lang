@@ -1,6 +1,6 @@
 // Numbers of one type to another one.
 
-use check.check_types
+use check.ty.check_types
 use code.emit_llvm_text
 use code.emit_llvm_text.DOUBLE
 use code.emit_llvm_text.FLOAT

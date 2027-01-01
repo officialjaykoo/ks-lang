@@ -1,12 +1,12 @@
 // Lowering of calls, and of the checks in front of them.
 
 use base.names
-use check.decls
-use check.hir
-use check.hir.Body
-use check.hir.Fact
-use check.hir.Term
-use check.check_types
+use check.decl.decls
+use check.body.hir
+use check.body.hir.Body
+use check.body.hir.Fact
+use check.body.hir.Term
+use check.ty.check_types
 use mir.cleanups.What
 use mir.mir_types
 use mir.mir_types.ConstKind

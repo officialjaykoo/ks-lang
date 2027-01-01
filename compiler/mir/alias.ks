@@ -15,7 +15,7 @@
 // They belong to an instance and not to its code, like the summaries that they come from.
 
 use base.names
-use check.check_types.Kind
+use check.ty.check_types.Kind
 use mir.mir_types
 use mir.known
 use mir.lower_program.Program

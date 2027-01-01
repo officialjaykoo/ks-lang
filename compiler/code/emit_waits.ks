@@ -8,7 +8,7 @@
 // `@fN` itself blocks its thread until the frame is done. Only the start of the program and the threads use it.
 
 use base.names
-use check.check_types
+use check.ty.check_types
 use code.emit_calls
 use code.emit_links
 use code.emit_llvm_text

@@ -1,25 +1,25 @@
 // Tests of `check/types.ks`. `ksc test` takes only a file of the folder in which the `use` lines start.
 
 use base.names
-use check.check_types.BOOL
-use check.check_types.CHAR
-use check.check_types.F32
-use check.check_types.F64
-use check.check_types.FIXED_COUNT
-use check.check_types.I128
-use check.check_types.I16
-use check.check_types.I32
-use check.check_types.I64
-use check.check_types.I8
-use check.check_types.ISIZE
-use check.check_types.Kind
-use check.check_types.Pool
-use check.check_types.U128
-use check.check_types.U16
-use check.check_types.U32
-use check.check_types.U64
-use check.check_types.U8
-use check.check_types.USIZE
+use check.ty.check_types.BOOL
+use check.ty.check_types.CHAR
+use check.ty.check_types.F32
+use check.ty.check_types.F64
+use check.ty.check_types.FIXED_COUNT
+use check.ty.check_types.I128
+use check.ty.check_types.I16
+use check.ty.check_types.I32
+use check.ty.check_types.I64
+use check.ty.check_types.I8
+use check.ty.check_types.ISIZE
+use check.ty.check_types.Kind
+use check.ty.check_types.Pool
+use check.ty.check_types.U128
+use check.ty.check_types.U16
+use check.ty.check_types.U32
+use check.ty.check_types.U64
+use check.ty.check_types.U8
+use check.ty.check_types.USIZE
 
 fn listed(inout pool: Pool, kind: Kind, a: u32, parts: Slice[u32]) -> u32 {
     pool.start()

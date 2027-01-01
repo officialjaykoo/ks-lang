@@ -2,7 +2,7 @@
 
 use base.ids.NO_ROW
 use base.names
-use check.check_types
+use check.ty.check_types
 use code.whole.Whole
 use code.writer.Writer
 use mir.mir_types

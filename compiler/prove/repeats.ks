@@ -1,7 +1,7 @@
 // Expressions that the program writes more than once, as `if i + 1 < xs.len() { xs[i + 1] }` does. Each time it is computed into another
 // temporary value. As long as nothing in it changed, they are the same number, whether or not it wrapped.
 
-use check.check_exprs
+use check.body.check_exprs
 use mir.mir_types
 use mir.mir_types.Lists
 use mir.mir_types.Numbers

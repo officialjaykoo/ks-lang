@@ -3,8 +3,8 @@
 // A `Simd[bool, N]` has one bit for each lane, as a comparison gives it. In a `Mask` each lane has a byte, with all bits 1 where it is true.
 
 use base.names
-use check.check_types
-use check.check_types.Kind
+use check.ty.check_types
+use check.ty.check_types.Kind
 use code.emit_calls.without_comma
 use code.emit_casts
 use code.layouts

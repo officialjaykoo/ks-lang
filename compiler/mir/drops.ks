@@ -5,8 +5,8 @@
 // that is kept for this value. A part gets one of its own if it may be gone alone, which the check of moves allows only behind a `break`
 // of a `for` or `while`. It is false if the whole value is gone. (rustc does the same, and calls it drop elaboration.)
 
-use check.check_types
-use check.check_types.Kind
+use check.ty.check_types
+use check.ty.check_types.Kind
 use mir.mir_types
 use mir.mir_types.ConstKind
 use mir.mir_types.Ins

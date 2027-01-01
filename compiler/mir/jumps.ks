@@ -5,7 +5,7 @@
 // LLVM does this too, but only if the function is small, and the prover would have to know nothing about the lengths at the start of the loop
 // that does not hold in every state.
 
-use check.check_types
+use check.ty.check_types
 use mir.mir_types
 use mir.mir_types.ConstKind
 use mir.mir_types.Lists

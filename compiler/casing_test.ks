@@ -1,9 +1,9 @@
 // Tests of `check/casing.ks`, and of the names in std: a program does not check those. In the main folder: `ksc test compiler/casing_test.ks`.
 
 use base.names.Names
-use check.casing
-use check.casing.Style
-use check.heads.Sources
+use check.decl.casing
+use check.decl.casing.Style
+use check.decl.heads.Sources
 use parse.loader
 use parse.std_files
 

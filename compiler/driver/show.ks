@@ -5,9 +5,9 @@ use base.errors.Code
 use base.errors.Fix
 use base.errors.Report
 use base.errors.Span
-use check.hints.Hint
-use check.hints.FILE_NAME
-use check.hints.LENGTH
+use check.diag.hints.Hint
+use check.diag.hints.FILE_NAME
+use check.diag.hints.LENGTH
 use parse.loader.Program
 
 // More errors than this are only counted for a reader. A program gets them all.

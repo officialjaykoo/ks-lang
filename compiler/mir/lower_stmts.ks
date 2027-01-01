@@ -1,10 +1,10 @@
 // Lowering of a whole function, of statements and of loops.
 
-use check.hir
-use check.hir.Body
-use check.hir.Node
-use check.check_types
-use check.check_types.Kind
+use check.body.hir
+use check.body.hir.Body
+use check.body.hir.Node
+use check.ty.check_types
+use check.ty.check_types.Kind
 use mir.cleanups.OnError
 use mir.cleanups.What
 use mir.lower_exprs.binary_of

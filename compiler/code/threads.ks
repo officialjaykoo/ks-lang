@@ -4,8 +4,8 @@
 // the kernel, and gives back what that leaves. The module gets one for each closure and kernel, behind the functions of the program.
 
 use base.names
-use check.check_types
-use check.check_types.Kind
+use check.ty.check_types
+use check.ty.check_types.Kind
 use code.builtins.heap_align
 use code.emit_calls
 use code.constants

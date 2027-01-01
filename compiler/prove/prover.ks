@@ -18,10 +18,10 @@
 
 use base.ids.RowId
 use base.names
-use check.decls
-use check.check_exprs
-use check.check_types
-use check.check_types.Kind
+use check.decl.decls
+use check.body.check_exprs
+use check.ty.check_types
+use check.ty.check_types.Kind
 use mir.mir_types
 use mir.mir_types.Lists
 use mir.mir_types.Unit

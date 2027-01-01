@@ -5,9 +5,9 @@
 
 use base.names
 use base.sha256
-use check.decls.STD
-use check.check_types
-use check.check_types.Kind
+use check.decl.decls.STD
+use check.ty.check_types
+use check.ty.check_types.Kind
 use code.llvm
 use code.target.SystemKind
 use code.whole.Whole
