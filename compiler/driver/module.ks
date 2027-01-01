@@ -97,17 +97,48 @@ fn with_names(w: Whole, writer: Writer, of: String) -> String {
         }
     }
     var made = String.with_capacity(of.byte_len() + of.byte_len() / 4)
-    for (i, part) in of.split("@f").enumerate() {
-        var digits = 0usize
-        while digits < part.byte_len() && part.as_bytes()[digits] >= 48 && part.as_bytes()[digits] <= 57 { digits += 1 }
-        if i > 0 {
-            match part[checked ..digits].try_parse_usize() {
-                Some(number) => made.write_format(f"@{names[checked number]}"),
-                None => made.write_format(f"@f{part[checked ..digits]}"),
+    let bs = of.as_bytes()
+    let len = bs.len()
+    var i = 0usize
+    var start = 0usize
+    var in_quote = false
+    while i < len {
+        let b = bs[i]
+        if b == 34 {
+            in_quote = !in_quote
+            i += 1
+            continue
+        }
+        if b == 10 {
+            in_quote = false
+            i += 1
+            continue
+        }
+        if !in_quote && b == 59 {
+            while i < len && bs[i] != 10 { i += 1 }
+            continue
+        }
+        if !in_quote && b == 64 && i + 2 < len && bs[checked i + 1] == 102 {
+            var j = i + 2
+            while j < len && bs[j] >= 48 && bs[j] <= 57 { j += 1 }
+            if j > i + 2 {
+                match of[checked i + 2..j].try_parse_usize() {
+                    Some(number) => {
+                        if number < names.len() {
+                            made.push_str(of[checked start..i])
+                            made.write_format(f"@{names[checked number]}")
+                            i = j
+                            start = j
+                            continue
+                        }
+                    }
+                    None => {}
+                }
             }
         }
-        made.push_str(part[checked digits..])
+        i += 1
     }
+    made.push_str(of[checked start..])
     made
 }
 
@@ -118,19 +149,41 @@ pub fn with_shared_names(w: Whole, of: String) -> String {
         if w.modules.symbols[unit] != 0 { let _ = names.insert(f"{w.modules.symbols[unit]:016x}".to_string(), unit.wrapping_to_u32()) }
     }
     var made = String.with_capacity(of.byte_len() + of.byte_len() / 4)
-    for (i, part) in of.split("@g").enumerate() {
-        var rest = part
-        if i > 0 {
-            let unit = if part.byte_len() >= 16 { names.get(part[checked ..16]) } else { None }
-            match unit {
+    let bs = of.as_bytes()
+    let len = bs.len()
+    var i = 0usize
+    var start = 0usize
+    var in_quote = false
+    while i < len {
+        let b = bs[i]
+        if b == 34 {
+            in_quote = !in_quote
+            i += 1
+            continue
+        }
+        if b == 10 {
+            in_quote = false
+            i += 1
+            continue
+        }
+        if !in_quote && b == 59 {
+            while i < len && bs[i] != 10 { i += 1 }
+            continue
+        }
+        if !in_quote && b == 64 && i + 18 <= len && bs[checked i + 1] == 103 {
+            match names.get(of[checked i + 2..i + 18]) {
                 Some(found) => {
+                    made.push_str(of[checked start..i])
                     made.write_format(f"@{w.shown_name(found)}")
-                    rest = part[checked 16..]
+                    i += 18
+                    start = i
+                    continue
                 }
-                None => made.push_str("@g"),
+                None => {}
             }
         }
-        made.push_str(rest)
+        i += 1
     }
+    made.push_str(of[checked start..])
     made
 }

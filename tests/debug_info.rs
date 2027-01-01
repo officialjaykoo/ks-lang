@@ -253,3 +253,41 @@ fn main() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn debug_info_g1_leaves_at_f_in_string_constants_alone() {
+    let dir = std::env::temp_dir().join(format!("ks_s4_dbg_atf_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let ks_file = dir.join("atf.ks");
+    let exe = dir.join(if cfg!(windows) { "atf.exe" } else { "atf" });
+    let src = "fn main() {\n    let io = BlockingIo.new()\n    io.println(\"mail @f0 @f1\")\n}\n";
+    std::fs::write(&ks_file, src).unwrap();
+
+    let ksc = env!("CARGO_BIN_EXE_ksc");
+    let out = Command::new(ksc)
+        .args([
+            "build",
+            "-g1",
+            "--emit-llvm",
+            ks_file.to_str().unwrap(),
+            "-o",
+            exe.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run ksc build -g1 --emit-llvm");
+    assert!(
+        out.status.success(),
+        "-g1 build failed:\nstderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let ir = std::fs::read_to_string(exe.with_extension("ll")).expect("read atf.ll");
+    assert!(
+        ir.contains("mail @f0 @f1"),
+        "string constant was rewritten in emitted IR:\n{ir}"
+    );
+    let run = Command::new(&exe).output().expect("run atf");
+    assert!(run.status.success());
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "mail @f0 @f1");
+    let _ = std::fs::remove_dir_all(&dir);
+}
