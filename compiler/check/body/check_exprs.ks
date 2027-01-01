@@ -70,8 +70,6 @@ pub fn is_int(ty: u32) -> bool {
     ty >= check_types.I8 && ty <= check_types.USIZE
 }
 
-
-
 pub fn is_number(ty: u32) -> bool {
     ty >= check_types.I8 && ty <= check_types.F64
 }

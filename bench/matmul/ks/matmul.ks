@@ -26,7 +26,7 @@ fn main() {
     let b_s = b.as_slice()
     let band_stride = bs * n
 
-    par for(grain: 1) (bi, c_band) in c.chunks_mut(band_stride) {
+    par for (grain: 1)(bi, c_band) in c.chunks_mut(band_stride) {
         let ii = bi * bs
         var kk: usize = 0usize
         while kk < n {

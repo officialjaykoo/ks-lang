@@ -16,7 +16,7 @@ fn line() { put(10) }
 fn nap(io: Io, n: u64) -> i64 { match io.sleep(Duration.from_millis(n)) { Ok(_) => 1, Err(_) => 0 } }
 fn long(io: Io, n: u64) -> i64 { nap(io, n) + nap(io, n) }
 fn group[I: Io + Sync](io: I, out: AtomicI64) {
-    task_group g { for i in 1..4 { g.start(fn[move i]() { let _ = out.fetch_add(long(io, 1) * i, Ordering.SeqCst) }) } }
+    task_group g { for i in 1..4 { g.start(fn [move i]() { let _ = out.fetch_add(long(io, 1) * i, Ordering.SeqCst) }) } }
 }
 fn outer[I: Io + Sync](io: I, out: AtomicI64) { group(io, out) }
 fn quiet(out: AtomicI64) { task_group g { for _ in 0..3 { g.start(fn() { let _ = out.fetch_add(100, Ordering.SeqCst) }) } } }

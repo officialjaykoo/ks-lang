@@ -7,10 +7,10 @@
     cell: usize,
 }
 
-unsafe impl[T: Sendable] Sendable for JoinHandle[T] {}
-unsafe impl[T: Sendable] Sync for JoinHandle[T] {}
+unsafe impl [T: Sendable] Sendable for JoinHandle[T] {}
+unsafe impl [T: Sendable] Sync for JoinHandle[T] {}
 
-impl[T] JoinHandle[T] {
+impl [T] JoinHandle[T] {
     /// Waits until the thread has ended, and takes its result.
     pub fn join(move self) -> T {
         __thread_blocks()
@@ -40,7 +40,7 @@ impl[T] JoinHandle[T] {
     }
 }
 
-impl[T] Drop for JoinHandle[T] {
+impl [T] Drop for JoinHandle[T] {
     fn drop(inout self) {
         if self.handle != 0usize {
             __thread_blocks()

@@ -13,7 +13,7 @@ fn reverse(xs: SliceMut[i64]) { var (i, j) = (0usize, xs.len())
         xs[i] = xs[checked j]
         xs[checked j] = t
         i += 1
-    } }
+} }
 fn list(xs: Slice[i64]) -> List[i64] { var all = List[i64].new()
     for x in xs { all.push(x) }
     all }

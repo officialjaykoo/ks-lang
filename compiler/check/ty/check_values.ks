@@ -114,7 +114,7 @@ impl Heads {
         var found = List[u32].new()
         if !self.has_bound(s, param) { return Ok(found) }
         var rows = List[RowId].new()
-        let _ = self.any_bound(s, param, fn[&rows](row: RowId) -> bool {
+        let _ = self.any_bound(s, param, fn [&rows](row: RowId) -> bool {
             rows.push(move row)
             false
         })

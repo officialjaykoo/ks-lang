@@ -12,8 +12,8 @@
     cap: usize,
 }
 
-unsafe impl[K: Sendable, V: Sendable] Sendable for Map[K, V] {}
-unsafe impl[K: Sync, V: Sync] Sync for Map[K, V] {}
+unsafe impl [K: Sendable, V: Sendable] Sendable for Map[K, V] {}
+unsafe impl [K: Sync, V: Sync] Sync for Map[K, V] {}
 
 fn __map_ctrl_tag(h: u64) -> u8 {
     let h2 = __bit_shr_u64(h, 57u64).wrapping_to_u8()
@@ -67,7 +67,7 @@ fn __map_next_pow2(n: usize) -> usize {
     c
 }
 
-impl[K: Hash + Eq, V] Map[K, V] {
+impl [K: Hash + Eq, V] Map[K, V] {
     pub fn new() -> Map[K, V] {
         Map[K, V](ctrl: Ptr[u8].null(), keys: Ptr[K].null(), vals: Ptr[V].null(), len: 0usize, used: 0usize, cap: 0usize)
     }
@@ -458,7 +458,7 @@ impl[K: Hash + Eq, V] Map[K, V] {
     }
 }
 
-impl[K: Hash + Eq, V] Map[K, V] {
+impl [K: Hash + Eq, V] Map[K, V] {
     pub fn get(self, key: K) -> Option[__Lent[V]] {
         if self.len == 0usize {
             return None
@@ -488,7 +488,7 @@ impl[K: Hash + Eq, V] Map[K, V] {
 
 // `get`, `contains_key` and `remove` on a `Map[String, V]` take a `Str` as well, and `contains` and
 // `remove` on a `Set[String]`: the compiler then calls these. Only for `K = String`.
-impl[K, V] Map[K, V] {
+impl [K, V] Map[K, V] {
     /// The slot of `key`, or `cap` if there is none.
     fn find_str(self, key: Str) -> usize {
         if self.len == 0usize {
@@ -542,7 +542,7 @@ impl[K, V] Map[K, V] {
     }
 }
 
-impl[K, V] Drop for Map[K, V] {
+impl [K, V] Drop for Map[K, V] {
     fn drop(inout self) {
         if self.cap > 0usize {
             var i: usize = 0usize
@@ -566,7 +566,7 @@ impl[K, V] Drop for Map[K, V] {
     }
 }
 
-impl[K: Hash + Eq + Clone, V: Clone] Clone for Map[K, V] {
+impl [K: Hash + Eq + Clone, V: Clone] Clone for Map[K, V] {
     fn clone(self) -> Map[K, V] {
         var out = Map[K, V].with_capacity(self.len)
         var i: usize = 0usize
@@ -586,7 +586,7 @@ impl[K: Hash + Eq + Clone, V: Clone] Clone for Map[K, V] {
     inner: Map[T, u8],
 }
 
-impl[T: Hash + Eq] Set[T] {
+impl [T: Hash + Eq] Set[T] {
     pub fn new() -> Set[T] {
         Set[T](inner: Map[T, u8].new())
     }
@@ -633,7 +633,7 @@ impl[T: Hash + Eq] Set[T] {
     }
 }
 
-impl[T] Set[T] {
+impl [T] Set[T] {
     fn contains_str(self, val: Str) -> bool {
         self.inner.contains_key_str(val)
     }
@@ -643,7 +643,7 @@ impl[T] Set[T] {
     }
 }
 
-impl[T: Hash + Eq + Clone] Clone for Set[T] {
+impl [T: Hash + Eq + Clone] Clone for Set[T] {
     fn clone(self) -> Set[T] {
         Set[T](inner: self.inner.clone())
     }
@@ -655,7 +655,7 @@ pub type TrustedKey[K] {
     key: K,
 }
 
-impl[K] TrustedKey[K] {
+impl [K] TrustedKey[K] {
     pub fn new(move key: K) -> TrustedKey[K] {
         TrustedKey[K](key: key)
     }
@@ -665,25 +665,25 @@ impl[K] TrustedKey[K] {
     }
 }
 
-impl[K: __IntKey] Hash for TrustedKey[K] {
+impl [K: __IntKey] Hash for TrustedKey[K] {
     fn hash(self) -> u64 {
         hash_unseeded_u64(self.key.bits())
     }
 }
 
-impl[K: Eq] Eq for TrustedKey[K] {
+impl [K: Eq] Eq for TrustedKey[K] {
     fn eq(self, rhs: TrustedKey[K]) -> bool {
         self.key == rhs.key
     }
 }
 
-impl[K: Show] Show for TrustedKey[K] {
+impl [K: Show] Show for TrustedKey[K] {
     fn show(self, inout buf: String) {
         self.key.show(&buf)
     }
 }
 
-impl[K: Debug] Debug for TrustedKey[K] {
+impl [K: Debug] Debug for TrustedKey[K] {
     fn debug(self, inout buf: String) {
         self.key.debug(&buf)
     }

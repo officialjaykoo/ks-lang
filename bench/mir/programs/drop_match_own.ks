@@ -44,7 +44,7 @@ fn takes(move x: E) {
 fn part(move x: Option[(W, F)]) -> i64 { match x { Some((v, F.Full(_))) => eat(move v), Some((v, F.Empty)) => 5, None => 6 } }
 fn moment(n: i64) -> i64 {
     let r = match (if n > 0 { Some((w(n), F.Full(1))) } else { None }) { Some((v, F.Full(_))) => { say("in")
-            v.n }
+        v.n }
         _ => 7 }
     say("end")
     r

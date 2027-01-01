@@ -41,7 +41,7 @@ fn numbers(n: i64) -> i64 {
                 state = 0 }
         }
     }
-    -1
+    - 1
 }
 fn main() {
     let io = BlockingIo.new()

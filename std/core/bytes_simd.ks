@@ -250,7 +250,7 @@ fn __bytes_find(p: *u8, from: usize, n: usize, b: u8) -> usize {
 trait __Byte {}
 impl __Byte for u8 {}
 
-impl[T: __Byte] Slice[T] {
+impl [T: __Byte] Slice[T] {
     /// The index of the first `b`.
     pub fn find_byte(self, b: u8) -> Option[usize] {
         let at = __bytes_find(__slice_raw_ptr[T](self).cast[u8](), 0usize, self.len(), b)
@@ -258,7 +258,7 @@ impl[T: __Byte] Slice[T] {
     }
 }
 
-impl[T: __Byte] SliceMut[T] {
+impl [T: __Byte] SliceMut[T] {
     /// `table[b]` in place of each byte `b`.
     pub fn map_bytes(self, table: Array[u8, 256]) {
         __bytes_map(__slice_mut_raw_ptr[T](self).cast[u8](), self.len(), table)
@@ -270,7 +270,7 @@ impl[T: __Byte] SliceMut[T] {
     }
 }
 
-impl[T] SliceMut[T] {
+impl [T] SliceMut[T] {
     /// The last element first.
     pub fn reverse(self) {
         __reverse[T](__slice_mut_raw_ptr[T](self), self.len())

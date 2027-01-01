@@ -11,7 +11,7 @@ fn show(n: i64) {
 fn line() { put(10) }
 
 fn feed(inout q: Deque[i64], n: i64) { if n > 0 { q.push_back(n)
-        drain(&q, n - 1) } }
+    drain(&q, n - 1) } }
 fn drain(inout q: Deque[i64], n: i64) { if n % 3 == 0 { let _ = q.pop_front() }
     feed(&q, n) }
 fn look(q: Deque[i64]) -> usize { q.len() }

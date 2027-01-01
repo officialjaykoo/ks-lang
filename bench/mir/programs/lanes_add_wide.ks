@@ -22,7 +22,7 @@ fn ints(n: usize, by: i64) -> List[i64] {
 fn go(xs: List[i64], ys: List[i64], inout out: List[i64]) {
     let n = xs.len()
     assert(out.len() == n && ys.len() == n)
-    vector for(width: 16) i in 0..n {
+    vector for (width: 16) i in 0..n {
         out[i] = xs[i] - ys[i]
     }
 }

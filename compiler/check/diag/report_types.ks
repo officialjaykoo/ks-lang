@@ -145,7 +145,7 @@ pub fn report_types(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all
             code = Code.E0013
             text.write_format(f"enum variant `{name}` must be qualified as `{other}.{name}`")
             hint.push_str("prefix user enum variants with their enum name (`Enum.Variant`)")
-            return Some(Report.hinted(code, text.as_str(), hint.as_str(), span) .replacing_at(start, f"qualify variant as `{other}.{name}`".to_string().as_str(), f"{other}.".to_string().as_str()))
+            return Some(Report.hinted(code, text.as_str(), hint.as_str(), span).replacing_at(start, f"qualify variant as `{other}.{name}`".to_string().as_str(), f"{other}.".to_string().as_str()))
         }
         Wrong.Twice => {
             code = Code.E0007

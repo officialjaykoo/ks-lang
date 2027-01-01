@@ -98,7 +98,7 @@ fn __command_env(command: Command) -> Result[List[u16], IoError] {
             None => {}
             Some(val) => {
                 if v.0.is_empty() || v.0.contains("=") { return Err(IoError.Failed) }
-                made.extend_from_slice(__wide(f"{v.0}={val}".to_string().as_str())?[..])
+                made.extend_from_slice(__wide(f"{v.0}={val}".to_string().as_str())? [..])
             }
         }
     }
@@ -238,7 +238,7 @@ fn __command_output(command: Command) -> Result[Output, IoError] {
     __handle_end(&err_end)
     // Both at once: a program that writes to one that nobody reads waits forever.
     let from = err.raw
-    let errors = thread_spawn(fn[move from]() -> List[u8] => __command_read(from))
+    let errors = thread_spawn(fn [move from]() -> List[u8] => __command_read(from))
     let text = __command_read(out.raw)
     let other = errors.join()
     Ok(Output(code: __command_code(process)?, out: Bytes(data: move text), err: Bytes(data: move other)))

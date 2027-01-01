@@ -33,7 +33,7 @@ fn line() { put(10) }
 
 fn take(move x: Option[(W, Option[W])]) -> i64 {
     match x { Some((a, Some(b))) => { say("both")
-            eat(move b) }
+        eat(move b) }
         Some((_, None)) => { say("one")
             1 }
         None => 2 }
@@ -51,7 +51,7 @@ fn some_ways(n: i64) {
 fn exits(n: i64) -> Option[i64] {
     let k = w(8)
     let r = match build(n) { Some((a, Some(b))) => { let _ = give(b.n - 3)?
-            1 }
+        1 }
         Some((a, None)) => return Some(eat(move a)),
         None => 4 }
     say("on")

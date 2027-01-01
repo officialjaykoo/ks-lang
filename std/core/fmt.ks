@@ -445,7 +445,7 @@ impl Debug for String {
 
 // --- Option, Result, Box, List, Bytes, Map, Set Show & Debug ---
 
-impl[T: Show] Show for Option[T] {
+impl [T: Show] Show for Option[T] {
     fn show(self, inout buf: String) {
         match self {
             Some(v) => {
@@ -457,7 +457,7 @@ impl[T: Show] Show for Option[T] {
         }
     }
 }
-impl[T: Debug] Debug for Option[T] {
+impl [T: Debug] Debug for Option[T] {
     fn debug(self, inout buf: String) {
         match self {
             Some(v) => {
@@ -470,7 +470,7 @@ impl[T: Debug] Debug for Option[T] {
     }
 }
 
-impl[T: Show, E: Show] Show for Result[T, E] {
+impl [T: Show, E: Show] Show for Result[T, E] {
     fn show(self, inout buf: String) {
         match self {
             Ok(v) => {
@@ -486,7 +486,7 @@ impl[T: Show, E: Show] Show for Result[T, E] {
         }
     }
 }
-impl[T: Debug, E: Debug] Debug for Result[T, E] {
+impl [T: Debug, E: Debug] Debug for Result[T, E] {
     fn debug(self, inout buf: String) {
         match self {
             Ok(v) => {
@@ -503,12 +503,12 @@ impl[T: Debug, E: Debug] Debug for Result[T, E] {
     }
 }
 
-impl[T: Show] Show for Box[T] {
+impl [T: Show] Show for Box[T] {
     fn show(self, inout buf: String) {
         __place_at[T](self.ptr, 0usize).show(&buf)
     }
 }
-impl[T: Debug] Debug for Box[T] {
+impl [T: Debug] Debug for Box[T] {
     fn debug(self, inout buf: String) {
         buf.push_str("Box(")
         __place_at[T](self.ptr, 0usize).debug(&buf)
@@ -516,7 +516,7 @@ impl[T: Debug] Debug for Box[T] {
     }
 }
 
-impl[T: Show] Show for List[T] {
+impl [T: Show] Show for List[T] {
     fn show(self, inout buf: String) {
         buf.push('[')
         var i: usize = 0usize
@@ -530,7 +530,7 @@ impl[T: Show] Show for List[T] {
         buf.push(']')
     }
 }
-impl[T: Debug] Debug for List[T] {
+impl [T: Debug] Debug for List[T] {
     fn debug(self, inout buf: String) {
         buf.push('[')
         var i: usize = 0usize
@@ -556,7 +556,7 @@ impl Debug for Bytes {
     }
 }
 
-impl[K: Show, V: Show] Show for Map[K, V] {
+impl [K: Show, V: Show] Show for Map[K, V] {
     fn show(self, inout buf: String) {
         buf.push('{')
         var first = true
@@ -576,7 +576,7 @@ impl[K: Show, V: Show] Show for Map[K, V] {
         buf.push('}')
     }
 }
-impl[K: Debug, V: Debug] Debug for Map[K, V] {
+impl [K: Debug, V: Debug] Debug for Map[K, V] {
     fn debug(self, inout buf: String) {
         buf.push('{')
         var first = true
@@ -597,7 +597,7 @@ impl[K: Debug, V: Debug] Debug for Map[K, V] {
     }
 }
 
-impl[T: Show] Show for Set[T] {
+impl [T: Show] Show for Set[T] {
     fn show(self, inout buf: String) {
         buf.push('{')
         var first = true
@@ -615,7 +615,7 @@ impl[T: Show] Show for Set[T] {
         buf.push('}')
     }
 }
-impl[T: Debug] Debug for Set[T] {
+impl [T: Debug] Debug for Set[T] {
     fn debug(self, inout buf: String) {
         buf.push('{')
         var first = true
@@ -636,7 +636,7 @@ impl[T: Debug] Debug for Set[T] {
 
 // `Array[T, N]`. The impls for tuples are made by the compiler, in `derive.rs`.
 
-impl[T: Eq, comptime N: usize] Eq for Array[T, N] {
+impl [T: Eq, comptime N: usize] Eq for Array[T, N] {
     fn eq(self, rhs: Self) -> bool {
         for i in 0..N {
             if self[i] != rhs[i] {
@@ -646,7 +646,7 @@ impl[T: Eq, comptime N: usize] Eq for Array[T, N] {
         true
     }
 }
-impl[T: Eq + Ord, comptime N: usize] Ord for Array[T, N] {
+impl [T: Eq + Ord, comptime N: usize] Ord for Array[T, N] {
     fn lt(self, rhs: Self) -> bool {
         for i in 0..N {
             if self[i] != rhs[i] {
@@ -656,7 +656,7 @@ impl[T: Eq + Ord, comptime N: usize] Ord for Array[T, N] {
         false
     }
 }
-impl[T: Eq] Eq for Slice[T] {
+impl [T: Eq] Eq for Slice[T] {
     fn eq(self, rhs: Self) -> bool {
         let n = self.len()
         if n != rhs.len() {
@@ -670,7 +670,7 @@ impl[T: Eq] Eq for Slice[T] {
         true
     }
 }
-impl[T: Eq + Ord] Ord for Slice[T] {
+impl [T: Eq + Ord] Ord for Slice[T] {
     fn lt(self, rhs: Self) -> bool {
         let n = if self.len() < rhs.len() { self.len() } else { rhs.len() }
         for i in 0..n {
@@ -681,7 +681,7 @@ impl[T: Eq + Ord] Ord for Slice[T] {
         self.len() < rhs.len()
     }
 }
-impl[T: Hash, comptime N: usize] Hash for Array[T, N] {
+impl [T: Hash, comptime N: usize] Hash for Array[T, N] {
     fn hash(self) -> u64 {
         var h = 0xcbf29ce484222325u64
         for i in 0..N {
@@ -690,7 +690,7 @@ impl[T: Hash, comptime N: usize] Hash for Array[T, N] {
         h
     }
 }
-impl[T: Clone, comptime N: usize] Clone for Array[T, N] {
+impl [T: Clone, comptime N: usize] Clone for Array[T, N] {
     fn clone(self) -> Self {
         // The bytes first, so that there is an array to write the copies to; the old bytes are not dropped.
         var out = __ptr_read[Array[T, N]](__slice_raw_ptr[T](self[..]).cast[Array[T, N]](), 0usize)
@@ -701,7 +701,7 @@ impl[T: Clone, comptime N: usize] Clone for Array[T, N] {
         out
     }
 }
-impl[T: Show, comptime N: usize] Show for Array[T, N] {
+impl [T: Show, comptime N: usize] Show for Array[T, N] {
     fn show(self, inout buf: String) {
         buf.push('[')
         for i in 0..N {
@@ -713,7 +713,7 @@ impl[T: Show, comptime N: usize] Show for Array[T, N] {
         buf.push(']')
     }
 }
-impl[T: Debug, comptime N: usize] Debug for Array[T, N] {
+impl [T: Debug, comptime N: usize] Debug for Array[T, N] {
     fn debug(self, inout buf: String) {
         buf.push('[')
         for i in 0..N {

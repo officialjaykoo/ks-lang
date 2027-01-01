@@ -12,7 +12,7 @@ fn run[I: Io + Sync](io: I, is_shared: bool, clones: i64) -> i64 {
     task_group g {
         for i in 0..64 {
             let mine = if is_shared { one.clone() } else { Arc.new(1) }
-            g.start(fn[move mine]() {
+            g.start(fn [move mine]() {
                 var n = 0
                 for _ in 0..clones / 64 / 1000 {
                     for _ in 0..1000 {

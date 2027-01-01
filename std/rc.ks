@@ -35,7 +35,7 @@ fn __rc_dealloc[T](p: *usize) {
     ptr: *usize,
 }
 
-impl[T] Rc[T] {
+impl [T] Rc[T] {
     pub fn new(move val: T) -> Rc[T] {
         let p = __mem_alloc_raw(__rc_alloc_size[T](), __rc_val_offset[T]()).cast[usize]()
         __ptr_write[usize](p, 0usize, 1usize)
@@ -80,13 +80,13 @@ impl[T] Rc[T] {
     }
 }
 
-impl[T] Rc[T] {
+impl [T] Rc[T] {
     pub fn get(self) -> __Lent[T] {
         __lend[T](__rc_val[T](self.ptr), 0usize)
     }
 }
 
-impl[T: Clone] Rc[T] {
+impl [T: Clone] Rc[T] {
     fn __make_unique(inout self) {
         if __ptr_read[usize](self.ptr, 0usize) == 1usize && __ptr_read[usize](self.ptr, 1usize) == 1usize {
             return
@@ -103,7 +103,7 @@ impl[T: Clone] Rc[T] {
     }
 }
 
-impl[T] Clone for Rc[T] {
+impl [T] Clone for Rc[T] {
     fn clone(self) -> Rc[T] {
         let s = __ptr_read[usize](self.ptr, 0usize)
         if s >= 9223372036854775807usize {
@@ -114,7 +114,7 @@ impl[T] Clone for Rc[T] {
     }
 }
 
-impl[T] Drop for Rc[T] {
+impl [T] Drop for Rc[T] {
     fn drop(inout self) {
         if !self.ptr.is_null() {
             let p = self.ptr
@@ -133,7 +133,7 @@ impl[T] Drop for Rc[T] {
     }
 }
 
-impl[T] RcWeak[T] {
+impl [T] RcWeak[T] {
     pub fn new() -> RcWeak[T] {
         RcWeak[T](ptr: Ptr[usize].null())
     }
@@ -172,7 +172,7 @@ impl[T] RcWeak[T] {
     }
 }
 
-impl[T] Clone for RcWeak[T] {
+impl [T] Clone for RcWeak[T] {
     fn clone(self) -> RcWeak[T] {
         if !self.ptr.is_null() {
             let w = __ptr_read[usize](self.ptr, 1usize)
@@ -185,7 +185,7 @@ impl[T] Clone for RcWeak[T] {
     }
 }
 
-impl[T] Drop for RcWeak[T] {
+impl [T] Drop for RcWeak[T] {
     fn drop(inout self) {
         if !self.ptr.is_null() {
             let p = self.ptr

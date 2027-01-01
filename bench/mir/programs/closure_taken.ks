@@ -37,7 +37,7 @@ fn each(f: fn(i64), n: i64) { for i in 0..n { f(i) } }
 fn owns(k: i64) -> i64 {
     let x = two(k)
     let y = w(k + 5)
-    let f = fn[move x, move k](n: i64) -> i64 { x.a.n + x.b.n * n + k }
+    let f = fn [move x, move k](n: i64) -> i64 { x.a.n + x.b.n * n + k }
     say("made ")
     let r = f(2) + f(3) + y.n
     show(r)
@@ -45,7 +45,7 @@ fn owns(k: i64) -> i64 {
 }
 fn early(k: i64) -> i64 {
     let x = w(k)
-    let f = fn[move x](n: i64) -> i64 { x.n + n }
+    let f = fn [move x](n: i64) -> i64 { x.n + n }
     if k > 5 { return f(1) }
     let g = f
     g(2)

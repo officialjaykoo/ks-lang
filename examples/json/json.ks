@@ -186,7 +186,7 @@ fn hex_digit(c: u8) -> i64 {
     if c >= 65u8 && c <= 70u8 {
         return (c - 65u8).to_i64() + 10
     }
-    -1
+    - 1
 }
 
 fn parse_hex4(bytes: Slice[u8], pos: usize) -> i64 requires pos <= bytes.len() {

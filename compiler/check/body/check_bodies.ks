@@ -540,7 +540,7 @@ impl Checker {
         let condition = f.tree.number(self.part, decl.b + 2)
         if condition != NONE {
             self.in_requires = true
-            let r = self.requires(&h, s, f, condition)
+            let r = self.requires (&h, s, f, condition)
             self.in_requires = false
             self.literals.clear()
             if r.is_err() {

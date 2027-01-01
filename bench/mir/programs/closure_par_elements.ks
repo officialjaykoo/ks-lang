@@ -37,7 +37,7 @@ fn go(n: i64) {
     for i in 0..n { xs.push(i * 7 % 11) }
     show(par for x in xs reduce(+: 0) { x })
     say(" ")
-    let r = par for(grain: 3) x in xs[..] reduce(plus: (1, 2)) { if x == 4 { continue }
+    let r = par for (grain: 3) x in xs[..] reduce(plus: (1, 2)) { if x == 4 { continue }
         (x, x * 2) }
     show(r.0)
     say(" ")

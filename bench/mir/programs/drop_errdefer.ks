@@ -48,9 +48,9 @@ fn go(n: i64) -> Result[i64, i64] {
 }
 fn step(n: i64) -> Result[i64, i64] { if n == 3 { Err(3) } else { Ok(n) } }
 fn shown(r: Result[i64, i64]) { match r { Ok(v) => { say("ok")
-            show(v) }
-        Err(e) => { say("err")
-            show(e) } } }
+    show(v) }
+    Err(e) => { say("err")
+        show(e) } } }
 fn owned(n: i64) -> Result[W, W] {
     let a = w(7)
     errdefer { say("undo") }

@@ -98,7 +98,7 @@ impl Prover {
                 }
                 Op.Call => {
                     let promise = self.l.promises[checked ins.b.to_usize()]
-                    if promise.effect == Effect.Filled || promise.effect == Effect.Truncate || self.l.requires[checked ins.b.to_usize()] != NONE { self.mark_all(m, u, prove_places.arguments(ins)) }
+                    if promise.effect == Effect.Filled || promise.effect == Effect.Truncate || self.l.requires [checked ins.b.to_usize()] != NONE { self.mark_all(m, u, prove_places.arguments(ins)) }
                     // Lengths can be compared with each other, so all of them count.
                     if promise.measure != Measure.No && !promise.is_empty && ins.a != NONE { let _ = self.mark(m, u, mir_types.COPY | ins.a, IS_USED) }
                     if promise.op != Op.Use { self.links.push(i) }

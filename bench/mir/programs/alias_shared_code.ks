@@ -50,12 +50,12 @@ fn main() {
         io.println(f"{twice(&c, &d)}")
     }
     var at = 3
-    let grows = fn[move at]() -> i64 {
+    let grows = fn [move at]() -> i64 {
         at += 1
         at
     }
     let k = 3
-    let stays = fn[move k]() -> i64 { k }
+    let stays = fn [move k]() -> i64 { k }
     io.println(f"{call(grows, grows)} {call(stays, stays)}")
     io.println(f"{last(list_of([1, 2][..]), list_of([3][..]))} {last(list_of([\"a\"][..]), list_of([\"b\", \"c\"][..]))}")
 }

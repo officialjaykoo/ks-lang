@@ -18,8 +18,8 @@ pub type SortedMap[K, V] {
     vals: *V,
 }
 
-unsafe impl[K: Sendable, V: Sendable] Sendable for SortedMap[K, V] {}
-unsafe impl[K: Sync, V: Sync] Sync for SortedMap[K, V] {}
+unsafe impl [K: Sendable, V: Sendable] Sendable for SortedMap[K, V] {}
+unsafe impl [K: Sync, V: Sync] Sync for SortedMap[K, V] {}
 
 fn __round_up(n: usize, align: usize) -> usize { (n + align - 1usize) & !(align - 1usize) }
 
@@ -108,7 +108,7 @@ fn __sorted_copy_children[K, V](from: usize, i: usize, to: usize, j: usize, n: u
     __ptr_copy[usize](Ptr[usize].from_addr(from + at + 8usize * i), Ptr[usize].from_addr(to + at + 8usize * j), n)
 }
 
-impl[K, V] SortedMap[K, V] {
+impl [K, V] SortedMap[K, V] {
     pub fn new() -> SortedMap[K, V] { SortedMap[K, V](root: Ptr[K].null(), height: 0usize, len: 0usize, vals: Ptr[V].null()) }
 
     pub fn len(self) -> usize { self.len }
@@ -371,7 +371,7 @@ fn __sorted_drop[K, V](node: usize, height: usize, drops: bool) {
     __sorted_free[K, V](node, height)
 }
 
-impl[K: Ord, V] SortedMap[K, V] {
+impl [K: Ord, V] SortedMap[K, V] {
     /// Where `key` is: the node, the place in it and its height, and whether it is there. If not, the node is the leaf that it belongs in.
     fn find(self, key: K) -> (usize, usize, usize, bool) {
         var (node, height) = (self.root.addr(), self.height)
@@ -460,7 +460,7 @@ impl[K: Ord, V] SortedMap[K, V] {
 }
 
 // The compiler calls these for `K = String` with a `Str`, as for `Map`.
-impl[K, V] SortedMap[K, V] {
+impl [K, V] SortedMap[K, V] {
     fn find_str(self, key: Str) -> (usize, usize, usize, bool) {
         var (node, height) = (self.root.addr(), self.height)
         if node == 0usize {
@@ -500,7 +500,7 @@ impl[K, V] SortedMap[K, V] {
     }
 }
 
-impl[K, V] Drop for SortedMap[K, V] {
+impl [K, V] Drop for SortedMap[K, V] {
     fn drop(inout self) { self.clear() }
 }
 
@@ -519,7 +519,7 @@ fn __sorted_clone[K: Clone, V: Clone](node: usize, height: usize) -> usize {
     made
 }
 
-impl[K: Clone, V: Clone] Clone for SortedMap[K, V] {
+impl [K: Clone, V: Clone] Clone for SortedMap[K, V] {
     fn clone(self) -> SortedMap[K, V] {
         if self.root.is_null() {
             return SortedMap[K, V].new()
@@ -553,7 +553,7 @@ fn __sorted_step[K, V](leaf: usize, idx: usize) -> (usize, usize, usize, usize) 
     (node, i, __sorted_end[K, V](__sorted_child[K, V](node, i + 1usize), height - 1usize, false), 0usize)
 }
 
-impl[K, V] Iter for SortedIter[K, V] {
+impl [K, V] Iter for SortedIter[K, V] {
     type Item = (__Lent[K], __Lent[V])
     fn next(inout self) -> Option[(__Lent[K], __Lent[V])] {
         if self.node == self.end_node && self.idx == self.end_idx {
@@ -566,7 +566,7 @@ impl[K, V] Iter for SortedIter[K, V] {
     }
 }
 
-impl[K, V] SortedIter[K, V] {
+impl [K, V] SortedIter[K, V] {
     /// From the last one on.
     pub fn rev(move self) -> SortedRevIter[K, V] { SortedRevIter[K, V](inner: self) }
 }
@@ -575,7 +575,7 @@ pub type SortedRevIter[K, V] {
     inner: SortedIter[K, V],
 }
 
-impl[K, V] Iter for SortedRevIter[K, V] {
+impl [K, V] Iter for SortedRevIter[K, V] {
     type Item = (__Lent[K], __Lent[V])
     fn next(inout self) -> Option[(__Lent[K], __Lent[V])] {
         var (node, i, height) = (self.inner.end_node, self.inner.end_idx, 0usize)
@@ -603,7 +603,7 @@ pub type SortedKeys[K, V] {
     inner: SortedIter[K, V],
 }
 
-impl[K, V] Iter for SortedKeys[K, V] {
+impl [K, V] Iter for SortedKeys[K, V] {
     type Item = __Lent[K]
     fn next(inout self) -> Option[__Lent[K]] {
         match self.inner.next() {
@@ -617,7 +617,7 @@ pub type SortedValues[K, V] {
     inner: SortedIter[K, V],
 }
 
-impl[K, V] Iter for SortedValues[K, V] {
+impl [K, V] Iter for SortedValues[K, V] {
     type Item = __Lent[V]
     fn next(inout self) -> Option[__Lent[V]] {
         match self.inner.next() {
@@ -631,7 +631,7 @@ pub type SortedIterMut[K, V] {
     inner: SortedIter[K, V],
 }
 
-impl[K, V] Iter for SortedIterMut[K, V] {
+impl [K, V] Iter for SortedIterMut[K, V] {
     type Item = (__Lent[K], MutElem[V])
     fn next(inout self) -> Option[(__Lent[K], MutElem[V])] {
         if self.inner.node == self.inner.end_node && self.inner.idx == self.inner.end_idx {
@@ -651,7 +651,7 @@ pub type SortedIntoIter[K, V] {
     map: SortedMap[K, V],
 }
 
-impl[K, V] Iter for SortedIntoIter[K, V] {
+impl [K, V] Iter for SortedIntoIter[K, V] {
     type Item = (K, V)
     fn next(inout self) -> Option[(K, V)] {
         if self.map.len == 0usize {
@@ -665,7 +665,7 @@ impl[K, V] Iter for SortedIntoIter[K, V] {
     }
 }
 
-impl[K, V] Drop for SortedIntoIter[K, V] {
+impl [K, V] Drop for SortedIntoIter[K, V] {
     fn drop(inout self) {
         while self.next().is_some() {}
         if !self.map.root.is_null() {
@@ -675,7 +675,7 @@ impl[K, V] Drop for SortedIntoIter[K, V] {
     }
 }
 
-impl[K: Show, V: Show] Show for SortedMap[K, V] {
+impl [K: Show, V: Show] Show for SortedMap[K, V] {
     fn show(self, inout buf: String) {
         buf.push('{')
         for (i, pair) in self.iter().enumerate() {
@@ -690,7 +690,7 @@ impl[K: Show, V: Show] Show for SortedMap[K, V] {
     }
 }
 
-impl[K: Debug, V: Debug] Debug for SortedMap[K, V] {
+impl [K: Debug, V: Debug] Debug for SortedMap[K, V] {
     fn debug(self, inout buf: String) {
         buf.push('{')
         for (i, pair) in self.iter().enumerate() {
@@ -709,7 +709,7 @@ pub type SortedSet[T] {
     inner: SortedMap[T, ()],
 }
 
-impl[T] SortedSet[T] {
+impl [T] SortedSet[T] {
     pub fn new() -> SortedSet[T] { SortedSet[T](inner: SortedMap[T, ()].new()) }
 
     pub fn len(self) -> usize { self.inner.len }
@@ -750,7 +750,7 @@ impl[T] SortedSet[T] {
     fn remove_str(inout self, val: Str) -> bool { self.inner.remove_str(val).is_some() }
 }
 
-impl[T: Ord] SortedSet[T] {
+impl [T: Ord] SortedSet[T] {
     /// `false` if it was there already.
     pub fn insert(inout self, move val: T) -> bool { self.inner.insert(move val, ()).is_none() }
 
@@ -766,7 +766,7 @@ impl[T: Ord] SortedSet[T] {
     pub fn range_from(self, low: T) -> SortedSetIter[T] { SortedSetIter[T](inner: self.inner.range_from(low)) }
 }
 
-impl[T: Clone] Clone for SortedSet[T] {
+impl [T: Clone] Clone for SortedSet[T] {
     fn clone(self) -> SortedSet[T] { SortedSet[T](inner: self.inner.clone()) }
 }
 
@@ -774,12 +774,12 @@ pub type SortedSetIter[T] {
     inner: SortedIter[T, ()],
 }
 
-impl[T] SortedSetIter[T] {
+impl [T] SortedSetIter[T] {
     /// From the last one on.
     pub fn rev(move self) -> SortedSetRevIter[T] { SortedSetRevIter[T](inner: self.inner.rev()) }
 }
 
-impl[T] Iter for SortedSetIter[T] {
+impl [T] Iter for SortedSetIter[T] {
     type Item = __Lent[T]
     fn next(inout self) -> Option[__Lent[T]] {
         match self.inner.next() {
@@ -793,7 +793,7 @@ pub type SortedSetRevIter[T] {
     inner: SortedRevIter[T, ()],
 }
 
-impl[T] Iter for SortedSetRevIter[T] {
+impl [T] Iter for SortedSetRevIter[T] {
     type Item = __Lent[T]
     fn next(inout self) -> Option[__Lent[T]] {
         match self.inner.next() {
@@ -807,7 +807,7 @@ pub type SortedSetIntoIter[T] {
     inner: SortedIntoIter[T, ()],
 }
 
-impl[T] Iter for SortedSetIntoIter[T] {
+impl [T] Iter for SortedSetIntoIter[T] {
     type Item = T
     fn next(inout self) -> Option[T] {
         match self.inner.next() {
@@ -817,7 +817,7 @@ impl[T] Iter for SortedSetIntoIter[T] {
     }
 }
 
-impl[T: Show] Show for SortedSet[T] {
+impl [T: Show] Show for SortedSet[T] {
     fn show(self, inout buf: String) {
         buf.push('{')
         for (i, x) in self.iter().enumerate() {
@@ -830,7 +830,7 @@ impl[T: Show] Show for SortedSet[T] {
     }
 }
 
-impl[T: Debug] Debug for SortedSet[T] {
+impl [T: Debug] Debug for SortedSet[T] {
     fn debug(self, inout buf: String) {
         buf.push('{')
         for (i, x) in self.iter().enumerate() {

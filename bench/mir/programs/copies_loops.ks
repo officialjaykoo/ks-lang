@@ -27,7 +27,7 @@ fn leaves(xs: List[i64], n: usize, m: usize, wanted: i64) -> i64 {
             if xs[checked at] < 0 { continue }
         }
     }
-    -1
+    - 1
 }
 
 // The list gets longer, so nothing is known about its length in front of the loop.

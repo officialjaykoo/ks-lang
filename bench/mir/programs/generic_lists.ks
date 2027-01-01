@@ -38,9 +38,9 @@ impl Number for i64 { fn number(self) -> i64 { self } }
 impl Number for u8 { fn number(self) -> i64 { self.to_i64() } }
 impl Number for bool { fn number(self) -> i64 { if self { 1 } else { 0 } } }
 impl Number for String { fn number(self) -> i64 { self.byte_len().wrapping_to_i64() } }
-impl[T: Number] Number for Option[T] { fn number(self) -> i64 { match self { Some(x) => x.number() + 1000, None => 7 } } }
+impl [T: Number] Number for Option[T] { fn number(self) -> i64 { match self { Some(x) => x.number() + 1000, None => 7 } } }
 type Stack[T] { items: List[T], most: usize }
-impl[T: Number] Stack[T] {
+impl [T: Number] Stack[T] {
     fn new(most: usize) -> Stack[T] { Stack(items: List[T].new(), most: most) }
     fn push(inout self, move x: T) -> Option[T] { if self.items.len() == self.most { return Some(move x) }
         self.items.push(move x)

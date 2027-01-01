@@ -53,7 +53,7 @@ fn whole(n: i64) -> Result[W, W] {
 }
 fn list(n: i64) -> Option[Array[W, 3]] { Some([w(5), w(give(n)?), w(6)]) }
 fn shown(r: Result[i64, W]) { match r { Ok(v) => show(v), Err(e) => { say("err")
-        show(e.n) } } }
+    show(e.n) } } }
 fn main() {
     let a = first(0)
     line()

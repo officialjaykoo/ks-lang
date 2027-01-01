@@ -10,7 +10,7 @@ fn show(n: i64) {
 fn line() { put(10) }
 
 fn add(inout s: String, n: i64) { if n > 0 { s.push_str("ab")
-        add(&s, n - 1) } }
+    add(&s, n - 1) } }
 fn clear(inout s: String) { s.clear() }
 fn size(s: String) -> i64 { s.byte_len().wrapping_to_i64() }
 fn sort(inout xs: List[String]) { xs.sort() }

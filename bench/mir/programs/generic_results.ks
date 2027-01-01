@@ -38,7 +38,7 @@ impl Number for i64 { fn number(self) -> i64 { self } }
 impl Number for u8 { fn number(self) -> i64 { self.to_i64() } }
 impl Number for bool { fn number(self) -> i64 { if self { 1 } else { 0 } } }
 impl Number for String { fn number(self) -> i64 { self.byte_len().wrapping_to_i64() } }
-impl[T: Number] Number for Option[T] { fn number(self) -> i64 { match self { Some(x) => x.number() + 1000, None => 7 } } }
+impl [T: Number] Number for Option[T] { fn number(self) -> i64 { match self { Some(x) => x.number() + 1000, None => 7 } } }
 fn half[T: Number, E](move a: Result[T, E]) -> Result[i64, E] {
     let x = a?
     if x.number() > 5 { return Ok(x.number()) }

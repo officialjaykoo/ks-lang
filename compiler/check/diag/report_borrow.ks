@@ -334,11 +334,11 @@ pub fn report_moves(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all
         Wrong.ReadOnlyBinding => text.write_format(f"cannot mutate through read-only iterator binding `{name}`"),
         Wrong.NeedsInout => {
             let value = report_common.value_start(e, h, s, all)
-            return Some(Report.hinted(Code.E0009, "parameter is `inout`; call site must mark the argument with `&`", "prefix the argument with `&` at the call site", span) .replacing_at(value, "prefix argument with `&`", "&"))
+            return Some(Report.hinted(Code.E0009, "parameter is `inout`; call site must mark the argument with `&`", "prefix the argument with `&` at the call site", span).replacing_at(value, "prefix argument with `&`", "&"))
         }
         Wrong.NeedsMove => {
             let value = report_common.value_start(e, h, s, all)
-            return Some(Report.hinted(Code.E0009, "parameter is `move`; call site must mark moved variable with `move`", "prefix the argument with `move` (or pass `x.clone()`)", span) .replacing_at(value, "insert `move ` before argument", "move "))
+            return Some(Report.hinted(Code.E0009, "parameter is `move`; call site must mark moved variable with `move`", "prefix the argument with `move` (or pass `x.clone()`)", span).replacing_at(value, "insert `move ` before argument", "move "))
         }
         Wrong.UnexpectedInout => {
             let made = Report.hinted(Code.E0009, "unexpected `&` on argument for non-`inout` parameter", "remove `&` from this argument", span)

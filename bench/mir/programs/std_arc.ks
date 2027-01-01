@@ -38,7 +38,7 @@ fn go() {
     let a = Arc.new(two(1))
     var threads = List[JoinHandle[i64]].new()
     for i in 0..3 { let b = a.clone()
-        threads.push(thread_spawn(fn[move b, move i]() => b.get().a.n * 10 + b.get().b.n + i)) }
+        threads.push(thread_spawn(fn [move b, move i]() => b.get().a.n * 10 + b.get().b.n + i)) }
     var sum = 0
     for t in threads.into_iter() { sum += t.join() }
     show(sum)

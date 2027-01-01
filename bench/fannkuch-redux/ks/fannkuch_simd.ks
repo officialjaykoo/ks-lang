@@ -105,7 +105,7 @@ fn fannkuchredux(n: usize) -> (i64, i64) {
         }
     }
 
-    par for(grain: 1) task in 0usize..starts.len() reduce(combine_res: (0, 0)) {
+    par for (grain: 1) task in 0usize..starts.len() reduce(combine_res: (0, 0)) {
         let zero = Simd[u8, 32].splat(0u8)
         let minus_one = Simd[u8, 32].splat(255u8)
         let lane = Simd[u8, 32].from(

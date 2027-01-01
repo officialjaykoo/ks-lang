@@ -21,13 +21,13 @@ fn all(xs: List[i64]) {
 
 fn run(f: fn() -> i64) -> i64 { f() + f() }
 fn go(inout xs: List[i64]) -> i64 {
-    let grow = fn[&xs]() -> i64 { xs.push(1)
+    let grow = fn [&xs]() -> i64 { xs.push(1)
         xs.len().wrapping_to_i64() }
     run(grow)
 }
 fn look(xs: List[i64]) -> i64 { run(fn() -> i64 { xs[checked 0] }) }
-fn write(inout xs: List[i64]) -> i64 { run(fn[&xs]() -> i64 { xs[checked 0] += 5
-        xs[checked 0] }) }
+fn write(inout xs: List[i64]) -> i64 { run(fn [&xs]() -> i64 { xs[checked 0] += 5
+    xs[checked 0] }) }
 fn main() {
     var xs = list([4, 5][..])
     show(go(&xs))

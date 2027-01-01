@@ -5,7 +5,6 @@
 // An instruction is a number of its operation and up to three operands. An operand has 4 bytes: a place to copy or to move, a place that
 // a call may change, or a constant. The type of a value is that of the place it goes to.
 
-
 // Behind each kind is what `a`, `b` and `c` are. The first one of all that make a value is the place it goes to. `[x, n, ys]` is
 // the place in `extra` of `x`, the number of `ys`, and the `ys`.
 @derive(Copy, Eq, Show)

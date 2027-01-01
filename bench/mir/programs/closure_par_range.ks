@@ -44,7 +44,7 @@ fn go(k: i64) {
     }
     show(n.load(Ordering.SeqCst))
     say(" ")
-    show(par for(grain: 7) i in 10..k * 100 reduce(+: 5) { i * x.a.n })
+    show(par for (grain: 7) i in 10..k * 100 reduce(+: 5) { i * x.a.n })
     say(" ")
     show(par for i in 0usize..100usize reduce(max: 3) { ((i * 37usize) % 101usize).wrapping_to_i64() })
     say(" ")

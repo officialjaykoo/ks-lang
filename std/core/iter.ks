@@ -8,14 +8,14 @@
     ptr: *T,
 }
 
-impl[T] MutElem[T] {
+impl [T] MutElem[T] {
     pub fn set(self, move val: T) {
         __ptr_drop_in_place[T](self.ptr, 0usize)
         __ptr_write[T](self.ptr, 0usize, move val)
     }
 }
 
-impl[T] MutElem[T] {
+impl [T] MutElem[T] {
     pub fn get(self) -> __Lent[T] {
         __lend[T](self.ptr, 0usize)
     }
@@ -28,7 +28,7 @@ impl[T] MutElem[T] {
     len: usize,
 }
 
-impl[T] SliceIter[T] {
+impl [T] SliceIter[T] {
     pub fn rev(move self) -> SliceRevIter[T] {
         SliceRevIter[T](ptr: self.ptr, start: self.idx, end: self.len)
     }
@@ -47,7 +47,7 @@ pub type SliceStepIter[T] {
     step: usize,
 }
 
-impl[T] Iter for SliceStepIter[T] {
+impl [T] Iter for SliceStepIter[T] {
     type Item = __Lent[T]
     fn next(inout self) -> Option[__Lent[T]] {
         let (i, len) = (self.iter.idx, self.iter.len)
@@ -60,7 +60,7 @@ impl[T] Iter for SliceStepIter[T] {
 }
 
 // Borrowing iterators yield `__Lent[T]`: a `Copy` element itself, any other element in place.
-impl[T] Iter for SliceIter[T] {
+impl [T] Iter for SliceIter[T] {
     type Item = __Lent[T]
     fn next(inout self) -> Option[__Lent[T]] {
         if self.idx >= self.len {
@@ -79,7 +79,7 @@ impl[T] Iter for SliceIter[T] {
     end: usize,
 }
 
-impl[T] Iter for SliceRevIter[T] {
+impl [T] Iter for SliceRevIter[T] {
     type Item = __Lent[T]
     fn next(inout self) -> Option[__Lent[T]] {
         if self.end <= self.start {
@@ -97,13 +97,13 @@ impl[T] Iter for SliceRevIter[T] {
     idx: usize,
 }
 
-impl[T] SoaIter[T] {
+impl [T] SoaIter[T] {
     pub fn rev(move self) -> SoaRevIter[T] {
         SoaRevIter[T](list: self.list, start: self.idx, end: __place_at[List[T]](self.list, 0usize).len())
     }
 }
 
-impl[T] Iter for SoaIter[T] {
+impl [T] Iter for SoaIter[T] {
     type Item = T
     fn next(inout self) -> Option[T] {
         let x = __soa_get[T](__place_at[List[T]](self.list, 0usize), self.idx)
@@ -118,7 +118,7 @@ impl[T] Iter for SoaIter[T] {
     end: usize,
 }
 
-impl[T] Iter for SoaRevIter[T] {
+impl [T] Iter for SoaRevIter[T] {
     type Item = T
     fn next(inout self) -> Option[T] {
         if self.end <= self.start {
@@ -153,7 +153,7 @@ fn __soa_last[T](xs: List[T]) -> Option[T] {
     len: usize,
 }
 
-impl[T] Iter for SliceMutIter[T] {
+impl [T] Iter for SliceMutIter[T] {
     type Item = MutElem[T]
     fn next(inout self) -> Option[MutElem[T]] {
         if self.idx >= self.len {
@@ -174,10 +174,10 @@ pub type ListIntoIter[T] {
     reversed: bool,
 }
 
-unsafe impl[T: Sendable] Sendable for ListIntoIter[T] {}
-unsafe impl[T: Sync] Sync for ListIntoIter[T] {}
+unsafe impl [T: Sendable] Sendable for ListIntoIter[T] {}
+unsafe impl [T: Sync] Sync for ListIntoIter[T] {}
 
-impl[T] ListIntoIter[T] {
+impl [T] ListIntoIter[T] {
     pub fn rev(move self) -> ListIntoIter[T] {
         let out = ListIntoIter[T](
             ptr: self.ptr,
@@ -191,7 +191,7 @@ impl[T] ListIntoIter[T] {
     }
 }
 
-impl[T] Iter for ListIntoIter[T] {
+impl [T] Iter for ListIntoIter[T] {
     type Item = T
     fn next(inout self) -> Option[T] {
         if self.start >= self.end {
@@ -208,7 +208,7 @@ impl[T] Iter for ListIntoIter[T] {
     }
 }
 
-impl[T] Drop for ListIntoIter[T] {
+impl [T] Drop for ListIntoIter[T] {
     fn drop(inout self) {
         if self.cap > 0usize {
             var i = self.start
@@ -232,7 +232,7 @@ impl[T] Drop for ListIntoIter[T] {
     f: F,
 }
 
-impl[I: Iter, F, B] Iter for MapAdapter[I, F, B] {
+impl [I: Iter, F, B] Iter for MapAdapter[I, F, B] {
     type Item = B
     fn next(inout self) -> Option[B] {
         match self.iter.next() {
@@ -247,7 +247,7 @@ impl[I: Iter, F, B] Iter for MapAdapter[I, F, B] {
     pred: F,
 }
 
-impl[I: Iter, F] Iter for FilterAdapter[I, F] {
+impl [I: Iter, F] Iter for FilterAdapter[I, F] {
     type Item = I.Item
     fn next(inout self) -> Option[I.Item] {
         loop {
@@ -268,7 +268,7 @@ impl[I: Iter, F] Iter for FilterAdapter[I, F] {
     idx: usize,
 }
 
-impl[I: Iter] Iter for EnumerateAdapter[I] {
+impl [I: Iter] Iter for EnumerateAdapter[I] {
     type Item = (usize, I.Item)
     fn next(inout self) -> Option[(usize, I.Item)] {
         match self.iter.next() {
@@ -287,7 +287,7 @@ impl[I: Iter] Iter for EnumerateAdapter[I] {
     b: B,
 }
 
-impl[A: Iter, B: Iter] Iter for ZipAdapter[A, B] {
+impl [A: Iter, B: Iter] Iter for ZipAdapter[A, B] {
     type Item = (A.Item, B.Item)
     fn next(inout self) -> Option[(A.Item, B.Item)] {
         match self.a.next() {
@@ -305,7 +305,7 @@ impl[A: Iter, B: Iter] Iter for ZipAdapter[A, B] {
     remaining: usize,
 }
 
-impl[I: Iter] Iter for TakeAdapter[I] {
+impl [I: Iter] Iter for TakeAdapter[I] {
     type Item = I.Item
     fn next(inout self) -> Option[I.Item] {
         if self.remaining == 0usize {
@@ -321,7 +321,7 @@ impl[I: Iter] Iter for TakeAdapter[I] {
     to_skip: usize,
 }
 
-impl[I: Iter] Iter for SkipAdapter[I] {
+impl [I: Iter] Iter for SkipAdapter[I] {
     type Item = I.Item
     fn next(inout self) -> Option[I.Item] {
         while self.to_skip > 0usize {
@@ -341,7 +341,7 @@ impl[I: Iter] Iter for SkipAdapter[I] {
     a_done: bool,
 }
 
-impl[A: Iter, B: Iter] Iter for ChainAdapter[A, B] {
+impl [A: Iter, B: Iter] Iter for ChainAdapter[A, B] {
     type Item = A.Item
     fn next(inout self) -> Option[A.Item] {
         if !self.a_done {
@@ -363,7 +363,7 @@ pub type FilterMapAdapter[I, F, B] {
     f: F,
 }
 
-impl[I: Iter, F, B] Iter for FilterMapAdapter[I, F, B] {
+impl [I: Iter, F, B] Iter for FilterMapAdapter[I, F, B] {
     type Item = B
     fn next(inout self) -> Option[B] {
         loop {
@@ -386,7 +386,7 @@ pub type TakeWhileAdapter[I, F] {
     is_over: bool,
 }
 
-impl[I: Iter, F] Iter for TakeWhileAdapter[I, F] {
+impl [I: Iter, F] Iter for TakeWhileAdapter[I, F] {
     type Item = I.Item
     fn next(inout self) -> Option[I.Item] {
         if self.is_over {
@@ -412,7 +412,7 @@ pub type StepByAdapter[I] {
     skip: usize,
 }
 
-impl[I: Iter] Iter for StepByAdapter[I] {
+impl [I: Iter] Iter for StepByAdapter[I] {
     type Item = I.Item
     fn next(inout self) -> Option[I.Item] {
         if self.step == 0usize {

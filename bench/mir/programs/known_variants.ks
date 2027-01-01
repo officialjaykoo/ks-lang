@@ -17,7 +17,7 @@ fn list(xs: Slice[i64]) -> List[i64] {
 enum E { A(i64), B(List[i64]), C }
 fn change(inout e: E) { e = E.C }
 fn grow(inout e: E) { match e { E.B(xs) => { e = E.A(xs.len().wrapping_to_i64()) }
-        _ => {} } }
+    _ => {} } }
 fn read(e: E) -> i64 { match e { E.A(n) => n, E.B(xs) => xs[checked 0], E.C => -1 } }
 fn main() {
     var e = E.B(list([6, 7][..]))

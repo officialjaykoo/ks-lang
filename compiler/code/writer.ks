@@ -581,8 +581,6 @@ pub fn element_of(w: Whole, ty: u32) -> u32 {
     if of.kind == Kind.Declared { w.p.checked_program.heads.pool.list(of)[checked 0] } else { of.a }
 }
 
-
-
 fn has_large_array(w: Whole, ty: u32) -> bool {
     let of = w.item(ty)
     if of.kind == Kind.Array { return w.layouts.size(ty) > MOST_ARRAY }

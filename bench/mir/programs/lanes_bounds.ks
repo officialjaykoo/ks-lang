@@ -24,6 +24,6 @@ fn main() {
     let far = xs.len() - 13
     vector for i in 3..3usize { xs[checked i] = 100 }
     vector for i in far..2usize { xs[checked i] = 100 }
-    vector for(width: 8) i in 2..19usize { xs[checked i] *= 2 }
+    vector for (width: 8) i in 2..19usize { xs[checked i] *= 2 }
     all(xs)
 }

@@ -668,8 +668,8 @@ impl Words {
                 GoalKind.Divisor => self.divisor(&prover, p, s, all, m, u, ins, &made),
                 GoalKind.Check => self.check(&prover, p, s, all, m, u, goal.ins, &made),
                 GoalKind.Call => {
-                    let callee = prover.l.requires[checked ins.b.to_usize()].to_usize()
-                    if !self.requires(&prover, p, s, all, m, u, p.checked_program.bodies.bodies[checked callee], i, &made) { continue }
+                    let callee = prover.l.requires [checked ins.b.to_usize()].to_usize()
+                    if !self.requires (&prover, p, s, all, m, u, p.checked_program.bodies.bodies[checked callee], i, &made) { continue }
                 }
             }
             found.push(move made)
@@ -805,7 +805,7 @@ impl Words {
     }
 
     // What a call without a check needs. All facts of one condition are one error: false if it was said with another one.
-    fn requires(self, inout prover: Prover, p: Program, s: Sources, all: Names, m: Lists, u: Unit, of: Body, at: usize, inout made: Missing) -> bool {
+    fn requires (self, inout prover: Prover, p: Program, s: Sources, all: Names, m: Lists, u: Unit, of: Body, at: usize, inout made: Missing) -> bool {
         made.what = What.Requires
         let goal = prover.goals[checked at]
         let ins = m.instruction(u, goal.ins)

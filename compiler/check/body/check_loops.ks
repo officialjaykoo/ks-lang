@@ -64,7 +64,7 @@ impl Checker {
 
     pub fn while_loop(inout self, inout h: Heads, s: Sources, f: File, node: tree.Node) -> Result[u32, Fail] {
         let c = self.expr(&h, s, f, node.a, check_types.BOOL)?
-        if self.ty(c) != check_types.BOOL { 
+        if self.ty(c) != check_types.BOOL {
             let at = self.node(f, node.a)
             var e = BodyError.new(Wrong.NoBool, at.first, at.last)
             e.number = 1

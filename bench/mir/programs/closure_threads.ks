@@ -34,11 +34,11 @@ fn line() { put(10) }
 
 fn go(k: i64) {
     let x = w(k)
-    let t = thread_spawn(fn[move x, move k]() -> i64 { x.n * 2 + k })
+    let t = thread_spawn(fn [move x, move k]() -> i64 { x.n * 2 + k })
     show(t.join())
     say(" ")
     let y = two(k)
-    let u = thread_spawn(fn[move y]() -> Two { if y.a.n > 3 { return two(90) }
+    let u = thread_spawn(fn [move y]() -> Two { if y.a.n > 3 { return two(90) }
         y })
     let r = u.join()
     show(r.a.n)

@@ -38,7 +38,7 @@ fn counts(k: i64) {
     var n = 0
     var list = [0, 0, 0]
     var x = w(1)
-    each(fn[&n, &list, &x](i) {
+    each(fn [&n, &list, &x](i) {
         n += i * k
         list[checked i.wrapping_to_usize()] = n
         x.n += i

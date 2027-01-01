@@ -33,8 +33,8 @@ fn line() { put(10) }
 
 type Log { name: i64, w: W }
 impl Drop for Log { fn drop(inout self) { say("log")
-        show(self.name)
-        put(32) } }
+    show(self.name)
+    put(32) } }
 fn log(n: i64) -> Log { Log(name: n, w: w(n + 100)) }
 enum Slot { Free, Used(Log) }
 fn go(c: bool) {

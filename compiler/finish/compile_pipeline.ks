@@ -353,19 +353,19 @@ fn prove_tasks(inout w: Worker, p: Program, s: Sources, all: Names, made: Made, 
 fn lower_all(inout workers: List[Worker], threads: usize, p: Program, s: Sources, tasks: Tasks, spans: List[(u32, u32)], shares: bool) {
     let next = AtomicUsize.new(0)
     if threads == 1 { return lower_tasks(&workers[checked 0], p, s, tasks, spans, shares, next) }
-    par for(grain: 1) chunk in workers.chunks_mut(1) { lower_tasks(&chunk[checked 0], p, s, tasks, spans, shares, next) }
+    par for (grain: 1) chunk in workers.chunks_mut(1) { lower_tasks(&chunk[checked 0], p, s, tasks, spans, shares, next) }
 }
 
 fn walk_all(inout workers: List[Worker], threads: usize, p: Program, made: Made, sums: Summaries, units: List[u32]) {
     let next = AtomicUsize.new(0)
     if threads == 1 { return walk_units(&workers[checked 0], p, made, sums, units, next) }
-    par for(grain: 1) chunk in workers.chunks_mut(1) { walk_units(&chunk[checked 0], p, made, sums, units, next) }
+    par for (grain: 1) chunk in workers.chunks_mut(1) { walk_units(&chunk[checked 0], p, made, sums, units, next) }
 }
 
 fn prove_all(inout workers: List[Worker], threads: usize, p: Program, s: Sources, all: Names, made: Made, groups: List[Group], sums: Summaries, promises: Promises, calls: (u32, u32), tasks: Tasks) {
     let next = AtomicUsize.new(0)
     if threads == 1 { return prove_tasks(&workers[checked 0], p, s, all, made, groups, sums, promises, calls, tasks, next) }
-    par for(grain: 1) chunk in workers.chunks_mut(1) { prove_tasks(&chunk[checked 0], p, s, all, made, groups, sums, promises, calls, tasks, next) }
+    par for (grain: 1) chunk in workers.chunks_mut(1) { prove_tasks(&chunk[checked 0], p, s, all, made, groups, sums, promises, calls, tasks, next) }
 }
 
 // How much there is to lower.

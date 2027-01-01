@@ -26,7 +26,7 @@ type Keep { n: i64 }
 impl Step for Grow { fn step(self, inout xs: List[i64]) { xs.push(self.n) } }
 impl Step for Keep { fn step(self, inout xs: List[i64]) { xs[checked 0] += self.n } }
 fn run[T: Step](t: T, inout xs: List[i64], n: i64) { if n > 0 { t.step(&xs)
-        run[T](t, &xs, n - 1) } }
+    run[T](t, &xs, n - 1) } }
 fn main() {
     var xs = list([1][..])
     run(Keep(n: 2), &xs, 3)

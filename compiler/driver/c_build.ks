@@ -748,7 +748,7 @@ pub fn build[S: System + Sync](os: S, io: BlockingIo, w: Whole, o: Options) -> R
     if jobs.len() == 1 {
         run_c_job(os, io, own.as_str(), cache.as_str(), triple_s.as_str(), cpu_s.as_str(), is_arm, w.options.is_host, o.debug, sys_incs, &jobs[checked 0])
     } else if jobs.len() > 1 {
-        par for(grain: 1) chunk in jobs.chunks_mut(1) {
+        par for (grain: 1) chunk in jobs.chunks_mut(1) {
             run_c_job(os, io, own.as_str(), cache.as_str(), triple_s.as_str(), cpu_s.as_str(), is_arm, w.options.is_host, o.debug, sys_incs, &chunk[checked 0])
         }
     }
@@ -805,7 +805,7 @@ pub fn build[S: System + Sync](os: S, io: BlockingIo, w: Whole, o: Options) -> R
     if obj_jobs.len() == 1 {
         compile_c_obj(os, io, own.as_str(), triple_s.as_str(), cpu_s.as_str(), is_arm, w.options.is_host, &obj_jobs[checked 0])
     } else if obj_jobs.len() > 1 {
-        par for(grain: 1) chunk in obj_jobs.chunks_mut(1) {
+        par for (grain: 1) chunk in obj_jobs.chunks_mut(1) {
             compile_c_obj(os, io, own.as_str(), triple_s.as_str(), cpu_s.as_str(), is_arm, w.options.is_host, &chunk[checked 0])
         }
     }

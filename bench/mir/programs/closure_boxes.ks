@@ -31,10 +31,10 @@ fn give(n: i64) -> Option[i64] { if n > 0 { Some(n) } else { None } }
 fn make(n: i64) -> Result[W, W] { if n > 0 { Ok(w(n)) } else { Err(w(100 - n)) } }
 fn line() { put(10) }
 
-fn mk(n: i64) -> Box[fn(i64) -> i64] { Box.new(fn[move n](x: i64) -> i64 => x + n) }
+fn mk(n: i64) -> Box[fn(i64) -> i64] { Box.new(fn [move n](x: i64) -> i64 => x + n) }
 fn holds(k: i64) -> Box[fn(i64) -> i64] {
     let x = two(k)
-    Box.new(fn[move x](n: i64) -> i64 => x.a.n * n + x.b.n)
+    Box.new(fn [move x](n: i64) -> i64 => x.a.n * n + x.b.n)
 }
 fn go(k: i64) {
     let a = mk(k)

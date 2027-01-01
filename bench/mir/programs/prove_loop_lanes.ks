@@ -8,33 +8,33 @@ fn yes_twice(xs: Slice[i64]) -> List[i64] {
 
 fn yes_from_one(xs: Slice[i64]) -> List[i64] {
     var out = List[i64].filled(xs.len(), 0)
-    vector for(width: 4) i in 1..xs.len() { out[checked i] = xs[checked i] - xs[checked i - 1] }
+    vector for (width: 4) i in 1..xs.len() { out[checked i] = xs[checked i] - xs[checked i - 1] }
     out
 }
 
 fn half_one_more(xs: Slice[i64], n: usize) -> List[i64] {
     var out = List[i64].filled(n, 0)
     if n > xs.len() + 1 { return out }
-    vector for(width: 4) i in 0..n { out[checked i] = xs[checked i] }
+    vector for (width: 4) i in 0..n { out[checked i] = xs[checked i] }
     out
 }
 
 fn yes_not_more(xs: Slice[i64], n: usize) -> List[i64] {
     var out = List[i64].filled(n, 0)
     if n > xs.len() { return out }
-    vector for(width: 4) i in 0..n { out[checked i] = xs[checked i] }
+    vector for (width: 4) i in 0..n { out[checked i] = xs[checked i] }
     out
 }
 
 fn yes_start(xs: Slice[i64], first: usize) -> List[i64] {
     var out = List[i64].filled(xs.len(), 0)
-    vector for(width: 4) i in first..xs.len() { out[checked i] = xs[checked i] }
+    vector for (width: 4) i in first..xs.len() { out[checked i] = xs[checked i] }
     out
 }
 
 fn half_next(xs: Slice[i64]) -> List[i64] {
     var out = List[i64].filled(xs.len() - 1, 0)
-    vector for(width: 4) i in 0..out.len() { out[checked i] = xs[checked i + 1] }
+    vector for (width: 4) i in 0..out.len() { out[checked i] = xs[checked i + 1] }
     out
 }
 
@@ -42,14 +42,14 @@ fn half_next(xs: Slice[i64]) -> List[i64] {
 fn yes_minus_start(xs: Slice[i64], first: usize) -> List[i64] {
     var out = List[i64].filled(xs.len(), 0)
     if first < 3 { return out }
-    vector for(width: 4) i in first..xs.len() { out[checked i] = xs[checked i - 3] + first.wrapping_to_i64() }
+    vector for (width: 4) i in first..xs.len() { out[checked i] = xs[checked i - 3] + first.wrapping_to_i64() }
     out
 }
 
 fn half_minus_more(xs: Slice[i64], first: usize) -> List[i64] {
     var out = List[i64].filled(xs.len(), 0)
     if first < 3 { return out }
-    vector for(width: 4) i in first..xs.len() { out[checked i] = xs[checked i - 4] + first.wrapping_to_i64() }
+    vector for (width: 4) i in first..xs.len() { out[checked i] = xs[checked i - 4] + first.wrapping_to_i64() }
     out
 }
 
@@ -57,7 +57,7 @@ fn half_minus_more(xs: Slice[i64], first: usize) -> List[i64] {
 fn yes_late(xs: Slice[i64], n: usize) -> List[i64] {
     var out = List[i64].filled(n, 0)
     if n > xs.len() { return out }
-    vector for(width: 4) i in 9..n { out[checked i] = xs[checked i - 9] }
+    vector for (width: 4) i in 9..n { out[checked i] = xs[checked i - 9] }
     out
 }
 
@@ -65,14 +65,14 @@ fn yes_late(xs: Slice[i64], n: usize) -> List[i64] {
 fn half_one_more_some(xs: Slice[i64], n: usize) -> List[i64] {
     var out = List[i64].filled(n, 0)
     if n == 0 || n > xs.len() + 1 { return out }
-    vector for(width: 4) i in 0..n { out[checked i] = xs[checked i] }
+    vector for (width: 4) i in 0..n { out[checked i] = xs[checked i] }
     out
 }
 
 fn half_before_one(xs: Slice[i64]) -> List[i64] {
     var out = List[i64].filled(xs.len(), 0)
     if xs.len() < 3 { return out }
-    vector for(width: 4) i in 2..xs.len() { out[checked i] = xs[checked i - 3] }
+    vector for (width: 4) i in 2..xs.len() { out[checked i] = xs[checked i - 3] }
     out
 }
 
@@ -80,13 +80,13 @@ fn half_before_one(xs: Slice[i64]) -> List[i64] {
 fn yes_over(xs: Slice[i64], n: usize) -> List[i64] {
     var out = List[i64].filled(9, 0)
     if n > 5 { return out }
-    vector for(width: 4) i in 5..n { out[checked i] = xs[checked i - 5] }
+    vector for (width: 4) i in 5..n { out[checked i] = xs[checked i - 5] }
     out
 }
 
 fn hard_masked(xs: Slice[i64], ys: Slice[i64]) -> List[i64] {
     var out = List[i64].filled(xs.len(), 0)
-    vector for(width: 4) i in 0..xs.len() {
+    vector for (width: 4) i in 0..xs.len() {
         var x = 0i64
         if ys[checked i] > 3 { x = xs[checked i] }
         out[checked i] = x

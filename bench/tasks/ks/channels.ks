@@ -10,7 +10,7 @@ fn many[I: Io + Sync](io: I, n: i64) -> i64 {
     task_group g {
         for s in 0..4 {
             let tx = tx.clone()
-            g.start(fn[move s, move tx]() {
+            g.start(fn [move s, move tx]() {
                 for i in 0..n / 4 { let _ = tx.send_on(io, i * 4 + s) }
             })
         }
@@ -29,7 +29,7 @@ fn pairs[I: Io + Sync](io: I, n: i64) -> i64 {
         for _ in 0..1000 {
             let (ask, asked) = channel[i64](1usize)
             let (tell, told) = channel[i64](1usize)
-            g.start(fn[move asked, move tell]() {
+            g.start(fn [move asked, move tell]() {
                 loop {
                     match asked.recv_on(io) {
                         Ok(x) => { let _ = tell.send_on(io, x + 1) },
@@ -37,7 +37,7 @@ fn pairs[I: Io + Sync](io: I, n: i64) -> i64 {
                     }
                 }
             })
-            g.start(fn[move ask, move told]() {
+            g.start(fn [move ask, move told]() {
                 var x = 0
                 for _ in 0..n / 2000 {
                     let _ = ask.send_on(io, x)

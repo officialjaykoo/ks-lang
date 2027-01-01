@@ -38,14 +38,14 @@ impl Number for i64 { fn number(self) -> i64 { self } }
 impl Number for u8 { fn number(self) -> i64 { self.to_i64() } }
 impl Number for bool { fn number(self) -> i64 { if self { 1 } else { 0 } } }
 impl Number for String { fn number(self) -> i64 { self.byte_len().wrapping_to_i64() } }
-impl[T: Number] Number for Option[T] { fn number(self) -> i64 { match self { Some(x) => x.number() + 1000, None => 7 } } }
+impl [T: Number] Number for Option[T] { fn number(self) -> i64 { match self { Some(x) => x.number() + 1000, None => 7 } } }
 type Pair[A, B] { a: A, b: B }
-impl[A: Number, B: Number] Pair[A, B] {
+impl [A: Number, B: Number] Pair[A, B] {
     fn sum(self) -> i64 { self.a.number() * 100 + self.b.number() }
     fn turned(move self) -> Pair[B, A] { Pair(a: self.b, b: self.a) }
     fn first(move self) -> A { self.a }
 }
-impl[A: Number, B] Number for Pair[A, B] { fn number(self) -> i64 { self.a.number() } }
+impl [A: Number, B] Number for Pair[A, B] { fn number(self) -> i64 { self.a.number() } }
 fn go[A: Number, B: Number](move a: A, move b: B) {
     let p = Pair(a: move a, b: move b)
     show(p.sum())

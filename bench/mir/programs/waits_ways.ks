@@ -50,7 +50,7 @@ fn across_drops(io: Io, early: bool) -> i64 {
 }
 fn in_closure(io: Io, n: i64) -> i64 {
     var count = n
-    var add = fn[&count](k: i64) {
+    var add = fn [&count](k: i64) {
         nap(io)
         count += k
     }
@@ -102,7 +102,7 @@ fn check(io: Io, n: i64) -> Result[i64, i64] {
 }
 fn joined(io: Io) -> i64 {
     var hs = List[JoinHandle[i64]].new()
-    for i in 0..3 { hs.push(thread_spawn(fn[move i]() { i * 5 })) }
+    for i in 0..3 { hs.push(thread_spawn(fn [move i]() { i * 5 })) }
     var sum = 0
     for h in hs.into_iter() { sum += h.join_on(io) }
     sum
@@ -111,7 +111,7 @@ fn received(io: EventedIo) -> i64 {
     let (tx, rx) = channel[i64](1usize)
     var sum = 0
     task_group g {
-        g.start(fn[move tx]() { for i in 0..4 { let _ = tx.send_on(io, i) } })
+        g.start(fn [move tx]() { for i in 0..4 { let _ = tx.send_on(io, i) } })
         for _ in 0..4 { sum += rx.recv_on(io).unwrap_or(0) }
     }
     sum

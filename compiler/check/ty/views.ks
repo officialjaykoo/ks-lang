@@ -86,7 +86,6 @@ impl Views {
     }
 }
 
-
 pub fn is_aggregate(kind: Kind) -> bool {
     kind == Kind.Declared || kind == Kind.Tuple || kind == Kind.Array || kind == Kind.Closure || check_types.is_param(kind)
 }

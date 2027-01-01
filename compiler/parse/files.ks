@@ -70,7 +70,7 @@ fn is_same_line(src: Str, a: u32, b: u32) -> bool {
 // Whether the error at `at` only says what the lexer said already, because the parser stopped at what it left out.
 fn is_known(src: Str, at: u32, lex_errors: List[LexError]) -> bool {
     lex_errors.iter().any(fn(e) => e.span.start == at ||
-        (src.as_bytes()[checked e.span.start.to_usize()] != 59u8 && is_same_line(src, e.span.start, at)))
+            (src.as_bytes()[checked e.span.start.to_usize()] != 59u8 && is_same_line(src, e.span.start, at)))
 }
 
 // The errors of the lexer and the parser, each place once.
@@ -180,7 +180,7 @@ impl File {
         }
         swap(&p.names, &names)
         let is_whole = is_right && p.errors.is_empty() && p.pos == end.wrapping_add(more) && p.tree.parts.len() == parts + 1 &&
-            // The lexer has no state, so all tokens from here on are the old ones.
+        // The lexer has no state, so all tokens from here on are the old ones.
             p.tokens.list[checked p.pos].start.to_usize() == p.src.byte_len() - rest &&
             p.tree.root_kind(p.tree.parts[checked parts]) == kind
         if !is_whole {

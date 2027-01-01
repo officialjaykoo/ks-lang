@@ -21,13 +21,13 @@ fn all(xs: List[i64]) {
 
 // The last of three that call each other makes the list longer.
 fn a(inout xs: List[i64], n: i64) { if n > 0 { xs[checked 0] += 1
-        b(&xs, n - 1) } }
+    b(&xs, n - 1) } }
 fn b(inout xs: List[i64], n: i64) { if n > 0 { c(&xs, n - 1) } }
 fn c(inout xs: List[i64], n: i64) { if n > 0 { xs.push(n)
-        a(&xs, n - 1) } }
+    a(&xs, n - 1) } }
 // Here none does.
 fn p(inout xs: List[i64], n: i64) { if n > 0 { xs[checked 0] += n
-        q(&xs, n - 1) } }
+    q(&xs, n - 1) } }
 fn q(inout xs: List[i64], n: i64) { if n > 0 { p(&xs, n - 1) } }
 fn main() {
     var xs = list([5, 6][..])

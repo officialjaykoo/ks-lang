@@ -12,12 +12,12 @@ fn line() { put(10) }
 fn bytes(xs: List[u8], inout out: List[u8]) {
     let n = xs.len()
     assert(out.len() == n)
-    vector for(width: 16) i in 0..n { let x = xs[i]
+    vector for (width: 16) i in 0..n { let x = xs[i]
         out[i] = if x >= 97 && x <= 122 { x - 32 } else { x } }
 }
 fn halves(xs: Slice[f32], inout out: Array[f32, 11]) {
     assert(xs.len() == 11)
-    vector for(width: 8) i in 0..11usize { out[i] = xs[i] * 0.5 }
+    vector for (width: 8) i in 0..11usize { out[i] = xs[i] * 0.5 }
 }
 fn main() {
     let text = "The quick brown fox jumps over 13 lazy dogs"

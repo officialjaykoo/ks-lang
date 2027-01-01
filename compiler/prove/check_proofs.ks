@@ -251,7 +251,7 @@ impl Prover {
                 self.check_goal_of(p, goal, 0, if is_other { other } else { above })
             }
             GoalKind.Call => {
-                let body = self.l.requires[checked ins.b.to_usize()]
+                let body = self.l.requires [checked ins.b.to_usize()]
                 if body == NONE || of.number.to_usize() >= p.checked_program.bodies.bodies[checked body.to_usize()].facts.len() { return self.note_wrong(Wrong.Goal) }
                 let fact = p.checked_program.bodies.bodies[checked body.to_usize()].facts[checked of.number.to_usize()]
                 let needed = self.about(m, u, p.checked_program.bodies.bodies[checked body.to_usize()], fact, prove_places.arguments(ins))

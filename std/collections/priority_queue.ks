@@ -9,7 +9,7 @@ pub type PriorityQueue[T] {
 /// How many children a value has.
 fn __children[T]() -> usize { if __ty_is_copy[T]() { 4usize } else { 2usize } }
 
-impl[T] PriorityQueue[T] {
+impl [T] PriorityQueue[T] {
     pub fn new() -> PriorityQueue[T] { PriorityQueue[T](all: List[T].new()) }
 
     pub fn with_capacity(cap: usize) -> PriorityQueue[T] { PriorityQueue[T](all: List[T].with_capacity(cap)) }
@@ -31,7 +31,7 @@ impl[T] PriorityQueue[T] {
     pub fn iter(self) -> SliceIter[T] { self.all.iter() }
 }
 
-impl[T: Ord] PriorityQueue[T] {
+impl [T: Ord] PriorityQueue[T] {
     /// Takes the elements of a list. This is faster than a `push` for each: O(n).
     pub fn from_list(move all: List[T]) -> PriorityQueue[T] {
         var made = PriorityQueue[T](all: move all)
@@ -143,14 +143,14 @@ impl[T: Ord] PriorityQueue[T] {
     }
 }
 
-impl[T: Clone] Clone for PriorityQueue[T] {
+impl [T: Clone] Clone for PriorityQueue[T] {
     fn clone(self) -> PriorityQueue[T] { PriorityQueue[T](all: self.all.clone()) }
 }
 
-impl[T: Show] Show for PriorityQueue[T] {
+impl [T: Show] Show for PriorityQueue[T] {
     fn show(self, inout buf: String) { self.all.show(&buf) }
 }
 
-impl[T: Debug] Debug for PriorityQueue[T] {
+impl [T: Debug] Debug for PriorityQueue[T] {
     fn debug(self, inout buf: String) { self.all.debug(&buf) }
 }

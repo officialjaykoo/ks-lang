@@ -136,7 +136,7 @@ impl Heads {
 }
 
 fn start(inout workers: List[Option[Worker]], shared: Heads, s: Sources, tasks: List[u32], is_rows: bool, next: AtomicUsize) {
-    par for(grain: 1) chunk in workers.chunks_mut(1) { work(&chunk[checked 0], shared, s, tasks, is_rows, next) }
+    par for (grain: 1) chunk in workers.chunks_mut(1) { work(&chunk[checked 0], shared, s, tasks, is_rows, next) }
 }
 
 fn work(inout place: Option[Worker], shared: Heads, s: Sources, tasks: List[u32], is_rows: bool, next: AtomicUsize) {

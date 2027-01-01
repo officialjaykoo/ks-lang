@@ -48,7 +48,7 @@ fn twice(f: fn()) {
 fn no_closure(xs: List[i64], n: usize) -> i64 {
     var i = n
     if i >= xs.len() { return 0 }
-    twice(fn[&i]() { i += 1 })
+    twice(fn [&i]() { i += 1 })
     xs[checked i]
 }
 

@@ -184,7 +184,7 @@ fn collect_behind(inout h: Heads, s: Sources, inout v: Views, ty: u32, inout out
     if item.kind != Kind.Declared || views.has(&around, ty) { return }
     if h.is_std(ty) && h.decls.rows[checked item.row()].kind == NodeKind.Type {
         for i in 0..h.pool.list(item).len() {
-                    let part = h.pool.list(item)[checked i]
+            let part = h.pool.list(item)[checked i]
             seen.clear()
             if !h.is_value_id(part) { collect(&h, s, &v, part, &out, &seen) }
         }

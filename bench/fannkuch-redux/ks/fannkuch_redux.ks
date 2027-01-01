@@ -74,7 +74,7 @@ fn fannkuchredux(n: usize) -> (i64, i64) {
         }
     }
 
-    par for(grain: 1) task_idx in 0..total_tasks reduce(combine_res: (0, 0)) {
+    par for (grain: 1) task_idx in 0..total_tasks reduce(combine_res: (0, 0)) {
         let outer_rot = task_idx / inner_n
         let inner_rot = task_idx % inner_n
         // Without this check the loop below is 6% slower, cause unknown. Counting from 0 above keeps the

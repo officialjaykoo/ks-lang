@@ -57,7 +57,7 @@ impl Linear {
 
 impl Checker {
     // Reads the condition of the function at a node. Its nodes are no part of the body.
-    pub fn requires(inout self, inout h: Heads, s: Sources, f: File, id: u32) -> Result[(), Fail] {
+    pub fn requires (inout self, inout h: Heads, s: Sources, f: File, id: u32) -> Result[(), Fail] {
         let made = self.expr(&h, s, f, id, check_types.BOOL)?
         if self.ty(made) != check_types.BOOL { return Err(self.at_node(Wrong.RequiresBool, made)) }
         self.conditions(h, made)?

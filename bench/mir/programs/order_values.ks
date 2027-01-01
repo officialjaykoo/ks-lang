@@ -22,7 +22,7 @@ fn whole() -> i64 { var p = P(x: 3, y: 4)
     let t = (p, swap_p(&p))
     t.0.x * 100 + p.x + t.1 }
 fn negated() -> i64 { var x = 1
-    -x + inc(&x) - x }
+    - x + inc(&x) - x }
 fn compared() -> bool { var x = 1
     x < inc(&x) }
 fn added() -> i64 { var x = 1

@@ -22,7 +22,7 @@ fn deep(n: i64) -> i64 {
 fn flat(n: i64) -> i64 {
     var sum = 0
     for i in 0..n { region r { let t = r.alloc(T(n: i))
-            sum += t.with_ref(fn(x: T) -> i64 { x.n }) } }
+        sum += t.with_ref(fn(x: T) -> i64 { x.n }) } }
     sum
 }
 fn main() { show(deep(3))

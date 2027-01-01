@@ -53,7 +53,7 @@ fn main() {
     var last_vals: Array[u64, 256] = Array.filled(0u64)
     var hashes: Array[u64, 256] = Array.filled(0u64)
 
-    par for(grain: 1) (b, bucket) in flat.split_at_offsets_mut(offsets) {
+    par for (grain: 1)(b, bucket) in flat.split_at_offsets_mut(offsets) {
         let len = bucket.len()
         if len > 0usize {
             bucket.sort_unstable()

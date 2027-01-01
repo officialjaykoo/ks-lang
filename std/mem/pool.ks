@@ -9,7 +9,7 @@
     gen: u32,
 }
 
-impl[T] Handle[T] {
+impl [T] Handle[T] {
     pub fn invalid() -> Handle[T] {
         Handle[T](idx: 0u32, gen: 0u32)
     }
@@ -23,19 +23,19 @@ impl[T] Handle[T] {
     }
 }
 
-impl[T] Clone for Handle[T] {
+impl [T] Clone for Handle[T] {
     fn clone(self) -> Handle[T] {
         Handle[T](idx: self.idx, gen: self.gen)
     }
 }
 
-impl[T] Eq for Handle[T] {
+impl [T] Eq for Handle[T] {
     fn eq(self, other: Handle[T]) -> bool {
         self.idx == other.idx && self.gen == other.gen
     }
 }
 
-impl[T] Hash for Handle[T] {
+impl [T] Hash for Handle[T] {
     fn hash(self) -> u64 {
         let combined = self.idx.to_u64().shl(32u64).bit_or(self.gen.to_u64())
         __hash_mix_u64(combined)
@@ -57,10 +57,10 @@ type PoolMeta {
     free_head: u32,
 }
 
-unsafe impl[T: Sendable] Sendable for Pool[T] {}
-unsafe impl[T: Sync] Sync for Pool[T] {}
+unsafe impl [T: Sendable] Sendable for Pool[T] {}
+unsafe impl [T: Sync] Sync for Pool[T] {}
 
-impl[T] Pool[T] {
+impl [T] Pool[T] {
     pub fn new() -> Pool[T] {
         Pool[T](
             meta_ptr: Ptr[PoolMeta].null(),
@@ -192,7 +192,7 @@ impl[T] Pool[T] {
     }
 }
 
-impl[T] Pool[T] {
+impl [T] Pool[T] {
     pub fn get(self, h: Handle[T]) -> Option[__Lent[T]] {
         if !self.is_alive(h) {
             return None
@@ -201,7 +201,7 @@ impl[T] Pool[T] {
     }
 }
 
-impl[T] Drop for Pool[T] {
+impl [T] Drop for Pool[T] {
     fn drop(inout self) {
         if self.cap > 0usize {
             var i: usize = 0usize

@@ -242,7 +242,7 @@ pub fn make[S: System + Sync](os: S, io: BlockingIo, w: Whole, wanted: Wanted) -
     for _ in 0..threads { workers.push(Worker(error: String.new(), open: List.new(), kept: 0, added: 0, stale: 0, work: Work.new(), texts: List.new(), remarks: None)) }
     let next = AtomicUsize.new(0)
     if threads == 1 { work(os, io, w, wanted, order, next, store.as_str(), id.as_str(), &workers[checked 0]) } else {
-        par for(grain: 1) chunk in workers.chunks_mut(1) { work(os, io, w, wanted, order, next, store.as_str(), id.as_str(), &chunk[checked 0]) }
+        par for (grain: 1) chunk in workers.chunks_mut(1) { work(os, io, w, wanted, order, next, store.as_str(), id.as_str(), &chunk[checked 0]) }
     }
     var made = Objects(paths: List.new(), kept: 0, stale: 0, threads: threads, work: Work.new(), remarks: None, open: List.new())
     var added = 0usize

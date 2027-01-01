@@ -6,8 +6,8 @@ fn running(inout xs: List[i64]) { for i in 1..xs.len() { xs[i] += xs[i - 1] } }
 fn times(a: List[f64], b: List[f64], inout c: List[f64], n: usize) {
     assert(n > 0 && n <= a.len() / n && n <= b.len() / n && n <= c.len() / n)
     for i in 0..n { for j in 0..n { var t = 0.0
-            for k in 0..n { t += a[i * n + k] * b[k * n + j] }
-            c[i * n + j] = t } } }
+        for k in 0..n { t += a[i * n + k] * b[k * n + j] }
+        c[i * n + j] = t } } }
 fn sieve(inout is_out: List[bool]) -> i64 { var count = 0
     for i in 2..is_out.len() { if is_out[i] { continue }
         count += 1

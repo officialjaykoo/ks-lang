@@ -4,8 +4,8 @@
     cap: usize,
 }
 
-unsafe impl[T: Sendable] Sendable for List[T] {}
-unsafe impl[T: Sync] Sync for List[T] {}
+unsafe impl [T: Sendable] Sendable for List[T] {}
+unsafe impl [T: Sync] Sync for List[T] {}
 
 /// The first capacity of a list that grows: 4 elements, and no less than 16 bytes.
 fn __least_cap[T]() -> usize {
@@ -24,7 +24,7 @@ fn __grown[T](ptr: *T, cap: usize) -> (*T, usize) {
     (new, new_cap)
 }
 
-impl[T] List[T] {
+impl [T] List[T] {
     pub fn new() -> List[T] {
         List[T](ptr: Ptr[T].null(), len: 0usize, cap: 0usize)
     }
@@ -212,7 +212,7 @@ impl[T] List[T] {
 }
 
 // The element stays in the list: see `__Lent` in `iter.ks`.
-impl[T] List[T] {
+impl [T] List[T] {
     pub fn get(self, idx: usize) -> Option[__Lent[T]] {
         if idx >= self.len {
             return None
@@ -232,7 +232,7 @@ impl[T] List[T] {
     }
 }
 
-impl[T: Clone] List[T] {
+impl [T: Clone] List[T] {
     pub fn filled(len: usize, val: T) -> List[T] {
         if len == 0usize {
             return List[T](ptr: Ptr[T].null(), len: 0usize, cap: 0usize)
@@ -272,7 +272,7 @@ impl[T: Clone] List[T] {
     }
 }
 
-impl[T] List[T] {
+impl [T] List[T] {
     /// Moves all elements of `other` to the end.
     pub fn extend(inout self, move other: List[T]) {
         // Then the memory that is there already is enough.
@@ -288,7 +288,7 @@ impl[T] List[T] {
     }
 }
 
-impl[T: Eq] List[T] {
+impl [T: Eq] List[T] {
     /// Whether an element is equal to `val`.
     pub fn contains(self, val: T) -> bool { __index_of[T](self.ptr, self.len, val) < self.len }
 
@@ -320,7 +320,7 @@ impl[T: Eq] List[T] {
     }
 }
 
-impl[T: Eq] Slice[T] {
+impl [T: Eq] Slice[T] {
     /// Whether an element is equal to `val`.
     pub fn contains(self, val: T) -> bool { __index_of[T](__slice_raw_ptr[T](self), self.len(), val) < self.len() }
 
@@ -358,7 +358,7 @@ fn __index_of[T: Eq](from: *T, len: usize, val: T) -> usize {
     len
 }
 
-impl[T] Index for List[T] {
+impl [T] Index for List[T] {
     type Idx = usize
     type Output = __Lent[T]
     fn index(self, idx: usize) -> __Lent[T] requires idx < self.len() {
@@ -366,7 +366,7 @@ impl[T] Index for List[T] {
     }
 }
 
-impl[T] Drop for List[T] {
+impl [T] Drop for List[T] {
     fn drop(inout self) {
         if self.cap > 0usize {
             var i: usize = 0usize
@@ -382,7 +382,7 @@ impl[T] Drop for List[T] {
     }
 }
 
-impl[T: Clone] Clone for List[T] {
+impl [T: Clone] Clone for List[T] {
     fn clone(self) -> List[T] {
         var out = List[T].with_capacity(self.len)
         var i: usize = 0usize

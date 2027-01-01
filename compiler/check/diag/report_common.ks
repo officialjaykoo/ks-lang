@@ -54,7 +54,6 @@ pub comptime let IN_REGION: Str = "keep region-allocated values and views inside
 
 pub comptime let FOR_THREADS: Str = "use `move` captures of `Sendable` values for `thread_spawn`, or share via `Mutex[T]`, `RwLock[T]`, or `Atomic*` inside `thread_scope`/`task_group`"
 
-
 pub comptime let OF_CLOSURES: Str = "capture outer variables with `move` for escaping `Box[fn(..)]` closures, or add parameter type annotations"
 
 pub comptime let MARKERS: Array[Str, 2] = ["Sendable", "Sync"]

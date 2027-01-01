@@ -19,13 +19,13 @@ fn add(inout x: Index, k: i64, v: i64) {
     if !x.by.contains_key(k) { let _ = x.by.insert(k, List[i64].new())
         x.order.push(k) }
     match x.by.remove(k) { Some(old) => { var xs = move old
-            xs.push(v)
-            let _ = x.by.insert(k, move xs) }
+        xs.push(v)
+        let _ = x.by.insert(k, move xs) }
         None => {} }
 }
 fn total(x: Index) -> i64 { var n = 0
     for k in x.order { match x.by.get(k) { Some(xs) => { n += xs.len().wrapping_to_i64() * k }
-            None => {} } }
+        None => {} } }
     n }
 fn main() {
     var x = Index(by: Map.new(), order: List.new())

@@ -38,11 +38,11 @@ impl Number for i64 { fn number(self) -> i64 { self } }
 impl Number for u8 { fn number(self) -> i64 { self.to_i64() } }
 impl Number for bool { fn number(self) -> i64 { if self { 1 } else { 0 } } }
 impl Number for String { fn number(self) -> i64 { self.byte_len().wrapping_to_i64() } }
-impl[T: Number] Number for Option[T] { fn number(self) -> i64 { match self { Some(x) => x.number() + 1000, None => 7 } } }
+impl [T: Number] Number for Option[T] { fn number(self) -> i64 { match self { Some(x) => x.number() + 1000, None => 7 } } }
 fn mapped[A, B](move a: A, f: fn(A) -> B) -> B { f(a) }
 fn twice[T: Number](move a: T, move b: T) -> i64 {
     let f = fn(k: i64) -> i64 { a.number() * k + b.number() }
-    let g = fn[move a](k: i64) -> i64 { a.number() - k }
+    let g = fn [move a](k: i64) -> i64 { a.number() - k }
     g(1)
 }
 fn go[T: Number](move a: T, move b: T) {

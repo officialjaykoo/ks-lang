@@ -4,7 +4,7 @@
 fn half_behind_start(xs: Slice[i64], first: usize) -> List[i64] {
     var out = List[i64].filled(xs.len(), 0)
     if first < 1 { return out }
-    vector for(width: 4) i in first..xs.len() { out[checked i] = xs[checked i - 2] }
+    vector for (width: 4) i in first..xs.len() { out[checked i] = xs[checked i - 2] }
     out
 }
 
@@ -12,13 +12,13 @@ fn half_behind_start(xs: Slice[i64], first: usize) -> List[i64] {
 fn half_two_lanes(xs: Slice[i64], n: usize) -> List[i64] {
     var out = List[i64].filled(n, 0)
     if n == 0 || n > xs.len() { return out }
-    vector for(width: 2) i in 0..n { out[checked i] = xs[checked i + 1] }
+    vector for (width: 2) i in 0..n { out[checked i] = xs[checked i + 1] }
     out
 }
 
 // The way out of the main loop says that the rest starts at 5 or behind it, also with a sign.
 fn yes_signed(n: i64) {
-    vector for(width: 4) i in 5..n { var x = 100 / i
+    vector for (width: 4) i in 5..n { var x = 100 / i
         if x > 9 { x = 0 } }
 }
 

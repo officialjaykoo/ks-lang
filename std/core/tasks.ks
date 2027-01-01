@@ -63,7 +63,6 @@
 // 2720 how often in a row it looked for a task and found none
 // 2752  its jobs, 24 bytes each      101056  its scopes
 
-
 @align(64)
 type __TaskLine {
     words: Array[u64, 8],

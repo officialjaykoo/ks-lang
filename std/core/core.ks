@@ -663,7 +663,7 @@ impl Io for BlockingIo {
     Err(E),
 }
 
-impl[T] Option[T] {
+impl [T] Option[T] {
     pub fn is_some(self) -> bool {
         match self {
             Some(_) => true,
@@ -733,7 +733,7 @@ impl[T] Option[T] {
     }
 }
 
-impl[T, E] Result[T, E] {
+impl [T, E] Result[T, E] {
     pub fn is_ok(self) -> bool {
         match self {
             Ok(_) => true,
@@ -803,7 +803,7 @@ impl[T, E] Result[T, E] {
     }
 }
 
-impl[T] Slice[T] {
+impl [T] Slice[T] {
     pub fn len(self) -> usize {
         __slice_len[T](self)
     }
@@ -827,7 +827,7 @@ fn __some_within[T](move value: T, extra: usize, bound: usize) -> Option[T] {
     Some(move value)
 }
 
-impl[T] SliceMut[T] {
+impl [T] SliceMut[T] {
     pub fn len(self) -> usize {
         __slice_mut_len[T](self)
     }
@@ -868,7 +868,7 @@ impl[T] SliceMut[T] {
     }
 }
 
-impl[T: Copy] SliceMut[T] {
+impl [T: Copy] SliceMut[T] {
     /// Copies all of `other` over the elements of this view.
     pub fn copy_from_slice(self, other: Slice[T]) requires other.len() == self.len() {
         __ptr_copy_nonoverlapping[T](__slice_raw_ptr[T](other), __slice_mut_raw_ptr[T](self), __slice_mut_len[T](self))

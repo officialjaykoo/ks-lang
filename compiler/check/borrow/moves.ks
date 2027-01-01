@@ -495,7 +495,6 @@ fn other_parts(a: Accesses, x: Slice[Moved], y: Slice[Moved]) -> u32 {
     found
 }
 
-
 // Two ways meet.
 fn join(inout into: List[Moved], other: Slice[Moved]) {
     for i in 0..into.len() {

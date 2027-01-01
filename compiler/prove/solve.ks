@@ -410,7 +410,7 @@ impl Prover {
 
     fn has_goal(inout self, m: Lists, u: Unit, ins: Ins) -> bool {
         if ((ins.op == Op.Slice || ins.op == Op.Load || ins.op == Op.Store) && ins.flags & mir_types.IS_SURE == 0) || used.divisor(self.l, m, u, ins) != NONE { return true }
-        if ins.op == Op.Check || (ins.op == Op.Call && self.l.requires[checked ins.b.to_usize()] != NONE) { return true }
+        if ins.op == Op.Check || (ins.op == Op.Call && self.l.requires [checked ins.b.to_usize()] != NONE) { return true }
         prove_places.of(m, u, ins, &self.l.places)
         for place in self.l.places { if !self.indices_of(place).is_empty() { return true } }
         false
@@ -449,7 +449,7 @@ impl Prover {
             // The left side is checked before the right side is read.
             if k == 0 && prove_places.is_binary(ins.op) && mir_types.kind_of(ins.b) != mir_types.CONST { self.passed(p, m, u, block, place) }
         }
-        if ins.op == Op.Call && self.l.requires[checked ins.b.to_usize()] != NONE { self.call_goals(p, m, u, p.checked_program.bodies.bodies[checked self.l.requires[checked ins.b.to_usize()].to_usize()], block, at, ins) }
+        if ins.op == Op.Call && self.l.requires [checked ins.b.to_usize()] != NONE { self.call_goals(p, m, u, p.checked_program.bodies.bodies[checked self.l.requires [checked ins.b.to_usize()].to_usize()], block, at, ins) }
     }
 
     // What the called function requires, but for what is checked in front of the call.

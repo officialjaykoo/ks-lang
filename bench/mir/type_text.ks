@@ -293,7 +293,7 @@ impl Reader {
                     self.push_name(item.a, &buf)
                 }
                 self.push_list("", self.heads.pool.list(item), &buf)
-        }
+            }
         }
     }
 

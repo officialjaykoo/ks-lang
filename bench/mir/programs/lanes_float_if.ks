@@ -22,7 +22,7 @@ fn shown(xs: List[f64]) {
 fn go(xs: List[f64], ys: List[f64], inout out: List[f64]) {
     let n = xs.len()
     assert(out.len() == n && ys.len() == n)
-    vector for(width: 8) i in 0..n {
+    vector for (width: 8) i in 0..n {
         var x = xs[i]
         if !(x > 0.0) { x = -x * 0.25 }
         let big = x > 5.0 && x < 20.0

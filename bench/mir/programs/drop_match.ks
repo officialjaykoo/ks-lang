@@ -36,7 +36,7 @@ fn e(n: i64) -> E { if n == 0 { E.One(w(1)) } else if n == 1 { E.Pair(w(2), w(3)
 fn looks(x: E) -> i64 { match x { E.One(a) => a.n, E.Pair(a, b) => a.n + b.n, E.Num(n) => n, E.Nothing => 0 } }
 fn takes(move x: E) -> i64 {
     let r = match x { E.One(a) => { say("one")
-            eat(move a) }
+        eat(move a) }
         E.Pair(a, _) => { say("pair")
             a.n }
         _ => { say("other")

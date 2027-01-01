@@ -32,7 +32,7 @@ fn make(n: i64) -> Result[W, W] { if n > 0 { Ok(w(n)) } else { Err(w(100 - n)) }
 fn line() { put(10) }
 
 type Noisy[T] { x: T, n: i64 }
-impl[T] Drop for Noisy[T] { fn drop(inout self) { put(35)
+impl [T] Drop for Noisy[T] { fn drop(inout self) { put(35)
     show(self.n) } }
 fn go[T](move x: T, n: i64) { let a = Noisy(x: move x, n: n)
     if n == 2 { return }

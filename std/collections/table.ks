@@ -26,7 +26,7 @@ fn __id_too_large() {
     rows: List[T],
 }
 
-impl[I: Id, T] Table[I, T] {
+impl [I: Id, T] Table[I, T] {
     pub fn new() -> Table[I, T] { Table[I, T](rows: List[T].new()) }
 
     pub fn with_capacity(cap: usize) -> Table[I, T] { Table[I, T](rows: List[T].with_capacity(cap)) }
@@ -69,11 +69,11 @@ impl[I: Id, T] Table[I, T] {
     pub fn clear(inout self) { self.rows.clear() }
 }
 
-impl[I: Id, T: Clone] Clone for Table[I, T] {
+impl [I: Id, T: Clone] Clone for Table[I, T] {
     fn clone(self) -> Table[I, T] { Table[I, T](rows: self.rows.clone()) }
 }
 
-impl[I: Id, T: Debug] Debug for Table[I, T] {
+impl [I: Id, T: Debug] Debug for Table[I, T] {
     fn debug(self, inout buf: String) { self.rows.debug(&buf) }
 }
 
@@ -82,7 +82,7 @@ pub type TableIds[I: Id] {
     end: usize,
 }
 
-impl[I: Id] Iter for TableIds[I] {
+impl [I: Id] Iter for TableIds[I] {
     type Item = I
     fn next(inout self) -> Option[I] {
         if self.at >= self.end {

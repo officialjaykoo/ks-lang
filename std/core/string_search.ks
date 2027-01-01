@@ -239,7 +239,7 @@ impl __Text for String {
     fn text(self) -> Str { self.as_str() }
 }
 
-impl[T: __Text] List[T] {
+impl [T: __Text] List[T] {
     /// One text of all, with `sep` between them.
     pub fn joined(self, sep: Str) -> String {
         if self.len == 0usize {
