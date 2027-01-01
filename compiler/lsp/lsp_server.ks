@@ -13,6 +13,7 @@ use lsp.lsp_actions
 use lsp.lsp_analysis
 use lsp.lsp_analysis.OpenFile
 use lsp.lsp_analysis.Snapshot
+use lsp.lsp_complete
 use lsp.lsp_json
 use lsp.lsp_json.JVal
 use lsp.lsp_nav
@@ -270,8 +271,21 @@ fn build_initialize_result(enc: PosEncoding) -> JVal {
     lsp_json.obj_set(&caps, "definitionProvider", JVal.Bool(true))
     lsp_json.obj_set(&caps, "referencesProvider", JVal.Bool(true))
     lsp_json.obj_set(&caps, "renameProvider", JVal.Obj(rename_opts))
+    var comp_triggers = List[JVal].new()
+    comp_triggers.push(JVal.Str(".".to_string()))
+    var comp_opts = List[(String, JVal)].new()
+    lsp_json.obj_set(&comp_opts, "triggerCharacters", JVal.Arr(comp_triggers))
+
+    var sig_triggers = List[JVal].new()
+    sig_triggers.push(JVal.Str("(".to_string()))
+    sig_triggers.push(JVal.Str(",".to_string()))
+    var sig_opts = List[(String, JVal)].new()
+    lsp_json.obj_set(&sig_opts, "triggerCharacters", JVal.Arr(sig_triggers))
+
     lsp_json.obj_set(&caps, "documentSymbolProvider", JVal.Bool(true))
     lsp_json.obj_set(&caps, "workspaceSymbolProvider", JVal.Bool(true))
+    lsp_json.obj_set(&caps, "completionProvider", JVal.Obj(comp_opts))
+    lsp_json.obj_set(&caps, "signatureHelpProvider", JVal.Obj(sig_opts))
 
     var info = List[(String, JVal)].new()
     let ver = commands.VERSION
@@ -803,6 +817,32 @@ pub fn run[S: System + Sync](os: S, io: BlockingIo, args: List[String]) -> Resul
                                     match last_snap {
                                         Some(snap) => send_result(os, id, lsp_symbols.workspace_symbols(snap, query.as_str(), enc, open_files)),
                                         None => send_result(os, id, JVal.Arr(List.new())),
+                                    }
+                                    continue
+                                }
+                                if method.as_str() == "textDocument/completion" || method.as_str() == "textDocument/signatureHelp" {
+                                    let uri = match params.get("textDocument") {
+                                        Some(td) => td.get_str("uri").unwrap_or(String.new()),
+                                        None => String.new(),
+                                    }
+                                    if uri.is_empty() {
+                                        send_result(os, id, JVal.Null)
+                                        continue
+                                    }
+                                    let path = lsp_uri.uri_to_path(uri.as_str())
+                                    let key = lsp_uri.canonical_key(path.as_str())
+                                    let text = match open_files.get(key) {
+                                        Some(of) => of.text.clone(),
+                                        None => io.read_file(path.as_str()).unwrap_or(String.new()),
+                                    }
+                                    let pos_obj = params.get("position").unwrap_or(JVal.Null)
+                                    let line = pos_obj.get_i64("line").unwrap_or(0).max(0).wrapping_to_u32()
+                                    let col = pos_obj.get_i64("character").unwrap_or(0).max(0).wrapping_to_u32()
+                                    let off = lsp_pos.pos_to_offset(text.as_str(), line, col, enc)
+                                    if method.as_str() == "textDocument/completion" {
+                                        send_result(os, id, lsp_complete.completion(os, io, path.as_str(), uri.as_str(), text.as_str(), off, open_files, own, std_cache_dir.as_str()))
+                                    } else {
+                                        send_result(os, id, lsp_complete.signature_help(os, io, path.as_str(), uri.as_str(), text.as_str(), off, open_files, own, std_cache_dir.as_str()))
                                     }
                                     continue
                                 }

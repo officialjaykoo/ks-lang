@@ -292,6 +292,10 @@ impl Checker {
 
     pub fn name(inout self, inout h: Heads, s: Sources, f: File, id: u32, node: tree.Node, want: u32) -> Result[u32, Fail] {
         let name = node.a
+        if h.code.probe_name != names.NO_NAME && name == h.code.probe_name {
+            self.record_scope_probe(&h)
+            return Err(Fail.Reported)
+        }
         match self.use_local(name) {
             Some(id) => return self.local_place(h, id, node),
             None => {}

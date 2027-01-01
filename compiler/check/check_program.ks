@@ -48,6 +48,13 @@ pub fn check_program(s: Sources, all: Names) -> Checked {
     run(move h, s, all, None)
 }
 
+// Check a program with an LSP probe identifier recorded on first encounter.
+pub fn check_program_probe(s: Sources, all: Names, probe_name: u32) -> Checked {
+    var h = Heads.new(decls.enter(s.std, s.program))
+    h.code.probe_name = probe_name
+    run(move h, s, all, None)
+}
+
 // What the check before is still good for.
 type Before {
     checked: Checked,

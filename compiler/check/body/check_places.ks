@@ -417,6 +417,10 @@ impl Checker {
 
     // `x.name`, where `x` can also be a module or an `enum`.
     pub fn member(inout self, inout h: Heads, s: Sources, f: File, id: u32, node: tree.Node, want: u32) -> Result[u32, Fail] {
+        if h.code.probe_name != names.NO_NAME && node.b == h.code.probe_name {
+            self.record_member_probe(&h, s, f, node)
+            return Err(Fail.Reported)
+        }
         let base = self.node(f, node.a)
         let at = self.place()
         if base.kind == NodeKind.Name && self.names_module(h, base.a) {

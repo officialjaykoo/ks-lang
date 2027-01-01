@@ -49,6 +49,7 @@ use check.diag.mistakes
 use check.diag.mistakes.BodyError
 use check.diag.mistakes.Wrong
 use check.body.check_places
+use check.body.probe.ProbeResult
 use check.body.raw
 use check.body.requires
 use check.borrow.loan_calls
@@ -178,6 +179,9 @@ pub type Bodies {
     pub stands: List[(u32, u32)],
     // How many instances and bodies there were before `hidden.add`.
     pub own: Option[(usize, usize)],
+    // Optional LSP probe identifier and captured result (NO_NAME during normal compiles).
+    pub probe_name: u32,
+    pub probe: ProbeResult,
 }
 
 impl Bodies {
@@ -194,6 +198,7 @@ impl Bodies {
             errors: List.new(), states: Table.from_list(List[BodyState].filled(count, BodyState.Unchecked)), numbers: Table.from_list(List[u32].filled(count, NONE)), bodies: List.new(),
             about: Set.new(), missing: List.new(), wanted: List.new(), instances: Instances.new(), marked: List.new(),
             chosen: Map.new(), are_chosen: Set.new(), sites_of: NO_ROW, sites: List.new(), stands: List.new(), own: None,
+            probe_name: names.NO_NAME, probe: ProbeResult.empty(),
         )
     }
 }
@@ -273,7 +278,7 @@ pub type Checker {
     pub moves: Moves,
     pub loans: Loans,
     // The local that each name means now, plus 1.
-    locals: List[u32],
+    pub locals: List[u32],
     hidden: List[Hidden],
     // Of each name: whether it starts with `_`.
     pub private: List[bool],

@@ -274,3 +274,26 @@ pub fn analyze[S: System + Sync](os: S, io: BlockingIo, target_path: Str, open_f
 
     Snapshot(s: s, all: all, checked: Some(p.checked_program), errors: errors, hints: found_hints, root_file: root_file, std_cache_dir: std_cache_dir.to_string(), workspace_files: ws_files)
 }
+
+// Run a fast probed check (no MIR/proofs) with `probe_ident` interned for completion or signature help.
+pub fn analyze_probe[S: System + Sync](os: S, io: BlockingIo, target_path: Str, open_files: Map[String, OpenFile], own: OwnFiles, std_cache_dir: Str, probe_ident: Str) -> Snapshot {
+    let (root_file, others, pkgs) = resolve_root(os, io, target_path)
+    var all = Names.new()
+    let probe_name = all.intern(probe_ident.as_bytes(), 0).0
+    let std = std_files.parsed(own.std(), os.kind().platform().system, &all, fn(name: Str) -> String => own.find(f"std/{name}".to_string().as_str()).unwrap())
+    var changed = build_changed_map(root_file.as_str(), others, open_files)
+    if !changed.contains_key(root_file) {
+        match io.read_file(root_file.as_str()) {
+            Ok(text) => { let _ = changed.insert(root_file.clone(), move text) }
+            Err(_) => {
+                let empty_prog = loader.Program(modules: List.new(), packages: List.new(), errors: List.new())
+                return Snapshot(s: Sources(std: std, program: empty_prog), all: all, checked: None, errors: List.new(), hints: List.new(), root_file: root_file, std_cache_dir: std_cache_dir.to_string(), workspace_files: List.new())
+            }
+        }
+    }
+    var before = loader.Program(modules: List.new(), packages: List.new(), errors: List.new())
+    let program = loader.load_with(io, root_file.as_str(), pkgs, others, changed, &before, &all).0
+    let s = Sources(std: std, program: program)
+    let checked_program = check_program.check_program_probe(s, all, probe_name)
+    Snapshot(s: s, all: all, checked: Some(checked_program), errors: List.new(), hints: List.new(), root_file: root_file, std_cache_dir: std_cache_dir.to_string(), workspace_files: List.new())
+}
