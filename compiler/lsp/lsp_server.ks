@@ -18,6 +18,7 @@ use lsp.lsp_json.JVal
 use lsp.lsp_nav
 use lsp.lsp_pos
 use lsp.lsp_pos.PosEncoding
+use lsp.lsp_symbols
 use lsp.lsp_uri
 use std.sync.Mutex
 use std.sync.Receiver
@@ -269,6 +270,8 @@ fn build_initialize_result(enc: PosEncoding) -> JVal {
     lsp_json.obj_set(&caps, "definitionProvider", JVal.Bool(true))
     lsp_json.obj_set(&caps, "referencesProvider", JVal.Bool(true))
     lsp_json.obj_set(&caps, "renameProvider", JVal.Obj(rename_opts))
+    lsp_json.obj_set(&caps, "documentSymbolProvider", JVal.Bool(true))
+    lsp_json.obj_set(&caps, "workspaceSymbolProvider", JVal.Bool(true))
 
     var info = List[(String, JVal)].new()
     let ver = commands.VERSION
@@ -765,6 +768,41 @@ pub fn run[S: System + Sync](os: S, io: BlockingIo, args: List[String]) -> Resul
                                             }
                                         }
                                         None => send_result(os, id, JVal.Null),
+                                    }
+                                    continue
+                                }
+                                if method.as_str() == "textDocument/documentSymbol" {
+                                    let uri = match params.get("textDocument") {
+                                        Some(td) => td.get_str("uri").unwrap_or(String.new()),
+                                        None => String.new(),
+                                    }
+                                    if uri.is_empty() {
+                                        send_result(os, id, JVal.Arr(List.new()))
+                                        continue
+                                    }
+                                    let path = lsp_uri.uri_to_path(uri.as_str())
+                                    let need_reanalyze = match last_snap {
+                                        Some(s) => lsp_nav.find_module_index(s, path.as_str()).is_none(),
+                                        None => true,
+                                    }
+                                    if need_reanalyze {
+                                        let fresh = lsp_analysis.analyze(os, io, path.as_str(), open_files, own, std_cache_dir.as_str())
+                                        last_snap = Some(fresh)
+                                    }
+                                    match last_snap {
+                                        Some(snap) => match lsp_nav.find_module_index(snap, path.as_str()) {
+                                            Some(mod_idx) => send_result(os, id, lsp_symbols.document_symbols(snap, mod_idx, enc)),
+                                            None => send_result(os, id, JVal.Arr(List.new())),
+                                        },
+                                        None => send_result(os, id, JVal.Arr(List.new())),
+                                    }
+                                    continue
+                                }
+                                if method.as_str() == "workspace/symbol" {
+                                    let query = params.get_str("query").unwrap_or(String.new())
+                                    match last_snap {
+                                        Some(snap) => send_result(os, id, lsp_symbols.workspace_symbols(snap, query.as_str(), enc, open_files)),
+                                        None => send_result(os, id, JVal.Arr(List.new())),
                                     }
                                     continue
                                 }
