@@ -1280,3 +1280,48 @@ int main(void) {{
     assert!(!bad_out.status.success(), "expected String in @export to be refused");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn check_memory_catches_ks_and_c_bugs() {
+    let dir = std::env::temp_dir().join(format!("ks_check_mem_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let ksc = env!("CARGO_BIN_EXE_ksc");
+
+    // Clean program passes with --check-memory.
+    let ok_ks = dir.join("ok.ks");
+    std::fs::write(&ok_ks, "fn main() {\n    var xs = List[i64].new()\n    for i in 0..64 { xs.push(i) }\n    assert(xs.len() == 64)\n}\n").unwrap();
+    let ok = Command::new(ksc).args(["run", "--check-memory", ok_ks.to_str().unwrap()]).output().unwrap();
+    assert!(ok.status.success(), "clean --check-memory failed: {}", String::from_utf8_lossy(&ok.stderr));
+
+    // KS unsafe: UAF, double free, write past end.
+    let ks_cases = [
+        ("ks_uaf", "extern \"C\" fn malloc(n: usize) -> *u8\nextern \"C\" fn free(p: *u8)\nfn main() { unsafe { let p = malloc(32usize)\n p.write(1u8)\n free(p)\n p.write(2u8) } }\n"),
+        ("ks_df", "extern \"C\" fn malloc(n: usize) -> *u8\nextern \"C\" fn free(p: *u8)\nfn main() { unsafe { let p = malloc(32usize)\n free(p)\n free(p) } }\n"),
+        ("ks_oob", "fn main() { let xs = List[u8].filled(16, 0u8)\n unsafe { xs.as_ptr().offset(16).write(99u8) } }\n"),
+    ];
+    for (tag, src) in ks_cases {
+        let p = dir.join(format!("{tag}.ks"));
+        std::fs::write(&p, src).unwrap();
+        let out = Command::new(ksc).args(["run", "--check-memory", p.to_str().unwrap()]).output().unwrap();
+        assert!(!out.status.success(), "{tag}: expected --check-memory to catch bug");
+    }
+
+    // C [c] package: UAF, double free, write past end.
+    let c_cases = [
+        ("c_uaf", "#include <stdlib.h>\nvoid c_bug(void) { volatile char *p = (volatile char *)malloc(32); p[0] = 1; free((void *)p); p[0] = 2; }\n"),
+        ("c_df", "#include <stdlib.h>\nvoid c_bug(void) { void *p = malloc(32); free(p); free(p); }\n"),
+        ("c_oob", "#include <stdlib.h>\nvoid c_bug(void) { volatile char *p = (volatile char *)malloc(16); p[16] = 99; free((void *)p); }\n"),
+    ];
+    for (tag, c_src) in c_cases {
+        let pkg = dir.join(tag);
+        std::fs::create_dir_all(pkg.join("src")).unwrap();
+        std::fs::create_dir_all(pkg.join("c")).unwrap();
+        std::fs::write(pkg.join("ks.toml"), "[package]\nname = \"app\"\n\n[c]\nsources = [\"c/bug.c\"]\n").unwrap();
+        std::fs::write(pkg.join("c/bug.c"), c_src).unwrap();
+        std::fs::write(pkg.join("src/main.ks"), "extern \"C\" fn c_bug()\nfn main() { unsafe { c_bug() } }\n").unwrap();
+        let out = Command::new(ksc).args(["run", "--check-memory"]).current_dir(&pkg).output().unwrap();
+        assert!(!out.status.success(), "{tag}: expected --check-memory to catch C bug");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
