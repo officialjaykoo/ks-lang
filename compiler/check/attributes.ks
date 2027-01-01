@@ -218,18 +218,23 @@ pub fn first_mistake(file: File, part: Part) -> Option[Mistake] {
     let kind = file.tree.node(part, root.a).kind
     for a in 0..file.tree.number(part, root.b + 1) {
         let id = file.tree.number(part, root.b + 2 + a)
-        let found = check(file, part, id, kind == NodeKind.Type, kind == NodeKind.Fn)
+        let found = check(file, part, id, kind)
         if found.is_some() { return found }
     }
     None
 }
 
-fn check(file: File, part: Part, id: u32, is_type: bool, is_fn: bool) -> Option[Mistake] {
+fn check(file: File, part: Part, id: u32, kind: NodeKind) -> Option[Mistake] {
+    let is_type = kind == NodeKind.Type
+    let is_fn = kind == NodeKind.Fn
     let attr = file.tree.node(part, id)
     let count = file.tree.number(part, attr.b)
-    // Those that have no arguments: on a type, and on a function.
-    if attr.a == names.C || attr.a == names.SOA || attr.a == names.UNION {
-        let at = if attr.a == names.C { C_TYPE } else if attr.a == names.SOA { SOA_TYPE } else { UNION_TYPE }
+    // Those that have no arguments: on a type (or `@c` on `comptime let`), and on a function.
+    if attr.a == names.C {
+        return if !(is_type || kind == NodeKind.ComptimeLet) { mistake(id, C_TYPE, 0) } else if count > 0 { mistake(id, C_TYPE + 1, 0) } else { None }
+    }
+    if attr.a == names.SOA || attr.a == names.UNION {
+        let at = if attr.a == names.SOA { SOA_TYPE } else { UNION_TYPE }
         return if !is_type { mistake(id, at, 0) } else if count > 0 { mistake(id, at + 1, 0) } else { None }
     }
     if attr.a == names.COLD || attr.a == names.TEST || attr.a == names.FAST_MATH {
@@ -249,6 +254,9 @@ fn check(file: File, part: Part, id: u32, is_type: bool, is_fn: bool) -> Option[
         return if is_one_text(file, part, attr) { None } else { mistake(id, EXPORT_FN + 1, 0) }
     }
     if attr.a == names.LINK { return if is_one_text(file, part, attr) { None } else { mistake(id, LINK_NAME, 0) } }
+    if attr.a == names.NAME && (kind == NodeKind.ExternFn || kind == NodeKind.ExternLet) {
+        return if is_one_text(file, part, attr) { None } else { mistake(id, EXPORT_FN + 1, 0) }
+    }
     if attr.a == names.REFERENCE { return if is_fn { check_reference(file, part, id) } else { mistake(id, REFERENCE_FN, 0) } }
     if attr.a == names.REFERENCE_CASE { return if is_fn { None } else { mistake(id, CASE_FN, 0) } }
     if attr.a == names.MULTIVERSION { return if is_fn { check_versions(file, part, id) } else { mistake(id, VERSIONS_FN, 0) } }

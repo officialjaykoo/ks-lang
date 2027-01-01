@@ -109,18 +109,22 @@ impl Writer {
         self.store_result(w, ty, value, at)
     }
 
-    // The name of a function of C, which the module declares then. LLVM only knows what it does if its types are right.
-    pub fn declare_extern(inout self, w: Whole, item: u32) -> u32 {
+    // The C symbol name of an `extern "C"` declaration (`@name("...")` if present, else its KS name).
+    pub fn declare_extern(inout self, w: Whole, item: u32) -> String {
         let row = w.item(item).row()
-        let name = w.p.checked_program.heads.decls.rows[checked row].name
+        let sym = if w.p.checked_program.heads.has_attribute(w.s, row, names.NAME) {
+            w.name_in(row, names.NAME)
+        } else {
+            w.all.name(w.p.checked_program.heads.decls.rows[checked row].name).to_string()
+        }
         let spot = w.p.checked_program.heads.spot(w.s, row)
         let is_var = w.s.file(spot.which).tree.number(spot.part, spot.decl.b) & 0x4000_0000 != 0
         let sig = w.p.checked_program.heads.of(row)
         let (ret_str, param_str) = self.c_sig_strings(w, sig, is_var)
         // LLVM still knows what they do then.
-        let from = if w.options.system.platform().imported.contains(f" {w.all.name(name)} ".to_string().as_str()) { " dllimport" } else { "" }
-        self.text.declare(f"declare{from}{ret_str} @{w.all.name(name)}({param_str})".to_string().as_str())
-        name
+        let from = if w.options.system.platform().imported.contains(f" {sym} ".to_string().as_str()) { " dllimport" } else { "" }
+        self.text.declare(f"declare{from}{ret_str} @{sym}({param_str})".to_string().as_str())
+        sym
     }
 
     // Formats C ABI return type (with leading space and optional signext/zeroext) and parameter type list.
@@ -165,12 +169,12 @@ impl Writer {
     }
 
     fn call_extern(inout self, w: Whole, ins: Ins, item: u32) {
-        let name = self.declare_extern(w, item)
+        let sym = self.declare_extern(w, item)
         let row = w.item(item).row()
         let spot = w.p.checked_program.heads.spot(w.s, row)
         let is_var = w.s.file(spot.which).tree.number(spot.part, spot.decl.b) & 0x4000_0000 != 0
         let sig = w.p.checked_program.heads.of(row)
-        self.call_c_impl(w, ins, f"@{w.all.name(name)}".to_string().as_str(), sig, is_var)
+        self.call_c_impl(w, ins, f"@{sym}".to_string().as_str(), sig, is_var)
     }
 
     fn call_c_impl(inout self, w: Whole, ins: Ins, callee: Str, sig: Slice[u32], is_var: bool) {

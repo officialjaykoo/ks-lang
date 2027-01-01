@@ -1,5 +1,7 @@
 // Operands, constants and the instructions that compute one value.
 
+use base.ids.RowId
+use base.names
 use check.types
 use check.types.Item
 use check.types.Kind
@@ -156,7 +158,13 @@ impl Writer {
             }
             words.write_format(f", {part.word}")
             if part.value.kind == ValueKind.Extern {
-                values.write_format(f", ptr @{w.all.name(part.value.low.wrapping_to_u32())}")
+                let row = RowId(n: part.value.low.wrapping_to_u32())
+                let sym = if w.p.checked_program.heads.has_attribute(w.s, row, names.NAME) {
+                    w.name_in(row, names.NAME)
+                } else {
+                    w.all.name(w.p.checked_program.heads.decls.rows[checked row].name).to_string()
+                }
+                values.write_format(f", ptr @{sym}")
             } else { values.write_format(f", {part.word} {part.value}") }
             end = part.at + size_of(part)
         }
@@ -186,8 +194,9 @@ impl Writer {
             Some(value) => to.push(Part(at: at, word: word, value: value)),
             None => {
                 // A function of C.
-                let name = self.declare_extern(w, w.lists(self.unit).function(self.u, of.low.wrapping_to_u32()))
-                to.push(Part(at: at, word: PTR, value: text.value(ValueKind.Extern, name)))
+                let fn_item = w.lists(self.unit).function(self.u, of.low.wrapping_to_u32())
+                let _ = self.declare_extern(w, fn_item)
+                to.push(Part(at: at, word: PTR, value: text.value(ValueKind.Extern, w.item(fn_item).row().n)))
             }
         }
     }

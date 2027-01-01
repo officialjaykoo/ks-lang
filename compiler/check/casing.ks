@@ -286,7 +286,7 @@ impl Walk {
             NodeKind.Enum => self.open(all, at, decl, Style.Pascal, What.Enum, is_pub, is_shown),
             NodeKind.Trait => self.open(all, at, decl, Style.Pascal, What.Trait, is_pub, false),
             NodeKind.AssocType => { if above.kind == NodeKind.Trait { self.open(all, at, decl, Style.Pascal, What.Type, true, false) } }
-            NodeKind.ComptimeLet => self.open(all, at, decl, Style.Upper, What.Constant, is_pub, false),
+            NodeKind.ComptimeLet => self.open(all, at, decl, if is_c { Style.Any } else { Style.Upper }, What.Constant, is_pub, false),
             _ => {}
         }
     }

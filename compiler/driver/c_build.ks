@@ -455,7 +455,11 @@ fn check_extern_abi(w: Whole, db: CAbiDb) -> Result[(), String] {
         if of.kind != NodeKind.ExternFn { continue }
         let module = w.p.checked_program.heads.decls.module(of)
         if module == STD { continue }
-        let name = w.all.name(of.name).to_string()
+        let name = if w.p.checked_program.heads.has_attribute(w.s, row, names.NAME) {
+            w.name_in(row, names.NAME)
+        } else {
+            w.all.name(of.name).to_string()
+        }
         let cfn = match db.fns.get(name) {
             Some(found) => found.clone(),
             None => continue,

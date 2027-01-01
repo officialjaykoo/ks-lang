@@ -1,10 +1,12 @@
 // `ksc bind FILE.h [-o x.ks] [-I dir] [-D def]`
-// Generates a KS binding file from a C header using the embedded Clang AST/macro inspector,
-// and verifies the size, alignment, and field offsets of every emitted `@c` struct and union
-// against Clang's layout using KS's own layout engine.
+// Generates a KS binding file from a C header (and its local/`-I` headers, excluding system headers)
+// using the embedded Clang AST/macro inspector, verifies all emitted `@c` struct/union layouts
+// with KS's own layout engine, demotes incompatible structs to opaque types, and prunes any item
+// that fails `ksc check` so binding never fails as a whole.
 
 use base.names
 use base.names.Names
+use check.casing
 use check.heads.Sources
 use check.program
 use check.types.Kind
@@ -30,7 +32,7 @@ type BindRecord {
     is_union: bool,
     size: u32,
     align: u32,
-    has_bitfield: bool,
+    has_special: bool,
     doc: String,
     fields: List[BindField],
 }
@@ -86,8 +88,19 @@ type BindSkip {
     reason: String,
 }
 
+@derive(Clone)
+type EmittedItem {
+    start: usize,
+    end: usize,
+    kind: String,
+    name: String,
+}
+
 type TypeEnv {
+    // All declared record names (complete + opaque) usable behind pointers.
     records: Set[String],
+    // Records that are opaque (cannot be passed/returned by value or embedded by value).
+    opaques: Set[String],
     uses_clong: bool,
     uses_culong: bool,
     uses_cchar: bool,
@@ -100,6 +113,8 @@ fn escape_ks_str(s: Str) -> String {
     }
     out
 }
+
+fn is_power_of_two(n: u32) -> bool { n > 0 && (n & (n - 1)) == 0 }
 
 // Picks a KS integer type that safely holds `val` (matching `hint_c_ty` when it fits).
 fn pick_int_type(hint_c_ty: Str, val: Str) -> Str {
@@ -133,20 +148,36 @@ fn pick_int_type(hint_c_ty: Str, val: Str) -> Str {
     }
 }
 
+// Checks against the compiler's own lexer keyword table (`names.LAST_RESERVED`) so nothing is ever missed (e.g. `mod`, `type`, `in`).
 fn is_ks_keyword(name: Str) -> bool {
-    let kws = [
-        "fn", "let", "var", "type", "enum", "trait", "impl", "use", "pub", "move", "inout",
-        "self", "Self", "if", "else", "match", "for", "while", "loop", "in", "break", "continue",
-        "return", "unsafe", "extern", "comptime", "as", "is", "true", "false", "defer", "par",
-        "checked", "requires", "where", "const", "ref", "mut", "async", "await", "yield", "dyn",
-        "task_group", "spawn", "try",
+    if name.is_empty() { return true }
+    if name == "Self" || name == "self" { return true }
+    var all = Names.new()
+    let (id, _) = all.intern(name.as_bytes(), 0)
+    id <= names.LAST_RESERVED
+}
+
+// Also avoid shadowing built-in KS prelude types (`Option`, `List`, `Array`, `Ptr`, `Str`, `String`, `Result`, etc.).
+fn is_reserved_type_name(name: Str) -> bool {
+    if is_ks_keyword(name) { return true }
+    let prelude = [
+        "i8", "i16", "i32", "i64", "i128", "isize",
+        "u8", "u16", "u32", "u64", "u128", "usize",
+        "f32", "f64", "bool", "char", "Str", "String", "Bytes",
+        "Option", "Result", "List", "Array", "Slice", "SliceMut", "Ptr", "Box", "Map", "Set",
+        "CLong", "CULong", "CChar",
     ]
-    kws[..].contains(name)
+    prelude[..].contains(name)
 }
 
 fn safe_ident(name: Str) -> String {
     if name.is_empty() { return "_arg".to_string() }
     if is_ks_keyword(name) { f"{name}_".to_string() } else { name.to_string() }
+}
+
+fn safe_type_ident(name: Str) -> String {
+    if name.is_empty() { return "_anon".to_string() }
+    if is_reserved_type_name(name) { f"{name}_".to_string() } else { name.to_string() }
 }
 
 fn emit_doc(doc: Str, inout out: String) {
@@ -183,7 +214,7 @@ fn split_top_level(s: Str) -> List[String] {
 }
 
 // Converts a `cc-inspect` type descriptor to KS type syntax.
-// Returns `Err(reason)` if the type cannot be translated (e.g. `va_list`, `long double`).
+// Returns `Err(reason)` if the type cannot be translated (e.g. `va_list`, `long double`, opaque by value).
 fn map_type(desc: Str, is_return: bool, ret_nonnull: bool, inout env: TypeEnv) -> Result[String, String] {
     if desc.starts_with("unsupported:") {
         return Err(desc[checked 12..].to_string())
@@ -206,7 +237,6 @@ fn map_type(desc: Str, is_return: bool, ret_nonnull: bool, inout env: TypeEnv) -
         return Ok("CULong".to_string())
     }
     if desc.starts_with("enum:") {
-        // `enum:<name>:<int_ty>`
         let rest = desc[checked 5..]
         match rest.split_once(":") {
             Some((_, int_ty)) => return map_type(int_ty, false, false, &env),
@@ -218,21 +248,23 @@ fn map_type(desc: Str, is_return: bool, ret_nonnull: bool, inout env: TypeEnv) -
             Some((_, n)) => n.to_string(),
             None => return Err(f"anonymous record `{desc}`".to_string()),
         }
-        if env.records.contains(name) { return Ok(safe_ident(name.as_str())) }
+        if env.opaques.contains(name) {
+            return Err(f"opaque type `{name}` used by value".to_string())
+        }
+        if env.records.contains(name) { return Ok(safe_type_ident(name.as_str())) }
         return Err(f"by-value external type `{name}`".to_string())
     }
     if desc.starts_with("arr:") || desc.starts_with("array:") {
-        // `arr:<count>:<elem>`
         let rest = if desc.starts_with("arr:") { desc[checked 4..] } else { desc[checked 6..] }
         let (cnt, elem_desc) = match rest.split_once(":") {
             Some(p) => p,
             None => return Err(f"malformed array `{desc}`".to_string()),
         }
+        if cnt == "0" { return Err("zero-length array".to_string()) }
         let elem = map_type(elem_desc, false, false, &env)?
         return Ok(f"Array[{elem}, {cnt}]".to_string())
     }
     if desc.starts_with("fn:") || desc.starts_with("fnptr:") {
-        // `fn:<0|1>:<ret>(<p0>,<p1>,...)`
         var rest = if desc.starts_with("fn:") { desc[checked 3..] } else { desc[checked 6..] }
         if desc.starts_with("fn:") {
             let (is_var, after_var) = match rest.split_once(":") {
@@ -242,7 +274,6 @@ fn map_type(desc: Str, is_return: bool, ret_nonnull: bool, inout env: TypeEnv) -
             if is_var == "1" { return Err("variadic function pointer".to_string()) }
             rest = after_var
         }
-        // Find the `(` matching the final `)` (return type itself may be a `fn:0:...(...)`).
         let bs = rest.as_bytes()
         if bs.is_empty() || bs[checked bs.len() - 1] != 41 {
             return Err(f"malformed function pointer `{desc}`".to_string())
@@ -291,7 +322,7 @@ fn map_type(desc: Str, is_return: bool, ret_nonnull: bool, inout env: TypeEnv) -
                 Some((_, n)) => n.to_string(),
                 None => "u8".to_string(),
             }
-            if env.records.contains(name) { safe_ident(name.as_str()) } else { "u8".to_string() }
+            if env.records.contains(name) { safe_type_ident(name.as_str()) } else { "u8".to_string() }
         } else {
             match map_type(inner, false, false, &env) {
                 Ok(t) => t,
@@ -305,30 +336,386 @@ fn map_type(desc: Str, is_return: bool, ret_nonnull: bool, inout env: TypeEnv) -
     Err(f"unsupported type `{desc}`".to_string())
 }
 
-// Verifies the size, alignment, and field offsets of every emitted `@c` struct/union
-// using KS's own type checker and `Layouts` engine.
-fn verify_layouts[S: System + Sync](os: S, io: BlockingIo, ks_text: Str, records: List[BindRecord], emitted: Set[String]) -> Result[(), String] {
-    if emitted.is_empty() { return Ok(()) }
-    let own = OwnFiles.with_std(os, io)?
+type RenderResult {
+    text: String,
+    emitted_records: Set[String],
+    items: List[EmittedItem],
+    skips: List[BindSkip],
+}
+
+fn render_bindings(
+    header: Str,
+    opaques: List[BindOpaque],
+    records: List[BindRecord],
+    enums: List[BindEnum],
+    fns: List[BindFn],
+    globals: List[BindGlobal],
+    macro_ints: List[(String, String, String)],
+    macro_floats: List[(String, String, String)],
+    macro_ptrs: List[(String, String, String)],
+    macro_strs: List[(String, String)],
+    base_skips: List[BindSkip],
+    forced_opaque: Set[String],
+    dropped_items: Set[String],
+    extra_skips: List[BindSkip],
+) -> RenderResult {
+    var skips = base_skips.clone()
+    for s in extra_skips { skips.push(s.clone()) }
+
+    // Determine which records are complete vs opaque. Every struct that cannot be translated
+    // becomes an opaque type so pointers `*T` stay typed instead of becoming `*u8` or unknown.
+    var env = TypeEnv(records: Set.new(), opaques: Set.new(), uses_clong: false, uses_culong: false, uses_cchar: false)
+    var complete_names = Set[String].new()
+    var rec_opaque_reasons = Map[String, String].new()
+    for rec in records {
+        let _ = env.records.insert(rec.name.clone())
+        if rec.has_special || forced_opaque.contains(rec.name) {
+            let _ = env.opaques.insert(rec.name.clone())
+            if rec.has_special && !forced_opaque.contains(rec.name) {
+                let _ = rec_opaque_reasons.insert(rec.name.clone(), "bit fields, packed layout, or flexible array member (emitted as opaque)".to_string())
+            }
+        } else {
+            let _ = complete_names.insert(rec.name.clone())
+        }
+    }
+    for op in opaques {
+        let _ = env.records.insert(op.name.clone())
+        if !complete_names.contains(op.name) {
+            let _ = env.opaques.insert(op.name.clone())
+        }
+    }
+    // Fixed-point check: if a complete struct embeds an opaque/unsupported field by value, demote it to opaque too.
+    var changed_opaque = true
+    while changed_opaque {
+        changed_opaque = false
+        for rec in records {
+            if env.opaques.contains(rec.name) { continue }
+            for f in rec.fields {
+                match map_type(f.ty.as_str(), false, false, &env) {
+                    Ok(_) => {}
+                    Err(why) => {
+                        let _ = env.opaques.insert(rec.name.clone())
+                        let _ = complete_names.remove(rec.name)
+                        let _ = rec_opaque_reasons.insert(rec.name.clone(), f"field `{f.name}`: {why} (emitted as opaque)".to_string())
+                        changed_opaque = true
+                        break
+                    }
+                }
+            }
+        }
+    }
+    env.uses_clong = false
+    env.uses_culong = false
+    env.uses_cchar = false
+
+    // Reserve header prefix space; we'll build `body` and then prepend imports so item offsets stay exact.
+    var body = String.new()
+    var items = List[EmittedItem].new()
+    var emitted_records = Set[String].new()
+    var emitted_type_names = Set[String].new()
+    var seen_consts = Set[String].new()
+
+    // 1. Opaque types (excluding any that have a complete definition).
+    for op in opaques {
+        if complete_names.contains(op.name) { continue }
+        let oname = safe_type_ident(op.name.as_str())
+        if emitted_type_names.contains(oname) { continue }
+        let _ = emitted_type_names.insert(oname.clone())
+        let start = body.byte_len()
+        emit_doc(op.doc.as_str(), &body)
+        body.write_format(f"@c\npub type {oname} {{\n    _private: u8,\n}}\n\n")
+        items.push(EmittedItem(start: start, end: body.byte_len(), kind: "opaque".to_string(), name: op.name.clone()))
+    }
+
+    // 2. Complete `@c` structs/unions, and demoted opaque types.
+    for rec in records {
+        let rname = safe_type_ident(rec.name.as_str())
+        if emitted_type_names.contains(rname) { continue }
+        let _ = emitted_type_names.insert(rname.clone())
+        if env.opaques.contains(rec.name) {
+            match rec_opaque_reasons.get(rec.name) {
+                Some(why) => skips.push(BindSkip(line: "0".to_string(), kind: "opaque".to_string(), name: rec.name.clone(), reason: why.clone())),
+                None => {}
+            }
+            let start = body.byte_len()
+            emit_doc(rec.doc.as_str(), &body)
+            body.write_format(f"@c\npub type {rname} {{\n    _private: u8,\n}}\n\n")
+            items.push(EmittedItem(start: start, end: body.byte_len(), kind: "opaque".to_string(), name: rec.name.clone()))
+            continue
+        }
+        var rec_text = String.new()
+        var field_names = Set[String].new()
+        for (fi, f) in rec.fields.iter().enumerate() {
+            let kt = map_type(f.ty.as_str(), false, false, &env).unwrap_or("u8".to_string())
+            var fname = safe_ident(f.name.as_str())
+            if field_names.contains(fname) { fname = f"{fname}_{fi}".to_string() }
+            let _ = field_names.insert(fname.clone())
+            rec_text.write_format(f"    pub {fname}: {kt},\n")
+        }
+        let _ = emitted_records.insert(rec.name.clone())
+        let start = body.byte_len()
+        emit_doc(rec.doc.as_str(), &body)
+        body.push_str("@c\n")
+        if rec.is_union { body.push_str("@union\n") }
+        if rec.align > 8 && rec.align <= 4096 && is_power_of_two(rec.align) {
+            body.write_format(f"@align({rec.align})\n")
+        }
+        body.write_format(f"pub type {rname} {{\n")
+        if rec.fields.is_empty() {
+            body.push_str("    _empty: u8,\n")
+        } else {
+            body.push_str(rec_text.as_str())
+        }
+        body.push_str("}\n\n")
+        items.push(EmittedItem(start: start, end: body.byte_len(), kind: "struct".to_string(), name: rec.name.clone()))
+    }
+
+    // 3. Enums as `@c` constants.
+    for en in enums {
+        emit_doc(en.doc.as_str(), &body)
+        for v in en.values {
+            let cname = safe_ident(v.name.as_str())
+            if seen_consts.contains(cname) || dropped_items.contains(f"const:{v.name}".to_string()) { continue }
+            let _ = seen_consts.insert(cname.clone())
+            let ty = pick_int_type(en.int_ty.as_str(), v.value.as_str())
+            let start = body.byte_len()
+            body.write_format(f"@c\npub comptime let {cname}: {ty} = {v.value}\n")
+            items.push(EmittedItem(start: start, end: body.byte_len(), kind: "const".to_string(), name: v.name.clone()))
+        }
+        if !en.values.is_empty() { body.push('\n') }
+    }
+
+    // 4. Integer, float, string, and pointer-cast macros as `@c` constants / helper functions.
+    var had_macro = false
+    for m in macro_ints {
+        let cname = safe_ident(m.0.as_str())
+        if seen_consts.contains(cname) || dropped_items.contains(f"const:{m.0}".to_string()) { continue }
+        let _ = seen_consts.insert(cname.clone())
+        let ty = pick_int_type(m.1.as_str(), m.2.as_str())
+        let start = body.byte_len()
+        body.write_format(f"@c\npub comptime let {cname}: {ty} = {m.2}\n")
+        items.push(EmittedItem(start: start, end: body.byte_len(), kind: "const".to_string(), name: m.0.clone()))
+        had_macro = true
+    }
+    for m in macro_floats {
+        let cname = safe_ident(m.0.as_str())
+        if seen_consts.contains(cname) || dropped_items.contains(f"const:{m.0}".to_string()) { continue }
+        let _ = seen_consts.insert(cname.clone())
+        let ty = if m.1.as_str() == "f32" { "f32" } else { "f64" }
+        let start = body.byte_len()
+        body.write_format(f"@c\npub comptime let {cname}: {ty} = {m.2}\n")
+        items.push(EmittedItem(start: start, end: body.byte_len(), kind: "const".to_string(), name: m.0.clone()))
+        had_macro = true
+    }
+    for m in macro_strs {
+        let cname = safe_ident(m.0.as_str())
+        if seen_consts.contains(cname) || dropped_items.contains(f"const:{m.0}".to_string()) { continue }
+        let _ = seen_consts.insert(cname.clone())
+        let esc = escape_ks_str(m.1.as_str())
+        let start = body.byte_len()
+        body.write_format(f"@c\npub comptime let {cname}: Str = \"{esc}\"\n")
+        items.push(EmittedItem(start: start, end: body.byte_len(), kind: "const".to_string(), name: m.0.clone()))
+        had_macro = true
+    }
+    for m in macro_ptrs {
+        let fn_name = safe_ident(m.0.lowercased().as_str())
+        if seen_consts.contains(fn_name) || dropped_items.contains(f"macro_ptr:{m.0}".to_string()) { continue }
+        let _ = seen_consts.insert(fn_name.clone())
+        match map_type(m.1.as_str(), true, false, &env) {
+            Ok(kt) => {
+                let start = body.byte_len()
+                body.write_format(f"// C pointer macro `{m.0}`\n")
+                if m.2.as_str() == "0" && kt.starts_with("Option[") {
+                    body.write_format(f"pub fn {fn_name}() -> {kt} {{ None }}\n")
+                } else {
+                    body.write_format(f"pub fn {fn_name}() -> {kt} {{\n    var addr: usize = {m.2}usize\n    unsafe {{ ptr_of(&addr).cast[{kt}]().read() }}\n}}\n")
+                }
+                items.push(EmittedItem(start: start, end: body.byte_len(), kind: "macro_ptr".to_string(), name: m.0.clone()))
+                had_macro = true
+            }
+            Err(why) => {
+                skips.push(BindSkip(line: "0".to_string(), kind: "macro_ptr".to_string(), name: m.0.clone(), reason: why))
+            }
+        }
+    }
+    if had_macro { body.push('\n') }
+
+    // 5. Global variables (using `@name("...")` if C name is a KS keyword).
+    var seen_globals = Set[String].new()
+    for g in globals {
+        if dropped_items.contains(f"global:{g.name}".to_string()) { continue }
+        let gname = safe_ident(g.name.as_str())
+        if seen_globals.contains(gname) || seen_consts.contains(gname) { continue }
+        let _ = seen_globals.insert(gname.clone())
+        match map_type(g.ty.as_str(), false, false, &env) {
+            Ok(kt) => {
+                let start = body.byte_len()
+                emit_doc(g.doc.as_str(), &body)
+                if gname != g.name { body.write_format(f"@name(\"{g.name}\")\n") }
+                body.write_format(f"pub extern \"C\" let {gname}: {kt}\n")
+                items.push(EmittedItem(start: start, end: body.byte_len(), kind: "global".to_string(), name: g.name.clone()))
+            }
+            Err(why) => {
+                skips.push(BindSkip(line: "0".to_string(), kind: "global".to_string(), name: g.name.clone(), reason: why))
+            }
+        }
+    }
+    if !globals.is_empty() { body.push('\n') }
+
+    // 6. Functions (using `@name("...")` if C name is a KS keyword).
+    var seen_fn_ks = Set[String].new()
+    for f in fns {
+        if dropped_items.contains(f"fn:{f.name}".to_string()) { continue }
+        let fname = safe_ident(f.name.as_str())
+        if seen_fn_ks.contains(fname) || seen_consts.contains(fname) || seen_globals.contains(fname) { continue }
+        var ok = true
+        var fail_reason = String.new()
+        let ret_ks = match map_type(f.ret.as_str(), true, f.ret_nonnull, &env) {
+            Ok(t) => t,
+            Err(why) => {
+                ok = false
+                fail_reason = f"return type: {why}".to_string()
+                String.new()
+            }
+        }
+        var params_str = String.new()
+        var pnames = Set[String].new()
+        if ok {
+            for (pi, p) in f.params.iter().enumerate() {
+                match map_type(p.ty.as_str(), false, false, &env) {
+                    Ok(pt) => {
+                        if pi > 0 { params_str.push_str(", ") }
+                        var pn = safe_ident(p.name.as_str())
+                        if pnames.contains(pn) { pn = f"{pn}_{pi}".to_string() }
+                        let _ = pnames.insert(pn.clone())
+                        params_str.write_format(f"{pn}: {pt}")
+                    }
+                    Err(why) => {
+                        ok = false
+                        fail_reason = f"parameter `{p.name}`: {why}".to_string()
+                        break
+                    }
+                }
+            }
+        }
+        if !ok {
+            skips.push(BindSkip(line: "0".to_string(), kind: "fn".to_string(), name: f.name.clone(), reason: fail_reason))
+            continue
+        }
+        let _ = seen_fn_ks.insert(fname.clone())
+        if f.is_variadic {
+            if !f.params.is_empty() { params_str.push_str(", ") }
+            params_str.push_str("...")
+        }
+        let start = body.byte_len()
+        emit_doc(f.doc.as_str(), &body)
+        if fname != f.name { body.write_format(f"@name(\"{f.name}\")\n") }
+        if ret_ks.as_str() == "()" {
+            body.write_format(f"pub extern \"C\" fn {fname}({params_str}) -> ()\n")
+        } else {
+            body.write_format(f"pub extern \"C\" fn {fname}({params_str}) -> {ret_ks}\n")
+        }
+        items.push(EmittedItem(start: start, end: body.byte_len(), kind: "fn".to_string(), name: f.name.clone()))
+    }
+
+    var prefix = f"// Generated by `ksc bind` from `{header}`.\n".to_string()
+    if env.uses_clong { prefix.push_str("use std.ffi.CLong\n") }
+    if env.uses_culong { prefix.push_str("use std.ffi.CULong\n") }
+    if env.uses_cchar { prefix.push_str("use std.ffi.CChar\n") }
+    prefix.push('\n')
+
+    let shift = prefix.byte_len()
+    for idx in 0..items.len() {
+        items[checked idx].start += shift
+        items[checked idx].end += shift
+    }
+    prefix.push_str(body.as_str())
+    RenderResult(text: prefix, emitted_records: emitted_records, items: items, skips: skips)
+}
+
+// Runs KS's own parser, type checker, casing check, and `Layouts` check on the rendered bindings.
+// Returns `true` if everything compiled and matched layouts; otherwise records offending items in
+// `forced_opaque` / `dropped_items` / `extra_skips` so the caller can re-render cleanly.
+fn check_and_prune[S: System + Sync](
+    os: S,
+    io: BlockingIo,
+    own: OwnFiles,
+    rendered: RenderResult,
+    records: List[BindRecord],
+    inout forced_opaque: Set[String],
+    inout dropped_items: Set[String],
+    inout extra_skips: List[BindSkip],
+) -> bool {
     var all = Names.new()
     let std = std_files.parsed(own.std(), os.kind().platform().system, &all, fn(name: Str) -> String => own.find(f"std/{name}".to_string().as_str()).unwrap())
     var changed = Map[String, String].new()
     let virtual_path = "__ks_bind_check.ks".to_string()
-    let _ = changed.insert(virtual_path.clone(), ks_text.to_string())
+    let _ = changed.insert(virtual_path.clone(), rendered.text.clone())
     var before = loader.Program(modules: List.new(), packages: List.new(), errors: List.new())
     let loaded = loader.load_with(io, virtual_path.as_str(), List.new(), List.new(), changed, &before, &all).0
+
+    var pruned = false
     if !loaded.errors.is_empty() {
-        return Err(f"internal bind error: generated KS has parse error: {loaded.errors[checked 0].report.message}".to_string())
+        for err in loaded.errors {
+            let pos = err.report.span.start.to_usize()
+            for it in rendered.items {
+                if pos >= it.start && pos < it.end {
+                    if it.kind.as_str() == "struct" {
+                        if forced_opaque.insert(it.name.clone()) {
+                            extra_skips.push(BindSkip(line: "0".to_string(), kind: "opaque".to_string(), name: it.name.clone(), reason: f"parse error: {err.report.message} (emitted as opaque)".to_string()))
+                            pruned = true
+                        }
+                    } else if dropped_items.insert(f"{it.kind}:{it.name}".to_string()) {
+                        extra_skips.push(BindSkip(line: "0".to_string(), kind: it.kind.clone(), name: it.name.clone(), reason: f"parse error: {err.report.message}".to_string()))
+                        pruned = true
+                    }
+                    break
+                }
+            }
+        }
+        return !pruned
     }
+
     let s = Sources(std: std, program: loaded)
     let checked_prog = program.check_program(s, all)
-    if !checked_prog.reports.is_empty() {
-        return Err(f"internal bind error: generated KS failed check: {checked_prog.reports[checked 0].1.message}".to_string())
+    let casing_errs = casing.reports(s, all)
+
+    if !checked_prog.reports.is_empty() || !casing_errs.is_empty() {
+        for rep in checked_prog.reports {
+            let pos = rep.1.span.start.to_usize()
+            for it in rendered.items {
+                if pos >= it.start && pos < it.end {
+                    if it.kind.as_str() == "struct" {
+                        if forced_opaque.insert(it.name.clone()) {
+                            extra_skips.push(BindSkip(line: "0".to_string(), kind: "opaque".to_string(), name: it.name.clone(), reason: f"check error: {rep.1.message} (emitted as opaque)".to_string()))
+                            pruned = true
+                        }
+                    } else if dropped_items.insert(f"{it.kind}:{it.name}".to_string()) {
+                        extra_skips.push(BindSkip(line: "0".to_string(), kind: it.kind.clone(), name: it.name.clone(), reason: f"check error: {rep.1.message}".to_string()))
+                        pruned = true
+                    }
+                    break
+                }
+            }
+        }
+        for rep in casing_errs {
+            let pos = rep.1.span.start.to_usize()
+            for it in rendered.items {
+                if pos >= it.start && pos < it.end {
+                    if it.kind.as_str() != "struct" && dropped_items.insert(f"{it.kind}:{it.name}".to_string()) {
+                        extra_skips.push(BindSkip(line: "0".to_string(), kind: it.kind.clone(), name: it.name.clone(), reason: f"naming error: {rep.1.message}".to_string()))
+                        pruned = true
+                    }
+                    break
+                }
+            }
+        }
+        return !pruned
     }
+
+    if rendered.emitted_records.is_empty() { return true }
     let p = Program.of(move checked_prog, s)
     let lays = Layouts.of(p, s)
-
-    // Map declared type name -> type id in `p.known`.
     var type_by_name = Map[String, u32].new()
     for ti in 0..p.checked_program.heads.pool.len() {
         let item = p.checked_program.heads.pool.item(ti.wrapping_to_u32())
@@ -341,29 +728,33 @@ fn verify_layouts[S: System + Sync](os: S, io: BlockingIo, ks_text: Str, records
             }
         }
     }
-
     for rec in records {
-        if !emitted.contains(rec.name) { continue }
-        let ks_name = safe_ident(rec.name.as_str())
+        if !rendered.emitted_records.contains(rec.name) { continue }
+        let ks_name = safe_type_ident(rec.name.as_str())
         let ty = match type_by_name.get(ks_name) {
             Some(t) => t,
             None => continue,
         }
         let ksize = lays.size(ty)
         let kalign = lays.align(ty)
+        var bad = String.new()
         if ksize != rec.size || kalign != rec.align {
-            return Err(f"layout check failed for `{rec.name}`: KS has size={ksize} align={kalign}, C header has size={rec.size} align={rec.align}".to_string())
-        }
-        if !rec.is_union {
+            bad = f"layout mismatch: KS size={ksize} align={kalign}, C size={rec.size} align={rec.align} (emitted as opaque)".to_string()
+        } else if !rec.is_union {
             for (fi, f) in rec.fields.iter().enumerate() {
                 let koff = lays.offset(p, ty, fi.wrapping_to_u32())
                 if koff != f.offset {
-                    return Err(f"layout check failed for `{rec.name}.{f.name}`: KS offset={koff}, C header offset={f.offset}".to_string())
+                    bad = f"field `{f.name}` offset mismatch: KS={koff}, C={f.offset} (emitted as opaque)".to_string()
+                    break
                 }
             }
         }
+        if !bad.is_empty() && forced_opaque.insert(rec.name.clone()) {
+            extra_skips.push(BindSkip(line: "0".to_string(), kind: "opaque".to_string(), name: rec.name.clone(), reason: bad))
+            pruned = true
+        }
     }
-    Ok(())
+    !pruned
 }
 
 // `ksc bind FILE.h [-o x.ks] [-I dir] [-D def]`
@@ -411,8 +802,11 @@ pub fn run[S: System + Sync](os: S, io: BlockingIo, args: List[String]) -> Resul
     let own = os.own_path()
     let triple = os.kind().platform().triple
     let sys_incs = c_build.system_include_args(os)
+    let tmp_out = os.inside(os.temporary_folder().as_str(), f"ksc_bind_{os.process()}.txt".to_string().as_str())
     var insp_args = List[String].new()
     insp_args.push("cc-inspect".to_string())
+    insp_args.push("--ks-out".to_string())
+    insp_args.push(tmp_out.clone())
     insp_args.push("-x".to_string())
     insp_args.push("c".to_string())
     insp_args.push("-target".to_string())
@@ -427,8 +821,7 @@ pub fn run[S: System + Sync](os: S, io: BlockingIo, args: List[String]) -> Resul
     }
     insp_args.push(header.clone())
 
-    let tmp_out = os.inside(os.temporary_folder().as_str(), f"ksc_bind_{os.process()}.txt".to_string().as_str())
-    let code = os.run_for_output(own.as_str(), insp_args, tmp_out.as_str())
+    let code = os.run(own.as_str(), insp_args)
     let raw = match io.read_file(tmp_out.as_str()) {
         Ok(t) => t,
         Err(_) => String.new(),
@@ -448,10 +841,9 @@ pub fn run[S: System + Sync](os: S, io: BlockingIo, args: List[String]) -> Resul
     var macro_floats = List[(String, String, String)].new()
     var macro_ptrs = List[(String, String, String)].new()
     var macro_strs = List[(String, String)].new()
-    var skips = List[BindSkip].new()
+    var base_skips = List[BindSkip].new()
 
     var seen_fns = Set[String].new()
-    var seen_consts = Set[String].new()
     var cur_rec_idx: Option[usize] = None
     var cur_enum_idx: Option[usize] = None
     var cur_fn_idx: Option[usize] = None
@@ -480,7 +872,7 @@ pub fn run[S: System + Sync](os: S, io: BlockingIo, args: List[String]) -> Resul
                     is_union: cols[checked 2] == "1",
                     size: cols[checked 3].try_parse_usize().unwrap_or(0).wrapping_to_u32(),
                     align: cols[checked 4].try_parse_usize().unwrap_or(1).wrapping_to_u32(),
-                    has_bitfield: cols[checked 6] == "1",
+                    has_special: cols[checked 6] == "1",
                     doc: cols[checked 7].to_string(),
                     fields: List.new(),
                 ))
@@ -565,7 +957,7 @@ pub fn run[S: System + Sync](os: S, io: BlockingIo, args: List[String]) -> Resul
         } else if tag == "MACRO_STR" && cols.len() >= 3 {
             macro_strs.push((cols[checked 1].to_string(), cols[checked 2].to_string()))
         } else if tag == "SKIP" && cols.len() >= 5 {
-            skips.push(BindSkip(
+            base_skips.push(BindSkip(
                 line: cols[checked 1].to_string(),
                 kind: cols[checked 2].to_string(),
                 name: cols[checked 3].to_string(),
@@ -574,238 +966,39 @@ pub fn run[S: System + Sync](os: S, io: BlockingIo, args: List[String]) -> Resul
         }
     }
 
-    // Collect known record names (opaques + complete structs/unions without bitfields).
-    var env = TypeEnv(records: Set.new(), uses_clong: false, uses_culong: false, uses_cchar: false)
-    var complete_names = Set[String].new()
-    for rec in records {
-        if !rec.has_bitfield {
-            let _ = env.records.insert(rec.name.clone())
-            let _ = complete_names.insert(rec.name.clone())
+    let own_files = OwnFiles.with_std(os, io)?
+    var forced_opaque = Set[String].new()
+    var dropped_items = Set[String].new()
+    var extra_skips = List[BindSkip].new()
+    var rendered = render_bindings(
+        header.as_str(), opaques, records, enums, fns, globals,
+        macro_ints, macro_floats, macro_ptrs, macro_strs, base_skips,
+        forced_opaque, dropped_items, extra_skips,
+    )
+    // Self-healing verification loop: demote layout-mismatched structs to opaque and prune any
+    // uncompilable item, listing everything that was changed/dropped.
+    for _ in 0..8 {
+        if check_and_prune(os, io, own_files, rendered, records, &forced_opaque, &dropped_items, &extra_skips) {
+            break
         }
-    }
-    for op in opaques {
-        if !complete_names.contains(op.name) {
-            let _ = env.records.insert(op.name.clone())
-        }
-    }
-    // Pre-check which complete structs can actually be emitted (remove skipped ones from `env.records`
-    // so pointers to skipped structs fall back to `*u8` instead of referencing an undefined type).
-    var skipped_recs = Set[String].new()
-    for rec in records {
-        if rec.has_bitfield {
-            let _ = skipped_recs.insert(rec.name.clone())
-            continue
-        }
-        for f in rec.fields {
-            if map_type(f.ty.as_str(), false, false, &env).is_err() {
-                let _ = skipped_recs.insert(rec.name.clone())
-                let _ = env.records.remove(rec.name)
-                break
-            }
-        }
-    }
-    env.uses_clong = false
-    env.uses_culong = false
-    env.uses_cchar = false
-
-    var body = String.new()
-    var emitted_records = Set[String].new()
-
-    // 1. Opaque types (excluding any that also have a complete definition).
-    for op in opaques {
-        if complete_names.contains(op.name) { continue }
-        emit_doc(op.doc.as_str(), &body)
-        let oname = safe_ident(op.name.as_str())
-        body.write_format(f"@c\npub type {oname} {{\n    _private: u8,\n}}\n\n")
+        rendered = render_bindings(
+            header.as_str(), opaques, records, enums, fns, globals,
+            macro_ints, macro_floats, macro_ptrs, macro_strs, base_skips,
+            forced_opaque, dropped_items, extra_skips,
+        )
     }
 
-    // 2. Complete `@c` structs and `@c @union`s.
-    for rec in records {
-        if rec.has_bitfield {
-            skips.push(BindSkip(line: "0".to_string(), kind: "bitfield".to_string(), name: rec.name.clone(), reason: "struct/union contains bit fields".to_string()))
-            continue
-        }
-        var rec_text = String.new()
-        var ok = true
-        var fail_reason = String.new()
-        for f in rec.fields {
-            match map_type(f.ty.as_str(), false, false, &env) {
-                Ok(kt) => {
-                    let fname = safe_ident(f.name.as_str())
-                    rec_text.write_format(f"    pub {fname}: {kt},\n")
-                }
-                Err(why) => {
-                    ok = false
-                    fail_reason = f"field `{f.name}`: {why}".to_string()
-                    break
-                }
-            }
-        }
-        if !ok {
-            skips.push(BindSkip(line: "0".to_string(), kind: "struct".to_string(), name: rec.name.clone(), reason: fail_reason))
-            continue
-        }
-        let _ = emitted_records.insert(rec.name.clone())
-        emit_doc(rec.doc.as_str(), &body)
-        body.push_str("@c\n")
-        if rec.is_union { body.push_str("@union\n") }
-        let rname = safe_ident(rec.name.as_str())
-        body.write_format(f"pub type {rname} {{\n")
-        if rec.fields.is_empty() {
-            body.push_str("    _empty: u8,\n")
-        } else {
-            body.push_str(rec_text.as_str())
-        }
-        body.push_str("}\n\n")
-    }
-
-    // 3. Enums as constants (pick signed/unsigned type per value so negative/large values never break).
-    for en in enums {
-        emit_doc(en.doc.as_str(), &body)
-        for v in en.values {
-            let cname = safe_ident(v.name.as_str())
-            if seen_consts.contains(cname) { continue }
-            let _ = seen_consts.insert(cname.clone())
-            let ty = pick_int_type(en.int_ty.as_str(), v.value.as_str())
-            body.write_format(f"pub comptime let {cname}: {ty} = {v.value}\n")
-        }
-        if !en.values.is_empty() { body.push('\n') }
-    }
-
-    // 4. Integer, float, string, and pointer-cast macros as constants / helper functions.
-    var had_macro = false
-    for m in macro_ints {
-        let cname = safe_ident(m.0.as_str())
-        if seen_consts.contains(cname) { continue }
-        let _ = seen_consts.insert(cname.clone())
-        let ty = pick_int_type(m.1.as_str(), m.2.as_str())
-        body.write_format(f"pub comptime let {cname}: {ty} = {m.2}\n")
-        had_macro = true
-    }
-    for m in macro_floats {
-        let cname = safe_ident(m.0.as_str())
-        if seen_consts.contains(cname) { continue }
-        let _ = seen_consts.insert(cname.clone())
-        let ty = if m.1.as_str() == "f32" { "f32" } else { "f64" }
-        body.write_format(f"pub comptime let {cname}: {ty} = {m.2}\n")
-        had_macro = true
-    }
-    for m in macro_strs {
-        let cname = safe_ident(m.0.as_str())
-        if seen_consts.contains(cname) { continue }
-        let _ = seen_consts.insert(cname.clone())
-        let esc = escape_ks_str(m.1.as_str())
-        body.write_format(f"pub comptime let {cname}: Str = \"{esc}\"\n")
-        had_macro = true
-    }
-    for m in macro_ptrs {
-        let fn_name = safe_ident(m.0.lowercased().as_str())
-        if seen_consts.contains(fn_name) { continue }
-        let _ = seen_consts.insert(fn_name.clone())
-        match map_type(m.1.as_str(), true, false, &env) {
-            Ok(kt) => {
-                body.write_format(f"// C pointer macro `{m.0}`\n")
-                if m.2.as_str() == "0" && kt.starts_with("Option[") {
-                    body.write_format(f"pub fn {fn_name}() -> {kt} {{ None }}\n")
-                } else {
-                    body.write_format(f"pub fn {fn_name}() -> {kt} {{\n    var addr: usize = {m.2}usize\n    unsafe {{ ptr_of(&addr).cast[{kt}]().read() }}\n}}\n")
-                }
-                had_macro = true
-            }
-            Err(why) => {
-                skips.push(BindSkip(line: "0".to_string(), kind: "macro_ptr".to_string(), name: m.0.clone(), reason: why))
-            }
-        }
-    }
-    if had_macro { body.push('\n') }
-
-    // 5. Global variables.
-    for g in globals {
-        if is_ks_keyword(g.name.as_str()) {
-            skips.push(BindSkip(line: "0".to_string(), kind: "global".to_string(), name: g.name.clone(), reason: "C name is a KS keyword".to_string()))
-            continue
-        }
-        match map_type(g.ty.as_str(), false, false, &env) {
-            Ok(kt) => {
-                emit_doc(g.doc.as_str(), &body)
-                body.write_format(f"pub extern \"C\" let {g.name}: {kt}\n")
-            }
-            Err(why) => {
-                skips.push(BindSkip(line: "0".to_string(), kind: "global".to_string(), name: g.name.clone(), reason: why))
-            }
-        }
-    }
-    if !globals.is_empty() { body.push('\n') }
-
-    // 6. Functions.
-    for f in fns {
-        if is_ks_keyword(f.name.as_str()) {
-            skips.push(BindSkip(line: "0".to_string(), kind: "fn".to_string(), name: f.name.clone(), reason: "C name is a KS keyword".to_string()))
-            continue
-        }
-        var ok = true
-        var fail_reason = String.new()
-        let ret_ks = match map_type(f.ret.as_str(), true, f.ret_nonnull, &env) {
-            Ok(t) => t,
-            Err(why) => {
-                ok = false
-                fail_reason = f"return type: {why}".to_string()
-                String.new()
-            }
-        }
-        var params_str = String.new()
-        if ok {
-            for (pi, p) in f.params.iter().enumerate() {
-                match map_type(p.ty.as_str(), false, false, &env) {
-                    Ok(pt) => {
-                        if pi > 0 { params_str.push_str(", ") }
-                        let pn = safe_ident(p.name.as_str())
-                        params_str.write_format(f"{pn}: {pt}")
-                    }
-                    Err(why) => {
-                        ok = false
-                        fail_reason = f"parameter `{p.name}`: {why}".to_string()
-                        break
-                    }
-                }
-            }
-        }
-        if !ok {
-            skips.push(BindSkip(line: "0".to_string(), kind: "fn".to_string(), name: f.name.clone(), reason: fail_reason))
-            continue
-        }
-        if f.is_variadic {
-            if !f.params.is_empty() { params_str.push_str(", ") }
-            params_str.push_str("...")
-        }
-        emit_doc(f.doc.as_str(), &body)
-        if ret_ks.as_str() == "()" {
-            body.write_format(f"pub extern \"C\" fn {f.name}({params_str}) -> ()\n")
-        } else {
-            body.write_format(f"pub extern \"C\" fn {f.name}({params_str}) -> {ret_ks}\n")
-        }
-    }
-
-    var out = f"// Generated by `ksc bind` from `{header}`.\n".to_string()
-    if env.uses_clong { out.push_str("use std.ffi.CLong\n") }
-    if env.uses_culong { out.push_str("use std.ffi.CULong\n") }
-    if env.uses_cchar { out.push_str("use std.ffi.CChar\n") }
-    out.push('\n')
-    out.push_str(body.as_str())
-
-    if !skips.is_empty() {
-        out.write_format(f"\n// Untranslated items from `{header}` ({skips.len()}):\n")
-        io.eprintln(f"ksc bind: {skips.len()} items in `{header}` could not be translated:")
-        for sk in skips {
+    var out = rendered.text.clone()
+    if !rendered.skips.is_empty() {
+        out.write_format(f"\n// Untranslated items from `{header}` ({rendered.skips.len()}):\n")
+        io.eprintln(f"ksc bind: {rendered.skips.len()} items in `{header}` could not be translated:")
+        for sk in rendered.skips {
             let loc = if sk.line.as_str() != "0" { f"line {sk.line}: ".to_string() } else { String.new() }
             let msg = f"{loc}[{sk.kind}] {sk.name}: {sk.reason}".to_string()
             out.write_format(f"// - {msg}\n")
             io.eprintln(f"  - {msg}")
         }
     }
-
-    // Verify all emitted `@c` struct/union sizes, alignments, and field offsets with KS's own layout engine.
-    verify_layouts(os, io, out.as_str(), records, emitted_records)?
 
     if out_path.is_empty() {
         io.print(out.as_str())

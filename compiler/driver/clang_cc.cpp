@@ -383,20 +383,31 @@ class KsInspectConsumer : public clang::ASTConsumer {
     }
     const clang::ASTRecordLayout &Lay = Ctx.getASTRecordLayout(RD);
     bool HasBitfield = false;
+    bool HasFlex = false;
+    bool IsPacked = RD->hasAttr<clang::PackedAttr>();
     for (const clang::FieldDecl *F : RD->fields()) {
       if (F->isBitField()) HasBitfield = true;
+      if (llvm::isa<clang::IncompleteArrayType>(F->getType().getCanonicalType().getTypePtr())) HasFlex = true;
+      if (F->hasAttr<clang::PackedAttr>()) IsPacked = true;
     }
+    bool Special = HasBitfield || HasFlex || IsPacked;
     Out << "STRUCT\t" << Name << "\t" << (RD->isUnion() ? "1" : "0")
                  << "\t" << Lay.getSize().getQuantity()
                  << "\t" << Lay.getAlignment().getQuantity()
                  << "\t" << (InMain ? "1" : "0")
-                 << "\t" << (HasBitfield ? "1" : "0")
+                 << "\t" << (Special ? "1" : "0")
                  << "\t" << get_doc(Ctx, RD) << "\n";
     unsigned Idx = 0;
     for (const clang::FieldDecl *F : RD->fields()) {
       if (F->isBitField()) {
         auto Loc = Ctx.getSourceManager().getPresumedLineNumber(F->getLocation());
         Out << "SKIP\t" << Loc << "\tbitfield\t" << Name << "." << F->getNameAsString() << "\tbit fields are not supported\n";
+        ++Idx;
+        continue;
+      }
+      if (llvm::isa<clang::IncompleteArrayType>(F->getType().getCanonicalType().getTypePtr())) {
+        auto Loc = Ctx.getSourceManager().getPresumedLineNumber(F->getLocation());
+        Out << "SKIP\t" << Loc << "\tflex_array\t" << Name << "." << F->getNameAsString() << "\tflexible array member\n";
         ++Idx;
         continue;
       }

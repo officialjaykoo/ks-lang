@@ -443,7 +443,12 @@ impl Writer {
                 self.store(PTR, at, name, 8)
             }
             Op.ExternGlobal => {
-                let gname = w.all.name(w.p.checked_program.heads.decls.rows[checked RowId(n: ins.b)].name)
+                let grow = RowId(n: ins.b)
+                let gname = if w.p.checked_program.heads.has_attribute(w.s, grow, names.NAME) {
+                    w.name_in(grow, names.NAME)
+                } else {
+                    w.all.name(w.p.checked_program.heads.decls.rows[checked grow].name).to_string()
+                }
                 let ptr_ty = self.type_at(w, ins.a)
                 let elem_ty = w.item(ptr_ty).a
                 let word = self.text.word(w, elem_ty)

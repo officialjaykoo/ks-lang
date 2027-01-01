@@ -359,9 +359,23 @@ struct WithAnon {
     struct { int32_t a; int32_t b; } inner;
 };
 
-struct type { int32_t v; };
-int32_t fn(void);
+struct type { int32_t v; int32_t mod; };
+int32_t fn(int32_t mod);
 static inline int32_t helper_inline(int32_t x) { return x + 1; }
+
+struct __attribute__((packed)) DemoPacked {
+    uint8_t tag;
+    int32_t val;
+};
+
+struct __attribute__((aligned(32))) DemoAligned {
+    int64_t x;
+};
+
+struct DemoFlex {
+    int32_t len;
+    char data[];
+};
 
 union DemoVal {
     int32_t i;
@@ -373,10 +387,15 @@ struct DemoBits {
     unsigned b : 5;
 };
 
+void demo_use_bits(struct DemoBits *b);
+
 enum DemoCode {
     DEMO_NEG = -1,
     DEMO_OK = 0,
     DEMO_ERR = 1,
+    cJSON_True = 2,
+    ZSTD_lazy = 5,
+    PIXELFORMAT_4x4_RGBA = 17,
 };
 
 extern int32_t demo_global;
@@ -393,6 +412,8 @@ int32_t demo_vfmt(const char *fmt, va_list ap);
     write(&app, "c/demo.c", r#"
 #include "demo.h"
 int32_t demo_global = 7;
+int32_t fn(int32_t mod) { return mod * 2; }
+void demo_use_bits(struct DemoBits *b) { (void)b; }
 int64_t demo_sum(struct DemoPoint p) { return (int64_t)p.x + (int64_t)p.y; }
 const char *demo_maybe(int32_t flag) { return flag ? "yes" : 0; }
 const char *demo_always(void) { return "ok"; }
@@ -401,26 +422,34 @@ int32_t demo_vfmt(const char *fmt, va_list ap) { (void)fmt; (void)ap; return 0; 
 
     let (ok, stderr) = ksc(&app, &["bind", "c/demo.h", "-o", "src/demo.ks", "-I", "c", "-DEXTRA=1"]);
     assert!(ok, "ksc bind failed: {stderr}");
-    // Untranslatable items must be reported on stderr.
+    // Untranslatable / demoted items must be reported on stderr.
     assert!(stderr.contains("ADD_ONE"), "expected ADD_ONE in stderr: {stderr}");
     assert!(stderr.contains("NOT_A_VAL"), "expected NOT_A_VAL in stderr: {stderr}");
     assert!(stderr.contains("DemoBits"), "expected DemoBits in stderr: {stderr}");
+    assert!(stderr.contains("DemoPacked"), "expected DemoPacked in stderr: {stderr}");
+    assert!(stderr.contains("DemoFlex"), "expected DemoFlex in stderr: {stderr}");
     assert!(stderr.contains("demo_vfmt"), "expected demo_vfmt in stderr: {stderr}");
     assert!(stderr.contains("helper_inline"), "expected static inline helper_inline in stderr: {stderr}");
-    assert!(stderr.contains("fn: C name is a KS keyword"), "expected keyword fn in stderr: {stderr}");
 
     let out = std::fs::read_to_string(app.join("src/demo.ks")).unwrap();
     assert!(out.contains("use std.ffi.CLong"), "expected CLong import:\n{out}");
-    assert!(out.contains("pub comptime let DEMO_MAGIC: i32 = 42"), "missing DEMO_MAGIC:\n{out}");
-    assert!(out.contains("pub comptime let DEMO_COMBO: i32 = 298"), "missing DEMO_COMBO:\n{out}");
-    assert!(out.contains("pub comptime let DEMO_MASK: u32 = 4294967295"), "missing DEMO_MASK:\n{out}");
-    assert!(out.contains("pub comptime let DEMO_PI: f64 = 1.5"), "missing DEMO_PI:\n{out}");
-    assert!(out.contains("pub comptime let DEMO_TAG: Str = \"hello\""), "missing DEMO_TAG:\n{out}");
-    assert!(out.contains("pub comptime let EXTRA_NUM: i32 = 99"), "missing local header EXTRA_NUM:\n{out}");
+    assert!(out.contains("@c\npub comptime let DEMO_MAGIC: i32 = 42"), "missing DEMO_MAGIC:\n{out}");
+    assert!(out.contains("@c\npub comptime let DEMO_COMBO: i32 = 298"), "missing DEMO_COMBO:\n{out}");
+    assert!(out.contains("@c\npub comptime let DEMO_MASK: u32 = 4294967295"), "missing DEMO_MASK:\n{out}");
+    assert!(out.contains("@c\npub comptime let DEMO_PI: f64 = 1.5"), "missing DEMO_PI:\n{out}");
+    assert!(out.contains("@c\npub comptime let DEMO_TAG: Str = \"hello\""), "missing DEMO_TAG:\n{out}");
+    assert!(out.contains("@c\npub comptime let EXTRA_NUM: i32 = 99"), "missing local header EXTRA_NUM:\n{out}");
+    assert!(out.contains("@c\npub comptime let cJSON_True:"), "missing mixed-case cJSON_True:\n{out}");
+    assert!(out.contains("@c\npub comptime let ZSTD_lazy:"), "missing mixed-case ZSTD_lazy:\n{out}");
+    assert!(out.contains("@c\npub comptime let PIXELFORMAT_4x4_RGBA:"), "missing PIXELFORMAT_4x4_RGBA:\n{out}");
     assert!(out.contains("pub fn bad_ptr() -> Option[*u8]"), "missing pointer-cast macro bad_ptr:\n{out}");
     assert!(out.contains("pub type WithAnon__anon_1"), "missing generated anon struct:\n{out}");
     assert!(out.contains("pub type WithAnon"), "missing WithAnon:\n{out}");
     assert!(out.contains("pub type type_"), "missing renamed keyword struct type_:\n{out}");
+    assert!(out.contains("pub mod_: i32"), "missing escaped `mod` field:\n{out}");
+    assert!(out.contains("@align(32)\npub type DemoAligned"), "missing aligned struct DemoAligned:\n{out}");
+    assert!(out.contains("@name(\"fn\")\npub extern \"C\" fn fn_(mod_: i32) -> i32"), "missing @name(\"fn\") fn_:\n{out}");
+    assert!(out.contains("pub extern \"C\" fn demo_use_bits(b: *DemoBits)"), "expected typed *DemoBits:\n{out}");
     assert!(out.contains("pub comptime let DEMO_NEG: i32 = -1"), "missing negative enum DEMO_NEG:\n{out}");
     assert!(out.contains("pub comptime let DEMO_OK: "), "missing DEMO_OK:\n{out}");
     assert!(out.contains("pub type DemoCtx"), "missing opaque DemoCtx:\n{out}");
@@ -434,7 +463,7 @@ int32_t demo_vfmt(const char *fmt, va_list ap) { (void)fmt; (void)ap; return 0; 
     // Untranslatable items must also be listed in comments.
     assert!(out.contains("// Untranslated items"), "missing untranslated comment:\n{out}");
 
-    // Now build and run a KS program using the generated bindings, including `Ptr[demo_lower].null()`!
+    // Now build and run a KS program using the generated bindings, including `Ptr[demo_lower].null()` and `@name("fn")`!
     write(&app, "src/main.ks", &format!(r#"
 use demo
 use demo.demo_lower
@@ -452,6 +481,9 @@ fn main() {{
     let lp: *demo_lower = unsafe {{ Ptr[demo_lower].null() }}
     assert(lp.is_null())
     assert(demo.bad_ptr().is_some())
+    let kw_res = unsafe {{ demo.fn_(21) }}
+    assert(kw_res == 42)
+    assert(demo.cJSON_True == 2 && demo.ZSTD_lazy == 5 && demo.PIXELFORMAT_4x4_RGBA == 17)
     io.println(f"{{demo.DEMO_MAGIC}} {{demo.DEMO_COMBO}} {{demo.DEMO_TAG}} {{demo.DEMO_OK}} {{s}} {{g}} {{n.is_none()}} {{ys}} {{a}}")
 }}
 "#));
