@@ -20,6 +20,7 @@ extern "C" fn ReleaseSRWLockShared(lock: *u8)
 extern "C" fn ReleaseSRWLockExclusive(lock: *u8)
 extern "C" fn GetSystemInfo(info: *u8)
 extern "C" fn GetModuleHandleA(name: *u8) -> *u8
+extern "C" fn GetModuleHandleExA(flags: u32, name: *u8, out: **u8) -> i32
 extern "C" fn GetProcAddress(module: *u8, name: *u8) -> *u8
 extern "C" fn CreateWaitableTimerExW(security: *u8, name: *u8, flags: u32, access: u32) -> *u8
 extern "C" fn SetWaitableTimer(timer: *u8, due: *i64, period: i32, done: *u8, arg: *u8, resume: i32) -> i32
@@ -100,6 +101,9 @@ fn __worker_main(arg: *u8) -> u32 {
 }
 
 fn __worker_start(w: usize) {
+    // Pin the module (DLL) while worker threads exist so FreeLibrary never hangs or unmaps running workers.
+    var hmod = Ptr[u8].null()
+    let _ = unsafe { GetModuleHandleExA(5u32, __at(__sched_state()), ptr_of(&hmod)) }
     let thread = unsafe { CreateThread(__at(0usize), 0usize, __worker_main, __at(w), 0u32, Ptr[u32].null()) }
     if thread.is_null() {
         __abort("a thread for tasks could not start")

@@ -23,7 +23,7 @@ pub fn module_text(w: Whole, number: u32, asks: bool, inout open: List[String], 
     if is_main && tests {
         writer.write_tests(w, &before)
         before.push_str(runtime.start(w.options.system.platform(), true).as_str())
-    } else if is_main {
+    } else if is_main && !w.options.is_lib {
         // The name comes first: it can declare the function.
         let main = writer.named(w, w.main)
         before.write_format(f"define private void @__ks_main() #0 {{\n  call void {main}()\n  ret void\n}}\n")
@@ -75,7 +75,7 @@ pub fn module_text(w: Whole, number: u32, asks: bool, inout open: List[String], 
         before.push_str(target.ASK_CPU)
         for (i, of) in target.VERSIONS[..].iter().enumerate() { before.write_format(f"attributes #{i + 1} = {{ \"target-cpu\"=\"{w.options.cpu}\" \"target-features\"=\"{of.features}\" }}\n") }
     }
-    if is_main { before.push_str(w.options.system.platform().manifest) }
+    if is_main && !w.options.is_lib { before.push_str(w.options.system.platform().manifest) }
     before.push_str(writer.debug.text().as_str())
     let made = writer.text.whole(w.options.system.platform(), before.as_str())
     if w.options.is_named { with_names(w, writer, made) } else { made }

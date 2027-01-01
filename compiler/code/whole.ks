@@ -7,6 +7,7 @@ use base.ids.ROOT
 use base.ids.RowId
 use base.names
 use base.names.Names
+use check.decls
 use check.decls.STD
 use check.exprs.is_number
 use check.heads.Sources
@@ -79,6 +80,9 @@ pub type Target {
     pub tests_all: bool,
     // Keep runtime checks for proven goals (`KSC_CHECK_PROOFS=1`).
     pub check_proofs: bool,
+    // Building a library (`--lib` or `--lib=static`): no `main`, only `@export pub fn` visible.
+    pub is_lib: bool,
+    pub is_shared: bool,
 }
 
 // What a call has to know of a function.
@@ -264,9 +268,12 @@ impl Whole {
         let u = self.unit(number)
         let row = self.row_of(number)
         let is_function = u.body != NONE && u.inner == NONE
-        let is_export = is_function && self.p.checked_program.heads.has_attribute(self.s, row, names.EXPORT)
+        let has_export = is_function && self.p.checked_program.heads.has_attribute(self.s, row, names.EXPORT)
+        let is_export = if has_export && self.options.is_lib {
+            self.p.checked_program.heads.decls.rows[checked row].flags & decls.PUB != 0
+        } else { has_export }
         let result = self.result(number)
-        if is_function && self.p.checked_program.heads.decls.module(self.p.checked_program.heads.decls.rows[checked row]) == ROOT && self.p.checked_program.heads.decls.rows[checked row].owner == NO_ROW && self.p.checked_program.heads.decls.rows[checked row].name == names.MAIN { self.main = number }
+        if !self.options.is_lib && is_function && self.p.checked_program.heads.decls.module(self.p.checked_program.heads.decls.rows[checked row]) == ROOT && self.p.checked_program.heads.decls.rows[checked row].owner == NO_ROW && self.p.checked_program.heads.decls.rows[checked row].name == names.MAIN { self.main = number }
         Head(
             row: row, is_export: is_export, gives_memory: !is_export && self.layouts.is_returned_in_memory(self.p, result), has_caller: false,
             is_cold: is_function && self.is_cold(row),
@@ -314,6 +321,10 @@ impl Whole {
     pub fn name_in(self, row: RowId, name: u32) -> String {
         let at = self.p.checked_program.heads.spot(self.s, row)
         files.text_at(self.s.file(at.which), at.part, self.s.file(at.which).tree.node(at.part, self.p.checked_program.heads.attribute(self.s, row, name)).last - 1).to_string()
+    }
+
+    pub fn export_name(self, row: RowId) -> String {
+        self.p.checked_program.heads.export_name(self.s, row, self.all)
     }
 
     // The condition with this number that a function requires, as it is written.

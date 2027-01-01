@@ -3,7 +3,9 @@
 use base.names
 use check.attributes
 use check.decls.STD
+use code.target.SystemKind
 use code.whole.Whole
+use driver.options.LibKind
 use driver.options.Options
 use driver.options.Pgo
 use driver.system.System
@@ -51,12 +53,34 @@ pub fn driver[S: System + Sync](os: S) -> String {
 comptime let OWN: Str = "-lsynchronization -lws2_32 -lmingw32 -lclang_rt.builtins-x86_64 -lmoldname -lmingwex -lmsvcrt -ladvapi32 -lshell32 -luser32 -lkernel32 --no-insert-timestamp"
 
 pub fn link[S: System + Sync](os: S, io: BlockingIo, w: Whole, objects: List[String], o: Options, exe: Str) -> Result[(), String] {
+    if o.lib == LibKind.Static {
+        os.remove(exe)
+        var ar_args = List[String].new()
+        ar_args.push("rcs".to_string())
+        ar_args.push(exe.to_string())
+        for path in objects { ar_args.push(path.clone()) }
+        let code = os.run("ar", ar_args)
+        return match code {
+            Some(0) => Ok(()),
+            Some(_) => Err("archiving static library with `ar` failed".to_string()),
+            None => Err("cannot run `ar` to create static library".to_string()),
+        }
+    }
     var words = List[String].new()
-    let own = if os.variable("KS_CC").is_some() || o.pgo == Pgo.Train || w.options.system != os.kind() { String.new() } else { os.own_libraries().unwrap_or(String.new()) }
+    let own = if o.lib != LibKind.None || os.variable("KS_CC").is_some() || o.pgo == Pgo.Train || w.options.system != os.kind() { String.new() } else { os.own_libraries().unwrap_or(String.new()) }
     let has_own = !own.is_empty()
     if has_own {
         for word in ["ld", "-m", "i386pep", "-Bdynamic"][..] { words.push(word.to_string()) }
         words.push(os.inside(own.as_str(), "crt2.o"))
+    }
+    if o.lib == LibKind.Shared {
+        words.push("-shared".to_string())
+        if w.options.system == SystemKind.Windows {
+            words.push(f"-Wl,--out-implib,{without_ending(exe)}.dll.a".to_string())
+        } else {
+            words.push("-Wl,--exclude-libs,ALL".to_string())
+            words.push("-Wl,-z,nodelete".to_string())
+        }
     }
     // For the other kind of CPU. The C compiler has to know where the libraries for it are.
     if w.options.system != os.kind() { words.push(f"--target={w.options.system.platform().triple}".to_string()) }

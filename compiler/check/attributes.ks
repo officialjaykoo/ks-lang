@@ -251,7 +251,7 @@ fn check(file: File, part: Part, id: u32, kind: NodeKind) -> Option[Mistake] {
     }
     if attr.a == names.EXPORT {
         if !is_fn { return mistake(id, EXPORT_FN, 0) }
-        return if is_one_text(file, part, attr) { None } else { mistake(id, EXPORT_FN + 1, 0) }
+        return if count == 0 || is_one_text(file, part, attr) { None } else { mistake(id, EXPORT_FN + 1, 0) }
     }
     if attr.a == names.LINK { return if is_one_text(file, part, attr) { None } else { mistake(id, LINK_NAME, 0) } }
     if attr.a == names.NAME && (kind == NodeKind.ExternFn || kind == NodeKind.ExternLet) {

@@ -96,6 +96,14 @@ fn classify_sysv(w: Whole, ty: u32, base: u32, inout cls: Array[u8, 2], inout ha
         return
     }
     if item.kind == Kind.Declared {
+        if w.is_enum(ty) {
+            let eb = (base / 8).to_usize()
+            if eb < 2 {
+                cls[checked eb] = 2
+                record_eb_span(base, w.layouts.size(ty), &end_byte)
+            }
+            return
+        }
         let is_union = w.p.checked_program.heads.has_attribute(w.s, item.row(), names.UNION)
         for (i, field) in w.p.known.fields(ty).iter().enumerate() {
             let off = if is_union { 0u32 } else { w.layouts.offset(w.p, ty, i.wrapping_to_u32()) }

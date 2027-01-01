@@ -11,6 +11,7 @@ use driver.lock
 use driver.manifest
 use driver.manifest.Manifest
 use driver.options.Command
+use driver.options.LibKind
 use driver.options.Options
 use driver.packages
 use driver.system.System
@@ -91,22 +92,34 @@ pub fn enter[S: System + Sync](os: S, io: BlockingIo, own: Str, inout o: Options
     if !has_main && !has_lib { return Err(f"the package `{name}` needs a `{src}/main.ks` for a program, or a `{src}/lib.ks` for a library".to_string()) }
     var store = fetch.open(io, own, f"{found.folder}{lock.FILE}".to_string().as_str(), false)?
     o.packages = packages.find(os, io, own, found.clone(), f"{src}/".to_string().as_str(), &store, &o.c_packages)?
-    // `main` is only a start in the first module.
-    let first = if has_main { "main" } else { "lib" }
+    // `main` is only a start in the first module; `--lib` prefers `lib.ks`.
+    let first = if o.lib != LibKind.None && has_lib { "lib" } else if has_main { "main" } else { "lib" }
     o.file = f"{src}/{first}.ks".to_string()
-    if o.command == Command.Build || o.command == Command.Run {
-        if !has_main { return Err(f"`{name}` is a library, as it has no `{src}/main.ks`: use `ksc check` and `ksc test`".to_string()) }
+    if (o.command == Command.Build && o.lib == LibKind.None) || o.command == Command.Run {
+        if !has_main { return Err(f"`{name}` is a library, as it has no `{src}/main.ks`: use `ksc build --lib`, `ksc check` or `ksc test`".to_string()) }
         if o.command == Command.Build && o.exe.is_empty() {
             let folder = f"{found.folder}build".to_string()
             os.make_folder(folder.as_str())
             o.exe = f"{folder}/{name}{os.ending()}".to_string()
         }
     } else {
+        if o.command == Command.Build && o.lib != LibKind.None && o.exe.is_empty() {
+            let folder = f"{found.folder}build".to_string()
+            os.make_folder(folder.as_str())
+            let is_win = !os.ending().is_empty()
+            o.exe = if o.lib == LibKind.Static {
+                f"{folder}/lib{name}.a".to_string()
+            } else if is_win {
+                f"{folder}/{name}.dll".to_string()
+            } else {
+                f"{folder}/lib{name}.so".to_string()
+            }
+        }
         var all = List[Extra].new()
         add_modules(os, src.as_str(), "", &all)?
         all.sort_by(fn(a, b) => a.name < b.name)
         for of in all.into_iter() { if of.path != o.file { o.others.push(move of) } }
-        o.tests_all = true
+        if o.command == Command.Test { o.tests_all = true }
     }
     for dir in found.manifest.dirs { o.dirs.push(if is_absolute(dir.as_str()) { dir.clone() } else { f"{found.folder}{dir}".to_string() }) }
     Ok(())

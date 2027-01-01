@@ -13,6 +13,9 @@ pub enum Command { Build, Run, Test, Check, Fix }
 @derive(Copy, Eq)
 pub enum Pgo { Off, Train, Use }
 
+@derive(Copy, Eq)
+pub enum LibKind { None, Shared, Static }
+
 pub type Options {
     pub command: Command,
     // Empty if the command line has none: `project.enter` finds it then.
@@ -55,6 +58,8 @@ pub type Options {
     pub overflow: Overflow,
     // The CPU, or nothing for this one.
     pub cpu: String,
+    // Library output mode for `ksc build --lib` / `--lib=static`.
+    pub lib: LibKind,
     // For the program that `run` starts.
     pub args: List[String],
 }
@@ -115,7 +120,7 @@ fn short_value(args: List[String], inout at: usize, flag: Str) -> Option[String]
 pub fn read(command: Command, args: List[String]) -> Result[Options, String] {
     var made = Options(
         command: command, file: String.new(), others: List.new(), packages: List.new(), c_packages: List.new(), tests_all: false, exe: String.new(), libs: List.new(), dirs: List.new(), emits_llvm: false, raw: String.new(), is_json: false, is_dry: false, takes_unsure: false, lists_unproven: false, lists_std: false, emits_mir: false, sorts_plainly: false,
-        debug: 0, pgo: Pgo.Off, reports_time: false, shows_hints: command == Command.Check, why_slow: Mode(is_on: false, has_std: false, is_verbose: false), why_slow_file: String.new(), counts: command == Command.Test, overflow: if command == Command.Test { Overflow.Stop } else { Overflow.Wrap }, cpu: String.new(), args: List.new(),
+        debug: 0, pgo: Pgo.Off, reports_time: false, shows_hints: command == Command.Check, why_slow: Mode(is_on: false, has_std: false, is_verbose: false), why_slow_file: String.new(), counts: command == Command.Test, overflow: if command == Command.Test { Overflow.Stop } else { Overflow.Wrap }, cpu: String.new(), lib: LibKind.None, args: List.new(),
     )
     let builds = command != Command.Check && command != Command.Fix
     var i = 2usize
@@ -146,6 +151,10 @@ pub fn read(command: Command, args: List[String]) -> Result[Options, String] {
             match short_value(args, &i, "-o") {
                 Some(text) => { made.exe = text }
                 None => return Err("`-o` needs a path".to_string()),
+            }
+        } else if command == Command.Build && has_name(arg, "--lib") {
+            if arg == "--lib" || arg == "--lib=shared" { made.lib = LibKind.Shared } else if arg == "--lib=static" { made.lib = LibKind.Static } else {
+                return Err(f"unknown flag `{arg}`: expected `--lib`, `--lib=shared`, or `--lib=static`".to_string())
             }
         } else if command == Command.Build && arg == "--emit-llvm" { made.emits_llvm = true } else if command == Command.Build && has_name(arg, "--raw") {
             made.raw = value_of(args, &i, "--raw").unwrap_or(String.new())

@@ -1161,3 +1161,122 @@ fn main() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn ksc_build_lib_shared_and_static() {
+    let dir = std::env::temp_dir().join(format!("ks_build_lib_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let ks_src = r#"
+/// A 2D point.
+@c
+@derive(Copy)
+pub type Point { pub x: i32, pub y: i32 }
+
+/// Number union.
+@c
+@union
+@derive(Copy)
+pub type Num { pub i: i64, pub f: f64 }
+
+/// Operation kind.
+@derive(Copy, Eq)
+pub enum Op { Add, Mul }
+
+fn private_helper(x: i64) -> i64 { x + 1 }
+
+/// Evaluates a point with Op.
+@export
+pub fn eval_point(p: Point, op: Op) -> i64 {
+    match op {
+        Op.Add => p.x.to_i64() + p.y.to_i64(),
+        Op.Mul => p.x.to_i64() * p.y.to_i64(),
+    }
+}
+
+/// Calls a C callback twice.
+@export
+pub fn apply_cb(x: i64, cb: extern "C" fn(i64) -> i64) -> i64 {
+    unsafe { cb(cb(x)) }
+}
+
+/// Runs a Map + par for lazily without main.
+@export
+pub fn parallel_sum(n: i64) -> i64 {
+    var m = Map[i64, i64].new()
+    let _ = m.insert(1, 10)
+    let bonus = m.get(1).unwrap_or(0)
+    let s = par for i in 0..n reduce(+: 0) { i }
+    private_helper(s + bonus) - 1
+}
+"#;
+    let ks_path = dir.join("mymath.ks");
+    std::fs::write(&ks_path, ks_src).unwrap();
+    let ksc = env!("CARGO_BIN_EXE_ksc");
+    let cc = std::env::var("KS_CC").unwrap_or_else(|_| "clang".to_string());
+    let cxx = if cc.contains("gcc") { cc.replace("gcc", "g++") } else { format!("{cc}++") };
+
+    let lib_path = dir.join(if cfg!(windows) { "mymath.dll" } else { "libmymath.so" });
+    let hdr_path = dir.join(if cfg!(windows) { "mymath.h" } else { "libmymath.h" });
+    let build = Command::new(ksc)
+        .args(["build", "--lib", ks_path.to_str().unwrap(), "-o", lib_path.to_str().unwrap()])
+        .output()
+        .expect("ksc build --lib");
+    assert!(build.status.success(), "ksc build --lib failed: {}", String::from_utf8_lossy(&build.stderr));
+    let hdr = std::fs::read_to_string(&hdr_path).expect("generated header");
+    assert!(hdr.contains("extern \"C\"") && hdr.contains("/// Evaluates a point") && !hdr.contains("private_helper"));
+
+    let c_src = format!(r#"
+#include <assert.h>
+#include <stdio.h>
+#include "{}"
+static int64_t dbl(int64_t x) {{ return x * 2; }}
+int main(void) {{
+    Point p = {{ 6, 7 }};
+    assert(eval_point(p, Op_Add) == 13);
+    assert(eval_point(p, Op_Mul) == 42);
+    assert(apply_cb(5, dbl) == 20);
+    assert(parallel_sum(1000) == 499510);
+    printf("ok\n");
+    return 0;
+}}
+"#, hdr_path.file_name().unwrap().to_str().unwrap());
+    let c_path = dir.join("host.c");
+    let cpp_path = dir.join("host.cpp");
+    std::fs::write(&c_path, &c_src).unwrap();
+    std::fs::write(&cpp_path, format!("#include \"{}\"\nint main() {{ Point p{{3, 4}}; return (int)eval_point(p, Op_Add) - 7; }}\n", hdr_path.file_name().unwrap().to_str().unwrap())).unwrap();
+
+    let link_arg = if cfg!(windows) { dir.join("mymath.dll.a") } else { lib_path.clone() };
+    let c_exe = dir.join(if cfg!(windows) { "host_c.exe" } else { "host_c" });
+    let mut cmd_c = Command::new(&cc);
+    cmd_c.args(["-std=c11", "-Wall", "-Wextra", "-Werror", c_path.to_str().unwrap(), link_arg.to_str().unwrap(), "-o", c_exe.to_str().unwrap()]);
+    if !cfg!(windows) { cmd_c.arg(format!("-Wl,-rpath,{}", dir.to_str().unwrap())); }
+    let st = cmd_c.output().expect("compile C host");
+    assert!(st.status.success(), "C compile failed: {}", String::from_utf8_lossy(&st.stderr));
+    let run_c = Command::new(&c_exe).output().expect("run C host");
+    assert!(run_c.status.success() && String::from_utf8_lossy(&run_c.stdout).trim() == "ok");
+
+    let cpp_exe = dir.join(if cfg!(windows) { "host_cpp.exe" } else { "host_cpp" });
+    let mut cmd_cpp = Command::new(&cxx);
+    cmd_cpp.args(["-std=c++17", "-Wall", "-Wextra", "-Werror", cpp_path.to_str().unwrap(), link_arg.to_str().unwrap(), "-o", cpp_exe.to_str().unwrap()]);
+    if !cfg!(windows) { cmd_cpp.arg(format!("-Wl,-rpath,{}", dir.to_str().unwrap())); }
+    let st_cpp = cmd_cpp.output().expect("compile C++ host");
+    assert!(st_cpp.status.success(), "C++ compile failed: {}", String::from_utf8_lossy(&st_cpp.stderr));
+    assert!(Command::new(&cpp_exe).status().expect("run C++ host").success());
+
+    // Static library build.
+    let static_path = dir.join("libmymath.a");
+    let build_s = Command::new(ksc)
+        .args(["build", "--lib=static", ks_path.to_str().unwrap(), "-o", static_path.to_str().unwrap()])
+        .output()
+        .expect("ksc build --lib=static");
+    assert!(build_s.status.success() && static_path.exists());
+
+    // Non-C type refusal.
+    let bad_ks = dir.join("bad.ks");
+    std::fs::write(&bad_ks, "@export\npub fn bad(s: String) -> i32 { 0 }\n").unwrap();
+    let bad_out = Command::new(ksc).args(["build", "--lib", bad_ks.to_str().unwrap()]).output().unwrap();
+    assert!(!bad_out.status.success(), "expected String in @export to be refused");
+    let _ = std::fs::remove_dir_all(&dir);
+}

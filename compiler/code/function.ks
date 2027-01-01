@@ -20,6 +20,7 @@ use code.lanes
 use code.layouts
 use code.layouts.TagKind
 use code.stops
+use code.target.SystemKind
 use code.links
 use code.text
 use code.text.I32
@@ -160,17 +161,18 @@ impl Writer {
         if line.is_empty() { line } else { line.as_str()[checked 2..].to_string() }
     }
 
-    // C calls the function by another name.
+    // C calls the function by another name (or exports it from a library).
     fn export(inout self, w: Whole, unit: u32) {
         let row = w.head(unit).row
-        let outside = w.name_in(row, names.EXPORT)
+        let outside = w.export_name(row)
         let sig = w.p.checked_program.heads.of(row)
-        if !c_abi.needs_wrapper(w, sig) {
+        if !w.options.is_lib && !c_abi.needs_wrapper(w, sig) {
             let inside = self.named(w, unit)
             self.text.globals.write_format(f"@\"{outside}\" = alias ptr, ptr {inside}\n")
             return
         }
-        self.write_c_wrapper(w, unit, f"@\"{outside}\"".to_string().as_str(), "dso_local")
+        let linkage = if w.options.is_shared && w.options.system == SystemKind.Windows { "dllexport" } else { "dso_local" }
+        self.write_c_wrapper(w, unit, f"@\"{outside}\"".to_string().as_str(), linkage)
     }
 
     // Emits a C-ABI wrapper thunk for `@export` or a C callback (`extern "C" fn`), adapting structs/unions/Option[*T]

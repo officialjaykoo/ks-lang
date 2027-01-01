@@ -16,6 +16,7 @@ use check.heads.State
 use check.impls
 use check.types
 use check.types.Kind
+use parse.tree.NodeKind
 use parse.tree.NONE
 
 // Where a type is that C has to know: the `other` of an `ErrorKind.CType`.
@@ -83,9 +84,25 @@ impl Heads {
         item.kind == Kind.Declared && self.has_attribute(s, item.row(), names.C)
     }
 
+    pub fn is_fieldless_enum(self, s: Sources, ty: u32) -> bool {
+        let item = self.pool.item(ty)
+        if item.kind != Kind.Declared { return false }
+        let row = item.row()
+        if self.decls.rows[checked row].kind != NodeKind.Enum { return false }
+        if !self.pool.list(item).is_empty() { return false }
+        let at = self.spot(s, row)
+        let (from, count) = s.file(at.which).tree.inside(at.part, at.decl)
+        if count == 0 { return false }
+        for v in 0..count {
+            let member = s.file(at.which).tree.node(at.part, s.file(at.which).tree.number(at.part, from + v))
+            if s.file(at.which).tree.inside(at.part, member).1 > 0 { return false }
+        }
+        true
+    }
+
     // A type that C has to know, at `place`.
     pub fn check_c_type(inout self, s: Sources, at: Place, ty: u32, node: u32, name: u32, place: u32) -> Result[(), Fail] {
-        if self.is_c_type(ty) || (ty == types.UNIT && place & 1 == 1) || self.is_c_struct(s, ty) { return Ok(()) }
+        if self.is_c_type(ty) || (ty == types.UNIT && place & 1 == 1) || self.is_c_struct(s, ty) || self.is_fieldless_enum(s, ty) { return Ok(()) }
         if place == FIELD {
             let item = self.pool.item(ty)
             if item.kind == Kind.Array { return self.check_c_type(s, at, item.a, node, name, place) }
@@ -153,7 +170,11 @@ impl Heads {
 
     pub fn export_name(self, s: Sources, row: RowId, all: Names) -> String {
         let at = self.spot(s, row)
-        attributes.first_text(s.file(at.which), at.part, attributes.find(s.file(at.which), at.part, names.EXPORT), all)
+        let id = attributes.find(s.file(at.which), at.part, names.EXPORT)
+        if s.file(at.which).tree.number(at.part, s.file(at.which).tree.node(at.part, id).b) == 0 {
+            return all.name(self.decls.rows[checked row].name).to_string()
+        }
+        attributes.first_text(s.file(at.which), at.part, id, all)
     }
 
     pub fn push_c_type(self, e: HeadError, ty: Str, s: Sources, all: Names, inout text: String) {
