@@ -9,6 +9,7 @@ use base.errors.Span
 use driver.commands
 use driver.own_files.OwnFiles
 use driver.system.System
+use lsp.lsp_actions
 use lsp.lsp_analysis
 use lsp.lsp_analysis.OpenFile
 use lsp.lsp_analysis.Snapshot
@@ -258,6 +259,8 @@ fn build_initialize_result(enc: PosEncoding) -> JVal {
     var caps = List[(String, JVal)].new()
     lsp_json.obj_set(&caps, "positionEncoding", JVal.Str(match enc { PosEncoding.Utf8 => "utf-8".to_string(), PosEncoding.Utf16 => "utf-16".to_string() }))
     lsp_json.obj_set(&caps, "textDocumentSync", JVal.Obj(sync_pairs))
+    lsp_json.obj_set(&caps, "documentFormattingProvider", JVal.Bool(true))
+    lsp_json.obj_set(&caps, "codeActionProvider", JVal.Bool(true))
 
     var info = List[(String, JVal)].new()
     let ver = commands.VERSION
@@ -606,6 +609,65 @@ pub fn run[S: System + Sync](os: S, io: BlockingIo, args: List[String]) -> Resul
                                 }
                                 if is_cancelled {
                                     send_error(os, id, -32800, "request cancelled")
+                                    continue
+                                }
+                                let params = val.get("params").unwrap_or(JVal.Null)
+                                if method.as_str() == "textDocument/formatting" {
+                                    let uri = match params.get("textDocument") {
+                                        Some(td) => td.get_str("uri").unwrap_or(String.new()),
+                                        None => String.new(),
+                                    }
+                                    if uri.is_empty() {
+                                        send_result(os, id, JVal.Arr(List.new()))
+                                        continue
+                                    }
+                                    let path = lsp_uri.uri_to_path(uri.as_str())
+                                    let key = lsp_uri.canonical_key(path.as_str())
+                                    let text_opt = match open_files.get(key) {
+                                        Some(of) => Some(of.text.clone()),
+                                        None => io.read_file(path.as_str()).ok(),
+                                    }
+                                    match text_opt {
+                                        Some(text) => send_result(os, id, lsp_actions.format_document(text.as_str(), enc)),
+                                        None => send_result(os, id, JVal.Arr(List.new())),
+                                    }
+                                    continue
+                                }
+                                if method.as_str() == "textDocument/codeAction" {
+                                    let uri = match params.get("textDocument") {
+                                        Some(td) => td.get_str("uri").unwrap_or(String.new()),
+                                        None => String.new(),
+                                    }
+                                    if uri.is_empty() {
+                                        send_result(os, id, JVal.Arr(List.new()))
+                                        continue
+                                    }
+                                    let path = lsp_uri.uri_to_path(uri.as_str())
+                                    let key = lsp_uri.canonical_key(path.as_str())
+                                    let text = match open_files.get(key) {
+                                        Some(of) => of.text.clone(),
+                                        None => io.read_file(path.as_str()).unwrap_or(String.new()),
+                                    }
+                                    let (rs, re) = match params.get("range") {
+                                        Some(rng) => {
+                                            let s_obj = rng.get("start").unwrap_or(JVal.Null)
+                                            let e_obj = rng.get("end").unwrap_or(JVal.Null)
+                                            let sl = s_obj.get_i64("line").unwrap_or(0).max(0).wrapping_to_u32()
+                                            let sc = s_obj.get_i64("character").unwrap_or(0).max(0).wrapping_to_u32()
+                                            let el = e_obj.get_i64("line").unwrap_or(0).max(0).wrapping_to_u32()
+                                            let ec = e_obj.get_i64("character").unwrap_or(0).max(0).wrapping_to_u32()
+                                            (lsp_pos.pos_to_offset(text.as_str(), sl, sc, enc), lsp_pos.pos_to_offset(text.as_str(), el, ec, enc))
+                                        }
+                                        None => (0u32, text.byte_len().wrapping_to_u32()),
+                                    }
+                                    if last_snap.is_none() {
+                                        let snap = lsp_analysis.analyze(os, io, path.as_str(), open_files, own, std_cache_dir.as_str())
+                                        last_snap = Some(snap)
+                                    }
+                                    match last_snap {
+                                        Some(snap) => send_result(os, id, lsp_actions.code_actions(io, snap, uri.as_str(), text.as_str(), rs, re, enc, open_files)),
+                                        None => send_result(os, id, JVal.Arr(List.new())),
+                                    }
                                     continue
                                 }
                                 send_error(os, id, -32601, f"method not found: {method}".to_string().as_str())
