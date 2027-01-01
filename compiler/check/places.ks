@@ -4,6 +4,7 @@ use base.ids.NO_ROW
 use base.ids.RowId
 use base.names
 use check.abilities.Answer
+use check
 use check.Checker
 use check.decls.STD
 use check.derived
@@ -344,6 +345,9 @@ impl Checker {
             None => return Err(self.no_member(Wrong.NoField, node, ty)),
         }
         if !field.is_pub && owner != self.module { return Err(self.private_field(item.row(), node.b, node)) }
+        if h.has_attribute(s, item.row(), names.UNION) && self.flags & check.IN_UNSAFE == 0 && self.flags & check.IN_WRITE_LHS == 0 {
+            return Err(self.wrong_name(Wrong.UnsafeUnion, node, node.b))
+        }
         let of = h.field(s, ty, field.number.to_usize())?
         Ok(self.add(Op.Field, base, field.number, of, node))
     }

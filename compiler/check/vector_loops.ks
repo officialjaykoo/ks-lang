@@ -522,6 +522,7 @@ impl Checker {
             Op.Value => false,
             Op.Unit => false,
             Op.Function => false,
+            Op.ExternGlobal => false,
             Op.HoldLen => false,
             Op.HoldElements => false,
             Op.HoldOthers => false,

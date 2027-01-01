@@ -1001,6 +1001,8 @@ fn report_group(kind: Wrong) -> ReportGroup {
         Wrong.ProgramStart => ReportGroup.Types,
         Wrong.UnsafeCall => ReportGroup.Calls,
         Wrong.UnsafeC => ReportGroup.Types,
+        Wrong.UnsafeUnion => ReportGroup.Types,
+        Wrong.UnsafeGlobal => ReportGroup.Types,
         Wrong.CTypeArgs => ReportGroup.Calls,
         Wrong.NoTypeArgs => ReportGroup.Calls,
         Wrong.FnTypeArgs => ReportGroup.Calls,
@@ -1385,6 +1387,16 @@ fn report_types(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Na
             code = Code.E0031
             text.push_str("unsafe operation: calling `extern \"C\" fn ")
             text.write_format(f"{name}` requires an `unsafe` block or `unsafe fn`")
+            hint.push_str(IN_UNSAFE)
+        }
+        Wrong.UnsafeUnion => {
+            code = Code.E0031
+            text.write_format(f"unsafe operation: reading field `{name}` of `@union` requires an `unsafe` block or `unsafe fn`")
+            hint.push_str(IN_UNSAFE)
+        }
+        Wrong.UnsafeGlobal => {
+            code = Code.E0031
+            text.write_format(f"unsafe operation: accessing `extern \"C\" let {name}` requires an `unsafe` block or `unsafe fn`")
             hint.push_str(IN_UNSAFE)
         }
         Wrong.PtrOf => text.push_str("`ptr_of` expects a single `&place` argument (e.g. `ptr_of(&x)`)"),

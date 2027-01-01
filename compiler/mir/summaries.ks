@@ -945,6 +945,7 @@ impl Walk {
             Op.Load => {}
             Op.Len => {}
             Op.Tag => {}
+            Op.ExternGlobal => {}
             // Numbers and `bool`s, and a value of any type.
             _ => self.read(l, u, ins.b),
         }

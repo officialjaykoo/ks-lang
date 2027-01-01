@@ -6,6 +6,8 @@
 use base.names
 use check.types
 use check.types.Kind
+use code.c_abi
+use code.c_abi.AbiPass
 use code.text
 use code.text.I64
 use code.text.PTR
@@ -109,57 +111,207 @@ impl Writer {
 
     // The name of a function of C, which the module declares then. LLVM only knows what it does if its types are right.
     pub fn declare_extern(inout self, w: Whole, item: u32) -> u32 {
-        let name = w.p.checked_program.heads.decls.rows[checked w.item(item).row()].name
-        var (result, params) = (" void".to_string(), String.new())
-        for (i, ty) in w.p.checked_program.heads.of(w.item(item).row()).iter().enumerate() {
-            if i == 0 { result = f"{extended(ty)} {self.result_word(w, ty)}".to_string() } else { params.write_format(f"{self.text.word(w, ty)}{extended(ty)}, ") }
-        }
+        let row = w.item(item).row()
+        let name = w.p.checked_program.heads.decls.rows[checked row].name
+        let spot = w.p.checked_program.heads.spot(w.s, row)
+        let is_var = w.s.file(spot.which).tree.number(spot.part, spot.decl.b) & 0x4000_0000 != 0
+        let sig = w.p.checked_program.heads.of(row)
+        let (ret_str, param_str) = self.c_sig_strings(w, sig, is_var)
         // LLVM still knows what they do then.
         let from = if w.options.system.platform().imported.contains(f" {w.all.name(name)} ".to_string().as_str()) { " dllimport" } else { "" }
-        self.text.declare(f"declare{from}{result} @{w.all.name(name)}({without_comma(params)})".to_string().as_str())
+        self.text.declare(f"declare{from}{ret_str} @{w.all.name(name)}({param_str})".to_string().as_str())
         name
+    }
+
+    // Formats C ABI return type (with leading space and optional signext/zeroext) and parameter type list.
+    fn c_sig_strings(inout self, w: Whole, sig: Slice[u32], is_var: bool) -> (String, String) {
+        if sig.is_empty() { return (" void".to_string(), if is_var { "...".to_string() } else { String.new() }) }
+        let ret_ty = sig[checked 0]
+        let rc = c_abi.classify(w, ret_ty, true)
+        var params = String.new()
+        let ret_str = match rc.kind {
+            AbiPass.Ignore => " void".to_string(),
+            AbiPass.Direct => f"{extended(ret_ty)} {self.result_word(w, ret_ty)}".to_string(),
+            AbiPass.OptPtr => " ptr".to_string(),
+            AbiPass.Coerce1 => f" {rc.t0}".to_string(),
+            AbiPass.Coerce2 => f" {{ {rc.t0}, {rc.t1} }}".to_string(),
+            AbiPass.Sret => {
+                let rw = self.text.word(w, ret_ty)
+                params.write_format(f"ptr sret({rw}) align {rc.align}, ")
+                " void".to_string()
+            }
+            _ => " void".to_string(),
+        }
+        for i in 1..sig.len() {
+            let ty = sig[checked i]
+            let pc = c_abi.classify(w, ty, false)
+            match pc.kind {
+                AbiPass.Ignore => {}
+                AbiPass.Direct => params.write_format(f"{self.text.word(w, ty)}{extended(ty)}, "),
+                AbiPass.OptPtr => params.push_str("ptr, "),
+                AbiPass.Coerce1 => params.write_format(f"{pc.t0}, "),
+                AbiPass.Coerce2 => params.write_format(f"{pc.t0}, {pc.t1}, "),
+                AbiPass.Indirect => params.push_str("ptr, "),
+                AbiPass.ByVal => {
+                    let pw = self.text.word(w, ty)
+                    params.write_format(f"ptr byval({pw}) align {pc.align}, ")
+                }
+                _ => {}
+            }
+        }
+        if is_var { params.push_str("..., ") }
+        (move ret_str, without_comma(params).to_string())
     }
 
     fn call_extern(inout self, w: Whole, ins: Ins, item: u32) {
         let name = self.declare_extern(w, item)
-        var args = String.new()
-        for i in 0..self.number(w, ins.c + 1) {
-            let operand = self.number(w, ins.c + 2 + i)
-            let ty = self.type_of(w, operand)
-            if w.p.has(ty, known.IS_AGGREGATE) { return self.leave_open("a value with fields for C") }
-            let value = self.value(w, operand)
-            args.write_format(f"{self.text.word(w, ty)} {value}, ")
-        }
-        self.finish_c_call(w, ins, f"@{w.all.name(name)}".to_string().as_str(), args)
+        let row = w.item(item).row()
+        let spot = w.p.checked_program.heads.spot(w.s, row)
+        let is_var = w.s.file(spot.which).tree.number(spot.part, spot.decl.b) & 0x4000_0000 != 0
+        let sig = w.p.checked_program.heads.of(row)
+        self.call_c_impl(w, ins, f"@{w.all.name(name)}".to_string().as_str(), sig, is_var)
     }
 
-    fn finish_c_call(inout self, w: Whole, ins: Ins, name: Str, args: String) {
+    fn call_c_impl(inout self, w: Whole, ins: Ins, callee: Str, sig: Slice[u32], is_var: bool) {
         let result = if ins.a == NONE { types.UNIT } else { self.type_at(w, ins.a) }
-        let word = self.result_word(w, result)
-        let made = self.call(word, name, without_comma(args))
-        self.take_result(w, ins.a, result, false, made)
+        let rc = c_abi.classify(w, result, true)
+        var args = String.new()
+        let sret_ptr = if rc.kind == AbiPass.Sret {
+            let to = self.result_memory(w, ins.a, result)
+            let rw = self.text.word(w, result)
+            args.write_format(f"ptr sret({rw}) align {rc.align} {to}, ")
+            to
+        } else { text.POISON }
+        let fixed_count = if sig.is_empty() { 0u32 } else { sig.len().wrapping_to_u32() - 1 }
+        let arg_count = self.number(w, ins.c + 1)
+        for i in 0..arg_count {
+            let operand = self.number(w, ins.c + 2 + i)
+            let ty = self.type_of(w, operand)
+            let is_extra = is_var && i >= fixed_count
+            if is_extra && ty == types.F32 {
+                let v = self.value(w, operand)
+                let reg = self.register()
+                self.body.write_format(f"  {reg} = fpext float {v} to double\n")
+                args.write_format(f"double {reg}, ")
+                continue
+            }
+            if is_extra && (ty == types.I8 || ty == types.I16) {
+                let v = self.value(w, operand)
+                let reg = self.register()
+                self.body.write_format(f"  {reg} = sext {self.text.word(w, ty)} {v} to i32\n")
+                args.write_format(f"i32 {reg}, ")
+                continue
+            }
+            if is_extra && (ty == types.U8 || ty == types.U16 || ty == types.BOOL) {
+                let v = self.value(w, operand)
+                let reg = self.register()
+                self.body.write_format(f"  {reg} = zext {self.text.word(w, ty)} {v} to i32\n")
+                args.write_format(f"i32 {reg}, ")
+                continue
+            }
+            let pc = c_abi.classify(w, ty, false)
+            match pc.kind {
+                AbiPass.Ignore => {}
+                AbiPass.Direct => {
+                    let v = self.value(w, operand)
+                    args.write_format(f"{self.text.word(w, ty)}{extended(ty)} {v}, ")
+                }
+                AbiPass.OptPtr => {
+                    let at = self.memory_with(w, operand)
+                    let v = self.load(PTR, at, 8)
+                    args.write_format(f"ptr {v}, ")
+                }
+                AbiPass.Coerce1 => {
+                    let own = self.memory(w, ty)
+                    self.store_operand(w, own, operand)
+                    let reg = self.register()
+                    self.body.write_format(f"  {reg} = load {pc.t0}, ptr {own}, align {pc.align}\n")
+                    args.write_format(f"{pc.t0} {reg}, ")
+                }
+                AbiPass.Coerce2 => {
+                    let own = self.memory(w, ty)
+                    self.store_operand(w, own, operand)
+                    let r0 = self.register()
+                    self.body.write_format(f"  {r0} = load {pc.t0}, ptr {own}, align {pc.align}\n")
+                    let p1 = self.behind(own, 8)
+                    let r1 = self.register()
+                    self.body.write_format(f"  {r1} = load {pc.t1}, ptr {p1}, align 1\n")
+                    args.write_format(f"{pc.t0} {r0}, {pc.t1} {r1}, ")
+                }
+                AbiPass.Indirect => {
+                    let own = self.memory(w, ty)
+                    self.store_operand(w, own, operand)
+                    args.write_format(f"ptr {own}, ")
+                }
+                AbiPass.ByVal => {
+                    let own = self.memory(w, ty)
+                    self.store_operand(w, own, operand)
+                    let pw = self.text.word(w, ty)
+                    args.write_format(f"ptr byval({pw}) align {pc.align} {own}, ")
+                }
+                _ => {}
+            }
+        }
+        let clean_args = without_comma(args)
+        let call_ret = match rc.kind {
+            AbiPass.Ignore => "void".to_string(),
+            AbiPass.Sret => "void".to_string(),
+            AbiPass.Direct => f"{self.result_word(w, result)}".to_string(),
+            AbiPass.OptPtr => "ptr".to_string(),
+            AbiPass.Coerce1 => rc.t0.clone(),
+            AbiPass.Coerce2 => f"{{ {rc.t0}, {rc.t1} }}".to_string(),
+            _ => "void".to_string(),
+        }
+        let call_sig = if is_var {
+            let (_, ps) = self.c_sig_strings(w, sig, true)
+            f" ({ps})".to_string()
+        } else { String.new() }
+        if call_ret.as_str() == "void" {
+            self.body.write_format(f"  call void{call_sig} {callee}({clean_args})\n")
+            let _ = sret_ptr
+            return
+        }
+        let reg = self.register()
+        self.body.write_format(f"  {reg} = call {call_ret}{call_sig} {callee}({clean_args})\n")
+        if ins.a == NONE || result == types.UNIT { return }
+        let at = self.address(w, ins.a)
+        match rc.kind {
+            AbiPass.Direct => self.store_result(w, result, reg, at),
+            AbiPass.OptPtr => self.store(PTR, reg, at, 8),
+            AbiPass.Coerce1 => self.body.write_format(f"  store {rc.t0} {reg}, ptr {at}, align {rc.align}\n"),
+            AbiPass.Coerce2 => {
+                let r0 = self.register()
+                let r1 = self.register()
+                let p1 = self.behind(at, 8)
+                self.body.write_format(f"  {r0} = extractvalue {{ {rc.t0}, {rc.t1} }} {reg}, 0\n  store {rc.t0} {r0}, ptr {at}, align {rc.align}\n  {r1} = extractvalue {{ {rc.t0}, {rc.t1} }} {reg}, 1\n  store {rc.t1} {r1}, ptr {p1}, align 1\n")
+            }
+            _ => {}
+        }
     }
 
     // Through a closure in a box, or a pointer that C has too.
     pub fn call_boxed(inout self, w: Whole, ins: Ins) {
         let callee = self.type_of(w, ins.b)
         let is_c = w.item(callee).kind == Kind.CFnType
-        let result = if ins.a == NONE { types.UNIT } else { self.type_at(w, ins.a) }
-        let gives_memory = !is_c && w.layouts.is_returned_in_memory(w.p, result)
-        var args = String.new()
-        var function = text.POISON
-        if is_c { function = self.value(w, ins.b) } else {
-            let at = self.memory_with(w, ins.b)
-            function = self.load(PTR, at, 8)
-            let behind = self.behind(at, 16)
-            let taken = self.load(PTR, behind, 8)
-            if gives_memory { args.write_format(f"ptr {self.result_memory(w, ins.a, result)}, ") }
-            args.write_format(f"ptr {taken}, ")
+        if is_c {
+            let function = self.value(w, ins.b)
+            let sig = w.p.checked_program.heads.pool.list(w.item(callee))
+            self.call_c_impl(w, ins, f"{function}".to_string().as_str(), sig, false)
+            return self.jump(self.number(w, ins.c))
         }
+        let result = if ins.a == NONE { types.UNIT } else { self.type_at(w, ins.a) }
+        let gives_memory = w.layouts.is_returned_in_memory(w.p, result)
+        var args = String.new()
+        let at = self.memory_with(w, ins.b)
+        let function = self.load(PTR, at, 8)
+        let behind = self.behind(at, 16)
+        let taken = self.load(PTR, behind, 8)
+        if gives_memory { args.write_format(f"ptr {self.result_memory(w, ins.a, result)}, ") }
+        args.write_format(f"ptr {taken}, ")
         for i in 0..self.number(w, ins.c + 1) {
             let operand = self.number(w, ins.c + 2 + i)
             let ty = self.type_of(w, operand)
-            if form.kind_of(operand) == form.INOUT { args.write_format(f"ptr {self.address(w, form.number_of(operand))}, ") } else if w.p.has(ty, known.IS_AGGREGATE) || (!is_c && w.layouts.goes_by_pointer(w.p, ty)) {
+            if form.kind_of(operand) == form.INOUT { args.write_format(f"ptr {self.address(w, form.number_of(operand))}, ") } else if w.p.has(ty, known.IS_AGGREGATE) || w.layouts.goes_by_pointer(w.p, ty) {
                 let is_over = gives_memory && form.kind_of(operand) != form.CONST && ins.a != NONE && self.in_place.share(self.place(w, ins.a), self.place(w, form.number_of(operand)))
                 // The closure may change what it gets for its own.
                 if form.kind_of(operand) == form.COPY && !is_over { args.write_format(f"ptr {self.memory_with(w, operand)}, ") } else {
@@ -169,8 +321,7 @@ impl Writer {
                 }
             } else {
                 let value = self.value(w, operand)
-                let way = if is_c { extended(ty) } else { "" }
-                args.write_format(f"{self.text.word(w, ty)}{way} {value}, ")
+                args.write_format(f"{self.text.word(w, ty)} {value}, ")
             }
         }
         let word = if gives_memory { text.VOID } else { self.result_word(w, result) }

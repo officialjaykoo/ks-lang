@@ -3,6 +3,7 @@
 use check.types
 use check.types.Item
 use check.types.Kind
+use code.c_abi
 use code.casts
 use code.layouts
 use code.layouts.TagKind
@@ -86,7 +87,14 @@ impl Writer {
             ConstKind.Function => {
                 if w.item(ty).kind != Kind.CFnType { return Some(text.POISON) }
                 let unit = w.middle.summaries.unit_of(w.lists(self.unit).function(self.u, of.low.wrapping_to_u32()))
-                if unit != NONE { Some(self.named(w, unit)) } else { None }
+                if unit == NONE { return None }
+                let sig = w.p.checked_program.heads.pool.list(w.item(ty))
+                if c_abi.needs_wrapper(w, sig) {
+                    let sym = f"@cw{unit}".to_string()
+                    self.write_c_wrapper(w, unit, sym.as_str(), "private")
+                    return Some(text.value(ValueKind.CWrap, unit))
+                }
+                Some(self.named(w, unit))
             }
             ConstKind.Make => None,
         }

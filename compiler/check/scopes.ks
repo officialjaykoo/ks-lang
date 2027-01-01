@@ -42,6 +42,27 @@ impl Heads {
         if found != NO_ROW && self.decls.rows[checked found].kind == NodeKind.ComptimeLet { Ok(found) } else { Ok(NO_ROW) }
     }
 
+    // The `extern "C" let` global that a name means, or `NO_ROW`.
+    pub fn find_extern_global(inout self, s: Sources, at: Place, id: u32, name: u32, qualifier: u32) -> Result[RowId, Fail] {
+        var found = NO_ROW
+        if qualifier != names.NO_NAME {
+            let module = self.module_of(s, at, id, name, qualifier)?
+            if module == NO_MODULE { return Ok(NO_ROW) }
+            found = self.decls.item(module, name)
+            if found == NO_ROW || self.decls.rows[checked found].kind != NodeKind.ExternLet { return Ok(NO_ROW) }
+            if !self.is_visible(at, found) { return self.fail_row(s, at, ErrorKind.Private, id, name, found.n, types.ERROR) }
+            return Ok(found)
+        }
+        found = self.decls.item(at.module, name)
+        if found == NO_ROW {
+            match self.decls.used(at.module, name) {
+                Target.Row(row) => { found = row }
+                _ => {}
+            }
+        }
+        if found != NO_ROW && self.decls.rows[checked found].kind == NodeKind.ExternLet { Ok(found) } else { Ok(NO_ROW) }
+    }
+
     pub fn is_visible(self, at: Place, row: RowId) -> bool {
         let r = self.decls.rows[checked row]
         r.flags & decls.PUB != 0 || self.decls.module(r) == at.module

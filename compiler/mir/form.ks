@@ -30,6 +30,7 @@ pub enum Op {
     // Of a loop that goes `n` rounds at a time: where the last of these ends. That is `start` if `end` is not behind it.
     Lanes, // place, start, [end, n]
     Address, // place, place: a pointer to the second one
+    ExternGlobal, // place, function-slot holding the ExternLet row id
     Box, // place, closure: on the heap
     Lend, // local, place: until it is lent again, the local is another name for it
     // The value in a place ends: its own `drop` runs, if its type has one, and then all its parts end.

@@ -158,6 +158,7 @@ fn number_of(kind: NodeKind) -> u64 {
         NodeKind.Impl => 3,
         NodeKind.Fn => 4,
         NodeKind.ExternFn => 5,
+        NodeKind.ExternLet => 5,
         NodeKind.ComptimeLet => 6,
         NodeKind.ComptimeBlock => 7,
         NodeKind.Use => 8,

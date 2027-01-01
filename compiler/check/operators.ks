@@ -175,6 +175,7 @@ impl Checker {
             Op.Value => Ok(false),
             Op.Unit => Ok(false),
             Op.Function => Ok(false),
+            Op.ExternGlobal => Ok(false),
             Op.Address => self.may_write(node.a),
             // Statements.
             Op.Block => {

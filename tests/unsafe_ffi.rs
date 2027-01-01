@@ -565,9 +565,8 @@ fn main() {
         "E0032",
     );
     expect_err(
-        "extern_by_val_c_struct_param",
+        "extern_by_val_non_c_struct_param",
         r#"
-@c
 type Pt { x: i64, y: i64 }
 extern "C" fn bad(p: Pt)
 fn main() {}
@@ -575,9 +574,8 @@ fn main() {}
         "E0032",
     );
     expect_err(
-        "export_by_val_c_struct_ret",
+        "export_by_val_non_c_struct_ret",
         r#"
-@c
 type Pt { x: i64, y: i64 }
 @export("bad_ret")
 fn bad() -> Pt { Pt(x: 1, y: 2) }
@@ -676,4 +674,252 @@ fn main() {
 "#;
     let src = src.replace("LIBRARY", if cfg!(windows) { "msvcrt.dll" } else { "libc.so.6" });
     assert_eq!(run_ks("library", &src).trim(), "ok");
+}
+
+/// Part 1 C interop: variadics with default promotions, @c structs by value (1..24 B, ints/floats/mixed)
+/// across extern/callback/@export against real C, @union, extern "C" let, extern "C" fn calls, Option[*T]/Option[CFn].
+#[test]
+fn part1_c_abi_full_with_real_c() {
+    let dir = std::env::temp_dir().join(format!("ks_p1_cabi_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let c_src = r#"
+#include <stdint.h>
+#include <stddef.h>
+
+typedef struct { uint8_t a; } S1;
+typedef struct { uint8_t a; uint8_t b; uint8_t c; } S3;
+typedef struct { int32_t a; } S4;
+typedef struct { float a; float b; } S8F;
+typedef struct { int32_t a; float b; } S8M;
+typedef struct { float a; float b; float c; } S12F;
+typedef struct { int64_t a; double b; } S16M;
+typedef struct { int64_t a; int64_t b; int32_t c; } S24;
+typedef union { int32_t i; float f; } U4;
+
+typedef struct {
+    int32_t *p;
+    int32_t (*cb)(int32_t);
+} OptBox;
+
+int32_t c_global_num = 12345;
+
+S1 c_s1(S1 v) { S1 r = { (uint8_t)(v.a + 1) }; return r; }
+S3 c_s3(S3 v) { S3 r = { (uint8_t)(v.a + 1), (uint8_t)(v.b + 2), (uint8_t)(v.c + 3) }; return r; }
+S4 c_s4(S4 v) { S4 r = { v.a * 3 }; return r; }
+S8F c_s8f(S8F v) { S8F r = { v.a + 1.5f, v.b * 2.0f }; return r; }
+S8M c_s8m(S8M v) { S8M r = { v.a + 10, v.b + 0.25f }; return r; }
+S12F c_s12f(S12F v) { S12F r = { v.a + 1.0f, v.b + 2.0f, v.c + 3.0f }; return r; }
+S16M c_s16m(S16M v) { S16M r = { v.a + 100, v.b + 2.5 }; return r; }
+S24 c_s24(S24 v) { S24 r = { v.a + 1, v.b + 2, v.c + 3 }; return r; }
+U4 c_u4(U4 v) { U4 r; r.i = v.i + 1; return r; }
+
+int32_t c_opt_ptr(int32_t *p) { return p ? (*p + 1) : -1; }
+int32_t *c_ret_opt(int32_t *p, int32_t want_null) { return want_null ? NULL : p; }
+int32_t c_opt_box(OptBox b) {
+    int32_t s = b.p ? *b.p : -10;
+    int32_t t = b.cb ? b.cb(5) : -20;
+    return s + t;
+}
+
+typedef S16M (*cb_s16m_t)(S16M);
+typedef S24 (*cb_s24_t)(S24);
+S16M c_call_cb16(cb_s16m_t cb, S16M v) { return cb(v); }
+S24 c_call_cb24(cb_s24_t cb, S24 v) { return cb(v); }
+
+extern S16M ks_exp_s16m(S16M v);
+extern S24 ks_exp_s24(S24 v);
+int64_t c_test_exports(void) {
+    S16M a = { 7, 3.5 };
+    S16M ra = ks_exp_s16m(a);
+    S24 b = { 10, 20, 30 };
+    S24 rb = ks_exp_s24(b);
+    return ra.a + (int64_t)(ra.b * 2.0) + rb.a + rb.b + rb.c;
+}
+"#;
+    let c_path = dir.join("helper.c");
+    let obj_path = dir.join("helper.o");
+    let lib_path = dir.join("libhelper.a");
+    std::fs::write(&c_path, c_src).unwrap();
+
+    let cc = Command::new("clang")
+        .args(["-O2", "-c", c_path.to_str().unwrap(), "-o", obj_path.to_str().unwrap()])
+        .output()
+        .expect("clang -c");
+    assert!(cc.status.success(), "clang failed: {}", String::from_utf8_lossy(&cc.stderr));
+    let ar = Command::new("llvm-ar")
+        .args(["rcs", lib_path.to_str().unwrap(), obj_path.to_str().unwrap()])
+        .output()
+        .expect("llvm-ar");
+    assert!(ar.status.success(), "llvm-ar failed: {}", String::from_utf8_lossy(&ar.stderr));
+
+    let ks_src = r#"
+@c
+@derive(Copy)
+type S1 { a: u8 }
+@c
+@derive(Copy)
+type S3 { a: u8, b: u8, c: u8 }
+@c
+@derive(Copy)
+type S4 { a: i32 }
+@c
+@derive(Copy)
+type S8F { a: f32, b: f32 }
+@c
+@derive(Copy)
+type S8M { a: i32, b: f32 }
+@c
+@derive(Copy)
+type S12F { a: f32, b: f32, c: f32 }
+@c
+@derive(Copy)
+type S16M { a: i64, b: f64 }
+@c
+@derive(Copy)
+type S24 { a: i64, b: i64, c: i32 }
+
+@c
+@union
+@derive(Copy)
+type U4 { i: i32, f: f32 }
+
+@c
+@derive(Copy)
+type OptBox {
+    p: Option[*i32],
+    cb: Option[extern "C" fn(i32) -> i32],
+}
+
+extern "C" let c_global_num: i32
+extern "C" fn snprintf(buf: *u8, n: usize, fmt: *u8, ...) -> i32
+extern "C" fn c_s1(v: S1) -> S1
+extern "C" fn c_s3(v: S3) -> S3
+extern "C" fn c_s4(v: S4) -> S4
+extern "C" fn c_s8f(v: S8F) -> S8F
+extern "C" fn c_s8m(v: S8M) -> S8M
+extern "C" fn c_s12f(v: S12F) -> S12F
+extern "C" fn c_s16m(v: S16M) -> S16M
+extern "C" fn c_s24(v: S24) -> S24
+extern "C" fn c_u4(v: U4) -> U4
+extern "C" fn c_opt_ptr(p: Option[*i32]) -> i32
+extern "C" fn c_ret_opt(p: Option[*i32], want_null: i32) -> Option[*i32]
+extern "C" fn c_opt_box(b: OptBox) -> i32
+extern "C" fn c_call_cb16(cb: extern "C" fn(S16M) -> S16M, v: S16M) -> S16M
+extern "C" fn c_call_cb24(cb: extern "C" fn(S24) -> S24, v: S24) -> S24
+extern "C" fn c_test_exports() -> i64
+
+fn add_ten(x: i32) -> i32 { x + 10 }
+
+@export("ks_exp_s16m")
+fn exp_s16m(v: S16M) -> S16M { S16M(a: v.a * 2, b: v.b + 1.0) }
+
+@export("ks_exp_s24")
+fn exp_s24(v: S24) -> S24 { S24(a: v.a + 1, b: v.b + 2, c: v.c + 3) }
+
+fn cb16(v: S16M) -> S16M { S16M(a: v.a + 5, b: v.b * 2.0) }
+fn cb24(v: S24) -> S24 { S24(a: v.a * 2, b: v.b * 3, c: v.c * 4) }
+
+fn main() {
+    var a_opt: Array[Option[*i32], 2] = [None, None]
+    assert(ptr_of(&a_opt[1]).addr() - ptr_of(&a_opt[0]).addr() == 8)
+    var a_cfn: Array[Option[extern "C" fn(i32) -> i32], 2] = [None, None]
+    assert(ptr_of(&a_cfn[1]).addr() - ptr_of(&a_cfn[0]).addr() == 8)
+    var a_u4: Array[U4, 2] = [U4(i: 0), U4(i: 0)]
+    assert(ptr_of(&a_u4[1]).addr() - ptr_of(&a_u4[0]).addr() == 4)
+
+    unsafe {
+        // 1. Variadic with C default argument promotions (i8, u16, f32).
+        var buf: Array[u8, 64] = Array.filled(0)
+        let n = snprintf(ptr_of(&buf[0]), 64usize, "%d %u %.1f\0".as_bytes().as_ptr(), -5i8, 42u16, 2.5f32)
+        assert(n == 9)
+        let s = Str.from_utf8_unchecked(buf[checked ..n.wrapping_to_usize()])
+        assert(s == "-5 42 2.5")
+
+        // 2. @c structs by value (1..24 bytes).
+        assert(c_s1(S1(a: 10)).a == 11)
+        let r3 = c_s3(S3(a: 1, b: 2, c: 3))
+        assert(r3.a == 2 && r3.b == 4 && r3.c == 6)
+        assert(c_s4(S4(a: 7)).a == 21)
+        let r8f = c_s8f(S8F(a: 2.0, b: 3.0))
+        assert(r8f.a == 3.5 && r8f.b == 6.0)
+        let r8m = c_s8m(S8M(a: 5, b: 1.5))
+        assert(r8m.a == 15 && r8m.b == 1.75)
+        let r12 = c_s12f(S12F(a: 1.0, b: 2.0, c: 3.0))
+        assert(r12.a == 2.0 && r12.b == 4.0 && r12.c == 6.0)
+        let r16 = c_s16m(S16M(a: 20, b: 1.5))
+        assert(r16.a == 120 && r16.b == 4.0)
+        let r24 = c_s24(S24(a: 10, b: 20, c: 30))
+        assert(r24.a == 11 && r24.b == 22 && r24.c == 33)
+
+        // 3. @union by value and field access.
+        var u = U4(i: 41)
+        let ur = c_u4(u)
+        assert(ur.i == 42)
+        u.i = 99
+        assert(u.i == 99)
+
+        // 4. extern "C" let global.
+        assert(c_global_num == 12345)
+
+        // 5. Calling extern "C" fn value directly in unsafe.
+        let fp: extern "C" fn(S16M) -> S16M = cb16
+        let rfp = fp(S16M(a: 3, b: 4.0))
+        assert(rfp.a == 8 && rfp.b == 8.0)
+
+        // 6. Option[*T] and Option[extern "C" fn(..)] in C signatures and @c structs.
+        var x = 70i32
+        assert(c_opt_ptr(None) == -1)
+        assert(c_opt_ptr(Some(ptr_of(&x))) == 71)
+        assert(c_ret_opt(Some(ptr_of(&x)), 1).is_none())
+        let got_p = c_ret_opt(Some(ptr_of(&x)), 0).unwrap()
+        assert(got_p.read() == 70)
+        assert(c_opt_box(OptBox(p: None, cb: None)) == -30)
+        assert(c_opt_box(OptBox(p: Some(ptr_of(&x)), cb: Some(add_ten))) == 85)
+
+        // 7. Callbacks and @export with structs by value.
+        let rc16 = c_call_cb16(cb16, S16M(a: 10, b: 2.5))
+        assert(rc16.a == 15 && rc16.b == 5.0)
+        let rc24 = c_call_cb24(cb24, S24(a: 2, b: 3, c: 4))
+        assert(rc24.a == 4 && rc24.b == 9 && rc24.c == 16)
+        assert(c_test_exports() == 14 + 9 + 11 + 22 + 33)
+    }
+    BlockingIo.new().println("part1-ok")
+}
+"#;
+    let ks_path = dir.join("main.ks");
+    let exe_path = dir.join(if cfg!(windows) { "main.exe" } else { "main" });
+    std::fs::write(&ks_path, ks_src).unwrap();
+
+    let ksc = env!("CARGO_BIN_EXE_ksc");
+    let build = Command::new(ksc)
+        .args([
+            "build",
+            ks_path.to_str().unwrap(),
+            "-o",
+            exe_path.to_str().unwrap(),
+            "-L",
+            dir.to_str().unwrap(),
+            "-l",
+            "helper",
+        ])
+        .output()
+        .expect("ksc build part1");
+    assert!(
+        build.status.success(),
+        "ksc build failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let run = Command::new(&exe_path).output().expect("run part1");
+    assert!(run.status.success(), "part1 failed: {}", String::from_utf8_lossy(&run.stderr));
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "part1-ok");
+    let _ = std::fs::remove_dir_all(&dir);
+
+    // Negative checks: union read without unsafe, global without unsafe, CFnType call without unsafe, @union without @c.
+    expect_err("union_read_safe", "@c\n@union\ntype U { a: i32, b: f32 }\nfn main() {\n    let u = U(a: 1)\n    let _ = u.a\n}\n", "E0031");
+    expect_err("union_no_c", "@union\ntype U { a: i32, b: f32 }\nfn main() {}\n", "E0032");
+    expect_err("global_safe", "extern \"C\" let g: i32\nfn main() { let _ = g }\n", "E0031");
+    expect_err("cfn_call_safe", "fn f(x: i32) -> i32 { x }\nfn main() { let p: extern \"C\" fn(i32) -> i32 = f\n let _ = p(1) }\n", "E0031");
 }

@@ -38,7 +38,7 @@ pub comptime let VECTOR: u32 = 47
 pub comptime let SELECT: u32 = 48
 
 // And names that the parser looks for, and from `std` on the type checker.
-comptime let KNOWN: Array[Str, 411] = [
+comptime let KNOWN: Array[Str, 412] = [
     "_", "str", "mut", "Sendable", "Sync",
     "bool", "char", "i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize", "f32", "f64",
     "checked", "requires", "width", "grain", "reduce", "min", "max", "fast_math", "relaxed",
@@ -89,6 +89,7 @@ comptime let KNOWN: Array[Str, 411] = [
     "Id", "Table", "__id_from",
     "Encode", "Decode", "encode", "decode", "name", "__encode_list", "__encode_item", "__encode_list_end", "__encode_fields", "__encode_field", "__encode_fields_end", "__encode_variant", "__encode_value", "__encode_variant_end",
     "__decode_list", "__value_of_list", "__end_of_list", "__decode_fields", "__decode_next", "__decode_which", "__decode_field", "__field_there", "__field_or_none", "__decode_variant", "__decode_values", "__decode_value", "__decode_values_end",
+    "union",
 ]
 
 // The methods that turn one number into another, behind them: each of these for `char` and the types from `i8` to `f64`.
@@ -100,8 +101,9 @@ pub comptime let TOL: u32 = 381
 // Std declares this C function on Windows only.
 pub comptime let ERRNO: u32 = 382
 pub comptime let POOL_SET_THREADS: u32 = 383
-pub comptime let FIRST_CAST: u32 = 461
-pub comptime let LAST_CAST: u32 = 520
+pub comptime let UNION: u32 = 461
+pub comptime let FIRST_CAST: u32 = 462
+pub comptime let LAST_CAST: u32 = 521
 pub comptime let UNDERSCORE: u32 = 50
 pub comptime let STR: u32 = 51
 pub comptime let MUT: u32 = 52

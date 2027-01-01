@@ -499,6 +499,7 @@ impl Finder {
                 self.add(What.Reads, ins.b)
                 self.add(What.Pins, ins.b)
             }
+            Op.ExternGlobal => {}
             Op.Slice => {
                 self.operand(ins.b)
                 self.pin(ins.b)

@@ -14,7 +14,7 @@ use parse.tree.NONE
 enum Place { File, Impl, Trait }
 
 fn is_item_attribute(name: u32) -> bool {
-    name == names.FAST_MATH || (name >= names.ALIGN && name <= names.NOINLINE)
+    name == names.FAST_MATH || name == names.UNION || (name >= names.ALIGN && name <= names.NOINLINE)
 }
 
 fn is_repeatable(name: u32) -> bool {
@@ -350,17 +350,34 @@ impl Parser {
         Ok(self.add(kind, start, self.last_of(ty), name, ty))
     }
 
-    // `extern "C" fn name(a: A) -> R`
+    // `extern "C" fn name(a: A, ...) -> R` or `extern "C" let name: T`
     fn parse_extern_fn(inout self) -> Result[u32, ParseError] {
         let start = self.pos
         self.bump()
         if !self.at(TokenKind.StrLit) { return Err(self.error_here(ErrorKind.Abi)) }
         self.bump()
+        if self.eat(TokenKind.Let) {
+            let name = self.expect_ident()?
+            let _ = self.expect(TokenKind.Colon)?
+            let ty = self.parse_type()?
+            let at = self.extra_place()
+            self.tree.extra.push(self.token_place(start + 1))
+            self.tree.extra.push(ty)
+            return Ok(self.add(NodeKind.ExternLet, start, self.last_of(ty), name, at))
+        }
         let _ = self.expect(TokenKind.Fn)?
         let name = self.expect_ident()?
         let _ = self.expect(TokenKind.LParen)?
         let from = self.waiting.len()
+        var is_variadic = false
         while !self.at_end(TokenKind.RParen) {
+            if self.at(TokenKind.DotDot) && self.kind_at(self.pos + 1) == TokenKind.Dot {
+                self.bump()
+                self.bump()
+                is_variadic = true
+                let _ = self.eat(TokenKind.Comma)
+                break
+            }
             let first = self.pos
             let param = self.expect_ident()?
             let _ = self.expect(TokenKind.Colon)?
@@ -376,7 +393,7 @@ impl Parser {
             last = self.last_of(result)
         }
         let (at, count) = (self.extra_place(), self.count_from(from))
-        self.tree.extra.push(self.token_place(start + 1))
+        self.tree.extra.push(self.token_place(start + 1) | (if is_variadic { tree.VARIADIC } else { 0 }))
         self.tree.extra.push(result)
         self.tree.extra.push(count)
         self.take_list(from)

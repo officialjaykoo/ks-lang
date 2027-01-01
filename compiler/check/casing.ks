@@ -281,6 +281,7 @@ impl Walk {
                 self.open(all, at, decl, if is_given { Style.Any } else { Style.Snake }, if is_member { What.Method } else { What.Function }, is_seen, false)
             }
             NodeKind.ExternFn => self.open(all, at, decl, Style.Any, What.Function, is_pub, false),
+            NodeKind.ExternLet => self.open(all, at, decl, Style.Any, What.Constant, is_pub, false),
             NodeKind.Type => self.open(all, at, decl, if is_c { Style.Any } else { Style.Pascal }, What.Type, is_pub, is_shown),
             NodeKind.Enum => self.open(all, at, decl, Style.Pascal, What.Enum, is_pub, is_shown),
             NodeKind.Trait => self.open(all, at, decl, Style.Pascal, What.Trait, is_pub, false),

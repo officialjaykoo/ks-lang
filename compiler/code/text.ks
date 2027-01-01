@@ -6,6 +6,7 @@
 // A `Word` is a type and a `Value` is an operand, and both know their text without the module. So nothing here is put together from strings
 // that are made for it. What has no short text, as a constant with fields, gets memory of its own in the module, with a number.
 
+use base.names
 use check.types
 use check.types.Kind
 use code.layouts
@@ -74,6 +75,8 @@ pub enum ValueKind {
     Extern,
     // The function that drops the value of a closure in a box.
     BoxDrop,
+    // A C-ABI wrapper thunk for a KS callback (`@cw<unit>`).
+    CWrap,
 }
 
 @derive(Copy)
@@ -153,6 +156,7 @@ impl Show for Value {
             ValueKind.Args => buf.push_str("@__ks_argv"),
             ValueKind.Extern => buf.write_format(f"@x{self.low}"),
             ValueKind.BoxDrop => buf.write_format(f"@d{self.low}"),
+            ValueKind.CWrap => buf.write_format(f"@cw{self.low}"),
         }
     }
 }
@@ -245,6 +249,12 @@ impl Text {
         self.metadata_count += 1
         self.metadata.write_format(f"!{number} = distinct !{{!{number}{behind}}}\n")
         number
+    }
+
+    pub fn mark_declared(inout self, name: Str) -> bool {
+        if self.declared.contains(name) { return false }
+        let _ = self.declared.insert(name.to_string())
+        true
     }
 
     // Puts a declaration outside of the functions, once for its name.
@@ -369,6 +379,11 @@ impl Text {
             return self.define(f"[{layouts.length_of(w.p, of.b)} x {one}]".to_string().as_str())
         }
         if w.is_enum(ty) { return self.enum_word(w, ty) }
+        if of.kind == Kind.Declared && w.p.checked_program.heads.has_attribute(w.s, of.row(), names.UNION) {
+            let whole = w.layouts.all[checked ty.to_usize()]
+            let al = if whole.align <= 8 { f"[0 x {int_word(whole.align)}]".to_string() } else { f"[0 x <{whole.align / 8} x i64>]".to_string() }
+            return self.define(f"{{ {al}, [{whole.size} x i8] }}".to_string().as_str())
+        }
         // A type, a tuple or a closure. Where LLVM would put a field somewhere else, it gets bytes in front of it.
         var body = String.new()
         var at = 0u32

@@ -392,12 +392,14 @@ impl Checker {
             e.number = m.row.n
             return Err(self.fail(e))
         }
-        if count != fields { return Err(self.wrong_count(if m.variant.is_some() { Wrong.ValueCount } else { Wrong.FieldCount }, node, name, fields, count)) }
+        let is_union = m.variant.is_none() && h.has_attribute(s, m.row, names.UNION)
+        let want_count = if is_union { 1u32 } else { fields }
+        if count != want_count { return Err(self.wrong_count(if m.variant.is_some() { Wrong.ValueCount } else { Wrong.FieldCount }, node, name, want_count, count)) }
         match m.variant {
             Some(variant) => { self.check_all_named(f, m.row, variant, from, count)? }
             None => {}
         }
-        // The nodes in the order of the declaration.
+        // The nodes in the order of the declaration (or just the 1 initialized field for `@union`).
         let slots = self.waiting.len()
         for _ in 0..count { self.waiting.push(NONE) }
         var is_peeked = params > 0
@@ -410,7 +412,8 @@ impl Checker {
                 if m.variant.is_some() && self.private[checked g.name.to_usize()] { return Err(Fail.Open) }
                 return Err(self.wrong_names(if m.variant.is_some() { Wrong.NoFieldOnVariant } else { Wrong.NoFieldOn }, arg, g.name, name))
             }
-            if self.waiting[checked slots + number.to_usize()] != NONE { return Err(self.wrong_name(Wrong.DuplicateField, arg, g.name)) }
+            let slot_idx = if is_union { 0usize } else { number.to_usize() }
+            if self.waiting[checked slots + slot_idx] != NONE { return Err(self.wrong_name(Wrong.DuplicateField, arg, g.name)) }
             let of = h.field(s, ty, (first + number).to_usize())?
             var made = NONE
             if is_peeked {
@@ -433,7 +436,7 @@ impl Checker {
                 e.ty2 = self.ty(made)
                 return Err(self.fail(e))
             }
-            self.waiting[checked slots + number.to_usize()] = made
+            self.waiting[checked slots + slot_idx] = made
         }
         // Nothing is asked of a value.
         for i in 0..count {
@@ -685,7 +688,23 @@ impl Checker {
         if state != State.Right { return Err(Fail.Open) }
         let base = self.waiting.len()
         let params = h.of(row).len().wrapping_to_u32() - 1
-        self.args(&h, s, f, node, Callee(name: named.name, row: row, at: Some(at), count: params, only: NONE, types: NONE, skip: 0, closure: NONE), from, count, NONE)?
+        let is_variadic = is_c && s.file(at.which).tree.number(at.part, at.decl.b) & tree.VARIADIC != 0
+        if is_variadic {
+            if count < params { return Err(self.wrong_count(Wrong.ArgCount, node, name, params, count)) }
+            self.args(&h, s, f, node, Callee(name: named.name, row: row, at: Some(at), count: params, only: NONE, types: NONE, skip: 0, closure: NONE), from, params, NONE)?
+            for i in params..count {
+                let g = self.given(f, f.tree.number(self.part, from + i))
+                let made = self.expr(&h, s, f, g.value, NONE)?
+                let val = self.consume(&h, s, made)?
+                let vty = self.ty(val)
+                if !h.is_c_type(vty) && !h.is_c_struct(s, vty) {
+                    return Err(self.wrong_argument(h, f, g, types.I64, val))
+                }
+                self.waiting.push(val)
+            }
+        } else {
+            self.args(&h, s, f, node, Callee(name: named.name, row: row, at: Some(at), count: params, only: NONE, types: NONE, skip: 0, closure: NONE), from, count, NONE)?
+        }
         h.pool.start()
         let callee = h.pool.end_row(Kind.FnItem, row)
         let start = self.end_list(base)

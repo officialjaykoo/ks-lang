@@ -132,6 +132,7 @@ fn operands(names: Slice[bool], l: Lists, u: Unit, ins: form.Ins) -> Option[Str]
         Op.Len => is_place(names, ins.b),
         Op.Tag => is_place(names, ins.b),
         Op.Address => is_place(names, ins.b),
+        Op.ExternGlobal => true,
         Op.Lend => is_place(names, ins.b) && l.local(u, ins.a).flags & form.IS_LENT != 0,
         Op.Drop => true,
         Op.DropIf => is_bool(names, l, u, ins.b),

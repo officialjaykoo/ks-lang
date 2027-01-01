@@ -124,6 +124,7 @@ impl Lowering {
                 self.push(Op.Use, 0, to, value, NONE, id)
                 form.COPY | to
             }
+            hir.Op.ExternGlobal => self.made_by(p, Op.ExternGlobal, 0, node.a, NONE, node.ty, id),
             hir.Op.Function => {
                 let of = self.function_number(node.a)
                 self.constant(p, ConstKind.Function, node.ty, of.to_u64(), 0)

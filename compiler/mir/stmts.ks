@@ -67,7 +67,10 @@ impl Lowering {
                     return
                 }
                 hir.Op.Call => { self.is_result = true }
-                hir.Op.CallValue => { self.is_result = p.kind(b.node(node.a).ty) != Kind.BoxedFn }
+                hir.Op.CallValue => {
+                    let k = p.kind(b.node(node.a).ty)
+                    self.is_result = k != Kind.BoxedFn && k != Kind.CFnType
+                }
                 _ => {}
             }
         }

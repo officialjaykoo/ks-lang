@@ -63,24 +63,32 @@ fn is_same_for_c(a: Slice[u32], b: Slice[u32]) -> bool {
 }
 
 impl Heads {
-    fn is_c_type(self, ty: u32) -> bool {
+    pub fn is_c_option_ptr(self, ty: u32) -> bool {
+        let item = self.pool.item(ty)
+        if item.kind != Kind.Declared || item.row() != self.decls.std_item(names.OPTION) { return false }
+        let args = self.pool.list(item)
+        if args.len() != 1 { return false }
+        let inner = self.pool.item(args[checked 0]).kind
+        inner == Kind.Ptr || inner == Kind.CFnType
+    }
+
+    pub fn is_c_type(self, ty: u32) -> bool {
         let kind = self.pool.item(ty).kind
-        if kind == Kind.Ptr || kind == Kind.CFnType { return true }
+        if kind == Kind.Ptr || kind == Kind.CFnType || self.is_c_option_ptr(ty) { return true }
         kind == Kind.Fixed && ty >= types.BOOL && ty <= types.F64 && ty != types.I128 && ty != types.U128
     }
 
-    fn is_c_struct(self, s: Sources, ty: u32) -> bool {
+    pub fn is_c_struct(self, s: Sources, ty: u32) -> bool {
         let item = self.pool.item(ty)
         item.kind == Kind.Declared && self.decls.module(self.decls.rows[checked item.row()]) != STD && self.has_attribute(s, item.row(), names.C)
     }
 
     // A type that C has to know, at `place`.
     pub fn check_c_type(inout self, s: Sources, at: Place, ty: u32, node: u32, name: u32, place: u32) -> Result[(), Fail] {
-        if self.is_c_type(ty) || (ty == types.UNIT && place & 1 == 1) { return Ok(()) }
+        if self.is_c_type(ty) || (ty == types.UNIT && place & 1 == 1) || self.is_c_struct(s, ty) { return Ok(()) }
         if place == FIELD {
             let item = self.pool.item(ty)
             if item.kind == Kind.Array { return self.check_c_type(s, at, item.a, node, name, place) }
-            if self.is_c_struct(s, ty) { return Ok(()) }
         }
         let _ = self.fail(s, at, ErrorKind.CType, node, name, place, ty)?
         Ok(())
@@ -92,22 +100,30 @@ impl Heads {
         let row = self.decls.rows[checked id]
         let at = Place(row: id, module: self.decls.module(row), part: self.spot(s, id).part, is_shown: true, is_form: false)
         let (is_windows, name) = (self.decls.std_own(names.ERRNO) != NO_ROW, all.name(row.name))
+        let is_var = s.file(self.spot(s, id).which).tree.number(self.spot(s, id).part, self.spot(s, id).decl.b) & 0x4000_0000 != 0
         for (i, known) in RUNTIME[..].iter().enumerate() {
             if known.0 != name { continue }
             let is_other = known.1.starts_with(if is_windows { "o" } else { "w" })
             if is_other { break }
+            if known.1.is_empty() {
+                if is_var { break }
+                let _ = self.fail(s, at, ErrorKind.CRuntime, NONE, row.name, NONE, i.wrapping_to_u32())
+                return State.Wrong
+            }
             var has = String.new()
             if known.1.starts_with("o") { has.push('o') }
             if known.1.starts_with("w") { has.push('w') }
             for ty in self.of(id) { has.push_str(letter(ty)) }
-            if has.as_str() == known.1 { break }
+            if !is_var && has.as_str() == known.1 { break }
             let _ = self.fail(s, at, ErrorKind.CRuntime, NONE, row.name, NONE, i.wrapping_to_u32())
             return State.Wrong
         }
         for package in [self.decls.package(at.module), NONE][..] {
             match self.c_names.get(impls.key(package, row.name)) {
                 Some(first) => {
-                    if self.of(RowId(n: first)) == self.of(id) || (package == NONE && is_same_for_c(self.of(RowId(n: first)), self.of(id))) { continue }
+                    let fspot = self.spot(s, RowId(n: first))
+                    let fvar = s.file(fspot.which).tree.number(fspot.part, fspot.decl.b) & 0x4000_0000 != 0
+                    if is_var == fvar && (self.of(RowId(n: first)) == self.of(id) || (package == NONE && is_same_for_c(self.of(RowId(n: first)), self.of(id)))) { continue }
                     let _ = self.fail(s, at, ErrorKind.CNames, NONE, row.name, first, types.ERROR)
                     return State.Wrong
                 }

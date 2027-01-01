@@ -94,6 +94,7 @@ pub fn of(m: Lists, u: Unit, ins: Ins, inout to: List[u32]) {
         Op.Unreachable => return,
         Op.Stop => return,
         Op.Gone => return,
+        Op.ExternGlobal => return,
         Op.Switch => return push(ins.a, &to),
         Op.Check => return push(ins.a, &to),
         Op.Choose => return to.push(ins.a),

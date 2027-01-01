@@ -226,6 +226,7 @@ fn space_of(kind: NodeKind) -> u32 {
         NodeKind.Fn => 2,
         NodeKind.ExternFn => 2,
         NodeKind.ComptimeLet => 3,
+        NodeKind.ExternLet => 3,
         _ => 4,
     }
 }
@@ -233,7 +234,7 @@ fn space_of(kind: NodeKind) -> u32 {
 fn check_name(kind: NodeKind, name: u32) -> Option[ErrorKind] {
     if kind == NodeKind.Use { return None }
     if name >= names.SOME && name <= names.ERR { return Some(ErrorKind.Variant) }
-    if kind == NodeKind.ExternFn { return None }
+    if kind == NodeKind.ExternFn || kind == NodeKind.ExternLet { return None }
     if name >= names.F16 && name <= names.U256 { return Some(ErrorKind.Later) }
     let is_built_in = names.is_primitive(name) || (name >= names.SLICE && name <= names.STR_TYPE) || name == names.SELF_TYPE
     if is_built_in { Some(ErrorKind.BuiltIn) } else { None }
@@ -1159,6 +1160,7 @@ pub fn kind_text(kind: NodeKind) -> Str {
         NodeKind.Trait => "trait",
         NodeKind.Fn => "function",
         NodeKind.ExternFn => "extern function",
+        NodeKind.ExternLet => "extern global",
         _ => "comptime constant",
     }
 }

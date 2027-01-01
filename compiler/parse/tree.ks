@@ -96,7 +96,8 @@ pub enum NodeKind {
     Item, // declaration, [1 for `pub`, n, `Attr`s]
     Attr, // name, [n, m, first token of each argument, expressions]. Only `@reference_case` has expressions
     Fn, // name, [flags, result or NONE, condition of `requires` or NONE, body or NONE, n, m, generics, parameters]
-    ExternFn, // name, [token of the ABI, result or NONE, n, parameters]
+    ExternFn, // name, [token of the ABI | VARIADIC, result or NONE, n, parameters]
+    ExternLet, // name, [token of the ABI, type]
     Param, InoutParam, MoveParam, ComptimeParam, // name, type
     SelfParam, InoutSelfParam, MoveSelfParam, ComptimeSelfParam,
     // The generics of a declaration are these three, as they are written: an `AssocBound` can be anywhere behind its owner.
@@ -115,6 +116,8 @@ pub enum NodeKind {
     ComptimeLet, // name, [type or NONE, value]
     ComptimeBlock, // block
 }
+
+pub comptime let VARIADIC: u32 = 0x4000_0000
 
 // Whether it is a statement that is no expression, so that no block has it as its value.
 pub fn is_statement(kind: NodeKind) -> bool {

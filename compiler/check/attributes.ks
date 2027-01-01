@@ -153,12 +153,14 @@ pub comptime let VERSIONS_EXPORT: u32 = 29
 pub comptime let REFERENCE_GENERIC: u32 = 30
 pub comptime let CASE_ALONE: u32 = 31
 pub comptime let ABI: u32 = 32
+comptime let UNION_TYPE: u32 = 33
+pub comptime let UNION_NEEDS_C: u32 = 35
 
 pub comptime let C_HINT: Str = "use C-ABI-compatible types (`*T`, primitives, `@c` structs by `*S`, `extern \"C\" fn(...)`), and pass `Str`/`Bytes`/`Slice` via `.as_ptr()` and `.len()`"
 pub comptime let SOA_HINT: Str = "`@soa` is supported on non-`@c`, non-empty `type` structs; `@soa` `List[T]` stores one array per field and does not support contiguous slice/pointer views"
 
 // `%n` is the name of the declaration, or of the attribute if there can be more than one, and `%u` the text of an argument.
-comptime let TEXTS: Array[(Code, Str, Str), 33] = [
+comptime let TEXTS: Array[(Code, Str, Str), 36] = [
     (Code.E0032, "`@c` is only supported on `type` struct definitions", C_HINT),
     (Code.E0032, "`@c` takes no arguments", C_HINT),
     (Code.E0037, "`@soa` is only supported on `type` struct definitions", SOA_HINT),
@@ -192,6 +194,9 @@ comptime let TEXTS: Array[(Code, Str, Str), 33] = [
     (Code.E0006, "`@reference` is not supported on generic function `%n`", ""),
     (Code.E0006, "`@reference_case` requires `@reference(plain_fn)` on the same function", ""),
     (Code.E0032, "FFI error: unsupported extern ABI `\"%u\"`; only `\"C\"` is supported", C_HINT),
+    (Code.E0032, "`@union` is only supported on `@c` `type` definitions", C_HINT),
+    (Code.E0032, "`@union` takes no arguments", C_HINT),
+    (Code.E0032, "`@union` requires `@c` on the same `type` definition", C_HINT),
 ]
 
 // What is wrong with an attribute: its node, or `NONE` for all of the declaration, the place in `TEXTS`, and the argument
@@ -223,8 +228,8 @@ fn check(file: File, part: Part, id: u32, is_type: bool, is_fn: bool) -> Option[
     let attr = file.tree.node(part, id)
     let count = file.tree.number(part, attr.b)
     // Those that have no arguments: on a type, and on a function.
-    if attr.a == names.C || attr.a == names.SOA {
-        let at = if attr.a == names.C { C_TYPE } else { SOA_TYPE }
+    if attr.a == names.C || attr.a == names.SOA || attr.a == names.UNION {
+        let at = if attr.a == names.C { C_TYPE } else if attr.a == names.SOA { SOA_TYPE } else { UNION_TYPE }
         return if !is_type { mistake(id, at, 0) } else if count > 0 { mistake(id, at + 1, 0) } else { None }
     }
     if attr.a == names.COLD || attr.a == names.TEST || attr.a == names.FAST_MATH {
@@ -278,10 +283,15 @@ fn check_reference(file: File, part: Part, id: u32) -> Option[Mistake] {
 // What the whole declaration says against its attributes, behind the check of its name.
 pub fn late_mistake(file: File, part: Part) -> Option[Mistake] {
     let decl = file.tree.declaration(part)
-    if decl.kind == NodeKind.ExternFn {
-        return if files.text_at(file, part, file.tree.number(part, decl.b)) == "C" { None } else { mistake(NONE, ABI, 0) }
+    if decl.kind == NodeKind.ExternFn || decl.kind == NodeKind.ExternLet {
+        let tok = file.tree.number(part, decl.b) & !0x4000_0000
+        return if files.text_at(file, part, tok) == "C" { None } else { mistake(NONE, ABI, 0) }
     }
-    if decl.kind == NodeKind.Type { return if find(file, part, names.C) != NONE && find(file, part, names.SOA) != NONE { mistake(NONE, C_AND_SOA, 0) } else { None } }
+    if decl.kind == NodeKind.Type {
+        if find(file, part, names.C) != NONE && find(file, part, names.SOA) != NONE { return mistake(NONE, C_AND_SOA, 0) }
+        if find(file, part, names.UNION) != NONE && find(file, part, names.C) == NONE { return mistake(find(file, part, names.UNION), UNION_NEEDS_C, 0) }
+        return None
+    }
     if decl.kind != NodeKind.Fn { return None }
     let versions = find(file, part, names.MULTIVERSION)
     let has_generics = file.tree.generics(part, decl).1 > 0
@@ -369,7 +379,7 @@ pub fn report(file: File, part: Part, m: Mistake, all: Names) -> (Code, String, 
     let is_of_attribute = m.which >= TEST_FN && m.which <= ONLY_STD
     let name = if m.node != NONE && is_of_attribute { file.tree.node(part, m.node).a } else { decl.a }
     var other = String.new()
-    if m.which == ABI { other.push_str(files.text_at(file, part, file.tree.number(part, decl.b))) } else if m.node != NONE && !is_of_attribute {
+    if m.which == ABI { other.push_str(files.text_at(file, part, file.tree.number(part, decl.b) & !0x4000_0000)) } else if m.node != NONE && !is_of_attribute {
         let attr = file.tree.node(part, m.node)
         if attr.a != names.REFERENCE_CASE && m.arg < file.tree.number(part, attr.b) { push_argument(file, part, attr, m, all, &other) }
     }

@@ -502,7 +502,7 @@ impl Heads {
         }
         for id in ids.rows(first, self.decls.end()) {
             let row = self.decls.rows[checked id]
-            let is_checked = row.owner == NO_ROW && (is_type(row.kind) || row.kind == NodeKind.Fn || row.kind == NodeKind.ExternFn)
+            let is_checked = row.owner == NO_ROW && (is_type(row.kind) || row.kind == NodeKind.Fn || row.kind == NodeKind.ExternFn || row.kind == NodeKind.ExternLet)
             if is_checked && self.is_whole(id) && self.is_alone(s, id) {
                 let state = self.ask(s, id)
                 match if row.kind == NodeKind.ExternFn && state == State.Right { self.check_c_name(s, all, id) } else if row.kind == NodeKind.Fn && state == State.Right { self.check_export(s, all, id) } else { state } {
@@ -908,6 +908,7 @@ impl Heads {
             Ok(_) => match row.kind {
                 NodeKind.Fn => self.checked_signature(s, s.file(which), at, decl),
                 NodeKind.ExternFn => self.c_signature(s, s.file(which), at, decl),
+                NodeKind.ExternLet => self.c_global(s, s.file(which), at, decl),
                 NodeKind.Type => self.fields(s, s.file(which), at, decl),
                 NodeKind.Enum => self.variants(s, s.file(which), at, decl),
                 NodeKind.Impl => self.target(s, s.file(which), at, decl),
@@ -1049,6 +1050,14 @@ impl Heads {
         if owner == NO_ROW { return false }
         let above = self.spot(s, owner)
         above.decl.kind == NodeKind.Trait || (above.decl.kind == NodeKind.Impl && s.file(above.which).tree.number(above.part, above.decl.b + 1) != names.NO_NAME)
+    }
+
+    fn c_global(inout self, s: Sources, file: File, at: Place, decl: Node) -> Result[u32, Fail] {
+        let ty_node = file.tree.number(at.part, decl.b + 1)
+        let ty = self.resolve(s, file, at, ty_node)?
+        self.check_c_type(s, at, ty, ty_node, decl.a, c_calls.FIELD)?
+        self.parts.push(ty)
+        Ok(1)
     }
 
     fn c_signature(inout self, s: Sources, file: File, at: Place, decl: Node) -> Result[u32, Fail] {

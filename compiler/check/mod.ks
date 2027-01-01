@@ -95,6 +95,7 @@ pub comptime let IN_BRANCH: u32 = 16
 pub comptime let IN_EARLY: u32 = 32
 // The body of a `par for`, and not a closure in it.
 pub comptime let IN_PAR: u32 = 64
+pub comptime let IN_WRITE_LHS: u32 = 128
 // It is that of a closure.
 pub comptime let IN_CLOSURE: u32 = 128
 

@@ -272,6 +272,7 @@ impl Writer {
                 to.write_format(f", {self.number(w, ins.c + 1)})")
             }
             Op.Address => self.push_at("&", w, ins.b, &to),
+            Op.ExternGlobal => to.write_format(f"extern_global #{ins.b}"),
             Op.Box => self.push_call(w, "box", ins.b, &to),
             Op.Lend => {
                 to.write_format(f"_{ins.a} = &borrow ")

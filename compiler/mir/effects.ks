@@ -47,6 +47,7 @@ fn of_node(b: Body, node: Node, all: List[u8]) -> u8 {
         Op.Value => 0,
         Op.Unit => 0,
         Op.Function => 0,
+        Op.ExternGlobal => 0,
         Op.Make => of_all(b, b.list(node.a), all) & flows,
         Op.Variant => of_all(b, b.list(node.a), all) & flows,
         Op.Array => of_all(b, b.list(node.a), all) & flows,

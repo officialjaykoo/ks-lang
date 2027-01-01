@@ -1201,7 +1201,7 @@ impl Builder {
     fn call_value(inout self, inout h: Heads, s: Sources, body: Body, id: u32) -> u32 {
         let node = body.node(id)
         let callee = h.pool.item(body.node(node.a).ty)
-        if callee.kind == Kind.BoxedFn {
+        if callee.kind == Kind.BoxedFn || callee.kind == Kind.CFnType {
             var made = List[Arg].new()
             made.push(self.value_arg(&h, s, body, node.a, Conv.Let, false))
             for arg in body.list(node.b) { made.push(self.value_arg(&h, s, body, arg, Conv.Let, false)) }

@@ -209,6 +209,7 @@ impl Heads {
         match item.kind {
             Kind.FnType => self.with_args_of(Kind.FnType, 0, ty),
             Kind.BoxedFn => self.with_args_of(Kind.FnType, 0, ty),
+            Kind.CFnType => self.with_args_of(Kind.FnType, 0, ty),
             Kind.Closure => match self.closure(s, ty) {
                 Some(info) => info.sig,
                 None => NONE,
@@ -229,7 +230,7 @@ impl Heads {
     // Whether a value of the type can be called.
     pub fn is_callable(self, s: Sources, ty: u32) -> bool {
         let kind = self.pool.item(ty).kind
-        kind == Kind.Closure || kind == Kind.FnItem || kind == Kind.BoxedFn || (kind == Kind.Param && self.callable_of(s, ty) != NONE)
+        kind == Kind.Closure || kind == Kind.FnItem || kind == Kind.BoxedFn || kind == Kind.CFnType || (kind == Kind.Param && self.callable_of(s, ty) != NONE)
     }
 
     // Whether what is called may change one of its arguments.

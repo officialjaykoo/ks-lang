@@ -97,7 +97,7 @@ impl Lowering {
         }
         let base = self.waiting.len()
         var (op, of) = (Op.Call, NONE)
-        if kind == Kind.BoxedFn {
+        if kind == Kind.BoxedFn || kind == Kind.CFnType {
             op = Op.CallBoxed
             let value = self.expr(p, f, b, node.a)
             of = self.hold(p, b, value, node.a, b.list(node.b).iter().any(fn(arg) => self.may_write(arg)), false)

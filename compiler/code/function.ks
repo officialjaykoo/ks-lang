@@ -5,11 +5,14 @@
 //     let module = writer.text.whole(runtime.text())
 
 use base.ids.NO_ROW
+use base.ids.RowId
 use base.names
 use check.types
 use check.types.Kind
 use code.atomics
 use code.builtins
+use code.c_abi
+use code.c_abi.AbiPass
 use code.calls
 use code.debug
 use code.in_place.Host
@@ -160,8 +163,113 @@ impl Writer {
     fn export(inout self, w: Whole, unit: u32) {
         let row = w.head(unit).row
         let outside = w.name_in(row, names.EXPORT)
+        let sig = w.p.checked_program.heads.of(row)
+        if !c_abi.needs_wrapper(w, sig) {
+            let inside = self.named(w, unit)
+            self.text.globals.write_format(f"@\"{outside}\" = alias ptr, ptr {inside}\n")
+            return
+        }
+        self.write_c_wrapper(w, unit, f"@\"{outside}\"".to_string().as_str(), "dso_local")
+    }
+
+    // Emits a C-ABI wrapper thunk for `@export` or a C callback (`extern "C" fn`), adapting structs/unions/Option[*T]
+    // between the platform C ABI and KS's internal calling convention.
+    pub fn write_c_wrapper(inout self, w: Whole, unit: u32, symbol: Str, linkage: Str) {
+        if !self.text.mark_declared(symbol) { return }
+        let head = w.head(unit)
+        let result = w.result(unit)
+        let rc = c_abi.classify(w, result, true)
+        var c_params = String.new()
+        var body = String.new()
+        var ks_args = String.new()
+        let ret_str = match rc.kind {
+            AbiPass.Ignore => " void".to_string(),
+            AbiPass.Direct => f"{calls.extended(result)} {self.result_word(w, result)}".to_string(),
+            AbiPass.OptPtr => " ptr".to_string(),
+            AbiPass.Coerce1 => f" {rc.t0}".to_string(),
+            AbiPass.Coerce2 => f" {{ {rc.t0}, {rc.t1} }}".to_string(),
+            AbiPass.Sret => {
+                let rw = self.text.word(w, result)
+                c_params.write_format(f"ptr sret({rw}) align {rc.align} %sret, ")
+                " void".to_string()
+            }
+            _ => " void".to_string(),
+        }
+        if head.gives_memory {
+            if rc.kind == AbiPass.Sret {
+                ks_args.push_str("ptr %sret, ")
+            } else {
+                let rw = self.text.word(w, result)
+                body.write_format(f"  %ksret = alloca {rw}, align {rc.align}\n")
+                ks_args.push_str("ptr %ksret, ")
+            }
+        }
+        for i in 0..w.unit(unit).params {
+            let (ty, _) = w.param(unit, i)
+            let pc = c_abi.classify(w, ty, false)
+            match pc.kind {
+                AbiPass.Ignore => {}
+                AbiPass.Direct => {
+                    let pw = self.text.word(w, ty)
+                    c_params.write_format(f"{pw}{calls.extended(ty)} %p{i}, ")
+                    ks_args.write_format(f"{pw} %p{i}, ")
+                }
+                AbiPass.OptPtr => {
+                    c_params.write_format(f"ptr %p{i}, ")
+                    body.write_format(f"  %s{i} = alloca ptr, align 8\n  store ptr %p{i}, ptr %s{i}, align 8\n")
+                    ks_args.write_format(f"ptr %s{i}, ")
+                }
+                AbiPass.Coerce1 => {
+                    let pw = self.text.word(w, ty)
+                    c_params.write_format(f"{pc.t0} %p{i}, ")
+                    body.write_format(f"  %s{i} = alloca {pw}, align {pc.align}\n  store {pc.t0} %p{i}, ptr %s{i}, align {pc.align}\n")
+                    ks_args.write_format(f"ptr %s{i}, ")
+                }
+                AbiPass.Coerce2 => {
+                    let pw = self.text.word(w, ty)
+                    c_params.write_format(f"{pc.t0} %p{i}a, {pc.t1} %p{i}b, ")
+                    body.write_format(f"  %s{i} = alloca {pw}, align {pc.align}\n  store {pc.t0} %p{i}a, ptr %s{i}, align {pc.align}\n  %s{i}b = getelementptr inbounds nuw i8, ptr %s{i}, i64 8\n  store {pc.t1} %p{i}b, ptr %s{i}b, align 1\n")
+                    ks_args.write_format(f"ptr %s{i}, ")
+                }
+                AbiPass.Indirect => {
+                    c_params.write_format(f"ptr %p{i}, ")
+                    ks_args.write_format(f"ptr %p{i}, ")
+                }
+                AbiPass.ByVal => {
+                    let pw = self.text.word(w, ty)
+                    c_params.write_format(f"ptr byval({pw}) align {pc.align} %p{i}, ")
+                    ks_args.write_format(f"ptr %p{i}, ")
+                }
+                _ => {}
+            }
+        }
+        let cp = if c_params.is_empty() { "" } else { c_params.as_str()[checked ..c_params.byte_len() - 2] }
+        let ka = if ks_args.is_empty() { "" } else { ks_args.as_str()[checked ..ks_args.byte_len() - 2] }
         let inside = self.named(w, unit)
-        self.text.globals.write_format(f"@\"{outside}\" = alias ptr, ptr {inside}\n")
+        let ks_ret_word = if head.gives_memory { text.VOID } else { self.result_word(w, result) }
+        if ks_ret_word == text.VOID {
+            body.write_format(f"  call void {inside}({ka})\n")
+        } else {
+            body.write_format(f"  %rv = call {ks_ret_word} {inside}({ka})\n")
+            if rc.kind != AbiPass.Direct && rc.kind != AbiPass.Ignore {
+                let rw = self.text.word(w, result)
+                let dst = if rc.kind == AbiPass.Sret { "%sret" } else {
+                    body.write_format(f"  %ksret = alloca {rw}, align {rc.align}\n")
+                    "%ksret"
+                }
+                body.write_format(f"  store {ks_ret_word} %rv, ptr {dst}, align {rc.align}\n")
+            }
+        }
+        match rc.kind {
+            AbiPass.Ignore => body.push_str("  ret void\n"),
+            AbiPass.Sret => body.push_str("  ret void\n"),
+            AbiPass.Direct => body.write_format(f"  ret {ks_ret_word} %rv\n"),
+            AbiPass.OptPtr => body.push_str("  %cr = load ptr, ptr %ksret, align 8\n  ret ptr %cr\n"),
+            AbiPass.Coerce1 => body.write_format(f"  %cr = load {rc.t0}, ptr %ksret, align {rc.align}\n  ret {rc.t0} %cr\n"),
+            AbiPass.Coerce2 => body.write_format(f"  %c0 = load {rc.t0}, ptr %ksret, align {rc.align}\n  %p1 = getelementptr inbounds nuw i8, ptr %ksret, i64 8\n  %c1 = load {rc.t1}, ptr %p1, align 1\n  %s0 = insertvalue {{ {rc.t0}, {rc.t1} }} poison, {rc.t0} %c0, 0\n  %s1 = insertvalue {{ {rc.t0}, {rc.t1} }} %s0, {rc.t1} %c1, 1\n  ret {{ {rc.t0}, {rc.t1} }} %s1\n"),
+            _ => body.push_str("  ret void\n"),
+        }
+        self.text.out.write_format(f"define {linkage}{ret_str} {symbol}({cp}) nounwind {{\nentry:\n{body}}}\n\n")
     }
 
     // The address of a local in the one that has its memory.
@@ -300,6 +408,25 @@ impl Writer {
                 let at = self.address(w, ins.b)
                 let name = self.homes[checked ins.a.to_usize()].at
                 self.store(PTR, at, name, 8)
+            }
+            Op.ExternGlobal => {
+                let gname = w.all.name(w.p.checked_program.heads.decls.rows[checked RowId(n: ins.b)].name)
+                let ty = self.type_at(w, ins.a)
+                let word = self.text.word(w, ty)
+                let align = w.layouts.align(ty)
+                let to = self.address(w, ins.a)
+                self.text.declare_global(f"@{gname} = external global {word}, align {align}".to_string().as_str())
+                let size = w.layouts.size(ty)
+                if w.p.has(ty, known.IS_AGGREGATE) {
+                    if size > 0 {
+                        self.text.declare("declare void @llvm.memcpy.p0.p0.i64(ptr noalias writeonly, ptr noalias readonly, i64, i1 immarg)")
+                        self.body.write_format(f"  call void @llvm.memcpy.p0.p0.i64(ptr align {align} {to}, ptr align {align} @{gname}, i64 {size}, i1 false)\n")
+                    }
+                } else {
+                    let reg = self.register()
+                    self.body.write_format(f"  {reg} = load {word}, ptr @{gname}, align {align}\n")
+                    self.store(word, reg, to, align)
+                }
             }
             Op.Drop => self.write_drop(w, ins.a),
             Op.DropIf => {
@@ -443,10 +570,16 @@ impl Writer {
             reads.push(if lies_there && !is_there[checked i.to_usize()] { self.read(w, operand) } else { Read.Not })
         }
         if variant != NONE { self.store_variant(w, ty, variant, to) }
+        let is_union = variant == NONE && w.item(ty).kind == Kind.Declared && w.p.checked_program.heads.has_attribute(w.s, w.item(ty).row(), names.UNION)
+        if is_union {
+            let word = self.text.word(w, ty)
+            let align = w.layouts.align(ty)
+            self.body.write_format(f"  store {word} zeroinitializer, ptr {to}, align {align}\n")
+        }
         for i in 0..count {
             if is_there[checked i.to_usize()] { continue }
             let operand = self.number(w, ins.b + 1 + i)
-            let bytes = if variant == NONE { w.layouts.offset(w.p, ty, i) } else { w.layouts.offset_in(w.p, ty, variant, i) }
+            let bytes = if is_union { 0u32 } else if variant == NONE { w.layouts.offset(w.p, ty, i) } else { w.layouts.offset_in(w.p, ty, variant, i) }
             let place = self.behind(to, bytes)
             if lies_there {
                 let its = self.type_of(w, operand)

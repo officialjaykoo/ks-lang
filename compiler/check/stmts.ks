@@ -147,7 +147,11 @@ impl Checker {
     fn assign(inout self, inout h: Heads, s: Sources, f: File, id: u32, node: tree.Node, at: usize, only: u32) -> Result[u32, Fail] {
         let target = self.node(f, node.a)
         self.check_element(f, node.a, target)?
-        let place = self.place_of(&h, s, f, node.a)?
+        let saved_flags = self.flags
+        if at == 0 { self.flags |= check.IN_WRITE_LHS }
+        let place_res = self.place_of(&h, s, f, node.a)
+        self.flags = saved_flags
+        let place = place_res?
         self.check_target(h, f, place, node.a, target)?
         let ty = self.ty(place)
         let is_shift = at > 8

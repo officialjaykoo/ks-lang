@@ -29,6 +29,7 @@ pub enum Op {
     Bool, // 0 or 1
     Char, // the character
     Value, // id of a value in the pool
+    ExternGlobal, // row id of an `extern "C" let` global
     Unit,
     Function, // id of its `FnItem`
     Make, // [n, fields]: a value of a `type`

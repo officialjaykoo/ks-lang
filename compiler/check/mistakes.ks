@@ -250,6 +250,8 @@ pub enum Wrong {
     ProgramStart,
     UnsafeCall,
     UnsafeC,
+    UnsafeUnion,
+    UnsafeGlobal,
     CTypeArgs,
     NoTypeArgs,
     FnTypeArgs, // as `FieldCount`
@@ -541,6 +543,8 @@ pub fn may_follow(kind: Wrong) -> bool {
         Wrong.ProgramStart => false,
         Wrong.UnsafeCall => false,
         Wrong.UnsafeC => false,
+        Wrong.UnsafeUnion => false,
+        Wrong.UnsafeGlobal => false,
         Wrong.CTypeArgs => false,
         Wrong.CallsDrop => false,
         Wrong.NoFunctionOn => false,

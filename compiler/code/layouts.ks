@@ -225,7 +225,13 @@ impl Layouts {
             Kind.Simd => lanes(times(self.layout(p, s, h.a).size, length_of(p, h.b))),
             Kind.Mask => lanes(length_of(p, h.b)),
             Kind.Declared => {
-                if p.checked_program.heads.decls.rows[checked h.row()].kind == NodeKind.Enum { self.lay_out(p, s, ty) } else { self.of_fields(p, s, ty, declared_align(p, s, h.row())) }
+                if p.checked_program.heads.decls.rows[checked h.row()].kind == NodeKind.Enum {
+                    self.lay_out(p, s, ty)
+                } else if p.checked_program.heads.has_attribute(s, h.row(), names.UNION) {
+                    self.of_union(p, s, ty, declared_align(p, s, h.row()))
+                } else {
+                    self.of_fields(p, s, ty, declared_align(p, s, h.row()))
+                }
             }
             Kind.Tuple => self.of_fields(p, s, ty, 1),
             Kind.Closure => self.of_fields(p, s, ty, 1),
@@ -247,6 +253,21 @@ impl Layouts {
             let at = align_up(made.size, of.align)
             self.offsets[checked first + i] = at
             made.size = plus(at, of.size)
+        }
+        made.size = align_up(made.size, made.align)
+        made
+    }
+
+    fn of_union(inout self, p: Program, s: Sources, ty: u32, least_align: u32) -> Layout {
+        var made = Layout(size: 0, align: least_align, natural: 1, scalars: 1, tag: NONE, first_piece: 0, piece_count: 0)
+        let first = p.known.first[checked ty.to_usize()].to_usize()
+        for (i, part) in p.known.fields(ty).iter().enumerate() {
+            let of = self.layout(p, s, part)
+            made.align = made.align.max(of.align)
+            made.natural = made.natural.max(of.natural)
+            made.size = made.size.max(of.size)
+            made.scalars = made.scalars.max(of.scalars)
+            self.offsets[checked first + i] = 0
         }
         made.size = align_up(made.size, made.align)
         made
@@ -330,9 +351,14 @@ impl Layouts {
         let first = variants[checked main].0.to_usize()
         let mine = parts[checked first..first + variants[checked main].1.to_usize()]
         let nowhere = List[u32].filled(parts.len(), 0)
-        let field = match self.best_niche(p, ty, main, nowhere[..]) {
-            Some(found) => found.0,
-            None => return None,
+        let is_opt_ptr = p.checked_program.heads.is_c_option_ptr(ty)
+        let field = if is_opt_ptr {
+            0usize
+        } else {
+            match self.best_niche(p, ty, main, nowhere[..]) {
+                Some(found) => found.0,
+                None => return None,
+            }
         }
         var best: Option[Try] = None
         var at = List[u32].new()
@@ -351,9 +377,13 @@ impl Layouts {
                 None => true,
             }
             if !is_better { continue }
-            let niche = match self.niche_at(p, p.known.fields(ty)[checked first + field], at[checked field]) {
-                Some(found) => found,
-                None => return None,
+            let niche = if is_opt_ptr {
+                Niche(at: at[checked field], size: 8, is_ptr: true, low: 0, high: 0)
+            } else {
+                match self.niche_at(p, p.known.fields(ty)[checked first + field], at[checked field]) {
+                    Some(found) => found,
+                    None => return None,
+                }
             }
             if count > niche.count() { return None }
             // From the end if it has 8 bytes: `-1` fits into an instruction, and `1 << 63` does not.
@@ -409,7 +439,7 @@ impl Layouts {
         if ty == types.CHAR { return Some(Niche(at: at, size: 4, is_ptr: false, low: 0x11_0000, high: 0xFFFF_FFFF)) }
         // The pointer of an empty one may be null.
         if ty == types.STR { return a_count(at + 8) }
-        if h.kind == Kind.BoxedFn { return not_null(at) }
+        if h.kind == Kind.BoxedFn || h.kind == Kind.CFnType { return not_null(at) }
         // The address of a place. One without bytes can be anywhere.
         if h.kind == Kind.LetPlace || h.kind == Kind.InoutPlace { return if has_size(p, h.a) { not_null(at) } else { None } }
         if h.kind != Kind.Declared && h.kind != Kind.Closure && h.kind != Kind.Tuple { return None }

@@ -447,9 +447,16 @@ impl Checker {
         }
         let row = h.find_constant(s, self.place(), id, name, qualifier)?
         match h.constant_of(s, row)? {
-            Some((ty, value)) => Ok(self.value_node(value, ty, node)),
-            None => Ok(NONE),
+            Some((ty, value)) => return Ok(self.value_node(value, ty, node)),
+            None => {}
         }
+        let grow = h.find_extern_global(s, self.place(), id, name, qualifier)?
+        if grow == NO_ROW { return Ok(NONE) }
+        if self.flags & check.IN_UNSAFE == 0 { return Err(self.wrong_name(Wrong.UnsafeGlobal, node, name)) }
+        let state = h.ask(s, grow)
+        if state == State.Wrong { return Err(Fail.Reported) }
+        if state != State.Right { return Err(Fail.Open) }
+        Ok(self.add(Op.ExternGlobal, grow.n, 0, h.of(grow)[checked 0], node))
     }
 
     // What stands for a `comptime` parameter, and its type, or `NONE`.

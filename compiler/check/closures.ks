@@ -514,7 +514,8 @@ impl Checker {
         if sig == NONE { return Err(Fail.Open) }
         let base = self.waiting.len()
         let params = h.pool.list(h.pool.item(sig)).len().wrapping_to_u32() - 1
-        if item.kind == Kind.BoxedFn {
+        if item.kind == Kind.BoxedFn || item.kind == Kind.CFnType {
+            if item.kind == Kind.CFnType && self.flags & check.IN_UNSAFE == 0 { return Err(self.wrong_name(Wrong.UnsafeC, node, name)) }
             if count != params { return Err(self.wrong_count(Wrong.BoxedArgCount, node, name, params, count)) }
             for i in 0..count {
                 let g = self.given(f, f.tree.number(self.part, from + i))
@@ -531,7 +532,7 @@ impl Checker {
             let closure = if item.kind == Kind.Closure { ty } else { NONE }
             self.args(&h, s, f, node, Callee(name: name, row: NO_ROW, at: None, count: params, only: NONE, types: base.wrapping_to_u32(), skip: 0, closure: closure), from, count, NONE)?
         }
-        let args = if item.kind == Kind.BoxedFn || item.kind == Kind.FnItem { base } else { base + params.to_usize() + 1 }
+        let args = if item.kind == Kind.BoxedFn || item.kind == Kind.CFnType || item.kind == Kind.FnItem { base } else { base + params.to_usize() + 1 }
         let start = self.end_list(args)
         self.waiting.truncate(base)
         Ok(Some(self.add(Op.CallValue, place, start, h.pool.list(h.pool.item(sig))[checked 0], node)))
