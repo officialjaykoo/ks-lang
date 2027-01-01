@@ -1,8 +1,10 @@
 // What the functions of a program are called in the text for people, and the fields in that for debuggers.
 
 use base.ids.NO_ROW
+use base.names
 use check.types
 use check.types.Kind
+use code.c_abi
 use code.whole.Whole
 use mir.program.InnerKind
 use parse.tree.NONE
@@ -48,6 +50,13 @@ impl Whole {
         for ty in list {
             name.push_str("__")
             push_shown(self, ty, &name)
+        }
+        if self.head(unit).is_export {
+            let row = self.head(unit).row
+            let outside = self.name_in(row, names.EXPORT)
+            if name == outside && c_abi.needs_wrapper(self, self.p.checked_program.heads.of(row)) {
+                name.push_str(".__ks")
+            }
         }
         name
     }

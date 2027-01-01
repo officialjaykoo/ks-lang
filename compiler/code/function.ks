@@ -178,7 +178,8 @@ impl Writer {
         if !self.text.mark_declared(symbol) { return }
         let head = w.head(unit)
         let result = w.result(unit)
-        let rc = c_abi.classify(w, result, true)
+        var regs = c_abi.RegState.new()
+        let rc = c_abi.classify_ret(w, result, &regs)
         var c_params = String.new()
         var body = String.new()
         var ks_args = String.new()
@@ -200,13 +201,13 @@ impl Writer {
                 ks_args.push_str("ptr %sret, ")
             } else {
                 let rw = self.text.word(w, result)
-                body.write_format(f"  %ksret = alloca {rw}, align {rc.align}\n")
-                ks_args.push_str("ptr %ksret, ")
+                body.write_format(f"  %ret.mem = alloca {rw}, align {rc.align}\n")
+                ks_args.push_str("ptr %ret.mem, ")
             }
         }
         for i in 0..w.unit(unit).params {
             let (ty, _) = w.param(unit, i)
-            let pc = c_abi.classify(w, ty, false)
+            let pc = c_abi.classify_arg(w, ty, &regs)
             match pc.kind {
                 AbiPass.Ignore => {}
                 AbiPass.Direct => {
@@ -222,7 +223,11 @@ impl Writer {
                 AbiPass.Coerce1 => {
                     let pw = self.text.word(w, ty)
                     c_params.write_format(f"{pc.t0} %p{i}, ")
-                    body.write_format(f"  %s{i} = alloca {pw}, align {pc.align}\n  store {pc.t0} %p{i}, ptr %s{i}, align {pc.align}\n")
+                    if pc.coerced_size > pc.size {
+                        body.write_format(f"  %t{i} = alloca {pc.t0}, align {pc.align}\n  store {pc.t0} %p{i}, ptr %t{i}, align {pc.align}\n  %s{i} = alloca {pw}, align {pc.align}\n  call void @llvm.memcpy.p0.p0.i64(ptr align {pc.align} %s{i}, ptr align {pc.align} %t{i}, i64 {pc.size}, i1 false)\n")
+                    } else {
+                        body.write_format(f"  %s{i} = alloca {pw}, align {pc.align}\n  store {pc.t0} %p{i}, ptr %s{i}, align {pc.align}\n")
+                    }
                     ks_args.write_format(f"ptr %s{i}, ")
                 }
                 AbiPass.Coerce2 => {
@@ -250,23 +255,50 @@ impl Writer {
         if ks_ret_word == text.VOID {
             body.write_format(f"  call void {inside}({ka})\n")
         } else {
-            body.write_format(f"  %rv = call {ks_ret_word} {inside}({ka})\n")
+            body.write_format(f"  %ret.rv = call {ks_ret_word} {inside}({ka})\n")
             if rc.kind != AbiPass.Direct && rc.kind != AbiPass.Ignore {
                 let rw = self.text.word(w, result)
                 let dst = if rc.kind == AbiPass.Sret { "%sret" } else {
-                    body.write_format(f"  %ksret = alloca {rw}, align {rc.align}\n")
-                    "%ksret"
+                    body.write_format(f"  %ret.mem = alloca {rw}, align {rc.align}\n")
+                    "%ret.mem"
                 }
-                body.write_format(f"  store {ks_ret_word} %rv, ptr {dst}, align {rc.align}\n")
+                if !w.p.has(result, known.IS_AGGREGATE) {
+                    body.write_format(f"  store {ks_ret_word} %ret.rv, ptr {dst}, align {rc.align}\n")
+                } else {
+                    let parts = self.leaves(w, result)
+                    for (li, part) in parts.iter().enumerate() {
+                        let lv = if parts.len() == 1 {
+                            "%ret.rv".to_string()
+                        } else {
+                            let r = f"%ret.l{li}".to_string()
+                            body.write_format(f"  {r} = extractvalue {ks_ret_word} %ret.rv, {li}\n")
+                            r
+                        }
+                        let lp = if part.at == 0 {
+                            dst.to_string()
+                        } else {
+                            let g = f"%ret.g{li}".to_string()
+                            body.write_format(f"  {g} = getelementptr inbounds nuw i8, ptr {dst}, i64 {part.at}\n")
+                            g
+                        }
+                        body.write_format(f"  store {part.word} {lv}, ptr {lp}, align 1\n")
+                    }
+                }
             }
         }
         match rc.kind {
             AbiPass.Ignore => body.push_str("  ret void\n"),
             AbiPass.Sret => body.push_str("  ret void\n"),
-            AbiPass.Direct => body.write_format(f"  ret {ks_ret_word} %rv\n"),
-            AbiPass.OptPtr => body.push_str("  %cr = load ptr, ptr %ksret, align 8\n  ret ptr %cr\n"),
-            AbiPass.Coerce1 => body.write_format(f"  %cr = load {rc.t0}, ptr %ksret, align {rc.align}\n  ret {rc.t0} %cr\n"),
-            AbiPass.Coerce2 => body.write_format(f"  %c0 = load {rc.t0}, ptr %ksret, align {rc.align}\n  %p1 = getelementptr inbounds nuw i8, ptr %ksret, i64 8\n  %c1 = load {rc.t1}, ptr %p1, align 1\n  %s0 = insertvalue {{ {rc.t0}, {rc.t1} }} poison, {rc.t0} %c0, 0\n  %s1 = insertvalue {{ {rc.t0}, {rc.t1} }} %s0, {rc.t1} %c1, 1\n  ret {{ {rc.t0}, {rc.t1} }} %s1\n"),
+            AbiPass.Direct => body.write_format(f"  ret {ks_ret_word} %ret.rv\n"),
+            AbiPass.OptPtr => body.push_str("  %ret.cr = load ptr, ptr %ret.mem, align 8\n  ret ptr %ret.cr\n"),
+            AbiPass.Coerce1 => {
+                if rc.coerced_size > rc.size {
+                    body.write_format(f"  %ret.tmp = alloca {rc.t0}, align {rc.align}\n  store {rc.t0} zeroinitializer, ptr %ret.tmp, align {rc.align}\n  call void @llvm.memcpy.p0.p0.i64(ptr align {rc.align} %ret.tmp, ptr align {rc.align} %ret.mem, i64 {rc.size}, i1 false)\n  %ret.cr = load {rc.t0}, ptr %ret.tmp, align {rc.align}\n  ret {rc.t0} %ret.cr\n")
+                } else {
+                    body.write_format(f"  %ret.cr = load {rc.t0}, ptr %ret.mem, align {rc.align}\n  ret {rc.t0} %ret.cr\n")
+                }
+            }
+            AbiPass.Coerce2 => body.write_format(f"  %ret.c0 = load {rc.t0}, ptr %ret.mem, align {rc.align}\n  %ret.p1 = getelementptr inbounds nuw i8, ptr %ret.mem, i64 8\n  %ret.c1 = load {rc.t1}, ptr %ret.p1, align 1\n  %ret.s0 = insertvalue {{ {rc.t0}, {rc.t1} }} poison, {rc.t0} %ret.c0, 0\n  %ret.s1 = insertvalue {{ {rc.t0}, {rc.t1} }} %ret.s0, {rc.t1} %ret.c1, 1\n  ret {{ {rc.t0}, {rc.t1} }} %ret.s1\n"),
             _ => body.push_str("  ret void\n"),
         }
         self.text.out.write_format(f"define {linkage}{ret_str} {symbol}({cp}) nounwind {{\nentry:\n{body}}}\n\n")

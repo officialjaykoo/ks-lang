@@ -126,8 +126,9 @@ impl Writer {
     // Formats C ABI return type (with leading space and optional signext/zeroext) and parameter type list.
     fn c_sig_strings(inout self, w: Whole, sig: Slice[u32], is_var: bool) -> (String, String) {
         if sig.is_empty() { return (" void".to_string(), if is_var { "...".to_string() } else { String.new() }) }
+        var regs = c_abi.RegState.new()
         let ret_ty = sig[checked 0]
-        let rc = c_abi.classify(w, ret_ty, true)
+        let rc = c_abi.classify_ret(w, ret_ty, &regs)
         var params = String.new()
         let ret_str = match rc.kind {
             AbiPass.Ignore => " void".to_string(),
@@ -144,7 +145,7 @@ impl Writer {
         }
         for i in 1..sig.len() {
             let ty = sig[checked i]
-            let pc = c_abi.classify(w, ty, false)
+            let pc = c_abi.classify_arg(w, ty, &regs)
             match pc.kind {
                 AbiPass.Ignore => {}
                 AbiPass.Direct => params.write_format(f"{self.text.word(w, ty)}{extended(ty)}, "),
@@ -174,7 +175,8 @@ impl Writer {
 
     fn call_c_impl(inout self, w: Whole, ins: Ins, callee: Str, sig: Slice[u32], is_var: bool) {
         let result = if ins.a == NONE { types.UNIT } else { self.type_at(w, ins.a) }
-        let rc = c_abi.classify(w, result, true)
+        var regs = c_abi.RegState.new()
+        let rc = c_abi.classify_ret(w, result, &regs)
         var args = String.new()
         let sret_ptr = if rc.kind == AbiPass.Sret {
             let to = self.result_memory(w, ins.a, result)
@@ -189,6 +191,7 @@ impl Writer {
             let ty = self.type_of(w, operand)
             let is_extra = is_var && i >= fixed_count
             if is_extra && ty == types.F32 {
+                let _ = c_abi.classify_arg(w, types.F64, &regs)
                 let v = self.value(w, operand)
                 let reg = self.register()
                 self.body.write_format(f"  {reg} = fpext float {v} to double\n")
@@ -196,6 +199,7 @@ impl Writer {
                 continue
             }
             if is_extra && (ty == types.I8 || ty == types.I16) {
+                let _ = c_abi.classify_arg(w, types.I32, &regs)
                 let v = self.value(w, operand)
                 let reg = self.register()
                 self.body.write_format(f"  {reg} = sext {self.text.word(w, ty)} {v} to i32\n")
@@ -203,13 +207,14 @@ impl Writer {
                 continue
             }
             if is_extra && (ty == types.U8 || ty == types.U16 || ty == types.BOOL) {
+                let _ = c_abi.classify_arg(w, types.I32, &regs)
                 let v = self.value(w, operand)
                 let reg = self.register()
                 self.body.write_format(f"  {reg} = zext {self.text.word(w, ty)} {v} to i32\n")
                 args.write_format(f"i32 {reg}, ")
                 continue
             }
-            let pc = c_abi.classify(w, ty, false)
+            let pc = c_abi.classify_arg(w, ty, &regs)
             match pc.kind {
                 AbiPass.Ignore => {}
                 AbiPass.Direct => {
@@ -224,9 +229,18 @@ impl Writer {
                 AbiPass.Coerce1 => {
                     let own = self.memory(w, ty)
                     self.store_operand(w, own, operand)
-                    let reg = self.register()
-                    self.body.write_format(f"  {reg} = load {pc.t0}, ptr {own}, align {pc.align}\n")
-                    args.write_format(f"{pc.t0} {reg}, ")
+                    if pc.coerced_size > pc.size {
+                        let tmp = self.register()
+                        self.entry.write_format(f"  {tmp} = alloca {pc.t0}, align {pc.align}\n")
+                        self.body.write_format(f"  store {pc.t0} zeroinitializer, ptr {tmp}, align {pc.align}\n  call void @llvm.memcpy.p0.p0.i64(ptr align {pc.align} {tmp}, ptr align {pc.align} {own}, i64 {pc.size}, i1 false)\n")
+                        let reg = self.register()
+                        self.body.write_format(f"  {reg} = load {pc.t0}, ptr {tmp}, align {pc.align}\n")
+                        args.write_format(f"{pc.t0} {reg}, ")
+                    } else {
+                        let reg = self.register()
+                        self.body.write_format(f"  {reg} = load {pc.t0}, ptr {own}, align {pc.align}\n")
+                        args.write_format(f"{pc.t0} {reg}, ")
+                    }
                 }
                 AbiPass.Coerce2 => {
                     let own = self.memory(w, ty)
@@ -278,11 +292,19 @@ impl Writer {
         match rc.kind {
             AbiPass.Direct => self.store_result(w, result, reg, at),
             AbiPass.OptPtr => self.store(PTR, reg, at, 8),
-            AbiPass.Coerce1 => self.body.write_format(f"  store {rc.t0} {reg}, ptr {at}, align {rc.align}\n"),
+            AbiPass.Coerce1 => {
+                if rc.coerced_size > rc.size {
+                    let tmp = self.register()
+                    self.entry.write_format(f"  {tmp} = alloca {rc.t0}, align {rc.align}\n")
+                    self.body.write_format(f"  store {rc.t0} {reg}, ptr {tmp}, align {rc.align}\n  call void @llvm.memcpy.p0.p0.i64(ptr align {rc.align} {at}, ptr align {rc.align} {tmp}, i64 {rc.size}, i1 false)\n")
+                } else {
+                    self.body.write_format(f"  store {rc.t0} {reg}, ptr {at}, align {rc.align}\n")
+                }
+            }
             AbiPass.Coerce2 => {
+                let p1 = self.behind(at, 8)
                 let r0 = self.register()
                 let r1 = self.register()
-                let p1 = self.behind(at, 8)
                 self.body.write_format(f"  {r0} = extractvalue {{ {rc.t0}, {rc.t1} }} {reg}, 0\n  store {rc.t0} {r0}, ptr {at}, align {rc.align}\n  {r1} = extractvalue {{ {rc.t0}, {rc.t1} }} {reg}, 1\n  store {rc.t1} {r1}, ptr {p1}, align 1\n")
             }
             _ => {}

@@ -26,10 +26,26 @@ pub type AbiInfo {
     pub t1: String,
     pub size: u32,
     pub align: u32,
+    pub coerced_size: u32,
 }
 
-fn info(kind: AbiPass, t0: Str, t1: Str, size: u32, align: u32) -> AbiInfo {
-    AbiInfo(kind: kind, t0: t0.to_string(), t1: t1.to_string(), size: size, align: align)
+fn info(kind: AbiPass, t0: Str, t1: Str, size: u32, align: u32, coerced_size: u32) -> AbiInfo {
+    AbiInfo(kind: kind, t0: t0.to_string(), t1: t1.to_string(), size: size, align: align, coerced_size: coerced_size)
+}
+
+// Available argument registers on SysV x86-64 (6 integer, 8 SSE).
+@derive(Copy)
+pub type RegState {
+    pub free_int: u32,
+    pub free_sse: u32,
+}
+
+impl RegState {
+    pub fn new() -> RegState { RegState(free_int: 6, free_sse: 8) }
+}
+
+fn is_sse_word(t: Str) -> bool {
+    t == "float" || t == "double" || t == "<2 x float>"
 }
 
 // SysV x86-64 eightbyte classes: NO_CLASS = 0, SSE = 1, INT = 2.
@@ -92,7 +108,18 @@ fn check_hfa(w: Whole, ty: u32, inout elem: u32, inout count: u32) -> bool {
         for _ in 0..len { if !check_hfa(w, item.a, &elem, &count) { return false } }
         return true
     }
-    if item.kind == Kind.Declared && !w.p.checked_program.heads.has_attribute(w.s, item.row(), names.UNION) {
+    if item.kind == Kind.Declared {
+        if w.p.checked_program.heads.has_attribute(w.s, item.row(), names.UNION) {
+            var max_count = 0u32
+            for field in w.p.known.fields(ty) {
+                var fcount = 0u32
+                if !check_hfa(w, field, &elem, &fcount) { return false }
+                if fcount > max_count { max_count = fcount }
+            }
+            if max_count == 0 { return false }
+            count += max_count
+            return count <= 4
+        }
         for field in w.p.known.fields(ty) { if !check_hfa(w, field, &elem, &count) { return false } }
         return true
     }
@@ -100,21 +127,21 @@ fn check_hfa(w: Whole, ty: u32, inout elem: u32, inout count: u32) -> bool {
 }
 
 pub fn classify(w: Whole, ty: u32, is_return: bool) -> AbiInfo {
-    if ty == types.UNIT { return info(AbiPass.Ignore, "", "", 0, 1) }
-    if w.p.checked_program.heads.is_c_option_ptr(ty) { return info(AbiPass.OptPtr, "ptr", "", 8, 8) }
-    if !w.p.has(ty, known.IS_AGGREGATE) { return info(AbiPass.Direct, "", "", w.layouts.size(ty), w.layouts.align(ty)) }
+    if ty == types.UNIT { return info(AbiPass.Ignore, "", "", 0, 1, 0) }
+    if w.p.checked_program.heads.is_c_option_ptr(ty) { return info(AbiPass.OptPtr, "ptr", "", 8, 8, 8) }
+    if !w.p.has(ty, known.IS_AGGREGATE) { return info(AbiPass.Direct, "", "", w.layouts.size(ty), w.layouts.align(ty), 0) }
 
     let size = w.layouts.size(ty)
     let align = w.layouts.align(ty)
-    if size == 0 { return info(AbiPass.Ignore, "", "", 0, align) }
+    if size == 0 { return info(AbiPass.Ignore, "", "", 0, align, 0) }
 
     let sys = w.options.system
     if sys == SystemKind.Windows {
         // Win64: structs of size 1, 2, 4, or 8 pass/return in a single integer register; all others are indirect / sret.
         if size == 1 || size == 2 || size == 4 || size == 8 {
-            return info(AbiPass.Coerce1, f"i{size * 8}".to_string().as_str(), "", size, align)
+            return info(AbiPass.Coerce1, f"i{size * 8}".to_string().as_str(), "", size, align, size)
         }
-        return info(if is_return { AbiPass.Sret } else { AbiPass.Indirect }, "", "", size, align)
+        return info(if is_return { AbiPass.Sret } else { AbiPass.Indirect }, "", "", size, align, 0)
     }
 
     if sys == SystemKind.LinuxArm {
@@ -124,39 +151,100 @@ pub fn classify(w: Whole, ty: u32, is_return: bool) -> AbiInfo {
         if check_hfa(w, ty, &elem, &count) && count >= 1 && count <= 4 && size == count * (if elem == types.F32 { 4 } else { 8 }) {
             let fword = if elem == types.F32 { "float" } else { "double" }
             let t0 = if count == 1 { fword.to_string() } else { f"[{count} x {fword}]".to_string() }
-            return info(AbiPass.Coerce1, t0.as_str(), "", size, align)
+            return info(AbiPass.Coerce1, t0.as_str(), "", size, align, size)
         }
         if size <= 8 {
-            let bits = if size <= 1 { 8u32 } else if size <= 2 { 16 } else if size <= 4 { 32 } else { 64 }
-            return info(AbiPass.Coerce1, f"i{bits}".to_string().as_str(), "", size, align)
+            let bytes = if size <= 1 { 1u32 } else if size <= 2 { 2 } else if size <= 4 { 4 } else { 8 }
+            return info(AbiPass.Coerce1, f"i{bytes * 8}".to_string().as_str(), "", size, align, bytes)
         }
         if size <= 16 {
             let t0 = if align >= 16 { "i128" } else { "[2 x i64]" }
-            return info(AbiPass.Coerce1, t0, "", size, align)
+            return info(AbiPass.Coerce1, t0, "", size, align, 16)
         }
-        return info(if is_return { AbiPass.Sret } else { AbiPass.Indirect }, "", "", size, align)
+        return info(if is_return { AbiPass.Sret } else { AbiPass.Indirect }, "", "", size, align, 0)
     }
 
     // SysV x86-64: > 16 bytes -> byval / sret; <= 16 bytes -> 1 or 2 eightbytes.
     if size > 16 {
-        return info(if is_return { AbiPass.Sret } else { AbiPass.ByVal }, "", "", size, align)
+        return info(if is_return { AbiPass.Sret } else { AbiPass.ByVal }, "", "", size, align, 0)
     }
     var cls: Array[u8, 2] = [0, 0]
     var has_f64: Array[bool, 2] = [false, false]
     classify_sysv(w, ty, 0, &cls, &has_f64)
     if size <= 8 {
         let t0 = sysv_eb_type(cls[0], has_f64[0], size)
-        return info(AbiPass.Coerce1, t0.as_str(), "", size, align)
+        return info(AbiPass.Coerce1, t0.as_str(), "", size, align, size)
     }
     let t0 = sysv_eb_type(cls[0], has_f64[0], 8)
     let t1 = sysv_eb_type(cls[1], has_f64[1], size - 8)
-    info(AbiPass.Coerce2, t0.as_str(), t1.as_str(), size, align)
+    info(AbiPass.Coerce2, t0.as_str(), t1.as_str(), size, align, size)
+}
+
+// Classifies a return type and accounts for a hidden SysV `sret` pointer in `regs`.
+pub fn classify_ret(w: Whole, ty: u32, inout regs: RegState) -> AbiInfo {
+    let rc = classify(w, ty, true)
+    if w.options.system == SystemKind.Linux && rc.kind == AbiPass.Sret && regs.free_int > 0 {
+        regs.free_int -= 1
+    }
+    rc
+}
+
+// Classifies a parameter type and updates SysV register counts (following Clang's X86_64ABIInfo::computeInfo).
+// If a Coerce1/Coerce2 aggregate does not fit completely in the remaining registers, all of it goes to `ByVal`
+// and no registers are consumed so later arguments may still use them.
+pub fn classify_arg(w: Whole, ty: u32, inout regs: RegState) -> AbiInfo {
+    let pc = classify(w, ty, false)
+    if w.options.system != SystemKind.Linux { return pc }
+    match pc.kind {
+        AbiPass.Ignore => pc,
+        AbiPass.Direct => {
+            if ty == types.F32 || ty == types.F64 {
+                if regs.free_sse > 0 { regs.free_sse -= 1 }
+            } else {
+                if regs.free_int > 0 { regs.free_int -= 1 }
+            }
+            pc
+        }
+        AbiPass.OptPtr => {
+            if regs.free_int > 0 { regs.free_int -= 1 }
+            pc
+        }
+        AbiPass.Coerce1 => {
+            let need_sse = if is_sse_word(pc.t0.as_str()) { 1u32 } else { 0 }
+            let need_int = 1 - need_sse
+            if regs.free_int >= need_int && regs.free_sse >= need_sse {
+                regs.free_int -= need_int
+                regs.free_sse -= need_sse
+                pc
+            } else {
+                info(AbiPass.ByVal, "", "", pc.size, pc.align, 0)
+            }
+        }
+        AbiPass.Coerce2 => {
+            let sse0 = if is_sse_word(pc.t0.as_str()) { 1u32 } else { 0 }
+            let sse1 = if is_sse_word(pc.t1.as_str()) { 1u32 } else { 0 }
+            let need_sse = sse0 + sse1
+            let need_int = 2 - need_sse
+            if regs.free_int >= need_int && regs.free_sse >= need_sse {
+                regs.free_int -= need_int
+                regs.free_sse -= need_sse
+                pc
+            } else {
+                info(AbiPass.ByVal, "", "", pc.size, pc.align, 0)
+            }
+        }
+        _ => pc,
+    }
 }
 
 // Whether a C signature with these types (result at index 0, params at 1..) needs a C-ABI wrapper thunk.
 pub fn needs_wrapper(w: Whole, sig: Slice[u32]) -> bool {
-    for (i, ty) in sig.iter().enumerate() {
-        let c = classify(w, ty, i == 0)
+    if sig.is_empty() { return false }
+    var regs = RegState.new()
+    let rc = classify_ret(w, sig[checked 0], &regs)
+    if rc.kind != AbiPass.Direct && rc.kind != AbiPass.Ignore { return true }
+    for i in 1..sig.len() {
+        let c = classify_arg(w, sig[checked i], &regs)
         if c.kind != AbiPass.Direct && c.kind != AbiPass.Ignore { return true }
     }
     false

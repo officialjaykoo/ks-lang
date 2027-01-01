@@ -923,3 +923,181 @@ fn main() {
     expect_err("global_safe", "extern \"C\" let g: i32\nfn main() { let _ = g }\n", "E0031");
     expect_err("cfn_call_safe", "fn f(x: i32) -> i32 { x }\nfn main() { let p: extern \"C\" fn(i32) -> i32 = f\n let _ = p(1) }\n", "E0031");
 }
+
+/// Extended real-C ABI stress test (Batch A):
+/// - 1..11 mixed scalar/struct args (including SysV register exhaustion + sret)
+/// - mixed-type unions (float/double/int/double) returned from KS wrapper & C
+/// - arrays & nested structs
+/// - 9..16 byte returns from callbacks with multiple parameters
+/// - C mutating its own by-value copy
+/// - `@export("kk") fn kk` with `-g` and `--emit-llvm`
+#[test]
+fn c_abi_edge_cases_with_real_c() {
+    let dir = std::env::temp_dir().join(format!("ks_c_abi_edges_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let c_src = r#"
+#include <stdint.h>
+
+typedef struct { int64_t a; int64_t b; } S16;
+typedef struct { float a; float b; float c; } S12F;
+typedef struct { int32_t x; int32_t y; } Inner;
+typedef struct { Inner in; float arr[2]; int32_t tag; } Nested;
+typedef struct { int64_t a; int64_t b; int64_t c; } S24;
+typedef union { float f; double d; int32_t i; double d2; } MixedU;
+
+// 11 mixed args: tests SysV 6-int/8-SSE register boundary (S16 spills cleanly to byval, later scalars use remaining regs).
+S24 c_mix11(
+    int64_t a1, int64_t a2, int64_t a3, int64_t a4,
+    S16 s5,
+    int64_t a6,
+    double f1, double f2, double f3,
+    S12F s10,
+    Nested n11
+) {
+    // Mutate local copies to ensure KS caller's originals are unaffected.
+    s5.a += 1000;
+    n11.in.x += 2000;
+    S24 r;
+    r.a = a1 + a2 + a3 + a4 + (s5.a - 1000) + s5.b + a6;
+    r.b = (int64_t)(f1 + f2 + f3 + s10.a + s10.b + s10.c);
+    r.c = (n11.in.x - 2000) + n11.in.y + (int64_t)(n11.arr[0] + n11.arr[1]) + n11.tag;
+    return r;
+}
+
+MixedU c_roundtrip_union(MixedU u, MixedU (*cb)(int32_t, int32_t, MixedU)) {
+    MixedU r = cb(10, 20, u);
+    return r;
+}
+
+S16 c_call_cb16(S16 (*cb)(int32_t, S16, int32_t), S16 v) {
+    return cb(3, v, 7);
+}
+
+S12F c_call_cb12(S12F (*cb)(int32_t, int32_t, S12F), S12F v) {
+    return cb(1, 2, v);
+}
+
+extern S16 kk(S16 x);
+
+int64_t c_call_kk(void) {
+    S16 in = { 11, 22 };
+    S16 out = kk(in);
+    return out.a * 100 + out.b;
+}
+"#;
+    let c_path = dir.join("edges.c");
+    let obj_path = dir.join("edges.o");
+    let lib_path = dir.join("libedges.a");
+    std::fs::write(&c_path, c_src).unwrap();
+
+    let cc = std::env::var("KS_CC").unwrap_or_else(|_| "clang".to_string());
+    let st_cc = Command::new(&cc)
+        .args(["-c", "-O2", c_path.to_str().unwrap(), "-o", obj_path.to_str().unwrap()])
+        .status()
+        .expect("run clang -c");
+    assert!(st_cc.success(), "clang -c edges.c failed");
+    let ar = if cfg!(windows) { "llvm-ar" } else { "ar" };
+    let st_ar = Command::new(ar)
+        .args(["rcs", lib_path.to_str().unwrap(), obj_path.to_str().unwrap()])
+        .status()
+        .or_else(|_| Command::new("ar").args(["rcs", lib_path.to_str().unwrap(), obj_path.to_str().unwrap()]).status())
+        .expect("run ar");
+    assert!(st_ar.success(), "ar rcs libedges.a failed");
+
+    let ks_src = r#"
+@c type S16 { a: i64, b: i64 }
+@c type S12F { a: f32, b: f32, c: f32 }
+@c type Inner { x: i32, y: i32 }
+@c type Nested { inner: Inner, arr: Array[f32, 2], tag: i32 }
+@c type S24 { a: i64, b: i64, c: i64 }
+@c @union type MixedU { f: f32, d: f64, i: i32, d2: f64 }
+
+extern "C" fn c_mix11(
+    a1: i64, a2: i64, a3: i64, a4: i64,
+    s5: S16, a6: i64,
+    f1: f64, f2: f64, f3: f64,
+    s10: S12F, n11: Nested
+) -> S24
+
+extern "C" fn c_roundtrip_union(u: MixedU, cb: extern "C" fn(i32, i32, MixedU) -> MixedU) -> MixedU
+extern "C" fn c_call_cb16(cb: extern "C" fn(i32, S16, i32) -> S16, v: S16) -> S16
+extern "C" fn c_call_cb12(cb: extern "C" fn(i32, i32, S12F) -> S12F, v: S12F) -> S12F
+extern "C" fn c_call_kk() -> i64
+
+fn cb_union(a: i32, b: i32, u: MixedU) -> MixedU {
+    let d = unsafe { u.d }
+    MixedU(d: d + (a + b).to_f64())
+}
+
+fn cb16(a: i32, s: S16, b: i32) -> S16 {
+    S16(a: s.a + a.to_i64(), b: s.b + b.to_i64())
+}
+
+fn cb12(a: i32, b: i32, s: S12F) -> S12F {
+    S12F(a: s.a + a.to_f32(), b: s.b + b.to_f32(), c: s.c + 5.0f32)
+}
+
+@export("kk")
+pub fn kk(x: S16) -> S16 {
+    S16(a: x.a + 1, b: x.b + 2)
+}
+
+fn main() {
+    let s5 = S16(a: 50, b: 60)
+    let n11 = Nested(inner: Inner(x: 7, y: 8), arr: [1.0f32, 2.0f32], tag: 9)
+    let r = unsafe { c_mix11(1, 2, 3, 4, s5, 5, 1.0, 2.0, 3.0, S12F(a: 4.0f32, b: 5.0f32, c: 6.0f32), n11) }
+    assert(r.a == 1 + 2 + 3 + 4 + 50 + 60 + 5)
+    assert(r.b == 21)
+    assert(r.c == 7 + 8 + 3 + 9)
+    // Caller's copies must be unchanged after C mutated its by-value copies.
+    assert(s5.a == 50 && n11.inner.x == 7)
+
+    // Mixed union roundtrip through C and KS callback.
+    let u_out = unsafe { c_roundtrip_union(MixedU(d: 3.5), cb_union) }
+    assert(unsafe { u_out.d } == 33.5)
+
+    // 16-byte and 12-byte returns from multi-param callbacks.
+    let r16 = unsafe { c_call_cb16(cb16, S16(a: 100, b: 200)) }
+    assert(r16.a == 103 && r16.b == 207)
+    let r12 = unsafe { c_call_cb12(cb12, S12F(a: 10.0f32, b: 20.0f32, c: 30.0f32)) }
+    assert(r12.a == 11.0f32 && r12.b == 22.0f32 && r12.c == 35.0f32)
+
+    // @export("kk") fn kk
+    assert(unsafe { c_call_kk() } == 1224)
+    BlockingIo.new().println("edges-ok")
+}
+"#;
+    let ks_path = dir.join("main.ks");
+    let exe_path = dir.join(if cfg!(windows) { "main.exe" } else { "main" });
+    std::fs::write(&ks_path, ks_src).unwrap();
+
+    let ksc = env!("CARGO_BIN_EXE_ksc");
+    // Build with `-g` AND `--emit-llvm` to exercise item 6 (`@export("kk") fn kk` symbol clash).
+    let build = Command::new(ksc)
+        .args([
+            "build",
+            "-g",
+            "--emit-llvm",
+            ks_path.to_str().unwrap(),
+            "-o",
+            exe_path.to_str().unwrap(),
+            "-L",
+            dir.to_str().unwrap(),
+            "-l",
+            "edges",
+        ])
+        .output()
+        .expect("ksc build edges");
+    assert!(
+        build.status.success(),
+        "ksc build edges failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let run = Command::new(&exe_path).output().expect("run edges");
+    assert!(run.status.success(), "edges failed: {}", String::from_utf8_lossy(&run.stderr));
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "edges-ok");
+    let _ = std::fs::remove_dir_all(&dir);
+}

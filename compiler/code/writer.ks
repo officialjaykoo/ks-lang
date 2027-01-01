@@ -3,6 +3,7 @@
 // A function is written as Rust writes it: each local has memory of its own, every use loads and every result is stored. LLVM makes registers of
 // these. Its text has three parts: the start with the memory, the blocks in their order, and behind them the blocks in which the program stops.
 
+use base.names
 use check.types
 use check.types.Kind
 use code.debug.Debug
@@ -47,9 +48,9 @@ pub type Home {
 
 // A number in a value with fields.
 @derive(Copy)
-type Leaf {
-    at: u32,
-    word: Word,
+pub type Leaf {
+    pub at: u32,
+    pub word: Word,
 }
 
 // The numbers of the parameters that no program writes: the memory for the result, and the place of the caller.
@@ -292,7 +293,7 @@ impl Writer {
     }
 
     // The numbers in a value that is returned.
-    fn leaves(inout self, w: Whole, ty: u32) -> List[Leaf] {
+    pub fn leaves(inout self, w: Whole, ty: u32) -> List[Leaf] {
         var all = List[Leaf].new()
         self.find_leaves(w, ty, 0, &all)
         all
@@ -310,6 +311,16 @@ impl Writer {
             let its = w.layouts.all[checked ty.to_usize()]
             for piece in w.layouts.pieces[checked its.first_piece.to_usize()..(its.first_piece + its.piece_count).to_usize()] {
                 to.push(Leaf(at: at + piece.at, word: if piece.is_ptr { PTR } else { text.int_word(piece.size) }))
+            }
+        } else if of.kind == Kind.Declared && w.p.checked_program.heads.has_attribute(w.s, of.row(), names.UNION) {
+            // Unions have overlapping fields of possibly different types: copy raw byte chunks to preserve bits.
+            var pos = 0u32
+            let total = w.layouts.size(ty)
+            while pos < total {
+                let left = total - pos
+                let chunk = if left >= 8 { 8u32 } else if left >= 4 { 4 } else if left >= 2 { 2 } else { 1 }
+                to.push(Leaf(at: at + pos, word: text.int_word(chunk)))
+                pos += chunk
             }
         } else if w.p.has(ty, known.IS_AGGREGATE) {
             for (i, field) in w.p.known.fields(ty).iter().enumerate() { self.find_leaves(w, field, at + w.layouts.offset(w.p, ty, i.wrapping_to_u32()), &to) }
