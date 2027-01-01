@@ -7,7 +7,7 @@ Status: 2027-01-01.
 ## What there is
 
 - **The language** is complete for what was planned up to now, and frozen since 2026-12-26: `docs/SPEC.md`. What Rust has and KS does not, and which names of std are planned: `docs/SCOPE.md`.
-- **The compiler** (`compiler/`) is written in KS and builds itself to the same bytes. A new machine starts with a released one: `docs/design/ks-compiler.md`. Std is in `std/`, the test suite in `tests/`. The first compiler, in Rust, was deleted on 2026-12-31; the last commit with it is `e409c32`.
+- **The compiler** (`compiler/`) is written in KS and builds itself to the same bytes. A new machine starts with a released one: `docs/design/ks-compiler.md`. Std is in `std/`, the test suite in `tests/`. Embedded Clang 23 codegen powers `[c]` package sources (with IR inlining and C ABI checks) and `ksc bind FILE.h`. The first compiler, in Rust, was deleted on 2026-12-31; the last commit with it is `e409c32`.
 - **Systems:** Windows x86-64, Linux x86-64 and Linux on ARM (glibc), with the network and `EventedIo` on all. The compiler makes programs for the system it runs on, and on Linux for either kind of CPU.
 - **Programs** in `examples/`: JSON (the package came from it), images, an HTTP server.
 - **Speed:** all numbers are in `docs/BENCH.md` §6. The full run of 2026-12-26 on Windows: geomean of the 17 problems 1.33x Rust-safe on 1 thread, 1.18x on 6.
@@ -45,7 +45,7 @@ What stands in the way of macOS on `main`. The half for ARM is there: `ARM` in `
 **macOS**
 - `std/core/tasks_linux.ks`, `std/net/net_linux.ks` and `std/core/io_linux.ks` need a counterpart: there is `kqueue` in place of `epoll`, `eventfd` and `timerfd`, no `futex`, no `accept4`, and another name for `errno`.
 - `sockaddr` begins with its length, and the numbers of errors and socket options differ. `std/net/net_posix.ks` has those of Linux.
-- `std/io/ready_posix.ks` and `compiler/driver/system_posix.ks` call `fcntl` as a function with three fixed parameters. It is variadic, which on Apple silicon is another way to pass the third. KS cannot declare variadic functions.
+- `std/io/ready_posix.ks` and `compiler/driver/system_posix.ks` call `fcntl` as a function with three fixed parameters. It is variadic, which on Apple silicon is another way to pass the third. KS now supports variadic `extern "C" fn(..., ...)`, so those declarations can be updated when macOS is resumed.
 - C on Apple silicon wants numbers of 8 and 16 bits extended to 32 by the caller, which on Linux the callee does. Calls and declarations of C need `signext` and `zeroext`.
 - `stdout` of C has another name (`__stdoutp`), and the path of the running program comes from a function of its own.
 
@@ -58,7 +58,7 @@ What stands in the way of macOS on `main`. The half for ARM is there: `ARM` in `
 
 ## Open questions for J
 
-- **`std.ffi.Library` and `call_address` are a proposal.** They find a C library while the program runs. The package `http` uses the TLS of Windows with them and still builds on Linux, where `https` is an error. Nicer would be two new rules: a value of the type `extern "C" fn(..)` can be called in `unsafe`, and a package can have files for one system (`_windows`, `_posix`), as std has.
+- **`std.ffi.Library` and `call_address` are a proposal.** They find a C library while the program runs. The package `http` uses the TLS of Windows with them and still builds on Linux, where `https` is an error. Calling `extern "C" fn(..)` values in `unsafe` is now supported; system-specific files (`_windows`, `_posix`) in user packages remain open.
 
 Possible later additions, no questions: a `Task[()]` for `let t = g.start(..)` of a closure without a result, which returns `()` now.
 
