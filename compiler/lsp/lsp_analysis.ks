@@ -29,6 +29,7 @@ use parse.loader.Extra
 use parse.loader.Package
 use parse.std_files
 
+@derive(Clone)
 pub type OpenFile {
     pub path: String,
     pub uri: String,

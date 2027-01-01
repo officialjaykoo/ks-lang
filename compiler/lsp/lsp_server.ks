@@ -15,6 +15,7 @@ use lsp.lsp_analysis.OpenFile
 use lsp.lsp_analysis.Snapshot
 use lsp.lsp_json
 use lsp.lsp_json.JVal
+use lsp.lsp_nav
 use lsp.lsp_pos
 use lsp.lsp_pos.PosEncoding
 use lsp.lsp_uri
@@ -256,11 +257,18 @@ fn build_initialize_result(enc: PosEncoding) -> JVal {
     lsp_json.obj_set(&sync_pairs, "change", JVal.Int(2))
     lsp_json.obj_set(&sync_pairs, "save", JVal.Bool(true))
 
+    var rename_opts = List[(String, JVal)].new()
+    lsp_json.obj_set(&rename_opts, "prepareProvider", JVal.Bool(true))
+
     var caps = List[(String, JVal)].new()
     lsp_json.obj_set(&caps, "positionEncoding", JVal.Str(match enc { PosEncoding.Utf8 => "utf-8".to_string(), PosEncoding.Utf16 => "utf-16".to_string() }))
     lsp_json.obj_set(&caps, "textDocumentSync", JVal.Obj(sync_pairs))
     lsp_json.obj_set(&caps, "documentFormattingProvider", JVal.Bool(true))
     lsp_json.obj_set(&caps, "codeActionProvider", JVal.Bool(true))
+    lsp_json.obj_set(&caps, "hoverProvider", JVal.Bool(true))
+    lsp_json.obj_set(&caps, "definitionProvider", JVal.Bool(true))
+    lsp_json.obj_set(&caps, "referencesProvider", JVal.Bool(true))
+    lsp_json.obj_set(&caps, "renameProvider", JVal.Obj(rename_opts))
 
     var info = List[(String, JVal)].new()
     let ver = commands.VERSION
@@ -667,6 +675,96 @@ pub fn run[S: System + Sync](os: S, io: BlockingIo, args: List[String]) -> Resul
                                     match last_snap {
                                         Some(snap) => send_result(os, id, lsp_actions.code_actions(io, snap, uri.as_str(), text.as_str(), rs, re, enc, open_files)),
                                         None => send_result(os, id, JVal.Arr(List.new())),
+                                    }
+                                    continue
+                                }
+                                if method.as_str() == "textDocument/hover" || method.as_str() == "textDocument/definition" || method.as_str() == "textDocument/references" || method.as_str() == "textDocument/prepareRename" || method.as_str() == "textDocument/rename" {
+                                    let uri = match params.get("textDocument") {
+                                        Some(td) => td.get_str("uri").unwrap_or(String.new()),
+                                        None => String.new(),
+                                    }
+                                    if uri.is_empty() {
+                                        send_result(os, id, JVal.Null)
+                                        continue
+                                    }
+                                    let path = lsp_uri.uri_to_path(uri.as_str())
+                                    let need_reanalyze = match last_snap {
+                                        Some(s) => lsp_nav.find_module_index(s, path.as_str()).is_none(),
+                                        None => true,
+                                    }
+                                    if need_reanalyze {
+                                        let fresh = lsp_analysis.analyze(os, io, path.as_str(), open_files, own, std_cache_dir.as_str())
+                                        last_snap = Some(fresh)
+                                    }
+                                    match last_snap {
+                                        Some(snap) => {
+                                            let mod_idx = match lsp_nav.find_module_index(snap, path.as_str()) {
+                                                Some(i) => i,
+                                                None => {
+                                                    send_result(os, id, JVal.Null)
+                                                    continue
+                                                }
+                                            }
+                                            let pos_obj = params.get("position").unwrap_or(JVal.Null)
+                                            let line = pos_obj.get_i64("line").unwrap_or(0).max(0).wrapping_to_u32()
+                                            let col = pos_obj.get_i64("character").unwrap_or(0).max(0).wrapping_to_u32()
+                                            let src = snap.s.program.modules[checked mod_idx].file.src.clone()
+                                            let off = lsp_pos.pos_to_offset(src.as_str(), line, col, enc)
+                                            match snap.checked {
+                                                Some(chk) => {
+                                                    if method.as_str() == "textDocument/hover" {
+                                                        match lsp_nav.resolve_at(snap, chk, mod_idx, off) {
+                                                            Some(res) => send_result(os, id, lsp_nav.hover_json(res, src.as_str(), enc)),
+                                                            None => send_result(os, id, JVal.Null),
+                                                        }
+                                                    } else if method.as_str() == "textDocument/definition" {
+                                                        let loc = match lsp_nav.resolve_at(snap, chk, mod_idx, off) {
+                                                            Some(res) => match res.sym {
+                                                                Some(sym) => lsp_nav.definition_location(snap, chk.heads, sym, open_files),
+                                                                None => None,
+                                                            },
+                                                            None => None,
+                                                        }
+                                                        match loc {
+                                                            Some(d) => send_result(os, id, lsp_nav.location_json(d.0.as_str(), d.1.as_str(), d.2, enc)),
+                                                            None => send_result(os, id, JVal.Null),
+                                                        }
+                                                    } else if method.as_str() == "textDocument/references" {
+                                                        let inc_decl = match params.get("context") {
+                                                            Some(ctx) => ctx.get_bool("includeDeclaration").unwrap_or(true),
+                                                            None => true,
+                                                        }
+                                                        var arr = List[JVal].new()
+                                                        match lsp_nav.resolve_at(snap, chk, mod_idx, off) {
+                                                            Some(res) => match res.sym {
+                                                                Some(sym) => {
+                                                                    let occs = lsp_nav.collect_references(snap, chk, sym, inc_decl, open_files)
+                                                                    for occ in occs {
+                                                                        arr.push(lsp_nav.location_json(occ.uri.as_str(), occ.src.as_str(), occ.span, enc))
+                                                                    }
+                                                                }
+                                                                None => {}
+                                                            },
+                                                            None => {}
+                                                        }
+                                                        send_result(os, id, JVal.Arr(arr))
+                                                    } else if method.as_str() == "textDocument/prepareRename" {
+                                                        match lsp_nav.prepare_rename(snap, chk, mod_idx, off, src.as_str(), enc) {
+                                                            Ok(v) => send_result(os, id, move v),
+                                                            Err(why) => send_error(os, id, -32602, why.as_str()),
+                                                        }
+                                                    } else {
+                                                        let new_name = params.get_str("newName").unwrap_or(String.new())
+                                                        match lsp_nav.rename_symbol(os, io, snap, chk, mod_idx, off, new_name.as_str(), enc, open_files, own) {
+                                                            Ok(v) => send_result(os, id, move v),
+                                                            Err(why) => send_error(os, id, -32602, why.as_str()),
+                                                        }
+                                                    }
+                                                }
+                                                None => send_result(os, id, JVal.Null),
+                                            }
+                                        }
+                                        None => send_result(os, id, JVal.Null),
                                     }
                                     continue
                                 }
