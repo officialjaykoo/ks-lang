@@ -1,8 +1,8 @@
 # MIR and the prover in `compiler/`
 
-What lies between the typed code (`check/hir.ks`, see `ks-sema.md`) and code generation (`ks-codegen.md`): `mir/`, `prove/` and `finish/`.
+What lies between the typed code (`check/body/hir.ks`, see `ks-sema.md`) and code generation (`ks-codegen.md`): `mir/`, `prove/` and `finish/`.
 
-The order, in `finish/middle.ks`: lower, `seal`, drops; summaries of all functions; then for each unit verify, prove, check the proofs, finish, and verify again.
+The order, in `finish/compile_pipeline.ks`: lower, `seal`, drops; summaries of all functions; then for each unit verify, prove, check the proofs, finish, and verify again.
 
 ## Form
 
@@ -37,13 +37,13 @@ Out of the typed code in one walk, in the order in which the program runs (`lowe
 - **Order of evaluation.** An operand that a later one may change is read at once. Programs were wrong without it (`40b7a43`).
 - **`x[i] = f()`** checks `i` first, and the left side of an operator is checked before the right side is read. The prover relies on it.
 - **A `match` is one switch** for its first test, however many arms there are. Tests of nested patterns are a chain behind it. LLVM made slow code of long chains. `seal` turns `state = C` in front of a loop's `match` into a jump to the arm (`jumps.ks`).
-- **`vector for`** becomes a loop over lanes and one for the rest. `Lanes` is one instruction in front of the main loop, so the prover does not have to recognize it. Which numbers of lanes a loop can have is in `WIDTHS` in `check/vector_loops.ks`.
+- **`vector for`** becomes a loop over lanes and one for the rest. `Lanes` is one instruction in front of the main loop, so the prover does not have to recognize it. Which numbers of lanes a loop can have is in `WIDTHS` in `check/body/vector_loops.ks`.
 - **`@soa`:** an element has no address, so each field is an access, and only the first one that is not `()` is checked. `columns.ks` makes the methods of such lists, column by column.
 - **`par for`, threads, tasks, `Inside`** (closures on what an `Rc` or a `Pool` holds) are one instruction each. A kernel gets its loop from `low` to `high` here. A list of atomics or locks that it captures is copied into it, others are not: that made a sparse matrix product 1.3 times slower.
 - Constants are folded and jumps to jumps left out while instructions are written.
-- `check/hidden.ks` adds the functions that only the compiler calls: drops of the types of std, what starts threads and loops, the allocator.
+- `check/body/hidden.ks` adds the functions that only the compiler calls: drops of the types of std, what starts threads and loops, the allocator.
 
-**Drops** (`drops.ks`, `cleanups.ks`). The typed code has the moves, but not the drops. Lowering writes a `Drop` for each variable at each exit. A walk over the finished blocks finds what may still be there: all, nothing, some parts, or "on some ways", and only the last one gets a flag. This is rustc's drop elaboration. A part gets a flag of its own only if it moved before a `break` of a `for` or `while`; otherwise `check/moves.ks` makes a part that is there only on some ways an error. Flags stand behind all other locals, so they do not change the order of terms. Each type with something to drop has one function for it, a unit like any other.
+**Drops** (`drops.ks`, `cleanups.ks`). The typed code has the moves, but not the drops. Lowering writes a `Drop` for each variable at each exit. A walk over the finished blocks finds what may still be there: all, nothing, some parts, or "on some ways", and only the last one gets a flag. This is rustc's drop elaboration. A part gets a flag of its own only if it moved before a `break` of a `for` or `while`; otherwise `check/borrow/moves.ks` makes a part that is there only on some ways an error. Flags stand behind all other locals, so they do not change the order of terms. Each type with something to drop has one function for it, a unit like any other.
 
 ## Summaries
 

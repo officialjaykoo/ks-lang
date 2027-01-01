@@ -8,10 +8,10 @@ The main compiler of KS-Lang, about 74,000 lines. This page has the overview and
 |---|---|---|
 | `base/` | Names as numbers, texts, errors, hashes, the numbers of rows, files and modules | `names.ks`, `errors.ks`, `ids.ks` |
 | `parse/` | Tokens, the tree, the files of a program and of std | `tree.ks`, `files.ks`, `loader.ks` |
-| `check/` | Declarations, types, bodies, moves, loans, regions, code at compile time, all their errors, hints | `mod.ks`, `heads.ks`, `hir.ks`, `program.ks` |
-| `mir/` | Blocks of instructions, drops, summaries, the verifier | `form.ks`, `lower.ks`, `verify.ks` |
+| `check/` | Top-level check entry point and subfolders: `decl/` (declarations, heads, scopes), `ty/` (types, bounds, abilities), `body/` (body checking, HIR), `borrow/` (moves, loans, regions), `eval/` (compile-time evaluation), `diag/` (errors, reports, hints) | `check_program.ks`, `decl/heads.ks`, `body/hir.ks`, `body/check_bodies.ks` |
+| `mir/` | Blocks of instructions, drops, summaries, the verifier | `mir_types.ks`, `lower.ks`, `verify.ks` |
 | `prove/` | Proofs for indices, ranges and divisors, their check, E0046 and E0048 | `prover.ks`, `state.ks`, `check_proofs.ks` |
-| `finish/` | What happens behind the proofs, the order of all that is between the check and codegen | `middle.ks`, `finish.ks` |
+| `finish/` | What happens behind the proofs, the order of all that is between the check and codegen | `compile_pipeline.ks`, `finish.ks` |
 | `code/` | LLVM IR as text, modules, `target.ks` | `writer.ks`, `function.ks` |
 | `driver/` | Commands, objects that are kept, linking, one file for each system | `start.ks`, `commands.ks`, `system.ks` |
 

@@ -1,4 +1,4 @@
-// Checks every body of std, for each system: see `check/std_bodies.ks`.
+// Checks every body of std, for each system: see `check/body/std_bodies.ks`.
 
 use base.names.Names
 use check.decl.decls.IN_STD

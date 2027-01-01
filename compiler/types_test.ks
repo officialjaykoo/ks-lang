@@ -1,4 +1,4 @@
-// Tests of `check/types.ks`. `ksc test` takes only a file of the folder in which the `use` lines start.
+// Tests of `check/ty/check_types.ks`. `ksc test` takes only a file of the folder in which the `use` lines start.
 
 use base.names
 use check.ty.check_types.BOOL

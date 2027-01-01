@@ -1,7 +1,7 @@
 // The MIR of a program: which functions it has, and what all of them read while they are made.
 //
 //     let p = Program.of(checked, sources)
-//     middle.run(&p, sources, names)          // see `finish/middle.ks`
+//     middle.run(&p, sources, names)          // see `finish/compile_pipeline.ks`
 
 use base.ids.NO_ROW
 use base.ids.RowId
@@ -272,7 +272,7 @@ pub type Open {
     pub node: u32,
 }
 
-// The units of a program, in the order of `Program.works`, and then those that drop. `finish/middle.ks` makes them.
+// The units of a program, in the order of `Program.works`, and then those that drop. `finish/compile_pipeline.ks` makes them.
 pub type Made {
     // The lists of each thread. A unit stays where it was made.
     pub stores: List[Lists],

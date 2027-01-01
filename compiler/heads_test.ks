@@ -1,4 +1,4 @@
-// Tests of `check/heads.ks`. `ksc test` takes only a file of the folder in which the `use` lines start.
+// Tests of `check/decl/heads.ks`. `ksc test` takes only a file of the folder in which the `use` lines start.
 
 use base.ids.RowId
 use base.names

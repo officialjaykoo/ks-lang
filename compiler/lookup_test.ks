@@ -1,4 +1,4 @@
-// Tests of `check/lookup.ks`. `ksc test` takes only a file of the folder in which the `use` lines start.
+// Tests of `check/decl/lookup.ks`. `ksc test` takes only a file of the folder in which the `use` lines start.
 
 use base.ids
 use base.ids.NO_ROW

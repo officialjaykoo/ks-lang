@@ -226,7 +226,7 @@ pub type Body {
     pub marked: List[MarkedArg],
     // The body is right, and nothing else came out of its check.
     pub is_settled: bool,
-    // For `finish/middle.ks`: which of its groups this body is, or `NONE` if it was checked since then.
+    // For `finish/compile_pipeline.ks`: which of its groups this body is, or `NONE` if it was checked since then.
     pub made: u32,
 }
 

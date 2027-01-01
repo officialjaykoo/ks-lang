@@ -160,7 +160,7 @@ pub enum Wrong {
     BoxBorrowsStr,
     ThreadLends,
     ThreadBorrowsStr,
-    // Of `check/inside.ks`: `name` of the type of std `other`.
+    // Of `check/body/container_closures.ks`: `name` of the type of std `other`.
     InsideCount,
     NoClosureInside,
     NoCopyInside, // `ty` is in the `other`
@@ -168,7 +168,7 @@ pub enum Wrong {
     TaskSees, // as `StaleView`, in a thread that may still run
     LockedCall, // `name` holds the lock; `number` is 0 for a `Mutex` and 1 for an `RwLock`
     DropWaits,
-    // Of `check/spawn.ks`. `other` is the function or method.
+    // Of `check/body/spawn.ks`. `other` is the function or method.
     RegionCount, RegionTypes, // `name`, `number` is needed, `other` is there
     RegionTypeArg, // `name`
     RegionDrops, // `ty`
@@ -188,7 +188,7 @@ pub enum Wrong {
     SpawnAddress,
     SpawnInner,
     SpawnCaptures,
-    // Of `check/parallel.ks`.
+    // Of `check/body/check_parallel.ks`.
     ParPair,
     ParBounds,
     ParGrain,

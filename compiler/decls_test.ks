@@ -1,4 +1,4 @@
-// Tests of `check/decls.ks`. `ksc test` takes only a file of the folder in which the `use` lines start.
+// Tests of `check/decl/decls.ks`. `ksc test` takes only a file of the folder in which the `use` lines start.
 
 use base.ids.FileId
 use base.ids.ModuleId

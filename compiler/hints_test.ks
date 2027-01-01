@@ -1,4 +1,4 @@
-// Tests of `check/hints.ks`: each rule where it helps, and next to it where it would not.
+// Tests of `check/diag/hints.ks`: each rule where it helps, and next to it where it would not.
 
 use base.errors.Report
 use base.names.Names

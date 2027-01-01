@@ -1,6 +1,6 @@
 # Code generation and the driver in `compiler/`
 
-From the units of `finish/middle.ks` to an executable, and the command `ksc`.
+From the units of `finish/compile_pipeline.ks` to an executable, and the command `ksc`.
 
 ## How it talks to LLVM
 
@@ -26,13 +26,13 @@ Nothing else may ask which system or CPU it is. The compiler makes programs for 
 
 ## Parts
 
-- `code/text.ks`: the text of a module. Values are numbers `%7`, blocks `b3`. The entry block, with its `alloca`s, is written last and put in front.
+- `code/emit_llvm_text.ks`: the text of a module. Values are numbers `%7`, blocks `b3`. The entry block, with its `alloca`s, is written last and put in front.
 - `code/layouts.ks`: size, alignment and LLVM type of each type, the niches of an `enum`, what a function returns in registers. By the id of the type, once for a program.
 - `code/function.ks`: one unit: locals, places, instructions, ends of blocks. `in_place.ks`: which locals can lie where their value ends up.
-- `code/builtins.ks`, `code/lanes.ks`, `code/atomics.ks`, `code/threads.ks`, `code/waits.ks`: what only the compiler knows.
+- `code/builtins.ks`, `code/emit_lanes.ks`, `code/atomics.ks`, `code/threads.ks`, `code/emit_waits.ks`: what only the compiler knows.
 - `code/runtime.ks`, `code/stops.ks`: the entry point, stops, and what is not in std.
-- `code/modules.ks`: which module each function is in. `code/links.ks`: the names of functions in a module. `code/llvm.ks`: the C API.
-- `code/tests.ks`: the runner of `ksc test`. `code/debug.ks`: `-g`. `code/versions.ks`: `@multiversion`.
+- `code/modules.ks`: which module each function is in. `code/emit_links.ks`: the names of functions in a module. `code/llvm.ks`: the C API.
+- `code/tests.ks`: the runner of `ksc test`. `code/debug.ks`: `-g`. `code/emit_versions.ks`: `@multiversion`.
 - `driver/objects.ks`: the object files, made by several threads or kept from the last build. `driver/start.ks`, `commands.ks`: the commands.
 
 A drop is a unit of its own already, so codegen only calls it.
@@ -61,4 +61,4 @@ A drop is a unit of its own already, so codegen only calls it.
 
 ## Allocator, locks and printing
 
-They are code of std: `core/alloc.ks`, `core/locks.ks`, `core/io.ks`. For raw functions like `__ptr_alloc`, code generation calls `__alloc`, `__realloc` and `__dealloc` of std, with the size and the alignment of a buffer. All programs have these, so `check/hidden.ks` adds them first.
+They are code of std: `core/alloc.ks`, `core/locks.ks`, `core/io.ks`. For raw functions like `__ptr_alloc`, code generation calls `__alloc`, `__realloc` and `__dealloc` of std, with the size and the alignment of a buffer. All programs have these, so `check/body/hidden.ks` adds them first.

@@ -1,4 +1,4 @@
-// Tests of `check/casing.ks`, and of the names in std: a program does not check those. In the main folder: `ksc test compiler/casing_test.ks`.
+// Tests of `check/decl/casing.ks`, and of the names in std: a program does not check those. In the main folder: `ksc test compiler/casing_test.ks`.
 
 use base.names.Names
 use check.decl.casing
