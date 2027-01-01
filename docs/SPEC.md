@@ -508,3 +508,16 @@ The three items originally left open are all decided. Only benchmark-gated candi
   - `send_on(io, move val)` and `recv_on(io)` wait with an `Io`, and only these can be canceled (§9).
   - Error enums: `SendError.Disconnected`, `SendError.Canceled`, `RecvError.Disconnected`, `RecvError.Canceled`, `TryRecvError.Empty`, `TryRecvError.Disconnected`.
 
+## 16. C Interoperability
+
+- **Variadic functions:** `extern "C" fn name(a: T, ...) -> R` accepts trailing `...`. Extra arguments undergo C default argument promotions (`f32 -> f64`; `i8`/`i16`/`u8`/`u16`/`bool -> i32`).
+- **`@c` structs and unions by value:** `@c` structs and `@c @union` types may be passed and returned by value in `extern "C" fn`, C function pointer callbacks, and `@export` functions, following the exact Win64, SysV x86-64, and AAPCS64 ABIs.
+- **`@union`:** `@c @union type U { ... }` lays all fields out at offset 0 (size = max field size, alignment = max field alignment). Constructing a union initializes one field (zero-filling the rest); writing a field is safe; reading a field requires `unsafe` (E0031). `@union` without `@c` is E0032.
+- **C global variables:** `extern "C" let name: T` declares an external C global. Reading, writing (including fields and array elements), and taking `ptr_of(&name)` all require `unsafe` (E0031).
+- **Calling C function pointers:** a value of type `extern "C" fn(A) -> R` can be called directly inside `unsafe`.
+- **Nullable pointers (`Option[*T]`, `Option[extern "C" fn(..)]`):** represented as an 8-byte pointer with null as `None`. Valid in C signatures and `@c` structs. Constructing `Some(p)` with a null pointer stops the program (`null pointer in Option.Some`); a null returned from C becomes `None`.
+- **Platform C types:** `std.ffi` provides `@c` wrapper types `CLong` (`i32` on Windows, `i64` on Linux), `CULong` (`u32` on Windows, `u64` on Linux), and `CChar` (`i8` on x86-64, `u8` on Linux ARM64).
+- **Building C sources (`[c]` in `ks.toml`):** packages and dependencies may declare `[c]` with `sources`, `include`, `defines`, and a restricted whitelist of `flags` (paths must stay inside the package). `ksc` compiles them via embedded Clang to LLVM IR (cached by content hash including headers), links small C IR into the KS module for inlining, and verifies every KS `extern "C" fn` against C definitions in the package.
+- **Header bindings (`ksc bind`):** `ksc bind FILE.h [-o out.ks] [-I dir] [-D def]` generates KS bindings from C headers (excluding system headers), checks `@c` struct/union sizes and field offsets with the compiler's layout engine, and lists untranslatable items in comments and on stderr.
+
+
