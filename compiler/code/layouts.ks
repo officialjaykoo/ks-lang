@@ -9,11 +9,11 @@ use base.ids.RowId
 use base.names
 use check.attributes
 use check.heads.Sources
-use check.types
-use check.types.Kind
+use check.check_types
+use check.check_types.Kind
 use code.target
 use mir.known
-use mir.program.Program
+use mir.lower_program.Program
 use parse.tree.NodeKind
 use parse.tree.NONE
 
@@ -435,10 +435,10 @@ impl Layouts {
     // The values that a type never has, for a value of it at `at`. None in memory that others may write while somebody asks which variant it is.
     fn niche_at(self, p: Program, ty: u32, at: u32) -> Option[Niche] {
         let h = p.checked_program.heads.pool.item(ty)
-        if ty == types.BOOL { return Some(Niche(at: at, size: 1, is_ptr: false, low: 2, high: 0xFF)) }
-        if ty == types.CHAR { return Some(Niche(at: at, size: 4, is_ptr: false, low: 0x11_0000, high: 0xFFFF_FFFF)) }
+        if ty == check_types.BOOL { return Some(Niche(at: at, size: 1, is_ptr: false, low: 2, high: 0xFF)) }
+        if ty == check_types.CHAR { return Some(Niche(at: at, size: 4, is_ptr: false, low: 0x11_0000, high: 0xFFFF_FFFF)) }
         // The pointer of an empty one may be null.
-        if ty == types.STR { return a_count(at + 8) }
+        if ty == check_types.STR { return a_count(at + 8) }
         if h.kind == Kind.BoxedFn || h.kind == Kind.CFnType { return not_null(at) }
         // The address of a place. One without bytes can be anywhere.
         if h.kind == Kind.LetPlace || h.kind == Kind.InoutPlace { return if has_size(p, h.a) { not_null(at) } else { None } }
@@ -509,12 +509,12 @@ impl Layouts {
         let h = p.checked_program.heads.pool.item(ty)
         let of = self.all[checked ty.to_usize()]
         // Nobody reads it.
-        if ty == types.UNIT || h.kind == Kind.FnItem || h.kind == Kind.FnType { return }
+        if ty == check_types.UNIT || h.kind == Kind.FnItem || h.kind == Kind.FnType { return }
         if h.kind == Kind.Ptr || h.kind == Kind.CFnType || h.kind == Kind.LetPlace || h.kind == Kind.InoutPlace {
             to.push(Piece(at: at, size: 8, is_ptr: true))
             return
         }
-        if ty == types.STR || h.kind == Kind.Slice || h.kind == Kind.SliceMut || h.kind == Kind.BoxedFn {
+        if ty == check_types.STR || h.kind == Kind.Slice || h.kind == Kind.SliceMut || h.kind == Kind.BoxedFn {
             for i in 0..of.size / 8 { to.push(Piece(at: at + i * 8, size: 8, is_ptr: i == 0 || h.kind == Kind.BoxedFn)) }
             return
         }
@@ -603,9 +603,9 @@ fn lanes(size: u32) -> Layout {
 comptime let SIZES: Array[u32, 16] = [1, 4, 1, 2, 4, 8, 16, 8, 1, 2, 4, 8, 16, 8, 4, 8]
 
 fn fixed(ty: u32) -> Layout {
-    if ty == types.STR { return view() }
+    if ty == check_types.STR { return view() }
     // From `bool` on, in the order of the numbers.
-    let size = if ty < types.BOOL || ty > types.F64 { 1u32 } else { SIZES[checked (ty - types.BOOL).to_usize()] }
+    let size = if ty < check_types.BOOL || ty > check_types.F64 { 1u32 } else { SIZES[checked (ty - check_types.BOOL).to_usize()] }
     plain(size, size)
 }
 

@@ -13,8 +13,8 @@ use check.arg_bounds
 use check.heads.Heads
 use check.heads.Sources
 use check.substs.Subst
-use check.types
-use check.types.Kind
+use check.check_types
+use check.check_types.Kind
 use parse.tree.NodeKind
 use parse.tree.NONE
 
@@ -125,7 +125,7 @@ impl Heads {
     // The `FnType` that is written for a type parameter that stands for a function, or `NONE` for all others.
     pub fn callable_of(self, s: Sources, ty: u32) -> u32 {
         let item = self.pool.item(ty)
-        if item.kind != Kind.Param || item.b == types.SELF || self.decls.rows[checked item.row()].kind != NodeKind.Fn { return NONE }
+        if item.kind != Kind.Param || item.b == check_types.SELF || self.decls.rows[checked item.row()].kind != NodeKind.Fn { return NONE }
         let (written, hidden) = self.own_params(s, item.row())
         if item.b < written + hidden { return NONE }
         let at = self.spot(s, item.row())
@@ -144,7 +144,7 @@ impl Heads {
         let owner = self.decls.rows[checked row].owner
         var args = List[u32].new()
         if owner != NO_ROW && self.decls.rows[checked owner].kind == NodeKind.Trait {
-            args.push(self.pool.param(owner, types.SELF))
+            args.push(self.pool.param(owner, check_types.SELF))
         } else if owner != NO_ROW {
             for i in 0..self.own_params(s, owner).0 { args.push(self.pool.param(owner, i)) }
         }

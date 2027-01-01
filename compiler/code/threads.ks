@@ -4,29 +4,29 @@
 // the kernel, and gives back what that leaves. The module gets one for each closure and kernel, behind the functions of the program.
 
 use base.names
-use check.types
-use check.types.Kind
+use check.check_types
+use check.check_types.Kind
 use code.builtins.heap_align
-use code.calls
+use code.emit_calls
 use code.constants
-use code.calls.without_comma
-use code.links
-use code.text
-use code.text.I1
-use code.text.I32
-use code.text.I64
-use code.text.PTR
-use code.text.Value
-use code.text.ValueKind
-use code.text.VOID
-use code.text.Word
-use code.waits
+use code.emit_calls.without_comma
+use code.emit_links
+use code.emit_llvm_text
+use code.emit_llvm_text.I1
+use code.emit_llvm_text.I32
+use code.emit_llvm_text.I64
+use code.emit_llvm_text.PTR
+use code.emit_llvm_text.Value
+use code.emit_llvm_text.ValueKind
+use code.emit_llvm_text.VOID
+use code.emit_llvm_text.Word
+use code.emit_waits
 use code.whole.Whole
 use code.writer
 use code.writer.Writer
 use mir.alias
-use mir.form
-use mir.form.Ins
+use mir.mir_types
+use mir.mir_types.Ins
 use mir.known
 use parse.tree.NONE
 
@@ -72,14 +72,14 @@ impl Writer {
         let unit = w.middle.summaries.unit_of(w.lists(self.unit).function(self.u, self.number(w, ins.c + 1)))
         let closure = self.number(w, ins.c + 2)
         let ty = self.type_of(w, closure)
-        if ins.b != NONE && form.kind_of(ins.b) != form.INOUT { self.start_task(w, ins, unit, closure, ty) } else {
+        if ins.b != NONE && mir_types.kind_of(ins.b) != mir_types.INOUT { self.start_task(w, ins, unit, closure, ty) } else {
             let env = self.allocate_for(w, ty)
             self.store_operand(w, env, closure)
             if ins.b == NONE { self.start_thread(w, ins, unit, ty, env) } else {
                 self.later(LaterKind.Scoped, unit, ty)
                 let number = self.text.number_of(unit)
-                let handle = self.call(I64, "@__ks_thread_spawn", f"ptr @scoped{number}{links.mark_of(self.version)}, ptr {env}".to_string().as_str())
-                let scope = self.address(w, form.number_of(ins.b))
+                let handle = self.call(I64, "@__ks_thread_spawn", f"ptr @scoped{number}{emit_links.mark_of(self.version)}, ptr {env}".to_string().as_str())
+                let scope = self.address(w, mir_types.number_of(ins.b))
                 let _ = self.call_own(w, names.PUSH_HANDLE, f"ptr {scope}, i64 {handle}".to_string().as_str())
             }
         }
@@ -94,11 +94,11 @@ impl Writer {
         self.store(PTR, env, all, 8)
         let second = self.behind(all, 8)
         self.store(PTR, result, second, 8)
-        let cell = self.call_own(w, calls.CELL_NEW, "i64 0, i64 0")
+        let cell = self.call_own(w, emit_calls.CELL_NEW, "i64 0, i64 0")
         let third = self.behind(all, 16)
         self.store(I64, cell, third, 8)
         let number = self.text.number_of(unit)
-        let handle = self.call(I64, "@__ks_thread_spawn", f"ptr @thread{number}{links.mark_of(self.version)}, ptr {all}".to_string().as_str())
+        let handle = self.call(I64, "@__ks_thread_spawn", f"ptr @thread{number}{emit_links.mark_of(self.version)}, ptr {all}".to_string().as_str())
         if ins.a == NONE { return }
         let to = self.address(w, ins.a)
         let its = self.type_at(w, ins.a)
@@ -113,33 +113,33 @@ impl Writer {
         self.later(LaterKind.Task, unit, ty)
         let place = self.memory_with(w, ins.b)
         let group = self.load(I64, place, 8)
-        let waits = waits.does_wait(w, unit)
+        let waits = emit_waits.does_wait(w, unit)
         let frame = if waits { frame_in_task(w, unit, ty) } else { 0 }
         let size = if waits { frame + w.plan(unit).size } else { w.layouts.size(ty) }
         let number = self.text.number_of(unit)
-        let task = self.call_own(w, calls.TASK_NEW, f"i64 {group}, i64 {size}, i64 ptrtoint (ptr @task{number}{links.mark_of(self.version)} to i64)".to_string().as_str())
+        let task = self.call_own(w, emit_calls.TASK_NEW, f"i64 {group}, i64 {size}, i64 ptrtoint (ptr @task{number}{emit_links.mark_of(self.version)} to i64)".to_string().as_str())
         let at = self.convert("inttoptr", I64, task, PTR)
         self.store_operand(w, at, closure)
         if waits {
             let first = self.behind(at, frame)
-            self.store(I32, text.int(0), first, 8)
+            self.store(I32, emit_llvm_text.int(0), first, 8)
             let param = self.behind(first, w.plan(unit).params[checked 0])
             self.store(PTR, at, param, 8)
         }
         let result = w.result(unit)
-        if result != types.UNIT {
-            let cell = self.call_own(w, calls.CELL_NEW, f"i64 {w.layouts.size(result)}, i64 {group}".to_string().as_str())
+        if result != check_types.UNIT {
+            let cell = self.call_own(w, emit_calls.CELL_NEW, f"i64 {w.layouts.size(result)}, i64 {group}".to_string().as_str())
             let slot = self.in_front(at)
             self.body.write_format(f"  store i64 {cell}, ptr {slot}, align 8\n")
             if ins.a != NONE {
                 // A `Task[T]` is the address of the result.
-                let number = self.two("add", I64, cell, text.int(64))
+                let number = self.two("add", I64, cell, emit_llvm_text.int(64))
                 let there = self.convert("inttoptr", I64, number, PTR)
                 let to = self.address(w, ins.a)
                 self.store(PTR, there, to, 8)
             }
         }
-        let _ = self.call_own(w, calls.TASK_START, f"i64 {task}".to_string().as_str())
+        let _ = self.call_own(w, emit_calls.TASK_START, f"i64 {task}".to_string().as_str())
     }
 
     // Where a task has the address of the cell for its result: right in front of its memory.
@@ -159,7 +159,7 @@ impl Writer {
         let ty = w.param(kernel, 0).0
         let runs = self.two(if writer.is_signed(ty) { "icmp slt" } else { "icmp ult" }, I64, start, end)
         let last = self.choose_value(runs, I64, end, start)
-        let grain = if self.number(w, ins.c + 4) == NONE { text.int(1) } else { self.value(w, self.number(w, ins.c + 4)) }
+        let grain = if self.number(w, ins.c + 4) == NONE { emit_llvm_text.int(1) } else { self.value(w, self.number(w, ins.c + 4)) }
         let count = self.number(w, ins.c + 6)
         let (offsets, size, align) = captures_of(w, kernel, count)
         let bytes = self.text.same(f"[{if size == 0 { 1u32 } else { size }} x i8]".to_string().as_str())
@@ -172,7 +172,7 @@ impl Writer {
         self.later(LaterKind.Part, kernel, join)
         if join == NONE {
             let number = self.text.number_of(kernel)
-            let _ = self.call_own(w, calls.PAR_FOR, f"i64 {start}, i64 {last}, i64 {grain}, i64 ptrtoint (ptr @part{number}{links.mark_of(self.version)} to i64), i64 {self.number_of_address(env)}".to_string().as_str())
+            let _ = self.call_own(w, emit_calls.PAR_FOR, f"i64 {start}, i64 {last}, i64 {grain}, i64 ptrtoint (ptr @part{number}{emit_links.mark_of(self.version)} to i64), i64 {self.number_of_address(env)}".to_string().as_str())
             return self.jump(self.number(w, ins.c))
         }
         self.later(LaterKind.Join, join, NONE)
@@ -181,21 +181,21 @@ impl Writer {
         self.store_operand(w, sum, self.number(w, ins.c + 5))
         self.copy_value(w, sum_ty, first, sum)
         // For the parts: the captures, and the first value.
-        let both = self.memory_of(text.VIEW, 8)
+        let both = self.memory_of(emit_llvm_text.VIEW, 8)
         self.store(PTR, env, both, 8)
         let second = self.behind(both, 8)
         self.store(PTR, first, second, 8)
         let (a, b) = (self.number_of_address(both), self.number_of_address(sum))
         let number = self.text.number_of(kernel)
         let joined = self.text.number_of(join)
-        let _ = self.call_own(w, calls.PAR_REDUCE, f"i64 {start}, i64 {last}, i64 {grain}, i64 ptrtoint (ptr @part{number}{links.mark_of(self.version)} to i64), i64 ptrtoint (ptr @join{joined}{links.mark_of(self.version)} to i64), i64 {a}, i64 {b}, i64 {w.layouts.size(sum_ty)}, i64 {w.layouts.align(sum_ty)}".to_string().as_str())
+        let _ = self.call_own(w, emit_calls.PAR_REDUCE, f"i64 {start}, i64 {last}, i64 {grain}, i64 ptrtoint (ptr @part{number}{emit_links.mark_of(self.version)} to i64), i64 ptrtoint (ptr @join{joined}{emit_links.mark_of(self.version)} to i64), i64 {a}, i64 {b}, i64 {w.layouts.size(sum_ty)}, i64 {w.layouts.align(sum_ty)}".to_string().as_str())
         // The first value counts once, whatever parts there were.
         let ran = self.two("icmp ne", I64, start, last)
         let (yes, behind) = (self.new_label(), self.new_label())
         self.branch(ran, yes, behind)
         self.begin(yes)
         let number = self.text.number_of(join)
-        self.body.write_format(f"  call void @join{number}{links.mark_of(self.version)}(ptr {first}, ptr {sum})\n")
+        self.body.write_format(f"  call void @join{number}{emit_links.mark_of(self.version)}(ptr {first}, ptr {sum})\n")
         self.go(behind)
         self.begin(behind)
         if ins.a != NONE {
@@ -217,23 +217,23 @@ impl Writer {
         self.unit = of.a
         let number = self.text.number_of(of.a)
         self.u = w.unit(of.a)
-        let first = text.value(ValueKind.Param, 0)
-        let second = text.value(ValueKind.Param, 1)
+        let first = emit_llvm_text.value(ValueKind.Param, 0)
+        let second = emit_llvm_text.value(ValueKind.Param, 1)
         match of.kind {
             LaterKind.Thread => {
                 self.run_thread(w, of.a, of.b, first)
-                self.close(I32, f"@thread{number}{links.mark_of(self.version)}(ptr {first})".to_string().as_str())
+                self.close(I32, f"@thread{number}{emit_links.mark_of(self.version)}(ptr {first})".to_string().as_str())
             }
             LaterKind.Scoped => {
                 let name = self.named(w, of.a)
                 self.body.write_format(f"  call void {name}(ptr {first})\n")
                 self.free_value(w, of.b, first)
                 self.body.push_str("  ret i32 0\n")
-                self.close(I32, f"@scoped{number}{links.mark_of(self.version)}(ptr {first})".to_string().as_str())
+                self.close(I32, f"@scoped{number}{emit_links.mark_of(self.version)}(ptr {first})".to_string().as_str())
             }
             LaterKind.Task => {
                 self.run_task(w, of.a, of.b, first, second)
-                self.close(I1, f"@task{number}{links.mark_of(self.version)}(ptr {first}, ptr {second})".to_string().as_str())
+                self.close(I1, f"@task{number}{emit_links.mark_of(self.version)}(ptr {first}, ptr {second})".to_string().as_str())
             }
             LaterKind.Part => self.run_part(w, of.a, of.b),
             LaterKind.Join => {
@@ -244,7 +244,7 @@ impl Writer {
                     self.body.write_format(f"  call void {name}(ptr {first}, {self.text.word(w, ty)} {value})\n")
                 }
                 self.body.push_str("  ret void\n")
-                self.close(VOID, f"@join{number}{links.mark_of(self.version)}(ptr {first}, ptr {second})".to_string().as_str())
+                self.close(VOID, f"@join{number}{emit_links.mark_of(self.version)}(ptr {first}, ptr {second})".to_string().as_str())
             }
         }
     }
@@ -273,14 +273,14 @@ impl Writer {
         self.call_closure(w, unit, env, result)
         self.free_value(w, ty, env)
         // The handle waits for the end of the thread, so it takes care of the cell and the result.
-        let _ = self.call_own(w, calls.CELL_DONE, f"i64 {cell}".to_string().as_str())
+        let _ = self.call_own(w, emit_calls.CELL_DONE, f"i64 {cell}".to_string().as_str())
         self.body.push_str("  ret i32 0\n")
     }
 
     fn run_task(inout self, w: Whole, unit: u32, ty: u32, at: Value, task: Value) {
         let result = w.result(unit)
-        var frame = text.POISON
-        if waits.does_wait(w, unit) {
+        var frame = emit_llvm_text.POISON
+        if emit_waits.does_wait(w, unit) {
             frame = self.behind(at, frame_in_task(w, unit, ty))
             let waiting = self.waiting(w, unit)
             let is_done = self.call(I1, f"{waiting}".to_string().as_str(), f"ptr {frame}, ptr {task}".to_string().as_str())
@@ -289,8 +289,8 @@ impl Writer {
             self.begin(waiting)
             self.body.push_str("  ret i1 0\n")
             self.begin(done)
-        } else if result == types.UNIT { self.call_closure(w, unit, at, text.POISON) }
-        if result != types.UNIT {
+        } else if result == check_types.UNIT { self.call_closure(w, unit, at, emit_llvm_text.POISON) }
+        if result != check_types.UNIT {
             let slot = self.in_front(at)
             let cell = self.load(I64, slot, 8)
             let start = self.convert("inttoptr", I64, cell, PTR)
@@ -299,7 +299,7 @@ impl Writer {
                 let from = self.behind(frame, w.plan(unit).result)
                 self.copy_value(w, result, to, from)
             }
-            let is_unwanted = self.call_own(w, calls.CELL_DONE, f"i64 {cell}".to_string().as_str())
+            let is_unwanted = self.call_own(w, emit_calls.CELL_DONE, f"i64 {cell}".to_string().as_str())
             let (drops, behind) = (self.new_label(), self.new_label())
             self.branch(is_unwanted, drops, behind)
             self.begin(drops)
@@ -325,8 +325,8 @@ impl Writer {
         let (offsets, _, _) = captures_of(w, kernel, count)
         let sum_ty = if joins { w.param(join, 0).0 } else { NONE }
         let gives_fields = joins && w.layouts.goes_by_pointer(w.p, sum_ty)
-        var env = text.value(ValueKind.Param, 2)
-        var first = text.POISON
+        var env = emit_llvm_text.value(ValueKind.Param, 2)
+        var first = emit_llvm_text.POISON
         if joins {
             let second = self.behind(env, 8)
             first = self.load(PTR, second, 8)
@@ -343,7 +343,7 @@ impl Writer {
                 None => {}
             }
             let place = self.behind(env, offsets[checked i.to_usize()])
-            if flags & form.IS_INOUT == 0 && !w.p.has(ty, known.IS_AGGREGATE) {
+            if flags & mir_types.IS_INOUT == 0 && !w.p.has(ty, known.IS_AGGREGATE) {
                 if w.layouts.goes_by_pointer(w.p, ty) {
                     args.write_format(f"ptr {place}, ")
                     continue
@@ -377,7 +377,7 @@ impl Writer {
         self.body.write_format(f"  call void {name}({without_comma(args)})\n  ret void\n")
         let more = if joins { ", ptr %a3" } else { "" }
         let number = self.text.number_of(kernel)
-        self.close(VOID, f"@part{number}{links.mark_of(self.version)}(i64 %a0, i64 %a1, ptr %a2{more})".to_string().as_str())
+        self.close(VOID, f"@part{number}{emit_links.mark_of(self.version)}(i64 %a0, i64 %a1, ptr %a2{more})".to_string().as_str())
     }
 }
 
@@ -393,7 +393,7 @@ fn captures_of(w: Whole, kernel: u32, count: u32) -> (List[u32], u32, u32) {
     var (size, align) = (0u32, 8u32)
     for i in 0..count {
         let (ty, flags) = w.param(kernel, i + 2)
-        let is_pointer = flags & form.IS_INOUT != 0 || w.p.has(ty, known.IS_AGGREGATE)
+        let is_pointer = flags & mir_types.IS_INOUT != 0 || w.p.has(ty, known.IS_AGGREGATE)
         let (its, by) = if is_pointer { (8u32, 8u32) } else { (w.layouts.size(ty), w.layouts.align(ty)) }
         size = (size + by - 1) & !(by - 1)
         offsets.push(size)

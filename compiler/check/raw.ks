@@ -4,12 +4,12 @@ use base.errors.Code
 use base.ids.NO_ROW
 use base.names
 use base.names.Names
-use check
+use check.check_bodies
 use check.abilities.Answer
-use check.calls.Callee
-use check.calls.Mark
-use check.calls.Named
-use check.Checker
+use check.check_calls.Callee
+use check.check_calls.Mark
+use check.check_calls.Named
+use check.check_bodies.Checker
 use check.heads.Fail
 use check.heads.Heads
 use check.heads.Sources
@@ -17,8 +17,8 @@ use check.hir.Op
 use check.methods.Written
 use check.mistakes.BodyError
 use check.mistakes.Wrong
-use check.types
-use check.types.Kind
+use check.check_types
+use check.check_types.Kind
 use parse.files.File
 use parse.tree.Node
 use parse.tree.NONE
@@ -91,10 +91,10 @@ pub fn effect(at: u32) -> Effect {
 // Only `__ty_sort_kind` has it.
 comptime let SORT_KIND: Str = "i"
 // The types that sorts of std are made for, in the order of their numbers from 1 on.
-comptime let SORTED: Array[u32, 11] = [types.BOOL, types.U8, types.I8, types.U16, types.I16, types.U32, types.I32, types.U64, types.I64, types.F32, types.F64]
+comptime let SORTED: Array[u32, 11] = [check_types.BOOL, check_types.U8, check_types.I8, check_types.U16, check_types.I16, check_types.U32, check_types.I32, check_types.U64, check_types.I64, check_types.F32, check_types.F64]
 
 pub fn sort_kind(ty: u32) -> u32 {
-    let of = if ty == types.USIZE { types.U64 } else if ty == types.ISIZE { types.I64 } else { ty }
+    let of = if ty == check_types.USIZE { check_types.U64 } else if ty == check_types.ISIZE { check_types.I64 } else { ty }
     for (i, one) in SORTED[..].iter().enumerate() { if one == of { return i.wrapping_to_u32() + 1 } }
     0
 }
@@ -217,9 +217,9 @@ impl Checker {
         if named.count != 1 { return Err(self.wrong_name(Wrong.AppliedName, self.node(f, node.a), named.name)) }
         let of = h.argument(s, f, self.place(), f.tree.number(self.part, named.from))?
         let ty = h.pool.of_type(Kind.Ptr, of)
-        if c.name != names.NULL && c.name != names.FROM_ADDR { return Err(self.pointer_error(NO_FUNCTION, node, c.name, types.ERROR)) }
-        if c.name == names.NULL && c.count > 0 { return Err(self.pointer_error(NULL_ARGS, node, c.name, types.ERROR)) }
-        let made = if c.name == names.NULL { self.ptr_call(&h, f, c, [of][..], NONE, ty) } else { self.ptr_with(&h, s, f, c, of, NONE, types.USIZE, ty)? }
+        if c.name != names.NULL && c.name != names.FROM_ADDR { return Err(self.pointer_error(NO_FUNCTION, node, c.name, check_types.ERROR)) }
+        if c.name == names.NULL && c.count > 0 { return Err(self.pointer_error(NULL_ARGS, node, c.name, check_types.ERROR)) }
+        let made = if c.name == names.NULL { self.ptr_call(&h, f, c, [of][..], NONE, ty) } else { self.ptr_with(&h, s, f, c, of, NONE, check_types.USIZE, ty)? }
         if c.types > 0 { Err(self.wrong_name(Wrong.NoTypeArgs, node, c.name)) } else { Ok(made) }
     }
 
@@ -227,22 +227,22 @@ impl Checker {
         let node = self.node(f, c.id)
         let of = h.pool.item(self.ty(base)).a
         if c.name == names.CAST {
-            if c.count > 0 { return Err(self.pointer_error(CAST_ARGS, node, c.name, types.ERROR)) }
-            if c.types != 1 { return Err(self.pointer_error(CAST_TYPE, node, c.name, types.ERROR)) }
+            if c.count > 0 { return Err(self.pointer_error(CAST_ARGS, node, c.name, check_types.ERROR)) }
+            if c.types != 1 { return Err(self.pointer_error(CAST_TYPE, node, c.name, check_types.ERROR)) }
             let to = h.argument(s, f, self.place(), f.tree.number(self.part, c.types_from))?
             let ty = h.pool.of_type(Kind.Ptr, to)
             return Ok(self.ptr_call(&h, f, c, [of, to][..], base, ty))
         }
         let is_safe = c.name == names.IS_NULL || c.name == names.ADDR
         if !is_safe && c.name != names.READ && c.name != names.WRITE && c.name != names.OFFSET { return Err(self.pointer_error(NO_METHOD, node, c.name, self.ty(base))) }
-        if !is_safe && self.flags & check.IN_UNSAFE == 0 { return Err(self.pointer_error(NOT_SAFE, node, c.name, types.ERROR)) }
+        if !is_safe && self.flags & check_bodies.IN_UNSAFE == 0 { return Err(self.pointer_error(NOT_SAFE, node, c.name, check_types.ERROR)) }
         let made = if c.name == names.WRITE {
-            self.ptr_with(&h, s, f, c, of, base, of, types.UNIT)?
+            self.ptr_with(&h, s, f, c, of, base, of, check_types.UNIT)?
         } else if c.name == names.OFFSET {
-            self.ptr_with(&h, s, f, c, of, base, types.ISIZE, self.ty(base))?
+            self.ptr_with(&h, s, f, c, of, base, check_types.ISIZE, self.ty(base))?
         } else {
-            if c.count > 0 { return Err(self.pointer_error(NO_ARGS, node, c.name, types.ERROR)) }
-            self.ptr_call(&h, f, c, [of][..], base, if c.name == names.READ { of } else if c.name == names.ADDR { types.USIZE } else { types.BOOL })
+            if c.count > 0 { return Err(self.pointer_error(NO_ARGS, node, c.name, check_types.ERROR)) }
+            self.ptr_call(&h, f, c, [of][..], base, if c.name == names.READ { of } else if c.name == names.ADDR { check_types.USIZE } else { check_types.BOOL })
         }
         if c.types > 0 { Err(self.wrong_name(Wrong.NoTypeArgs, node, c.name)) } else { Ok(made) }
     }
@@ -284,17 +284,17 @@ impl Checker {
 // The type that a letter of `RAW` stands for.
 fn raw_type(inout h: Heads, s: Sources, letter: char, of: u32) -> Result[u32, Fail] {
     let fixed = match letter {
-        'n' => types.UNIT,
-        'N' => types.UNIT,
-        'b' => types.BOOL,
-        'c' => types.U8,
-        'w' => types.U32,
-        'u' => types.U64,
-        'i' => types.I32,
-        'z' => types.USIZE,
-        's' => types.STR,
-        'y' => h.pool.of_type(Kind.Ptr, types.U8),
-        'a' => h.pool.sized(Kind.Array, types.U32, h.pool.int(types.USIZE, 8u128)),
+        'n' => check_types.UNIT,
+        'N' => check_types.UNIT,
+        'b' => check_types.BOOL,
+        'c' => check_types.U8,
+        'w' => check_types.U32,
+        'u' => check_types.U64,
+        'i' => check_types.I32,
+        'z' => check_types.USIZE,
+        's' => check_types.STR,
+        'y' => h.pool.of_type(Kind.Ptr, check_types.U8),
+        'a' => h.pool.sized(Kind.Array, check_types.U32, h.pool.int(check_types.USIZE, 8u128)),
         _ => NONE,
     }
     if fixed != NONE { return Ok(fixed) }
@@ -307,7 +307,7 @@ fn raw_type(inout h: Heads, s: Sources, letter: char, of: u32) -> Result[u32, Fa
         'l' => h.lent(s, of)?,
         'x' => {
             h.pool.start()
-            h.pool.push(types.BOOL)
+            h.pool.push(check_types.BOOL)
             h.pool.push(of)
             h.pool.end(Kind.Tuple, 0)
         }

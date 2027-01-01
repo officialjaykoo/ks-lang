@@ -17,21 +17,21 @@
 use base.names
 use check.heads.Sources
 use check.raw.Effect
-use check.types.Kind
+use check.check_types.Kind
 use finish.draft.Draft
-use mir.form
-use mir.form.Ins
-use mir.form.Lists
-use mir.form.Local
-use mir.form.Op
-use mir.form.Step
-use mir.form.Unit
+use mir.mir_types
+use mir.mir_types.Ins
+use mir.mir_types.Lists
+use mir.mir_types.Local
+use mir.mir_types.Op
+use mir.mir_types.Step
+use mir.mir_types.Unit
 use mir.known
-use mir.program.Program
+use mir.lower_program.Program
 use mir.summaries
 use mir.summaries.Summaries
 use parse.tree.NONE
-use prove.places
+use prove.prove_places
 
 // How many instructions the function may have, the tests, these with the base case, and all copies in one function. A call counts as what the
 // callee has, as LLVM inlines that.
@@ -68,7 +68,7 @@ impl BaseCases {
         if self.calls.is_empty() || sums.does(number, NONE, summaries.WAITS | summaries.STARTS) { return false }
         for i in 0..u.params {
             let local = m.local(u, i + 1)
-            if local.flags & form.IS_MOVE != 0 && p.has(m.ty(u, local.ty), known.DROPS) { return false }
+            if local.flags & mir_types.IS_MOVE != 0 && p.has(m.ty(u, local.ty), known.DROPS) { return false }
         }
         let row = p.checked_program.bodies.bodies[checked u.body.to_usize()].row
         for name in [names.COLD, names.NOINLINE][..] { if p.checked_program.heads.has_attribute(s, row, name) { return false } }
@@ -107,8 +107,8 @@ impl BaseCases {
             let end = m.instruction(u, m.block(u, at).end - 1)
             var next = NONE
             var ways = 0
-            for k in 0..form.target_count(m.extra_of(u), end) {
-                let to = form.target(m.extra_of(u), end, k)
+            for k in 0..mir_types.target_count(m.extra_of(u), end) {
+                let to = mir_types.target(m.extra_of(u), end, k)
                 if self.recursive[checked to.to_usize()] {
                     if to != next { ways += 1 }
                     next = to
@@ -126,8 +126,8 @@ impl BaseCases {
                 returns = returns || last.op == Op.Return
                 // Not what stops the program.
                 if last.op != Op.Stop && last.op != Op.Unreachable { has_work = has_work || writes_memory(p, m, u, sums, of) }
-                for k in 0..form.target_count(m.extra_of(u), last) {
-                    let to = form.target(m.extra_of(u), last, k)
+                for k in 0..mir_types.target_count(m.extra_of(u), last) {
+                    let to = mir_types.target(m.extra_of(u), last, k)
                     if !self.base.contains(to) { self.base.push(to) }
                 }
                 i += 1
@@ -194,13 +194,13 @@ impl BaseCases {
             // from, or the parameter.
             let of = d.m.locals[checked to.to_usize()]
             let is_large = p.has(d.m.types[checked of.ty.to_usize()], known.IS_AGGREGATE)
-            if of.flags & form.IS_LENT != 0 && (of.flags & form.IS_VAR != 0 || is_large) && form.kind_of(given) != form.CONST {
-                d.push(Op.Lend, to, form.number_of(given), NONE)
+            if of.flags & mir_types.IS_LENT != 0 && (of.flags & mir_types.IS_VAR != 0 || is_large) && mir_types.kind_of(given) != mir_types.CONST {
+                d.push(Op.Lend, to, mir_types.number_of(given), NONE)
                 continue
             }
-            d.m.locals[checked to.to_usize()].flags = form.IS_VAR
+            d.m.locals[checked to.to_usize()].flags = mir_types.IS_VAR
             let place = d.whole_place(to)
-            d.push(Op.Use, place, if form.kind_of(given) == form.CONST { given } else { form.COPY | form.number_of(given) }, NONE)
+            d.push(Op.Use, place, if mir_types.kind_of(given) == mir_types.CONST { given } else { mir_types.COPY | mir_types.number_of(given) }, NONE)
         }
         d.end(Op.Goto, start, NONE, NONE)
         d.m.ins.set(checked at, Ins(op: Op.Goto, flags: 0, a: enter, b: NONE, c: NONE, node: call.node))
@@ -209,8 +209,8 @@ impl BaseCases {
 
 // What the local is that stands for one of the function. `write_at` decides whether a parameter stays another name for a place.
 fn taken(u: Unit, old: Local, number: u32) -> u32 {
-    if number == 0 || number > u.params { return old.flags & (form.IS_LENT | form.IS_VAR) }
-    if old.flags & form.IS_INOUT != 0 { form.IS_LENT | form.IS_VAR } else if old.flags & form.IS_MOVE != 0 { form.IS_VAR } else { form.IS_LENT }
+    if number == 0 || number > u.params { return old.flags & (mir_types.IS_LENT | mir_types.IS_VAR) }
+    if old.flags & mir_types.IS_INOUT != 0 { mir_types.IS_LENT | mir_types.IS_VAR } else if old.flags & mir_types.IS_MOVE != 0 { mir_types.IS_VAR } else { mir_types.IS_LENT }
 }
 
 // Whether what the call gives is only added to something, or the like, and that is the result of the function.
@@ -221,7 +221,7 @@ fn adds_up(p: Program, m: Lists, u: Unit, block: u32) -> bool {
         let end = m.instruction(u, m.block(u, at).end - 1)
         if at != block && end.op == Op.Return { return has_sum }
         if at != block && end.op != Op.Goto { return false }
-        at = form.target(m.extra_of(u), end, 0)
+        at = mir_types.target(m.extra_of(u), end, 0)
         let next = m.block(u, at)
         for i in next.first..next.end - 1 {
             let ins = m.instruction(u, i)
@@ -266,12 +266,12 @@ fn only_reads(p: Program, m: Lists, u: Unit, sums: Summaries, number: u32) -> bo
             Op.Call => {
                 let callee = callee_of(m, u, sums, ins)
                 if callee == NONE || sums.does(callee, NONE, summaries.ACTS | summaries.WAITS | summaries.STARTS) || m.function(u, ins.b) == u.item { return false }
-                if m.list(u, ins.c + 1).iter().any(fn(of) => form.kind_of(of) == form.INOUT) { return false }
+                if m.list(u, ins.c + 1).iter().any(fn(of) => mir_types.kind_of(of) == mir_types.INOUT) { return false }
             }
-            Op.CallBuiltin => { if summaries.effect_of(p, ins.b) != Effect.Reads || m.list(u, ins.c + 3).iter().any(fn(of) => form.kind_of(of) == form.INOUT) { return false } }
-            _ => { if form.is_end(ins.op) { return false } }
+            Op.CallBuiltin => { if summaries.effect_of(p, ins.b) != Effect.Reads || m.list(u, ins.c + 3).iter().any(fn(of) => mir_types.kind_of(of) == mir_types.INOUT) { return false } }
+            _ => { if mir_types.is_end(ins.op) { return false } }
         }
-        let to = places.result(ins)
+        let to = prove_places.result(ins)
         if to != NONE && is_far(p, m, u, to) { return false }
     }
     true
@@ -281,11 +281,11 @@ fn only_reads(p: Program, m: Lists, u: Unit, sums: Summaries, number: u32) -> bo
 fn is_far(p: Program, m: Lists, u: Unit, place: u32) -> bool {
     let of = m.place(u, place)
     let local = m.local(u, of.local)
-    if local.flags & (form.IS_LENT | form.IS_INOUT) != 0 || (local.flags & form.IS_PARAM != 0 && p.has(m.ty(u, local.ty), known.IS_AGGREGATE)) { return true }
+    if local.flags & (mir_types.IS_LENT | mir_types.IS_INOUT) != 0 || (local.flags & mir_types.IS_PARAM != 0 && p.has(m.ty(u, local.ty), known.IS_AGGREGATE)) { return true }
     var at = of.path
     while m.path(u, at).step != Step.Start {
         let step = m.path(u, at).step
-        if form.is_index(step) || step == Step.Deref { return true }
+        if mir_types.is_index(step) || step == Step.Deref { return true }
         at = m.path(u, at).before
     }
     false
@@ -297,7 +297,7 @@ fn reads_memory(p: Program, m: Lists, u: Unit, number: u32) -> bool {
     for i in block.first..block.end {
         let ins = m.instruction(u, i)
         // It only passes a pointer on, but whoever gets one reads there.
-        places.of(m, u, ins, &all)
+        prove_places.of(m, u, ins, &all)
         if ins.op != Op.Lend && ins.op != Op.Address && all.iter().any(fn(place) => is_far(p, m, u, place)) { return true }
     }
     false
@@ -311,9 +311,9 @@ fn writes_memory(p: Program, m: Lists, u: Unit, sums: Summaries, number: u32) ->
         if ins.op == Op.CallBuiltin && summaries.effect_of(p, ins.b) != Effect.Reads { return true }
         if ins.op == Op.Call {
             let callee = callee_of(m, u, sums, ins)
-            if callee == NONE || sums.does(callee, NONE, summaries.ACTS) || m.list(u, ins.c + 1).iter().any(fn(of) => form.kind_of(of) == form.INOUT) { return true }
+            if callee == NONE || sums.does(callee, NONE, summaries.ACTS) || m.list(u, ins.c + 1).iter().any(fn(of) => mir_types.kind_of(of) == mir_types.INOUT) { return true }
         }
-        let to = places.result(ins)
+        let to = prove_places.result(ins)
         if to != NONE && is_far(p, m, u, to) { return true }
     }
     false

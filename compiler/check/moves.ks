@@ -13,14 +13,14 @@
 // body does too: a statement with an error is left out, and so is each one that needs the names it declares.
 
 use base.names
-use check
+use check.check_bodies
 use check.access
 use check.access.Accesses
 use check.access.Act
 use check.access.Conv
 use check.access.Step
 use check.bounds
-use check.Checker
+use check.check_bodies.Checker
 use check.heads.Fail
 use check.heads.Heads
 use check.heads.Sources
@@ -30,9 +30,9 @@ use check.hir.Op
 use check.mistakes
 use check.mistakes.BodyError
 use check.mistakes.Wrong
-use check.places
-use check.types
-use check.types.Kind
+use check.check_places
+use check.check_types
+use check.check_types.Kind
 use parse.tree
 use parse.tree.NONE
 
@@ -649,7 +649,7 @@ impl Checker {
             return h.pool.list(item)[checked number.to_usize()]
         }
         self.missing.push(h.member_at(s, item.row(), number).name)
-        h.field(s, ty, number.to_usize()).unwrap_or(types.ERROR)
+        h.field(s, ty, number.to_usize()).unwrap_or(check_types.ERROR)
     }
 
     // The error for a use that needs to own a place that belongs to something else. `at` is where, and `how` is one of
@@ -679,7 +679,7 @@ impl Checker {
         if of.op != Op.Local {
             e.kind = Wrong.MovesPlace
             if of.op == Op.CallPlace { return Ok(self.fail(e)) }
-            e.other = if of.b == places.IS_ELEMENT { 1 } else { 2 }
+            e.other = if of.b == check_places.IS_ELEMENT { 1 } else { 2 }
             if e.other == 2 {
                 e.ty2 = self.ty(of.a)
                 let call = self.body.node(of.a)
@@ -693,7 +693,7 @@ impl Checker {
         let is_lent_capture = is_captured && local.flags & (hir.IS_MOVE | hir.IS_COPIED) == 0
         if is_path && !is_lent_capture {
             // Only of a value that is its own something could move out.
-            let is_own = is_captured || self.states[checked of.a.to_usize()] & check.BORROWED == 0
+            let is_own = is_captured || self.states[checked of.a.to_usize()] & check_bodies.BORROWED == 0
             if is_own && holds != NONE {
                 e.kind = Wrong.MovesFromDrop
                 e.ty = holds
@@ -713,7 +713,7 @@ impl Checker {
         e.first = last.first
         e.last = last.last
         e.kind = Wrong.MovesPartOfLent
-        e.ty2 = if bounds.implements(&h, s, h.decls.std_item(names.CLONE), ty)? { ty } else { types.ERROR }
+        e.ty2 = if bounds.implements(&h, s, h.decls.std_item(names.CLONE), ty)? { ty } else { check_types.ERROR }
         e.other = if last.op == Op.Index {
             let list = h.pool.item(self.ty(last.a))
             if list.kind == Kind.Declared && list.row() == self.std.list { mistakes.OF_LIST } else { mistakes.OF_INDEX }

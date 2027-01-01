@@ -18,23 +18,23 @@ use base.names.Names
 use check.decls
 use check.decls.IN_STD
 use check.decls.STD
-use check.exprs
+use check.check_exprs
 use check.heads.Sources
 use check.hir.Body
-use check.types
-use check.types.Kind
+use check.check_types
+use check.check_types.Kind
 use base.names
-use mir.form
-use mir.form.ConstKind
-use mir.form.Ins
-use mir.form.Lists
-use mir.form.Op
-use mir.form.Step
-use mir.form.Unit
+use mir.mir_types
+use mir.mir_types.ConstKind
+use mir.mir_types.Ins
+use mir.mir_types.Lists
+use mir.mir_types.Op
+use mir.mir_types.Step
+use mir.mir_types.Unit
 use mir.known
-use mir.program.InnerKind
-use mir.program.Program
-use mir.share
+use mir.lower_program.InnerKind
+use mir.lower_program.Program
+use mir.share_units
 use parse.files.File
 use parse.tree.NodeKind
 use parse.tree.NONE
@@ -43,7 +43,7 @@ use prove.arithmetic
 use prove.entry.condition_of
 use prove.locals
 use prove.nests.block_of
-use prove.places
+use prove.prove_places
 use prove.promises.Effect
 use prove.promises.Measure
 use prove.promises.Promise
@@ -140,22 +140,22 @@ fn name_of(p: Program, all: Names, m: Lists, u: Unit, id: u32) -> Str {
 
 // The operand for a whole local. None of the instructions has one of the kind.
 fn whole(local: u32) -> u32 {
-    form.INOUT | local
+    mir_types.INOUT | local
 }
 
 fn local_in(m: Lists, u: Unit, operand: u32) -> u32 {
-    if form.kind_of(operand) == form.INOUT { form.number_of(operand) } else { places.whole(m, u, operand) }
+    if mir_types.kind_of(operand) == mir_types.INOUT { mir_types.number_of(operand) } else { prove_places.whole(m, u, operand) }
 }
 
 fn type_in(m: Lists, u: Unit, operand: u32) -> u32 {
-    let at = form.number_of(operand)
-    if form.kind_of(operand) == form.INOUT { return m.ty(u, m.local(u, at).ty) }
-    m.ty(u, if form.kind_of(operand) == form.CONST { m.constant(u, at).ty } else { m.place(u, at).ty })
+    let at = mir_types.number_of(operand)
+    if mir_types.kind_of(operand) == mir_types.INOUT { return m.ty(u, m.local(u, at).ty) }
+    m.ty(u, if mir_types.kind_of(operand) == mir_types.CONST { m.constant(u, at).ty } else { m.place(u, at).ty })
 }
 
 fn number_in(p: Program, m: Lists, u: Unit, operand: u32) -> Option[i128] {
-    if form.kind_of(operand) != form.CONST { return None }
-    let of = m.constant(u, form.number_of(operand))
+    if mir_types.kind_of(operand) != mir_types.CONST { return None }
+    let of = m.constant(u, mir_types.number_of(operand))
     let bits = if of.kind == ConstKind.Int { of.high.to_u128() << 64 | of.low.to_u128() } else {
         if of.kind != ConstKind.Value { return None }
         let item = p.checked_program.heads.pool.item(of.low.wrapping_to_u32())
@@ -172,7 +172,7 @@ fn is_std(p: Program, ty: u32, name: u32) -> bool {
 
 // How the length of a value of the type is written.
 fn len_name(p: Program, ty: u32) -> Str {
-    if ty == types.STR || is_std(p, ty, names.STRING) { "byte_len()" } else { "len()" }
+    if ty == check_types.STR || is_std(p, ty, names.STRING) { "byte_len()" } else { "len()" }
 }
 
 // The name of a field of a `type`.
@@ -207,7 +207,7 @@ fn fields_of(prover: Prover, way: u32) -> List[(Step, u32)] {
 
 // The value that a pointer points at has the fields.
 fn behind(p: Program, ty: u32) -> u32 {
-    if types.is_place(p.kind(ty)) { p.checked_program.heads.pool.item(ty).a } else { ty }
+    if check_types.is_place(p.kind(ty)) { p.checked_program.heads.pool.item(ty).a } else { ty }
 }
 
 // The type behind the steps.
@@ -215,9 +215,9 @@ fn type_after(p: Program, m: Lists, u: Unit, local: u32, steps: Slice[(Step, u32
     var (ty, variant) = (m.ty(u, m.local(u, local).ty), NONE)
     for (step, number) in steps.iter() {
         if step == Step.Field { ty = behind(p, ty) }
-        if step != Step.Variant { ty = share.part(p, ty, step, variant, number).unwrap_or(types.ERROR) }
+        if step != Step.Variant { ty = share_units.part(p, ty, step, variant, number).unwrap_or(check_types.ERROR) }
         variant = if step == Step.Variant { number } else { NONE }
-        if ty == types.ERROR { return ty }
+        if ty == check_types.ERROR { return ty }
     }
     ty
 }
@@ -311,7 +311,7 @@ impl Words {
         self.defs.clear()
         for _ in 0..u.locals.count { self.defs.push(NONE) }
         for i in 0..u.ins.count {
-            let to = places.result(m.instruction(u, i))
+            let to = prove_places.result(m.instruction(u, i))
             if to == NONE { continue }
             let place = m.place(u, to)
             let at = place.local.to_usize()
@@ -335,8 +335,8 @@ impl Words {
         let at = self.defs[checked id.to_usize()]
         if depth > MAX_DEPTH || at >= MANY { return NO_NAME.to_string() }
         let ins = m.instruction(u, at)
-        if ins.op == Op.Use || places.is_cast(ins.op) { return self.operand(p, s, all, m, u, ins.b, depth + 1) }
-        if places.is_binary(ins.op) {
+        if ins.op == Op.Use || prove_places.is_cast(ins.op) { return self.operand(p, s, all, m, u, ins.b, depth + 1) }
+        if prove_places.is_binary(ins.op) {
             let (a, b) = (side(self.operand(p, s, all, m, u, ins.b, depth + 1), ins.op == Op.Add), side(self.operand(p, s, all, m, u, ins.c, depth + 1), ins.op == Op.Add))
             return f"{a} {symbol(ins.op)} {b}".to_string()
         }
@@ -347,7 +347,7 @@ impl Words {
                 let base = self.operand(p, s, all, m, u, ins.b, depth + 1)
                 let (first, last) = (m.number(u, ins.c), m.number(u, ins.c + 1))
                 // A view of a list has the length of the list.
-                if first == NONE && last == NONE && form.kind_of(ins.b) != form.CONST && p.kind(m.ty(u, m.place(u, form.number_of(ins.b)).ty)) == Kind.Declared { return base }
+                if first == NONE && last == NONE && mir_types.kind_of(ins.b) != mir_types.CONST && p.kind(m.ty(u, m.place(u, mir_types.number_of(ins.b)).ty)) == Kind.Declared { return base }
                 let from = if first == NONE { String.new() } else { self.operand(p, s, all, m, u, first, depth + 1) }
                 let to = if last == NONE { String.new() } else { self.operand(p, s, all, m, u, last, depth + 1) }
                 f"{base}[{from}..{to}]".to_string()
@@ -359,7 +359,7 @@ impl Words {
 
     fn call(self, p: Program, s: Sources, all: Names, m: Lists, u: Unit, ins: Ins, depth: u32) -> String {
         let callee = m.function(u, ins.b)
-        if callee & form.INNER != 0 || p.kind(callee) != Kind.FnItem { return NO_NAME.to_string() }
+        if callee & mir_types.INNER != 0 || p.kind(callee) != Kind.FnItem { return NO_NAME.to_string() }
         let item = p.checked_program.heads.pool.item(callee)
         let row = p.checked_program.heads.decls.rows[checked item.row()]
         let given = m.list(u, ins.c + 1)
@@ -375,10 +375,10 @@ impl Words {
     }
 
     fn operand(self, p: Program, s: Sources, all: Names, m: Lists, u: Unit, operand: u32, depth: u32) -> String {
-        if form.kind_of(operand) == form.INOUT && depth == 0 { return self.local(p, s, all, m, u, form.number_of(operand), depth) }
-        if form.kind_of(operand) != form.CONST { return self.place(p, s, all, m, u, form.number_of(operand), depth) }
+        if mir_types.kind_of(operand) == mir_types.INOUT && depth == 0 { return self.local(p, s, all, m, u, mir_types.number_of(operand), depth) }
+        if mir_types.kind_of(operand) != mir_types.CONST { return self.place(p, s, all, m, u, mir_types.number_of(operand), depth) }
         match number_in(p, m, u, operand) {
-            Some(value) => if exprs.is_signed(type_in(m, u, operand)) { f"{value}".to_string() } else { f"{value.wrapping_to_u128()}".to_string() },
+            Some(value) => if check_exprs.is_signed(type_in(m, u, operand)) { f"{value}".to_string() } else { f"{value.wrapping_to_u128()}".to_string() },
             None => NO_NAME.to_string(),
         }
     }
@@ -405,7 +405,7 @@ impl Words {
                     text.write_format(f".{field_name(p, s, all, p.checked_program.heads.pool.item(ty).row(), number)}")
                     if is_std(p, ty, names.DEQUE) { text.push_str("()") }
                 }
-            } else if form.is_index(step) { text.write_format(f"[{self.local(p, s, all, m, u, number, depth + 1)}]") }
+            } else if mir_types.is_index(step) { text.write_format(f"[{self.local(p, s, all, m, u, number, depth + 1)}]") }
         }
         text
     }
@@ -425,8 +425,8 @@ impl Words {
     }
 
     fn base_length(self, prover: Prover, p: Program, s: Sources, all: Names, m: Lists, u: Unit, operand: u32) -> String {
-        let at = form.number_of(operand)
-        if form.kind_of(operand) != form.CONST { return self.length_of(p, s, all, m, u, m.place(u, at).local, m.place(u, at).path) }
+        let at = mir_types.number_of(operand)
+        if mir_types.kind_of(operand) != mir_types.CONST { return self.length_of(p, s, all, m, u, m.place(u, at).local, m.place(u, at).path) }
         if prover.l.kinds[checked at.to_usize()] == locals.IS_TEXT { f"{prover.l.numbers[checked at.to_usize()]}".to_string() } else { f"{NO_NAME}.len()".to_string() }
     }
 
@@ -506,7 +506,7 @@ impl Words {
         for _ in 0..MAX_DEPTH {
             if local == NONE { return None }
             let ins = self.def(m, u, local)?
-            if places.is_binary(ins.op) { return Some(ins) }
+            if prove_places.is_binary(ins.op) { return Some(ins) }
             if ins.op != Op.Use { return None }
             local = local_in(m, u, ins.b)
         }
@@ -610,7 +610,7 @@ impl Words {
                             let (left, right) = (number_in(p, m, u, of.b), number_in(p, m, u, of.c))
                             let (h, by) = if right.is_some() { (of.b, right.unwrap_or(0)) } else { (of.c, left.unwrap_or(0)) }
                             let from = self.source(m, u, h)
-                            if by < 2 || from == NONE || !self.has_source(m, u, wanted, from) || type_in(m, u, h) != types.USIZE { continue }
+                            if by < 2 || from == NONE || !self.has_source(m, u, wanted, from) || type_in(m, u, h) != check_types.USIZE { continue }
                             if is_at_most(&prover, p, m, u, h, 18446744073709551615i128 / checked by) { continue }
                             let (product, name, len) = (self.operand(p, s, all, m, u, small, 0), self.operand(p, s, all, m, u, h, 0), self.operand(p, s, all, m, u, large, 0))
                             if product.contains(NO_NAME) || name.contains(NO_NAME) || len.contains(NO_NAME) { continue }
@@ -636,7 +636,7 @@ impl Words {
                 if a <= 0 && b <= 0 { return String.new() }
                 let (name, n) = if b > 0 { (left, b) } else { (right, a) }
                 if name.contains(NO_NAME) { return String.new() }
-                if exprs.is_signed(type_in(m, u, by)) { return f"`{name} + {n}` is 0 if `{name}` is -{n}: `{name} >= 0` and an upper bound of `{name}` prove that it is not".to_string() }
+                if check_exprs.is_signed(type_in(m, u, by)) { return f"`{name} + {n}` is 0 if `{name}` is -{n}: `{name} >= 0` and an upper bound of `{name}` prove that it is not".to_string() }
                 f"`{name} + {n}` can wrap around to 0, if `{name}` is that large: an upper bound of `{name}`, like `assert({name} < 1000)`, proves that it does not".to_string()
             }
             None => String.new(),
@@ -683,15 +683,15 @@ impl Words {
     }
 
     fn index(self, inout prover: Prover, p: Program, s: Sources, all: Names, m: Lists, u: Unit, goal: Goal, inout made: Missing) {
-        let (local, path) = places.with_index(m, u, goal.ins, goal.number)
+        let (local, path) = prove_places.with_index(m, u, goal.ins, goal.number)
         let index = whole(m.path(u, path).number)
         let list = m.path(u, path).before
-        made.missing = f"{self.local(p, s, all, m, u, form.number_of(index), 0)} < {self.length_of(p, s, all, m, u, local, list)}".to_string()
+        made.missing = f"{self.local(p, s, all, m, u, mir_types.number_of(index), 0)} < {self.length_of(p, s, all, m, u, local, list)}".to_string()
         var fact: Option[Fact] = None
-        if !prover.l.has(form.number_of(index), locals.IS_SHARED) {
+        if !prover.l.has(mir_types.number_of(index), locals.IS_SHARED) {
             let ty = type_after(p, m, u, local, steps_of(m, u, list)[..])
             let way = prover.l.ways[checked list.to_usize()].whole
-            let number = terms.just(prover.t.term(terms.VALUE, form.number_of(index), 0))
+            let number = terms.just(prover.t.term(terms.VALUE, mir_types.number_of(index), 0))
             let len = if p.kind(ty) == Kind.Array { NONE } else { prover.len_term(local, way) }
             if p.kind(ty) == Kind.Array { fact = Some(prover.t.at_most(number, terms.plain(locals.array_len(p, ty)), -1)) } else if len != NONE { fact = Some(prover.t.at_most(number, terms.just(len), -1)) }
         }
@@ -718,8 +718,8 @@ impl Words {
             for operand in [first, last][..] { if operand != NONE { numbers.push(operand) } }
         } else {
             made.what = What.Simd
-            if ins.op == Op.Store { base = form.COPY | ins.a }
-            let lanes = locals.array_len(p, if ins.op == Op.Load { type_in(m, u, form.COPY | ins.a) } else { type_in(m, u, ins.b) })
+            if ins.op == Op.Store { base = mir_types.COPY | ins.a }
+            let lanes = locals.array_len(p, if ins.op == Op.Load { type_in(m, u, mir_types.COPY | ins.a) } else { type_in(m, u, ins.b) })
             parts.push((f"{self.operand(p, s, all, m, u, ins.c, 0)} + {lanes} <= {self.base_length(prover, p, s, all, m, u, base)}".to_string(), goals.0))
             numbers.push(ins.c)
         }
@@ -729,8 +729,8 @@ impl Words {
             match goal {
                 Some(fact) => { if prover.prove_all(p, fact) { continue } }
                 None => {
-                    let is_place = form.kind_of(base) != form.CONST
-                    let (local, path) = if is_place { (m.place(u, form.number_of(base)).local, m.place(u, form.number_of(base)).path) } else { (NONE, 0u32) }
+                    let is_place = mir_types.kind_of(base) != mir_types.CONST
+                    let (local, path) = if is_place { (m.place(u, mir_types.number_of(base)).local, m.place(u, mir_types.number_of(base)).path) } else { (NONE, 0u32) }
                     made.note = why_not(prover, m, u, local, path, numbers).to_string()
                 }
             }
@@ -755,7 +755,7 @@ impl Words {
             Some(of) => { is_zero = of.term == NONE && of.value == 0 }
             None => {}
         }
-        made.note = if is_zero { "the divisor is always 0".to_string() } else if !goals.is_empty() { limit(prover) } else if exprs.int_width(type_in(m, u, by)) == 128 {
+        made.note = if is_zero { "the divisor is always 0".to_string() } else if !goals.is_empty() { limit(prover) } else if check_exprs.int_width(type_in(m, u, by)) == 128 {
             "numbers with 128 bits are not followed".to_string()
         } else if local != NONE && prover.l.has(local, locals.IS_SHARED) {
             NUMBER_CHANGES.to_string()
@@ -830,7 +830,7 @@ impl Words {
         for (i, fact) in of.facts.iter().enumerate() {
             let number = i.wrapping_to_u32()
             if !prover.goals.iter().any(fn(other) => other.kind == GoalKind.Call && other.ins == goal.ins && other.state != NONE && other.number == number) || number < first || number >= end { continue }
-            goals[checked found] = prover.about(m, u, of, fact, places.arguments(ins))
+            goals[checked found] = prover.about(m, u, of, fact, prove_places.arguments(ins))
             found += 1
         }
         var is_named = true
@@ -893,7 +893,7 @@ fn why_not(prover: Prover, m: Lists, u: Unit, local: u32, path: u32, numbers: Li
     }
     if local != NONE {
         if prover.l.has(local, locals.IS_SHARED) { return "the length may change through a pointer" }
-        for (step, _) in steps_of(m, u, path).into_iter() { if form.is_index(step) { return "the lengths of elements are not followed" } }
+        for (step, _) in steps_of(m, u, path).into_iter() { if mir_types.is_index(step) { return "the lengths of elements are not followed" } }
     }
     "this length is not followed"
 }

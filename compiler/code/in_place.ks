@@ -7,16 +7,16 @@
 // In the same way, an argument that the caller does not need after the call is passed where it is.
 
 use base.names
-use check.types
-use check.types.Kind
+use check.check_types
+use check.check_types.Kind
 use code.whole.Whole
 use code.writer
-use mir.form
-use mir.form.Ins
-use mir.form.Op
-use mir.form.Place
-use mir.form.RESULT
-use mir.form.Step
+use mir.mir_types
+use mir.mir_types.Ins
+use mir.mir_types.Op
+use mir.mir_types.Place
+use mir.mir_types.RESULT
+use mir.mir_types.Step
 use mir.known
 use parse.tree.NONE
 
@@ -216,7 +216,7 @@ impl InPlace {
         for local in 0..u.locals.count {
             let of = w.lists(unit).local(u, local)
             let ty = w.lists(unit).ty(u, of.ty)
-            let size = if of.flags & (form.IS_PARAM | form.IS_LENT) == 0 && w.p.has(ty, known.IS_AGGREGATE) { w.layouts.size(ty) } else { 0 }
+            let size = if of.flags & (mir_types.IS_PARAM | mir_types.IS_LENT) == 0 && w.p.has(ty, known.IS_AGGREGATE) { w.layouts.size(ty) } else { 0 }
             let is_big = size > PLAIN_BYTES || (size > SMALL_BYTES && w.p.has(ty, known.DROPS))
             big.push(is_big)
             if is_big { has_big = true }
@@ -239,7 +239,7 @@ impl InPlace {
         in_calls.set(checked 0, true)
         for number in 0..u.ins.count {
             let op = w.lists(unit).instruction(u, number).op
-            let is_end = form.is_end(op) || op == Op.Drop || op == Op.DropIf
+            let is_end = mir_types.is_end(op) || op == Op.Drop || op == Op.DropIf
             for event in f.events_of(number) {
                 let of = w.lists(unit).place(u, event.place)
                 if is_end { in_calls.set(checked of.local.to_usize(), true) } else if of.path != 0 && !w.p.has(w.lists(unit).ty(u, of.ty), known.IS_AGGREGATE) { in_parts.set(checked of.local.to_usize(), true) }
@@ -252,8 +252,8 @@ impl InPlace {
         for block in 0..u.blocks.count {
             let last = w.lists(unit).instruction(u, w.lists(unit).block(u, block).end - 1)
             if last.op == Op.Switch {
-                if last.flags & form.COLD_TRUE != 0 { is_cold.set(checked last.b.to_usize(), true) }
-                if last.flags & form.COLD_FALSE != 0 { is_cold.set(checked last.c.to_usize(), true) }
+                if last.flags & mir_types.COLD_TRUE != 0 { is_cold.set(checked last.b.to_usize(), true) }
+                if last.flags & mir_types.COLD_FALSE != 0 { is_cold.set(checked last.c.to_usize(), true) }
             } else if last.op == Op.Choose {
                 let count = w.lists(unit).number(u, last.c)
                 for i in 0..count {
@@ -280,14 +280,14 @@ impl InPlace {
                     if callee == NONE { continue }
                     for i in 0..w.lists(unit).number(u, ins.c + 1) {
                         let operand = w.lists(unit).number(u, ins.c + 2 + i)
-                        let kind = form.kind_of(operand)
-                        if kind == form.CONST || kind == form.INOUT { continue }
+                        let kind = mir_types.kind_of(operand)
+                        if kind == mir_types.CONST || kind == mir_types.INOUT { continue }
                         let (ty, flags) = w.param(callee, i)
-                        if flags & (form.IS_MOVE | form.IS_VAR) == 0 || flags & form.IS_INOUT != 0 || !w.p.has(ty, known.IS_AGGREGATE) { continue }
-                        let place = w.lists(unit).place(u, form.number_of(operand))
+                        if flags & (mir_types.IS_MOVE | mir_types.IS_VAR) == 0 || flags & mir_types.IS_INOUT != 0 || !w.p.has(ty, known.IS_AGGREGATE) { continue }
+                        let place = w.lists(unit).place(u, mir_types.number_of(operand))
                         if !fits[checked place.local.to_usize()] || self.way_of(w, unit, place.path) == NONE { continue }
                         let _ = f.enter(place.local)
-                        args.push(Given(block: block, argument: i, place: form.number_of(operand)))
+                        args.push(Given(block: block, argument: i, place: mir_types.number_of(operand)))
                     }
                 }
             }
@@ -319,9 +319,9 @@ impl InPlace {
 
     // `field` is as in `same`.
     fn pair(inout self, w: Whole, inout f: Finder, fits: Slice[bool], to: u32, variant: u32, field: u32, operand: u32, is_cold: bool, inout pairs: List[Pair]) {
-        if form.kind_of(operand) == form.CONST { return }
+        if mir_types.kind_of(operand) == mir_types.CONST { return }
         let u = w.unit(f.unit)
-        let (a, b) = (w.lists(f.unit).place(u, to), w.lists(f.unit).place(u, form.number_of(operand)))
+        let (a, b) = (w.lists(f.unit).place(u, to), w.lists(f.unit).place(u, mir_types.number_of(operand)))
         if !fits[checked a.local.to_usize()] || !fits[checked b.local.to_usize()] { return }
         let (way, from) = (self.way_of(w, f.unit, a.path), self.way_of(w, f.unit, b.path))
         if way == NONE || from == NONE { return }
@@ -375,7 +375,7 @@ fn points_in(w: Whole, ty: u32, inout seen: List[u32]) -> bool {
         Kind.BoxedFn => true,
         Kind.Array => points_in(w, of.a, &seen),
         _ => {
-            if ty == types.STR { return true }
+            if ty == check_types.STR { return true }
             let owns = w.is_std(ty, names.LIST) || w.is_std(ty, names.BOX) || w.is_std(ty, names.STRING) || w.is_std(ty, names.BYTES)
             for field in w.p.known.fields(ty) {
                 let is_own = owns && w.item(field).kind == Kind.Ptr
@@ -447,15 +447,15 @@ impl Finder {
     }
 
     fn operand(inout self, operand: u32) {
-        let kind = form.kind_of(operand)
-        if kind == form.CONST || operand == NONE { return }
-        self.add(if kind == form.MOVE { What.Moves } else if kind == form.INOUT { What.Changes } else { What.Reads }, form.number_of(operand))
+        let kind = mir_types.kind_of(operand)
+        if kind == mir_types.CONST || operand == NONE { return }
+        self.add(if kind == mir_types.MOVE { What.Moves } else if kind == mir_types.INOUT { What.Changes } else { What.Reads }, mir_types.number_of(operand))
     }
 
     // An operand of which a call does not take the value: the caller drops it.
     fn lent(inout self, operand: u32) {
-        if operand == NONE || form.kind_of(operand) == form.CONST { return }
-        self.add(if form.kind_of(operand) == form.INOUT { What.Changes } else { What.Reads }, form.number_of(operand))
+        if operand == NONE || mir_types.kind_of(operand) == mir_types.CONST { return }
+        self.add(if mir_types.kind_of(operand) == mir_types.INOUT { What.Changes } else { What.Reads }, mir_types.number_of(operand))
     }
 
     fn list(inout self, w: Whole, at: u32) {
@@ -464,7 +464,7 @@ impl Finder {
     }
 
     fn pin(inout self, operand: u32) {
-        if operand != NONE && form.kind_of(operand) != form.CONST { self.add(What.Pins, form.number_of(operand)) }
+        if operand != NONE && mir_types.kind_of(operand) != mir_types.CONST { self.add(What.Pins, mir_types.number_of(operand)) }
     }
 
     fn note(inout self, w: Whole, ins: Ins, inout all: InPlace) {
@@ -507,14 +507,14 @@ impl Finder {
             Op.Load => self.lent(ins.b),
             Op.Store => {
                 self.operand(ins.b)
-                return self.add(What.Changes, form.number_of(ins.a))
+                return self.add(What.Changes, mir_types.number_of(ins.a))
             }
             Op.Call => {
                 let callee = w.middle.summaries.unit_of(w.lists(self.unit).function(u, ins.b))
                 args_from = ins.c + 2
                 args = w.lists(m).number(u, ins.c + 1)
                 for i in 0..args {
-                    let takes = callee != NONE && w.param(callee, i).1 & (form.IS_MOVE | form.IS_VAR) != 0
+                    let takes = callee != NONE && w.param(callee, i).1 & (mir_types.IS_MOVE | mir_types.IS_VAR) != 0
                     let operand = w.lists(m).number(u, args_from + i)
                     if takes { self.operand(operand) } else { self.lent(operand) }
                 }
@@ -531,16 +531,16 @@ impl Finder {
                 for i in 0..args { self.lent(w.lists(m).number(u, args_from + i)) }
             }
             Op.Inside => {
-                if form.kind_of(ins.b) != form.CONST {
-                    self.add(What.Changes, form.number_of(ins.b))
+                if mir_types.kind_of(ins.b) != mir_types.CONST {
+                    self.add(What.Changes, mir_types.number_of(ins.b))
                     self.pin(ins.b)
                 }
                 self.lent(w.lists(m).number(u, ins.c + 4))
                 self.pin(w.lists(m).number(u, ins.c + 4))
             }
             Op.Spawn => {
-                if ins.b != NONE && form.kind_of(ins.b) != form.CONST {
-                    self.add(What.Changes, form.number_of(ins.b))
+                if ins.b != NONE && mir_types.kind_of(ins.b) != mir_types.CONST {
+                    self.add(What.Changes, mir_types.number_of(ins.b))
                     self.pin(ins.b)
                 }
                 self.lent(w.lists(m).number(u, ins.c + 2))
@@ -563,7 +563,7 @@ impl Finder {
             var keeps = ins.a != NONE && all.may_point(w, self.type_at(w, ins.a))
             for i in 0..args {
                 let operand = w.lists(m).number(u, args_from + i)
-                if form.kind_of(operand) == form.INOUT && all.may_point(w, self.type_at(w, form.number_of(operand))) { keeps = true }
+                if mir_types.kind_of(operand) == mir_types.INOUT && all.may_point(w, self.type_at(w, mir_types.number_of(operand))) { keeps = true }
             }
             if keeps { for i in 0..args { self.pin(w.lists(m).number(u, args_from + i)) } }
         }
@@ -649,8 +649,8 @@ impl Finder {
                 let of = w.lists(self.unit).block(u, b)
                 for number in of.first..of.end { self.run(w, number, &now) }
                 let last = w.lists(self.unit).instruction(u, of.end - 1)
-                for i in 0..form.target_count(extra, last) {
-                    let to = form.target(extra, last, i).to_usize()
+                for i in 0..mir_types.target_count(extra, last) {
+                    let to = mir_types.target(extra, last, i).to_usize()
                     if !is_met[checked to] {
                         is_met.set(checked to, true)
                         has_changed = true
@@ -705,7 +705,7 @@ impl Finder {
             for j in 0..of.end - of.first {
                 let number = of.end - 1 - j
                 for k in 0..words { needed[k] = (now[k] | self.pinned[checked k]) & states[checked (number - of.first).to_usize() * words + k] }
-                let is_call = form.is_call(w.lists(self.unit).instruction(u, number).op)
+                let is_call = mir_types.is_call(w.lists(self.unit).instruction(u, number).op)
                 self.note_clashes(w, number, needed[..], is_call)
                 if is_call {
                     for (i, arg) in args.iter().enumerate() { if arg.block == b { for k in 0..words { after.set(checked i * words + k, needed[k]) } } }
@@ -744,8 +744,8 @@ impl Finder {
         for k in 0..now.len() { now[k] = 0 }
         let last = w.lists(self.unit).instruction(u, w.lists(self.unit).block(u, block).end - 1)
         if last.op == Op.Return && result != NONE { put(&now, result) }
-        for i in 0..form.target_count(extra, last) {
-            let next = form.target(extra, last, i).to_usize()
+        for i in 0..mir_types.target_count(extra, last) {
+            let next = mir_types.target(extra, last, i).to_usize()
             for k in 0..now.len() { now[k] |= live[checked next * self.words + k] }
         }
     }

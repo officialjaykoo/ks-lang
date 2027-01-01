@@ -14,8 +14,8 @@ use check.heads.Sources
 use check.hir.Body
 use check.loans.Loans
 use check.mistakes.Wrong
-use check.types
-use check.types.Kind
+use check.check_types
+use check.check_types.Kind
 use check.views
 use parse.tree.NONE
 use parse.tree.NodeKind
@@ -59,7 +59,7 @@ pub fn lock_in(inout h: Heads, s: Sources, ty: u32) -> u32 {
 
 // The same, found out once for each type.
 fn can_give_io(inout h: Heads, s: Sources, ty: u32) -> bool {
-    if ty < types.FIXED_COUNT { return false }
+    if ty < check_types.FIXED_COUNT { return false }
     match h.io_givers.get(ty) {
         Some(gives) => return gives,
         None => {}

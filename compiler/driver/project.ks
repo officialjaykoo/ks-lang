@@ -16,8 +16,8 @@ use driver.options.LibKind
 use driver.options.Options
 use driver.packages
 use driver.system.System
-use driver.versions
-use driver.versions.Source
+use driver.package_versions
+use driver.package_versions.Source
 use parse.loader.Extra
 
 pub comptime let FILE: Str = "ks.toml"
@@ -212,10 +212,10 @@ pub fn add[S: System + Sync](os: S, io: BlockingIo, own: Str, args: List[String]
         let (first, version) = short.split_once("@").unwrap_or((short, ""))
         let front = first.strip_suffix("/").unwrap_or(move first)
         let repo = front.strip_suffix(".git").unwrap_or(move front)
-        if !versions.is_source(repo) { return Err(f"`{wanted}` is no repository: it is `github.com/OWNER/NAME`. A folder is a line under `[dependencies]` in `{path}`, as `shapes = \"../shapes\"`".to_string()) }
-        if !versions.is_repo(repo) { return Err(f"`{repo}` is no repository: it is `github.com/OWNER/NAME`".to_string()) }
+        if !package_versions.is_source(repo) { return Err(f"`{wanted}` is no repository: it is `github.com/OWNER/NAME`. A folder is a line under `[dependencies]` in `{path}`, as `shapes = \"../shapes\"`".to_string()) }
+        if !package_versions.is_repo(repo) { return Err(f"`{repo}` is no repository: it is `github.com/OWNER/NAME`".to_string()) }
         let number = version.strip_prefix("v").unwrap_or(version.clone())
-        let of = if version.is_empty() { Source(repo: repo.to_string(), version: store.newest(os, io, repo)?) } else { versions.source(f"{repo}@{number}".to_string().as_str())? }
+        let of = if version.is_empty() { Source(repo: repo.to_string(), version: store.newest(os, io, repo)?) } else { package_versions.source(f"{repo}@{number}".to_string().as_str())? }
         let found = store.take(os, io, of)?
         // The name that it has here, or else its own.
         var name = found.manifest.name.clone()

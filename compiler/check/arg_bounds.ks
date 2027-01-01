@@ -17,8 +17,8 @@ use check.heads.Sources
 use check.heads.Spot
 use check.heads.State
 use check.substs.Subst
-use check.types
-use check.types.Kind
+use check.check_types
+use check.check_types.Kind
 use parse.files.File
 use parse.tree.Node
 use parse.tree.NodeKind
@@ -31,7 +31,7 @@ impl Heads {
         let item = self.pool.item(ty)
         let param = if item.kind == Kind.Member { self.pool.item(item.a) } else { item }
         if param.kind != Kind.Param { return false }
-        if param.b == types.SELF { return item.kind == Kind.Param && is_one(param.row()) }
+        if param.b == check_types.SELF { return item.kind == Kind.Param && is_one(param.row()) }
         let at = self.spot(s, param.row())
         let module = self.decls.module(self.decls.rows[checked param.row()])
         let id = self.generic(s.file(at.which), at, param.b)
@@ -200,7 +200,7 @@ impl Heads {
     fn first_element(inout self, s: Sources, ty: u32) -> u32 {
         if !self.has_param(ty) { return ty }
         let item = self.pool.item(ty)
-        if item.kind == Kind.Param { return if self.has_bound(s, ty) { types.I64 } else { ty } }
+        if item.kind == Kind.Param { return if self.has_bound(s, ty) { check_types.I64 } else { ty } }
         if item.kind != Kind.Declared && item.kind != Kind.Tuple { return ty }
         let base = self.parts.len()
         for i in 0..self.pool.list(item).len() {
@@ -221,7 +221,7 @@ impl Heads {
     pub fn is_type_arg(self, s: Sources, ty: u32) -> bool {
         let item = self.pool.item(ty)
         if item.kind != Kind.Param { return !self.is_value_id(ty) }
-        if item.b == types.SELF { return true }
+        if item.b == check_types.SELF { return true }
         let at = self.spot(s, item.row())
         let id = self.generic(s.file(at.which), at, item.b)
         if id != NONE { return s.file(at.which).tree.node(at.part, id).kind != NodeKind.ComptimeGeneric }

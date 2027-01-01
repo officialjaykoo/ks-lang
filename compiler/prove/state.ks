@@ -3,9 +3,9 @@
 // `State` is the point that the walk is at. All others lie behind each other in the lists of `Store`, where one is a few ranges; they are never
 // changed, and all are gone at the end of the function.
 
-use mir.form
-use mir.form.Op
-use mir.form.Range
+use mir.mir_types
+use mir.mir_types.Op
+use mir.mir_types.Range
 use parse.tree.NONE
 use prove.proofs
 use prove.proofs.Proofs
@@ -258,7 +258,7 @@ impl Store {
 fn put[T: Copy](inout to: List[T], of: List[T]) -> Range {
     let first = to.len()
     to.extend_from_slice(of[..])
-    form.range_of(first, to.len())
+    mir_types.range_of(first, to.len())
 }
 
 fn get[T: Copy](from: List[T], of: Range, inout to: List[T]) {

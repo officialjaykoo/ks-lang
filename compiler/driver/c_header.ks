@@ -7,8 +7,8 @@ use base.ids.NO_ROW
 use base.ids.RowId
 use base.names
 use check.decls.STD
-use check.types
-use check.types.Kind
+use check.check_types
+use check.check_types.Kind
 use code.whole.Whole
 use parse.files
 use parse.tree.NodeKind
@@ -115,23 +115,23 @@ fn is_std_ffi_name(w: Whole, ty: u32, wanted: Str) -> bool {
 
 // Formats a C declarator (type + optional `name`, supporting arrays and function pointers).
 fn format_c_decl(w: Whole, ty: u32, name: Str, context: Str, allow_void: bool, allow_array: bool, behind_ptr: bool, inout col: Collector) -> Result[String, String] {
-    if ty == types.UNIT {
+    if ty == check_types.UNIT {
         if !allow_void { return Err(f"{context}: `()` cannot be used as a C value type".to_string()) }
         return Ok(if name.is_empty() { "void".to_string() } else { f"void {name}".to_string() })
     }
-    if ty == types.BOOL { return Ok(if name.is_empty() { "bool".to_string() } else { f"bool {name}".to_string() }) }
-    if ty == types.I8 { return Ok(if name.is_empty() { "int8_t".to_string() } else { f"int8_t {name}".to_string() }) }
-    if ty == types.U8 { return Ok(if name.is_empty() { "uint8_t".to_string() } else { f"uint8_t {name}".to_string() }) }
-    if ty == types.I16 { return Ok(if name.is_empty() { "int16_t".to_string() } else { f"int16_t {name}".to_string() }) }
-    if ty == types.U16 { return Ok(if name.is_empty() { "uint16_t".to_string() } else { f"uint16_t {name}".to_string() }) }
-    if ty == types.I32 { return Ok(if name.is_empty() { "int32_t".to_string() } else { f"int32_t {name}".to_string() }) }
-    if ty == types.U32 { return Ok(if name.is_empty() { "uint32_t".to_string() } else { f"uint32_t {name}".to_string() }) }
-    if ty == types.I64 { return Ok(if name.is_empty() { "int64_t".to_string() } else { f"int64_t {name}".to_string() }) }
-    if ty == types.U64 { return Ok(if name.is_empty() { "uint64_t".to_string() } else { f"uint64_t {name}".to_string() }) }
-    if ty == types.ISIZE { return Ok(if name.is_empty() { "ptrdiff_t".to_string() } else { f"ptrdiff_t {name}".to_string() }) }
-    if ty == types.USIZE { return Ok(if name.is_empty() { "size_t".to_string() } else { f"size_t {name}".to_string() }) }
-    if ty == types.F32 { return Ok(if name.is_empty() { "float".to_string() } else { f"float {name}".to_string() }) }
-    if ty == types.F64 { return Ok(if name.is_empty() { "double".to_string() } else { f"double {name}".to_string() }) }
+    if ty == check_types.BOOL { return Ok(if name.is_empty() { "bool".to_string() } else { f"bool {name}".to_string() }) }
+    if ty == check_types.I8 { return Ok(if name.is_empty() { "int8_t".to_string() } else { f"int8_t {name}".to_string() }) }
+    if ty == check_types.U8 { return Ok(if name.is_empty() { "uint8_t".to_string() } else { f"uint8_t {name}".to_string() }) }
+    if ty == check_types.I16 { return Ok(if name.is_empty() { "int16_t".to_string() } else { f"int16_t {name}".to_string() }) }
+    if ty == check_types.U16 { return Ok(if name.is_empty() { "uint16_t".to_string() } else { f"uint16_t {name}".to_string() }) }
+    if ty == check_types.I32 { return Ok(if name.is_empty() { "int32_t".to_string() } else { f"int32_t {name}".to_string() }) }
+    if ty == check_types.U32 { return Ok(if name.is_empty() { "uint32_t".to_string() } else { f"uint32_t {name}".to_string() }) }
+    if ty == check_types.I64 { return Ok(if name.is_empty() { "int64_t".to_string() } else { f"int64_t {name}".to_string() }) }
+    if ty == check_types.U64 { return Ok(if name.is_empty() { "uint64_t".to_string() } else { f"uint64_t {name}".to_string() }) }
+    if ty == check_types.ISIZE { return Ok(if name.is_empty() { "ptrdiff_t".to_string() } else { f"ptrdiff_t {name}".to_string() }) }
+    if ty == check_types.USIZE { return Ok(if name.is_empty() { "size_t".to_string() } else { f"size_t {name}".to_string() }) }
+    if ty == check_types.F32 { return Ok(if name.is_empty() { "float".to_string() } else { f"float {name}".to_string() }) }
+    if ty == check_types.F64 { return Ok(if name.is_empty() { "double".to_string() } else { f"double {name}".to_string() }) }
 
     if is_std_ffi_name(w, ty, "CLong") { return Ok(if name.is_empty() { "long".to_string() } else { f"long {name}".to_string() }) }
     if is_std_ffi_name(w, ty, "CULong") { return Ok(if name.is_empty() { "unsigned long".to_string() } else { f"unsigned long {name}".to_string() }) }
@@ -150,7 +150,7 @@ fn format_c_decl(w: Whole, ty: u32, name: Str, context: Str, allow_void: bool, a
             let ptr_name = if name.is_empty() { "*".to_string() } else { f"*{name}".to_string() }
             return format_c_decl(w, inner, ptr_name.as_str(), context, false, false, true, &col)
         }
-        let base = if inner == types.UNIT {
+        let base = if inner == check_types.UNIT {
             "void".to_string()
         } else {
             format_c_decl(w, inner, "", context, true, false, true, &col)?

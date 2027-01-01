@@ -3,7 +3,7 @@
 use base.ids.NO_ROW
 use base.ids.RowId
 use base.names
-use check.types
+use check.check_types
 use parse.tree.NONE
 
 @derive(Copy, Eq, Show)
@@ -413,8 +413,8 @@ pub type BodyError {
 impl BodyError {
     pub fn new(kind: Wrong, first: u32, last: u32) -> BodyError {
         BodyError(
-            kind: kind, row: NO_ROW, first: first, last: last, name: names.NO_NAME, other: names.NO_NAME, ty: types.ERROR, ty2: types.ERROR, number: 0,
-            node: NONE, range_of: types.ERROR, is_mutable: false, from: first, to: last, is_of_instance: false,
+            kind: kind, row: NO_ROW, first: first, last: last, name: names.NO_NAME, other: names.NO_NAME, ty: check_types.ERROR, ty2: check_types.ERROR, number: 0,
+            node: NONE, range_of: check_types.ERROR, is_mutable: false, from: first, to: last, is_of_instance: false,
         )
     }
 }

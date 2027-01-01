@@ -1,9 +1,9 @@
 // Whether two units are the same but for the numbers of their types and functions. For an instance that shares its code, and the one made by itself.
 
-use mir.form.ConstKind
-use mir.form.Lists
-use mir.form.Op
-use mir.form.Unit
+use mir.mir_types.ConstKind
+use mir.mir_types.Lists
+use mir.mir_types.Op
+use mir.mir_types.Unit
 
 fn has_type(l: Lists, u: Unit, m: Lists, v: Unit, a: u32, b: u32) -> bool { l.ty(u, a) == m.ty(v, b) }
 

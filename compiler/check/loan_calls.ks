@@ -18,8 +18,8 @@ use check.loans.Loans
 use check.loans.Target
 use check.mistakes
 use check.mistakes.Wrong
-use check.types
-use check.types.Kind
+use check.check_types
+use check.check_types.Kind
 use check.views
 use check.views.Views
 use base.names
@@ -28,7 +28,7 @@ use parse.tree.NONE
 // Whether something in the type points at an element that an iterator lent.
 pub fn holds_lent(h: Heads, ty: u32) -> bool {
     let item = h.pool.item(ty)
-    if types.is_place(item.kind) { return true }
+    if check_types.is_place(item.kind) { return true }
     if item.kind != Kind.Tuple && item.kind != Kind.Declared { return false }
     for part in h.pool.list(item) { if !h.is_value_id(part) && holds_lent(h, part) { return true } }
     false
@@ -102,7 +102,7 @@ impl Loans {
         if out == NONE || !v.holds_view(&h, s, of.ret) { return true }
         let is_exclusive = v.is_exclusive(&h, s, of.ret)
         // A place that can change is in no argument that is only read, and std lends elements of the first argument, never of a key.
-        let is_changing_place = is_exclusive && types.is_place(h.pool.item(of.ret).kind)
+        let is_changing_place = is_exclusive && check_types.is_place(h.pool.item(of.ret).kind)
         let is_of_first = of.is_std && of.callee != NONE && holds_lent(h, of.ret)
         for (i, arg) in args.iter().enumerate() {
             if is_changing_place && arg.place == NONE && !v.is_exclusive(&h, s, arg.ty) { continue }

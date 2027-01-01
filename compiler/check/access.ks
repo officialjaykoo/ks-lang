@@ -29,8 +29,8 @@ use check.hir.Node
 use check.hir.Op
 use check.instances
 use check.iter_index.IterIndex
-use check.types
-use check.types.Kind
+use check.check_types
+use check.check_types.Kind
 use check.views
 use check.views.Views
 use parse.tree
@@ -490,7 +490,7 @@ impl Builder {
                 }
                 // A field of a new value is in no place: `indices` keeps it like the result of a call.
                 if is_place(body, node.a) {
-                    if !types.is_place(h.pool.item(of.ty).kind) { return self.contents(h, body, node.a) }
+                    if !check_types.is_place(h.pool.item(of.ty).kind) { return self.contents(h, body, node.a) }
                     // What an iterator lent, in a field of `let pair = map.iter().next().unwrap()`.
                     let at = self.path(h, body, node.a)
                     return self.made.join(at, Step.Deref, 0)
@@ -822,7 +822,7 @@ impl Builder {
         let val = self.access(&h, s, Act.Read, path, ty, at)
         if self.views.is_exclusive(&h, s, ty) {
             let behind = self.made.join(path, Step.Deref, 0)
-            self.push(Act.Read, behind, NONE, types.UNIT, at)
+            self.push(Act.Read, behind, NONE, check_types.UNIT, at)
         }
         val
     }
@@ -904,7 +904,7 @@ impl Builder {
             return self.access(&h, s, Act.Read, len, node.ty, id)
         }
         // Functions of std that take an exclusive view by value and return data only read it.
-        let only_reads = of.is_std && node.ty != types.UNIT && !self.views.is_exclusive(&h, s, node.ty)
+        let only_reads = of.is_std && node.ty != check_types.UNIT && !self.views.is_exclusive(&h, s, node.ty)
         let depth = self.cleanups.len()
         var made = List[Arg].new()
         if on != NONE {
@@ -997,7 +997,7 @@ impl Builder {
                 // The length of an array that may have moved away.
                 if node.b != 0 {
                     let of = self.path(h, body, node.b - 1)
-                    self.push(Act.Read, of, NONE, types.UNIT, node.b - 1)
+                    self.push(Act.Read, of, NONE, check_types.UNIT, node.b - 1)
                 }
                 NONE
             }
@@ -1011,7 +1011,7 @@ impl Builder {
                 let val = self.reference(&h, s, body, node.a, id)
                 if h.pool.item(node.ty).kind != Kind.InoutPlace { return val }
                 let path = self.path(h, body, node.a)
-                self.modify(path, types.UNIT, id)
+                self.modify(path, check_types.UNIT, id)
                 let out = self.new_val()
                 self.push(Act.BorrowMut, path, out, 0, NONE)
                 out
@@ -1076,7 +1076,7 @@ impl Builder {
                 self.note_successes(h, body, node.a)
                 let val = if node.a == NONE { NONE } else { self.expr(&h, s, body, node.a) }
                 self.cleanup(&h, s, body, 0, val, ErrDefers.Maybe, id)
-                self.push(Act.Exit, val, 0, if node.a == NONE { types.UNIT } else { body.node(self.plain(body, node.a)).ty }, id)
+                self.push(Act.Exit, val, 0, if node.a == NONE { check_types.UNIT } else { body.node(self.plain(body, node.a)).ty }, id)
                 NONE
             }
             Op.Break => self.leave(&h, s, body, id, Act.Break),
@@ -1094,7 +1094,7 @@ impl Builder {
         if self.loops.is_empty() {
             // `continue` in the body of a `par for` ends the iteration.
             self.cleanup(&h, s, body, 0, NONE, ErrDefers.Never, id)
-            self.push(Act.Exit, NONE, 0, types.UNIT, id)
+            self.push(Act.Exit, NONE, 0, check_types.UNIT, id)
             return NONE
         }
         let depth = self.loops[self.loops.len() - 1]
@@ -1127,7 +1127,7 @@ impl Builder {
         let node = body.node(id)
         let val = self.expr(&h, s, body, node.a)
         let item = h.pool.item(body.node(self.plain(body, node.a)).ty)
-        let ty = if item.row() == h.decls.std_item(names.RESULT) { h.pool.list(item)[checked 1] } else { types.UNIT }
+        let ty = if item.row() == h.decls.std_item(names.RESULT) { h.pool.list(item)[checked 1] } else { check_types.UNIT }
         let start = self.open(Act.Branch, 0)
         let first = self.open(Act.Arm, 0)
         let err = self.derive(&h, s, [val][..], ty)
@@ -1159,7 +1159,7 @@ impl Builder {
         } else if writes && storage != NONE {
             // It can write the elements, but not replace the source or change its size.
             let elements = self.made.join(storage, Step.Any, 0)
-            self.modify(elements, types.UNIT, id)
+            self.modify(elements, check_types.UNIT, id)
             let out = self.new_val()
             self.push(Act.BorrowMut, storage, out, 0, NONE)
             return self.derive(&h, s, [out][..], node.ty)
@@ -1261,7 +1261,7 @@ impl Builder {
             let is_exclusive = self.views.is_exclusive(&h, s, of.ty)
             if is_exclusive && !is_written {
                 let behind = self.made.join(path, Step.Deref, 0)
-                self.push(Act.Read, behind, NONE, types.UNIT, from)
+                self.push(Act.Read, behind, NONE, check_types.UNIT, from)
             }
             let conv = if is_written { Conv.Inout } else { Conv.Let }
             made.push(Arg(conv: conv, ty: of.ty, place: if is_written { path } else { NONE }, lend: if is_written && is_exclusive { path } else { NONE }, val: val, ptr: self.borrow(path), at: id))
@@ -1269,7 +1269,7 @@ impl Builder {
         let first = self.made.args.len().wrapping_to_u32()
         self.made.args.extend_from_slice(made[..])
         self.push(Act.ParFor, self.made.calls.len().wrapping_to_u32(), NONE, 0, id)
-        self.made.calls.push(Call(callee: NONE, is_std: false, is_direct: false, clears: false, first: first, count: made.len().wrapping_to_u32(), ret: types.UNIT))
+        self.made.calls.push(Call(callee: NONE, is_std: false, is_direct: false, clears: false, first: first, count: made.len().wrapping_to_u32(), ret: check_types.UNIT))
         // What it returns is `Sendable`, so there is no view in it.
         NONE
     }

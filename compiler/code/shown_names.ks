@@ -2,11 +2,11 @@
 
 use base.ids.NO_ROW
 use base.names
-use check.types
-use check.types.Kind
+use check.check_types
+use check.check_types.Kind
 use code.c_abi
 use code.whole.Whole
-use mir.program.InnerKind
+use mir.lower_program.InnerKind
 use parse.tree.NONE
 
 impl Whole {

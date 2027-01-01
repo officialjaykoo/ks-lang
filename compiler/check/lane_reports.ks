@@ -2,11 +2,11 @@
 
 use base.names
 use check.heads.Heads
-use check.lanes
+use check.check_lanes
 use check.mistakes.BodyError
 use check.similar
-use check.types
-use check.types.Kind
+use check.check_types
+use check.check_types.Kind
 
 // About a call of the function or method `name` of the type `ty`. `ty2` is what it got, and `other` the number of arguments.
 pub comptime let COUNT: u32 = 1
@@ -142,7 +142,7 @@ pub fn push(e: BodyError, name: Str, ty: Str, ty2: Str, h: Heads, inout text: St
 
 fn push_count(e: BodyError, name: Str, on: Str, ty: Str, len: u128, inout text: String) {
     if e.name == names.FROM { text.write_format(f"`{ty}.from`") } else { text.write_format(f"`{on}.{name}`") }
-    if lanes.count_of(e.name, 1) == 0 { return text.push_str(" takes no arguments") }
+    if check_lanes.count_of(e.name, 1) == 0 { return text.push_str(" takes no arguments") }
     text.push_str(" expects ")
     push_expected(e.name, name, len, &text)
     text.write_format(f", got {e.other}")
@@ -150,5 +150,5 @@ fn push_count(e: BodyError, name: Str, on: Str, ty: Str, len: u128, inout text: 
 
 // The type of a lane, which is a number.
 fn element_name(ty: u32) -> Str {
-    ELEMENTS[checked (ty - types.I8).to_usize()]
+    ELEMENTS[checked (ty - check_types.I8).to_usize()]
 }

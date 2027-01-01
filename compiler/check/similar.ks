@@ -13,8 +13,8 @@ use check.heads.Sources
 use check.impls
 use check.lookup
 use check.methods
-use check.types
-use check.types.Kind
+use check.check_types
+use check.check_types.Kind
 use parse.tree.NodeKind
 use parse.tree.NONE
 
@@ -226,7 +226,7 @@ pub fn push_head(h: Heads, head: u32, all: Names, inout text: String) {
         text.push_str("tuple")
     } else {
         let ty = impls.fixed_of(head)
-        text.push_str(all.name(if ty == types.STR { names.STR_TYPE } else { ty - types.BOOL + names.BOOL }))
+        text.push_str(all.name(if ty == check_types.STR { names.STR_TYPE } else { ty - check_types.BOOL + names.BOOL }))
     }
 }
 
@@ -238,11 +238,11 @@ pub fn head_of(h: Heads, ty: u32) -> u32 {
 // For `x.name()`, where `x` has the type `ty`, written `on`. `is_iter` is whether it is an iterator.
 pub fn push_method_hint(h: Heads, s: Sources, module: ModuleId, ty: u32, on: Str, name: Str, is_iter: bool, all: Names, inout hint: String) {
     let head = head_of(h, ty)
-    if ty == types.UNIT && (name == "wait" || name == "cancel" || name == "is_done") {
+    if ty == check_types.UNIT && (name == "wait" || name == "cancel" || name == "is_done") {
         hint.push_str("only a task with a result has a `Task`: let the closure that `g.start` gets return a value")
         return
     }
-    if head == NONE && !types.is_param(h.pool.item(ty).kind) {
+    if head == NONE && !check_types.is_param(h.pool.item(ty).kind) {
         hint.push_str("check the name, receiver type, or `use` imports")
         return
     }

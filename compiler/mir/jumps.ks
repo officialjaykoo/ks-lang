@@ -5,14 +5,14 @@
 // LLVM does this too, but only if the function is small, and the prover would have to know nothing about the lengths at the start of the loop
 // that does not hold in every state.
 
-use check.types
-use mir.form
-use mir.form.ConstKind
-use mir.form.Lists
-use mir.form.Op
-use mir.program.Program
+use check.check_types
+use mir.mir_types
+use mir.mir_types.ConstKind
+use mir.mir_types.Lists
+use mir.mir_types.Op
+use mir.lower_program.Program
 use parse.tree.NONE
-use prove.places
+use prove.prove_places
 
 // How often the value may come from another local.
 comptime let MAX_COPIES: usize = 4
@@ -44,7 +44,7 @@ pub fn shorten(p: Program, inout made: Lists, ends: List[u32]) -> bool {
 
 // Whether something may change the local without its name.
 fn is_lent(made: Lists, local: u32) -> bool {
-    if made.locals[checked local.to_usize()].flags & (form.IS_LENT | form.IS_INOUT) != 0 { return true }
+    if made.locals[checked local.to_usize()].flags & (mir_types.IS_LENT | mir_types.IS_INOUT) != 0 { return true }
     for ins in made.ins { if (ins.op == Op.Address || ins.op == Op.Lend) && made.places[checked ins.b.to_usize()].local == local { return true } }
     false
 }
@@ -56,13 +56,13 @@ fn next_state(p: Program, made: Lists, first: usize, end: usize, state: u32) -> 
     while i > first {
         i -= 1
         let ins = made.ins[checked i]
-        let to = places.result(ins)
+        let to = prove_places.result(ins)
         if to == NONE || made.places[checked to.to_usize()].local != local { continue }
         if made.places[checked to.to_usize()].path != 0 { return None }
         if ins.op == Op.Variant { return if made.extra[checked ins.b.to_usize()] == 0 { Some(ins.c.to_u64()) } else { None } }
         if ins.op != Op.Use { return None }
-        let number = form.number_of(ins.b).to_usize()
-        if form.kind_of(ins.b) == form.CONST { return value_of(p, made, number) }
+        let number = mir_types.number_of(ins.b).to_usize()
+        if mir_types.kind_of(ins.b) == mir_types.CONST { return value_of(p, made, number) }
         let from = made.places[checked number]
         if from.path != 0 || copies == MAX_COPIES { return None }
         local = from.local
@@ -76,7 +76,7 @@ fn value_of(p: Program, made: Lists, number: usize) -> Option[u64] {
     let of = made.consts[checked number]
     let ty = made.types[checked of.ty.to_usize()]
     match of.kind {
-        ConstKind.Int => if ty == types.I128 || ty == types.U128 { None } else { Some(of.low) },
+        ConstKind.Int => if ty == check_types.I128 || ty == check_types.U128 { None } else { Some(of.low) },
         ConstKind.Char => Some(of.low),
         ConstKind.Make => if made.extra[checked of.low.to_usize()] == 0 && !p.known.variants_of(ty).is_empty() { Some(of.high) } else { None },
         _ => None,

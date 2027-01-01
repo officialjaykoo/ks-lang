@@ -6,7 +6,7 @@ use check.hir
 use check.hir.Body
 use check.hir.Node
 use check.hir.Op
-use check.types
+use check.check_types
 use parse.tree.NONE
 
 // The stride of `i` alone, which is no node.
@@ -27,7 +27,7 @@ pub type IterIndex {
 }
 
 fn is_wide(ty: u32) -> bool {
-    ty == types.I64 || ty == types.USIZE || ty == types.ISIZE
+    ty == check_types.I64 || ty == check_types.USIZE || ty == check_types.ISIZE
 }
 
 impl IterIndex {
@@ -108,7 +108,7 @@ impl IterIndex {
         let node = body.node(at)
         if node.op != Op.Local { return false }
         let (start, end) = self.ranges[checked node.a.to_usize()]
-        if start == NONE || (node.ty != types.USIZE && self.literal(body, start).is_none()) || !self.is_fixed(body, end) { return false }
+        if start == NONE || (node.ty != check_types.USIZE && self.literal(body, start).is_none()) || !self.is_fixed(body, end) { return false }
         self.is_same(body, end, k) || self.is_less(body, end, k, 1)
     }
 

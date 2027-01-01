@@ -13,17 +13,17 @@
 // It shares with the search the terms, what one instruction does to the facts, and what an access needs. A mistake in those is not found here.
 // What an instruction says may depend on whether a sum wraps. The search finds that out, and `is_shown` looks at these steps too.
 
-use mir.form
-use mir.form.Lists
-use mir.form.Op
-use mir.form.Step
-use mir.form.Unit
-use mir.program.Program
+use mir.mir_types
+use mir.mir_types.Lists
+use mir.mir_types.Op
+use mir.mir_types.Step
+use mir.mir_types.Unit
+use mir.lower_program.Program
 use mir.summaries.Summaries
 use parse.tree.NONE
 use prove.entry.condition_of
 use prove.locals
-use prove.places
+use prove.prove_places
 use prove.products
 use prove.proofs
 use prove.proofs.Why
@@ -150,12 +150,12 @@ impl Prover {
     fn check_ways(inout self, p: Program, m: Lists, u: Unit, s: Summaries, block: u32) {
         let last = m.instruction(u, m.block(u, block).end - 1)
         let extra = m.extra_of(u)
-        let count = form.target_count(extra, last)
+        let count = mir_types.target_count(extra, last)
         if count == 0 { return }
         self.step(p, m, u, s, block, last)
         let behind = self.store.save(self.now)
         for i in 0..count {
-            let to = form.target(extra, last, i)
+            let to = mir_types.target(extra, last, i)
             if !self.is_needed[checked to.to_usize()] { continue }
             if i > 0 { self.store.load(behind, &self.now) }
             if last.op == Op.Switch || last.op == Op.Check { self.take(m, u, block, last.a, i == 0) }
@@ -254,12 +254,12 @@ impl Prover {
                 let body = self.l.requires[checked ins.b.to_usize()]
                 if body == NONE || of.number.to_usize() >= p.checked_program.bodies.bodies[checked body.to_usize()].facts.len() { return self.note_wrong(Wrong.Goal) }
                 let fact = p.checked_program.bodies.bodies[checked body.to_usize()].facts[checked of.number.to_usize()]
-                let needed = self.about(m, u, p.checked_program.bodies.bodies[checked body.to_usize()], fact, places.arguments(ins))
+                let needed = self.about(m, u, p.checked_program.bodies.bodies[checked body.to_usize()], fact, prove_places.arguments(ins))
                 self.check_goal_of(p, goal, 0, needed)
             }
             GoalKind.Check => {}
             GoalKind.Index => {
-                places.of(m, u, ins, &self.l.places)
+                prove_places.of(m, u, ins, &self.l.places)
                 var number = 0u32
                 for k in 0..self.l.places.len() {
                     let place = self.l.places[checked k]
@@ -271,7 +271,7 @@ impl Prover {
                     }
                     number += count
                     // The left side is checked before the right side is read.
-                    if k == 0 && !has_passed && places.is_binary(ins.op) && form.kind_of(ins.b) != form.CONST {
+                    if k == 0 && !has_passed && prove_places.is_binary(ins.op) && mir_types.kind_of(ins.b) != mir_types.CONST {
                         self.passed(p, m, u, block, place)
                         has_passed = true
                     }

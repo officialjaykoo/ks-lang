@@ -11,21 +11,21 @@ use base.ids.NO_ROW
 use base.ids.RowId
 use base.names
 use base.names.Names
-use check.Bodies
-use check.BodyState
+use check.check_bodies.Bodies
+use check.check_bodies.BodyState
 use check.by_bounds
-use check.casts
+use check.check_casts
 use check.coherence.Coherence
 use check.decls.STD
-use check.early
-use check.exprs
+use check.compile_time_eval
+use check.check_exprs
 use check.formats
 use check.decls
 use check.heads.Heads
 use check.heads.Sources
 use check.heads.Spot
 use check.lane_reports
-use check.matches
+use check.check_matches
 use check.mistakes
 use check.mistakes.BodyError
 use check.mistakes.EQUAL
@@ -34,10 +34,10 @@ use check.mistakes.Wrong
 use check.raw
 use check.references
 use check.similar
-use check.types
+use check.check_types
 use check.vector_loops
-use check.columns
-use check.types.Kind
+use check.check_columns
+use check.check_types.Kind
 use parse.files
 use parse.files.File
 use parse.tree
@@ -130,9 +130,9 @@ fn is_string(h: Heads, s: Sources, ty: u32) -> bool {
 
 // Says how to get from a `String` to a `Str` and back, where one stands for the other.
 fn with_text_hint(move made: Report, e: BodyError, wanted: u32, found: u32, h: Heads, s: Sources, all: Names) -> Report {
-    let (call, hint) = if wanted == types.STR && is_string(h, s, found) {
+    let (call, hint) = if wanted == check_types.STR && is_string(h, s, found) {
         (".as_str()", "`.as_str()` is a view of a `String`; it copies nothing")
-    } else if found == types.STR && is_string(h, s, wanted) {
+    } else if found == check_types.STR && is_string(h, s, wanted) {
         (".to_string()", "`.to_string()` makes a `String` with a copy of the text")
     } else {
         return made
@@ -447,8 +447,8 @@ pub fn report(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Name
     // Not every `other` is a name.
     let (name, other) = (all.name(e.name), if e.other.to_usize() < all.len() { all.name(e.other) } else { "" })
     var (text, hint, ty, ty2) = (String.new(), String.new(), String.new(), String.new())
-    if e.ty != types.ERROR && e.kind != Wrong.TooFar && e.kind != Wrong.EmptyRange { h.push_type(e.ty, NO_ROW, s, all, &ty) }
-    if e.ty2 != types.ERROR && early.has_types(e.kind) { h.push_type(e.ty2, NO_ROW, s, all, &ty2) }
+    if e.ty != check_types.ERROR && e.kind != Wrong.TooFar && e.kind != Wrong.EmptyRange { h.push_type(e.ty, NO_ROW, s, all, &ty) }
+    if e.ty2 != check_types.ERROR && compile_time_eval.has_types(e.kind) { h.push_type(e.ty2, NO_ROW, s, all, &ty2) }
     // What a call calls may have no name.
     let called = if e.name == names.NO_NAME { "fn value" } else { name }
     var code = Code.E0006
@@ -516,23 +516,23 @@ fn names_closure(text: Str) -> bool {
 // variants to.
 fn push_missing(missing: Slice[u32], at: usize, all: Names, inout text: String, inout growing: u32) -> usize {
     let kind = missing[checked at]
-    let first = if kind == matches.ANY || kind == matches.FALSE || kind == matches.TRUE { 0u32 } else { missing[checked at + 1] }
-    if kind == matches.ANY || kind == matches.LATER {
+    let first = if kind == check_matches.ANY || kind == check_matches.FALSE || kind == check_matches.TRUE { 0u32 } else { missing[checked at + 1] }
+    if kind == check_matches.ANY || kind == check_matches.LATER {
         text.push('_')
-        if kind == matches.ANY { return at + 1 }
+        if kind == check_matches.ANY { return at + 1 }
         if growing == names.NO_NAME { growing = first }
         return at + 2
     }
-    if kind == matches.FALSE || kind == matches.TRUE {
-        text.push_str(if kind == matches.TRUE { "true" } else { "false" })
+    if kind == check_matches.FALSE || kind == check_matches.TRUE {
+        text.push_str(if kind == check_matches.TRUE { "true" } else { "false" })
         return at + 1
     }
     var (count, next) = (first, at + 2)
-    if kind == matches.STRUCT {
+    if kind == check_matches.STRUCT {
         text.push_str(all.name(first))
         count = missing[checked at + 2]
         next = at + 3 + count.to_usize()
-    } else if kind == matches.VARIANT {
+    } else if kind == check_matches.VARIANT {
         if first != names.NO_NAME { text.write_format(f"{all.name(first)}.") }
         text.push_str(all.name(missing[checked at + 2]))
         count = missing[checked at + 3]
@@ -542,7 +542,7 @@ fn push_missing(missing: Slice[u32], at: usize, all: Names, inout text: String, 
     text.push('(')
     for i in 0..count.to_usize() {
         if i > 0 { text.push_str(", ") }
-        if kind == matches.STRUCT { text.write_format(f"{all.name(missing[checked at + 3 + i])}: ") }
+        if kind == check_matches.STRUCT { text.write_format(f"{all.name(missing[checked at + 3 + i])}: ") }
         next = push_missing(missing, next, all, &text, &growing)
     }
     text.push(')')
@@ -562,7 +562,7 @@ fn place_hint(text: Str) -> Option[String] {
 // The number of the literal at a token.
 // The integer without a type that stands where a float is needed, with a `-` or without.
 fn int_for_float(file: File, part: tree.Part, id: u32, ty: u32) -> Option[tree.Node] {
-    if id == NONE || !exprs.is_float(ty) { return None }
+    if id == NONE || !check_exprs.is_float(ty) { return None }
     let node = file.tree.node(part, id)
     match node.kind {
         NodeKind.Int => if files.int_at(file, part, node.last).suffix == names.NO_NAME { Some(node) } else { None },
@@ -1162,7 +1162,7 @@ fn report_types(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Na
         Wrong.Branches => text.write_format(f"`if`/`else` branch mismatch: `{ty}` vs `{ty2}`"),
         Wrong.Mismatch => {
             text.write_format(f"{WHAT[checked e.number.to_usize()]}: expected `{ty}`, found `{ty2}`")
-            if e.range_of != types.ERROR { return Some(range_report(e, text.as_str(), span, h, s, all)) }
+            if e.range_of != check_types.ERROR { return Some(range_report(e, text.as_str(), span, h, s, all)) }
             return Some(with_text_hint(Report.new(code, text.as_str(), place_hint(text.as_str()), span), e, e.ty, e.ty2, h, s, all))
         }
         Wrong.ReturnInDefer => {
@@ -1236,7 +1236,7 @@ fn report_types(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Na
         Wrong.PartOfData => {
             code = Code.E0028
             text.write_format(f"`@derive({name})` needs `{name}` for each part, and `{ty}` does not have it")
-            if e.ty == types.STR {
+            if e.ty == check_types.STR {
                 hint.push_str("a `Str` only looks at a text that somebody else has; use `String`")
             } else {
                 hint.write_format(f"a type has it by `@derive({name})` or an `impl {name}`, and a list, map or tuple if all in it have it")
@@ -1297,7 +1297,7 @@ fn report_types(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Na
         Wrong.NoTry => {
             code = Code.E0019
             text.push_str("`?` requires `Option[T]` or `Result[T, E]`, found `")
-            text.push_str(if e.ty == types.ERROR { name } else { ty.as_str() })
+            text.push_str(if e.ty == check_types.ERROR { name } else { ty.as_str() })
             text.push('`')
             hint.push_str(ONLY_OPTIONS)
         }
@@ -1329,7 +1329,7 @@ fn report_types(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Na
             let unnamed = missing[checked at].to_usize()
             var (value, growing) = (String.new(), e.name)
             let _ = push_missing(missing, at + 1 + unnamed, all, &value, &growing)
-            if e.ty == types.BOOL {
+            if e.ty == check_types.BOOL {
                 text.push_str("non-exhaustive `match` on `bool`")
             } else if e.other != names.NO_NAME {
                 text.write_format(f"non-exhaustive `match` on `{ty}`: missing ")
@@ -1352,7 +1352,7 @@ fn report_types(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Na
         Wrong.NoCast => {
             code = Code.E0022
             text.write_format(f"cannot call `.{name}()` on `{ty}`")
-            hint.push_str(if e.ty == types.BOOL { "write `if b { 1 } else { 0 }`" } else { NEEDS_NUMBER })
+            hint.push_str(if e.ty == check_types.BOOL { "write `if b { 1 } else { 0 }`" } else { NEEDS_NUMBER })
         }
         Wrong.CastToChar => {
             code = Code.E0022
@@ -1361,7 +1361,7 @@ fn report_types(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Na
         }
         Wrong.LossyCast => {
             text.write_format(f"`.{name}()` on `{ty}` can change the value: not every `{ty}` fits in `{ty2}`")
-            casts.push_hint(e.number, ty2.as_str(), &hint)
+            check_casts.push_hint(e.number, ty2.as_str(), &hint)
         }
         Wrong.NeedsValues => text.write_format(f"enum variant `{other}.{name}` requires field arguments"),
         Wrong.CannotMake => {
@@ -1595,14 +1595,14 @@ fn report_values(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: N
         }
         Wrong.OpTypes => {
             text.write_format(f"binary operator `{OPERATORS[checked e.number.to_usize()]}` type mismatch: `{ty}` vs `{ty2}`")
-            let other = if e.ty == types.STR { e.ty2 } else if e.ty2 == types.STR { e.ty } else { NONE }
+            let other = if e.ty == check_types.STR { e.ty2 } else if e.ty2 == check_types.STR { e.ty } else { NONE }
             if other != NONE && is_string(h, s, other) {
                 // The `String` becomes a `Str`, which copies nothing.
-                return Some(with_text_hint(Report.new(code, text.as_str(), None, span), e, types.STR, other, h, s, all))
+                return Some(with_text_hint(Report.new(code, text.as_str(), None, span), e, check_types.STR, other, h, s, all))
             }
             match int_for_float(s.file(at.which), at.part, e.node, e.ty2) {
                 Some(number) => {
-                    let suffix = if e.ty2 == types.F64 { ".0" } else { ".0f32" }
+                    let suffix = if e.ty2 == check_types.F64 { ".0" } else { ".0f32" }
                     text.push_str(": a number without a point is an integer")
                     let end = s.file(at.which).span(at.part, number.first, number.last, all).end
                     let made = Report.hinted(code, text.as_str(), f"write `{literal(s.file(at.which), at.part, number.last)}{suffix}`".to_string().as_str(), span)
@@ -1789,7 +1789,7 @@ fn report_values(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: N
             hint.push_str(row.2)
         }
         Wrong.Columns => {
-            let row = columns.TEXTS[checked e.number.to_usize()]
+            let row = check_columns.TEXTS[checked e.number.to_usize()]
             code = row.0
             push_filled(row.1, name, ty.as_str(), ty2.as_str(), e.other, &text)
             if row.2.is_empty() {
@@ -2139,7 +2139,7 @@ fn report_moves(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Na
             if e.other == mistakes.OF_PLACE { text.push_str("cannot move out of borrowed place") }
             text.write_format(f": `{ty}` is not `Copy`")
             hint.push_str("use it in place, ")
-            if e.ty2 == types.ERROR { hint.write_format(f"implement `Clone` for `{ty}` and ") }
+            if e.ty2 == check_types.ERROR { hint.write_format(f"implement `Clone` for `{ty}` and ") }
             hint.push_str("copy it with `.clone()`")
             if e.other == mistakes.OF_LIST { hint.push_str(", or take it out of the list with `.swap_remove(i)`, `.remove(i)` or `.pop()`") }
             return Some(moved_report(e, text.as_str(), hint.as_str(), h, s, all, span))
@@ -2248,7 +2248,7 @@ fn report_moves(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Na
         Wrong.Reference => {
             let row = references.TEXTS[checked e.number.to_usize()]
             code = row.0
-            let other = if e.number == references.CASE_COUNT || e.ty2 != types.ERROR { ty2.as_str() } else { all.name(e.other) }
+            let other = if e.number == references.CASE_COUNT || e.ty2 != check_types.ERROR { ty2.as_str() } else { all.name(e.other) }
             push_filled(row.1, name, ty.as_str(), other, e.other, &text)
             if e.number == references.CASE_COUNT { text.write_format(f"{e.node}") }
             if e.number == references.HEADS {

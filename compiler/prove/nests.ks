@@ -7,16 +7,16 @@
 // the fact that `learn_largest` adds. The search and the check of proofs both read it off the instructions of the nest that they look at, so a
 // copy that is not what it should be proves nothing.
 
-use check.types
-use mir.form
-use mir.form.Lists
-use mir.form.Op
-use mir.form.Unit
-use mir.program.Program
+use check.check_types
+use mir.mir_types
+use mir.mir_types.Lists
+use mir.mir_types.Op
+use mir.mir_types.Unit
+use mir.lower_program.Program
 use mir.summaries.Summaries
 use parse.tree.NONE
 use prove.locals
-use prove.places
+use prove.prove_places
 use prove.proofs.Why
 use prove.prover.Prover
 use prove.state.Change
@@ -59,7 +59,7 @@ pub type Counter {
 @derive(Copy)
 pub type Nest {
     pub entry: u32,
-    pub largest: form.Range,
+    pub largest: mir_types.Range,
 }
 
 pub type Nests {
@@ -178,9 +178,9 @@ impl Prover {
         if block.around != NONE && self.n.blocks[checked block.around.to_usize()] && !self.n.loops.iter().any(fn(of) => of.header == block.around) { return }
         if block.end != block.first + 2 { return }
         let (test, last) = (m.instruction(u, block.first), m.instruction(u, block.first + 1))
-        if test.op != Op.Less || last.op != Op.Switch || form.number_of(last.a) != test.a || !self.o.is_in(m, u, last.b, header) || self.o.is_in(m, u, last.c, header) { return }
-        let local = places.whole(m, u, test.b)
-        if local == NONE || self.l.types[checked local.to_usize()] != types.USIZE || self.l.has(local, locals.IS_SHARED) || m.local(u, local).flags & form.IS_LENT != 0 { return }
+        if test.op != Op.Less || last.op != Op.Switch || mir_types.number_of(last.a) != test.a || !self.o.is_in(m, u, last.b, header) || self.o.is_in(m, u, last.c, header) { return }
+        let local = prove_places.whole(m, u, test.b)
+        if local == NONE || self.l.types[checked local.to_usize()] != check_types.USIZE || self.l.has(local, locals.IS_SHARED) || m.local(u, local).flags & mir_types.IS_LENT != 0 { return }
         var step = NONE
         for i in 0..self.n.sets.len() {
             let (of, at) = self.n.sets[i]
@@ -190,21 +190,21 @@ impl Prover {
         }
         if step == NONE { return }
         let (sum, end) = (m.instruction(u, step), m.instruction(u, step + 1))
-        if sum.op != Op.Add || places.whole(m, u, sum.b) != local || !self.is_one(sum.c) || end.op != Op.Goto || end.a != header { return }
+        if sum.op != Op.Add || prove_places.whole(m, u, sum.b) != local || !self.is_one(sum.c) || end.op != Op.Goto || end.a != header { return }
         let most = self.operand_expr(m, u, test.c, block.first, 0)
         if most != NONE { self.n.loops.push(Counter(local: local, most: most, end: test.c, header: header, body: last.b)) }
     }
 
     fn is_one(self, operand: u32) -> bool {
-        let number = form.number_of(operand).to_usize()
-        form.kind_of(operand) == form.CONST && self.l.kinds[checked number] == locals.IS_NUMBER && self.l.numbers[checked number] == 1
+        let number = mir_types.number_of(operand).to_usize()
+        mir_types.kind_of(operand) == mir_types.CONST && self.l.kinds[checked number] == locals.IS_NUMBER && self.l.numbers[checked number] == 1
     }
 
     // The value that a local has in front of the instruction, from the variables of the loops and what does not change in the nest, or `NONE`.
     // The one instruction that sets a local is in front of all that read it, in the loops whose variables it reads, so it runs again in each
     // round of these.
     pub fn index_expr(inout self, m: Lists, u: Unit, local: u32, at: u32, depth: usize) -> u32 {
-        if depth > MAX_DEPTH || self.l.types[checked local.to_usize()] != types.USIZE || self.l.has(local, locals.IS_SHARED) || m.local(u, local).flags & form.IS_LENT != 0 { return NONE }
+        if depth > MAX_DEPTH || self.l.types[checked local.to_usize()] != check_types.USIZE || self.l.has(local, locals.IS_SHARED) || m.local(u, local).flags & mir_types.IS_LENT != 0 { return NONE }
         if self.l.has(local, locals.IS_CONSTANT) { return self.n.expr(Kind.Number, self.l.constants[checked local.to_usize()].wrapping_to_u64(), 0) }
         let block = block_of(m, u, at)
         for i in 0..self.n.loops.len() { if self.n.loops[checked i].local == local && self.n.dominates(self.n.loops[checked i].body, block) { return self.n.expr(Kind.Counter, local.to_u64(), 0) } }
@@ -214,7 +214,7 @@ impl Prover {
         let of = block_of(m, u, write)
         if !(if of == block { write < at } else { self.n.dominates(of, block) }) { return NONE }
         let ins = m.instruction(u, write)
-        if places.whole(m, u, form.COPY | ins.a) != local { return NONE }
+        if prove_places.whole(m, u, mir_types.COPY | ins.a) != local { return NONE }
         if ins.op == Op.Use { return self.operand_expr(m, u, ins.b, write, depth + 1) }
         if ins.op != Op.Add && ins.op != Op.Mul { return NONE }
         let left = self.operand_expr(m, u, ins.b, write, depth + 1)
@@ -224,11 +224,11 @@ impl Prover {
     }
 
     pub fn operand_expr(inout self, m: Lists, u: Unit, operand: u32, at: u32, depth: usize) -> u32 {
-        if form.kind_of(operand) == form.CONST {
-            let number = form.number_of(operand).to_usize()
+        if mir_types.kind_of(operand) == mir_types.CONST {
+            let number = mir_types.number_of(operand).to_usize()
             return if self.l.kinds[checked number] == locals.IS_NUMBER && self.l.numbers[checked number] >= 0 { self.n.expr(Kind.Number, self.l.numbers[checked number].wrapping_to_u64(), 0) } else { NONE }
         }
-        let local = places.whole(m, u, operand)
+        let local = prove_places.whole(m, u, operand)
         if local == NONE { NONE } else { self.index_expr(m, u, local, at, depth) }
     }
 

@@ -21,13 +21,13 @@ use check.heads.Sources
 use check.hir.Body
 use check.hir.Op
 use check.hir.is_assign
-use check.program
+use check.check_program
 use check.decls.STD
 use check.hidden
-use check.types
-use check.types.Kind
-use finish.middle.Middle
-use mir.program.Program
+use check.check_types
+use check.check_types.Kind
+use finish.compile_pipeline.Middle
+use mir.lower_program.Program
 use parse.files.File
 use parse.loader
 use parse.std_files
@@ -266,7 +266,7 @@ impl Maker {
 
     fn written(self, f: Function, ty: u32) -> Option[String] {
         let kind = self.h.pool.item(ty).kind
-        if ty == types.UNIT || ty == types.NEVER || kind == Kind.LetPlace || kind == Kind.InoutPlace || kind == Kind.Lent || !self.h.can_write_type(self.s, ty, f.row) { return None }
+        if ty == check_types.UNIT || ty == check_types.NEVER || kind == Kind.LetPlace || kind == Kind.InoutPlace || kind == Kind.Lent || !self.h.can_write_type(self.s, ty, f.row) { return None }
         var text = String.new()
         self.h.push_type(ty, f.row, self.s, self.all, &text)
         // `Option[let T]` cannot be written, nor the type of a closure or function.
@@ -564,7 +564,7 @@ impl Maker {
             var ty = NONE
             for fact in f.facts { if fact.op == Op.Block && fact.first == of.first && fact.last == of.last { ty = fact.ty } }
             if ty == NONE { return }
-            if ty == types.UNIT { String.new() } else {
+            if ty == check_types.UNIT { String.new() } else {
                 match self.written(f, ty) {
                     Some(ty) => f" -> {ty}".to_string(),
                     None => return,
@@ -622,7 +622,7 @@ fn check(io: BlockingIo, path: Str, changed: Map[String, String], move std: List
     var error = String.new()
     for of in s.program.errors { if error.is_empty() { error = f"{of.report.code} loader: {of.report.message}".to_string() } }
     if !error.is_empty() { return Outcome(error: error, checked: None, s: s) }
-    var checked_program = program.check_program(s, all)
+    var checked_program = check_program.check_program(s, all)
     hidden.add(&checked_program.heads, &checked_program.bodies, s)
     var p = Program.of(move checked_program, s)
     var middle = Middle.new()

@@ -19,18 +19,18 @@
 use base.ids.RowId
 use base.names
 use check.decls
-use check.exprs
-use check.types
-use check.types.Kind
-use mir.form
-use mir.form.Lists
-use mir.form.Unit
-use mir.program.Program
-use mir.share
-use mir.form.Step
+use check.check_exprs
+use check.check_types
+use check.check_types.Kind
+use mir.mir_types
+use mir.mir_types.Lists
+use mir.mir_types.Unit
+use mir.lower_program.Program
+use mir.share_units
+use mir.mir_types.Step
 use parse.tree.NONE
 use prove.arithmetic
-use prove.calls
+use prove.prove_calls
 use prove.conditions
 use prove.check_proofs
 use prove.check_proofs.Learned
@@ -39,8 +39,8 @@ use prove.entry
 use prove.entry.Passed
 use prove.locals
 use prove.locals.Locals
-use prove.loops
-use prove.loops.Loops
+use prove.prove_loops
+use prove.prove_loops.Loops
 use prove.nests
 use prove.nests.Nests
 use prove.products
@@ -259,7 +259,7 @@ impl Prover {
         if !self.l.has(local, locals.IS_USED) || self.l.has(local, locals.IS_SHARED) { return NONE }
         let ty = self.l.types[checked local.to_usize()]
         if !locals.has_range(ty) { return NONE }
-        self.t.term(if exprs.is_signed(ty) { terms.SIGNED } else { terms.VALUE }, local, 0)
+        self.t.term(if check_exprs.is_signed(ty) { terms.SIGNED } else { terms.VALUE }, local, 0)
     }
 
     // That of a length, if nothing can change it unseen.
@@ -293,8 +293,8 @@ impl Prover {
 
     // The number that an operand is.
     pub fn number(inout self, m: Lists, u: Unit, operand: u32) -> Option[Number] {
-        let at = form.number_of(operand)
-        if form.kind_of(operand) == form.CONST { return if self.l.kinds[checked at.to_usize()] == locals.IS_NUMBER { Some(terms.plain(self.l.numbers[checked at.to_usize()])) } else { None } }
+        let at = mir_types.number_of(operand)
+        if mir_types.kind_of(operand) == mir_types.CONST { return if self.l.kinds[checked at.to_usize()] == locals.IS_NUMBER { Some(terms.plain(self.l.numbers[checked at.to_usize()])) } else { None } }
         let term = self.place_term(m, u, at)
         if term == NONE { return None }
         if self.t.is_value(term) && self.l.has(self.t.local(term), locals.IS_CONSTANT) { return Some(terms.plain(self.l.constants[checked self.t.local(term).to_usize()])) }
@@ -309,7 +309,7 @@ impl Prover {
         var way = self.l.ways[checked place.path.to_usize()].whole
         if way == NONE { return None }
         var term = NONE
-        if ty == types.STR || locals.has_len(p, ty) {
+        if ty == check_types.STR || locals.has_len(p, ty) {
             term = self.len_term(place.local, way)
         } else if p.kind(ty) == Kind.Declared {
             let of = p.checked_program.heads.pool.item(ty).row()
@@ -335,7 +335,7 @@ impl Prover {
     }
 
     pub fn operand_len(inout self, p: Program, m: Lists, u: Unit, operand: u32) -> Option[Number] {
-        if form.kind_of(operand) != form.CONST { return self.place_len(p, m, u, form.number_of(operand)) }
+        if mir_types.kind_of(operand) != mir_types.CONST { return self.place_len(p, m, u, mir_types.number_of(operand)) }
         self.text_len(operand)
     }
 
@@ -369,7 +369,7 @@ impl Prover {
         let of = m.path(u, path)
         if of.step == Step.Start { return }
         self.add_indices(p, m, u, local, of.before)
-        if !form.is_index(of.step) { return }
+        if !mir_types.is_index(of.step) { return }
         var made = Index(step: of.step, local: of.number, is_followed: false, fact: Fact(sum: terms.NOTHING, max: 0))
         if !self.l.has(of.number, locals.IS_SHARED) {
             let ty = locals.type_behind(p, m, u, of.before, self.l.types[checked local.to_usize()])
@@ -567,27 +567,27 @@ fn ends(t: Terms, sum: u32) -> (u32, u32) {
 fn type_in(p: Program, t: Terms, way: u32, ty: u32) -> u32 {
     if way == 0 { return ty }
     let before = type_in(p, t, t.without_last(way), ty)
-    if before == types.ERROR { return before }
-    share.part(p, before, Step.Field, NONE, t.last(way)).unwrap_or(types.ERROR)
+    if before == check_types.ERROR { return before }
+    share_units.part(p, before, Step.Field, NONE, t.last(way)).unwrap_or(check_types.ERROR)
 }
 
 // How many elements a list or text of the type can have.
 fn longest(p: Program, ty: u32) -> i128 {
     let half = 9223372036854775807i128
-    if ty == types.STR { return half }
-    if ty == types.ERROR || !locals.has_len(p, ty) { return 18446744073709551615i128 }
-    let of = share.part(p, ty, Step.Index, NONE, 0).unwrap()
-    if of == types.BOOL { return half }
-    if of == types.CHAR || of == types.F32 { return half / 4 }
-    if of == types.F64 { return half / 8 }
-    if exprs.is_int(of) { return if exprs.int_width(of) == 128 || of == types.ISIZE { half } else { half / checked (exprs.int_width(of) / 8).to_i128() } }
+    if ty == check_types.STR { return half }
+    if ty == check_types.ERROR || !locals.has_len(p, ty) { return 18446744073709551615i128 }
+    let of = share_units.part(p, ty, Step.Index, NONE, 0).unwrap()
+    if of == check_types.BOOL { return half }
+    if of == check_types.CHAR || of == check_types.F32 { return half / 4 }
+    if of == check_types.F64 { return half / 8 }
+    if check_exprs.is_int(of) { return if check_exprs.int_width(of) == 128 || of == check_types.ISIZE { half } else { half / checked (check_exprs.int_width(of) / 8).to_i128() } }
     // It may have no size.
     if has_size(p, of) { half } else { 18446744073709551615i128 }
 }
 
 // Whether a value of the type surely takes memory.
 fn has_size(p: Program, ty: u32) -> bool {
-    if locals.is_plain(ty) || ty == types.STR { return true }
+    if locals.is_plain(ty) || ty == check_types.STR { return true }
     let kind = p.kind(ty)
     if kind == Kind.Slice || kind == Kind.SliceMut || kind == Kind.Ptr { return true }
     kind == Kind.Declared && p.known.variants_of(ty).is_empty() && p.known.fields(ty).iter().any(fn(field) => has_size(p, field))

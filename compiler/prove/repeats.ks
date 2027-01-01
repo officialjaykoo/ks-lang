@@ -1,16 +1,16 @@
 // Expressions that the program writes more than once, as `if i + 1 < xs.len() { xs[i + 1] }` does. Each time it is computed into another
 // temporary value. As long as nothing in it changed, they are the same number, whether or not it wrapped.
 
-use check.exprs
-use mir.form
-use mir.form.Lists
-use mir.form.Numbers
-use mir.form.Op
-use mir.form.Unit
+use check.check_exprs
+use mir.mir_types
+use mir.mir_types.Lists
+use mir.mir_types.Numbers
+use mir.mir_types.Op
+use mir.mir_types.Unit
 use parse.tree.NONE
 use prove.locals
 use prove.locals.IS_USED
-use prove.places
+use prove.prove_places
 use prove.proofs.Why
 use prove.prover.Prover
 use prove.state.Same
@@ -111,7 +111,7 @@ impl Prover {
             self.r.group.push(NONE)
         }
         for i in 0..u.ins.count {
-            let to = places.result(m.instruction(u, i))
+            let to = prove_places.result(m.instruction(u, i))
             if to == NONE { continue }
             let place = m.place(u, to)
             let at = place.local.to_usize()
@@ -130,9 +130,9 @@ impl Prover {
             self.r.todo.clear()
             for i in 0..u.ins.count {
                 let ins = m.instruction(u, i)
-                if !places.is_comparison(ins.op) { continue }
+                if !prove_places.is_comparison(ins.op) { continue }
                 for operand in [ins.b, ins.c][..] {
-                    let local = places.whole(m, u, operand)
+                    let local = prove_places.whole(m, u, operand)
                     if local != NONE && self.r.group[checked local.to_usize()] != NONE { self.r.todo.push(self.r.group[checked local.to_usize()]) }
                 }
             }
@@ -159,11 +159,11 @@ impl Prover {
 
     // The value of a number in the program, or of a local that always has it.
     fn literal(self, m: Lists, u: Unit, operand: u32) -> Option[i128] {
-        if form.kind_of(operand) == form.CONST {
-            let at = form.number_of(operand).to_usize()
+        if mir_types.kind_of(operand) == mir_types.CONST {
+            let at = mir_types.number_of(operand).to_usize()
             return if self.l.kinds[checked at] == locals.IS_NUMBER { Some(self.l.numbers[checked at]) } else { None }
         }
-        let local = places.whole(m, u, operand)
+        let local = prove_places.whole(m, u, operand)
         if local != NONE && self.l.has(local, locals.IS_CONSTANT) { Some(self.l.constants[checked local.to_usize()]) } else { None }
     }
 
@@ -172,7 +172,7 @@ impl Prover {
             Some(value) => return self.r.value(value),
             None => {}
         }
-        let local = places.whole(m, u, operand)
+        let local = prove_places.whole(m, u, operand)
         if local == NONE { NONE } else { self.look_of(m, u, local, depth + 1) }
     }
 
@@ -194,9 +194,9 @@ impl Prover {
             let ins = m.instruction(u, from)
             if is_arithmetic(ins.op) { found = self.operation(m, u, local, ins.op, ins.b, ins.c, depth) }
             if ins.op == Op.Use { found = self.look_at_operand(m, u, ins.b, depth) }
-            if places.is_cast(ins.op) {
-                let at = form.number_of(ins.b)
-                if exprs.is_int(m.ty(u, if form.kind_of(ins.b) == form.CONST { m.constant(u, at).ty } else { m.place(u, at).ty })) { found = self.operation(m, u, local, Op.Use, ins.b, NONE, depth) }
+            if prove_places.is_cast(ins.op) {
+                let at = mir_types.number_of(ins.b)
+                if check_exprs.is_int(m.ty(u, if mir_types.kind_of(ins.b) == mir_types.CONST { m.constant(u, at).ty } else { m.place(u, at).ty })) { found = self.operation(m, u, local, Op.Use, ins.b, NONE, depth) }
             }
             if ins.op == Op.Len {
                 let of = m.place(u, ins.b)
@@ -207,7 +207,7 @@ impl Prover {
                 }
             }
             if ins.op == Op.Call || ins.op == Op.CallBuiltin {
-                let all = m.list(u, places.arguments(ins))
+                let all = m.list(u, prove_places.arguments(ins))
                 let op = if ins.op == Op.Call && all.len() == 2 { self.l.promises[checked ins.b.to_usize()].op } else { Op.Use }
                 if op != Op.Use { found = self.operation(m, u, local, op, all[checked 0], all[checked 1], depth) } else {
                     let (len, is_empty) = self.measured(m, u, ins)

@@ -9,7 +9,7 @@ use base.ids.NO_ROW
 use base.ids.RowId
 use base.names
 use check.abilities.Answer
-use check.Checker
+use check.check_bodies.Checker
 use check.decls.STD
 use check.heads
 use check.heads.Fail
@@ -22,10 +22,10 @@ use check.hir.Op
 use check.hir.Term
 use check.lookup
 use check.lookup.Method
-use check.loops
+use check.check_loops
 use check.methods.method_item
-use check.types
-use check.types.Kind
+use check.check_types
+use check.check_types.Kind
 use parse.tree
 use parse.tree.NodeKind
 use parse.tree.NONE
@@ -97,7 +97,7 @@ fn copies_bits(inout h: Heads, s: Sources, ty: u32) -> Result[bool, Fail] {
 
 impl Checker {
     fn column_body(inout self, inout h: Heads, s: Sources, l: Columns, name: u32) -> Result[(), Fail] {
-        self.body.result = types.UNIT
+        self.body.result = check_types.UNIT
         // Which of the parameters are an index of an element.
         var indices = 0u32
         if name != names.NEW && name != names.WITH_CAPACITY {
@@ -105,11 +105,11 @@ impl Checker {
             let _ = self.add_local(names.NO_NAME, l.list, if changes { hir.IS_INOUT | hir.IS_VAR } else { 0 })
         }
         if name == names.WITH_CAPACITY || name == names.RESERVE || name == names.SET_METHOD || name == names.SWAP || name == names.TRUNCATE {
-            let _ = self.add_local(names.NO_NAME, types.USIZE, 0)
+            let _ = self.add_local(names.NO_NAME, check_types.USIZE, 0)
             if name == names.SET_METHOD { indices = 1 }
         }
         if name == names.SWAP {
-            let _ = self.add_local(names.NO_NAME, types.USIZE, 0)
+            let _ = self.add_local(names.NO_NAME, check_types.USIZE, 0)
             indices = 2
         }
         if name == names.PUSH || name == names.SET_METHOD { let _ = self.add_local(names.NO_NAME, l.of, hir.IS_MOVE) }
@@ -121,10 +121,10 @@ impl Checker {
             self.body.result = l.list
             tail = if name == names.NEW { self.empty_columns(&h, l) } else if name == names.WITH_CAPACITY { self.new_columns(&h, l) } else { self.copied_columns(&h, s, l)? }
         } else if name == names.LEN || name == names.CAPACITY {
-            self.body.result = types.USIZE
+            self.body.result = check_types.USIZE
             tail = if name == names.LEN { self.count_of(l, SELF) } else { self.room_of(l) }
         } else if name == names.IS_EMPTY {
-            self.body.result = types.BOOL
+            self.body.result = check_types.BOOL
             tail = self.is_empty(&h, l)
         } else if name == names.POP {
             tail = self.popped(&h, l)
@@ -174,20 +174,20 @@ impl Checker {
     }
 
     fn count_of(inout self, l: Columns, local: u32) -> u32 {
-        self.field_at(local, l.fields.len(), types.USIZE)
+        self.field_at(local, l.fields.len(), check_types.USIZE)
     }
 
     fn room_of(inout self, l: Columns) -> u32 {
-        self.field_at(SELF, l.fields.len() + 1, types.USIZE)
+        self.field_at(SELF, l.fields.len() + 1, check_types.USIZE)
     }
 
     fn size(inout self, inout h: Heads, value: u64) -> u32 {
-        let id = h.pool.int(types.USIZE, value.to_u128())
-        self.add(Op.Value, id, 0, types.USIZE, NOWHERE)
+        let id = h.pool.int(check_types.USIZE, value.to_u128())
+        self.add(Op.Value, id, 0, check_types.USIZE, NOWHERE)
     }
 
     fn tested(inout self, op: Op, left: u32, right: u32) -> u32 {
-        self.add(op, left, right, types.BOOL, NOWHERE)
+        self.add(op, left, right, check_types.BOOL, NOWHERE)
     }
 
     fn is_empty(inout self, inout h: Heads, l: Columns) -> u32 {
@@ -218,7 +218,7 @@ impl Checker {
         self.waiting.push(self.column(l, list, number))
         self.waiting.push(self.value_of(index))
         self.waiting.push(value)
-        let made = self.raw(&h, names.PTR_WRITE, l.fields[checked number].0, base, types.UNIT)
+        let made = self.raw(&h, names.PTR_WRITE, l.fields[checked number].0, base, check_types.UNIT)
         self.waiting.push(made)
     }
 
@@ -254,7 +254,7 @@ impl Checker {
     fn forget(inout self, inout h: Heads, local: u32) {
         let base = self.waiting.len()
         self.waiting.push(self.value_of(local))
-        let made = self.raw(&h, names.MEM_FORGET, self.body.locals[checked local.to_usize()].ty, base, types.UNIT)
+        let made = self.raw(&h, names.MEM_FORGET, self.body.locals[checked local.to_usize()].ty, base, check_types.UNIT)
         self.waiting.push(made)
     }
 
@@ -267,7 +267,7 @@ impl Checker {
         }
         for i in 0..l.fields.len() {
             if h.needs_drop(s, l.fields[i].0) != Answer.Yes { continue }
-            let made = self.raw_at(&h, names.PTR_DROP_IN_PLACE, l, i, index, types.UNIT)
+            let made = self.raw_at(&h, names.PTR_DROP_IN_PLACE, l, i, index, check_types.UNIT)
             self.waiting.push(made)
         }
     }
@@ -278,48 +278,48 @@ impl Checker {
         let place = self.value_of(list)
         self.waiting.push(self.add(Op.Inout, place, 0, l.list, NOWHERE))
         self.waiting.push(arg)
-        let made = self.call_with(&h, l, name, base, types.UNIT)
+        let made = self.call_with(&h, l, name, base, check_types.UNIT)
         self.waiting.push(made)
     }
 
     fn call_with(inout self, inout h: Heads, l: Columns, name: u32, base: usize, ty: u32) -> u32 {
-        let callee = self.method_with(&h, loops.std_method(h, h.decls.std_item(names.LIST).n, name), l.of)
+        let callee = self.method_with(&h, check_loops.std_method(h, h.decls.std_item(names.LIST).n, name), l.of)
         let start = self.end_list(base)
         self.add(Op.Call, callee, start, ty, NOWHERE)
     }
 
     fn assigned(inout self, op: Op, place: u32, value: u32) {
-        self.waiting.push(self.add(op, place, value, types.UNIT, NOWHERE))
+        self.waiting.push(self.add(op, place, value, check_types.UNIT, NOWHERE))
     }
 
     fn kept(inout self, ty: u32, flags: u32, value: u32) -> u32 {
         let local = self.add_local(names.NO_NAME, ty, flags)
-        self.waiting.push(self.add(Op.Let, local, value, types.UNIT, NOWHERE))
+        self.waiting.push(self.add(Op.Let, local, value, check_types.UNIT, NOWHERE))
         local
     }
 
     // `if condition { .. }` with the statements that wait from `base` on.
     fn end_if(inout self, condition: u32, base: usize) {
-        let block = self.end_block(base, NONE, types.UNIT, NOWHERE)
+        let block = self.end_block(base, NONE, check_types.UNIT, NOWHERE)
         let start = self.push_extra(block)
         self.body.extra.push(NONE)
-        self.waiting.push(self.add(Op.If, condition, start, types.UNIT, NOWHERE))
+        self.waiting.push(self.add(Op.If, condition, start, check_types.UNIT, NOWHERE))
     }
 
     // `if condition { return value }`
     fn returns_if(inout self, condition: u32, value: u32) {
         let base = self.waiting.len()
-        self.waiting.push(self.add(Op.Return, value, 0, types.NEVER, NOWHERE))
+        self.waiting.push(self.add(Op.Return, value, 0, check_types.NEVER, NOWHERE))
         self.end_if(condition, base)
     }
 
     // `for index in start..self.len { .. }` with the statements that wait from `base` on. The local is made before them.
     fn end_for(inout self, local: u32, start: u32, end: u32, base: usize) {
-        let block = self.end_block(base, NONE, types.UNIT, NOWHERE)
+        let block = self.end_block(base, NONE, check_types.UNIT, NOWHERE)
         let at = self.push_extra(local)
         self.body.extra.push(start)
         self.body.extra.push(end)
-        self.waiting.push(self.add(Op.For, block, at, types.UNIT, NOWHERE))
+        self.waiting.push(self.add(Op.For, block, at, check_types.UNIT, NOWHERE))
     }
 
     // The methods.
@@ -358,12 +358,12 @@ impl Checker {
 
     fn grow(inout self, inout h: Heads, l: Columns) {
         let (count, more) = (self.count_of(l, SELF), self.value_of(1))
-        let needed = self.kept(types.USIZE, 0, self.add(Op.Add, count, more, types.USIZE, NOWHERE))
+        let needed = self.kept(check_types.USIZE, 0, self.add(Op.Add, count, more, check_types.USIZE, NOWHERE))
         let (least, room) = (self.value_of(needed), self.room_of(l))
         let fits = self.tested(Op.LessEq, least, room)
         self.returns_if(fits, NONE)
         let (room, two) = (self.room_of(l), self.size(&h, 2))
-        let new = self.kept(types.USIZE, hir.IS_VAR, self.add(Op.Mul, room, two, types.USIZE, NOWHERE))
+        let new = self.kept(check_types.USIZE, hir.IS_VAR, self.add(Op.Mul, room, two, check_types.USIZE, NOWHERE))
         for is_first in [true, false][..] {
             let (now, least) = (self.value_of(new), if is_first { self.size(&h, 4) } else { self.value_of(needed) })
             let is_less = self.tested(Op.Less, now, least)
@@ -388,12 +388,12 @@ impl Checker {
                 let made = self.raw(&h, if is_first { names.PTR_ALLOC } else { names.PTR_REALLOC }, l.fields[i].0, args, l.fields[i].1)
                 self.assigned(Op.Assign, to, made)
             }
-            let block = self.end_block(base, NONE, types.UNIT, NOWHERE)
+            let block = self.end_block(base, NONE, check_types.UNIT, NOWHERE)
             blocks.push(block)
         }
         let start = self.push_extra(blocks[checked 0])
         self.body.extra.push(blocks[checked 1])
-        self.waiting.push(self.add(Op.If, has_none, start, types.UNIT, NOWHERE))
+        self.waiting.push(self.add(Op.If, has_none, start, check_types.UNIT, NOWHERE))
         let (to, value) = (self.room_of(l), self.value_of(new))
         self.assigned(Op.Assign, to, value)
     }
@@ -410,7 +410,7 @@ impl Checker {
             self.waiting.push(self.column(l, SELF, i))
             self.waiting.push(self.count_of(l, SELF))
             self.waiting.push(self.field_at(1, i, l.fields[i].0))
-            let made = self.raw(&h, names.PTR_WRITE, l.fields[i].0, args, types.UNIT)
+            let made = self.raw(&h, names.PTR_WRITE, l.fields[i].0, args, check_types.UNIT)
             self.waiting.push(made)
         }
         self.forget_empty(&h, l, 1)
@@ -449,7 +449,7 @@ impl Checker {
                 self.waiting.push(self.column(l, SELF, i))
                 self.waiting.push(self.value_of(index))
                 self.waiting.push(self.value_of(local))
-                let made = self.raw(&h, names.PTR_WRITE, ty, base, types.UNIT)
+                let made = self.raw(&h, names.PTR_WRITE, ty, base, check_types.UNIT)
                 self.waiting.push(made)
             }
         }
@@ -459,7 +459,7 @@ impl Checker {
     fn drop_from(inout self, inout h: Heads, s: Sources, l: Columns, start: u32) {
         if !l.owns { return }
         let end = self.count_of(l, SELF)
-        let index = self.add_local(names.NO_NAME, types.USIZE, 0)
+        let index = self.add_local(names.NO_NAME, check_types.USIZE, 0)
         let base = self.waiting.len()
         self.drop_element(&h, s, l, index)
         self.end_for(index, start, end, base)
@@ -485,7 +485,7 @@ impl Checker {
             let args = self.waiting.len()
             self.waiting.push(self.column(l, SELF, i))
             self.waiting.push(self.room_of(l))
-            let made = self.raw(&h, names.PTR_DEALLOC, l.fields[i].0, args, types.UNIT)
+            let made = self.raw(&h, names.PTR_DEALLOC, l.fields[i].0, args, check_types.UNIT)
             self.waiting.push(made)
         }
         self.end_if(has_some, base)
@@ -501,7 +501,7 @@ impl Checker {
         let base = self.waiting.len()
         if has_written_copy(h, l.of) {
             let (start, end) = (self.size(&h, 0), self.count_of(l, SELF))
-            let index = self.add_local(names.NO_NAME, types.USIZE, 0)
+            let index = self.add_local(names.NO_NAME, check_types.USIZE, 0)
             let inner = self.waiting.len()
             // Only a view of the bits in the list.
             let whole = self.kept(l.of, 0, self.read_element(&h, l, index))
@@ -518,13 +518,13 @@ impl Checker {
                     self.waiting.push(self.column(l, SELF, i))
                     self.waiting.push(self.column(l, to, i))
                     self.waiting.push(self.count_of(l, SELF))
-                    let made = self.raw(&h, names.PTR_COPY_NONOVERLAPPING, ty, args, types.UNIT)
+                    let made = self.raw(&h, names.PTR_COPY_NONOVERLAPPING, ty, args, check_types.UNIT)
                     self.waiting.push(made)
                     continue
                 }
                 let (start, end) = (self.size(&h, 0), self.count_of(l, SELF))
                 // One for all loops.
-                if index == NONE { index = self.add_local(names.NO_NAME, types.USIZE, 0) }
+                if index == NONE { index = self.add_local(names.NO_NAME, check_types.USIZE, 0) }
                 let inner = self.waiting.len()
                 let one = self.kept(ty, 0, self.raw_at(&h, names.PTR_READ_AT, l, i, index, ty))
                 let args = self.waiting.len()
@@ -532,7 +532,7 @@ impl Checker {
                 self.waiting.push(self.value_of(index))
                 let copied = self.copy_of_local(&h, s, one)?
                 self.waiting.push(copied)
-                let made = self.raw(&h, names.PTR_WRITE, ty, args, types.UNIT)
+                let made = self.raw(&h, names.PTR_WRITE, ty, args, check_types.UNIT)
                 self.waiting.push(made)
                 if h.needs_drop(s, ty) == Answer.Yes { self.forget(&h, one) }
                 self.end_for(index, start, end, inner)

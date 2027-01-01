@@ -4,9 +4,9 @@ use base.names.Names
 use check.decls.IN_STD
 use check.heads.Sources
 use check.hidden
-use check.program
-use finish.middle.Middle
-use mir.program.Program
+use check.check_program
+use finish.compile_pipeline.Middle
+use mir.lower_program.Program
 use parse.loader
 use parse.std_files
 
@@ -19,7 +19,7 @@ fn check_all(io: Io, system: Str) -> (usize, usize) {
     text.push_str("@derive(Id) pub type Row { n: u32 }\nfn main() {}\n")
     let made = loader.load(io, "tests/data/words.ks", move text, &all)
     let s = Sources(std: std, program: made)
-    var found = program.check_std(s, all)
+    var found = check_program.check_std(s, all)
     let left = found.heads.left_std.clone()
     for of in left {
         let row = found.heads.decls.rows[checked of]

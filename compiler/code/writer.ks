@@ -4,31 +4,31 @@
 // these. Its text has three parts: the start with the memory, the blocks in their order, and behind them the blocks in which the program stops.
 
 use base.names
-use check.types
-use check.types.Kind
+use check.check_types
+use check.check_types.Kind
 use code.debug.Debug
 use code.in_place.InPlace
 use code.layouts
 use code.layouts.TagKind
-use code.scopes.Header
-use code.scopes.Scope
+use code.emit_scopes.Header
+use code.emit_scopes.Scope
 use code.target.Platform
-use code.text
-use code.text.Text
-use code.text.Value
-use code.text.ValueKind
-use code.text.Word
-use code.text.I1
-use code.text.I32
-use code.text.I64
-use code.text.I8
-use code.text.PTR
+use code.emit_llvm_text
+use code.emit_llvm_text.Text
+use code.emit_llvm_text.Value
+use code.emit_llvm_text.ValueKind
+use code.emit_llvm_text.Word
+use code.emit_llvm_text.I1
+use code.emit_llvm_text.I32
+use code.emit_llvm_text.I64
+use code.emit_llvm_text.I8
+use code.emit_llvm_text.PTR
 use code.whole.Whole
-use mir.form
-use mir.form.Path
-use mir.form.Place
-use mir.form.Step
-use mir.form.Unit
+use mir.mir_types
+use mir.mir_types.Path
+use mir.mir_types.Place
+use mir.mir_types.Step
+use mir.mir_types.Unit
 use mir.known
 use parse.tree.NONE
 
@@ -94,10 +94,10 @@ pub type Writer {
 
 impl Writer {
     pub fn new(platform: Platform) -> Writer {
-        let range = form.Range(first: 0, count: 0)
+        let range = mir_types.Range(first: 0, count: 0)
         let none = Unit(item: 0, body: NONE, inner: NONE, params: 0, ins: range, blocks: range, locals: range, places: range, paths: range, consts: range, extra: range, preds: range, types: range, functions: range)
         Writer(
-            text: Text.new(platform), debug: Debug.new(), module: 0, version: 0, unit: 0, u: none, node: NONE, block: 0, homes: List.new(), in_place: InPlace.new(), is_relaxed: false, stops_overflow: false, scopes: List.new(), headers: List.new(), mark: String.new(), waits: false, points: List.new(), callee: text.POISON, registers: 0, labels: 0, temps: 0, entry: String.new(), body: String.new(),
+            text: Text.new(platform), debug: Debug.new(), module: 0, version: 0, unit: 0, u: none, node: NONE, block: 0, homes: List.new(), in_place: InPlace.new(), is_relaxed: false, stops_overflow: false, scopes: List.new(), headers: List.new(), mark: String.new(), waits: false, points: List.new(), callee: emit_llvm_text.POISON, registers: 0, labels: 0, temps: 0, entry: String.new(), body: String.new(),
             tail: String.new(), steps: List.new(), open: List.new(),
         )
     }
@@ -123,7 +123,7 @@ impl Writer {
 
     pub fn register(inout self) -> Value {
         self.registers += 1
-        text.value(ValueKind.Register, self.registers - 1)
+        emit_llvm_text.value(ValueKind.Register, self.registers - 1)
     }
 
     pub fn new_label(inout self) -> u32 {
@@ -213,15 +213,15 @@ impl Writer {
 
     // A pointer and a length.
     pub fn view(inout self, at: Value, len: Value) -> Value {
-        let first = self.insert(text.VIEW, text.POISON, PTR, at, 0)
-        self.insert(text.VIEW, first, I64, len, 1)
+        let first = self.insert(emit_llvm_text.VIEW, emit_llvm_text.POISON, PTR, at, 0)
+        self.insert(emit_llvm_text.VIEW, first, I64, len, 1)
     }
 
     // A call with the text of its arguments.
     pub fn call(inout self, word: Word, name: Str, args: Str) -> Value {
-        if word == text.VOID {
+        if word == emit_llvm_text.VOID {
             self.body.write_format(f"  call void {name}({args})\n")
-            return text.POISON
+            return emit_llvm_text.POISON
         }
         let made = self.register()
         self.body.write_format(f"  {made} = call {word} {name}({args})\n")
@@ -243,14 +243,14 @@ impl Writer {
     // A name for a value that the start of the function makes.
     pub fn new_temp(inout self) -> Value {
         self.temps += 1
-        text.value(ValueKind.Temp, self.temps - 1)
+        emit_llvm_text.value(ValueKind.Temp, self.temps - 1)
     }
 
     // An integer of up to 64 bits as one of 64.
     pub fn wide(inout self, w: Whole, ty: u32, value: Value) -> Value {
         let size = w.layouts.size(ty)
         if size == 8 { return value }
-        if value.kind == ValueKind.Int { return if is_signed(ty) { value } else { text.from_bits(value.low.to_u128() & ((1u128 << (size * 8).to_u128()) - 1), 64) } }
+        if value.kind == ValueKind.Int { return if is_signed(ty) { value } else { emit_llvm_text.from_bits(value.low.to_u128() & ((1u128 << (size * 8).to_u128()) - 1), 64) } }
         let word = self.text.word(w, ty)
         self.convert(if is_signed(ty) { "sext" } else { "zext" }, word, value, I64)
     }
@@ -282,10 +282,10 @@ impl Writer {
 
     // The type of the result for LLVM. A value with fields is returned as the numbers in it.
     pub fn result_word(inout self, w: Whole, ty: u32) -> Word {
-        if ty == types.UNIT { return text.VOID }
+        if ty == check_types.UNIT { return emit_llvm_text.VOID }
         if !w.p.has(ty, known.IS_AGGREGATE) { return self.text.word(w, ty) }
         let parts = self.leaves(w, ty)
-        if parts.is_empty() { return text.VOID }
+        if parts.is_empty() { return emit_llvm_text.VOID }
         if parts.len() == 1 { return parts[checked 0].word }
         var body = String.new()
         for part in parts { body.write_format(f", {part.word}") }
@@ -302,15 +302,15 @@ impl Writer {
     fn find_leaves(inout self, w: Whole, ty: u32, at: u32, inout to: List[Leaf]) {
         let of = w.item(ty)
         // Nobody reads it.
-        if ty == types.UNIT || of.kind == Kind.FnItem || of.kind == Kind.FnType { return }
+        if ty == check_types.UNIT || of.kind == Kind.FnItem || of.kind == Kind.FnType { return }
         if of.kind == Kind.Array {
             for i in 0..layouts.length_of(w.p, of.b) { self.find_leaves(w, of.a, at + i * w.layouts.size(of.a), &to) }
-        } else if ty == types.STR || of.kind == Kind.Slice || of.kind == Kind.SliceMut || of.kind == Kind.BoxedFn {
+        } else if ty == check_types.STR || of.kind == Kind.Slice || of.kind == Kind.SliceMut || of.kind == Kind.BoxedFn {
             for i in 0..w.layouts.size(ty) / 8 { to.push(Leaf(at: at + i * 8, word: if i == 0 || of.kind == Kind.BoxedFn { PTR } else { I64 })) }
         } else if w.is_enum(ty) {
             let its = w.layouts.all[checked ty.to_usize()]
             for piece in w.layouts.pieces[checked its.first_piece.to_usize()..(its.first_piece + its.piece_count).to_usize()] {
-                to.push(Leaf(at: at + piece.at, word: if piece.is_ptr { PTR } else { text.int_word(piece.size) }))
+                to.push(Leaf(at: at + piece.at, word: if piece.is_ptr { PTR } else { emit_llvm_text.int_word(piece.size) }))
             }
         } else if of.kind == Kind.Declared && w.p.checked_program.heads.has_attribute(w.s, of.row(), names.UNION) {
             // Unions have overlapping fields of possibly different types: copy raw byte chunks to preserve bits.
@@ -319,7 +319,7 @@ impl Writer {
             while pos < total {
                 let left = total - pos
                 let chunk = if left >= 8 { 8u32 } else if left >= 4 { 4 } else if left >= 2 { 2 } else { 1 }
-                to.push(Leaf(at: at + pos, word: text.int_word(chunk)))
+                to.push(Leaf(at: at + pos, word: emit_llvm_text.int_word(chunk)))
                 pos += chunk
             }
         } else if w.p.has(ty, known.IS_AGGREGATE) {
@@ -332,7 +332,7 @@ impl Writer {
         if !w.p.has(ty, known.IS_AGGREGATE) { return self.load_type(w, ty, at) }
         let word = self.result_word(w, ty)
         let parts = self.leaves(w, ty)
-        var all = text.POISON
+        var all = emit_llvm_text.POISON
         for (i, part) in parts.iter().enumerate() {
             let place = self.behind(at, part.at)
             let one = self.load(part.word, place, align_at(w.layouts.align(ty), part.at))
@@ -360,23 +360,23 @@ impl Writer {
         let tag = w.layouts.tag(ty)
         if tag.kind == TagKind.None || (tag.kind == TagKind.Niche && tag.main == variant) { return }
         let place = self.behind(at, tag.at)
-        if tag.is_ptr { return self.store(PTR, text.NULL, place, 8) }
+        if tag.is_ptr { return self.store(PTR, emit_llvm_text.NULL, place, 8) }
         let number = if tag.kind == TagKind.Number { variant.to_u64() } else { tag.first + (variant - tag.low).to_u64() }
-        self.store(text.int_word(tag.size), text.from_bits(number.to_u128(), tag.size * 8), place, tag.size)
+        self.store(emit_llvm_text.int_word(tag.size), emit_llvm_text.from_bits(number.to_u128(), tag.size * 8), place, tag.size)
     }
 
     // The number of the variant that the `enum` in a place has, as an `i32`.
     pub fn load_variant(inout self, w: Whole, ty: u32, at: Value) -> Value {
         let tag = w.layouts.tag(ty)
-        if tag.kind == TagKind.None { return text.int(0) }
+        if tag.kind == TagKind.None { return emit_llvm_text.int(0) }
         let place = self.behind(at, tag.at)
-        let word = text.int_word(tag.size)
+        let word = emit_llvm_text.int_word(tag.size)
         if tag.kind == TagKind.Number {
             let count = w.p.known.variants_of(ty).len().to_u64()
             let made = self.register()
             self.body.write_format(f"  {made} = load {word}, ptr {place}, align {tag.size}")
             if count > 0 && count < 1u64 << (tag.size * 8).to_u64() {
-                let range = self.text.node(f"{word} 0, {word} {text.from_bits(count.to_u128(), tag.size * 8)}".to_string().as_str())
+                let range = self.text.node(f"{word} 0, {word} {emit_llvm_text.from_bits(count.to_u128(), tag.size * 8)}".to_string().as_str())
                 self.body.write_format(f", !range !{range}")
             }
             self.body.push('\n')
@@ -384,24 +384,24 @@ impl Writer {
         }
         let found = self.load(if tag.is_ptr { PTR } else { word }, place, tag.size)
         if tag.is_ptr || tag.low == tag.high {
-            let first = if tag.is_ptr { text.NULL } else { text.from_bits(tag.first.to_u128(), tag.size * 8) }
+            let first = if tag.is_ptr { emit_llvm_text.NULL } else { emit_llvm_text.from_bits(tag.first.to_u128(), tag.size * 8) }
             let is_other = self.two("icmp eq", if tag.is_ptr { PTR } else { word }, found, first)
-            return self.choose_value(is_other, I32, text.count(tag.low), text.count(tag.main))
+            return self.choose_value(is_other, I32, emit_llvm_text.count(tag.low), emit_llvm_text.count(tag.main))
         }
-        var nth = self.two("sub", word, found, text.from_bits(tag.first.to_u128(), tag.size * 8))
-        let is_other = self.two("icmp ult", word, nth, text.from_bits((tag.high - tag.low + 1).to_u128(), tag.size * 8))
+        var nth = self.two("sub", word, found, emit_llvm_text.from_bits(tag.first.to_u128(), tag.size * 8))
+        let is_other = self.two("icmp ult", word, nth, emit_llvm_text.from_bits((tag.high - tag.low + 1).to_u128(), tag.size * 8))
         if tag.size != 4 { nth = self.convert(if tag.size > 4 { "trunc" } else { "zext" }, word, nth, I32) }
-        let other = self.two("add", I32, nth, text.count(tag.low))
-        self.choose_value(is_other, I32, other, text.count(tag.main))
+        let other = self.two("add", I32, nth, emit_llvm_text.count(tag.low))
+        self.choose_value(is_other, I32, other, emit_llvm_text.count(tag.main))
     }
 
     // Stops.
 
     // The place in the program that code is written for: in std that of the caller, if it is known.
     pub fn stop_place(inout self, w: Whole) -> Value {
-        if w.head(self.unit).has_caller { return text.value(ValueKind.Param, text.CALLER) }
+        if w.head(self.unit).has_caller { return emit_llvm_text.value(ValueKind.Param, emit_llvm_text.CALLER) }
         let place = w.stops.place(w, self.unit, self.node)
-        text.value(ValueKind.Str, self.text.text(place.as_str()))
+        emit_llvm_text.value(ValueKind.Str, self.text.text(place.as_str()))
     }
 
     // Ends the block, and the program.
@@ -420,7 +420,7 @@ impl Writer {
     // Goes on only if it is true. The reason is a format for the numbers, of which there are at most three with 64 bits each.
     pub fn check(inout self, w: Whole, is_true: Value, reason: Str, numbers: Slice[Value]) {
         let (fine, wrong) = (self.new_label(), self.new_label())
-        self.body.write_format(f"  br i1 {is_true}, label %n{fine}, label %n{wrong}, !prof !{text.LIKELY}\n")
+        self.body.write_format(f"  br i1 {is_true}, label %n{fine}, label %n{wrong}, !prof !{emit_llvm_text.LIKELY}\n")
         let place = self.stop_place(w)
         let why = self.text.text(reason)
         self.tail.write_format(f"n{wrong}:\n")
@@ -535,7 +535,7 @@ impl Writer {
     // Where the elements of a list, a slice or an array in a place start, and how many there are. For a list with columns it is the place itself.
     pub fn elements(inout self, w: Whole, ty: u32, at: Value) -> (Value, Value) {
         let of = w.item(ty)
-        if of.kind == Kind.Array { return (at, text.count(layouts.length_of(w.p, of.b))) }
+        if of.kind == Kind.Array { return (at, emit_llvm_text.count(layouts.length_of(w.p, of.b))) }
         if of.kind == Kind.Slice || of.kind == Kind.SliceMut {
             let first = self.load(PTR, at, 8)
             let place = self.behind(at, 8)
@@ -549,9 +549,9 @@ impl Writer {
 
     pub fn length(inout self, w: Whole, ty: u32, at: Value) -> Value {
         let of = w.item(ty)
-        if of.kind == Kind.Array { return text.count(layouts.length_of(w.p, of.b)) }
+        if of.kind == Kind.Array { return emit_llvm_text.count(layouts.length_of(w.p, of.b)) }
         // The length of a view, and of a list in front of its capacity.
-        let place = self.behind(at, if of.kind == Kind.Slice || of.kind == Kind.SliceMut || ty == types.STR { 8 } else { w.layouts.size(ty) - 16 })
+        let place = self.behind(at, if of.kind == Kind.Slice || of.kind == Kind.SliceMut || ty == check_types.STR { 8 } else { w.layouts.size(ty) - 16 })
         if of.kind == Kind.Declared { self.mark_header(w, ty) }
         self.load(I64, place, 8)
     }
@@ -567,7 +567,7 @@ impl Writer {
 
 fn push_stop(inout to: String, why: u32, place: Value, numbers: Slice[Value]) {
     to.write_format(f"  call void @__ks_stop(ptr @s{why}, ptr {place}")
-    for i in 0..3usize { to.write_format(f", i64 {if i < numbers.len() { numbers[i] } else { text.int(0) }}") }
+    for i in 0..3usize { to.write_format(f", i64 {if i < numbers.len() { numbers[i] } else { emit_llvm_text.int(0) }}") }
     to.push_str(")\n  call void @llvm.trap()\n  unreachable\n")
 }
 
@@ -583,11 +583,11 @@ pub fn element_of(w: Whole, ty: u32) -> u32 {
 }
 
 pub fn is_signed(ty: u32) -> bool {
-    ty >= types.I8 && ty <= types.ISIZE
+    ty >= check_types.I8 && ty <= check_types.ISIZE
 }
 
 pub fn is_float(ty: u32) -> bool {
-    ty == types.F32 || ty == types.F64
+    ty == check_types.F32 || ty == check_types.F64
 }
 
 fn has_large_array(w: Whole, ty: u32) -> bool {

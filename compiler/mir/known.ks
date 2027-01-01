@@ -5,9 +5,9 @@ use base.names
 use check.abilities.Answer
 use check.heads.Heads
 use check.heads.Sources
-use check.types
+use check.check_types
 use check.vector_loops.LANE_TYPES
-use check.types.Kind
+use check.check_types.Kind
 use check.views
 use parse.tree.NodeKind
 use parse.tree.NONE
@@ -61,7 +61,7 @@ impl Known {
     // The type of a value in each lane of a `vector for`. That of a `bool` is no `Mask`, which would say what was compared.
     pub fn lanes_of(self, ty: u32, count: u32) -> u32 {
         for of in self.lanes { if of.0 == ty && of.1 == count { return of.2 } }
-        types.ERROR
+        check_types.ERROR
     }
 
     pub fn has(self, ty: u32, mark: u8) -> bool {
@@ -94,7 +94,7 @@ pub type Taken {
 pub fn answer_all(inout h: Heads, s: Sources, closures: Taken, widths: Slice[u32]) -> Known {
     var lanes = List[(u32, u32, u32)].new()
     for width in widths {
-        let count = h.pool.int(types.USIZE, width.to_u128())
+        let count = h.pool.int(check_types.USIZE, width.to_u128())
         for i in 0..LANE_TYPES.len() { lanes.push((LANE_TYPES[i], width, h.pool.sized(Kind.Simd, LANE_TYPES[i], count))) }
     }
     var known = Known(marks: answer_marks(&h, s), first: List.new(), parts: List.new(), first_variant: List.new(), variants: List.new(), own_drops: List.new(), lanes: move lanes)
@@ -157,7 +157,7 @@ fn may_alias(h: Heads, s: Sources, known: Known, ty: u32, inout answers: List[u8
     answers[checked at] = 1
     let item = h.pool.item(ty)
     let has_lanes = item.kind == Kind.Simd || item.kind == Kind.Mask
-    var found = ty == types.STR || (types.has_type(item.kind) && !has_lanes) || item.kind == Kind.CFnType || item.kind == Kind.BoxedFn
+    var found = ty == check_types.STR || (check_types.has_type(item.kind) && !has_lanes) || item.kind == Kind.CFnType || item.kind == Kind.BoxedFn
     if item.kind == Kind.Array { found = may_alias(h, s, known, item.a, &answers) }
     if item.kind == Kind.Declared {
         if h.has_flag(s, item.row(), names.OWNS_MEMORY) { return false }
@@ -178,7 +178,7 @@ fn columns_of(inout h: Heads, s: Sources, list: u32) -> Option[List[u32]] {
             Err(_) => return None,
         }
     }
-    for _ in 0..2 { all.push(types.USIZE) }
+    for _ in 0..2 { all.push(check_types.USIZE) }
     Some(all)
 }
 

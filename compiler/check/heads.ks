@@ -40,24 +40,24 @@ use check.impls
 use check.impls.Impls
 use check.references
 use check.references.Reference
-use check.scopes
+use check.check_scopes
 use check.shown_types
 use check.by_bounds
-use check.Bodies
-use check.early
-use check.early.Early
+use check.check_bodies.Bodies
+use check.compile_time_eval
+use check.compile_time_eval.Early
 use check.edits.Kept
-use check.rounds.Crew
+use check.parallel_check.Crew
 use check.sizes
 use check.sizes.MOST_OPEN
 use check.sizes.Size
 use check.substs
 use check.substs.Subst
 use check.type_exprs
-use check.types
-use check.types.Kind
-use check.types.Pool
-use check.Tables
+use check.check_types
+use check.check_types.Kind
+use check.check_types.Pool
+use check.check_bodies.Tables
 use base.names.Names
 use parse.files.File
 use parse.loader.Module
@@ -574,7 +574,7 @@ impl Heads {
                 if self.errors.len() == errors { return false }
                 // Rust checks it with values, or with each type that a `Simd` can hold, and shows the first one.
                 let ty = self.errors[checked errors].ty
-                if ty == types.ERROR || !self.has_param(ty) || !self.has_samples(s, at) { return true }
+                if ty == check_types.ERROR || !self.has_param(ty) || !self.has_samples(s, at) { return true }
                 self.errors.truncate(errors)
                 false
             }
@@ -638,7 +638,7 @@ impl Heads {
     fn has_sample(self, ty: u32) -> bool {
         let item = self.pool.item(ty)
         match item.kind {
-            Kind.Fixed => ty >= types.BOOL && ty <= types.STR,
+            Kind.Fixed => ty >= check_types.BOOL && ty <= check_types.STR,
             Kind.Array => self.has_sample(item.a),
             Kind.Tuple => {
                 for part in self.pool.list(item) { if !self.has_sample(part) { return false } }
@@ -665,7 +665,7 @@ impl Heads {
                     if bound.kind != NodeKind.AssocBound || bound.a != m.name || file.tree.number(at.part, bound.b) != generic.a { continue }
                     for i in 0..file.tree.number(at.part, bound.b + 2) {
                         let row = self.find_trait(s, at, node, file.tree.number(at.part, bound.b + 3 + i), names.NO_NAME)?
-                        if self.lang(s, row).0 == names.SIMD_ELEM { return self.fail(s, at, ErrorKind.ElementOf, node, bound.a, generic.a, types.ERROR) }
+                        if self.lang(s, row).0 == names.SIMD_ELEM { return self.fail(s, at, ErrorKind.ElementOf, node, bound.a, generic.a, check_types.ERROR) }
                     }
                 }
             }
@@ -679,7 +679,7 @@ impl Heads {
                 let of = self.find_trait(s, at, id, file.tree.number(at.part, generic.b + 1 + b), names.NO_NAME)?
                 if self.assoc_of(of, bound.a) != NO_ROW { is_known = true }
             }
-            if !is_known { return self.fail(s, at, ErrorKind.NoBound, node, bound.a, generic.a, types.ERROR) }
+            if !is_known { return self.fail(s, at, ErrorKind.NoBound, node, bound.a, generic.a, check_types.ERROR) }
         }
         Ok(0)
     }
@@ -970,10 +970,10 @@ impl Heads {
         let base = self.parts.len()
         let made = self.signature(s, file, at, decl)?
         if at.module == STD || !self.has_attribute(s, at.row, names.EXPORT) { return Ok(made) }
-        if file.tree.generics(at.part, decl).1 > 0 || self.fn_params(s, at.row) > 0 { return self.fail(s, at, ErrorKind.ExportGeneric, NONE, decl.a, NONE, types.ERROR) }
+        if file.tree.generics(at.part, decl).1 > 0 || self.fn_params(s, at.row) > 0 { return self.fail(s, at, ErrorKind.ExportGeneric, NONE, decl.a, NONE, check_types.ERROR) }
         let t = file.tree.inside(at.part, decl)
         for p in 0..t.1 {
-            if file.tree.node(at.part, file.tree.number(at.part, t.0 + p)).kind != NodeKind.Param { return self.fail(s, at, ErrorKind.ExportMarks, NONE, decl.a, NONE, types.ERROR) }
+            if file.tree.node(at.part, file.tree.number(at.part, t.0 + p)).kind != NodeKind.Param { return self.fail(s, at, ErrorKind.ExportMarks, NONE, decl.a, NONE, check_types.ERROR) }
             self.check_c_type(s, at, self.parts[checked base + 1 + p.to_usize()], NONE, decl.a, c_calls.EXPORT_PARAM)?
         }
         self.check_c_type(s, at, self.parts[checked base], NONE, decl.a, c_calls.EXPORT_RESULT)?
@@ -983,9 +983,9 @@ impl Heads {
     // The result first, then the parameters.
     fn signature(inout self, s: Sources, file: File, at: Place, decl: Node) -> Result[u32, Fail] {
         let t = file.tree.inside(at.part, decl)
-        if self.takes_fn_without_self(s, at.row) { return self.fail(s, at, ErrorKind.TakesFn, NONE, decl.a, NONE, types.ERROR) }
+        if self.takes_fn_without_self(s, at.row) { return self.fail(s, at, ErrorKind.TakesFn, NONE, decl.a, NONE, check_types.ERROR) }
         let place = self.parts.len()
-        self.parts.push(types.UNIT)
+        self.parts.push(check_types.UNIT)
         var hidden = self.param_count(file, at.part, decl)
         for p in 0..t.1 {
             let param = file.tree.node(at.part, file.tree.number(at.part, t.0 + p))
@@ -1001,12 +1001,12 @@ impl Heads {
             self.parts.push(ty)
         }
         let result = file.tree.number(at.part, decl.b + 1)
-        if result == NONE { return if self.is_wrong_test(s, at.row, types.UNIT) { self.fail(s, at, ErrorKind.TestHead, NONE, names.NO_NAME, NONE, types.ERROR) } else { Ok(0) } }
+        if result == NONE { return if self.is_wrong_test(s, at.row, check_types.UNIT) { self.fail(s, at, ErrorKind.TestHead, NONE, names.NO_NAME, NONE, check_types.ERROR) } else { Ok(0) } }
         let node = file.tree.node(at.part, result)
         let is_never = node.kind == NodeKind.NameType && node.a == names.NEVER && node.b == names.NO_NAME
-        var ty = if is_never { types.NEVER } else { self.resolve(s, file, at, result)? }
+        var ty = if is_never { check_types.NEVER } else { self.resolve(s, file, at, result)? }
         if at.module != STD && !self.is_of_trait(s, at.row) && !self.is_returnable(s, ty)? { return self.fail(s, at, ErrorKind.InResult, NONE, decl.a, at.row.n, ty) }
-        if self.is_wrong_test(s, at.row, ty) { return self.fail(s, at, ErrorKind.TestHead, NONE, names.NO_NAME, NONE, types.ERROR) }
+        if self.is_wrong_test(s, at.row, ty) { return self.fail(s, at, ErrorKind.TestHead, NONE, names.NO_NAME, NONE, check_types.ERROR) }
         let flags = file.tree.number(at.part, decl.b)
         if flags & tree.LET_PLACE != 0 { ty = self.pool.of_type(Kind.LetPlace, ty) }
         if flags & tree.INOUT_PLACE != 0 { ty = self.pool.of_type(Kind.InoutPlace, ty) }
@@ -1018,7 +1018,7 @@ impl Heads {
     fn is_wrong_test(self, s: Sources, id: RowId, result: u32) -> bool {
         if !self.has_attribute(s, id, names.TEST) || self.value_params(s, id) > 0 || self.fn_params(s, id) > 0 { return false }
         let at = self.spot(s, id)
-        result != types.UNIT || s.file(at.which).tree.inside(at.part, at.decl).1 > 0 || s.file(at.which).tree.generics(at.part, at.decl).1 > 0
+        result != check_types.UNIT || s.file(at.which).tree.inside(at.part, at.decl).1 > 0 || s.file(at.which).tree.generics(at.part, at.decl).1 > 0
     }
 
     // Whether it is a function of a type that takes functions and no `self`.
@@ -1038,7 +1038,7 @@ impl Heads {
         if !self.is_uncallable(s, id) { return }
         let row = self.decls.rows[checked id]
         let at = Place(row: id, module: self.decls.module(row), part: self.spot(s, id).part, is_shown: true, is_form: false)
-        let _ = self.fail(s, at, if self.takes_fn_without_self(s, id) { ErrorKind.TakesFn } else { ErrorKind.TakesBoth }, NONE, row.name, NONE, types.ERROR)
+        let _ = self.fail(s, at, if self.takes_fn_without_self(s, id) { ErrorKind.TakesFn } else { ErrorKind.TakesBoth }, NONE, row.name, NONE, check_types.ERROR)
         self.results[checked id].state = State.Wrong
         // A free function keeps its name.
         if row.owner != NO_ROW { self.decls.mark(id, decls.WRONG) }
@@ -1062,7 +1062,7 @@ impl Heads {
 
     fn c_signature(inout self, s: Sources, file: File, at: Place, decl: Node) -> Result[u32, Fail] {
         let place = self.parts.len()
-        self.parts.push(types.UNIT)
+        self.parts.push(check_types.UNIT)
         let t = file.tree.inside(at.part, decl)
         for p in 0..t.1 {
             let param = file.tree.node(at.part, file.tree.number(at.part, t.0 + p))
@@ -1080,7 +1080,7 @@ impl Heads {
 
     fn fields(inout self, s: Sources, file: File, at: Place, decl: Node) -> Result[u32, Fail] {
         let t = file.tree.inside(at.part, decl)
-        if t.1 == 0 && at.module != STD && self.has_attribute(s, at.row, names.SOA) { return self.fail(s, at, ErrorKind.NoColumns, NONE, decl.a, NONE, types.ERROR) }
+        if t.1 == 0 && at.module != STD && self.has_attribute(s, at.row, names.SOA) { return self.fail(s, at, ErrorKind.NoColumns, NONE, decl.a, NONE, check_types.ERROR) }
         let is_c = at.module != STD && self.has_attribute(s, at.row, names.C)
         for f in 0..t.1 {
             let id = file.tree.number(at.part, t.0 + f)
@@ -1146,7 +1146,7 @@ impl Heads {
     pub fn self_type(inout self, s: Sources, at: Place) -> Result[u32, Fail] {
         let owner = self.decls.rows[checked at.row].owner
         if owner == NO_ROW { return Err(Fail.Open) }
-        if self.decls.rows[checked owner].kind == NodeKind.Trait { return Ok(self.pool.param(owner, types.SELF)) }
+        if self.decls.rows[checked owner].kind == NodeKind.Trait { return Ok(self.pool.param(owner, check_types.SELF)) }
         let state = self.ask(s, owner)
         if !is_known(state) { return Err(Fail.Open) }
         if state == State.NoViews { self.no_views() } else if state == State.Needs { self.needs = State.Needs }
@@ -1157,7 +1157,7 @@ impl Heads {
 
     // The `Self` of an impl of a program, once it is known to cover the type with this head: with the parameters of the impl.
     pub fn set_self(inout self, id: RowId, head: u32, count: u32) {
-        var ty = if head == impls.SLICE || head == impls.SLICE_MUT { types.ERROR } else { impls.fixed_of(head) }
+        var ty = if head == impls.SLICE || head == impls.SLICE_MUT { check_types.ERROR } else { impls.fixed_of(head) }
         if impls.is_row(head) {
             for i in 0..count {
                 let param = self.pool.param(id, i)
@@ -1165,7 +1165,7 @@ impl Heads {
             }
             let base = self.parts.len() - count.to_usize()
             ty = self.ended(Kind.Declared, head, base)
-        } else if ty == types.ERROR {
+        } else if ty == check_types.ERROR {
             let param = self.pool.param(id, 0)
             ty = self.pool.of_type(if head == impls.SLICE { Kind.Slice } else { Kind.SliceMut }, param)
         }

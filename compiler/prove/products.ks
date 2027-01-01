@@ -3,14 +3,14 @@
 // `i < n` also says `i * m + m <= n * m`, and a row of a table needs that. A product is a term with two locals. Only locals that hold the same
 // all the time may stand for each other in it: `Terms.roots` has them, and is empty if there are no products to follow.
 
-use check.exprs
-use mir.form.Lists
-use mir.form.Op
-use mir.form.Unit
-use mir.program.Program
+use check.check_exprs
+use mir.mir_types.Lists
+use mir.mir_types.Op
+use mir.mir_types.Unit
+use mir.lower_program.Program
 use parse.tree.NONE
 use prove.locals
-use prove.places
+use prove.prove_places
 use prove.proofs
 use prove.proofs.Proofs
 use prove.proofs.Why
@@ -165,7 +165,7 @@ impl Prover {
                 let block = m.block(u, b)
                 if block.in_loop != NONE { continue }
                 for i in block.first..block.end {
-                    let to = places.result(m.instruction(u, i))
+                    let to = prove_places.result(m.instruction(u, i))
                     if to == NONE || m.place(u, to).path != 0 { continue }
                     let local = m.place(u, to).local.to_usize()
                     once[checked local] = self.l.writes[checked local] == 1
@@ -178,11 +178,11 @@ impl Prover {
             for _ in 0..if locals.has_range(ty) { u.locals.count } else { 0u32 } {
                 let value = self.l.values[checked at.to_usize()]
                 if value == NONE || self.l.writes[checked at.to_usize()] != 1 { break }
-                let from = places.whole(m, u, value)
+                let from = prove_places.whole(m, u, value)
                 if from == NONE || !once[checked from.to_usize()] || self.local_term(from) == NONE || self.l.types[checked from.to_usize()] != ty { break }
                 at = from
             }
-            self.t.push_root(at, exprs.is_signed(ty))
+            self.t.push_root(at, check_exprs.is_signed(ty))
         }
         self.find_sums(p, m, u)
         if !is_given && !self.needs_products(m, u) { self.t.clear_roots() }
@@ -235,7 +235,7 @@ impl Prover {
                 let ins = m.instruction(u, i)
                 if ins.op != Op.Add || m.place(u, ins.a).path != 0 { continue }
                 let local = m.place(u, ins.a).local
-                if places.whole(m, u, ins.b) != local || !self.is_number(m, u, ins.c, 1) { continue }
+                if prove_places.whole(m, u, ins.b) != local || !self.is_number(m, u, ins.c, 1) { continue }
                 let term = self.local_term(local)
                 if term == NONE || self.t.is_signed(term) || self.inside.contains(local) { continue }
                 self.inside.push(local)
@@ -269,8 +269,8 @@ impl Prover {
                 // How often the inner loop runs.
                 for i in m.block(u, inner).first..m.block(u, inner).end {
                     let ins = m.instruction(u, i)
-                    if ins.op != Op.Less || places.whole(m, u, ins.b) != j { continue }
-                    let end = places.whole(m, u, ins.c)
+                    if ins.op != Op.Less || prove_places.whole(m, u, ins.b) != j { continue }
+                    let end = prove_places.whole(m, u, ins.c)
                     if end == NONE || self.local_term(end) == NONE { continue }
                     var count = 0u32
                     for of in outside {

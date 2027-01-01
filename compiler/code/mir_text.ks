@@ -2,14 +2,14 @@
 
 use base.ids.NO_ROW
 use base.names
-use check.types
+use check.check_types
 use code.whole.Whole
 use code.writer.Writer
-use mir.form
-use mir.form.ConstKind
-use mir.form.Ins
-use mir.form.Op
-use mir.form.Step
+use mir.mir_types
+use mir.mir_types.ConstKind
+use mir.mir_types.Ins
+use mir.mir_types.Op
+use mir.mir_types.Step
 use parse.tree.NONE
 
 pub fn text(w: Whole) -> String {
@@ -69,7 +69,7 @@ impl Writer {
         to.write_format(f"fn {w.shown_name(self.unit)}(")
         for i in 0..self.u.params {
             let (ty, flags) = w.param(self.unit, i)
-            let how = if flags & form.IS_INOUT != 0 { "inout " } else if flags & form.IS_MOVE != 0 { "move " } else { "" }
+            let how = if flags & mir_types.IS_INOUT != 0 { "inout " } else if flags & mir_types.IS_MOVE != 0 { "move " } else { "" }
             if i > 0 { to.push_str(", ") }
             to.write_format(f"{how}_{i + 1}: ")
             push_ty(w, ty, &to)
@@ -80,7 +80,7 @@ impl Writer {
         for local in 0..self.u.locals.count {
             if local > 0 && local <= self.u.params { continue }
             let of = w.lists(self.unit).local(self.u, local)
-            to.push_str(if of.flags & form.IS_VAR != 0 { "    var" } else { "    let" })
+            to.push_str(if of.flags & mir_types.IS_VAR != 0 { "    var" } else { "    let" })
             to.write_format(f" _{local}: ")
             push_ty(w, self.type_of_local(w, local), &to)
             if of.from != NONE {
@@ -134,7 +134,7 @@ impl Writer {
             ConstKind.Unit => to.push_str("()"),
             ConstKind.Int => {
                 let bits = of.high.to_u128() << 64 | of.low.to_u128()
-                if ty == types.U128 { to.write_format(f"{bits}_") } else { to.write_format(f"{bits.wrapping_to_i128()}_") }
+                if ty == check_types.U128 { to.write_format(f"{bits}_") } else { to.write_format(f"{bits.wrapping_to_i128()}_") }
                 push_ty(w, ty, &to)
             }
             ConstKind.Float => {
@@ -150,14 +150,14 @@ impl Writer {
                 let shown = self.source_text(w, of.low.wrapping_to_u32()).replaced("\\", "\\\\").replaced("\"", "\\\"").replaced("\n", "\\n")
                 to.write_format(f"\"{shown}\"")
             }
-            ConstKind.Reason => to.write_format(f"\"{form.REASONS[checked of.low.to_usize()]}\""),
+            ConstKind.Reason => to.write_format(f"\"{mir_types.REASONS[checked of.low.to_usize()]}\""),
             ConstKind.Value => push_ty(w, of.low.wrapping_to_u32(), &to),
             ConstKind.Function => self.push_function(w, of.low.wrapping_to_u32(), &to),
             ConstKind.Make => {
                 to.write_format(f"variant {of.high} {{")
                 for (i, part) in w.lists(self.unit).list(self.u, of.low.wrapping_to_u32()).iter().enumerate() {
                     to.push_str(if i == 0 { " " } else { ", " })
-                    self.push_const(w, form.number_of(part), &to)
+                    self.push_const(w, mir_types.number_of(part), &to)
                 }
                 to.push_str(" }")
             }
@@ -165,10 +165,10 @@ impl Writer {
     }
 
     fn push_operand(self, w: Whole, operand: u32, inout to: String) {
-        let kind = form.kind_of(operand)
-        if kind == form.CONST { return self.push_const(w, form.number_of(operand), &to) }
-        to.push_str(if kind == form.MOVE { "move " } else if kind == form.INOUT { "&inout " } else { "copy " })
-        self.push_place(w, form.number_of(operand), &to)
+        let kind = mir_types.kind_of(operand)
+        if kind == mir_types.CONST { return self.push_const(w, mir_types.number_of(operand), &to) }
+        to.push_str(if kind == mir_types.MOVE { "move " } else if kind == mir_types.INOUT { "&inout " } else { "copy " })
+        self.push_place(w, mir_types.number_of(operand), &to)
     }
 
     // `count` operands from `first` on, in `extra`.
@@ -187,7 +187,7 @@ impl Writer {
     fn push_function(self, w: Whole, number: u32, inout to: String) {
         let item = w.lists(self.unit).function(self.u, number)
         let unit = w.middle.summaries.unit_of(item)
-        if unit != NONE { to.push_str(w.shown_name(unit).as_str()) } else if item & form.INNER == 0 { to.write_format(f"extern {w.all.name(w.p.checked_program.heads.decls.rows[checked w.item(item).row()].name)}") } else { to.push_str("<fn>") }
+        if unit != NONE { to.push_str(w.shown_name(unit).as_str()) } else if item & mir_types.INNER == 0 { to.write_format(f"extern {w.all.name(w.p.checked_program.heads.decls.rows[checked w.item(item).row()].name)}") } else { to.push_str("<fn>") }
     }
 
     fn push_ins(self, w: Whole, ins: Ins, inout to: String) {
@@ -197,9 +197,9 @@ impl Writer {
             self.push_place(w, ins.a, &to)
             to.push_str(" = ")
         }
-        if ins.flags & form.RELAXED != 0 { to.push_str("@fast_math ") }
+        if ins.flags & mir_types.RELAXED != 0 { to.push_str("@fast_math ") }
         let (between, cast) = (sign(ins.op), cast_word(ins.op))
-        let sure = if ins.flags & form.IS_SURE != 0 { "; unchecked" } else if ins.flags & form.CHECKED != 0 { "; checked" } else { "" }
+        let sure = if ins.flags & mir_types.IS_SURE != 0 { "; unchecked" } else if ins.flags & mir_types.CHECKED != 0 { "; checked" } else { "" }
         if !between.is_empty() {
             to.write_format(f"{between} (")
             self.push_operand(w, ins.b, &to)
@@ -289,7 +289,7 @@ impl Writer {
             Op.Switch => {
                 to.push_str("switchInt(")
                 self.push_operand(w, ins.a, &to)
-                let (yes, no) = (if ins.flags & form.COLD_TRUE != 0 { " [cold]" } else { "" }, if ins.flags & form.COLD_FALSE != 0 { " [cold]" } else { "" })
+                let (yes, no) = (if ins.flags & mir_types.COLD_TRUE != 0 { " [cold]" } else { "" }, if ins.flags & mir_types.COLD_FALSE != 0 { " [cold]" } else { "" })
                 to.write_format(f") -> [true: bb{ins.b}{yes}, otherwise: bb{ins.c}{no}]")
             }
             Op.Choose => {

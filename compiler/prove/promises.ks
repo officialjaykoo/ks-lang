@@ -6,10 +6,10 @@ use base.ids.RowId
 use base.names
 use base.names.Names
 use check.decls
-use check.types.Kind
+use check.check_types.Kind
 use check.heads.Sources
-use mir.form.Op
-use mir.program.Program
+use mir.mir_types.Op
+use mir.lower_program.Program
 use parse.files.File
 use parse.tree.Node
 use parse.tree.NodeKind

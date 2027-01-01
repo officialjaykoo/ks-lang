@@ -8,10 +8,10 @@ use base.names
 use check.callables
 use check.heads.Heads
 use check.reach.Reaches
-use check.regions
+use check.check_regions
 use check.heads.Sources
-use check.types
-use check.types.Kind
+use check.check_types
+use check.check_types.Kind
 use parse.tree.NodeKind
 use parse.tree.NONE
 
@@ -73,12 +73,12 @@ impl Views {
 
     // Whether the access list has a number for a value of the type.
     pub fn is_numbered(inout self, inout h: Heads, s: Sources, ty: u32) -> bool {
-        self.is_tracked(&h, s, ty) || (self.has_regions && regions.may_point(&h, s, &self, ty))
+        self.is_tracked(&h, s, ty) || (self.has_regions && check_regions.may_point(&h, s, &self, ty))
     }
 
     // The same for the result of a call.
     pub fn is_result(inout self, inout h: Heads, s: Sources, ty: u32) -> bool {
-        self.holds_view(&h, s, ty) || (self.has_regions && regions.may_point(&h, s, &self, ty))
+        self.holds_view(&h, s, ty) || (self.has_regions && check_regions.may_point(&h, s, &self, ty))
     }
 
     pub fn is_exclusive(inout self, inout h: Heads, s: Sources, ty: u32) -> bool {
@@ -88,12 +88,12 @@ impl Views {
 
 
 pub fn is_aggregate(kind: Kind) -> bool {
-    kind == Kind.Declared || kind == Kind.Tuple || kind == Kind.Array || kind == Kind.Closure || types.is_param(kind)
+    kind == Kind.Declared || kind == Kind.Tuple || kind == Kind.Array || kind == Kind.Closure || check_types.is_param(kind)
 }
 
 // A pointer with a length.
 pub fn is_fat_view(kind: Kind, ty: u32) -> bool {
-    kind == Kind.Slice || kind == Kind.SliceMut || ty == types.STR
+    kind == Kind.Slice || kind == Kind.SliceMut || ty == check_types.STR
 }
 
 // The name in the `@lang` of a type of std, or `NO_NAME`.
@@ -128,7 +128,7 @@ pub fn parts_of(inout h: Heads, s: Sources, ty: u32, inout parts: List[u32]) {
 // Whether a view is in it, or with `strs` also a `Str`.
 fn holds(inout h: Heads, s: Sources, ty: u32, strs: bool, inout seen: List[u32]) -> bool {
     let item = h.pool.item(ty)
-    if ty == types.STR { return strs }
+    if ty == check_types.STR { return strs }
     match item.kind {
         Kind.Slice => return true,
         Kind.SliceMut => return true,

@@ -3,8 +3,8 @@
 
 use base.names
 use check.bounds
-use check.Checker
-use check.closures
+use check.check_bodies.Checker
+use check.check_closures
 use check.heads.Fail
 use check.heads.Heads
 use check.heads.Sources
@@ -13,15 +13,15 @@ use check.lookup
 use check.methods.Written
 use check.mistakes.BodyError
 use check.mistakes.Wrong
-use check.types
-use check.types.Kind
+use check.check_types
+use check.check_types.Kind
 use parse.files.File
 use parse.tree
 use parse.tree.NodeKind
 use parse.tree.NONE
 
 // The types that `sum` can add.
-comptime let SUMS: Array[u32, 6] = [types.I32, types.I64, types.U64, types.USIZE, types.F32, types.F64]
+comptime let SUMS: Array[u32, 6] = [check_types.I32, check_types.I64, check_types.U64, check_types.USIZE, check_types.F32, check_types.F64]
 
 impl Checker {
     // What `next` of an iterator returns, and what is in that.
@@ -57,7 +57,7 @@ impl Checker {
         }
         if is_least { return self.iter_fn(&h, s, c.id, if c.name == names.MIN { names.ITER_MIN } else { names.ITER_MAX }, [ty][..], base, node) }
         if c.name != names.FOLD {
-            let made = self.iter_callable(&h, s, f, f.tree.number(self.part, c.from), [types.BOOL, item][..])?
+            let made = self.iter_callable(&h, s, f, f.tree.number(self.part, c.from), [check_types.BOOL, item][..])?
             self.waiting.push(made)
             return self.iter_fn(&h, s, c.id, if c.name == names.POSITION { names.ITER_POSITION } else { names.ITER_ANY + c.name - names.ANY }, [ty, self.ty(made)][..], base, node)
         }
@@ -81,8 +81,8 @@ impl Checker {
             let arg = f.tree.number(self.part, c.from)
             let at = self.node(f, arg)
             if c.name == names.TAKE || c.name == names.SKIP || c.name == names.STEP_BY {
-                let made = self.expr(&h, s, f, self.given(f, arg).value, types.USIZE)?
-                if self.ty(made) != types.USIZE {
+                let made = self.expr(&h, s, f, self.given(f, arg).value, check_types.USIZE)?
+                if self.ty(made) != check_types.USIZE {
                     var e = BodyError.new(Wrong.IterNumber, at.first, at.last)
                     e.name = c.name
                     e.ty = self.ty(made)
@@ -109,10 +109,10 @@ impl Checker {
                         e.ty2 = found
                         return Err(self.fail(e))
                     }
-                    self.waiting.push(self.add(Op.Bool, 0, 0, types.BOOL, node))
+                    self.waiting.push(self.add(Op.Bool, 0, 0, check_types.BOOL, node))
                 }
             } else {
-                let made = self.iter_callable(&h, s, f, arg, [if c.name == names.FILTER || c.name == names.TAKE_WHILE { types.BOOL } else { NONE }, item][..])?
+                let made = self.iter_callable(&h, s, f, arg, [if c.name == names.FILTER || c.name == names.TAKE_WHILE { check_types.BOOL } else { NONE }, item][..])?
                 self.waiting.push(made)
                 args.push(self.ty(made))
                 if c.name == names.MAP_METHOD {
@@ -128,7 +128,7 @@ impl Checker {
                     if of.kind != Kind.Declared || of.row() != self.std.option { return Err(self.wrong_type(Wrong.NoOption, at, result)) }
                     args.push(h.pool.list(of)[checked 0])
                 }
-                if c.name == names.TAKE_WHILE { self.waiting.push(self.add(Op.Bool, 0, 0, types.BOOL, node)) }
+                if c.name == names.TAKE_WHILE { self.waiting.push(self.add(Op.Bool, 0, 0, check_types.BOOL, node)) }
             }
         }
         let made = h.with_types(s, self.place(), c.id, row, args[..])?
@@ -161,7 +161,7 @@ impl Checker {
         var types_of = List[u32].new()
         var lends = false
         for (i, ty) in sig.iter().enumerate() {
-            if ty == NONE { types_of.push(types.UNIT) } else if i > 0 && types.is_place(h.pool.item(ty).kind) { types_of.push(h.pool.item(ty).a) } else { types_of.push(ty) }
+            if ty == NONE { types_of.push(check_types.UNIT) } else if i > 0 && check_types.is_place(h.pool.item(ty).kind) { types_of.push(h.pool.item(ty).a) } else { types_of.push(ty) }
             if i > 0 && lent_part(h, types_of[checked i]) != NONE { lends = true }
         }
         let has_result = sig[checked 0] != NONE
@@ -196,7 +196,7 @@ impl Checker {
             let param = self.node(f, f.tree.number(self.part, from + i))
             if param.b == NONE { continue }
             let found = h.argument(s, f, self.place(), param.b)?
-            let wanted = closures.written_type(&h, types_of[checked i.to_usize() + 1])
+            let wanted = check_closures.written_type(&h, types_of[checked i.to_usize() + 1])
             if found != wanted {
                 var e = BodyError.new(Wrong.IterParamType, param.first, param.last)
                 e.name = param.a
@@ -233,7 +233,7 @@ impl Checker {
             let of = h.pool.item(item)
             fits = of.kind == Kind.Tuple && h.pool.list(of) == args[checked 1..]
         }
-        if to.row() == self.std.string { fits = item == types.CHAR }
+        if to.row() == self.std.string { fits = item == check_types.CHAR }
         if !fits { return Err(Fail.Open) }
         self.iter_fn(&h, s, c.id, names.ITER_COLLECT + (if is_list { 0u32 } else if is_set { 1u32 } else if is_map { 2u32 } else { 3u32 }), args[..], base, node)
     }
@@ -252,7 +252,7 @@ fn fn_type(inout h: Heads, types_of: List[u32]) -> u32 {
 // The type of a part that stays in its container, or `NONE`.
 fn lent_part(h: Heads, ty: u32) -> u32 {
     let item = h.pool.item(ty)
-    if types.is_place(h.pool.item(ty).kind) { return item.a }
+    if check_types.is_place(h.pool.item(ty).kind) { return item.a }
     if item.kind != Kind.Tuple { return NONE }
     for part in h.pool.list(item) {
         let found = lent_part(h, part)

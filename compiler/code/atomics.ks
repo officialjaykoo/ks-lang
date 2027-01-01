@@ -1,15 +1,15 @@
 // Atomic numbers.
 
-use check.types
-use code.text
-use code.text.I32
-use code.text.I64
-use code.text.PTR
-use code.text.Value
-use code.text.ValueKind
+use check.check_types
+use code.emit_llvm_text
+use code.emit_llvm_text.I32
+use code.emit_llvm_text.I64
+use code.emit_llvm_text.PTR
+use code.emit_llvm_text.Value
+use code.emit_llvm_text.ValueKind
 use code.whole.Whole
 use code.writer.Writer
-use mir.form
+use mir.mir_types
 use parse.tree.NONE
 
 // By the number of the `Ordering`; the last one is for all others. For a load, a store, one that does both, and for one that fails.
@@ -45,7 +45,7 @@ impl Writer {
             self.go(start + 5)
         }
         self.begin(start + 5)
-        if name == "__atomic_store" || name == "__atomic_fence" { return text.POISON }
+        if name == "__atomic_store" || name == "__atomic_fence" { return emit_llvm_text.POISON }
         let word = self.text.word(w, if name == "__atomic_cmpxchg" { pair } else { ty })
         let made = self.register()
         self.body.write_format(f"  {made} = phi {word} {ways.as_str()[checked 2..]}\n")
@@ -55,14 +55,14 @@ impl Writer {
     fn one_order(inout self, w: Whole, name: Str, ty: u32, pair: u32, order: usize, args: List[Value]) -> Value {
         if name == "__atomic_fence" {
             self.body.write_format(f"  fence {FENCES[checked order]}\n")
-            return text.POISON
+            return emit_llvm_text.POISON
         }
         let word = self.text.word(w, ty)
         let align = w.layouts.size(ty)
         let at = args[checked 0]
         if name == "__atomic_store" {
             self.body.write_format(f"  store atomic {word} {args[checked 1]}, ptr {at} {STORES[checked order]}, align {align}\n")
-            return text.POISON
+            return emit_llvm_text.POISON
         }
         let made = self.register()
         if name == "__atomic_load" {
@@ -79,7 +79,7 @@ impl Writer {
         self.body.write_format(f"  {old} = extractvalue {{ {word}, i1 }} {made}, 0\n  {is_new} = extractvalue {{ {word}, i1 }} {made}, 1\n")
         // The program wants them the other way round.
         let both = self.text.word(w, pair)
-        let first = self.insert(both, text.POISON, text.I1, is_new, 0)
+        let first = self.insert(both, emit_llvm_text.POISON, emit_llvm_text.I1, is_new, 0)
         self.insert(both, first, word, old, 1)
     }
 }

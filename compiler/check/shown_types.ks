@@ -6,13 +6,13 @@ use base.ids.RowId
 use base.names
 use base.names.Names
 use check.abilities.is_value
-use check.exprs
+use check.check_exprs
 use check.decls.STD
 use check.heads.Heads
 use check.heads.Sources
-use check.later
-use check.types
-use check.types.Kind
+use check.comptime_exprs
+use check.check_types
+use check.check_types.Kind
 use parse.tree
 use parse.tree.NONE
 
@@ -23,18 +23,18 @@ impl Heads {
         let item = self.pool.item(ty)
         match item.kind {
             Kind.Fixed => {
-                if ty == types.UNIT { buf.push_str("()") }
-                if ty == types.NEVER { buf.push_str("Never") }
-                if ty == types.STR { buf.push_str("Str") }
-                if ty == types.UNIT_VALUE { buf.push_str("unit") }
-                if ty == types.FALSE { buf.push_str("false") }
-                if ty == types.TRUE { buf.push_str("true") }
-                if ty >= types.BOOL && ty <= types.F64 { buf.push_str(all.name(ty - types.BOOL + names.BOOL)) }
+                if ty == check_types.UNIT { buf.push_str("()") }
+                if ty == check_types.NEVER { buf.push_str("Never") }
+                if ty == check_types.STR { buf.push_str("Str") }
+                if ty == check_types.UNIT_VALUE { buf.push_str("unit") }
+                if ty == check_types.FALSE { buf.push_str("false") }
+                if ty == check_types.TRUE { buf.push_str("true") }
+                if ty >= check_types.BOOL && ty <= check_types.F64 { buf.push_str(all.name(ty - check_types.BOOL + names.BOOL)) }
             }
             Kind.SmallInt => buf.write_format(f"{item.b}"),
             Kind.BigInt => {
                 let bits = self.pool.int_bits(item)
-                if exprs.is_signed(item.a) && bits.wrapping_to_i128() < 0 { buf.write_format(f"n{0u128 - bits}") } else { buf.write_format(f"{bits}") }
+                if check_exprs.is_signed(item.a) && bits.wrapping_to_i128() < 0 { buf.write_format(f"n{0u128 - bits}") } else { buf.write_format(f"{bits}") }
             }
             Kind.Ptr => {
                 buf.push('*')
@@ -111,7 +111,7 @@ impl Heads {
             Kind.Sum => {
                 let sides = self.pool.list(item)
                 self.push_type(sides[checked 0], from, s, all, &buf)
-                buf.write_format(f" {later.sign(item.a)} ")
+                buf.write_format(f" {comptime_exprs.sign(item.a)} ")
                 self.push_type(sides[checked 1], from, s, all, &buf)
             }
             Kind.TupleValue => {
@@ -127,8 +127,8 @@ impl Heads {
     }
 
     // The name of a type parameter: `Io` for that behind `io: Io`.
-    pub fn param_name(self, s: Sources, item: types.Item) -> u32 {
-        if item.b == types.SELF { return names.SELF_TYPE }
+    pub fn param_name(self, s: Sources, item: check_types.Item) -> u32 {
+        if item.b == check_types.SELF { return names.SELF_TYPE }
         let at = self.spot(s, item.row())
         let id = self.generic(s.file(at.which), at, item.b)
         if id == NONE { names.IO } else { s.file(at.which).tree.node(at.part, id).a }
@@ -188,7 +188,7 @@ impl Heads {
         }
     }
 
-    fn push_built_in(self, name: Str, item: types.Item, from: RowId, s: Sources, all: Names, inout buf: String) {
+    fn push_built_in(self, name: Str, item: check_types.Item, from: RowId, s: Sources, all: Names, inout buf: String) {
         buf.push_str(name)
         buf.push('[')
         self.push_type(item.a, from, s, all, &buf)
@@ -199,7 +199,7 @@ impl Heads {
         buf.push(']')
     }
 
-    fn push_function(self, head: Str, item: types.Item, from: RowId, s: Sources, all: Names, inout buf: String) {
+    fn push_function(self, head: Str, item: check_types.Item, from: RowId, s: Sources, all: Names, inout buf: String) {
         let list = self.pool.list(item)
         buf.push_str(head)
         self.push_types(list[checked 1..], from, s, all, &buf)

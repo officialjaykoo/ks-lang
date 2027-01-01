@@ -5,13 +5,13 @@
 
 use base.ids.NO_ROW
 use base.names
-use check.types
-use check.types.Kind
+use check.check_types
+use check.check_types.Kind
 use code.layouts
 use code.layouts.TagKind
 use code.whole.Whole
 use code.writer.Writer
-use mir.form
+use mir.mir_types
 use mir.known
 use parse.tree.NONE
 
@@ -109,10 +109,10 @@ fn escaped(text: Str) -> String {
 }
 
 fn encoding(ty: u32) -> Str {
-    if ty == types.BOOL { return "boolean" }
-    if ty == types.CHAR { return "UTF" }
-    if ty == types.F32 || ty == types.F64 { return "float" }
-    if ty == types.I8 || ty == types.I16 || ty == types.I32 || ty == types.I64 || ty == types.I128 || ty == types.ISIZE { "signed" } else { "unsigned" }
+    if ty == check_types.BOOL { return "boolean" }
+    if ty == check_types.CHAR { return "UTF" }
+    if ty == check_types.F32 || ty == check_types.F64 { return "float" }
+    if ty == check_types.I8 || ty == check_types.I16 || ty == check_types.I32 || ty == check_types.I64 || ty == check_types.I128 || ty == check_types.ISIZE { "signed" } else { "unsigned" }
 }
 
 impl Writer {
@@ -173,7 +173,7 @@ impl Writer {
             if of.from == NONE { continue }
             let its = w.p.nodes_of(self.u.body, self.u.inner).locals[checked of.from.to_usize()]
             if its.name == names.NO_NAME || w.all.name(its.name).starts_with("__") { continue }
-            let is_param = of.flags & form.IS_PARAM != 0
+            let is_param = of.flags & mir_types.IS_PARAM != 0
             if !is_param { self.node = self.first_use(w, local) }
             let (_, line, column) = w.stops.position(w, self.unit, if is_param { NONE } else { self.node })
             let ty = self.debug_type(w, self.type_of_local(w, local))
@@ -191,8 +191,8 @@ impl Writer {
     fn first_use(self, w: Whole, local: u32) -> u32 {
         for i in 0..self.u.ins.count {
             let ins = w.lists(self.unit).instruction(self.u, i)
-            if ins.op == form.Op.Lend { if ins.a == local { return ins.node } else { continue } }
-            if ins.op == form.Op.Goto || ins.op == form.Op.Switch || ins.op == form.Op.Check || ins.op == form.Op.Stop || ins.a >= self.u.places.count { continue }
+            if ins.op == mir_types.Op.Lend { if ins.a == local { return ins.node } else { continue } }
+            if ins.op == mir_types.Op.Goto || ins.op == mir_types.Op.Switch || ins.op == mir_types.Op.Check || ins.op == mir_types.Op.Stop || ins.a >= self.u.places.count { continue }
             if w.lists(self.unit).place(self.u, ins.a).local == local { return ins.node }
         }
         NONE
@@ -228,15 +228,15 @@ impl Writer {
         var shown = String.new()
         w.p.checked_program.heads.push_type(ty, NO_ROW, w.s, w.all, &shown)
         let name = escaped(shown.as_str())
-        if ty < types.FIXED_COUNT && ty != types.STR {
-            if ty == types.UNIT || ty == types.NEVER { return self.basic("unit", 8, "unsigned") }
+        if ty < check_types.FIXED_COUNT && ty != check_types.STR {
+            if ty == check_types.UNIT || ty == check_types.NEVER { return self.basic("unit", 8, "unsigned") }
             return self.basic(name.as_str(), bytes * 8, encoding(ty))
         }
         if of.kind == Kind.Simd || of.kind == Kind.Mask {
             let one = if of.kind == Kind.Mask { self.basic("bool", 8, "boolean") } else { self.debug_type(w, of.a) }
             return self.lanes(one, layouts.length_of(w.p, of.b), bytes, ", flags: DIFlagVector")
         }
-        let is_view = ty == types.STR || of.kind == Kind.Slice || of.kind == Kind.SliceMut
+        let is_view = ty == check_types.STR || of.kind == Kind.Slice || of.kind == Kind.SliceMut
         if !is_view && !w.p.has(ty, known.IS_AGGREGATE) && of.kind != Kind.Ptr && of.kind != Kind.LetPlace && of.kind != Kind.InoutPlace {
             let byte = self.basic("u8", 8, "unsigned")
             return self.pointer(byte)
@@ -258,7 +258,7 @@ impl Writer {
         }
         var list = String.new()
         if is_view {
-            let one = if ty == types.STR { self.basic("u8", 8, "unsigned") } else { self.debug_type(w, of.a) }
+            let one = if ty == check_types.STR { self.basic("u8", 8, "unsigned") } else { self.debug_type(w, of.a) }
             let (at, len) = (self.pointer(one), self.basic("usize", 64, "unsigned"))
             self.member("ptr", at, 8, 0, &list)
             self.member("len", len, 8, 8, &list)

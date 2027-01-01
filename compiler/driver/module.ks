@@ -3,7 +3,7 @@
 use base.ids.NO_ROW
 use code.runtime
 use code.target
-use code.text
+use code.emit_llvm_text
 use code.whole.Whole
 use code.writer.Writer
 use code.function
@@ -69,7 +69,7 @@ pub fn module_text(w: Whole, number: u32, asks: bool, inout open: List[String], 
     // The other modules know those of the one with the start.
     before.push_str(runtime.state(if !is_split { "private" } else if is_main { "hidden" } else { "external hidden" }, counts, tests).as_str())
     if is_split && is_main {
-        for of in [("__ks_stdin", text.STDIN), ("__ks_sched_state", text.SCHEDULER)][..] { writer.text.define_variable(of.0, of.1) }
+        for of in [("__ks_stdin", emit_llvm_text.STDIN), ("__ks_sched_state", emit_llvm_text.SCHEDULER)][..] { writer.text.define_variable(of.0, of.1) }
     }
     let uw = if w.options.debug != 0 { " uwtable" } else { "" }
     let asan = if w.options.check_memory && w.options.system != target.SystemKind.Windows { " sanitize_address" } else { "" }

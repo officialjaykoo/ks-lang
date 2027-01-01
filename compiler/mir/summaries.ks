@@ -14,22 +14,22 @@
 // A summary belongs to an instance and not to its code: two that share it call different functions.
 
 use base.names
-use check.exprs
+use check.check_exprs
 use check.raw
 use check.raw.Effect
-use check.types
-use check.types.Kind
+use check.check_types
+use check.check_types.Kind
 use mir.drops
-use mir.form
-use mir.form.ConstKind
-use mir.form.Ins
-use mir.form.Lists
-use mir.form.Op
-use mir.form.Step
-use mir.form.Unit
+use mir.mir_types
+use mir.mir_types.ConstKind
+use mir.mir_types.Ins
+use mir.mir_types.Lists
+use mir.mir_types.Op
+use mir.mir_types.Step
+use mir.mir_types.Unit
 use mir.known
-use mir.program.Program
-use mir.share
+use mir.lower_program.Program
+use mir.share_units
 use parse.tree.NONE
 
 // Of a parameter: a list in it may be shorter or longer behind a call, or another one. This is not about lists in elements of others.
@@ -264,7 +264,7 @@ impl Summaries {
     pub fn add_head(inout self, l: Lists, u: Unit) {
         let number = self.all.len().wrapping_to_u32()
         let _ = if u.body == NONE { self.drops.insert(u.item, number) } else { self.functions.insert(u.item, number) }
-        self.all.push(Summary(marks: 0, group: NONE, first: self.params.len().wrapping_to_u32(), count: u.params, result: l.ty(u, l.local(u, form.RESULT).ty)))
+        self.all.push(Summary(marks: 0, group: NONE, first: self.params.len().wrapping_to_u32(), count: u.params, result: l.ty(u, l.local(u, mir_types.RESULT).ty)))
         for i in 0..u.params {
             let of = l.local(u, i + 1)
             self.params.push(0)
@@ -470,7 +470,7 @@ impl Summaries {
 }
 
 fn is_number(ty: u32) -> bool {
-    exprs.is_int(ty) || exprs.is_float(ty) || ty == types.BOOL || ty == types.CHAR
+    check_exprs.is_int(ty) || check_exprs.is_float(ty) || ty == check_types.BOOL || ty == check_types.CHAR
 }
 
 impl Walk {
@@ -555,9 +555,9 @@ impl Walk {
             if ins.op == Op.Lend { self.lent.push((ins.a, ins.b)) }
             if ins.op != Op.ParFor { continue }
             for value in l.list(u, ins.c + 6) {
-                let at = l.place(u, form.number_of(value))
+                let at = l.place(u, mir_types.number_of(value))
                 // Lowering makes a new local for each pointer, right in front of the loop. A variable of the program is never one.
-                if form.kind_of(value) != form.CONST && at.path == 0 && at.local > u.params && l.local(u, at.local).from == NONE { self.captured.push((at.local, NONE)) }
+                if mir_types.kind_of(value) != mir_types.CONST && at.path == 0 && at.local > u.params && l.local(u, at.local).from == NONE { self.captured.push((at.local, NONE)) }
             }
         }
         for i in 0..u.ins.count {
@@ -585,7 +585,7 @@ impl Walk {
         self.roots.clear()
         let at = l.place(u, place)
         // A whole variable that is no parameter: nothing that a caller sees.
-        if at.path == 0 && at.local > u.params && l.local(u, at.local).flags & form.IS_LENT == 0 { return }
+        if at.path == 0 && at.local > u.params && l.local(u, at.local).flags & mir_types.IS_LENT == 0 { return }
         self.used.clear()
         for _ in self.lent { self.used.push(false) }
         self.add_roots(p, l, u, place, Root(param: NONE, is_far: false, is_element: false, is_plain: is_number(l.ty(u, l.place(u, place).ty))))
@@ -596,7 +596,7 @@ impl Walk {
         var of = behind
         let _ = follow(p, l, u, at.path, l.ty(u, l.local(u, at.local).ty), &of)
         if at.local > 0 && at.local <= u.params { of.param = at.local - 1 }
-        if l.local(u, at.local).flags & form.IS_LENT == 0 { return self.roots.push(move of) }
+        if l.local(u, at.local).flags & mir_types.IS_LENT == 0 { return self.roots.push(move of) }
         for i in 0..self.lent.len() {
             if self.lent[checked i].0 != at.local || self.used[checked i] { continue }
             self.used[checked i] = true
@@ -689,7 +689,7 @@ impl Walk {
     }
 
     fn read(inout self, l: Lists, u: Unit, value: u32) {
-        if value != NONE && form.kind_of(value) != form.CONST { self.moved(l, u, form.number_of(value), if form.kind_of(value) == form.INOUT { LEAVES | ENTERS } else { LEAVES }) }
+        if value != NONE && mir_types.kind_of(value) != mir_types.CONST { self.moved(l, u, mir_types.number_of(value), if mir_types.kind_of(value) == mir_types.INOUT { LEAVES | ENTERS } else { LEAVES }) }
     }
 
     fn read_all(inout self, l: Lists, u: Unit, at: u32) {
@@ -700,29 +700,29 @@ impl Walk {
     fn arguments(inout self, p: Program, l: Lists, u: Unit, s: Summaries, number: u32, unit: u32, at: u32, to: u32) {
         let values = l.list(u, at)
         for (i, value) in values.iter().enumerate() {
-            if form.kind_of(value) == form.CONST { continue }
-            let place = form.number_of(value)
+            if mir_types.kind_of(value) == mir_types.CONST { continue }
+            let place = mir_types.number_of(value)
             let param = i.wrapping_to_u32()
-            if form.kind_of(value) == form.INOUT {
+            if mir_types.kind_of(value) == mir_types.INOUT {
                 if unit == NONE { self.written(p, l, u, place) } else { self.written_by(p, l, u, place, unit, param, true) }
                 self.lent_lists(p, l, u, number, unit, values, i, to)
                 continue
             }
-            if form.kind_of(value) == form.MOVE { self.moved(l, u, place, LEAVES) }
+            if mir_types.kind_of(value) == mir_types.MOVE { self.moved(l, u, place, LEAVES) }
             // One that is not taken is passed as a pointer to it.
             if unit == NONE || !p.has(l.ty(u, l.place(u, place).ty), known.IS_AGGREGATE) { continue }
-            if s.head(unit, param).1 & form.IS_MOVE == 0 { self.written_by(p, l, u, place, unit, param, false) }
+            if s.head(unit, param).1 & mir_types.IS_MOVE == 0 { self.written_by(p, l, u, place, unit, param, false) }
         }
     }
 
     // A callee gets the lists in argument `i` to change: it can exchange the elements of one with another list that it reaches.
     fn lent_lists(inout self, p: Program, l: Lists, u: Unit, number: u32, unit: u32, values: Slice[u32], i: usize, to: u32) {
-        let (param, which) = self.covered(l, u, form.number_of(values[checked i]))
+        let (param, which) = self.covered(l, u, mir_types.number_of(values[checked i]))
         if param == NONE { return }
         let ty = l.ty(u, l.local(u, param + 1).ty)
         let has_all = which == NONE && !self.lists[checked param.to_usize()].1.is_empty()
         for k in 0..values.len() + 1 {
-            let place = if k == values.len() { to } else if k == i || form.kind_of(values[k]) == form.CONST { NONE } else { form.number_of(values[k]) }
+            let place = if k == values.len() { to } else if k == i || mir_types.kind_of(values[k]) == mir_types.CONST { NONE } else { mir_types.number_of(values[k]) }
             if place == NONE { continue }
             let other = l.ty(u, l.place(u, place).ty)
             if has_all {
@@ -818,7 +818,7 @@ impl Walk {
         self.read(l, u, closure)
         if unit == NONE { return }
         self.link(unit, NONE, STARTS, NONE, STARTS)
-        if form.kind_of(closure) != form.CONST { self.written_by(p, l, u, form.number_of(closure), unit, 0, false) }
+        if mir_types.kind_of(closure) != mir_types.CONST { self.written_by(p, l, u, mir_types.number_of(closure), unit, 0, false) }
     }
 
     fn instruction(inout self, p: Program, l: Lists, u: Unit, s: Summaries, number: u32, ins: Ins) {
@@ -875,20 +875,20 @@ impl Walk {
             }
             Op.Inside => {
                 let unit = s.unit_of(l.function(u, l.number(u, ins.c + 3)))
-                if form.kind_of(ins.b) == form.INOUT { self.written(p, l, u, form.number_of(ins.b)) }
+                if mir_types.kind_of(ins.b) == mir_types.INOUT { self.written(p, l, u, mir_types.number_of(ins.b)) }
                 self.read(l, u, ins.b)
                 self.runs(p, l, u, l.number(u, ins.c + 4), unit)
                 self.calls(unit)
-                if unit != NONE && l.number(u, ins.c + 1) == form.LOOKS && looks_at_shared(p, l, u, s.head(unit, 1).1, ins.b) { self.f.shared.push(unit) }
+                if unit != NONE && l.number(u, ins.c + 1) == mir_types.LOOKS && looks_at_shared(p, l, u, s.head(unit, 1).1, ins.b) { self.f.shared.push(unit) }
                 if l.number(u, ins.c + 2) != NONE { self.calls(s.unit_of(l.function(u, l.number(u, ins.c + 2)))) }
             }
             Op.Spawn => {
                 let item = l.function(u, l.number(u, ins.c + 1))
                 let unit = s.unit_of(item)
                 if ins.b != NONE {
-                    if form.kind_of(ins.b) == form.INOUT { self.written(p, l, u, form.number_of(ins.b)) }
+                    if mir_types.kind_of(ins.b) == mir_types.INOUT { self.written(p, l, u, mir_types.number_of(ins.b)) }
                     self.read(l, u, ins.b)
-                    if unit != NONE && form.kind_of(ins.b) != form.CONST && is_group(p, l.ty(u, l.place(u, form.number_of(ins.b)).ty)) { self.link(unit, NONE, WAITS, NONE, STARTS) }
+                    if unit != NONE && mir_types.kind_of(ins.b) != mir_types.CONST && is_group(p, l.ty(u, l.place(u, mir_types.number_of(ins.b)).ty)) { self.link(unit, NONE, WAITS, NONE, STARTS) }
                 }
                 self.runs(p, l, u, l.number(u, ins.c + 2), unit)
                 self.calls(unit)
@@ -915,7 +915,7 @@ impl Walk {
             Op.Box => {
                 self.read(l, u, ins.b)
                 self.marks |= ACTS
-                let closure = if form.kind_of(ins.b) == form.CONST { l.constant(u, form.number_of(ins.b)).ty } else { l.place(u, form.number_of(ins.b)).ty }
+                let closure = if mir_types.kind_of(ins.b) == mir_types.CONST { l.constant(u, mir_types.number_of(ins.b)).ty } else { l.place(u, mir_types.number_of(ins.b)).ty }
                 let unit = s.unit_of(l.ty(u, closure))
                 self.stands_for(BOXED, unit)
                 self.stands_for(BOXED, s.drop_of(l.ty(u, closure)))
@@ -932,8 +932,8 @@ impl Walk {
             Op.Slice => {
                 self.read(l, u, l.number(u, ins.c))
                 self.read(l, u, l.number(u, ins.c + 1))
-                let from = form.number_of(ins.b)
-                if form.kind_of(ins.b) != form.CONST && p.kind(l.ty(u, l.place(u, ins.a).ty)) == Kind.SliceMut && p.kind(l.ty(u, l.place(u, from).ty)) == Kind.Array { self.lanes_written(p, l, u, from) }
+                let from = mir_types.number_of(ins.b)
+                if mir_types.kind_of(ins.b) != mir_types.CONST && p.kind(l.ty(u, l.place(u, ins.a).ty)) == Kind.SliceMut && p.kind(l.ty(u, l.place(u, from).ty)) == Kind.Array { self.lanes_written(p, l, u, from) }
             }
             Op.Make => self.read_all(l, u, ins.b),
             Op.Array => self.read_all(l, u, ins.b),
@@ -966,12 +966,12 @@ impl Walk {
 
     fn capture(inout self, p: Program, l: Lists, u: Unit, value: u32) {
         self.read(l, u, value)
-        if form.kind_of(value) == form.CONST { return }
-        var place = form.number_of(value)
+        if mir_types.kind_of(value) == mir_types.CONST { return }
+        var place = mir_types.number_of(value)
         for of in self.captured.clone().into_iter() { if l.place(u, place).path == 0 && of.0 == l.place(u, place).local && of.1 != NONE { place = of.1 } }
         let ty = l.ty(u, l.place(u, place).ty)
         // One that the loop only reads.
-        if p.kind(l.ty(u, l.place(u, form.number_of(value)).ty)) == Kind.LetPlace { return }
+        if p.kind(l.ty(u, l.place(u, mir_types.number_of(value)).ty)) == Kind.LetPlace { return }
         // The loop cannot change the length of a list that it gets.
         if !p.known.has_length(p.checked_program.heads, ty) && !is_number(ty) { self.written(p, l, u, place) }
     }
@@ -988,8 +988,8 @@ impl Walk {
 
 // Whether a closure gets the value of an `Rc` or `Arc` to look at. A view of an element is the only way to it.
 fn looks_at_shared(p: Program, l: Lists, u: Unit, flags: u32, value: u32) -> bool {
-    let item = p.checked_program.heads.pool.item(l.ty(u, l.place(u, form.number_of(value)).ty))
-    flags & form.IS_INOUT == 0 && !(item.kind == Kind.Declared && item.row() == p.checked_program.heads.decls.std_item(names.MUT_ELEM))
+    let item = p.checked_program.heads.pool.item(l.ty(u, l.place(u, mir_types.number_of(value)).ty))
+    flags & mir_types.IS_INOUT == 0 && !(item.kind == Kind.Declared && item.row() == p.checked_program.heads.decls.std_item(names.MUT_ELEM))
 }
 
 // What a function of the compiler does, by its name.
@@ -1018,7 +1018,7 @@ fn follow(p: Program, l: Lists, u: Unit, path: u32, ty: u32, inout of: Root) -> 
         return before
     }
     let from = l.path(u, last.before)
-    let made = share.part(p, before, last.step, if from.step == Step.Variant { from.number } else { NONE }, last.number).unwrap()
+    let made = share_units.part(p, before, last.step, if from.step == Step.Variant { from.number } else { NONE }, last.number).unwrap()
     if last.step == Step.Deref {
         of.is_far = true
         of.is_plain = false
@@ -1047,7 +1047,7 @@ pub fn leads_to(p: Program, ty: u32, to: u32, inout seen: List[u32], search: u32
     if ty == to || item.kind == Kind.BoxedFn { return true }
     if seen[checked ty.to_usize()] == search { return false }
     seen[checked ty.to_usize()] = search
-    if types.has_type(item.kind) || item.kind == Kind.Array { return leads_to(p, item.a, to, &seen, search) }
+    if check_types.has_type(item.kind) || item.kind == Kind.Array { return leads_to(p, item.a, to, &seen, search) }
     for part in p.known.fields(ty) { if leads_to(p, part, to, &seen, search) { return true } }
     false
 }

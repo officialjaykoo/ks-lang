@@ -8,10 +8,10 @@
 use base.ids.NO_ROW
 use base.names
 use check.bounds
-use check.calls.Mark
-use check.Checker
+use check.check_calls.Mark
+use check.check_bodies.Checker
 use check.decls.STD
-use check.exprs
+use check.check_exprs
 use check.heads
 use check.heads.Fail
 use check.heads.Heads
@@ -27,8 +27,8 @@ use check.methods.method_item
 use check.methods.Written
 use check.mistakes.BodyError
 use check.mistakes.Wrong
-use check.types
-use check.types.Kind
+use check.check_types
+use check.check_types.Kind
 use parse.files
 use parse.files.File
 use parse.fstr
@@ -96,9 +96,9 @@ impl Checker {
         let base = self.waiting.len()
         let of = self.string_type(&h)
         let buf = self.add_local(names.NO_NAME, of, hir.IS_VAR)
-        let size = self.int_node(&h, types.USIZE, room, node)
+        let size = self.int_node(&h, check_types.USIZE, room, node)
         let made = self.string_call(&h, names.WITH_CAPACITY, of, [size][..], of, node)?
-        self.waiting.push(self.add(Op.Let, buf, made, types.UNIT, node))
+        self.waiting.push(self.add(Op.Let, buf, made, check_types.UNIT, node))
         let place = self.add(Op.Local, buf, 0, of, node)
         self.write_parts(&h, s, f, place, parts, node)?
         let tail = self.add(Op.Move, self.add(Op.Local, buf, 0, of, node), 0, of, node)
@@ -124,7 +124,7 @@ impl Checker {
             let base = self.waiting.len()
             let buf = self.settled(place, has_value(f, self.part, value))?
             self.write_parts(&h, s, f, buf, value, node)?
-            return Ok(Some(self.end_block(base, NONE, types.UNIT, node)))
+            return Ok(Some(self.end_block(base, NONE, check_types.UNIT, node)))
         }
         if prints && value.kind == NodeKind.FStr { return Ok(Some(self.print_parts(&h, s, f, c, made, value)?)) }
         if item.kind == Kind.Tuple && (c.name == names.SHOW_METHOD || c.name == names.DEBUG_METHOD) && (h.pool.list(item).len() > 12 || loan_calls.holds_lent(h, ty)) {
@@ -185,7 +185,7 @@ impl Checker {
         let node = self.body.node(value)
         let at = tree.Node(kind: NodeKind.Name, first: node.first, last: node.last, a: 0, b: 0)
         let local = self.add_local(names.NO_NAME, node.ty, 0)
-        self.waiting.push(self.add(Op.Let, local, value, types.UNIT, at))
+        self.waiting.push(self.add(Op.Let, local, value, check_types.UNIT, at))
         self.like(node.op, self.add(Op.Local, local, 0, node.ty, at), at)
     }
 
@@ -211,7 +211,7 @@ impl Checker {
 
     fn str_node(inout self, inout h: Heads, text: Str, at: tree.Node) -> u32 {
         let id = h.pool.str_value(text)
-        self.add(Op.Value, id, 0, types.STR, at)
+        self.add(Op.Value, id, 0, check_types.STR, at)
     }
 
     // A call of a function or method of `String`, whose type is `of`.
@@ -235,7 +235,7 @@ impl Checker {
         let base = self.waiting.len()
         for arg in args { self.waiting.push(arg) }
         let start = self.end_list(base)
-        self.waiting.push(self.add(Op.Call, callee, start, types.UNIT, at))
+        self.waiting.push(self.add(Op.Call, callee, start, check_types.UNIT, at))
         Ok(())
     }
 
@@ -276,7 +276,7 @@ impl Checker {
     fn push_text_to(inout self, inout h: Heads, buf: u32, text: Str, at: tree.Node) -> Result[(), Fail] {
         if text.is_empty() { return Ok(()) }
         let args = [self.inout_of(buf), self.str_node(&h, text, at)]
-        self.waiting.push(self.string_call(&h, names.PUSH_STR, self.ty(buf), args[..], types.UNIT, at)?)
+        self.waiting.push(self.string_call(&h, names.PUSH_STR, self.ty(buf), args[..], check_types.UNIT, at)?)
         Ok(())
     }
 
@@ -285,31 +285,31 @@ impl Checker {
         let has_width = format.flags & tree.HAS_WIDTH != 0
         var start = NONE
         if has_width {
-            let len = self.string_call(&h, names.BYTE_LEN, self.ty(buf), [self.again(buf, at)][..], types.USIZE, at)?
-            start = self.add_local(names.NO_NAME, types.USIZE, 0)
-            self.waiting.push(self.add(Op.Let, start, len, types.UNIT, at))
+            let len = self.string_call(&h, names.BYTE_LEN, self.ty(buf), [self.again(buf, at)][..], check_types.USIZE, at)?
+            start = self.add_local(names.NO_NAME, check_types.USIZE, 0)
+            self.waiting.push(self.add(Op.Let, start, len, check_types.UNIT, at))
         }
         if format.flags & (tree.LOWER_HEX | tree.UPPER_HEX | tree.BINARY) != 0 {
             self.check_integer(ty, format, at)?
             let bits = self.unsigned(value)
-            let of = if exprs.int_width(ty) == 128 { types.U128 } else { types.U64 }
+            let of = if check_exprs.int_width(ty) == 128 { check_types.U128 } else { check_types.U64 }
             let args = [self.cast_to(Op.WrappingCast, bits, of, at), self.int_node(&h, of, base_of(format), at), self.bool(format.flags & tree.UPPER_HEX != 0, at), self.inout_of(buf)]
-            self.push_own_call(&h, if of == types.U128 { names.FMT_U128_BASE } else { names.FMT_U64_BASE }, [NONE][checked ..0], args[..], at)?
+            self.push_own_call(&h, if of == check_types.U128 { names.FMT_U128_BASE } else { names.FMT_U64_BASE }, [NONE][checked ..0], args[..], at)?
         } else if format.flags & tree.HAS_PRECISION != 0 {
             self.check_float(ty, format, at)?
-            let args = [self.cast_to(Op.Cast, value, types.F64, at), self.int_node(&h, types.I32, format.precision.to_u128(), at), self.inout_of(buf)]
+            let args = [self.cast_to(Op.Cast, value, check_types.F64, at), self.int_node(&h, check_types.I32, format.precision.to_u128(), at), self.inout_of(buf)]
             self.push_own_call(&h, names.FMT_F64, [NONE][checked ..0], args[..], at)?
         } else {
             self.show(&h, s, f, buf, id, value, format.flags & tree.DEBUG != 0, at)?
         }
         if !has_width { return Ok(()) }
-        let from = self.add(Op.Local, start, 0, types.USIZE, at)
+        let from = self.add(Op.Local, start, 0, check_types.USIZE, at)
         let pad = self.pad(&h, ty, format, at)
         self.push_own_call(&h, names.FMT_PAD, [NONE][checked ..0], [self.inout_of(buf), from, pad[0], pad[1], pad[2]][..], at)
     }
 
     fn check_integer(inout self, ty: u32, format: Format, at: tree.Node) -> Result[(), Fail] {
-        if exprs.is_int(ty) { return Ok(()) }
+        if check_exprs.is_int(ty) { return Ok(()) }
         var e = BodyError.new(Wrong.NotInteger, at.first, at.last)
         e.ty = ty
         e.number = format.flags
@@ -317,7 +317,7 @@ impl Checker {
     }
 
     fn check_float(inout self, ty: u32, format: Format, at: tree.Node) -> Result[(), Fail] {
-        if exprs.is_float(ty) { return Ok(()) }
+        if check_exprs.is_float(ty) { return Ok(()) }
         // The text says it as it is written.
         if format.precision > 0xFFFF_FFFFu64 { return Err(Fail.Open) }
         var e = BodyError.new(Wrong.NotFloat, at.first, at.last)
@@ -328,26 +328,26 @@ impl Checker {
 
     // The width, how to align in it, and what fills it. Numbers stand at the right if nothing else is written.
     fn pad(inout self, inout h: Heads, ty: u32, format: Format, at: tree.Node) -> Array[u32, 3] {
-        if types.is_param(h.pool.item(ty).kind) && format.flags & tree.ALIGN == 0 { h.ask_later(Question.Shows, ty) }
+        if check_types.is_param(h.pool.item(ty).kind) && format.flags & tree.ALIGN == 0 { h.ask_later(Question.Shows, ty) }
         let align = match format.flags & tree.ALIGN {
-            0 => if exprs.is_number(ty) { 1u128 } else { 0u128 },
+            0 => if check_exprs.is_number(ty) { 1u128 } else { 0u128 },
             1 => 0u128,
             2 => 1u128,
             _ => 2u128,
         }
-        [self.int_node(&h, types.USIZE, format.width.to_u128(), at), self.int_node(&h, types.U8, align, at), self.add(Op.Char, format.fill, 0, types.CHAR, at)]
+        [self.int_node(&h, check_types.USIZE, format.width.to_u128(), at), self.int_node(&h, check_types.U8, align, at), self.add(Op.Char, format.fill, 0, check_types.CHAR, at)]
     }
 
     // The bits of an integer as the unsigned type of its width.
     fn unsigned(inout self, value: u32) -> u32 {
         let node = self.body.node(value)
-        if !exprs.is_signed(node.ty) { return value }
-        let to = match exprs.int_width(node.ty) {
-            8 => types.U8,
-            16 => types.U16,
-            32 => types.U32,
-            64 => types.U64,
-            _ => types.U128,
+        if !check_exprs.is_signed(node.ty) { return value }
+        let to = match check_exprs.int_width(node.ty) {
+            8 => check_types.U8,
+            16 => check_types.U16,
+            32 => check_types.U32,
+            64 => check_types.U64,
+            _ => check_types.U128,
         }
         self.add(Op.WrappingCast, value, 0, to, tree.Node(kind: NodeKind.Name, first: node.first, last: node.last, a: 0, b: 0))
     }
@@ -366,7 +366,7 @@ impl Checker {
     fn lent_value(inout self, h: Heads, value: u32) -> u32 {
         let node = self.body.node(value)
         let item = h.pool.item(node.ty)
-        if !types.is_place(item.kind) { return value }
+        if !check_types.is_place(item.kind) { return value }
         self.add(Op.Deref, value, 0, item.a, tree.Node(kind: NodeKind.Name, first: node.first, last: node.last, a: 0, b: 0))
     }
 
@@ -387,7 +387,7 @@ impl Checker {
             if count == 1 { self.push_text_to(&h, buf, ",", at)? }
             return self.push_text_to(&h, buf, ")", at)
         }
-        if types.is_param(item.kind) { h.ask_later(Question.Shows, ty) }
+        if check_types.is_param(item.kind) { h.ask_later(Question.Shows, ty) }
         let of = if is_debug { names.DEBUG } else { names.SHOW }
         let args = [value, self.inout_of(buf)]
         let made = self.trait_call(&h, s, id, h.decls.std_item(of), if is_debug { names.DEBUG_METHOD } else { names.SHOW_METHOD }, ty, args[..], at)?
@@ -407,7 +407,7 @@ impl Checker {
     fn kept_as(inout self, value: u32, flags: u32, at: tree.Node) -> u32 {
         let ty = self.ty(value)
         let local = self.add_local(names.NO_NAME, ty, flags)
-        self.waiting.push(self.add(Op.Let, local, value, types.UNIT, at))
+        self.waiting.push(self.add(Op.Let, local, value, check_types.UNIT, at))
         self.add(Op.Local, local, 0, ty, at)
     }
 
@@ -444,7 +444,7 @@ impl Checker {
         }
         let ends = self.bool(c.name == names.PRINTLN || c.name == names.EPRINTLN, node)
         self.line_call(&h, names.LINE_END, to, NONE, [ends][..], node)?
-        Ok(self.end_block(base, NONE, types.UNIT, node))
+        Ok(self.end_block(base, NONE, check_types.UNIT, node))
     }
 
     // `name(io, &line, args..)`, with `ty` as a further type argument if there is one.
@@ -471,12 +471,12 @@ impl Checker {
         if format.flags & (tree.LOWER_HEX | tree.UPPER_HEX | tree.BINARY) != 0 {
             self.check_integer(ty, format, at)?
             let bits = self.unsigned(value)
-            let args = [self.cast_to(Op.WrappingCast, bits, types.U128, at), self.int_node(&h, types.U128, base_of(format), at), self.bool(format.flags & tree.UPPER_HEX != 0, at), pad[0], pad[1], pad[2]]
+            let args = [self.cast_to(Op.WrappingCast, bits, check_types.U128, at), self.int_node(&h, check_types.U128, base_of(format), at), self.bool(format.flags & tree.UPPER_HEX != 0, at), pad[0], pad[1], pad[2]]
             return self.line_call(&h, names.LINE_BASE, to, NONE, args[..], at)
         }
         if format.flags & tree.HAS_PRECISION != 0 {
             self.check_float(ty, format, at)?
-            let args = [self.cast_to(Op.Cast, value, types.F64, at), self.int_node(&h, types.I32, format.precision.to_u128(), at), pad[0], pad[1], pad[2]]
+            let args = [self.cast_to(Op.Cast, value, check_types.F64, at), self.int_node(&h, check_types.I32, format.precision.to_u128(), at), pad[0], pad[1], pad[2]]
             return self.line_call(&h, names.LINE_FLOAT, to, NONE, args[..], at)
         }
         let is_debug = format.flags & tree.DEBUG != 0
@@ -492,16 +492,16 @@ impl Checker {
             return self.print_text(&h, to, if count == 1 { ",)" } else { ")" }, at)
         }
         let is_string = item.kind == Kind.Declared && item.row() == self.std.string
-        if types.is_param(item.kind) {
+        if check_types.is_param(item.kind) {
             // Each use of the function is checked with its own type.
             h.ask_later(Question.Prints, ty)
             let of = if is_debug { names.DEBUG } else { names.SHOW }
             let has = self.of_trait(&h, s, h.decls.std_item(of), ty, if is_debug { names.DEBUG_METHOD } else { names.SHOW_METHOD })?.is_some()
             return if has { Ok(()) } else { Err(self.no_format(Wrong.NoFormatTrait, ty, of, at)) }
         }
-        let has_type = ty == types.BOOL || ty == types.CHAR || exprs.is_number(ty)
-        if ty != types.STR && !is_string && !has_type { return Err(self.no_format(Wrong.Allocates, ty, names.NO_NAME, at)) }
-        let name = if ty == types.STR {
+        let has_type = ty == check_types.BOOL || ty == check_types.CHAR || check_exprs.is_number(ty)
+        if ty != check_types.STR && !is_string && !has_type { return Err(self.no_format(Wrong.Allocates, ty, names.NO_NAME, at)) }
+        let name = if ty == check_types.STR {
             if is_debug { names.LINE_QUOTED } else { names.LINE_PADDED }
         } else if is_string {
             if is_debug { names.LINE_QUOTED_STRING } else { names.LINE_STRING }
@@ -533,7 +533,7 @@ impl Checker {
         let value = if self.is_place(made) { self.settled(made, true)? } else { self.kept_as(made, hir.IS_VAR, self.at_of(made)) }
         let to = self.settled(buf, false)?
         self.show(&h, s, f, to, c.id, value, c.name == names.DEBUG_METHOD, node)?
-        Ok(self.end_block(base, NONE, types.UNIT, node))
+        Ok(self.end_block(base, NONE, check_types.UNIT, node))
     }
 
     // The text of a plain string may not look like an f-string whose `f` was forgotten: with `{expr}` whose names all mean something.
@@ -636,7 +636,7 @@ fn names_in(f: File, part: tree.Part, id: u32, inout used: List[u32]) -> bool {
             f.tree.number(part, node.b) == 0 && list_names(f, part, node.b + 2, f.tree.number(part, node.b + 1), &used)
         }
         NodeKind.MethodCall => names_in(f, part, node.a, &used) && f.tree.number(part, node.b + 1) == 0 && list_names(f, part, node.b + 3, f.tree.number(part, node.b + 2), &used),
-        _ => exprs.operator(node.kind) < 18 && names_in(f, part, node.a, &used) && names_in(f, part, node.b, &used),
+        _ => check_exprs.operator(node.kind) < 18 && names_in(f, part, node.a, &used) && names_in(f, part, node.b, &used),
     }
 }
 

@@ -14,8 +14,8 @@ use check.heads.Fail
 use check.heads.Heads
 use check.heads.Sources
 use check.impls
-use check.types
-use check.types.Kind
+use check.check_types
+use check.check_types.Kind
 use parse.tree.NodeKind
 use parse.tree.NONE
 use parse.tree.SENDABLE_MARK
@@ -51,9 +51,9 @@ fn has_trait(inout h: Heads, s: Sources, of: RowId, ty: u32, inout seen: List[u6
     if lang == names.COPY { return Ok(is_copy(&h, s, ty)? && !is_exclusive(&h, s, ty)?) }
     if lang == names.SIMD_ELEM { return Ok(is_simd_elem(ty)) }
     if (lang == names.SHOW || lang == names.DEBUG) && item.kind == Kind.Tuple { return all_have(&h, s, of, ty, &seen) }
-    if ty >= types.BOOL && ty <= types.F64 && built_in_has(lang, ty) { return Ok(true) }
+    if ty >= check_types.BOOL && ty <= check_types.F64 && built_in_has(lang, ty) { return Ok(true) }
     // A lent element is read where it is, so it has the traits that only read.
-    if types.is_place(item.kind) && (lang == names.SHOW || lang == names.DEBUG || lang == names.EQ || lang == names.ORD) { return has_trait(&h, s, of, item.a, &seen) }
+    if check_types.is_place(item.kind) && (lang == names.SHOW || lang == names.DEBUG || lang == names.EQ || lang == names.ORD) { return has_trait(&h, s, of, item.a, &seen) }
     if lang == names.SENDABLE || lang == names.SYNC { return has_marker(&h, s, of, lang, ty, &seen) }
     if is_seen(of, ty, &seen) { return Ok(true) }
     Ok(impl_applies(&h, s, of, ty, &seen)?.unwrap_or(false))
@@ -75,18 +75,18 @@ fn all_have(inout h: Heads, s: Sources, of: RowId, ty: u32, inout seen: List[u64
 }
 
 pub fn is_simd_elem(ty: u32) -> bool {
-    ty >= types.I8 && ty <= types.F64 && ty != types.I128 && ty != types.ISIZE && ty != types.U128 && ty != types.USIZE
+    ty >= check_types.I8 && ty <= check_types.F64 && ty != check_types.I128 && ty != check_types.ISIZE && ty != check_types.U128 && ty != check_types.USIZE
 }
 
 // The operators of numbers, `bool` and `char`, which have no impl.
 fn built_in_has(lang: u32, ty: u32) -> bool {
-    let is_float = ty == types.F32 || ty == types.F64
-    let is_int = ty >= types.I8 && !is_float
+    let is_float = ty == check_types.F32 || ty == check_types.F64
+    let is_int = ty >= check_types.I8 && !is_float
     if lang == names.EQ || lang == names.ORD { return true }
     if lang >= names.ADD && lang <= names.REM { return is_int || is_float }
-    if lang >= names.BIT_AND && lang <= names.NOT { return is_int || ty == types.BOOL }
+    if lang >= names.BIT_AND && lang <= names.NOT { return is_int || ty == check_types.BOOL }
     if lang == names.SHL || lang == names.SHR { return is_int }
-    lang == names.NEG && (is_float || (ty >= types.I8 && ty <= types.ISIZE))
+    lang == names.NEG && (is_float || (ty >= check_types.I8 && ty <= check_types.ISIZE))
 }
 
 fn is_copy(inout h: Heads, s: Sources, ty: u32) -> Result[bool, Fail] {
@@ -160,7 +160,7 @@ pub fn holds_exclusive(inout h: Heads, s: Sources, ty: u32) -> Result[bool, Fail
 fn has_marker(inout h: Heads, s: Sources, of: RowId, lang: u32, ty: u32, inout seen: List[u64]) -> Result[bool, Fail] {
     let item = h.pool.item(ty)
     match item.kind {
-        Kind.Fixed => return Ok(ty != types.STR),
+        Kind.Fixed => return Ok(ty != check_types.STR),
         Kind.Simd => return Ok(true),
         Kind.Mask => return Ok(true),
         Kind.CFnType => return Ok(true),
@@ -248,7 +248,7 @@ fn param_has(inout h: Heads, s: Sources, of: RowId, lang: u32, ty: u32, inout se
     if h.any_bound(s, ty, fn(row: RowId) -> bool => row == of) { return Ok(true) }
     if h.any_bound(s, ty, fn(row: RowId) -> bool => h.lang(s, row).0 == names.SIMD_ELEM) {
         // It is one of ten types. Which of them the other bounds allow is not looked at.
-        for elem in types.I8..types.F64 + 1 { if is_simd_elem(elem) && !has_trait(&h, s, of, elem, &seen)? { return Err(Fail.Open) } }
+        for elem in check_types.I8..check_types.F64 + 1 { if is_simd_elem(elem) && !has_trait(&h, s, of, elem, &seen)? { return Err(Fail.Open) } }
         return Ok(true)
     }
     Ok(lang == names.CLONE && h.any_bound(s, ty, fn(row: RowId) -> bool => h.lang(s, row).0 == names.COPY))

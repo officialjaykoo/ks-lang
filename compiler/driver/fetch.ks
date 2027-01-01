@@ -12,9 +12,9 @@ use driver.lock.Line
 use driver.manifest.Manifest
 use driver.project
 use driver.system.System
-use driver.versions
-use driver.versions.Source
-use driver.versions.Version
+use driver.package_versions
+use driver.package_versions.Source
+use driver.package_versions.Version
 use parse.loader.Extra
 use std.sync.AtomicBool
 use std.sync.Ordering
@@ -298,7 +298,7 @@ impl Store {
     pub fn used(self, of: Source) -> Option[Fetched] {
         var sources = List[Source].new()
         for one in self.all { sources.push(one.line.of.clone()) }
-        let best = versions.highest(sources, of)
+        let best = package_versions.highest(sources, of)
         for one in self.all { if one.line.of.key() == best.key() && one.line.of.version == best.version { return Some(one.clone()) } }
         None
     }
@@ -316,7 +316,7 @@ fn tags(text: Str) -> List[Tag] {
     var made = List[Tag].new()
     for line in text.split("\n") {
         let (commit, name) = line.trim().split_once("\trefs/tags/v").unwrap_or(("", ""))
-        let version = match versions.version(name.strip_suffix("^{}").unwrap_or(name.clone())) {
+        let version = match package_versions.version(name.strip_suffix("^{}").unwrap_or(name.clone())) {
             Some(version) => version,
             None => continue,
         }

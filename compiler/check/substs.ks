@@ -9,8 +9,8 @@ use check.heads.Fail
 use check.heads.Heads
 use check.heads.Place
 use check.heads.Sources
-use check.types
-use check.types.Kind
+use check.check_types
+use check.check_types.Kind
 use parse.tree.NONE
 
 // What stands for the parameters in a type. A part that is not there has `NONE` for its row.
@@ -57,7 +57,7 @@ impl Heads {
                     return if item.b.to_usize() < args.len() { Ok(args[checked item.b.to_usize()]) } else { Err(Fail.Open) }
                 }
                 if item.row() == by.method { return Ok(self.pool.pair(Kind.Param, by.other, item.b)) }
-                if item.row() == by.of_trait && item.b == types.SELF { return Ok(by.this) }
+                if item.row() == by.of_trait && item.b == check_types.SELF { return Ok(by.this) }
                 if item.row() != by.row { return Ok(ty) }
                 let of = self.pool.item(by.of)
                 let number = item.b.to_usize()
@@ -72,7 +72,7 @@ impl Heads {
             }
             Kind.Member => {
                 let base = self.pool.item(item.a)
-                if by.imp != NO_ROW && base.kind == Kind.Param && base.row() == by.of_trait && base.b == types.SELF {
+                if by.imp != NO_ROW && base.kind == Kind.Param && base.row() == by.of_trait && base.b == check_types.SELF {
                     let member = self.assoc_of(by.imp, item.b)
                     if member != NO_ROW { return self.value_of(s, member, true) }
                 }
@@ -128,12 +128,12 @@ impl Heads {
         }
     }
 
-    fn put_one(inout self, s: Sources, item: types.Item, by: Subst) -> Result[u32, Fail] {
+    fn put_one(inout self, s: Sources, item: check_types.Item, by: Subst) -> Result[u32, Fail] {
         let a = self.put(s, item.a, by)?
         Ok(self.pool.of_type(item.kind, a))
     }
 
-    fn put_sized(inout self, s: Sources, item: types.Item, by: Subst) -> Result[u32, Fail] {
+    fn put_sized(inout self, s: Sources, item: check_types.Item, by: Subst) -> Result[u32, Fail] {
         let a = self.put(s, item.a, by)?
         let b = self.put(s, item.b, by)?
         if b == item.b || !self.is_value_id(b) { return Ok(self.pool.sized(item.kind, a, b)) }

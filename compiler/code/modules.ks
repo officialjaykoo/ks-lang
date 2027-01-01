@@ -12,12 +12,12 @@
 use base.ids.NO_ROW
 use base.ids.RowId
 use base.names
-use check.types
-use check.types.Kind
-use code.waits
+use check.check_types
+use check.check_types.Kind
+use code.emit_waits
 use code.whole.Whole
-use mir.form
-use mir.form.Op
+use mir.mir_types
+use mir.mir_types.Op
 use parse.tree.NONE
 
 // The size of a module that is large enough to end it, about in instructions of LLVM before it runs.
@@ -104,7 +104,7 @@ fn size_of(w: Whole, unit: u32) -> u32 {
     var size = 0u32
     for i in 0..u.ins.count {
         let op = w.lists(unit).instruction(u, i).op
-        size += if op == Op.Drop || op == Op.DropIf { 8 } else if form.is_call(op) { 6 } else if form.is_end(op) { 1 } else { 3 }
+        size += if op == Op.Drop || op == Op.DropIf { 8 } else if mir_types.is_call(op) { 6 } else if mir_types.is_end(op) { 1 } else { 3 }
     }
     size
 }
@@ -130,7 +130,7 @@ fn name_of(w: Whole, unit: u32) -> u64 {
     var made = START
     let row = w.row_of(unit)
     if row != NO_ROW { made = hash_row(w, made, row) }
-    if u.inner != NONE || (row != NO_ROW && u.item & form.INNER != 0) { return hash_text(made, "inner") }
+    if u.inner != NONE || (row != NO_ROW && u.item & mir_types.INNER != 0) { return hash_text(made, "inner") }
     hash_item(w, made, u.item)
 }
 
@@ -142,13 +142,13 @@ fn hash_row(w: Whole, from: u64, row: RowId) -> u64 {
 }
 
 fn hash_item(w: Whole, from: u64, item: u32) -> u64 {
-    if item & form.INNER != 0 { return hash_text(from, "inner") }
+    if item & mir_types.INNER != 0 { return hash_text(from, "inner") }
     let of = w.item(item)
-    var made = hash_text(from, f"{types.number(of.kind)} ".to_string().as_str())
+    var made = hash_text(from, f"{check_types.number(of.kind)} ".to_string().as_str())
     if of.kind == Kind.Fixed { return hash_number(made, item.to_u64()) }
     if of.kind == Kind.SmallInt { return hash_number(made, of.b.to_u64()) }
     if of.kind == Kind.Declared || of.kind == Kind.FnItem { made = hash_row(w, made, of.row()) }
-    if types.has_type(of.kind) { made = hash_item(w, made, of.a) }
+    if check_types.has_type(of.kind) { made = hash_item(w, made, of.a) }
     if of.kind == Kind.Array || of.kind == Kind.Simd || of.kind == Kind.Mask { made = hash_item(w, made, of.b) }
     // The place of a closure is only a number here.
     if of.kind == Kind.Declared || of.kind == Kind.FnItem || of.kind == Kind.Closure || of.kind == Kind.Tuple || of.kind == Kind.FnType || of.kind == Kind.CFnType || of.kind == Kind.BoxedFn {
@@ -241,7 +241,7 @@ impl Planner {
         for name in first..end { match w.own_units.get(name) { Some(of) => add(&to, of, 1), None => {} } }
         if memory { for name in names.MEMORY_ALLOC..names.MEMORY_DEALLOC + 1 { add(&to, w.own(name), 1) } }
         if starts { match w.own_units.get(names.PUSH_HANDLE) { Some(of) => add(&to, of, 1), None => {} } }
-        if waits.does_wait(w, unit) { for name in names.BLOCK_ON..names.BLOCK_ON + 3 { match w.own_units.get(name) { Some(of) => add(&to, of, 1), None => {} } } }
+        if emit_waits.does_wait(w, unit) { for name in names.BLOCK_ON..names.BLOCK_ON + 3 { match w.own_units.get(name) { Some(of) => add(&to, of, 1), None => {} } } }
     }
 
     // The functions that would join one that is too large already.
@@ -290,7 +290,7 @@ impl Planner {
 
     fn may_copy(self, w: Whole, unit: u32) -> bool {
         let head = w.head(unit)
-        self.sizes[checked unit.to_usize()] <= COPIED && self.sites[checked unit.to_usize()] > 1 && !head.is_cold && !head.is_never_inline && !self.is_root[checked unit.to_usize()] && !waits.does_wait(w, unit)
+        self.sizes[checked unit.to_usize()] <= COPIED && self.sites[checked unit.to_usize()] > 1 && !head.is_cold && !head.is_never_inline && !self.is_root[checked unit.to_usize()] && !emit_waits.does_wait(w, unit)
     }
 
     fn split(inout self, w: Whole, size: u32, inout plan: Modules) {
@@ -479,7 +479,7 @@ fn is_std(w: Whole, unit: u32) -> bool {
 
 fn is_closure(w: Whole, unit: u32) -> bool {
     let item = w.unit(unit).item
-    item & form.INNER != 0 || w.item(item).kind == Kind.Closure
+    item & mir_types.INNER != 0 || w.item(item).kind == Kind.Closure
 }
 
 fn file_of(w: Whole, unit: u32) -> u32 {

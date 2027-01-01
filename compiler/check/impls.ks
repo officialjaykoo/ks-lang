@@ -9,9 +9,9 @@
 use base.ids.NO_ROW
 use base.ids.RowId
 use base.names
-use check.types
-use check.types.Item
-use check.types.Kind
+use check.check_types
+use check.check_types.Item
+use check.check_types.Kind
 use parse.tree.NONE
 
 // The bit of heads that are no row. Behind it is the id of a type of `Pool` with a fixed one, or one of these.
@@ -33,7 +33,7 @@ pub fn head_of(item: Item, count: usize) -> u32 {
         Kind.SliceMut => SLICE_MUT,
         Kind.Array => ARRAY,
         Kind.Tuple => TUPLE + count.wrapping_to_u32(),
-        Kind.Fixed => if item.a >= types.BOOL && item.a <= types.STR { BUILT_IN | item.a } else { NONE },
+        Kind.Fixed => if item.a >= check_types.BOOL && item.a <= check_types.STR { BUILT_IN | item.a } else { NONE },
         _ => NONE,
     }
 }

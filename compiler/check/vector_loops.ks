@@ -5,8 +5,8 @@
 // the body writes, the second one compares the reads with that. If something is wrong there is an error, never a slower loop.
 
 use base.names
-use check.Checker
-use check.exprs
+use check.check_bodies.Checker
+use check.check_exprs
 use check.heads.Fail
 use check.heads.Heads
 use check.heads.Sources
@@ -14,7 +14,7 @@ use check.hir
 use check.hir.Op
 use check.mistakes.BodyError
 use check.mistakes.Wrong
-use check.types
+use check.check_types
 use parse.files.File
 use parse.tree
 use parse.tree.NONE
@@ -129,7 +129,7 @@ type VectorLoop {
 }
 
 // The types that a lane can have.
-pub comptime let LANE_TYPES: Array[u32, 10] = [types.F64, types.F32, types.I64, types.I32, types.U64, types.U32, types.U8, types.USIZE, types.ISIZE, types.BOOL]
+pub comptime let LANE_TYPES: Array[u32, 10] = [check_types.F64, check_types.F32, check_types.I64, check_types.I32, check_types.U64, check_types.U32, check_types.U8, check_types.USIZE, check_types.ISIZE, check_types.BOOL]
 
 fn is_lane(ty: u32) -> bool {
     LANE_TYPES[..].contains(ty)
@@ -157,13 +157,13 @@ impl Checker {
     pub fn vector_for(inout self, inout h: Heads, s: Sources, f: File, node: tree.Node) -> Result[u32, Fail] {
         let at = f.tree.number(self.part, node.b + 3)
         let width = if at == NONE { USUAL_WIDTH } else { self.int_lit(f, at).value }
-        if !WIDTHS[..].contains(width) { return Err(self.no_lanes(WIDTH, node, names.NO_NAME, h.pool.int(types.U128, width))) }
+        if !WIDTHS[..].contains(width) { return Err(self.no_lanes(WIDTH, node, names.NO_NAME, h.pool.int(check_types.U128, width))) }
         let name = f.tree.number(self.part, node.b)
         self.check_variable(node, name)?
         let (from, to) = (f.tree.number(self.part, node.b + 1), f.tree.number(self.part, node.b + 2))
         let (start, end) = self.range_bounds(&h, s, f, name, from, to, to + 1, node.a)?
         let ty = self.ty(start)
-        if ty != types.USIZE && ty != types.I64 { return Err(self.no_lanes(BOUND, node, names.NO_NAME, ty)) }
+        if ty != check_types.USIZE && ty != check_types.I64 { return Err(self.no_lanes(BOUND, node, names.NO_NAME, ty)) }
         if self.ty(end) != ty { return Err(self.no_lanes(BOUNDS, node, names.NO_NAME, ty)) }
         let scope = self.scope()
         let nodes = self.body.nodes.len()
@@ -174,7 +174,7 @@ impl Checker {
         var v = VectorLoop(first: first, uniform: List.new(), written: List.new(), collects: true, numbers: Map.new(), same: Map.new(), strides: Map.new())
         for i in nodes..self.body.nodes.len() {
             let node = self.body.nodes[i]
-            if (node.op != Op.Int && node.op != Op.Value) || (node.ty != types.USIZE && node.ty != types.I64) { continue }
+            if (node.op != Op.Int && node.op != Op.Value) || (node.ty != check_types.USIZE && node.ty != check_types.I64) { continue }
             match self.int_value(h, f, i.wrapping_to_u32()) {
                 Some(value) => { let _ = v.numbers.insert(i.wrapping_to_u32(), value.wrapping_to_u64()) }
                 None => {}
@@ -187,7 +187,7 @@ impl Checker {
         self.body.extra.push(start)
         self.body.extra.push(end)
         self.body.extra.push(width.wrapping_to_u32())
-        Ok(self.add(Op.VectorFor, body, list, types.UNIT, node))
+        Ok(self.add(Op.VectorFor, body, list, check_types.UNIT, node))
     }
 
     // A call that returns a place would run for each lane.
@@ -256,7 +256,7 @@ impl Checker {
             Op.Let => {
                 let ty = self.body.locals[checked node.a.to_usize()].ty
                 // A table that is known before the program runs.
-                if self.local_name(node.a) == names.NO_NAME && !is_lane(ty) { return self.vector_error(OTHER, node.b, NONE, types.ERROR) }
+                if self.local_name(node.a) == names.NO_NAME && !is_lane(ty) { return self.vector_error(OTHER, node.b, NONE, check_types.ERROR) }
                 if !is_lane(ty) { return self.vector_error(LOCAL, node.b, node.a, ty) }
                 self.vector_node(h, &v, node.b, is_divergent)?
                 if v.collects && (!is_divergent || self.can_run(node.b)) { self.note_index(&v, node) }
@@ -264,7 +264,7 @@ impl Checker {
             }
             Op.For => {
                 let (local, start, end) = (self.body.number(node.b), self.body.number(node.b + 1), self.body.number(node.b + 2))
-                if self.uses(v, start, NONE) || self.uses(v, end, NONE) { return self.vector_error(INNER_BOUNDS, start, NONE, types.ERROR) }
+                if self.uses(v, start, NONE) || self.uses(v, end, NONE) { return self.vector_error(INNER_BOUNDS, start, NONE, check_types.ERROR) }
                 self.vector_node(h, &v, start, is_divergent)?
                 self.vector_node(h, &v, end, is_divergent)?
                 v.uniform.push(local)
@@ -276,10 +276,10 @@ impl Checker {
                 self.vector_node(h, &v, node.a, true)?
                 self.vector_block(h, &v, node.b, true)
             }
-            Op.Loop => self.vector_error(ENDLESS, id, NONE, types.ERROR),
-            Op.Defer => self.vector_error(DEFERS, id, NONE, types.ERROR),
-            Op.ErrDefer => self.vector_error(DEFERS, id, NONE, types.ERROR),
-            Op.Lend => self.vector_error(ITERATOR, node.b, NONE, types.ERROR),
+            Op.Loop => self.vector_error(ENDLESS, id, NONE, check_types.ERROR),
+            Op.Defer => self.vector_error(DEFERS, id, NONE, check_types.ERROR),
+            Op.ErrDefer => self.vector_error(DEFERS, id, NONE, check_types.ERROR),
+            Op.Lend => self.vector_error(ITERATOR, node.b, NONE, check_types.ERROR),
             Op.HoldLen => Ok(()),
             Op.HoldElements => Ok(()),
             Op.HoldOthers => Ok(()),
@@ -287,11 +287,11 @@ impl Checker {
             Op.Float => Ok(()),
             Op.Bool => Ok(()),
             Op.Unit => Ok(()),
-            Op.Value => if is_lane(node.ty) { Ok(()) } else { self.vector_error(OTHER, id, NONE, types.ERROR) },
+            Op.Value => if is_lane(node.ty) { Ok(()) } else { self.vector_error(OTHER, id, NONE, check_types.ERROR) },
             Op.Local => if is_lane(node.ty) { Ok(()) } else { self.vector_error(VARIABLE, id, node.a, node.ty) },
             Op.Index => self.vector_load(h, v, id),
-            Op.Field => self.vector_error(if self.is_place(id) { PARTS } else { OTHER }, id, NONE, types.ERROR),
-            Op.Deref => self.vector_error(PARTS, id, NONE, types.ERROR),
+            Op.Field => self.vector_error(if self.is_place(id) { PARTS } else { OTHER }, id, NONE, check_types.ERROR),
+            Op.Deref => self.vector_error(PARTS, id, NONE, check_types.ERROR),
             Op.CallPlace => self.vector_node(h, &v, node.a, is_divergent),
             Op.Checked => self.vector_node(h, &v, node.a, is_divergent),
             Op.Neg => self.vector_node(h, &v, node.a, is_divergent),
@@ -300,7 +300,7 @@ impl Checker {
             Op.WrappingCast => self.vector_cast(h, &v, id, is_divergent),
             Op.TruncatedCast => self.vector_cast(h, &v, id, is_divergent),
             Op.If => {
-                if node.ty != types.UNIT && !is_lane(node.ty) { return self.vector_error(IF_TYPE, id, NONE, types.ERROR) }
+                if node.ty != check_types.UNIT && !is_lane(node.ty) { return self.vector_error(IF_TYPE, id, NONE, check_types.ERROR) }
                 self.vector_node(h, &v, node.a, true)?
                 self.vector_block(h, &v, self.body.number(node.b), true)?
                 let other = self.body.number(node.b + 1)
@@ -308,22 +308,22 @@ impl Checker {
             }
             Op.Block => self.vector_block(h, &v, id, is_divergent),
             Op.Relaxed => self.vector_block(h, &v, node.a, is_divergent),
-            Op.CallBuiltin => if node.a == names.SQRT { self.vector_node(h, &v, self.body.number(node.b + 2), is_divergent) } else { self.vector_error(CALLS, id, NONE, types.ERROR) },
-            Op.Call => self.vector_error(CALLS, id, NONE, types.ERROR),
-            Op.CallValue => self.vector_error(CALLS, id, NONE, types.ERROR),
-            Op.Return => self.vector_error(RETURNS, id, NONE, types.ERROR),
-            Op.Break => self.vector_error(JUMPS, id, NONE, types.ERROR),
-            Op.Continue => self.vector_error(JUMPS, id, NONE, types.ERROR),
-            Op.ParFor => self.vector_error(NESTED, id, NONE, types.ERROR),
-            Op.VectorFor => self.vector_error(NESTED, id, NONE, types.ERROR),
-            _ => self.vector_error(OTHER, id, NONE, types.ERROR),
+            Op.CallBuiltin => if node.a == names.SQRT { self.vector_node(h, &v, self.body.number(node.b + 2), is_divergent) } else { self.vector_error(CALLS, id, NONE, check_types.ERROR) },
+            Op.Call => self.vector_error(CALLS, id, NONE, check_types.ERROR),
+            Op.CallValue => self.vector_error(CALLS, id, NONE, check_types.ERROR),
+            Op.Return => self.vector_error(RETURNS, id, NONE, check_types.ERROR),
+            Op.Break => self.vector_error(JUMPS, id, NONE, check_types.ERROR),
+            Op.Continue => self.vector_error(JUMPS, id, NONE, check_types.ERROR),
+            Op.ParFor => self.vector_error(NESTED, id, NONE, check_types.ERROR),
+            Op.VectorFor => self.vector_error(NESTED, id, NONE, check_types.ERROR),
+            _ => self.vector_error(OTHER, id, NONE, check_types.ERROR),
         }
     }
 
     // A name for an index, or for a part of one, is as good as what it stands for.
     fn note_index(inout self, inout v: VectorLoop, node: hir.Node) {
         let of = self.body.locals[checked node.a.to_usize()]
-        if of.flags & hir.IS_VAR != 0 || !exprs.is_int(of.ty) { return }
+        if of.flags & hir.IS_VAR != 0 || !check_exprs.is_int(of.ty) { return }
         match self.pattern(v, node.b) {
             Pattern.Uniform => {
                 let _ = v.same.insert(node.a, node.b)
@@ -366,7 +366,7 @@ impl Checker {
 
     fn vector_cast(inout self, h: Heads, inout v: VectorLoop, id: u32, is_divergent: bool) -> Result[(), Fail] {
         let node = self.body.node(id)
-        if !is_lane(node.ty) || !is_lane(self.ty(node.a)) { return self.vector_error(CASTS, id, NONE, types.ERROR) }
+        if !is_lane(node.ty) || !is_lane(self.ty(node.a)) { return self.vector_error(CASTS, id, NONE, check_types.ERROR) }
         self.vector_node(h, &v, node.a, is_divergent)
     }
 
@@ -375,14 +375,14 @@ impl Checker {
         let place = node.a
         let to = self.body.node(place)
         if to.op == Op.Local {
-            if to.a < v.first { return self.vector_error(OUTER, place, to.a, types.ERROR) }
-            return if node.op == Op.Assign || to.ty != types.BOOL { Ok(()) } else { self.vector_error(NOT_NUMERIC, place, NONE, types.ERROR) }
+            if to.a < v.first { return self.vector_error(OUTER, place, to.a, check_types.ERROR) }
+            return if node.op == Op.Assign || to.ty != check_types.BOOL { Ok(()) } else { self.vector_error(NOT_NUMERIC, place, NONE, check_types.ERROR) }
         }
-        if to.op != Op.Index { return self.vector_error(OTHER_TARGET, place, NONE, types.ERROR) }
-        if is_divergent { return self.vector_error(DIVERGENT, place, NONE, types.ERROR) }
+        if to.op != Op.Index { return self.vector_error(OTHER_TARGET, place, NONE, check_types.ERROR) }
+        if is_divergent { return self.vector_error(DIVERGENT, place, NONE, check_types.ERROR) }
         let root = self.vector_root(to.a)
         let of = self.element(h, to.a)
-        if of == NONE { return self.vector_error(STORE_IN, place, root, types.ERROR) }
+        if of == NONE { return self.vector_error(STORE_IN, place, root, check_types.ERROR) }
         if !is_lane(of) { return self.vector_error(STORE_OF, place, NONE, of) }
         self.check_container(v, to.a, to.b)?
         let index = self.bare(to.b)
@@ -394,7 +394,7 @@ impl Checker {
             Some(offset) => offset,
             None => {
                 let at = self.body.node(index)
-                return Err(self.no_lanes_for(STORE_INDEX, at.first, at.last, self.local_name(root), self.local_name(v.first), types.ERROR))
+                return Err(self.no_lanes_for(STORE_INDEX, at.first, at.last, self.local_name(root), self.local_name(v.first), check_types.ERROR))
             }
         }
         // Lane by lane, the last write to an element is the one of the last lane, and not of the last round of the inner loop.
@@ -402,7 +402,7 @@ impl Checker {
             let inner = v.uniform[i]
             if self.uses(v, index, inner) {
                 let at = self.body.node(index)
-                return Err(self.no_lanes_for(INNER_INDEX, at.first, at.last, self.local_name(root), self.local_name(inner), types.ERROR))
+                return Err(self.no_lanes_for(INNER_INDEX, at.first, at.last, self.local_name(root), self.local_name(inner), check_types.ERROR))
             }
         }
         if v.collects {
@@ -410,7 +410,7 @@ impl Checker {
             return Ok(())
         }
         for i in 0..v.written.len() {
-            if v.written[i].0 == root && !self.is_same_offset(v, v.written[i].1, offset) { return self.vector_error(WRITES_APART, place, root, types.ERROR) }
+            if v.written[i].0 == root && !self.is_same_offset(v, v.written[i].1, offset) { return self.vector_error(WRITES_APART, place, root, check_types.ERROR) }
         }
         Ok(())
     }
@@ -419,7 +419,7 @@ impl Checker {
         let node = self.body.node(id)
         let root = self.vector_root(node.a)
         let of = self.element(h, node.a)
-        if of == NONE { return self.vector_error(LOAD_IN, id, root, types.ERROR) }
+        if of == NONE { return self.vector_error(LOAD_IN, id, root, check_types.ERROR) }
         if !is_lane(of) { return self.vector_error(LOAD_OF, id, NONE, of) }
         self.check_container(v, node.a, node.b)?
         let index = self.bare(node.b)
@@ -429,24 +429,24 @@ impl Checker {
             Pattern.Unit(offset) => {
                 if !is_checked { return Ok(()) }
                 for i in 0..v.written.len() {
-                    if v.written[i].0 == root && !self.is_same_offset(v, v.written[i].1, offset) { return self.vector_error(READS_APART, id, root, types.ERROR) }
+                    if v.written[i].0 == root && !self.is_same_offset(v, v.written[i].1, offset) { return self.vector_error(READS_APART, id, root, check_types.ERROR) }
                 }
                 Ok(())
             }
-            Pattern.Uniform => if is_checked { self.vector_error(READS_ONE, id, root, types.ERROR) } else { Ok(()) },
-            Pattern.Unsupported => if is_checked { self.vector_error(READS_OTHER, id, root, types.ERROR) } else { self.vector_error(GATHERS, index, root, types.ERROR) },
+            Pattern.Uniform => if is_checked { self.vector_error(READS_ONE, id, root, check_types.ERROR) } else { Ok(()) },
+            Pattern.Unsupported => if is_checked { self.vector_error(READS_OTHER, id, root, check_types.ERROR) } else { self.vector_error(GATHERS, index, root, check_types.ERROR) },
         }
     }
 
     // The container in front of an index has to be the same one for all lanes, and what is computed for it and for the index runs once
     // for all of them.
     fn check_container(inout self, v: VectorLoop, base: u32, index: u32) -> Result[(), Fail] {
-        if self.uses(v, base, NONE) { return self.vector_error(OTHER_LIST, base, self.vector_root(base), types.ERROR) }
+        if self.uses(v, base, NONE) { return self.vector_error(OTHER_LIST, base, self.vector_root(base), check_types.ERROR) }
         var (place, last) = (base, index)
         loop {
-            if last != NONE && self.may_write(last)? { return self.vector_error(CALLS, self.bare(last), NONE, types.ERROR) }
+            if last != NONE && self.may_write(last)? { return self.vector_error(CALLS, self.bare(last), NONE, check_types.ERROR) }
             let node = self.body.node(place)
-            if node.op == Op.CallPlace { return self.vector_error(CALLS, place, NONE, types.ERROR) }
+            if node.op == Op.CallPlace { return self.vector_error(CALLS, place, NONE, check_types.ERROR) }
             if node.op != Op.Index && node.op != Op.Field && node.op != Op.Deref { return Ok(()) }
             last = if node.op == Op.Index { node.b } else { NONE }
             place = node.a

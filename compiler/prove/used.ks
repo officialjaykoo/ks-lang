@@ -1,14 +1,14 @@
 // Which locals an index may depend on, and which are alive. Facts about others are not kept.
 
 use base.names
-use check.exprs
-use check.types
-use mir.form
-use mir.form.Ins
-use mir.form.Lists
-use mir.form.Op
-use mir.form.Unit
-use mir.program.Program
+use check.check_exprs
+use check.check_types
+use mir.mir_types
+use mir.mir_types.Ins
+use mir.mir_types.Lists
+use mir.mir_types.Op
+use mir.mir_types.Unit
+use mir.lower_program.Program
 use parse.tree.NONE
 use prove.entry.required_body
 use prove.locals
@@ -16,7 +16,7 @@ use prove.locals.IS_FLAG
 use prove.locals.IS_TRACKED
 use prove.locals.IS_USED
 use prove.locals.Locals
-use prove.places
+use prove.prove_places
 use prove.promises.Effect
 use prove.promises.Measure
 use prove.prover.Prover
@@ -24,33 +24,33 @@ use prove.repeats.is_arithmetic
 
 // The operand that divides, unless it is a number that is not 0, or `NONE`.
 pub fn divisor(l: Locals, m: Lists, u: Unit, ins: Ins) -> u32 {
-    if (ins.op != Op.Div && ins.op != Op.Rem) || !exprs.is_int(m.ty(u, m.place(u, ins.a).ty)) { return NONE }
-    if form.kind_of(ins.c) != form.CONST { return ins.c }
-    let at = form.number_of(ins.c).to_usize()
+    if (ins.op != Op.Div && ins.op != Op.Rem) || !check_exprs.is_int(m.ty(u, m.place(u, ins.a).ty)) { return NONE }
+    if mir_types.kind_of(ins.c) != mir_types.CONST { return ins.c }
+    let at = mir_types.number_of(ins.c).to_usize()
     if l.kinds[checked at] == locals.IS_LARGE || (l.kinds[checked at] == locals.IS_NUMBER && l.numbers[checked at] != 0) { NONE } else { ins.c }
 }
 
 impl Prover {
     fn mark(inout self, m: Lists, u: Unit, operand: u32, mark: u32) -> bool {
-        let local = places.whole(m, u, operand)
+        let local = prove_places.whole(m, u, operand)
         local != NONE && self.l.mark(local, mark)
     }
 
     // If facts can be about its value.
     fn mark_number(inout self, m: Lists, u: Unit, operand: u32) {
-        let local = places.whole(m, u, operand)
+        let local = prove_places.whole(m, u, operand)
         if local != NONE && locals.has_range(self.l.types[checked local.to_usize()]) { let _ = self.l.mark(local, IS_USED) }
     }
 
     fn mark_lengths(inout self, m: Lists, u: Unit, at: u32) {
         for operand in m.list(u, at) {
-            let local = places.whole(m, u, operand)
-            if local != NONE && self.l.types[checked local.to_usize()] == types.USIZE { let _ = self.l.mark(local, IS_USED) }
+            let local = prove_places.whole(m, u, operand)
+            if local != NONE && self.l.types[checked local.to_usize()] == check_types.USIZE { let _ = self.l.mark(local, IS_USED) }
         }
     }
 
     fn is_used(self, m: Lists, u: Unit, operand: u32) -> bool {
-        let local = places.whole(m, u, operand)
+        let local = prove_places.whole(m, u, operand)
         local != NONE && self.l.has(local, IS_USED)
     }
 
@@ -68,7 +68,7 @@ impl Prover {
             var at = m.place(u, i).path
             while at != 0 {
                 let of = m.path(u, at)
-                if form.is_index(of.step) { let _ = self.l.mark(of.number, IS_USED) }
+                if mir_types.is_index(of.step) { let _ = self.l.mark(of.number, IS_USED) }
                 at = of.before
             }
         }
@@ -91,16 +91,16 @@ impl Prover {
                     for operand in m.list(u, ins.c + 6) { self.mark_number(m, u, operand) }
                 }
                 Op.CallBuiltin => {
-                    let all = m.list(u, places.arguments(ins))
+                    let all = m.list(u, prove_places.arguments(ins))
                     if ins.b == names.ASSERT { let _ = self.mark(m, u, all[checked 0], IS_FLAG) }
                     if ins.b == names.SLICE_FROM_PARTS || ins.b == names.SLICE_MUT_FROM_PARTS { self.mark_number(m, u, all[checked 1]) }
-                    if (ins.b == names.SLICE_LEN || ins.b == names.SLICE_MUT_LEN) && ins.a != NONE { let _ = self.mark(m, u, form.COPY | ins.a, IS_USED) }
+                    if (ins.b == names.SLICE_LEN || ins.b == names.SLICE_MUT_LEN) && ins.a != NONE { let _ = self.mark(m, u, mir_types.COPY | ins.a, IS_USED) }
                 }
                 Op.Call => {
                     let promise = self.l.promises[checked ins.b.to_usize()]
-                    if promise.effect == Effect.Filled || promise.effect == Effect.Truncate || self.l.requires[checked ins.b.to_usize()] != NONE { self.mark_all(m, u, places.arguments(ins)) }
+                    if promise.effect == Effect.Filled || promise.effect == Effect.Truncate || self.l.requires[checked ins.b.to_usize()] != NONE { self.mark_all(m, u, prove_places.arguments(ins)) }
                     // Lengths can be compared with each other, so all of them count.
-                    if promise.measure != Measure.No && !promise.is_empty && ins.a != NONE { let _ = self.mark(m, u, form.COPY | ins.a, IS_USED) }
+                    if promise.measure != Measure.No && !promise.is_empty && ins.a != NONE { let _ = self.mark(m, u, mir_types.COPY | ins.a, IS_USED) }
                     if promise.op != Op.Use { self.links.push(i) }
                 }
                 Op.Div => {
@@ -114,7 +114,7 @@ impl Prover {
                 Op.Select => self.links.push(i),
                 Op.Lanes => self.links.push(i),
                 Op.AtMost => self.links.push(i),
-                _ => { if places.is_unary(ins.op) || places.is_binary(ins.op) { self.links.push(i) } }
+                _ => { if prove_places.is_unary(ins.op) || prove_places.is_binary(ins.op) { self.links.push(i) } }
             }
         }
         self.find_repeats(m, u)
@@ -133,13 +133,13 @@ impl Prover {
         let to = m.place(u, ins.a)
         var is_new = false
         if to.path != 0 {
-            let is_field = m.ty(u, to.ty) == types.USIZE && self.l.ways[checked to.path.to_usize()].whole != NONE && !self.l.has(to.local, locals.IS_SHARED | locals.IS_FAR)
+            let is_field = m.ty(u, to.ty) == check_types.USIZE && self.l.ways[checked to.path.to_usize()].whole != NONE && !self.l.has(to.local, locals.IS_SHARED | locals.IS_FAR)
             return ins.op == Op.Use && is_field && self.mark(m, u, ins.b, IS_USED)
         }
         let (is_used, is_flag) = (self.l.has(to.local, IS_USED), self.l.has(to.local, IS_FLAG))
         let ty = self.l.types[checked to.local.to_usize()]
         if ins.op == Op.Call {
-            let all = m.list(u, places.arguments(ins))
+            let all = m.list(u, prove_places.arguments(ins))
             if !is_used || all.len() != 2 { return false }
             for operand in all { if self.mark(m, u, operand, IS_USED) { is_new = true } }
             return is_new
@@ -150,14 +150,14 @@ impl Prover {
         }
         if self.l.has(to.local, locals.IS_CHECK) {
             if self.mark(m, u, ins.b, IS_USED) { is_new = true }
-            if places.is_binary(ins.op) && self.mark(m, u, ins.c, IS_USED) { is_new = true }
+            if prove_places.is_binary(ins.op) && self.mark(m, u, ins.c, IS_USED) { is_new = true }
         }
         if ins.op == Op.Lanes {
             let end = m.number(u, ins.c)
             if is_used {
                 if self.mark(m, u, ins.b, IS_USED) { is_new = true }
                 if self.mark(m, u, end, IS_USED) { is_new = true }
-            } else if (ty == types.USIZE || ty == types.U64) && self.is_used(m, u, ins.b) { is_new = self.l.mark(to.local, IS_USED) }
+            } else if (ty == check_types.USIZE || ty == check_types.U64) && self.is_used(m, u, ins.b) { is_new = self.l.mark(to.local, IS_USED) }
             return is_new
         }
         if ins.op == Op.Select {
@@ -166,11 +166,11 @@ impl Prover {
             for i in 0..2u32 { if self.mark(m, u, m.number(u, ins.c + i), IS_USED) { is_new = true } }
             return is_new
         }
-        if places.is_binary(ins.op) {
-            let mark = if is_arithmetic(ins.op) && is_used { IS_USED } else if (ins.op == Op.BitAnd || ins.op == Op.BitOr) && is_flag { IS_FLAG } else if places.is_comparison(ins.op) && is_flag && (self.is_used(m, u, ins.b) || self.is_used(m, u, ins.c)) { IS_USED } else { 0 }
+        if prove_places.is_binary(ins.op) {
+            let mark = if is_arithmetic(ins.op) && is_used { IS_USED } else if (ins.op == Op.BitAnd || ins.op == Op.BitOr) && is_flag { IS_FLAG } else if prove_places.is_comparison(ins.op) && is_flag && (self.is_used(m, u, ins.b) || self.is_used(m, u, ins.c)) { IS_USED } else { 0 }
             // `i + 1` may be what a condition is about.
             if mark == 0 {
-                let is_step = (ins.op == Op.Add || ins.op == Op.Sub) && (ty == types.USIZE || ty == types.U64) && (self.is_used(m, u, ins.b) || self.is_used(m, u, ins.c))
+                let is_step = (ins.op == Op.Add || ins.op == Op.Sub) && (ty == check_types.USIZE || ty == check_types.U64) && (self.is_used(m, u, ins.b) || self.is_used(m, u, ins.c))
                 return (is_step && self.l.mark(to.local, IS_USED)) || is_new
             }
             if self.mark(m, u, ins.b, mark) { is_new = true }
@@ -183,10 +183,10 @@ impl Prover {
             if (is_used && self.mark(m, u, ins.b, IS_USED)) || (is_flag && self.mark(m, u, ins.b, IS_FLAG)) { is_new = true }
             return is_new
         }
-        if ins.op == Op.Neg { return (is_used && exprs.is_signed(ty) && self.mark(m, u, ins.b, IS_USED)) || is_new }
+        if ins.op == Op.Neg { return (is_used && check_exprs.is_signed(ty) && self.mark(m, u, ins.b, IS_USED)) || is_new }
         if ins.op == Op.Not { return (is_flag && self.mark(m, u, ins.b, IS_FLAG)) || is_new }
         // Other numbers count for an index through a cast.
-        let from = places.whole(m, u, ins.b)
+        let from = prove_places.whole(m, u, ins.b)
         let is_number = from != NONE && locals.has_range(ty) && locals.has_range(self.l.types[checked from.to_usize()])
         (is_used && is_number && self.l.mark(from, IS_USED)) || is_new
     }
@@ -213,9 +213,9 @@ impl Prover {
             let base = b.to_usize() * width
             for i in block.first..block.end {
                 let ins = m.instruction(u, i)
-                let to = places.result(ins)
+                let to = prove_places.result(ins)
                 let whole = if to != NONE && m.place(u, to).path == 0 { m.place(u, to).local } else { NONE }
-                places.of(m, u, ins, &self.l.places)
+                prove_places.of(m, u, ins, &self.l.places)
                 // The result is not read, unless the value reads it too.
                 var own = 0u32
                 for k in 0..self.l.places.len() {
@@ -225,7 +225,7 @@ impl Prover {
                     var at = place.path
                     while at != 0 {
                         let of = m.path(u, at)
-                        if form.is_index(of.step) {
+                        if mir_types.is_index(of.step) {
                             if of.number == whole { own += 1 }
                             if of.number != whole || own > 1 { self.read(base, of.number) }
                         }
@@ -261,8 +261,8 @@ impl Prover {
                 let base = b.to_usize() * width
                 let last = m.instruction(u, m.block(u, b).end - 1)
                 let extra = m.extra_of(u)
-                for k in 0..form.target_count(extra, last) {
-                    let next = form.target(extra, last, k).to_usize() * width
+                for k in 0..mir_types.target_count(extra, last) {
+                    let next = mir_types.target(extra, last, k).to_usize() * width
                     for word in 0..width {
                         let before = self.live.bits[checked base + word]
                         let new = before | (self.live.bits[checked next + word] & !self.sets[checked base + word])

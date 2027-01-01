@@ -15,13 +15,13 @@ use base.ids.NO_ROW
 use base.ids.RowId
 use base.names
 use check.abilities.Answer
-use check.BodyState
-use check.Checker
-use check.closures
+use check.check_bodies.BodyState
+use check.check_bodies.Checker
+use check.check_closures
 use check.column_bodies
 use check.decls.STD
 use check.derived
-use check.exprs
+use check.check_exprs
 use check.heads.Heads
 use check.heads.Sources
 use check.heads.State
@@ -36,9 +36,9 @@ use check.mistakes.BodyError
 use check.mistakes.Wrong
 use check.sizes.Size
 use check.substs.Subst
-use check.types
-use check.values
-use check.types.Kind
+use check.check_types
+use check.check_values
+use check.check_types.Kind
 use parse.tree
 use parse.tree.NodeKind
 use parse.tree.NONE
@@ -141,7 +141,7 @@ pub fn check(inout c: Checker, inout h: Heads, s: Sources) {
         reach(&c, &h, s, item, NONE)
     }
     let _ = make_all(&c, &h, s, next)
-    values.check_rest(&c, &h, s)
+    check_values.check_rest(&c, &h, s)
 }
 
 pub fn make_all(inout c: Checker, inout h: Heads, s: Sources, first: usize) -> usize {
@@ -419,7 +419,7 @@ fn form_of(inout c: Checker, inout h: Heads, s: Sources, row: RowId) -> u32 {
 fn has_columns_now(c: Checker, inout h: Heads, s: Sources, ty: u32, by: Subst) -> bool {
     if !h.has_param(ty) { return false }
     let item = h.pool.item(ty)
-    if item.kind != Kind.Declared || item.row() != c.std.list || !types.is_param(h.pool.item(h.pool.list(item)[checked 0]).kind) { return false }
+    if item.kind != Kind.Declared || item.row() != c.std.list || !check_types.is_param(h.pool.item(h.pool.list(item)[checked 0]).kind) { return false }
     match h.put(s, ty, by) {
         Ok(made) => c.has_columns(h, s, made),
         Err(_) => false,
@@ -445,7 +445,7 @@ fn has_form_of(inout h: Heads, s: Sources, of: Body, by: Subst) -> bool {
             Question.Drops => h.needs_drop(s, ty) == Answer.Yes,
             Question.Lends => !h.is_second_class(s, ty).unwrap_or(true),
             Question.IsBuiltIn => h.pool.item(ty).kind == Kind.Declared && !h.is_std(ty),
-            Question.Shows => h.pool.item(ty).kind != Kind.Tuple && !exprs.is_number(ty),
+            Question.Shows => h.pool.item(ty).kind != Kind.Tuple && !check_exprs.is_number(ty),
             Question.Prints => false,
             Question.Owns => false,
         }
@@ -460,7 +460,7 @@ fn prints_known(inout h: Heads, s: Sources, number: u32, by: Subst) -> bool {
         let asked = h.body(number).asked[checked i]
         if asked.what != Question.Prints { continue }
         match h.put(s, asked.ty, by) {
-            Ok(ty) => if !types.is_param(h.pool.item(ty).kind) { return true },
+            Ok(ty) => if !check_types.is_param(h.pool.item(ty).kind) { return true },
             Err(_) => {}
         }
     }
@@ -508,7 +508,7 @@ fn put_all(inout h: Heads, s: Sources, move of: Body, by: Subst) -> Option[Body]
         let ty = h.put_made(s, local.ty, by)?
         made.locals[i].ty = ty
         // What a closure only looks at is copied if it is small.
-        if ty != local.ty && local.flags & hir.IS_CAPTURED != 0 && local.flags & (hir.IS_MOVE | hir.IS_INOUT) == 0 && closures.is_copied(&h, s, ty) { made.locals[i].flags |= hir.IS_COPIED }
+        if ty != local.ty && local.flags & hir.IS_CAPTURED != 0 && local.flags & (hir.IS_MOVE | hir.IS_INOUT) == 0 && check_closures.is_copied(&h, s, ty) { made.locals[i].flags |= hir.IS_COPIED }
     }
     // But not from a closure that only borrows it. A closure comes behind those in it.
     for i in 0..made.nodes.len() {

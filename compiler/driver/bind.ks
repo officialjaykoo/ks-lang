@@ -8,14 +8,14 @@ use base.names
 use base.names.Names
 use check.casing
 use check.heads.Sources
-use check.program
-use check.types.Kind
+use check.check_program
+use check.check_types.Kind
 use code.layouts.Layouts
 use driver.c_build
 use driver.options
 use driver.own_files.OwnFiles
 use driver.system.System
-use mir.program.Program
+use mir.lower_program.Program
 use parse.loader
 use parse.std_files
 use parse.tree.NodeKind
@@ -678,7 +678,7 @@ fn check_and_prune[S: System + Sync](
     }
 
     let s = Sources(std: std, program: loaded)
-    let checked_prog = program.check_program(s, all)
+    let checked_prog = check_program.check_program(s, all)
     let casing_errs = casing.reports(s, all)
 
     if !checked_prog.reports.is_empty() || !casing_errs.is_empty() {

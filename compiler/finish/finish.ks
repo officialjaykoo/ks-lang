@@ -11,15 +11,15 @@
 
 use check.heads.Sources
 use finish.base_cases.BaseCases
-use finish.copies.Copies
+use finish.loop_copies.Copies
 use finish.draft.Draft
 use finish.marks
 use finish.meets
-use finish.regions.Regions
-use mir.form.Lists
-use mir.form.Unit
-use mir.program.Program
-use mir.seal.Sealer
+use finish.reuse_regions.Regions
+use mir.mir_types.Lists
+use mir.mir_types.Unit
+use mir.lower_program.Program
+use mir.seal_unit.Sealer
 use mir.summaries.Summaries
 use prove.nests.Nest
 use prove.promises.Promises

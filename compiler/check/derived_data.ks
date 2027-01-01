@@ -29,7 +29,7 @@ use base.ids.RowId
 use base.names
 use check.attributes
 use check.bounds
-use check.Checker
+use check.check_bodies.Checker
 use check.decls.STD
 use check.heads.Fail
 use check.heads.Heads
@@ -40,8 +40,8 @@ use check.lookup
 use check.lookup.Method
 use check.mistakes.BodyError
 use check.mistakes.Wrong
-use check.types
-use check.types.Kind
+use check.check_types
+use check.check_types.Kind
 use parse.files
 use parse.tree
 use parse.tree.NodeKind
@@ -76,8 +76,8 @@ impl Checker {
             e.ty = part
             return Err(self.fail(e))
         }
-        self.body.result = types.UNIT
-        let _ = self.end_block(self.waiting.len(), NONE, types.UNIT, at)
+        self.body.result = check_types.UNIT
+        let _ = self.end_block(self.waiting.len(), NONE, check_types.UNIT, at)
         Ok(())
     }
 
@@ -89,9 +89,9 @@ impl Checker {
             let _ = self.add_local(names.NO_NAME, ty, 0)
             let _ = self.add_local(names.NO_NAME, format, hir.IS_INOUT | hir.IS_VAR)
             self.body.params = 2
-            self.body.result = types.UNIT
+            self.body.result = check_types.UNIT
             self.encode_parts(&h, s, ty, at)?
-            let _ = self.end_block(base, NONE, types.UNIT, at)
+            let _ = self.end_block(base, NONE, check_types.UNIT, at)
             return Ok(())
         }
         let _ = self.add_local(names.NO_NAME, format, hir.IS_INOUT | hir.IS_VAR)
@@ -176,13 +176,13 @@ impl Checker {
     }
 
     fn size(inout self, inout h: Heads, value: usize, at: tree.Node) -> u32 {
-        let id = h.pool.int(types.USIZE, value.to_u128())
-        self.add(Op.Value, id, 0, types.USIZE, at)
+        let id = h.pool.int(check_types.USIZE, value.to_u128())
+        self.add(Op.Value, id, 0, check_types.USIZE, at)
     }
 
     fn push_name(inout self, inout h: Heads, text: Str, at: tree.Node) {
         let value = h.pool.str_value(text)
-        self.waiting.push(self.add(Op.Value, value, 0, types.STR, at))
+        self.waiting.push(self.add(Op.Value, value, 0, check_types.STR, at))
     }
 
     // `[names][..]`
@@ -190,10 +190,10 @@ impl Checker {
         let base = self.waiting.len()
         for name in all { self.push_name(&h, name.as_str(), at) }
         let start = self.end_list(base)
-        let list = self.add(Op.Array, start, 0, h.pool.sized(Kind.Array, types.STR, h.pool.int(types.USIZE, all.len().to_u128())), at)
+        let list = self.add(Op.Array, start, 0, h.pool.sized(Kind.Array, check_types.STR, h.pool.int(check_types.USIZE, all.len().to_u128())), at)
         let range = self.push_extra(NONE)
         self.body.extra.push(NONE)
-        self.waiting.push(self.add(Op.Slice, list, range, h.pool.of_type(Kind.Slice, types.STR), at))
+        self.waiting.push(self.add(Op.Slice, list, range, h.pool.of_type(Kind.Slice, check_types.STR), at))
     }
 
     fn all_right(inout self, value: u32, at: tree.Node) -> u32 {
@@ -252,7 +252,7 @@ impl Checker {
         let base = self.waiting.len()
         self.push_format(SINK, at)
         self.push_size(&h, count, at)
-        let made = self.call_std(&h, name, [format][..], base, types.UNIT, at)?
+        let made = self.call_std(&h, name, [format][..], base, check_types.UNIT, at)?
         self.waiting.push(made)
         Ok(())
     }
@@ -264,7 +264,7 @@ impl Checker {
             self.waiting.push(value)
             self.push_format(SINK, at)
             self.push_size(&h, i, at)
-            let made = self.call_std(&h, names.ENCODE_ITEM, [self.ty(value), format][..], base, types.UNIT, at)?
+            let made = self.call_std(&h, names.ENCODE_ITEM, [self.ty(value), format][..], base, check_types.UNIT, at)?
             self.waiting.push(made)
         }
         self.push_step(&h, end, format, values.len(), at)
@@ -278,7 +278,7 @@ impl Checker {
             self.push_format(SINK, at)
             self.push_size(&h, i, at)
             self.push_name(&h, parts[checked i].name.as_str(), at)
-            let made = self.call_std(&h, names.ENCODE_FIELD, [self.ty(value), format][..], base, types.UNIT, at)?
+            let made = self.call_std(&h, names.ENCODE_FIELD, [self.ty(value), format][..], base, check_types.UNIT, at)?
             self.waiting.push(made)
         }
         self.push_step(&h, names.ENCODE_FIELDS_END, format, parts.len(), at)
@@ -301,7 +301,7 @@ impl Checker {
             self.push_size(&h, i.to_usize(), at)
             self.push_name(&h, self.variant_name(h, s, row, i).as_str(), at)
             self.push_size(&h, count, at)
-            let made = self.call_std(&h, names.ENCODE_VARIANT, [format][..], call, types.UNIT, at)?
+            let made = self.call_std(&h, names.ENCODE_VARIANT, [format][..], call, check_types.UNIT, at)?
             self.waiting.push(made)
             var values = List[u32].new()
             for k in 0..of.count { values.push(self.bound(first + k, at)) }
@@ -313,18 +313,18 @@ impl Checker {
                 let call = self.waiting.len()
                 self.waiting.push(values[checked 0])
                 self.push_format(SINK, at)
-                let made = self.call_std(&h, names.ENCODE_VALUE, [self.ty(values[checked 0]), format][..], call, types.UNIT, at)?
+                let made = self.call_std(&h, names.ENCODE_VALUE, [self.ty(values[checked 0]), format][..], call, check_types.UNIT, at)?
                 self.waiting.push(made)
                 self.push_step(&h, names.ENCODE_VARIANT_END, format, 1, at)?
             } else {
                 self.encode_values(&h, NONE, names.ENCODE_VARIANT_END, format, values, at)?
             }
-            let made = self.end_block(block, NONE, types.UNIT, at)
+            let made = self.end_block(block, NONE, check_types.UNIT, at)
             self.waiting.push(made)
         }
         // An `enum` without variants has no values.
         if self.waiting.len() == base { return Ok(()) }
-        let made = self.end_match(value, base, types.UNIT, at)
+        let made = self.end_match(value, base, check_types.UNIT, at)
         self.waiting.push(made)
         Ok(())
     }
@@ -332,13 +332,13 @@ impl Checker {
     // A new variable with a value.
     fn put_in_local(inout self, value: u32, flags: u32, at: tree.Node) -> u32 {
         let local = self.add_local(names.NO_NAME, self.ty(value), flags)
-        self.waiting.push(self.add(Op.Let, local, value, types.UNIT, at))
+        self.waiting.push(self.add(Op.Let, local, value, check_types.UNIT, at))
         local
     }
 
     fn assign(inout self, local: u32, value: u32, at: tree.Node) {
         let place = self.bound(local, at)
-        self.waiting.push(self.add(Op.Assign, place, value, types.UNIT, at))
+        self.waiting.push(self.add(Op.Assign, place, value, check_types.UNIT, at))
     }
 
     fn taken(inout self, local: u32, at: tree.Node) -> u32 {
@@ -355,7 +355,7 @@ impl Checker {
 
         let base = self.waiting.len()
         self.push_format(SOURCE, at)
-        let begin = self.try_std(&h, names.DECODE_FIELDS, [format][..], base, types.UNIT, at)?
+        let begin = self.try_std(&h, names.DECODE_FIELDS, [format][..], base, check_types.UNIT, at)?
         self.waiting.push(begin)
 
         var slots = List[u32].with_capacity(count)
@@ -375,7 +375,7 @@ impl Checker {
             self.push_size(&h, i, at)
             self.push_name(&h, part.name.as_str(), at)
             self.push_local(done, at)
-            let made = self.try_std(&h, names.DECODE_NEXT, [part.ty, format][..], base, types.USIZE, at)?
+            let made = self.try_std(&h, names.DECODE_NEXT, [part.ty, format][..], base, check_types.USIZE, at)?
             self.assign(done, made, at)
         }
         let next = self.put_in_local(self.bound(done, at), hir.IS_VAR, at)
@@ -410,30 +410,30 @@ impl Checker {
         self.push_local(done, at)
         self.push_all_names(&h, all, at)
         self.push_local(next, at)
-        let which = self.try_std(&h, names.DECODE_WHICH, [format][..], base, types.USIZE, at)?
+        let which = self.try_std(&h, names.DECODE_WHICH, [format][..], base, check_types.USIZE, at)?
         let k = self.put_in_local(which, 0, at)
         let arms = self.waiting.len()
         for (i, part) in parts.iter().enumerate() {
-            self.waiting.push(self.add(Op.IntPattern, i.wrapping_to_u32(), 0, types.USIZE, at))
+            self.waiting.push(self.add(Op.IntPattern, i.wrapping_to_u32(), 0, check_types.USIZE, at))
             let base = self.waiting.len()
             self.push_format(SOURCE, at)
             self.push_format(slots[checked i], at)
             self.push_name(&h, part.name.as_str(), at)
-            let made = self.try_std(&h, names.DECODE_FIELD, [part.ty, format][..], base, types.UNIT, at)?
+            let made = self.try_std(&h, names.DECODE_FIELD, [part.ty, format][..], base, check_types.UNIT, at)?
             self.waiting.push(made)
         }
-        self.waiting.push(self.add(Op.AnyPattern, 0, 0, types.USIZE, at))
-        self.waiting.push(self.add(Op.Break, 0, 0, types.UNIT, at))
+        self.waiting.push(self.add(Op.AnyPattern, 0, 0, check_types.USIZE, at))
+        self.waiting.push(self.add(Op.Break, 0, 0, check_types.UNIT, at))
         let value = self.bound(k, at)
-        let made = self.end_match(value, arms, types.UNIT, at)
+        let made = self.end_match(value, arms, check_types.UNIT, at)
         self.waiting.push(made)
         for (to, from) in [(next, k), (done, done)][..] {
             let (l, r) = (self.bound(from, at), self.size(&h, 1, at))
-            let sum = self.add(Op.Add, l, r, types.USIZE, at)
+            let sum = self.add(Op.Add, l, r, check_types.USIZE, at)
             self.assign(to, sum, at)
         }
-        let body = self.end_block(block, NONE, types.UNIT, at)
-        self.waiting.push(self.add(Op.Loop, body, 1, types.UNIT, at))
+        let body = self.end_block(block, NONE, check_types.UNIT, at)
+        self.waiting.push(self.add(Op.Loop, body, 1, check_types.UNIT, at))
         Ok(())
     }
 
@@ -442,7 +442,7 @@ impl Checker {
         let count = h.fields_of_any(s, ty)?
         let base = self.waiting.len()
         self.push_format(SOURCE, at)
-        let begin = self.try_std(&h, names.DECODE_LIST, [format][..], base, types.USIZE, at)?
+        let begin = self.try_std(&h, names.DECODE_LIST, [format][..], base, check_types.USIZE, at)?
         let len = self.put_in_local(begin, 0, at)
         var values = List[u32].with_capacity(count)
         for i in 0..count {
@@ -459,7 +459,7 @@ impl Checker {
         self.push_format(SOURCE, at)
         self.push_local(len, at)
         self.push_size(&h, count, at)
-        let end = self.try_std(&h, names.END_OF_LIST, [format][..], base, types.UNIT, at)?
+        let end = self.try_std(&h, names.END_OF_LIST, [format][..], base, check_types.UNIT, at)?
         self.waiting.push(end)
         let base = self.waiting.len()
         for value in values { self.waiting.push(self.taken(value, at)) }
@@ -479,11 +479,11 @@ impl Checker {
         self.push_format(SOURCE, at)
         self.push_all_names(&h, all, at)
         // It is one of them.
-        let which = self.try_std(&h, names.DECODE_VARIANT, [format][..], base, types.USIZE, at)?
+        let which = self.try_std(&h, names.DECODE_VARIANT, [format][..], base, check_types.USIZE, at)?
         let arms = self.waiting.len()
         for i in 0..count {
             let of = h.member_at(s, row, i)
-            self.waiting.push(if i + 1 == count { self.add(Op.AnyPattern, 0, 0, types.USIZE, at) } else { self.add(Op.IntPattern, i, 0, types.USIZE, at) })
+            self.waiting.push(if i + 1 == count { self.add(Op.AnyPattern, 0, 0, check_types.USIZE, at) } else { self.add(Op.IntPattern, i, 0, check_types.USIZE, at) })
             let block = self.waiting.len()
             let is_named = self.has_names(h, s, ty, i)
             let several = if is_named { 1 } else { of.count.to_usize() }
@@ -521,7 +521,7 @@ impl Checker {
         let base = self.waiting.len()
         self.push_format(SOURCE, at)
         self.push_size(&h, count, at)
-        let made = self.try_std(&h, name, [format][..], base, types.UNIT, at)?
+        let made = self.try_std(&h, name, [format][..], base, check_types.UNIT, at)?
         self.waiting.push(made)
         Ok(())
     }

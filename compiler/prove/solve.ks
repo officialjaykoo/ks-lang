@@ -1,12 +1,12 @@
 // Follows the facts through the blocks of a function until nothing changes, and proves what they say.
 
-use mir.form
-use mir.form.Ins
-use mir.form.Lists
-use mir.form.Op
-use mir.form.Step
-use mir.form.Unit
-use mir.program.Program
+use mir.mir_types
+use mir.mir_types.Ins
+use mir.mir_types.Lists
+use mir.mir_types.Op
+use mir.mir_types.Step
+use mir.mir_types.Unit
+use mir.lower_program.Program
 use mir.summaries.Summaries
 use check.heads.Sources
 use check.hir.Body
@@ -15,7 +15,7 @@ use prove.check_proofs.Learned
 use prove.entry.condition_of
 use prove.entry.is_checked_before
 use prove.locals
-use prove.places
+use prove.prove_places
 use prove.promises.Promises
 use prove.proofs
 use prove.proofs.Why
@@ -48,7 +48,7 @@ fn has_goals(l: locals.Locals, m: Lists, u: Unit) -> bool {
     }
     for i in 0..u.ins.count {
         let ins = m.instruction(u, i)
-        if ((ins.op == Op.Slice || ins.op == Op.Load || ins.op == Op.Store) && ins.flags & form.IS_SURE == 0) || used.divisor(l, m, u, ins) != NONE { return true }
+        if ((ins.op == Op.Slice || ins.op == Op.Load || ins.op == Op.Store) && ins.flags & mir_types.IS_SURE == 0) || used.divisor(l, m, u, ins) != NONE { return true }
     }
     false
 }
@@ -110,8 +110,8 @@ impl Prover {
             let before = m.block(u, m.pred(u, of, k))
             for i in before.first..before.end {
                 let ins = m.instruction(u, i)
-                let to = places.result(ins)
-                if to == NONE || form.is_call(ins.op) || m.place(u, to).path != 0 { continue }
+                let to = prove_places.result(ins)
+                if to == NONE || mir_types.is_call(ins.op) || m.place(u, to).path != 0 { continue }
                 let local = m.place(u, to).local
                 if !self.l.has(local, locals.VARIES) || !self.live.has(local) { continue }
                 let term = self.local_term(local)
@@ -212,8 +212,8 @@ impl Prover {
         for k in 0..of.pred_count {
             let before = m.pred(u, of, k)
             let last = m.instruction(u, m.block(u, before).end - 1)
-            for i in 0..form.target_count(extra, last) {
-                if form.target(extra, last, i) != block { continue }
+            for i in 0..mir_types.target_count(extra, last) {
+                if mir_types.target(extra, last, i) != block { continue }
                 let at = (self.starts[checked before.to_usize()] + i).to_usize()
                 let out = self.outs[checked at]
                 if out == NONE { continue }
@@ -280,7 +280,7 @@ impl Prover {
         let extra = m.extra_of(u)
         for b in 0..u.blocks.count {
             self.starts.push(self.outs.len().wrapping_to_u32())
-            for _ in 0..form.target_count(extra, m.instruction(u, m.block(u, b).end - 1)) {
+            for _ in 0..mir_types.target_count(extra, m.instruction(u, m.block(u, b).end - 1)) {
                 self.outs.push(NONE)
             }
             self.learned_at.push((0, 0))
@@ -313,8 +313,8 @@ impl Prover {
             }
             self.at_entry[checked b.to_usize()] = entry
             self.leave(p, m, u, s, b)
-            for i in 0..form.target_count(extra, m.instruction(u, of.end - 1)) {
-                let to = form.target(extra, m.instruction(u, of.end - 1), i)
+            for i in 0..mir_types.target_count(extra, m.instruction(u, of.end - 1)) {
+                let to = mir_types.target(extra, m.instruction(u, of.end - 1), i)
                 self.todo[checked to.to_usize()] = true
                 if to < first { first = to }
             }
@@ -360,13 +360,13 @@ impl Prover {
         }
         let extra = m.extra_of(u)
         let last = m.instruction(u, of.end - 1)
-        let count = form.target_count(extra, last)
+        let count = mir_types.target_count(extra, last)
         if count == 0 { return }
         let splits = (last.op == Op.Switch || last.op == Op.Check) && self.is_followed(m, u, last.a)
         // With one way, it is needed only if nothing goes away.
         var behind = if count > 1 { self.store.save(self.now) } else { NONE }
         for i in 0..count {
-            let to = form.target(extra, last, i)
+            let to = mir_types.target(extra, last, i)
             if i > 0 { self.store.load(behind, &self.now) }
             if splits { self.take(m, u, block, last.a, i == 0) }
             // Before states meet: each of them may know the same thing through another local.
@@ -385,7 +385,7 @@ impl Prover {
 
     // Whether the condition is a local that says something.
     fn is_followed(self, m: Lists, u: Unit, operand: u32) -> bool {
-        let local = places.whole(m, u, operand)
+        let local = prove_places.whole(m, u, operand)
         local != NONE && !self.l.has(local, locals.IS_SHARED)
     }
 
@@ -409,17 +409,17 @@ impl Prover {
     }
 
     fn has_goal(inout self, m: Lists, u: Unit, ins: Ins) -> bool {
-        if ((ins.op == Op.Slice || ins.op == Op.Load || ins.op == Op.Store) && ins.flags & form.IS_SURE == 0) || used.divisor(self.l, m, u, ins) != NONE { return true }
+        if ((ins.op == Op.Slice || ins.op == Op.Load || ins.op == Op.Store) && ins.flags & mir_types.IS_SURE == 0) || used.divisor(self.l, m, u, ins) != NONE { return true }
         if ins.op == Op.Check || (ins.op == Op.Call && self.l.requires[checked ins.b.to_usize()] != NONE) { return true }
-        places.of(m, u, ins, &self.l.places)
+        prove_places.of(m, u, ins, &self.l.places)
         for place in self.l.places { if !self.indices_of(place).is_empty() { return true } }
         false
     }
 
     fn goals_of(inout self, p: Program, m: Lists, u: Unit, s: Summaries, block: u32, at: u32, ins: Ins) {
-        let is_checked = ins.flags & form.CHECKED != 0
+        let is_checked = ins.flags & mir_types.CHECKED != 0
         let is_range = ins.op == Op.Slice && !self.is_view(p, m, u, ins)
-        if (is_range || ins.op == Op.Load || ins.op == Op.Store) && ins.flags & form.IS_SURE == 0 {
+        if (is_range || ins.op == Op.Load || ins.op == Op.Store) && ins.flags & mir_types.IS_SURE == 0 {
             let (first, second) = self.range_goals(p, m, u, ins)
             let before = self.proofs.len()
             let is_proven = self.follows(p, first) && (!is_range || self.follows(p, second))
@@ -432,7 +432,7 @@ impl Prover {
             let is_proven = self.follows(p, above) || self.follows(p, other)
             self.add_goal(GoalKind.Divisor, at, 0, is_proven, is_checked, before)
         }
-        places.of(m, u, ins, &self.l.places)
+        prove_places.of(m, u, ins, &self.l.places)
         var number = 0u32
         for k in 0..self.l.places.len() {
             let place = self.l.places[checked k]
@@ -447,7 +447,7 @@ impl Prover {
                 number += 1
             }
             // The left side is checked before the right side is read.
-            if k == 0 && places.is_binary(ins.op) && form.kind_of(ins.b) != form.CONST { self.passed(p, m, u, block, place) }
+            if k == 0 && prove_places.is_binary(ins.op) && mir_types.kind_of(ins.b) != mir_types.CONST { self.passed(p, m, u, block, place) }
         }
         if ins.op == Op.Call && self.l.requires[checked ins.b.to_usize()] != NONE { self.call_goals(p, m, u, p.checked_program.bodies.bodies[checked self.l.requires[checked ins.b.to_usize()].to_usize()], block, at, ins) }
     }
@@ -458,7 +458,7 @@ impl Prover {
             let number = i.wrapping_to_u32()
             if is_checked_before(m, u, ins.b, block, number) { continue }
             let before = self.proofs.len()
-            let goal = self.about(m, u, of, fact, places.arguments(ins))
+            let goal = self.about(m, u, of, fact, prove_places.arguments(ins))
             let is_proven = self.follows(p, goal)
             self.add_goal(GoalKind.Call, at, number, is_proven, false, before)
         }

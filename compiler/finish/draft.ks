@@ -1,20 +1,20 @@
 // A copy of one unit that can be changed. New blocks and instructions come behind the others, and `Sealer` puts all of it in order again.
 
-use mir.form
-use mir.form.Block
-use mir.form.Const
-use mir.form.ConstKind
-use mir.form.Ins
-use mir.form.Lists
-use mir.form.Local
-use mir.form.Op
-use mir.form.Path
-use mir.form.Place
-use mir.form.Step
-use mir.form.Unit
-use mir.seal.Sealer
+use mir.mir_types
+use mir.mir_types.Block
+use mir.mir_types.Const
+use mir.mir_types.ConstKind
+use mir.mir_types.Ins
+use mir.mir_types.Lists
+use mir.mir_types.Local
+use mir.mir_types.Op
+use mir.mir_types.Path
+use mir.mir_types.Place
+use mir.mir_types.Step
+use mir.mir_types.Unit
+use mir.seal_unit.Sealer
 use parse.tree.NONE
-use prove.places
+use prove.prove_places
 
 pub type Draft {
     pub m: Lists,
@@ -29,13 +29,13 @@ pub type Draft {
     slots: List[u32],
 }
 
-fn add_all[T: Copy](from: List[T], of: form.Range, inout to: List[T]) {
+fn add_all[T: Copy](from: List[T], of: mir_types.Range, inout to: List[T]) {
     to.clear()
     for i in of.first.to_usize()..of.first.to_usize() + of.count.to_usize() { to.push(move from[checked i]) }
 }
 
 fn no_unit() -> Unit {
-    let none = form.Range(first: 0, count: 0)
+    let none = mir_types.Range(first: 0, count: 0)
     Unit(item: NONE, body: NONE, inner: NONE, params: 0, ins: none, blocks: none, locals: none, places: none, paths: none, consts: none, extra: none, preds: none, types: none, functions: none)
 }
 
@@ -63,9 +63,9 @@ impl Draft {
     pub fn unit(self) -> Unit {
         let u = self.of
         Unit(
-            item: u.item, body: u.body, inner: u.inner, params: u.params, ins: form.range_of(0, self.m.ins.len()), blocks: form.range_of(0, self.m.blocks.len()), preds: form.range_of(0, 0),
-            locals: form.range_of(0, self.m.locals.len()), places: form.range_of(0, self.m.places.len()), paths: form.range_of(0, self.m.paths.len()), consts: form.range_of(0, self.m.consts.len()),
-            extra: form.range_of(0, self.m.extra.len()), types: form.range_of(0, self.m.types.len()), functions: form.range_of(0, self.m.functions.len()),
+            item: u.item, body: u.body, inner: u.inner, params: u.params, ins: mir_types.range_of(0, self.m.ins.len()), blocks: mir_types.range_of(0, self.m.blocks.len()), preds: mir_types.range_of(0, 0),
+            locals: mir_types.range_of(0, self.m.locals.len()), places: mir_types.range_of(0, self.m.places.len()), paths: mir_types.range_of(0, self.m.paths.len()), consts: mir_types.range_of(0, self.m.consts.len()),
+            extra: mir_types.range_of(0, self.m.extra.len()), types: mir_types.range_of(0, self.m.types.len()), functions: mir_types.range_of(0, self.m.functions.len()),
         )
     }
 
@@ -89,9 +89,9 @@ impl Draft {
     // The operand that is a number without a sign.
     pub fn number(inout self, id: u32, value: u64) -> u32 {
         let ty = self.ty(id)
-        for (i, of) in self.m.consts.iter().enumerate() { if of.kind == ConstKind.Int && of.ty == ty && of.low == value && of.high == 0 { return form.CONST | i.wrapping_to_u32() } }
+        for (i, of) in self.m.consts.iter().enumerate() { if of.kind == ConstKind.Int && of.ty == ty && of.low == value && of.high == 0 { return mir_types.CONST | i.wrapping_to_u32() } }
         self.m.consts.push(Const(kind: ConstKind.Int, ty: ty, low: value, high: 0))
-        form.CONST | (self.m.consts.len().wrapping_to_u32() - 1)
+        mir_types.CONST | (self.m.consts.len().wrapping_to_u32() - 1)
     }
 
     fn typed_place(inout self, local: u32, path: u32, ty: u32) -> u32 {
@@ -113,7 +113,7 @@ impl Draft {
     }
 
     pub fn local_of(self, operand: u32) -> u32 {
-        self.m.places[checked form.number_of(operand).to_usize()].local
+        self.m.places[checked mir_types.number_of(operand).to_usize()].local
     }
 
     // Begins a block. Until `end`, what is made goes there.
@@ -126,7 +126,7 @@ impl Draft {
 
     pub fn push(inout self, op: Op, a: u32, b: u32, c: u32) {
         // The program has not written the sum.
-        let flags = if op == Op.Add || op == Op.Sub || op == Op.Mul { form.WRAPS } else { 0u8 }
+        let flags = if op == Op.Add || op == Op.Sub || op == Op.Mul { mir_types.WRAPS } else { 0u8 }
         self.m.ins.push(Ins(op: op, flags: flags, a: a, b: b, c: c, node: self.node))
     }
 
@@ -134,7 +134,7 @@ impl Draft {
     pub fn make(inout self, op: Op, id: u32, a: u32, b: u32) -> u32 {
         let ty = self.ty(id)
         let local = self.m.locals.len().wrapping_to_u32()
-        self.m.locals.push(Local(ty: ty, flags: form.IS_VAR, from: NONE))
+        self.m.locals.push(Local(ty: ty, flags: mir_types.IS_VAR, from: NONE))
         let to = self.typed_place(local, 0, ty)
         self.push(op, to, a, b)
         to
@@ -151,11 +151,11 @@ impl Draft {
     }
 
     pub fn way_count(self, block: u32) -> u32 {
-        form.target_count(self.m.extra[..], self.m.ins[checked self.last_of(block)])
+        mir_types.target_count(self.m.extra[..], self.m.ins[checked self.last_of(block)])
     }
 
     pub fn way(self, block: u32, number: u32) -> u32 {
-        form.target(self.m.extra[..], self.m.ins[checked self.last_of(block)], number)
+        mir_types.target(self.m.extra[..], self.m.ins[checked self.last_of(block)], number)
     }
 
     pub fn set_way(inout self, block: u32, number: u32, to: u32) {
@@ -256,14 +256,14 @@ impl Draft {
         for i in 0..self.slots.len() {
             let slot = self.slots[checked i]
             let operand = read_slot(self.m, ins, slot)
-            let place = self.m.place(u, form.number_of(operand))
-            let count = places.index_count(self.m, u, place.path)
+            let place = self.m.place(u, mir_types.number_of(operand))
+            let count = prove_places.index_count(self.m, u, place.path)
             if number >= before + count {
                 before += count
                 continue
             }
             let path = self.sure_path(place.path, before + count - 1 - number)
-            let new = form.kind_of(operand) | self.typed_place(place.local, path, place.ty)
+            let new = mir_types.kind_of(operand) | self.typed_place(place.local, path, place.ty)
             return self.write_slot(at, slot, new)
         }
         assert(false)
@@ -278,7 +278,7 @@ impl Draft {
     // A new block that only copies or moves a place to another one and goes on.
     pub fn move_block(inout self, from: u32, to: u32, next: u32, moves: bool) -> u32 {
         let block = self.new_block()
-        self.push(Op.Use, to, (if moves { form.MOVE } else { form.COPY }) | from, NONE)
+        self.push(Op.Use, to, (if moves { mir_types.MOVE } else { mir_types.COPY }) | from, NONE)
         self.end(Op.Goto, next, NONE, NONE)
         block
     }
@@ -294,10 +294,10 @@ impl Draft {
             for i in 0..self.slots.len() {
                 let slot = self.slots[checked i]
                 let operand = read_slot(self.m, ins, slot)
-                let place = self.m.places[checked form.number_of(operand).to_usize()]
+                let place = self.m.places[checked mir_types.number_of(operand).to_usize()]
                 let local = self.renamed(place.local, &locals, flags)
                 let path = self.renamed_path(place.path, &locals, flags)
-                self.write_slot(at, slot, form.kind_of(operand) | self.typed_place(local, path, place.ty))
+                self.write_slot(at, slot, mir_types.kind_of(operand) | self.typed_place(local, path, place.ty))
             }
             if ins.op == Op.Lend {
                 let local = self.renamed(ins.a, &locals, flags)
@@ -319,7 +319,7 @@ impl Draft {
         let of = self.m.paths[checked path.to_usize()]
         if of.step == Step.Start { return path }
         let before = self.renamed_path(of.before, &locals, flags)
-        let number = if form.is_index(of.step) { self.renamed(of.number, &locals, flags) } else { of.number }
+        let number = if mir_types.is_index(of.step) { self.renamed(of.number, &locals, flags) } else { of.number }
         self.path(before, of.step, number)
     }
 
@@ -330,8 +330,8 @@ impl Draft {
     // The path where the index with so many others behind it is sure.
     fn sure_path(inout self, path: u32, behind: u32) -> u32 {
         let of = self.m.paths[checked path.to_usize()]
-        if form.is_index(of.step) && behind == 0 { return self.path(of.before, Step.SureIndex, of.number) }
-        let before = self.sure_path(of.before, if form.is_index(of.step) { behind - 1 } else { behind })
+        if mir_types.is_index(of.step) && behind == 0 { return self.path(of.before, Step.SureIndex, of.number) }
+        let before = self.sure_path(of.before, if mir_types.is_index(of.step) { behind - 1 } else { behind })
         self.path(before, of.step, of.number)
     }
 }
@@ -405,16 +405,16 @@ fn slots_of(m: Lists, u: Unit, ins: Ins, inout to: List[u32]) {
         }
         _ => {
             to.push(1)
-            if places.is_binary(ins.op) || ins.op == Op.Load || ins.op == Op.Store { to.push(2) }
+            if prove_places.is_binary(ins.op) || ins.op == Op.Load || ins.op == Op.Store { to.push(2) }
         }
     }
     if ins.op != Op.Switch && ins.op != Op.Check && ins.op != Op.Choose && ins.op != Op.Drop && ins.op != Op.Lend { to.push(0) }
-    to.retain(fn(slot) => read_slot(m, ins, slot) != NONE && form.kind_of(read_slot(m, ins, slot)) != form.CONST)
+    to.retain(fn(slot) => read_slot(m, ins, slot) != NONE && mir_types.kind_of(read_slot(m, ins, slot)) != mir_types.CONST)
     // The two have to agree.
     var all = List[u32].new()
-    places.of(m, u, ins, &all)
+    prove_places.of(m, u, ins, &all)
     assert(all.len() == to.len())
-    for i in 0..all.len() { assert(form.number_of(read_slot(m, ins, to[i])) == all[checked i]) }
+    for i in 0..all.len() { assert(mir_types.number_of(read_slot(m, ins, to[i])) == all[checked i]) }
 }
 
 fn push_list(m: Lists, u: Unit, at: u32, inout to: List[u32]) {

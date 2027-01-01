@@ -7,8 +7,8 @@ use base.names
 use check.heads.Heads
 use check.heads.Sources
 use check.impls
-use check.types
-use check.types.Kind
+use check.check_types
+use check.check_types.Kind
 use check.views
 use check.views.Views
 use parse.tree.NodeKind
@@ -90,15 +90,15 @@ impl Views {
             var seen = List[u32].new()
             is_any = self.collect(&h, s, ty, &elems, &seen) || elems.is_empty()
         }
-        let made = self.put_reach(is_any, types.is_place(h.pool.item(ty).kind), elems[..])
+        let made = self.put_reach(is_any, check_types.is_place(h.pool.item(ty).kind), elems[..])
         let _ = self.reaches.of.insert(ty, made.clone())
         made
     }
 
     fn collect(inout self, inout h: Heads, s: Sources, ty: u32, inout elems: List[u32], inout seen: List[u32]) -> bool {
         let item = h.pool.item(ty)
-        if ty == types.STR {
-            elems.push(types.U8)
+        if ty == check_types.STR {
+            elems.push(check_types.U8)
             return false
         }
         match item.kind {
@@ -128,7 +128,7 @@ impl Views {
             push_args(h, ty, &args)
             let lang = views.lang_of(h, s, ty)
             if lang == names.CHARS || lang == names.LINES || lang == names.SPLIT {
-                elems.push(types.U8)
+                elems.push(check_types.U8)
             } else if lang == names.REGION_BOX || args.is_empty() {
                 // A region does not say what is in it.
                 is_any = true

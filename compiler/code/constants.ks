@@ -6,13 +6,13 @@
 //     let known = constants.find(whole)           // by kernel << 32 | capture: the unit that has the constant, and its number there
 
 use code.whole.Whole
-use mir.form
-use mir.form.Const
-use mir.form.ConstKind
-use mir.form.Op
+use mir.mir_types
+use mir.mir_types.Const
+use mir.mir_types.ConstKind
+use mir.mir_types.Op
 use parse.tree.NONE
 use prove.locals.Locals
-use prove.places
+use prove.prove_places
 
 pub fn find(w: Whole) -> Map[u64, (u32, u32)] {
     var known: Map[u64, (u32, u32)] = Map.new()
@@ -101,8 +101,8 @@ fn constant_of(w: Whole, unit: u32, operand: u32, locals: Locals, known: Map[u64
     var value = operand
     // No chain of copies is longer than this.
     for _ in 0..u.locals.count + 1 {
-        if form.kind_of(value) == form.CONST {
-            let it = (unit, form.number_of(value))
+        if mir_types.kind_of(value) == mir_types.CONST {
+            let it = (unit, mir_types.number_of(value))
             return match of(w, it).kind {
                 ConstKind.Int => Some(it),
                 ConstKind.Float => Some(it),
@@ -112,7 +112,7 @@ fn constant_of(w: Whole, unit: u32, operand: u32, locals: Locals, known: Map[u64
                 _ => None,
             }
         }
-        let local = places.whole(w.lists(unit), u, value)
+        let local = prove_places.whole(w.lists(unit), u, value)
         if local == NONE || locals.writes[checked local.to_usize()] != 1 { return None }
         // The first two parameters of a kernel are its part of the loop.
         if local > 2 && local <= u.params {

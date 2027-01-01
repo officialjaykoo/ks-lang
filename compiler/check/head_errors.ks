@@ -11,7 +11,7 @@ use base.names
 use base.names.Names
 use check.attributes
 use check.c_calls
-use check.copies
+use check.check_copies
 use check.decls
 use check.decls.STD
 use check.decls.Target
@@ -22,8 +22,8 @@ use check.heads.Sources
 use check.shown_types.push_marks
 use check.reports
 use check.abilities.is_value
-use check.types
-use check.types.Kind
+use check.check_types
+use check.check_types.Kind
 use parse.files.File
 use parse.lexer.TokenKind
 use parse.tree
@@ -193,7 +193,7 @@ impl Heads {
 
     // Which types of the program need `@derive(Copy)` so that `ty` is `Copy`, for `with_copy_fix`. `NONE` if that is not enough.
     pub fn copy_fix(inout self, s: Sources, module: ModuleId, ty: u32) -> Result[u32, Fail] {
-        let rows = copies.lacking(&self, s, module, ty)?
+        let rows = check_copies.lacking(&self, s, module, ty)?
         if rows.is_empty() { return Ok(NONE) }
         let fix = self.fixes.len().wrapping_to_u32()
         self.fixes.push(rows.len().wrapping_to_u32())
@@ -203,7 +203,7 @@ impl Heads {
 
     // Whether one of the names in the message is such a name.
     fn mentions(self, e: HeadError, is_one: fn(u32) -> bool) -> bool {
-        if is_one(e.name) || (e.ty != types.ERROR && e.kind != ErrorKind.Lanes && e.kind != ErrorKind.CRuntime && self.has_name(e.ty, is_one)) { return true }
+        if is_one(e.name) || (e.ty != check_types.ERROR && e.kind != ErrorKind.Lanes && e.kind != ErrorKind.CRuntime && self.has_name(e.ty, is_one)) { return true }
         match e.kind {
             ErrorKind.InField => is_one(self.decls.rows[checked RowId(n: e.other)].name),
             ErrorKind.InVariant => is_one(self.decls.rows[checked RowId(n: e.other)].name),
@@ -227,8 +227,8 @@ impl Heads {
         let item = self.pool.item(ty)
         match item.kind {
             Kind.Fixed => {
-                if ty == types.STR { return is_one(names.STR_TYPE) }
-                ty >= types.BOOL && ty <= types.F64 && is_one(ty - types.BOOL + names.BOOL)
+                if ty == check_types.STR { return is_one(names.STR_TYPE) }
+                ty >= check_types.BOOL && ty <= check_types.F64 && is_one(ty - check_types.BOOL + names.BOOL)
             }
             Kind.Slice => is_one(names.SLICE) || self.has_name(item.a, is_one),
             Kind.SliceMut => is_one(names.SLICE + 1) || self.has_name(item.a, is_one),
@@ -360,7 +360,7 @@ impl Heads {
         let name = all.name(e.name)
         let part = if row.kind == NodeKind.Enum { "variant" } else { "field" }
         var (text, hint, ty) = (String.new(), String.new(), String.new())
-        if e.ty != types.ERROR && e.kind != ErrorKind.CRuntime { self.push_type(e.ty, NO_ROW, s, all, &ty) }
+        if e.ty != check_types.ERROR && e.kind != ErrorKind.CRuntime { self.push_type(e.ty, NO_ROW, s, all, &ty) }
         var code = Code.E0006
         match e.kind {
             ErrorKind.UnknownType => {

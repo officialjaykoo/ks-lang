@@ -3,19 +3,19 @@
 // The units of a program are proven in their order, in which one that is inside of another comes behind it. What one says about the parameters of
 // another waits in `Passed`, in a form that needs no terms.
 
-use check.exprs
+use check.check_exprs
 use check.hir
-use check.types
-use check.types.Kind
-use mir.form
-use mir.form.ConstKind
-use mir.form.Ins
-use mir.form.Lists
-use mir.form.Op
-use mir.form.Step
-use mir.form.Unit
-use mir.program.Program
-use mir.share
+use check.check_types
+use check.check_types.Kind
+use mir.mir_types
+use mir.mir_types.ConstKind
+use mir.mir_types.Ins
+use mir.mir_types.Lists
+use mir.mir_types.Op
+use mir.mir_types.Step
+use mir.mir_types.Unit
+use mir.lower_program.Program
+use mir.share_units
 use mir.summaries.Summaries
 use parse.tree.NONE
 use prove.locals
@@ -24,7 +24,7 @@ use prove.locals.IS_FLAG
 use prove.locals.IS_REPEATED
 use prove.locals.IS_SHARED
 use prove.locals.IS_UNNAMED
-use prove.places
+use prove.prove_places
 use prove.proofs.Why
 use prove.prover.Prover
 use prove.state
@@ -59,8 +59,8 @@ type Start {
     before: u32,
     // It may run.
     runs: bool,
-    facts: form.Range,
-    constants: form.Range,
+    facts: mir_types.Range,
+    constants: mir_types.Range,
 }
 
 pub type Passed {
@@ -84,7 +84,7 @@ impl Passed {
 
 // The number of the body of a function that `requires` something, or `NONE`.
 pub fn required_body(p: Program, item: u32) -> u32 {
-    if item & form.INNER != 0 { return NONE }
+    if item & mir_types.INNER != 0 { return NONE }
     let body = p.body_of(item)
     if body == NONE || p.checked_program.bodies.bodies[checked body.to_usize()].facts.is_empty() { NONE } else { body }
 }
@@ -106,9 +106,9 @@ fn may_have_goals(p: Program, m: Lists, u: Unit) -> bool {
     for i in 0..u.ins.count {
         let ins = m.instruction(u, i)
         match ins.op {
-            Op.Slice => { if ins.flags & form.IS_SURE == 0 { return true } }
-            Op.Load => { if ins.flags & form.IS_SURE == 0 { return true } }
-            Op.Store => { if ins.flags & form.IS_SURE == 0 { return true } }
+            Op.Slice => { if ins.flags & mir_types.IS_SURE == 0 { return true } }
+            Op.Load => { if ins.flags & mir_types.IS_SURE == 0 { return true } }
+            Op.Store => { if ins.flags & mir_types.IS_SURE == 0 { return true } }
             Op.Div => { if may_be_zero(m, u, ins.c) { return true } }
             Op.Rem => { if may_be_zero(m, u, ins.c) { return true } }
             Op.Check => return true,
@@ -120,8 +120,8 @@ fn may_have_goals(p: Program, m: Lists, u: Unit) -> bool {
 }
 
 fn may_be_zero(m: Lists, u: Unit, operand: u32) -> bool {
-    if form.kind_of(operand) != form.CONST { return true }
-    let of = m.constant(u, form.number_of(operand))
+    if mir_types.kind_of(operand) != mir_types.CONST { return true }
+    let of = m.constant(u, mir_types.number_of(operand))
     of.kind == ConstKind.Value || (of.kind == ConstKind.Int && of.low == 0 && of.high == 0)
 }
 
@@ -129,9 +129,9 @@ fn may_be_zero(m: Lists, u: Unit, operand: u32) -> bool {
 fn multiplies(m: Lists, u: Unit) -> bool {
     for i in 0..u.ins.count {
         let ins = m.instruction(u, i)
-        if (ins.op != Op.Mul && ins.op != Op.Div) || form.kind_of(ins.c) == form.CONST { continue }
-        let ty = m.ty(u, m.place(u, form.number_of(ins.c)).ty)
-        if ty == types.USIZE || ty == types.U64 { return true }
+        if (ins.op != Op.Mul && ins.op != Op.Div) || mir_types.kind_of(ins.c) == mir_types.CONST { continue }
+        let ty = m.ty(u, m.place(u, mir_types.number_of(ins.c)).ty)
+        if ty == check_types.USIZE || ty == check_types.U64 { return true }
     }
     false
 }
@@ -141,7 +141,7 @@ fn reference(m: Lists, u: Unit, pointer: u32) -> u32 {
     var found = NONE
     for i in 0..u.ins.count {
         let ins = m.instruction(u, i)
-        let to = places.result(ins)
+        let to = prove_places.result(ins)
         if to == NONE || m.place(u, to).local != pointer { continue }
         if ins.op != Op.Address || found != NONE { return NONE }
         found = ins.b
@@ -325,8 +325,8 @@ impl Prover {
                 var (local, way) = (term.param + 1, 0u32)
                 if list != NONE {
                     let operand = m.list(u, list)[checked term.param.to_usize()]
-                    if form.kind_of(operand) == form.CONST { return None }
-                    let place = m.place(u, form.number_of(operand))
+                    if mir_types.kind_of(operand) == mir_types.CONST { return None }
+                    let place = m.place(u, mir_types.number_of(operand))
                     local = place.local
                     way = self.l.ways[checked place.path.to_usize()].whole
                     if way == NONE { return None }
@@ -346,8 +346,8 @@ impl Prover {
 
     // The length of a literal text.
     pub fn text_len(self, operand: u32) -> Option[Number] {
-        let at = form.number_of(operand)
-        if form.kind_of(operand) == form.CONST && self.l.kinds[checked at.to_usize()] == locals.IS_TEXT { Some(terms.plain(self.l.numbers[checked at.to_usize()])) } else { None }
+        let at = mir_types.number_of(operand)
+        if mir_types.kind_of(operand) == mir_types.CONST && self.l.kinds[checked at.to_usize()] == locals.IS_TEXT { Some(terms.plain(self.l.numbers[checked at.to_usize()])) } else { None }
     }
 
     fn argument(inout self, m: Lists, u: Unit, list: u32, param: u32) -> Option[Number] {
@@ -393,7 +393,7 @@ impl Prover {
             }
             self.store.load(before, &self.now)
         }
-        self.passed.starts.push(Start(before: self.passed.last[checked (unit - self.passed.first).to_usize()], runs: runs, facts: form.range_of(first_fact, self.passed.facts.len()), constants: form.range_of(first_constant, self.passed.constants.len())))
+        self.passed.starts.push(Start(before: self.passed.last[checked (unit - self.passed.first).to_usize()], runs: runs, facts: mir_types.range_of(first_fact, self.passed.facts.len()), constants: mir_types.range_of(first_constant, self.passed.constants.len())))
         self.passed.last[checked (unit - self.passed.first).to_usize()] = self.passed.starts.len().wrapping_to_u32()
     }
 
@@ -421,7 +421,7 @@ impl Prover {
         for (i, operand) in m.list(u, ins.c + 6).iter().enumerate() {
             let local = i.wrapping_to_u32() + 3
             let param = m.local(of, local)
-            if param.flags & (form.IS_INOUT | form.IS_MOVE) != 0 { continue }
+            if param.flags & (mir_types.IS_INOUT | mir_types.IS_MOVE) != 0 { continue }
             match self.constant_of(m, u, operand, m.ty(of, param.ty)) {
                 Some(found) => { self.passed.constants.push(Given(local: local, is_flag: found.0, value: found.1)) }
                 None => {}
@@ -433,15 +433,15 @@ impl Prover {
     fn constant_of(self, m: Lists, u: Unit, operand: u32, ty: u32) -> Option[(bool, i128)] {
         var at = operand
         for _ in 0..u.locals.count + 1 {
-            if form.kind_of(at) == form.CONST {
-                let of = m.constant(u, form.number_of(at))
+            if mir_types.kind_of(at) == mir_types.CONST {
+                let of = m.constant(u, mir_types.number_of(at))
                 if m.ty(u, of.ty) != ty { return None }
                 if of.kind == ConstKind.Bool { return Some((true, of.low.to_i128())) }
-                if of.kind == ConstKind.Value && ty == types.BOOL { return Some((true, if of.low.wrapping_to_u32() == types.TRUE { 1 } else { 0 })) }
-                let number = form.number_of(at).to_usize()
+                if of.kind == ConstKind.Value && ty == check_types.BOOL { return Some((true, if of.low.wrapping_to_u32() == check_types.TRUE { 1 } else { 0 })) }
+                let number = mir_types.number_of(at).to_usize()
                 return if self.l.kinds[checked number] == locals.IS_NUMBER { Some((false, self.l.numbers[checked number])) } else { None }
             }
-            let local = places.whole(m, u, at)
+            let local = prove_places.whole(m, u, at)
             if local == NONE || self.l.writes[checked local.to_usize()] != 1 { return None }
             for given in self.l.given { if given.local == local { return if m.ty(u, m.local(u, local).ty) == ty { Some((given.is_flag, given.value)) } else { None } } }
             at = self.l.values[checked local.to_usize()]
@@ -461,7 +461,7 @@ impl Prover {
         let read = self.locals_in(m, u, ins)
         for i in 0..u.locals.count { if self.l.has(i, IS_UNNAMED) && self.l.has(i, IS_REPEATED) && !read.contains(i) { self.now.forget(&self.t, &self.why, Change(how: How.Whole, local: i, way: 0)) } }
         let first = u.locals.count
-        if self.t.has_products() { for i in 0..of.locals.count { self.t.push_root(first + i, exprs.is_signed(m.ty(of, m.local(of, i).ty))) } }
+        if self.t.has_products() { for i in 0..of.locals.count { self.t.push_root(first + i, check_exprs.is_signed(m.ty(of, m.local(of, i).ty))) } }
         if ins.op == Op.ParFor { self.enter_kernel(p, m, u, of, block, ins) } else { self.enter_closure(p, m, u, block, ins) }
         // A product may come back with the root of a local that is gone.
         for _ in 0..3 {
@@ -482,14 +482,14 @@ impl Prover {
     // The locals that an instruction names.
     fn locals_in(inout self, m: Lists, u: Unit, ins: Ins) -> List[u32] {
         var found = List[u32].with_capacity(self.l.places.len())
-        places.of(m, u, ins, &self.l.places)
+        prove_places.of(m, u, ins, &self.l.places)
         for number in self.l.places {
             let place = m.place(u, number)
             found.push(place.local)
             var at = place.path
             while at != 0 {
                 let of = m.path(u, at)
-                if form.is_index(of.step) { found.push(of.number) }
+                if mir_types.is_index(of.step) { found.push(of.number) }
                 at = of.before
             }
         }
@@ -498,8 +498,8 @@ impl Prover {
 
     // The place that a captured operand is or points to, whose lengths can be followed, or `NONE`.
     fn captured_from(self, p: Program, m: Lists, u: Unit, operand: u32) -> u32 {
-        if form.kind_of(operand) == form.CONST { return NONE }
-        var number = form.number_of(operand)
+        if mir_types.kind_of(operand) == mir_types.CONST { return NONE }
+        var number = mir_types.number_of(operand)
         if is_pointer(p, m.ty(u, m.place(u, number).ty)) { number = reference(m, u, m.place(u, number).local) }
         if number == NONE { return NONE }
         let place = m.place(u, number)
@@ -509,13 +509,13 @@ impl Prover {
     fn enter_closure(inout self, p: Program, m: Lists, u: Unit, block: u32, ins: Ins) {
         for (i, operand) in m.list(u, ins.b).iter().enumerate() {
             let to = self.t.step(0, i.wrapping_to_u32())
-            var ty = if form.kind_of(operand) == form.CONST { m.ty(u, m.constant(u, form.number_of(operand)).ty) } else { m.ty(u, m.place(u, form.number_of(operand)).ty) }
+            var ty = if mir_types.kind_of(operand) == mir_types.CONST { m.ty(u, m.constant(u, mir_types.number_of(operand)).ty) } else { m.ty(u, m.place(u, mir_types.number_of(operand)).ty) }
             let is_pointer = is_pointer(p, ty)
             // The closure can change it.
             if p.kind(ty) == Kind.InoutPlace { continue }
-            if is_pointer { ty = share.part(p, ty, Step.Deref, NONE, 0).unwrap() }
+            if is_pointer { ty = share_units.part(p, ty, Step.Deref, NONE, 0).unwrap() }
             let from = self.captured_from(p, m, u, operand)
-            if ty == types.USIZE {
+            if ty == check_types.USIZE {
                 var number: Option[Number] = None
                 if !is_pointer { number = self.number(m, u, operand) } else if from != NONE {
                     let term = self.place_term(m, u, from)
@@ -541,7 +541,7 @@ impl Prover {
     fn inner_number(inout self, m: Lists, u: Unit, of: Unit, local: u32) -> u32 {
         let ty = m.ty(of, m.local(of, local).ty)
         if !locals.has_range(ty) { return NONE }
-        self.t.term(if exprs.is_signed(ty) { terms.SIGNED } else { terms.VALUE }, u.locals.count + local, 0)
+        self.t.term(if check_exprs.is_signed(ty) { terms.SIGNED } else { terms.VALUE }, u.locals.count + local, 0)
     }
 
     fn enter_kernel(inout self, p: Program, m: Lists, u: Unit, of: Unit, block: u32, ins: Ins) {
@@ -581,7 +581,7 @@ impl Prover {
             let local = i.wrapping_to_u32() + 3
             let param = m.local(of, local)
             let ty = m.ty(of, param.ty)
-            let is_mut = param.flags & (form.IS_INOUT | form.IS_MOVE) != 0
+            let is_mut = param.flags & (mir_types.IS_INOUT | mir_types.IS_MOVE) != 0
             // The loop cannot change a length outside of it (including lists in struct fields), but anything else that it writes.
             if is_mut && !locals.has_len(p, ty) && p.kind(ty) != Kind.Declared && p.kind(ty) != Kind.Tuple { continue }
             let x = self.inner_number(m, u, of, local)
@@ -606,7 +606,7 @@ impl Prover {
     // What is checked in front of a call, for the instruction that says so.
     pub fn compared_fact(inout self, m: Lists, u: Unit, ins: Ins) -> Option[Fact] {
         if ins.op == Op.AtMost { return self.sum_at_most(m, u, ins) }
-        if !places.is_comparison(ins.op) { return None }
+        if !prove_places.is_comparison(ins.op) { return None }
         let (a, b) = (self.number(m, u, ins.b)?, self.number(m, u, ins.c)?)
         match ins.op {
             Op.Less => Some(self.t.at_most(a, b, -1)),
@@ -655,11 +655,11 @@ pub fn condition_of(m: Lists, u: Unit, block: u32) -> u32 {
     let of = m.block(u, block)
     let last = m.instruction(u, of.end - 1)
     if last.op != Op.Check { return NONE }
-    let flag = places.whole(m, u, last.a)
+    let flag = prove_places.whole(m, u, last.a)
     var i = of.end - 1
     while i > of.first {
         i -= 1
-        let to = places.result(m.instruction(u, i))
+        let to = prove_places.result(m.instruction(u, i))
         if to != NONE && m.place(u, to).local == flag { return i }
     }
     NONE

@@ -5,17 +5,17 @@
 
 use base.ids.NO_ROW
 use base.names
-use check.types
-use check.types.Kind
-use code.waits
+use check.check_types
+use check.check_types.Kind
+use code.emit_waits
 use code.whole.Overflow
 use code.whole.Whole
-use mir.form
-use mir.form.ConstKind
-use mir.form.Lists
-use mir.form.Op
-use mir.form.Step
-use mir.form.Unit
+use mir.mir_types
+use mir.mir_types.ConstKind
+use mir.mir_types.Lists
+use mir.mir_types.Op
+use mir.mir_types.Step
+use mir.mir_types.Unit
 use parse.files.File
 use parse.tree.NodeKind
 use parse.tree.NONE
@@ -142,7 +142,7 @@ impl Stops {
         for number in 0..count.wrapping_to_u32() {
             let u = w.unit(number)
             let head = w.head(number)
-            can_have[checked number.to_usize()] = u.body != NONE && u.inner == NONE && !head.is_export && !waits.does_wait(w, number) && w.is_in_std(head.row)
+            can_have[checked number.to_usize()] = u.body != NONE && u.inner == NONE && !head.is_export && !emit_waits.does_wait(w, number) && w.is_in_std(head.row)
         }
         self.is_for_c = List[bool].filled(count, false)
         for item in w.p.known.own_drops {
@@ -286,11 +286,11 @@ fn may_stop(w: Whole, m: Lists, u: Unit) -> bool {
     }
     for i in 0..u.ins.count {
         let ins = m.instruction(u, i)
-        let is_open = w.options.check_proofs || ins.flags & form.IS_SURE == 0
+        let is_open = w.options.check_proofs || ins.flags & mir_types.IS_SURE == 0
         let stops = match ins.op {
             Op.Div => is_open && is_whole_number(w, type_of(m, u, ins.c)),
             Op.Rem => is_open && is_whole_number(w, type_of(m, u, ins.c)),
-            Op.Slice => is_open || type_of(m, u, ins.b) == types.STR,
+            Op.Slice => is_open || type_of(m, u, ins.b) == check_types.STR,
             Op.Load => is_open,
             Op.Store => is_open,
             Op.Box => true,
@@ -306,11 +306,11 @@ fn may_stop(w: Whole, m: Lists, u: Unit) -> bool {
 
 // The id of the type of an operand.
 pub fn type_of(m: Lists, u: Unit, operand: u32) -> u32 {
-    let number = form.number_of(operand)
-    m.ty(u, if form.kind_of(operand) == form.CONST { m.constant(u, number).ty } else { m.place(u, number).ty })
+    let number = mir_types.number_of(operand)
+    m.ty(u, if mir_types.kind_of(operand) == mir_types.CONST { m.constant(u, number).ty } else { m.place(u, number).ty })
 }
 
 fn is_whole_number(w: Whole, ty: u32) -> bool {
     let of = w.item(ty)
-    if of.kind == Kind.Simd { of.a < types.F32 } else { ty < types.F32 }
+    if of.kind == Kind.Simd { of.a < check_types.F32 } else { ty < check_types.F32 }
 }

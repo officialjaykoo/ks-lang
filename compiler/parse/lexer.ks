@@ -11,7 +11,7 @@ use base.names.KEYWORD_COUNT
 use base.names.Names
 use base.names.NO_NAME
 use base.names.WIDTH
-use base.text
+use base.message_text
 
 @derive(Copy, Eq, Show)
 pub enum TokenKind {
@@ -345,7 +345,7 @@ fn span(start: usize, end: usize) -> Span {
 }
 
 pub fn unknown_escape(c: char, span: Span) -> LexError {
-    let message = f"unknown escape `\\{text.escape_debug(c)}`: there are `\\n`, `\\t`, `\\r`, `\\0`, `\\\\`, `\\'` and `\\\"`".to_string()
+    let message = f"unknown escape `\\{message_text.escape_debug(c)}`: there are `\\n`, `\\t`, `\\r`, `\\0`, `\\\\`, `\\'` and `\\\"`".to_string()
     LexError(message: message, span: span)
 }
 

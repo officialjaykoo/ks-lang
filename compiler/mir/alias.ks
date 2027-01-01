@@ -15,10 +15,10 @@
 // They belong to an instance and not to its code, like the summaries that they come from.
 
 use base.names
-use check.types.Kind
-use mir.form
+use check.check_types.Kind
+use mir.mir_types
 use mir.known
-use mir.program.Program
+use mir.lower_program.Program
 use mir.summaries
 use mir.summaries.Own
 use mir.summaries.Summaries
@@ -63,7 +63,7 @@ impl Aliases {
             for k in 0..s.param_count(number) {
                 let (ty, flags) = s.head(number, k)
                 // The value that a closure looks at is behind what it took.
-                let is_known = !is_outside && (k != 1 || !closed[checked i]) && (flags & form.IS_INOUT != 0 || p.has(ty, known.IS_AGGREGATE))
+                let is_known = !is_outside && (k != 1 || !closed[checked i]) && (flags & mir_types.IS_INOUT != 0 || p.has(ty, known.IS_AGGREGATE))
                 var facts = 0u8
                 if is_known && !(changes_lent && is_lent(flags)) && !p.has(ty, known.MAY_ALIAS) { facts |= NO_ALIAS }
                 if is_known && is_lent(flags) && !s.does(number, k, summaries.WRITES) && !has_cell(p, ty, &cells) { facts |= READ_ONLY }
@@ -93,7 +93,7 @@ impl Aliases {
 }
 
 fn is_lent(flags: u32) -> bool {
-    flags & (form.IS_INOUT | form.IS_MOVE) == 0
+    flags & (mir_types.IS_INOUT | mir_types.IS_MOVE) == 0
 }
 
 // How many arrays a list has.

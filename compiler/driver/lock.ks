@@ -5,8 +5,8 @@
 // It has a line for each version that some package of the program asks for, also if a higher one is used: so a build can choose again and see that
 // the file still fits.
 
-use driver.versions
-use driver.versions.Source
+use driver.package_versions
+use driver.package_versions.Source
 
 pub comptime let FILE: Str = "ks.lock"
 
@@ -26,8 +26,8 @@ pub fn is_hex(text: Str, count: usize) -> bool {
 fn line(text: Str) -> Option[Line] {
     var parts = List[Str].new()
     for part in text.split(" ") { parts.push(move part) }
-    if parts.len() != 4 || !versions.is_repo(parts[0]) || !is_hex(parts[2], 40) || !is_hex(parts[3], 64) { return None }
-    let version = versions.version(parts[1])?
+    if parts.len() != 4 || !package_versions.is_repo(parts[0]) || !is_hex(parts[2], 40) || !is_hex(parts[3], 64) { return None }
+    let version = package_versions.version(parts[1])?
     Some(Line(of: Source(repo: parts[0].to_string(), version: version), commit: parts[2].to_string(), hash: parts[3].to_string()))
 }
 

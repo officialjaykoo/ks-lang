@@ -21,7 +21,7 @@ use check.heads.Sources
 use check.heads.State
 use check.impls
 use check.substs.Subst
-use check.types.Kind
+use check.check_types.Kind
 use parse.tree.NodeKind
 use parse.tree.NONE
 

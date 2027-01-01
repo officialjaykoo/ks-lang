@@ -5,18 +5,18 @@
 // that is kept for this value. A part gets one of its own if it may be gone alone, which the check of moves allows only behind a `break`
 // of a `for` or `while`. It is false if the whole value is gone. (rustc does the same, and calls it drop elaboration.)
 
-use check.types
-use check.types.Kind
-use mir.form
-use mir.form.ConstKind
-use mir.form.Ins
-use mir.form.Lists
-use mir.form.Op
-use mir.form.Step
-use mir.form.Unit
+use check.check_types
+use check.check_types.Kind
+use mir.mir_types
+use mir.mir_types.ConstKind
+use mir.mir_types.Ins
+use mir.mir_types.Lists
+use mir.mir_types.Op
+use mir.mir_types.Step
+use mir.mir_types.Unit
 use mir.known
 use mir.lower.Lowering
-use mir.program.Program
+use mir.lower_program.Program
 use parse.tree.NONE
 
 // A variable with something to drop, or a part of one that moves out by itself.
@@ -125,8 +125,8 @@ impl Lowering {
         self.clear()
         self.gives_result = false
         self.is_relaxed = false
-        let _ = self.local(p, types.UNIT, form.IS_VAR, NONE)
-        let value = self.whole(self.local(p, ty, form.IS_PARAM | form.IS_INOUT | form.IS_VAR, NONE))
+        let _ = self.local(p, check_types.UNIT, mir_types.IS_VAR, NONE)
+        let value = self.whole(self.local(p, ty, mir_types.IS_PARAM | mir_types.IS_INOUT | mir_types.IS_VAR, NONE))
         self.first_temp = 2
         let start = self.new_block()
         self.begin(start)
@@ -134,7 +134,7 @@ impl Lowering {
             let of = self.function_number(p.known.own_drops[checked ty.to_usize()])
             let behind = self.new_block()
             let at = self.made.extra.len().wrapping_to_u32()
-            for number in [behind, 1, form.INOUT | value][..] { self.made.extra.push(number) }
+            for number in [behind, 1, mir_types.INOUT | value][..] { self.made.extra.push(number) }
             self.end(Op.Call, 0, NONE, of, at, NONE)
             self.begin(behind)
         }
@@ -194,18 +194,18 @@ impl Lowering {
     }
 
     fn drop_elements(inout self, p: Program, ty: u32, value: u32) {
-        let (count, len, goes_on) = (self.temp(p, types.USIZE), self.temp(p, types.USIZE), self.temp(p, types.BOOL))
-        let (zero, one) = (self.number(p, 0, types.USIZE), self.number(p, 1, types.USIZE))
+        let (count, len, goes_on) = (self.temp(p, check_types.USIZE), self.temp(p, check_types.USIZE), self.temp(p, check_types.BOOL))
+        let (zero, one) = (self.number(p, 0, check_types.USIZE), self.number(p, 1, check_types.USIZE))
         self.push(Op.Use, 0, count, zero, NONE, NONE)
         self.push(Op.Len, 0, len, value, NONE, NONE)
         let (test, inside, behind) = (self.new_block(), self.new_block(), self.new_block())
         self.jump_on(test)
-        self.push(Op.Less, 0, goes_on, form.COPY | count, form.COPY | len, NONE)
-        self.end(Op.Switch, 0, form.COPY | goes_on, inside, behind, NONE)
+        self.push(Op.Less, 0, goes_on, mir_types.COPY | count, mir_types.COPY | len, NONE)
+        self.end(Op.Switch, 0, mir_types.COPY | goes_on, inside, behind, NONE)
         self.begin(inside)
         let element = self.part_of(p, value, Step.Index, self.place(count).local, p.checked_program.heads.pool.item(ty).a)
         self.push(Op.Drop, 0, element, NONE, NONE, NONE)
-        self.push(Op.Add, 0, count, form.COPY | count, one, NONE)
+        self.push(Op.Add, 0, count, mir_types.COPY | count, one, NONE)
         self.jump(test, NONE)
         self.begin(behind)
     }
@@ -223,7 +223,7 @@ impl Lowering {
                 let ins = self.made.ins[checked k.to_usize()]
                 if ins.op != Op.Drop || self.place(ins.a).path != 0 { continue }
                 let local = self.place(ins.a).local.to_usize()
-                if self.drops.of_local[checked local] != NONE || self.made.locals[checked local].flags & (form.IS_LENT | form.IS_INOUT) != 0 { continue }
+                if self.drops.of_local[checked local] != NONE || self.made.locals[checked local].flags & (mir_types.IS_LENT | mir_types.IS_INOUT) != 0 { continue }
                 self.drops.of_local[checked local] = self.drops.all.len().wrapping_to_u32()
                 self.drops.all.push(Tracked(before: NONE, field: NONE, parts: NONE, next: NONE, place: ins.a, flag: NONE))
             }
@@ -287,8 +287,8 @@ impl Lowering {
     }
 
     fn note_move(inout self, p: Program, number: u32, value: u32) {
-        if form.kind_of(value) != form.MOVE { return }
-        let place = form.number_of(value)
+        if mir_types.kind_of(value) != mir_types.MOVE { return }
+        let place = mir_types.number_of(value)
         if !p.has(self.type_of(place), known.DROPS) { return }
         let (of, is_all) = self.tracked(place, self.place(place).path, true)
         if of != NONE && is_all { self.drops.events.push(Event(ins: number, of: of, what: Happens.Goes)) }
@@ -308,7 +308,7 @@ impl Lowering {
         for i in 0..self.drops.all.len() {
             let of = self.drops.all[i]
             if of.before != NONE { continue }
-            let is_here = self.made.locals[checked self.place(of.place).local.to_usize()].flags & form.IS_PARAM != 0
+            let is_here = self.made.locals[checked self.place(of.place).local.to_usize()].flags & mir_types.IS_PARAM != 0
             self.drops.set(i.wrapping_to_u32(), is_here, !is_here)
         }
         for i in 0..2 * self.drops.words { self.drops.states[checked i] = self.drops.now[checked i] }
@@ -322,8 +322,8 @@ impl Lowering {
                     self.drops.follow(e)
                 }
                 let end = self.made.ins[checked self.made.blocks[checked self.sealer.at(i).to_usize()].end.to_usize() - 1]
-                for k in 0..form.target_count(self.made.extra[..], end) {
-                    let to = self.sealer.new_number(form.target(self.made.extra[..], end, k)).to_usize()
+                for k in 0..mir_types.target_count(self.made.extra[..], end) {
+                    let to = self.sealer.new_number(mir_types.target(self.made.extra[..], end, k)).to_usize()
                     for w in 0..2 * self.drops.words {
                         let at = to * 2 * self.drops.words + w
                         let state = self.drops.states[checked at] | self.drops.now[checked w]
@@ -381,7 +381,7 @@ impl Lowering {
     // The instructions again, block for block, with what is decided.
     fn write_drops(inout self, p: Program, count: usize, has_flags: bool) {
         self.drops.ins.clear()
-        let (no, yes) = if has_flags { (self.constant(p, ConstKind.Bool, types.BOOL, 0, 0), self.constant(p, ConstKind.Bool, types.BOOL, 1, 0)) } else { (NONE, NONE) }
+        let (no, yes) = if has_flags { (self.constant(p, ConstKind.Bool, check_types.BOOL, 0, 0), self.constant(p, ConstKind.Bool, check_types.BOOL, 1, 0)) } else { (NONE, NONE) }
         for i in 0..self.made.blocks.len() {
             if self.sealer.has(i) { continue }
             // One that only jumps is still named by the others. The rest is gone.
@@ -403,7 +403,7 @@ impl Lowering {
             let block = self.made.blocks[checked number]
             for k in block.first..block.end {
                 let ins = self.made.ins[checked k.to_usize()]
-                let is_end = form.is_end(ins.op)
+                let is_end = mir_types.is_end(ins.op)
                 let is_drop = ins.op == Op.Drop && next < last && self.drops.events[checked next].ins == k
                 if !is_end && !is_drop && ins.op != Op.Gone { self.drops.ins.push(ins.clone()) }
                 while next < last && self.drops.events[checked next].ins == k {
@@ -430,7 +430,7 @@ impl Lowering {
         for i in 0..self.drops.all.len() {
             let of = self.drops.all[i]
             if of.flag == NONE { continue }
-            let is_here = self.made.locals[checked self.place(of.place).local.to_usize()].flags & form.IS_PARAM != 0
+            let is_here = self.made.locals[checked self.place(of.place).local.to_usize()].flags & mir_types.IS_PARAM != 0
             self.drops.ins.push(Ins(op: Op.Use, flags: 0, a: of.flag, b: if is_here { yes } else { no }, c: NONE, node: node))
         }
     }

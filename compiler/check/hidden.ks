@@ -5,15 +5,15 @@ use base.ids.NO_ROW
 use base.ids.RowId
 use base.names
 use check.abilities.Answer
-use check.Bodies
-use check.Checker
+use check.check_bodies.Bodies
+use check.check_bodies.Checker
 use check.heads.Heads
 use check.heads.Sources
 use check.hir.Body
 use check.hir.Op
 use check.instances
-use check.loops
-use check.types.Kind
+use check.check_loops
+use check.check_types.Kind
 use parse.tree.NONE
 
 // The program is right.
@@ -153,7 +153,7 @@ fn reach_own(inout c: Checker, inout h: Heads, s: Sources, first: u32, end: u32)
 }
 
 fn reach_method(inout c: Checker, inout h: Heads, s: Sources, of: u32, name: u32) {
-    let row = loops.std_method(h, h.decls.std_item(of).n, name)
+    let row = check_loops.std_method(h, h.decls.std_item(of).n, name)
     h.pool.start()
     let item = h.pool.end_row(Kind.FnItem, row)
     instances.reach(&c, &h, s, item, NONE)

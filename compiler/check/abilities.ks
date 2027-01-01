@@ -11,8 +11,8 @@ use check.heads.State
 use check.hir.Question
 use check.sizes.MOST_OPEN
 use check.sizes.Size
-use check.types
-use check.types.Kind
+use check.check_types
+use check.check_types.Kind
 use parse.tree.NodeKind
 use parse.tree.NONE
 
@@ -254,7 +254,7 @@ pub fn is_view(kind: Kind) -> bool {
 impl Heads {
     // Whether an argument is a value, and not a type.
     pub fn is_value_id(self, id: u32) -> bool {
-        (id >= types.UNIT_VALUE && id <= types.TRUE) || is_value(self.pool.item(id).kind)
+        (id >= check_types.UNIT_VALUE && id <= check_types.TRUE) || is_value(self.pool.item(id).kind)
     }
 }
 

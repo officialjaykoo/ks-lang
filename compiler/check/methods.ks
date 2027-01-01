@@ -10,13 +10,13 @@ use base.ids.NO_ROW
 use base.ids.ROOT
 use base.ids.RowId
 use base.names
-use check
+use check.check_bodies
 use check.abilities.Answer
 use check.bounds
-use check.calls
-use check.calls.Callee
-use check.Checker
-use check.columns
+use check.check_calls
+use check.check_calls.Callee
+use check.check_bodies.Checker
+use check.check_columns
 use check.decls
 use check.decls.STD
 use check.heads
@@ -27,7 +27,7 @@ use check.hir
 use check.hir.Op
 use check.hir.Question
 use check.impls
-use check.inside
+use check.container_closures
 use check.spawn
 use check.lookup
 use check.lookup.Found
@@ -35,10 +35,10 @@ use check.lookup.Method
 use check.mistakes.BodyError
 use check.mistakes.Wrong
 use check.moves
-use check.places
+use check.check_places
 use check.similar
-use check.types
-use check.types.Kind
+use check.check_types
+use check.check_types.Kind
 use parse.files.File
 use parse.lexer.TokenKind
 use parse.tree
@@ -94,7 +94,7 @@ impl Checker {
     // An expression whose first error ends the check.
     pub fn first_check(inout self, inout h: Heads, s: Sources, f: File, id: u32, want: u32) -> Result[u32, Fail] {
         let flags = self.flags
-        self.flags |= check.IN_PEEK
+        self.flags |= check_bodies.IN_PEEK
         let made = self.expr(&h, s, f, id, want)
         self.flags = flags
         made
@@ -109,13 +109,13 @@ impl Checker {
     // expression belongs to an arm.
     pub fn value_type(inout self, inout h: Heads, s: Sources, f: File, id: u32, arm: Option[(u32, u32)]) -> Result[u32, Fail] {
         let (ty, ends) = self.look_at(&h, s, f, id, arm)?
-        Ok(if ends || ty == types.ERROR { NONE } else { ty })
+        Ok(if ends || ty == check_types.ERROR { NONE } else { ty })
     }
 
     fn look_at(inout self, inout h: Heads, s: Sources, f: File, id: u32, arm: Option[(u32, u32)]) -> Result[(u32, bool), Fail] {
         let (at, flags, is_open, count) = (self.counts(), self.flags, self.is_open, h.error_count())
         let pending = self.pending
-        self.flags |= check.IN_PEEK
+        self.flags |= check_bodies.IN_PEEK
         self.is_open = false
         let used_broken = self.uses_broken
         let point = self.point(h)
@@ -131,7 +131,7 @@ impl Checker {
         self.leave(scope)
         let (ty, ends) = match r {
             Ok(made) => (self.ty(made), self.ends[checked made.to_usize()]),
-            Err(_) => (types.ERROR, false),
+            Err(_) => (check_types.ERROR, false),
         }
         // What is said about this type later is about the variable that failed too.
         let uses_broken = self.uses_broken || used_broken
@@ -177,7 +177,7 @@ impl Checker {
         match named {
             Some(n) => {
                 if variant.is_some() && c.types > 0 { return Err(self.wrong_name(Wrong.NoTypeArgs, node, c.name)) }
-                if variant.is_some() { return self.made(&h, s, f, id, calls.Made(row: row, variant: variant), n, c.from, c.count, want) }
+                if variant.is_some() { return self.made(&h, s, f, id, check_calls.Made(row: row, variant: variant), n, c.from, c.count, want) }
                 if row != NO_ROW {
                     if self.may_box_closure(h, s, f, c, row, n, want) {
                         let ty = if n.count == 1 { h.with_nodes(s, f, self.place(), node.a, row, n.from, 1)? } else { want }
@@ -209,7 +209,7 @@ impl Checker {
         if c.name == names.CLONE_METHOD { return self.copy_call(&h, s, f, c, want) }
         if (c.name == names.WITH_MUT || c.name == names.WITH_REF) && base.kind == NodeKind.Name {
             match self.virtual_of(f, node.a) {
-                Some(of) => if of.kind == columns.LENDS { return self.on_element(&h, s, f, c, of, want) },
+                Some(of) => if of.kind == check_columns.LENDS { return self.on_element(&h, s, f, c, of, want) },
                 None => {}
             }
         }
@@ -235,7 +235,7 @@ impl Checker {
                 _ => {
                     let (scope, base, standing) = (self.scope(), self.waiting.len(), self.standing)
                     let local = self.add_local(names.NO_NAME, self.ty(made_root), 0)
-                    self.waiting.push(self.add(Op.Let, local, made_root, types.UNIT, self.node(f, root)))
+                    self.waiting.push(self.add(Op.Let, local, made_root, check_types.UNIT, self.node(f, root)))
                     self.standing = (root, local)
                     let before = self.counts()
                     let r = match self.first_check(&h, s, f, node.a, NONE) {
@@ -247,7 +247,7 @@ impl Checker {
                     match r {
                         Ok(tail) => {
                             let rty = self.ty(tail)
-                            if rty != types.STR && !h.is_second_class(s, rty)? { return Ok(self.end_block(base, tail, rty, node)) }
+                            if rty != check_types.STR && !h.is_second_class(s, rty)? { return Ok(self.end_block(base, tail, rty, node)) }
                             self.waiting.truncate(base)
                         }
                         Err(fail) => {
@@ -268,7 +268,7 @@ impl Checker {
     fn module_call(inout self, inout h: Heads, s: Sources, f: File, c: Written, module: u32, first: u32, is_all_named: bool, want: u32) -> Result[u32, Fail] {
         // What the compiler knows itself.
         if c.name == names.ARGS { return Err(Fail.Open) }
-        let named = calls.Named(qualifier: module, name: c.name, from: c.types_from, count: c.types)
+        let named = check_calls.Named(qualifier: module, name: c.name, from: c.types_from, count: c.types)
         if first != NONE {
             var quiet = self.place()
             quiet.is_shown = false
@@ -288,7 +288,7 @@ impl Checker {
     // What a method with this name on a value is, for the hint of an error, or `NO_ROW`.
     fn named_method(inout self, inout h: Heads, s: Sources, f: File, c: Written) -> Result[RowId, Fail] {
         let ty = self.type_of(&h, s, f, c.base)?
-        if ty == types.ERROR { return Ok(NO_ROW) }
+        if ty == check_types.ERROR { return Ok(NO_ROW) }
         Ok(match lookup.find(h, s, self.module, ty, c.name)? {
             Found.One(method) => method.row,
             _ => NO_ROW,
@@ -296,7 +296,7 @@ impl Checker {
     }
 
     // `Box.new(fn(x) => ..)`
-    fn may_box_closure(self, h: Heads, s: Sources, f: File, c: Written, row: RowId, n: calls.Named, want: u32) -> bool {
+    fn may_box_closure(self, h: Heads, s: Sources, f: File, c: Written, row: RowId, n: check_calls.Named, want: u32) -> bool {
         if c.name != names.NEW || c.count != 1 || h.lang(s, row).0 != names.BOX { return false }
         if want != NONE && h.pool.item(want).kind == Kind.BoxedFn { return true }
         if n.count == 1 && self.node(f, f.tree.number(self.part, n.from)).kind == NodeKind.FnType { return true }
@@ -318,7 +318,7 @@ impl Checker {
         if name == names.STR_TYPE && c.name == names.FROM_UTF8 { return Err(self.wrong(Wrong.OldFromUtf8, node)) }
         if name == names.SLICE + 2 && c.name == names.FILLED { return Ok(Some(self.filled(&h, s, f, c, want)?)) }
         if !names.is_primitive(name) && name != names.STR_TYPE { return Ok(None) }
-        let ty = if name == names.STR_TYPE { types.STR } else { name - names.BOOL + types.BOOL }
+        let ty = if name == names.STR_TYPE { check_types.STR } else { name - names.BOOL + check_types.BOOL }
         let head = impls.head_of_fixed(ty)
         let row = lookup.own(h, self.module, head, c.name)
         if row == NO_ROW { return Err(self.no_function(node, c.name, head, ty)) }
@@ -354,7 +354,7 @@ impl Checker {
     }
 
     // `T.f(..)`, or `None` if the type has no such function.
-    fn type_call(inout self, inout h: Heads, s: Sources, f: File, c: Written, row: RowId, n: calls.Named, want: u32) -> Result[Option[u32], Fail] {
+    fn type_call(inout self, inout h: Heads, s: Sources, f: File, c: Written, row: RowId, n: check_calls.Named, want: u32) -> Result[Option[u32], Fail] {
         let id = lookup.own(h, self.module, row.n, c.name)
         if id == NO_ROW || has_self(h, s, id) { return Ok(None) }
         if h.decls.module(h.decls.rows[checked row]) == STD && c.name == names.NEW { self.check_makes_io(h, s, f, c, row)? }
@@ -362,7 +362,7 @@ impl Checker {
         // Its declaration has an error.
         if h.fn_params(s, id) > 0 { return Err(Fail.Reported) }
         let (before, base) = (self.counts(), self.waiting.len())
-        let count = calls.type_params(h, s, row)
+        let count = check_calls.type_params(h, s, row)
         let is_inferred = n.count == 0 && count > 0
         let ty = if is_inferred {
             self.type_from_args(&h, s, f, c, method, row, count, want)?
@@ -392,7 +392,7 @@ impl Checker {
         let name = h.decls.rows[checked of].name
         if name != names.BLOCKING_IO && name != names.EVENTED_IO { return Ok(()) }
         let row = h.decls.rows[checked self.body.row]
-        if self.module == STD || self.flags & check.IN_EARLY == 0 && row.owner == NO_ROW && ((row.name == names.MAIN && self.module == ROOT) || h.has_attribute(s, self.body.row, names.TEST)) {
+        if self.module == STD || self.flags & check_bodies.IN_EARLY == 0 && row.owner == NO_ROW && ((row.name == names.MAIN && self.module == ROOT) || h.has_attribute(s, self.body.row, names.TEST)) {
             self.makes_io = true
             return Ok(())
         }
@@ -412,9 +412,9 @@ impl Checker {
         let state = h.ask(s, method.row)
         if state == heads.State.Wrong { return Err(Fail.Reported) }
         if state != heads.State.Right && state != heads.State.NoViews && state != heads.State.Needs { return Err(Fail.Open) }
-        let of = calls.TypeArgs(row: method.row, skip: if owner == NO_ROW { 1 } else { 0 }, name: c.name, wrong: Wrong.MethodTypeArgs, unknown: Wrong.UnknownMethodArg, owner: owner)
+        let of = check_calls.TypeArgs(row: method.row, skip: if owner == NO_ROW { 1 } else { 0 }, name: c.name, wrong: Wrong.MethodTypeArgs, unknown: Wrong.UnknownMethodArg, owner: owner)
         let by = lookup.subst(h, method, ty)
-        let (own, peeked) = self.type_args(&h, s, f, self.node(f, c.id), of, by, calls.Written(types_from: c.types_from, types: c.types, from: c.from, count: c.count), want)?
+        let (own, peeked) = self.type_args(&h, s, f, self.node(f, c.id), of, by, check_calls.Written(types_from: c.types_from, types: c.types, from: c.from, count: c.count), want)?
         // What the result is then is not known here.
         method.own = self.value_args(&h, s, f, self.node(f, c.id), c.name, method.row, of.skip, own, by, c.from, c.count)?
         let (written, hidden) = h.own_params(s, method.row)
@@ -437,7 +437,7 @@ impl Checker {
         // Rust goes by what is written, and `Self` says nothing about its arguments there.
         if want != NONE {
             let result = s.file(at.which).tree.number(at.part, at.decl.b + 1)
-            if result != NONE && !says_self(s.file(at.which), at.part, result) { calls.unify(h, method.imp, h.of(method.row)[checked 0], want, &found) }
+            if result != NONE && !says_self(s.file(at.which), at.part, result) { check_calls.unify(h, method.imp, h.of(method.row)[checked 0], want, &found) }
         }
         for i in 0..c.count {
             let g = self.given(f, f.tree.number(self.part, c.from + i))
@@ -447,10 +447,10 @@ impl Checker {
                 let param = s.file(at.which).tree.node(at.part, s.file(at.which).tree.number(at.part, list + i))
                 let pattern = h.of(method.row)[checked i.to_usize() + 1]
                 let is_known = says_self(s.file(at.which), at.part, param.b)
-                let hint = if is_known { NONE } else { calls.known(&h, s, method.imp, pattern, found) }
+                let hint = if is_known { NONE } else { check_calls.known(&h, s, method.imp, pattern, found) }
                 let written = self.node(f, g.value)
                 made = self.first_check(&h, s, f, if written.kind == NodeKind.Checked { written.a } else { g.value }, hint)?
-                if !is_known { calls.unify(h, method.imp, pattern, self.ty(made), &found) }
+                if !is_known { check_calls.unify(h, method.imp, pattern, self.ty(made), &found) }
             }
             self.push_peeked(made, before)
         }
@@ -555,7 +555,7 @@ impl Checker {
             Found.Nothing => {
                 let real = self.stands_for(&h, s, c, ty)?
                 if real != NONE {
-                    let value = self.add(if real == types.F64 || real == types.F32 { Op.Float } else { Op.Int }, 0, 0, real, node)
+                    let value = self.add(if real == check_types.F64 || real == check_types.F32 { Op.Float } else { Op.Int }, 0, 0, real, node)
                     return self.on_value(&h, s, f, c, value, before, want)
                 }
             }
@@ -568,7 +568,7 @@ impl Checker {
         let is_own = method.row != NO_ROW && self.module != STD && h.decls.module(h.decls.rows[checked (if method.of == NO_ROW { method.row } else { method.of })]) != STD
         if !is_own {
             let lang = if item.kind == Kind.Declared && h.decls.module(h.decls.rows[checked item.row()]) == STD { h.lang(s, item.row()).0 } else { names.NO_NAME }
-            if lang != names.NO_NAME && inside.is_one(lang, c.name) { return self.inside(&h, s, f, c, lang, made, before, want) }
+            if lang != names.NO_NAME && container_closures.is_one(lang, c.name) { return self.inside(&h, s, f, c, lang, made, before, want) }
             if lang != names.NO_NAME && spawn.is_one(lang, c.name) {
                 let done = self.spawn(&h, s, f, node, c.name, made, c.from, c.count)?
                 if c.types > 0 { return Err(self.wrong_name(Wrong.NoTypeArgs, node, c.name)) }
@@ -618,7 +618,7 @@ impl Checker {
         e.name = c.name
         e.ty = ty
         e.node = c.id
-        let is_text = ty == types.STR || (item.kind == Kind.Declared && item.row() == self.std.string)
+        let is_text = ty == check_types.STR || (item.kind == Kind.Declared && item.row() == self.std.string)
         if c.name == names.LEN && is_text {
             e.kind = Wrong.NoLenOfText
             return Err(self.fail(e))
@@ -633,7 +633,7 @@ impl Checker {
                 return Err(Fail.Open)
             }
             if self.has_iter(h, item) { e.kind = Wrong.NotIterator }
-        } else if (similar.head_of(h, ty) != NONE || types.is_param(item.kind)) && bounds.implements(&h, s, iter, ty)? {
+        } else if (similar.head_of(h, ty) != NONE || check_types.is_param(item.kind)) && bounds.implements(&h, s, iter, ty)? {
             e.number = 1
         }
         Err(self.fail(e))
@@ -653,7 +653,7 @@ impl Checker {
     }
 
     // Whether `.iter()` of a type of std is what was meant.
-    fn has_iter(self, h: Heads, item: types.Item) -> bool {
+    fn has_iter(self, h: Heads, item: check_types.Item) -> bool {
         if item.kind == Kind.Slice || item.kind == Kind.SliceMut { return true }
         if item.kind != Kind.Declared { return false }
         if item.row() == self.std.list || item.row() == self.std.deque || item.row() == self.std.table || item.row() == self.std.bytes || item.row() == self.std.string { return true }
@@ -661,7 +661,7 @@ impl Checker {
     }
 
     // The method of std that looks for a `String` with the `Str` that is given, or `NO_ROW`. Without it the caller had to make a `String`.
-    fn by_text(inout self, inout h: Heads, s: Sources, f: File, c: Written, item: types.Item) -> Result[RowId, Fail] {
+    fn by_text(inout self, inout h: Heads, s: Sources, f: File, c: Written, item: check_types.Item) -> Result[RowId, Fail] {
         if c.count != 1 || c.name < names.GET || c.name > names.CONTAINS || item.kind != Kind.Declared { return Ok(NO_ROW) }
         if h.decls.module(h.decls.rows[checked item.row()]) != STD { return Ok(NO_ROW) }
         // Maps and sets, also the sorted ones, have such methods.
@@ -669,7 +669,7 @@ impl Checker {
         if found == NO_ROW { return Ok(NO_ROW) }
         let key = h.pool.item(h.pool.list(item)[checked 0])
         if key.kind != Kind.Declared || key.row() != self.std.string { return Ok(NO_ROW) }
-        if self.type_of(&h, s, f, self.given(f, f.tree.number(self.part, c.from)).value)? != types.STR { return Ok(NO_ROW) }
+        if self.type_of(&h, s, f, self.given(f, f.tree.number(self.part, c.from)).value)? != check_types.STR { return Ok(NO_ROW) }
         Ok(found)
     }
 
@@ -717,7 +717,7 @@ impl Checker {
         let node = self.node(f, c.id)
         if h.has_view_arg(s, ty)? { for i in types..self.waiting.len() { h.check_made(s, self.place(), c.id, self.waiting[checked i])? } }
         let at = h.spot(s, method.row)
-        if method.of == NO_ROW && self.flags & check.IN_UNSAFE == 0 && s.file(at.which).tree.number(at.part, at.decl.b) & tree.UNSAFE != 0 {
+        if method.of == NO_ROW && self.flags & check_bodies.IN_UNSAFE == 0 && s.file(at.which).tree.number(at.part, at.decl.b) & tree.UNSAFE != 0 {
             return Err(self.wrong_name(Wrong.UnsafeMethod, node, c.name))
         }
         let skip = if on.is_some() { 1u32 } else { 0u32 }
@@ -745,7 +745,7 @@ impl Checker {
         let at = self.node(f, c.base)
         if is_inout(kind) {
             var place = made
-            if places.is_call(at.kind) && (self.is_of_copy(f, c.base) || self.op(made) != Op.Deref) {
+            if check_places.is_call(at.kind) && (self.is_of_copy(f, c.base) || self.op(made) != Op.Deref) {
                 place = self.new_place(made)
             } else {
                 if at.kind != NodeKind.Field && !(self.is_place(made) && self.is_storage(made)) {
@@ -814,7 +814,7 @@ impl Checker {
 
     // The method of a trait for a type, or `None` if the type does not have the trait.
     pub fn of_trait(self, inout h: Heads, s: Sources, of: RowId, ty: u32, name: u32) -> Result[Option[Method], Fail] {
-        if types.is_param(h.pool.item(ty).kind) {
+        if check_types.is_param(h.pool.item(ty).kind) {
             h.ask_later(Question.IsBuiltIn, ty)
             let has = h.any_bound(s, ty, fn(bound: RowId) -> bool => bound == of)
             return Ok(if has { Some(Method(row: h.method_of(of, name), of: of, imp: NO_ROW, own: NONE)) } else { None })
@@ -840,7 +840,7 @@ impl Checker {
             let start = self.push_extra(NONE)
             self.body.extra.push(NONE)
             let range = self.add(Op.Slice, made, start, view, at)
-            return self.std_call(&h, impls.SLICE, c.name, item.a, range, if c.name == names.LEN { types.USIZE } else { types.BOOL }, node)
+            return self.std_call(&h, impls.SLICE, c.name, item.a, range, if c.name == names.LEN { check_types.USIZE } else { check_types.BOOL }, node)
         }
         let length = h.pool.item(item.b)
         if length.kind != Kind.SmallInt && length.kind != Kind.BigInt { return Err(Fail.Open) }
@@ -848,13 +848,13 @@ impl Checker {
         // The check of moves looks at one that can move.
         let can_move = c.name == names.LEN && h.is_copy(s, self.ty(made)) != Answer.Yes && self.is_place(made)
         if !can_move { self.back_to(before) }
-        Ok(if c.name == names.LEN { self.add(Op.Value, item.b, if can_move { made + 1 } else { 0 }, types.USIZE, node) } else { self.add(Op.Bool, if is_zero { 1 } else { 0 }, 0, types.BOOL, node) })
+        Ok(if c.name == names.LEN { self.add(Op.Value, item.b, if can_move { made + 1 } else { 0 }, check_types.USIZE, node) } else { self.add(Op.Bool, if is_zero { 1 } else { 0 }, 0, check_types.BOOL, node) })
     }
 }
 
 // Whether `.clone()` of such a type is the value itself: it is `Copy`, and no type of std with a `clone` of its own.
-pub fn needs_no_call(h: Heads, item: types.Item, is_copy: bool) -> bool {
-    is_copy && (types.is_param(item.kind) || item.kind == Kind.Tuple || item.kind == Kind.Array || (item.kind == Kind.Declared && h.decls.module(h.decls.rows[checked item.row()]) != STD))
+pub fn needs_no_call(h: Heads, item: check_types.Item, is_copy: bool) -> bool {
+    is_copy && (check_types.is_param(item.kind) || item.kind == Kind.Tuple || item.kind == Kind.Array || (item.kind == Kind.Declared && h.decls.module(h.decls.rows[checked item.row()]) != STD))
 }
 
 // The id of a `FnItem` for the method of a type.

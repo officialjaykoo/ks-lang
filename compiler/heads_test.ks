@@ -8,8 +8,8 @@ use check.decls
 use check.heads.Heads
 use check.heads.Sources
 use check.heads.State
-use check.types
-use check.types.Kind
+use check.check_types
+use check.check_types.Kind
 use parse.files
 use parse.loader
 use parse.loader.Program
@@ -33,7 +33,7 @@ fn results_when_asked() {
     assert(heads.ask(sources, RowId(n: 3)) == State.Right)
     assert(heads.state(RowId(n: 0)) == State.New && heads.state(RowId(n: 1)) == State.New && heads.state(RowId(n: 4)) == State.New)
     let f = (heads.of(RowId(n: 3))[checked 0], heads.of(RowId(n: 3))[checked 1])
-    assert(f.0 == types.BOOL && heads.pool.item(f.1).kind == Kind.Declared && heads.pool.item(f.1).a == 2)
+    assert(f.0 == check_types.BOOL && heads.pool.item(f.1).kind == Kind.Declared && heads.pool.item(f.1).a == 2)
 
     // The fields of `P` have its parameter, and equal types are one.
     assert(heads.state(RowId(n: 2)) == State.Right)
@@ -41,10 +41,10 @@ fn results_when_asked() {
     assert(field == heads.of(RowId(n: 2))[checked 1] && heads.has_param(field))
     match heads.replaced(sources, field, f.1) {
         Some(ty) => {
-            assert(!heads.has_param(ty) && heads.pool.list(heads.pool.item(ty))[checked 0] == types.U8)
+            assert(!heads.has_param(ty) && heads.pool.list(heads.pool.item(ty))[checked 0] == check_types.U8)
             // Made once: nothing is added the second time.
             let (count, lists) = (heads.pool.len(), heads.lists.len())
-            assert(heads.replaced(sources, field, f.1).unwrap_or(types.ERROR) == ty)
+            assert(heads.replaced(sources, field, f.1).unwrap_or(check_types.ERROR) == ty)
             assert(heads.ask(sources, RowId(n: 3)) == State.Right && heads.ask(sources, RowId(n: 2)) == heads.state(RowId(n: 2)))
             assert(heads.pool.len() == count && heads.lists.len() == lists)
         }

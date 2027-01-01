@@ -4,12 +4,12 @@
 
 use base.ids.NO_ROW
 use base.names
-use check
-use check.calls.MarkedArg
-use check.Checker
+use check.check_bodies
+use check.check_calls.MarkedArg
+use check.check_bodies.Checker
 use check.decls
 use check.decls.STD
-use check.exprs
+use check.check_exprs
 use check.heads.Fail
 use check.heads.Heads
 use check.heads.Sources
@@ -19,10 +19,10 @@ use check.hir.Fact
 use check.hir.Op
 use check.hir.Term
 use check.impls
-use check.loops
+use check.check_loops
 use check.mistakes.BodyError
 use check.mistakes.Wrong
-use check.types
+use check.check_types
 use parse.files.File
 use parse.tree
 use parse.tree.NodeKind
@@ -58,8 +58,8 @@ impl Linear {
 impl Checker {
     // Reads the condition of the function at a node. Its nodes are no part of the body.
     pub fn requires(inout self, inout h: Heads, s: Sources, f: File, id: u32) -> Result[(), Fail] {
-        let made = self.expr(&h, s, f, id, types.BOOL)?
-        if self.ty(made) != types.BOOL { return Err(self.at_node(Wrong.RequiresBool, made)) }
+        let made = self.expr(&h, s, f, id, check_types.BOOL)?
+        if self.ty(made) != check_types.BOOL { return Err(self.at_node(Wrong.RequiresBool, made)) }
         self.conditions(h, made)?
         self.body.nodes.clear()
         self.ends.clear()
@@ -138,7 +138,7 @@ impl Checker {
         let (a, b) = (self.bare(l), self.bare(r))
         let n = if self.is_place(a) && self.is_literal_zero(b) { a } else if self.is_place(b) && self.is_literal_zero(a) { b } else { return Ok(false) }
         let node = self.body.node(n)
-        if node.ty == types.USIZE || node.op != Op.Local || exprs.int_width(node.ty) == 0 || exprs.int_width(node.ty) > 64 { return Ok(false) }
+        if node.ty == check_types.USIZE || node.op != Op.Local || check_exprs.int_width(node.ty) == 0 || check_exprs.int_width(node.ty) > 64 { return Ok(false) }
         let term = self.param_term(n)?
         self.body.facts.push(Fact(first: self.body.terms.len().wrapping_to_u32(), count: 1, max: 0))
         self.body.terms.push(Term(param: term.param, path: term.path, kind: hir.IS_ZERO, factor: 1))
@@ -153,7 +153,7 @@ impl Checker {
     fn linear(inout self, h: Heads, written: u32) -> Result[Linear, Fail] {
         let id = self.bare(written)
         let node = self.body.node(id)
-        if node.ty != types.USIZE { return Err(self.at_node(Wrong.RequiresUsize, id)) }
+        if node.ty != check_types.USIZE { return Err(self.at_node(Wrong.RequiresUsize, id)) }
         if node.op == Op.Int { return Ok(Linear.number(self.literals.get(id).unwrap_or(0).wrapping_to_i128())) }
         // What a `comptime` parameter is.
         if node.op == Op.Value { return Ok(Linear.number(h.pool.int_bits(h.pool.item(node.a)).wrapping_to_i128())) }
@@ -202,11 +202,11 @@ impl Checker {
     // others.
     fn len_field(self, h: Heads, callee: u32) -> u32 {
         let row = h.pool.item(callee).row()
-        for head in [impls.SLICE, impls.SLICE_MUT, self.std.list.n][..] { if row == loops.std_method(h, head, names.LEN) { return IN_VIEW } }
-        if row == loops.std_method(h, impls.head_of_fixed(types.STR), names.BYTE_LEN) { return IN_VIEW }
-        if row == loops.std_method(h, self.std.bytes.n, names.LEN) || row == loops.std_method(h, self.std.string.n, names.BYTE_LEN) { return 0 }
+        for head in [impls.SLICE, impls.SLICE_MUT, self.std.list.n][..] { if row == check_loops.std_method(h, head, names.LEN) { return IN_VIEW } }
+        if row == check_loops.std_method(h, impls.head_of_fixed(check_types.STR), names.BYTE_LEN) { return IN_VIEW }
+        if row == check_loops.std_method(h, self.std.bytes.n, names.LEN) || row == check_loops.std_method(h, self.std.string.n, names.BYTE_LEN) { return 0 }
         // Behind the pointer and the first index.
-        if row == loops.std_method(h, self.std.deque.n, names.LEN) { 2 } else { NO_LEN }
+        if row == check_loops.std_method(h, self.std.deque.n, names.LEN) { 2 } else { NO_LEN }
     }
 
     // A parameter, or a field of one.
@@ -256,7 +256,7 @@ fn is_of_trait(h: Heads, arg: MarkedArg) -> bool {
 }
 
 // Whether a method with the name of this one of a trait requires something of the argument in an impl, or there is no impl yet.
-fn is_implemented(h: Heads, found: check.Bodies, arg: MarkedArg) -> bool {
+fn is_implemented(h: Heads, found: check_bodies.Bodies, arg: MarkedArg) -> bool {
     let method = h.decls.rows[checked arg.callee]
     var is_there = false
     for i in h.decls.rows.ids() {
@@ -270,20 +270,20 @@ fn is_implemented(h: Heads, found: check.Bodies, arg: MarkedArg) -> bool {
 
 // Every `checked` in front of an argument has to be in front of one that its function requires something of. Where that is not known,
 // the body stays open.
-pub fn check_marked(marked: List[MarkedArg], h: Heads, s: Sources, inout found: check.Bodies) {
+pub fn check_marked(marked: List[MarkedArg], h: Heads, s: Sources, inout found: check_bodies.Bodies) {
     for arg in marked {
         let state = found.states[checked arg.callee]
         let at = h.spot(s, arg.callee)
         let is_std = h.decls.module(h.decls.rows[checked arg.callee]) == STD
         let asks = at.decl.kind == NodeKind.Fn && s.file(at.which).tree.number(at.part, at.decl.b + 2) != NONE
         if asks && found.about.contains(arg.callee.with(arg.number)) { continue }
-        if state == check.BodyState.Wrong { continue }
+        if state == check_bodies.BodyState.Wrong { continue }
         // Those of std are checked with the types of a use, and maybe later.
         if asks && is_std && names_param(s.file(at.which), at, arg.number) { continue }
         let of_trait = at.decl.kind == NodeKind.Fn && is_of_trait(h, arg)
         if of_trait && is_implemented(h, found, arg) { continue }
-        if of_trait {} else if state == check.BodyState.Open || (asks && !is_std && state == check.BodyState.Unchecked) || (state == check.BodyState.Unchecked && !is_std && at.decl.kind == NodeKind.Fn) {
-            found.states[checked arg.row] = check.BodyState.Open
+        if of_trait {} else if state == check_bodies.BodyState.Open || (asks && !is_std && state == check_bodies.BodyState.Unchecked) || (state == check_bodies.BodyState.Unchecked && !is_std && at.decl.kind == NodeKind.Fn) {
+            found.states[checked arg.row] = check_bodies.BodyState.Open
             found.numbers[checked arg.row] = NONE
             continue
         }

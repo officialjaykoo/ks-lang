@@ -10,7 +10,7 @@ use check.casing
 use check.hidden
 use check.hints
 use check.hints.Hint
-use check.program
+use check.check_program
 use code.debug
 use code.llvm
 use code.mir_text
@@ -22,7 +22,7 @@ use code.whole.Target
 use code.whole.Whole
 use driver.c_build
 use driver.c_header
-use driver.links
+use driver.link_program
 use driver.mem_check_rt
 use driver.objects
 use driver.objects.Wanted
@@ -39,8 +39,8 @@ use driver.time_report
 use driver.trace_rt
 use driver.time_report.Times
 use driver.why_slow
-use finish.middle.Middle
-use mir.program.Program
+use finish.compile_pipeline.Middle
+use mir.lower_program.Program
 use parse.loader
 use parse.std_files
 use parse.tree.NONE
@@ -110,7 +110,7 @@ fn check_with[S: System + Sync](os: S, io: BlockingIo, o: Options, changed: Map[
         return None
     }
     let loaded = io.now()
-    var checked_program = program.check_program(s, all)
+    var checked_program = check_program.check_program(s, all)
     var found = if o.shows_hints && checked_program.reports.is_empty() { hints.find(checked_program.heads, checked_program.bodies, s, all) } else { List[Hint].new() }
     let checked_at = io.now()
     // All that comes looks at every type of the program, and such a type leads to ever larger ones.
@@ -308,9 +308,9 @@ fn compile[S: System + Sync](os: S, io: BlockingIo, o: Options, exe: Str, linked
         say(io, placeless(o.file.as_str(), Code.E0004, f"undefined function `main` in {o.file}".to_string().as_str(), Some(hint)), o.is_json)
         return Err(String.new())
     }
-    let header_path = if is_lib { f"{links.without_ending(exe)}.h".to_string() } else { String.new() }
+    let header_path = if is_lib { f"{link_program.without_ending(exe)}.h".to_string() } else { String.new() }
     let header_text = if is_lib { c_header.generate(whole, header_path.as_str())? } else { String.new() }
-    let ir = if o.emits_llvm { f"{links.without_ending(exe)}.ll".to_string() } else { String.new() }
+    let ir = if o.emits_llvm { f"{link_program.without_ending(exe)}.ll".to_string() } else { String.new() }
     let profile = if o.pgo == Pgo.Off { Profile.off() } else { Profile.of(os, io, exe, o.pgo == Pgo.Train, source_of(o, whole.s, whole.options))? }
     for warning in profile.warnings { io.eprintln(f"warning: {warning}") }
     let (is_warned, trains) = (!profile.warnings.is_empty(), profile.trains)
@@ -338,7 +338,7 @@ fn compile[S: System + Sync](os: S, io: BlockingIo, o: Options, exe: Str, linked
     if o.check_memory && whole.options.system == SystemKind.Windows {
         link_paths.push(mem_check_rt.object(os, io, whole.options.system)?)
     }
-    let result = links.link(os, io, whole, link_paths, o, linked)
+    let result = link_program.link(os, io, whole, link_paths, o, linked)
     objects.remove(os, made)
     result?
     if is_lib && io.write_file(header_path.as_str(), header_text.as_str()).is_err() {
@@ -367,7 +367,7 @@ fn compile[S: System + Sync](os: S, io: BlockingIo, o: Options, exe: Str, linked
 
 pub fn build[S: System + Sync](os: S, io: BlockingIo, o: Options) -> Result[(), String] {
     let exe = if o.exe.is_empty() {
-        let stem = links.without_ending(o.file.as_str())
+        let stem = link_program.without_ending(o.file.as_str())
         if o.lib == LibKind.Static {
             f"{stem}.a".to_string()
         } else if o.lib == LibKind.Shared {

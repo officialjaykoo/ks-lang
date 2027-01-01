@@ -23,8 +23,8 @@ use check.heads.Heads
 use check.heads.Place
 use check.heads.Sources
 use check.heads.Spot
-use check.types
-use check.types.Kind
+use check.check_types
+use check.check_types.Kind
 use parse.files.File
 use parse.tree
 use parse.tree.Node

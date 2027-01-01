@@ -29,7 +29,7 @@ use check.heads.Place
 use check.heads.Sources
 use check.heads.Spot
 use check.impls
-use check.types
+use check.check_types
 use parse.files.File
 use parse.tree
 use parse.tree.Node
@@ -470,8 +470,8 @@ fn target(inout h: Heads, s: Sources, place: Place, name: u32, qualifier: u32) -
         if name == names.SLICE { return Ok(impls.SLICE) }
         if name == names.SLICE + 1 { return Ok(impls.SLICE_MUT) }
         if name == names.SLICE + 2 && place.module == STD { return Ok(impls.ARRAY) }
-        if names.is_primitive(name) { return Ok(impls.head_of_fixed(types.BOOL + name - names.BOOL)) }
-        if name == names.STR_TYPE { return Ok(impls.head_of_fixed(types.STR)) }
+        if names.is_primitive(name) { return Ok(impls.head_of_fixed(check_types.BOOL + name - names.BOOL)) }
+        if name == names.STR_TYPE { return Ok(impls.head_of_fixed(check_types.STR)) }
     }
     Ok(h.find_target(s, place, name, qualifier)?.n)
 }
@@ -490,7 +490,7 @@ fn head_name(h: Heads, head: u32) -> u32 {
     if head == impls.SLICE { return names.SLICE }
     if head == impls.SLICE_MUT { return names.SLICE + 1 }
     let ty = impls.fixed_of(head)
-    if ty == types.STR { names.STR_TYPE } else { ty - types.BOOL + names.BOOL }
+    if ty == check_types.STR { names.STR_TYPE } else { ty - check_types.BOOL + names.BOOL }
 }
 
 // Whether one of the names in the message is one of these. An error that names something wrong comes only from that.

@@ -3,8 +3,8 @@
 use base.ids.NO_ROW
 use base.ids.RowId
 use base.names
-use check.calls.MarkedArg
-use check.Checker
+use check.check_calls.MarkedArg
+use check.check_bodies.Checker
 use check.decls.STD
 use check.heads.Fail
 use check.heads.Heads
@@ -17,8 +17,8 @@ use check.methods.method_item
 use check.mistakes
 use check.mistakes.BodyError
 use check.mistakes.Wrong
-use check.places
-use check.types
+use check.check_places
+use check.check_types
 use parse.files.File
 use parse.tree
 use parse.tree.NodeKind
@@ -50,7 +50,7 @@ impl Checker {
         let of = if number < 8 { names.ADD + number } else if number < 10 { names.SHL + number - 8 } else if number < 12 { names.EQ } else { names.ORD }
         let name = if number < 10 { of - names.ADD + names.ADD_METHOD } else if number < 12 { names.EQ_METHOD } else { names.LT_METHOD }
         // `a > b` is `b < a`, and `a <= b` is `!(b < a)`. With a literal first, `Str.eq` is two compares.
-        let swaps = number == 13 || number == 14 || (of == names.EQ && ty == types.STR && (self.op(r) == Op.Str || self.op(r) == Op.Value))
+        let swaps = number == 13 || number == 14 || (of == names.EQ && ty == check_types.STR && (self.op(r) == Op.Str || self.op(r) == Op.Value))
         let args = if swaps { [r, l] } else { [l, r] }
         let made = self.trait_call(&h, s, id, h.decls.std_item(of), name, ty, args[..], node)?
         if made == NONE {
@@ -60,7 +60,7 @@ impl Checker {
             e.name = of
             return Err(self.fail(e))
         }
-        Ok(if number == 11 || number == 13 || number == 15 { self.add(Op.Not, made, 0, types.BOOL, node) } else { made })
+        Ok(if number == 11 || number == 13 || number == 15 { self.add(Op.Not, made, 0, check_types.BOOL, node) } else { made })
     }
 
     // `-x` and `!x` for a type that is no number.
@@ -85,7 +85,7 @@ impl Checker {
         let (first, again) = self.twice(place, self.may_write(value)?)?
         let sum = self.trait_call(&h, s, id, h.decls.std_item(of), of - names.ADD + names.ADD_METHOD, ty, [first, value][..], node)?
         if sum == NONE { return Err(Fail.Open) }
-        Ok(self.add(Op.Assign, again, sum, types.UNIT, node))
+        Ok(self.add(Op.Assign, again, sum, check_types.UNIT, node))
     }
 
     // A place to use now, and the same one to use again. What could be another index then is kept in a local.
@@ -122,7 +122,7 @@ impl Checker {
         let there = tree.Node(kind: NodeKind.Name, first: node.first, last: node.last, a: 0, b: 0)
         let local = self.add_local(names.NO_NAME, node.ty, 0)
         let base = self.waiting.len()
-        self.waiting.push(self.add(Op.Let, local, value, types.UNIT, there))
+        self.waiting.push(self.add(Op.Let, local, value, check_types.UNIT, there))
         let kept = self.like(node.op, self.add(Op.Local, local, 0, node.ty, there), there)
         let block = self.like(node.op, self.end_block(base, kept, node.ty, there), there)
         (block, self.like(node.op, self.add(Op.Local, local, 0, node.ty, there), there))
@@ -249,7 +249,7 @@ impl Checker {
     pub fn deque_element(inout self, inout h: Heads, s: Sources, f: File, node: tree.Node, base: u32) -> Result[u32, Fail] {
         let called = self.std_call_with(&h, s, f, names.VALUE, base, self.ty(base), node.b, node)?
         let of = h.pool.item(self.ty(called)).a
-        Ok(self.add(Op.Deref, called, places.IS_ELEMENT, of, node))
+        Ok(self.add(Op.Deref, called, check_places.IS_ELEMENT, of, node))
     }
 
     // `list[i]` for a new list whose elements are not `Copy`: nobody else can use the list, so the element moves out of it.
@@ -258,7 +258,7 @@ impl Checker {
         if self.has_columns(h, s, ty) { return Err(self.wrong(Wrong.TakesColumn, node)) }
         let local = self.add_local(names.NO_NAME, ty, hir.IS_VAR)
         let base = self.waiting.len()
-        self.waiting.push(self.add(Op.Let, local, list, types.UNIT, self.node(f, node.a)))
+        self.waiting.push(self.add(Op.Let, local, list, check_types.UNIT, self.node(f, node.a)))
         let place = self.add(Op.Local, local, 0, ty, node)
         let receiver = self.add(Op.Inout, place, 0, ty, node)
         let taken = self.std_call_with(&h, s, f, names.SWAP_REMOVE, receiver, ty, node.b, node)?

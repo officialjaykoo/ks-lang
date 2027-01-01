@@ -1,14 +1,14 @@
 // What arithmetic and conversions say about their result. Operators wrap, so most of it holds only if something shows that this one did not.
 
-use mir.form
-use mir.form.Ins
-use mir.form.Lists
-use mir.form.Op
-use mir.form.Unit
-use mir.program.Program
+use mir.mir_types
+use mir.mir_types.Ins
+use mir.mir_types.Lists
+use mir.mir_types.Op
+use mir.mir_types.Unit
+use mir.lower_program.Program
 use parse.tree.NONE
 use prove.locals
-use prove.places
+use prove.prove_places
 use prove.proofs.Why
 use prove.prover.Prover
 use prove.products.MAX_STEP
@@ -104,7 +104,7 @@ impl Prover {
     pub fn calculated(inout self, p: Program, m: Lists, u: Unit, block: u32, ins: Ins, x: u32) {
         let to = m.place(u, ins.a)
         let whole = if to.path == 0 { to.local } else { NONE }
-        if places.is_binary(ins.op) {
+        if prove_places.is_binary(ins.op) {
             if is_same_place(m, u, ins.b, ins.a) || is_same_place(m, u, ins.c, ins.a) {
                 // `x &= 15`
                 if ins.op != Op.BitAnd { return }
@@ -128,7 +128,7 @@ impl Prover {
             return
         }
         // Others have something else in `b`.
-        if (ins.op != Op.Neg && !places.is_cast(ins.op)) || is_same_place(m, u, ins.b, ins.a) { return }
+        if (ins.op != Op.Neg && !prove_places.is_cast(ins.op)) || is_same_place(m, u, ins.b, ins.a) { return }
         if ins.op == Op.Neg {
             match self.number(m, u, ins.b) {
                 Some(of) => self.added(p, x, terms.plain(0), of, true, block),
@@ -136,8 +136,8 @@ impl Prover {
             }
             return
         }
-        let at = form.number_of(ins.b)
-        let from = m.ty(u, if form.kind_of(ins.b) == form.CONST { m.constant(u, at).ty } else { m.place(u, at).ty })
+        let at = mir_types.number_of(ins.b)
+        let from = m.ty(u, if mir_types.kind_of(ins.b) == mir_types.CONST { m.constant(u, at).ty } else { m.place(u, at).ty })
         match self.number(m, u, ins.b) {
             Some(of) => self.converted(p, x, of, from, block),
             None => {
@@ -450,7 +450,7 @@ impl Prover {
 
     // The operand that a `Select` gives, if its condition is known, or `NONE`.
     pub fn selected(inout self, p: Program, m: Lists, u: Unit, ins: Ins) -> u32 {
-        let flag = places.whole(m, u, ins.b)
+        let flag = prove_places.whole(m, u, ins.b)
         if self.never(p, flag, true) { return m.number(u, ins.c + 1) }
         if self.never(p, flag, false) { m.number(u, ins.c) } else { NONE }
     }
@@ -475,8 +475,8 @@ pub fn large(m: Lists, u: Unit, at: u32) -> i128 {
 }
 
 fn is_same_place(m: Lists, u: Unit, operand: u32, place: u32) -> bool {
-    if form.kind_of(operand) == form.CONST { return false }
-    if form.number_of(operand) == place { return true }
-    let (a, b) = (m.place(u, form.number_of(operand)), m.place(u, place))
+    if mir_types.kind_of(operand) == mir_types.CONST { return false }
+    if mir_types.number_of(operand) == place { return true }
+    let (a, b) = (m.place(u, mir_types.number_of(operand)), m.place(u, place))
     a.local == b.local && a.path == b.path
 }

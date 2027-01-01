@@ -1,25 +1,25 @@
 // Tests of `check/types.ks`. `ksc test` takes only a file of the folder in which the `use` lines start.
 
 use base.names
-use check.types.BOOL
-use check.types.CHAR
-use check.types.F32
-use check.types.F64
-use check.types.FIXED_COUNT
-use check.types.I128
-use check.types.I16
-use check.types.I32
-use check.types.I64
-use check.types.I8
-use check.types.ISIZE
-use check.types.Kind
-use check.types.Pool
-use check.types.U128
-use check.types.U16
-use check.types.U32
-use check.types.U64
-use check.types.U8
-use check.types.USIZE
+use check.check_types.BOOL
+use check.check_types.CHAR
+use check.check_types.F32
+use check.check_types.F64
+use check.check_types.FIXED_COUNT
+use check.check_types.I128
+use check.check_types.I16
+use check.check_types.I32
+use check.check_types.I64
+use check.check_types.I8
+use check.check_types.ISIZE
+use check.check_types.Kind
+use check.check_types.Pool
+use check.check_types.U128
+use check.check_types.U16
+use check.check_types.U32
+use check.check_types.U64
+use check.check_types.U8
+use check.check_types.USIZE
 
 fn listed(inout pool: Pool, kind: Kind, a: u32, parts: Slice[u32]) -> u32 {
     pool.start()

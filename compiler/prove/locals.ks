@@ -1,27 +1,27 @@
 // What does not depend on the point in a function: which locals can be followed, which numbers never change, and what an instruction changes.
 
 use base.names
-use check.exprs
+use check.check_exprs
 use check.heads.Sources
-use check.types
-use check.types.Kind
-use mir.form
-use mir.form.Const
-use mir.form.ConstKind
-use mir.form.Ins
-use mir.form.Lists
-use mir.form.Op
-use mir.form.Step
-use mir.form.Unit
+use check.check_types
+use check.check_types.Kind
+use mir.mir_types
+use mir.mir_types.Const
+use mir.mir_types.ConstKind
+use mir.mir_types.Ins
+use mir.mir_types.Lists
+use mir.mir_types.Op
+use mir.mir_types.Step
+use mir.mir_types.Unit
 use mir.known
-use mir.program.Program
-use mir.share
+use mir.lower_program.Program
+use mir.share_units
 use mir.summaries
 use mir.summaries.Summaries
 use parse.files
 use parse.tree.NONE
 use prove.entry.required_body
-use prove.places
+use prove.prove_places
 use prove.promises
 use prove.promises.Effect
 use prove.promises.Measure
@@ -116,18 +116,18 @@ pub comptime let IS_TEXT: u8 = 2
 pub comptime let IS_LARGE: u8 = 3
 
 pub fn is_plain(ty: u32) -> bool {
-    exprs.is_number(ty) || ty == types.BOOL || ty == types.CHAR
+    check_exprs.is_number(ty) || ty == check_types.BOOL || ty == check_types.CHAR
 }
 
 // Whether facts can be about numbers of the type.
 pub fn has_range(ty: u32) -> bool {
-    exprs.is_int(ty) && exprs.int_width(ty) <= 64
+    check_exprs.is_int(ty) && check_exprs.int_width(ty) <= 64
 }
 
 // The smallest and the largest number of a type that has a range.
 pub fn range(ty: u32) -> (i128, i128) {
-    let bits = exprs.int_width(ty).to_i128()
-    if exprs.is_signed(ty) { (-(1i128 << (bits - 1)), (1i128 << (bits - 1)) - 1) } else { (0, (1i128 << bits) - 1) }
+    let bits = check_exprs.int_width(ty).to_i128()
+    if check_exprs.is_signed(ty) { (-(1i128 << (bits - 1)), (1i128 << (bits - 1)) - 1) } else { (0, (1i128 << bits) - 1) }
 }
 
 // Whether it is a list or a view. Not an array.
@@ -188,13 +188,13 @@ impl Locals {
                 if of.step != Step.Deref || of.before == 0 { way.whole = NONE }
                 way.has_stopped = true
             }
-            if form.is_index(of.step) { way.has_index = true }
+            if mir_types.is_index(of.step) { way.has_index = true }
             self.ways.push(move way)
         }
         for i in 0..u.functions.count {
             let id = m.function(u, i)
             // Not one that is inside of another one.
-            let is_item = id & form.INNER == 0 && p.kind(id) == Kind.FnItem
+            let is_item = id & mir_types.INNER == 0 && p.kind(id) == Kind.FnItem
             self.promises.push(if is_item { all.get(p, id) } else { promises.NO_PROMISE })
             self.requires.push(if is_item { required_body(p, id) } else { NONE })
         }
@@ -232,15 +232,15 @@ impl Locals {
         for i in 0..u.ins.count {
             if self.captured.is_empty() { break }
             let ins = m.instruction(u, i)
-            places.of(m, u, ins, &self.places)
+            prove_places.of(m, u, ins, &self.places)
             for number in self.places {
                 let place = m.place(u, number)
                 for k in 0..self.captured.len() { if self.captured[k].0 == place.local { self.writes[checked k] += 1 } }
             }
             if ins.op != Op.ParFor { continue }
             for operand in m.list(u, ins.c + 6) {
-                if form.kind_of(operand) == form.CONST { continue }
-                let place = m.place(u, form.number_of(operand))
+                if mir_types.kind_of(operand) == mir_types.CONST { continue }
+                let place = m.place(u, mir_types.number_of(operand))
                 for k in 0..self.captured.len() { if self.captured[k].0 == place.local { self.writes[checked k] -= 1 } }
             }
         }
@@ -261,8 +261,8 @@ impl Locals {
     fn find_shared(inout self, p: Program, m: Lists, u: Unit) {
         for i in 0..u.ins.count {
             let ins = m.instruction(u, i)
-            let result = places.result(ins)
-            if result != NONE && !form.is_call(ins.op) {
+            let result = prove_places.result(ins)
+            if result != NONE && !mir_types.is_call(ins.op) {
                 let local = m.place(u, result).local
                 if !self.mark(local, IS_ASSIGNED) { let _ = self.mark(local, VARIES) }
             }
@@ -296,7 +296,7 @@ impl Locals {
     }
 
     fn write_operand(inout self, m: Lists, u: Unit, operand: u32) {
-        if operand != NONE && form.kind_of(operand) == form.INOUT { self.write(m.place(u, form.number_of(operand)).local) }
+        if operand != NONE && mir_types.kind_of(operand) == mir_types.INOUT { self.write(m.place(u, mir_types.number_of(operand)).local) }
     }
 
     // How often each local is written, and what an assignment gives it.
@@ -311,13 +311,13 @@ impl Locals {
         let first = m.block(u, 0)
         for i in first.first..first.end {
             let ins = m.instruction(u, i)
-            if ins.op != Op.Use || form.kind_of(ins.b) != form.CONST || m.place(u, ins.a).path != 0 { break }
+            if ins.op != Op.Use || mir_types.kind_of(ins.b) != mir_types.CONST || m.place(u, ins.a).path != 0 { break }
             let local = m.place(u, ins.a).local
             if local > 0 && local <= u.params { self.writes[checked local.to_usize()] = 0 }
         }
         for i in 0..u.ins.count {
             let ins = m.instruction(u, i)
-            let to = places.result(ins)
+            let to = prove_places.result(ins)
             if to != NONE {
                 let place = m.place(u, to)
                 self.write(place.local)
@@ -326,7 +326,7 @@ impl Locals {
             match ins.op {
                 // Only a pointer that a `par for` reads through cannot write.
                 Op.Address => { if p.kind(m.ty(u, m.place(u, ins.a).ty)) != Kind.LetPlace { self.write(m.place(u, ins.b).local) } }
-                Op.Slice => { if form.kind_of(ins.b) != form.CONST { self.write(m.place(u, form.number_of(ins.b)).local) } }
+                Op.Slice => { if mir_types.kind_of(ins.b) != mir_types.CONST { self.write(m.place(u, mir_types.number_of(ins.b)).local) } }
                 Op.Lend => {
                     self.write(ins.a)
                     self.write(m.place(u, ins.b).local)
@@ -334,9 +334,9 @@ impl Locals {
                 Op.Store => self.write(m.place(u, ins.a).local),
                 Op.Inside => self.write_operand(m, u, ins.b),
                 Op.Spawn => self.write_operand(m, u, ins.b),
-                Op.Call => { for operand in m.list(u, places.arguments(ins)) { self.write_operand(m, u, operand) } }
-                Op.CallBuiltin => { for operand in m.list(u, places.arguments(ins)) { self.write_operand(m, u, operand) } }
-                Op.CallBoxed => { for operand in m.list(u, places.arguments(ins)) { self.write_operand(m, u, operand) } }
+                Op.Call => { for operand in m.list(u, prove_places.arguments(ins)) { self.write_operand(m, u, operand) } }
+                Op.CallBuiltin => { for operand in m.list(u, prove_places.arguments(ins)) { self.write_operand(m, u, operand) } }
+                Op.CallBoxed => { for operand in m.list(u, prove_places.arguments(ins)) { self.write_operand(m, u, operand) } }
                 _ => {}
             }
         }
@@ -358,12 +358,12 @@ impl Locals {
                     let _ = self.mark(i, IS_CONSTANT)
                 }
                 if value == NONE { break }
-                if form.kind_of(value) != form.CONST {
-                    at = places.whole(m, u, value)
+                if mir_types.kind_of(value) != mir_types.CONST {
+                    at = prove_places.whole(m, u, value)
                     if at == NONE { break }
                     continue
                 }
-                let number = form.number_of(value).to_usize()
+                let number = mir_types.number_of(value).to_usize()
                 if self.kinds[checked number] != IS_NUMBER { break }
                 self.constants[checked i.to_usize()] = self.numbers[checked number]
                 let _ = self.mark(i, IS_CONSTANT)
@@ -388,14 +388,14 @@ impl Locals {
             Op.Call => self.call(p, m, u, s, ins, &t),
             Op.CallBuiltin => self.call(p, m, u, s, ins, &t),
             Op.CallBoxed => self.call(p, m, u, s, ins, &t),
-            Op.Inside => { if form.kind_of(ins.b) == form.INOUT { self.write_place(m, u, &t, form.number_of(ins.b)) } }
-            Op.Spawn => { if ins.b != NONE && form.kind_of(ins.b) == form.INOUT { self.write_place(m, u, &t, form.number_of(ins.b)) } }
+            Op.Inside => { if mir_types.kind_of(ins.b) == mir_types.INOUT { self.write_place(m, u, &t, mir_types.number_of(ins.b)) } }
+            Op.Spawn => { if ins.b != NONE && mir_types.kind_of(ins.b) == mir_types.INOUT { self.write_place(m, u, &t, mir_types.number_of(ins.b)) } }
             // A kernel may write what it gets.
             Op.ParFor => {
                 for operand in m.list(u, ins.c + 6) {
-                    if form.kind_of(operand) == form.CONST { continue }
-                    let of = self.captured_place(m.place(u, form.number_of(operand)).local)
-                    let place = if of == NONE { form.number_of(operand) } else { of }
+                    if mir_types.kind_of(operand) == mir_types.CONST { continue }
+                    let of = self.captured_place(m.place(u, mir_types.number_of(operand)).local)
+                    let place = if of == NONE { mir_types.number_of(operand) } else { of }
                     let ty = m.ty(u, m.place(u, place).ty)
                     // The loop cannot change the length of what it gets, including lists in struct fields.
                     if has_len(p, ty) || p.kind(ty) == Kind.Declared || p.kind(ty) == Kind.Tuple { self.write_inside(p, m, u, &t, place) } else if !is_plain(ty) { self.write_place(m, u, &t, place) }
@@ -403,7 +403,7 @@ impl Locals {
             }
             _ => {}
         }
-        let to = places.result(ins)
+        let to = prove_places.result(ins)
         if to != NONE { self.write_place(m, u, &t, to) }
     }
 
@@ -413,9 +413,9 @@ impl Locals {
         if promise.measure != Measure.No || promise.effect == Effect.View { return }
         if ins.op == Op.CallBuiltin && (ins.b == names.SLICE_LEN || ins.b == names.SLICE_MUT_LEN) { return }
         let unit = if ins.op == Op.Call { s.unit_of(m.function(u, ins.b)) } else { NONE }
-        for (i, operand) in m.list(u, places.arguments(ins)).iter().enumerate() {
-            if form.kind_of(operand) != form.INOUT { continue }
-            let place = form.number_of(operand)
+        for (i, operand) in m.list(u, prove_places.arguments(ins)).iter().enumerate() {
+            if mir_types.kind_of(operand) != mir_types.INOUT { continue }
+            let place = mir_types.number_of(operand)
             let is_kept = (i == 0 && (promise.effect == Effect.Keep || promise.effect == Effect.Split || promise.bound != promises.Bound.None)) || (unit != NONE && !s.does(unit, i.wrapping_to_u32(), summaries.CHANGES_LENGTH))
             if is_kept { self.write_inside(p, m, u, &t, place) } else { self.write_place(m, u, &t, place) }
         }
@@ -458,7 +458,7 @@ impl Locals {
         var (way, is_field) = (0u32, true)
         for i in first..end {
             let of = self.steps[i]
-            if form.is_index(of.step) { has_index = true }
+            if mir_types.is_index(of.step) { has_index = true }
             if of.step != Step.Field { is_field = false }
             if is_field { way = t.step(way, of.number) }
         }
@@ -495,7 +495,7 @@ impl Locals {
     fn may_overlap(self, first: usize, end: usize) -> bool {
         let (a, b) = (self.steps[checked first..end], self.steps[checked end..])
         for (x, y) in a.iter().zip(b.iter()) {
-            if form.is_index(x.step) && form.is_index(y.step) { continue }
+            if mir_types.is_index(x.step) && mir_types.is_index(y.step) { continue }
             if x.step == y.step && x.number == y.number { continue }
             return x.step != Step.Field || y.step != Step.Field
         }
@@ -531,7 +531,7 @@ pub fn type_behind(p: Program, m: Lists, u: Unit, path: u32, ty: u32) -> u32 {
     let before = type_behind(p, m, u, of.before, ty)
     if of.step == Step.Variant { return before }
     let from = m.path(u, of.before)
-    share.part(p, before, of.step, if from.step == Step.Variant { from.number } else { NONE }, of.number).unwrap()
+    share_units.part(p, before, of.step, if from.step == Step.Variant { from.number } else { NONE }, of.number).unwrap()
 }
 
 // Whether a constant is a number, or a text with a length, and that.

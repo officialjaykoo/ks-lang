@@ -10,45 +10,45 @@ use base.names
 use check.hir
 use check.hir.Body
 use check.heads.Sources
-use check.types
-use check.types.Kind
+use check.check_types
+use check.check_types.Kind
 use mir.effects
 use mir.effects.WRITES
-use mir.form
-use mir.form.Block
-use mir.form.Const
-use mir.form.ConstKind
-use mir.form.Ins
-use mir.form.Lists
-use mir.form.Local
-use mir.form.Numbers
-use mir.form.Op
-use mir.form.Path
-use mir.form.Place
-use mir.form.Step
-use mir.form.Unit
-use mir.calls
-use mir.closures
-use mir.columns
-use mir.lanes
-use mir.parallel
+use mir.mir_types
+use mir.mir_types.Block
+use mir.mir_types.Const
+use mir.mir_types.ConstKind
+use mir.mir_types.Ins
+use mir.mir_types.Lists
+use mir.mir_types.Local
+use mir.mir_types.Numbers
+use mir.mir_types.Op
+use mir.mir_types.Path
+use mir.mir_types.Place
+use mir.mir_types.Step
+use mir.mir_types.Unit
+use mir.lower_calls
+use mir.lower_closures
+use mir.lower_columns
+use mir.lower_lanes
+use mir.lower_parallel
 use mir.cleanups
 use mir.cleanups.Cleanup
 use mir.cleanups.What
 use mir.drops
 use mir.drops.Drops
-use mir.exprs
-use mir.matches
-use mir.matches.Group
-use mir.matches.Row
-use mir.matches.Test
-use mir.stmts
+use mir.lower_exprs
+use mir.lower_matches
+use mir.lower_matches.Group
+use mir.lower_matches.Row
+use mir.lower_matches.Test
+use mir.lower_stmts
 use mir.jumps
 use mir.known
-use mir.program.InnerKind
-use mir.program.Program
-use mir.program.Work
-use mir.seal.Sealer
+use mir.lower_program.InnerKind
+use mir.lower_program.Program
+use mir.lower_program.Work
+use mir.seal_unit.Sealer
 use parse.tree
 use parse.tree.NONE
 
@@ -222,7 +222,7 @@ impl Lowering {
     pub fn start_result(inout self, p: Program, ty: u32) {
         self.gives_result = p.kind(ty) == Kind.Declared && p.checked_program.heads.pool.item(ty).row() == p.checked_program.heads.decls.std_item(names.RESULT)
         // Rust has `()` for the result `Never`.
-        let _ = self.local(p, if ty == types.NEVER { types.UNIT } else { ty }, form.IS_VAR, NONE)
+        let _ = self.local(p, if ty == check_types.NEVER { check_types.UNIT } else { ty }, mir_types.IS_VAR, NONE)
         self.held.clear()
     }
 
@@ -239,13 +239,13 @@ impl Lowering {
 
     pub fn param(inout self, p: Program, b: Body, i: u32) {
         let of = b.locals[checked i.to_usize()]
-        var flags = form.IS_PARAM
-        if of.flags & hir.IS_VAR != 0 { flags |= form.IS_VAR }
-        if of.flags & hir.IS_INOUT != 0 { flags |= form.IS_INOUT }
-        if of.flags & hir.IS_MOVE != 0 { flags |= form.IS_MOVE }
+        var flags = mir_types.IS_PARAM
+        if of.flags & hir.IS_VAR != 0 { flags |= mir_types.IS_VAR }
+        if of.flags & hir.IS_INOUT != 0 { flags |= mir_types.IS_INOUT }
+        if of.flags & hir.IS_MOVE != 0 { flags |= mir_types.IS_MOVE }
         let number = self.local(p, of.ty, flags, i)
         self.set_number(i, number)
-        if flags & form.IS_MOVE != 0 { self.ends_later(p, self.whole(number), What.Variable) }
+        if flags & mir_types.IS_MOVE != 0 { self.ends_later(p, self.whole(number), What.Variable) }
     }
 
     // The locals from `first` to before `behind` and those for the values of calls that are places, all of the nodes from `from` to before
@@ -257,8 +257,8 @@ impl Lowering {
             let of = b.locals[checked i]
             self.hold_calls(p, b, self.births[checked i])
             var flags = 0u32
-            if of.flags & hir.IS_VAR != 0 { flags |= form.IS_VAR }
-            if of.flags & hir.IS_LENT != 0 { flags |= form.IS_LENT }
+            if of.flags & hir.IS_VAR != 0 { flags |= mir_types.IS_VAR }
+            if of.flags & hir.IS_LENT != 0 { flags |= mir_types.IS_LENT }
             let number = self.local(p, of.ty, flags, i.wrapping_to_u32())
             self.set_number(i.wrapping_to_u32(), number)
         }
@@ -342,7 +342,7 @@ impl Lowering {
     fn hold_calls(inout self, p: Program, b: Body, end: u32) {
         while end != NONE && self.held.len() < self.calls.len() && self.calls[checked self.held.len()] < end {
             let id = self.calls[checked self.held.len()]
-            let local = self.local(p, b.node(id).ty, form.IS_VAR, NONE)
+            let local = self.local(p, b.node(id).ty, mir_types.IS_VAR, NONE)
             self.held.push((id, local))
         }
     }
@@ -396,7 +396,7 @@ impl Lowering {
     pub fn push(inout self, op: Op, flags: u8, a: u32, b: u32, c: u32, node: u32) {
         if self.has_ended { return }
         if op == Op.Drop || op == Op.Gone { self.has_drops = true }
-        self.made.ins.push(Ins(op: op, flags: if self.is_relaxed { flags | form.RELAXED } else { flags }, a: a, b: b, c: c, node: node))
+        self.made.ins.push(Ins(op: op, flags: if self.is_relaxed { flags | mir_types.RELAXED } else { flags }, a: a, b: b, c: c, node: node))
     }
 
     // The end of the block. Nothing runs until the next `begin`.
@@ -445,16 +445,16 @@ impl Lowering {
 
     // The place of a new local that holds a value for a moment.
     pub fn temp(inout self, p: Program, ty: u32) -> u32 {
-        self.whole(self.local(p, ty, form.IS_VAR, NONE))
+        self.whole(self.local(p, ty, mir_types.IS_VAR, NONE))
     }
 
     pub fn new_flag(inout self, p: Program) -> u32 {
-        self.whole(self.local(p, types.BOOL, form.IS_VAR, NONE))
+        self.whole(self.local(p, check_types.BOOL, mir_types.IS_VAR, NONE))
     }
 
     // The same for one that is another name of a place.
     fn lent(inout self, p: Program, place: u32, node: u32) -> u32 {
-        let local = self.local(p, self.type_of(place), form.IS_LENT, NONE)
+        let local = self.local(p, self.type_of(place), mir_types.IS_LENT, NONE)
         self.push(Op.Lend, 0, local, place, NONE, node)
         self.whole(local)
     }
@@ -525,11 +525,11 @@ impl Lowering {
     pub fn constant(inout self, p: Program, kind: ConstKind, ty: u32, low: u64, high: u64) -> u32 {
         let of = self.type_number(p, ty)
         self.made.consts.push(Const(kind: kind, ty: of, low: low, high: high))
-        form.CONST | (self.made.consts.len().wrapping_to_u32() - 1)
+        mir_types.CONST | (self.made.consts.len().wrapping_to_u32() - 1)
     }
 
     pub fn unit(inout self, p: Program) -> u32 {
-        self.constant(p, ConstKind.Unit, types.UNIT, 0, 0)
+        self.constant(p, ConstKind.Unit, check_types.UNIT, 0, 0)
     }
 
     pub fn number(inout self, p: Program, value: u64, ty: u32) -> u32 {
@@ -542,14 +542,14 @@ impl Lowering {
     // Makes sure that `value`, that of `node`, does not change while those behind it are evaluated, if one `later` can write. If it
     // is passed `by_pointer`, the check of loans says that nobody writes to it, so only its address is computed now.
     pub fn hold(inout self, p: Program, b: Body, value: u32, node: u32, later: bool, by_pointer: bool) -> u32 {
-        if !later || self.has_ended || form.kind_of(value) == form.CONST { return value }
-        let place = form.number_of(value)
+        if !later || self.has_ended || mir_types.kind_of(value) == mir_types.CONST { return value }
+        let place = mir_types.number_of(value)
         if self.is_settled(place) { return value }
         if !by_pointer { return self.read_now(p, value, node) }
-        if form.kind_of(value) == form.MOVE || !effects.is_place(b.node(node).op) { return value }
+        if mir_types.kind_of(value) == mir_types.MOVE || !effects.is_place(b.node(node).op) { return value }
         // A whole element of a list with columns has no address.
         if self.is_element(p, place) && !p.has(self.type_of(place), known.DROPS) { return self.read_now(p, value, node) }
-        form.COPY | self.hold_place(p, place, node, true)
+        mir_types.COPY | self.hold_place(p, place, node, true)
     }
 
     // The same for something that is used as a place: the addresses of elements are computed, and their indices checked, now.
@@ -562,7 +562,7 @@ impl Lowering {
     fn has_index(self, path: u32) -> bool {
         var at = self.made.paths[checked path.to_usize()]
         while at.step != Step.Start {
-            if form.is_index(at.step) { return true }
+            if mir_types.is_index(at.step) { return true }
             at = self.made.paths[checked at.before.to_usize()]
         }
         false
@@ -582,20 +582,20 @@ impl Lowering {
         if of.step != Step.Index && of.step != Step.CheckedIndex { return self.path(before, of.step, of.number) }
         let index = self.whole(of.number)
         if self.is_settled(index) { return self.path(before, of.step, of.number) }
-        let held = self.read_now(p, form.COPY | index, node)
-        self.path(before, of.step, self.place(form.number_of(held)).local)
+        let held = self.read_now(p, mir_types.COPY | index, node)
+        self.path(before, of.step, self.place(mir_types.number_of(held)).local)
     }
 
     pub fn read_now(inout self, p: Program, value: u32, node: u32) -> u32 {
-        let to = self.temp(p, self.type_of(form.number_of(value)))
+        let to = self.temp(p, self.type_of(mir_types.number_of(value)))
         self.push(Op.Use, 0, to, value, NONE, node)
-        if form.kind_of(value) == form.MOVE { self.ends_later(p, to, What.Moment) }
-        form.kind_of(value) | to
+        if mir_types.kind_of(value) == mir_types.MOVE { self.ends_later(p, to, What.Moment) }
+        mir_types.kind_of(value) | to
     }
 
     // The same, if something can still change it.
     pub fn hold_now(inout self, p: Program, value: u32, node: u32) -> u32 {
-        if self.is_settled(form.number_of(value)) { value } else { self.read_now(p, value, node) }
+        if self.is_settled(mir_types.number_of(value)) { value } else { self.read_now(p, value, node) }
     }
 
     // Whether nothing can change the value in a place: it is held for a moment, or in a variable that never changes.
@@ -607,7 +607,7 @@ impl Lowering {
             at = self.made.paths[checked at.before.to_usize()]
         }
         let local = self.made.locals[checked of.local.to_usize()]
-        if local.flags & form.IS_LENT != 0 { return false }
-        of.local >= self.first_temp || local.flags & (form.IS_VAR | form.IS_INOUT | form.IS_MOVE) == 0
+        if local.flags & mir_types.IS_LENT != 0 { return false }
+        of.local >= self.first_temp || local.flags & (mir_types.IS_VAR | mir_types.IS_INOUT | mir_types.IS_MOVE) == 0
     }
 }

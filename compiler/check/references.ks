@@ -10,7 +10,7 @@ use base.names
 use base.names.Names
 use check.attributes
 use check.decls
-use check.exprs
+use check.check_exprs
 use check.heads.Fail
 use check.heads.Heads
 use check.heads.Place
@@ -19,7 +19,7 @@ use check.heads.Spot
 use check.heads.State
 use check.mistakes.BodyError
 use check.mistakes.Wrong
-use check.types.Kind
+use check.check_types.Kind
 use parse.files
 use parse.tree
 use parse.tree.NodeKind
@@ -134,7 +134,7 @@ impl Heads {
         for k in 0..count {
             let ty = self.of(made.fast)[checked k.to_usize() + 1]
             let arg = s.file(at.which).tree.number(at.part, node.b + 2 + k)
-            if exprs.is_number(ty) {
+            if check_exprs.is_number(ty) {
                 made.cases.push(self.case_value(s, place, at, arg, ty)?)
                 continue
             }
@@ -176,10 +176,10 @@ impl Heads {
 
     // Whether inputs of this type can be made, or results be compared.
     fn is_compared(self, ty: u32, is_param: bool) -> bool {
-        if exprs.is_number(ty) { return true }
+        if check_exprs.is_number(ty) { return true }
         let item = self.pool.item(ty)
         let is_list = item.kind == Kind.Declared && item.row() == self.decls.std_item(names.LIST)
-        (is_list || (item.kind == Kind.Slice && is_param)) && exprs.is_number(self.element_of(ty))
+        (is_list || (item.kind == Kind.Slice && is_param)) && check_exprs.is_number(self.element_of(ty))
     }
 
     // `(i64, inout f64) -> f64` of a function.

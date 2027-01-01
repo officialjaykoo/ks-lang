@@ -13,19 +13,19 @@ use base.ids.RowId
 use base.names
 use check.decls.STD
 use check.references.Reference
-use check.types
-use check.types.Kind
+use check.check_types
+use check.check_types.Kind
 use code.builtins.LARGE
-use code.text
-use code.text.I64
-use code.text.PTR
-use code.text.Value
-use code.text.ValueKind
-use code.values.a_float
+use code.emit_llvm_text
+use code.emit_llvm_text.I64
+use code.emit_llvm_text.PTR
+use code.emit_llvm_text.Value
+use code.emit_llvm_text.ValueKind
+use code.emit_values.a_float
 use code.whole.Whole
 use code.writer
 use code.writer.Writer
-use mir.form
+use mir.mir_types
 use mir.known
 use parse.tree.NONE
 
@@ -52,7 +52,7 @@ pub type Input {
 }
 
 fn numbers_of(w: Whole, ty: u32) -> (u32, bool) {
-    if ty >= types.I8 && ty <= types.F64 { return (ty, false) }
+    if ty >= check_types.I8 && ty <= check_types.F64 { return (ty, false) }
     let item = w.item(ty)
     (if item.kind == Kind.Slice { item.a } else { w.p.checked_program.heads.pool.list(item)[checked 0] }, true)
 }
@@ -75,7 +75,7 @@ fn usual(ty: u32, bits: u32, is_finite: bool) -> List[u128] {
             made.push(0xFFF0_0000_0000_0000)
         }
         // The smallest one above 0, of `f32` or `f64`.
-        made.push(if ty == types.F32 { 0x36A0_0000_0000_0000 } else { 1 })
+        made.push(if ty == check_types.F32 { 0x36A0_0000_0000_0000 } else { 1 })
         return made
     }
     let all = !0u128 >> (128 - bits).to_u128()
@@ -136,7 +136,7 @@ fn show_number(ty: u32, bits: u32, number: u128, inout to: String) {
     if value != value { return to.push_str("NaN") }
     if low & 0x7FFF_FFFF_FFFF_FFFF == 0x7FF0_0000_0000_0000 { return to.push_str(if value > 0.0 { "+inf" } else { "-inf" }) }
     if low == 0x8000_0000_0000_0000 { return to.push_str("-0.0") }
-    let text = if ty == types.F32 { f"{value.to_f32()}".to_string() } else { f"{value}".to_string() }
+    let text = if ty == check_types.F32 { f"{value.to_f32()}".to_string() } else { f"{value}".to_string() }
     to.push_str(text.as_str())
     if text.find(".").is_none() && text.find("e").is_none() { to.push_str(".0") }
 }
@@ -242,7 +242,7 @@ pub fn functions(w: Whole) -> List[u32] {
         if u.body == NONE || u.inner != NONE || row == NO_ROW { continue }
         let module = w.p.checked_program.heads.decls.module(w.p.checked_program.heads.decls.rows[checked row])
         if module == STD || (module != ROOT && (!w.options.tests_all || w.p.checked_program.heads.decls.package(module) != 0)) { continue }
-        if u.item & form.INNER == 0 && w.p.checked_program.heads.has_attribute(w.s, row, names.TEST) { made.push((row, unit)) }
+        if u.item & mir_types.INNER == 0 && w.p.checked_program.heads.has_attribute(w.s, row, names.TEST) { made.push((row, unit)) }
     }
     made.sort()
     var units = List[u32].new()
@@ -278,7 +278,7 @@ fn name_with_module(w: Whole, row: RowId) -> String {
 // The unit of a function that is not generic.
 fn unit_of_row(w: Whole, row: RowId) -> u32 {
     for unit in 0..w.unit_count().wrapping_to_u32() {
-        if w.head(unit).row == row && w.unit(unit).body != NONE && w.unit(unit).inner == NONE && w.unit(unit).item & form.INNER == 0 { return unit }
+        if w.head(unit).row == row && w.unit(unit).body != NONE && w.unit(unit).inner == NONE && w.unit(unit).item & mir_types.INNER == 0 { return unit }
     }
     NONE
 }
@@ -481,7 +481,7 @@ impl Writer {
         self.call_with_inputs(w, number, of, result)
         self.start()
         self.unit = of.fast
-        self.drop_at(w, result, text.value(ValueKind.Param, 0))
+        self.drop_at(w, result, emit_llvm_text.value(ValueKind.Param, 0))
         self.text.out.write_format(f"define private void @refdrop{number}(ptr %a0) #0 {{\nentry:\n{self.body}  ret void\n}}\n\n")
 
         let (fast, plain) = (of.fast_name.as_str(), of.plain_name.as_str())
@@ -550,7 +550,7 @@ impl Writer {
         let (fast, plain) = (self.named(w, unit), self.named(w, of.plain))
         let gives_memory = w.head(unit).gives_memory
         let word = self.word_given(w, unit)
-        let function = self.choose_value(text.value(ValueKind.Param, 1), PTR, plain, fast)
+        let function = self.choose_value(emit_llvm_text.value(ValueKind.Param, 1), PTR, plain, fast)
         self.body.push_str("  switch i32 %a0, label %none [")
         for i in 0..of.cases.len() { self.body.write_format(f" i32 {i}, label %c{i}") }
         self.body.push_str(" ]\nnone:\n  ret void\n")
@@ -559,13 +559,13 @@ impl Writer {
             var args = if gives_memory { "ptr %a2, ".to_string() } else { String.new() }
             for p in 0..w.unit(unit).params {
                 let (ty, flags) = w.param(unit, p)
-                let value = self.input(w, of.cases[i][checked p.to_usize()], ty, flags & (form.IS_MOVE | form.IS_VAR) != 0)
+                let value = self.input(w, of.cases[i][checked p.to_usize()], ty, flags & (mir_types.IS_MOVE | mir_types.IS_VAR) != 0)
                 let its = if w.p.has(ty, known.IS_AGGREGATE) { PTR } else { self.text.word(w, ty) }
                 args.write_format(f"{its} {value}, ")
             }
             let inside = if args.is_empty() { "" } else { args.as_str()[checked ..args.byte_len() - 2] }
             let made = self.call(word, f"{function}".to_string().as_str(), inside)
-            if !gives_memory { self.store_result(w, result, made, text.value(ValueKind.Param, 2)) }
+            if !gives_memory { self.store_result(w, result, made, emit_llvm_text.value(ValueKind.Param, 2)) }
             self.body.push_str("  ret void\n")
         }
         self.text.out.write_format(f"define private void @refcall{number}(i32 %a0, i1 %a1, ptr %a2) nounwind #0 {{\nentry:\n{self.entry}  br label %start\nstart:\n{self.body}{self.tail}}}\n\n")
@@ -576,7 +576,7 @@ impl Writer {
         let (bits, its) = (w.layouts.size(one) * 8, self.text.word(w, one))
         if !of.is_list { return number_in(one, bits, of.numbers[checked 0]) }
         let count = of.numbers.len().wrapping_to_u32()
-        var at = text.NULL
+        var at = emit_llvm_text.NULL
         if count > 0 {
             var body = f"[{count} x {its}] [".to_string()
             for (i, number) in of.numbers.iter().enumerate() {
@@ -584,7 +584,7 @@ impl Writer {
                 body.write_format(f"{its} {number_in(one, bits, number)}")
             }
             body.write_format(f"], align 64")
-            at = text.value(ValueKind.Constant, self.text.constant(body.as_str()))
+            at = emit_llvm_text.value(ValueKind.Constant, self.text.constant(body.as_str()))
             if is_moved {
                 // The function frees it.
                 let size = count * bits / 8
@@ -595,9 +595,9 @@ impl Writer {
                 self.body.write_format(f"  call void @llvm.memcpy.p0.p0.i64(ptr {at}, ptr {from}, i64 {size}, i1 false)\n")
             }
         }
-        if !w.p.has(ty, known.IS_AGGREGATE) { return self.view(at, text.count(count)) }
+        if !w.p.has(ty, known.IS_AGGREGATE) { return self.view(at, emit_llvm_text.count(count)) }
         let list = self.memory(w, ty)
-        for (field, word, value) in [(0u32, PTR, at), (1, I64, text.count(count)), (2, I64, text.count(count))][..] {
+        for (field, word, value) in [(0u32, PTR, at), (1, I64, emit_llvm_text.count(count)), (2, I64, emit_llvm_text.count(count))][..] {
             let place = self.behind(list, w.layouts.offset(w.p, ty, field))
             self.store(word, value, place, 8)
         }
@@ -606,5 +606,5 @@ impl Writer {
 }
 
 fn number_in(ty: u32, bits: u32, number: u128) -> Value {
-    if writer.is_float(ty) { a_float(ty, number.wrapping_to_u64()) } else { text.from_bits(number, bits) }
+    if writer.is_float(ty) { a_float(ty, number.wrapping_to_u64()) } else { emit_llvm_text.from_bits(number, bits) }
 }

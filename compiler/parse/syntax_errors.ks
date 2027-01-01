@@ -10,7 +10,7 @@ use base.errors.Span
 use base.errors.TextEdit
 use base.names
 use base.names.Names
-use base.text
+use base.message_text
 use parse.lexer
 use parse.lexer.LexError
 use parse.lexer.TokenKind
@@ -175,7 +175,7 @@ fn push_suffix(suffix: u32, all: Names, inout buf: String) {
 
 fn push_text(kind: Str, value: Str, inout buf: String) {
     buf.push_str(kind)
-    text.debug_str(value, &buf)
+    message_text.debug_str(value, &buf)
     buf.push(')')
 }
 
@@ -193,12 +193,12 @@ pub fn push_token(tokens: Tokens, i: usize, src: Str, all: Names, inout buf: Str
         TokenKind.FloatLit => {
             let lit = tokens.floats[checked at]
             buf.push_str("FloatLit(")
-            text.debug_f64(lit.value, &buf)
+            message_text.debug_f64(lit.value, &buf)
             push_suffix(lit.suffix, all, &buf)
         }
         TokenKind.CharLit => {
             buf.push_str("CharLit(")
-            text.debug_char(tokens.chars[checked at].value, &buf)
+            message_text.debug_char(tokens.chars[checked at].value, &buf)
             buf.push(')')
         }
         TokenKind.StrLit => push_text("StrLit(", tokens.str_text(tokens.strs[checked at], src), &buf),

@@ -14,8 +14,8 @@ use check.heads.is_known
 use check.heads.Sources
 use check.heads.State
 use check.heads.state_of
-use check.types
-use check.types.Kind
+use check.check_types
+use check.check_types.Kind
 use parse.tree.NodeKind
 use parse.tree.NONE
 
@@ -172,7 +172,7 @@ impl Heads {
         let is_std = self.decls.module(row) == STD
         if !is_std && self.open >= MOST_OPEN && self.count_recent(item.a, self.open + 1) > MOST_OPEN {
             if !self.decls.is_broken(row.name) {
-                self.errors.push(HeadError(from: NONE, to: NONE, kind: ErrorKind.Endless, row: item.row(), node: NONE, name: row.name, other: NONE, ty: types.ERROR, fix: NONE, is_of_instance: self.by.is_some()))
+                self.errors.push(HeadError(from: NONE, to: NONE, kind: ErrorKind.Endless, row: item.row(), node: NONE, name: row.name, other: NONE, ty: check_types.ERROR, fix: NONE, is_of_instance: self.by.is_some()))
             }
             return Err(Fail.Reported)
         }

@@ -8,7 +8,7 @@
 
 use base.sha256
 use code.llvm
-use driver.links
+use driver.link_program
 use driver.system.System
 
 // The file that says for which program the counts are.
@@ -99,7 +99,7 @@ impl Profile {
 
 // An error if the C compiler has no profile runtime. A normal build does not need it.
 fn find_runtime[S: System + Sync](os: S, io: BlockingIo) -> Result[(), String] {
-    let cc = links.driver(os)
+    let cc = link_program.driver(os)
     var args = List[String].new()
     for word in ["-###", "-fprofile-generate", "-x", "c", "-"][..] { args.push(word.to_string()) }
     let path = os.inside(os.temporary_folder().as_str(), f"ksc_cc_{os.process()}.txt".to_string().as_str())

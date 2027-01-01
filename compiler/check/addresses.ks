@@ -10,15 +10,15 @@
 
 use base.names
 use check.bounds
-use check.Checker
+use check.check_bodies.Checker
 use check.heads.Fail
 use check.heads.Heads
 use check.heads.Sources
 use check.decls.STD
 use check.hir
 use check.hir.Op
-use check.types
-use check.types.Kind
+use check.check_types
+use check.check_types.Kind
 use parse.tree.NONE
 
 // A `*T`, or a tuple, array or closure with one in it.
@@ -50,7 +50,7 @@ fn is_pointer(inout h: Heads, s: Sources, ty: u32) -> bool {
 fn may_hold(inout h: Heads, s: Sources, ty: u32, marker: u32) -> Result[bool, Fail] {
     let item = h.pool.item(ty)
     match item.kind {
-        Kind.Fixed => return Ok(ty == types.I64 || ty == types.U64 || ty == types.I128 || ty == types.U128 || ty == types.ISIZE || ty == types.USIZE),
+        Kind.Fixed => return Ok(ty == check_types.I64 || ty == check_types.U64 || ty == check_types.I128 || ty == check_types.U128 || ty == check_types.ISIZE || ty == check_types.USIZE),
         Kind.Closure => return Ok(true),
         Kind.Array => return may_hold(&h, s, item.a, marker),
         Kind.Slice => return may_hold(&h, s, item.a, marker),

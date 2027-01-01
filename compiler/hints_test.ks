@@ -4,7 +4,7 @@ use base.errors.Report
 use base.names.Names
 use check.heads.Sources
 use check.hints
-use check.program
+use check.check_program
 use parse.files
 use parse.loader
 use parse.loader.Program
@@ -22,7 +22,7 @@ fn read(io: Io, text: Str) -> (Names, Sources) {
 // The lines with a hint, as `rule:line`.
 fn found(io: Io, text: Str) -> String {
     let (all, s) = read(io, text)
-    let checked_program = program.check_program(s, all)
+    let checked_program = check_program.check_program(s, all)
     for of in checked_program.reports.iter() { io.eprintln(f"{of.1.message}") }
     assert(checked_program.reports.is_empty())
     var made = String.new()
@@ -109,7 +109,7 @@ fn all(io: Io) -> Result[List[String], IoError] {
 // What a hint suggests does the same as before: for a range that is empty or the wrong way around, and for lists with nothing to go through.
 fn suggested(io: Io, text: Str) -> String {
     let (all, s) = read(io, text)
-    let checked_program = program.check_program(s, all)
+    let checked_program = check_program.check_program(s, all)
     assert(checked_program.reports.is_empty())
     var made = String.new()
     for hint in hints.find(checked_program.heads, checked_program.bodies, s, all).into_iter() { made.write_format(f"{hint.faster}|") }
@@ -194,7 +194,7 @@ fn errors_name_the_fix() {
         var hints_of = String.new()
         push_hints(s.program.modules[checked 0].file.errors[..], &hints_of)
         if hints_of.is_empty() {
-            let checked_program = program.check_program(s, all)
+            let checked_program = check_program.check_program(s, all)
             for of in checked_program.reports.iter() { push_hint(of.1, &hints_of) }
         }
         io.eprintln(f"{hints_of}")

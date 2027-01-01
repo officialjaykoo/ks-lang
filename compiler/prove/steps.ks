@@ -1,19 +1,19 @@
 // What an instruction does to the facts.
 
 use base.names
-use check.types
-use check.types.Kind
-use mir.form
-use mir.form.ConstKind
-use mir.form.Ins
-use mir.form.Lists
-use mir.form.Op
-use mir.form.Unit
-use mir.program.Program
+use check.check_types
+use check.check_types.Kind
+use mir.mir_types
+use mir.mir_types.ConstKind
+use mir.mir_types.Ins
+use mir.mir_types.Lists
+use mir.mir_types.Op
+use mir.mir_types.Unit
+use mir.lower_program.Program
 use mir.summaries.Summaries
 use parse.tree.NONE
 use prove.locals
-use prove.places
+use prove.prove_places
 use prove.proofs.Why
 use prove.prover.Prover
 use prove.state
@@ -29,17 +29,17 @@ impl Prover {
 
     // Goes on to what holds behind an instruction of the block. If it is a `Switch`, `take` says the rest.
     pub fn step(inout self, p: Program, m: Lists, u: Unit, s: Summaries, block: u32, ins: Ins) {
-        if places.is_unary(ins.op) || places.is_binary(ins.op) {
+        if prove_places.is_unary(ins.op) || prove_places.is_binary(ins.op) {
             self.passed_operand(p, m, u, block, ins.b)
-            if places.is_binary(ins.op) { self.passed_operand(p, m, u, block, ins.c) }
+            if prove_places.is_binary(ins.op) { self.passed_operand(p, m, u, block, ins.c) }
         }
         if ins.op == Op.Address || ins.op == Op.Lend { self.passed(p, m, u, block, ins.b) }
-        if form.is_call(ins.op) {
+        if mir_types.is_call(ins.op) {
             // Those of a function are read before it runs.
-            if ins.op == Op.Call && s.unit_of(m.function(u, ins.b)) != NONE { for operand in m.list(u, places.arguments(ins)) { self.passed_operand(p, m, u, block, operand) } }
+            if ins.op == Op.Call && s.unit_of(m.function(u, ins.b)) != NONE { for operand in m.list(u, prove_places.arguments(ins)) { self.passed_operand(p, m, u, block, operand) } }
             return self.call(p, m, u, s, block, ins)
         }
-        let to = places.result(ins)
+        let to = prove_places.result(ins)
         if to != NONE { self.passed(p, m, u, block, to) }
         self.learn_range(p, m, u, block, ins)
         self.learn_divisor(m, u, block, ins)
@@ -107,7 +107,7 @@ impl Prover {
     pub fn passed(inout self, p: Program, m: Lists, u: Unit, block: u32, place: u32) {
         let count = self.indices_of(place).len()
         // Nothing is read or written, so nothing is checked.
-        if count == 0 || m.ty(u, m.place(u, place).ty) == types.UNIT { return }
+        if count == 0 || m.ty(u, m.place(u, place).ty) == check_types.UNIT { return }
         let before = self.now.facts.len()
         for i in 0..count {
             let index = self.indices_of(place)[checked i]
@@ -127,7 +127,7 @@ impl Prover {
     }
 
     pub fn passed_operand(inout self, p: Program, m: Lists, u: Unit, block: u32, operand: u32) {
-        if form.kind_of(operand) != form.CONST { self.passed(p, m, u, block, form.number_of(operand)) }
+        if mir_types.kind_of(operand) != mir_types.CONST { self.passed(p, m, u, block, mir_types.number_of(operand)) }
     }
 
     // What has to hold for the range of a `Slice`, or the lanes of a `Load` or `Store`, to be in bounds: up to two facts. Without one for a part
@@ -135,7 +135,7 @@ impl Prover {
     pub fn range_goals(inout self, p: Program, m: Lists, u: Unit, ins: Ins) -> (Option[Fact], Option[Fact]) {
         if ins.op == Op.Load || ins.op == Op.Store {
             let len = if ins.op == Op.Load { self.operand_len(p, m, u, ins.b) } else { self.place_len(p, m, u, ins.a) }
-            let lanes = if ins.op == Op.Load || form.kind_of(ins.b) == form.CONST { m.ty(u, if ins.op == Op.Load { m.place(u, ins.a).ty } else { m.constant(u, form.number_of(ins.b)).ty }) } else { m.ty(u, m.place(u, form.number_of(ins.b)).ty) }
+            let lanes = if ins.op == Op.Load || mir_types.kind_of(ins.b) == mir_types.CONST { m.ty(u, if ins.op == Op.Load { m.place(u, ins.a).ty } else { m.constant(u, mir_types.number_of(ins.b)).ty }) } else { m.ty(u, m.place(u, mir_types.number_of(ins.b)).ty) }
             return (self.within(self.number(m, u, ins.c), len, -locals.array_len(p, lanes)), None)
         }
         let (first, last) = (m.number(u, ins.c), m.number(u, ins.c + 1))
@@ -170,7 +170,7 @@ impl Prover {
 
     // Whether a `Slice` only makes a view of all elements of a `List`.
     pub fn is_view(self, p: Program, m: Lists, u: Unit, ins: Ins) -> bool {
-        m.number(u, ins.c) == NONE && m.number(u, ins.c + 1) == NONE && form.kind_of(ins.b) != form.CONST && p.kind(m.ty(u, m.place(u, form.number_of(ins.b)).ty)) == Kind.Declared
+        m.number(u, ins.c) == NONE && m.number(u, ins.c + 1) == NONE && mir_types.kind_of(ins.b) != mir_types.CONST && p.kind(m.ty(u, m.place(u, mir_types.number_of(ins.b)).ty)) == Kind.Declared
     }
 
     // What a divisor has to be, where one of these is enough: above zero, which makes the division simpler, or not zero.
@@ -241,7 +241,7 @@ impl Prover {
     }
 
     pub fn copy_parts(inout self, p: Program, to: u32, to_way: u32, from: u32, from_way: u32, ty: u32, block: u32, only_lens: bool) {
-        if ty == types.STR || locals.has_len(p, ty) {
+        if ty == check_types.STR || locals.has_len(p, ty) {
             let (x, y) = (self.t.term(terms.LEN, to, to_way), self.t.term(terms.LEN, from, from_way))
             let reason = self.assigned(block)
             return self.learn_equal(terms.just(x), terms.just(y), reason)
@@ -273,8 +273,8 @@ impl Prover {
     // The lengths in a place behind its new value.
     fn lengths(inout self, p: Program, m: Lists, u: Unit, to: u32, way: u32, block: u32, ins: Ins) {
         if ins.op == Op.Use {
-            if form.kind_of(ins.b) == form.CONST { return self.constant_lengths(p, m, u, to, way, block, form.number_of(ins.b)) }
-            let from = m.place(u, form.number_of(ins.b))
+            if mir_types.kind_of(ins.b) == mir_types.CONST { return self.constant_lengths(p, m, u, to, way, block, mir_types.number_of(ins.b)) }
+            let from = m.place(u, mir_types.number_of(ins.b))
             let from_way = self.l.ways[checked from.path.to_usize()].whole
             if from_way != NONE { self.same_lengths(p, to, way, from.local, from_way, m.ty(u, from.ty), block) }
         }
@@ -289,17 +289,17 @@ impl Prover {
                 }
             }
             for (i, operand) in m.list(u, ins.b).iter().enumerate() {
-                if form.kind_of(operand) == form.CONST {
-                    let number = form.number_of(operand)
-                    if m.ty(u, m.constant(u, number).ty) != types.USIZE { continue }
+                if mir_types.kind_of(operand) == mir_types.CONST {
+                    let number = mir_types.number_of(operand)
+                    if m.ty(u, m.constant(u, number).ty) != check_types.USIZE { continue }
                     let field = self.t.step(way, i.wrapping_to_u32())
                     self.set_field(to, field, terms.plain(self.l.numbers[checked number.to_usize()]), block)
                     continue
                 }
                 let field = self.t.step(way, i.wrapping_to_u32())
-                let from = m.place(u, form.number_of(operand))
+                let from = m.place(u, mir_types.number_of(operand))
                 let ty = m.ty(u, from.ty)
-                if ty == types.USIZE {
+                if ty == check_types.USIZE {
                     match self.number(m, u, operand) {
                         Some(value) => { if self.is_other(value, to) { self.set_field(to, field, value, block) } }
                         None => {}
@@ -360,8 +360,8 @@ impl Prover {
         if kind != Kind.Tuple && (kind != Kind.Declared || !p.known.variants_of(m.ty(u, of.ty)).is_empty()) { return }
         if of.kind == ConstKind.Make {
             for (i, part) in m.list(u, of.low.wrapping_to_u32()).iter().enumerate() {
-                let at = form.number_of(part)
-                if m.ty(u, m.constant(u, at).ty) != types.USIZE { continue }
+                let at = mir_types.number_of(part)
+                if m.ty(u, m.constant(u, at).ty) != check_types.USIZE { continue }
                 let field = self.t.step(way, i.wrapping_to_u32())
                 self.set_field(to, field, terms.plain(self.l.numbers[checked at.to_usize()]), block)
             }
@@ -372,7 +372,7 @@ impl Prover {
         if item.kind != Kind.TupleValue && item.kind != Kind.TypeValue { return }
         for (i, part) in p.checked_program.heads.pool.list(item).iter().enumerate() {
             let value = p.checked_program.heads.pool.item(part)
-            if (value.kind != Kind.SmallInt && value.kind != Kind.BigInt) || value.a != types.USIZE { continue }
+            if (value.kind != Kind.SmallInt && value.kind != Kind.BigInt) || value.a != check_types.USIZE { continue }
             let field = self.t.step(way, i.wrapping_to_u32())
             self.set_field(to, field, terms.plain(locals.pool_value(p, part).1), block)
         }
@@ -381,5 +381,5 @@ impl Prover {
 
 // Whether the operand is the place.
 fn is_place(operand: u32, place: u32) -> bool {
-    form.kind_of(operand) != form.CONST && form.number_of(operand) == place
+    mir_types.kind_of(operand) != mir_types.CONST && mir_types.number_of(operand) == place
 }

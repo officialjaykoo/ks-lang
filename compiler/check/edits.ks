@@ -14,10 +14,10 @@ use base.ids.NO_ROW
 use base.ids.RowId
 use base.names
 use base.names.Names
-use check
-use check.Bodies
-use check.BodyState
-use check.Checker
+use check.check_bodies
+use check.check_bodies.Bodies
+use check.check_bodies.BodyState
+use check.check_bodies.Checker
 use check.decls
 use check.decls.Decls
 use check.heads
@@ -25,7 +25,7 @@ use check.heads.Heads
 use check.heads.Sources
 use check.hir.Body
 use check.instances.Instances
-use check.types
+use check.check_types
 use parse.files.File
 use parse.lexer.TokenKind
 use parse.loader.Program
@@ -490,7 +490,7 @@ impl Heads {
             Some(body) => body,
             None => return false,
         }
-        check.note_facts(&self, body, id)
+        check_bodies.note_facts(&self, body, id)
         self.code.wanted.extend_from_slice(body.wanted[..])
         self.code.marked.extend_from_slice(body.marked[..])
         self.code.states[checked id] = BodyState.Right

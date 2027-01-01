@@ -16,7 +16,7 @@ use check.heads.State
 use check.lookup.find
 use check.lookup.Found
 use check.lookup.own
-use check.types.Kind
+use check.check_types.Kind
 use parse.files
 use parse.loader
 use parse.std_files.StdFile

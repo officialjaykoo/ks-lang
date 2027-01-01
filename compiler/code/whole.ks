@@ -9,11 +9,11 @@ use base.names
 use base.names.Names
 use check.decls
 use check.decls.STD
-use check.exprs.is_number
+use check.check_exprs.is_number
 use check.heads.Sources
-use check.types
-use check.types.Item
-use check.types.Kind
+use check.check_types
+use check.check_types.Item
+use check.check_types.Kind
 use code.constants
 use code.layouts
 use code.layouts.Layouts
@@ -21,20 +21,20 @@ use code.modules
 use code.modules.Modules
 use code.shown_names
 use code.stops
-use code.versions
-use code.waits
-use code.waits.Plan
+use code.emit_versions
+use code.emit_waits
+use code.emit_waits.Plan
 use code.stops.Stops
 use code.target.Abilities
 use code.target.SystemKind
 use code.tests
 use code.tests.Check
-use finish.middle.Middle
-use mir.form
-use mir.form.Lists
-use mir.form.Unit
+use finish.compile_pipeline.Middle
+use mir.mir_types
+use mir.mir_types.Lists
+use mir.mir_types.Unit
 use mir.known
-use mir.program.Program
+use mir.lower_program.Program
 use prove.unproven
 use parse.files
 use parse.tree
@@ -151,7 +151,7 @@ impl Whole {
         }
         whole.captured = constants.find(whole)
         whole.plan_of = List[u32].filled(whole.unit_count(), NONE)
-        for i in 0..whole.unit_count().wrapping_to_u32() { if waits.does_wait(whole, i) { waits.plan(&whole, i) } }
+        for i in 0..whole.unit_count().wrapping_to_u32() { if emit_waits.does_wait(whole, i) { emit_waits.plan(&whole, i) } }
         whole.modules = modules.plan(whole, whole.options.module_size)
         whole
     }
@@ -194,7 +194,7 @@ impl Whole {
         for unit in 0..self.unit_count().wrapping_to_u32() {
             let row = self.row_of(unit)
             if row == NO_ROW || self.unit(unit).inner != NONE { continue }
-            let which = versions.of_row(self.p.checked_program.heads, self.s, row, self.options.can)
+            let which = emit_versions.of_row(self.p.checked_program.heads, self.s, row, self.options.can)
             if which != 0 { let _ = self.versions.insert(unit, which) }
         }
         self.layouts.has_versions = !self.versions.is_empty()
@@ -246,7 +246,7 @@ impl Whole {
     // The type of the result.
     pub fn result(self, unit: u32) -> u32 {
         let u = self.unit(unit)
-        self.lists(unit).ty(u, self.lists(unit).local(u, form.RESULT).ty)
+        self.lists(unit).ty(u, self.lists(unit).local(u, mir_types.RESULT).ty)
     }
 
     // The type and the flags of a parameter.
@@ -301,7 +301,7 @@ impl Whole {
         let args = self.p.checked_program.heads.pool.list(self.item(item))
         if args.len() != 2 || !self.is_enum(args[checked 0]) { return false }
         let fields = self.p.known.fields(args[checked 0])
-        fields.len() > 4 || !fields.iter().all(fn(ty) => is_number(ty) || ty == types.BOOL || ty == types.CHAR)
+        fields.len() > 4 || !fields.iter().all(fn(ty) => is_number(ty) || ty == check_types.BOOL || ty == check_types.CHAR)
     }
 
     // About how many calls and branches it takes to drop a value, if all of them stand in one function. Rust writes few of them out at each place.
@@ -370,7 +370,7 @@ impl Whole {
 
     // Numbers, `bool`, `char`, and types, tuples and short arrays of them. Not an `enum`, whose fields may have no value.
     pub fn is_plain(self, ty: u32) -> bool {
-        if ty < types.FIXED_COUNT { return ty >= types.BOOL && ty <= types.F64 }
+        if ty < check_types.FIXED_COUNT { return ty >= check_types.BOOL && ty <= check_types.F64 }
         let of = self.item(ty)
         if of.kind == Kind.Simd { return true }
         if of.kind == Kind.Array { return layouts.length_of(self.p, of.b) <= 8 && self.is_plain(of.a) }

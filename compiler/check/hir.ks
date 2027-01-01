@@ -9,7 +9,7 @@
 // copied, or only looked at. `Move` takes the value out of it.
 
 use base.ids.RowId
-use check.calls.MarkedArg
+use check.check_calls.MarkedArg
 use parse.tree.NONE
 
 // Behind each kind is what `a` and `b` are. `[x, n, ys]` is the place in `extra` of `x`, the number of `ys`, and the `ys`.

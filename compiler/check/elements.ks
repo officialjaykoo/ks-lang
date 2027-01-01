@@ -8,9 +8,9 @@
 use base.ids.NO_ROW
 use base.ids.RowId
 use base.names
-use check
+use check.check_bodies
 use check.bounds
-use check.Checker
+use check.check_bodies.Checker
 use check.decls.STD
 use check.heads.Fail
 use check.heads.Heads
@@ -21,8 +21,8 @@ use check.lookup
 use check.lookup.Found
 use check.lookup.Method
 use check.methods.Written
-use check.types
-use check.types.Kind
+use check.check_types
+use check.check_types.Kind
 use parse.tree.NONE
 
 // The calls of methods in a function while `choose` checks it.
@@ -196,7 +196,7 @@ impl Checker {
 
 // Another number that can do about the same.
 fn stand_in(ty: u32) -> u32 {
-    if ty == types.F64 { types.F32 } else if ty == types.F32 { types.F64 } else if ty == types.U64 { types.U32 } else if ty == types.U8 || ty == types.U16 || ty == types.U32 { types.U64 } else if ty == types.I64 { types.I32 } else { types.I64 }
+    if ty == check_types.F64 { check_types.F32 } else if ty == check_types.F32 { check_types.F64 } else if ty == check_types.U64 { check_types.U32 } else if ty == check_types.U8 || ty == check_types.U16 || ty == check_types.U32 { check_types.U64 } else if ty == check_types.I64 { check_types.I32 } else { check_types.I64 }
 }
 
 fn of_trait(h: Heads, s: Sources, of: RowId, ty: u32, name: u32, other: Found) -> Found {

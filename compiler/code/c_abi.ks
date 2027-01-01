@@ -2,8 +2,8 @@
 // are passed and returned in LLVM IR for `extern "C" fn`, C function pointers, callbacks, and `@export`.
 
 use base.names
-use check.types
-use check.types.Kind
+use check.check_types
+use check.check_types.Kind
 use code.target.SystemKind
 use code.whole.Whole
 use mir.known
@@ -65,15 +65,15 @@ fn record_eb_span(base: u32, fsize: u32, inout end_byte: Array[u32, 2]) {
 
 fn classify_sysv(w: Whole, ty: u32, base: u32, inout cls: Array[u8, 2], inout has_f64: Array[bool, 2], inout end_byte: Array[u32, 2]) {
     let item = w.item(ty)
-    if ty < types.FIXED_COUNT {
+    if ty < check_types.FIXED_COUNT {
         let fsize = w.layouts.size(ty)
         let eb = (base / 8).to_usize()
         if eb < 2 {
-            if ty == types.F32 || ty == types.F64 {
+            if ty == check_types.F32 || ty == check_types.F64 {
                 if cls[checked eb] < 1 { cls[checked eb] = 1 }
-                if ty == types.F64 { has_f64[checked eb] = true }
+                if ty == check_types.F64 { has_f64[checked eb] = true }
                 record_eb_span(base, fsize, &end_byte)
-            } else if ty != types.UNIT {
+            } else if ty != check_types.UNIT {
                 cls[checked eb] = 2
                 record_eb_span(base, fsize, &end_byte)
             }
@@ -124,7 +124,7 @@ fn sysv_eb_type(cls: u8, has_f64: bool, bytes: u32) -> String {
 
 // AAPCS64 HFA check: returns (is_hfa, elem_ty, count).
 fn check_hfa(w: Whole, ty: u32, inout elem: u32, inout count: u32) -> bool {
-    if ty == types.F32 || ty == types.F64 {
+    if ty == check_types.F32 || ty == check_types.F64 {
         if elem == 0 { elem = ty } else if elem != ty { return false }
         count += 1
         return count <= 4
@@ -155,7 +155,7 @@ fn check_hfa(w: Whole, ty: u32, inout elem: u32, inout count: u32) -> bool {
 }
 
 pub fn classify(w: Whole, ty: u32, is_return: bool) -> AbiInfo {
-    if ty == types.UNIT { return info(AbiPass.Ignore, "", "", 0, 1, 0) }
+    if ty == check_types.UNIT { return info(AbiPass.Ignore, "", "", 0, 1, 0) }
     if w.p.checked_program.heads.is_c_option_ptr(ty) { return info(AbiPass.OptPtr, "ptr", "", 8, 8, 8) }
     if !w.p.has(ty, known.IS_AGGREGATE) { return info(AbiPass.Direct, "", "", w.layouts.size(ty), w.layouts.align(ty), 0) }
 
@@ -176,8 +176,8 @@ pub fn classify(w: Whole, ty: u32, is_return: bool) -> AbiInfo {
         // AAPCS64: HFA of 1..4 f32/f64 passes/returns in FP registers; <= 16 bytes in GPRs; > 16 bytes indirect / sret.
         var elem = 0u32
         var count = 0u32
-        if check_hfa(w, ty, &elem, &count) && count >= 1 && count <= 4 && size == count * (if elem == types.F32 { 4 } else { 8 }) {
-            let fword = if elem == types.F32 { "float" } else { "double" }
+        if check_hfa(w, ty, &elem, &count) && count >= 1 && count <= 4 && size == count * (if elem == check_types.F32 { 4 } else { 8 }) {
+            let fword = if elem == check_types.F32 { "float" } else { "double" }
             let t0 = if count == 1 { fword.to_string() } else { f"[{count} x {fword}]".to_string() }
             return info(AbiPass.Coerce1, t0.as_str(), "", size, align, size)
         }
@@ -230,7 +230,7 @@ pub fn classify_arg(w: Whole, ty: u32, inout regs: RegState) -> AbiInfo {
     match pc.kind {
         AbiPass.Ignore => pc,
         AbiPass.Direct => {
-            if ty == types.F32 || ty == types.F64 {
+            if ty == check_types.F32 || ty == check_types.F64 {
                 if regs.free_sse > 0 { regs.free_sse -= 1 }
             } else {
                 if regs.free_int > 0 { regs.free_int -= 1 }

@@ -5,23 +5,23 @@
 use base.errors.Report
 use base.names
 use base.names.Names
-use parse.exprs
+use parse.parse_exprs
 use parse.fstr
 use parse.fstr.Places
 use parse.items
 use parse.lexer.Token
 use parse.lexer.TokenKind
 use parse.lexer.Tokens
-use parse.loops
+use parse.parse_loops
 use parse.patterns
-use parse.stmts
+use parse.parse_stmts
 use parse.syntax_errors.ErrorKind
 use parse.syntax_errors.ParseError
 use parse.tree.Node
 use parse.tree.NodeKind
 use parse.tree.Part
 use parse.tree.Tree
-use parse.types
+use parse.parse_types
 
 pub type Parser {
     pub src: String,

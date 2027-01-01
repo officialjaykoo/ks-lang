@@ -4,7 +4,7 @@
 // It takes one term of the goal after the other, and a fact that has it: what is left of the goal without that is the next goal. Goals are not
 // kept as sums, as most lead nowhere: they stand behind each other in `Search.parts`.
 
-use mir.program.Program
+use mir.lower_program.Program
 use parse.tree.NONE
 use prove.locals
 use prove.products

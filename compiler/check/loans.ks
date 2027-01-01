@@ -20,12 +20,12 @@
 
 use base.ids.NO_ROW
 use base.names
-use check
+use check.check_bodies
 use check.access
 use check.access.Accesses
 use check.access.Act
 use check.access.Step
-use check.Checker
+use check.check_bodies.Checker
 use check.decls.STD
 use check.heads.Heads
 use check.heads.Sources
@@ -38,9 +38,9 @@ use check.locks
 use check.mistakes
 use check.mistakes.BodyError
 use check.mistakes.Wrong
-use check.places
-use check.types
-use check.types.Kind
+use check.check_places
+use check.check_types
+use check.check_types.Kind
 use check.views
 use check.views.Views
 use parse.tree.NONE
@@ -817,13 +817,13 @@ impl Loans {
             if body.locals[i].name != names.NO_NAME { return (mistakes.A_NAME, body.locals[i].name) }
             ty = body.locals[i].ty
             // One that keeps a place to use it again.
-            if types.is_place(h.pool.item(ty).kind) {
+            if check_types.is_place(h.pool.item(ty).kind) {
                 for n in body.nodes { if n.op == Op.Let && n.a == of.number { node = n.b } }
             }
         } else {
             node = a.hidden[checked i - body.locals.len()]
             ty = body.node(node).ty
-            if !types.is_place(h.pool.item(ty).kind) {
+            if !check_types.is_place(h.pool.item(ty).kind) {
                 let is_receiver = body.nodes.iter().any(fn(n) => n.op == Op.CallPlace && n.a == node && n.b == hir.IS_RECEIVER)
                 return (if is_receiver { mistakes.A_RECEIVER } else { mistakes.A_HIDDEN }, names.NO_NAME)
             }
@@ -831,7 +831,7 @@ impl Loans {
         if node == NONE { return (mistakes.A_HIDDEN, names.NO_NAME) }
         let call = body.node(node)
         if call.op == Op.Call && h.decls.rows[checked h.pool.item(call.a).row()].name != names.VALUE { return (mistakes.A_PLACE, h.decls.rows[checked h.pool.item(call.a).row()].name) }
-        let is_element = body.nodes.iter().any(fn(n) => n.op == Op.Deref && n.a == node && n.b == places.IS_ELEMENT)
+        let is_element = body.nodes.iter().any(fn(n) => n.op == Op.Deref && n.a == node && n.b == check_places.IS_ELEMENT)
         (if is_element { mistakes.AN_ELEMENT } else { mistakes.A_PLACE }, names.NO_NAME)
     }
 
@@ -1759,7 +1759,7 @@ impl Checker {
         }
         h.notes = notes
         // In an instance other values may point into a region.
-        if self.flow.views.asks || (has_regions && self.varies) { h.ask_later(Question.Owns, types.UNIT) }
+        if self.flow.views.asks || (has_regions && self.varies) { h.ask_later(Question.Owns, check_types.UNIT) }
         self.loans.error.is_none()
     }
 }

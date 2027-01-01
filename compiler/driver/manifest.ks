@@ -7,8 +7,8 @@ use base.names.Names
 use driver.toml
 use driver.toml.Entry
 use driver.toml.Wrong
-use driver.versions
-use driver.versions.Source
+use driver.package_versions
+use driver.package_versions.Source
 
 pub type Dependency {
     pub name: String,
@@ -196,8 +196,8 @@ pub fn read(text: Str, own: Str) -> Result[Manifest, Wrong] {
                 if !is_name(entry.key.as_str()) { return wrong(entry.line, not_a_name(entry.key.as_str())) }
                 if from.is_empty() { return wrong(entry.line, f"`{entry.key}` needs a repository, as `github.com/OWNER/NAME@1.2.0`, or a folder, as `../shapes`".to_string()) }
                 var source: Option[Source] = None
-                if versions.is_source(from.as_str()) {
-                    match versions.source(from.as_str()) {
+                if package_versions.is_source(from.as_str()) {
+                    match package_versions.source(from.as_str()) {
                         Ok(found) => { source = Some(found) }
                         Err(why) => return wrong(entry.line, move why),
                     }

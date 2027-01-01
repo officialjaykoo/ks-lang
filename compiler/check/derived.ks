@@ -16,12 +16,12 @@ use base.ids.RowId
 use base.names
 use check.abilities.Answer
 use check.attributes
-use check.BodyState
-use check.Checker
+use check.check_bodies.BodyState
+use check.check_bodies.Checker
 use check.decls.STD
 use check.derived_data
-use check.exprs
-use check.exprs.is_lanes
+use check.check_exprs
+use check.check_exprs.is_lanes
 use check.lane_reports
 use check.heads
 use check.heads.Fail
@@ -38,15 +38,15 @@ use check.methods.method_item
 use check.mistakes.BodyError
 use check.mistakes.Wrong
 use check.sizes.Size
-use check.types
-use check.types.Kind
+use check.check_types
+use check.check_types.Kind
 use parse.tree
 use parse.tree.NodeKind
 use parse.tree.NONE
 
 // Whether a number of this type can be in an id.
 pub fn is_id_field(ty: u32) -> bool {
-    ty == types.U8 || ty == types.U16 || ty == types.U32 || ty == types.U64 || ty == types.USIZE
+    ty == check_types.U8 || ty == check_types.U16 || ty == check_types.U32 || ty == check_types.U64 || ty == check_types.USIZE
 }
 
 fn string_type(inout h: Heads, row: RowId) -> u32 {
@@ -135,7 +135,7 @@ fn attribute(h: Heads, s: Sources, row: RowId, lang: u32) -> u32 {
 }
 
 // Makes the derived methods of all types of the program. The bodies of types without parameters are the first instances.
-pub fn check_types(inout c: Checker, inout h: Heads, s: Sources) {
+pub fn check_all_types(inout c: Checker, inout h: Heads, s: Sources) {
     for id in ids.rows(h.decls.first_of_program(s.std.len()), h.decls.end()) {
         if !heads.is_type(h.decls.rows[checked id].kind) { continue }
         let state = check_type(&c, &h, s, id)
@@ -238,19 +238,19 @@ fn has_fields(inout h: Heads, s: Sources, id: RowId) -> bool {
 fn same_fields_item(inout h: Heads, eq: RowId, ty: u32) -> u32 {
     h.pool.start()
     h.pool.push(ty)
-    h.pool.push(types.UNIT_VALUE)
+    h.pool.push(check_types.UNIT_VALUE)
     h.pool.end_row(Kind.FnItem, eq)
 }
 
 impl Checker {
     fn derived_body(inout self, inout h: Heads, s: Sources, id: u32, ty: u32, lang: u32, is_whole: bool, at: tree.Node) -> Result[(), Fail] {
         let _ = self.add_local(names.NO_NAME, ty, 0)
-        self.body.result = types.UNIT
+        self.body.result = check_types.UNIT
         if lang == names.EQ || lang == names.ORD {
             let _ = self.add_local(names.NO_NAME, ty, 0)
-            self.body.result = types.BOOL
+            self.body.result = check_types.BOOL
         } else if lang == names.HASH {
-            self.body.result = types.U64
+            self.body.result = check_types.U64
         } else if lang == names.CLONE {
             self.body.result = ty
         } else {
@@ -286,21 +286,21 @@ impl Checker {
     // The method `index` of an id, or `__id_from`, which makes the id `ty` of a number.
     fn id_body(inout self, inout h: Heads, s: Sources, ty: u32, is_new: bool, at: tree.Node) -> Result[(), Fail] {
         let is_type = h.decls.rows[checked h.pool.item(ty).row()].kind == NodeKind.Type
-        let field = if is_type && h.fields_of(s, ty)? == 1 { h.field(s, ty, 0)? } else { types.ERROR }
+        let field = if is_type && h.fields_of(s, ty)? == 1 { h.field(s, ty, 0)? } else { check_types.ERROR }
         if !is_id_field(field) {
             var e = BodyError.new(Wrong.IdField, at.first, at.last)
             e.ty = ty
             return Err(self.fail(e))
         }
-        let of = if is_new { types.USIZE } else { ty }
+        let of = if is_new { check_types.USIZE } else { ty }
         let _ = self.add_local(names.NO_NAME, of, 0)
         self.body.params = 1
-        self.body.result = if is_new { ty } else { types.USIZE }
+        self.body.result = if is_new { ty } else { check_types.USIZE }
         let given = self.whole(of, 0, at)
         var made = NONE
         if is_new {
             let base = self.waiting.len()
-            self.waiting.push(if field == types.USIZE { given } else { self.add(Op.WrappingCast, given, 0, field, at) })
+            self.waiting.push(if field == check_types.USIZE { given } else { self.add(Op.WrappingCast, given, 0, field, at) })
             made = self.add(Op.Make, self.end_list(base), 0, ty, at)
         } else {
             made = self.id_number(&h, s, given, at)?
@@ -322,22 +322,22 @@ impl Checker {
     }
 
     pub fn bool(inout self, value: bool, at: tree.Node) -> u32 {
-        self.add(Op.Bool, if value { 1 } else { 0 }, 0, types.BOOL, at)
+        self.add(Op.Bool, if value { 1 } else { 0 }, 0, check_types.BOOL, at)
     }
 
     fn number(inout self, inout h: Heads, value: u64, at: tree.Node) -> u32 {
-        let id = h.pool.int(types.U64, value.to_u128())
-        self.add(Op.Value, id, 0, types.U64, at)
+        let id = h.pool.int(check_types.U64, value.to_u128())
+        self.add(Op.Value, id, 0, check_types.U64, at)
     }
 
     // `if l != r { return l < r }` is a statement, and so is `if condition { return value }`.
     fn return_if(inout self, condition: u32, value: u32, at: tree.Node) {
         let base = self.waiting.len()
-        self.waiting.push(self.add(Op.Return, value, 0, types.BOOL, at))
-        let block = self.end_block(base, NONE, types.UNIT, at)
+        self.waiting.push(self.add(Op.Return, value, 0, check_types.BOOL, at))
+        let block = self.end_block(base, NONE, check_types.UNIT, at)
         let start = self.push_extra(block)
         self.body.extra.push(NONE)
-        self.waiting.push(self.add(Op.If, condition, start, types.UNIT, at))
+        self.waiting.push(self.add(Op.If, condition, start, check_types.UNIT, at))
     }
 
     // A `match` on a parameter, with the patterns and values that wait from `base` on.
@@ -414,7 +414,7 @@ impl Checker {
         let start = self.push_extra(list)
         self.body.extra.push(1)
         self.body.extra.push(value)
-        self.add(Op.CallBuiltin, names.VARIANT_OF, start, types.I32, at)
+        self.add(Op.CallBuiltin, names.VARIANT_OF, start, check_types.I32, at)
     }
 
     // `eq` compares the variants first, as a jump by the variant costs more than most compares, which find two different ones. It is
@@ -427,11 +427,11 @@ impl Checker {
         if with_fields == 0 {
             if count < 2 { return Ok(self.bool(true, at)) }
             let (l, r) = (self.variant_of(&h, ty, 0, at), self.variant_of(&h, ty, 1, at))
-            return Ok(self.add(Op.EqualTo, l, r, types.BOOL, at))
+            return Ok(self.add(Op.EqualTo, l, r, check_types.BOOL, at))
         }
         if count > 1 {
             let (l, r) = (self.variant_of(&h, ty, 0, at), self.variant_of(&h, ty, 1, at))
-            let differs = self.add(Op.NotEqual, l, r, types.BOOL, at)
+            let differs = self.add(Op.NotEqual, l, r, check_types.BOOL, at)
             let no = self.bool(false, at)
             self.return_if(differs, no, at)
         }
@@ -448,15 +448,15 @@ impl Checker {
                 self.waiting.push(self.bool(names_empty, at))
             }
             self.other_arm(ty, !names_empty, at)
-            kinds = self.end_match(value, base, types.BOOL, at)
+            kinds = self.end_match(value, base, check_types.BOOL, at)
         }
         let eq = h.method_of(h.decls.std_item(names.EQ), names.EQ_METHOD)
         let callee = same_fields_item(&h, eq, ty)
         let base = self.waiting.len()
         for local in 0..2u32 { self.waiting.push(self.whole(ty, local, at)) }
         let start = self.end_list(base)
-        let same = self.add(Op.Call, callee, start, types.BOOL, at)
-        Ok(if kinds == NONE { same } else { self.add(Op.Or, kinds, same, types.BOOL, at) })
+        let same = self.add(Op.Call, callee, start, check_types.BOOL, at)
+        Ok(if kinds == NONE { same } else { self.add(Op.Or, kinds, same, check_types.BOOL, at) })
     }
 
     // Whether the fields of two values of the same variant are equal.
@@ -486,11 +486,11 @@ impl Checker {
             }
             self.waiting.push(all)
             if count > 1 { self.other_arm(ty, false, at) }
-            let made = self.end_match(other, inner, types.BOOL, at)
+            let made = self.end_match(other, inner, check_types.BOOL, at)
             self.waiting.push(made)
         }
         if skips { self.other_arm(ty, true, at) }
-        Ok(self.end_match(value, base, types.BOOL, at))
+        Ok(self.end_match(value, base, check_types.BOOL, at))
     }
 
     // A local as a value.
@@ -501,13 +501,13 @@ impl Checker {
     fn enum_less(inout self, inout h: Heads, s: Sources, id: u32, ty: u32, at: tree.Node) -> Result[u32, Fail] {
         for local in 0..2u32 {
             let value = self.variant_of(&h, ty, local, at)
-            let kept = self.add_local(names.NO_NAME, types.I32, 0)
-            self.waiting.push(self.add(Op.Let, kept, value, types.UNIT, at))
+            let kept = self.add_local(names.NO_NAME, check_types.I32, 0)
+            self.waiting.push(self.add(Op.Let, kept, value, check_types.UNIT, at))
         }
         let (l, r) = (self.bound(2, at), self.bound(3, at))
-        let differs = self.add(Op.NotEqual, l, r, types.BOOL, at)
+        let differs = self.add(Op.NotEqual, l, r, check_types.BOOL, at)
         let (l, r) = (self.bound(2, at), self.bound(3, at))
-        let less = self.add(Op.Less, l, r, types.BOOL, at)
+        let less = self.add(Op.Less, l, r, check_types.BOOL, at)
         self.return_if(differs, less, at)
         let row = h.pool.item(ty).row()
         let count = h.member_count(s, row)
@@ -534,13 +534,13 @@ impl Checker {
                 self.return_if(differs, less, at)
             }
             let no = self.bool(false, at)
-            let made = self.end_block(block, no, types.BOOL, at)
+            let made = self.end_block(block, no, check_types.BOOL, at)
             self.waiting.push(made)
             if count > 1 { self.other_arm(ty, false, at) }
-            let arm = self.end_match(other, inner, types.BOOL, at)
+            let arm = self.end_match(other, inner, check_types.BOOL, at)
             self.waiting.push(arm)
         }
-        Ok(self.end_match(value, base, types.BOOL, at))
+        Ok(self.end_match(value, base, check_types.BOOL, at))
     }
 
     // A `match` with an arm for each variant that hashes, shows or copies its fields.
@@ -568,8 +568,8 @@ impl Checker {
             if lang == names.HASH {
                 let (from, number) = (self.number(&h, HASH, at), self.number(&h, i.to_u64(), at))
                 let start = self.combined(&h, from, number, at)?
-                let sum = self.add_local(names.NO_NAME, types.U64, hir.IS_VAR)
-                self.waiting.push(self.add(Op.Let, sum, start, types.UNIT, at))
+                let sum = self.add_local(names.NO_NAME, check_types.U64, hir.IS_VAR)
+                self.waiting.push(self.add(Op.Let, sum, start, check_types.UNIT, at))
                 for k in 0..of.count {
                     let part = self.bound(first + k, at)
                     self.add_hash(&h, s, id, sum, part, at)?
@@ -595,8 +595,8 @@ impl Checker {
 
     fn fields_hash(inout self, inout h: Heads, s: Sources, id: u32, ty: u32, at: tree.Node) -> Result[u32, Fail] {
         let start = self.number(&h, HASH, at)
-        let sum = self.add_local(names.NO_NAME, types.U64, hir.IS_VAR)
-        self.waiting.push(self.add(Op.Let, sum, start, types.UNIT, at))
+        let sum = self.add_local(names.NO_NAME, check_types.U64, hir.IS_VAR)
+        self.waiting.push(self.add(Op.Let, sum, start, check_types.UNIT, at))
         for i in 0..h.fields_of_any(s, ty)? {
             let part = self.part(&h, s, ty, 0, i, at)?
             self.add_hash(&h, s, id, sum, part, at)?
@@ -610,7 +610,7 @@ impl Checker {
         let before = self.bound(sum, at)
         let hash = self.method_call(&h, s, id, names.HASH, names.HASH_METHOD, [part][..], at)?
         let value = self.combined(&h, before, hash, at)?
-        self.waiting.push(self.add(Op.Assign, target, value, types.UNIT, at))
+        self.waiting.push(self.add(Op.Assign, target, value, check_types.UNIT, at))
         Ok(())
     }
 
@@ -623,7 +623,7 @@ impl Checker {
         self.waiting.push(a)
         self.waiting.push(b)
         let start = self.end_list(base)
-        Ok(self.add(Op.Call, callee, start, types.U64, at))
+        Ok(self.add(Op.Call, callee, start, check_types.U64, at))
     }
 
     // The method of a trait of std for the first of `args`. A type without the trait is an error, as if the method was called.
@@ -682,10 +682,10 @@ impl Checker {
         let ty = self.ty(buf)
         self.waiting.push(self.add(Op.Inout, buf, 0, ty, at))
         let value = h.pool.str_value(text)
-        self.waiting.push(self.add(Op.Value, value, 0, types.STR, at))
+        self.waiting.push(self.add(Op.Value, value, 0, check_types.STR, at))
         let start = self.end_list(base)
         let callee = method_item(&h, Method(row: row, of: NO_ROW, imp: h.decls.rows[checked row].owner, own: NONE), ty, names.PUSH_STR)
-        self.waiting.push(self.add(Op.Call, callee, start, types.UNIT, at))
+        self.waiting.push(self.add(Op.Call, callee, start, check_types.UNIT, at))
         Ok(())
     }
 

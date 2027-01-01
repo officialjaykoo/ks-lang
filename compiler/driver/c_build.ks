@@ -6,8 +6,8 @@
 use base.names
 use base.sha256
 use check.decls.STD
-use check.types
-use check.types.Kind
+use check.check_types
+use check.check_types.Kind
 use code.llvm
 use code.target.SystemKind
 use code.whole.Whole
@@ -325,20 +325,20 @@ fn parse_abi_into(text: Str, source: Str, inout db: CAbiDb) {
 
 // Describes a KS type in a human-readable way for ABI mismatch diagnostics.
 fn ks_type_desc(w: Whole, ty: u32) -> String {
-    if ty == types.UNIT { return "()".to_string() }
-    if ty == types.BOOL { return "bool".to_string() }
-    if ty == types.I8 { return "i8".to_string() }
-    if ty == types.I16 { return "i16".to_string() }
-    if ty == types.I32 { return "i32".to_string() }
-    if ty == types.I64 { return "i64".to_string() }
-    if ty == types.ISIZE { return "isize".to_string() }
-    if ty == types.U8 { return "u8".to_string() }
-    if ty == types.U16 { return "u16".to_string() }
-    if ty == types.U32 { return "u32".to_string() }
-    if ty == types.U64 { return "u64".to_string() }
-    if ty == types.USIZE { return "usize".to_string() }
-    if ty == types.F32 { return "f32".to_string() }
-    if ty == types.F64 { return "f64".to_string() }
+    if ty == check_types.UNIT { return "()".to_string() }
+    if ty == check_types.BOOL { return "bool".to_string() }
+    if ty == check_types.I8 { return "i8".to_string() }
+    if ty == check_types.I16 { return "i16".to_string() }
+    if ty == check_types.I32 { return "i32".to_string() }
+    if ty == check_types.I64 { return "i64".to_string() }
+    if ty == check_types.ISIZE { return "isize".to_string() }
+    if ty == check_types.U8 { return "u8".to_string() }
+    if ty == check_types.U16 { return "u16".to_string() }
+    if ty == check_types.U32 { return "u32".to_string() }
+    if ty == check_types.U64 { return "u64".to_string() }
+    if ty == check_types.USIZE { return "usize".to_string() }
+    if ty == check_types.F32 { return "f32".to_string() }
+    if ty == check_types.F64 { return "f64".to_string() }
     let item = w.item(ty)
     if item.kind == Kind.Ptr { return f"*{ks_type_desc(w, item.a)}".to_string() }
     if item.kind == Kind.CFnType { return "extern \"C\" fn(..)".to_string() }
@@ -375,18 +375,18 @@ fn c_type_tag(c_ty: Str) -> Str {
 }
 
 fn ks_type_tag(w: Whole, ty: u32) -> String {
-    if ty == types.UNIT { return "void".to_string() }
-    if ty == types.BOOL { return "bool".to_string() }
-    if ty == types.I8 { return "i8".to_string() }
-    if ty == types.I16 { return "i16".to_string() }
-    if ty == types.I32 { return "i32".to_string() }
-    if ty == types.I64 || ty == types.ISIZE { return "i64".to_string() }
-    if ty == types.U8 { return "u8".to_string() }
-    if ty == types.U16 { return "u16".to_string() }
-    if ty == types.U32 { return "u32".to_string() }
-    if ty == types.U64 || ty == types.USIZE { return "u64".to_string() }
-    if ty == types.F32 { return "f32".to_string() }
-    if ty == types.F64 { return "f64".to_string() }
+    if ty == check_types.UNIT { return "void".to_string() }
+    if ty == check_types.BOOL { return "bool".to_string() }
+    if ty == check_types.I8 { return "i8".to_string() }
+    if ty == check_types.I16 { return "i16".to_string() }
+    if ty == check_types.I32 { return "i32".to_string() }
+    if ty == check_types.I64 || ty == check_types.ISIZE { return "i64".to_string() }
+    if ty == check_types.U8 { return "u8".to_string() }
+    if ty == check_types.U16 { return "u16".to_string() }
+    if ty == check_types.U32 { return "u32".to_string() }
+    if ty == check_types.U64 || ty == check_types.USIZE { return "u64".to_string() }
+    if ty == check_types.F32 { return "f32".to_string() }
+    if ty == check_types.F64 { return "f64".to_string() }
     let item = w.item(ty)
     if item.kind == Kind.Ptr || item.kind == Kind.CFnType || w.p.checked_program.heads.is_c_option_ptr(ty) { return "ptr".to_string() }
     if item.kind == Kind.Declared {

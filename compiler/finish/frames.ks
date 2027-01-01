@@ -11,19 +11,19 @@
 
 use base.names
 use check.raw.Effect
-use check.types.Kind
-use mir.form
-use mir.form.Ins
-use mir.form.Lists
-use mir.form.Op
-use mir.form.Step
-use mir.form.Unit
+use check.check_types.Kind
+use mir.mir_types
+use mir.mir_types.Ins
+use mir.mir_types.Lists
+use mir.mir_types.Op
+use mir.mir_types.Step
+use mir.mir_types.Unit
 use mir.known
-use mir.program.Program
+use mir.lower_program.Program
 use mir.summaries
 use mir.summaries.Summaries
 use parse.tree.NONE
-use prove.places
+use prove.prove_places
 
 @derive(Copy)
 pub type Point {
@@ -109,8 +109,8 @@ impl Frames {
         self.now.clear()
         for _ in 0..self.words { self.now.push(0) }
         let end = m.instruction(u, m.block(u, block).end - 1)
-        for k in 0..form.target_count(m.extra_of(u), end) {
-            let to = form.target(m.extra_of(u), end, k).to_usize() * self.words
+        for k in 0..mir_types.target_count(m.extra_of(u), end) {
+            let to = mir_types.target(m.extra_of(u), end, k).to_usize() * self.words
             for w in 0..self.words { self.now.set(checked w, self.now[checked w] | self.starts[checked to + w]) }
         }
     }
@@ -139,7 +139,7 @@ impl Frames {
         var at = of.path
         while m.path(u, at).step != Step.Start {
             let step = m.path(u, at)
-            if form.is_index(step.step) { self.set(step.number, true) }
+            if mir_types.is_index(step.step) { self.set(step.number, true) }
             at = step.before
         }
     }
@@ -151,13 +151,13 @@ impl Frames {
 
     // From what is read behind the instruction to what is read in front of it.
     fn before(inout self, p: Program, m: Lists, u: Unit, ins: Ins) {
-        if ins.op == Op.Return { return self.set(form.RESULT, true) }
+        if ins.op == Op.Return { return self.set(mir_types.RESULT, true) }
         if ins.op == Op.Lend { self.set(ins.a, false) }
-        let to = places.result(ins)
+        let to = prove_places.result(ins)
         if to != NONE { self.written(p, m, u, to) }
         var all = List[u32].new()
         swap(&all, &self.places)
-        places.of(m, u, ins, &all)
+        prove_places.of(m, u, ins, &all)
         // The place of the result comes last. It is not read, but what it goes through is.
         let count = if to == NONE { all.len() } else { all.len() - 1 }
         for place in all[checked ..count] { self.read(m, u, place) }
@@ -173,13 +173,13 @@ impl Frames {
             match ins.op {
                 Op.Lend => self.pin(p, m, u, ins.b),
                 Op.Address => self.pin(p, m, u, ins.b),
-                Op.Slice => { if form.kind_of(ins.b) != form.CONST && p.kind(m.ty(u, m.place(u, form.number_of(ins.b)).ty)) != Kind.Slice && p.kind(m.ty(u, m.place(u, form.number_of(ins.b)).ty)) != Kind.SliceMut { self.pin(p, m, u, form.number_of(ins.b)) } }
+                Op.Slice => { if mir_types.kind_of(ins.b) != mir_types.CONST && p.kind(m.ty(u, m.place(u, mir_types.number_of(ins.b)).ty)) != Kind.Slice && p.kind(m.ty(u, m.place(u, mir_types.number_of(ins.b)).ty)) != Kind.SliceMut { self.pin(p, m, u, mir_types.number_of(ins.b)) } }
                 Op.Call => self.pin_all(p, m, u, ins.c + 1, false),
                 // A pointer to a number leaves these.
                 Op.CallBuiltin => self.pin_all(p, m, u, ins.c + 3, ins.b == names.PTR_OF || ins.b == names.SYNC_ADDR_OF),
                 Op.CallBoxed => self.pin_all(p, m, u, ins.c + 1, false),
-                Op.Inside => { if form.kind_of(ins.b) == form.INOUT { self.pin(p, m, u, form.number_of(ins.b)) } }
-                Op.Spawn => { if ins.b != NONE && form.kind_of(ins.b) == form.INOUT { self.pin(p, m, u, form.number_of(ins.b)) } }
+                Op.Inside => { if mir_types.kind_of(ins.b) == mir_types.INOUT { self.pin(p, m, u, mir_types.number_of(ins.b)) } }
+                Op.Spawn => { if ins.b != NONE && mir_types.kind_of(ins.b) == mir_types.INOUT { self.pin(p, m, u, mir_types.number_of(ins.b)) } }
                 _ => {}
             }
         }
@@ -188,9 +188,9 @@ impl Frames {
     // A view that the call gives may point into an argument.
     fn pin_all(inout self, p: Program, m: Lists, u: Unit, list: u32, keeps_numbers: bool) {
         for value in m.list(u, list) {
-            if form.kind_of(value) == form.CONST { continue }
-            let place = form.number_of(value)
-            if form.kind_of(value) == form.INOUT || keeps_numbers || p.has(m.ty(u, m.place(u, place).ty), known.IS_AGGREGATE) { self.pin(p, m, u, place) }
+            if mir_types.kind_of(value) == mir_types.CONST { continue }
+            let place = mir_types.number_of(value)
+            if mir_types.kind_of(value) == mir_types.INOUT || keeps_numbers || p.has(m.ty(u, m.place(u, place).ty), known.IS_AGGREGATE) { self.pin(p, m, u, place) }
         }
     }
 
@@ -209,5 +209,5 @@ impl Frames {
 // Whether what is in the frame is a pointer to the value.
 fn is_pointer(p: Program, m: Lists, u: Unit, local: u32) -> bool {
     let of = m.local(u, local)
-    of.flags & form.IS_LENT != 0 || (of.flags & form.IS_PARAM != 0 && (of.flags & form.IS_INOUT != 0 || p.has(m.ty(u, of.ty), known.IS_AGGREGATE)))
+    of.flags & mir_types.IS_LENT != 0 || (of.flags & mir_types.IS_PARAM != 0 && (of.flags & mir_types.IS_INOUT != 0 || p.has(m.ty(u, of.ty), known.IS_AGGREGATE)))
 }

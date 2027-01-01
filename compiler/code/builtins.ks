@@ -4,28 +4,28 @@ use base.names
 use check.decls
 use check.hir
 use check.raw
-use check.types
-use check.types.Kind
-use code.calls.without_comma
+use check.check_types
+use check.check_types.Kind
+use code.emit_calls.without_comma
 use code.layouts
 use code.stops
 use code.target
-use code.text
-use code.text.I1
-use code.text.I128
-use code.text.I32
-use code.text.I64
-use code.text.I8
-use code.text.PTR
-use code.text.Value
-use code.text.ValueKind
-use code.text.VIEW
-use code.text.Word
+use code.emit_llvm_text
+use code.emit_llvm_text.I1
+use code.emit_llvm_text.I128
+use code.emit_llvm_text.I32
+use code.emit_llvm_text.I64
+use code.emit_llvm_text.I8
+use code.emit_llvm_text.PTR
+use code.emit_llvm_text.Value
+use code.emit_llvm_text.ValueKind
+use code.emit_llvm_text.VIEW
+use code.emit_llvm_text.Word
 use code.whole.Whole
 use code.writer
 use code.writer.Writer
-use mir.form
-use mir.form.Ins
+use mir.mir_types
+use mir.mir_types.Ins
 use mir.known
 use parse.tree.NodeKind
 use parse.tree.NONE
@@ -92,17 +92,17 @@ impl Writer {
     fn bytes(inout self, w: Whole, count: Value, size: u32) -> Value {
         if size > 0 {
             let most = 0x7FFF_FFFF_FFFF_FFFFu64 / checked size.to_u64()
-            let fits = self.two("icmp ule", I64, count, text.from_bits(most.to_u128(), 64))
-            self.check(w, fits, "an allocation of %llu elements with %llu bytes each is too large", [count, text.count(size)][..])
+            let fits = self.two("icmp ule", I64, count, emit_llvm_text.from_bits(most.to_u128(), 64))
+            self.check(w, fits, "an allocation of %llu elements with %llu bytes each is too large", [count, emit_llvm_text.count(size)][..])
         }
-        self.two("mul", I64, count, text.count(size))
+        self.two("mul", I64, count, emit_llvm_text.count(size))
     }
 
     // The alignment of memory for so many bytes.
     fn align_for(inout self, bytes: Value, align: u32) -> Value {
-        if align >= 64 { return text.count(align) }
-        let is_large = self.two("icmp uge", I64, bytes, text.int(LARGE))
-        self.choose_value(is_large, I64, text.int(64), text.count(align))
+        if align >= 64 { return emit_llvm_text.count(align) }
+        let is_large = self.two("icmp uge", I64, bytes, emit_llvm_text.int(LARGE))
+        self.choose_value(is_large, I64, emit_llvm_text.int(64), emit_llvm_text.count(align))
     }
 
     fn allocate(inout self, w: Whole, name: u32, ty: u32, count: Value) -> Value {
@@ -113,30 +113,30 @@ impl Writer {
 
     fn reallocate(inout self, w: Whole, ty: u32, at: Value, old: Value, new: Value) -> Value {
         let size = w.layouts.size(ty)
-        let before = self.two("mul", I64, old, text.count(size))
+        let before = self.two("mul", I64, old, emit_llvm_text.count(size))
         let bytes = self.bytes(w, new, size)
         self.call_own(w, names.MEMORY_REALLOC, f"ptr {at}, i64 {before}, i64 {bytes}, i64 {heap_align(w, ty)}".to_string().as_str())
     }
 
     fn free(inout self, w: Whole, ty: u32, at: Value, count: Value) {
-        let bytes = self.two("mul", I64, count, text.count(w.layouts.size(ty)))
+        let bytes = self.two("mul", I64, count, emit_llvm_text.count(w.layouts.size(ty)))
         let align = self.align_for(bytes, heap_align(w, ty))
         let _ = self.call_own(w, names.MEMORY_DEALLOC, f"ptr {at}, i64 {bytes}, i64 {align}".to_string().as_str())
     }
 
     fn move_elements(inout self, w: Whole, ty: u32, name: Str, from: Value, to: Value, count: Value) {
-        let bytes = self.two("mul", I64, count, text.count(w.layouts.size(ty)))
+        let bytes = self.two("mul", I64, count, emit_llvm_text.count(w.layouts.size(ty)))
         self.body.write_format(f"  call void @llvm.{name}.p0.p0.i64(ptr {to}, ptr {from}, i64 {bytes}, i1 false)\n")
     }
 
     // Reads a value into the target of the call.
     fn read_to(inout self, w: Whole, ins: Ins, ty: u32, from: Value, align: u32) -> Value {
-        if ty == types.UNIT || ins.a == NONE { return text.POISON }
+        if ty == check_types.UNIT || ins.a == NONE { return emit_llvm_text.POISON }
         let word = self.text.word(w, ty)
         if !self.moves_in_memory(w, ty) { return self.load(word, from, align) }
         let to = self.address(w, ins.a)
         self.body.write_format(f"  call void @llvm.memcpy.p0.p0.i64(ptr {to}, ptr {from}, i64 {w.layouts.size(ty)}, i1 false)\n")
-        text.POISON
+        emit_llvm_text.POISON
     }
 
     fn builtin(inout self, w: Whole, ins: Ins, name: Str, ty: u32, first: u32) -> Value {
@@ -149,12 +149,12 @@ impl Writer {
             self.body.write_format(f"  {made} = call {writer.fast(self.is_relaxed)}double @llvm.sqrt.f64(double {value})\n")
             made
         } else if name == "ptr_of" {
-            self.address(w, form.number_of(self.number(w, first)))
+            self.address(w, mir_types.number_of(self.number(w, first)))
         } else if name == "__mem_size_of" {
             // Memory by the numbers of addresses.
-            text.count(w.layouts.size(ty))
+            emit_llvm_text.count(w.layouts.size(ty))
         } else if name == "__mem_align_of" {
-            text.count(w.layouts.align(ty))
+            emit_llvm_text.count(w.layouts.align(ty))
         } else if name == "__mem_alloc" {
             let count = self.argument(w, first, 0)
             let at = self.allocate(w, names.MEMORY_ALLOC, ty, count)
@@ -168,7 +168,7 @@ impl Writer {
             let at = self.pointer(w, first, 0)
             let count = self.argument(w, first, 1)
             self.free(w, ty, at, count)
-            text.POISON
+            emit_llvm_text.POISON
         } else if name == "__mem_read" {
             let at = self.pointer(w, first, 0)
             let number = self.argument(w, first, 1)
@@ -179,29 +179,29 @@ impl Writer {
             let number = self.argument(w, first, 1)
             let place = self.nth(w, ty, at, number, false)
             self.store_operand(w, place, self.number(w, first + 2))
-            text.POISON
+            emit_llvm_text.POISON
         } else if name == "__mem_drop_in_place" {
             let at = self.pointer(w, first, 0)
             let number = self.argument(w, first, 1)
             let place = self.nth(w, ty, at, number, false)
             self.drop_at(w, ty, place)
-            text.POISON
+            emit_llvm_text.POISON
         } else if name == "__mem_copy_nonoverlapping" {
             let (from, to) = (self.pointer(w, first, 0), self.pointer(w, first, 1))
             let count = self.argument(w, first, 2)
             self.move_elements(w, ty, "memcpy", from, to, count)
-            text.POISON
+            emit_llvm_text.POISON
         } else if name == "__mem_copy" {
             let (from, to) = (self.pointer(w, first, 0), self.pointer(w, first, 1))
             let count = self.argument(w, first, 2)
             self.move_elements(w, ty, "memmove", from, to, count)
-            text.POISON
+            emit_llvm_text.POISON
         } else if name == "__mem_zero" {
             let at = self.pointer(w, first, 0)
             let count = self.argument(w, first, 1)
-            let bytes = self.two("mul", I64, count, text.count(w.layouts.size(ty)))
+            let bytes = self.two("mul", I64, count, emit_llvm_text.count(w.layouts.size(ty)))
             self.body.write_format(f"  call void @llvm.memset.p0.i64(ptr {at}, i8 0, i64 {bytes}, i1 false)\n")
-            text.POISON
+            emit_llvm_text.POISON
         } else if name == "__mem_alloc_raw" {
             let count = self.argument(w, first, 0)
             let bytes = self.bytes(w, count, 1)
@@ -211,7 +211,7 @@ impl Writer {
             let at = self.argument(w, first, 0)
             let (bytes, align) = (self.argument(w, first, 1), self.argument(w, first, 2))
             let _ = self.call_own(w, names.MEMORY_DEALLOC, f"ptr {at}, i64 {bytes}, i64 {align}".to_string().as_str())
-            text.POISON
+            emit_llvm_text.POISON
         } else if name == "__mem_read_u64_unaligned" {
             let (start, offset) = (self.argument(w, first, 0), self.argument(w, first, 1))
             let sum = self.two("add", I64, start, offset)
@@ -232,7 +232,7 @@ impl Writer {
             let at = self.argument(w, first, 0)
             let count = self.argument(w, first, 1)
             self.free(w, ty, at, count)
-            text.POISON
+            emit_llvm_text.POISON
         } else if name == "__ptr_read_at" {
             let at = self.argument(w, first, 0)
             let number = self.argument(w, first, 1)
@@ -248,23 +248,23 @@ impl Writer {
             let number = self.argument(w, first, 1)
             let place = self.nth(w, ty, at, number, true)
             self.store_operand(w, place, self.number(w, first + 2))
-            text.POISON
+            emit_llvm_text.POISON
         } else if name == "__ptr_drop_in_place" {
             let at = self.argument(w, first, 0)
             let number = self.argument(w, first, 1)
             let place = self.nth(w, ty, at, number, true)
             self.drop_at(w, ty, place)
-            text.POISON
+            emit_llvm_text.POISON
         } else if name == "__ptr_copy_nonoverlapping" {
             let (from, to) = (self.argument(w, first, 0), self.argument(w, first, 1))
             let count = self.argument(w, first, 2)
             self.move_elements(w, ty, "memcpy", from, to, count)
-            text.POISON
+            emit_llvm_text.POISON
         } else if name == "__ptr_copy" {
             let (from, to) = (self.argument(w, first, 0), self.argument(w, first, 1))
             let count = self.argument(w, first, 2)
             self.move_elements(w, ty, "memmove", from, to, count)
-            text.POISON
+            emit_llvm_text.POISON
         } else if name == "__ptr_offset_usize" {
             let at = self.argument(w, first, 0)
             let number = self.argument(w, first, 1)
@@ -276,9 +276,9 @@ impl Writer {
             let place = self.nth(w, ty, at, number, false)
             self.text.declare("declare void @llvm.prefetch.p0(ptr, i32, i32, i32)")
             self.body.write_format(f"  call void @llvm.prefetch.p0(ptr {place}, i32 0, i32 3, i32 1)\n")
-            text.POISON
+            emit_llvm_text.POISON
         } else if name == "null" {
-            text.NULL
+            emit_llvm_text.NULL
         } else if name == "from_addr" {
             self.pointer(w, first, 0)
         } else if name == "addr" {
@@ -286,7 +286,7 @@ impl Writer {
             self.address_number(at)
         } else if name == "is_null" {
             let at = self.argument(w, first, 0)
-            self.two("icmp eq", PTR, at, text.NULL)
+            self.two("icmp eq", PTR, at, emit_llvm_text.NULL)
         } else if name == "cast" {
             self.argument(w, first, 0)
         } else if name == "read" {
@@ -295,7 +295,7 @@ impl Writer {
         } else if name == "write" {
             let at = self.argument(w, first, 0)
             self.store_operand(w, at, self.number(w, first + 1))
-            text.POISON
+            emit_llvm_text.POISON
         } else if name == "offset" {
             let at = self.argument(w, first, 0)
             let number = self.argument(w, first, 1)
@@ -351,19 +351,19 @@ impl Writer {
             let (left, right) = (self.convert("zext", I64, a, I128), self.convert("zext", I64, b, I128))
             let all = self.two("mul", I128, left, right)
             let low = self.convert("trunc", I128, all, I64)
-            let above = self.two("lshr", I128, all, text.int(64))
+            let above = self.two("lshr", I128, all, emit_llvm_text.int(64))
             let high = self.convert("trunc", I128, above, I64)
             self.two("xor", I64, low, high)
         } else if name == "__ty_is_copy" {
-            text.flag(!w.p.has(ty, known.DROPS))
+            emit_llvm_text.flag(!w.p.has(ty, known.DROPS))
         } else if name == "__copies_bits" {
-            text.flag(w.copies_bits(ty))
+            emit_llvm_text.flag(w.copies_bits(ty))
         } else if name == "__ty_is_interior" {
-            text.flag(w.has_cell(ty))
+            emit_llvm_text.flag(w.has_cell(ty))
         } else if name == "__is_zero_bits" {
-            if !w.is_plain(ty) { return text.flag(false) }
+            if !w.is_plain(ty) { return emit_llvm_text.flag(false) }
             let operand = self.number(w, first)
-            if ty == types.UNIT { return text.flag(true) }
+            if ty == check_types.UNIT { return emit_llvm_text.flag(true) }
             let at = if w.p.has(ty, known.IS_AGGREGATE) { self.memory_with(w, operand) } else {
                 let made = self.memory(w, ty)
                 self.store_operand(w, made, operand)
@@ -371,9 +371,9 @@ impl Writer {
             }
             self.is_zero(w, ty, at)
         } else if name == "__ty_sort_kind" {
-            text.count(raw.sort_kind(ty))
+            emit_llvm_text.count(raw.sort_kind(ty))
         } else if name == "__sort_dispatch_enabled" {
-            text.flag(!w.options.sorts_plainly)
+            emit_llvm_text.flag(!w.options.sorts_plainly)
         } else if name == "__sort_key_encode" {
             self.sort_key(w, ty, first)
         } else if name == "__simd_match_u8x16" {
@@ -388,9 +388,9 @@ impl Writer {
             let same = self.two("icmp eq", lanes, all, each)
             let bits = self.register()
             self.body.write_format(f"  {bits} = bitcast <16 x i1> {same} to i16\n")
-            self.convert("zext", text.I16, bits, I32)
+            self.convert("zext", emit_llvm_text.I16, bits, I32)
         } else if name == "__simd_has_avx2" {
-            text.flag(self.can(w).has_avx2)
+            emit_llvm_text.flag(self.can(w).has_avx2)
         } else if name == "__count_alloc" {
             self.count(w, "__ks_alloc_calls")
         } else if name == "__count_dealloc" {
@@ -400,19 +400,19 @@ impl Writer {
         } else if name == "__dealloc_count" {
             self.counted(w, "__ks_dealloc_calls")
         } else if name == "__hash_seed" {
-            self.load(I64, text.value(ValueKind.HashSeed, 0), 8)
+            self.load(I64, emit_llvm_text.value(ValueKind.HashSeed, 0), 8)
         } else if name == "__io_argc" {
-            let count = self.load(I32, text.value(ValueKind.ArgCount, 0), 4)
+            let count = self.load(I32, emit_llvm_text.value(ValueKind.ArgCount, 0), 4)
             self.convert("zext", I32, count, I64)
         } else if name == "__io_argv_at" {
             let number = self.argument(w, first, 0)
-            let all = self.load(PTR, text.value(ValueKind.Args, 0), 8)
+            let all = self.load(PTR, emit_llvm_text.value(ValueKind.Args, 0), 8)
             let place = self.element(PTR, all, number)
             let at = self.load(PTR, place, 8)
             let len = self.call(I64, "@strlen", f"ptr {at}".to_string().as_str())
             self.view(at, len)
         } else if name == "__io_stdin_buf" {
-            self.text.variable("__ks_stdin", text.STDIN)
+            self.text.variable("__ks_stdin", emit_llvm_text.STDIN)
             let made = self.register()
             self.body.write_format(f"  {made} = ptrtoint ptr @__ks_stdin to i64\n")
             made
@@ -425,20 +425,20 @@ impl Writer {
                 made
             } else { self.call(PTR, of.stdout, of.stdout_number) }
         } else if name == "__sync_addr_of" {
-            let at = self.address(w, form.number_of(self.number(w, first)))
+            let at = self.address(w, mir_types.number_of(self.number(w, first)))
             self.address_number(at)
         } else if name == "__thread_yield" {
             let _ = self.call(I32, w.options.system.platform().gives_way, "")
-            text.POISON
+            emit_llvm_text.POISON
         } else if name == "__spin_hint" {
             self.body.write_format(f"  {w.options.system.platform().cpu.pause}\n")
-            text.POISON
+            emit_llvm_text.POISON
         } else if name == "__thread_join" {
             let handle = self.argument(w, first, 0)
             self.body.write_format(f"  call void @__ks_thread_join(i64 {handle})\n")
-            text.POISON
+            emit_llvm_text.POISON
         } else if name == "__sched_state" {
-            self.text.variable("__ks_sched_state", text.SCHEDULER)
+            self.text.variable("__ks_sched_state", emit_llvm_text.SCHEDULER)
             let made = self.register()
             self.body.write_format(f"  {made} = ptrtoint ptr @__ks_sched_state to i64\n")
             made
@@ -456,7 +456,7 @@ impl Writer {
             self.call(I64, f"{function}".to_string().as_str(), without_comma(args))
         } else if name == "cold_path" {
             // They only say something to the compiler, or drop nothing.
-            text.POISON
+            emit_llvm_text.POISON
         } else if name == "__task_group_new" {
             self.new_group(w)
         } else if name == "__task_current" {
@@ -465,15 +465,15 @@ impl Writer {
             let (code, frame, task) = (self.pointer(w, first, 0), self.pointer(w, first, 1), self.pointer(w, first, 2))
             self.call(I1, f"{code}".to_string().as_str(), f"ptr {frame}, ptr {task}".to_string().as_str())
         } else if name == "__uses_cancel" {
-            text.POISON
+            emit_llvm_text.POISON
         } else if name == "__thread_blocks" {
-            text.POISON
+            emit_llvm_text.POISON
         } else if name == "__mem_forget" {
             let _ = self.argument(w, first, 0)
-            text.POISON
+            emit_llvm_text.POISON
         } else {
             self.leave_open(name)
-            text.POISON
+            emit_llvm_text.POISON
         }
     }
 
@@ -483,11 +483,11 @@ impl Writer {
             let before = self.register()
             self.body.write_format(f"  {before} = atomicrmw add ptr @{name}, i64 1 monotonic, align 8\n")
         }
-        text.POISON
+        emit_llvm_text.POISON
     }
 
     fn counted(inout self, w: Whole, name: Str) -> Value {
-        if !w.options.counts { return text.int(0) }
+        if !w.options.counts { return emit_llvm_text.int(0) }
         let made = self.register()
         self.body.write_format(f"  {made} = load atomic i64, ptr @{name} acquire, align 8\n")
         made
@@ -510,18 +510,18 @@ impl Writer {
                 bits.write_format(f"i{w.layouts.size(ty) * 8}")
                 let word = self.text.same(bits.as_str())
                 let all = self.load(word, at, w.layouts.align(ty))
-                return self.two("icmp eq", word, all, text.int(0))
+                return self.two("icmp eq", word, all, emit_llvm_text.int(0))
             }
-            let word = if ty == types.BOOL { I1 } else { text.int_word(w.layouts.size(ty)) }
+            let word = if ty == check_types.BOOL { I1 } else { emit_llvm_text.int_word(w.layouts.size(ty)) }
             let value = self.load(word, at, w.layouts.align(ty))
-            return self.two("icmp eq", word, value, text.int(0))
+            return self.two("icmp eq", word, value, emit_llvm_text.int(0))
         }
         let of = w.item(ty)
-        var all = text.flag(true)
+        var all = emit_llvm_text.flag(true)
         let count = if of.kind == Kind.Array { layouts.length_of(w.p, of.b) } else { w.p.known.fields(ty).len().wrapping_to_u32() }
         for i in 0..count {
             let its = if of.kind == Kind.Array { of.a } else { writer.field_of(w, ty, NONE, i) }
-            if its == types.UNIT { continue }
+            if its == check_types.UNIT { continue }
             let place = self.behind(at, if of.kind == Kind.Array { i * w.layouts.size(its) } else { w.layouts.offset(w.p, ty, i) })
             let one = self.is_zero(w, its, place)
             all = self.two("and", I1, all, one)
@@ -531,15 +531,15 @@ impl Writer {
 
     // A number of 64 bits with the same order.
     fn sort_key(inout self, w: Whole, ty: u32, first: u32) -> Value {
-        if ty > types.F64 || ty == types.CHAR || ty == types.UNIT || ty == types.I128 || ty == types.U128 { return text.int(0) }
+        if ty > check_types.F64 || ty == check_types.CHAR || ty == check_types.UNIT || ty == check_types.I128 || ty == check_types.U128 { return emit_llvm_text.int(0) }
         let value = self.argument(w, first, 0)
         let word = self.text.word(w, ty)
         let bits = w.layouts.size(ty) * 8
-        let top = text.from_bits(1u128 << (bits - 1).to_u128(), bits)
+        let top = emit_llvm_text.from_bits(1u128 << (bits - 1).to_u128(), bits)
         if writer.is_float(ty) {
-            let whole = text.int_word(bits / 8)
+            let whole = emit_llvm_text.int_word(bits / 8)
             let number = self.convert("bitcast", word, value, whole)
-            let sign = self.two("ashr", whole, number, text.count(bits - 1))
+            let sign = self.two("ashr", whole, number, emit_llvm_text.count(bits - 1))
             let flip = self.two("or", whole, sign, top)
             let made = self.two("xor", whole, number, flip)
             return if bits == 64 { made } else { self.convert("zext", whole, made, I64) }

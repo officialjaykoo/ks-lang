@@ -11,7 +11,7 @@ use base.ids.NO_ROW
 use base.ids.RowId
 use base.names
 use check.bounds
-use check.Checker
+use check.check_bodies.Checker
 use check.decls.STD
 use check.heads
 use check.heads.Heads
@@ -19,8 +19,8 @@ use check.heads.Place
 use check.heads.Sources
 use check.heads.State
 use check.instances
-use check.types
-use check.types.Kind
+use check.check_types
+use check.check_types.Kind
 use parse.tree
 use parse.tree.NodeKind
 use parse.tree.NONE
@@ -59,25 +59,25 @@ pub fn want_all(inout c: Checker, inout h: Heads, s: Sources) {
 // The types that are tried for a parameter: numbers and text, then all types of std and of the program, with `i64` as their arguments.
 fn candidates(inout h: Heads, s: Sources) -> List[u32] {
     var made = List[u32].new()
-    made.push(types.I64)
+    made.push(check_types.I64)
     // For an adapter or `fold`, whose functions have no bound.
-    let option = declared(&h, h.decls.std_item(names.OPTION), [types.I64][..])
-    for (result, count) in [(types.I64, 1), (types.BOOL, 1), (option, 1), (types.I64, 2)][..] {
+    let option = declared(&h, h.decls.std_item(names.OPTION), [check_types.I64][..])
+    for (result, count) in [(check_types.I64, 1), (check_types.BOOL, 1), (option, 1), (check_types.I64, 2)][..] {
         h.pool.start()
         h.pool.push(result)
-        for _ in 0..count { h.pool.push(types.I64) }
+        for _ in 0..count { h.pool.push(check_types.I64) }
         made.push(h.pool.end(Kind.BoxedFn, tree.SENDABLE_MARK | tree.SYNC_MARK))
     }
-    for ty in [types.U8, types.F64, types.STR, types.USIZE][..] { made.push(ty) }
+    for ty in [check_types.U8, check_types.F64, check_types.STR, check_types.USIZE][..] { made.push(ty) }
     made.push(declared(&h, h.decls.std_item(names.STRING), List[u32].new()[..]))
-    let list = declared(&h, h.decls.std_item(names.LIST), [types.I64][..])
+    let list = declared(&h, h.decls.std_item(names.LIST), [check_types.I64][..])
     made.push(list)
     h.pool.start()
-    h.pool.push(types.I64)
-    h.pool.push(types.I64)
+    h.pool.push(check_types.I64)
+    h.pool.push(check_types.I64)
     let pair = h.pool.end(Kind.Tuple, 0)
     var args = List[u32].new()
-    for ty in [types.I64, list, pair, types.I32, types.U64, types.USIZE, types.F64, types.F32, types.CHAR][..] { args.push(ty) }
+    for ty in [check_types.I64, list, pair, check_types.I32, check_types.U64, check_types.USIZE, check_types.F64, check_types.F32, check_types.CHAR][..] { args.push(ty) }
     for id in ids.rows(RowId(n: 0), h.decls.end()) {
         let row = h.decls.rows[checked id]
         if !heads.is_type(row.kind) || !heads.is_known(h.ask(s, id)) { continue }
@@ -88,7 +88,7 @@ fn candidates(inout h: Heads, s: Sources) -> List[u32] {
             h.pool.start()
             for i in 0..count {
                 let param = h.pool.param(id, i.wrapping_to_u32())
-                h.pool.push(if h.is_type_arg(s, param) { arg } else { h.pool.int(types.USIZE, 4u128) })
+                h.pool.push(if h.is_type_arg(s, param) { arg } else { h.pool.int(check_types.USIZE, 4u128) })
             }
             let ty = h.pool.end_row(Kind.Declared, id)
             let at = quiet(h, s, id)
@@ -127,8 +127,8 @@ fn arguments(inout c: Checker, inout h: Heads, s: Sources, id: RowId, own: u32, 
     for param in params[checked ..first_fn] {
         var fits = List[u32].new()
         if h.has_param(param) && !h.is_type_arg(s, param) {
-            let ty = h.type_of_values(s, h.pool.item(param)).unwrap_or(types.USIZE)
-            if ty == types.BOOL { fits.push(types.TRUE) } else { for value in [16u128, 32, 4, 1, 0, 8][..] { fits.push(h.pool.int(ty, value)) } }
+            let ty = h.type_of_values(s, h.pool.item(param)).unwrap_or(check_types.USIZE)
+            if ty == check_types.BOOL { fits.push(check_types.TRUE) } else { for value in [16u128, 32, 4, 1, 0, 8][..] { fits.push(h.pool.int(ty, value)) } }
         } else {
             for ty in types_of { if fits_alone(&h, s, param, ty) { fits.push(ty) } }
         }
@@ -195,7 +195,7 @@ fn is_right(inout c: Checker, inout h: Heads, s: Sources, item: u32, inout known
 // Whether the type has all traits that the parameter has to have.
 fn fits_alone(inout h: Heads, s: Sources, param: u32, ty: u32) -> bool {
     let item = h.pool.item(param)
-    if item.b == types.SELF && h.decls.rows[checked item.row()].kind == NodeKind.Trait { return bounds.implements(&h, s, item.row(), ty).unwrap_or(false) }
+    if item.b == check_types.SELF && h.decls.rows[checked item.row()].kind == NodeKind.Trait { return bounds.implements(&h, s, item.row(), ty).unwrap_or(false) }
     let at = h.spot(s, item.row())
     let id = h.generic(s.file(at.which), at, item.b)
     // One of `io: Io`.

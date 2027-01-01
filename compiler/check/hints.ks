@@ -7,17 +7,17 @@ use base.errors.Span
 use base.ids.NO_ROW
 use base.names
 use base.names.Names
-use check.Bodies
+use check.check_bodies.Bodies
 use check.decls.STD
-use check.exprs
+use check.check_exprs
 use check.heads.Heads
 use check.heads.Sources
 use check.hir
 use check.hir.Body
 use check.hir.Op
 use check.loan_calls
-use check.types
-use check.types.Kind
+use check.check_types
+use check.check_types.Kind
 use parse.files.File
 use parse.tree.INNER
 use parse.tree.PIECE
@@ -384,7 +384,7 @@ impl Finder {
                 let made = self.declared[checked node.a.to_usize()]
                 if made.first != NONE && made.first > start.first { is_late = true }
             }
-            let is_shown = !is_late && self.is_plain(h, body, f, place, all, start, whole, first, end) && body.node(end).ty == types.USIZE && !count.contains("\n") && count.byte_len() <= 60
+            let is_shown = !is_late && self.is_plain(h, body, f, place, all, start, whole, first, end) && body.node(end).ty == check_types.USIZE && !count.contains("\n") && count.byte_len() <= 60
             if !is_shown { count = "n".to_string() }
             let more = if is_shown { "" } else { ", where `n` is how often the loop runs, or 0" }
             let name = all.name(body.locals[checked local.to_usize()].name)
@@ -467,7 +467,7 @@ impl Finder {
     }
 
     fn holds_view(self, h: Heads, ty: u32) -> bool {
-        if ty == types.STR || loan_calls.holds_lent(h, ty) || h.pool.has_param(ty) { return true }
+        if ty == check_types.STR || loan_calls.holds_lent(h, ty) || h.pool.has_param(ty) { return true }
         let item = h.pool.item(ty)
         if item.kind == Kind.Slice || item.kind == Kind.SliceMut || item.kind == Kind.Closure || item.kind == Kind.FnType { return true }
         if item.kind != Kind.Tuple && item.kind != Kind.Declared { return false }
@@ -539,7 +539,7 @@ impl Finder {
             }
         }
         let written = text(f, place, all, body, from)
-        let way = if body.node(bare(body, from)).ty == types.STR { f"`{written}` is a `Str` already".to_string() } else { f"`{written}.as_str()`".to_string() }
+        let way = if body.node(bare(body, from)).ty == check_types.STR { f"`{written}` is a `Str` already".to_string() } else { f"`{written}.as_str()`".to_string() }
         self.say(f, place, all, call.at, "text-copy", "a copy of a text only to look at it", way.as_str(), "strings")
     }
 
@@ -582,7 +582,7 @@ impl Finder {
         if test.op != Op.Less { return }
         let first = body.number(closure.b) + body.number(closure.b + 2)
         let (a, b) = (body.node(bare(body, test.a)), body.node(bare(body, test.b)))
-        if a.op != Op.Local || b.op != Op.Local || !exprs.is_int(a.ty) || a.a != first || b.a != first + 1 { return }
+        if a.op != Op.Local || b.op != Op.Local || !check_exprs.is_int(a.ty) || a.a != first || b.a != first + 1 { return }
         let way = f"`{text(f, place, all, body, given[checked 0])}.sort()`".to_string()
         self.say(f, place, all, call.at, "sort-by-number", "`sort_by` compares two at a time, which numbers do not need", way.as_str(), "sorting")
     }

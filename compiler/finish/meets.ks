@@ -10,18 +10,18 @@
 // `n`, and in round `r` it is `r < hi - r` with that first `hi`. LLVM cannot count such a loop. So a compare with that number stands in front of each round. It never fails, LLVM takes from it how
 // often the loop runs at most, and it is gone once the loop is unrolled.
 
-use check.types
-use check.types.Kind
+use check.check_types
+use check.check_types.Kind
 use finish.draft.Draft
-use mir.form
-use mir.form.Lists
-use mir.form.Op
-use mir.form.Unit
-use mir.program.Program
+use mir.mir_types
+use mir.mir_types.Lists
+use mir.mir_types.Op
+use mir.mir_types.Unit
+use mir.lower_program.Program
 use parse.tree.NONE
 use prove.locals
 use prove.nests.block_of
-use prove.places
+use prove.prove_places
 use prove.prover.GoalKind
 use prove.prover.Prover
 
@@ -47,8 +47,8 @@ pub fn write(p: Program, m: Lists, u: Unit, inout prover: Prover, inout d: Draft
                 d.end(Op.Stop, NONE, NONE, NONE)
                 let block = d.new_block()
                 let low = d.whole_place(of.low)
-                let most = d.number(types.USIZE, of.rounds)
-                let holds = d.make(Op.Less, types.BOOL, low, most)
+                let most = d.number(check_types.USIZE, of.rounds)
+                let holds = d.make(Op.Less, check_types.BOOL, low, most)
                 d.end(Op.Switch, holds, first, stop)
                 d.set_way(of.header, 0, block)
             }
@@ -67,8 +67,8 @@ fn find(p: Program, m: Lists, u: Unit, inout prover: Prover, header: u32) -> Opt
     let test = m.instruction(u, of.end - 1)
     if test.op != Op.Switch || of.end - of.first < 2 { return None }
     let less = m.instruction(u, of.end - 2)
-    if less.op != Op.Less || places.whole(m, u, form.COPY | less.a) != places.whole(m, u, test.a) { return None }
-    let (low, high) = (places.whole(m, u, less.b), places.whole(m, u, less.c))
+    if less.op != Op.Less || prove_places.whole(m, u, mir_types.COPY | less.a) != prove_places.whole(m, u, test.a) { return None }
+    let (low, high) = (prove_places.whole(m, u, less.b), prove_places.whole(m, u, less.c))
     if low == NONE || high == NONE || low == high { return None }
     if !starts_at_zero(m, u, &prover, low, before) { return None }
     let down = step(m, u, &prover, high, Op.Sub, header)
@@ -81,7 +81,7 @@ fn find(p: Program, m: Lists, u: Unit, inout prover: Prover, header: u32) -> Opt
     var len = NONE.to_i128()
     for goal in prover.goals {
         if goal.kind != GoalKind.Index || !goal.is_proven || goal.ins >= down && block_of(m, u, goal.ins) == to_step { continue }
-        let (local, path) = places.with_index(m, u, goal.ins, goal.number)
+        let (local, path) = prove_places.with_index(m, u, goal.ins, goal.number)
         if m.path(u, path).number != high { continue }
         let at = block_of(m, u, goal.ins)
         if !prover.o.is_in(m, u, at, header) || !is_on_way(m, u, at, to_step, header) { continue }
@@ -95,19 +95,19 @@ fn find(p: Program, m: Lists, u: Unit, inout prover: Prover, header: u32) -> Opt
 // Where the only change of the local in the loop is, if that is one step and comes once in a round, or `NONE`. Nothing but whole values may
 // change it anywhere.
 fn step(m: Lists, u: Unit, inout prover: Prover, local: u32, op: Op, header: u32) -> u32 {
-    if prover.l.has(local, locals.IS_SHARED) || prover.l.types[checked local.to_usize()] != types.USIZE { return NONE }
+    if prover.l.has(local, locals.IS_SHARED) || prover.l.types[checked local.to_usize()] != check_types.USIZE { return NONE }
     // Its start and the step. The end of most loops is set once.
     if prover.l.writes[checked local.to_usize()] < 2 { return NONE }
     if prover.l.lent.iter().any(fn(of) => of.0 == local || m.place(u, of.1).local == local) { return NONE }
     var (at, count) = (NONE, if local <= u.params { 1u32 } else { 0u32 })
     for i in 0..u.ins.count {
         let ins = m.instruction(u, i)
-        let to = places.result(ins)
-        if to == NONE || places.whole(m, u, form.COPY | to) != local { continue }
+        let to = prove_places.result(ins)
+        if to == NONE || prove_places.whole(m, u, mir_types.COPY | to) != local { continue }
         count += 1
         let block = block_of(m, u, i)
         if !prover.o.is_in(m, u, block, header) { continue }
-        if at != NONE || m.block(u, block).in_loop != header || ins.op != op || places.whole(m, u, ins.b) != local || !prover.is_number(m, u, ins.c, 1) { return NONE }
+        if at != NONE || m.block(u, block).in_loop != header || ins.op != op || prove_places.whole(m, u, ins.b) != local || !prover.is_number(m, u, ins.c, 1) { return NONE }
         at = i
     }
     if count == prover.l.writes[checked local.to_usize()] { at } else { NONE }
@@ -117,8 +117,8 @@ fn starts_at_zero(m: Lists, u: Unit, inout prover: Prover, local: u32, block: u3
     let of = m.block(u, block)
     for k in 0..of.end - of.first {
         let ins = m.instruction(u, of.end - 1 - k)
-        let to = places.result(ins)
-        if to != NONE && places.whole(m, u, form.COPY | to) == local { return ins.op == Op.Use && form.kind_of(ins.b) == form.CONST && prover.is_number(m, u, ins.b, 0) }
+        let to = prove_places.result(ins)
+        if to != NONE && prove_places.whole(m, u, mir_types.COPY | to) == local { return ins.op == Op.Use && mir_types.kind_of(ins.b) == mir_types.CONST && prover.is_number(m, u, ins.b, 0) }
     }
     false
 }

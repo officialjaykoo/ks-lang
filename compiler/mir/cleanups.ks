@@ -7,11 +7,11 @@ use check.hir
 use check.hir.Body
 use mir.drops
 use mir.effects.EXITS
-use mir.form
-use mir.form.Op
+use mir.mir_types
+use mir.mir_types.Op
 use mir.known
 use mir.lower.Lowering
-use mir.program.Program
+use mir.lower_program.Program
 use parse.files.File
 use parse.tree.NONE
 
@@ -70,7 +70,7 @@ impl Lowering {
                     OnError.Always => self.deferred(p, f, b, of),
                     OnError.ByResult => {
                         let (runs, skips) = (self.new_block(), self.new_block())
-                        let result = self.whole(form.RESULT)
+                        let result = self.whole(mir_types.RESULT)
                         let at = self.made.extra.len().wrapping_to_u32()
                         // 1 is the number of `Err`.
                         for number in [2u32, runs, skips, 1, 0, 1, 0][..] { self.made.extra.push(number) }
@@ -101,49 +101,49 @@ impl Lowering {
         }
         var out = value
         var stays = NONE
-        if form.kind_of(value) != form.CONST && self.cleanups.len() > base {
-            let drops = p.has(self.type_of(form.number_of(value)), known.DROPS)
+        if mir_types.kind_of(value) != mir_types.CONST && self.cleanups.len() > base {
+            let drops = p.has(self.type_of(mir_types.number_of(value)), known.DROPS)
             let runs_code = self.cleanups[checked base..].iter().any(fn(c) => c.what == What.Defer || c.what == What.ErrDefer)
-            let is_moved = form.kind_of(value) == form.MOVE
+            let is_moved = mir_types.kind_of(value) == mir_types.MOVE
             if if drops || is_moved { is_moved && runs_code } else { true } { out = self.hold_now(p, value, node) }
-            let place = form.number_of(out)
+            let place = mir_types.number_of(out)
             if drops { for i in base..self.cleanups.len() { if self.cleanups[i].at == place && (self.cleanups[i].what == What.Moment || self.cleanups[i].what == What.Variable) { stays = i.wrapping_to_u32() } } }
         }
         if stays != NONE {
             // Whoever uses it is outside.
             let _ = self.cleanups.remove(checked stays.to_usize())
-        } else if self.cleanups.len() > base && form.kind_of(out) == form.MOVE && p.has(self.type_of(form.number_of(out)), known.DROPS) {
+        } else if self.cleanups.len() > base && mir_types.kind_of(out) == mir_types.MOVE && p.has(self.type_of(mir_types.number_of(out)), known.DROPS) {
             // A part of a variable of this block: it has moved before the rest ends.
-            self.push(Op.Gone, 0, form.number_of(out), NONE, NONE, node)
+            self.push(Op.Gone, 0, mir_types.number_of(out), NONE, NONE, node)
         }
         self.leave(p, f, b, base, node)
-        if stays != NONE { self.ends_later(p, form.number_of(out), What.Moment) }
+        if stays != NONE { self.ends_later(p, mir_types.number_of(out), What.Moment) }
         out
     }
 
     // For something that takes the value: a value that is not `Copy` moves there.
     pub fn owned(self, p: Program, value: u32) -> u32 {
-        if value != NONE && form.kind_of(value) == form.COPY && p.has(self.type_of(form.number_of(value)), known.DROPS) { form.MOVE | value } else { value }
+        if value != NONE && mir_types.kind_of(value) == mir_types.COPY && p.has(self.type_of(mir_types.number_of(value)), known.DROPS) { mir_types.MOVE | value } else { value }
     }
 
     // The same with others to be evaluated behind it. If one of them `exits`, the value ends there.
     pub fn taken(inout self, p: Program, value: u32, node: u32, exits: bool) -> u32 {
         let out = self.owned(p, value)
-        if self.has_ended || !exits || form.kind_of(out) != form.MOVE { return out }
-        let of = self.place(form.number_of(out))
-        if (of.path == 0 && of.local >= self.first_temp) || !p.has(self.type_of(form.number_of(out)), known.DROPS) { return out }
+        if self.has_ended || !exits || mir_types.kind_of(out) != mir_types.MOVE { return out }
+        let of = self.place(mir_types.number_of(out))
+        if (of.path == 0 && of.local >= self.first_temp) || !p.has(self.type_of(mir_types.number_of(out)), known.DROPS) { return out }
         self.read_now(p, out, node)
     }
 
     // For something that only looks at the value. What a block gives away has no other owner then.
     pub fn looked_at(inout self, p: Program, b: Body, value: u32, node: u32) -> u32 {
-        if self.has_ended || form.kind_of(value) != form.MOVE || !p.has(self.type_of(form.number_of(value)), known.DROPS) { return value }
-        let place = form.number_of(value)
+        if self.has_ended || mir_types.kind_of(value) != mir_types.MOVE || !p.has(self.type_of(mir_types.number_of(value)), known.DROPS) { return value }
+        let place = mir_types.number_of(value)
         let op = b.node(node).op
         if (op == hir.Op.Block || op == hir.Op.Relaxed) && !self.cleanups.iter().any(fn(c) => c.what == What.Moment && c.at == place) {
-            return form.COPY | form.number_of(self.read_now(p, value, node))
+            return mir_types.COPY | mir_types.number_of(self.read_now(p, value, node))
         }
-        form.COPY | place
+        mir_types.COPY | place
     }
 
     pub fn may_exit(self, node: u32) -> bool {

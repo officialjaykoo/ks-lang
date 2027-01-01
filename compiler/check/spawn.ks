@@ -5,17 +5,17 @@
 
 use base.names
 use check.bounds
-use check.Checker
+use check.check_bodies.Checker
 use check.heads.Fail
 use check.heads.Heads
 use check.heads.Sources
 use check.hir
 use check.hir.Op
-use check.loops
+use check.check_loops
 use check.mistakes.BodyError
 use check.mistakes.Wrong
-use check.types
-use check.types.Kind
+use check.check_types
+use check.check_types.Kind
 use parse.files.File
 use parse.tree
 use parse.tree.NodeKind
@@ -74,8 +74,8 @@ impl Checker {
             }
         } else if how == names.SPAWN {
             e.kind = Wrong.SpawnReturns
-            if ret != types.UNIT { return Err(self.fail(e)) }
-        } else if ret != types.UNIT {
+            if ret != check_types.UNIT { return Err(self.fail(e)) }
+        } else if ret != check_types.UNIT {
             e.kind = Wrong.TaskLends
             if self.flow.views.holds_view(&h, s, ret) { return Err(self.fail(e)) }
             e.kind = Wrong.SpawnResult
@@ -86,7 +86,7 @@ impl Checker {
             e.kind = Wrong.SpawnResult
             return Err(self.fail(e))
         }
-        let out = if how == names.SPAWN || (ret == types.UNIT && !is_thread) { types.UNIT } else {
+        let out = if how == names.SPAWN || (ret == check_types.UNIT && !is_thread) { check_types.UNIT } else {
             h.with_types(s, self.place(), g.value, h.decls.std_item(if is_thread { names.JOIN_HANDLE } else { names.TASK }), [ret][..])?
         }
         Ok(self.add(Op.Spawn, on, made, out, node))
@@ -122,7 +122,7 @@ impl Checker {
                 if is_shared && !is_thread && item.kind == Kind.Declared && h.lang(s, item.row()).0 == names.TASK_GROUP && self.only_cancels(&h, made, first + i.wrapping_to_u32()) { continue }
                 wrong.kind = Wrong.SpawnCaptures
                 // The check of loans only lets constants through.
-                if is_thread && local.ty == types.STR { continue }
+                if is_thread && local.ty == check_types.STR { continue }
                 let is_slice = !is_thread && item.kind == Kind.Slice
                 let has = bounds.implements(&h, s, h.decls.std_item(if is_shared || is_slice { names.SYNC } else { names.SENDABLE }), if is_slice { item.a } else { local.ty })?
                 if !has { return Err(self.fail(wrong)) }
@@ -134,7 +134,7 @@ impl Checker {
     // Whether nothing but `cancel_all` is called on the group in `local`, a variable of the closure `made`, also in the closures inside.
     fn only_cancels(self, inout h: Heads, made: u32, local: u32) -> bool {
         let row = h.decls.std_item(names.TASK_GROUP)
-        let cancel = loops.std_method(h, row.n, names.CANCEL_ALL)
+        let cancel = check_loops.std_method(h, row.n, names.CANCEL_ALL)
         var groups = List[u32].new()
         groups.push(local)
         // A closure stands behind its body, so the inner ones are met first from the end.

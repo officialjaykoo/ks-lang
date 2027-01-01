@@ -9,7 +9,7 @@
 // the numbers of the fields. A search takes one after the other until its fuel is gone, so the order decides what it finds. Sums are ordered by
 // their terms, and facts by their sums.
 
-use mir.form.Numbers
+use mir.mir_types.Numbers
 use parse.tree.NONE
 
 // The kinds, in their order.

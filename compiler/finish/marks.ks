@@ -3,16 +3,16 @@
 // Only behind `Prover.check_unit`, and only if that found nothing wrong in the unit.
 
 use finish.draft.Draft
-use mir.form
-use mir.form.Op
+use mir.mir_types
+use mir.mir_types.Op
 use parse.tree.NONE
-use check.types.Kind
-use mir.form.Lists
-use mir.form.Unit
-use mir.program.Program
+use check.check_types.Kind
+use mir.mir_types.Lists
+use mir.mir_types.Unit
+use mir.lower_program.Program
 use prove.locals
 use prove.proofs.Why
-use prove.places
+use prove.prove_places
 use prove.prover.Goal
 use prove.prover.GoalKind
 use prove.prover.Prover
@@ -31,21 +31,21 @@ pub fn write(p: Program, m: Lists, u: Unit, prover: Prover, inout d: Draft) {
         let at = goal.ins.to_usize()
         match goal.kind {
             GoalKind.Index => {
-                let (local, path) = places.with_index(m, u, goal.ins, goal.number)
+                let (local, path) = prove_places.with_index(m, u, goal.ins, goal.number)
                 let ty = locals.type_behind(p, m, u, m.path(u, path).before, prover.l.types[checked local.to_usize()])
                 // LLVM finds out how often a loop runs from the compare with the length of an array, if it does not see that itself.
                 if p.kind(ty) == Kind.Array && is_deep(prover, goal) { continue }
                 d.mark_sure(goal.ins, goal.number)
             }
-            GoalKind.Range => { d.m.ins[checked at].flags = d.m.ins[checked at].flags | form.IS_SURE }
-            GoalKind.Lanes => { d.m.ins[checked at].flags = d.m.ins[checked at].flags | form.IS_SURE }
+            GoalKind.Range => { d.m.ins[checked at].flags = d.m.ins[checked at].flags | mir_types.IS_SURE }
+            GoalKind.Lanes => { d.m.ins[checked at].flags = d.m.ins[checked at].flags | mir_types.IS_SURE }
             GoalKind.Divisor => {
-                let flags = if is_positive(prover, goal) { form.IS_SURE | form.IS_POSITIVE } else { form.IS_SURE }
+                let flags = if is_positive(prover, goal) { mir_types.IS_SURE | mir_types.IS_POSITIVE } else { mir_types.IS_SURE }
                 d.m.ins[checked at].flags = d.m.ins[checked at].flags | flags
             }
             GoalKind.Check => {
                 if p.check_proofs {
-                    d.m.ins[checked at].flags = d.m.ins[checked at].flags | form.IS_SURE
+                    d.m.ins[checked at].flags = d.m.ins[checked at].flags | mir_types.IS_SURE
                 } else {
                     let to = d.m.ins[checked at].b
                     d.m.ins[checked at].op = Op.Goto

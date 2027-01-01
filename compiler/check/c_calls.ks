@@ -14,8 +14,8 @@ use check.heads.Place
 use check.heads.Sources
 use check.heads.State
 use check.impls
-use check.types
-use check.types.Kind
+use check.check_types
+use check.check_types.Kind
 use parse.tree.NodeKind
 use parse.tree.NONE
 
@@ -46,14 +46,14 @@ comptime let RUNTIME: Array[(Str, Str, Str), 20] = [
 
 // How C passes a value of a type.
 fn letter(ty: u32) -> Str {
-    if ty == types.UNIT { return "v" }
-    if ty == types.BOOL { return "b" }
-    if ty == types.I8 || ty == types.U8 { return "c" }
-    if ty == types.I16 || ty == types.U16 { return "s" }
-    if ty == types.I32 || ty == types.U32 || ty == types.CHAR { return "i" }
-    if ty == types.F32 { return "f" }
-    if ty == types.F64 { return "d" }
-    if ty == types.I64 || ty == types.U64 || ty == types.ISIZE || ty == types.USIZE { "l" } else { "p" }
+    if ty == check_types.UNIT { return "v" }
+    if ty == check_types.BOOL { return "b" }
+    if ty == check_types.I8 || ty == check_types.U8 { return "c" }
+    if ty == check_types.I16 || ty == check_types.U16 { return "s" }
+    if ty == check_types.I32 || ty == check_types.U32 || ty == check_types.CHAR { return "i" }
+    if ty == check_types.F32 { return "f" }
+    if ty == check_types.F64 { return "d" }
+    if ty == check_types.I64 || ty == check_types.U64 || ty == check_types.ISIZE || ty == check_types.USIZE { "l" } else { "p" }
 }
 
 // Small numbers fill 32 bits by their sign: see `calls.extended`.
@@ -76,7 +76,7 @@ impl Heads {
     pub fn is_c_type(self, ty: u32) -> bool {
         let kind = self.pool.item(ty).kind
         if kind == Kind.Ptr || kind == Kind.CFnType || self.is_c_option_ptr(ty) { return true }
-        kind == Kind.Fixed && ty >= types.BOOL && ty <= types.F64 && ty != types.I128 && ty != types.U128
+        kind == Kind.Fixed && ty >= check_types.BOOL && ty <= check_types.F64 && ty != check_types.I128 && ty != check_types.U128
     }
 
     pub fn is_c_struct(self, s: Sources, ty: u32) -> bool {
@@ -102,7 +102,7 @@ impl Heads {
 
     // A type that C has to know, at `place`.
     pub fn check_c_type(inout self, s: Sources, at: Place, ty: u32, node: u32, name: u32, place: u32) -> Result[(), Fail] {
-        if self.is_c_type(ty) || (ty == types.UNIT && place & 1 == 1) || self.is_c_struct(s, ty) || self.is_fieldless_enum(s, ty) { return Ok(()) }
+        if self.is_c_type(ty) || (ty == check_types.UNIT && place & 1 == 1) || self.is_c_struct(s, ty) || self.is_fieldless_enum(s, ty) { return Ok(()) }
         if place == FIELD {
             let item = self.pool.item(ty)
             if item.kind == Kind.Array { return self.check_c_type(s, at, item.a, node, name, place) }
@@ -141,7 +141,7 @@ impl Heads {
                     let fspot = self.spot(s, RowId(n: first))
                     let fvar = s.file(fspot.which).tree.number(fspot.part, fspot.decl.b) & 0x4000_0000 != 0
                     if is_var == fvar && (self.of(RowId(n: first)) == self.of(id) || (package == NONE && is_same_for_c(self.of(RowId(n: first)), self.of(id)))) { continue }
-                    let _ = self.fail(s, at, ErrorKind.CNames, NONE, row.name, first, types.ERROR)
+                    let _ = self.fail(s, at, ErrorKind.CNames, NONE, row.name, first, check_types.ERROR)
                     return State.Wrong
                 }
                 None => { let _ = self.c_names.insert(impls.key(package, row.name), id.n) }
@@ -158,7 +158,7 @@ impl Heads {
             Some(first) => {
                 let row = self.decls.rows[checked id]
                 let at = Place(row: id, module: self.decls.module(row), part: self.spot(s, id).part, is_shown: true, is_form: false)
-                let _ = self.fail(s, at, ErrorKind.TwoExports, NONE, row.name, first, types.ERROR)
+                let _ = self.fail(s, at, ErrorKind.TwoExports, NONE, row.name, first, check_types.ERROR)
                 State.Wrong
             }
             None => {
@@ -189,7 +189,7 @@ impl Heads {
         let item = self.pool.item(e.ty)
         if self.is_c_struct(s, e.ty) {
             text.write_format(f"FFI error: passing or returning `@c` struct `{ty}` by value in {place} is not yet portable across x86-64 SysV/Win64; pass `*{ty}` instead")
-        } else if e.ty == types.STR || item.kind == Kind.Slice || item.kind == Kind.SliceMut {
+        } else if e.ty == check_types.STR || item.kind == Kind.Slice || item.kind == Kind.SliceMut {
             text.write_format(f"FFI error: `{ty}` is not C-ABI-compatible in {place}; pass `.as_ptr()` and `.len()` across the C boundary instead")
         } else if item.kind == Kind.Simd || item.kind == Kind.Mask {
             text.write_format(f"FFI error: `{ty}` cannot be passed or returned across C ABI / `@export` boundary yet; pass a pointer or scalar array instead")

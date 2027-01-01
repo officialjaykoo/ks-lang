@@ -24,7 +24,7 @@ use check.heads.Place
 use check.heads.Sources
 use check.heads.Spot
 use check.substs.Subst
-use check.types
+use check.check_types
 use parse.tree.Node
 use parse.tree.NodeKind
 use parse.tree.NONE
@@ -337,13 +337,13 @@ fn read(inout h: Heads, s: Sources, side: Side, node: u32) -> Result[u32, Fail] 
 fn read_param(inout h: Heads, s: Sources, side: Side, param: Node, inout next: u32) -> Result[u32, Fail] {
     if !h.is_io(s.file(side.at.which), side.at.part, param, side.place.row) { return read(&h, s, side, param.b) }
     next += 1
-    Ok(h.pool.pair(types.Kind.Param, if side.by.method == NO_ROW { side.place.row.n } else { side.by.other }, next - 1))
+    Ok(h.pool.pair(check_types.Kind.Param, if side.by.method == NO_ROW { side.place.row.n } else { side.by.other }, next - 1))
 }
 
 fn read_result(inout h: Heads, s: Sources, side: Side, node: u32) -> Result[u32, Fail] {
-    if node == NONE { return Ok(types.UNIT) }
+    if node == NONE { return Ok(check_types.UNIT) }
     let result = s.file(side.at.which).tree.node(side.at.part, node)
-    if result.kind == NodeKind.NameType && result.a == names.NEVER && result.b == names.NO_NAME { return Ok(types.NEVER) }
+    if result.kind == NodeKind.NameType && result.a == names.NEVER && result.b == names.NO_NAME { return Ok(check_types.NEVER) }
     read(&h, s, side, node)
 }
 
@@ -359,7 +359,7 @@ fn read_bounds(inout h: Heads, s: Sources, side: Side, from: u32, count: u32) ->
 }
 
 fn read_demands(inout h: Heads, s: Sources, side: Side, number: u32) -> Result[Demands, Fail] {
-    var found = Demands(value: types.ERROR, bounds: List.new(), assoc: List.new())
+    var found = Demands(value: check_types.ERROR, bounds: List.new(), assoc: List.new())
     let id = h.generic(s.file(side.at.which), side.at, number)
     if id == NONE {
         found.bounds.push(h.decls.std_item(names.IO).n)
@@ -367,7 +367,7 @@ fn read_demands(inout h: Heads, s: Sources, side: Side, number: u32) -> Result[D
     }
     let generic = s.file(side.at.which).tree.node(side.at.part, id)
     if generic.kind == NodeKind.ComptimeGeneric {
-        found.value = if generic.b == NONE { types.USIZE } else { read(&h, s, side, generic.b)? }
+        found.value = if generic.b == NONE { check_types.USIZE } else { read(&h, s, side, generic.b)? }
         return Ok(found)
     }
     let (from, count) = s.file(side.at.which).tree.generics(side.at.part, side.at.decl)
@@ -375,7 +375,7 @@ fn read_demands(inout h: Heads, s: Sources, side: Side, number: u32) -> Result[D
         let bound = s.file(side.at.which).tree.node(side.at.part, s.file(side.at.which).tree.number(side.at.part, from + g))
         if bound.kind != NodeKind.AssocBound || s.file(side.at.which).tree.number(side.at.part, bound.b) != generic.a { continue }
         let ty = s.file(side.at.which).tree.number(side.at.part, bound.b + 1)
-        let equals = if ty == NONE { types.ERROR } else { read(&h, s, side, ty)? }
+        let equals = if ty == NONE { check_types.ERROR } else { read(&h, s, side, ty)? }
         let bounds = read_bounds(&h, s, side, bound.b + 3, s.file(side.at.which).tree.number(side.at.part, bound.b + 2))?
         found.assoc.push(AssocDemand(name: bound.a, bounds: move bounds, equals: equals))
     }
@@ -399,7 +399,7 @@ fn push_bounds(h: Heads, bounds: List[u32], all: Names, inout buf: String) {
 }
 
 fn push_demands(h: Heads, s: Sources, d: Demands, name: Str, from: RowId, all: Names, inout buf: String) {
-    if d.value != types.ERROR {
+    if d.value != check_types.ERROR {
         buf.write_format(f"comptime {name}: ")
         return h.push_type(d.value, from, s, all, &buf)
     }
@@ -418,7 +418,7 @@ fn push_demands(h: Heads, s: Sources, d: Demands, name: Str, from: RowId, all: N
 }
 
 fn push_assoc(h: Heads, s: Sources, a: AssocDemand, from: RowId, all: Names, inout buf: String) {
-    if a.equals != types.ERROR {
+    if a.equals != check_types.ERROR {
         buf.push_str(" = ")
         return h.push_type(a.equals, from, s, all, &buf)
     }
