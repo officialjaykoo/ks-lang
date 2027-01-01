@@ -93,6 +93,46 @@ type TypeEnv {
     uses_cchar: bool,
 }
 
+fn escape_ks_str(s: Str) -> String {
+    var out = String.new()
+    for b in s.as_bytes() {
+        if b == 92 { out.push_str("\\\\") } else if b == 34 { out.push_str("\\\"") } else { out.push(b.to_char()) }
+    }
+    out
+}
+
+// Picks a KS integer type that safely holds `val` (matching `hint_c_ty` when it fits).
+fn pick_int_type(hint_c_ty: Str, val: Str) -> Str {
+    let is_neg = val.starts_with("-")
+    if is_neg {
+        match val.try_parse_i64() {
+            Some(v) => {
+                if (hint_c_ty == "i8" || hint_c_ty == "c_char") && v >= -128 && v <= 127 { return "i8" }
+                if hint_c_ty == "i16" && v >= -32768 && v <= 32767 { return "i16" }
+                if v >= -2147483648 && v <= 2147483647 && hint_c_ty != "i64" && hint_c_ty != "isize" { return "i32" }
+                return "i64"
+            }
+            None => return "i64",
+        }
+    }
+    match val.try_parse_u64() {
+        Some(v) => {
+            if hint_c_ty == "u8" && v <= 255 { return "u8" }
+            if hint_c_ty == "u16" && v <= 65535 { return "u16" }
+            if hint_c_ty == "u32" && v <= 4294967295 { return "u32" }
+            if hint_c_ty == "u64" || hint_c_ty == "usize" { return "u64" }
+            if hint_c_ty == "i64" || hint_c_ty == "isize" {
+                return if v <= 9223372036854775807 { "i64" } else { "u64" }
+            }
+            if v <= 2147483647 { return "i32" }
+            if v <= 4294967295 { return "u32" }
+            if v <= 9223372036854775807 { return "i64" }
+            "u64"
+        }
+        None => "i64",
+    }
+}
+
 fn is_ks_keyword(name: Str) -> bool {
     let kws = [
         "fn", "let", "var", "type", "enum", "trait", "impl", "use", "pub", "move", "inout",
@@ -178,7 +218,7 @@ fn map_type(desc: Str, is_return: bool, ret_nonnull: bool, inout env: TypeEnv) -
             Some((_, n)) => n.to_string(),
             None => return Err(f"anonymous record `{desc}`".to_string()),
         }
-        if env.records.contains(name) { return Ok(name) }
+        if env.records.contains(name) { return Ok(safe_ident(name.as_str())) }
         return Err(f"by-value external type `{name}`".to_string())
     }
     if desc.starts_with("arr:") || desc.starts_with("array:") {
@@ -251,7 +291,7 @@ fn map_type(desc: Str, is_return: bool, ret_nonnull: bool, inout env: TypeEnv) -
                 Some((_, n)) => n.to_string(),
                 None => "u8".to_string(),
             }
-            if env.records.contains(name) { name } else { "u8".to_string() }
+            if env.records.contains(name) { safe_ident(name.as_str()) } else { "u8".to_string() }
         } else {
             match map_type(inner, false, false, &env) {
                 Ok(t) => t,
@@ -304,7 +344,8 @@ fn verify_layouts[S: System + Sync](os: S, io: BlockingIo, ks_text: Str, records
 
     for rec in records {
         if !emitted.contains(rec.name) { continue }
-        let ty = match type_by_name.get(rec.name) {
+        let ks_name = safe_ident(rec.name.as_str())
+        let ty = match type_by_name.get(ks_name) {
             Some(t) => t,
             None => continue,
         }
@@ -403,7 +444,9 @@ pub fn run[S: System + Sync](os: S, io: BlockingIo, args: List[String]) -> Resul
     var enums = List[BindEnum].new()
     var fns = List[BindFn].new()
     var globals = List[BindGlobal].new()
-    var macro_ints = List[(String, String)].new()
+    var macro_ints = List[(String, String, String)].new()
+    var macro_floats = List[(String, String, String)].new()
+    var macro_ptrs = List[(String, String, String)].new()
     var macro_strs = List[(String, String)].new()
     var skips = List[BindSkip].new()
 
@@ -512,7 +555,13 @@ pub fn run[S: System + Sync](os: S, io: BlockingIo, args: List[String]) -> Resul
                 globals.push(BindGlobal(name: cols[checked 1].to_string(), ty: cols[checked 3].to_string(), doc: cols[checked 4].to_string()))
             }
         } else if tag == "MACRO_INT" && cols.len() >= 3 {
-            macro_ints.push((cols[checked 1].to_string(), cols[checked 2].to_string()))
+            macro_ints.push((cols[checked 1].to_string(), "i32".to_string(), cols[checked 2].to_string()))
+        } else if tag == "MACRO_TYPED_INT" && cols.len() >= 4 {
+            macro_ints.push((cols[checked 1].to_string(), cols[checked 2].to_string(), cols[checked 3].to_string()))
+        } else if tag == "MACRO_FLOAT" && cols.len() >= 4 {
+            macro_floats.push((cols[checked 1].to_string(), cols[checked 2].to_string(), cols[checked 3].to_string()))
+        } else if tag == "MACRO_PTR" && cols.len() >= 4 {
+            macro_ptrs.push((cols[checked 1].to_string(), cols[checked 2].to_string(), cols[checked 3].to_string()))
         } else if tag == "MACRO_STR" && cols.len() >= 3 {
             macro_strs.push((cols[checked 1].to_string(), cols[checked 2].to_string()))
         } else if tag == "SKIP" && cols.len() >= 5 {
@@ -566,7 +615,8 @@ pub fn run[S: System + Sync](os: S, io: BlockingIo, args: List[String]) -> Resul
     for op in opaques {
         if complete_names.contains(op.name) { continue }
         emit_doc(op.doc.as_str(), &body)
-        body.write_format(f"@c\npub type {op.name} {{\n    _private: u8,\n}}\n\n")
+        let oname = safe_ident(op.name.as_str())
+        body.write_format(f"@c\npub type {oname} {{\n    _private: u8,\n}}\n\n")
     }
 
     // 2. Complete `@c` structs and `@c @union`s.
@@ -599,7 +649,8 @@ pub fn run[S: System + Sync](os: S, io: BlockingIo, args: List[String]) -> Resul
         emit_doc(rec.doc.as_str(), &body)
         body.push_str("@c\n")
         if rec.is_union { body.push_str("@union\n") }
-        body.write_format(f"pub type {rec.name} {{\n")
+        let rname = safe_ident(rec.name.as_str())
+        body.write_format(f"pub type {rname} {{\n")
         if rec.fields.is_empty() {
             body.push_str("    _empty: u8,\n")
         } else {
@@ -608,41 +659,72 @@ pub fn run[S: System + Sync](os: S, io: BlockingIo, args: List[String]) -> Resul
         body.push_str("}\n\n")
     }
 
-    // 3. Enums as constants.
+    // 3. Enums as constants (pick signed/unsigned type per value so negative/large values never break).
     for en in enums {
-        let int_ks = map_type(en.int_ty.as_str(), false, false, &env).unwrap_or("i32".to_string())
         emit_doc(en.doc.as_str(), &body)
         for v in en.values {
-            if seen_consts.contains(v.name) { continue }
-            let _ = seen_consts.insert(v.name.clone())
-            body.write_format(f"pub comptime let {v.name}: {int_ks} = {v.value}\n")
+            let cname = safe_ident(v.name.as_str())
+            if seen_consts.contains(cname) { continue }
+            let _ = seen_consts.insert(cname.clone())
+            let ty = pick_int_type(en.int_ty.as_str(), v.value.as_str())
+            body.write_format(f"pub comptime let {cname}: {ty} = {v.value}\n")
         }
         if !en.values.is_empty() { body.push('\n') }
     }
 
-    // 4. Integer and string macros as constants.
+    // 4. Integer, float, string, and pointer-cast macros as constants / helper functions.
     var had_macro = false
     for m in macro_ints {
-        if seen_consts.contains(m.0) { continue }
-        let _ = seen_consts.insert(m.0.clone())
-        // Fit in i32 when possible (most C constants are `int`), else i64.
-        let ty = match m.1.try_parse_i64() {
-            Some(v) => if v >= -2147483648 && v <= 2147483647 { "i32" } else { "i64" },
-            None => "i64",
-        }
-        body.write_format(f"pub comptime let {m.0}: {ty} = {m.1}\n")
+        let cname = safe_ident(m.0.as_str())
+        if seen_consts.contains(cname) { continue }
+        let _ = seen_consts.insert(cname.clone())
+        let ty = pick_int_type(m.1.as_str(), m.2.as_str())
+        body.write_format(f"pub comptime let {cname}: {ty} = {m.2}\n")
+        had_macro = true
+    }
+    for m in macro_floats {
+        let cname = safe_ident(m.0.as_str())
+        if seen_consts.contains(cname) { continue }
+        let _ = seen_consts.insert(cname.clone())
+        let ty = if m.1.as_str() == "f32" { "f32" } else { "f64" }
+        body.write_format(f"pub comptime let {cname}: {ty} = {m.2}\n")
         had_macro = true
     }
     for m in macro_strs {
-        if seen_consts.contains(m.0) { continue }
-        let _ = seen_consts.insert(m.0.clone())
-        body.write_format(f"pub comptime let {m.0}: Str = \"{m.1}\"\n")
+        let cname = safe_ident(m.0.as_str())
+        if seen_consts.contains(cname) { continue }
+        let _ = seen_consts.insert(cname.clone())
+        let esc = escape_ks_str(m.1.as_str())
+        body.write_format(f"pub comptime let {cname}: Str = \"{esc}\"\n")
         had_macro = true
+    }
+    for m in macro_ptrs {
+        let fn_name = safe_ident(m.0.lowercased().as_str())
+        if seen_consts.contains(fn_name) { continue }
+        let _ = seen_consts.insert(fn_name.clone())
+        match map_type(m.1.as_str(), true, false, &env) {
+            Ok(kt) => {
+                body.write_format(f"// C pointer macro `{m.0}`\n")
+                if m.2.as_str() == "0" && kt.starts_with("Option[") {
+                    body.write_format(f"pub fn {fn_name}() -> {kt} {{ None }}\n")
+                } else {
+                    body.write_format(f"pub fn {fn_name}() -> {kt} {{\n    var addr: usize = {m.2}usize\n    unsafe {{ ptr_of(&addr).cast[{kt}]().read() }}\n}}\n")
+                }
+                had_macro = true
+            }
+            Err(why) => {
+                skips.push(BindSkip(line: "0".to_string(), kind: "macro_ptr".to_string(), name: m.0.clone(), reason: why))
+            }
+        }
     }
     if had_macro { body.push('\n') }
 
     // 5. Global variables.
     for g in globals {
+        if is_ks_keyword(g.name.as_str()) {
+            skips.push(BindSkip(line: "0".to_string(), kind: "global".to_string(), name: g.name.clone(), reason: "C name is a KS keyword".to_string()))
+            continue
+        }
         match map_type(g.ty.as_str(), false, false, &env) {
             Ok(kt) => {
                 emit_doc(g.doc.as_str(), &body)
@@ -657,6 +739,10 @@ pub fn run[S: System + Sync](os: S, io: BlockingIo, args: List[String]) -> Resul
 
     // 6. Functions.
     for f in fns {
+        if is_ks_keyword(f.name.as_str()) {
+            skips.push(BindSkip(line: "0".to_string(), kind: "fn".to_string(), name: f.name.clone(), reason: "C name is a KS keyword".to_string()))
+            continue
+        }
         var ok = true
         var fail_reason = String.new()
         let ret_ks = match map_type(f.ret.as_str(), true, f.ret_nonnull, &env) {

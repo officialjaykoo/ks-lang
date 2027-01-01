@@ -8,9 +8,11 @@
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/Attr.h"
 #include "clang/AST/Decl.h"
+#include "clang/AST/Expr.h"
 #include "clang/AST/RawCommentList.h"
 #include "clang/AST/RecordLayout.h"
 #include "clang/AST/RecursiveASTVisitor.h"
+#include "clang/AST/Stmt.h"
 #include "clang/Basic/Diagnostic.h"
 #include "clang/Basic/DiagnosticOptions.h"
 #include "clang/Basic/SourceManager.h"
@@ -25,6 +27,8 @@
 #include "clang/Frontend/TextDiagnosticPrinter.h"
 #include "clang/Lex/MacroInfo.h"
 #include "clang/Lex/Preprocessor.h"
+#include "clang/Lex/PreprocessorOptions.h"
+#include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/TargetSelect.h"
 #include "llvm/Support/VirtualFileSystem.h"
 #include "llvm/Support/raw_ostream.h"
@@ -48,6 +52,7 @@ volatile int UnsafeBufferUsageExtractorAnchorSource = 0;
 volatile int UnsafeBufferUsageJSONFormatAnchorSource = 0;
 } // namespace clang::ssaf
 
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <memory>
@@ -178,7 +183,16 @@ static std::string get_doc(clang::ASTContext &Ctx, const clang::Decl *D) {
   return escape_field(RC->getRawText(Ctx.getSourceManager()));
 }
 
-static std::string type_desc(clang::ASTContext &Ctx, clang::QualType QT, int Depth = 0) {
+using AnonMap = std::unordered_map<const clang::RecordDecl *, std::string>;
+
+static bool is_library_loc(const clang::SourceManager &SM, clang::SourceLocation Loc) {
+  Loc = SM.getExpansionLoc(Loc);
+  if (!Loc.isValid() || SM.isWrittenInBuiltinFile(Loc) || SM.isWrittenInCommandLineFile(Loc)) return false;
+  if (SM.isInSystemHeader(Loc)) return false;
+  return true;
+}
+
+static std::string type_desc(clang::ASTContext &Ctx, clang::QualType QT, int Depth = 0, const AnonMap *Anons = nullptr) {
   if (Depth > 12) return "ptr:void";
   QT = QT.getLocalUnqualifiedType();
   // Preserve typedef names for size_t / ssize_t / va_list / stdint / named structs.
@@ -240,11 +254,11 @@ static std::string type_desc(clang::ASTContext &Ctx, clang::QualType QT, int Dep
     if (const auto *FT = llvm::dyn_cast<clang::FunctionProtoType>(Pointee.getTypePtr())) {
       std::string S = "fn:";
       S += FT->isVariadic() ? "1:" : "0:";
-      S += type_desc(Ctx, FT->getReturnType(), Depth + 1);
+      S += type_desc(Ctx, FT->getReturnType(), Depth + 1, Anons);
       S += "(";
       for (unsigned i = 0; i < FT->getNumParams(); ++i) {
         if (i > 0) S += ",";
-        S += type_desc(Ctx, FT->getParamType(i), Depth + 1);
+        S += type_desc(Ctx, FT->getParamType(i), Depth + 1, Anons);
       }
       S += ")";
       return S;
@@ -252,19 +266,23 @@ static std::string type_desc(clang::ASTContext &Ctx, clang::QualType QT, int Dep
     if (llvm::isa<clang::FunctionNoProtoType>(Pointee.getTypePtr())) {
       return "ptr:void";
     }
-    return "ptr:" + type_desc(Ctx, PT->getPointeeType(), Depth + 1);
+    return "ptr:" + type_desc(Ctx, PT->getPointeeType(), Depth + 1, Anons);
   }
   if (const auto *AT = llvm::dyn_cast<clang::ConstantArrayType>(T)) {
-    return "arr:" + std::to_string(AT->getZExtSize()) + ":" + type_desc(Ctx, AT->getElementType(), Depth + 1);
+    return "arr:" + std::to_string(AT->getZExtSize()) + ":" + type_desc(Ctx, AT->getElementType(), Depth + 1, Anons);
   }
   if (const auto *IAT = llvm::dyn_cast<clang::IncompleteArrayType>(T)) {
-    return "ptr:" + type_desc(Ctx, IAT->getElementType(), Depth + 1);
+    return "ptr:" + type_desc(Ctx, IAT->getElementType(), Depth + 1, Anons);
   }
   if (const auto *RT = llvm::dyn_cast<clang::RecordType>(T)) {
     const clang::RecordDecl *RD = RT->getDecl();
     std::string Name = RD->getNameAsString();
     if (Name.empty()) {
       if (const auto *TD = RD->getTypedefNameForAnonDecl()) Name = TD->getNameAsString();
+    }
+    if (Name.empty() && Anons) {
+      auto It = Anons->find(RD->getDefinition() ? RD->getDefinition() : RD);
+      if (It != Anons->end()) Name = It->second;
     }
     if (Name.empty()) return "unsupported:anon_record";
     return (RD->isUnion() ? "union:" : "struct:") + Name;
@@ -275,7 +293,7 @@ static std::string type_desc(clang::ASTContext &Ctx, clang::QualType QT, int Dep
     if (Name.empty()) {
       if (const auto *TD = ED->getTypedefNameForAnonDecl()) Name = TD->getNameAsString();
     }
-    return "enum:" + Name + ":" + type_desc(Ctx, ED->getIntegerType(), Depth + 1);
+    return "enum:" + Name + ":" + type_desc(Ctx, ED->getIntegerType(), Depth + 1, Anons);
   }
   return "unsupported:" + Desug.getAsString();
 }
@@ -289,12 +307,43 @@ static bool is_ret_nonnull(const clang::FunctionDecl *FD) {
   return false;
 }
 
+struct CandMacro {
+  std::string Name;
+  unsigned Line;
+  std::string Spelled;
+};
+
 class KsInspectConsumer : public clang::ASTConsumer {
   clang::ASTContext &Ctx;
   clang::Preprocessor &PP;
+  std::vector<CandMacro> &Cands;
   std::unordered_set<std::string> EmittedRecords;
   std::unordered_set<std::string> EmittedOpaque;
   std::unordered_set<std::string> EmittedFns;
+  AnonMap Anons;
+
+  void collect_anon_in_type(clang::QualType QT, const std::string &ParentName, unsigned FieldIdx, bool InLib) {
+    clang::QualType Desug = QT.getCanonicalType().getUnqualifiedType();
+    if (const auto *AT = llvm::dyn_cast<clang::ConstantArrayType>(Desug.getTypePtr())) {
+      collect_anon_in_type(AT->getElementType(), ParentName, FieldIdx, InLib);
+      return;
+    }
+    if (const auto *PT = llvm::dyn_cast<clang::PointerType>(Desug.getTypePtr())) {
+      collect_anon_in_type(PT->getPointeeType(), ParentName, FieldIdx, InLib);
+      return;
+    }
+    if (const auto *RT = llvm::dyn_cast<clang::RecordType>(Desug.getTypePtr())) {
+      const clang::RecordDecl *Sub = RT->getDecl();
+      if (Sub->getName().empty() && !Sub->getTypedefNameForAnonDecl()) {
+        const clang::RecordDecl *Def = Sub->getDefinition() ? Sub->getDefinition() : Sub;
+        if (Anons.find(Def) == Anons.end()) {
+          std::string AName = ParentName + "__anon_" + std::to_string(FieldIdx);
+          Anons[Def] = AName;
+          emit_record(Def, AName, InLib);
+        }
+      }
+    }
+  }
 
   void emit_record(const clang::RecordDecl *RD, const std::string &Name, bool InMain) {
     if (Name.empty()) return;
@@ -305,6 +354,12 @@ class KsInspectConsumer : public clang::ASTConsumer {
       return;
     }
     if (!EmittedRecords.insert(Name).second) return;
+    // First emit any anonymous inner structs/unions so they have generated names before the outer struct.
+    unsigned PreIdx = 0;
+    for (const clang::FieldDecl *F : RD->fields()) {
+      collect_anon_in_type(F->getType(), Name, PreIdx, InMain);
+      ++PreIdx;
+    }
     const clang::ASTRecordLayout &Lay = Ctx.getASTRecordLayout(RD);
     bool HasBitfield = false;
     for (const clang::FieldDecl *F : RD->fields()) {
@@ -331,19 +386,19 @@ class KsInspectConsumer : public clang::ASTConsumer {
       llvm::outs() << "FIELD\t" << Name << "\t" << FName
                    << "\t" << (OffBits / 8)
                    << "\t" << SizeBytes
-                   << "\t" << type_desc(Ctx, F->getType()) << "\n";
+                   << "\t" << type_desc(Ctx, F->getType(), 0, &Anons) << "\n";
       ++Idx;
     }
   }
 
 public:
-  KsInspectConsumer(clang::ASTContext &C, clang::Preprocessor &P) : Ctx(C), PP(P) {}
+  KsInspectConsumer(clang::ASTContext &C, clang::Preprocessor &P, std::vector<CandMacro> &CM)
+      : Ctx(C), PP(P), Cands(CM) {}
 
   void HandleTranslationUnit(clang::ASTContext &Context) override {
     const clang::SourceManager &SM = Context.getSourceManager();
     for (const clang::Decl *D : Context.getTranslationUnitDecl()->decls()) {
-      clang::SourceLocation ExpLoc = SM.getExpansionLoc(D->getLocation());
-      bool InMain = ExpLoc.isValid() && !SM.isWrittenInBuiltinFile(ExpLoc) && !SM.isWrittenInCommandLineFile(ExpLoc) && SM.isWrittenInMainFile(ExpLoc);
+      bool InMain = is_library_loc(SM, D->getLocation());
       if (const auto *TD = llvm::dyn_cast<clang::TypedefDecl>(D)) {
         clang::QualType UT = TD->getUnderlyingType().getCanonicalType().getUnqualifiedType();
         if (const auto *RT = llvm::dyn_cast<clang::RecordType>(UT.getTypePtr())) {
@@ -356,11 +411,13 @@ public:
           const clang::EnumDecl *ED = ET->getDecl();
           if (ED->isCompleteDefinition() && ED->getName().empty()) {
             std::string Name = TD->getNameAsString();
-            llvm::outs() << "ENUM\t" << Name << "\t" << type_desc(Ctx, ED->getIntegerType())
+            llvm::outs() << "ENUM\t" << Name << "\t" << type_desc(Ctx, ED->getIntegerType(), 0, &Anons)
                          << "\t" << (InMain ? "1" : "0") << "\t" << get_doc(Ctx, TD) << "\n";
             for (const clang::EnumConstantDecl *EC : ED->enumerators()) {
+              llvm::SmallString<32> ValStr;
+              EC->getInitVal().toString(ValStr, 10);
               llvm::outs() << "ENUM_VAL\t" << Name << "\t" << EC->getNameAsString()
-                           << "\t" << EC->getInitVal().getSExtValue() << "\n";
+                           << "\t" << ValStr << "\n";
             }
           }
         }
@@ -373,23 +430,33 @@ public:
       } else if (const auto *ED = llvm::dyn_cast<clang::EnumDecl>(D)) {
         if (ED->isCompleteDefinition() && !ED->getName().empty()) {
           std::string Name = ED->getNameAsString();
-          llvm::outs() << "ENUM\t" << Name << "\t" << type_desc(Ctx, ED->getIntegerType())
+          llvm::outs() << "ENUM\t" << Name << "\t" << type_desc(Ctx, ED->getIntegerType(), 0, &Anons)
                        << "\t" << (InMain ? "1" : "0") << "\t" << get_doc(Ctx, ED) << "\n";
           for (const clang::EnumConstantDecl *EC : ED->enumerators()) {
+            llvm::SmallString<32> ValStr;
+            EC->getInitVal().toString(ValStr, 10);
             llvm::outs() << "ENUM_VAL\t" << Name << "\t" << EC->getNameAsString()
-                         << "\t" << EC->getInitVal().getSExtValue() << "\n";
+                         << "\t" << ValStr << "\n";
           }
         } else if (ED->isCompleteDefinition() && ED->getName().empty() && InMain) {
+          std::string ITy = type_desc(Ctx, ED->getIntegerType(), 0, &Anons);
           for (const clang::EnumConstantDecl *EC : ED->enumerators()) {
-            llvm::outs() << "MACRO_INT\t" << EC->getNameAsString() << "\t" << EC->getInitVal().getSExtValue() << "\n";
+            llvm::SmallString<32> ValStr;
+            EC->getInitVal().toString(ValStr, 10);
+            llvm::outs() << "MACRO_TYPED_INT\t" << EC->getNameAsString() << "\t" << ITy << "\t" << ValStr << "\n";
           }
         }
       } else if (const auto *FD = llvm::dyn_cast<clang::FunctionDecl>(D)) {
-        if (FD->getStorageClass() == clang::SC_Static) continue;
         std::string Name = FD->getNameAsString();
         if (Name.empty()) continue;
+        if (FD->getStorageClass() == clang::SC_Static) {
+          if (InMain) {
+            unsigned Line = SM.getPresumedLineNumber(SM.getExpansionLoc(FD->getLocation()));
+            llvm::outs() << "SKIP\t" << Line << "\tstatic_inline\t" << Name << "\tstatic inline function (no external symbol)\n";
+          }
+          continue;
+        }
         bool IsDef = FD->isThisDeclarationADefinition();
-        // Prefer definitions over forward declarations, or emit first in-main declaration.
         std::string Key = Name + (IsDef ? "#def" : "#decl");
         if (!EmittedFns.insert(Key).second) continue;
         llvm::outs() << "FN\t" << Name
@@ -397,24 +464,24 @@ public:
                      << "\t" << (IsDef ? "1" : "0")
                      << "\t" << (InMain ? "1" : "0")
                      << "\t" << (is_ret_nonnull(FD) ? "1" : "0")
-                     << "\t" << type_desc(Ctx, FD->getReturnType())
+                     << "\t" << type_desc(Ctx, FD->getReturnType(), 0, &Anons)
                      << "\t" << get_doc(Ctx, FD) << "\n";
         for (unsigned i = 0; i < FD->getNumParams(); ++i) {
           const clang::ParmVarDecl *P = FD->getParamDecl(i);
           std::string PName = P->getNameAsString();
           if (PName.empty()) PName = "arg" + std::to_string(i);
-          llvm::outs() << "PARAM\t" << Name << "\t" << PName << "\t" << type_desc(Ctx, P->getType()) << "\n";
+          llvm::outs() << "PARAM\t" << Name << "\t" << PName << "\t" << type_desc(Ctx, P->getType(), 0, &Anons) << "\n";
         }
       } else if (const auto *VD = llvm::dyn_cast<clang::VarDecl>(D)) {
         if (!InMain) continue;
         if (VD->getStorageClass() == clang::SC_Static) continue;
         std::string Name = VD->getNameAsString();
         if (Name.empty()) continue;
-        llvm::outs() << "GLOBAL\t" << Name << "\t1\t" << type_desc(Ctx, VD->getType()) << "\t" << get_doc(Ctx, VD) << "\n";
+        llvm::outs() << "GLOBAL\t" << Name << "\t1\t" << type_desc(Ctx, VD->getType(), 0, &Anons) << "\t" << get_doc(Ctx, VD) << "\n";
       }
     }
 
-    // Inspect macros defined in the main file only.
+    // Collect macros defined in library headers (main header + local/-I headers, not system headers).
     for (const auto &M : PP.macros(false)) {
       const clang::IdentifierInfo *II = M.first;
       const clang::MacroDirective *MD = M.second.getLatest();
@@ -422,7 +489,7 @@ public:
       const clang::MacroInfo *MI = MD->getMacroInfo();
       if (!MI || MI->isBuiltinMacro()) continue;
       clang::SourceLocation Loc = SM.getExpansionLoc(MI->getDefinitionLoc());
-      if (!Loc.isValid() || SM.isWrittenInBuiltinFile(Loc) || SM.isWrittenInCommandLineFile(Loc) || !SM.isWrittenInMainFile(Loc)) continue;
+      if (!is_library_loc(SM, Loc)) continue;
       std::string Name = II->getName().str();
       unsigned Line = SM.getPresumedLineNumber(Loc);
       if (MI->isFunctionLike()) {
@@ -430,56 +497,111 @@ public:
         continue;
       }
       if (MI->getNumTokens() == 0) continue; // include guard or empty marker
-      // Check simple integer literal (optional unary +/- or parens) or string literal.
-      auto Toks = MI->tokens();
-      size_t s = 0, e = Toks.size();
-      while (s + 1 < e && Toks[s].is(clang::tok::l_paren) && Toks[e - 1].is(clang::tok::r_paren)) {
-        ++s; --e;
-      }
-      if (s + 1 == e && Toks[s].is(clang::tok::string_literal)) {
-        std::string Raw = PP.getSpelling(Toks[s]);
-        if (Raw.size() >= 2 && Raw.front() == '"' && Raw.back() == '"') {
-          llvm::outs() << "MACRO_STR\t" << Name << "\t" << escape_field(Raw.substr(1, Raw.size() - 2)) << "\n";
-          continue;
-        }
-      }
-      bool Neg = false;
-      if (s + 1 < e && Toks[s].is(clang::tok::minus)) { Neg = true; ++s; }
-      else if (s + 1 < e && Toks[s].is(clang::tok::plus)) { ++s; }
-      if (s + 1 == e && Toks[s].is(clang::tok::numeric_constant)) {
-        std::string Raw = PP.getSpelling(Toks[s]);
-        // Strip integer suffixes (u, U, l, L).
-        while (!Raw.empty() && (Raw.back() == 'u' || Raw.back() == 'U' || Raw.back() == 'l' || Raw.back() == 'L')) {
-          Raw.pop_back();
-        }
-        try {
-          size_t Pos = 0;
-          long long Val = std::stoll(Raw, &Pos, 0);
-          if (Pos == Raw.size()) {
-            if (Neg) Val = -Val;
-            llvm::outs() << "MACRO_INT\t" << Name << "\t" << Val << "\n";
-            continue;
-          }
-        } catch (...) {}
-      }
-      // Any other non-empty object-like macro: list as untranslated unless it is a pure linkage keyword.
       std::string Spelled;
-      for (const auto &Tk : Toks) {
+      for (const auto &Tk : MI->tokens()) {
         if (!Spelled.empty()) Spelled += " ";
         Spelled += PP.getSpelling(Tk);
       }
-      if (Spelled != "extern" && Spelled.rfind("__declspec", 0) != 0 && Spelled.rfind("__attribute__", 0) != 0) {
-        llvm::outs() << "SKIP\t" << Line << "\tmacro_expr\t" << Name << "\tmacro expression: " << escape_field(Spelled) << "\n";
+      if (Spelled == "extern" || Spelled.rfind("__declspec", 0) == 0 || Spelled.rfind("__attribute__", 0) == 0) {
+        continue;
       }
+      Cands.push_back(CandMacro{Name, Line, Spelled});
     }
     llvm::outs().flush();
   }
 };
 
 class KsInspectAction : public clang::ASTFrontendAction {
+  std::vector<CandMacro> &Cands;
 public:
+  explicit KsInspectAction(std::vector<CandMacro> &CM) : Cands(CM) {}
   std::unique_ptr<clang::ASTConsumer> CreateASTConsumer(clang::CompilerInstance &CI, llvm::StringRef) override {
-    return std::make_unique<KsInspectConsumer>(CI.getASTContext(), CI.getPreprocessor());
+    return std::make_unique<KsInspectConsumer>(CI.getASTContext(), CI.getPreprocessor(), Cands);
+  }
+};
+
+// Pass 2: evaluate every candidate object-like macro with Clang's constant evaluator.
+class KsMacroEvalConsumer : public clang::ASTConsumer {
+  const std::vector<CandMacro> &Cands;
+public:
+  explicit KsMacroEvalConsumer(const std::vector<CandMacro> &CM) : Cands(CM) {}
+
+  void HandleTranslationUnit(clang::ASTContext &Ctx) override {
+    std::vector<bool> Handled(Cands.size(), false);
+    for (const clang::Decl *D : Ctx.getTranslationUnitDecl()->decls()) {
+      const auto *FD = llvm::dyn_cast<clang::FunctionDecl>(D);
+      if (!FD || !FD->hasBody()) continue;
+      llvm::StringRef FN = FD->getName();
+      if (!FN.starts_with("__ks_m_")) continue;
+      size_t Idx = 0;
+      if (FN.drop_front(7).getAsInteger(10, Idx) || Idx >= Cands.size()) continue;
+      const auto *CS = llvm::dyn_cast<clang::CompoundStmt>(FD->getBody());
+      if (!CS) continue;
+      const clang::VarDecl *VD = nullptr;
+      for (const clang::Stmt *S : CS->body()) {
+        if (const auto *DS = llvm::dyn_cast<clang::DeclStmt>(S)) {
+          if (DS->isSingleDecl()) VD = llvm::dyn_cast<clang::VarDecl>(DS->getSingleDecl());
+          break;
+        }
+      }
+      if (!VD || VD->isInvalidDecl() || !VD->getInit()) continue;
+      const clang::Expr *Init = VD->getInit();
+      const clang::Expr *Stripped = Init->IgnoreParenImpCasts();
+      const std::string &Name = Cands[Idx].Name;
+
+      if (const auto *SL = llvm::dyn_cast<clang::StringLiteral>(Stripped)) {
+        llvm::outs() << "MACRO_STR\t" << Name << "\t" << escape_field(SL->getBytes()) << "\n";
+        Handled[Idx] = true;
+        continue;
+      }
+      clang::Expr::EvalResult Res;
+      if (Init->EvaluateAsConstantExpr(Res, Ctx)) {
+        clang::QualType QT = VD->getType();
+        if (Res.Val.isInt()) {
+          llvm::SmallString<32> NumStr;
+          Res.Val.getInt().toString(NumStr, 10);
+          llvm::outs() << "MACRO_TYPED_INT\t" << Name << "\t" << type_desc(Ctx, QT) << "\t" << NumStr << "\n";
+          Handled[Idx] = true;
+          continue;
+        }
+        if (Res.Val.isFloat()) {
+          double Val = Res.Val.getFloat().convertToDouble();
+          if (std::isfinite(Val)) {
+            char Buf[64];
+            std::snprintf(Buf, sizeof(Buf), "%.17g", Val);
+            std::string S(Buf);
+            if (S.find('.') == std::string::npos && S.find('e') == std::string::npos && S.find('E') == std::string::npos) {
+              S += ".0";
+            }
+            llvm::outs() << "MACRO_FLOAT\t" << Name << "\t" << type_desc(Ctx, QT) << "\t" << S << "\n";
+            Handled[Idx] = true;
+            continue;
+          }
+        }
+        if (Res.Val.isLValue() && Res.Val.getLValueBase().isNull()) {
+          uint64_t Addr = static_cast<uint64_t>(Res.Val.getLValueOffset().getQuantity());
+          llvm::outs() << "MACRO_PTR\t" << Name << "\t" << type_desc(Ctx, QT) << "\t" << Addr << "\n";
+          Handled[Idx] = true;
+          continue;
+        }
+      }
+    }
+    for (size_t i = 0; i < Cands.size(); ++i) {
+      if (!Handled[i]) {
+        llvm::outs() << "SKIP\t" << Cands[i].Line << "\tmacro_expr\t" << Cands[i].Name
+                     << "\tmacro expression: " << escape_field(Cands[i].Spelled) << "\n";
+      }
+    }
+    llvm::outs().flush();
+  }
+};
+
+class KsMacroEvalAction : public clang::ASTFrontendAction {
+  const std::vector<CandMacro> &Cands;
+public:
+  explicit KsMacroEvalAction(const std::vector<CandMacro> &CM) : Cands(CM) {}
+  std::unique_ptr<clang::ASTConsumer> CreateASTConsumer(clang::CompilerInstance &, llvm::StringRef) override {
+    return std::make_unique<KsMacroEvalConsumer>(Cands);
   }
 };
 
@@ -506,8 +628,34 @@ extern "C" int ks_clang_inspect(const char *const *Args, size_t Count) {
     return 1;
   }
 
-  KsInspectAction Act;
-  return Clang.ExecuteAction(Act) ? 0 : 1;
+  std::vector<CandMacro> Cands;
+  KsInspectAction Act(Cands);
+  if (!Clang.ExecuteAction(Act)) return 1;
+
+  // Pass 2: evaluate candidate object-like macros with Clang's constant evaluator.
+  if (!Cands.empty() && !Inv->getFrontendOpts().Inputs.empty()) {
+    std::string MainFile = Inv->getFrontendOpts().Inputs[0].getFile().str();
+    if (auto OrigOrErr = llvm::MemoryBuffer::getFile(MainFile)) {
+      std::string EvalSrc = (*OrigOrErr)->getBuffer().str();
+      EvalSrc += "\n";
+      for (size_t i = 0; i < Cands.size(); ++i) {
+        EvalSrc += "#ifdef " + Cands[i].Name + "\n";
+        EvalSrc += "static void __ks_m_" + std::to_string(i) + "(void) { __typeof__(" + Cands[i].Name + ") __ks_v = (" + Cands[i].Name + "); (void)__ks_v; }\n";
+        EvalSrc += "#endif\n";
+      }
+      auto Inv2 = std::make_shared<clang::CompilerInvocation>();
+      clang::CompilerInstance Clang2(Inv2);
+      Clang2.createDiagnostics(new clang::IgnoringDiagConsumer());
+      if (clang::CompilerInvocation::CreateFromArgs(*Inv2, CC1Ptrs, Clang2.getDiagnostics())) {
+        Inv2->getDiagnosticOpts().ErrorLimit = 0;
+        auto Buf = llvm::MemoryBuffer::getMemBufferCopy(EvalSrc, MainFile);
+        Inv2->getPreprocessorOpts().addRemappedFile(MainFile, Buf.release());
+        KsMacroEvalAction Act2(Cands);
+        Clang2.ExecuteAction(Act2);
+      }
+    }
+  }
+  return 0;
 }
 
 #else

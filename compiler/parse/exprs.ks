@@ -488,6 +488,10 @@ impl Parser {
                 return bytes.len() > 1 && !bytes.iter().any(fn(b) => lexer.is_lower(b))
             }
         }
+        // PascalCase type names (`Ptr`, `List`, `Option`) take type arguments even when the argument is a lowercase C type (`Ptr[sqlite3].null()`).
+        // Only ALL-UPPERCASE constant table names (`TABLE[i]`, `A[i]`) are indexed by lowercase variables.
+        let name_bytes = self.names.name(self.value_at(name)).as_bytes()
+        if name_bytes.iter().any(fn(c) => lexer.is_lower(c)) { return false }
         let b = self.names.name(self.value_at(at)).as_bytes()[checked 0]
         (lexer.is_lower(b) || b == 95u8) && !names.is_primitive(self.value_at(at))
     }

@@ -327,14 +327,23 @@ fn ksc_bind_generates_and_runs_bindings() {
     let tmp = folder("bind");
     let app = tmp.join("app");
     write(&app, "ks.toml", "[package]\nname = \"app\"\n\n[c]\nsources = [\"c/demo.c\"]\ninclude = [\"c\"]\n");
+    write(&app, "c/extra.h", r#"
+#define EXTRA_NUM 99
+typedef struct demo_lower demo_lower;
+"#);
     write(&app, "c/demo.h", r#"
 #include <stdint.h>
 #include <stdarg.h>
+#include "extra.h"
 
 #define DEMO_MAGIC 42
-#define DEMO_TAG "hello"
+#define DEMO_COMBO (DEMO_MAGIC | (1 << 8))
+#define DEMO_MASK 0xFFFFFFFFu
+#define DEMO_PI 1.5
+#define DEMO_TAG "hel" "lo"
 #define ADD_ONE(x) ((x) + 1)
 #define BAD_PTR ((void*)-1)
+#define NOT_A_VAL struct DemoPoint
 
 /// Opaque handle.
 typedef struct DemoCtx DemoCtx;
@@ -344,6 +353,15 @@ struct DemoPoint {
     int32_t x;
     long y;
 };
+
+struct WithAnon {
+    int32_t tag;
+    struct { int32_t a; int32_t b; } inner;
+};
+
+struct type { int32_t v; };
+int32_t fn(void);
+static inline int32_t helper_inline(int32_t x) { return x + 1; }
 
 union DemoVal {
     int32_t i;
@@ -356,6 +374,7 @@ struct DemoBits {
 };
 
 enum DemoCode {
+    DEMO_NEG = -1,
     DEMO_OK = 0,
     DEMO_ERR = 1,
 };
@@ -384,14 +403,25 @@ int32_t demo_vfmt(const char *fmt, va_list ap) { (void)fmt; (void)ap; return 0; 
     assert!(ok, "ksc bind failed: {stderr}");
     // Untranslatable items must be reported on stderr.
     assert!(stderr.contains("ADD_ONE"), "expected ADD_ONE in stderr: {stderr}");
-    assert!(stderr.contains("BAD_PTR"), "expected BAD_PTR in stderr: {stderr}");
+    assert!(stderr.contains("NOT_A_VAL"), "expected NOT_A_VAL in stderr: {stderr}");
     assert!(stderr.contains("DemoBits"), "expected DemoBits in stderr: {stderr}");
     assert!(stderr.contains("demo_vfmt"), "expected demo_vfmt in stderr: {stderr}");
+    assert!(stderr.contains("helper_inline"), "expected static inline helper_inline in stderr: {stderr}");
+    assert!(stderr.contains("fn: C name is a KS keyword"), "expected keyword fn in stderr: {stderr}");
 
     let out = std::fs::read_to_string(app.join("src/demo.ks")).unwrap();
     assert!(out.contains("use std.ffi.CLong"), "expected CLong import:\n{out}");
     assert!(out.contains("pub comptime let DEMO_MAGIC: i32 = 42"), "missing DEMO_MAGIC:\n{out}");
+    assert!(out.contains("pub comptime let DEMO_COMBO: i32 = 298"), "missing DEMO_COMBO:\n{out}");
+    assert!(out.contains("pub comptime let DEMO_MASK: u32 = 4294967295"), "missing DEMO_MASK:\n{out}");
+    assert!(out.contains("pub comptime let DEMO_PI: f64 = 1.5"), "missing DEMO_PI:\n{out}");
     assert!(out.contains("pub comptime let DEMO_TAG: Str = \"hello\""), "missing DEMO_TAG:\n{out}");
+    assert!(out.contains("pub comptime let EXTRA_NUM: i32 = 99"), "missing local header EXTRA_NUM:\n{out}");
+    assert!(out.contains("pub fn bad_ptr() -> Option[*u8]"), "missing pointer-cast macro bad_ptr:\n{out}");
+    assert!(out.contains("pub type WithAnon__anon_1"), "missing generated anon struct:\n{out}");
+    assert!(out.contains("pub type WithAnon"), "missing WithAnon:\n{out}");
+    assert!(out.contains("pub type type_"), "missing renamed keyword struct type_:\n{out}");
+    assert!(out.contains("pub comptime let DEMO_NEG: i32 = -1"), "missing negative enum DEMO_NEG:\n{out}");
     assert!(out.contains("pub comptime let DEMO_OK: "), "missing DEMO_OK:\n{out}");
     assert!(out.contains("pub type DemoCtx"), "missing opaque DemoCtx:\n{out}");
     assert!(out.contains("pub type DemoPoint"), "missing DemoPoint:\n{out}");
@@ -404,9 +434,10 @@ int32_t demo_vfmt(const char *fmt, va_list ap) { (void)fmt; (void)ap; return 0; 
     // Untranslatable items must also be listed in comments.
     assert!(out.contains("// Untranslated items"), "missing untranslated comment:\n{out}");
 
-    // Now build and run a KS program using the generated bindings!
+    // Now build and run a KS program using the generated bindings, including `Ptr[demo_lower].null()`!
     write(&app, "src/main.ks", &format!(r#"
 use demo
+use demo.demo_lower
 use std.ffi.CLong
 use std.ffi.cstr_to_string
 
@@ -418,8 +449,11 @@ fn main() {{
     let y = unsafe {{ demo.demo_maybe(1) }}
     let a = unsafe {{ cstr_to_string(demo.demo_always()) }}
     let ys = match y {{ Some(ptr) => unsafe {{ cstr_to_string(ptr) }}, None => "none".to_string() }}
-    io.println(f"{{demo.DEMO_MAGIC}} {{demo.DEMO_TAG}} {{demo.DEMO_OK}} {{s}} {{g}} {{n.is_none()}} {{ys}} {{a}}")
+    let lp: *demo_lower = unsafe {{ Ptr[demo_lower].null() }}
+    assert(lp.is_null())
+    assert(demo.bad_ptr().is_some())
+    io.println(f"{{demo.DEMO_MAGIC}} {{demo.DEMO_COMBO}} {{demo.DEMO_TAG}} {{demo.DEMO_OK}} {{s}} {{g}} {{n.is_none()}} {{ys}} {{a}}")
 }}
 "#));
-    assert_eq!(right(&app, &["run"]), "42 hello 0 42 7 true yes ok\n");
+    assert_eq!(right(&app, &["run"]), "42 298 hello 0 42 7 true yes ok\n");
 }
