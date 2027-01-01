@@ -33,6 +33,12 @@ fn guard_name(header_path: Str) -> String {
     out
 }
 
+// A word of C or C++ gets a `_`: only the name of a parameter, so nothing changes for the caller.
+fn c_name(name: Str) -> String {
+    let words = " alignas alignof and and_eq asm auto bitand bitor bool break case catch char class compl concept const consteval constexpr constinit const_cast continue co_await co_return co_yield decltype default delete do double dynamic_cast else enum explicit export extern false float for friend goto if inline int long mutable namespace new noexcept not not_eq nullptr operator or or_eq private protected public register reinterpret_cast requires restrict return short signed sizeof static static_assert static_cast struct switch template this thread_local throw true try typedef typeid typename typeof union unsigned using virtual void volatile wchar_t while xor xor_eq "
+    if words.contains(f" {name} ".to_string().as_str()) { f"{name}_".to_string() } else { name.to_string() }
+}
+
 // Extracts `///` doc comment lines immediately preceding a declaration (skipping `@attr` lines).
 fn doc_comments(w: Whole, row: RowId) -> List[String] {
     var out = List[String].new()
@@ -236,6 +242,7 @@ pub fn generate(w: Whole, header_path: Str) -> Result[String, String] {
     for unit in exports {
         let row = w.head(unit).row
         let sym = w.export_name(row)
+        if c_name(sym.as_str()).as_str() != sym.as_str() { return Err(f"exported function `{sym}`: a word of C or C++ cannot be its name, use `@export(\"...\")`".to_string()) }
         let sig = w.p.checked_program.heads.of(row)
         let ret_ty = sig[checked 0]
         let ctx = f"exported function `{sym}`".to_string()
@@ -254,7 +261,7 @@ pub fn generate(w: Whole, header_path: Str) -> Result[String, String] {
                 let pname = if idx < pcount {
                     w.all.name(w.s.file(at.which).tree.node(at.part, w.s.file(at.which).tree.number(at.part, pfrom + idx)).a)
                 } else { "" }
-                let decl = format_c_decl(w, sig[checked p], pname, ctx.as_str(), false, false, false, &col)?
+                let decl = format_c_decl(w, sig[checked p], c_name(pname).as_str(), ctx.as_str(), false, false, false, &col)?
                 params_c.push_str(decl.as_str())
             }
         }
@@ -267,6 +274,7 @@ pub fn generate(w: Whole, header_path: Str) -> Result[String, String] {
     var out = String.new()
     out.write_format(f"#ifndef {guard}\n#define {guard}\n\n")
     out.push_str("#include <stdbool.h>\n#include <stddef.h>\n#include <stdint.h>\n\n")
+    out.push_str("#ifndef KS_ALIGNAS\n#ifdef __cplusplus\n#define KS_ALIGNAS(n) alignas(n)\n#else\n#define KS_ALIGNAS(n) _Alignas(n)\n#endif\n#endif\n\n")
     out.push_str("#ifdef __cplusplus\nextern \"C\" {\n#endif\n\n")
 
     // Forward declarations for structs and unions.
@@ -308,8 +316,9 @@ pub fn generate(w: Whole, header_path: Str) -> Result[String, String] {
                     let fname = if fi.wrapping_to_u32() < fcount {
                         w.all.name(w.s.file(at.which).tree.node(at.part, w.s.file(at.which).tree.number(at.part, ffrom + fi.wrapping_to_u32())).a)
                     } else { "_f" }
-                    let fdecl = format_c_decl(w, fty, fname, f"field `{fname}` of `{name}`".to_string().as_str(), false, true, false, &col)?
-                    out.write_format(f"    {fdecl};\n")
+                    let fdecl = format_c_decl(w, fty, c_name(fname).as_str(), f"field `{fname}` of `{name}`".to_string().as_str(), false, true, false, &col)?
+                    let wide = if fi == 0 && w.p.checked_program.heads.has_attribute(w.s, row, names.ALIGN) { f"KS_ALIGNAS({w.layouts.align(ty)}) ".to_string() } else { String.new() }
+                    out.write_format(f"    {wide}{fdecl};\n")
                 }
             }
             out.push_str("};\n\n")

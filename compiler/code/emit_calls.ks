@@ -116,9 +116,9 @@ impl Writer {
         } else {
             w.all.name(w.p.checked_program.heads.decls.rows[checked row].name).to_string()
         }
-        let sym = if w.options.check_memory && w.options.system == SystemKind.Windows {
-            if raw_sym.as_str() == "malloc" { "__ks_chk_malloc".to_string() } else if raw_sym.as_str() == "calloc" { "__ks_chk_calloc".to_string() } else if raw_sym.as_str() == "realloc" { "__ks_chk_realloc".to_string() } else if raw_sym.as_str() == "free" { "__ks_chk_free".to_string() } else { raw_sym }
-        } else { raw_sym }
+        // The checked ones have names that LLVM does not know, or it removes the calls with the mistake in them.
+        let is_checked = w.options.check_memory && (raw_sym.as_str() == "malloc" || raw_sym.as_str() == "calloc" || raw_sym.as_str() == "realloc" || raw_sym.as_str() == "free")
+        let sym = if !is_checked { raw_sym } else if w.options.system == SystemKind.Windows { f"__ks_chk_{raw_sym}".to_string() } else { f"__interceptor_{raw_sym}".to_string() }
         let spot = w.p.checked_program.heads.spot(w.s, row)
         let is_var = w.s.file(spot.which).tree.number(spot.part, spot.decl.b) & 0x4000_0000 != 0
         let sig = w.p.checked_program.heads.of(row)

@@ -53,7 +53,7 @@ impl Whole {
         }
         if self.head(unit).is_export {
             let row = self.head(unit).row
-            let outside = self.name_in(row, names.EXPORT)
+            let outside = self.export_name(row)
             if name == outside && c_abi.needs_wrapper(self, self.p.checked_program.heads.of(row)) {
                 name.push_str(".__ks")
             }

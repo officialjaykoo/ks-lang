@@ -31,7 +31,7 @@ comptime let HASH: usize = 64
 comptime let PASSES_OF_WHOLE: Str = "default<O3>,ks-base-cases,lto<O3>,ks-wide-masks"
 comptime let PASSES_OF_PART: Str = "default<O3>,ks-base-cases,ks-wide-masks"
 comptime let PASSES_OF_COUNTING: Str = "default<O3>"
-comptime let PASSES_OF_ASAN: Str = "default<O2>,asan"
+comptime let PASSES_OF_ASAN: Str = "asan,default<O2>"
 
 pub type Wanted {
     // The objects are files next to it.

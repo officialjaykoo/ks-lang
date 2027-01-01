@@ -225,6 +225,10 @@ static std::string type_desc(clang::ASTContext &Ctx, clang::QualType QT, int Dep
         }
       }
     }
+    // On x86-64 Linux `va_list` is an array, which a parameter turns into a pointer.
+    if (const auto *DT = llvm::dyn_cast<clang::DecayedType>(QT.getTypePtr())) {
+      if (type_desc(Ctx, DT->getOriginalType(), Depth + 1, Anons) == "unsupported:va_list") return "unsupported:va_list";
+    }
     const clang::Type *Cur = QT.getTypePtr();
     if (llvm::isa<clang::BuiltinType>(Cur) || llvm::isa<clang::PointerType>(Cur) ||
         llvm::isa<clang::ConstantArrayType>(Cur) || llvm::isa<clang::IncompleteArrayType>(Cur) ||

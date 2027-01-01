@@ -706,6 +706,7 @@ pub fn build[S: System + Sync](os: S, io: BlockingIo, w: Whole, o: Options) -> R
         if o.check_memory && !is_win {
             extra_flags.push("-O1".to_string())
             extra_flags.push("-fsanitize=address".to_string())
+            for name in ["malloc", "calloc", "realloc", "free"][..] { extra_flags.push(f"-fno-builtin-{name}".to_string()) }
             extra_flags.push("-fno-omit-frame-pointer".to_string())
             extra_flags.push("-g".to_string())
         } else if o.check_memory && is_win {

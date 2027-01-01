@@ -568,7 +568,11 @@ fn render_bindings(
     for f in fns {
         if dropped_items.contains(f"fn:{f.name}".to_string()) { continue }
         let fname = safe_ident(f.name.as_str())
-        if seen_fn_ks.contains(fname) || seen_consts.contains(fname) || seen_globals.contains(fname) { continue }
+        if seen_fn_ks.contains(fname) { continue }
+        if seen_consts.contains(fname) || seen_globals.contains(fname) {
+            skips.push(BindSkip(line: "0".to_string(), kind: "fn".to_string(), name: f.name.clone(), reason: "a constant or global has the same name".to_string()))
+            continue
+        }
         var ok = true
         var fail_reason = String.new()
         let ret_ks = match map_type(f.ret.as_str(), true, f.ret_nonnull, &env) {

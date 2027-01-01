@@ -93,7 +93,7 @@ fn with_names(w: Whole, writer: Writer, of: String) -> String {
             let row = w.head(unit).row
             if (row == NO_ROW || w.is_in_std(row)) != (turn == 1) { continue }
             let name = w.shown_name(unit)
-            let is_there = of.contains(f"@{name}(".to_string().as_str()) || of.contains(f"@\"{name}\" ".to_string().as_str())
+            let is_there = of.contains(f"@{name}(".to_string().as_str()) || of.contains(f"@\"{name}\" ".to_string().as_str()) || of.contains(f"@\"{name}\"(".to_string().as_str())
             let count = taken.get(name).unwrap_or(if is_there { 1 } else { 0 })
             let _ = taken.insert(name.clone(), count + 1)
             names[checked number.to_usize()] = if count == 0 { name } else { f"{name}.{count}".to_string() }

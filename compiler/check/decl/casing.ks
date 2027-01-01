@@ -235,7 +235,7 @@ impl Walk {
         let root = file.tree.node(part, part.node_count - 1)
         let is_pub = root.kind == NodeKind.Item && file.tree.number(part, root.b) == 1
         let is_member = item != number
-        let is_c = decl.kind == NodeKind.Type && attributes.find(file, part, names.C) != NONE
+        let is_c = (decl.kind == NodeKind.Type || decl.kind == NodeKind.ComptimeLet) && attributes.find(file, part, names.C) != NONE
         let is_shown = (decl.kind == NodeKind.Type || decl.kind == NodeKind.Enum) && is_printed(file, part, root)
         let field_style = if is_c { Style.Any } else { Style.Snake }
         let at = Around(module: module, item: item, part: number)

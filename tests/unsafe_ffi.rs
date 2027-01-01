@@ -1273,6 +1273,19 @@ int main(void) {{
         .expect("ksc build --lib=static");
     assert!(build_s.status.success() && static_path.exists());
 
+    // Alignment, words of C as names, and debug info.
+    let wide_ks = dir.join("wide.ks");
+    std::fs::write(&wide_ks, "@c\n@align(32)\n@derive(Copy)\npub type Wide { pub a: i64 }\n@export\npub fn wide(register: Wide) -> Wide { Wide(a: register.a + 1) }\n").unwrap();
+    let wide_a = dir.join("wide.a");
+    let out = Command::new(ksc).args(["build", "--lib=static", "-g1", wide_ks.to_str().unwrap(), "-o", wide_a.to_str().unwrap()]).output().unwrap();
+    assert!(out.status.success(), "--lib -g1: {}", String::from_utf8_lossy(&out.stderr));
+    let wide_c = dir.join("wide.c");
+    std::fs::write(&wide_c, "#include \"wide.h\"\nint main(void) { Wide w = { 41 }; return sizeof(Wide) == 32 && _Alignof(Wide) == 32 && wide(w).a == 42 ? 0 : 1; }\n").unwrap();
+    let wide_exe = dir.join(if cfg!(windows) { "wide.exe" } else { "wide" });
+    let out = Command::new(&cc).args([wide_c.to_str().unwrap(), wide_a.to_str().unwrap(), "-o", wide_exe.to_str().unwrap()]).output().unwrap();
+    assert!(out.status.success(), "wide.c: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(Command::new(&wide_exe).status().unwrap().success());
+
     // Non-C type refusal.
     let bad_ks = dir.join("bad.ks");
     std::fs::write(&bad_ks, "@export\npub fn bad(s: String) -> i32 { 0 }\n").unwrap();

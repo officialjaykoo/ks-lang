@@ -7,6 +7,9 @@ use driver.c_build
 use driver.system.System
 
 comptime let TRACE_C: Str = "
+#ifndef _WIN32
+#define _GNU_SOURCE
+#endif
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -276,7 +279,6 @@ void __ks_print_trace(void) {
 }
 
 #else
-#define _GNU_SOURCE
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -285,21 +287,25 @@ void __ks_print_trace(void) {
 #include <unistd.h>
 #include <unwind.h>
 
+void __ks_trace_init(void);
+
 typedef struct {
     uint64_t addrs[64];
     int count;
-    int is_crash;
     int is_pie;
 } KsUnwindState;
 
 static _Unwind_Reason_Code ks_unwind_cb(struct _Unwind_Context *ctx, void *arg) {
     KsUnwindState *st = (KsUnwindState *)arg;
     if (st->count >= 64) return _URC_END_OF_STACK;
-    uintptr_t ip = _Unwind_GetIP(ctx);
+    // After a signal the address is the instruction that failed, not the one after a call.
+    int before = 0;
+    uintptr_t ip = _Unwind_GetIPInfo(ctx, &before);
     if (ip == 0) return _URC_END_OF_STACK;
-    Dl_info info;
-    if (dladdr((void *)ip, &info) && info.dli_fbase) {
-        uintptr_t adj = (st->count == 0 && st->is_crash) ? ip : (ip > 0 ? ip - 1 : ip);
+    // Only code of the program itself: the symbolizer reads no other file.
+    Dl_info info, own;
+    if (dladdr((void *)ip, &info) && info.dli_fbase && dladdr((void *)__ks_trace_init, &own) && info.dli_fbase == own.dli_fbase) {
+        uintptr_t adj = before ? ip : ip - 1;
         uint64_t sym = st->is_pie ? (uint64_t)(adj - (uintptr_t)info.dli_fbase) : (uint64_t)adj;
         st->addrs[st->count++] = sym;
     }
@@ -391,14 +397,13 @@ static int ks_run_symbolizer_posix(const char *tool, int mode, const char *exe, 
     return good;
 }
 
-static void ks_trace_emit_posix(int is_crash) {
+static void ks_trace_emit_posix(void) {
     char exe[1024];
     ssize_t elen = readlink(\"/proc/self/exe\", exe, sizeof(exe) - 1);
     if (elen <= 0) return;
     exe[elen] = 0;
     KsUnwindState st;
     st.count = 0;
-    st.is_crash = is_crash;
     st.is_pie = ks_is_pie_elf(exe);
     _Unwind_Backtrace(ks_unwind_cb, &st);
     if (st.count == 0) return;
@@ -425,7 +430,7 @@ static void ks_sig_handler(int sig, siginfo_t *info, void *ucontext) {
         else if (sig == SIGABRT) label = \"SIGABRT (abort)\";
         fprintf(stderr, \"crash: %s\\n\", label);
         fflush(stderr);
-        ks_trace_emit_posix(1);
+        ks_trace_emit_posix();
     }
     signal(sig, SIG_DFL);
     raise(sig);
@@ -450,7 +455,7 @@ void __ks_trace_init(void) {
 
 void __ks_print_trace(void) {
     ks_trace_stopping = 1;
-    ks_trace_emit_posix(0);
+    ks_trace_emit_posix();
 }
 #endif
 "
