@@ -11,11 +11,36 @@ use driver.options.Command
 use driver.project
 use driver.system.System
 
+fn wants_help(cmd: Str, args: List[String]) -> bool {
+    for i in 2..args.len() {
+        let a = args[checked i].as_str()
+        if cmd == "run" && a == "--" { return false }
+        if a == "--help" || a == "-h" { return true }
+    }
+    false
+}
+
 pub fn main_on[S: System + Sync](os: S, io: BlockingIo) {
     os.start()
     let args = io.args()
     let name = if args.len() > 1 { args[1].as_str() } else { "help" }
-    let result = if name == "build" { start(os, io, Command.Build, args) } else if name == "run" { start(os, io, Command.Run, args) } else if name == "test" { start(os, io, Command.Test, args) } else if name == "check" { start(os, io, Command.Check, args) } else if name == "fix" { start(os, io, Command.Fix, args) } else if name == "new" { project.make(os, io, args) } else if name == "add" { project.add(os, io, commands.VERSION, args) } else if name == "bind" { bind.run(os, io, args) } else if name == "explain" { doc.explain(io, args) } else if name == "doc" { doc.doc(os, io, args) } else if name == "version" || name == "--version" || name == "-V" {
+    let result: Result[(), String] = if name == "help" || name == "--help" || name == "-h" {
+        if args.len() > 2 && name == "help" {
+            match options.help_for(args[2].as_str()) {
+                Some(text) => {
+                    io.println(text.trim_end())
+                    Ok(())
+                }
+                None => Err(f"unknown command `{args[2]}`\n\n{USAGE.trim_end()}".to_string()),
+            }
+        } else {
+            io.println(USAGE.trim_end())
+            Ok(())
+        }
+    } else if wants_help(name, args) && options.help_for(name).is_some() {
+        io.println(options.help_for(name).unwrap().trim_end())
+        Ok(())
+    } else if name == "build" { start(os, io, Command.Build, args) } else if name == "run" { start(os, io, Command.Run, args) } else if name == "test" { start(os, io, Command.Test, args) } else if name == "check" { start(os, io, Command.Check, args) } else if name == "fix" { start(os, io, Command.Fix, args) } else if name == "new" { project.make(os, io, args) } else if name == "add" { project.add(os, io, commands.VERSION, args) } else if name == "bind" { bind.run(os, io, args) } else if name == "explain" { doc.explain(io, args) } else if name == "doc" { doc.doc(os, io, args) } else if name == "version" || name == "--version" || name == "-V" {
         io.println(f"ksc {commands.VERSION} (LLVM {llvm.version()}, host {os.kind().platform().triple})")
         Ok(())
     } else if name == "ld" {
@@ -29,9 +54,6 @@ pub fn main_on[S: System + Sync](os: S, io: BlockingIo) {
     } else if name == "cc-inspect" {
         // Embedded Clang AST/macro inspector subprocess: see `c_build.ks` and `bind.ks`.
         os.exit(llvm.clang_inspect(args))
-        Ok(())
-    } else if name == "help" || name == "--help" || name == "-h" {
-        io.println(USAGE.trim_end())
         Ok(())
     } else { Err(f"unknown command `{name}`\n\n{USAGE.trim_end()}".to_string()) }
     match result {

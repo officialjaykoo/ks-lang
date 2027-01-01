@@ -10,6 +10,7 @@ use driver.fetch
 use driver.lock
 use driver.manifest
 use driver.manifest.Manifest
+use driver.options
 use driver.options.Command
 use driver.options.LibKind
 use driver.options.Options
@@ -159,7 +160,7 @@ pub fn make[S: System + Sync](os: S, io: BlockingIo, args: List[String]) -> Resu
     var (name, is_lib) = (String.new(), false)
     for (i, arg) in args.iter().enumerate() {
         if i < 2 { continue }
-        if arg.as_str() == "--lib" { is_lib = true } else if arg.starts_with("-") { return Err(f"unknown flag `{arg}`".to_string()) } else if name.is_empty() { name = arg.clone() } else { return Err(f"unexpected extra input `{arg}`".to_string()) }
+        if arg.as_str() == "--lib" { is_lib = true } else if arg.starts_with("-") { return Err(options.unknown_flag_msg(arg.as_str(), ["--lib", "--help", "-h"][..])) } else if name.is_empty() { name = arg.clone() } else { return Err(f"unexpected extra input `{arg}`".to_string()) }
     }
     if name.is_empty() { return Err("missing name: `ksc new NAME`".to_string()) }
     if !manifest.is_name(name.as_str()) { return Err(manifest.not_a_name(name.as_str())) }
@@ -192,7 +193,7 @@ pub fn add[S: System + Sync](os: S, io: BlockingIo, own: Str, args: List[String]
     var wanted = String.new()
     for (i, arg) in args.iter().enumerate() {
         if i < 2 { continue }
-        if arg.starts_with("-") { return Err(f"unknown flag `{arg}`".to_string()) }
+        if arg.starts_with("-") { return Err(options.unknown_flag_msg(arg.as_str(), ["--help", "-h"][..])) }
         if !wanted.is_empty() { return Err(f"unexpected extra input `{arg}`".to_string()) }
         wanted = arg.clone()
     }

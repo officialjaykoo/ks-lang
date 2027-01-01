@@ -12,6 +12,7 @@ use check.program
 use check.types.Kind
 use code.layouts.Layouts
 use driver.c_build
+use driver.options
 use driver.own_files.OwnFiles
 use driver.system.System
 use mir.program.Program
@@ -787,7 +788,7 @@ pub fn run[S: System + Sync](os: S, io: BlockingIo, args: List[String]) -> Resul
                 defines.push(arg[checked 2..].to_string())
             }
         } else if arg.starts_with("-") {
-            return Err(f"unknown flag `{arg}` for `ksc bind`".to_string())
+            return Err(options.unknown_flag_msg(arg, ["-o", "-I", "-D", "--help", "-h"][..]))
         } else if header.is_empty() {
             header = arg.to_string()
         } else {
