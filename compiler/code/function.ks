@@ -119,7 +119,7 @@ impl Writer {
             self.body.push_str("ret:\n")
             self.write_return(w)
         }
-        if head.is_cold { line.push_str(" cold noinline") } else if (self.version != 0 && self.u.inner == NONE) || head.is_never_inline || w.modules.stays[checked unit.to_usize()] { line.push_str(" noinline") }
+        if head.is_cold { line.push_str(" cold noinline") } else if (self.version != 0 && self.u.inner == NONE) || head.is_never_inline || w.modules.stays[checked unit.to_usize()] || (w.options.debug != 0 && unit == w.main) { line.push_str(" noinline") }
         if head.is_always_inline { line.push_str(" alwaysinline") }
         line.write_format(f" #{self.group()}{self.end_debug()}")
         self.text.out.write_format(f"{line} {{\nentry:\n{self.entry}  br label %b0\n{self.body}{self.tail}}}\n\n")

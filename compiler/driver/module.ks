@@ -19,15 +19,16 @@ pub fn module_text(w: Whole, number: u32, asks: bool, inout open: List[String], 
     writer.text.has_all = is_split && is_main
     for unit in w.modules.modules[checked number.to_usize()].units.iter() { writer.text.need(unit) }
     let (counts, tests) = (w.options.counts, w.options.tests)
-    var before = runtime.functions(w.options.system.platform(), tests)
+    let has_trace = w.options.debug != 0 && !w.options.is_lib
+    var before = runtime.functions(w.options.system.platform(), tests, has_trace)
     if is_main && tests {
         writer.write_tests(w, &before)
-        before.push_str(runtime.start(w.options.system.platform(), true).as_str())
+        before.push_str(runtime.start(w.options.system.platform(), true, has_trace).as_str())
     } else if is_main && !w.options.is_lib {
         // The name comes first: it can declare the function.
         let main = writer.named(w, w.main)
         before.write_format(f"define private void @__ks_main() #0 {{\n  call void {main}()\n  ret void\n}}\n")
-        before.push_str(runtime.start(w.options.system.platform(), false).as_str())
+        before.push_str(runtime.start(w.options.system.platform(), false, has_trace).as_str())
     }
     // Each can ask for more of all of them.
     var (units, later, versions, drops) = (0usize, 0usize, 0usize, 0usize)
@@ -70,10 +71,11 @@ pub fn module_text(w: Whole, number: u32, asks: bool, inout open: List[String], 
     if is_split && is_main {
         for of in [("__ks_stdin", text.STDIN), ("__ks_sched_state", text.SCHEDULER)][..] { writer.text.define_variable(of.0, of.1) }
     }
-    before.write_format(f"attributes #0 = {{ \"target-cpu\"=\"{w.options.cpu}\" \"target-features\"=\"{w.options.features}\" }}\n")
+    let uw = if w.options.debug != 0 { " uwtable" } else { "" }
+    before.write_format(f"attributes #0 = {{{uw} \"target-cpu\"=\"{w.options.cpu}\" \"target-features\"=\"{w.options.features}\" }}\n")
     if writer.text.asks_cpu {
         before.push_str(target.ASK_CPU)
-        for (i, of) in target.VERSIONS[..].iter().enumerate() { before.write_format(f"attributes #{i + 1} = {{ \"target-cpu\"=\"{w.options.cpu}\" \"target-features\"=\"{of.features}\" }}\n") }
+        for (i, of) in target.VERSIONS[..].iter().enumerate() { before.write_format(f"attributes #{i + 1} = {{{uw} \"target-cpu\"=\"{w.options.cpu}\" \"target-features\"=\"{of.features}\" }}\n") }
     }
     if is_main && !w.options.is_lib { before.push_str(w.options.system.platform().manifest) }
     before.push_str(writer.debug.text().as_str())

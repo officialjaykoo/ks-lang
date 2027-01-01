@@ -23,7 +23,7 @@ OUT = os.path.join(ROOT, "target", "release-files")
 FOLDER = os.path.join(OUT, NAME)
 # Every CPU that the system runs on, not the one of this machine.
 CPU = "armv8-a" if run.ON_ARM else "x86-64"
-PARTS = ["passes", "irreader", "profiledata", "option", "frontendopenmp", "x86", "aarch64"]
+PARTS = ["passes", "irreader", "profiledata", "option", "frontendopenmp", "symbolize", "x86", "aarch64"]
 if run.WINDOWS:
     PARTS += ["lto", "dtlto", "libdriver", "windowsdriver", "debuginfopdb"]
 MINGW = os.environ.get("KS_MINGW", "C:/msys64/mingw64")

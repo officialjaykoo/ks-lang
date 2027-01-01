@@ -35,6 +35,7 @@ use driver.show
 use driver.show.Shown
 use driver.system.System
 use driver.time_report
+use driver.trace_rt
 use driver.time_report.Times
 use driver.why_slow
 use finish.middle.Middle
@@ -330,6 +331,9 @@ fn compile[S: System + Sync](os: S, io: BlockingIo, o: Options, exe: Str, linked
     let to_link = io.now()
     var link_paths = made.paths.clone()
     for c_obj in c_built.objects { link_paths.push(c_obj.clone()) }
+    if level != 0 && !is_lib {
+        link_paths.push(trace_rt.object(os, io, whole.options.system)?)
+    }
     let result = links.link(os, io, whole, link_paths, o, linked)
     objects.remove(os, made)
     result?

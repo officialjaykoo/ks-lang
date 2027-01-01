@@ -47,6 +47,10 @@ pub fn main_on[S: System + Sync](os: S, io: BlockingIo) {
         // How `ksc` calls itself on Windows: see `links.ks`.
         os.exit(llvm.link(args))
         Ok(())
+    } else if name == "symbolize" {
+        // DWARF symbolizer used by `-g`/`-g1` call paths on installed `ksc`: see `trace_rt.ks`.
+        os.exit(llvm.symbolize(args))
+        Ok(())
     } else if name == "cc" {
         // Embedded Clang C compiler subprocess: see `c_build.ks`.
         os.exit(llvm.clang_cc(args))

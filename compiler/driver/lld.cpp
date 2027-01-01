@@ -1,5 +1,37 @@
-// The linker inside of `ksc` for Windows, so that a released one needs no other program. `scripts/release.py` builds it with `KS_LLD`; without
-// that there is none, and `ksc` calls a C compiler.
+// The linker inside of `ksc` for Windows, and DWARF symbolizer (`ksc symbolize`) for `-g`/`-g1` call paths.
+// `scripts/release.py` builds the linker with `KS_LLD`; without that there is none, and `ksc` calls a C compiler.
+
+#include "llvm/DebugInfo/Symbolize/Symbolize.h"
+#include "llvm/Support/Error.h"
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+
+// Symbolizes a list of hex addresses in an executable, including inlined frames, in GNU `func\nfile:line\n` format.
+extern "C" int ks_symbolize(const char *const *Args, size_t Count) {
+  if (Count < 2) return 1;
+  std::string Exe = Args[1];
+  llvm::symbolize::LLVMSymbolizer::Options Opts;
+  Opts.Demangle = false;
+  llvm::symbolize::LLVMSymbolizer Sym(Opts);
+  for (size_t i = 2; i < Count; ++i) {
+    uint64_t Addr = std::strtoull(Args[i], nullptr, 0);
+    auto Res = Sym.symbolizeInlinedCode(Exe, {Addr, llvm::object::SectionedAddress::UndefSection});
+    if (!Res) {
+      llvm::consumeError(Res.takeError());
+      continue;
+    }
+    uint32_t N = Res->getNumberOfFrames();
+    for (uint32_t f = 0; f < N; ++f) {
+      const auto &F = Res->getFrame(f);
+      std::printf("%s\n%s:%u\n", F.FunctionName.c_str(), F.FileName.c_str(), F.Line);
+    }
+  }
+  std::fflush(stdout);
+  return 0;
+}
 
 #ifdef KS_LLD
 // Its value is a file with empty functions for the CPUs that `ksc` does not have.
@@ -26,9 +58,6 @@ extern "C" int ks_link(const char *const *Args, size_t Count) {
   return lld::lldMain({Args, Count}, llvm::outs(), llvm::errs(), {{lld::MinGW, &lld::mingw::link}}).retCode;
 }
 #else
-#include <cstddef>
-#include <cstdio>
-
 extern "C" int ks_link(const char *const *, size_t) {
   std::fputs("this `ksc` has no linker of its own\n", stderr);
   return 1;

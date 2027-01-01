@@ -40,14 +40,19 @@ entry:
 
 "
 
-// Its functions, also for a program that names the test in which it stops.
-pub fn functions(platform: Platform, tests: bool) -> String {
+// Its functions, also for a program that names the test in which it stops (and prints call paths with `-g`/`-g1`).
+pub fn functions(platform: Platform, tests: bool, has_trace: bool) -> String {
     var made = f"{FUNCTIONS}{platform.functions}".to_string()
     if tests {
         made = made.replaced("i64 %4) cold noinline nounwind memory(inaccessiblemem: readwrite) #0", "i64 %4) cold noinline nounwind #0")
         made = made.replaced("ptr %0, i64 %2, i64 %3, i64 %4)\n", STOP_OF_TEST)
         made.push_str("@line.end = private unnamed_addr constant [2 x i8] c\"\\0A\\00\", align 1\n")
         made.push_str("@stop.test = private unnamed_addr constant [30 x i8] c\"test %s ... FAILED at %s: %s\\0A\\00\", align 1\n")
+    }
+    if has_trace {
+        made = made.replaced("i64 %4) cold noinline nounwind memory(inaccessiblemem: readwrite) #0", "i64 %4) cold noinline nounwind #0")
+        made = made.replaced("  call void @__ks_write_error(ptr %line, i64 %len)\n", "  call void @__ks_write_error(ptr %line, i64 %len)\n  call void @__ks_print_trace()\n")
+        made.push_str("declare void @__ks_trace_init()\ndeclare void @__ks_print_trace()\n")
     }
     made
 }
@@ -79,8 +84,9 @@ pub fn state(how: Str, counts: bool, tests: bool) -> String {
 }
 
 // Its start, which calls `__ks_main`. For tests that gives the exit code.
-pub fn start(platform: Platform, tests: bool) -> String {
-    let made = MAIN.replaced("entry:\n", f"entry:\n{platform.first_of_main}".to_string().as_str())
+pub fn start(platform: Platform, tests: bool, has_trace: bool) -> String {
+    let init = if has_trace { "  call void @__ks_trace_init()\n" } else { "" }
+    let made = MAIN.replaced("entry:\n", f"entry:\n{platform.first_of_main}{init}".to_string().as_str())
     if tests { made.replaced("  call void @__ks_main()\n  ret i32 0\n", "  %code = call i32 @__ks_main()\n  ret i32 %code\n") } else { made }
 }
 
