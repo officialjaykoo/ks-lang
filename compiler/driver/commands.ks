@@ -23,6 +23,7 @@ use code.whole.Whole
 use driver.c_build
 use driver.c_header
 use driver.links
+use driver.mem_check_rt
 use driver.objects
 use driver.objects.Wanted
 use driver.options.Command
@@ -248,7 +249,7 @@ pub fn check[S: System + Sync](os: S, io: BlockingIo, o: Options) -> Result[(), 
     if !o.emits_mir { return Ok(()) }
     let (cpu, features) = target_of(os, o)?
     let can = made_for(os, o).platform().cpu.abilities(cpu.as_str(), features.as_str())
-    let whole = Whole.of(move found.p, move found.middle, move found.s, move found.all, Target(system: made_for(os, o), cpu: cpu, features: features, can: can, is_host: true, module_size: modules.WHOLE, overflow: o.overflow, counts: false, copies: false, sorts_plainly: false, is_named: true, debug: 0, tests: false, tests_all: false, check_proofs: checks_proofs(os), is_lib: false, is_shared: false))
+    let whole = Whole.of(move found.p, move found.middle, move found.s, move found.all, Target(system: made_for(os, o), cpu: cpu, features: features, can: can, is_host: true, module_size: modules.WHOLE, overflow: o.overflow, counts: false, copies: false, sorts_plainly: false, is_named: true, debug: 0, tests: false, tests_all: false, check_proofs: checks_proofs(os), is_lib: false, is_shared: false, check_memory: false))
     io.print(mir_text.text(whole).as_str())
     Ok(())
 }
@@ -290,7 +291,7 @@ fn compile[S: System + Sync](os: S, io: BlockingIo, o: Options, exe: Str, linked
     // For tests: another size of a module, for each program, or one module with 0.
     // The remarks are of one module, and need its lines.
     let looks = o.why_slow.is_on || !o.why_slow_file.is_empty()
-    let level = if looks && o.debug == 0 { debug.LINES } else { o.debug }
+    let level = if (looks || o.check_memory) && o.debug == 0 { debug.LINES } else { o.debug }
     let module_size = if looks { modules.WHOLE } else { match os.variable("KSC_SPLIT") {
         Some(size) => match size.try_parse_usize() {
             Some(0) => modules.WHOLE,
@@ -301,7 +302,7 @@ fn compile[S: System + Sync](os: S, io: BlockingIo, o: Options, exe: Str, linked
     } }
     let tests = o.command == Command.Test
     let is_lib = o.lib != LibKind.None
-    let whole = Whole.of(move found.p, move found.middle, move found.s, move found.all, Target(system: made_for(os, o), cpu: cpu, features: features, can: can, is_host: o.cpu.is_empty() || o.cpu.as_str() == "native", module_size: module_size, overflow: o.overflow, counts: o.counts, copies: os.variable("KSC_NO_IN_PLACE").is_some(), sorts_plainly: o.sorts_plainly, is_named: o.emits_llvm || level != 0, debug: level, tests: tests, tests_all: o.tests_all, check_proofs: checks_proofs(os), is_lib: is_lib, is_shared: o.lib == LibKind.Shared))
+    let whole = Whole.of(move found.p, move found.middle, move found.s, move found.all, Target(system: made_for(os, o), cpu: cpu, features: features, can: can, is_host: o.cpu.is_empty() || o.cpu.as_str() == "native", module_size: module_size, overflow: o.overflow, counts: o.counts, copies: os.variable("KSC_NO_IN_PLACE").is_some(), sorts_plainly: o.sorts_plainly, is_named: o.emits_llvm || level != 0, debug: level, tests: tests, tests_all: o.tests_all, check_proofs: checks_proofs(os), is_lib: is_lib, is_shared: o.lib == LibKind.Shared, check_memory: o.check_memory))
     if !tests && !is_lib && whole.main == NONE && o.libs.is_empty() {
         let hint = "a program starts at `fn main()`; `ksc check`, `ksc test`, and `ksc build --lib` need none".to_string()
         say(io, placeless(o.file.as_str(), Code.E0004, f"undefined function `main` in {o.file}".to_string().as_str(), Some(hint)), o.is_json)
@@ -333,6 +334,9 @@ fn compile[S: System + Sync](os: S, io: BlockingIo, o: Options, exe: Str, linked
     for c_obj in c_built.objects { link_paths.push(c_obj.clone()) }
     if level != 0 && !is_lib {
         link_paths.push(trace_rt.object(os, io, whole.options.system)?)
+    }
+    if o.check_memory && whole.options.system == SystemKind.Windows {
+        link_paths.push(mem_check_rt.object(os, io, whole.options.system)?)
     }
     let result = links.link(os, io, whole, link_paths, o, linked)
     objects.remove(os, made)

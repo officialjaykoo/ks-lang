@@ -8,6 +8,7 @@ use check.types
 use check.types.Kind
 use code.c_abi
 use code.c_abi.AbiPass
+use code.target.SystemKind
 use code.text
 use code.text.I64
 use code.text.PTR
@@ -112,11 +113,14 @@ impl Writer {
     // The C symbol name of an `extern "C"` declaration (`@name("...")` if present, else its KS name).
     pub fn declare_extern(inout self, w: Whole, item: u32) -> String {
         let row = w.item(item).row()
-        let sym = if w.p.checked_program.heads.has_attribute(w.s, row, names.NAME) {
+        let raw_sym = if w.p.checked_program.heads.has_attribute(w.s, row, names.NAME) {
             w.name_in(row, names.NAME)
         } else {
             w.all.name(w.p.checked_program.heads.decls.rows[checked row].name).to_string()
         }
+        let sym = if w.options.check_memory && w.options.system == SystemKind.Windows {
+            if raw_sym.as_str() == "malloc" { "__ks_chk_malloc".to_string() } else if raw_sym.as_str() == "calloc" { "__ks_chk_calloc".to_string() } else if raw_sym.as_str() == "realloc" { "__ks_chk_realloc".to_string() } else if raw_sym.as_str() == "free" { "__ks_chk_free".to_string() } else { raw_sym }
+        } else { raw_sym }
         let spot = w.p.checked_program.heads.spot(w.s, row)
         let is_var = w.s.file(spot.which).tree.number(spot.part, spot.decl.b) & 0x4000_0000 != 0
         let sig = w.p.checked_program.heads.of(row)

@@ -72,10 +72,11 @@ pub fn module_text(w: Whole, number: u32, asks: bool, inout open: List[String], 
         for of in [("__ks_stdin", text.STDIN), ("__ks_sched_state", text.SCHEDULER)][..] { writer.text.define_variable(of.0, of.1) }
     }
     let uw = if w.options.debug != 0 { " uwtable" } else { "" }
-    before.write_format(f"attributes #0 = {{{uw} \"target-cpu\"=\"{w.options.cpu}\" \"target-features\"=\"{w.options.features}\" }}\n")
+    let asan = if w.options.check_memory && w.options.system != target.SystemKind.Windows { " sanitize_address" } else { "" }
+    before.write_format(f"attributes #0 = {{{uw}{asan} \"target-cpu\"=\"{w.options.cpu}\" \"target-features\"=\"{w.options.features}\" }}\n")
     if writer.text.asks_cpu {
         before.push_str(target.ASK_CPU)
-        for (i, of) in target.VERSIONS[..].iter().enumerate() { before.write_format(f"attributes #{i + 1} = {{{uw} \"target-cpu\"=\"{w.options.cpu}\" \"target-features\"=\"{of.features}\" }}\n") }
+        for (i, of) in target.VERSIONS[..].iter().enumerate() { before.write_format(f"attributes #{i + 1} = {{{uw}{asan} \"target-cpu\"=\"{w.options.cpu}\" \"target-features\"=\"{of.features}\" }}\n") }
     }
     if is_main && !w.options.is_lib { before.push_str(w.options.system.platform().manifest) }
     before.push_str(writer.debug.text().as_str())

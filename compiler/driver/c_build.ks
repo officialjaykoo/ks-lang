@@ -677,7 +677,7 @@ pub fn build[S: System + Sync](os: S, io: BlockingIo, w: Whole, o: Options) -> R
     let cpu_s = w.options.cpu.clone()
     let is_arm = w.options.system == SystemKind.LinuxArm
     let is_win = os.kind() == SystemKind.Windows
-    let env_id = sha256.hex(f"{comp_id} {triple_s} {cpu_s} {w.options.features} {o.debug}".to_string().as_bytes())
+    let env_id = sha256.hex(f"{comp_id} {triple_s} {cpu_s} {w.options.features} {o.debug} {o.check_memory}".to_string().as_bytes())
     let sys_incs = system_include_args(os)
 
     var jobs = List[CJob].new()
@@ -703,7 +703,21 @@ pub fn build[S: System + Sync](os: S, io: BlockingIo, w: Whole, o: Options) -> R
             def_key.write_format(f"{d}\n")
         }
         var flag_key = String.new()
-        for fl in pkg.c.flags { flag_key.write_format(f"{fl}\n") }
+        var extra_flags = pkg.c.flags.clone()
+        if o.check_memory && !is_win {
+            extra_flags.push("-O1".to_string())
+            extra_flags.push("-fsanitize=address".to_string())
+            extra_flags.push("-fno-omit-frame-pointer".to_string())
+            extra_flags.push("-g".to_string())
+        } else if o.check_memory && is_win {
+            extra_flags.push("-O1".to_string())
+            extra_flags.push("-fno-builtin-malloc".to_string())
+            extra_flags.push("-fno-builtin-calloc".to_string())
+            extra_flags.push("-fno-builtin-realloc".to_string())
+            extra_flags.push("-fno-builtin-free".to_string())
+            extra_flags.push("-g".to_string())
+        }
+        for fl in extra_flags { flag_key.write_format(f"{fl}\n") }
 
         for src_rel in pkg.c.sources {
             let src_path = join_pkg(pkg.folder.as_str(), src_rel.as_str())
@@ -725,7 +739,7 @@ pub fn build[S: System + Sync](os: S, io: BlockingIo, w: Whole, o: Options) -> R
             let idx = jobs.len()
             jobs.push(CJob(
                 idx: idx, src_path: src_path, base_key: base_key, meta_path: meta_path, full_key: full_key,
-                inc_args: inc_args.clone(), def_args: def_args.clone(), flags: pkg.c.flags.clone(),
+                inc_args: inc_args.clone(), def_args: def_args.clone(), flags: extra_flags.clone(),
                 ll_path: String.new(), abi_path: String.new(), ll_size: 0, obj_path: String.new(), error: String.new(),
             ))
         }
@@ -757,16 +771,36 @@ pub fn build[S: System + Sync](os: S, io: BlockingIo, w: Whole, o: Options) -> R
     var obj_jobs = List[CJob].new()
     for i in order {
         let sz = jobs[checked i].ll_size
-        if sz > 0 && sz <= INLINE_LIMIT && merged_bytes + sz <= INLINE_TOTAL_LIMIT {
+        if !o.check_memory && sz > 0 && sz <= INLINE_LIMIT && merged_bytes + sz <= INLINE_TOTAL_LIMIT {
             merged_bytes += sz
             built.inline_ir.push(jobs[checked i].ll_path.clone())
         } else {
-            let obj_path = os.inside(cache.as_str(), f"{jobs[checked i].full_key}.o".to_string().as_str())
+            var use_ll = jobs[checked i].ll_path.clone()
+            var obj_key = jobs[checked i].full_key.clone()
+            if o.check_memory && is_win {
+                match io.read_file(use_ll.as_str()) {
+                    Ok(ir_txt) => {
+                        let rew = ir_txt
+                            .replaced("dllimport ", "")
+                            .replaced("@malloc(", "@__ks_chk_malloc(")
+                            .replaced("@calloc(", "@__ks_chk_calloc(")
+                            .replaced("@realloc(", "@__ks_chk_realloc(")
+                            .replaced("@free(", "@__ks_chk_free(")
+                        let rew_ll = os.inside(cache.as_str(), f"{obj_key}.chk.ll".to_string().as_str())
+                        if io.write_file(rew_ll.as_str(), rew.as_str()).is_ok() {
+                            use_ll = rew_ll
+                            obj_key = f"{obj_key}.chk".to_string()
+                        }
+                    }
+                    Err(_) => {}
+                }
+            }
+            let obj_path = os.inside(cache.as_str(), f"{obj_key}.o".to_string().as_str())
             var oj = CJob(
                 idx: jobs[checked i].idx, src_path: jobs[checked i].src_path.clone(),
-                base_key: String.new(), meta_path: String.new(), full_key: jobs[checked i].full_key.clone(),
+                base_key: String.new(), meta_path: String.new(), full_key: obj_key,
                 inc_args: List.new(), def_args: List.new(), flags: List.new(),
-                ll_path: jobs[checked i].ll_path.clone(), abi_path: String.new(), ll_size: sz,
+                ll_path: use_ll, abi_path: String.new(), ll_size: sz,
                 obj_path: obj_path, error: String.new(),
             )
             obj_jobs.push(move oj)

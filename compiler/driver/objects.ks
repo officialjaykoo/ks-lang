@@ -10,6 +10,7 @@ use code.llvm
 use code.llvm.Job
 use code.llvm.Machine
 use code.remarks.Remarks
+use code.target.SystemKind
 use code.whole.Whole
 use driver.module
 use driver.profile.Profile
@@ -30,6 +31,7 @@ comptime let HASH: usize = 64
 comptime let PASSES_OF_WHOLE: Str = "default<O3>,ks-base-cases,lto<O3>,ks-wide-masks"
 comptime let PASSES_OF_PART: Str = "default<O3>,ks-base-cases,ks-wide-masks"
 comptime let PASSES_OF_COUNTING: Str = "default<O3>"
+comptime let PASSES_OF_ASAN: Str = "default<O2>,asan"
 
 pub type Wanted {
     // The objects are files next to it.
@@ -183,7 +185,7 @@ fn make_one[S: System + Sync](os: S, io: BlockingIo, w: Whole, wanted: Wanted, n
         return
     }
     // The passes for a whole program are of no use for counting.
-    let passes = if wanted.profile.trains { PASSES_OF_COUNTING } else if is_split { PASSES_OF_PART } else { PASSES_OF_WHOLE }
+    let passes = if w.options.check_memory && w.options.system != SystemKind.Windows { PASSES_OF_ASAN } else if wanted.profile.trains { PASSES_OF_COUNTING } else if is_split { PASSES_OF_PART } else { PASSES_OF_WHOLE }
     let before = io.now()
     match machine.make_object(io, text.as_str(), Job(passes: passes, profile: wanted.profile.path.clone(), trains: wanted.profile.trains, shows: shows, looks_at: wanted.looks_at.clone(), extra_ir: module_extra), object.as_str()) {
         Ok(found) => {

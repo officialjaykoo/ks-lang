@@ -56,6 +56,8 @@ pub type Options {
     // Where to write what `why_slow` finds as JSON, or nothing.
     pub why_slow_file: String,
     pub overflow: Overflow,
+    // Check memory errors (`--check-memory`: ASan on Linux, guard-page allocator on Windows).
+    pub check_memory: bool,
     // The CPU, or nothing for this one.
     pub cpu: String,
     // Library output mode for `ksc build --lib` / `--lib=static`.
@@ -102,6 +104,7 @@ flags:
   --count-allocs            enable std allocation counters
   --time-report             print per-phase compile timings
   --check-overflow[=all|off]  trap on integer overflow (default: off)
+  --check-memory            enable memory error checks (ASan on Linux, guard pages on Windows)
   --why-slow[=all,verbose]  report missed vectorization/inlining/bounds checks
   --why-slow-json <path>    write --why-slow report as JSON
   --pgo=train|use           build for PGO profile collection or use collected profile
@@ -126,6 +129,7 @@ flags:
   --count-allocs            enable std allocation counters
   --time-report             print per-phase compile timings
   --check-overflow[=all|off]  trap on integer overflow (default: off)
+  --check-memory            enable memory error checks (ASan on Linux, guard pages on Windows)
   --why-slow[=all,verbose]  report missed vectorization/inlining/bounds checks
   --why-slow-json <path>    write --why-slow report as JSON
   --error-format=human|json diagnostic output format
@@ -148,6 +152,7 @@ flags:
   --target-cpu=<cpu>        target CPU (native, x86-64, x86-64-v2..v4, armv8-a)
   --time-report             print per-phase compile timings
   --check-overflow=<all|off>  control integer overflow checks (default: user code)
+  --check-memory            enable memory error checks (ASan on Linux, guard pages on Windows)
   --error-format=human|json diagnostic output format
   -h, --help                show this help
 
@@ -347,13 +352,13 @@ fn flags_for_command(command: Command) -> List[String] {
     f.push("-h".to_string())
     match command {
         Command.Build => {
-            for x in ["-o", "--lib", "-L", "-l", "-g", "-g1", "--target-cpu", "--emit-llvm", "--count-allocs", "--time-report", "--check-overflow", "--why-slow", "--why-slow-json", "--pgo", "--raw", "--no-sort-dispatch"][..] { f.push(x.to_string()) }
+            for x in ["-o", "--lib", "-L", "-l", "-g", "-g1", "--target-cpu", "--emit-llvm", "--count-allocs", "--time-report", "--check-overflow", "--check-memory", "--why-slow", "--why-slow-json", "--pgo", "--raw", "--no-sort-dispatch"][..] { f.push(x.to_string()) }
         }
         Command.Run => {
-            for x in ["-L", "-l", "-g", "-g1", "--target-cpu", "--count-allocs", "--time-report", "--check-overflow", "--why-slow", "--why-slow-json", "--no-sort-dispatch"][..] { f.push(x.to_string()) }
+            for x in ["-L", "-l", "-g", "-g1", "--target-cpu", "--count-allocs", "--time-report", "--check-overflow", "--check-memory", "--why-slow", "--why-slow-json", "--no-sort-dispatch"][..] { f.push(x.to_string()) }
         }
         Command.Test => {
-            for x in ["-L", "-l", "-g", "-g1", "--target-cpu", "--time-report", "--check-overflow"][..] { f.push(x.to_string()) }
+            for x in ["-L", "-l", "-g", "-g1", "--target-cpu", "--time-report", "--check-overflow", "--check-memory"][..] { f.push(x.to_string()) }
         }
         Command.Check => {
             for x in ["-L", "--hints", "--emit-mir", "--unproven"][..] { f.push(x.to_string()) }
@@ -402,7 +407,7 @@ fn short_value(args: List[String], inout at: usize, flag: Str) -> Option[String]
 pub fn read(command: Command, args: List[String]) -> Result[Options, String] {
     var made = Options(
         command: command, file: String.new(), others: List.new(), packages: List.new(), c_packages: List.new(), tests_all: false, exe: String.new(), libs: List.new(), dirs: List.new(), emits_llvm: false, raw: String.new(), is_json: false, is_dry: false, takes_unsure: false, lists_unproven: false, lists_std: false, emits_mir: false, sorts_plainly: false,
-        debug: 0, pgo: Pgo.Off, reports_time: false, shows_hints: command == Command.Check, why_slow: Mode(is_on: false, has_std: false, is_verbose: false), why_slow_file: String.new(), counts: command == Command.Test, overflow: if command == Command.Test { Overflow.Stop } else { Overflow.Wrap }, cpu: String.new(), lib: LibKind.None, args: List.new(),
+        debug: 0, pgo: Pgo.Off, reports_time: false, shows_hints: command == Command.Check, why_slow: Mode(is_on: false, has_std: false, is_verbose: false), why_slow_file: String.new(), counts: command == Command.Test, overflow: if command == Command.Test { Overflow.Stop } else { Overflow.Wrap }, check_memory: false, cpu: String.new(), lib: LibKind.None, args: List.new(),
     )
     let builds = command != Command.Check && command != Command.Fix
     var i = 2usize
@@ -459,7 +464,7 @@ pub fn read(command: Command, args: List[String]) -> Result[Options, String] {
                     }
                 }
             }
-        } else if builds && arg == "--time-report" { made.reports_time = true } else if builds && arg == "-g" { made.debug = debug.ALL } else if builds && arg == "-g1" { made.debug = debug.LINES } else if arg == "--mir" && builds {} else if arg == "--count-allocs" && builds && command != Command.Test { made.counts = true } else if builds && has_name(arg, "--check-overflow") {
+        } else if builds && arg == "--time-report" { made.reports_time = true } else if builds && arg == "-g" { made.debug = debug.ALL } else if builds && arg == "-g1" { made.debug = debug.LINES } else if arg == "--mir" && builds {} else if arg == "--count-allocs" && builds && command != Command.Test { made.counts = true } else if builds && arg == "--check-memory" { made.check_memory = true } else if builds && has_name(arg, "--check-overflow") {
             made.overflow = if arg == "--check-overflow" { Overflow.Stop } else if arg == "--check-overflow=all" { Overflow.StopInStd } else if arg == "--check-overflow=off" { Overflow.Wrap } else {
                 return Err(f"unknown flag `{arg}`: `--check-overflow`, `--check-overflow=all` or `--check-overflow=off`".to_string())
             }

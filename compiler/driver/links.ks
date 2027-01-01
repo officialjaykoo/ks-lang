@@ -85,7 +85,8 @@ pub fn link[S: System + Sync](os: S, io: BlockingIo, w: Whole, objects: List[Str
     // For the other kind of CPU. The C compiler has to know where the libraries for it are.
     if w.options.system != os.kind() { words.push(f"--target={w.options.system.platform().triple}".to_string()) }
     if o.pgo == Pgo.Train { words.push("-fprofile-generate".to_string()) }
-    if o.debug != 0 && !has_own { words.push("-g".to_string()) }
+    if o.check_memory && w.options.system != SystemKind.Windows { words.push("-fsanitize=address".to_string()) }
+    if (o.debug != 0 || o.check_memory) && !has_own { words.push("-g".to_string()) }
     // The names of many objects can be longer than a command line.
     let list = f"{exe}.objects".to_string()
     if objects.len() > 1 {

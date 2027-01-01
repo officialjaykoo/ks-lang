@@ -83,6 +83,8 @@ pub type Target {
     // Building a library (`--lib` or `--lib=static`): no `main`, only `@export pub fn` visible.
     pub is_lib: bool,
     pub is_shared: bool,
+    // Memory checking (`--check-memory`: ASan on Linux, guard-page allocator on Windows).
+    pub check_memory: bool,
 }
 
 // What a call has to know of a function.
