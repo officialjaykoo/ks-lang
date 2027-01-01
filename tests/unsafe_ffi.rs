@@ -1366,3 +1366,33 @@ fn check_memory_catches_ks_and_c_bugs() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn ffi_slice_from_raw_and_unit_data() {
+    let dir = std::env::temp_dir().join(format!("ks_ffi_slice_raw_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let ksc = env!("CARGO_BIN_EXE_ksc");
+    let src = r#"
+use std.ffi.slice_from_raw
+use std.ffi.slice_mut_from_raw
+
+fn main() {
+    var xs = List[i64].new()
+    xs.push(10)
+    xs.push(20)
+    xs.push(30)
+    let ro = unsafe { slice_from_raw[i64](xs.as_ptr(), xs.len()) }
+    assert(ro.len() == 3 && ro[0usize] == 10 && ro[2usize] == 30)
+    var rw = unsafe { slice_mut_from_raw[i64](xs.as_ptr(), xs.len()) }
+    assert(rw.len() == 3)
+    rw[1usize] = 99
+    assert(xs[1usize] == 99)
+}
+"#;
+    let p = dir.join("raw_slice.ks");
+    std::fs::write(&p, src).unwrap();
+    let out = Command::new(ksc).args(["run", p.to_str().unwrap()]).output().unwrap();
+    assert!(out.status.success(), "slice_from_raw failed: {}", String::from_utf8_lossy(&out.stderr));
+    let _ = std::fs::remove_dir_all(&dir);
+}

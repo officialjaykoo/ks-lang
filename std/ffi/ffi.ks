@@ -76,3 +76,13 @@ impl Library {
 pub unsafe fn call_address(function: usize, a: Array[usize, 12]) -> usize {
     __call_c_12(function, a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9], a[10], a[11])
 }
+
+/// A read-only view of `count` contiguous elements starting at `p`. The caller must guarantee that `p` is properly aligned and valid for reading `count` initialized `T` values, and that the memory is not modified or freed while the view is in use.
+pub unsafe fn slice_from_raw[T](p: *T, count: usize) -> Slice[T] {
+    __slice_from_raw[T](p, count)
+}
+
+/// A mutable view of `count` contiguous elements starting at `p`. The caller must guarantee that `p` is properly aligned, valid for reading and writing `count` initialized `T` values, and exclusively accessed (no aliasing pointers or views) while the view is in use.
+pub unsafe fn slice_mut_from_raw[T](p: *T, count: usize) -> SliceMut[T] {
+    __slice_mut_from_raw[T](p, count)
+}

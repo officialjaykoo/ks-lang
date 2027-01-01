@@ -106,6 +106,7 @@ pub fn decode[T: Decode, S: Source](inout from: S) -> Result[T, S.Error] {
     __abort("no body")
 }
 
+
 impl Encode for bool {
     fn encode[S: Sink](self, inout to: S) { to.put_bool(self) }
 }
@@ -564,4 +565,11 @@ fn __decode_values_end[S: Source](inout from: S, count: usize) -> Result[(), S.E
         __end_of_list[S](&from, count, count)?
     }
     from.end_values(count)
+}
+fn __encode_unit[S: Sink](inout to: S) { to.put_none() }
+fn __decode_unit[S: Source](inout from: S) -> Result[(), S.Error] {
+    if from.take_none()? {
+        return Ok(())
+    }
+    Err(from.fail(Fault.Other("null")))
 }

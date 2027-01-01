@@ -33,7 +33,7 @@ pub fn head_of(item: Item, count: usize) -> u32 {
         Kind.SliceMut => SLICE_MUT,
         Kind.Array => ARRAY,
         Kind.Tuple => TUPLE + count.wrapping_to_u32(),
-        Kind.Fixed => if item.a >= check_types.BOOL && item.a <= check_types.STR { BUILT_IN | item.a } else { NONE },
+        Kind.Fixed => if item.a == check_types.UNIT || (item.a >= check_types.BOOL && item.a <= check_types.STR) { BUILT_IN | item.a } else { NONE },
         _ => NONE,
     }
 }
@@ -144,6 +144,10 @@ impl Impls {
 // Whether std has an impl of its trait with this name for tuples of so many parts. They have no row.
 pub fn is_of_tuples(name: u32, head: u32) -> bool {
     head > TUPLE && head <= TUPLE + MOST_PARTS && ((name >= names.EQ && name < names.COPY) || names.is_data(name))
+}
+
+pub fn is_of_unit(name: u32, ty: u32) -> bool {
+    ty == check_types.UNIT && names.is_data(name)
 }
 
 pub fn is_tuple(head: u32) -> bool {

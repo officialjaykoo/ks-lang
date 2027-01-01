@@ -201,6 +201,7 @@ fn impl_applies(inout h: Heads, s: Sources, of: RowId, ty: u32, inout seen: List
     let head = impls.head_of(item, parts)
     if head == NONE { return Ok(None) }
     let lang = h.lang(s, of).0
+    if impls.is_of_unit(h.std_trait(of), ty) { return Ok(Some(true)) }
     if item.kind == Kind.Tuple && impls.is_of_tuples(h.std_trait(of), head) {
         if lang == names.ORD {
             let eq = h.decls.std_item(names.EQ)

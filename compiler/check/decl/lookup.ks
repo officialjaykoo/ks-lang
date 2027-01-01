@@ -77,7 +77,7 @@ pub fn find(h: Heads, s: Sources, module: ModuleId, ty: u32, name: u32) -> Resul
         if distance == decls.OF_STD && h.decls.rows[checked row.owner].flags & decls.PUB == 0 { continue }
         if is_param {
             if !h.any_bound(s, ty, fn(bound: RowId) -> bool => bound == row.owner) { continue }
-        } else if h.impls.of_trait(row.owner, head) == NO_ROW && !(item.kind == Kind.Tuple && impls.is_of_tuples(h.std_trait(row.owner), head)) {
+        } else if h.impls.of_trait(row.owner, head) == NO_ROW && !(item.kind == Kind.Tuple && impls.is_of_tuples(h.std_trait(row.owner), head)) && !impls.is_of_unit(h.std_trait(row.owner), ty) {
             if h.impls.is_open(row.owner, head) { return Err(Fail.Open) }
             continue
         }
@@ -131,7 +131,7 @@ pub fn of_trait(h: Heads, s: Sources, of: RowId, ty: u32, name: u32) -> Option[M
     let wanted = h.method_of(of, name)
     let imp = h.impls.of_trait(of, head)
     if imp == NO_ROW {
-        let is_there = item.kind == Kind.Tuple && impls.is_of_tuples(h.std_trait(of), head)
+        let is_there = (item.kind == Kind.Tuple && impls.is_of_tuples(h.std_trait(of), head)) || impls.is_of_unit(h.std_trait(of), ty)
         return if is_there { Some(Method(row: wanted, of: of, imp: NO_ROW, own: NONE)) } else { None }
     }
     if heads.is_type(h.decls.rows[checked imp].kind) { return Some(Method(row: wanted, of: of, imp: imp, own: NONE)) }

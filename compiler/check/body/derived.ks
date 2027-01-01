@@ -66,7 +66,7 @@ fn trait_of(inout h: Heads, s: Sources, item: u32) -> u32 {
     if !names.is_derived(lang) { return NONE }
     let ty = h.pool.list(method)[checked 0]
     let kind = h.pool.item(ty).kind
-    if kind != Kind.Declared && kind != Kind.Tuple { return NONE }
+    if kind != Kind.Declared && kind != Kind.Tuple && !(ty == check_types.UNIT && names.is_data(lang)) { return NONE }
     match lookup.of_trait(h, s, row.owner, ty, row.name) {
         Some(found) => if found.row == method.row() && (found.imp == NO_ROW || heads.is_type(h.decls.rows[checked found.imp].kind)) { lang } else { NONE },
         None => NONE,

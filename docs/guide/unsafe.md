@@ -5,7 +5,7 @@ What needs `unsafe`, and raw pointers `*T`.
 Making and comparing a pointer is safe. These need an `unsafe { ... }` or an `unsafe fn` around them:
 
 1. `.read()`, `.write(val)` and `.offset(n)` of a pointer
-2. a call of an `unsafe fn` or of a C function
+2. a call of an `unsafe fn` or of a C function (including `std.ffi.slice_from_raw` and `std.ffi.slice_mut_from_raw` to view a C pointer and length as a `Slice[T]` or `SliceMut[T]`)
 3. `unsafe impl`, see [own-lock](own-lock.md)
 
 ```ks

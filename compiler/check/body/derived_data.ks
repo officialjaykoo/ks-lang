@@ -106,6 +106,10 @@ impl Checker {
             let from = self.waiting.len()
             self.push_format(SOURCE, at)
             self.add(Op.Call, callee, self.end_list(from), self.body.result, at)
+        } else if ty == check_types.UNIT {
+            let from = self.waiting.len()
+            self.push_format(SOURCE, at)
+            self.call_std(&h, names.DECODE_UNIT, [format][..], from, self.body.result, at)?
         } else {
             let _ = h.fields_of_any(s, ty)?
             let of = h.pool.item(ty)
@@ -235,8 +239,15 @@ impl Checker {
     }
 
     fn encode_parts(inout self, inout h: Heads, s: Sources, ty: u32, at: tree.Node) -> Result[(), Fail] {
-        let count = h.fields_of_any(s, ty)?
         let format = self.body.locals[checked SINK.to_usize()].ty
+        if ty == check_types.UNIT {
+            let base = self.waiting.len()
+            self.push_format(SINK, at)
+            let made = self.call_std(&h, names.ENCODE_UNIT, [format][..], base, check_types.UNIT, at)?
+            self.waiting.push(made)
+            return Ok(())
+        }
+        let count = h.fields_of_any(s, ty)?
         let item = h.pool.item(ty)
         if item.kind == Kind.Declared && h.decls.rows[checked item.row()].kind == NodeKind.Enum { return self.encode_enum(&h, s, ty, at) }
         let is_tuple = item.kind == Kind.Tuple
