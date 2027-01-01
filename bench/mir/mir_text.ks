@@ -1,18 +1,18 @@
 // The MIR of a function as text, to compare it. The lists are those of
-// `compiler/mir/form.ks`: a line for each, with tabs in between, and types and functions by name.
+// `compiler/mir/mir_types.ks`: a line for each, with tabs in between, and types and functions by name.
 
 use base.names
-use check.hir
-use check.hir.Body
-use check.types
-use check.types.Kind
-use mir.form
-use mir.form.ConstKind
-use mir.form.Lists
-use mir.form.Op
-use mir.form.Unit
-use mir.program.InnerKind
-use mir.program.Program
+use check.body.hir
+use check.body.hir.Body
+use check.ty.check_types
+use check.ty.check_types.Kind
+use mir.mir_types
+use mir.mir_types.ConstKind
+use mir.mir_types.Lists
+use mir.mir_types.Op
+use mir.mir_types.Unit
+use mir.lower_program.InnerKind
+use mir.lower_program.Program
 use parse.files
 use parse.files.File
 use parse.tree.NONE
@@ -23,10 +23,10 @@ use type_text.Reader
 // The name of a function: `kernel PATH of NAME` and `join PATH of NAME` for a `par for`, whose numbers are those of the kernels that it is in and
 // its own in that.
 pub fn push_name(reader: Reader, p: Program, id: u32, inout buf: String) {
-    if id & form.INNER != 0 {
-        let of = p.inner(id & !form.INNER)
+    if id & mir_types.INNER != 0 {
+        let of = p.inner(id & !mir_types.INNER)
         buf.push_str(if of.kind == InnerKind.Kernel { "kernel " } else { "join " })
-        push_path(p, id & !form.INNER, &buf)
+        push_path(p, id & !mir_types.INNER, &buf)
         buf.push_str(" of ")
         return reader.push_function(of.item, &buf)
     }
@@ -121,13 +121,13 @@ fn push_constant(reader: Reader, file: File, part: Part, b: Body, l: Lists, u: U
         ConstKind.Bool => buf.write_format(f" b{of.low}"),
         ConstKind.Char => buf.write_format(f" c{of.low}"),
         ConstKind.Text => push_str(files.text_at(file, part, b.node(of.low.wrapping_to_u32()).last), &buf),
-        ConstKind.Reason => push_str(form.REASONS[checked of.low.to_usize()], &buf),
+        ConstKind.Reason => push_str(mir_types.REASONS[checked of.low.to_usize()], &buf),
         ConstKind.Value => push_value(reader, of.low.wrapping_to_u32(), &buf),
         ConstKind.Function => buf.write_format(f" F{of.low}"),
         ConstKind.Make => {
             let parts = l.list(u, of.low.wrapping_to_u32())
             buf.write_format(f" m{parts.len()},{of.high}")
-            for part_of in parts { push_constant(reader, file, part, b, l, u, form.number_of(part_of), &buf) }
+            for part_of in parts { push_constant(reader, file, part, b, l, u, mir_types.number_of(part_of), &buf) }
         }
     }
 }
@@ -144,7 +144,7 @@ fn push_value(reader: Reader, id: u32, inout buf: String) {
         Kind.BigInt => buf.write_format(f" i{reader.heads.pool.int_bits(item)}"),
         Kind.Float => buf.write_format(f" f{reader.heads.pool.float_bits(item)}"),
         Kind.StrValue => push_str(reader.heads.pool.str_text(item), &buf),
-        Kind.Fixed => buf.push_str(if id == types.UNIT_VALUE { " u" } else if id == types.TRUE { " b1" } else { " b0" }),
+        Kind.Fixed => buf.push_str(if id == check_types.UNIT_VALUE { " u" } else if id == check_types.TRUE { " b1" } else { " b0" }),
         Kind.CharValue => buf.write_format(f" c{item.a}"),
         _ => {
             let is_variant = item.kind == Kind.EnumValue

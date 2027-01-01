@@ -1,8 +1,8 @@
 // Damages finished proofs in one place at a time, to see whether the check of proofs finds it. For `new.ks alter PACK`.
 
-use mir.form.Lists
-use mir.form.Unit
-use mir.program.Program
+use mir.mir_types.Lists
+use mir.mir_types.Unit
+use mir.lower_program.Program
 use mir.summaries.Summaries
 use parse.tree.NONE
 use prove.proofs

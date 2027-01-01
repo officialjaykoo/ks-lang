@@ -326,7 +326,7 @@ fn std_heading(ty: &str) -> bool {
 
 /// The strings of `comptime let NAME: Array[Str, N] = [...]` in the compiler.
 fn table(name: &str) -> BTreeSet<String> {
-    let text = read(root().join("compiler/check/lane_reports.ks"));
+    let text = read(root().join("compiler/check/diag/lane_reports.ks"));
     let start = text.find(&format!("comptime let {name}: ")).unwrap_or_else(|| panic!("no `{name}`"));
     let list = text[start..].split_once("= [").unwrap().1.split_once(']').unwrap().0;
     list.split('"').skip(1).step_by(2).map(String::from).collect()

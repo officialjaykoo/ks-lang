@@ -16,31 +16,31 @@ use base.ids.NO_ROW
 use base.errors.Report
 use base.names
 use base.names.Names
-use check.hir.Body
-use check.heads.Heads
-use check.heads.Sources
-use check.decls
-use check.hidden
-use check.program
-use check.program.Checked
+use check.body.hir.Body
+use check.decl.heads.Heads
+use check.decl.heads.Sources
+use check.decl.decls
+use check.body.hidden
+use check.check_program
+use check.check_program.Checked
 use std.time.Instant
-use check.BodyState
+use check.body.check_bodies.BodyState
 use inputs.read_files
 use mir.alias
 use mir.alias.Aliases
-use mir.form.Op
-use mir.form.Unit
+use mir.mir_types.Op
+use mir.mir_types.Unit
 use mir.known
-use mir.program.InnerKind
-use mir.program.Made
-use mir.program.Program
+use mir.lower_program.InnerKind
+use mir.lower_program.Made
+use mir.lower_program.Program
 use mir.same_unit
 use mir.summaries
 use mir.summaries.Summaries
 use mir.summaries.Walk
 use mir_text
 use finish.frames.Frames
-use finish.middle.Middle
+use finish.compile_pipeline.Middle
 use prove.promises.Promises
 use prove.prover.Prover
 use prove.unproven
@@ -228,7 +228,7 @@ fn show_errors(io: Io, path: Str) {
     for input in read_files(io, path).unwrap().into_iter() {
         s.program = loader.load(io, input.0.as_str(), input.1.clone(), &all)
         if !s.program.errors.is_empty() { continue }
-        var p = program_of(program.check_program(s, all), s)
+        var p = program_of(check_program.check_program(s, all), s)
         let reports = middle.run(&p, s, all)
         buf.clear()
         buf.write_format(f"== {input.0}\n")
@@ -275,7 +275,7 @@ fn show_edits(io: Io, path: Str) {
                 s.program = loader.load(io, input.0.as_str(), input.1.clone(), &all)
                 last = None
                 if !s.program.errors.is_empty() { continue }
-                var p = program_of(program.check_program(s, all), s)
+                var p = program_of(check_program.check_program(s, all), s)
                 let _ = middle.run(&p, s, all)
                 last = Some(middle.take_back(move p))
                 continue
@@ -298,15 +298,15 @@ fn show_edits(io: Io, path: Str) {
         swap(&old, &last)
         let t0 = io.now()
         let checked_again = match old {
-            Some(checked_before) => program.check_again(move checked_before, move before, taken, s, all),
-            None => program.check_program(s, all),
+            Some(checked_before) => check_program.check_again(move checked_before, move before, taken, s, all),
+            None => check_program.check_program(s, all),
         }
         let t1 = io.now()
         var p = program_of(move checked_again, s)
         let t2 = io.now()
         let reports = middle.run(&p, s, all)
         let t3 = io.now()
-        let checked_fresh = program.check_program(s, all)
+        let checked_fresh = check_program.check_program(s, all)
         let t4 = io.now()
         var q = program_of(move checked_fresh, s)
         let others = fresh.run(&q, s, all)
@@ -347,7 +347,7 @@ fn alter(io: Io, pack: Str) {
     var found = Alter.new()
     for input in read_files(io, pack).unwrap().into_iter() {
         s.program = loader.load(io, input.0.as_str(), input.1.clone(), &all)
-        var p = program_of(program.check_program(s, all), s)
+        var p = program_of(check_program.check_program(s, all), s)
         assert(p.checked_program.reports.is_empty())
         middle.lower(&p, s)
         middle.sum_up(p)
@@ -391,7 +391,7 @@ fn main() {
         buf.clear()
         s.program = loader.load(io, input.0.as_str(), input.1.clone(), &all)
         if !s.program.errors.is_empty() { continue }
-        let checked_program = program.check_program(s, all)
+        let checked_program = check_program.check_program(s, all)
         if !checked_program.reports.is_empty() { continue }
         buf.write_format(f"== {input.0}\n")
         // Then it is not known whether the program is right.

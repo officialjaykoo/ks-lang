@@ -1,19 +1,19 @@
 // Types and values of the pool as text, and back. A text that is none stops the program.
 
-use check.decls
+use check.decl.decls
 use base.ids.ModuleId
 use base.ids.RowId
 use base.names
-use check.heads
-use check.heads.Heads
-use check.heads.Sources
+use check.decl.heads
+use check.decl.heads.Heads
+use check.decl.heads.Sources
 use base.names.Names
 use parse.tree
 use parse.tree.NodeKind
 use parse.tree.NONE
-use check.types
-use check.types.Kind
-use check.types.Pool
+use check.ty.check_types
+use check.ty.check_types.Kind
+use check.ty.check_types.Pool
 
 // The text of the ids that are fixed.
 comptime let FIXED: Array[Str, 23] = [
@@ -171,7 +171,7 @@ impl Reader {
     }
 
     fn fixed(name: Str) -> u32 {
-        var id = types.UNIT
+        var id = check_types.UNIT
         while FIXED[checked id.to_usize()] != name { id += 1 }
         id
     }
@@ -199,10 +199,10 @@ impl Reader {
     // `char:97`, and an `f32` or `f64` with its bits in hex.
     fn read_bits(inout self, name: Str, digits: Str) -> u32 {
         let of = Reader.fixed(name)
-        let base = if of == types.CHAR { 10u64 } else { 16u64 }
+        let base = if of == check_types.CHAR { 10u64 } else { 16u64 }
         var n = 0u64
         for b in digits.bytes() { n = n * base + (if b >= 97u8 { b - 87u8 } else { b - 48u8 }).to_u64() }
-        if of == types.CHAR { self.heads.pool.char_value(n.wrapping_to_u32().try_to_char().unwrap()) } else { self.heads.pool.float(of, n) }
+        if of == check_types.CHAR { self.heads.pool.char_value(n.wrapping_to_u32().try_to_char().unwrap()) } else { self.heads.pool.float(of, n) }
     }
 
     // The type with the parts from `base` on.
@@ -312,7 +312,7 @@ impl Reader {
         let owner = self.heads.decls.rows[checked row.owner]
         if owner.kind == NodeKind.Trait {
             // The part of a derived `eq` that compares the fields.
-            if args.len() == 2 && args[checked 1] == types.UNIT_VALUE {
+            if args.len() == 2 && args[checked 1] == check_types.UNIT_VALUE {
                 let of = self.heads.pool.item(args[checked 0])
                 self.push_type_of_method(self.heads.decls.rows[checked of.row()], &buf)
                 buf.push_str("____eq.fields")
@@ -361,9 +361,9 @@ impl Reader {
         buf.push_str(self.all.name(owner.name))
     }
 
-    fn push_int(self, item: types.Item, inout buf: String) {
+    fn push_int(self, item: check_types.Item, inout buf: String) {
         let bits = self.heads.pool.int_bits(item)
-        if item.a >= types.I8 && item.a <= types.ISIZE {
+        if item.a >= check_types.I8 && item.a <= check_types.ISIZE {
             buf.write_format(f"{bits.wrapping_to_i128()}")
         } else {
             buf.write_format(f"{bits}")

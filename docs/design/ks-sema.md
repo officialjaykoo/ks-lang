@@ -34,7 +34,7 @@ From the trees of `parse/` to typed code for MIR, with all errors but those of t
 
 ## Typed output (HIR)
 
-One `Body` for each function part, with its closures: flat `@soa` nodes, children first, with kind, `a`, `b`, type and place (first and last token, counted from the part), then `extra` and the locals (`compiler/check/hir.ks`). The fields of a literal stand in the order of the declaration, and their numbers say in which order they run. A place and the value in it are the same nodes: a place that is read is copied or looked at, and `Move` takes the value out. A body owns its lists, so it can be made on any thread and replaced alone.
+One `Body` for each function part, with its closures: flat `@soa` nodes, children first, with kind, `a`, `b`, type and place (first and last token, counted from the part), then `extra` and the locals (`compiler/check/body/hir.ks`). The fields of a literal stand in the order of the declaration, and their numbers say in which order they run. A place and the value in it are the same nodes: a place that is read is copied or looked at, and `Move` takes the value out. A body owns its lists, so it can be made on any thread and replaced alone.
 
 It is a tree of its own, not types beside the syntax tree: operators, `for`, f-strings, `?` and methods are calls or a few plain nodes there, and MIR should see each meaning once. It has what MIR needs:
 - for each use: copy, move, lend or lend for writing; for each call: the declaration and its type arguments, or a trait method with the type it is for;
