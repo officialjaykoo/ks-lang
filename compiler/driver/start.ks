@@ -1,6 +1,7 @@
 // The commands of the compiler. `ksc help` lists what they do.
 
 use code.llvm
+use driver.bind
 use driver.commands
 use driver.doc
 use driver.fix
@@ -14,7 +15,7 @@ pub fn main_on[S: System + Sync](os: S, io: BlockingIo) {
     os.start()
     let args = io.args()
     let name = if args.len() > 1 { args[1].as_str() } else { "help" }
-    let result = if name == "build" { start(os, io, Command.Build, args) } else if name == "run" { start(os, io, Command.Run, args) } else if name == "test" { start(os, io, Command.Test, args) } else if name == "check" { start(os, io, Command.Check, args) } else if name == "fix" { start(os, io, Command.Fix, args) } else if name == "new" { project.make(os, io, args) } else if name == "add" { project.add(os, io, commands.VERSION, args) } else if name == "explain" { doc.explain(io, args) } else if name == "doc" { doc.doc(os, io, args) } else if name == "version" || name == "--version" || name == "-V" {
+    let result = if name == "build" { start(os, io, Command.Build, args) } else if name == "run" { start(os, io, Command.Run, args) } else if name == "test" { start(os, io, Command.Test, args) } else if name == "check" { start(os, io, Command.Check, args) } else if name == "fix" { start(os, io, Command.Fix, args) } else if name == "new" { project.make(os, io, args) } else if name == "add" { project.add(os, io, commands.VERSION, args) } else if name == "bind" { bind.run(os, io, args) } else if name == "explain" { doc.explain(io, args) } else if name == "doc" { doc.doc(os, io, args) } else if name == "version" || name == "--version" || name == "-V" {
         io.println(f"ksc {commands.VERSION} (LLVM {llvm.version()}, host {os.kind().platform().triple})")
         Ok(())
     } else if name == "ld" {

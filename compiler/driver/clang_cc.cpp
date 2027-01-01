@@ -342,7 +342,8 @@ public:
   void HandleTranslationUnit(clang::ASTContext &Context) override {
     const clang::SourceManager &SM = Context.getSourceManager();
     for (const clang::Decl *D : Context.getTranslationUnitDecl()->decls()) {
-      bool InMain = SM.isInMainFile(SM.getExpansionLoc(D->getLocation()));
+      clang::SourceLocation ExpLoc = SM.getExpansionLoc(D->getLocation());
+      bool InMain = ExpLoc.isValid() && !SM.isWrittenInBuiltinFile(ExpLoc) && !SM.isWrittenInCommandLineFile(ExpLoc) && SM.isWrittenInMainFile(ExpLoc);
       if (const auto *TD = llvm::dyn_cast<clang::TypedefDecl>(D)) {
         clang::QualType UT = TD->getUnderlyingType().getCanonicalType().getUnqualifiedType();
         if (const auto *RT = llvm::dyn_cast<clang::RecordType>(UT.getTypePtr())) {
@@ -420,8 +421,8 @@ public:
       if (!MD) continue;
       const clang::MacroInfo *MI = MD->getMacroInfo();
       if (!MI || MI->isBuiltinMacro()) continue;
-      clang::SourceLocation Loc = MI->getDefinitionLoc();
-      if (!SM.isInMainFile(SM.getExpansionLoc(Loc))) continue;
+      clang::SourceLocation Loc = SM.getExpansionLoc(MI->getDefinitionLoc());
+      if (!Loc.isValid() || SM.isWrittenInBuiltinFile(Loc) || SM.isWrittenInCommandLineFile(Loc) || !SM.isWrittenInMainFile(Loc)) continue;
       std::string Name = II->getName().str();
       unsigned Line = SM.getPresumedLineNumber(Loc);
       if (MI->isFunctionLike()) {
@@ -461,13 +462,13 @@ public:
           }
         } catch (...) {}
       }
-      // Check if it looks like a pointer-cast constant (e.g. ((sqlite3_destructor_type)-1)).
+      // Any other non-empty object-like macro: list as untranslated unless it is a pure linkage keyword.
       std::string Spelled;
       for (const auto &Tk : Toks) {
         if (!Spelled.empty()) Spelled += " ";
         Spelled += PP.getSpelling(Tk);
       }
-      if (Spelled.find("*") != std::string::npos || Spelled.find("destructor") != std::string::npos || Spelled.find("(") != std::string::npos) {
+      if (Spelled != "extern" && Spelled.rfind("__declspec", 0) != 0 && Spelled.rfind("__attribute__", 0) != 0) {
         llvm::outs() << "SKIP\t" << Line << "\tmacro_expr\t" << Name << "\tmacro expression: " << escape_field(Spelled) << "\n";
       }
     }

@@ -101,6 +101,21 @@ functions
 Library  // a C library that is looked for when the program runs, for one that is not on every system. It stays loaded
     unsafe open(name: Str) -> Option[Library]  // [A] by name from where the system has its own, or by its whole path; `None` if it is not there
     find(self, name: Str) -> Option[usize]  // [A] the address of a function
+CLong  // C `long` (32-bit signed on Windows, 64-bit on Linux)
+    from_i32(x: i32) -> CLong  // from a 32-bit signed integer
+    from_i64(x: i64) -> CLong  // from a 64-bit signed integer (wrapping on Windows)
+    to_i32(self) -> i32  // to a 32-bit signed integer (wrapping on Linux)
+    to_i64(self) -> i64  // to a 64-bit signed integer
+CULong  // C `unsigned long` (32-bit unsigned on Windows, 64-bit on Linux)
+    from_u32(x: u32) -> CULong  // from a 32-bit unsigned integer
+    from_u64(x: u64) -> CULong  // from a 64-bit unsigned integer (wrapping on Windows)
+    to_u32(self) -> u32  // to a 32-bit unsigned integer (wrapping on Linux)
+    to_u64(self) -> u64  // to a 64-bit unsigned integer
+CChar  // C `char` (signed on x86-64, unsigned on ARM64 Linux)
+    from_i8(x: i8) -> CChar  // from a signed byte
+    from_u8(x: u8) -> CChar  // from an unsigned byte
+    to_i8(self) -> i8  // to a signed byte
+    to_u8(self) -> u8  // to an unsigned byte
 ```
 
 ```ks

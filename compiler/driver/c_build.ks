@@ -296,8 +296,8 @@ fn c_type_tag(c_ty: Str) -> Str {
     if c_ty == "void" || c_ty == "bool" || c_ty == "f32" || c_ty == "f64" { return c_ty }
     if c_ty == "i8" || c_ty == "i16" || c_ty == "i32" || c_ty == "i64" { return c_ty }
     if c_ty == "u8" || c_ty == "u16" || c_ty == "u32" || c_ty == "u64" { return c_ty }
-    if c_ty == "long" { return "i32" } // normalized below by platform
-    if c_ty == "ulong" { return "u32" }
+    if c_ty == "long" || c_ty == "c_long" { return "i32" } // normalized below by platform
+    if c_ty == "ulong" || c_ty == "c_ulong" { return "u32" }
     if c_ty.starts_with("ptr:") || c_ty.starts_with("fnptr:") || c_ty.starts_with("array:") { return "ptr" }
     if c_ty.starts_with("struct:") || c_ty.starts_with("union:") { return c_ty }
     c_ty
@@ -318,7 +318,13 @@ fn ks_type_tag(w: Whole, ty: u32) -> String {
     if ty == types.F64 { return "f64".to_string() }
     let item = w.item(ty)
     if item.kind == Kind.Ptr || item.kind == Kind.CFnType || w.p.checked_program.heads.is_c_option_ptr(ty) { return "ptr".to_string() }
-    if item.kind == Kind.Declared { return "record".to_string() }
+    if item.kind == Kind.Declared {
+        let name = w.all.name(w.p.checked_program.heads.decls.rows[checked item.row()].name)
+        if name == "CLong" { return if w.options.system == SystemKind.Windows { "i32".to_string() } else { "i64".to_string() } }
+        if name == "CULong" { return if w.options.system == SystemKind.Windows { "u32".to_string() } else { "u64".to_string() } }
+        if name == "CChar" { return "c_char".to_string() }
+        return "record".to_string()
+    }
     "other".to_string()
 }
 
@@ -326,8 +332,9 @@ fn check_type_match(w: Whole, ks_ty: u32, c_ty: Str, db: CAbiDb, depth: usize) -
     if depth > 8 { return None }
     let kt = ks_type_tag(w, ks_ty)
     var ct = c_type_tag(c_ty).to_string()
-    if c_ty == "long" { ct = if w.options.system == SystemKind.Windows { "i32".to_string() } else { "i64".to_string() } }
-    if c_ty == "ulong" { ct = if w.options.system == SystemKind.Windows { "u32".to_string() } else { "u64".to_string() } }
+    if c_ty == "long" || c_ty == "c_long" { ct = if w.options.system == SystemKind.Windows { "i32".to_string() } else { "i64".to_string() } }
+    if c_ty == "ulong" || c_ty == "c_ulong" { ct = if w.options.system == SystemKind.Windows { "u32".to_string() } else { "u64".to_string() } }
+    if c_ty == "c_char" && (kt.as_str() == "c_char" || kt.as_str() == "i8" || kt.as_str() == "u8") { return None }
     if kt.as_str() == "record" {
         if !c_ty.starts_with("struct:") && !c_ty.starts_with("union:") {
             return Some(f"KS has {ks_type_desc(w, ks_ty)}, C has `{c_ty}`".to_string())

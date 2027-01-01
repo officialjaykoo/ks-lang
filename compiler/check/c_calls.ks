@@ -80,7 +80,7 @@ impl Heads {
 
     pub fn is_c_struct(self, s: Sources, ty: u32) -> bool {
         let item = self.pool.item(ty)
-        item.kind == Kind.Declared && self.decls.module(self.decls.rows[checked item.row()]) != STD && self.has_attribute(s, item.row(), names.C)
+        item.kind == Kind.Declared && self.has_attribute(s, item.row(), names.C)
     }
 
     // A type that C has to know, at `place`.

@@ -321,3 +321,105 @@ fn c_abi_mismatch_is_compile_error() {
     write(&app, "src/main.ks", "@c\ntype Pair { a: i64, b: i64 }\nextern \"C\" fn take_pair(p: Pair) -> i64\nfn main() { let _ = unsafe { take_pair(Pair(a: 1, b: 2)) } }\n");
     wrong(&app, &["build"], &["C ABI mismatch", "take_pair"]);
 }
+
+#[test]
+fn ksc_bind_generates_and_runs_bindings() {
+    let tmp = folder("bind");
+    let app = tmp.join("app");
+    write(&app, "ks.toml", "[package]\nname = \"app\"\n\n[c]\nsources = [\"c/demo.c\"]\ninclude = [\"c\"]\n");
+    write(&app, "c/demo.h", r#"
+#include <stdint.h>
+#include <stdarg.h>
+
+#define DEMO_MAGIC 42
+#define DEMO_TAG "hello"
+#define ADD_ONE(x) ((x) + 1)
+#define BAD_PTR ((void*)-1)
+
+/// Opaque handle.
+typedef struct DemoCtx DemoCtx;
+
+/// A point in 2D.
+struct DemoPoint {
+    int32_t x;
+    long y;
+};
+
+union DemoVal {
+    int32_t i;
+    double f;
+};
+
+struct DemoBits {
+    unsigned a : 3;
+    unsigned b : 5;
+};
+
+enum DemoCode {
+    DEMO_OK = 0,
+    DEMO_ERR = 1,
+};
+
+extern int32_t demo_global;
+
+/// Creates a point sum.
+int64_t demo_sum(struct DemoPoint p);
+/// Nullable pointer return.
+const char *demo_maybe(int32_t flag);
+/// Nonnull pointer return.
+__attribute__((returns_nonnull)) const char *demo_always(void);
+/// Uses va_list (untranslatable).
+int32_t demo_vfmt(const char *fmt, va_list ap);
+"#);
+    write(&app, "c/demo.c", r#"
+#include "demo.h"
+int32_t demo_global = 7;
+int64_t demo_sum(struct DemoPoint p) { return (int64_t)p.x + (int64_t)p.y; }
+const char *demo_maybe(int32_t flag) { return flag ? "yes" : 0; }
+const char *demo_always(void) { return "ok"; }
+int32_t demo_vfmt(const char *fmt, va_list ap) { (void)fmt; (void)ap; return 0; }
+"#);
+
+    let (ok, stderr) = ksc(&app, &["bind", "c/demo.h", "-o", "src/demo.ks", "-I", "c", "-DEXTRA=1"]);
+    assert!(ok, "ksc bind failed: {stderr}");
+    // Untranslatable items must be reported on stderr.
+    assert!(stderr.contains("ADD_ONE"), "expected ADD_ONE in stderr: {stderr}");
+    assert!(stderr.contains("BAD_PTR"), "expected BAD_PTR in stderr: {stderr}");
+    assert!(stderr.contains("DemoBits"), "expected DemoBits in stderr: {stderr}");
+    assert!(stderr.contains("demo_vfmt"), "expected demo_vfmt in stderr: {stderr}");
+
+    let out = std::fs::read_to_string(app.join("src/demo.ks")).unwrap();
+    assert!(out.contains("use std.ffi.CLong"), "expected CLong import:\n{out}");
+    assert!(out.contains("pub comptime let DEMO_MAGIC: i32 = 42"), "missing DEMO_MAGIC:\n{out}");
+    assert!(out.contains("pub comptime let DEMO_TAG: Str = \"hello\""), "missing DEMO_TAG:\n{out}");
+    assert!(out.contains("pub comptime let DEMO_OK: "), "missing DEMO_OK:\n{out}");
+    assert!(out.contains("pub type DemoCtx"), "missing opaque DemoCtx:\n{out}");
+    assert!(out.contains("pub type DemoPoint"), "missing DemoPoint:\n{out}");
+    assert!(out.contains("@union\npub type DemoVal"), "missing DemoVal:\n{out}");
+    assert!(out.contains("pub extern \"C\" fn demo_maybe(flag: i32) -> Option[*u8]"), "expected Option[*u8] return:\n{out}");
+    assert!(out.contains("pub extern \"C\" fn demo_always() -> *u8"), "expected nonnull *u8 return:\n{out}");
+    assert!(out.contains("pub extern \"C\" let demo_global: i32"), "missing demo_global:\n{out}");
+    // System header declarations (like printf) must NOT be emitted.
+    assert!(!out.contains("printf"), "system header leaked into bindings:\n{out}");
+    // Untranslatable items must also be listed in comments.
+    assert!(out.contains("// Untranslated items"), "missing untranslated comment:\n{out}");
+
+    // Now build and run a KS program using the generated bindings!
+    write(&app, "src/main.ks", &format!(r#"
+use demo
+use std.ffi.CLong
+use std.ffi.cstr_to_string
+
+fn main() {{
+{PRINT}    let p = demo.DemoPoint(x: 10, y: CLong.from_i64(32))
+    let s = unsafe {{ demo.demo_sum(p) }}
+    let g = unsafe {{ demo.demo_global }}
+    let n = unsafe {{ demo.demo_maybe(0) }}
+    let y = unsafe {{ demo.demo_maybe(1) }}
+    let a = unsafe {{ cstr_to_string(demo.demo_always()) }}
+    let ys = match y {{ Some(ptr) => unsafe {{ cstr_to_string(ptr) }}, None => "none".to_string() }}
+    io.println(f"{{demo.DEMO_MAGIC}} {{demo.DEMO_TAG}} {{demo.DEMO_OK}} {{s}} {{g}} {{n.is_none()}} {{ys}} {{a}}")
+}}
+"#));
+    assert_eq!(right(&app, &["run"]), "42 hello 0 42 7 true yes ok\n");
+}

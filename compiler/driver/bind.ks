@@ -1,0 +1,690 @@
+// `ksc bind FILE.h [-o x.ks] [-I dir] [-D def]`
+// Generates a KS binding file from a C header using the embedded Clang AST/macro inspector,
+// and verifies the size, alignment, and field offsets of every emitted `@c` struct and union
+// against Clang's layout using KS's own layout engine.
+
+use base.names
+use base.names.Names
+use check.heads.Sources
+use check.program
+use check.types.Kind
+use code.layouts.Layouts
+use driver.c_build
+use driver.own_files.OwnFiles
+use driver.system.System
+use mir.program.Program
+use parse.loader
+use parse.std_files
+use parse.tree.NodeKind
+
+@derive(Clone)
+type BindField {
+    name: String,
+    offset: u32,
+    ty: String,
+}
+
+@derive(Clone)
+type BindRecord {
+    name: String,
+    is_union: bool,
+    size: u32,
+    align: u32,
+    has_bitfield: bool,
+    doc: String,
+    fields: List[BindField],
+}
+
+@derive(Clone)
+type BindOpaque {
+    name: String,
+    doc: String,
+}
+
+@derive(Clone)
+type BindEnumVal {
+    name: String,
+    value: String,
+}
+
+@derive(Clone)
+type BindEnum {
+    name: String,
+    int_ty: String,
+    doc: String,
+    values: List[BindEnumVal],
+}
+
+@derive(Clone)
+type BindParam {
+    name: String,
+    ty: String,
+}
+
+@derive(Clone)
+type BindFn {
+    name: String,
+    is_variadic: bool,
+    ret_nonnull: bool,
+    ret: String,
+    doc: String,
+    params: List[BindParam],
+}
+
+@derive(Clone)
+type BindGlobal {
+    name: String,
+    ty: String,
+    doc: String,
+}
+
+@derive(Clone)
+type BindSkip {
+    line: String,
+    kind: String,
+    name: String,
+    reason: String,
+}
+
+type TypeEnv {
+    records: Set[String],
+    uses_clong: bool,
+    uses_culong: bool,
+    uses_cchar: bool,
+}
+
+fn is_ks_keyword(name: Str) -> bool {
+    let kws = [
+        "fn", "let", "var", "type", "enum", "trait", "impl", "use", "pub", "move", "inout",
+        "self", "Self", "if", "else", "match", "for", "while", "loop", "in", "break", "continue",
+        "return", "unsafe", "extern", "comptime", "as", "is", "true", "false", "defer", "par",
+        "checked", "requires", "where", "const", "ref", "mut", "async", "await", "yield", "dyn",
+        "task_group", "spawn", "try",
+    ]
+    kws[..].contains(name)
+}
+
+fn safe_ident(name: Str) -> String {
+    if name.is_empty() { return "_arg".to_string() }
+    if is_ks_keyword(name) { f"{name}_".to_string() } else { name.to_string() }
+}
+
+fn emit_doc(doc: Str, inout out: String) {
+    if doc.is_empty() { return }
+    let unesc = doc.replaced("\\n", "\n")
+    for raw in unesc.lines() {
+        var line = raw.trim()
+        if line.starts_with("/**") { line = line[checked 3..].trim() }
+        if line.starts_with("/*") { line = line[checked 2..].trim() }
+        if line.ends_with("*/") { line = line[checked ..line.byte_len() - 2].trim() }
+        if line.starts_with("///") { line = line[checked 3..].trim() } else if line.starts_with("//") { line = line[checked 2..].trim() } else if line.starts_with("*") { line = line[checked 1..].trim() }
+        if !line.is_empty() {
+            out.write_format(f"/// {line}\n")
+        }
+    }
+}
+
+fn split_top_level(s: Str) -> List[String] {
+    var out = List[String].new()
+    if s.is_empty() { return out }
+    var cur = String.new()
+    var depth = 0i32
+    for b in s.as_bytes() {
+        if b == 40 { depth += 1 } else if b == 41 { depth -= 1 }
+        if b == 44 && depth == 0 {
+            out.push(cur.clone())
+            cur.clear()
+        } else {
+            cur.push(b.to_char())
+        }
+    }
+    if !cur.is_empty() { out.push(move cur) }
+    out
+}
+
+// Converts a `cc-inspect` type descriptor to KS type syntax.
+// Returns `Err(reason)` if the type cannot be translated (e.g. `va_list`, `long double`).
+fn map_type(desc: Str, is_return: bool, ret_nonnull: bool, inout env: TypeEnv) -> Result[String, String] {
+    if desc.starts_with("unsupported:") {
+        return Err(desc[checked 12..].to_string())
+    }
+    if desc == "void" { return Ok("()".to_string()) }
+    if desc == "bool" { return Ok("bool".to_string()) }
+    if desc == "i8" || desc == "i16" || desc == "i32" || desc == "i64" || desc == "isize" { return Ok(desc.to_string()) }
+    if desc == "u8" || desc == "u16" || desc == "u32" || desc == "u64" || desc == "usize" { return Ok(desc.to_string()) }
+    if desc == "f32" || desc == "f64" { return Ok(desc.to_string()) }
+    if desc == "c_char" {
+        env.uses_cchar = true
+        return Ok("CChar".to_string())
+    }
+    if desc == "long" || desc == "c_long" {
+        env.uses_clong = true
+        return Ok("CLong".to_string())
+    }
+    if desc == "ulong" || desc == "c_ulong" {
+        env.uses_culong = true
+        return Ok("CULong".to_string())
+    }
+    if desc.starts_with("enum:") {
+        // `enum:<name>:<int_ty>`
+        let rest = desc[checked 5..]
+        match rest.split_once(":") {
+            Some((_, int_ty)) => return map_type(int_ty, false, false, &env),
+            None => return Ok("i32".to_string()),
+        }
+    }
+    if desc.starts_with("struct:") || desc.starts_with("union:") {
+        let name = match desc.split_once(":") {
+            Some((_, n)) => n.to_string(),
+            None => return Err(f"anonymous record `{desc}`".to_string()),
+        }
+        if env.records.contains(name) { return Ok(name) }
+        return Err(f"by-value external type `{name}`".to_string())
+    }
+    if desc.starts_with("array:") {
+        // `array:<count>:<elem>`
+        let rest = desc[checked 6..]
+        let (cnt, elem_desc) = match rest.split_once(":") {
+            Some(p) => p,
+            None => return Err(f"malformed array `{desc}`".to_string()),
+        }
+        let elem = map_type(elem_desc, false, false, &env)?
+        return Ok(f"Array[{elem}, {cnt}]".to_string())
+    }
+    if desc.starts_with("fnptr:") {
+        // `fnptr:<ret>(<p0>,<p1>,...)`
+        let rest = desc[checked 6..]
+        let (ret_part, after_lp) = match rest.split_once("(") {
+            Some(p) => p,
+            None => return Err(f"malformed function pointer `{desc}`".to_string()),
+        }
+        let params_part = after_lp.strip_suffix(")").unwrap_or(after_lp)
+        let ks_ret = map_type(ret_part, true, false, &env)?
+        var ks_params = String.new()
+        let parts = split_top_level(params_part)
+        for (i, p) in parts.iter().enumerate() {
+            if p.as_str() == "..." { return Err("variadic function pointer".to_string()) }
+            if i > 0 { ks_params.push_str(", ") }
+            let pt = map_type(p.as_str(), false, false, &env)?
+            ks_params.push_str(pt.as_str())
+        }
+        let fn_ty = f"extern \"C\" fn({ks_params}) -> {ks_ret}".to_string()
+        if is_return && ret_nonnull { return Ok(fn_ty) }
+        return Ok(f"Option[{fn_ty}]".to_string())
+    }
+    if desc.starts_with("ptr:") {
+        let inner = desc[checked 4..]
+        // Function pointer behind `*` is already `fnptr:` in clang_cc.cpp, but handle `ptr:fnptr:` just in case.
+        if inner.starts_with("fnptr:") {
+            return map_type(inner, is_return, ret_nonnull, &env)
+        }
+        let pointee = if inner == "void" || inner == "c_char" {
+            "u8".to_string()
+        } else if inner.starts_with("struct:") || inner.starts_with("union:") {
+            let name = match inner.split_once(":") {
+                Some((_, n)) => n.to_string(),
+                None => "u8".to_string(),
+            }
+            if env.records.contains(name) { name } else { "u8".to_string() }
+        } else {
+            match map_type(inner, false, false, &env) {
+                Ok(t) => t,
+                Err(_) => "u8".to_string(),
+            }
+        }
+        let ptr_ty = f"*{pointee}".to_string()
+        if is_return && !ret_nonnull { return Ok(f"Option[{ptr_ty}]".to_string()) }
+        return Ok(ptr_ty)
+    }
+    Err(f"unsupported type `{desc}`".to_string())
+}
+
+// Verifies the size, alignment, and field offsets of every emitted `@c` struct/union
+// using KS's own type checker and `Layouts` engine.
+fn verify_layouts[S: System + Sync](os: S, io: BlockingIo, ks_text: Str, records: List[BindRecord], emitted: Set[String]) -> Result[(), String] {
+    if emitted.is_empty() { return Ok(()) }
+    let own = OwnFiles.with_std(os, io)?
+    var all = Names.new()
+    let std = std_files.parsed(own.std(), os.kind().platform().system, &all, fn(name: Str) -> String => own.find(f"std/{name}".to_string().as_str()).unwrap())
+    var changed = Map[String, String].new()
+    let virtual_path = "__ks_bind_check.ks".to_string()
+    let _ = changed.insert(virtual_path.clone(), ks_text.to_string())
+    var before = loader.Program(modules: List.new(), packages: List.new(), errors: List.new())
+    let loaded = loader.load_with(io, virtual_path.as_str(), List.new(), List.new(), changed, &before, &all).0
+    if !loaded.errors.is_empty() {
+        return Err(f"internal bind error: generated KS has parse error: {loaded.errors[checked 0].report.message}".to_string())
+    }
+    let s = Sources(std: std, program: loaded)
+    let checked_prog = program.check_program(s, all)
+    if !checked_prog.reports.is_empty() {
+        return Err(f"internal bind error: generated KS failed check: {checked_prog.reports[checked 0].1.message}".to_string())
+    }
+    let p = Program.of(move checked_prog, s)
+    let lays = Layouts.of(p, s)
+
+    // Map declared type name -> type id in `p.known`.
+    var type_by_name = Map[String, u32].new()
+    for ti in 0..p.checked_program.heads.pool.len() {
+        let item = p.checked_program.heads.pool.item(ti.wrapping_to_u32())
+        if item.kind == Kind.Declared {
+            let row = item.row()
+            let r = p.checked_program.heads.decls.rows[checked row]
+            if r.kind == NodeKind.Type {
+                let n = all.name(r.name).to_string()
+                let _ = type_by_name.insert(move n, ti.wrapping_to_u32())
+            }
+        }
+    }
+
+    for rec in records {
+        if !emitted.contains(rec.name) { continue }
+        let ty = match type_by_name.get(rec.name) {
+            Some(t) => t,
+            None => continue,
+        }
+        let ksize = lays.size(ty)
+        let kalign = lays.align(ty)
+        if ksize != rec.size || kalign != rec.align {
+            return Err(f"layout check failed for `{rec.name}`: KS has size={ksize} align={kalign}, C header has size={rec.size} align={rec.align}".to_string())
+        }
+        if !rec.is_union {
+            for (fi, f) in rec.fields.iter().enumerate() {
+                let koff = lays.offset(p, ty, fi.wrapping_to_u32())
+                if koff != f.offset {
+                    return Err(f"layout check failed for `{rec.name}.{f.name}`: KS offset={koff}, C header offset={f.offset}".to_string())
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+// `ksc bind FILE.h [-o x.ks] [-I dir] [-D def]`
+pub fn run[S: System + Sync](os: S, io: BlockingIo, args: List[String]) -> Result[(), String] {
+    var header = String.new()
+    var out_path = String.new()
+    var inc_dirs = List[String].new()
+    var defines = List[String].new()
+    var i = 2usize
+    while i < args.len() {
+        let arg = args[i].as_str()
+        if arg == "-o" {
+            i += 1
+            if i >= args.len() { return Err("`-o` needs an output path".to_string()) }
+            out_path = args[i].clone()
+        } else if arg.starts_with("-I") {
+            if arg == "-I" {
+                i += 1
+                if i >= args.len() { return Err("`-I` needs an include directory".to_string()) }
+                inc_dirs.push(args[i].clone())
+            } else {
+                inc_dirs.push(arg[checked 2..].to_string())
+            }
+        } else if arg.starts_with("-D") {
+            if arg == "-D" {
+                i += 1
+                if i >= args.len() { return Err("`-D` needs a macro definition".to_string()) }
+                defines.push(args[i].clone())
+            } else {
+                defines.push(arg[checked 2..].to_string())
+            }
+        } else if arg.starts_with("-") {
+            return Err(f"unknown flag `{arg}` for `ksc bind`".to_string())
+        } else if header.is_empty() {
+            header = arg.to_string()
+        } else {
+            return Err(f"unexpected extra input `{arg}`".to_string())
+        }
+        i += 1
+    }
+    if header.is_empty() {
+        return Err("missing header file: `ksc bind FILE.h [-o x.ks] [-I dir] [-D def]`".to_string())
+    }
+
+    let own = os.own_path()
+    let triple = os.kind().platform().triple
+    let sys_incs = c_build.system_include_args(os)
+    var insp_args = List[String].new()
+    insp_args.push("cc-inspect".to_string())
+    insp_args.push("-x".to_string())
+    insp_args.push("c".to_string())
+    insp_args.push("-target".to_string())
+    insp_args.push(triple.to_string())
+    for a in sys_incs { insp_args.push(a.clone()) }
+    for inc in inc_dirs {
+        insp_args.push("-I".to_string())
+        insp_args.push(inc.clone())
+    }
+    for d in defines {
+        insp_args.push(f"-D{d}".to_string())
+    }
+    insp_args.push(header.clone())
+
+    let tmp_out = os.inside(os.temporary_folder().as_str(), f"ksc_bind_{os.process()}.txt".to_string().as_str())
+    let code = os.run_for_output(own.as_str(), insp_args, tmp_out.as_str())
+    let raw = match io.read_file(tmp_out.as_str()) {
+        Ok(t) => t,
+        Err(_) => String.new(),
+    }
+    os.remove(tmp_out.as_str())
+    match code {
+        Some(0) => {}
+        _ => return Err(f"parsing C header `{header}` failed".to_string()),
+    }
+
+    var opaques = List[BindOpaque].new()
+    var records = List[BindRecord].new()
+    var enums = List[BindEnum].new()
+    var fns = List[BindFn].new()
+    var globals = List[BindGlobal].new()
+    var macro_ints = List[(String, String)].new()
+    var macro_strs = List[(String, String)].new()
+    var skips = List[BindSkip].new()
+
+    var seen_fns = Set[String].new()
+    var seen_consts = Set[String].new()
+    var cur_rec_idx: Option[usize] = None
+    var cur_enum_idx: Option[usize] = None
+    var cur_fn_idx: Option[usize] = None
+
+    for raw_line in raw.lines() {
+        let line = raw_line.strip_suffix("\r").unwrap_or(raw_line)
+        if line.is_empty() { continue }
+        var cols = List[Str].new()
+        for part in line.split("\t") { cols.push(part) }
+        if cols.is_empty() { continue }
+        let tag = cols[checked 0]
+        if tag == "OPAQUE" && cols.len() >= 4 {
+            cur_rec_idx = None
+            cur_enum_idx = None
+            cur_fn_idx = None
+            if cols[checked 2] == "1" {
+                opaques.push(BindOpaque(name: cols[checked 1].to_string(), doc: cols[checked 3].to_string()))
+            }
+        } else if tag == "STRUCT" && cols.len() >= 8 {
+            cur_enum_idx = None
+            cur_fn_idx = None
+            if cols[checked 5] == "1" {
+                let idx = records.len()
+                records.push(BindRecord(
+                    name: cols[checked 1].to_string(),
+                    is_union: cols[checked 2] == "1",
+                    size: cols[checked 3].try_parse_usize().unwrap_or(0).wrapping_to_u32(),
+                    align: cols[checked 4].try_parse_usize().unwrap_or(1).wrapping_to_u32(),
+                    has_bitfield: cols[checked 6] == "1",
+                    doc: cols[checked 7].to_string(),
+                    fields: List.new(),
+                ))
+                cur_rec_idx = Some(idx)
+            } else {
+                cur_rec_idx = None
+            }
+        } else if tag == "FIELD" && cols.len() >= 6 {
+            match cur_rec_idx {
+                Some(idx) => {
+                    records[checked idx].fields.push(BindField(
+                        name: cols[checked 2].to_string(),
+                        offset: cols[checked 3].try_parse_usize().unwrap_or(0).wrapping_to_u32(),
+                        ty: cols[checked 5].to_string(),
+                    ))
+                }
+                None => {}
+            }
+        } else if tag == "ENUM" && cols.len() >= 5 {
+            cur_rec_idx = None
+            cur_fn_idx = None
+            if cols[checked 3] == "1" {
+                let idx = enums.len()
+                enums.push(BindEnum(
+                    name: cols[checked 1].to_string(),
+                    int_ty: cols[checked 2].to_string(),
+                    doc: cols[checked 4].to_string(),
+                    values: List.new(),
+                ))
+                cur_enum_idx = Some(idx)
+            } else {
+                cur_enum_idx = None
+            }
+        } else if tag == "ENUM_VAL" && cols.len() >= 4 {
+            match cur_enum_idx {
+                Some(idx) => {
+                    enums[checked idx].values.push(BindEnumVal(name: cols[checked 2].to_string(), value: cols[checked 3].to_string()))
+                }
+                None => {}
+            }
+        } else if tag == "FN" && cols.len() >= 8 {
+            cur_rec_idx = None
+            cur_enum_idx = None
+            let name = cols[checked 1].to_string()
+            if cols[checked 4] == "1" && !seen_fns.contains(name) {
+                let _ = seen_fns.insert(name.clone())
+                let idx = fns.len()
+                fns.push(BindFn(
+                    name: name,
+                    is_variadic: cols[checked 2] == "1",
+                    ret_nonnull: cols[checked 5] == "1",
+                    ret: cols[checked 6].to_string(),
+                    doc: cols[checked 7].to_string(),
+                    params: List.new(),
+                ))
+                cur_fn_idx = Some(idx)
+            } else {
+                cur_fn_idx = None
+            }
+        } else if tag == "PARAM" && cols.len() >= 4 {
+            match cur_fn_idx {
+                Some(idx) => {
+                    fns[checked idx].params.push(BindParam(name: cols[checked 2].to_string(), ty: cols[checked 3].to_string()))
+                }
+                None => {}
+            }
+        } else if tag == "GLOBAL" && cols.len() >= 5 {
+            cur_rec_idx = None
+            cur_enum_idx = None
+            cur_fn_idx = None
+            if cols[checked 2] == "1" {
+                globals.push(BindGlobal(name: cols[checked 1].to_string(), ty: cols[checked 3].to_string(), doc: cols[checked 4].to_string()))
+            }
+        } else if tag == "MACRO_INT" && cols.len() >= 3 {
+            macro_ints.push((cols[checked 1].to_string(), cols[checked 2].to_string()))
+        } else if tag == "MACRO_STR" && cols.len() >= 3 {
+            macro_strs.push((cols[checked 1].to_string(), cols[checked 2].to_string()))
+        } else if tag == "SKIP" && cols.len() >= 5 {
+            skips.push(BindSkip(
+                line: cols[checked 1].to_string(),
+                kind: cols[checked 2].to_string(),
+                name: cols[checked 3].to_string(),
+                reason: cols[checked 4].to_string(),
+            ))
+        }
+    }
+
+    // Collect known record names (opaques + complete structs/unions without bitfields).
+    var env = TypeEnv(records: Set.new(), uses_clong: false, uses_culong: false, uses_cchar: false)
+    var complete_names = Set[String].new()
+    for rec in records {
+        if !rec.has_bitfield {
+            let _ = env.records.insert(rec.name.clone())
+            let _ = complete_names.insert(rec.name.clone())
+        }
+    }
+    for op in opaques {
+        if !complete_names.contains(op.name) {
+            let _ = env.records.insert(op.name.clone())
+        }
+    }
+
+    var body = String.new()
+    var emitted_records = Set[String].new()
+
+    // 1. Opaque types (excluding any that also have a complete definition).
+    for op in opaques {
+        if complete_names.contains(op.name) { continue }
+        emit_doc(op.doc.as_str(), &body)
+        body.write_format(f"@c\npub type {op.name} {{\n    _private: u8,\n}}\n\n")
+    }
+
+    // 2. Complete `@c` structs and `@c @union`s.
+    for rec in records {
+        if rec.has_bitfield {
+            skips.push(BindSkip(line: "0".to_string(), kind: "bitfield".to_string(), name: rec.name.clone(), reason: "struct/union contains bit fields".to_string()))
+            continue
+        }
+        var rec_text = String.new()
+        var ok = true
+        var fail_reason = String.new()
+        for f in rec.fields {
+            match map_type(f.ty.as_str(), false, false, &env) {
+                Ok(kt) => {
+                    let fname = safe_ident(f.name.as_str())
+                    rec_text.write_format(f"    pub {fname}: {kt},\n")
+                }
+                Err(why) => {
+                    ok = false
+                    fail_reason = f"field `{f.name}`: {why}".to_string()
+                    break
+                }
+            }
+        }
+        if !ok {
+            skips.push(BindSkip(line: "0".to_string(), kind: "struct".to_string(), name: rec.name.clone(), reason: fail_reason))
+            continue
+        }
+        let _ = emitted_records.insert(rec.name.clone())
+        emit_doc(rec.doc.as_str(), &body)
+        body.push_str("@c\n")
+        if rec.is_union { body.push_str("@union\n") }
+        body.write_format(f"pub type {rec.name} {{\n")
+        if rec.fields.is_empty() {
+            body.push_str("    _empty: u8,\n")
+        } else {
+            body.push_str(rec_text.as_str())
+        }
+        body.push_str("}\n\n")
+    }
+
+    // 3. Enums as constants.
+    for en in enums {
+        let int_ks = map_type(en.int_ty.as_str(), false, false, &env).unwrap_or("i32".to_string())
+        emit_doc(en.doc.as_str(), &body)
+        for v in en.values {
+            if seen_consts.contains(v.name) { continue }
+            let _ = seen_consts.insert(v.name.clone())
+            body.write_format(f"pub comptime let {v.name}: {int_ks} = {v.value}\n")
+        }
+        if !en.values.is_empty() { body.push('\n') }
+    }
+
+    // 4. Integer and string macros as constants.
+    var had_macro = false
+    for m in macro_ints {
+        if seen_consts.contains(m.0) { continue }
+        let _ = seen_consts.insert(m.0.clone())
+        // Fit in i32 when possible (most C constants are `int`), else i64.
+        let ty = match m.1.try_parse_i64() {
+            Some(v) => if v >= -2147483648 && v <= 2147483647 { "i32" } else { "i64" },
+            None => "i64",
+        }
+        body.write_format(f"pub comptime let {m.0}: {ty} = {m.1}\n")
+        had_macro = true
+    }
+    for m in macro_strs {
+        if seen_consts.contains(m.0) { continue }
+        let _ = seen_consts.insert(m.0.clone())
+        body.write_format(f"pub comptime let {m.0}: Str = \"{m.1}\"\n")
+        had_macro = true
+    }
+    if had_macro { body.push('\n') }
+
+    // 5. Global variables.
+    for g in globals {
+        match map_type(g.ty.as_str(), false, false, &env) {
+            Ok(kt) => {
+                emit_doc(g.doc.as_str(), &body)
+                body.write_format(f"pub extern \"C\" let {g.name}: {kt}\n")
+            }
+            Err(why) => {
+                skips.push(BindSkip(line: "0".to_string(), kind: "global".to_string(), name: g.name.clone(), reason: why))
+            }
+        }
+    }
+    if !globals.is_empty() { body.push('\n') }
+
+    // 6. Functions.
+    for f in fns {
+        var ok = true
+        var fail_reason = String.new()
+        let ret_ks = match map_type(f.ret.as_str(), true, f.ret_nonnull, &env) {
+            Ok(t) => t,
+            Err(why) => {
+                ok = false
+                fail_reason = f"return type: {why}".to_string()
+                String.new()
+            }
+        }
+        var params_str = String.new()
+        if ok {
+            for (pi, p) in f.params.iter().enumerate() {
+                match map_type(p.ty.as_str(), false, false, &env) {
+                    Ok(pt) => {
+                        if pi > 0 { params_str.push_str(", ") }
+                        let pn = safe_ident(p.name.as_str())
+                        params_str.write_format(f"{pn}: {pt}")
+                    }
+                    Err(why) => {
+                        ok = false
+                        fail_reason = f"parameter `{p.name}`: {why}".to_string()
+                        break
+                    }
+                }
+            }
+        }
+        if !ok {
+            skips.push(BindSkip(line: "0".to_string(), kind: "fn".to_string(), name: f.name.clone(), reason: fail_reason))
+            continue
+        }
+        if f.is_variadic {
+            if !f.params.is_empty() { params_str.push_str(", ") }
+            params_str.push_str("...")
+        }
+        emit_doc(f.doc.as_str(), &body)
+        if ret_ks.as_str() == "()" {
+            body.write_format(f"pub extern \"C\" fn {f.name}({params_str}) -> ()\n")
+        } else {
+            body.write_format(f"pub extern \"C\" fn {f.name}({params_str}) -> {ret_ks}\n")
+        }
+    }
+
+    var out = f"// Generated by `ksc bind` from `{header}`.\n".to_string()
+    if env.uses_clong { out.push_str("use std.ffi.CLong\n") }
+    if env.uses_culong { out.push_str("use std.ffi.CULong\n") }
+    if env.uses_cchar { out.push_str("use std.ffi.CChar\n") }
+    out.push('\n')
+    out.push_str(body.as_str())
+
+    if !skips.is_empty() {
+        out.write_format(f"\n// Untranslated items from `{header}` ({skips.len()}):\n")
+        io.eprintln(f"ksc bind: {skips.len()} items in `{header}` could not be translated:")
+        for sk in skips {
+            let loc = if sk.line.as_str() != "0" { f"line {sk.line}: ".to_string() } else { String.new() }
+            let msg = f"{loc}[{sk.kind}] {sk.name}: {sk.reason}".to_string()
+            out.write_format(f"// - {msg}\n")
+            io.eprintln(f"  - {msg}")
+        }
+    }
+
+    // Verify all emitted `@c` struct/union sizes, alignments, and field offsets with KS's own layout engine.
+    verify_layouts(os, io, out.as_str(), records, emitted_records)?
+
+    if out_path.is_empty() {
+        io.print(out.as_str())
+    } else {
+        var slash = 0usize
+        for (idx, b) in out_path.as_bytes().iter().enumerate() { if b == 47 || b == 92 { slash = idx } }
+        if slash > 0 { os.make_folder(out_path.as_str()[checked ..slash]) }
+        if io.write_file(out_path.as_str(), out.as_str()).is_err() {
+            return Err(f"cannot write `{out_path}`".to_string())
+        }
+    }
+    Ok(())
+}
