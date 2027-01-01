@@ -1,7 +1,7 @@
 // Values to and from any format, as serde does it for Rust: a type says of what it consists, and a format how that is written. Both only
 // know the traits here, and all calls are known when the program is built, so nothing is looked up while it runs.
 //
-// `@derive(Encode, Decode)` makes the code for a type out of the functions at the end of this file: see `compiler/check/derived_data.ks`.
+// `@derive(Encode, Decode)` makes the code for a type out of the functions at the end of this file: see `compiler/check/body/derived_data.ks`.
 
 /// A value that any format can write. `@derive(Encode)` gives it to a `type` or `enum` whose parts have it.
 pub trait Encode {
