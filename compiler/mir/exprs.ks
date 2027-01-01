@@ -31,6 +31,11 @@ impl Lowering {
         let node = b.node(id)
         match node.op {
             hir.Op.Local => self.local_place(p, node.a),
+            hir.Op.ExternGlobal => {
+                let to = self.temp(p, node.b)
+                self.push(Op.ExternGlobal, 0, to, node.a, NONE, id)
+                self.part(p, to, Step.Deref, 0, node.ty)
+            }
             hir.Op.Field => {
                 let base = if is_rooted(b, node.a) || b.node(node.a).op != hir.Op.Field || !p.has(b.node(node.a).ty, known.DROPS) { self.place_of(p, f, b, node.a) } else {
                     let whole = self.expr(p, f, b, node.a)
@@ -124,7 +129,10 @@ impl Lowering {
                 self.push(Op.Use, 0, to, value, NONE, id)
                 form.COPY | to
             }
-            hir.Op.ExternGlobal => self.made_by(p, Op.ExternGlobal, 0, node.a, NONE, node.ty, id),
+            hir.Op.ExternGlobal => {
+                let place = self.place_of(p, f, b, id)
+                self.read_now(p, form.COPY | place, id)
+            }
             hir.Op.Function => {
                 let of = self.function_number(node.a)
                 self.constant(p, ConstKind.Function, node.ty, of.to_u64(), 0)

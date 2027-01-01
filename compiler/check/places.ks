@@ -11,6 +11,7 @@ use check.derived
 use check.heads.Fail
 use check.heads.Heads
 use check.heads.Sources
+use check.heads.State
 use check.hir
 use check.hir.Op
 use check.hir.Question
@@ -77,7 +78,19 @@ impl Checker {
     pub fn is_storage(self, id: u32) -> bool {
         var at = id
         while self.op(at) == Op.Field || self.op(at) == Op.Index { at = self.body.nodes[checked at.to_usize()].a }
-        self.op(at) == Op.Deref || self.op(at) == Op.Local
+        self.op(at) == Op.Deref || self.op(at) == Op.Local || self.op(at) == Op.ExternGlobal
+    }
+
+    fn extern_global_place(inout self, inout h: Heads, s: Sources, id: u32, name: u32, qualifier: u32, node: tree.Node) -> Result[Option[u32], Fail] {
+        let grow = h.find_extern_global(s, self.place(), id, name, qualifier)?
+        if grow == NO_ROW { return Ok(None) }
+        if self.flags & check.IN_UNSAFE == 0 { return Err(self.wrong_name(Wrong.UnsafeGlobal, node, name)) }
+        let state = h.ask(s, grow)
+        if state == State.Wrong { return Err(Fail.Reported) }
+        if state != State.Right { return Err(Fail.Open) }
+        let elem_ty = h.of(grow)[checked 0]
+        let ptr_ty = h.pool.of_type(Kind.Ptr, elem_ty)
+        Ok(Some(self.add(Op.ExternGlobal, grow.n, ptr_ty, elem_ty, node)))
     }
 
     // An expression that has to be a place.
@@ -88,10 +101,20 @@ impl Checker {
             NodeKind.Name => {
                 match self.use_local(node.a) {
                     Some(local) => self.local_place(h, local, node),
-                    None => Err(self.wrong_name(Wrong.Undefined, node, node.a)),
+                    None => match self.extern_global_place(&h, s, id, node.a, names.NO_NAME, node)? {
+                        Some(made) => Ok(made),
+                        None => Err(self.wrong_name(Wrong.Undefined, node, node.a)),
+                    },
                 }
             }
             NodeKind.Field => {
+                let first = self.node(f, node.a)
+                if first.kind == NodeKind.Name && self.find_local(first.a).is_none() {
+                    match self.extern_global_place(&h, s, id, node.b, first.a, node)? {
+                        Some(made) => return Ok(made),
+                        None => {}
+                    }
+                }
                 let base = self.base_of(&h, s, f, node.a)?
                 self.field(&h, s, base, node)
             }
@@ -449,6 +472,7 @@ impl Checker {
         let root = self.body.node(id)
         match root.op {
             Op.Local => Ok(()),
+            Op.ExternGlobal => Ok(()),
             Op.CallPlace => if h.pool.item(root.ty).kind == Kind.SliceMut { Ok(()) } else { Err(self.wrong(Wrong.ChangesTemporary, at)) },
             Op.Deref => {
                 let of = self.body.node(root.a)

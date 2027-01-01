@@ -977,6 +977,7 @@ impl Checker {
     pub fn is_place(self, id: u32) -> bool {
         match self.op(id) {
             Op.Local => true,
+            Op.ExternGlobal => true,
             Op.Index => true,
             Op.Deref => true,
             Op.CallPlace => true,

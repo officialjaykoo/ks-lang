@@ -456,7 +456,9 @@ impl Checker {
         let state = h.ask(s, grow)
         if state == State.Wrong { return Err(Fail.Reported) }
         if state != State.Right { return Err(Fail.Open) }
-        Ok(self.add(Op.ExternGlobal, grow.n, 0, h.of(grow)[checked 0], node))
+        let elem_ty = h.of(grow)[checked 0]
+        let ptr_ty = h.pool.of_type(Kind.Ptr, elem_ty)
+        Ok(self.add(Op.ExternGlobal, grow.n, ptr_ty, elem_ty, node))
     }
 
     // What stands for a `comptime` parameter, and its type, or `NONE`.

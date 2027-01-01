@@ -18,6 +18,7 @@ use code.debug
 use code.in_place.Host
 use code.lanes
 use code.layouts
+use code.layouts.TagKind
 use code.stops
 use code.links
 use code.text
@@ -443,22 +444,13 @@ impl Writer {
             }
             Op.ExternGlobal => {
                 let gname = w.all.name(w.p.checked_program.heads.decls.rows[checked RowId(n: ins.b)].name)
-                let ty = self.type_at(w, ins.a)
-                let word = self.text.word(w, ty)
-                let align = w.layouts.align(ty)
+                let ptr_ty = self.type_at(w, ins.a)
+                let elem_ty = w.item(ptr_ty).a
+                let word = self.text.word(w, elem_ty)
+                let align = w.layouts.align(elem_ty)
                 let to = self.address(w, ins.a)
                 self.text.declare_global(f"@{gname} = external global {word}, align {align}".to_string().as_str())
-                let size = w.layouts.size(ty)
-                if w.p.has(ty, known.IS_AGGREGATE) {
-                    if size > 0 {
-                        self.text.declare("declare void @llvm.memcpy.p0.p0.i64(ptr noalias writeonly, ptr noalias readonly, i64, i1 immarg)")
-                        self.body.write_format(f"  call void @llvm.memcpy.p0.p0.i64(ptr align {align} {to}, ptr align {align} @{gname}, i64 {size}, i1 false)\n")
-                    }
-                } else {
-                    let reg = self.register()
-                    self.body.write_format(f"  {reg} = load {word}, ptr @{gname}, align {align}\n")
-                    self.store(word, reg, to, align)
-                }
+                self.body.write_format(f"  store ptr @{gname}, ptr {to}, align 8\n")
             }
             Op.Drop => self.write_drop(w, ins.a),
             Op.DropIf => {
@@ -617,6 +609,15 @@ impl Writer {
                 let its = self.type_of(w, operand)
                 self.store_read(w, place, its, reads[checked i.to_usize()])
             } else { self.store_operand(w, place, operand) }
+        }
+        // `Option[*T]` / `Option[extern "C" fn(..)]` uses null for `None`: stop if `Some` is given null.
+        if variant != NONE && w.p.checked_program.heads.is_c_option_ptr(ty) {
+            let tag = w.layouts.tag(ty)
+            if tag.kind == TagKind.Niche && tag.is_ptr && variant == tag.main && count == 1 {
+                let ptr_val = self.load(PTR, to, 8)
+                let not_null = self.two("icmp ne", PTR, ptr_val, text.NULL)
+                self.check_plain(w, not_null, "null pointer in Option.Some")
+            }
         }
     }
 

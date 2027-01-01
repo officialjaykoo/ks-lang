@@ -477,6 +477,7 @@ impl Builder {
         let node = body.node(self.plain(body, id))
         match node.op {
             Op.Local => self.made.local(node.a),
+            Op.ExternGlobal => self.made.start(Step.Temp, id),
             Op.CallPlace => {
                 let local = self.kept(body, node.a)
                 self.made.local(local)
@@ -529,6 +530,7 @@ impl Builder {
         let node = body.node(id)
         match node.op {
             Op.Local => {}
+            Op.ExternGlobal => {}
             Op.Index => {
                 self.indices(&h, s, body, node.a)
                 let _ = self.expr(&h, s, body, node.b)
@@ -1409,6 +1411,7 @@ pub fn is_place(body: Body, id: u32) -> bool {
     let node = body.node(id)
     match node.op {
         Op.Local => true,
+        Op.ExternGlobal => true,
         Op.Index => true,
         Op.Deref => true,
         Op.CallPlace => true,

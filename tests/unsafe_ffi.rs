@@ -1101,3 +1101,63 @@ fn main() {
     assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "edges-ok");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Batch D: writing and `ptr_of(&...)` on `extern "C" let` globals (scalar, struct field, array element),
+/// and runtime stop when `Option.Some` receives a null pointer (while C null returns remain `None`).
+#[test]
+fn extern_global_write_and_option_some_null() {
+    let c_src = r#"
+#include <stdint.h>
+typedef struct { int32_t a; int64_t b; } GPair;
+int32_t g_scalar = 10;
+GPair g_pair = { 1, 2 };
+int32_t g_arr[4] = { 10, 20, 30, 40 };
+
+int64_t c_check_globals(int32_t *ps, int64_t *pb, int32_t *pa) {
+    if (ps != &g_scalar || pb != &g_pair.b || pa != &g_arr[2]) return -1;
+    return (int64_t)g_scalar + (int64_t)g_pair.a + g_pair.b + (int64_t)g_arr[2];
+}
+"#;
+    let ks_src = r#"
+@c type GPair { a: i32, b: i64 }
+extern "C" let g_scalar: i32
+extern "C" let g_pair: GPair
+extern "C" let g_arr: Array[i32, 4]
+extern "C" fn c_check_globals(ps: *i32, pb: *i64, pa: *i32) -> i64
+
+fn main() {
+    unsafe {
+        g_scalar = 42
+        g_pair.a = 100
+        g_pair.b = 200
+        g_arr[2] = 99
+        let total = c_check_globals(ptr_of(&g_scalar), ptr_of(&g_pair.b), ptr_of(&g_arr[2]))
+        assert(total == 42 + 100 + 200 + 99)
+    }
+    BlockingIo.new().println("globals-ok")
+}
+"#;
+    assert_eq!(run_with_c("extern_globals_mut", c_src, ks_src), "globals-ok");
+
+    // Writing or taking ptr_of(&g) outside unsafe must fail with E0031.
+    expect_err("global_write_safe", "extern \"C\" let g: i32\nfn main() { g = 1 }\n", "E0031");
+    expect_err("global_ptrof_safe", "extern \"C\" let g: i32\nfn main() { let _ = ptr_of(&g) }\n", "E0031");
+
+    // `Option.Some(null)` and `List[*i32].pop()` of a null element must stop with "null pointer in Option.Some".
+    let dir = std::env::temp_dir().join(format!("ks_opt_null_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let ksc = env!("CARGO_BIN_EXE_ksc");
+    for (tag, code) in [
+        ("direct", "fn main() { let p: *i32 = unsafe { Ptr[i32].null() }\n let _x: Option[*i32] = Some(p) }\n"),
+        ("pop", "fn main() { var xs = List[*i32].new()\n xs.push(unsafe { Ptr[i32].null() })\n let _ = xs.pop() }\n"),
+    ] {
+        let p = dir.join(format!("{tag}.ks"));
+        std::fs::write(&p, code).unwrap();
+        let out = Command::new(ksc).args(["run", p.to_str().unwrap()]).output().unwrap();
+        assert!(!out.status.success(), "{tag}: expected stop on null in Option.Some");
+        let combined = String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+        assert!(combined.contains("null pointer in Option.Some"), "{tag}: expected message, got: {combined}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
