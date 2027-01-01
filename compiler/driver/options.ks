@@ -77,6 +77,7 @@ commands:
   check    parse, type-check, and verify proofs without linking
   fix      apply machine-applicable diagnostic fixes
   fmt      format .ks source files in canonical style
+  lsp      run the KS Language Server (LSP 3.17 over stdio)
   bind     generate KS bindings from a C header file
   explain  explain a compiler error code (e.g. E0011)
   doc      look up language topics, std types, functions, and methods
@@ -207,6 +208,20 @@ flags:
 example:
   ksc fmt src/
   ksc fmt --check
+")
+    }
+    if cmd == "lsp" {
+        return Some("ksc lsp
+
+Run the KS Language Server (LSP 3.17) over stdin and stdout using JSON-RPC 2.0.
+Provides diagnostics, code actions, formatting, hover, go-to-definition,
+references, rename, document/workspace symbols, completion, and signature help.
+
+flags:
+  -h, --help                show this help
+
+example:
+  ksc lsp
 ")
     }
     if cmd == "bind" {

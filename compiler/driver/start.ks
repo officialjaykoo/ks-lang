@@ -11,6 +11,7 @@ use driver.options.USAGE
 use driver.options.Command
 use driver.project
 use driver.system.System
+use lsp.lsp_server
 
 fn wants_help(cmd: Str, args: List[String]) -> bool {
     for i in 2..args.len() {
@@ -41,7 +42,7 @@ pub fn main_on[S: System + Sync](os: S, io: BlockingIo) {
     } else if wants_help(name, args) && options.help_for(name).is_some() {
         io.println(options.help_for(name).unwrap().trim_end())
         Ok(())
-    } else if name == "build" { start(os, io, Command.Build, args) } else if name == "run" { start(os, io, Command.Run, args) } else if name == "test" { start(os, io, Command.Test, args) } else if name == "check" { start(os, io, Command.Check, args) } else if name == "fix" { start(os, io, Command.Fix, args) } else if name == "fmt" { fmt_cmd.run(os, io, args) } else if name == "new" { project.make(os, io, args) } else if name == "add" { project.add(os, io, commands.VERSION, args) } else if name == "bind" { bind.run(os, io, args) } else if name == "explain" { doc.explain(io, args) } else if name == "doc" { doc.doc(os, io, args) } else if name == "version" || name == "--version" || name == "-V" {
+    } else if name == "build" { start(os, io, Command.Build, args) } else if name == "run" { start(os, io, Command.Run, args) } else if name == "test" { start(os, io, Command.Test, args) } else if name == "check" { start(os, io, Command.Check, args) } else if name == "fix" { start(os, io, Command.Fix, args) } else if name == "fmt" { fmt_cmd.run(os, io, args) } else if name == "lsp" { lsp_server.run(os, io, args) } else if name == "new" { project.make(os, io, args) } else if name == "add" { project.add(os, io, commands.VERSION, args) } else if name == "bind" { bind.run(os, io, args) } else if name == "explain" { doc.explain(io, args) } else if name == "doc" { doc.doc(os, io, args) } else if name == "version" || name == "--version" || name == "-V" {
         io.println(f"ksc {commands.VERSION} (LLVM {llvm.version()}, host {os.kind().platform().triple})")
         Ok(())
     } else if name == "ld" {
