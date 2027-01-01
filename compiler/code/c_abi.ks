@@ -49,37 +49,57 @@ fn is_sse_word(t: Str) -> bool {
 }
 
 // SysV x86-64 eightbyte classes: NO_CLASS = 0, SSE = 1, INT = 2.
-fn classify_sysv(w: Whole, ty: u32, base: u32, inout cls: Array[u8, 2], inout has_f64: Array[bool, 2]) {
+// Also tracks `end_byte` (exclusive end byte inside each eightbyte, 0..8) so trailing padding
+// shortens the coerced word to match Clang's GetINTEGERTypeAtOffset (enabling cross-language inlining).
+fn record_eb_span(base: u32, fsize: u32, inout end_byte: Array[u32, 2]) {
+    let hi = base + fsize
+    if base < 8 {
+        let e0 = if hi > 8 { 8u32 } else { hi }
+        if e0 > end_byte[0] { end_byte[0] = e0 }
+    }
+    if hi > 8 && base < 16 {
+        let e1 = if hi > 16 { 8u32 } else { hi - 8 }
+        if e1 > end_byte[1] { end_byte[1] = e1 }
+    }
+}
+
+fn classify_sysv(w: Whole, ty: u32, base: u32, inout cls: Array[u8, 2], inout has_f64: Array[bool, 2], inout end_byte: Array[u32, 2]) {
     let item = w.item(ty)
     if ty < types.FIXED_COUNT {
+        let fsize = w.layouts.size(ty)
         let eb = (base / 8).to_usize()
         if eb < 2 {
             if ty == types.F32 || ty == types.F64 {
                 if cls[checked eb] < 1 { cls[checked eb] = 1 }
                 if ty == types.F64 { has_f64[checked eb] = true }
+                record_eb_span(base, fsize, &end_byte)
             } else if ty != types.UNIT {
                 cls[checked eb] = 2
+                record_eb_span(base, fsize, &end_byte)
             }
         }
         return
     }
     if item.kind == Kind.Ptr || item.kind == Kind.CFnType || w.p.checked_program.heads.is_c_option_ptr(ty) {
         let eb = (base / 8).to_usize()
-        if eb < 2 { cls[checked eb] = 2 }
+        if eb < 2 {
+            cls[checked eb] = 2
+            record_eb_span(base, 8, &end_byte)
+        }
         return
     }
     if item.kind == Kind.Array {
         let elem = item.a
         let esize = w.layouts.size(elem)
         let len = w.layouts.size(ty) / checked (if esize == 0 { 1 } else { esize })
-        for i in 0..len { classify_sysv(w, elem, base + i * esize, &cls, &has_f64) }
+        for i in 0..len { classify_sysv(w, elem, base + i * esize, &cls, &has_f64, &end_byte) }
         return
     }
     if item.kind == Kind.Declared {
         let is_union = w.p.checked_program.heads.has_attribute(w.s, item.row(), names.UNION)
         for (i, field) in w.p.known.fields(ty).iter().enumerate() {
             let off = if is_union { 0u32 } else { w.layouts.offset(w.p, ty, i.wrapping_to_u32()) }
-            classify_sysv(w, field, base + off, &cls, &has_f64)
+            classify_sysv(w, field, base + off, &cls, &has_f64, &end_byte)
         }
     }
 }
@@ -170,13 +190,17 @@ pub fn classify(w: Whole, ty: u32, is_return: bool) -> AbiInfo {
     }
     var cls: Array[u8, 2] = [0, 0]
     var has_f64: Array[bool, 2] = [false, false]
-    classify_sysv(w, ty, 0, &cls, &has_f64)
+    var end_byte: Array[u32, 2] = [0, 0]
+    classify_sysv(w, ty, 0, &cls, &has_f64, &end_byte)
     if size <= 8 {
-        let t0 = sysv_eb_type(cls[0], has_f64[0], size)
-        return info(AbiPass.Coerce1, t0.as_str(), "", size, align, size)
+        let b0 = if end_byte[0] > 0 { end_byte[0] } else { size }
+        let t0 = sysv_eb_type(cls[0], has_f64[0], b0)
+        return info(AbiPass.Coerce1, t0.as_str(), "", size, align, b0)
     }
-    let t0 = sysv_eb_type(cls[0], has_f64[0], 8)
-    let t1 = sysv_eb_type(cls[1], has_f64[1], size - 8)
+    let b0 = if end_byte[0] > 0 { end_byte[0] } else { 8 }
+    let b1 = if end_byte[1] > 0 { end_byte[1] } else { size - 8 }
+    let t0 = sysv_eb_type(cls[0], has_f64[0], b0)
+    let t1 = sysv_eb_type(cls[1], has_f64[1], b1)
     info(AbiPass.Coerce2, t0.as_str(), t1.as_str(), size, align, size)
 }
 

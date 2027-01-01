@@ -194,39 +194,50 @@ static bool is_library_loc(const clang::SourceManager &SM, clang::SourceLocation
 
 static std::string type_desc(clang::ASTContext &Ctx, clang::QualType QT, int Depth = 0, const AnonMap *Anons = nullptr) {
   if (Depth > 12) return "ptr:void";
-  QT = QT.getLocalUnqualifiedType();
-  // Preserve typedef names for size_t / ssize_t / va_list / stdint / named structs.
-  if (const auto *TDT = llvm::dyn_cast<clang::TypedefType>(QT.getTypePtr())) {
-    llvm::StringRef N = TDT->getDecl()->getName();
-    if (N == "va_list" || N == "__builtin_va_list" || N == "__gnuc_va_list") return "unsupported:va_list";
-    if (N == "size_t") return "usize";
-    if (N == "ssize_t" || N == "ptrdiff_t") return "isize";
-    if (N == "int8_t") return "i8";
-    if (N == "uint8_t") return "u8";
-    if (N == "int16_t") return "i16";
-    if (N == "uint16_t") return "u16";
-    if (N == "int32_t") return "i32";
-    if (N == "uint32_t") return "u32";
-    if (N == "int64_t") return "i64";
-    if (N == "uint64_t") return "u64";
-    // If typedef aliases an anonymous or named RecordDecl, use the typedef name!
-    clang::QualType Canon = QT.getCanonicalType();
-    if (const auto *RT = llvm::dyn_cast<clang::RecordType>(Canon.getTypePtr())) {
-      const clang::RecordDecl *RD = RT->getDecl();
-      if (RD->getName().empty()) {
-        return (RD->isUnion() ? "union:" : "struct:") + N.str();
+  // Desugar outer typedefs/attributes one step at a time so nested typedefs behind pointers,
+  // arrays, and function pointers (e.g. `size_t *`, `uint64_t *`) keep their portable names.
+  for (int Steps = 0; Steps < 32; ++Steps) {
+    QT = QT.getLocalUnqualifiedType();
+    if (const auto *TDT = llvm::dyn_cast<clang::TypedefType>(QT.getTypePtr())) {
+      llvm::StringRef N = TDT->getDecl()->getName();
+      if (N == "va_list" || N == "__builtin_va_list" || N == "__gnuc_va_list") return "unsupported:va_list";
+      if (N == "size_t") return "usize";
+      if (N == "ssize_t" || N == "ptrdiff_t") return "isize";
+      if (N == "int8_t") return "i8";
+      if (N == "uint8_t") return "u8";
+      if (N == "int16_t") return "i16";
+      if (N == "uint16_t") return "u16";
+      if (N == "int32_t") return "i32";
+      if (N == "uint32_t") return "u32";
+      if (N == "int64_t") return "i64";
+      if (N == "uint64_t") return "u64";
+      clang::QualType Canon = QT.getCanonicalType();
+      if (const auto *RT = llvm::dyn_cast<clang::RecordType>(Canon.getTypePtr())) {
+        const clang::RecordDecl *RD = RT->getDecl();
+        if (RD->getName().empty()) {
+          return (RD->isUnion() ? "union:" : "struct:") + N.str();
+        }
+      }
+      if (const auto *ET = llvm::dyn_cast<clang::EnumType>(Canon.getTypePtr())) {
+        const clang::EnumDecl *ED = ET->getDecl();
+        if (ED->getName().empty()) {
+          return "enum:" + N.str() + ":" + type_desc(Ctx, ED->getIntegerType(), Depth + 1, Anons);
+        }
       }
     }
-    if (const auto *ET = llvm::dyn_cast<clang::EnumType>(Canon.getTypePtr())) {
-      const clang::EnumDecl *ED = ET->getDecl();
-      if (ED->getName().empty()) {
-        return "enum:" + N.str() + ":" + type_desc(Ctx, ED->getIntegerType(), Depth + 1);
-      }
+    const clang::Type *Cur = QT.getTypePtr();
+    if (llvm::isa<clang::BuiltinType>(Cur) || llvm::isa<clang::PointerType>(Cur) ||
+        llvm::isa<clang::ConstantArrayType>(Cur) || llvm::isa<clang::IncompleteArrayType>(Cur) ||
+        llvm::isa<clang::RecordType>(Cur) || llvm::isa<clang::EnumType>(Cur) ||
+        llvm::isa<clang::FunctionProtoType>(Cur) || llvm::isa<clang::FunctionNoProtoType>(Cur)) {
+      break;
     }
+    clang::QualType Next = QT.getSingleStepDesugaredType(Ctx);
+    if (Next == QT) break;
+    QT = Next;
   }
 
-  clang::QualType Desug = QT.getCanonicalType().getUnqualifiedType();
-  const clang::Type *T = Desug.getTypePtr();
+  const clang::Type *T = QT.getTypePtr();
 
   if (const auto *BT = llvm::dyn_cast<clang::BuiltinType>(T)) {
     switch (BT->getKind()) {
@@ -246,12 +257,21 @@ static std::string type_desc(clang::ASTContext &Ctx, clang::QualType QT, int Dep
       case clang::BuiltinType::ULongLong: return "u64";
       case clang::BuiltinType::Float: return "f32";
       case clang::BuiltinType::Double: return "f64";
-      default: return "unsupported:" + Desug.getAsString();
+      default: return "unsupported:" + QT.getCanonicalType().getAsString();
     }
   }
   if (const auto *PT = llvm::dyn_cast<clang::PointerType>(T)) {
-    clang::QualType Pointee = PT->getPointeeType().getCanonicalType().getUnqualifiedType();
-    if (const auto *FT = llvm::dyn_cast<clang::FunctionProtoType>(Pointee.getTypePtr())) {
+    clang::QualType RawPointee = PT->getPointeeType();
+    // Unwrap outer sugar only to check for function pointer without erasing parameter/return typedefs.
+    clang::QualType CheckP = RawPointee.getLocalUnqualifiedType();
+    for (int s = 0; s < 16; ++s) {
+      if (llvm::isa<clang::FunctionProtoType>(CheckP.getTypePtr()) ||
+          llvm::isa<clang::FunctionNoProtoType>(CheckP.getTypePtr())) break;
+      clang::QualType Next = CheckP.getSingleStepDesugaredType(Ctx).getLocalUnqualifiedType();
+      if (Next == CheckP) break;
+      CheckP = Next;
+    }
+    if (const auto *FT = llvm::dyn_cast<clang::FunctionProtoType>(CheckP.getTypePtr())) {
       std::string S = "fn:";
       S += FT->isVariadic() ? "1:" : "0:";
       S += type_desc(Ctx, FT->getReturnType(), Depth + 1, Anons);
@@ -263,10 +283,10 @@ static std::string type_desc(clang::ASTContext &Ctx, clang::QualType QT, int Dep
       S += ")";
       return S;
     }
-    if (llvm::isa<clang::FunctionNoProtoType>(Pointee.getTypePtr())) {
+    if (llvm::isa<clang::FunctionNoProtoType>(CheckP.getTypePtr())) {
       return "ptr:void";
     }
-    return "ptr:" + type_desc(Ctx, PT->getPointeeType(), Depth + 1, Anons);
+    return "ptr:" + type_desc(Ctx, RawPointee, Depth + 1, Anons);
   }
   if (const auto *AT = llvm::dyn_cast<clang::ConstantArrayType>(T)) {
     return "arr:" + std::to_string(AT->getZExtSize()) + ":" + type_desc(Ctx, AT->getElementType(), Depth + 1, Anons);
@@ -295,7 +315,7 @@ static std::string type_desc(clang::ASTContext &Ctx, clang::QualType QT, int Dep
     }
     return "enum:" + Name + ":" + type_desc(Ctx, ED->getIntegerType(), Depth + 1, Anons);
   }
-  return "unsupported:" + Desug.getAsString();
+  return "unsupported:" + QT.getCanonicalType().getAsString();
 }
 
 static bool is_ret_nonnull(const clang::FunctionDecl *FD) {
