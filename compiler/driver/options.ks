@@ -76,6 +76,7 @@ commands:
   test     compile and run @test functions and @reference checks
   check    parse, type-check, and verify proofs without linking
   fix      apply machine-applicable diagnostic fixes
+  fmt      format .ks source files in canonical style
   bind     generate KS bindings from a C header file
   explain  explain a compiler error code (e.g. E0011)
   doc      look up language topics, std types, functions, and methods
@@ -190,6 +191,22 @@ flags:
 
 example:
   ksc fix src/main.ks --dry-run
+")
+    }
+    if cmd == "fmt" {
+        return Some("ksc fmt [path...] [options]
+
+Format .ks source files in place using the fixed canonical KS style.
+With no paths, formats the package of the nearest ks.toml.
+
+flags:
+  --check                   check formatting without writing (exit 1 if changes needed)
+  --stdin                   read from stdin and write formatted code to stdout
+  -h, --help                show this help
+
+example:
+  ksc fmt src/
+  ksc fmt --check
 ")
     }
     if cmd == "bind" {

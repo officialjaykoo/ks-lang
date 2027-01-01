@@ -73,4 +73,10 @@ pub trait System {
     fn remove(self, path: Str)
     // Also over another file. Says if it did.
     fn rename(self, from: Str, to: Str) -> bool
+
+    // Binary stdin and stdout without CRLF translation, for `ksc fmt --stdin` and `ksc lsp`.
+    fn set_binary_stdio(self)
+    fn read_stdin(self, max_bytes: usize) -> List[u8]
+    fn write_stdout(self, data: Slice[u8]) -> bool
+    fn set_readonly(self, path: Str)
 }

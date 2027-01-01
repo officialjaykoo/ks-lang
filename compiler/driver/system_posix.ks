@@ -26,6 +26,7 @@ extern "C" fn rmdir(path: *u8) -> i32
 extern "C" fn unlink(path: *u8) -> i32
 extern "C" fn utime(path: *u8, times: *u8) -> i32
 extern "C" fn rename(from: *u8, to: *u8) -> i32
+extern "C" fn chmod(path: *u8, mode: u32) -> i32
 
 // `F_SETFD` and `FD_CLOEXEC`.
 comptime let SET_FLAGS: i32 = 2
@@ -175,4 +176,28 @@ pub fn remove(path: Str) {
 pub fn move_file(from: Str, to: Str) -> bool {
     let (one, two) = (CString.from_str(from), CString.from_str(to))
     unsafe { rename(one.as_ptr(), two.as_ptr()) == 0 }
+}
+
+pub fn read_stdin(max_bytes: usize) -> List[u8] {
+    let cap = if max_bytes > 65536 { 65536usize } else if max_bytes == 0 { 1usize } else { max_bytes }
+    var buf = List[u8].filled(cap, 0)
+    let n = unsafe { read(0, buf.as_ptr(), cap) }
+    if n <= 0 { return List[u8].new() }
+    buf.truncate(n.wrapping_to_usize())
+    buf
+}
+
+pub fn write_stdout(data: Slice[u8]) -> bool {
+    var at = 0usize
+    while at < data.len() {
+        let n = unsafe { write(1, data.as_ptr().offset(at.wrapping_to_isize()), data.len() - at) }
+        if n <= 0 { return false }
+        at += n.wrapping_to_usize()
+    }
+    true
+}
+
+pub fn set_readonly(path: Str) {
+    let text = CString.from_str(path)
+    unsafe { let _ = chmod(text.as_ptr(), 292) }
 }

@@ -12,6 +12,8 @@ use check.check_program
 use check.ty.check_types.Kind
 use code.layouts.Layouts
 use driver.c_build
+use driver.format_code
+use driver.format_code.FormatResult
 use driver.options
 use driver.own_files.OwnFiles
 use driver.system.System
@@ -1005,13 +1007,17 @@ pub fn run[S: System + Sync](os: S, io: BlockingIo, args: List[String]) -> Resul
         }
     }
 
+    let final_out = match format_code.format_source(out.as_str()) {
+        FormatResult.Ok(formatted) => formatted,
+        _ => out,
+    }
     if out_path.is_empty() {
-        io.print(out.as_str())
+        io.print(final_out.as_str())
     } else {
         var slash = 0usize
         for (idx, b) in out_path.as_bytes().iter().enumerate() { if b == 47 || b == 92 { slash = idx } }
         if slash > 0 { os.make_folder(out_path.as_str()[checked ..slash]) }
-        if io.write_file(out_path.as_str(), out.as_str()).is_err() {
+        if io.write_file(out_path.as_str(), final_out.as_str()).is_err() {
             return Err(f"cannot write `{out_path}`".to_string())
         }
     }

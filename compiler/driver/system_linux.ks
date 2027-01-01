@@ -163,4 +163,12 @@ impl System for Linux {
     fn remove(self, path: Str) { system_posix.remove(path) }
 
     fn rename(self, from: Str, to: Str) -> bool { system_posix.move_file(from, to) }
+
+    fn set_binary_stdio(self) {}
+
+    fn read_stdin(self, max_bytes: usize) -> List[u8] { system_posix.read_stdin(max_bytes) }
+
+    fn write_stdout(self, data: Slice[u8]) -> bool { system_posix.write_stdout(data) }
+
+    fn set_readonly(self, path: Str) { system_posix.set_readonly(path) }
 }

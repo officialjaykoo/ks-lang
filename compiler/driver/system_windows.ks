@@ -23,6 +23,9 @@ extern "C" fn GetModuleFileNameW(module: *u8, path: *u16, size: u32) -> u32
 extern "C" fn FindFirstFileW(pattern: *u16, found: *u8) -> usize
 extern "C" fn FindNextFileW(search: usize, found: *u8) -> i32
 extern "C" fn FindClose(search: usize) -> i32
+extern "C" fn _read(file: i32, to: *u8, count: u32) -> i32
+extern "C" fn _write(file: i32, from: *u8, count: u32) -> i32
+extern "C" fn SetFileAttributesW(path: *u16, attrs: u32) -> i32
 extern "C" fn WideCharToMultiByte(code_page: u32, flags: u32, from: *u16, count: i32, to: *u8, room: i32, other: *u8, used: *i32) -> i32
 
 // `_O_WRONLY | _O_CREAT | _O_TRUNC | _O_BINARY`.
@@ -245,5 +248,38 @@ impl System for Windows {
             let _ = fflush(Ptr[u8].null())
             _exit(code)
         }
+    }
+
+    fn set_binary_stdio(self) {
+        unsafe {
+            let _ = _setmode(0, 0x8000)
+            let _ = _setmode(1, 0x8000)
+        }
+    }
+
+    fn read_stdin(self, max_bytes: usize) -> List[u8] {
+        let cap = if max_bytes > 65536 { 65536usize } else if max_bytes == 0 { 1usize } else { max_bytes }
+        var buf = List[u8].filled(cap, 0)
+        let n = unsafe { _read(0, buf.as_ptr(), cap.wrapping_to_u32()) }
+        if n <= 0 { return List[u8].new() }
+        buf.truncate(n.wrapping_to_usize())
+        buf
+    }
+
+    fn write_stdout(self, data: Slice[u8]) -> bool {
+        var at = 0usize
+        while at < data.len() {
+            let left = data.len() - at
+            let chunk = if left > 65536 { 65536u32 } else { left.wrapping_to_u32() }
+            let n = unsafe { _write(1, data.as_ptr().offset(at.wrapping_to_isize()), chunk) }
+            if n <= 0 { return false }
+            at += n.wrapping_to_usize()
+        }
+        true
+    }
+
+    fn set_readonly(self, path: Str) {
+        let text = wide(path)
+        unsafe { let _ = SetFileAttributesW(text.as_ptr(), 1) }
     }
 }

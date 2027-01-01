@@ -7,6 +7,8 @@
 
 use driver.doc.is_word
 use driver.fetch
+use driver.format_code
+use driver.format_code.FormatResult
 use driver.lock
 use driver.manifest
 use driver.manifest.Manifest
@@ -173,7 +175,15 @@ pub fn make[S: System + Sync](os: S, io: BlockingIo, args: List[String]) -> Resu
     ]
     for of in texts[..] {
         let path = f"{name}/{of.0}".to_string()
-        if io.write_file(path.as_str(), of.1.as_str()).is_err() { return Err(f"cannot write `{path}`".to_string()) }
+        let body = if of.0.ends_with(".ks") {
+            match format_code.format_source(of.1.as_str()) {
+                FormatResult.Ok(formatted) => formatted,
+                _ => of.1.clone(),
+            }
+        } else {
+            of.1.clone()
+        }
+        if io.write_file(path.as_str(), body.as_str()).is_err() { return Err(f"cannot write `{path}`".to_string()) }
     }
     let next = if is_lib { "test" } else { "run" }
     io.eprintln(f"made the package `{name}`; in its folder, use `ksc {next}`")
