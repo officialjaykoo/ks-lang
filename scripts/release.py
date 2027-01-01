@@ -103,8 +103,8 @@ def copy_licenses():
     shutil.copyfile(os.path.join(ROOT, "LICENSE"), os.path.join(FOLDER, "LICENSE"))
 
 
-def copy_windows_headers(clang_resource_dir):
-    """Packs Clang's builtin headers and the mingw-w64 headers needed by windows.h, winsock2.h, and C standard headers."""
+def copy_clang_headers(clang_resource_dir):
+    """Packs Clang's own builtin headers (stddef.h, stdarg.h, intrinsics, etc.) for both Windows and Linux."""
     clang_inc_src = os.path.join(clang_resource_dir, "include")
     clang_inc_dst = os.path.join(FOLDER, "include", "clang")
     os.makedirs(clang_inc_dst, exist_ok=True)
@@ -112,6 +112,11 @@ def copy_windows_headers(clang_resource_dir):
         src = os.path.join(clang_inc_src, name)
         if os.path.isfile(src):
             shutil.copyfile(src, os.path.join(clang_inc_dst, name))
+
+
+def copy_windows_headers(clang_resource_dir):
+    """Packs Clang's builtin headers and the mingw-w64 headers needed by windows.h, winsock2.h, and C standard headers."""
+    copy_clang_headers(clang_resource_dir)
 
     # Compute the exact transitive closure of mingw-w64 headers needed by windows.h, winsock2.h, and C standard headers.
     seed_headers = [
@@ -153,6 +158,10 @@ def main():
         clang = subprocess.run(["clang", "--print-resource-dir"], capture_output=True, text=True, check=True).stdout.strip()
         shutil.copyfile(os.path.join(clang, "lib", "windows", "libclang_rt.builtins-x86_64.a"), os.path.join(FOLDER, "lib", "libclang_rt.builtins-x86_64.a"))
         copy_windows_headers(clang)
+    elif run.has_clang():
+        clang_bin = os.environ.get("KS_CC", "clang-23")
+        clang = subprocess.run([clang_bin, "--print-resource-dir"], capture_output=True, text=True, check=True).stdout.strip()
+        copy_clang_headers(clang)
     copy_licenses()
     made = shutil.make_archive(os.path.join(OUT, NAME), "zip" if run.WINDOWS else "gztar", OUT, NAME)
     print(f"{made}: {os.path.getsize(made) / 1e6:.1f} MB; ksc alone has {os.path.getsize(exe) / 1e6:.1f} MB")

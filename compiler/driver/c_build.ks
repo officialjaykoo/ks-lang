@@ -27,8 +27,8 @@ pub type CBuilt {
 }
 
 // System include arguments for the embedded Clang (`ksc cc`, `ksc cc-inspect`, `ksc bind`).
-// Uses bundled `include/clang` and `include/mingw` next to a released `ksc` on Windows,
-// or falls back to MSYS2/MinGW in development builds.
+// Uses bundled `include/clang` (and `include/mingw` on Windows) next to a released `ksc`,
+// or falls back to MSYS2/MinGW on Windows and `/usr/lib/llvm-<N>/lib/clang/<N>` on Linux.
 pub fn system_include_args[S: System + Sync](os: S) -> List[String] {
     var args = List[String].new()
     let own = os.own_path().replaced("\\", "/")
@@ -37,28 +37,51 @@ pub fn system_include_args[S: System + Sync](os: S) -> List[String] {
     let dir = own.as_str()[checked ..slash]
     let bundled_clang = f"{dir}/include/clang".to_string()
     let bundled_mingw = f"{dir}/include/mingw".to_string()
-    if !os.files_in(bundled_clang.as_str()).is_empty() && !os.files_in(bundled_mingw.as_str()).is_empty() {
-        args.push("-nobuiltininc".to_string())
-        args.push("-nostdinc".to_string())
-        args.push("-isystem".to_string())
-        args.push(move bundled_clang)
-        args.push("-isystem".to_string())
-        args.push(move bundled_mingw)
-        return args
+    if !os.files_in(bundled_clang.as_str()).is_empty() {
+        if os.kind() == SystemKind.Windows && !os.files_in(bundled_mingw.as_str()).is_empty() {
+            args.push("-nobuiltininc".to_string())
+            args.push("-nostdinc".to_string())
+            args.push("-isystem".to_string())
+            args.push(move bundled_clang)
+            args.push("-isystem".to_string())
+            args.push(move bundled_mingw)
+            return args
+        }
+        if os.kind() != SystemKind.Windows {
+            args.push("-nobuiltininc".to_string())
+            args.push("-isystem".to_string())
+            args.push(move bundled_clang)
+            return args
+        }
+    }
+    let ver = llvm.version()
+    let major = match ver.as_str().split_once(".") {
+        Some((m, _)) => m.to_string(),
+        None => "23".to_string(),
     }
     if os.kind() == SystemKind.Windows {
         let mingw = os.variable("KS_MINGW").unwrap_or("C:/msys64/mingw64".to_string()).replaced("\\", "/")
-        let ver = llvm.version()
-        let major = match ver.as_str().split_once(".") {
-            Some((m, _)) => m.to_string(),
-            None => "23".to_string(),
-        }
         let res_dir = f"{mingw}/lib/clang/{major}".to_string()
         let sys_inc = f"{mingw}/include".to_string()
         args.push("-resource-dir".to_string())
         args.push(move res_dir)
         args.push("-isystem".to_string())
         args.push(move sys_inc)
+    } else {
+        // On Linux, `argv[0]` is `"cc"`, so Clang cannot locate its own resource dir without `-resource-dir`.
+        let candidates = [
+            f"/usr/lib/llvm-{major}/lib/clang/{major}".to_string(),
+            f"/usr/lib/clang/{major}".to_string(),
+            f"/usr/lib64/clang/{major}".to_string(),
+            f"/usr/local/lib/clang/{major}".to_string(),
+        ]
+        for cand in candidates[..] {
+            if !os.files_in(f"{cand}/include".to_string().as_str()).is_empty() {
+                args.push("-resource-dir".to_string())
+                args.push(cand.clone())
+                break
+            }
+        }
     }
     args
 }
@@ -89,9 +112,47 @@ fn c_cache_folder[S: System + Sync](os: S) -> String {
     tmp
 }
 
+// Normalizes a path by resolving `.` and `..` segments and stripping trailing `/`.
 fn norm_path(os_is_win: bool, path: Str) -> String {
-    let s = path.replaced("\\", "/")
-    if os_is_win { s.lowercased() } else { s }
+    let raw = path.replaced("\\", "/")
+    let has_leading = raw.starts_with("/")
+    var parts = List[String].new()
+    for part in raw.split("/") {
+        if part == ".." {
+            if !parts.is_empty() { let _ = parts.pop() }
+        } else if !part.is_empty() && part != "." {
+            parts.push(part.to_string())
+        }
+    }
+    var out = String.new()
+    if has_leading { out.push('/') }
+    for (i, p) in parts.iter().enumerate() {
+        if i > 0 { out.push('/') }
+        out.push_str(p.as_str())
+    }
+    if os_is_win { out.lowercased() } else { out }
+}
+
+// Whole-segment path containment: `/a/pkg-other` is NOT under `/a/pkg`.
+fn is_under(child: Str, root: Str) -> bool {
+    if child == root { return true }
+    if root.is_empty() || root == "/" { return child.starts_with("/") }
+    child.starts_with(root) && child.byte_len() > root.byte_len() && child.as_bytes()[checked root.byte_len()] == 47
+}
+
+// Fast compiler identity (version + binary size + mtime) instead of hashing the entire binary each build.
+fn fast_compiler_id[S: System + Sync](os: S, own: Str) -> String {
+    let norm = own.replaced("\\", "/")
+    var slash = 0usize
+    for (i, b) in norm.as_bytes().iter().enumerate() { if b == 47 { slash = i } }
+    let dir = if slash == 0 { "." } else { norm.as_str()[checked ..slash] }
+    let base = if slash == 0 { norm.as_str() } else { norm.as_str()[checked slash + 1..] }
+    for f in os.files_in(dir).into_iter() {
+        if f.name.as_str() == base {
+            return f"{llvm.version()}:{f.size}:{f.written}".to_string()
+        }
+    }
+    llvm.version()
 }
 
 fn join_pkg(folder: Str, rel: Str) -> String {
@@ -452,10 +513,7 @@ pub fn build[S: System + Sync](os: S, io: BlockingIo, w: Whole, o: Options) -> R
     if o.c_packages.is_empty() { return Ok(built) }
     let cache = c_cache_folder(os)
     let own = os.own_path()
-    let comp_id = match io.read_file_bytes(own.as_str()) {
-        Ok(b) => sha256.hex(b.as_slice()),
-        Err(_) => llvm.version(),
-    }
+    let comp_id = fast_compiler_id(os, own.as_str())
     let triple = w.options.system.platform().triple
     let cpu = w.options.cpu.as_str()
     let is_arm = w.options.system == SystemKind.LinuxArm
@@ -472,7 +530,7 @@ pub fn build[S: System + Sync](os: S, io: BlockingIo, w: Whole, o: Options) -> R
         for inc_rel in pkg.c.include {
             let inc_path = join_pkg(pkg.folder.as_str(), inc_rel.as_str())
             let inc_full = norm_path(is_win, os.full_path(inc_path.as_str()).as_str())
-            if !inc_full.starts_with(pkg_root.as_str()) {
+            if !is_under(inc_full.as_str(), pkg_root.as_str()) {
                 return Err(f"C include path `{inc_rel}` in package `{pkg.name}` escapes the package folder".to_string())
             }
             inc_args.push("-I".to_string())
@@ -491,7 +549,7 @@ pub fn build[S: System + Sync](os: S, io: BlockingIo, w: Whole, o: Options) -> R
         for src_rel in pkg.c.sources {
             let src_path = join_pkg(pkg.folder.as_str(), src_rel.as_str())
             let src_full = norm_path(is_win, os.full_path(src_path.as_str()).as_str())
-            if !src_full.starts_with(pkg_root.as_str()) {
+            if !is_under(src_full.as_str(), pkg_root.as_str()) {
                 return Err(f"C source path `{src_rel}` in package `{pkg.name}` escapes the package folder".to_string())
             }
             let src_bytes = match io.read_file_bytes(src_path.as_str()) {
@@ -556,7 +614,15 @@ pub fn build[S: System + Sync](os: S, io: BlockingIo, w: Whole, o: Options) -> R
                 for a in def_args { insp_args.push(a.clone()) }
                 for fl in pkg.c.flags { insp_args.push(fl.clone()) }
                 insp_args.push(src_path.clone())
-                let _ = os.run_for_output(own.as_str(), insp_args, abi_tmp.as_str())
+                match os.run_for_output(own.as_str(), insp_args, abi_tmp.as_str()) {
+                    Some(0) => {}
+                    _ => {
+                        os.remove(ll_tmp.as_str())
+                        os.remove(dep_tmp.as_str())
+                        os.remove(abi_tmp.as_str())
+                        return Err(f"inspecting C source `{src_path}` for ABI verification failed".to_string())
+                    }
+                }
 
                 // Hash all dependency headers from `.d`.
                 var dep_lines = String.new()
