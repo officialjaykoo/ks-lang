@@ -1336,5 +1336,33 @@ fn check_memory_catches_ks_and_c_bugs() {
         let out = Command::new(ksc).args(["run", "--check-memory"]).current_dir(&pkg).output().unwrap();
         assert!(!out.status.success(), "{tag}: expected --check-memory to catch C bug");
     }
+
+    // C [c] package: function-pointer hook struct UAF must be caught.
+    {
+        let pkg = dir.join("c_hooks_uaf");
+        std::fs::create_dir_all(pkg.join("src")).unwrap();
+        std::fs::create_dir_all(pkg.join("c")).unwrap();
+        std::fs::write(pkg.join("ks.toml"), "[package]\nname = \"app\"\n\n[c]\nsources = [\"c/hooks.c\"]\n").unwrap();
+        std::fs::write(pkg.join("c/hooks.c"), "#include <stdlib.h>\ntypedef struct { void *(*alloc)(size_t); void (*dealloc)(void *); } Hooks;\nHooks global_hooks = { malloc, free };\nvoid c_hooks_bug(void) { volatile char *p = (volatile char *)global_hooks.alloc(32); p[0] = 1; global_hooks.dealloc((void *)p); p[0] = 2; }\n").unwrap();
+        std::fs::write(pkg.join("src/main.ks"), "extern \"C\" fn c_hooks_bug()\nfn main() { unsafe { c_hooks_bug() } }\n").unwrap();
+        let out = Command::new(ksc).args(["run", "--check-memory"]).current_dir(&pkg).output().unwrap();
+        assert!(!out.status.success(), "c_hooks_uaf: expected --check-memory to catch UAF through function pointers");
+    }
+
+    // C [c] package: strdup + free and 20,000 x 1 MB alloc/free loop must pass.
+    {
+        let pkg = dir.join("c_ok_extra");
+        std::fs::create_dir_all(pkg.join("src")).unwrap();
+        std::fs::create_dir_all(pkg.join("c")).unwrap();
+        std::fs::write(pkg.join("ks.toml"), "[package]\nname = \"app\"\n\n[c]\nsources = [\"c/ok.c\"]\n").unwrap();
+        std::fs::write(
+            pkg.join("c/ok.c"),
+            "#include <stdlib.h>\n#include <string.h>\n#ifdef _WIN32\n#define DUP _strdup\n#else\n#define DUP strdup\n#endif\nint c_ok_extra(void) {\n    char *s = DUP(\"hello\");\n    if (!s || strcmp(s, \"hello\") != 0) return 1;\n    free(s);\n    for (int i = 0; i < 20000; i++) {\n        char *p = (char *)malloc(1024 * 1024);\n        if (!p) return 2;\n        p[0] = (char)i;\n        free(p);\n    }\n    volatile size_t a = (size_t)1 << 33;\n    if (calloc(a, a) != NULL) return 3;\n    volatile size_t big = (size_t)-4;\n    if (malloc(big) != NULL) return 4;\n    return 0;\n}\n",
+        ).unwrap();
+        std::fs::write(pkg.join("src/main.ks"), "extern \"C\" fn c_ok_extra() -> i32\nfn main() { assert(unsafe { c_ok_extra() } == 0) }\n").unwrap();
+        let out = Command::new(ksc).args(["run", "--check-memory"]).current_dir(&pkg).output().unwrap();
+        assert!(out.status.success(), "c_ok_extra failed: {}", String::from_utf8_lossy(&out.stderr));
+    }
+
     let _ = std::fs::remove_dir_all(&dir);
 }

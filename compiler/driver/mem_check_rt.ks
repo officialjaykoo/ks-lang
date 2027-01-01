@@ -17,11 +17,18 @@ comptime let MEM_CHECK_C: Str = "
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <malloc.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 extern void __ks_print_trace(void);
+
+static int ks_is_crt_block(void *ptr) {
+    HANDLE h = (HANDLE)_get_heap_handle();
+    return h != NULL && HeapValidate(h, 0, ptr) != 0;
+}
 
 #define KS_PAGE_SIZE 4096ULL
 #define KS_STATE_EMPTY 0
@@ -110,16 +117,18 @@ static KsAllocRec *ks_table_find(uintptr_t ptr) {
 
 void *__ks_chk_malloc(size_t size) {
     size_t req = size == 0 ? 1 : size;
+    if (req > SIZE_MAX - 16 - KS_PAGE_SIZE * 2) return NULL;
     // Reserve 16-byte pre-redzone + payload rounded up to pages + 1 trailing guard page.
     size_t need = req + 16;
     size_t data_pages = (need + KS_PAGE_SIZE - 1) / KS_PAGE_SIZE;
     size_t data_bytes = data_pages * KS_PAGE_SIZE;
     size_t total_bytes = data_bytes + KS_PAGE_SIZE;
-    uint8_t *base = (uint8_t *)VirtualAlloc(NULL, total_bytes, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    uint8_t *base = (uint8_t *)VirtualAlloc(NULL, total_bytes, MEM_RESERVE, PAGE_NOACCESS);
     if (!base) return NULL;
-
-    DWORD old_prot = 0;
-    VirtualProtect(base + data_bytes, KS_PAGE_SIZE, PAGE_NOACCESS, &old_prot);
+    if (!VirtualAlloc(base, data_bytes, MEM_COMMIT, PAGE_READWRITE)) {
+        VirtualFree(base, 0, MEM_RELEASE);
+        return NULL;
+    }
 
     // Right-align user pointer to the end of `data_bytes`, keeping 16-byte alignment.
     size_t aligned_req = (req + 15) & ~(size_t)15;
@@ -145,6 +154,7 @@ void *__ks_chk_malloc(size_t size) {
 }
 
 void *__ks_chk_calloc(size_t count, size_t size) {
+    if (count != 0 && size > SIZE_MAX / count) return NULL;
     size_t total = count * size;
     void *p = __ks_chk_malloc(total);
     if (p && total > 0) memset(p, 0, total);
@@ -157,6 +167,10 @@ void __ks_chk_free(void *ptr) {
     KsAllocRec *rec = ks_table_find((uintptr_t)ptr);
     if (!rec) {
         ReleaseSRWLockExclusive(&ks_mem_lock);
+        if (ks_is_crt_block(ptr)) {
+            free(ptr);
+            return;
+        }
         ks_mem_fail(\"invalid free\", ptr, 0);
         return;
     }
@@ -194,10 +208,8 @@ void __ks_chk_free(void *ptr) {
     rec->state = KS_STATE_FREED;
     ReleaseSRWLockExclusive(&ks_mem_lock);
 
-    // Poison and quarantine all pages as PAGE_NOACCESS so use-after-free faults immediately.
-    memset(user, 0xFE, req);
-    DWORD old_prot = 0;
-    VirtualProtect(base, total_bytes, PAGE_NOACCESS, &old_prot);
+    // Decommit pages while keeping the range reserved so use-after-free still faults without holding commit charge.
+    VirtualFree(base, total_bytes, MEM_DECOMMIT);
 }
 
 void *__ks_chk_realloc(void *ptr, size_t new_size) {
@@ -210,6 +222,9 @@ void *__ks_chk_realloc(void *ptr, size_t new_size) {
     KsAllocRec *rec = ks_table_find((uintptr_t)ptr);
     if (!rec) {
         ReleaseSRWLockExclusive(&ks_mem_lock);
+        if (ks_is_crt_block(ptr)) {
+            return realloc(ptr, new_size);
+        }
         ks_mem_fail(\"invalid realloc\", ptr, 0);
         return NULL;
     }

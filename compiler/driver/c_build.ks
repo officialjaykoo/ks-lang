@@ -780,16 +780,11 @@ pub fn build[S: System + Sync](os: S, io: BlockingIo, w: Whole, o: Options) -> R
             if o.check_memory && is_win {
                 match io.read_file(use_ll.as_str()) {
                     Ok(ir_txt) => {
-                        let rew = ir_txt
-                            .replaced("dllimport ", "")
-                            .replaced("@malloc(", "@__ks_chk_malloc(")
-                            .replaced("@calloc(", "@__ks_chk_calloc(")
-                            .replaced("@realloc(", "@__ks_chk_realloc(")
-                            .replaced("@free(", "@__ks_chk_free(")
-                        let rew_ll = os.inside(cache.as_str(), f"{obj_key}.chk.ll".to_string().as_str())
+                        let rew = rewrite_chk_alloc_ir(ir_txt.as_str())
+                        let rew_ll = os.inside(cache.as_str(), f"{obj_key}.chk2.ll".to_string().as_str())
                         if io.write_file(rew_ll.as_str(), rew.as_str()).is_ok() {
                             use_ll = rew_ll
-                            obj_key = f"{obj_key}.chk".to_string()
+                            obj_key = f"{obj_key}.chk2".to_string()
                         }
                     }
                     Err(_) => {}
@@ -821,4 +816,78 @@ pub fn build[S: System + Sync](os: S, io: BlockingIo, w: Whole, o: Options) -> R
 
     check_extern_abi(w, db)?
     Ok(built)
+}
+
+fn is_llvm_ident_byte(b: u8) -> bool {
+    (b >= 97u8 && b <= 122u8) || (b >= 65u8 && b <= 90u8) || (b >= 48u8 && b <= 57u8) || b == 95u8 || b == 46u8 || b == 36u8 || b == 45u8
+}
+
+// Rewrites whole LLVM global symbols `@malloc`, `@calloc`, `@realloc`, `@free` to `@__ks_chk_*`
+// (and strips `dllimport ` outside strings/comments) without touching longer names or string constants.
+fn rewrite_chk_alloc_ir(ir: Str) -> String {
+    let bytes = ir.as_bytes()
+    let n = bytes.len()
+    var out = String.with_capacity(n + 256)
+    var i = 0usize
+    while i < n {
+        let b = bytes[checked i]
+        // LLVM string literal `"..."` (handling `\` escapes)
+        if b == 34u8 {
+            let start = i
+            i += 1
+            while i < n {
+                if bytes[checked i] == 92u8 && i + 1 < n {
+                    i += 2
+                    continue
+                }
+                if bytes[checked i] == 34u8 {
+                    i += 1
+                    break
+                }
+                i += 1
+            }
+            out.push_str(ir[checked start..i])
+            continue
+        }
+        // LLVM line comment `; ... \n`
+        if b == 59u8 {
+            let start = i
+            while i < n && bytes[checked i] != 10u8 { i += 1 }
+            out.push_str(ir[checked start..i])
+            continue
+        }
+        // Strip `dllimport ` outside strings/comments (must start on a word boundary)
+        if b == 100u8 && i + 10 <= n && ir[checked i..i + 10] == "dllimport " {
+            let prev_ok = i == 0 || !is_llvm_ident_byte(bytes[checked i - 1])
+            if prev_ok {
+                i += 10
+                continue
+            }
+        }
+        // Whole global symbol `@malloc`, `@calloc`, `@realloc`, `@free`
+        if b == 64u8 {
+            var j = i + 1
+            while j < n && is_llvm_ident_byte(bytes[checked j]) { j += 1 }
+            let sym = ir[checked i + 1..j]
+            if sym == "malloc" || sym == "calloc" || sym == "realloc" || sym == "free" {
+                out.push_str("@__ks_chk_")
+                out.push_str(sym)
+                i = j
+                continue
+            }
+            out.push_str(ir[checked i..j])
+            i = j
+            continue
+        }
+        // Copy plain byte run up to next `"`, `;`, `@`, or `d`
+        let start = i
+        i += 1
+        while i < n {
+            let c = bytes[checked i]
+            if c == 34u8 || c == 59u8 || c == 64u8 || c == 100u8 { break }
+            i += 1
+        }
+        out.push_str(ir[checked start..i])
+    }
+    out
 }
