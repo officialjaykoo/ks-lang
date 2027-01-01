@@ -13,8 +13,9 @@ fn normalize_ir_line(line: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut i = 0;
     while i < bytes.len() {
-        if bytes[i] == b'!' && i + 1 < bytes.len() && bytes[i + 1].is_ascii_digit() {
-            out.push_str("!N");
+        if (bytes[i] == b'!' || bytes[i] == b'#') && i + 1 < bytes.len() && bytes[i + 1].is_ascii_digit() {
+            out.push(bytes[i] as char);
+            out.push('N');
             i += 1;
             while i < bytes.len() && bytes[i].is_ascii_digit() {
                 i += 1;

@@ -43,4 +43,4 @@ fn main() {
 }
 ```
 
-<!-- also: --lib, shared library, static library, dll, so, header, ctypes -->
+<!-- also: --lib, shared library, static library, dll, so, c header, ctypes -->

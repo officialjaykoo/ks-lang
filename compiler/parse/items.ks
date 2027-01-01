@@ -14,7 +14,7 @@ use parse.tree.NONE
 enum Place { File, Impl, Trait }
 
 fn is_item_attribute(name: u32) -> bool {
-    name == names.FAST_MATH || name == names.UNION || (name >= names.ALIGN && name <= names.NOINLINE)
+    name == names.FAST_MATH || name == names.UNION || name == names.NAME || (name >= names.ALIGN && name <= names.NOINLINE)
 }
 
 fn is_repeatable(name: u32) -> bool {
