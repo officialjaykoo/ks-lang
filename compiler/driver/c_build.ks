@@ -16,10 +16,11 @@ use driver.options.Options
 use driver.system.System
 use parse.tree.NodeKind
 
-// C `.ll` files up to this size are merged into KS's LLVM module before optimization passes
-// so that small C functions are inlined into KS callers. Larger ones (e.g. sqlite3.c) are
-// compiled once to cached `.o` files.
+// C `.ll` files are merged into KS's LLVM module before optimization passes (smallest first)
+// up to `INLINE_TOTAL_LIMIT` bytes total so small C functions inline into KS callers without
+// making KS rebuilds slow on large multi-file C libraries (e.g. Lua, zstd).
 comptime let INLINE_LIMIT: u64 = 512 * 1024
+comptime let INLINE_TOTAL_LIMIT: u64 = 512 * 1024
 
 pub type CBuilt {
     pub inline_ir: List[String],
@@ -515,7 +516,152 @@ fn check_extern_abi(w: Whole, db: CAbiDb) -> Result[(), String] {
     Ok(())
 }
 
-// Compiles all `[c]` sources across the root package and its dependencies, caches results,
+type CJob {
+    idx: usize,
+    src_path: String,
+    base_key: String,
+    meta_path: String,
+    full_key: String,
+    inc_args: List[String],
+    def_args: List[String],
+    flags: List[String],
+    ll_path: String,
+    abi_path: String,
+    ll_size: u64,
+    obj_path: String,
+    error: String,
+}
+
+fn run_c_job[S: System + Sync](os: S, io: BlockingIo, own: Str, cache: Str, triple: Str, cpu: Str, is_arm: bool, is_host: bool, debug: u32, sys_incs: List[String], inout job: CJob) {
+    if job.full_key.is_empty() {
+        let pid = os.process()
+        let ll_tmp = os.inside(cache, f"{job.base_key}.{pid}.{job.idx}.ll".to_string().as_str())
+        let dep_tmp = os.inside(cache, f"{job.base_key}.{pid}.{job.idx}.d".to_string().as_str())
+        let abi_tmp = os.inside(cache, f"{job.base_key}.{pid}.{job.idx}.abi".to_string().as_str())
+
+        var cc_args = List[String].new()
+        cc_args.push("cc".to_string())
+        cc_args.push("-target".to_string())
+        cc_args.push(triple.to_string())
+        if is_host {
+            cc_args.push(if is_arm { "-mcpu=native".to_string() } else { "-march=native".to_string() })
+        } else if !cpu.is_empty() && cpu != "generic" {
+            cc_args.push(if is_arm { f"-mcpu={cpu}".to_string() } else { f"-march={cpu}".to_string() })
+        }
+        cc_args.push("-O3".to_string())
+        if debug != 0 { cc_args.push("-g".to_string()) }
+        for a in sys_incs { cc_args.push(a.clone()) }
+        for a in job.inc_args { cc_args.push(a.clone()) }
+        for a in job.def_args { cc_args.push(a.clone()) }
+        for fl in job.flags { cc_args.push(fl.clone()) }
+        cc_args.push("-emit-llvm".to_string())
+        cc_args.push("-S".to_string())
+        cc_args.push("-MD".to_string())
+        cc_args.push("-MF".to_string())
+        cc_args.push(dep_tmp.clone())
+        cc_args.push("-o".to_string())
+        cc_args.push(ll_tmp.clone())
+        cc_args.push(job.src_path.clone())
+
+        match os.run(own, cc_args) {
+            Some(0) => {}
+            _ => {
+                os.remove(ll_tmp.as_str())
+                os.remove(dep_tmp.as_str())
+                job.error = f"compiling C source `{job.src_path}` failed".to_string()
+                return
+            }
+        }
+
+        // Inspect C AST for ABI verification (writes directly via `--ks-out`, safe in parallel).
+        var insp_args = List[String].new()
+        insp_args.push("cc-inspect".to_string())
+        insp_args.push("--ks-out".to_string())
+        insp_args.push(abi_tmp.clone())
+        insp_args.push("-target".to_string())
+        insp_args.push(triple.to_string())
+        for a in sys_incs { insp_args.push(a.clone()) }
+        for a in job.inc_args { insp_args.push(a.clone()) }
+        for a in job.def_args { insp_args.push(a.clone()) }
+        for fl in job.flags { insp_args.push(fl.clone()) }
+        insp_args.push(job.src_path.clone())
+        match os.run(own, insp_args) {
+            Some(0) => {}
+            _ => {
+                os.remove(ll_tmp.as_str())
+                os.remove(dep_tmp.as_str())
+                os.remove(abi_tmp.as_str())
+                job.error = f"inspecting C source `{job.src_path}` for ABI verification failed".to_string()
+                return
+            }
+        }
+
+        // Hash all dependency headers from `.d`.
+        var dep_lines = String.new()
+        var full_input = f"{job.base_key}\n".to_string()
+        match io.read_file(dep_tmp.as_str()) {
+            Ok(dtext) => {
+                let deps = parse_depfile(dtext.as_str())
+                for dp in deps {
+                    match io.read_file_bytes(dp.as_str()) {
+                        Ok(db_bytes) => {
+                            let dh = sha256.hex(db_bytes.as_slice())
+                            dep_lines.write_format(f"{dh}\t{dp}\n")
+                            full_input.write_format(f"{dh}\n")
+                        }
+                        Err(_) => {}
+                    }
+                }
+            }
+            Err(_) => {}
+        }
+        os.remove(dep_tmp.as_str())
+        job.full_key = sha256.hex(full_input.as_bytes())
+        let ll_final = os.inside(cache, f"{job.full_key}.ll".to_string().as_str())
+        let abi_final = os.inside(cache, f"{job.full_key}.abi".to_string().as_str())
+        let _ = os.rename(ll_tmp.as_str(), ll_final.as_str())
+        let _ = os.rename(abi_tmp.as_str(), abi_final.as_str())
+        let meta_tmp = f"{job.meta_path}.{pid}.{job.idx}.new".to_string()
+        let meta_text = f"{job.full_key}\n{dep_lines}".to_string()
+        if io.write_file(meta_tmp.as_str(), meta_text.as_str()).is_ok() {
+            let _ = os.rename(meta_tmp.as_str(), job.meta_path.as_str())
+        }
+    }
+    job.ll_path = os.inside(cache, f"{job.full_key}.ll".to_string().as_str())
+    job.abi_path = os.inside(cache, f"{job.full_key}.abi".to_string().as_str())
+    job.ll_size = file_size_bytes(io, job.ll_path.as_str())
+}
+
+fn compile_c_obj[S: System + Sync](os: S, io: BlockingIo, own: Str, triple: Str, cpu: Str, is_arm: bool, is_host: bool, inout job: CJob) {
+    if io.read_file_bytes(job.obj_path.as_str()).is_ok() { return }
+    let obj_tmp = f"{job.obj_path}.{os.process()}.{job.idx}.new".to_string()
+    var obj_args = List[String].new()
+    obj_args.push("cc".to_string())
+    obj_args.push("-target".to_string())
+    obj_args.push(triple.to_string())
+    if is_host {
+        obj_args.push(if is_arm { "-mcpu=native".to_string() } else { "-march=native".to_string() })
+    } else if !cpu.is_empty() && cpu != "generic" {
+        obj_args.push(if is_arm { f"-mcpu={cpu}".to_string() } else { f"-march={cpu}".to_string() })
+    }
+    obj_args.push("-O3".to_string())
+    obj_args.push("-c".to_string())
+    obj_args.push("-x".to_string())
+    obj_args.push("ir".to_string())
+    obj_args.push("-o".to_string())
+    obj_args.push(obj_tmp.clone())
+    obj_args.push(job.ll_path.clone())
+    match os.run(own, obj_args) {
+        Some(0) => { let _ = os.rename(obj_tmp.as_str(), job.obj_path.as_str()) }
+        _ => {
+            os.remove(obj_tmp.as_str())
+            job.error = f"compiling C IR `{job.src_path}` to object failed".to_string()
+        }
+    }
+}
+
+// Compiles all `[c]` sources across the root package and its dependencies in parallel, caches results,
+// merges small C IR up to `INLINE_TOTAL_LIMIT` bytes, compiles the rest to cached objects,
 // and checks all KS `extern "C" fn` declarations against C definitions.
 pub fn build[S: System + Sync](os: S, io: BlockingIo, w: Whole, o: Options) -> Result[CBuilt, String] {
     var built = CBuilt(inline_ir: List.new(), objects: List.new())
@@ -523,14 +669,14 @@ pub fn build[S: System + Sync](os: S, io: BlockingIo, w: Whole, o: Options) -> R
     let cache = c_cache_folder(os)
     let own = os.own_path()
     let comp_id = fast_compiler_id(os, own.as_str())
-    let triple = w.options.system.platform().triple
-    let cpu = w.options.cpu.as_str()
+    let triple_s = w.options.system.platform().triple.to_string()
+    let cpu_s = w.options.cpu.clone()
     let is_arm = w.options.system == SystemKind.LinuxArm
     let is_win = os.kind() == SystemKind.Windows
-    let env_id = sha256.hex(f"{comp_id} {triple} {cpu} {w.options.features} {o.debug}".to_string().as_bytes())
+    let env_id = sha256.hex(f"{comp_id} {triple_s} {cpu_s} {w.options.features} {o.debug}".to_string().as_bytes())
     let sys_incs = system_include_args(os)
-    var db = CAbiDb(fns: Map.new(), records: Map.new())
 
+    var jobs = List[CJob].new()
     for pkg in o.c_packages {
         if pkg.c.sources.is_empty() { continue }
         let pkg_root = norm_path(is_win, os.full_path(if pkg.folder.is_empty() { "." } else { pkg.folder.as_str() }).as_str())
@@ -568,144 +714,71 @@ pub fn build[S: System + Sync](os: S, io: BlockingIo, w: Whole, o: Options) -> R
             let src_hash = sha256.hex(src_bytes.as_slice())
             let base_key = sha256.hex(f"{env_id}\n{pkg.name}\n{src_rel}\n{inc_key}\n{def_key}\n{flag_key}\n{src_hash}".to_string().as_bytes())
             let meta_path = os.inside(cache.as_str(), f"{base_key}.meta".to_string().as_str())
-
-            var full_key = match check_meta_hit(os, io, cache.as_str(), meta_path.as_str()) {
+            let full_key = match check_meta_hit(os, io, cache.as_str(), meta_path.as_str()) {
                 Some(k) => k,
                 None => String.new(),
             }
-
-            if full_key.is_empty() {
-                let pid = os.process()
-                let ll_tmp = os.inside(cache.as_str(), f"{base_key}.{pid}.ll".to_string().as_str())
-                let dep_tmp = os.inside(cache.as_str(), f"{base_key}.{pid}.d".to_string().as_str())
-                let abi_tmp = os.inside(cache.as_str(), f"{base_key}.{pid}.abi".to_string().as_str())
-
-                var cc_args = List[String].new()
-                cc_args.push("cc".to_string())
-                cc_args.push("-target".to_string())
-                cc_args.push(triple.to_string())
-                if w.options.is_host {
-                    cc_args.push(if is_arm { "-mcpu=native".to_string() } else { "-march=native".to_string() })
-                } else if !cpu.is_empty() && cpu != "generic" {
-                    cc_args.push(if is_arm { f"-mcpu={cpu}".to_string() } else { f"-march={cpu}".to_string() })
-                }
-                cc_args.push("-O3".to_string())
-                if o.debug != 0 { cc_args.push("-g".to_string()) }
-                for a in sys_incs { cc_args.push(a.clone()) }
-                for a in inc_args { cc_args.push(a.clone()) }
-                for a in def_args { cc_args.push(a.clone()) }
-                for fl in pkg.c.flags { cc_args.push(fl.clone()) }
-                cc_args.push("-emit-llvm".to_string())
-                cc_args.push("-S".to_string())
-                cc_args.push("-MD".to_string())
-                cc_args.push("-MF".to_string())
-                cc_args.push(dep_tmp.clone())
-                cc_args.push("-o".to_string())
-                cc_args.push(ll_tmp.clone())
-                cc_args.push(src_path.clone())
-
-                match os.run(own.as_str(), cc_args) {
-                    Some(0) => {}
-                    _ => {
-                        os.remove(ll_tmp.as_str())
-                        os.remove(dep_tmp.as_str())
-                        return Err(f"compiling C source `{src_path}` failed".to_string())
-                    }
-                }
-
-                // Inspect C AST for ABI verification.
-                var insp_args = List[String].new()
-                insp_args.push("cc-inspect".to_string())
-                insp_args.push("-target".to_string())
-                insp_args.push(triple.to_string())
-                for a in sys_incs { insp_args.push(a.clone()) }
-                for a in inc_args { insp_args.push(a.clone()) }
-                for a in def_args { insp_args.push(a.clone()) }
-                for fl in pkg.c.flags { insp_args.push(fl.clone()) }
-                insp_args.push(src_path.clone())
-                match os.run_for_output(own.as_str(), insp_args, abi_tmp.as_str()) {
-                    Some(0) => {}
-                    _ => {
-                        os.remove(ll_tmp.as_str())
-                        os.remove(dep_tmp.as_str())
-                        os.remove(abi_tmp.as_str())
-                        return Err(f"inspecting C source `{src_path}` for ABI verification failed".to_string())
-                    }
-                }
-
-                // Hash all dependency headers from `.d`.
-                var dep_lines = String.new()
-                var full_input = f"{base_key}\n".to_string()
-                match io.read_file(dep_tmp.as_str()) {
-                    Ok(dtext) => {
-                        let deps = parse_depfile(dtext.as_str())
-                        for dp in deps {
-                            match io.read_file_bytes(dp.as_str()) {
-                                Ok(db_bytes) => {
-                                    let dh = sha256.hex(db_bytes.as_slice())
-                                    dep_lines.write_format(f"{dh}\t{dp}\n")
-                                    full_input.write_format(f"{dh}\n")
-                                }
-                                Err(_) => {}
-                            }
-                        }
-                    }
-                    Err(_) => {}
-                }
-                os.remove(dep_tmp.as_str())
-                full_key = sha256.hex(full_input.as_bytes())
-                let ll_final = os.inside(cache.as_str(), f"{full_key}.ll".to_string().as_str())
-                let abi_final = os.inside(cache.as_str(), f"{full_key}.abi".to_string().as_str())
-                let _ = os.rename(ll_tmp.as_str(), ll_final.as_str())
-                let _ = os.rename(abi_tmp.as_str(), abi_final.as_str())
-                let meta_tmp = f"{meta_path}.{pid}.new".to_string()
-                let meta_text = f"{full_key}\n{dep_lines}".to_string()
-                if io.write_file(meta_tmp.as_str(), meta_text.as_str()).is_ok() {
-                    let _ = os.rename(meta_tmp.as_str(), meta_path.as_str())
-                }
-            }
-
-            let ll_path = os.inside(cache.as_str(), f"{full_key}.ll".to_string().as_str())
-            let abi_path = os.inside(cache.as_str(), f"{full_key}.abi".to_string().as_str())
-            match io.read_file(abi_path.as_str()) {
-                Ok(abi_text) => parse_abi_into(abi_text.as_str(), src_path.as_str(), &db),
-                Err(_) => {}
-            }
-
-            let ll_size = file_size_bytes(io, ll_path.as_str())
-            if ll_size > 0 && ll_size <= INLINE_LIMIT {
-                built.inline_ir.push(move ll_path)
-            } else {
-                let obj_path = os.inside(cache.as_str(), f"{full_key}.o".to_string().as_str())
-                if io.read_file_bytes(obj_path.as_str()).is_err() {
-                    let obj_tmp = f"{obj_path}.{os.process()}.new".to_string()
-                    var obj_args = List[String].new()
-                    obj_args.push("cc".to_string())
-                    obj_args.push("-target".to_string())
-                    obj_args.push(triple.to_string())
-                    if w.options.is_host {
-                        obj_args.push(if is_arm { "-mcpu=native".to_string() } else { "-march=native".to_string() })
-                    } else if !cpu.is_empty() && cpu != "generic" {
-                        obj_args.push(if is_arm { f"-mcpu={cpu}".to_string() } else { f"-march={cpu}".to_string() })
-                    }
-                    obj_args.push("-O3".to_string())
-                    obj_args.push("-c".to_string())
-                    obj_args.push("-x".to_string())
-                    obj_args.push("ir".to_string())
-                    obj_args.push("-o".to_string())
-                    obj_args.push(obj_tmp.clone())
-                    obj_args.push(ll_path.clone())
-                    match os.run(own.as_str(), obj_args) {
-                        Some(0) => { let _ = os.rename(obj_tmp.as_str(), obj_path.as_str()) }
-                        _ => {
-                            os.remove(obj_tmp.as_str())
-                            return Err(f"compiling C IR `{src_path}` to object failed".to_string())
-                        }
-                    }
-                }
-                built.objects.push(move obj_path)
-            }
+            let idx = jobs.len()
+            jobs.push(CJob(
+                idx: idx, src_path: src_path, base_key: base_key, meta_path: meta_path, full_key: full_key,
+                inc_args: inc_args.clone(), def_args: def_args.clone(), flags: pkg.c.flags.clone(),
+                ll_path: String.new(), abi_path: String.new(), ll_size: 0, obj_path: String.new(), error: String.new(),
+            ))
         }
+    }
+
+    if jobs.len() == 1 {
+        run_c_job(os, io, own.as_str(), cache.as_str(), triple_s.as_str(), cpu_s.as_str(), is_arm, w.options.is_host, o.debug, sys_incs, &jobs[checked 0])
+    } else if jobs.len() > 1 {
+        par for(grain: 1) chunk in jobs.chunks_mut(1) {
+            run_c_job(os, io, own.as_str(), cache.as_str(), triple_s.as_str(), cpu_s.as_str(), is_arm, w.options.is_host, o.debug, sys_incs, &chunk[checked 0])
+        }
+    }
+
+    var db = CAbiDb(fns: Map.new(), records: Map.new())
+    for job in jobs {
+        if !job.error.is_empty() { return Err(job.error.clone()) }
+        match io.read_file(job.abi_path.as_str()) {
+            Ok(abi_text) => parse_abi_into(abi_text.as_str(), job.src_path.as_str(), &db),
+            Err(_) => {}
+        }
+    }
+
+    // Sort by IR size ascending: merge smallest files into KS module up to `INLINE_TOTAL_LIMIT`, rest as cached objects.
+    var order = List[usize].with_capacity(jobs.len())
+    for i in 0..jobs.len() { order.push(i) }
+    order.sort_by_key(fn(i) => (jobs[checked i].ll_size, i))
+
+    var merged_bytes = 0u64
+    var obj_jobs = List[CJob].new()
+    for i in order {
+        let sz = jobs[checked i].ll_size
+        if sz > 0 && sz <= INLINE_LIMIT && merged_bytes + sz <= INLINE_TOTAL_LIMIT {
+            merged_bytes += sz
+            built.inline_ir.push(jobs[checked i].ll_path.clone())
+        } else {
+            let obj_path = os.inside(cache.as_str(), f"{jobs[checked i].full_key}.o".to_string().as_str())
+            var oj = CJob(
+                idx: jobs[checked i].idx, src_path: jobs[checked i].src_path.clone(),
+                base_key: String.new(), meta_path: String.new(), full_key: jobs[checked i].full_key.clone(),
+                inc_args: List.new(), def_args: List.new(), flags: List.new(),
+                ll_path: jobs[checked i].ll_path.clone(), abi_path: String.new(), ll_size: sz,
+                obj_path: obj_path, error: String.new(),
+            )
+            obj_jobs.push(move oj)
+        }
+    }
+
+    if obj_jobs.len() == 1 {
+        compile_c_obj(os, io, own.as_str(), triple_s.as_str(), cpu_s.as_str(), is_arm, w.options.is_host, &obj_jobs[checked 0])
+    } else if obj_jobs.len() > 1 {
+        par for(grain: 1) chunk in obj_jobs.chunks_mut(1) {
+            compile_c_obj(os, io, own.as_str(), triple_s.as_str(), cpu_s.as_str(), is_arm, w.options.is_host, &chunk[checked 0])
+        }
+    }
+    for oj in obj_jobs {
+        if !oj.error.is_empty() { return Err(oj.error.clone()) }
+        built.objects.push(oj.obj_path.clone())
     }
 
     check_extern_abi(w, db)?
