@@ -261,3 +261,63 @@ fn fix_leaves_other_packages_alone() {
     assert_eq!(std::fs::read_to_string(tmp.join("json/src/lib.ks")).unwrap(), text);
     assert!(std::fs::read_to_string(app.join("src/main.ks")).unwrap().contains("fn main() {"));
 }
+
+#[test]
+fn c_sources_in_package_and_dependency() {
+    let tmp = folder("c_sources");
+    write(&tmp, "clib/ks.toml", "[package]\nname = \"clib\"\n\n[c]\nsources = [\"c/math.c\"]\ninclude = [\"c\"]\ndefines = [\"SCALE=3\"]\nflags = [\"-std=c11\", \"-Wall\"]\n");
+    write(&tmp, "clib/c/math.h", "#define BONUS 5\nstruct Pair { int a; long long b; };\n");
+    write(&tmp, "clib/c/math.c", "#include \"math.h\"\nint add_scaled(int x, int y) { return (x + y) * SCALE + BONUS; }\nlong long sum_pair(struct Pair p) { return p.a + p.b; }\n");
+    write(&tmp, "clib/src/lib.ks", "@c\npub type Pair {\n    pub a: i32,\n    pub b: i64,\n}\nextern \"C\" fn add_scaled(x: i32, y: i32) -> i32\nextern \"C\" fn sum_pair(p: Pair) -> i64\npub fn compute(x: i32, y: i32) -> i64 {\n    let s = unsafe { add_scaled(x, y) }\n    unsafe { sum_pair(Pair(a: s, b: 100)) }\n}\n");
+    package(&tmp, "app", &["clib"]);
+    write(&tmp, "app/src/main.ks", &format!("use clib\n\nfn main() {{\n{PRINT}    io.println(f\"{{clib.compute(2, 4)}}\")\n}}\n"));
+    let app = tmp.join("app");
+    // (2 + 4) * 3 + 5 = 23; 23 + 100 = 123
+    assert_eq!(right(&app, &["run"]), "123\n");
+    // Change header -> cache must invalidate and recompile.
+    write(&tmp, "clib/c/math.h", "#define BONUS 10\nstruct Pair { int a; long long b; };\n");
+    assert_eq!(right(&app, &["run"]), "128\n");
+    // Small C function is linked into the KS LLVM module and inlined.
+    let exe = tmp.join("app_inlined.exe");
+    right(&app, &["build", "--emit-llvm", "-o", exe.to_str().unwrap()]);
+    let ll = std::fs::read_to_string(tmp.join("app_inlined.ll")).unwrap();
+    assert!(!ll.contains("call i32 @add_scaled("), "expected add_scaled to be inlined into KS caller");
+}
+
+#[test]
+fn c_section_rejects_bad_paths_and_flags() {
+    let tmp = folder("c_reject");
+    let app = tmp.join("app");
+    write(&app, "src/main.ks", "fn main() {}\n");
+
+    write(&app, "ks.toml", "[package]\nname = \"app\"\n\n[c]\nsources = [\"../escape.c\"]\n");
+    wrong(&app, &["check"], &["must stay inside the package"]);
+
+    write(&app, "ks.toml", "[package]\nname = \"app\"\n\n[c]\ninclude = [\"/etc\"]\n");
+    wrong(&app, &["check"], &["must stay inside the package"]);
+
+    for bad in ["-fplugin=bad.so", "-Xclang", "-Wl,--foo", "@resp.txt", "-o", "-include"] {
+        write(&app, "ks.toml", &format!("[package]\nname = \"app\"\n\n[c]\nflags = [\"{bad}\"]\n"));
+        wrong(&app, &["check"], &["is not allowed in `[c].flags`"]);
+    }
+}
+
+#[test]
+fn c_abi_mismatch_is_compile_error() {
+    let tmp = folder("c_abi");
+    let app = tmp.join("app");
+    write(&app, "ks.toml", "[package]\nname = \"app\"\n\n[c]\nsources = [\"c/api.c\"]\n");
+    write(&app, "c/api.c", "struct Pair { int a; long long b; };\nint add_two(int a, int b) { return a + b; }\nlong long take_pair(struct Pair p) { return p.a + p.b; }\n");
+
+    // Wrong parameter width: i64 vs i32
+    write(&app, "src/main.ks", "extern \"C\" fn add_two(a: i64, b: i32) -> i32\nfn main() { let _ = unsafe { add_two(1, 2) } }\n");
+    wrong(&app, &["build"], &["C ABI mismatch", "add_two", "KS declaration", "C definition"]);
+
+    // Wrong argument count
+    write(&app, "src/main.ks", "extern \"C\" fn add_two(a: i32) -> i32\nfn main() { let _ = unsafe { add_two(1) } }\n");
+    wrong(&app, &["build"], &["C ABI mismatch", "argument count mismatch"]);
+
+    // Wrong struct layout (a is i64 instead of i32)
+    write(&app, "src/main.ks", "@c\ntype Pair { a: i64, b: i64 }\nextern \"C\" fn take_pair(p: Pair) -> i64\nfn main() { let _ = unsafe { take_pair(Pair(a: 1, b: 2)) } }\n");
+    wrong(&app, &["build"], &["C ABI mismatch", "take_pair"]);
+}

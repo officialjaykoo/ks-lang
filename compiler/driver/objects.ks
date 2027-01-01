@@ -41,6 +41,8 @@ pub type Wanted {
     pub reports_time: bool,
     // For `--why-slow`: see `Job.looks_at`.
     pub looks_at: List[String],
+    // Small C `.ll` files merged into module 0 before passes.
+    pub extra_ir: List[String],
 }
 
 type Worker {
@@ -171,7 +173,10 @@ fn make_one[S: System + Sync](os: S, io: BlockingIo, w: Whole, wanted: Wanted, n
     let object = object_path(wanted.exe.as_str(), number)
     let shows = !wanted.ir.is_empty()
     let keeps = !store.is_empty() && !shows
-    let key = if keeps { sha256.hex(f"{id} {wanted.profile.id} {sha256.hex(text.as_bytes())}".to_string().as_bytes()) } else { String.new() }
+    let module_extra = if number == 0 { wanted.extra_ir.clone() } else { List[String].new() }
+    var extra_key = String.new()
+    for p in module_extra { extra_key.write_format(f" {p}") }
+    let key = if keeps { sha256.hex(f"{id} {wanted.profile.id} {sha256.hex(text.as_bytes())}{extra_key}".to_string().as_bytes()) } else { String.new() }
     let path = os.inside(store, key.as_str())
     if keeps && take(os, io, path.as_str(), key.as_str(), object.as_str()) {
         worker.kept += 1
@@ -180,7 +185,7 @@ fn make_one[S: System + Sync](os: S, io: BlockingIo, w: Whole, wanted: Wanted, n
     // The passes for a whole program are of no use for counting.
     let passes = if wanted.profile.trains { PASSES_OF_COUNTING } else if is_split { PASSES_OF_PART } else { PASSES_OF_WHOLE }
     let before = io.now()
-    match machine.make_object(io, text.as_str(), Job(passes: passes, profile: wanted.profile.path.clone(), trains: wanted.profile.trains, shows: shows, looks_at: wanted.looks_at.clone()), object.as_str()) {
+    match machine.make_object(io, text.as_str(), Job(passes: passes, profile: wanted.profile.path.clone(), trains: wanted.profile.trains, shows: shows, looks_at: wanted.looks_at.clone(), extra_ir: module_extra), object.as_str()) {
         Ok(found) => {
             var made = found
             worker.stale += made.stale

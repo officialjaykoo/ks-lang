@@ -23,7 +23,7 @@ OUT = os.path.join(ROOT, "target", "release-files")
 FOLDER = os.path.join(OUT, NAME)
 # Every CPU that the system runs on, not the one of this machine.
 CPU = "armv8-a" if run.ON_ARM else "x86-64"
-PARTS = ["passes", "irreader", "profiledata", "x86", "aarch64"]
+PARTS = ["passes", "irreader", "profiledata", "option", "frontendopenmp", "x86", "aarch64"]
 if run.WINDOWS:
     PARTS += ["lto", "dtlto", "libdriver", "windowsdriver", "debuginfopdb"]
 MINGW = os.environ.get("KS_MINGW", "C:/msys64/mingw64")
@@ -46,9 +46,10 @@ Inside of `ksc` are parts of these, linked with it:
 - libstdc++ and libgcc of GCC, https://gcc.gnu.org: GPL 3 with the GCC Runtime Library Exception 3.1, which allows it to link them to a
   program under any license. `ksc` was compiled with GCC and LLVM alone.
 """
-ABOUT_WINDOWS = """- The C runtime and winpthreads of mingw-w64, https://www.mingw-w64.org.
+ABOUT_WINDOWS = """- The C runtime, headers, and winpthreads of mingw-w64, https://www.mingw-w64.org.
 
 `lib` has unchanged files of mingw-w64 and of compiler-rt, a part of LLVM. `ksc` links them to the programs that it makes.
+`include` has Clang's builtin headers and the mingw-w64 headers needed by `windows.h`, `winsock2.h`, and the C standard library.
 """
 
 
@@ -68,11 +69,12 @@ def make_ksc():
     os.makedirs(run.BUILD, exist_ok=True)
     run.make_passes([f'-DKS_LLD="{write_stubs()}"'] if run.WINDOWS else [])
     run.make_files()
-    libs = ["ks_files", "ks_passes", *(["lldMinGW", "lldCOFF", "lldCommon"] if run.WINDOWS else [])]
+    clang = run.CLANG_LIBS if run.has_clang() else []
+    libs = ["ks_files", "ks_passes", *(["lldMinGW", "lldCOFF", "lldCommon"] if run.WINDOWS else []), *clang]
     libs += [n[2:] for n in ask("--libs", *PARTS)]
     # The archives themselves, so that the program does not ask for these as shared libraries. Glibc has `dlopen` in `libdl` before 2.34.
     libs += [":libstdc++.a", ":libzstd.a", ":libz.a"]
-    libs += ["psapi", "shell32", "ole32", "uuid", "advapi32", "ws2_32", "ntdll", ":libwinpthread.a"] if run.WINDOWS else ["m", "dl", ":libgcc_eh.a"]
+    libs += ["psapi", "shell32", "ole32", "uuid", "advapi32", "ws2_32", "ntdll", "version", ":libwinpthread.a"] if run.WINDOWS else ["m", "dl", ":libgcc_eh.a"]
     exe = os.path.join(FOLDER, "ksc" + run.EXE)
     folders = [run.BUILD, ask("--libdir")[0]]
     command = [dev, "build", run.SOURCE, f"--target-cpu={CPU}", "-o", exe, *(w for d in folders for w in ("-L", d.replace("\\", "/"))), *(w for n in libs for w in ("-l", n))]
@@ -86,7 +88,7 @@ def copy_licenses():
     os.makedirs(to)
     if run.WINDOWS:
         at = os.path.join(MINGW, "share", "licenses")
-        files = {"LLVM.txt": "llvm/LICENSE", "lld.txt": "lld/LICENSE", "compiler-rt.txt": "compiler-rt/LICENSE", "mingw-w64.txt": "crt/COPYING.MinGW-w64.txt",
+        files = {"LLVM.txt": "llvm/LICENSE", "lld.txt": "lld/LICENSE", "clang.txt": "clang/LICENSE", "compiler-rt.txt": "compiler-rt/LICENSE", "mingw-w64.txt": "crt/COPYING.MinGW-w64.txt",
                  "mingw-w64-runtime.txt": "crt/COPYING.MinGW-w64-runtime.txt", "winpthreads.txt": "winpthreads/COPYING", "GCC-runtime-exception.txt": "libstdc++/COPYING.RUNTIME",
                  "GPL-3.txt": "libstdc++/COPYING3", "zlib.txt": "zlib/LICENSE", "zstd.txt": "zstd/LICENSE"}
     else:
@@ -97,8 +99,47 @@ def copy_licenses():
     for name, path in files.items():
         shutil.copyfile(os.path.join(at, path), os.path.join(to, name))
     with open(os.path.join(to, "README.txt"), "w", encoding="utf-8") as f:
-        f.write(ABOUT.format(lld=" and its linker lld" if run.WINDOWS else "") + (ABOUT_WINDOWS if run.WINDOWS else ""))
+        f.write(ABOUT.format(lld=", Clang, and its linker lld" if run.WINDOWS else (", and Clang" if run.has_clang() else "")) + (ABOUT_WINDOWS if run.WINDOWS else ""))
     shutil.copyfile(os.path.join(ROOT, "LICENSE"), os.path.join(FOLDER, "LICENSE"))
+
+
+def copy_windows_headers(clang_resource_dir):
+    """Packs Clang's builtin headers and the mingw-w64 headers needed by windows.h, winsock2.h, and C standard headers."""
+    clang_inc_src = os.path.join(clang_resource_dir, "include")
+    clang_inc_dst = os.path.join(FOLDER, "include", "clang")
+    os.makedirs(clang_inc_dst, exist_ok=True)
+    for name in os.listdir(clang_inc_src):
+        src = os.path.join(clang_inc_src, name)
+        if os.path.isfile(src):
+            shutil.copyfile(src, os.path.join(clang_inc_dst, name))
+
+    # Compute the exact transitive closure of mingw-w64 headers needed by windows.h, winsock2.h, and C standard headers.
+    seed_headers = [
+        "assert.h", "ctype.h", "errno.h", "fenv.h", "float.h", "inttypes.h", "iso646.h",
+        "limits.h", "locale.h", "math.h", "setjmp.h", "signal.h", "stdalign.h", "stdarg.h",
+        "stdatomic.h", "stdbool.h", "stddef.h", "stdint.h", "stdio.h", "stdlib.h", "stdnoreturn.h",
+        "string.h", "tgmath.h", "time.h", "uchar.h", "wchar.h", "wctype.h",
+        "sys/types.h", "sys/stat.h", "fcntl.h", "io.h", "direct.h", "process.h",
+        "malloc.h", "memory.h", "share.h", "unistd.h", "pthread.h",
+        "winsock2.h", "ws2tcpip.h", "windows.h",
+    ]
+    probe = "\n".join(f"#include <{h}>" for h in seed_headers) + "\n"
+    res = subprocess.run(
+        ["clang", "-x", "c", "-fsyntax-only", "-M", "-"],
+        input=probe, capture_output=True, text=True, check=True,
+    )
+    mingw_inc = os.path.normcase(os.path.abspath(os.path.join(MINGW, "include")))
+    mingw_dst = os.path.join(FOLDER, "include", "mingw")
+    os.makedirs(mingw_dst, exist_ok=True)
+    # Parse Make dependency output (strip target `-.o:` and line-continuation `\`).
+    body = res.stdout.split(":", 1)[1].replace("\\\n", " ")
+    for tok in body.split():
+        norm = os.path.normcase(os.path.abspath(tok))
+        if norm.startswith(mingw_inc + os.sep) and os.path.isfile(tok):
+            rel = os.path.relpath(tok, os.path.join(MINGW, "include"))
+            dst = os.path.join(mingw_dst, rel)
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            shutil.copyfile(tok, dst)
 
 
 def main():
@@ -111,6 +152,7 @@ def main():
             shutil.copyfile(os.path.join(MINGW, "lib", name), os.path.join(FOLDER, "lib", name))
         clang = subprocess.run(["clang", "--print-resource-dir"], capture_output=True, text=True, check=True).stdout.strip()
         shutil.copyfile(os.path.join(clang, "lib", "windows", "libclang_rt.builtins-x86_64.a"), os.path.join(FOLDER, "lib", "libclang_rt.builtins-x86_64.a"))
+        copy_windows_headers(clang)
     copy_licenses()
     made = shutil.make_archive(os.path.join(OUT, NAME), "zip" if run.WINDOWS else "gztar", OUT, NAME)
     print(f"{made}: {os.path.getsize(made) / 1e6:.1f} MB; ksc alone has {os.path.getsize(exe) / 1e6:.1f} MB")

@@ -90,7 +90,7 @@ pub fn enter[S: System + Sync](os: S, io: BlockingIo, own: Str, inout o: Options
     let name = found.manifest.name.clone()
     if !has_main && !has_lib { return Err(f"the package `{name}` needs a `{src}/main.ks` for a program, or a `{src}/lib.ks` for a library".to_string()) }
     var store = fetch.open(io, own, f"{found.folder}{lock.FILE}".to_string().as_str(), false)?
-    o.packages = packages.find(os, io, own, found.clone(), f"{src}/".to_string().as_str(), &store)?
+    o.packages = packages.find(os, io, own, found.clone(), f"{src}/".to_string().as_str(), &store, &o.c_packages)?
     // `main` is only a start in the first module.
     let first = if has_main { "main" } else { "lib" }
     o.file = f"{src}/{first}.ks".to_string()
@@ -120,7 +120,7 @@ pub fn enter_file[S: System + Sync](os: S, io: BlockingIo, own: Str, inout o: Op
     match find(os, io, own, folder.as_str())? {
         Some(found) => {
             var store = fetch.open(io, own, f"{found.folder}{lock.FILE}".to_string().as_str(), false)?
-            o.packages = packages.find(os, io, own, move found, folder.as_str(), &store)?
+            o.packages = packages.find(os, io, own, move found, folder.as_str(), &store, &o.c_packages)?
         }
         None => {}
     }
@@ -233,7 +233,8 @@ pub fn add[S: System + Sync](os: S, io: BlockingIo, own: Str, args: List[String]
         asked = Some(of)
     }
     // All is right before anything is written.
-    let _ = packages.find(os, io, own, root.clone(), f"{root.folder}src/".to_string().as_str(), &store)?
+    var ignored_c = List[manifest.CPackage].new()
+    let _ = packages.find(os, io, own, root.clone(), f"{root.folder}src/".to_string().as_str(), &store, &ignored_c)?
     let locked = store.lock_text()
     if locked.is_empty() { os.remove(lock_path.as_str()) } else { write_whole(os, io, lock_path.as_str(), locked.as_str())? }
     if !text.is_empty() { write_whole(os, io, path.as_str(), text.as_str())? }

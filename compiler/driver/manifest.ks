@@ -30,11 +30,29 @@ impl Clone for Dependency {
 }
 
 @derive(Clone)
+pub type CConfig {
+    pub sources: List[String],
+    pub include: List[String],
+    pub defines: List[String],
+    pub flags: List[String],
+    pub line: usize,
+}
+
+@derive(Clone)
+pub type CPackage {
+    pub name: String,
+    // Package root folder (empty or ending with `/`).
+    pub folder: String,
+    pub c: CConfig,
+}
+
+@derive(Clone)
 pub type Manifest {
     pub name: String,
     pub dependencies: List[Dependency],
     // Folders with libraries of C, as they are written.
     pub dirs: List[String],
+    pub c: CConfig,
 }
 
 fn wrong[T](line: usize, move text: String) -> Result[T, Wrong] { Err(Wrong(line: line, text: text)) }
@@ -67,13 +85,75 @@ fn only(entry: Entry) -> Result[String, Wrong] {
     Ok(entry.values[checked 0].clone())
 }
 
+// Whether a relative path stays inside the package folder (not absolute, never climbs above root).
+pub fn is_inside_package(path: Str) -> bool {
+    if path.is_empty() || path.starts_with("/") || path.starts_with("\\") || path.contains(":") { return false }
+    var depth = 0isize
+    for part in path.replaced("\\", "/").split("/") {
+        if part == ".." {
+            depth -= 1
+            if depth < 0 { return false }
+        } else if !part.is_empty() && part != "." {
+            depth += 1
+        }
+    }
+    true
+}
+
+fn is_c_ident(text: Str) -> bool {
+    if text.is_empty() { return false }
+    let bs = text.as_bytes()
+    let b0 = bs[checked 0]
+    if !((b0 >= 65 && b0 <= 90) || (b0 >= 97 && b0 <= 122) || b0 == 95) { return false }
+    for b in bs {
+        if !((b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 95) { return false }
+    }
+    true
+}
+
+// Strict whitelist of harmless C compiler flags for `[c].flags`. Refuses plugins, code loading, file writing, etc.
+pub fn is_safe_c_flag(flag: Str) -> bool {
+    let allowed = [
+        "-ansi", "-w",
+        "-std=c89", "-std=c90", "-std=c99", "-std=c11", "-std=c17", "-std=c18", "-std=c23",
+        "-std=gnu89", "-std=gnu90", "-std=gnu99", "-std=gnu11", "-std=gnu17", "-std=gnu18", "-std=gnu23",
+        "-funsigned-char", "-fsigned-char", "-fno-strict-aliasing", "-fstrict-aliasing",
+        "-fno-math-errno", "-fno-trapping-math", "-fwrapv", "-fno-common", "-fcommon",
+        "-fno-omit-frame-pointer", "-fomit-frame-pointer", "-fPIC", "-fpic",
+        "-fno-exceptions", "-fno-asynchronous-unwind-tables", "-ffunction-sections", "-fdata-sections",
+        "-fvisibility=hidden", "-fvisibility=default", "-ffast-math", "-fno-fast-math",
+    ]
+    if allowed[..].contains(flag) { return true }
+    // Warning flags `-W...` except driver pass-throughs (`-Wl,`, `-Wa,`, `-Wp,`).
+    if flag.starts_with("-W") && flag.byte_len() >= 3 && !flag.contains(",") {
+        let rest = flag[checked 2..]
+        if rest.bytes().all(fn(b) => (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 45 || b == 95 || b == 61) {
+            return true
+        }
+    }
+    // `-U<ident>`
+    if flag.starts_with("-U") && flag.byte_len() >= 3 {
+        return is_c_ident(flag[checked 2..])
+    }
+    false
+}
+
+fn is_valid_define(def: Str) -> bool {
+    if def.is_empty() { return false }
+    match def.split_once("=") {
+        Some((name, _)) => is_c_ident(name),
+        None => is_c_ident(def),
+    }
+}
+
 // What a `ks.toml` says. `own` is the version of this compiler.
 pub fn read(text: Str, own: Str) -> Result[Manifest, Wrong] {
-    var made = Manifest(name: String.new(), dependencies: List.new(), dirs: List.new())
+    var made = Manifest(name: String.new(), dependencies: List.new(), dirs: List.new(), c: CConfig(sources: List.new(), include: List.new(), defines: List.new(), flags: List.new(), line: 0))
     var last = 1usize
     for table in toml.read(text)?.into_iter() {
         if table.name.as_str() == "package" { last = table.line }
-        if !["", "package", "dependencies", "link"][..].contains(table.name.as_str()) { return wrong(table.line, f"unknown table `[{table.name}]`".to_string()) }
+        if table.name.as_str() == "c" { made.c.line = table.line }
+        if !["", "package", "dependencies", "link", "c"][..].contains(table.name.as_str()) { return wrong(table.line, f"unknown table `[{table.name}]`".to_string()) }
         for entry in table.entries {
             if table.name.as_str() == "package" && entry.key.as_str() == "name" {
                 made.name = only(entry)?
@@ -87,6 +167,30 @@ pub fn read(text: Str, own: Str) -> Result[Manifest, Wrong] {
             } else if table.name.as_str() == "link" && entry.key.as_str() == "dirs" {
                 if !entry.is_list { return wrong(entry.line, "`dirs` is a list of strings".to_string()) }
                 made.dirs = entry.values.clone()
+            } else if table.name.as_str() == "c" && entry.key.as_str() == "sources" {
+                if !entry.is_list { return wrong(entry.line, "`sources` is a list of strings".to_string()) }
+                for s in entry.values {
+                    if !is_inside_package(s.as_str()) { return wrong(entry.line, f"C source path `{s}` must stay inside the package".to_string()) }
+                }
+                made.c.sources = entry.values.clone()
+            } else if table.name.as_str() == "c" && entry.key.as_str() == "include" {
+                if !entry.is_list { return wrong(entry.line, "`include` is a list of strings".to_string()) }
+                for s in entry.values {
+                    if !is_inside_package(s.as_str()) { return wrong(entry.line, f"C include path `{s}` must stay inside the package".to_string()) }
+                }
+                made.c.include = entry.values.clone()
+            } else if table.name.as_str() == "c" && entry.key.as_str() == "defines" {
+                if !entry.is_list { return wrong(entry.line, "`defines` is a list of strings".to_string()) }
+                for d in entry.values {
+                    if !is_valid_define(d.as_str()) { return wrong(entry.line, f"invalid C define `{d}` in `[c].defines`".to_string()) }
+                }
+                made.c.defines = entry.values.clone()
+            } else if table.name.as_str() == "c" && entry.key.as_str() == "flags" {
+                if !entry.is_list { return wrong(entry.line, "`flags` is a list of strings".to_string()) }
+                for fl in entry.values {
+                    if !is_safe_c_flag(fl.as_str()) { return wrong(entry.line, f"flag `{fl}` is not allowed in `[c].flags`".to_string()) }
+                }
+                made.c.flags = entry.values.clone()
             } else if table.name.as_str() == "dependencies" {
                 let from = only(entry)?
                 if !is_name(entry.key.as_str()) { return wrong(entry.line, not_a_name(entry.key.as_str())) }

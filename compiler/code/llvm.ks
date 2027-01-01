@@ -27,8 +27,11 @@ extern "C" fn LLVMDisposeModule(module: *u8) -> ()
 extern "C" fn LLVMPrintModuleToString(module: *u8) -> *u8
 // `pgo.cpp` and `base_cases.cpp`: the passes of LLVM, `ks-base-cases` and `ks-wide-masks`, which C cannot add to them.
 extern "C" fn ks_run_passes(module: *u8, passes: *u8, machine: *u8, profile: *u8, trains: bool, stale: *u32) -> *u8
-// `compiler/driver/lld.cpp`.
+// `compiler/driver/lld.cpp` and `compiler/driver/clang_cc.cpp`.
 extern "C" fn ks_link(args: **u8, count: usize) -> i32
+extern "C" fn ks_clang_cc(args: **u8, count: usize) -> i32
+extern "C" fn ks_clang_inspect(args: **u8, count: usize) -> i32
+extern "C" fn LLVMLinkModules2(dest: *u8, src: *u8) -> i32
 extern "C" fn ks_merge_profiles(files: **u8, count: usize, out: *u8, bad: **u8) -> *u8
 extern "C" fn LLVMContextSetDiagnosticHandler(context: *u8, handler: extern "C" fn(*u8, *u8) -> (), to: *u8) -> ()
 extern "C" fn LLVMGetDiagInfoDescription(info: *u8) -> *u8
@@ -127,6 +130,26 @@ pub fn link(args: List[String]) -> i32 {
     unsafe { ks_link(all.as_ptr().offset(1), all.len() - 1) }
 }
 
+// Runs the embedded Clang C compiler (codegen only) with `args[1..]`.
+pub fn clang_cc(args: List[String]) -> i32 {
+    var texts = List[CString].with_capacity(args.len())
+    for arg in args { texts.push(CString.from_str(arg.as_str())) }
+    var all = List[*u8].with_capacity(texts.len())
+    for text in texts { all.push(text.as_ptr()) }
+    // SAFETY: all texts live until the call is done, and `args` has `cc` as its second.
+    unsafe { ks_clang_cc(all.as_ptr().offset(1), all.len() - 1) }
+}
+
+// Runs the embedded Clang AST/macro inspector with `args[1..]`.
+pub fn clang_inspect(args: List[String]) -> i32 {
+    var texts = List[CString].with_capacity(args.len())
+    for arg in args { texts.push(CString.from_str(arg.as_str())) }
+    var all = List[*u8].with_capacity(texts.len())
+    for text in texts { all.push(text.as_ptr()) }
+    // SAFETY: all texts live until the call is done, and `args` has `cc-inspect` as its second.
+    unsafe { ks_clang_inspect(all.as_ptr().offset(1), all.len() - 1) }
+}
+
 // Merges what several runs counted into the file `to`. Gives what went wrong, or nothing, and which files it could not read.
 pub fn merge_profiles(files: List[String], to: Str) -> (String, String) {
     var texts = List[CString].with_capacity(files.len())
@@ -151,6 +174,8 @@ pub type Job {
     pub shows: bool,
     // For `--why-slow`: the files of the program, without their folders. Or nothing.
     pub looks_at: List[String],
+    // Small C `.ll` files to link into this module before optimization passes for inlining.
+    pub extra_ir: List[String],
 }
 
 pub type Object {
@@ -192,6 +217,30 @@ impl Machine {
             let buffer = LLVMCreateMemoryBufferWithMemoryRangeCopy(text.as_ptr(), text.byte_len(), name.as_ptr())
             if LLVMParseIRInContext(context, buffer, made.as_ptr(), error.as_ptr()) != 0 { return Err(take(error[checked 0])) }
             let module = made[checked 0]
+            for extra in job.extra_ir {
+                match io.read_file_bytes(extra.as_str()) {
+                    Ok(bytes) => {
+                        let ename = CString.from_str(extra.as_str())
+                        let ebuf = LLVMCreateMemoryBufferWithMemoryRangeCopy(bytes.as_ptr(), bytes.len(), ename.as_ptr())
+                        let emade = empty()
+                        if LLVMParseIRInContext(context, ebuf, emade.as_ptr(), error.as_ptr()) != 0 {
+                            LLVMDisposeModule(module)
+                            LLVMContextDispose(context)
+                            return Err(take(error[checked 0]))
+                        }
+                        if LLVMLinkModules2(module, emade[checked 0]) != 0 {
+                            LLVMDisposeModule(module)
+                            LLVMContextDispose(context)
+                            return Err(f"failed to link C IR `{extra}` into module".to_string())
+                        }
+                    }
+                    Err(_) => {
+                        LLVMDisposeModule(module)
+                        LLVMContextDispose(context)
+                        return Err(f"cannot read C IR `{extra}`".to_string())
+                    }
+                }
+            }
             if LLVMVerifyModule(module, RETURN_STATUS, error.as_ptr()) != 0 { return Err(take(error[checked 0])) }
             let looks = !job.looks_at.is_empty()
             let first = if looks { Some(Module.of(module, job.looks_at)) } else { None }

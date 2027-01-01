@@ -4,6 +4,7 @@
 
 use driver.fetch.Store
 use driver.manifest
+use driver.manifest.CPackage
 use driver.project
 use driver.project.Project
 use driver.system.System
@@ -95,8 +96,12 @@ fn sources[S: System + Sync](os: S, io: BlockingIo, own: Str, root: Project) -> 
 }
 
 // Gives nothing if the project has no dependencies. `src` is the folder of the root file.
-pub fn find[S: System + Sync](os: S, io: BlockingIo, own: Str, move root: Project, src: Str, inout store: Store) -> Result[List[Package], String] {
+// Also collects all `[c]` sections from the root package and every dependency into `c_packages`.
+pub fn find[S: System + Sync](os: S, io: BlockingIo, own: Str, move root: Project, src: Str, inout store: Store, inout c_packages: List[CPackage]) -> Result[List[Package], String] {
     var all = List[Package].new()
+    if !root.manifest.c.sources.is_empty() {
+        c_packages.push(CPackage(name: root.manifest.name.clone(), folder: root.folder.clone(), c: root.manifest.c.clone()))
+    }
     if root.manifest.dependencies.is_empty() { return Ok(all) }
     store.need_all(os, io, sources(os, io, own, root)?)?
     var (projects, wholes) = (List[Project].new(), List[String].new())
@@ -140,6 +145,9 @@ pub fn find[S: System + Sync](os: S, io: BlockingIo, own: Str, move root: Projec
                     shown = f"{own_name}_{count}".to_string()
                 }
                 all.push(Package(name: shown, folder: f"{to}src/".to_string(), dependencies: List.new()))
+                if !found.manifest.c.sources.is_empty() {
+                    c_packages.push(CPackage(name: found.manifest.name.clone(), folder: found.folder.clone(), c: found.manifest.c.clone()))
+                }
                 projects.push(move found)
                 wholes.push(move id)
             }

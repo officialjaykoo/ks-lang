@@ -21,6 +21,14 @@ pub fn main_on[S: System + Sync](os: S, io: BlockingIo) {
         // How `ksc` calls itself on Windows: see `links.ks`.
         os.exit(llvm.link(args))
         Ok(())
+    } else if name == "cc" {
+        // Embedded Clang C compiler subprocess: see `c_build.ks`.
+        os.exit(llvm.clang_cc(args))
+        Ok(())
+    } else if name == "cc-inspect" {
+        // Embedded Clang AST/macro inspector subprocess: see `c_build.ks` and `bind.ks`.
+        os.exit(llvm.clang_inspect(args))
+        Ok(())
     } else if name == "help" || name == "--help" || name == "-h" {
         io.println(USAGE.trim_end())
         Ok(())

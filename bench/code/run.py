@@ -72,9 +72,23 @@ def ask(what):
     return subprocess.run([CONFIG, what], capture_output=True, text=True, check=True).stdout.split()
 
 
+CLANG_LIBS = [
+    "clangCodeGen", "clangFrontend", "clangDriver", "clangDependencyScanning", "clangOptions",
+    "clangSerialization", "clangParse", "clangSema", "clangAnalysis",
+    "clangAnalysisLifetimeSafety", "clangASTMatchers", "clangAST",
+    "clangEdit", "clangLex", "clangAPINotes", "clangBasic", "clangSupport",
+]
+
+
+def has_clang():
+    return os.path.exists(os.path.join(ask("--libdir")[0], "libclangCodeGen.a"))
+
+
 def llvm():
     folder = ask("--libdir")[0].replace("\\", "/")
-    return ["-L", BUILD.replace("\\", "/"), "-l", "ks_files", "-l", "ks_passes", "-L", folder, "-l", "LLVM-23", "-l", "stdc++"]
+    clang = [w for n in CLANG_LIBS for w in ("-l", n)] if has_clang() else []
+    extra = ["-l", "version"] if WINDOWS and has_clang() else []
+    return ["-L", BUILD.replace("\\", "/"), "-l", "ks_files", "-l", "ks_passes", "-L", folder, *clang, "-l", "LLVM-23", *extra, "-l", "stdc++"]
 
 
 def call(command, seconds=120, env=ENV):
@@ -182,11 +196,12 @@ def speed(names):
 
 def make_passes(more=()):
     """The files in C++ that the compiler needs, as a library."""
-    sources = [os.path.join(ROOT, "compiler", n) for n in ("code/pgo.cpp", "code/base_cases.cpp", "driver/lld.cpp")]
+    sources = [os.path.join(ROOT, "compiler", n) for n in ("code/pgo.cpp", "code/base_cases.cpp", "driver/lld.cpp", "driver/clang_cc.cpp")]
     library = os.path.join(BUILD, "libks_passes.a")
     if os.path.exists(library) and os.path.getmtime(library) > max(map(os.path.getmtime, sources)):
         return
-    flags = ["-O2", "-std=c++17", *(["-DKS_DEEP_STACK"] if WINDOWS else ["-fPIC"]), *more, *ask("--cppflags")] + (["-fno-rtti"] if ask("--has-rtti") == ["NO"] else [])
+    clang = ["-DKS_CLANG"] if has_clang() and "-DKS_CLANG" not in more else []
+    flags = ["-O2", "-std=c++17", *(["-DKS_DEEP_STACK"] if WINDOWS else ["-fPIC"]), *clang, *more, *ask("--cppflags")] + (["-fno-rtti"] if ask("--has-rtti") == ["NO"] else [])
     objects = [os.path.join(BUILD, os.path.basename(s) + ".o") for s in sources]
     for source, made in zip(sources, objects):
         subprocess.run([CXX, "-c", source, "-o", made, *flags], check=True)

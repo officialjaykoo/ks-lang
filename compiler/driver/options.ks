@@ -2,6 +2,7 @@
 
 use code.debug
 use code.whole.Overflow
+use driver.manifest.CPackage
 use driver.why_slow.Mode
 use parse.loader.Extra
 use parse.loader.Package
@@ -20,6 +21,8 @@ pub type Options {
     pub others: List[Extra],
     // That of the file and all that it needs, or none if it has no dependencies.
     pub packages: List[Package],
+    // C sources declared in `[c]` of the root package and its dependencies.
+    pub c_packages: List[CPackage],
     pub tests_all: bool,
     pub exe: String,
     pub libs: List[String],
@@ -110,7 +113,7 @@ fn short_value(args: List[String], inout at: usize, flag: Str) -> Option[String]
 // The options behind the command, or what is wrong.
 pub fn read(command: Command, args: List[String]) -> Result[Options, String] {
     var made = Options(
-        command: command, file: String.new(), others: List.new(), packages: List.new(), tests_all: false, exe: String.new(), libs: List.new(), dirs: List.new(), emits_llvm: false, raw: String.new(), is_json: false, is_dry: false, takes_unsure: false, lists_unproven: false, lists_std: false, emits_mir: false, sorts_plainly: false,
+        command: command, file: String.new(), others: List.new(), packages: List.new(), c_packages: List.new(), tests_all: false, exe: String.new(), libs: List.new(), dirs: List.new(), emits_llvm: false, raw: String.new(), is_json: false, is_dry: false, takes_unsure: false, lists_unproven: false, lists_std: false, emits_mir: false, sorts_plainly: false,
         debug: 0, pgo: Pgo.Off, reports_time: false, shows_hints: command == Command.Check, why_slow: Mode(is_on: false, has_std: false, is_verbose: false), why_slow_file: String.new(), counts: command == Command.Test, overflow: if command == Command.Test { Overflow.Stop } else { Overflow.Wrap }, cpu: String.new(), args: List.new(),
     )
     let builds = command != Command.Check && command != Command.Fix

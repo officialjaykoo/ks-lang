@@ -20,6 +20,7 @@ use code.target.SystemKind
 use code.whole.Overflow
 use code.whole.Target
 use code.whole.Whole
+use driver.c_build
 use driver.links
 use driver.objects
 use driver.objects.Wanted
@@ -306,10 +307,11 @@ fn compile[S: System + Sync](os: S, io: BlockingIo, o: Options, exe: Str, linked
     let profile = if o.pgo == Pgo.Off { Profile.off() } else { Profile.of(os, io, exe, o.pgo == Pgo.Train, source_of(o, whole.s, whole.options))? }
     for warning in profile.warnings { io.eprintln(f"warning: {warning}") }
     let (is_warned, trains) = (!profile.warnings.is_empty(), profile.trains)
+    let c_built = c_build.build(os, io, whole, o)?
     let before = io.now()
     var files = List[String].new()
     if looks { for module in whole.s.program.modules { files.push(why_slow.base_name(module.path.as_str()).to_string()) } }
-    let wanted = Wanted(exe: linked.to_string(), raw: o.raw.clone(), ir: ir, profile: profile, reports_time: o.reports_time, looks_at: files)
+    let wanted = Wanted(exe: linked.to_string(), raw: o.raw.clone(), ir: ir, profile: profile, reports_time: o.reports_time, looks_at: files, extra_ir: c_built.inline_ir)
     let made = objects.make(os, io, whole, wanted)?
     times.objects = io.now().since(before)
     if made.stale > 0 && !is_warned { io.eprintln(f"warning: {made.stale} functions do not match the profile and are optimized without it. Build with `--pgo=train` and run it again") }
@@ -321,7 +323,9 @@ fn compile[S: System + Sync](os: S, io: BlockingIo, o: Options, exe: Str, linked
     }
     if trains { wanted.profile.start(os, io)? }
     let to_link = io.now()
-    let result = links.link(os, io, whole, made.paths, o, linked)
+    var link_paths = made.paths.clone()
+    for c_obj in c_built.objects { link_paths.push(c_obj.clone()) }
+    let result = links.link(os, io, whole, link_paths, o, linked)
     objects.remove(os, made)
     result?
     if o.reports_time {
