@@ -298,7 +298,7 @@ fn c_type_tag(c_ty: Str) -> Str {
     if c_ty == "u8" || c_ty == "u16" || c_ty == "u32" || c_ty == "u64" { return c_ty }
     if c_ty == "long" || c_ty == "c_long" { return "i32" } // normalized below by platform
     if c_ty == "ulong" || c_ty == "c_ulong" { return "u32" }
-    if c_ty.starts_with("ptr:") || c_ty.starts_with("fnptr:") || c_ty.starts_with("array:") { return "ptr" }
+    if c_ty.starts_with("ptr:") || c_ty.starts_with("fn:") || c_ty.starts_with("fnptr:") || c_ty.starts_with("arr:") || c_ty.starts_with("array:") { return "ptr" }
     if c_ty.starts_with("struct:") || c_ty.starts_with("union:") { return c_ty }
     c_ty
 }

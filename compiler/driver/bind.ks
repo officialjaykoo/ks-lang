@@ -181,9 +181,9 @@ fn map_type(desc: Str, is_return: bool, ret_nonnull: bool, inout env: TypeEnv) -
         if env.records.contains(name) { return Ok(name) }
         return Err(f"by-value external type `{name}`".to_string())
     }
-    if desc.starts_with("array:") {
-        // `array:<count>:<elem>`
-        let rest = desc[checked 6..]
+    if desc.starts_with("arr:") || desc.starts_with("array:") {
+        // `arr:<count>:<elem>`
+        let rest = if desc.starts_with("arr:") { desc[checked 4..] } else { desc[checked 6..] }
         let (cnt, elem_desc) = match rest.split_once(":") {
             Some(p) => p,
             None => return Err(f"malformed array `{desc}`".to_string()),
@@ -191,14 +191,41 @@ fn map_type(desc: Str, is_return: bool, ret_nonnull: bool, inout env: TypeEnv) -
         let elem = map_type(elem_desc, false, false, &env)?
         return Ok(f"Array[{elem}, {cnt}]".to_string())
     }
-    if desc.starts_with("fnptr:") {
-        // `fnptr:<ret>(<p0>,<p1>,...)`
-        let rest = desc[checked 6..]
-        let (ret_part, after_lp) = match rest.split_once("(") {
-            Some(p) => p,
-            None => return Err(f"malformed function pointer `{desc}`".to_string()),
+    if desc.starts_with("fn:") || desc.starts_with("fnptr:") {
+        // `fn:<0|1>:<ret>(<p0>,<p1>,...)`
+        var rest = if desc.starts_with("fn:") { desc[checked 3..] } else { desc[checked 6..] }
+        if desc.starts_with("fn:") {
+            let (is_var, after_var) = match rest.split_once(":") {
+                Some(p) => p,
+                None => return Err(f"malformed function pointer `{desc}`".to_string()),
+            }
+            if is_var == "1" { return Err("variadic function pointer".to_string()) }
+            rest = after_var
         }
-        let params_part = after_lp.strip_suffix(")").unwrap_or(after_lp)
+        // Find the `(` matching the final `)` (return type itself may be a `fn:0:...(...)`).
+        let bs = rest.as_bytes()
+        if bs.is_empty() || bs[checked bs.len() - 1] != 41 {
+            return Err(f"malformed function pointer `{desc}`".to_string())
+        }
+        var depth = 0i32
+        var open_at = 0usize
+        var found_open = false
+        var pos = bs.len()
+        while pos > 0 {
+            pos -= 1
+            let b = bs[checked pos]
+            if b == 41 { depth += 1 } else if b == 40 {
+                depth -= 1
+                if depth == 0 {
+                    open_at = pos
+                    found_open = true
+                    break
+                }
+            }
+        }
+        if !found_open { return Err(f"malformed function pointer `{desc}`".to_string()) }
+        let ret_part = rest[checked ..open_at]
+        let params_part = rest[checked open_at + 1..bs.len() - 1]
         let ks_ret = map_type(ret_part, true, false, &env)?
         var ks_params = String.new()
         let parts = split_top_level(params_part)
@@ -214,8 +241,7 @@ fn map_type(desc: Str, is_return: bool, ret_nonnull: bool, inout env: TypeEnv) -
     }
     if desc.starts_with("ptr:") {
         let inner = desc[checked 4..]
-        // Function pointer behind `*` is already `fnptr:` in clang_cc.cpp, but handle `ptr:fnptr:` just in case.
-        if inner.starts_with("fnptr:") {
+        if inner.starts_with("fn:") || inner.starts_with("fnptr:") {
             return map_type(inner, is_return, ret_nonnull, &env)
         }
         let pointee = if inner == "void" || inner == "c_char" {
@@ -513,6 +539,25 @@ pub fn run[S: System + Sync](os: S, io: BlockingIo, args: List[String]) -> Resul
             let _ = env.records.insert(op.name.clone())
         }
     }
+    // Pre-check which complete structs can actually be emitted (remove skipped ones from `env.records`
+    // so pointers to skipped structs fall back to `*u8` instead of referencing an undefined type).
+    var skipped_recs = Set[String].new()
+    for rec in records {
+        if rec.has_bitfield {
+            let _ = skipped_recs.insert(rec.name.clone())
+            continue
+        }
+        for f in rec.fields {
+            if map_type(f.ty.as_str(), false, false, &env).is_err() {
+                let _ = skipped_recs.insert(rec.name.clone())
+                let _ = env.records.remove(rec.name)
+                break
+            }
+        }
+    }
+    env.uses_clong = false
+    env.uses_culong = false
+    env.uses_cchar = false
 
     var body = String.new()
     var emitted_records = Set[String].new()
