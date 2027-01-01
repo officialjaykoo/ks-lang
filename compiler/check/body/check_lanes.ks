@@ -54,10 +54,10 @@ fn is_method(name: u32, is_mask: bool) -> bool {
 
 // What is wrong with the lanes for this method, or 0.
 fn unfit(name: u32, of: u32, len: u32) -> u32 {
-    if name == names.MIN_FAST || name == names.MAX_FAST { return if check_exprs.is_float(of) { 0 } else { lane_reports.ONLY_FAST } }
+    if name == names.MIN_FAST || name == names.MAX_FAST { return if check_types.is_float(of) { 0 } else { lane_reports.ONLY_FAST } }
     if name == names.APPROX_RECIP || name == names.APPROX_RECIP_SQRT { return if of == check_types.F64 { 0 } else { lane_reports.NEEDS_F64 } }
     if name == names.SQRT || name == names.FLOOR || name == names.CEIL || name == names.ROUND || name == names.MUL_ADD {
-        return if check_exprs.is_float(of) { 0 } else { lane_reports.NEEDS_FLOAT }
+        return if check_types.is_float(of) { 0 } else { lane_reports.NEEDS_FLOAT }
     }
     if name == names.TABLE_LOOKUP_16 || name == names.TABLE_LOOKUP_16_FAST { return if of == check_types.U8 && (len == 16 || len == 32) { 0 } else { lane_reports.NEEDS_BYTES } }
     0
@@ -258,7 +258,7 @@ impl Checker {
         let ty = self.ty(made)
         let item = h.pool.item(ty)
         let is_neg = node.kind == NodeKind.Neg
-        let fits = if item.kind == Kind.Mask { !is_neg } else if is_neg { check_exprs.is_float(item.a) || check_exprs.is_signed(item.a) } else { check_exprs.is_int(item.a) }
+        let fits = if item.kind == Kind.Mask { !is_neg } else if is_neg { check_types.is_float(item.a) || check_types.is_signed(item.a) } else { check_exprs.is_int(item.a) }
         if fits { return Ok(self.add(if is_neg { Op.Neg } else { Op.Not }, made, 0, ty, node)) }
         var e = BodyError.new(Wrong.Lanes, node.first, node.last)
         e.number = if is_neg { lane_reports.NO_NEG } else { lane_reports.NO_NOT }
@@ -283,7 +283,7 @@ impl Checker {
         if ty != other { return Err(self.fail(e)) }
         let is_bitwise = op >= 5 && op < 8
         let compares = op >= 10 && op < 16
-        let fits = if is_mask { is_bitwise || op == 10 || op == 11 } else { op < 3 || compares || (op == 3 && check_exprs.is_float(item.a)) || (is_bitwise && check_exprs.is_int(item.a)) }
+        let fits = if is_mask { is_bitwise || op == 10 || op == 11 } else { op < 3 || compares || (op == 3 && check_types.is_float(item.a)) || (is_bitwise && check_exprs.is_int(item.a)) }
         e.number = lane_reports.NO_OPERATOR
         if !fits { return Err(self.fail(e)) }
         Ok(self.add(made, l, r, if compares && !is_mask { h.pool.sized(Kind.Mask, item.a, item.b) } else { ty }, node))

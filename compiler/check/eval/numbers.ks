@@ -8,11 +8,11 @@ use check.ty.check_types
 // The bits of an integer of this type, cut off as the type does, with the sign in all upper ones.
 pub fn wrapped(bits: u128, ty: u32) -> u128 {
     let rest = (128u32 - check_exprs.int_width(ty)).to_u128()
-    if check_exprs.is_signed(ty) { ((bits << rest).wrapping_to_i128() >> rest.wrapping_to_i128()).wrapping_to_u128() } else { bits << rest >> rest }
+    if check_types.is_signed(ty) { ((bits << rest).wrapping_to_i128() >> rest.wrapping_to_i128()).wrapping_to_u128() } else { bits << rest >> rest }
 }
 
 fn is_less(a: u128, b: u128, ty: u32) -> bool {
-    if check_exprs.is_signed(ty) { a.wrapping_to_i128() < b.wrapping_to_i128() } else { a < b }
+    if check_types.is_signed(ty) { a.wrapping_to_i128() < b.wrapping_to_i128() } else { a < b }
 }
 
 pub fn to_float(bits: u128) -> f64 {
@@ -29,7 +29,7 @@ pub fn of_float(value: f64, ty: u32) -> u128 {
 // What an operator other than `&&` and `||` gives for two values of type `ty`. `None` for a division by zero, and for what `ty` does not
 // have.
 pub fn calculated(op: Op, a: u128, b: u128, ty: u32) -> Option[u128] {
-    if check_exprs.is_float(ty) { return calculated_float(op, to_float(a), to_float(b), ty) }
+    if check_types.is_float(ty) { return calculated_float(op, to_float(a), to_float(b), ty) }
     let truth = match op {
         Op.EqualTo => a == b,
         Op.NotEqual => a != b,
@@ -53,7 +53,7 @@ fn calculated_int(op: Op, a: u128, b: u128, ty: u32) -> Option[u128] {
         }
     }
     if !check_exprs.is_int(ty) { return None }
-    let is_signed = check_exprs.is_signed(ty)
+    let is_signed = check_types.is_signed(ty)
     let shift = b & (check_exprs.int_width(ty) - 1).to_u128()
     if (op == Op.Div || op == Op.Rem) && b == 0 { return None }
     // The smallest number by -1.
@@ -99,12 +99,12 @@ fn calculated_float(op: Op, a: f64, b: f64, ty: u32) -> Option[u128] {
 
 // A conversion that takes every value: it cuts off, rounds, or stops at the limits of an integer.
 pub fn cast(bits: u128, from: u32, to: u32) -> Option[u128] {
-    if check_exprs.is_float(from) {
+    if check_types.is_float(from) {
         let value = to_float(bits)
-        if check_exprs.is_float(to) { return Some(of_float(value, to)) }
+        if check_types.is_float(to) { return Some(of_float(value, to)) }
         if !check_exprs.is_int(to) { return None }
         let rest = 128u32 - check_exprs.int_width(to)
-        if !check_exprs.is_signed(to) {
+        if !check_types.is_signed(to) {
             let (whole, most) = (value.truncated_to_u128(), !0u128 >> rest.to_u128())
             return Some(if whole > most { most } else { whole })
         }
@@ -114,8 +114,8 @@ pub fn cast(bits: u128, from: u32, to: u32) -> Option[u128] {
     }
     if check_exprs.is_int(to) { return Some(wrapped(bits, to)) }
     if to == check_types.CHAR || to == check_types.BOOL { return Some(bits.wrapping_to_u32().to_u128()) }
-    if !check_exprs.is_float(to) { return None }
-    let is_signed = check_exprs.is_signed(from)
+    if !check_types.is_float(to) { return None }
+    let is_signed = check_types.is_signed(from)
     // Straight to `f32`: through `f64` it would be rounded twice.
     Some(of_float(if to == check_types.F64 {
         if is_signed { bits.wrapping_to_i128().to_f64() } else { bits.to_f64() }
@@ -127,18 +127,18 @@ pub fn cast(bits: u128, from: u32, to: u32) -> Option[u128] {
 // Whether `try_to_..` gives the value.
 pub fn fits(bits: u128, from: u32, to: u32) -> bool {
     if to == check_types.F64 { return true }
-    if check_exprs.is_float(from) {
+    if check_types.is_float(from) {
         let value = to_float(bits)
         if to == check_types.F32 { return !is_finite(value) || is_finite(value.to_f32().to_f64()) }
         if to == check_types.CHAR { return value >= 0.0 && value < 1114112.0 && !(value >= 55296.0 && value < 57344.0) }
-        let end = two_to(if check_exprs.is_signed(to) { check_exprs.int_width(to) - 1 } else { check_exprs.int_width(to) })
-        return value >= (if check_exprs.is_signed(to) { -end } else { 0.0 }) && value < end
+        let end = two_to(if check_types.is_signed(to) { check_exprs.int_width(to) - 1 } else { check_exprs.int_width(to) })
+        return value >= (if check_types.is_signed(to) { -end } else { 0.0 }) && value < end
     }
-    let is_negative = check_exprs.is_signed(from) && bits.wrapping_to_i128() < 0
+    let is_negative = check_types.is_signed(from) && bits.wrapping_to_i128() < 0
     if to == check_types.F32 { return is_negative || is_finite(bits.to_f32().to_f64()) }
     if to == check_types.CHAR { return bits < 0x11_0000 && !(bits >= 0xD800 && bits < 0xE000) }
     // An `i128` and a `u128` with the same bits are only the same number without the upper one.
-    if check_exprs.is_signed(from) != check_exprs.is_signed(to) && bits >> 127u128 != 0 { return false }
+    if check_types.is_signed(from) != check_types.is_signed(to) && bits >> 127u128 != 0 { return false }
     wrapped(bits, to) == bits
 }
 

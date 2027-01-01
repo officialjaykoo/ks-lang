@@ -3,15 +3,12 @@
 // declarations and the `@c` structs, `@c @union` unions, fieldless enums, and C function pointers
 // they reference, along with `///` doc comments, an include guard, and `extern "C"`.
 
-use base.ids.NO_ROW
 use base.ids.RowId
 use base.names
-use check.decl.decls.STD
 use check.ty.check_types
 use check.ty.check_types.Kind
 use code.whole.Whole
 use parse.files
-use parse.tree.NodeKind
 
 fn guard_name(header_path: Str) -> String {
     var start = 0usize

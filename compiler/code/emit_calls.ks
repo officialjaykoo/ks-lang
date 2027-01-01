@@ -10,7 +10,6 @@ use code.c_abi
 use code.c_abi.AbiPass
 use code.target.SystemKind
 use code.emit_llvm_text
-use code.emit_llvm_text.I64
 use code.emit_llvm_text.PTR
 use code.emit_llvm_text.Value
 use code.emit_llvm_text.ValueKind
@@ -20,7 +19,6 @@ use code.writer.Writer
 use mir.mir_types
 use mir.mir_types.Ins
 use mir.known
-use parse.tree.NodeKind
 use parse.tree.NONE
 
 // Of the functions of std that the compiler calls: see `Whole.own`.

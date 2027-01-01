@@ -543,7 +543,7 @@ impl Machine {
                 let (from, to) = (h.body(frame.body).node(node.a).ty, h.pool.list(h.pool.item(node.ty))[checked 0])
                 let fits = numbers.fits(bits, from, to)
                 self.memory.push(if fits { 0 } else { 1 })
-                self.memory.push(if !fits { 0 } else if to == check_types.CHAR && check_exprs.is_float(from) { numbers.to_float(bits).truncated_to_u128() } else {
+                self.memory.push(if !fits { 0 } else if to == check_types.CHAR && check_types.is_float(from) { numbers.to_float(bits).truncated_to_u128() } else {
                     match numbers.cast(bits, from, to) {
                         Some(made) => made,
                         None => return Err(Fail.Open),
@@ -868,7 +868,7 @@ impl Machine {
             }
         }
         if check_exprs.is_int(ty) { return Ok(h.pool.int(ty, self.memory[checked at])) }
-        if check_exprs.is_float(ty) { return Ok(h.pool.float(ty, self.memory[checked at].wrapping_to_u64())) }
+        if check_types.is_float(ty) { return Ok(h.pool.float(ty, self.memory[checked at].wrapping_to_u64())) }
         if ty == check_types.STR { return Ok(self.memory[checked at].wrapping_to_u32()) }
         var parts = List[u32].new()
         var from = at

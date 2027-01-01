@@ -183,7 +183,7 @@ impl Prover {
             if (is_used && self.mark(m, u, ins.b, IS_USED)) || (is_flag && self.mark(m, u, ins.b, IS_FLAG)) { is_new = true }
             return is_new
         }
-        if ins.op == Op.Neg { return (is_used && check_exprs.is_signed(ty) && self.mark(m, u, ins.b, IS_USED)) || is_new }
+        if ins.op == Op.Neg { return (is_used && check_types.is_signed(ty) && self.mark(m, u, ins.b, IS_USED)) || is_new }
         if ins.op == Op.Not { return (is_flag && self.mark(m, u, ins.b, IS_FLAG)) || is_new }
         // Other numbers count for an index through a cast.
         let from = prove_places.whole(m, u, ins.b)

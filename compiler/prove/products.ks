@@ -4,6 +4,7 @@
 // all the time may stand for each other in it: `Terms.roots` has them, and is empty if there are no products to follow.
 
 use check.body.check_exprs
+use check.ty.check_types
 use mir.mir_types.Lists
 use mir.mir_types.Op
 use mir.mir_types.Unit
@@ -182,7 +183,7 @@ impl Prover {
                 if from == NONE || !once[checked from.to_usize()] || self.local_term(from) == NONE || self.l.types[checked from.to_usize()] != ty { break }
                 at = from
             }
-            self.t.push_root(at, check_exprs.is_signed(ty))
+            self.t.push_root(at, check_types.is_signed(ty))
         }
         self.find_sums(p, m, u)
         if !is_given && !self.needs_products(m, u) { self.t.clear_roots() }

@@ -281,7 +281,7 @@ impl Checker {
                     return Err(self.fail(e))
                 }
                 let (value, bits) = (tree.join_u64(node.a, node.b).wrapping_to_i64(), check_exprs.int_width(ty))
-                let fits = if !check_exprs.is_signed(ty) {
+                let fits = if !check_types.is_signed(ty) {
                     value >= 0 && (bits >= 64 || value >> bits == 0)
                 } else {
                     bits >= 64 || (value >= -(1i64 << (bits - 1)) && value < 1i64 << (bits - 1))

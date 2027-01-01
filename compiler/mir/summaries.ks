@@ -470,7 +470,7 @@ impl Summaries {
 }
 
 fn is_number(ty: u32) -> bool {
-    check_exprs.is_int(ty) || check_exprs.is_float(ty) || ty == check_types.BOOL || ty == check_types.CHAR
+    check_exprs.is_int(ty) || check_types.is_float(ty) || ty == check_types.BOOL || ty == check_types.CHAR
 }
 
 impl Walk {

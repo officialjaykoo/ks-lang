@@ -70,13 +70,7 @@ pub fn is_int(ty: u32) -> bool {
     ty >= check_types.I8 && ty <= check_types.USIZE
 }
 
-pub fn is_signed(ty: u32) -> bool {
-    ty >= check_types.I8 && ty <= check_types.ISIZE
-}
 
-pub fn is_float(ty: u32) -> bool {
-    ty == check_types.F32 || ty == check_types.F64
-}
 
 pub fn is_number(ty: u32) -> bool {
     ty >= check_types.I8 && ty <= check_types.F64
@@ -286,7 +280,7 @@ impl Checker {
             if ty == NONE { return Err(self.wrong_name(Wrong.IntSuffix, node, lit.suffix)) }
         }
         let bits = int_width(ty)
-        let most = if is_signed(ty) { (1u128 << (bits - 1).to_u128()) - (if is_negated { 0u128 } else { 1u128 }) } else { !0u128 >> (128 - bits).to_u128() }
+        let most = if check_types.is_signed(ty) { (1u128 << (bits - 1).to_u128()) - (if is_negated { 0u128 } else { 1u128 }) } else { !0u128 >> (128 - bits).to_u128() }
         if lit.value > most {
             var e = BodyError.new(Wrong.TooLarge, node.first, node.last)
             e.ty = ty
@@ -350,7 +344,7 @@ impl Checker {
         let is_neg = node.kind == NodeKind.Neg
         let made = if is_neg && inner.kind == NodeKind.Int { self.int(f, inner, true, want)? } else { self.expr(&h, s, f, node.a, want)? }
         let ty = self.ty(made)
-        let is_plain = if is_neg { is_signed(ty) || is_float(ty) } else { ty == check_types.BOOL || is_int(ty) }
+        let is_plain = if is_neg { check_types.is_signed(ty) || check_types.is_float(ty) } else { ty == check_types.BOOL || is_int(ty) }
         if !is_plain { return if is_lanes(h.pool.item(ty).kind) { self.lane_unary(h, node, made) } else { self.unary_call(&h, s, id, node, made) } }
         Ok(self.add(if is_neg { Op.Neg } else { Op.Not }, made, 0, ty, node))
     }
@@ -389,8 +383,8 @@ impl Checker {
         let node = self.node(f, id)
         match node.kind {
             NodeKind.Int => is_int(ty) && self.int_lit(f, node.last).suffix == names.NO_NAME,
-            NodeKind.Float => is_float(ty) && self.float_lit(f, node.last).suffix == names.NO_NAME,
-            NodeKind.Neg => (is_signed(ty) || is_float(ty)) && self.fits_numbers(f, node.a, ty),
+            NodeKind.Float => check_types.is_float(ty) && self.float_lit(f, node.last).suffix == names.NO_NAME,
+            NodeKind.Neg => (check_types.is_signed(ty) || check_types.is_float(ty)) && self.fits_numbers(f, node.a, ty),
             NodeKind.Not => is_int(ty) && self.fits_numbers(f, node.a, ty),
             // A comparison has another type than its numbers.
             _ => operator(node.kind) < 10 && self.fits_numbers(f, node.a, ty) && self.fits_numbers(f, node.b, ty),

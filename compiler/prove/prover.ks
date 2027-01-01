@@ -259,7 +259,7 @@ impl Prover {
         if !self.l.has(local, locals.IS_USED) || self.l.has(local, locals.IS_SHARED) { return NONE }
         let ty = self.l.types[checked local.to_usize()]
         if !locals.has_range(ty) { return NONE }
-        self.t.term(if check_exprs.is_signed(ty) { terms.SIGNED } else { terms.VALUE }, local, 0)
+        self.t.term(if check_types.is_signed(ty) { terms.SIGNED } else { terms.VALUE }, local, 0)
     }
 
     // That of a length, if nothing can change it unseen.

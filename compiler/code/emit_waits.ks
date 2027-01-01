@@ -13,7 +13,6 @@ use code.emit_calls
 use code.emit_links
 use code.emit_llvm_text
 use code.emit_llvm_text.I1
-use code.emit_llvm_text.I32
 use code.emit_llvm_text.I64
 use code.emit_llvm_text.PTR
 use code.emit_llvm_text.Value

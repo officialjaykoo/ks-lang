@@ -17,7 +17,6 @@ use check.decl.heads
 use check.decl.heads.Heads
 use check.decl.heads.Place
 use check.decl.heads.Sources
-use check.decl.heads.State
 use check.body.instances
 use check.ty.check_types
 use check.ty.check_types.Kind

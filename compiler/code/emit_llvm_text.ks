@@ -17,8 +17,6 @@ use code.target.Platform
 use code.threads.Later
 use code.whole.Whole
 use mir.known
-use parse.tree.NodeKind
-use parse.tree.NONE
 
 // The types that need no definition.
 comptime let WORDS: Array[Str, 13] = ["void", "i1", "i8", "i16", "i32", "i64", "i128", "float", "double", "ptr", "{ ptr, i64 }", "{ ptr, ptr, ptr }", "metadata"]

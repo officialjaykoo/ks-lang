@@ -254,9 +254,9 @@ impl Checker {
             Op.Mul => self.int_value(h, f, node.a)? * self.int_value(h, f, node.b)?,
             _ => return None,
         }
-        let end = 1i128 << (if check_exprs.is_signed(node.ty) { bits - 1 } else { bits }).to_i128()
+        let end = 1i128 << (if check_types.is_signed(node.ty) { bits - 1 } else { bits }).to_i128()
         // `128` in `-128i8`.
-        let fits = if check_exprs.is_signed(node.ty) { value >= -end && value <= end } else { value >= 0 && value < end }
+        let fits = if check_types.is_signed(node.ty) { value >= -end && value <= end } else { value >= 0 && value < end }
         if fits { Some(value) } else { None }
     }
 

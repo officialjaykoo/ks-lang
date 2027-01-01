@@ -12,7 +12,6 @@ use code.target
 use code.emit_llvm_text
 use code.emit_llvm_text.DOUBLE
 use code.emit_llvm_text.I1
-use code.emit_llvm_text.I16
 use code.emit_llvm_text.I32
 use code.emit_llvm_text.I64
 use code.emit_llvm_text.I8
@@ -54,7 +53,7 @@ impl Writer {
             }
             Op.Neg => {
                 let value = self.value(w, ins.b)
-                if !writer.is_float(w.item(ty).a) { return self.two("sub", word, emit_llvm_text.ZERO, value) }
+                if !check_types.is_float(w.item(ty).a) { return self.two("sub", word, emit_llvm_text.ZERO, value) }
                 let made = self.register()
                 self.body.write_format(f"  {made} = fneg {writer.fast(self.is_relaxed)}{word} {value}\n")
                 made
@@ -142,9 +141,9 @@ impl Writer {
         let value = self.value(w, ins.b)
         let (a, b) = (self.text.word(w, its), self.text.word(w, ty))
         if a == b { return value }
-        if writer.is_float(from) && !writer.is_float(to) && ins.op != Op.Cast {
+        if check_types.is_float(from) && !check_types.is_float(to) && ins.op != Op.Cast {
             let count = layouts.length_of(w.p, w.item(ty).b)
-            let name = if writer.is_signed(to) { "fptosi" } else { "fptoui" }
+            let name = if check_types.is_signed(to) { "fptosi" } else { "fptoui" }
             let function = f"@llvm.{name}.sat.v{count}i{w.layouts.size(to) * 8}.v{count}{short(from)}".to_string()
             return self.call_lanes(function.as_str(), b, a, [value][..])
         }
@@ -186,8 +185,8 @@ impl Writer {
             b = self.two("and", word, b, emit_llvm_text.each(lane, emit_llvm_text.count(bits - 1)))
         }
         let name = emit_values.instruction(ins.op, one)
-        if (ins.op == Op.Div || ins.op == Op.Rem) && !writer.is_float(one) { return self.divide_lanes(w, ins, its, a, b) }
-        if writer.is_float(one) && self.is_relaxed && !name.starts_with("fcmp") {
+        if (ins.op == Op.Div || ins.op == Op.Rem) && !check_types.is_float(one) { return self.divide_lanes(w, ins, its, a, b) }
+        if check_types.is_float(one) && self.is_relaxed && !name.starts_with("fcmp") {
             let made = self.register()
             self.body.write_format(f"  {made} = {name} reassoc contract {word} {a}, {b}\n")
             return made
@@ -212,7 +211,7 @@ impl Writer {
             let is_right = self.two("xor", I1, any, emit_llvm_text.int(1))
             self.check_plain(w, is_right, "division by zero")
         }
-        if !writer.is_signed(w.item(ty).a) { return self.two(name, word, a, b) }
+        if !check_types.is_signed(w.item(ty).a) { return self.two(name, word, a, b) }
         // By -1 the CPU would stop at the lowest number.
         let bits = self.text.vector_of(I1, count)
         let is_special = self.two("icmp eq", word, b, self.each(w, ty, -1))
@@ -277,9 +276,9 @@ impl Writer {
             return if lanes == 64 { made } else { self.convert("zext", all, made, I64) }
         }
         let one = w.item(its).a
-        let is_float = writer.is_float(one)
+        let is_float = check_types.is_float(one)
         let suffix = if is_float { f"v{lanes}{short(one)}".to_string() } else { f"v{lanes}i{w.layouts.size(one) * 8}".to_string() }
-        let sign = if writer.is_signed(one) { "s" } else { "u" }
+        let sign = if check_types.is_signed(one) { "s" } else { "u" }
         if name == "min_fast" || name == "max_fast" { return self.pick_fast(name == "min_fast", word, a, args[checked 1]) }
         if name == "min" || name == "max" {
             if is_float { return self.pick(name == "min", word, suffix.as_str(), a, args[checked 1]) }

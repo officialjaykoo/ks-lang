@@ -88,7 +88,7 @@ fn push_value_names(h: Heads, s: Sources, e: BodyError, all: Names, inout hint: 
 // The number of the report_common.literal at a token.
 // The integer without a type that stands where a float is needed, with a `-` or without.
 fn int_for_float(file: File, part: tree.Part, id: u32, ty: u32) -> Option[tree.Node] {
-    if id == NONE || !check_exprs.is_float(ty) { return None }
+    if id == NONE || !check_types.is_float(ty) { return None }
     let node = file.tree.node(part, id)
     match node.kind {
         NodeKind.Int => if files.int_at(file, part, node.last).suffix == names.NO_NAME { Some(node) } else { None },

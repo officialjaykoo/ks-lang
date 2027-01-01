@@ -317,7 +317,7 @@ impl Checker {
     }
 
     fn check_float(inout self, ty: u32, format: Format, at: tree.Node) -> Result[(), Fail] {
-        if check_exprs.is_float(ty) { return Ok(()) }
+        if check_types.is_float(ty) { return Ok(()) }
         // The text says it as it is written.
         if format.precision > 0xFFFF_FFFFu64 { return Err(Fail.Open) }
         var e = BodyError.new(Wrong.NotFloat, at.first, at.last)
@@ -341,7 +341,7 @@ impl Checker {
     // The bits of an integer as the unsigned type of its width.
     fn unsigned(inout self, value: u32) -> u32 {
         let node = self.body.node(value)
-        if !check_exprs.is_signed(node.ty) { return value }
+        if !check_types.is_signed(node.ty) { return value }
         let to = match check_exprs.int_width(node.ty) {
             8 => check_types.U8,
             16 => check_types.U16,

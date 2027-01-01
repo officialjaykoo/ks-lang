@@ -27,16 +27,16 @@ comptime let TRYING: u32 = 3
 // The bits that hold a value: a `char` is at most 0x10FFFF.
 fn value_bits(ty: u32) -> u32 {
     if ty == check_types.CHAR { return 21 }
-    check_exprs.int_width(ty) - (if check_exprs.is_signed(ty) { 1 } else { 0 })
+    check_exprs.int_width(ty) - (if check_types.is_signed(ty) { 1 } else { 0 })
 }
 
 // The prefix to write instead of `to_` if some value of `from` has no equal in `to`, or `NORMAL`. A conversion to a float rounds to
 // nearest and is always allowed.
 fn needed(from: u32, to: u32) -> u32 {
-    if from == to || check_exprs.is_float(to) { return NORMAL }
+    if from == to || check_types.is_float(to) { return NORMAL }
     if to == check_types.CHAR { return if from == check_types.U8 { NORMAL } else { TRYING } }
-    if check_exprs.is_float(from) { return TRUNCATED }
-    if value_bits(from) <= value_bits(to) && (check_exprs.is_signed(to) || !check_exprs.is_signed(from)) { NORMAL } else { WRAPPING }
+    if check_types.is_float(from) { return TRUNCATED }
+    if value_bits(from) <= value_bits(to) && (check_types.is_signed(to) || !check_types.is_signed(from)) { NORMAL } else { WRAPPING }
 }
 
 impl Checker {

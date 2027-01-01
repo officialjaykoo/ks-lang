@@ -34,7 +34,7 @@ impl Heads {
             Kind.SmallInt => buf.write_format(f"{item.b}"),
             Kind.BigInt => {
                 let bits = self.pool.int_bits(item)
-                if check_exprs.is_signed(item.a) && bits.wrapping_to_i128() < 0 { buf.write_format(f"n{0u128 - bits}") } else { buf.write_format(f"{bits}") }
+                if check_types.is_signed(item.a) && bits.wrapping_to_i128() < 0 { buf.write_format(f"n{0u128 - bits}") } else { buf.write_format(f"{bits}") }
             }
             Kind.Ptr => {
                 buf.push('*')

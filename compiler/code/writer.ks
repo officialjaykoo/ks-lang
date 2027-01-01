@@ -18,7 +18,6 @@ use code.emit_llvm_text.Text
 use code.emit_llvm_text.Value
 use code.emit_llvm_text.ValueKind
 use code.emit_llvm_text.Word
-use code.emit_llvm_text.I1
 use code.emit_llvm_text.I32
 use code.emit_llvm_text.I64
 use code.emit_llvm_text.I8
@@ -250,9 +249,9 @@ impl Writer {
     pub fn wide(inout self, w: Whole, ty: u32, value: Value) -> Value {
         let size = w.layouts.size(ty)
         if size == 8 { return value }
-        if value.kind == ValueKind.Int { return if is_signed(ty) { value } else { emit_llvm_text.from_bits(value.low.to_u128() & ((1u128 << (size * 8).to_u128()) - 1), 64) } }
+        if value.kind == ValueKind.Int { return if check_types.is_signed(ty) { value } else { emit_llvm_text.from_bits(value.low.to_u128() & ((1u128 << (size * 8).to_u128()) - 1), 64) } }
         let word = self.text.word(w, ty)
-        self.convert(if is_signed(ty) { "sext" } else { "zext" }, word, value, I64)
+        self.convert(if check_types.is_signed(ty) { "sext" } else { "zext" }, word, value, I64)
     }
 
     // Copies.
@@ -582,13 +581,7 @@ pub fn element_of(w: Whole, ty: u32) -> u32 {
     if of.kind == Kind.Declared { w.p.checked_program.heads.pool.list(of)[checked 0] } else { of.a }
 }
 
-pub fn is_signed(ty: u32) -> bool {
-    ty >= check_types.I8 && ty <= check_types.ISIZE
-}
 
-pub fn is_float(ty: u32) -> bool {
-    ty == check_types.F32 || ty == check_types.F64
-}
 
 fn has_large_array(w: Whole, ty: u32) -> bool {
     let of = w.item(ty)

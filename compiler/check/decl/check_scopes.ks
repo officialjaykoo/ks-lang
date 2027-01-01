@@ -15,7 +15,6 @@ use check.decl.heads.is_known
 use check.decl.heads.is_type
 use check.decl.heads.Place
 use check.decl.heads.Sources
-use check.decl.heads.State
 use check.ty.check_types
 use parse.tree.NodeKind
 use parse.tree.NONE

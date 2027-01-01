@@ -157,7 +157,7 @@ impl Writer {
         let end = self.value(w, self.number(w, ins.c + 3))
         // The scheduler does not know if they have a sign: for it, only two equal ones are an empty range.
         let ty = w.param(kernel, 0).0
-        let runs = self.two(if writer.is_signed(ty) { "icmp slt" } else { "icmp ult" }, I64, start, end)
+        let runs = self.two(if check_types.is_signed(ty) { "icmp slt" } else { "icmp ult" }, I64, start, end)
         let last = self.choose_value(runs, I64, end, start)
         let grain = if self.number(w, ins.c + 4) == NONE { emit_llvm_text.int(1) } else { self.value(w, self.number(w, ins.c + 4)) }
         let count = self.number(w, ins.c + 6)

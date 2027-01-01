@@ -422,7 +422,7 @@ impl Lowering {
 
     fn lane_two(inout self, p: Program, v: Lanes, op: hir.Op, left: u32, right: u32, ty: u32, result: u32, node: u32) -> u32 {
         var by = right
-        if v.mask != NONE && (op == hir.Op.Div || op == hir.Op.Rem) && !check_exprs.is_float(ty) {
+        if v.mask != NONE && (op == hir.Op.Div || op == hir.Op.Rem) && !check_types.is_float(ty) {
             // A lane that is out must not divide by 0.
             let one = self.splat(p, v, self.number(p, 1, ty), ty, node)
             by = self.pick(p, v.mask, by, one, node)
@@ -574,7 +574,7 @@ impl Lowering {
 
     // A place with 0 in each lane.
     fn no_lanes(inout self, p: Program, v: Lanes, ty: u32, node: u32) -> u32 {
-        let zero = self.constant(p, if ty == check_types.BOOL { ConstKind.Bool } else if check_exprs.is_float(ty) { ConstKind.Float } else { ConstKind.Int }, ty, 0, 0)
+        let zero = self.constant(p, if ty == check_types.BOOL { ConstKind.Bool } else if check_types.is_float(ty) { ConstKind.Float } else { ConstKind.Int }, ty, 0, 0)
         let value = self.splat(p, v, zero, ty, node)
         let to = self.temp(p, v.of(p, ty))
         self.set(to, value, node)
@@ -597,7 +597,7 @@ fn is_literal(op: hir.Op) -> bool {
 
 // A division of integers.
 fn can_stop(b: Body, node: Node) -> bool {
-    (node.op == hir.Op.Div || node.op == hir.Op.Rem || node.op == hir.Op.DivAssign || node.op == hir.Op.RemAssign) && !check_exprs.is_float(b.node(node.a).ty)
+    (node.op == hir.Op.Div || node.op == hir.Op.Rem || node.op == hir.Op.DivAssign || node.op == hir.Op.RemAssign) && !check_types.is_float(b.node(node.a).ty)
 }
 
 fn has_index(b: Body, id: u32) -> bool {

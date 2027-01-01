@@ -461,7 +461,7 @@ impl Prover {
         let read = self.locals_in(m, u, ins)
         for i in 0..u.locals.count { if self.l.has(i, IS_UNNAMED) && self.l.has(i, IS_REPEATED) && !read.contains(i) { self.now.forget(&self.t, &self.why, Change(how: How.Whole, local: i, way: 0)) } }
         let first = u.locals.count
-        if self.t.has_products() { for i in 0..of.locals.count { self.t.push_root(first + i, check_exprs.is_signed(m.ty(of, m.local(of, i).ty))) } }
+        if self.t.has_products() { for i in 0..of.locals.count { self.t.push_root(first + i, check_types.is_signed(m.ty(of, m.local(of, i).ty))) } }
         if ins.op == Op.ParFor { self.enter_kernel(p, m, u, of, block, ins) } else { self.enter_closure(p, m, u, block, ins) }
         // A product may come back with the root of a local that is gone.
         for _ in 0..3 {
@@ -541,7 +541,7 @@ impl Prover {
     fn inner_number(inout self, m: Lists, u: Unit, of: Unit, local: u32) -> u32 {
         let ty = m.ty(of, m.local(of, local).ty)
         if !locals.has_range(ty) { return NONE }
-        self.t.term(if check_exprs.is_signed(ty) { terms.SIGNED } else { terms.VALUE }, u.locals.count + local, 0)
+        self.t.term(if check_types.is_signed(ty) { terms.SIGNED } else { terms.VALUE }, u.locals.count + local, 0)
     }
 
     fn enter_kernel(inout self, p: Program, m: Lists, u: Unit, of: Unit, block: u32, ins: Ins) {

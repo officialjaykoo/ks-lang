@@ -378,7 +378,7 @@ impl Words {
         if mir_types.kind_of(operand) == mir_types.INOUT && depth == 0 { return self.local(p, s, all, m, u, mir_types.number_of(operand), depth) }
         if mir_types.kind_of(operand) != mir_types.CONST { return self.place(p, s, all, m, u, mir_types.number_of(operand), depth) }
         match number_in(p, m, u, operand) {
-            Some(value) => if check_exprs.is_signed(type_in(m, u, operand)) { f"{value}".to_string() } else { f"{value.wrapping_to_u128()}".to_string() },
+            Some(value) => if check_types.is_signed(type_in(m, u, operand)) { f"{value}".to_string() } else { f"{value.wrapping_to_u128()}".to_string() },
             None => NO_NAME.to_string(),
         }
     }
@@ -636,7 +636,7 @@ impl Words {
                 if a <= 0 && b <= 0 { return String.new() }
                 let (name, n) = if b > 0 { (left, b) } else { (right, a) }
                 if name.contains(NO_NAME) { return String.new() }
-                if check_exprs.is_signed(type_in(m, u, by)) { return f"`{name} + {n}` is 0 if `{name}` is -{n}: `{name} >= 0` and an upper bound of `{name}` prove that it is not".to_string() }
+                if check_types.is_signed(type_in(m, u, by)) { return f"`{name} + {n}` is 0 if `{name}` is -{n}: `{name} >= 0` and an upper bound of `{name}` prove that it is not".to_string() }
                 f"`{name} + {n}` can wrap around to 0, if `{name}` is that large: an upper bound of `{name}`, like `assert({name} < 1000)`, proves that it does not".to_string()
             }
             None => String.new(),

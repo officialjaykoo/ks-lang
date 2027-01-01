@@ -40,8 +40,6 @@ use mir.alias
 use mir.mir_types
 use mir.mir_types.Ins
 use mir.mir_types.Op
-use mir.mir_types.Place
-use mir.mir_types.Step
 use mir.known
 use parse.tree.NONE
 

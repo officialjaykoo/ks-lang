@@ -65,7 +65,7 @@ fn bits_of(value: f64) -> u128 {
 // Numbers that are often special.
 fn usual(ty: u32, bits: u32, is_finite: bool) -> List[u128] {
     var made = List[u128].new()
-    if writer.is_float(ty) {
+    if check_types.is_float(ty) {
         made.push(bits_of(0.0))
         made.push(bits_of(-0.0))
         made.push(bits_of(1.0))
@@ -82,7 +82,7 @@ fn usual(ty: u32, bits: u32, is_finite: bool) -> List[u128] {
     made.push(0)
     made.push(1)
     made.push(all)
-    if writer.is_signed(ty) {
+    if check_types.is_signed(ty) {
         made.push(all / 2 + 1)
         made.push(all / 2)
     }
@@ -117,7 +117,7 @@ fn inputs_for(ty: u32, bits: u32, is_list: bool) -> List[Input] {
         before = count
         made.push(list_of(finite, count))
     }
-    if writer.is_float(ty) {
+    if check_types.is_float(ty) {
         let all = usual(ty, bits, false)
         for count in [1usize, lanes, lanes + 1][..] { made.push(list_of(all, count)) }
     }
@@ -125,8 +125,8 @@ fn inputs_for(ty: u32, bits: u32, is_list: bool) -> List[Input] {
 }
 
 fn show_number(ty: u32, bits: u32, number: u128, inout to: String) {
-    if !writer.is_float(ty) {
-        if !writer.is_signed(ty) { return to.write_format(f"{number}") }
+    if !check_types.is_float(ty) {
+        if !check_types.is_signed(ty) { return to.write_format(f"{number}") }
         let free = 128i128 - bits.to_i128()
         return to.write_format(f"{number.wrapping_to_i128() << free >> free}")
     }
@@ -223,7 +223,7 @@ impl Check {
                 var numbers = List[u128].with_capacity(count)
                 for k in i..i + count {
                     let item = w.item(of.cases[checked k])
-                    numbers.push(if writer.is_float(ty) { w.p.checked_program.heads.pool.float_bits(item).to_u128() } else { w.p.checked_program.heads.pool.int_bits(item) })
+                    numbers.push(if check_types.is_float(ty) { w.p.checked_program.heads.pool.float_bits(item).to_u128() } else { w.p.checked_program.heads.pool.int_bits(item) })
                 }
                 i += count
                 case.push(Input(is_list: is_list, numbers: numbers))
@@ -507,7 +507,7 @@ impl Writer {
         let (ty, is_list) = numbers_of(w, result)
         let word = self.text.word(w, ty)
         let bits = w.layouts.size(ty) * 8
-        let is_float = writer.is_float(ty)
+        let is_float = check_types.is_float(ty)
         var same = "  %same = icmp eq %E %a, %b\n".to_string()
         if is_float {
             same = "  %a.nan = fcmp uno %E %a, %a\n  %b.nan = fcmp uno %E %b, %b\n  %both = and i1 %a.nan, %b.nan\n".to_string()
@@ -520,10 +520,10 @@ impl Writer {
             }
             same.push_str("  %same = or i1 %both, %is.fine\n")
         }
-        let (kind, given) = if is_float { ("float", "double") } else if writer.is_signed(ty) { ("signed", "i64") } else { ("unsigned", "i64") }
+        let (kind, given) = if is_float { ("float", "double") } else if check_types.is_signed(ty) { ("signed", "i64") } else { ("unsigned", "i64") }
         // A number with 128 bits is cut.
         let shown = if is_float { if bits == 32 { "  %shown = fpext float %a to double\n".to_string() } else { "  %shown = fadd double %a, -0.0\n".to_string() } } else if bits == 64 { "  %shown = add i64 %a, 0\n".to_string() } else {
-            let how = if bits > 64 { "trunc" } else if writer.is_signed(ty) { "sext" } else { "zext" }
+            let how = if bits > 64 { "trunc" } else if check_types.is_signed(ty) { "sext" } else { "zext" }
             f"  %shown = {how} i{bits} %a to i64\n".to_string()
         }
         // Where the numbers are, and how many.
@@ -606,5 +606,5 @@ impl Writer {
 }
 
 fn number_in(ty: u32, bits: u32, number: u128) -> Value {
-    if writer.is_float(ty) { a_float(ty, number.wrapping_to_u64()) } else { emit_llvm_text.from_bits(number, bits) }
+    if check_types.is_float(ty) { a_float(ty, number.wrapping_to_u64()) } else { emit_llvm_text.from_bits(number, bits) }
 }

@@ -5,7 +5,6 @@ use base.ids.RowId
 use base.names
 use base.names.Names
 use check.decl.attributes
-use check.decl.decls.STD
 use check.decl.head_errors.ErrorKind
 use check.decl.head_errors.HeadError
 use check.decl.heads.Fail

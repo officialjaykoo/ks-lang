@@ -30,7 +30,7 @@ impl Writer {
         let (a, b) = (self.text.word(w, from), self.text.word(w, to))
         if a == b { return value }
         let name = instruction(w, from, to)
-        if is_any && writer.is_float(from) && !writer.is_float(to) {
+        if is_any && check_types.is_float(from) && !check_types.is_float(to) {
             let function = f"@llvm.{name}.sat.{b}.{short(a)}".to_string()
             self.text.declare(f"declare {b} {function}({a})".to_string().as_str())
             return self.call(b, function.as_str(), f"{a} {value}".to_string().as_str())
@@ -63,7 +63,7 @@ impl Writer {
     fn fits(inout self, w: Whole, from: u32, to: u32, value: Value) -> Value {
         if from == to { return emit_llvm_text.flag(true) }
         let word = self.text.word(w, from)
-        if writer.is_float(to) {
+        if check_types.is_float(to) {
             if to == check_types.F64 && from != check_types.U128 { return emit_llvm_text.flag(true) }
             if from == check_types.U128 {
                 if to == check_types.F64 { return emit_llvm_text.flag(true) }
@@ -80,10 +80,10 @@ impl Writer {
             let is_infinite = self.two("or", I1, is_up, is_down)
             return self.two("or", I1, is_inside, is_infinite)
         }
-        if writer.is_float(from) {
+        if check_types.is_float(from) {
             let wide = if from == check_types.F64 { value } else { self.convert("fpext", FLOAT, value, DOUBLE) }
             let bits = w.layouts.size(to) * 8
-            let (low, high) = if to == check_types.CHAR { (0.0, 1114112.0) } else if writer.is_signed(to) { (-power(bits - 1), power(bits - 1)) } else { (0.0, power(bits)) }
+            let (low, high) = if to == check_types.CHAR { (0.0, 1114112.0) } else if check_types.is_signed(to) { (-power(bits - 1), power(bits - 1)) } else { (0.0, power(bits)) }
             let is_from = self.two("fcmp oge", DOUBLE, wide, float(low))
             let is_to = self.two("fcmp olt", DOUBLE, wide, float(high))
             let is_inside = self.two("and", I1, is_from, is_to)
@@ -93,18 +93,18 @@ impl Writer {
             let is_apart = self.two("or", I1, is_below, is_above)
             return self.two("and", I1, is_inside, is_apart)
         }
-        let is_signed = writer.is_signed(from)
+        let is_signed = check_types.is_signed(from)
         let wide = if word == I128 { value } else { self.convert(if is_signed { "sext" } else { "zext" }, word, value, I128) }
         if to == check_types.U128 { return if is_signed { self.two("icmp sge", I128, wide, emit_llvm_text.int(0)) } else { emit_llvm_text.flag(true) } }
         let bits = w.layouts.size(to) * 8
         // The largest number of 128 bits has all bits but the first.
         let largest = 0xFFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFFu128
-        let high = if to == check_types.CHAR { 0x10_FFFFu128 } else if to == check_types.BOOL { 1u128 } else { largest >> (if writer.is_signed(to) { 129 - bits } else { 128 - bits }).to_u128() }
+        let high = if to == check_types.CHAR { 0x10_FFFFu128 } else if to == check_types.BOOL { 1u128 } else { largest >> (if check_types.is_signed(to) { 129 - bits } else { 128 - bits }).to_u128() }
         if from == check_types.U128 {
             let is_inside = self.two("icmp ule", I128, wide, emit_llvm_text.from_bits(high, 128))
             return if to == check_types.CHAR { self.no_surrogate(wide, is_inside) } else { is_inside }
         }
-        let low = if writer.is_signed(to) { emit_llvm_text.from_bits(largest << (bits - 1).to_u128(), 128) } else { emit_llvm_text.int(0) }
+        let low = if check_types.is_signed(to) { emit_llvm_text.from_bits(largest << (bits - 1).to_u128(), 128) } else { emit_llvm_text.int(0) }
         let is_from = self.two("icmp sge", I128, wide, low)
         let is_to = self.two("icmp sle", I128, wide, emit_llvm_text.from_bits(high, 128))
         let is_inside = self.two("and", I1, is_from, is_to)
@@ -120,11 +120,11 @@ impl Writer {
 
 // The instruction of LLVM from one type to another one. The words of the types are not the same.
 pub fn instruction(w: Whole, from: u32, to: u32) -> Str {
-    if writer.is_float(from) && writer.is_float(to) { return if to == check_types.F64 { "fpext" } else { "fptrunc" } }
-    if writer.is_float(to) { return if writer.is_signed(from) { "sitofp" } else { "uitofp" } }
-    if writer.is_float(from) { return if writer.is_signed(to) { "fptosi" } else { "fptoui" } }
+    if check_types.is_float(from) && check_types.is_float(to) { return if to == check_types.F64 { "fpext" } else { "fptrunc" } }
+    if check_types.is_float(to) { return if check_types.is_signed(from) { "sitofp" } else { "uitofp" } }
+    if check_types.is_float(from) { return if check_types.is_signed(to) { "fptosi" } else { "fptoui" } }
     if to == check_types.BOOL || (from != check_types.BOOL && w.layouts.size(from) > w.layouts.size(to)) { return "trunc" }
-    if writer.is_signed(from) { "sext" } else { "zext" }
+    if check_types.is_signed(from) { "sext" } else { "zext" }
 }
 
 fn short(word: Word) -> Str {

@@ -127,7 +127,7 @@ pub fn has_range(ty: u32) -> bool {
 // The smallest and the largest number of a type that has a range.
 pub fn range(ty: u32) -> (i128, i128) {
     let bits = check_exprs.int_width(ty).to_i128()
-    if check_exprs.is_signed(ty) { (-(1i128 << (bits - 1)), (1i128 << (bits - 1)) - 1) } else { (0, (1i128 << bits) - 1) }
+    if check_types.is_signed(ty) { (-(1i128 << (bits - 1)), (1i128 << (bits - 1)) - 1) } else { (0, (1i128 << bits) - 1) }
 }
 
 // Whether it is a list or a view. Not an array.

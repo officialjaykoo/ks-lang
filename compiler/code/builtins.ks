@@ -27,7 +27,6 @@ use code.writer.Writer
 use mir.mir_types
 use mir.mir_types.Ins
 use mir.known
-use parse.tree.NodeKind
 use parse.tree.NONE
 
 // Memory of at least so many bytes starts at a cache line.
@@ -536,7 +535,7 @@ impl Writer {
         let word = self.text.word(w, ty)
         let bits = w.layouts.size(ty) * 8
         let top = emit_llvm_text.from_bits(1u128 << (bits - 1).to_u128(), bits)
-        if writer.is_float(ty) {
+        if check_types.is_float(ty) {
             let whole = emit_llvm_text.int_word(bits / 8)
             let number = self.convert("bitcast", word, value, whole)
             let sign = self.two("ashr", whole, number, emit_llvm_text.count(bits - 1))
@@ -544,7 +543,7 @@ impl Writer {
             let made = self.two("xor", whole, number, flip)
             return if bits == 64 { made } else { self.convert("zext", whole, made, I64) }
         }
-        let made = if writer.is_signed(ty) { self.two("xor", word, value, top) } else { value }
+        let made = if check_types.is_signed(ty) { self.two("xor", word, value, top) } else { value }
         if bits == 64 { made } else { self.convert("zext", word, made, I64) }
     }
 }

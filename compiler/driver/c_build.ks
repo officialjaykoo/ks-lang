@@ -11,7 +11,6 @@ use check.ty.check_types.Kind
 use code.llvm
 use code.target.SystemKind
 use code.whole.Whole
-use driver.manifest.CPackage
 use driver.options.Options
 use driver.system.System
 use parse.tree.NodeKind

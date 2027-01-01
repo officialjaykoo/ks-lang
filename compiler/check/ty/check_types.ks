@@ -479,3 +479,11 @@ fn upper(h: u64) -> u32 {
 fn hash_of(kind: Kind, a: u32, b: u32) -> u32 {
     upper(first_hash(kind, a, b))
 }
+
+pub fn is_signed(ty: u32) -> bool {
+    ty >= I8 && ty <= ISIZE
+}
+
+pub fn is_float(ty: u32) -> bool {
+    ty == F32 || ty == F64
+}

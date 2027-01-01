@@ -10,7 +10,6 @@ use code.whole.Whole
 use code.writer
 use code.writer.Writer
 use mir.alias
-use mir.mir_types.Path
 use mir.mir_types.Step
 use mir.mir_types
 use mir.known

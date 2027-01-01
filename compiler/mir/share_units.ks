@@ -281,7 +281,7 @@ fn is_seen(kind: Kind) -> bool {
 fn kind_of(ty: u32) -> u32 {
     if ty == check_types.UNIT || ty == check_types.NEVER || ty == check_types.BOOL { return ty }
     if ty == check_types.CHAR || check_exprs.is_int(ty) { return check_types.USIZE }
-    if check_exprs.is_float(ty) { check_types.F64 } else { NONE }
+    if check_types.is_float(ty) { check_types.F64 } else { NONE }
 }
 
 // Whether a call of two functions is the same but for the function.

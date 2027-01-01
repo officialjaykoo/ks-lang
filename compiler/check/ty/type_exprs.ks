@@ -6,7 +6,6 @@ use base.names
 use check.decl.c_calls
 use check.ty.abilities.is_view
 use check.decl.attributes.argument
-use check.ty.bounds
 use check.decl.decls
 use check.decl.decls.STD
 use check.decl.head_errors.ErrorKind

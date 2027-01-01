@@ -16,7 +16,6 @@ use mir.mir_types.Lists
 use mir.mir_types.Op
 use mir.mir_types.Step
 use mir.mir_types.Unit
-use parse.files.File
 use parse.tree.NodeKind
 use parse.tree.NONE
 

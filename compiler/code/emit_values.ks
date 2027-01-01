@@ -3,7 +3,6 @@
 use base.ids.RowId
 use base.names
 use check.ty.check_types
-use check.ty.check_types.Item
 use check.ty.check_types.Kind
 use code.c_abi
 use code.emit_casts
@@ -253,8 +252,8 @@ impl Writer {
             Op.Neg => {
                 let value = self.value(w, ins.b)
                 let word = self.text.word(w, ty)
-                if !writer.is_float(ty) && self.stops_overflow && ins.flags & mir_types.WRAPS == 0 { return self.checked_operator(w, Op.Sub, word, ty, emit_llvm_text.int(0), value) }
-                if !writer.is_float(ty) { return self.two("sub", word, emit_llvm_text.int(0), value) }
+                if !check_types.is_float(ty) && self.stops_overflow && ins.flags & mir_types.WRAPS == 0 { return self.checked_operator(w, Op.Sub, word, ty, emit_llvm_text.int(0), value) }
+                if !check_types.is_float(ty) { return self.two("sub", word, emit_llvm_text.int(0), value) }
                 let made = self.register()
                 self.body.write_format(f"  {made} = fneg {writer.fast(self.is_relaxed)}{word} {value}\n")
                 made
@@ -291,7 +290,7 @@ impl Writer {
                 let (start, end) = (self.value(w, ins.b), self.value(w, self.number(w, ins.c)))
                 let its = self.type_of(w, ins.b)
                 let word = self.text.word(w, its)
-                let runs = self.two(if writer.is_signed(its) { "icmp slt" } else { "icmp ult" }, word, start, end)
+                let runs = self.two(if check_types.is_signed(its) { "icmp slt" } else { "icmp ult" }, word, start, end)
                 let len = self.two("sub", word, end, start)
                 let all = self.choose_value(runs, word, len, emit_llvm_text.int(0))
                 let whole = self.two("and", word, all, emit_llvm_text.int(-self.number(w, ins.c + 1).to_i64()))
@@ -311,8 +310,8 @@ impl Writer {
 
     fn operator(inout self, w: Whole, ins: Ins, ty: u32, a: Value, b: Value, right: u32) -> Value {
         let word = self.text.word(w, ty)
-        let is_float = writer.is_float(ty)
-        let is_signed = writer.is_signed(ty)
+        let is_float = check_types.is_float(ty)
+        let is_signed = check_types.is_signed(ty)
         let name = instruction(ins.op, ty)
         if is_float && self.is_relaxed && !name.starts_with("fcmp") {
             let made = self.register()
@@ -332,7 +331,7 @@ impl Writer {
     // Stops the program if the result does not fit in the type.
     fn checked_operator(inout self, w: Whole, op: Op, word: Word, ty: u32, a: Value, b: Value) -> Value {
         let (name, sign) = if op == Op.Add { ("add", "+") } else if op == Op.Sub { ("sub", "-") } else { ("mul", "*") }
-        let is_signed = writer.is_signed(ty)
+        let is_signed = check_types.is_signed(ty)
         let kind = if is_signed { "s" } else { "u" }
         let function = f"@llvm.{kind}{name}.with.overflow.{word}".to_string()
         self.text.declare(f"declare {{ {word}, i1 }} {function}({word}, {word})".to_string().as_str())
@@ -468,8 +467,8 @@ impl Writer {
 
 // The instruction of LLVM for an operator with numbers of a type.
 pub fn instruction(op: Op, ty: u32) -> Str {
-    let is_float = writer.is_float(ty)
-    let is_signed = writer.is_signed(ty)
+    let is_float = check_types.is_float(ty)
+    let is_signed = check_types.is_signed(ty)
     match op {
         Op.Add => if is_float { "fadd" } else { "add" },
         Op.Sub => if is_float { "fsub" } else { "sub" },
