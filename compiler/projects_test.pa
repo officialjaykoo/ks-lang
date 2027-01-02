@@ -87,8 +87,19 @@ fn versions_have_an_order() {
 
 @test
 fn repositories() {
-    for text in ["github.com/a/b", "github.com/A-b/c_d.e-1"][..] { assert(package_versions.is_repo(text)) }
-    for text in ["github.com/a", "github.com/a/", "github.com//b", "github.com/a/b/c", "github.com/a/..", "github.com/../b", "github.com/a/-b", "github.com/a/b.git", "github.com/a/b c", "gitlab.com/a/b", "https://github.com/a/b", ""][..] { assert(!package_versions.is_repo(text)) }
+    for text in ["github.com/a/b", "github.com/A-b/c_d.e-1", "github.com/a/b/c", "github.com/a/b/c/d_e.1-2"][..] { assert(package_versions.is_repo(text)) }
+    for text in ["github.com/a", "github.com/a/", "github.com//b", "github.com/a/b/", "github.com/a/b//c", "github.com/a/b/c/", "github.com/a/..", "github.com/../b", "github.com/a/-b", "github.com/a/b.git", "github.com/a/b.git/c", "github.com/a/b/..", "github.com/a/b/.c", "github.com/a/b/-c", "github.com/a/b/c.", "github.com/a/b/c\\d", "github.com/a/b c", "gitlab.com/a/b", "https://github.com/a/b", ""][..] { assert(!package_versions.is_repo(text)) }
+    let sub = package_versions.source("github.com/A/Packages/sub/Json@1.2.0").unwrap()
+    assert(sub.repository() == "github.com/A/Packages")
+    assert(sub.folder() == "sub/Json")
+    assert(sub.repo_key().as_str() == "github.com/a/packages")
+    assert(sub.key().as_str() == "github.com/a/packages/sub/Json")
+    assert(sub.tag_name().as_str() == "sub/Json/v1.2.0")
+    let root = package_versions.source("github.com/A/Json@1.2.0").unwrap()
+    assert(root.repository() == "github.com/A/Json")
+    assert(root.folder() == "")
+    assert(root.key().as_str() == "github.com/a/json")
+    assert(root.tag_name().as_str() == "v1.2.0")
 }
 
 @test

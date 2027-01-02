@@ -253,7 +253,7 @@ example:
 ")
     }
     if cmd == "add" {
-        return Some("pado add [github.com/<owner>/<name>[@<version>]]
+        return Some("pado add [github.com/<owner>/<name>[/<folder>][@<version>]]
 
 Add a git dependency to pado.toml and update pado.lock (or sync pado.lock if omitted).
 
@@ -261,7 +261,7 @@ flags:
   -h, --help                show this help
 
 example:
-  pado add github.com/officialjaykoo/pado-json
+  pado add github.com/officialjaykoo/pado-packages/json
 ")
     }
     if cmd == "explain" {

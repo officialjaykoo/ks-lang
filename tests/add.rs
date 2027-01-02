@@ -363,3 +363,113 @@ fn c_files_must_stay_in_src_and_are_hashed() {
     std::fs::remove_file(p.folder.join(&folder).join("src/c/extra.txt")).unwrap();
     assert_eq!(p.right(&["run"]), "7\n");
 }
+
+#[test]
+fn subfolder_packages() {
+    let Some(p) = place("subfolders") else { return };
+    let host = ["github", "com"].join(".");
+    let repo = "hub/a/mono";
+    std::fs::create_dir_all(p.folder.join(repo)).unwrap();
+    p.git(repo, &["init", "-q"]);
+    p.write(&format!("{repo}/README.md"), "monorepo\n");
+
+    // Commit 1: json 0.1.0 and regex 0.1.0
+    p.write(&format!("{repo}/json/pado.toml"), "[package]\nname = \"json\"\n");
+    p.write(&format!("{repo}/json/src/lib.pa"), "pub fn it() -> i64 { 10 }\n");
+    p.write(&format!("{repo}/json/README.md"), "json readme\n");
+    p.write(&format!("{repo}/regex/pado.toml"), "[package]\nname = \"regex\"\n");
+    p.write(&format!("{repo}/regex/src/lib.pa"), "pub fn it() -> i64 { 30 }\n");
+    p.git(repo, &["add", "."]);
+    p.git(repo, &["commit", "-q", "-m", "v0.1.0"]);
+    p.git(repo, &["tag", "json/v0.1.0"]);
+    p.git(repo, &["tag", "regex/v0.1.0"]);
+
+    // Commit 2: json 0.2.0, regex 0.3.0 (annotated), nested extra/deep 1.0.0, plus pre-release json/v1.0.0-beta.1
+    p.write(&format!("{repo}/json/src/lib.pa"), "pub fn it() -> i64 { 20 }\n");
+    p.write(&format!("{repo}/regex/src/lib.pa"), "pub fn it() -> i64 { 40 }\n");
+    p.write(&format!("{repo}/extra/deep/pado.toml"), "[package]\nname = \"deep\"\n");
+    p.write(&format!("{repo}/extra/deep/src/lib.pa"), "pub fn it() -> i64 { 50 }\n");
+    p.write(&format!("{repo}/empty/README.md"), "no manifest here\n");
+    p.git(repo, &["add", "."]);
+    p.git(repo, &["commit", "-q", "-m", "v0.2.0"]);
+    p.git(repo, &["tag", "json/v0.2.0"]);
+    p.git(repo, &["tag", "json/v1.0.0-beta.1"]);
+    p.git(repo, &["tag", "-a", "regex/v0.3.0", "-m", "annotated"]);
+    p.git(repo, &["tag", "extra/deep/v1.0.0"]);
+    p.git(repo, &["tag", "ghost/v1.0.0"]);
+    p.git(repo, &["tag", "empty/v1.0.0"]);
+
+    // Commit 3: sibling dependency by full address vs relative path
+    p.write(&format!("{repo}/uses_json/pado.toml"), &format!("[package]\nname = \"uses_json\"\n\n[dependencies]\njson = \"{host}/a/mono/json@0.2.0\"\n"));
+    p.write(&format!("{repo}/uses_json/src/lib.pa"), "use json\npub fn it() -> i64 { json.it() + 5 }\n");
+    p.write(&format!("{repo}/bad_rel/pado.toml"), "[package]\nname = \"bad_rel\"\n\n[dependencies]\njson = \"../json\"\n");
+    p.write(&format!("{repo}/bad_rel/src/lib.pa"), "use json\npub fn it() -> i64 { json.it() }\n");
+    p.git(repo, &["add", "."]);
+    p.git(repo, &["commit", "-q", "-m", "sibling deps"]);
+    p.git(repo, &["tag", "uses_json/v0.1.0"]);
+    p.git(repo, &["tag", "bad_rel/v0.1.0"]);
+
+    // Adding without version picks newest non-prerelease for that folder.
+    p.app("", &["json", "deep"]);
+    let text = p.right(&["add", &format!("{host}/a/mono/json")]);
+    assert!(text.contains(&format!("added json = \"{host}/a/mono/json@0.2.0\"")), "{text}");
+    p.right(&["add", &format!("{host}/a/mono/extra/deep")]);
+    assert_eq!(p.right(&["run"]), "20\n50\n");
+    let lock = p.read("app/pado.lock");
+    assert!(lock.contains(&format!("{host}/a/mono/json 0.2.0 ")), "{lock}");
+    assert!(lock.contains(&format!("{host}/a/mono/extra/deep 1.0.0 ")), "{lock}");
+
+    // Two packages from the same repo at different versions/commits in one program, fetched via one shared bare repo.
+    p.app(
+        &format!("[dependencies]\njson = \"{host}/a/mono/json@0.1.0\"\nregex = \"{host}/a/mono/regex@0.3.0\"\n"),
+        &["json", "regex"],
+    );
+    p.right(&["add"]);
+    // Cold cache build fetches both commits into the single shared bare repo.
+    remove(&p.folder.join("cache"));
+    std::fs::create_dir(p.folder.join("cache")).unwrap();
+    assert!(p.right(&["run"]).contains("10\n40\n"));
+    let mono_cache = p.folder.join("cache/pado/packages").join(&host).join("a/mono");
+    assert!(mono_cache.join("git").is_dir());
+    assert!(!mono_cache.join("json/git").exists());
+    assert!(!mono_cache.join("regex/git").exists());
+    let c1 = p.git(repo, &["rev-parse", "json/v0.1.0^{commit}"]);
+    let c2 = p.git(repo, &["rev-parse", "regex/v0.3.0^{commit}"]);
+    let json_dir = mono_cache.join("json").join(&c1);
+    let regex_dir = mono_cache.join("regex").join(&c2);
+    assert!(json_dir.join("pado.toml").is_file() && json_dir.join("src/lib.pa").is_file());
+    assert!(!json_dir.join("README.md").exists() && !json_dir.join("regex").exists());
+    assert!(regex_dir.join("pado.toml").is_file() && regex_dir.join("src/lib.pa").is_file());
+    assert!(!regex_dir.join("json").exists());
+
+    // Sibling dependency by full address works; relative ../json in fetched package is an error.
+    p.app("", &["uses_json"]);
+    p.right(&["add", &format!("{host}/a/mono/uses_json")]);
+    assert_eq!(p.right(&["run"]), "25\n");
+    p.wrong(&["add", &format!("{host}/a/mono/bad_rel")], "needs the folder `../json`");
+
+    // Root ignores subfolder tags and names the folders that have tags.
+    let (ok, err) = p.pado("app", &["add", &format!("{host}/a/mono")]);
+    assert!(!ok && err.contains("has no version at the root") && err.contains("`json`") && err.contains("`regex`") && err.contains("`extra/deep`"), "{err}");
+
+    // No tag for this folder, while tags exist for others.
+    let (ok, err) = p.pado("app", &["add", &format!("{host}/a/mono/missing")]);
+    assert!(!ok && err.contains("Tags exist for:") && err.contains("`json`") && err.contains("`regex`"), "{err}");
+
+    // Tag exists, but folder does not exist in that commit.
+    p.wrong(&["add", &format!("{host}/a/mono/ghost")], "has no folder `ghost`");
+
+    // Folder exists in that commit, but has no pado.toml.
+    p.wrong(&["add", &format!("{host}/a/mono/empty")], "has no `pado.toml`");
+
+    // Invalid folder names are rejected.
+    for bad in [
+        format!("{host}/a/mono/.."),
+        format!("{host}/a/mono/.hidden"),
+        format!("{host}/a/mono/-dash"),
+        format!("{host}/a/mono/a//b"),
+        format!("{host}/a/mono/a\\b"),
+    ] {
+        p.wrong(&["add", &bad], "is no repository");
+    }
+}

@@ -53,11 +53,11 @@ A project can use other packages, from GitHub or from a folder:
 name = "app"
 
 [dependencies]
-json = "github.com/officialjaykoo/pado-json@0.1.0"
+json = "github.com/officialjaykoo/pado-packages/json@0.1.0"
 shapes = "../shapes"
 ```
 
-`pado add github.com/OWNER/NAME` writes such a line with the newest version, and `pado add github.com/OWNER/NAME@1.2.0` with that one. A version is a git tag `v1.2.0`, and `pado` uses the installed `git` to get it. After an edit by hand, run `pado add` alone. It also writes `pado.lock`, which says exactly what was fetched: commit it, and every machine builds the same. A build never takes a newer version by itself.
+`pado add github.com/OWNER/NAME` writes such a line with the newest version, and `pado add github.com/OWNER/NAME@1.2.0` with that one; a package in a subfolder is `github.com/OWNER/NAME/FOLDER` with git tags `FOLDER/v1.2.0` (root packages use `v1.2.0`), and `pado` uses the installed `git` to get it. After an edit by hand, run `pado add` alone. It also writes `pado.lock`, which says exactly what was fetched: commit it, and every machine builds the same. A build never takes a newer version by itself.
 
 A version `1.2.0` means at least 1.2.0 and below 2. If several packages need `json`, all get the highest version that one of them asks for. To publish a package, push its folder with `pado.toml` and `src/lib.pa` as a repository, and a tag.
 

@@ -2,11 +2,11 @@
 
 Reading and writing JSON, with a package.
 
-It is not in std. In a project, `pado add github.com/officialjaykoo/pado-json` gets it; that needs `git` ([modules](modules.md)).
+It is not in std. In a project, `pado add github.com/officialjaykoo/pado-packages/json` gets it; that needs `git` ([modules](modules.md)).
 
 ```toml
 [dependencies]
-json = "github.com/officialjaykoo/pado-json@0.1.0"
+json = "github.com/officialjaykoo/pado-packages/json@0.1.0"
 ```
 
 `try_u64`, `try_map` and `Kind.BigInt` are on `main` and not in 0.1.0 yet, which reads whole numbers above the largest `i64` as `Kind.Float`.

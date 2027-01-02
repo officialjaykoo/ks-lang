@@ -31,14 +31,22 @@ pub type Fetched {
 }
 
 type Tag {
+    folder: String,
     version: Version,
     commit: String,
 }
 
-// The versions of a repository, by its key.
+// The versions of a repository, by its repository key (`github.com/owner/name`).
 type Tags {
     key: String,
     all: List[Tag],
+}
+
+type RepoFetch {
+    repo_key: String,
+    repo: String,
+    bare: String,
+    commits: List[String],
 }
 
 pub type Store {
@@ -188,7 +196,7 @@ impl Store {
         }
     }
 
-    // The number in `asked` of the versions of a repository.
+    // The number in `asked` of the versions of a repository (without any subfolder).
     fn ask[S: System + Sync](inout self, os: S, io: BlockingIo, repo: Str) -> Result[usize, String] {
         let key = repo.to_string().lowercased()
         for (i, one) in self.asked.iter().enumerate() { if one.key == key { return Ok(i) } }
@@ -207,11 +215,12 @@ impl Store {
     }
 
     // The newest version that is no pre-release.
-    pub fn newest[S: System + Sync](inout self, os: S, io: BlockingIo, repo: Str) -> Result[Version, String] {
+    pub fn newest[S: System + Sync](inout self, os: S, io: BlockingIo, address: Str) -> Result[Version, String] {
+        let (repo, folder) = package_versions.split(address)
         let at = self.ask(os, io, repo)?
         var best: Option[Version] = None
         for tag in self.asked[checked at].all[..] {
-            if !tag.version.pre.is_empty() { continue }
+            if tag.folder.as_str() != folder || !tag.version.pre.is_empty() { continue }
             let is_better = match best {
                 Some(before) => before.is_before(tag.version),
                 None => true,
@@ -220,37 +229,209 @@ impl Store {
         }
         match best {
             Some(found) => Ok(found),
-            None => Err(f"`{repo}` has no version: that is a tag like `v1.0.0`. One with a `-` has to be named, as `{repo}@1.0.0-beta`".to_string()),
+            None => {
+                let others = other_tag_folders(self.asked[checked at].all[..], folder)
+                if folder.is_empty() {
+                    if !others.is_empty() {
+                        return Err(f"`{address}` has no version at the root (tags like `v1.0.0`); tags exist for: {others}. Use `pado add {address}/FOLDER`".to_string())
+                    }
+                    Err(f"`{address}` has no version: that is a tag like `v1.0.0`. One with a `-` has to be named, as `{address}@1.0.0-beta`".to_string())
+                } else {
+                    if !others.is_empty() {
+                        return Err(f"`{address}` has no version: that is a tag like `{folder}/v1.0.0`. Tags exist for: {others}".to_string())
+                    }
+                    Err(f"`{address}` has no version: that is a tag like `{folder}/v1.0.0`. One with a `-` has to be named, as `{address}@1.0.0-beta`".to_string())
+                }
+            }
         }
     }
 
     // The commit of a version on GitHub.
     fn commit_of[S: System + Sync](inout self, os: S, io: BlockingIo, of: Source) -> Result[String, String] {
-        let at = self.ask(os, io, of.repo.as_str())?
-        for tag in self.asked[checked at].all[..] { if tag.version == of.version { return Ok(tag.commit.clone()) } }
-        Err(f"`{of.repo}` has no tag `v{of.version.text()}`".to_string())
+        let at = self.ask(os, io, of.repository())?
+        let folder = of.folder()
+        var has_any = false
+        for tag in self.asked[checked at].all[..] {
+            if tag.folder.as_str() == folder {
+                has_any = true
+                if tag.version == of.version { return Ok(tag.commit.clone()) }
+            }
+        }
+        let want_tag = of.tag_name()
+        if !has_any {
+            let others = other_tag_folders(self.asked[checked at].all[..], folder)
+            if !others.is_empty() {
+                if folder.is_empty() {
+                    return Err(f"`{of.repo}` has no tag `{want_tag}`; tags exist for: {others}. Use `{of.repo}/FOLDER@{of.version.text()}`".to_string())
+                }
+                return Err(f"`{of.repo}` has no tag `{want_tag}`; tags exist for: {others}".to_string())
+            }
+        }
+        Err(f"`{of.repo}` has no tag `{want_tag}`".to_string())
     }
 
-    // Puts the files of a commit into the cache. `place` is the folder of the repository there.
-    fn fetch[S: System + Sync](inout self, os: S, io: BlockingIo, of: Source, commit: Str, place: Str) -> Result[(), String] {
-        io.eprintln(f"fetching {of.repo} {of.version.text()}")
-        let (bare, made) = (f"{place}/git".to_string(), f"{place}/{commit}.{os.process()}.new".to_string())
-        let failed = f"git cannot fetch the commit {commit} of `{of.text()}`".to_string()
+    // Resolves the commit of `of`, checking against `pado.lock`.
+    fn resolve_commit[S: System + Sync](inout self, os: S, io: BlockingIo, of: Source) -> Result[String, String] {
+        let locked = lock.find(self.locked, of)
+        if self.adds {
+            let found = self.commit_of(os, io, of)?
+            match locked {
+                Some(line) => if line.commit != found {
+                    return Err(f"the tag `{of.tag_name()}` of `{of.repo}` was moved: `{self.path}` has the commit {line.commit}, and now it is {found}. If that is right, delete the line and run `pado add`".to_string())
+                },
+                None => {}
+            }
+            Ok(found)
+        } else {
+            match locked {
+                Some(line) => Ok(line.commit.clone()),
+                None => Err(f"`{self.path}` has no line for `{of.text()}`: run `pado add`".to_string()),
+            }
+        }
+    }
+
+    // Returns `(repo_place, pkg_place)` inside the cache, creating folders as needed.
+    // The bare git repository always lives in `repo_place/git`, shared across all packages in the repository.
+    fn cache_places[S: System + Sync](os: S, of: Source) -> Result[(String, String), String] {
+        var place = match os.cache_folder() {
+            Some(folder) => os.full_path(folder.as_str()).replaced("\\", "/"),
+            None => return Err("there is no folder for a cache: set `HOME`, or `LOCALAPPDATA` on Windows".to_string()),
+        }
+        os.make_folder(place.as_str())
+        for part in ["pado", "packages"][..] {
+            place = f"{place}/{part}".to_string()
+            os.make_folder(place.as_str())
+        }
+        let repo_key = of.repo_key()
+        for part in repo_key.split("/") {
+            place = f"{place}/{part}".to_string()
+            os.make_folder(place.as_str())
+        }
+        let repo_place = place.clone()
+        let folder = of.folder()
+        if !folder.is_empty() {
+            for part in folder.split("/") {
+                place = f"{place}/{part}".to_string()
+                os.make_folder(place.as_str())
+            }
+        }
+        Ok((repo_place, place))
+    }
+
+    // Whether the bare repository already has this commit.
+    fn has_commit[S: System + Sync](inout self, os: S, io: BlockingIo, bare: Str, commit: Str) -> Result[bool, String] {
+        if os.files_in(bare).is_empty() { return Ok(false) }
+        let file = os.inside(os.temporary_folder().as_str(), f"pado_has_{os.process()}".to_string().as_str())
+        let git_dir = f"--git-dir={bare}".to_string()
+        let spec = f"{commit}^{{commit}}".to_string()
+        let ok = self.run_git(os, io, [git_dir.as_str(), "rev-parse", "--verify", "--quiet", spec.as_str()][..], file.as_str())
+        os.remove(file.as_str())
+        ok
+    }
+
+    // Whether `commit` has an entry of kind `kind` ("tree" or "blob") at `path`.
+    fn has_tree_entry[S: System + Sync](inout self, os: S, io: BlockingIo, bare: Str, commit: Str, path: Str, kind: Str) -> Result[bool, String] {
+        let file = os.inside(os.temporary_folder().as_str(), f"pado_tree_{os.process()}".to_string().as_str())
+        let git_dir = f"--git-dir={bare}".to_string()
+        let ok = self.run_git(os, io, [git_dir.as_str(), "ls-tree", commit, "--", path][..], file.as_str())
+        let text = io.read_file(file.as_str()).unwrap_or(String.new())
+        os.remove(file.as_str())
+        if !ok? { return Ok(false) }
+        let needle = f" {kind} ".to_string()
+        Ok(text.as_str().contains(needle.as_str()))
+    }
+
+    // Fetches all missing commits for one repository in a single `git fetch` call.
+    fn fetch_commits[S: System + Sync](inout self, os: S, io: BlockingIo, repo: Str, bare: Str, commits: List[String], context: Str) -> Result[(), String] {
+        var missing = List[String].new()
+        for commit in commits {
+            if missing.iter().any(fn(one) => one == commit) { continue }
+            if !self.has_commit(os, io, bare, commit.as_str())? { missing.push(commit.clone()) }
+        }
+        if missing.is_empty() { return Ok(()) }
+        let failed = f"git cannot fetch from `{repo}` for `{context}`".to_string()
         // No hooks of a template, and SHA-1 as GitHub has it.
-        if !self.run_git(os, io, ["-c", "init.defaultObjectFormat=sha1", "init", "--quiet", "--bare", "--template=", bare.as_str()][..], "")? { return Err(failed) }
+        if os.files_in(bare).is_empty() {
+            if !self.run_git(os, io, ["-c", "init.defaultObjectFormat=sha1", "init", "--quiet", "--bare", "--template=", bare][..], "")? { return Err(failed) }
+        }
         // The bytes of the commit on every system. This file wins over the settings of the user and over a `.gitattributes`.
         os.make_folder(f"{bare}/info".to_string().as_str())
         if io.write_file(f"{bare}/info/attributes".to_string().as_str(), "* -text -ident -filter -working-tree-encoding\n").is_err() { return Err(f"cannot write in `{bare}`".to_string()) }
-        let (git_dir, url) = (f"--git-dir={bare}".to_string(), f"https://{of.repo}".to_string())
-        if !self.run_git(os, io, [git_dir.as_str(), "-c", "gc.auto=0", "fetch", "--quiet", "--depth", "1", "--no-tags", "--no-recurse-submodules", url.as_str(), commit][..], "")? { return Err(failed) }
+        let (git_dir, url) = (f"--git-dir={bare}".to_string(), f"https://{repo}".to_string())
+        let base = [git_dir.as_str(), "-c", "gc.auto=0", "fetch", "--quiet", "--depth", "1", "--no-tags", "--no-recurse-submodules", url.as_str()]
+        var args = List[Str].new()
+        for a in base[..] { args.push(a) }
+        for c in missing.iter() { args.push(c.as_str()) }
+        if !self.run_git(os, io, args[..], "")? { return Err(failed) }
+        Ok(())
+    }
+
+    // Pre-fetches all missing commits for a wave of packages, grouping by repository so each repository is fetched once.
+    fn prefetch_wave[S: System + Sync](inout self, os: S, io: BlockingIo, wave: List[Source]) -> Result[(), String] {
+        var groups = List[RepoFetch].new()
+        for of in wave {
+            if self.all.iter().any(fn(one) => one.line.of.key() == of.key() && one.line.of.version == of.version) { continue }
+            let commit = self.resolve_commit(os, io, of)?
+            let (repo_place, pkg_place) = Store.cache_places(os, of)?
+            let folder = f"{pkg_place}/{commit}/".to_string()
+            if !os.files_in(folder.as_str()).is_empty() { continue }
+            let repo_key = of.repo_key()
+            let bare = f"{repo_place}/git".to_string()
+            var found_idx: Option[usize] = None
+            for (i, g) in groups.iter().enumerate() {
+                if g.repo_key == repo_key {
+                    found_idx = Some(i)
+                    break
+                }
+            }
+            match found_idx {
+                Some(i) => groups[checked i].commits.push(move commit),
+                None => {
+                    var commits = List[String].new()
+                    commits.push(move commit)
+                    groups.push(RepoFetch(repo_key: repo_key, repo: of.repository().to_string(), bare: bare, commits: commits))
+                }
+            }
+        }
+        for g in groups {
+            self.fetch_commits(os, io, g.repo.as_str(), g.bare.as_str(), g.commits, g.repo.as_str())?
+        }
+        Ok(())
+    }
+
+    // Puts the files of a commit into the cache. `bare` is the shared repository git dir, `place` is this package's cache folder.
+    fn fetch[S: System + Sync](inout self, os: S, io: BlockingIo, of: Source, commit: Str, bare: Str, place: Str) -> Result[(), String] {
+        io.eprintln(f"fetching {of.repo} {of.version.text()}")
+        var one_commit = List[String].new()
+        one_commit.push(commit.to_string())
+        self.fetch_commits(os, io, of.repository(), bare, one_commit, of.text().as_str())?
+        let folder = of.folder()
+        let git_dir = f"--git-dir={bare}".to_string()
+        if !folder.is_empty() {
+            if !self.has_tree_entry(os, io, bare, commit, folder, "tree")? {
+                return Err(f"`{of.text()}`: `{of.repository()}` has no folder `{folder}` at commit {commit}; check the folder path".to_string())
+            }
+            let toml_entry = f"{folder}/{project.FILE}".to_string()
+            if !self.has_tree_entry(os, io, bare, commit, toml_entry.as_str(), "blob")? {
+                return Err(f"`{of.text()}`: folder `{folder}` in `{of.repository()}` has no `{project.FILE}`; a Pado package needs `{project.FILE}` and `src`".to_string())
+            }
+            let src_entry = f"{folder}/src".to_string()
+            if !self.has_tree_entry(os, io, bare, commit, src_entry.as_str(), "tree")? {
+                return Err(f"`{of.text()}`: folder `{folder}` in `{of.repository()}` has no folder `src`; a Pado package needs `{project.FILE}` and `src`".to_string())
+            }
+        }
+        let made = f"{place}/{commit}.{os.process()}.new".to_string()
         remove_all(os, made.as_str())
         os.make_folder(made.as_str())
         // That of another version.
         os.remove(f"{bare}/index".to_string().as_str())
         let hooks = f"core.hooksPath={bare}/none".to_string()
-        let is_there = self.run_git(os, io, ["-C", made.as_str(), git_dir.as_str(), "--work-tree=.", "-c", hooks.as_str(), "-c", "core.symlinks=false", "checkout", "--quiet", "--force", commit, "--", project.FILE, "src"][..], "")?
+        let toml_path = if folder.is_empty() { f"{project.FILE}".to_string() } else { f"{folder}/{project.FILE}".to_string() }
+        let src_path = if folder.is_empty() { "src".to_string() } else { f"{folder}/src".to_string() }
+        let is_there = self.run_git(os, io, ["-C", made.as_str(), git_dir.as_str(), "--work-tree=.", "-c", hooks.as_str(), "-c", "core.symlinks=false", "checkout", "--quiet", "--force", commit, "--", toml_path.as_str(), src_path.as_str()][..], "")?
+        let pkg_root = if folder.is_empty() { made.clone() } else { f"{made}/{folder}".to_string() }
         let hash: Result[String, String] = if is_there {
-            let made_dir = f"{made}/".to_string()
+            let made_dir = f"{pkg_root}/".to_string()
             match project.read(io, self.own.as_str(), made_dir.as_str()) {
                 Ok(Some(p)) => match check_fetched_c(of, p.manifest) {
                     Ok(_) => hash_of(os, io, made_dir.as_str()),
@@ -266,7 +447,7 @@ impl Store {
         let result: Result[(), String] = match hash {
             Ok(hash) => {
                 // First the hash: so a folder that is there always has one.
-                let is_kept = io.write_file(f"{end}.hash".to_string().as_str(), hash.as_str()).is_ok() && os.rename(made.as_str(), end.as_str())
+                let is_kept = io.write_file(f"{end}.hash".to_string().as_str(), hash.as_str()).is_ok() && os.rename(pkg_root.as_str(), end.as_str())
                 // Another pado can have done the same just now.
                 if is_kept || !os.files_in(end.as_str()).is_empty() { Ok(()) } else { Err(f"cannot write `{end}`".to_string()) }
             }
@@ -280,37 +461,11 @@ impl Store {
     pub fn take[S: System + Sync](inout self, os: S, io: BlockingIo, of: Source) -> Result[Fetched, String] {
         for one in self.all { if one.line.of.key() == of.key() && one.line.of.version == of.version { return Ok(one.clone()) } }
         let locked = lock.find(self.locked, of)
-        let commit = if self.adds {
-            let found = self.commit_of(os, io, of)?
-            match locked {
-                Some(line) => if line.commit != found {
-                    return Err(f"the tag `v{of.version.text()}` of `{of.repo}` was moved: `{self.path}` has the commit {line.commit}, and now it is {found}. If that is right, delete the line and run `pado add`".to_string())
-                },
-                None => {}
-            }
-            found
-        } else {
-            match locked {
-                Some(line) => line.commit.clone(),
-                None => return Err(f"`{self.path}` has no line for `{of.text()}`: run `pado add`".to_string()),
-            }
-        }
-        var place = match os.cache_folder() {
-            Some(folder) => os.full_path(folder.as_str()).replaced("\\", "/"),
-            None => return Err("there is no folder for a cache: set `HOME`, or `LOCALAPPDATA` on Windows".to_string()),
-        }
-        os.make_folder(place.as_str())
-        let key = of.key()
-        for part in ["pado", "packages"][..] {
-            place = f"{place}/{part}".to_string()
-            os.make_folder(place.as_str())
-        }
-        for part in key.split("/") {
-            place = f"{place}/{part}".to_string()
-            os.make_folder(place.as_str())
-        }
+        let commit = self.resolve_commit(os, io, of)?
+        let (repo_place, place) = Store.cache_places(os, of)?
+        let bare = f"{repo_place}/git".to_string()
         let folder = f"{place}/{commit}/".to_string()
-        if os.files_in(folder.as_str()).is_empty() { self.fetch(os, io, of, commit.as_str(), place.as_str())? }
+        if os.files_in(folder.as_str()).is_empty() { self.fetch(os, io, of, commit.as_str(), bare.as_str(), place.as_str())? }
         let hash = hash_of(os, io, folder.as_str())?
         let right = io.read_file(f"{place}/{commit}.hash".to_string().as_str()).unwrap_or(String.new())
         if hash != right { return Err(f"the files of `{of.text()}` are not as they were fetched: delete the folder `{place}/{commit}`, and it is fetched again".to_string()) }
@@ -336,14 +491,22 @@ impl Store {
         self.all = List.new()
         var next = 0usize
         while next < wanted.len() {
-            let of = wanted[checked next].clone()
-            next += 1
-            if wanted[checked ..next - 1].iter().any(fn(before) => before.key() == of.key() && before.version == of.version) { continue }
-            let found = self.take(os, io, of)?
-            for d in found.manifest.dependencies {
-                match d.source {
-                    Some(source) => wanted.push(source.clone()),
-                    None => {}
+            let wave_end = wanted.len()
+            var wave = List[Source].new()
+            for i in next..wave_end {
+                let of = wanted[checked i].clone()
+                if wanted[checked ..i].iter().any(fn(before) => before.key() == of.key() && before.version == of.version) { continue }
+                wave.push(move of)
+            }
+            next = wave_end
+            self.prefetch_wave(os, io, wave)?
+            for of in wave {
+                let found = self.take(os, io, of)?
+                for d in found.manifest.dependencies {
+                    match d.source {
+                        Some(source) => wanted.push(source.clone()),
+                        None => {}
+                    }
                 }
             }
         }
@@ -371,18 +534,55 @@ impl Store {
     }
 }
 
+// Unique sorted list of other folders (besides `want_folder`) that have version tags in the same repository.
+fn other_tag_folders(all: Slice[Tag], want_folder: Str) -> String {
+    var names = List[String].new()
+    for tag in all {
+        if tag.folder.as_str() == want_folder { continue }
+        let label = if tag.folder.is_empty() { "(root)".to_string() } else { f"`{tag.folder}`".to_string() }
+        if !names.iter().any(fn(one) => one == label) { names.push(move label) }
+    }
+    names.sort_by(fn(a, b) => a < b)
+    var out = String.new()
+    for (i, name) in names.iter().enumerate() {
+        if i > 0 { out.push_str(", ") }
+        out.push_str(name.as_str())
+    }
+    out
+}
+
 // The versions in what `git ls-remote --tags` prints. A tag with a text of its own has a second line, that ends with `^{}` and has the commit.
+// Root tags are `vX.Y.Z`; subfolder tags are `FOLDER/vX.Y.Z`.
 fn tags(text: Str) -> List[Tag] {
     var made = List[Tag].new()
     for line in text.split("\n") {
-        let (commit, name) = line.trim().split_once("\trefs/tags/v").unwrap_or(("", ""))
-        let version = match package_versions.version(name.strip_suffix("^{}").unwrap_or(name.clone())) {
+        let (commit, ref_name) = line.trim().split_once("\trefs/tags/").unwrap_or(("", ""))
+        if !lock.is_hex(commit, 40) || ref_name.is_empty() { continue }
+        let is_peeled = ref_name.ends_with("^{}")
+        let raw = ref_name.strip_suffix("^{}").unwrap_or(ref_name)
+        var last_slash: Option[usize] = None
+        for (i, byte) in raw.bytes().enumerate() {
+            if byte == 47 { last_slash = Some(i) }
+        }
+        let (folder, tail) = match last_slash {
+            Some(at) => (raw[checked ..at], raw[checked at + 1..]),
+            None => ("", raw),
+        }
+        let ver_str = match tail.strip_prefix("v") {
+            Some(rest) => rest,
+            None => continue,
+        }
+        let version = match package_versions.version(ver_str) {
             Some(version) => version,
             None => continue,
         }
-        if !lock.is_hex(commit, 40) { continue }
-        if name.ends_with("^{}") { let _ = made.pop() }
-        made.push(Tag(version: version, commit: commit.to_string()))
+        if is_peeled && !made.is_empty() {
+            let last = made.len() - 1
+            if made[checked last].folder.as_str() == folder && made[checked last].version == version {
+                let _ = made.pop()
+            }
+        }
+        made.push(Tag(folder: folder.to_string(), version: version, commit: commit.to_string()))
     }
     made
 }

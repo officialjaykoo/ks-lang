@@ -21,14 +21,14 @@ name = "app"
 pado = "0.1.0"          # optional: the oldest pado that can build it
 
 [dependencies]
-json = "github.com/officialjaykoo/pado-json@1.2.0"
+json = "github.com/officialjaykoo/pado-packages/json@1.2.0"
 shapes = "../shapes"   # a folder, only while developing
 
 [link]
 dirs = ["lib"]         # optional: like `-L`, seen from this folder
 ```
 
-- **No version of its own.** The git tag `v1.2.0` is the version. A second one in the file could only be wrong.
+- **No version of its own.** The git tag `v1.2.0` (or `FOLDER/v1.2.0` for a package in a subfolder, as in Go) is the version. A second one in the file could only be wrong.
 - **The name of a dependency** is the word on the left. It is a Pado name (snake_case, no keyword, not `std`).
 - **A folder as a dependency** is allowed only in the project that is built. A fetched package that has one is an error, as the folder is not there.
 - **The file is TOML**, but `pado` reads only this much of it: tables with one name, strings, lists of strings, comments. All else, also an unknown key, is an error with its line (`driver/toml.pa`, `driver/manifest.pa`). A key that is passed over in silence would be a wrong build.
@@ -59,7 +59,7 @@ There is no `remove`, `update`, `publish` or workspace: an edit and `pado add`, 
 
 `pado add` and a build do the same walk (`Store.need_all` in `driver/fetch.pa`), so a build sees any edit of a `pado.toml` that the lock file does not have.
 
-A package is known by its repository in lower case, as GitHub does not tell `A/B` from `a/b`. Packages that depend on each other in a circle are an error.
+A package is known by its repository in lower case plus any subfolder path (`github.com/owner/repo/FOLDER`), as GitHub does not tell `A/B` from `a/b` while git paths are case-sensitive. Two packages in one repository can have different versions in the same program. Packages that depend on each other in a circle are an error.
 
 ## The lock file
 
@@ -81,7 +81,7 @@ Each build makes the hash of each package again from its files and compares it w
 **With the installed `git`.** Std has no TLS, and archives over HTTPS would need that, `zip` or `tar`, and a way to log in. Git has all of it, and private repositories work. Without git, only `pado add` and a first build fail, with an error that says so. Git may not ask for a name or a password, as nobody may be there to answer: a private repository works if git has them stored. A server that does not answer is an error after two minutes.
 
 - **Versions:** `git ls-remote --tags URL`.
-- **Code:** one bare repository for each package, `git fetch --depth 1` of the commit, then a checkout with `--work-tree` into the folder of the commit, of `pado.toml` and `src` only: nothing is there that the hash does not cover. So no `.git` has to be removed again, which is hard on Windows.
+- **Code:** one shared bare repository (`github.com/OWNER/REPO/git`) per GitHub repository, `git fetch --depth 1` of all missing commits for that repository in one call, then a checkout with `--work-tree` into each package's commit folder (`.../COMMIT` for root or `.../FOLDER/COMMIT` for a subfolder) of only that package's `pado.toml` and `src`: nothing is there that the hash does not cover. So no `.git` has to be removed again, which is hard on Windows.
 - **Place:** `System.cache_folder()`, in `pado/packages/github.com/OWNER/REPO/COMMIT`. A fetch goes to another name first and is then renamed, as kept objects do. The folder can be deleted at any time.
 - **The same bytes everywhere.** Git on Windows changes line ends, and a `.gitattributes` can do so on any system. The file `info/attributes` of the bare repository wins over both: `* -text -ident -filter -working-tree-encoding`. With `--template=`, `core.symlinks=false` and a `core.hooksPath` that does not exist there are no foreign hooks, filters or links. Tried on Linux with git 2.43 against a repository that sets `eol=crlf` and `ident`: the bytes were those of the commit.
 - **Names are checked** before git gets them: the host is `github.com`, owner and repository have only letters, digits, `.`, `-` and `_`, do not start with `-` or `.`, and a version is three numbers with an optional pre-release.
