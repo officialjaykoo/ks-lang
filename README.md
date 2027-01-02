@@ -1,3 +1,5 @@
+<img src="docs/logo/pado.svg" alt="Pado" width="160">
+
 # Pado
 
 A native language whose only goal is runtime speed: to beat Rust, measured as x-times Rust in the same run.
