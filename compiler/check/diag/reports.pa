@@ -92,7 +92,7 @@ pub fn report(e: BodyError, missing: Slice[u32], related: Slice[RelatedPlace], h
             let r = related[checked i]
             if r.first == NONE { continue }
             let rspan = s.file(at.which).span(at.part, r.first, r.last, all)
-            if rspan.start == made.span.start && rspan.end == made.span.end { continue }
+            if r.label != mistakes.REL_MOVED_EARLIER_ITER && rspan.start == made.span.start && rspan.end == made.span.end { continue }
             let label = mistakes.related_label(r.label)
             var dup = false
             for prev in made.related.iter() {

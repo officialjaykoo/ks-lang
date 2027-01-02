@@ -29,6 +29,7 @@ use check.body.hir.Body
 use check.body.hir.Op
 use check.diag.mistakes
 use check.diag.mistakes.BodyError
+use check.diag.mistakes.RelatedPlace
 use check.diag.mistakes.Wrong
 use check.body.check_places
 use check.ty.check_types
@@ -70,6 +71,8 @@ type Found {
     part: u32,
     flags: u32,
     number: u32,
+    // Entry index of the move, or the defer-use node for `MovedBeforeDefer`.
+    move_at: u32,
 }
 
 // A loop around.
@@ -374,9 +377,9 @@ impl Moves {
         }
         match found {
             Some(m) => {
-                if self.deferred != 0 { return self.used_later(a, m) }
+                if self.deferred != 0 { return self.used_later(a, m, node) }
                 let kind = if m.path == root { Wrong.UsesMoved } else if is_in(a, path, m.path) { Wrong.UsesMovedField } else { Wrong.UsesMovedPart }
-                self.wrong(a, Found(kind: kind, node: node, path: path, part: m.path, flags: m.flags, number: 0))
+                self.wrong(a, Found(kind: kind, node: node, path: path, part: m.path, flags: m.flags, number: 0, move_at: m.at))
             }
             None => true,
         }
@@ -388,10 +391,16 @@ impl Moves {
         if self.is_broken(a, of.root) { return false }
         if self.deferred != 0 && of.depth > 0 || !is_plain(a, path) { return self.is_there(a, path, node) }
         // A new value for a variable that lost a part: the old one is dropped as a whole or not at all.
-        if self.deferred != 0 { for m in self.now.clone().into_iter() { if m.path != path && is_in(a, m.path, path) { return self.used_later(a, m) } } }
+        if self.deferred != 0 { for m in self.now.clone().into_iter() { if m.path != path && is_in(a, m.path, path) { return self.used_later(a, m, node) } } }
         var of_moved = NONE
-        for m in self.now { if m.path != path && is_in(a, path, m.path) { of_moved = m.path } }
-        of_moved == NONE || self.wrong(a, Found(kind: Wrong.AssignsMoved, node: node, path: path, part: of_moved, flags: 0, number: 0))
+        var of_moved_at = NONE
+        for m in self.now {
+            if m.path != path && is_in(a, path, m.path) {
+                of_moved = m.path
+                of_moved_at = m.at
+            }
+        }
+        of_moved == NONE || self.wrong(a, Found(kind: Wrong.AssignsMoved, node: node, path: path, part: of_moved, flags: 0, number: 0, move_at: of_moved_at))
     }
 
     fn is_broken(self, a: Accesses, root: u32) -> bool {
@@ -401,10 +410,10 @@ impl Moves {
     }
 
     // The block of a `defer` uses something that moved behind it. Before it, that would be an error where it stands.
-    fn used_later(inout self, a: Accesses, m: Moved) -> bool {
+    fn used_later(inout self, a: Accesses, m: Moved, use_node: u32) -> bool {
         if self.deferred == 2 && m.flags & SAFE != 0 { return true }
         if self.late.is_none() {
-            self.late = Some(Found(kind: Wrong.MovedBeforeDefer, node: a.entries[checked m.at.to_usize()].at, path: m.path, part: m.path, flags: m.flags, number: self.deferred - 1))
+            self.late = Some(Found(kind: Wrong.MovedBeforeDefer, node: a.entries[checked m.at.to_usize()].at, path: m.path, part: m.path, flags: m.flags, number: self.deferred - 1, move_at: use_node))
         }
         true
     }
@@ -420,7 +429,7 @@ impl Moves {
     // `local` lost other parts on another way.
     fn wrong_parts(inout self, a: Accesses, number: u32, local: u32, node: u32) -> bool {
         let path = a.starts[checked local.to_usize()]
-        self.wrong(a, Found(kind: Wrong.MovesPart, node: node, path: path, part: path, flags: 0, number: number))
+        self.wrong(a, Found(kind: Wrong.MovesPart, node: node, path: path, part: path, flags: 0, number: number, move_at: NONE))
     }
 
     fn give_back(inout self, a: Accesses, path: u32) {
@@ -606,10 +615,86 @@ impl Checker {
             let _ = self.push_path(&h, s, e.path)
             let ty = self.push_path(&h, s, e.part)
             if e.flags & UNMARKED != 0 { made.node = h.copy_fix(s, self.module, ty).unwrap_or(NONE) }
+            let rel_start = self.related.len().wrapping_to_u32()
+            self.collect_move_related(s, e, at.first)
+            let rel_added = self.related.len() - rel_start.to_usize()
+            if rel_added > 0 {
+                made.rel_from = rel_start
+                made.rel_count = rel_added.wrapping_to_u8()
+            }
             self.record(made, at.first, at.last)
         }
         h.notes = notes
         found.is_empty()
+    }
+
+    // Collects move/defer related places for a move error (called only on the error path).
+    fn collect_move_related(inout self, s: Sources, e: Found, use_first: u32) {
+        if e.kind == Wrong.MovedBeforeDefer {
+            if e.move_at != NONE {
+                let un = self.body.node(e.move_at)
+                let label = if e.number == 0 { mistakes.REL_USED_IN_DEFER } else { mistakes.REL_USED_IN_ERRDEFER }
+                self.related.push(RelatedPlace(first: un.first, last: un.last, label: label))
+            }
+            return
+        }
+        if e.kind != Wrong.UsesMoved && e.kind != Wrong.UsesMovedPart && e.kind != Wrong.UsesMovedField && e.kind != Wrong.AssignsMoved {
+            return
+        }
+        let is_loop = (e.flags & BY_LOOP) != 0
+        let label = if is_loop { mistakes.REL_MOVED_EARLIER_ITER } else { mistakes.REL_MOVED_HERE }
+        let rel_start = self.related.len()
+        var count = 0u8
+        if e.move_at != NONE && e.move_at.to_usize() < self.flow.made.entries.len() {
+            let me = self.flow.made.entries[checked e.move_at.to_usize()]
+            if me.at != NONE {
+                let mn = self.body.node(me.at)
+                self.related.push(RelatedPlace(first: mn.first, last: mn.last, label: label))
+                count += 1
+            }
+        }
+        if is_loop { return }
+        let root_local = self.flow.made.path(self.flow.made.path(e.part).root).number
+        var use_idx = self.flow.made.entries.len()
+        for (idx, ent) in self.flow.made.entries.iter().enumerate() {
+            if ent.at == e.node {
+                use_idx = idx
+                break
+            }
+        }
+        var after_idx = 0usize
+        var depth = 0u32
+        for idx in 0..use_idx {
+            let ent = self.flow.made.entries[checked idx]
+            if ent.act == Act.Branch || ent.act == Act.Loop {
+                depth += 1
+            } else if ent.act == Act.EndBranch || ent.act == Act.EndLoop {
+                if depth > 0 { depth -= 1 }
+            } else if depth == 0 {
+                if (ent.act == Act.Store && is_in(self.flow.made, e.part, ent.a)) || (ent.act == Act.Bind && ent.a == root_local) {
+                    after_idx = idx + 1
+                }
+            }
+        }
+        for idx in after_idx..use_idx {
+            if count >= 3 { break }
+            let ent = self.flow.made.entries[checked idx]
+            if ent.act != Act.Consume || ent.at == NONE { continue }
+            if ent.a != e.part && !is_in(self.flow.made, e.part, ent.a) && !is_in(self.flow.made, ent.a, e.part) { continue }
+            let mn = self.body.node(ent.at)
+            if !s.file(self.which).is_before(self.part, mn.first, use_first) { continue }
+            var dup = false
+            for k in rel_start..self.related.len() {
+                let prev = self.related[checked k]
+                if prev.first == mn.first && prev.last == mn.last {
+                    dup = true
+                    break
+                }
+            }
+            if dup { continue }
+            self.related.push(RelatedPlace(first: mn.first, last: mn.last, label: label))
+            count += 1
+        }
     }
 
     // Makes each move of the variables from `first` up to `end` a copy, if the type is `Copy`. `false` if there is none.
