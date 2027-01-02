@@ -1073,3 +1073,667 @@ fn lsp_500_quick_edits_merge_and_memory() {
     c.shutdown_and_exit();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Find (line, utf16_col) of the `nth` (0-based) occurrence of `needle` in `text`.
+fn find_pos(text: &str, needle: &str, nth: usize) -> (i64, i64) {
+    let mut start = 0usize;
+    let mut found = None;
+    for _ in 0..=nth {
+        let idx = text[start..]
+            .find(needle)
+            .unwrap_or_else(|| panic!("could not find occurrence #{nth} of `{needle}` in:\n{text}"));
+        found = Some(start + idx);
+        start += idx + needle.len();
+    }
+    let byte_off = found.unwrap();
+    let prefix = &text[..byte_off];
+    let line = prefix.bytes().filter(|&b| b == b'\n').count() as i64;
+    let line_start = prefix.rfind('\n').map(|p| p + 1).unwrap_or(0);
+    let col = text[line_start..byte_off].encode_utf16().count() as i64;
+    (line, col)
+}
+
+fn uri_to_path(uri: &str) -> PathBuf {
+    let s = uri.strip_prefix("file:///").or_else(|| uri.strip_prefix("file://")).unwrap_or(uri);
+    let mut out = String::new();
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(hex) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+                out.push(hex as char);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i] as char);
+        i += 1;
+    }
+    #[cfg(not(windows))]
+    let out = if !out.starts_with('/') { format!("/{out}") } else { out };
+    PathBuf::from(out)
+}
+
+fn line_col_to_byte(text: &str, line: usize, utf16_col: usize) -> usize {
+    let mut cur_line = 0usize;
+    let mut line_start = 0usize;
+    for (idx, b) in text.bytes().enumerate() {
+        if cur_line == line {
+            break;
+        }
+        if b == b'\n' {
+            cur_line += 1;
+            line_start = idx + 1;
+        }
+    }
+    let mut u16_acc = 0usize;
+    for (rel, ch) in text[line_start..].char_indices() {
+        if u16_acc >= utf16_col || ch == '\n' {
+            return line_start + rel;
+        }
+        u16_acc += ch.len_utf16();
+    }
+    text.len()
+}
+
+fn apply_text_edits(orig: &str, edits: &[JVal]) -> String {
+    let mut spans: Vec<(usize, usize, String)> = edits
+        .iter()
+        .map(|ed| {
+            let r = ed.get("range").unwrap();
+            let s = r.get("start").unwrap();
+            let e = r.get("end").unwrap();
+            let sb = line_col_to_byte(
+                orig,
+                s.get("line").unwrap().as_num().unwrap() as usize,
+                s.get("character").unwrap().as_num().unwrap() as usize,
+            );
+            let eb = line_col_to_byte(
+                orig,
+                e.get("line").unwrap().as_num().unwrap() as usize,
+                e.get("character").unwrap().as_num().unwrap() as usize,
+            );
+            let nt = ed.get("newText").unwrap().as_str().unwrap().to_string();
+            (sb, eb, nt)
+        })
+        .collect();
+    spans.sort_by(|a, b| b.0.cmp(&a.0));
+    let mut out = orig.to_string();
+    for (sb, eb, nt) in spans {
+        out.replace_range(sb..eb, &nt);
+    }
+    out
+}
+
+fn apply_workspace_edit_to_disk(res: &JVal) {
+    let edit = res.get("result").expect("WorkspaceEdit result");
+    if let Some(changes) = edit.get("changes").and_then(|v| v.as_obj()) {
+        for (uri, edits_val) in changes {
+            let p = uri_to_path(uri);
+            let orig = std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("read {}: {e}", p.display()));
+            let updated = apply_text_edits(&orig, edits_val.as_arr().unwrap());
+            std::fs::write(&p, updated).unwrap();
+        }
+    }
+    if let Some(doc_changes) = edit.get("documentChanges").and_then(|v| v.as_arr()) {
+        for dc in doc_changes {
+            if dc.get("kind").and_then(|v| v.as_str()) == Some("rename") {
+                let old_p = uri_to_path(dc.get("oldUri").unwrap().as_str().unwrap());
+                let new_p = uri_to_path(dc.get("newUri").unwrap().as_str().unwrap());
+                std::fs::rename(&old_p, &new_p).unwrap();
+            } else if let Some(td) = dc.get("textDocument") {
+                let p = uri_to_path(td.get("uri").unwrap().as_str().unwrap());
+                let orig = std::fs::read_to_string(&p).unwrap();
+                let updated = apply_text_edits(&orig, dc.get("edits").unwrap().as_arr().unwrap());
+                std::fs::write(&p, updated).unwrap();
+            }
+        }
+    }
+}
+
+fn assert_ksc_check_ok(dir: &Path) {
+    let out = Command::new(ksc_bin())
+        .args(["check"])
+        .current_dir(dir)
+        .output()
+        .expect("run ksc check");
+    assert!(
+        out.status.success(),
+        "ksc check failed in {}:\n{}",
+        dir.display(),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn lsp_a1_shadowed_local_and_error_refuses_rename() {
+    let dir = test_dir("a1_shadow_err");
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(dir.join("ks.toml"), "[package]\nname = \"shpkg\"\n").unwrap();
+    let main_path = dir.join("src/main.ks");
+    let src = "\
+fn use_it(v: i64) -> i64 {
+    v + 1
+}
+
+fn main() {
+    let x = 1
+    if x == 1 {
+        let x = 2
+        let _ = use_it(x)
+    }
+    let _ = use_it(x)
+}
+";
+    std::fs::write(&main_path, src).unwrap();
+    let uri = path_to_file_uri(&main_path);
+
+    let mut c = LspClient::start();
+    c.initialize(false);
+    c.did_open(&uri, src);
+    let _ = c.wait_diag_for(&uri);
+
+    // Cursor on inner `let x = 2` (line 7, col 12) must rename ONLY inner `x`, NOT outer `x`!
+    let (line, col) = find_pos(src, "let x = 2", 0);
+    let ren = c.request(
+        "textDocument/rename",
+        &format!(
+            "{{\"textDocument\":{{\"uri\":{}}},\"position\":{{\"line\":{line},\"character\":{}}},\"newName\":\"inner_x\"}}",
+            json_escape(&uri),
+            col + 4
+        ),
+    );
+    assert!(ren.get("error").is_none(), "inner x rename failed: {ren:?}");
+    apply_workspace_edit_to_disk(&ren);
+    let updated = std::fs::read_to_string(&main_path).unwrap();
+    assert!(updated.contains("let x = 1\n    if x == 1 {\n        let inner_x = 2\n        let _ = use_it(inner_x)\n    }\n    let _ = use_it(x)"), "shadowed rename edited wrong binding:\n{updated}");
+    assert_ksc_check_ok(&dir);
+
+    // With an error in one function, rename must be REFUSED instead of silently dropping uses.
+    let broken = "\
+fn helper(v: i64) -> i64 {
+    v + 1
+}
+
+fn broken() -> i64 {
+    let bad: i64 = \"oops\"
+    helper(bad)
+}
+
+fn main() {
+    let _ = helper(1)
+}
+";
+    c.did_change_full(&uri, 2, broken);
+    let _ = c.wait_diag_for(&uri);
+    let (hline, hcol) = find_pos(broken, "helper(1)", 0);
+    let ren_broken = c.request(
+        "textDocument/rename",
+        &format!(
+            "{{\"textDocument\":{{\"uri\":{}}},\"position\":{{\"line\":{hline},\"character\":{hcol}}},\"newName\":\"helper2\"}}",
+            json_escape(&uri)
+        ),
+    );
+    assert!(
+        ren_broken.get("error").is_some(),
+        "rename must be refused when package has check errors, got: {ren_broken:?}"
+    );
+
+    c.shutdown_and_exit();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn lsp_a1_multimodule_rename_every_kind_and_ksc_check() {
+    let dir = test_dir("a1_all_kinds");
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(dir.join("ks.toml"), "[package]\nname = \"allkinds\"\n").unwrap();
+
+    let tools_path = dir.join("src/tools.ks");
+    let tools_src = "\
+pub comptime let LIMIT: i64 = 10
+
+@derive(Copy, Clone, Eq)
+pub enum Color {
+    Red,
+    Blue,
+}
+
+@derive(Copy, Clone)
+pub type P {
+    pub x: i64,
+}
+
+impl P {
+    pub fn new(x: i64) -> P {
+        P(x: x)
+    }
+
+    pub fn add(self, d: i64) -> P {
+        P(x: self.x + d)
+    }
+}
+
+pub fn grow(v: i64) -> i64 {
+    v + LIMIT
+}
+";
+    let main_path = dir.join("src/main.ks");
+    let main_src = "\
+use tools
+use tools.Color
+use tools.LIMIT
+use tools.P
+
+fn id[T](v: T) -> T {
+    v
+}
+
+fn main() {
+    let p = P.new(1).add(2).add(3)
+    let c = Color.Red
+    let _ = match c {
+        Color.Red => LIMIT,
+        Color.Blue => 0,
+    }
+    let msg = f\"{tools.grow(p.x)} {id[i64](p.x)}\"
+    assert(!msg.is_empty())
+    let xs = [1i64, 2i64]
+    var total = 0i64
+    for item in xs[..] {
+        total += item
+    }
+    let pairs = [(1i64, 2i64)]
+    for (k, v) in pairs[..] {
+        total += k + v
+    }
+    let f = fn(acc: i64) -> i64 => acc + 1
+    assert(f(total) > 0)
+}
+";
+    std::fs::write(&tools_path, tools_src).unwrap();
+    std::fs::write(&main_path, main_src).unwrap();
+    assert_ksc_check_ok(&dir);
+
+    let main_uri = path_to_file_uri(&main_path);
+    let tools_uri = path_to_file_uri(&tools_path);
+
+    let mut c = LspClient::start();
+    // Initialize WITH resourceOperations: ["rename"] for module rename.
+    let init = c.request(
+        "initialize",
+        "{\"processId\":null,\"rootUri\":null,\"capabilities\":{\"workspace\":{\"workspaceEdit\":{\"resourceOperations\":[\"rename\"]}}}}",
+    );
+    assert!(init.get("error").is_none());
+    c.notify("initialized", "{}");
+    c.did_open(&main_uri, main_src);
+    c.did_open(&tools_uri, tools_src);
+    let _ = c.wait_diag_for(&main_uri);
+
+    let mut ver = 1i64;
+    let renames: Vec<(&str, usize, usize, &str)> = vec![
+        ("P.new", 0, 0, "Pt"),
+        ("Color.Red", 0, 0, "Hue"),
+        ("LIMIT", 1, 0, "MAX_VAL"),
+        (".add(2)", 0, 1, "bump"),
+        ("id[i64]", 0, 0, "ident"),
+        ("p.x", 0, 2, "val"),
+        ("item", 0, 0, "elem"),
+        ("(k, v)", 0, 1, "key"),
+        ("acc: i64", 0, 0, "num"),
+        ("tools.grow", 0, 6, "scale"),
+    ];
+
+    for (needle, nth, offset, new_name) in renames {
+        let cur_main = std::fs::read_to_string(&main_path).unwrap();
+        let (line, col) = find_pos(&cur_main, needle, nth);
+        let ren = c.request(
+            "textDocument/rename",
+            &format!(
+                "{{\"textDocument\":{{\"uri\":{}}},\"position\":{{\"line\":{line},\"character\":{}}},\"newName\":{}}}",
+                json_escape(&main_uri),
+                col + offset as i64,
+                json_escape(new_name)
+            ),
+        );
+        assert!(
+            ren.get("error").is_none(),
+            "rename `{needle}` -> `{new_name}` failed: {ren:?}"
+        );
+        apply_workspace_edit_to_disk(&ren);
+        assert_ksc_check_ok(&dir);
+
+        // Sync both files into LSP before next rename.
+        ver += 1;
+        let nm = std::fs::read_to_string(&main_path).unwrap();
+        let nt = std::fs::read_to_string(&tools_path).unwrap();
+        c.did_change_full(&main_uri, ver, &nm);
+        c.did_change_full(&tools_uri, ver, &nt);
+        let _ = c.wait_diag_for(&main_uri);
+    }
+
+    // Module rename (`tools` -> `helpers`): must return documentChanges with `"rename"` op AND pass `ksc check`!
+    let cur_main = std::fs::read_to_string(&main_path).unwrap();
+    let (mline, mcol) = find_pos(&cur_main, "tools.scale", 0);
+    let mod_ren = c.request(
+        "textDocument/rename",
+        &format!(
+            "{{\"textDocument\":{{\"uri\":{}}},\"position\":{{\"line\":{mline},\"character\":{mcol}}},\"newName\":\"helpers\"}}",
+            json_escape(&main_uri)
+        ),
+    );
+    assert!(mod_ren.get("error").is_none(), "module rename failed: {mod_ren:?}");
+    let dcs = mod_ren
+        .get("result")
+        .and_then(|r| r.get("documentChanges"))
+        .and_then(|v| v.as_arr())
+        .expect("module rename must emit documentChanges");
+    assert!(
+        dcs.iter().any(|d| d.get("kind").and_then(|v| v.as_str()) == Some("rename")),
+        "module rename must include file rename op: {dcs:?}"
+    );
+    apply_workspace_edit_to_disk(&mod_ren);
+    assert!(dir.join("src/helpers.ks").exists(), "helpers.ks should exist after module rename");
+    assert_ksc_check_ok(&dir);
+    c.shutdown_and_exit();
+
+    // Without `resourceOperations: ["rename"]`, module rename must be refused clearly.
+    let mut c2 = LspClient::start();
+    c2.initialize(false);
+    let helpers_main = std::fs::read_to_string(&main_path).unwrap();
+    c2.did_open(&main_uri, &helpers_main);
+    let _ = c2.wait_diag_for(&main_uri);
+    let (hline, hcol) = find_pos(&helpers_main, "helpers.scale", 0);
+    let refused = c2.request(
+        "textDocument/rename",
+        &format!(
+            "{{\"textDocument\":{{\"uri\":{}}},\"position\":{{\"line\":{hline},\"character\":{hcol}}},\"newName\":\"mod2\"}}",
+            json_escape(&main_uri)
+        ),
+    );
+    assert!(
+        refused.get("error").is_some(),
+        "module rename without client file-rename capability must be refused: {refused:?}"
+    );
+    c2.shutdown_and_exit();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn lsp_a2_unresolved_use_no_crash_and_completion() {
+    let dir = test_dir("a2_bad_use");
+    let file = dir.join("main.ks");
+    let src = "\
+use foo.bar
+
+type Point {
+    pub x: i64,
+    pub y: i64,
+}
+
+fn main() {
+    let p = Point(x: 1, y: 2)
+    let _ = p.
+}
+";
+    std::fs::write(&file, src).unwrap();
+    let uri = path_to_file_uri(&file);
+
+    let mut c = LspClient::start();
+    c.initialize(false);
+    c.did_open(&uri, src);
+    let _ = c.wait_diag_for(&uri);
+
+    let (line, col) = find_pos(src, "p.", 0);
+    let comp = c.request(
+        "textDocument/completion",
+        &format!(
+            "{{\"textDocument\":{{\"uri\":{}}},\"position\":{{\"line\":{line},\"character\":{}}}}}",
+            json_escape(&uri),
+            col + 2
+        ),
+    );
+    assert!(comp.get("error").is_none(), "completion crashed/errored on bad use: {comp:?}");
+    let labels: Vec<&str> = comp
+        .get("result")
+        .and_then(|v| v.as_arr())
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(|it| it.get("label").and_then(|v| v.as_str()))
+        .collect();
+    assert!(
+        labels.contains(&"x") && labels.contains(&"y"),
+        "expected x, y even with unresolved `use foo.bar`, got: {labels:?}"
+    );
+
+    c.shutdown_and_exit();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn lsp_a3_completion_traits_bounds_derives_numbers_types_ctors_unclosed_and_same_name() {
+    let dir = test_dir("a3_comp");
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(dir.join("ks.toml"), "[package]\nname = \"compkg\"\n").unwrap();
+
+    let mod_a = "\
+pub type Dup {
+    pub a: i64,
+}
+impl Dup {
+    pub fn only_a(self) -> i64 { self.a }
+}
+";
+    let mod_b = "\
+pub type Dup {
+    pub b: i64,
+}
+impl Dup {
+    pub fn only_b(self) -> i64 { self.b }
+}
+";
+    std::fs::write(dir.join("src/mod_a.ks"), mod_a).unwrap();
+    std::fs::write(dir.join("src/mod_b.ks"), mod_b).unwrap();
+
+    let main_path = dir.join("src/main.ks");
+    let base_header = "\
+use mod_a
+use mod_b
+
+trait Area {
+    fn area(self) -> i64
+}
+
+@derive(Clone)
+type Boxed {
+    pub w: i64,
+}
+
+impl Area for Boxed {
+    fn area(self) -> i64 { self.w * self.w }
+}
+
+fn check_bound[T: Area](v: T) -> i64 {
+    v.area()
+}
+";
+    let main_init = format!("{base_header}\nfn main() {{\n    let _ = 1\n}}\n");
+    std::fs::write(&main_path, &main_init).unwrap();
+    let uri = path_to_file_uri(&main_path);
+
+    let mut c = LspClient::start();
+    c.initialize(false);
+    c.did_open(&uri, &main_init);
+    let _ = c.wait_diag_for(&uri);
+
+    let mut ver = 1i64;
+    let mut query_comp = |body: &str, marker: &str, extra_col: i64| -> Vec<String> {
+        ver += 1;
+        let full = format!("{base_header}\n{body}");
+        c.did_change_full(&uri, ver, &full);
+        let _ = c.wait_diag_for(&uri);
+        let (line, col) = find_pos(&full, marker, 0);
+        let res = c.request(
+            "textDocument/completion",
+            &format!(
+                "{{\"textDocument\":{{\"uri\":{}}},\"position\":{{\"line\":{line},\"character\":{}}}}}",
+                json_escape(&uri),
+                col + extra_col
+            ),
+        );
+        res.get("result")
+            .and_then(|v| v.as_arr())
+            .unwrap_or(&[])
+            .iter()
+            .filter_map(|it| it.get("label").and_then(|v| v.as_str()).map(|s| s.to_string()))
+            .collect()
+    };
+
+    // 1. `io.` on BlockingIo (trait methods)
+    let io_labels = query_comp("fn main() {\n    let io = BlockingIo.new()\n    io.\n}\n", "io.", 3);
+    assert!(io_labels.iter().any(|s| s == "println"), "expected println on BlockingIo, got: {io_labels:?}");
+
+    // 2. `v.` on generic `T: Area`
+    let bound_labels = query_comp("fn f[T: Area](v: T) {\n    let _ = v.\n}\n", "v.", 2);
+    assert!(bound_labels.iter().any(|s| s == "area"), "expected area on T: Area, got: {bound_labels:?}");
+
+    // 3. Derived `clone` on `@derive(Clone) type Boxed`
+    let drv_labels = query_comp("fn main() {\n    let b = Boxed(w: 3)\n    let _ = b.\n}\n", "b.", 2);
+    assert!(drv_labels.iter().any(|s| s == "clone") && drv_labels.iter().any(|s| s == "area"), "expected clone & area on Boxed, got: {drv_labels:?}");
+
+    // 4. Number methods `1.to`
+    let num_labels = query_comp("fn main() {\n    let _ = 1.to\n}\n", "1.to", 4);
+    assert!(num_labels.iter().any(|s| s == "to_string"), "expected to_string on 1.to, got: {num_labels:?}");
+
+    // 5. Type completion after `let t: `
+    let ty_labels = query_comp("fn main() {\n    let t: \n}\n", "let t: ", 7);
+    assert!(ty_labels.iter().any(|s| s == "Boxed") && ty_labels.iter().any(|s| s == "i64"), "expected Boxed & i64 after `let t: `, got: {ty_labels:?}");
+
+    // 6. Struct constructor field names `Boxed(`
+    let ctor_labels = query_comp("fn main() {\n    let _ = Boxed(\n}\n", "Boxed(", 6);
+    assert!(ctor_labels.iter().any(|s| s == "w"), "expected field `w` in `Boxed(`, got: {ctor_labels:?}");
+
+    // 7. Unclosed `match b.`, `io.println(b.`, `if b.`
+    let match_labels = query_comp("fn main() {\n    let b = Boxed(w: 3)\n    match b.\n}\n", "match b.", 8);
+    assert!(match_labels.iter().any(|s| s == "w"), "expected `w` in `match b.`, got: {match_labels:?}");
+
+    let call_labels = query_comp("fn main() {\n    let io = BlockingIo.new()\n    let b = Boxed(w: 3)\n    io.println(b.\n}\n", "io.println(b.", 13);
+    assert!(call_labels.iter().any(|s| s == "w"), "expected `w` in `io.println(b.`, got: {call_labels:?}");
+
+    let if_labels = query_comp("fn main() {\n    let b = Boxed(w: 3)\n    if b.\n}\n", "if b.", 5);
+    assert!(if_labels.iter().any(|s| s == "w"), "expected `w` in `if b.`, got: {if_labels:?}");
+
+    // 8. Same-named types in two modules do not mix up methods
+    let dup_labels = query_comp("fn main() {\n    let x = mod_a.Dup(a: 1)\n    let _ = x.\n}\n", "x.", 2);
+    assert!(
+        dup_labels.iter().any(|s| s == "only_a") && !dup_labels.iter().any(|s| s == "only_b"),
+        "mod_a.Dup must have only_a and NOT only_b, got: {dup_labels:?}"
+    );
+
+    c.shutdown_and_exit();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn lsp_a4_signature_help_strings_nested_if_and_clean_labels() {
+    let dir = test_dir("a4_sig");
+    let file = dir.join("main.ks");
+    let base = "\
+type P {
+    pub x: i64,
+}
+
+impl P {
+    pub fn make(a: i64, b: Str, c: i64) -> P {
+        let _ = b
+        P(x: a + c)
+    }
+
+    pub fn add(self, d: i64, e: i64) -> i64 {
+        self.x + d + e
+    }
+}
+";
+    let init_src = format!("{base}\nfn main() {{\n    let _ = 1\n}}\n");
+    std::fs::write(&file, &init_src).unwrap();
+    let uri = path_to_file_uri(&file);
+
+    let mut c = LspClient::start();
+    c.initialize(false);
+    c.did_open(&uri, &init_src);
+    let _ = c.wait_diag_for(&uri);
+
+    let mut ver = 1i64;
+    let mut query_sig = |body: &str, marker: &str, extra_col: i64| -> JVal {
+        ver += 1;
+        let full = format!("{base}\n{body}");
+        c.did_change_full(&uri, ver, &full);
+        let _ = c.wait_diag_for(&uri);
+        let (line, col) = find_pos(&full, marker, 0);
+        c.request(
+            "textDocument/signatureHelp",
+            &format!(
+                "{{\"textDocument\":{{\"uri\":{}}},\"position\":{{\"line\":{line},\"character\":{}}}}}",
+                json_escape(&uri),
+                col + extra_col
+            ),
+        )
+    };
+
+    // 1. Comma and `(` inside string literal ignored: `P.make(1, "a, b(", ` -> activeParameter == 2
+    let s1 = query_sig("fn main() {\n    let _ = P.make(1, \"a, b(\", \n}\n", "\"a, b(\", ", 9);
+    let r1 = s1.get("result").expect("sig1 result");
+    assert_eq!(r1.get("activeParameter").and_then(|v| v.as_num()), Some(2), "string comma/paren must be ignored: {s1:?}");
+
+    // 2. Nested inner call: `p.add(p.add(1, ), 3)` -> activeParameter == 1 on inner `add`
+    let s2 = query_sig("fn main() {\n    let p = P(x: 1)\n    let _ = p.add(p.add(1, ), 3)\n}\n", "p.add(1, ", 9);
+    let r2 = s2.get("result").expect("sig2 result");
+    assert_eq!(r2.get("activeParameter").and_then(|v| v.as_num()), Some(1), "inner nested call sig help failed: {s2:?}");
+
+    // 3. Call inside `if` condition: `if p.add(1, ) > 2 { }` -> activeParameter == 1
+    let s3 = query_sig("fn main() {\n    let p = P(x: 1)\n    if p.add(1, ) > 2 { }\n}\n", "p.add(1, ", 9);
+    let r3 = s3.get("result").expect("sig3 result");
+    assert_eq!(r3.get("activeParameter").and_then(|v| v.as_num()), Some(1), "if-condition call sig help failed: {s3:?}");
+
+    // 4. Std method `replaced(from: Str, to: Str)` has clean parameter labels (no `from: from: Str`)
+    let s4 = query_sig("fn main() {\n    let s = \"abc\".to_string()\n    let _ = s.replaced(\"a\", \n}\n", "replaced(\"a\", ", 14);
+    let r4 = s4.get("result").expect("sig4 result");
+    let label4 = r4
+        .get("signatures")
+        .and_then(|v| v.as_arr())
+        .and_then(|a| a.first())
+        .and_then(|s| s.get("label"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    assert!(
+        label4.contains("from: Str") && !label4.contains("from: from:"),
+        "duplicate parameter label detected: {label4:?}"
+    );
+
+    c.shutdown_and_exit();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn lsp_a6_compiler_file_opened_alone_finds_root() {
+    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let target = manifest_dir.join("compiler/lsp/lsp_pos.ks");
+    let src = std::fs::read_to_string(&target).unwrap();
+    let uri = path_to_file_uri(&target);
+
+    let mut c = LspClient::start();
+    c.initialize(false);
+    c.did_open(&uri, &src);
+    let diags = c.wait_diag_for(&uri);
+    let missing_mod = diags.iter().any(|d| {
+        d.get("message")
+            .and_then(|v| v.as_str())
+            .map(|m| m.contains("cannot find module"))
+            .unwrap_or(false)
+    });
+    assert!(
+        !missing_mod,
+        "opening compiler/lsp/lsp_pos.ks alone must find compiler/ksc.ks root with zero missing-module errors, got: {diags:?}"
+    );
+    c.shutdown_and_exit();
+}

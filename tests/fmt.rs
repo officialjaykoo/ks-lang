@@ -344,3 +344,37 @@ fn fmt_fuzz_all_compiler_and_std_files() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn fmt_no_trailing_newline_lf_and_crlf() {
+    // A5: files without a trailing newline must format cleanly (both LF and CRLF).
+    let (ok_lf, out_lf, err_lf) = fmt_stdin("fn main() {\n  let x=1+2\n}");
+    assert!(ok_lf, "ksc fmt --stdin failed without trailing LF:\n{err_lf}");
+    assert_eq!(out_lf, "fn main() {\n    let x = 1 + 2\n}\n");
+
+    let (ok_crlf, out_crlf, err_crlf) = fmt_stdin("fn main() {\r\n  let x=1+2\r\n}");
+    assert!(ok_crlf, "ksc fmt --stdin failed without trailing CRLF:\n{err_crlf}");
+    assert_eq!(out_crlf, "fn main() {\r\n    let x = 1 + 2\r\n}\r\n");
+
+    let dir = test_dir("no_trailing_nl");
+    let f_lf = dir.join("no_nl.ks");
+    let f_crlf = dir.join("no_nl_crlf.ks");
+    std::fs::write(&f_lf, "fn f(a:i64)->i64 {\n  a+1\n}").unwrap();
+    std::fs::write(&f_crlf, "fn f(a:i64)->i64 {\r\n  a+1\r\n}").unwrap();
+
+    for f in [&f_lf, &f_crlf] {
+        let run = Command::new(ksc_bin())
+            .args(["fmt", f.to_str().unwrap()])
+            .output()
+            .unwrap();
+        assert!(
+            run.status.success(),
+            "ksc fmt failed on {} without final newline:\n{}",
+            f.display(),
+            String::from_utf8_lossy(&run.stderr)
+        );
+    }
+    assert_eq!(std::fs::read_to_string(&f_lf).unwrap(), "fn f(a: i64) -> i64 {\n    a + 1\n}\n");
+    assert_eq!(std::fs::read_to_string(&f_crlf).unwrap(), "fn f(a: i64) -> i64 {\r\n    a + 1\r\n}\r\n");
+    let _ = std::fs::remove_dir_all(&dir);
+}
