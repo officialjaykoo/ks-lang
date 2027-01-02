@@ -8,7 +8,7 @@ Division and square root are the slowest instructions for floats. Where 10 corre
 - **Not** for money, for results that have to match other programs to the last digit, or for numbers that can be 0 or outside of the range of `f32` (1.2e-38 to 3.4e38): the result means nothing then. Add a small number, as `soft` does.
 - **Measured**, 1,000 bodies: **2.7x** the same loop with `sqrt()` and `/`. `@fast_math` alone gives nothing here: the time is in the root.
 
-```ks
+```pado
 // The pull of all bodies on one at (x, y, z), without its direction: the sum of mass / distance.
 fn potential(xs: Slice[f64], ys: Slice[f64], zs: Slice[f64], mass: Slice[f64], x: f64, y: f64, z: f64) -> f64 {
     let n = xs.len()

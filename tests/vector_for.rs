@@ -25,10 +25,10 @@ fn extract_ir_fn(ir: &str, fn_name: &str) -> String {
 
 #[test]
 fn stage3_vector_for_emits_simd_and_matches_scalar() {
-    let dir = std::env::temp_dir().join(format!("ks_s3_vec_for_ir_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_s3_vec_for_ir_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let ks_file = dir.join("vec_for.ks");
+    let pado_file = dir.join("vec_for.pa");
     let exe_file = dir.join(if cfg!(windows) {
         "vec_for.exe"
     } else {
@@ -36,7 +36,7 @@ fn stage3_vector_for_emits_simd_and_matches_scalar() {
     });
 
     std::fs::write(
-        &ks_file,
+        &pado_file,
         r#"
 fn axpy_vec(a: List[f64], b: List[f64], inout out: List[f64], scale: f64, depth: i64) -> f64 {
     let n = a.len()
@@ -146,17 +146,17 @@ fn main() {
     )
     .unwrap();
 
-    let ksc = env!("CARGO_BIN_EXE_ksc");
-    let build_out = Command::new(ksc)
+    let pado = env!("CARGO_BIN_EXE_pado");
+    let build_out = Command::new(pado)
         .args([
             "build",
             "--emit-llvm",
-            ks_file.to_str().unwrap(),
+            pado_file.to_str().unwrap(),
             "-o",
             exe_file.to_str().unwrap(),
         ])
         .output()
-        .expect("run ksc build --emit-llvm");
+        .expect("run pado build --emit-llvm");
     assert!(
         build_out.status.success(),
         "vector for build failed:\nstderr: {}",
@@ -200,10 +200,10 @@ fn main() {
 
 #[test]
 fn stage3_vector_for_rejects_unvectorizable_loops_e0036() {
-    let dir = std::env::temp_dir().join(format!("ks_s3_vec_for_err_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_s3_vec_for_err_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let ksc = env!("CARGO_BIN_EXE_ksc");
+    let pado = env!("CARGO_BIN_EXE_pado");
 
     let cases: &[(&str, &str, &str)] = &[
         (
@@ -301,18 +301,18 @@ fn main() {
     ];
 
     for (name, src, expected_code) in cases {
-        let ks_file = dir.join(format!("{name}.ks"));
+        let pado_file = dir.join(format!("{name}.pa"));
         let exe_file = dir.join(format!("{name}.exe"));
-        std::fs::write(&ks_file, src).unwrap();
-        let out = Command::new(ksc)
+        std::fs::write(&pado_file, src).unwrap();
+        let out = Command::new(pado)
             .args([
                 "build",
-                ks_file.to_str().unwrap(),
+                pado_file.to_str().unwrap(),
                 "-o",
                 exe_file.to_str().unwrap(),
             ])
             .output()
-            .expect("run ksc build");
+            .expect("run pado build");
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(
             !out.status.success(),
@@ -326,16 +326,16 @@ fn main() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Regression test for vector load/store alignment under native AVX2 (`ksc build`):
+/// Regression test for vector load/store alignment under native AVX2 (`pado build`):
 /// a `List[f64]` (16-byte malloc alignment) and an odd-offset `Slice[f64]` (`a[1..n]`,
 /// 8-byte aligned — guaranteed NOT 16/32/64-byte aligned) must execute `vector for(width: 8)`
 /// without an aligned-load GPF (`vmovapd`).
 #[test]
 fn stage3_vector_for_unaligned_list_and_odd_slice_release_runs() {
-    let dir = std::env::temp_dir().join(format!("ks_s3_vec_align_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_s3_vec_align_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let ks_file = dir.join("vec_align.ks");
+    let pado_file = dir.join("vec_align.pa");
     let exe_file = dir.join(if cfg!(windows) {
         "vec_align.exe"
     } else {
@@ -343,7 +343,7 @@ fn stage3_vector_for_unaligned_list_and_odd_slice_release_runs() {
     });
 
     std::fs::write(
-        &ks_file,
+        &pado_file,
         r#"
 fn run_slice(a: Slice[f64], inout out: SliceMut[f64]) {
     let n = a.len()
@@ -381,16 +381,16 @@ fn main() {
     )
     .unwrap();
 
-    let ksc = env!("CARGO_BIN_EXE_ksc");
-    let build_out = Command::new(ksc)
+    let pado = env!("CARGO_BIN_EXE_pado");
+    let build_out = Command::new(pado)
         .args([
             "build",
-            ks_file.to_str().unwrap(),
+            pado_file.to_str().unwrap(),
             "-o",
             exe_file.to_str().unwrap(),
         ])
         .output()
-        .expect("run ksc build");
+        .expect("run pado build");
     assert!(
         build_out.status.success(),
         "vec_align build failed:\nstderr: {}",
@@ -410,10 +410,10 @@ fn main() {
 /// 2) a `while` body that divides (and takes remainder) by a value that is zero only on finished lanes.
 #[test]
 fn stage3_vector_for_while_masked_safety_oob_and_div_zero() {
-    let dir = std::env::temp_dir().join(format!("ks_s3_vec_safety_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_s3_vec_safety_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let ks_file = dir.join("vec_safety.ks");
+    let pado_file = dir.join("vec_safety.pa");
     let exe_file = dir.join(if cfg!(windows) {
         "vec_safety.exe"
     } else {
@@ -421,7 +421,7 @@ fn stage3_vector_for_while_masked_safety_oob_and_div_zero() {
     });
 
     std::fs::write(
-        &ks_file,
+        &pado_file,
         r#"
 fn while_oob_list_index(a: List[f64], inout out: List[f64]) {
     let n = out.len()
@@ -533,16 +533,16 @@ fn main() {
     )
     .unwrap();
 
-    let ksc = env!("CARGO_BIN_EXE_ksc");
-    let build_out = Command::new(ksc)
+    let pado = env!("CARGO_BIN_EXE_pado");
+    let build_out = Command::new(pado)
         .args([
             "build",
-            ks_file.to_str().unwrap(),
+            pado_file.to_str().unwrap(),
             "-o",
             exe_file.to_str().unwrap(),
         ])
         .output()
-        .expect("run ksc build");
+        .expect("run pado build");
     assert!(
         build_out.status.success(),
         "vec_safety build failed:\nstderr: {}",
@@ -560,14 +560,14 @@ fn main() {
 /// A load under a condition reads all lanes at once only if all of them are in the list.
 #[test]
 fn load_under_a_condition_stays_in_bounds() {
-    let dir = std::env::temp_dir().join(format!("ks_vec_masked_load_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_vec_masked_load_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let build = |name: &str, src: &str| {
-        let (file, exe) = (dir.join(format!("{name}.ks")), dir.join(format!("{name}.exe")));
+        let (file, exe) = (dir.join(format!("{name}.pa")), dir.join(format!("{name}.exe")));
         std::fs::write(&file, src).unwrap();
         let args = ["build", file.to_str().unwrap(), "-o", exe.to_str().unwrap(), "--emit-llvm"];
-        let out = Command::new(env!("CARGO_BIN_EXE_ksc")).args(args).output().unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_pado")).args(args).output().unwrap();
         assert!(out.status.success(), "{name}:\n{}", String::from_utf8_lossy(&out.stderr));
         let run = Command::new(&exe).output().unwrap();
         let ir = std::fs::read_to_string(exe.with_extension("ll")).unwrap_or_default();
@@ -610,12 +610,12 @@ fn main() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-fn ksc(tag: &str, args: &[&str], src: &str) -> (bool, String) {
-    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("ks_vec_for_{tag}"));
+fn pado(tag: &str, args: &[&str], src: &str) -> (bool, String) {
+    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("pado_vec_for_{tag}"));
     std::fs::create_dir_all(&dir).unwrap();
-    let file = dir.join("t.ks");
+    let file = dir.join("t.pa");
     std::fs::write(&file, src).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_ksc")).args(args).arg(&file).output().unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_pado")).args(args).arg(&file).output().unwrap();
     let text = [out.stdout, out.stderr].map(|b| String::from_utf8_lossy(&b).into_owned()).concat();
     (out.status.success(), text)
 }
@@ -686,7 +686,7 @@ fn main() {
 }
 "#;
     for args in [&["run"][..], &["run", "--check-overflow"]] {
-        let (ok, text) = ksc("before", args, src);
+        let (ok, text) = pado("before", args, src);
         assert!(ok && text.contains("ok"), "{args:?}: {text}");
     }
 }
@@ -707,7 +707,7 @@ fn a_vector_for_rejects_reads_before_the_start_and_of_other_lanes() {
             "fn f(inout xs: List[i64], inout o: List[i64]) {{\n    let n = xs.len()\n    vector {body}\n}}\n\
              fn main() {{\n    var a = List[i64].filled(9, 1)\n    var b = a.clone()\n    f(&a, &b)\n}}\n"
         );
-        let (ok, text) = ksc(tag, &["build", "--error-format=json"], &src);
+        let (ok, text) = pado(tag, &["build", "--error-format=json"], &src);
         assert!(!ok && text.contains(code) && text.contains(message), "{tag}: {text}");
     }
 }
@@ -730,7 +730,7 @@ fn a_vector_for_rejects_what_its_lanes_would_do_in_another_order() {
              var a: Array[i64, 16] = Array.filled(1)\n    var m: Array[Array[i64, 8], 8] = Array.filled(Array.filled(0))\n    vector for i in 0usize..8 {{ {body} }}\n    \
              assert(n + b[checked 0].wrapping_to_usize() + m[checked 0][0].wrapping_to_usize() + a[checked 0].wrapping_to_usize() > 0)\n}}\n"
         );
-        let (ok, text) = ksc(tag, &["build", "--error-format=json"], &src);
+        let (ok, text) = pado(tag, &["build", "--error-format=json"], &src);
         assert!(!ok && text.contains("E0036") && text.contains(message), "{tag}: {text}");
     }
 }

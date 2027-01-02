@@ -1,33 +1,33 @@
 use std::process::Command;
 
 fn run_ksc_test(name: &str, src: &str) -> std::process::Output {
-    let ksc = env!("CARGO_BIN_EXE_ksc");
-    let dir = std::env::temp_dir().join(format!("ks_s4_ref_{name}_{}", std::process::id()));
+    let pado = env!("CARGO_BIN_EXE_pado");
+    let dir = std::env::temp_dir().join(format!("pado_s4_ref_{name}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let src_path = dir.join("main.ks");
+    let src_path = dir.join("main.pa");
     std::fs::write(&src_path, src).unwrap();
 
-    let out = Command::new(ksc)
+    let out = Command::new(pado)
         .args(["test", src_path.to_str().unwrap()])
         .output()
-        .expect("run ksc test");
+        .expect("run pado test");
     let _ = std::fs::remove_dir_all(&dir);
     out
 }
 
 fn expect_check_err(name: &str, src: &str, expected_substr: &str) {
-    let ksc = env!("CARGO_BIN_EXE_ksc");
-    let dir = std::env::temp_dir().join(format!("ks_s4_ref_err_{name}_{}", std::process::id()));
+    let pado = env!("CARGO_BIN_EXE_pado");
+    let dir = std::env::temp_dir().join(format!("pado_s4_ref_err_{name}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let src_path = dir.join("main.ks");
+    let src_path = dir.join("main.pa");
     std::fs::write(&src_path, src).unwrap();
 
-    let out = Command::new(ksc)
+    let out = Command::new(pado)
         .args(["check", src_path.to_str().unwrap()])
         .output()
-        .expect("run ksc check");
+        .expect("run pado check");
     let _ = std::fs::remove_dir_all(&dir);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
@@ -93,15 +93,15 @@ fn main() {
         "expected @reference ok lines in stdout:\n{stdout}"
     );
 
-    // Normal `ksc build --emit-llvm` must ignore `@reference` (zero runner code in IR).
-    let ksc = env!("CARGO_BIN_EXE_ksc");
-    let dir = std::env::temp_dir().join(format!("ks_s4_ref_ir_{}", std::process::id()));
+    // Normal `pado build --emit-llvm` must ignore `@reference` (zero runner code in IR).
+    let pado = env!("CARGO_BIN_EXE_pado");
+    let dir = std::env::temp_dir().join(format!("pado_s4_ref_ir_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let src_path = dir.join("main.ks");
+    let src_path = dir.join("main.pa");
     let exe_path = dir.join(if cfg!(windows) { "main.exe" } else { "main" });
     std::fs::write(&src_path, src).unwrap();
-    let build = Command::new(ksc)
+    let build = Command::new(pado)
         .args([
             "build",
             "--emit-llvm",
@@ -110,17 +110,17 @@ fn main() {
             exe_path.to_str().unwrap(),
         ])
         .output()
-        .expect("run ksc build --emit-llvm");
+        .expect("run pado build --emit-llvm");
     let ir = std::fs::read_to_string(exe_path.with_extension("ll")).unwrap_or_default();
     let _ = std::fs::remove_dir_all(&dir);
     assert!(
         build.status.success(),
-        "ksc build failed:\n{}",
+        "pado build failed:\n{}",
         String::from_utf8_lossy(&build.stderr)
     );
     assert!(
-        !ir.contains("__ks_ref_"),
-        "normal ksc build must not emit @reference harness code"
+        !ir.contains("__pado_ref_"),
+        "normal pado build must not emit @reference harness code"
     );
 }
 
@@ -144,7 +144,7 @@ fn double_wrong(x: i64) -> i64 {
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
         !out.status.success(),
-        "expected wrong fast version to fail ksc test"
+        "expected wrong fast version to fail pado test"
     );
     assert!(
         stdout.contains("FAIL @reference: double_wrong vs double_plain")
@@ -182,7 +182,7 @@ fn ok_fast(x: i64) -> i64 {
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
         !out.status.success(),
-        "expected aborting fast version to fail ksc test"
+        "expected aborting fast version to fail pado test"
     );
     assert!(
         stdout.contains("FAIL @reference: panicking_fast vs safe_plain")

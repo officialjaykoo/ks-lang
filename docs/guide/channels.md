@@ -4,7 +4,7 @@ Send values from thread to thread.
 
 `channel[T](cap)` gives a sender and a receiver; both can be cloned. With a capacity, `send` waits while it is full. The channel closes when the last sender is dropped or one calls `close()`. After that, `recv` returns what is left and then an `Err`.
 
-```ks
+```pado
 use std.sync.AtomicI64
 use std.sync.Ordering
 use std.sync.channel

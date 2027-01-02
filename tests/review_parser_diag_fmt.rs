@@ -1,14 +1,14 @@
 use std::path::PathBuf;
 use std::process::Command;
 
-fn ksc_bin() -> &'static str {
-    env!("CARGO_BIN_EXE_ksc")
+fn pado_bin() -> &'static str {
+    env!("CARGO_BIN_EXE_pado")
 }
 
 fn work_dir(tag: &str) -> PathBuf {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("target/tmp")
-        .join(format!("ks_rev_pdf_{tag}"));
+        .join(format!("pado_rev_pdf_{tag}"));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
@@ -16,21 +16,21 @@ fn work_dir(tag: &str) -> PathBuf {
 
 fn run_ok(tag: &str, src: &str) {
     let dir = work_dir(tag);
-    let ks_file = dir.join(format!("{tag}.ks"));
+    let pado_file = dir.join(format!("{tag}.pa"));
     let exe_file = dir.join(if cfg!(windows) {
         format!("{tag}.exe")
     } else {
         tag.to_string()
     });
-    std::fs::write(&ks_file, src).unwrap();
+    std::fs::write(&pado_file, src).unwrap();
 
-    let build = Command::new(ksc_bin())
-        .args(["build", ks_file.to_str().unwrap(), "-o", exe_file.to_str().unwrap()])
+    let build = Command::new(pado_bin())
+        .args(["build", pado_file.to_str().unwrap(), "-o", exe_file.to_str().unwrap()])
         .output()
-        .expect("run ksc build");
+        .expect("run pado build");
     assert!(
         build.status.success(),
-        "ksc build failed for {tag}:\nstderr:\n{}",
+        "pado build failed for {tag}:\nstderr:\n{}",
         String::from_utf8_lossy(&build.stderr)
     );
 
@@ -46,16 +46,16 @@ fn run_ok(tag: &str, src: &str) {
 
 fn check_err_stderr(tag: &str, src: &str) -> String {
     let dir = work_dir(tag);
-    let ks_file = dir.join(format!("{tag}.ks"));
-    std::fs::write(&ks_file, src).unwrap();
+    let pado_file = dir.join(format!("{tag}.pa"));
+    std::fs::write(&pado_file, src).unwrap();
 
-    let out = Command::new(ksc_bin())
-        .args(["check", ks_file.to_str().unwrap()])
+    let out = Command::new(pado_bin())
+        .args(["check", pado_file.to_str().unwrap()])
         .output()
-        .expect("run ksc check");
+        .expect("run pado check");
     assert!(
         !out.status.success(),
-        "expected ksc check to fail for {tag}, but it succeeded"
+        "expected pado check to fail for {tag}, but it succeeded"
     );
     let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
     let _ = std::fs::remove_dir_all(&dir);

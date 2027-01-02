@@ -2,12 +2,12 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
-fn ksc_bin() -> &'static str {
-    env!("CARGO_BIN_EXE_ksc")
+fn pado_bin() -> &'static str {
+    env!("CARGO_BIN_EXE_pado")
 }
 
 fn test_dir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("ks_lsp_test_{name}_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_lsp_test_{name}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
@@ -277,13 +277,13 @@ struct LspClient {
 
 impl LspClient {
     fn start() -> Self {
-        let mut child = Command::new(ksc_bin())
+        let mut child = Command::new(pado_bin())
             .args(["lsp"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
-            .expect("spawn ksc lsp");
+            .expect("spawn pado lsp");
         let stdin = child.stdin.take().unwrap();
         let stdout = BufReader::new(child.stdout.take().unwrap());
         Self {
@@ -306,7 +306,7 @@ impl LspClient {
         loop {
             let mut line = String::new();
             let n = self.stdout.read_line(&mut line).expect("read header");
-            assert!(n > 0, "unexpected EOF from ksc lsp");
+            assert!(n > 0, "unexpected EOF from pado lsp");
             let trimmed = line.trim();
             if trimmed.is_empty() {
                 if content_len.is_some() {
@@ -377,7 +377,7 @@ impl LspClient {
         self.notify(
             "textDocument/didOpen",
             &format!(
-                "{{\"textDocument\":{{\"uri\":{},\"languageId\":\"ks\",\"version\":1,\"text\":{}}}}}",
+                "{{\"textDocument\":{{\"uri\":{},\"languageId\":\"pado\",\"version\":1,\"text\":{}}}}}",
                 json_escape(uri),
                 json_escape(text)
             ),
@@ -428,8 +428,8 @@ impl LspClient {
         let res = self.request("shutdown", "null");
         assert!(res.get("error").is_none(), "shutdown error: {res:?}");
         self.notify("exit", "null");
-        let status = self.child.wait().expect("wait ksc lsp exit");
-        assert!(status.success(), "ksc lsp exit status: {status}");
+        let status = self.child.wait().expect("wait pado lsp exit");
+        assert!(status.success(), "pado lsp exit status: {status}");
     }
 }
 
@@ -469,7 +469,7 @@ fn lsp_lifecycle_and_error_handling() {
     assert!(caps.get("signatureHelpProvider").is_some());
 
     // Unknown method returns -32601.
-    let unk = c.request("ks/noSuchMethod", "{}");
+    let unk = c.request("pado/noSuchMethod", "{}");
     assert_eq!(
         unk.get("error").and_then(|e| e.get("code")).and_then(|v| v.as_num()),
         Some(-32601),
@@ -482,7 +482,7 @@ fn lsp_lifecycle_and_error_handling() {
 #[test]
 fn lsp_diagnostics_code_action_and_formatting() {
     let dir = test_dir("diag_fix_fmt");
-    let file = dir.join("main.ks");
+    let file = dir.join("main.pa");
     let broken = "\
 fn main() {
     var xs = List[List[i64]].new()
@@ -574,9 +574,9 @@ fn main() {
 fn lsp_hover_definition_references_rename_and_conflicts() {
     let dir = test_dir("nav_rename");
     std::fs::create_dir_all(dir.join("src")).unwrap();
-    std::fs::write(dir.join("ks.toml"), "[package]\nname = \"navpkg\"\n").unwrap();
+    std::fs::write(dir.join("pado.toml"), "[package]\nname = \"navpkg\"\n").unwrap();
 
-    let util_path = dir.join("src/util.ks");
+    let util_path = dir.join("src/util.pa");
     let util_src = "\
 /// Adds two integers.
 pub fn helper(a: i64, b: i64) -> i64 {
@@ -587,7 +587,7 @@ pub fn other_fn(x: i64) -> i64 {
     x * 2
 }
 ";
-    let main_path = dir.join("src/main.ks");
+    let main_path = dir.join("src/main.pa");
     let main_src = "\
 use util.helper
 
@@ -636,7 +636,7 @@ fn main() {
         "hover should include signature and doc comment even with error in sibling fn, got: {hov_val:?}"
     );
 
-    // 2. Definition of `helper` jumps to `src/util.ks` line 1.
+    // 2. Definition of `helper` jumps to `src/util.pa` line 1.
     let def = c.request(
         "textDocument/definition",
         &format!(
@@ -675,8 +675,8 @@ fn main() {
         .and_then(|v| v.as_str())
         .unwrap_or("");
     assert!(
-        std_uri.to_ascii_lowercase().contains("std") && std_uri.ends_with(".ks"),
-        "expected definition into std cache .ks file, got: {std_def:?}"
+        std_uri.to_ascii_lowercase().contains("std") && std_uri.ends_with(".pa"),
+        "expected definition into std cache .pa file, got: {std_def:?}"
     );
 
     // Now fix `broken()` so clean package-wide rename & conflict checks run on a valid program.
@@ -697,7 +697,7 @@ fn main() {
     c.did_change_full(&main_uri, 2, main_clean);
     let _ = c.wait_diag_for(&main_uri);
 
-    // 4. References to `helper` find declaration in util.ks + use/call in main.ks.
+    // 4. References to `helper` find declaration in util.pa + use/call in main.pa.
     let refs = c.request(
         "textDocument/references",
         &format!(
@@ -711,7 +711,7 @@ fn main() {
         "expected >=3 references (decl + use + call), got {ref_arr:?}"
     );
 
-    // 5. Valid rename `helper` -> `compute_sum` edits BOTH main.ks and util.ks.
+    // 5. Valid rename `helper` -> `compute_sum` edits BOTH main.pa and util.pa.
     let ren_ok = c.request(
         "textDocument/rename",
         &format!(
@@ -724,7 +724,7 @@ fn main() {
         .and_then(|r| r.get("changes"))
         .and_then(|c| c.as_obj())
         .expect("rename WorkspaceEdit changes");
-    assert!(changes.len() >= 2, "expected edits in both main.ks and util.ks, got {changes:?}");
+    assert!(changes.len() >= 2, "expected edits in both main.pa and util.pa, got {changes:?}");
 
     // 6. Rename to reserved word `fn` must be refused.
     let ren_kw = c.request(
@@ -736,7 +736,7 @@ fn main() {
     );
     assert!(ren_kw.get("error").is_some(), "renaming to keyword must fail: {ren_kw:?}");
 
-    // 7. Rename to conflicting name `other_fn` (already defined in util.ks) must be refused!
+    // 7. Rename to conflicting name `other_fn` (already defined in util.pa) must be refused!
     let ren_conflict = c.request(
         "textDocument/rename",
         &format!(
@@ -766,7 +766,7 @@ fn main() {
 #[test]
 fn lsp_symbols_completion_and_signature_help() {
     let dir = test_dir("sym_comp_sig");
-    let file = dir.join("main.ks");
+    let file = dir.join("main.pa");
     let src = "\
 type Point {
     pub x: i64,
@@ -909,8 +909,8 @@ fn main() {
 fn lsp_korean_emoji_utf16_and_utf8_positions() {
     // Also test path with spaces and Korean characters!
     let dir = test_dir("한글 path");
-    let file = dir.join("한글 파일.ks");
-    // Line 1: `    let msg = "안녕😀"; let val = 42` -> no semicolons in KS, put comment + ident on same line:
+    let file = dir.join("한글 파일.pa");
+    // Line 1: `    let msg = "안녕😀"; let val = 42` -> no semicolons in Pado, put comment + ident on same line:
     // Actually: `    let s = "안녕😀" + target` -> `target` after Korean (2 UTF-16, 6 UTF-8) + emoji (2 UTF-16, 4 UTF-8)!
     let src = "\
 fn greet(target: Str) -> String {
@@ -1024,7 +1024,7 @@ fn process_rss_kb(pid: u32) -> Option<u64> {
 #[test]
 fn lsp_500_quick_edits_merge_and_memory() {
     let dir = test_dir("burst_500");
-    let file = dir.join("main.ks");
+    let file = dir.join("main.pa");
     let initial = "fn main() {\n    let v0: i64 = 0\n    assert(v0 == 0)\n}\n";
     std::fs::write(&file, initial).unwrap();
     let uri = path_to_file_uri(&file);
@@ -1192,14 +1192,14 @@ fn apply_workspace_edit_to_disk(res: &JVal) {
 }
 
 fn assert_ksc_check_ok(dir: &Path) {
-    let out = Command::new(ksc_bin())
+    let out = Command::new(pado_bin())
         .args(["check"])
         .current_dir(dir)
         .output()
-        .expect("run ksc check");
+        .expect("run pado check");
     assert!(
         out.status.success(),
-        "ksc check failed in {}:\n{}",
+        "pado check failed in {}:\n{}",
         dir.display(),
         String::from_utf8_lossy(&out.stderr)
     );
@@ -1209,8 +1209,8 @@ fn assert_ksc_check_ok(dir: &Path) {
 fn lsp_a1_shadowed_local_and_error_refuses_rename() {
     let dir = test_dir("a1_shadow_err");
     std::fs::create_dir_all(dir.join("src")).unwrap();
-    std::fs::write(dir.join("ks.toml"), "[package]\nname = \"shpkg\"\n").unwrap();
-    let main_path = dir.join("src/main.ks");
+    std::fs::write(dir.join("pado.toml"), "[package]\nname = \"shpkg\"\n").unwrap();
+    let main_path = dir.join("src/main.pa");
     let src = "\
 fn use_it(v: i64) -> i64 {
     v + 1
@@ -1287,9 +1287,9 @@ fn main() {
 fn lsp_a1_multimodule_rename_every_kind_and_ksc_check() {
     let dir = test_dir("a1_all_kinds");
     std::fs::create_dir_all(dir.join("src")).unwrap();
-    std::fs::write(dir.join("ks.toml"), "[package]\nname = \"allkinds\"\n").unwrap();
+    std::fs::write(dir.join("pado.toml"), "[package]\nname = \"allkinds\"\n").unwrap();
 
-    let tools_path = dir.join("src/tools.ks");
+    let tools_path = dir.join("src/tools.pa");
     let tools_src = "\
 pub comptime let LIMIT: i64 = 10
 
@@ -1318,7 +1318,7 @@ pub fn grow(v: i64) -> i64 {
     v + LIMIT
 }
 ";
-    let main_path = dir.join("src/main.ks");
+    let main_path = dir.join("src/main.pa");
     let main_src = "\
 use tools
 use tools.Color
@@ -1412,7 +1412,7 @@ fn main() {
         let _ = c.wait_diag_for(&main_uri);
     }
 
-    // Module rename (`tools` -> `helpers`): must return documentChanges with `"rename"` op AND pass `ksc check`!
+    // Module rename (`tools` -> `helpers`): must return documentChanges with `"rename"` op AND pass `pado check`!
     let cur_main = std::fs::read_to_string(&main_path).unwrap();
     let (mline, mcol) = find_pos(&cur_main, "tools.scale", 0);
     let mod_ren = c.request(
@@ -1433,7 +1433,7 @@ fn main() {
         "module rename must include file rename op: {dcs:?}"
     );
     apply_workspace_edit_to_disk(&mod_ren);
-    assert!(dir.join("src/helpers.ks").exists(), "helpers.ks should exist after module rename");
+    assert!(dir.join("src/helpers.pa").exists(), "helpers.pa should exist after module rename");
     assert_ksc_check_ok(&dir);
     c.shutdown_and_exit();
 
@@ -1462,7 +1462,7 @@ fn main() {
 #[test]
 fn lsp_a2_unresolved_use_no_crash_and_completion() {
     let dir = test_dir("a2_bad_use");
-    let file = dir.join("main.ks");
+    let file = dir.join("main.pa");
     let src = "\
 use foo.bar
 
@@ -1514,7 +1514,7 @@ fn main() {
 fn lsp_a3_completion_traits_bounds_derives_numbers_types_ctors_unclosed_and_same_name() {
     let dir = test_dir("a3_comp");
     std::fs::create_dir_all(dir.join("src")).unwrap();
-    std::fs::write(dir.join("ks.toml"), "[package]\nname = \"compkg\"\n").unwrap();
+    std::fs::write(dir.join("pado.toml"), "[package]\nname = \"compkg\"\n").unwrap();
 
     let mod_a = "\
 pub type Dup {
@@ -1532,10 +1532,10 @@ impl Dup {
     pub fn only_b(self) -> i64 { self.b }
 }
 ";
-    std::fs::write(dir.join("src/mod_a.ks"), mod_a).unwrap();
-    std::fs::write(dir.join("src/mod_b.ks"), mod_b).unwrap();
+    std::fs::write(dir.join("src/mod_a.pa"), mod_a).unwrap();
+    std::fs::write(dir.join("src/mod_b.pa"), mod_b).unwrap();
 
-    let main_path = dir.join("src/main.ks");
+    let main_path = dir.join("src/main.pa");
     let base_header = "\
 use mod_a
 use mod_b
@@ -1640,7 +1640,7 @@ fn check_bound[T: Area](v: T) -> i64 {
 #[test]
 fn lsp_a4_signature_help_strings_nested_if_and_clean_labels() {
     let dir = test_dir("a4_sig");
-    let file = dir.join("main.ks");
+    let file = dir.join("main.pa");
     let base = "\
 type P {
     pub x: i64,
@@ -1720,7 +1720,7 @@ impl P {
 #[test]
 fn lsp_a6_compiler_file_opened_alone_finds_root() {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let target = manifest_dir.join("compiler/lsp/lsp_pos.ks");
+    let target = manifest_dir.join("compiler/lsp/lsp_pos.pa");
     let src = std::fs::read_to_string(&target).unwrap();
     let uri = path_to_file_uri(&target);
 
@@ -1736,23 +1736,23 @@ fn lsp_a6_compiler_file_opened_alone_finds_root() {
     });
     assert!(
         !missing_mod,
-        "opening compiler/lsp/lsp_pos.ks alone must find compiler/ksc.ks root with zero missing-module errors, got: {diags:?}"
+        "opening compiler/lsp/lsp_pos.pa alone must find compiler/pado.pa root with zero missing-module errors, got: {diags:?}"
     );
     c.shutdown_and_exit();
 }
 
 fn start_lsp_with_threads(threads: Option<&str>) -> LspClient {
-    let mut cmd = Command::new(ksc_bin());
+    let mut cmd = Command::new(pado_bin());
     cmd.args(["lsp"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     if let Some(t) = threads {
-        cmd.env("KS_THREADS", t);
+        cmd.env("PADO_THREADS", t);
     } else {
-        cmd.env_remove("KS_THREADS");
+        cmd.env_remove("PADO_THREADS");
     }
-    let mut child = cmd.spawn().expect("spawn ksc lsp");
+    let mut child = cmd.spawn().expect("spawn pado lsp");
     let stdin = child.stdin.take().unwrap();
     let stdout = BufReader::new(child.stdout.take().unwrap());
     LspClient {
@@ -1766,10 +1766,10 @@ fn start_lsp_with_threads(threads: Option<&str>) -> LspClient {
 
 #[test]
 fn lsp_p1_parallel_260_fns_matches_single_thread() {
-    // Point 1: >256 functions triggers parallel_check.ks; references and rename of a local,
-    // field, method, and function must give the exact same result with KS_THREADS=1 vs default.
+    // Point 1: >256 functions triggers parallel_check.pa; references and rename of a local,
+    // field, method, and function must give the exact same result with PADO_THREADS=1 vs default.
     let dir = test_dir("p1_parallel");
-    let file = dir.join("main.ks");
+    let file = dir.join("main.pa");
     let mut src = String::from(
         "type Counter {\n    pub val: i64,\n}\n\nimpl Counter {\n    pub fn bump(self, d: i64) -> i64 {\n        self.val + d\n    }\n}\n\nfn target_fn(v: i64) -> i64 {\n    let local_x = v + 1\n    local_x * 2\n}\n\n",
     );
@@ -1854,7 +1854,7 @@ fn lsp_p1_parallel_260_fns_matches_single_thread() {
     let multi = run_once(None);
     assert_eq!(
         multi, single,
-        "parallel LSP refs/rename must match KS_THREADS=1 exactly"
+        "parallel LSP refs/rename must match PADO_THREADS=1 exactly"
     );
     // Sanity: local has 2 occurrences, field/method/fn each have >270 occurrences!
     assert_eq!(multi[0].0.len(), 2, "local_x should have 2 occurrences");
@@ -1868,7 +1868,7 @@ fn lsp_p1_parallel_260_fns_matches_single_thread() {
 #[test]
 fn lsp_p2_completion_table_a_through_i() {
     let dir = test_dir("p2_comp_table");
-    let file = dir.join("main.ks");
+    let file = dir.join("main.pa");
     std::fs::write(&file, "fn main() {}\n").unwrap();
     let uri = path_to_file_uri(&file);
 

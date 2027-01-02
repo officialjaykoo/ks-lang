@@ -1,18 +1,18 @@
 use std::process::Command;
 
 fn run_ks(name: &str, src: &str) -> String {
-    let tmp = std::env::temp_dir().join("ks_slicing_and_extend_test");
+    let tmp = std::env::temp_dir().join("pado_slicing_and_extend_test");
     std::fs::create_dir_all(&tmp).unwrap();
-    let ks_file = tmp.join(format!("{name}.ks"));
-    std::fs::write(&ks_file, src).unwrap();
+    let pado_file = tmp.join(format!("{name}.pa"));
+    std::fs::write(&pado_file, src).unwrap();
 
-    let out = Command::new(env!("CARGO_BIN_EXE_ksc"))
-        .args(["run", ks_file.to_str().unwrap()])
+    let out = Command::new(env!("CARGO_BIN_EXE_pado"))
+        .args(["run", pado_file.to_str().unwrap()])
         .output()
-        .expect("run ksc");
+        .expect("run pado");
     assert!(
         out.status.success(),
-        "ksc run {name} failed:\nstdout:\n{}\nstderr:\n{}",
+        "pado run {name} failed:\nstdout:\n{}\nstderr:\n{}",
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
@@ -20,23 +20,23 @@ fn run_ks(name: &str, src: &str) -> String {
 }
 
 fn build_and_expect_trap(name: &str, src: &str) {
-    let tmp = std::env::temp_dir().join("ks_slicing_and_extend_test");
+    let tmp = std::env::temp_dir().join("pado_slicing_and_extend_test");
     std::fs::create_dir_all(&tmp).unwrap();
-    let ks_file = tmp.join(format!("{name}.ks"));
+    let pado_file = tmp.join(format!("{name}.pa"));
     let exe_file = tmp.join(if cfg!(windows) {
         format!("{name}.exe")
     } else {
         name.to_string()
     });
-    std::fs::write(&ks_file, src).unwrap();
+    std::fs::write(&pado_file, src).unwrap();
 
-    let build = Command::new(env!("CARGO_BIN_EXE_ksc"))
-        .args(["build", ks_file.to_str().unwrap(), "-o", exe_file.to_str().unwrap()])
+    let build = Command::new(env!("CARGO_BIN_EXE_pado"))
+        .args(["build", pado_file.to_str().unwrap(), "-o", exe_file.to_str().unwrap()])
         .output()
-        .expect("build ksc");
+        .expect("build pado");
     assert!(
         build.status.success(),
-        "ksc build {name} failed:\nstderr:\n{}",
+        "pado build {name} failed:\nstderr:\n{}",
         String::from_utf8_lossy(&build.stderr)
     );
 
@@ -252,12 +252,12 @@ fn main() {
 
 #[test]
 fn subslice_loop_ir_has_single_range_check_and_extend_uses_memcpy() {
-    let tmp = std::env::temp_dir().join("ks_slicing_and_extend_test");
+    let tmp = std::env::temp_dir().join("pado_slicing_and_extend_test");
     std::fs::create_dir_all(&tmp).unwrap();
-    let ks_file = tmp.join("ir_check.ks");
+    let pado_file = tmp.join("ir_check.pa");
     let exe_file = tmp.join(if cfg!(windows) { "ir_check.exe" } else { "ir_check" });
     std::fs::write(
-        &ks_file,
+        &pado_file,
         r#"
 fn sum_edges(edges: List[u32], s: usize, e: usize, depth: i64) -> u64 {
     var acc: u64 = 0u64
@@ -293,19 +293,19 @@ fn main() {
     )
     .unwrap();
 
-    let build = Command::new(env!("CARGO_BIN_EXE_ksc"))
+    let build = Command::new(env!("CARGO_BIN_EXE_pado"))
         .args([
             "build",
             "--emit-llvm",
-            ks_file.to_str().unwrap(),
+            pado_file.to_str().unwrap(),
             "-o",
             exe_file.to_str().unwrap(),
         ])
         .output()
-        .expect("ksc build --emit-llvm");
+        .expect("pado build --emit-llvm");
     assert!(
         build.status.success(),
-        "ksc build --emit-llvm failed:\nstderr:\n{}",
+        "pado build --emit-llvm failed:\nstderr:\n{}",
         String::from_utf8_lossy(&build.stderr)
     );
     let ir = std::fs::read_to_string(exe_file.with_extension("ll")).expect("read ll");

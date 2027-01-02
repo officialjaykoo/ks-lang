@@ -11,7 +11,7 @@ Tables for bytes: replace each one, or find those of a kind.
 - **Measured**, 600 KB of JSON: `map_bytes` **60x** a loop with `TABLE[b.to_usize()]`, but only **0.8x** the plain formula `if b >= 97 && b <= 122 { b - 32 } else { b }`. `count_marks` **8.6x** a loop with `==` and `||`, **16x** one with `match`.
 - **Not** for texts of a few bytes.
 
-```ks
+```pado
 // One entry for each byte, made by the compiler.
 fn upper_table() -> Array[u8, 256] {
     var t: Array[u8, 256] = Array.filled(0u8)

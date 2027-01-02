@@ -1,5 +1,5 @@
 //! `docs/guide/std` lists all of std. These tests keep it that way: the signatures come from the sources of std
-//! and from the compiler's tables, the notes behind them are written by hand. `ksc doc` has to find all of it, and
+//! and from the compiler's tables, the notes behind them are written by hand. `pado doc` has to find all of it, and
 //! every link in the guide has to lead to a piece.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -226,7 +226,7 @@ fn chapter() -> Chapter {
             heads.clear();
             continue;
         }
-        if fence == "ks" {
+        if fence == "pado" {
             out.examples += line;
             out.examples.push('\n');
         }
@@ -326,15 +326,15 @@ fn std_heading(ty: &str) -> bool {
 
 /// The strings of `comptime let NAME: Array[Str, N] = [...]` in the compiler.
 fn table(name: &str) -> BTreeSet<String> {
-    let text = read(root().join("compiler/check/diag/lane_reports.ks"));
+    let text = read(root().join("compiler/check/diag/lane_reports.pa"));
     let start = text.find(&format!("comptime let {name}: ")).unwrap_or_else(|| panic!("no `{name}`"));
     let list = text[start..].split_once("= [").unwrap().1.split_once(']').unwrap().0;
     list.split('"').skip(1).step_by(2).map(String::from).collect()
 }
 
-/// The names that `is_iter_method` takes: those with the numbers from one constant of `names.ks` to another, and three more.
+/// The names that `is_iter_method` takes: those with the numbers from one constant of `names.pa` to another, and three more.
 fn iter_methods() -> BTreeSet<String> {
-    let text = read(root().join("compiler/base/names.ks"));
+    let text = read(root().join("compiler/base/names.pa"));
     let numbers: Vec<(&str, u32)> = text
         .lines()
         .filter_map(|l| l.strip_prefix("pub comptime let ")?.split_once(": u32 = "))
@@ -367,12 +367,12 @@ fn chapter_lists_what_the_compiler_makes() {
 }
 
 fn doc(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_ksc")).arg("doc").args(args).output().unwrap()
+    Command::new(env!("CARGO_BIN_EXE_pado")).arg("doc").args(args).output().unwrap()
 }
 
 fn stdout(args: &[&str]) -> String {
     let out = doc(args);
-    assert!(out.status.success(), "ksc doc: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(out.status.success(), "pado doc: {}", String::from_utf8_lossy(&out.stderr));
     String::from_utf8(out.stdout).unwrap().replace("\r\n", "\n")
 }
 
@@ -398,12 +398,12 @@ fn doc_finds_every_public_name() {
         let sig = line.strip_prefix('[').and_then(|l| l.split_once("] ")).map_or(line.as_str(), |(_, sig)| sig);
         let name = name_of(sig.strip_prefix("unsafe ").unwrap_or(sig));
         if of == "functions" {
-            assert!(words.contains(name.as_str()), "`{name}` is not in the list of `ksc doc`");
+            assert!(words.contains(name.as_str()), "`{name}` is not in the list of `pado doc`");
             names.insert(name);
             lines.push(line);
             continue;
         }
-        assert!(words.contains(of.as_str()), "`{of}` is not in the list of `ksc doc`");
+        assert!(words.contains(of.as_str()), "`{of}` is not in the list of `pado doc`");
         if !line.is_empty() && !line.starts_with("is ") && !line.starts_with("type ") && !ty.starts_with("enum ") {
             names.insert(format!("{of}.{name}"));
             lines.push(format!("{of}: {line}"));
@@ -414,14 +414,14 @@ fn doc_finds_every_public_name() {
     let found = stdout(&names);
     let found: BTreeSet<&str> = found.lines().map(|l| l.split("  // ").next().unwrap()).collect();
     let missing: Vec<&String> = lines.iter().filter(|l| !found.contains(l.as_str())).collect();
-    assert!(missing.is_empty(), "`ksc doc` does not show: {missing:#?}");
+    assert!(missing.is_empty(), "`pado doc` does not show: {missing:#?}");
 }
 
 #[test]
 fn doc_looks_up_types_methods_and_topics() {
     let list = stdout(&["List"]);
     assert!(list.starts_with("List  // a growable array\n  new() -> List[T]"), "{list}");
-    assert!(!list.contains("Deque") && list.contains("`ksc doc proofs`"), "{list}");
+    assert!(!list.contains("Deque") && list.contains("`pado doc proofs`"), "{list}");
 
     // One method, with what makes the value and the call.
     let update = stdout(&["Map.update"]);
@@ -449,12 +449,12 @@ fn doc_looks_up_types_methods_and_topics() {
 #[test]
 fn doc_suggests_names() {
     assert_eq!(stderr(&["Lst"]).trim(), "error: nothing about `Lst`: did you mean `List`?");
-    assert_eq!(stderr(&["List.append"]).trim(), "error: `List` has no `append`: in KS-Lang this is `push`");
-    let digit = "in KS-Lang this is `is_ascii_digit`, which is false for all that is not ASCII";
+    assert_eq!(stderr(&["List.append"]).trim(), "error: `List` has no `append`: in Pado this is `push`");
+    let digit = "in Pado this is `is_ascii_digit`, which is false for all that is not ASCII";
     assert_eq!(stderr(&["u8.is_digit"]).trim(), format!("error: `u8` has no `is_digit`: {digit}"));
     assert!(stderr(&["is_alphabetic"]).contains("this is `is_ascii_alphabetic`"));
     assert!(stderr(&["List.lock"]).contains("these have it: Mutex"));
-    assert!(stderr(&["E0046"]).contains("`ksc explain E0046`"));
+    assert!(stderr(&["E0046"]).contains("`pado explain E0046`"));
     // The names that are found are shown all the same.
     let out = doc(&["zzzzzz", "locks"]);
     assert!(!out.status.success() && out.stdout.starts_with(b"# Locks"));
@@ -476,14 +476,14 @@ fn every_link_leads_to_a_piece() {
                 if !path.is_file() {
                     bad.push(format!("{dir}/{name}.md: {target} is no file"));
                 } else if dir.starts_with("docs/guide") && !target.contains("errors/") {
-                    // `ksc doc` shows such a link as `ksc doc LABEL`.
+                    // `pado doc` shows such a link as `pado doc LABEL`.
                     let stem = path.file_stem().unwrap().to_str().unwrap().to_string();
                     let fits = match target.contains("std/") {
                         true => read(path).lines().any(|l| !l.starts_with(' ') && plain(l).contains(label)),
                         false => label == stem,
                     };
                     if !fits || !doc(&[label]).status.success() {
-                        bad.push(format!("{dir}/{name}.md: `ksc doc {label}` is not {target}"));
+                        bad.push(format!("{dir}/{name}.md: `pado doc {label}` is not {target}"));
                     }
                 }
             }
@@ -491,7 +491,7 @@ fn every_link_leads_to_a_piece() {
     }
     assert!(bad.is_empty(), "{bad:#?}");
 
-    // The list of `ksc doc` has the first line of each topic. Other words for a topic belong to one only.
+    // The list of `pado doc` has the first line of each topic. Other words for a topic belong to one only.
     let index = stdout(&[]);
     let mut words: BTreeSet<String> = topics.iter().map(|(name, _)| name.clone()).collect();
     for (name, text) in topics.iter().filter(|(name, _)| name != "README") {
@@ -511,24 +511,24 @@ fn every_link_leads_to_a_piece() {
 #[test]
 fn errors_name_topics() {
     let topics: BTreeSet<String> = pieces("docs/guide").into_iter().map(|(name, _)| name).collect();
-    let text = read(root().join("compiler/driver/show.ks"));
+    let text = read(root().join("compiler/driver/show.pa"));
     let pairs: Vec<_> = text.split("(Code.").skip(1).filter_map(|p| p.split_once(", \"")).map(|(code, rest)| (code, rest.split('"').next().unwrap())).collect();
     assert!(pairs.len() > 10);
     for (code, topic) in pairs {
-        assert!(topics.contains(topic), "{code} names `ksc doc {topic}`, which does not exist");
+        assert!(topics.contains(topic), "{code} names `pado doc {topic}`, which does not exist");
     }
 
-    let file = std::env::temp_dir().join(format!("ks_error_topics_{}.ks", std::process::id()));
+    let file = std::env::temp_dir().join(format!("pado_error_topics_{}.pa", std::process::id()));
     let src = "fn f(xs: Slice[i64], i: usize) -> i64 {\n    xs[i]\n}\nfn g(a: i64, b: i64) -> i64 {\n    a / b\n}\nfn main() {}\n";
     std::fs::write(&file, src).unwrap();
     let check = |format: &str| {
-        let out = Command::new(env!("CARGO_BIN_EXE_ksc")).arg("check").arg(&file).arg(format).output().unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_pado")).arg("check").arg(&file).arg(format).output().unwrap();
         assert!(!out.status.success());
         String::from_utf8(out.stderr).unwrap()
     };
     let human = check("--error-format=human");
     assert!(human.contains("E0046") && human.contains("E0048"), "{human}");
-    assert_eq!(human.matches("`ksc doc proofs`").count(), 1, "{human}");
+    assert_eq!(human.matches("`pado doc proofs`").count(), 1, "{human}");
     let json = check("--error-format=json");
     assert_eq!(json.matches("\"topic\":\"proofs\"").count(), 2, "{json}");
     let _ = std::fs::remove_file(&file);
@@ -544,7 +544,7 @@ fn start_page_names_what_doc_finds() {
         list.lines().filter(|l| l.starts_with("- ")).flat_map(|l| l.split_once(": ").unwrap().1.split(", ")).map(|n| n.trim_matches('`')).collect();
     assert!(names.len() > 40, "{names:?}");
     stdout(&names);
-    assert!(stdout(&[]).contains("`ksc doc start`"));
+    assert!(stdout(&[]).contains("`pado doc start`"));
 }
 
 #[test]

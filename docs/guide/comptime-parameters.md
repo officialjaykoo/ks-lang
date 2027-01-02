@@ -8,7 +8,7 @@ The function is compiled once for each value, so an `if` on such a parameter cos
 - `comptime flag: bool` is a normal argument whose value the compiler must know.
 - `compile_error("...")` is an error only if its branch is taken.
 
-```ks
+```pado
 type Ring[T, comptime N: usize] {
     data: Array[T, N],
 }

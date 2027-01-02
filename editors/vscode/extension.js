@@ -8,7 +8,7 @@ const path = require("path");
 
 /**
  * Converts a UTF-8 byte offset within `text` into a UTF-16 code unit offset.
- * Used by the `KS: Why slow` command, whose JSON output uses UTF-8 byte columns.
+ * Used by the `Pado: Why slow` command, whose JSON output uses UTF-8 byte columns.
  */
 function utf8ByteOffsetToUtf16(text, byteOffset) {
   if (!byteOffset || byteOffset <= 0) {
@@ -27,8 +27,8 @@ function utf8ByteOffsetToUtf16(text, byteOffset) {
 }
 
 function getConfig() {
-  const cfg = vscode.workspace.getConfiguration("ks");
-  const kscPath = cfg.get("kscPath", "ksc") || "ksc";
+  const cfg = vscode.workspace.getConfiguration("pado");
+  const kscPath = cfg.get("kscPath", "pado") || "pado";
   const libPaths = cfg.get("libPaths", []);
   const libArgs = [];
   if (Array.isArray(libPaths)) {
@@ -140,7 +140,7 @@ function fromLspWorkspaceEdit(edit) {
 /**
  * Minimal zero-dependency LSP 3.17 client over Content-Length framed stdio.
  */
-class KsLspClient {
+class PadoLspClient {
   constructor(diagCollection, onSpawnError) {
     this.diagCollection = diagCollection;
     this.onSpawnError = onSpawnError;
@@ -197,7 +197,7 @@ class KsLspClient {
       }
       this.proc = null;
       this.ready = false;
-      this.rejectAll(new Error("ksc lsp exited"));
+      this.rejectAll(new Error("pado lsp exited"));
       if (this.stopping) {
         return;
       }
@@ -209,7 +209,7 @@ class KsLspClient {
         if (!this.notifiedCrashLimit) {
           this.notifiedCrashLimit = true;
           vscode.window.showWarningMessage(
-            "KS-Lang: ksc lsp stopped more than 5 times in 3 minutes and will not be restarted automatically."
+            "Pado: pado lsp stopped more than 5 times in 3 minutes and will not be restarted automatically."
           );
         }
         return;
@@ -274,7 +274,7 @@ class KsLspClient {
       this.sendRaw(proc, { jsonrpc: "2.0", id: this.nextId++, method: "shutdown", params: null });
       this.sendRaw(proc, { jsonrpc: "2.0", method: "exit", params: null });
     } catch {}
-    this.rejectAll(new Error("ksc lsp stopped"));
+    this.rejectAll(new Error("pado lsp stopped"));
     setTimeout(() => {
       try {
         proc.kill();
@@ -307,7 +307,7 @@ class KsLspClient {
 
   sendRequest(method, params, token) {
     if (!this.proc) {
-      return Promise.reject(new Error("ksc lsp is not running"));
+      return Promise.reject(new Error("pado lsp is not running"));
     }
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
@@ -377,7 +377,7 @@ class KsLspClient {
           d.message || "",
           fromLspSeverity(d.severity)
         );
-        diag.source = d.source || "ksc";
+        diag.source = d.source || "pado";
         if (d.code !== undefined) {
           diag.code = d.code;
         }
@@ -388,14 +388,14 @@ class KsLspClient {
   }
 
   didOpen(doc, forceSend) {
-    if (!doc || doc.languageId !== "ks" || doc.uri.scheme !== "file") return;
+    if (!doc || doc.languageId !== "pado" || doc.uri.scheme !== "file") return;
     const key = doc.uri.toString();
     this.openDocs.set(key, doc);
     if (!this.ready && !forceSend) return;
     this.sendNotification("textDocument/didOpen", {
       textDocument: {
         uri: key,
-        languageId: "ks",
+        languageId: "pado",
         version: doc.version,
         text: doc.getText(),
       },
@@ -404,7 +404,7 @@ class KsLspClient {
 
   didChange(event) {
     const doc = event.document;
-    if (!doc || doc.languageId !== "ks" || doc.uri.scheme !== "file") return;
+    if (!doc || doc.languageId !== "pado" || doc.uri.scheme !== "file") return;
     const key = doc.uri.toString();
     this.openDocs.set(key, doc);
     if (!this.ready || event.contentChanges.length === 0) return;
@@ -419,7 +419,7 @@ class KsLspClient {
   }
 
   didSave(doc) {
-    if (!doc || doc.languageId !== "ks" || doc.uri.scheme !== "file") return;
+    if (!doc || doc.languageId !== "pado" || doc.uri.scheme !== "file") return;
     if (!this.ready) return;
     this.sendNotification("textDocument/didSave", {
       textDocument: { uri: doc.uri.toString() },
@@ -427,7 +427,7 @@ class KsLspClient {
   }
 
   didClose(doc) {
-    if (!doc || doc.languageId !== "ks" || doc.uri.scheme !== "file") return;
+    if (!doc || doc.languageId !== "pado" || doc.uri.scheme !== "file") return;
     const key = doc.uri.toString();
     this.openDocs.delete(key);
     if (!this.ready) return;
@@ -440,8 +440,8 @@ class KsLspClient {
 let activeClient = null;
 
 function activate(context) {
-  const diagCollection = vscode.languages.createDiagnosticCollection("ks");
-  const whySlowCollection = vscode.languages.createDiagnosticCollection("ks-why-slow");
+  const diagCollection = vscode.languages.createDiagnosticCollection("pado");
+  const whySlowCollection = vscode.languages.createDiagnosticCollection("pado-why-slow");
   context.subscriptions.push(diagCollection, whySlowCollection);
 
   let warnedMissingKsc = false;
@@ -451,16 +451,16 @@ function activate(context) {
     }
     warnedMissingKsc = true;
     const detail = err && err.code === "ENOENT"
-      ? `Could not find "${kscPath}". Set "ks.kscPath" in VS Code settings or add ksc to PATH.`
+      ? `Could not find "${kscPath}". Set "pado.padoPath" in VS Code settings or add pado to PATH.`
       : `Failed to start "${kscPath}": ${err ? err.message : "unknown error"}`;
-    vscode.window.showWarningMessage(`KS-Lang: ${detail}`);
+    vscode.window.showWarningMessage(`Pado: ${detail}`);
   }
 
-  const client = new KsLspClient(diagCollection, warnKscOnce);
+  const client = new PadoLspClient(diagCollection, warnKscOnce);
   activeClient = client;
   client.start();
 
-  const selector = { language: "ks", scheme: "file" };
+  const selector = { language: "pado", scheme: "file" };
 
   // Hover
   context.subscriptions.push(
@@ -537,7 +537,7 @@ function activate(context) {
   context.subscriptions.push(
     vscode.languages.registerRenameProvider(selector, {
       async prepareRename(doc, pos, token) {
-        if (!client.ready) throw new Error("KS language server is not ready.");
+        if (!client.ready) throw new Error("Pado language server is not ready.");
         const res = await client.sendRequest(
           "textDocument/prepareRename",
           { textDocument: { uri: doc.uri.toString() }, position: toLspPos(pos) },
@@ -697,7 +697,7 @@ function activate(context) {
             );
             if (!Array.isArray(res)) return [];
             return res.map((a) => {
-              const action = new vscode.CodeAction(a.title || "Apply KS fix", vscode.CodeActionKind.QuickFix);
+              const action = new vscode.CodeAction(a.title || "Apply Pado fix", vscode.CodeActionKind.QuickFix);
               if (a.isPreferred) action.isPreferred = true;
               if (a.edit) action.edit = fromLspWorkspaceEdit(a.edit);
               return action;
@@ -737,12 +737,12 @@ function activate(context) {
     })
   );
 
-  // Command: KS: Fix file
+  // Command: Pado: Fix file
   context.subscriptions.push(
-    vscode.commands.registerCommand("ks.fixFile", async () => {
+    vscode.commands.registerCommand("pado.fixFile", async () => {
       const editor = vscode.window.activeTextEditor;
-      if (!editor || editor.document.languageId !== "ks" || editor.document.uri.scheme !== "file") {
-        vscode.window.showInformationMessage("KS-Lang: Open a .ks file to run KS: Fix file.");
+      if (!editor || editor.document.languageId !== "pado" || editor.document.uri.scheme !== "file") {
+        vscode.window.showInformationMessage("Pado: Open a .pa file to run Pado: Fix file.");
         return;
       }
       const doc = editor.document;
@@ -763,7 +763,7 @@ function activate(context) {
         await vscode.commands.executeCommand("workbench.action.files.revert", targetUri);
         const reloaded = await vscode.workspace.openTextDocument(targetUri);
         client.didSave(reloaded);
-        const firstLine = (stderr || "").split(/\r?\n/).find((l) => l.startsWith("ksc fix:"));
+        const firstLine = (stderr || "").split(/\r?\n/).find((l) => l.startsWith("pado fix:"));
         if (firstLine) {
           vscode.window.showInformationMessage(firstLine);
         }
@@ -771,12 +771,12 @@ function activate(context) {
     })
   );
 
-  // Command: KS: Why slow
+  // Command: Pado: Why slow
   context.subscriptions.push(
-    vscode.commands.registerCommand("ks.whySlow", async () => {
+    vscode.commands.registerCommand("pado.whySlow", async () => {
       const editor = vscode.window.activeTextEditor;
-      if (!editor || editor.document.languageId !== "ks" || editor.document.uri.scheme !== "file") {
-        vscode.window.showInformationMessage("KS-Lang: Open a .ks file to run KS: Why slow.");
+      if (!editor || editor.document.languageId !== "pado" || editor.document.uri.scheme !== "file") {
+        vscode.window.showInformationMessage("Pado: Open a .pa file to run Pado: Why slow.");
         return;
       }
       const doc = editor.document;
@@ -788,12 +788,12 @@ function activate(context) {
       }
       const { kscPath, libArgs, mingwPath } = getConfig();
       const stamp = `${process.pid}_${Date.now()}`;
-      const tmpJson = path.join(os.tmpdir(), `ks_why_slow_${stamp}.json`);
+      const tmpJson = path.join(os.tmpdir(), `pado_why_slow_${stamp}.json`);
       const tmpExe = path.join(
         os.tmpdir(),
-        process.platform === "win32" ? `ks_why_slow_${stamp}.exe` : `ks_why_slow_${stamp}`
+        process.platform === "win32" ? `pado_why_slow_${stamp}.exe` : `pado_why_slow_${stamp}`
       );
-      const tmpObj = path.join(os.tmpdir(), `ks_why_slow_${stamp}.o`);
+      const tmpObj = path.join(os.tmpdir(), `pado_why_slow_${stamp}.o`);
 
       const args = ["build", "--why-slow-json", tmpJson, ...libArgs, doc.uri.fsPath, "-o", tmpExe];
       execFile(kscPath, args, buildExecOptions(mingwPath), (err, _stdout, stderr) => {
@@ -815,7 +815,7 @@ function activate(context) {
         if (err) {
           cleanup();
           vscode.window.showWarningMessage(
-            `KS-Lang: ksc build failed; fix compile errors before running Why slow.${stderr ? "\n" + stderr.trim().split(/\r?\n/)[0] : ""}`
+            `Pado: pado build failed; fix compile errors before running Why slow.${stderr ? "\n" + stderr.trim().split(/\r?\n/)[0] : ""}`
           );
           return;
         }
@@ -825,7 +825,7 @@ function activate(context) {
           raw = fs.readFileSync(tmpJson, "utf8");
         } catch (readErr) {
           cleanup();
-          vscode.window.showWarningMessage(`KS-Lang: could not read why-slow JSON: ${readErr.message}`);
+          vscode.window.showWarningMessage(`Pado: could not read why-slow JSON: ${readErr.message}`);
           return;
         }
         cleanup();
@@ -843,7 +843,7 @@ function activate(context) {
         const baseName = path.basename(doc.uri.fsPath).toLowerCase();
         const infos = [];
         for (const f of findings) {
-          if (!f || typeof f.pass !== "string" || !f.pass.startsWith("ks-")) {
+          if (!f || typeof f.pass !== "string" || !f.pass.startsWith("pado-")) {
             continue;
           }
           if (typeof f.file === "string" && path.basename(f.file).toLowerCase() !== baseName) {
@@ -863,31 +863,31 @@ function activate(context) {
         whySlowCollection.set(doc.uri, infos);
         vscode.window.showInformationMessage(
           infos.length === 0
-            ? "KS: Why slow found no ks-* issues in this file."
-            : `KS: Why slow found ${infos.length} issue(s) in ${path.basename(doc.uri.fsPath)}.`
+            ? "Pado: Why slow found no pado-* issues in this file."
+            : `Pado: Why slow found ${infos.length} issue(s) in ${path.basename(doc.uri.fsPath)}.`
         );
       });
     })
   );
 
-  // Document lifecycle sync with `ksc lsp`.
+  // Document lifecycle sync with `pado lsp`.
   context.subscriptions.push(
     vscode.workspace.onDidOpenTextDocument((doc) => client.didOpen(doc, false)),
     vscode.workspace.onDidChangeTextDocument((e) => client.didChange(e)),
     vscode.workspace.onDidSaveTextDocument((doc) => {
-      if (doc.languageId === "ks") {
+      if (doc.languageId === "pado") {
         whySlowCollection.delete(doc.uri);
         client.didSave(doc);
       }
     }),
     vscode.workspace.onDidCloseTextDocument((doc) => {
-      if (doc.languageId === "ks") {
+      if (doc.languageId === "pado") {
         whySlowCollection.delete(doc.uri);
         client.didClose(doc);
       }
     }),
     vscode.workspace.onDidChangeConfiguration((e) => {
-      if (e.affectsConfiguration("ks.kscPath") || e.affectsConfiguration("ks.mingwPath")) {
+      if (e.affectsConfiguration("pado.padoPath") || e.affectsConfiguration("pado.mingwPath")) {
         warnedMissingKsc = false;
         client.restart();
       }

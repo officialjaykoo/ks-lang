@@ -7,7 +7,7 @@
 - An `impl` is for every type argument: `impl[T] Metric for List[T]`, not `List[i64]` (E0016).
 - A trait has no type parameters: use an associated type.
 
-```ks
+```pado
 trait Metric {
     fn value(self) -> i64
     fn doubled(self) -> i64 {

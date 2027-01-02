@@ -4,7 +4,7 @@
 
 `lock()` gives a guard, which unlocks at the end of its block. `g.value()` and `g.value_mut()` are the value in place: `g.value_mut().push(x)`, `let n = g.value().len()`. An `RwLock` lets several threads read at once. All methods: [`Mutex`](std/threads.md), [`RwLock`](std/threads.md).
 
-```ks
+```pado
 use std.sync.Mutex
 use std.sync.RwLock
 use std.thread.ThreadScope

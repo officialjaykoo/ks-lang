@@ -1,5 +1,5 @@
-//! `examples/http/main.ks` and its Rust counterpart `bench/http/rust_safe` answer the same requests
-//! with the same bytes, and the KS server allocates nothing per request. The KS server has two forms:
+//! `examples/http/main.pa` and its Rust counterpart `bench/http/rust_safe` answer the same requests
+//! with the same bytes, and the Pado server allocates nothing per request. The Pado server has two forms:
 //! threads, and with no number of workers a task for each connection.
 
 use std::io::{BufRead, BufReader, Read, Write};
@@ -43,12 +43,12 @@ fn run(cmd: &mut Command) {
     assert!(out.status.success(), "{cmd:?}:\n{}", String::from_utf8_lossy(&out.stderr));
 }
 
-fn ks_exe() -> &'static Path {
+fn pado_exe() -> &'static Path {
     static EXE: OnceLock<PathBuf> = OnceLock::new();
     EXE.get_or_init(|| {
-        let exe = Path::new(env!("CARGO_TARGET_TMPDIR")).join("ks_http_server.exe");
-        let main = root().join("examples/http/main.ks");
-        run(Command::new(env!("CARGO_BIN_EXE_ksc")).arg("build").arg(main).arg("-o").arg(&exe));
+        let exe = Path::new(env!("CARGO_TARGET_TMPDIR")).join("pado_http_server.exe");
+        let main = root().join("examples/http/main.pa");
+        run(Command::new(env!("CARGO_BIN_EXE_pado")).arg("build").arg(main).arg("-o").arg(&exe));
         exe
     })
 }
@@ -152,7 +152,7 @@ fn both_servers_answer_with_the_same_bytes() {
         ("body too large", with("Content-Length: 20000\r\n") + &long, refused("413 Content Too Large")),
     ];
 
-    let servers = [("KS", start(ks_exe(), 2)), ("KS tasks", start(ks_exe(), 0)), ("Rust", start(rust_exe(), 2))];
+    let servers = [("Pado", start(pado_exe(), 2)), ("Pado tasks", start(pado_exe(), 0)), ("Rust", start(rust_exe(), 2))];
     let mut wrong = String::new();
     for (name, input, want) in &cases {
         // Whole, in pieces, and for short inputs byte by byte.
@@ -198,7 +198,7 @@ fn get(s: &mut BufReader<TcpStream>, path: &str) -> String {
 /// All workers use the router at the same time; more connections than workers wait for their turn.
 #[test]
 fn many_connections_at_once() {
-    for (exe, workers) in [(ks_exe(), 4), (ks_exe(), 0), (rust_exe(), 4)] {
+    for (exe, workers) in [(pado_exe(), 4), (pado_exe(), 0), (rust_exe(), 4)] {
         let server = start(exe, workers);
         std::thread::scope(|s| {
             for _ in 0..12 {
@@ -219,7 +219,7 @@ fn many_connections_at_once() {
 /// are served at once, and the silent ones still work afterwards.
 #[test]
 fn silent_connections_block_nobody() {
-    let server = start(ks_exe(), 0);
+    let server = start(pado_exe(), 0);
     let mut silent: Vec<_> = (0..500).map(|_| BufReader::new(connect(server.addr))).collect();
     for c in silent.iter_mut().step_by(2) {
         write!(c.get_mut(), "GET /json HT").unwrap();
@@ -243,14 +243,14 @@ fn silent_connections_block_nobody() {
 /// The example server with one more route, which tells how many allocations there were so far.
 #[test]
 fn requests_and_connections_allocate_nothing() {
-    let dir = std::env::temp_dir().join(format!("ks_http_allocs_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_http_allocs_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let example = root().join("examples/http");
-    for f in ["http.ks", "server.ks"] {
+    for f in ["http.pa", "server.pa"] {
         std::fs::copy(example.join(f), dir.join(f)).unwrap();
     }
-    let main = std::fs::read_to_string(example.join("main.ks")).unwrap().replace("\r\n", "\n");
+    let main = std::fs::read_to_string(example.join("main.pa")).unwrap().replace("\r\n", "\n");
     let end = "    router\n}\n";
     assert_eq!(main.matches(end).count(), 1);
     let route = r#"    router.add("GET", "/allocs", Box.new(fn(req: http.Request, out: SliceMut[u8]) -> server.Reply {
@@ -262,12 +262,12 @@ fn requests_and_connections_allocate_nothing() {
         server.Reply(status: 200u16, content_type: "text/plain", len: 20usize)
     }))
 "#;
-    std::fs::write(dir.join("main.ks"), main.replace(end, &format!("{route}{end}"))).unwrap();
+    std::fs::write(dir.join("main.pa"), main.replace(end, &format!("{route}{end}"))).unwrap();
     let exe = dir.join("server.exe");
-    run(Command::new(env!("CARGO_BIN_EXE_ksc"))
+    run(Command::new(env!("CARGO_BIN_EXE_pado"))
         .args(["build", "--count-allocs", "-o"])
         .arg(&exe)
-        .arg(dir.join("main.ks")));
+        .arg(dir.join("main.pa")));
 
     let server = start(&exe, 1);
     let allocs = || get(&mut BufReader::new(connect(server.addr)), "/allocs").parse::<u64>().unwrap();

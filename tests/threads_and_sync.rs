@@ -1,14 +1,14 @@
 use std::process::Command;
 
 fn run_ks(name: &str, src: &str) -> String {
-    let ksc = env!("CARGO_BIN_EXE_ksc");
-    let dir = std::env::temp_dir().join(format!("ks_s2_sync_{name}_{}", std::process::id()));
+    let pado = env!("CARGO_BIN_EXE_pado");
+    let dir = std::env::temp_dir().join(format!("pado_s2_sync_{name}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let src_path = dir.join("main.ks");
+    let src_path = dir.join("main.pa");
     std::fs::write(&src_path, src).unwrap();
 
-    let out = Command::new(ksc)
+    let out = Command::new(pado)
         .args(["run", src_path.to_str().unwrap()])
         .output()
         .unwrap();
@@ -23,15 +23,15 @@ fn run_ks(name: &str, src: &str) -> String {
 }
 
 fn expect_err(name: &str, src: &str, code: &str) {
-    let ksc = env!("CARGO_BIN_EXE_ksc");
-    let dir = std::env::temp_dir().join(format!("ks_s2_sync_err_{name}_{}", std::process::id()));
+    let pado = env!("CARGO_BIN_EXE_pado");
+    let dir = std::env::temp_dir().join(format!("pado_s2_sync_err_{name}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let src_path = dir.join("main.ks");
+    let src_path = dir.join("main.pa");
     let exe_path = dir.join(if cfg!(windows) { "out.exe" } else { "out" });
     std::fs::write(&src_path, src).unwrap();
 
-    let out = Command::new(ksc)
+    let out = Command::new(pado)
         .args(["build", src_path.to_str().unwrap(), "-o", exe_path.to_str().unwrap()])
         .output()
         .unwrap();

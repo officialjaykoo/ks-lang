@@ -1,4 +1,4 @@
-//! The method of `ks/fasta_revcomp_simd.ks` with AVX2 intrinsics: 16 seeds at a time that jump ahead
+//! The method of `pado/fasta_revcomp_simd.pa` with AVX2 intrinsics: 16 seeds at a time that jump ahead
 //! by a block, integer limits for each lane, and lines of 60 letters as whole blocks. The comments
 //! there say why it works.
 

@@ -8,7 +8,7 @@ With `@soa` in front of a `type`, a `List` of it keeps each field in memory of i
 - **Not** if you read whole elements at places that are data: each field is a cache miss of its own.
 - **Measured**, 1,000,000 elements with 8 fields, against the same code without `@soa`: `advance` **2.1x**, `total_mass` **6.3x**; reading 7 fields of a random element **0.2x**.
 
-```ks
+```pado
 @soa
 type Particle { x: f64, y: f64, z: f64, vx: f64, vy: f64, vz: f64, mass: f64, kind: u32 }
 
@@ -40,6 +40,6 @@ fn test_particles() {
 }
 ```
 
-There is no `Slice` of such a list, so `as_slice()`, `ps[..]` and `chunks_mut` are out ([E0037](../errors/E0037.md)): pass `ps: List[Particle]` or `inout ps: List[Particle]`. For your own vector code (`ksc doc simd`), write one `List[f64]` for each field instead.
+There is no `Slice` of such a list, so `as_slice()`, `ps[..]` and `chunks_mut` are out ([E0037](../errors/E0037.md)): pass `ps: List[Particle]` or `inout ps: List[Particle]`. For your own vector code (`pado doc simd`), write one `List[f64]` for each field instead.
 
 <!-- also: struct-of-arrays, aos, data-oriented, columns, cache -->

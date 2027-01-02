@@ -61,12 +61,12 @@ fn main() {
 
 #[test]
 fn compile_and_run_basic_program() {
-    let tmp = std::env::temp_dir().join("ks_stage1_basic");
+    let tmp = std::env::temp_dir().join("pado_stage1_basic");
     std::fs::create_dir_all(&tmp).unwrap();
-    let ks_file = tmp.join("basic.ks");
+    let pado_file = tmp.join("basic.pa");
     let exe = tmp.join(if cfg!(windows) { "basic.exe" } else { "basic" });
     std::fs::write(
-        &ks_file,
+        &pado_file,
         "\
 type Pair { a: i64, b: i64 }
 
@@ -88,11 +88,11 @@ fn main() {
     )
     .unwrap();
 
-    let status = Command::new(env!("CARGO_BIN_EXE_ksc"))
-        .args(["build", ks_file.to_str().unwrap(), "-o", exe.to_str().unwrap()])
+    let status = Command::new(env!("CARGO_BIN_EXE_pado"))
+        .args(["build", pado_file.to_str().unwrap(), "-o", exe.to_str().unwrap()])
         .status()
-        .expect("run ksc build");
-    assert!(status.success(), "ksc build failed");
+        .expect("run pado build");
+    assert!(status.success(), "pado build failed");
 
     let out = Command::new(&exe).output().expect("run basic.exe");
     assert!(out.status.success());
@@ -104,17 +104,17 @@ fn main() {
 fn compile_and_run_nbody_matches_reference() {
     let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .to_path_buf();
-    let nbody_ks = repo_root.join("bench/nbody/ks/nbody.ks");
+    let nbody_ks = repo_root.join("bench/nbody/pado/nbody.pa");
     let expected_path = repo_root.join("bench/nbody/expected.txt");
-    let tmp = std::env::temp_dir().join("ks_stage1_nbody_test");
+    let tmp = std::env::temp_dir().join("pado_stage1_nbody_test");
     std::fs::create_dir_all(&tmp).unwrap();
     let exe = tmp.join(if cfg!(windows) { "nbody.exe" } else { "nbody" });
 
-    let status = Command::new(env!("CARGO_BIN_EXE_ksc"))
+    let status = Command::new(env!("CARGO_BIN_EXE_pado"))
         .args(["build", nbody_ks.to_str().unwrap(), "-o", exe.to_str().unwrap()])
         .status()
-        .expect("run ksc build on nbody.ks");
-    assert!(status.success(), "ksc build nbody.ks failed");
+        .expect("run pado build on nbody.pa");
+    assert!(status.success(), "pado build nbody.pa failed");
 
     let out = Command::new(&exe)
         .arg("1000")

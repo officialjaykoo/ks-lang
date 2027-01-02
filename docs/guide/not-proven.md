@@ -16,7 +16,7 @@ The error message says what is known at that place, and often what to write.
 | `ys[i]` for `i < xs.len()` | nothing ties the two | `assert(ys.len() == xs.len())` |
 | `a / b`, checked in the caller | functions are looked at one by one | `requires b != 0` |
 
-```ks
+```pado
 fn rises(xs: Slice[i64], i: usize) -> bool {
     if xs.len() >= 1 && i < xs.len() - 1 { xs[i] < xs[i + 1] } else { false }
 }

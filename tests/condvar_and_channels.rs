@@ -1,12 +1,12 @@
 use std::process::Command;
 
-fn ksc_bin() -> &'static str {
-    env!("CARGO_BIN_EXE_ksc")
+fn pado_bin() -> &'static str {
+    env!("CARGO_BIN_EXE_pado")
 }
 
 #[test]
 fn condvar_and_channels_work_across_threads() {
-    let tmp = std::env::temp_dir().join("ks_test_condvar_and_channels");
+    let tmp = std::env::temp_dir().join("pado_test_condvar_and_channels");
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).unwrap();
 
@@ -172,13 +172,13 @@ fn channel_owned_string_mpmc() {
 }
 "#;
 
-    let ks_path = tmp.join("cv_chan.ks");
-    std::fs::write(&ks_path, src).unwrap();
+    let pado_path = tmp.join("cv_chan.pa");
+    std::fs::write(&pado_path, src).unwrap();
 
-    let out = Command::new(ksc_bin())
-        .args(["test", ks_path.to_str().unwrap()])
+    let out = Command::new(pado_bin())
+        .args(["test", pado_path.to_str().unwrap()])
         .output()
-        .expect("run ksc test cv_chan.ks");
+        .expect("run pado test cv_chan.pa");
     assert!(
         out.status.success(),
         "condvar_and_channels tests failed:\nstdout:\n{}\nstderr:\n{}",

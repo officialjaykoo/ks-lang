@@ -1,4 +1,4 @@
-"""A/B of two builds of the same program, or of `ksc check`, on one core.
+"""A/B of two builds of the same program, or of `pado check`, on one core.
 
     python scripts/ab.py bench OLD NEW [NAME[=ROUNDS]..]   the benches that `ir_diff.py build` left in OLD and NEW
     python scripts/ab.py run ROUNDS OLD_EXE NEW_EXE ARG..  any program
@@ -22,9 +22,9 @@ BENCHES = {
     'graph-bfs': (['200000', '16'], 14), 'matmul': (['1024', '1'], 12), 'par-sort': (['10000000'], 12),
     'particles': (['1000000', '60'], 14), 'spectral-norm': (['3000', '1'], 12),
 }
-CHECKED = ['bench/graph-bfs/ks/graph_bfs.ks', 'examples/imgproc/main.ks', 'examples/json/main.ks', 'bench/json/ks/json.ks',
-           'bench/par-sort/ks/par_sort.ks', 'bench/struct-buffers/ks/struct_buffers.ks', 'bench/nbody/ks/nbody.ks',
-           'bench/fasta-revcomp/ks/fasta_revcomp.ks']
+CHECKED = ['bench/graph-bfs/pado/graph_bfs.pa', 'examples/imgproc/main.pa', 'examples/json/main.pa', 'bench/json/pado/json.pa',
+           'bench/par-sort/pado/par_sort.pa', 'bench/struct-buffers/pado/struct_buffers.pa', 'bench/nbody/pado/nbody.pa',
+           'bench/fasta-revcomp/pado/fasta_revcomp.pa']
 
 kernel32 = ctypes.WinDLL('kernel32')
 kernel32.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4
@@ -67,14 +67,14 @@ def check(old, old_tree, new, new_tree, rounds):
             best = [9.0, 9.0]
             for r in range(rounds):
                 for v in (0, 1) if r % 2 else (1, 0):
-                    ksc, tree = sides[v]
-                    best[v] = min(best[v], timed([ksc, 'check', f] + flags, tree)[0])
+                    pado, tree = sides[v]
+                    best[v] = min(best[v], timed([pado, 'check', f] + flags, tree)[0])
             out.append(f'{" ".join(["check"] + flags)} old {best[0] * 1e3:.1f} new {best[1] * 1e3:.1f} ms')
         print(f'{f}: ' + ' | '.join(out), flush=True)
 
 
 if __name__ == '__main__':
-    os.environ['KS_THREADS'] = '1'
+    os.environ['PADO_THREADS'] = '1'
     match sys.argv[1:]:
         case ['bench', old, new, *names]:
             for spec in names or BENCHES:

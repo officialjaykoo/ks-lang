@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 fn test_dir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("ks_s4_{name}_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_s4_{name}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
@@ -15,21 +15,21 @@ fn assert_rust_habit_fixable(
     expected_stdout: &str,
 ) {
     let dir = test_dir(name);
-    let ks_file = dir.join(format!("{name}.ks"));
+    let pado_file = dir.join(format!("{name}.pa"));
     let exe = dir.join(if cfg!(windows) {
         format!("{name}.exe")
     } else {
         name.to_string()
     });
-    std::fs::write(&ks_file, bad_src).unwrap();
+    std::fs::write(&pado_file, bad_src).unwrap();
 
-    let ksc = env!("CARGO_BIN_EXE_ksc");
+    let pado = env!("CARGO_BIN_EXE_pado");
 
     // 1. Building broken source reports E0039 and the expected hint.
-    let build_bad = Command::new(ksc)
-        .args(["build", ks_file.to_str().unwrap(), "-o", exe.to_str().unwrap()])
+    let build_bad = Command::new(pado)
+        .args(["build", pado_file.to_str().unwrap(), "-o", exe.to_str().unwrap()])
         .output()
-        .expect("run ksc build on bad source");
+        .expect("run pado build on bad source");
     assert!(
         !build_bad.status.success(),
         "{name}: expected E0039 compile failure"
@@ -40,26 +40,26 @@ fn assert_rust_habit_fixable(
         "{name}: expected E0039 and hint `{expected_hint_substr}` in stderr:\n{bad_stderr}"
     );
 
-    // 2. `ksc fix` fixes the file cleanly.
-    let fix_out = Command::new(ksc)
-        .args(["fix", ks_file.to_str().unwrap()])
+    // 2. `pado fix` fixes the file cleanly.
+    let fix_out = Command::new(pado)
+        .args(["fix", pado_file.to_str().unwrap()])
         .output()
-        .expect("run ksc fix");
+        .expect("run pado fix");
     assert!(
         fix_out.status.success(),
-        "{name}: `ksc fix` failed:\nstderr: {}",
+        "{name}: `pado fix` failed:\nstderr: {}",
         String::from_utf8_lossy(&fix_out.stderr)
     );
 
     // 3. Rebuilding and running produces the expected output.
-    let build_ok = Command::new(ksc)
-        .args(["build", ks_file.to_str().unwrap(), "-o", exe.to_str().unwrap()])
+    let build_ok = Command::new(pado)
+        .args(["build", pado_file.to_str().unwrap(), "-o", exe.to_str().unwrap()])
         .output()
-        .expect("run ksc build after fix");
+        .expect("run pado build after fix");
     assert!(
         build_ok.status.success(),
-        "{name}: build after `ksc fix` failed:\nfixed source:\n{}\nstderr: {}",
-        std::fs::read_to_string(&ks_file).unwrap_or_default(),
+        "{name}: build after `pado fix` failed:\nfixed source:\n{}\nstderr: {}",
+        std::fs::read_to_string(&pado_file).unwrap_or_default(),
         String::from_utf8_lossy(&build_ok.stderr)
     );
     let run = Command::new(&exe).output().expect("run fixed exe");
@@ -79,25 +79,25 @@ fn assert_rust_habit_fixable(
 
 fn assert_rust_habit_hint_only(name: &str, bad_src: &str, expected_hint_substr: &str) {
     let dir = test_dir(name);
-    let ks_file = dir.join(format!("{name}.ks"));
+    let pado_file = dir.join(format!("{name}.pa"));
     let exe = dir.join(if cfg!(windows) {
         format!("{name}.exe")
     } else {
         name.to_string()
     });
-    std::fs::write(&ks_file, bad_src).unwrap();
+    std::fs::write(&pado_file, bad_src).unwrap();
 
-    let ksc = env!("CARGO_BIN_EXE_ksc");
-    let build_bad = Command::new(ksc)
+    let pado = env!("CARGO_BIN_EXE_pado");
+    let build_bad = Command::new(pado)
         .args([
             "build",
             "--error-format=json",
-            ks_file.to_str().unwrap(),
+            pado_file.to_str().unwrap(),
             "-o",
             exe.to_str().unwrap(),
         ])
         .output()
-        .expect("run ksc build --error-format=json");
+        .expect("run pado build --error-format=json");
     assert!(
         !build_bad.status.success(),
         "{name}: expected E0039 compile failure"
@@ -249,9 +249,9 @@ fn main() {
 }
 
 #[test]
-fn ksc_fix_fixes_multiple_different_errors_in_one_run_and_dry_run_preserves_file() {
+fn pado_fix_fixes_multiple_different_errors_in_one_run_and_dry_run_preserves_file() {
     let dir = test_dir("fix_multi_and_dry_run");
-    let ks_file = dir.join("multi.ks");
+    let pado_file = dir.join("multi.pa");
     let exe = dir.join(if cfg!(windows) { "multi.exe" } else { "multi" });
 
     // Combines distinct fixable errors in one file:
@@ -267,18 +267,18 @@ fn main() {
     BlockingIo.new().println(f\"{xs[checked 0usize].val}\".to_string().as_str());
 }
 ";
-    std::fs::write(&ks_file, broken).unwrap();
+    std::fs::write(&pado_file, broken).unwrap();
 
-    let ksc = env!("CARGO_BIN_EXE_ksc");
+    let pado = env!("CARGO_BIN_EXE_pado");
 
     // 1. --dry-run prints a unified diff and leaves the file unchanged on disk.
-    let dry = Command::new(ksc)
-        .args(["fix", "--dry-run", ks_file.to_str().unwrap()])
+    let dry = Command::new(pado)
+        .args(["fix", "--dry-run", pado_file.to_str().unwrap()])
         .output()
-        .expect("run ksc fix --dry-run");
+        .expect("run pado fix --dry-run");
     assert!(
         dry.status.success(),
-        "ksc fix --dry-run failed:\nstderr: {}",
+        "pado fix --dry-run failed:\nstderr: {}",
         String::from_utf8_lossy(&dry.stderr)
     );
     let diff = String::from_utf8_lossy(&dry.stdout);
@@ -286,17 +286,17 @@ fn main() {
         diff.contains("--- a/") && diff.contains("+++ b/") && diff.contains("@@ "),
         "expected unified-style diff on stdout:\n{diff}"
     );
-    let after_dry = std::fs::read_to_string(&ks_file).unwrap();
+    let after_dry = std::fs::read_to_string(&pado_file).unwrap();
     assert_eq!(after_dry, broken, "--dry-run must not modify the file");
 
-    // 2. Real `ksc fix` resolves all errors in one run, and the fixed file compiles and runs.
-    let fix = Command::new(ksc)
-        .args(["fix", ks_file.to_str().unwrap()])
+    // 2. Real `pado fix` resolves all errors in one run, and the fixed file compiles and runs.
+    let fix = Command::new(pado)
+        .args(["fix", pado_file.to_str().unwrap()])
         .output()
-        .expect("run ksc fix");
+        .expect("run pado fix");
     assert!(
         fix.status.success(),
-        "ksc fix failed:\nstderr: {}",
+        "pado fix failed:\nstderr: {}",
         String::from_utf8_lossy(&fix.stderr)
     );
     let fix_stderr = String::from_utf8_lossy(&fix.stderr);
@@ -305,14 +305,14 @@ fn main() {
         "expected fix count in stderr:\n{fix_stderr}"
     );
 
-    let build = Command::new(ksc)
-        .args(["build", ks_file.to_str().unwrap(), "-o", exe.to_str().unwrap()])
+    let build = Command::new(pado)
+        .args(["build", pado_file.to_str().unwrap(), "-o", exe.to_str().unwrap()])
         .output()
-        .expect("build fixed multi.ks");
+        .expect("build fixed multi.pa");
     assert!(
         build.status.success(),
-        "build after ksc fix failed:\nfixed source:\n{}\nstderr: {}",
-        std::fs::read_to_string(&ks_file).unwrap(),
+        "build after pado fix failed:\nfixed source:\n{}\nstderr: {}",
+        std::fs::read_to_string(&pado_file).unwrap(),
         String::from_utf8_lossy(&build.stderr)
     );
     let run = Command::new(&exe).output().expect("run fixed multi.exe");
@@ -336,10 +336,10 @@ fn main() {
 ";
     assert_rust_habit_fixable("habit_nested_generics", nested, "replace `<...>` with `[...]`", "77");
 
-    // 2. Valid KS comparison starting with an uppercase identifier (both followed by `> (`
+    // 2. Valid Pado comparison starting with an uppercase identifier (both followed by `> (`
     // and inside an index expression) must still compile cleanly without triggering E0039.
     let dir = test_dir("valid_upper_cmp");
-    let ks_file = dir.join("upper_cmp.ks");
+    let pado_file = dir.join("upper_cmp.pa");
     let exe = dir.join(if cfg!(windows) { "upper_cmp.exe" } else { "upper_cmp" });
     let valid = "\
 comptime let A: i64 = 1
@@ -357,12 +357,12 @@ fn main() {
     }
 }
 ";
-    std::fs::write(&ks_file, valid).unwrap();
-    let ksc = env!("CARGO_BIN_EXE_ksc");
-    let build = Command::new(ksc)
-        .args(["build", ks_file.to_str().unwrap(), "-o", exe.to_str().unwrap()])
+    std::fs::write(&pado_file, valid).unwrap();
+    let pado = env!("CARGO_BIN_EXE_pado");
+    let build = Command::new(pado)
+        .args(["build", pado_file.to_str().unwrap(), "-o", exe.to_str().unwrap()])
         .output()
-        .expect("build upper_cmp.ks");
+        .expect("build upper_cmp.pa");
     assert!(
         build.status.success(),
         "valid uppercase comparison failed to compile:\nstderr: {}",
@@ -391,9 +391,9 @@ fn main() {
 }
 
 #[test]
-fn ksc_fix_preserves_comment_between_struct_name_and_brace() {
+fn pado_fix_preserves_comment_between_struct_name_and_brace() {
     let dir = test_dir("fix_struct_comment");
-    let ks_file = dir.join("struct_comment.ks");
+    let pado_file = dir.join("struct_comment.pa");
     let exe = dir.join(if cfg!(windows) {
         "struct_comment.exe"
     } else {
@@ -413,32 +413,32 @@ fn main() {
     BlockingIo.new().println(f\"{v}\".to_string().as_str())
 }
 ";
-    std::fs::write(&ks_file, src).unwrap();
+    std::fs::write(&pado_file, src).unwrap();
 
-    let ksc = env!("CARGO_BIN_EXE_ksc");
-    let fix = Command::new(ksc)
-        .args(["fix", ks_file.to_str().unwrap()])
+    let pado = env!("CARGO_BIN_EXE_pado");
+    let fix = Command::new(pado)
+        .args(["fix", pado_file.to_str().unwrap()])
         .output()
-        .expect("run ksc fix");
+        .expect("run pado fix");
     assert!(
         fix.status.success(),
-        "ksc fix failed:\nstderr: {}",
+        "pado fix failed:\nstderr: {}",
         String::from_utf8_lossy(&fix.stderr)
     );
 
-    let fixed = std::fs::read_to_string(&ks_file).unwrap();
+    let fixed = std::fs::read_to_string(&pado_file).unwrap();
     assert!(
         fixed.contains("// keep this comment"),
-        "expected `// keep this comment` to be preserved after ksc fix:\n{fixed}"
+        "expected `// keep this comment` to be preserved after pado fix:\n{fixed}"
     );
 
-    let build = Command::new(ksc)
-        .args(["build", ks_file.to_str().unwrap(), "-o", exe.to_str().unwrap()])
+    let build = Command::new(pado)
+        .args(["build", pado_file.to_str().unwrap(), "-o", exe.to_str().unwrap()])
         .output()
-        .expect("build fixed struct_comment.ks");
+        .expect("build fixed struct_comment.pa");
     assert!(
         build.status.success(),
-        "build after ksc fix failed:\nfixed:\n{fixed}\nstderr: {}",
+        "build after pado fix failed:\nfixed:\n{fixed}\nstderr: {}",
         String::from_utf8_lossy(&build.stderr)
     );
     let run = Command::new(&exe).output().expect("run struct_comment.exe");
@@ -449,9 +449,9 @@ fn main() {
 }
 
 #[test]
-fn ksc_fix_round_cap_prints_remaining_error_and_exits_nonzero() {
+fn pado_fix_round_cap_prints_remaining_error_and_exits_nonzero() {
     let dir = test_dir("fix_round_cap");
-    let ks_file = dir.join("two_fixes.ks");
+    let pado_file = dir.join("two_fixes.pa");
 
     // Needs 2 rounds: types are checked once the file can be parsed.
     let src = "\
@@ -461,14 +461,14 @@ fn main() {
     assert(eat(v) == 0)
 }
 ";
-    std::fs::write(&ks_file, src).unwrap();
+    std::fs::write(&pado_file, src).unwrap();
 
-    let ksc = env!("CARGO_BIN_EXE_ksc");
-    let out = Command::new(ksc)
-        .env("KSC_FIX_MAX_ROUNDS", "1")
-        .args(["fix", ks_file.to_str().unwrap()])
+    let pado = env!("CARGO_BIN_EXE_pado");
+    let out = Command::new(pado)
+        .env("PADO_FIX_MAX_ROUNDS", "1")
+        .args(["fix", pado_file.to_str().unwrap()])
         .output()
-        .expect("run ksc fix with KSC_FIX_MAX_ROUNDS=1");
+        .expect("run pado fix with PADO_FIX_MAX_ROUNDS=1");
     assert!(
         !out.status.success(),
         "expected non-zero exit when error remains after round cap"
@@ -485,7 +485,7 @@ fn main() {
 #[test]
 fn rust_habit_string_and_str_len_hint_and_ksc_fix() {
     let dir = test_dir("habit_string_len");
-    let ks_file = dir.join("str_len.ks");
+    let pado_file = dir.join("str_len.pa");
     let exe = dir.join(if cfg!(windows) {
         "str_len.exe"
     } else {
@@ -500,46 +500,46 @@ fn main() {
     BlockingIo.new().println(f\"{total}\".to_string().as_str())
 }
 ";
-    std::fs::write(&ks_file, src).unwrap();
+    std::fs::write(&pado_file, src).unwrap();
 
-    let ksc = env!("CARGO_BIN_EXE_ksc");
-    let chk = Command::new(ksc)
-        .args(["check", "--error-format=json", ks_file.to_str().unwrap()])
+    let pado = env!("CARGO_BIN_EXE_pado");
+    let chk = Command::new(pado)
+        .args(["check", "--error-format=json", pado_file.to_str().unwrap()])
         .output()
-        .expect("run ksc check --error-format=json");
+        .expect("run pado check --error-format=json");
     assert!(!chk.status.success(), "expected E0004 for .len() on String");
     let stderr = String::from_utf8_lossy(&chk.stderr);
     assert!(
         stderr.contains("\"code\":\"E0004\"")
-            && stderr.contains("KS strings have no len(); byte_len() is the byte count (same as Rust's String::len), count_chars() counts characters")
+            && stderr.contains("Pado strings have no len(); byte_len() is the byte count (same as Rust's String::len), count_chars() counts characters")
             && stderr.contains("\"applicability\":\"machine-applicable\"")
             && stderr.contains("\".byte_len()\""),
         "expected E0004 with byte_len/count_chars hint and machine-applicable fix:\n{stderr}"
     );
 
-    let fix = Command::new(ksc)
-        .args(["fix", ks_file.to_str().unwrap()])
+    let fix = Command::new(pado)
+        .args(["fix", pado_file.to_str().unwrap()])
         .output()
-        .expect("run ksc fix");
+        .expect("run pado fix");
     assert!(
         fix.status.success(),
-        "ksc fix failed:\nstderr: {}",
+        "pado fix failed:\nstderr: {}",
         String::from_utf8_lossy(&fix.stderr)
     );
 
-    let fixed = std::fs::read_to_string(&ks_file).unwrap();
+    let fixed = std::fs::read_to_string(&pado_file).unwrap();
     assert!(
         fixed.contains("s.byte_len() + lit.byte_len()"),
         "expected both .len() calls to be rewritten to .byte_len():\n{fixed}"
     );
 
-    let build = Command::new(ksc)
-        .args(["build", ks_file.to_str().unwrap(), "-o", exe.to_str().unwrap()])
+    let build = Command::new(pado)
+        .args(["build", pado_file.to_str().unwrap(), "-o", exe.to_str().unwrap()])
         .output()
-        .expect("build fixed str_len.ks");
+        .expect("build fixed str_len.pa");
     assert!(
         build.status.success(),
-        "build after ksc fix failed:\nfixed:\n{fixed}\nstderr: {}",
+        "build after pado fix failed:\nfixed:\n{fixed}\nstderr: {}",
         String::from_utf8_lossy(&build.stderr)
     );
     let run = Command::new(&exe).output().expect("run str_len.exe");

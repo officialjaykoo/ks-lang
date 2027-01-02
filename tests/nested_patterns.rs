@@ -2,18 +2,18 @@
 
 use std::process::Command;
 
-/// Runs `ksc <cmd>` and returns its success, stdout and stderr.
-fn ksc(tag: &str, cmd: &str, src: &str) -> (bool, String) {
-    let dir = std::env::temp_dir().join(format!("ks_nested_{tag}_{}", std::process::id()));
+/// Runs `pado <cmd>` and returns its success, stdout and stderr.
+fn pado(tag: &str, cmd: &str, src: &str) -> (bool, String) {
+    let dir = std::env::temp_dir().join(format!("pado_nested_{tag}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let ks_file = dir.join("t.ks");
-    std::fs::write(&ks_file, src).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_ksc"))
+    let pado_file = dir.join("t.pa");
+    std::fs::write(&pado_file, src).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_pado"))
         .args([cmd, "--error-format=json"])
-        .arg(&ks_file)
+        .arg(&pado_file)
         .output()
-        .expect("run ksc");
+        .expect("run pado");
     let _ = std::fs::remove_dir_all(&dir);
     let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     (out.status.success(), text.replace("\r\n", "\n"))
@@ -89,7 +89,7 @@ fn main() {
 }
 "#);
     let want = "5\n103\n42\n6\n3\n8\n-3\n-1\n11\n324\n1253\n811\n3\n10\n223\n5\n";
-    assert_eq!(ksc("bind", "run", &src), (true, want.to_string()));
+    assert_eq!(pado("bind", "run", &src), (true, want.to_string()));
 }
 
 /// Every part is dropped once: taken by the arm, ignored, or in a value that failed halfway.
@@ -106,7 +106,7 @@ fn nested_patterns_drop_each_part_once() {
         ("loud_local", "let l = Loud.One(d: 6, s: \"a\".to_string())\nmatch l { Loud.One(n, _) => say(BlockingIo.new(), n), Loud.Two => {} }", "6\nloud\n"),
         ("loop", "for i in 0..3 { match Some(Pair(a: D(n: i), b: D(n: 7))) { Some(Pair(a: D(n: 1), ..)) => continue, Some(Pair(b, ..)) => say(BlockingIo.new(), eat(move b)), None => {} } }", "drop 7\n7\ndrop 0\ndrop 1\ndrop 7\ndrop 7\n7\ndrop 2\n"),
     ] {
-        assert_eq!(ksc(tag, "run", &format!("{HEAD}fn main() {{\n{body}\n}}\n")), (true, want.to_string()), "`{tag}`");
+        assert_eq!(pado(tag, "run", &format!("{HEAD}fn main() {{\n{body}\n}}\n")), (true, want.to_string()), "`{tag}`");
     }
 }
 
@@ -130,7 +130,7 @@ fn wrong_nested_patterns_are_rejected() {
         ("loud_inside", "E0011", "because it implements `Drop`", "match Some(D(n: 1)) { Some(D(n)) => n, None => 2 }"),
         ("moved", "E0011", "use of moved", "let v = Some(Pair(a: D(n: 1), b: D(n: 2)))\nlet n = match v { Some(Pair(a, ..)) => eat(move a), None => 0 }\nmatch v { Some(_) => n, None => 2 }"),
     ] {
-        let (ok, out) = ksc(tag, "check", &format!("{HEAD}fn f() -> i64 {{\n{body}\n}}\nfn main() {{ say(BlockingIo.new(), f()) }}\n"));
+        let (ok, out) = pado(tag, "check", &format!("{HEAD}fn f() -> i64 {{\n{body}\n}}\nfn main() {{ say(BlockingIo.new(), f()) }}\n"));
         assert!(!ok && out.contains(code) && out.contains(text), "`{tag}` wants {code} {text}:\n{out}");
     }
 }

@@ -5,16 +5,16 @@ use std::process::Command;
 mod support;
 
 fn run_ks_with_args(name: &str, src: &str, extra_args: &[&str]) -> String {
-    let ksc = env!("CARGO_BIN_EXE_ksc");
-    let dir = std::env::temp_dir().join(format!("ks_s2_ffi_{name}_{}", std::process::id()));
+    let pado = env!("CARGO_BIN_EXE_pado");
+    let dir = std::env::temp_dir().join(format!("pado_s2_ffi_{name}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let src_path = dir.join("main.ks");
+    let src_path = dir.join("main.pa");
     std::fs::write(&src_path, src).unwrap();
 
     let mut args = vec!["run", src_path.to_str().unwrap()];
     args.extend_from_slice(extra_args);
-    let out = Command::new(ksc).args(&args).output().unwrap();
+    let out = Command::new(pado).args(&args).output().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
     assert!(
         out.status.success(),
@@ -30,15 +30,15 @@ fn run_ks(name: &str, src: &str) -> String {
 }
 
 fn expect_err(name: &str, src: &str, code: &str) {
-    let ksc = env!("CARGO_BIN_EXE_ksc");
-    let dir = std::env::temp_dir().join(format!("ks_s2_ffi_err_{name}_{}", std::process::id()));
+    let pado = env!("CARGO_BIN_EXE_pado");
+    let dir = std::env::temp_dir().join(format!("pado_s2_ffi_err_{name}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let src_path = dir.join("main.ks");
+    let src_path = dir.join("main.pa");
     let exe_path = dir.join(if cfg!(windows) { "out.exe" } else { "out" });
     std::fs::write(&src_path, src).unwrap();
 
-    let out = Command::new(ksc)
+    let out = Command::new(pado)
         .args(["build", src_path.to_str().unwrap(), "-o", exe_path.to_str().unwrap()])
         .output()
         .unwrap();
@@ -180,10 +180,10 @@ fn main() {
 }
 
 /// The output of a program that is linked with a library made of `c_src`.
-fn run_with_c(name: &str, c_src: &str, ks_src: &str) -> String {
-    let ksc = env!("CARGO_BIN_EXE_ksc");
-    let cc = std::env::var("KS_CC").unwrap_or_else(|_| "clang".to_string());
-    let dir = std::env::temp_dir().join(format!("ks_s2_ffi_{name}_{}", std::process::id()));
+fn run_with_c(name: &str, c_src: &str, pado_src: &str) -> String {
+    let pado = env!("CARGO_BIN_EXE_pado");
+    let cc = std::env::var("PADO_CC").unwrap_or_else(|_| "clang".to_string());
+    let dir = std::env::temp_dir().join(format!("pado_s2_ffi_{name}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
 
@@ -210,13 +210,13 @@ fn run_with_c(name: &str, c_src: &str, ks_src: &str) -> String {
         .expect("run ar rcs");
     assert!(st_ar.success(), "ar rcs libhelper.a failed");
 
-    let ks_path = dir.join("main.ks");
-    std::fs::write(&ks_path, ks_src).unwrap();
+    let pado_path = dir.join("main.pa");
+    std::fs::write(&pado_path, pado_src).unwrap();
 
-    let out = Command::new(ksc)
+    let out = Command::new(pado)
         .args([
             "run",
-            ks_path.to_str().unwrap(),
+            pado_path.to_str().unwrap(),
             "-L",
             dir.to_str().unwrap(),
             "-l",
@@ -245,24 +245,24 @@ typedef struct {
     int64_t y;
 } CPoint;
 
-extern int64_t ks_scale_sum(const CPoint* p, int64_t factor);
+extern int64_t pado_scale_sum(const CPoint* p, int64_t factor);
 
 int64_t c_dot(const CPoint* a, const CPoint* b) {
     return a->x * b->x + a->y * b->y;
 }
 
 int64_t c_call_ks(const CPoint* p, int64_t factor) {
-    return ks_scale_sum(p, factor) + 1;
+    return pado_scale_sum(p, factor) + 1;
 }
 "#;
-    let ks_src = r#"
+    let pado_src = r#"
 @c
 type CPoint {
     x: i64,
     y: i64,
 }
 
-@export("ks_scale_sum")
+@export("pado_scale_sum")
 fn scale_sum(p: *CPoint, factor: i64) -> i64 {
     let pt = unsafe { p.read() }
     (pt.x + pt.y) * factor
@@ -281,7 +281,7 @@ fn main() {
     io.println(f"{cb}".to_string().as_str())
 }
 "#;
-    assert_eq!(run_with_c("clib", c_src, ks_src), "39\n71");
+    assert_eq!(run_with_c("clib", c_src, pado_src), "39\n71");
 }
 
 /// Numbers of 8 and 16 bits fill 32 bits in registers, and on macOS those that have no register lie close together.
@@ -300,22 +300,22 @@ int64_t c_many(int64_t a, int64_t b, int64_t c, int64_t d, int64_t e, int64_t f,
     return a + b + c + d + e + f + g + h + i * 10 + j * 100 + k * 1000 + l * 10000 + m * 100000 + (int64_t)n;
 }
 
-extern int8_t ks_less(int8_t a);
-extern bool ks_is_odd(uint16_t a);
+extern int8_t pado_less(int8_t a);
+extern bool pado_is_odd(uint16_t a);
 
-int c_back(int a, int8_t (*f)(int8_t)) { return ks_less((int8_t)a) * 1000 + f((int8_t)a) * 10 + ks_is_odd((uint16_t)a); }
+int c_back(int a, int8_t (*f)(int8_t)) { return pado_less((int8_t)a) * 1000 + f((int8_t)a) * 10 + pado_is_odd((uint16_t)a); }
 "#;
-    let ks_src = r#"
+    let pado_src = r#"
 extern "C" fn c_wide(a: i8, b: u8, c: i16, d: u16) -> i32
 extern "C" fn c_sum(a: i8, b: i8) -> i8
 extern "C" fn c_not(a: bool) -> bool
 extern "C" fn c_many(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, h: i64, i: i8, j: i16, k: bool, l: i32, m: u8, n: f64) -> i64
 extern "C" fn c_back(a: i32, f: extern "C" fn(i8) -> i8) -> i32
 
-@export("ks_less")
+@export("pado_less")
 fn less(a: i8) -> i8 { a.wrapping_sub(100i8) }
 
-@export("ks_is_odd")
+@export("pado_is_odd")
 fn is_odd(a: u16) -> bool { a & 1u16 == 1u16 }
 
 fn more(a: i8) -> i8 { a.wrapping_add(100i8) }
@@ -339,10 +339,10 @@ fn main() {
 }
 "#;
     // -2 + 2 * 254 - 3 * 2 + 4 * 65534; 56 for `-100 - 100` in 8 bits, and 0 for `-100 + 100`.
-    assert_eq!(run_with_c("small", c_src, ks_src), format!("{} 98 false 56000 {}", 262636, 36 - 20 - 200 + 1000 + 655340000 + 25400000));
+    assert_eq!(run_with_c("small", c_src, pado_src), format!("{} 98 false 56000 {}", 262636, 36 - 20 - 200 + 1000 + 655340000 + 25400000));
 }
 
-/// The name that the code of the exported function `name` has: the compiler in KS gives it an alias.
+/// The name that the code of the exported function `name` has: the compiler in Pado gives it an alias.
 fn inner_name<'a>(ir: &'a str, name: &'a str) -> &'a str {
     let line = ir.lines().find_map(|l| l.strip_prefix(&format!("@{name} = alias ptr, ptr @")));
     line.unwrap_or(name)
@@ -350,11 +350,11 @@ fn inner_name<'a>(ir: &'a str, name: &'a str) -> &'a str {
 
 #[test]
 fn noalias_ir_verification() {
-    let ksc = env!("CARGO_BIN_EXE_ksc");
-    let dir = std::env::temp_dir().join(format!("ks_s2_noalias_{}", std::process::id()));
+    let pado = env!("CARGO_BIN_EXE_pado");
+    let dir = std::env::temp_dir().join(format!("pado_s2_noalias_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let src_path = dir.join("kernel.ks");
+    let src_path = dir.join("kernel.pa");
     let exe_path = dir.join(if cfg!(windows) { "kernel.exe" } else { "kernel" });
     let ll_path: PathBuf = exe_path.with_extension("ll");
 
@@ -398,7 +398,7 @@ fn touch_wrap(inout w: RawWrap) {
 }
 
 // @export C-ABI function -> MUST NOT get noalias.
-@export("ks_exported_add")
+@export("pado_exported_add")
 fn exported_add(a: *Pair, b: *Pair) -> f64 {
     let pa = unsafe { a.read() }
     let pb = unsafe { b.read() }
@@ -420,7 +420,7 @@ fn main() {
 "#;
     std::fs::write(&src_path, src).unwrap();
 
-    let out = Command::new(ksc)
+    let out = Command::new(pado)
         .args([
             "build",
             src_path.to_str().unwrap(),
@@ -441,14 +441,14 @@ fn main() {
     // Check `@export` function has external linkage and NO `noalias`.
     let exported_line = ir
         .lines()
-        .find(|l| l.contains(&format!("@{}(", inner_name(&ir, "ks_exported_add"))))
-        .expect("ks_exported_add missing in IR");
+        .find(|l| l.contains(&format!("@{}(", inner_name(&ir, "pado_exported_add"))))
+        .expect("pado_exported_add missing in IR");
     assert!(
         !exported_line.contains("noalias"),
         "@export function must never have noalias: {exported_line}"
     );
     assert!(
-        !exported_line.contains("define private") || inner_name(&ir, "ks_exported_add") != "ks_exported_add",
+        !exported_line.contains("define private") || inner_name(&ir, "pado_exported_add") != "pado_exported_add",
         "@export function must have external linkage: {exported_line}"
     );
 
@@ -680,7 +680,7 @@ fn main() {
 /// across extern/callback/@export against real C, @union, extern "C" let, extern "C" fn calls, Option[*T]/Option[CFn].
 #[test]
 fn part1_c_abi_full_with_real_c() {
-    let dir = std::env::temp_dir().join(format!("ks_p1_cabi_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_p1_cabi_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
 
@@ -728,13 +728,13 @@ typedef S24 (*cb_s24_t)(S24);
 S16M c_call_cb16(cb_s16m_t cb, S16M v) { return cb(v); }
 S24 c_call_cb24(cb_s24_t cb, S24 v) { return cb(v); }
 
-extern S16M ks_exp_s16m(S16M v);
-extern S24 ks_exp_s24(S24 v);
+extern S16M pado_exp_s16m(S16M v);
+extern S24 pado_exp_s24(S24 v);
 int64_t c_test_exports(void) {
     S16M a = { 7, 3.5 };
-    S16M ra = ks_exp_s16m(a);
+    S16M ra = pado_exp_s16m(a);
     S24 b = { 10, 20, 30 };
-    S24 rb = ks_exp_s24(b);
+    S24 rb = pado_exp_s24(b);
     return ra.a + (int64_t)(ra.b * 2.0) + rb.a + rb.b + rb.c;
 }
 "#;
@@ -754,7 +754,7 @@ int64_t c_test_exports(void) {
         .expect("llvm-ar");
     assert!(ar.status.success(), "llvm-ar failed: {}", String::from_utf8_lossy(&ar.stderr));
 
-    let ks_src = r#"
+    let pado_src = r#"
 @c
 @derive(Copy)
 type S1 { a: u8 }
@@ -812,10 +812,10 @@ extern "C" fn c_test_exports() -> i64
 
 fn add_ten(x: i32) -> i32 { x + 10 }
 
-@export("ks_exp_s16m")
+@export("pado_exp_s16m")
 fn exp_s16m(v: S16M) -> S16M { S16M(a: v.a * 2, b: v.b + 1.0) }
 
-@export("ks_exp_s24")
+@export("pado_exp_s24")
 fn exp_s24(v: S24) -> S24 { S24(a: v.a + 1, b: v.b + 2, c: v.c + 3) }
 
 fn cb16(v: S16M) -> S16M { S16M(a: v.a + 5, b: v.b * 2.0) }
@@ -888,15 +888,15 @@ fn main() {
     BlockingIo.new().println("part1-ok")
 }
 "#;
-    let ks_path = dir.join("main.ks");
+    let pado_path = dir.join("main.pa");
     let exe_path = dir.join(if cfg!(windows) { "main.exe" } else { "main" });
-    std::fs::write(&ks_path, ks_src).unwrap();
+    std::fs::write(&pado_path, pado_src).unwrap();
 
-    let ksc = env!("CARGO_BIN_EXE_ksc");
-    let build = Command::new(ksc)
+    let pado = env!("CARGO_BIN_EXE_pado");
+    let build = Command::new(pado)
         .args([
             "build",
-            ks_path.to_str().unwrap(),
+            pado_path.to_str().unwrap(),
             "-o",
             exe_path.to_str().unwrap(),
             "-L",
@@ -905,10 +905,10 @@ fn main() {
             "helper",
         ])
         .output()
-        .expect("ksc build part1");
+        .expect("pado build part1");
     assert!(
         build.status.success(),
-        "ksc build failed:\nstdout: {}\nstderr: {}",
+        "pado build failed:\nstdout: {}\nstderr: {}",
         String::from_utf8_lossy(&build.stdout),
         String::from_utf8_lossy(&build.stderr)
     );
@@ -926,14 +926,14 @@ fn main() {
 
 /// Extended real-C ABI stress test (Batch A):
 /// - 1..11 mixed scalar/struct args (including SysV register exhaustion + sret)
-/// - mixed-type unions (float/double/int/double) returned from KS wrapper & C
+/// - mixed-type unions (float/double/int/double) returned from Pado wrapper & C
 /// - arrays & nested structs
 /// - 9..16 byte returns from callbacks with multiple parameters
 /// - C mutating its own by-value copy
 /// - `@export("kk") fn kk` with `-g` and `--emit-llvm`
 #[test]
 fn c_abi_edge_cases_with_real_c() {
-    let dir = std::env::temp_dir().join(format!("ks_c_abi_edges_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_c_abi_edges_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
 
@@ -956,7 +956,7 @@ S24 c_mix11(
     S12F s10,
     Nested n11
 ) {
-    // Mutate local copies to ensure KS caller's originals are unaffected.
+    // Mutate local copies to ensure Pado caller's originals are unaffected.
     s5.a += 1000;
     n11.in.x += 2000;
     S24 r;
@@ -992,7 +992,7 @@ int64_t c_call_kk(void) {
     let lib_path = dir.join("libedges.a");
     std::fs::write(&c_path, c_src).unwrap();
 
-    let cc = std::env::var("KS_CC").unwrap_or_else(|_| "clang".to_string());
+    let cc = std::env::var("PADO_CC").unwrap_or_else(|_| "clang".to_string());
     let st_cc = Command::new(&cc)
         .args(["-c", "-O2", c_path.to_str().unwrap(), "-o", obj_path.to_str().unwrap()])
         .status()
@@ -1006,7 +1006,7 @@ int64_t c_call_kk(void) {
         .expect("run ar");
     assert!(st_ar.success(), "ar rcs libedges.a failed");
 
-    let ks_src = r#"
+    let pado_src = r#"
 @c type S16 { a: i64, b: i64 }
 @c type S12F { a: f32, b: f32, c: f32 }
 @c type Inner { x: i32, y: i32 }
@@ -1054,7 +1054,7 @@ fn main() {
     // Caller's copies must be unchanged after C mutated its by-value copies.
     assert(s5.a == 50 && n11.inner.x == 7)
 
-    // Mixed union roundtrip through C and KS callback.
+    // Mixed union roundtrip through C and Pado callback.
     let u_out = unsafe { c_roundtrip_union(MixedU(d: 3.5), cb_union) }
     assert(unsafe { u_out.d } == 33.5)
 
@@ -1069,18 +1069,18 @@ fn main() {
     BlockingIo.new().println("edges-ok")
 }
 "#;
-    let ks_path = dir.join("main.ks");
+    let pado_path = dir.join("main.pa");
     let exe_path = dir.join(if cfg!(windows) { "main.exe" } else { "main" });
-    std::fs::write(&ks_path, ks_src).unwrap();
+    std::fs::write(&pado_path, pado_src).unwrap();
 
-    let ksc = env!("CARGO_BIN_EXE_ksc");
+    let pado = env!("CARGO_BIN_EXE_pado");
     // Build with `-g` AND `--emit-llvm` to exercise item 6 (`@export("kk") fn kk` symbol clash).
-    let build = Command::new(ksc)
+    let build = Command::new(pado)
         .args([
             "build",
             "-g",
             "--emit-llvm",
-            ks_path.to_str().unwrap(),
+            pado_path.to_str().unwrap(),
             "-o",
             exe_path.to_str().unwrap(),
             "-L",
@@ -1089,10 +1089,10 @@ fn main() {
             "edges",
         ])
         .output()
-        .expect("ksc build edges");
+        .expect("pado build edges");
     assert!(
         build.status.success(),
-        "ksc build edges failed:\nstdout: {}\nstderr: {}",
+        "pado build edges failed:\nstdout: {}\nstderr: {}",
         String::from_utf8_lossy(&build.stdout),
         String::from_utf8_lossy(&build.stderr)
     );
@@ -1118,7 +1118,7 @@ int64_t c_check_globals(int32_t *ps, int64_t *pb, int32_t *pa) {
     return (int64_t)g_scalar + (int64_t)g_pair.a + g_pair.b + (int64_t)g_arr[2];
 }
 "#;
-    let ks_src = r#"
+    let pado_src = r#"
 @c type GPair { a: i32, b: i64 }
 extern "C" let g_scalar: i32
 extern "C" let g_pair: GPair
@@ -1137,24 +1137,24 @@ fn main() {
     BlockingIo.new().println("globals-ok")
 }
 "#;
-    assert_eq!(run_with_c("extern_globals_mut", c_src, ks_src), "globals-ok");
+    assert_eq!(run_with_c("extern_globals_mut", c_src, pado_src), "globals-ok");
 
     // Writing or taking ptr_of(&g) outside unsafe must fail with E0031.
     expect_err("global_write_safe", "extern \"C\" let g: i32\nfn main() { g = 1 }\n", "E0031");
     expect_err("global_ptrof_safe", "extern \"C\" let g: i32\nfn main() { let _ = ptr_of(&g) }\n", "E0031");
 
     // `Option.Some(null)` and `List[*i32].pop()` of a null element must stop with "null pointer in Option.Some".
-    let dir = std::env::temp_dir().join(format!("ks_opt_null_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_opt_null_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let ksc = env!("CARGO_BIN_EXE_ksc");
+    let pado = env!("CARGO_BIN_EXE_pado");
     for (tag, code) in [
         ("direct", "fn main() { let p: *i32 = unsafe { Ptr[i32].null() }\n let _x: Option[*i32] = Some(p) }\n"),
         ("pop", "fn main() { var xs = List[*i32].new()\n xs.push(unsafe { Ptr[i32].null() })\n let _ = xs.pop() }\n"),
     ] {
-        let p = dir.join(format!("{tag}.ks"));
+        let p = dir.join(format!("{tag}.pa"));
         std::fs::write(&p, code).unwrap();
-        let out = Command::new(ksc).args(["run", p.to_str().unwrap()]).output().unwrap();
+        let out = Command::new(pado).args(["run", p.to_str().unwrap()]).output().unwrap();
         assert!(!out.status.success(), "{tag}: expected stop on null in Option.Some");
         let combined = String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
         assert!(combined.contains("null pointer in Option.Some"), "{tag}: expected message, got: {combined}");
@@ -1163,12 +1163,12 @@ fn main() {
 }
 
 #[test]
-fn ksc_build_lib_shared_and_static() {
-    let dir = std::env::temp_dir().join(format!("ks_build_lib_{}", std::process::id()));
+fn pado_build_lib_shared_and_static() {
+    let dir = std::env::temp_dir().join(format!("pado_build_lib_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
 
-    let ks_src = r#"
+    let pado_src = r#"
 /// A 2D point.
 @c
 @derive(Copy)
@@ -1211,19 +1211,19 @@ pub fn parallel_sum(n: i64) -> i64 {
     private_helper(s + bonus) - 1
 }
 "#;
-    let ks_path = dir.join("mymath.ks");
-    std::fs::write(&ks_path, ks_src).unwrap();
-    let ksc = env!("CARGO_BIN_EXE_ksc");
-    let cc = std::env::var("KS_CC").unwrap_or_else(|_| "clang".to_string());
+    let pado_path = dir.join("mymath.pa");
+    std::fs::write(&pado_path, pado_src).unwrap();
+    let pado = env!("CARGO_BIN_EXE_pado");
+    let cc = std::env::var("PADO_CC").unwrap_or_else(|_| "clang".to_string());
     let cxx = if cc.contains("gcc") { cc.replace("gcc", "g++") } else { format!("{cc}++") };
 
     let lib_path = dir.join(if cfg!(windows) { "mymath.dll" } else { "libmymath.so" });
     let hdr_path = dir.join(if cfg!(windows) { "mymath.h" } else { "libmymath.h" });
-    let build = Command::new(ksc)
-        .args(["build", "--lib", ks_path.to_str().unwrap(), "-o", lib_path.to_str().unwrap()])
+    let build = Command::new(pado)
+        .args(["build", "--lib", pado_path.to_str().unwrap(), "-o", lib_path.to_str().unwrap()])
         .output()
-        .expect("ksc build --lib");
-    assert!(build.status.success(), "ksc build --lib failed: {}", String::from_utf8_lossy(&build.stderr));
+        .expect("pado build --lib");
+    assert!(build.status.success(), "pado build --lib failed: {}", String::from_utf8_lossy(&build.stderr));
     let hdr = std::fs::read_to_string(&hdr_path).expect("generated header");
     assert!(hdr.contains("extern \"C\"") && hdr.contains("/// Evaluates a point") && !hdr.contains("private_helper"));
 
@@ -1267,17 +1267,17 @@ int main(void) {{
 
     // Static library build.
     let static_path = dir.join("libmymath.a");
-    let build_s = Command::new(ksc)
-        .args(["build", "--lib=static", ks_path.to_str().unwrap(), "-o", static_path.to_str().unwrap()])
+    let build_s = Command::new(pado)
+        .args(["build", "--lib=static", pado_path.to_str().unwrap(), "-o", static_path.to_str().unwrap()])
         .output()
-        .expect("ksc build --lib=static");
+        .expect("pado build --lib=static");
     assert!(build_s.status.success() && static_path.exists());
 
     // Alignment, words of C as names, and debug info.
-    let wide_ks = dir.join("wide.ks");
+    let wide_ks = dir.join("wide.pa");
     std::fs::write(&wide_ks, "@c\n@align(32)\n@derive(Copy)\npub type Wide { pub a: i64 }\n@export\npub fn wide(register: Wide) -> Wide { Wide(a: register.a + 1) }\n").unwrap();
     let wide_a = dir.join("wide.a");
-    let out = Command::new(ksc).args(["build", "--lib=static", "-g1", wide_ks.to_str().unwrap(), "-o", wide_a.to_str().unwrap()]).output().unwrap();
+    let out = Command::new(pado).args(["build", "--lib=static", "-g1", wide_ks.to_str().unwrap(), "-o", wide_a.to_str().unwrap()]).output().unwrap();
     assert!(out.status.success(), "--lib -g1: {}", String::from_utf8_lossy(&out.stderr));
     let wide_c = dir.join("wide.c");
     std::fs::write(&wide_c, "#include \"wide.h\"\nint main(void) { Wide w = { 41 }; return sizeof(Wide) == 32 && _Alignof(Wide) == 32 && wide(w).a == 42 ? 0 : 1; }\n").unwrap();
@@ -1287,36 +1287,36 @@ int main(void) {{
     assert!(Command::new(&wide_exe).status().unwrap().success());
 
     // Non-C type refusal.
-    let bad_ks = dir.join("bad.ks");
+    let bad_ks = dir.join("bad.pa");
     std::fs::write(&bad_ks, "@export\npub fn bad(s: String) -> i32 { 0 }\n").unwrap();
-    let bad_out = Command::new(ksc).args(["build", "--lib", bad_ks.to_str().unwrap()]).output().unwrap();
+    let bad_out = Command::new(pado).args(["build", "--lib", bad_ks.to_str().unwrap()]).output().unwrap();
     assert!(!bad_out.status.success(), "expected String in @export to be refused");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn check_memory_catches_ks_and_c_bugs() {
-    let dir = std::env::temp_dir().join(format!("ks_check_mem_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_check_mem_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let ksc = env!("CARGO_BIN_EXE_ksc");
+    let pado = env!("CARGO_BIN_EXE_pado");
 
     // Clean program passes with --check-memory.
-    let ok_ks = dir.join("ok.ks");
+    let ok_ks = dir.join("ok.pa");
     std::fs::write(&ok_ks, "fn main() {\n    var xs = List[i64].new()\n    for i in 0..64 { xs.push(i) }\n    assert(xs.len() == 64)\n}\n").unwrap();
-    let ok = Command::new(ksc).args(["run", "--check-memory", ok_ks.to_str().unwrap()]).output().unwrap();
+    let ok = Command::new(pado).args(["run", "--check-memory", ok_ks.to_str().unwrap()]).output().unwrap();
     assert!(ok.status.success(), "clean --check-memory failed: {}", String::from_utf8_lossy(&ok.stderr));
 
-    // KS unsafe: UAF, double free, write past end.
-    let ks_cases = [
-        ("ks_uaf", "extern \"C\" fn malloc(n: usize) -> *u8\nextern \"C\" fn free(p: *u8)\nfn main() { unsafe { let p = malloc(32usize)\n p.write(1u8)\n free(p)\n p.write(2u8) } }\n"),
-        ("ks_df", "extern \"C\" fn malloc(n: usize) -> *u8\nextern \"C\" fn free(p: *u8)\nfn main() { unsafe { let p = malloc(32usize)\n free(p)\n free(p) } }\n"),
-        ("ks_oob", "fn main() { let xs = List[u8].filled(16, 0u8)\n unsafe { xs.as_ptr().offset(16).write(99u8) } }\n"),
+    // Pado unsafe: UAF, double free, write past end.
+    let pado_cases = [
+        ("pado_uaf", "extern \"C\" fn malloc(n: usize) -> *u8\nextern \"C\" fn free(p: *u8)\nfn main() { unsafe { let p = malloc(32usize)\n p.write(1u8)\n free(p)\n p.write(2u8) } }\n"),
+        ("pado_df", "extern \"C\" fn malloc(n: usize) -> *u8\nextern \"C\" fn free(p: *u8)\nfn main() { unsafe { let p = malloc(32usize)\n free(p)\n free(p) } }\n"),
+        ("pado_oob", "fn main() { let xs = List[u8].filled(16, 0u8)\n unsafe { xs.as_ptr().offset(16).write(99u8) } }\n"),
     ];
-    for (tag, src) in ks_cases {
-        let p = dir.join(format!("{tag}.ks"));
+    for (tag, src) in pado_cases {
+        let p = dir.join(format!("{tag}.pa"));
         std::fs::write(&p, src).unwrap();
-        let out = Command::new(ksc).args(["run", "--check-memory", p.to_str().unwrap()]).output().unwrap();
+        let out = Command::new(pado).args(["run", "--check-memory", p.to_str().unwrap()]).output().unwrap();
         assert!(!out.status.success(), "{tag}: expected --check-memory to catch bug");
     }
 
@@ -1330,10 +1330,10 @@ fn check_memory_catches_ks_and_c_bugs() {
         let pkg = dir.join(tag);
         std::fs::create_dir_all(pkg.join("src")).unwrap();
         std::fs::create_dir_all(pkg.join("c")).unwrap();
-        std::fs::write(pkg.join("ks.toml"), "[package]\nname = \"app\"\n\n[c]\nsources = [\"c/bug.c\"]\n").unwrap();
+        std::fs::write(pkg.join("pado.toml"), "[package]\nname = \"app\"\n\n[c]\nsources = [\"c/bug.c\"]\n").unwrap();
         std::fs::write(pkg.join("c/bug.c"), c_src).unwrap();
-        std::fs::write(pkg.join("src/main.ks"), "extern \"C\" fn c_bug()\nfn main() { unsafe { c_bug() } }\n").unwrap();
-        let out = Command::new(ksc).args(["run", "--check-memory"]).current_dir(&pkg).output().unwrap();
+        std::fs::write(pkg.join("src/main.pa"), "extern \"C\" fn c_bug()\nfn main() { unsafe { c_bug() } }\n").unwrap();
+        let out = Command::new(pado).args(["run", "--check-memory"]).current_dir(&pkg).output().unwrap();
         assert!(!out.status.success(), "{tag}: expected --check-memory to catch C bug");
     }
 
@@ -1342,10 +1342,10 @@ fn check_memory_catches_ks_and_c_bugs() {
         let pkg = dir.join("c_hooks_uaf");
         std::fs::create_dir_all(pkg.join("src")).unwrap();
         std::fs::create_dir_all(pkg.join("c")).unwrap();
-        std::fs::write(pkg.join("ks.toml"), "[package]\nname = \"app\"\n\n[c]\nsources = [\"c/hooks.c\"]\n").unwrap();
+        std::fs::write(pkg.join("pado.toml"), "[package]\nname = \"app\"\n\n[c]\nsources = [\"c/hooks.c\"]\n").unwrap();
         std::fs::write(pkg.join("c/hooks.c"), "#include <stdlib.h>\ntypedef struct { void *(*alloc)(size_t); void (*dealloc)(void *); } Hooks;\nHooks global_hooks = { malloc, free };\nvoid c_hooks_bug(void) { volatile char *p = (volatile char *)global_hooks.alloc(32); p[0] = 1; global_hooks.dealloc((void *)p); p[0] = 2; }\n").unwrap();
-        std::fs::write(pkg.join("src/main.ks"), "extern \"C\" fn c_hooks_bug()\nfn main() { unsafe { c_hooks_bug() } }\n").unwrap();
-        let out = Command::new(ksc).args(["run", "--check-memory"]).current_dir(&pkg).output().unwrap();
+        std::fs::write(pkg.join("src/main.pa"), "extern \"C\" fn c_hooks_bug()\nfn main() { unsafe { c_hooks_bug() } }\n").unwrap();
+        let out = Command::new(pado).args(["run", "--check-memory"]).current_dir(&pkg).output().unwrap();
         assert!(!out.status.success(), "c_hooks_uaf: expected --check-memory to catch UAF through function pointers");
     }
 
@@ -1354,13 +1354,13 @@ fn check_memory_catches_ks_and_c_bugs() {
         let pkg = dir.join("c_ok_extra");
         std::fs::create_dir_all(pkg.join("src")).unwrap();
         std::fs::create_dir_all(pkg.join("c")).unwrap();
-        std::fs::write(pkg.join("ks.toml"), "[package]\nname = \"app\"\n\n[c]\nsources = [\"c/ok.c\"]\n").unwrap();
+        std::fs::write(pkg.join("pado.toml"), "[package]\nname = \"app\"\n\n[c]\nsources = [\"c/ok.c\"]\n").unwrap();
         std::fs::write(
             pkg.join("c/ok.c"),
             "#include <stdlib.h>\n#include <string.h>\n#ifdef _WIN32\n#define DUP _strdup\n#else\n#define DUP strdup\n#endif\nint c_ok_extra(void) {\n    char *s = DUP(\"hello\");\n    if (!s || strcmp(s, \"hello\") != 0) return 1;\n    free(s);\n    for (int i = 0; i < 20000; i++) {\n        char *p = (char *)malloc(1024 * 1024);\n        if (!p) return 2;\n        p[0] = (char)i;\n        free(p);\n    }\n#ifdef _WIN32\n    volatile size_t a = (size_t)1 << 33;\n    if (calloc(a, a) != NULL) return 3;\n    volatile size_t big = (size_t)-4;\n    if (malloc(big) != NULL) return 4;\n#endif\n    return 0;\n}\n",
         ).unwrap();
-        std::fs::write(pkg.join("src/main.ks"), "extern \"C\" fn c_ok_extra() -> i32\nfn main() { assert(unsafe { c_ok_extra() } == 0) }\n").unwrap();
-        let out = Command::new(ksc).args(["run", "--check-memory"]).current_dir(&pkg).output().unwrap();
+        std::fs::write(pkg.join("src/main.pa"), "extern \"C\" fn c_ok_extra() -> i32\nfn main() { assert(unsafe { c_ok_extra() } == 0) }\n").unwrap();
+        let out = Command::new(pado).args(["run", "--check-memory"]).current_dir(&pkg).output().unwrap();
         assert!(out.status.success(), "c_ok_extra failed: {}", String::from_utf8_lossy(&out.stderr));
     }
 
@@ -1369,10 +1369,10 @@ fn check_memory_catches_ks_and_c_bugs() {
 
 #[test]
 fn ffi_slice_from_raw_and_unit_data() {
-    let dir = std::env::temp_dir().join(format!("ks_ffi_slice_raw_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_ffi_slice_raw_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let ksc = env!("CARGO_BIN_EXE_ksc");
+    let pado = env!("CARGO_BIN_EXE_pado");
     let src = r#"
 use std.ffi.slice_from_raw
 use std.ffi.slice_mut_from_raw
@@ -1390,9 +1390,9 @@ fn main() {
     assert(xs[1usize] == 99)
 }
 "#;
-    let p = dir.join("raw_slice.ks");
+    let p = dir.join("raw_slice.pa");
     std::fs::write(&p, src).unwrap();
-    let out = Command::new(ksc).args(["run", p.to_str().unwrap()]).output().unwrap();
+    let out = Command::new(pado).args(["run", p.to_str().unwrap()]).output().unwrap();
     assert!(out.status.success(), "slice_from_raw failed: {}", String::from_utf8_lossy(&out.stderr));
     let _ = std::fs::remove_dir_all(&dir);
 }

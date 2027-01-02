@@ -8,12 +8,12 @@ fn repo_root() -> PathBuf {
 
 #[test]
 fn array_filled_and_contextual_for_index() {
-    let tmp = std::env::temp_dir().join("ks_stage1_filled_test");
+    let tmp = std::env::temp_dir().join("pado_stage1_filled_test");
     std::fs::create_dir_all(&tmp).unwrap();
-    let ks_file = tmp.join("filled.ks");
+    let pado_file = tmp.join("filled.pa");
     let exe = tmp.join(if cfg!(windows) { "filled.exe" } else { "filled" });
     std::fs::write(
-        &ks_file,
+        &pado_file,
         "\
 fn main() {
     var xs: Array[i64, 5] = Array.filled(10)
@@ -28,11 +28,11 @@ fn main() {
     )
     .unwrap();
 
-    let status = Command::new(env!("CARGO_BIN_EXE_ksc"))
-        .args(["build", ks_file.to_str().unwrap(), "-o", exe.to_str().unwrap()])
+    let status = Command::new(env!("CARGO_BIN_EXE_pado"))
+        .args(["build", pado_file.to_str().unwrap(), "-o", exe.to_str().unwrap()])
         .status()
-        .expect("run ksc build");
-    assert!(status.success(), "ksc build failed");
+        .expect("run pado build");
+    assert!(status.success(), "pado build failed");
 
     let out = Command::new(&exe).output().expect("run filled.exe");
     assert!(out.status.success());
@@ -43,17 +43,17 @@ fn main() {
 #[test]
 fn compile_and_run_spectral_norm_matches_reference() {
     let root = repo_root();
-    let src = root.join("bench/spectral-norm/ks/spectral_norm.ks");
+    let src = root.join("bench/spectral-norm/pado/spectral_norm.pa");
     let expected = std::fs::read(root.join("bench/spectral-norm/expected.txt")).unwrap();
-    let tmp = std::env::temp_dir().join("ks_stage1_spectral_test");
+    let tmp = std::env::temp_dir().join("pado_stage1_spectral_test");
     std::fs::create_dir_all(&tmp).unwrap();
     let exe = tmp.join(if cfg!(windows) { "spectral.exe" } else { "spectral" });
 
-    let status = Command::new(env!("CARGO_BIN_EXE_ksc"))
+    let status = Command::new(env!("CARGO_BIN_EXE_pado"))
         .args(["build", src.to_str().unwrap(), "-o", exe.to_str().unwrap()])
         .status()
-        .expect("run ksc build");
-    assert!(status.success(), "ksc build spectral_norm.ks failed");
+        .expect("run pado build");
+    assert!(status.success(), "pado build spectral_norm.pa failed");
 
     let out = Command::new(&exe).arg("100").output().expect("run spectral");
     assert!(out.status.success());
@@ -70,16 +70,16 @@ fn compile_and_run_spectral_norm_matches_reference() {
 #[test]
 fn fannkuch_simd_matches_reference_for_small_and_large_n() {
     let root = repo_root();
-    let src = root.join("bench/fannkuch-redux/ks/fannkuch_simd.ks");
-    let tmp = std::env::temp_dir().join("ks_fannkuch_simd_test");
+    let src = root.join("bench/fannkuch-redux/pado/fannkuch_simd.pa");
+    let tmp = std::env::temp_dir().join("pado_fannkuch_simd_test");
     std::fs::create_dir_all(&tmp).unwrap();
     for cpu in ["native", "x86-64"] {
         let exe = tmp.join(format!("fannkuch-simd-{cpu}{}", std::env::consts::EXE_SUFFIX));
-        let status = Command::new(env!("CARGO_BIN_EXE_ksc"))
+        let status = Command::new(env!("CARGO_BIN_EXE_pado"))
             .args(["build", src.to_str().unwrap(), "-o", exe.to_str().unwrap(), &format!("--target-cpu={cpu}")])
             .status()
-            .expect("run ksc");
-        assert!(status.success(), "ksc build fannkuch_simd.ks failed");
+            .expect("run pado");
+        assert!(status.success(), "pado build fannkuch_simd.pa failed");
         for (n, checksum, flips) in [(1, 0, 0), (2, -1, 1), (3, 2, 2), (4, 4, 4), (5, 11, 7), (6, 49, 10), (7, 228, 16), (8, 1616, 22)] {
             let out = Command::new(&exe).arg(n.to_string()).output().expect("run fannkuch-simd");
             let text = String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n");
@@ -92,16 +92,16 @@ fn fannkuch_simd_matches_reference_for_small_and_large_n() {
 #[test]
 fn fasta_revcomp_simd_matches_the_plain_program() {
     let root = repo_root();
-    let tmp = std::env::temp_dir().join("ks_fasta_revcomp_simd_test");
+    let tmp = std::env::temp_dir().join("pado_fasta_revcomp_simd_test");
     std::fs::create_dir_all(&tmp).unwrap();
     let build = |name: &str, cpu: &str| {
-        let src = root.join(format!("bench/fasta-revcomp/ks/{}.ks", name.replace('-', "_")));
+        let src = root.join(format!("bench/fasta-revcomp/pado/{}.pa", name.replace('-', "_")));
         let exe = tmp.join(format!("{name}-{cpu}{}", std::env::consts::EXE_SUFFIX));
-        let status = Command::new(env!("CARGO_BIN_EXE_ksc"))
+        let status = Command::new(env!("CARGO_BIN_EXE_pado"))
             .args(["build", src.to_str().unwrap(), "-o", exe.to_str().unwrap(), &format!("--target-cpu={cpu}")])
             .status()
-            .expect("run ksc");
-        assert!(status.success(), "ksc build {name} failed");
+            .expect("run pado");
+        assert!(status.success(), "pado build {name} failed");
         exe
     };
     let plain = build("fasta-revcomp", "native");
@@ -121,16 +121,16 @@ fn fasta_revcomp_simd_matches_the_plain_program() {
 #[test]
 fn spectral_norm_simd_matches_the_plain_program() {
     let root = repo_root();
-    let tmp = std::env::temp_dir().join("ks_spectral_norm_simd_test");
+    let tmp = std::env::temp_dir().join("pado_spectral_norm_simd_test");
     std::fs::create_dir_all(&tmp).unwrap();
     let build = |name: &str, cpu: &str| {
-        let src = root.join(format!("bench/spectral-norm/ks/{}.ks", name.replace('-', "_")));
+        let src = root.join(format!("bench/spectral-norm/pado/{}.pa", name.replace('-', "_")));
         let exe = tmp.join(format!("{name}-{cpu}{}", std::env::consts::EXE_SUFFIX));
-        let status = Command::new(env!("CARGO_BIN_EXE_ksc"))
+        let status = Command::new(env!("CARGO_BIN_EXE_pado"))
             .args(["build", src.to_str().unwrap(), "-o", exe.to_str().unwrap(), &format!("--target-cpu={cpu}")])
             .status()
-            .expect("run ksc");
-        assert!(status.success(), "ksc build {name} failed");
+            .expect("run pado");
+        assert!(status.success(), "pado build {name} failed");
         exe
     };
     let plain = build("spectral-norm", "native");
@@ -151,16 +151,16 @@ fn spectral_norm_simd_matches_the_plain_program() {
 #[test]
 fn graph_bfs_dir_matches_the_plain_program() {
     let root = repo_root();
-    let tmp = std::env::temp_dir().join("ks_graph_bfs_dir_test");
+    let tmp = std::env::temp_dir().join("pado_graph_bfs_dir_test");
     std::fs::create_dir_all(&tmp).unwrap();
     let build = |name: &str, cpu: &str| {
-        let src = root.join(format!("bench/graph-bfs/ks/{}.ks", name.replace('-', "_")));
+        let src = root.join(format!("bench/graph-bfs/pado/{}.pa", name.replace('-', "_")));
         let exe = tmp.join(format!("{name}-{cpu}{}", std::env::consts::EXE_SUFFIX));
-        let status = Command::new(env!("CARGO_BIN_EXE_ksc"))
+        let status = Command::new(env!("CARGO_BIN_EXE_pado"))
             .args(["build", src.to_str().unwrap(), "-o", exe.to_str().unwrap(), &format!("--target-cpu={cpu}")])
             .status()
-            .expect("run ksc");
-        assert!(status.success(), "ksc build {name} failed");
+            .expect("run pado");
+        assert!(status.success(), "pado build {name} failed");
         exe
     };
     let plain = build("graph-bfs", "native");
@@ -177,17 +177,17 @@ fn graph_bfs_dir_matches_the_plain_program() {
 #[test]
 fn compile_and_run_fannkuch_redux_matches_reference() {
     let root = repo_root();
-    let src = root.join("bench/fannkuch-redux/ks/fannkuch_redux.ks");
+    let src = root.join("bench/fannkuch-redux/pado/fannkuch_redux.pa");
     let expected = std::fs::read(root.join("bench/fannkuch-redux/expected.txt")).unwrap();
-    let tmp = std::env::temp_dir().join("ks_stage1_fannkuch_test");
+    let tmp = std::env::temp_dir().join("pado_stage1_fannkuch_test");
     std::fs::create_dir_all(&tmp).unwrap();
     let exe = tmp.join(if cfg!(windows) { "fannkuch.exe" } else { "fannkuch" });
 
-    let status = Command::new(env!("CARGO_BIN_EXE_ksc"))
+    let status = Command::new(env!("CARGO_BIN_EXE_pado"))
         .args(["build", src.to_str().unwrap(), "-o", exe.to_str().unwrap()])
         .status()
-        .expect("run ksc build");
-    assert!(status.success(), "ksc build fannkuch_redux.ks failed");
+        .expect("run pado build");
+    assert!(status.success(), "pado build fannkuch_redux.pa failed");
 
     let out = Command::new(&exe).arg("7").output().expect("run fannkuch");
     assert!(out.status.success());
@@ -202,12 +202,12 @@ fn compile_and_run_fannkuch_redux_matches_reference() {
 
 #[test]
 fn out_of_bounds_array_index_aborts() {
-    let tmp = std::env::temp_dir().join("ks_stage1_oob_test");
+    let tmp = std::env::temp_dir().join("pado_stage1_oob_test");
     std::fs::create_dir_all(&tmp).unwrap();
-    let ks_file = tmp.join("oob.ks");
+    let pado_file = tmp.join("oob.pa");
     let exe = tmp.join(if cfg!(windows) { "oob.exe" } else { "oob" });
     std::fs::write(
-        &ks_file,
+        &pado_file,
         "\
 fn main() {
     let xs: Array[i64, 4] = [10, 20, 30, 40]
@@ -220,11 +220,11 @@ fn main() {
     )
     .unwrap();
 
-    let status = Command::new(env!("CARGO_BIN_EXE_ksc"))
-        .args(["build", ks_file.to_str().unwrap(), "-o", exe.to_str().unwrap()])
+    let status = Command::new(env!("CARGO_BIN_EXE_pado"))
+        .args(["build", pado_file.to_str().unwrap(), "-o", exe.to_str().unwrap()])
         .status()
-        .expect("run ksc build");
-    assert!(status.success(), "ksc build oob.ks failed");
+        .expect("run pado build");
+    assert!(status.success(), "pado build oob.pa failed");
 
     let ok_out = Command::new(&exe).arg("2").output().expect("run oob 2");
     assert!(ok_out.status.success());
@@ -238,7 +238,7 @@ fn main() {
     );
 }
 
-/// A loop-carried value fits one 256-bit register (the options for LLVM in `compiler/code/llvm.ks`).
+/// A loop-carried value fits one 256-bit register (the options for LLVM in `compiler/code/llvm.pa`).
 fn assert_no_wide_f64_phi(ir: &str) {
     for line in ir.lines() {
         assert!(
@@ -252,9 +252,9 @@ fn assert_no_wide_f64_phi(ir: &str) {
 /// wide phis (2.3x slower).
 #[test]
 fn loop_carried_floats_stay_in_one_register() {
-    let tmp = std::env::temp_dir().join("ks_loop_carried_floats_test");
+    let tmp = std::env::temp_dir().join("pado_loop_carried_floats_test");
     std::fs::create_dir_all(&tmp).unwrap();
-    let src = tmp.join("biquad.ks");
+    let src = tmp.join("biquad.pa");
     let exe = tmp.join(if cfg!(windows) { "biquad.exe" } else { "biquad" });
     std::fs::write(
         &src,
@@ -287,11 +287,11 @@ fn main() {
 "#,
     )
     .unwrap();
-    let status = Command::new(env!("CARGO_BIN_EXE_ksc"))
+    let status = Command::new(env!("CARGO_BIN_EXE_pado"))
         .args(["build", src.to_str().unwrap(), "-o", exe.to_str().unwrap(), "--emit-llvm"])
         .status()
-        .expect("run ksc build --emit-llvm");
-    assert!(status.success(), "ksc build biquad.ks --emit-llvm failed");
+        .expect("run pado build --emit-llvm");
+    assert!(status.success(), "pado build biquad.pa --emit-llvm failed");
     let ir = std::fs::read_to_string(exe.with_extension("ll")).expect("read biquad.ll");
     assert_no_wide_f64_phi(&ir);
 }
@@ -299,13 +299,13 @@ fn main() {
 #[test]
 fn nbody_proven_bounds_and_full_unroll() {
     let root = repo_root();
-    let src = root.join("bench/nbody/ks/nbody.ks");
-    let tmp = std::env::temp_dir().join("ks_stage1_nbody_ir_test");
+    let src = root.join("bench/nbody/pado/nbody.pa");
+    let tmp = std::env::temp_dir().join("pado_stage1_nbody_ir_test");
     std::fs::create_dir_all(&tmp).unwrap();
     let exe = tmp.join(if cfg!(windows) { "nbody.exe" } else { "nbody" });
     let ll = exe.with_extension("ll");
 
-    let status = Command::new(env!("CARGO_BIN_EXE_ksc"))
+    let status = Command::new(env!("CARGO_BIN_EXE_pado"))
         .args([
             "build",
             src.to_str().unwrap(),
@@ -314,15 +314,15 @@ fn nbody_proven_bounds_and_full_unroll() {
             "--emit-llvm",
         ])
         .status()
-        .expect("run ksc build --emit-llvm");
-    assert!(status.success(), "ksc build nbody.ks --emit-llvm failed");
+        .expect("run pado build --emit-llvm");
+    assert!(status.success(), "pado build nbody.pa --emit-llvm failed");
 
     let ir = std::fs::read_to_string(&ll).expect("read nbody.ll");
     // nbody's advance/energy functions (or inlined main loop) must have no array bounds traps
     // (only stdlib alloc/List helpers used by io.args() may contain trap).
     for line in ir.lines() {
         assert!(
-            // `simd.oob` is a `Simd` load in std's text functions; nbody.ks uses no `Simd`.
+            // `simd.oob` is a `Simd` load in std's text functions; nbody.pa uses no `Simd`.
             line.contains("simd.oob") || !line.contains("oob") && !line.contains("bounds.fail"),
             "unexpected array bounds check in nbody IR: {line}"
         );
@@ -358,16 +358,16 @@ fn nbody_proven_bounds_and_full_unroll() {
 #[test]
 fn aliasing_kernel_prefetch_matches_the_plain_program() {
     let root = repo_root();
-    let tmp = std::env::temp_dir().join("ks_aliasing_prefetch_test");
+    let tmp = std::env::temp_dir().join("pado_aliasing_prefetch_test");
     std::fs::create_dir_all(&tmp).unwrap();
     let run = |name: &str| {
-        let src = root.join(format!("bench/aliasing-kernel/ks/{}.ks", name.replace('-', "_")));
+        let src = root.join(format!("bench/aliasing-kernel/pado/{}.pa", name.replace('-', "_")));
         let exe = tmp.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
-        let status = Command::new(env!("CARGO_BIN_EXE_ksc"))
+        let status = Command::new(env!("CARGO_BIN_EXE_pado"))
             .args(["build", src.to_str().unwrap(), "-o", exe.to_str().unwrap()])
             .status()
-            .expect("run ksc");
-        assert!(status.success(), "ksc build {name} failed");
+            .expect("run pado");
+        assert!(status.success(), "pado build {name} failed");
         let out = Command::new(&exe).arg("3").output().expect("run aliasing-kernel");
         assert!(out.status.success() && !out.stdout.is_empty());
         out.stdout
@@ -380,16 +380,16 @@ fn aliasing_kernel_prefetch_matches_the_plain_program() {
 #[test]
 fn par_sort_data_sorts_each_kind() {
     let root = repo_root();
-    let tmp = std::env::temp_dir().join("ks_par_sort_data_test");
+    let tmp = std::env::temp_dir().join("pado_par_sort_data_test");
     std::fs::create_dir_all(&tmp).unwrap();
     let build = |name: &str| {
-        let src = root.join(format!("bench/par-sort/ks/{}.ks", name.replace('-', "_")));
+        let src = root.join(format!("bench/par-sort/pado/{}.pa", name.replace('-', "_")));
         let exe = tmp.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
-        let status = Command::new(env!("CARGO_BIN_EXE_ksc"))
+        let status = Command::new(env!("CARGO_BIN_EXE_pado"))
             .args(["build", src.to_str().unwrap(), "-o", exe.to_str().unwrap()])
             .status()
-            .expect("run ksc");
-        assert!(status.success(), "ksc build {name} failed");
+            .expect("run pado");
+        assert!(status.success(), "pado build {name} failed");
         exe
     };
     let run = |exe: &std::path::Path, args: &[&str]| {

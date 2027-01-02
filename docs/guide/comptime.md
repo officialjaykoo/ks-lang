@@ -7,7 +7,7 @@
 - `comptime { ... }` runs when the program is compiled. A failed `assert` in it is a compile error.
 - Any function without I/O and heap memory can be called (E0029), up to 1,000,000 steps and 64 nested calls (E0030).
 
-```ks
+```pado
 fn factorial(n: i64) -> i64 {
     var acc = 1
     var i = 2

@@ -4,12 +4,12 @@ use std::process::Command;
 mod support;
 
 #[test]
-fn ksc_run_drop_order_drop_flags_defer_and_errdefer() {
-    let tmp = std::env::temp_dir().join("ks_stage2_drop_defer_test");
+fn pado_run_drop_order_drop_flags_defer_and_errdefer() {
+    let tmp = std::env::temp_dir().join("pado_stage2_drop_defer_test");
     std::fs::create_dir_all(&tmp).unwrap();
-    let ks_file = tmp.join("drop_defer.ks");
+    let pado_file = tmp.join("drop_defer.pa");
     std::fs::write(
-        &ks_file,
+        &pado_file,
         r#"
 extern "C" fn putchar(c: i32) -> i32
 fn show(s: Str) { for i in 0usize..s.byte_len() { unsafe { let _ = putchar(s.as_bytes()[checked i].to_i32()) } } }
@@ -98,14 +98,14 @@ fn main() {
     )
     .unwrap();
 
-    let ksc = env!("CARGO_BIN_EXE_ksc");
-    let out = Command::new(ksc)
-        .args(["run", ks_file.to_str().unwrap()])
+    let pado = env!("CARGO_BIN_EXE_pado");
+    let out = Command::new(pado)
+        .args(["run", pado_file.to_str().unwrap()])
         .output()
-        .expect("run ksc run");
+        .expect("run pado run");
     assert!(
         out.status.success(),
-        "ksc run failed:\nstdout: {}\nstderr: {}",
+        "pado run failed:\nstdout: {}\nstderr: {}",
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
@@ -130,12 +130,12 @@ fn main() {
 }
 
 #[test]
-fn ksc_test_heap_containers_and_views() {
-    let tmp = std::env::temp_dir().join("ks_stage2_containers_test");
+fn pado_test_heap_containers_and_views() {
+    let tmp = std::env::temp_dir().join("pado_stage2_containers_test");
     std::fs::create_dir_all(&tmp).unwrap();
-    let ks_file = tmp.join("containers.ks");
+    let pado_file = tmp.join("containers.pa");
     std::fs::write(
-        &ks_file,
+        &pado_file,
         r#"
 enum IntList {
     Cons(i64, Box[IntList]),
@@ -246,12 +246,12 @@ fn test_string_str_and_bytes() {
 
     var s = String.from_str("hello")
     s.push(' ')
-    s.push_str("KS")
-    assert(s.as_str() == "hello KS")
+    s.push_str("Pado")
+    assert(s.as_str() == "hello Pado")
     assert(s.byte_len() == 8usize)
     assert(s.count_chars() == 8usize)
     assert(s.starts_with("hel"))
-    assert(s.ends_with("KS"))
+    assert(s.ends_with("Pado"))
     assert(s[checked 0usize..5usize] == "hello")
 
     // Multi-byte UTF-8 push & char count
@@ -267,8 +267,8 @@ fn test_string_str_and_bytes() {
 
     // Case & repeat & copy
     let up = s.uppercased()
-    assert(up.as_str() == "HELLO KS")
-    assert(up.lowercased().as_str() == "hello ks")
+    assert(up.as_str() == "HELLO Pado")
+    assert(up.lowercased().as_str() == "hello pado")
     assert(String.from_str("ab").repeated(3usize).as_str() == "ababab")
 
     // Bytes & UTF-8 validation
@@ -276,7 +276,7 @@ fn test_string_str_and_bytes() {
     assert(valid_bytes.len() == 8usize)
     let ok_s = String.try_from_utf8(move valid_bytes)
     assert(ok_s.is_ok())
-    assert(ok_s.unwrap().as_str() == "hello KS")
+    assert(ok_s.unwrap().as_str() == "hello Pado")
 
     var bad = Bytes.new()
     bad.push(0xFFu8)
@@ -333,14 +333,14 @@ fn test_map_and_set() {
     )
     .unwrap();
 
-    let ksc = env!("CARGO_BIN_EXE_ksc");
-    let out = Command::new(ksc)
-        .args(["test", ks_file.to_str().unwrap()])
+    let pado = env!("CARGO_BIN_EXE_pado");
+    let out = Command::new(pado)
+        .args(["test", pado_file.to_str().unwrap()])
         .output()
-        .expect("run ksc test");
+        .expect("run pado test");
     assert!(
         out.status.success(),
-        "ksc test failed:\nstdout: {}\nstderr: {}",
+        "pado test failed:\nstdout: {}\nstderr: {}",
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
@@ -498,11 +498,11 @@ fn main() {
 
 #[test]
 fn utf8_mid_char_slice_aborts() {
-    let tmp = std::env::temp_dir().join("ks_stage2_utf8_abort_test");
+    let tmp = std::env::temp_dir().join("pado_stage2_utf8_abort_test");
     std::fs::create_dir_all(&tmp).unwrap();
-    let ks_file = tmp.join("utf8_bad.ks");
+    let pado_file = tmp.join("utf8_bad.pa");
     std::fs::write(
-        &ks_file,
+        &pado_file,
         r#"
 fn main() {
     let s: Str = "한"
@@ -511,11 +511,11 @@ fn main() {
 "#,
     )
     .unwrap();
-    let ksc = env!("CARGO_BIN_EXE_ksc");
-    let out = Command::new(ksc)
-        .args(["run", ks_file.to_str().unwrap()])
+    let pado = env!("CARGO_BIN_EXE_pado");
+    let out = Command::new(pado)
+        .args(["run", pado_file.to_str().unwrap()])
         .output()
-        .expect("run ksc run");
+        .expect("run pado run");
     assert!(
         !out.status.success(),
         "slicing mid-UTF-8 char must abort (panic=abort)"
@@ -524,11 +524,11 @@ fn main() {
 
 #[test]
 fn short_circuit_eval_order_and_skipped_rhs_drop_cleanup() {
-    let tmp = std::env::temp_dir().join("ks_stage2_short_circuit_test");
+    let tmp = std::env::temp_dir().join("pado_stage2_short_circuit_test");
     std::fs::create_dir_all(&tmp).unwrap();
-    let ks_file = tmp.join("short_circuit.ks");
+    let pado_file = tmp.join("short_circuit.pa");
     std::fs::write(
-        &ks_file,
+        &pado_file,
         r#"
 fn bump_and_true(inout counter: i64) -> bool {
     counter += 1
@@ -612,11 +612,11 @@ fn test_short_circuit_skipped_rhs_temporary_drop_and_map_update() {
 "#,
     )
     .unwrap();
-    let ksc = env!("CARGO_BIN_EXE_ksc");
-    let out = Command::new(ksc)
-        .args(["test", ks_file.to_str().unwrap()])
+    let pado = env!("CARGO_BIN_EXE_pado");
+    let out = Command::new(pado)
+        .args(["test", pado_file.to_str().unwrap()])
         .output()
-        .expect("run ksc test");
+        .expect("run pado test");
     assert!(
         out.status.success(),
         "short-circuit regression test failed:\nstdout: {}\nstderr: {}",
@@ -627,13 +627,13 @@ fn test_short_circuit_skipped_rhs_temporary_drop_and_map_update() {
 
 #[test]
 fn nested_index_and_field_read_loop_has_no_alloc_or_copy() {
-    let dir = std::env::temp_dir().join(format!("ks_nested_idx_ir_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_nested_idx_ir_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let ks_file = dir.join("nested.ks");
+    let pado_file = dir.join("nested.pa");
     let exe_file = dir.join(if cfg!(windows) { "nested.exe" } else { "nested" });
     std::fs::write(
-        &ks_file,
+        &pado_file,
         r#"
 type Row {
     weight: u64,
@@ -683,17 +683,17 @@ fn main() {
     )
     .unwrap();
 
-    let ksc = env!("CARGO_BIN_EXE_ksc");
-    let build_out = Command::new(ksc)
+    let pado = env!("CARGO_BIN_EXE_pado");
+    let build_out = Command::new(pado)
         .args([
             "build",
             "--emit-llvm",
-            ks_file.to_str().unwrap(),
+            pado_file.to_str().unwrap(),
             "-o",
             exe_file.to_str().unwrap(),
         ])
         .output()
-        .expect("run ksc build --emit-llvm");
+        .expect("run pado build --emit-llvm");
     assert!(
         build_out.status.success(),
         "nested index build failed:\nstderr: {}",
@@ -736,7 +736,7 @@ fn main() {
     );
 }
 
-/// The name that the code of the exported function `name` has: the compiler in KS gives it an alias.
+/// The name that the code of the exported function `name` has: the compiler in Pado gives it an alias.
 fn inner_name<'a>(ir: &'a str, name: &'a str) -> &'a str {
     let line = ir.lines().find_map(|l| l.strip_prefix(&format!("@{name} = alias ptr, ptr @")));
     line.unwrap_or(name)
@@ -744,13 +744,13 @@ fn inner_name<'a>(ir: &'a str, name: &'a str) -> &'a str {
 
 #[test]
 fn stage3_alias_provenance_and_scoped_noalias_ir() {
-    let dir = std::env::temp_dir().join(format!("ks_s3_alias_ir_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_s3_alias_ir_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let ks_file = dir.join("alias_ir.ks");
+    let pado_file = dir.join("alias_ir.pa");
     let exe_file = dir.join(if cfg!(windows) { "alias_ir.exe" } else { "alias_ir" });
     std::fs::write(
-        &ks_file,
+        &pado_file,
         r#"
 fn axpy_lists(inout y: List[f64], x: List[f64], a: f64, depth: i64) -> f64 {
     let n = y.len()
@@ -776,7 +776,7 @@ fn slice_axpy(inout y: SliceMut[f64], x: Slice[f64], a: f64, depth: i64) -> f64 
     y[checked 0usize]
 }
 
-@export("ks_raw_axpy")
+@export("pado_raw_axpy")
 fn raw_axpy(y: *f64, x: *f64, n: usize, a: f64) {
     unsafe {
         for i in 0usize..n {
@@ -806,17 +806,17 @@ fn main() {
     )
     .unwrap();
 
-    let ksc = env!("CARGO_BIN_EXE_ksc");
-    let build_out = Command::new(ksc)
+    let pado = env!("CARGO_BIN_EXE_pado");
+    let build_out = Command::new(pado)
         .args([
             "build",
             "--emit-llvm",
-            ks_file.to_str().unwrap(),
+            pado_file.to_str().unwrap(),
             "-o",
             exe_file.to_str().unwrap(),
         ])
         .output()
-        .expect("run ksc build --emit-llvm");
+        .expect("run pado build --emit-llvm");
     assert!(
         build_out.status.success(),
         "alias_ir build failed:\nstderr: {}",
@@ -877,10 +877,10 @@ fn main() {
         "`@slice_axpy` must NOT carry `!alias.scope` metadata:\n{sl}"
     );
 
-    // 3. Exported raw-pointer `ks_raw_axpy`: must NOT carry `noalias` on params and MUST
+    // 3. Exported raw-pointer `pado_raw_axpy`: must NOT carry `noalias` on params and MUST
     //    emit a runtime `vector.memcheck` (proving no static exclusivity was assumed).
-    let raw = extract_fn(&format!("@{}(", inner_name(&ir, "ks_raw_axpy")));
-    assert!(!raw.is_empty(), "expected `@ks_raw_axpy` in IR");
+    let raw = extract_fn(&format!("@{}(", inner_name(&ir, "pado_raw_axpy")));
+    assert!(!raw.is_empty(), "expected `@pado_raw_axpy` in IR");
     let raw_sig = raw.lines().next().unwrap();
     assert!(
         !raw_sig.contains("noalias"),
@@ -902,17 +902,17 @@ fn main() {
 
 #[test]
 fn stage3_struct_list_fields_alias_metadata_ir() {
-    let dir = std::env::temp_dir().join(format!("ks_s3_struct_alias_ir_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_s3_struct_alias_ir_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let ks_file = dir.join("struct_alias.ks");
+    let pado_file = dir.join("struct_alias.pa");
     let exe_file = dir.join(if cfg!(windows) {
         "struct_alias.exe"
     } else {
         "struct_alias"
     });
     std::fs::write(
-        &ks_file,
+        &pado_file,
         r#"
 type Cell {
     x: List[f64],
@@ -967,17 +967,17 @@ fn main() {
     )
     .unwrap();
 
-    let ksc = env!("CARGO_BIN_EXE_ksc");
-    let build_out = Command::new(ksc)
+    let pado = env!("CARGO_BIN_EXE_pado");
+    let build_out = Command::new(pado)
         .args([
             "build",
             "--emit-llvm",
-            ks_file.to_str().unwrap(),
+            pado_file.to_str().unwrap(),
             "-o",
             exe_file.to_str().unwrap(),
         ])
         .output()
-        .expect("run ksc build --emit-llvm");
+        .expect("run pado build --emit-llvm");
     assert!(
         build_out.status.success(),
         "struct_alias build failed:\nstderr: {}",
@@ -1031,12 +1031,12 @@ fn main() {
 
 #[test]
 fn map_update_and_insert_probe_first_regressions() {
-    let dir = std::env::temp_dir().join(format!("ks_map_probe_first_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_map_probe_first_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let ks_file = dir.join("map_probe_first.ks");
+    let pado_file = dir.join("map_probe_first.pa");
     std::fs::write(
-        &ks_file,
+        &pado_file,
         r#"
 @test
 fn test_map_update_probe_first() {
@@ -1121,11 +1121,11 @@ fn test_map_update_probe_first() {
 "#,
     )
     .unwrap();
-    let ksc = env!("CARGO_BIN_EXE_ksc");
-    let out = Command::new(ksc)
-        .args(["test", ks_file.to_str().unwrap()])
+    let pado = env!("CARGO_BIN_EXE_pado");
+    let out = Command::new(pado)
+        .args(["test", pado_file.to_str().unwrap()])
         .output()
-        .expect("run ksc test");
+        .expect("run pado test");
     let _ = std::fs::remove_dir_all(&dir);
     assert!(
         out.status.success(),

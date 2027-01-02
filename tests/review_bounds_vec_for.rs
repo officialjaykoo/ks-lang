@@ -8,29 +8,29 @@ use std::process::Command;
 mod support;
 
 fn compile_binary(tag: &str, src: &str) -> PathBuf {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("ks_rev_bv_{tag}"));
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("pado_rev_bv_{tag}"));
     std::fs::create_dir_all(&dir).unwrap();
-    let ks_file = dir.join(format!("{tag}.ks"));
+    let pado_file = dir.join(format!("{tag}.pa"));
     let exe_file = dir.join(if cfg!(windows) {
         format!("{tag}.exe")
     } else {
         tag.to_string()
     });
     let _ = std::fs::remove_file(&exe_file);
-    std::fs::write(&ks_file, src).unwrap();
+    std::fs::write(&pado_file, src).unwrap();
 
-    let out = Command::new(env!("CARGO_BIN_EXE_ksc"))
+    let out = Command::new(env!("CARGO_BIN_EXE_pado"))
         .args([
             "build",
-            ks_file.to_str().unwrap(),
+            pado_file.to_str().unwrap(),
             "-o",
             exe_file.to_str().unwrap(),
         ])
         .output()
-        .expect("run ksc build");
+        .expect("run pado build");
     assert!(
         out.status.success(),
-        "ksc build failed for {tag}:\nstderr:\n{}",
+        "pado build failed for {tag}:\nstderr:\n{}",
         String::from_utf8_lossy(&out.stderr)
     );
     exe_file
@@ -403,13 +403,13 @@ fn main() {
 #[test]
 fn nest_versioning_does_not_treat_pattern_binding_as_invariant() {
     let src = r#"
-fn pick(xs: List[i64], ks: List[i64]) -> i64 {
+fn pick(xs: List[i64], pado: List[i64]) -> i64 {
     var acc = 0
     var r = 0usize
-    while r < ks.len() {
+    while r < pado.len() {
         // The guard before this loop sees `k` from the previous `while` iteration.
         for i in r..r + 1usize {
-            let o: Option[usize] = if ks[i] >= 0 { Some(ks[i].wrapping_to_usize()) } else { None }
+            let o: Option[usize] = if pado[i] >= 0 { Some(pado[i].wrapping_to_usize()) } else { None }
             match o {
                 Some(k) => { acc += xs[checked k] }
                 None => {}
@@ -423,11 +423,11 @@ fn pick(xs: List[i64], ks: List[i64]) -> i64 {
 fn main() {
     var xs = List[i64].new()
     xs.push(123)
-    var ks = List[i64].new()
-    ks.push(0)
-    ks.push(0)
-    ks.push(5)
-    BlockingIo.new().println(f"{pick(xs, ks)}".to_string().as_str())
+    var pado = List[i64].new()
+    pado.push(0)
+    pado.push(0)
+    pado.push(5)
+    BlockingIo.new().println(f"{pick(xs, pado)}".to_string().as_str())
 }
 "#;
     run_expect_abort("nest_version_pattern_bind", src);

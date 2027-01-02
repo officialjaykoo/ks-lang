@@ -5,9 +5,9 @@ use std::process::Command;
 #[path = "support/check.rs"]
 mod support;
 
-/// Each error with its title, as `ksc explain --list` says.
+/// Each error with its title, as `pado explain --list` says.
 fn catalog() -> Vec<(String, String)> {
-    let out = Command::new(env!("CARGO_BIN_EXE_ksc")).args(["explain", "--list"]).output().unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_pado")).args(["explain", "--list"]).output().unwrap();
     assert!(out.status.success());
     let all: Vec<_> = String::from_utf8(out.stdout).unwrap().lines().filter_map(|l| l.split_once(": ").map(|(code, title)| (code.to_string(), title.to_string()))).collect();
     assert!(all.len() > 50, "{all:?}");
@@ -45,7 +45,7 @@ fn extract_fenced_blocks(md: &str, tag: &str) -> Vec<String> {
 }
 
 /// Splits a code block into `(filename, contents)` entries if it contains `// file: <name>`
-/// markers; otherwise returns a single `main.ks` file.
+/// markers; otherwise returns a single `main.pa` file.
 fn split_example_files(src: &str) -> Vec<(String, String)> {
     let mut files: Vec<(String, String)> = Vec::new();
     let mut current_name: Option<String> = None;
@@ -66,14 +66,14 @@ fn split_example_files(src: &str) -> Vec<(String, String)> {
         files.push((name, buf));
         files
     } else {
-        vec![("main.ks".to_string(), src.to_string())]
+        vec![("main.pa".to_string(), src.to_string())]
     }
 }
 
 fn check_source(case_id: &str, src: &str) -> Result<(), (String, String)> {
     let files = split_example_files(src);
     let tmp_dir = std::env::temp_dir().join(format!(
-        "ks_error_pages_{}_{}",
+        "pado_error_pages_{}_{}",
         std::process::id(),
         case_id
     ));
@@ -88,7 +88,7 @@ fn check_source(case_id: &str, src: &str) -> Result<(), (String, String)> {
         std::fs::write(&path, content).unwrap();
     }
 
-    let root_file = tmp_dir.join("main.ks");
+    let root_file = tmp_dir.join("main.pa");
     let res = support::check_file(&root_file, true).map_err(|e| (e.code, e.message));
     let _ = std::fs::remove_dir_all(&tmp_dir);
     res
@@ -97,13 +97,13 @@ fn check_source(case_id: &str, src: &str) -> Result<(), (String, String)> {
 #[test]
 fn error_pages_readme_and_files_match_catalog() {
     let errors_dir = repo_root().join("docs").join("errors");
-    let ksc = env!("CARGO_BIN_EXE_ksc");
+    let pado = env!("CARGO_BIN_EXE_pado");
 
-    // 1. README.md matches `ksc explain --list --markdown` exactly.
-    let md_out = Command::new(ksc)
+    // 1. README.md matches `pado explain --list --markdown` exactly.
+    let md_out = Command::new(pado)
         .args(["explain", "--list", "--markdown"])
         .output()
-        .expect("run ksc explain --list --markdown");
+        .expect("run pado explain --list --markdown");
     assert!(md_out.status.success());
     let generated = String::from_utf8_lossy(&md_out.stdout).replace("\r\n", "\n");
     let readme = std::fs::read_to_string(errors_dir.join("README.md"))
@@ -111,7 +111,7 @@ fn error_pages_readme_and_files_match_catalog() {
         .replace("\r\n", "\n");
     assert_eq!(
         readme, generated,
-        "docs/errors/README.md is out of sync with `ksc explain --list --markdown`"
+        "docs/errors/README.md is out of sync with `pado explain --list --markdown`"
     );
 
     // 2. A page for each error, and no other.
@@ -128,26 +128,26 @@ fn error_pages_readme_and_files_match_catalog() {
         .collect();
     assert_eq!(
         actual_files, expected_files,
-        "docs/errors/*.md files do not match `ksc explain --list`"
+        "docs/errors/*.md files do not match `pado explain --list`"
     );
 
-    // 3. `ksc explain <code>` prints the page, which begins with the title.
+    // 3. `pado explain <code>` prints the page, which begins with the title.
     for (code, title) in catalog() {
         let page_path = errors_dir.join(format!("{}.md", code));
         let on_disk = std::fs::read_to_string(&page_path)
             .expect("read error page")
             .replace("\r\n", "\n");
         assert!(on_disk.starts_with(&format!("# {code}: {title}\n")), "{code}");
-        let exp = Command::new(ksc)
+        let exp = Command::new(pado)
             .args(["explain", &code])
             .output()
-            .expect("run ksc explain <code>");
-        assert!(exp.status.success(), "`ksc explain {}` failed", code);
+            .expect("run pado explain <code>");
+        assert!(exp.status.success(), "`pado explain {}` failed", code);
         let printed = String::from_utf8_lossy(&exp.stdout).replace("\r\n", "\n");
         assert_eq!(
             printed.trim_end(),
             on_disk.trim_end(),
-            "`ksc explain {}` output differs from {}",
+            "`pado explain {}` output differs from {}",
             code,
             page_path.display()
         );

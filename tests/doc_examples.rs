@@ -15,7 +15,7 @@ fn extract_ks_blocks(md: &str) -> Vec<DocBlock> {
     for line in md.lines() {
         let trimmed = line.trim();
         if !in_ks {
-            if let Some(rest) = trimmed.strip_prefix("```ks") {
+            if let Some(rest) = trimmed.strip_prefix("```pado") {
                 let rest = rest.trim();
                 if rest.is_empty() || rest.starts_with("file=") {
                     in_ks = true;
@@ -57,8 +57,8 @@ fn all_guide_examples_compile_and_pass() {
         .collect();
     md_files.sort();
 
-    let ksc = env!("CARGO_BIN_EXE_ksc");
-    let base_tmp = std::env::temp_dir().join("ks_doc_examples");
+    let pado = env!("CARGO_BIN_EXE_pado");
+    let base_tmp = std::env::temp_dir().join("pado_doc_examples");
     let _ = std::fs::remove_dir_all(&base_tmp);
     std::fs::create_dir_all(&base_tmp).unwrap();
 
@@ -72,7 +72,7 @@ fn all_guide_examples_compile_and_pass() {
         // `json` is a package, which a test without a network cannot fetch.
         assert!(
             in_std || stem == "json" || !blocks.is_empty(),
-            "guide file {} has no runnable ```ks examples",
+            "guide file {} has no runnable ```pado examples",
             md_path.display()
         );
 
@@ -92,7 +92,7 @@ fn all_guide_examples_compile_and_pass() {
                         std::fs::create_dir_all(parent).unwrap();
                     }
                     std::fs::write(&full, &blocks[i].code).unwrap();
-                    if fname == "main.ks" || blocks[i].code.contains("@test") || blocks[i].code.contains("fn main(") {
+                    if fname == "main.pa" || blocks[i].code.contains("@test") || blocks[i].code.contains("fn main(") {
                         root_file = Some(full);
                         root_has_test = blocks[i].code.contains("@test");
                     }
@@ -101,7 +101,7 @@ fn all_guide_examples_compile_and_pass() {
                 (root_file.expect("multi-file example missing main/test entry"), root_has_test)
             } else {
                 let code = &blocks[i].code;
-                let full = ex_dir.join("example.ks");
+                let full = ex_dir.join("example.pa");
                 std::fs::write(&full, code).unwrap();
                 let is_test = code.contains("@test");
                 i += 1;
@@ -109,11 +109,11 @@ fn all_guide_examples_compile_and_pass() {
             };
 
             let subcmd = if has_test { "test" } else { "run" };
-            let out = Command::new(ksc)
+            let out = Command::new(pado)
                 .current_dir(&ex_dir)
                 .args([subcmd, entry_file.to_str().unwrap()])
                 .output()
-                .expect("invoke ksc");
+                .expect("invoke pado");
             assert!(
                 out.status.success(),
                 "doc example failed ({} {}):\nstdout:\n{}\nstderr:\n{}",

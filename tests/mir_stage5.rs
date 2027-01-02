@@ -1,12 +1,12 @@
 use std::process::Command;
 
 #[test]
-fn ksc_test_with_mir_executes_simd_soa_vector_for_par_for_multiversion_and_bounds_elim() {
-    let ksc = env!("CARGO_BIN_EXE_ksc");
-    let dir = std::env::temp_dir().join(format!("ks_mir_s5_{}", std::process::id()));
+fn pado_test_with_mir_executes_simd_soa_vector_for_par_for_multiversion_and_bounds_elim() {
+    let pado = env!("CARGO_BIN_EXE_pado");
+    let dir = std::env::temp_dir().join(format!("pado_mir_s5_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let src_path = dir.join("main.ks");
+    let src_path = dir.join("main.pa");
     std::fs::write(
         &src_path,
         r#"
@@ -156,15 +156,15 @@ fn test_mir5_multiversion_and_bounds_elim() {
     .unwrap();
 
     // Verify all user functions lower to MIR and bounds-check elimination triggers.
-    let chk = Command::new(ksc)
+    let chk = Command::new(pado)
         .args(["check", src_path.to_str().unwrap(), "--emit-mir"])
         .output()
-        .expect("run ksc check --emit-mir");
+        .expect("run pado check --emit-mir");
     let chk_out = String::from_utf8_lossy(&chk.stdout);
     let chk_err = String::from_utf8_lossy(&chk.stderr);
     assert!(
         chk.status.success(),
-        "ksc check --emit-mir failed\nstdout:\n{chk_out}\nstderr:\n{chk_err}"
+        "pado check --emit-mir failed\nstdout:\n{chk_out}\nstderr:\n{chk_err}"
     );
     for fname in [
         "mv_lookup",
@@ -187,15 +187,15 @@ fn test_mir5_multiversion_and_bounds_elim() {
     );
 
     // Compile and run via `--mir`.
-    let out = Command::new(ksc)
+    let out = Command::new(pado)
         .args(["test", "--mir", src_path.to_str().unwrap()])
         .output()
-        .expect("run ksc test --mir");
+        .expect("run pado test --mir");
     let _ = std::fs::remove_dir_all(&dir);
 
     assert!(
         out.status.success(),
-        "ksc test --mir failed\nstdout:\n{}\nstderr:\n{}",
+        "pado test --mir failed\nstdout:\n{}\nstderr:\n{}",
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr),
     );

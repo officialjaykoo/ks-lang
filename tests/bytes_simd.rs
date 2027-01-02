@@ -97,15 +97,15 @@ fn main() {
 #[test]
 fn byte_functions_match_a_loop() {
     let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
-    let src = dir.join("bytes_simd.ks");
+    let src = dir.join("bytes_simd.pa");
     std::fs::write(&src, SRC).unwrap();
     let oldest = if cfg!(target_arch = "x86_64") { "x86-64" } else { "armv8-a" };
     for cpu in ["native", oldest] {
         let exe = dir.join(format!("bytes_simd_{cpu}{}", std::env::consts::EXE_SUFFIX));
-        let out = Command::new(env!("CARGO_BIN_EXE_ksc"))
+        let out = Command::new(env!("CARGO_BIN_EXE_pado"))
             .args(["build", src.to_str().unwrap(), "-o", exe.to_str().unwrap(), &format!("--target-cpu={cpu}")])
             .output()
-            .expect("run ksc build");
+            .expect("run pado build");
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         let run = Command::new(&exe).output().expect("run binary");
         assert!(run.status.success(), "{cpu}: {}", String::from_utf8_lossy(&run.stderr));

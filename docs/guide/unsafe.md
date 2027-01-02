@@ -8,7 +8,7 @@ Making and comparing a pointer is safe. These need an `unsafe { ... }` or an `un
 2. a call of an `unsafe fn` or of a C function (including `std.ffi.slice_from_raw` and `std.ffi.slice_mut_from_raw` to view a C pointer and length as a `Slice[T]` or `SliceMut[T]`)
 3. `unsafe impl`, see [own-lock](own-lock.md)
 
-```ks
+```pado
 unsafe fn swap_raw(a: *i64, b: *i64) {
     let tmp = a.read()
     a.write(b.read())

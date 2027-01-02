@@ -1,6 +1,6 @@
 # Development Setup
 
-A new machine needs LLVM 23, a C compiler, and a first `ksc`, which `run.py build` downloads from a release. Rust is needed only for the tests, which `rustc` builds. Two systems work: [Windows](#windows) and [Linux](#linux), both on x86-64, and Linux also [on ARM](#linux-on-arm). [Building `ksc`](#building-ksc) is the same on both.
+A new machine needs LLVM 23, a C compiler, and a first `pado`, which `run.py build` downloads from a release. Rust is needed only for the tests, which `rustc` builds. Two systems work: [Windows](#windows) and [Linux](#linux), both on x86-64, and Linux also [on ARM](#linux-on-arm). [Building `pado`](#building-pado) is the same on both.
 
 ## Windows
 
@@ -17,9 +17,9 @@ Verified on Windows 11 as a non-admin user. Nothing here needs administrator rig
 
 ### Why this setup
 
-- Rust's `x86_64-pc-windows-gnu` target links **msvcrt**. MSYS2's **MINGW64** environment is also msvcrt plus libstdc++, so the static LLVM libraries link into `ksc` without CRT mismatches. Do not use UCRT64 or CLANG64 with this Rust target.
+- Rust's `x86_64-pc-windows-gnu` target links **msvcrt**. MSYS2's **MINGW64** environment is also msvcrt plus libstdc++, so the static LLVM libraries link into `pado` without CRT mismatches. Do not use UCRT64 or CLANG64 with this Rust target.
 - The official LLVM Windows installer ships no `llvm-config` or static libraries. The MSVC route would need Visual Studio Build Tools, which needs admin rights.
-- KS-Lang and Rust benchmark binaries all link the same MinGW CRT, so the comparison is fair.
+- Pado and Rust benchmark binaries all link the same MinGW CRT, so the comparison is fair.
 
 ### 1. Rust
 
@@ -62,7 +62,7 @@ Do **not** add `C:\msys64\mingw64\bin` to the permanent PATH. Other toolchains o
 . scripts/devenv.sh         # Git Bash
 ```
 
-The script sets `PATH` (so `llvm-config`, `clang` and `gcc` resolve to MSYS2). To use a different MSYS2 location, set `KS_MINGW`.
+The script sets `PATH` (so `llvm-config`, `clang` and `gcc` resolve to MSYS2). To use a different MSYS2 location, set `PADO_MINGW`.
 
 ## Linux
 
@@ -74,24 +74,24 @@ wget -q https://apt.llvm.org/llvm.sh && chmod +x llvm.sh && sudo ./llvm.sh 23
 sudo apt-get install -y llvm-23-dev clang-23 lld-23 libpolly-23-dev libffi-dev libzstd-dev zlib1g-dev
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh        # Rust, stable
 
-export KS_CC=clang-23
+export PADO_CC=clang-23
 ```
 
-The variable is needed in every shell, whenever `ksc` links. `scripts/devenv.*` are for Windows only. In WSL, keep the repository in the file system of Linux: builds on `/mnt/c` are slow.
+The variable is needed in every shell, whenever `pado` links. `scripts/devenv.*` are for Windows only. In WSL, keep the repository in the file system of Linux: builds on `/mnt/c` are slow.
 
 ## Linux on ARM
 
-The packages and the variable are the same. On x86-64, `ksc build --target-cpu=armv8-a` makes any program for ARM if `KS_CC` finds the C library for it, as with `clang-23` and the package `gcc-aarch64-linux-gnu`.
+The packages and the variable are the same. On x86-64, `pado build --target-cpu=armv8-a` makes any program for ARM if `PADO_CC` finds the C library for it, as with `clang-23` and the package `gcc-aarch64-linux-gnu`.
 
-## Building `ksc`
+## Building `pado`
 
 ```bash
-python bench/code/run.py build            # bench/code/build/ksc (python3 on Linux)
+python bench/code/run.py build            # bench/code/build/pado (python3 on Linux)
 python bench/code/run.py itself           # it builds itself, twice: "the same"
-bench/code/build/ksc version
+bench/code/build/pado version
 ```
 
-The first time there is no KS compiler that could build it. Then `build` downloads the one of the release that `SEED` in `run.py` names and compares its sha256 with the one written there. That one builds the commits in `STEPS`, which `build` takes from git, and the last of them builds this folder. `KSC_SEED=/path/to/ksc` is another one in place of all that, for a machine without a network.
+The first time there is no Pado compiler that could build it. Then `build` downloads the one of the release that `SEED` in `run.py` names and compares its sha256 with the one written there. That one builds the commits in `STEPS`, which `build` takes from git, and the last of them builds this folder. `PADO_SEED=/path/to/pado` is another one in place of all that, for a machine without a network.
 
 How to run the tests: `docs/TESTS.md`.
 
@@ -99,8 +99,8 @@ How to run the tests: `docs/TESTS.md`.
 
 ```bash
 python bench/code/run.py build            # first, in the dev environment
-python scripts/release.py                 # target/release-files/ks-lang-VERSION-SYSTEM.zip or .tar.gz
-python scripts/release_test.py target/release-files/ks-lang-0.0.3-windows-x64.zip
+python scripts/release.py                 # target/release-files/pado-lang-VERSION-SYSTEM.zip or .tar.gz
+python scripts/release_test.py target/release-files/pado-lang-0.0.3-windows-x64.zip
 ```
 
 `.github/workflows/release.yml` does it for Linux on both kinds of CPU, and for Windows if asked to, and tests the archives on machines without LLVM. It is started by hand and publishes nothing. On Linux it builds on Ubuntu 20.04 (glibc 2.31), because a program needs at least the glibc of the system that built it.
@@ -109,14 +109,14 @@ python scripts/release_test.py target/release-files/ks-lang-0.0.3-windows-x64.zi
 
 | Variable | What it does |
 |---|---|
-| `KS_CC` | The C compiler that links. Without it: on Windows `lld` inside of a released `ksc`, or else `clang`; on Linux the first of `clang`, `gcc` and `cc` |
-| `KSC_CACHE`, `KSC_CACHE_LIMIT` | The folder for objects of large programs, `0` for none; its most bytes |
-| `KSC_SPLIT` | How large a module may be, to test programs in many modules |
-| `KS_MINGW` | Another place of MSYS2 for `scripts/devenv.*` |
-| `KS_THREADS` | In programs: threads of the scheduler |
-| `KS_MV_DEBUG` | In programs: prints which version of a `@multiversion` function runs |
-| `KS_RANDOM_SCHEDULE` | In programs: runs tasks in a random order, for tests |
+| `PADO_CC` | The C compiler that links. Without it: on Windows `lld` inside of a released `pado`, or else `clang`; on Linux the first of `clang`, `gcc` and `cc` |
+| `PADO_CACHE`, `PADO_CACHE_LIMIT` | The folder for objects of large programs, `0` for none; its most bytes |
+| `PADO_SPLIT` | How large a module may be, to test programs in many modules |
+| `PADO_MINGW` | Another place of MSYS2 for `scripts/devenv.*` |
+| `PADO_THREADS` | In programs: threads of the scheduler |
+| `PADO_MV_DEBUG` | In programs: prints which version of a `@multiversion` function runs |
+| `PADO_RANDOM_SCHEDULE` | In programs: runs tasks in a random order, for tests |
 
 ## Known quirks
 
-- Windows: a `ksc` that `run.py` made loads DLLs of MSYS2, so run it inside the dev env. Nothing says so if it does not start.
+- Windows: a `pado` that `run.py` made loads DLLs of MSYS2, so run it inside the dev env. Nothing says so if it does not start.

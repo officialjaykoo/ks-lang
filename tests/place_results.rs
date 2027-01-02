@@ -7,19 +7,19 @@ mod support;
 
 /// Builds and runs `src`; returns its output and the optimized LLVM IR.
 fn run(tag: &str, src: &str) -> (String, String) {
-    let dir = std::env::temp_dir().join(format!("ks_places_{tag}_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_places_{tag}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let ks_file = dir.join("t.ks");
+    let pado_file = dir.join("t.pa");
     let exe_file = dir.join(if cfg!(windows) { "t.exe" } else { "t" });
-    std::fs::write(&ks_file, src).unwrap();
-    let build = Command::new(env!("CARGO_BIN_EXE_ksc"))
+    std::fs::write(&pado_file, src).unwrap();
+    let build = Command::new(env!("CARGO_BIN_EXE_pado"))
         .args(["build", "--emit-llvm"])
-        .arg(&ks_file)
+        .arg(&pado_file)
         .arg("-o")
         .arg(&exe_file)
         .output()
-        .expect("run ksc build");
+        .expect("run pado build");
     assert!(build.status.success(), "`{tag}`:\n{}", String::from_utf8_lossy(&build.stderr));
     let out = Command::new(&exe_file).output().expect("run program");
     assert!(out.status.success(), "`{tag}`:\n{}", String::from_utf8_lossy(&out.stderr));

@@ -91,7 +91,7 @@ built in: List[T], SliceMut[T] and Array[T, N] in `par for`
     split_at_offsets_mut(inout self, offsets: Slice[usize])  // in `par for`: parts `offsets[i]..offsets[i + 1]`
 ```
 
-```ks
+```pado
 @test
 fn test_search() {
     var xs = List[i64].new()

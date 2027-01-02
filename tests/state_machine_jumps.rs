@@ -1,12 +1,12 @@
 use std::process::Command;
 
-fn ksc_bin() -> &'static str {
-    env!("CARGO_BIN_EXE_ksc")
+fn pado_bin() -> &'static str {
+    env!("CARGO_BIN_EXE_pado")
 }
 
 #[test]
 fn direct_state_machine_jumps_enum_and_int_emit_direct_mir_and_run_correctly() {
-    let tmp = std::env::temp_dir().join("ks_test_state_machine_jumps");
+    let tmp = std::env::temp_dir().join("pado_test_state_machine_jumps");
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).unwrap();
 
@@ -120,18 +120,18 @@ fn main() {
 }
 "#;
 
-    let ks_path = tmp.join("sm.ks");
+    let pado_path = tmp.join("sm.pa");
     let exe_path = tmp.join("sm.exe");
-    std::fs::write(&ks_path, src).unwrap();
+    std::fs::write(&pado_path, src).unwrap();
 
     // 1. Check MIR output verifies direct jumps (no `goto -> bb_hdr` from arm transitions).
-    let chk = Command::new(ksc_bin())
-        .args(["check", ks_path.to_str().unwrap(), "--emit-mir"])
+    let chk = Command::new(pado_bin())
+        .args(["check", pado_path.to_str().unwrap(), "--emit-mir"])
         .output()
-        .expect("run ksc check --emit-mir");
+        .expect("run pado check --emit-mir");
     assert!(
         chk.status.success(),
-        "ksc check failed: {}",
+        "pado check failed: {}",
         String::from_utf8_lossy(&chk.stderr)
     );
     let mir_txt = String::from_utf8_lossy(&chk.stdout);
@@ -163,13 +163,13 @@ fn main() {
     }
 
     // 2. Build and run native binary to verify runtime correctness.
-    let build = Command::new(ksc_bin())
-        .args(["build", ks_path.to_str().unwrap(), "-o", exe_path.to_str().unwrap()])
+    let build = Command::new(pado_bin())
+        .args(["build", pado_path.to_str().unwrap(), "-o", exe_path.to_str().unwrap()])
         .output()
-        .expect("run ksc build");
+        .expect("run pado build");
     assert!(
         build.status.success(),
-        "ksc build failed: {}",
+        "pado build failed: {}",
         String::from_utf8_lossy(&build.stderr)
     );
     let run = Command::new(&exe_path).output().expect("run sm.exe");
@@ -185,7 +185,7 @@ fn main() {
 /// A chain of tests that LLVM would cut into several switches is one switch.
 #[test]
 fn a_match_with_many_arms_is_one_switch() {
-    let tmp = std::env::temp_dir().join("ks_test_many_arms");
+    let tmp = std::env::temp_dir().join("pado_test_many_arms");
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).unwrap();
 
@@ -238,10 +238,10 @@ fn main() {{
 }}
 "#
     );
-    let ks = tmp.join("many.ks");
-    std::fs::write(&ks, src).unwrap();
+    let pado = tmp.join("many.pa");
+    std::fs::write(&pado, src).unwrap();
 
-    let mir = Command::new(ksc_bin()).args(["check", ks.to_str().unwrap(), "--emit-mir"]).output().unwrap();
+    let mir = Command::new(pado_bin()).args(["check", pado.to_str().unwrap(), "--emit-mir"]).output().unwrap();
     assert!(mir.status.success(), "{}", String::from_utf8_lossy(&mir.stderr));
     let mir = String::from_utf8_lossy(&mir.stdout);
     let largest = |name: &str| {
@@ -253,7 +253,7 @@ fn main() {{
     // One switch of each `match`.
     assert_eq!(largest("few"), 20);
 
-    let run = Command::new(ksc_bin()).args(["run", ks.to_str().unwrap()]).output().unwrap();
+    let run = Command::new(pado_bin()).args(["run", pado.to_str().unwrap()]).output().unwrap();
     let ops = [0i64, 7, 63, 64, 65, 149];
     let sum = ops.iter().fold(0i64, |sum, op| sum * 3 + op * 7 + 1) + 2000;
     let want = format!("{sum} 2 322 747 361 -1");

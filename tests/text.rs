@@ -1,4 +1,4 @@
-//! Numbers to and from text, and comparing, searching and replacing text, against Rust: a KS program and
+//! Numbers to and from text, and comparing, searching and replacing text, against Rust: a Pado program and
 //! the test go through the same pseudo-random values and must write the same lines.
 
 use std::fmt::Write;
@@ -542,14 +542,14 @@ fn expected() -> String {
 
 #[test]
 fn text_functions_do_what_those_of_rust_do() {
-    let dir = std::env::temp_dir().join(format!("ks_text_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_text_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let src = dir.join("text.ks");
+    let src = dir.join("text.pa");
     std::fs::write(&src, SRC).unwrap();
     let expected = expected();
     for cpu in ["native", "x86-64-v2"] {
         let exe = dir.join(format!("text_{cpu}{}", std::env::consts::EXE_SUFFIX));
-        let out = Command::new(env!("CARGO_BIN_EXE_ksc"))
+        let out = Command::new(env!("CARGO_BIN_EXE_pado"))
             .args(["build", &format!("--target-cpu={cpu}"), src.to_str().unwrap(), "-o", exe.to_str().unwrap()])
             .output()
             .unwrap();

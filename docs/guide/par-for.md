@@ -2,7 +2,7 @@
 
 `par for`: a loop on all cores.
 
-The threads are started once, one for each core, or as many as `KS_THREADS` or `par_set_threads(n)` say. The compiler proves that no two steps write the same element (E0034):
+The threads are started once, one for each core, or as many as `PADO_THREADS` or `par_set_threads(n)` say. The compiler proves that no two steps write the same element (E0034):
 
 - `out[i]`, or `out[i * stride + j]` in an inner `for j in 0..stride`. `stride` is a literal or a value from outside the loop, the same for all uses of the list.
 - The body may read a list that it writes only at its own elements. Different fields are separate: `s.a[i] = s.b[i + 1usize]` is fine.
@@ -12,7 +12,7 @@ The threads are started once, one for each core, or as many as `KS_THREADS` or `
 
 For a part of a list for each step see [par-chunks](par-chunks.md), for sums see [par-reduce](par-reduce.md).
 
-```ks
+```pado
 fn main() {
     par_set_threads(4usize)
 

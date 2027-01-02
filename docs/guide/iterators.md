@@ -10,7 +10,7 @@
 
 All methods: [`Iter`](std/iterators.md).
 
-```ks
+```pado
 @test
 fn test_iterators_and_adapters() {
     var xs = List[i64].new()
@@ -45,7 +45,7 @@ fn test_iterators_and_adapters() {
 }
 ```
 
-```ks
+```pado
 @test
 fn test_lent_elements() {
     var names = List[String].new()

@@ -8,7 +8,7 @@ Three things make the search over a large graph fast: the edges stand in one lis
 - **Not** for long thin graphs, such as roads or a maze: no level is ever large. Then keep only the edges in one list and the `level`.
 - **Measured**, 1,500,000 nodes with 8 edges each: **3.9x** a `Deque` with a distance for each node. The program `graph-bfs-dir` in `bench`, with more of this, is **7.5x** our safe Rust program.
 
-```ks
+```pado
 // The neighbors of node `u` are `to[start[u]..start[u + 1]]`, and each edge is there in both directions.
 type Graph { start: List[u32], to: List[u32] }
 

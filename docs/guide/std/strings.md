@@ -120,7 +120,7 @@ CChar  // C `char` (signed on x86-64, unsigned on ARM64 Linux)
     as_u8(self) -> u8  // to an unsigned byte
 ```
 
-```ks
+```pado
 @test
 fn test_text() {
     var buf = String.new()
@@ -130,11 +130,11 @@ fn test_text() {
 
 @test
 fn test_parts() {
-    let line = "path=a=b.ks".to_string()
+    let line = "path=a=b.pa".to_string()
     let (key, value) = line.split_once("=").unwrap()
-    assert(key == "path" && value == "a=b.ks")
-    assert(line.rsplit_once("=").unwrap().1 == "b.ks")
-    assert(line.strip_suffix(".ks").unwrap() == "path=a=b")
+    assert(key == "path" && value == "a=b.pa")
+    assert(line.rsplit_once("=").unwrap().1 == "b.pa")
+    assert(line.strip_suffix(".pa").unwrap() == "path=a=b")
     assert(line.strip_prefix("b").is_none() && key.clone() == "path")
 }
 

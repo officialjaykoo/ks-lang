@@ -1,12 +1,12 @@
-# KS-Lang against Rust, and what is planned
+# Pado against Rust, and what is planned
 
-What Rust has and what KS has for it, then what is planned but not built. `docs/SPEC.md` says how the language works; where the two disagree, SPEC is right. Every type and method that std has is in `docs/guide/std/` (`ksc doc <name>`), which a test compares with the sources.
+What Rust has and what Pado has for it, then what is planned but not built. `docs/SPEC.md` says how the language works; where the two disagree, SPEC is right. Every type and method that std has is in `docs/guide/std/` (`pado doc <name>`), which a test compares with the sources.
 
-Goal: what Rust can do for real programs, with KS's own rules.
+Goal: what Rust can do for real programs, with Pado's own rules.
 
 ## Features
 
-| Rust | KS |
+| Rust | Pado |
 | --- | --- |
 | Primitive types, tuples, arrays | The same; `Array[T, N]` for `[T; N]` |
 | `let`, `let mut` | `let`, `var` |
@@ -43,8 +43,8 @@ Goal: what Rust can do for real programs, with KS's own rules.
 | `#[test]`, doc comments | `@test`, `///` |
 | `std::simd`, `is_x86_feature_detected!` | `vector for`, `Simd[T, N]`, `Mask[T, N]`, `@multiversion(avx2, avx512)` |
 | `#[repr]`, alignment | `@c`, `@align(n)`, `@soa` |
-| Cargo, clippy, rustdoc | `ksc new`, `add`, `build`, `run`, `test`, `check` (with hints for faster code), `fix`, `fmt`, `lsp`, `doc`, `explain` |
-| Profile-guided optimization | `ksc build --pgo=train`, `--pgo=use` |
+| Cargo, clippy, rustdoc | `pado new`, `add`, `build`, `run`, `test`, `check` (with hints for faster code), `fix`, `fmt`, `lsp`, `doc`, `explain` |
+| Profile-guided optimization | `pado build --pgo=train`, `--pgo=use` |
 
 **Left out on purpose:** lifetimes, macros, inheritance, exceptions, null, GC, implicit conversions, borrow checks at run time, WASM, embedded, `no_std`, a central registry of packages.
 
@@ -55,7 +55,7 @@ None of this has a date. The names are plans too.
 | Area | Planned |
 | --- | --- |
 | Language | `ensures`, `select { }`, `timeout(d) { }`, `asm { }` in `unsafe`, `@inline`. The word `ensures` is reserved; for `select` and `timeout` see SPEC §9.3 |
-| Tools | `ksc doc --json` |
+| Tools | `pado doc --json` |
 | `Option`, `Result` | `expect`, `and_then`, `or_else` |
 | `List` | `new_in(r)`, `sorted`, `reversed`, `deduped`, `par_sort` |
 | `Map` | `values_mut` |

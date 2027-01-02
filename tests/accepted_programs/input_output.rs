@@ -39,17 +39,17 @@ fn output_keeps_the_order_of_the_program() {
     let (ok, out, err) = build_and_stop("order_stop", &[], &writes(end), &["a"]).remove(0);
     assert!(!ok);
     assert_eq!(out, written());
-    assert!(err.starts_with("e1\ne2\nt.ks:") && err.contains("stopped: index 2 is out of bounds"), "{err}");
+    assert!(err.starts_with("e1\ne2\nt.pa:") && err.contains("stopped: index 2 is out of bounds"), "{err}");
 }
 
 /// A file gets the same bytes, and those of both streams in the order they go out, if both are one.
 #[test]
 fn output_to_a_file_keeps_its_order_and_flush_puts_it_before_stderr() {
-    let dir = std::env::temp_dir().join(format!("ks_order_file_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_order_file_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let src = writes("io.flush()\n    io.eprintln(\"e3\")\n    io.write_bytes(\"7\\n\".as_bytes())");
-    std::fs::write(dir.join("t.ks"), src).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_ksc")).current_dir(&dir).args(["build", "t.ks", "-o", "t.exe"]).output().unwrap();
+    std::fs::write(dir.join("t.pa"), src).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_pado")).current_dir(&dir).args(["build", "t.pa", "-o", "t.exe"]).output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let file = std::fs::File::create(dir.join("out.txt")).unwrap();
     let both = file.try_clone().unwrap();
@@ -114,10 +114,10 @@ fn a_line_is_read_before_the_input_ends() {
     use std::process::Stdio;
     let src = "fn main() {\n    let io = BlockingIo.new()\n    var line = String.new()\n    \
         while io.read_line_into(&line).unwrap() {\n        io.println(f\"got {line}\")\n        io.flush()\n    }\n}\n";
-    let dir = std::env::temp_dir().join(format!("ks_dialog_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_dialog_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("t.ks"), src).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_ksc")).current_dir(&dir).args(["build", "t.ks", "-o", "t.exe"]).output().unwrap();
+    std::fs::write(dir.join("t.pa"), src).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_pado")).current_dir(&dir).args(["build", "t.pa", "-o", "t.exe"]).output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let mut child = Command::new(dir.join("t.exe")).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
     let (mut to, from) = (child.stdin.take().unwrap(), child.stdout.take().unwrap());

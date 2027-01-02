@@ -6,7 +6,7 @@
 - `xs.split_at_offsets_mut(offsets)` gives the parts `xs[offsets[i]..offsets[i + 1]]`. The offsets are checked once, before the loop.
 - `for part in`, or `for (i, part) in` with the number of the part. The body cannot use `xs` itself (E0034).
 
-```ks
+```pado
 fn main() {
     par_set_threads(4usize)
 

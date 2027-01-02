@@ -1,16 +1,16 @@
-//! What the compiler says to common mistakes, and what `ksc fix` does with them.
+//! What the compiler says to common mistakes, and what `pado fix` does with them.
 
 use super::*;
 
-/// The errors of `ksc check` as JSON, and `src` after `ksc fix`.
+/// The errors of `pado check` as JSON, and `src` after `pado fix`.
 fn check_and_fix(name: &str, src: &str) -> (Vec<String>, String) {
-    let dir = std::env::temp_dir().join(format!("ks_similar_{name}_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_similar_{name}_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("t.ks"), src).unwrap();
-    let ksc = |args: &[&str]| Command::new(env!("CARGO_BIN_EXE_ksc")).current_dir(&dir).args(args).output().unwrap();
-    let errors = String::from_utf8_lossy(&ksc(&["check", "t.ks", "--error-format=json"]).stderr).lines().map(String::from).collect();
-    ksc(&["fix", "t.ks"]);
-    let fixed = std::fs::read_to_string(dir.join("t.ks")).unwrap();
+    std::fs::write(dir.join("t.pa"), src).unwrap();
+    let pado = |args: &[&str]| Command::new(env!("CARGO_BIN_EXE_pado")).current_dir(&dir).args(args).output().unwrap();
+    let errors = String::from_utf8_lossy(&pado(&["check", "t.pa", "--error-format=json"]).stderr).lines().map(String::from).collect();
+    pado(&["fix", "t.pa"]);
+    let fixed = std::fs::read_to_string(dir.join("t.pa")).unwrap();
     let _ = std::fs::remove_dir_all(&dir);
     (errors, fixed)
 }
@@ -25,12 +25,12 @@ fn assert_hints(name: &str, src: &str, want: &[(&str, &str)]) {
     assert_eq!(fixed, src);
 }
 
-/// There is one error, with `hint`, and `ksc fix` makes `right` of the program, which is right.
+/// There is one error, with `hint`, and `pado fix` makes `right` of the program, which is right.
 fn assert_fixed(name: &str, src: &str, hint: &str, right: &str) {
     let (errors, fixed) = check_and_fix(name, src);
     assert!(errors.len() == 1 && errors[0].contains(hint), "want `{hint}`: {errors:#?}");
     assert_eq!(fixed, right);
-    assert_eq!(errors_of(name, &[("main.ks", right)]), [""; 0]);
+    assert_eq!(errors_of(name, &[("main.pa", right)]), [""; 0]);
 }
 
 #[test]
@@ -65,15 +65,15 @@ fn main() {
 }
 "#;
     let want = [
-        ("E0004", "in KS-Lang this is `read_all_bytes`"),
+        ("E0004", "in Pado this is `read_all_bytes`"),
         ("E0004", "has: `append_file`, `args`"),
-        ("E0004", "in KS-Lang this is `read_all`"),
-        ("E0004", "in KS-Lang this is `push`"),
+        ("E0004", "in Pado this is `read_all`"),
+        ("E0004", "in Pado this is `push`"),
         ("E0004", "did you mean `push`?"),
         ("E0004", "`List[i64]` has: "),
         ("E0004", "`List.filled(..)`"),
-        ("E0004", "in KS-Lang this is `byte_len`"),
-        ("E0004", "in KS-Lang this is `contains_key`"),
+        ("E0004", "in Pado this is `byte_len`"),
+        ("E0004", "in Pado this is `contains_key`"),
         ("E0004", "did you mean `helper_sum`?"),
         ("E0004", "did you mean `filled`?"),
         ("E0004", "`i64` has: `decode`, `try_next`, `try_parse`"),
@@ -88,7 +88,7 @@ fn main() {
 
 #[test]
 fn the_content_of_a_box_is_its_value() {
-    let want = [("E0004", "in KS-Lang this is `value`")];
+    let want = [("E0004", "in Pado this is `value`")];
     assert_hints("box_get", "fn main() {\n    let b = Box.new(1)\n    let x = b.get()\n}\n", &want);
     assert_hints("region_box_get", "fn main() {\n    region r {\n        let c = r.alloc(1)\n        let y = c.get()\n    }\n}\n", &want);
 }
@@ -106,7 +106,7 @@ fn a_class_of_characters_is_one_of_ascii() {
 fn main() { }
 "#;
     let names = ["digit", "alphabetic", "alphanumeric", "uppercase", "lowercase", "hexdigit"];
-    let hints = names.map(|n| format!("in KS-Lang this is `is_ascii_{n}`, which is false for all that is not ASCII"));
+    let hints = names.map(|n| format!("in Pado this is `is_ascii_{n}`, which is false for all that is not ASCII"));
     let want: Vec<(&str, &str)> = hints.iter().map(|h| ("E0004", h.as_str())).collect();
     assert_hints("ascii", src, &want);
 }
@@ -139,11 +139,11 @@ fn an_unknown_simd_name_suggests_what_is_there() {
 }
 "#;
     let want = [
-        ("E0006", "in KS-Lang this is `sum`"),
-        ("E0006", "in KS-Lang this is `sum`"),
+        ("E0006", "in Pado this is `sum`"),
+        ("E0006", "in Pado this is `sum`"),
         ("E0006", "the operator `<=`"),
         ("E0006", "`Simd[f32, 8]` has: `abs`, "),
-        ("E0006", "in KS-Lang this is `to_bitmask`"),
+        ("E0006", "in Pado this is `to_bitmask`"),
         ("E0006", "`Mask[f32, 8]` has: `all`, `any`, `select`, `to_bitmask`"),
         ("E0006", "`Simd[f32, 8]` has: `from`, `load`, `splat`"),
     ];
@@ -178,7 +178,7 @@ fn a_divisor_that_wraps_says_so() {
     // The advice works.
     let right = "fn f(s: usize, k: usize) -> usize {\n    assert(k < 1000usize)\n    let layers = k + 1usize\n    s / layers\n}\n\
         fn g(s: i64, k: i64) -> i64 {\n    assert(k >= 0 && k < 1000)\n    s % (k + 2)\n}\nfn main() { assert(f(1usize, 1usize) == 0usize && g(1, 1) == 1) }\n";
-    assert_eq!(errors_of("wraps_right", &[("main.ks", right)]), [""; 0]);
+    assert_eq!(errors_of("wraps_right", &[("main.pa", right)]), [""; 0]);
 }
 
 #[test]

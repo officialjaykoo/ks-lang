@@ -9,7 +9,7 @@ The compiler does not vectorize a loop that can stop at any element. Compare 32 
 - **Not** for short lists: with 16 elements it is slower than the plain loop, **0.8x**.
 - **Measured** over 100 and 10,000 elements: `common` **9.5x** and **11x**, `first_above` **8.3x** and **10x**.
 
-```ks
+```pado
 // Where two texts differ first, or the length of the shorter one.
 fn common(a: Slice[u8], b: Slice[u8]) -> usize {
     let n = if a.len() < b.len() { a.len() } else { b.len() }

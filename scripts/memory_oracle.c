@@ -1,6 +1,6 @@
 // A malloc for tests: a use of memory after it is freed stops the program at once.
 //
-// Linked before the C library (`ksc build -L DIR -l ksmem`), it replaces malloc, calloc, realloc
+// Linked before the C library (`pado build -L DIR -l ksmem`), it replaces malloc, calloc, realloc
 // and free. Each block has pages of its own and ends where they end, with an unmapped page behind
 // it. `free` unmaps the pages and nothing gets their addresses again, so every later read or write
 // of the block faults, and so does one behind its end (after the padding to 16 bytes). A new block

@@ -1,18 +1,18 @@
 use std::process::Command;
 
 fn run_ks(name: &str, src: &str) -> String {
-    let tmp = std::env::temp_dir().join("ks_bitwise_ops_test");
+    let tmp = std::env::temp_dir().join("pado_bitwise_ops_test");
     std::fs::create_dir_all(&tmp).unwrap();
-    let ks_file = tmp.join(format!("{name}.ks"));
-    std::fs::write(&ks_file, src).unwrap();
+    let pado_file = tmp.join(format!("{name}.pa"));
+    std::fs::write(&pado_file, src).unwrap();
 
-    let out = Command::new(env!("CARGO_BIN_EXE_ksc"))
-        .args(["run", ks_file.to_str().unwrap()])
+    let out = Command::new(env!("CARGO_BIN_EXE_pado"))
+        .args(["run", pado_file.to_str().unwrap()])
         .output()
-        .expect("run ksc");
+        .expect("run pado");
     assert!(
         out.status.success(),
-        "ksc run {name} failed:\nstdout:\n{}\nstderr:\n{}",
+        "pado run {name} failed:\nstdout:\n{}\nstderr:\n{}",
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );

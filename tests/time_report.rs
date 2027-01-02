@@ -2,10 +2,10 @@ use std::process::Command;
 
 #[test]
 fn time_report_prints_all_phases_and_largest_fns_to_stderr() {
-    let dir = std::env::temp_dir().join(format!("ks_s4_time_report_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_s4_time_report_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let ks_file = dir.join("small.ks");
+    let pado_file = dir.join("small.pa");
     let exe_file = dir.join(if cfg!(windows) {
         "small.exe"
     } else {
@@ -13,7 +13,7 @@ fn time_report_prints_all_phases_and_largest_fns_to_stderr() {
     });
 
     std::fs::write(
-        &ks_file,
+        &pado_file,
         r#"
 fn add(a: i64, b: i64) -> i64 {
     a + b
@@ -26,19 +26,19 @@ fn main() {
     )
     .unwrap();
 
-    let out = Command::new(env!("CARGO_BIN_EXE_ksc"))
+    let out = Command::new(env!("CARGO_BIN_EXE_pado"))
         .args([
             "build",
             "--time-report",
-            ks_file.to_str().unwrap(),
+            pado_file.to_str().unwrap(),
             "-o",
             exe_file.to_str().unwrap(),
         ])
         .output()
-        .expect("run ksc build --time-report");
+        .expect("run pado build --time-report");
     assert!(
         out.status.success(),
-        "ksc build --time-report failed:\nstderr: {}",
+        "pado build --time-report failed:\nstderr: {}",
         String::from_utf8_lossy(&out.stderr)
     );
 
@@ -84,7 +84,7 @@ fn main() {
 #[test]
 fn a_large_program_does_not_become_one_function() {
     use std::fmt::Write;
-    let dir = std::env::temp_dir().join(format!("ks_call_trees_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_call_trees_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let mut src = String::new();
@@ -100,18 +100,18 @@ fn a_large_program_does_not_become_one_function() {
         writeln!(src, "    x = step{f}(x)").unwrap();
     }
     src.push_str("    BlockingIo.new().println(f\"{x}\")\n}\n");
-    let file = dir.join("large.ks");
+    let file = dir.join("large.pa");
     std::fs::write(&file, src).unwrap();
     let exe = dir.join("large.exe");
     let build = |split: Option<&str>| {
-        let mut ksc = Command::new(env!("CARGO_BIN_EXE_ksc"));
+        let mut pado = Command::new(env!("CARGO_BIN_EXE_pado"));
         match split {
-            Some(v) => ksc.env("KSC_SPLIT", v),
-            None => ksc.env_remove("KSC_SPLIT"),
+            Some(v) => pado.env("PADO_SPLIT", v),
+            None => pado.env_remove("PADO_SPLIT"),
         };
-        ksc.env("KSC_CACHE", "0");
+        pado.env("PADO_CACHE", "0");
         let args = ["build", "--emit-llvm", "--time-report", file.to_str().unwrap(), "-o", exe.to_str().unwrap()];
-        let out = ksc.args(args).output().unwrap();
+        let out = pado.args(args).output().unwrap();
         let report = String::from_utf8_lossy(&out.stderr).into_owned();
         assert!(out.status.success(), "{report}");
         let run = Command::new(&exe).output().unwrap();

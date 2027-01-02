@@ -10,9 +10,9 @@ Three ways, from the simplest on:
 
 Ready ways for common loops: [fast-sums](fast-sums.md), [first-match](first-match.md), [byte-classes](byte-classes.md), [inverse-roots](inverse-roots.md), [matrices](matrices.md). Many structs: [soa](soa.md).
 
-`ksc build --why-slow` lists what is left of checks and loops that were not vectorized.
+`pado build --why-slow` lists what is left of checks and loops that were not vectorized.
 
-```ks
+```pado
 @fast_math
 fn sum(xs: Slice[f64]) -> f64 {
     var sum = 0.0

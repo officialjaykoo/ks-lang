@@ -11,10 +11,10 @@ fn check(src: &str) -> Result<(), (String, String, String)> {
 
 /// The code of the function `bump`.
 fn bump_ir(src: &str) -> String {
-    let dir = std::env::temp_dir().join(format!("ks_lang_items_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_lang_items_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("t.ks"), src).unwrap();
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_ksc")).current_dir(&dir).args(["build", "t.ks", "--emit-llvm"]).output().unwrap();
+    std::fs::write(dir.join("t.pa"), src).unwrap();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_pado")).current_dir(&dir).args(["build", "t.pa", "--emit-llvm"]).output().unwrap();
     assert!(out.status.success(), "{}\n{src}", String::from_utf8_lossy(&out.stderr));
     let ir = std::fs::read_to_string(dir.join("t.ll")).unwrap();
     let _ = std::fs::remove_dir_all(&dir);

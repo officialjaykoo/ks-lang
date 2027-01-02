@@ -7,7 +7,7 @@ use std::process::Command;
 fn polish_leading_dot_move_param_fast_math_and_try_from_utf8() {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("polish_syntax");
     std::fs::create_dir_all(&dir).unwrap();
-    let src_path = dir.join("main.ks");
+    let src_path = dir.join("main.pa");
     let exe = dir.join(if cfg!(windows) { "main.exe" } else { "main" });
     let _ = std::fs::remove_file(&exe);
 
@@ -61,13 +61,13 @@ fn main() {
 "#;
     std::fs::write(&src_path, src).unwrap();
 
-    let build = Command::new(env!("CARGO_BIN_EXE_ksc"))
+    let build = Command::new(env!("CARGO_BIN_EXE_pado"))
         .args(["build"])
         .arg(&src_path)
         .arg("-o")
         .arg(&exe)
         .output()
-        .expect("failed to run ksc build");
+        .expect("failed to run pado build");
     assert!(
         build.status.success(),
         "polish program failed to build:\nstdout:\n{}\nstderr:\n{}",
@@ -89,16 +89,16 @@ fn main() {
         ("fn main() { let _ = Str.from_utf8(\"hi\".as_bytes()) }\n", "try_from_utf8"),
     ];
     for (idx, (bad_src, expected_hint)) in bad_cases.iter().enumerate() {
-        let p = dir.join(format!("bad_{idx}.ks"));
+        let p = dir.join(format!("bad_{idx}.pa"));
         let out_exe = dir.join(format!("bad_{idx}.exe"));
         std::fs::write(&p, bad_src).unwrap();
-        let res = Command::new(env!("CARGO_BIN_EXE_ksc"))
+        let res = Command::new(env!("CARGO_BIN_EXE_pado"))
             .args(["build"])
             .arg(&p)
             .arg("-o")
             .arg(&out_exe)
             .output()
-            .expect("failed to run ksc on bad case");
+            .expect("failed to run pado on bad case");
         assert!(
             !res.status.success(),
             "bad case {idx} unexpectedly succeeded:\n{bad_src}"

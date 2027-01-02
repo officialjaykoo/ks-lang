@@ -1,30 +1,30 @@
-//! What std has for programs that need no package: each test is a small KS program that uses a part of it at its limits. The guide
+//! What std has for programs that need no package: each test is a small Pado program that uses a part of it at its limits. The guide
 //! shows the plain use of each function, and `doc_examples` runs that.
 
 use std::path::PathBuf;
 use std::process::Command;
 
 fn folder(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("ks_std_{name}_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_std_{name}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }
 
-/// `ksc test` for `source`, in a folder of its own.
+/// `pado test` for `source`, in a folder of its own.
 fn passes(name: &str, source: &str) {
     let dir = folder(name);
-    std::fs::write(dir.join("t.ks"), source).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_ksc")).current_dir(&dir).args(["test", "t.ks"]).output().unwrap();
+    std::fs::write(dir.join("t.pa"), source).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_pado")).current_dir(&dir).args(["test", "t.pa"]).output().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
     assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
 }
 
-/// How often `ksc check` cannot prove something in `source`.
+/// How often `pado check` cannot prove something in `source`.
 fn unproven(name: &str, source: &str) -> usize {
     let dir = folder(name);
-    std::fs::write(dir.join("t.ks"), source).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_ksc")).current_dir(&dir).args(["check", "--error-format=json", "t.ks"]).output().unwrap();
+    std::fs::write(dir.join("t.pa"), source).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_pado")).current_dir(&dir).args(["check", "--error-format=json", "t.pa"]).output().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
     (String::from_utf8_lossy(&out.stdout) + String::from_utf8_lossy(&out.stderr)).matches("cannot prove").count()
 }
@@ -453,7 +453,7 @@ fn test_paths() {
 @test
 fn test_files() {
     let io = BlockingIo.new()
-    let dir = f"ks_files_{io.random_seed()}".to_string()
+    let dir = f"pado_files_{io.random_seed()}".to_string()
     assert(!io.exists(dir.as_str()))
     let deep = Path.joined(Path.joined(dir.as_str(), "one").as_str(), "zwei ü")
     match io.create_dir(deep.as_str()) { Err(IoError.NotFound) => {}, _ => assert(false) }
@@ -539,10 +539,10 @@ fn test_commands() {
     let io = BlockingIo.new()
     var c = Command.new("cmd")
     c.add_arg("/c")
-    c.add_arg("echo %KS_ONE%-%KS_TWO%& echo oops 1>&2& exit 3")
-    c.set_env("KS_ONE", "first")
-    c.set_env("ks_one", "x y")
-    c.set_env("KS_TWO", "2")
+    c.add_arg("echo %PADO_ONE%-%PADO_TWO%& echo oops 1>&2& exit 3")
+    c.set_env("PADO_ONE", "first")
+    c.set_env("pado_one", "x y")
+    c.set_env("PADO_TWO", "2")
     let got = io.run_output(c).unwrap()
 
     assert(got.code == 3 && text(got.out).starts_with("x y-2") && text(got.err).starts_with("oops"))
@@ -568,11 +568,11 @@ fn test_commands() {
     let both = io.run_output(much).unwrap()
     assert(both.out.len() == 300005 && both.err.len() == 300000 && text(both.out).ends_with("a\"q\" \\"))
 
-    assert(io.env_var("PATH").unwrap().byte_len() > 0 && io.env_var("KS_NOT_THERE").is_none() && io.env_var("").is_none())
+    assert(io.env_var("PATH").unwrap().byte_len() > 0 && io.env_var("PADO_NOT_THERE").is_none() && io.env_var("").is_none())
 }
 "##);
     let dir = folder("exit");
-    std::fs::write(dir.join("t.ks"), r##"
+    std::fs::write(dir.join("t.pa"), r##"
 fn fail(io: Io) -> i64 {
     io.print("the end")
     io.exit(7)
@@ -584,15 +584,15 @@ fn main() {
     if io.args().len() == 1 { let _ = fail(io) }
 }
 "##).unwrap();
-    let built = Command::new(env!("CARGO_BIN_EXE_ksc")).args(["build", "t.ks", "-o", "t.exe"]).current_dir(&dir).output().unwrap();
+    let built = Command::new(env!("CARGO_BIN_EXE_pado")).args(["build", "t.pa", "-o", "t.exe"]).current_dir(&dir).output().unwrap();
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let out = Command::new(dir.join("t.exe")).output().unwrap();
     assert_eq!((out.status.code(), out.stdout.as_slice()), (Some(7), "the end".as_bytes()));
     // The arguments of a program, also those that the code page of the system lacks.
-    std::fs::write(dir.join("a.ks"), "fn main() {\n    let io = BlockingIo.new()\n    for a in io.args().iter().skip(1) { io.print(f\"<{a}>\") }\n}\n").unwrap();
-    let built = Command::new(env!("CARGO_BIN_EXE_ksc")).args(["build", "a.ks", "-o", "a.exe"]).current_dir(&dir).output().unwrap();
+    std::fs::write(dir.join("a.pa"), "fn main() {\n    let io = BlockingIo.new()\n    for a in io.args().iter().skip(1) { io.print(f\"<{a}>\") }\n}\n").unwrap();
+    let built = Command::new(env!("CARGO_BIN_EXE_pado")).args(["build", "a.pa", "-o", "a.exe"]).current_dir(&dir).output().unwrap();
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
-    let args = ["", "a b", "\"", "a\\", "a b\\", "\\\"x", "한글 é 😀", "\\\\", "a\\\\\"b c\\\\", "*.ks", "x\"\"y"];
+    let args = ["", "a b", "\"", "a\\", "a b\\", "\\\"x", "한글 é 😀", "\\\\", "a\\\\\"b c\\\\", "*.pa", "x\"\"y"];
     let out = Command::new(dir.join("a.exe")).args(args).output().unwrap();
     assert_eq!(String::from_utf8(out.stdout).unwrap(), args.map(|a| format!("<{a}>")).concat());
     use std::os::windows::process::CommandExt;
@@ -618,12 +618,12 @@ fn shell(line: Str) -> Command {
 @test
 fn test_commands() {
     let io = BlockingIo.new()
-    var c = shell("echo \"$KS_ONE-$ks_one-${HOME-none}-$1\"; echo oops 1>&2; cat; exit 3")
+    var c = shell("echo \"$PADO_ONE-$pado_one-${HOME-none}-$1\"; echo oops 1>&2; cat; exit 3")
     c.add_arg("")
     c.add_arg("a \"b\" $c \\")
-    c.set_env("KS_ONE", "first")
-    c.set_env("KS_ONE", "x y")
-    c.set_env("ks_one", "2")
+    c.set_env("PADO_ONE", "first")
+    c.set_env("PADO_ONE", "x y")
+    c.set_env("pado_one", "2")
     c.remove_env("HOME")
     let got = io.run_output(c).unwrap()
     assert(got.code == 3 && text(got.out).as_str() == "x y-2-none-a \"b\" $c \\\n" && text(got.err).as_str() == "oops\n")
@@ -651,13 +651,13 @@ fn test_commands() {
     assert(text(open.out).trim() == "4")
     assert(file.stat().unwrap().size > 0u64)
 
-    assert(io.env_var("PATH").unwrap().byte_len() > 0 && io.env_var("KS_NOT_THERE").is_none() && io.env_var("").is_none())
+    assert(io.env_var("PATH").unwrap().byte_len() > 0 && io.env_var("PADO_NOT_THERE").is_none() && io.env_var("").is_none())
 }
 
 @test
 fn test_links() {
     let io = BlockingIo.new()
-    let dir = f"ks_links_{io.random_seed()}".to_string()
+    let dir = f"pado_links_{io.random_seed()}".to_string()
     io.create_dir(dir.as_str()).unwrap()
     let line = f"cd {dir}; ln -s . loop; ln -s /etc/passwd file; ln -s nowhere none; mkdir real".to_string()
     assert(io.run(shell(line.as_str())).unwrap() == 0)
@@ -756,7 +756,7 @@ fn test_names() {
 "##);
 }
 
-/// The smallest number of each type is written with a sign in front of one that does not fit, and `ksc test` looks for overflow.
+/// The smallest number of each type is written with a sign in front of one that does not fit, and `pado test` looks for overflow.
 #[test]
 fn the_smallest_numbers() {
     passes("smallest", r##"

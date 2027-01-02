@@ -1,33 +1,33 @@
 use std::process::Command;
 
 fn run_ksc_test(name: &str, src: &str) -> std::process::Output {
-    let ksc = env!("CARGO_BIN_EXE_ksc");
-    let dir = std::env::temp_dir().join(format!("ks_rev_drr_{name}_{}", std::process::id()));
+    let pado = env!("CARGO_BIN_EXE_pado");
+    let dir = std::env::temp_dir().join(format!("pado_rev_drr_{name}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let src_path = dir.join("main.ks");
+    let src_path = dir.join("main.pa");
     std::fs::write(&src_path, src).unwrap();
 
-    let out = Command::new(ksc)
+    let out = Command::new(pado)
         .args(["test", src_path.to_str().unwrap()])
         .output()
-        .expect("run ksc test");
+        .expect("run pado test");
     let _ = std::fs::remove_dir_all(&dir);
     out
 }
 
 fn expect_check_err(name: &str, src: &str, expected_substr: &str) {
-    let ksc = env!("CARGO_BIN_EXE_ksc");
-    let dir = std::env::temp_dir().join(format!("ks_rev_drr_err_{name}_{}", std::process::id()));
+    let pado = env!("CARGO_BIN_EXE_pado");
+    let dir = std::env::temp_dir().join(format!("pado_rev_drr_err_{name}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let src_path = dir.join("main.ks");
+    let src_path = dir.join("main.pa");
     std::fs::write(&src_path, src).unwrap();
 
-    let out = Command::new(ksc)
+    let out = Command::new(pado)
         .args(["check", src_path.to_str().unwrap()])
         .output()
-        .expect("run ksc check");
+        .expect("run pado check");
     let _ = std::fs::remove_dir_all(&dir);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
@@ -132,7 +132,7 @@ fn id_i64_fast(x: i64) -> i64 { x }
     let out = run_ksc_test("int_bounds_ok", src);
     assert!(
         out.status.success(),
-        "expected ksc test to pass\nstdout:\n{}\nstderr:\n{}",
+        "expected pado test to pass\nstdout:\n{}\nstderr:\n{}",
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr),
     );

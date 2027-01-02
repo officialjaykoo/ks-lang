@@ -1,26 +1,26 @@
-//! `examples/http/http.ks`: the HTTP/1.1 request parser, alone and behind a socket.
+//! `examples/http/http.pa`: the HTTP/1.1 request parser, alone and behind a socket.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn http_example() -> String {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/http/http.ks");
-    std::fs::read_to_string(path).expect("read examples/http/http.ks")
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/http/http.pa");
+    std::fs::read_to_string(path).expect("read examples/http/http.pa")
 }
 
 fn write_program(name: &str, tests: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("ks_test_http_{name}_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_test_http_{name}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let file = dir.join("http.ks");
+    let file = dir.join("http.pa");
     std::fs::write(&file, format!("{}\n{tests}", http_example())).unwrap();
     file
 }
 
-fn ksc(args: &[&str], file: &Path) -> String {
-    let out = Command::new(env!("CARGO_BIN_EXE_ksc")).args(args).arg(file).output().expect("run ksc");
+fn pado(args: &[&str], file: &Path) -> String {
+    let out = Command::new(env!("CARGO_BIN_EXE_pado")).args(args).arg(file).output().expect("run pado");
     let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    assert!(out.status.success(), "ksc {args:?} failed:\n{text}");
+    assert!(out.status.success(), "pado {args:?} failed:\n{text}");
     let _ = std::fs::remove_dir_all(file.parent().unwrap());
     text
 }
@@ -166,7 +166,7 @@ fn keep_alive() {
 }
 "#;
     let file = write_program("valid", &format!("{HELPERS}{tests}"));
-    ksc(&["test"], &file);
+    pado(&["test"], &file);
 }
 
 #[test]
@@ -184,7 +184,7 @@ fn main() {
 }
 "#;
     let file = write_program("allocs", main);
-    ksc(&["run", "--count-allocs"], &file);
+    pado(&["run", "--count-allocs"], &file);
 }
 
 /// The scans read blocks of 16 and 32 bytes, and single bytes at the end of the buffer. Both must stop
@@ -245,7 +245,7 @@ fn main() {
 }
 "#;
     let file = write_program("scans", main);
-    ksc(&["run"], &file);
+    pado(&["run"], &file);
 }
 
 #[test]
@@ -304,7 +304,7 @@ fn header_limit() {
 }
 "#;
     let file = write_program("malformed", &format!("{HELPERS}{tests}"));
-    ksc(&["test"], &file);
+    pado(&["test"], &file);
 }
 
 /// One connection, the way a server will use the parser: the same buffer and header list for every
@@ -392,6 +392,6 @@ fn main() {
 }
 "#;
     let file = write_program("loopback", main);
-    let out = ksc(&["run"], &file);
+    let out = pado(&["run"], &file);
     assert!(out.replace("\r\n", "\n").contains("4 /1\n/2hello\n/3\n/4\n"), "{out}");
 }

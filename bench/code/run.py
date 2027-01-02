@@ -1,19 +1,19 @@
-"""Builds the KS compiler with the one from before, runs the test suite with it, and compares the two by the programs that they make.
+"""Builds the Pado compiler with the one from before, runs the test suite with it, and compares the two by the programs that they make.
 
-    python bench/code/run.py build               the KS compiler, built by the last good one: bench/code/build/ksc.exe, or ksc on Linux. The new
-                                                 one takes its place when it has built itself, and then the old one is ksc-before. `KSC_SEED=FILE`:
+    python bench/code/run.py build               the Pado compiler, built by the last good one: bench/code/build/pado.exe, or pado on Linux. The new
+                                                 one takes its place when it has built itself, and then the old one is pado-before. `PADO_SEED=FILE`:
                                                  with another one. Without any it downloads that of a release, see SEED and STEPS
-    python bench/code/run.py suite [NAME...]     runs these files of tests/ with the KS compiler, two at a time; without a name it is all of
+    python bench/code/run.py suite [NAME...]     runs these files of tests/ with the Pado compiler, two at a time; without a name it is all of
                                                  them. `ONLY=TEXT`: only tests with this in their names
-    python bench/code/run.py itself              the KS compiler builds itself, and the result does it again: the same bytes?
-    python bench/code/run.py programs [NAME...]  the same output, exit code and text of a stop as with ksc-before? NAME is a file or a part of the
+    python bench/code/run.py itself              the Pado compiler builds itself, and the result does it again: the same bytes?
+    python bench/code/run.py programs [NAME...]  the same output, exit code and text of a stop as with pado-before? NAME is a file or a part of the
                                                  name of one of bench/mir/programs; without one it is all of these
-    python bench/code/run.py speed NAME...       seconds of these benchmarks of bench/mir/run.py, made by ksc-before and by ksc, in turns on the
+    python bench/code/run.py speed NAME...       seconds of these benchmarks of bench/mir/run.py, made by pado-before and by pado, in turns on the
                                                  first fast core with one thread, and in each round the same output and exit code? `ROUNDS=10` for more
                                                  rounds, and `PAUSE=15` to cool in front of each. `THREADS=6` runs those that can on so many threads,
                                                  on all cores
 
-`KSC_KS=FILE` and `KSC_BEFORE=FILE` are other compilers for `suite`, `programs` and `speed`.
+`PADO_KS=FILE` and `PADO_BEFORE=FILE` are other compilers for `suite`, `programs` and `speed`.
 """
 import concurrent.futures
 import ctypes
@@ -39,7 +39,7 @@ BUILD = os.path.join(HERE, "build")
 WINDOWS = os.name == "nt"
 EXE = ".exe" if WINDOWS else ""
 ON_ARM = platform.machine() == "aarch64"
-# The release that is the first compiler where no KS compiler is yet, and the sha256 of its files. With STEPS it has to be able to build `compiler/`
+# The release that is the first compiler where no Pado compiler is yet, and the sha256 of its files. With STEPS it has to be able to build `compiler/`
 # with the std of this folder. When these need something newer, name a newer release here, or add a step.
 SEED = "0.0.2"
 SEEDS = {
@@ -50,22 +50,23 @@ SEEDS = {
 # Commits between that release and this folder: each is built by the one before it, the first one by the release, and the last one builds this folder.
 # A newer SEED makes them needless.
 STEPS = (
-    "3778f9a7086d0551ce920d1bba3373e74fa57a91",  # `Table` and `@derive(Id)`, for `compiler/base/ids.ks`
+    "3778f9a7086d0551ce920d1bba3373e74fa57a91",  # `Table` and `@derive(Id)`, for `compiler/base/ids.pa`
     "d4e90d556bf10684cef6930e594c778a1b3c6133",  # `Copy` value for `move` (79d5e07) and `select` as a name, for `std/net/net_windows.ks`
+    "8f34e9f662fd22f2cc725720ffbe59664554a5f0",  # bridge commit accepting both KS and Pado names
 )
 RELEASES = "https://github.com/officialjaykoo/ks-lang/releases/download"
-BEFORE = os.environ.get("KSC_BEFORE", os.path.join(BUILD, "ksc-before" + EXE))
+BEFORE = os.environ.get("PADO_BEFORE", os.path.join(BUILD, "pado-before" + EXE))
 STD = os.path.join(ROOT, "std")
-KS = os.environ.get("KSC_KS", os.path.join(BUILD, "ksc" + EXE))
-SOURCE = os.path.join(ROOT, "compiler", "ksc.ks" if WINDOWS else "ksc_linux.ks")
+Pado = os.environ.get("PADO_KS", os.path.join(BUILD, "pado" + EXE))
+SOURCE = os.path.join(ROOT, "compiler", "pado.pa" if WINDOWS else "pado_linux.pa")
 TESTS = os.path.join(ROOT, "tests")
 PROGRAMS = os.path.join(ROOT, "bench", "mir", "programs")
 if not WINDOWS:
-    os.environ.setdefault("KS_CC", "clang-23")
+    os.environ.setdefault("PADO_CC", "clang-23")
 ENV = dict(os.environ, NO_COLOR="1")
 CONFIG = "llvm-config" if WINDOWS else "llvm-config-23"
 # GCC knows `#embed` only since version 15.
-CC, CXX = ("gcc", "g++") if WINDOWS else (os.environ["KS_CC"], os.environ["KS_CC"])
+CC, CXX = ("gcc", "g++") if WINDOWS else (os.environ["PADO_CC"], os.environ["PADO_CC"])
 
 
 def ask(what):
@@ -88,7 +89,7 @@ def llvm():
     folder = ask("--libdir")[0].replace("\\", "/")
     clang = [w for n in CLANG_LIBS for w in ("-l", n)] if has_clang() else []
     extra = ["-l", "version"] if WINDOWS and has_clang() else []
-    return ["-L", BUILD.replace("\\", "/"), "-l", "ks_files", "-l", "ks_passes", "-L", folder, *clang, "-l", "LLVM-23", *extra, "-l", "stdc++"]
+    return ["-L", BUILD.replace("\\", "/"), "-l", "pado_files", "-l", "pado_passes", "-L", folder, *clang, "-l", "LLVM-23", *extra, "-l", "stdc++"]
 
 
 def call(command, seconds=120, env=ENV):
@@ -102,7 +103,7 @@ def call(command, seconds=120, env=ENV):
 def one(path):
     name = os.path.splitext(os.path.basename(path))[0]
     results = []
-    for which, compiler in ("before", BEFORE), ("now", KS):
+    for which, compiler in ("before", BEFORE), ("now", Pado):
         exe = os.path.join(BUILD, f"{name}-{which}{EXE}")
         if os.path.exists(exe):
             os.remove(exe)
@@ -125,7 +126,7 @@ def programs(names):
     paths = [os.path.abspath(n) for n in names if os.path.exists(n)]
     wanted = [n for n in names if not os.path.exists(n)]
     if wanted or not names:
-        paths += [os.path.join(PROGRAMS, f) for f in all_names if f.endswith(".ks") and not f.startswith("wrong_") and (not wanted or any(w in f for w in wanted))]
+        paths += [os.path.join(PROGRAMS, f) for f in all_names if f.endswith(".pa") and not f.startswith("wrong_") and (not wanted or any(w in f for w in wanted))]
     counts = {}
     with concurrent.futures.ThreadPoolExecutor(4) as pool:
         for name, state, text in pool.map(one, paths):
@@ -155,7 +156,7 @@ def speed(names):
         exe = os.path.join(folder, f"{os.path.splitext(os.path.basename(path))[0]}-{which}{EXE}")
         if os.path.exists(exe):
             os.remove(exe)
-        code, out, err = call([BEFORE if which == "before" else KS, "build", os.path.join(ROOT, path), "-o", exe], 600)
+        code, out, err = call([BEFORE if which == "before" else Pado, "build", os.path.join(ROOT, path), "-o", exe], 600)
         return "" if os.path.exists(exe) else f"{path} {which}: exit {code} {(out + err).decode('utf-8', 'replace')[:600]}"
 
     with concurrent.futures.ThreadPoolExecutor(4) as pool:
@@ -170,7 +171,7 @@ def speed(names):
             kernel.SetProcessAffinityMask(ctypes.c_void_p(kernel.GetCurrentProcess()), ctypes.c_size_t(3))
         else:
             os.sched_setaffinity(0, {0, 1})
-    env = dict(ENV, KS_THREADS=threads)
+    env = dict(ENV, PADO_THREADS=threads)
     same = True
     for name in names:
         time.sleep(float(os.environ.get("PAUSE", "0")))
@@ -197,7 +198,7 @@ def speed(names):
 def make_passes(more=()):
     """The files in C++ that the compiler needs, as a library."""
     sources = [os.path.join(ROOT, "compiler", n) for n in ("code/pgo.cpp", "code/base_cases.cpp", "driver/lld.cpp", "driver/clang_cc.cpp")]
-    library = os.path.join(BUILD, "libks_passes.a")
+    library = os.path.join(BUILD, "libpado_passes.a")
     if os.path.exists(library) and os.path.getmtime(library) > max(map(os.path.getmtime, sources)):
         return
     clang = ["-DKS_CLANG"] if has_clang() and "-DKS_CLANG" not in more else []
@@ -211,8 +212,8 @@ def make_passes(more=()):
 
 
 def make_files():
-    """The files that `compiler/driver/own_files.ks` finds in the executable, as a library."""
-    folders = [("std", "std", ".ks"), ("errors", "docs/errors", ".md"), ("guide", "docs/guide", ".md")]
+    """The files that `compiler/driver/own_files.pa` finds in the executable, as a library."""
+    folders = [("std", "std", ".pa"), ("errors", "docs/errors", ".md"), ("guide", "docs/guide", ".md")]
     whole = b""
     for name, folder, ending in folders:
         paths = [os.path.join(at, n) for at, _, names in os.walk(os.path.join(ROOT, folder)) for n in names if n.endswith(ending) and n != "README.md"]
@@ -220,14 +221,14 @@ def make_files():
             text = open(path, "rb").read()
             inside = os.path.relpath(path, os.path.join(ROOT, folder)).replace("\\", "/")
             whole += f"{name}/{inside} {len(text)}\n".encode() + text
-    packed, library = os.path.join(BUILD, "files.txt"), os.path.join(BUILD, "libks_files.a")
+    packed, library = os.path.join(BUILD, "files.txt"), os.path.join(BUILD, "libpado_files.a")
     if os.path.exists(library) and os.path.exists(packed) and open(packed, "rb").read() == whole:
         return
     with open(packed, "wb") as f:
         f.write(whole)
     source = os.path.join(BUILD, "files.c")
     with open(source, "w") as f:
-        f.write('static const char files[] = {\n#embed "files.txt"\n, 0};\nconst char *ks_files(void) { return files; }\n')
+        f.write('static const char files[] = {\n#embed "files.txt"\n, 0};\nconst char *pado_files(void) { return files; }\n')
     subprocess.run([CC, "-c", source, "-o", source + ".o", *([] if WINDOWS else ["-fPIC", "-std=c23"])], check=True)
     if os.path.exists(library):
         os.remove(library)
@@ -243,12 +244,12 @@ def released():
     if os.path.exists(ksc):
         return ksc
     url = f"{RELEASES}/v{SEED}/{name}"
-    print(f"there is no KS compiler yet: downloading {url}", flush=True)
+    print(f"there is no Pado compiler yet: downloading {url}", flush=True)
     try:
         with urllib.request.urlopen(url, timeout=60) as answer:
             data = answer.read()
     except (OSError, http.client.HTTPException) as e:
-        sys.exit(f"cannot download it: {e}\nWith `KSC_SEED=FILE`, `build` takes a KS compiler that is already here.")
+        sys.exit(f"cannot download it: {e}\nWith `PADO_SEED=FILE`, `build` takes a Pado compiler that is already here.")
     found = hashlib.sha256(data).hexdigest()
     if found != SEEDS[system]:
         sys.exit(f"this is not the file that was released, so it is not used:\n  its sha256 is {found}\n  and not       {SEEDS[system]}")
@@ -281,12 +282,12 @@ def stepped():
         subprocess.run([*git, "archive", "-o", tree + ".tar", commit], cwd=ROOT, check=True)
         shutil.unpack_archive(tree + ".tar", tree, "tar")
         os.remove(tree + ".tar")
-        env = {k: v for k, v in os.environ.items() if k not in ("KSC_KS", "KSC_BEFORE", "KSC_STD")}
-        subprocess.run([sys.executable, os.path.join("bench", "code", "run.py"), "build"], cwd=tree, env={**env, "KSC_SEED": compiler}, check=True)
+        env = {k: v for k, v in os.environ.items() if k not in ("PADO_KS", "PADO_BEFORE", "PADO_STD")}
+        subprocess.run([sys.executable, os.path.join("bench", "code", "run.py"), "build"], cwd=tree, env={**env, "PADO_SEED": compiler}, check=True)
         compiler = os.path.join(BUILD, "step", commit[:12] + EXE)
-        built = os.path.join(tree, "bench", "code", "build", "ksc" + EXE)
+        built = os.path.join(tree, "bench", "code", "build", "pado" + EXE)
         if not os.path.exists(built):
-            built = os.path.join(tree, "bench", "code", "build", "ksc-ks" + EXE)
+            built = os.path.join(tree, "bench", "code", "build", "pado-pado" + EXE)
         shutil.copy2(built, compiler)
     shutil.rmtree(tree, ignore_errors=True)
     return compiler
@@ -295,8 +296,8 @@ def stepped():
 def make(compiler, exe, **more):
     """`compiler/` built by `compiler`, with the std of this folder: it may be newer than the one inside of `compiler`."""
     start = time.perf_counter()
-    # Without `KS_CC`, a released one links on Windows with the `lld` inside of it, which does not know the size of the stack in `base_cases.cpp`.
-    code, out, err = call([compiler, "build", SOURCE, "-o", exe] + llvm(), 600, {"KS_CC": "clang", **ENV, "KSC_STD": STD, **more})
+    # Without `PADO_CC`, a released one links on Windows with the `lld` inside of it, which does not know the size of the stack in `base_cases.cpp`.
+    code, out, err = call([compiler, "build", SOURCE, "-o", exe] + llvm(), 600, {"PADO_CC": "clang", "KS_CC": "clang", **ENV, "PADO_STD": STD, **more})
     print(f"{os.path.basename(exe)}: exit {code}, {time.perf_counter() - start:.1f} s {'' if code == 0 else (out + err).decode('utf-8', 'replace')}")
     return code == 0
 
@@ -305,26 +306,26 @@ def build():
     os.makedirs(BUILD, exist_ok=True)
     make_passes()
     make_files()
-    seed = os.environ.get("KSC_SEED", KS)
-    old_ks = os.path.join(BUILD, "ksc-ks" + EXE)
+    seed = os.environ.get("PADO_SEED", Pado)
+    old_ks = os.path.join(BUILD, "pado-pado" + EXE)
     if not os.path.exists(seed):
-        if "KSC_SEED" in os.environ:
-            sys.exit(f"`KSC_SEED`: there is no file {seed}")
+        if "PADO_SEED" in os.environ:
+            sys.exit(f"`PADO_SEED`: there is no file {seed}")
         seed = old_ks if os.path.exists(old_ks) else stepped()
     # The code of the first is that of the old compiler, so only the second is what comes out from now on.
-    first, second = (os.path.join(BUILD, f"ksc-new{n}{EXE}") for n in (1, 2))
+    first, second = (os.path.join(BUILD, f"pado-new{n}{EXE}") for n in (1, 2))
     try:
         if not make(seed, first) or not make(first, second):
-            print("ksc is still the old one")
+            print("pado is still the old one")
             return False
-        if os.path.exists(KS):
-            if open(KS, "rb").read() == open(second, "rb").read():
+        if os.path.exists(Pado):
+            if open(Pado, "rb").read() == open(second, "rb").read():
                 print("nothing is new")
                 return True
-            os.replace(KS, BEFORE)
+            os.replace(Pado, BEFORE)
         elif os.path.exists(old_ks) and not os.path.exists(BEFORE):
             shutil.copy2(old_ks, BEFORE)
-        os.replace(second, KS)
+        os.replace(second, Pado)
         return True
     finally:
         for path in first, second:
@@ -347,7 +348,7 @@ def suite(names):
     if unknown:
         print("no such test file: " + " ".join(unknown))
         return False
-    env = dict(ENV, CARGO_BIN_EXE_ksc=KS, CARGO_MANIFEST_DIR=os.path.dirname(TESTS), CARGO_TARGET_TMPDIR=os.path.join(folder, "tmp"), CARGO=shutil.which("cargo") or "cargo")
+    env = dict(ENV, CARGO_BIN_EXE_pado=Pado, CARGO_MANIFEST_DIR=os.path.dirname(TESTS), CARGO_TARGET_TMPDIR=os.path.join(folder, "tmp"), CARGO=shutil.which("cargo") or "cargo")
     env.setdefault("RUST_TEST_THREADS", "2")
 
     def run(name):
@@ -370,9 +371,9 @@ def suite(names):
 
 
 def itself():
-    made = [os.path.join(BUILD, f"ksc{n}{EXE}") for n in (2, 3)]
-    for compiler, exe in zip([KS] + made, made):
-        if not make(compiler, exe, KSC_CACHE="0"):
+    made = [os.path.join(BUILD, f"pado{n}{EXE}") for n in (2, 3)]
+    for compiler, exe in zip([Pado] + made, made):
+        if not make(compiler, exe, PADO_CACHE="0"):
             return False
     first, second = (open(p, "rb").read() for p in made)
     print("the same" if first == second else "DIFFERENT")

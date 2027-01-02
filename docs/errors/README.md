@@ -1,6 +1,6 @@
-# KS-Lang Error Code Index
+# Pado Error Code Index
 
-Run `ksc explain <code>` from the CLI to view any page, or `ksc explain --list` to list all codes.
+Run `pado explain <code>` from the CLI to view any page, or `pado explain --list` to list all codes.
 
 | Code | Title |
 | --- | --- |
@@ -42,7 +42,7 @@ Run `ksc explain <code>` from the CLI to view any page, or `ksc explain --list` 
 | [E0036](E0036.md) | Vector loop (`vector for`) cannot be vectorized |
 | [E0037](E0037.md) | Invalid `@soa` attribute or contiguous view |
 | [E0038](E0038.md) | Conflicting extern declaration |
-| [E0039](E0039.md) | Rust syntax habit in KS-Lang |
+| [E0039](E0039.md) | Rust syntax habit in Pado |
 | [E0040](E0040.md) | Value used by a call and by a closure it can run |
 | [E0041](E0041.md) | View used after the value it borrows from changed |
 | [E0042](E0042.md) | `BlockingIo.new()` outside `main` and tests |

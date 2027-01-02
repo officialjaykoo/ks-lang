@@ -5,32 +5,32 @@ use std::path::PathBuf;
 use std::process::Command;
 
 fn compile_binary(tag: &str, src: &str, extra_args: &[&str]) -> PathBuf {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("ks_rev_cs_{tag}"));
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("pado_rev_cs_{tag}"));
     std::fs::create_dir_all(&dir).unwrap();
-    let ks_file = dir.join(format!("{tag}.ks"));
+    let pado_file = dir.join(format!("{tag}.pa"));
     let exe_file = dir.join(if cfg!(windows) {
         format!("{tag}.exe")
     } else {
         tag.to_string()
     });
     let _ = std::fs::remove_file(&exe_file);
-    std::fs::write(&ks_file, src).unwrap();
+    std::fs::write(&pado_file, src).unwrap();
 
     let mut args = vec![
         "build",
-        ks_file.to_str().unwrap(),
+        pado_file.to_str().unwrap(),
         "-o",
         exe_file.to_str().unwrap(),
     ];
     args.extend_from_slice(extra_args);
 
-    let out = Command::new(env!("CARGO_BIN_EXE_ksc"))
+    let out = Command::new(env!("CARGO_BIN_EXE_pado"))
         .args(&args)
         .output()
-        .expect("run ksc build");
+        .expect("run pado build");
     assert!(
         out.status.success(),
-        "ksc build failed for {tag}:\nstderr:\n{}",
+        "pado build failed for {tag}:\nstderr:\n{}",
         String::from_utf8_lossy(&out.stderr)
     );
     exe_file
@@ -410,9 +410,9 @@ SMALL
 #[test]
 fn trusted_key_is_for_integers_only() {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
-    let file = dir.join("trusted_string.ks");
+    let file = dir.join("trusted_string.pa");
     std::fs::write(&file, "fn main() {\n    let m = Map[TrustedKey[String], u32].new()\n    assert(m.is_empty())\n}\n").unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_ksc")).arg("check").arg(&file).output().expect("run ksc check");
+    let out = Command::new(env!("CARGO_BIN_EXE_pado")).arg("check").arg(&file).output().expect("run pado check");
     let err = String::from_utf8_lossy(&out.stderr).into_owned() + &String::from_utf8_lossy(&out.stdout);
     assert!(!out.status.success() && err.contains("E0015") && err.contains("`Hash`"), "{err}");
 }

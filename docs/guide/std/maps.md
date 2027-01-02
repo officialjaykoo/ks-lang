@@ -145,7 +145,7 @@ Table[I, T]  // a list whose index is an id, `t[checked id]`. `I` is a type with
     is Clone, Debug, Encode, Decode
 ```
 
-```ks
+```pado
 use std.collections.PriorityQueue
 use std.collections.SortedMap
 

@@ -16,7 +16,7 @@ Both are `None` for a number that does not fit, and `usize` for one with a `-`. 
 
 For more than about 1 MB of input, read it in blocks, as in the second program: here 10 million numbers with 9 digits take 82 ms, and 100 ms with `read_all_bytes`.
 
-```ks
+```pado
 type Stats { count: usize, sum: i64 }
 
 // Any number of numbers, with any white space between them.
@@ -56,7 +56,7 @@ fn main() {
 
 In blocks, without all of the input in memory:
 
-```ks
+```pado
 // The numbers of stdin, one after the other. A block ends behind a whole line, so no number is cut in two.
 type Numbers { block: Bytes, at: usize }
 

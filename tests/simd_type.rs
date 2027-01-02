@@ -1,15 +1,15 @@
 use std::process::Command;
 
 fn run_ksc(args: &[&str]) -> std::process::Output {
-    let ksc = env!("CARGO_BIN_EXE_ksc");
-    Command::new(ksc).args(args).output().expect("run ksc")
+    let pado = env!("CARGO_BIN_EXE_pado");
+    Command::new(pado).args(args).output().expect("run pado")
 }
 
 fn with_temp_ks(name: &str, src: &str, f: impl FnOnce(&std::path::Path, &std::path::Path)) {
-    let dir = std::env::temp_dir().join(format!("ks_s4_simd_{name}_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_s4_simd_{name}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let src_path = dir.join("main.ks");
+    let src_path = dir.join("main.pa");
     let exe_path = dir.join(if cfg!(windows) { "main.exe" } else { "main" });
     std::fs::write(&src_path, src).unwrap();
     f(&src_path, &exe_path);

@@ -35,7 +35,7 @@ What a variant of an `enum` is, with JSON as the example:
 
 A type whose form outside is another one gets its `impl` by hand:
 
-```ks
+```pado
 use std.data.Decode
 use std.data.decode
 use std.data.Encode
@@ -64,6 +64,6 @@ type Lamp { bit: Bit, watts: Option[u16] }
 fn main() {}
 ```
 
-**A new format** implements `Sink` for a type that writes, and `Source` for one that reads. `value.encode(&sink)` and `decode[User, MySource](&source)` then do the rest. `encode` returns nothing: a `Sink` remembers what it cannot write, and the function of the package that ends it returns the error. `ksc doc Sink` and `ksc doc Source` list the methods.
+**A new format** implements `Sink` for a type that writes, and `Source` for one that reads. `value.encode(&sink)` and `decode[User, MySource](&source)` then do the rest. `encode` returns nothing: a `Sink` remembers what it cannot write, and the function of the package that ends it returns the error. `pado doc Sink` and `pado doc Source` list the methods.
 
 <!-- also: @derive(Encode), @derive(Decode), Encode, Decode, @name, serialize, deserialize, rename -->

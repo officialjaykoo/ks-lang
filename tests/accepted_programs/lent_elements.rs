@@ -1020,7 +1020,7 @@ fn main() {
 fn string_keys_are_found_by_str() {
     check_cases(
         r##"
-=== ks_ok | 0,ok
+=== pado_ok | 0,ok
 fn main() {
     let io = BlockingIo.new()
     var m = Map[String, i64].new()
@@ -1059,25 +1059,25 @@ fn main() {
     assert(u.get("k").unwrap() == 1u8 && m.get("key 77").unwrap() == 1)
     match b.get("k") { Some(v) => io.println(v.as_str()), None => {} }
 }
-=== ks_remove_view | E0010
+=== pado_remove_view | E0010
 fn main() {
     var m = Map[String, i64].new()
     let _ = m.insert("a".to_string(), 1)
     for k in m.keys() { let _ = m.remove(k.as_str()) }
 }
-=== ks_held | E0041
+=== pado_held | E0041
 fn main() {
     var m = Map[String, String].new()
     let v = m.get("a")
     let _ = m.remove("a")
     assert(v.is_none())
 }
-=== ks_other_key | E0006
+=== pado_other_key | E0006
 fn main() {
     var m = Map[i64, i64].new()
     let v = m.get("a")
 }
-=== ks_private | E0021
+=== pado_private | E0021
 fn main() {
     var m = Map[i64, i64].new()
     let v = m.get_str("a")

@@ -4,7 +4,7 @@ The return type `Never`.
 
 The compiler checks that the end of such a function cannot be reached. A call to it, like `assert(false)`, fits where any type is expected.
 
-```ks
+```pado
 fn fail(io: Io, code: i64) -> Never {
     io.println(f"error {code}".to_string().as_str())
     assert(false)

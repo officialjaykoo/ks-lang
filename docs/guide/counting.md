@@ -12,7 +12,7 @@ The fastest key: an index, then a view, then a map of your own numbers.
 
 **Never use `TrustedKey` for numbers from outside**, such as a file or the network. It has no secret seed, so somebody can send keys that all fall into the same place, and the program hangs.
 
-```ks
+```pado
 // The keys are views of `text`: no word is copied.
 fn count_words(text: Str) -> Map[Str, i64] {
     var counts = Map[Str, i64].new()

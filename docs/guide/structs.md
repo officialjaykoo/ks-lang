@@ -4,7 +4,7 @@
 
 A value is made like a call, with the names of the fields.
 
-```ks
+```pado
 type Point {
     x: f64,
     y: f64,

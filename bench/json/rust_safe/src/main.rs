@@ -88,7 +88,7 @@ impl<'de, 'a> Visitor<'de> for CountVisitor<'a> {
 fn generate_json(records: usize) {
     let stdout = std::io::stdout();
     let mut out = std::io::BufWriter::with_capacity(1 << 20, stdout.lock());
-    out.write_all(b"{\"dataset\":\"ks-bench-v1\",\"records\":[").unwrap();
+    out.write_all(b"{\"dataset\":\"pado-bench-v1\",\"records\":[").unwrap();
     for i in 0..records {
         if i > 0 {
             out.write_all(b",").unwrap();

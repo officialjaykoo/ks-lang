@@ -76,11 +76,11 @@ fn test_sizes() {
     }
 }
 "#;
-    let dir = std::env::temp_dir().join(format!("ks_buffer_alignment_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_buffer_alignment_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("main.ks");
+    let path = dir.join("main.pa");
     std::fs::write(&path, src).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_ksc")).arg("test").arg(&path).output().expect("run ksc test");
+    let out = Command::new(env!("CARGO_BIN_EXE_pado")).arg("test").arg(&path).output().expect("run pado test");
     let _ = std::fs::remove_dir_all(&dir);
     assert!(
         out.status.success(),
@@ -160,12 +160,12 @@ fn main() {
     assert(alloc_count() > 100usize && alloc_count() == dealloc_count())
 }
 "#;
-    let dir = std::env::temp_dir().join("ks_zeroed_buffers");
+    let dir = std::env::temp_dir().join("pado_zeroed_buffers");
     std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("zeroed.ks");
+    let path = dir.join("zeroed.pa");
     std::fs::write(&path, src).unwrap();
     let run = |extra: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_ksc")).arg("run").arg(&path).args(extra).output().unwrap()
+        Command::new(env!("CARGO_BIN_EXE_pado")).arg("run").arg(&path).args(extra).output().unwrap()
     };
     let out = run(&["--count-allocs"]);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));

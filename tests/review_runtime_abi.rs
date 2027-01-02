@@ -1,21 +1,21 @@
 use std::process::Command;
 
 fn run_ksc_test(name: &str, src: &str) {
-    let ksc = env!("CARGO_BIN_EXE_ksc");
-    let dir = std::env::temp_dir().join(format!("ks_rev_rt_abi_{name}_{}", std::process::id()));
+    let pado = env!("CARGO_BIN_EXE_pado");
+    let dir = std::env::temp_dir().join(format!("pado_rev_rt_abi_{name}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let src_path = dir.join("main.ks");
+    let src_path = dir.join("main.pa");
     std::fs::write(&src_path, src).unwrap();
 
-    let out = Command::new(ksc)
+    let out = Command::new(pado)
         .args(["test", src_path.to_str().unwrap()])
         .output()
-        .expect("run ksc test");
+        .expect("run pado test");
     let _ = std::fs::remove_dir_all(&dir);
     assert!(
         out.status.success(),
-        "{name}: ksc test failed\nstdout:\n{}\nstderr:\n{}",
+        "{name}: pado test failed\nstdout:\n{}\nstderr:\n{}",
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr),
     );

@@ -7,7 +7,7 @@
 - `defer { ... }` runs whenever its block is left: at the end, by `return`, `?`, `break` or `continue`. The last one runs first.
 - `errdefer { ... }` runs only if the function returns an `Err`.
 
-```ks
+```pado
 type Guard {
     id: i64,
 }

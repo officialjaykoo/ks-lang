@@ -1,17 +1,17 @@
 use std::process::Command;
 
 fn run_ks_count_allocs(name: &str, src: &str) -> String {
-    let ksc = env!("CARGO_BIN_EXE_ksc");
-    let dir = std::env::temp_dir().join(format!("ks_s4_pm_{name}_{}", std::process::id()));
+    let pado = env!("CARGO_BIN_EXE_pado");
+    let dir = std::env::temp_dir().join(format!("pado_s4_pm_{name}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let src_path = dir.join("main.ks");
+    let src_path = dir.join("main.pa");
     std::fs::write(&src_path, src).unwrap();
 
-    let out = Command::new(ksc)
+    let out = Command::new(pado)
         .args(["run", "--count-allocs", src_path.to_str().unwrap()])
         .output()
-        .expect("run ksc run --count-allocs");
+        .expect("run pado run --count-allocs");
     let _ = std::fs::remove_dir_all(&dir);
     assert!(
         out.status.success(),
@@ -23,17 +23,17 @@ fn run_ks_count_allocs(name: &str, src: &str) -> String {
 }
 
 fn expect_compile_err(name: &str, src: &str, expected_code: &str, expected_substr: &str) {
-    let ksc = env!("CARGO_BIN_EXE_ksc");
-    let dir = std::env::temp_dir().join(format!("ks_s4_pm_err_{name}_{}", std::process::id()));
+    let pado = env!("CARGO_BIN_EXE_pado");
+    let dir = std::env::temp_dir().join(format!("pado_s4_pm_err_{name}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let src_path = dir.join("main.ks");
+    let src_path = dir.join("main.pa");
     std::fs::write(&src_path, src).unwrap();
 
-    let out = Command::new(ksc)
+    let out = Command::new(pado)
         .args(["check", src_path.to_str().unwrap()])
         .output()
-        .expect("run ksc check");
+        .expect("run pado check");
     let _ = std::fs::remove_dir_all(&dir);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(

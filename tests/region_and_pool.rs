@@ -1,17 +1,17 @@
 use std::process::Command;
 
 fn run_ks(name: &str, src: &str) -> String {
-    let ksc = env!("CARGO_BIN_EXE_ksc");
-    let dir = std::env::temp_dir().join(format!("ks_s2_reg_{name}_{}", std::process::id()));
+    let pado = env!("CARGO_BIN_EXE_pado");
+    let dir = std::env::temp_dir().join(format!("pado_s2_reg_{name}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let src_path = dir.join("main.ks");
+    let src_path = dir.join("main.pa");
     std::fs::write(&src_path, src).unwrap();
 
-    let out = Command::new(ksc)
+    let out = Command::new(pado)
         .args(["run", "--count-allocs", src_path.to_str().unwrap()])
         .output()
-        .expect("run ksc run");
+        .expect("run pado run");
     let _ = std::fs::remove_dir_all(&dir);
     assert!(
         out.status.success(),
@@ -23,15 +23,15 @@ fn run_ks(name: &str, src: &str) -> String {
 }
 
 fn expect_err(name: &str, src: &str, expected_code: &str) {
-    let ksc = env!("CARGO_BIN_EXE_ksc");
-    let dir = std::env::temp_dir().join(format!("ks_s2_reg_err_{name}_{}", std::process::id()));
+    let pado = env!("CARGO_BIN_EXE_pado");
+    let dir = std::env::temp_dir().join(format!("pado_s2_reg_err_{name}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let src_path = dir.join("main.ks");
+    let src_path = dir.join("main.pa");
     let exe_path = dir.join(if cfg!(windows) { "main.exe" } else { "main" });
     std::fs::write(&src_path, src).unwrap();
 
-    let out = Command::new(ksc)
+    let out = Command::new(pado)
         .args([
             "build",
             src_path.to_str().unwrap(),
@@ -39,7 +39,7 @@ fn expect_err(name: &str, src: &str, expected_code: &str) {
             exe_path.to_str().unwrap(),
         ])
         .output()
-        .expect("run ksc build");
+        .expect("run pado build");
     let _ = std::fs::remove_dir_all(&dir);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
@@ -53,15 +53,15 @@ fn expect_err(name: &str, src: &str, expected_code: &str) {
 }
 
 fn emit_ir(name: &str, src: &str) -> String {
-    let ksc = env!("CARGO_BIN_EXE_ksc");
-    let dir = std::env::temp_dir().join(format!("ks_s2_reg_ir_{name}_{}", std::process::id()));
+    let pado = env!("CARGO_BIN_EXE_pado");
+    let dir = std::env::temp_dir().join(format!("pado_s2_reg_ir_{name}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let src_path = dir.join("main.ks");
+    let src_path = dir.join("main.pa");
     std::fs::write(&src_path, src).unwrap();
 
     let exe_path = dir.join(if cfg!(windows) { "main.exe" } else { "main" });
-    let out = Command::new(ksc)
+    let out = Command::new(pado)
         .args([
             "build",
             "--emit-llvm",
@@ -70,7 +70,7 @@ fn emit_ir(name: &str, src: &str) -> String {
             exe_path.to_str().unwrap(),
         ])
         .output()
-        .expect("run ksc build --emit-llvm");
+        .expect("run pado build --emit-llvm");
     let ir_path = exe_path.with_extension("ll");
     let ir = if ir_path.exists() {
         std::fs::read_to_string(&ir_path).unwrap()
@@ -534,7 +534,7 @@ fn main() {
 
     // 4. Normal release build (without `--count-allocs`) MUST NOT emit atomic counters or `atomicrmw`.
     assert!(
-        !ir.contains("__ks_alloc_calls") && !ir.contains("__ks_dealloc_calls"),
+        !ir.contains("__pado_alloc_calls") && !ir.contains("__pado_dealloc_calls"),
         "normal release IR should not emit alloc counter globals"
     );
     assert!(

@@ -9,27 +9,27 @@ mod support;
 fn compile_binary(tag: &str, src: &str) -> PathBuf {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(tag);
     std::fs::create_dir_all(&dir).unwrap();
-    let ks_file = dir.join(format!("{tag}.ks"));
+    let pado_file = dir.join(format!("{tag}.pa"));
     let exe_file = dir.join(if cfg!(windows) {
         format!("{tag}.exe")
     } else {
         tag.to_string()
     });
     let _ = std::fs::remove_file(&exe_file);
-    std::fs::write(&ks_file, src).unwrap();
+    std::fs::write(&pado_file, src).unwrap();
 
-    let out = Command::new(env!("CARGO_BIN_EXE_ksc"))
+    let out = Command::new(env!("CARGO_BIN_EXE_pado"))
         .args([
             "build",
-            ks_file.to_str().unwrap(),
+            pado_file.to_str().unwrap(),
             "-o",
             exe_file.to_str().unwrap(),
         ])
         .output()
-        .expect("run ksc build");
+        .expect("run pado build");
     assert!(
         out.status.success(),
-        "ksc build failed for {tag}:\nstderr:\n{}",
+        "pado build failed for {tag}:\nstderr:\n{}",
         String::from_utf8_lossy(&out.stderr)
     );
     exe_file
@@ -365,7 +365,7 @@ fn main() {
     );
     let stderr = String::from_utf8_lossy(&trap_out.stderr).replace("\r\n", "\n");
     let (printed, stop) = stderr.trim().rsplit_once('\n').expect("lines");
-    assert!(stop.ends_with(".ks:6:9: stopped: index 5 is out of bounds: the length is 5"), "{stderr}");
+    assert!(stop.ends_with(".pa:6:9: stopped: index 5 is out of bounds: the length is 5"), "{stderr}");
     assert_eq!(
         printed,
         "0\n1\n2\n3",
@@ -692,10 +692,10 @@ fn looped(inout s: String) -> usize { var n = 0usize
     n }
 "#;
     for (i, case) in cases.split("---").enumerate() {
-        let path = dir.join(format!("text_{i}.ks"));
+        let path = dir.join(format!("text_{i}.pa"));
         let src = format!("type Part {{ name: String, view: Str, from: usize }}\n@cold\nfn fill(inout s: String) {{ s.truncate(1) }}\n{case}\nfn main() {{ }}\n");
         std::fs::write(&path, src).unwrap();
-        let out = Command::new(env!("CARGO_BIN_EXE_ksc")).arg("check").arg(&path).output().unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_pado")).arg("check").arg(&path).output().unwrap();
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(!out.status.success() && stderr.contains("E0046") && stderr.matches("Error").count() == 1, "{case}: {stderr}");
     }
@@ -889,9 +889,9 @@ fn main() {}
 "#,
         ),
     ] {
-        let path = dir.join(format!("{case}.ks"));
+        let path = dir.join(format!("{case}.pa"));
         std::fs::write(&path, src).unwrap();
-        let out = Command::new(env!("CARGO_BIN_EXE_ksc")).arg("check").arg(&path).output().unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_pado")).arg("check").arg(&path).output().unwrap();
         let stderr = String::from_utf8_lossy(&out.stderr);
         let code = if case == "push" { "E0041" } else { "E0046" };
         assert!(!out.status.success() && stderr.contains(code), "{case}: {stderr}");

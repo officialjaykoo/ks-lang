@@ -4,7 +4,7 @@
 
 `-> let T` is read only; the caller can change `-> inout T`. Nothing is copied, and no closure is needed.
 
-```ks
+```pado
 type Body { x: f64, hits: i64 }
 type Scene { bodies: List[Body] }
 

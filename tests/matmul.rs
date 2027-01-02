@@ -72,20 +72,20 @@ fn test_work_is_used_again() {
     assert(alloc_count() == before)
 }
 "#;
-    let dir = std::env::temp_dir().join(format!("ks_matmul_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_matmul_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let run = |name: &str, src: &str, args: &[&str]| {
         let path = dir.join(name);
         std::fs::write(&path, src).unwrap();
-        Command::new(env!("CARGO_BIN_EXE_ksc")).args(args).arg(&path).output().expect("run ksc")
+        Command::new(env!("CARGO_BIN_EXE_pado")).args(args).arg(&path).output().expect("run pado")
     };
     for target in ["--target-cpu=native", "--target-cpu=x86-64"] {
-        let out = run("sizes.ks", src, &["test", target]);
+        let out = run("sizes.pa", src, &["test", target]);
         assert!(out.status.success(), "{target}: {}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     }
     // A slice that is too short stops the program.
     let short = "use std.matmul.matmul_add\nfn main() {\n    let a = [1.0, 2.0, 3.0]\n    var c = List[f64].filled(4, 0.0)\n    var w = List[f64].new()\n    matmul_add(2, 2, 2, a[..], 2, a[..], 2, c.as_slice_mut(), 2, &w)\n}\n";
-    let out = run("short.ks", short, &["run"]);
+    let out = run("short.pa", short, &["run"]);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success() && !stderr.contains("[E"), "too short, but it ran, or it did not compile: {stderr}");
     let _ = std::fs::remove_dir_all(&dir);

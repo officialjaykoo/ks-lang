@@ -36,7 +36,7 @@ SoaIter[T]  // from `iter()` of a `@soa` list
     is Iter
 ```
 
-```ks
+```pado
 @test
 fn test_iterators() {
     let a = List[i64].filled(3, 2)

@@ -13,7 +13,7 @@ Data in lists that points to other data by number is fast, but one `usize` is as
 
 All methods: [`Table`](std/maps.md). For data that is also removed, take a pool: [pools](pools.md).
 
-```ks
+```pado
 use std.collections.Table
 
 @derive(Copy, Eq, Id)

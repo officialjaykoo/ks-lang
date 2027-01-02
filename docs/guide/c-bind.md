@@ -1,10 +1,10 @@
-# Building C sources and `ksc bind`
+# Building C sources and `pado bind`
 
-Build C files with `[c]` in `ks.toml` and generate bindings with `ksc bind`.
+Build C files with `[c]` in `pado.toml` and generate bindings with `pado bind`.
 
-## C sources in `ks.toml`
+## C sources in `pado.toml`
 
-Add a `[c]` table to `ks.toml` (in the root package or any dependency). All paths must stay inside the package folder, and `flags` accepts only harmless dialect and warning flags:
+Add a `[c]` table to `pado.toml` (in the root package or any dependency). All paths must stay inside the package folder, and `flags` accepts only harmless dialect and warning flags:
 
 ```toml
 [package]
@@ -17,17 +17,17 @@ defines = ["SCALE=3"]
 flags = ["-std=c11", "-Wall"]
 ```
 
-`ksc` compiles C sources with its embedded Clang to LLVM IR for the same target, CPU, and optimization level as KS, caches results by content hash (including all included headers), and merges small C IR into the KS module so small C functions inline into KS callers. Every `extern "C" fn` declared in KS is checked against C definitions in the package (argument count, kind, width, sign, and `@c` struct layout); any mismatch is a compile error showing both sides.
+`pado` compiles C sources with its embedded Clang to LLVM IR for the same target, CPU, and optimization level as Pado, caches results by content hash (including all included headers), and merges small C IR into the Pado module so small C functions inline into Pado callers. Every `extern "C" fn` declared in Pado is checked against C definitions in the package (argument count, kind, width, sign, and `@c` struct layout); any mismatch is a compile error showing both sides.
 
-## Generating bindings with `ksc bind`
+## Generating bindings with `pado bind`
 
 ```text
-ksc bind c/mylib.h -o src/mylib.ks -I c -D MYLIB_API=1
+pado bind c/mylib.h -o src/mylib.pa -I c -D MYLIB_API=1
 ```
 
-`ksc bind` translates declarations from the header and its local/`-I` headers (never system headers): functions, `@c` structs and `@c @union`s (with sizes and field offsets verified by the compiler), opaque types, enums, evaluated macro constants (integers, floats, strings, and pointer-cast constants), and doc comments. Pointer return types become `Option[*T]` unless annotated nonnull; parameters stay `*T`. Items that cannot be translated (function-like macros, bit fields, `va_list`, `static inline` functions) are listed in a comment and on stderr.
+`pado bind` translates declarations from the header and its local/`-I` headers (never system headers): functions, `@c` structs and `@c @union`s (with sizes and field offsets verified by the compiler), opaque types, enums, evaluated macro constants (integers, floats, strings, and pointer-cast constants), and doc comments. Pointer return types become `Option[*T]` unless annotated nonnull; parameters stay `*T`. Items that cannot be translated (function-like macros, bit fields, `va_list`, `static inline` functions) are listed in a comment and on stderr.
 
-```ks
+```pado
 use std.ffi.CLong
 use std.ffi.CULong
 

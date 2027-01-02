@@ -113,12 +113,12 @@ fn main() {
 
 #[test]
 fn private_names_stay_free_and_into_iter_works() {
-    let dir = std::env::temp_dir().join(format!("ks_std_privacy_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_std_privacy_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let src = dir.join("p.ks");
+    let src = dir.join("p.pa");
     let exe = dir.join("p.exe");
     std::fs::write(&src, PROGRAM).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_ksc"))
+    let out = Command::new(env!("CARGO_BIN_EXE_pado"))
         .args(["build".as_ref(), src.as_os_str(), "-o".as_ref(), exe.as_os_str()])
         .output()
         .unwrap();

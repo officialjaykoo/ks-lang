@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 fn test_dir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("ks_s4_{name}_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_s4_{name}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
@@ -218,7 +218,7 @@ fn parse_json(s: &str) -> Result<JsonVal, String> {
 #[test]
 fn e0009_human_json_and_apply_fix_roundtrip() {
     let dir = test_dir("diag_json_e0009");
-    let ks_file = dir.join("missing_move.ks");
+    let pado_file = dir.join("missing_move.pa");
     let exe = dir.join(if cfg!(windows) {
         "missing_move.exe"
     } else {
@@ -236,20 +236,20 @@ fn main() {
     assert(buckets[0usize][checked 1usize] == 20)
 }
 ";
-    std::fs::write(&ks_file, broken_src).unwrap();
+    std::fs::write(&pado_file, broken_src).unwrap();
 
-    let ksc = env!("CARGO_BIN_EXE_ksc");
+    let pado = env!("CARGO_BIN_EXE_pado");
 
     // (a) Default human output preserves E0009 and its existing help text.
-    let out_human = Command::new(ksc)
+    let out_human = Command::new(pado)
         .args([
             "build",
-            ks_file.to_str().unwrap(),
+            pado_file.to_str().unwrap(),
             "-o",
             exe.to_str().unwrap(),
         ])
         .output()
-        .expect("run ksc build (human)");
+        .expect("run pado build (human)");
     assert!(!out_human.status.success(), "expected E0009 compile failure");
     let human_stderr = String::from_utf8_lossy(&out_human.stderr);
     assert!(
@@ -259,16 +259,16 @@ fn main() {
     );
 
     // (b) --error-format=json emits one valid JSON object per line with code, span, and fix.
-    let out_json = Command::new(ksc)
+    let out_json = Command::new(pado)
         .args([
             "build",
             "--error-format=json",
-            ks_file.to_str().unwrap(),
+            pado_file.to_str().unwrap(),
             "-o",
             exe.to_str().unwrap(),
         ])
         .output()
-        .expect("run ksc build --error-format=json");
+        .expect("run pado build --error-format=json");
     assert!(!out_json.status.success(), "expected E0009 compile failure");
     assert!(
         String::from_utf8_lossy(&out_json.stdout).trim().is_empty(),
@@ -291,7 +291,7 @@ fn main() {
     assert!(
         diag.get("file")
             .and_then(JsonVal::as_str)
-            .is_some_and(|f| f.ends_with("missing_move.ks")),
+            .is_some_and(|f| f.ends_with("missing_move.pa")),
         "expected file path in JSON diagnostic:\n{}",
         lines[0]
     );
@@ -333,17 +333,17 @@ fn main() {
         fixed_src.contains("buckets.push(move b0)"),
         "expected fixed source to contain `buckets.push(move b0)`, got:\n{fixed_src}"
     );
-    std::fs::write(&ks_file, &fixed_src).unwrap();
+    std::fs::write(&pado_file, &fixed_src).unwrap();
 
-    let out_fixed = Command::new(ksc)
+    let out_fixed = Command::new(pado)
         .args([
             "build",
-            ks_file.to_str().unwrap(),
+            pado_file.to_str().unwrap(),
             "-o",
             exe.to_str().unwrap(),
         ])
         .output()
-        .expect("run ksc build on fixed source");
+        .expect("run pado build on fixed source");
     assert!(
         out_fixed.status.success(),
         "expected fixed source to compile cleanly:\nstderr: {}",
@@ -361,10 +361,10 @@ fn main() {
 }
 
 #[test]
-fn ksc_check_valid_and_matches_build_json_for_e0009() {
-    let dir = test_dir("ksc_check_json");
-    let valid_file = dir.join("valid.ks");
-    let bad_file = dir.join("bad_move.ks");
+fn pado_check_valid_and_matches_build_json_for_e0009() {
+    let dir = test_dir("pado_check_json");
+    let valid_file = dir.join("valid.pa");
+    let bad_file = dir.join("bad_move.pa");
     let exe = dir.join(if cfg!(windows) { "bad.exe" } else { "bad" });
 
     let valid_src = "\
@@ -386,33 +386,33 @@ fn main() {
     std::fs::write(&valid_file, valid_src).unwrap();
     std::fs::write(&bad_file, bad_src).unwrap();
 
-    let ksc = env!("CARGO_BIN_EXE_ksc");
+    let pado = env!("CARGO_BIN_EXE_pado");
 
     // 1. Valid file exits 0 with empty stdout and stderr.
-    let ok = Command::new(ksc)
+    let ok = Command::new(pado)
         .args(["check", "--error-format=json", valid_file.to_str().unwrap()])
         .output()
-        .expect("run ksc check on valid file");
+        .expect("run pado check on valid file");
     assert!(
         ok.status.success(),
-        "expected ksc check to succeed:\nstderr: {}",
+        "expected pado check to succeed:\nstderr: {}",
         String::from_utf8_lossy(&ok.stderr)
     );
     assert!(
         ok.stdout.is_empty() && ok.stderr.is_empty(),
-        "expected no output for valid ksc check, got stdout=`{}` stderr=`{}`",
+        "expected no output for valid pado check, got stdout=`{}` stderr=`{}`",
         String::from_utf8_lossy(&ok.stdout),
         String::from_utf8_lossy(&ok.stderr)
     );
 
-    // 2. E0009 file emits the exact same JSON diagnostic as `ksc build --error-format=json`.
-    let check_bad = Command::new(ksc)
+    // 2. E0009 file emits the exact same JSON diagnostic as `pado build --error-format=json`.
+    let check_bad = Command::new(pado)
         .args(["check", "--error-format=json", bad_file.to_str().unwrap()])
         .output()
-        .expect("run ksc check on bad file");
-    assert!(!check_bad.status.success(), "expected ksc check to fail");
+        .expect("run pado check on bad file");
+    assert!(!check_bad.status.success(), "expected pado check to fail");
 
-    let build_bad = Command::new(ksc)
+    let build_bad = Command::new(pado)
         .args([
             "build",
             "--error-format=json",
@@ -421,13 +421,13 @@ fn main() {
             exe.to_str().unwrap(),
         ])
         .output()
-        .expect("run ksc build on bad file");
-    assert!(!build_bad.status.success(), "expected ksc build to fail");
+        .expect("run pado build on bad file");
+    assert!(!build_bad.status.success(), "expected pado build to fail");
 
     assert_eq!(
         String::from_utf8_lossy(&check_bad.stderr),
         String::from_utf8_lossy(&build_bad.stderr),
-        "ksc check and ksc build JSON diagnostics should match"
+        "pado check and pado build JSON diagnostics should match"
     );
 
     let _ = std::fs::remove_dir_all(&dir);

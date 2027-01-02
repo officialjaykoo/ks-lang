@@ -79,10 +79,10 @@ fn assert_exactly_one_copy(ir: &str, fn_name: &str) {
 /// inside its hot loop, and every required-copy pattern allocates exactly once.
 #[test]
 fn stage3_hidden_copy_audit_ir_regression() {
-    let dir = std::env::temp_dir().join(format!("ks_s3_hidden_copy_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_s3_hidden_copy_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let ks_file = dir.join("hidden_copy_audit.ks");
+    let pado_file = dir.join("hidden_copy_audit.pa");
     let exe_file = dir.join(if cfg!(windows) {
         "hidden_copy_audit.exe"
     } else {
@@ -90,7 +90,7 @@ fn stage3_hidden_copy_audit_ir_regression() {
     });
 
     std::fs::write(
-        &ks_file,
+        &pado_file,
         r#"
 @derive(Clone)
 type Point {
@@ -636,17 +636,17 @@ fn main() {
     )
     .unwrap();
 
-    let ksc = env!("CARGO_BIN_EXE_ksc");
-    let build_out = Command::new(ksc)
+    let pado = env!("CARGO_BIN_EXE_pado");
+    let build_out = Command::new(pado)
         .args([
             "build",
             "--emit-llvm",
-            ks_file.to_str().unwrap(),
+            pado_file.to_str().unwrap(),
             "-o",
             exe_file.to_str().unwrap(),
         ])
         .output()
-        .expect("run ksc build --emit-llvm");
+        .expect("run pado build --emit-llvm");
     assert!(
         build_out.status.success(),
         "hidden-copy audit build failed:\nstderr: {}",
@@ -710,10 +710,10 @@ fn main() {
 
 #[test]
 fn stage3_borrowed_iteration_match_and_field_exclusivity_safety() {
-    let dir = std::env::temp_dir().join(format!("ks_s3_borrow_safety_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_s3_borrow_safety_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let ksc = env!("CARGO_BIN_EXE_ksc");
+    let pado = env!("CARGO_BIN_EXE_pado");
 
     let cases: &[(&str, &str, &str)] = &[
         (
@@ -901,18 +901,18 @@ fn main() {
     ];
 
     for (name, src, expected_err) in cases {
-        let ks_file = dir.join(format!("{name}.ks"));
+        let pado_file = dir.join(format!("{name}.pa"));
         let exe_file = dir.join(format!("{name}.exe"));
-        std::fs::write(&ks_file, src).unwrap();
-        let out = Command::new(ksc)
+        std::fs::write(&pado_file, src).unwrap();
+        let out = Command::new(pado)
             .args([
                 "build",
-                ks_file.to_str().unwrap(),
+                pado_file.to_str().unwrap(),
                 "-o",
                 exe_file.to_str().unwrap(),
             ])
             .output()
-            .expect("run ksc build");
+            .expect("run pado build");
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(
             !out.status.success(),

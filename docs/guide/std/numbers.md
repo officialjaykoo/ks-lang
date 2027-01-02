@@ -10,12 +10,12 @@ f64
     from_decimal(mantissa: u64, exponent: i64) -> Self  // the nearest `f64` to `mantissa * 10^exponent` (round half to even); `0.0` or infinite outside the range
     try_parse(s: Slice[u8]) -> Option[Self]  // all of `s` is one number, with spaces around it or not: `-12`, `.5`, `1.25e-3`, `inf`, `nan`; the nearest `f64`, infinite if it is too large
 i8, i16, i32, i64, isize, u8, u16, u32, u64, usize
-    wrapping_add(self, rhs: Self) -> Self  // wraps, also where overflow is checked (`ksc test`)
+    wrapping_add(self, rhs: Self) -> Self  // wraps, also where overflow is checked (`pado test`)
     wrapping_sub(self, rhs: Self) -> Self  // the same for `-`
     wrapping_mul(self, rhs: Self) -> Self  // the same for `*`
     min(self, other: Self) -> Self  // the smaller one; the compiler knows that it is at most both, so `xs[..a.min(xs.len())]` needs no `checked`
     max(self, other: Self) -> Self  // the larger one; it is at least both
-    pow(self, exp: u32) -> Self  // `self` times itself, `exp` times in all; it wraps, also in `ksc test`
+    pow(self, exp: u32) -> Self  // `self` times itself, `exp` times in all; it wraps, also in `pado test`
     try_add(self, rhs: Self) -> Option[Self]  // `None` where `+` would wrap
     try_sub(self, rhs: Self) -> Option[Self]  // the same for `-`; for `usize`, `None` below 0
     try_mul(self, rhs: Self) -> Option[Self]  // the same for `*`
@@ -96,11 +96,11 @@ functions
     matmul_add(m: usize, k: usize, n: usize, a: Slice[f64], a_stride: usize, b: Slice[f64], b_stride: usize, c: SliceMut[f64], c_stride: usize, inout work: List[f64])  // [G] adds A * B to C, for A of `m` rows and `k` columns, B `k` x `n`, C `m` x `n`; `c[i * c_stride + j]` is row `i`, column `j`; stops the program if a slice is too short; one thread, a fused multiply-add where the CPU has it, so the last digits may differ from a plain loop. `work` is room to work in, at most 8.6 MB: start with an empty list and pass the same one again, then nothing allocates
     swap[T](inout a: T, inout b: T)  // swaps two variables
     hash_unseeded_u64(x: u64) -> u64  // the same hash in every run
-    alloc_count() -> usize  // allocations so far, in `ksc test` or with `--count-allocs`; else 0
+    alloc_count() -> usize  // allocations so far, in `pado test` or with `--count-allocs`; else 0
     dealloc_count() -> usize  // the same for frees
 ```
 
-```ks
+```pado
 
 use std.matmul.matmul_add
 @test
@@ -169,7 +169,7 @@ fn test_comptime() {
 }
 ```
 
-```ks
+```pado
 use std.random.Random
 
 @test

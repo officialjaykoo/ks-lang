@@ -62,7 +62,7 @@ char *text(const std::string &S) { return LLVMCreateMessage(S.c_str()); }
 
 // Runs `Passes`, with a profile if there is a `Path`: the file that the program will write its counters
 // to if `Train`, and else a merged profile. Returns an error, for `LLVMDisposeMessage`, or null.
-extern "C" char *ks_run_passes(LLVMModuleRef M, const char *Passes, LLVMTargetMachineRef TM,
+extern "C" char *pado_run_passes(LLVMModuleRef M, const char *Passes, LLVMTargetMachineRef TM,
                                const char *Path, bool Train, unsigned *Stale) {
   Module &Mod = *unwrap(M);
   PipelineTuningOptions PTO;
@@ -110,7 +110,7 @@ extern "C" char *ks_run_passes(LLVMModuleRef M, const char *Passes, LLVMTargetMa
 
 // Merges raw profiles into the file `Out`. `Bad` gets a message about files that cannot be read, or
 // null: they are left out. Returns an error, or null.
-extern "C" char *ks_merge_profiles(const char *const *Files, size_t Count, const char *Out, char **Bad) {
+extern "C" char *pado_merge_profiles(const char *const *Files, size_t Count, const char *Out, char **Bad) {
   InstrProfWriter Writer;
   std::string Problems;
   auto Problem = [&](const char *File, Error E) {

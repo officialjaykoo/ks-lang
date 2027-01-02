@@ -8,7 +8,7 @@ The operator is `+`, `*`, `min`, `max` or a `fn(T, T) -> T`, and `T` is `Copy`: 
 
 The steps are grouped differently in each run, so the operator must be associative. Sums of floats are not quite: their last digits can differ between runs.
 
-```ks
+```pado
 fn main() {
     var xs = List[i64].with_capacity(1000usize)
     for i in 1..1001 {

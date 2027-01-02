@@ -1,24 +1,24 @@
 use std::path::PathBuf;
 use std::process::Command;
 
-fn ksc_bin() -> &'static str {
-    env!("CARGO_BIN_EXE_ksc")
+fn pado_bin() -> &'static str {
+    env!("CARGO_BIN_EXE_pado")
 }
 
 fn json_example_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("examples")
         .join("json")
-        .join("json.ks")
+        .join("json.pa")
 }
 
 #[test]
 fn stage4_json_parser_rfc8259_conformance_and_direct_state_machine_jumps() {
-    let tmp = std::env::temp_dir().join("ks_test_stage4_json");
+    let tmp = std::env::temp_dir().join("pado_test_stage4_json");
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).unwrap();
 
-    let json_lib = std::fs::read_to_string(json_example_path()).expect("read examples/json/json.ks");
+    let json_lib = std::fs::read_to_string(json_example_path()).expect("read examples/json/json.pa");
 
     let tests_ks = r#"
 fn is_ok_str(s: Str) -> bool {
@@ -215,17 +215,17 @@ fn reject_invalid_rfc8259_inputs_and_invalid_utf8() {
 "#;
 
     let combined = format!("{json_lib}\n{tests_ks}");
-    let ks_path = tmp.join("json_test.ks");
-    std::fs::write(&ks_path, combined).unwrap();
+    let pado_path = tmp.join("json_test.pa");
+    std::fs::write(&pado_path, combined).unwrap();
 
     // 1. Verify MIR Direct State-Machine Jumps fired on `parse_json_str`
-    let chk = Command::new(ksc_bin())
-        .args(["check", ks_path.to_str().unwrap(), "--emit-mir"])
+    let chk = Command::new(pado_bin())
+        .args(["check", pado_path.to_str().unwrap(), "--emit-mir"])
         .output()
-        .expect("run ksc check --emit-mir");
+        .expect("run pado check --emit-mir");
     assert!(
         chk.status.success(),
-        "ksc check failed:\n{}",
+        "pado check failed:\n{}",
         String::from_utf8_lossy(&chk.stderr)
     );
     let mir_txt = String::from_utf8_lossy(&chk.stdout);
@@ -255,10 +255,10 @@ fn reject_invalid_rfc8259_inputs_and_invalid_utf8() {
     );
 
     // 2. Run all @test RFC 8259 conformance tests
-    let run = Command::new(ksc_bin())
-        .args(["test", ks_path.to_str().unwrap()])
+    let run = Command::new(pado_bin())
+        .args(["test", pado_path.to_str().unwrap()])
         .output()
-        .expect("run ksc test json_test.ks");
+        .expect("run pado test json_test.pa");
     assert!(
         run.status.success(),
         "stage4_json tests failed:\nstdout:\n{}\nstderr:\n{}",
@@ -266,13 +266,13 @@ fn reject_invalid_rfc8259_inputs_and_invalid_utf8() {
         String::from_utf8_lossy(&run.stderr)
     );
 
-    // 3. Build and run `examples/json/main.ks` CLI binary on a real JSON file
-    let main_ks = json_example_path().parent().unwrap().join("main.ks");
-    let cli_exe = tmp.join("ks_json_cli.exe");
+    // 3. Build and run `examples/json/main.pa` CLI binary on a real JSON file
+    let main_ks = json_example_path().parent().unwrap().join("main.pa");
+    let cli_exe = tmp.join("pado_json_cli.exe");
     let sample_json = tmp.join("sample.json");
     std::fs::write(&sample_json, r#"{"users":[{"id":1,"name":"Alice"},{"id":2,"name":"Bob"}]}"#)
         .unwrap();
-    let cli_build = Command::new(ksc_bin())
+    let cli_build = Command::new(pado_bin())
         .args([
             "build",
             main_ks.to_str().unwrap(),
@@ -280,25 +280,25 @@ fn reject_invalid_rfc8259_inputs_and_invalid_utf8() {
             cli_exe.to_str().unwrap(),
         ])
         .output()
-        .expect("build examples/json/main.ks");
+        .expect("build examples/json/main.pa");
     assert!(
         cli_build.status.success(),
-        "building examples/json/main.ks failed:\n{}",
+        "building examples/json/main.pa failed:\n{}",
         String::from_utf8_lossy(&cli_build.stderr)
     );
     let cli_run = Command::new(&cli_exe)
         .arg(sample_json.to_str().unwrap())
         .output()
-        .expect("run ks_json_cli.exe");
+        .expect("run pado_json_cli.exe");
     assert!(
         cli_run.status.success(),
-        "running ks_json_cli.exe failed:\n{}",
+        "running pado_json_cli.exe failed:\n{}",
         String::from_utf8_lossy(&cli_run.stderr)
     );
     let cli_out = String::from_utf8_lossy(&cli_run.stdout);
     assert!(
         cli_out.contains("ok: nodes="),
-        "unexpected ks_json_cli output: {cli_out}"
+        "unexpected pado_json_cli output: {cli_out}"
     );
 
     let _ = std::fs::remove_dir_all(&tmp);
@@ -307,12 +307,12 @@ fn reject_invalid_rfc8259_inputs_and_invalid_utf8() {
 /// The parser of the benchmark: the same counts, and the same inputs refused, as `serde_json`.
 #[test]
 fn bench_json_parser_accepts_what_serde_json_does() {
-    let tmp = std::env::temp_dir().join("ks_test_bench_json");
+    let tmp = std::env::temp_dir().join("pado_test_bench_json");
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).unwrap();
-    let src = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("bench/json/ks/json.ks");
+    let src = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("bench/json/pado/json.pa");
     let exe = tmp.join("json.exe");
-    let build = Command::new(ksc_bin()).args(["build", src.to_str().unwrap(), "-o", exe.to_str().unwrap()]).output().unwrap();
+    let build = Command::new(pado_bin()).args(["build", src.to_str().unwrap(), "-o", exe.to_str().unwrap()]).output().unwrap();
     assert!(build.status.success(), "{}", String::from_utf8_lossy(&build.stderr));
     let file = tmp.join("in.json");
     let run = |json: &[u8]| {
@@ -352,10 +352,10 @@ fn bench_json_parser_accepts_what_serde_json_does() {
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
-/// `ksc test` also checks for overflow.
+/// `pado test` also checks for overflow.
 #[test]
 fn std_pieces_of_a_text_scanner() {
-    let tmp = std::env::temp_dir().join("ks_test_text_scanner");
+    let tmp = std::env::temp_dir().join("pado_test_text_scanner");
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).unwrap();
     let src = r#"
@@ -495,8 +495,8 @@ fn utf8() {
     }
 }
 "#;
-    let ks = tmp.join("scan.ks");
-    std::fs::write(&ks, src).unwrap();
-    let out = Command::new(ksc_bin()).args(["test", ks.to_str().unwrap()]).output().unwrap();
+    let pado = tmp.join("scan.pa");
+    std::fs::write(&pado, src).unwrap();
+    let out = Command::new(pado_bin()).args(["test", pado.to_str().unwrap()]).output().unwrap();
     assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
 }

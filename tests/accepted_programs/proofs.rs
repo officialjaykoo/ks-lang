@@ -1185,16 +1185,16 @@ fn main() {
     BlockingIo.new().println(f"{s} {known(9, 2)} {list(xs, 5usize)} {number(9)} {small(9i32, 2i32)}")
 }
 "##;
-    let dir = std::env::temp_dir().join(format!("ks_divisors_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_divisors_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("t.ks"), src).unwrap();
+    std::fs::write(dir.join("t.pa"), src).unwrap();
     let run = |args: &[&str]| {
-        let out = Command::new(env!("CARGO_BIN_EXE_ksc")).current_dir(&dir).args(args).output().expect("run ksc");
+        let out = Command::new(env!("CARGO_BIN_EXE_pado")).current_dir(&dir).args(args).output().expect("run pado");
         assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
         String::from_utf8_lossy(&out.stdout).into_owned()
     };
-    let list = run(&["check", "--unproven", "t.ks"]);
-    let output = run(&["run", "t.ks"]);
+    let list = run(&["check", "--unproven", "t.pa"]);
+    let output = run(&["run", "t.pa"]);
     let _ = std::fs::remove_dir_all(&dir);
     // The second division of `twice` is after the check of the first one.
     assert_eq!(list.trim(), "runtime checks left: 0, and 3 with `checked`");

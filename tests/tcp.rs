@@ -3,12 +3,12 @@
 use std::process::Command;
 
 fn run_ks(name: &str, src: &str) -> String {
-    let dir = std::env::temp_dir().join(format!("ks_test_tcp_{name}_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_test_tcp_{name}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let file = dir.join("main.ks");
+    let file = dir.join("main.pa");
     std::fs::write(&file, src).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_ksc")).arg("run").arg(&file).output().expect("run ksc");
+    let out = Command::new(env!("CARGO_BIN_EXE_pado")).arg("run").arg(&file).output().expect("run pado");
     let _ = std::fs::remove_dir_all(&dir);
     let stdout = String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n");
     assert!(out.status.success(), "{name} failed:\n{stdout}{}", String::from_utf8_lossy(&out.stderr));

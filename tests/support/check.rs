@@ -1,4 +1,4 @@
-//! What `ksc check` says of a small program. A test file takes it with `#[path = "support/check.rs"] mod support;`.
+//! What `pado check` says of a small program. A test file takes it with `#[path = "support/check.rs"] mod support;`.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -15,7 +15,7 @@ pub struct Wrong {
 /// The first error of the program, or none. An access without a proof (E0046, E0048) counts only if `with_proofs`: most programs here are about
 /// other rules, and index as they like.
 pub fn check_file(path: &std::path::Path, with_proofs: bool) -> Result<(), Wrong> {
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_ksc")).args(["check", "--hints=off", "--error-format=json"]).arg(path).output().unwrap();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_pado")).args(["check", "--hints=off", "--error-format=json"]).arg(path).output().unwrap();
     let text = String::from_utf8(out.stderr).unwrap() + &String::from_utf8(out.stdout).unwrap();
     let errors: Vec<Wrong> = text
         .lines()
@@ -31,7 +31,7 @@ pub fn check_file(path: &std::path::Path, with_proofs: bool) -> Result<(), Wrong
 
 fn write_and_check(src: &str, with_proofs: bool) -> Result<(), Wrong> {
     static COUNT: AtomicUsize = AtomicUsize::new(0);
-    let path = std::env::temp_dir().join(format!("ks_check_{}_{}.ks", std::process::id(), COUNT.fetch_add(1, Ordering::Relaxed)));
+    let path = std::env::temp_dir().join(format!("pado_check_{}_{}.pa", std::process::id(), COUNT.fetch_add(1, Ordering::Relaxed)));
     std::fs::write(&path, src).unwrap();
     let found = check_file(&path, with_proofs);
     let _ = std::fs::remove_file(&path);

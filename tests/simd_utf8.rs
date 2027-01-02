@@ -1,12 +1,12 @@
 use std::process::Command;
 
-fn ksc_bin() -> &'static str {
-    env!("CARGO_BIN_EXE_ksc")
+fn pado_bin() -> &'static str {
+    env!("CARGO_BIN_EXE_pado")
 }
 
 #[test]
 fn simd_utf8_validates_ascii_multibyte_boundaries_and_rejects_all_invalid_classes() {
-    let tmp = std::env::temp_dir().join("ks_test_simd_utf8");
+    let tmp = std::env::temp_dir().join("pado_test_simd_utf8");
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).unwrap();
 
@@ -174,13 +174,13 @@ fn invalid_utf8_rejected_at_every_offset() {
 }
 "#;
 
-    let ks_path = tmp.join("simd_utf8.ks");
-    std::fs::write(&ks_path, src).unwrap();
+    let pado_path = tmp.join("simd_utf8.pa");
+    std::fs::write(&pado_path, src).unwrap();
 
-    let out = Command::new(ksc_bin())
-        .args(["test", ks_path.to_str().unwrap()])
+    let out = Command::new(pado_bin())
+        .args(["test", pado_path.to_str().unwrap()])
         .output()
-        .expect("run ksc test simd_utf8.ks");
+        .expect("run pado test simd_utf8.pa");
     assert!(
         out.status.success(),
         "simd_utf8 tests failed:\nstdout:\n{}\nstderr:\n{}",

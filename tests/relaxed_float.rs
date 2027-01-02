@@ -25,10 +25,10 @@ fn extract_ir_fn(ir: &str, fn_name: &str) -> String {
 
 #[test]
 fn stage3_relaxed_float_sum_and_dot_vectorize_while_strict_stays_scalar() {
-    let dir = std::env::temp_dir().join(format!("ks_s3_relaxed_ir_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_s3_relaxed_ir_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let ks_file = dir.join("relaxed.ks");
+    let pado_file = dir.join("relaxed.pa");
     let exe_file = dir.join(if cfg!(windows) {
         "relaxed.exe"
     } else {
@@ -36,7 +36,7 @@ fn stage3_relaxed_float_sum_and_dot_vectorize_while_strict_stays_scalar() {
     });
 
     std::fs::write(
-        &ks_file,
+        &pado_file,
         r#"
 fn sum_strict(xs: List[f64], depth: i64) -> f64 {
     var acc = 0.0
@@ -128,18 +128,18 @@ fn main() {
     // Wide vectors allow more, so the IR for AVX-512 is looked at on every machine. The program that
     // runs is the last one, for this machine.
     for cpu in ["x86-64-v4", "native"] {
-        let ksc = env!("CARGO_BIN_EXE_ksc");
-        let build_out = Command::new(ksc)
+        let pado = env!("CARGO_BIN_EXE_pado");
+        let build_out = Command::new(pado)
             .args([
                 "build",
                 "--emit-llvm",
                 &format!("--target-cpu={cpu}"),
-                ks_file.to_str().unwrap(),
+                pado_file.to_str().unwrap(),
                 "-o",
                 exe_file.to_str().unwrap(),
             ])
             .output()
-            .expect("run ksc build --emit-llvm");
+            .expect("run pado build --emit-llvm");
         assert!(
             build_out.status.success(),
             "relaxed float build failed:\nstderr: {}",
@@ -213,10 +213,10 @@ fn main() {
 
 #[test]
 fn stage3_relaxed_sqrt_emits_reassoc_contract() {
-    let dir = std::env::temp_dir().join(format!("ks_s3_relaxed_sqrt_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_s3_relaxed_sqrt_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let ks_file = dir.join("relaxed_sqrt.ks");
+    let pado_file = dir.join("relaxed_sqrt.pa");
     let exe_file = dir.join(if cfg!(windows) {
         "relaxed_sqrt.exe"
     } else {
@@ -224,7 +224,7 @@ fn stage3_relaxed_sqrt_emits_reassoc_contract() {
     });
 
     std::fs::write(
-        &ks_file,
+        &pado_file,
         r#"
 @fast_math
 fn sqrt_sum_relaxed(xs: List[f64], depth: i64) -> f64 {
@@ -251,17 +251,17 @@ fn main() {
     )
     .unwrap();
 
-    let ksc = env!("CARGO_BIN_EXE_ksc");
-    let build_out = Command::new(ksc)
+    let pado = env!("CARGO_BIN_EXE_pado");
+    let build_out = Command::new(pado)
         .args([
             "build",
             "--emit-llvm",
-            ks_file.to_str().unwrap(),
+            pado_file.to_str().unwrap(),
             "-o",
             exe_file.to_str().unwrap(),
         ])
         .output()
-        .expect("run ksc build --emit-llvm");
+        .expect("run pado build --emit-llvm");
     assert!(
         build_out.status.success(),
         "relaxed sqrt build failed:\nstderr: {}",

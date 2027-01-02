@@ -1,4 +1,4 @@
-//! Rayon counterpart of `ks/scaling.ks`.
+//! Rayon counterpart of `pado/scaling.pa`.
 use rayon::prelude::*;
 
 fn steps(n: u64) -> i64 {

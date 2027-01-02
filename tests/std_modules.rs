@@ -3,13 +3,13 @@
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
-fn ksc(args: &[&str], path: &PathBuf) -> Output {
-    let out = Command::new(env!("CARGO_BIN_EXE_ksc")).args(args).arg(path).env("NO_COLOR", "1").output();
-    out.expect("run ksc")
+fn pado(args: &[&str], path: &PathBuf) -> Output {
+    let out = Command::new(env!("CARGO_BIN_EXE_pado")).args(args).arg(path).env("NO_COLOR", "1").output();
+    out.expect("run pado")
 }
 
 fn program(name: &str, files: &[(&str, &str)]) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("ks_std_modules_{name}"));
+    let dir = std::env::temp_dir().join(format!("pado_std_modules_{name}"));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     for (file, text) in files {
@@ -20,14 +20,14 @@ fn program(name: &str, files: &[(&str, &str)]) -> PathBuf {
 
 /// The errors of a program that does not compile.
 fn errors(name: &str, text: &str) -> String {
-    let main = program(name, &[("main.ks", text)]);
-    let out = ksc(&["check"], &main);
+    let main = program(name, &[("main.pa", text)]);
+    let out = pado(&["check"], &main);
     assert!(!out.status.success(), "{name} compiles");
     String::from_utf8(out.stderr).unwrap()
 }
 
 fn compiles(name: &str, files: &[(&str, &str)]) {
-    let out = ksc(&["test"], &program(name, files));
+    let out = pado(&["test"], &program(name, files));
     assert!(out.status.success(), "{name}: {}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
 }
 
@@ -41,8 +41,8 @@ fn a_missing_use_is_named_and_ksc_fix_adds_it() {
     for line in ["`Duration` is in the module `std.time`", "add the line `use std.time.Duration`", "add the line `use std.net.SocketAddr`", "add the line `use std.collections.Deque`"] {
         assert!(found.contains(line), "no {line} in:\n{found}");
     }
-    let main = program("missing", &[("main.ks", text)]);
-    let out = ksc(&["fix"], &main);
+    let main = program("missing", &[("main.pa", text)]);
+    let out = pado(&["fix"], &main);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let fixed = std::fs::read_to_string(&main).unwrap();
     let added = "use std.collections.Deque\nuse std.net.SocketAddr\nuse std.thread.thread_spawn\nuse std.time.Duration\n";
@@ -64,7 +64,7 @@ fn a_use_gives_the_module_or_the_name_and_nothing_else() {
                 let (tx, rx) = sync.channel[i64](1usize)\n    let _ = tx.send(n.load(sync.Ordering.SeqCst))\n    \
                 match rx.try_recv() {\n        Ok(x) => assert(x == 4)\n        Err(sync.TryRecvError.Empty) => assert(false)\n        Err(_) => assert(false)\n    }\n    \
                 assert(thread.thread_spawn(fn() -> i64 { 5 }).join() == 5)\n}\n";
-    compiles("both", &[("main.ks", text)]);
+    compiles("both", &[("main.pa", text)]);
     let found = errors("only_module", "use std.time\nfn main() { let d = Duration.from_millis(5u64) }\n");
     assert!(found.contains("add the line `use std.time.Duration` at the top of the file, or write `time.Duration`"), "{found}");
     let found = errors("wrong_module", "use std.time\nfn main() {\n    let a = time.Mutex[i64].new(1)\n    let b = time.List[i64].new()\n    let c = time.now()\n}\n");
@@ -82,7 +82,7 @@ fn a_module_of_the_program_works_the_same() {
                 @test\nfn t() {\n    let p = shapes.P[i64].new(3)\n    let q = shapes.P[i64](v: 4)\n    \
                 assert(p.v + q.v == 7 && apply(shapes.twice) == 6 && shapes.same[i64](5) == 5)\n    \
                 let shapes = shapes.P[i64].new(8)\n    assert(shapes.v == 8)\n}\n";
-    compiles("own_module", &[("main.ks", main), ("shapes.ks", shapes)]);
+    compiles("own_module", &[("main.pa", main), ("shapes.pa", shapes)]);
 }
 
 /// A `use` line is for one file, as for the modules of a program.
@@ -90,13 +90,13 @@ fn a_module_of_the_program_works_the_same() {
 fn each_file_has_its_own_use_lines() {
     let main = "use std.time.Duration\nuse other\nfn main() { assert(other.long().as_millis() == Duration.from_millis(5u64).as_millis()) }\n";
     let other = "pub fn long() -> Duration { Duration.from_millis(5u64) }\n";
-    let path = program("files", &[("main.ks", main), ("other.ks", other)]);
-    let out = ksc(&["check"], &path);
+    let path = program("files", &[("main.pa", main), ("other.pa", other)]);
+    let out = pado(&["check"], &path);
     let found = String::from_utf8(out.stderr).unwrap();
-    assert!(!out.status.success() && found.contains("other.ks") && found.contains("use std.time.Duration"), "{found}");
+    assert!(!out.status.success() && found.contains("other.pa") && found.contains("use std.time.Duration"), "{found}");
     // Values and their methods need no name.
     let main = "use other\n@test\nfn t() { assert(other.long().as_millis() == 5u64) }\n";
-    compiles("files", &[("main.ks", main), ("other.ks", &format!("use std.time.Duration\n{other}"))]);
+    compiles("files", &[("main.pa", main), ("other.pa", &format!("use std.time.Duration\n{other}"))]);
 }
 
 /// What the program declares comes before what it imports, from std and from its own modules. A local
@@ -105,19 +105,19 @@ fn each_file_has_its_own_use_lines() {
 fn names_of_the_program_come_first() {
     let text = "type Duration { days: i64 }\nfn matmul_add(a: i64) -> i64 { a + 1 }\n\
                 @test\nfn t() {\n    let d = Duration(days: 3)\n    assert(matmul_add(d.days) == 4)\n}\n";
-    compiles("own", &[("main.ks", text)]);
+    compiles("own", &[("main.pa", text)]);
     let other = "pub type Duration { pub days: i64 }\npub fn matmul_add(a: i64) -> i64 { a + 2 }\n";
     for line in ["use std.time.Duration", "use other.matmul_add"] {
-        let out = ksc(&["check"], &program("own_and_use", &[("main.ks", &format!("{line}\n{text}")), ("other.ks", other)]));
+        let out = pado(&["check"], &program("own_and_use", &[("main.pa", &format!("{line}\n{text}")), ("other.pa", other)]));
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(!out.status.success() && stderr.contains("E0007") && stderr.contains(line), "{line}: {stderr}");
     }
     let module = "use time\n@test\nfn t() { assert(time.Duration(days: 3).days == 3) }\n";
-    compiles("module_name", &[("main.ks", module), ("time.ks", other)]);
+    compiles("module_name", &[("main.pa", module), ("time.pa", other)]);
     let local = "use std.io\nuse std.time\nfn say(io: Io, time: time.Duration) {\n    \
                  let f = fn() -> u64 { time.as_millis() }\n    if f() != time.as_millis() { io.println(\"no\") }\n}\n\
                  @test\nfn t() { say(io.EventedIo.new(), time.Duration.from_millis(3u64)) }\n";
-    let out = ksc(&["check"], &program("local", &[("main.ks", &local.replace("@test\nfn t()", "fn main()"))]));
+    let out = pado(&["check"], &program("local", &[("main.pa", &local.replace("@test\nfn t()", "fn main()"))]));
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
 }
 
@@ -153,9 +153,9 @@ fn paths_and_arguments_are_utf8() {
     let main = "use other.two\nfn main() {\n    let io = BlockingIo.new()\n    let args = io.args()\n    let path = args[checked 1].as_str()\n    \
                 let ok = io.write_file(path, \"안녕\").is_ok()\n    let back = io.read_file(path).unwrap()\n    \
                 io.println(f\"{ok} {back} {two()} {args.len()}\")\n}\n";
-    let made = program("이름", &[("start.ks", main), ("other.ks", "pub fn two() -> i64 { 2 }\n")]);
+    let made = program("이름", &[("start.pa", main), ("other.pa", "pub fn two() -> i64 { 2 }\n")]);
     let exe = made.with_file_name("결과.exe");
-    let out = Command::new(env!("CARGO_BIN_EXE_ksc")).arg("build").arg(&made).arg("-o").arg(&exe).output().unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_pado")).arg("build").arg(&made).arg("-o").arg(&exe).output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     // This name is in no code page of Windows.
     let file = made.with_file_name("나é🦀.txt");

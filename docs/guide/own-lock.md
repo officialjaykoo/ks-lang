@@ -4,7 +4,7 @@
 
 A type is `Sendable` or `Sync` if all its fields are. Pointers and `UnsafeCell[T]`, the only type that may change behind a shared reference, are not. A type that takes care of this itself says so with `unsafe impl`. The compiler checks the bounds (`T: Sendable` here), but not the claim.
 
-```ks
+```pado
 use std.cell.UnsafeCell
 use std.sync.AtomicBool
 use std.sync.Ordering

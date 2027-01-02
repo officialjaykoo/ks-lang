@@ -4,7 +4,7 @@
 
 Call `wait` in a `while` that tests the condition.
 
-```ks
+```pado
 use std.sync.Condvar
 use std.sync.Mutex
 use std.thread.ThreadScope

@@ -8,13 +8,13 @@ use std::process::Command;
 /// Builds and runs `src`, in parts of about `split` instructions, or as one module for "0". Returns the
 /// optimized LLVM IR and the output.
 fn run(name: &str, src: &str, split: &str) -> (String, String) {
-    let dir: PathBuf = std::env::temp_dir().join("ks_test_comparisons");
+    let dir: PathBuf = std::env::temp_dir().join("pado_test_comparisons");
     std::fs::create_dir_all(&dir).expect("a directory");
-    let file = dir.join(format!("{name}{split}.ks"));
+    let file = dir.join(format!("{name}{split}.pa"));
     std::fs::write(&file, src).expect("the program");
     let exe = file.with_extension("exe");
-    let out = Command::new(env!("CARGO_BIN_EXE_ksc"))
-        .env("KSC_SPLIT", split).env("NO_COLOR", "1").args(["build", "--emit-llvm"]).arg(&file).arg("-o").arg(&exe).output().expect("run ksc");
+    let out = Command::new(env!("CARGO_BIN_EXE_pado"))
+        .env("PADO_SPLIT", split).env("NO_COLOR", "1").args(["build", "--emit-llvm"]).arg(&file).arg("-o").arg(&exe).output().expect("run pado");
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let out = Command::new(&exe).output().expect("run the program");
     let text = String::from_utf8(out.stdout).expect("text").replace("\r\n", "\n");
@@ -26,7 +26,7 @@ fn run(name: &str, src: &str, split: &str) -> (String, String) {
 fn body<'a>(ir: &'a str, name: &str) -> &'a str {
     let end = format!("{name}(");
     let at = ir.match_indices("\ndefine ").map(|(i, _)| i + 1);
-    let found = at.map(|i| &ir[i..]).find(|f| f.lines().next().is_some_and(|l| l.replace(".ks(", "(").contains(&end)));
+    let found = at.map(|i| &ir[i..]).find(|f| f.lines().next().is_some_and(|l| l.replace(".pa(", "(").contains(&end)));
     let f = found.unwrap_or_else(|| panic!("no `{name}`"));
     &f[..f.find("\n}").expect("an end")]
 }

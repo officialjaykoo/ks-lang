@@ -1,6 +1,6 @@
 # What does not exist
 
-Things from other languages that KS-Lang and its std do not have.
+Things from other languages that Pado and its std do not have.
 
 - In std: regular expressions, local time and time zones, `black_box`.
 - In the language: names for types (`type V = Simd[f32, 8]`): write the whole type each time. Also macros, guaranteed tail calls, `goto` and labels on loops, inheritance, exceptions, default values for parameters.
@@ -12,7 +12,7 @@ What has another name here is in [habits](habits.md). A clock is `io.now()`, `me
 
 A small helper is an ordinary function, and the compiler inlines it:
 
-```ks
+```pado
 fn clamped[T: Ord + Copy](x: T, low: T, high: T) -> T {
     if x < low { low } else if high < x { high } else { x }
 }

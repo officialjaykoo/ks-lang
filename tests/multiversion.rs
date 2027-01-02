@@ -1,15 +1,15 @@
 use std::process::Command;
 
 fn run_ksc(args: &[&str]) -> std::process::Output {
-    let ksc = env!("CARGO_BIN_EXE_ksc");
-    Command::new(ksc).args(args).output().expect("run ksc")
+    let pado = env!("CARGO_BIN_EXE_pado");
+    Command::new(pado).args(args).output().expect("run pado")
 }
 
 fn with_temp_ks(name: &str, src: &str, f: impl FnOnce(&std::path::Path, &std::path::Path)) {
-    let dir = std::env::temp_dir().join(format!("ks_s4_mv_{name}_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_s4_mv_{name}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let src_path = dir.join("main.ks");
+    let src_path = dir.join("main.pa");
     let exe_path = dir.join(if cfg!(windows) { "main.exe" } else { "main" });
     std::fs::write(&src_path, src).unwrap();
     f(&src_path, &exe_path);
@@ -111,7 +111,7 @@ fn main() {
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(
             out.status.success(),
-            "ksc test --target-cpu=x86-64 failed:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+            "pado test --target-cpu=x86-64 failed:\nstdout:\n{stdout}\nstderr:\n{stderr}"
         );
         assert!(
             stdout.contains("test @reference dot_mv vs dot_plain"),
@@ -119,7 +119,7 @@ fn main() {
         );
     });
 
-    // 2. Build with --target-cpu=x86-64 --emit-llvm and run with KS_MV_DEBUG=1.
+    // 2. Build with --target-cpu=x86-64 --emit-llvm and run with PADO_MV_DEBUG=1.
     with_temp_ks("ir_and_run", src, |src_path, exe_path| {
         let build = run_ksc(&[
             "build",
@@ -138,8 +138,8 @@ fn main() {
 
         // Verify clones, resolver, CPUID+XGETBV helper, and per-clone target-features.
         assert!(
-            ir.contains("__ks_cpu_level") && ir.contains("cpuid") && ir.contains("xgetbv"),
-            "expected __ks_cpu_level with cpuid + xgetbv in IR:\n{ir}"
+            ir.contains("__pado_cpu_level") && ir.contains("cpuid") && ir.contains("xgetbv"),
+            "expected __pado_cpu_level with cpuid + xgetbv in IR:\n{ir}"
         );
         assert!(
             ir.contains("dot_mv.__mv_resolve"),
@@ -161,9 +161,9 @@ fn main() {
             "avx512 clone must have +avx512f,+avx512vl:\n{avx512_attrs}"
         );
 
-        // Run with KS_MV_DEBUG=1 and verify AVX2 (or AVX-512) was chosen and resolved only once.
+        // Run with PADO_MV_DEBUG=1 and verify AVX2 (or AVX-512) was chosen and resolved only once.
         let run = Command::new(exe_path)
-            .env("KS_MV_DEBUG", "1")
+            .env("PADO_MV_DEBUG", "1")
             .output()
             .expect("run multiversion exe");
         let stdout = String::from_utf8_lossy(&run.stdout);
@@ -172,14 +172,14 @@ fn main() {
             run.status.success(),
             "multiversion exe failed:\nstdout:\n{stdout}\nstderr:\n{stderr}"
         );
-        let mv_lines: Vec<&str> = stdout.lines().filter(|l| l.starts_with("[ks-mv]")).collect();
+        let mv_lines: Vec<&str> = stdout.lines().filter(|l| l.starts_with("[pado-mv]")).collect();
         assert_eq!(
             mv_lines.len(),
             1,
             "resolver should run once on first call, got:\n{stdout}"
         );
         assert!(
-            mv_lines[0] == "[ks-mv] dot_mv -> avx2" || mv_lines[0] == "[ks-mv] dot_mv -> avx512",
+            mv_lines[0] == "[pado-mv] dot_mv -> avx2" || mv_lines[0] == "[pado-mv] dot_mv -> avx512",
             "expected avx2 or avx512 clone on AVX2+ host, got: {}",
             mv_lines[0]
         );
@@ -201,7 +201,7 @@ fn main() {
         );
         let ir = std::fs::read_to_string(exe_path.with_extension("ll")).expect("read .ll");
         assert!(
-            !ir.contains(".__mv_") && !ir.contains("__ks_cpu_level"),
+            !ir.contains(".__mv_") && !ir.contains("__pado_cpu_level"),
             "native build must not emit runtime multiversion dispatch"
         );
     });
@@ -400,7 +400,7 @@ fn main() {
         let ir = std::fs::read_to_string(exe_path.with_extension("ll")).expect("read .ll");
 
         // Verify outlined par-for chunk trampoline/kernel for avx2 carries +avx2 (and base does not).
-        let par_avx2 = find_defined_fn_with_substr(&ir, "__ks_par_chunk_", ".__mv_avx2")
+        let par_avx2 = find_defined_fn_with_substr(&ir, "__pado_par_chunk_", ".__mv_avx2")
             .or_else(|| find_defined_fn_with_substr(&ir, "__par_kernel_", ".__mv_avx2"))
             .or_else(|| find_defined_fn_with_substr(&ir, "@part", ".__mv_avx2"))
             .unwrap_or_else(|| panic!("expected outlined par-for avx2 clone in IR:\n{ir}"));
@@ -409,7 +409,7 @@ fn main() {
             par_avx2_attrs.contains("+avx2"),
             "outlined par-for avx2 helper `{par_avx2}` must carry +avx2:\n{par_avx2_attrs}"
         );
-        let par_base = find_defined_fn_with_substr(&ir, "__ks_par_chunk_", ".__mv_base")
+        let par_base = find_defined_fn_with_substr(&ir, "__pado_par_chunk_", ".__mv_base")
             .or_else(|| find_defined_fn_with_substr(&ir, "__par_kernel_", ".__mv_base"))
             .or_else(|| find_defined_fn_with_substr(&ir, "@part", ".__mv_base"))
             .unwrap_or_else(|| panic!("expected outlined par-for base clone in IR:\n{ir}"));
@@ -558,7 +558,7 @@ fn main() {
             String::from_utf8_lossy(&build.stderr)
         );
         let run = Command::new(exe_path)
-            .env("KS_MV_DEBUG", "1")
+            .env("PADO_MV_DEBUG", "1")
             .output()
             .expect("run abi_shapes exe");
         assert!(
@@ -614,7 +614,7 @@ fn main() {
             String::from_utf8_lossy(&build.stderr)
         );
         let run = Command::new(exe_path)
-            .env("KS_MV_DEBUG", "1")
+            .env("PADO_MV_DEBUG", "1")
             .output()
             .expect("run rec_and_cross exe");
         let stdout = String::from_utf8_lossy(&run.stdout);
@@ -623,9 +623,9 @@ fn main() {
             run.status.success(),
             "rec_and_cross runtime failed:\nstdout:\n{stdout}\nstderr:\n{stderr}"
         );
-        let fib_logs = stdout.lines().filter(|l| l.starts_with("[ks-mv] mv_fib ->")).count();
-        let inner_logs = stdout.lines().filter(|l| l.starts_with("[ks-mv] mv_inner ->")).count();
-        let outer_logs = stdout.lines().filter(|l| l.starts_with("[ks-mv] mv_outer ->")).count();
+        let fib_logs = stdout.lines().filter(|l| l.starts_with("[pado-mv] mv_fib ->")).count();
+        let inner_logs = stdout.lines().filter(|l| l.starts_with("[pado-mv] mv_inner ->")).count();
+        let outer_logs = stdout.lines().filter(|l| l.starts_with("[pado-mv] mv_outer ->")).count();
         assert_eq!(fib_logs, 1, "mv_fib must resolve exactly once across recursion:\n{stdout}");
         assert_eq!(inner_logs, 1, "mv_inner must resolve exactly once:\n{stdout}");
         assert_eq!(outer_logs, 1, "mv_outer must resolve exactly once:\n{stdout}");

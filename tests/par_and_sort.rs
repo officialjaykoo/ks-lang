@@ -5,14 +5,14 @@ use std::process::Command;
 mod support;
 
 fn run_ks(name: &str, src: &str) -> String {
-    let ksc = env!("CARGO_BIN_EXE_ksc");
-    let dir = std::env::temp_dir().join(format!("ks_s2_par_{name}_{}", std::process::id()));
+    let pado = env!("CARGO_BIN_EXE_pado");
+    let dir = std::env::temp_dir().join(format!("pado_s2_par_{name}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let src_path = dir.join("main.ks");
+    let src_path = dir.join("main.pa");
     std::fs::write(&src_path, src).unwrap();
 
-    let out = Command::new(ksc)
+    let out = Command::new(pado)
         .args(["run", src_path.to_str().unwrap()])
         .output()
         .unwrap();
@@ -27,15 +27,15 @@ fn run_ks(name: &str, src: &str) -> String {
 }
 
 fn expect_err(name: &str, src: &str, code: &str) {
-    let ksc = env!("CARGO_BIN_EXE_ksc");
-    let dir = std::env::temp_dir().join(format!("ks_s2_par_err_{name}_{}", std::process::id()));
+    let pado = env!("CARGO_BIN_EXE_pado");
+    let dir = std::env::temp_dir().join(format!("pado_s2_par_err_{name}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let src_path = dir.join("main.ks");
+    let src_path = dir.join("main.pa");
     let exe_path = dir.join(if cfg!(windows) { "out.exe" } else { "out" });
     std::fs::write(&src_path, src).unwrap();
 
-    let out = Command::new(ksc)
+    let out = Command::new(pado)
         .args(["build", src_path.to_str().unwrap(), "-o", exe_path.to_str().unwrap()])
         .output()
         .unwrap();
@@ -210,11 +210,11 @@ fn main() {
 
 #[test]
 fn par_for_kernel_ir_vectorization() {
-    let ksc = env!("CARGO_BIN_EXE_ksc");
-    let dir = std::env::temp_dir().join(format!("ks_s2_par_ir_{}", std::process::id()));
+    let pado = env!("CARGO_BIN_EXE_pado");
+    let dir = std::env::temp_dir().join(format!("pado_s2_par_ir_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let src_path = dir.join("mandel_row.ks");
+    let src_path = dir.join("mandel_row.pa");
     let exe_path = dir.join(if cfg!(windows) { "mandel.exe" } else { "mandel" });
     let ll_path: PathBuf = exe_path.with_extension("ll");
 
@@ -244,7 +244,7 @@ fn main() {
 "#;
     std::fs::write(&src_path, src).unwrap();
 
-    let out = Command::new(ksc)
+    let out = Command::new(pado)
         .args([
             "build",
             src_path.to_str().unwrap(),
@@ -273,9 +273,9 @@ fn main() {
 
 #[test]
 fn par_for_keeps_the_pointer_of_a_list_of_atomics_in_a_register() {
-    let dir = std::env::temp_dir().join(format!("ks_par_atomics_ir_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_par_atomics_ir_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let src = dir.join("bins.ks");
+    let src = dir.join("bins.pa");
     let exe = dir.join(if cfg!(windows) { "bins.exe" } else { "bins" });
     let text = r#"
 use std.sync.AtomicU64
@@ -296,14 +296,14 @@ fn main() {
 "#;
     std::fs::write(&src, text).unwrap();
     let args = ["build", src.to_str().unwrap(), "-o", exe.to_str().unwrap(), "--emit-llvm"];
-    let build = Command::new(env!("CARGO_BIN_EXE_ksc")).args(args).output().unwrap();
+    let build = Command::new(env!("CARGO_BIN_EXE_pado")).args(args).output().unwrap();
     assert!(build.status.success(), "build failed:\n{}", String::from_utf8_lossy(&build.stderr));
     let run = Command::new(&exe).output().unwrap();
     let ir = std::fs::read_to_string(exe.with_extension("ll")).unwrap();
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "100000");
 
-    let chunk = ir.split("\ndefine ").find(|f| f.lines().next().unwrap().contains("@__ks_par_chunk_") || f.lines().next().unwrap().contains("@part")).expect("a chunk function");
+    let chunk = ir.split("\ndefine ").find(|f| f.lines().next().unwrap().contains("@__pado_par_chunk_") || f.lines().next().unwrap().contains("@part")).expect("a chunk function");
     let chunk = &chunk[..chunk.find("\n}").unwrap()];
     let (_, in_loop) = chunk.split_once(" = phi ").expect("a loop");
     assert!(in_loop.contains("atomicrmw"), "no atomic operation in the loop:\n{chunk}");
@@ -853,13 +853,13 @@ fn main() {
     );
 
     // Also run the exact same hardening suite with `--no-sort-dispatch` (driftsort/ipnsort only)
-    let ksc = env!("CARGO_BIN_EXE_ksc");
-    let dir = std::env::temp_dir().join(format!("ks_sort_hard_nodisp_{}", std::process::id()));
+    let pado = env!("CARGO_BIN_EXE_pado");
+    let dir = std::env::temp_dir().join(format!("pado_sort_hard_nodisp_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let src_path = dir.join("main.ks");
+    let src_path = dir.join("main.pa");
     std::fs::write(&src_path, src).unwrap();
-    let out_nodisp = Command::new(ksc)
+    let out_nodisp = Command::new(pado)
         .args(["run", "--no-sort-dispatch", src_path.to_str().unwrap()])
         .output()
         .unwrap();
@@ -1143,13 +1143,13 @@ fn main() {
     assert_eq!(out_disp.trim(), "dispatch-ok");
 
     // Also verify `--no-sort-dispatch` builds and produces identical results
-    let ksc = env!("CARGO_BIN_EXE_ksc");
-    let dir = std::env::temp_dir().join(format!("ks_sort_nodisp_{}", std::process::id()));
+    let pado = env!("CARGO_BIN_EXE_pado");
+    let dir = std::env::temp_dir().join(format!("pado_sort_nodisp_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let src_path = dir.join("main.ks");
+    let src_path = dir.join("main.pa");
     std::fs::write(&src_path, src).unwrap();
-    let out_nodisp = Command::new(ksc)
+    let out_nodisp = Command::new(pado)
         .args(["run", "--no-sort-dispatch", src_path.to_str().unwrap()])
         .output()
         .unwrap();
@@ -1431,11 +1431,11 @@ fn main() {{
     // No iterations, so nothing can wrap.
     assert_eq!(run_ks("stride_unused", &program("9223372036854775807", "0")).trim(), "done");
 
-    let dir = std::env::temp_dir().join(format!("ks_s2_par_wrap_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_s2_par_wrap_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("main.ks");
+    let path = dir.join("main.pa");
     std::fs::write(&path, program("9223372036854775807", "3")).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_ksc")).args(["run", path.to_str().unwrap()]).output();
+    let out = Command::new(env!("CARGO_BIN_EXE_pado")).args(["run", path.to_str().unwrap()]).output();
     let _ = std::fs::remove_dir_all(&dir);
     let out = out.unwrap();
     assert!(!out.status.success(), "a stride that wraps must stop the program");

@@ -9,7 +9,7 @@ A sum of floats has to wait for the one before it, because the order changes the
 - **Measured**, a product of two lists of 2,000 `f64`: `dot` **8.3x**, `dot_fixed` **8.2x**, and with one `Simd` instead of four **2.3x**.
 - **Not** needed for a few numbers, and `@fast_math` is wrong for sums that correct their own rounding, or where NaN and infinity count.
 
-```ks
+```pado
 @fast_math
 fn dot(a: Slice[f64], b: Slice[f64]) -> f64 {
     assert(a.len() == b.len())

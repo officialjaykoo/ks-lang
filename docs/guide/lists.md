@@ -10,7 +10,7 @@ Two slices are compared with `==` and `<`, element by element.
 
 A view can be passed to a function, and returned if it comes from a parameter, but not stored in a `type`. All methods: [`List`](std/lists.md), [`Slice`](std/lists.md), [`Box`](std/owners.md).
 
-```ks
+```pado
 fn sum_slice(s: Slice[i64]) -> i64 {
     var acc: i64 = 0
     for v in s {

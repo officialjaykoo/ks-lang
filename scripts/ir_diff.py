@@ -10,17 +10,17 @@ import subprocess
 import sys
 
 
-def build(ksc, out, tree):
-    ksc, out = os.path.abspath(ksc), os.path.abspath(out)
+def build(pado, out, tree):
+    pado, out = os.path.abspath(pado), os.path.abspath(out)
     os.makedirs(out, exist_ok=True)
     failed = 0
-    for f in sorted(glob.glob('bench/*/ks/*.ks', root_dir=tree) + glob.glob('examples/*/main.ks', root_dir=tree)):
+    for f in sorted(glob.glob('bench/*/pado/*.pa', root_dir=tree) + glob.glob('examples/*/main.pa', root_dir=tree)):
         name = os.path.basename(f)[:-3]
         if name == 'parse':
-            continue  # needs `examples/http/http.ks` next to it
+            continue  # needs `examples/http/http.pa` next to it
         if name == 'main':
             name = 'examples_' + os.path.basename(os.path.dirname(f))
-        r = subprocess.run([ksc, 'build', f, '-o', f'{out}/{name}.exe', '--emit-llvm'], capture_output=True, text=True, encoding='utf-8', cwd=tree)
+        r = subprocess.run([pado, 'build', f, '-o', f'{out}/{name}.exe', '--emit-llvm'], capture_output=True, text=True, encoding='utf-8', cwd=tree)
         if r.returncode:
             failed += 1
             print(f'{f} does not build:\n{r.stderr}')
@@ -52,8 +52,8 @@ def diff(old, new):
 
 if __name__ == '__main__':
     match sys.argv[1:]:
-        case ['build', ksc, out, *tree]:
-            sys.exit(bool(build(ksc, out, tree[0] if tree else '.')))
+        case ['build', pado, out, *tree]:
+            sys.exit(bool(build(pado, out, tree[0] if tree else '.')))
         case ['diff', old, new]:
             diff(old, new)
         case _:

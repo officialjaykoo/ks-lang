@@ -4,13 +4,13 @@ use std::process::Command;
 mod support;
 
 #[test]
-fn ksc_multifile_modules_build_run_and_test() {
-    let tmp = std::env::temp_dir().join("ks_stage1_modules_ok");
+fn pado_multifile_modules_build_run_and_test() {
+    let tmp = std::env::temp_dir().join("pado_stage1_modules_ok");
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(tmp.join("geo")).unwrap();
 
     std::fs::write(
-        tmp.join("math.ks"),
+        tmp.join("math.pa"),
         r#"
 fn helper(x: i64) -> i64 {
     x * 2
@@ -41,7 +41,7 @@ impl Add for Vec2 {
     .unwrap();
 
     std::fs::write(
-        tmp.join("geo").join("shapes.ks"),
+        tmp.join("geo").join("shapes.pa"),
         r#"
 pub enum Shape {
     Circle(r: i64),
@@ -58,7 +58,7 @@ pub fn area_approx(s: Shape) -> i64 {
     )
     .unwrap();
 
-    let main_ks = tmp.join("main.ks");
+    let main_ks = tmp.join("main.pa");
     std::fs::write(
         &main_ks,
         r#"
@@ -98,13 +98,13 @@ fn main() {
     )
     .unwrap();
 
-    let test_out = Command::new(env!("CARGO_BIN_EXE_ksc"))
+    let test_out = Command::new(env!("CARGO_BIN_EXE_pado"))
         .args(["test", main_ks.to_str().unwrap()])
         .output()
-        .expect("run ksc test");
+        .expect("run pado test");
     assert!(
         test_out.status.success(),
-        "ksc test failed:\nstdout: {}\nstderr: {}",
+        "pado test failed:\nstdout: {}\nstderr: {}",
         String::from_utf8_lossy(&test_out.stdout),
         String::from_utf8_lossy(&test_out.stderr)
     );
@@ -112,13 +112,13 @@ fn main() {
     assert!(stdout.contains("test test_cross_module_calls_types_and_traits ... ok"));
     assert!(stdout.contains("1 passed; 0 failed"));
 
-    let run_out = Command::new(env!("CARGO_BIN_EXE_ksc"))
+    let run_out = Command::new(env!("CARGO_BIN_EXE_pado"))
         .args(["run", main_ks.to_str().unwrap()])
         .output()
-        .expect("run ksc run");
+        .expect("run pado run");
     assert!(
         run_out.status.success(),
-        "ksc run failed: {}",
+        "pado run failed: {}",
         String::from_utf8_lossy(&run_out.stderr)
     );
     assert_eq!(String::from_utf8_lossy(&run_out.stdout), "42\n");
@@ -126,12 +126,12 @@ fn main() {
 
 #[test]
 fn sema_rejects_missing_and_private_module_items() {
-    let tmp = std::env::temp_dir().join("ks_stage1_modules_err");
+    let tmp = std::env::temp_dir().join("pado_stage1_modules_err");
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).unwrap();
 
     std::fs::write(
-        tmp.join("libmod.ks"),
+        tmp.join("libmod.pa"),
         r#"
 fn secret() -> i64 { 1 }
 type Hidden { x: i64 }
@@ -144,7 +144,7 @@ impl Public {
     .unwrap();
 
     // 1. Missing module
-    let missing_mod = tmp.join("missing_mod.ks");
+    let missing_mod = tmp.join("missing_mod.pa");
     std::fs::write(&missing_mod, "use nope\nfn main() {}\n").unwrap();
     let err = support::check_file(&missing_mod, false).expect_err("should fail missing module");
     assert!(
@@ -154,7 +154,7 @@ impl Public {
     );
 
     // 2. Private function call via module qualifier
-    let priv_fn = tmp.join("priv_fn.ks");
+    let priv_fn = tmp.join("priv_fn.pa");
     std::fs::write(&priv_fn, "use libmod\nfn main() { let _ = libmod.secret() }\n").unwrap();
     let err = support::check_file(&priv_fn, false).expect_err("should reject private fn");
     assert!(
@@ -164,7 +164,7 @@ impl Public {
     );
 
     // 3. Private type import via `use libmod.Hidden`
-    let priv_type = tmp.join("priv_type.ks");
+    let priv_type = tmp.join("priv_type.pa");
     std::fs::write(&priv_type, "use libmod.Hidden\nfn main() {}\n").unwrap();
     let err = support::check_file(&priv_type, false).expect_err("should reject private type import");
     assert!(
@@ -174,7 +174,7 @@ impl Public {
     );
 
     // 4. Private method on public type
-    let priv_method = tmp.join("priv_method.ks");
+    let priv_method = tmp.join("priv_method.pa");
     std::fs::write(
         &priv_method,
         "use libmod.Public\nfn main() { let p = Public(x: 1)\n let _ = p.priv_method() }\n",
@@ -188,7 +188,7 @@ impl Public {
     );
 
     // 5. Missing item in module
-    let missing_item = tmp.join("missing_item.ks");
+    let missing_item = tmp.join("missing_item.pa");
     std::fs::write(&missing_item, "use libmod.does_not_exist\nfn main() {}\n").unwrap();
     let err = support::check_file(&missing_item, false).expect_err("should reject missing item");
     assert!(

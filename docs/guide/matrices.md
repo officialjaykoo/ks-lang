@@ -8,7 +8,7 @@
 - **Not** a `List[List[f64]]`: each row is memory of its own.
 - **Measured** against three loops with the sum inside: **3x** for 8 by 8, **16x** for 64 by 64, **61x** for 512 by 512. Against loops in the best order, `i`, `k`, `j`: **1.7x**, **2.7x**, **3.8x**.
 
-```ks
+```pado
 use std.matmul.matmul_add
 
 // `a` has `m` rows and `k` columns, `b` has `k` rows and `n` columns; row after row in one list.

@@ -24,7 +24,7 @@ An access that could go wrong needs a proof that it cannot. Without one the prog
 
 If a proof that looks right is not taken: [not-proven](not-proven.md). To check at run time instead: [checked](checked.md).
 
-```ks
+```pado
 fn dot(xs: Slice[f64], ys: Slice[f64]) -> f64 {
     assert(ys.len() == xs.len())
     var sum = 0.0

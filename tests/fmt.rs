@@ -2,32 +2,32 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-fn ksc_bin() -> &'static str {
-    env!("CARGO_BIN_EXE_ksc")
+fn pado_bin() -> &'static str {
+    env!("CARGO_BIN_EXE_pado")
 }
 
 fn test_dir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("ks_fmt_test_{name}_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_fmt_test_{name}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }
 
 fn fmt_stdin(input: &str) -> (bool, String, String) {
-    let mut child = Command::new(ksc_bin())
+    let mut child = Command::new(pado_bin())
         .args(["fmt", "--stdin"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .expect("spawn ksc fmt --stdin");
+        .expect("spawn pado fmt --stdin");
     child
         .stdin
         .take()
         .unwrap()
         .write_all(input.as_bytes())
         .unwrap();
-    let out = child.wait_with_output().expect("wait ksc fmt --stdin");
+    let out = child.wait_with_output().expect("wait pado fmt --stdin");
     (
         out.status.success(),
         String::from_utf8_lossy(&out.stdout).into_owned(),
@@ -67,7 +67,7 @@ fn main() {
 }
 ";
     let (ok, first, err) = fmt_stdin(before);
-    assert!(ok, "ksc fmt --stdin failed:\n{err}");
+    assert!(ok, "pado fmt --stdin failed:\n{err}");
     assert!(
         first.contains("type Point {\n    pub x: i64,\n    pub y: i64,\n}"),
         "struct formatting mismatch:\n{first}"
@@ -97,18 +97,18 @@ fn main() {
     // Idempotency: formatting again yields byte-identical output.
     let (ok2, second, err2) = fmt_stdin(&first);
     assert!(ok2, "second fmt failed:\n{err2}");
-    assert_eq!(first, second, "ksc fmt must be idempotent");
+    assert_eq!(first, second, "pado fmt must be idempotent");
 }
 
 #[test]
 fn fmt_crlf_check_and_syntax_error_skip() {
     let dir = test_dir("crlf_and_check");
-    let f_crlf = dir.join("crlf.ks");
+    let f_crlf = dir.join("crlf.pa");
     let src_crlf = "fn main() {\r\n  let x=1+2\r\n  assert(x==3)\r\n}\r\n";
     std::fs::write(&f_crlf, src_crlf).unwrap();
 
     // --check exits 1 when unformatted and leaves file untouched.
-    let chk1 = Command::new(ksc_bin())
+    let chk1 = Command::new(pado_bin())
         .args(["fmt", "--check", f_crlf.to_str().unwrap()])
         .output()
         .unwrap();
@@ -116,26 +116,26 @@ fn fmt_crlf_check_and_syntax_error_skip() {
     assert_eq!(std::fs::read_to_string(&f_crlf).unwrap(), src_crlf);
 
     // Format in place preserves CRLF.
-    let run = Command::new(ksc_bin())
+    let run = Command::new(pado_bin())
         .args(["fmt", f_crlf.to_str().unwrap()])
         .output()
         .unwrap();
-    assert!(run.status.success(), "ksc fmt failed: {}", String::from_utf8_lossy(&run.stderr));
+    assert!(run.status.success(), "pado fmt failed: {}", String::from_utf8_lossy(&run.stderr));
     let after = std::fs::read_to_string(&f_crlf).unwrap();
     assert_eq!(after, "fn main() {\r\n    let x = 1 + 2\r\n    assert(x == 3)\r\n}\r\n");
 
     // --check now exits 0.
-    let chk2 = Command::new(ksc_bin())
+    let chk2 = Command::new(pado_bin())
         .args(["fmt", "--check", f_crlf.to_str().unwrap()])
         .output()
         .unwrap();
     assert!(chk2.status.success(), "--check should exit 0 after formatting");
 
     // Syntax-error file is skipped (untouched on disk) and reports an error.
-    let f_bad = dir.join("broken.ks");
+    let f_bad = dir.join("broken.pa");
     let bad_src = "fn main( {\n  let x = \n";
     std::fs::write(&f_bad, bad_src).unwrap();
-    let bad_run = Command::new(ksc_bin())
+    let bad_run = Command::new(pado_bin())
         .args(["fmt", f_bad.to_str().unwrap()])
         .output()
         .unwrap();
@@ -151,28 +151,28 @@ fn fmt_package_root_skips_hidden_and_build() {
     std::fs::create_dir_all(dir.join("src")).unwrap();
     std::fs::create_dir_all(dir.join(".hidden")).unwrap();
     std::fs::create_dir_all(dir.join("build")).unwrap();
-    std::fs::write(dir.join("ks.toml"), "[package]\nname = \"demo\"\n").unwrap();
-    std::fs::write(dir.join("src/main.ks"), "fn main() {\n  let x=1+2\n}\n").unwrap();
-    std::fs::write(dir.join(".hidden/a.ks"), "fn f() {\n  let x=1+2\n}\n").unwrap();
-    std::fs::write(dir.join("build/b.ks"), "fn g() {\n  let x=1+2\n}\n").unwrap();
+    std::fs::write(dir.join("pado.toml"), "[package]\nname = \"demo\"\n").unwrap();
+    std::fs::write(dir.join("src/main.pa"), "fn main() {\n  let x=1+2\n}\n").unwrap();
+    std::fs::write(dir.join(".hidden/a.pa"), "fn f() {\n  let x=1+2\n}\n").unwrap();
+    std::fs::write(dir.join("build/b.pa"), "fn g() {\n  let x=1+2\n}\n").unwrap();
 
-    let run = Command::new(ksc_bin())
+    let run = Command::new(pado_bin())
         .args(["fmt"])
         .current_dir(dir.join("src"))
         .output()
         .unwrap();
-    assert!(run.status.success(), "ksc fmt in package failed: {}", String::from_utf8_lossy(&run.stderr));
+    assert!(run.status.success(), "pado fmt in package failed: {}", String::from_utf8_lossy(&run.stderr));
     assert_eq!(
-        std::fs::read_to_string(dir.join("src/main.ks")).unwrap(),
+        std::fs::read_to_string(dir.join("src/main.pa")).unwrap(),
         "fn main() {\n    let x = 1 + 2\n}\n"
     );
     // Hidden and build directories must not be touched.
     assert_eq!(
-        std::fs::read_to_string(dir.join(".hidden/a.ks")).unwrap(),
+        std::fs::read_to_string(dir.join(".hidden/a.pa")).unwrap(),
         "fn f() {\n  let x=1+2\n}\n"
     );
     assert_eq!(
-        std::fs::read_to_string(dir.join("build/b.ks")).unwrap(),
+        std::fs::read_to_string(dir.join("build/b.pa")).unwrap(),
         "fn g() {\n  let x=1+2\n}\n"
     );
 
@@ -188,7 +188,7 @@ fn collect_ks_files(dir: &Path, out: &mut Vec<PathBuf>) {
     for p in paths {
         if p.is_dir() {
             collect_ks_files(&p, out);
-        } else if p.extension().and_then(|s| s.to_str()) == Some("ks") {
+        } else if p.extension().and_then(|s| s.to_str()) == Some("pado") {
             out.push(p);
         }
     }
@@ -305,7 +305,7 @@ fn fmt_fuzz_all_compiler_and_std_files() {
     collect_ks_files(&manifest_dir.join("std"), &mut files);
     assert!(
         files.len() > 150,
-        "expected >150 .ks files in compiler/ and std/, found {}",
+        "expected >150 .pa files in compiler/ and std/, found {}",
         files.len()
     );
 
@@ -315,24 +315,24 @@ fn fmt_fuzz_all_compiler_and_std_files() {
     for (idx, path) in files.iter().enumerate() {
         let orig = std::fs::read_to_string(path).unwrap();
         let perturbed = perturb_spaces(&orig, &mut rng);
-        let dst = dir.join(format!("f_{idx:04}.ks"));
+        let dst = dir.join(format!("f_{idx:04}.pa"));
         std::fs::write(&dst, &perturbed).unwrap();
         orig_map.push((path.clone(), dst, orig));
     }
 
     // Format every perturbed file in one pass (always-on SAFETY AST/token/comment check runs on each).
-    let run = Command::new(ksc_bin())
+    let run = Command::new(pado_bin())
         .args(["fmt", dir.to_str().unwrap()])
         .output()
         .unwrap();
     assert!(
         run.status.success(),
-        "ksc fmt failed on fuzzed compiler/std files:\n{}",
+        "pado fmt failed on fuzzed compiler/std files:\n{}",
         String::from_utf8_lossy(&run.stderr)
     );
 
     // Every file must now be idempotent (`--check` exits 0).
-    let chk = Command::new(ksc_bin())
+    let chk = Command::new(pado_bin())
         .args(["fmt", "--check", dir.to_str().unwrap()])
         .output()
         .unwrap();
@@ -349,27 +349,27 @@ fn fmt_fuzz_all_compiler_and_std_files() {
 fn fmt_no_trailing_newline_lf_and_crlf() {
     // A5: files without a trailing newline must format cleanly (both LF and CRLF).
     let (ok_lf, out_lf, err_lf) = fmt_stdin("fn main() {\n  let x=1+2\n}");
-    assert!(ok_lf, "ksc fmt --stdin failed without trailing LF:\n{err_lf}");
+    assert!(ok_lf, "pado fmt --stdin failed without trailing LF:\n{err_lf}");
     assert_eq!(out_lf, "fn main() {\n    let x = 1 + 2\n}\n");
 
     let (ok_crlf, out_crlf, err_crlf) = fmt_stdin("fn main() {\r\n  let x=1+2\r\n}");
-    assert!(ok_crlf, "ksc fmt --stdin failed without trailing CRLF:\n{err_crlf}");
+    assert!(ok_crlf, "pado fmt --stdin failed without trailing CRLF:\n{err_crlf}");
     assert_eq!(out_crlf, "fn main() {\r\n    let x = 1 + 2\r\n}\r\n");
 
     let dir = test_dir("no_trailing_nl");
-    let f_lf = dir.join("no_nl.ks");
-    let f_crlf = dir.join("no_nl_crlf.ks");
+    let f_lf = dir.join("no_nl.pa");
+    let f_crlf = dir.join("no_nl_crlf.pa");
     std::fs::write(&f_lf, "fn f(a:i64)->i64 {\n  a+1\n}").unwrap();
     std::fs::write(&f_crlf, "fn f(a:i64)->i64 {\r\n  a+1\r\n}").unwrap();
 
     for f in [&f_lf, &f_crlf] {
-        let run = Command::new(ksc_bin())
+        let run = Command::new(pado_bin())
             .args(["fmt", f.to_str().unwrap()])
             .output()
             .unwrap();
         assert!(
             run.status.success(),
-            "ksc fmt failed on {} without final newline:\n{}",
+            "pado fmt failed on {} without final newline:\n{}",
             f.display(),
             String::from_utf8_lossy(&run.stderr)
         );

@@ -22,17 +22,17 @@ fn check_cases(cases: &str) {
     for case in cases.split("=== ").skip(1) {
         let (head, src) = case.split_once('\n').unwrap();
         let (name, want) = head.split_once(" | ").unwrap();
-        let dir = std::env::temp_dir().join(format!("ks_accepted_{name}_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("pado_accepted_{name}_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("t.ks"), src).unwrap();
+        std::fs::write(dir.join("t.pa"), src).unwrap();
         let rejected = want.starts_with("E00");
-        let out = Command::new(env!("CARGO_BIN_EXE_ksc"))
+        let out = Command::new(env!("CARGO_BIN_EXE_pado"))
             .current_dir(&dir)
             .args(if rejected { &["check"][..] } else { &["run", "--count-allocs"] })
-            .args(["--error-format=json", "t.ks"])
+            .args(["--error-format=json", "t.pa"])
             .output()
-            .expect("run ksc");
+            .expect("run pado");
         let _ = std::fs::remove_dir_all(&dir);
         let stdout = String::from_utf8_lossy(&out.stdout);
         let stderr = String::from_utf8_lossy(&out.stderr);
@@ -56,16 +56,16 @@ fn check_cases(cases: &str) {
 fn build_and_run(name: &str, src: &str, runs: &[(&[u8], &str)]) -> Vec<String> {
     use std::io::Write;
     use std::process::Stdio;
-    let dir = std::env::temp_dir().join(format!("ks_{name}_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_{name}_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("t.ks"), src).unwrap();
+    std::fs::write(dir.join("t.pa"), src).unwrap();
     let exe = dir.join("t.exe");
-    let out = Command::new(env!("CARGO_BIN_EXE_ksc")).current_dir(&dir).args(["build", "t.ks", "-o", "t.exe"]).output().expect("run ksc");
+    let out = Command::new(env!("CARGO_BIN_EXE_pado")).current_dir(&dir).args(["build", "t.pa", "-o", "t.exe"]).output().expect("run pado");
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let outputs = runs.iter().map(|(input, threads)| {
         let mut child = Command::new(&exe)
             .current_dir(&dir)
-            .env("KS_THREADS", threads)
+            .env("PADO_THREADS", threads)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -90,11 +90,11 @@ fn build_and_run(name: &str, src: &str, runs: &[(&[u8], &str)]) -> Vec<String> {
 
 /// Builds `src` with `flags`, runs it with `arg`, and gives what it writes to stdout and stderr.
 fn build_and_stop(name: &str, flags: &[&str], src: &str, args: &[&str]) -> Vec<(bool, String, String)> {
-    let dir = std::env::temp_dir().join(format!("ks_stop_{name}_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_stop_{name}_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("t.ks"), src).unwrap();
+    std::fs::write(dir.join("t.pa"), src).unwrap();
     let exe = dir.join("t.exe");
-    let out = Command::new(env!("CARGO_BIN_EXE_ksc")).current_dir(&dir).args(["build", "t.ks", "-o", "t.exe"]).args(flags).output().unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_pado")).current_dir(&dir).args(["build", "t.pa", "-o", "t.exe"]).args(flags).output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let run = |arg: &&str| {
         let out = Command::new(&exe).arg(arg).output().unwrap();
@@ -106,21 +106,21 @@ fn build_and_stop(name: &str, flags: &[&str], src: &str, args: &[&str]) -> Vec<(
     results
 }
 
-/// The place and code of each error of `ksc check` for these files, where `main.ks` is the root.
+/// The place and code of each error of `pado check` for these files, where `main.pa` is the root.
 fn errors_of(name: &str, files: &[(&str, &str)]) -> Vec<String> {
-    let dir = std::env::temp_dir().join(format!("ks_errors_{name}_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_errors_{name}_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     for (file, src) in files {
         std::fs::write(dir.join(file), src).unwrap();
     }
-    let args = ["check", "main.ks", "--error-format=json"];
-    let out = Command::new(env!("CARGO_BIN_EXE_ksc")).current_dir(&dir).args(args).output().unwrap();
+    let args = ["check", "main.pa", "--error-format=json"];
+    let out = Command::new(env!("CARGO_BIN_EXE_pado")).current_dir(&dir).args(args).output().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
     let err = String::from_utf8_lossy(&out.stderr).into_owned();
     let field = |line: &str, name: &str| {
         let rest = line.split_once(&format!("\"{name}\":")).unwrap_or_else(|| panic!("{line}")).1;
         rest.trim_start_matches('"').split([',', '"', '}']).next().unwrap().to_string()
     };
-    let place = |l: &str| format!("{}:{} {}", field(l, "file").trim_end_matches(".ks"), field(l, "line_start"), field(l, "code"));
+    let place = |l: &str| format!("{}:{} {}", field(l, "file").trim_end_matches(".pa"), field(l, "line_start"), field(l, "code"));
     err.lines().map(place).collect()
 }

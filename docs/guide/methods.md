@@ -10,7 +10,7 @@
 
 Type parameters of a method are inferred; `x.m[i64](v)` writes them out.
 
-```ks
+```pado
 type Point {
     x: i64,
     y: i64,

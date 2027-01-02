@@ -1,6 +1,6 @@
-//! The Rust side of the parser benchmark; see `bench/http/ks/parse.ks`.
+//! The Rust side of the parser benchmark; see `bench/http/pado/parse.pa`.
 //! Usage: http-parse-rust-safe <file of requests> <rounds> [raw]
-//! `raw` calls `httparse` alone. The KS side also reads `Content-Length`, `Connection`,
+//! `raw` calls `httparse` alone. The Pado side also reads `Content-Length`, `Connection`,
 //! `Transfer-Encoding` and `Host`, so its counterpart is the default: `httparse` and the server's
 //! header loop.
 

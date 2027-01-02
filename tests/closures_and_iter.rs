@@ -4,12 +4,12 @@ use std::process::Command;
 mod support;
 
 #[test]
-fn ksc_test_closures_and_boxed_fn() {
-    let tmp = std::env::temp_dir().join("ks_stage2_closures_test");
+fn pado_test_closures_and_boxed_fn() {
+    let tmp = std::env::temp_dir().join("pado_stage2_closures_test");
     std::fs::create_dir_all(&tmp).unwrap();
-    let ks_file = tmp.join("closures.ks");
+    let pado_file = tmp.join("closures.pa");
     std::fs::write(
-        &ks_file,
+        &pado_file,
         r#"
 fn apply(f: fn(i64) -> i64, x: i64) -> i64 {
     f(x)
@@ -84,26 +84,26 @@ fn test_escaping_boxed_fn() {
     )
     .unwrap();
 
-    let ksc = env!("CARGO_BIN_EXE_ksc");
-    let out = Command::new(ksc)
-        .args(["test", ks_file.to_str().unwrap()])
+    let pado = env!("CARGO_BIN_EXE_pado");
+    let out = Command::new(pado)
+        .args(["test", pado_file.to_str().unwrap()])
         .output()
-        .expect("run ksc test");
+        .expect("run pado test");
     assert!(
         out.status.success(),
-        "ksc test failed:\nstdout: {}\nstderr: {}",
+        "pado test failed:\nstdout: {}\nstderr: {}",
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
 }
 
 #[test]
-fn ksc_test_iterators_adapters_consumers_and_containers() {
-    let tmp = std::env::temp_dir().join("ks_stage2_iter_test");
+fn pado_test_iterators_adapters_consumers_and_containers() {
+    let tmp = std::env::temp_dir().join("pado_stage2_iter_test");
     std::fs::create_dir_all(&tmp).unwrap();
-    let ks_file = tmp.join("iterators.ks");
+    let pado_file = tmp.join("iterators.pa");
     std::fs::write(
-        &ks_file,
+        &pado_file,
         r#"
 @test
 fn test_for_in_adapters_and_consumers() {
@@ -259,14 +259,14 @@ fn test_string_bytes_map_set_iterators_and_collect() {
     )
     .unwrap();
 
-    let ksc = env!("CARGO_BIN_EXE_ksc");
-    let out = Command::new(ksc)
-        .args(["test", ks_file.to_str().unwrap()])
+    let pado = env!("CARGO_BIN_EXE_pado");
+    let out = Command::new(pado)
+        .args(["test", pado_file.to_str().unwrap()])
         .output()
-        .expect("run ksc test");
+        .expect("run pado test");
     assert!(
         out.status.success(),
-        "ksc test failed:\nstdout: {}\nstderr: {}",
+        "pado test failed:\nstdout: {}\nstderr: {}",
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
@@ -337,12 +337,12 @@ fn main() {
 
 #[test]
 fn llvm_ir_iter_and_map_filter_sum_inline_to_plain_loops() {
-    let tmp = std::env::temp_dir().join("ks_stage2_ir_check");
+    let tmp = std::env::temp_dir().join("pado_stage2_ir_check");
     std::fs::create_dir_all(&tmp).unwrap();
-    let ks_file = tmp.join("ir_check.ks");
+    let pado_file = tmp.join("ir_check.pa");
     let exe_file = tmp.join(if cfg!(windows) { "ir_check.exe" } else { "ir_check" });
     std::fs::write(
-        &ks_file,
+        &pado_file,
         r#"
 fn sum_index(xs: List[i64]) -> i64 {
     var s: i64 = 0
@@ -380,20 +380,20 @@ fn main() {
     )
     .unwrap();
 
-    let ksc = env!("CARGO_BIN_EXE_ksc");
-    let out = Command::new(ksc)
+    let pado = env!("CARGO_BIN_EXE_pado");
+    let out = Command::new(pado)
         .args([
             "build",
-            ks_file.to_str().unwrap(),
+            pado_file.to_str().unwrap(),
             "-o",
             exe_file.to_str().unwrap(),
             "--emit-llvm",
         ])
         .output()
-        .expect("run ksc build --emit-llvm");
+        .expect("run pado build --emit-llvm");
     assert!(
         out.status.success(),
-        "ksc build --emit-llvm failed:\nstderr: {}",
+        "pado build --emit-llvm failed:\nstderr: {}",
         String::from_utf8_lossy(&out.stderr)
     );
     let ll_path = exe_file.with_extension("ll");
@@ -483,29 +483,29 @@ fn main() {
 }
 "#;
     // The program returns exact values for all register and sret returns.
-    let tmp = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("ks_reg_ret_test");
+    let tmp = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("pado_reg_ret_test");
     std::fs::create_dir_all(&tmp).unwrap();
-    let ks_file = tmp.join("reg_ret.ks");
+    let pado_file = tmp.join("reg_ret.pa");
     let exe_file = tmp.join(if cfg!(windows) {
         "reg_ret.exe"
     } else {
         "reg_ret"
     });
     let _ = std::fs::remove_file(&exe_file);
-    std::fs::write(&ks_file, src).unwrap();
+    std::fs::write(&pado_file, src).unwrap();
 
-    let build = Command::new(env!("CARGO_BIN_EXE_ksc"))
+    let build = Command::new(env!("CARGO_BIN_EXE_pado"))
         .args([
             "build",
-            ks_file.to_str().unwrap(),
+            pado_file.to_str().unwrap(),
             "-o",
             exe_file.to_str().unwrap(),
         ])
         .output()
-        .expect("run ksc build for reg_ret");
+        .expect("run pado build for reg_ret");
     assert!(
         build.status.success(),
-        "ksc build failed:\n{}",
+        "pado build failed:\n{}",
         String::from_utf8_lossy(&build.stderr)
     );
 
@@ -585,14 +585,14 @@ fn main() {
 }
 
 fn run_case(name: &str, src: &str) -> String {
-    let dir = std::env::temp_dir().join(format!("ks_closures_{}_{}", name, std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_closures_{}_{}", name, std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let file = dir.join("main.ks");
+    let file = dir.join("main.pa");
     std::fs::write(&file, src).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_ksc"))
+    let out = Command::new(env!("CARGO_BIN_EXE_pado"))
         .args(["run", file.to_str().unwrap()])
         .output()
-        .expect("run ksc");
+        .expect("run pado");
     let _ = std::fs::remove_dir_all(&dir);
     assert!(
         out.status.success(),

@@ -5,18 +5,18 @@ use std::process::Command;
 /// `=== name | wanted`, then the program behind what all share. What is wanted is an error (`E0011 & part of the message`), or what the
 /// program prints, with `,` between lines, or `passes` for one with a `@test`, which also stops at an overflow. A wrong program without a `main` gets an empty one.
 fn check_cases(shared: &str, cases: &str) {
-    let ksc = env!("CARGO_BIN_EXE_ksc");
+    let pado = env!("CARGO_BIN_EXE_pado");
     let mut bad = String::new();
     for case in cases.split("=== ").skip(1) {
         let (head, text) = case.split_once('\n').unwrap();
         let (name, want) = head.split_once(" | ").unwrap();
-        let dir = std::env::temp_dir().join(format!("ks_right_{name}_{}_{:?}", std::process::id(), std::thread::current().id()));
+        let dir = std::env::temp_dir().join(format!("pado_right_{name}_{}_{:?}", std::process::id(), std::thread::current().id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let end = if text.contains("fn main()") { "" } else { "fn main() {}\n" };
-        std::fs::write(dir.join("t.ks"), format!("{shared}{text}{end}")).unwrap();
+        std::fs::write(dir.join("t.pa"), format!("{shared}{text}{end}")).unwrap();
         let is_wrong = want.starts_with("E00");
-        let out = Command::new(ksc).current_dir(&dir).args([if is_wrong { "check" } else if want == "passes" { "test" } else { "run" }, "--error-format=json", "t.ks"]).output().unwrap();
+        let out = Command::new(pado).current_dir(&dir).args([if is_wrong { "check" } else if want == "passes" { "test" } else { "run" }, "--error-format=json", "t.pa"]).output().unwrap();
         let _ = std::fs::remove_dir_all(&dir);
         let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
         let is_right = if is_wrong {
@@ -414,7 +414,7 @@ fn f(w: W) -> u8 requires w.s.byte_len() >= 1 { let v = w.clone()
     );
 }
 
-/// What `compiler/reshape.ks` found: another shape of a right program is right too.
+/// What `compiler/reshape.pa` found: another shape of a right program is right too.
 #[test]
 fn other_shapes() {
     check_cases(

@@ -1,7 +1,7 @@
-# HTTP server benchmark: `examples/http` (KS) against `bench/http/rust_safe`, on loopback.
+# HTTP server benchmark: `examples/http` (Pado) against `bench/http/rust_safe`, on loopback.
 # Every round runs each case once with each server, always in a fresh server process, and the server
 # that goes first alternates. Rounds that are complete when -StopAfterMinutes is over still count.
-# The result is x-times Rust: ks req/s / rust req/s, each the median over the rounds.
+# The result is x-times Rust: pado req/s / rust req/s, each the median over the rounds.
 # The default masks are for an i3-1315U (logical CPUs 0-3: two P-cores with two threads each, 4-7:
 # four E-cores): the server gets one thread of each P-core, the load generator the E-cores.
 param(
@@ -23,15 +23,15 @@ $inv = [System.Globalization.CultureInfo]::InvariantCulture
 $env:RUSTFLAGS = "-C target-cpu=native"
 $benchToml = Join-Path $repoRoot "bench\Cargo.toml"
 python (Join-Path $repoRoot "bench\code\run.py") build
-if ($LASTEXITCODE -ne 0) { throw "the build of ksc failed" }
+if ($LASTEXITCODE -ne 0) { throw "the build of pado failed" }
 cargo build --release --manifest-path $benchToml -p http-rust-safe -p http-loadgen --quiet
 if ($LASTEXITCODE -ne 0) { throw "cargo build of the Rust server or the load generator failed" }
 $buildDir = Join-Path $PSScriptRoot "build"
 New-Item -ItemType Directory -Force $buildDir | Out-Null
-$ksServer = Join-Path $buildDir "http-ks.exe"
-& (Join-Path $repoRoot "bench\code\build\ksc.exe") build (Join-Path $repoRoot "examples\http\main.ks") -o $ksServer
-if ($LASTEXITCODE -ne 0) { throw "ksc build of the server failed" }
-$servers = [ordered]@{ ks = $ksServer; rust = Join-Path $repoRoot "bench\target\release\http-rust-safe.exe" }
+$ksServer = Join-Path $buildDir "http-pado.exe"
+& (Join-Path $repoRoot "bench\code\build\pado.exe") build (Join-Path $repoRoot "examples\http\main.pa") -o $ksServer
+if ($LASTEXITCODE -ne 0) { throw "pado build of the server failed" }
+$servers = [ordered]@{ pado = $ksServer; rust = Join-Path $repoRoot "bench\target\release\http-rust-safe.exe" }
 $loadgen = Join-Path $repoRoot "bench\target\release\http-loadgen.exe"
 
 $cases = @(
@@ -95,7 +95,7 @@ try {
     :rounds for ($round = 0; $round -lt $Rounds; $round++) {
         $ofRound = @()
         for ($c = 0; $c -lt $cases.Count; $c++) {
-            $order = if (($round + $c) % 2) { @("rust", "ks") } else { @("ks", "rust") }
+            $order = if (($round + $c) % 2) { @("rust", "pado") } else { @("pado", "rust") }
             foreach ($lang in $order) {
                 if ($clock.Elapsed.TotalMinutes -ge $StopAfterMinutes) {
                     Write-Host "Time is over: round $($round + 1) is left out."
@@ -119,7 +119,7 @@ if ($finished -eq 0) { throw "no complete round" }
 Write-Host ("`n{0} complete rounds, {1} runs, {2:F1} minutes. Medians:" -f $finished, $runs, $clock.Elapsed.TotalMinutes)
 $csvPath = Join-Path $repoRoot "bench\results\http.csv"
 if (-not $NoCsv -and -not (Test-Path $csvPath)) {
-    Set-Content $csvPath "date,commit,case,rounds,ks_req_s,rust_req_s,x_times_rust,ks_sigma_pct,rust_sigma_pct,ks_p50_us,rust_p50_us,ks_p99_us,rust_p99_us,ks_cpu_us,rust_cpu_us,ks_user_us,rust_user_us" -Encoding UTF8
+    Set-Content $csvPath "date,commit,case,rounds,pado_req_s,rust_req_s,x_times_rust,pado_sigma_pct,rust_sigma_pct,pado_p50_us,rust_p50_us,pado_p99_us,rust_p99_us,pado_cpu_us,rust_cpu_us,pado_user_us,rust_user_us" -Encoding UTF8
 }
 $date = (Get-Date).ToString("yyyy-MM-dd")
 $commit = (git -C $repoRoot rev-parse --short HEAD).Trim()
@@ -130,15 +130,15 @@ foreach ($case in $cases) {
         foreach ($f in "req_s", "p50_us", "p99_us", "cpu_us", "user_us") { $m["$lang.$f"] = Get-Median @($rs.$f) }
         $m["$lang.sigma"] = Get-SigmaPercent @($rs.req_s)
     }
-    $ratio = $m["ks.req_s"] / $m["rust.req_s"]
-    $noisy = if ($m["ks.sigma"] -gt 5 -or $m["rust.sigma"] -gt 5) { " [NOISY: sigma > 5%]" } else { "" }
+    $ratio = $m["pado.req_s"] / $m["rust.req_s"]
+    $noisy = if ($m["pado.sigma"] -gt 5 -or $m["rust.sigma"] -gt 5) { " [NOISY: sigma > 5%]" } else { "" }
     $slower = if ($ratio -lt 1) { " [BELOW 1.0x]" } else { "" }
     Write-Host ([string]::Format($inv, "{0,-25} {1:F3}x Rust | req/s {2:F0} vs {3:F0} | sigma {4:F1}% vs {5:F1}% | p50 {6:F1} vs {7:F1} us | p99 {8:F1} vs {9:F1} us | server cpu/req {10:F2} vs {11:F2} us (user {12:F2} vs {13:F2}){14}{15}",
-        $case.Name, $ratio, $m["ks.req_s"], $m["rust.req_s"], $m["ks.sigma"], $m["rust.sigma"], $m["ks.p50_us"], $m["rust.p50_us"],
-        $m["ks.p99_us"], $m["rust.p99_us"], $m["ks.cpu_us"], $m["rust.cpu_us"], $m["ks.user_us"], $m["rust.user_us"], $slower, $noisy))
+        $case.Name, $ratio, $m["pado.req_s"], $m["rust.req_s"], $m["pado.sigma"], $m["rust.sigma"], $m["pado.p50_us"], $m["rust.p50_us"],
+        $m["pado.p99_us"], $m["rust.p99_us"], $m["pado.cpu_us"], $m["rust.cpu_us"], $m["pado.user_us"], $m["rust.user_us"], $slower, $noisy))
     if (-not $NoCsv) {
         Add-Content $csvPath ([string]::Format($inv, "{0},{1},{2},{3},{4:F0},{5:F0},{6:F4},{7:F2},{8:F2},{9:F2},{10:F2},{11:F2},{12:F2},{13:F3},{14:F3},{15:F3},{16:F3}",
-            $date, $commit, $case.Name, $finished, $m["ks.req_s"], $m["rust.req_s"], $ratio, $m["ks.sigma"], $m["rust.sigma"], $m["ks.p50_us"], $m["rust.p50_us"],
-            $m["ks.p99_us"], $m["rust.p99_us"], $m["ks.cpu_us"], $m["rust.cpu_us"], $m["ks.user_us"], $m["rust.user_us"])) -Encoding UTF8
+            $date, $commit, $case.Name, $finished, $m["pado.req_s"], $m["rust.req_s"], $ratio, $m["pado.sigma"], $m["rust.sigma"], $m["pado.p50_us"], $m["rust.p50_us"],
+            $m["pado.p99_us"], $m["rust.p99_us"], $m["pado.cpu_us"], $m["rust.cpu_us"], $m["pado.user_us"], $m["rust.user_us"])) -Encoding UTF8
     }
 }

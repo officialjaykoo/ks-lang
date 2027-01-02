@@ -5,13 +5,13 @@ use std::process::Command;
 
 /// Builds and runs `src`, and returns the optimized LLVM IR and the output.
 fn run(name: &str, src: &str, flags: &[&str]) -> (String, String) {
-    let dir = std::env::temp_dir().join("ks_test_in_place");
+    let dir = std::env::temp_dir().join("pado_test_in_place");
     std::fs::create_dir_all(&dir).expect("a directory");
-    let file = dir.join(format!("{name}.ks"));
+    let file = dir.join(format!("{name}.pa"));
     std::fs::write(&file, src).expect("the program");
     let exe = dir.join(format!("{name}{}.exe", flags.concat()));
-    let out = Command::new(env!("CARGO_BIN_EXE_ksc"))
-        .args(["build", "--emit-llvm"]).arg(&file).args(flags).arg("-o").arg(&exe).output().expect("run ksc");
+    let out = Command::new(env!("CARGO_BIN_EXE_pado"))
+        .args(["build", "--emit-llvm"]).arg(&file).args(flags).arg("-o").arg(&exe).output().expect("run pado");
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let out = Command::new(&exe).output().expect("run the program");
     assert!(out.status.success(), "{name}: {} {}", out.status, String::from_utf8_lossy(&out.stderr));

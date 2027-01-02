@@ -22,7 +22,7 @@ Fastest first:
 
 For numbers see [parsing](parsing.md).
 
-```ks
+```pado
 fn count_comments(io: Io) -> Result[usize, IoError] {
     var line = String.new()
     var count = 0usize

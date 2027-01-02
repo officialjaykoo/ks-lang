@@ -1,4 +1,4 @@
-//! Tokio counterpart of `ks/channels.ks`.
+//! Tokio counterpart of `pado/channels.pa`.
 use tokio::sync::mpsc::channel;
 
 async fn many(n: i64) -> i64 {

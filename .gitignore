@@ -1,7 +1,7 @@
 # Cargo build output
 /target/
 
-# Compiler and linker outputs (ksc smoke, benchmarks, C baselines)
+# Compiler and linker outputs (pado smoke, benchmarks, C baselines)
 *.o
 *.obj
 *.exe

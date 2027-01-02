@@ -2,15 +2,15 @@
 
 use std::process::Command;
 
-/// Runs `ksc <args> t.ks` in a new folder; gives its success, its output and the LLVM IR if asked for.
-fn ksc(tag: &str, args: &[&str], src: &str) -> (bool, String, String) {
-    let dir = std::env::temp_dir().join(format!("ks_usability_{tag}_{}", std::process::id()));
+/// Runs `pado <args> t.pa` in a new folder; gives its success, its output and the LLVM IR if asked for.
+fn pado(tag: &str, args: &[&str], src: &str) -> (bool, String, String) {
+    let dir = std::env::temp_dir().join(format!("pado_usability_{tag}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("t.ks"), src).unwrap();
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_ksc"));
-    cmd.current_dir(&dir).args(args).args(["--error-format=json", "t.ks"]);
-    let out = cmd.output().expect("run ksc");
+    std::fs::write(dir.join("t.pa"), src).unwrap();
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_pado"));
+    cmd.current_dir(&dir).args(args).args(["--error-format=json", "t.pa"]);
+    let out = cmd.output().expect("run pado");
     let ir = std::fs::read_to_string(dir.join("t.ll")).unwrap_or_default();
     let _ = std::fs::remove_dir_all(&dir);
     let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
@@ -18,17 +18,17 @@ fn ksc(tag: &str, args: &[&str], src: &str) -> (bool, String, String) {
 }
 
 fn prints(tag: &str, src: &str, expected: &str) {
-    let (ok, text, _) = ksc(tag, &["run"], src);
+    let (ok, text, _) = pado(tag, &["run"], src);
     assert!(ok, "{tag}: {text}");
     assert_eq!(text.trim(), expected.trim(), "{tag}");
 }
 
 fn rejects(tag: &str, src: &str, code: &str, message: &str) {
-    let (ok, text, _) = ksc(tag, &["check"], src);
+    let (ok, text, _) = pado(tag, &["check"], src);
     assert!(!ok && text.contains(code) && text.contains(message), "{tag}: {text}");
 }
 
-/// The name that the code of the exported function `name` has: the compiler in KS gives it an alias.
+/// The name that the code of the exported function `name` has: the compiler in Pado gives it an alias.
 fn inner_name<'a>(ir: &'a str, name: &'a str) -> &'a str {
     let line = ir.lines().find_map(|l| l.strip_prefix(&format!("@{name} = alias ptr, ptr @")));
     line.unwrap_or(name)
@@ -71,7 +71,7 @@ fn main() {
 "##, r##"3 5 6 2.5 r 9 4 8 3
 1996959894 cbf43926 one 3"##);
     let src = "comptime let SQ: Array[i64, 6] = [0, 1, 4, 9, 16, 25]\n@export(\"at\")\npub fn at(i: usize) -> i64 { SQ[checked i] }\nfn main() { }\n";
-    let (ok, text, ir) = ksc("ir", &["build", "--emit-llvm", "-o", "t.exe"], src);
+    let (ok, text, ir) = pado("ir", &["build", "--emit-llvm", "-o", "t.exe"], src);
     assert!(ok, "{text}");
     let body = ir.split(&format!("@{}(", inner_name(&ir, "at"))).nth(1).and_then(|b| b.split("\n}").next()).unwrap_or_default();
     assert!(body.contains("getelementptr") && !body.contains("store"), "{ir}");
@@ -81,11 +81,11 @@ fn main() {
         @export(\"at\")\npub fn at(i: usize) -> bool { KINDS[checked i] == Kind.B }\n\
         fn main() {\n    let k = BlockingIo.new().args().len()\n    assert(at(k + 1) && !at(k) && at(k + 4))\n    \
         let (n, kind) = NUMBERED[checked k]\n    assert(n == 8 && kind == Kind.A)\n}\n";
-    let (ok, text, ir) = ksc("enum_ir", &["build", "--emit-llvm", "-o", "t.exe"], src);
+    let (ok, text, ir) = pado("enum_ir", &["build", "--emit-llvm", "-o", "t.exe"], src);
     assert!(ok, "{text}");
     let body = ir.split(&format!("@{}(", inner_name(&ir, "at"))).nth(1).and_then(|b| b.split("\n}").next()).unwrap_or_default();
     assert!(body.contains("icmp") && !body.contains("store") && !body.contains("alloca"), "{ir}");
-    let (ok, text, _) = ksc("enum_run", &["run"], src);
+    let (ok, text, _) = pado("enum_run", &["run"], src);
     assert!(ok, "{text}");
     rejects("oob", r##"comptime let SQ = [0, 1]
 fn main() { let x = SQ[2usize] }
@@ -347,7 +347,7 @@ fn main() {
     io.println(f"{after - before}")
 }
 "##;
-    let (ok, text, _) = ksc("print_allocs", &["run", "--count-allocs"], src);
+    let (ok, text, _) = pado("print_allocs", &["run", "--count-allocs"], src);
     assert!(ok, "{text}");
     let lines: Vec<&str> = text.lines().collect();
     assert_eq!(lines.iter().filter(|l| **l == "0").count(), 1, "{text}");
@@ -387,13 +387,13 @@ fn a_plain_string_with_a_placeholder_is_an_error() {
 }
 
 #[test]
-fn ksc_fix_makes_a_plain_string_an_f_string() {
-    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("ks_usability_fix_placeholder");
+fn pado_fix_makes_a_plain_string_an_f_string() {
+    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("pado_usability_fix_placeholder");
     std::fs::create_dir_all(&dir).unwrap();
-    let file = dir.join("t.ks");
+    let file = dir.join("t.pa");
     let src = "fn main() {\n    let x = 5\n    BlockingIo.new().println(\"{x} set {1, 2} {nope} {x:>3}\")\n}\n";
     std::fs::write(&file, src).unwrap();
-    let run = |cmd: &str| std::process::Command::new(env!("CARGO_BIN_EXE_ksc")).arg(cmd).arg(&file).output().unwrap();
+    let run = |cmd: &str| std::process::Command::new(env!("CARGO_BIN_EXE_pado")).arg(cmd).arg(&file).output().unwrap();
     assert!(run("fix").status.success());
     let fixed = std::fs::read_to_string(&file).unwrap();
     assert!(fixed.contains(r#"println(f"{x} set {{1, 2}} {{nope}} {x:>3}")"#), "{fixed}");
@@ -464,6 +464,6 @@ fn main() {
 fn count_ones_is_one_instruction() {
     let src = "fn main() {\n    let io = BlockingIo.new()\n    for x in [0u64, 7u64, 1u64 << 63u64, 0xffffffffffffffffu64][..] { io.println(f\"{x.count_ones()}\") }\n    let n = io.read_all_bytes().unwrap().len().to_u64()\n    io.println(f\"{n.count_ones()}\")\n}\n";
     prints("ones", src, "0\n3\n1\n64\n0");
-    let (ok, text, ir) = ksc("ones_ir", &["build", "--emit-llvm"], src);
+    let (ok, text, ir) = pado("ones_ir", &["build", "--emit-llvm"], src);
     assert!(ok && ir.contains("@llvm.ctpop.i64"), "{text}");
 }

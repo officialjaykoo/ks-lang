@@ -17,22 +17,22 @@ After a `:` in the braces:
 
 `{x}` uses the trait `Show`, `{x:?}` uses `Debug`: [derive](derive.md) writes them for your types.
 
-```ks
+```pado
 @test
 fn test_formatting() {
-    let name = String.from_str("KS")
+    let name = String.from_str("Pado")
     let n = 255
     let pi = 3.14159
 
     let msg = f"{name}: dec={n}, hex={n:04X}, bin={10:b}, pi={pi:.2}".to_string()
-    assert(msg.as_str() == "KS: dec=255, hex=00FF, bin=1010, pi=3.14")
+    assert(msg.as_str() == "Pado: dec=255, hex=00FF, bin=1010, pi=3.14")
 
     // Reuse an existing buffer with zero intermediate allocations
     var buf = String.with_capacity(64usize)
     buf.write_format(f"[{name:*^6}] ")
     let tup = (1, "ok")
     buf.write_format(f"tup={tup:?}")
-    assert(buf.as_str() == "[**KS**] tup=(1, \"ok\")")
+    assert(buf.as_str() == "[**Pado**] tup=(1, \"ok\")")
 }
 ```
 

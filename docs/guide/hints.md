@@ -1,8 +1,8 @@
 # Hints
 
-What the lines with `hint:` of `ksc check` mean, and how to turn them off.
+What the lines with `hint:` of `pado check` mean, and how to turn them off.
 
-A hint is not an error. It says that a faster way is certain, and where: take it, unless the code runs only once and is clearer as it is. `ksc check a.ks --hints=off` shows none. With `--error-format=json` a hint is a line like that of an error, with `"severity":"hint"`, the rule as `"code"` and the faster way as `"hint"`. The exit code counts only errors.
+A hint is not an error. It says that a faster way is certain, and where: take it, unless the code runs only once and is clearer as it is. `pado check a.pa --hints=off` shows none. With `--error-format=json` a hint is a line like that of an error, with `"severity":"hint"`, the rule as `"code"` and the faster way as `"hint"`. The exit code counts only errors.
 
 | Rule | The slow way | The faster way |
 |---|---|---|
@@ -18,9 +18,9 @@ A hint is not an error. It says that a faster way is certain, and where: take it
 
 `known-length` is right more often than it matters, so those lines come last, and only the first five are shown (all of them in JSON).
 
-No hint does not mean that the program is fast. The method and the layout of the data count most, and no rule sees those: the table "Choose first" in [start](start.md). What is left in the loops after all optimizations: `ksc build --why-slow`.
+No hint does not mean that the program is fast. The method and the layout of the data count most, and no rule sees those: the table "Choose first" in [start](start.md). What is left in the loops after all optimizations: `pado build --why-slow`.
 
-```ks
+```pado
 // None of these has a hint.
 fn lengths(words: List[String]) -> Map[i64, i64] {
     var seen = Map[i64, i64].new()

@@ -1,5 +1,5 @@
 //! The accesses that the prover always proves, whatever the code around them is. The set is
-//! written down in `compiler/prove/prover.ks`. A case here may never become unproven: only add.
+//! written down in `compiler/prove/prover.pa`. A case here may never become unproven: only add.
 
 use std::process::Command;
 
@@ -28,12 +28,12 @@ const CASES: &[(&str, &str)] = &[
 /// A check before a call that is always true goes, and the call then has to prove the same without it.
 #[test]
 fn a_checked_call_after_a_search_compiles() {
-    let file = std::env::temp_dir().join(format!("ks_search_{}.ks", std::process::id()));
+    let file = std::env::temp_dir().join(format!("pado_search_{}.pa", std::process::id()));
     let code = "fn add(x: i64, inout all: List[i64]) {\n var (low, high) = (0usize, all.len())\n while low < high {\n let middle = low + (high - low) / 2\n \
                 if all[checked middle] < x { low = middle + 1 } else { high = middle }\n }\n all.insert(checked low, x)\n}\n\
                 fn main() {\n var all = List[i64].new()\n for x in [5, 1, 9][..] { add(x, &all) }\n assert(all[checked 0] == 1 && all[checked 2] == 9)\n}\n";
     std::fs::write(&file, code).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_ksc")).args(["run", file.to_str().unwrap()]).output().unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_pado")).args(["run", file.to_str().unwrap()]).output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let _ = std::fs::remove_file(&file);
 }
@@ -86,11 +86,11 @@ fn main() {{
         text += &noise(copies, &mut next);
         text += part;
     }
-    let dir = std::env::temp_dir().join(format!("ks_proven_set_{name}_{copies}_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_proven_set_{name}_{copies}_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("main.ks");
+    let path = dir.join("main.pa");
     std::fs::write(&path, &text).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_ksc")).args(["check", "--unproven"]).arg(&path).output().unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_pado")).args(["check", "--unproven"]).arg(&path).output().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
     assert!(out.status.success(), "{name}: {}\n{text}", String::from_utf8_lossy(&out.stderr));
     String::from_utf8(out.stdout).unwrap().replace("\r\n", "\n")
@@ -178,20 +178,20 @@ const WRITTEN: &[(&str, &str, Option<&str>)] = &[
 
 #[test]
 fn what_is_written_twice_masked_or_halved() {
-    let dir = std::env::temp_dir().join(format!("ks_written_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_written_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let mut wrong = Vec::new();
     let head = |name: &str, code: &str| format!("fn {name}(xs: List[i64], i: usize, h: usize, x: i64) -> i64 {{\n var s = 0\n {code}\n s\n}}\n");
-    let ksc = |args: &[&str]| {
-        let out = Command::new(env!("CARGO_BIN_EXE_ksc")).args(args).env("NO_COLOR", "1").output().unwrap();
+    let pado = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_pado")).args(args).env("NO_COLOR", "1").output().unwrap();
         (out.status.success(), String::from_utf8_lossy(&out.stderr).into_owned())
     };
     let (mut all, mut calls) = (String::new(), String::new());
     for (name, code, message) in WRITTEN {
-        let file = dir.join(format!("{name}.ks"));
+        let file = dir.join(format!("{name}.pa"));
         let text = head(name, code);
         std::fs::write(&file, format!("{text}fn main() {{ let xs = List[i64].filled(9, 1)\n assert({name}(xs, 1, 1, 1) >= 0) }}\n")).unwrap();
-        let (ok, said) = ksc(&["check", file.to_str().unwrap()]);
+        let (ok, said) = pado(&["check", file.to_str().unwrap()]);
         let as_wanted = match message {
             None => ok,
             Some(message) => !ok && said.contains("E0046") && said.contains(message),
@@ -206,7 +206,7 @@ fn what_is_written_twice_masked_or_halved() {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     // What is proven runs with every number that may wrap.
-    let file = dir.join("all.ks");
+    let file = dir.join("all.pa");
     let exe = dir.join("all.exe");
     let main = format!(
         "fn main() {{\n let one = BlockingIo.new().args().len()\n var near = List[usize].new()\n for k in 0usize..12usize {{ near.push(k * one)\n near.push(0usize - k * one)\n \
@@ -215,7 +215,7 @@ fn what_is_written_twice_masked_or_halved() {
          assert(t > 0)\n}}\n"
     );
     std::fs::write(&file, all + &main).unwrap();
-    let built = Command::new(env!("CARGO_BIN_EXE_ksc"))
+    let built = Command::new(env!("CARGO_BIN_EXE_pado"))
         .args(["build", file.to_str().unwrap(), "-o", exe.to_str().unwrap()])
         .output()
         .unwrap();
@@ -226,10 +226,10 @@ fn what_is_written_twice_masked_or_halved() {
 }
 
 #[test]
-fn ksc_check_proofs_emits_runtime_checks() {
-    let dir = std::env::temp_dir().join(format!("ks_check_proofs_{}", std::process::id()));
+fn pado_check_proofs_emits_runtime_checks() {
+    let dir = std::env::temp_dir().join(format!("pado_check_proofs_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let file = dir.join("main.ks");
+    let file = dir.join("main.pa");
     let exe_plain = dir.join("plain.exe");
     let exe_chk = dir.join("chk.exe");
     let src = r#"
@@ -256,18 +256,18 @@ fn main() {
 
     let raw_plain = dir.join("plain.raw.ll");
     let raw_chk = dir.join("chk.raw.ll");
-    let plain = Command::new(env!("CARGO_BIN_EXE_ksc"))
+    let plain = Command::new(env!("CARGO_BIN_EXE_pado"))
         .args(["build", file.to_str().unwrap(), "-o", exe_plain.to_str().unwrap(), &format!("--raw={}", raw_plain.display())])
-        .env_remove("KSC_CHECK_PROOFS")
+        .env_remove("PADO_CHECK_PROOFS")
         .output()
         .unwrap();
     assert!(plain.status.success(), "{}", String::from_utf8_lossy(&plain.stderr));
     let ll_plain = std::fs::read_to_string(&raw_plain).unwrap();
     assert!(!ll_plain.contains("proof is wrong"), "plain build must not contain proof-check strings");
 
-    let chk = Command::new(env!("CARGO_BIN_EXE_ksc"))
+    let chk = Command::new(env!("CARGO_BIN_EXE_pado"))
         .args(["build", file.to_str().unwrap(), "-o", exe_chk.to_str().unwrap(), &format!("--raw={}", raw_chk.display())])
-        .env("KSC_CHECK_PROOFS", "1")
+        .env("PADO_CHECK_PROOFS", "1")
         .output()
         .unwrap();
     assert!(chk.status.success(), "{}", String::from_utf8_lossy(&chk.stderr));
@@ -284,7 +284,7 @@ fn main() {
 
 #[test]
 fn eight_prover_patterns_and_nearest_wrong() {
-    let dir = std::env::temp_dir().join(format!("ks_eight_patterns_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_eight_patterns_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
 
     let ok_src = r#"
@@ -394,15 +394,15 @@ fn main() {
     assert(t.len() == 4)
 }
 "#;
-    let ok_file = dir.join("ok.ks");
+    let ok_file = dir.join("ok.pa");
     let ok_exe = dir.join("ok.exe");
     std::fs::write(&ok_file, ok_src).unwrap();
-    let built = Command::new(env!("CARGO_BIN_EXE_ksc"))
+    let built = Command::new(env!("CARGO_BIN_EXE_pado"))
         .args(["build", ok_file.to_str().unwrap(), "-o", ok_exe.to_str().unwrap()])
-        .env("KSC_CHECK_PROOFS", "1")
+        .env("PADO_CHECK_PROOFS", "1")
         .output()
         .unwrap();
-    assert!(built.status.success(), "ok.ks failed to build:\n{}", String::from_utf8_lossy(&built.stderr));
+    assert!(built.status.success(), "ok.pa failed to build:\n{}", String::from_utf8_lossy(&built.stderr));
     let run = Command::new(&ok_exe).output().unwrap();
     assert!(run.status.success() && run.stderr.is_empty(), "ok.exe failed:\n{}", String::from_utf8_lossy(&run.stderr));
 
@@ -424,9 +424,9 @@ fn main() {
     ];
     let mut bad = Vec::new();
     for (name, src) in wrongs {
-        let f = dir.join(format!("wrong_{name}.ks"));
+        let f = dir.join(format!("wrong_{name}.pa"));
         std::fs::write(&f, src).unwrap();
-        let out = Command::new(env!("CARGO_BIN_EXE_ksc"))
+        let out = Command::new(env!("CARGO_BIN_EXE_pado"))
             .args(["check", f.to_str().unwrap()])
             .env("NO_COLOR", "1")
             .output()

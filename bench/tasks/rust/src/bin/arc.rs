@@ -1,4 +1,4 @@
-//! Tokio counterpart of `ks/arc.ks`.
+//! Tokio counterpart of `pado/arc.pa`.
 use std::sync::Arc;
 
 async fn run(is_shared: bool, clones: i64) -> i64 {

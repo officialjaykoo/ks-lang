@@ -688,7 +688,7 @@ class Gen:
         e = self.changed(v, p, t) if t[0] != 'p' and self.readable(v, p) and r.random() < 0.6 else self.expr(t)
         self.target = None
         self.filled(v, p)
-        # An error in KS.
+        # An error in Pado.
         if e[0] == 'use' and e[2:4] == [v.name, p]:
             e = self.make(t, 1)
         return [['set', v.name, p, t, e]]
@@ -1198,7 +1198,7 @@ class Text:
         return '\n'.join([HEAD, *(self.declaration(self.types.decls[n]) for n in self.used), *digests, *lists, *fns, proof_fn, main])
 
     def proof_patterns(self):
-        """Exercises the 8 prover patterns with seed-derived inputs so KSC_CHECK_PROOFS=1 validates them."""
+        """Exercises the 8 prover patterns with seed-derived inputs so PADO_CHECK_PROOFS=1 validates them."""
         n = (len(self.p.roots) + len(self.p.functions())) % 7 + 2
         k = n // 2
         fn_code = f'''@derive(Id, Copy, Eq)

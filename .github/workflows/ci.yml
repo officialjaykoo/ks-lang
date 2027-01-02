@@ -1,4 +1,4 @@
-# The test suite on Linux with the KS compiler, on both kinds of CPU. Only by hand: the suite runs on the laptop.
+# The test suite on Linux with the Pado compiler, on both kinds of CPU. Only by hand: the suite runs on the laptop.
 name: CI
 
 on:
@@ -9,7 +9,7 @@ permissions:
 
 env:
   DEBIAN_FRONTEND: noninteractive
-  KS_CC: clang-23
+  PADO_CC: clang-23
 
 jobs:
   test-linux-x64:

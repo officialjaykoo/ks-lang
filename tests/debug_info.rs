@@ -58,10 +58,10 @@ fn extract_stripped_fn_body(ir: &str, fn_name: &str, build_label: &str) -> Vec<S
 
 #[test]
 fn debug_info_g_emits_dwarf_metadata_and_runs() {
-    let dir = std::env::temp_dir().join(format!("ks_s4_dbg_full_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_s4_dbg_full_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let ks_file = dir.join("dbg_prog.ks");
+    let pado_file = dir.join("dbg_prog.pa");
     let exe_file = dir.join(if cfg!(windows) {
         "dbg_prog.exe"
     } else {
@@ -96,22 +96,22 @@ fn main() {
     assert(res == 2 * n + 35)
 }
 ";
-    std::fs::write(&ks_file, src).unwrap();
+    std::fs::write(&pado_file, src).unwrap();
 
-    let out = Command::new(env!("CARGO_BIN_EXE_ksc"))
+    let out = Command::new(env!("CARGO_BIN_EXE_pado"))
         .args([
             "build",
             "-g",
             "--emit-llvm",
-            ks_file.to_str().unwrap(),
+            pado_file.to_str().unwrap(),
             "-o",
             exe_file.to_str().unwrap(),
         ])
         .output()
-        .expect("run ksc build -g --emit-llvm");
+        .expect("run pado build -g --emit-llvm");
     assert!(
         out.status.success(),
-        "ksc build -g failed:\nstderr: {}",
+        "pado build -g failed:\nstderr: {}",
         String::from_utf8_lossy(&out.stderr)
     );
 
@@ -131,7 +131,7 @@ fn main() {
     );
     assert!(
         ir.contains("!DILocation(line: 7,") || ir.contains("!DILocation(line: 6,"),
-        "expected !DILocation matching KS source line 6/7 in -g IR:\n{ir}"
+        "expected !DILocation matching Pado source line 6/7 in -g IR:\n{ir}"
     );
     assert!(
         ir.contains("!DILocalVariable(name: \"total\""),
@@ -150,10 +150,10 @@ fn main() {
 
 #[test]
 fn debug_info_g1_preserves_optimized_ir_without_variables() {
-    let dir = std::env::temp_dir().join(format!("ks_s4_dbg_g1_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_s4_dbg_g1_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let ks_file = dir.join("g1_prog.ks");
+    let pado_file = dir.join("g1_prog.pa");
     let exe_none = dir.join(if cfg!(windows) {
         "no_dbg.exe"
     } else {
@@ -181,36 +181,36 @@ fn main() {
     assert(r > 0)
 }
 ";
-    std::fs::write(&ks_file, src).unwrap();
+    std::fs::write(&pado_file, src).unwrap();
 
-    let ksc = env!("CARGO_BIN_EXE_ksc");
-    let out_none = Command::new(ksc)
+    let pado = env!("CARGO_BIN_EXE_pado");
+    let out_none = Command::new(pado)
         .args([
             "build",
             "--emit-llvm",
-            ks_file.to_str().unwrap(),
+            pado_file.to_str().unwrap(),
             "-o",
             exe_none.to_str().unwrap(),
         ])
         .output()
-        .expect("run ksc build without -g");
+        .expect("run pado build without -g");
     assert!(
         out_none.status.success(),
         "no-debug build failed:\nstderr: {}",
         String::from_utf8_lossy(&out_none.stderr)
     );
 
-    let out_g1 = Command::new(ksc)
+    let out_g1 = Command::new(pado)
         .args([
             "build",
             "-g1",
             "--emit-llvm",
-            ks_file.to_str().unwrap(),
+            pado_file.to_str().unwrap(),
             "-o",
             exe_g1.to_str().unwrap(),
         ])
         .output()
-        .expect("run ksc build -g1");
+        .expect("run pado build -g1");
     assert!(
         out_g1.status.success(),
         "-g1 build failed:\nstderr: {}",
@@ -239,40 +239,40 @@ fn main() {
     );
 
     // Optimized IR instructions for `work` must stay identical once debug metadata is stripped.
-    // `main` installs `__ks_trace_init()` under `-g1` for crash/stop call paths.
+    // `main` installs `__pado_trace_init()` under `-g1` for crash/stop call paths.
     assert_eq!(
         extract_stripped_fn_body(&ir_none, "work", "no-debug"),
         extract_stripped_fn_body(&ir_g1, "work", "-g1"),
         "optimized IR for `work` changed under -g1"
     );
-    assert!(!ir_none.contains("__ks_trace_init"), "no-debug build must not call __ks_trace_init");
-    assert!(ir_g1.contains("__ks_trace_init"), "-g1 build should install __ks_trace_init");
+    assert!(!ir_none.contains("__pado_trace_init"), "no-debug build must not call __pado_trace_init");
+    assert!(ir_g1.contains("__pado_trace_init"), "-g1 build should install __pado_trace_init");
 
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn debug_info_g1_leaves_at_f_in_string_constants_alone() {
-    let dir = std::env::temp_dir().join(format!("ks_s4_dbg_atf_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_s4_dbg_atf_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let ks_file = dir.join("atf.ks");
+    let pado_file = dir.join("atf.pa");
     let exe = dir.join(if cfg!(windows) { "atf.exe" } else { "atf" });
     let src = "fn main() {\n    let io = BlockingIo.new()\n    io.println(\"mail @f0 @f1\")\n}\n";
-    std::fs::write(&ks_file, src).unwrap();
+    std::fs::write(&pado_file, src).unwrap();
 
-    let ksc = env!("CARGO_BIN_EXE_ksc");
-    let out = Command::new(ksc)
+    let pado = env!("CARGO_BIN_EXE_pado");
+    let out = Command::new(pado)
         .args([
             "build",
             "-g1",
             "--emit-llvm",
-            ks_file.to_str().unwrap(),
+            pado_file.to_str().unwrap(),
             "-o",
             exe.to_str().unwrap(),
         ])
         .output()
-        .expect("run ksc build -g1 --emit-llvm");
+        .expect("run pado build -g1 --emit-llvm");
     assert!(
         out.status.success(),
         "-g1 build failed:\nstderr: {}",
@@ -291,30 +291,30 @@ fn debug_info_g1_leaves_at_f_in_string_constants_alone() {
 
 #[test]
 fn call_path_on_stop_and_crash_with_g1() {
-    let dir = std::env::temp_dir().join(format!("ks_call_path_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_call_path_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let ksc = env!("CARGO_BIN_EXE_ksc");
+    let pado = env!("CARGO_BIN_EXE_pado");
 
     // 1. Stop inside inlined functions under -g1 prints full caller chain.
-    let stop_ks = dir.join("stop_chain.ks");
+    let stop_ks = dir.join("stop_chain.pa");
     std::fs::write(&stop_ks, "fn inner(x: i64) -> i64 {\n    assert(x > 0)\n    x\n}\nfn middle(x: i64) -> i64 {\n    inner(x - 10)\n}\nfn outer(x: i64) -> i64 {\n    middle(x)\n}\nfn main() {\n    let _ = outer(5)\n}\n").unwrap();
-    let out = Command::new(ksc).args(["run", "-g1", stop_ks.to_str().unwrap()]).output().expect("run -g1 stop");
+    let out = Command::new(pado).args(["run", "-g1", stop_ks.to_str().unwrap()]).output().expect("run -g1 stop");
     assert!(!out.status.success(), "expected stop to fail");
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("assert failed"), "missing stop reason: {stderr}");
     assert!(stderr.contains("call path:") && stderr.contains("inner") && stderr.contains("middle") && stderr.contains("outer") && stderr.contains("main"), "missing inlined call path: {stderr}");
 
     // 2. Without -g, no call path is printed.
-    let out_no_g = Command::new(ksc).args(["run", stop_ks.to_str().unwrap()]).output().expect("run no-g stop");
+    let out_no_g = Command::new(pado).args(["run", stop_ks.to_str().unwrap()]).output().expect("run no-g stop");
     assert!(!out_no_g.status.success());
     let stderr_no_g = String::from_utf8_lossy(&out_no_g.stderr);
     assert!(stderr_no_g.contains("assert failed") && !stderr_no_g.contains("call path:"), "unexpected call path without -g: {stderr_no_g}");
 
     // 3. Crash (access violation / SIGSEGV) under -g1 prints crash header and call path.
-    let crash_ks = dir.join("crash_chain.ks");
+    let crash_ks = dir.join("crash_chain.pa");
     std::fs::write(&crash_ks, "fn crash_inner(p: *i64) {\n    unsafe { p.write(42) }\n}\nfn crash_outer(p: *i64) {\n    crash_inner(p)\n}\nfn main() {\n    let n = BlockingIo.new().args().len()\n    let p: *i64 = unsafe { Ptr[i64].from_addr(n * 8usize) }\n    crash_outer(p)\n}\n").unwrap();
-    let out_c = Command::new(ksc).args(["run", "-g1", crash_ks.to_str().unwrap()]).output().expect("run -g1 crash");
+    let out_c = Command::new(pado).args(["run", "-g1", crash_ks.to_str().unwrap()]).output().expect("run -g1 crash");
     assert!(!out_c.status.success(), "expected crash to fail");
     let stderr_c = String::from_utf8_lossy(&out_c.stderr);
     assert!(stderr_c.contains("crash:") && stderr_c.contains("call path:") && stderr_c.contains("crash_inner") && stderr_c.contains("crash_outer"), "missing crash call path: {stderr_c}");

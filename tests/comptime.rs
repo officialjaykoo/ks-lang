@@ -1,12 +1,12 @@
 use std::process::Command;
 
 #[test]
-fn ksc_test_comptime_eval_constants_and_specialization() {
-    let tmp = std::env::temp_dir().join("ks_stage2_comptime_test");
+fn pado_test_comptime_eval_constants_and_specialization() {
+    let tmp = std::env::temp_dir().join("pado_stage2_comptime_test");
     std::fs::create_dir_all(&tmp).unwrap();
-    let ks_file = tmp.join("constants.ks");
+    let pado_file = tmp.join("constants.pa");
     std::fs::write(
-        &ks_file,
+        &pado_file,
         r#"
 fn fib(n: i64) -> i64 {
     if n <= 1 {
@@ -105,26 +105,26 @@ fn test_comptime_generics_and_params() {
     )
     .unwrap();
 
-    let out = Command::new(env!("CARGO_BIN_EXE_ksc"))
-        .args(["test", ks_file.to_str().unwrap()])
+    let out = Command::new(env!("CARGO_BIN_EXE_pado"))
+        .args(["test", pado_file.to_str().unwrap()])
         .output()
-        .expect("run ksc test");
+        .expect("run pado test");
     assert!(
         out.status.success(),
-        "ksc test failed:\nstdout:\n{}\nstderr:\n{}",
+        "pado test failed:\nstdout:\n{}\nstderr:\n{}",
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr),
     );
 }
 
 #[test]
-fn ksc_comptime_specializes_llvm_ir_per_value() {
-    let tmp = std::env::temp_dir().join("ks_stage2_comptime_ir_test");
+fn pado_comptime_specializes_llvm_ir_per_value() {
+    let tmp = std::env::temp_dir().join("pado_stage2_comptime_ir_test");
     std::fs::create_dir_all(&tmp).unwrap();
-    let ks_file = tmp.join("spec.ks");
+    let pado_file = tmp.join("spec.pa");
     let exe_file = tmp.join("spec.exe");
     std::fs::write(
-        &ks_file,
+        &pado_file,
         r#"
 fn mode_op(comptime fast: bool, x: i64) -> i64 {
     if fast { x * 2 } else { x + 1 }
@@ -143,19 +143,19 @@ fn main() {
     )
     .unwrap();
 
-    let out = Command::new(env!("CARGO_BIN_EXE_ksc"))
+    let out = Command::new(env!("CARGO_BIN_EXE_pado"))
         .args([
             "build",
-            ks_file.to_str().unwrap(),
+            pado_file.to_str().unwrap(),
             "-o",
             exe_file.to_str().unwrap(),
             "--emit-llvm",
         ])
         .output()
-        .expect("run ksc build --emit-llvm");
+        .expect("run pado build --emit-llvm");
     assert!(
         out.status.success(),
-        "ksc build failed:\n{}",
+        "pado build failed:\n{}",
         String::from_utf8_lossy(&out.stderr)
     );
     let ir_path = exe_file.with_extension("ll");
@@ -168,13 +168,13 @@ fn main() {
 }
 
 #[test]
-fn ksc_rejects_invalid_comptime_code_and_limits() {
-    let tmp = std::env::temp_dir().join("ks_stage2_comptime_reject_test");
+fn pado_rejects_invalid_comptime_code_and_limits() {
+    let tmp = std::env::temp_dir().join("pado_stage2_comptime_reject_test");
     std::fs::create_dir_all(&tmp).unwrap();
 
     let cases: &[(&str, &str, &str)] = &[
         (
-            "failed_assert.ks",
+            "failed_assert.pa",
             r#"
 comptime {
     assert(1 + 1 == 3)
@@ -184,7 +184,7 @@ fn main() {}
             "E0029",
         ),
         (
-            "compile_error_branch.ks",
+            "compile_error_branch.pa",
             r#"
 fn checked(comptime n: i64, x: i64) -> i64 {
     if n <= 0 {
@@ -199,7 +199,7 @@ fn main() {
             "E0029",
         ),
         (
-            "runtime_var_in_comptime.ks",
+            "runtime_var_in_comptime.pa",
             r#"
 fn main() {
     let x = 10
@@ -209,7 +209,7 @@ fn main() {
             "E0029",
         ),
         (
-            "runtime_var_for_comptime_param.ks",
+            "runtime_var_for_comptime_param.pa",
             r#"
 fn scale(comptime k: i64, x: i64) -> i64 { x * k }
 fn main() {
@@ -220,7 +220,7 @@ fn main() {
             "E0029",
         ),
         (
-            "io_forbidden_in_comptime.ks",
+            "io_forbidden_in_comptime.pa",
             r#"
 fn main() {
     let _x = comptime {
@@ -232,7 +232,7 @@ fn main() {
             "E0042",
         ),
         (
-            "heap_forbidden_in_comptime.ks",
+            "heap_forbidden_in_comptime.pa",
             r#"
 fn main() {
     let _x = comptime {
@@ -244,7 +244,7 @@ fn main() {
             "E0029",
         ),
         (
-            "div_by_zero_in_comptime.ks",
+            "div_by_zero_in_comptime.pa",
             r#"
 comptime let BAD: i64 = 10 / 0
 fn main() {}
@@ -252,7 +252,7 @@ fn main() {}
             "E0029",
         ),
         (
-            "step_limit_exceeded.ks",
+            "step_limit_exceeded.pa",
             r#"
 fn spin() -> i64 {
     var i = 0
@@ -267,7 +267,7 @@ fn main() {}
             "E0030",
         ),
         (
-            "recursion_limit_exceeded.ks",
+            "recursion_limit_exceeded.pa",
             r#"
 fn inf(n: i64) -> i64 {
     inf(n + 1)
@@ -282,10 +282,10 @@ fn main() {}
     for (fname, src, expected_code) in cases {
         let p = tmp.join(fname);
         std::fs::write(&p, src).unwrap();
-        let out = Command::new(env!("CARGO_BIN_EXE_ksc"))
+        let out = Command::new(env!("CARGO_BIN_EXE_pado"))
             .args(["build", p.to_str().unwrap()])
             .output()
-            .expect("run ksc build");
+            .expect("run pado build");
         assert!(
             !out.status.success(),
             "expected `{fname}` to fail with {expected_code}, but it succeeded"
@@ -302,50 +302,50 @@ fn main() {}
 /// the program asks for the value.
 #[test]
 fn length_of_a_constant_and_places_of_errors() {
-    let tmp = std::env::temp_dir().join(format!("ksc-comptime-places-{}", std::process::id()));
+    let tmp = std::env::temp_dir().join(format!("pado-comptime-places-{}", std::process::id()));
     std::fs::create_dir_all(&tmp).unwrap();
     let build = |name: &str, src: &str| {
         let p = tmp.join(name);
         std::fs::write(&p, src).unwrap();
-        let out = Command::new(env!("CARGO_BIN_EXE_ksc")).args(["build", p.to_str().unwrap()]).output().expect("run ksc build");
+        let out = Command::new(env!("CARGO_BIN_EXE_pado")).args(["build", p.to_str().unwrap()]).output().expect("run pado build");
         (out.status.success(), String::from_utf8_lossy(&out.stderr).into_owned())
     };
-    let (is_ok, text) = build("length.ks", "comptime let NAMES = [\"a\", \"b\"]\ncomptime let COUNT = NAMES.len()\nfn main() {\n    let n = NAMES.len()\n    assert(n == COUNT && !NAMES.is_empty())\n}\n");
+    let (is_ok, text) = build("length.pa", "comptime let NAMES = [\"a\", \"b\"]\ncomptime let COUNT = NAMES.len()\nfn main() {\n    let n = NAMES.len()\n    assert(n == COUNT && !NAMES.is_empty())\n}\n");
     assert!(is_ok, "{text}");
 
-    std::fs::write(tmp.join("other.ks"), "// Some lines, so that the place is another one.\n//\n//\n//\npub fn third(i: usize) -> i64 {\n    let a = [1, 2]\n    a[checked i]\n}\n").unwrap();
-    let (is_ok, text) = build("places.ks", "use other.third\ncomptime let X = third(2)\nfn main() {}\n");
-    assert!(!is_ok && text.contains("E0029") && text.contains("places.ks:2:18"), "{text}");
+    std::fs::write(tmp.join("other.pa"), "// Some lines, so that the place is another one.\n//\n//\n//\npub fn third(i: usize) -> i64 {\n    let a = [1, 2]\n    a[checked i]\n}\n").unwrap();
+    let (is_ok, text) = build("places.pa", "use other.third\ncomptime let X = third(2)\nfn main() {}\n");
+    assert!(!is_ok && text.contains("E0029") && text.contains("places.pa:2:18"), "{text}");
 
-    let (is_ok, text) = build("operation.ks", "comptime let SAME = \"a\" == \"b\"\nfn main() {}\n");
+    let (is_ok, text) = build("operation.pa", "comptime let SAME = \"a\" == \"b\"\nfn main() {}\n");
     assert!(!is_ok && text.contains("`StrLen` is not allowed"), "{text}");
 }
 
 /// A constant had to stand before the one that uses it, also in another module: there the order of the `use` lines decided.
 #[test]
 fn constants_need_no_order() {
-    let tmp = std::env::temp_dir().join(format!("ksc_constant_order_{}", std::process::id()));
+    let tmp = std::env::temp_dir().join(format!("pado_constant_order_{}", std::process::id()));
     std::fs::create_dir_all(&tmp).unwrap();
     let write = |name: &str, src: &str| std::fs::write(tmp.join(name), src).unwrap();
-    let ksc = |what: &str, name: &str| {
-        let out = Command::new(env!("CARGO_BIN_EXE_ksc")).arg(what).arg(tmp.join(name)).output().expect("run ksc");
+    let pado = |what: &str, name: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_pado")).arg(what).arg(tmp.join(name)).output().expect("run pado");
         (out.status.code(), String::from_utf8_lossy(&out.stderr).into_owned())
     };
     let errors = |text: &str| text.matches("Error").count();
 
-    write("alpha.ks", "use beta\nuse zeta.Z\npub comptime let A: i64 = beta.B + Z.wrapping_to_i64()\n");
-    write("beta.ks", "use zeta\npub comptime let B: i64 = twice(zeta.Z / 2) + 1\nfn twice(n: usize) -> i64 { n.wrapping_to_i64() * 2 }\npub fn half() -> i64 { twice(HALF / 2) }\ncomptime let HALF: usize = zeta.Z / 2\n");
-    write("zeta.ks", "pub comptime let Z: usize = 4\n");
+    write("alpha.pa", "use beta\nuse zeta.Z\npub comptime let A: i64 = beta.B + Z.wrapping_to_i64()\n");
+    write("beta.pa", "use zeta\npub comptime let B: i64 = twice(zeta.Z / 2) + 1\nfn twice(n: usize) -> i64 { n.wrapping_to_i64() * 2 }\npub fn half() -> i64 { twice(HALF / 2) }\ncomptime let HALF: usize = zeta.Z / 2\n");
+    write("zeta.pa", "pub comptime let Z: usize = 4\n");
     let uses = ["use zeta\n", "use alpha.A\n", "use beta.half\n"];
     for (i, order) in [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]].into_iter().enumerate() {
-        let name = format!("order_{i}.ks");
+        let name = format!("order_{i}.pa");
         write(&name, &format!("{}{}{}comptime let TOP: Array[i64, zeta.Z] = Array.filled(A)\nfn main() {{ assert(TOP[checked 3] == 9 && half() == 2) }}\n", uses[order[0]], uses[order[1]], uses[order[2]]));
-        let (code, text) = ksc("run", &name);
+        let (code, text) = pado("run", &name);
         assert!(code == Some(0), "{order:?}\n{text}");
     }
 
     // In one file: through a table, its length, an index, a method and generic functions.
-    write("one_file.ks", "fn main() { assert(A == 6 && id[i64](U) == 2) }
+    write("one_file.pa", "fn main() { assert(A == 6 && id[i64](U) == 2) }
 fn id[T: Copy](x: T) -> T {
     let y: Array[T, N] = Array.filled(x)
     y[checked M - 5]
@@ -361,26 +361,26 @@ type P { x: i64 }
 impl P { fn size(self) -> i64 { self.x + M.wrapping_to_i64() } }
 comptime let M: usize = 5
 ");
-    let (code, text) = ksc("run", "one_file.ks");
+    let (code, text) = pado("run", "one_file.pa");
     assert!(code == Some(0), "{text}");
 
     // One that is wrong has its own error, once, and those that need it have none.
-    write("wrong.ks", "comptime let A: i64 = id(B)\ncomptime let C: i64 = B\nfn id[T](x: T) -> T { x }\ncomptime let B: i64 = 1 / 0\nfn main() { assert(A == C) }\n");
-    let (code, text) = ksc("check", "wrong.ks");
-    assert!(code == Some(1) && errors(&text) == 1 && text.contains("division by zero") && text.contains("wrong.ks:4:23"), "{text}");
+    write("wrong.pa", "comptime let A: i64 = id(B)\ncomptime let C: i64 = B\nfn id[T](x: T) -> T { x }\ncomptime let B: i64 = 1 / 0\nfn main() { assert(A == C) }\n");
+    let (code, text) = pado("check", "wrong.pa");
+    assert!(code == Some(1) && errors(&text) == 1 && text.contains("division by zero") && text.contains("wrong.pa:4:23"), "{text}");
 
     // A circle: of one, of several, over modules, and through functions.
-    write("one.ks", "use two\npub comptime let A: i64 = two.B\n");
-    write("two.ks", "use one.A\npub comptime let B: i64 = A\n");
+    write("one.pa", "use two\npub comptime let A: i64 = two.B\n");
+    write("two.pa", "use one.A\npub comptime let B: i64 = A\n");
     for (name, src, message, place) in [
-        ("itself.ks", "comptime let S: i64 = S + S\nfn main() {}\n", "constant `S` needs its own value", "itself.ks:1:1"),
-        ("three.ks", "comptime let A: i64 = B + C\ncomptime let B: i64 = C\ncomptime let C: i64 = A\nfn main() { assert(A == B) }\n", "`A` needs its own value: `A` -> `B` -> `C` -> `A`", "three.ks:1:1"),
-        ("modules.ks", "use one.A\nfn main() { assert(A == 1) }\n", "`A` needs its own value: `A` -> `B` -> `A`", "one.ks:2:5"),
-        ("in_fn.ks", "comptime let G: i64 = g(1)\nfn g(x: i64) -> i64 { if x == 0 { G } else { 1 } }\nfn main() {}\n", "constant `G` needs its own value", "in_fn.ks:1:1"),
-        ("behind_fn.ks", "comptime let G: i64 = g(1)\nfn g(x: i64) -> i64 { if x == 0 { H } else { 1 } }\ncomptime let H: i64 = g(1)\nfn main() {}\n", "constant `H` needs its own value", "behind_fn.ks:3:1"),
+        ("itself.pa", "comptime let S: i64 = S + S\nfn main() {}\n", "constant `S` needs its own value", "itself.pa:1:1"),
+        ("three.pa", "comptime let A: i64 = B + C\ncomptime let B: i64 = C\ncomptime let C: i64 = A\nfn main() { assert(A == B) }\n", "`A` needs its own value: `A` -> `B` -> `C` -> `A`", "three.pa:1:1"),
+        ("modules.pa", "use one.A\nfn main() { assert(A == 1) }\n", "`A` needs its own value: `A` -> `B` -> `A`", "one.pa:2:5"),
+        ("in_fn.pa", "comptime let G: i64 = g(1)\nfn g(x: i64) -> i64 { if x == 0 { G } else { 1 } }\nfn main() {}\n", "constant `G` needs its own value", "in_fn.pa:1:1"),
+        ("behind_fn.pa", "comptime let G: i64 = g(1)\nfn g(x: i64) -> i64 { if x == 0 { H } else { 1 } }\ncomptime let H: i64 = g(1)\nfn main() {}\n", "constant `H` needs its own value", "behind_fn.pa:3:1"),
     ] {
         write(name, src);
-        let (code, text) = ksc("check", name);
+        let (code, text) = pado("check", name);
         assert!(code == Some(1) && errors(&text) == 1 && text.contains("E0029") && text.contains(message) && text.contains(place), "{name}\n{text}");
     }
     let _ = std::fs::remove_dir_all(&tmp);
@@ -388,10 +388,10 @@ comptime let M: usize = 5
 
 #[test]
 fn comptime_impl_generic_trait_method() {
-    let tmp = std::env::temp_dir().join(format!("ks_comptime_trait_{}", std::process::id()));
+    let tmp = std::env::temp_dir().join(format!("pado_comptime_trait_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).unwrap();
-    let src = tmp.join("main.ks");
+    let src = tmp.join("main.pa");
     std::fs::write(
         &src,
         r#"
@@ -418,7 +418,7 @@ fn main() {
 "#,
     )
     .unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_ksc"))
+    let out = Command::new(env!("CARGO_BIN_EXE_pado"))
         .args(["run", src.to_str().unwrap()])
         .output()
         .unwrap();

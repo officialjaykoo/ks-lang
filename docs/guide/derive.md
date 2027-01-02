@@ -6,7 +6,7 @@ Equality, order, hash, copy and formatting for your types.
 
 Without `Copy`, `let b = a` moves `a`, also for a type of plain numbers. `@derive(Copy)` lets it copy; all fields have to be `Copy` (E0063). It includes `Clone`, which gives `a.clone()` to a type that owns something. The text of `Debug` can change in a later version: do not parse it.
 
-```ks
+```pado
 @derive(Eq, Ord, Hash, Show, Debug, Clone)
 type Point {
     x: i64,
@@ -39,7 +39,7 @@ fn test_derive() {
 }
 ```
 
-```ks
+```pado
 @derive(Copy, Eq)
 type Cell { row: i64, col: i64 }
 

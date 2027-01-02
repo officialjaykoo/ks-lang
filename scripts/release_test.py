@@ -1,4 +1,4 @@
-"""Tests an archive of `scripts/release.py`, on a system that has nothing of KS or LLVM.
+"""Tests an archive of `scripts/release.py`, on a system that has nothing of Pado or LLVM.
 
     python scripts/release_test.py ARCHIVE
 """
@@ -54,8 +54,8 @@ def main():
     # A space and a letter that is not ASCII, as in many names of users.
     folder = os.path.join(tempfile.mkdtemp(), "a b é")
     shutil.unpack_archive(sys.argv[1], folder)
-    ksc = os.path.join(folder, os.listdir(folder)[0], "ksc" + EXE)
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("KS_", "LD_"))}
+    pado = os.path.join(folder, os.listdir(folder)[0], "pado" + EXE)
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("PADO_", "LD_"))}
     env["PATH"] = os.path.join(os.environ["SystemRoot"], "System32") if WINDOWS else "/usr/bin:/bin"
 
     def run(*words, code=0):
@@ -64,18 +64,18 @@ def main():
         assert r.returncode == code, r.returncode
         return (r.stdout or r.stderr).strip()
 
-    run(ksc, "version")
+    run(pado, "version")
     for name, (text, output) in PROGRAMS.items():
-        with open(os.path.join(folder, name + ".ks"), "w", encoding="utf-8", newline="\n") as f:
+        with open(os.path.join(folder, name + ".pa"), "w", encoding="utf-8", newline="\n") as f:
             f.write(text)
-        assert run(ksc, "run", name + ".ks") == output
+        assert run(pado, "run", name + ".pa") == output
         for more in ([], ["-g"]):
-            run(ksc, "build", name + ".ks", *more)
+            run(pado, "build", name + ".pa", *more)
             assert run(os.path.join(folder, name + EXE)) == output
-    run(ksc, "new", "project")
+    run(pado, "new", "project")
     if not WINDOWS:
         env["PATH"] = folder
-        assert "no C compiler found" in run(ksc, "build", "hello.ks", code=1)
+        assert "no C compiler found" in run(pado, "build", "hello.pa", code=1)
     print("all right")
 
 

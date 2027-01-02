@@ -4,9 +4,9 @@ Read and write files, whole or in pieces, and look into folders.
 
 All methods are those of [`Io`](std/io.md).
 
-```ks
+```pado
 fn write_and_read(io: Io, path: Str) -> Result[String, IoError] {
-    io.write_file(path, "ks-lang io ok")?
+    io.write_file(path, "pado-lang io ok")?
     let text = io.read_file(path)?
     Ok(text)
 }
@@ -14,14 +14,14 @@ fn write_and_read(io: Io, path: Str) -> Result[String, IoError] {
 @test
 fn test_files() {
     let io = BlockingIo.new()
-    assert(write_and_read(io, "ks_guide_io_tmp.txt").unwrap().as_str() == "ks-lang io ok")
-    assert(io.read_file("ks_guide_no_such_file_99999.txt").is_err())
+    assert(write_and_read(io, "pado_guide_io_tmp.txt").unwrap().as_str() == "pado-lang io ok")
+    assert(io.read_file("pado_guide_no_such_file_99999.txt").is_err())
 }
 ```
 
 A file that does not fit in memory, in pieces. `File` has no buffer, so take large ones:
 
-```ks
+```pado
 use std.io.Path
 
 fn count_lines(io: Io, path: Str) -> Result[usize, IoError] {
@@ -47,12 +47,12 @@ fn count_all(io: Io, dir: Str) -> Result[usize, IoError] {
 @test
 fn test_folder() {
     let io = BlockingIo.new()
-    io.create_dir("ks_guide_dir_tmp").unwrap()
-    io.write_file("ks_guide_dir_tmp/a.txt", "one\ntwo\n").unwrap()
-    assert(count_lines(io, "ks_guide_dir_tmp/a.txt").unwrap() == 2)
-    assert(count_all(io, "ks_guide_dir_tmp").unwrap() == 2)
-    io.remove_file("ks_guide_dir_tmp/a.txt").unwrap()
-    io.remove_dir("ks_guide_dir_tmp").unwrap()
+    io.create_dir("pado_guide_dir_tmp").unwrap()
+    io.write_file("pado_guide_dir_tmp/a.txt", "one\ntwo\n").unwrap()
+    assert(count_lines(io, "pado_guide_dir_tmp/a.txt").unwrap() == 2)
+    assert(count_all(io, "pado_guide_dir_tmp").unwrap() == 2)
+    io.remove_file("pado_guide_dir_tmp/a.txt").unwrap()
+    io.remove_dir("pado_guide_dir_tmp").unwrap()
 }
 ```
 

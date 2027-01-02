@@ -25,10 +25,10 @@ fn extract_ir_fn(ir: &str, fn_name: &str) -> String {
 
 #[test]
 fn stage3_soa_list_layout_ops_iter_and_ir() {
-    let dir = std::env::temp_dir().join(format!("ks_s3_soa_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_s3_soa_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let ks_file = dir.join("soa_test.ks");
+    let pado_file = dir.join("soa_test.pa");
     let exe_file = dir.join(if cfg!(windows) {
         "soa_test.exe"
     } else {
@@ -36,7 +36,7 @@ fn stage3_soa_list_layout_ops_iter_and_ir() {
     });
 
     std::fs::write(
-        &ks_file,
+        &pado_file,
         r#"
 @derive(Copy)
 @soa
@@ -162,17 +162,17 @@ fn main() {
     )
     .unwrap();
 
-    let ksc = env!("CARGO_BIN_EXE_ksc");
-    let build_out = Command::new(ksc)
+    let pado = env!("CARGO_BIN_EXE_pado");
+    let build_out = Command::new(pado)
         .args([
             "build",
             "--emit-llvm",
-            ks_file.to_str().unwrap(),
+            pado_file.to_str().unwrap(),
             "-o",
             exe_file.to_str().unwrap(),
         ])
         .output()
-        .expect("run ksc build --emit-llvm");
+        .expect("run pado build --emit-llvm");
     assert!(
         build_out.status.success(),
         "soa build failed:\nstderr: {}",
@@ -208,10 +208,10 @@ fn main() {
 
 #[test]
 fn stage3_soa_rejects_c_and_invalid_uses_e0037() {
-    let dir = std::env::temp_dir().join(format!("ks_s3_soa_err_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_s3_soa_err_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let ksc = env!("CARGO_BIN_EXE_ksc");
+    let pado = env!("CARGO_BIN_EXE_pado");
 
     let cases: &[(&str, &str, &str)] = &[
         (
@@ -275,18 +275,18 @@ fn main() {
     ];
 
     for (name, src, expected) in cases {
-        let ks_file = dir.join(format!("{name}.ks"));
+        let pado_file = dir.join(format!("{name}.pa"));
         let exe_file = dir.join(format!("{name}.exe"));
-        std::fs::write(&ks_file, src).unwrap();
-        let out = Command::new(ksc)
+        std::fs::write(&pado_file, src).unwrap();
+        let out = Command::new(pado)
             .args([
                 "build",
-                ks_file.to_str().unwrap(),
+                pado_file.to_str().unwrap(),
                 "-o",
                 exe_file.to_str().unwrap(),
             ])
             .output()
-            .expect("run ksc build");
+            .expect("run pado build");
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(
             !out.status.success(),
@@ -302,10 +302,10 @@ fn main() {
 
 #[test]
 fn stage3_soa_sort_by_key_correctness_stability_and_rejection() {
-    let dir = std::env::temp_dir().join(format!("ks_s3_soa_sort_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_s3_soa_sort_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let ks_file = dir.join("soa_sort.ks");
+    let pado_file = dir.join("soa_sort.pa");
     let exe_file = dir.join(if cfg!(windows) {
         "soa_sort.exe"
     } else {
@@ -313,7 +313,7 @@ fn stage3_soa_sort_by_key_correctness_stability_and_rejection() {
     });
 
     std::fs::write(
-        &ks_file,
+        &pado_file,
         r#"
 @soa
 type Wide {
@@ -405,9 +405,9 @@ fn main() {
     )
     .unwrap();
 
-    let ksc = env!("CARGO_BIN_EXE_ksc");
-    let build = Command::new(ksc)
-        .args(["build", ks_file.to_str().unwrap(), "-o", exe_file.to_str().unwrap()])
+    let pado = env!("CARGO_BIN_EXE_pado");
+    let build = Command::new(pado)
+        .args(["build", pado_file.to_str().unwrap(), "-o", exe_file.to_str().unwrap()])
         .output()
         .expect("build soa_sort");
     assert!(
@@ -424,7 +424,7 @@ fn main() {
     assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "soa-sort-ok");
 
     // Verify `.sort()` / `.sort_by()` on @soa List are rejected with E0037 guiding to `sort_by_key`.
-    let bad_file = dir.join("soa_sort_bad.ks");
+    let bad_file = dir.join("soa_sort_bad.pa");
     let bad_exe = dir.join("soa_sort_bad.exe");
     std::fs::write(
         &bad_file,
@@ -438,7 +438,7 @@ fn main() {
 "#,
     )
     .unwrap();
-    let bad_out = Command::new(ksc)
+    let bad_out = Command::new(pado)
         .args(["build", bad_file.to_str().unwrap(), "-o", bad_exe.to_str().unwrap()])
         .output()
         .expect("build soa_sort_bad");
@@ -453,9 +453,9 @@ fn main() {
 
 #[test]
 fn elements_end_and_are_copied_as_a_whole() {
-    let dir = std::env::temp_dir().join(format!("ks_soa_whole_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_soa_whole_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let (file, exe) = (dir.join("whole.ks"), dir.join("whole.exe"));
+    let (file, exe) = (dir.join("whole.pa"), dir.join("whole.exe"));
     let src = r#"
 extern "C" fn putchar(c: i32) -> i32
 fn put(c: i64) { unsafe { let _ = putchar(c.wrapping_to_i32()) } }
@@ -498,8 +498,8 @@ fn main() {
 }
 "#;
     std::fs::write(&file, src).unwrap();
-    let ksc = |args: &[&std::ffi::OsStr]| Command::new(env!("CARGO_BIN_EXE_ksc")).args(args).output().unwrap();
-    let built = ksc(&["build".as_ref(), file.as_os_str(), "-o".as_ref(), exe.as_os_str()]);
+    let pado = |args: &[&std::ffi::OsStr]| Command::new(env!("CARGO_BIN_EXE_pado")).args(args).output().unwrap();
+    let built = pado(&["build".as_ref(), file.as_os_str(), "-o".as_ref(), exe.as_os_str()]);
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let out = String::from_utf8(Command::new(&exe).output().unwrap().stdout).unwrap().replace('\r', "");
     let _ = std::fs::remove_dir_all(&dir);

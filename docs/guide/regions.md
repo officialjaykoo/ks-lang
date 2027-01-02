@@ -8,7 +8,7 @@ All that is allocated in `r` is freed at the end of the block.
 - `r.alloc_id(x)` gives a `RegionId`, a small handle that other values in the region can hold, as in a tree. Read it with `r.get(id)`.
 - `r.alloc_slice(len, fill)` gives a `SliceMut`.
 
-```ks
+```pado
 @test
 fn region_bump_example() {
     let a0 = alloc_count()
@@ -42,7 +42,7 @@ Errors with E0035:
 
 Other threads cannot use the region (E0033), but `par for` can read a `Slice` from it:
 
-```ks
+```pado
 fn main() {
     let sum = region r {
         var buf = r.alloc_slice(100usize, 0i64)

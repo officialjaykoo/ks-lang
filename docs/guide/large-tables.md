@@ -8,7 +8,7 @@ A lookup in a table that is larger than the last cache waits for memory, about 8
 - **Not** for tables that fit in the cache: the same speed, or a little slower. Make the table smaller first: `u32` for `u64`, and only what the lookup reads. A `Map` has no `prefetch`; use an own table as here.
 - **Measured** with random keys. One table, 16 keys ahead, as in `total`: 32 MB **1.4x**, 256 MB **1.3x**, 4 MB 1.1x, less than that the same. Two tables where the first says where to look in the second, as in `people`: **1.2x** from 12 MB on, 0.9x to 1.0x below 2 MB.
 
-```ks
+```pado
 @derive(Copy)
 type Slot { key: u64, value: u64 }
 

@@ -4,7 +4,7 @@ Pass a function to C or call a C function pointer value.
 
 The type is `extern "C" fn(A, B) -> R` (or `Option[extern "C" fn(A, B) -> R]` when nullable). Any non-generic module function fits; a closure that captures state does not (E0032). A value of type `extern "C" fn(..)` can also be called directly inside `unsafe`.
 
-```ks
+```pado
 extern "C" fn qsort(
     base: *u8,
     nmemb: usize,

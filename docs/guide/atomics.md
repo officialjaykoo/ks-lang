@@ -4,7 +4,7 @@ Counters and flags shared by threads without a lock.
 
 There are `AtomicI64`, `AtomicU64`, `AtomicUsize`, `AtomicBool` and `AtomicPtr[T]`. The memory orders are those of C++ and Rust. All methods: [`AtomicI64`](std/threads.md).
 
-```ks
+```pado
 use std.sync.AtomicU64
 use std.sync.Ordering
 fn main() {

@@ -1,15 +1,15 @@
 """Checks the MIR and the proofs of `compiler/` against themselves.
 
-    python bench/mir/run.py prove       proves the programs of `programs/`, and checks what each function in `prove_*.ks` says with its name: in
+    python bench/mir/run.py prove       proves the programs of `programs/`, and checks what each function in `prove_*.pa` says with its name: in
                                         `yes_` all is proven, in `no_` nothing, in `half_` half. Also that no MIR is wrong, and that functions that
                                         share their code are like those that do not
     python bench/mir/run.py edits       changes programs one step after the other, and compares all that comes out with what a check from the start gives: the
-                                        cases of `edit_cases.py`, other small programs, and `new.ks` with all of `compiler/`
+                                        cases of `edit_cases.py`, other small programs, and `new.pa` with all of `compiler/`
     python bench/mir/run.py threads     what 6 threads give against what 1 gives, to the byte: units, summaries, proofs and errors, also after edits: run `edits`
                                         first, which writes them. A second program starts the threads also for a few functions
-    python bench/mir/run.py alter       damages each proof of the programs `prove_*.ks` in many ways, and counts what the check of proofs finds
+    python bench/mir/run.py alter       damages each proof of the programs `prove_*.pa` in many ways, and counts what the check of proofs finds
 
-All output goes to `bench/mir/build`. `new.ks` and `mir_text.ks` say what the KS
+All output goes to `bench/mir/build`. `new.pa` and `mir_text.pa` say what the Pado
 side writes. `BENCHES` is the list of benchmarks for `bench/code/run.py speed`.
 """
 import glob
@@ -40,7 +40,7 @@ def run(args):
 
 
 def build_ks(name, main):
-    run([os.path.join(ROOT, 'bench', 'code', 'build', 'ksc' + EXE), 'build', main, '-o', exe(name)])
+    run([os.path.join(ROOT, 'bench', 'code', 'build', 'pado' + EXE), 'build', main, '-o', exe(name)])
 
 
 def read(path):
@@ -72,22 +72,22 @@ def dump(name, pack, command):
 
 
 def build():
-    """`new.ks` with a copy of `compiler/`: a program finds only modules in its own folder."""
+    """`new.pa` with a copy of `compiler/`: a program finds only modules in its own folder."""
     os.makedirs(OUT, exist_ok=True)
     folder = os.path.join(OUT, 'mir-new')
     shutil.rmtree(folder, ignore_errors=True)
     shutil.copytree(os.path.join(ROOT, 'compiler'), folder)
-    for name in ('new.ks', 'alter.ks', 'mir_text.ks', 'inputs.ks', 'type_text.ks'):
+    for name in ('new.pa', 'alter.pa', 'mir_text.pa', 'inputs.pa', 'type_text.pa'):
         shutil.copy(os.path.join(HERE, name), folder)
-    build_ks('mir-ks', os.path.join(folder, 'new.ks'))
+    build_ks('mir-pado', os.path.join(folder, 'new.pa'))
     os.chdir(ROOT)
 
 
 def prove():
     build()
-    pack = pack_file('mir', read_all('bench/mir/programs/*.ks'))
+    pack = pack_file('mir', read_all('bench/mir/programs/*.pa'))
     count, bad, path = Counter(), [], ''
-    with open(dump('mir-ks', pack, 'lower'), encoding='utf-8') as lines:
+    with open(dump('mir-pado', pack, 'lower'), encoding='utf-8') as lines:
         for line in lines:
             word, _, rest = line.rstrip('\n').partition(' ')
             if word == '==':
@@ -112,43 +112,43 @@ def prove():
 
 # The file, and what it gets: the sizes of docs/BENCH.md.
 BENCHES = {
-    'aliasing-kernel': ('bench/aliasing-kernel/ks/aliasing_kernel.ks', ['125']),
-    'struct-buffers': ('bench/struct-buffers/ks/struct_buffers.ks', ['16384', '900', '1']),
-    'matmul': ('bench/matmul/ks/matmul.ks', ['2048']),
-    'spectral-norm': ('bench/spectral-norm/ks/spectral_norm.ks', ['5500', '1']),
-    'graph-bfs': ('bench/graph-bfs/ks/graph_bfs.ks', ['1500000', '10']),
-    'json': ('bench/json/ks/json.ks', ['bench/json/input_500k.json', '10']),
-    'binary-trees': ('bench/binary-trees/ks/binary_trees.ks', ['20']),
-    'nbody': ('bench/nbody/ks/nbody.ks', ['50000000']),
-    'nbody-simd': ('bench/nbody/ks/nbody_simd.ks', ['50000000']),
-    'spectral-norm-simd': ('bench/spectral-norm/ks/spectral_norm_simd.ks', ['5500', '1']),
-    'fannkuch-redux': ('bench/fannkuch-redux/ks/fannkuch_redux.ks', ['11']),
-    'fannkuch-simd': ('bench/fannkuch-redux/ks/fannkuch_simd.ks', ['11']),
-    'k-nucleotide': ('bench/k-nucleotide/ks/k_nucleotide.ks', ['bench/k-nucleotide/input_25m.fasta']),
-    'fasta-revcomp': ('bench/fasta-revcomp/ks/fasta_revcomp.ks', ['25000000']),
-    'fasta-revcomp-simd': ('bench/fasta-revcomp/ks/fasta_revcomp_simd.ks', ['25000000']),
-    'mandelbrot': ('bench/mandelbrot/ks/mandelbrot.ks', ['16000', '1']),
-    'matmul-packed': ('bench/matmul/ks/matmul_packed.ks', ['2048']),
-    'par-sort': ('bench/par-sort/ks/par_sort.ks', ['60000000']),
-    'par-sort-sorted': ('bench/par-sort/ks/par_sort_data.ks', ['120000000', 'sorted']),
-    'par-sort-nearly-sorted': ('bench/par-sort/ks/par_sort_data.ks', ['60000000', 'nearly-sorted']),
-    'par-sort-duplicates': ('bench/par-sort/ks/par_sort_data.ks', ['120000000', 'duplicates']),
-    'graph-bfs-dir': ('bench/graph-bfs/ks/graph_bfs_dir.ks', ['1500000', '10']),
-    'aliasing-kernel-prefetch': ('bench/aliasing-kernel/ks/aliasing_kernel_prefetch.ks', ['125']),
-    'thread-contention': ('bench/thread-contention/ks/thread_contention.ks', ['15000000', '1']),
-    'arc-contention': ('bench/arc-contention/ks/arc_contention.ks', ['150000000', '1']),
-    'channel': ('bench/channel/ks/channel.ks', ['60000000', '1']),
-    'float-reduce': ('bench/float-reduce/ks/float_reduce.ks', ['131072', '16000', '1']),
-    'particles': ('bench/particles/ks/particles.ks', ['2000000', '250']),
+    'aliasing-kernel': ('bench/aliasing-kernel/pado/aliasing_kernel.pa', ['125']),
+    'struct-buffers': ('bench/struct-buffers/pado/struct_buffers.pa', ['16384', '900', '1']),
+    'matmul': ('bench/matmul/pado/matmul.pa', ['2048']),
+    'spectral-norm': ('bench/spectral-norm/pado/spectral_norm.pa', ['5500', '1']),
+    'graph-bfs': ('bench/graph-bfs/pado/graph_bfs.pa', ['1500000', '10']),
+    'json': ('bench/json/pado/json.pa', ['bench/json/input_500k.json', '10']),
+    'binary-trees': ('bench/binary-trees/pado/binary_trees.pa', ['20']),
+    'nbody': ('bench/nbody/pado/nbody.pa', ['50000000']),
+    'nbody-simd': ('bench/nbody/pado/nbody_simd.pa', ['50000000']),
+    'spectral-norm-simd': ('bench/spectral-norm/pado/spectral_norm_simd.pa', ['5500', '1']),
+    'fannkuch-redux': ('bench/fannkuch-redux/pado/fannkuch_redux.pa', ['11']),
+    'fannkuch-simd': ('bench/fannkuch-redux/pado/fannkuch_simd.pa', ['11']),
+    'k-nucleotide': ('bench/k-nucleotide/pado/k_nucleotide.pa', ['bench/k-nucleotide/input_25m.fasta']),
+    'fasta-revcomp': ('bench/fasta-revcomp/pado/fasta_revcomp.pa', ['25000000']),
+    'fasta-revcomp-simd': ('bench/fasta-revcomp/pado/fasta_revcomp_simd.pa', ['25000000']),
+    'mandelbrot': ('bench/mandelbrot/pado/mandelbrot.pa', ['16000', '1']),
+    'matmul-packed': ('bench/matmul/pado/matmul_packed.pa', ['2048']),
+    'par-sort': ('bench/par-sort/pado/par_sort.pa', ['60000000']),
+    'par-sort-sorted': ('bench/par-sort/pado/par_sort_data.pa', ['120000000', 'sorted']),
+    'par-sort-nearly-sorted': ('bench/par-sort/pado/par_sort_data.pa', ['60000000', 'nearly-sorted']),
+    'par-sort-duplicates': ('bench/par-sort/pado/par_sort_data.pa', ['120000000', 'duplicates']),
+    'graph-bfs-dir': ('bench/graph-bfs/pado/graph_bfs_dir.pa', ['1500000', '10']),
+    'aliasing-kernel-prefetch': ('bench/aliasing-kernel/pado/aliasing_kernel_prefetch.pa', ['125']),
+    'thread-contention': ('bench/thread-contention/pado/thread_contention.pa', ['15000000', '1']),
+    'arc-contention': ('bench/arc-contention/pado/arc_contention.pa', ['150000000', '1']),
+    'channel': ('bench/channel/pado/channel.pa', ['60000000', '1']),
+    'float-reduce': ('bench/float-reduce/pado/float_reduce.pa', ['131072', '16000', '1']),
+    'particles': ('bench/particles/pado/particles.pa', ['2000000', '250']),
     # Recursions of other shapes.
-    'fib': ('bench/mir/speed/trees.ks', ['fib', '42', '1']),
-    'hanoi': ('bench/mir/speed/trees.ks', ['hanoi', '28', '1']),
-    'tree-build': ('bench/mir/speed/trees.ks', ['build', '1000000', '40']),
-    'tree-sum': ('bench/mir/speed/trees.ks', ['sum', '1000000', '60']),
-    'tree-depth': ('bench/mir/speed/trees.ks', ['depth', '1000000', '60']),
-    'tree-collect': ('bench/mir/speed/trees.ks', ['collect', '1000000', '60']),
-    'tree-four': ('bench/mir/speed/trees.ks', ['four', '10', '30']),
-    'tree-term': ('bench/mir/speed/trees.ks', ['term', '20', '60']),
+    'fib': ('bench/mir/speed/trees.pa', ['fib', '42', '1']),
+    'hanoi': ('bench/mir/speed/trees.pa', ['hanoi', '28', '1']),
+    'tree-build': ('bench/mir/speed/trees.pa', ['build', '1000000', '40']),
+    'tree-sum': ('bench/mir/speed/trees.pa', ['sum', '1000000', '60']),
+    'tree-depth': ('bench/mir/speed/trees.pa', ['depth', '1000000', '60']),
+    'tree-collect': ('bench/mir/speed/trees.pa', ['collect', '1000000', '60']),
+    'tree-four': ('bench/mir/speed/trees.pa', ['four', '10', '30']),
+    'tree-term': ('bench/mir/speed/trees.pa', ['term', '20', '60']),
 }
 
 
@@ -220,16 +220,16 @@ def edits(count=30):
     r = random.Random(1)
     small, large, calls, numbers = [], [], [], []
     for name, made in texts():
-        at = f'bench/mir/programs/edit_{name}.ks'
+        at = f'bench/mir/programs/edit_{name}.pa'
         small += [(at, made[0])] + [(f'{at}|{at}', text) for text in made[1:] + made[-2::-1]]
-    for path, text in r.sample(sorted(read_all('bench/mir/programs/*.ks').items()), count):
+    for path, text in r.sample(sorted(read_all('bench/mir/programs/*.pa').items()), count):
         small.append((path, text))
         for _ in range(5):
             new = edited(r, text)
             small += [(f'{path}|{path}', new), (f'{path}|{path}', text)] if r.random() < 0.6 else [(f'{path}|{path}', new)]
             text = text if small[-1][1] == text else new
-    root = 'bench/mir/build/mir-new/new.ks'
-    files = sorted(p.replace('\\', '/') for p in glob.glob('bench/mir/build/mir-new/*/*.ks'))
+    root = 'bench/mir/build/mir-new/new.pa'
+    files = sorted(p.replace('\\', '/') for p in glob.glob('bench/mir/build/mir-new/*/*.pa'))
     large.append((root, read(root)))
     calls.append((root, read(root)))
     numbers.append((root, read(root)))
@@ -247,7 +247,7 @@ def edits(count=30):
     for name, inputs in (('small', small), ('large', large), ('a line with a new call', calls), ('a line with numbers', numbers)):
         with open(path := os.path.join(OUT, f'mir-edits-{name.replace(" ", "-")}.pack'), 'w', encoding='utf-8', newline='') as f:
             f.write(''.join(f'{at}\0{text}\0' for at, text in inputs))
-        done = subprocess.run([exe('mir-ks'), 'edits', path], capture_output=True, encoding='utf-8')
+        done = subprocess.run([exe('mir-pado'), 'edits', path], capture_output=True, encoding='utf-8')
         out = done.stdout
         with open(os.path.join(OUT, f'mir-edits-{name.replace(" ", "-")}.txt'), 'w', encoding='utf-8') as f:
             f.write(out)
@@ -269,8 +269,8 @@ def edits(count=30):
 
 def alter():
     build()
-    pack = pack_file('mir', read_all('bench/mir/programs/prove_*.ks'))
-    lines = open(dump('mir-ks', pack, 'alter'), encoding='utf-8').read().splitlines()
+    pack = pack_file('mir', read_all('bench/mir/programs/prove_*.pa'))
+    lines = open(dump('mir-pado', pack, 'alter'), encoding='utf-8').read().splitlines()
     for kind, made, caught, follows in (line.split('\t') for line in lines if not line.startswith(('not caught', 'never runs'))):
         print(f'{kind}: {int(caught):,} of {int(made):,} found, {int(follows):,} are true all the same')
     with open(os.path.join(OUT, 'mir-alter.txt'), 'w', encoding='utf-8') as out:
@@ -280,27 +280,27 @@ def alter():
 def threads(count=30):
     build()
     folder = os.path.join(OUT, 'mir-new')
-    path = os.path.join(folder, 'finish', 'middle.ks')
+    path = os.path.join(folder, 'finish', 'middle.pa')
     text = read(path)
     for name in ('FEWEST', 'STEP'):
         text, n = re.subn(rf'(comptime let {name}: usize = )[\d_]+', r'\g<1>1', text)
         assert n == 1
-    root = os.path.relpath(os.path.join(folder, 'new.ks'), ROOT).replace('\\', '/')
+    root = os.path.relpath(os.path.join(folder, 'new.pa'), ROOT).replace('\\', '/')
     large = pack_file('mir-threads-large', {root: read(root)})
     with open(path, 'w', encoding='utf-8', newline='') as f:
         f.write(text)
-    build_ks('mir-rounds', os.path.join(folder, 'new.ks'))
+    build_ks('mir-rounds', os.path.join(folder, 'new.pa'))
     r = random.Random(1)
-    own = read_all('bench/mir/programs/*.ks')
+    own = read_all('bench/mir/programs/*.pa')
     wrong_ones = sorted(p for p in own if '/wrong' in p)
     names = r.sample(sorted(own.keys() - set(wrong_ones)), count) + r.sample(wrong_ones, min(count, len(wrong_ones)))
     small = pack_file('mir-threads-small', {name: own[name] for name in names})
     packs = [os.path.join(OUT, f'mir-edits-{name}.pack') for name in ('small', 'a-line-with-a-new-call')]
     wrong = 0
-    for name, command, pack in (('mir-rounds', 'peel', small), ('mir-rounds', 'errors', small), ('mir-rounds', 'edits', packs[0]), ('mir-ks', 'peel', large), ('mir-ks', 'edits', packs[1])):
+    for name, command, pack in (('mir-rounds', 'peel', small), ('mir-rounds', 'errors', small), ('mir-rounds', 'edits', packs[0]), ('mir-pado', 'peel', large), ('mir-pado', 'edits', packs[1])):
         out = []
         for n in (1, 6):
-            done = subprocess.run([exe(name), command, pack], capture_output=True, encoding='utf-8', env=os.environ | {'KS_THREADS': str(n)})
+            done = subprocess.run([exe(name), command, pack], capture_output=True, encoding='utf-8', env=os.environ | {'PADO_THREADS': str(n)})
             if done.returncode:
                 sys.exit(f'{name} {command} with {n} threads ended with {done.returncode}: {done.stdout[-300:]} {done.stderr[-500:]}')
             out.append(re.sub(r'[\d.]+ ms', '', done.stdout).splitlines())

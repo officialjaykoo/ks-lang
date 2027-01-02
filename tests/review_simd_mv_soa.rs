@@ -5,32 +5,32 @@ use std::path::PathBuf;
 use std::process::Command;
 
 fn run_ok(tag: &str, src: &str, extra_args: &[&str]) {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("ks_rev_sms_{tag}"));
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("pado_rev_sms_{tag}"));
     std::fs::create_dir_all(&dir).unwrap();
-    let ks_file = dir.join(format!("{}.ks", tag.replace('-', "_")));
+    let pado_file = dir.join(format!("{}.pa", tag.replace('-', "_")));
     let exe_file = dir.join(if cfg!(windows) {
         format!("{tag}.exe")
     } else {
         tag.to_string()
     });
     let _ = std::fs::remove_file(&exe_file);
-    std::fs::write(&ks_file, src).unwrap();
+    std::fs::write(&pado_file, src).unwrap();
 
     let mut args = vec![
         "build",
-        ks_file.to_str().unwrap(),
+        pado_file.to_str().unwrap(),
         "-o",
         exe_file.to_str().unwrap(),
     ];
     args.extend_from_slice(extra_args);
 
-    let build = Command::new(env!("CARGO_BIN_EXE_ksc"))
+    let build = Command::new(env!("CARGO_BIN_EXE_pado"))
         .args(&args)
         .output()
-        .expect("run ksc build");
+        .expect("run pado build");
     assert!(
         build.status.success(),
-        "ksc build failed for {tag}:\nstderr:\n{}",
+        "pado build failed for {tag}:\nstderr:\n{}",
         String::from_utf8_lossy(&build.stderr)
     );
     let out = Command::new(&exe_file).output().expect("run binary");
@@ -122,17 +122,17 @@ fn main() {
 }
 
 fn check_fails(tag: &str, src: &str, expected_substr: &str) {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("ks_rev_sms_{tag}"));
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("pado_rev_sms_{tag}"));
     std::fs::create_dir_all(&dir).unwrap();
-    let ks_file = dir.join(format!("{tag}.ks"));
-    std::fs::write(&ks_file, src).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_ksc"))
-        .args(["check", ks_file.to_str().unwrap()])
+    let pado_file = dir.join(format!("{tag}.pa"));
+    std::fs::write(&pado_file, src).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_pado"))
+        .args(["check", pado_file.to_str().unwrap()])
         .output()
-        .expect("run ksc check");
+        .expect("run pado check");
     assert!(
         !out.status.success(),
-        "{tag}: expected ksc check to fail, but it succeeded"
+        "{tag}: expected pado check to fail, but it succeeded"
     );
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
@@ -371,7 +371,7 @@ fn main() {
         for (cpu, name) in [("x86-64", ""), ("x86-64-v2", "ssse3.pshuf.b"), ("x86-64-v3", "avx2.pshuf.b")] {
             let tag = format!("lookup_ir_{cpu}");
             run_ok(&tag, src, &["--emit-llvm", &format!("--target-cpu={cpu}")]);
-            let ir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("ks_rev_sms_{tag}")).join(format!("{tag}.ll"));
+            let ir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("pado_rev_sms_{tag}")).join(format!("{tag}.ll"));
             let ir = std::fs::read_to_string(ir).unwrap();
             assert_eq!(ir.contains("pshuf.b"), !name.is_empty(), "{cpu}");
             assert!(ir.contains(name), "{cpu}");

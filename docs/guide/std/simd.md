@@ -38,7 +38,7 @@ built in: Mask[T, N]  // a `bool` for each lane of a `Simd`
     select(self, a: Simd[T, N], b: Simd[T, N]) -> Simd[T, N]  // `a` where true, else `b`
 ```
 
-```ks
+```pado
 @test
 fn test_simd() {
     var xs: Array[f64, 4] = Array.filled(1.5)

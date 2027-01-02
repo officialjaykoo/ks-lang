@@ -12,7 +12,7 @@ Parse blocks of whole lines while reading: 2x `read_all_bytes`, or all cores.
 
 Under about 1 MB it makes no difference: take what is simpler.
 
-```ks
+```pado
 @derive(Copy, Clone)
 type Found { lines: usize, longest: usize }
 

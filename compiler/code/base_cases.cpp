@@ -27,8 +27,8 @@
 #include "llvm/Transforms/Utils/Cloning.h"
 #include "llvm/Transforms/Utils/Local.h"
 
-#ifdef KS_DEEP_STACK
-// The compiler in KS calls LLVM on threads of its own, and some passes of LLVM are recursive. So all its threads get 64 MiB, as in Rust: this is
+#ifdef PADO_DEEP_STACK
+// The compiler in Pado calls LLVM on threads of its own, and some passes of LLVM are recursive. So all its threads get 64 MiB, as in Rust: this is
 // where the linker reads it.
 asm(".section .drectve,\"yn\"\n.ascii \" -stack 67108864\"\n.text\n");
 #endif
@@ -278,11 +278,11 @@ struct WideMasks : PassInfoMixin<WideMasks> {
 
 void addBaseCases(PassBuilder &PB) {
   PB.registerPipelineParsingCallback([&PB](StringRef Name, ModulePassManager &MPM, ArrayRef<PassBuilder::PipelineElement>) {
-    if (Name == "ks-wide-masks") {
+    if (Name == "pado-wide-masks") {
       MPM.addPass(createModuleToFunctionPassAdaptor(WideMasks()));
       return true;
     }
-    if (Name != "ks-base-cases")
+    if (Name != "pado-base-cases")
       return false;
     MPM.addPass(BaseCases(PB.buildFunctionSimplificationPipeline(OptimizationLevel::O3, ThinOrFullLTOPhase::None)));
     return true;

@@ -1,8 +1,8 @@
 // Embedded Clang C compiler (codegen only, no static analyzer) and AST/macro inspector
-// for `[c]` package sources, C-vs-KS ABI checking, and `ksc bind FILE.h`.
-// Compiled with `-DKS_CLANG` when clang static libraries are linked; otherwise provides stubs.
+// for `[c]` package sources, C-vs-Pado ABI checking, and `pado bind FILE.h`.
+// Compiled with `-DPADO_CLANG` when clang static libraries are linked; otherwise provides stubs.
 
-#ifdef KS_CLANG
+#ifdef PADO_CLANG
 
 #include "clang/AST/ASTConsumer.h"
 #include "clang/AST/ASTContext.h"
@@ -34,7 +34,7 @@
 #include "llvm/Support/raw_ostream.h"
 #include "llvm/TargetParser/Host.h"
 
-// Stubs so `ksc` does not pull in Scalable Static Analysis.
+// Stubs so `pado` does not pull in Scalable Static Analysis.
 namespace clang::ssaf {
 void printAvailableTUSummaryExtractors(llvm::raw_ostream &) {}
 void printAvailableFormats(llvm::raw_ostream &) {}
@@ -91,7 +91,7 @@ static bool build_cc1_args(const char *const *Args, size_t Count,
     }
   }
 
-  clang::driver::Driver TheDriver(Args[0], Triple, Diags, "ksc clang", VFS);
+  clang::driver::Driver TheDriver(Args[0], Triple, Diags, "pado clang", VFS);
   TheDriver.setCheckInputsExist(true);
 
   llvm::SmallVector<const char *, 64> DriverArgs;
@@ -110,7 +110,7 @@ static bool build_cc1_args(const char *const *Args, size_t Count,
     }
   }
   if (!CC1Cmd) {
-    llvm::errs() << "ksc cc: driver produced no clang cc1 job\n";
+    llvm::errs() << "pado cc: driver produced no clang cc1 job\n";
     return false;
   }
   OutArgs.clear();
@@ -118,9 +118,9 @@ static bool build_cc1_args(const char *const *Args, size_t Count,
   return true;
 }
 
-extern "C" int ks_clang_cc(const char *const *Args, size_t Count) {
+extern "C" int pado_clang_cc(const char *const *Args, size_t Count) {
   if (Count < 2) {
-    std::fputs("ksc cc: missing arguments\n", stderr);
+    std::fputs("pado cc: missing arguments\n", stderr);
     return 1;
   }
   init_targets_once();
@@ -163,7 +163,7 @@ extern "C" int ks_clang_cc(const char *const *Args, size_t Count) {
   return Clang.ExecuteAction(*Act) ? 0 : 1;
 }
 
-// --- AST + Macro Inspector (for Part 2 ABI check & Part 3 `ksc bind`) ---
+// --- AST + Macro Inspector (for Part 2 ABI check & Part 3 `pado bind`) ---
 
 static std::string escape_field(llvm::StringRef S) {
   std::string Out;
@@ -337,7 +337,7 @@ struct CandMacro {
   std::string Spelled;
 };
 
-class KsInspectConsumer : public clang::ASTConsumer {
+class PadoInspectConsumer : public clang::ASTConsumer {
   clang::ASTContext &Ctx;
   clang::Preprocessor &PP;
   std::vector<CandMacro> &Cands;
@@ -428,7 +428,7 @@ class KsInspectConsumer : public clang::ASTConsumer {
   }
 
 public:
-  KsInspectConsumer(clang::ASTContext &C, clang::Preprocessor &P, std::vector<CandMacro> &CM, llvm::raw_ostream &OS)
+  PadoInspectConsumer(clang::ASTContext &C, clang::Preprocessor &P, std::vector<CandMacro> &CM, llvm::raw_ostream &OS)
       : Ctx(C), PP(P), Cands(CM), Out(OS) {}
 
   void HandleTranslationUnit(clang::ASTContext &Context) override {
@@ -547,22 +547,22 @@ public:
   }
 };
 
-class KsInspectAction : public clang::ASTFrontendAction {
+class PadoInspectAction : public clang::ASTFrontendAction {
   std::vector<CandMacro> &Cands;
   llvm::raw_ostream &Out;
 public:
-  KsInspectAction(std::vector<CandMacro> &CM, llvm::raw_ostream &OS) : Cands(CM), Out(OS) {}
+  PadoInspectAction(std::vector<CandMacro> &CM, llvm::raw_ostream &OS) : Cands(CM), Out(OS) {}
   std::unique_ptr<clang::ASTConsumer> CreateASTConsumer(clang::CompilerInstance &CI, llvm::StringRef) override {
-    return std::make_unique<KsInspectConsumer>(CI.getASTContext(), CI.getPreprocessor(), Cands, Out);
+    return std::make_unique<PadoInspectConsumer>(CI.getASTContext(), CI.getPreprocessor(), Cands, Out);
   }
 };
 
 // Pass 2: evaluate every candidate object-like macro with Clang's constant evaluator.
-class KsMacroEvalConsumer : public clang::ASTConsumer {
+class PadoMacroEvalConsumer : public clang::ASTConsumer {
   const std::vector<CandMacro> &Cands;
   llvm::raw_ostream &Out;
 public:
-  KsMacroEvalConsumer(const std::vector<CandMacro> &CM, llvm::raw_ostream &OS) : Cands(CM), Out(OS) {}
+  PadoMacroEvalConsumer(const std::vector<CandMacro> &CM, llvm::raw_ostream &OS) : Cands(CM), Out(OS) {}
 
   void HandleTranslationUnit(clang::ASTContext &Ctx) override {
     std::vector<bool> Handled(Cands.size(), false);
@@ -570,7 +570,7 @@ public:
       const auto *FD = llvm::dyn_cast<clang::FunctionDecl>(D);
       if (!FD || !FD->hasBody()) continue;
       llvm::StringRef FN = FD->getName();
-      if (!FN.starts_with("__ks_m_")) continue;
+      if (!FN.starts_with("__pado_m_")) continue;
       size_t Idx = 0;
       if (FN.drop_front(7).getAsInteger(10, Idx) || Idx >= Cands.size()) continue;
       const auto *CS = llvm::dyn_cast<clang::CompoundStmt>(FD->getBody());
@@ -634,29 +634,29 @@ public:
   }
 };
 
-class KsMacroEvalAction : public clang::ASTFrontendAction {
+class PadoMacroEvalAction : public clang::ASTFrontendAction {
   const std::vector<CandMacro> &Cands;
   llvm::raw_ostream &Out;
 public:
-  KsMacroEvalAction(const std::vector<CandMacro> &CM, llvm::raw_ostream &OS) : Cands(CM), Out(OS) {}
+  PadoMacroEvalAction(const std::vector<CandMacro> &CM, llvm::raw_ostream &OS) : Cands(CM), Out(OS) {}
   std::unique_ptr<clang::ASTConsumer> CreateASTConsumer(clang::CompilerInstance &, llvm::StringRef) override {
-    return std::make_unique<KsMacroEvalConsumer>(Cands, Out);
+    return std::make_unique<PadoMacroEvalConsumer>(Cands, Out);
   }
 };
 
-extern "C" int ks_clang_inspect(const char *const *Args, size_t Count) {
+extern "C" int pado_clang_inspect(const char *const *Args, size_t Count) {
   if (Count < 2) {
-    std::fputs("ksc cc-inspect: missing arguments\n", stderr);
+    std::fputs("pado cc-inspect: missing arguments\n", stderr);
     return 1;
   }
   init_targets_once();
 
-  // Optional `--ks-out <path>` for thread-safe parallel inspection without stdout redirection.
+  // Optional `--pado-out <path>` for thread-safe parallel inspection without stdout redirection.
   std::string OutPath;
   std::vector<const char *> Filtered;
   Filtered.reserve(Count);
   for (size_t i = 0; i < Count; ++i) {
-    if (std::strcmp(Args[i], "--ks-out") == 0 && i + 1 < Count) {
+    if (std::strcmp(Args[i], "--pado-out") == 0 && i + 1 < Count) {
       OutPath = Args[++i];
     } else {
       Filtered.push_back(Args[i]);
@@ -669,7 +669,7 @@ extern "C" int ks_clang_inspect(const char *const *Args, size_t Count) {
     std::error_code EC;
     FileOS = std::make_unique<llvm::raw_fd_ostream>(OutPath, EC);
     if (EC) {
-      llvm::errs() << "ksc cc-inspect: cannot open `" << OutPath << "`: " << EC.message() << "\n";
+      llvm::errs() << "pado cc-inspect: cannot open `" << OutPath << "`: " << EC.message() << "\n";
       return 1;
     }
     OutPtr = FileOS.get();
@@ -692,7 +692,7 @@ extern "C" int ks_clang_inspect(const char *const *Args, size_t Count) {
   }
 
   std::vector<CandMacro> Cands;
-  KsInspectAction Act(Cands, *OutPtr);
+  PadoInspectAction Act(Cands, *OutPtr);
   if (!Clang.ExecuteAction(Act)) return 1;
 
   // Pass 2: evaluate candidate object-like macros with Clang's constant evaluator.
@@ -703,7 +703,7 @@ extern "C" int ks_clang_inspect(const char *const *Args, size_t Count) {
       EvalSrc += "\n";
       for (size_t i = 0; i < Cands.size(); ++i) {
         EvalSrc += "#ifdef " + Cands[i].Name + "\n";
-        EvalSrc += "static void __ks_m_" + std::to_string(i) + "(void) { __typeof__(" + Cands[i].Name + ") __ks_v = (" + Cands[i].Name + "); (void)__ks_v; }\n";
+        EvalSrc += "static void __pado_m_" + std::to_string(i) + "(void) { __typeof__(" + Cands[i].Name + ") __pado_v = (" + Cands[i].Name + "); (void)__pado_v; }\n";
         EvalSrc += "#endif\n";
       }
       auto Inv2 = std::make_shared<clang::CompilerInvocation>();
@@ -713,7 +713,7 @@ extern "C" int ks_clang_inspect(const char *const *Args, size_t Count) {
         Inv2->getDiagnosticOpts().ErrorLimit = 0;
         auto Buf = llvm::MemoryBuffer::getMemBufferCopy(EvalSrc, MainFile);
         Inv2->getPreprocessorOpts().addRemappedFile(MainFile, Buf.release());
-        KsMacroEvalAction Act2(Cands, *OutPtr);
+        PadoMacroEvalAction Act2(Cands, *OutPtr);
         Clang2.ExecuteAction(Act2);
       }
     }
@@ -727,13 +727,13 @@ extern "C" int ks_clang_inspect(const char *const *Args, size_t Count) {
 #include <cstddef>
 #include <cstdio>
 
-extern "C" int ks_clang_cc(const char *const *, size_t) {
-  std::fputs("this `ksc` has no embedded clang C compiler\n", stderr);
+extern "C" int pado_clang_cc(const char *const *, size_t) {
+  std::fputs("this `pado` has no embedded clang C compiler\n", stderr);
   return 1;
 }
 
-extern "C" int ks_clang_inspect(const char *const *, size_t) {
-  std::fputs("this `ksc` has no embedded clang AST inspector\n", stderr);
+extern "C" int pado_clang_inspect(const char *const *, size_t) {
+  std::fputs("this `pado` has no embedded clang AST inspector\n", stderr);
   return 1;
 }
 

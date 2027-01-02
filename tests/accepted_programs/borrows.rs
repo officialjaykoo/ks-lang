@@ -527,9 +527,9 @@ fn main() { let s = mk()[0]
 "##,
     );
     let src = "fn mk() -> List[String] {\n var xs = List[String].new()\n xs.push(\"a\".to_string())\n xs }\nfn main() {\n let a = alloc_count()\n let l = mk()\n let b = alloc_count()\n let s = mk()[checked 0]\n assert(alloc_count() - b == b - a) }\n";
-    let file = std::env::temp_dir().join(format!("ks_accepted_no_copy_{}.ks", std::process::id()));
+    let file = std::env::temp_dir().join(format!("pado_accepted_no_copy_{}.pa", std::process::id()));
     std::fs::write(&file, src).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_ksc")).args(["run", "--count-allocs"]).arg(&file).output().expect("run ksc");
+    let out = Command::new(env!("CARGO_BIN_EXE_pado")).args(["run", "--count-allocs"]).arg(&file).output().expect("run pado");
     let _ = std::fs::remove_file(&file);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
 }

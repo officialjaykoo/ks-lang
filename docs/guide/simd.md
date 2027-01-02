@@ -14,7 +14,7 @@
 
 The usual loop has a vector part and a tail:
 
-```ks
+```pado
 // The sum of squares.
 fn energy(xs: Slice[f32]) -> f32 {
     let n = xs.len()

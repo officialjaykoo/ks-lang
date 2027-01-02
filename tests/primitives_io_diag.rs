@@ -5,8 +5,8 @@ use std::process::{Command, Stdio};
 mod support;
 
 #[test]
-fn ksc_test_primitives_casts_index_and_blocking_io() {
-    let tmp = std::env::temp_dir().join("ks_stage1_m9_test");
+fn pado_test_primitives_casts_index_and_blocking_io() {
+    let tmp = std::env::temp_dir().join("pado_stage1_m9_test");
     std::fs::create_dir_all(&tmp).unwrap();
     let data_file = tmp.join("io_test.txt");
     let data_path_str = data_file.to_str().unwrap().replace('\\', "/");
@@ -16,7 +16,7 @@ fn ksc_test_primitives_casts_index_and_blocking_io() {
         .unwrap()
         .replace('\\', "/");
 
-    let ks_file = tmp.join("m9.ks");
+    let pado_file = tmp.join("m9.pa");
     let src = format!(
         r#"
 type Vec3 {{
@@ -145,15 +145,15 @@ fn test_blocking_io_files() {{
 }}
 "#
     );
-    std::fs::write(&ks_file, src).unwrap();
+    std::fs::write(&pado_file, src).unwrap();
 
-    let out = Command::new(env!("CARGO_BIN_EXE_ksc"))
-        .args(["test", ks_file.to_str().unwrap()])
+    let out = Command::new(env!("CARGO_BIN_EXE_pado"))
+        .args(["test", pado_file.to_str().unwrap()])
         .output()
-        .expect("run ksc test");
+        .expect("run pado test");
     assert!(
         out.status.success(),
-        "ksc test failed:\nstdout: {}\nstderr: {}",
+        "pado test failed:\nstdout: {}\nstderr: {}",
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
@@ -218,13 +218,13 @@ fn try_casts() -> String {
 
 #[test]
 fn try_to_gives_none_for_what_does_not_fit_also_at_compile_time() {
-    let dir = std::env::temp_dir().join(format!("ks_try_to_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_try_to_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let file = dir.join("t.ks");
+    let file = dir.join("t.pa");
     let casts = try_casts();
     let src = format!("fn c(n: u32) -> char {{ n.try_to_char().unwrap() }}\nfn casts() {{\n{casts}}}\ncomptime {{ casts() }}\nfn main() {{ casts() }}\n");
     std::fs::write(&file, src).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_ksc")).arg("run").arg(&file).output().unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_pado")).arg("run").arg(&file).output().unwrap();
     assert!(out.status.success(), "{}\n{casts}", String::from_utf8_lossy(&out.stderr));
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -262,7 +262,7 @@ fn direct_casts() -> (String, Vec<&'static str>) {
     float!(f32 "1.0e38" f64 "1.0e300");
 
     let mut out = String::new();
-    // `$x` as KS writes it, and as a number of Rust.
+    // `$x` as Pado writes it, and as a number of Rust.
     macro_rules! to_all {
         ($text:expr, $x:expr, $($t:ident)*) => {
             out += &format!("    x = {}\n", $text);
@@ -302,9 +302,9 @@ fn direct_casts() -> (String, Vec<&'static str>) {
 
 #[test]
 fn direct_conversions_are_the_same_at_compile_time() {
-    let dir = std::env::temp_dir().join(format!("ks_direct_to_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_direct_to_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let file = dir.join("t.ks");
+    let file = dir.join("t.pa");
     let (fns, names) = direct_casts();
     let calls = |zero: &str| -> String {
         let ty = |n: &str| if n == "char" { "u32".into() } else { n.replace("_limits", "") };
@@ -320,19 +320,19 @@ fn direct_conversions_are_the_same_at_compile_time() {
         calls("0"), calls("zero"),
     );
     std::fs::write(&file, src).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_ksc")).arg("run").arg(&file).output().unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_pado")).arg("run").arg(&file).output().unwrap();
     let error: String = String::from_utf8_lossy(&out.stderr).chars().take(3000).collect();
     assert!(out.status.success(), "{}: {error}", file.display());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn ksc_run_blocking_io_stdin_and_println() {
-    let tmp = std::env::temp_dir().join("ks_stage1_m9_stdin");
+fn pado_run_blocking_io_stdin_and_println() {
+    let tmp = std::env::temp_dir().join("pado_stage1_m9_stdin");
     std::fs::create_dir_all(&tmp).unwrap();
-    let ks_file = tmp.join("echo.ks");
+    let pado_file = tmp.join("echo.pa");
     std::fs::write(
-        &ks_file,
+        &pado_file,
         r#"
 fn main() {
     let io = BlockingIo.new()
@@ -343,13 +343,13 @@ fn main() {
     )
     .unwrap();
 
-    let mut child = Command::new(env!("CARGO_BIN_EXE_ksc"))
-        .args(["run", ks_file.to_str().unwrap()])
+    let mut child = Command::new(env!("CARGO_BIN_EXE_pado"))
+        .args(["run", pado_file.to_str().unwrap()])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .expect("spawn ksc run");
+        .expect("spawn pado run");
     child
         .stdin
         .as_mut()
@@ -359,7 +359,7 @@ fn main() {
     let out = child.wait_with_output().unwrap();
     assert!(
         out.status.success(),
-        "ksc run failed: {}",
+        "pado run failed: {}",
         String::from_utf8_lossy(&out.stderr)
     );
     assert_eq!(String::from_utf8_lossy(&out.stdout), "ping_from_stdin\n");
@@ -368,11 +368,11 @@ fn main() {
 /// Every way to read goes on where the last one stopped, also in the middle of a block, and no byte is lost or read twice.
 #[test]
 fn blocks_of_stdin_mix_with_lines() {
-    let tmp = std::env::temp_dir().join("ks_stdin_blocks");
+    let tmp = std::env::temp_dir().join("pado_stdin_blocks");
     std::fs::create_dir_all(&tmp).unwrap();
-    let ks_file = tmp.join("blocks.ks");
+    let pado_file = tmp.join("blocks.pa");
     std::fs::write(
-        &ks_file,
+        &pado_file,
         r#"
 fn count[I: Io + Sync](io: I, workers: usize) -> (usize, usize) {
     var parts = List[(usize, usize)].filled(workers, (0usize, 0usize))
@@ -410,7 +410,7 @@ fn main() {
     )
     .unwrap();
     let exe = tmp.join("blocks.exe");
-    let built = Command::new(env!("CARGO_BIN_EXE_ksc")).args(["build", ks_file.to_str().unwrap(), "-o", exe.to_str().unwrap()]).output().unwrap();
+    let built = Command::new(env!("CARGO_BIN_EXE_pado")).args(["build", pado_file.to_str().unwrap(), "-o", exe.to_str().unwrap()]).output().unwrap();
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
 
     // Short lines, one that is longer than a block, and a last one without its end.
@@ -449,32 +449,32 @@ fn diagnostics_show_error_codes_hints_and_ksc_explain() {
     assert!(err.hint.is_some());
 
     // 2. CLI build prints error code [E0008] and Help hint in ariadne output
-    let tmp = std::env::temp_dir().join("ks_stage1_m9_diag");
+    let tmp = std::env::temp_dir().join("pado_stage1_m9_diag");
     std::fs::create_dir_all(&tmp).unwrap();
-    let bad_file = tmp.join("bad.ks");
+    let bad_file = tmp.join("bad.pa");
     std::fs::write(&bad_file, "fn main() {\n    let x = 1\n    x = 2\n}\n").unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_ksc"))
+    let out = Command::new(env!("CARGO_BIN_EXE_pado"))
         .args(["build", bad_file.to_str().unwrap()])
         .output()
-        .expect("run ksc build");
+        .expect("run pado build");
     assert!(!out.status.success());
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("E0008"), "expected E0008 in stderr:\n{stderr}");
     assert!(stderr.contains("var"), "expected fix hint mentioning `var`:\n{stderr}");
 
-    // 3. `ksc explain E0011` prints title + example
-    let exp = Command::new(env!("CARGO_BIN_EXE_ksc"))
+    // 3. `pado explain E0011` prints title + example
+    let exp = Command::new(env!("CARGO_BIN_EXE_pado"))
         .args(["explain", "E0011"])
         .output()
-        .expect("run ksc explain");
+        .expect("run pado explain");
     assert!(exp.status.success());
     let exp_out = String::from_utf8_lossy(&exp.stdout);
     assert!(exp_out.contains("E0011") && exp_out.contains("moved") && exp_out.contains("Example:"));
 
-    // 4. `ksc explain E9999` fails cleanly
-    let bad_exp = Command::new(env!("CARGO_BIN_EXE_ksc"))
+    // 4. `pado explain E9999` fails cleanly
+    let bad_exp = Command::new(env!("CARGO_BIN_EXE_pado"))
         .args(["explain", "E9999"])
         .output()
-        .expect("run ksc explain E9999");
+        .expect("run pado explain E9999");
     assert!(!bad_exp.status.success());
 }

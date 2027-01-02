@@ -1,4 +1,4 @@
-//! Rayon counterpart of `ks/fork_join.ks`.
+//! Rayon counterpart of `pado/fork_join.pa`.
 fn fib(n: i64) -> i64 {
     if n < 2 {
         return n;

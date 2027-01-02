@@ -1,7 +1,7 @@
-"""Tasks: KS against Rayon (scaling, fork-join) and Tokio (the rest), each pair with the same work and
+"""Tasks: Pado against Rayon (scaling, fork-join) and Tokio (the rest), each pair with the same work and
 the same output. Every round runs each case once with each program, and the one that goes first
-alternates. With one thread both run on one P-core. The result is x-times Rust: rust time / ks time (for
-HTTP: ks req/s / rust req/s), each the median over the rounds.
+alternates. With one thread both run on one P-core. The result is x-times Rust: rust time / pado time (for
+HTTP: pado req/s / rust req/s), each the median over the rounds.
 
     python bench/tasks/run.py [--rounds 11] [--threads 6] [--skip-build] [case ...]
 
@@ -16,7 +16,7 @@ HERE = os.path.join(ROOT, "bench", "tasks")
 BUILD = os.path.join(HERE, "build")
 RUST = os.path.join(ROOT, "bench", "target", "release")
 EXE = ".exe" if os.name == "nt" else ""
-KS_PROGRAMS = ["scaling", "fork-join", "mixed", "channels", "many-tasks", "arc"]
+PADO_PROGRAMS = ["scaling", "fork-join", "mixed", "channels", "many-tasks", "arc"]
 # name, program, arguments, threads (None: --threads)
 CASES = [
     ("scaling-1t", "scaling", ["5000000"], 1),
@@ -30,7 +30,7 @@ CASES = [
     ("channel-pairs", "channels", ["pairs", "4000000"], None),
     ("tasks-start", "many-tasks", ["start", "3000000"], None),
     ("tasks-sleep", "many-tasks", ["sleep", "500000"], None),
-    # Tokio's timers on Windows go with the tick of the system (up to 16 ms), those of KS do not.
+    # Tokio's timers on Windows go with the tick of the system (up to 16 ms), those of Pado do not.
     ("tasks-nap", "many-tasks", ["nap", "2000"], None),
     ("arc-shared", "arc", ["shared", "40000000"], None),
     ("arc-own-1t", "arc", ["own", "200000000"], 1),
@@ -45,15 +45,15 @@ def build():
     subprocess.run([sys.executable, os.path.join(ROOT, "bench", "code", "run.py"), "build"], check=True)
     subprocess.run(["cargo", "build", "--release", "--quiet", "-p", "tasks-rust", "-p", "http-loadgen"],
                    cwd=os.path.join(ROOT, "bench"), env=env, check=True)
-    ksc = os.path.join(ROOT, "bench", "code", "build", "ksc" + EXE)
-    sources = {n: os.path.join(HERE, "ks", n.replace("-", "_") + ".ks") for n in KS_PROGRAMS}
-    sources["http"] = os.path.join(ROOT, "examples", "http", "main.ks")
+    pado = os.path.join(ROOT, "bench", "code", "build", "pado" + EXE)
+    sources = {n: os.path.join(HERE, "pado", n.replace("-", "_") + ".pa") for n in PADO_PROGRAMS}
+    sources["http"] = os.path.join(ROOT, "examples", "http", "main.pa")
     for name, source in sources.items():
-        subprocess.run([ksc, "build", source, "-o", os.path.join(BUILD, name + EXE)], check=True)
+        subprocess.run([pado, "build", source, "-o", os.path.join(BUILD, name + EXE)], check=True)
 
 
 def environment(threads):
-    return dict(os.environ, KS_THREADS=str(threads), RAYON_NUM_THREADS=str(threads))
+    return dict(os.environ, PADO_THREADS=str(threads), RAYON_NUM_THREADS=str(threads))
 
 
 def timed(exe, args, threads):
@@ -80,7 +80,7 @@ def pin(process, mask):
 
 
 def http(exe, connections, pipeline):
-    # No number of workers: the KS server uses tasks.
+    # No number of workers: the Pado server uses tasks.
     server = subprocess.Popen([exe, "0"], env=environment(4), stdout=subprocess.PIPE, text=True)
     try:
         pin(server, 0x0F)
@@ -111,12 +111,12 @@ def main():
     if not a.skip_build:
         build()
     wanted = lambda name: not a.cases or name in a.cases
-    print(f"{'case':22}{'KS':>12}{'Rust':>12}{'x-times Rust':>14}   sd% KS/Rust")
+    print(f"{'case':22}{'Pado':>12}{'Rust':>12}{'x-times Rust':>14}   sd% Pado/Rust")
     results = {}
     cases = [c for c in CASES if wanted(c[0])]
     for r in range(a.rounds):
         for name, program, args, threads in cases:
-            exes = [("ks", os.path.join(BUILD, program + EXE)), ("rust", os.path.join(RUST, program + EXE))]
+            exes = [("pado", os.path.join(BUILD, program + EXE)), ("rust", os.path.join(RUST, program + EXE))]
             outputs = []
             for lang, exe in exes if r % 2 == 0 else exes[::-1]:
                 ms, out = timed(exe, args, threads or a.threads)
@@ -125,22 +125,22 @@ def main():
             if outputs[0] != outputs[1]:
                 raise SystemExit(f"{name}: different output: {outputs}")
     for name, *_ in cases:
-        ks, rust = results[name, "ks"], results[name, "rust"]
-        k, u = statistics.median(ks), statistics.median(rust)
-        print(f"{name:22}{k:9.1f} ms{u:9.1f} ms{u / k:14.2f}   {spread(ks):.1f}/{spread(rust):.1f}", flush=True)
+        pado, rust = results[name, "pado"], results[name, "rust"]
+        k, u = statistics.median(pado), statistics.median(rust)
+        print(f"{name:22}{k:9.1f} ms{u:9.1f} ms{u / k:14.2f}   {spread(pado):.1f}/{spread(rust):.1f}", flush=True)
     cases = [c for c in HTTP if wanted(c[0])]
     for r in range(a.rounds):
         for name, connections, pipeline in cases:
-            exes = [("ks", os.path.join(BUILD, "http" + EXE)), ("rust", os.path.join(RUST, "http" + EXE))]
+            exes = [("pado", os.path.join(BUILD, "http" + EXE)), ("rust", os.path.join(RUST, "http" + EXE))]
             for lang, exe in exes if r % 2 == 0 else exes[::-1]:
                 results.setdefault((name, lang), []).append(http(exe, connections, pipeline))
     for name, *_ in cases:
-        ks, rust = results[name, "ks"], results[name, "rust"]
+        pado, rust = results[name, "pado"], results[name, "rust"]
         rate = lambda rows: [x["req_s"] for x in rows]
-        k, u = statistics.median(rate(ks)), statistics.median(rate(rust))
+        k, u = statistics.median(rate(pado)), statistics.median(rate(rust))
         late = lambda rows: statistics.median(x["p99_us"] for x in rows)
-        print(f"{name:22}{k:10.0f}/s{u:10.0f}/s{k / u:14.2f}   {spread(rate(ks)):.1f}/{spread(rate(rust)):.1f}"
-              f"   p99 {late(ks):.0f}/{late(rust):.0f} us")
+        print(f"{name:22}{k:10.0f}/s{u:10.0f}/s{k / u:14.2f}   {spread(rate(pado)):.1f}/{spread(rate(rust)):.1f}"
+              f"   p99 {late(pado):.0f}/{late(rust):.0f} us")
 
 
 if __name__ == "__main__":

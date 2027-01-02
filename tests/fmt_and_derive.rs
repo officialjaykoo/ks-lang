@@ -1,12 +1,12 @@
 use std::process::Command;
 
 #[test]
-fn ksc_test_show_debug_and_fstrings() {
-    let tmp = std::env::temp_dir().join("ks_stage2_fmt_test");
+fn pado_test_show_debug_and_fstrings() {
+    let tmp = std::env::temp_dir().join("pado_stage2_fmt_test");
     std::fs::create_dir_all(&tmp).unwrap();
-    let ks_file = tmp.join("fmt.ks");
+    let pado_file = tmp.join("fmt.pa");
     std::fs::write(
-        &ks_file,
+        &pado_file,
         r#"
 @test
 fn test_primitives_and_strings() {
@@ -99,25 +99,25 @@ fn test_containers_and_tuples_show_debug() {
     )
     .unwrap();
 
-    let out = Command::new(env!("CARGO_BIN_EXE_ksc"))
-        .args(["test", ks_file.to_str().unwrap()])
+    let out = Command::new(env!("CARGO_BIN_EXE_pado"))
+        .args(["test", pado_file.to_str().unwrap()])
         .output()
-        .expect("run ksc test");
+        .expect("run pado test");
     assert!(
         out.status.success(),
-        "ksc test failed:\nstdout:\n{}\nstderr:\n{}",
+        "pado test failed:\nstdout:\n{}\nstderr:\n{}",
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr),
     );
 }
 
 #[test]
-fn ksc_test_derive_structs_and_enums() {
-    let tmp = std::env::temp_dir().join("ks_stage2_derive_test");
+fn pado_test_derive_structs_and_enums() {
+    let tmp = std::env::temp_dir().join("pado_stage2_derive_test");
     std::fs::create_dir_all(&tmp).unwrap();
-    let ks_file = tmp.join("derive.ks");
+    let pado_file = tmp.join("derive.pa");
     std::fs::write(
-        &ks_file,
+        &pado_file,
         r#"
 @derive(Eq, Ord, Hash, Show, Debug, Clone)
 type User {
@@ -211,25 +211,25 @@ fn test_derive_generic_struct_and_enum() {
     )
     .unwrap();
 
-    let out = Command::new(env!("CARGO_BIN_EXE_ksc"))
-        .args(["test", ks_file.to_str().unwrap()])
+    let out = Command::new(env!("CARGO_BIN_EXE_pado"))
+        .args(["test", pado_file.to_str().unwrap()])
         .output()
-        .expect("run ksc test");
+        .expect("run pado test");
     assert!(
         out.status.success(),
-        "ksc test failed:\nstdout:\n{}\nstderr:\n{}",
+        "pado test failed:\nstdout:\n{}\nstderr:\n{}",
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr),
     );
 }
 
 #[test]
-fn ksc_run_args() {
-    let tmp = std::env::temp_dir().join("ks_stage2_args_test");
+fn pado_run_args() {
+    let tmp = std::env::temp_dir().join("pado_stage2_args_test");
     std::fs::create_dir_all(&tmp).unwrap();
-    let ks_file = tmp.join("args.ks");
+    let pado_file = tmp.join("args.pa");
     std::fs::write(
-        &ks_file,
+        &pado_file,
         r#"
 fn main() {
     let io = BlockingIo.new()
@@ -244,13 +244,13 @@ fn main() {
     )
     .unwrap();
 
-    let out = Command::new(env!("CARGO_BIN_EXE_ksc"))
-        .args(["run", ks_file.to_str().unwrap(), "--", "hello", "world", "42"])
+    let out = Command::new(env!("CARGO_BIN_EXE_pado"))
+        .args(["run", pado_file.to_str().unwrap(), "--", "hello", "world", "42"])
         .output()
-        .expect("run ksc run");
+        .expect("run pado run");
     assert!(
         out.status.success(),
-        "ksc run failed:\nstdout:\n{}\nstderr:\n{}",
+        "pado run failed:\nstdout:\n{}\nstderr:\n{}",
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr),
     );
@@ -262,13 +262,13 @@ fn main() {
 }
 
 #[test]
-fn ksc_rejects_invalid_fmt_and_derive() {
-    let tmp = std::env::temp_dir().join("ks_stage2_fmt_reject_test");
+fn pado_rejects_invalid_fmt_and_derive() {
+    let tmp = std::env::temp_dir().join("pado_stage2_fmt_reject_test");
     std::fs::create_dir_all(&tmp).unwrap();
 
     let cases: &[(&str, &str, &str)] = &[
         (
-            "missing_show.ks",
+            "missing_show.pa",
             r#"
 type Opaque { x: i64 }
 fn main() {
@@ -279,7 +279,7 @@ fn main() {
             "E0027",
         ),
         (
-            "missing_debug.ks",
+            "missing_debug.pa",
             r#"
 type Opaque { x: i64 }
 fn main() {
@@ -290,7 +290,7 @@ fn main() {
             "E0027",
         ),
         (
-            "hex_non_int.ks",
+            "hex_non_int.pa",
             r#"
 fn main() {
     let _s = f"{3.14:x}".to_string()
@@ -299,7 +299,7 @@ fn main() {
             "E0027",
         ),
         (
-            "prec_non_float.ks",
+            "prec_non_float.pa",
             r#"
 fn main() {
     let _s = f"{42:.2}".to_string()
@@ -308,7 +308,7 @@ fn main() {
             "E0027",
         ),
         (
-            "standalone_fstr.ks",
+            "standalone_fstr.pa",
             r#"
 fn main() {
     let _s = f"hello {1}"
@@ -317,7 +317,7 @@ fn main() {
             "E0027",
         ),
         (
-            "malformed_fstr.ks",
+            "malformed_fstr.pa",
             r#"
 fn main() {
     let _s = f"unclosed {1".to_string()
@@ -326,7 +326,7 @@ fn main() {
             "E0027",
         ),
         (
-            "unknown_derive.ks",
+            "unknown_derive.pa",
             r#"
 @derive(Serialize)
 type Foo { x: i64 }
@@ -335,7 +335,7 @@ fn main() {}
             "E0028",
         ),
         (
-            "derive_on_fn.ks",
+            "derive_on_fn.pa",
             r#"
 @derive(Eq)
 fn foo() {}
@@ -344,7 +344,7 @@ fn main() {}
             "E0028",
         ),
         (
-            "move_out_of_borrowed_match.ks",
+            "move_out_of_borrowed_match.pa",
             r#"
 enum Wrap { Val(String) }
 fn steal(w: Wrap) -> String {
@@ -361,10 +361,10 @@ fn main() {}
     for (fname, src, expected_code) in cases {
         let p = tmp.join(fname);
         std::fs::write(&p, src).unwrap();
-        let out = Command::new(env!("CARGO_BIN_EXE_ksc"))
+        let out = Command::new(env!("CARGO_BIN_EXE_pado"))
             .args(["build", p.to_str().unwrap()])
             .output()
-            .expect("run ksc build");
+            .expect("run pado build");
         assert!(
             !out.status.success(),
             "expected `{fname}` to fail with {expected_code}, but it succeeded"
@@ -380,9 +380,9 @@ fn main() {}
 /// An error inside a placeholder points at the placeholder, also after escapes and non-ASCII text.
 #[test]
 fn fstring_errors_point_into_the_placeholder() {
-    let dir = std::env::temp_dir().join(format!("ks_fstr_span_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_fstr_span_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let file = dir.join("t.ks");
+    let file = dir.join("t.pa");
     for (literal, at) in [
         (r#"f"a\t\"{1 + 2}\" {nope(\"é\", 1)} é""#, r#"nope(\"é\", 1)"#),
         (r#"f"é {n + } é""#, " } é"),
@@ -400,11 +400,11 @@ fn fstring_errors_point_into_the_placeholder() {
     ] {
         let src = format!("fn main() {{\n    let n = 1.5\n    let s = {literal}.to_string()\n}}\n");
         std::fs::write(&file, &src).unwrap();
-        let out = Command::new(env!("CARGO_BIN_EXE_ksc"))
+        let out = Command::new(env!("CARGO_BIN_EXE_pado"))
             .args(["check", "--error-format=json"])
             .arg(&file)
             .output()
-            .expect("run ksc check");
+            .expect("run pado check");
         let text = String::from_utf8_lossy(&out.stderr).to_string() + &String::from_utf8_lossy(&out.stdout);
         let want = format!("\"start\":{},", src.find(at).unwrap());
         assert!(!out.status.success() && text.contains(&want), "{literal}: wants {want}\n{text}");
@@ -416,10 +416,10 @@ fn fstring_errors_point_into_the_placeholder() {
 /// error of the lexer too.
 #[test]
 fn an_error_in_a_deep_fstring_is_reported() {
-    let file = std::env::temp_dir().join(format!("ks_fstr_deep_{}.ks", std::process::id()));
+    let file = std::env::temp_dir().join(format!("pado_fstr_deep_{}.pa", std::process::id()));
     let literal = r##"f"a {f\"a {f\\\"é\\\\n{&x} {x:>3}\\\":?} b {y + 1}\":?} b {y + 1}""##;
     std::fs::write(&file, format!("fn f() {{\nlet _ = {literal}\n}}\nfn g() {{\nlet _ = $\n}}\n")).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_ksc")).arg("check").arg(&file).output().expect("run ksc check");
+    let out = Command::new(env!("CARGO_BIN_EXE_pado")).arg("check").arg(&file).output().expect("run pado check");
     let text = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.code() == Some(1) && text.contains("E0027") && !text.contains("panicked"), "{text}");
     let _ = std::fs::remove_file(&file);
@@ -428,13 +428,13 @@ fn an_error_in_a_deep_fstring_is_reported() {
 /// The compiler took the number of the function for that of the placeholder, and stopped with an index out of bounds.
 #[test]
 fn a_placeholder_whose_type_lacks_a_bound_is_reported() {
-    let file = std::env::temp_dir().join(format!("ks_fstr_bound_{}.ks", std::process::id()));
+    let file = std::env::temp_dir().join(format!("pado_fstr_bound_{}.pa", std::process::id()));
     let written = "impl[T: Show] Show for Wrap[T] {\n    fn show(self, inout buf: String) { buf.write_format(f\"<{self.value}>\") }\n}";
     for (derive, of) in [("", written), ("@derive(Show)", "")] {
         for value in ["w", "(1, w)"] {
             let src = format!("type Hidden {{ n: i64 }}\n{derive}\ntype Wrap[T] {{ value: T }}\n{of}\nfn main() {{\n    let w = Wrap(value: Hidden(n: 1))\n    let s = f\"a {{{value}}}\".to_string()\n}}\n");
             std::fs::write(&file, &src).unwrap();
-            let out = Command::new(env!("CARGO_BIN_EXE_ksc")).args(["check", "--error-format=json"]).arg(&file).output().expect("run ksc check");
+            let out = Command::new(env!("CARGO_BIN_EXE_pado")).args(["check", "--error-format=json"]).arg(&file).output().expect("run pado check");
             let text = String::from_utf8_lossy(&out.stderr);
             let place = format!("\"start\":{},", src.find(&format!("{value}}}")).unwrap());
             assert!(out.status.code() == Some(1) && text.contains("type `Hidden` does not implement trait `Show`") && text.contains(&place), "{src}\n{text}");
@@ -445,10 +445,10 @@ fn a_placeholder_whose_type_lacks_a_bound_is_reported() {
 
 /// Tuples and arrays have the traits that all their parts have, and use them without an allocation.
 #[test]
-fn ksc_test_tuples_and_arrays_as_keys() {
-    let tmp = std::env::temp_dir().join(format!("ks_tuple_traits_{}", std::process::id()));
+fn pado_test_tuples_and_arrays_as_keys() {
+    let tmp = std::env::temp_dir().join(format!("pado_tuple_traits_{}", std::process::id()));
     std::fs::create_dir_all(&tmp).unwrap();
-    let ok = tmp.join("ok.ks");
+    let ok = tmp.join("ok.pa");
     std::fs::write(
         &ok,
         r#"
@@ -491,13 +491,13 @@ fn keys() {
 "#,
     )
     .unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_ksc")).args(["test", ok.to_str().unwrap()]).output().unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_pado")).args(["test", ok.to_str().unwrap()]).output().unwrap();
     assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
 
     // Floats have no `Hash`.
-    let bad = tmp.join("bad.ks");
+    let bad = tmp.join("bad.pa");
     std::fs::write(&bad, "fn main() {\n    let m = Map[(i64, f64), i64].new()\n    assert(m.is_empty())\n}\n").unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_ksc")).args(["check", bad.to_str().unwrap()]).output().unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_pado")).args(["check", bad.to_str().unwrap()]).output().unwrap();
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success() && err.contains("E0015") && err.contains("Hash"), "{err}");
     let _ = std::fs::remove_dir_all(&tmp);

@@ -83,7 +83,7 @@ AtomicI64, AtomicU64, AtomicUsize
     fetch_sub(self, v: V, ord: Ordering) -> V  // subtracts, returns the old value
 ```
 
-```ks
+```pado
 use std.sync.AtomicI64
 use std.sync.Ordering
 use std.thread.ThreadScope

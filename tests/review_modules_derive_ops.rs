@@ -5,29 +5,29 @@ use std::path::PathBuf;
 use std::process::Command;
 
 fn run_ok(tag: &str, src: &str) {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("ks_rev_mdo_{tag}"));
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("pado_rev_mdo_{tag}"));
     std::fs::create_dir_all(&dir).unwrap();
-    let ks_file = dir.join(format!("{tag}.ks"));
+    let pado_file = dir.join(format!("{tag}.pa"));
     let exe_file = dir.join(if cfg!(windows) {
         format!("{tag}.exe")
     } else {
         tag.to_string()
     });
     let _ = std::fs::remove_file(&exe_file);
-    std::fs::write(&ks_file, src).unwrap();
+    std::fs::write(&pado_file, src).unwrap();
 
-    let build = Command::new(env!("CARGO_BIN_EXE_ksc"))
+    let build = Command::new(env!("CARGO_BIN_EXE_pado"))
         .args([
             "build",
-            ks_file.to_str().unwrap(),
+            pado_file.to_str().unwrap(),
             "-o",
             exe_file.to_str().unwrap(),
         ])
         .output()
-        .expect("run ksc build");
+        .expect("run pado build");
     assert!(
         build.status.success(),
-        "ksc build failed for {tag}:\nstderr:\n{}",
+        "pado build failed for {tag}:\nstderr:\n{}",
         String::from_utf8_lossy(&build.stderr)
     );
     let out = Command::new(&exe_file).output().expect("run binary");

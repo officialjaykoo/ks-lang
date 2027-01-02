@@ -4,12 +4,12 @@
 use std::process::Command;
 
 fn run(name: &str, src: &str, flags: &[&str]) -> String {
-    let dir = std::env::temp_dir().join("ks_test_enum_layout");
+    let dir = std::env::temp_dir().join("pado_test_enum_layout");
     std::fs::create_dir_all(&dir).expect("a directory");
-    let file = dir.join(format!("{name}.ks"));
+    let file = dir.join(format!("{name}.pa"));
     std::fs::write(&file, src).expect("the program");
     let exe = dir.join(format!("{name}{}.exe", flags.concat()));
-    let out = Command::new(env!("CARGO_BIN_EXE_ksc")).arg("build").arg(&file).args(flags).arg("-o").arg(&exe).output().expect("run ksc");
+    let out = Command::new(env!("CARGO_BIN_EXE_pado")).arg("build").arg(&file).args(flags).arg("-o").arg(&exe).output().expect("run pado");
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let out = Command::new(&exe).output().expect("run the program");
     assert!(out.status.success(), "{name}: {} {}", out.status, String::from_utf8_lossy(&out.stderr));

@@ -74,7 +74,7 @@ Handle[T]  // a value in a pool
     is Clone, Eq, Hash
 ```
 
-```ks
+```pado
 use std.mem.Pool
 use std.rc.Rc
 @test

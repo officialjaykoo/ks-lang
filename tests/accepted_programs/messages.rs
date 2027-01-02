@@ -1,4 +1,4 @@
-//! What users read: errors, `ksc fix`, `ksc test`, and why a program stops.
+//! What users read: errors, `pado fix`, `pado test`, and why a program stops.
 
 use std::process::Command;
 
@@ -20,7 +20,7 @@ fn main() { let x: i64 = Map[String, List[Option[i64]]].new() }
 use std.sync.RwLockReadGuard
 type H { g: RwLockReadGuard[i64] }
 fn main() {}
-=== shown_soa | E0037 & `@soa` `List[P]` & ps[i].field & "file":"t.ks"
+=== shown_soa | E0037 & `@soa` `List[P]` & ps[i].field & "file":"t.pa"
 @soa
 type P { x: i64, y: i64 }
 fn main() {
@@ -44,14 +44,14 @@ fn main() {
     );
 }
 
-/// `ksc test` names the test that failed and the line, also for a failure in another function.
+/// `pado test` names the test that failed and the line, also for a failure in another function.
 #[test]
-fn ksc_test_shows_the_failing_line() {
-    let dir = std::env::temp_dir().join(format!("ks_test_line_{}", std::process::id()));
+fn pado_test_shows_the_failing_line() {
+    let dir = std::env::temp_dir().join(format!("pado_test_line_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let run = |src: &str| {
-        std::fs::write(dir.join("t.ks"), src).unwrap();
-        let out = Command::new(env!("CARGO_BIN_EXE_ksc")).current_dir(&dir).args(["test", "t.ks"]).output().unwrap();
+        std::fs::write(dir.join("t.pa"), src).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_pado")).current_dir(&dir).args(["test", "t.pa"]).output().unwrap();
         (out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned())
     };
     let good = "@test\nfn good() { assert(true) }\n";
@@ -59,18 +59,18 @@ fn ksc_test_shows_the_failing_line() {
     assert!(ok && out.contains("test good ... ok") && !out.contains("FAILED"), "{out}");
 
     let cases = [
-        ("@test\nfn bad() {\n    let x = 1\n    assert(x == 2)\n}\n", "test bad ... FAILED at t.ks:6:5"),
+        ("@test\nfn bad() {\n    let x = 1\n    assert(x == 2)\n}\n", "test bad ... FAILED at t.pa:6:5"),
         (
             "fn get(xs: List[i64], i: usize) -> i64 {\n    xs[checked i]\n}\n@test\nfn bad() { let n = get(List[i64].new(), 3usize) }\n",
-            "test bad ... FAILED at t.ks:4:5",
+            "test bad ... FAILED at t.pa:4:5",
         ),
         (
             "@test\nfn bad() {\n    let t = thread_spawn(fn() {\n        assert(false)\n    })\n    t.join()\n}\nuse std.thread.thread_spawn\n",
-            "test bad ... FAILED at t.ks:6:9",
+            "test bad ... FAILED at t.pa:6:9",
         ),
         (
             "@test\nfn bad() {\n    let o: Option[i64] = None\n    let n = o.unwrap()\n}\n",
-            "test bad ... FAILED at t.ks:6:13: `unwrap` of a `None`",
+            "test bad ... FAILED at t.pa:6:13: `unwrap` of a `None`",
         ),
     ];
     for (src, want) in cases {
@@ -111,18 +111,18 @@ fn main() {
 use std.thread.thread_spawn
 "##;
     let wants = [
-        ("1", "t.ks:8:17: stopped: assert failed: k > 5 && n % 2usize == 0usize"),
-        ("2", "t.ks:9:30: stopped: index 9 is out of bounds: the length is 3"),
-        ("3", "t.ks:10:31: stopped: range 3..2 is out of bounds: the length is 3"),
-        ("4", "t.ks:11:31: stopped: division by zero"),
-        ("5", "t.ks:14:23: stopped: `unwrap` of an `Err`"),
-        ("6", "t.ks:16:31: stopped: this call requires `i < xs.len()`"),
-        ("7", "t.ks:17:17: stopped: an allocation of 18446744073709551612 elements with 8 bytes each is too large"),
-        ("8", "t.ks:18:25: stopped: this call requires `idx < self.len()`"),
-        ("9", "t.ks:19:28: stopped: byte 1 is inside a character, and a `Str` cannot start or end there"),
-        ("10", "t.ks:21:30: stopped: an index is out of bounds"),
-        ("11", "t.ks:23:38: stopped: assert failed: false"),
-        ("12", "t.ks:24:18: stopped: out of memory: an allocation of 4611686018427387928 bytes failed"),
+        ("1", "t.pa:8:17: stopped: assert failed: k > 5 && n % 2usize == 0usize"),
+        ("2", "t.pa:9:30: stopped: index 9 is out of bounds: the length is 3"),
+        ("3", "t.pa:10:31: stopped: range 3..2 is out of bounds: the length is 3"),
+        ("4", "t.pa:11:31: stopped: division by zero"),
+        ("5", "t.pa:14:23: stopped: `unwrap` of an `Err`"),
+        ("6", "t.pa:16:31: stopped: this call requires `i < xs.len()`"),
+        ("7", "t.pa:17:17: stopped: an allocation of 18446744073709551612 elements with 8 bytes each is too large"),
+        ("8", "t.pa:18:25: stopped: this call requires `idx < self.len()`"),
+        ("9", "t.pa:19:28: stopped: byte 1 is inside a character, and a `Str` cannot start or end there"),
+        ("10", "t.pa:21:30: stopped: an index is out of bounds"),
+        ("11", "t.pa:23:38: stopped: assert failed: false"),
+        ("12", "t.pa:24:18: stopped: out of memory: an allocation of 4611686018427387928 bytes failed"),
     ];
     let args: Vec<&str> = wants.iter().map(|w| w.0).collect();
     let mut wrong = Vec::new();
@@ -165,11 +165,11 @@ fn overflow_stops_if_asked() {
     assert!(wraps.iter().all(|r| r.0), "{wraps:?}");
     let last = "-9223372036854775804 244 18446744073709551615 -9223372036854775808\n3\n";
     let wants = [
-        "t.ks:6:31: stopped: integer overflow in 9223372036854775807 + 1",
-        "t.ks:7:31: stopped: integer overflow in 2 - 3",
-        "t.ks:8:31: stopped: integer overflow in 250 * 3",
-        "t.ks:9:33: stopped: integer overflow in -9223372036854775806 - 4",
-        "t.ks:12:9: stopped: integer overflow in 9223372036854775806 + 5",
+        "t.pa:6:31: stopped: integer overflow in 9223372036854775807 + 1",
+        "t.pa:7:31: stopped: integer overflow in 2 - 3",
+        "t.pa:8:31: stopped: integer overflow in 250 * 3",
+        "t.pa:9:33: stopped: integer overflow in -9223372036854775806 - 4",
+        "t.pa:12:9: stopped: integer overflow in 9223372036854775806 + 5",
     ];
     for flag in ["--check-overflow", "--check-overflow=all"] {
         let stops = build_and_stop("overflow", &[flag], src, &args);
@@ -231,7 +231,7 @@ fn main() {
         "main:3 E0006", "main:5 E0004", "main:6 E0003", "main:9 E0046", "main:10 E0048", "main:16 E0011", "main:21 E0041",
         "main:24 E0006", "main:27 E0005", "main:35 E0008", "main:37 E0006", "util:2 E0003", "util:3 E0006",
     ];
-    let got = errors_of("many", &[("main.ks", main), ("util.ks", util)]);
+    let got = errors_of("many", &[("main.pa", main), ("util.pa", util)]);
     assert_eq!(got, want);
 }
 
@@ -264,40 +264,40 @@ fn h() -> i64 {
         "main:2 E0002", "main:4 E0039", "main:4 E0039", "main:5 E0002", "main:7 E0002", "main:8 E0039", "main:13 E0002",
         "main:14 E0002", "main:19 E0002", "main:20 E0039", "util:1 E0002",
     ];
-    assert_eq!(errors_of("parse", &[("main.ks", main), ("util.ks", "fn u( { }\n")]), want);
+    assert_eq!(errors_of("parse", &[("main.pa", main), ("util.pa", "fn u( { }\n")]), want);
     // One bracket too many or too few is one error.
     let whole = "fn f(a: i64) -> i64 {\n    let g = [a, 2]\n    if a > 1 {\n        match a {\n            2 => { 1 },\n            _ => (3),\n        }\n    } else {\n        2\n    }\n}\nfn main() { let _ = f(1) }\n";
-    assert_eq!(errors_of("whole", &[("main.ks", whole)]), [""; 0]);
+    assert_eq!(errors_of("whole", &[("main.pa", whole)]), [""; 0]);
     for (i, _) in whole.match_indices(['{', '}', '(', ')', '[', ']']) {
         let src = format!("{}{}", &whole[..i], &whole[i + 1..]);
-        assert_eq!(errors_of("bracket", &[("main.ks", &src)]).len(), 1, "{src}");
+        assert_eq!(errors_of("bracket", &[("main.pa", &src)]).len(), 1, "{src}");
     }
 }
 
 #[test]
 fn many_errors_are_counted_and_fixed_in_one_pass() {
-    let dir = std::env::temp_dir().join(format!("ks_many_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_many_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let ksc = |args: &[&str], rounds: &str| {
-        let out = Command::new(env!("CARGO_BIN_EXE_ksc")).current_dir(&dir).args(args).env("KSC_FIX_MAX_ROUNDS", rounds).output().unwrap();
+    let pado = |args: &[&str], rounds: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_pado")).current_dir(&dir).args(args).env("PADO_FIX_MAX_ROUNDS", rounds).output().unwrap();
         (out.status.success(), String::from_utf8_lossy(&out.stderr).into_owned())
     };
     let wrong: String = (0..60).map(|i| format!("fn wrong{i}() -> i64 {{ \"a\" }}\n")).collect();
-    std::fs::write(dir.join("t.ks"), wrong + "fn main() {}\n").unwrap();
-    let (_, text) = ksc(&["check", "t.ks"], "50");
+    std::fs::write(dir.join("t.pa"), wrong + "fn main() {}\n").unwrap();
+    let (_, text) = pado(&["check", "t.pa"], "50");
     assert!(text.ends_with("and 10 more errors\n") && text.matches("E0006").count() == 50, "{text}");
-    assert_eq!(ksc(&["check", "t.ks", "--error-format=json"], "50").1.lines().count(), 60);
-    std::fs::write(dir.join("t.ks"), "fn main() {\n    let mut a = 1;\n    let mut b = 2;\n    a += b;\n    b += a;\n}\n").unwrap();
-    let (ok, text) = ksc(&["fix", "t.ks"], "1");
+    assert_eq!(pado(&["check", "t.pa", "--error-format=json"], "50").1.lines().count(), 60);
+    std::fs::write(dir.join("t.pa"), "fn main() {\n    let mut a = 1;\n    let mut b = 2;\n    a += b;\n    b += a;\n}\n").unwrap();
+    let (ok, text) = pado(&["fix", "t.pa"], "1");
     assert!(ok && text.contains("applied 6 fix(es) to 1 file(s)"), "{text}");
-    let fixed = std::fs::read_to_string(dir.join("t.ks")).unwrap();
+    let fixed = std::fs::read_to_string(dir.join("t.pa")).unwrap();
     assert_eq!(fixed, "fn main() {\n    var a = 1\n    var b = 2\n    a += b\n    b += a\n}\n");
     // Tests stop at an overflow, except with `off`.
     let src = "@test\nfn grows() {\n    var x: u8 = 250u8\n    for i in 0..9 { x += 1u8 }\n    assert(x == 3u8)\n}\nfn main() {}\n";
-    std::fs::write(dir.join("t.ks"), src).unwrap();
-    let (ok, text) = ksc(&["test", "t.ks"], "1");
-    assert!(!ok && text.contains("t.ks:4:21: stopped: integer overflow in 255 + 1"), "{text}");
-    let (ok, text) = ksc(&["test", "--check-overflow=off", "t.ks"], "1");
+    std::fs::write(dir.join("t.pa"), src).unwrap();
+    let (ok, text) = pado(&["test", "t.pa"], "1");
+    assert!(!ok && text.contains("t.pa:4:21: stopped: integer overflow in 255 + 1"), "{text}");
+    let (ok, text) = pado(&["test", "--check-overflow=off", "t.pa"], "1");
     assert!(ok, "{text}");
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -318,19 +318,19 @@ fn nothing_wrong_is_silent() {
         ("fn f() { let (p, p) = (1, 2) }", "E0007"),
     ];
     for (src, code) in cases {
-        let got = errors_of("silent", &[("main.ks", &format!("{src}\nfn main() {{}}\n"))]);
+        let got = errors_of("silent", &[("main.pa", &format!("{src}\nfn main() {{}}\n"))]);
         assert!(got.len() == 1 && got[0].ends_with(code), "wants {code}, got {got:?}: {src}");
     }
     // A module without `main` is right, but not a program.
-    let dir = std::env::temp_dir().join(format!("ks_no_main_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_no_main_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("t.ks"), "fn f() {}\n").unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_ksc")).current_dir(&dir).args(["build", "t.ks", "--error-format=json"]).output().unwrap();
+    std::fs::write(dir.join("t.pa"), "fn f() {}\n").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_pado")).current_dir(&dir).args(["build", "t.pa", "--error-format=json"]).output().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success() && err.lines().count() == 1 && err.contains("E0004"), "{err}");
     let right = "fn two(f: fn(i64) -> i64, _: i64, _: i64) -> i64 { f(1) }\nfn main() { let (_, _) = (1, 2) }\n";
-    assert_eq!(errors_of("silent_ok", &[("main.ks", right)]), [""; 0]);
+    assert_eq!(errors_of("silent_ok", &[("main.pa", right)]), [""; 0]);
 }
 
 /// What compiled and quietly did something else.
@@ -388,7 +388,7 @@ fn a_statement_that_does_nothing_is_an_error() {
             + "fn r(n: i64) -> Result[i64, i64] { if n > 0 { Ok(n) } else { Err(n) } }\n"
     };
     for (body, wants) in cases {
-        let got = errors_of("does_nothing", &[("main.ks", &program(body))]);
+        let got = errors_of("does_nothing", &[("main.pa", &program(body))]);
         // The body starts in the third line.
         let wants: Vec<String> = wants.iter().map(|w| w.split_once(' ').unwrap()).map(|(l, c)| format!("main:{} {c}", l.parse::<u32>().unwrap() + 1)).collect();
         assert_eq!(got, wants, "{body}");
@@ -408,18 +408,18 @@ fn a_statement_that_does_nothing_is_an_error() {
         "let m = Mutex[i64].new(1)\nlet g = m.lock()\nlet _ = g\nlet _h = m.lock()",
     ];
     for body in right {
-        assert_eq!(errors_of("does_something", &[("main.ks", &program(body))]), [""; 0], "{body}");
+        assert_eq!(errors_of("does_something", &[("main.pa", &program(body))]), [""; 0], "{body}");
     }
 }
 
 #[test]
 fn a_fix_never_hides_a_failure() {
-    let dir = std::env::temp_dir().join(format!("ks_discard_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_discard_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let src = "fn size(xs: List[i64]) -> usize { xs.len() }\nfn r() -> Result[i64, i64] { Err(1) }\nfn main() {\n    let xs = List[i64].new()\n    size(xs)\n    1.wrapping_add(2)\n    r()\n}\nfn g() { r()\n assert(true) }\n";
-    std::fs::write(dir.join("t.ks"), src).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_ksc")).current_dir(&dir).args(["fix", "t.ks", "--maybe-incorrect"]).output().unwrap();
-    let fixed = std::fs::read_to_string(dir.join("t.ks")).unwrap();
+    std::fs::write(dir.join("t.pa"), src).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_pado")).current_dir(&dir).args(["fix", "t.pa", "--maybe-incorrect"]).output().unwrap();
+    let fixed = std::fs::read_to_string(dir.join("t.pa")).unwrap();
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(fixed, src.replace("    size(xs)", "    let _ = size(xs)"), "{}", String::from_utf8_lossy(&out.stderr));
 }
@@ -431,12 +431,12 @@ fn a_generic_body_is_wrong_only_for_every_type() {
         fn up[comptime N: usize](x: u64) -> u64 {\n    var y = if N < 64usize { x << N } else { 0u64 }\n    for i in 3usize..N { y += 1u64 }\n    y\n}\n\
         trait Same { fn same(self) -> bool\n fn twice(self) -> bool { self.same() } }\n\
         fn main() { assert(is_nan[i64](1) || is_nan[f64](1.0) || up[1](1u64) + up[70](1u64) > 0u64) }\n";
-    assert_eq!(errors_of("generic_right", &[("main.ks", right)]), [""; 0]);
+    assert_eq!(errors_of("generic_right", &[("main.pa", right)]), [""; 0]);
     let wrong = "fn f[T: Copy](x: T, n: i64) -> T {\n    if n == n { return x }\n    assert(n << 64 == 3)\n    for i in 9..1 { }\n    x\n}\n\
         fn main() { assert(f(1, 2) == 1 && f(1.0, 2) == 1.0) }\n";
-    let got = errors_of("generic_wrong", &[("main.ks", wrong)]);
+    let got = errors_of("generic_wrong", &[("main.pa", wrong)]);
     assert!(got.contains(&"main:4 E0051".to_string()), "{got:?}");
-    let got = errors_of("generic_wrong2", &[("main.ks", &wrong.replace("9..1", "1..9"))]);
+    let got = errors_of("generic_wrong2", &[("main.pa", &wrong.replace("9..1", "1..9"))]);
     assert_eq!(got, ["main:2 E0054", "main:3 E0055"]);
 }
 
@@ -454,7 +454,7 @@ fn main() {
 }
 fn g(xs: List[i64], i: usize) -> i64 { xs[i] }
 "#;
-    assert_eq!(errors_of("unknown_signature", &[("main.ks", src)]), ["main:1 E0005", "main:10 E0046"]);
+    assert_eq!(errors_of("unknown_signature", &[("main.pa", src)]), ["main:1 E0005", "main:10 E0046"]);
 }
 
 /// An error in a type of std that the types of the program cause is where the program uses it, also
@@ -475,8 +475,8 @@ fn errors_of_std_types_are_at_their_use() {
         ("table_slice", main("use std.collections.Id\nuse std.collections.Table\n@derive(Copy, Eq, Id)\ntype I { n: u32 }\nfn f(s: Slice[i64]) {\n    var t = Table[I, Slice[i64]].new()\n    let _ = t.push(s)\n}\n"), vec!["main:6 E0024"]),
     ];
     for (name, src, expected) in cases {
-        assert_eq!(errors_of(&format!("std_use_{name}"), &[("main.ks", &src)]), expected, "{name}");
+        assert_eq!(errors_of(&format!("std_use_{name}"), &[("main.pa", &src)]), expected, "{name}");
     }
-    let files = [("main.ks", "use b.g\nfn main() { g() }\n"), ("b.ks", "pub fn g() {}\n\nfn f(s: Slice[i64]) { let a = Some(s) }\n")];
+    let files = [("main.pa", "use b.g\nfn main() { g() }\n"), ("b.pa", "pub fn g() {}\n\nfn f(s: Slice[i64]) { let a = Some(s) }\n")];
     assert_eq!(errors_of("std_use_module", &files), ["b:3 E0024"]);
 }

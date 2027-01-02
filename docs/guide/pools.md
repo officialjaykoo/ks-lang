@@ -4,7 +4,7 @@
 
 `insert` returns a small handle, which can be copied and stored. The slot of a removed value is used again without an allocation. An old handle to it is noticed: `get` returns `None`. The results of `set`, `remove` and `with_mut` say so too and must be used (`E0049`), or ignored with `let _ =`. All methods: [`Pool`](std/owners.md).
 
-```ks
+```pado
 use std.mem.Handle
 use std.mem.Pool
 type Node {

@@ -1,10 +1,10 @@
 # Habits from other languages
 
-What Rust, C++, Python or Go write, and the KS form.
+What Rust, C++, Python or Go write, and the Pado form.
 
 ## Syntax
 
-| Habit | KS |
+| Habit | Pado |
 |---|---|
 | `let mut x`, `;`, `struct`, `const N` | `var x`, a new line, `type`, `comptime let N: usize = 4` |
 | `P { x: 1 }`, `Vec::new()`, `Vec<i64>` | `P(x: 1)`, `List[i64].new()`, `List[i64]` |
@@ -25,7 +25,7 @@ What Rust, C++, Python or Go write, and the KS form.
 
 ## Values and ownership
 
-| Habit | KS |
+| Habit | Pado |
 |---|---|
 | `f(&mut x)`, `f(x)` to give `x` away | `f(&x)`, `f(move x)`; `f(x)` lends it |
 | `xs.push(p)` for a `type` | `xs.push(move p)`; `xs.push(p)` if it has `@derive(Copy)`, or is made in the call |
@@ -43,18 +43,18 @@ What Rust, C++, Python or Go write, and the KS form.
 
 ## Safety and speed
 
-| Habit | KS |
+| Habit | Pado |
 |---|---|
 | `xs[i]`, and it will panic if wrong | a proof, or `xs[checked i]` ([proofs](proofs.md)) |
 | `a / b` | proof of `b != 0`, or `a / checked b` |
 | `i + 1 < n` as a guard | `n >= 1 && i < n - 1`: `+` wraps |
-| `a - b` of `usize` below 0 is caught | it wraps to a large number; only `ksc test` and `--check-overflow` stop at it. `a.try_sub(b)` gives `None` |
+| `a - b` of `usize` below 0 is caught | it wraps to a large number; only `pado test` and `--check-overflow` stop at it. `a.try_sub(b)` gives `None` |
 | `a.checked_add(b)`, `x.powi(2)`, `x.powf(y)`, `x.ln()`, `x.sqrt()` | `a.try_add(b)`, `x * x`, `x.pow(y)`, `x.log()`, `sqrt(x)` |
 | `f64` sums are vectorized | they are not: [vectorization](vectorization.md) |
 | a `BufWriter`, or one big output `String` | `io.print`: stdout has a buffer |
 | `for line in stdin.lines()` | `read_line_into`, or `read_lines_into` for much input ([large-input](large-input.md)) |
 
-```ks
+```pado
 @derive(Clone, Debug)
 type Tag { name: String, uses: i64 }
 
@@ -81,7 +81,7 @@ fn test_habits() {
     }
     assert(uses == 21)
 
-    // `while let` in KS.
+    // `while let` in Pado.
     var left = 0
     while true {
         match tags.pop() {

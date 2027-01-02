@@ -1,10 +1,10 @@
 # Testing
 
-`@test`, `assert` and `ksc test`.
+`@test`, `assert` and `pado test`.
 
-`ksc test file.ks` runs every `@test` function of that file. Such a function has no parameters and returns nothing. `assert(false)` stops the program. Overflow of `+ - *` stops a test, while it wraps in a normal build without `--check-overflow`.
+`pado test file.pa` runs every `@test` function of that file. Such a function has no parameters and returns nothing. `assert(false)` stops the program. Overflow of `+ - *` stops a test, while it wraps in a normal build without `--check-overflow`.
 
-```ks
+```pado
 fn factorial(n: i64) -> i64 {
     var acc = 1
     var i = 2

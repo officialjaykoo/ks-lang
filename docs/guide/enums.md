@@ -4,7 +4,7 @@
 
 Variants are always written with the name of their enum, also in a `match`. Only `Some`, `None`, `Ok` and `Err` stand alone.
 
-```ks
+```pado
 enum Shape {
     Circle(r: i64),
     Rect(w: i64, h: i64),

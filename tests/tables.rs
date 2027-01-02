@@ -16,9 +16,9 @@ type NodeId { n: usize }
 
 /// Builds and runs a program: whether it ended well, and all that it wrote.
 fn run(tag: &str, src: &str) -> (bool, String) {
-    let path = std::env::temp_dir().join(format!("ks_tables_{tag}_{}.ks", std::process::id()));
+    let path = std::env::temp_dir().join(format!("pado_tables_{tag}_{}.pa", std::process::id()));
     std::fs::write(&path, format!("{HEAD}{src}")).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_ksc")).arg("run").arg(&path).output().unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_pado")).arg("run").arg(&path).output().unwrap();
     let _ = std::fs::remove_file(&path);
     let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     (out.status.success(), text.replace("\r\n", "\n"))
@@ -96,7 +96,7 @@ comptime let NONE_THERE: RowId = RowId(n: 9)
 #[test]
 fn a_stop_names_the_line_of_the_caller() {
     let (ok, text) = run("stop", "fn main() {\n    let io = BlockingIo.new()\n    var t: Table[RowId, i64] = Table.new()\n    let _ = t.push(1)\n    io.println(f\"{t[checked RowId(n: 7)]}\")\n}\n");
-    assert!(!ok && text.contains(".ks:11:") && text.contains("index 7 is out of bounds: the length is 1"), "{text}");
+    assert!(!ok && text.contains(".pa:11:") && text.contains("index 7 is out of bounds: the length is 1"), "{text}");
     let (ok, text) = run("full", "@derive(Id) type Byte { n: u8 }\nfn main() {\n    var t: Table[Byte, u8] = Table.new()\n    for _ in 0..256 { let _ = t.push(1) }\n}\n");
     assert!(!ok && text.contains("a `Table` has no id left"), "{text}");
     let (ok, text) = run("full_list", "@derive(Id) type Byte { n: u8 }\nfn main() {\n    let t: Table[Byte, u8] = Table.from_list(List[u8].filled(256, 1))\n    assert(t.len() == 256)\n}\n");

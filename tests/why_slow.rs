@@ -75,7 +75,7 @@ fn has_passed_remark(stderr: &str) -> bool {
 }
 
 fn test_dir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("ks_s4_{name}_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_s4_{name}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
@@ -84,7 +84,7 @@ fn test_dir(name: &str) -> PathBuf {
 #[test]
 fn why_slow_reports_missed_vectorize_and_matches_g1_codegen() {
     let dir = test_dir("why_slow_llvm");
-    let ks_file = dir.join("slow_sample.ks");
+    let pado_file = dir.join("slow_sample.pa");
     let exe_ws = dir.join(if cfg!(windows) { "slow_ws.exe" } else { "slow_ws" });
     let exe_g1 = dir.join(if cfg!(windows) { "slow_g1.exe" } else { "slow_g1" });
     let exe_all = dir.join(if cfg!(windows) { "slow_all.exe" } else { "slow_all" });
@@ -121,23 +121,23 @@ fn main() {
     assert(t != 0)
 }
 ";
-    std::fs::write(&ks_file, src).unwrap();
+    std::fs::write(&pado_file, src).unwrap();
 
-    let ksc = env!("CARGO_BIN_EXE_ksc");
-    let out_ws = Command::new(ksc)
+    let pado = env!("CARGO_BIN_EXE_pado");
+    let out_ws = Command::new(pado)
         .args([
             "build",
             "--why-slow",
             "--emit-llvm",
-            ks_file.to_str().unwrap(),
+            pado_file.to_str().unwrap(),
             "-o",
             exe_ws.to_str().unwrap(),
         ])
         .output()
-        .expect("run ksc build --why-slow");
+        .expect("run pado build --why-slow");
     assert!(
         out_ws.status.success(),
-        "ksc build --why-slow failed:\nstderr: {}",
+        "pado build --why-slow failed:\nstderr: {}",
         String::from_utf8_lossy(&out_ws.stderr)
     );
 
@@ -148,8 +148,8 @@ fn main() {
         "expected --why-slow report on stderr only, got stdout:\n{stdout}"
     );
     assert!(
-        stderr.contains("slow_sample.ks:"),
-        "expected KS filename in --why-slow output:\n{stderr}"
+        stderr.contains("slow_sample.pa:"),
+        "expected Pado filename in --why-slow output:\n{stderr}"
     );
     assert!(
         stderr.contains("no_vec_loop") && stderr.contains("loop-vectorize"),
@@ -160,8 +160,8 @@ fn main() {
         "expected std `<prelude>` remarks hidden by default:\n{stderr}"
     );
     assert!(
-        !stderr.contains("__ks_main"),
-        "expected `__ks_main` mapped to `main` everywhere:\n{stderr}"
+        !stderr.contains("__pado_main"),
+        "expected `__pado_main` mapped to `main` everywhere:\n{stderr}"
     );
     assert!(
         !has_passed_remark(&stderr),
@@ -173,19 +173,19 @@ fn main() {
     );
 
     // --why-slow=verbose should include passed/success remarks and @cold noinline remarks.
-    let out_verbose = Command::new(ksc)
+    let out_verbose = Command::new(pado)
         .args([
             "build",
             "--why-slow=verbose",
-            ks_file.to_str().unwrap(),
+            pado_file.to_str().unwrap(),
             "-o",
             exe_verbose.to_str().unwrap(),
         ])
         .output()
-        .expect("run ksc build --why-slow=verbose");
+        .expect("run pado build --why-slow=verbose");
     assert!(
         out_verbose.status.success(),
-        "ksc build --why-slow=verbose failed:\nstderr: {}",
+        "pado build --why-slow=verbose failed:\nstderr: {}",
         String::from_utf8_lossy(&out_verbose.stderr)
     );
     let stderr_verbose = String::from_utf8_lossy(&out_verbose.stderr);
@@ -199,19 +199,19 @@ fn main() {
     );
 
     // --why-slow=all,verbose should surface stdlib `<prelude>` remarks as well.
-    let out_all = Command::new(ksc)
+    let out_all = Command::new(pado)
         .args([
             "build",
             "--why-slow=all,verbose",
-            ks_file.to_str().unwrap(),
+            pado_file.to_str().unwrap(),
             "-o",
             exe_all.to_str().unwrap(),
         ])
         .output()
-        .expect("run ksc build --why-slow=all,verbose");
+        .expect("run pado build --why-slow=all,verbose");
     assert!(
         out_all.status.success(),
-        "ksc build --why-slow=all,verbose failed:\nstderr: {}",
+        "pado build --why-slow=all,verbose failed:\nstderr: {}",
         String::from_utf8_lossy(&out_all.stderr)
     );
     let stderr_all = String::from_utf8_lossy(&out_all.stderr);
@@ -221,20 +221,20 @@ fn main() {
     );
 
     // Codegen invariance: --why-slow must match -g1 optimized IR identically.
-    let out_g1 = Command::new(ksc)
+    let out_g1 = Command::new(pado)
         .args([
             "build",
             "-g1",
             "--emit-llvm",
-            ks_file.to_str().unwrap(),
+            pado_file.to_str().unwrap(),
             "-o",
             exe_g1.to_str().unwrap(),
         ])
         .output()
-        .expect("run ksc build -g1");
+        .expect("run pado build -g1");
     assert!(
         out_g1.status.success(),
-        "ksc build -g1 failed:\nstderr: {}",
+        "pado build -g1 failed:\nstderr: {}",
         String::from_utf8_lossy(&out_g1.stderr)
     );
 
@@ -265,7 +265,7 @@ fn main() {
 #[test]
 fn why_slow_ks_checks_and_json_output() {
     let dir = test_dir("why_slow_ks_checks");
-    let ks_file = dir.join("ks_checks.ks");
+    let pado_file = dir.join("pado_checks.pa");
     let json_file = dir.join("findings.json");
     let exe_ws = dir.join(if cfg!(windows) { "checks_ws.exe" } else { "checks_ws" });
     let exe_g1 = dir.join(if cfg!(windows) { "checks_g1.exe" } else { "checks_g1" });
@@ -347,25 +347,25 @@ fn main() {
     assert(a + b + c + d != 0)
 }
 ";
-    std::fs::write(&ks_file, src).unwrap();
+    std::fs::write(&pado_file, src).unwrap();
 
-    let ksc = env!("CARGO_BIN_EXE_ksc");
-    let out_ws = Command::new(ksc)
+    let pado = env!("CARGO_BIN_EXE_pado");
+    let out_ws = Command::new(pado)
         .args([
             "build",
             "--why-slow",
             "--why-slow-json",
             json_file.to_str().unwrap(),
             "--emit-llvm",
-            ks_file.to_str().unwrap(),
+            pado_file.to_str().unwrap(),
             "-o",
             exe_ws.to_str().unwrap(),
         ])
         .output()
-        .expect("run ksc build --why-slow --why-slow-json");
+        .expect("run pado build --why-slow --why-slow-json");
     assert!(
         out_ws.status.success(),
-        "ksc build failed:\nstderr: {}",
+        "pado build failed:\nstderr: {}",
         String::from_utf8_lossy(&out_ws.stderr)
     );
     assert!(
@@ -375,20 +375,20 @@ fn main() {
 
     let stderr = String::from_utf8_lossy(&out_ws.stderr);
     assert!(
-        stderr.contains("ks-bounds") && stderr.contains("innermost loop"),
+        stderr.contains("pado-bounds") && stderr.contains("innermost loop"),
         "expected bounds-check finding in stderr:\n{stderr}"
     );
     assert!(
-        stderr.contains("ks-alloc"),
+        stderr.contains("pado-alloc"),
         "expected alloc-in-loop finding in stderr:\n{stderr}"
     );
     assert!(
-        stderr.contains("ks-call") && stderr.contains("rec_work"),
+        stderr.contains("pado-call") && stderr.contains("rec_work"),
         "expected call-in-loop finding for `rec_work` in stderr:\n{stderr}"
     );
     // The element that changes is not part of the copy.
     assert!(
-        stderr.contains("ks-copy") && stderr.contains("120 bytes"),
+        stderr.contains("pado-copy") && stderr.contains("120 bytes"),
         "expected copy-in-loop finding (120 bytes) in stderr:\n{stderr}"
     );
 
@@ -398,7 +398,7 @@ fn main() {
         "expected JSON array in findings.json:\n{json}"
     );
     for expected_key in [
-        "\"file\": \"ks_checks.ks\"",
+        "\"file\": \"pado_checks.pa\"",
         "\"line\":",
         "\"col\":",
         "\"function\":",
@@ -417,17 +417,17 @@ fn main() {
     }
 
     // Codegen invariance vs -g1.
-    let out_g1 = Command::new(ksc)
+    let out_g1 = Command::new(pado)
         .args([
             "build",
             "-g1",
             "--emit-llvm",
-            ks_file.to_str().unwrap(),
+            pado_file.to_str().unwrap(),
             "-o",
             exe_g1.to_str().unwrap(),
         ])
         .output()
-        .expect("run ksc build -g1");
+        .expect("run pado build -g1");
     assert!(out_g1.status.success());
     let ir_ws = std::fs::read_to_string(exe_ws.with_extension("ll")).expect("read ws.ll");
     let ir_g1 = std::fs::read_to_string(exe_g1.with_extension("ll")).expect("read g1.ll");
@@ -450,7 +450,7 @@ fn main() {
 #[test]
 fn why_slow_clean_program_triggers_no_ks_checks() {
     let dir = test_dir("why_slow_clean");
-    let ks_file = dir.join("clean.ks");
+    let pado_file = dir.join("clean.pa");
     let json_file = dir.join("clean.json");
     let exe = dir.join(if cfg!(windows) { "clean.exe" } else { "clean" });
 
@@ -473,37 +473,37 @@ fn main() {
     assert(s >= 0)
 }
 ";
-    std::fs::write(&ks_file, src).unwrap();
+    std::fs::write(&pado_file, src).unwrap();
 
-    let ksc = env!("CARGO_BIN_EXE_ksc");
-    let out = Command::new(ksc)
+    let pado = env!("CARGO_BIN_EXE_pado");
+    let out = Command::new(pado)
         .args([
             "build",
             "--why-slow",
             "--why-slow-json",
             json_file.to_str().unwrap(),
-            ks_file.to_str().unwrap(),
+            pado_file.to_str().unwrap(),
             "-o",
             exe.to_str().unwrap(),
         ])
         .output()
-        .expect("run ksc build --why-slow on clean program");
+        .expect("run pado build --why-slow on clean program");
     assert!(
         out.status.success(),
-        "ksc build failed:\nstderr: {}",
+        "pado build failed:\nstderr: {}",
         String::from_utf8_lossy(&out.stderr)
     );
 
     let json = std::fs::read_to_string(&json_file).expect("read clean.json");
-    for ks_kind in [
+    for pado_kind in [
         "\"bounds-check\"",
         "\"alloc-in-loop\"",
         "\"call-in-loop\"",
         "\"copy-in-loop\"",
     ] {
         assert!(
-            !json.contains(ks_kind),
-            "expected no {ks_kind} findings in clean program:\n{json}"
+            !json.contains(pado_kind),
+            "expected no {pado_kind} findings in clean program:\n{json}"
         );
     }
 
@@ -516,7 +516,7 @@ fn main() {
 #[test]
 fn why_slow_inlined_std_and_independent_json_flag() {
     let dir = test_dir("why_slow_inlined_std");
-    let ks_file = dir.join("inlined_std.ks");
+    let pado_file = dir.join("inlined_std.pa");
     let json_only = dir.join("only.json");
     let json_both = dir.join("both.json");
     let exe_json = dir.join(if cfg!(windows) { "std_json.exe" } else { "std_json" });
@@ -556,25 +556,25 @@ fn main() {
     assert(r > 0)
 }
 ";
-    std::fs::write(&ks_file, src).unwrap();
+    std::fs::write(&pado_file, src).unwrap();
 
-    let ksc = env!("CARGO_BIN_EXE_ksc");
+    let pado = env!("CARGO_BIN_EXE_pado");
 
     // 1. --why-slow-json alone: writes JSON file, prints nothing to stderr.
-    let out_json = Command::new(ksc)
+    let out_json = Command::new(pado)
         .args([
             "build",
             "--why-slow-json",
             json_only.to_str().unwrap(),
-            ks_file.to_str().unwrap(),
+            pado_file.to_str().unwrap(),
             "-o",
             exe_json.to_str().unwrap(),
         ])
         .output()
-        .expect("run ksc build --why-slow-json");
+        .expect("run pado build --why-slow-json");
     assert!(
         out_json.status.success(),
-        "ksc build --why-slow-json failed:\nstderr: {}",
+        "pado build --why-slow-json failed:\nstderr: {}",
         String::from_utf8_lossy(&out_json.stderr)
     );
     assert!(
@@ -595,27 +595,27 @@ fn main() {
 
     let entries: Vec<&str> = json.split("  {").skip(1).collect();
     let has_alloc_line_6 = entries.iter().any(|e| {
-        e.contains("\"file\": \"inlined_std.ks\"")
+        e.contains("\"file\": \"inlined_std.pa\"")
             && e.contains("\"line\": 6,")
             && e.contains("\"kind\": \"alloc-in-loop\"")
     });
     assert!(
         has_alloc_line_6,
-        "expected alloc-in-loop at inlined_std.ks:6 (inlined String.with_capacity):\n{json}"
+        "expected alloc-in-loop at inlined_std.pa:6 (inlined String.with_capacity):\n{json}"
     );
 
     let has_bounds_line_10 = entries.iter().any(|e| {
-        e.contains("\"file\": \"inlined_std.ks\"")
+        e.contains("\"file\": \"inlined_std.pa\"")
             && e.contains("\"line\": 10,")
             && e.contains("\"kind\": \"bounds-check\"")
     });
     assert!(
         has_bounds_line_10,
-        "expected bounds-check at inlined_std.ks:10 (inlined List.set):\n{json}"
+        "expected bounds-check at inlined_std.pa:10 (inlined List.set):\n{json}"
     );
 
     let has_assert_as_bounds = entries.iter().any(|e| {
-        e.contains("\"file\": \"inlined_std.ks\"")
+        e.contains("\"file\": \"inlined_std.pa\"")
             && e.contains("\"line\": 5,")
             && e.contains("\"kind\": \"bounds-check\"")
     });
@@ -627,7 +627,7 @@ fn main() {
     // Regression: top-level io.args() at line 20 inlines std __collect_args's loop,
     // which is not a user loop and must not trigger alloc-in-loop.
     let has_args_alloc = entries.iter().any(|e| {
-        e.contains("\"file\": \"inlined_std.ks\"")
+        e.contains("\"file\": \"inlined_std.pa\"")
             && e.contains("\"line\": 20,")
             && e.contains("\"kind\": \"alloc-in-loop\"")
     });
@@ -637,32 +637,32 @@ fn main() {
     );
 
     // 2. Both --why-slow and --why-slow-json: prints text report to stderr AND writes JSON.
-    let out_both = Command::new(ksc)
+    let out_both = Command::new(pado)
         .args([
             "build",
             "--why-slow",
             "--why-slow-json",
             json_both.to_str().unwrap(),
             "--emit-llvm",
-            ks_file.to_str().unwrap(),
+            pado_file.to_str().unwrap(),
             "-o",
             exe_both.to_str().unwrap(),
         ])
         .output()
-        .expect("run ksc build --why-slow --why-slow-json");
+        .expect("run pado build --why-slow --why-slow-json");
     assert!(
         out_both.status.success(),
-        "ksc build --why-slow --why-slow-json failed:\nstderr: {}",
+        "pado build --why-slow --why-slow-json failed:\nstderr: {}",
         String::from_utf8_lossy(&out_both.stderr)
     );
     let stderr_both = String::from_utf8_lossy(&out_both.stderr);
     assert!(
-        stderr_both.contains("inlined_std.ks:6:") && stderr_both.contains("ks-alloc"),
-        "expected alloc-in-loop at inlined_std.ks:6 in stderr:\n{stderr_both}"
+        stderr_both.contains("inlined_std.pa:6:") && stderr_both.contains("pado-alloc"),
+        "expected alloc-in-loop at inlined_std.pa:6 in stderr:\n{stderr_both}"
     );
     assert!(
-        stderr_both.contains("inlined_std.ks:10:") && stderr_both.contains("ks-bounds"),
-        "expected bounds-check at inlined_std.ks:10 in stderr:\n{stderr_both}"
+        stderr_both.contains("inlined_std.pa:10:") && stderr_both.contains("pado-bounds"),
+        "expected bounds-check at inlined_std.pa:10 in stderr:\n{stderr_both}"
     );
     assert!(
         !stderr_both.contains("<prelude>"),
@@ -672,17 +672,17 @@ fn main() {
     assert_eq!(json, json2, "JSON output should match with or without --why-slow");
 
     // 3. Codegen invariance vs -g1.
-    let out_g1 = Command::new(ksc)
+    let out_g1 = Command::new(pado)
         .args([
             "build",
             "-g1",
             "--emit-llvm",
-            ks_file.to_str().unwrap(),
+            pado_file.to_str().unwrap(),
             "-o",
             exe_g1.to_str().unwrap(),
         ])
         .output()
-        .expect("run ksc build -g1");
+        .expect("run pado build -g1");
     assert!(out_g1.status.success());
     let ir_both = std::fs::read_to_string(exe_both.with_extension("ll")).expect("read both.ll");
     let ir_g1 = std::fs::read_to_string(exe_g1.with_extension("ll")).expect("read g1.ll");
@@ -702,15 +702,15 @@ fn main() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Runs `ksc check` with `flags` on a program and returns what it prints.
+/// Runs `pado check` with `flags` on a program and returns what it prints.
 fn check_unproven(name: &str, src: &str, flags: &[&str]) -> String {
-    let dir = std::env::temp_dir().join(format!("ksc_unproven_{}_{name}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_unproven_{}_{name}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("create temp dir");
-    let file = dir.join("main.ks");
-    std::fs::write(&file, src).expect("write main.ks");
-    let out = Command::new(env!("CARGO_BIN_EXE_ksc")).arg("check").args(flags).arg(&file).output().expect("run ksc check");
+    let file = dir.join("main.pa");
+    std::fs::write(&file, src).expect("write main.pa");
+    let out = Command::new(env!("CARGO_BIN_EXE_pado")).arg("check").args(flags).arg(&file).output().expect("run pado check");
     let _ = std::fs::remove_dir_all(&dir);
-    assert!(out.status.success(), "ksc check failed:\n{}", String::from_utf8_lossy(&out.stderr));
+    assert!(out.status.success(), "pado check failed:\n{}", String::from_utf8_lossy(&out.stderr));
     String::from_utf8(out.stdout).expect("UTF-8")
 }
 
@@ -749,7 +749,7 @@ fn main() {
         (13, "index: cannot prove `0 < rows[i].len()`  (the lengths of elements are not followed)"),
     ];
     for (line, what) in expected {
-        let is_it = |l: &&str| l.contains(&format!("main.ks:{line}:")) && l.ends_with(what);
+        let is_it = |l: &&str| l.contains(&format!("main.pa:{line}:")) && l.ends_with(what);
         assert!(lines.iter().any(|l| is_it(&l)), "line {line}, {what} is not in:\n{text}");
     }
     assert_eq!(lines.len(), expected.len() + 1, "{text}");
@@ -842,7 +842,7 @@ fn main() {
     let text = check_unproven("checked", src, &["--unproven"]);
     let lines: Vec<&str> = text.lines().collect();
     assert_eq!(lines.len(), 2, "{text}");
-    assert!(lines[0].ends_with("main.ks:1:52: index: cannot prove `j < xs.len()`"), "{text}");
+    assert!(lines[0].ends_with("main.pa:1:52: index: cannot prove `j < xs.len()`"), "{text}");
     assert_eq!(lines[1], "runtime checks left: 1, and 3 with `checked`");
     #[cfg(windows)]
     assert!(!text.contains('\\'), "{text}");
@@ -963,7 +963,7 @@ fn main() {
     ];
     assert_eq!(lines.len(), expected.len() + 1, "{text}");
     for ((line, what), l) in expected.iter().zip(&lines) {
-        assert!(l.contains(&format!("main.ks:{line}:")) && l.ends_with(what), "line {line}, {what} is not in:\n{text}");
+        assert!(l.contains(&format!("main.pa:{line}:")) && l.ends_with(what), "line {line}, {what} is not in:\n{text}");
     }
     assert_eq!(lines.last(), Some(&"runtime checks left: 4, and 1 with `checked`"));
 }
@@ -1091,7 +1091,7 @@ fn main() {
 
 const NONE_LEFT: &str = "runtime checks left: 0\n";
 
-/// What `ksc check --unproven` counts, without the list.
+/// What `pado check --unproven` counts, without the list.
 fn unproven_count(name: &str, src: &str) -> String {
     let text = check_unproven(name, src, &["--unproven"]);
     text.lines().last().expect("a count").to_string()

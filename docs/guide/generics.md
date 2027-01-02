@@ -6,7 +6,7 @@ Each use is compiled for its types, so generics cost nothing at run time. Type a
 
 The body may use only what the bounds promise: `a < b` needs `[T: Ord]`, `x.clone()` needs `[T: Clone]`. With `[T: Q]`, `x.go()` is always the `go` of `Q`, also if the type has a `go` of its own.
 
-```ks
+```pado
 type Boxed[T] {
     val: T,
 }

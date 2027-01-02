@@ -1,4 +1,4 @@
-//! Tokio counterpart of `ks/mixed.ks`.
+//! Tokio counterpart of `pado/mixed.pa`.
 use std::time::Duration;
 
 fn work(mut x: u64) -> u64 {

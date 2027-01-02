@@ -19,10 +19,10 @@ fn extract_attr_group(ir: &str, fn_name: &str) -> String {
 
 #[test]
 fn cold_attr_and_cold_path_emit_expected_llvm_ir_and_run() {
-    let dir = std::env::temp_dir().join(format!("ks_s4_cold_attr_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_s4_cold_attr_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let ks_file = dir.join("cold_ok.ks");
+    let pado_file = dir.join("cold_ok.pa");
     let exe_file = dir.join(if cfg!(windows) {
         "cold_ok.exe"
     } else {
@@ -30,7 +30,7 @@ fn cold_attr_and_cold_path_emit_expected_llvm_ir_and_run() {
     });
 
     std::fs::write(
-        &ks_file,
+        &pado_file,
         r#"
 type Counter { val: i64 }
 
@@ -91,17 +91,17 @@ fn main() {
     )
     .unwrap();
 
-    let ksc = env!("CARGO_BIN_EXE_ksc");
-    let build_out = Command::new(ksc)
+    let pado = env!("CARGO_BIN_EXE_pado");
+    let build_out = Command::new(pado)
         .args([
             "build",
             "--emit-llvm",
-            ks_file.to_str().unwrap(),
+            pado_file.to_str().unwrap(),
             "-o",
             exe_file.to_str().unwrap(),
         ])
         .output()
-        .expect("run ksc build --emit-llvm");
+        .expect("run pado build --emit-llvm");
     assert!(
         build_out.status.success(),
         "cold_attr build failed:\nstderr: {}",
@@ -145,7 +145,7 @@ fn main() {
 
 #[test]
 fn cold_attr_and_cold_path_reject_misuse() {
-    let dir = std::env::temp_dir().join(format!("ks_s4_cold_err_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_s4_cold_err_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
 
@@ -163,22 +163,22 @@ fn cold_attr_and_cold_path_reject_misuse() {
     ];
 
     for (idx, (bad_src, expected_substr)) in bad_cases.iter().enumerate() {
-        let ks_file = dir.join(format!("bad_{idx}.ks"));
+        let pado_file = dir.join(format!("bad_{idx}.pa"));
         let exe_file = dir.join(if cfg!(windows) {
             format!("bad_{idx}.exe")
         } else {
             format!("bad_{idx}")
         });
-        std::fs::write(&ks_file, bad_src).unwrap();
-        let res = Command::new(env!("CARGO_BIN_EXE_ksc"))
+        std::fs::write(&pado_file, bad_src).unwrap();
+        let res = Command::new(env!("CARGO_BIN_EXE_pado"))
             .args([
                 "build",
-                ks_file.to_str().unwrap(),
+                pado_file.to_str().unwrap(),
                 "-o",
                 exe_file.to_str().unwrap(),
             ])
             .output()
-            .expect("run ksc on bad case");
+            .expect("run pado on bad case");
         assert!(
             !res.status.success(),
             "bad case {idx} unexpectedly succeeded:\n{bad_src}"

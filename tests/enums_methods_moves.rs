@@ -87,12 +87,12 @@ fn main() {
 }
 
 #[test]
-fn ksc_test_runs_enum_match_impl_and_move_copy() {
-    let tmp = std::env::temp_dir().join("ks_stage1_features_test");
+fn pado_test_runs_enum_match_impl_and_move_copy() {
+    let tmp = std::env::temp_dir().join("pado_stage1_features_test");
     std::fs::create_dir_all(&tmp).unwrap();
-    let ks_file = tmp.join("features.ks");
+    let pado_file = tmp.join("features.pa");
     std::fs::write(
-        &ks_file,
+        &pado_file,
         "\
 @derive(Copy)
 type Point { x: i64, y: i64 }
@@ -162,13 +162,13 @@ fn test_impl_methods_and_moves() {
     )
     .unwrap();
 
-    let out = Command::new(env!("CARGO_BIN_EXE_ksc"))
-        .args(["test", ks_file.to_str().unwrap()])
+    let out = Command::new(env!("CARGO_BIN_EXE_pado"))
+        .args(["test", pado_file.to_str().unwrap()])
         .output()
-        .expect("run ksc test");
+        .expect("run pado test");
     assert!(
         out.status.success(),
-        "ksc test failed:\nstdout: {}\nstderr: {}",
+        "pado test failed:\nstdout: {}\nstderr: {}",
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
@@ -179,12 +179,12 @@ fn test_impl_methods_and_moves() {
 }
 
 #[test]
-fn ksc_run_executes_with_args() {
-    let tmp = std::env::temp_dir().join("ks_stage1_run_test");
+fn pado_run_executes_with_args() {
+    let tmp = std::env::temp_dir().join("pado_stage1_run_test");
     std::fs::create_dir_all(&tmp).unwrap();
-    let ks_file = tmp.join("echo_arg.ks");
+    let pado_file = tmp.join("echo_arg.pa");
     std::fs::write(
-        &ks_file,
+        &pado_file,
         "\
 fn main() {
     let io = BlockingIo.new()
@@ -196,13 +196,13 @@ fn main() {
     )
     .unwrap();
 
-    let out = Command::new(env!("CARGO_BIN_EXE_ksc"))
-        .args(["run", ks_file.to_str().unwrap(), "--", "21"])
+    let out = Command::new(env!("CARGO_BIN_EXE_pado"))
+        .args(["run", pado_file.to_str().unwrap(), "--", "21"])
         .output()
-        .expect("run ksc run");
+        .expect("run pado run");
     assert!(
         out.status.success(),
-        "ksc run failed: {}",
+        "pado run failed: {}",
         String::from_utf8_lossy(&out.stderr)
     );
     assert_eq!(String::from_utf8_lossy(&out.stdout), "42\n");

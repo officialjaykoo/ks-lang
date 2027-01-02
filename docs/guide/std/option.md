@@ -29,7 +29,7 @@ Result[T, E]
     is Show, Debug
 ```
 
-```ks
+```pado
 enum Wrong { NoNumber, TooLarge(i64) }
 
 fn small(text: Str) -> Result[i64, Wrong] {

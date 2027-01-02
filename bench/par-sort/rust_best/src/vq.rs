@@ -1,5 +1,5 @@
 //! A quicksort of `u64` with AVX2, after vqsort of Google Highway (Blacher, Giesen, Kuehne and Wassenberg,
-//! "Vectorized and performance-portable Quicksort", 2022), as `sort_unstable` of KS-Lang uses. The keys are
+//! "Vectorized and performance-portable Quicksort", 2022), as `sort_unstable` of Pado uses. The keys are
 //! sorted as `i64`, with the top bit flipped before and after.
 
 use std::arch::x86_64::*;

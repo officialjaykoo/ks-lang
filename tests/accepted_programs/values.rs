@@ -261,10 +261,10 @@ fn a_sort_without_an_order_traps_or_ends() {
     io.println(f"{bad}")
 }
 "##;
-    let dir = std::env::temp_dir().join(format!("ks_no_order_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_no_order_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("t.ks"), src.replace("let io = BlockingIo.new()", "let io = BlockingIo.new()\n    io.println(\"start\")")).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_ksc")).current_dir(&dir).args(["run", "t.ks"]).output().expect("run ksc");
+    std::fs::write(dir.join("t.pa"), src.replace("let io = BlockingIo.new()", "let io = BlockingIo.new()\n    io.println(\"start\")")).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_pado")).current_dir(&dir).args(["run", "t.pa"]).output().expect("run pado");
     let _ = std::fs::remove_dir_all(&dir);
     let stdout = String::from_utf8_lossy(&out.stdout);
     // A crash in the heap does not write out the first line.

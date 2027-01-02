@@ -3,27 +3,27 @@
 
 use std::process::{Command, Output};
 
-fn ksc(name: &str, args: &[&str], src: &str) -> Output {
-    let dir = std::env::temp_dir().join(format!("ks_region_reuse_{name}_{}", std::process::id()));
+fn pado(name: &str, args: &[&str], src: &str) -> Output {
+    let dir = std::env::temp_dir().join(format!("pado_region_reuse_{name}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let file = dir.join("main.ks");
+    let file = dir.join("main.pa");
     std::fs::write(&file, src).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_ksc")).args(args).arg(&file).current_dir(&dir).output().expect("run ksc");
+    let out = Command::new(env!("CARGO_BIN_EXE_pado")).args(args).arg(&file).current_dir(&dir).output().expect("run pado");
     let _ = std::fs::remove_dir_all(&dir);
     out
 }
 
 /// Runs the program, whose asserts count allocations.
 fn passes(name: &str, src: &str) {
-    let out = ksc(name, &["run", "--count-allocs"], src);
+    let out = pado(name, &["run", "--count-allocs"], src);
     let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
     assert!(out.status.success(), "{name}:\n{}\n{}", text(&out.stdout), text(&out.stderr));
     assert_eq!(text(&out.stdout).trim(), "ok", "{name}");
 }
 
 fn escapes(name: &str, src: &str) {
-    let out = ksc(name, &["check"], src);
+    let out = pado(name, &["check"], src);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success() && stderr.contains("E0035"), "{name}: expected E0035, got:\n{stderr}");
 }

@@ -10,7 +10,7 @@ A check at run time instead of a proof: when it is right, what it costs.
 
 **What it costs:** in a loop that counts, `xs[checked i]` is mostly free, because the compiler checks the whole range once before the loop. It runs in every step if the index is data (about 10% in a loop of only such reads), jumps around, or depends on what the loop computes. There, cut the slice once or mask the index if that is possible.
 
-```ks
+```pado
 // The indices are data: `checked`. The bins are not: a proof.
 fn gather(values: Slice[i64], order: Slice[usize]) -> i64 {
     var sum = 0

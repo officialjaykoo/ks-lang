@@ -1,6 +1,6 @@
 # How to read signatures
 
-What `[A]`, `[G]`, `lent`, `requires` and `is` mean in `ksc doc`.
+What `[A]`, `[G]`, `lent`, `requires` and `is` mean in `pado doc`.
 
 Nothing in std needs a `use`.
 
@@ -12,7 +12,7 @@ Nothing in std needs a `use`.
 - `[T: Ord]` in front of a method: only for such a `T`. `is` lists the traits of a type. `is Clone` means `x.clone()`, which is `[A]` for a type that owns memory; for `Rc` and `Arc` it only counts one more owner.
 - `Self` is the type itself; `V` is the number type of an atomic.
 
-```ks
+```pado
 @test
 fn test_calls() {
     var xs = List[i64].with_capacity(4)

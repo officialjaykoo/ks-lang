@@ -2,9 +2,9 @@
 
 `@c`, `@union`, and `@export`.
 
-`@c` gives a struct the layout it has in C; `@c` types can be passed and returned by value in C signatures, callbacks, and `@export` functions. Adding `@union` places all fields at offset 0: writing a field is safe, and reading a field requires `unsafe`. `@export("name")` lets C call a KS function by that symbol name.
+`@c` gives a struct the layout it has in C; `@c` types can be passed and returned by value in C signatures, callbacks, and `@export` functions. Adding `@union` places all fields at offset 0: writing a field is safe, and reading a field requires `unsafe`. `@export("name")` lets C call a Pado function by that symbol name.
 
-```ks
+```pado
 @c
 type Vec2 {
     x: f64,
@@ -18,7 +18,7 @@ type Bits32 {
     f: f32,
 }
 
-@export("ks_vec2_dot")
+@export("pado_vec2_dot")
 fn vec2_dot(a: Vec2, b: Vec2) -> f64 {
     a.x * b.x + a.y * b.y
 }

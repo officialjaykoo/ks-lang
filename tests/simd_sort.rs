@@ -2,11 +2,11 @@ use std::process::Command;
 
 #[test]
 fn simd_builtins_prelude_only_rejected_in_user_code() {
-    let ksc = env!("CARGO_BIN_EXE_ksc");
-    let dir = std::env::temp_dir().join(format!("ks_s3_simd_priv_{}", std::process::id()));
+    let pado = env!("CARGO_BIN_EXE_pado");
+    let dir = std::env::temp_dir().join(format!("pado_s3_simd_priv_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let src_path = dir.join("main.ks");
+    let src_path = dir.join("main.pa");
     let exe_path = dir.join(if cfg!(windows) { "main.exe" } else { "main" });
     std::fs::write(
         &src_path,
@@ -17,10 +17,10 @@ fn main() {
 "#,
     )
     .unwrap();
-    let out = Command::new(ksc)
+    let out = Command::new(pado)
         .args(["build", src_path.to_str().unwrap(), "-o", exe_path.to_str().unwrap()])
         .output()
-        .expect("run ksc build");
+        .expect("run pado build");
     let _ = std::fs::remove_dir_all(&dir);
     assert!(!out.status.success(), "user code must not be allowed to call prelude SIMD intrinsics");
     let stderr = String::from_utf8_lossy(&out.stderr);
@@ -42,11 +42,11 @@ fn main() {
     BlockingIo.new().println(f"{a.len() + b.len()}")
 }
 "#;
-    let dir = std::env::temp_dir().join(format!("ks_sort_gate_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_sort_gate_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("t.ks"), src).unwrap();
+    std::fs::write(dir.join("t.pa"), src).unwrap();
     let ir = |cpu: &str| {
-        let out = Command::new(env!("CARGO_BIN_EXE_ksc")).current_dir(&dir).args(["build", "t.ks", "--emit-llvm", &format!("--target-cpu={cpu}")]).output().unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_pado")).current_dir(&dir).args(["build", "t.pa", "--emit-llvm", &format!("--target-cpu={cpu}")]).output().unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         std::fs::read_to_string(dir.join("t.ll")).unwrap()
     };
@@ -61,11 +61,11 @@ fn main() {
 // every pattern, among them the extreme keys and the special values of floats, bit for bit.
 #[test]
 fn sorts_of_numbers_match_ipnsort() {
-    let ksc = env!("CARGO_BIN_EXE_ksc");
-    let dir = std::env::temp_dir().join(format!("ks_vq_sort_{}", std::process::id()));
+    let pado = env!("CARGO_BIN_EXE_pado");
+    let dir = std::env::temp_dir().join(format!("pado_vq_sort_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let src_path = dir.join("main.ks");
+    let src_path = dir.join("main.pa");
     std::fs::write(
         &src_path,
         r#"
@@ -310,10 +310,10 @@ fn main() {
     .unwrap();
     // Without AVX2 too, where other sorts run.
     for cpu in ["native", "x86-64-v2"] {
-        let out = Command::new(ksc)
+        let out = Command::new(pado)
             .args(["run", &format!("--target-cpu={cpu}"), src_path.to_str().unwrap()])
             .output()
-            .expect("run ksc run");
+            .expect("run pado run");
         assert!(
             out.status.success() && String::from_utf8_lossy(&out.stdout).trim() == "ok",
             "{cpu}: stdout:\n{}\nstderr:\n{}",

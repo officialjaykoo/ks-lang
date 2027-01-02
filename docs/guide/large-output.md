@@ -10,7 +10,7 @@ Collect lines in one `String` and print it in large parts: 4x `println`.
 - **Numbers:** `write_format(f"{n}\n")` is the fast way, also for millions of short ones. An integer takes 3 to 4 ns up to 8 digits and 6 to 9 ns above, whatever the lengths are. No table of digits of your own is needed.
 - **Capacity:** `with_capacity(70000)` for a limit of 65536, so that there is always room. With less than 25 free bytes a number takes a slower way.
 
-```ks
+```pado
 type Lines { text: String }
 
 impl Lines {

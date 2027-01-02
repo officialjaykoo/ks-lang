@@ -9,7 +9,7 @@ Which sort to use, and how it orders floats.
 - `sort_by_key` or `sort_by`? For small `Copy` elements they are as fast as each other, and `sort_by_key` is **1.9x** faster at 1,000,000. For larger elements, or with a `String` inside: `sort_by` up to about 100 elements (`sort_by_key` is 1.5x to 4x slower there), `sort_by_key` from about 1,000 on, or if the key takes time.
 - Floats are in a total order: `-NaN`, `-Inf`, negative numbers, `-0.0`, `0.0`, positive numbers, `Inf`, `NaN`.
 
-```ks
+```pado
 @test
 fn test_sorting() {
     var nums = List[i64].new()

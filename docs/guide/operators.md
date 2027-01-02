@@ -4,7 +4,7 @@ Operators for your own types; bitwise operators and precedence.
 
 Implement the trait of the operator: `Add`, `Sub`, `Mul`, `Div`, `Rem`, `Neg`, `Not`, `BitAnd`, `BitOr`, `BitXor`, `Shl`, `Shr`, `Index`. `Eq` also gives `!=`, and `Ord` with its `lt` gives all four comparisons. `a += b` is `a = a + b`, for every such operator.
 
-```ks
+```pado
 @derive(Copy)
 type Meter { v: i64 }
 
@@ -52,7 +52,7 @@ Precedence, from the strongest on: `* / %`, `+ -`, `<< >>`, `&`, `^`, `|`, compa
 
 `& | ^ !` work on integers and `bool`. The amount of a shift can be any integer type and counts modulo the number of bits. `>>` keeps the sign of a signed number.
 
-```ks
+```pado
 type BitSet { bits: u32 }
 
 impl BitXor for BitSet {

@@ -4,7 +4,7 @@
 
 `if` is an expression. `0..n` goes from 0 to `n - 1`. A `for` variable that indexes something is a `usize`. `break` and `continue` in a `match` belong to the loop around it.
 
-```ks
+```pado
 @test
 fn test_if_and_loops() {
     let x = 7

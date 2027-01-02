@@ -50,18 +50,18 @@ fn text(bytes: &[u8]) -> String {
 
 impl Program {
     fn new(name: &str, split: &'static str) -> Self {
-        let dir = std::env::temp_dir().join(format!("ks_pgo_{name}_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("pado_pgo_{name}_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("tools.ks"), TOOLS).unwrap();
-        std::fs::write(dir.join("main.ks"), MAIN).unwrap();
+        std::fs::write(dir.join("tools.pa"), TOOLS).unwrap();
+        std::fs::write(dir.join("main.pa"), MAIN).unwrap();
         Self { dir, split }
     }
 
-    fn ksc(&self, vars: &[(&str, &str)], more: &[&str]) -> Output {
-        let mut ksc = Command::new(env!("CARGO_BIN_EXE_ksc"));
-        ksc.env("KSC_CACHE", self.dir.join("kept")).env("KSC_SPLIT", self.split).env_remove("KSC_CHECK_CACHE").env_remove("LLVM_PROFILE_FILE");
-        ksc.arg("build").arg(self.dir.join("main.ks")).arg("-o").arg(self.exe()).args(more).envs(vars.iter().copied()).output().unwrap()
+    fn pado(&self, vars: &[(&str, &str)], more: &[&str]) -> Output {
+        let mut pado = Command::new(env!("CARGO_BIN_EXE_pado"));
+        pado.env("PADO_CACHE", self.dir.join("kept")).env("PADO_SPLIT", self.split).env_remove("PADO_CHECK_CACHE").env_remove("LLVM_PROFILE_FILE");
+        pado.arg("build").arg(self.dir.join("main.pa")).arg("-o").arg(self.exe()).args(more).envs(vars.iter().copied()).output().unwrap()
     }
 
     fn exe(&self) -> PathBuf {
@@ -69,7 +69,7 @@ impl Program {
     }
 
     fn build(&self, more: &[&str]) -> String {
-        let out = self.ksc(&[], more);
+        let out = self.pado(&[], more);
         assert!(out.status.success(), "{more:?}: {}", text(&out.stderr));
         text(&out.stderr)
     }
@@ -77,7 +77,7 @@ impl Program {
     /// Builds the program that counts. False if this machine has no profile runtime, so that there is
     /// nothing to test.
     fn train(&self) -> bool {
-        let out = self.ksc(&[], &["--pgo=train"]);
+        let out = self.pado(&[], &["--pgo=train"]);
         let said = text(&out.stderr);
         if said.contains("needs the profile runtime") {
             eprintln!("NOT TESTED: {said}");
@@ -156,7 +156,7 @@ fn the_profile_is_in_the_key_of_a_part() {
     p.build(&["--pgo=train"]);
     p.run("4000");
     assert_eq!(p.made_and_reused(&["--pgo=use"]), (all, 0), "other counts");
-    let checked = p.ksc(&[("KSC_CHECK_CACHE", "1")], &["--pgo=use"]);
+    let checked = p.pado(&[("PADO_CHECK_CACHE", "1")], &["--pgo=use"]);
     assert!(checked.status.success() && checked.stderr.is_empty(), "{}", text(&checked.stderr));
 }
 
@@ -170,7 +170,7 @@ fn an_old_profile_gives_a_warning_and_the_right_program() {
         p.run("900");
         let edited = TOOLS.replace("x % 100 == 0 { small(x) + 1 }", "x % 100 == 0 { if x > 50 { small(x) + 2 } else { 7 } }");
         assert_ne!(edited, TOOLS);
-        std::fs::write(p.dir.join("tools.ks"), edited).unwrap();
+        std::fs::write(p.dir.join("tools.pa"), edited).unwrap();
         let said = p.build(&["--pgo=use"]);
         assert!(said.starts_with("warning: ") && said.contains("changed after `--pgo=train`") && said.lines().count() == 1, "{said}");
         let with = p.run("900");
@@ -191,7 +191,7 @@ fn an_old_profile_gives_a_warning_and_the_right_program() {
 fn a_missing_or_broken_profile_is_explained() {
     let p = Program::new("missing", "0");
     let refused = |vars: &[(&str, &str)], more: &[&str], parts: &[&str]| {
-        let out = p.ksc(vars, more);
+        let out = p.pado(vars, more);
         let said = text(&out.stderr);
         assert!(!out.status.success(), "{more:?}");
         parts.iter().for_each(|part| assert!(said.contains(part), "{part}: {said}"));
@@ -202,7 +202,7 @@ fn a_missing_or_broken_profile_is_explained() {
     let nowhere = p.dir.join("nowhere").to_string_lossy().replace('\\', "/");
     let edit = format!("# +-resource-dir={nowhere}");
     refused(&[("CCC_OVERRIDE_OPTIONS", &edit)], &["--pgo=train"], &["needs the profile runtime", "mingw-w64-x86_64-compiler-rt"]);
-    let normal = p.ksc(&[("CCC_OVERRIDE_OPTIONS", &edit)], &[]);
+    let normal = p.pado(&[("CCC_OVERRIDE_OPTIONS", &edit)], &[]);
     assert!(normal.status.success(), "a normal build does not need it: {}", text(&normal.stderr));
 
     if !p.train() {

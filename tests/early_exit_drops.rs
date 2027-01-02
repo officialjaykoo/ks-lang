@@ -3,17 +3,17 @@
 
 use std::process::Command;
 
-fn ksc(tag: &str, cmd: &str, src: &str) -> (bool, String) {
-    let dir = std::env::temp_dir().join(format!("ks_exit_drops_{tag}_{}", std::process::id()));
+fn pado(tag: &str, cmd: &str, src: &str) -> (bool, String) {
+    let dir = std::env::temp_dir().join(format!("pado_exit_drops_{tag}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let ks_file = dir.join("t.ks");
-    std::fs::write(&ks_file, src).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_ksc"))
+    let pado_file = dir.join("t.pa");
+    std::fs::write(&pado_file, src).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_pado"))
         .args([cmd, "--error-format=json"])
-        .arg(&ks_file)
+        .arg(&pado_file)
         .output()
-        .expect("run ksc");
+        .expect("run pado");
     let _ = std::fs::remove_dir_all(&dir);
     let text = if out.status.success() { &out.stdout } else { &out.stderr };
     let text = format!("{}{}", String::from_utf8_lossy(text), if out.status.success() { "".into() } else { String::from_utf8_lossy(&out.stdout) });
@@ -105,7 +105,7 @@ fn main() {
     loops(20)
 }
 "#;
-    let (ok, out) = ksc("all", "run", src);
+    let (ok, out) = pado("all", "run", src);
     assert!(ok, "{out}");
     let part = |from: &str| -> Vec<i32> {
         let rest = &out[out.find(from).unwrap() + from.len()..];
@@ -142,7 +142,7 @@ fn main() {
     BlockingIo.new().println(f"{free} {b}".to_string().as_str())
 }
 "#;
-    assert_eq!(ksc("guard", "run", src), (true, "true 6\n".to_string()));
+    assert_eq!(pado("guard", "run", src), (true, "true 6\n".to_string()));
 }
 
 /// The dropped operand may not look at something that changed before the exit.
@@ -160,10 +160,10 @@ fn f() -> i64 {
 }
 fn main() { let k = f() }
 "#;
-    let (ok, out) = ksc("view", "check", src);
+    let (ok, out) = pado("view", "check", src);
     assert!(!ok && out.contains("E0041"), "{out}");
     let fine = src.replace("s = \"b\".to_string()\n", "let n = s.byte_len()\n");
-    let (ok, out) = ksc("view_ok", "run", &fine);
+    let (ok, out) = pado("view_ok", "run", &fine);
     assert_eq!((ok, out.as_str()), (true, "a\n"));
 }
 
@@ -234,5 +234,5 @@ fn main() {
 }
 "#;
     let drops = "192\n129\n21\n43939\n01\n012\n3205476\n03254\n";
-    assert_eq!(ksc("rest", "run", src), (true, drops.to_string()));
+    assert_eq!(pado("rest", "run", src), (true, drops.to_string()));
 }

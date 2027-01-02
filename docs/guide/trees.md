@@ -8,7 +8,7 @@ Each `Box.new` asks for memory, and each node is freed alone. A region takes mem
 - **Not** if nodes come and go one by one: `Pool` ([pools](pools.md)). Also not for nodes with a `String` or `List` inside (E0035); keep those in a `List` beside the region and its index in the node.
 - **Measured**, build and sum a tree: **4.7x** with 1,000 nodes, **4.3x** with 1,000,000.
 
-```ks
+```pado
 use std.mem.Region
 use std.mem.RegionId
 

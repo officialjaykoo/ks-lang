@@ -1,12 +1,12 @@
 //! `EventedIo`: functions and tasks that wait without a thread. `tests/waiting` has the programs that run,
-//! each with many schedules: `KS_RANDOM_SCHEDULE` moves tasks to other queues and wakes them for nothing.
+//! each with many schedules: `PADO_RANDOM_SCHEDULE` moves tasks to other queues and wakes them for nothing.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
 fn dir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join("ks_test_tasks_that_wait").join(name);
+    let dir = std::env::temp_dir().join("pado_test_tasks_that_wait").join(name);
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("a directory");
     dir
@@ -14,7 +14,7 @@ fn dir(name: &str) -> PathBuf {
 
 fn build(name: &str, src: &Path, flags: &[&str]) -> Result<PathBuf, String> {
     let exe = src.parent().expect("a directory").join(format!("{name}.exe"));
-    let out = Command::new(env!("CARGO_BIN_EXE_ksc")).arg("build").arg(src).args(flags).arg("-o").arg(&exe).output().expect("run ksc");
+    let out = Command::new(env!("CARGO_BIN_EXE_pado")).arg("build").arg(src).args(flags).arg("-o").arg(&exe).output().expect("run pado");
     if out.status.success() { Ok(exe) } else { Err(String::from_utf8_lossy(&out.stderr).into_owned()) }
 }
 
@@ -22,10 +22,10 @@ fn build(name: &str, src: &Path, flags: &[&str]) -> Result<PathBuf, String> {
 fn output(exe: &Path, seed: usize, threads: usize) -> String {
     let mut run = Command::new(exe);
     if seed != 0 {
-        run.env("KS_RANDOM_SCHEDULE", seed.to_string());
+        run.env("PADO_RANDOM_SCHEDULE", seed.to_string());
     }
     if threads != 0 {
-        run.env("KS_THREADS", threads.to_string());
+        run.env("PADO_THREADS", threads.to_string());
     }
     let mut child = run.stdout(std::process::Stdio::piped()).spawn().expect("run the program");
     let start = Instant::now();
@@ -42,7 +42,7 @@ fn output(exe: &Path, seed: usize, threads: usize) -> String {
 }
 
 fn text(name: &str) -> String {
-    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/waiting").join(format!("{name}.ks"));
+    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/waiting").join(format!("{name}.pa"));
     std::fs::read_to_string(from).expect("the program")
 }
 
@@ -57,7 +57,7 @@ fn runs_blocking(name: &str, seeds: usize, threads: &[usize], expected: &str) {
 }
 
 fn runs_with(name: &str, text: &str, seeds: usize, threads: &[usize], expected: &str) {
-    let src = dir(name).join("main.ks");
+    let src = dir(name).join("main.pa");
     std::fs::write(&src, text).expect("the program");
     let exe = build(name, &src, &[]).unwrap_or_else(|e| panic!("{name}: {e}"));
     for seed in 0..seeds {
@@ -82,7 +82,7 @@ use std.time.Duration
 ";
 
 fn fails(name: &str, body: &str, code: &str, says: &str) {
-    let src = dir(name).join("main.ks");
+    let src = dir(name).join("main.pa");
     std::fs::write(&src, format!("{USES}{body}")).expect("the program");
     let e = build(name, &src, &[]).expect_err(name);
     let plain: String = e.split('\x1b').map(|s| s.strip_prefix('[').and_then(|s| s.split_once('m')).map_or(s, |x| x.1)).collect();
@@ -299,7 +299,7 @@ fn a_result_stays_with_who_started_the_task() {
 /// With `BlockingIo` the same code may recurse and wait anywhere.
 #[test]
 fn blocking_io_has_no_such_limits() {
-    let src = dir("blocking").join("main.ks");
+    let src = dir("blocking").join("main.pa");
     let text = "use std.time.Duration\nfn a(io: Io, n: i64) {\n    let _ = io.sleep(Duration.from_millis(1u64))\n    if n > 0 { a(io, n - 1) }\n}\nfn main() {\n    let io = BlockingIo.new()\n    a(io, 3)\n    par for i in 0..4 { a(io, i) }\n    io.println(\"done\")\n}\n";
     std::fs::write(&src, text).expect("the program");
     let exe = build("blocking", &src, &[]).expect("builds");
@@ -308,7 +308,7 @@ fn blocking_io_has_no_such_limits() {
 
 #[test]
 fn blocking_io_long_wait_wakes_without_lost_wakeup() {
-    let src = dir("blocking_sleep_wake").join("main.ks");
+    let src = dir("blocking_sleep_wake").join("main.pa");
     let text = "use std.sync.AtomicI64\nuse std.sync.Ordering\nuse std.time.Duration\nfn main() {\n    let io = BlockingIo.new()\n    var sum = AtomicI64.new(0)\n    task_group g {\n        let _ = g.start(fn() {\n            let _ = io.sleep(Duration.from_millis(20u64))\n            let _ = sum.fetch_add(10, Ordering.Relaxed)\n        })\n        for _ in 0..3 {\n            let _ = g.start(fn() {\n                let _ = io.sleep(Duration.from_millis(2u64))\n                let _ = sum.fetch_add(1, Ordering.Relaxed)\n            })\n        }\n    }\n    io.println(f\"{sum.load(Ordering.Relaxed)}\")\n}\n";
     std::fs::write(&src, text).expect("the program");
     let exe = build("blocking_sleep_wake", &src, &[]).expect("builds");

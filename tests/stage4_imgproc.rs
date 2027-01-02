@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 use std::process::Command;
 
-fn ksc_bin() -> &'static str {
-    env!("CARGO_BIN_EXE_ksc")
+fn pado_bin() -> &'static str {
+    env!("CARGO_BIN_EXE_pado")
 }
 
 fn imgproc_dir() -> PathBuf {
@@ -13,12 +13,12 @@ fn imgproc_dir() -> PathBuf {
 
 #[test]
 fn stage4_imgproc_filters_match_scalar_emit_simd_ir_and_cli_roundtrips_ppm() {
-    let tmp = std::env::temp_dir().join("ks_test_stage4_imgproc");
+    let tmp = std::env::temp_dir().join("pado_test_stage4_imgproc");
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).unwrap();
 
     let lib_src =
-        std::fs::read_to_string(imgproc_dir().join("imgproc.ks")).expect("read imgproc.ks");
+        std::fs::read_to_string(imgproc_dir().join("imgproc.pa")).expect("read imgproc.pa");
 
     let test_ks = r#"
 fn abs_f64(x: f64) -> f64 {
@@ -139,14 +139,14 @@ fn vector_for_blur_and_sobel_match_scalar_reference() {
 "#;
 
     let combined = format!("{lib_src}\n{test_ks}");
-    let ks_path = tmp.join("imgproc_test.ks");
-    std::fs::write(&ks_path, combined).unwrap();
+    let pado_path = tmp.join("imgproc_test.pa");
+    std::fs::write(&pado_path, combined).unwrap();
 
     // 1. Run @test equivalence suite
-    let test_out = Command::new(ksc_bin())
-        .args(["test", ks_path.to_str().unwrap()])
+    let test_out = Command::new(pado_bin())
+        .args(["test", pado_path.to_str().unwrap()])
         .output()
-        .expect("run ksc test imgproc_test.ks");
+        .expect("run pado test imgproc_test.pa");
     assert!(
         test_out.status.success(),
         "stage4_imgproc tests failed:\nstdout:\n{}\nstderr:\n{}",
@@ -154,10 +154,10 @@ fn vector_for_blur_and_sobel_match_scalar_reference() {
         String::from_utf8_lossy(&test_out.stderr)
     );
 
-    // 2. Build examples/imgproc/main.ks with --emit-llvm and verify SIMD IR (<4 x double>)
-    let main_ks = imgproc_dir().join("main.ks");
-    let cli_exe = tmp.join("ks_imgproc.exe");
-    let cli_build = Command::new(ksc_bin())
+    // 2. Build examples/imgproc/main.pa with --emit-llvm and verify SIMD IR (<4 x double>)
+    let main_ks = imgproc_dir().join("main.pa");
+    let cli_exe = tmp.join("pado_imgproc.exe");
+    let cli_build = Command::new(pado_bin())
         .args([
             "build",
             main_ks.to_str().unwrap(),
@@ -166,17 +166,17 @@ fn vector_for_blur_and_sobel_match_scalar_reference() {
             "--emit-llvm",
         ])
         .output()
-        .expect("build examples/imgproc/main.ks");
+        .expect("build examples/imgproc/main.pa");
     assert!(
         cli_build.status.success(),
-        "building examples/imgproc/main.ks failed:\n{}",
+        "building examples/imgproc/main.pa failed:\n{}",
         String::from_utf8_lossy(&cli_build.stderr)
     );
     let ll_path = cli_exe.with_extension("ll");
-    let ir = std::fs::read_to_string(&ll_path).expect("read ks_imgproc.ll");
+    let ir = std::fs::read_to_string(&ll_path).expect("read pado_imgproc.ll");
     assert!(
         ir.contains("<4 x double>") || ir.contains("<8 x double>"),
-        "expected SIMD vector IR (<4 x double> or <8 x double>) in ks_imgproc.ll"
+        "expected SIMD vector IR (<4 x double> or <8 x double>) in pado_imgproc.ll"
     );
 
     // 3. Run the real CLI binary on a generated binary PPM (P6) file for all 5 filters
@@ -196,16 +196,16 @@ fn vector_for_blur_and_sobel_match_scalar_reference() {
         let run = Command::new(&cli_exe)
             .args([filter, in_ppm.to_str().unwrap(), out_ppm.to_str().unwrap()])
             .output()
-            .expect("run ks_imgproc.exe");
+            .expect("run pado_imgproc.exe");
         assert!(
             run.status.success(),
-            "ks_imgproc {filter} failed:\n{}",
+            "pado_imgproc {filter} failed:\n{}",
             String::from_utf8_lossy(&run.stderr)
         );
         let stdout = String::from_utf8_lossy(&run.stdout);
         assert!(
             stdout.contains(&format!("ok: {filter} 16x12")),
-            "unexpected ks_imgproc stdout for {filter}: {stdout}"
+            "unexpected pado_imgproc stdout for {filter}: {stdout}"
         );
         let out_bytes = std::fs::read(&out_ppm).expect("read output PPM");
         assert_eq!(

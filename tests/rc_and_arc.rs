@@ -2,17 +2,17 @@ use std::path::PathBuf;
 use std::process::Command;
 
 fn run_ks(name: &str, src: &str) -> String {
-    let ksc = env!("CARGO_BIN_EXE_ksc");
-    let dir = std::env::temp_dir().join(format!("ks_s2_rc_{name}_{}", std::process::id()));
+    let pado = env!("CARGO_BIN_EXE_pado");
+    let dir = std::env::temp_dir().join(format!("pado_s2_rc_{name}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let src_path = dir.join("main.ks");
+    let src_path = dir.join("main.pa");
     std::fs::write(&src_path, src).unwrap();
 
-    let out = Command::new(ksc)
+    let out = Command::new(pado)
         .args(["run", src_path.to_str().unwrap()])
         .output()
-        .expect("run ksc run");
+        .expect("run pado run");
     let _ = std::fs::remove_dir_all(&dir);
     assert!(
         out.status.success(),
@@ -24,15 +24,15 @@ fn run_ks(name: &str, src: &str) -> String {
 }
 
 fn expect_err(name: &str, src: &str, expected_code: &str) {
-    let ksc = env!("CARGO_BIN_EXE_ksc");
-    let dir = std::env::temp_dir().join(format!("ks_s2_rc_err_{name}_{}", std::process::id()));
+    let pado = env!("CARGO_BIN_EXE_pado");
+    let dir = std::env::temp_dir().join(format!("pado_s2_rc_err_{name}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let src_path = dir.join("main.ks");
+    let src_path = dir.join("main.pa");
     let exe_path = dir.join(if cfg!(windows) { "main.exe" } else { "main" });
     std::fs::write(&src_path, src).unwrap();
 
-    let out = Command::new(ksc)
+    let out = Command::new(pado)
         .args([
             "build",
             src_path.to_str().unwrap(),
@@ -40,7 +40,7 @@ fn expect_err(name: &str, src: &str, expected_code: &str) {
             exe_path.to_str().unwrap(),
         ])
         .output()
-        .expect("run ksc build");
+        .expect("run pado build");
     let _ = std::fs::remove_dir_all(&dir);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
@@ -349,11 +349,11 @@ fn main() {
 
 #[test]
 fn rc_arc_ir_aliasing_noalias_and_overflow_abort() {
-    let ksc = env!("CARGO_BIN_EXE_ksc");
-    let dir = std::env::temp_dir().join(format!("ks_s2_rc_ir_{}", std::process::id()));
+    let pado = env!("CARGO_BIN_EXE_pado");
+    let dir = std::env::temp_dir().join(format!("pado_s2_rc_ir_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let src_path = dir.join("ir.ks");
+    let src_path = dir.join("ir.pa");
     let exe_path = dir.join(if cfg!(windows) { "ir.exe" } else { "ir" });
     let ll_path: PathBuf = exe_path.with_extension("ll");
 
@@ -384,7 +384,7 @@ fn main() {
 "#;
     std::fs::write(&src_path, src).unwrap();
 
-    let out = Command::new(ksc)
+    let out = Command::new(pado)
         .args([
             "build",
             src_path.to_str().unwrap(),
@@ -393,10 +393,10 @@ fn main() {
             "--emit-llvm",
         ])
         .output()
-        .expect("run ksc build --emit-llvm");
+        .expect("run pado build --emit-llvm");
     assert!(
         out.status.success(),
-        "ksc build --emit-llvm failed:\n{}",
+        "pado build --emit-llvm failed:\n{}",
         String::from_utf8_lossy(&out.stderr)
     );
 

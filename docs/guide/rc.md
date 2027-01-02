@@ -7,7 +7,7 @@
 - To change the value: `get_mut` works for a single owner without weak pointers, `make_mut` makes a copy if there are others.
 - Owners that point to each other are never freed: use a weak pointer in one direction. For graphs, a pool is simpler: [pools](pools.md).
 
-```ks
+```pado
 use std.rc.Rc
 use std.rc.RcWeak
 fn main() {
@@ -47,7 +47,7 @@ fn main() {
 
 Shared by threads, with a lock to change it:
 
-```ks
+```pado
 use std.sync.Arc
 use std.sync.Mutex
 use std.thread.thread_spawn

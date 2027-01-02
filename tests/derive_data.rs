@@ -1,29 +1,29 @@
-//! `@derive(Encode, Decode)`, `@name` and `std.data`, with the small format of `tests/data/words.ks`.
+//! `@derive(Encode, Decode)`, `@name` and `std.data`, with the small format of `tests/data/words.pa`.
 
 use std::process::Command;
 
-fn ksc(args: &[&str]) -> (bool, String) {
-    let out = Command::new(env!("CARGO_BIN_EXE_ksc")).current_dir(env!("CARGO_MANIFEST_DIR")).args(args).output().expect("run ksc");
+fn pado(args: &[&str]) -> (bool, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_pado")).current_dir(env!("CARGO_MANIFEST_DIR")).args(args).output().expect("run pado");
     (out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr))
 }
 
 /// Each prints what is not as it should be.
 #[test]
 fn values_go_to_a_format_and_back() {
-    let (is_right, text) = ksc(&["run", "tests/data/main.ks"]);
+    let (is_right, text) = pado(&["run", "tests/data/main.pa"]);
     assert!(is_right && text.trim() == "done", "{text}");
 }
 
 /// Whatever is wrong in the text, what was read before it is dropped once.
 #[test]
 fn a_wrong_text_leaves_nothing() {
-    let (is_right, text) = ksc(&["run", "tests/data/leaks.ks", "--count-allocs"]);
+    let (is_right, text) = pado(&["run", "tests/data/leaks.pa", "--count-allocs"]);
     assert!(is_right && text.contains("134 wrong, 0 left"), "{text}");
 }
 
 #[test]
 fn wrong_derives_and_names() {
-    let dir = std::env::temp_dir().join(format!("ks_derive_data_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_derive_data_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let mut bad = String::new();
     for (i, (src, code, wanted)) in [
@@ -46,9 +46,9 @@ fn wrong_derives_and_names() {
     .iter()
     .enumerate()
     {
-        let file = dir.join(format!("t{i}.ks"));
+        let file = dir.join(format!("t{i}.pa"));
         std::fs::write(&file, format!("{src}\nfn main() {{}}\n")).unwrap();
-        let (is_right, text) = ksc(&["check", file.to_str().unwrap(), "--error-format=json"]);
+        let (is_right, text) = pado(&["check", file.to_str().unwrap(), "--error-format=json"]);
         if is_right || !text.contains(code) || !text.contains(&wanted.replace('"', "\\\"")) {
             bad += &format!("{src}\nwants {code} {wanted}:\n{text}\n");
         }

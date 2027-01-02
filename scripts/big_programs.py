@@ -1,10 +1,10 @@
-"""Large programs in KS and Rust that do the same, to measure how long builds take.
+"""Large programs in Pado and Rust that do the same, to measure how long builds take.
 
-    python scripts/big_programs.py gen DIR LINES..     DIR/LINES/ks/*.ks and DIR/LINES/rust/src/*.rs, with about LINES lines each
+    python scripts/big_programs.py gen DIR LINES..     DIR/LINES/pado/*.pa and DIR/LINES/rust/src/*.rs, with about LINES lines each
     python scripts/big_programs.py time DIR ROUNDS KSC[=LABEL].. -- LINES..
         builds each of them with each compiler and with `cargo build --release`, in turns, and checks that all print the same
     python scripts/big_programs.py edit DIR ROUNDS KSC[=LABEL].. -- LINES..
-        changes one function in both languages, then builds and checks (`ksc check`, `cargo check`) with what the
+        changes one function in both languages, then builds and checks (`pado check`, `cargo check`) with what the
         builds before left, again in turns
 
 The same arguments always give the same programs. A file has about 500 lines, in Rust a module, as
@@ -25,7 +25,7 @@ FILE_LINES = 500
 
 
 def arith(r, x, wrap):
-    """A few steps of integer arithmetic on the `u64` variable `x`: a pair of KS and Rust lines."""
+    """A few steps of integer arithmetic on the `u64` variable `x`: a pair of Pado and Rust lines."""
     out = []
     for _ in range(wrap):
         a, b = r.randrange(3, 1 << 31) | 1, r.randrange(1, 31)
@@ -54,7 +54,7 @@ def records(r, n):
     step = arith(r, 'x', 2)
     key, limit = r.choice(fields), r.randrange(100, 900)
     change = [f'if self.{f} > {r.randrange(100, 900)} {{ self.{f} -= by }} else {{ self.{f} += {r.randrange(1, 9)} }}' for f in fields]
-    ks = f'''@derive(Clone)
+    pado = f'''@derive(Clone)
 type Record{n} {{
     name: String,
 {join([f + ': i64,' for f in fields], 4)}
@@ -152,7 +152,7 @@ fn run{n}(seed: u64) -> u64 {{
     (sum as u64).wrapping_add(names as u64)
 }}
 '''
-    return ks, rs
+    return pado, rs
 
 
 def machine(r, n):
@@ -164,7 +164,7 @@ def machine(r, n):
         ('other = (other >> 7u64) ^ acc', 0)]) for _ in names]
     make = [f'if k == {i}u64 {{ return Op{n}@{name}{"(x >> 9u64)" if has else ""} }}' for i, (name, (_, has)) in enumerate(zip(names, bodies))]
     step = arith(r, 'x', 2)
-    ks = f'''enum Op{n} {{
+    pado = f'''enum Op{n} {{
 {join([name + ('(u64)' if has else '') + ',' for name, (_, has) in zip(names, bodies)], 4)}
     Stop,
 }}
@@ -231,16 +231,16 @@ fn run{n}(seed: u64) -> u64 {{
 }}
 '''
     # The random start of `other` must be the same in both.
-    start = ks[ks.index('var other = ') + 12:].split('\n')[0]
+    start = pado[pado.index('var other = ') + 12:].split('\n')[0]
     at = rs.index('let mut other = ') + 16
-    return ks, rs[:at] + start + rs[rs.index(';', at):]
+    return pado, rs[:at] + start + rs[rs.index(';', at):]
 
 
 def words(r, n):
     text = ' '.join(r.choice(['alpha', 'beta', 'gamma', 'delta', 'eps', 'zeta', 'eta', 'theta', 'iota']) + str(r.randrange(4)) for _ in range(r.randrange(12, 30)))
     least = r.randrange(1, 4)
     step = arith(r, 'h', 2)
-    ks = f'''fn hash_word{n}(word: Str) -> u64 {{
+    pado = f'''fn hash_word{n}(word: Str) -> u64 {{
     var h = {r.randrange(1, 1 << 30)}u64
     for b in word.as_bytes() {{
         h = (h ^ b.to_u64()).wrapping_mul(1099511628211u64)
@@ -274,7 +274,7 @@ fn run{n}(seed: u64) -> u64 {{
     sum
 }}
 '''
-    start = ks[ks.index('var h = ') + 8:].split('\n')[0]
+    start = pado[pado.index('var h = ') + 8:].split('\n')[0]
     rs = f'''fn hash_word{n}(word: &str) -> u64 {{
     let mut h = {start};
     for &b in word.as_bytes() {{
@@ -309,13 +309,13 @@ fn run{n}(seed: u64) -> u64 {{
     sum
 }}
 '''
-    return ks, rs
+    return pado, rs
 
 
 def table(r, n):
     a, b, c = r.randrange(1, 4), r.randrange(1, 4), r.randrange(1, 5)
     size = r.randrange(16, 60)
-    ks = f'''fn distance{n}(xs: Slice[u8], ys: Slice[u8]) -> i64 {{
+    pado = f'''fn distance{n}(xs: Slice[u8], ys: Slice[u8]) -> i64 {{
     var row = List[i64].with_capacity(ys.len() + 1usize)
     for j in 0usize..ys.len() + 1usize {{
         row.push(j.wrapping_to_i64() * {a})
@@ -381,7 +381,7 @@ fn run{n}(seed: u64) -> u64 {{
     distance{n}(&xs[..], &ys[..]) as u64
 }}
 '''
-    return ks, rs
+    return pado, rs
 
 
 def chains(r, n):
@@ -393,7 +393,7 @@ def chains(r, n):
         parts_rs += [f'let s{i}: i64 = xs.iter().map(|x| x * {m} + {a}).filter(|x| *x > {least}).take({take}).sum();',
                      f'sum = sum ^ s{i} as u64;']
     k, d = r.randrange(2, 9), r.randrange(100, 900)
-    ks = f'''fn run{n}(seed: u64) -> u64 {{
+    pado = f'''fn run{n}(seed: u64) -> u64 {{
     var xs = List[i64].new()
     for i in 0u64..48u64 {{
         xs.push((seed.wrapping_mul(i + {k}u64) & 1023u64).wrapping_to_i64())
@@ -425,14 +425,14 @@ def chains(r, n):
     sum.wrapping_add(xs.len() as u64)
 }}
 '''
-    return ks, rs
+    return pado, rs
 
 
 def settings(r, n):
     keys = [f'{w}{i}' for i, w in enumerate(r.sample(['width', 'height', 'depth', 'speed', 'limit', 'retry', 'port'], r.randrange(3, 6)))]
     text = ';'.join(f'{k}={r.randrange(1, 9999)}' for k in keys) + r.choice(['', ';width', ';speed=x', ';unknown=4'])
     check = r.randrange(100, 5000)
-    ks = f'''type Settings{n} {{
+    pado = f'''type Settings{n} {{
 {join([k + ': i64,' for k in keys], 4)}
 }}
 
@@ -512,13 +512,13 @@ fn run{n}(seed: u64) -> u64 {{
     }}
 }}
 '''
-    return ks, rs
+    return pado, rs
 
 
 def floats(r, n):
     a, b, c = (f'{r.randrange(1, 900) / 100}' for _ in range(3))
     size = r.randrange(20, 80)
-    ks = f'''type Stats{n} {{ mean: f64, spread: f64, top: f64 }}
+    pado = f'''type Stats{n} {{ mean: f64, spread: f64, top: f64 }}
 
 fn measure{n}(xs: Slice[f64]) -> Stats{n} {{
     var sum = 0.0
@@ -592,12 +592,12 @@ fn run{n}(seed: u64) -> u64 {{
     if s.top > s.mean && s.spread > 1.0 {{ seed ^ 77u64 }} else {{ seed ^ 99u64 }}
 }}
 '''
-    return ks, rs
+    return pado, rs
 
 
 def shapes(r, n):
     a, b, c, d = (r.randrange(2, 99) for _ in range(4))
-    ks = f'''trait Cost{n} {{
+    pado = f'''trait Cost{n} {{
     fn cost(self) -> i64
     fn twice(self) -> i64 {{
         self.cost() * 2 + {a}
@@ -685,12 +685,12 @@ fn run{n}(seed: u64) -> u64 {{
     (sum_costs{n}(&boxes) ^ sum_costs{n}(&lines)) as u64
 }}
 '''
-    return ks, rs
+    return pado, rs
 
 
 def report(r, n):
     lines = [(r.choice(['id', 'state', 'part', 'cell']) + str(i), r.randrange(1, 60), r.randrange(2, 99)) for i in range(r.randrange(3, 8))]
-    ks = f'''fn write_report{n}(inout out: String, v: u64) {{
+    pado = f'''fn write_report{n}(inout out: String, v: u64) {{
 {join([f'out.write_format(f"{w}={{(v >> {s % 32}u64) % {m}u64}},")' for w, s, m in lines], 4)}
 }}
 
@@ -730,14 +730,14 @@ fn run{n}(seed: u64) -> u64 {{
     h
 }}
 '''
-    return ks, rs
+    return pado, rs
 
 
 def rules(r, n):
     count = r.randrange(6, 16)
     small = [arith(r, 'x', r.randrange(2, 7)) for _ in range(count)]
     conds = [(r.randrange(1, 64), r.randrange(0, count), r.randrange(0, count)) for _ in range(r.randrange(5, 14))]
-    ks = '\n'.join(f'''fn rule{n}_{i}(start: u64) -> u64 {{
+    pado = '\n'.join(f'''fn rule{n}_{i}(start: u64) -> u64 {{
     var x = start
 {join(s, 4)}
     x
@@ -750,7 +750,7 @@ def rules(r, n):
 }}
 ''' for i, s in enumerate(small))
     body = [f'if (x & {m}u64) > {m // 2}u64 {{ x = rule{n}_{a}(x) }} else {{ x = rule{n}_{b}(x) }}' for m, a, b in conds]
-    ks += f'''
+    pado += f'''
 fn run{n}(seed: u64) -> u64 {{
     var x = seed
     for _ in 0usize..5usize {{
@@ -768,7 +768,7 @@ fn run{n}(seed: u64) -> u64 {{
     x
 }}
 '''
-    return ks, rs
+    return pado, rs
 
 
 PARTS = [records, machine, words, table, chains, settings, floats, shapes, report, rules]
@@ -777,30 +777,30 @@ PARTS = [records, machine, words, table, chains, settings, floats, shapes, repor
 def generate(out, lines):
     r = random.Random(1)
     shutil.rmtree(out, ignore_errors=True)
-    os.makedirs(f'{out}/ks')
+    os.makedirs(f'{out}/pado')
     os.makedirs(f'{out}/rust/src')
     files, total, n = [], 0, 0
     while total < lines:
-        ks, rs, runs, size = [], [], [], 0
+        pado, rs, runs, size = [], [], [], 0
         while size < min(FILE_LINES, lines):
             if n % len(PARTS) == 0:
                 order = r.sample(PARTS, len(PARTS))
             k, s = order[n % len(PARTS)](r, n)
-            ks.append(k)
+            pado.append(k)
             rs.append(s)
             runs.append(n)
             size += k.count('\n') + 1
             n += 1
         name = f'part{len(files)}'
-        ks.append('pub fn run(seed: u64) -> u64 {\n    var x = seed\n' + ''.join(f'    x = x.wrapping_mul(31u64) ^ run{i}(x)\n' for i in runs) + '    x\n}\n')
+        pado.append('pub fn run(seed: u64) -> u64 {\n    var x = seed\n' + ''.join(f'    x = x.wrapping_mul(31u64) ^ run{i}(x)\n' for i in runs) + '    x\n}\n')
         rs.append('pub fn run(seed: u64) -> u64 {\n    let mut x = seed;\n' + ''.join(f'    x = x.wrapping_mul(31u64) ^ run{i}(x);\n' for i in runs) + '    x\n}\n')
-        with open(f'{out}/ks/{name}.ks', 'w', encoding='utf-8', newline='\n') as f:
-            f.write('\n'.join(ks))
+        with open(f'{out}/pado/{name}.pa', 'w', encoding='utf-8', newline='\n') as f:
+            f.write('\n'.join(pado))
         with open(f'{out}/rust/src/{name}.rs', 'w', encoding='utf-8', newline='\n') as f:
             f.write('use std::collections::HashMap;\nuse std::fmt::Write;\n\n' + '\n'.join(rs))
         files.append(name)
         total += size
-    with open(f'{out}/ks/main.ks', 'w', encoding='utf-8', newline='\n') as f:
+    with open(f'{out}/pado/main.pa', 'w', encoding='utf-8', newline='\n') as f:
         f.write(''.join(f'use {m}\n' for m in files) + '\nfn main() {\n    let io = BlockingIo.new()\n    var x = io.args().len().to_u64()\n'
                 + ''.join(f'    x = {m}.run(x)\n    io.println(f"{{x}}")\n' for m in files) + '}\n')
     with open(f'{out}/rust/src/main.rs', 'w', encoding='utf-8', newline='\n') as f:
@@ -857,8 +857,8 @@ def compare(base, rounds, compilers, sizes):
                     shutil.rmtree(f'{root}/rust/target', ignore_errors=True)
                     results[name].append(timed(['cargo', 'build', '--release', '--offline'], f'{root}/rust'))
                 else:
-                    ksc = os.path.abspath(compilers[at].partition('=')[0])
-                    results[name].append(timed([ksc, 'build', f'{root}/ks/main.ks', '-o', exe]))
+                    pado = os.path.abspath(compilers[at].partition('=')[0])
+                    results[name].append(timed([pado, 'build', f'{root}/pado/main.pa', '-o', exe]))
                 outputs.add(subprocess.run([exe], capture_output=True).stdout.replace(b'\r', b''))
         rust = sorted(t for t, _ in results['cargo'])[rounds // 2]
         for name, all in results.items():
@@ -870,7 +870,7 @@ def compare(base, rounds, compilers, sizes):
 
 def change_function(root, number):
     """Puts a new constant into a function of the second file, in both languages."""
-    for file, line in [('ks/part1.ks', r'(row\.push\(j\.wrapping_to_i64\(\) \* )\d+'), ('rust/src/part1.rs', r'(row\.push\(j as i64 \* )\d+')]:
+    for file, line in [('pado/part1.pa', r'(row\.push\(j\.wrapping_to_i64\(\) \* )\d+'), ('rust/src/part1.rs', r'(row\.push\(j as i64 \* )\d+')]:
         with open(f'{root}/{file}', encoding='utf-8') as f:
             text, found = re.subn(line, rf'\g<1>{number}', f.read(), count=1)
         if not found:
@@ -888,8 +888,8 @@ def compare_edits(base, rounds, compilers, sizes):
         for at, compiler in enumerate(compilers):
             path, _, label = compiler.partition('=')
             exes.append(f'{root}/out{at}.exe')
-            jobs['build', label or path] = [os.path.abspath(path), 'build', f'{root}/ks/main.ks', '-o', exes[-1]]
-            jobs['check', label or path] = [os.path.abspath(path), 'check', f'{root}/ks/main.ks']
+            jobs['build', label or path] = [os.path.abspath(path), 'build', f'{root}/pado/main.pa', '-o', exes[-1]]
+            jobs['check', label or path] = [os.path.abspath(path), 'check', f'{root}/pado/main.pa']
         names = list(jobs)
         results = {name: [] for name in names}
         same = True

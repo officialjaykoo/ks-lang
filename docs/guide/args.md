@@ -2,7 +2,7 @@
 
 `io.args()` gives a `List[String]`; the first one is the path of the program.
 
-```ks
+```pado
 @test
 fn test_args_api() {
     let io = BlockingIo.new()

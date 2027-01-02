@@ -2,18 +2,18 @@
 
 use std::process::Command;
 
-/// Runs `ksc <cmd>` and returns its success, stdout and stderr.
-fn ksc(tag: &str, cmd: &str, src: &str) -> (bool, String) {
-    let dir = std::env::temp_dir().join(format!("ks_capmove_{tag}_{}", std::process::id()));
+/// Runs `pado <cmd>` and returns its success, stdout and stderr.
+fn pado(tag: &str, cmd: &str, src: &str) -> (bool, String) {
+    let dir = std::env::temp_dir().join(format!("pado_capmove_{tag}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let ks_file = dir.join("t.ks");
-    std::fs::write(&ks_file, src).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_ksc"))
+    let pado_file = dir.join("t.pa");
+    std::fs::write(&pado_file, src).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_pado"))
         .args([cmd, "--error-format=json"])
-        .arg(&ks_file)
+        .arg(&pado_file)
         .output()
-        .expect("run ksc");
+        .expect("run pado");
     let _ = std::fs::remove_dir_all(&dir);
     let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     (out.status.success(), text.replace("\r\n", "\n"))
@@ -43,7 +43,7 @@ fn threads_and_tasks_move_captured_values_out() {
         ("changed", "let h = thread_spawn(fn[move s]() -> D { s.n = 7\ns })\nlet d = h.join()", "drop 7\n"),
     ] {
         let src = format!("{HEAD}fn main() {{\nlet s = D(n: 1)\n{body}\n}}\n");
-        assert_eq!(ksc(tag, "run", &src), (true, want.to_string()), "`{tag}`");
+        assert_eq!(pado(tag, "run", &src), (true, want.to_string()), "`{tag}`");
     }
 }
 
@@ -60,7 +60,7 @@ fn other_closures_may_not_move_captured_values_out() {
         ("twice", "E0011", "let h = thread_spawn(fn[move s]() -> i64 { eat(move s) + s.n })\nlet _ = h.join()"),
         ("loop", "E0011", "let h = thread_spawn(fn[move s]() -> i64 { loop { let _ = eat(move s) } })\nlet _ = h.join()"),
     ] {
-        let (ok, out) = ksc(&format!("bad_{tag}"), "check", &format!("{HEAD}fn main() {{\nlet s = D(n: 1)\n{body}\n}}\n"));
+        let (ok, out) = pado(&format!("bad_{tag}"), "check", &format!("{HEAD}fn main() {{\nlet s = D(n: 1)\n{body}\n}}\n"));
         assert!(!ok && out.contains(code), "`{tag}` wants {code}:\n{out}");
     }
 }
@@ -103,8 +103,8 @@ fn main() {
     BlockingIo.new().println(f"{first(xs, 3)} {text(1)} {pick(true)} {pick(false)} {f(4)}".to_string().as_str())
 }
 "#;
-    assert_eq!(ksc("loops", "run", src), (true, "9 21 10 4 4\n".to_string()));
-    let (ok, out) = ksc("break", "check", "fn f() -> i64 { loop { if true { break } } }\nfn main() { let _ = f() }\n");
+    assert_eq!(pado("loops", "run", src), (true, "9 21 10 4 4\n".to_string()));
+    let (ok, out) = pado("break", "check", "fn f() -> i64 { loop { if true { break } } }\nfn main() { let _ = f() }\n");
     assert!(!ok && out.contains("E0006"), "{out}");
 }
 
@@ -113,9 +113,9 @@ fn main() {
 #[test]
 fn views_and_copies_move_like_outside_of_a_closure() {
     let head = "@derive(Copy)\ntype P { a: i64, b: i64, c: i64 }\nfn put[T](inout xs: List[T], move x: T) { xs.push(move x) }\n";
-    let (ok, out) = ksc("mark", "check", &format!("{head}fn main() {{\nlet s = \"a\".to_string()\nlet f = fn() {{ var xs = List[String].new()\n put(&xs, s) }}\nf()\n}}\n"));
+    let (ok, out) = pado("mark", "check", &format!("{head}fn main() {{\nlet s = \"a\".to_string()\nlet f = fn() {{ var xs = List[String].new()\n put(&xs, s) }}\nf()\n}}\n"));
     assert!(!ok && out.contains("E0009"), "{out}");
-    let (ok, out) = ksc("copied", "check", &format!("{head}fn main() {{\nlet s = \"a\"\nlet f = fn() {{ var xs = List[Str].new()\n put(&xs, s) }}\nf()\n}}\n"));
+    let (ok, out) = pado("copied", "check", &format!("{head}fn main() {{\nlet s = \"a\"\nlet f = fn() {{ var xs = List[Str].new()\n put(&xs, s) }}\nf()\n}}\n"));
     assert!(ok, "{out}");
     let src = format!(
         "{head}fn main() {{
@@ -135,11 +135,11 @@ fn views_and_copies_move_like_outside_of_a_closure() {
 "
     )
     .replace("fn() { names2", "fn[&names2]() { names2");
-    assert_eq!(ksc("copies", "run", &src), (true, "123 b\n".to_string()));
+    assert_eq!(pado("copies", "run", &src), (true, "123 b\n".to_string()));
 }
 
 fn refused(tag: &str, src: &str, message: &str) {
-    let (ok, text) = ksc(tag, "check", src);
+    let (ok, text) = pado(tag, "check", src);
     assert!(!ok && text.contains(message), "`{tag}`: {text}");
 }
 
@@ -159,6 +159,6 @@ fn a_captured_number_does_not_change() {
     let program = |list: &str| format!("fn main() {{\n var n = 1\n let f = fn{list}() => n\n n = 5\n assert(f() == 1 && n == 5)\n}}\n");
     refused("number", &program(""), "`[move n]`");
     refused("inout_number", "fn both(inout x: i64, f: fn() -> i64) -> i64 { f() }\nfn main() {\n var n = 1\n let _ = both(&n, fn() => n)\n}\n", "E0040");
-    assert!(ksc("kept_number", "run", &program("[move n]")).0);
-    assert!(ksc("number_in_a_task", "run", "use std.thread.thread_scope\nfn main() {\n thread_scope(fn(s) {\n  var n = 1\n  while n < 4 {\n   s.spawn(fn() { assert(n < 4) })\n   n += 1\n  }\n })\n}\n").0);
+    assert!(pado("kept_number", "run", &program("[move n]")).0);
+    assert!(pado("number_in_a_task", "run", "use std.thread.thread_scope\nfn main() {\n thread_scope(fn(s) {\n  var n = 1\n  while n < 4 {\n   s.spawn(fn() { assert(n < 4) })\n   n += 1\n  }\n })\n}\n").0);
 }

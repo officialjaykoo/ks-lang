@@ -7,21 +7,21 @@ use std::path::PathBuf;
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-fn ksc(args: &[&str], dir: &PathBuf) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_ksc")).current_dir(dir).args(args).output().expect("run ksc")
+fn pado(args: &[&str], dir: &PathBuf) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_pado")).current_dir(dir).args(args).output().expect("run pado")
 }
 
 fn folder(name: &str) -> PathBuf {
     // Two tests that run at the same time may have cases of one name.
     static COUNT: AtomicUsize = AtomicUsize::new(0);
     let number = COUNT.fetch_add(1, Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!("ks_settled_{name}_{}_{number}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_settled_{name}_{}_{number}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }
 
-/// `=== name | wanted`, then the program, then more files, each after `--- file.ks`. What is wanted is
+/// `=== name | wanted`, then the program, then more files, each after `--- file.pa`. What is wanted is
 /// an error (`E0011 & part of the message & another part`) or what the program prints, with `,` between lines.
 fn check_cases(cases: &str) {
     let mut bad = String::new();
@@ -30,13 +30,13 @@ fn check_cases(cases: &str) {
         let (name, want) = head.split_once(" | ").unwrap();
         let dir = folder(name);
         let mut files = text.split("--- ");
-        std::fs::write(dir.join("t.ks"), files.next().unwrap()).unwrap();
+        std::fs::write(dir.join("t.pa"), files.next().unwrap()).unwrap();
         for file in files {
             let (path, text) = file.split_once('\n').unwrap();
             std::fs::write(dir.join(path), text).unwrap();
         }
         let rejected = want.starts_with("E00");
-        let out = ksc(&[if rejected { "check" } else { "run" }, "--error-format=json", "t.ks"], &dir);
+        let out = pado(&[if rejected { "check" } else { "run" }, "--error-format=json", "t.pa"], &dir);
         let _ = std::fs::remove_dir_all(&dir);
         let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
         let ok = if rejected {
@@ -53,9 +53,9 @@ fn check_cases(cases: &str) {
 
 fn fixes(name: &str, before: &str, after: &str) {
     let dir = folder(name);
-    std::fs::write(dir.join("t.ks"), before).unwrap();
-    let out = ksc(&["fix", "t.ks"], &dir);
-    let fixed = std::fs::read_to_string(dir.join("t.ks")).unwrap();
+    std::fs::write(dir.join("t.pa"), before).unwrap();
+    let out = pado(&["fix", "t.pa"], &dir);
+    let fixed = std::fs::read_to_string(dir.join("t.pa")).unwrap();
     let _ = std::fs::remove_dir_all(&dir);
     assert!(out.status.success(), "{name}: {}", String::from_utf8_lossy(&out.stderr));
     assert_eq!(fixed, after, "{name}");
@@ -379,23 +379,23 @@ fn a_name_is_brought_in_once() {
 use a.f
 use b.f
 fn main() { let _ = f() }
---- a.ks
+--- a.pa
 pub fn f() -> i64 { 1 }
---- b.ks
+--- b.pa
 pub fn f() -> i64 { 2 }
 === module_and_item | E0007 & duplicate name `sync`
 use std.sync
 use a.sync
 fn main() { sync() }
---- a.ks
+--- a.pa
 pub fn sync() {}
 === one_and_the_module | 1 2
 use a.f
 use b
 fn main() { BlockingIo.new().println(f"{f()} {b.f()}") }
---- a.ks
+--- a.pa
 pub fn f() -> i64 { 1 }
---- b.ks
+--- b.pa
 pub fn f() -> i64 { 2 }
 "##);
     fixes("same_line", "use std.rc.Rc\nuse std.rc.Rc\nfn main() {\n    let _ = Rc.new(1)\n}\n", "use std.rc.Rc\n\nfn main() {\n    let _ = Rc.new(1)\n}\n");
@@ -466,7 +466,7 @@ fn a_brace_is_on_the_line_of_what_it_opens() {
 
 #[test]
 fn a_field_is_private_to_its_module_without_pub() {
-    let shapes = "--- shapes.ks\npub type P { pub x: i64, y: i64 }\nimpl P {\n    pub fn new(x: i64, y: i64) -> P { P(x: x, y: y) }\n    pub fn y(self) -> i64 { self.y }\n}\npub type Q { pub a: i64, pub b: i64 }\n";
+    let shapes = "--- shapes.pa\npub type P { pub x: i64, y: i64 }\nimpl P {\n    pub fn new(x: i64, y: i64) -> P { P(x: x, y: y) }\n    pub fn y(self) -> i64 { self.y }\n}\npub type Q { pub a: i64, pub b: i64 }\n";
     for (name, want, body) in [
         ("read", "E0021 & field `y` of `P` in module `shapes` is private & pub y", "let _ = P.new(1, 2).y + 1"),
         ("write", "E0021 & field `y`", "var p = P.new(1, 2)\n    p.y = 3"),
@@ -607,12 +607,12 @@ fn main() { let f = fn(a: i64) => a
 === function_of_a_module | E0009 & add(a, b)
 use m
 fn main() { let _ = m.add(a: 1, b: 2) }
---- m.ks
+--- m.pa
 pub fn add(a: i64, b: i64) -> i64 { a + b }
 === mixed_function_of_a_module | E0009
 use m
 fn main() { let _ = m.add(1, b: 2) }
---- m.ks
+--- m.pa
 pub fn add(a: i64, b: i64) -> i64 { a + b }
 === par | E0009
 fn main() { var xs = List.filled(8, 0)
@@ -622,7 +622,7 @@ use m
 enum S { R(w: i64, h: i64) }
 fn w(s: S) -> i64 { match s { S.R(w, h) => w * h } }
 fn main() { BlockingIo.new().println(f"{w(S.R(h: 1, w: 3))} {m.P(x: 7).x} {m.E.V(n: 4).n()}") }
---- m.ks
+--- m.pa
 pub type P { pub x: i64 }
 pub enum E { V(n: i64) }
 impl E { pub fn n(self) -> i64 { match self { E.V(n) => n } } }
@@ -754,7 +754,7 @@ trait Q { fn go(self) -> i64 }
 impl Q for m.A { fn go(self) -> i64 { 2 } }
 fn g[T: Q](t: T) -> i64 { t.go() }
 fn main() { BlockingIo.new().println(f"{g(m.make())}") }
---- m.ks
+--- m.pa
 pub type A { x: i64 }
 pub fn make() -> A { A(x: 1) }
 impl A { fn go(self) -> i64 { 1 } }
@@ -1211,9 +1211,9 @@ fn main() {
 use select.a
 use region
 fn main() { BlockingIo.new().println(f"{a() + region.b()}") }
---- select.ks
+--- select.pa
 pub fn a() -> i64 { 1 }
---- region.ks
+--- region.pa
 pub fn b() -> i64 { 2 }
 === region_without_a_name | E0002 & a `region` block needs a name
 fn main() { region { } }
@@ -1371,13 +1371,13 @@ fn main() -> i64 { 3 }
 use m
 fn m() -> i64 { 1 }
 fn main() { BlockingIo.new().println(f"{m()} {m.f()}") }
---- m.ks
+--- m.pa
 pub fn f() -> i64 { 2 }
 === inherent_in_two_modules | 2
 use m
 impl m.A { fn go(self) -> i64 { 2 } }
 fn main() { BlockingIo.new().println(f"{m.make().go()}") }
---- m.ks
+--- m.pa
 pub type A { x: i64 }
 pub fn make() -> A { A(x: 1) }
 impl A { pub fn go(self) -> i64 { 1 } }
@@ -1400,9 +1400,9 @@ fn main() {}
 === pub_use | E0002
 use m.A
 fn main() {}
---- m.ks
+--- m.pa
 pub use n.A
---- n.ks
+--- n.pa
 pub type A { x: i64 }
 === generic_trait | E0002 & a trait takes no type arguments
 trait C[T] { fn conv(self) -> T }
@@ -1442,13 +1442,13 @@ fn main() { let a = List.filled(3, true)
 use m.f
 fn f() -> i64 { 1 }
 fn main() { let _ = f() }
---- m.ks
+--- m.pa
 pub fn f() -> i64 { 2 }
 === two_modules_two_methods | E0007 & another `impl` block
 use m
 impl m.A { pub fn go(self) -> i64 { 2 } }
 fn main() { let _ = m.make().go() }
---- m.ks
+--- m.pa
 pub type A { x: i64 }
 pub fn make() -> A { A(x: 1) }
 impl A { pub fn go(self) -> i64 { 1 } }
@@ -1795,7 +1795,7 @@ use m
 fn main() { let a = m.mk()
  let b = a
  BlockingIo.new().println(f"{a.x} {b.x}") }
---- m.ks
+--- m.pa
 pub type P { pub x: i64 }
 pub fn mk() -> P { P(x: 1) }
 === atomic_copy | E0011
@@ -1937,7 +1937,7 @@ fn main() {}
 use shapes
 trait T { fn m(self) -> shapes.Hidden }
 fn main() {}
---- shapes.ks
+--- shapes.pa
 type Hidden { x: i64 }
 pub fn f() -> i64 { 1 }
 === bound | E0005 & unknown trait `Nope`
@@ -2113,7 +2113,7 @@ use shapes
 type Q { x: i64 }
 impl shapes.T for Q { fn m(self, q: Q) { } }
 fn main() {}
---- shapes.ks
+--- shapes.pa
 pub type Q { x: i64 }
 pub trait T { fn m(self, q: Q) }
 === function | E0016 & has type `fn(i64) -> bool`, trait expects `fn(i64) -> i64`
@@ -2155,7 +2155,7 @@ fn main() {
     p.c([5, 6, 7, 8])
     io.println(f"{P(x: 9).d(shapes.unit())}")
 }
---- shapes.ks
+--- shapes.pa
 pub type Unit { x: i64 }
 pub fn unit() -> Unit { Unit(x: 1) }
 "##);
@@ -2396,8 +2396,8 @@ fn main() { match P(a: 1) { gone.Tone.P(a) => assert(a == 1) } }
 fn an_error_in_a_match_hides_none_behind_a_move() {
     let dir = folder("behind_a_move");
     let text = "enum K { A, B(String), C(i64) }\nfn same(move s: String) -> String { s }\nfn f(move k: K) {\n    match k {\n        K.A => { let a: bool = 1 }\n        K.B(s) => match same(move s) { _ => { let b: char = 2 } }\n        K.C(n) => { let c: Str = n }\n    }\n}\nfn main() { f(K.A) }\n";
-    std::fs::write(dir.join("t.ks"), text).unwrap();
-    let out = ksc(&["check", "--error-format=json", "t.ks"], &dir);
+    std::fs::write(dir.join("t.pa"), text).unwrap();
+    let out = pado(&["check", "--error-format=json", "t.pa"], &dir);
     let _ = std::fs::remove_dir_all(&dir);
     let all = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
     assert!(["`bool`", "`char`", "`Str`"].iter().all(|ty| all.contains(ty)), "{all}");
@@ -2408,8 +2408,8 @@ fn an_error_in_a_match_hides_none_behind_a_move() {
 fn an_error_in_a_match_keeps_what_was_left_out() {
     let dir = folder("left_out");
     let text = "fn f(move s: List[i64], x: bool, a: i64) {\n    match x {\n        true => {\n            if false { }\n            match s { m => { 2\n                let q = 1 } }\n        }\n        false => { var a = 3 }\n    }\n}\nfn main() { f(List.new(), true, 1) }\n";
-    std::fs::write(dir.join("t.ks"), text).unwrap();
-    let out = ksc(&["check", "--error-format=json", "t.ks"], &dir);
+    std::fs::write(dir.join("t.pa"), text).unwrap();
+    let out = pado(&["check", "--error-format=json", "t.pa"], &dir);
     let _ = std::fs::remove_dir_all(&dir);
     let all = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
     assert!(all.contains("E0049") && !all.contains("E0052"), "{all}");
@@ -2420,8 +2420,8 @@ fn an_error_in_a_match_keeps_what_was_left_out() {
 fn a_wrong_signature_is_one_error() {
     let dir = folder("one_error");
     let text = "trait T { fn m(self) -> bool }\ntype P { x: i64 }\nimpl T for P { fn m(self) -> i64 { true } }\nfn main() {\n    let b: bool = P(x: 1).m()\n    assert(b)\n}\n";
-    std::fs::write(dir.join("t.ks"), text).unwrap();
-    let out = ksc(&["check", "--error-format=json", "t.ks"], &dir);
+    std::fs::write(dir.join("t.pa"), text).unwrap();
+    let out = pado(&["check", "--error-format=json", "t.pa"], &dir);
     let _ = std::fs::remove_dir_all(&dir);
     let all = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
     assert_eq!(all.matches("\"E00").count(), 1, "{all}");

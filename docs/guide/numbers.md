@@ -15,13 +15,13 @@ Nothing converts by itself. The name of the method says what can happen:
 - `.wrapping_to_T()` keeps the low bits.
 - `.truncated_to_T()` goes from a float toward zero and stops at the limits.
 
-`+`, `-` and `*` of integers wrap; in `ksc test` that stops the test, and `wrapping_add` says that it is meant. The smallest number divided by -1 is itself, with remainder 0.
+`+`, `-` and `*` of integers wrap; in `pado test` that stops the test, and `wrapping_add` says that it is meant. The smallest number divided by -1 is itself, with remainder 0.
 
 `abs`, `min`, `max` and `pow` are methods: `a.min(b)`. `a.try_add(b)`, `try_sub` and `try_mul` give `None` where the result does not fit. Floats also have `floor`, `ceil`, `round`, `sin`, `cos`, `exp` and `log`, and there is `sqrt(x)`: [`f64`](std/numbers.md).
 
 There is no `i64.MAX`, and no `b'a'` (write `97u8`).
 
-```ks
+```pado
 @test
 fn test_primitives() {
     let a: i32 = -42
@@ -39,7 +39,7 @@ fn test_primitives() {
 }
 ```
 
-```ks
+```pado
 @test
 fn test_conversions() {
     assert(10u8.to_i64() == 10)

@@ -4,7 +4,7 @@
 
 There is no `null` and there are no exceptions. `x?` gives the value, or returns the `None` or `Err(e)` from the function, which must return an `Option`, or a `Result` with the same error type. Methods: [`Option`](std/option.md), [`Result`](std/option.md).
 
-```ks
+```pado
 fn safe_div(a: i64, b: i64) -> Option[i64] {
     if b == 0 {
         None

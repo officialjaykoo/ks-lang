@@ -5,19 +5,19 @@ use std::process::Command;
 
 /// Builds and runs `src` (its asserts check results), and returns the optimized LLVM IR.
 fn build_ir(tag: &str, src: &str) -> String {
-    let dir = std::env::temp_dir().join(format!("ks_mir_shape_{tag}_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_mir_shape_{tag}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let ks_file = dir.join("t.ks");
+    let pado_file = dir.join("t.pa");
     let exe_file = dir.join(if cfg!(windows) { "t.exe" } else { "t" });
-    std::fs::write(&ks_file, src).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_ksc"))
+    std::fs::write(&pado_file, src).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_pado"))
         .args(["build", "--emit-llvm"])
-        .arg(&ks_file)
+        .arg(&pado_file)
         .arg("-o")
         .arg(&exe_file)
         .output()
-        .expect("run ksc build");
+        .expect("run pado build");
     assert!(
         out.status.success(),
         "`{tag}` build failed:\n{}",

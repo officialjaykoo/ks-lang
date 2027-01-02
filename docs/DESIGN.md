@@ -1,12 +1,12 @@
-# KS-Lang Design
+# Pado Design
 
 Goals, what "beat Rust" means, the main decisions, and what was taken from where. Status: 2026-12-30. Decisions with their dates are in `docs/DECISIONS.md`, where the project stands in `docs/HANDOFF.md`.
 
 ## 1. Goal
 
-KS-Lang is a native, statically typed language. Its only goal is **runtime speed**, and it aims to beat Rust. In the end it should cover what Rust covers. The difference is that its language rules guarantee optimizations that Rust cannot guarantee.
+Pado is a native, statically typed language. Its only goal is **runtime speed**, and it aims to beat Rust. In the end it should cover what Rust covers. The difference is that its language rules guarantee optimizations that Rust cannot guarantee.
 
-KS-Lang is written mainly by AI. So strict, regular rules and facts that the compiler checks come before ease of reading for people: one way to write each thing, an error where something cannot be proven, and messages that say what to write.
+Pado is written mainly by AI. So strict, regular rules and facts that the compiler checks come before ease of reading for people: one way to write each thing, an error where something cannot be proven, and messages that say what to write.
 
 Success is a number, measured on the same machine in the same run (see §2):
 
@@ -19,17 +19,17 @@ Success is a number, measured on the same machine in the same run (see §2):
 
 ## 2. What "beat Rust" means
 
-- **Metric.** For each benchmark, `speedup = t_rust / t_ks`, where `t` is the median wall time. 1.20× means KS-Lang takes 1/1.2 of Rust's time. Suite numbers are geometric means of per-benchmark speedups.
-- **Same run.** Rust and KS-Lang binaries are built and timed in one harness invocation on one machine, interleaved, with the same input. Outputs are compared byte for byte. Numbers from different runs or machines are never compared.
-- **Two Rust baselines.** Every benchmark has (a) idiomatic safe Rust (`Rust-safe`, no `unsafe` and no intrinsics) and (b) the fastest known Rust (`Rust-best`, reference column only). Both ratios are always reported; stage gates compare safe KS-Lang against `Rust-safe` (confirmed in `docs/DECISIONS.md`, no C baseline).
+- **Metric.** For each benchmark, `speedup = t_rust / t_ks`, where `t` is the median wall time. 1.20× means Pado takes 1/1.2 of Rust's time. Suite numbers are geometric means of per-benchmark speedups.
+- **Same run.** Rust and Pado binaries are built and timed in one harness invocation on one machine, interleaved, with the same input. Outputs are compared byte for byte. Numbers from different runs or machines are never compared.
+- **Two Rust baselines.** Every benchmark has (a) idiomatic safe Rust (`Rust-safe`, no `unsafe` and no intrinsics) and (b) the fastest known Rust (`Rust-best`, reference column only). Both ratios are always reported; stage gates compare safe Pado against `Rust-safe` (confirmed in `docs/DECISIONS.md`, no C baseline).
 - **Rust gets its best settings.** stable, `opt-level=3`, `target-cpu=native`, `codegen-units=1`, `lto="fat"`, `panic="abort"`.
 - **Never report a slowdown silently.** Every report lists every benchmark with its ratio. A ratio below 1.0 is called out by name, with the reason if known. Regressions between commits are flagged by the harness.
 
 ## 3. Why the same backend can win
 
-Rust, C (clang) and KS-Lang all end in LLVM. On equal IR they produce equal code, so the floor is the same. The ceiling differs only by **what the front end can prove and tell LLVM**, or what it can transform before LLVM sees the code. Every KS-Lang advantage must trace back to a language rule that makes a fact provable.
+Rust, C (clang) and Pado all end in LLVM. On equal IR they produce equal code, so the floor is the same. The ceiling differs only by **what the front end can prove and tell LLVM**, or what it can transform before LLVM sees the code. Every Pado advantage must trace back to a language rule that makes a fact provable.
 
-| Opportunity | Rust today | KS-Lang rule | How it reaches LLVM |
+| Opportunity | Rust today | Pado rule | How it reaches LLVM |
 |---|---|---|---|
 | No aliasing | `noalias` on `&mut T` and freeze `&T` params only. Memory reached *through* them (a `Vec`'s heap buffer, pointers stored in structs) carries no aliasing facts. Raw pointers and `UnsafeCell` disable it. | Mutable value semantics: references are second-class and `inout` is exclusive. Two distinct values never share storage. | `noalias` on every pointer param, plus `!alias.scope`/`!noalias` metadata for every buffer access, including heap buffers of distinct containers. |
 | Bounds checks | Checked by default. LLVM removes them when its own analysis succeeds; a failure is silent. | An index, a range or a divisor needs a proof (E0046, E0048), from facts that the MIR prover follows and from `requires`; or the source says `checked`. | Proven accesses emit no check. `checked` ones emit a check that is cold and `abort`s; loops are copied behind one check of the whole range where that is possible. |
@@ -45,15 +45,15 @@ Rust, C (clang) and KS-Lang all end in LLVM. On equal IR they produce equal code
 
 Rows marked *parity* are listed so that we never lose them, not because they beat the tuned baseline.
 
-**Realistic limits.** Branch-heavy general code, hash maps and string handling top out at a tie with Rust. Idiomatic safe Rust also already gets `noalias` in simple kernels (flat `&[T]` / `&mut [T]` slices), so KS-Lang's aliasing edge is where Rust needs manual splitting — several owned buffers in one struct, nested containers, or disjoint elements. Problem 15 (`struct-buffers`, 9 owned `List[f64]` fields in `&mut self`) shows `1.39×` vs plain `&mut self` (`Rust-safe`) at one thread, and parity (`1.02×`) with the hand-split 9-slice safe Rust version (`Rust-best`). KS-Lang's clearest wins come from numeric, layout (`@soa`), relaxed-float (`@fast_math` + `vector for`), and multi-buffer aliasing kernels, which is why the edge-problem targets are higher.
+**Realistic limits.** Branch-heavy general code, hash maps and string handling top out at a tie with Rust. Idiomatic safe Rust also already gets `noalias` in simple kernels (flat `&[T]` / `&mut [T]` slices), so Pado's aliasing edge is where Rust needs manual splitting — several owned buffers in one struct, nested containers, or disjoint elements. Problem 15 (`struct-buffers`, 9 owned `List[f64]` fields in `&mut self`) shows `1.39×` vs plain `&mut self` (`Rust-safe`) at one thread, and parity (`1.02×`) with the hand-split 9-slice safe Rust version (`Rust-best`). Pado's clearest wins come from numeric, layout (`@soa`), relaxed-float (`@fast_math` + `vector for`), and multi-buffer aliasing kernels, which is why the edge-problem targets are higher.
 
 ## 4. Core decisions
 
 | Area | Decision | Reason |
 |---|---|---|
-| Language of the compiler | KS (`compiler/`). A released one makes the first `ksc` on a new machine. The first compiler, in Rust, was deleted on 2026-12-31. | Decided 2026-12-27. The KS one is also faster (`docs/BENCH.md` §6). |
+| Language of the compiler | Pado (`compiler/`). A released one makes the first `pado` on a new machine. The first compiler, in Rust, was deleted on 2026-12-31. | Decided 2026-12-27. The Pado one is also faster (`docs/BENCH.md` §6). |
 | Backend | LLVM only. No Cranelift. | Same speed ceiling as Rust. Cranelift capped peak speed in marmot. |
-| LLVM | 23.1. The KS compiler writes IR as text and calls a dozen functions of the C API; the Rust one uses `inkwell` 0.11. | rustc 1.99 uses LLVM 23.1, so the comparison is like for like. See §6. |
+| LLVM | 23.1. The Pado compiler writes IR as text and calls a dozen functions of the C API; the Rust one uses `inkwell` 0.11. | rustc 1.99 uses LLVM 23.1, so the comparison is like for like. See §6. |
 | Syntax | Own design, follows no language. No semicolons, braces, expression-based, LL(1). See SPEC. | No compatibility constraints; regular to write and to check. |
 | Types | Static, local inference, monomorphized generics, traits with bounds | Zero runtime cost |
 | Memory | Mutable value semantics (Hylo family) plus regions. No lifetime annotations. Confirmed 2026-12-17. | Aliasing is structurally impossible, so `noalias` applies globally where exclusivity is proven. |
@@ -67,14 +67,14 @@ Rows marked *parity* are listed so that we never lose them, not because they bea
 | FFI | C ABI in both directions | |
 | Proofs | A built-in prover for linear facts with a fixed work limit, `requires` and `checked`; its proofs are checked again. No Z3 (2026-12-25). | What the prover cannot show, the source marks, so nothing is checked silently. |
 | Optimization policy | A provable problem is a compile error. No silent slowdowns. PGO only on request (`--pgo`). `--why-slow` / `--why-slow-json` reports LLVM remarks, remaining bounds checks, and copies. | |
-| CLI and files | Compiler binary `ksc`, source extension `.ks` | |
+| CLI and files | Compiler binary `pado`, source extension `.pa` | |
 
 ## 5. Compiler architecture
 
-There are two compilers with the same stages. New work goes into the one in KS.
+There are two compilers with the same stages. New work goes into the one in Pado.
 
 ```
-.ks files and std
+.pa files and std
   → parse/   tokens and a tree without boxes, each file once
   → check/   declarations, types, moves, loans, regions, compile-time code → typed code (HIR), one body for each function
   → mir/     blocks of instructions, drops, summaries of functions
@@ -84,37 +84,37 @@ There are two compilers with the same stages. New work goes into the one in KS.
   → driver/  the commands, kept objects, linking
 ```
 
-- **Whole program.** A program up to 70,000 instructions is one LLVM module, like `codegen-units=1` with fat LTO. A larger one is split into modules that are built on all cores, and a module that did not change keeps its object (`KSC_CACHE`).
+- **Whole program.** A program up to 70,000 instructions is one LLVM module, like `codegen-units=1` with fat LTO. A larger one is split into modules that are built on all cores, and a module that did not change keeps its object (`PADO_CACHE`).
 - **Why a MIR.** The wins of §3 need facts about the flow of a program (proofs, state machines, frames of functions that wait) that a tree does not have and LLVM IR has lost.
-- **Always verified.** The form of each unit of MIR and each proof are checked again in every build. A mistake found there is an error of the compiler (E0006, "the MIR of `f` is wrong"), never a wrong program. It costs about 1.5% of `ksc check` on one thread and less than 0.1% of a build.
-- **What a program looks like to LLVM** is what §3 lists: `noalias` and alias scopes from `mir/alias.ks` and `code/emit_scopes.ks`, flags of `@fast_math`, lanes of `vector for`, no compare for a proven index.
-- **Linking** is done by a C compiler (`clang` or `gcc`, or `KS_CC`). A released `ksc` for Windows has `lld` inside and the C library next to it.
-- **Std** is KS code: allocator, locks, printing, scheduler and network too. What depends on a system is in files with the ending `_windows`, `_posix`, `_linux`, `_linux_x86` or `_linux_arm`.
+- **Always verified.** The form of each unit of MIR and each proof are checked again in every build. A mistake found there is an error of the compiler (E0006, "the MIR of `f` is wrong"), never a wrong program. It costs about 1.5% of `pado check` on one thread and less than 0.1% of a build.
+- **What a program looks like to LLVM** is what §3 lists: `noalias` and alias scopes from `mir/alias.pa` and `code/emit_scopes.pa`, flags of `@fast_math`, lanes of `vector for`, no compare for a proven index.
+- **Linking** is done by a C compiler (`clang` or `gcc`, or `PADO_CC`). A released `pado` for Windows has `lld` inside and the C library next to it.
+- **Std** is Pado code: allocator, locks, printing, scheduler and network too. What depends on a system is in files with the ending `_windows`, `_posix`, `_linux`, `_linux_x86` or `_linux_arm`.
 
 | Where | What it says |
 |---|---|
-| `docs/design/ks-compiler.md` | The folders, the tree, how to build and test |
-| `docs/design/ks-sema.md` | Types, bodies, moves and loans |
-| `docs/design/ks-mir.md` | MIR, prover, what comes behind them |
-| `docs/design/ks-codegen.md` | LLVM IR, modules, driver, systems |
+| `docs/design/pado-compiler.md` | The folders, the tree, how to build and test |
+| `docs/design/pado-sema.md` | Types, bodies, moves and loans |
+| `docs/design/pado-mir.md` | MIR, prover, what comes behind them |
+| `docs/design/pado-codegen.md` | LLVM IR, modules, driver, systems |
 
 **The first compiler**, in Rust, is history: `git show e409c32:crates` is the last commit with it.
 
 ## 6. Toolchain choices
 
 - **LLVM 23.1.x.** rustc 1.99.1 is built on LLVM 23.1.1, so the backend is the same version for both languages.
-- **Windows: `x86_64-pc-windows-gnu` with MSYS2 MINGW64.** No admin rights or MSVC Build Tools are needed. Rust's GNU target links msvcrt, and so does MINGW64, so the C runtime is the same. KS and Rust benchmarks link the same one, which keeps the comparison fair.
+- **Windows: `x86_64-pc-windows-gnu` with MSYS2 MINGW64.** No admin rights or MSVC Build Tools are needed. Rust's GNU target links msvcrt, and so does MINGW64, so the C runtime is the same. Pado and Rust benchmarks link the same one, which keeps the comparison fair.
 - **Linux: LLVM of apt.llvm.org and glibc.**
 - **The network on Linux: `epoll`, not `io_uring`.** The default seccomp profile of Docker blocks `io_uring`, and its fastest mode (`IORING_SETUP_SINGLE_ISSUER`) wants one thread to submit, while here any worker does. Sockets are registered edge-triggered, as in Tokio's `mio`, so an event wakes one of the threads that wait in the same `epoll`.
 
 ## 7. Carried over from marmot
 
-1. Cranelift attached quickly but capped peak speed, so KS-Lang uses LLVM from day one.
+1. Cranelift attached quickly but capped peak speed, so Pado uses LLVM from day one.
 2. Performance is always measured A/B in the same run and reported as x-times the target language, which is now Rust.
 3. Perceus-style reference counting is not on the default path. Value semantics and moves let most code run with no counts at all.
 4. A provable problem is a compile error, and there are no silent slowdowns.
 
-KS-Lang shares no code with marmot.
+Pado shares no code with marmot.
 
 ## 8. References and what we take from each
 
@@ -144,10 +144,10 @@ KS-Lang shares no code with marmot.
 | `foldhash` (`hashbrown` default), `ahash`, Rust `RandomState` | Per-process seeded 128-bit folded-multiply default `Hash` (`__hash_seed()` initialized from `time`/`clock`/ASLR addresses + `__folded_mul_u64`), 8-byte chunked `__hash_bytes`, plus explicit `hash_unseeded_u64` |
 | Rustonomicon (FFI & `unsafe`), Zig `extern`, LLVM LangRef `noalias`, Rust/Swift mutable-`noalias` history | Safe raw-pointer creation (`*T`) with `unsafe`-gated `.read()`/`.write()`/`.offset()` and `extern "C" fn` calls (`E0031`), `@c` C-layout structs (by `*S` across FFI), `@export("sym")`, non-capturing `extern "C" fn(...)` callbacks, `CString` + `.as_ptr()`/`.len()` boundary (`E0032`), and conservative `ty_can_alias`-guarded LLVM `noalias` |
 | Rust `std::thread::scope`, `Send`/`Sync`, `std::sync::Condvar`, `crossbeam-channel`, `parking_lot`, C++/LLVM atomics, Swift `Sendable`, Zig `std.Thread` | Structural `Sendable`/`Sync` checking (`E0033`), `thread_spawn`/`JoinHandle[T]`, second-class `thread_scope`/`ThreadScope`, `Mutex[T]`/`RwLock[T]` with `Drop` guards, sequence-counter futex `Condvar` (Win32 `WaitOnAddress`/`WakeByAddress*`, Linux `SYS_futex`), bounded/unbounded MPMC channels (`channel[T](cap)`, `Sender[T]`, `Receiver[T]`; the bounded one is `crossbeam-channel`'s array queue: slot stamps, laps, a closed bit in `tail`; the unbounded one its list queue: linked blocks, freed by their last reader), inline non-`Copy` `Atomic*` lowered to LLVM atomics with `Ordering`, and `ty_has_interior_mutability` `noalias`/`readonly` suppression (including `Condvar`) |
-| `rayon`, Chase-Lev deque (`crossbeam-deque`), Tzannes et al. Lazy Binary Splitting, Cilk / Intel TBB `task_group`, OpenMP `parallel for` & reductions, Swift `TaskGroup` | Lazily-started Chase-Lev work-stealing scheduler (first in C, since `b6d3409` in KS: `std/core/{tasks,jobs}.ks`) shared by `par for`, `task_group` and tasks that wait, adaptive lazy binary splitting (on-demand splitting when workers are idle, respecting explicit `grain`), `PAUSE`-spin + Dekker-ordered fast wakeup, static disjointness & reduction checker (`E0034`), zero-copy disjoint mutable chunks (`chunks_mut` / `split_at_offsets_mut`), and `noalias`-preserving per-chunk kernel outlining |
-| `vqsort` (Google Highway) | Vectorized quicksort with sorting networks for numbers of 32 and 64 bits (`std/core/sort_vq.ks`), with AVX2 |
-| BLIS | Packed matrix product with a small kernel for the CPU (`matmul_add` in `std/matmul.ks`) |
-| Tokio, Go | A queue for each worker that others steal from, one queue for tasks from outside, few workers that look for work at a time (`std/core/tasks.ks`) |
+| `rayon`, Chase-Lev deque (`crossbeam-deque`), Tzannes et al. Lazy Binary Splitting, Cilk / Intel TBB `task_group`, OpenMP `parallel for` & reductions, Swift `TaskGroup` | Lazily-started Chase-Lev work-stealing scheduler (first in C, since `b6d3409` in Pado: `std/core/{tasks,jobs}.pa`) shared by `par for`, `task_group` and tasks that wait, adaptive lazy binary splitting (on-demand splitting when workers are idle, respecting explicit `grain`), `PAUSE`-spin + Dekker-ordered fast wakeup, static disjointness & reduction checker (`E0034`), zero-copy disjoint mutable chunks (`chunks_mut` / `split_at_offsets_mut`), and `noalias`-preserving per-chunk kernel outlining |
+| `vqsort` (Google Highway) | Vectorized quicksort with sorting networks for numbers of 32 and 64 bits (`std/core/sort_vq.pa`), with AVX2 |
+| BLIS | Packed matrix product with a small kernel for the CPU (`matmul_add` in `std/matmul.pa`) |
+| Tokio, Go | A queue for each worker that others steal from, one queue for tasks from outside, few workers that look for work at a time (`std/core/tasks.pa`) |
 | Orson Peters `pdqsort`, Rust `core::slice::sort_unstable` (`ipnsort`) & `core::slice::sort` (`driftsort`) | Dual `SliceMut`/`List` sort API: zero-heap-allocation iterative `pdqsort` with branchless 64-element BlockQuicksort + Tukey's ninther + heapsort fallback (`sort_unstable`/`sort_unstable_by`), and adaptive natural-run merge sort (`sort`/`sort_by`), with zero inner-loop bounds checks via prelude memory intrinsics |
 | Rust `alloc::rc::Rc` / `alloc::sync::Arc` | 16-byte header (`{ strong, weak }`) + inline `T` at `max(16, align_of(T))` (supporting `@align(N)` over-aligned types); `Rc`/`RcWeak` non-`Sendable`/`Sync` (`E0033`); `Arc`/`ArcWeak` atomic ordering (`Relaxed` inc, `Release` dec, `Acquire` fence before drop, abort on overflow > `isize::MAX`); copy-on-write `make_mut`, unique `get_mut`, shared `with_ref` with `noalias`/`readonly` suppression unless uniqueness is proven |
 | Rust `bumpalo` / `typed-arena`, Zig `ArenaAllocator`, Cyclone / Verona regions | `region r { ... }` lexical bump arena with 64 KB doubling 64-byte-aligned chunks, bulk free at block exit with zero per-object `free` and static rejection of `Drop` types (`E0035`); depth-based lexical region taint & escape checker (`E0035`) catching block return, `return`, outer `var` assignment, and outer `thread_scope`/`task_group` capture; `Region`/`RegionBox` non-`Sendable`/`Sync` (`E0033`) while allowing read-only `Slice[T]` inside nested fork-join |

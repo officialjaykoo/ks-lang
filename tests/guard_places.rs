@@ -2,17 +2,17 @@
 
 use std::process::Command;
 
-fn ksc(tag: &str, cmd: &str, src: &str) -> (bool, String) {
-    let dir = std::env::temp_dir().join(format!("ks_guard_places_{tag}_{}", std::process::id()));
+fn pado(tag: &str, cmd: &str, src: &str) -> (bool, String) {
+    let dir = std::env::temp_dir().join(format!("pado_guard_places_{tag}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let ks_file = dir.join("t.ks");
-    std::fs::write(&ks_file, src).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_ksc"))
+    let pado_file = dir.join("t.pa");
+    std::fs::write(&pado_file, src).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_pado"))
         .args([cmd, "--error-format=json"])
-        .arg(&ks_file)
+        .arg(&pado_file)
         .output()
-        .expect("run ksc");
+        .expect("run pado");
     let _ = std::fs::remove_dir_all(&dir);
     let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     (out.status.success(), text.replace("\r\n", "\n"))
@@ -67,7 +67,7 @@ fn main() {
     }
 }
 "#;
-    assert_eq!(ksc("api", "run", src), (true, "102 1\n10 8 5\n42 1 2 2\n11 22 22\n7\n".to_string()));
+    assert_eq!(pado("api", "run", src), (true, "102 1\n10 8 5\n42 1 2 2\n11 22 22\n7\n".to_string()));
 }
 
 /// `set`, an overwriting assignment, `swap` and the box itself each drop a value once.
@@ -91,7 +91,7 @@ fn main() {
     BlockingIo.new().println(f"{total}".to_string().as_str())
 }
 "#);
-    assert_eq!(ksc("drops", "run", &src), (true, "1111111\n".to_string()));
+    assert_eq!(pado("drops", "run", &src), (true, "1111111\n".to_string()));
 }
 
 #[test]
@@ -107,7 +107,7 @@ fn misuse_is_rejected() {
         ("removed_guard_method", "place: read `g.value()`", "var g = rw.write()\n    g.with_mut(fn(inout p) { p.x = 2 })"),
         ("removed_read_guard_method", "place `g.value()`", "let g = rw.read()\n    let n = g.read_with(fn(p: P) -> i64 { p.x })"),
     ] {
-        let (ok, out) = ksc(tag, "check", &format!("{head}    {body}\n}}\n"));
+        let (ok, out) = pado(tag, "check", &format!("{head}    {body}\n}}\n"));
         assert!(!ok && out.contains(code), "`{tag}` wants {code}:\n{out}");
     }
 }
@@ -174,7 +174,7 @@ fn main() {
 }
 "#);
     let want = "5700\n5700\n5700\nclosed\ntrue\n1218000\n";
-    assert_eq!(ksc("channels", "run", &src), (true, want.to_string()));
+    assert_eq!(pado("channels", "run", &src), (true, want.to_string()));
 }
 
 /// Threads that sleep on a full or empty channel wake up for a value, a free slot and a close.
@@ -270,7 +270,7 @@ fn main() {
 }
 "#);
     for _ in 0..5 {
-        assert_eq!(ksc("wake", "run", &src), (true, "39998\n33 460305\n".to_string()));
+        assert_eq!(pado("wake", "run", &src), (true, "39998\n33 460305\n".to_string()));
     }
 }
 
@@ -358,6 +358,6 @@ fn main() {
 }
 "#);
     for _ in 0..5 {
-        assert_eq!(ksc("blocks", "run", &src), (true, "399980000\nok\n".to_string()));
+        assert_eq!(pado("blocks", "run", &src), (true, "399980000\nok\n".to_string()));
     }
 }

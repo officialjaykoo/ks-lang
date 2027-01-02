@@ -8,7 +8,7 @@
 - A closure passed to another function cannot store a view of its parameters in a variable from outside. Store a copy (`s.to_string()`), or use a `for` loop.
 - To store or return a closure, put it in a `Box[fn(A) -> R]` and `move` what it captures.
 
-```ks
+```pado
 fn apply(f: fn(i64) -> i64, x: i64) -> i64 {
     f(x)
 }

@@ -3,23 +3,23 @@
 **The suite** is in `tests/`. Run only what your change touches.
 
 ```bash
-python bench/code/run.py build                                 # the KS compiler, built by the one from before
+python bench/code/run.py build                                 # the Pado compiler, built by the one from before
 python bench/code/run.py suite tcp projects                    # these files; without a name all of them
 ONLY=reads_a_line python bench/code/run.py suite tcp           # only tests with this in their names
 ```
 
-`rustc` builds the tests. `tests/support/check.rs` gives them the first error that `ksc check` finds.
+`rustc` builds the tests. `tests/support/check.rs` gives them the first error that `pado check` finds.
 
-To try a change of std without a build, set `KSC_STD` to its folder: `ksc` then takes that one, not the one inside of it.
+To try a change of std without a build, set `PADO_STD` to its folder: `pado` then takes that one, not the one inside of it.
 
 **Other checks**
 
 | Command | What it checks |
 | --- | --- |
-| `python bench/code/run.py itself` | The KS compiler builds itself to the same bytes |
-| `python bench/code/run.py programs` | Small programs (`bench/mir/programs`) do the same, built by the KS compiler and by the one from before |
-| `python bench/mir/run.py prove`, then `edits`, `threads`, `alter` | MIR and proofs of the KS compiler: what has to be proven, the same after an edit and with threads, and damaged proofs are found |
-| `ksc test compiler/NAME_test.ks` | Tests of parts of the KS compiler, in KS. `programs_test.ks` has programs that only it gets right |
+| `python bench/code/run.py itself` | The Pado compiler builds itself to the same bytes |
+| `python bench/code/run.py programs` | Small programs (`bench/mir/programs`) do the same, built by the Pado compiler and by the one from before |
+| `python bench/mir/run.py prove`, then `edits`, `threads`, `alter` | MIR and proofs of the Pado compiler: what has to be proven, the same after an edit and with threads, and damaged proofs are found |
+| `pado test compiler/NAME_test.pa` | Tests of parts of the Pado compiler, in Pado. `programs_test.pa` has programs that only it gets right |
 | `python scripts/check_proofs.py loans KSC N`, `values KSC N` | Generated programs about views and about what values own: right output, and no use of freed memory |
 
 ## What each file covers
@@ -37,15 +37,15 @@ To try a change of std without a build, set `KSC_STD` to its folder: `ksc` then 
 - `condvar_and_channels.rs` — `Condvar` (`notify_one`/`notify_all`/`wait`) and bounded/unbounded MPMC channels (`channel[T](cap)`, `Sender[T]`, `Receiver[T]`, `send`/`recv`/`try_recv`/`close`, owned `String` transfer across threads).
 - `debug_info.rs` — `-g` / `-g1` DWARF/CodeView debug info metadata, line tables, and local variable declarations (including `Simd`/`Mask` vector types).
 - `diag_json.rs` — `--error-format=json` machine-readable diagnostics and structured fix suggestions.
-- `doc_examples.rs` — Extracts and compiles/runs every `ks` code block across all files in `docs/guide/` and `docs/guide/std/`.
-- `guide_reference.rs` — `docs/guide/std/` against the sources of std, `ksc doc` (every public name is found, lookups, suggestions, the start page, the topics that errors name), and the links of the guide.
-- `enums_methods_moves.rs` — `enum`/`match` exhaustiveness (including qualified variants and tuples), `impl`/methods (`self`/`inout self`/`move self`), move checking, and `ksc test`.
-- `error_pages.rs` — Verifies all pages of `docs/errors` and `docs/errors/README.md` match `ksc explain --list` and that every page's `bad`/`good` examples fail/pass with the exact code.
+- `doc_examples.rs` — Extracts and compiles/runs every `pado` code block across all files in `docs/guide/` and `docs/guide/std/`.
+- `guide_reference.rs` — `docs/guide/std/` against the sources of std, `pado doc` (every public name is found, lookups, suggestions, the start page, the topics that errors name), and the links of the guide.
+- `enums_methods_moves.rs` — `enum`/`match` exhaustiveness (including qualified variants and tuples), `impl`/methods (`self`/`inout self`/`move self`), move checking, and `pado test`.
+- `error_pages.rs` — Verifies all pages of `docs/errors` and `docs/errors/README.md` match `pado explain --list` and that every page's `bad`/`good` examples fail/pass with the exact code.
 - `fmt_and_derive.rs` — `Show`/`Debug` traits, compile-time `f"..."` format strings (`E0027`), `@derive(...)` (`E0028`), `io.args()`, and the traits of tuples and arrays.
 - `generics_option_result.rs` — Monomorphized generics (`type`, `enum`, `fn`, `impl`), `Option[T]`/`Result[T, E]`, postfix `?`, and tuples.
 - `heap_and_alias.rs` — `Drop`/drop flags/`defer`/`errdefer`, `Box`/`List`/`Bytes`/`String`/`Map`/`Set`/`Slice`, short-circuit `&&`/`||`, zero-copy nested `List` indexing, pointer provenance, and scoped `!alias.scope`/`!noalias` IR.
 - `hidden_copy_audit.rs` — 26-pattern IR audit for zero-copy `iter()`/`with_mut`/`match`/`swap` and exact-once copies, plus loan and `PlacePath` exclusivity safety tests.
-- `light_equivalence.rs` — `@reference(plain_fn[, tol = x])` and `@reference_case(...)` deterministic equivalence testing in `ksc test`.
+- `light_equivalence.rs` — `@reference(plain_fn[, tol = x])` and `@reference_case(...)` deterministic equivalence testing in `pado test`.
 - `matmul.rs` — `matmul_add` against the plain loop, around the block sizes and with strides.
 - `mir_stage1.rs` — MIR: `--emit-mir`, scalars, loops, `inout`, short-circuit `&&`/`||`, `@fast_math`, `cold_path()`.
 - `mir_stage2.rs` — MIR: aggregates, `match`, `?`, `try_to_*`, slicing, `BindBorrow`, `sret` vs 16 B register returns.
@@ -54,11 +54,11 @@ To try a change of std without a build, set `KSC_STD` to its folder: `ksc` then 
 - `mir_stage5.rs` — MIR: `Simd`/`Mask`, `@soa`, `vector for`, `par for`, `@multiversion`, bounds-check elimination, and 0 `Unlowered` functions across the entire module.
 - `mir_ir_shape.rs` — optimized-IR shape of MIR lowering: block-level `@fast_math` flags on `vector for`/`sqrt`/SIMD reductions, `defer`/`errdefer` keeping the float mode of their own scope, no switch for small constant matches, and `&&`/`||` still skipping a trapping right side.
 - `modules.rs` — Multi-file `use` loading, `pub` visibility, and missing/private module/item diagnostics (`E0020`/`E0021`).
-- `multiversion.rs` — `@multiversion(avx2, avx512)` CPUID+XGETBV runtime dispatch, `--target-cpu`, `KS_MV_DEBUG`, outlined helper feature propagation, vector/sret/inout ABI forwarding, and recursion.
+- `multiversion.rs` — `@multiversion(avx2, avx512)` CPUID+XGETBV runtime dispatch, `--target-cpu`, `PADO_MV_DEBUG`, outlined helper feature propagation, vector/sret/inout ABI forwarding, and recursion.
 - `par_and_sort.rs` — `par for` (ranges, slices, reductions, `chunks_mut`, `split_at_offsets_mut`), `task_group`, `E0034` race rejections (each with an accepted twin: reads of the written list, strides, changes outside an iteration's own elements), accepted loops compared with a serial run, the stride overflow check, and `sort`/`sort_unstable` correctness and randomized hardening.
 - `partial_moves.rs` — Partial field moves out of owned structs, borrowed non-`Copy` `let`/`inout` parameter checks, and prelude diagnostic spans.
 - `pgo.rs` — `--pgo=train` and `--pgo=use`: same results, the profile in the key of a part, old, missing and broken profiles.
-- `primitives_io_diag.rs` — All integer/float/`char` primitives and `to_T`/`try_to_T`/`wrapping_to_T`/`truncated_to_T` casts, `Index`, `Io`/`BlockingIo`, error codes, and `ksc explain`.
+- `primitives_io_diag.rs` — All integer/float/`char` primitives and `to_T`/`try_to_T`/`wrapping_to_T`/`truncated_to_T` casts, `Index`, `Io`/`BlockingIo`, error codes, and `pado explain`.
 - `proven_set.rs` — the accesses that the prover always proves, also next to unrelated code. Only add cases.
 - `rc_and_arc.rs` — `Rc`/`RcWeak` and `Arc`/`ArcWeak` refcounting, copy-on-write `make_mut`, `@align(N)`, `E0033` `Sendable`/`Sync` checks, and `noalias` suppression.
 - `region_and_pool.rs` — `region r` bump arena, `RegionBox`/`RegionId`, `E0035` escape/`Drop` rejections, recursive type-walk cycle guards, `Pool[T]` generational slab, and opt-in alloc counters.
@@ -95,35 +95,35 @@ To try a change of std without a build, set `KSC_STD` to its folder: `ksc` then 
 - `review_runtime_abi.rs` — Pre-MIR review regressions for `Enum`/over-aligned closure `ty_align` ABI parity and `par for reduce` from several threads at once.
 - `review_simd_mv_soa.rs` — Pre-MIR review regressions for `Simd.load`/`store`, x86-64 SSSE3 `table_lookup_16`, `@soa` whole-element reads/`inout` rejection, and `sort_by_key` non-`Copy` key safety.
 - `review_threads_par.rs` — Pre-MIR review regressions for `thread_scope`, `task_group`, `Mutex`/`RwLock` guards, and `par for` capture alignment.
-- `casing.rs` — The casing of names (E0065), only of the KS compiler: every kind of name, names that the program does not choose, and where `ksc fix` renames, also in other modules. The names of std are checked by `ksc test compiler/casing_test.ks`.
-- `right_programs.rs` — Right programs that only the KS compiler takes, each with the nearest wrong ones: a field moved before a `break`, a loop in a `defer`, a method of `Q` for `T: SimdElem + Q`, the length of a `String`, and what `compiler/reshape.ks` found. With the Rust one these tests do nothing.
-- `rust_habits_and_fix.rs` — Coming-from-Rust diagnostics (`E0039`), `String.len()` hint + fix, `ksc fix` auto-rewrites, and `ksc check`.
+- `casing.rs` — The casing of names (E0065), only of the Pado compiler: every kind of name, names that the program does not choose, and where `pado fix` renames, also in other modules. The names of std are checked by `pado test compiler/casing_test.pa`.
+- `right_programs.rs` — Right programs that only the Pado compiler takes, each with the nearest wrong ones: a field moved before a `break`, a loop in a `defer`, a method of `Q` for `T: SimdElem + Q`, the length of a `String`, and what `compiler/reshape.pa` found. With the Rust one these tests do nothing.
+- `rust_habits_and_fix.rs` — Coming-from-Rust diagnostics (`E0039`), `String.len()` hint + fix, `pado fix` auto-rewrites, and `pado check`.
 - `simd_sort.rs` — SIMD built-ins that only std may use, and the vectorized sorts of numbers against `ipnsort`, with and without AVX2.
 - `simd_type.rs` — `Simd[T, N]` and `Mask[T, N]` ops, `table_lookup_16`, masked shifts, wrapping int ops, memory/container/closure/generic alignment, `extern`/`@export` rejection, and IR shape.
 - `simd_utf8.rs` — 32-byte `Simd[u8, 32]` ASCII fast path + 16-byte Keiser-Lemire `table_lookup_16` UTF-8 validation across chunk alignments and 9 invalid UTF-8 classes.
 - `slicing_and_extend.rs` — Sub-slicing (`list[a..b]`, `slice[a..b]`, `slice_mut[a..b]`, empty/nested/OOB traps), returned views and `split_at_mut`, zero-bounds-check `for x in slice` IR, and `List.extend_from_slice` (`memcpy` for `Copy`, deep copy for `Drop`).
-- `smoke.rs` — Toolchain smoke test (`ksc smoke` builds, links, and runs a native executable via LLVM 23) plus syntax polish checks (leading `.` chains, `move` params, `@fast_math`, `Str.try_from_utf8`, and old-form diagnostics).
+- `smoke.rs` — Toolchain smoke test (`pado smoke` builds, links, and runs a native executable via LLVM 23) plus syntax polish checks (leading `.` chains, `move` params, `@fast_math`, `Str.try_from_utf8`, and old-form diagnostics).
 - `soa.rs` — `@soa` `List[T]` struct-of-arrays layout, per-field `!alias.scope`/`!noalias` IR, gather/scatter and virtual iterator projections, and `E0037` rejections.
-- `split_build.rs` — large programs in parts (`KSC_SPLIT`), and kept objects of parts that did not change (`KSC_CACHE`).
+- `split_build.rs` — large programs in parts (`PADO_SPLIT`), and kept objects of parts that did not change (`PADO_CACHE`).
 - `stage4_http.rs` — the HTTP/1.1 request parser of `examples/http`: split at every byte, malformed requests, no allocation, and over a socket.
 - `stage4_http_server.rs` — `examples/http` and `bench/http/rust_safe` answer with the same bytes, with threads and with tasks, and allocate nothing per request.
 - `stage4_imgproc.rs` — Stage 4.2 PPM (`P6`) image processing CLI (`examples/imgproc`), float literal suffixes (`f32`/`f64`), `BlockingIo.read_file_bytes`/`write_file_bytes`, `@soa` `Pixel`, `@fast_math` color filters, and 2D `vector for` `blur`/`sobel` SIMD IR.
 - `stage4_json.rs` — Stage 4.1 RFC 8259 flat-arena Tape JSON parser (`examples/json`), zero-copy string slices, UTF-16 surrogate unescaping, nesting depth limits, and direct state-machine jump IR.
 - `state_machine_jumps.rs` — MIR `state_machine` pass threading constant-state `loop { match state { ... } }` transitions directly to target arm blocks (zero central-switch back-edges).
-- `derive_data.rs` — `@derive(Encode, Decode)`, `@name` and `std.data`: a small format (`tests/data/words.ks`) for all types of std and all forms of an `enum`, where an error is, no leak after one, and wrong derives and names (`E0028`).
-- `std_bodies.rs` — every body of std is right, for each system, whether a program uses it or not: `compiler/std_bodies_test.ks`.
+- `derive_data.rs` — `@derive(Encode, Decode)`, `@name` and `std.data`: a small format (`tests/data/words.pa`) for all types of std and all forms of an `enum`, where an error is, no leak after one, and wrong derives and names (`E0028`).
+- `std_bodies.rs` — every body of std is right, for each system, whether a program uses it or not: `compiler/std_bodies_test.pa`.
 - `std_library.rs` — What std has for programs without a package, each part at its limits: math and `try_add` for numbers, `min` and `max` as proofs, `Option`, `Result`, `List`, `Map`, iterators, the sorted collections against a sorted list, dates, random numbers, files, folders, other programs (on each system with its own), UDP and host names.
-- `std_modules.rs` — `use std.x`: which names a file has, missing and wrong lines, `ksc fix`, private names of std.
-- `tasks_that_wait.rs` — `EventedIo` and tasks that wait: frames, timers, results, channels, sockets, canceling (SPEC §9.3; `cancel_*` also with `BlockingIo`), and the errors E0043 and E0058 to E0060. The programs are in `tests/waiting`, and run with random schedules and several numbers of threads. `busy_tasks.ks`: tasks that compute for long do not keep others from the network.
-- `add.rs` — `ksc add`, `ks.lock` and the cache, with git repositories in a temporary folder: versions, moved tags, changed files, ends of lines, hooks. Needs `git`, no network. Only the KS compiler has them.
-- `packages.rs` — Several packages in one program: `use`, `internal`, which methods a call sees, the orphan rule, functions of C, circles, `ksc fix`. Only the KS compiler has them, as with `projects.rs`.
-- `projects.rs` — `ks.toml`, `ksc new`, commands without a file, and std from the folder `KSC_STD`. Only the KS compiler has them: with the Rust one these tests do nothing. The reader of `ks.toml`: `compiler/projects_test.ks`.
+- `std_modules.rs` — `use std.x`: which names a file has, missing and wrong lines, `pado fix`, private names of std.
+- `tasks_that_wait.rs` — `EventedIo` and tasks that wait: frames, timers, results, channels, sockets, canceling (SPEC §9.3; `cancel_*` also with `BlockingIo`), and the errors E0043 and E0058 to E0060. The programs are in `tests/waiting`, and run with random schedules and several numbers of threads. `busy_tasks.pa`: tasks that compute for long do not keep others from the network.
+- `add.rs` — `pado add`, `pado.lock` and the cache, with git repositories in a temporary folder: versions, moved tags, changed files, ends of lines, hooks. Needs `git`, no network. Only the Pado compiler has them.
+- `packages.rs` — Several packages in one program: `use`, `internal`, which methods a call sees, the orphan rule, functions of C, circles, `pado fix`. Only the Pado compiler has them, as with `projects.rs`.
+- `projects.rs` — `pado.toml`, `pado new`, commands without a file, and std from the folder `PADO_STD`. Only the Pado compiler has them: with the Rust one these tests do nothing. The reader of `pado.toml`: `compiler/projects_test.pa`.
 - `tcp.rs` — `SocketAddr`, and TCP through `Io` on the loopback address: echo, errors, drops, timeouts, shutdown.
 - `text.rs` — numbers to and from text, and comparing, searching and replacing text, against Rust.
 - `threads_and_sync.rs` — `thread_spawn`, `thread_scope`, `Sendable`/`Sync` (`E0033`), `Mutex`/`RwLock` (changed in place with `value_mut`), and `Atomic*` operations.
-- `time_report.rs` — `ksc build --time-report` phase timings and slowest/largest function listing.
+- `time_report.rs` — `pado build --time-report` phase timings and slowest/largest function listing.
 - `traits.rs` — `trait` declarations, default methods, associated types, generic bounds, operator traits (`Add`..`Ord`), coherence (`E0017`), and orphan rule (`E0018`).
 - `unsafe_ffi.rs` — `unsafe` blocks/fns (`E0031`), raw `*T`, `extern "C" fn`, `@c`, `@export`, C callbacks (`E0032`), conflicting `extern` declarations (`E0038`), `CString`, and `noalias` suppression at FFI boundaries.
 - `value_semantics_nbody.rs` — Immutable `let`, call-site `&` `inout` mark, exclusivity checks, basic struct/loop execution, and `nbody` reference parity.
 - `vector_for.rs` — `vector for` SPMD `<W x T>` IR (default and explicit widths), lane-masked `if`/`while` trap safety, unaligned/odd slices, and `E0036` rejections.
-- `why_slow.rs` — `--why-slow` and `--why-slow-json` LLVM optimization remarks mapped to KS source lines and remaining bounds-check/copy reporting.
+- `why_slow.rs` — `--why-slow` and `--why-slow-json` LLVM optimization remarks mapped to Pado source lines and remaining bounds-check/copy reporting.

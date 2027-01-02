@@ -4,7 +4,7 @@
 
 Keys are `Hash + Eq`: numbers, strings, tuples and arrays of these, and types with `@derive(Eq, Hash)`. Floats are not. There is no `map[key]`. The fastest key for each case: [counting](counting.md). Methods: [`Map`](std/maps.md), [`Set`](std/maps.md). With an order: [`SortedMap`](std/maps.md), [`SortedSet`](std/maps.md); the smallest first: [`PriorityQueue`](std/maps.md).
 
-```ks
+```pado
 @test
 fn test_maps_and_sets() {
     var counts = Map[String, i64].new()

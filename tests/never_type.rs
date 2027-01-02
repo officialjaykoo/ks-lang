@@ -2,18 +2,18 @@
 
 use std::process::Command;
 
-/// Runs `ksc <cmd>` and returns its success, stdout and stderr.
-fn ksc(tag: &str, cmd: &str, src: &str) -> (bool, String) {
-    let dir = std::env::temp_dir().join(format!("ks_never_{tag}_{}", std::process::id()));
+/// Runs `pado <cmd>` and returns its success, stdout and stderr.
+fn pado(tag: &str, cmd: &str, src: &str) -> (bool, String) {
+    let dir = std::env::temp_dir().join(format!("pado_never_{tag}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let ks_file = dir.join("t.ks");
-    std::fs::write(&ks_file, src).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_ksc"))
+    let pado_file = dir.join("t.pa");
+    std::fs::write(&pado_file, src).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_pado"))
         .args([cmd, "--error-format=json"])
-        .arg(&ks_file)
+        .arg(&pado_file)
         .output()
-        .expect("run ksc");
+        .expect("run pado");
     let _ = std::fs::remove_dir_all(&dir);
     let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     (out.status.success(), text.replace("\r\n", "\n"))
@@ -53,7 +53,7 @@ fn main() {
     g.quit()
 }
 "#;
-    let (ok, out) = ksc("fits", "run", src);
+    let (ok, out) = pado("fits", "run", src);
     assert!(!ok && out.starts_with("3 a -1 6 5 2\nfail 4\n"), "{out}");
 }
 
@@ -70,7 +70,7 @@ fn never_is_checked() {
         ("extern", "`Never` is not the type of a value", "extern \"C\" fn exit(c: i32) -> Never"),
         ("value", "is no function value", "fn g() -> Never { loop { } }\nfn f() { let h = g }"),
     ] {
-        let (ok, out) = ksc(tag, "check", &format!("{src}\nfn main() {{ }}\n"));
+        let (ok, out) = pado(tag, "check", &format!("{src}\nfn main() {{ }}\n"));
         assert!(!ok && out.contains(text), "`{tag}` wants {text}:\n{out}");
     }
 }

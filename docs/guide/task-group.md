@@ -4,7 +4,7 @@
 
 `g.start(...)` puts a task on the threads of `par for`; the block waits for all of them. Groups can be nested. What a task may capture is as in a `thread_scope` ([threads](threads.md)), and what it captured cannot be changed, moved or dropped before the block ends (E0033). Do not hold a lock around a group whose tasks take it.
 
-```ks
+```pado
 use std.sync.AtomicI64
 use std.sync.Ordering
 fn main() {
@@ -27,7 +27,7 @@ fn main() {
 
 If the closure returns a value, `g.start` returns a `Task[T]`. `t.wait(io)` waits and takes the result; without it the result is dropped. A result may not borrow, and a `Task` stays in the function that started it.
 
-```ks
+```pado
 fn count(io: Io, words: List[String]) -> usize {
     let half = words.len() / 2
     task_group g {
@@ -50,7 +50,7 @@ fn main() {
 
 With `EventedIo`, a task that waits for the network, for `io.sleep`, for another task or for the end of a group gives its thread to other tasks, so thousands of them can wait at once. The code is the same as for `BlockingIo`: whatever takes `io: Io` may wait. To share `io` with tasks, ask for `Sync` too.
 
-```ks
+```pado
 
 use std.io.EventedIo
 use std.time.Duration
@@ -76,7 +76,7 @@ The other waits have a method that takes the `io`: `recv_on(io)` and `send_on(io
 
 `t.cancel()` asks a task to stop, `g.cancel_all()` all tasks of a group. Then their waits with an `Io` return the error `Canceled`, also every later one, and `?` carries it out. The group still waits until they have ended. If an error leaves the block of a group (`?` or `return Err(..)`), that cancels its other tasks.
 
-```ks
+```pado
 use std.time.Duration
 
 // Works until it is canceled.

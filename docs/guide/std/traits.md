@@ -49,7 +49,7 @@ built in: pointer functions
     ptr_of(inout x: T) -> *T  // the address of a variable
 ```
 
-```ks
+```pado
 @test
 fn test_pointers() {
     var n = 6

@@ -135,7 +135,7 @@ enum IoError: NotFound, PermissionDenied, Failed, AddrInUse, ConnectionRefused, 
 
 `File`, `FileStat`, `DirEntry`, `Path`, `Command`, `Output` are in `std.io`, dates and durations in `std.time`, sockets in `std.net`. What a thread does with files, programs and `resolve_host` blocks it, also with an `EventedIo`.
 
-```ks
+```pado
 use std.io.Command
 use std.time.DateTime
 

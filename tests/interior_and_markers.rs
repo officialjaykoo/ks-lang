@@ -47,12 +47,12 @@ fn share[T: Sync](x: T) {}
 
 #[test]
 fn user_written_lock_and_cell_work() {
-    let dir = std::env::temp_dir().join(format!("ks_interior_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pado_interior_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let src = dir.join("lock.ks");
+    let src = dir.join("lock.pa");
     let exe = dir.join("lock.exe");
     std::fs::write(&src, LOCK).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_ksc"))
+    let out = Command::new(env!("CARGO_BIN_EXE_pado"))
         .args(["build".as_ref(), src.as_os_str(), "-o".as_ref(), exe.as_os_str()])
         .output()
         .unwrap();
@@ -277,10 +277,10 @@ fn main() {{
 }}
 "#
         );
-        let dir = std::env::temp_dir().join(format!("ks_interior_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("pado_interior_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("t.ks"), &src).unwrap();
-        let out = std::process::Command::new(env!("CARGO_BIN_EXE_ksc")).current_dir(&dir).args(["build", "t.ks", "--emit-llvm"]).output().unwrap();
+        std::fs::write(dir.join("t.pa"), &src).unwrap();
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_pado")).current_dir(&dir).args(["build", "t.pa", "--emit-llvm"]).output().unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         let ir = std::fs::read_to_string(dir.join("t.ll")).unwrap();
         let _ = std::fs::remove_dir_all(&dir);

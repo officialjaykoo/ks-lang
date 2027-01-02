@@ -4,7 +4,7 @@ A loop that is vectorized or does not compile.
 
 `vector for(width: 8) i in 0..n { ... }` runs 8 steps at once. The width is 2, 4, 8 or 16; without one it is 4. A width that fills a register is best: 4 for 64-bit and 8 for 32-bit numbers with AVX2. The steps left over at the end run one by one, so `n` can be any number.
 
-```ks
+```pado
 fn clamp_all(xs: Slice[f32], inout out: List[f32], top: f32) {
     let n = xs.len()
     assert(out.len() == n)

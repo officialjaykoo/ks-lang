@@ -4,12 +4,12 @@ use std::process::Command;
 mod support;
 
 #[test]
-fn ksc_test_generics_option_result_try_and_tuples() {
-    let tmp = std::env::temp_dir().join("ks_stage1_generics_test");
+fn pado_test_generics_option_result_try_and_tuples() {
+    let tmp = std::env::temp_dir().join("pado_stage1_generics_test");
     std::fs::create_dir_all(&tmp).unwrap();
-    let ks_file = tmp.join("generics.ks");
+    let pado_file = tmp.join("generics.pa");
     std::fs::write(
-        &ks_file,
+        &pado_file,
         r#"
 type Boxed[T] { val: T }
 
@@ -171,13 +171,13 @@ fn test_tuples() {
     )
     .unwrap();
 
-    let out = Command::new(env!("CARGO_BIN_EXE_ksc"))
-        .args(["test", ks_file.to_str().unwrap()])
+    let out = Command::new(env!("CARGO_BIN_EXE_pado"))
+        .args(["test", pado_file.to_str().unwrap()])
         .output()
-        .expect("run ksc test");
+        .expect("run pado test");
     assert!(
         out.status.success(),
-        "ksc test failed:\nstdout: {}\nstderr: {}",
+        "pado test failed:\nstdout: {}\nstderr: {}",
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
