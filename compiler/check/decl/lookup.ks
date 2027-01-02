@@ -161,3 +161,121 @@ pub fn subst(h: Heads, method: Method, ty: u32) -> Subst {
         imp: NO_ROW, method: if method.own == NONE { NO_ROW } else { method.row }, other: NONE, own: method.own,
     )
 }
+
+// All callable methods (inherent + trait + derived + type-param bounds) on value type `ty` visible from `module`.
+// Used by LSP completion; not called during normal compilation.
+pub fn all_methods_for(h: Heads, s: Sources, module: ModuleId, ty: u32) -> List[RowId] {
+    var out = List[RowId].new()
+    var seen_names = Set[u32].new()
+    let item = h.pool.item(ty)
+    let head = impls.head_of(item, if item.kind == Kind.Tuple { h.pool.list(item).len() } else { 0 })
+    let is_param = item.kind == Kind.Param || item.kind == Kind.Member
+    if head == NONE && !is_param { return out }
+
+    let n_rows = h.decls.rows.len()
+    // 1. Inherent methods from `impl Type` blocks (matched strictly by `head`, never by type name string).
+    if head != NONE {
+        for i in 0..n_rows {
+            let rid = RowId(n: i.wrapping_to_u32())
+            let row = h.decls.rows[checked rid]
+            if row.kind != NodeKind.Fn || row.name == NONE || row.owner == NO_ROW { continue }
+            if h.decls.rows[checked row.owner].kind != NodeKind.Impl { continue }
+            if own(h, module, head, row.name) != rid { continue }
+            let of = h.decls.module(row)
+            if of != module && (row.flags & decls.PUB) == 0 { continue }
+            if seen_names.insert(row.name) {
+                out.push(rid)
+            }
+        }
+    }
+
+    // 2. Trait methods (explicit trait impls, `@derive` traits, tuple/unit std traits, and type-param bounds).
+    for i in 0..n_rows {
+        let tr = RowId(n: i.wrapping_to_u32())
+        let trow = h.decls.rows[checked tr]
+        if trow.kind != NodeKind.Trait { continue }
+        let tmod = h.decls.module(trow)
+        var dist = h.decls.distance(module, tmod)
+        if is_param && module != STD && dist == decls.FAR { dist = decls.NEEDED }
+        if dist == decls.FAR { continue }
+        if dist == decls.OF_STD && (trow.flags & decls.PUB) == 0 { continue }
+        let has_trait = if is_param {
+            h.any_bound(s, ty, fn(bound: RowId) -> bool => bound == tr)
+        } else {
+            h.impls.of_trait(tr, head) != NO_ROW || (item.kind == Kind.Tuple && impls.is_of_tuples(h.std_trait(tr), head)) || impls.is_of_unit(h.std_trait(tr), ty)
+        }
+        if !has_trait { continue }
+
+        let at = h.spot(s, tr)
+        let mcnt = at.part.members.to_usize()
+        for mi in 0..mcnt {
+            let m_idx = i + 1 + mi
+            if m_idx >= n_rows { break }
+            let mrid = RowId(n: m_idx.wrapping_to_u32())
+            let mrow = h.decls.rows[checked mrid]
+            if mrow.kind != NodeKind.Fn || mrow.name == NONE { continue }
+            if !seen_names.insert(mrow.name) { continue }
+            if is_param {
+                out.push(mrid)
+            } else {
+                match of_trait(h, s, tr, ty, mrow.name) {
+                    Some(m) => out.push(m.row),
+                    None => out.push(mrid),
+                }
+            }
+        }
+    }
+    out
+}
+
+// All callable associated functions on type row `trow` visible from `module` (inherent + implemented traits).
+pub fn all_assoc_fns_for(h: Heads, s: Sources, module: ModuleId, trow: RowId) -> List[RowId] {
+    var out = List[RowId].new()
+    var seen_names = Set[u32].new()
+    let head = trow.n
+    let n_rows = h.decls.rows.len()
+
+    for i in 0..n_rows {
+        let rid = RowId(n: i.wrapping_to_u32())
+        let row = h.decls.rows[checked rid]
+        if row.kind != NodeKind.Fn || row.name == NONE || row.owner == NO_ROW { continue }
+        if h.decls.rows[checked row.owner].kind != NodeKind.Impl { continue }
+        if own(h, module, head, row.name) != rid { continue }
+        let of = h.decls.module(row)
+        if of != module && (row.flags & decls.PUB) == 0 { continue }
+        if seen_names.insert(row.name) {
+            out.push(rid)
+        }
+    }
+
+    for i in 0..n_rows {
+        let tr = RowId(n: i.wrapping_to_u32())
+        let tr_row = h.decls.rows[checked tr]
+        if tr_row.kind != NodeKind.Trait { continue }
+        let tmod = h.decls.module(tr_row)
+        let dist = h.decls.distance(module, tmod)
+        if dist == decls.FAR { continue }
+        if dist == decls.OF_STD && (tr_row.flags & decls.PUB) == 0 { continue }
+        let imp = h.impls.of_trait(tr, head)
+        if imp == NO_ROW { continue }
+
+        let at = h.spot(s, tr)
+        let mcnt = at.part.members.to_usize()
+        for mi in 0..mcnt {
+            let m_idx = i + 1 + mi
+            if m_idx >= n_rows { break }
+            let mrid = RowId(n: m_idx.wrapping_to_u32())
+            let mrow = h.decls.rows[checked mrid]
+            if mrow.kind != NodeKind.Fn || mrow.name == NONE { continue }
+            if !seen_names.insert(mrow.name) { continue }
+            let resolved = if heads.is_type(h.decls.rows[checked imp].kind) {
+                mrid
+            } else {
+                let own_m = h.method_of(imp, mrow.name)
+                if own_m != NO_ROW { own_m } else { mrid }
+            }
+            out.push(resolved)
+        }
+    }
+    out
+}
