@@ -20,10 +20,10 @@ static volatile int pado_trace_stopping = 0;
 static int pado_skip_func(const char *fn) {
     if (!fn || !fn[0] || strcmp(fn, \"??\") == 0) return 1;
     if (strncmp(fn, \"__pado_\", 7) == 0) return 1;
-    if (strncmp(fn, \"pado_trace_\", 9) == 0) return 1;
-    if (strncmp(fn, \"pado_veh_\", 7) == 0) return 1;
-    if (strncmp(fn, \"pado_sig_\", 7) == 0) return 1;
-    if (strncmp(fn, \"pado_emit_\", 8) == 0) return 1;
+    if (strncmp(fn, \"pado_trace_\", 11) == 0) return 1;
+    if (strncmp(fn, \"pado_veh_\", 9) == 0) return 1;
+    if (strncmp(fn, \"pado_sig_\", 9) == 0) return 1;
+    if (strncmp(fn, \"pado_emit_\", 10) == 0) return 1;
     if (strcmp(fn, \"__tmainCRTStartup\") == 0 || strcmp(fn, \"mainCRTStartup\") == 0) return 1;
     if (strcmp(fn, \"_start\") == 0 || strcmp(fn, \"__libc_start_main\") == 0) return 1;
     return 0;

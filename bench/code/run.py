@@ -201,8 +201,8 @@ def make_passes(more=()):
     library = os.path.join(BUILD, "libpado_passes.a")
     if os.path.exists(library) and os.path.getmtime(library) > max(map(os.path.getmtime, sources)):
         return
-    clang = ["-DKS_CLANG"] if has_clang() and "-DKS_CLANG" not in more else []
-    flags = ["-O2", "-std=c++17", *(["-DKS_DEEP_STACK"] if WINDOWS else ["-fPIC"]), *clang, *more, *ask("--cppflags")] + (["-fno-rtti"] if ask("--has-rtti") == ["NO"] else [])
+    clang = ["-DPADO_CLANG"] if has_clang() and "-DPADO_CLANG" not in more else []
+    flags = ["-O2", "-std=c++17", *(["-DPADO_DEEP_STACK"] if WINDOWS else ["-fPIC"]), *clang, *more, *ask("--cppflags")] + (["-fno-rtti"] if ask("--has-rtti") == ["NO"] else [])
     objects = [os.path.join(BUILD, os.path.basename(s) + ".o") for s in sources]
     for source, made in zip(sources, objects):
         subprocess.run([CXX, "-c", source, "-o", made, *flags], check=True)

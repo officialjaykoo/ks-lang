@@ -19,7 +19,7 @@ extern "C" fn getenv(name: *u8) -> Option[*u8]
 fn main() {
     let cs = CString.from_str("hello from pado")
     let len = unsafe { strlen(cs.as_ptr()) }
-    assert(len == 13usize)
+    assert(len == 15usize)
     assert(unsafe { cstr_to_string(cs.as_ptr()) }.as_str() == "hello from pado")
 
     // Variadic C call with default argument promotions (f32 -> f64, i8 -> i32).

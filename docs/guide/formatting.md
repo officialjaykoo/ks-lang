@@ -29,10 +29,10 @@ fn test_formatting() {
 
     // Reuse an existing buffer with zero intermediate allocations
     var buf = String.with_capacity(64usize)
-    buf.write_format(f"[{name:*^6}] ")
+    buf.write_format(f"[{name:*^10}] ")
     let tup = (1, "ok")
     buf.write_format(f"tup={tup:?}")
-    assert(buf.as_str() == "[**Pado**] tup=(1, \"ok\")")
+    assert(buf.as_str() == "[***Pado***] tup=(1, \"ok\")")
 }
 ```
 

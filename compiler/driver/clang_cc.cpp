@@ -570,9 +570,10 @@ public:
       const auto *FD = llvm::dyn_cast<clang::FunctionDecl>(D);
       if (!FD || !FD->hasBody()) continue;
       llvm::StringRef FN = FD->getName();
-      if (!FN.starts_with("__pado_m_")) continue;
+      constexpr llvm::StringRef MacroPrefix = "__pado_m_";
+      if (!FN.starts_with(MacroPrefix)) continue;
       size_t Idx = 0;
-      if (FN.drop_front(7).getAsInteger(10, Idx) || Idx >= Cands.size()) continue;
+      if (FN.drop_front(MacroPrefix.size()).getAsInteger(10, Idx) || Idx >= Cands.size()) continue;
       const auto *CS = llvm::dyn_cast<clang::CompoundStmt>(FD->getBody());
       if (!CS) continue;
       const clang::VarDecl *VD = nullptr;

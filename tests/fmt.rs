@@ -179,7 +179,7 @@ fn fmt_package_root_skips_hidden_and_build() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-fn collect_ks_files(dir: &Path, out: &mut Vec<PathBuf>) {
+fn collect_pa_files(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
@@ -187,8 +187,8 @@ fn collect_ks_files(dir: &Path, out: &mut Vec<PathBuf>) {
     paths.sort();
     for p in paths {
         if p.is_dir() {
-            collect_ks_files(&p, out);
-        } else if p.extension().and_then(|s| s.to_str()) == Some("pado") {
+            collect_pa_files(&p, out);
+        } else if p.extension().and_then(|s| s.to_str()) == Some("pa") {
             out.push(p);
         }
     }
@@ -301,8 +301,8 @@ fn perturb_spaces(src: &str, rng: &mut Rng) -> String {
 fn fmt_fuzz_all_compiler_and_std_files() {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let mut files = Vec::new();
-    collect_ks_files(&manifest_dir.join("compiler"), &mut files);
-    collect_ks_files(&manifest_dir.join("std"), &mut files);
+    collect_pa_files(&manifest_dir.join("compiler"), &mut files);
+    collect_pa_files(&manifest_dir.join("std"), &mut files);
     assert!(
         files.len() > 150,
         "expected >150 .pa files in compiler/ and std/, found {}",
