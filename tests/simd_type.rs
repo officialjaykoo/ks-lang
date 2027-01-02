@@ -876,3 +876,200 @@ fn main() {
         "`Simd.approx_recip` requires the element type `f64`",
     );
 }
+
+#[test]
+fn simd_bitcast_mul_high_pairs_and_saturating() {
+    let src = r#"
+fn clamp_i16(v: i32) -> i16 {
+    if v < -32768i32 { -32768i16 } else if v > 32767i32 { 32767i16 } else { v.wrapping_to_i16() }
+}
+
+fn test_u16_mul_high[comptime N: usize]() {
+    let edges: Array[u16, 8] = [0u16, 1u16, 2u16, 255u16, 256u16, 32767u16, 32768u16, 65535u16]
+    var a_arr: Array[u16, N] = Array.filled(0u16)
+    var b_arr: Array[u16, N] = Array.filled(0u16)
+    for shift in 0usize..8usize {
+        for i in 0usize..N {
+            a_arr[i] = edges[checked i % 8usize]
+            b_arr[i] = edges[checked (i + shift) % 8usize]
+        }
+        let got = Simd[u16, N].load(a_arr, 0usize).mul_high(Simd[u16, N].load(b_arr, 0usize))
+        var out: Array[u16, N] = Array.filled(0u16)
+        got.store(&out, 0usize)
+        for i in 0usize..N {
+            let want = ((a_arr[i].to_u32() * b_arr[i].to_u32()) >> 16u32).wrapping_to_u16()
+            assert(out[i] == want)
+        }
+    }
+}
+
+fn test_i16_mul_high[comptime N: usize]() {
+    let edges: Array[i16, 8] = [0i16, 1i16, -1i16, 256i16, -256i16, 32767i16, -32767i16, -32768i16]
+    var a_arr: Array[i16, N] = Array.filled(0i16)
+    var b_arr: Array[i16, N] = Array.filled(0i16)
+    for shift in 0usize..8usize {
+        for i in 0usize..N {
+            a_arr[i] = edges[checked i % 8usize]
+            b_arr[i] = edges[checked (i + shift) % 8usize]
+        }
+        let got = Simd[i16, N].load(a_arr, 0usize).mul_high(Simd[i16, N].load(b_arr, 0usize))
+        var out: Array[i16, N] = Array.filled(0i16)
+        got.store(&out, 0usize)
+        for i in 0usize..N {
+            let want = ((a_arr[i].to_i32() * b_arr[i].to_i32()) >> 16i32).wrapping_to_i16()
+            assert(out[i] == want)
+        }
+    }
+}
+
+fn test_mul_add_pairs[comptime N: usize, comptime HALF: usize]() {
+    let edges: Array[i16, 8] = [0i16, 1i16, -1i16, 1000i16, -1000i16, 32767i16, -32767i16, -32768i16]
+    var a_arr: Array[i16, N] = Array.filled(0i16)
+    var b_arr: Array[i16, N] = Array.filled(0i16)
+    for shift in 0usize..8usize {
+        for i in 0usize..N {
+            a_arr[i] = edges[checked i % 8usize]
+            b_arr[i] = edges[checked (i + shift) % 8usize]
+        }
+        let got = Simd[i16, N].load(a_arr, 0usize).mul_add_pairs(Simd[i16, N].load(b_arr, 0usize))
+        var out: Array[i32, HALF] = Array.filled(0i32)
+        got.store(&out, 0usize)
+        for i in 0usize..HALF {
+            let p0 = a_arr[checked 2usize * i].to_i32().wrapping_mul(b_arr[checked 2usize * i].to_i32())
+            let p1 = a_arr[checked (2usize * i + 1usize)].to_i32().wrapping_mul(b_arr[checked (2usize * i + 1usize)].to_i32())
+            assert(out[i] == p0.wrapping_add(p1))
+        }
+    }
+}
+
+fn test_saturating_mul_add_pairs[comptime N: usize, comptime HALF: usize]() {
+    let u_edges: Array[u8, 8] = [0u8, 1u8, 2u8, 63u8, 127u8, 128u8, 254u8, 255u8]
+    let i_edges: Array[i8, 8] = [0i8, 1i8, -1i8, 64i8, -64i8, 127i8, -127i8, -128i8]
+    var a_arr: Array[u8, N] = Array.filled(0u8)
+    var b_arr: Array[i8, N] = Array.filled(0i8)
+    for shift in 0usize..8usize {
+        for i in 0usize..N {
+            a_arr[i] = u_edges[checked i % 8usize]
+            b_arr[i] = i_edges[checked (i + shift) % 8usize]
+        }
+        let got = Simd[u8, N].load(a_arr, 0usize).saturating_mul_add_pairs(Simd[i8, N].load(b_arr, 0usize))
+        var out: Array[i16, HALF] = Array.filled(0i16)
+        got.store(&out, 0usize)
+        for i in 0usize..HALF {
+            let p0 = a_arr[checked 2usize * i].to_i32() * b_arr[checked 2usize * i].to_i32()
+            let p1 = a_arr[checked (2usize * i + 1usize)].to_i32() * b_arr[checked (2usize * i + 1usize)].to_i32()
+            assert(out[i] == clamp_i16(p0 + p1))
+        }
+    }
+    // Explicit clamp overflow high (255*127 + 255*127 = 64770 -> 32767) and low (255*-128 + 255*-128 = -65280 -> -32768)
+    let hi = Simd[u8, N].splat(255u8).saturating_mul_add_pairs(Simd[i8, N].splat(127i8))
+    let lo = Simd[u8, N].splat(255u8).saturating_mul_add_pairs(Simd[i8, N].splat(-128i8))
+    assert(hi.reduce_min() == 32767i16 && hi.reduce_max() == 32767i16)
+    assert(lo.reduce_min() == -32768i16 && lo.reduce_max() == -32768i16)
+}
+
+fn test_saturating_u8[comptime N: usize]() {
+    let edges: Array[u8, 8] = [0u8, 1u8, 2u8, 51u8, 127u8, 128u8, 254u8, 255u8]
+    var a_arr: Array[u8, N] = Array.filled(0u8)
+    var b_arr: Array[u8, N] = Array.filled(0u8)
+    for shift in 0usize..8usize {
+        for i in 0usize..N {
+            a_arr[i] = edges[checked i % 8usize]
+            b_arr[i] = edges[checked (i + shift) % 8usize]
+        }
+        let va = Simd[u8, N].load(a_arr, 0usize)
+        let vb = Simd[u8, N].load(b_arr, 0usize)
+        var add_out: Array[u8, N] = Array.filled(0u8)
+        var sub_out: Array[u8, N] = Array.filled(0u8)
+        va.saturating_add(vb).store(&add_out, 0usize)
+        va.saturating_sub(vb).store(&sub_out, 0usize)
+        for i in 0usize..N {
+            let s = a_arr[i].to_u32() + b_arr[i].to_u32()
+            let want_add = if s > 255u32 { 255u8 } else { s.wrapping_to_u8() }
+            let want_sub = if a_arr[i] < b_arr[i] { 0u8 } else { a_arr[i] - b_arr[i] }
+            assert(add_out[i] == want_add)
+            assert(sub_out[i] == want_sub)
+        }
+    }
+}
+
+fn test_saturating_i8[comptime N: usize]() {
+    let edges: Array[i8, 8] = [0i8, 1i8, -1i8, 64i8, -64i8, 127i8, -127i8, -128i8]
+    var a_arr: Array[i8, N] = Array.filled(0i8)
+    var b_arr: Array[i8, N] = Array.filled(0i8)
+    for shift in 0usize..8usize {
+        for i in 0usize..N {
+            a_arr[i] = edges[checked i % 8usize]
+            b_arr[i] = edges[checked (i + shift) % 8usize]
+        }
+        let va = Simd[i8, N].load(a_arr, 0usize)
+        let vb = Simd[i8, N].load(b_arr, 0usize)
+        var add_out: Array[i8, N] = Array.filled(0i8)
+        var sub_out: Array[i8, N] = Array.filled(0i8)
+        va.saturating_add(vb).store(&add_out, 0usize)
+        va.saturating_sub(vb).store(&sub_out, 0usize)
+        for i in 0usize..N {
+            let sa = a_arr[i].to_i32() + b_arr[i].to_i32()
+            let want_add = if sa > 127i32 { 127i8 } else if sa < -128i32 { -128i8 } else { sa.wrapping_to_i8() }
+            let ss = a_arr[i].to_i32() - b_arr[i].to_i32()
+            let want_sub = if ss > 127i32 { 127i8 } else if ss < -128i32 { -128i8 } else { ss.wrapping_to_i8() }
+            assert(add_out[i] == want_add)
+            assert(sub_out[i] == want_sub)
+        }
+    }
+}
+
+fn main() {
+    // Bitcast roundtrips across 16-byte and 32-byte vectors
+    var bytes32: Array[u8, 32] = Array.filled(0u8)
+    for i in 0usize..32usize { bytes32[i] = (i * 7usize + 3usize).wrapping_to_u8() }
+    let v32 = Simd[u8, 32].load(bytes32, 0usize)
+    let r32 = v32.bitcast[u16]().bitcast[i32]().bitcast[u64]().bitcast[i8]().bitcast[u8]()
+    var out32: Array[u8, 32] = Array.filled(0u8)
+    r32.store(&out32, 0usize)
+    for i in 0usize..32usize { assert(out32[i] == bytes32[i]) }
+    assert(Simd[u32, 4].splat(0x0403_0201u32).bitcast[u8]().get(0) == 1u8)
+    assert(Simd[u32, 4].splat(0x0403_0201u32).bitcast[u8]().get(3) == 4u8)
+    assert(Simd[u32, 4].splat(0x0403_0201u32).bitcast[u16]().get(0) == 0x0201u16)
+    assert(Simd[u32, 4].splat(0x0403_0201u32).bitcast[u16]().get(1) == 0x0403u16)
+
+    // 16-byte and 32-byte vectors for all new ops
+    test_u16_mul_high[8]()
+    test_u16_mul_high[16]()
+    test_i16_mul_high[8]()
+    test_i16_mul_high[16]()
+    test_mul_add_pairs[8, 4]()
+    test_mul_add_pairs[16, 8]()
+    test_saturating_mul_add_pairs[16, 8]()
+    test_saturating_mul_add_pairs[32, 16]()
+    test_saturating_u8[16]()
+    test_saturating_u8[32]()
+    test_saturating_i8[16]()
+    test_saturating_i8[32]()
+
+    // Saturating add/sub on 32-bit and 64-bit lanes
+    assert(Simd[u32, 4].splat(0xFFFF_FFFFu32).saturating_add(Simd[u32, 4].splat(1u32)).get(0) == 0xFFFF_FFFFu32)
+    assert(Simd[u32, 4].splat(0u32).saturating_sub(Simd[u32, 4].splat(1u32)).get(0) == 0u32)
+    assert(Simd[i64, 4].splat(9223372036854775807i64).saturating_add(Simd[i64, 4].splat(1i64)).get(0) == 9223372036854775807i64)
+}
+"#;
+    with_temp_pado("simd_new_ops", src, |src_path, _| {
+        let out = run_pado(&["run", src_path.to_str().unwrap()]);
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    });
+    expect_check_err(
+        "mul_high_bad_elem",
+        "fn main() {\n    let a = Simd[u32, 4].splat(1u32)\n    let _r = a.mul_high(a)\n}\n",
+        "`Simd.mul_high` requires 16-bit integer lanes",
+    );
+    expect_check_err(
+        "bitcast_bad_size",
+        "fn main() {\n    let a = Simd[u8, 2].splat(1u8)\n    let _r = a.bitcast[u16]()\n}\n",
+        "does not produce a valid lane count",
+    );
+    expect_check_err(
+        "sat_add_float",
+        "fn main() {\n    let a = Simd[f32, 4].splat(1.0f32)\n    let _r = a.saturating_add(a)\n}\n",
+        "`Simd.saturating_add` requires an integer element type",
+    );
+}

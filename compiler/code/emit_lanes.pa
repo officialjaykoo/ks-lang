@@ -309,6 +309,72 @@ impl Writer {
             return made
         }
         if name == "table_lookup_16" || name == "table_lookup_16_fast" { return self.look_up(w, word, a, args[checked 1], lanes, name == "table_lookup_16_fast") }
+        if name == "bitcast" { return if word == to { a } else { self.convert("bitcast", word, a, to) } }
+        if name == "mul_high" {
+            if lanes == 16 && self.can(w).has_avx2 {
+                let intr = if sign == "s" { target.MUL_HIGH_I16_256 } else { target.MUL_HIGH_U16_256 }
+                return self.call_lanes(intr, word, word, args[..])
+            }
+            let wide = self.text.vector_of(I32, lanes)
+            let ext = if sign == "s" { "sext" } else { "zext" }
+            let shr = if sign == "s" { "ashr" } else { "lshr" }
+            let ea = self.convert(ext, word, a, wide)
+            let eb = self.convert(ext, word, args[checked 1], wide)
+            let prod = self.two("mul", wide, ea, eb)
+            let hi = self.two(shr, wide, prod, emit_llvm_text.each(I32, emit_llvm_text.int(16)))
+            return self.convert("trunc", wide, hi, word)
+        }
+        if name == "mul_add_pairs" {
+            if lanes == 16 && self.can(w).has_avx2 {
+                return self.call_lanes(target.MADD_WD_256, to, word, args[..])
+            }
+            let wide = self.text.vector_of(I32, lanes)
+            let ea = self.convert("sext", word, a, wide)
+            let eb = self.convert("sext", word, args[checked 1], wide)
+            let prod = self.two("mul", wide, ea, eb)
+            let half = lanes / 2
+            var evens = List[u32].with_capacity(half.to_usize())
+            var odds = List[u32].with_capacity(half.to_usize())
+            for i in 0..half {
+                evens.push(2 * i)
+                odds.push(2 * i + 1)
+            }
+            let even = self.shuffle(wide, prod, emit_llvm_text.POISON, evens)
+            let odd = self.shuffle(wide, prod, emit_llvm_text.POISON, odds)
+            return self.two("add", to, even, odd)
+        }
+        if name == "saturating_mul_add_pairs" {
+            if lanes == 32 && self.can(w).has_avx2 {
+                return self.call_lanes(target.MADD_UBSW_256, to, word, args[..])
+            }
+            let half = lanes / 2
+            var evens = List[u32].with_capacity(half.to_usize())
+            var odds = List[u32].with_capacity(half.to_usize())
+            for i in 0..half {
+                evens.push(2 * i)
+                odds.push(2 * i + 1)
+            }
+            let half_i8 = self.text.vector_of(I8, half)
+            let half_i32 = self.text.vector_of(I32, half)
+            let a_even = self.shuffle(word, a, emit_llvm_text.POISON, evens.clone())
+            let a_odd = self.shuffle(word, a, emit_llvm_text.POISON, odds.clone())
+            let b_even = self.shuffle(word, args[checked 1], emit_llvm_text.POISON, evens)
+            let b_odd = self.shuffle(word, args[checked 1], emit_llvm_text.POISON, odds)
+            let ae = self.convert("zext", half_i8, a_even, half_i32)
+            let ao = self.convert("zext", half_i8, a_odd, half_i32)
+            let be = self.convert("sext", half_i8, b_even, half_i32)
+            let bo = self.convert("sext", half_i8, b_odd, half_i32)
+            let p_even = self.two("mul", half_i32, ae, be)
+            let p_odd = self.two("mul", half_i32, ao, bo)
+            let sum = self.two("add", half_i32, p_even, p_odd)
+            let lo = self.call_lanes(f"@llvm.smax.v{half}i32".to_string().as_str(), half_i32, half_i32, [sum, emit_llvm_text.each(I32, emit_llvm_text.int(-32768))][..])
+            let clamped = self.call_lanes(f"@llvm.smin.v{half}i32".to_string().as_str(), half_i32, half_i32, [lo, emit_llvm_text.each(I32, emit_llvm_text.int(32767))][..])
+            return self.convert("trunc", half_i32, clamped, to)
+        }
+        if name == "saturating_add" || name == "saturating_sub" {
+            let op = if name == "saturating_add" { "add" } else { "sub" }
+            return self.call_lanes(f"@llvm.{sign}{op}.sat.{suffix}".to_string().as_str(), word, word, args[..])
+        }
         self.leave_open(name)
         emit_llvm_text.POISON
     }

@@ -38,10 +38,18 @@ pub comptime let OPERANDS: u32 = 24
 pub comptime let NO_OPERATOR: u32 = 25
 // About a field of type `ty`.
 pub comptime let DERIVED: u32 = 26
+pub comptime let NEEDS_16: u32 = 27
+pub comptime let NEEDS_I16_PAIRS: u32 = 28
+pub comptime let NEEDS_U8_PAIRS: u32 = 29
+pub comptime let NEEDS_INT: u32 = 30
+pub comptime let BITCAST_TYPE: u32 = 31
+pub comptime let BITCAST_ELEM: u32 = 32
+pub comptime let BITCAST_SIZE: u32 = 33
 
-comptime let METHODS: Array[Str, 22] = [
+comptime let METHODS: Array[Str, 28] = [
     "get", "set", "store", "min", "max", "min_fast", "max_fast", "abs", "sqrt", "approx_recip_sqrt", "approx_recip", "floor", "ceil", "round",
     "mul_add", "sum", "product", "reduce_min", "reduce_max", "shuffle", "table_lookup_16", "table_lookup_16_fast",
+    "bitcast", "mul_high", "mul_add_pairs", "saturating_mul_add_pairs", "saturating_add", "saturating_sub",
 ]
 comptime let FUNCTIONS: Array[Str, 3] = ["splat", "from", "load"]
 comptime let OF_MASKS: Array[Str, 4] = ["any", "all", "to_bitmask", "select"]
@@ -50,7 +58,7 @@ comptime let ELEMENTS: Array[Str, 14] = ["i8", "i16", "i32", "i64", "i128", "isi
 
 // By these numbers, from 1 on. `%n` is the name, `%t` and `%u` are `ty` and `ty2`, `%e` is the type of a lane and `%l` how many there are, `%k`
 // is `Simd` or `Mask`, and `%s` the name without what is behind its first three letters. The first two are made below.
-comptime let TEXTS: Array[Str, 26] = [
+comptime let TEXTS: Array[Str, 33] = [
     "",
     "",
     "`Simd.%n` element type mismatch: expected `%e`, found `%u`",
@@ -77,6 +85,13 @@ comptime let TEXTS: Array[Str, 26] = [
     "%K binary operator `%n` type mismatch: `%t` vs `%u`",
     "binary operator `%n` is not supported on `%t`",
     "`@derive` cannot compare a field of type `%t`",
+    "`Simd.%n` requires 16-bit integer lanes (`i16` or `u16`), found `%e`",
+    "`Simd.%n` requires `Simd[i16, N]` with at least 4 lanes, found `%t`",
+    "`Simd.%n` requires `Simd[u8, N]` with at least 4 lanes, found `%t`",
+    "`Simd.%n` requires an integer element type, found `%e`",
+    "`Simd.bitcast` expects 1 target lane type argument, as in `v.bitcast[u32]()`",
+    "`Simd.bitcast` target type must be a SIMD lane type, found `%u`",
+    "`Simd.bitcast` from `%t` to `%u` does not produce a valid lane count (2..=64)",
 ]
 
 fn push_known(name: Str, on: Str, names_of: Slice[Str], inout hint: String) {
@@ -112,6 +127,7 @@ pub fn push(e: BodyError, name: Str, ty: Str, ty2: Str, h: Heads, inout text: St
         text.write_format(f"`{on}.{name}` expects ")
         if e.name == names.FROM { text.push_str("lane type ") }
         if e.name == names.SET_METHOD { text.push_str("value of type ") }
+        if e.name == names.SATURATING_MUL_ADD_PAIRS { return text.write_format(f"`Simd[i8, {len}]`, found `{ty2}`") }
         let wanted = if e.name == names.FROM || e.name == names.SET_METHOD || e.name == names.SPLAT { element_name(item.a) } else { ty }
         return text.write_format(f"`{wanted}`, found `{ty2}`")
     }

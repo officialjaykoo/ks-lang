@@ -141,6 +141,10 @@ impl Cpu {
 // With AVX2: a look up of two times 16 bytes, and eight lanes in another order.
 pub comptime let LOOK_UP_TWICE: Str = "@llvm.x86.avx2.pshuf.b"
 pub comptime let PERMUTE: Str = "@llvm.x86.avx2.permd"
+pub comptime let MUL_HIGH_U16_256: Str = "@llvm.x86.avx2.pmulhu.w"
+pub comptime let MUL_HIGH_I16_256: Str = "@llvm.x86.avx2.pmulh.w"
+pub comptime let MADD_WD_256: Str = "@llvm.x86.avx2.pmadd.wd"
+pub comptime let MADD_UBSW_256: Str = "@llvm.x86.avx2.pmadd.ub.sw"
 
 // Whether LLVM has a function only for one kind of CPU.
 pub fn is_own(function: Str) -> bool {

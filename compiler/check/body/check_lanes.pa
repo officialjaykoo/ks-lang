@@ -39,7 +39,8 @@ pub fn count_of(name: u32, len: u32) -> u32 {
     if name == names.FROM || name == names.SHUFFLE { return len }
     if (name >= names.LOAD && name <= names.STORE_UNCHECKED) || name == names.SET_METHOD || name == names.MUL_ADD || name == names.SELECT { return 2 }
     let takes_one = name == names.SPLAT || name == names.GET || name == names.MIN || name == names.MAX || name == names.MIN_FAST || name == names.MAX_FAST
-    if takes_one || name == names.TABLE_LOOKUP_16 || name == names.TABLE_LOOKUP_16_FAST { 1 } else { 0 }
+    let takes_new = name >= names.MUL_HIGH && name <= names.SATURATING_SUB
+    if takes_one || takes_new || name == names.TABLE_LOOKUP_16 || name == names.TABLE_LOOKUP_16_FAST { 1 } else { 0 }
 }
 
 fn is_function(name: u32) -> bool {
@@ -48,8 +49,16 @@ fn is_function(name: u32) -> bool {
 
 fn is_method(name: u32, is_mask: bool) -> bool {
     if is_mask { return name == names.ANY || name == names.ALL || name == names.TO_BITMASK || name == names.SELECT }
-    if name >= names.STORE && name < names.TO_BITMASK { return true }
+    if (name >= names.STORE && name < names.TO_BITMASK) || (name >= names.BITCAST && name <= names.SATURATING_SUB) { return true }
     name == names.GET || name == names.SET_METHOD || name == names.MIN || name == names.MAX || name == names.SQRT || name == names.SUM
+}
+
+fn elem_bytes(of: u32) -> u32 {
+    if of == check_types.I8 || of == check_types.U8 { return 1 }
+    if of == check_types.I16 || of == check_types.U16 { return 2 }
+    if of == check_types.I32 || of == check_types.U32 || of == check_types.F32 { return 4 }
+    if of == check_types.I64 || of == check_types.U64 || of == check_types.F64 { return 8 }
+    0
 }
 
 // What is wrong with the lanes for this method, or 0.
@@ -60,6 +69,10 @@ fn unfit(name: u32, of: u32, len: u32) -> u32 {
         return if check_types.is_float(of) { 0 } else { lane_reports.NEEDS_FLOAT }
     }
     if name == names.TABLE_LOOKUP_16 || name == names.TABLE_LOOKUP_16_FAST { return if of == check_types.U8 && (len == 16 || len == 32) { 0 } else { lane_reports.NEEDS_BYTES } }
+    if name == names.MUL_HIGH { return if of == check_types.I16 || of == check_types.U16 { 0 } else { lane_reports.NEEDS_16 } }
+    if name == names.MUL_ADD_PAIRS { return if of == check_types.I16 && len >= 4 { 0 } else { lane_reports.NEEDS_I16_PAIRS } }
+    if name == names.SATURATING_MUL_ADD_PAIRS { return if of == check_types.U8 && len >= 4 { 0 } else { lane_reports.NEEDS_U8_PAIRS } }
+    if name == names.SATURATING_ADD || name == names.SATURATING_SUB { return if !check_types.is_float(of) { 0 } else { lane_reports.NEEDS_INT } }
     0
 }
 
@@ -126,6 +139,25 @@ impl Checker {
             for i in 0..c.count { numbers.push(self.lane_number(&h, s, f, call, i)?) }
         } else if c.name == names.MUL_ADD {
             self.two_lanes(&h, s, f, call, ty)?
+        } else if c.name == names.BITCAST {
+            if c.types != 1 { return Err(self.lane_error(call, lane_reports.BITCAST_TYPE, call.at, check_types.ERROR)) }
+            let target_elem = h.argument(s, f, self.place(), f.tree.number(self.part, c.types_from))?
+            if h.has_param(target_elem) { return Err(Fail.Open) }
+            let target_bytes = elem_bytes(target_elem)
+            if target_bytes == 0 { return Err(self.lane_error(call, lane_reports.BITCAST_ELEM, call.at, target_elem)) }
+            let total_bytes = elem_bytes(call.of) * call.len
+            let new_len = total_bytes / target_bytes
+            if total_bytes % target_bytes != 0 || new_len < 2 || new_len > 64 { return Err(self.lane_error(call, lane_reports.BITCAST_SIZE, call.at, target_elem)) }
+            result = h.pool.sized(Kind.Simd, target_elem, h.pool.int(check_types.USIZE, new_len.to_u128()))
+        } else if c.name == names.MUL_ADD_PAIRS {
+            let made = self.typed_lane(&h, s, f, call, 0, ty)?
+            self.waiting.push(made)
+            result = h.pool.sized(Kind.Simd, check_types.I32, h.pool.int(check_types.USIZE, (call.len / 2).to_u128()))
+        } else if c.name == names.SATURATING_MUL_ADD_PAIRS {
+            let want_rhs = h.pool.sized(Kind.Simd, check_types.I8, h.pool.item(ty).b)
+            let made = self.typed_lane(&h, s, f, call, 0, want_rhs)?
+            self.waiting.push(made)
+            result = h.pool.sized(Kind.Simd, check_types.I16, h.pool.int(check_types.USIZE, (call.len / 2).to_u128()))
         } else if c.count == 1 {
             let made = self.typed_lane(&h, s, f, call, 0, ty)?
             self.waiting.push(made)
@@ -246,7 +278,7 @@ impl Checker {
             let written = self.node(f, self.given(f, f.tree.number(self.part, call.c.from + i)).value)
             if written.kind == NodeKind.Checked && !(i == 1 && (call.c.name == names.LOAD || call.c.name == names.STORE)) { return Err(self.wrong(Wrong.UselessChecked, written)) }
         }
-        if call.c.types > 0 { return Err(self.wrong_name(Wrong.NoTypeArgs, call.at, call.c.name)) }
+        if call.c.types > 0 && call.c.name != names.BITCAST { return Err(self.wrong_name(Wrong.NoTypeArgs, call.at, call.c.name)) }
         let start = self.end_list(base)
         self.body.extra.push(numbers.len().wrapping_to_u32())
         for number in numbers { self.body.extra.push(number) }
