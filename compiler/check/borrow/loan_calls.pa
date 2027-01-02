@@ -301,6 +301,7 @@ impl Loans {
                     }
                     if hit != NONE {
                         let is_closure = held.iter().any(fn(h) => self.of(h.loan).kind >= loans.CAPTURE && targets.iter().any(fn(t) => t.place == hit && loans.is_in_way(a, t.place, t.weak, self.of(h.loan))))
+                        self.error_extra = other.at
                         return self.fail_from(if self.is_par { Wrong.ParShares } else if is_closure { Wrong.SharesWithClosure } else { Wrong.SharesArgument }, NONE, a.path(hit).root, 0, arg.at, other.at)
                     }
                 }
@@ -311,7 +312,10 @@ impl Loans {
                     if loan.kind < loans.CAPTURE { continue }
                     if changed.iter().any(fn(c) => c.by != loan.by && loans.is_in_way(a, c.path, false, loan)) && (found == NONE || loans.is_path_before(a, loan.path, found)) { found = loan.path }
                 }
-                if found != NONE { return self.fail_from(Wrong.TwoClosures, NONE, a.path(found).root, 0, arg.at, other.at) }
+                if found != NONE {
+                    self.error_extra = other.at
+                    return self.fail_from(Wrong.TwoClosures, NONE, a.path(found).root, 0, arg.at, other.at)
+                }
                 for h in held {
                     let loan = self.of(h.loan)
                     let is_hit = if loan.kind < loans.CAPTURE { changed.iter().any(fn(c) => loans.is_in_way(a, c.path, false, loan)) } else { false }
@@ -324,7 +328,10 @@ impl Loans {
                         if loan.kind >= loans.CAPTURE && loan.kind & loans.COPIED == 0 && self.hits(a, exclusive[..], [h][..]) != NONE && (found == NONE || loans.is_path_before(a, loan.path, found)) { found = loan.path }
                     }
                 }
-                if found != NONE { return self.fail_from(if self.is_par { Wrong.ParShares } else { Wrong.SharesWithClosure }, NONE, a.path(found).root, 0, arg.at, other.at) }
+                if found != NONE {
+                    self.error_extra = other.at
+                    return self.fail_from(if self.is_par { Wrong.ParShares } else { Wrong.SharesWithClosure }, NONE, a.path(found).root, 0, arg.at, other.at)
+                }
             }
         }
         true

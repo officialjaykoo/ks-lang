@@ -37,6 +37,7 @@ use check.body.hir.Question
 use check.borrow.locks
 use check.diag.mistakes
 use check.diag.mistakes.BodyError
+use check.diag.mistakes.RelatedPlace
 use check.diag.mistakes.Wrong
 use check.body.check_places
 use check.ty.check_types
@@ -194,6 +195,9 @@ pub type Loans {
     // The closure that is read on its own.
     pub alone: u32,
     pub error: Option[BodyError],
+    // HIR nodes for related places on the error path (zero cost when no error occurs).
+    pub error_change: u32,
+    pub error_extra: u32,
     // The node of the access that is read.
     pub at: u32,
     // The values that hold a lock, each with its kind, and the first frame whose locks count.
@@ -386,6 +390,7 @@ impl Loans {
         Loans(
             loans: List.new(), ids: Map.new(), ends: List.new(), now: List.new(), gone: false, frames: List.new(), loops: List.new(), names: List.new(),
             given: List.new(), running: List.new(), closures: List.new(), owners: List.new(), alone: NONE, error: None,
+            error_change: NONE, error_extra: NONE,
             at: NONE, locks: List.new(), lock_frame: 0, in_drop: false, logs: 0, log: List.new(), is_par: false,
         )
     }
@@ -405,6 +410,8 @@ impl Loans {
         self.owners.clear()
         self.alone = NONE
         self.error = None
+        self.error_change = NONE
+        self.error_extra = NONE
         self.locks.clear()
         self.lock_frame = 0
         self.log.clear()
@@ -752,6 +759,7 @@ impl Loans {
                 let capture = a.captures[checked k.to_usize()]
                 if capture.is_own {
                     if a.path(root).step == Step.Local && self.copied_from(body, capture) == a.path(root).number && is_in_way(a, t.place, t.weak, Loan(path: root, kind: CAPTURE, by: closure)) {
+                        self.error_extra = of.node
                         return self.fail_at(Wrong.ChangesCaptured, NONE, root, 0, at)
                     }
                     continue
@@ -759,6 +767,7 @@ impl Loans {
                 if a.path(capture.path).root != root { continue }
                 for (path, _) in capture_paths(body, a, of, capture).into_iter() {
                     if is_in_way(a, t.place, t.weak, Loan(path: path, kind: CAPTURE, by: closure)) {
+                        self.error_extra = of.node
                         return self.fail_at(Wrong.ChangesCaptured, NONE, root, 0, at)
                     }
                 }
@@ -870,6 +879,7 @@ impl Loans {
         let end = self.first_end(a, held)
         if end == NONE { return true }
         let of = self.ends[checked end.to_usize()]
+        self.error_change = of.at
         self.fail_at(Wrong.StaleView, user, of.source, of.how, at)
     }
 
@@ -879,6 +889,7 @@ impl Loans {
         let end = self.first_end(a, self.loans_of(a, root)[..])
         if end == NONE { return true }
         let of = self.ends[checked end.to_usize()]
+        self.error_change = of.at
         self.fail_at(Wrong.DropsStale, root, of.source, of.how, at)
     }
 
@@ -936,6 +947,7 @@ impl Loans {
         let end = self.first_end(a, held)
         if end == NONE { return true }
         let of = self.ends[checked end.to_usize()]
+        self.error_change = of.at
         self.fail_at(if of.how == mistakes.DROPPED { Wrong.LeavesView } else { Wrong.StaleView }, out, of.source, of.how, at)
     }
 
@@ -1006,6 +1018,7 @@ impl Loans {
                     let end = self.first_end(a, self.val(e.a)[..])
                     if end == NONE { true } else {
                         let of = self.ends[checked end.to_usize()]
+                        self.error_change = of.at
                         self.fail_at(Wrong.StaleLoop, NONE, of.source, of.how, e.at)
                     }
                 }
@@ -1752,6 +1765,13 @@ impl Checker {
                         e.other = name
                         e.number |= kind << mistakes.SOURCE
                     }
+                    let rel_start = self.related.len().wrapping_to_u32()
+                    self.collect_loan_related(s, found.kind, user, source, found.number, e.first)
+                    let rel_added = self.related.len() - rel_start.to_usize()
+                    if rel_added > 0 {
+                        e.rel_from = rel_start
+                        e.rel_count = rel_added.wrapping_to_u8()
+                    }
                     self.record(e, e.first, e.last)
                 }
                 None => {}
@@ -1761,5 +1781,74 @@ impl Checker {
         // In an instance other values may point into a region.
         if self.flow.views.asks || (has_regions && self.varies) { h.ask_later(Question.Owns, check_types.UNIT) }
         self.loans.error.is_none()
+    }
+
+    fn local_def_node(self, s: Sources, local: u32, before_first: u32, prefer_init: bool) -> u32 {
+        if local.to_usize() >= self.body.locals.len() { return NONE }
+        var best = NONE
+        for (i, node) in self.body.nodes.iter().enumerate() {
+            if (node.op == Op.Let || node.op == Op.Lend) && node.a == local {
+                best = if prefer_init && node.b != NONE { node.b } else { i.wrapping_to_u32() }
+            } else if node.op == Op.Assign && node.a != NONE {
+                let lhs = self.body.node(node.a)
+                if lhs.op == Op.Local && lhs.a == local && s.file(self.which).is_before(self.part, node.first, before_first) {
+                    best = if prefer_init && node.b != NONE { node.b } else { i.wrapping_to_u32() }
+                }
+            }
+        }
+        best
+    }
+
+    fn push_node_related(inout self, node_id: u32, label: u8) {
+        if node_id == NONE { return }
+        let n = self.body.node(node_id)
+        self.related.push(RelatedPlace(first: n.first, last: n.last, label: label))
+    }
+
+    fn collect_loan_related(inout self, s: Sources, kind: Wrong, user: u32, source: u32, how: u32, err_first: u32) {
+        let change_label = if how == mistakes.MOVED {
+            mistakes.REL_MOVED_HERE
+        } else if how == mistakes.DROPPED {
+            mistakes.REL_DROPPED_HERE
+        } else if how == mistakes.USED {
+            mistakes.REL_USED_AGAIN_HERE
+        } else {
+            mistakes.REL_CHANGED_HERE
+        }
+        if kind == Wrong.StaleView || kind == Wrong.DropsStale {
+            if user != NONE && self.flow.made.path(user).step == Step.Local {
+                let def = self.local_def_node(s, self.flow.made.path(user).number, err_first, true)
+                self.push_node_related(def, mistakes.REL_VIEW_CREATED)
+            }
+            self.push_node_related(self.loans.error_change, change_label)
+        } else if kind == Wrong.StaleLoop {
+            self.push_node_related(self.loans.error_change, change_label)
+        } else if kind == Wrong.LeavesView {
+            if source != NONE && self.flow.made.path(source).step == Step.Local {
+                let def = self.local_def_node(s, self.flow.made.path(source).number, err_first, false)
+                self.push_node_related(def, mistakes.REL_DECLARED_HERE)
+            }
+            if user != NONE && self.flow.made.path(user).step == Step.Local {
+                let def = self.local_def_node(s, self.flow.made.path(user).number, err_first, true)
+                self.push_node_related(def, mistakes.REL_VIEW_CREATED)
+            }
+        } else if kind == Wrong.ChangesCaptured {
+            self.push_node_related(self.loans.error_extra, mistakes.REL_CAPTURED_HERE)
+        } else if kind == Wrong.LockedCall {
+            if user != NONE && self.flow.made.path(user).step == Step.Local {
+                let def = self.local_def_node(s, self.flow.made.path(user).number, err_first, false)
+                self.push_node_related(def, mistakes.REL_LOCK_ACQUIRED)
+            }
+        } else if kind == Wrong.SharesArgument || kind == Wrong.SharesWithClosure || kind == Wrong.TwoClosures {
+            if self.loans.error_extra != NONE {
+                var arg_node = self.body.node(self.loans.error_extra)
+                if arg_node.op == Op.Move || arg_node.op == Op.Inout { arg_node = self.body.node(arg_node.a) }
+                if arg_node.op == Op.Local {
+                    let def = self.local_def_node(s, arg_node.a, err_first, true)
+                    let label = if kind == Wrong.SharesArgument { mistakes.REL_VIEW_CREATED } else { mistakes.REL_CAPTURED_HERE }
+                    self.push_node_related(def, label)
+                }
+            }
+        }
     }
 }
