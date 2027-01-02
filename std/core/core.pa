@@ -381,6 +381,10 @@ pub trait Io {
         __thread_blocks()
         __thread_wait_on(at, seen, may_stop)
     }
+    fn __wait_on_until(self, at: usize, seen: u32, when: usize, may_stop: bool) -> u32 {
+        __thread_blocks()
+        __thread_wait_on_until(at, seen, when, may_stop)
+    }
     fn __wait_task(self, cell: usize) { __cell_help(cell) }
     fn __patience(self) -> u32 { 10u32 }
     fn now(self) -> Instant

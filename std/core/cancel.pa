@@ -243,6 +243,29 @@ fn __thread_wait_on(at: usize, seen: u32, may_stop: bool) -> bool {
     true
 }
 
+/// `Io.__wait_on_until` for a thread: 0 woken/changed, 1 deadline reached, 2 canceled.
+fn __thread_wait_on_until(at: usize, seen: u32, when: usize, may_stop: bool) -> u32 {
+    let now = __clock()
+    if now >= when {
+        return 1u32
+    }
+    let t = if may_stop { __sleeper() } else { 0usize }
+    if t == 0usize {
+        __futex_wait_for(at, seen, when - now)
+        return if __clock() >= when { 1u32 } else { 0u32 }
+    }
+    __sleeps_on(t, at)
+    if !__canceled(t) {
+        __futex_wait_for(at, seen, when - now)
+    }
+    __sleeps_no_more(t)
+    if __canceled(t) {
+        __wake_one(at)
+        return 2u32
+    }
+    if __clock() >= when { 1u32 } else { 0u32 }
+}
+
 fn __thread_sleep_for(time: Duration) -> Result[(), IoError] {
     let t = __sleeper()
     if t == 0usize {

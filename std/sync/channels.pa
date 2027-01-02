@@ -19,6 +19,13 @@ pub enum TryRecvError {
     Disconnected,
 }
 
+pub enum RecvTimeoutError {
+    TimedOut,
+    Disconnected,
+    // The task that waited was canceled. It has taken no value.
+    Canceled,
+}
+
 // Bounded channels: the array queue of crossbeam-channel (after Dmitry Vyukov's bounded MPMC
 // queue). `head` and `tail` hold a slot index in the bits below `mark` and a lap count in the bits
 // above it. A slot's stamp tells whose turn it is: the tail position for the next writer, that
@@ -87,6 +94,7 @@ enum ChannelTry {
     Blocked,
     Closed,
     Canceled,
+    TimedOut,
 }
 
 impl ChannelTry {
@@ -101,6 +109,14 @@ impl ChannelTry {
     /// Why there is no value.
     fn recv_error(self) -> RecvError {
         match self { ChannelTry.Canceled => RecvError.Canceled, _ => RecvError.Disconnected }
+    }
+
+    fn recv_timeout_error(self) -> RecvTimeoutError {
+        match self {
+            ChannelTry.TimedOut => RecvTimeoutError.TimedOut,
+            ChannelTry.Canceled => RecvTimeoutError.Canceled,
+            _ => RecvTimeoutError.Disconnected,
+        }
     }
 
     fn send_error(self) -> SendError {
@@ -140,6 +156,56 @@ fn __channel_wait_recv[Q: ChannelQueue](
             }
         }
         sleepers.leave()
+    }
+    got
+}
+
+/// `claim_recv`, sleeping at most until `when` (monotonic clock nanoseconds).
+fn __channel_wait_recv_until[Q: ChannelQueue](
+    io: Io, may_stop: bool, q: Q, sleepers: ChannelSleepers, when: usize, inout at: usize, inout next: usize,
+) -> ChannelTry {
+    if __cancels() && may_stop && __canceled_here() {
+        return ChannelTry.Canceled
+    }
+    var got = q.claim_recv(&at, &next)
+    if !got.is_blocked() {
+        return got
+    }
+    if __clock() >= when {
+        return ChannelTry.TimedOut
+    }
+    var step = 0u32
+    while got.is_blocked() {
+        step += 1u32
+        if step <= io.__patience() {
+            __channel_pause(step)
+            got = q.claim_recv(&at, &next)
+            continue
+        }
+        let seen = sleepers.enter()
+        got = q.claim_recv(&at, &next)
+        var timed_out = false
+        if got.is_blocked() {
+            if __cancels() && may_stop && __canceled_here() {
+                got = ChannelTry.Canceled
+            } else if __clock() >= when {
+                timed_out = true
+            } else {
+                let w = io.__wait_on_until(sleepers.seq.get().addr(), seen, when, __cancels() && may_stop)
+                if w == 2u32 {
+                    got = ChannelTry.Canceled
+                } else if w == 1u32 {
+                    timed_out = true
+                }
+            }
+        }
+        sleepers.leave()
+        if timed_out {
+            got = q.claim_recv(&at, &next)
+            if got.is_blocked() {
+                return ChannelTry.TimedOut
+            }
+        }
     }
     got
 }
@@ -597,6 +663,16 @@ fn __channel_list_recv[T](io: Io, may_stop: bool, shared: ChannelShared[T]) -> R
     Ok(shared.list.take(at, next))
 }
 
+fn __channel_list_recv_until[T](io: Io, may_stop: bool, shared: ChannelShared[T], when: usize) -> Result[T, RecvTimeoutError] {
+    var at = 0usize
+    var next = 0usize
+    let got = __channel_wait_recv_until[ChannelList[T]](io, may_stop, shared.list, shared.ring.recv_sleep, when, &at, &next)
+    if !got.is_done() {
+        return Err(got.recv_timeout_error())
+    }
+    Ok(shared.list.take(at, next))
+}
+
 @lang(Sender) pub type Sender[T] {
     shared: Arc[ChannelShared[T]],
     active: bool,
@@ -717,6 +793,23 @@ impl[T] Receiver[T] {
             return Ok(self.shared.__value().ring.take(at, next))
         }
         __channel_list_recv[T](io, true, self.shared.__value())
+    }
+
+    /// Waits for a value up to `limit`; on `EventedIo` a waiting task leaves its thread to others.
+    pub fn recv_within(self, io: Io, limit: Duration) -> Result[T, RecvTimeoutError] {
+        let when = __clock_after(limit)
+        var at = 0usize
+        var next = 0usize
+        if self.shared.__value().ring.cap > 0usize {
+            let got = __channel_wait_recv_until[ChannelRing[T]](
+                io, true, self.shared.__value().ring, self.shared.__value().ring.recv_sleep, when, &at, &next,
+            )
+            if !got.is_done() {
+                return Err(got.recv_timeout_error())
+            }
+            return Ok(self.shared.__value().ring.take(at, next))
+        }
+        __channel_list_recv_until[T](io, true, self.shared.__value(), when)
     }
 
     pub fn try_recv(self) -> Result[T, TryRecvError] {

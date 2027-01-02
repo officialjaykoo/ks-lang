@@ -54,10 +54,12 @@ Sender[T]  // the end of a channel that sends
 Receiver[T]  // the end of a channel that receives
     recv(self) -> Result[T, RecvError]  // waits; an error when it is closed and empty
     recv_on(self, io: Io) -> Result[T, RecvError]  // the same; a task leaves its thread to others
+    recv_within(self, io: Io, limit: Duration) -> Result[T, RecvTimeoutError]  // waits at most `limit`; on `EventedIo` leaves its thread to others
     try_recv(self) -> Result[T, TryRecvError]  // does not wait
     is Clone  // `clone()` gives one more
 enum SendError: Disconnected, Canceled  // all receivers are gone, or `send_on` was canceled
 enum RecvError: Disconnected, Canceled  // the channel is closed and empty, or `recv_on` was canceled
+enum RecvTimeoutError: TimedOut, Disconnected, Canceled  // `limit` elapsed, channel closed and empty, or canceled
 enum TryRecvError: Empty, Disconnected  // nothing there yet, or closed
 enum Ordering: Relaxed, Acquire, Release, AcqRel, SeqCst  // the memory order of an atomic
 AtomicI64

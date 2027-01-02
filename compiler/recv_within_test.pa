@@ -1,0 +1,90 @@
+// Tests for `std.sync.Receiver.recv_within` (modeled on crossbeam-channel `recv_timeout`).
+
+use std.io.EventedIo
+use std.sync.RecvTimeoutError
+use std.sync.channel
+use std.time.Duration
+
+fn check_basic_with[I: Io + Copy + Sendable](io: I, cap: usize) {
+    // Immediate value
+    let (tx, rx) = channel[i64](cap)
+    assert(tx.send_on(io, 42).is_ok())
+    match rx.recv_within(io, Duration.from_millis(50)) {
+        Ok(v) => assert(v == 42),
+        Err(_) => assert(false),
+    }
+
+    // Zero timeout on empty channel returns TimedOut immediately
+    match rx.recv_within(io, Duration.from_nanos(0)) {
+        Err(RecvTimeoutError.TimedOut) => {}
+        _ => assert(false),
+    }
+
+    // Short timeout on empty channel returns TimedOut after >= limit
+    let t0 = io.now()
+    match rx.recv_within(io, Duration.from_millis(25)) {
+        Err(RecvTimeoutError.TimedOut) => {}
+        _ => assert(false),
+    }
+    assert(io.now().since(t0).as_millis() >= 15)
+
+    // Value sent before deadline wakes waiter promptly
+    task_group g {
+        let tx2 = tx.clone()
+        let io2 = io
+        g.start(fn[move io2, move tx2]() {
+            let _ = io2.sleep(Duration.from_millis(20))
+            let _ = tx2.send_on(io2, 99)
+        })
+        match rx.recv_within(io, Duration.from_millis(500)) {
+            Ok(v) => assert(v == 99),
+            Err(_) => assert(false),
+        }
+    }
+
+    // Disconnected channel returns Disconnected
+    var tx_close = tx
+    tx_close.close()
+    match rx.recv_within(io, Duration.from_millis(100)) {
+        Err(RecvTimeoutError.Disconnected) => {}
+        _ => assert(false),
+    }
+}
+
+@test
+fn recv_within_blocking_bounded_and_unbounded() {
+    let io = BlockingIo.new()
+    check_basic_with(io, 0usize)
+    check_basic_with(io, 4usize)
+}
+
+@test
+fn recv_within_evented_bounded_and_unbounded() {
+    let io = EventedIo.new()
+    task_group g {
+        g.start(fn() {
+            check_basic_with(io, 0usize)
+        })
+        g.start(fn() {
+            check_basic_with(io, 4usize)
+        })
+    }
+}
+
+@test
+fn recv_within_evented_cancel() {
+    let io = EventedIo.new()
+    let (tx, rx) = channel[i64](0usize)
+    task_group g {
+        let t = g.start(fn() -> bool {
+            match rx.recv_within(io, Duration.from_secs(10)) {
+                Err(RecvTimeoutError.Canceled) => true,
+                _ => false,
+            }
+        })
+        let _ = io.sleep(Duration.from_millis(20))
+        t.cancel()
+        assert(t.wait(io))
+    }
+    let _ = tx
+}

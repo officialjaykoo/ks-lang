@@ -2,7 +2,7 @@
 
 Send values from thread to thread.
 
-`channel[T](cap)` gives a sender and a receiver; both can be cloned. With a capacity, `send` waits while it is full. The channel closes when the last sender is dropped or one calls `close()`. After that, `recv` returns what is left and then an `Err`.
+`channel[T](cap)` gives a sender and a receiver; both can be cloned. With a capacity, `send` waits while it is full. The channel closes when the last sender is dropped or one calls `close()`. After that, `recv` returns what is left and then an `Err`. Use `recv_on(io)` to wait without blocking a worker thread on `EventedIo`, or `recv_within(io, limit)` to stop waiting after a `Duration` (`RecvTimeoutError.TimedOut`).
 
 ```pado
 use std.sync.AtomicI64

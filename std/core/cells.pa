@@ -32,6 +32,50 @@ fn __lot_wait(at: usize, seen: u32, may_stop: bool) -> bool {
     true
 }
 
+/// Lets the task wait until something wakes it at `at`, until `when`, or until canceled (`may_stop`).
+/// Returns 0 if woken/changed, 1 if `when` reached, 2 if canceled.
+fn __lot_wait_until(at: usize, seen: u32, when: usize, may_stop: bool) -> u32 {
+    if __clock() >= when {
+        return 1u32
+    }
+    let t = __task_current()
+    var node: Array[usize, 5] = [0usize, at, t, 0usize, 0usize]
+    let n = ptr_of(&node).addr()
+    if !__lot_enter(at, seen, n) {
+        return 0u32
+    }
+    var tnode: Array[usize, 3] = [when, t, 0usize]
+    let tat = ptr_of(&tnode).addr()
+    let s = __sched_state()
+    __timer_add(s, tat)
+    var out = 0u32
+    while __atomic_load[u32](n + 24usize, 1i32) == 0u32 {
+        if __cancels() && may_stop && __canceled(t) {
+            if __lot_quit(at, n) {
+                out = 2u32
+                break
+            }
+            while __atomic_load[u32](n + 24usize, 1i32) == 0u32 {
+                __task_park()
+            }
+            break
+        }
+        if __clock() >= when {
+            if __lot_quit(at, n) {
+                out = 1u32
+                break
+            }
+            while __atomic_load[u32](n + 24usize, 1i32) == 0u32 {
+                __task_park()
+            }
+            break
+        }
+        __task_park()
+    }
+    __timer_remove(s, tat)
+    out
+}
+
 /// Takes a node out of its list. False if something is about to wake it.
 @noinline
 fn __lot_quit(at: usize, node: usize) -> bool {
@@ -61,9 +105,7 @@ fn __lot_enter(at: usize, seen: u32, node: usize) -> bool {
     let waits = __atomic_load[u32](at, 4i32) == seen
     if waits {
         let last = __word(list + 16usize)
-        if __cancels() {
-            __set_word(node + 32usize, last)
-        }
+        __set_word(node + 32usize, last)
         __set_word(if last == 0usize { list + 8usize } else { last }, node)
         __set_word(list + 16usize, node)
     }
@@ -94,13 +136,11 @@ fn __lot_wake_far(s: usize, at: usize, all: bool) -> bool {
             __set_word(if before == 0usize { list + 8usize } else { before }, next)
             if next == 0usize {
                 __set_word(list + 16usize, before)
-            } else if __cancels() {
+            } else {
                 __set_word(next + 32usize, before)
             }
             __set_word(node, 0usize)
-            if __cancels() {
-                __set_word(node + 8usize, 0usize)
-            }
+            __set_word(node + 8usize, 0usize)
             if last == 0usize { first = node } else { __set_word(last, node) }
             last = node
             if !all {
