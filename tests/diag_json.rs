@@ -661,3 +661,142 @@ fn main() {
     .join("\n");
     assert_eq!(body, expected, "exact terminal frame mismatch:\n{plain}");
 }
+
+#[test]
+fn related_json_move_excludes_returning_branch() {
+    let src = "\
+fn take(move s: List[i64]) {}
+fn work(c: bool) {
+    let a = List[i64].new()
+    if c {
+        take(move a)
+        return
+    }
+    take(move a)
+    let _ = a.len()
+}
+fn main() { work(false) }
+";
+    let (diag, raw, _) = check_json_single("rel_return_branch", src);
+    assert_eq!(diag.get("code").and_then(JsonVal::as_str), Some("E0011"), "{raw}");
+    let rel = diag.get("related").and_then(JsonVal::as_arr).expect("related array");
+    let lines: Vec<i64> = rel
+        .iter()
+        .map(|r| r.get("span").and_then(|s| s.get("line_start")).and_then(JsonVal::as_num).unwrap())
+        .collect();
+    assert_eq!(lines, vec![8], "must not include move on returning branch (line 5):\n{raw}");
+}
+
+#[test]
+fn related_json_move_excludes_reassigned_branch() {
+    let src = "\
+fn take(move s: List[i64]) {}
+fn work(c: bool) {
+    var a = List[i64].new()
+    if c {
+        take(move a)
+        a = List[i64].new()
+    }
+    take(move a)
+    let _ = a.len()
+}
+fn main() { work(false) }
+";
+    let (diag, raw, _) = check_json_single("rel_reassign_branch", src);
+    assert_eq!(diag.get("code").and_then(JsonVal::as_str), Some("E0011"), "{raw}");
+    let rel = diag.get("related").and_then(JsonVal::as_arr).expect("related array");
+    let lines: Vec<i64> = rel
+        .iter()
+        .map(|r| r.get("span").and_then(|s| s.get("line_start")).and_then(JsonVal::as_num).unwrap())
+        .collect();
+    assert_eq!(lines, vec![8], "must not include move followed by reassignment (line 5):\n{raw}");
+}
+
+#[test]
+fn related_json_move_break_continue_match_loop() {
+    // (a) break: move before break reaches after-loop use, move in earlier non-breaking branch does not if reassigned.
+    let src_break = "\
+fn take(move s: List[i64]) {}
+fn work(c: bool) {
+    var a = List[i64].new()
+    for _ in 0..2 {
+        if c {
+            take(move a)
+            break
+        }
+        take(move a)
+        a = List[i64].new()
+    }
+    let _ = a.len()
+}
+fn main() { work(true) }
+";
+    let (diag, raw, _) = check_json_single("rel_break", src_break);
+    assert_eq!(diag.get("code").and_then(JsonVal::as_str), Some("E0011"), "{raw}");
+    let lines: Vec<i64> = diag
+        .get("related")
+        .and_then(JsonVal::as_arr)
+        .unwrap()
+        .iter()
+        .map(|r| r.get("span").and_then(|s| s.get("line_start")).and_then(JsonVal::as_num).unwrap())
+        .collect();
+    assert_eq!(lines, vec![6], "break case should only point to line 6:\n{raw}");
+
+    // (b) continue: move before continue reaches next iteration, not line after if; reassigned move does not.
+    let src_continue = "\
+fn take(move s: List[i64]) {}
+fn work(c: bool) {
+    var a = List[i64].new()
+    for _ in 0..2 {
+        let _ = a.len()
+        if c {
+            take(move a)
+            continue
+        }
+        take(move a)
+        a = List[i64].new()
+    }
+}
+fn main() { work(true) }
+";
+    let (diag, raw, _) = check_json_single("rel_continue", src_continue);
+    assert_eq!(diag.get("code").and_then(JsonVal::as_str), Some("E0011"), "{raw}");
+    let lines: Vec<i64> = diag
+        .get("related")
+        .and_then(JsonVal::as_arr)
+        .unwrap()
+        .iter()
+        .map(|r| r.get("span").and_then(|s| s.get("line_start")).and_then(JsonVal::as_num).unwrap())
+        .collect();
+    assert_eq!(lines, vec![7], "continue case should only point to line 7:\n{raw}");
+
+    // (c) match arm that returns is excluded.
+    let src_match = "\
+fn take(move s: List[i64]) {}
+fn work(k: i64) {
+    let a = List[i64].new()
+    match k {
+        0 => {
+            take(move a)
+            return
+        }
+        1 => {
+            take(move a)
+        }
+        _ => {}
+    }
+    let _ = a.len()
+}
+fn main() { work(1) }
+";
+    let (diag, raw, _) = check_json_single("rel_match_ret", src_match);
+    assert_eq!(diag.get("code").and_then(JsonVal::as_str), Some("E0011"), "{raw}");
+    let lines: Vec<i64> = diag
+        .get("related")
+        .and_then(JsonVal::as_arr)
+        .unwrap()
+        .iter()
+        .map(|r| r.get("span").and_then(|s| s.get("line_start")).and_then(JsonVal::as_num).unwrap())
+        .collect();
+    assert_eq!(lines, vec![10], "match case must exclude returning arm (line 6):\n{raw}");
+}

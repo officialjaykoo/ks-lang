@@ -616,7 +616,7 @@ impl Checker {
             let ty = self.push_path(&h, s, e.part)
             if e.flags & UNMARKED != 0 { made.node = h.copy_fix(s, self.module, ty).unwrap_or(NONE) }
             let rel_start = self.related.len().wrapping_to_u32()
-            self.collect_move_related(s, e, at.first)
+            self.collect_move_related(e)
             let rel_added = self.related.len() - rel_start.to_usize()
             if rel_added > 0 {
                 made.rel_from = rel_start
@@ -629,7 +629,9 @@ impl Checker {
     }
 
     // Collects move/defer related places for a move error (called only on the error path).
-    fn collect_move_related(inout self, s: Sources, e: Found, use_first: u32) {
+    // Uses flow-sensitive reaching-move analysis over `Accesses` so moves on paths that
+    // exited (`return`/`break`/`continue`) or reassigned the variable are never reported.
+    fn collect_move_related(inout self, e: Found) {
         if e.kind == Wrong.MovedBeforeDefer {
             if e.move_at != NONE {
                 let un = self.body.node(e.move_at)
@@ -643,46 +645,26 @@ impl Checker {
         }
         let is_loop = (e.flags & BY_LOOP) != 0
         let label = if is_loop { mistakes.REL_MOVED_EARLIER_ITER } else { mistakes.REL_MOVED_HERE }
-        let rel_start = self.related.len()
-        var count = 0u8
-        if e.move_at != NONE && e.move_at.to_usize() < self.flow.made.entries.len() {
-            let me = self.flow.made.entries[checked e.move_at.to_usize()]
-            if me.at != NONE {
-                let mn = self.body.node(me.at)
-                self.related.push(RelatedPlace(first: mn.first, last: mn.last, label: label))
-                count += 1
-            }
-        }
-        if is_loop { return }
         let root_local = self.flow.made.path(self.flow.made.path(e.part).root).number
-        var use_idx = self.flow.made.entries.len()
-        for (idx, ent) in self.flow.made.entries.iter().enumerate() {
-            if ent.at == e.node {
-                use_idx = idx
-                break
-            }
+        var reach = Reach(
+            target_path: e.part,
+            root_local: root_local,
+            target_node: e.node,
+            sites: List.new(),
+            gone: false,
+            frames: List.new(),
+            result: List.new(),
+        )
+        reach.run(self.flow.made, 0, self.flow.made.entries.len())
+        // Fallback to the tracked move entry if the flow scan found nothing (e.g. implicit/synthetic use node).
+        if reach.result.is_empty() && e.move_at != NONE && e.move_at.to_usize() < self.flow.made.entries.len() {
+            let me = self.flow.made.entries[checked e.move_at.to_usize()]
+            if me.at != NONE { reach.result.push(me.at) }
         }
-        var after_idx = 0usize
-        var depth = 0u32
-        for idx in 0..use_idx {
-            let ent = self.flow.made.entries[checked idx]
-            if ent.act == Act.Branch || ent.act == Act.Loop {
-                depth += 1
-            } else if ent.act == Act.EndBranch || ent.act == Act.EndLoop {
-                if depth > 0 { depth -= 1 }
-            } else if depth == 0 {
-                if (ent.act == Act.Store && is_in(self.flow.made, e.part, ent.a)) || (ent.act == Act.Bind && ent.a == root_local) {
-                    after_idx = idx + 1
-                }
-            }
-        }
-        for idx in after_idx..use_idx {
-            if count >= 3 { break }
-            let ent = self.flow.made.entries[checked idx]
-            if ent.act != Act.Consume || ent.at == NONE { continue }
-            if ent.a != e.part && !is_in(self.flow.made, e.part, ent.a) && !is_in(self.flow.made, ent.a, e.part) { continue }
-            let mn = self.body.node(ent.at)
-            if !s.file(self.which).is_before(self.part, mn.first, use_first) { continue }
+        let rel_start = self.related.len()
+        for node_id in reach.result.iter() {
+            if self.related.len() - rel_start >= 3 { break }
+            let mn = self.body.node(node_id)
             var dup = false
             for k in rel_start..self.related.len() {
                 let prev = self.related[checked k]
@@ -691,9 +673,7 @@ impl Checker {
                     break
                 }
             }
-            if dup { continue }
-            self.related.push(RelatedPlace(first: mn.first, last: mn.last, label: label))
-            count += 1
+            if !dup { self.related.push(RelatedPlace(first: mn.first, last: mn.last, label: label)) }
         }
     }
 
@@ -813,5 +793,188 @@ impl Checker {
         var part = local.ty
         if e.other == mistakes.OF_PATH { for step in steps.iter().rev() { part = self.push_field(&h, s, part, step) } }
         Ok(self.fail(e))
+    }
+}
+
+type ReachFrame {
+    breaks: List[u32],
+    breaks_live: bool,
+    next: List[u32],
+    next_live: bool,
+}
+
+type Reach {
+    target_path: u32,
+    root_local: u32,
+    target_node: u32,
+    sites: List[u32],
+    gone: bool,
+    frames: List[ReachFrame],
+    result: List[u32],
+}
+
+fn reach_union(inout dst: List[u32], src: Slice[u32]) -> bool {
+    var grew = false
+    for x in src {
+        if dst.len() >= 6 { break }
+        if !dst.contains(x) {
+            dst.push(x)
+            grew = true
+        }
+    }
+    grew
+}
+
+impl Reach {
+    fn record_hit(inout self) {
+        let _ = reach_union(&self.result, self.sites[..])
+    }
+
+    fn run(inout self, a: Accesses, from: usize, to: usize) {
+        var at = from
+        while at < to && !self.gone {
+            let e = a.entries[checked at]
+            at += 1
+            match e.act {
+                Act.Read => { if e.at == self.target_node { self.record_hit() } }
+                Act.Target => { if e.at == self.target_node { self.record_hit() } }
+                Act.Modify => { if e.at == self.target_node { self.record_hit() } }
+                Act.Store => {
+                    if is_in(a, self.target_path, e.a) { self.sites.clear() }
+                }
+                Act.Consume => {
+                    if e.at == self.target_node { self.record_hit() }
+                    if e.a == self.target_path || is_in(a, self.target_path, e.a) || is_in(a, e.a, self.target_path) {
+                        self.sites.clear()
+                        if e.at != NONE { self.sites.push(e.at) }
+                    }
+                }
+                Act.Bind => {
+                    if e.a == self.root_local { self.sites.clear() }
+                }
+                Act.End => {
+                    let path = if e.a.to_usize() < a.starts.len() { a.starts[checked e.a.to_usize()] } else { NONE }
+                    if path != NONE && is_in(a, self.target_path, path) { self.sites.clear() }
+                }
+                Act.Closure => {
+                    let of = a.closures[checked e.a.to_usize()]
+                    for i in of.first..of.first + of.count {
+                        let c = a.captures[checked i.to_usize()]
+                        if !c.is_own && c.at == self.target_node { self.record_hit() }
+                    }
+                    let before = self.sites.clone()
+                    self.run(a, of.start.to_usize(), of.end.to_usize())
+                    self.sites = before
+                    self.gone = false
+                    at = of.end.to_usize() + 1
+                }
+                Act.Deferred => {
+                    let before = self.sites.clone()
+                    self.run(a, at, e.a.to_usize())
+                    self.sites = before
+                    self.gone = false
+                    at = e.a.to_usize()
+                }
+                Act.Registered => {
+                    let before = self.sites.clone()
+                    self.run(a, at, e.a.to_usize())
+                    self.sites = before
+                    self.gone = false
+                    at = e.a.to_usize()
+                }
+                Act.Call => {
+                    let call = a.calls[checked e.a.to_usize()]
+                    for i in call.first..call.first + call.count {
+                        let arg = a.args[checked i.to_usize()]
+                        if arg.at == self.target_node { self.record_hit() }
+                    }
+                }
+                Act.Branch => {
+                    self.branch(a, at)
+                    at = e.a.to_usize()
+                }
+                Act.Loop => {
+                    self.loop_of(a, at, e.a.to_usize() - 1)
+                    at = e.a.to_usize()
+                }
+                Act.Break => {
+                    if !self.frames.is_empty() {
+                        let top = self.frames.len() - 1
+                        let _ = reach_union(&self.frames[checked top].breaks, self.sites[..])
+                        self.frames[checked top].breaks_live = true
+                    }
+                    self.gone = true
+                }
+                Act.Continue => {
+                    if !self.frames.is_empty() {
+                        let top = self.frames.len() - 1
+                        let _ = reach_union(&self.frames[checked top].next, self.sites[..])
+                        self.frames[checked top].next_live = true
+                    }
+                    self.gone = true
+                }
+                Act.Exit => { self.gone = true }
+                Act.Never => { self.gone = true }
+                Act.Block => {
+                    self.run(a, at, e.a.to_usize())
+                    at = e.a.to_usize()
+                }
+                Act.Stmt => {
+                    self.run(a, at, e.a.to_usize())
+                    at = e.a.to_usize()
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn branch(inout self, a: Accesses, first: usize) {
+        let before = self.sites.clone()
+        var joined = List[u32].new()
+        var any_live = false
+        var at = first
+        while a.entries[checked at].act == Act.Arm {
+            let arm = a.entries[checked at]
+            self.sites = before.clone()
+            self.gone = false
+            self.run(a, at + 1, arm.a.to_usize())
+            at = arm.a.to_usize()
+            if !self.gone {
+                let _ = reach_union(&joined, self.sites[..])
+                any_live = true
+            }
+        }
+        if any_live {
+            self.sites = joined
+            self.gone = false
+        } else {
+            self.sites = before
+            self.gone = true
+        }
+    }
+
+    fn loop_of(inout self, a: Accesses, first: usize, end: usize) {
+        var entry = self.sites.clone()
+        var last_breaks = List[u32].new()
+        var last_breaks_live = false
+        for _ in 0..3 {
+            self.sites = entry.clone()
+            self.gone = false
+            self.frames.push(ReachFrame(breaks: List.new(), breaks_live: false, next: List.new(), next_live: false))
+            self.run(a, first, end)
+            let frame = self.frames.pop().unwrap()
+            var next = frame.next
+            if !self.gone { let _ = reach_union(&next, self.sites[..]) }
+            last_breaks = frame.breaks
+            last_breaks_live = frame.breaks_live
+            if !reach_union(&entry, next[..]) { break }
+        }
+        if last_breaks_live {
+            self.sites = last_breaks
+            self.gone = false
+        } else {
+            self.sites = entry
+            self.gone = true
+        }
     }
 }
