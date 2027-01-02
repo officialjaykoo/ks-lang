@@ -128,23 +128,28 @@ def copy_windows_headers(clang_resource_dir):
         "malloc.h", "memory.h", "share.h", "unistd.h", "pthread.h",
         "winsock2.h", "ws2tcpip.h", "windows.h",
     ]
-    probe = "\n".join(f"#include <{h}>" for h in seed_headers) + "\n"
-    res = subprocess.run(
-        ["clang", "-x", "c", "-fsyntax-only", "-M", "-"],
-        input=probe, capture_output=True, text=True, check=True,
-    )
+    probes = [
+        "\n".join(f"#include <{h}>" for h in seed_headers) + "\n",
+        # Also probe windows.h standalone (without winsock2.h first) so winsock.h's transitive headers are included.
+        "#include <windows.h>\n",
+    ]
     mingw_inc = os.path.normcase(os.path.abspath(os.path.join(MINGW, "include")))
     mingw_dst = os.path.join(FOLDER, "include", "mingw")
     os.makedirs(mingw_dst, exist_ok=True)
-    # Parse Make dependency output (strip target `-.o:` and line-continuation `\`).
-    body = res.stdout.split(":", 1)[1].replace("\\\n", " ")
-    for tok in body.split():
-        norm = os.path.normcase(os.path.abspath(tok))
-        if norm.startswith(mingw_inc + os.sep) and os.path.isfile(tok):
-            rel = os.path.relpath(tok, os.path.join(MINGW, "include"))
-            dst = os.path.join(mingw_dst, rel)
-            os.makedirs(os.path.dirname(dst), exist_ok=True)
-            shutil.copyfile(tok, dst)
+    for probe in probes:
+        res = subprocess.run(
+            ["clang", "-x", "c", "-fsyntax-only", "-M", "-"],
+            input=probe, capture_output=True, text=True, check=True,
+        )
+        # Parse Make dependency output (strip target `-.o:` and line-continuation `\`).
+        body = res.stdout.split(":", 1)[1].replace("\\\n", " ")
+        for tok in body.split():
+            norm = os.path.normcase(os.path.abspath(tok))
+            if norm.startswith(mingw_inc + os.sep) and os.path.isfile(tok):
+                rel = os.path.relpath(tok, os.path.join(MINGW, "include"))
+                dst = os.path.join(mingw_dst, rel)
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                shutil.copyfile(tok, dst)
 
 
 def main():
