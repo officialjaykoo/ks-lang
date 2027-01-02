@@ -28,10 +28,10 @@ cargo build --release --manifest-path $benchToml -p http-rust-safe -p http-loadg
 if ($LASTEXITCODE -ne 0) { throw "cargo build of the Rust server or the load generator failed" }
 $buildDir = Join-Path $PSScriptRoot "build"
 New-Item -ItemType Directory -Force $buildDir | Out-Null
-$ksServer = Join-Path $buildDir "http-pado.exe"
-& (Join-Path $repoRoot "bench\code\build\pado.exe") build (Join-Path $repoRoot "examples\http\main.pa") -o $ksServer
+$padoServer = Join-Path $buildDir "http-pado.exe"
+& (Join-Path $repoRoot "bench\code\build\pado.exe") build (Join-Path $repoRoot "examples\http\main.pa") -o $padoServer
 if ($LASTEXITCODE -ne 0) { throw "pado build of the server failed" }
-$servers = [ordered]@{ pado = $ksServer; rust = Join-Path $repoRoot "bench\target\release\http-rust-safe.exe" }
+$servers = [ordered]@{ pado = $padoServer; rust = Join-Path $repoRoot "bench\target\release\http-rust-safe.exe" }
 $loadgen = Join-Path $repoRoot "bench\target\release\http-loadgen.exe"
 
 $cases = @(

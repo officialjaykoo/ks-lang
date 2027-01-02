@@ -20,7 +20,7 @@ To try a change of std without a build, set `PADO_STD` to its folder: `pado` the
 | `python bench/code/run.py programs` | Small programs (`bench/mir/programs`) do the same, built by the Pado compiler and by the one from before |
 | `python bench/mir/run.py prove`, then `edits`, `threads`, `alter` | MIR and proofs of the Pado compiler: what has to be proven, the same after an edit and with threads, and damaged proofs are found |
 | `pado test compiler/NAME_test.pa` | Tests of parts of the Pado compiler, in Pado. `programs_test.pa` has programs that only it gets right |
-| `python scripts/check_proofs.py loans KSC N`, `values KSC N` | Generated programs about views and about what values own: right output, and no use of freed memory |
+| `python scripts/check_proofs.py loans PADO N`, `values PADO N` | Generated programs about views and about what values own: right output, and no use of freed memory |
 
 ## What each file covers
 

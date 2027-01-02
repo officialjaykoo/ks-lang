@@ -1,6 +1,6 @@
 use std::process::Command;
 
-fn run_ks(name: &str, src: &str) -> String {
+fn run_pado(name: &str, src: &str) -> String {
     let pado = env!("CARGO_BIN_EXE_pado");
     let dir = std::env::temp_dir().join(format!("pado_s2_sync_{name}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -46,7 +46,7 @@ fn expect_err(name: &str, src: &str, code: &str) {
 
 #[test]
 fn thread_spawn_and_join_values() {
-    let out = run_ks(
+    let out = run_pado(
         "spawn_join",
         r#"
 use std.thread.thread_spawn
@@ -83,7 +83,7 @@ fn main() {
 
 #[test]
 fn scoped_threads_atomics_and_mutex_contention() {
-    let out = run_ks(
+    let out = run_pado(
         "scoped_mutex_atomic",
         r#"
 use std.sync.AtomicI64
@@ -138,7 +138,7 @@ fn main() {
 
 #[test]
 fn rwlock_and_all_atomic_types() {
-    let out = run_ks(
+    let out = run_pado(
         "rwlock_atomics",
         r#"
 use std.sync.AtomicBool
@@ -362,7 +362,7 @@ fn main() {
 }
 "#;
 
-    let out = run_ks("futex_mutex_contention", src);
+    let out = run_pado("futex_mutex_contention", src);
     assert_eq!(out.trim(), "160000 40000");
 }
 
@@ -428,6 +428,6 @@ fn main() {
 }
 "#;
 
-    let out = run_ks("mutex_align64", src);
+    let out = run_pado("mutex_align64", src);
     assert_eq!(out.trim(), "mutex-align64-ok");
 }

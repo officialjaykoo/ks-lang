@@ -483,7 +483,7 @@ fn main() {
 }
 
 #[test]
-fn rust_habit_string_and_str_len_hint_and_ksc_fix() {
+fn rust_habit_string_and_str_len_hint_and_pado_fix() {
     let dir = test_dir("habit_string_len");
     let pado_file = dir.join("str_len.pa");
     let exe = dir.join(if cfg!(windows) {

@@ -1,8 +1,8 @@
 """Generated programs that show a mistake of the compiler when they run.
 
-    python scripts/check_proofs.py loans KSC N [SEED]    N programs of 40 functions about views: what
+    python scripts/check_proofs.py loans PADO N [SEED]    N programs of 40 functions about views: what
                                                          compiles runs with the malloc in memory_oracle.c
-    python scripts/check_proofs.py values KSC N [SEED]   N programs about values and what they own, built
+    python scripts/check_proofs.py values PADO N [SEED]   N programs about values and what they own, built
                                                          in three ways: the output that value_programs.py knows, one
                                                          drop for each value, and the malloc in memory_oracle.c.
                                                          What fails is made smaller, with PADO_SHRINK (400) tries

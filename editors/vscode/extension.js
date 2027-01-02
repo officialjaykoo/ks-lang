@@ -28,7 +28,7 @@ function utf8ByteOffsetToUtf16(text, byteOffset) {
 
 function getConfig() {
   const cfg = vscode.workspace.getConfiguration("pado");
-  const kscPath = cfg.get("kscPath", "pado") || "pado";
+  const padoPath = cfg.get("padoPath", "pado") || "pado";
   const libPaths = cfg.get("libPaths", []);
   const libArgs = [];
   if (Array.isArray(libPaths)) {
@@ -49,7 +49,7 @@ function getConfig() {
     : process.platform === "win32"
       ? "C:\\msys64\\mingw64"
       : "";
-  return { kscPath, libArgs, mingwPath };
+  return { padoPath, libArgs, mingwPath };
 }
 
 function buildExecOptions(mingwPath) {
@@ -159,13 +159,13 @@ class PadoLspClient {
     if (this.proc || this.stopping) {
       return;
     }
-    const { kscPath, mingwPath } = getConfig();
+    const { padoPath, mingwPath } = getConfig();
     const opts = buildExecOptions(mingwPath);
     let proc;
     try {
-      proc = spawn(kscPath, ["lsp"], { stdio: ["pipe", "pipe", "pipe"], windowsHide: true, env: opts.env });
+      proc = spawn(padoPath, ["lsp"], { stdio: ["pipe", "pipe", "pipe"], windowsHide: true, env: opts.env });
     } catch (err) {
-      this.onSpawnError(kscPath, err);
+      this.onSpawnError(padoPath, err);
       return;
     }
     this.proc = proc;
@@ -186,7 +186,7 @@ class PadoLspClient {
         this.ready = false;
       }
       this.rejectAll(err);
-      this.onSpawnError(kscPath, err);
+      this.onSpawnError(padoPath, err);
     });
 
     proc.stdout.on("data", (chunk) => this.onData(chunk));
@@ -444,19 +444,19 @@ function activate(context) {
   const whySlowCollection = vscode.languages.createDiagnosticCollection("pado-why-slow");
   context.subscriptions.push(diagCollection, whySlowCollection);
 
-  let warnedMissingKsc = false;
-  function warnKscOnce(kscPath, err) {
-    if (warnedMissingKsc) {
+  let warnedMissingPado = false;
+  function warnPadoOnce(padoPath, err) {
+    if (warnedMissingPado) {
       return;
     }
-    warnedMissingKsc = true;
+    warnedMissingPado = true;
     const detail = err && err.code === "ENOENT"
-      ? `Could not find "${kscPath}". Set "pado.padoPath" in VS Code settings or add pado to PATH.`
-      : `Failed to start "${kscPath}": ${err ? err.message : "unknown error"}`;
+      ? `Could not find "${padoPath}". Set "pado.padoPath" in VS Code settings or add pado to PATH.`
+      : `Failed to start "${padoPath}": ${err ? err.message : "unknown error"}`;
     vscode.window.showWarningMessage(`Pado: ${detail}`);
   }
 
-  const client = new PadoLspClient(diagCollection, warnKscOnce);
+  const client = new PadoLspClient(diagCollection, warnPadoOnce);
   activeClient = client;
   client.start();
 
@@ -753,13 +753,13 @@ function activate(context) {
           return;
         }
       }
-      const { kscPath, mingwPath } = getConfig();
-      execFile(kscPath, ["fix", targetUri.fsPath], buildExecOptions(mingwPath), async (err, _stdout, stderr) => {
+      const { padoPath, mingwPath } = getConfig();
+      execFile(padoPath, ["fix", targetUri.fsPath], buildExecOptions(mingwPath), async (err, _stdout, stderr) => {
         if (isSpawnError(err)) {
-          warnKscOnce(kscPath, err);
+          warnPadoOnce(padoPath, err);
           return;
         }
-        warnedMissingKsc = false;
+        warnedMissingPado = false;
         await vscode.commands.executeCommand("workbench.action.files.revert", targetUri);
         const reloaded = await vscode.workspace.openTextDocument(targetUri);
         client.didSave(reloaded);
@@ -786,7 +786,7 @@ function activate(context) {
           return;
         }
       }
-      const { kscPath, libArgs, mingwPath } = getConfig();
+      const { padoPath, libArgs, mingwPath } = getConfig();
       const stamp = `${process.pid}_${Date.now()}`;
       const tmpJson = path.join(os.tmpdir(), `pado_why_slow_${stamp}.json`);
       const tmpExe = path.join(
@@ -796,7 +796,7 @@ function activate(context) {
       const tmpObj = path.join(os.tmpdir(), `pado_why_slow_${stamp}.o`);
 
       const args = ["build", "--why-slow-json", tmpJson, ...libArgs, doc.uri.fsPath, "-o", tmpExe];
-      execFile(kscPath, args, buildExecOptions(mingwPath), (err, _stdout, stderr) => {
+      execFile(padoPath, args, buildExecOptions(mingwPath), (err, _stdout, stderr) => {
         const cleanup = () => {
           for (const p of [tmpJson, tmpExe, tmpObj]) {
             try {
@@ -807,10 +807,10 @@ function activate(context) {
 
         if (isSpawnError(err)) {
           cleanup();
-          warnKscOnce(kscPath, err);
+          warnPadoOnce(padoPath, err);
           return;
         }
-        warnedMissingKsc = false;
+        warnedMissingPado = false;
 
         if (err) {
           cleanup();
@@ -888,7 +888,7 @@ function activate(context) {
     }),
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration("pado.padoPath") || e.affectsConfiguration("pado.mingwPath")) {
-        warnedMissingKsc = false;
+        warnedMissingPado = false;
         client.restart();
       }
     })

@@ -1,9 +1,9 @@
 """Large programs in Pado and Rust that do the same, to measure how long builds take.
 
     python scripts/big_programs.py gen DIR LINES..     DIR/LINES/pado/*.pa and DIR/LINES/rust/src/*.rs, with about LINES lines each
-    python scripts/big_programs.py time DIR ROUNDS KSC[=LABEL].. -- LINES..
+    python scripts/big_programs.py time DIR ROUNDS PADO[=LABEL].. -- LINES..
         builds each of them with each compiler and with `cargo build --release`, in turns, and checks that all print the same
-    python scripts/big_programs.py edit DIR ROUNDS KSC[=LABEL].. -- LINES..
+    python scripts/big_programs.py edit DIR ROUNDS PADO[=LABEL].. -- LINES..
         changes one function in both languages, then builds and checks (`pado check`, `cargo check`) with what the
         builds before left, again in turns
 
@@ -48,7 +48,7 @@ def rust_lines(lines, indent):
 
 def records(r, n):
     fields = [f'{w}{i}' for i, w in enumerate(r.sample(['price', 'stock', 'weight', 'sold', 'rank', 'level', 'owner', 'zone'], r.randrange(3, 7)))]
-    init_ks = ', '.join(f'{f}: ((x >> {i * 5 + 1}u64) & 1023u64).wrapping_to_i64()' for i, f in enumerate(fields))
+    init_pado = ', '.join(f'{f}: ((x >> {i * 5 + 1}u64) & 1023u64).wrapping_to_i64()' for i, f in enumerate(fields))
     init_rs = ', '.join(f'{f}: ((x >> {i * 5 + 1}u64) & 1023u64) as i64' for i, f in enumerate(fields))
     total = ' + '.join(f'self.{f} * {r.randrange(2, 90)}' for f in fields)
     step = arith(r, 'x', 2)
@@ -79,7 +79,7 @@ fn make_records{n}(seed: u64, count: usize) -> List[Record{n}] {{
     var x = seed
     for i in 0usize..count {{
 {join(step, 8)}
-        out.push(Record{n}(name: f"r{{i}}-{{x & 255u64}}".to_string(), {init_ks}))
+        out.push(Record{n}(name: f"r{{i}}-{{x & 255u64}}".to_string(), {init_pado}))
     }}
     out
 }}
@@ -385,10 +385,10 @@ fn run{n}(seed: u64) -> u64 {{
 
 
 def chains(r, n):
-    parts_ks, parts_rs = [], []
+    parts_pado, parts_rs = [], []
     for i in range(r.randrange(2, 5)):
         m, a, least, take = r.randrange(2, 40), r.randrange(1, 99), r.randrange(50, 900), r.randrange(5, 30)
-        parts_ks += [f'let s{i} = xs.iter().map(fn(x) => x * {m} + {a}).filter(fn(x) => x > {least}).take({take}usize).sum()',
+        parts_pado += [f'let s{i} = xs.iter().map(fn(x) => x * {m} + {a}).filter(fn(x) => x > {least}).take({take}usize).sum()',
                      f'sum = sum ^ s{i}.wrapping_to_u64()']
         parts_rs += [f'let s{i}: i64 = xs.iter().map(|x| x * {m} + {a}).filter(|x| *x > {least}).take({take}).sum();',
                      f'sum = sum ^ s{i} as u64;']
@@ -399,7 +399,7 @@ def chains(r, n):
         xs.push((seed.wrapping_mul(i + {k}u64) & 1023u64).wrapping_to_i64())
     }}
     var sum = 0u64
-{join(parts_ks, 4)}
+{join(parts_pado, 4)}
     let large: List[i64] = xs.iter().filter(fn(x) => x > {d}).map(fn(x) => x - {d}).collect()
     for (i, v) in large.iter().enumerate() {{
         sum = sum.wrapping_add((i.wrapping_to_i64() * v).wrapping_to_u64())

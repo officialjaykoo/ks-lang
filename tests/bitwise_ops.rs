@@ -1,6 +1,6 @@
 use std::process::Command;
 
-fn run_ks(name: &str, src: &str) -> String {
+fn run_pado(name: &str, src: &str) -> String {
     let tmp = std::env::temp_dir().join("pado_bitwise_ops_test");
     std::fs::create_dir_all(&tmp).unwrap();
     let pado_file = tmp.join(format!("{name}.pa"));
@@ -21,7 +21,7 @@ fn run_ks(name: &str, src: &str) -> String {
 
 #[test]
 fn bitwise_signed_unsigned_and_bool() {
-    let out = run_ks(
+    let out = run_pado(
         "signed_unsigned_bool",
         r#"
 fn main() {
@@ -136,7 +136,7 @@ false true true false false true
 
 #[test]
 fn bitwise_precedence() {
-    let out = run_ks(
+    let out = run_pado(
         "precedence",
         r#"
 fn main() {
@@ -167,7 +167,7 @@ fn main() {
 
 #[test]
 fn bitwise_compound_assignments() {
-    let out = run_ks(
+    let out = run_pado(
         "compound",
         r#"
 fn main() {
@@ -225,7 +225,7 @@ false true false"
 
 #[test]
 fn bitwise_not_on_ints_and_bools() {
-    let out = run_ks(
+    let out = run_pado(
         "unary_not",
         r#"
 fn main() {
@@ -262,7 +262,7 @@ false true"
 
 #[test]
 fn shift_by_width_masked_and_signedness() {
-    let out = run_ks(
+    let out = run_pado(
         "shift_by_width",
         r#"
 fn main() {
@@ -294,7 +294,7 @@ fn main() {
 
 #[test]
 fn amp_call_mark_next_to_binary_bitand() {
-    let out = run_ks(
+    let out = run_pado(
         "amp_call_mark_and_bitand",
         r#"
 fn mix_into(inout acc: u64, mask: u64) {
@@ -324,7 +324,7 @@ fn main() {
 
 #[test]
 fn user_type_bitwise_traits() {
-    let out = run_ks(
+    let out = run_pado(
         "user_type_traits",
         r#"
 type Flags { bits: u32 }
@@ -380,7 +380,7 @@ fn main() {
 
 #[test]
 fn rem_assign_and_user_type_compound_assign() {
-    let out = run_ks(
+    let out = run_pado(
         "rem_and_user_compound",
         r#"
 type Acc { v: u32 }

@@ -1,6 +1,6 @@
 use std::process::Command;
 
-fn run_ksc_test(name: &str, src: &str) {
+fn run_pado_test(name: &str, src: &str) {
     let pado = env!("CARGO_BIN_EXE_pado");
     let dir = std::env::temp_dir().join(format!("pado_rev_rt_abi_{name}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -55,7 +55,7 @@ fn test_enum_align_and_closure() {
     assert(f(5) == 105)
 }
 "#;
-    run_ksc_test("enum_align_and_closure", src);
+    run_pado_test("enum_align_and_closure", src);
 }
 
 #[test]
@@ -92,5 +92,5 @@ fn test_concurrent_external_par_for() {
     assert(total.load(Ordering.SeqCst) == 39980000)
 }
 "#;
-    run_ksc_test("concurrent_external_par_for", src);
+    run_pado_test("concurrent_external_par_for", src);
 }

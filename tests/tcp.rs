@@ -2,7 +2,7 @@
 
 use std::process::Command;
 
-fn run_ks(name: &str, src: &str) -> String {
+fn run_pado(name: &str, src: &str) -> String {
     let dir = std::env::temp_dir().join(format!("pado_test_tcp_{name}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -17,7 +17,7 @@ fn run_ks(name: &str, src: &str) -> String {
 
 #[test]
 fn socket_addresses_parse_and_show() {
-    let out = run_ks(
+    let out = run_pado(
         "addr",
         r#"
 use std.net.SocketAddr
@@ -47,7 +47,7 @@ fn main() {
 /// IPv6: text, TCP and UDP with both kinds of `Io`.
 #[test]
 fn ipv6() {
-    let out = run_ks(
+    let out = run_pado(
         "ipv6",
         r#"
 use std.net.SocketAddr
@@ -105,7 +105,7 @@ fn main() {
 /// The program's own `accept`, `send` and `recv` stay apart from the functions of the system library.
 #[test]
 fn echo_over_loopback() {
-    let out = run_ks(
+    let out = run_pado(
         "echo",
         r#"
 use std.net.SocketAddr
@@ -174,7 +174,7 @@ fn main() {
 
 #[test]
 fn errors_and_drops() {
-    let out = run_ks(
+    let out = run_pado(
         "errors",
         r#"
 use std.net.SocketAddr
@@ -216,7 +216,7 @@ fn main() {
 
 #[test]
 fn timeouts_and_shutdown() {
-    let out = run_ks(
+    let out = run_pado(
         "timeouts",
         r#"
 use std.net.SocketAddr
@@ -258,7 +258,7 @@ fn main() {
 /// A limit shorter than a millisecond is one of a millisecond, the longest one is still a limit, `None` is none, and zero is over.
 #[test]
 fn limits_of_any_length() {
-    let out = run_ks(
+    let out = run_pado(
         "limits",
         r#"
 use std.io.EventedIo
@@ -308,7 +308,7 @@ fn main() {
 /// 192.0.2.1 is reserved for examples: nobody answers there.
 #[test]
 fn connecting_has_a_limit() {
-    let out = run_ks(
+    let out = run_pado(
         "connect_within",
         r#"
 use std.io.EventedIo
@@ -361,7 +361,7 @@ fn main() {
 
 #[test]
 fn a_kept_stream_tells_if_it_is_idle() {
-    let out = run_ks(
+    let out = run_pado(
         "idle",
         r#"
 use std.io.EventedIo

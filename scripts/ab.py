@@ -2,7 +2,7 @@
 
     python scripts/ab.py bench OLD NEW [NAME[=ROUNDS]..]   the benches that `ir_diff.py build` left in OLD and NEW
     python scripts/ab.py run ROUNDS OLD_EXE NEW_EXE ARG..  any program
-    python scripts/ab.py check OLD_KSC OLD_TREE NEW_KSC NEW_TREE [ROUNDS]
+    python scripts/ab.py check OLD_PADO OLD_TREE NEW_PADO NEW_TREE [ROUNDS]
 
 The order changes each round. A ratio above 1 means that the new one is faster. `check` prints the
 shortest time without and with `--emit-mir`, which also runs the prover and the verifier. Make an old

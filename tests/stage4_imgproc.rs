@@ -20,7 +20,7 @@ fn stage4_imgproc_filters_match_scalar_emit_simd_ir_and_cli_roundtrips_ppm() {
     let lib_src =
         std::fs::read_to_string(imgproc_dir().join("imgproc.pa")).expect("read imgproc.pa");
 
-    let test_ks = r#"
+    let test_pado = r#"
 fn abs_f64(x: f64) -> f64 {
     if x < 0.0 { -x } else { x }
 }
@@ -138,7 +138,7 @@ fn vector_for_blur_and_sobel_match_scalar_reference() {
 }
 "#;
 
-    let combined = format!("{lib_src}\n{test_ks}");
+    let combined = format!("{lib_src}\n{test_pado}");
     let pado_path = tmp.join("imgproc_test.pa");
     std::fs::write(&pado_path, combined).unwrap();
 
@@ -155,12 +155,12 @@ fn vector_for_blur_and_sobel_match_scalar_reference() {
     );
 
     // 2. Build examples/imgproc/main.pa with --emit-llvm and verify SIMD IR (<4 x double>)
-    let main_ks = imgproc_dir().join("main.pa");
+    let main_pado = imgproc_dir().join("main.pa");
     let cli_exe = tmp.join("pado_imgproc.exe");
     let cli_build = Command::new(pado_bin())
         .args([
             "build",
-            main_ks.to_str().unwrap(),
+            main_pado.to_str().unwrap(),
             "-o",
             cli_exe.to_str().unwrap(),
             "--emit-llvm",

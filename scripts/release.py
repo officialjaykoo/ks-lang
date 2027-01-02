@@ -63,7 +63,7 @@ def write_stubs():
     return path.replace("\\", "/")
 
 
-def make_ksc():
+def make_pado():
     dev = run.Pado
     run.BUILD = os.path.join(run.BUILD, "release")
     os.makedirs(run.BUILD, exist_ok=True)
@@ -150,7 +150,7 @@ def copy_windows_headers(clang_resource_dir):
 def main():
     shutil.rmtree(FOLDER, ignore_errors=True)
     os.makedirs(FOLDER)
-    exe = make_ksc()
+    exe = make_pado()
     if run.WINDOWS:
         os.makedirs(os.path.join(FOLDER, "lib"))
         for name in RUNTIME:

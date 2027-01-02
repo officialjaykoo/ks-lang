@@ -31,7 +31,7 @@ try {
     Write-Host "Ensuring pado and bench workspace dependencies are built..."
     python (Join-Path $repoRoot "bench\code\run.py") build
     if ($LASTEXITCODE -ne 0) { throw "the build of pado failed" }
-    $kscExe = Join-Path $repoRoot "bench\code\build\pado.exe"
+    $padoExe = Join-Path $repoRoot "bench\code\build\pado.exe"
 
     cargo build --release --manifest-path (Join-Path $PSScriptRoot "Cargo.toml") --quiet
     if ($LASTEXITCODE -ne 0) { throw "cargo build bench workspace failed" }
@@ -171,9 +171,9 @@ try {
             ConvertTo-Json -Depth 8 | Set-Content -Path $jsonPath -Encoding UTF8
     }
 
-    function Invoke-InterleavedBench([string]$label, [string]$rustSafeCmd, [string]$ksCmd, [string]$rustBestCmd, [int]$numThreads, [string]$parMode, [int]$affinityMask = 0) {
+    function Invoke-InterleavedBench([string]$label, [string]$rustSafeCmd, [string]$padoCmd, [string]$rustBestCmd, [int]$numThreads, [string]$parMode, [int]$affinityMask = 0) {
         $prevRayon = $env:RAYON_NUM_THREADS
-        $prevKs = $env:PADO_THREADS
+        $prevPado = $env:PADO_THREADS
         $proc = [System.Diagnostics.Process]::GetCurrentProcess()
         $prevAffinity = $proc.ProcessorAffinity
         $pinned = $false
@@ -202,10 +202,10 @@ try {
             }
             $safeIdx = $cmds.Count
             $cmds += $rustSafeCmd
-            $ksIdx = -1
-            if ($ksCmd) {
-                $ksIdx = $cmds.Count
-                $cmds += $ksCmd
+            $padoIdx = -1
+            if ($padoCmd) {
+                $padoIdx = $cmds.Count
+                $cmds += $padoCmd
             }
 
             Invoke-RotatingRuns $label $cmds 3 $Runs $jsonPath
@@ -217,28 +217,28 @@ try {
             $safeMin = [double]$safeSum.min
             $safeStd = [double]$safeSum.stddev
 
-            $ksMed = $null; $ksMin = $null; $ksStd = $null; $ratio = $null; $noisy = $false
-            if ($ksIdx -ge 0) {
-                $ksSum = $data.results[$ksIdx].summary.time_wall_clock
-                $ksMed = [double]$ksSum.median
-                $ksMin = [double]$ksSum.min
-                $ksStd = [double]$ksSum.stddev
-                $ratio = $safeMed / $ksMed
-                if (($ksStd / $ksMed) -gt 0.05 -or ($safeStd / $safeMed) -gt 0.05) {
+            $padoMed = $null; $padoMin = $null; $padoStd = $null; $ratio = $null; $noisy = $false
+            if ($padoIdx -ge 0) {
+                $padoSum = $data.results[$padoIdx].summary.time_wall_clock
+                $padoMed = [double]$padoSum.median
+                $padoMin = [double]$padoSum.min
+                $padoStd = [double]$padoSum.stddev
+                $ratio = $safeMed / $padoMed
+                if (($padoStd / $padoMed) -gt 0.05 -or ($safeStd / $safeMed) -gt 0.05) {
                     $noisy = $true
                 }
                 $noiseTag = if ($noisy) { " [NOISY: sigma > 5%]" } else { "" }
-                $bestTag = if ($null -ne $bestMed) { " | Rust-best={0:F3}s (vs best={1:F4}x)" -f $bestMed, ($bestMed / $ksMed) } else { "" }
+                $bestTag = if ($null -ne $bestMed) { " | Rust-best={0:F3}s (vs best={1:F4}x)" -f $bestMed, ($bestMed / $padoMed) } else { "" }
                 Write-Host ("STATS {0} ({1}t): Pado min={2:F3}s med={3:F3}s sigma={4:F3}s ({5:F1}%) | Rust-safe min={6:F3}s med={7:F3}s sigma={8:F3}s ({9:F1}%) | ratio={10:F4}x{11}{12}" -f `
-                    $label, $numThreads, $ksMin, $ksMed, $ksStd, (100.0 * $ksStd / $ksMed), $safeMin, $safeMed, $safeStd, (100.0 * $safeStd / $safeMed), $ratio, $bestTag, $noiseTag)
+                    $label, $numThreads, $padoMin, $padoMed, $padoStd, (100.0 * $padoStd / $padoMed), $safeMin, $safeMed, $safeStd, (100.0 * $safeStd / $safeMed), $ratio, $bestTag, $noiseTag)
             }
-            return @{ BestMed = $bestMed; SafeMed = $safeMed; SafeMin = $safeMin; SafeStd = $safeStd; PadoMed = $ksMed; PadoMin = $ksMin; PadoStd = $ksStd; Ratio = $ratio; Noisy = $noisy }
+            return @{ BestMed = $bestMed; SafeMed = $safeMed; SafeMin = $safeMin; SafeStd = $safeStd; PadoMed = $padoMed; PadoMin = $padoMin; PadoStd = $padoStd; Ratio = $ratio; Noisy = $noisy }
         } finally {
             if ($pinned) {
                 $proc.ProcessorAffinity = $prevAffinity
             }
             $env:RAYON_NUM_THREADS = $prevRayon
-            $env:PADO_THREADS = $prevKs
+            $env:PADO_THREADS = $prevPado
             Remove-Item -Force -ErrorAction SilentlyContinue $jsonPath
         }
     }
@@ -253,9 +253,9 @@ try {
         $probIndex++
 
         $s = $specs[$name]
-        $ksDir = $s.PadoDir
+        $padoDir = $s.PadoDir
         $rustPkg = $s.RustPkg
-        $bestPkg = if ($s.BestPkg) { $s.BestPkg } else { "$ksDir-rust-best" }
+        $bestPkg = if ($s.BestPkg) { $s.BestPkg } else { "$padoDir-rust-best" }
         $rustBest = Join-Path $PSScriptRoot "target\release\$bestPkg.exe"
         $rustSafe = Join-Path $PSScriptRoot "target\release\$rustPkg.exe"
         $rustSafeMain = Join-Path $PSScriptRoot $s.RustMain
@@ -270,29 +270,29 @@ try {
         $rustSize = Get-StrippedSize $rustSafe
 
         # Measure Pado release compile time and stripped size
-        $ksSrc = if ($s.PadoFile) { Join-Path $PSScriptRoot $s.PadoFile } else { Join-Path $PSScriptRoot "$ksDir\pado\$($ksDir.Replace('-', '_')).pa" }
-        $ksBin = if ($s.PadoFile) { Join-Path $PSScriptRoot "$ksDir\pado\$name.exe" } else { Join-Path $PSScriptRoot "$ksDir\pado\main.exe" }
-        $hasKs = $false
-        $ksCompileS = $null
-        $ksSize = $null
-        if (Test-Path $ksSrc) {
+        $padoSrc = if ($s.PadoFile) { Join-Path $PSScriptRoot $s.PadoFile } else { Join-Path $PSScriptRoot "$padoDir\pado\$($padoDir.Replace('-', '_')).pa" }
+        $padoBin = if ($s.PadoFile) { Join-Path $PSScriptRoot "$padoDir\pado\$name.exe" } else { Join-Path $PSScriptRoot "$padoDir\pado\main.exe" }
+        $hasPado = $false
+        $padoCompileS = $null
+        $padoSize = $null
+        if (Test-Path $padoSrc) {
             Write-Host "Building Pado $name via release pado..."
-            $swKs = [System.Diagnostics.Stopwatch]::StartNew()
-            & $kscExe build $ksSrc -o $ksBin
-            $swKs.Stop()
+            $swPado = [System.Diagnostics.Stopwatch]::StartNew()
+            & $padoExe build $padoSrc -o $padoBin
+            $swPado.Stop()
             if ($LASTEXITCODE -ne 0) { throw "pado build failed for $name" }
-            $ksCompileS = $swKs.Elapsed.TotalSeconds
-            $ksSize = Get-StrippedSize $ksBin
-            $hasKs = $true
+            $padoCompileS = $swPado.Elapsed.TotalSeconds
+            $padoSize = Get-StrippedSize $padoBin
+            $hasPado = $true
         }
 
         Write-Host "`n=== $name (input=$($s.BenchArg)) ==="
-        if ($hasKs) {
-            $sizeRatio = $ksSize / [double]$rustSize
-            Write-Host ("Compile time: Pado={0:F3}s  Rust-safe={1:F3}s" -f $ksCompileS, $rustCompileS)
-            Write-Host ("Stripped size: Pado={0} B  Rust-safe={1} B ({2:F2}x Rust-safe)" -f $ksSize, $rustSize, $sizeRatio)
+        if ($hasPado) {
+            $sizeRatio = $padoSize / [double]$rustSize
+            Write-Host ("Compile time: Pado={0:F3}s  Rust-safe={1:F3}s" -f $padoCompileS, $rustCompileS)
+            Write-Host ("Stripped size: Pado={0} B  Rust-safe={1} B ({2:F2}x Rust-safe)" -f $padoSize, $rustSize, $sizeRatio)
             if ($sizeRatio -gt 2.0) {
-                Write-Warning "BINARY SIZE WARNING: Pado stripped binary ($ksSize B) is > 2x Rust-safe ($rustSize B)!"
+                Write-Warning "BINARY SIZE WARNING: Pado stripped binary ($padoSize B) is > 2x Rust-safe ($rustSize B)!"
             }
         }
 
@@ -314,9 +314,9 @@ try {
                     }
                     $gotSafe = Get-ExeOutput $rustSafe $cArg
                     if (-not (Test-ByteEqual $expBytes $gotSafe)) { throw "$name (rust-safe, ${tc}t) failed byte-exact check" }
-                    if ($hasKs) {
-                        $gotKs = Get-ExeOutput $ksBin $cArg
-                        if (-not (Test-ByteEqual $expBytes $gotKs)) { throw "$name (pado, ${tc}t) failed byte-exact check" }
+                    if ($hasPado) {
+                        $gotPado = Get-ExeOutput $padoBin $cArg
+                        if (-not (Test-ByteEqual $expBytes $gotPado)) { throw "$name (pado, ${tc}t) failed byte-exact check" }
                     }
                 } else {
                     $expW = if ($s.AssertWorkers) { $tc } else { 0 }
@@ -325,9 +325,9 @@ try {
                         $bestCheck = Get-ExeOutput $rustBest $cArg $expW
                         if (-not (Test-ByteEqual $bestCheck $safeCheck)) { throw "$name rust-safe (${tc}t) does not match rust-best" }
                     }
-                    if ($hasKs) {
-                        $ksCheck = Get-ExeOutput $ksBin $cArg $expW
-                        if (-not (Test-ByteEqual $safeCheck $ksCheck)) { throw "$name pado (${tc}t) does not match rust-safe" }
+                    if ($hasPado) {
+                        $padoCheck = Get-ExeOutput $padoBin $cArg $expW
+                        if (-not (Test-ByteEqual $safeCheck $padoCheck)) { throw "$name pado (${tc}t) does not match rust-safe" }
                     }
                 }
             } finally {
@@ -338,33 +338,33 @@ try {
         Write-Host "Output check passed (byte-exact)."
 
         $safeExe = ($rustSafe -replace '\\', '/')
-        $ksExe = if ($hasKs) { ($ksBin -replace '\\', '/') } else { $null }
+        $padoExe = if ($hasPado) { ($padoBin -replace '\\', '/') } else { $null }
         $bestExe = if ($s.HasBest) { ($rustBest -replace '\\', '/') } else { $null }
 
-        $ksCompStr = if ($null -ne $ksCompileS) { $ksCompileS.ToString("F3", $inv) } else { "" }
+        $padoCompStr = if ($null -ne $padoCompileS) { $padoCompileS.ToString("F3", $inv) } else { "" }
         $rsCompStr = $rustCompileS.ToString("F3", $inv)
-        $ksSizeStr = if ($null -ne $ksSize) { "$ksSize" } else { "" }
+        $padoSizeStr = if ($null -ne $padoSize) { "$padoSize" } else { "" }
         $rsSizeStr = "$rustSize"
 
         if ($s.ParallelMode -eq "none") {
             $bArg = $s.BenchArg
-            $res = Invoke-InterleavedBench $name "$safeExe $bArg" $(if ($ksExe) { "$ksExe $bArg" } else { $null }) $(if ($bestExe) { "$bestExe $bArg" } else { $null }) 1 "none"
-            $ksMedStr = if ($null -ne $res.PadoMed) { $res.PadoMed.ToString("F6", $inv) } else { "" }
+            $res = Invoke-InterleavedBench $name "$safeExe $bArg" $(if ($padoExe) { "$padoExe $bArg" } else { $null }) $(if ($bestExe) { "$bestExe $bArg" } else { $null }) 1 "none"
+            $padoMedStr = if ($null -ne $res.PadoMed) { $res.PadoMed.ToString("F6", $inv) } else { "" }
             $bestStr = if ($null -ne $res.BestMed) { $res.BestMed.ToString("F6", $inv) } else { "" }
             $safeStr = $res.SafeMed.ToString("F6", $inv)
             $ratioStr = if ($null -ne $res.Ratio) { $res.Ratio.ToString("F4", $inv) } else { "" }
-            $row = "$date,$commit,$name,$bArg,$ksMedStr,$bestStr,$safeStr,$ratioStr,$safeStr,$ratioStr,$ksCompStr,$rsCompStr,$ksSizeStr,$rsSizeStr"
+            $row = "$date,$commit,$name,$bArg,$padoMedStr,$bestStr,$safeStr,$ratioStr,$safeStr,$ratioStr,$padoCompStr,$rsCompStr,$padoSizeStr,$rsSizeStr"
             Add-Content -Path $csvPath -Value $row -Encoding UTF8
             Write-Host "CSV: $row"
         } else {
             # Single-threaded interleaved run (1t)
             $bArg1 = if ($s.ParallelMode -eq "arg") { "$($s.BenchArg) 1" } else { $s.BenchArg }
-            $res1 = Invoke-InterleavedBench "$name-1t" "$safeExe $bArg1" $(if ($ksExe) { "$ksExe $bArg1" } else { $null }) $(if ($bestExe) { "$bestExe $bArg1" } else { $null }) 1 $s.ParallelMode
-            $ks1Str = if ($null -ne $res1.PadoMed) { $res1.PadoMed.ToString("F6", $inv) } else { "" }
+            $res1 = Invoke-InterleavedBench "$name-1t" "$safeExe $bArg1" $(if ($padoExe) { "$padoExe $bArg1" } else { $null }) $(if ($bestExe) { "$bestExe $bArg1" } else { $null }) 1 $s.ParallelMode
+            $pado1Str = if ($null -ne $res1.PadoMed) { $res1.PadoMed.ToString("F6", $inv) } else { "" }
             $best1Str = if ($null -ne $res1.BestMed) { $res1.BestMed.ToString("F6", $inv) } else { "" }
             $safe1Str = $res1.SafeMed.ToString("F6", $inv)
             $ratio1Str = if ($null -ne $res1.Ratio) { $res1.Ratio.ToString("F4", $inv) } else { "" }
-            $row1 = "$date,$commit,$name-1t,$bArg1,$ks1Str,$best1Str,$safe1Str,$ratio1Str,$safe1Str,$ratio1Str,$ksCompStr,$rsCompStr,$ksSizeStr,$rsSizeStr"
+            $row1 = "$date,$commit,$name-1t,$bArg1,$pado1Str,$best1Str,$safe1Str,$ratio1Str,$safe1Str,$ratio1Str,$padoCompStr,$rsCompStr,$padoSizeStr,$rsSizeStr"
             Add-Content -Path $csvPath -Value $row1 -Encoding UTF8
             Write-Host "CSV(1t): $row1"
 
@@ -377,12 +377,12 @@ try {
             # `BenchArgMT`: a separate input for problems whose 1t and multi-thread costs per item differ too much for one size.
             $inM = if ($s.BenchArgMT) { $s.BenchArgMT } else { $s.BenchArg }
             $bArgM = if ($s.ParallelMode -eq "arg") { "$inM $Threads" } else { $inM }
-            $resM = Invoke-InterleavedBench "$name-${Threads}t" "$safeExe $bArgM" $(if ($ksExe) { "$ksExe $bArgM" } else { $null }) $(if ($bestExe) { "$bestExe $bArgM" } else { $null }) $Threads $s.ParallelMode
-            $ksMStr = if ($null -ne $resM.PadoMed) { $resM.PadoMed.ToString("F6", $inv) } else { "" }
+            $resM = Invoke-InterleavedBench "$name-${Threads}t" "$safeExe $bArgM" $(if ($padoExe) { "$padoExe $bArgM" } else { $null }) $(if ($bestExe) { "$bestExe $bArgM" } else { $null }) $Threads $s.ParallelMode
+            $padoMStr = if ($null -ne $resM.PadoMed) { $resM.PadoMed.ToString("F6", $inv) } else { "" }
             $bestMStr = if ($null -ne $resM.BestMed) { $resM.BestMed.ToString("F6", $inv) } else { "" }
             $safeMStr = $resM.SafeMed.ToString("F6", $inv)
             $ratioMStr = if ($null -ne $resM.Ratio) { $resM.Ratio.ToString("F4", $inv) } else { "" }
-            $rowM = "$date,$commit,$name-${Threads}t,$bArgM,$ksMStr,$bestMStr,$safeMStr,$ratioMStr,$safe1Str,$ratio1Str,$ksCompStr,$rsCompStr,$ksSizeStr,$rsSizeStr"
+            $rowM = "$date,$commit,$name-${Threads}t,$bArgM,$padoMStr,$bestMStr,$safeMStr,$ratioMStr,$safe1Str,$ratio1Str,$padoCompStr,$rsCompStr,$padoSizeStr,$rsSizeStr"
             Add-Content -Path $csvPath -Value $rowM -Encoding UTF8
             Write-Host "CSV(${Threads}t): $rowM"
 
@@ -394,12 +394,12 @@ try {
 
                 # E-core-pinned multi-threaded interleaved run ($ECoreThreads)
                 $bArgE = if ($s.ParallelMode -eq "arg") { "$($s.BenchArg) $ECoreThreads" } else { $s.BenchArg }
-                $resE = Invoke-InterleavedBench "$name-${ECoreThreads}tE" "$safeExe $bArgE" $(if ($ksExe) { "$ksExe $bArgE" } else { $null }) $(if ($bestExe) { "$bestExe $bArgE" } else { $null }) $ECoreThreads $s.ParallelMode $ECoreMask
-                $ksEStr = if ($null -ne $resE.PadoMed) { $resE.PadoMed.ToString("F6", $inv) } else { "" }
+                $resE = Invoke-InterleavedBench "$name-${ECoreThreads}tE" "$safeExe $bArgE" $(if ($padoExe) { "$padoExe $bArgE" } else { $null }) $(if ($bestExe) { "$bestExe $bArgE" } else { $null }) $ECoreThreads $s.ParallelMode $ECoreMask
+                $padoEStr = if ($null -ne $resE.PadoMed) { $resE.PadoMed.ToString("F6", $inv) } else { "" }
                 $bestEStr = if ($null -ne $resE.BestMed) { $resE.BestMed.ToString("F6", $inv) } else { "" }
                 $safeEStr = $resE.SafeMed.ToString("F6", $inv)
                 $ratioEStr = if ($null -ne $resE.Ratio) { $resE.Ratio.ToString("F4", $inv) } else { "" }
-                $rowE = "$date,$commit,$name-${ECoreThreads}tE,$bArgE,$ksEStr,$bestEStr,$safeEStr,$ratioEStr,$safe1Str,$ratio1Str,$ksCompStr,$rsCompStr,$ksSizeStr,$rsSizeStr"
+                $rowE = "$date,$commit,$name-${ECoreThreads}tE,$bArgE,$padoEStr,$bestEStr,$safeEStr,$ratioEStr,$safe1Str,$ratio1Str,$padoCompStr,$rsCompStr,$padoSizeStr,$rsSizeStr"
                 Add-Content -Path $csvPath -Value $rowE -Encoding UTF8
                 Write-Host "CSV(${ECoreThreads}tE): $rowE"
             }

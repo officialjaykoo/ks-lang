@@ -20,7 +20,7 @@ fn stage4_json_parser_rfc8259_conformance_and_direct_state_machine_jumps() {
 
     let json_lib = std::fs::read_to_string(json_example_path()).expect("read examples/json/json.pa");
 
-    let tests_ks = r#"
+    let tests_pado = r#"
 fn is_ok_str(s: Str) -> bool {
     match parse_json_str(s) {
         Ok(_) => true,
@@ -214,7 +214,7 @@ fn reject_invalid_rfc8259_inputs_and_invalid_utf8() {
 }
 "#;
 
-    let combined = format!("{json_lib}\n{tests_ks}");
+    let combined = format!("{json_lib}\n{tests_pado}");
     let pado_path = tmp.join("json_test.pa");
     std::fs::write(&pado_path, combined).unwrap();
 
@@ -267,7 +267,7 @@ fn reject_invalid_rfc8259_inputs_and_invalid_utf8() {
     );
 
     // 3. Build and run `examples/json/main.pa` CLI binary on a real JSON file
-    let main_ks = json_example_path().parent().unwrap().join("main.pa");
+    let main_pado = json_example_path().parent().unwrap().join("main.pa");
     let cli_exe = tmp.join("pado_json_cli.exe");
     let sample_json = tmp.join("sample.json");
     std::fs::write(&sample_json, r#"{"users":[{"id":1,"name":"Alice"},{"id":2,"name":"Bob"}]}"#)
@@ -275,7 +275,7 @@ fn reject_invalid_rfc8259_inputs_and_invalid_utf8() {
     let cli_build = Command::new(pado_bin())
         .args([
             "build",
-            main_ks.to_str().unwrap(),
+            main_pado.to_str().unwrap(),
             "-o",
             cli_exe.to_str().unwrap(),
         ])

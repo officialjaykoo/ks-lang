@@ -6,19 +6,19 @@ struct DocBlock {
     code: String,
 }
 
-fn extract_ks_blocks(md: &str) -> Vec<DocBlock> {
+fn extract_pado_blocks(md: &str) -> Vec<DocBlock> {
     let mut blocks = Vec::new();
-    let mut in_ks = false;
+    let mut in_pado = false;
     let mut current_file: Option<String> = None;
     let mut buf = String::new();
 
     for line in md.lines() {
         let trimmed = line.trim();
-        if !in_ks {
+        if !in_pado {
             if let Some(rest) = trimmed.strip_prefix("```pado") {
                 let rest = rest.trim();
                 if rest.is_empty() || rest.starts_with("file=") {
-                    in_ks = true;
+                    in_pado = true;
                     current_file = rest.strip_prefix("file=").map(|s| s.trim().to_string());
                     buf.clear();
                 }
@@ -28,7 +28,7 @@ fn extract_ks_blocks(md: &str) -> Vec<DocBlock> {
                 file_attr: current_file.take(),
                 code: std::mem::take(&mut buf),
             });
-            in_ks = false;
+            in_pado = false;
         } else {
             buf.push_str(line);
             buf.push('\n');
@@ -68,7 +68,7 @@ fn all_guide_examples_compile_and_pass() {
         let in_std = md_path.starts_with(&std_dir);
         let stem = format!("{}{}", if in_std { "std_" } else { "" }, md_path.file_stem().unwrap().to_str().unwrap());
         let md = std::fs::read_to_string(md_path).unwrap();
-        let blocks = extract_ks_blocks(&md);
+        let blocks = extract_pado_blocks(&md);
         // `json` is a package, which a test without a network cannot fetch.
         assert!(
             in_std || stem == "json" || !blocks.is_empty(),

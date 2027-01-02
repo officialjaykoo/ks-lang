@@ -19,7 +19,7 @@ Success is a number, measured on the same machine in the same run (see §2):
 
 ## 2. What "beat Rust" means
 
-- **Metric.** For each benchmark, `speedup = t_rust / t_ks`, where `t` is the median wall time. 1.20× means Pado takes 1/1.2 of Rust's time. Suite numbers are geometric means of per-benchmark speedups.
+- **Metric.** For each benchmark, `speedup = t_rust / t_pado`, where `t` is the median wall time. 1.20× means Pado takes 1/1.2 of Rust's time. Suite numbers are geometric means of per-benchmark speedups.
 - **Same run.** Rust and Pado binaries are built and timed in one harness invocation on one machine, interleaved, with the same input. Outputs are compared byte for byte. Numbers from different runs or machines are never compared.
 - **Two Rust baselines.** Every benchmark has (a) idiomatic safe Rust (`Rust-safe`, no `unsafe` and no intrinsics) and (b) the fastest known Rust (`Rust-best`, reference column only). Both ratios are always reported; stage gates compare safe Pado against `Rust-safe` (confirmed in `docs/DECISIONS.md`, no C baseline).
 - **Rust gets its best settings.** stable, `opt-level=3`, `target-cpu=native`, `codegen-units=1`, `lto="fat"`, `panic="abort"`.

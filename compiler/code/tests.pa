@@ -3,8 +3,8 @@
 //     let found = tests.find(whole)            // what to compare, with all inputs
 //     writer.write_tests(whole, &before)       // `__pado_main` for them
 //
-// A comparison can stop the program, so `pado test` starts the program again for each: `--__ks-ref-all NUMBER` runs all cases, and
-// `--__ks-ref-case NUMBER CASE SIDE` only one: with side 0 both functions, with 1 or 2 only the first or the other one, and with 3 it prints the
+// A comparison can stop the program, so `pado test` starts the program again for each: `--__pado-ref-all NUMBER` runs all cases, and
+// `--__pado-ref-case NUMBER CASE SIDE` only one: with side 0 both functions, with 1 or 2 only the first or the other one, and with 3 it prints the
 // inputs.
 
 use base.ids.NO_ROW
@@ -416,8 +416,8 @@ comptime let TEXTS: Str = "@ref.inputs = private unnamed_addr constant [11 x i8]
 @ref.signed = private unnamed_addr constant [5 x i8] c\"%lld\\00\", align 1
 @ref.unsigned = private unnamed_addr constant [5 x i8] c\"%llu\\00\", align 1
 @ref.float = private unnamed_addr constant [6 x i8] c\"%.17g\\00\", align 1
-@ref.all = private unnamed_addr constant [15 x i8] c\"--__ks-ref-all\\00\", align 1
-@ref.case = private unnamed_addr constant [16 x i8] c\"--__ks-ref-case\\00\", align 1
+@ref.all = private unnamed_addr constant [17 x i8] c\"--__pado-ref-all\\00\", align 1
+@ref.case = private unnamed_addr constant [18 x i8] c\"--__pado-ref-case\\00\", align 1
 
 define private i32 @refarg(i64 %number) #0 {
 entry:

@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::process::Command;
 
-fn run_ks(name: &str, src: &str) -> String {
+fn run_pado(name: &str, src: &str) -> String {
     let pado = env!("CARGO_BIN_EXE_pado");
     let dir = std::env::temp_dir().join(format!("pado_s2_rc_{name}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -55,7 +55,7 @@ fn expect_err(name: &str, src: &str, expected_code: &str) {
 
 #[test]
 fn rc_drop_counts_weak_upgrade_and_cow_make_mut() {
-    let out = run_ks(
+    let out = run_pado(
         "rc_lifecycle_cow",
         r#"
 use std.rc.Rc
@@ -183,7 +183,7 @@ fn main() {
 
 #[test]
 fn arc_multithread_mutex_weak_and_cow() {
-    let out = run_ks(
+    let out = run_pado(
         "arc_threads",
         r#"
 use std.sync.Arc
@@ -428,7 +428,7 @@ fn main() {
 
 #[test]
 fn rc_and_arc_over_aligned_type_has_aligned_value_offset() {
-    let out = run_ks(
+    let out = run_pado(
         "rc_arc_align32",
         r#"
 use std.rc.Rc
@@ -483,7 +483,7 @@ fn in_place_methods_need_a_place_that_can_change() {
         let code = if tag == "captured" { "E0026" } else { "E0006" };
         expect_err(&format!("in_place_{tag}"), &format!("{head}{body}\nfn main() {{}}\n"), code);
     }
-    let out = run_ks(
+    let out = run_pado(
         "in_place_captured",
         "use std.rc.Rc
 fn main() {

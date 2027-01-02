@@ -58,9 +58,9 @@ pub fn area_approx(s: Shape) -> i64 {
     )
     .unwrap();
 
-    let main_ks = tmp.join("main.pa");
+    let main_pado = tmp.join("main.pa");
     std::fs::write(
-        &main_ks,
+        &main_pado,
         r#"
 use math
 use math.Vec2
@@ -99,7 +99,7 @@ fn main() {
     .unwrap();
 
     let test_out = Command::new(env!("CARGO_BIN_EXE_pado"))
-        .args(["test", main_ks.to_str().unwrap()])
+        .args(["test", main_pado.to_str().unwrap()])
         .output()
         .expect("run pado test");
     assert!(
@@ -113,7 +113,7 @@ fn main() {
     assert!(stdout.contains("1 passed; 0 failed"));
 
     let run_out = Command::new(env!("CARGO_BIN_EXE_pado"))
-        .args(["run", main_ks.to_str().unwrap()])
+        .args(["run", main_pado.to_str().unwrap()])
         .output()
         .expect("run pado run");
     assert!(

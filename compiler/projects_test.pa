@@ -16,7 +16,7 @@ fn wrong_in(text: Str) -> String {
 
 @test
 fn reads_what_it_knows() {
-    let text = "# a comment\r\n[ package ] # another\r\nname = \"app\"\r\nksc = '0.2.0'\r\n\r\n[dependencies]\n[link]\ndirs = [ # over lines\n  \"a#b\",\n  'c\\d',\n]\n"
+    let text = "# a comment\r\n[ package ] # another\r\nname = \"app\"\r\npado = '0.2.0'\r\n\r\n[dependencies]\n[link]\ndirs = [ # over lines\n  \"a#b\",\n  'c\\d',\n]\n"
     let found = manifest.read(text, "0.2.0").unwrap()
     assert(found.name.as_str() == "app" && found.dirs.len() == 2)
     assert(found.dirs[checked 0].as_str() == "a#b" && found.dirs[checked 1].as_str() == "c\\d")
@@ -49,8 +49,8 @@ fn says_what_is_wrong_and_where() {
         ("[package]\nname = [\"app\"]\n", "2: `name` is one string"),
         ("[package]\nname = \"app\"\n[link]\ndirs = \"lib\"\n", "4: `dirs` is a list of strings"),
         ("[link]\n\n[package]\n", "3: `[package]` needs a `name`"),
-        ("[package]\nname = \"app\"\nksc = \"0.10.0\"\n", "3: this package needs pado 0.10.0 or later, and this is pado 0.2.0"),
-        ("[package]\nname = \"app\"\nksc = \"1\"\n", "3: `1` is no version: it has three numbers, as `0.1.0`"),
+        ("[package]\nname = \"app\"\npado = \"0.10.0\"\n", "3: this package needs pado 0.10.0 or later, and this is pado 0.2.0"),
+        ("[package]\nname = \"app\"\npado = \"1\"\n", "3: `1` is no version: it has three numbers, as `0.1.0`"),
         ("[package]\nname = \"app\"\n[dependencies]\njson = \"github.com/a/json\"\n", "4: `github.com/a/json` needs a version, as `github.com/a/json@1.2.0`: `pado add github.com/a/json` takes the newest one"),
         ("[package]\nname = \"app\"\n[dependencies]\njson = \"github.com/a/json@1.2\"\n", "4: `1.2` is no version: it has three numbers, as `1.2.0`"),
         ("[package]\nname = \"app\"\n[dependencies]\njson = \"github.com/-a/json@1.2.0\"\n", "4: `github.com/-a/json` is no repository: it is `github.com/OWNER/NAME`"),

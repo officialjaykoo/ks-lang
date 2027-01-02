@@ -1191,7 +1191,7 @@ fn apply_workspace_edit_to_disk(res: &JVal) {
     }
 }
 
-fn assert_ksc_check_ok(dir: &Path) {
+fn assert_pado_check_ok(dir: &Path) {
     let out = Command::new(pado_bin())
         .args(["check"])
         .current_dir(dir)
@@ -1247,7 +1247,7 @@ fn main() {
     apply_workspace_edit_to_disk(&ren);
     let updated = std::fs::read_to_string(&main_path).unwrap();
     assert!(updated.contains("let x = 1\n    if x == 1 {\n        let inner_x = 2\n        let _ = use_it(inner_x)\n    }\n    let _ = use_it(x)"), "shadowed rename edited wrong binding:\n{updated}");
-    assert_ksc_check_ok(&dir);
+    assert_pado_check_ok(&dir);
 
     // With an error in one function, rename must be REFUSED instead of silently dropping uses.
     let broken = "\
@@ -1284,7 +1284,7 @@ fn main() {
 }
 
 #[test]
-fn lsp_a1_multimodule_rename_every_kind_and_ksc_check() {
+fn lsp_a1_multimodule_rename_every_kind_and_pado_check() {
     let dir = test_dir("a1_all_kinds");
     std::fs::create_dir_all(dir.join("src")).unwrap();
     std::fs::write(dir.join("pado.toml"), "[package]\nname = \"allkinds\"\n").unwrap();
@@ -1353,7 +1353,7 @@ fn main() {
 ";
     std::fs::write(&tools_path, tools_src).unwrap();
     std::fs::write(&main_path, main_src).unwrap();
-    assert_ksc_check_ok(&dir);
+    assert_pado_check_ok(&dir);
 
     let main_uri = path_to_file_uri(&main_path);
     let tools_uri = path_to_file_uri(&tools_path);
@@ -1401,7 +1401,7 @@ fn main() {
             "rename `{needle}` -> `{new_name}` failed: {ren:?}"
         );
         apply_workspace_edit_to_disk(&ren);
-        assert_ksc_check_ok(&dir);
+        assert_pado_check_ok(&dir);
 
         // Sync both files into LSP before next rename.
         ver += 1;
@@ -1434,7 +1434,7 @@ fn main() {
     );
     apply_workspace_edit_to_disk(&mod_ren);
     assert!(dir.join("src/helpers.pa").exists(), "helpers.pa should exist after module rename");
-    assert_ksc_check_ok(&dir);
+    assert_pado_check_ok(&dir);
     c.shutdown_and_exit();
 
     // Without `resourceOperations: ["rename"]`, module rename must be refused clearly.

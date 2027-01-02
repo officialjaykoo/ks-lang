@@ -104,14 +104,14 @@ fn main() {
 fn compile_and_run_nbody_matches_reference() {
     let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .to_path_buf();
-    let nbody_ks = repo_root.join("bench/nbody/pado/nbody.pa");
+    let nbody_pado = repo_root.join("bench/nbody/pado/nbody.pa");
     let expected_path = repo_root.join("bench/nbody/expected.txt");
     let tmp = std::env::temp_dir().join("pado_stage1_nbody_test");
     std::fs::create_dir_all(&tmp).unwrap();
     let exe = tmp.join(if cfg!(windows) { "nbody.exe" } else { "nbody" });
 
     let status = Command::new(env!("CARGO_BIN_EXE_pado"))
-        .args(["build", nbody_ks.to_str().unwrap(), "-o", exe.to_str().unwrap()])
+        .args(["build", nbody_pado.to_str().unwrap(), "-o", exe.to_str().unwrap()])
         .status()
         .expect("run pado build on nbody.pa");
     assert!(status.success(), "pado build nbody.pa failed");

@@ -1,6 +1,6 @@
 use std::process::Command;
 
-fn run_ks(name: &str, src: &str) -> String {
+fn run_pado(name: &str, src: &str) -> String {
     let tmp = std::env::temp_dir().join("pado_slicing_and_extend_test");
     std::fs::create_dir_all(&tmp).unwrap();
     let pado_file = tmp.join(format!("{name}.pa"));
@@ -50,7 +50,7 @@ fn build_and_expect_trap(name: &str, src: &str) {
 
 #[test]
 fn subslicing_iteration_nested_empty_and_mut() {
-    let out = run_ks(
+    let out = run_pado(
         "subslicing_core",
         r#"
 use std.sync.AtomicI64
@@ -202,7 +202,7 @@ fn main() {
 
 #[test]
 fn list_extend_from_slice_copy_and_drop_types() {
-    let out = run_ks(
+    let out = run_pado(
         "extend_from_slice",
         r#"
 fn main() {
@@ -346,7 +346,7 @@ fn main() {
 
 #[test]
 fn returned_views_and_split_at_mut_run() {
-    let out = run_ks(
+    let out = run_pado(
         "returned_views",
         r#"
 type Word { text: Str, n: usize }
@@ -411,5 +411,5 @@ fn main() {
     assert(xs[checked 999] == 7u32 && a[0].1 == 4u64 && a[7].1 == 2u64 && none.is_empty())
 }
 "#;
-    run_ks("prefetch_any_index", src);
+    run_pado("prefetch_any_index", src);
 }

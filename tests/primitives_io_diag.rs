@@ -38,7 +38,7 @@ impl Index for Vec3 {{
 }}
 
 fn roundtrip_io[I: Io](io: I, path: Str) -> Result[String, IoError] {{
-    io.write_file(path, "hello_ks_io")?
+    io.write_file(path, "hello_pado_io")?
     let got = io.read_file(path)?
     Ok(got)
 }}
@@ -166,7 +166,7 @@ fn test_blocking_io_files() {{
     assert!(stdout.contains("5 passed; 0 failed"));
 
     let written = std::fs::read_to_string(&data_file).unwrap();
-    assert_eq!(written, "hello_ks_io");
+    assert_eq!(written, "hello_pado_io");
 }
 
 /// What `try_to_T` has to give, as lines `assert(..)`.
@@ -440,7 +440,7 @@ fn main() {
 }
 
 #[test]
-fn diagnostics_show_error_codes_hints_and_ksc_explain() {
+fn diagnostics_show_error_codes_hints_and_pado_explain() {
     // 1. Sema error carries stable code E0022 for non-indexable struct
     let src = "type Foo { x: i64 }\nfn main() { let f = Foo(x: 1)\n let _ = f[0] }\n";
     let err = support::check(src)

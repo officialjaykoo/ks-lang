@@ -263,8 +263,8 @@ fn main() {
 }
 
 #[test]
-fn why_slow_ks_checks_and_json_output() {
-    let dir = test_dir("why_slow_ks_checks");
+fn why_slow_pado_checks_and_json_output() {
+    let dir = test_dir("why_slow_pado_checks");
     let pado_file = dir.join("pado_checks.pa");
     let json_file = dir.join("findings.json");
     let exe_ws = dir.join(if cfg!(windows) { "checks_ws.exe" } else { "checks_ws" });
@@ -448,7 +448,7 @@ fn main() {
 }
 
 #[test]
-fn why_slow_clean_program_triggers_no_ks_checks() {
+fn why_slow_clean_program_triggers_no_pado_checks() {
     let dir = test_dir("why_slow_clean");
     let pado_file = dir.join("clean.pa");
     let json_file = dir.join("clean.json");

@@ -1,6 +1,6 @@
 use std::process::Command;
 
-fn run_ks_count_allocs(name: &str, src: &str) -> String {
+fn run_pado_count_allocs(name: &str, src: &str) -> String {
     let pado = env!("CARGO_BIN_EXE_pado");
     let dir = std::env::temp_dir().join(format!("pado_rev_md_{name}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -48,7 +48,7 @@ fn expect_check_err(name: &str, src: &str, expected_substr: &str) {
 
 #[test]
 fn drop_temp_short_circuit_no_ub_and_while_cond_no_leak() {
-    run_ks_count_allocs(
+    run_pado_count_allocs(
         "drop_temp",
         r#"
 fn check_str(s: String) -> bool {
@@ -87,7 +87,7 @@ fn main() {
 
 #[test]
 fn discarded_place_does_not_double_free() {
-    run_ks_count_allocs(
+    run_pado_count_allocs(
         "discard_place",
         r#"
 fn main() {
@@ -198,7 +198,7 @@ fn main() {
     );
 
     // Disjoint fields remain allowed.
-    run_ks_count_allocs(
+    run_pado_count_allocs(
         "disjoint_self_inout_ok",
         r#"
 type Pair {
@@ -283,7 +283,7 @@ fn main() {
 
 #[test]
 fn match_temporary_and_wildcard_drop_no_leak() {
-    run_ks_count_allocs(
+    run_pado_count_allocs(
         "match_temp_wild_drop",
         r#"
 enum PairEnum {

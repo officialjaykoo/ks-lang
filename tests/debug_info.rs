@@ -297,24 +297,24 @@ fn call_path_on_stop_and_crash_with_g1() {
     let pado = env!("CARGO_BIN_EXE_pado");
 
     // 1. Stop inside inlined functions under -g1 prints full caller chain.
-    let stop_ks = dir.join("stop_chain.pa");
-    std::fs::write(&stop_ks, "fn inner(x: i64) -> i64 {\n    assert(x > 0)\n    x\n}\nfn middle(x: i64) -> i64 {\n    inner(x - 10)\n}\nfn outer(x: i64) -> i64 {\n    middle(x)\n}\nfn main() {\n    let _ = outer(5)\n}\n").unwrap();
-    let out = Command::new(pado).args(["run", "-g1", stop_ks.to_str().unwrap()]).output().expect("run -g1 stop");
+    let stop_pado = dir.join("stop_chain.pa");
+    std::fs::write(&stop_pado, "fn inner(x: i64) -> i64 {\n    assert(x > 0)\n    x\n}\nfn middle(x: i64) -> i64 {\n    inner(x - 10)\n}\nfn outer(x: i64) -> i64 {\n    middle(x)\n}\nfn main() {\n    let _ = outer(5)\n}\n").unwrap();
+    let out = Command::new(pado).args(["run", "-g1", stop_pado.to_str().unwrap()]).output().expect("run -g1 stop");
     assert!(!out.status.success(), "expected stop to fail");
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("assert failed"), "missing stop reason: {stderr}");
     assert!(stderr.contains("call path:") && stderr.contains("inner") && stderr.contains("middle") && stderr.contains("outer") && stderr.contains("main"), "missing inlined call path: {stderr}");
 
     // 2. Without -g, no call path is printed.
-    let out_no_g = Command::new(pado).args(["run", stop_ks.to_str().unwrap()]).output().expect("run no-g stop");
+    let out_no_g = Command::new(pado).args(["run", stop_pado.to_str().unwrap()]).output().expect("run no-g stop");
     assert!(!out_no_g.status.success());
     let stderr_no_g = String::from_utf8_lossy(&out_no_g.stderr);
     assert!(stderr_no_g.contains("assert failed") && !stderr_no_g.contains("call path:"), "unexpected call path without -g: {stderr_no_g}");
 
     // 3. Crash (access violation / SIGSEGV) under -g1 prints crash header and call path.
-    let crash_ks = dir.join("crash_chain.pa");
-    std::fs::write(&crash_ks, "fn crash_inner(p: *i64) {\n    unsafe { p.write(42) }\n}\nfn crash_outer(p: *i64) {\n    crash_inner(p)\n}\nfn main() {\n    let n = BlockingIo.new().args().len()\n    let p: *i64 = unsafe { Ptr[i64].from_addr(n * 8usize) }\n    crash_outer(p)\n}\n").unwrap();
-    let out_c = Command::new(pado).args(["run", "-g1", crash_ks.to_str().unwrap()]).output().expect("run -g1 crash");
+    let crash_pado = dir.join("crash_chain.pa");
+    std::fs::write(&crash_pado, "fn crash_inner(p: *i64) {\n    unsafe { p.write(42) }\n}\nfn crash_outer(p: *i64) {\n    crash_inner(p)\n}\nfn main() {\n    let n = BlockingIo.new().args().len()\n    let p: *i64 = unsafe { Ptr[i64].from_addr(n * 8usize) }\n    crash_outer(p)\n}\n").unwrap();
+    let out_c = Command::new(pado).args(["run", "-g1", crash_pado.to_str().unwrap()]).output().expect("run -g1 crash");
     assert!(!out_c.status.success(), "expected crash to fail");
     let stderr_c = String::from_utf8_lossy(&out_c.stderr);
     assert!(stderr_c.contains("crash:") && stderr_c.contains("call path:") && stderr_c.contains("crash_inner") && stderr_c.contains("crash_outer"), "missing crash call path: {stderr_c}");

@@ -1,6 +1,6 @@
 use std::process::Command;
 
-fn run_ks_count_allocs(name: &str, src: &str) -> String {
+fn run_pado_count_allocs(name: &str, src: &str) -> String {
     let pado = env!("CARGO_BIN_EXE_pado");
     let dir = std::env::temp_dir().join(format!("pado_s4_pm_{name}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -52,7 +52,7 @@ fn expect_compile_err(name: &str, src: &str, expected_code: &str, expected_subst
 
 #[test]
 fn partial_move_zero_allocs_for_string_and_list_fields() {
-    run_ks_count_allocs(
+    run_pado_count_allocs(
         "zero_allocs",
         r#"
 type Bundle {
@@ -111,7 +111,7 @@ fn main() {
 
 #[test]
 fn partial_move_std_containers_accept_moved_values() {
-    run_ks_count_allocs(
+    run_pado_count_allocs(
         "std_containers",
         r#"
 use std.mem.Pool
@@ -175,7 +175,7 @@ fn main() {
 
 #[test]
 fn partial_move_drops_only_live_fields_and_supports_reinit_and_nested() {
-    let stdout = run_ks_count_allocs(
+    let stdout = run_pado_count_allocs(
         "drops_and_reinit",
         r#"
 extern "C" fn putchar(c: i32) -> i32
@@ -531,7 +531,7 @@ fn main() {
     show("\n")
 }
 "##);
-    let out = run_ks_count_allocs("a_value_that_each_arm_of_a_match_gives_back", &src);
+    let out = run_pado_count_allocs("a_value_that_each_arm_of_a_match_gives_back", &src);
     let lines: Vec<&str> = out.lines().collect();
     assert_eq!(
         lines,
@@ -723,7 +723,7 @@ fn main() {
     show("\n")
 }
 "##);
-    let out = run_ks_count_allocs("parts_of_what_a_round_of_a_loop_owns", &src);
+    let out = run_pado_count_allocs("parts_of_what_a_round_of_a_loop_owns", &src);
     let lines: Vec<&str> = out.lines().collect();
     assert_eq!(
         lines,
@@ -867,7 +867,7 @@ fn main() {
     BlockingIo.new().println(f"{n} {h.f(1)} {part(xs[..])[checked 0].0.s.byte_len()}".to_string().as_str())
 }
 "#;
-    assert!(run_ks_count_allocs("only_part", src).starts_with("0 2 3"));
+    assert!(run_pado_count_allocs("only_part", src).starts_with("0 2 3"));
 }
 
 #[test]
@@ -901,6 +901,6 @@ fn main() {
     take(E.C(F.Y))
 }
 "#;
-    let out = run_ks_count_allocs("no_owner", src);
+    let out = run_pado_count_allocs("no_owner", src);
     assert!(out.starts_with("L1L3.4.B5.FC.DF.2"), "{out}");
 }

@@ -39,7 +39,7 @@ def run(args):
     return r.stdout
 
 
-def build_ks(name, main):
+def build_pado(name, main):
     run([os.path.join(ROOT, 'bench', 'code', 'build', 'pado' + EXE), 'build', main, '-o', exe(name)])
 
 
@@ -79,7 +79,7 @@ def build():
     shutil.copytree(os.path.join(ROOT, 'compiler'), folder)
     for name in ('new.pa', 'alter.pa', 'mir_text.pa', 'inputs.pa', 'type_text.pa'):
         shutil.copy(os.path.join(HERE, name), folder)
-    build_ks('mir-pado', os.path.join(folder, 'new.pa'))
+    build_pado('mir-pado', os.path.join(folder, 'new.pa'))
     os.chdir(ROOT)
 
 
@@ -289,7 +289,7 @@ def threads(count=30):
     large = pack_file('mir-threads-large', {root: read(root)})
     with open(path, 'w', encoding='utf-8', newline='') as f:
         f.write(text)
-    build_ks('mir-rounds', os.path.join(folder, 'new.pa'))
+    build_pado('mir-rounds', os.path.join(folder, 'new.pa'))
     r = random.Random(1)
     own = read_all('bench/mir/programs/*.pa')
     wrong_ones = sorted(p for p in own if '/wrong' in p)

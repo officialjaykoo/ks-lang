@@ -1,6 +1,6 @@
 use std::process::Command;
 
-fn run_ksc_test(name: &str, src: &str) -> std::process::Output {
+fn run_pado_test(name: &str, src: &str) -> std::process::Output {
     let pado = env!("CARGO_BIN_EXE_pado");
     let dir = std::env::temp_dir().join(format!("pado_s4_ref_{name}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -80,7 +80,7 @@ fn main() {
 }
 "#;
 
-    let out = run_ksc_test("matching_pair", src);
+    let out = run_pado_test("matching_pair", src);
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
@@ -140,7 +140,7 @@ fn double_wrong(x: i64) -> i64 {
 }
 "#;
 
-    let out = run_ksc_test("wrong_fast", src);
+    let out = run_pado_test("wrong_fast", src);
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
         !out.status.success(),
@@ -178,7 +178,7 @@ fn ok_fast(x: i64) -> i64 {
 }
 "#;
 
-    let out = run_ksc_test("abort_mismatch", src);
+    let out = run_pado_test("abort_mismatch", src);
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
         !out.status.success(),
@@ -222,7 +222,7 @@ fn sum_fast(xs: Slice[f64]) -> f64 {
     );
 
     // 2. With tolerance on @fast_math -> passes.
-    let out = run_ksc_test(
+    let out = run_pado_test(
         "fast_math_with_tol",
         r#"
 fn fma_plain(a: f64, b: f64) -> f64 {
@@ -320,7 +320,7 @@ fn id_fast(xs: Slice[i64]) -> i64 {
 }
 "#;
 
-    let out = run_ksc_test("author_case", src);
+    let out = run_pado_test("author_case", src);
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
         !out.status.success(),

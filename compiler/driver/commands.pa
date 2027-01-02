@@ -421,7 +421,7 @@ pub fn run[S: System + Sync](os: S, io: BlockingIo, o: Options) -> Result[(), St
 // What one of the two functions gives for a case, or the inputs: the text behind `head` in what the program prints.
 fn output_of[S: System + Sync](os: S, io: BlockingIo, exe: Str, number: usize, case: usize, side: usize, head: Str) -> Option[String] {
     var args = List[String].new()
-    args.push("--__ks-ref-case".to_string())
+    args.push("--__pado-ref-case".to_string())
     for of in [number, case, side][..] { args.push(f"{of}".to_string()) }
     let path = f"{exe}.txt".to_string()
     if os.run_into(exe, args, path.as_str()).unwrap_or(-1) != 0 { return None }
@@ -458,7 +458,7 @@ fn test_in[S: System + Sync](os: S, io: BlockingIo, o: Options, folder: Str) -> 
     var args = List[String].with_capacity(2)
     for (i, of) in compared.iter().enumerate() {
         args.clear()
-        args.push("--__ks-ref-all".to_string())
+        args.push("--__pado-ref-all".to_string())
         args.push(f"{i}".to_string())
         let found = os.run(exe.as_str(), args).unwrap_or(1)
         if found == 0 { continue }

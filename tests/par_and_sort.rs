@@ -4,7 +4,7 @@ use std::process::Command;
 #[path = "support/check.rs"]
 mod support;
 
-fn run_ks(name: &str, src: &str) -> String {
+fn run_pado(name: &str, src: &str) -> String {
     let pado = env!("CARGO_BIN_EXE_pado");
     let dir = std::env::temp_dir().join(format!("pado_s2_par_{name}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -50,7 +50,7 @@ fn expect_err(name: &str, src: &str, code: &str) {
 
 #[test]
 fn par_for_disjoint_array_and_2d_rows() {
-    let out = run_ks(
+    let out = run_pado(
         "par_disjoint",
         r#"
 fn main() {
@@ -99,7 +99,7 @@ fn main() {
 
 #[test]
 fn par_for_slice_and_reductions() {
-    let out = run_ks(
+    let out = run_pado(
         "par_reduce",
         r#"
 fn max_pair(a: i64, b: i64) -> i64 {
@@ -164,7 +164,7 @@ fn main() {
 
 #[test]
 fn task_group_fork_join_and_nested() {
-    let out = run_ks(
+    let out = run_pado(
         "task_group",
         r#"
 use std.sync.AtomicI64
@@ -461,7 +461,7 @@ fn main() {
 
 #[test]
 fn par_for_chunks_mut_and_split_at_offsets() {
-    let out = run_ks(
+    let out = run_pado(
         "par_chunks_mut",
         r#"
 fn main() {
@@ -525,7 +525,7 @@ fn main() {
 
 #[test]
 fn par_for_chunks_mut_32_bands_splits_and_computes_correctly() {
-    let out = run_ks(
+    let out = run_pado(
         "par_chunks_mut_32_bands",
         r#"
 use std.sync.AtomicI64
@@ -565,7 +565,7 @@ fn main() {
 
 #[test]
 fn std_sort_unstable_and_stable_correctness_and_stability() {
-    let out = run_ks(
+    let out = run_pado(
         "std_sort_suite",
         r#"
 @derive(Copy)
@@ -846,7 +846,7 @@ fn main() {
     io.println("hardening-ok")
 }
 "#;
-    let out = run_ks("std_sort_hardening", src);
+    let out = run_pado("std_sort_hardening", src);
     assert!(
         out.trim().ends_with("hardening-ok"),
         "expected hardening-ok, got:\n{out}"
@@ -1139,7 +1139,7 @@ fn main() {
 }
 "#;
     // Run with default type-dispatch ON
-    let out_disp = run_ks("sort_dispatch_on", src);
+    let out_disp = run_pado("sort_dispatch_on", src);
     assert_eq!(out_disp.trim(), "dispatch-ok");
 
     // Also verify `--no-sort-dispatch` builds and produces identical results
@@ -1401,7 +1401,7 @@ fn main() {
     BlockingIo.new().println("same")
 }
 "#;
-    assert_eq!(run_ks("par_vs_serial", src).trim(), "same");
+    assert_eq!(run_pado("par_vs_serial", src).trim(), "same");
 }
 
 /// `i * stride` must not wrap: with a stride of 2^63, iterations 0 and 2 would write one element.
@@ -1427,9 +1427,9 @@ fn main() {{
 "#
         )
     };
-    assert_eq!(run_ks("stride_fits", &program("2", "2")).trim(), "done");
+    assert_eq!(run_pado("stride_fits", &program("2", "2")).trim(), "done");
     // No iterations, so nothing can wrap.
-    assert_eq!(run_ks("stride_unused", &program("9223372036854775807", "0")).trim(), "done");
+    assert_eq!(run_pado("stride_unused", &program("9223372036854775807", "0")).trim(), "done");
 
     let dir = std::env::temp_dir().join(format!("pado_s2_par_wrap_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -1474,5 +1474,5 @@ fn main() {
     assert(s == 0)
 }
 ";
-    run_ks("large_start", src);
+    run_pado("large_start", src);
 }

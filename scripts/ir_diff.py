@@ -1,6 +1,6 @@
 """Which functions of the benches and examples get other optimized IR from another compiler.
 
-    python scripts/ir_diff.py build KSC OUT [TREE]   builds all into OUT, with IR; TREE has bench/ and examples/
+    python scripts/ir_diff.py build PADO OUT [TREE]   builds all into OUT, with IR; TREE has bench/ and examples/
     python scripts/ir_diff.py diff OUT0 OUT1         lists the functions that differ, without value and metadata numbers
 """
 import glob

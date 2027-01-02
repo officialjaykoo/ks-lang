@@ -1,6 +1,6 @@
 use std::process::Command;
 
-fn run_ks(name: &str, src: &str) -> String {
+fn run_pado(name: &str, src: &str) -> String {
     let pado = env!("CARGO_BIN_EXE_pado");
     let dir = std::env::temp_dir().join(format!("pado_s2_reg_{name}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -88,7 +88,7 @@ fn emit_ir(name: &str, src: &str) -> String {
 
 #[test]
 fn region_bump_alloc_bulk_free_alignment_and_alloc_counts() {
-    let out = run_ks(
+    let out = run_pado(
         "region_bump",
         r#"
 @align(32)
@@ -257,7 +257,7 @@ fn main() {
 #[test]
 fn region_parallel_interaction_and_sendable_rules() {
     // Reading a region Slice[i64] inside nested `par for` and `thread_scope` succeeds!
-    let out = run_ks(
+    let out = run_pado(
         "region_par_ok",
         r#"
 use std.sync.AtomicI64
@@ -343,7 +343,7 @@ fn main() {
 
 #[test]
 fn pool_reuse_stale_handles_drops_and_alloc_counts() {
-    let out = run_ks(
+    let out = run_pado(
         "pool_full",
         r#"
 use std.mem.Handle
@@ -545,7 +545,7 @@ fn main() {
 
 #[test]
 fn region_small_initial_chunk_and_geometric_growth() {
-    let out = run_ks(
+    let out = run_pado(
         "region_geom_growth",
         r#"
 fn main() {
@@ -587,7 +587,7 @@ fn main() {
 
 #[test]
 fn region_alloc_id_recursive_tree_and_drop_rejection() {
-    let out = run_ks(
+    let out = run_pado(
         "region_alloc_id_tree",
         r#"
 use std.mem.Region
@@ -666,7 +666,7 @@ fn main() {
 
 #[test]
 fn region_id_self_referential_struct_cycle_guard() {
-    let out = run_ks(
+    let out = run_pado(
         "region_id_self_ref",
         r#"
 use std.mem.Region
@@ -716,6 +716,6 @@ fn a_region_cannot_be_moved_away() {
         );
         expect_err(&format!("region_moved_{name}"), &src, "region `r` cannot be moved");
     }
-    let out = run_ks("region_lent", "use std.mem.Region\nfn fill(inout r: Region) -> i64 { let id = r.alloc_id(5)\n r.get(id) }\nfn main() { region r { BlockingIo.new().println(f\"{fill(&r)}\".to_string().as_str()) } }\n");
+    let out = run_pado("region_lent", "use std.mem.Region\nfn fill(inout r: Region) -> i64 { let id = r.alloc_id(5)\n r.get(id) }\nfn main() { region r { BlockingIo.new().println(f\"{fill(&r)}\".to_string().as_str()) } }\n");
     assert_eq!(out.trim(), "5");
 }

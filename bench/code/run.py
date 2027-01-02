@@ -13,7 +13,7 @@
                                                  rounds, and `PAUSE=15` to cool in front of each. `THREADS=6` runs those that can on so many threads,
                                                  on all cores
 
-`PADO_KS=FILE` and `PADO_BEFORE=FILE` are other compilers for `suite`, `programs` and `speed`.
+`PADO_EXE=FILE` and `PADO_BEFORE=FILE` are other compilers for `suite`, `programs` and `speed`.
 """
 import concurrent.futures
 import ctypes
@@ -57,7 +57,7 @@ STEPS = (
 RELEASES = "https://github.com/officialjaykoo/ks-lang/releases/download"
 BEFORE = os.environ.get("PADO_BEFORE", os.path.join(BUILD, "pado-before" + EXE))
 STD = os.path.join(ROOT, "std")
-Pado = os.environ.get("PADO_KS", os.path.join(BUILD, "pado" + EXE))
+Pado = os.environ.get("PADO_EXE", os.path.join(BUILD, "pado" + EXE))
 SOURCE = os.path.join(ROOT, "compiler", "pado.pa" if WINDOWS else "pado_linux.pa")
 TESTS = os.path.join(ROOT, "tests")
 PROGRAMS = os.path.join(ROOT, "bench", "mir", "programs")
@@ -282,12 +282,10 @@ def stepped():
         subprocess.run([*git, "archive", "-o", tree + ".tar", commit], cwd=ROOT, check=True)
         shutil.unpack_archive(tree + ".tar", tree, "tar")
         os.remove(tree + ".tar")
-        env = {k: v for k, v in os.environ.items() if k not in ("PADO_KS", "PADO_BEFORE", "PADO_STD")}
-        subprocess.run([sys.executable, os.path.join("bench", "code", "run.py"), "build"], cwd=tree, env={**env, "PADO_SEED": compiler}, check=True)
+        env = {k: v for k, v in os.environ.items() if k not in ("PADO_EXE", "PADO_BEFORE", "PADO_STD", "KSC_KS", "KSC_BEFORE", "KSC_STD")}
+        subprocess.run([sys.executable, os.path.join("bench", "code", "run.py"), "build"], cwd=tree, env={**env, "PADO_SEED": compiler, "KSC_SEED": compiler}, check=True)
         compiler = os.path.join(BUILD, "step", commit[:12] + EXE)
-        built = os.path.join(tree, "bench", "code", "build", "pado" + EXE)
-        if not os.path.exists(built):
-            built = os.path.join(tree, "bench", "code", "build", "pado-pado" + EXE)
+        built = next(p for n in ("pado", "ksc", "ksc-ks") if os.path.exists(p := os.path.join(tree, "bench", "code", "build", n + EXE)))
         shutil.copy2(built, compiler)
     shutil.rmtree(tree, ignore_errors=True)
     return compiler
@@ -307,11 +305,10 @@ def build():
     make_passes()
     make_files()
     seed = os.environ.get("PADO_SEED", Pado)
-    old_ks = os.path.join(BUILD, "pado-pado" + EXE)
     if not os.path.exists(seed):
         if "PADO_SEED" in os.environ:
             sys.exit(f"`PADO_SEED`: there is no file {seed}")
-        seed = old_ks if os.path.exists(old_ks) else stepped()
+        seed = stepped()
     # The code of the first is that of the old compiler, so only the second is what comes out from now on.
     first, second = (os.path.join(BUILD, f"pado-new{n}{EXE}") for n in (1, 2))
     try:
@@ -323,8 +320,6 @@ def build():
                 print("nothing is new")
                 return True
             os.replace(Pado, BEFORE)
-        elif os.path.exists(old_ks) and not os.path.exists(BEFORE):
-            shutil.copy2(old_ks, BEFORE)
         os.replace(second, Pado)
         return True
     finally:

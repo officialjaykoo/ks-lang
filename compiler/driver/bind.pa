@@ -566,18 +566,18 @@ fn render_bindings(
     if !globals.is_empty() { body.push('\n') }
 
     // 6. Functions (using `@name("...")` if C name is a Pado keyword).
-    var seen_fn_ks = Set[String].new()
+    var seen_fn_pado = Set[String].new()
     for f in fns {
         if dropped_items.contains(f"fn:{f.name}".to_string()) { continue }
         let fname = safe_ident(f.name.as_str())
-        if seen_fn_ks.contains(fname) { continue }
+        if seen_fn_pado.contains(fname) { continue }
         if seen_consts.contains(fname) || seen_globals.contains(fname) {
             skips.push(BindSkip(line: "0".to_string(), kind: "fn".to_string(), name: f.name.clone(), reason: "a constant or global has the same name".to_string()))
             continue
         }
         var ok = true
         var fail_reason = String.new()
-        let ret_ks = match map_type(f.ret.as_str(), true, f.ret_nonnull, &env) {
+        let ret_pado = match map_type(f.ret.as_str(), true, f.ret_nonnull, &env) {
             Ok(t) => t,
             Err(why) => {
                 ok = false
@@ -609,7 +609,7 @@ fn render_bindings(
             skips.push(BindSkip(line: "0".to_string(), kind: "fn".to_string(), name: f.name.clone(), reason: fail_reason))
             continue
         }
-        let _ = seen_fn_ks.insert(fname.clone())
+        let _ = seen_fn_pado.insert(fname.clone())
         if f.is_variadic {
             if !f.params.is_empty() { params_str.push_str(", ") }
             params_str.push_str("...")
@@ -617,10 +617,10 @@ fn render_bindings(
         let start = body.byte_len()
         emit_doc(f.doc.as_str(), &body)
         if fname != f.name { body.write_format(f"@name(\"{f.name}\")\n") }
-        if ret_ks.as_str() == "()" {
+        if ret_pado.as_str() == "()" {
             body.write_format(f"pub extern \"C\" fn {fname}({params_str}) -> ()\n")
         } else {
-            body.write_format(f"pub extern \"C\" fn {fname}({params_str}) -> {ret_ks}\n")
+            body.write_format(f"pub extern \"C\" fn {fname}({params_str}) -> {ret_pado}\n")
         }
         items.push(EmittedItem(start: start, end: body.byte_len(), kind: "fn".to_string(), name: f.name.clone()))
     }

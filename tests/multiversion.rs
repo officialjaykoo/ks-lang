@@ -1,11 +1,11 @@
 use std::process::Command;
 
-fn run_ksc(args: &[&str]) -> std::process::Output {
+fn run_pado(args: &[&str]) -> std::process::Output {
     let pado = env!("CARGO_BIN_EXE_pado");
     Command::new(pado).args(args).output().expect("run pado")
 }
 
-fn with_temp_ks(name: &str, src: &str, f: impl FnOnce(&std::path::Path, &std::path::Path)) {
+fn with_temp_pado(name: &str, src: &str, f: impl FnOnce(&std::path::Path, &std::path::Path)) {
     let dir = std::env::temp_dir().join(format!("pado_s4_mv_{name}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -17,8 +17,8 @@ fn with_temp_ks(name: &str, src: &str, f: impl FnOnce(&std::path::Path, &std::pa
 }
 
 fn expect_check_err(name: &str, src: &str, expected_substr: &str) {
-    with_temp_ks(name, src, |src_path, _| {
-        let out = run_ksc(&["check", src_path.to_str().unwrap()]);
+    with_temp_pado(name, src, |src_path, _| {
+        let out = run_pado(&["check", src_path.to_str().unwrap()]);
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(
             !out.status.success(),
@@ -101,8 +101,8 @@ fn main() {
 "#;
 
     // 1. Run @reference equivalence test under --target-cpu=x86-64.
-    with_temp_ks("ref_x86_64", src, |src_path, _| {
-        let out = run_ksc(&[
+    with_temp_pado("ref_x86_64", src, |src_path, _| {
+        let out = run_pado(&[
             "test",
             "--target-cpu=x86-64",
             src_path.to_str().unwrap(),
@@ -120,8 +120,8 @@ fn main() {
     });
 
     // 2. Build with --target-cpu=x86-64 --emit-llvm and run with PADO_MV_DEBUG=1.
-    with_temp_ks("ir_and_run", src, |src_path, exe_path| {
-        let build = run_ksc(&[
+    with_temp_pado("ir_and_run", src, |src_path, exe_path| {
+        let build = run_pado(&[
             "build",
             "--target-cpu=x86-64",
             "--emit-llvm",
@@ -186,8 +186,8 @@ fn main() {
     });
 
     // 3. Default --target-cpu=native omits runtime dispatch clones.
-    with_temp_ks("native_no_dispatch", src, |src_path, exe_path| {
-        let build = run_ksc(&[
+    with_temp_pado("native_no_dispatch", src, |src_path, exe_path| {
+        let build = run_pado(&[
             "build",
             "--emit-llvm",
             src_path.to_str().unwrap(),
@@ -207,8 +207,8 @@ fn main() {
     });
 
     // 4. Full debug info (-g) with --target-cpu=x86-64 builds and runs cleanly.
-    with_temp_ks("debug_g", src, |src_path, exe_path| {
-        let build = run_ksc(&[
+    with_temp_pado("debug_g", src, |src_path, exe_path| {
+        let build = run_pado(&[
             "build",
             "-g",
             "--target-cpu=x86-64",
@@ -382,8 +382,8 @@ fn main() {
 }
 "#;
 
-    with_temp_ks("cloning_outlined_ir", src, |src_path, exe_path| {
-        let build = run_ksc(&[
+    with_temp_pado("cloning_outlined_ir", src, |src_path, exe_path| {
+        let build = run_pado(&[
             "build",
             "-g",
             "--target-cpu=x86-64",
@@ -544,8 +544,8 @@ fn main() {
 }
 "#;
 
-    with_temp_ks("abi_shapes", src, |src_path, exe_path| {
-        let build = run_ksc(&[
+    with_temp_pado("abi_shapes", src, |src_path, exe_path| {
+        let build = run_pado(&[
             "build",
             "--target-cpu=x86-64",
             src_path.to_str().unwrap(),
@@ -600,8 +600,8 @@ fn main() {
 }
 "#;
 
-    with_temp_ks("rec_and_cross", src, |src_path, exe_path| {
-        let build = run_ksc(&[
+    with_temp_pado("rec_and_cross", src, |src_path, exe_path| {
+        let build = run_pado(&[
             "build",
             "--target-cpu=x86-64",
             src_path.to_str().unwrap(),
@@ -676,9 +676,9 @@ fn main() {
 }
 "#;
     for cpu in ["native", "x86-64", "x86-64-v3"] {
-        with_temp_ks("vectors", src, |src_path, exe_path| {
+        with_temp_pado("vectors", src, |src_path, exe_path| {
             let cpu = format!("--target-cpu={cpu}");
-            let build = run_ksc(&["build", &cpu, src_path.to_str().unwrap(), "-o", exe_path.to_str().unwrap()]);
+            let build = run_pado(&["build", &cpu, src_path.to_str().unwrap(), "-o", exe_path.to_str().unwrap()]);
             assert!(build.status.success(), "{cpu}: {}", String::from_utf8_lossy(&build.stderr));
             let run = Command::new(exe_path).output().expect("run");
             assert_eq!(String::from_utf8_lossy(&run.stdout), "3682680 29829 14 8 1\n", "{cpu}: {}", run.status);

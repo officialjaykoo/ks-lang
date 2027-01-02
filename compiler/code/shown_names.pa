@@ -55,7 +55,7 @@ impl Whole {
             let row = self.head(unit).row
             let outside = self.export_name(row)
             if name == outside && c_abi.needs_wrapper(self, self.p.checked_program.heads.of(row)) {
-                name.push_str(".__ks")
+                name.push_str(".__pado")
             }
         }
         name

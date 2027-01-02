@@ -248,8 +248,8 @@ fn test_string_str_and_bytes() {
     s.push(' ')
     s.push_str("Pado")
     assert(s.as_str() == "hello Pado")
-    assert(s.byte_len() == 8usize)
-    assert(s.count_chars() == 8usize)
+    assert(s.byte_len() == 10usize)
+    assert(s.count_chars() == 10usize)
     assert(s.starts_with("hel"))
     assert(s.ends_with("Pado"))
     assert(s[checked 0usize..5usize] == "hello")
@@ -267,13 +267,13 @@ fn test_string_str_and_bytes() {
 
     // Case & repeat & copy
     let up = s.uppercased()
-    assert(up.as_str() == "HELLO Pado")
+    assert(up.as_str() == "HELLO PADO")
     assert(up.lowercased().as_str() == "hello pado")
     assert(String.from_str("ab").repeated(3usize).as_str() == "ababab")
 
     // Bytes & UTF-8 validation
     let valid_bytes = s.clone().into_bytes()
-    assert(valid_bytes.len() == 8usize)
+    assert(valid_bytes.len() == 10usize)
     let ok_s = String.try_from_utf8(move valid_bytes)
     assert(ok_s.is_ok())
     assert(ok_s.unwrap().as_str() == "hello Pado")

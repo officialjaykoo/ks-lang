@@ -1,6 +1,6 @@
 use std::process::Command;
 
-fn run_ksc_test(name: &str, src: &str) -> std::process::Output {
+fn run_pado_test(name: &str, src: &str) -> std::process::Output {
     let pado = env!("CARGO_BIN_EXE_pado");
     let dir = std::env::temp_dir().join(format!("pado_rev_drr_{name}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -129,7 +129,7 @@ fn id_i64_plain(x: i64) -> i64 { x }
 @reference_case(9223372036854775807)
 fn id_i64_fast(x: i64) -> i64 { x }
 "#;
-    let out = run_ksc_test("int_bounds_ok", src);
+    let out = run_pado_test("int_bounds_ok", src);
     assert!(
         out.status.success(),
         "expected pado test to pass\nstdout:\n{}\nstderr:\n{}",

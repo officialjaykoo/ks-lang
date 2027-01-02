@@ -1,11 +1,11 @@
 use std::process::Command;
 
-fn run_ksc(args: &[&str]) -> std::process::Output {
+fn run_pado(args: &[&str]) -> std::process::Output {
     let pado = env!("CARGO_BIN_EXE_pado");
     Command::new(pado).args(args).output().expect("run pado")
 }
 
-fn with_temp_ks(name: &str, src: &str, f: impl FnOnce(&std::path::Path, &std::path::Path)) {
+fn with_temp_pado(name: &str, src: &str, f: impl FnOnce(&std::path::Path, &std::path::Path)) {
     let dir = std::env::temp_dir().join(format!("pado_s4_simd_{name}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -17,8 +17,8 @@ fn with_temp_ks(name: &str, src: &str, f: impl FnOnce(&std::path::Path, &std::pa
 }
 
 fn expect_check_err(name: &str, src: &str, expected_substr: &str) {
-    with_temp_ks(name, src, |src_path, _| {
-        let out = run_ksc(&["check", src_path.to_str().unwrap()]);
+    with_temp_pado(name, src, |src_path, _| {
+        let out = run_pado(&["check", src_path.to_str().unwrap()]);
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(
             !out.status.success(),
@@ -125,8 +125,8 @@ fn main() {
     assert(sel.get(3) == -10.0)
 }
 "#;
-    with_temp_ks("f64x4_ops", src, |src_path, _| {
-        let out = run_ksc(&["run", src_path.to_str().unwrap()]);
+    with_temp_pado("f64x4_ops", src, |src_path, _| {
+        let out = run_pado(&["run", src_path.to_str().unwrap()]);
         assert!(
             out.status.success(),
             "f64x4 ops failed:\nstdout:\n{}\nstderr:\n{}",
@@ -231,8 +231,8 @@ fn main() {
     assert(m32.to_bitmask() == 0x7FFFFFFEu64)
 }
 "#;
-    with_temp_ks("int_u8_ops", src, |src_path, _| {
-        let out = run_ksc(&["run", src_path.to_str().unwrap()]);
+    with_temp_pado("int_u8_ops", src, |src_path, _| {
+        let out = run_pado(&["run", src_path.to_str().unwrap()]);
         assert!(
             out.status.success(),
             "int/u8 ops failed:\nstdout:\n{}\nstderr:\n{}",
@@ -328,8 +328,8 @@ fn main() {
     assert(d_i32.sum() == 16i32 * ni)
 }
 "#;
-    with_temp_ks("containers_generics", src, |src_path, exe_path| {
-        let out = run_ksc(&[
+    with_temp_pado("containers_generics", src, |src_path, exe_path| {
+        let out = run_pado(&[
             "build",
             "--emit-llvm",
             src_path.to_str().unwrap(),
@@ -408,8 +408,8 @@ fn main() {
     assert(xs[3usize] == 8.0)
 }
 "#;
-    with_temp_ks("load_store_ref", src, |src_path, _| {
-        let out = run_ksc(&["test", src_path.to_str().unwrap()]);
+    with_temp_pado("load_store_ref", src, |src_path, _| {
+        let out = run_pado(&["test", src_path.to_str().unwrap()]);
         let stdout = String::from_utf8_lossy(&out.stdout);
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(
@@ -487,8 +487,8 @@ fn main() {
 }
 "#;
     // 1. IR shape (host target, checking target-independent LLVM vector IR of each @cold fn):
-    with_temp_ks("ir_shape", src, |src_path, exe_path| {
-        let out = run_ksc(&[
+    with_temp_pado("ir_shape", src, |src_path, exe_path| {
+        let out = run_pado(&[
             "build",
             "--emit-llvm",
             "--why-slow",
@@ -527,8 +527,8 @@ fn main() {
     });
 
     // 2. Full debug info (-g) with Simd and Mask locals:
-    with_temp_ks("debug_g", src, |src_path, exe_path| {
-        let out = run_ksc(&[
+    with_temp_pado("debug_g", src, |src_path, exe_path| {
+        let out = run_pado(&[
             "build",
             "-g",
             src_path.to_str().unwrap(),
@@ -569,8 +569,8 @@ fn main() {
     assert(xs[checked n + 1] == 4.0)
 }
 "#;
-    with_temp_ks("checked_ir", src, |src_path, exe_path| {
-        let out = run_ksc(&["build", "--emit-llvm", src_path.to_str().unwrap(), "-o", exe_path.to_str().unwrap()]);
+    with_temp_pado("checked_ir", src, |src_path, exe_path| {
+        let out = run_pado(&["build", "--emit-llvm", src_path.to_str().unwrap(), "-o", exe_path.to_str().unwrap()]);
         assert!(out.status.success(), "build failed:\n{}", String::from_utf8_lossy(&out.stderr));
         let ir = std::fs::read_to_string(exe_path.with_extension("ll")).expect("read .ll");
         for (name, access, traps) in
@@ -595,8 +595,8 @@ fn main() {
     let _v = Simd[f64, 4].load(xs, checked 0usize)
 }
 "#;
-    with_temp_ks("short_load", src, |src_path, _| {
-        let out = run_ksc(&["run", src_path.to_str().unwrap()]);
+    with_temp_pado("short_load", src, |src_path, _| {
+        let out = run_pado(&["run", src_path.to_str().unwrap()]);
         assert!(
             !out.status.success(),
             "expected short Simd load to trap with non-zero exit status"
@@ -799,8 +799,8 @@ fn main() {
     io.println("one rule")
 }
 "#;
-    with_temp_ks("min_rule", src, |src_path, exe_path| {
-        let out = run_ksc(&["build", src_path.to_str().unwrap(), "-o", exe_path.to_str().unwrap()]);
+    with_temp_pado("min_rule", src, |src_path, exe_path| {
+        let out = run_pado(&["build", src_path.to_str().unwrap(), "-o", exe_path.to_str().unwrap()]);
         assert!(out.status.success(), "build:\n{}", String::from_utf8_lossy(&out.stderr));
         let out = Command::new(exe_path).output().expect("run");
         let all = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
@@ -832,8 +832,8 @@ fn main() {
     assert((r - exact).abs().reduce_max() < 2.0e-10)
 }
 "#;
-    with_temp_ks("approx_recip_sqrt", src, |src_path, _| {
-        let out = run_ksc(&["run", src_path.to_str().unwrap()]);
+    with_temp_pado("approx_recip_sqrt", src, |src_path, _| {
+        let out = run_pado(&["run", src_path.to_str().unwrap()]);
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     });
     expect_check_err(
@@ -866,8 +866,8 @@ fn main() {
     assert((r - exact).abs().reduce_max() < 1.0e-10)
 }
 "#;
-    with_temp_ks("approx_recip", src, |src_path, _| {
-        let out = run_ksc(&["run", src_path.to_str().unwrap()]);
+    with_temp_pado("approx_recip", src, |src_path, _| {
+        let out = run_pado(&["run", src_path.to_str().unwrap()]);
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     });
     expect_check_err(

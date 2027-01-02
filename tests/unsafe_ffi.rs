@@ -4,7 +4,7 @@ use std::process::Command;
 #[path = "support/check.rs"]
 mod support;
 
-fn run_ks_with_args(name: &str, src: &str, extra_args: &[&str]) -> String {
+fn run_pado_with_args(name: &str, src: &str, extra_args: &[&str]) -> String {
     let pado = env!("CARGO_BIN_EXE_pado");
     let dir = std::env::temp_dir().join(format!("pado_s2_ffi_{name}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -25,8 +25,8 @@ fn run_ks_with_args(name: &str, src: &str, extra_args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap()
 }
 
-fn run_ks(name: &str, src: &str) -> String {
-    run_ks_with_args(name, src, &[])
+fn run_pado(name: &str, src: &str) -> String {
+    run_pado_with_args(name, src, &[])
 }
 
 fn expect_err(name: &str, src: &str, code: &str) {
@@ -56,7 +56,7 @@ fn expect_err(name: &str, src: &str, code: &str) {
 
 #[test]
 fn raw_pointers_and_unsafe_fn() {
-    let out = run_ks(
+    let out = run_pado(
         "raw_ptrs",
         r#"
 unsafe fn swap_raw(a: *i64, b: *i64) {
@@ -99,7 +99,7 @@ fn main() {
 
 #[test]
 fn libc_extern_c_and_cstring() {
-    let out = run_ks(
+    let out = run_pado(
         "libc_cstring",
         r#"
 use std.ffi.CString
@@ -137,7 +137,7 @@ fn main() {
 
 #[test]
 fn c_callback_qsort() {
-    let out = run_ks(
+    let out = run_pado(
         "qsort_cb",
         r#"
 extern "C" fn qsort(
@@ -251,7 +251,7 @@ int64_t c_dot(const CPoint* a, const CPoint* b) {
     return a->x * b->x + a->y * b->y;
 }
 
-int64_t c_call_ks(const CPoint* p, int64_t factor) {
+int64_t c_call_pado(const CPoint* p, int64_t factor) {
     return pado_scale_sum(p, factor) + 1;
 }
 "#;
@@ -269,13 +269,13 @@ fn scale_sum(p: *CPoint, factor: i64) -> i64 {
 }
 
 extern "C" fn c_dot(a: *CPoint, b: *CPoint) -> i64
-extern "C" fn c_call_ks(p: *CPoint, factor: i64) -> i64
+extern "C" fn c_call_pado(p: *CPoint, factor: i64) -> i64
 
 fn main() {
     var a = CPoint(x: 3, y: 4)
     var b = CPoint(x: 5, y: 6)
     let dot = unsafe { c_dot(ptr_of(&a), ptr_of(&b)) }
-    let cb = unsafe { c_call_ks(ptr_of(&a), 10) }
+    let cb = unsafe { c_call_pado(ptr_of(&a), 10) }
     let io = BlockingIo.new()
     io.println(f"{dot}".to_string().as_str())
     io.println(f"{cb}".to_string().as_str())
@@ -673,7 +673,7 @@ fn main() {
 }
 "#;
     let src = src.replace("LIBRARY", if cfg!(windows) { "msvcrt.dll" } else { "libc.so.6" });
-    assert_eq!(run_ks("library", &src).trim(), "ok");
+    assert_eq!(run_pado("library", &src).trim(), "ok");
 }
 
 /// Part 1 C interop: variadics with default promotions, @c structs by value (1..24 B, ints/floats/mixed)
@@ -1274,10 +1274,10 @@ int main(void) {{
     assert!(build_s.status.success() && static_path.exists());
 
     // Alignment, words of C as names, and debug info.
-    let wide_ks = dir.join("wide.pa");
-    std::fs::write(&wide_ks, "@c\n@align(32)\n@derive(Copy)\npub type Wide { pub a: i64 }\n@export\npub fn wide(register: Wide) -> Wide { Wide(a: register.a + 1) }\n").unwrap();
+    let wide_pado = dir.join("wide.pa");
+    std::fs::write(&wide_pado, "@c\n@align(32)\n@derive(Copy)\npub type Wide { pub a: i64 }\n@export\npub fn wide(register: Wide) -> Wide { Wide(a: register.a + 1) }\n").unwrap();
     let wide_a = dir.join("wide.a");
-    let out = Command::new(pado).args(["build", "--lib=static", "-g1", wide_ks.to_str().unwrap(), "-o", wide_a.to_str().unwrap()]).output().unwrap();
+    let out = Command::new(pado).args(["build", "--lib=static", "-g1", wide_pado.to_str().unwrap(), "-o", wide_a.to_str().unwrap()]).output().unwrap();
     assert!(out.status.success(), "--lib -g1: {}", String::from_utf8_lossy(&out.stderr));
     let wide_c = dir.join("wide.c");
     std::fs::write(&wide_c, "#include \"wide.h\"\nint main(void) { Wide w = { 41 }; return sizeof(Wide) == 32 && _Alignof(Wide) == 32 && wide(w).a == 42 ? 0 : 1; }\n").unwrap();
@@ -1287,24 +1287,24 @@ int main(void) {{
     assert!(Command::new(&wide_exe).status().unwrap().success());
 
     // Non-C type refusal.
-    let bad_ks = dir.join("bad.pa");
-    std::fs::write(&bad_ks, "@export\npub fn bad(s: String) -> i32 { 0 }\n").unwrap();
-    let bad_out = Command::new(pado).args(["build", "--lib", bad_ks.to_str().unwrap()]).output().unwrap();
+    let bad_pado = dir.join("bad.pa");
+    std::fs::write(&bad_pado, "@export\npub fn bad(s: String) -> i32 { 0 }\n").unwrap();
+    let bad_out = Command::new(pado).args(["build", "--lib", bad_pado.to_str().unwrap()]).output().unwrap();
     assert!(!bad_out.status.success(), "expected String in @export to be refused");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn check_memory_catches_ks_and_c_bugs() {
+fn check_memory_catches_pado_and_c_bugs() {
     let dir = std::env::temp_dir().join(format!("pado_check_mem_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let pado = env!("CARGO_BIN_EXE_pado");
 
     // Clean program passes with --check-memory.
-    let ok_ks = dir.join("ok.pa");
-    std::fs::write(&ok_ks, "fn main() {\n    var xs = List[i64].new()\n    for i in 0..64 { xs.push(i) }\n    assert(xs.len() == 64)\n}\n").unwrap();
-    let ok = Command::new(pado).args(["run", "--check-memory", ok_ks.to_str().unwrap()]).output().unwrap();
+    let ok_pado = dir.join("ok.pa");
+    std::fs::write(&ok_pado, "fn main() {\n    var xs = List[i64].new()\n    for i in 0..64 { xs.push(i) }\n    assert(xs.len() == 64)\n}\n").unwrap();
+    let ok = Command::new(pado).args(["run", "--check-memory", ok_pado.to_str().unwrap()]).output().unwrap();
     assert!(ok.status.success(), "clean --check-memory failed: {}", String::from_utf8_lossy(&ok.stderr));
 
     // Pado unsafe: UAF, double free, write past end.
