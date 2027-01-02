@@ -27,6 +27,15 @@ pub trait Sink {
     fn put_f32(inout self, value: f32)
     fn put_f64(inout self, value: f64)
     fn put_str(inout self, value: Str)
+    /// Raw bytes. A format without a byte type writes them as a list of `u8`.
+    fn put_bytes(inout self, value: Slice[u8]) {
+        self.begin_list(value.len())
+        for i in 0usize..value.len() {
+            self.begin_item(i)
+            self.put_u64(value[i].to_u64())
+        }
+        self.end_list(value.len())
+    }
     /// The `None` of an `Option`.
     fn put_none(inout self)
     /// In front of the value of a `Some`. A format in which that is seen without it does nothing.
@@ -63,6 +72,15 @@ pub trait Source {
     fn take_f32(inout self) -> Result[f32, Self.Error]
     fn take_f64(inout self) -> Result[f64, Self.Error]
     fn take_string(inout self) -> Result[String, Self.Error]
+    /// Raw bytes. A format without a byte type reads them as a list of `u8`.
+    fn take_bytes(inout self) -> Result[Bytes, Self.Error] {
+        let count = self.begin_list()?
+        var made = Bytes.with_capacity(count.min(__MOST_AT_ONCE))
+        while self.next_item(made.len(), count)? {
+            made.push(__fits[u8, Self](&self, self.take_u64()?.try_to_u8())?)
+        }
+        Ok(made)
+    }
     /// Whether there is a `None`, which it takes. Else the value of the `Some` comes next.
     fn take_none(inout self) -> Result[bool, Self.Error]
     /// The number of values that follow, if the format says so in front of them, or else 0.
@@ -212,6 +230,15 @@ impl Encode for String {
 }
 impl Decode for String {
     fn decode[S: Source](inout from: S) -> Result[String, S.Error] { from.take_string() }
+}
+impl Encode for Bytes {
+    fn encode[S: Sink](self, inout to: S) { to.put_bytes(self.as_slice()) }
+}
+impl Decode for Bytes {
+    fn decode[S: Source](inout from: S) -> Result[Bytes, S.Error] { from.take_bytes() }
+}
+impl Encode for Slice[u8] {
+    fn encode[S: Sink](self, inout to: S) { to.put_bytes(self) }
 }
 /// A text of one character.
 impl Encode for char {
