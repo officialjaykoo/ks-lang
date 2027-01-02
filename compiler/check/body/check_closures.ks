@@ -349,6 +349,7 @@ impl Checker {
             let is_inout = param.kind == NodeKind.InoutClosureParam
             has_inout |= is_inout
             let local = self.add_local(param.a, ty, if is_inout { hir.IS_INOUT | hir.IS_VAR } else { 0 })
+            if h.code.record_syms { self.note_local_decl(&h, f, local, param.a, param.first, param.last) }
             if h.is_copy(s, ty) != Answer.Yes { self.states[checked local.to_usize()] |= check_bodies.BORROWED }
         }
         self.first_inner = self.body.locals.len().wrapping_to_u32()

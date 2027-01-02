@@ -55,6 +55,13 @@ pub fn check_program_probe(s: Sources, all: Names, probe_name: u32) -> Checked {
     run(move h, s, all, None)
 }
 
+// Check a program while recording the exact checker symbol index for `ksc lsp`.
+pub fn check_program_with_syms(s: Sources, all: Names) -> Checked {
+    var h = Heads.new(decls.enter(s.std, s.program))
+    h.code.record_syms = true
+    run(move h, s, all, None)
+}
+
 // What the check before is still good for.
 type Before {
     checked: Checked,

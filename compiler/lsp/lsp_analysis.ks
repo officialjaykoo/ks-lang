@@ -268,7 +268,7 @@ pub fn analyze[S: System + Sync](os: S, io: BlockingIo, target_path: Str, open_f
         return Snapshot(s: s, all: all, checked: None, errors: errors, hints: List.new(), root_file: root_file, std_cache_dir: std_cache_dir.to_string(), workspace_files: ws_files)
     }
 
-    var checked_program = check_program.check_program(s, all)
+    var checked_program = check_program.check_program_with_syms(s, all)
     var found_hints = if checked_program.reports.is_empty() { hints.find(checked_program.heads, checked_program.bodies, s, all) } else { List[Hint].new() }
 
     if checked_program.heads.has_endless() {

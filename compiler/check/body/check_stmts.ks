@@ -238,6 +238,7 @@ impl Checker {
     fn bind(inout self, inout h: Heads, s: Sources, f: File, node: tree.Node, value: u32, made: u32, is_var: bool) -> Result[u32, Fail] {
         let ty = self.ty(made)
         let local = self.add_local(node.a, ty, if is_var { hir.IS_VAR } else { 0 })
+        if h.code.record_syms { self.note_local_decl(&h, f, local, node.a, node.first, node.last) }
         if node.a != names.UNDERSCORE {
             self.waiting.push(self.add(Op.Let, local, made, check_types.UNIT, node))
             return Ok(made)
@@ -298,6 +299,7 @@ impl Checker {
             let part = h.pool.list(item)[checked i.to_usize()]
             if name == names.UNDERSCORE && !self.needs_drop(&h, s, part)? { continue }
             let local = self.add_local(name, part, if node.kind == NodeKind.TupleVar { hir.IS_VAR } else { 0 })
+            if h.code.record_syms { self.note_local_decl(&h, f, local, name, node.first, node.last) }
             let base = self.add(Op.Local, whole, 0, ty, node)
             let field = self.add(Op.Field, base, i, part, node)
             if name == names.UNDERSCORE {

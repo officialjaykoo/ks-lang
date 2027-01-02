@@ -113,6 +113,7 @@ impl Checker {
         if !check_exprs.is_int(self.ty(start)) || ty != self.ty(start) { return Err(self.wrong_type(Wrong.RangeType, node, self.ty(start))) }
         let scope = self.scope()
         let local = self.add_local(name, ty, 0)
+        if h.code.record_syms { self.note_local_decl(&h, f, local, name, node.first, node.last) }
         let body = self.loop_body(&h, s, f, node.a)?.0
         self.leave(scope)
         self.counted(local, start, end, body, node)
@@ -279,7 +280,9 @@ impl Checker {
         let len = self.std_call(&h, impls.head_of(item, 0), names.LEN, of, list, check_types.USIZE, at)?
         let scope = self.scope()
         let given = if kind == check_columns.LENDS { h.with_types(s, self.place(), NONE, h.decls.std_item(names.MUT_ELEM), [of][..])? } else { of }
-        let local = self.add_local(f.tree.number(self.part, names_of.from), given, if is_name { hir.IS_LENT } else { 0 })
+        let lname = f.tree.number(self.part, names_of.from)
+        let local = self.add_local(lname, given, if is_name { hir.IS_LENT } else { 0 })
+        if h.code.record_syms { self.note_local_decl(&h, f, local, lname, node.first, node.last) }
         if is_virtual || h.is_copy(s, of) != Answer.Yes { self.states[checked local.to_usize()] |= check_bodies.BORROWED }
         let base = self.waiting.len()
         self.waiting.push(self.add(if kind == check_columns.LENDS { Op.HoldOthers } else if is_virtual { Op.HoldElements } else { Op.HoldLen }, list, if is_virtual { index } else { 0 }, check_types.UNIT, at))
@@ -373,7 +376,9 @@ impl Checker {
         let start = self.zero(&h, at)
         let end = self.add(Op.Local, count, 0, check_types.USIZE, at)
         let scope = self.scope()
-        let local = self.add_local(if names_of.is_tuple { names.NO_NAME } else { f.tree.number(self.part, names_of.from) }, of, if owns { hir.IS_LENT } else { 0 })
+        let lname = if names_of.is_tuple { names.NO_NAME } else { f.tree.number(self.part, names_of.from) }
+        let local = self.add_local(lname, of, if owns { hir.IS_LENT } else { 0 })
+        if h.code.record_syms && !names_of.is_tuple { self.note_local_decl(&h, f, local, lname, node.first, node.last) }
         self.lend(&h, s, local)?
         let inner = self.waiting.len()
         let (from, number) = (self.add(Op.Local, first, 0, pointer, at), self.add(Op.Local, index, 0, check_types.USIZE, at))
@@ -427,6 +432,7 @@ impl Checker {
             let owns = self.needs_drop(&h, s, part)?
             if name == names.UNDERSCORE && (is_lent || !owns) { continue }
             let local = self.add_local(name, part, if is_lent && owns { hir.IS_LENT } else { 0 })
+            if h.code.record_syms { self.note_local_decl(&h, f, local, name, node.first, node.last) }
             if is_lent { self.lend(&h, s, local)? }
             let base = self.add(Op.Local, whole, 0, ty, node)
             let field = self.add(Op.Field, base, i, part, node)
@@ -450,7 +456,9 @@ impl Checker {
         let args = self.end_list(base)
         let next = self.add(Op.Call, callee, args, option, at)
         let scope = self.scope()
-        let item = self.add_local(if names_of.is_tuple { names.NO_NAME } else { f.tree.number(self.part, names_of.from) }, given, 0)
+        let lname = if names_of.is_tuple { names.NO_NAME } else { f.tree.number(self.part, names_of.from) }
+        let item = self.add_local(lname, given, 0)
+        if h.code.record_syms && !names_of.is_tuple { self.note_local_decl(&h, f, item, lname, node.first, node.last) }
         if names_of.is_tuple { self.parts(&h, s, f, node, names_of, item, false)? }
         let body = self.loop_body(&h, s, f, node.a)?.0
         self.leave(scope)

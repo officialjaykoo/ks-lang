@@ -22,6 +22,9 @@ use check.ty.check_types.Kind
 use parse.files.File
 use parse.tree
 use parse.tree.NodeKind
+use check.body.sym_index.SymKind
+use check.body.sym_index.SymTarget
+use check.decl.decls
 use parse.tree.NONE
 
 pub fn is_call(kind: NodeKind) -> bool {
@@ -100,7 +103,10 @@ impl Checker {
         match node.kind {
             NodeKind.Name => {
                 match self.use_local(node.a) {
-                    Some(local) => self.local_place(h, local, node),
+                    Some(local) => {
+                        if h.code.record_syms { self.note_local_use(&h, f, local, node.a, node.first) }
+                        self.local_place(h, local, node)
+                    }
                     None => match self.extern_global_place(&h, s, id, node.a, names.NO_NAME, node)? {
                         Some(made) => Ok(made),
                         None => Err(self.wrong_name(Wrong.Undefined, node, node.a)),
@@ -372,6 +378,9 @@ impl Checker {
             return Err(self.wrong_name(Wrong.UnsafeUnion, node, node.b))
         }
         let of = h.field(s, ty, field.number.to_usize())?
+        if h.code.record_syms {
+            self.note_sym_tok(&h, s.file(self.which), node.last, SymTarget(kind: SymKind.Field, row: item.row(), index: field.number, name: node.b), false)
+        }
         Ok(self.add(Op.Field, base, field.number, of, node))
     }
 
@@ -424,12 +433,25 @@ impl Checker {
         let base = self.node(f, node.a)
         let at = self.place()
         if base.kind == NodeKind.Name && self.names_module(h, base.a) {
+            if h.code.record_syms {
+                match h.decls.used(self.module, base.a) {
+                    decls.Target.Module(tm) => if tm != STD {
+                        self.note_sym_tok(&h, f, base.first, SymTarget(kind: SymKind.Module, row: NO_ROW, index: tm.place().wrapping_to_u32(), name: base.a), false)
+                    },
+                    _ => {}
+                }
+            }
             let known = self.named_value(&h, s, f, id, node.b, base.a, node)?
             if known != NONE { return Ok(known) }
             let found = h.find_fn(s, at, id, node.b, base.a)?
             if found != NO_ROW {
                 let made = self.fn_value(&h, s, node, found, want)?
-                if made != NONE { return Ok(made) }
+                if made != NONE {
+                    if h.code.record_syms {
+                        self.note_sym_tok(&h, f, node.last, SymTarget(kind: SymKind.Decl, row: found, index: 0, name: node.b), false)
+                    }
+                    return Ok(made)
+                }
             }
         }
         match self.named_type(h, f, base) {
@@ -445,6 +467,10 @@ impl Checker {
                             e.other = h.decls.rows[checked row].name
                             return Err(self.fail(e))
                         }
+                    }
+                    if h.code.record_syms {
+                        self.note_sym_span(&h, f, base.first, base.last, named.name, SymTarget(kind: SymKind.Decl, row: row, index: 0, name: named.name))
+                        self.note_sym_tok(&h, f, node.last, SymTarget(kind: SymKind.Variant, row: row, index: variant.number, name: node.b), false)
                     }
                     return self.unit_variant(&h, s, f, id, row, variant, named, want)
                 }

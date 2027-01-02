@@ -327,6 +327,39 @@ fn pick_encoding(params: Option[JVal]) -> PosEncoding {
     PosEncoding.Utf16
 }
 
+fn client_supports_rename_file(params: Option[JVal]) -> bool {
+    let p = match params {
+        Some(v) => v.clone(),
+        None => return false,
+    }
+    let caps = match p.get("capabilities") {
+        Some(v) => v,
+        None => return false,
+    }
+    let ws = match caps.get("workspace") {
+        Some(v) => v,
+        None => return false,
+    }
+    let we = match ws.get("workspaceEdit") {
+        Some(v) => v,
+        None => return false,
+    }
+    let ops = match we.get("resourceOperations") {
+        Some(v) => match v.as_arr() {
+            Some(xs) => xs,
+            None => return false,
+        },
+        None => return false,
+    }
+    for op in ops {
+        match op.as_str() {
+            Some(s) => if s.as_str() == "rename" { return true },
+            None => {}
+        }
+    }
+    false
+}
+
 fn publish_diagnostics[S: System + Sync](os: S, snap: Snapshot, enc: PosEncoding, inout published: Set[String], open_files: Map[String, OpenFile]) {
     // Group diagnostics by canonical path key.
     var by_key = Map[String, (String, List[JVal])].new()
@@ -443,6 +476,7 @@ pub fn run[S: System + Sync](os: S, io: BlockingIo, args: List[String]) -> Resul
         var initialized = false
         var shutting_down = false
         var enc = PosEncoding.Utf16
+        var supports_rename_file = false
         var open_files = Map[String, OpenFile].new()
         var published = Set[String].new()
         var last_snap: Option[Snapshot] = None
@@ -591,6 +625,7 @@ pub fn run[S: System + Sync](os: S, io: BlockingIo, args: List[String]) -> Resul
                         if method.as_str() == "initialized" { continue }
                         if method.as_str() == "initialize" {
                             enc = pick_encoding(val.get("params"))
+                            supports_rename_file = client_supports_rename_file(val.get("params"))
                             initialized = true
                             match id_opt {
                                 Some(id) => send_result(os, id, build_initialize_result(enc)),
@@ -736,7 +771,7 @@ pub fn run[S: System + Sync](os: S, io: BlockingIo, args: List[String]) -> Resul
                                                     } else if method.as_str() == "textDocument/definition" {
                                                         let loc = match lsp_nav.resolve_at(snap, chk, mod_idx, off) {
                                                             Some(res) => match res.sym {
-                                                                Some(sym) => lsp_nav.definition_location(snap, chk.heads, sym, open_files),
+                                                                Some(sym) => lsp_nav.definition_location(snap, chk, sym, open_files),
                                                                 None => None,
                                                             },
                                                             None => None,
@@ -771,7 +806,7 @@ pub fn run[S: System + Sync](os: S, io: BlockingIo, args: List[String]) -> Resul
                                                         }
                                                     } else {
                                                         let new_name = params.get_str("newName").unwrap_or(String.new())
-                                                        match lsp_nav.rename_symbol(os, io, snap, chk, mod_idx, off, new_name.as_str(), enc, open_files, own) {
+                                                        match lsp_nav.rename_symbol(os, io, snap, chk, mod_idx, off, new_name.as_str(), enc, open_files, own, supports_rename_file) {
                                                             Ok(v) => send_result(os, id, move v),
                                                             Err(why) => send_error(os, id, -32602, why.as_str()),
                                                         }

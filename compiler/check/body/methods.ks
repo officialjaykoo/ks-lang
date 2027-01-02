@@ -43,6 +43,8 @@ use parse.files.File
 use parse.lexer.TokenKind
 use parse.tree
 use parse.tree.NodeKind
+use check.body.sym_index.SymKind
+use check.body.sym_index.SymTarget
 use parse.tree.NONE
 
 // A call `x.name[types](args)` as it is written: the node of all of it, and where the nodes of the types and arguments are.
@@ -161,7 +163,17 @@ impl Checker {
             with_name += 1
             if first == NONE { first = c.from + i }
         }
-        if base.kind == NodeKind.Name && self.names_module(h, base.a) { return self.module_call(&h, s, f, c, base.a, first, with_name == c.count, want) }
+        if base.kind == NodeKind.Name && self.names_module(h, base.a) {
+            if h.code.record_syms {
+                match h.decls.used(self.module, base.a) {
+                    decls.Target.Module(tm) => if tm != STD {
+                        self.note_sym_tok(&h, f, base.first, SymTarget(kind: SymKind.Module, row: NO_ROW, index: tm.place().wrapping_to_u32(), name: base.a), false)
+                    },
+                    _ => {}
+                }
+            }
+            return self.module_call(&h, s, f, c, base.a, first, with_name == c.count, want)
+        }
         var row = NO_ROW
         let named = self.named_type(h, f, base)
         match named {
@@ -177,8 +189,16 @@ impl Checker {
         match named {
             Some(n) => {
                 if variant.is_some() && c.types > 0 { return Err(self.wrong_name(Wrong.NoTypeArgs, node, c.name)) }
-                if variant.is_some() { return self.made(&h, s, f, id, check_calls.Made(row: row, variant: variant), n, c.from, c.count, want) }
+                if variant.is_some() {
+                    if h.code.record_syms {
+                        self.note_sym_span(&h, f, base.first, base.last, n.name, SymTarget(kind: SymKind.Decl, row: row, index: 0, name: n.name))
+                    }
+                    return self.made(&h, s, f, id, check_calls.Made(row: row, variant: variant), n, c.from, c.count, want)
+                }
                 if row != NO_ROW {
+                    if h.code.record_syms {
+                        self.note_sym_span(&h, f, base.first, base.last, n.name, SymTarget(kind: SymKind.Decl, row: row, index: 0, name: n.name))
+                    }
                     if self.may_box_closure(h, s, f, c, row, n, want) {
                         let ty = if n.count == 1 { h.with_nodes(s, f, self.place(), node.a, row, n.from, 1)? } else { want }
                         return self.box_closure(&h, s, f, node, self.given(f, f.tree.number(self.part, c.from)).value, ty)
@@ -281,6 +301,9 @@ impl Checker {
         }
         let row = h.find_fn(s, self.place(), c.id, c.name, module)?
         if row == NO_ROW { return Err(Fail.Open) }
+        if h.code.record_syms {
+            self.note_sym_after(&h, f, self.node(f, c.base).last, c.name, SymTarget(kind: SymKind.Decl, row: row, index: 0, name: c.name))
+        }
         if c.name == names.THREAD_SPAWN && h.decls.module(h.decls.rows[checked row]) == STD { return self.thread_spawn(&h, s, f, c.id, named, c.from, c.count) }
         self.call_fn(&h, s, f, c.id, row, named, c.from, c.count, want)
     }
@@ -715,6 +738,9 @@ impl Checker {
     // The call itself. The types of the method wait from `types` on. `on` is the value in front of the `.`.
     fn finish_call(inout self, inout h: Heads, s: Sources, f: File, c: Written, method: Method, ty: u32, types: usize, on: Option[On], peeked: u32) -> Result[u32, Fail] {
         let node = self.node(f, c.id)
+        if h.code.record_syms && method.row != NO_ROW {
+            self.note_sym_after(&h, f, self.node(f, c.base).last, c.name, SymTarget(kind: SymKind.Decl, row: method.row, index: 0, name: c.name))
+        }
         if h.has_view_arg(s, ty)? { for i in types..self.waiting.len() { h.check_made(s, self.place(), c.id, self.waiting[checked i])? } }
         let at = h.spot(s, method.row)
         if method.of == NO_ROW && self.flags & check_bodies.IN_UNSAFE == 0 && s.file(at.which).tree.number(at.part, at.decl.b) & tree.UNSAFE != 0 {

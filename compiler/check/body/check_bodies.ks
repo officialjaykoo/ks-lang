@@ -50,6 +50,10 @@ use check.diag.mistakes.BodyError
 use check.diag.mistakes.Wrong
 use check.body.check_places
 use check.body.probe.ProbeResult
+use check.body.sym_index
+use check.body.sym_index.SymIndex
+use check.body.sym_index.SymKind
+use check.body.sym_index.SymTarget
 use check.body.raw
 use check.body.requires
 use check.borrow.loan_calls
@@ -182,6 +186,9 @@ pub type Bodies {
     // Optional LSP probe identifier and captured result (NO_NAME during normal compiles).
     pub probe_name: u32,
     pub probe: ProbeResult,
+    // Optional LSP symbol index recording (false during normal compiles).
+    pub record_syms: bool,
+    pub syms: SymIndex,
 }
 
 impl Bodies {
@@ -199,6 +206,7 @@ impl Bodies {
             about: Set.new(), missing: List.new(), wanted: List.new(), instances: Instances.new(), marked: List.new(),
             chosen: Map.new(), are_chosen: Set.new(), sites_of: NO_ROW, sites: List.new(), stands: List.new(), own: None,
             probe_name: names.NO_NAME, probe: ProbeResult.empty(),
+            record_syms: false, syms: SymIndex.new(),
         )
     }
 }
@@ -371,6 +379,10 @@ pub fn check(inout h: Heads, s: Sources, all: Names) -> Bodies {
     var marked = List[MarkedArg].new()
     swap(&marked, &found.marked)
     requires.check_marked(marked, h, s, &found)
+    if found.record_syms {
+        sym_index.collect_heads_syms(h, s, all, &found.syms)
+        found.syms.finish()
+    }
     found
 }
 
@@ -537,6 +549,7 @@ impl Checker {
             if copy == Answer.Unknown { self.is_open = true }
             let name = if param.kind == NodeKind.SelfParam || param.kind == NodeKind.InoutSelfParam || param.kind == NodeKind.MoveSelfParam { names.SELF } else { param.a }
             let id = self.add_local(name, ty, if is_inout { hir.IS_INOUT | hir.IS_VAR } else if is_move { hir.IS_MOVE | hir.IS_VAR } else { 0 })
+            if h.code.record_syms { self.note_local_decl(&h, f, id, name, param.first, param.last) }
             if !is_move && copy != Answer.Yes { self.states[checked id.to_usize()] |= BORROWED }
         }
         self.body.params = self.body.locals.len().wrapping_to_u32()
@@ -718,6 +731,47 @@ impl Checker {
             self.locals[checked name.to_usize()] = id + 1
         }
         id
+    }
+
+    // Resolve closure-captured local back to the root outer local id if captured.
+    pub fn canonical_local(self, id: u32) -> u32 {
+        var cur = id
+        for pair in self.outer {
+            if pair.0 == cur { cur = pair.1 }
+        }
+        cur
+    }
+
+    pub fn note_local_decl(self, inout h: Heads, f: File, id: u32, name: u32, first: u32, last: u32) {
+        if !h.code.record_syms || self.module == STD || name == names.NO_NAME || name == names.UNDERSCORE { return }
+        let cid = self.canonical_local(id)
+        let sp = sym_index.ident_token_span(f, self.part, first, last, name, h.tables.names)
+        h.code.syms.add(self.which, sp, SymTarget(kind: SymKind.Local, row: self.body.row, index: cid, name: name), true)
+    }
+
+    pub fn note_local_use(self, inout h: Heads, f: File, id: u32, name: u32, tok: u32) {
+        if !h.code.record_syms || self.module == STD || name == names.NO_NAME || name == names.UNDERSCORE { return }
+        let cid = self.canonical_local(id)
+        let sp = sym_index.tok_span(f, self.part, tok, h.tables.names)
+        h.code.syms.add(self.which, sp, SymTarget(kind: SymKind.Local, row: self.body.row, index: cid, name: name), false)
+    }
+
+    pub fn note_sym_tok(self, inout h: Heads, f: File, tok: u32, target: SymTarget, is_decl: bool) {
+        if !h.code.record_syms || self.module == STD { return }
+        let sp = sym_index.tok_span(f, self.part, tok, h.tables.names)
+        h.code.syms.add(self.which, sp, target, is_decl)
+    }
+
+    pub fn note_sym_after(self, inout h: Heads, f: File, after_tok: u32, name: u32, target: SymTarget) {
+        if !h.code.record_syms || self.module == STD { return }
+        let sp = sym_index.token_after(f, self.part, after_tok, name, h.tables.names)
+        h.code.syms.add(self.which, sp, target, false)
+    }
+
+    pub fn note_sym_span(self, inout h: Heads, f: File, first: u32, last: u32, name: u32, target: SymTarget) {
+        if !h.code.record_syms || self.module == STD { return }
+        let sp = sym_index.ident_token_span(f, self.part, first, last, name, h.tables.names)
+        h.code.syms.add(self.which, sp, target, false)
     }
 
     // Makes all names mean nothing, until `leave`.

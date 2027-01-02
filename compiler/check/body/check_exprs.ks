@@ -22,6 +22,8 @@ use check.ty.check_types.Kind
 use parse.files
 use parse.files.File
 use parse.lexer.FloatLit
+use check.body.sym_index.SymKind
+use check.body.sym_index.SymTarget
 use parse.lexer.IntLit
 use parse.tree
 use parse.tree.NodeKind
@@ -297,7 +299,10 @@ impl Checker {
             return Err(Fail.Reported)
         }
         match self.use_local(name) {
-            Some(id) => return self.local_place(h, id, node),
+            Some(lid) => {
+                if h.code.record_syms { self.note_local_use(&h, f, lid, name, node.first) }
+                return self.local_place(h, lid, node)
+            }
             None => {}
         }
         let known = self.named_value(&h, s, f, NONE, name, names.NO_NAME, node)?
@@ -305,7 +310,12 @@ impl Checker {
         if name >= names.SOME && name <= names.ERR {
             let row = if name <= names.NONE_VARIANT { self.std.option } else { self.std.result }
             match h.member_of(s, row, name) {
-                Some(variant) => return self.unit_variant(&h, s, f, id, row, variant, check_calls.Named(qualifier: names.NO_NAME, name: name, from: 0, count: 0), want),
+                Some(variant) => {
+                    if h.code.record_syms {
+                        self.note_sym_tok(&h, f, node.first, SymTarget(kind: SymKind.Variant, row: row, index: variant.number, name: name), false)
+                    }
+                    return self.unit_variant(&h, s, f, id, row, variant, check_calls.Named(qualifier: names.NO_NAME, name: name, from: 0, count: 0), want)
+                }
                 None => return Err(Fail.Open),
             }
         }
@@ -319,7 +329,12 @@ impl Checker {
         let row = h.find_fn(s, self.place(), id, name, names.NO_NAME)?
         if row != NO_ROW {
             let made = self.fn_value(&h, s, node, row, want)?
-            if made != NONE { return Ok(made) }
+            if made != NONE {
+                if h.code.record_syms {
+                    self.note_sym_tok(&h, f, node.first, SymTarget(kind: SymKind.Decl, row: row, index: 0, name: name), false)
+                }
+                return Ok(made)
+            }
         }
         Err(self.wrong_name(Wrong.Undefined, node, name))
     }

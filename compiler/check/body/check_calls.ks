@@ -34,6 +34,8 @@ use parse.files
 use parse.files.File
 use parse.tree
 use parse.tree.NodeKind
+use check.body.sym_index.SymKind
+use check.body.sym_index.SymTarget
 use parse.tree.NONE
 
 // A type that is written in front of a `.`, with `count` arguments, whose nodes are at `from`.
@@ -399,6 +401,19 @@ impl Checker {
             Some(variant) => { self.check_all_named(f, m.row, variant, from, count)? }
             None => {}
         }
+        if h.code.record_syms {
+            match m.variant {
+                Some(variant) => {
+                    self.note_sym_span(&h, f, node.first, node.last, variant.name, SymTarget(kind: SymKind.Variant, row: m.row, index: variant.number, name: variant.name))
+                }
+                None => {
+                    let tname = h.decls.rows[checked m.row].name
+                    if tname != names.NO_NAME {
+                        self.note_sym_span(&h, f, node.first, node.last, tname, SymTarget(kind: SymKind.Decl, row: m.row, index: 0, name: tname))
+                    }
+                }
+            }
+        }
         // The nodes in the order of the declaration (or just the 1 initialized field for `@union`).
         let slots = self.waiting.len()
         for _ in 0..count { self.waiting.push(NONE) }
@@ -411,6 +426,9 @@ impl Checker {
                 // A value without a name is called `_0`.
                 if m.variant.is_some() && self.private[checked g.name.to_usize()] { return Err(Fail.Open) }
                 return Err(self.wrong_names(if m.variant.is_some() { Wrong.NoFieldOnVariant } else { Wrong.NoFieldOn }, arg, g.name, name))
+            }
+            if h.code.record_syms && m.variant.is_none() && g.name != names.NO_NAME {
+                self.note_sym_tok(&h, f, arg.first, SymTarget(kind: SymKind.Field, row: m.row, index: number, name: g.name), false)
             }
             let slot_idx = if is_union { 0usize } else { number.to_usize() }
             if self.waiting[checked slots + slot_idx] != NONE { return Err(self.wrong_name(Wrong.DuplicateField, arg, g.name)) }
@@ -579,6 +597,7 @@ impl Checker {
         }
         match self.use_local(name) {
             Some(local) => {
+                if h.code.record_syms { self.note_local_use(&h, f, local, name, node.first) }
                 let place = self.local_place(h, local, node)?
                 if types == 0 {
                     match self.call_place(&h, s, f, node, name, place, from, count)? {
@@ -606,6 +625,9 @@ impl Checker {
             if self.module == STD { return self.raw_call(&h, s, f, id, named, from, count) }
             if h.tables.raws.contains_key(name) { return Err(self.pointer_error(raw.NOT_FOR_PROGRAMS, node, name, 0)) }
             return Err(self.wrong_name(Wrong.UndefinedFn, node, name))
+        }
+        if h.code.record_syms {
+            self.note_sym_tok(&h, f, node.first, SymTarget(kind: SymKind.Decl, row: row, index: 0, name: name), false)
         }
         self.call_fn(&h, s, f, id, row, named, from, count, want)
     }

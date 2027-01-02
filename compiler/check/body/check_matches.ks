@@ -26,6 +26,8 @@ use check.ty.check_types.Kind
 use parse.files.File
 use parse.tree
 use parse.tree.NodeKind
+use check.body.sym_index.SymKind
+use check.body.sym_index.SymTarget
 use parse.tree.NONE
 
 // A `match` on `local` whose arms are being checked, and whether one of them moves a part away.
@@ -264,6 +266,7 @@ impl Checker {
                 let copy = h.is_copy(s, ty)
                 if copy == Answer.Unknown { return Err(Fail.Open) }
                 let local = self.add_local(node.a, ty, 0)
+                if h.code.record_syms { self.note_local_decl(&h, f, local, node.a, node.first, node.last) }
                 if copy != Answer.Yes { self.states[checked local.to_usize()] |= state }
                 Ok(self.add(Op.Bind, local, 0, ty, node))
             }
@@ -350,6 +353,20 @@ impl Checker {
         let variant = match h.member_of(s, item.row(), node.a) {
             Some(variant) => variant,
             None => return Err(self.wrong_names(Wrong.NoVariant, node, node.a, of.name)),
+        }
+        if h.code.record_syms {
+            if module != names.NO_NAME {
+                match h.decls.used(self.module, module) {
+                    decls.Target.Module(tm) => if tm != STD {
+                        self.note_sym_span(&h, f, node.first, node.last, module, SymTarget(kind: SymKind.Module, row: NO_ROW, index: tm.place().wrapping_to_u32(), name: module))
+                    },
+                    _ => {}
+                }
+            }
+            if written != names.NO_NAME {
+                self.note_sym_span(&h, f, node.first, node.last, written, SymTarget(kind: SymKind.Decl, row: item.row(), index: 0, name: written))
+            }
+            self.note_sym_span(&h, f, node.first, node.last, node.a, SymTarget(kind: SymKind.Variant, row: item.row(), index: variant.number, name: node.a))
         }
         let (rest, count) = (f.tree.number(self.part, node.b + 2), f.tree.number(self.part, node.b + 3))
         if rest != NONE {

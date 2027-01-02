@@ -35,6 +35,8 @@ use check.ty.check_types.Kind
 use parse.files.File
 use parse.tree
 use parse.tree.NodeKind
+use check.body.sym_index.SymKind
+use check.body.sym_index.SymTarget
 use parse.tree.NONE
 
 // What the heads need for the check of bodies in between.
@@ -447,7 +449,12 @@ impl Checker {
         }
         let row = h.find_constant(s, self.place(), id, name, qualifier)?
         match h.constant_of(s, row)? {
-            Some((ty, value)) => return Ok(self.value_node(value, ty, node)),
+            Some((ty, value)) => {
+                if h.code.record_syms && row != NO_ROW {
+                    self.note_sym_tok(&h, f, node.last, SymTarget(kind: SymKind.Decl, row: row, index: 0, name: name), false)
+                }
+                return Ok(self.value_node(value, ty, node))
+            }
             None => {}
         }
         let grow = h.find_extern_global(s, self.place(), id, name, qualifier)?
@@ -456,6 +463,9 @@ impl Checker {
         let state = h.ask(s, grow)
         if state == State.Wrong { return Err(Fail.Reported) }
         if state != State.Right { return Err(Fail.Open) }
+        if h.code.record_syms {
+            self.note_sym_tok(&h, f, node.last, SymTarget(kind: SymKind.Decl, row: grow, index: 0, name: name), false)
+        }
         let elem_ty = h.of(grow)[checked 0]
         let ptr_ty = h.pool.of_type(Kind.Ptr, elem_ty)
         Ok(self.add(Op.ExternGlobal, grow.n, ptr_ty, elem_ty, node))
