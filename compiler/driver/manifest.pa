@@ -158,7 +158,7 @@ pub fn read(text: Str, own: Str) -> Result[Manifest, Wrong] {
             if table.name.as_str() == "package" && entry.key.as_str() == "name" {
                 made.name = only(entry)?
                 if !is_name(made.name.as_str()) { return wrong(entry.line, not_a_name(made.name.as_str())) }
-            } else if table.name.as_str() == "package" && (entry.key.as_str() == "pado" || entry.key.as_str() == "ksc") {
+            } else if table.name.as_str() == "package" && entry.key.as_str() == "pado" {
                 let least = only(entry)?
                 match version(least.as_str()) {
                     Some(numbers) => if version(own).unwrap() < numbers { return wrong(entry.line, f"this package needs pado {least} or later, and this is pado {own}".to_string()) },

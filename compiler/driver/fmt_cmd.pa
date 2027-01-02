@@ -17,7 +17,7 @@ fn collect_dir[S: System + Sync](os: S, folder: Str, inout out: List[String]) {
     var files = os.files_in(folder)
     files.sort_by(fn(a, b) => a.name < b.name)
     for f in files {
-        if f.name.ends_with(".pa") || f.name.ends_with(".ks") {
+        if f.name.ends_with(".pa") {
             let p = if folder == "." || folder.is_empty() { f.name.clone() } else { f"{folder}/{f.name}".to_string() }
             out.push(move p)
         }

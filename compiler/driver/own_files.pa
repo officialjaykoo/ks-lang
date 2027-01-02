@@ -42,8 +42,7 @@ impl OwnFiles {
     // The same, with the std of the folder `PADO_STD` if there is one.
     pub fn with_std[S: System](os: S, io: BlockingIo) -> Result[OwnFiles, String] {
         var own = OwnFiles.load()
-        let pado_folder = os.variable("PADO_STD").unwrap_or(String.new())
-        let folder = if !pado_folder.is_empty() { pado_folder } else { os.variable("KSC_STD").unwrap_or(String.new()) }
+        let folder = os.variable("PADO_STD").unwrap_or(String.new())
         if folder.is_empty() { return Ok(own) }
         own.files.retain(fn(file) => !file.name.starts_with("std/"))
         let before = own.files.len()
@@ -55,7 +54,7 @@ impl OwnFiles {
 
     fn add_folder[S: System](inout self, os: S, io: BlockingIo, folder: Str, name: Str) -> Result[(), String] {
         for file in os.files_in(folder).into_iter() {
-            if !file.name.ends_with(".pa") && !file.name.ends_with(".ks") { continue }
+            if !file.name.ends_with(".pa") { continue }
             let path = os.inside(folder, file.name.as_str())
             let from = self.text.byte_len()
             match io.read_file(path.as_str()) {
