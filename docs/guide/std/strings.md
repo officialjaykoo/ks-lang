@@ -88,7 +88,7 @@ Bytes  // a growable list of bytes
     iter(self) -> SliceIter[u8]  // gives `u8`
     iter_mut(inout self) -> SliceMutIter[u8]  // gives `MutElem[u8]`
     into_iter(move self) -> ListIntoIter[u8]  // gives `u8`
-    is Clone, Eq, Hash, Show, Debug, Index
+    is Clone, Eq, Hash, Show, Debug, Index, Encode, Decode
 enum Utf8Error: InvalidUtf8  // bytes that are not UTF-8
 CString  // a string for C
     from_str(s: Str) -> CString  // [A] a copy with a zero byte at the end

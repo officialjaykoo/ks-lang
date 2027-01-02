@@ -129,7 +129,11 @@ pub fn file_path_and_uri(snap: Snapshot, h: Heads, fid: FileId, open_files: Map[
     let std_len = snap.s.std.len()
     if fid.index() < std_len {
         let std_name = snap.s.std[checked fid.index()].name.clone()
-        let cache_path = f"{snap.std_cache_dir}/{std_name}".to_string()
+        let cache_path = if std_name.ends_with(".ks") {
+            f"{snap.std_cache_dir}/{std_name}".to_string()
+        } else {
+            f"{snap.std_cache_dir}/{std_name}.ks".to_string()
+        }
         let uri = lsp_uri.path_to_uri(cache_path.as_str())
         let src = snap.s.std[checked fid.index()].file.src.clone()
         return (cache_path, uri, src)

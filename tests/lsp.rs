@@ -1325,7 +1325,7 @@ use tools.Color
 use tools.LIMIT
 use tools.P
 
-fn id[T](v: T) -> T {
+fn id[T](move v: T) -> T {
     v
 }
 
@@ -1336,7 +1336,7 @@ fn main() {
         Color.Red => LIMIT,
         Color.Blue => 0,
     }
-    let msg = f\"{tools.grow(p.x)} {id[i64](p.x)}\"
+    let msg = f\"{tools.grow(p.x)} {id[i64](p.x)}\".to_string()
     assert(!msg.is_empty())
     let xs = [1i64, 2i64]
     var total = 0i64
@@ -1594,7 +1594,7 @@ fn check_bound[T: Area](v: T) -> i64 {
     assert!(io_labels.iter().any(|s| s == "println"), "expected println on BlockingIo, got: {io_labels:?}");
 
     // 2. `v.` on generic `T: Area`
-    let bound_labels = query_comp("fn f[T: Area](v: T) {\n    let _ = v.\n}\n", "v.", 2);
+    let bound_labels = query_comp("fn f[T: Area](v: T) {\n    let _ = v.\n}\n", "let _ = v.", 10);
     assert!(bound_labels.iter().any(|s| s == "area"), "expected area on T: Area, got: {bound_labels:?}");
 
     // 3. Derived `clone` on `@derive(Clone) type Boxed`
@@ -1603,7 +1603,10 @@ fn check_bound[T: Area](v: T) -> i64 {
 
     // 4. Number methods `1.to`
     let num_labels = query_comp("fn main() {\n    let _ = 1.to\n}\n", "1.to", 4);
-    assert!(num_labels.iter().any(|s| s == "to_string"), "expected to_string on 1.to, got: {num_labels:?}");
+    assert!(
+        num_labels.iter().any(|s| s == "to_f64") && num_labels.iter().any(|s| s == "to_i128"),
+        "expected to_f64 and to_i128 on 1.to, got: {num_labels:?}"
+    );
 
     // 5. Type completion after `let t: `
     let ty_labels = query_comp("fn main() {\n    let t: \n}\n", "let t: ", 7);

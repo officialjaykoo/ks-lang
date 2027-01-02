@@ -16,6 +16,7 @@ use check.decl.decls.STD
 use check.decl.heads.Heads
 use check.decl.lookup
 use check.decl.lookup.Found
+use check.ty.check_types
 use check.ty.check_types.Kind
 use driver.own_files.OwnFiles
 use driver.system.System
@@ -163,6 +164,58 @@ fn add_value_methods(snap: Snapshot, h: Heads, receiver_ty: u32, cur_mod: Module
         let doc = decl_doc(snap, h, mrid)
         out.push(make_comp_item(mname, CK_METHOD, sig.as_str(), doc.as_str()))
     }
+    add_builtin_number_methods(h, receiver_ty, prefix_lower, &seen, &out)
+}
+
+fn num_type_name(ty: u32) -> Str {
+    if ty < check_types.CHAR || ty > check_types.F64 { return "" }
+    let names_arr = ["char", "i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize", "f32", "f64"]
+    names_arr[checked (ty - check_types.CHAR).to_usize()]
+}
+
+fn num_value_bits(ty: u32) -> u32 {
+    if ty < check_types.CHAR || ty > check_types.USIZE { return 0 }
+    let bits_arr = [21u32, 7u32, 15u32, 31u32, 63u32, 127u32, 63u32, 8u32, 16u32, 32u32, 64u32, 128u32, 64u32]
+    bits_arr[checked (ty - check_types.CHAR).to_usize()]
+}
+
+// Add built-in numeric/char conversion methods (`.to_*`, `.wrapping_to_*`, `.truncated_to_*`, `.try_to_*`).
+fn add_builtin_number_methods(h: Heads, ty: u32, prefix_lower: Str, inout seen: Set[String], inout out: List[JVal]) {
+    let item = h.pool.item(ty)
+    if item.kind != Kind.Fixed { return }
+    let from = item.a
+    if from < check_types.CHAR || from > check_types.F64 { return }
+    let from_float = from == check_types.F32 || from == check_types.F64
+    let from_signed = from >= check_types.I8 && from <= check_types.ISIZE
+    let targets = [
+        check_types.CHAR, check_types.I8, check_types.I16, check_types.I32, check_types.I64,
+        check_types.I128, check_types.ISIZE, check_types.U8, check_types.U16, check_types.U32,
+        check_types.U64, check_types.U128, check_types.USIZE, check_types.F32, check_types.F64,
+    ]
+    for to in targets[..] {
+        let tname = num_type_name(to)
+        if tname.is_empty() { continue }
+        let to_float = to == check_types.F32 || to == check_types.F64
+        let to_signed = to >= check_types.I8 && to <= check_types.ISIZE
+        let lossless = from == to || to_float || (to == check_types.CHAR && from == check_types.U8) || (!from_float && to != check_types.CHAR && num_value_bits(from) <= num_value_bits(to) && (to_signed || !from_signed))
+        if lossless {
+            let mname = f"to_{tname}".to_string()
+            if prefix_matches(mname.as_str(), prefix_lower) && seen.insert(mname.clone()) {
+                out.push(make_comp_item(mname.as_str(), CK_METHOD, f"fn {mname}(self) -> {tname}".to_string().as_str(), ""))
+            }
+        } else {
+            if to != check_types.CHAR {
+                let wname = if from_float { f"truncated_to_{tname}".to_string() } else { f"wrapping_to_{tname}".to_string() }
+                if prefix_matches(wname.as_str(), prefix_lower) && seen.insert(wname.clone()) {
+                    out.push(make_comp_item(wname.as_str(), CK_METHOD, f"fn {wname}(self) -> {tname}".to_string().as_str(), ""))
+                }
+            }
+            let try_name = f"try_to_{tname}".to_string()
+            if prefix_matches(try_name.as_str(), prefix_lower) && seen.insert(try_name.clone()) {
+                out.push(make_comp_item(try_name.as_str(), CK_METHOD, f"fn {try_name}(self) -> Option[{tname}]".to_string().as_str(), ""))
+            }
+        }
+    }
 }
 
 // Add associated functions on a type row via `lookup.all_assoc_fns_for`.
@@ -294,18 +347,19 @@ fn resolve_type_row_in_mod(h: Heads, cur_mod: ModuleId, name_id: u32) -> RowId {
 }
 
 // Build `CompletionItem[]` JSON from a probed snapshot, with optional struct constructor fields prepended.
-fn build_completion_items(snap: Snapshot, h: Heads, probe: ProbeResult, prefix: Str, ctor_type_name: Str) -> JVal {
+fn build_completion_items(snap: Snapshot, h: Heads, probe: ProbeResult, fallback_mod: ModuleId, prefix: Str, ctor_type_name: Str) -> JVal {
     var out = List[JVal].new()
     var seen = Set[String].new()
     let prefix_lower = prefix.to_string().lowercased()
 
     // If inside a struct constructor `P(` or `P(x: 1, ` at argument-start position, prepend fields of `P`.
-    if !ctor_type_name.is_empty() && probe.kind == ProbeKind.Scope {
+    if !ctor_type_name.is_empty() && (probe.kind == ProbeKind.Scope || probe.kind == ProbeKind.None) {
+        let cur_m = if probe.kind == ProbeKind.Scope { probe.module } else { fallback_mod }
         let tid = lookup_name_id(snap.all, ctor_type_name)
-        let trow = resolve_type_row_in_mod(h, probe.module, tid)
+        let trow = resolve_type_row_in_mod(h, cur_m, tid)
         if trow != NO_ROW && h.decls.rows[checked trow].kind == NodeKind.Type {
             let tmod = h.decls.module(h.decls.rows[checked trow])
-            let same_mod = tmod == probe.module
+            let same_mod = tmod == cur_m
             let at = h.spot(snap.s, trow)
             add_type_fields(snap, h, snap.s.file(at.which), trow, same_mod, prefix_lower.as_str(), &seen, &out)
         }
@@ -686,7 +740,11 @@ fn compute_line_repair(orig_text: Str, cut_pos: usize, rest_start: usize) -> Str
     }
     let needs_block = first_kw == TokenKind.If || first_kw == TokenKind.While || first_kw == TokenKind.Match || first_kw == TokenKind.For || first_kw == TokenKind.Else
     if needs_block && !has_lbrace {
-        repair.push_str(" {}")
+        if first_kw == TokenKind.Match {
+            repair.push_str(" { _ => {} }")
+        } else {
+            repair.push_str(" {}")
+        }
     }
     repair
 }
@@ -703,18 +761,25 @@ pub fn completion[S: System + Sync](os: S, io: BlockingIo, path: Str, uri: Str, 
     // 1. Check for type annotation position (`let t: `, `fn f(x: `, `-> `, `let t: mod.`).
     match detect_type_position(orig_text, prefix_start) {
         Some(mod_qual) => {
-            var patched = String.with_capacity(orig_text.byte_len() + 8)
-            if mod_qual.is_empty() {
-                patched.push_str(orig_text[checked ..prefix_start])
-                patched.push_str("i64")
-                patched.push_str(orig_text[checked cursor..])
+            var patched = String.with_capacity(orig_text.byte_len() + 16)
+            let cut = if mod_qual.is_empty() {
+                prefix_start
+            } else if prefix_start >= mod_qual.byte_len() + 1 {
+                prefix_start - mod_qual.byte_len() - 1
             } else {
-                // Replace `mod.<prefix>` with `i64` so the file parses cleanly.
-                let qual_cut = if prefix_start >= mod_qual.byte_len() + 1 { prefix_start - mod_qual.byte_len() - 1 } else { prefix_start }
-                patched.push_str(orig_text[checked ..qual_cut])
-                patched.push_str("i64")
-                patched.push_str(orig_text[checked cursor..])
+                prefix_start
             }
+            // If this is an unfinished `let t: ` or `var t: ` line with no `=`, supply `= 0` so it parses.
+            var lstart = cut
+            while lstart > 0 && bytes[checked lstart - 1] != 10u8 { lstart -= 1 }
+            var lend = cursor
+            while lend < bytes.len() && bytes[checked lend] != 10u8 && bytes[checked lend] != 13u8 { lend += 1 }
+            let lhead = orig_text[checked lstart..cut].trim_start()
+            let ltail = orig_text[checked cursor..lend]
+            let needs_eq = (lhead.starts_with("let ") || lhead.starts_with("var ")) && !ltail.contains("=")
+            patched.push_str(orig_text[checked ..cut])
+            patched.push_str(if needs_eq { "i64 = 0" } else { "i64" })
+            patched.push_str(orig_text[checked cursor..])
             var probe_open = open_files.clone()
             let key = lsp_uri.canonical_key(path)
             let _ = probe_open.insert(move key, OpenFile(path: path.to_string(), uri: uri.to_string(), text: patched))
@@ -722,7 +787,7 @@ pub fn completion[S: System + Sync](os: S, io: BlockingIo, path: Str, uri: Str, 
             match snap.checked {
                 Some(chk) => {
                     match lsp_nav.find_module_index(snap, path) {
-                        Some(midx) => return build_type_completions(snap, chk.heads, ModuleId(n: midx.wrapping_to_u32()), mod_qual.as_str(), prefix),
+                        Some(midx) => return build_type_completions(snap, chk.heads, ModuleId(n: (midx + 1).wrapping_to_u32()), mod_qual.as_str(), prefix),
                         None => return JVal.Arr(List.new()),
                     }
                 }
@@ -756,8 +821,12 @@ pub fn completion[S: System + Sync](os: S, io: BlockingIo, path: Str, uri: Str, 
     let _ = probe_open.insert(move key, OpenFile(path: path.to_string(), uri: uri.to_string(), text: patched))
 
     let snap = lsp_analysis.analyze_probe(os, io, path, probe_open, own, std_cache_dir, PROBE_IDENT)
+    let fallback_mod = match lsp_nav.find_module_index(snap, path) {
+        Some(midx) => ModuleId(n: (midx + 1).wrapping_to_u32()),
+        None => STD,
+    }
     match snap.checked {
-        Some(chk) => build_completion_items(snap, chk.heads, chk.bodies.probe, prefix, ctor_type_name.as_str()),
+        Some(chk) => build_completion_items(snap, chk.heads, chk.bodies.probe, fallback_mod, prefix, ctor_type_name.as_str()),
         None => JVal.Arr(List.new()),
     }
 }

@@ -12,6 +12,7 @@ trait Sink  // a format that is written: `value.encode(&sink)`
     put_f32(inout self, value: f32)  // an `f32`
     put_f64(inout self, value: f64)  // an `f64`
     put_str(inout self, value: Str)  // a text
+    put_bytes(inout self, value: Slice[u8])  // raw bytes; writes a list of `u8` if the format does not say otherwise
     put_none(inout self)  // the `None` of an `Option`
     put_some(inout self)  // comes in front of the value of a `Some`; does nothing if the format does not say otherwise
     begin_list(inout self, count: usize)  // a `List`, an array or a tuple
@@ -36,6 +37,7 @@ trait Source  // a format that is read: `decode[T, S](&source)`
     take_f32(inout self) -> Result[f32, Self.Error]  // an `f32`
     take_f64(inout self) -> Result[f64, Self.Error]  // an `f64`
     take_string(inout self) -> Result[String, Self.Error]  // a text
+    take_bytes(inout self) -> Result[Bytes, Self.Error]  // raw bytes; reads a list of `u8` if the format does not say otherwise
     take_none(inout self) -> Result[bool, Self.Error]  // takes a `None` if there is one, or else the value of the `Some` comes next
     begin_list(inout self) -> Result[usize, Self.Error]  // a list; how many values it has, or 0 if the format does not say it in front of them
     next_item(inout self, i: usize, count: usize) -> Result[bool, Self.Error]  // whether value `i` comes, or else the end, which it takes

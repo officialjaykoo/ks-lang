@@ -57,6 +57,8 @@ Slice[T]
     [T: Eq] contains(self, val: T) -> bool  // as for `List`
     [T: Eq] index_of(self, val: T) -> Option[usize]  // as for `List`
     is Eq, Ord
+Slice[u8]
+    is Encode
 SliceMut[T]
     [T: Copy] copy_from_slice(self, other: Slice[T]) requires other.len() == self.len()  // copies all of `other` here, as in `xs.as_slice_mut()[a..b].copy_from_slice(ys[c..d])`; for a length from data, `assert` that they are equal
     [T: Copy] copy_within(self, from: usize, to: usize, count: usize) requires from + count <= self.len() && to + count <= self.len()  // copies `count` elements to another place in the same view, also if the two overlap: `bytes.as_slice_mut().copy_within(from, to, n)`; `copy_within(checked from, checked to, n)` if they come from data
