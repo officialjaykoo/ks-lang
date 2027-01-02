@@ -302,6 +302,12 @@ fn main() {
     assert_eq!(span.get("line_end").and_then(JsonVal::as_num), Some(6));
     assert_eq!(span.get("col_end").and_then(JsonVal::as_num), Some(20));
 
+    let related = diag
+        .get("related")
+        .and_then(JsonVal::as_arr)
+        .expect("related array must always be present");
+    assert!(related.is_empty(), "expected empty related array for E0009:\n{}", lines[0]);
+
     let fixes = diag
         .get("fixes")
         .and_then(JsonVal::as_arr)
@@ -431,4 +437,227 @@ fn main() {
     );
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn check_json_single(name: &str, src: &str) -> (JsonVal, String, String) {
+    let dir = test_dir(name);
+    let file = dir.join(format!("{name}.pa"));
+    std::fs::write(&file, src).unwrap();
+    let pado = env!("CARGO_BIN_EXE_pado");
+    let out_json = Command::new(pado)
+        .args(["check", "--error-format=json", file.to_str().unwrap()])
+        .output()
+        .expect("run pado check --error-format=json");
+    assert!(!out_json.status.success(), "expected compile failure for {name}");
+    let json_stderr = String::from_utf8_lossy(&out_json.stderr).into_owned();
+    let lines: Vec<&str> = json_stderr.lines().filter(|l| !l.trim().is_empty()).collect();
+    assert_eq!(lines.len(), 1, "expected 1 JSON line for {name}:\n{json_stderr}");
+    let diag = parse_json(lines[0]).unwrap_or_else(|e| panic!("invalid JSON `{e}`:\n{}", lines[0]));
+    let out_human = Command::new(pado)
+        .args(["check", file.to_str().unwrap()])
+        .output()
+        .expect("run pado check");
+    let human_stderr = String::from_utf8_lossy(&out_human.stderr).into_owned();
+    let _ = std::fs::remove_dir_all(&dir);
+    (diag, json_stderr, human_stderr)
+}
+
+fn strip_ansi(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' && chars.peek() == Some(&'[') {
+            chars.next();
+            while let Some(nc) = chars.next() {
+                if nc == 'm' {
+                    break;
+                }
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+#[test]
+fn related_json_move() {
+    let src = "\
+fn take(move s: List[i64]) {}
+fn main() {
+    let a = List[i64].new()
+    take(move a)
+    let _ = a.len()
+}
+";
+    let (diag, raw, _) = check_json_single("rel_move", src);
+    assert_eq!(diag.get("code").and_then(JsonVal::as_str), Some("E0011"), "{raw}");
+    let span = diag.get("span").unwrap();
+    assert_eq!(span.get("line_start").and_then(JsonVal::as_num), Some(5), "{raw}");
+    let rel = diag.get("related").and_then(JsonVal::as_arr).expect("related array");
+    assert_eq!(rel.len(), 1, "expected 1 related place:\n{raw}");
+    assert_eq!(rel[0].get("label").and_then(JsonVal::as_str), Some("value moved here"), "{raw}");
+    assert_eq!(
+        rel[0].get("span").and_then(|s| s.get("line_start")).and_then(JsonVal::as_num),
+        Some(4),
+        "{raw}"
+    );
+}
+
+#[test]
+fn related_json_move_in_branch() {
+    let src = "\
+fn take(move s: List[i64]) {}
+fn work(flag: bool) {
+    let a = List[i64].new()
+    if flag {
+        take(move a)
+    } else {
+        take(move a)
+    }
+    let _ = a.len()
+}
+fn main() { work(true) }
+";
+    let (diag, raw, _) = check_json_single("rel_branch", src);
+    assert_eq!(diag.get("code").and_then(JsonVal::as_str), Some("E0011"), "{raw}");
+    let span = diag.get("span").unwrap();
+    assert_eq!(span.get("line_start").and_then(JsonVal::as_num), Some(9), "{raw}");
+    let rel = diag.get("related").and_then(JsonVal::as_arr).expect("related array");
+    assert_eq!(rel.len(), 2, "expected 2 branch move places:\n{raw}");
+    let mut lines: Vec<i64> = rel
+        .iter()
+        .map(|r| {
+            assert_eq!(r.get("label").and_then(JsonVal::as_str), Some("value moved here"), "{raw}");
+            r.get("span").and_then(|s| s.get("line_start")).and_then(JsonVal::as_num).unwrap()
+        })
+        .collect();
+    lines.sort();
+    assert_eq!(lines, vec![5, 7], "{raw}");
+}
+
+#[test]
+fn related_json_move_in_loop() {
+    let src = "\
+fn take(move s: List[i64]) {}
+fn main() {
+    let a = List[i64].new()
+    for _ in 0..2 {
+        let _ = a.len()
+        take(move a)
+    }
+}
+";
+    let (diag, raw, _) = check_json_single("rel_loop", src);
+    assert_eq!(diag.get("code").and_then(JsonVal::as_str), Some("E0011"), "{raw}");
+    let span = diag.get("span").unwrap();
+    assert_eq!(span.get("line_start").and_then(JsonVal::as_num), Some(5), "{raw}");
+    let rel = diag.get("related").and_then(JsonVal::as_arr).expect("related array");
+    assert_eq!(rel.len(), 1, "expected 1 loop move place:\n{raw}");
+    assert_eq!(
+        rel[0].get("label").and_then(JsonVal::as_str),
+        Some("moved here, in an earlier iteration"),
+        "{raw}"
+    );
+    assert_eq!(
+        rel[0].get("span").and_then(|s| s.get("line_start")).and_then(JsonVal::as_num),
+        Some(6),
+        "{raw}"
+    );
+}
+
+#[test]
+fn related_json_stale_slice() {
+    let src = "\
+fn main() {
+    var xs = List[i64].new()
+    xs.push(1)
+    let s = xs[..]
+    xs.push(2)
+    let _ = s.len()
+}
+";
+    let (diag, raw, _) = check_json_single("rel_stale_slice", src);
+    assert_eq!(diag.get("code").and_then(JsonVal::as_str), Some("E0041"), "{raw}");
+    let span = diag.get("span").unwrap();
+    assert_eq!(span.get("line_start").and_then(JsonVal::as_num), Some(6), "{raw}");
+    let rel = diag.get("related").and_then(JsonVal::as_arr).expect("related array");
+    assert_eq!(rel.len(), 2, "expected 2 related places for stale slice:\n{raw}");
+    let pairs: Vec<(&str, i64)> = rel
+        .iter()
+        .map(|r| {
+            (
+                r.get("label").and_then(JsonVal::as_str).unwrap(),
+                r.get("span").and_then(|s| s.get("line_start")).and_then(JsonVal::as_num).unwrap(),
+            )
+        })
+        .collect();
+    assert!(pairs.contains(&("view created here", 4)), "missing view created here:\n{raw}");
+    assert!(pairs.contains(&("changed here", 5)), "missing changed here:\n{raw}");
+}
+
+#[test]
+fn related_json_stale_loop() {
+    let src = "\
+fn main() {
+    var xs = List[i64].new()
+    xs.push(1)
+    for x in xs {
+        xs.push(x)
+    }
+}
+";
+    let (diag, raw, _) = check_json_single("rel_stale_loop", src);
+    assert_eq!(diag.get("code").and_then(JsonVal::as_str), Some("E0041"), "{raw}");
+    let span = diag.get("span").unwrap();
+    assert_eq!(span.get("line_start").and_then(JsonVal::as_num), Some(4), "{raw}");
+    let rel = diag.get("related").and_then(JsonVal::as_arr).expect("related array");
+    assert_eq!(rel.len(), 1, "expected 1 related place for stale loop:\n{raw}");
+    assert_eq!(rel[0].get("label").and_then(JsonVal::as_str), Some("changed here"), "{raw}");
+    assert_eq!(
+        rel[0].get("span").and_then(|s| s.get("line_start")).and_then(JsonVal::as_num),
+        Some(5),
+        "{raw}"
+    );
+}
+
+#[test]
+fn related_terminal_output_exact() {
+    let src = "\
+fn take(move s: List[i64]) {}
+fn main() {
+    let a = List[i64].new()
+    take(move a)
+    let x = 1 + 2
+    let _ = x
+    let _ = a.len()
+}
+";
+    let (_, _, human) = check_json_single("rel_terminal", src);
+    // Primary error uses RED (31m), related place uses NOTE (38;5;115m).
+    assert!(human.contains("\x1b[31m"), "expected RED in terminal output:\n{human}");
+    assert!(human.contains("\x1b[38;5;115m"), "expected NOTE color in terminal output:\n{human}");
+    let plain = strip_ansi(&human);
+    // Replace the temp file path in the header line with a stable placeholder to assert exact frame layout.
+    let lines: Vec<&str> = plain.lines().collect();
+    assert!(
+        lines[0].starts_with("[E0011] Error: use of moved value `a`"),
+        "unexpected line 0:\n{plain}"
+    );
+    assert!(
+        lines[1].starts_with("   ╭─[ ") && lines[1].ends_with("rel_terminal.pa:7:13 ]"),
+        "unexpected line 1:\n{plain}"
+    );
+    let body = lines[2..9].join("\n");
+    let expected = [
+        "   │",
+        " 4 │     take(move a)",
+        "   │               ─ value moved here",
+        "   ...",
+        " 7 │     let _ = a.len()",
+        "   │             ┬  ",
+        "   │             ╰── use of moved value `a`",
+    ]
+    .join("\n");
+    assert_eq!(body, expected, "exact terminal frame mismatch:\n{plain}");
 }
