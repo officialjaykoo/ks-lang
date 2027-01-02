@@ -385,6 +385,40 @@ pub comptime let TYPE: u32 = 0
 pub comptime let RETURN: u32 = 1
 pub comptime let ARGUMENT: u32 = 2
 
+@derive(Copy, Eq)
+pub type RelatedPlace {
+    pub first: u32,
+    pub last: u32,
+    pub label: u8,
+}
+
+pub comptime let REL_MOVED_HERE: u8 = 0
+pub comptime let REL_MOVED_EARLIER_ITER: u8 = 1
+pub comptime let REL_USED_IN_DEFER: u8 = 2
+pub comptime let REL_USED_IN_ERRDEFER: u8 = 3
+pub comptime let REL_VIEW_CREATED: u8 = 4
+pub comptime let REL_CHANGED_HERE: u8 = 5
+pub comptime let REL_USED_AGAIN_HERE: u8 = 6
+pub comptime let REL_DROPPED_HERE: u8 = 7
+pub comptime let REL_DECLARED_HERE: u8 = 8
+pub comptime let REL_CAPTURED_HERE: u8 = 9
+pub comptime let REL_LOCK_ACQUIRED: u8 = 10
+
+pub fn related_label(kind: u8) -> Str {
+    if kind == REL_MOVED_HERE { return "value moved here" }
+    if kind == REL_MOVED_EARLIER_ITER { return "moved here, in an earlier iteration" }
+    if kind == REL_USED_IN_DEFER { return "used in `defer` here" }
+    if kind == REL_USED_IN_ERRDEFER { return "used in `errdefer` here" }
+    if kind == REL_VIEW_CREATED { return "view created here" }
+    if kind == REL_CHANGED_HERE { return "changed here" }
+    if kind == REL_USED_AGAIN_HERE { return "used again here" }
+    if kind == REL_DROPPED_HERE { return "dropped here" }
+    if kind == REL_DECLARED_HERE { return "declared here" }
+    if kind == REL_CAPTURED_HERE { return "captured by closure here" }
+    if kind == REL_LOCK_ACQUIRED { return "lock acquired here" }
+    "related place"
+}
+
 @derive(Copy)
 pub type BodyError {
     pub kind: Wrong,
@@ -408,6 +442,9 @@ pub type BodyError {
     pub to: u32,
     // It is about the types of an instance, and not about what the bounds say.
     pub is_of_instance: bool,
+    // Related places in `Bodies.related[rel_from..rel_from + rel_count]`.
+    pub rel_from: u32,
+    pub rel_count: u8,
 }
 
 impl BodyError {
@@ -415,6 +452,7 @@ impl BodyError {
         BodyError(
             kind: kind, row: NO_ROW, first: first, last: last, name: names.NO_NAME, other: names.NO_NAME, ty: check_types.ERROR, ty2: check_types.ERROR, number: 0,
             node: NONE, range_of: check_types.ERROR, is_mutable: false, from: first, to: last, is_of_instance: false,
+            rel_from: 0, rel_count: 0,
         )
     }
 }

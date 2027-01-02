@@ -406,30 +406,38 @@ impl Checker {
     fn take_fault(inout self, inout h: Heads) -> Option[BodyError] {
         var e = self.pending
         self.pending = None
+        let rel_start = h.code.related.len().wrapping_to_u32()
         match e {
             Some(found) => {
                 var moved = found
                 if has_missing(found.kind) { moved.number += h.code.missing.len().wrapping_to_u32() }
+                if found.rel_count > 0 { moved.rel_from += rel_start }
                 e = Some(moved)
             }
             None => {}
         }
         h.code.missing.extend_from_slice(self.missing[..])
         self.missing.clear()
+        h.code.related.extend_from_slice(self.related[..])
+        self.related.clear()
         e
     }
 
     // Gives all errors of bodies, and what is said for them, to those of the program.
     pub fn hand_over(inout self, inout h: Heads) {
         let start = h.code.missing.len().wrapping_to_u32()
+        let rel_start = h.code.related.len().wrapping_to_u32()
         for i in 0..self.errors.len() {
             var e = self.errors[i]
             if has_missing(e.kind) { e.number += start }
+            if e.rel_count > 0 { e.rel_from += rel_start }
             h.code.errors.push(move e)
         }
         self.errors.clear()
         h.code.missing.extend_from_slice(self.missing[..])
         self.missing.clear()
+        h.code.related.extend_from_slice(self.related[..])
+        self.related.clear()
         h.code.marked.extend_from_slice(self.marked[..])
         self.marked.clear()
     }

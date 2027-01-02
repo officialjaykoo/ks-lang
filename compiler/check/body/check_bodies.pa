@@ -168,6 +168,7 @@ pub type Bodies {
     pub about: Set[u64],
     // Values that a `match` leaves out, for its error: see `matches`.
     pub missing: List[u32],
+    pub related: List[mistakes.RelatedPlace],
     // The uses of functions with values as arguments, in all bodies.
     pub wanted: List[u32],
     pub instances: Instances,
@@ -203,7 +204,7 @@ impl Bodies {
     pub fn new(count: usize) -> Bodies {
         Bodies(
             errors: List.new(), states: Table.from_list(List[BodyState].filled(count, BodyState.Unchecked)), numbers: Table.from_list(List[u32].filled(count, NONE)), bodies: List.new(),
-            about: Set.new(), missing: List.new(), wanted: List.new(), instances: Instances.new(), marked: List.new(),
+            about: Set.new(), missing: List.new(), related: List.new(), wanted: List.new(), instances: Instances.new(), marked: List.new(),
             chosen: Map.new(), are_chosen: Set.new(), sites_of: NO_ROW, sites: List.new(), stands: List.new(), own: None,
             probe_name: names.NO_NAME, probe: ProbeResult.empty(),
             record_syms: false, syms: SymIndex.new(),
@@ -305,6 +306,7 @@ pub type Checker {
     // Lists of patterns, one behind the other, while a `match` is checked.
     pub rows: List[u32],
     pub missing: List[u32],
+    pub related: List[mistakes.RelatedPlace],
     // The rows of the `enum`s of std that a later std may add variants to.
     pub growing: Set[RowId],
     // A statement used a name whose declaration failed.
@@ -468,6 +470,7 @@ impl Checker {
             matches: List.new(),
             rows: List.new(),
             missing: List.new(),
+            related: List.new(),
             growing: h.tables.growing.clone(),
             uses_broken: false,
             skips_branch: false,

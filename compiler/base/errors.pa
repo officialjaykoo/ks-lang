@@ -37,6 +37,14 @@ pub type FarEdit {
     pub edit: TextEdit,
 }
 
+@derive(Clone)
+pub type Related {
+    pub label: String,
+    pub span: Span,
+    // Empty when in the same file as the error; otherwise the file path.
+    pub file: String,
+}
+
 // An error as it is shown.
 pub type Report {
     pub code: Code,
@@ -44,6 +52,7 @@ pub type Report {
     pub hint: Option[String],
     pub span: Span,
     pub fixes: List[Fix],
+    pub related: List[Related],
 }
 
 impl Clone for Report {
@@ -52,21 +61,21 @@ impl Clone for Report {
             Some(text) => Some(text.clone()),
             None => None,
         }
-        Report(code: self.code, message: self.message.clone(), hint: hint, span: self.span, fixes: self.fixes.clone())
+        Report(code: self.code, message: self.message.clone(), hint: hint, span: self.span, fixes: self.fixes.clone(), related: self.related.clone())
     }
 }
 
 impl Report {
     pub fn new(code: Code, message: Str, move hint: Option[String], span: Span) -> Report {
-        Report(code: code, message: message.to_string(), hint: hint, span: span, fixes: List.new())
+        Report(code: code, message: message.to_string(), hint: hint, span: span, fixes: List.new(), related: List.new())
     }
 
     pub fn plain(move message: String, span: Span) -> Report {
-        Report(code: Code.E0002, message: message, hint: None, span: span, fixes: List.new())
+        Report(code: Code.E0002, message: message, hint: None, span: span, fixes: List.new(), related: List.new())
     }
 
     pub fn hinted(code: Code, message: Str, hint: Str, span: Span) -> Report {
-        Report(code: code, message: message.to_string(), hint: Some(hint.to_string()), span: span, fixes: List.new())
+        Report(code: code, message: message.to_string(), hint: Some(hint.to_string()), span: span, fixes: List.new(), related: List.new())
     }
 
     // With one fix that replaces `span`.
@@ -89,7 +98,7 @@ impl Report {
     pub fn fixed(move self, label: Str, move edits: List[TextEdit]) -> Report {
         var fixes = List[Fix].with_capacity(1)
         fixes.push(Fix(label: label.to_string(), applicability: Applicability.MachineApplicable, edits: edits, elsewhere: List.new()))
-        Report(code: self.code, message: self.message, hint: self.hint, span: self.span, fixes: fixes)
+        Report(code: self.code, message: self.message, hint: self.hint, span: self.span, fixes: fixes, related: self.related)
     }
 }
 

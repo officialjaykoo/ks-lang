@@ -119,8 +119,24 @@ fn json(of: Shown, inout to: String) {
                 if i > 0 { to.push(',') }
                 fix_json(src.as_str(), fix, &to)
             }
+            to.push_str("],\"related\":[")
+            for (i, rel) in of.report.related.iter().enumerate() {
+                if i > 0 { to.push(',') }
+                to.push_str("{\"label\":")
+                quote(rel.label.as_str(), &to)
+                to.push_str(",\"file\":")
+                let rfile = if rel.file.is_empty() { of.path.as_str() } else { rel.file.as_str() }
+                quote(rfile, &to)
+                to.push_str(",\"span\":")
+                if rel.file.is_empty() {
+                    span_json(src.as_str(), rel.span, &to)
+                } else {
+                    to.push_str("null")
+                }
+                to.push('}')
+            }
         }
-        None => to.push_str("null,\"fixes\":["),
+        None => to.push_str("null,\"fixes\":[],\"related\":["),
     }
     to.push_str("]}\n")
 }
@@ -201,7 +217,183 @@ fn numbered(number: usize, room: usize, inout to: String) {
     to.push(' ')
 }
 
+type Mark {
+    start: usize,
+    end: usize,
+    first_line: usize,
+    first_from: usize,
+    last_line: usize,
+    last_from: usize,
+    first_text: Line,
+    last_text: Line,
+    is_primary: bool,
+    label: String,
+}
+
+fn char_range(src: Str, count: usize, span: Span) -> (usize, usize) {
+    var (start, end) = (0usize, 0usize)
+    for (i, byte) in src.as_bytes().iter().enumerate() {
+        if byte & 0xC0 == 0x80 { continue }
+        if i < span.start.to_usize() { start += 1 }
+        if i < span.end.to_usize() { end += 1 }
+    }
+    if start >= count && count > 0 { start = count - 1 }
+    if end <= start { end = start + 1 }
+    if end > count { end = count }
+    (start, end)
+}
+
+fn human_with_related(of: Shown, src: Str, topic: Str, inout to: String) {
+    let count = src.count_chars()
+    var marks = List[Mark].with_capacity(of.report.related.len() + 1)
+    let (pstart, pend) = char_range(src, count, of.report.span)
+    marks.push(Mark(
+        start: pstart, end: pend, first_line: 0, first_from: 0, last_line: 0, last_from: 0,
+        first_text: Line.of(""), last_text: Line.of(""), is_primary: true, label: of.report.message.clone(),
+    ))
+    for rel in of.report.related.iter() {
+        if !rel.file.is_empty() { continue }
+        let (rstart, rend) = char_range(src, count, rel.span)
+        marks.push(Mark(
+            start: rstart, end: rend, first_line: 0, first_from: 0, last_line: 0, last_from: 0,
+            first_text: Line.of(""), last_text: Line.of(""), is_primary: false, label: rel.label.clone(),
+        ))
+    }
+    var (number, from) = (0usize, 0usize)
+    for line in src.split("\n") {
+        number += 1
+        let behind = from + line.count_chars() + 1
+        for i in 0..marks.len() {
+            let st = marks[checked i].start
+            let en = marks[checked i].end
+            let last = if en > st { en - 1 } else { st }
+            if st >= from && st < behind {
+                marks[checked i].first_line = number
+                marks[checked i].first_from = from
+                marks[checked i].first_text = Line.of(line)
+            }
+            if last >= from && last < behind {
+                marks[checked i].last_line = number
+                marks[checked i].last_from = from
+                marks[checked i].last_text = Line.of(line)
+            }
+        }
+        from = behind
+    }
+    let primary_line = marks[checked 0].first_line
+    let primary_col = marks[checked 0].start - marks[checked 0].first_from + 1
+    let primary_multiline = marks[checked 0].first_line != marks[checked 0].last_line
+    var max_line = 1usize
+    for m in marks.iter() {
+        let top = if m.is_primary { m.last_line } else { m.first_line }
+        if top > max_line { max_line = top }
+    }
+    let room = f"{max_line}".to_string().byte_len()
+    marks.sort_by_key(fn(m) => (m.first_line, m.start, if m.is_primary { 1usize } else { 0usize }))
+    paint(RED, f"[{of.report.code}] Error:".to_string().as_str(), &to)
+    to.write_format(f" {of.report.message}\n{blanks(room + 2)}")
+    paint(FRAME, "╭─[", &to)
+    to.write_format(f" {of.path}:{primary_line}:{primary_col} ")
+    paint(FRAME, "]", &to)
+    to.write_format(f"\n{blanks(room + 2)}")
+    paint(FRAME, "│", &to)
+    to.push('\n')
+    var prev_line = 0usize
+    for m in marks.iter() {
+        if prev_line != 0 && m.first_line > prev_line + 1 {
+            to.push(' ')
+            paint(SIDE, f"{blanks(room)} ...".to_string().as_str(), &to)
+            to.push('\n')
+        }
+        let left = m.first_text.column(m.start - m.first_from)
+        if m.is_primary {
+            if m.first_line == m.last_line {
+                let right = m.first_text.column(m.end - m.first_from)
+                let middle = m.first_text.column(m.start - m.first_from + (m.end - m.start) / 2)
+                if m.first_line != prev_line {
+                    numbered(m.first_line, room, &to)
+                    paint(TEXT, m.first_text.part(0, left).as_str(), &to)
+                    paint(RED, m.first_text.part(left, right).as_str(), &to)
+                    paint(TEXT, m.first_text.part(right, 1000000).as_str(), &to)
+                    to.push('\n')
+                }
+                side(room, &to)
+                to.push_str(blanks(left).as_str())
+                let behind = if right > middle { right - middle - 1 } else { 0 }
+                paint(RED, f"{dashes(middle - left)}┬{dashes(behind)}".to_string().as_str(), &to)
+                to.push_str("  \n")
+                side(room, &to)
+                to.push_str(blanks(middle).as_str())
+                paint(RED, f"╰{dashes(behind + 2)}".to_string().as_str(), &to)
+                to.write_format(f" {m.label}\n")
+            } else {
+                numbered(m.first_line, room, &to)
+                paint(RED, "╭─▶ ", &to)
+                paint(TEXT, m.first_text.part(0, left).as_str(), &to)
+                paint(RED, m.first_text.part(left, 1000000).as_str(), &to)
+                to.push('\n')
+                if m.last_line > m.first_line + 1 {
+                    to.push(' ')
+                    paint(SIDE, f"{blanks(room)} ┆".to_string().as_str(), &to)
+                    to.push(' ')
+                    paint(RED, "┆", &to)
+                    to.push_str("   \n")
+                }
+                let right = m.last_text.column(m.end - m.last_from)
+                numbered(m.last_line, room, &to)
+                paint(RED, "├─▶ ", &to)
+                paint(RED, m.last_text.part(0, right).as_str(), &to)
+                paint(TEXT, m.last_text.part(right, 1000000).as_str(), &to)
+                to.push('\n')
+                side(room, &to)
+                paint(RED, "│", &to)
+                to.write_format(f"{blanks(right + 6)}\n")
+                side(room, &to)
+                paint(RED, f"╰{dashes(right + 6)}".to_string().as_str(), &to)
+                to.write_format(f" {m.label}\n")
+            }
+            prev_line = m.last_line
+        } else {
+            let right = if m.first_line == m.last_line {
+                m.first_text.column(m.end - m.first_from)
+            } else {
+                let line_end = m.first_text.column(m.first_text.ends.len())
+                if line_end > left { line_end } else { left + 1 }
+            }
+            let span_w = if right > left { right - left } else { 1 }
+            if m.first_line != prev_line {
+                numbered(m.first_line, room, &to)
+                paint(TEXT, m.first_text.part(0, left).as_str(), &to)
+                paint(NOTE, m.first_text.part(left, left + span_w).as_str(), &to)
+                paint(TEXT, m.first_text.part(left + span_w, 1000000).as_str(), &to)
+                to.push('\n')
+            }
+            side(room, &to)
+            to.push_str(blanks(left).as_str())
+            paint(NOTE, dashes(span_w).as_str(), &to)
+            to.push(' ')
+            paint(NOTE, m.label.as_str(), &to)
+            to.push('\n')
+            prev_line = m.first_line
+        }
+    }
+    let far = if primary_multiline { 4usize } else { 0 }
+    match of.report.hint {
+        Some(hint) => more("Help", hint.as_str(), room, far, &to),
+        None => {}
+    }
+    if !topic.is_empty() { more("Note", f"read `pado doc {topic}`".to_string().as_str(), room, far, &to) }
+    paint(FRAME, f"{dashes(room + 2)}╯".to_string().as_str(), &to)
+    to.push('\n')
+}
+
 fn human(of: Shown, src: Str, topic: Str, inout to: String) {
+    for rel in of.report.related.iter() {
+        if rel.file.is_empty() {
+            human_with_related(of, src, topic, &to)
+            return
+        }
+    }
     // The characters of the error, at least one if there is any.
     let count = src.count_chars()
     var (start, end) = (0usize, 0usize)

@@ -2,6 +2,7 @@
 
 use base.errors
 use base.errors.Code
+use base.errors.Related
 use base.errors.Report
 use base.errors.Span
 use base.ids.NO_ROW
@@ -17,6 +18,7 @@ use check.decl.heads.Heads
 use check.decl.heads.Sources
 use check.diag.mistakes
 use check.diag.mistakes.BodyError
+use check.diag.mistakes.RelatedPlace
 use check.diag.mistakes.Wrong
 use check.ty.check_types
 use parse.tree.NONE
@@ -41,7 +43,7 @@ pub fn push_reports(inout of_bodies: Bodies, of_impls: Coherence, h: Heads, s: S
         while end < errors.len() && errors[end].row == row {
             let e = errors[end]
             end += 1
-            let plain = report(e, of_bodies.missing[..], h, s, all)
+            let plain = report(e, of_bodies.missing[..], of_bodies.related[..], h, s, all)
             let made = if e.is_of_instance { plain } else { h.with_bounds(move plain, row, by_bounds.derived_trait(e.from, e.to), s, all) }
             let lists_methods = match made.hint {
                 Some(hint) => made.code == Code.E0004 && of_impls.may_hide(all, hint.as_str()),
@@ -80,7 +82,33 @@ pub fn push_reports(inout of_bodies: Bodies, of_impls: Coherence, h: Heads, s: S
     }
 }
 
-pub fn report(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Names) -> Report {
+pub fn report(e: BodyError, missing: Slice[u32], related: Slice[RelatedPlace], h: Heads, s: Sources, all: Names) -> Report {
+    var made = report_body(e, missing, h, s, all)
+    if e.rel_count > 0 {
+        let at = h.spot(s, e.row)
+        let from = e.rel_from.to_usize()
+        let end = (from + e.rel_count.to_usize()).min(related.len())
+        for i in from..end {
+            let r = related[checked i]
+            if r.first == NONE { continue }
+            let rspan = s.file(at.which).span(at.part, r.first, r.last, all)
+            if rspan.start == made.span.start && rspan.end == made.span.end { continue }
+            let label = mistakes.related_label(r.label)
+            var dup = false
+            for prev in made.related.iter() {
+                if prev.span.start == rspan.start && prev.span.end == rspan.end && prev.label.as_str() == label {
+                    dup = true
+                    break
+                }
+            }
+            if dup { continue }
+            made.related.push(Related(label: label.to_string(), span: rspan, file: String.new()))
+        }
+    }
+    made
+}
+
+fn report_body(e: BodyError, missing: Slice[u32], h: Heads, s: Sources, all: Names) -> Report {
     let at = h.spot(s, e.row)
     // Some errors have no place in Rust.
     let span = if e.first == NONE { Span(start: 0, end: 0) } else { s.file(at.which).span(at.part, e.first, e.last, all) }

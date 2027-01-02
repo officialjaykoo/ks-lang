@@ -441,7 +441,7 @@ impl Parser {
                 let start = if is_ready { 0u32 } else { self.origin }
                 let message = f"{PREFIX}{r.message}".to_string()
                 let span = Span(start: start + r.span.start, end: start + r.span.end)
-                Err(Report(code: Code.E0027, message: message, hint: r.hint, span: span, fixes: List.new()))
+                Err(Report(code: Code.E0027, message: message, hint: r.hint, span: span, fixes: List.new(), related: List.new()))
             }
         }
     }

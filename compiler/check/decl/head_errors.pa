@@ -354,7 +354,7 @@ impl Heads {
     }
 
     fn report(self, e: HeadError, s: Sources, all: Names) -> Report {
-        if e.kind == ErrorKind.InValue { return reports.report(self.early.faults[checked e.other.to_usize()], self.early.missing[..], self, s, all) }
+        if e.kind == ErrorKind.InValue { return reports.report(self.early.faults[checked e.other.to_usize()], self.early.missing[..], self.code.related[..0], self, s, all) }
         let row = self.decls.rows[checked e.row]
         let span = self.span(s, e.row, e.node, all)
         let name = all.name(e.name)

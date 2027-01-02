@@ -399,6 +399,22 @@ fn publish_diagnostics[S: System + Sync](os: S, snap: Snapshot, enc: PosEncoding
         lsp_json.obj_set(&d, "code", JVal.Str(f"{err.report.code}".to_string()))
         lsp_json.obj_set(&d, "source", JVal.Str("pado".to_string()))
         lsp_json.obj_set(&d, "message", JVal.Str(move msg))
+        if !err.report.related.is_empty() {
+            var rel_list = List[JVal].new()
+            for rel in err.report.related.iter() {
+                if !rel.file.is_empty() { continue }
+                var loc = List[(String, JVal)].new()
+                lsp_json.obj_set(&loc, "uri", JVal.Str(uri.clone()))
+                lsp_json.obj_set(&loc, "range", lsp_pos.range_json(src.as_str(), rel.span, enc))
+                var item = List[(String, JVal)].new()
+                lsp_json.obj_set(&item, "location", JVal.Obj(loc))
+                lsp_json.obj_set(&item, "message", JVal.Str(rel.label.clone()))
+                rel_list.push(JVal.Obj(item))
+            }
+            if !rel_list.is_empty() {
+                lsp_json.obj_set(&d, "relatedInformation", JVal.Arr(rel_list))
+            }
+        }
         var list = match by_key.get(k) {
             Some(entry) => entry.1.clone(),
             None => List.new(),

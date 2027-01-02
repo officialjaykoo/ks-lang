@@ -568,7 +568,7 @@ impl Checker {
     pub fn again(inout self, inout h: Heads, s: Sources, row: RowId, by: Subst, is_shown: bool, is_first: bool) -> Option[Body] {
         let state = h.ask(s, row)
         if state != State.Right && state != State.NoViews && state != State.Needs { return None }
-        let (errors, of_heads, marked, missing) = (self.errors.len(), h.errors.len(), self.marked.len(), self.missing.len())
+        let (errors, of_heads, marked, missing, related) = (self.errors.len(), h.errors.len(), self.marked.len(), self.missing.len(), self.related.len())
         let at = h.spot(s, row)
         h.by = Some(by)
         self.is_again = !is_first
@@ -580,6 +580,7 @@ impl Checker {
         if !is_shown {
             self.errors.truncate(errors)
             self.missing.truncate(missing)
+            self.related.truncate(related)
             h.errors.truncate(of_heads)
         }
         if !is_right || self.is_open { return None }
@@ -596,7 +597,7 @@ impl Checker {
         let by = h.by
         h.by = None
         h.notes = true
-        let (errors, of_heads, marked, missing) = (self.errors.len(), h.errors.len(), self.marked.len(), self.missing.len())
+        let (errors, of_heads, marked, missing, related) = (self.errors.len(), h.errors.len(), self.marked.len(), self.missing.len(), self.related.len())
         let at = h.spot(s, row)
         self.start(h, row, at.which, at.part)
         let is_right = self.function(&h, s, s.file(at.which), at.decl)
@@ -605,6 +606,7 @@ impl Checker {
         self.errors.truncate(errors)
         self.marked.truncate(marked)
         self.missing.truncate(missing)
+        self.related.truncate(related)
         h.errors.truncate(of_heads)
         self.body.asked = h.take_asked()
         swap(&before.0, &h.asked)
