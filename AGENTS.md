@@ -6,6 +6,13 @@ These rules apply to every coding session (human or agent) in this repository.
 - Work only in this repository. Pado is unrelated to marmot: do not read, modify, or reuse code from `C:\marmot` or any marmot repository.
 - One session per folder. Do not send messages to other running sessions.
 
+## Port, don't invent
+- This holds for every package, std feature and algorithm, also in the package repositories (C:\pado-json, C:\pado-http, C:\pado-regex, C:\pado-sqlite and later ones).
+- Before writing code, find the best existing implementations in any language: one that is proven correct, with its tests, and the fastest one. Read their source, not only their docs.
+- Port their logic, edge cases and tests to Pado. Write something of your own only where no good source exists, or where a measurement shows that ours is faster.
+- Check the licence first. Keep the notice in THIRD_PARTY.md, and do not copy from sources whose licence does not fit MIT.
+- The report names the source used for each part. If the sources are not on the laptop, stop and ask for them instead of writing from memory.
+
 ## Which compiler
 - `compiler/` is the compiler, written in Pado.
 - `compiler/` is built by the last Pado compiler (`python bench/code/run.py build`), and everything is tested with the Pado compiler only.
