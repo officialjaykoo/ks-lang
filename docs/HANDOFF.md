@@ -28,7 +28,7 @@ x-times Rust-safe if nothing else is said. Causes and what was ruled out: `docs/
 
 ## What comes next
 
-**Release 0.0.3** is out for Windows x64 only (2027-01-01). The Linux files (x64 and ARM64) are still those of **0.0.2** (from commit `fb143bf`, built and tested by `release.yml`).
+**Release 0.0.4** is prepared for Windows x64 only (2027-01-02), the first release under the name Pado (`pado`, `.pa`). Linux needs to be built from source for now; releases **0.0.3** and older are KS-Lang (`ksc`, `.ks`).
 
 **macOS** is put off (J, 2026-12-30). The code for it is on the branch `macos-ci`, and no program of Pado has run on a Mac yet.
 

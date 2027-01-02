@@ -21,16 +21,18 @@ fn main() {
 
 ## Install
 
-Releases `0.0.3` and older are called `ks-lang` and contain `ksc`.
+The first release with the name Pado is **0.0.4**.
 
-On Windows 10 or newer, unpack [ks-lang-0.0.3-windows-x64.zip](https://github.com/officialjaykoo/ks-lang/releases/tag/v0.0.3) and put its folder on `PATH`. Nothing else is needed:
+On Windows 10 or newer, unpack [pado-lang-0.0.4-windows-x64.zip](https://github.com/officialjaykoo/pado-lang/releases/tag/v0.0.4) and put its folder on `PATH`. Nothing else is needed:
 
 ```
 pado run hello.pa
 pado build hello.pa
 ```
 
-On Linux with glibc 2.31 or newer (Ubuntu 20.04), take the file for x64 or arm64 from [the page of 0.0.2](https://github.com/officialjaykoo/ks-lang/releases/tag/v0.0.2). It needs a C compiler to link programs: `sudo apt install gcc libc6-dev`.
+On Linux, build Pado from source for now (see below).
+
+Releases `0.0.3` and older are KS-Lang: they have `ksc` and read only `.ks` files.
 
 ## Build it yourself
 
