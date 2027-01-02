@@ -1,13 +1,14 @@
 "use strict";
 
 const vscode = require("vscode");
-const { execFile } = require("child_process");
+const { execFile, spawn } = require("child_process");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
 
 /**
  * Converts a UTF-8 byte offset within `text` into a UTF-16 code unit offset.
+ * Used by the `KS: Why slow` command, whose JSON output uses UTF-8 byte columns.
  */
 function utf8ByteOffsetToUtf16(text, byteOffset) {
   if (!byteOffset || byteOffset <= 0) {
@@ -23,45 +24,6 @@ function utf8ByteOffsetToUtf16(text, byteOffset) {
     i += utf16Len;
   }
   return i;
-}
-
-/**
- * Converts a UTF-8 byte offset within `text` directly into a `vscode.Position`
- * without querying a live (possibly modified) `TextDocument`.
- */
-function byteOffsetToPosition(text, byteOffset) {
-  const targetUtf16 = utf8ByteOffsetToUtf16(text, byteOffset);
-  let line = 0;
-  let lineStart = 0;
-  for (let i = 0; i < targetUtf16 && i < text.length; i++) {
-    const ch = text.charCodeAt(i);
-    if (ch === 10) {
-      line += 1;
-      lineStart = i + 1;
-    } else if (ch === 13) {
-      if (i + 1 < text.length && text.charCodeAt(i + 1) === 10) {
-        if (i + 1 < targetUtf16) {
-          i += 1;
-          line += 1;
-          lineStart = i + 1;
-        }
-      } else {
-        line += 1;
-        lineStart = i + 1;
-      }
-    }
-  }
-  return new vscode.Position(line, targetUtf16 - lineStart);
-}
-
-function spanToRangeFromText(text, span) {
-  if (!span || typeof span.start !== "number" || typeof span.end !== "number") {
-    return new vscode.Range(0, 0, 0, 0);
-  }
-  return new vscode.Range(
-    byteOffsetToPosition(text, span.start),
-    byteOffsetToPosition(text, span.end)
-  );
 }
 
 function getConfig() {
@@ -101,33 +63,378 @@ function buildExecOptions(mingwPath) {
 }
 
 function isSpawnError(err) {
-  // Node execFile sets `err.code` to a string (e.g. "ENOENT", "EACCES") on spawn failure,
-  // whereas a normal non-zero exit code sets `err.code` to a number.
   return Boolean(err && typeof err.code === "string");
 }
 
-function isSameFilePath(diagFile, docFsPath) {
-  if (typeof diagFile !== "string" || diagFile.length === 0) {
-    return true;
-  }
-  if (diagFile === "<prelude>" || diagFile.startsWith("std/") || diagFile.startsWith("std\\")) {
-    return false;
-  }
-  return path.resolve(diagFile).toLowerCase() === path.resolve(docFsPath).toLowerCase();
+function toLspPos(pos) {
+  return { line: pos.line, character: pos.character };
 }
+
+function toLspRange(range) {
+  return { start: toLspPos(range.start), end: toLspPos(range.end) };
+}
+
+function fromLspPos(p) {
+  if (!p) return new vscode.Position(0, 0);
+  return new vscode.Position(Math.max(0, p.line || 0), Math.max(0, p.character || 0));
+}
+
+function fromLspRange(r) {
+  if (!r) return new vscode.Range(0, 0, 0, 0);
+  return new vscode.Range(fromLspPos(r.start), fromLspPos(r.end));
+}
+
+function fromLspSeverity(sev) {
+  switch (sev) {
+    case 1: return vscode.DiagnosticSeverity.Error;
+    case 2: return vscode.DiagnosticSeverity.Warning;
+    case 3: return vscode.DiagnosticSeverity.Information;
+    case 4: return vscode.DiagnosticSeverity.Hint;
+    default: return vscode.DiagnosticSeverity.Error;
+  }
+}
+
+function fromLspSymbolKind(k) {
+  // LSP SymbolKind (1-based) maps directly to VS Code SymbolKind (0-based).
+  if (typeof k === "number" && k >= 1 && k <= 26) {
+    return k - 1;
+  }
+  return vscode.SymbolKind.Variable;
+}
+
+function fromLspCompletionKind(k) {
+  if (typeof k === "number" && k >= 1 && k <= 25) {
+    return k - 1;
+  }
+  return vscode.CompletionItemKind.Text;
+}
+
+function fromLspDocSymbol(sym) {
+  const ds = new vscode.DocumentSymbol(
+    sym.name || "",
+    sym.detail || "",
+    fromLspSymbolKind(sym.kind),
+    fromLspRange(sym.range),
+    fromLspRange(sym.selectionRange || sym.range)
+  );
+  if (Array.isArray(sym.children)) {
+    ds.children = sym.children.map(fromLspDocSymbol);
+  }
+  return ds;
+}
+
+function fromLspWorkspaceEdit(edit) {
+  const wsEdit = new vscode.WorkspaceEdit();
+  if (edit && edit.changes && typeof edit.changes === "object") {
+    for (const [uriStr, edits] of Object.entries(edit.changes)) {
+      if (!Array.isArray(edits)) continue;
+      const uri = vscode.Uri.parse(uriStr);
+      for (const e of edits) {
+        wsEdit.replace(uri, fromLspRange(e.range), typeof e.newText === "string" ? e.newText : "");
+      }
+    }
+  }
+  return wsEdit;
+}
+
+/**
+ * Minimal zero-dependency LSP 3.17 client over Content-Length framed stdio.
+ */
+class KsLspClient {
+  constructor(diagCollection, onSpawnError) {
+    this.diagCollection = diagCollection;
+    this.onSpawnError = onSpawnError;
+    this.proc = null;
+    this.nextId = 1;
+    this.pending = new Map();
+    this.buffer = Buffer.alloc(0);
+    this.ready = false;
+    this.stopping = false;
+    this.restartTimes = [];
+    this.notifiedCrashLimit = false;
+    this.openDocs = new Map();
+  }
+
+  start() {
+    if (this.proc || this.stopping) {
+      return;
+    }
+    const { kscPath, mingwPath } = getConfig();
+    const opts = buildExecOptions(mingwPath);
+    let proc;
+    try {
+      proc = spawn(kscPath, ["lsp"], { stdio: ["pipe", "pipe", "pipe"], windowsHide: true, env: opts.env });
+    } catch (err) {
+      this.onSpawnError(kscPath, err);
+      return;
+    }
+    this.proc = proc;
+    this.buffer = Buffer.alloc(0);
+    this.ready = false;
+
+    proc.on("error", (err) => {
+      if (this.proc === proc) {
+        this.proc = null;
+        this.ready = false;
+      }
+      this.rejectAll(err);
+      this.onSpawnError(kscPath, err);
+    });
+
+    proc.stdout.on("data", (chunk) => this.onData(chunk));
+
+    proc.on("exit", () => {
+      if (this.proc !== proc) {
+        return;
+      }
+      this.proc = null;
+      this.ready = false;
+      this.rejectAll(new Error("ksc lsp exited"));
+      if (this.stopping) {
+        return;
+      }
+      const now = Date.now();
+      const windowMs = 3 * 60 * 1000;
+      this.restartTimes = this.restartTimes.filter((t) => now - t < windowMs);
+      this.restartTimes.push(now);
+      if (this.restartTimes.length > 5) {
+        if (!this.notifiedCrashLimit) {
+          this.notifiedCrashLimit = true;
+          vscode.window.showWarningMessage(
+            "KS-Lang: ksc lsp stopped more than 5 times in 3 minutes and will not be restarted automatically."
+          );
+        }
+        return;
+      }
+      setTimeout(() => {
+        if (!this.stopping && !this.proc) {
+          this.start();
+        }
+      }, 300);
+    });
+
+    this.initialize();
+  }
+
+  async initialize() {
+    const folders = vscode.workspace.workspaceFolders;
+    const rootUri = folders && folders.length > 0 ? folders[0].uri.toString() : null;
+    try {
+      await this.sendRequest("initialize", {
+        processId: process.pid,
+        rootUri,
+        capabilities: {
+          general: { positionEncodings: ["utf-16"] },
+          textDocument: {
+            synchronization: { didSave: true },
+            hover: { contentFormat: ["markdown", "plaintext"] },
+            completion: { completionItem: { documentationFormat: ["markdown", "plaintext"] } },
+            signatureHelp: { signatureInformation: { documentationFormat: ["markdown", "plaintext"] } },
+            documentSymbol: { hierarchicalDocumentSymbolSupport: true },
+            rename: { prepareSupport: true },
+          },
+        },
+      });
+      this.sendNotification("initialized", {});
+      this.ready = true;
+      for (const doc of this.openDocs.values()) {
+        this.didOpen(doc, true);
+      }
+    } catch {
+      // Handled by exit/error listener.
+    }
+  }
+
+  restart() {
+    this.restartTimes = [];
+    this.notifiedCrashLimit = false;
+    this.stop().then(() => {
+      this.stopping = false;
+      this.start();
+    });
+  }
+
+  async stop() {
+    this.stopping = true;
+    const proc = this.proc;
+    this.proc = null;
+    this.ready = false;
+    if (!proc) {
+      return;
+    }
+    try {
+      this.sendRaw(proc, { jsonrpc: "2.0", id: this.nextId++, method: "shutdown", params: null });
+      this.sendRaw(proc, { jsonrpc: "2.0", method: "exit", params: null });
+    } catch {}
+    this.rejectAll(new Error("ksc lsp stopped"));
+    setTimeout(() => {
+      try {
+        proc.kill();
+      } catch {}
+    }, 300);
+  }
+
+  rejectAll(err) {
+    for (const entry of this.pending.values()) {
+      entry.reject(err);
+    }
+    this.pending.clear();
+  }
+
+  sendRaw(proc, obj) {
+    if (!proc || !proc.stdin || proc.stdin.destroyed) {
+      return;
+    }
+    const body = Buffer.from(JSON.stringify(obj), "utf8");
+    const header = Buffer.from(`Content-Length: ${body.length}\r\n\r\n`, "ascii");
+    proc.stdin.write(Buffer.concat([header, body]));
+  }
+
+  sendNotification(method, params) {
+    if (!this.proc) return;
+    this.sendRaw(this.proc, { jsonrpc: "2.0", method, params });
+  }
+
+  sendRequest(method, params, token) {
+    if (!this.proc) {
+      return Promise.reject(new Error("ksc lsp is not running"));
+    }
+    const id = this.nextId++;
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject });
+      if (token && token.onCancellationRequested) {
+        token.onCancellationRequested(() => {
+          if (this.pending.has(id)) {
+            this.sendNotification("$/cancelRequest", { id });
+          }
+        });
+      }
+      this.sendRaw(this.proc, { jsonrpc: "2.0", id, method, params });
+    });
+  }
+
+  onData(chunk) {
+    this.buffer = Buffer.concat([this.buffer, chunk]);
+    while (true) {
+      const headerEnd = this.buffer.indexOf("\r\n\r\n");
+      if (headerEnd === -1) {
+        return;
+      }
+      const headerStr = this.buffer.slice(0, headerEnd).toString("ascii");
+      const match = /content-length:\s*(\d+)/i.exec(headerStr);
+      if (!match) {
+        this.buffer = this.buffer.slice(headerEnd + 4);
+        continue;
+      }
+      const len = parseInt(match[1], 10);
+      const total = headerEnd + 4 + len;
+      if (this.buffer.length < total) {
+        return;
+      }
+      const bodyStr = this.buffer.slice(headerEnd + 4, total).toString("utf8");
+      this.buffer = this.buffer.slice(total);
+      let msg;
+      try {
+        msg = JSON.parse(bodyStr);
+      } catch {
+        continue;
+      }
+      this.handleMessage(msg);
+    }
+  }
+
+  handleMessage(msg) {
+    if (msg && msg.id !== undefined && msg.method === undefined) {
+      const entry = this.pending.get(msg.id);
+      if (entry) {
+        this.pending.delete(msg.id);
+        if (msg.error) {
+          const err = new Error(msg.error.message || "LSP error");
+          err.code = msg.error.code;
+          entry.reject(err);
+        } else {
+          entry.resolve(msg.result);
+        }
+      }
+      return;
+    }
+    if (msg && msg.method === "textDocument/publishDiagnostics" && msg.params) {
+      const uri = vscode.Uri.parse(msg.params.uri);
+      const list = Array.isArray(msg.params.diagnostics) ? msg.params.diagnostics : [];
+      const diags = list.map((d) => {
+        const diag = new vscode.Diagnostic(
+          fromLspRange(d.range),
+          d.message || "",
+          fromLspSeverity(d.severity)
+        );
+        diag.source = d.source || "ksc";
+        if (d.code !== undefined) {
+          diag.code = d.code;
+        }
+        return diag;
+      });
+      this.diagCollection.set(uri, diags);
+    }
+  }
+
+  didOpen(doc, forceSend) {
+    if (!doc || doc.languageId !== "ks" || doc.uri.scheme !== "file") return;
+    const key = doc.uri.toString();
+    this.openDocs.set(key, doc);
+    if (!this.ready && !forceSend) return;
+    this.sendNotification("textDocument/didOpen", {
+      textDocument: {
+        uri: key,
+        languageId: "ks",
+        version: doc.version,
+        text: doc.getText(),
+      },
+    });
+  }
+
+  didChange(event) {
+    const doc = event.document;
+    if (!doc || doc.languageId !== "ks" || doc.uri.scheme !== "file") return;
+    const key = doc.uri.toString();
+    this.openDocs.set(key, doc);
+    if (!this.ready || event.contentChanges.length === 0) return;
+    const changes = event.contentChanges.map((ch) => ({
+      range: toLspRange(ch.range),
+      text: ch.text,
+    }));
+    this.sendNotification("textDocument/didChange", {
+      textDocument: { uri: key, version: doc.version },
+      contentChanges: changes,
+    });
+  }
+
+  didSave(doc) {
+    if (!doc || doc.languageId !== "ks" || doc.uri.scheme !== "file") return;
+    if (!this.ready) return;
+    this.sendNotification("textDocument/didSave", {
+      textDocument: { uri: doc.uri.toString() },
+    });
+  }
+
+  didClose(doc) {
+    if (!doc || doc.languageId !== "ks" || doc.uri.scheme !== "file") return;
+    const key = doc.uri.toString();
+    this.openDocs.delete(key);
+    if (!this.ready) return;
+    this.sendNotification("textDocument/didClose", {
+      textDocument: { uri: key },
+    });
+  }
+}
+
+let activeClient = null;
 
 function activate(context) {
   const diagCollection = vscode.languages.createDiagnosticCollection("ks");
   const whySlowCollection = vscode.languages.createDiagnosticCollection("ks-why-slow");
   context.subscriptions.push(diagCollection, whySlowCollection);
 
-  // Maps document URI string -> { version, entries: Array<{ diagnostic, fixes }> }
-  // Each stored fix edit already holds a resolved `vscode.Range` from the checked text.
-  const fixStore = new Map();
-  // Maps document URI string -> latest check sequence number (to ignore stale out-of-order results).
-  const checkSeq = new Map();
   let warnedMissingKsc = false;
-
   function warnKscOnce(kscPath, err) {
     if (warnedMissingKsc) {
       return;
@@ -139,145 +446,285 @@ function activate(context) {
     vscode.window.showWarningMessage(`KS-Lang: ${detail}`);
   }
 
-  function runCheck(doc) {
-    if (!doc || doc.languageId !== "ks" || doc.uri.scheme !== "file") {
-      return;
-    }
-    const uriKey = doc.uri.toString();
-    const seq = (checkSeq.get(uriKey) || 0) + 1;
-    checkSeq.set(uriKey, seq);
+  const client = new KsLspClient(diagCollection, warnKscOnce);
+  activeClient = client;
+  client.start();
 
-    const checkedVersion = doc.version;
-    const checkedText = doc.getText();
-    const { kscPath, libArgs, mingwPath } = getConfig();
-    const args = ["check", "--error-format=json", ...libArgs, doc.uri.fsPath];
+  const selector = { language: "ks", scheme: "file" };
 
-    execFile(kscPath, args, buildExecOptions(mingwPath), (err, _stdout, stderr) => {
-      if (checkSeq.get(uriKey) !== seq) {
-        return;
-      }
-      if (isSpawnError(err)) {
-        warnKscOnce(kscPath, err);
-        return;
-      }
-      warnedMissingKsc = false;
-
-      const diagnostics = [];
-      const storedFixes = [];
-      const lines = (stderr || "").split(/\r?\n/);
-
-      for (const line of lines) {
-        const trimmed = line.trim();
-        if (!trimmed.startsWith("{")) {
-          continue;
-        }
-        let obj;
+  // Hover
+  context.subscriptions.push(
+    vscode.languages.registerHoverProvider(selector, {
+      async provideHover(doc, pos, token) {
+        if (!client.ready) return null;
         try {
-          obj = JSON.parse(trimmed);
+          const res = await client.sendRequest(
+            "textDocument/hover",
+            { textDocument: { uri: doc.uri.toString() }, position: toLspPos(pos) },
+            token
+          );
+          if (!res || !res.contents) return null;
+          const val = typeof res.contents === "string" ? res.contents : res.contents.value || "";
+          const md = new vscode.MarkdownString(val);
+          return new vscode.Hover(md, res.range ? fromLspRange(res.range) : undefined);
         } catch {
-          continue;
+          return null;
         }
-        if (!obj || typeof obj.message !== "string") {
-          continue;
+      },
+    })
+  );
+
+  // Definition
+  context.subscriptions.push(
+    vscode.languages.registerDefinitionProvider(selector, {
+      async provideDefinition(doc, pos, token) {
+        if (!client.ready) return null;
+        try {
+          const res = await client.sendRequest(
+            "textDocument/definition",
+            { textDocument: { uri: doc.uri.toString() }, position: toLspPos(pos) },
+            token
+          );
+          if (!res) return null;
+          const locs = Array.isArray(res) ? res : [res];
+          return locs
+            .filter((l) => l && l.uri)
+            .map((l) => new vscode.Location(vscode.Uri.parse(l.uri), fromLspRange(l.range)));
+        } catch {
+          return null;
         }
+      },
+    })
+  );
 
-        const localFile = isSameFilePath(obj.file, doc.uri.fsPath);
-        let range;
-        let msg = obj.hint ? `${obj.message}\nhint: ${obj.hint}` : obj.message;
-
-        if (localFile) {
-          range = spanToRangeFromText(checkedText, obj.span);
-        } else {
-          // Non-local diagnostic (e.g. std/*.ks, <prelude>, or another module):
-          // show on line 1 of this document with `<file>:<line>:<col>: ` prefix,
-          // and never apply its byte span to this document's text.
-          const firstLineEnd = checkedText.search(/\r|\n/);
-          const line1Len = firstLineEnd === -1 ? checkedText.length : firstLineEnd;
-          range = new vscode.Range(0, 0, 0, line1Len);
-          const lineNum =
-            obj.span && typeof obj.span.line_start === "number" ? obj.span.line_start : 1;
-          const colNum =
-            obj.span && typeof obj.span.col_start === "number" ? obj.span.col_start : 1;
-          msg = `${obj.file}:${lineNum}:${colNum}: ${msg}`;
+  // References
+  context.subscriptions.push(
+    vscode.languages.registerReferenceProvider(selector, {
+      async provideReferences(doc, pos, ctx, token) {
+        if (!client.ready) return [];
+        try {
+          const res = await client.sendRequest(
+            "textDocument/references",
+            {
+              textDocument: { uri: doc.uri.toString() },
+              position: toLspPos(pos),
+              context: { includeDeclaration: Boolean(ctx && ctx.includeDeclaration) },
+            },
+            token
+          );
+          if (!Array.isArray(res)) return [];
+          return res
+            .filter((l) => l && l.uri)
+            .map((l) => new vscode.Location(vscode.Uri.parse(l.uri), fromLspRange(l.range)));
+        } catch {
+          return [];
         }
+      },
+    })
+  );
 
-        const severity =
-          obj.severity === "warning"
-            ? vscode.DiagnosticSeverity.Warning
-            : vscode.DiagnosticSeverity.Error;
-        const diag = new vscode.Diagnostic(range, msg, severity);
-        diag.source = "ksc";
-        if (obj.code) {
-          diag.code = obj.code;
+  // Rename + PrepareRename
+  context.subscriptions.push(
+    vscode.languages.registerRenameProvider(selector, {
+      async prepareRename(doc, pos, token) {
+        if (!client.ready) throw new Error("KS language server is not ready.");
+        const res = await client.sendRequest(
+          "textDocument/prepareRename",
+          { textDocument: { uri: doc.uri.toString() }, position: toLspPos(pos) },
+          token
+        );
+        if (!res || !res.range) {
+          throw new Error("Cannot rename this symbol.");
         }
-        diagnostics.push(diag);
+        return { range: fromLspRange(res.range), placeholder: res.placeholder || "" };
+      },
+      async provideRenameEdits(doc, pos, newName, token) {
+        if (!client.ready) return null;
+        const res = await client.sendRequest(
+          "textDocument/rename",
+          { textDocument: { uri: doc.uri.toString() }, position: toLspPos(pos), newName },
+          token
+        );
+        if (!res) return null;
+        return fromLspWorkspaceEdit(res);
+      },
+    })
+  );
 
-        if (localFile && Array.isArray(obj.fixes) && obj.fixes.length > 0) {
-          const resolvedFixes = [];
-          for (const fix of obj.fixes) {
-            if (!Array.isArray(fix.edits) || fix.edits.length === 0) {
-              continue;
-            }
-            const resolvedEdits = fix.edits.map((e) => ({
-              range: spanToRangeFromText(checkedText, e.span),
-              replacement: typeof e.replacement === "string" ? e.replacement : "",
-            }));
-            resolvedFixes.push({
-              label: fix.label || "Apply KS fix",
-              applicability: fix.applicability,
-              edits: resolvedEdits,
+  // Document symbols
+  context.subscriptions.push(
+    vscode.languages.registerDocumentSymbolProvider(selector, {
+      async provideDocumentSymbols(doc, token) {
+        if (!client.ready) return [];
+        try {
+          const res = await client.sendRequest(
+            "textDocument/documentSymbol",
+            { textDocument: { uri: doc.uri.toString() } },
+            token
+          );
+          if (!Array.isArray(res)) return [];
+          return res.map(fromLspDocSymbol);
+        } catch {
+          return [];
+        }
+      },
+    })
+  );
+
+  // Workspace symbols
+  context.subscriptions.push(
+    vscode.languages.registerWorkspaceSymbolProvider({
+      async provideWorkspaceSymbols(query, token) {
+        if (!client.ready) return [];
+        try {
+          const res = await client.sendRequest("workspace/symbol", { query: query || "" }, token);
+          if (!Array.isArray(res)) return [];
+          return res
+            .filter((s) => s && s.location && s.location.uri)
+            .map(
+              (s) =>
+                new vscode.SymbolInformation(
+                  s.name || "",
+                  fromLspSymbolKind(s.kind),
+                  s.containerName || "",
+                  new vscode.Location(vscode.Uri.parse(s.location.uri), fromLspRange(s.location.range))
+                )
+            );
+        } catch {
+          return [];
+        }
+      },
+    })
+  );
+
+  // Completion
+  context.subscriptions.push(
+    vscode.languages.registerCompletionItemProvider(
+      selector,
+      {
+        async provideCompletionItems(doc, pos, token) {
+          if (!client.ready) return [];
+          try {
+            const res = await client.sendRequest(
+              "textDocument/completion",
+              { textDocument: { uri: doc.uri.toString() }, position: toLspPos(pos) },
+              token
+            );
+            const items = Array.isArray(res) ? res : res && Array.isArray(res.items) ? res.items : [];
+            return items.map((it) => {
+              const ci = new vscode.CompletionItem(it.label || "", fromLspCompletionKind(it.kind));
+              if (it.detail) ci.detail = it.detail;
+              if (it.documentation) {
+                const dv = typeof it.documentation === "string" ? it.documentation : it.documentation.value || "";
+                ci.documentation = new vscode.MarkdownString(dv);
+              }
+              return ci;
             });
+          } catch {
+            return [];
           }
-          if (resolvedFixes.length > 0) {
-            storedFixes.push({ diagnostic: diag, fixes: resolvedFixes });
+        },
+      },
+      "."
+    )
+  );
+
+  // Signature help
+  context.subscriptions.push(
+    vscode.languages.registerSignatureHelpProvider(
+      selector,
+      {
+        async provideSignatureHelp(doc, pos, token) {
+          if (!client.ready) return null;
+          try {
+            const res = await client.sendRequest(
+              "textDocument/signatureHelp",
+              { textDocument: { uri: doc.uri.toString() }, position: toLspPos(pos) },
+              token
+            );
+            if (!res || !Array.isArray(res.signatures) || res.signatures.length === 0) return null;
+            const sh = new vscode.SignatureHelp();
+            sh.activeSignature = res.activeSignature || 0;
+            sh.activeParameter = res.activeParameter || 0;
+            sh.signatures = res.signatures.map((s) => {
+              const si = new vscode.SignatureInformation(s.label || "");
+              if (s.documentation) {
+                const dv = typeof s.documentation === "string" ? s.documentation : s.documentation.value || "";
+                si.documentation = new vscode.MarkdownString(dv);
+              }
+              if (Array.isArray(s.parameters)) {
+                si.parameters = s.parameters.map((p) => new vscode.ParameterInformation(p.label || ""));
+              }
+              return si;
+            });
+            return sh;
+          } catch {
+            return null;
           }
-        }
-      }
+        },
+      },
+      "(",
+      ","
+    )
+  );
 
-      diagCollection.set(doc.uri, diagnostics);
-      fixStore.set(uriKey, { version: checkedVersion, entries: storedFixes });
-    });
-  }
-
-  // CodeActionProvider: offer quick fixes only when document version still matches the checked version.
-  const codeActionProvider = {
-    provideCodeActions(doc, range, context) {
-      const stored = fixStore.get(doc.uri.toString());
-      if (!stored || stored.version !== doc.version || stored.entries.length === 0) {
-        return [];
-      }
-      const actions = [];
-
-      for (const entry of stored.entries) {
-        const matchesContext =
-          context.diagnostics.includes(entry.diagnostic) ||
-          Boolean(entry.diagnostic.range.intersection(range));
-        if (!matchesContext) {
-          continue;
-        }
-        for (const fix of entry.fixes) {
-          const action = new vscode.CodeAction(fix.label, vscode.CodeActionKind.QuickFix);
-          action.diagnostics = [entry.diagnostic];
-          action.isPreferred = fix.applicability === "machine-applicable";
-
-          const edit = new vscode.WorkspaceEdit();
-          for (const e of fix.edits) {
-            edit.replace(doc.uri, e.range, e.replacement);
-          }
-          action.edit = edit;
-          actions.push(action);
-        }
-      }
-      return actions;
-    },
-  };
-
+  // Code actions (quick fixes)
   context.subscriptions.push(
     vscode.languages.registerCodeActionsProvider(
-      { language: "ks", scheme: "file" },
-      codeActionProvider,
+      selector,
+      {
+        async provideCodeActions(doc, range, _ctx, token) {
+          if (!client.ready) return [];
+          try {
+            const res = await client.sendRequest(
+              "textDocument/codeAction",
+              {
+                textDocument: { uri: doc.uri.toString() },
+                range: toLspRange(range),
+                context: { diagnostics: [] },
+              },
+              token
+            );
+            if (!Array.isArray(res)) return [];
+            return res.map((a) => {
+              const action = new vscode.CodeAction(a.title || "Apply KS fix", vscode.CodeActionKind.QuickFix);
+              if (a.isPreferred) action.isPreferred = true;
+              if (a.edit) action.edit = fromLspWorkspaceEdit(a.edit);
+              return action;
+            });
+          } catch {
+            return [];
+          }
+        },
+      },
       { providedCodeActionKinds: [vscode.CodeActionKind.QuickFix] }
     )
+  );
+
+  // Formatting (supports VS Code's built-in `editor.formatOnSave` automatically)
+  context.subscriptions.push(
+    vscode.languages.registerDocumentFormattingEditProvider(selector, {
+      async provideDocumentFormattingEdits(doc, options, token) {
+        if (!client.ready) return [];
+        try {
+          const res = await client.sendRequest(
+            "textDocument/formatting",
+            {
+              textDocument: { uri: doc.uri.toString() },
+              options: {
+                tabSize: options.tabSize || 4,
+                insertSpaces: options.insertSpaces !== false,
+              },
+            },
+            token
+          );
+          if (!Array.isArray(res)) return [];
+          return res.map((e) => vscode.TextEdit.replace(fromLspRange(e.range), e.newText || ""));
+        } catch {
+          return [];
+        }
+      },
+    })
   );
 
   // Command: KS: Fix file
@@ -305,7 +752,7 @@ function activate(context) {
         warnedMissingKsc = false;
         await vscode.commands.executeCommand("workbench.action.files.revert", targetUri);
         const reloaded = await vscode.workspace.openTextDocument(targetUri);
-        runCheck(reloaded);
+        client.didSave(reloaded);
         const firstLine = (stderr || "").split(/\r?\n/).find((l) => l.startsWith("ksc fix:"));
         if (firstLine) {
           vscode.window.showInformationMessage(firstLine);
@@ -413,35 +860,41 @@ function activate(context) {
     })
   );
 
-  // Listeners: open, save, close, config change.
+  // Document lifecycle sync with `ksc lsp`.
   context.subscriptions.push(
-    vscode.workspace.onDidOpenTextDocument((doc) => runCheck(doc)),
+    vscode.workspace.onDidOpenTextDocument((doc) => client.didOpen(doc, false)),
+    vscode.workspace.onDidChangeTextDocument((e) => client.didChange(e)),
     vscode.workspace.onDidSaveTextDocument((doc) => {
       if (doc.languageId === "ks") {
         whySlowCollection.delete(doc.uri);
-        runCheck(doc);
+        client.didSave(doc);
       }
     }),
     vscode.workspace.onDidCloseTextDocument((doc) => {
-      const uriKey = doc.uri.toString();
-      diagCollection.delete(doc.uri);
-      whySlowCollection.delete(doc.uri);
-      fixStore.delete(uriKey);
-      checkSeq.delete(uriKey);
+      if (doc.languageId === "ks") {
+        whySlowCollection.delete(doc.uri);
+        client.didClose(doc);
+      }
     }),
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration("ks.kscPath") || e.affectsConfiguration("ks.mingwPath")) {
         warnedMissingKsc = false;
+        client.restart();
       }
     })
   );
 
-  // Check already-open .ks documents on activation.
   for (const doc of vscode.workspace.textDocuments) {
-    runCheck(doc);
+    client.didOpen(doc, false);
   }
 }
 
-function deactivate() {}
+function deactivate() {
+  if (activeClient) {
+    const c = activeClient;
+    activeClient = null;
+    return c.stop();
+  }
+}
 
 module.exports = { activate, deactivate };

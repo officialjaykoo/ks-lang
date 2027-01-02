@@ -43,7 +43,7 @@ Goal: what Rust can do for real programs, with KS's own rules.
 | `#[test]`, doc comments | `@test`, `///` |
 | `std::simd`, `is_x86_feature_detected!` | `vector for`, `Simd[T, N]`, `Mask[T, N]`, `@multiversion(avx2, avx512)` |
 | `#[repr]`, alignment | `@c`, `@align(n)`, `@soa` |
-| Cargo, clippy, rustdoc | `ksc new`, `add`, `build`, `run`, `test`, `check` (with hints for faster code), `fix`, `doc`, `explain` |
+| Cargo, clippy, rustdoc | `ksc new`, `add`, `build`, `run`, `test`, `check` (with hints for faster code), `fix`, `fmt`, `lsp`, `doc`, `explain` |
 | Profile-guided optimization | `ksc build --pgo=train`, `--pgo=use` |
 
 **Left out on purpose:** lifetimes, macros, inheritance, exceptions, null, GC, implicit conversions, borrow checks at run time, WASM, embedded, `no_std`, a central registry of packages.
@@ -55,7 +55,7 @@ None of this has a date. The names are plans too.
 | Area | Planned |
 | --- | --- |
 | Language | `ensures`, `select { }`, `timeout(d) { }`, `asm { }` in `unsafe`, `@inline`. The word `ensures` is reserved; for `select` and `timeout` see SPEC §9.3 |
-| Tools | `ksc fmt`, a language server, `ksc doc --json` |
+| Tools | `ksc doc --json` |
 | `Option`, `Result` | `expect`, `and_then`, `or_else` |
 | `List` | `new_in(r)`, `sorted`, `reversed`, `deduped`, `par_sort` |
 | `Map` | `values_mut` |
