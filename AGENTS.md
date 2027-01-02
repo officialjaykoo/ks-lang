@@ -10,6 +10,7 @@ These rules apply to every coding session (human or agent) in this repository.
 - This holds for every package, std feature and algorithm, also in the package repositories (C:\pado-json, C:\pado-http, C:\pado-regex, C:\pado-sqlite and later ones).
 - Before writing code, find the best existing implementations in any language: one that is proven correct, with its tests, and the fastest one. Read their source, not only their docs.
 - Port their logic, edge cases and tests to Pado. Write something of your own only where no good source exists, or where a measurement shows that ours is faster.
+- Choose ONE main source per part and translate it function by function with its tests, same names, same order. A second source only for speed, after the translated tests pass. A header that says `ported from` above new code is not a port.
 - Check the licence first. Keep the notice in THIRD_PARTY.md, and do not copy from sources whose licence does not fit MIT.
 - The report names the source used for each part. If the sources are not on the laptop, stop and ask for them instead of writing from memory.
 
