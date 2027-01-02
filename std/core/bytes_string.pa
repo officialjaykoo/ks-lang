@@ -68,6 +68,23 @@ impl Bytes {
         self.data.clear()
     }
 
+    /// Keeps the first `new_len` bytes, dropping the rest without reallocating. No-op if `new_len >= self.len()`.
+    pub fn truncate(inout self, new_len: usize) {
+        self.data.truncate(new_len)
+    }
+
+    /// Resizes to `new_len` in one operation, filling any new bytes with `val`.
+    pub fn resize(inout self, new_len: usize, val: u8) {
+        let cur = self.data.len
+        if new_len <= cur {
+            self.data.truncate(new_len)
+            return
+        }
+        self.data.reserve(new_len - cur)
+        self.data.len = new_len
+        self.data.as_slice_mut()[checked cur..new_len].fill(val)
+    }
+
     pub fn as_slice(self) -> Slice[u8] {
         self.data.as_slice()
     }
@@ -79,6 +96,29 @@ impl Bytes {
     pub fn as_ptr(self) -> *u8 {
         self.data.as_ptr()
     }
+}
+
+/// Internal helper for std modules that write bytes directly into `Bytes` without zeroing first.
+fn __bytes_grow_uninit(inout b: Bytes, add: usize) -> SliceMut[u8] {
+    let start = b.data.len
+    if add == 0usize {
+        return b.data.as_slice_mut()[checked start..start]
+    }
+    b.data.reserve(add)
+    b.data.len = start + add
+    b.data.as_slice_mut()[checked start..start + add]
+}
+
+/// Internal helper for std modules that write guaranteed-ASCII bytes directly into `String` without
+/// an extra allocation or UTF-8 rescan.
+fn __string_grow_uninit(inout s: String, add: usize) -> SliceMut[u8] {
+    let start = s.buf.len
+    if add == 0usize {
+        return s.buf.as_slice_mut()[checked start..start]
+    }
+    s.buf.reserve(add)
+    s.buf.len = start + add
+    s.buf.as_slice_mut()[checked start..start + add]
 }
 
 impl Index for Bytes {

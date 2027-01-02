@@ -82,6 +82,8 @@ Bytes  // a growable list of bytes
     map_bytes(inout self, table: Array[u8, 256])  // `table[b]` in place of each byte `b`
     reverse_map_bytes(inout self, table: Array[u8, 256])  // both in one pass
     clear(inout self)  // empties it, keeps the memory
+    truncate(inout self, new_len: usize)  // keeps the first `new_len` bytes, keeps the memory
+    resize(inout self, new_len: usize, val: u8)  // [G] resizes to `new_len`, filling new bytes with `val`
     as_slice(self) -> Slice[u8]  // a view
     as_slice_mut(inout self) -> SliceMut[u8]  // a view to write to
     as_ptr(self) -> *u8  // for `unsafe` code

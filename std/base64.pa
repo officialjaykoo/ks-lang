@@ -1,0 +1,674 @@
+// Base64 encoding and decoding (RFC 4648).
+//
+// Correctness, padding modes, and trailing-bit checks follow `rust-base64`.
+// The 32-byte SIMD encode/decode kernels follow Wojciech Mula's lookup tables
+// (as in `rust-base64`, `aklomp-base64`, and `simdutf`), using portable shift-and-mask
+// bit packing on `Simd[u8, 32]` so the same code runs on AVX2 and non-AVX2 CPUs
+// without `unsafe`.
+//
+// There is no streaming type: to process data in pieces, split encoding input on
+// multiples of 3 bytes and decoding input on multiples of 4 non-whitespace symbols,
+// then join the encoded or decoded pieces.
+
+/// The 64-symbol Base64 alphabet.
+@derive(Copy, Eq, Debug)
+pub enum Alphabet {
+    /// RFC 4648 §4 standard alphabet (`+` and `/`).
+    Standard,
+    /// RFC 4648 §5 URL- and filename-safe alphabet (`-` and `_`).
+    UrlSafe,
+}
+
+/// How trailing `=` padding is checked when decoding.
+@derive(Copy, Eq, Debug)
+pub enum Padding {
+    /// Canonical `=` padding is required so the input length is a multiple of 4.
+    Required,
+    /// Canonical padding, partial padding, or no padding are all accepted.
+    Optional,
+    /// Any `=` padding character is rejected.
+    Refused,
+}
+
+/// What went wrong when decoding Base64, and at which byte offset in the input.
+@derive(Copy, Eq, Debug)
+pub enum DecodeError {
+    /// A byte outside the chosen alphabet (or misplaced `=`) at `(offset, byte)`.
+    InvalidByte(usize, u8),
+    /// A lone trailing symbol (total valid symbol count `mod 4 == 1`) at `offset`.
+    InvalidLength(usize),
+    /// Non-zero unused bits in the final symbol at `(offset, symbol_byte)`.
+    InvalidTrailingBits(usize, u8),
+    /// Missing or forbidden `=` padding at `offset`.
+    InvalidPadding(usize),
+}
+
+impl Show for DecodeError {
+    fn show(self, inout buf: String) {
+        match self {
+            DecodeError.InvalidByte(at, b) => buf.write_format(f"invalid base64 byte {b} at offset {at}"),
+            DecodeError.InvalidLength(at) => buf.write_format(f"invalid base64 length at offset {at}"),
+            DecodeError.InvalidTrailingBits(at, b) => buf.write_format(f"non-zero trailing bits in byte {b} at offset {at}"),
+            DecodeError.InvalidPadding(at) => buf.write_format(f"invalid base64 padding at offset {at}"),
+        }
+    }
+}
+
+/// A Base64 configuration: alphabet, encoding padding, decoding padding policy, and
+/// whether ASCII whitespace is ignored when decoding.
+///
+/// To process large inputs in pieces without a streaming type, split encoding input on
+/// multiples of 3 bytes and decoding input on multiples of 4 symbols, and join the results.
+@derive(Copy, Eq, Debug)
+pub type Encoding {
+    alphabet: Alphabet,
+    encode_padding: bool,
+    decode_padding: Padding,
+    ignore_whitespace: bool,
+}
+
+comptime let __INVALID: u8 = 255u8
+comptime let __PAD: u8 = 61u8 // '='
+
+comptime let __STD_ENCODE_TABLE: Array[u8, 64] = comptime {
+    var t: Array[u8, 64] = Array.filled(0u8)
+    for i in 0usize..26usize {
+        t[i] = (65usize + i).wrapping_to_u8()
+        t[26usize + i] = (97usize + i).wrapping_to_u8()
+    }
+    for i in 0usize..10usize {
+        t[52usize + i] = (48usize + i).wrapping_to_u8()
+    }
+    t[62usize] = 43u8 // '+'
+    t[63usize] = 47u8 // '/'
+    t
+}
+
+comptime let __URL_ENCODE_TABLE: Array[u8, 64] = comptime {
+    var t: Array[u8, 64] = Array.filled(0u8)
+    for i in 0usize..26usize {
+        t[i] = (65usize + i).wrapping_to_u8()
+        t[26usize + i] = (97usize + i).wrapping_to_u8()
+    }
+    for i in 0usize..10usize {
+        t[52usize + i] = (48usize + i).wrapping_to_u8()
+    }
+    t[62usize] = 45u8 // '-'
+    t[63usize] = 95u8 // '_'
+    t
+}
+
+comptime let __STD_DECODE_TABLE: Array[u8, 256] = comptime {
+    var t: Array[u8, 256] = Array.filled(__INVALID)
+    for i in 0usize..26usize {
+        t[65usize + i] = i.wrapping_to_u8()
+        t[97usize + i] = (26usize + i).wrapping_to_u8()
+    }
+    for i in 0usize..10usize {
+        t[48usize + i] = (52usize + i).wrapping_to_u8()
+    }
+    t[43usize] = 62u8 // '+'
+    t[47usize] = 63u8 // '/'
+    t
+}
+
+comptime let __URL_DECODE_TABLE: Array[u8, 256] = comptime {
+    var t: Array[u8, 256] = Array.filled(__INVALID)
+    for i in 0usize..26usize {
+        t[65usize + i] = i.wrapping_to_u8()
+        t[97usize + i] = (26usize + i).wrapping_to_u8()
+    }
+    for i in 0usize..10usize {
+        t[48usize + i] = (52usize + i).wrapping_to_u8()
+    }
+    t[45usize] = 62u8 // '-'
+    t[95usize] = 63u8 // '_'
+    t
+}
+
+fn __encode_table(alphabet: Alphabet) -> Array[u8, 64] {
+    match alphabet {
+        Alphabet.Standard => __STD_ENCODE_TABLE,
+        Alphabet.UrlSafe => __URL_ENCODE_TABLE,
+    }
+}
+
+fn __decode_table(alphabet: Alphabet) -> Array[u8, 256] {
+    match alphabet {
+        Alphabet.Standard => __STD_DECODE_TABLE,
+        Alphabet.UrlSafe => __URL_DECODE_TABLE,
+    }
+}
+
+fn __is_base64_ws(b: u8) -> bool {
+    b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8 || b == 12u8
+}
+
+fn __simd_encode_lut(alphabet: Alphabet) -> Simd[u8, 32] {
+    match alphabet {
+        Alphabet.Standard => Simd[u8, 32].from(
+            65, 71, 252, 252, 252, 252, 252, 252, 252, 252, 252, 252, 237, 240, 0, 0,
+            65, 71, 252, 252, 252, 252, 252, 252, 252, 252, 252, 252, 237, 240, 0, 0,
+        ),
+        Alphabet.UrlSafe => Simd[u8, 32].from(
+            65, 71, 252, 252, 252, 252, 252, 252, 252, 252, 252, 252, 239, 32, 0, 0,
+            65, 71, 252, 252, 252, 252, 252, 252, 252, 252, 252, 252, 239, 32, 0, 0,
+        ),
+    }
+}
+
+fn __simd_decode_shift_lut(alphabet: Alphabet) -> Simd[u8, 32] {
+    match alphabet {
+        Alphabet.Standard => Simd[u8, 32].from(
+            0, 0, 19, 4, 191, 191, 185, 185, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 19, 4, 191, 191, 185, 185, 0, 0, 0, 0, 0, 0, 0, 0,
+        ),
+        Alphabet.UrlSafe => Simd[u8, 32].from(
+            0, 0, 17, 4, 191, 191, 185, 185, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 17, 4, 191, 191, 185, 185, 0, 0, 0, 0, 0, 0, 0, 0,
+        ),
+    }
+}
+
+fn __simd_decode_mask_lut(alphabet: Alphabet) -> Simd[u8, 32] {
+    match alphabet {
+        Alphabet.Standard => Simd[u8, 32].from(
+            0xA8, 0xF8, 0xF8, 0xF8, 0xF8, 0xF8, 0xF8, 0xF8, 0xF8, 0xF8, 0xF0, 0x54, 0x50, 0x50, 0x50, 0x54,
+            0xA8, 0xF8, 0xF8, 0xF8, 0xF8, 0xF8, 0xF8, 0xF8, 0xF8, 0xF8, 0xF0, 0x54, 0x50, 0x50, 0x50, 0x54,
+        ),
+        Alphabet.UrlSafe => Simd[u8, 32].from(
+            0xA8, 0xF8, 0xF8, 0xF8, 0xF8, 0xF8, 0xF8, 0xF8, 0xF8, 0xF8, 0xF0, 0x50, 0x50, 0x54, 0x50, 0x70,
+            0xA8, 0xF8, 0xF8, 0xF8, 0xF8, 0xF8, 0xF8, 0xF8, 0xF8, 0xF8, 0xF0, 0x50, 0x50, 0x54, 0x50, 0x70,
+        ),
+    }
+}
+
+fn __simd_bitpos_lut() -> Simd[u8, 32] {
+    Simd[u8, 32].from(
+        1, 2, 4, 8, 16, 32, 64, 128, 0, 0, 0, 0, 0, 0, 0, 0,
+        1, 2, 4, 8, 16, 32, 64, 128, 0, 0, 0, 0, 0, 0, 0, 0,
+    )
+}
+
+/// Encodes 24-byte blocks (starting at `i = 6` so `i - 4` aligns both 128-bit lanes
+/// with zero cross-lane shuffles) into `out[o..]`. Returns `(next_i, next_o)`.
+fn __encode_simd(bytes: Slice[u8], start_i: usize, inout out: SliceMut[u8], start_o: usize, alphabet: Alphabet) -> (usize, usize) {
+    let n = bytes.len()
+    let out_len = out.len()
+    if start_i < 4usize || start_i + 28usize > n || start_o + 32usize > out_len {
+        return (start_i, start_o)
+    }
+    let lut = __simd_encode_lut(alphabet)
+    let c51 = Simd[u8, 32].splat(51u8)
+    let c25 = Simd[u8, 32].splat(25u8)
+    let c1 = Simd[u8, 32].splat(1u8)
+    let m0 = Simd[u8, 32].from(
+        0x3F, 0, 0, 0, 0x3F, 0, 0, 0, 0x3F, 0, 0, 0, 0x3F, 0, 0, 0,
+        0x3F, 0, 0, 0, 0x3F, 0, 0, 0, 0x3F, 0, 0, 0, 0x3F, 0, 0, 0,
+    )
+    let m1a = Simd[u8, 32].from(
+        0, 0x0F, 0, 0, 0, 0x0F, 0, 0, 0, 0x0F, 0, 0, 0, 0x0F, 0, 0,
+        0, 0x0F, 0, 0, 0, 0x0F, 0, 0, 0, 0x0F, 0, 0, 0, 0x0F, 0, 0,
+    )
+    let m2a = Simd[u8, 32].from(
+        0, 0, 0x03, 0, 0, 0, 0x03, 0, 0, 0, 0x03, 0, 0, 0, 0x03, 0,
+        0, 0, 0x03, 0, 0, 0, 0x03, 0, 0, 0, 0x03, 0, 0, 0, 0x03, 0,
+    )
+    let m3 = Simd[u8, 32].from(
+        0, 0, 0, 0x3F, 0, 0, 0, 0x3F, 0, 0, 0, 0x3F, 0, 0, 0, 0x3F,
+        0, 0, 0, 0x3F, 0, 0, 0, 0x3F, 0, 0, 0, 0x3F, 0, 0, 0, 0x3F,
+    )
+    let m1b = Simd[u8, 32].from(
+        0, 0x30, 0, 0, 0, 0x30, 0, 0, 0, 0x30, 0, 0, 0, 0x30, 0, 0,
+        0, 0x30, 0, 0, 0, 0x30, 0, 0, 0, 0x30, 0, 0, 0, 0x30, 0, 0,
+    )
+    let m2b = Simd[u8, 32].from(
+        0, 0, 0x3C, 0, 0, 0, 0x3C, 0, 0, 0, 0x3C, 0, 0, 0, 0x3C, 0,
+        0, 0, 0x3C, 0, 0, 0, 0x3C, 0, 0, 0, 0x3C, 0, 0, 0, 0x3C, 0,
+    )
+    var i = start_i
+    var o = start_o
+    while i + 28usize <= n && o + 32usize <= out_len {
+        let v = Simd[u8, 32].load(bytes, checked (i - 4usize))
+        let p0 = v.shuffle(
+            4, 5, 6, 6, 7, 8, 9, 9, 10, 11, 12, 12, 13, 14, 15, 15,
+            16, 17, 18, 18, 19, 20, 21, 21, 22, 23, 24, 24, 25, 26, 27, 27,
+        )
+        let p1 = v.shuffle(
+            4, 4, 5, 6, 7, 7, 8, 9, 10, 10, 11, 12, 13, 13, 14, 15,
+            16, 16, 17, 18, 19, 19, 20, 21, 22, 22, 23, 24, 25, 25, 26, 27,
+        )
+        let hi_part = ((p0 >> 2u8) & m0) | ((p0 >> 4u8) & m1a)
+        let lo_part = ((p0 >> 6u8) & m2a) | (p0 & m3)
+        let left_part = ((p1 << 4u8) & m1b) | ((p1 << 2u8) & m2b)
+        let indices = hi_part | lo_part | left_part
+        let reduced_base = indices.max(c51) - c51
+        let reduced = (indices > c25).select(reduced_base + c1, reduced_base)
+        let ascii = indices + lut.table_lookup_16_fast(reduced)
+        ascii.store(&out, o)
+        i += 24usize
+        o += 32usize
+    }
+    (i, o)
+}
+
+/// Decodes 32-byte blocks from `input[start_i..quads_end]` into `out[start_o..]`.
+/// Stops before the first block containing an invalid byte or `=` so scalar code can
+/// report the exact offset. Returns `(next_i, next_o)`.
+fn __decode_simd(input: Slice[u8], start_i: usize, quads_end: usize, inout out: SliceMut[u8], start_o: usize, alphabet: Alphabet) -> (usize, usize) {
+    let out_len = out.len()
+    if start_i + 32usize > quads_end || start_o + 32usize > out_len {
+        return (start_i, start_o)
+    }
+    let shift_lut = __simd_decode_shift_lut(alphabet)
+    let mask_lut = __simd_decode_mask_lut(alphabet)
+    let bitpos_lut = __simd_bitpos_lut()
+    let low_nibble = Simd[u8, 32].splat(0x0Fu8)
+    let zero = Simd[u8, 32].splat(0u8)
+    let fixup_char = match alphabet {
+        Alphabet.Standard => Simd[u8, 32].splat(0x2Fu8),
+        Alphabet.UrlSafe => Simd[u8, 32].splat(0x5Fu8),
+    }
+    let fixup_shift = match alphabet {
+        Alphabet.Standard => Simd[u8, 32].splat(16u8),
+        Alphabet.UrlSafe => Simd[u8, 32].splat(224u8),
+    }
+    let m0 = Simd[u8, 32].from(
+        0xFF, 0, 0, 0, 0xFF, 0, 0, 0, 0xFF, 0, 0, 0, 0xFF, 0, 0, 0,
+        0xFF, 0, 0, 0, 0xFF, 0, 0, 0, 0xFF, 0, 0, 0, 0xFF, 0, 0, 0,
+    )
+    let m1 = Simd[u8, 32].from(
+        0, 0xFF, 0, 0, 0, 0xFF, 0, 0, 0, 0xFF, 0, 0, 0, 0xFF, 0, 0,
+        0, 0xFF, 0, 0, 0, 0xFF, 0, 0, 0, 0xFF, 0, 0, 0, 0xFF, 0, 0,
+    )
+    let m2 = Simd[u8, 32].from(
+        0, 0, 0xFF, 0, 0, 0, 0xFF, 0, 0, 0, 0xFF, 0, 0, 0, 0xFF, 0,
+        0, 0, 0xFF, 0, 0, 0, 0xFF, 0, 0, 0, 0xFF, 0, 0, 0, 0xFF, 0,
+    )
+    var i = start_i
+    var o = start_o
+    while i + 32usize <= quads_end && o + 32usize <= out_len {
+        let data = Simd[u8, 32].load(input, checked i)
+        let hi = data >> 4u8
+        let lo = data & low_nibble
+        let valid = mask_lut.table_lookup_16_fast(lo) & bitpos_lut.table_lookup_16_fast(hi)
+        if (valid == zero).any() {
+            break
+        }
+        let sh = shift_lut.table_lookup_16_fast(hi)
+        let values = data + (data == fixup_char).select(fixup_shift, sh)
+        let v_next = values.shuffle(
+            1, 2, 3, 3, 5, 6, 7, 7, 9, 10, 11, 11, 13, 14, 15, 15,
+            17, 18, 19, 19, 21, 22, 23, 23, 25, 26, 27, 27, 29, 30, 31, 31,
+        )
+        let b0 = ((values << 2u8) | (v_next >> 4u8)) & m0
+        let b1 = ((values << 4u8) | (v_next >> 2u8)) & m1
+        let b2 = ((values << 6u8) | v_next) & m2
+        let compact = (b0 | b1 | b2).shuffle(
+            0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14,
+            16, 17, 18, 20, 21, 22, 24, 25, 26, 28, 29, 30,
+            0, 0, 0, 0, 0, 0, 0, 0,
+        )
+        compact.store(&out, o)
+        i += 32usize
+        o += 24usize
+    }
+    (i, o)
+}
+
+fn __encode_scalar_triples(bytes: Slice[u8], start_i: usize, end_i: usize, inout out: SliceMut[u8], start_o: usize, table: Array[u8, 64]) -> (usize, usize) {
+    var i = start_i
+    var o = start_o
+    while i + 3usize <= end_i && o + 4usize <= out.len() {
+        let b0 = bytes[checked i].to_u32()
+        let b1 = bytes[checked (i + 1usize)].to_u32()
+        let b2 = bytes[checked (i + 2usize)].to_u32()
+        let n = (b0 << 16u32) | (b1 << 8u32) | b2
+        out[o] = table[checked ((n >> 18u32) & 0x3Fu32).to_usize()]
+        out[checked (o + 1usize)] = table[checked ((n >> 12u32) & 0x3Fu32).to_usize()]
+        out[checked (o + 2usize)] = table[checked ((n >> 6u32) & 0x3Fu32).to_usize()]
+        out[checked (o + 3usize)] = table[checked (n & 0x3Fu32).to_usize()]
+        i += 3usize
+        o += 4usize
+    }
+    (i, o)
+}
+
+fn __decode_scalar_quads(input: Slice[u8], start_i: usize, quads_end: usize, inout out: SliceMut[u8], start_o: usize, table: Array[u8, 256]) -> Result[usize, DecodeError] {
+    var i = start_i
+    var o = start_o
+    while i + 4usize <= quads_end {
+        let c0 = input[checked i]
+        let m0 = table[checked c0.to_usize()]
+        if m0 == __INVALID { return Err(DecodeError.InvalidByte(i, c0)) }
+        let c1 = input[checked (i + 1usize)]
+        let m1 = table[checked c1.to_usize()]
+        if m1 == __INVALID { return Err(DecodeError.InvalidByte(i + 1usize, c1)) }
+        let c2 = input[checked (i + 2usize)]
+        let m2 = table[checked c2.to_usize()]
+        if m2 == __INVALID { return Err(DecodeError.InvalidByte(i + 2usize, c2)) }
+        let c3 = input[checked (i + 3usize)]
+        let m3 = table[checked c3.to_usize()]
+        if m3 == __INVALID { return Err(DecodeError.InvalidByte(i + 3usize, c3)) }
+        let bits = (m0.to_u32() << 18u32) | (m1.to_u32() << 12u32) | (m2.to_u32() << 6u32) | m3.to_u32()
+        out[checked o] = ((bits >> 16u32) & 0xFFu32).wrapping_to_u8()
+        out[checked (o + 1usize)] = ((bits >> 8u32) & 0xFFu32).wrapping_to_u8()
+        out[checked (o + 2usize)] = (bits & 0xFFu32).wrapping_to_u8()
+        i += 4usize
+        o += 3usize
+    }
+    Ok(o)
+}
+
+fn __decode_suffix(input: Slice[u8], start_i: usize, inout out: SliceMut[u8], start_o: usize, table: Array[u8, 256], padding_mode: Padding) -> Result[usize, DecodeError] {
+    let n = input.len()
+    if start_i >= n {
+        return Ok(start_o)
+    }
+    var morsels: Array[u8, 4] = [0u8, 0u8, 0u8, 0u8]
+    var morsel_count = 0usize
+    var pad_count = 0usize
+    var first_pad_offset = 0usize
+    var last_sym = 0u8
+    var k = 0usize
+    let tail_len = n - start_i
+    while k < tail_len {
+        let b = input[checked (start_i + k)]
+        if b == __PAD {
+            if k < 2usize {
+                return Err(DecodeError.InvalidByte(start_i + k, b))
+            }
+            if pad_count == 0usize {
+                first_pad_offset = start_i + k
+            }
+            pad_count += 1usize
+            k += 1usize
+            continue
+        }
+        if pad_count > 0usize {
+            return Err(DecodeError.InvalidByte(first_pad_offset, __PAD))
+        }
+        let m = table[checked b.to_usize()]
+        if m == __INVALID {
+            return Err(DecodeError.InvalidByte(start_i + k, b))
+        }
+        last_sym = b
+        morsels[checked morsel_count] = m
+        morsel_count += 1usize
+        k += 1usize
+    }
+    if morsel_count < 2usize {
+        return Err(DecodeError.InvalidLength(start_i))
+    }
+    match padding_mode {
+        Padding.Required => {
+            if (morsel_count + pad_count) % 4usize != 0usize {
+                return Err(DecodeError.InvalidPadding(n))
+            }
+        },
+        Padding.Refused => {
+            if pad_count > 0usize {
+                return Err(DecodeError.InvalidPadding(first_pad_offset))
+            }
+        },
+        Padding.Optional => {},
+    }
+    let out_bytes = (morsel_count * 6usize) / 8usize
+    if morsel_count == 2usize && (morsels[1usize] & 0x0Fu8) != 0u8 {
+        return Err(DecodeError.InvalidTrailingBits(start_i + 1usize, last_sym))
+    }
+    if morsel_count == 3usize && (morsels[2usize] & 0x03u8) != 0u8 {
+        return Err(DecodeError.InvalidTrailingBits(start_i + 2usize, last_sym))
+    }
+    let bits = (morsels[0usize].to_u32() << 18u32) | (morsels[1usize].to_u32() << 12u32) | (morsels[2usize].to_u32() << 6u32) | morsels[3usize].to_u32()
+    var o = start_o
+    if out_bytes >= 1usize {
+        out[checked o] = ((bits >> 16u32) & 0xFFu32).wrapping_to_u8()
+        o += 1usize
+    }
+    if out_bytes >= 2usize {
+        out[checked o] = ((bits >> 8u32) & 0xFFu32).wrapping_to_u8()
+        o += 1usize
+    }
+    if out_bytes >= 3usize {
+        out[checked o] = (bits & 0xFFu32).wrapping_to_u8()
+        o += 1usize
+    }
+    Ok(o)
+}
+
+fn __decode_ignore_ws(input: Slice[u8], inout out: SliceMut[u8], alphabet: Alphabet, table: Array[u8, 256], padding_mode: Padding) -> Result[usize, DecodeError] {
+    let n = input.len()
+    var i = 0usize
+    var o = 0usize
+    var q_morsels: Array[u8, 4] = [0u8, 0u8, 0u8, 0u8]
+    var q_bytes: Array[u8, 4] = [0u8, 0u8, 0u8, 0u8]
+    var q_pos: Array[usize, 4] = [0usize, 0usize, 0usize, 0usize]
+    var q_len = 0usize
+    var pad_count = 0usize
+    var first_pad_pos = 0usize
+    while i < n {
+        if q_len == 0usize && pad_count == 0usize && i + 32usize <= n && o + 32usize <= out.len() {
+            let (ni, no) = __decode_simd(input, i, n, &out, o, alphabet)
+            if ni > i {
+                i = ni
+                o = no
+                continue
+            }
+        }
+        let b = input[checked i]
+        if __is_base64_ws(b) {
+            i += 1usize
+            continue
+        }
+        if b == __PAD {
+            if (q_len < 2usize && pad_count == 0usize) || q_len + pad_count >= 4usize {
+                return Err(DecodeError.InvalidByte(i, b))
+            }
+            if pad_count == 0usize {
+                first_pad_pos = i
+            }
+            pad_count += 1usize
+            i += 1usize
+            continue
+        }
+        if pad_count > 0usize {
+            return Err(DecodeError.InvalidByte(first_pad_pos, __PAD))
+        }
+        let m = table[checked b.to_usize()]
+        if m == __INVALID {
+            return Err(DecodeError.InvalidByte(i, b))
+        }
+        q_morsels[checked q_len] = m
+        q_bytes[checked q_len] = b
+        q_pos[checked q_len] = i
+        q_len += 1usize
+        if q_len == 4usize {
+            let bits = (q_morsels[0usize].to_u32() << 18u32) | (q_morsels[1usize].to_u32() << 12u32) | (q_morsels[2usize].to_u32() << 6u32) | q_morsels[3usize].to_u32()
+            out[checked o] = ((bits >> 16u32) & 0xFFu32).wrapping_to_u8()
+            out[checked (o + 1usize)] = ((bits >> 8u32) & 0xFFu32).wrapping_to_u8()
+            out[checked (o + 2usize)] = (bits & 0xFFu32).wrapping_to_u8()
+            o += 3usize
+            q_len = 0usize
+        }
+        i += 1usize
+    }
+    if q_len == 0usize && pad_count == 0usize {
+        return Ok(o)
+    }
+    if q_len < 2usize {
+        return Err(DecodeError.InvalidLength(q_pos[0usize]))
+    }
+    match padding_mode {
+        Padding.Required => {
+            if q_len + pad_count != 4usize {
+                return Err(DecodeError.InvalidPadding(n))
+            }
+        },
+        Padding.Refused => {
+            if pad_count > 0usize {
+                return Err(DecodeError.InvalidPadding(first_pad_pos))
+            }
+        },
+        Padding.Optional => {},
+    }
+    if q_len == 2usize && (q_morsels[1usize] & 0x0Fu8) != 0u8 {
+        return Err(DecodeError.InvalidTrailingBits(q_pos[1usize], q_bytes[1usize]))
+    }
+    if q_len == 3usize && (q_morsels[2usize] & 0x03u8) != 0u8 {
+        return Err(DecodeError.InvalidTrailingBits(q_pos[2usize], q_bytes[2usize]))
+    }
+    let bits = (q_morsels[0usize].to_u32() << 18u32) | (q_morsels[1usize].to_u32() << 12u32) | (if q_len == 3usize { q_morsels[2usize].to_u32() << 6u32 } else { 0u32 })
+    out[checked o] = ((bits >> 16u32) & 0xFFu32).wrapping_to_u8()
+    o += 1usize
+    if q_len == 3usize {
+        out[checked o] = ((bits >> 8u32) & 0xFFu32).wrapping_to_u8()
+        o += 1usize
+    }
+    Ok(o)
+}
+
+impl Encoding {
+    /// Standard RFC 4648 alphabet (`+`, `/`) with `=` padding required.
+    pub fn standard() -> Encoding {
+        Encoding(alphabet: Alphabet.Standard, encode_padding: true, decode_padding: Padding.Required, ignore_whitespace: false)
+    }
+
+    /// Standard RFC 4648 alphabet (`+`, `/`) without `=` padding.
+    pub fn standard_no_padding() -> Encoding {
+        Encoding(alphabet: Alphabet.Standard, encode_padding: false, decode_padding: Padding.Refused, ignore_whitespace: false)
+    }
+
+    /// URL-safe RFC 4648 alphabet (`-`, `_`) with `=` padding required.
+    pub fn url_safe() -> Encoding {
+        Encoding(alphabet: Alphabet.UrlSafe, encode_padding: true, decode_padding: Padding.Required, ignore_whitespace: false)
+    }
+
+    /// URL-safe RFC 4648 alphabet (`-`, `_`) without `=` padding.
+    pub fn url_safe_no_padding() -> Encoding {
+        Encoding(alphabet: Alphabet.UrlSafe, encode_padding: false, decode_padding: Padding.Refused, ignore_whitespace: false)
+    }
+
+    /// Returns a copy with the given decoding padding policy.
+    pub fn with_padding(self, mode: Padding) -> Encoding {
+        Encoding(alphabet: self.alphabet, encode_padding: self.encode_padding, decode_padding: mode, ignore_whitespace: self.ignore_whitespace)
+    }
+
+    /// Returns a copy that ignores ASCII whitespace (` `, `\t`, `\n`, `\r`, `\f`) when decoding,
+    /// as used in mail (MIME) and PEM files.
+    pub fn with_ignore_whitespace(self) -> Encoding {
+        Encoding(alphabet: self.alphabet, encode_padding: self.encode_padding, decode_padding: self.decode_padding, ignore_whitespace: true)
+    }
+
+    /// Exact number of Base64 bytes produced for `byte_len` input bytes.
+    pub fn encoded_len(self, byte_len: usize) -> usize {
+        let complete = byte_len / 3usize
+        let rem = byte_len % 3usize
+        if rem == 0usize {
+            complete * 4usize
+        } else if self.encode_padding {
+            (complete + 1usize) * 4usize
+        } else {
+            complete * 4usize + rem + 1usize
+        }
+    }
+
+    /// Encodes `bytes` into a new `String`.
+    pub fn encode(self, bytes: Slice[u8]) -> String {
+        var out = String.with_capacity(self.encoded_len(bytes.len()))
+        self.encode_into(bytes, &out)
+        out
+    }
+
+    /// Appends the Base64 encoding of `bytes` to `out` without an intermediate allocation.
+    pub fn encode_into(self, bytes: Slice[u8], inout out: String) {
+        let n = bytes.len()
+        if n == 0usize {
+            return
+        }
+        let need = self.encoded_len(n)
+        var dst = __string_grow_uninit(&out, need)
+        let table = __encode_table(self.alphabet)
+        var i = 0usize
+        var o = 0usize
+        if n >= 64usize {
+            // Encode the first 6 bytes scalar so `i - 4 >= 0` enables in-lane 32-byte SIMD loads.
+            let (i1, o1) = __encode_scalar_triples(bytes, 0usize, 6usize, &dst, 0usize, table)
+            let (i2, o2) = __encode_simd(bytes, i1, &dst, o1, self.alphabet)
+            i = i2
+            o = o2
+        }
+        let (i3, o3) = __encode_scalar_triples(bytes, i, n, &dst, o, table)
+        i = i3
+        o = o3
+        let rem = n - i
+        if rem == 1usize {
+            let b0 = bytes[checked i].to_u32()
+            dst[checked o] = table[checked ((b0 >> 2u32) & 0x3Fu32).to_usize()]
+            dst[checked (o + 1usize)] = table[checked ((b0 << 4u32) & 0x3Fu32).to_usize()]
+            if self.encode_padding {
+                dst[checked (o + 2usize)] = __PAD
+                dst[checked (o + 3usize)] = __PAD
+            }
+        } else if rem == 2usize {
+            let b0 = bytes[checked i].to_u32()
+            let b1 = bytes[checked (i + 1usize)].to_u32()
+            dst[checked o] = table[checked ((b0 >> 2u32) & 0x3Fu32).to_usize()]
+            dst[checked (o + 1usize)] = table[checked (((b0 << 4u32) | (b1 >> 4u32)) & 0x3Fu32).to_usize()]
+            dst[checked (o + 2usize)] = table[checked ((b1 << 2u32) & 0x3Fu32).to_usize()]
+            if self.encode_padding {
+                dst[checked (o + 3usize)] = __PAD
+            }
+        }
+    }
+
+    /// Decodes `input` into a new `Bytes`.
+    pub fn try_decode(self, input: Slice[u8]) -> Result[Bytes, DecodeError] {
+        let cap = (input.len() / 4usize + 1usize) * 3usize + 8usize
+        var out = Bytes.with_capacity(cap)
+        let _ = self.try_decode_into(input, &out)?
+        Ok(out)
+    }
+
+    /// Appends the decoded bytes of `input` to `out`, returning the number of bytes appended.
+    /// Leaves `out` unchanged on error.
+    pub fn try_decode_into(self, input: Slice[u8], inout out: Bytes) -> Result[usize, DecodeError] {
+        let n = input.len()
+        if n == 0usize {
+            return Ok(0usize)
+        }
+        let start_len = out.len()
+        // Reserve +8 slack bytes so the 32-byte SIMD store can write 24 bytes + 8 overwritten
+        // slack bytes directly without a split store.
+        let max_out = (n / 4usize + 1usize) * 3usize + 8usize
+        var dst = __bytes_grow_uninit(&out, max_out)
+        let table = __decode_table(self.alphabet)
+        let res = if self.ignore_whitespace {
+            __decode_ignore_ws(input, &dst, self.alphabet, table, self.decode_padding)
+        } else {
+            let rem = n % 4usize
+            let quads_end = if rem == 0usize { n - 4usize } else { n - rem }
+            var i = 0usize
+            var o = 0usize
+            if quads_end >= 40usize {
+                let (i1, o1) = __decode_simd(input, 0usize, quads_end, &dst, 0usize, self.alphabet)
+                i = i1
+                o = o1
+            }
+            match __decode_scalar_quads(input, i, quads_end, &dst, o, table) {
+                Err(e) => Err(e),
+                Ok(o2) => __decode_suffix(input, quads_end, &dst, o2, table, self.decode_padding),
+            }
+        }
+        match res {
+            Ok(written) => {
+                out.truncate(start_len + written)
+                Ok(written)
+            },
+            Err(e) => {
+                out.truncate(start_len)
+                Err(e)
+            },
+        }
+    }
+}
