@@ -21,11 +21,7 @@ extern "C" fn dup2(from: i32, to: i32) -> i32
 extern "C" fn close(file: i32) -> i32
 extern "C" fn fcntl(file: i32, what: i32, value: i32) -> i32
 extern "C" fn getcwd(made: *u8, size: usize) -> *u8
-extern "C" fn mkdir(path: *u8, mode: u32) -> i32
-extern "C" fn rmdir(path: *u8) -> i32
-extern "C" fn unlink(path: *u8) -> i32
 extern "C" fn utime(path: *u8, times: *u8) -> i32
-extern "C" fn rename(from: *u8, to: *u8) -> i32
 extern "C" fn chmod(path: *u8, mode: u32) -> i32
 
 // `F_SETFD` and `FD_CLOEXEC`.
@@ -33,9 +29,8 @@ comptime let SET_FLAGS: i32 = 2
 comptime let ENDS_AT_START: i32 = 1
 // `X_OK`.
 comptime let CAN_RUN: i32 = 1
-// The rights of a new file, 600 in octal, and of a new folder, 777.
+// The rights of a new file, 600 in octal.
 comptime let OWN: u32 = 384
-comptime let ALL: u32 = 511
 
 pub fn variable(name: Str) -> Option[String] {
     let text = CString.from_str(name)
@@ -153,14 +148,12 @@ pub fn full_path(path: Str) -> String {
     unsafe { if getcwd(made.as_ptr(), 4096).is_null() { path.to_string() } else { inside(cstr_to_string(made.as_ptr()).as_str(), path) } }
 }
 
-pub fn make_folder(path: Str) {
-    let text = CString.from_str(path)
-    unsafe { let _ = mkdir(text.as_ptr(), ALL) }
+pub fn make_folder(io: BlockingIo, path: Str) {
+    let _ = io.create_dir(path)
 }
 
-pub fn remove_folder(path: Str) {
-    let text = CString.from_str(path)
-    unsafe { let _ = rmdir(text.as_ptr()) }
+pub fn remove_folder(io: BlockingIo, path: Str) {
+    let _ = io.remove_dir(path)
 }
 
 pub fn touch(path: Str) {
@@ -168,14 +161,12 @@ pub fn touch(path: Str) {
     unsafe { let _ = utime(text.as_ptr(), Ptr[u8].null()) }
 }
 
-pub fn remove(path: Str) {
-    let text = CString.from_str(path)
-    unsafe { let _ = unlink(text.as_ptr()) }
+pub fn remove(io: BlockingIo, path: Str) {
+    let _ = io.remove_file(path)
 }
 
-pub fn move_file(from: Str, to: Str) -> bool {
-    let (one, two) = (CString.from_str(from), CString.from_str(to))
-    unsafe { rename(one.as_ptr(), two.as_ptr()) == 0 }
+pub fn move_file(io: BlockingIo, from: Str, to: Str) -> bool {
+    io.rename(from, to).is_ok()
 }
 
 pub fn read_stdin(max_bytes: usize) -> List[u8] {

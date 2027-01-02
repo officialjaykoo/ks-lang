@@ -4,7 +4,7 @@ use base.errors.Code
 use base.errors.Report
 use base.errors.Span
 use base.names.Names
-use base.sha256
+use std.sha256
 use check.decl.heads.Sources
 use check.decl.casing
 use check.body.hidden

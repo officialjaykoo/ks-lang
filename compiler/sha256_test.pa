@@ -1,10 +1,77 @@
-// The hash of `base/sha256.pa` against known ones.
+// Tests for `std.sha256`: NIST FIPS 180-4 vectors, boundary lengths, and random chunk splits.
 
-use base.sha256
+use std.sha256
+use std.sha256.Sha256
 
 @test
-fn known_hashes() {
-    assert(sha256.hex("abc".as_bytes()).as_str() == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+fn nist_vectors() {
+    // Empty message
     assert(sha256.hex("".as_bytes()).as_str() == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
+    // Single-block NIST vector: "abc"
+    assert(sha256.hex("abc".as_bytes()).as_str() == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+    // Two-block NIST vector (56 bytes, exact padding boundary)
     assert(sha256.hex("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq".as_bytes()).as_str() == "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1")
+    // Multi-block NIST vector (112 bytes)
+    assert(sha256.hex("abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu".as_bytes()).as_str() == "cf5b16a778af8380036ce59e7b0492370b249b11e8f07a51afac45037afee9d1")
+    // 1,000,000 repetitions of 'a' (NIST long vector)
+    var chunk = Bytes.new()
+    for _ in 0..1000 { chunk.push(97u8) }
+    var h = Sha256.new()
+    for _ in 0..1000 { h.update(chunk.as_slice()) }
+    assert(h.finish_hex().as_str() == "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0")
+}
+
+@test
+fn raw_bytes_and_non_destructive_finish() {
+    let raw = sha256.hash("abc".as_bytes())
+    assert(raw[0] == 0xba && raw[1] == 0x78 && raw[30] == 0x15 && raw[31] == 0xad)
+    var h = Sha256.new()
+    h.update("a".as_bytes())
+    let mid = h.finish()
+    assert(mid != raw)
+    h.update("bc".as_bytes())
+    assert(h.finish() == raw)
+    assert(sha256.to_hex(h.finish()).as_str() == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+}
+
+@test
+fn random_splits_match_one_shot() {
+    // Deterministic xorshift64 splits across block boundaries (0..257 bytes).
+    var rng: u64 = 0x9e3779b97f4a7c15
+    var data = Bytes.new()
+    for i in 0..300usize {
+        rng ^= rng << 13
+        rng ^= rng >> 7
+        rng ^= rng << 17
+        data.push((rng & 0xff).wrapping_to_u8())
+        let _ = i
+    }
+    let lengths: Array[usize, 10] = [0, 1, 55, 56, 57, 63, 64, 65, 128, 300]
+    for len in lengths[..] {
+        let slice = data.as_slice()[checked ..len]
+        let expected = sha256.hash(slice)
+        // Byte-by-byte
+        var h1 = Sha256.new()
+        for i in 0..len { h1.update(slice[checked i..i + 1]) }
+        assert(h1.finish() == expected)
+        // Random chunk sizes
+        for _ in 0..10 {
+            var h2 = Sha256.new()
+            var pos = 0usize
+            while pos < len {
+                rng ^= rng << 13
+                rng ^= rng >> 7
+                rng ^= rng << 17
+                let step = (rng % 73).wrapping_to_usize()
+                let end = (pos + step).min(len)
+                h2.update(slice[checked pos..end])
+                pos = end
+                if step == 0 && pos < len {
+                    h2.update(slice[checked pos..pos + 1])
+                    pos += 1
+                }
+            }
+            assert(h2.finish() == expected)
+        }
+    }
 }

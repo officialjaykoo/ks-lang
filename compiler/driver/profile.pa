@@ -6,7 +6,7 @@
 // LLVM finds a function in the profile by its name and a hash of its control flow. One that is not the same any more is optimized without counts,
 // so an old profile costs speed and never changes what a program does.
 
-use base.sha256
+use std.sha256
 use code.llvm
 use driver.link_program
 use driver.system.System

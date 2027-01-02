@@ -5,7 +5,7 @@
 // under another name and then renamed, and ends with a hash of what is in it: a build that is killed or runs at the same time does no harm.
 // Whatever goes wrong with the folder, the object is made again.
 
-use base.sha256
+use std.sha256
 use code.llvm
 use code.llvm.Job
 use code.llvm.Machine

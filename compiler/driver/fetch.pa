@@ -6,7 +6,7 @@
 // In the cache, `pado/packages/github.com/owner/name` has a folder for each commit, a file `COMMIT.hash` with the hash that it had when it was
 // fetched, and `git`, a repository without files of its own. All of it can be deleted at any time.
 
-use base.sha256
+use std.sha256
 use driver.lock
 use driver.lock.Line
 use driver.manifest.Manifest

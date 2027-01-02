@@ -8,7 +8,7 @@
 //   - metadata table detecting double free and invalid free with full call path
 //   - `PAGE_NOACCESS` quarantine on `free` (immediate fault on use-after-free read/write)
 
-use base.sha256
+use std.sha256
 use code.target.SystemKind
 use driver.c_build
 use driver.system.System

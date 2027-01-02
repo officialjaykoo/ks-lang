@@ -63,7 +63,7 @@ fn entries(folder: Str, wanted: u32) -> List[FileInfo] {
 }
 
 pub type Linux {
-    pub tag: u8,
+    pub io: BlockingIo,
 }
 
 impl System for Linux {
@@ -140,7 +140,7 @@ impl System for Linux {
         let home = system_posix.variable("HOME")?
         if home.is_empty() { return None }
         let made = system_posix.inside(home.as_str(), ".cache")
-        system_posix.make_folder(made.as_str())
+        system_posix.make_folder(self.io, made.as_str())
         Some(made)
     }
 
@@ -154,15 +154,15 @@ impl System for Linux {
         made
     }
 
-    fn make_folder(self, path: Str) { system_posix.make_folder(path) }
+    fn make_folder(self, path: Str) { system_posix.make_folder(self.io, path) }
 
-    fn remove_folder(self, path: Str) { system_posix.remove_folder(path) }
+    fn remove_folder(self, path: Str) { system_posix.remove_folder(self.io, path) }
 
     fn touch(self, path: Str) { system_posix.touch(path) }
 
-    fn remove(self, path: Str) { system_posix.remove(path) }
+    fn remove(self, path: Str) { system_posix.remove(self.io, path) }
 
-    fn rename(self, from: Str, to: Str) -> bool { system_posix.move_file(from, to) }
+    fn rename(self, from: Str, to: Str) -> bool { system_posix.move_file(self.io, from, to) }
 
     fn set_binary_stdio(self) {}
 

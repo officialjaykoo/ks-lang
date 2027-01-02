@@ -4,7 +4,7 @@
 // every Pado `extern "C" fn` against matching C definitions in the package.
 
 use base.names
-use base.sha256
+use std.sha256
 use check.decl.decls.STD
 use check.ty.check_types
 use check.ty.check_types.Kind

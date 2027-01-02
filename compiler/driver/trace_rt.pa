@@ -1,7 +1,7 @@
 // Runtime call-path / crash-backtrace helper compiled and linked ONLY when `-g` or `-g1` is passed.
 // Without `-g`, none of this is compiled, linked, or called (zero runtime overhead).
 
-use base.sha256
+use std.sha256
 use code.target.SystemKind
 use driver.c_build
 use driver.system.System
