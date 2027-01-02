@@ -37,11 +37,27 @@ comptime let FEWEST_MORE: usize = 24
 // How many a thread takes at once.
 comptime let STEP: usize = 4
 
+@derive(Copy)
+type Made {
+    task: u32,
+    number: u32,
+    sym_start: u32,
+    sym_end: u32,
+}
+
+@derive(Copy)
+type RowMade {
+    worker: u32,
+    number: u32,
+    sym_start: u32,
+    sym_end: u32,
+}
+
 pub type Crew {
     workers: List[Option[Worker]],
-    // By row and by `FnItem`: the number of the worker, and that of the body it made.
-    rows: Map[u32, (u32, u32)],
-    items: Map[u32, (u32, u32)],
+    // By row and by `FnItem`: the worker, body number, and symbol-index range it made.
+    rows: Map[u32, RowMade],
+    items: Map[u32, RowMade],
 }
 
 type Worker {
@@ -50,8 +66,8 @@ type Worker {
     common: u32,
     out: List[u32],
     into: List[u32],
-    // Of the last round: the place in the list, and the number of the body.
-    made: List[(u32, u32)],
+    // Of the last round: the place in the list, the number of the body, and its symbol-index slice.
+    made: List[Made],
 }
 
 impl Crew {
@@ -59,7 +75,7 @@ impl Crew {
         Crew(workers: List.new(), rows: Map.new(), items: Map.new())
     }
 
-    fn made_by(self, worker: usize) -> List[(u32, u32)] {
+    fn made_by(self, worker: usize) -> List[Made] {
         match self.workers[checked worker] {
             Some(w) => w.made.clone(),
             None => List.new(),
@@ -78,7 +94,9 @@ impl Heads {
         if rows.len() < FEWEST { return }
         self.round(s, rows, true)
         for i in 0..self.crew.workers.len() {
-            for made in self.crew.made_by(i).into_iter() { let _ = self.crew.rows.insert(rows[checked made.0.to_usize()], (i.wrapping_to_u32(), made.1)) }
+            for made in self.crew.made_by(i).into_iter() {
+                let _ = self.crew.rows.insert(rows[checked made.task.to_usize()], RowMade(worker: i.wrapping_to_u32(), number: made.number, sym_start: made.sym_start, sym_end: made.sym_end))
+            }
         }
     }
 
@@ -93,7 +111,9 @@ impl Heads {
         if items.len() < FEWEST_MORE { return }
         self.round(s, items, false)
         for i in 0..self.crew.workers.len() {
-            for made in self.crew.made_by(i).into_iter() { let _ = self.crew.items.insert(items[checked made.0.to_usize()], (i.wrapping_to_u32(), made.1)) }
+            for made in self.crew.made_by(i).into_iter() {
+                let _ = self.crew.items.insert(items[checked made.task.to_usize()], RowMade(worker: i.wrapping_to_u32(), number: made.number, sym_start: made.sym_start, sym_end: made.sym_end))
+            }
         }
     }
 
@@ -108,29 +128,32 @@ impl Heads {
 
     // The body of a function or instance that a worker made.
     pub fn take_row(inout self, id: RowId) -> Option[Body] {
-        let (worker, number) = self.crew.rows.get(id.n)?
-        self.take_made(worker, number)
+        let m = self.crew.rows.get(id.n)?
+        self.take_made(m)
     }
 
     pub fn take_item(inout self, item: u32) -> Option[Body] {
-        let (worker, number) = self.crew.items.get(item)?
-        self.take_made(worker, number)
+        let m = self.crew.items.get(item)?
+        self.take_made(m)
     }
 
-    fn take_made(inout self, worker: u32, number: u32) -> Option[Body] {
+    fn take_made(inout self, m: RowMade) -> Option[Body] {
         var w = Option[Worker].None
-        swap(&w, &self.crew.workers[checked worker.to_usize()])
+        swap(&w, &self.crew.workers[checked m.worker.to_usize()])
         var of = w?
         var body = Body.new(NO_ROW)
-        swap(&body, &of.heads.code.bodies[checked number.to_usize()])
+        swap(&body, &of.heads.code.bodies[checked m.number.to_usize()])
         bring_body(of.heads, &self, &of.out, of.common, &body)
+        if self.code.record_syms && m.sym_end > m.sym_start {
+            self.code.syms.entries.extend_from_slice(of.heads.code.syms.entries[checked m.sym_start.to_usize()..m.sym_end.to_usize()])
+        }
         var laters = List[(u32, u32)].new()
         swap(&laters, &of.heads.early.new_laters)
         for (id, value) in laters.into_iter() {
             let its = bring(of.heads, &self, &of.out, of.common, id)
             self.note_later(its, bring(of.heads, &self, &of.out, of.common, value))
         }
-        self.crew.workers[checked worker.to_usize()] = Some(of)
+        self.crew.workers[checked m.worker.to_usize()] = Some(of)
         Some(body)
     }
 }
@@ -154,6 +177,7 @@ fn work(inout place: Option[Worker], shared: Heads, s: Sources, tasks: List[u32]
         for i in first..first + STEP {
             if i >= tasks.len() { break }
             var number = NONE
+            let sym_start = if w.heads.code.record_syms { w.heads.code.syms.entries.len().wrapping_to_u32() } else { 0u32 }
             if is_rows {
                 let id = RowId(n: tasks[i])
                 if w.heads.code.states[checked id] == BodyState.Unchecked { check_bodies.check_one(&c, &w.heads, s, id) }
@@ -162,7 +186,10 @@ fn work(inout place: Option[Worker], shared: Heads, s: Sources, tasks: List[u32]
                 let item = bring(shared, &w.heads, &w.into, w.common, tasks[i])
                 number = instances.body_of(&c, &w.heads, s, item)
             }
-            if number != NONE && w.heads.code.bodies[checked number.to_usize()].is_settled { w.made.push((i.wrapping_to_u32(), number)) }
+            let sym_end = if w.heads.code.record_syms { w.heads.code.syms.entries.len().wrapping_to_u32() } else { 0u32 }
+            if number != NONE && w.heads.code.bodies[checked number.to_usize()].is_settled {
+                w.made.push(Made(task: i.wrapping_to_u32(), number: number, sym_start: sym_start, sym_end: sym_end))
+            }
         }
         first = next.fetch_add(STEP, Ordering.Relaxed)
     }

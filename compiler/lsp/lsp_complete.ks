@@ -707,11 +707,13 @@ fn compute_line_repair(orig_text: Str, cut_pos: usize, rest_start: usize) -> Str
 
     var open_stack = List[u8].new()
     var first_kw = TokenKind.Eof
+    var has_lbrace = false
     for i in 0..before_toks.list.len() {
         let tk = before_toks.list[checked i].kind
         if first_kw == TokenKind.Eof && tk != TokenKind.Nl && tk != TokenKind.Eof {
             first_kw = tk
         }
+        if tk == TokenKind.LBrace { has_lbrace = true }
         if tk == TokenKind.LParen {
             open_stack.push(41u8) // ')'
         } else if tk == TokenKind.LBracket {
@@ -722,7 +724,6 @@ fn compute_line_repair(orig_text: Str, cut_pos: usize, rest_start: usize) -> Str
     }
 
     // Subtract closing delimiters already present on the rest of the line, and detect `{`.
-    var has_lbrace = false
     for i in 0..after_toks.list.len() {
         let tk = after_toks.list[checked i].kind
         if tk == TokenKind.LBrace { has_lbrace = true }
@@ -799,10 +800,14 @@ pub fn completion[S: System + Sync](os: S, io: BlockingIo, path: Str, uri: Str, 
 
     // 2. Detect if cursor is inside a struct constructor `P(` or `P(x: 1, ` at argument-start position.
     var ctor_type_name = String.new()
+    var ctor_has_named = false
     match find_enclosing_call_tokens(orig_text, cursor) {
         Some(ec) => {
             if ec.at_arg_start {
                 ctor_type_name = orig_text[checked ec.name_start..ec.name_end].to_string()
+                if ec.lparen_byte < prefix_start && orig_text[checked ec.lparen_byte..prefix_start].contains(":") {
+                    ctor_has_named = true
+                }
             }
         }
         None => {}
@@ -810,11 +815,45 @@ pub fn completion[S: System + Sync](os: S, io: BlockingIo, path: Str, uri: Str, 
 
     // 3. Patch with `PROBE_IDENT` + delimiter/block repair for unfinished expressions.
     let repair = compute_line_repair(orig_text, prefix_start, cursor)
-    var patched = String.with_capacity(orig_text.byte_len() + PROBE_IDENT.byte_len() + repair.byte_len() + 2)
+    var patched = String.with_capacity(orig_text.byte_len() + PROBE_IDENT.byte_len() + repair.byte_len() + 24)
     patched.push_str(orig_text[checked ..prefix_start])
     patched.push_str(PROBE_IDENT)
+    if ctor_has_named {
+        patched.push_str(": 0")
+    }
     patched.push_str(repair.as_str())
-    patched.push_str(orig_text[checked cursor..])
+    // Handle empty `match p. {\n}` by inserting a dummy arm `_ => {}` right after `{`.
+    let tail_str = orig_text[checked cursor..]
+    let trimmed_tail = tail_str.trim_start()
+    if trimmed_tail.starts_with("{") {
+        let after_lbrace = trimmed_tail[checked 1..].trim_start()
+        if after_lbrace.starts_with("}") {
+            let brace_rel = tail_str.byte_len() - trimmed_tail.byte_len() + 1
+            patched.push_str(tail_str[checked ..brace_rel])
+            patched.push_str(" _ => {} ")
+            patched.push_str(tail_str[checked brace_rel..])
+        } else {
+            patched.push_str(tail_str)
+        }
+    } else {
+        patched.push_str(tail_str)
+    }
+    // Close any unclosed `{` at EOF (e.g. cursor at end of file inside an unclosed `fn main() {`).
+    var tmp_names_bal = Names.new()
+    let bal_toks = lexer.lex(patched.as_str(), &tmp_names_bal)
+    var brace_bal = 0i32
+    for bi in 0..bal_toks.list.len() {
+        let btk = bal_toks.list[checked bi].kind
+        if btk == TokenKind.LBrace {
+            brace_bal += 1
+        } else if btk == TokenKind.RBrace && brace_bal > 0 {
+            brace_bal -= 1
+        }
+    }
+    while brace_bal > 0 {
+        patched.push_str("\n}")
+        brace_bal -= 1
+    }
 
     var probe_open = open_files.clone()
     let key = lsp_uri.canonical_key(path)

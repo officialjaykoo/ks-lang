@@ -1740,3 +1740,185 @@ fn lsp_a6_compiler_file_opened_alone_finds_root() {
     );
     c.shutdown_and_exit();
 }
+
+fn start_lsp_with_threads(threads: Option<&str>) -> LspClient {
+    let mut cmd = Command::new(ksc_bin());
+    cmd.args(["lsp"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if let Some(t) = threads {
+        cmd.env("KS_THREADS", t);
+    } else {
+        cmd.env_remove("KS_THREADS");
+    }
+    let mut child = cmd.spawn().expect("spawn ksc lsp");
+    let stdin = child.stdin.take().unwrap();
+    let stdout = BufReader::new(child.stdout.take().unwrap());
+    LspClient {
+        child,
+        stdin,
+        stdout,
+        next_id: 1,
+        diags: Vec::new(),
+    }
+}
+
+#[test]
+fn lsp_p1_parallel_260_fns_matches_single_thread() {
+    // Point 1: >256 functions triggers parallel_check.ks; references and rename of a local,
+    // field, method, and function must give the exact same result with KS_THREADS=1 vs default.
+    let dir = test_dir("p1_parallel");
+    let file = dir.join("main.ks");
+    let mut src = String::from(
+        "type Counter {\n    pub val: i64,\n}\n\nimpl Counter {\n    pub fn bump(self, d: i64) -> i64 {\n        self.val + d\n    }\n}\n\nfn target_fn(v: i64) -> i64 {\n    let local_x = v + 1\n    local_x * 2\n}\n\n",
+    );
+    for i in 0..270 {
+        src.push_str(&format!(
+            "fn worker_{i}(c: Counter) -> i64 {{\n    let local_a = c.val + c.bump(1)\n    target_fn(local_a)\n}}\n\n"
+        ));
+    }
+    src.push_str("fn main() {\n    let c = Counter(val: 1)\n    let _ = worker_0(c)\n    let _ = worker_269(c)\n}\n");
+    std::fs::write(&file, &src).unwrap();
+    let uri = path_to_file_uri(&file);
+
+    let queries: Vec<(&str, usize, i64, &str)> = vec![
+        ("let local_x = v + 1", 0, 4, "local_y"),
+        ("c.val + c.bump(1)", 269, 2, "amount"),
+        ("c.bump(1)", 269, 2, "step"),
+        ("target_fn(local_a)", 269, 0, "calc_fn"),
+    ];
+
+    let run_once = |threads: Option<&str>| -> Vec<(Vec<(i64, i64)>, usize)> {
+        let mut c = start_lsp_with_threads(threads);
+        c.initialize(false);
+        c.did_open(&uri, &src);
+        let _ = c.wait_diag_for(&uri);
+        let mut results = Vec::new();
+        for (needle, nth, off, new_name) in &queries {
+            let (line, col) = find_pos(&src, needle, *nth);
+            let refs = c.request(
+                "textDocument/references",
+                &format!(
+                    "{{\"textDocument\":{{\"uri\":{}}},\"position\":{{\"line\":{line},\"character\":{}}},\"context\":{{\"includeDeclaration\":true}}}}",
+                    json_escape(&uri),
+                    col + off
+                ),
+            );
+            let mut rpos: Vec<(i64, i64)> = refs
+                .get("result")
+                .and_then(|v| v.as_arr())
+                .unwrap_or(&[])
+                .iter()
+                .map(|loc| {
+                    let st = loc.get("range").unwrap().get("start").unwrap();
+                    (
+                        st.get("line").unwrap().as_num().unwrap(),
+                        st.get("character").unwrap().as_num().unwrap(),
+                    )
+                })
+                .collect();
+            rpos.sort();
+
+            let ren = c.request(
+                "textDocument/rename",
+                &format!(
+                    "{{\"textDocument\":{{\"uri\":{}}},\"position\":{{\"line\":{line},\"character\":{}}},\"newName\":{}}}",
+                    json_escape(&uri),
+                    col + off,
+                    json_escape(new_name)
+                ),
+            );
+            assert!(
+                ren.get("error").is_none(),
+                "rename `{needle}` failed (threads={threads:?}): {ren:?}"
+            );
+            let edit_count: usize = ren
+                .get("result")
+                .and_then(|r| r.get("changes"))
+                .and_then(|ch| ch.as_obj())
+                .map(|entries| {
+                    entries
+                        .iter()
+                        .map(|(_, eds)| eds.as_arr().map(|a| a.len()).unwrap_or(0))
+                        .sum()
+                })
+                .unwrap_or(0);
+            results.push((rpos, edit_count));
+        }
+        c.shutdown_and_exit();
+        results
+    };
+
+    let single = run_once(Some("1"));
+    let multi = run_once(None);
+    assert_eq!(
+        multi, single,
+        "parallel LSP refs/rename must match KS_THREADS=1 exactly"
+    );
+    // Sanity: local has 2 occurrences, field/method/fn each have >270 occurrences!
+    assert_eq!(multi[0].0.len(), 2, "local_x should have 2 occurrences");
+    assert!(multi[1].0.len() >= 272, "field val should have >=272 occurrences");
+    assert!(multi[2].0.len() >= 271, "method bump should have >=271 occurrences");
+    assert!(multi[3].0.len() >= 271, "fn target_fn should have >=271 occurrences");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn lsp_p2_completion_table_a_through_i() {
+    let dir = test_dir("p2_comp_table");
+    let file = dir.join("main.ks");
+    std::fs::write(&file, "fn main() {}\n").unwrap();
+    let uri = path_to_file_uri(&file);
+
+    let cases: &[(&str, &str, &str, i64, &str)] = &[
+        ("a1_for_oneline", "type P { pub x: i64 }\nfn main() {\n    let xs = [P(x: 1)]\n    for x in xs[..] { x. }\n}\n", "x. }", 2, "x"),
+        ("a2_if_oneline", "type P { pub x: i64 }\nfn main() {\n    let p = P(x: 1)\n    if true { p. }\n}\n", "p. }", 2, "x"),
+        ("b_fstring", "type P { pub x: i64 }\nfn main() {\n    let p = P(x: 1)\n    let _ = f\"{p.}\".to_string()\n}\n", "{p.}", 3, "x"),
+        ("c_match_lbrace", "type P { pub x: i64 }\nfn main() {\n    let p = P(x: 1)\n    match p. {\n}\n", "match p. {", 8, "x"),
+        ("d_unknown_fn_arg", "type P { pub x: i64 }\nfn main() {\n    let p = P(x: 1)\n    let q = foo(p.)\n}\n", "foo(p.)", 6, "x"),
+        ("e1_type_enum", "enum Color { Red, Blue }\nfn main() {\n    let t: \n}\n", "let t: ", 7, "Color"),
+        ("e2_type_enum_prefix", "enum Color { Red, Blue }\nfn main() {\n    let t: Co\n}\n", "let t: Co", 9, "Color"),
+        ("f_num_1_to", "fn main() {\n    let _ = 1.to\n}\n", "1.to", 4, "to_f64"),
+        ("g1_ctor_open", "type P { pub a: i64, pub b: i64 }\nfn main() {\n    let _ = P(\n}\n", "P(", 2, "a"),
+        ("g2_ctor_second", "type P { pub a: i64, pub b: i64 }\nfn main() {\n    let _ = P(a: 1, \n}\n", "P(a: 1, ", 8, "b"),
+        ("h_eof_unclosed", "type P { pub x: i64 }\nfn main() {\n    let p = P(x: 1)\n    p.", "    p.", 6, "x"),
+        ("i_half_use", "use \ntype P { pub x: i64 }\nfn main() {\n    let p = P(x: 1)\n    let _ = p.\n}\n", "let _ = p.", 10, "x"),
+    ];
+
+    let mut c = LspClient::start();
+    c.initialize(false);
+    c.did_open(&uri, "fn main() {}\n");
+    let _ = c.wait_diag_for(&uri);
+
+    let mut ver = 1i64;
+    for (name, src, marker, extra_col, want) in cases {
+        ver += 1;
+        c.did_change_full(&uri, ver, src);
+        let _ = c.wait_diag_for(&uri);
+        let (line, col) = find_pos(src, marker, 0);
+        let res = c.request(
+            "textDocument/completion",
+            &format!(
+                "{{\"textDocument\":{{\"uri\":{}}},\"position\":{{\"line\":{line},\"character\":{}}}}}",
+                json_escape(&uri),
+                col + extra_col
+            ),
+        );
+        let labels: Vec<&str> = res
+            .get("result")
+            .and_then(|v| v.as_arr())
+            .unwrap_or(&[])
+            .iter()
+            .filter_map(|it| it.get("label").and_then(|v| v.as_str()))
+            .collect();
+        assert!(
+            labels.contains(want),
+            "case `{name}`: expected `{want}` in completions, got: {labels:?}"
+        );
+    }
+
+    c.shutdown_and_exit();
+    let _ = std::fs::remove_dir_all(&dir);
+}

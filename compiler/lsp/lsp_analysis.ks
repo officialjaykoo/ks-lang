@@ -332,7 +332,7 @@ fn sanitize_failed_uses(program: loader.Program, inout changed: Map[String, Stri
         var le = pos
         while le < b.len() && b[checked le] != 10u8 && b[checked le] != 13u8 { le += 1 }
         let line = src.as_str()[checked ls..le].trim()
-        if line.starts_with("use ") {
+        if line == "use" || line.starts_with("use ") {
             var next = String.with_capacity(src.byte_len())
             next.push_str(src.as_str()[checked ..ls])
             for _ in ls..le { next.push(' ') }
@@ -342,6 +342,33 @@ fn sanitize_failed_uses(program: loader.Program, inout changed: Map[String, Stri
         }
     }
     patched_any
+}
+
+// Blank out syntactically incomplete `use` lines (`use` or `use foo.`) before parsing so
+// a half-typed `use` higher in the file never breaks completion below it.
+fn blank_incomplete_use_lines(src: Str) -> String {
+    let b = src.as_bytes()
+    var out = String.with_capacity(src.byte_len())
+    var i = 0usize
+    while i < b.len() {
+        let ls = i
+        while i < b.len() && b[checked i] != 10u8 { i += 1 }
+        var le = i
+        if le > ls && b[checked le - 1] == 13u8 { le -= 1 }
+        let trimmed = src[checked ls..le].trim()
+        let is_bad = trimmed == "use" || (trimmed.starts_with("use ") && (trimmed.ends_with(".") || trimmed.ends_with(",")))
+        if is_bad {
+            for _ in ls..le { out.push(' ') }
+            if le < i { out.push('\r') }
+        } else {
+            out.push_str(src[checked ls..i])
+        }
+        if i < b.len() {
+            out.push('\n')
+            i += 1
+        }
+    }
+    out
 }
 
 // Run a fast probed check (no MIR/proofs) with `probe_ident` interned for completion or signature help.
@@ -359,6 +386,14 @@ pub fn analyze_probe[S: System + Sync](os: S, io: BlockingIo, target_path: Str, 
                 return Snapshot(s: Sources(std: std, program: empty_prog), all: all, checked: None, errors: List.new(), hints: List.new(), root_file: root_file, std_cache_dir: std_cache_dir.to_string(), workspace_files: List.new())
             }
         }
+    }
+    let norm_target = target_path.replaced("\\", "/")
+    match changed.get(norm_target) {
+        Some(t) => {
+            let cleaned = blank_incomplete_use_lines(t.as_str())
+            let _ = changed.insert(move norm_target, move cleaned)
+        }
+        None => {}
     }
     var before = loader.Program(modules: List.new(), packages: List.new(), errors: List.new())
     var program = loader.load_with(io, root_file.as_str(), pkgs, others, changed, &before, &all).0
