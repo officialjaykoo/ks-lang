@@ -14,12 +14,14 @@ pub type Abilities {
     pub has_avx512: bool,
     // `Cpu.look_up`.
     pub has_look_up: bool,
+    // x86 SHA-NI instructions.
+    pub has_sha: bool,
 }
 
 // Of an x86 CPU of `CPUS`, or of the features that LLVM names.
 fn x86_abilities(cpu: Str, features: Str) -> Abilities {
-    if cpu != "x86-64" && !cpu.starts_with("x86-64-v") { return Abilities(has_avx2: has(features, "avx2"), has_avx512: has(features, "avx512f"), has_look_up: has(features, "ssse3")) }
-    Abilities(has_avx2: cpu == "x86-64-v3" || cpu == "x86-64-v4", has_avx512: cpu == "x86-64-v4", has_look_up: cpu != "x86-64")
+    if cpu != "x86-64" && !cpu.starts_with("x86-64-v") { return Abilities(has_avx2: has(features, "avx2"), has_avx512: has(features, "avx512f"), has_look_up: has(features, "ssse3"), has_sha: has(features, "sha") && has(features, "sse4.1")) }
+    Abilities(has_avx2: cpu == "x86-64-v3" || cpu == "x86-64-v4", has_avx512: cpu == "x86-64-v4", has_look_up: cpu != "x86-64", has_sha: false)
 }
 
 // What `@multiversion` can name on x86, from the least to the most, as LLVM knows it.
@@ -31,8 +33,8 @@ pub type Version {
 }
 
 pub comptime let VERSIONS: Array[Version, 2] = [
-    Version(name: "avx2", features: "+sse4.2,+popcnt,+avx,+avx2,+fma,+bmi,+bmi2,+f16c,+lzcnt,+movbe,+xsave", can: Abilities(has_avx2: true, has_avx512: false, has_look_up: true)),
-    Version(name: "avx512", features: "+sse4.2,+popcnt,+avx,+avx2,+fma,+bmi,+bmi2,+f16c,+lzcnt,+movbe,+xsave,+avx512f,+avx512bw,+avx512cd,+avx512dq,+avx512vl", can: Abilities(has_avx2: true, has_avx512: true, has_look_up: true)),
+    Version(name: "avx2", features: "+sse4.2,+popcnt,+avx,+avx2,+fma,+bmi,+bmi2,+f16c,+lzcnt,+movbe,+xsave", can: Abilities(has_avx2: true, has_avx512: false, has_look_up: true, has_sha: false)),
+    Version(name: "avx512", features: "+sse4.2,+popcnt,+avx,+avx2,+fma,+bmi,+bmi2,+f16c,+lzcnt,+movbe,+xsave,+avx512f,+avx512bw,+avx512cd,+avx512dq,+avx512vl", can: Abilities(has_avx2: true, has_avx512: true, has_look_up: true, has_sha: false)),
 ]
 
 // Asks the CPU, and the system whether it keeps the large registers, once: how many of `VERSIONS` it can run.
@@ -134,7 +136,7 @@ comptime let ARM: Cpu = Cpu(
 
 impl Cpu {
     pub fn abilities(self, cpu: Str, features: Str) -> Abilities {
-        if self.is_arm { Abilities(has_avx2: false, has_avx512: false, has_look_up: true) } else { x86_abilities(cpu, features) }
+        if self.is_arm { Abilities(has_avx2: false, has_avx512: false, has_look_up: true, has_sha: false) } else { x86_abilities(cpu, features) }
     }
 }
 
@@ -145,6 +147,10 @@ pub comptime let MUL_HIGH_U16_256: Str = "@llvm.x86.avx2.pmulhu.w"
 pub comptime let MUL_HIGH_I16_256: Str = "@llvm.x86.avx2.pmulh.w"
 pub comptime let MADD_WD_256: Str = "@llvm.x86.avx2.pmadd.wd"
 pub comptime let MADD_UBSW_256: Str = "@llvm.x86.avx2.pmadd.ub.sw"
+// With x86 SHA-NI.
+pub comptime let SHA256_RNDS2: Str = "@llvm.x86.sha256rnds2"
+pub comptime let SHA256_MSG1: Str = "@llvm.x86.sha256msg1"
+pub comptime let SHA256_MSG2: Str = "@llvm.x86.sha256msg2"
 
 // Whether LLVM has a function only for one kind of CPU.
 pub fn is_own(function: Str) -> bool {

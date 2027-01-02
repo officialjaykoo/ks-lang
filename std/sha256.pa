@@ -1,5 +1,5 @@
 // SHA-256 (FIPS 180-4): one-shot and incremental hashing.
-// API modeled on Go's `crypto/sha256` and Rust's `sha2`.
+// API modeled on Go's `crypto/sha256` and Rust's `sha2`; x86 SHA-NI backend ported from RustCrypto `sha2`.
 
 pub comptime let BLOCK_SIZE: usize = 64
 pub comptime let DIGEST_SIZE: usize = 32
@@ -19,41 +19,145 @@ fn rotr32(v: u32, by: u32) -> u32 {
     v >> by | v << (32u32.wrapping_sub(by))
 }
 
-// Compresses a single 64-byte block into `state`.
-fn compress(inout state: Array[u32, 8], block: Slice[u8]) {
-    var w: Array[u32, 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-    for i in 0..16 {
-        let at = i * 4
-        w[i] = block[checked at].to_u32() << 24 | block[checked at + 1].to_u32() << 16 | block[checked at + 2].to_u32() << 8 | block[checked at + 3].to_u32()
+fn rounds4_sha(r: usize, inout abef: Simd[u32, 4], inout cdgh: Simd[u32, 4], rest: Simd[u32, 4]) {
+    let rk = Simd[u32, 4].from(ROUNDS[checked 4 * r], ROUNDS[checked 4 * r + 1], ROUNDS[checked 4 * r + 2], ROUNDS[checked 4 * r + 3])
+    let t1 = rest + rk
+    cdgh = __x86_sha256rnds2(cdgh, abef, t1)
+    let t2 = t1.shuffle(2, 3, 0, 0)
+    abef = __x86_sha256rnds2(abef, cdgh, t2)
+}
+
+fn alignr4_u32(high: Simd[u32, 4], low: Simd[u32, 4]) -> Simd[u32, 4] {
+    low.shuffle(1, 2, 3, 0).set(3, high.get(0))
+}
+
+fn schedule_rounds16_sha(r: usize, inout abef: Simd[u32, 4], inout cdgh: Simd[u32, 4], inout w0: Simd[u32, 4], inout w1: Simd[u32, 4], inout w2: Simd[u32, 4], inout w3: Simd[u32, 4]) {
+    let t1_0 = __x86_sha256msg1(w0, w1)
+    let t2_0 = alignr4_u32(w3, w2)
+    w0 = __x86_sha256msg2(t1_0 + t2_0, w3)
+    rounds4_sha(r, &abef, &cdgh, w0)
+
+    let t1_1 = __x86_sha256msg1(w1, w2)
+    let t2_1 = alignr4_u32(w0, w3)
+    w1 = __x86_sha256msg2(t1_1 + t2_1, w0)
+    rounds4_sha(r + 1, &abef, &cdgh, w1)
+
+    let t1_2 = __x86_sha256msg1(w2, w3)
+    let t2_2 = alignr4_u32(w1, w0)
+    w2 = __x86_sha256msg2(t1_2 + t2_2, w1)
+    rounds4_sha(r + 2, &abef, &cdgh, w2)
+
+    let t1_3 = __x86_sha256msg1(w3, w0)
+    let t2_3 = alignr4_u32(w2, w1)
+    w3 = __x86_sha256msg2(t1_3 + t2_3, w2)
+    rounds4_sha(r + 3, &abef, &cdgh, w3)
+}
+
+fn load_word4_be(data: Slice[u8], at: usize) -> Simd[u32, 4] {
+    // SAFETY: callers verify `at + 16 <= data.len()` once for the whole multi-block run.
+    let raw = unsafe { Simd[u8, 16].load_unchecked(data, at) }
+    raw.shuffle(3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12).bitcast[u32]()
+}
+
+// Compresses `blocks` contiguous 64-byte blocks starting at `data[start..]` using x86 SHA-NI.
+fn compress_sha_blocks(inout state: Array[u32, 8], data: Slice[u8], start: usize, blocks: usize) {
+    assert(blocks <= (data.len() - start) / 64)
+    var abef = Simd[u32, 4].from(state[5], state[4], state[1], state[0])
+    var cdgh = Simd[u32, 4].from(state[7], state[6], state[3], state[2])
+    var off = start
+    for _ in 0..blocks {
+        let abef_save = abef
+        let cdgh_save = cdgh
+
+        var w0 = load_word4_be(data, off)
+        var w1 = load_word4_be(data, off + 16)
+        var w2 = load_word4_be(data, off + 32)
+        var w3 = load_word4_be(data, off + 48)
+
+        rounds4_sha(0, &abef, &cdgh, w0)
+        rounds4_sha(1, &abef, &cdgh, w1)
+        rounds4_sha(2, &abef, &cdgh, w2)
+        rounds4_sha(3, &abef, &cdgh, w3)
+
+        schedule_rounds16_sha(4, &abef, &cdgh, &w0, &w1, &w2, &w3)
+        schedule_rounds16_sha(8, &abef, &cdgh, &w0, &w1, &w2, &w3)
+        schedule_rounds16_sha(12, &abef, &cdgh, &w0, &w1, &w2, &w3)
+
+        abef = abef + abef_save
+        cdgh = cdgh + cdgh_save
+        off += 64
     }
-    var (a, b, c, d) = (state[0], state[1], state[2], state[3])
-    var (e, f, g, h) = (state[4], state[5], state[6], state[7])
-    for i in 0..64 {
-        if i >= 16 {
-            let (x, y) = (w[(i + 1) % 16], w[(i + 14) % 16])
+    state[0] = abef.get(3)
+    state[1] = abef.get(2)
+    state[2] = cdgh.get(3)
+    state[3] = cdgh.get(2)
+    state[4] = abef.get(1)
+    state[5] = abef.get(0)
+    state[6] = cdgh.get(1)
+    state[7] = cdgh.get(0)
+}
+
+// Compresses `blocks` contiguous 64-byte blocks starting at `data[start..]` using portable scalar code.
+fn compress_scalar_blocks(inout state: Array[u32, 8], data: Slice[u8], start: usize, blocks: usize) {
+    assert(blocks <= (data.len() - start) / 64)
+    var off = start
+    for _ in 0..blocks {
+        var w: Array[u32, 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        var (a, b, c, d) = (state[0], state[1], state[2], state[3])
+        var (e, f, g, h) = (state[4], state[5], state[6], state[7])
+        for i in 0..16usize {
+            let at = off + i * 4
+            let wi = data[checked at].to_u32() << 24 | data[checked at + 1].to_u32() << 16 | data[checked at + 2].to_u32() << 8 | data[checked at + 3].to_u32()
+            w[i] = wi
+            let t1 = h.wrapping_add(rotr32(e, 6) ^ rotr32(e, 11) ^ rotr32(e, 25)).wrapping_add((e & f) ^ (!e & g)).wrapping_add(ROUNDS[i]).wrapping_add(wi)
+            let t2 = (rotr32(a, 2) ^ rotr32(a, 13) ^ rotr32(a, 22)).wrapping_add((a & b) ^ (a & c) ^ (b & c))
+            h = g
+            g = f
+            f = e
+            e = d.wrapping_add(t1)
+            d = c
+            c = b
+            b = a
+            a = t1.wrapping_add(t2)
+        }
+        for i in 16..64usize {
+            let slot = i & 15
+            let x = w[(i + 1) & 15]
+            let y = w[(i + 14) & 15]
             let s0 = rotr32(x, 7) ^ rotr32(x, 18) ^ (x >> 3)
             let s1 = rotr32(y, 17) ^ rotr32(y, 19) ^ (y >> 10)
-            w[i % 16] = w[i % 16].wrapping_add(s0).wrapping_add(w[(i + 9) % 16]).wrapping_add(s1)
+            let wi = w[slot].wrapping_add(s0).wrapping_add(w[(i + 9) & 15]).wrapping_add(s1)
+            w[slot] = wi
+            let t1 = h.wrapping_add(rotr32(e, 6) ^ rotr32(e, 11) ^ rotr32(e, 25)).wrapping_add((e & f) ^ (!e & g)).wrapping_add(ROUNDS[i]).wrapping_add(wi)
+            let t2 = (rotr32(a, 2) ^ rotr32(a, 13) ^ rotr32(a, 22)).wrapping_add((a & b) ^ (a & c) ^ (b & c))
+            h = g
+            g = f
+            f = e
+            e = d.wrapping_add(t1)
+            d = c
+            c = b
+            b = a
+            a = t1.wrapping_add(t2)
         }
-        let t1 = h.wrapping_add(rotr32(e, 6) ^ rotr32(e, 11) ^ rotr32(e, 25)).wrapping_add((e & f) ^ (!e & g)).wrapping_add(ROUNDS[i]).wrapping_add(w[i % 16])
-        let t2 = (rotr32(a, 2) ^ rotr32(a, 13) ^ rotr32(a, 22)).wrapping_add((a & b) ^ (a & c) ^ (b & c))
-        h = g
-        g = f
-        f = e
-        e = d.wrapping_add(t1)
-        d = c
-        c = b
-        b = a
-        a = t1.wrapping_add(t2)
+        state[0] = state[0].wrapping_add(a)
+        state[1] = state[1].wrapping_add(b)
+        state[2] = state[2].wrapping_add(c)
+        state[3] = state[3].wrapping_add(d)
+        state[4] = state[4].wrapping_add(e)
+        state[5] = state[5].wrapping_add(f)
+        state[6] = state[6].wrapping_add(g)
+        state[7] = state[7].wrapping_add(h)
+        off += 64
     }
-    state[0] = state[0].wrapping_add(a)
-    state[1] = state[1].wrapping_add(b)
-    state[2] = state[2].wrapping_add(c)
-    state[3] = state[3].wrapping_add(d)
-    state[4] = state[4].wrapping_add(e)
-    state[5] = state[5].wrapping_add(f)
-    state[6] = state[6].wrapping_add(g)
-    state[7] = state[7].wrapping_add(h)
+}
+
+fn compress_blocks(inout state: Array[u32, 8], data: Slice[u8], start: usize, blocks: usize) {
+    if blocks == 0 { return }
+    if __simd_has_sha() {
+        compress_sha_blocks(&state, data, start, blocks)
+    } else {
+        compress_scalar_blocks(&state, data, start, blocks)
+    }
 }
 
 @derive(Clone)
@@ -86,13 +190,15 @@ impl Sha256 {
             self.buf_len += take
             off += take
             if self.buf_len == 64 {
-                compress(&self.state, self.buf[..])
+                compress_blocks(&self.state, self.buf[..], 0, 1)
                 self.buf_len = 0
             }
         }
-        while off + 64 <= data.len() {
-            compress(&self.state, data[checked off..off + 64])
-            off += 64
+        let rem = data.len() - off
+        let full = rem / 64
+        if full > 0 {
+            compress_blocks(&self.state, data, off, full)
+            off += full * 64
         }
         while off < data.len() {
             self.buf[checked self.buf_len] = data[checked off]
@@ -112,7 +218,7 @@ impl Sha256 {
                 block[checked n] = 0
                 n += 1
             }
-            compress(&state, block[..])
+            compress_blocks(&state, block[..], 0, 1)
             n = 0
         }
         while n < 56 {
@@ -123,7 +229,7 @@ impl Sha256 {
         for i in 0..8usize {
             block[checked 56 + i] = (bits >> (56u64 - (i * 8).to_u64())).wrapping_to_u8()
         }
-        compress(&state, block[..])
+        compress_blocks(&state, block[..], 0, 1)
         var out: Array[u8, 32] = Array.filled(0)
         for i in 0..8usize {
             let w = state[checked i]

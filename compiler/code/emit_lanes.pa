@@ -151,7 +151,7 @@ impl Writer {
     }
 
     // Calls a function of LLVM whose parameters all have the same type.
-    fn call_lanes(inout self, name: Str, result: Word, word: Word, values: Slice[Value]) -> Value {
+    pub fn call_lanes(inout self, name: Str, result: Word, word: Word, values: Slice[Value]) -> Value {
         var (types_text, args) = (String.new(), String.new())
         for value in values {
             types_text.write_format(f"{word}, ")

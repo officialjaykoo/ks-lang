@@ -390,6 +390,24 @@ impl Writer {
             self.convert("zext", emit_llvm_text.I16, bits, I32)
         } else if name == "__simd_has_avx2" {
             emit_llvm_text.flag(self.can(w).has_avx2)
+        } else if name == "__simd_has_sha" {
+            emit_llvm_text.flag(self.can(w).has_sha)
+        } else if name == "__x86_sha256rnds2" || name == "__x86_sha256msg1" || name == "__x86_sha256msg2" {
+            if !self.can(w).has_sha {
+                self.check_plain(w, emit_llvm_text.flag(false), "this CPU has no SHA")
+                return emit_llvm_text.POISON
+            }
+            let word = self.text.vector_of(I32, 4)
+            let a = self.argument(w, first, 0)
+            let b = self.argument(w, first, 1)
+            if name == "__x86_sha256rnds2" {
+                let c = self.argument(w, first, 2)
+                self.call_lanes(target.SHA256_RNDS2, word, word, [a, b, c][..])
+            } else if name == "__x86_sha256msg1" {
+                self.call_lanes(target.SHA256_MSG1, word, word, [a, b][..])
+            } else {
+                self.call_lanes(target.SHA256_MSG2, word, word, [a, b][..])
+            }
         } else if name == "__count_alloc" {
             self.count(w, "__pado_alloc_calls")
         } else if name == "__count_dealloc" {

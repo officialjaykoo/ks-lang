@@ -26,10 +26,10 @@ use parse.tree.NONE
 // The name, and a letter for the result and for each parameter; `T` is the type argument:
 //
 //     n  `()`     b  `bool`    c  `u8`      w  `u32`     u  `u64`     i  `i32`          z  `usize`    s  `Str`
-//     t  `T`      m  `move T`  p  `Ptr[T]`  y  `Ptr[u8]`  v  `Slice[T]`  V  `SliceMut[T]`  a  `Array[u32, 8]`
+//     t  `T`      m  `move T`  p  `Ptr[T]`  y  `Ptr[u8]`  v  `Slice[T]`  V  `SliceMut[T]`  a  `Array[u32, 8]`  q  `Simd[u32, 4]`
 //     N  `()` of the one that never returns
 //     x  `(bool, T)`           d  a place with a `T`       l  what an iterator over `T` gives
-comptime let RAW: Array[(Str, Str), 106] = [
+comptime let RAW: Array[(Str, Str), 110] = [
     ("__mem_alloc", "zz"), ("__mem_realloc", "zzzz"), ("__mem_dealloc", "nzz"), ("__mem_read", "tzz"), ("__mem_write", "nzzm"),
     ("__mem_drop_in_place", "nzz"), ("__mem_forget", "nm"), ("__mem_copy_nonoverlapping", "nzzz"), ("__mem_copy", "nzzz"),
     ("__mem_zero", "nzz"), ("__mem_size_of", "z"), ("__mem_align_of", "z"), ("__mem_alloc_raw", "yzz"), ("__mem_dealloc_raw", "nyzz"),
@@ -46,6 +46,7 @@ comptime let RAW: Array[(Str, Str), 106] = [
     ("__wrapping_add_u64", "uuu"), ("__folded_mul_u64", "uuu"), ("__bit_and_u8", "ccc"), ("__bit_or_u8", "ccc"), ("__bit_shl_u8", "ccc"),
     ("__bit_shr_u8", "ccc"), ("__bit_and_bool", "bbb"), ("__bit_or_bool", "bbb"), ("__bool_to_u8", "cb"), ("__ctz_u32", "ww"),
     ("__ctz_u64", "uu"), ("__clz_u64", "uu"), ("__popcnt_u32", "ww"), ("__simd_match_u8x16", "wyc"), ("__simd_has_avx2", "b"),
+    ("__simd_has_sha", "b"), ("__x86_sha256rnds2", "qqqq"), ("__x86_sha256msg1", "qqq"), ("__x86_sha256msg2", "qqq"),
     ("__simd_load_u32x8", "az"), ("__simd_store_u32x8", "nza"), ("__simd_permute_u32x8", "aaa"), ("__abort", "Ns"), ("__hash_seed", "u"),
     ("__io_argc", "z"), ("__io_argv_at", "sz"), ("__io_stdin_buf", "z"), ("__io_stdout", "y"), ("__thread_join", "nz"),
     ("__thread_yield", "n"), ("__thread_blocks", "n"), ("__spin_hint", "n"),
@@ -69,14 +70,14 @@ pub enum Effect {
     Waits,
 }
 
-comptime let READING: Array[Str, 60] = [
+comptime let READING: Array[Str, 64] = [
     "__mem_read", "__mem_size_of", "__mem_align_of", "__mem_read_u64_unaligned", "__ptr_read", "__ptr_read_unaligned", "__ptr_offset", "__ptr_prefetch",
     "__place_at", "__lend", "__str_raw_ptr", "__str_from_raw", "__str_ptr", "__str_len", "__str_from_parts", "__slice_from_raw", "__slice_mut_from_raw",
     "__slice_raw_ptr", "__slice_mut_raw_ptr", "__slice_from_parts", "__slice_mut_from_parts", "__slice_ptr", "__slice_len", "__slice_mut_ptr", "__slice_mut_len",
     "__ty_is_copy", "__copies_bits", "__is_zero_bits", "__ty_is_interior", "__ty_sort_kind", "__sort_key_encode", "__sort_dispatch_enabled", "__bit_and_u64",
     "__bit_or_u64", "__bit_xor_u64", "__bit_shl_u64", "__bit_shr_u64", "__wrapping_mul_u64", "__wrapping_add_u64", "__folded_mul_u64", "__bit_and_u8",
     "__bit_or_u8", "__bit_shl_u8", "__bit_shr_u8", "__bit_and_bool", "__bit_or_bool", "__bool_to_u8", "__ctz_u32", "__ctz_u64", "__clz_u64", "__popcnt_u32",
-    "__simd_match_u8x16", "__simd_has_avx2", "__simd_load_u32x8", "__simd_permute_u32x8", "__abort", "__sync_addr_of", "__cancels", "__uses_cancel", "__mem_forget",
+    "__simd_match_u8x16", "__simd_has_avx2", "__simd_has_sha", "__x86_sha256rnds2", "__x86_sha256msg1", "__x86_sha256msg2", "__simd_load_u32x8", "__simd_permute_u32x8", "__abort", "__sync_addr_of", "__cancels", "__uses_cancel", "__mem_forget",
 ]
 
 // Of the one at this place in `RAW`.
@@ -295,6 +296,7 @@ fn raw_type(inout h: Heads, s: Sources, letter: char, of: u32) -> Result[u32, Fa
         's' => check_types.STR,
         'y' => h.pool.of_type(Kind.Ptr, check_types.U8),
         'a' => h.pool.sized(Kind.Array, check_types.U32, h.pool.int(check_types.USIZE, 8u128)),
+        'q' => h.pool.sized(Kind.Simd, check_types.U32, h.pool.int(check_types.USIZE, 4u128)),
         _ => NONE,
     }
     if fixed != NONE { return Ok(fixed) }
