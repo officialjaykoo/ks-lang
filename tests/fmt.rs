@@ -48,10 +48,13 @@ fn   add( a:i64 , b:i64 )->i64 {
 
   let neg = - a
   let sum = a+b
-  let rng = 0 .. 10
+  var total = 0
+  for i in 0 .. 10 {
+    total += i
+  }
   let empty = {}
   let one = {sum}  // trailing
-  one + neg + rng.start
+  one + neg + total
 }
 
 
@@ -60,7 +63,7 @@ fn main() {
   let xs = [ 1, 2, 3 ]
   let v = xs[ checked 0 ]
   let s = f\"x={p.x}, y={p.y}\"
-  assert(add(p.x, p.y) == 3 && v == 1 && !s.is_empty())
+  assert(add(p.x, p.y) == 48 && v == 1 && !s.is_empty())
 }
 ";
     let (ok, first, err) = fmt_stdin(before);
@@ -74,7 +77,7 @@ fn main() {
         "fn/unary formatting mismatch:\n{first}"
     );
     assert!(
-        first.contains("    let sum = a + b\n    let rng = 0..10\n    let empty = {}\n    let one = { sum } // trailing\n"),
+        first.contains("    let sum = a + b\n    var total = 0\n    for i in 0..10 {\n        total += i\n    }\n    let empty = {}\n    let one = { sum } // trailing\n"),
         "operators/braces/comment formatting mismatch:\n{first}"
     );
     assert!(

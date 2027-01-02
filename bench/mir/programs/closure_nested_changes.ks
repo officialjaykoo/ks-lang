@@ -37,8 +37,8 @@ fn each(f: fn(i64), n: i64) { for i in 0..n { f(i) } }
 fn go() {
     var list = List[i64].new()
     var last = w(0)
-    each(fn [&list, &last](i) {
-        let a = fn [&list, &last](v: i64) { list.push(v)
+    each(fn[&list, &last](i) {
+        let a = fn[&list, &last](v: i64) { list.push(v)
             if v > 10 { last = w(v) } }
         a(i)
         a(i + 10)

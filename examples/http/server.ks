@@ -90,7 +90,7 @@ pub fn serve_tasks[I: Io + Sync](io: I, listener: TcpListener, router: Router) {
     task_group g {
         loop {
             match io.tcp_accept(listener) {
-                Ok(stream) => g.start(fn [move stream]() {
+                Ok(stream) => g.start(fn[move stream]() {
                     var buf = List[u8].filled(buffer_len(), 0u8)
                     var body = List[u8].filled(buffer_len(), 0u8)
                     var headers = List[http.Header].with_capacity(max_headers())

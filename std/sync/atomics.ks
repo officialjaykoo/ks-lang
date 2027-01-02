@@ -209,14 +209,14 @@ impl AtomicBool {
     val: UnsafeCell[*T],
 }
 
-unsafe impl [T] Sendable for AtomicPtr[T] {}
-unsafe impl [T] Sync for AtomicPtr[T] {}
+unsafe impl[T] Sendable for AtomicPtr[T] {}
+unsafe impl[T] Sync for AtomicPtr[T] {}
 
-impl [T] Drop for AtomicPtr[T] {
+impl[T] Drop for AtomicPtr[T] {
     fn drop(inout self) {}
 }
 
-impl [T] AtomicPtr[T] {
+impl[T] AtomicPtr[T] {
     pub fn new(p: *T) -> AtomicPtr[T] {
         AtomicPtr[T](val: UnsafeCell[*T].new(p))
     }

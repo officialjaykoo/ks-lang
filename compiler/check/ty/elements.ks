@@ -38,7 +38,7 @@ impl Heads {
     fn bound_with(self, s: Sources, param: u32, name: u32) -> (RowId, bool) {
         var found = NO_ROW
         var is_one = true
-        let _ = self.any_bound(s, param, fn [&found, &is_one](row: RowId) -> bool {
+        let _ = self.any_bound(s, param, fn[&found, &is_one](row: RowId) -> bool {
             if self.method_of(row, name) != NO_ROW && row != found {
                 if found != NO_ROW { is_one = false }
                 found = row

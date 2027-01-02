@@ -14,12 +14,12 @@
     ptr: *usize,
 }
 
-unsafe impl [T: Sendable + Sync] Sendable for Arc[T] {}
-unsafe impl [T: Sendable + Sync] Sync for Arc[T] {}
-unsafe impl [T: Sendable + Sync] Sendable for ArcWeak[T] {}
-unsafe impl [T: Sendable + Sync] Sync for ArcWeak[T] {}
+unsafe impl[T: Sendable + Sync] Sendable for Arc[T] {}
+unsafe impl[T: Sendable + Sync] Sync for Arc[T] {}
+unsafe impl[T: Sendable + Sync] Sendable for ArcWeak[T] {}
+unsafe impl[T: Sendable + Sync] Sync for ArcWeak[T] {}
 
-impl [T] Arc[T] {
+impl[T] Arc[T] {
     pub fn new(move val: T) -> Arc[T] {
         let p = __mem_alloc_raw(__rc_alloc_size[T](), __rc_val_offset[T]()).cast[usize]()
         __ptr_write[usize](p, 0usize, 1usize)
@@ -97,13 +97,13 @@ impl [T] Arc[T] {
     }
 }
 
-impl [T] Arc[T] {
+impl[T] Arc[T] {
     pub fn get(self) -> __Lent[T] {
         __lend[T](__rc_val[T](self.ptr), 0usize)
     }
 }
 
-impl [T: Clone] Arc[T] {
+impl[T: Clone] Arc[T] {
     fn __make_unique(inout self) {
         if self.__is_unique() {
             return
@@ -120,7 +120,7 @@ impl [T: Clone] Arc[T] {
     }
 }
 
-impl [T] Clone for Arc[T] {
+impl[T] Clone for Arc[T] {
     fn clone(self) -> Arc[T] {
         let old = __atomic_fetch_add[usize](self.ptr.addr(), 1usize, 0i32)
         if old > 9223372036854775807usize {
@@ -130,7 +130,7 @@ impl [T] Clone for Arc[T] {
     }
 }
 
-impl [T] Drop for Arc[T] {
+impl[T] Drop for Arc[T] {
     fn drop(inout self) {
         if !self.ptr.is_null() {
             let p = self.ptr
@@ -147,7 +147,7 @@ impl [T] Drop for Arc[T] {
     }
 }
 
-impl [T] ArcWeak[T] {
+impl[T] ArcWeak[T] {
     pub fn new() -> ArcWeak[T] {
         ArcWeak[T](ptr: Ptr[usize].null())
     }
@@ -196,7 +196,7 @@ impl [T] ArcWeak[T] {
     }
 }
 
-impl [T] Clone for ArcWeak[T] {
+impl[T] Clone for ArcWeak[T] {
     fn clone(self) -> ArcWeak[T] {
         if !self.ptr.is_null() {
             let old = __atomic_fetch_add[usize](self.ptr.addr() + 8usize, 1usize, 0i32)
@@ -208,7 +208,7 @@ impl [T] Clone for ArcWeak[T] {
     }
 }
 
-impl [T] Drop for ArcWeak[T] {
+impl[T] Drop for ArcWeak[T] {
     fn drop(inout self) {
         if !self.ptr.is_null() {
             let p = self.ptr

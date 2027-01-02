@@ -33,7 +33,7 @@ fn line() { put(10) }
 
 fn holds(k: i64) -> Box[fn(i64) -> i64] {
     let x = w(k)
-    Box.new(fn [move x](n: i64) -> i64 => x.n * n)
+    Box.new(fn[move x](n: i64) -> i64 => x.n * n)
 }
 type Table { fs: List[Box[fn(i64) -> i64]], name: W }
 fn next(inout n: i64) -> i64 { n += 1

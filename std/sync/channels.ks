@@ -156,7 +156,7 @@ type ChannelRing[T] {
     receivers: UnsafeCell[usize],
 }
 
-impl [T] ChannelRing[T] {
+impl[T] ChannelRing[T] {
     fn new(cap: usize) -> ChannelRing[T] {
         // Positions count up to twice the mark, which is above `cap`.
         assert(cap < 4611686018427387904usize)
@@ -286,7 +286,7 @@ impl [T] ChannelRing[T] {
     }
 }
 
-impl [T] ChannelQueue for ChannelRing[T] {
+impl[T] ChannelQueue for ChannelRing[T] {
     /// `Done`: `at` is now the slot to read, and its stamp to publish is `next`.
     fn claim_recv(self, inout at: usize, inout next: usize) -> ChannelTry {
         let tail_p = self.tail.at.get().addr()
@@ -324,7 +324,7 @@ impl [T] ChannelQueue for ChannelRing[T] {
     }
 }
 
-impl [T] Drop for ChannelRing[T] {
+impl[T] Drop for ChannelRing[T] {
     // The last handle is gone: no other thread is here, and every claimed slot is finished.
     fn drop(inout self) {
         if self.cap == 0usize {
@@ -362,7 +362,7 @@ type ChannelList[T] {
     first: *ChannelNode[T],
 }
 
-impl [T] ChannelList[T] {
+impl[T] ChannelList[T] {
     /// An unused list, for a bounded channel, has no block.
     fn new(used: bool) -> ChannelList[T] {
         var first = Ptr[ChannelNode[T]].null()
@@ -481,7 +481,7 @@ impl [T] ChannelList[T] {
     }
 }
 
-impl [T] ChannelQueue for ChannelList[T] {
+impl[T] ChannelQueue for ChannelList[T] {
     /// `Done`: the value is node `next` of the block at address `at`.
     fn claim_recv(self, inout at: usize, inout next: usize) -> ChannelTry {
         let at_p = self.head.at.get().addr()
@@ -537,7 +537,7 @@ impl [T] ChannelQueue for ChannelList[T] {
     }
 }
 
-impl [T] Drop for ChannelList[T] {
+impl[T] Drop for ChannelList[T] {
     // The last handle is gone: no other thread is here, and every claimed node is finished.
     fn drop(inout self) {
         if self.first.is_null() {
@@ -568,7 +568,7 @@ type ChannelShared[T] {
     list: ChannelList[T],
 }
 
-impl [T] ChannelShared[T] {
+impl[T] ChannelShared[T] {
     fn close(self) {
         if self.ring.cap == 0usize {
             self.list.close()
@@ -607,10 +607,10 @@ fn __channel_list_recv[T](io: Io, may_stop: bool, shared: ChannelShared[T]) -> R
     active: bool,
 }
 
-unsafe impl [T: Sendable] Sendable for Sender[T] {}
-unsafe impl [T: Sendable] Sync for Sender[T] {}
-unsafe impl [T: Sendable] Sendable for Receiver[T] {}
-unsafe impl [T: Sendable] Sync for Receiver[T] {}
+unsafe impl[T: Sendable] Sendable for Sender[T] {}
+unsafe impl[T: Sendable] Sync for Sender[T] {}
+unsafe impl[T: Sendable] Sendable for Receiver[T] {}
+unsafe impl[T: Sendable] Sync for Receiver[T] {}
 
 pub fn channel[T](cap: usize) -> (Sender[T], Receiver[T]) {
     let shared = ChannelShared[T](ring: ChannelRing[T].new(cap), list: ChannelList[T].new(cap == 0usize))
@@ -619,14 +619,14 @@ pub fn channel[T](cap: usize) -> (Sender[T], Receiver[T]) {
     (Sender[T](shared: arc1, active: true), Receiver[T](shared: arc2, active: true))
 }
 
-impl [T] Clone for Sender[T] {
+impl[T] Clone for Sender[T] {
     fn clone(self) -> Sender[T] {
         let _ = __atomic_fetch_add[usize](self.shared.__value().ring.senders.get().addr(), 1usize, 0i32)
         Sender[T](shared: self.shared.clone(), active: true)
     }
 }
 
-impl [T] Sender[T] {
+impl[T] Sender[T] {
     /// Waits while a bounded channel is full.
     pub fn send(self, move val: T) -> Result[(), SendError] {
         if self.shared.__value().ring.cap > 0usize {
@@ -666,7 +666,7 @@ impl [T] Sender[T] {
     }
 }
 
-impl [T] Drop for Sender[T] {
+impl[T] Drop for Sender[T] {
     fn drop(inout self) {
         if self.active {
             self.active = false
@@ -678,14 +678,14 @@ impl [T] Drop for Sender[T] {
     }
 }
 
-impl [T] Clone for Receiver[T] {
+impl[T] Clone for Receiver[T] {
     fn clone(self) -> Receiver[T] {
         let _ = __atomic_fetch_add[usize](self.shared.__value().ring.receivers.get().addr(), 1usize, 0i32)
         Receiver[T](shared: self.shared.clone(), active: true)
     }
 }
 
-impl [T] Receiver[T] {
+impl[T] Receiver[T] {
     /// Waits while the channel is empty and not closed.
     pub fn recv(self) -> Result[T, RecvError] {
         var at = 0usize
@@ -742,7 +742,7 @@ impl [T] Receiver[T] {
     }
 }
 
-impl [T] Drop for Receiver[T] {
+impl[T] Drop for Receiver[T] {
     fn drop(inout self) {
         if self.active {
             self.active = false

@@ -2,10 +2,10 @@
     ptr: *T,
 }
 
-unsafe impl [T: Sendable] Sendable for Box[T] {}
-unsafe impl [T: Sync] Sync for Box[T] {}
+unsafe impl[T: Sendable] Sendable for Box[T] {}
+unsafe impl[T: Sync] Sync for Box[T] {}
 
-impl [T] Box[T] {
+impl[T] Box[T] {
     pub fn new(move val: T) -> Box[T] {
         let p = __ptr_alloc[T](1usize)
         __ptr_write[T](p, 0usize, move val)
@@ -33,7 +33,7 @@ impl [T] Box[T] {
     }
 }
 
-impl [T] Drop for Box[T] {
+impl[T] Drop for Box[T] {
     fn drop(inout self) {
         if !self.ptr.is_null() {
             __ptr_drop_in_place[T](self.ptr, 0usize)
@@ -43,7 +43,7 @@ impl [T] Drop for Box[T] {
     }
 }
 
-impl [T: Clone] Clone for Box[T] {
+impl[T: Clone] Clone for Box[T] {
     fn clone(self) -> Box[T] {
         Box[T].new(self.value().clone())
     }

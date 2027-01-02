@@ -26,7 +26,7 @@ impl Drop for TaskGroup {
     at: *T,
 }
 
-impl [T] Task[T] {
+impl[T] Task[T] {
     /// Asks the task to stop, and all tasks below it: their waits with an `Io` return `Canceled`. This does not
     /// wait for it, and `wait` still returns whatever the task makes of that.
     pub fn cancel(self) {
@@ -52,7 +52,7 @@ impl [T] Task[T] {
     pub fn is_done(self) -> bool { __cell_is_done(self.at.addr() - 64usize) }
 }
 
-impl [T] Drop for Task[T] {
+impl[T] Drop for Task[T] {
     fn drop(inout self) {
         let cell = self.at.addr() - 64usize
         if __atomic_swap[u32](cell + 8usize, 3u32, 4i32) == 2u32 {

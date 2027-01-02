@@ -4,7 +4,7 @@
     value: T,
 }
 
-impl [T] UnsafeCell[T] {
+impl[T] UnsafeCell[T] {
     pub fn new(move value: T) -> UnsafeCell[T] {
         UnsafeCell[T](value: value)
     }
@@ -21,6 +21,6 @@ impl [T] UnsafeCell[T] {
 }
 
 // Makes the cell move-only: writes through one copy would not reach the others.
-impl [T] Drop for UnsafeCell[T] {
+impl[T] Drop for UnsafeCell[T] {
     fn drop(inout self) {}
 }

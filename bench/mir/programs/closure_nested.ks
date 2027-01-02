@@ -37,9 +37,9 @@ fn each(f: fn(i64), n: i64) { for i in 0..n { f(i) } }
 fn deep(k: i64) {
     var sum = 0
     let x = two(k)
-    each(fn [&sum](i) {
+    each(fn[&sum](i) {
         let own = w(20 + i)
-        each(fn [&sum](j) {
+        each(fn[&sum](j) {
             sum += apply(fn(q) => q * i + x.b.n + own.n, j)
             if j == 1 { x_only(own) }
         }, 2)

@@ -4,13 +4,13 @@
 // - Str/String chars, bytes, lines, split
 // - Set union, intersection, difference
 
-impl [T] Slice[T] {
+impl[T] Slice[T] {
     pub fn iter(self) -> SliceIter[T] {
         SliceIter[T](ptr: __slice_raw_ptr[T](self), idx: 0usize, len: __slice_len[T](self))
     }
 }
 
-impl [T] SliceMut[T] {
+impl[T] SliceMut[T] {
     pub fn iter(self) -> SliceIter[T] {
         SliceIter[T](ptr: __slice_mut_raw_ptr[T](self), idx: 0usize, len: __slice_mut_len[T](self))
     }
@@ -20,7 +20,7 @@ impl [T] SliceMut[T] {
     }
 }
 
-impl [T] List[T] {
+impl[T] List[T] {
     pub fn iter(self) -> SliceIter[T] {
         SliceIter[T](ptr: self.ptr, idx: 0usize, len: self.len)
     }
@@ -63,7 +63,7 @@ impl [T] List[T] {
     // `sort`, `sort_by`, `sort_unstable`, `sort_unstable_by` live in `std/core/sort.ks`.
 }
 
-impl [T: Ord] List[T] {
+impl[T: Ord] List[T] {
     pub fn binary_search(self, target: T) -> Result[usize, usize] {
         var lo: usize = 0usize
         var hi = self.len
@@ -329,7 +329,7 @@ impl String {
     vals: *V,
 }
 
-impl [K, V] Iter for MapIter[K, V] {
+impl[K, V] Iter for MapIter[K, V] {
     type Item = (__Lent[K], __Lent[V])
     fn next(inout self) -> Option[(__Lent[K], __Lent[V])] {
         let i = self.scan.next_slot()
@@ -346,7 +346,7 @@ impl [K, V] Iter for MapIter[K, V] {
     vals: *V,
 }
 
-impl [K, V] Iter for MapIterMut[K, V] {
+impl[K, V] Iter for MapIterMut[K, V] {
     type Item = (__Lent[K], MutElem[V])
     fn next(inout self) -> Option[(__Lent[K], MutElem[V])] {
         let i = self.scan.next_slot()
@@ -362,7 +362,7 @@ impl [K, V] Iter for MapIterMut[K, V] {
     keys: *K,
 }
 
-impl [K, V] Iter for MapKeys[K, V] {
+impl[K, V] Iter for MapKeys[K, V] {
     type Item = __Lent[K]
     fn next(inout self) -> Option[__Lent[K]] {
         let i = self.scan.next_slot()
@@ -378,7 +378,7 @@ impl [K, V] Iter for MapKeys[K, V] {
     vals: *V,
 }
 
-impl [K, V] Iter for MapValues[K, V] {
+impl[K, V] Iter for MapValues[K, V] {
     type Item = __Lent[V]
     fn next(inout self) -> Option[__Lent[V]] {
         let i = self.scan.next_slot()
@@ -395,10 +395,10 @@ impl [K, V] Iter for MapValues[K, V] {
     vals: *V,
 }
 
-unsafe impl [K: Sendable, V: Sendable] Sendable for MapIntoIter[K, V] {}
-unsafe impl [K: Sync, V: Sync] Sync for MapIntoIter[K, V] {}
+unsafe impl[K: Sendable, V: Sendable] Sendable for MapIntoIter[K, V] {}
+unsafe impl[K: Sync, V: Sync] Sync for MapIntoIter[K, V] {}
 
-impl [K, V] Iter for MapIntoIter[K, V] {
+impl[K, V] Iter for MapIntoIter[K, V] {
     type Item = (K, V)
     fn next(inout self) -> Option[(K, V)] {
         let i = self.scan.next_slot()
@@ -411,7 +411,7 @@ impl [K, V] Iter for MapIntoIter[K, V] {
     }
 }
 
-impl [K, V] Drop for MapIntoIter[K, V] {
+impl[K, V] Drop for MapIntoIter[K, V] {
     fn drop(inout self) {
         let cap = self.scan.cap
         if cap > 0usize {
@@ -431,7 +431,7 @@ impl [K, V] Drop for MapIntoIter[K, V] {
     }
 }
 
-impl [K, V] Map[K, V] {
+impl[K, V] Map[K, V] {
     pub fn iter(self) -> MapIter[K, V] {
         MapIter[K, V](scan: __MapScan.over(self.ctrl, self.cap), keys: self.keys, vals: self.vals)
     }
@@ -464,7 +464,7 @@ impl [K, V] Map[K, V] {
     keys: *T,
 }
 
-impl [T] Iter for SetIter[T] {
+impl[T] Iter for SetIter[T] {
     type Item = __Lent[T]
     fn next(inout self) -> Option[__Lent[T]] {
         let i = self.scan.next_slot()
@@ -479,7 +479,7 @@ impl [T] Iter for SetIter[T] {
     inner: MapIntoIter[T, u8],
 }
 
-impl [T] Iter for SetIntoIter[T] {
+impl[T] Iter for SetIntoIter[T] {
     type Item = T
     fn next(inout self) -> Option[T] {
         match self.inner.next() {
@@ -496,7 +496,7 @@ impl [T] Iter for SetIntoIter[T] {
     b_keys: *T,
 }
 
-impl [T: Hash + Eq] Iter for UnionIter[T] {
+impl[T: Hash + Eq] Iter for UnionIter[T] {
     type Item = __Lent[T]
     fn next(inout self) -> Option[__Lent[T]] {
         let i = self.a_scan.next_slot()
@@ -524,7 +524,7 @@ impl [T: Hash + Eq] Iter for UnionIter[T] {
     b_cap: usize,
 }
 
-impl [T: Hash + Eq] Iter for IntersectionIter[T] {
+impl[T: Hash + Eq] Iter for IntersectionIter[T] {
     type Item = __Lent[T]
     fn next(inout self) -> Option[__Lent[T]] {
         loop {
@@ -548,7 +548,7 @@ impl [T: Hash + Eq] Iter for IntersectionIter[T] {
     b_cap: usize,
 }
 
-impl [T: Hash + Eq] Iter for DifferenceIter[T] {
+impl[T: Hash + Eq] Iter for DifferenceIter[T] {
     type Item = __Lent[T]
     fn next(inout self) -> Option[__Lent[T]] {
         loop {
@@ -590,7 +590,7 @@ fn __raw_table_contains[T: Hash + Eq](ctrl: *u8, keys: *T, cap: usize, key: T) -
     }
 }
 
-impl [T] Set[T] {
+impl[T] Set[T] {
     pub fn iter(self) -> SetIter[T] {
         SetIter[T](scan: __MapScan.over(self.inner.ctrl, self.inner.cap), keys: self.inner.keys)
     }

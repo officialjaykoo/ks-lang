@@ -18,7 +18,7 @@ fn all[I: Io + Sync](io: I, tasks: i64, rounds: i64) -> u64 {
     let sum = AtomicU64.new(0u64)
     task_group g {
         for i in 0..tasks {
-            g.start(fn [move i]() {
+            g.start(fn[move i]() {
                 var x = i.wrapping_to_u64() + 1u64
                 for _ in 0..rounds {
                     x = work(x)

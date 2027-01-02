@@ -12,7 +12,7 @@ fn line() { put(10) }
 type W { n: i64 }
 impl Drop for W { fn drop(inout self) { show(self.n)
     put(46) } }
-fn keep(move w: W) -> Box[fn() -> i64] { Box.new(fn [move w]() -> i64 { w.n }) }
+fn keep(move w: W) -> Box[fn() -> i64] { Box.new(fn[move w]() -> i64 { w.n }) }
 fn ends(move f: Box[fn() -> i64]) -> i64 { f() }
 fn main() {
     let f = keep(W(n: 5))

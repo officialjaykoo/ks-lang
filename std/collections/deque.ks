@@ -7,10 +7,10 @@
     cap: usize,
 }
 
-unsafe impl [T: Sendable] Sendable for Deque[T] {}
-unsafe impl [T: Sync] Sync for Deque[T] {}
+unsafe impl[T: Sendable] Sendable for Deque[T] {}
+unsafe impl[T: Sync] Sync for Deque[T] {}
 
-impl [T] Deque[T] {
+impl[T] Deque[T] {
     pub fn new() -> Deque[T] {
         Deque[T](ptr: Ptr[T].null(), head: 0usize, len: 0usize, cap: 0usize)
     }
@@ -125,7 +125,7 @@ impl [T] Deque[T] {
     }
 }
 
-impl [T] Deque[T] {
+impl[T] Deque[T] {
     pub fn get(self, i: usize) -> Option[__Lent[T]] {
         if i >= self.len {
             return None
@@ -145,7 +145,7 @@ impl [T] Deque[T] {
     }
 }
 
-impl [T] Index for Deque[T] {
+impl[T] Index for Deque[T] {
     type Idx = usize
     type Output = __Lent[T]
     fn index(self, idx: usize) -> __Lent[T] requires idx < self.len() {
@@ -153,7 +153,7 @@ impl [T] Index for Deque[T] {
     }
 }
 
-impl [T] Drop for Deque[T] {
+impl[T] Drop for Deque[T] {
     fn drop(inout self) {
         if self.cap > 0usize {
             self.clear()
@@ -164,7 +164,7 @@ impl [T] Drop for Deque[T] {
     }
 }
 
-impl [T: Clone] Clone for Deque[T] {
+impl[T: Clone] Clone for Deque[T] {
     fn clone(self) -> Deque[T] {
         var out = Deque[T].with_capacity(self.len)
         for x in self.iter() {
@@ -174,7 +174,7 @@ impl [T: Clone] Clone for Deque[T] {
     }
 }
 
-impl [T: Show] Show for Deque[T] {
+impl[T: Show] Show for Deque[T] {
     fn show(self, inout buf: String) {
         buf.push('[')
         var i: usize = 0usize
@@ -189,7 +189,7 @@ impl [T: Show] Show for Deque[T] {
     }
 }
 
-impl [T: Debug] Debug for Deque[T] {
+impl[T: Debug] Debug for Deque[T] {
     fn debug(self, inout buf: String) {
         buf.push('[')
         var i: usize = 0usize
@@ -211,7 +211,7 @@ impl [T: Debug] Debug for Deque[T] {
     cap: usize,
 }
 
-impl [T] Iter for DequeIter[T] {
+impl[T] Iter for DequeIter[T] {
     type Item = __Lent[T]
     fn next(inout self) -> Option[__Lent[T]] {
         if self.len == 0usize {

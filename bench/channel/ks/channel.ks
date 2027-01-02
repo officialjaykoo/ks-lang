@@ -38,12 +38,12 @@ fn main() {
         let each = messages / checked pairs
         thread_scope(fn(s: ThreadScope) {
             for _ in 0..pairs {
-                s.spawn(fn [move each]() {
+                s.spawn(fn[move each]() {
                     for i in 0..each {
                         assert(tx.send(i.wrapping_to_u64()).is_ok())
                     }
                 })
-                s.spawn(fn [move each]() {
+                s.spawn(fn[move each]() {
                     var sum = 0u64
                     for _ in 0..each {
                         sum += rx.recv().unwrap()

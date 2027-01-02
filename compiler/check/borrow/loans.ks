@@ -1604,7 +1604,7 @@ fn capture_paths(body: Body, a: Accesses, of: access.Closure, capture: access.Ca
     var paths = List[(u32, bool)].new()
     var whole = false
     var whole_writes = false
-    let record = fn [&paths, &whole, &whole_writes](path: u32, writes: bool) => {
+    let record = fn[&paths, &whole, &whole_writes](path: u32, writes: bool) => {
         let p = field_prefix(a, base, path)
         if p == NONE { return }
         if p == base {

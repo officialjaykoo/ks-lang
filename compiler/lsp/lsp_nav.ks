@@ -728,7 +728,7 @@ fn collect_references_in(snap: Snapshot, h: Heads, bodies: Bodies, sym: TargetSy
     var out = List[Occurrence].new()
     var seen = Set[String].new()
 
-    let add_occ = fn [&out, &seen](path: Str, uri: Str, src: Str, sp: Span, is_decl: bool) {
+    let add_occ = fn[&out, &seen](path: Str, uri: Str, src: Str, sp: Span, is_decl: bool) {
         add_ref_occ(&out, &seen, include_decl, path, uri, src, sp, is_decl)
     }
 

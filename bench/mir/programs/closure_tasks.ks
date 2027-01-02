@@ -39,15 +39,15 @@ fn fib(n: i64, out: AtomicI64) {
         return
     }
     task_group g {
-        g.start(fn [move n]() { fib(n - 1, out) })
-        g.start(fn [move n]() { fib(n - 2, out) })
+        g.start(fn[move n]() { fib(n - 1, out) })
+        g.start(fn[move n]() { fib(n - 2, out) })
     }
 }
 fn one(k: i64) {
     let n = AtomicI64.new(0)
     let x = w(k)
     task_group g {
-        g.start(fn [move x]() { let _ = n.fetch_add(x.n, Ordering.SeqCst) })
+        g.start(fn[move x]() { let _ = n.fetch_add(x.n, Ordering.SeqCst) })
     }
     show(n.load(Ordering.SeqCst))
 }

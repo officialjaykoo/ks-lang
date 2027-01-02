@@ -593,7 +593,7 @@ use util.helper
 
 fn good() -> i64 {
     let s = String.new()
-    let _ = s.len()
+    let _ = s.byte_len()
     helper(10, 20)
 }
 
@@ -655,7 +655,10 @@ fn main() {
         .and_then(|r| r.get("start"))
         .and_then(|p| p.get("line"))
         .and_then(|v| v.as_num());
-    assert_eq!(def_uri.to_ascii_lowercase(), util_uri.to_ascii_lowercase());
+    assert_eq!(
+        def_uri.to_ascii_lowercase().replace("%3a", ":"),
+        util_uri.to_ascii_lowercase().replace("%3a", ":")
+    );
     assert_eq!(def_line, Some(1));
 
     // 3. Definition of `String` (line 3, col 14) jumps into read-only cached std!
@@ -682,7 +685,7 @@ use util.helper
 
 fn good() -> i64 {
     let s = String.new()
-    let _ = s.len()
+    let _ = s.byte_len()
     helper(10, 20)
 }
 
@@ -911,7 +914,7 @@ fn lsp_korean_emoji_utf16_and_utf8_positions() {
     // Actually: `    let s = "안녕😀" + target` -> `target` after Korean (2 UTF-16, 6 UTF-8) + emoji (2 UTF-16, 4 UTF-8)!
     let src = "\
 fn greet(target: Str) -> String {
-    f\"안녕😀 {target}\"
+    f\"안녕😀 {target}\".to_string()
 }
 
 fn main() {
@@ -921,7 +924,7 @@ fn main() {
     std::fs::write(&file, src).unwrap();
     let uri = path_to_file_uri(&file);
 
-    // Line 1 is: `    f"안녕😀 {target}"`
+    // Line 1 is: `    f"안녕😀 {target}".to_string()`
     // Bytes before `target`:
     //   `    f"` = 6 bytes, 6 UTF-16
     //   `안녕`   = 6 bytes, 2 UTF-16
@@ -988,6 +991,36 @@ fn main() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+fn process_rss_kb(pid: u32) -> Option<u64> {
+    #[cfg(target_os = "linux")]
+    {
+        let status = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
+        for line in status.lines() {
+            if let Some(rest) = line.strip_prefix("VmRSS:") {
+                let num = rest.split_whitespace().next()?;
+                return num.parse::<u64>().ok();
+            }
+        }
+        None
+    }
+    #[cfg(windows)]
+    {
+        let out = Command::new("tasklist")
+            .args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"])
+            .output()
+            .ok()?;
+        let s = String::from_utf8_lossy(&out.stdout);
+        let last = s.trim().rsplit(',').next()?.trim().trim_matches('"');
+        let digits: String = last.chars().filter(|c| c.is_ascii_digit()).collect();
+        digits.parse::<u64>().ok()
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
+    {
+        let _ = pid;
+        None
+    }
+}
+
 #[test]
 fn lsp_500_quick_edits_merge_and_memory() {
     let dir = test_dir("burst_500");
@@ -1000,6 +1033,9 @@ fn lsp_500_quick_edits_merge_and_memory() {
     c.initialize(false);
     c.did_open(&uri, initial);
     let _ = c.wait_diag_for(&uri);
+
+    let pid = c.child.id();
+    let mem_before = process_rss_kb(pid);
 
     // Send 500 rapid edits without waiting in between.
     for i in 1..=500i64 {
@@ -1025,6 +1061,14 @@ fn lsp_500_quick_edits_merge_and_memory() {
         hv.contains("v500") && hv.contains("i64"),
         "expected hover for newest edit v500 after 500 quick edits, got: {hov:?}"
     );
+
+    let mem_after = process_rss_kb(pid);
+    if let (Some(b), Some(a)) = (mem_before, mem_after) {
+        assert!(
+            a < b.saturating_add(256 * 1024),
+            "memory grew too much over 500 quick edits: before={b} KB, after={a} KB"
+        );
+    }
 
     c.shutdown_and_exit();
     let _ = std::fs::remove_dir_all(&dir);

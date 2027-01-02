@@ -22,7 +22,7 @@ fn looks(x: fn(i64) -> i64, y: fn(i64) -> i64, n: i64) -> i64 {
 
 fn counter(start: i64) -> i64 {
     var at = start
-    let next = fn [move at]() -> i64 {
+    let next = fn[move at]() -> i64 {
         at += 1
         at
     }
@@ -31,7 +31,7 @@ fn counter(start: i64) -> i64 {
 
 fn table(k: i64) -> i64 {
     let xs = [k, k + 1, k + 2, k + 3]
-    let get = fn [move xs](i: i64) -> i64 { xs[checked (i & 3).wrapping_to_usize()] }
+    let get = fn[move xs](i: i64) -> i64 { xs[checked (i & 3).wrapping_to_usize()] }
     looks(get, get, 9)
 }
 

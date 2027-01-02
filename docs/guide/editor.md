@@ -25,4 +25,4 @@ fn main() {
 }
 ```
 
-<!-- also: fmt, lsp, formatter, language server, vscode, editor -->
+<!-- also: fmt, lsp, formatter, language server, vscode -->

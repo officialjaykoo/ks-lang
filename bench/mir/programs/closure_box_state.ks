@@ -34,7 +34,7 @@ fn line() { put(10) }
 fn counter(from: i64) -> Box[fn() -> i64] {
     var n = from
     let x = w(from)
-    Box.new(fn [move n, move x]() -> i64 { n += 1
+    Box.new(fn[move n, move x]() -> i64 { n += 1
         x = w(n)
         n })
 }

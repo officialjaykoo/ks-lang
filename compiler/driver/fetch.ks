@@ -122,7 +122,7 @@ impl Store {
         let git = self.git.clone()
         let is_done = AtomicBool.new(false)
         var code: Option[i32] = None
-        thread_scope(fn [&code](scope) {
+        thread_scope(fn[&code](scope) {
             scope.spawn(fn() {
                 let start = io.now()
                 while io.now().since(start).as_millis() < MOST_SECONDS * 1000 {

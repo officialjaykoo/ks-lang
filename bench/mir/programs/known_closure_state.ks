@@ -18,7 +18,7 @@ fn twice(f: fn() -> i64) -> i64 { f() * 100 + f() }
 fn go(n: i64) -> i64 {
     var k = n
     let xs = list([n, n + 1][..])
-    twice(fn [move k, move xs]() -> i64 { k += xs[checked 0]
+    twice(fn[move k, move xs]() -> i64 { k += xs[checked 0]
         k })
 }
 fn main() { show(go(2))

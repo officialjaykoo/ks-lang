@@ -34,7 +34,7 @@ type RegionChunk {
     addr: usize,
 }
 
-impl [T] RegionId[T] {
+impl[T] RegionId[T] {
     pub fn invalid() -> RegionId[T] {
         RegionId[T](addr: 0usize)
     }
@@ -44,13 +44,13 @@ impl [T] RegionId[T] {
     }
 }
 
-impl [T] Clone for RegionId[T] {
+impl[T] Clone for RegionId[T] {
     fn clone(self) -> RegionId[T] {
         RegionId[T](addr: self.addr)
     }
 }
 
-impl [T] Eq for RegionId[T] {
+impl[T] Eq for RegionId[T] {
     fn eq(self, other: RegionId[T]) -> bool {
         self.addr == other.addr
     }
@@ -222,7 +222,7 @@ impl Drop for Region {
     }
 }
 
-impl [T] RegionBox[T] {
+impl[T] RegionBox[T] {
     pub fn as_ptr(self) -> *T {
         self.ptr
     }

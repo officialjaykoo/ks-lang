@@ -36,13 +36,13 @@ fn twice(f: fn(i64) -> i64, n: i64) -> i64 { f(n) * 1000 + f(n + 1) }
 fn each(f: fn(i64), n: i64) { for i in 0..n { f(i) } }
 fn state() {
     var n = 10
-    let f = fn [move n]() -> i64 { n += 1
+    let f = fn[move n]() -> i64 { n += 1
         n }
     show(f() * 10000 + f() * 100 + f())
     say(" ")
     show(n)
     let x = w(1)
-    let g = fn [move x](to: i64) { x = w(to) }
+    let g = fn[move x](to: i64) { x = w(to) }
     g(2)
     say("then ")
     g(3)

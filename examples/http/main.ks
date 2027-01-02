@@ -42,7 +42,7 @@ fn main() {
     let tasks = EventedIo.new()
     if workers > 0usize {
         // It blocks its thread, which `main` may not: that one is for tasks.
-        thread_spawn(fn [move io, move listener, move workers]() {
+        thread_spawn(fn[move io, move listener, move workers]() {
             server.serve(io, listener, routes(), workers)
         }).join_on(tasks)
     } else {

@@ -11,7 +11,7 @@ fn line() { put(10) }
 
 fn call(f: Box[fn(i64) -> i64], n: i64) -> i64 { f(n) }
 fn round(f: Box[fn(i64) -> i64], n: i64) -> i64 { if n <= 0 { 1 } else { call(f, n - 1) + 1 } }
-fn made(k: i64) -> Box[fn(i64) -> i64] { Box.new(fn [move k](n: i64) -> i64 { if n <= 0 { k } else { let g = made(k + 1)
+fn made(k: i64) -> Box[fn(i64) -> i64] { Box.new(fn[move k](n: i64) -> i64 { if n <= 0 { k } else { let g = made(k + 1)
     round(g, n - 1) } }) }
 fn main() {
     show(round(made(10), 5))

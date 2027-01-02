@@ -233,7 +233,7 @@ impl Decode for char {
     }
 }
 
-impl [T: Encode] Encode for Option[T] {
+impl[T: Encode] Encode for Option[T] {
     fn encode[S: Sink](self, inout to: S) {
         match self {
             Some(value) => {
@@ -244,7 +244,7 @@ impl [T: Encode] Encode for Option[T] {
         }
     }
 }
-impl [T: Decode] Decode for Option[T] {
+impl[T: Decode] Decode for Option[T] {
     fn decode[S: Source](inout from: S) -> Result[Option[T], S.Error] {
         if from.take_none()? {
             return Ok(None)
@@ -254,14 +254,14 @@ impl [T: Decode] Decode for Option[T] {
 }
 
 /// As its value: the box is not seen.
-impl [T: Encode] Encode for Box[T] {
+impl[T: Encode] Encode for Box[T] {
     fn encode[S: Sink](self, inout to: S) { self.value().encode(&to) }
 }
-impl [T: Decode] Decode for Box[T] {
+impl[T: Decode] Decode for Box[T] {
     fn decode[S: Source](inout from: S) -> Result[Box[T], S.Error] { Ok(Box[T].new(decode[T, S](&from)?)) }
 }
 
-impl [T: Encode] Encode for List[T] {
+impl[T: Encode] Encode for List[T] {
     fn encode[S: Sink](self, inout to: S) {
         to.begin_list(self.len())
         for i in 0usize..self.len() {
@@ -274,7 +274,7 @@ impl [T: Encode] Encode for List[T] {
 /// How much is made room for at once: what a file says of its length may be wrong.
 comptime let __MOST_AT_ONCE: usize = 1024
 
-impl [T: Decode] Decode for List[T] {
+impl[T: Decode] Decode for List[T] {
     fn decode[S: Source](inout from: S) -> Result[List[T], S.Error] {
         let count = from.begin_list()?
         var made = List[T].with_capacity(count.min(__MOST_AT_ONCE))
@@ -285,7 +285,7 @@ impl [T: Decode] Decode for List[T] {
     }
 }
 
-impl [T: Encode, comptime N: usize] Encode for Array[T, N] {
+impl[T: Encode, comptime N: usize] Encode for Array[T, N] {
     fn encode[S: Sink](self, inout to: S) {
         to.begin_list(N)
         for i in 0usize..N {
@@ -295,7 +295,7 @@ impl [T: Encode, comptime N: usize] Encode for Array[T, N] {
         to.end_list(N)
     }
 }
-impl [T: Decode, comptime N: usize] Decode for Array[T, N] {
+impl[T: Decode, comptime N: usize] Decode for Array[T, N] {
     fn decode[S: Source](inout from: S) -> Result[Array[T, N], S.Error] {
         let count = from.begin_list()?
         // Room for the array, and not on the heap. It counts as empty until all values are there.
@@ -335,7 +335,7 @@ impl [T: Decode, comptime N: usize] Decode for Array[T, N] {
     }
 }
 
-impl [K: Encode, V: Encode] Encode for Map[K, V] {
+impl[K: Encode, V: Encode] Encode for Map[K, V] {
     fn encode[S: Sink](self, inout to: S) {
         to.begin_map(self.len())
         var i = 0usize
@@ -350,7 +350,7 @@ impl [K: Encode, V: Encode] Encode for Map[K, V] {
     }
 }
 /// A key that is there twice is an error, as for the fields of a type.
-impl [K: Decode + Hash + Eq, V: Decode] Decode for Map[K, V] {
+impl[K: Decode + Hash + Eq, V: Decode] Decode for Map[K, V] {
     fn decode[S: Source](inout from: S) -> Result[Map[K, V], S.Error] {
         let count = from.begin_map()?
         var made = Map[K, V].with_capacity(count.min(__MOST_AT_ONCE))
@@ -369,7 +369,7 @@ impl [K: Decode + Hash + Eq, V: Decode] Decode for Map[K, V] {
     }
 }
 
-impl [K: Encode, V: Encode] Encode for SortedMap[K, V] {
+impl[K: Encode, V: Encode] Encode for SortedMap[K, V] {
     fn encode[S: Sink](self, inout to: S) {
         to.begin_map(self.len())
         for (i, pair) in self.iter().enumerate() {
@@ -379,7 +379,7 @@ impl [K: Encode, V: Encode] Encode for SortedMap[K, V] {
         to.end_map(self.len())
     }
 }
-impl [K: Decode + Ord, V: Decode] Decode for SortedMap[K, V] {
+impl[K: Decode + Ord, V: Decode] Decode for SortedMap[K, V] {
     fn decode[S: Source](inout from: S) -> Result[SortedMap[K, V], S.Error] {
         let count = from.begin_map()?
         var made = SortedMap[K, V].new()
@@ -400,7 +400,7 @@ impl [K: Decode + Ord, V: Decode] Decode for SortedMap[K, V] {
 
 // The other containers are lists. A value that is there twice is an error for a set, as a key is for a map.
 
-impl [T: Encode] Encode for Set[T] {
+impl[T: Encode] Encode for Set[T] {
     fn encode[S: Sink](self, inout to: S) {
         to.begin_list(self.len())
         var i = 0usize
@@ -414,7 +414,7 @@ impl [T: Encode] Encode for Set[T] {
         to.end_list(self.len())
     }
 }
-impl [T: Decode + Hash + Eq] Decode for Set[T] {
+impl[T: Decode + Hash + Eq] Decode for Set[T] {
     fn decode[S: Source](inout from: S) -> Result[Set[T], S.Error] {
         let count = from.begin_list()?
         var made = Set[T].with_capacity(count.min(__MOST_AT_ONCE))
@@ -426,7 +426,7 @@ impl [T: Decode + Hash + Eq] Decode for Set[T] {
         Ok(made)
     }
 }
-impl [T: Encode] Encode for SortedSet[T] {
+impl[T: Encode] Encode for SortedSet[T] {
     fn encode[S: Sink](self, inout to: S) {
         to.begin_list(self.len())
         for (i, value) in self.iter().enumerate() {
@@ -436,7 +436,7 @@ impl [T: Encode] Encode for SortedSet[T] {
         to.end_list(self.len())
     }
 }
-impl [T: Decode + Ord] Decode for SortedSet[T] {
+impl[T: Decode + Ord] Decode for SortedSet[T] {
     fn decode[S: Source](inout from: S) -> Result[SortedSet[T], S.Error] {
         let count = from.begin_list()?
         var made = SortedSet[T].new()
@@ -448,7 +448,7 @@ impl [T: Decode + Ord] Decode for SortedSet[T] {
         Ok(made)
     }
 }
-impl [T: Encode] Encode for Deque[T] {
+impl[T: Encode] Encode for Deque[T] {
     fn encode[S: Sink](self, inout to: S) {
         to.begin_list(self.len())
         for i in 0usize..self.len() {
@@ -458,7 +458,7 @@ impl [T: Encode] Encode for Deque[T] {
         to.end_list(self.len())
     }
 }
-impl [T: Decode] Decode for Deque[T] {
+impl[T: Decode] Decode for Deque[T] {
     fn decode[S: Source](inout from: S) -> Result[Deque[T], S.Error] {
         let count = from.begin_list()?
         var made = Deque[T].with_capacity(count.min(__MOST_AT_ONCE))
@@ -469,17 +469,17 @@ impl [T: Decode] Decode for Deque[T] {
     }
 }
 /// In no certain order, only that the first one is the first.
-impl [T: Encode] Encode for PriorityQueue[T] {
+impl[T: Encode] Encode for PriorityQueue[T] {
     fn encode[S: Sink](self, inout to: S) { self.all.encode(&to) }
 }
-impl [T: Decode + Ord] Decode for PriorityQueue[T] {
+impl[T: Decode + Ord] Decode for PriorityQueue[T] {
     fn decode[S: Source](inout from: S) -> Result[PriorityQueue[T], S.Error] { Ok(PriorityQueue[T].from_list(decode[List[T], S](&from)?)) }
 }
 /// Only the values: the place of each is its id.
-impl [I: Id, T: Encode] Encode for Table[I, T] {
+impl[I: Id, T: Encode] Encode for Table[I, T] {
     fn encode[S: Sink](self, inout to: S) { self.rows.encode(&to) }
 }
-impl [I: Id, T: Decode] Decode for Table[I, T] {
+impl[I: Id, T: Decode] Decode for Table[I, T] {
     fn decode[S: Source](inout from: S) -> Result[Table[I, T], S.Error] { Ok(Table[I, T].from_list(decode[List[T], S](&from)?)) }
 }
 

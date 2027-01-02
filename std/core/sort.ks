@@ -462,7 +462,7 @@ fn __sort_by_key_impl[T, K: Ord](ptr: usize, len: usize, key: fn(T) -> K) {
 // Public APIs on `SliceMut[T]` and `List[T]`
 // ---------------------------------------------------------------------------
 
-impl [T] SliceMut[T] {
+impl[T] SliceMut[T] {
     pub fn sort_by(inout self, cmp: fn(T, T) -> bool) {
         __sort_stable_by[T](__slice_mut_ptr[T](self), __slice_mut_len[T](self), cmp)
     }
@@ -476,7 +476,7 @@ impl [T] SliceMut[T] {
     }
 }
 
-impl [T: Ord] SliceMut[T] {
+impl[T: Ord] SliceMut[T] {
     pub fn sort(inout self) {
         __sort_dispatch[T](__slice_mut_ptr[T](self), __slice_mut_len[T](self), true)
     }
@@ -486,7 +486,7 @@ impl [T: Ord] SliceMut[T] {
     }
 }
 
-impl [T] List[T] {
+impl[T] List[T] {
     pub fn sort_by(inout self, cmp: fn(T, T) -> bool) {
         __sort_stable_by[T](self.ptr.addr(), self.len, cmp)
     }
@@ -500,7 +500,7 @@ impl [T] List[T] {
     }
 }
 
-impl [T: Ord] List[T] {
+impl[T: Ord] List[T] {
     pub fn sort(inout self) {
         __sort_dispatch[T](self.ptr.addr(), self.len, true)
     }

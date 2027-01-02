@@ -36,7 +36,7 @@ fn no_closure_call(xs: List[i64], n: usize) -> i64 {
 fn no_closure_changes(xs: List[i64], n: usize) -> i64 {
     if n >= xs.len() { return 0 }
     var at = n
-    let f = fn [move at]() -> i64 {
+    let f = fn[move at]() -> i64 {
         let x = xs[checked at]
         at += 1
         x

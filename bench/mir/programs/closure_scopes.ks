@@ -41,14 +41,14 @@ fn go(k: i64) {
     let x = two(k)
     thread_scope(fn(s: ThreadScope) {
         for i in 0..3 {
-            s.spawn(fn [move i]() { let _ = n.fetch_add(xs[checked i.wrapping_to_usize()] * x.a.n, Ordering.SeqCst) })
+            s.spawn(fn[move i]() { let _ = n.fetch_add(xs[checked i.wrapping_to_usize()] * x.a.n, Ordering.SeqCst) })
         }
     })
     show(n.load(Ordering.SeqCst))
     let y = w(33)
-    thread_scope(fn [move y](s: ThreadScope) {
+    thread_scope(fn[move y](s: ThreadScope) {
         let z = w(y.n + 1)
-        s.spawn(fn [move z]() { let _ = n.fetch_add(eat(move z), Ordering.SeqCst) })
+        s.spawn(fn[move z]() { let _ = n.fetch_add(eat(move z), Ordering.SeqCst) })
     })
     show(n.load(Ordering.SeqCst))
 }

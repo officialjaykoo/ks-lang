@@ -13,7 +13,7 @@ fn start_all[I: Io + Sync](io: I, n: i64) -> i64 {
         task_group g {
             var tasks = List[Task[i64]].with_capacity(1000usize)
             for i in 0..1000 {
-                tasks.push(g.start(fn [move round, move i]() { round ^ i }))
+                tasks.push(g.start(fn[move round, move i]() { round ^ i }))
             }
             for t in tasks.into_iter() { sum += t.wait(io) }
         }
@@ -25,7 +25,7 @@ fn sleep_all[I: Io + Sync](io: I, n: i64, times: i64, millis: u64) -> i64 {
     let sum = AtomicI64.new(0)
     task_group g {
         for i in 0..n {
-            g.start(fn [move i]() {
+            g.start(fn[move i]() {
                 for _ in 0..times { let _ = io.sleep(Duration.from_millis(millis)) }
                 let _ = sum.fetch_add(i, Ordering.Relaxed)
             })

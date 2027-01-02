@@ -7,14 +7,14 @@
     data: UnsafeCell[T],
 }
 
-unsafe impl [T: Sendable] Sync for Mutex[T] {}
+unsafe impl[T: Sendable] Sync for Mutex[T] {}
 
 @lang(MutexGuard, second_class) pub type MutexGuard[T] {
     lock: *u32,
     data: *T,
 }
 
-impl [T] Mutex[T] {
+impl[T] Mutex[T] {
     pub fn new(move val: T) -> Mutex[T] {
         Mutex[T](state: UnsafeCell[u32].new(0u32), data: UnsafeCell[T].new(move val))
     }
@@ -44,11 +44,11 @@ impl [T] Mutex[T] {
     }
 }
 
-impl [T] Drop for Mutex[T] {
+impl[T] Drop for Mutex[T] {
     fn drop(inout self) {}
 }
 
-impl [T] MutexGuard[T] {
+impl[T] MutexGuard[T] {
     pub fn value(self) -> let T {
         __place_at[T](self.data, 0usize)
     }
@@ -64,7 +64,7 @@ impl [T] MutexGuard[T] {
     }
 }
 
-impl [T] Drop for MutexGuard[T] {
+impl[T] Drop for MutexGuard[T] {
     fn drop(inout self) {
         if !self.lock.is_null() {
             __mutex_unlock(self.lock.addr())
@@ -91,10 +91,10 @@ impl [T] Drop for MutexGuard[T] {
     data: *T,
 }
 
-unsafe impl [T: Sendable] Sendable for RwLock[T] {}
-unsafe impl [T: Sendable + Sync] Sync for RwLock[T] {}
+unsafe impl[T: Sendable] Sendable for RwLock[T] {}
+unsafe impl[T: Sendable + Sync] Sync for RwLock[T] {}
 
-impl [T] RwLock[T] {
+impl[T] RwLock[T] {
     pub fn new(move val: T) -> RwLock[T] {
         let lk = Ptr[u8].from_addr(__rwlock_new())
         let dp = __ptr_alloc[T](1usize)
@@ -125,7 +125,7 @@ impl [T] RwLock[T] {
     }
 }
 
-impl [T] Drop for RwLock[T] {
+impl[T] Drop for RwLock[T] {
     fn drop(inout self) {
         if !self.data.is_null() {
             __ptr_drop_in_place[T](self.data, 0usize)
@@ -139,13 +139,13 @@ impl [T] Drop for RwLock[T] {
     }
 }
 
-impl [T] RwLockReadGuard[T] {
+impl[T] RwLockReadGuard[T] {
     pub fn value(self) -> let T {
         __place_at[T](self.data, 0usize)
     }
 }
 
-impl [T] Drop for RwLockReadGuard[T] {
+impl[T] Drop for RwLockReadGuard[T] {
     fn drop(inout self) {
         if !self.lock.is_null() {
             __rwlock_unlock_read(self.lock.addr())
@@ -154,7 +154,7 @@ impl [T] Drop for RwLockReadGuard[T] {
     }
 }
 
-impl [T] RwLockWriteGuard[T] {
+impl[T] RwLockWriteGuard[T] {
     pub fn value(self) -> let T {
         __place_at[T](self.data, 0usize)
     }
@@ -170,7 +170,7 @@ impl [T] RwLockWriteGuard[T] {
     }
 }
 
-impl [T] Drop for RwLockWriteGuard[T] {
+impl[T] Drop for RwLockWriteGuard[T] {
     fn drop(inout self) {
         if !self.lock.is_null() {
             __rwlock_unlock_write(self.lock.addr())

@@ -25,7 +25,7 @@ fn main() {
         for t in 0..num_threads {
             let start = (t * total_ops) / checked num_threads
             let end = ((t + 1) * total_ops) / checked num_threads
-            s.spawn(fn [move start, move end]() {
+            s.spawn(fn[move start, move end]() {
                 for op in start..end {
                     for _ in 0..atomics_per_op {
                         let _ = counter.fetch_add(1, Ordering.Relaxed)

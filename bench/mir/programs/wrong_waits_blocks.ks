@@ -65,7 +65,7 @@ fn in_values(io: EventedIo) {
     let a = Some(five())
     let b = (five(), 3)
     let h = five()
-    let c = Box.new(fn [move h]() -> i64 { 3 })
+    let c = Box.new(fn[move h]() -> i64 { 3 })
 }
 fn in_list(io: EventedIo) {
     nap(io)
@@ -82,7 +82,7 @@ fn in_loop(io: EventedIo) {
 }
 fn in_task(io: EventedIo) {
     let h = five()
-    task_group g { g.start(fn [move h]() { nap(io) }) }
+    task_group g { g.start(fn[move h]() { nap(io) }) }
 }
 fn result_of_task(io: EventedIo) {
     task_group g {

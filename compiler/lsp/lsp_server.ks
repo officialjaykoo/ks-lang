@@ -586,8 +586,7 @@ pub fn run[S: System + Sync](os: S, io: BlockingIo, args: List[String]) -> Resul
                         let method = val.get_str("method").unwrap_or(String.new())
                         let id_opt = val.get("id")
                         if method.as_str() == "exit" {
-                            should_exit = true
-                            break
+                            os.exit(if shutting_down { 0 } else { 1 })
                         }
                         if method.as_str() == "initialized" { continue }
                         if method.as_str() == "initialize" {

@@ -279,7 +279,7 @@ fn need_space(src: Str, items: List[FmtTok], idx: usize, prev_is_prefix: bool) -
             if t == "checked" || t == "requires" || t == "region" || t == "vector" { return true }
             return false
         }
-        if pk == TokenKind.IntLit || pk == TokenKind.RParen || pk == TokenKind.RBracket || pk == TokenKind.StrLit || pk == TokenKind.FStrLit { return false }
+        if pk == TokenKind.IntLit || pk == TokenKind.RParen || pk == TokenKind.RBracket || pk == TokenKind.StrLit || pk == TokenKind.FStrLit || pk == TokenKind.Impl || pk == TokenKind.Fn { return false }
         return true
     }
 
