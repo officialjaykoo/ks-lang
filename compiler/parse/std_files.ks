@@ -24,23 +24,30 @@ pub fn load(io: Io, folder: Str, system: Str, inout names: Names) -> List[StdFil
     var paths = List[String].new()
     for of in io.read_dir(folder).unwrap().into_iter() {
         if !of.is_dir {
-            if of.name.ends_with(".ks") { paths.push(of.name.clone()) }
+            if of.name.ends_with(".ks") || of.name.ends_with(".pa") { paths.push(of.name.clone()) }
             continue
         }
-        for inner in io.read_dir(f"{folder}/{of.name}".to_string().as_str()).unwrap().into_iter() { if inner.name.ends_with(".ks") { paths.push(f"{of.name}/{inner.name}".to_string()) } }
+        for inner in io.read_dir(f"{folder}/{of.name}".to_string().as_str()).unwrap().into_iter() { if inner.name.ends_with(".ks") || inner.name.ends_with(".pa") { paths.push(f"{of.name}/{inner.name}".to_string()) } }
     }
     parsed(paths, system, &names, fn(path: Str) -> String => io.read_file(f"{folder}/{path}".to_string().as_str()).unwrap())
 }
 
 // The files of `paths`, as `sync/locks.ks`, without those for other systems; `text` gives each one. The files can have errors.
 pub fn parsed(paths: List[String], system: Str, inout names: Names, text: fn(Str) -> String) -> List[StdFile] {
-    var sorted = List[String].with_capacity(paths.len())
-    for path in paths { sorted.push(path.strip_suffix(".ks").unwrap_or(path.as_str()).to_string()) }
-    sorted.sort()
+    var sorted = List[(String, String)].with_capacity(paths.len())
+    for path in paths {
+        let stem = match path.strip_suffix(".ks") {
+            Some(s) => s,
+            None => path.strip_suffix(".pa").unwrap_or(path.as_str()),
+        }
+        sorted.push((stem.to_string(), path.clone()))
+    }
+    sorted.sort_by(fn(a, b) => a.0 < b.0)
     var all = List[StdFile].with_capacity(sorted.len())
-    for name in sorted.into_iter() {
+    for pair in sorted.into_iter() {
+        let (name, orig) = pair
         if !is_for(name.as_str(), system) { continue }
-        let file = files.parse_file(text(f"{name}.ks".to_string().as_str()), &names)
+        let file = files.parse_file(text(orig.as_str()), &names)
         // The name ends at the `/`.
         let (module, _) = names.intern(name.as_bytes(), 0)
         all.push(StdFile(module: module, name: move name, file: file))

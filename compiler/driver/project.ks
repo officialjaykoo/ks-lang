@@ -47,15 +47,18 @@ fn find[S: System + Sync](os: S, io: BlockingIo, own: Str, from: Str) -> Result[
 
 // The project in a folder, if it is one.
 pub fn read(io: BlockingIo, own: Str, folder: Str) -> Result[Option[Project], String] {
-    let path = f"{folder}{FILE}".to_string()
-    match io.read_file(path.as_str()) {
-        Ok(text) => match manifest.read(text.as_str(), own) {
-            Ok(found) => Ok(Some(Project(folder: folder.to_string(), manifest: found))),
-            Err(of) => Err(f"{path}:{of.line}: {of.text}".to_string()),
-        },
-        Err(IoError.NotFound) => Ok(None),
-        Err(_) => Err(f"cannot read `{path}`".to_string()),
+    for fname in [FILE, "pado.toml"][..] {
+        let path = f"{folder}{fname}".to_string()
+        match io.read_file(path.as_str()) {
+            Ok(text) => match manifest.read(text.as_str(), own) {
+                Ok(found) => return Ok(Some(Project(folder: folder.to_string(), manifest: found))),
+                Err(of) => return Err(f"{path}:{of.line}: {of.text}".to_string()),
+            },
+            Err(IoError.NotFound) => {}
+            Err(_) => return Err(f"cannot read `{path}`".to_string()),
+        }
     }
+    Ok(None)
 }
 
 // The modules in a folder of `src` and in those inside of it. `name` is that of the folder in `use` lines, with a `.` at the end.
@@ -64,7 +67,10 @@ pub fn add_modules[S: System + Sync](os: S, folder: Str, name: Str, inout all: L
         let path = f"{folder}/{file.name}".to_string()
         let stem = match file.name.strip_suffix(".ks") {
             Some(stem) => stem,
-            None => continue,
+            None => match file.name.strip_suffix(".pa") {
+                Some(stem) => stem,
+                None => continue,
+            },
         }
         let module = if stem == "mod" && !name.is_empty() { name[checked ..name.byte_len() - 1].to_string() } else { f"{name}{stem}".to_string() }
         let is_right = !stem.is_empty() && module.as_str() != "mod" && module.as_str().bytes().all(fn(byte) => is_word(byte) || byte == 46) && !stem.contains(".")
@@ -90,14 +96,20 @@ pub fn enter[S: System + Sync](os: S, io: BlockingIo, own: Str, inout o: Options
     }
     let src = f"{found.folder}src".to_string()
     let is_there = fn(name: Str) => os.files_in(src.as_str()).iter().any(fn(file) => file.name.as_str() == name)
-    let (has_main, has_lib) = (is_there("main.ks"), is_there("lib.ks"))
+    let main_file = if is_there("main.ks") { "main.ks" } else if is_there("main.pa") { "main.pa" } else { "" }
+    let lib_file = if is_there("lib.ks") { "lib.ks" } else if is_there("lib.pa") { "lib.pa" } else { "" }
+    let (has_main, has_lib) = (!main_file.is_empty(), !lib_file.is_empty())
     let name = found.manifest.name.clone()
     if !has_main && !has_lib { return Err(f"the package `{name}` needs a `{src}/main.ks` for a program, or a `{src}/lib.ks` for a library".to_string()) }
-    var store = fetch.open(io, own, f"{found.folder}{lock.FILE}".to_string().as_str(), false)?
+    let lock_path = match io.read_file(f"{found.folder}{lock.FILE}".to_string().as_str()) {
+        Ok(_) => f"{found.folder}{lock.FILE}".to_string(),
+        Err(_) => f"{found.folder}pado.lock".to_string(),
+    }
+    var store = fetch.open(io, own, lock_path.as_str(), false)?
     o.packages = packages.find(os, io, own, found.clone(), f"{src}/".to_string().as_str(), &store, &o.c_packages)?
     // `main` is only a start in the first module; `--lib` prefers `lib.ks`.
-    let first = if o.lib != LibKind.None && has_lib { "lib" } else if has_main { "main" } else { "lib" }
-    o.file = f"{src}/{first}.ks".to_string()
+    let first = if o.lib != LibKind.None && has_lib { lib_file } else if has_main { main_file } else { lib_file }
+    o.file = f"{src}/{first}".to_string()
     if (o.command == Command.Build && o.lib == LibKind.None) || o.command == Command.Run {
         if !has_main { return Err(f"`{name}` is a library, as it has no `{src}/main.ks`: use `ksc build --lib`, `ksc check` or `ksc test`".to_string()) }
         if o.command == Command.Build && o.exe.is_empty() {
@@ -135,7 +147,11 @@ pub fn enter_file[S: System + Sync](os: S, io: BlockingIo, own: Str, inout o: Op
     let folder = o.file.as_str()[checked ..end].to_string()
     match find(os, io, own, folder.as_str())? {
         Some(found) => {
-            var store = fetch.open(io, own, f"{found.folder}{lock.FILE}".to_string().as_str(), false)?
+            let lock_path = match io.read_file(f"{found.folder}{lock.FILE}".to_string().as_str()) {
+                Ok(_) => f"{found.folder}{lock.FILE}".to_string(),
+                Err(_) => f"{found.folder}pado.lock".to_string(),
+            }
+            var store = fetch.open(io, own, lock_path.as_str(), false)?
             o.packages = packages.find(os, io, own, move found, folder.as_str(), &store, &o.c_packages)?
         }
         None => {}

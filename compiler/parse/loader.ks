@@ -127,9 +127,9 @@ fn find_text(io: Io, known: Known, file: String) -> Option[(String, u32)] {
 
 // The file of the module at `path`, which has no ending, and its text.
 fn find_file(io: Io, known: Known, folder: Str, path: Str) -> Option[(String, String, u32)] {
-    let ends = ["", "/mod"]
+    let ends = [".ks", "/mod.ks", ".pa", "/mod.pa"]
     for end in ends[..] {
-        let file = f"{folder}{path}{end}.ks".to_string()
+        let file = f"{folder}{path}{end}".to_string()
         match find_text(io, known, file) {
             Some(found) => return Some((file, found.0, found.1)),
             None => {}
@@ -200,7 +200,7 @@ pub fn load_with(io: Io, root: Str, packages: List[Package], others: List[Extra]
     let file_name = root[checked at..]
     let root_name = match file_name.strip_suffix(".ks") {
         Some(name) => name,
-        None => file_name,
+        None => file_name.strip_suffix(".pa").unwrap_or(file_name),
     }
     // The number that each module has or will have: they are read in the order in which they are found.
     var known = Map[String, u32].new()
