@@ -172,6 +172,14 @@ class KsLspClient {
     this.buffer = Buffer.alloc(0);
     this.ready = false;
 
+    if (proc.stdin) {
+      proc.stdin.on("error", () => {});
+    }
+    if (proc.stderr) {
+      proc.stderr.on("data", () => {});
+      proc.stderr.on("error", () => {});
+    }
+
     proc.on("error", (err) => {
       if (this.proc === proc) {
         this.proc = null;
@@ -287,7 +295,9 @@ class KsLspClient {
     }
     const body = Buffer.from(JSON.stringify(obj), "utf8");
     const header = Buffer.from(`Content-Length: ${body.length}\r\n\r\n`, "ascii");
-    proc.stdin.write(Buffer.concat([header, body]));
+    try {
+      proc.stdin.write(Buffer.concat([header, body]));
+    } catch {}
   }
 
   sendNotification(method, params) {

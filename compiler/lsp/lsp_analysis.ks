@@ -194,7 +194,37 @@ pub fn resolve_root[S: System + Sync](os: S, io: BlockingIo, target_path: Str) -
             }
             (norm_target, List.new(), pkgs)
         }
-        None => (norm_target, List.new(), List.new()),
+        None => {
+            // No `ks.toml`: walk up ancestor directories looking for a compiler/package entry file
+            // (`ksc.ks`, `main.ks`, or `lib.ks`) so files inside `compiler/mir/` etc. resolve their modules.
+            var dir = parent_dir(norm_target.as_str())
+            var depth = 0usize
+            while !dir.is_empty() && depth < 6 {
+                let candidates = ["ksc.ks", "main.ks", "lib.ks"]
+                for cand in candidates[..] {
+                    let cand_path = f"{dir}/{cand}".to_string()
+                    if lsp_uri.canonical_key(cand_path.as_str()) != target_key && io.exists(cand_path.as_str()) {
+                        return (cand_path, List.new(), List.new())
+                    }
+                }
+                let next_dir = parent_dir(dir.as_str())
+                if next_dir == dir { break }
+                dir = next_dir
+                depth += 1
+            }
+            (norm_target, List.new(), List.new())
+        }
+    }
+}
+
+fn parent_dir(path: Str) -> String {
+    let trimmed = match path.strip_suffix("/") {
+        Some(t) => t,
+        None => path,
+    }
+    match trimmed.rsplit_once("/") {
+        Some((p, _)) => p.to_string(),
+        None => String.new(),
     }
 }
 
@@ -275,6 +305,45 @@ pub fn analyze[S: System + Sync](os: S, io: BlockingIo, target_path: Str, open_f
     Snapshot(s: s, all: all, checked: Some(p.checked_program), errors: errors, hints: found_hints, root_file: root_file, std_cache_dir: std_cache_dir.to_string(), workspace_files: ws_files)
 }
 
+// Blank out any `use ...` lines reported as load errors (preserving byte offsets)
+// so completion still works in files with unresolved `use foo.bar`.
+fn sanitize_failed_uses(program: loader.Program, inout changed: Map[String, String]) -> bool {
+    var patched_any = false
+    for err in program.errors {
+        let p = err.path.replaced("\\", "/")
+        var src = match changed.get(p) {
+            Some(t) => t.clone(),
+            None => {
+                var found = String.new()
+                for m in program.modules {
+                    if m.path.replaced("\\", "/") == p {
+                        found = m.file.src.clone()
+                        break
+                    }
+                }
+                found
+            }
+        }
+        if src.is_empty() { continue }
+        let b = src.as_bytes()
+        let pos = err.report.span.start.to_usize().min(b.len())
+        var ls = pos
+        while ls > 0 && b[checked ls - 1] != 10u8 { ls -= 1 }
+        var le = pos
+        while le < b.len() && b[checked le] != 10u8 && b[checked le] != 13u8 { le += 1 }
+        let line = src.as_str()[checked ls..le].trim()
+        if line.starts_with("use ") {
+            var next = String.with_capacity(src.byte_len())
+            next.push_str(src.as_str()[checked ..ls])
+            for _ in ls..le { next.push(' ') }
+            next.push_str(src.as_str()[checked le..])
+            let _ = changed.insert(move p, move next)
+            patched_any = true
+        }
+    }
+    patched_any
+}
+
 // Run a fast probed check (no MIR/proofs) with `probe_ident` interned for completion or signature help.
 pub fn analyze_probe[S: System + Sync](os: S, io: BlockingIo, target_path: Str, open_files: Map[String, OpenFile], own: OwnFiles, std_cache_dir: Str, probe_ident: Str) -> Snapshot {
     let (root_file, others, pkgs) = resolve_root(os, io, target_path)
@@ -292,8 +361,15 @@ pub fn analyze_probe[S: System + Sync](os: S, io: BlockingIo, target_path: Str, 
         }
     }
     var before = loader.Program(modules: List.new(), packages: List.new(), errors: List.new())
-    let program = loader.load_with(io, root_file.as_str(), pkgs, others, changed, &before, &all).0
+    var program = loader.load_with(io, root_file.as_str(), pkgs, others, changed, &before, &all).0
+    if !program.errors.is_empty() && sanitize_failed_uses(program, &changed) {
+        var before2 = loader.Program(modules: List.new(), packages: List.new(), errors: List.new())
+        program = loader.load_with(io, root_file.as_str(), pkgs, others, changed, &before2, &all).0
+    }
     let s = Sources(std: std, program: program)
+    if !s.program.errors.is_empty() {
+        return Snapshot(s: s, all: all, checked: None, errors: List.new(), hints: List.new(), root_file: root_file, std_cache_dir: std_cache_dir.to_string(), workspace_files: List.new())
+    }
     let checked_program = check_program.check_program_probe(s, all, probe_name)
     Snapshot(s: s, all: all, checked: Some(checked_program), errors: List.new(), hints: List.new(), root_file: root_file, std_cache_dir: std_cache_dir.to_string(), workspace_files: List.new())
 }

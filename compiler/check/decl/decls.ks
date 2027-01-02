@@ -1042,7 +1042,12 @@ impl Decls {
             }
             ErrorKind.NoItem => {
                 code = Code.E0020
-                text.write_format(f"no item `{name}` in module `{program.modules[checked ModuleId(n: e.other).place()].name}`")
+                let mp = ModuleId(n: e.other).place()
+                if e.other != NONE && mp < program.modules.len() {
+                    text.write_format(f"no item `{name}` in module `{program.modules[checked mp].name}`")
+                } else {
+                    text.write_format(f"no item `{name}` in unknown module")
+                }
                 hint.push_str("verify the `.ks` file path and exported item name")
             }
             ErrorKind.OnlyStd => {

@@ -8,6 +8,7 @@ use base.errors.Report
 use base.names.Names
 use parse.files
 use parse.files.File
+use parse.lexer.Token
 use parse.lexer.TokenKind
 use parse.tree.Part
 
@@ -435,6 +436,14 @@ pub fn format_source(src: Str) -> FormatResult {
     }
 }
 
+fn effective_tok_count(toks: List[Token]) -> usize {
+    var n = toks.len()
+    while n > 0 && (toks[checked n - 1].kind == TokenKind.Eof || toks[checked n - 1].kind == TokenKind.Nl) {
+        n -= 1
+    }
+    n
+}
+
 fn verify_same(old_src: Str, old_file: File, old_names: Names, new_src: Str) -> Result[(), String] {
     var new_names = Names.new()
     let new_file = files.parse_file(new_src.to_string(), &new_names)
@@ -442,11 +451,14 @@ fn verify_same(old_src: Str, old_file: File, old_names: Names, new_src: Str) -> 
         return Err(f"formatter produced syntax error: {new_file.errors[checked 0].message}".to_string())
     }
 
-    // 1. Compare all tokens (kind and text).
-    if old_file.tokens.list.len() != new_file.tokens.list.len() {
-        return Err(f"formatter changed token count ({old_file.tokens.list.len()} -> {new_file.tokens.list.len()})".to_string())
+    // 1. Compare all tokens (kind and text), ignoring trailing `Nl` before `Eof`
+    //    so files without a final newline are not falsely rejected.
+    let old_n = effective_tok_count(old_file.tokens.list)
+    let new_n = effective_tok_count(new_file.tokens.list)
+    if old_n != new_n {
+        return Err(f"formatter changed token count ({old_n} -> {new_n})".to_string())
     }
-    for i in 0..old_file.tokens.list.len() {
+    for i in 0..old_n {
         let a = old_file.tokens.list[checked i]
         let b = new_file.tokens.list[checked i]
         if a.kind != b.kind {
