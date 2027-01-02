@@ -690,7 +690,7 @@ fn detect_type_position(text: Str, prefix_start: usize) -> Option[String] {
 // Compute suffix needed right after `PROBE_IDENT` (on the cursor line) so unfinished calls/blocks parse cleanly:
 // closes unclosed `(` / `[` opened on the cursor line before `cut_pos`, and appends ` {}` for `if`/`match`/`while`/`for`
 // when there is no `{` on the rest of the line.
-fn compute_line_repair(orig_text: Str, cut_pos: usize, rest_start: usize) -> String {
+fn compute_line_repair(orig_text: Str, cut_pos: usize, rest_start: usize) -> (String, bool) {
     let bytes = orig_text.as_bytes()
     var line_start = cut_pos
     while line_start > 0 && bytes[checked line_start - 1] != 10u8 {
@@ -701,15 +701,21 @@ fn compute_line_repair(orig_text: Str, cut_pos: usize, rest_start: usize) -> Str
         line_end += 1
     }
 
+    // Lex the whole cursor line with PROBE_IDENT spliced in so f-string delimiters like
+    // `io.println(f"{p.}")` do not mis-lex the closing `"` as a new string literal.
+    var full_line = String.with_capacity((cut_pos - line_start) + PROBE_IDENT.byte_len() + (line_end - rest_start))
+    full_line.push_str(orig_text[checked line_start..cut_pos])
+    full_line.push_str(PROBE_IDENT)
+    full_line.push_str(orig_text[checked rest_start..line_end])
+
     var tmp_names = Names.new()
-    let before_toks = lexer.lex(orig_text[checked line_start..cut_pos], &tmp_names)
-    let after_toks = lexer.lex(orig_text[checked rest_start..line_end], &tmp_names)
+    let line_toks = lexer.lex(full_line.as_str(), &tmp_names)
 
     var open_stack = List[u8].new()
     var first_kw = TokenKind.Eof
     var has_lbrace = false
-    for i in 0..before_toks.list.len() {
-        let tk = before_toks.list[checked i].kind
+    for i in 0..line_toks.list.len() {
+        let tk = line_toks.list[checked i].kind
         if first_kw == TokenKind.Eof && tk != TokenKind.Nl && tk != TokenKind.Eof {
             first_kw = tk
         }
@@ -718,16 +724,7 @@ fn compute_line_repair(orig_text: Str, cut_pos: usize, rest_start: usize) -> Str
             open_stack.push(41u8) // ')'
         } else if tk == TokenKind.LBracket {
             open_stack.push(93u8) // ']'
-        } else if tk == TokenKind.RParen || tk == TokenKind.RBracket {
-            if !open_stack.is_empty() { let _ = open_stack.pop() }
-        }
-    }
-
-    // Subtract closing delimiters already present on the rest of the line, and detect `{`.
-    for i in 0..after_toks.list.len() {
-        let tk = after_toks.list[checked i].kind
-        if tk == TokenKind.LBrace { has_lbrace = true }
-        if tk == TokenKind.RParen && !open_stack.is_empty() && open_stack[checked open_stack.len() - 1] == 41u8 {
+        } else if tk == TokenKind.RParen && !open_stack.is_empty() && open_stack[checked open_stack.len() - 1] == 41u8 {
             let _ = open_stack.pop()
         } else if tk == TokenKind.RBracket && !open_stack.is_empty() && open_stack[checked open_stack.len() - 1] == 93u8 {
             let _ = open_stack.pop()
@@ -747,7 +744,7 @@ fn compute_line_repair(orig_text: Str, cut_pos: usize, rest_start: usize) -> Str
             repair.push_str(" {}")
         }
     }
-    repair
+    (move repair, first_kw == TokenKind.Match)
 }
 
 pub fn completion[S: System + Sync](os: S, io: BlockingIo, path: Str, uri: Str, orig_text: Str, off: u32, open_files: Map[String, OpenFile], own: OwnFiles, std_cache_dir: Str) -> JVal {
@@ -814,7 +811,7 @@ pub fn completion[S: System + Sync](os: S, io: BlockingIo, path: Str, uri: Str, 
     }
 
     // 3. Patch with `PROBE_IDENT` + delimiter/block repair for unfinished expressions.
-    let repair = compute_line_repair(orig_text, prefix_start, cursor)
+    let (repair, is_match_line) = compute_line_repair(orig_text, prefix_start, cursor)
     var patched = String.with_capacity(orig_text.byte_len() + PROBE_IDENT.byte_len() + repair.byte_len() + 24)
     patched.push_str(orig_text[checked ..prefix_start])
     patched.push_str(PROBE_IDENT)
@@ -825,7 +822,7 @@ pub fn completion[S: System + Sync](os: S, io: BlockingIo, path: Str, uri: Str, 
     // Handle empty `match p. {\n}` by inserting a dummy arm `_ => {}` right after `{`.
     let tail_str = orig_text[checked cursor..]
     let trimmed_tail = tail_str.trim_start()
-    if trimmed_tail.starts_with("{") {
+    if is_match_line && trimmed_tail.starts_with("{") {
         let after_lbrace = trimmed_tail[checked 1..].trim_start()
         if after_lbrace.starts_with("}") {
             let brace_rel = tail_str.byte_len() - trimmed_tail.byte_len() + 1
@@ -939,7 +936,8 @@ pub fn signature_help[S: System + Sync](os: S, io: BlockingIo, path: Str, uri: S
         while call_end < bytes.len() && bytes[checked call_end] != 10u8 && bytes[checked call_end] != 13u8 && bytes[checked call_end] != 125u8 {
             call_end += 1
         }
-        repair = compute_line_repair(orig_text, ec.name_start, call_end)
+        let (rep, _) = compute_line_repair(orig_text, ec.name_start, call_end)
+        repair = move rep
     }
 
     var patched = String.with_capacity(orig_text.byte_len() + PROBE_IDENT.byte_len() + repair.byte_len())

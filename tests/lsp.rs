@@ -1885,6 +1885,8 @@ fn lsp_p2_completion_table_a_through_i() {
         ("g2_ctor_second", "type P { pub a: i64, pub b: i64 }\nfn main() {\n    let _ = P(a: 1, \n}\n", "P(a: 1, ", 8, "b"),
         ("h_eof_unclosed", "type P { pub x: i64 }\nfn main() {\n    let p = P(x: 1)\n    p.", "    p.", 6, "x"),
         ("i_half_use", "use \ntype P { pub x: i64 }\nfn main() {\n    let p = P(x: 1)\n    let _ = p.\n}\n", "let _ = p.", 10, "x"),
+        ("j_if_empty_block", "type P { pub x: i64 }\nfn main() {\n    let p = P(x: 1)\n    if p. { }\n}\n", "if p. { }", 5, "x"),
+        ("k_println_fstring", "type P { pub x: i64 }\nfn main() {\n    let io = BlockingIo.new()\n    let p = P(x: 1)\n    io.println(f\"{p.}\")\n}\n", "{p.}", 3, "x"),
     ];
 
     let mut c = LspClient::start();
