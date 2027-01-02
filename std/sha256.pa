@@ -60,10 +60,17 @@ fn load_word4_be(data: Slice[u8], at: usize) -> Simd[u32, 4] {
 }
 
 // Compresses `blocks` contiguous 64-byte blocks starting at `data[start..]` using x86 SHA-NI.
+// Ported from RustCrypto `sha2/src/sha256/x86_sha.rs`: loads/stores state as two 128-bit vectors
+// (avoiding scalar masked loads) and uses `Simd` shuffles for packing/unpacking `abef`/`cdgh`.
 fn compress_sha_blocks(inout state: Array[u32, 8], data: Slice[u8], start: usize, blocks: usize) {
     assert(blocks <= (data.len() - start) / 64)
-    var abef = Simd[u32, 4].from(state[5], state[4], state[1], state[0])
-    var cdgh = Simd[u32, 4].from(state[7], state[6], state[3], state[2])
+    let dcba = Simd[u32, 4].load(state[..], 0)
+    let hgfe = Simd[u32, 4].load(state[..], 4)
+    let cdab = dcba.shuffle(1, 0, 3, 2)
+    let efgh = hgfe.shuffle(3, 2, 1, 0)
+    var abef = Simd[u32, 4].from(efgh.get(2), efgh.get(3), cdab.get(0), cdab.get(1))
+    var cdgh = Simd[u32, 4].from(efgh.get(0), efgh.get(1), cdab.get(2), cdab.get(3))
+
     var off = start
     for _ in 0..blocks {
         let abef_save = abef
@@ -87,14 +94,12 @@ fn compress_sha_blocks(inout state: Array[u32, 8], data: Slice[u8], start: usize
         cdgh = cdgh + cdgh_save
         off += 64
     }
-    state[0] = abef.get(3)
-    state[1] = abef.get(2)
-    state[2] = cdgh.get(3)
-    state[3] = cdgh.get(2)
-    state[4] = abef.get(1)
-    state[5] = abef.get(0)
-    state[6] = cdgh.get(1)
-    state[7] = cdgh.get(0)
+    let feba = abef.shuffle(3, 2, 1, 0)
+    let dchg = cdgh.shuffle(1, 0, 3, 2)
+    let out_dcba = Simd[u32, 4].from(feba.get(0), feba.get(1), dchg.get(2), dchg.get(3))
+    let out_efgh = Simd[u32, 4].from(feba.get(2), feba.get(3), dchg.get(0), dchg.get(1))
+    out_dcba.store(&state, 0)
+    out_efgh.store(&state, 4)
 }
 
 // Compresses `blocks` contiguous 64-byte blocks starting at `data[start..]` using portable scalar code.
@@ -160,6 +165,44 @@ fn compress_blocks(inout state: Array[u32, 8], data: Slice[u8], start: usize, bl
     }
 }
 
+fn state_to_bytes(state: Array[u32, 8]) -> Array[u8, 32] {
+    var out: Array[u8, 32] = Array.filled(0)
+    let lo = Simd[u32, 4].load(state[..], 0).bitcast[u8]().shuffle(3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12)
+    let hi = Simd[u32, 4].load(state[..], 4).bitcast[u8]().shuffle(3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12)
+    lo.store(&out, 0)
+    hi.store(&out, 16)
+    out
+}
+
+fn finish_state(inout state: Array[u32, 8], inout block: Array[u8, 64], n_in: usize, total_bytes: u64) -> Array[u8, 32] {
+    var n = n_in
+    block[checked n] = 0x80
+    n += 1
+    if n > 56 {
+        while n < 64 {
+            block[checked n] = 0
+            n += 1
+        }
+        compress_blocks(&state, block[..], 0, 1)
+        n = 0
+    }
+    while n < 56 {
+        block[checked n] = 0
+        n += 1
+    }
+    let bits = total_bytes.wrapping_mul(8)
+    block[checked 56] = (bits >> 56u64).wrapping_to_u8()
+    block[checked 57] = (bits >> 48u64).wrapping_to_u8()
+    block[checked 58] = (bits >> 40u64).wrapping_to_u8()
+    block[checked 59] = (bits >> 32u64).wrapping_to_u8()
+    block[checked 60] = (bits >> 24u64).wrapping_to_u8()
+    block[checked 61] = (bits >> 16u64).wrapping_to_u8()
+    block[checked 62] = (bits >> 8u64).wrapping_to_u8()
+    block[checked 63] = bits.wrapping_to_u8()
+    compress_blocks(&state, block[..], 0, 1)
+    state_to_bytes(state)
+}
+
 @derive(Clone)
 pub type Sha256 {
     state: Array[u32, 8],
@@ -184,9 +227,8 @@ impl Sha256 {
         if self.buf_len > 0 {
             let need = 64 - self.buf_len
             let take = if data.len() < need { data.len() } else { need }
-            for i in 0..take {
-                self.buf[checked self.buf_len + i] = data[checked i]
-            }
+            // SAFETY: `self.buf_len + take <= 64` and `take <= data.len()`; regions do not overlap.
+            unsafe { __mem_copy_nonoverlapping[u8](data.as_ptr().addr(), ptr_of(&self.buf).addr() + self.buf_len, take) }
             self.buf_len += take
             off += take
             if self.buf_len == 64 {
@@ -200,45 +242,18 @@ impl Sha256 {
             compress_blocks(&self.state, data, off, full)
             off += full * 64
         }
-        while off < data.len() {
-            self.buf[checked self.buf_len] = data[checked off]
-            self.buf_len += 1
-            off += 1
+        let tail = data.len() - off
+        if tail > 0 {
+            // SAFETY: `tail < 64` and `off + tail == data.len()`; regions do not overlap.
+            unsafe { __mem_copy_nonoverlapping[u8](data.as_ptr().addr() + off, ptr_of(&self.buf).addr(), tail) }
+            self.buf_len = tail
         }
     }
 
     pub fn finish(self) -> Array[u8, 32] {
         var state = self.state
         var block = self.buf
-        var n = self.buf_len
-        block[checked n] = 0x80
-        n += 1
-        if n > 56 {
-            while n < 64 {
-                block[checked n] = 0
-                n += 1
-            }
-            compress_blocks(&state, block[..], 0, 1)
-            n = 0
-        }
-        while n < 56 {
-            block[checked n] = 0
-            n += 1
-        }
-        let bits = self.total_bytes.wrapping_mul(8)
-        for i in 0..8usize {
-            block[checked 56 + i] = (bits >> (56u64 - (i * 8).to_u64())).wrapping_to_u8()
-        }
-        compress_blocks(&state, block[..], 0, 1)
-        var out: Array[u8, 32] = Array.filled(0)
-        for i in 0..8usize {
-            let w = state[checked i]
-            out[checked i * 4] = (w >> 24).wrapping_to_u8()
-            out[checked i * 4 + 1] = (w >> 16).wrapping_to_u8()
-            out[checked i * 4 + 2] = (w >> 8).wrapping_to_u8()
-            out[checked i * 4 + 3] = w.wrapping_to_u8()
-        }
-        out
+        finish_state(&state, &block, self.buf_len, self.total_bytes)
     }
 
     pub fn finish_hex(self) -> String {
@@ -247,9 +262,20 @@ impl Sha256 {
 }
 
 pub fn hash(data: Slice[u8]) -> Array[u8, 32] {
-    var h = Sha256.new()
-    h.update(data)
-    h.finish()
+    var state: Array[u32, 8] = [0x6A09E667, 0xBB67AE85, 0x3C6EF372, 0xA54FF53A, 0x510E527F, 0x9B05688C, 0x1F83D9AB, 0x5BE0CD19]
+    let full = data.len() / 64
+    var off = 0usize
+    if full > 0 {
+        compress_blocks(&state, data, 0, full)
+        off = full * 64
+    }
+    var block: Array[u8, 64] = Array.filled(0)
+    let tail = data.len() - off
+    if tail > 0 {
+        // SAFETY: `tail < 64` and `off + tail == data.len()`; regions do not overlap.
+        unsafe { __mem_copy_nonoverlapping[u8](data.as_ptr().addr() + off, ptr_of(&block).addr(), tail) }
+    }
+    finish_state(&state, &block, tail, data.len().to_u64())
 }
 
 pub fn to_hex(digest: Array[u8, 32]) -> String {
