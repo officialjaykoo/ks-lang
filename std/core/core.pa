@@ -368,7 +368,7 @@ pub trait Io {
     /// Waits for at least `time`. The only error is `Canceled`.
     fn sleep(self, time: Duration) -> Result[(), IoError]
     /// Waits for Ctrl+C, closing the console (Windows), or `SIGINT`/`SIGTERM` (Linux), without a busy loop.
-    fn wait_ctrl_c(self) -> Result[(), IoError]
+    fn wait_ctrl_c(self) -> Result[(), IoError] { Err(IoError.Unsupported) }
     /// `Err(Canceled)` if the task that calls this is canceled, and not in a `cancel_shield`. For long
     /// work without a wait.
     fn check_canceled(self) -> Result[(), IoError] {
@@ -435,6 +435,8 @@ pub trait Io {
     fn append_file(self, path: Str) -> Result[File, IoError] { __file_open(path, 3u32) }
     fn exists(self, path: Str) -> bool { __exists(path) }
     fn stat(self, path: Str) -> Result[FileStat, IoError] { __stat(path) }
+    /// What `path` itself is, without following a link.
+    fn path_kind(self, path: Str) -> Result[PathKind, IoError] { __path_kind(path) }
     /// `Err(AlreadyExists)` if there is something with this name.
     fn create_dir(self, path: Str) -> Result[(), IoError] { __make_dir(path) }
     /// The same with all folders above it that are missing. It is no error if it is there.

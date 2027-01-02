@@ -132,6 +132,16 @@ fn __stat(path: Str) -> Result[FileStat, IoError] {
     Ok(FileStat(size: __two_halves(at, 8usize, 7usize), is_dir: info[0] & 16u32 != 0u32, modified: __date_of_ticks(__two_halves(at, 5usize, 6usize))))
 }
 
+fn __path_kind(path: Str) -> Result[PathKind, IoError] {
+    let name = __wide(path)?
+    let attrs = unsafe { GetFileAttributesW(name.ptr) }
+    if attrs == !0u32 { return Err(__file_error()) }
+    if attrs & 0x400u32 != 0u32 { return Ok(PathKind.Link) }
+    if attrs & 0x10u32 != 0u32 { return Ok(PathKind.Dir) }
+    if attrs & 0x40u32 != 0u32 { return Ok(PathKind.Other) }
+    Ok(PathKind.File)
+}
+
 fn __exists(path: Str) -> bool {
     match __wide(path) {
         Ok(name) => unsafe { GetFileAttributesW(name.ptr) } != !0u32,

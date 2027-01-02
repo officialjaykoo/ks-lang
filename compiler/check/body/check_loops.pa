@@ -181,7 +181,7 @@ impl Checker {
         let names_of = Pattern(is_tuple: f.tree.number(self.part, node.b + 1) != 0, from: node.b + 3, count: f.tree.number(self.part, node.b + 2))
         for i in 0..names_of.count { self.check_variable(node, f.tree.number(self.part, names_of.from + i))? }
         let at = self.node(f, value)
-        if !names_of.is_tuple && at.kind == NodeKind.MethodCall && (f.tree.number(self.part, at.b) == names.ITER || f.tree.number(self.part, at.b) == names.ITER_MUT) && f.tree.number(self.part, at.b + 1) == 0 && f.tree.number(self.part, at.b + 2) == 0 {
+        if at.kind == NodeKind.MethodCall && (f.tree.number(self.part, at.b) == names.ITER || (!names_of.is_tuple && f.tree.number(self.part, at.b) == names.ITER_MUT)) && f.tree.number(self.part, at.b + 1) == 0 && f.tree.number(self.part, at.b + 2) == 0 {
             let before = self.counts()
             match self.for_iter(&h, s, f, node, at, names_of)? {
                 Some(made) => return Ok(made),
@@ -252,6 +252,7 @@ impl Checker {
         let of = if self.is_list(h, ty) { h.pool.list(item)[checked 0] } else if item.kind == Kind.Slice || item.kind == Kind.SliceMut { item.a } else { NONE }
         if of == NONE || !self.is_place(made) || self.is_from_call(made) || !self.is_std_method(h, s, ty, name)? { return Ok(None) }
         if self.has_columns(h, s, ty) {
+            if names_of.is_tuple { return Ok(None) }
             if name == names.ITER_MUT { self.check_columns_change(h, f, made, at.a, name)? }
         } else {
             if name == names.ITER_MUT { return Ok(None) }
@@ -280,9 +281,9 @@ impl Checker {
         let len = self.std_call(&h, impls.head_of(item, 0), names.LEN, of, list, check_types.USIZE, at)?
         let scope = self.scope()
         let given = if kind == check_columns.LENDS { h.with_types(s, self.place(), NONE, h.decls.std_item(names.MUT_ELEM), [of][..])? } else { of }
-        let lname = f.tree.number(self.part, names_of.from)
+        let lname = if names_of.is_tuple { names.NO_NAME } else { f.tree.number(self.part, names_of.from) }
         let local = self.add_local(lname, given, if is_name { hir.IS_LENT } else { 0 })
-        if h.code.record_syms { self.note_local_decl(&h, f, local, lname, node.first, node.last) }
+        if h.code.record_syms && !names_of.is_tuple { self.note_local_decl(&h, f, local, lname, node.first, node.last) }
         if is_virtual || h.is_copy(s, of) != Answer.Yes { self.states[checked local.to_usize()] |= check_bodies.BORROWED }
         let base = self.waiting.len()
         self.waiting.push(self.add(if kind == check_columns.LENDS { Op.HoldOthers } else if is_virtual { Op.HoldElements } else { Op.HoldLen }, list, if is_virtual { index } else { 0 }, check_types.UNIT, at))
@@ -292,6 +293,7 @@ impl Checker {
         } else {
             let place = self.add(Op.Index, list, self.add(Op.Local, index, 0, check_types.USIZE, at), of, at)
             self.waiting.push(self.add(if is_name { Op.Lend } else { Op.Let }, local, place, check_types.UNIT, at))
+            if names_of.is_tuple { self.parts(&h, s, f, node, names_of, local, true)? }
         }
         let r = self.loop_body(&h, s, f, node.a)
         if is_virtual { let _ = self.virtuals.pop() }

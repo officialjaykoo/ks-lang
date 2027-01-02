@@ -37,6 +37,18 @@ fn __stat_with(path: Str, follows: bool) -> Result[FileStat, IoError] {
 
 fn __stat(path: Str) -> Result[FileStat, IoError] { __stat_with(path, true) }
 
+fn __path_kind(path: Str) -> Result[PathKind, IoError] {
+    let name = __path_c(path)?
+    var info: Array[u64, 32] = Array.filled(0u64)
+    // `AT_SYMLINK_NOFOLLOW` (0x100) and `STATX_TYPE` (1).
+    __file_check(unsafe { statx(-100i32, name.as_ptr(), 0x100i32, 1u32, ptr_of(&info).cast[u8]()) })?
+    let kind = (info[3] >> 32u64) & 0xF000u64
+    if kind == 0xA000u64 { return Ok(PathKind.Link) }
+    if kind == 0x4000u64 { return Ok(PathKind.Dir) }
+    if kind == 0x8000u64 { return Ok(PathKind.File) }
+    Ok(PathKind.Other)
+}
+
 /// Where a `dirent` has its name. The byte in front is the kind.
 fn __entry_name() -> usize { 19usize }
 

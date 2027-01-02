@@ -56,13 +56,16 @@ fn __io_unlock(file: *u8) { unsafe { funlockfile(file) } }
 
 extern "C" fn pipe2(fds: *i32, flags: i32) -> i32
 extern "C" fn signal(sig: i32, handler: extern "C" fn(i32)) -> usize
+extern "C" fn sigaction(sig: i32, act: *u8, old: *u8) -> i32
 
 fn __ctrl_c_handler(_sig: i32) {
+    let saved = __io_errno()
     let fd = __atomic_load[i32](__sched_state() + 796usize, 0i32)
     if fd >= 0i32 {
         var b = 1u8
         let _ = unsafe { write(fd, ptr_of(&b), 1usize) }
     }
+    __io_set_errno(saved)
 }
 
 fn __ctrl_c_init() -> Result[(), IoError] {
@@ -80,8 +83,23 @@ fn __ctrl_c_init() -> Result[(), IoError] {
             }
             __atomic_store[i32](s + 792usize, fds[0usize], 2i32)
             __atomic_store[i32](s + 796usize, fds[1usize], 2i32)
-            // `SIGINT` (2) and `SIGTERM` (15).
-            if unsafe { signal(2i32, __ctrl_c_handler) } == !0usize || unsafe { signal(15i32, __ctrl_c_handler) } == !0usize {
+            // `SIGINT` (2) and `SIGTERM` (15). Save the old `SIGINT` action so it can be restored if `SIGTERM` fails.
+            var old_int: Array[u64, 19] = Array.filled(0u64)
+            let has_old = unsafe { sigaction(2i32, Ptr[u8].null(), ptr_of(&old_int).cast[u8]()) } == 0i32
+            if unsafe { signal(2i32, __ctrl_c_handler) } == !0usize {
+                __atomic_store[i32](s + 792usize, -1i32, 2i32)
+                __atomic_store[i32](s + 796usize, -1i32, 2i32)
+                let _ = unsafe { close(fds[0usize]) }
+                let _ = unsafe { close(fds[1usize]) }
+                __atomic_store[u32](state, 0u32, 2i32)
+                return Err(IoError.Failed)
+            }
+            if unsafe { signal(15i32, __ctrl_c_handler) } == !0usize {
+                if has_old {
+                    let _ = unsafe { sigaction(2i32, ptr_of(&old_int).cast[u8](), Ptr[u8].null()) }
+                }
+                __atomic_store[i32](s + 792usize, -1i32, 2i32)
+                __atomic_store[i32](s + 796usize, -1i32, 2i32)
                 let _ = unsafe { close(fds[0usize]) }
                 let _ = unsafe { close(fds[1usize]) }
                 __atomic_store[u32](state, 0u32, 2i32)

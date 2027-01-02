@@ -478,3 +478,138 @@ fn diagnostics_show_error_codes_hints_and_pado_explain() {
         .expect("run pado explain E9999");
     assert!(!bad_exp.status.success());
 }
+
+fn run_pado(name: &str, src: &str) -> String {
+    let tmp = std::env::temp_dir().join(format!("pado_test_{name}"));
+    std::fs::create_dir_all(&tmp).unwrap();
+    let file = tmp.join(format!("{name}.pa"));
+    std::fs::write(&file, src).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_pado"))
+        .args(["run", file.to_str().unwrap()])
+        .output()
+        .expect("run pado");
+    assert!(
+        out.status.success(),
+        "pado run {name} failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+#[test]
+fn part1_review_fixes() {
+    // 1.1: unit pattern `()` in `match`
+    let unit_pat = r#"
+fn unit_ok() -> Result[(), i64] { Ok(()) }
+fn main() {
+    let n = match unit_ok() {
+        Ok(()) => 7,
+        Err(e) => e,
+    }
+    BlockingIo.new().println(f"{n}")
+}
+"#;
+    assert_eq!(run_pado("part1_unit_pat", unit_pat), "7");
+
+    // 1.3: `for (a, b) in xs.iter()` over `List[(String, i64)]` with `a` and `b` borrowed
+    let iter_tuple = r#"
+fn main() {
+    var xs: List[(String, i64)] = List.new()
+    xs.push(("ab".to_string(), 10))
+    xs.push(("cde".to_string(), 20))
+    var total = 0
+    for (a, b) in xs.iter() {
+        total += a.byte_len().wrapping_to_i64() + b
+    }
+    // `xs` is still usable because `a` and `b` were borrowed.
+    BlockingIo.new().println(f"{total} {xs.len()}")
+}
+"#;
+    assert_eq!(run_pado("part1_iter_tuple", iter_tuple), "35 2");
+
+    // 1.4: f-string unclosed `{` help mentions `"` and putting the value in a `let`
+    let tmp = std::env::temp_dir().join("pado_part1_fstr_diag");
+    std::fs::create_dir_all(&tmp).unwrap();
+    let bad_fstr = tmp.join("bad_fstr.pa");
+    std::fs::write(&bad_fstr, "fn main() {\n    let s = f\"user {get(\"id\")}\"\n}\n").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_pado"))
+        .args(["build", bad_fstr.to_str().unwrap()])
+        .output()
+        .expect("run pado build");
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("ends the f-string") && stderr.contains("let"), "unexpected stderr:\n{stderr}");
+
+    // 1.5: custom `impl Io` without `wait_ctrl_c` compiles and returns `Err(IoError.Unsupported)`
+    let custom_io = r#"
+use std.time.Duration
+use std.time.Instant
+use std.net.SocketAddr
+use std.net.TcpListener
+use std.net.TcpStream
+
+type DummyIo { t: Instant }
+impl Io for DummyIo {
+    fn print(self, s: Str) {}
+    fn println(self, s: Str) {}
+    fn eprint(self, s: Str) {}
+    fn eprintln(self, s: Str) {}
+    fn flush(self) {}
+    fn write_file(self, path: Str, content: Str) -> Result[(), IoError] { Err(IoError.Unsupported) }
+    fn write_file_bytes(self, path: Str, data: Slice[u8]) -> Result[(), IoError] { Err(IoError.Unsupported) }
+    fn read_file(self, path: Str) -> Result[String, IoError] { Err(IoError.Unsupported) }
+    fn read_file_bytes(self, path: Str) -> Result[Bytes, IoError] { Err(IoError.Unsupported) }
+    fn read_line(self) -> Result[Option[String], IoError] { Err(IoError.Unsupported) }
+    fn read_line_into(self, inout line: String) -> Result[bool, IoError] { Err(IoError.Unsupported) }
+    fn read_line_bytes_into(self, inout line: Bytes) -> Result[bool, IoError] { Err(IoError.Unsupported) }
+    fn read_all(self) -> Result[String, IoError] { Err(IoError.Unsupported) }
+    fn read_all_bytes(self) -> Result[Bytes, IoError] { Err(IoError.Unsupported) }
+    fn read(self, buf: SliceMut[u8]) -> Result[usize, IoError] { Err(IoError.Unsupported) }
+    fn read_lines_into(self, inout block: Bytes) -> Result[bool, IoError] { Err(IoError.Unsupported) }
+    fn write_bytes(self, data: Slice[u8]) {}
+    fn args(self) -> List[String] { List.new() }
+    fn sleep(self, time: Duration) -> Result[(), IoError] { Err(IoError.Unsupported) }
+    fn now(self) -> Instant { self.t }
+    fn tcp_listen(self, addr: SocketAddr, backlog: u32) -> Result[TcpListener, IoError] { Err(IoError.Unsupported) }
+    fn tcp_local_addr(self, listener: TcpListener) -> Result[SocketAddr, IoError] { Err(IoError.Unsupported) }
+    fn tcp_accept(self, listener: TcpListener) -> Result[TcpStream, IoError] { Err(IoError.Unsupported) }
+    fn tcp_connect(self, addr: SocketAddr) -> Result[TcpStream, IoError] { Err(IoError.Unsupported) }
+    fn tcp_read(self, stream: TcpStream, buf: SliceMut[u8]) -> Result[usize, IoError] { Err(IoError.Unsupported) }
+    fn tcp_write(self, stream: TcpStream, data: Slice[u8]) -> Result[usize, IoError] { Err(IoError.Unsupported) }
+    fn tcp_set_nodelay(self, stream: TcpStream, on: bool) -> Result[(), IoError] { Err(IoError.Unsupported) }
+    fn tcp_set_read_timeout(self, stream: TcpStream, limit: Option[Duration]) -> Result[(), IoError] { Err(IoError.Unsupported) }
+    fn tcp_set_write_timeout(self, stream: TcpStream, limit: Option[Duration]) -> Result[(), IoError] { Err(IoError.Unsupported) }
+    fn tcp_shutdown_write(self, stream: TcpStream) -> Result[(), IoError] { Err(IoError.Unsupported) }
+    fn tcp_close(self, move stream: TcpStream) -> Result[(), IoError] { Err(IoError.Unsupported) }
+}
+fn main() {
+    let io = BlockingIo.new()
+    let d = DummyIo(t: io.now())
+    let ok = match d.wait_ctrl_c() { Err(IoError.Unsupported) => 1, _ => 0 }
+    io.println(f"{ok}")
+}
+"#;
+    assert_eq!(run_pado("part1_custom_io", custom_io), "1");
+
+    // 1.9: `io.path_kind` on dir, file, and missing path
+    let path_kind_src = r#"
+use std.io.PathKind
+
+fn main() {
+    let io = BlockingIo.new()
+    let dir = f"pado_path_kind_{io.random_seed()}".to_string()
+    let file = f"{dir}/a.txt".to_string()
+    let miss = f"{dir}/none.txt".to_string()
+    io.create_dir(dir.as_str()).unwrap()
+    io.write_file(file.as_str(), "hi").unwrap()
+    assert(io.path_kind(dir.as_str()).unwrap() == PathKind.Dir)
+    assert(io.path_kind(file.as_str()).unwrap() == PathKind.File)
+    match io.path_kind(miss.as_str()) { Err(IoError.NotFound) => {}, _ => assert(false) }
+    let _ = io.remove_file(file.as_str())
+    let _ = io.remove_dir(dir.as_str())
+    io.println("ok")
+}
+"#;
+    assert_eq!(run_pado("part1_path_kind", path_kind_src), "ok");
+}

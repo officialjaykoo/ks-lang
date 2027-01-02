@@ -76,16 +76,16 @@ pub fn open(io: BlockingIo, own: Str, path: Str, adds: bool) -> Result[Store, St
     Ok(Store(own: own.to_string(), path: path.to_string(), locked: locked, adds: adds, asked: List.new(), git: String.new(), all: List.new()))
 }
 
-// Adds `.c` and `.h` files in `folder` and its subfolders (skipping dot-folders) so C sources and headers in `src` are hashed too.
-fn add_c_files[S: System + Sync](os: S, folder: Str, inout all: List[Extra]) {
+// Adds every non-`.pa` file in `folder` and its subfolders (skipping dot-folders) so C sources, headers, and any included files in `src` are hashed too.
+fn add_other_files[S: System + Sync](os: S, folder: Str, inout all: List[Extra]) {
     for file in os.files_in(folder).into_iter() {
-        if file.name.ends_with(".c") || file.name.ends_with(".h") {
+        if !file.name.ends_with(".pa") {
             all.push(Extra(name: String.new(), path: f"{folder}/{file.name}".to_string()))
         }
     }
     for inner in os.folders_in(folder).into_iter() {
         if inner.starts_with(".") { continue }
-        add_c_files(os, f"{folder}/{inner}".to_string().as_str(), &all)
+        add_other_files(os, f"{folder}/{inner}".to_string().as_str(), &all)
     }
 }
 
@@ -120,13 +120,13 @@ fn check_fetched_c(of: Source, m: Manifest) -> Result[(), String] {
     Ok(())
 }
 
-// The hash of a package: that of a list with a line for `pado.toml` and each `.pa`, `.c` and `.h` file in `src`, sorted by path. `folder` ends with a `/`.
-// Packages without C files produce the exact same list and hash as before.
+// The hash of a package: that of a list with a line for `pado.toml` and every file in `src`, sorted by path. `folder` ends with a `/`.
+// Packages with only `.pa` files in `src` produce the exact same list and hash as before.
 fn hash_of[S: System + Sync](os: S, io: BlockingIo, folder: Str) -> Result[String, String] {
     var files = List[Extra].new()
     let src_dir = f"{folder}src".to_string()
     project.add_modules(os, src_dir.as_str(), "", &files)?
-    add_c_files(os, src_dir.as_str(), &files)
+    add_other_files(os, src_dir.as_str(), &files)
     files.push(Extra(name: String.new(), path: f"{folder}{project.FILE}".to_string()))
     files.sort_by(fn(a, b) => a.path < b.path)
     var made = String.new()

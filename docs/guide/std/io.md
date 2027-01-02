@@ -37,6 +37,7 @@ trait Io  // the methods of `io`: stdin, stdout, files, other programs, time, th
     append_file(self, path: Str) -> Result[File, IoError]  // opens or makes a file; `write` adds to its end
     exists(self, path: Str) -> bool  // there is a file or folder with this name
     stat(self, path: Str) -> Result[FileStat, IoError]  // its size, its last change, and whether it is a folder
+    path_kind(self, path: Str) -> Result[PathKind, IoError]  // what `path` itself is, without following a link
     rename(self, from: Str, to: Str) -> Result[(), IoError]  // gives a file or folder another name or folder on the same drive; replaces a file
     remove_file(self, path: Str) -> Result[(), IoError]  // removes a file
     create_dir(self, path: Str) -> Result[(), IoError]  // makes a folder; `AlreadyExists` if the name is taken
@@ -79,6 +80,9 @@ File  // an open file, without a buffer: each call is one of the system. Closed 
     write_at(self, data: Slice[u8], pos: u64) -> Result[usize, IoError]  // as `write`, at byte `pos`
     stat(self) -> Result[FileStat, IoError]  // its size and its last change
 FileStat  // from `stat`, with the fields `size: u64`, `is_dir: bool` and `modified: DateTime`
+enum PathKind: File, Dir, Link, Other  // from `path_kind`, without following a link
+PathKind
+    is Eq
 DirEntry  // from `read_dir`, with the fields `name: String`, without the folder, and `is_dir: bool` (false for a link on Linux)
 Path  // functions for paths, which are plain text; none asks the system
     joined(dir: Str, name: Str) -> String  // [A] `name` in the folder `dir`; `name` alone if it is a whole path
@@ -135,7 +139,7 @@ TcpStream  // from `tcp_connect` and `tcp_accept`
 enum IoError: NotFound, PermissionDenied, Failed, AddrInUse, ConnectionRefused, ConnectionReset, TimedOut, Unsupported, InvalidUtf8, Canceled, AlreadyExists  // why I/O failed
 ```
 
-`File`, `FileStat`, `DirEntry`, `Path`, `Command`, `Output` are in `std.io`, dates and durations in `std.time`, sockets in `std.net`. What a thread does with files, programs and `resolve_host` blocks it, also with an `EventedIo`.
+`File`, `FileStat`, `PathKind`, `DirEntry`, `Path`, `Command`, `Output` are in `std.io`, dates and durations in `std.time`, sockets in `std.net`. What a thread does with files, programs and `resolve_host` blocks it, also with an `EventedIo`.
 
 ```pado
 use std.io.Command

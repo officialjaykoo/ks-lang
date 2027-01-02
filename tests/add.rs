@@ -357,5 +357,9 @@ fn c_files_must_stay_in_src_and_are_hashed() {
     p.write(&format!("{folder}/src/c/foo.h"), "#define GOODC_VAL 9\n");
     p.wrong(&["run"], "are not as they were fetched");
     p.write(&format!("{folder}/src/c/foo.h"), &orig_h);
+    // Part 1.8: any non-`.pa` file under `src` (not only `.c` and `.h`) affects the hash.
+    p.write(&format!("{folder}/src/c/extra.txt"), "extra\n");
+    p.wrong(&["run"], "are not as they were fetched");
+    let _ = std::fs::remove_file(format!("{folder}/src/c/extra.txt"));
     assert_eq!(p.right(&["run"]), "7\n");
 }

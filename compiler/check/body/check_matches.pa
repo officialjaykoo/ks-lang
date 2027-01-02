@@ -297,6 +297,9 @@ impl Checker {
                 Err(self.fail(e))
             }
             NodeKind.TuplePattern => {
+                if node.b == 0 && ty == check_types.UNIT {
+                    return Ok(self.add(Op.AnyPattern, 0, 0, ty, node))
+                }
                 let item = h.pool.item(ty)
                 if item.kind != Kind.Tuple { return Err(self.wrong_type(Wrong.NoTupleValue, node, ty)) }
                 let count = h.pool.list(item).len().wrapping_to_u32()

@@ -55,6 +55,26 @@ pub type FileStat {
     pub modified: DateTime,
 }
 
+/// What a path itself is, without following a link.
+pub enum PathKind {
+    File,
+    Dir,
+    Link,
+    Other,
+}
+
+impl Eq for PathKind {
+    fn eq(self, other: PathKind) -> bool {
+        match (self, other) {
+            (PathKind.File, PathKind.File) => true,
+            (PathKind.Dir, PathKind.Dir) => true,
+            (PathKind.Link, PathKind.Link) => true,
+            (PathKind.Other, PathKind.Other) => true,
+            _ => false,
+        }
+    }
+}
+
 /// A file or folder in a folder, from `io.read_dir`.
 pub type DirEntry {
     /// Without the folder.

@@ -63,6 +63,10 @@ fn __ctrl_c_handler(kind: u32) -> i32 {
         let at = __sched_state() + 788usize
         let _ = __atomic_fetch_add[u32](at, 1u32, 4i32)
         __wake_all(at)
+        // Windows ends the process as soon as this returns for close or shutdown; wait so `main` can stop cleanly.
+        if kind == 2u32 || kind == 6u32 {
+            loop { unsafe { Sleep(0xFFFF_FFFFu32) } }
+        }
         return 1i32
     }
     0i32

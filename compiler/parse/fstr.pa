@@ -378,7 +378,7 @@ impl Parser {
             if close >= bytes.len() {
                 return Err(Report.new(
                     Code.E0027, "unclosed `{` in f-string",
-                    Some("close the placeholder with `}` or escape a literal brace as `{{`".to_string()), self.span_of(open, open + 1),
+                    Some("close the placeholder with `}` or escape a literal brace as `{{`; a `\"` ends the f-string, so put expressions with strings into a `let` first".to_string()), self.span_of(open, open + 1),
                 ))
             }
             let untrimmed = raw[checked open + 1..colon]
