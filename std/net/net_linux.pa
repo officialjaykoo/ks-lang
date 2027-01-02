@@ -60,3 +60,6 @@ fn __net_last() -> i32 { 4i32 }
 fn __net_read_limit() -> i32 { 20i32 }
 
 fn __net_write_limit() -> i32 { 21i32 }
+
+/// `IPV6_V6ONLY`.
+fn __net_v6only() -> i32 { 26i32 }

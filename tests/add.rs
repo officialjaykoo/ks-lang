@@ -23,7 +23,7 @@ fn place(name: &str) -> Option<Place> {
     write(&made.folder, "hooks/post-checkout", "#!/bin/sh\necho hook > \"$(dirname \"$0\")/ran\"\n");
     #[cfg(unix)]
     std::fs::set_permissions(made.folder.join("hooks/post-checkout"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-    if made.pado("", &["help"]).1.contains("pado add") {
+    if made.pado("", &["help"]).1.contains("pado.lock") {
         return Some(made);
     }
     eprintln!("skipped: this pado has no packages");
@@ -314,4 +314,48 @@ fn the_bytes_of_the_commit() {
     let mut command = p.command(env!("CARGO_BIN_EXE_pado"), "app");
     let out = command.env("PATH", path).args(["add", "github.com/a/json"]).output().unwrap();
     assert!(String::from_utf8_lossy(&out.stderr).contains("needs `git`"));
+}
+
+#[test]
+fn c_files_must_stay_in_src_and_are_hashed() {
+    let Some(p) = place("c_src") else { return };
+    let host = ["github", "com"].join(".");
+    // Package with C source outside `src` is refused.
+    p.write("hub/a/badsrc/pado.toml", "[package]\nname = \"badsrc\"\n\n[c]\nsources = [\"c/foo.c\"]\n");
+    p.write("hub/a/badsrc/src/lib.pa", "pub fn it() -> i64 { 1 }\n");
+    p.write("hub/a/badsrc/c/foo.c", "int foo(void) { return 1; }\n");
+    p.git("hub/a/badsrc", &["init", "-q"]);
+    p.commit("hub/a/badsrc", "1.0.0");
+    p.app("", &[]);
+    p.wrong(&["add", &format!("{host}/a/badsrc")], "outside `src`");
+
+    // Package with C include folder outside `src` is refused.
+    p.write("hub/a/badinc/pado.toml", "[package]\nname = \"badinc\"\n\n[c]\nsources = [\"src/foo.c\"]\ninclude = [\"inc\"]\n");
+    p.write("hub/a/badinc/src/lib.pa", "pub fn it() -> i64 { 1 }\n");
+    p.write("hub/a/badinc/src/foo.c", "int foo(void) { return 1; }\n");
+    p.write("hub/a/badinc/inc/foo.h", "#define FOO 1\n");
+    p.git("hub/a/badinc", &["init", "-q"]);
+    p.commit("hub/a/badinc", "1.0.0");
+    p.wrong(&["add", &format!("{host}/a/badinc")], "outside `src`");
+
+    // Package with C source and header inside `src` succeeds, and changes to `.c` or `.h` change its hash.
+    p.write("hub/a/goodc/pado.toml", "[package]\nname = \"goodc\"\n\n[c]\nsources = [\"src/c/foo.c\"]\ninclude = [\"src/c\"]\n");
+    p.write("hub/a/goodc/src/lib.pa", "extern \"C\" fn goodc_val() -> i64\npub fn it() -> i64 { unsafe { goodc_val() } }\n");
+    p.write("hub/a/goodc/src/c/foo.h", "#define GOODC_VAL 7\n");
+    p.write("hub/a/goodc/src/c/foo.c", "#include \"foo.h\"\nlong long goodc_val(void) { return GOODC_VAL; }\n");
+    p.git("hub/a/goodc", &["init", "-q"]);
+    p.commit("hub/a/goodc", "1.0.0");
+    p.app("", &["goodc"]);
+    p.right(&["add", &format!("{host}/a/goodc")]);
+    assert_eq!(p.right(&["run"]), "7\n");
+    let folder = p.cached("goodc", "v1.0.0");
+    let orig_c = p.read(&format!("{folder}/src/c/foo.c"));
+    let orig_h = p.read(&format!("{folder}/src/c/foo.h"));
+    p.write(&format!("{folder}/src/c/foo.c"), "long long goodc_val(void) { return 9; }\n");
+    p.wrong(&["run"], "are not as they were fetched");
+    p.write(&format!("{folder}/src/c/foo.c"), &orig_c);
+    p.write(&format!("{folder}/src/c/foo.h"), "#define GOODC_VAL 9\n");
+    p.wrong(&["run"], "are not as they were fetched");
+    p.write(&format!("{folder}/src/c/foo.h"), &orig_h);
+    assert_eq!(p.right(&["run"]), "7\n");
 }

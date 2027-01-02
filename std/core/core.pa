@@ -367,6 +367,8 @@ pub trait Io {
 
     /// Waits for at least `time`. The only error is `Canceled`.
     fn sleep(self, time: Duration) -> Result[(), IoError]
+    /// Waits for Ctrl+C, closing the console (Windows), or `SIGINT`/`SIGTERM` (Linux), without a busy loop.
+    fn wait_ctrl_c(self) -> Result[(), IoError]
     /// `Err(Canceled)` if the task that calls this is canceled, and not in a `cancel_shield`. For long
     /// work without a wait.
     fn check_canceled(self) -> Result[(), IoError] {
@@ -474,6 +476,8 @@ pub trait Io {
         self.check_canceled()?
         __net_connect_within(addr, __net_millis(limit)?)
     }
+    /// The address of the other side of `stream`. An IPv4 client on a `[::]` listener comes out as IPv4.
+    fn tcp_peer_addr(self, stream: TcpStream) -> Result[SocketAddr, IoError] { __net_peer_addr(stream) }
     /// Whether the connection is open and has nothing to read. It never waits. For a stream that was kept for later: `false` if the
     /// other side has closed it, or has sent something that nobody asked for. It can still close right after this.
     fn tcp_is_idle(self, stream: TcpStream) -> bool { __net_is_idle(stream.socket) }
@@ -606,6 +610,8 @@ impl Io for BlockingIo {
     }
 
     fn sleep(self, time: Duration) -> Result[(), IoError] { __thread_sleep_for(time) }
+
+    fn wait_ctrl_c(self) -> Result[(), IoError] { __ctrl_c_wait_blocking(self) }
 
     fn now(self) -> Instant { Instant(nanos: __clock().to_u64()) }
 

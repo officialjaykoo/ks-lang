@@ -14,6 +14,7 @@ extern "C" fn send(socket: usize, buf: *u8, len: i32, flags: i32) -> i32
 extern "C" fn setsockopt(socket: usize, level: i32, name: i32, val: *u8, len: i32) -> i32
 extern "C" fn shutdown(socket: usize, how: i32) -> i32
 extern "C" fn getsockname(socket: usize, addr: *u8, addr_len: *i32) -> i32
+extern "C" fn getpeername(socket: usize, addr: *u8, addr_len: *i32) -> i32
 extern "C" fn closesocket(socket: usize) -> i32
 extern "C" fn recvfrom(socket: usize, buf: *u8, len: i32, flags: i32, from: *u8, from_len: *i32) -> i32
 extern "C" fn sendto(socket: usize, buf: *u8, len: i32, flags: i32, to: *u8, to_len: i32) -> i32
@@ -70,7 +71,14 @@ fn __net_socket_of(family: i32, kind: i32, protocol: i32) -> Result[usize, IoErr
 
 fn __net_listen(addr: SocketAddr, backlog: u32) -> Result[TcpListener, IoError] {
     let listener = TcpListener(socket: __net_socket(addr)?, evented: false)
-    // No `SO_REUSEADDR`: on Windows it lets two programs share a port that is in use.
+    // `SO_EXCLUSIVEADDRUSE` (-5): no other program can take the port, even with `SO_REUSEADDR`.
+    var on = 1u32
+    __net_check(unsafe { setsockopt(listener.socket, 0xFFFFi32, -5i32, ptr_of(&on).cast[u8](), 4i32) })?
+    if addr.__is_unspecified_v6() {
+        // `IPV6_V6ONLY` off so `[::]` takes IPv4 connections too, as on Linux.
+        var off = 0u32
+        __net_check(unsafe { setsockopt(listener.socket, 41i32, 27i32, ptr_of(&off).cast[u8](), 4i32) })?
+    }
     var raw = addr.to_raw()
     __net_check(unsafe { bind(listener.socket, ptr_of(&raw).cast[u8](), addr.raw_len()) })?
     __net_check(unsafe { listen(listener.socket, backlog.wrapping_to_i32()) })?
@@ -200,6 +208,13 @@ fn __net_local_addr(listener: TcpListener) -> Result[SocketAddr, IoError] {
     var len = 32i32
     __net_check(unsafe { getsockname(listener.socket, ptr_of(&raw).cast[u8](), ptr_of(&len)) })?
     Ok(SocketAddr.from_raw(raw))
+}
+
+fn __net_peer_addr(stream: TcpStream) -> Result[SocketAddr, IoError] {
+    var raw: Array[u64, 4] = [0u64, 0u64, 0u64, 0u64]
+    var len = 32i32
+    __net_check(unsafe { getpeername(stream.socket, ptr_of(&raw).cast[u8](), ptr_of(&len)) })?
+    Ok(SocketAddr.from_raw(raw).__unmap_v4())
 }
 
 fn __net_close(socket: usize) -> Result[(), IoError] {

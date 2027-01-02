@@ -408,3 +408,118 @@ fn main() {
     let one = "idle no no idle no idle no \n";
     assert_eq!(out, format!("{one}{one}"));
 }
+
+#[test]
+fn peer_addr_dual_stack_and_exclusive_bind() {
+    let out = run_pado(
+        "peer_dual",
+        r#"
+use std.io.EventedIo
+use std.net.SocketAddr
+use std.time.Duration
+
+fn check_v4[I: Io + Sync](io: I) {
+    let listener = io.tcp_listen(SocketAddr.v4(127, 0, 0, 1, 0), 8).unwrap()
+    let addr = io.tcp_local_addr(listener).unwrap()
+    // Second listener on the same port must fail (SO_EXCLUSIVEADDRUSE on Windows).
+    assert(io.tcp_listen(addr, 8).is_err())
+    task_group g {
+        g.start(fn() {
+            let s = io.tcp_accept(listener).unwrap()
+            let peer = io.tcp_peer_addr(s).unwrap()
+            assert(!peer.is_v6() && peer.port() != 0u16)
+            assert(f"{peer}".to_string().as_str().starts_with("127.0.0.1:"))
+            io.tcp_write_all(s, "ok".as_bytes()).unwrap()
+            let _ = io.tcp_close(move s)
+        })
+        let c = io.tcp_connect(addr).unwrap()
+        let peer = io.tcp_peer_addr(c).unwrap()
+        assert(peer == addr)
+        var buf = List[u8].filled(8, 0)
+        assert(io.tcp_read(c, buf.as_slice_mut()).unwrap() == 2)
+        let _ = io.tcp_close(move c)
+    }
+}
+
+fn check_dual[I: Io + Sync](io: I) {
+    let any_v6 = SocketAddr.v6([0, 0, 0, 0, 0, 0, 0, 0], 0)
+    let listener = match io.tcp_listen(any_v6, 8) {
+        Ok(l) => l,
+        Err(_) => return,
+    }
+    let port = io.tcp_local_addr(listener).unwrap().port()
+    // IPv4 client connects to `[::]:port` and peer_addr comes out as IPv4.
+    task_group g {
+        g.start(fn() {
+            let s = io.tcp_accept(listener).unwrap()
+            let peer = io.tcp_peer_addr(s).unwrap()
+            assert(!peer.is_v6() && peer.port() != 0u16)
+            assert(f"{peer}".to_string().as_str().starts_with("127.0.0.1:"))
+            io.tcp_write_all(s, "4".as_bytes()).unwrap()
+            let _ = io.tcp_close(move s)
+        })
+        let c = io.tcp_connect_within(SocketAddr.v4(127, 0, 0, 1, port), Some(Duration.from_secs(3))).unwrap()
+        var buf = List[u8].filled(4, 0)
+        assert(io.tcp_read(c, buf.as_slice_mut()).unwrap() == 1 && buf[0] == 52u8)
+        let _ = io.tcp_close(move c)
+    }
+    // IPv6 client connects to `[::]:port` and peer_addr comes out as IPv6 `[::1]:...`.
+    task_group g {
+        g.start(fn() {
+            let s = io.tcp_accept(listener).unwrap()
+            let peer = io.tcp_peer_addr(s).unwrap()
+            assert(peer.is_v6() && peer.port() != 0u16)
+            assert(f"{peer}".to_string().as_str().starts_with("[::1]:"))
+            io.tcp_write_all(s, "6".as_bytes()).unwrap()
+            let _ = io.tcp_close(move s)
+        })
+        let c = io.tcp_connect_within(SocketAddr.v6([0, 0, 0, 0, 0, 0, 0, 1], port), Some(Duration.from_secs(3))).unwrap()
+        var buf = List[u8].filled(4, 0)
+        assert(io.tcp_read(c, buf.as_slice_mut()).unwrap() == 1 && buf[0] == 54u8)
+        let _ = io.tcp_close(move c)
+    }
+}
+
+fn main() {
+    let io = BlockingIo.new()
+    check_v4(io)
+    check_v4(EventedIo.new())
+    check_dual(io)
+    check_dual(EventedIo.new())
+    io.println("ok")
+}
+"#,
+    );
+    assert_eq!(out, "ok\n");
+}
+
+#[test]
+fn wait_ctrl_c_can_be_canceled() {
+    let out = run_pado(
+        "ctrl_c_cancel",
+        r#"
+use std.io.EventedIo
+use std.sync.AtomicBool
+use std.sync.Ordering
+use std.time.Duration
+
+fn main() {
+    let io = EventedIo.new()
+    let got_cancel = AtomicBool.new(false)
+    task_group g {
+        g.start(fn() {
+            match io.wait_ctrl_c() {
+                Err(IoError.Canceled) => { got_cancel.store(true, Ordering.Release) }
+                _ => {}
+            }
+        })
+        io.sleep(Duration.from_millis(50)).unwrap()
+        g.cancel_all()
+    }
+    assert(got_cancel.load(Ordering.Acquire))
+    io.println("ok")
+}
+"#,
+    );
+    assert_eq!(out, "ok\n");
+}

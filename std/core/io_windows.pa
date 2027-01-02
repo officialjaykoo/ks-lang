@@ -54,3 +54,48 @@ fn __io_widen(file: *u8) { let _ = unsafe { setvbuf(file, Ptr[u8].null(), 0i32, 
 fn __io_lock(file: *u8) { unsafe { _lock_file(file) } }
 
 fn __io_unlock(file: *u8) { unsafe { _unlock_file(file) } }
+
+extern "C" fn SetConsoleCtrlHandler(handler: extern "C" fn(u32) -> i32, add: i32) -> i32
+
+fn __ctrl_c_handler(kind: u32) -> i32 {
+    // `CTRL_C_EVENT` (0), `CTRL_BREAK_EVENT` (1), `CTRL_CLOSE_EVENT` (2), `CTRL_SHUTDOWN_EVENT` (6).
+    if kind == 0u32 || kind == 1u32 || kind == 2u32 || kind == 6u32 {
+        let at = __sched_state() + 788usize
+        let _ = __atomic_fetch_add[u32](at, 1u32, 4i32)
+        __wake_all(at)
+        return 1i32
+    }
+    0i32
+}
+
+fn __ctrl_c_init() -> Result[(), IoError] {
+    let state = __sched_state() + 784usize
+    loop {
+        let cur = __atomic_load[u32](state, 1i32)
+        if cur == 2u32 { return Ok(()) }
+        if cur == 0u32 && __atomic_cmpxchg[u32](state, 0u32, 1u32, 4i32, 1i32).0 {
+            if unsafe { SetConsoleCtrlHandler(__ctrl_c_handler, 1i32) } == 0i32 {
+                __atomic_store[u32](state, 0u32, 2i32)
+                return Err(IoError.Failed)
+            }
+            __atomic_store[u32](state, 2u32, 2i32)
+            return Ok(())
+        }
+        __spin_hint()
+    }
+}
+
+fn __ctrl_c_wait[I: Io](io: I) -> Result[(), IoError] {
+    __ctrl_c_init()?
+    io.check_canceled()?
+    let at = __sched_state() + 788usize
+    let seen = __atomic_load[u32](at, 4i32)
+    loop {
+        if __atomic_load[u32](at, 4i32) != seen { return Ok(()) }
+        if !io.__wait_on(at, seen, true) { return Err(IoError.Canceled) }
+    }
+}
+
+fn __ctrl_c_wait_blocking(io: BlockingIo) -> Result[(), IoError] { __ctrl_c_wait(io) }
+
+fn __ctrl_c_wait_evented(io: EventedIo) -> Result[(), IoError] { __ctrl_c_wait(io) }

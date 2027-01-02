@@ -53,3 +53,113 @@ fn __io_widen(file: *u8) {}
 fn __io_lock(file: *u8) { unsafe { flockfile(file) } }
 
 fn __io_unlock(file: *u8) { unsafe { funlockfile(file) } }
+
+extern "C" fn pipe2(fds: *i32, flags: i32) -> i32
+extern "C" fn signal(sig: i32, handler: extern "C" fn(i32)) -> usize
+
+fn __ctrl_c_handler(_sig: i32) {
+    let fd = __atomic_load[i32](__sched_state() + 796usize, 0i32)
+    if fd >= 0i32 {
+        var b = 1u8
+        let _ = unsafe { write(fd, ptr_of(&b), 1usize) }
+    }
+}
+
+fn __ctrl_c_init() -> Result[(), IoError] {
+    let s = __sched_state()
+    let state = s + 784usize
+    loop {
+        let cur = __atomic_load[u32](state, 1i32)
+        if cur == 2u32 { return Ok(()) }
+        if cur == 0u32 && __atomic_cmpxchg[u32](state, 0u32, 1u32, 4i32, 1i32).0 {
+            var fds: Array[i32, 2] = [-1i32, -1i32]
+            // `O_CLOEXEC | O_NONBLOCK`.
+            if unsafe { pipe2(ptr_of(&fds).cast[i32](), 0x80800i32) } != 0i32 {
+                __atomic_store[u32](state, 0u32, 2i32)
+                return Err(IoError.Failed)
+            }
+            __atomic_store[i32](s + 792usize, fds[0usize], 2i32)
+            __atomic_store[i32](s + 796usize, fds[1usize], 2i32)
+            // `SIGINT` (2) and `SIGTERM` (15).
+            if unsafe { signal(2i32, __ctrl_c_handler) } == !0usize || unsafe { signal(15i32, __ctrl_c_handler) } == !0usize {
+                let _ = unsafe { close(fds[0usize]) }
+                let _ = unsafe { close(fds[1usize]) }
+                __atomic_store[u32](state, 0u32, 2i32)
+                return Err(IoError.Failed)
+            }
+            __atomic_store[u32](state, 2u32, 2i32)
+            return Ok(())
+        }
+        __spin_hint()
+    }
+}
+
+fn __ctrl_c_drain(fd: i32) -> bool {
+    var got = false
+    var buf: Array[u8, 64] = Array.filled(0u8)
+    loop {
+        let n = unsafe { read(fd, ptr_of(&buf).cast[u8](), 64usize) }
+        if n > 0isize {
+            got = true
+        } else if n < 0isize && __io_errno() == 4i32 {
+            continue
+        } else {
+            break
+        }
+    }
+    got
+}
+
+fn __ctrl_c_wait_blocking(io: BlockingIo) -> Result[(), IoError] {
+    __ctrl_c_init()?
+    io.check_canceled()?
+    let s = __sched_state()
+    let fd = __atomic_load[i32](s + 792usize, 1i32)
+    let count = s + 788usize
+    let seen = __atomic_load[u32](count, 4i32)
+    loop {
+        if __ctrl_c_drain(fd) {
+            let _ = __atomic_fetch_add[u32](count, 1u32, 4i32)
+            __wake_all(count)
+            return Ok(())
+        }
+        if __atomic_load[u32](count, 4i32) != seen { return Ok(()) }
+        let _ = __net_poll(fd.wrapping_to_usize(), 1usize, -1i32)
+    }
+}
+
+fn __ctrl_c_wait_evented(_io: EventedIo) -> Result[(), IoError] {
+    __ctrl_c_init()?
+    if __cancels() { __evented_check()? }
+    let s = __sched_state()
+    let fd = __atomic_load[i32](s + 792usize, 1i32).wrapping_to_usize()
+    let joined = s + 800usize
+    loop {
+        let cur = __atomic_load[u32](joined, 1i32)
+        if cur == 2u32 { break }
+        if cur == 0u32 && __atomic_cmpxchg[u32](joined, 0u32, 1u32, 4i32, 1i32).0 {
+            match __ready_join(fd) {
+                Ok(()) => { __atomic_store[u32](joined, 2u32, 2i32) }
+                Err(e) => {
+                    __atomic_store[u32](joined, 0u32, 2i32)
+                    return Err(e)
+                }
+            }
+            break
+        }
+        __spin_hint()
+    }
+    let cell = __ready_cell(fd)
+    let count = s + 788usize
+    let seen = __atomic_load[u32](count, 4i32)
+    loop {
+        let rseen = __atomic_load[usize](cell + 24usize, 1i32)
+        if __ctrl_c_drain(fd.wrapping_to_i32()) {
+            let _ = __atomic_fetch_add[u32](count, 1u32, 4i32)
+            __wake_all(count)
+            return Ok(())
+        }
+        if __atomic_load[u32](count, 4i32) != seen { return Ok(()) }
+        __ready_wait(cell, 8usize, rseen, 0usize)?
+    }
+}

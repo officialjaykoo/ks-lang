@@ -100,6 +100,19 @@ impl SocketAddr {
         let two = (if i < 4usize { self.ip[0usize] } else { self.ip[1usize] }) >> ((i & 3usize) * 16usize)
         ((two & 255u64) << 8u64) | ((two >> 8u64) & 255u64)
     }
+
+    /// Turns an IPv4-mapped IPv6 address (`::ffff:a.b.c.d`) into the IPv4 address it stands for.
+    fn __unmap_v4(self) -> SocketAddr {
+        if self.is_v6 && self.ip[0usize] == 0u64 && (self.ip[1usize] & 0xFFFF_FFFFu64) == 0xFFFF_0000u64 {
+            return SocketAddr.__v4(self.ip[1usize] >> 32u64, self.port)
+        }
+        self
+    }
+
+    /// Whether this is `[::]` (any IPv6 address).
+    fn __is_unspecified_v6(self) -> bool {
+        self.is_v6 && self.ip[0usize] == 0u64 && self.ip[1usize] == 0u64
+    }
 }
 
 /// Digits only, without a zero in front.

@@ -76,10 +76,57 @@ pub fn open(io: BlockingIo, own: Str, path: Str, adds: bool) -> Result[Store, St
     Ok(Store(own: own.to_string(), path: path.to_string(), locked: locked, adds: adds, asked: List.new(), git: String.new(), all: List.new()))
 }
 
-// The hash of a package: that of a list with a line for `pado.toml` and each `.pa` file in `src`, sorted by path. `folder` ends with a `/`.
+// Adds `.c` and `.h` files in `folder` and its subfolders (skipping dot-folders) so C sources and headers in `src` are hashed too.
+fn add_c_files[S: System + Sync](os: S, folder: Str, inout all: List[Extra]) {
+    for file in os.files_in(folder).into_iter() {
+        if file.name.ends_with(".c") || file.name.ends_with(".h") {
+            all.push(Extra(name: String.new(), path: f"{folder}/{file.name}".to_string()))
+        }
+    }
+    for inner in os.folders_in(folder).into_iter() {
+        if inner.starts_with(".") { continue }
+        add_c_files(os, f"{folder}/{inner}".to_string().as_str(), &all)
+    }
+}
+
+// Whether a relative path resolves to `src` or inside `src/`.
+fn is_inside_src(path: Str) -> bool {
+    if path.is_empty() || path.starts_with("/") || path.starts_with("\\") || path.contains(":") { return false }
+    let norm = path.replaced("\\", "/")
+    var parts = List[Str].new()
+    for part in norm.as_str().split("/") {
+        if part == ".." {
+            if parts.is_empty() { return false }
+            let _ = parts.pop()
+        } else if !part.is_empty() && part != "." {
+            parts.push(part)
+        }
+    }
+    !parts.is_empty() && parts[checked 0] == "src"
+}
+
+// `pado add` checks out only `pado.toml` and `src`, so fetched packages must keep all `[c]` sources and include folders inside `src`.
+fn check_fetched_c(of: Source, m: Manifest) -> Result[(), String] {
+    for s in m.c.sources {
+        if !is_inside_src(s.as_str()) {
+            return Err(f"`{of.text()}` has C source `{s}` outside `src`: `pado add` only checks out `{project.FILE}` and `src`".to_string())
+        }
+    }
+    for inc in m.c.include {
+        if !is_inside_src(inc.as_str()) {
+            return Err(f"`{of.text()}` has C include folder `{inc}` outside `src`: `pado add` only checks out `{project.FILE}` and `src`".to_string())
+        }
+    }
+    Ok(())
+}
+
+// The hash of a package: that of a list with a line for `pado.toml` and each `.pa`, `.c` and `.h` file in `src`, sorted by path. `folder` ends with a `/`.
+// Packages without C files produce the exact same list and hash as before.
 fn hash_of[S: System + Sync](os: S, io: BlockingIo, folder: Str) -> Result[String, String] {
     var files = List[Extra].new()
-    project.add_modules(os, f"{folder}src".to_string().as_str(), "", &files)?
+    let src_dir = f"{folder}src".to_string()
+    project.add_modules(os, src_dir.as_str(), "", &files)?
+    add_c_files(os, src_dir.as_str(), &files)
     files.push(Extra(name: String.new(), path: f"{folder}{project.FILE}".to_string()))
     files.sort_by(fn(a, b) => a.path < b.path)
     var made = String.new()
@@ -202,7 +249,19 @@ impl Store {
         os.remove(f"{bare}/index".to_string().as_str())
         let hooks = f"core.hooksPath={bare}/none".to_string()
         let is_there = self.run_git(os, io, ["-C", made.as_str(), git_dir.as_str(), "--work-tree=.", "-c", hooks.as_str(), "-c", "core.symlinks=false", "checkout", "--quiet", "--force", commit, "--", project.FILE, "src"][..], "")?
-        let hash = if is_there { hash_of(os, io, f"{made}/".to_string().as_str()) } else { Err(f"`{of.text()}` is no package of Pado: it needs a `{project.FILE}` and a folder `src`".to_string()) }
+        let hash: Result[String, String] = if is_there {
+            let made_dir = f"{made}/".to_string()
+            match project.read(io, self.own.as_str(), made_dir.as_str()) {
+                Ok(Some(p)) => match check_fetched_c(of, p.manifest) {
+                    Ok(_) => hash_of(os, io, made_dir.as_str()),
+                    Err(why) => Err(why),
+                },
+                Ok(None) => Err(f"cannot read `{made_dir}{project.FILE}`".to_string()),
+                Err(why) => Err(why),
+            }
+        } else {
+            Err(f"`{of.text()}` is no package of Pado: it needs a `{project.FILE}` and a folder `src`".to_string())
+        }
         let end = f"{place}/{commit}".to_string()
         let result: Result[(), String] = match hash {
             Ok(hash) => {
@@ -263,6 +322,7 @@ impl Store {
             Some(found) => found,
             None => return Err(f"cannot read `{folder}{project.FILE}`".to_string()),
         }
+        check_fetched_c(of, found.manifest)?
         for d in found.manifest.dependencies {
             if d.source.is_none() { return Err(f"`{of.text()}` needs the folder `{d.from}`, which only the project that is built can: its `{d.name}` has to be a repository too".to_string()) }
         }

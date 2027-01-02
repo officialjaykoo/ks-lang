@@ -11,6 +11,7 @@ extern "C" fn setsockopt(socket: i32, level: i32, name: i32, val: *u8, len: u32)
 extern "C" fn getsockopt(socket: i32, level: i32, name: i32, val: *u8, len: *u32) -> i32
 extern "C" fn shutdown(socket: i32, how: i32) -> i32
 extern "C" fn getsockname(socket: i32, addr: *u8, addr_len: *u32) -> i32
+extern "C" fn getpeername(socket: i32, addr: *u8, addr_len: *u32) -> i32
 extern "C" fn close(file: i32) -> i32
 extern "C" fn poll(files: *u8, count: u64, millis: i32) -> i32
 
@@ -75,6 +76,11 @@ fn __net_listen_as(addr: SocketAddr, backlog: u32, evented: bool) -> Result[TcpL
     // Without it a server cannot start again for a minute. Two programs still cannot share a port.
     var on = 1u32
     __net_check(unsafe { setsockopt(listener.socket.wrapping_to_i32(), __net_level(), __net_reuse(), ptr_of(&on).cast[u8](), 4u32) })?
+    if addr.__is_unspecified_v6() {
+        // `IPV6_V6ONLY` off so `[::]` always takes IPv4 connections too, regardless of sysctl.
+        var off = 0u32
+        __net_check(unsafe { setsockopt(listener.socket.wrapping_to_i32(), 41i32, __net_v6only(), ptr_of(&off).cast[u8](), 4u32) })?
+    }
     var raw = addr.to_raw()
     __net_check(unsafe { bind(listener.socket.wrapping_to_i32(), ptr_of(&raw).cast[u8](), addr.raw_len().wrapping_to_u32()) })?
     __net_check(unsafe { listen(listener.socket.wrapping_to_i32(), backlog.wrapping_to_i32()) })?
@@ -184,6 +190,13 @@ fn __net_local_addr(listener: TcpListener) -> Result[SocketAddr, IoError] {
     var len = 32u32
     __net_check(unsafe { getsockname(listener.socket.wrapping_to_i32(), ptr_of(&raw).cast[u8](), ptr_of(&len)) })?
     Ok(SocketAddr.from_raw(raw))
+}
+
+fn __net_peer_addr(stream: TcpStream) -> Result[SocketAddr, IoError] {
+    var raw: Array[u64, 4] = [0u64, 0u64, 0u64, 0u64]
+    var len = 32u32
+    __net_check(unsafe { getpeername(stream.socket.wrapping_to_i32(), ptr_of(&raw).cast[u8](), ptr_of(&len)) })?
+    Ok(SocketAddr.from_raw(raw).__unmap_v4())
 }
 
 fn __net_close(socket: usize) -> Result[(), IoError] {

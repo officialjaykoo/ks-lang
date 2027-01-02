@@ -55,4 +55,4 @@ These rules apply to every coding session (human or agent) in this repository.
 - There is no log of sessions. What was done and why goes into the commit message.
 - If the state, the next steps, a question or a known issue changed, change `docs/HANDOFF.md`. Overwrite; it must not grow. If you changed what another doc says, change that doc in the same commit.
 - Leave no scratch files. Commit with a clear message and push to `origin main` (https://github.com/officialjaykoo/pado-lang).
-- If you cannot run shell commands (`cargo`, `git`), finish the file edits and end your report with the exact PowerShell commands the owner should run in `C:\PADO` (related tests, `git add` with explicit paths, `git commit`, `git push`).
+- If you cannot run shell commands (`cargo`, `git`), finish the file edits and end your report with the exact PowerShell commands the owner should run in `C:\pado-lang` (related tests, `git add` with explicit paths, `git commit`, `git push`).

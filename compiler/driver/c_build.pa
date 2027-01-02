@@ -39,7 +39,7 @@ pub fn system_include_args[S: System + Sync](os: S) -> List[String] {
     let bundled_mingw = f"{dir}/include/mingw".to_string()
     if !os.files_in(bundled_clang.as_str()).is_empty() {
         if os.kind() == SystemKind.Windows && !os.files_in(bundled_mingw.as_str()).is_empty() {
-            args.push("-nobuiltininc".to_string())
+            // `-nostdinc` already disables Clang's builtin include directory; passing `-nobuiltininc` too triggers an unused-argument warning.
             args.push("-nostdinc".to_string())
             args.push("-isystem".to_string())
             args.push(move bundled_clang)

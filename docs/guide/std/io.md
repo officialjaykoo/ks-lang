@@ -24,6 +24,7 @@ trait Io  // the methods of `io`: stdin, stdout, files, other programs, time, th
     read_line(self) -> Result[Option[String], IoError]  // [A] a new `String` for each line; `None` at the end
     args(self) -> List[String]  // [A] the program and its arguments
     sleep(self, time: Duration) -> Result[(), IoError]  // waits for at least that long; the only error is `Canceled`
+    wait_ctrl_c(self) -> Result[(), IoError]  // waits for Ctrl+C, closing the console (Windows), or `SIGINT`/`SIGTERM` (Linux), without a busy loop
     check_canceled(self) -> Result[(), IoError]  // `Canceled` if this task is canceled, for long work
     now(self) -> Instant  // the time of a clock that never goes back
     read_file(self, path: Str) -> Result[String, IoError]  // [A] a whole file as text
@@ -55,8 +56,9 @@ trait Io  // the methods of `io`: stdin, stdout, files, other programs, time, th
     udp_send(self, socket: UdpSocket, data: Slice[u8], to: SocketAddr) -> Result[usize, IoError]  // sends one message, which can get lost
     udp_receive(self, socket: UdpSocket, buf: SliceMut[u8]) -> Result[(usize, SocketAddr), IoError]  // waits for a message; its length and its sender; what does not fit in `buf` is lost
     udp_set_receive_timeout(self, socket: UdpSocket, limit: Option[Duration]) -> Result[(), IoError]  // as `tcp_set_read_timeout`
-    tcp_listen(self, addr: SocketAddr, backlog: u32) -> Result[TcpListener, IoError]  // starts to listen
+    tcp_listen(self, addr: SocketAddr, backlog: u32) -> Result[TcpListener, IoError]  // starts to listen; `[::]` takes both IPv6 and IPv4
     tcp_local_addr(self, listener: TcpListener) -> Result[SocketAddr, IoError]  // its address, with the port chosen for port 0
+    tcp_peer_addr(self, stream: TcpStream) -> Result[SocketAddr, IoError]  // the address of the other side; IPv4 for an IPv4 client on `[::]`
     tcp_accept(self, listener: TcpListener) -> Result[TcpStream, IoError]  // waits for the next connection
     tcp_connect(self, addr: SocketAddr) -> Result[TcpStream, IoError]  // opens a connection
     tcp_connect_within(self, addr: SocketAddr, limit: Option[Duration]) -> Result[TcpStream, IoError]  // `TimedOut` after that, with no socket left open; `None`: as long as the system tries, which can be minutes

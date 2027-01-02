@@ -39,6 +39,7 @@ impl Io for EventedIo {
     fn args(self) -> List[String] { __collect_args() }
 
     fn sleep(self, time: Duration) -> Result[(), IoError] { __task_sleep(__clock_after(time)) }
+    fn wait_ctrl_c(self) -> Result[(), IoError] { __ctrl_c_wait_evented(self) }
     fn now(self) -> Instant { Instant(nanos: __clock().to_u64()) }
     fn __wait_on(self, at: usize, seen: u32, may_stop: bool) -> bool { __lot_wait(at, seen, may_stop) }
     fn __wait_task(self, cell: usize) { __cell_wait_task(self, cell) }
