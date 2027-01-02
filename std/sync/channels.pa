@@ -14,6 +14,11 @@ pub enum RecvError {
     Canceled,
 }
 
+pub enum TrySendError {
+    Full,
+    Disconnected,
+}
+
 pub enum TryRecvError {
     Empty,
     Disconnected,
@@ -732,6 +737,26 @@ impl[T] Sender[T] {
             return Ok(())
         }
         __channel_list_send[T](self.shared.__value(), move val)
+    }
+
+    /// Sends without waiting; on a bounded channel returns `Full` if no slot is free.
+    pub fn try_send(self, move val: T) -> Result[(), TrySendError] {
+        if self.shared.__value().ring.cap > 0usize {
+            var at = 0usize
+            var next = 0usize
+            match self.shared.__value().ring.claim_send(&at, &next) {
+                ChannelTry.Done => {
+                    self.shared.__value().ring.put(at, next, move val)
+                    return Ok(())
+                }
+                ChannelTry.Blocked => return Err(TrySendError.Full),
+                _ => return Err(TrySendError.Disconnected),
+            }
+        }
+        match __channel_list_send[T](self.shared.__value(), move val) {
+            Ok(()) => Ok(()),
+            Err(_) => Err(TrySendError.Disconnected),
+        }
     }
 
     pub fn close(inout self) {
